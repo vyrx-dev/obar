@@ -121,9 +121,14 @@ void Bar::handleClosed(void* data, zwlr_layer_surface_v1* /*surface*/) {
 }
 
 void Bar::applyOpaqueRegion(std::uint32_t width, std::uint32_t height) {
-  if (surface_ != nullptr && backend_.compositor() != nullptr) {
-    updateOpaqueRegion(backend_.compositor(), surface_, width, height);
+  if (surface_ == nullptr || backend_.compositor() == nullptr) {
+    return;
   }
+  if (config_.background.a < 255) {
+    wl_surface_set_opaque_region(surface_, nullptr);
+    return;
+  }
+  updateOpaqueRegion(backend_.compositor(), surface_, width, height);
 }
 
 } // namespace obar

@@ -39,6 +39,7 @@ private:
   Section left_metrics_;
   Section center_metrics_;
   Section right_metrics_;
+  bool left_overlap_warned_ = false;
 };
 
 } // namespace obar

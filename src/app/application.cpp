@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -16,7 +17,26 @@ namespace obar {
 
 namespace {
 
+bool referencesWidgetType(const Config& config, WidgetType type) {
+  const std::vector<std::string>* sections[] = {
+      &config.bar.modules_left,
+      &config.bar.modules_center,
+      &config.bar.modules_right,
+  };
+  for (const std::vector<std::string>* section : sections) {
+    for (const std::string& name : *section) {
+      const auto iterator = config.widgets.find(name);
+      if (iterator != config.widgets.end() && iterator->second.type == type) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 int networkInterval(const Config& config) {
+  int interval = 3;
+  bool found = false;
   const std::vector<std::string>* sections[] = {
       &config.bar.modules_left,
       &config.bar.modules_center,
@@ -26,11 +46,13 @@ int networkInterval(const Config& config) {
     for (const std::string& name : *section) {
       const auto iterator = config.widgets.find(name);
       if (iterator != config.widgets.end() && iterator->second.type == WidgetType::Network) {
-        return static_cast<int>(iterator->second.network_interval);
+        const int configured = static_cast<int>(iterator->second.network_interval);
+        interval = found ? std::min(interval, configured) : configured;
+        found = true;
       }
     }
   }
-  return 3;
+  return interval;
 }
 
 } // namespace
@@ -78,16 +100,22 @@ bool Application::initialize() {
     return false;
   }
 
-  registerPollSource(&compositor_);
-  compositor_.initialize([this] { workspaces_dirty_ = true; });
-  workspaces_dirty_ = true;
+  const bool workspaces_referenced = referencesWidgetType(config_, WidgetType::Workspaces);
+  const bool network_referenced = referencesWidgetType(config_, WidgetType::Network);
 
-  registerPollSource(&network_);
-  network_.initialize([this] { network_dirty_ = true; }, networkInterval(config_));
+  if (workspaces_referenced) {
+    registerPollSource(&compositor_);
+    compositor_.initialize([this] { workspaces_dirty_ = true; });
+  }
+
+  if (network_referenced) {
+    registerPollSource(&network_);
+    network_.initialize([this] { network_dirty_ = true; }, networkInterval(config_));
+  }
 
   layout_ = std::make_unique<BarLayout>(config_, compositor_, network_);
-  workspaces_dirty_ = true;
-  network_dirty_ = true;
+  workspaces_dirty_ = workspaces_referenced;
+  network_dirty_ = network_referenced;
   return true;
 }
 

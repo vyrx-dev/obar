@@ -1,7 +1,5 @@
 #pragma once
 
-#include <string>
-
 #include "config/config.h"
 
 namespace obar {
@@ -17,7 +15,6 @@ struct WidgetRect {
 };
 
 struct WidgetContext {
-  std::string text;
   WidgetRect rect;
   const BarConfig& config;
   int viewport_width = 0;

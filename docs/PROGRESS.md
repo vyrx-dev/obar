@@ -19,16 +19,16 @@ here conflicts with the non-goals there, the task is wrong.
 | 5 | Interactions and polish | Not started | Clicks, scale, multi-monitor, and tray menus pass acceptance checks |
 | 6 | Packaging and release | Not started | Tagged release with package, docs, notices, and measurements |
 
-The bare bar runtime exists; there is no config parser or module runtime yet. Do
-not describe any phase below as done until its checklist and exit criteria are
-both satisfied.
+The bar runtime, TOML config loader, and workspaces/network module runtime
+exist. Do not describe any phase below as done until its checklist and exit
+criteria are both satisfied.
 
 ## Current status
 
 As of 2026-10-26, research and design plus steps 1A, 1B (including their
 review-hardening fixes), 1C, 1D, the 1D IPC fixes, 1E (including the 1E
-network hardening fixes), and 1F (config plus bar layout) are done. **Phase 1
-remains in progress.** The Nix dev shell, CMake skeleton, protocol generation,
+network hardening fixes), and 1F (config plus bar layout and its fixes) are
+done. **Phase 1 remains in progress.** The Nix dev shell, CMake skeleton, protocol generation,
 and a Wayland layer-shell bar exist. The bar creates one bottom-anchored 28px
 top-layer surface with an exclusive zone, clears `#121212` through EGL/GLES3,
 runs a `poll` loop, and exits cleanly on SIGINT/SIGTERM. Text renders at 11px
@@ -57,9 +57,15 @@ left/center/right sections from named module lists with configured spacing, and
 the application uses configured geometry, colors, font, and network interval.
 The runnable `examples/obar.toml` uses only workspaces and network; the full
 target module set is preserved in `examples/full.toml` and is not accepted yet.
+The 1F fixes add service gating (sway and network are initialized/registered
+only when a referenced module uses them), the minimum configured network
+interval across referenced network widgets, transparent-background opaque-region
+clearing when alpha < 255, spacing only between non-zero-width widgets, and a
+one-shot narrow-width left/right overlap policy that hides left and keeps right.
 Click/scroll actions, the niri backend, hot reload, tooltips, bandwidth rates,
-other modules, and multi-output/fractional scaling remain deferred. No step
-after 1F has started.
+other modules, multi-output/fractional scaling, GL clipping/scissor, and
+per-widget padding/margins remain deferred. The next step is 1G: pointer input
+and workspace click/scroll.
 
 Done:
 
@@ -231,15 +237,35 @@ Done:
       network right, bottom 28px `#121212`, SIGTERM 0), top height-32
       `#203040` config, built-in defaults with an empty `XDG_CONFIG_HOME`, and
       exit-2 readable errors for missing/invalid explicit configs.
+- [x] 1F fixes: the sway/compositor and network services are initialized and
+      registered only when a referenced module uses them; shutdown stays
+      unconditional and safe for uninitialized services.
+- [x] 1F fixes: the network refresh interval is the minimum across all
+      referenced network widgets, with the 3 s default retained.
+- [x] 1F fixes: backgrounds with alpha < 255 clear the surface opaque region;
+      alpha 255 keeps the full-surface opaque region.
+- [x] 1F fixes: layout spacing is added only between non-zero-width widgets;
+      left is hidden with a one-shot stderr warning when it would overlap right,
+      while right still draws; center overlap is still skipped. No GL scissor.
+- [x] 1F fixes: removed the unused `WidgetContext::text` member, updated
+      `BarLayout` initializers, removed unused `<cstring>` from `main.cpp`, and
+      added config tests for missing `[bar.main]`, wrong key type, empty font, a
+      TOML parse-error location, and the default config path via a temporary
+      `XDG_CONFIG_HOME`.
+- [x] 1F fixes verified: build, `ctest` (5 tests), nested headless sway smoke
+      with `examples/obar.toml` (SIGTERM 0), `git diff --check`, and clean
+      status.
 
 Not done yet:
 
 - [ ] Phase 1 remainder: `obar_core`/`obar_tests` targets, lint/format targets,
       sanitizer presets, logging, single-instance lock, CI, and build docs.
-- [ ] Hot reload/inotify, per-widget colors/tokens beyond the current keys, and
-      a text layout cache/per-codepoint fallback chain are pending.
+- [ ] Hot reload/inotify, per-widget colors/tokens beyond the current keys,
+      per-widget padding/margins, GL clipping/scissor, and a text layout
+      cache/per-codepoint fallback chain are pending.
 - [ ] Sway workspace click/scroll and the niri workspace backend are deferred.
-      Clock and all other modules are pending. No step after 1F has started.
+      Clock and all other modules are pending. The next step is 1G: pointer
+      input and workspace click/scroll.
 - [ ] Network click/tooltips/bandwidth rates, VPN/cellular handling, the
       non-NetworkManager fallback, and async sd-bus are pending.
 - [ ] Multi-output and fractional scaling are intentionally deferred to
@@ -887,20 +913,24 @@ Exit criteria:
 
 ## Next action
 
-**1F is complete; no later step has started.** Steps 1A, 1B (including the
-hardening fixes), 1C, 1D (including the IPC fixes), 1E (including the network
-hardening fixes), and 1F (TOML config plus bar layout) are complete.
+**1F and its fixes are complete. The next step is 1G: pointer input and
+workspace click/scroll.** Steps 1A, 1B (including the hardening fixes), 1C,
+1D (including the IPC fixes), 1E (including the network hardening fixes), and
+1F (TOML config plus bar layout plus the 1F fixes) are complete.
 
 1F verified: configure/build, `ctest` (5 tests including config and network
 format), `--version`/`--help`, nested headless sway with `examples/obar.toml`
 (workspaces left, network right, bottom 28px `#121212`, SIGTERM 0), a top
 height-32 `#203040` config, built-in defaults with an empty
 `XDG_CONFIG_HOME`, and exit-2 readable errors for missing/invalid explicit
-configs.
+configs. The 1F fixes add service-only-if-referenced initialization, the
+minimum network interval, transparent-background opaque-region clearing,
+zero-width spacing handling, and the narrow-width left/right overlap policy.
 
-Network click/tooltips/bandwidth/fallbacks, sway workspace click/scroll, the
-niri backend, hot reload, other modules, tray, multi-output, and fractional
-scaling remain deferred. Choose the next feature step before coding.
+Network click/tooltips/bandwidth/fallbacks, the niri backend, hot reload, other
+modules, tray, multi-output, fractional scaling, GL clipping/scissor, and
+per-widget padding/margins remain deferred. Do not add pointer input until the
+1G step starts; no later step has started yet.
 
 ## Blocked / open questions
 
@@ -950,6 +980,17 @@ requirements change.
 
 ## Changelog of this file
 
+- 2026-10-26: Completed the 1F config/layout fixes: initialize/register the
+  compositor and network services only when referenced by
+  `modules_left/center/right`; use the minimum network interval across
+  referenced network widgets; clear the surface opaque region when the
+  background alpha is less than 255; add layout spacing only between non-zero
+  widgets and hide the left section with a one-shot warning on left/right
+  overlap while still drawing right; remove unused `WidgetContext::text` and
+  `<cstring>`; and add config tests for missing `[bar.main]`, wrong key type,
+  empty font, parse-error location, and the default path. Deferrals now include
+  no GL clipping/scissor and no per-widget padding/margins. Next action is 1G:
+  pointer input and workspace click/scroll.
 - 2026-10-26: Completed the 1E network hardening fixes: connected Ethernet with
   no interface formats as `eth --`; SSID bytes strip trailing NULs, validate
   UTF-8, reject embedded control characters, and fall back to the connection Id;

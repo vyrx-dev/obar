@@ -1,5 +1,6 @@
 #include "bar/bar_layout.h"
 
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -57,13 +58,18 @@ BarLayout::Section BarLayout::measureSection(const std::vector<std::unique_ptr<W
                                              TextRenderer& text) const {
   Section section;
   section.widths.reserve(widgets.size());
-  for (std::size_t index = 0; index < widgets.size(); ++index) {
-    const float width = widgets[index]->measure(text);
+  bool has_nonzero = false;
+  for (const std::unique_ptr<Widget>& widget : widgets) {
+    const float width = widget->measure(text);
     section.widths.push_back(width);
-    section.total += width;
-    if (index > 0) {
+    if (width <= 0.0F) {
+      continue;
+    }
+    if (has_nonzero) {
       section.total += static_cast<float>(config_.bar.spacing);
     }
+    section.total += width;
+    has_nonzero = true;
   }
   return section;
 }
@@ -78,10 +84,16 @@ void BarLayout::drawSection(const std::vector<std::unique_ptr<Widget>>& widgets,
                             const Section& section, float start_x, TextRenderer& text,
                             RectRenderer* rect, int viewport_width, int viewport_height) const {
   float x = start_x;
+  bool has_nonzero = false;
   for (std::size_t index = 0; index < widgets.size(); ++index) {
     const float width = section.widths[index];
+    if (width <= 0.0F) {
+      continue;
+    }
+    if (has_nonzero) {
+      x += static_cast<float>(config_.bar.spacing);
+    }
     const WidgetContext context{
-        std::string(),
         WidgetRect{x, 0.0F, width, static_cast<float>(viewport_height)},
         config_.bar,
         viewport_width,
@@ -90,7 +102,8 @@ void BarLayout::drawSection(const std::vector<std::unique_ptr<Widget>>& widgets,
         rect,
     };
     widgets[index]->draw(context, x);
-    x += width + static_cast<float>(config_.bar.spacing);
+    x += width;
+    has_nonzero = true;
   }
 }
 
@@ -103,10 +116,27 @@ void BarLayout::draw(TextRenderer& text, RectRenderer* rect, int viewport_width,
   measure(text);
 
   const float left_x = kEdgePadding;
-  drawSection(left_, left_metrics_, left_x, text, rect, viewport_width, viewport_height);
-
   const float right_x = static_cast<float>(viewport_width) - kEdgePadding - right_metrics_.total;
-  drawSection(right_, right_metrics_, right_x, text, rect, viewport_width, viewport_height);
+  const bool left_visible = !left_.empty() && left_metrics_.total > 0.0F;
+  const bool right_visible = !right_.empty() && right_metrics_.total > 0.0F;
+
+  bool draw_left = left_visible;
+  if (left_visible && right_visible &&
+      left_x + left_metrics_.total + static_cast<float>(config_.bar.spacing) > right_x) {
+    draw_left = false;
+    if (!left_overlap_warned_) {
+      std::fprintf(stderr,
+                   "obar: [bar/layout] left and right sections overlap; hiding the left section\n");
+      left_overlap_warned_ = true;
+    }
+  }
+
+  if (draw_left) {
+    drawSection(left_, left_metrics_, left_x, text, rect, viewport_width, viewport_height);
+  }
+  if (right_visible) {
+    drawSection(right_, right_metrics_, right_x, text, rect, viewport_width, viewport_height);
+  }
 
   if (!center_.empty()) {
     const float center_x = (static_cast<float>(viewport_width) - center_metrics_.total) * 0.5F;

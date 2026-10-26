@@ -1,6 +1,10 @@
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "config/config.h"
 #include "ui/theme.h"
@@ -215,6 +219,11 @@ danger = "#0a0b0c"
 
   expectError("[bar.main]\nunknown_key = 1\n", "unknown key 'unknown_key'",
               "unknown bar key rejected");
+  expectError("[bar]\n", "missing required [bar.main] table", "missing bar.main rejected");
+  expectError("[bar.main]\nheight = \"28\"\n", "key 'height' must be an integer",
+              "wrong key type rejected");
+  expectError("[bar.main]\nfont = \"\"\n", "key 'font' must not be empty", "empty font rejected");
+  expectError("[bar.main]\nheight = \"28\n", "test.toml:2:", "TOML parse error has a location");
   expectError("[bar.main]\n[colors]\nunknown_color = \"#000000\"\n", "unknown key 'unknown_color'",
               "unknown color key rejected");
   expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nclick = \"activate\"\n",
@@ -259,6 +268,36 @@ danger = "#0a0b0c"
         obar::loadConfig(std::string("/tmp/obar-config-test-does-not-exist.toml"));
     expect(!result.ok(), "missing explicit config fails");
     expect(contains(result.error, "not found"), "missing explicit config error is readable");
+  }
+
+  {
+    const char* old_xdg_config_home = std::getenv("XDG_CONFIG_HOME");
+    const std::optional<std::string> previous =
+        old_xdg_config_home != nullptr ? std::optional<std::string>(old_xdg_config_home)
+                                       : std::nullopt;
+
+    std::string pattern =
+        (std::filesystem::temp_directory_path() / "obar-config-test-XXXXXX").string();
+    std::vector<char> buffer(pattern.begin(), pattern.end());
+    buffer.push_back('\0');
+    char* directory = mkdtemp(buffer.data());
+    expect(directory != nullptr, "temporary XDG_CONFIG_HOME created");
+    if (directory != nullptr) {
+      setenv("XDG_CONFIG_HOME", directory, 1);
+      const obar::ConfigResult result = obar::loadConfig();
+      expect(result.ok(), "missing default config loads");
+      expect(result.used_defaults, "missing default config uses defaults");
+
+      if (previous) {
+        setenv("XDG_CONFIG_HOME", previous->c_str(), 1);
+      } else {
+        unsetenv("XDG_CONFIG_HOME");
+      }
+
+      std::error_code error_code;
+      std::filesystem::remove_all(directory, error_code);
+      expect(!error_code, "temporary XDG_CONFIG_HOME removed");
+    }
   }
 
   {
