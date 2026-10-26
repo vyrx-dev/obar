@@ -29,6 +29,9 @@ type = "workspaces"
 backend = "auto" # auto | sway; niri is not implemented yet
 format = "{name}"
 show_all_outputs = false
+click = "activate"
+scroll_up = "focus-prev"
+scroll_down = "focus-next"
 
 [widget.network]
 type = "network"

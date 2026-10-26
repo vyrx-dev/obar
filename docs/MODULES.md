@@ -1,9 +1,10 @@
 # Modules: Waybar to obar mapping
 
-Status: design draft. `obar` has no runtime code yet. This document maps the
-current Waybar 0.15.0 configuration in `~/.config/waybar/` to the proposed
-`obar` widget model. It is a behavior and data-source specification, not a
-promise of Waybar compatibility.
+Status: design draft plus current implementation notes. The implemented
+widgets are `workspaces` (sway) and `network`. This document maps the current
+Waybar 0.15.0 configuration in `~/.config/waybar/` to the `obar` widget model.
+It is a behavior and data-source specification, not a promise of Waybar
+compatibility.
 
 The runnable configuration that accompanies this document is
 [`../examples/obar.toml`](../examples/obar.toml). The full target module set is
@@ -32,8 +33,8 @@ The tray is the second deliberate simplification. Waybar uses
 
 | Waybar module | obar widget type/name | Data source | Update strategy | Interactions | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `sway/workspaces` | `workspaces` (`type = "workspaces"`) | sway/i3 IPC: `GET_WORKSPACES`, `GET_TREE`, `workspace` and `window` events | Event-driven; no polling | Left click focuses a workspace; scroll focuses previous/next | Same widget as niri; `backend = "auto"`; `show_all_outputs = false`; `format = "{name}"` |
-| `niri/workspaces` | `workspaces` (`type = "workspaces"`) | niri event stream over `NIRI_SOCKET`: workspaces, activation, window, urgency events | Event-driven; persistent socket | Left click focuses a workspace; scroll focuses up/right | Same widget as sway; current explicit niri `msg action` commands become semantic scroll actions |
+| `sway/workspaces` | `workspaces` (`type = "workspaces"`) | sway/i3 IPC: `GET_WORKSPACES`, `GET_TREE`, `workspace` and `window` events | Event-driven; no polling | Left click focuses a workspace; scroll focuses previous/next | Implemented for sway; `backend = "auto"`; `show_all_outputs = false`; `format = "{name}"` |
+| `niri/workspaces` | `workspaces` (`type = "workspaces"`) | niri event stream over `NIRI_SOCKET`: workspaces, activation, window, urgency events | Event-driven; persistent socket | Left click focuses a workspace; scroll focuses up/right | Planned; same widget as sway, with semantic scroll actions mapped to niri actions |
 | `mpris` | `media` (`type = "media"`) | sd-bus MPRIS: player list, `Metadata`, `PlaybackStatus`, `PropertiesChanged` | Event-driven signals; no polling | Left play/pause, middle previous, right next | `format = "{artist} • {title}"`; `max_length = 55`; paused opacity 0.4; stopped hidden |
 | `custom/screenrecording-indicator` | `screenrecording` (`type = "custom"`) | `~/Scripts/indicator-record` | Interval 2 s and `RTMIN+8` signal | Left click runs `~/Scripts/screenrecord` | JSON `text`/`tooltip`/`class`; `active` class uses the danger color; script stays in v1 |
 | `custom/last-updated` | `last-updated` (`type = "custom"`) | `~/Scripts/last-updated-nix` | Interval 1800 s and `RTMIN+8` signal | None in the current config | JSON `text`/`tooltip`/`class`; `ok`/`warning`/`critical` classes; script stays in v1 |
@@ -64,19 +65,21 @@ The tray is the second deliberate simplification. Waybar uses
 
 ### obar design
 
-- One `workspaces` widget. `backend = "auto"` chooses in this order: explicit
-  `niri`/`sway` setting, `NIRI_SOCKET`, `SWAYSOCK`. If neither socket exists, the
-  widget renders a disabled placeholder and logs a clear error.
-- `format = "{name}"`; `show_all_outputs = false`.
+- One `workspaces` widget. The current implementation supports
+  `backend = "auto"` and `backend = "sway"`; niri selection is still rejected.
+  If no sway socket exists, the widget renders empty and logs a clear error.
+- `format = "{name}"`; `show_all_outputs = false` is the only accepted value.
 - Click on a workspace focuses it. This is the equivalent of Waybar's
-  `on-click = "activate"`.
-- Waybar's `disable-scroll = false` is represented by providing `scroll_up` and
-  `scroll_down`; omitting both disables scrolling.
-- Scroll uses semantic actions `focus-prev` and `focus-next`. The niri backend
-  maps these to `focus-window-or-workspace-up` and
-  `focus-column-right-or-first`; the sway backend maps them to the equivalent
-  workspace focus actions. This lets one widget work on both compositors.
-  Explicit command strings remain possible for users who need them.
+  `on-click = "activate"`. The only accepted `click` value is `"activate"`;
+  click is enabled by default.
+- Waybar's `disable-scroll = false` is represented by `scroll_up` and
+  `scroll_down`. They accept only `focus-prev` and `focus-next`; omitting a key
+  or setting it to an empty string disables that scroll direction.
+- Scroll uses semantic actions rather than command strings. The sway backend
+  maps `focus-prev`/`focus-next` to workspace activation for the previous/next
+  workspace on the same output. The planned niri backend maps them to
+  `focus-window-or-workspace-up` and `focus-column-right-or-first`. Arbitrary
+  command strings are not accepted.
 - Styles are explicit fields rather than CSS selectors:
   `active_background`, `active_color`, `occupied_color`, `empty_color`, and an
   optional `urgent_color`.
@@ -101,6 +104,9 @@ sway:
 - Subscribe to `workspace` and `window` events.
 - Track workspace name, output, focused state, and window count.
 - Use IPC commands for activation and scrolling; do not shell out per update.
+- Serialize `RUN_COMMAND` requests with one reply outstanding, coalesce scroll
+  direction, refresh workspaces after each command, and clear queued work on
+  disconnect.
 
 ### States
 
@@ -538,7 +544,7 @@ corners, per-edge padding, and richer tooltip theming are later work.
 | --- | --- | --- |
 | Bar surface | Bottom/top, height, exclusive zone, spacing, font, left/center/right groups | Animations, auto-hide, margins UI |
 | Multi-monitor and fractional scale | Correct layout and scale-aware text | Per-monitor overrides beyond the basics |
-| Workspaces | One auto-backend widget, niri/sway events, click/scroll, active/occupied/empty colors | Urgent styling, output filtering UI, workspace icons |
+| Workspaces | Sway auto-backend widget, niri/sway events, click/scroll, active/occupied/empty colors | Niri backend, urgent styling, output filtering UI, workspace icons |
 | Clock | `format`, `format_alt`, no seconds, tooltip off | Seconds, timezones, calendar popup |
 | CPU | Usage, 2 s interval, critical 92, click btop, basic tooltip | Per-core tooltip, graphs, history |
 | Temperature | Thermal zone 0, 5 s interval, critical 85, no tooltip | Sensor picker UI, multiple sensors |

@@ -90,6 +90,8 @@ bool Application::initialize() {
     std::fprintf(stderr, "obar: failed to create the layer-shell surface\n");
     return false;
   }
+  backend_.setPointerCallback([this](const PointerEvent& event) { handlePointerEvent(event); });
+  backend_.setInputSurface(bar_.surface());
 
   running_ = true;
   if (!backend_.roundtrip()) {
@@ -191,6 +193,28 @@ void Application::handleConfigure(std::uint32_t width, std::uint32_t height) {
   }
 
   renderBar();
+}
+
+void Application::handlePointerEvent(const PointerEvent& event) {
+  if (!layout_ || !text_renderer_ || !renderer_) {
+    return;
+  }
+
+  const int viewport_width = static_cast<int>(renderer_->width());
+  switch (event.type) {
+  case PointerEventType::ButtonPress:
+    layout_->dispatchClick(static_cast<float>(event.x), static_cast<float>(event.y), event.button,
+                           *text_renderer_, viewport_width);
+    break;
+  case PointerEventType::Scroll:
+    layout_->dispatchScroll(static_cast<float>(event.x), static_cast<float>(event.y), event.scroll,
+                            *text_renderer_, viewport_width);
+    break;
+  case PointerEventType::Enter:
+  case PointerEventType::Leave:
+  case PointerEventType::Motion:
+    break;
+  }
 }
 
 void Application::renderBar() {
@@ -369,6 +393,8 @@ void Application::shutdown() {
   text_renderer_.reset();
   rect_renderer_.reset();
   renderer_.reset();
+  backend_.setInputSurface(nullptr);
+  backend_.setPointerCallback({});
   bar_.destroy();
   backend_.disconnect();
 

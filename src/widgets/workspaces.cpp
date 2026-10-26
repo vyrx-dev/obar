@@ -34,8 +34,11 @@ std::string formatWorkspaceName(std::string_view format, std::string_view name) 
 
 } // namespace
 
-WorkspacesWidget::WorkspacesWidget(SwayBackend& backend, std::string format)
-    : backend_(backend), format_(std::move(format)) {}
+WorkspacesWidget::WorkspacesWidget(SwayBackend& backend, std::string format,
+                                   WorkspaceScrollAction scroll_up,
+                                   WorkspaceScrollAction scroll_down)
+    : backend_(backend), format_(std::move(format)), scroll_up_(scroll_up),
+      scroll_down_(scroll_down) {}
 
 float WorkspacesWidget::measure(TextRenderer& text) const {
   float total = 0.0F;
@@ -100,6 +103,51 @@ void WorkspacesWidget::draw(const WidgetContext& context, float x) const {
       x += 2.0F * kPaddingX;
     }
   }
+}
+
+const Workspace* WorkspacesWidget::workspaceAt(float local_x, TextRenderer& text) const {
+  float x = 0.0F;
+  for (const Workspace& workspace : backend_.workspaces()) {
+    if (workspace.name.empty()) {
+      continue;
+    }
+
+    const std::string label = formatWorkspaceName(format_, workspace.name);
+    const float label_width = text.measure(label);
+    const float padding = workspace.focused ? 2.0F * kPaddingX : 0.0F;
+    if (local_x >= x && local_x < x + label_width + padding) {
+      return &workspace;
+    }
+    x += label_width + padding + kGap;
+  }
+  return nullptr;
+}
+
+bool WorkspacesWidget::handleClick(float local_x, float y, MouseButton button, TextRenderer& text) {
+  (void)y;
+  if (button != MouseButton::Left) {
+    return false;
+  }
+  const Workspace* workspace = workspaceAt(local_x, text);
+  if (workspace == nullptr) {
+    return false;
+  }
+  backend_.activateWorkspace(*workspace);
+  return true;
+}
+
+bool WorkspacesWidget::handleScroll(float local_x, float y, double delta, TextRenderer& text) {
+  (void)y;
+  if (delta == 0.0 || workspaceAt(local_x, text) == nullptr) {
+    return false;
+  }
+  if (delta > 0.0 && scroll_down_ == WorkspaceScrollAction::FocusNext) {
+    return backend_.focusAdjacentWorkspace(true);
+  }
+  if (delta < 0.0 && scroll_up_ == WorkspaceScrollAction::FocusPrev) {
+    return backend_.focusAdjacentWorkspace(false);
+  }
+  return false;
 }
 
 } // namespace obar

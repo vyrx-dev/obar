@@ -41,6 +41,7 @@ struct BarConfig {
 
 enum class WidgetType { Workspaces, Network };
 enum class WorkspaceBackend { Auto, Sway };
+enum class WorkspaceScrollAction { None, FocusPrev, FocusNext };
 
 struct WidgetConfig {
   std::string name;
@@ -48,6 +49,8 @@ struct WidgetConfig {
   WorkspaceBackend workspace_backend = WorkspaceBackend::Auto;
   std::string workspace_format = "{name}";
   bool show_all_outputs = false;
+  WorkspaceScrollAction workspace_scroll_up = WorkspaceScrollAction::None;
+  WorkspaceScrollAction workspace_scroll_down = WorkspaceScrollAction::None;
   std::string format_wifi = "wifi {essid}";
   std::string format_ethernet = "eth {ifname}";
   std::string format_disconnected = "wifi --";

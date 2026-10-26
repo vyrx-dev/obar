@@ -260,8 +260,10 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
   widget.name = std::string(name);
 
   if (*type == "workspaces") {
-    if (!rejectUnknownKeys(table, context, {"type", "backend", "format", "show_all_outputs"},
-                           validator)) {
+    if (!rejectUnknownKeys(
+            table, context,
+            {"type", "backend", "format", "show_all_outputs", "click", "scroll_up", "scroll_down"},
+            validator)) {
       return std::nullopt;
     }
     widget.type = WidgetType::Workspaces;
@@ -314,6 +316,51 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
         return std::nullopt;
       }
       widget.show_all_outputs = false;
+    }
+
+    if (const toml::node* click_node = keyNode(table, "click")) {
+      const std::optional<std::string> click = readString(*click_node, context, "click", validator);
+      if (!click) {
+        return std::nullopt;
+      }
+      if (*click != "activate") {
+        validator.fail(*click_node,
+                       context + ": key 'click' only supports the value \"activate\", got '" +
+                           *click + "'");
+        return std::nullopt;
+      }
+    }
+
+    struct ScrollField {
+      std::string_view key;
+      std::string_view action;
+      WorkspaceScrollAction action_value;
+      WorkspaceScrollAction* target;
+    };
+    const ScrollField scrolls[] = {
+        {"scroll_up", "focus-prev", WorkspaceScrollAction::FocusPrev, &widget.workspace_scroll_up},
+        {"scroll_down", "focus-next", WorkspaceScrollAction::FocusNext,
+         &widget.workspace_scroll_down},
+    };
+    for (const ScrollField& field : scrolls) {
+      const toml::node* node = keyNode(table, field.key);
+      if (node == nullptr) {
+        continue;
+      }
+      const std::optional<std::string> value = readString(*node, context, field.key, validator);
+      if (!value) {
+        return std::nullopt;
+      }
+      if (value->empty()) {
+        *field.target = WorkspaceScrollAction::None;
+      } else if (*value == field.action) {
+        *field.target = field.action_value;
+      } else {
+        validator.fail(*node, context + ": key '" + std::string(field.key) + "' only supports \"" +
+                                  std::string(field.action) + "\" or an empty string, got '" +
+                                  *value + "'");
+        return std::nullopt;
+      }
     }
     return widget;
   }

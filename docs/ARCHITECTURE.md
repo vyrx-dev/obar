@@ -83,14 +83,15 @@ obar/
 │   │   ├── font_manager.{h,cpp}
 │   │   ├── text_layout.{h,cpp}
 │   │   └── glyph_atlas.{h,cpp}
+│   ├── input/
+│   │   └── input.h
 │   ├── ui/
 │   │   ├── geometry.h
 │   │   ├── color.{h,cpp}
 │   │   ├── style.h
 │   │   ├── widget.{h,cpp}
 │   │   ├── label.{h,cpp}
-│   │   ├── icon.{h,cpp}
-│   │   └── input.h
+│   │   └── icon.{h,cpp}
 │   ├── bar/
 │   │   ├── bar_manager.{h,cpp}
 │   │   ├── bar_surface.{h,cpp}

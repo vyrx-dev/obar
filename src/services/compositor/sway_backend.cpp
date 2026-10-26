@@ -19,11 +19,13 @@
 
 #include "services/compositor/sway_ipc.h"
 #include "services/compositor/sway_workspace_parser.h"
+#include "services/compositor/workspace_actions.h"
 
 namespace obar {
 
 namespace {
 
+constexpr std::uint32_t kIpcRunCommand = 0;
 constexpr std::uint32_t kIpcGetWorkspaces = 1;
 constexpr std::uint32_t kIpcSubscribe = 2;
 constexpr std::uint32_t kIpcGetTree = 4;
@@ -83,6 +85,37 @@ bool SwayBackend::initialize(ChangeCallback callback) {
     return true;
   }
 
+  return true;
+}
+
+bool SwayBackend::activateWorkspace(const Workspace& workspace) {
+  if (!enabled_ || !connected_) {
+    return false;
+  }
+  const std::optional<std::string> command = buildWorkspaceActivateCommand(workspace.name);
+  if (!command) {
+    std::fprintf(stderr,
+                 "obar: [compositor/sway] cannot activate a workspace with an empty or unsafe "
+                 "name\n");
+    return false;
+  }
+  run_command_queue_.push_back(*command);
+  pumpRequests();
+  return true;
+}
+
+bool SwayBackend::focusAdjacentWorkspace(bool forward) {
+  if (!enabled_ || !connected_) {
+    return false;
+  }
+  if (!findAdjacentWorkspace(workspaces_, forward)) {
+    return false;
+  }
+
+  // Only one command may be outstanding. Repeated scroll events collapse into
+  // the latest direction instead of growing an unbounded queue.
+  pending_scroll_forward_ = forward;
+  pumpRequests();
   return true;
 }
 
@@ -154,7 +187,7 @@ void SwayBackend::dispatch(std::size_t index, short revents) {
     dispatchEvent(revents);
   }
 
-  pumpRefresh();
+  pumpRequests();
 }
 
 void SwayBackend::dispatchCommand(short revents) {
@@ -220,6 +253,9 @@ bool SwayBackend::connectAndSubscribe() {
     command_write_buffer_.clear();
     event_read_buffer_.clear();
     event_write_buffer_.clear();
+    run_command_queue_.clear();
+    pending_scroll_forward_.reset();
+    outstanding_command_.clear();
     pending_workspaces_.clear();
     connected_ = true;
     backoff_ms_ = 1000;
@@ -236,7 +272,7 @@ bool SwayBackend::connectAndSubscribe() {
     }
 
     refresh_pending_ = true;
-    pumpRefresh();
+    pumpRequests();
     if (!connected_) {
       continue;
     }
@@ -320,6 +356,9 @@ void SwayBackend::closeSockets() {
   command_write_buffer_.clear();
   event_read_buffer_.clear();
   event_write_buffer_.clear();
+  run_command_queue_.clear();
+  pending_scroll_forward_.reset();
+  outstanding_command_.clear();
   pending_workspaces_.clear();
 }
 
@@ -345,17 +384,65 @@ void SwayBackend::handleDisconnect(const char* reason) {
   }
 }
 
-void SwayBackend::pumpRefresh() {
-  if (!connected_ || command_phase_ != CommandPhase::Idle || !refresh_pending_) {
+void SwayBackend::pumpRequests() {
+  if (!connected_ || command_phase_ != CommandPhase::Idle) {
     return;
   }
 
-  refresh_pending_ = false;
-  command_phase_ = CommandPhase::AwaitWorkspaces;
-  enqueueCommand(command_write_buffer_, kIpcGetWorkspaces, {});
-  if (!flushWrites(command_fd_, command_write_buffer_)) {
-    handleDisconnect("GET_WORKSPACES write failed");
+  if (!run_command_queue_.empty()) {
+    const std::string command = std::move(run_command_queue_.front());
+    run_command_queue_.pop_front();
+    sendRunCommand(command);
+    return;
   }
+
+  if (refresh_pending_) {
+    refresh_pending_ = false;
+    command_phase_ = CommandPhase::AwaitWorkspaces;
+    enqueueCommand(command_write_buffer_, kIpcGetWorkspaces, {});
+    if (!flushWrites(command_fd_, command_write_buffer_)) {
+      handleDisconnect("GET_WORKSPACES write failed");
+    }
+    return;
+  }
+
+  if (pending_scroll_forward_) {
+    const bool forward = *pending_scroll_forward_;
+    pending_scroll_forward_.reset();
+    const std::optional<std::size_t> target = findAdjacentWorkspace(workspaces_, forward);
+    if (!target) {
+      return;
+    }
+    const std::optional<std::string> command =
+        buildWorkspaceActivateCommand(workspaces_[*target].name);
+    if (command) {
+      sendRunCommand(*command);
+    }
+  }
+}
+
+void SwayBackend::sendRunCommand(const std::string& command) {
+  command_phase_ = CommandPhase::AwaitRunCommand;
+  outstanding_command_ = command;
+  enqueueCommand(command_write_buffer_, kIpcRunCommand, command);
+  if (!flushWrites(command_fd_, command_write_buffer_)) {
+    handleDisconnect("RUN_COMMAND write failed");
+  }
+}
+
+void SwayBackend::handleRunCommandReply(const SwayIpcFrame& frame) {
+  if (frame.type != kIpcRunCommand) {
+    handleDisconnect("unexpected RUN_COMMAND reply type");
+    return;
+  }
+  if (!parseSwaySuccess(frame.payload)) {
+    std::fprintf(stderr, "obar: [compositor/sway] command failed: %s\n",
+                 outstanding_command_.c_str());
+  }
+  outstanding_command_.clear();
+  command_phase_ = CommandPhase::Idle;
+  refresh_pending_ = true;
+  pumpRequests();
 }
 
 void SwayBackend::enqueueCommand(std::vector<char>& buffer, std::uint32_t type,
@@ -392,6 +479,14 @@ void SwayBackend::processCommandFrames() {
     if (command_phase_ == CommandPhase::Idle) {
       handleDisconnect("unexpected command reply");
       return;
+    }
+
+    if (command_phase_ == CommandPhase::AwaitRunCommand) {
+      handleRunCommandReply(frame);
+      if (!connected_) {
+        return;
+      }
+      continue;
     }
 
     if (command_phase_ == CommandPhase::AwaitWorkspaces) {
@@ -438,6 +533,7 @@ void SwayBackend::processCommandFrames() {
     } else {
       pending_workspaces_.clear();
     }
+    pumpRequests();
   }
 }
 

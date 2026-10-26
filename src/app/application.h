@@ -35,6 +35,7 @@ private:
   bool setupSignals();
   void handleSignals();
   void handleConfigure(std::uint32_t width, std::uint32_t height);
+  void handlePointerEvent(const PointerEvent& event);
   void renderBar();
   void registerPollSource(PollSource* source);
   int eventLoop();

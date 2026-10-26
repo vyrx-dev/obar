@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config/config.h"
+#include "input/input.h"
 
 namespace obar {
 
@@ -29,6 +30,20 @@ public:
 
   [[nodiscard]] virtual float measure(TextRenderer& text) const = 0;
   virtual void draw(const WidgetContext& context, float x) const = 0;
+  virtual bool handleClick(float local_x, float y, MouseButton button, TextRenderer& text) {
+    (void)local_x;
+    (void)y;
+    (void)button;
+    (void)text;
+    return false;
+  }
+  virtual bool handleScroll(float local_x, float y, double delta, TextRenderer& text) {
+    (void)local_x;
+    (void)y;
+    (void)delta;
+    (void)text;
+    return false;
+  }
 };
 
 } // namespace obar

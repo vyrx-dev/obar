@@ -95,6 +95,10 @@ int main() {
 
   expect(obar::parseSwaySuccess(R"({"success":true})"), "success true");
   expect(!obar::parseSwaySuccess(R"({"success":false})"), "success false");
+  expect(obar::parseSwaySuccess(R"([{"success":true}])"), "command array success true");
+  expect(!obar::parseSwaySuccess(R"([{"success":true},{"success":false}])"),
+         "command array with failure");
+  expect(!obar::parseSwaySuccess("[]"), "empty command array rejected");
 
   expect(!obar::parseSwaySuccess("{not json"), "malformed success");
 

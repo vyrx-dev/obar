@@ -12,8 +12,8 @@ here conflicts with the non-goals there, the task is wrong.
 | Phase | Scope | State | Exit gate |
 | --- | --- | --- | --- |
 | 0 | Research and design | Complete | Requirements, research, architecture, decisions, module map, and draft config are written and reviewed |
-| 1 | Scaffolding and dev environment | In progress (1A, 1B, 1C, 1D, 1E, 1F, fixes done) | Clean build and test run from the Nix dev shell |
-| 2 | Vertical slice | In progress (text foundation, sway workspaces + IPC fixes, network label, config/layout) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
+| 1 | Scaffolding and dev environment | In progress (1A, 1B, 1C, 1D, 1E, 1F, 1G, fixes done) | Clean build and test run from the Nix dev shell |
+| 2 | Vertical slice | In progress (text foundation, sway workspaces + IPC fixes, network label, config/layout, pointer input) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
 | 3 | Config, event loop, hot reload | In progress (TOML load/validation and modules; reload pending) | TOML loads, poll loop idles, reload and shutdown are clean |
 | 4 | Modules | Not started | Every required module works on both compositors |
 | 5 | Interactions and polish | Not started | Clicks, scale, multi-monitor, and tray menus pass acceptance checks |
@@ -27,8 +27,8 @@ criteria are both satisfied.
 
 As of 2026-10-26, research and design plus steps 1A, 1B (including their
 review-hardening fixes), 1C, 1D, the 1D IPC fixes, 1E (including the 1E
-network hardening fixes), and 1F (config plus bar layout and its fixes) are
-done. **Phase 1 remains in progress.** The Nix dev shell, CMake skeleton, protocol generation,
+network hardening fixes), 1F (config plus bar layout and its fixes), and 1G
+(pointer input plus workspace click/scroll) are done. **Phase 1 remains in progress.** The Nix dev shell, CMake skeleton, protocol generation,
 and a Wayland layer-shell bar exist. The bar creates one bottom-anchored 28px
 top-layer surface with an exclusive zone, clears `#121212` through EGL/GLES3,
 runs a `poll` loop, and exits cleanly on SIGINT/SIGTERM. Text renders at 11px
@@ -62,10 +62,16 @@ only when a referenced module uses them), the minimum configured network
 interval across referenced network widgets, transparent-background opaque-region
 clearing when alpha < 255, spacing only between non-zero-width widgets, and a
 one-shot narrow-width left/right overlap policy that hides left and keeps right.
-Click/scroll actions, the niri backend, hot reload, tooltips, bandwidth rates,
-other modules, multi-output/fractional scaling, GL clipping/scissor, and
-per-widget padding/margins remain deferred. The next step is 1G: pointer input
-and workspace click/scroll.
+Step 1G adds Wayland seat/pointer handling with surface-filtered input, cursor
+theme loading through `libwayland-cursor`, shared bar-layout hit testing, and
+workspace left-click activation plus semantic scroll focus. The sway backend
+serializes `RUN_COMMAND` requests with one reply outstanding, coalesces scroll
+direction, refreshes after commands, and clears queued work on disconnect.
+Workspace actions are restricted to config values (`activate`, `focus-prev`,
+`focus-next`); arbitrary command strings, network click, the niri backend, hot
+reload, tooltips, bandwidth rates, other modules, multi-output/fractional
+scaling, GL clipping/scissor, and per-widget padding/margins remain deferred.
+The next step is the niri workspace backend.
 
 Done:
 
@@ -255,6 +261,25 @@ Done:
 - [x] 1F fixes verified: build, `ctest` (5 tests), nested headless sway smoke
       with `examples/obar.toml` (SIGTERM 0), `git diff --check`, and clean
       status.
+- [x] Step 1G: added Wayland seat/pointer handling for the bar surface only,
+      including enter/leave/motion/button/axis/frame events, cursor theme
+      loading through `libwayland-cursor`, and non-fatal degradation when
+      `wl_shm` or the cursor theme is unavailable.
+- [x] Step 1G: added shared bar-layout hit testing and `Widget` click/scroll
+      hooks; workspace left click activates the clicked workspace, and vertical
+      scroll focuses the previous/next workspace on the same output.
+- [x] Step 1G: added workspace config keys `click = "activate"`,
+      `scroll_up = "focus-prev"`, and `scroll_down = "focus-next"`; empty
+      values disable a scroll direction and other values are rejected.
+- [x] Step 1G: added pure command-building/adjacent-workspace helpers with
+      tests, plus parser coverage for sway's array-shaped `RUN_COMMAND` reply.
+- [x] Step 1G: added a serialized sway `RUN_COMMAND` queue with one reply
+      outstanding, refresh-after-command, scroll coalescing, and queue clearing
+      on disconnect.
+- [x] Step 1G verified: build, `ctest` (6 tests), nested headless sway click
+      smoke with a temporary wlr virtual pointer (`2` -> `1`), scroll smoke
+      (`1` -> `2` down, `2` -> `1` up), empty-bar and network-area clicks with
+      no crash, and SIGTERM exit 0.
 
 Not done yet:
 
@@ -263,11 +288,11 @@ Not done yet:
 - [ ] Hot reload/inotify, per-widget colors/tokens beyond the current keys,
       per-widget padding/margins, GL clipping/scissor, and a text layout
       cache/per-codepoint fallback chain are pending.
-- [ ] Sway workspace click/scroll and the niri workspace backend are deferred.
-      Clock and all other modules are pending. The next step is 1G: pointer
-      input and workspace click/scroll.
-- [ ] Network click/tooltips/bandwidth rates, VPN/cellular handling, the
-      non-NetworkManager fallback, and async sd-bus are pending.
+- [ ] The niri workspace backend and clock are deferred. Clock and all other
+      modules are pending. The next step is the niri workspace backend.
+- [ ] Arbitrary workspace click/scroll command strings, network click/tooltips,
+      bandwidth rates, VPN/cellular handling, the non-NetworkManager fallback,
+      and async sd-bus are pending.
 - [ ] Multi-output and fractional scaling are intentionally deferred to
       Phase 5.4 and 5.3.
 
@@ -913,24 +938,24 @@ Exit criteria:
 
 ## Next action
 
-**1F and its fixes are complete. The next step is 1G: pointer input and
-workspace click/scroll.** Steps 1A, 1B (including the hardening fixes), 1C,
-1D (including the IPC fixes), 1E (including the network hardening fixes), and
-1F (TOML config plus bar layout plus the 1F fixes) are complete.
+**1F and its fixes plus 1G pointer input and workspace click/scroll are
+complete. The next step is the niri workspace backend.** Steps 1A, 1B
+(including the hardening fixes), 1C, 1D (including the IPC fixes), 1E
+(including the network hardening fixes), 1F (TOML config plus bar layout plus
+the 1F fixes), and 1G (pointer input plus workspace click/scroll) are complete.
 
-1F verified: configure/build, `ctest` (5 tests including config and network
-format), `--version`/`--help`, nested headless sway with `examples/obar.toml`
-(workspaces left, network right, bottom 28px `#121212`, SIGTERM 0), a top
-height-32 `#203040` config, built-in defaults with an empty
-`XDG_CONFIG_HOME`, and exit-2 readable errors for missing/invalid explicit
-configs. The 1F fixes add service-only-if-referenced initialization, the
-minimum network interval, transparent-background opaque-region clearing,
-zero-width spacing handling, and the narrow-width left/right overlap policy.
+1G verified: configure/build, `ctest` (6 tests), nested headless sway with a
+temporary wlr virtual pointer because `WLR_LIBINPUT_NO_DEVICES=1` leaves the
+seat without pointer capability. A left click on the first workspace changed
+focus from `2` to `1`; vertical scroll down changed `1` to `2` and scroll up
+changed `2` back to `1`; clicks on empty bar space and the network area did not
+crash; SIGTERM exited 0. Steps 1A-1F verified build, tests, help/version,
+nested headless sway rendering, and clean shutdown in their own steps.
 
-Network click/tooltips/bandwidth/fallbacks, the niri backend, hot reload, other
-modules, tray, multi-output, fractional scaling, GL clipping/scissor, and
-per-widget padding/margins remain deferred. Do not add pointer input until the
-1G step starts; no later step has started yet.
+Arbitrary workspace command strings, network click/tooltips/bandwidth/fallbacks,
+the niri backend, hot reload, other modules, tray, multi-output, fractional
+scaling, GL clipping/scissor, and per-widget padding/margins remain deferred.
+No later step has started yet.
 
 ## Blocked / open questions
 
@@ -980,6 +1005,15 @@ requirements change.
 
 ## Changelog of this file
 
+- 2026-10-26: Completed 1G pointer input and workspace click/scroll: Wayland
+  seat/pointer/cursor handling for the bar surface, shared layout hit testing,
+  workspace activation and semantic scroll actions, config keys
+  `click`/`scroll_up`/`scroll_down`, a serialized sway `RUN_COMMAND` queue, and
+  parser/helper tests. Verified build, `ctest` (6 tests), nested headless sway
+  click and scroll with a temporary wlr virtual pointer, empty/network-area
+  clicks, and SIGTERM exit 0. Arbitrary command strings, network click, niri,
+  hot reload, tooltips, and other modules remain deferred. Next action is the
+  niri workspace backend.
 - 2026-10-26: Completed the 1F config/layout fixes: initialize/register the
   compositor and network services only when referenced by
   `modules_left/center/right`; use the minimum network interval across

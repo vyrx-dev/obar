@@ -19,6 +19,8 @@ public:
 
   void measure(TextRenderer& text);
   void draw(TextRenderer& text, RectRenderer* rect, int viewport_width, int viewport_height);
+  bool dispatchClick(float x, float y, MouseButton button, TextRenderer& text, int viewport_width);
+  bool dispatchScroll(float x, float y, double delta, TextRenderer& text, int viewport_width);
 
 private:
   struct Section {
@@ -26,8 +28,21 @@ private:
     float total = 0.0F;
   };
 
+  struct Geometry {
+    float left_x = 0.0F;
+    float right_x = 0.0F;
+    float center_x = 0.0F;
+    bool draw_left = false;
+    bool draw_right = false;
+    bool draw_center = false;
+  };
+
   [[nodiscard]] Section measureSection(const std::vector<std::unique_ptr<Widget>>& widgets,
                                        TextRenderer& text) const;
+  [[nodiscard]] Geometry computeGeometry(int viewport_width);
+  [[nodiscard]] Widget* hitTestSection(const std::vector<std::unique_ptr<Widget>>& widgets,
+                                       const Section& section, float start_x, float x,
+                                       float& local_x) const;
   void drawSection(const std::vector<std::unique_ptr<Widget>>& widgets, const Section& section,
                    float start_x, TextRenderer& text, RectRenderer* rect, int viewport_width,
                    int viewport_height) const;

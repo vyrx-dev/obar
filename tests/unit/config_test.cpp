@@ -61,6 +61,9 @@ type = "workspaces"
 backend = "auto"
 format = "{name}"
 show_all_outputs = false
+click = "activate"
+scroll_up = "focus-prev"
+scroll_down = "focus-next"
 
 [widget.network]
 type = "network"
@@ -97,6 +100,12 @@ int main() {
       expect(workspaces != config.widgets.end() &&
                  workspaces->second.type == obar::WidgetType::Workspaces,
              "workspaces widget type");
+      if (workspaces != config.widgets.end()) {
+        expect(workspaces->second.workspace_scroll_up == obar::WorkspaceScrollAction::FocusPrev,
+               "workspace scroll_up action");
+        expect(workspaces->second.workspace_scroll_down == obar::WorkspaceScrollAction::FocusNext,
+               "workspace scroll_down action");
+      }
       expect(network != config.widgets.end() && network->second.type == obar::WidgetType::Network,
              "network widget type");
       if (network != config.widgets.end()) {
@@ -226,8 +235,15 @@ danger = "#0a0b0c"
   expectError("[bar.main]\nheight = \"28\n", "test.toml:2:", "TOML parse error has a location");
   expectError("[bar.main]\n[colors]\nunknown_color = \"#000000\"\n", "unknown key 'unknown_color'",
               "unknown color key rejected");
-  expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nclick = \"activate\"\n",
-              "unknown key 'click'", "unknown workspaces key rejected");
+  expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nbogus = true\n",
+              "unknown key 'bogus'", "unknown workspaces key rejected");
+  expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nclick = \"toggle\"\n",
+              "key 'click' only supports the value", "bad workspace click rejected");
+  expectError(
+      "[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nscroll_up = \"focus-next\"\n",
+      "key 'scroll_up' only supports", "bad workspace scroll_up rejected");
+  expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nscroll_down = \"none\"\n",
+              "key 'scroll_down' only supports", "bad workspace scroll_down rejected");
   expectError("[bar.main]\n[widget.network]\ntype = \"network\"\ntooltip = true\n",
               "unknown key 'tooltip'", "unknown network key rejected");
   expectError("[bar.main]\nposition = \"left\"\n", "'position' must be 'top' or 'bottom'",
@@ -329,6 +345,29 @@ format_disconnected = ""
       const auto network = result.config->widgets.find("network");
       expect(network != result.config->widgets.end() && network->second.format_disconnected.empty(),
              "empty disconnected format stored");
+    }
+  }
+
+  {
+    const obar::ConfigResult result = obar::parseConfig(
+        R"TOML(
+[bar.main]
+modules_left = ["workspaces"]
+
+[widget.workspaces]
+type = "workspaces"
+click = "activate"
+scroll_up = ""
+scroll_down = ""
+)TOML",
+        "test.toml");
+    expect(result.ok(), "empty workspace scroll actions parse");
+    if (result.config) {
+      const auto workspaces = result.config->widgets.find("workspaces");
+      expect(workspaces != result.config->widgets.end() &&
+                 workspaces->second.workspace_scroll_up == obar::WorkspaceScrollAction::None &&
+                 workspaces->second.workspace_scroll_down == obar::WorkspaceScrollAction::None,
+             "empty workspace scroll actions disable directions");
     }
   }
 

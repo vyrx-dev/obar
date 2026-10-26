@@ -10,6 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
+pkg_check_modules(WAYLAND_CURSOR REQUIRED IMPORTED_TARGET wayland-cursor)
 pkg_check_modules(WAYLAND_EGL REQUIRED IMPORTED_TARGET wayland-egl)
 pkg_check_modules(EGL REQUIRED IMPORTED_TARGET egl)
 pkg_check_modules(GLESV2 REQUIRED IMPORTED_TARGET glesv2)
@@ -104,6 +105,7 @@ set(OBAR_SOURCES
   src/services/compositor/sway_backend.cpp
   src/services/compositor/sway_ipc.cpp
   src/services/compositor/sway_workspace_parser.cpp
+  src/services/compositor/workspace_actions.cpp
   src/services/network/network_service.cpp
   src/services/network/network_state.cpp
   src/text/font.cpp
@@ -117,6 +119,7 @@ add_executable(obar ${OBAR_SOURCES} ${PROTOCOL_SOURCES} ${PROTOCOL_HEADERS})
 target_include_directories(obar PRIVATE src "${PROTOCOL_DIR}")
 target_link_libraries(obar PRIVATE
   PkgConfig::WAYLAND_CLIENT
+  PkgConfig::WAYLAND_CURSOR
   PkgConfig::WAYLAND_EGL
   PkgConfig::EGL
   PkgConfig::GLESV2
@@ -169,3 +172,11 @@ target_compile_definitions(obar_config_tests PRIVATE OBAR_SOURCE_DIR="${CMAKE_SO
 target_link_libraries(obar_config_tests PRIVATE PkgConfig::TOMLPLUSPLUS)
 target_compile_options(obar_config_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME config COMMAND obar_config_tests)
+
+add_executable(obar_workspace_actions_tests
+  tests/unit/workspace_actions_test.cpp
+  src/services/compositor/workspace_actions.cpp
+)
+target_include_directories(obar_workspace_actions_tests PRIVATE src)
+target_compile_options(obar_workspace_actions_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME workspace_actions COMMAND obar_workspace_actions_tests)

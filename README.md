@@ -18,13 +18,15 @@ Currently working:
 - FreeType/HarfBuzz text rendering with the configured font and size.
 - Live sway workspaces over native IPC, with active/occupied/empty/urgent
   states and automatic reconnect/rediscovery.
+- Workspace click and scroll over Wayland pointer input, with a themed cursor
+  and semantic `activate`/`focus-prev`/`focus-next` actions.
 - Network status from NetworkManager over sd-bus (`wifi <ssid>`,
   `eth <ifname>`, or `wifi --`), refreshed on the configured interval.
 
-Next up: workspace pointer input, more modules, and the niri backend. Hot
-reload, clicks, tooltips, bandwidth rates, multi-output, and fractional scaling
-are still pending. See [`docs/PROGRESS.md`](docs/PROGRESS.md) for the honest
-phase-by-phase plan.
+Next up: the niri backend, the clock, and the remaining modules. Hot reload,
+click actions for other modules, tooltips, bandwidth rates, multi-output, and
+fractional scaling are still pending. See
+[`docs/PROGRESS.md`](docs/PROGRESS.md) for the honest phase-by-phase plan.
 
 ## Configuration
 
@@ -34,8 +36,10 @@ different file. If no file exists at the default path, built-in defaults are
 used. An explicitly requested file that is missing or invalid is an error and
 exits with status 2.
 
-The currently accepted widgets are `workspaces` and `network`. The runnable
-example is [`examples/obar.toml`](examples/obar.toml);
+The currently accepted widgets are `workspaces` and `network`. The workspaces
+widget accepts `click = "activate"`, `scroll_up = "focus-prev"`, and
+`scroll_down = "focus-next"`; empty scroll values disable that direction. The
+runnable example is [`examples/obar.toml`](examples/obar.toml);
 [`examples/full.toml`](examples/full.toml) documents the target module set and
 is not accepted until those widgets land.
 

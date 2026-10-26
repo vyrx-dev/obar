@@ -167,7 +167,23 @@ bool parseSwaySuccess(std::string_view json) {
   }
 
   yyjson_val* root = yyjson_doc_get_root(document);
-  const bool success = yyjson_is_obj(root) && readBool(root, "success");
+  bool success = false;
+  if (yyjson_is_obj(root)) {
+    success = readBool(root, "success");
+  } else if (yyjson_is_arr(root)) {
+    yyjson_arr_iter iterator;
+    yyjson_arr_iter_init(root, &iterator);
+    bool any = false;
+    success = true;
+    while (yyjson_val* item = yyjson_arr_iter_next(&iterator)) {
+      any = true;
+      if (!yyjson_is_obj(item) || !readBool(item, "success")) {
+        success = false;
+        break;
+      }
+    }
+    success = success && any;
+  }
   yyjson_doc_free(document);
   return success;
 }

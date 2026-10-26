@@ -2,7 +2,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -11,6 +13,8 @@
 #include "services/compositor/workspace.h"
 
 namespace obar {
+
+struct SwayIpcFrame;
 
 class SwayBackend : public PollSource {
 public:
@@ -37,15 +41,20 @@ public:
     return connected_;
   }
 
+  bool activateWorkspace(const Workspace& workspace);
+  bool focusAdjacentWorkspace(bool forward);
+
 private:
-  enum class CommandPhase { Idle, AwaitWorkspaces, AwaitTree };
+  enum class CommandPhase { Idle, AwaitWorkspaces, AwaitTree, AwaitRunCommand };
 
   bool connectAndSubscribe();
   [[nodiscard]] std::vector<std::string> socketCandidates() const;
   void closeSockets();
   void scheduleReconnect();
   void handleDisconnect(const char* reason);
-  void pumpRefresh();
+  void pumpRequests();
+  void sendRunCommand(const std::string& command);
+  void handleRunCommandReply(const SwayIpcFrame& frame);
   void enqueueCommand(std::vector<char>& buffer, std::uint32_t type, std::string_view payload);
   void dispatchCommand(short revents);
   void dispatchEvent(short revents);
@@ -70,6 +79,9 @@ private:
   std::vector<char> command_write_buffer_;
   std::vector<char> event_read_buffer_;
   std::vector<char> event_write_buffer_;
+  std::deque<std::string> run_command_queue_;
+  std::optional<bool> pending_scroll_forward_;
+  std::string outstanding_command_;
   std::vector<Workspace> pending_workspaces_;
   std::vector<Workspace> workspaces_;
 };

@@ -17,8 +17,9 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 ## 2. Current status
 
 As of 2026-10-26: **research and design are complete; steps 1A, 1B, 1C, 1D,
-1E, and 1F are complete, including the 1B review-hardening fixes, the 1D IPC
-fixes, the 1E network hardening fixes, and the 1F config/layout fixes.**
+1E, 1F, and 1G are complete, including the 1B review-hardening fixes, the 1D
+IPC fixes, the 1E network hardening fixes, the 1F config/layout fixes, and the
+1G pointer input plus workspace click/scroll work.**
 The Nix dev shell, CMake skeleton, protocol generation, and a Wayland
 layer-shell bar now exist. The bar connects to Wayland, creates one
 bottom-anchored 28px layer surface on the top layer with an exclusive zone, and
@@ -77,11 +78,26 @@ left at 8px and right at width-8 with configured spacing. `application` uses
 the configured geometry/colors/font and network interval, and renders only the
 background if a configure arrives before the layout is ready.
 
-There are still no click/scroll actions, niri backend, hot reload, tooltips,
-bandwidth rates, other modules, multi-output display, fractional-scale
-handling, GL clipping/scissor, or per-widget padding/margins. The next step is
-1G: pointer input and workspace click/scroll. Phase 1 items such as logging,
-the single-instance lock, lint targets, and sanitizer presets remain pending.
+Step 1G adds pointer input and workspace click/scroll. `WaylandBackend` binds
+`wl_seat` (version 7), `wl_pointer`, and `wl_shm`, loads a cursor theme through
+libwayland-cursor, and accepts pointer events only for the bar surface. A
+missing shm global or cursor theme logs once and leaves input working without a
+custom cursor. `BarLayout` reuses one geometry/hit-test path for drawing,
+clicks, and scrolls; the workspaces widget activates a clicked workspace and
+maps vertical scroll to the previous/next workspace on the same output. The
+workspace config accepts only `click = "activate"`, `scroll_up =
+"focus-prev"`, and `scroll_down = "focus-next"`; empty scroll values disable a
+direction and other values are rejected. Sway sends serialized `RUN_COMMAND`
+requests with one reply outstanding, coalesces scroll direction, refreshes
+after each command, and clears queued work on disconnect. No shelling out and
+no arbitrary command strings.
+
+The niri backend, hot reload, tooltips, bandwidth rates, other modules,
+multi-output display, fractional-scale handling, GL clipping/scissor,
+per-widget padding/margins, network click, and hover styling are still
+missing. The next step is the niri workspace backend. Phase 1 items such as
+logging, the single-instance lock, lint targets, and sanitizer presets remain
+pending.
 
 Documents that exist:
 
@@ -177,7 +193,8 @@ obar/
 │   │                       # popup, seat, egl_surface
 │   ├── render/             # renderer, draw_list, texture_cache, shaders/
 │   ├── text/               # font_manager, text_layout, glyph_atlas
-│   ├── ui/                 # geometry, color, style, widget, label, icon, input
+│   ├── input/              # pointer input enums/events
+│   ├── ui/                 # geometry, color, style, widget, label, icon
 │   ├── bar/                # bar_manager, bar_surface, bar_layout, tooltip_manager
 │   ├── widgets/            # widget_factory + workspaces, clock, cpu, memory,
 │   │                       # temperature, disk, network, audio, battery, mpris,
@@ -237,14 +254,16 @@ covers only remaining per-widget tokens and validation details.
 
 ## 6. Current single next step
 
-**1F and its fixes are complete. The next step is 1G: pointer input and
-workspace click/scroll.** Future work must not assume hot reload, niri, other
-modules, bandwidth rates, tooltips, GL clipping/scissor, per-widget padding/
-margins, or fractional scaling already exist.
+**1F and its fixes plus 1G pointer input and workspace click/scroll are
+complete. The next step is the niri workspace backend.** Future work must not
+assume hot reload, niri, other modules, bandwidth rates, tooltips, GL
+clipping/scissor, per-widget padding/margins, or fractional scaling already
+exist.
 
 Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), 1D (sway
 workspaces plus the 1D IPC fixes), 1E (network/WiFi plus the 1E hardening
-fixes), and 1F (TOML config plus bar layout plus the 1F fixes) are complete.
+fixes), 1F (TOML config plus bar layout plus the 1F fixes), and 1G (pointer
+input plus workspace click/scroll) are complete.
 The remaining 1E caveat is synchronous sd-bus: up to six property calls per
 3-second refresh can cumulatively stall the Wayland thread for roughly 300 ms,
 so async/worker migration is required before adding more D-Bus services.
@@ -398,6 +417,35 @@ expected left/right positions and black below. With
 keys, clicks, tooltips, niri, other modules, bandwidth rates, multi-output,
 fractional scaling, GL clipping/scissor, or per-widget padding/margins.
 
+1G pointer input design: pointer events are accepted only on the bar's
+`wl_surface`; enter sets the themed `left_ptr` cursor when `wl_shm` and a cursor
+theme are available, and leave clears the inside state. Frame-delimited axis
+events use `axis_discrete` when present (seat v5+), otherwise accumulate the
+vertical axis and use a 200 ms direction debounce for compositors without
+frames. Horizontal axes are ignored. `BarLayout` shares measurement and
+hit-test geometry across drawing, click, and scroll dispatch, skips hidden
+sections, and tests center/right/left in that order. Workspace clicks send
+`workspace --no-auto-back-and-forth "<name>"` with backslashes and quotes
+escaped; empty, newline, and carriage-return names are rejected. The sway
+command socket carries the raw RUN_COMMAND payload with one request outstanding,
+refreshes workspaces after each command, and coalesces pending scroll direction.
+
+1G smoke test (nested headless sway, isolated runtime directory, system bus
+pointed at a missing socket): `WLR_LIBINPUT_NO_DEVICES=1` leaves the sway seat
+without pointer capability, so a temporary client using
+`zwlr_virtual_pointer_manager_v1` injected absolute motion, button, and axis
+events. With workspaces 1 and 2 kept alive by `foot` windows, a left click at
+x=10 on the bar (y=height-14) changed focus from 2 to 1; scroll down changed 1
+to 2 and scroll up changed 2 back to 1. Clicks on empty bar space and the
+network area caused no crash, and SIGTERM exited 0. The run logged only Mesa
+environment warnings and the expected missing-system-bus network fallback.
+`ctest` passes 6 tests.
+
+1G deferrals: no arbitrary click/scroll command strings, network click, hover
+styling, tooltips, hot reload, niri backend, new modules, multi-output,
+fractional scaling, GL clipping/scissor, or per-widget padding/margins. Cursor
+theme/size changes after startup are not watched.
+
 Environment caveats recorded during 1A/1B/1C/1D/1E/1F:
 
 - `github:NixOS/nixpkgs/nixos-26.11` does not exist upstream (only
@@ -424,7 +472,7 @@ Environment caveats recorded during 1A/1B/1C/1D/1E/1F:
   returns `org.freedesktop.DBus.Error.InvalidArgs`. The network helpers pass
   `"o"`, `"ao"`, and `"ay"` for object paths, device arrays, and SSID bytes.
 
-Then stop and update state before adding pointer input or the niri backend.
+Then stop and update state before adding the niri backend or other modules.
 
 The session's fine-grained build order is intentionally incremental:
 scaffolding → plain bar surface → workspaces → network/WiFi → config/layout →
@@ -474,6 +522,22 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-26 — 1G pointer input + workspace click/scroll — status: complete.
+  Added Wayland seat/pointer/shm/cursor handling with surface-filtered pointer
+  events; cursor theme loading is non-fatal when shm/theme/left_ptr is missing.
+  Added shared bar-layout hit testing and `Widget` click/scroll hooks. Workspace
+  left click sends a safe activation command; vertical scroll focuses the
+  previous/next workspace on the same output, with empty config values disabling
+  a direction. Added pure action helpers, tests, and sway array-shaped
+  `RUN_COMMAND` reply parsing. The sway backend now serializes RUN_COMMAND with
+  one reply outstanding, coalesces scroll direction, refreshes after commands,
+  and clears queued work on disconnect. Verified build, `ctest` (6 tests), and
+  nested headless sway with a temporary wlr virtual pointer: click focus 2->1,
+  scroll down 1->2, scroll up 2->1, empty/network-area clicks safe, SIGTERM 0.
+  No arbitrary command actions, network click, hover styling, hot reload, niri,
+  new modules, tooltips, multi-output, fractional scaling, or GL clipping.
+  Next: niri workspace backend.
 
 - 2026-10-26 — 1F fixes — status: complete. Gated sway/compositor and network
   initialization/registration on referenced widget types, took the minimum
