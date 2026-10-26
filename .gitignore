@@ -1,0 +1,17 @@
+# Local reference checkouts
+/noctalia/
+/Tide-Island-New/
+
+# Build output
+/build/
+/build-*/
+/result
+/result-*
+
+# Environment
+.direnv/
+
+# Editor and OS files
+*.swp
+*.swo
+.DS_Store
