@@ -1,0 +1,593 @@
+# Modules: Waybar to obar mapping
+
+Status: design draft. `obar` has no runtime code yet. This document maps the
+current Waybar 0.15.0 configuration in `~/.config/waybar/` to the proposed
+`obar` widget model. It is a behavior and data-source specification, not a
+promise of Waybar compatibility.
+
+The example configuration that accompanies this document is
+[`../examples/obar.toml`](../examples/obar.toml).
+
+## 1. Overview
+
+`obar` has one bar surface, one process, one event loop, and one TOML file. The
+module set is fixed and explicit: there is no plugin loader and no generic
+module graph.
+
+The most important simplification is workspaces. Waybar currently lists both
+`sway/workspaces` and `niri/workspaces` in `modules-left`; only the module for
+the running compositor renders. `obar` has a single `workspaces` widget with
+`backend = "auto"`. It selects niri or sway at startup, owns the appropriate IPC
+connection, and presents the same widget to the rest of the bar. Users do not
+write separate niri and sway workspace sections.
+
+The tray is the second deliberate simplification. Waybar uses
+`group/tray-drawer` plus `custom/expand` to make a chevron that opens a drawer.
+`obar` folds that into the native `tray` widget with `drawer = true` and
+`drawer_glyph = "❮"`. There is no general-purpose group abstraction in v1.
+
+## 2. Mapping table
+
+| Waybar module | obar widget type/name | Data source | Update strategy | Interactions | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `sway/workspaces` | `workspaces` (`type = "workspaces"`) | sway/i3 IPC: `GET_WORKSPACES`, `GET_TREE`, `workspace` and `window` events | Event-driven; no polling | Left click focuses a workspace; scroll focuses previous/next | Same widget as niri; `backend = "auto"`; `show_all_outputs = false`; `format = "{name}"` |
+| `niri/workspaces` | `workspaces` (`type = "workspaces"`) | niri event stream over `NIRI_SOCKET`: workspaces, activation, window, urgency events | Event-driven; persistent socket | Left click focuses a workspace; scroll focuses up/right | Same widget as sway; current explicit niri `msg action` commands become semantic scroll actions |
+| `mpris` | `media` (`type = "media"`) | sd-bus MPRIS: player list, `Metadata`, `PlaybackStatus`, `PropertiesChanged` | Event-driven signals; no polling | Left play/pause, middle previous, right next | `format = "{artist} • {title}"`; `max_length = 55`; paused opacity 0.4; stopped hidden |
+| `custom/screenrecording-indicator` | `screenrecording` (`type = "custom"`) | `~/Scripts/indicator-record` | Interval 2 s and `RTMIN+8` signal | Left click runs `~/Scripts/screenrecord` | JSON `text`/`tooltip`/`class`; `active` class uses the danger color; script stays in v1 |
+| `custom/last-updated` | `last-updated` (`type = "custom"`) | `~/Scripts/last-updated-nix` | Interval 1800 s and `RTMIN+8` signal | None in the current config | JSON `text`/`tooltip`/`class`; `ok`/`warning`/`critical` classes; script stays in v1 |
+| `cpu` | `cpu` (`type = "cpu"`) | `/proc/stat` through the shared system sampler | Interval 2 s; timers coalesced | Left click runs `foot -e btop` | `critical = 92`; tooltip enabled |
+| `temperature` | `temperature` (`type = "temperature"`) | sysfs thermal zone 0 or hwmon | Interval 5 s | None | `critical = 85`; tooltip disabled |
+| `memory` | `memory` (`type = "memory"`) | `/proc/meminfo` through the shared sampler | Interval 2 s; coalesced | Left click runs `foot -e btop` | Used/total in GiB; explicit tooltip format |
+| `disk` | `disk` (`type = "disk"`) | `statvfs` on `/` | Interval 30 s | Left click runs `foot -e btop` | Used percentage and free/total tooltip |
+| `network` | `network` (`type = "network"`) | NetworkManager D-Bus plus `/proc/net/dev` for rates | Interval 3 s plus NetworkManager signals | Left click runs `foot -e wifitui` | Wi-Fi, Ethernet, disconnected formats; bandwidth tooltip |
+| `pulseaudio` | `volume` (`type = "volume"`) | libpulse against the PipeWire/PulseAudio server | Event-driven sink/volume/mute events | Left `wiremix`, right `pamixer -t`, scroll 5% | Muted format; tooltip; no per-application mixer |
+| `battery` | `battery` (`type = "battery"`) | UPower over sd-bus | Event-driven UPower signals; 5 s fallback | Left click runs `~/Scripts/power-profile-menu` | Warning 20, critical 10; power tooltip; charging color |
+| `clock` | `clock` (`type = "clock"`) | System local time | Aligned to the next minute; no seconds | None in the current config | `format = "{:%H:%M}"`; `format_alt = "{:%a, %d %b %Y}"`; `tooltip = false` |
+| `tray` | `tray` (`type = "tray"`) | StatusNotifierItem over sd-bus; DBusMenu in Phase 5 | Event-driven SNI signals | Left click activates; chevron toggles drawer; right-click DBusMenu menus are Phase 5 and a known v1 limitation | `icon_size = 12`; `spacing = 4`; `drawer = true`; `drawer_glyph = "❮"` |
+| `custom/expand` + `group/tray-drawer` | Native tray drawer in `tray` | Internal tray drawer state | Event-driven | Click the chevron to open/close the drawer | No separate `expand` widget and no generic group; 200 ms transition retained |
+
+## 3. Workspaces
+
+### Current Waybar behavior
+
+- `modules-left` contains both `sway/workspaces` and `niri/workspaces`. Only the
+  module for the running compositor renders.
+- `sway/workspaces`: `all-outputs = false`, `disable-scroll = false`,
+  `format = "{name}"`, `on-click = "activate"`.
+- `niri/workspaces`: `on-scroll-down = "niri msg action
+  focus-column-right-or-first"` and `on-scroll-up = "niri msg action
+  focus-window-or-workspace-up"`.
+- CSS: workspace buttons use `#505050` by default; focused/active buttons use
+  background `#333333` and foreground `#a0a0a0`.
+
+### obar design
+
+- One `workspaces` widget. `backend = "auto"` chooses in this order: explicit
+  `niri`/`sway` setting, `NIRI_SOCKET`, `SWAYSOCK`. If neither socket exists, the
+  widget renders a disabled placeholder and logs a clear error.
+- `format = "{name}"`; `show_all_outputs = false`.
+- Click on a workspace focuses it. This is the equivalent of Waybar's
+  `on-click = "activate"`.
+- Waybar's `disable-scroll = false` is represented by providing `scroll_up` and
+  `scroll_down`; omitting both disables scrolling.
+- Scroll uses semantic actions `focus-prev` and `focus-next`. The niri backend
+  maps these to `focus-window-or-workspace-up` and
+  `focus-column-right-or-first`; the sway backend maps them to the equivalent
+  workspace focus actions. This lets one widget work on both compositors.
+  Explicit command strings remain possible for users who need them.
+- Styles are explicit fields rather than CSS selectors:
+  `active_background`, `active_color`, `occupied_color`, `empty_color`, and an
+  optional `urgent_color`.
+
+### Data sources
+
+niri:
+
+- Persistent socket at `NIRI_SOCKET`; the backend subscribes to the event
+  stream.
+- Initial request for workspaces and windows.
+- Relevant events include workspaces changed, workspace activated, workspace
+  urgency changed, window opened/changed, window closed, and window focus
+  changed.
+- Track workspace id, name, output, active/focused state, urgency, and whether
+  it has windows.
+
+sway:
+
+- i3 IPC socket at `SWAYSOCK`.
+- Initial `GET_WORKSPACES` and `GET_TREE`.
+- Subscribe to `workspace` and `window` events.
+- Track workspace name, output, focused state, and window count.
+- Use IPC commands for activation and scrolling; do not shell out per update.
+
+### States
+
+- Active: the focused workspace on this output.
+- Occupied: a non-focused workspace with at least one window.
+- Empty: a workspace with no windows.
+- Urgent: optional in v1; use the danger color if the compositor reports it.
+
+## 4. Media
+
+### Current Waybar behavior
+
+- `format = "{artist} • {title}"`.
+- `format-paused = "{artist} • {title}"`.
+- `format-stopped = ""` so the module disappears when playback is stopped.
+- `max-length = 55`.
+- Left click: `playerctl play-pause`.
+- Middle click: `playerctl previous`.
+- Right click: `playerctl next`.
+- CSS: `#mpris.paused { opacity: 0.4; }`.
+
+### obar mapping
+
+- Type `media`; data from MPRIS over sd-bus.
+- Player selection: prefer a `Playing` player, then a `Paused` player, then the
+  most recently active player. Ignore players with no usable metadata.
+- Subscribe to `PropertiesChanged` for metadata and playback status, and to
+  name-owner changes for the player list. No polling.
+- Format tokens: `{artist}`, `{title}`, `{status}`, `{player}`. The documented
+  subset is deliberately small.
+- `max_length` is a character count; truncate with an ellipsis. The current
+  config uses 55.
+- Paused opacity is 0.4. Stopped renders nothing when `format_stopped = ""`.
+- Clicks run the configured commands exactly as in Waybar; `playerctl` remains
+  an external dependency for these actions.
+- Album art, title scrolling, and a player picker are later work. Tooltips are
+  basic in v1 and are not configured in the current Waybar file.
+
+## 5. Custom command widgets
+
+`obar` does not have a plugin system. A custom widget is a command plus a timer,
+a format string, and optional state colors. It is not a persistent process, it
+does not run per frame, and it cannot load code into the bar.
+
+### Supported fields
+
+- `exec`: command to run. Execute through a shell so `~` and normal shell
+  quoting behave like the current scripts.
+- `interval`: seconds between runs. A missing or zero interval means run once at
+  startup and then only on signal. The current scripts use 2 s and 1800 s.
+- `return_type`: `"json"` or `"plain"`.
+  - JSON output accepts `text`, `tooltip`, and `class`.
+  - Plain output becomes the text; stderr is logged, not displayed.
+  - Unknown JSON keys are ignored.
+- `format`: a string containing `{text}`. `{}` is accepted as an alias for
+  Waybar familiarity. The current last-updated format is `  {}` in Waybar and
+  becomes `  {text}` in the draft.
+- `tooltip`: boolean. A JSON `tooltip` takes precedence over `tooltip_format`.
+- `class`/state: JSON `class` is split on whitespace; known tokens are `ok`,
+  `active`, `warning`, and `critical`. Unknown classes fall back to the normal
+  foreground color. The first known state wins.
+- `signal`: optional POSIX real-time signal offset. `signal = 8` means
+  `RTMIN+8`, matching Waybar's `signal` numbering. A signal triggers an immediate
+  refresh and is coalesced with the interval timer.
+- `click`, `middle_click`, `right_click`, `scroll_up`, `scroll_down`: commands
+  run on input. The custom widget does not interpret them.
+
+### Failure handling
+
+- Non-zero exit, timeout, or invalid JSON produces a visible disabled value
+  (`--` or an empty widget), logs the widget name and error, and does not crash
+  the bar.
+- A command timeout is required so a hung script cannot block the event loop.
+  The timeout should be configurable later; a small fixed default is enough for
+  v1.
+
+### Screen recording and last-updated scripts
+
+Both stay as scripts in v1. Native replacements are later and optional.
+
+`indicator-record`:
+
+- Checks whether `gpu-screen-recorder` is running.
+- Emits `{"text": "󰻂", "tooltip": "Stop recording", "class": "active"}` while
+  recording, otherwise `{"text": ""}`.
+- `screenrecord` starts/stops `gpu-screen-recorder`, then signals the bar with
+  `pkill -RTMIN+8 waybar`. For `obar`, that target must be changed to `obar`, or
+  the script should use a configurable signal command.
+- The `active` class maps to the danger color.
+
+`last-updated-nix`:
+
+- Reads the mtime of `/etc/nixos/flake.lock`.
+- Emits days since the last flake update, a class (`ok` under 7 days, `warning`
+  under 14 days, `critical` at 14 days or more), and a tooltip with the date.
+- A missing lock file emits `{"text":"?","class":"critical","tooltip":"no
+  flake.lock"}`.
+- The current format is a Nerd Font snowflake followed by the text; the draft
+  keeps that glyph and uses `{text}`.
+
+## 6. Tray and drawer
+
+### Current Waybar behavior
+
+- `group/tray-drawer` contains `custom/expand` and `tray`, is horizontal, and
+  uses a 200 ms drawer transition.
+- `custom/expand`: `format = "❮"`, `tooltip = false`.
+- `tray`: `icon-size = 12`, `spacing = 4`.
+- CSS: tray and expand use `padding: 0 4px`, `font-weight: 600`, opacity 1.
+
+### obar design
+
+- One `tray` widget with `icon_size = 12`, `spacing = 4`, `drawer = true`,
+  `drawer_glyph = "❮"`, `drawer_transition_ms = 200`, `hide_passive = true`,
+  and `drawer_tooltip = false`.
+- The chevron is part of the tray widget. There is no separate `expand` widget
+  and no generic `group` type in v1. `drawer_tooltip = false` preserves the
+  current `custom/expand` behavior.
+- Clicking the chevron toggles a drawer panel anchored to the bar edge. Tray
+  icons live in the drawer and left click activates an item. Right-click
+  DBusMenu menus, including submenus, are Phase 5 work and a documented v1
+  limitation.
+- Pinned items and hidden items can be added later. The current configuration
+  does not use them.
+
+### Why this is a deliberate simplification
+
+Waybar's group is a generic container that can hold arbitrary modules and has
+its own layout, drawer, and event semantics. `obar` needs exactly one drawer for
+the tray. Folding the chevron into the tray removes a generic abstraction, one
+widget instance, and one configuration section. If a real need for arbitrary
+groups appears later, it can be designed then; it should not be a v1 feature.
+
+### DBusMenu complexity and limitations
+
+- StatusNotifierItem tells the bar that an item exists; DBusMenu supplies the
+  actual menu. They are separate D-Bus interfaces and both can change at runtime.
+- Menus can contain submenus, separators, checkboxes, radio items, icons,
+  shortcuts, disabled items, and dynamically changing labels. Some applications
+  build menus lazily.
+- Menu positioning must account for bar position, monitor bounds, fractional
+  scale, and drawer anchoring.
+- v1 guarantees icons, left-click activation, and a drawer. It does not
+  implement DBusMenu: right-click menus, including submenus, are Phase 5 work
+  and are documented as a known v1 limitation. Menu icons, keyboard navigation,
+  and hover-expanded submenus remain later polish even after Phase 5.
+- If `org.kde.StatusNotifierWatcher` is unavailable, the tray shows a disabled
+  state and logs the reason. If an item registers after the bar starts, the
+  watcher signal must add it without a restart.
+- SVG tray icons are not guaranteed in v1. PNG/ARGB pixmaps and icon-theme
+  lookup come first; `librsvg` is optional and later.
+
+## 7. System widgets
+
+### CPU
+
+Current Waybar behavior:
+
+- `format = "cpu {usage}%"`.
+- `interval = 2`.
+- `on-click = "foot -e btop"`.
+- `states.critical = 92`.
+- `tooltip = true`.
+- CSS: `#cpu.critical` uses the danger color.
+
+obar mapping:
+
+- Read aggregate CPU counters from `/proc/stat` in the shared system sampler.
+- Usage is `100 * (delta_total - delta_idle) / delta_total`, clamped to 0-100
+  and displayed as an integer.
+- Poll every 2 s; coalesce with other 2 s widgets into one wakeup.
+- At 92% or above, use `critical_color`.
+- Left click runs `foot -e btop`.
+- The current config does not set a tooltip format, so Waybar's default applies.
+  `obar` is not required to match that default. The v1 tooltip shows the overall
+  usage in the documented format; per-core tooltips and history are later.
+
+### Temperature
+
+Current Waybar behavior:
+
+- `format = "{temperatureC}°C"`.
+- `interval = 5`.
+- `thermal-zone = 0`.
+- `critical-threshold = 85`.
+- `tooltip = false`.
+- CSS: `#temperature.critical` uses the danger color.
+
+obar mapping:
+
+- Read `/sys/class/thermal/thermal_zone0/temp` (millidegrees Celsius) or the
+  matching hwmon sensor. If the configured zone is missing, show a disabled
+  value and log it; do not guess silently.
+- Display an integer Celsius value.
+- Poll every 5 s.
+- At 85°C or above, use `critical_color`.
+- No tooltip and no click action in the current configuration.
+
+### Memory
+
+Current Waybar behavior:
+
+- `format = "mem {used:0.1f}gb"`.
+- `interval = 2`.
+- `on-click = "foot -e btop"`.
+- `tooltip-format = "{used:0.1f}G / {total:0.1f}G"`.
+
+obar mapping:
+
+- Read `MemTotal` and `MemAvailable` from `/proc/meminfo`; used is
+  `MemTotal - MemAvailable`.
+- Values are GiB (base 1024), displayed with one decimal.
+- The lowercase `gb` in the format is a literal label, not a unit conversion.
+  Keep it to preserve the current appearance.
+- Poll every 2 s; share the sampler with CPU.
+- Left click runs `foot -e btop`.
+- Tooltip is enabled with the explicit format above. Swap is not shown in v1.
+
+### Disk
+
+Current Waybar behavior:
+
+- `format = "disk {percentage_used}%"`.
+- `interval = 30`.
+- `on-click = "foot -e btop"`.
+- `path = "/"`.
+- `tooltip-format = "{used} / {total} ({percentage_free}% free)"`.
+
+obar mapping:
+
+- Use `statvfs` on the configured path.
+- `used = total - free`; `percentage_used = 100 * used / total`;
+  `percentage_free = 100 * free / total`.
+- Display used percentage as an integer.
+- Poll every 30 s.
+- Left click runs `foot -e btop`.
+- Tooltip uses humanized used/total sizes and the free percentage. A single
+  mount is enough for v1; a mount list or multiple disk widgets is later.
+
+### Network
+
+Current Waybar behavior:
+
+- `format-wifi = "wifi {essid}"`.
+- `format-ethernet = "eth {ifname}"`.
+- `format-disconnected = "wifi --"`.
+- `interval = 3`.
+- `on-click = "foot -e wifitui"`.
+- Wi-Fi tooltip: `{essid} ({frequency} GHz)\n⇣{bandwidthDownBytes}
+  ⇡{bandwidthUpBytes}`.
+- Ethernet tooltip: `⇣{bandwidthDownBytes}  ⇡{bandwidthUpBytes}`.
+- Disconnected tooltip: `Disconnected`.
+- CSS: `#network.disconnected` uses the danger color.
+
+obar mapping:
+
+- Primary backend: NetworkManager over D-Bus. Track the active connection type,
+  Wi-Fi SSID, interface name, and frequency.
+- Rates: sample `/proc/net/dev` for the active interface and compute bytes per
+  second over the interval. Coalesce with the 3 s timer.
+- Frequency: normalize to GHz. If the backend reports MHz, divide by 1000;
+  display one decimal.
+- Bandwidth: humanize with decimal SI units (`B/s`, `kB/s`, `MB/s`, `GB/s`).
+  The token names `{bandwidthDownBytes}` and `{bandwidthUpBytes}` are kept for
+  Waybar familiarity, but the rendered value is a rate, not a raw byte count.
+- Disconnected state uses `format_disconnected` and the danger color.
+- Left click runs `foot -e wifitui`.
+- Tooltips use the configured formats. `\n` is a literal newline.
+- NetworkManager is the primary source. If it is unavailable, v1 should show a
+  clear disconnected/unknown state rather than guessing. A read-only fallback
+  via `/sys/class/net` and `iw` is later work.
+- VPN, cellular, and per-interface selection are out of scope for v1.
+
+### Volume
+
+Current Waybar behavior:
+
+- `format = "vol {volume}%"`.
+- `format-muted = "vol muted"`.
+- `on-click = "foot -e wiremix"`.
+- `on-click-right = "pamixer -t"`.
+- `scroll-step = 5`.
+- `tooltip-format = "vol {volume}%"`.
+
+obar mapping:
+
+- Use libpulse against the default output sink. PipeWire's PulseAudio
+  compatibility server is the expected backend. The draft sets
+  `device = "output"`; input volume is later.
+- Subscribe to sink volume and mute events; no polling is required in the normal
+  case. A slow fallback poll can be added if a server does not emit events.
+- Display volume as an integer percentage and show `format_muted` when muted.
+- Scroll changes volume by 5 percentage points per step.
+- Left click runs `foot -e wiremix`; right click runs `pamixer -t` as configured.
+  These external tools remain the user's choice.
+- Tooltip uses `vol {volume}%`.
+- If the audio server is unavailable, show a disabled state and log it. No
+  per-application mixer in v1.
+
+### Battery
+
+Current Waybar behavior:
+
+- `format`, `format-charging`, `format-discharging`, and `format-plugged` are all
+  `bat {capacity}%`.
+- `interval = 5`.
+- `on-click = "~/Scripts/power-profile-menu"`.
+- `states.critical = 10`, `states.warning = 20`.
+- Charging tooltip: `{power:>1.0f}W↑ {capacity}%`.
+- Discharging tooltip: `{power:>1.0f}W↓ {capacity}%`.
+- CSS: warning uses `#7a8b6e`, charging uses `#8fa3ad`, critical uses `#6b3a3a`.
+
+obar mapping:
+
+- Use UPower over sd-bus. Track capacity, state, and energy/power rate.
+- Prefer UPower signals; keep a 5 s fallback refresh.
+- Display capacity as an integer percentage.
+- Warning at 20%, critical at 10%.
+- Color precedence: critical over charging over warning over normal. This
+  matches the effective order of the current CSS rules.
+- Tooltips use the configured charging/discharging formats.
+- Normalize `{power}` to absolute watts with one decimal; the arrows are
+  literal characters in the format. If UPower reports a signed rate, do not
+  print a negative wattage.
+- Left click runs `~/Scripts/power-profile-menu`.
+- If no battery is present, hide the widget. If UPower is unavailable, show a
+  disabled state and log it. Multiple batteries are later.
+
+### Clock
+
+Current Waybar behavior:
+
+- `format = "{:%H:%M}"`.
+- `format-alt = "{:%a, %d %b %Y}"`.
+- `tooltip = false`.
+- No explicit click action in the config.
+
+obar mapping:
+
+- Use the system local time and a documented `strftime` subset. No seconds.
+- Update at the next minute boundary, and immediately on timezone or clock
+  changes.
+- `format_alt` is available. Waybar may toggle it on click when no explicit
+  `on-click` is set; the draft leaves the binding unset because the current
+  config does not define one. This is an open schema choice.
+- `tooltip = false`.
+
+## 8. Data normalization and format tokens
+
+`obar` does not aim for exact Waybar format-token compatibility. It defines a
+small, documented subset. Unsupported tokens are logged and rendered literally
+or replaced with `--`, depending on the widget.
+
+### Format syntax
+
+- Plain tokens: `{name}`, `{usage}`, `{temperatureC}`.
+- Numeric precision: `{used:0.1f}`, `{power:>1.0f}`. Only fixed-point precision
+  and right alignment are supported in v1.
+- Clock: `{:%H:%M}` with `strftime` tokens such as `%H`, `%M`, `%a`, `%d`,
+  `%b`, `%Y`. Not every `strftime` extension is guaranteed.
+- Literal text, spaces, arrows, and unit suffixes are preserved.
+
+### Token table
+
+| Widget | Documented tokens | Notes |
+| --- | --- | --- |
+| `workspaces` | `{name}`, `{id}`, `{index}` | `{name}` is the default; output filtering is not a token |
+| `media` | `{artist}`, `{title}`, `{status}`, `{player}` | Missing metadata falls back to empty text or player name |
+| `custom` | `{text}`, `{}` | `{}` is an alias for `{text}` |
+| `cpu` | `{usage}` | Integer percent |
+| `temperature` | `{temperatureC}` | Integer degrees Celsius |
+| `memory` | `{used}`, `{total}`, `{percentage_used}`, `{percentage_free}` | GiB values; percentage tokens are integers |
+| `disk` | `{used}`, `{total}`, `{percentage_used}`, `{percentage_free}` | GiB values for used/total; percentages are integers |
+| `network` | `{essid}`, `{ifname}`, `{frequency}`, `{bandwidthDownBytes}`, `{bandwidthUpBytes}` | Frequency in GHz; bandwidth tokens render a humanized rate |
+| `volume` | `{volume}`, `{muted}` | Integer percent; `{muted}` is a boolean-like token |
+| `battery` | `{capacity}`, `{power}`, `{state}` | Capacity percent; power in watts with one decimal |
+| `clock` | `strftime` tokens | `{:%H:%M}` style |
+
+### Units
+
+- Memory: base-1024 GiB. The current format's lowercase `gb` is a literal label.
+- Disk: base-1024 GiB for used/total; percentages are integers.
+- Network: decimal SI for bandwidth (`1 kB/s = 1000 B/s`), not GiB. Frequency is
+  GHz with one decimal.
+- CPU: integer percent, clamped to 0-100.
+- Temperature: integer degrees Celsius.
+- Battery power: watts, one decimal, absolute value; the format supplies the
+  charging/discharging arrow.
+- Volume: integer percent, 0-100 in v1.
+- Clock: local time, no seconds unless a format explicitly includes `%S`.
+
+## 9. Styling model
+
+The schema uses a small set of fields, not CSS.
+
+Global colors:
+
+```toml
+[colors]
+background = "#121212"
+foreground = "#d0d0d0"
+warning = "#7a8b6e"
+danger = "#6b3a3a"
+charging = "#8fa3ad"
+workspace_active_bg = "#333333"
+workspace_occupied = "#a0a0a0"
+workspace_empty = "#505050"
+```
+
+Per-widget fields:
+
+- `color`, `background`
+- `padding`, `margin` (uniform pixel values in the draft)
+- `font_weight`
+- `warning_threshold`, `critical_threshold`
+- `warning_color`, `critical_color`, `charging_color`, `active_color`,
+  `disconnected_color`
+- `paused_opacity`
+- Workspace-specific: `active_background`, `active_color`, `occupied_color`,
+  `empty_color`
+
+The current CSS gives the grouped text widgets `margin: 2px 2px 0 0`,
+`padding: 2px 6px`, and `font-weight: 600`; the draft approximates this with
+`padding = 6`, `margin = 2`, and `font_weight = 600`. The asymmetric CPU and
+temperature padding that visually groups them is not modeled yet. Tray and
+expand use `padding: 0 4px`; the draft uses `padding = 4` for the tray.
+
+There is no CSS selector engine, gradient engine, or arbitrary style parser in
+v1. Tooltip colors come from the global background and foreground. Rounded
+corners, per-edge padding, and richer tooltip theming are later work.
+
+## 10. MVP vs later
+
+| Capability | MVP | Later / optional |
+| --- | --- | --- |
+| Bar surface | Bottom/top, height, exclusive zone, spacing, font, left/center/right groups | Animations, auto-hide, margins UI |
+| Multi-monitor and fractional scale | Correct layout and scale-aware text | Per-monitor overrides beyond the basics |
+| Workspaces | One auto-backend widget, niri/sway events, click/scroll, active/occupied/empty colors | Urgent styling, output filtering UI, workspace icons |
+| Clock | `format`, `format_alt`, no seconds, tooltip off | Seconds, timezones, calendar popup |
+| CPU | Usage, 2 s interval, critical 92, click btop, basic tooltip | Per-core tooltip, graphs, history |
+| Temperature | Thermal zone 0, 5 s interval, critical 85, no tooltip | Sensor picker UI, multiple sensors |
+| Memory | Used/total GiB, 2 s interval, click btop, tooltip | Swap, per-process detail |
+| Disk | One path, 30 s interval, percentage, free/total tooltip, click btop | Mount list, multiple disks |
+| Network | Wi-Fi/Ethernet/disconnected, SSID/interface, rates, 3 s interval, click wifitui, tooltip | VPN/cellular, backend fallback, interface picker |
+| Volume | Output volume/mute, scroll 5, click wiremix, right-click pamixer, tooltip | Per-application mixer, input volume |
+| Battery | Capacity, state, power tooltip, thresholds, colors, click power menu | Multiple batteries, charge limits |
+| Media | Artist/title, paused opacity, stopped hidden, max length 55, click/middle/right actions | Album art, title scrolling, player picker |
+| Custom widgets | `exec`, interval, JSON/plain, `{text}`, tooltip, class/state, signal refresh, clicks | Native screen-recording and last-updated widgets |
+| Tray | Icons, left-click activate, drawer chevron, explicit no-menu limitation | Phase 5 DBusMenu menus including submenus; menu icons, keyboard navigation, SVG icons, pinning |
+| Tooltips | Basic tooltips for modules that request them | Rich multi-line/per-core tooltips and hover timing |
+| Config | One TOML file, explicit widget types, hot reload | GUI settings, migration tools |
+| Styling | Global colors and simple per-widget fields | Gradients, borders, radius engine, CSS compatibility |
+| Graphs/history | None | CPU/memory/network graphs |
+
+## 11. Known gaps and risks
+
+| Gap or risk | Impact | Draft handling |
+| --- | --- | --- |
+| Exact Waybar format-token compatibility | Medium | Not a goal. Documented subset in section 8; unsupported tokens are logged or rendered literally. |
+| Network backend differences | Medium | NetworkManager is primary. iwd, wpa_supplicant, VPN, and cellular behavior may differ or be absent; fallback is later. |
+| Frequency availability | Low | Some backends do not report frequency. Omit the parenthetical or show unknown; do not fabricate a value. |
+| UPower availability | Medium | No battery hides the widget; no UPower shows a disabled state and logs it. |
+| Audio server availability | Medium | No PulseAudio/PipeWire shows a disabled state and logs it. |
+| Tray DBusMenu complexity | High | v1 guarantees icons, activation, and a drawer; right-click DBusMenu menus including submenus are Phase 5 and an explicit known v1 limitation. |
+| Tray SVG icons | Medium | PNG/ARGB and icon-theme lookup first; optional `librsvg` later. Symbolic icon recoloring is later. |
+| Custom script JSON compatibility | Medium | Only `text`, `tooltip`, and `class` are interpreted. Extra keys are ignored. |
+| Custom script signal target | Medium | Current scripts signal `waybar`; they must signal `obar` or use a configurable command. Documented in section 5. |
+| Niri IPC changes | Medium | Keep all niri details in one backend; widgets see a normalized workspace model. |
+| Sway IPC differences | Low | Keep all sway details in one backend; use semantic actions where possible. |
+| Thermal zone numbering | Medium | `thermal_zone = 0` is explicit. Missing sensors show a disabled value; hwmon fallback is later. |
+| Glyph and font availability | Medium | Nerd Font glyphs in the current config may be missing. The bar should fall back visibly, not render boxes silently. |
+| Multiple batteries / desktops | Low | v1 assumes one system battery. Hide or disable when none is present. |
+| Per-edge CSS layout | Low | The draft uses uniform padding/margin. Exact CPU/temperature grouping and tooltip padding are later. |
+| Memory target | Medium | Measure the vertical slice before adding all modules; do not assume the target is met. |
+| License contamination | High | No Tide GPL code or text is used. Noctalia is an MIT design reference only where noted. |
+
+## 12. Example configuration
+
+The example in [`../examples/obar.toml`](../examples/obar.toml) mirrors the
+current Waybar setup. It uses the final `[bar.main]`, `[colors]`, and
+`[widget.<name>]` schema documented in
+[`ARCHITECTURE.md`](ARCHITECTURE.md) section 9; remaining per-widget token
+details are tracked by P-004. In particular:
+
+- Workspace scroll actions are semantic (`focus-prev`/`focus-next`) rather than
+  the current explicit niri commands, so one widget can serve both compositors.
+- Custom formats use `{text}`; `{}` remains an accepted alias.
+- Clock `format_alt` is present but not bound to a click action, matching the
+  absence of an explicit `on-click` in the current Waybar config.
+- Tray drawer behavior is native to the tray widget; there is no `expand`
+  widget.
+- Per-edge padding and exact CSS layout are not modeled.

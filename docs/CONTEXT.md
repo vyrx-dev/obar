@@ -1,0 +1,239 @@
+# Context
+
+Single handoff/state file for a long implementation session. Read this first,
+then [`PROGRESS.md`](PROGRESS.md) for the detailed phases and measurement gates.
+Update this file and `PROGRESS.md` before starting and after finishing each step.
+
+## 1. Identity and goal
+
+`obar` is one native Wayland bar for **niri** and **sway**. It is C++23 built
+with Clang, configured by one TOML file, rendered with direct EGL/GLES3, and
+designed for low idle memory. It is MIT-licensed, single-process, and has no
+plugins. It reproduces the user's Waybar module set and daily interactions
+without GTK/Qt/QML/JavaScript, a CSS engine, or Waybar config compatibility.
+
+Linux + Wayland only. One binary, one config file, explicit compiled widgets.
+
+## 2. Current status
+
+As of 2026-10-26: **research and design are complete; implementation has not
+started. Phase 1 is not started.** There is no source tree, build system, tests,
+or runtime code.
+
+Documents that exist:
+
+- `README.md` — project summary, goals, non-goals, docs map, license rules.
+- `docs/REQUIREMENTS.md` — source of truth for scope (FR-1..FR-23, NFR-1..NFR-8).
+- `docs/RESEARCH.md` — Waybar baseline, Tide/Noctalia findings, stack rationale.
+- `docs/ARCHITECTURE.md` — proposed process, loop, renderer, text, UI, services.
+- `docs/DECISIONS.md` — accepted decisions D-001..D-013, pending P-002..P-009.
+- `docs/MODULES.md` — Waybar-to-obar mapping, data sources, tokens, behavior.
+- `docs/PROGRESS.md` — ordered phases, gates, status log, next action.
+- `examples/obar.toml` — example config mirroring the current Waybar setup (canonical schema example).
+- `docs/CONTEXT.md` — this handoff/state file.
+
+`PROGRESS.md` is authoritative for phase details and measurement gates. This
+file is authoritative for the current handoff state and the immediate next step.
+
+## 3. Accepted architecture
+
+- **Process model:** one process and one main thread own Wayland, EGL/GLES,
+  text, widgets, config, and services. One sampler thread reads `/proc`,
+  hwmon/sysfs, and `statvfs`; configured commands/actions are short-lived child
+  processes. No helper daemon or IPC service.
+- **Event loop:** one blocking `poll` loop. Every source exposes an fd:
+  Wayland, `timerfd`, `inotify`, sd-bus, niri/sway IPC, `signalfd`, sampler
+  `eventfd`, and child pipes. Timers are coalesced; no idle frame loop.
+- **Renderer:** direct EGL + GLES3, one context/surface per output, vsync.
+  Two pipelines: colored rect/rounded-rect and textured quad. A draw list is
+  reused between frames; v1 damages the full surface and redraws only when
+  dirty.
+- **Scaling:** `wp_fractional_scale_v1` + `wp_viewporter` from day one, with
+  integer-scale fallback. Scale changes invalidate layout and text caches.
+- **Text:** FreeType + HarfBuzz + Fontconfig. Glyph atlas and cached text
+  layouts keyed by font, size, and scale. No Pango/Cairo.
+- **Widgets:** explicit compiled C++ types selected by `type`; lifecycle is
+  `create` / `measure` / `layout` / `update` / `draw` / `input`. No plugin
+  loader, dynamic registry, generic group, or scene graph.
+- **Bar layout:** one layer-shell surface per output, configured edge/height/
+  exclusive zone, left/center/right sections, fixed spacing. Tooltip, drawer,
+  and menu surfaces exist only while visible.
+- **Config:** one TOML file parsed with `toml++`, using the final
+  `[bar.main]`, `[colors]`, and `[widget.<name>]` tables with snake_case keys
+  (schema documented once in `ARCHITECTURE.md` section 9). Typed validation with
+  file/line errors, `inotify` reload, and keep-last-good-config on failure.
+  Widgets are named and referenced from section lists.
+- **Services:** immutable snapshots plus change callbacks. One shared
+  `SystemMonitor`; UPower over sd-bus; NetworkManager over sd-bus plus
+  `/proc/net/dev` rates; libpulse audio; MPRIS over sd-bus; SNI tray (DBusMenu
+  in Phase 5); custom commands via fork/exec, pipes, and timeouts.
+- **Compositor backends:** `CompositorPlatform` isolates details. Native niri
+  event stream and native sway/i3 IPC (workspace/window subscriptions). No
+  per-update shelling out to `niri msg`/`swaymsg`. Unknown compositor disables
+  workspaces but the bar still renders.
+- **Tray:** v1 ships SNI icons, left-click activate, and a native on-demand
+  drawer owned by `TrayWidget`. Right-click DBusMenu menus, including submenus,
+  are Phase 5 and a documented v1 limitation. No generic group. SVG and deep
+  keyboard navigation are later.
+- **Licensing:** project is MIT. Tide Island is GPL-3.0 and is ideas-only: no
+  source, shaders, snippets, or data may be copied. Noctalia is MIT; any code
+  reuse keeps its notice and is recorded in `NOTICE`/`CREDITS`. Every dependency
+  license is listed before release.
+- **Build:** CMake + Ninja + Clang, C++23, warnings enabled. Targets `obar`,
+  `obar_core` (static library), `obar_tests`. `wayland-scanner` generates
+  protocol code from `protocols/*.xml` at build time. Nix flake provides the
+  reproducible dev shell and package.
+- **Verification:** unit tests, golden config tests, and a manual niri/sway
+  matrix. Measure PSS/RSS/CPU/startup and enforce gates G1..G9 in
+  `PROGRESS.md`. Memory targets are validated by measurement, not assumed.
+- **Scope:** niri and sway on Linux/Wayland only. No shell features beyond the
+  bar; no GTK/Qt/QML/JS, no CSS parser, no Waybar JSON/CSS compatibility.
+
+## 4. Proposed file tree (short)
+
+Full detail and file-level contents are in `ARCHITECTURE.md` section 2.
+
+```text
+obar/
+├── CMakeLists.txt
+├── CMakePresets.json
+├── flake.nix
+├── flake.lock
+├── NOTICE
+├── protocols/              # layer-shell, fractional-scale, viewporter, xdg-shell XML
+├── nix/                    # package.nix, dev-shell.nix
+├── src/
+│   ├── main.cpp
+│   ├── app/                # application, event_loop, poll_source, timer_queue
+│   ├── platform/wayland/   # connection, registry, output, layer_surface,
+│   │                       # popup, seat, egl_surface
+│   ├── render/             # renderer, draw_list, texture_cache, shaders/
+│   ├── text/               # font_manager, text_layout, glyph_atlas
+│   ├── ui/                 # geometry, color, style, widget, label, icon, input
+│   ├── bar/                # bar_manager, bar_surface, bar_layout, tooltip_manager
+│   ├── widgets/            # widget_factory + workspaces, clock, cpu, memory,
+│   │                       # temperature, disk, network, audio, battery, mpris,
+│   │                       # tray, custom_command
+│   ├── services/           # service, system_monitor, upower, audio, network,
+│   │                       # mpris, tray, custom_command, compositor/
+│   ├── config/             # config, schema, load, validate, watch
+│   └── util/               # log, fd, proc, json, exec
+├── tests/                  # unit/, config/, fixtures/
+├── scripts/measure-memory.sh
+├── examples/obar.toml
+└── docs/
+```
+
+Build targets: `obar` (thin `main.cpp`), `obar_core` (all testable
+implementation), `obar_tests`.
+
+## 5. Decisions
+
+Confirmed (see `DECISIONS.md` for context/consequences):
+
+- **D-001** C++23 with Clang.
+- **D-002** TOML config with the `[bar.main]` / `[colors]` /
+  `[widget.<name>]` snake_case schema (documented in `ARCHITECTURE.md` section
+  9); no Waybar compatibility.
+- **D-003** Direct EGL/GLES3; sokol only if the direct path stalls.
+- **D-004** FreeType + HarfBuzz + Fontconfig; no Pango/Cairo.
+- **D-005** One process, one poll loop, one sampler thread.
+- **D-006** niri + sway only, with native backends.
+- **D-007** No plugin system; custom commands are the only extension point.
+- **D-008** Tray drawer is native to `TrayWidget`; no generic group.
+- **D-009** MIT; Tide ideas-only; Noctalia attributed reuse.
+- **D-010** Dependency set (Wayland/EGL/GLES, FreeType/HarfBuzz/Fontconfig,
+  sd-bus, libpulse, toml++, yyjson, stb_image, optional librsvg, Catch2).
+- **D-011** Unit + golden + manual + measurement verification.
+- **D-012** CMake + Nix flake/dev shell.
+- **D-013** v1 tray scope is icons, left-click activation, and drawer;
+  right-click DBusMenu menus (including submenus) are Phase 5 and a documented
+  v1 limitation.
+
+Pending (provisional positions are in `DECISIONS.md`):
+
+- **P-002** Tooltip scope in v1.
+- **P-003** Memory target validation.
+- **P-004** Remaining config details (optional bar geometry, per-widget
+  tokens, validation).
+- **P-005** Renderer fallback to sokol.
+- **P-006** Final project name.
+- **P-007** Custom-command JSON compatibility.
+- **P-008** SVG tray icons.
+- **P-009** Network backend fallback.
+
+The config schema is no longer an inconsistency: the final table and key shape
+is fixed by D-002 and documented once in `ARCHITECTURE.md` section 9. P-004
+covers only remaining per-widget tokens and validation details.
+
+## 6. Current single next step
+
+**Phase 1 scaffolding only: Nix dev shell + CMake + protocol generation +
+buildable empty binary.** Do not start the bar or any widget in this step.
+
+Baby steps, in order:
+
+1. Add `flake.nix` (and `flake.lock`) with a dev shell containing Clang, CMake,
+   Ninja, pkg-config, Wayland/Wayland protocols, EGL/GLES headers, FreeType,
+   HarfBuzz, Fontconfig, libsystemd/elogind, libpulse, toml++, yyjson, Catch2,
+   clang-tools, and a formatter. Verify the tools and pkg-config modules inside
+   `nix develop`.
+2. Add `CMakeLists.txt` and `CMakePresets.json` for C++23, warnings, debug,
+   release, and sanitizer presets. Create `obar`, `obar_core`, and
+   `obar_tests` targets with a minimal `main.cpp` supporting `--help` and
+   `--version`.
+3. Add `protocols/*.xml` and `wayland-scanner` generation for layer-shell,
+   fractional-scale, viewporter, and xdg-shell. This only needs to generate and
+   compile; it does not need to connect to Wayland yet.
+4. Build inside `nix develop`, run `obar --version`, and confirm the empty
+   binary exits cleanly. Update `PROGRESS.md` and this file before moving on.
+
+Only after this gate passes: implement the **minimal layer-shell bar surface**
+(Phase 2.1/2.2: one output, background clear, no modules). Then stop and
+re-measure/update state before workspaces.
+
+The session's fine-grained build order is intentionally incremental:
+scaffolding → plain bar surface → workspaces → network/WiFi → remaining modules.
+Each feature step includes only the loop/config support it needs. These step
+numbers are not the coarse phase numbers in `PROGRESS.md`; the phases remain the
+authoritative detailed plan and are not renumbered here.
+
+## 7. Working rules for this session
+
+1. Use subagents for work where a task can be delegated or parallelized.
+2. Update `docs/CONTEXT.md` and `docs/PROGRESS.md` before starting and after
+   finishing each step. Record what actually changed; do not mark future work
+   done.
+3. One small change at a time. Keep each step reviewable and reversible.
+4. Every step must compile. Do not leave the tree unbuildable between steps.
+5. Run the existing tests/checks for each step; add a focused check when the
+   step introduces testable logic.
+6. Measure memory (PSS/RSS) and idle CPU at the gates in `PROGRESS.md`, not by
+   guesswork. Record date, compositor, scale, and config.
+7. Never copy Tide island GPL source, shaders, snippets, or data. Study ideas,
+   then implement clean-room. Review diffs for accidental copying.
+8. Noctalia is MIT; if any code is reused, keep the copyright notice and record
+   attribution in `NOTICE`/`CREDITS`.
+9. No scope creep. New ideas go to the parking lot in `PROGRESS.md`, not into
+   the current step.
+10. Do not commit unless the user explicitly asks. Keep documentation and code
+    changes separate when committing is requested.
+11. Keep docs consistent. If implementation teaches something that changes the
+    plan, update the docs and the decision log rather than silently diverging.
+
+## 8. Do not do yet
+
+- **Workspaces:** step 3 in the fine-grained order, after the plain bar surface
+  renders and its supporting loop/config work is in place. This is Phase 4.2 in
+  `PROGRESS.md`; do not start it now.
+- **Network/WiFi:** step 4, after workspaces.
+- **Tray and tooltips:** later, after the core module set. The v1 tray is icons,
+  left-click activation, and the drawer; right-click DBusMenu menus, including
+  submenus, are Phase 5. SVG is later.
+- **Config system / hot reload / clock / other modules:** not part of the first
+  scaffolding or the first plain bar surface unless the step explicitly says so.
+- **No launcher, control center, notifications, lock screen, OSDs, dock,
+  calendar, weather, clipboard, or GUI settings.**
+- **No plugin system, Lua/Luau runtime, scripting layer, or plugin API.**
+- **No extra compositors:** no Hyprland, KDE, dwl, labwc, or generic Wayland
+  shell support.

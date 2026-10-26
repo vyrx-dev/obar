@@ -1,0 +1,49 @@
+# obar
+
+A small, native Wayland bar for **niri** and **sway**.
+
+`obar` is meant to be the bar I actually want: the same modules as my Waybar
+setup, but with one process, no GTK/Qt, no JavaScript/QML runtime, no plugin
+system, and no continuous animation loop when nothing is happening.
+
+**Status: research and design.** There is no runtime code yet. The documents in
+`docs/` define the requirements, the research findings, the proposed
+architecture, and the implementation plan.
+
+## Goals
+
+- Reproduce the module set and daily behavior of my Waybar configuration.
+- Run on niri and sway only.
+- Stay responsive and smooth while using less memory than a GTK-based bar.
+- Be small enough that one person can understand and maintain it.
+- Be publishable as a straightforward MIT-licensed setup for people with a
+  similar niri/sway desktop.
+
+## Non-goals
+
+- A full desktop shell, launcher, notification daemon, lock screen, or dock.
+- Hyprland, KDE, dwl, or every other compositor.
+- A plugin API, Lua/Luau runtime, or general-purpose scripting layer.
+- 1:1 compatibility with Waybar's JSON/CSS configuration.
+- GTK, Qt, QML, JavaScript, web views, or a CSS engine.
+
+## Documentation
+
+| File | Purpose |
+| --- | --- |
+| [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) | What the bar must do, for whom, and what it must not do |
+| [`docs/RESEARCH.md`](docs/RESEARCH.md) | What Waybar, Tide Island, and Noctalia do; what to reuse, avoid, and license |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Proposed process, event loop, renderer, UI, services, and file layout |
+| [`docs/MODULES.md`](docs/MODULES.md) | Waybar-to-obar module mapping, data sources, and example config |
+| [`docs/DECISIONS.md`](docs/DECISIONS.md) | Accepted and pending architecture decisions |
+| [`docs/PROGRESS.md`](docs/PROGRESS.md) | Small, ordered implementation steps and current status |
+| [`docs/CONTEXT.md`](docs/CONTEXT.md) | Handoff/state file and immediate next step |
+| [`examples/obar.toml`](examples/obar.toml) | Example configuration that mirrors the current Waybar setup |
+
+## License
+
+MIT. See [`LICENSE`](LICENSE).
+
+Tide Island is GPL-3.0, so it is used as a design reference only. No Tide source
+code may be copied into this MIT project. Noctalia is MIT and may be reused with
+attribution where it makes sense.

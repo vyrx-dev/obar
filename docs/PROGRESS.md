@@ -1,0 +1,748 @@
+# Progress
+
+This file is the implementation plan and the honest status log for `obar`.
+It is for one maintainer working in small, reversible steps. Each step should
+leave the tree buildable and verifiable before the next step starts.
+
+Source of truth for scope is [`REQUIREMENTS.md`](REQUIREMENTS.md). If a task
+here conflicts with the non-goals there, the task is wrong.
+
+## Status summary
+
+| Phase | Scope | State | Exit gate |
+| --- | --- | --- | --- |
+| 0 | Research and design | Complete | Requirements, research, architecture, decisions, module map, and draft config are written and reviewed |
+| 1 | Scaffolding and dev environment | Not started | Clean build and test run from the Nix dev shell |
+| 2 | Vertical slice | Not started | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
+| 3 | Config, event loop, hot reload | Not started | TOML loads, poll loop idles, reload and shutdown are clean |
+| 4 | Modules | Not started | Every required module works on both compositors |
+| 5 | Interactions and polish | Not started | Clicks, scale, multi-monitor, and tray menus pass acceptance checks |
+| 6 | Packaging and release | Not started | Tagged release with package, docs, notices, and measurements |
+
+No runtime code exists. Do not describe any phase below as done until its
+checklist and exit criteria are both satisfied.
+
+## Current status
+
+As of 2026-10-26, research and design are complete and implementation has not
+started. **Phase 1 is not started.** There is no source tree, build system,
+tests, or runtime behavior yet.
+
+Done:
+
+- [x] `README.md` describes goals, non-goals, docs map, and license rules.
+- [x] [`REQUIREMENTS.md`](REQUIREMENTS.md) defines users, functional and
+      non-functional requirements, out-of-scope items, acceptance criteria, and
+      open questions.
+- [x] [`RESEARCH.md`](RESEARCH.md) records the Waybar baseline, Tide Island and
+      Noctalia findings, reuse/avoid decisions, dependency plan, risks, and the
+      C++23/Clang/CMake recommendation.
+- [x] [`ARCHITECTURE.md`](ARCHITECTURE.md) now exists and defines the process
+      model, poll loop, renderer, text stack, widget lifecycle, services, and
+      file layout.
+- [x] [`DECISIONS.md`](DECISIONS.md) now exists with accepted decisions
+      D-001..D-013 and pending decisions P-002..P-009; P-001 was resolved by
+      D-013.
+- [x] [`MODULES.md`](MODULES.md) now exists with the Waybar-to-obar mapping,
+      data sources, tokens, and behavior.
+- [x] [`examples/obar.toml`](../examples/obar.toml) now exists as the draft
+      configuration matching the current Waybar setup.
+- [x] [`CONTEXT.md`](CONTEXT.md) now exists as the implementation handoff and
+      state file.
+- [x] `LICENSE` is MIT (copyright 2026 vyrx-dev).
+- [x] License constraints are written down: no Tide GPL source, Noctalia MIT
+      reuse only with attribution.
+
+Not done yet:
+
+- [ ] No source tree, build system, tests, or runtime behavior exists.
+- [ ] Phase 1 scaffolding (Nix dev shell, CMake, protocol generation, buildable
+      empty binary) has not started.
+
+## Working rules
+
+1. One small change at a time. A step should be reviewable in one sitting.
+2. Every step must compile and have a way to verify it. No "will test later".
+3. Never mix a refactor with a feature. Land them as separate steps.
+4. Update this file when a step is completed. Record what changed and what was
+   measured. If a step is abandoned, say so instead of deleting the history.
+5. Benchmark after every major step (end of each phase, plus any change to
+   rendering, fonts, polling, or services). Record idle PSS, RSS, CPU, and
+   startup time in the measurement log below.
+6. Do not copy Tide Island source. It is GPL-3.0. Study ideas, then write the
+   implementation clean-room. Review diffs for accidental copied code.
+7. Noctalia is MIT. If code is reused, keep the copyright notice and add the
+   attribution to `NOTICE`/`CREDITS` in Phase 6.
+8. Stay inside the `REQUIREMENTS.md` non-goals. New scope goes to the parking
+   lot, not into the current phase.
+9. Prefer deleting code over adding a generic abstraction. There is no plugin
+   system and no compatibility layer.
+10. Keep diagnostics boring: one log format, module names in every message, no
+    silent failures.
+
+### Definition of done for each step
+
+A step is done only when all of the following are true:
+
+- [ ] It builds with the documented command in the Nix dev shell.
+- [ ] Its tests, if any, pass; manual verification is written down if there are
+      no tests.
+- [ ] It does not regress an existing acceptance check.
+- [ ] Memory/CPU impact is checked when the step touches a hot path or adds a
+      service.
+- [ ] `PROGRESS.md` is updated.
+
+## Measurement gates
+
+These gates turn NFR-1 and NFR-2 into pass/fail checks. The Waybar 0.15.0
+baseline from `RESEARCH.md` is **79.8 MB RSS / 40.7 MB PSS** (USS 33.0 MB) on
+sway with the full module set. That is the number to beat.
+
+Measure on the reference machine, with the bar configured for the full module
+set, after at least 5 minutes of idle time. Use `smem -P obar` for PSS and
+`/proc/PID/status` or `ps` for RSS. Use `pidstat -p PID 60 5` or `/proc/PID/stat`
+over 5 minutes for CPU. Report all numbers with the date, compositor, and config
+used.
+
+| Gate | When | Pass | Fail action |
+| --- | --- | --- | --- |
+| G1 Slice memory | End of Phase 2 | PSS <= 20 MB and RSS <= 35 MB for one output with background, text, and clock | Stop adding modules; profile fonts, textures, and renderer |
+| G2 Slice idle CPU | End of Phase 2 | < 0.1% of one core over 5 idle minutes | Find the wakeup or redraw source before continuing |
+| G3 Slice leaks | End of Phase 2 | 8-hour idle run: PSS growth < 1 MB after the 5-minute mark, fd count stable, no compositor errors | Fix before Phase 3 |
+| G4 Full-set memory | End of Phase 4 | PSS < 30 MB and RSS < 50 MB idle with the full module set (NFR-1) | Trim caches, threads, and retained textures; revise target only with data |
+| G5 Full-set idle CPU | End of Phase 4 | < 0.3% of one core idle (NFR-2) | Coalesce timers, remove polling, remove idle redraws |
+| G6 Input latency | End of Phase 5 | Visible response within one frame at 60 Hz (<= 16.7 ms) | Profile event dispatch and redraw path |
+| G7 Startup | End of Phase 5 | Visible bar within 200 ms on the reference machine (NFR-4) | Profile font loading and config parse |
+| G8 Compatibility | End of Phase 5 | No GTK/Qt/QML/JS/web view linked or run at runtime (NFR-5) | Remove the dependency or stop the release |
+| G9 License | End of Phase 6 | No Tide GPL code; Noctalia reuse attributed; all dependency licenses listed | Do not tag the release |
+
+A failed gate is not a reason to change the target quietly. Either fix the
+cause, or record the measured result and an explicit decision to revise NFR-1
+or NFR-2 in `DECISIONS.md`.
+
+### Measurement log
+
+| Date | Build/commit | Compositor | Scenario | RSS | PSS | Idle CPU | Startup | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-10-26 | Waybar 0.15.0 | sway | baseline, full set | 79.8 MB | 40.7 MB | not measured | not measured | USS 33.0 MB, from `RESEARCH.md` |
+
+Add a row per major step. Do not overwrite old rows.
+
+## Phase 0: Research and design
+
+Goal: decide what to build and write it down before writing code.
+
+- [x] Read the live Waybar configuration and record the module set.
+- [x] Measure the Waybar baseline (RSS/PSS/USS).
+- [x] Study Tide Island's Wayland/EGL/text approach and license.
+- [x] Study Noctalia's widget/service/event-loop approach and license.
+- [x] Decide language and stack: C++23, Clang, CMake, GLES3, FreeType,
+      HarfBuzz, Fontconfig, TOML.
+- [x] Write `REQUIREMENTS.md` with FR-1 through FR-23, NFR-1 through NFR-8,
+      non-goals, and acceptance criteria.
+- [x] Write `RESEARCH.md` with reuse/avoid tables, dependency plan, risks, and
+      low-memory techniques.
+- [x] Write `README.md` project summary and documentation map.
+- [x] Record license rules for Tide (GPL, ideas only) and Noctalia (MIT,
+      attributed reuse).
+- [x] Write `ARCHITECTURE.md`: process model, poll loop, renderer, text stack,
+      widget lifecycle, service boundaries, file layout.
+- [x] Write `DECISIONS.md`: accepted decisions and pending questions.
+- [x] Write `MODULES.md`: Waybar-to-obar mapping, data sources, update
+      intervals, click/scroll behavior, fallback states.
+- [x] Write `examples/obar.toml`: draft config mirroring the current Waybar
+      setup (bottom bar, height 28, top layer, exclusive zone, three groups).
+- [x] Review the design against the non-goals and remove accidental shell
+      scope.
+- [x] Write `CONTEXT.md`: single handoff/state file for the implementation
+      session, including the immediate next step and working rules.
+
+Exit criteria:
+
+- Requirements, research, architecture, decisions, module mapping, and draft
+  config exist and do not contradict each other.
+- Every module in `REQUIREMENTS.md` section 2 has a data source and a planned
+  update mechanism.
+- Every dependency in the plan has a license note.
+- The first vertical slice is defined precisely enough to start Phase 1.
+
+## Phase 1: Project scaffolding and dev environment
+
+Goal: a clean, reproducible build and test loop. The current host has **no
+clang**, and `pkg-config` cannot currently find `wayland-client`, `egl`,
+`glesv2`, `harfbuzz`, or `freetype2`. GCC, Go, CMake, and Ninja are present.
+The Nix dev shell is what fixes this; do not build the project against an
+unknown global environment.
+
+### 1.1 Nix flake and dev shell
+
+- [ ] Add `flake.nix` and `flake.lock` with a dev shell containing Clang,
+      CMake, Ninja, pkg-config, wayland, wayland-protocols, EGL/GLES headers,
+      FreeType, HarfBuzz, Fontconfig, libsystemd (or elogind), libpulse, toml++,
+      yyjson, Catch2, clang-tools, and a formatter.
+- [ ] Add `nix develop` instructions to the README or a short `docs/BUILD.md`.
+- [ ] Verify inside the shell: `clang --version`, `cmake --version`,
+      `pkg-config --exists wayland-client egl glesv2 harfbuzz freetype2`.
+- [ ] Verify the build fails clearly outside the shell instead of silently
+      using the wrong toolchain.
+- [ ] Pin the flake inputs and record the Nix revision used for measurements.
+
+Verification: `nix develop -c sh -c 'clang --version && pkg-config --modversion wayland-client'` succeeds.
+
+### 1.2 CMake skeleton
+
+- [ ] `CMakeLists.txt` with C++23, Clang, `-Wall -Wextra -Wpedantic`, warnings
+      as errors in CI/development but not forced on downstream packagers.
+- [ ] Separate targets: `obar` binary, `obar_core` library for testable code,
+      `obar_tests` test binary.
+- [ ] Add `CMakePresets.json` for debug, release, and sanitizer builds.
+- [ ] Add a minimal `main.cpp` that parses `--help` and `--version` and exits.
+- [ ] Add dependency discovery via `pkg-config`/`find_package` with clear
+      failure messages.
+
+Verification: configure and build all presets from a clean build directory.
+
+### 1.3 Formatting, static analysis, and warnings
+
+- [ ] Add `.clang-format` and a `format` target or script.
+- [ ] Add `.clang-tidy` with a small, useful check set; do not enable checks the
+      project does not intend to follow.
+- [ ] Add a `lint` target that runs formatting check and clang-tidy.
+- [ ] Confirm the skeleton is warning-clean under `-Wall -Wextra -Wpedantic`.
+
+Verification: `cmake --build build --target lint` passes on an untouched tree.
+
+### 1.4 Sanitizers and test harness
+
+- [ ] Add ASan/UBSan builds (`debug-asan` preset).
+- [ ] Add a minimal assertion-based test harness or Catch2; prefer the smallest
+      thing that gives clear failures.
+- [ ] Add `ctest` registration and one passing smoke test.
+- [ ] Add a leak-check run using ASan's leak detector on the test binary.
+- [ ] Document how to run tests and sanitizers in `docs/BUILD.md`.
+
+Verification: `ctest --test-dir build-debug --output-on-failure` passes;
+sanitizer build runs the same tests without reports.
+
+### 1.5 Logging and diagnostics
+
+- [ ] Add a tiny logging layer with levels (error, warn, info, debug), a module
+      tag, and timestamps.
+- [ ] Write logs to stderr by default; support a debug flag or `OBAR_LOG`.
+- [ ] Ensure errors include the module name and the failed operation.
+- [ ] Avoid logging in per-frame paths unless debug is enabled.
+
+Verification: a deliberate test failure produces one actionable error line, and
+the normal run is quiet.
+
+### 1.6 Single-instance lock
+
+- [ ] Acquire an exclusive lock (flock on a runtime-dir lock file, or a lock
+      socket) before creating Wayland objects.
+- [ ] Exit cleanly with a clear message when another instance is running.
+- [ ] Release the lock on normal exit and on signals; stale files are harmless.
+- [ ] Add a test or scripted check that a second launch is rejected.
+
+Verification: start one instance, start a second, confirm the second exits
+non-zero with a clear message and the first keeps running.
+
+### 1.7 CI and local check
+
+- [ ] Add a CI job that runs the Nix dev shell, build, tests, format check, and
+      sanitizer tests.
+- [ ] Cache the Nix store where the CI provider supports it.
+- [ ] Add a `justfile`/`Makefile` or scripts for `build`, `test`, `lint`,
+      `bench`, and `run` so the commands are short and consistent.
+- [ ] Record the exact commands in the README/docs.
+
+Verification: CI is green from a fresh checkout.
+
+Exit criteria:
+
+- A new contributor can run one command to enter the dev shell and one command
+  to build and test.
+- The test harness runs under ASan/UBSan.
+- The binary opens and exits cleanly with `--help`/`--version`.
+- The second-instance check works.
+- No build depends on the host's missing Clang or system pkg-config paths.
+
+## Phase 2: Vertical slice
+
+Goal: prove the hardest parts early, measure them, and only then add modules.
+The slice is: one layer-shell surface, an EGL/GLES renderer that clears a
+background, FreeType/HarfBuzz text, and a static clock. No config system, no
+compositor IPC, no modules yet.
+
+### 2.1 Wayland surface
+
+- [ ] Connect to the Wayland display and handle registry globals.
+- [ ] Bind `wl_compositor`, `wl_shm`, `wl_output`, `zwlr_layer_shell_v1`,
+      `wp_fractional_scale_v1`, `wp_viewporter`, and `xdg_wm_base` as needed.
+- [ ] Create one bottom/top layer surface for the primary output with height,
+      margins, exclusive zone, and anchor from a hard-coded test value.
+- [ ] Handle configure events, output scale, and surface destruction.
+- [ ] Add a clean teardown path.
+
+Verification: `WAYLAND_DEBUG=1` shows a valid layer surface on sway and niri;
+the surface appears in the right place.
+
+### 2.2 EGL and GLES renderer
+
+- [ ] Create an EGL display/context from the Wayland display and an
+      EGLSurface from the `wl_egl_window`.
+- [ ] Choose GLES 3, log the EGL/GL version and renderer.
+- [ ] Add a minimal renderer with a rect shader and a textured-quad shader.
+- [ ] Clear to the configured background color and draw one solid rect.
+- [ ] Render only when dirty; no swapchain loop.
+- [ ] Handle buffer scale and fractional-scale viewport setup.
+
+Verification: background color matches the draft config; no GL errors;
+sway/niri both present the surface.
+
+### 2.3 Text with FreeType/HarfBuzz
+
+- [ ] Load a font through Fontconfig by family and size (Inter 11px expected).
+- [ ] Shape a string with HarfBuzz and rasterize glyphs with FreeType.
+- [ ] Build a glyph atlas or per-glyph bitmap cache keyed by font, size, and
+      scale.
+- [ ] Measure and lay out text once; cache the result.
+- [ ] Render cached text as textured quads.
+- [ ] Handle missing glyphs without crashing; record them once.
+
+Verification: the string "12:34" renders crisply at scale 1 and at a fractional
+scale; glyph cache does not grow on repeated redraws.
+
+### 2.4 Static clock
+
+- [ ] Render a static `HH:MM` clock in the center group with hard-coded
+      position and color.
+- [ ] Draw left/right placeholder rects to exercise the three-group layout.
+- [ ] Keep the clock value fixed for this phase; no timer yet.
+
+Verification: the bar shows a stable clock and placeholder groups on both
+compositors.
+
+### 2.5 Measure and record
+
+- [ ] Run for 5 minutes idle; record RSS, PSS, idle CPU, and startup time.
+- [ ] Run an 8-hour idle soak; record PSS growth and fd count.
+- [ ] Check for Wayland/EGL/GL errors and leaked threads.
+- [ ] Fill in the measurement log and compare against G1, G2, and G3.
+
+Exit criteria:
+
+- The bar shows on sway and niri.
+- Background, text, and clock render at scale 1 and at a fractional scale.
+- No leaks in the 8-hour soak (G3).
+- Idle CPU near zero and below the G2 threshold.
+- Memory passes G1, or the failure is recorded and the next step is adjusted
+  before adding features.
+
+## Phase 3: Config, event loop, and hot reload
+
+Goal: replace hard-coded behavior with one readable TOML file, a blocking poll
+loop, and clean reload/shutdown.
+
+### 3.1 TOML parser and schema
+
+- [ ] Add `toml++` and parse `examples/obar.toml`.
+- [ ] Define the C++ config structs for bar, groups, modules, style, and
+      actions.
+- [ ] Validate required fields, unknown module types, invalid enum values, and
+      bad intervals; report file/line where possible.
+- [ ] Apply defaults for omitted optional fields.
+- [ ] Add unit tests with valid, minimal, and invalid fixtures.
+- [ ] Never run custom commands or contact services during parse validation.
+
+Verification: unit tests cover each validation error; a bad config produces a
+single actionable error and does not crash.
+
+### 3.2 Poll loop
+
+- [ ] Add a poll loop over the Wayland fd, `timerfd`, `inotify`, `signalfd`,
+      and sd-bus fds.
+- [ ] Dispatch Wayland events and flush the display at the right points.
+- [ ] Coalesce timer deadlines so one wakeup serves multiple modules.
+- [ ] Register only configured modules; do not poll unused data sources.
+- [ ] Add a max-wait guard only as a safety net; normal idle must block.
+- [ ] Add a debug counter for wakeups per minute.
+
+Verification: idle with no modules due produces zero wakeups or only the
+expected timer wakeups; strace shows the process blocked in `poll`.
+
+### 3.3 Timers and redraw-on-damage
+
+- [ ] Implement per-module next-deadline scheduling with a shared timerfd.
+- [ ] Mark regions/widgets dirty; redraw only dirty content where practical.
+- [ ] Redraw immediately on state change, input, and animation frames only.
+- [ ] Do not redraw when the computed text and style are unchanged.
+- [ ] Add tests for deadline coalescing and dirty propagation.
+
+Verification: a clock ticking once per minute causes one wakeup and one redraw
+per minute, not a continuous loop.
+
+### 3.4 Hot reload
+
+- [ ] Watch the config file and its directory with `inotify`.
+- [ ] On change, debounce, re-parse, validate, and swap.
+- [ ] Keep the old config if the new one is invalid; log the reason.
+- [ ] Recreate only what changed; preserve the surface and process.
+- [ ] Re-subscribe services and timers based on the new config.
+- [ ] Add a manual reload signal as a fallback.
+
+Verification: editing the clock format updates the bar without restarting;
+writing an invalid file keeps the last good config and logs the error.
+
+### 3.5 Signals and shutdown
+
+- [ ] Handle `SIGINT`/`SIGTERM` with `signalfd`.
+- [ ] Destroy surfaces, EGL resources, caches, and services in a defined order.
+- [ ] Flush the Wayland connection and release the single-instance lock.
+- [ ] Exit with zero on normal termination and non-zero on fatal errors.
+- [ ] Add a test for clean shutdown during an active redraw.
+
+Verification: repeated start/stop cycles do not leave sockets, lock files, or
+zombie services behind.
+
+Exit criteria:
+
+- TOML loads, validates, and applies; invalid config never crashes the bar.
+- The process blocks idle and has no busy loop (FR-20, FR-21).
+- Timer wakeups are coalesced.
+- Hot reload works without a restart (FR-4).
+- Shutdown is clean and repeatable.
+
+## Phase 4: Modules in dependency order
+
+Goal: add the required module set in an order where each module can be tested
+on its own. Keep the system sampler shared. Keep compositor details inside
+their backends.
+
+### 4.1 System monitor: CPU, memory, temperature, disk
+
+- [ ] One sampler with a fixed interval and a small history ring.
+- [ ] CPU from `/proc/stat`; handle the first sample and counter wraparound.
+- [ ] Memory from `/proc/meminfo`; present used/total consistently with Waybar.
+- [ ] Temperature from hwmon/sysfs; configurable sensor and critical threshold.
+- [ ] Disk from `statvfs`; configurable path and interval.
+- [ ] Warning/critical states mapped to style classes.
+- [ ] Tooltips with percent, used/total, and sensor/path details.
+- [ ] Unit tests for parsers using fixture files.
+
+Verification: values are plausible on the reference machine; an unreadable
+sensor degrades to a disabled state, not a crash.
+
+### 4.2 Workspaces: sway IPC, then niri event stream
+
+- [ ] Backend interface: snapshot, subscribe, focus, scroll.
+- [ ] Sway backend over the i3/sway IPC socket: workspaces, active, urgent,
+      output, window counts where needed.
+- [ ] Niri backend over the event stream: workspaces, active workspace, focus
+      and scroll commands.
+- [ ] Render active/occupied/empty/urgent states.
+- [ ] Click to focus, scroll to move focus.
+- [ ] Handle compositor restart and missing socket gracefully.
+
+Verification: clicking and scrolling work on both compositors; killing and
+restarting the compositor recovers without restarting the bar.
+
+### 4.3 Custom command
+
+- [ ] `exec` on a configured interval, with a timeout and no blocking of the
+      event loop.
+- [ ] Parse plain text and the Waybar-compatible subset `{text}`, `{tooltip}`,
+      `{class}`.
+- [ ] Support optional JSON output with `text`, `tooltip`, and `class`.
+- [ ] Show a disabled/failed state on non-zero exit or invalid JSON.
+- [ ] Signal-triggered refresh if cheap to support; otherwise document a
+      follow-up.
+- [ ] Never run on every frame.
+
+Verification: the screen-recording indicator and last-updated scripts work from
+the draft config; a hanging script is killed by the timeout.
+
+### 4.4 Clock polish
+
+- [ ] Configurable primary and alternate formats.
+- [ ] No seconds unless requested; use the shared timer.
+- [ ] Click action (for example, toggle alternate format or open a calendar).
+- [ ] Locale-aware time formatting without pulling in a heavy locale library.
+- [ ] Unit tests for format tokens and the no-seconds default.
+
+Verification: format changes take effect on reload; the clock ticks only when
+needed.
+
+### 4.5 Volume
+
+- [ ] libpulse client for the default sink: volume, mute, and server state.
+- [ ] Subscribe to changes instead of polling where possible.
+- [ ] Scroll step, click mute, right-click action.
+- [ ] Disabled state when PulseAudio/PipeWire is unavailable.
+- [ ] Reconnect after the sound server restarts.
+
+Verification: volume changes made externally appear promptly; scroll changes
+volume by the configured step.
+
+### 4.6 Battery
+
+- [ ] UPower over sd-bus: percentage, state, and power rate.
+- [ ] Warning/critical thresholds and style classes.
+- [ ] Click action.
+- [ ] Handle no battery and multiple batteries explicitly.
+- [ ] Reconnect if UPower restarts.
+
+Verification: unplug/plug shows state changes; absent battery shows a disabled
+widget rather than a crash.
+
+### 4.7 Network
+
+- [ ] NetworkManager over sd-bus for primary connection and Wi-Fi SSID.
+- [ ] `/proc/net/dev` for throughput, sampled on the configured interval.
+- [ ] Disconnected state with a clear icon/text.
+- [ ] Click action.
+- [ ] Fallback behavior when NetworkManager is absent.
+
+Verification: SSID, interface, and rates update correctly; disconnecting shows
+the disconnected state; rates are not computed from a single sample.
+
+### 4.8 MPRIS
+
+- [ ] sd-bus MPRIS client; pick the active player deterministically.
+- [ ] Metadata: artist, title, playback status.
+- [ ] Click play/pause, middle previous, right next.
+- [ ] Paused state styling and player disappearance.
+- [ ] Artwork is out of scope for v1 unless it is cheap; do not retain textures.
+
+Verification: controls work against a real player; stopping the player clears
+the widget cleanly.
+
+### 4.9 Tray icons
+
+- [ ] StatusNotifierWatcher registration and item discovery over sd-bus.
+- [ ] Render icons from ARGB32 pixmaps first.
+- [ ] Left-click activate; right-click menu deferred to Phase 5.
+- [ ] Handle item add/remove and icon changes.
+- [ ] Keep icon textures only for visible items; release on removal.
+
+Verification: common SNI applications show icons; closing an app removes its
+icon; a malformed item does not break the tray.
+
+### 4.10 Tray drawer
+
+- [ ] Drawer group with a chevron, matching the Waybar `group/tray-drawer`
+      behavior.
+- [ ] Pinned and passive item handling.
+- [ ] Expand/collapse without reconnecting to the watcher.
+- [ ] Persist expanded state only if it is a documented config option.
+- [ ] Measure memory with the drawer open and closed.
+
+Verification: the drawer matches the current daily workflow; collapsing it
+releases or hides textures without leaking.
+
+Exit criteria:
+
+- Every module in `REQUIREMENTS.md` section 2 renders with configured values.
+- Each module degrades visibly when its data source is missing (FR-22).
+- Logs identify the failing module (FR-23).
+- G4 and G5 pass, or the deviation is recorded and accepted explicitly.
+- Every module is tested on both sway and niri where applicable.
+
+## Phase 5: Interactions and polish
+
+Goal: make the bar feel finished without expanding scope.
+
+### 5.1 Clicks and scroll actions
+
+- [ ] Pointer hit-testing per widget, including overlapping groups.
+- [ ] Map button and scroll events to configured commands.
+- [ ] Prevent action storms from rapid scroll; coalesce if needed.
+- [ ] Ensure actions never block the poll loop.
+- [ ] Test with left, middle, right, and horizontal/vertical scroll.
+
+Verification: every configured action fires exactly once per event on both
+compositors.
+
+### 5.2 Tooltips
+
+- [ ] Create tooltip surfaces on demand; destroy them when hidden.
+- [ ] Support plain and formatted values, including bandwidth rates.
+- [ ] Position relative to the widget and keep them on-screen.
+- [ ] Do not allocate a tooltip surface per module up front.
+- [ ] Test scale and multi-monitor placement.
+
+Verification: tooltips appear and disappear cleanly; no tooltip surface or
+texture remains after hiding.
+
+### 5.3 Fractional scaling
+
+- [ ] Use `wp_fractional_scale_v1` and `wp_viewporter` end to end.
+- [ ] Scale fonts, caches, padding, and icons by the effective scale.
+- [ ] Re-layout and clear cached layouts on scale change.
+- [ ] Test at 1.0, 1.25, 1.5, and 2.0.
+- [ ] Confirm no blurry text or clipped content.
+
+Verification: text is sharp and layout is correct at each tested scale (FR-3).
+
+### 5.4 Multi-monitor and hotplug
+
+- [ ] One surface per configured output, or all outputs by default.
+- [ ] Handle output added/removed and resolution changes.
+- [ ] Recompute exclusive zones and anchors per output.
+- [ ] Do not duplicate module state or timers per output.
+- [ ] Test monitor enable/disable and a resolution change.
+
+Verification: no overlap, clipping, or duplicate timers; removing an output
+destroys only its surface (FR-1, FR-3).
+
+### 5.5 Warning and critical states
+
+- [ ] Consistent style classes across CPU, memory, temperature, battery, and
+      disk.
+- [ ] Thresholds configurable per module; sane defaults.
+- [ ] Urgent workspace styling.
+- [ ] Test the boundary values, not just the middle.
+
+Verification: each module can be forced into warning and critical states and
+the visual result matches the theme.
+
+### 5.6 Style and theme
+
+- [ ] Define the dark palette from the requirements (`#121212` background,
+      `#d0d0d0` foreground) with named colors.
+- [ ] Module padding, group spacing, border radius, and font settings.
+- [ ] Warning/critical/disabled colors.
+- [ ] No CSS parser; keep the style schema small and documented.
+- [ ] Test readability at 11px and at fractional scale.
+
+Verification: the bar visually matches the current setup closely enough to use
+daily; no style value requires a restart-only path.
+
+### 5.7 Tray menus and DBusMenu
+
+- [ ] Create a menu surface only when a tray item requests it.
+- [ ] Fetch and render DBusMenu items, including submenus (Phase 5 scope).
+- [ ] Keyboard/pointer navigation and dismissal on outside click or Escape.
+- [ ] Until this phase lands, ship icons + left-click activate + drawer and
+      document the missing right-click menus in README and `MODULES.md` as a
+      known v1 limitation.
+- [ ] Test with at least one real tray application with a menu.
+
+Verification: menus work for a real app, including at least one submenu; the
+pre-Phase-5 limitation was explicit in the release docs.
+
+Exit criteria:
+
+- All Phase 5 checks pass on sway and niri.
+- G6, G7, and G8 pass.
+- No new dependency outside the approved plan without a recorded decision.
+- The bar can be used daily without falling back to Waybar.
+
+## Phase 6: Packaging and release
+
+Goal: make the project installable and publishable without surprises.
+
+- [ ] Add a Nix package (flake `packages.obar` and an overlay or module snippet).
+- [ ] Add install and uninstall documentation, including the runtime
+      dependencies and supported compositors.
+- [ ] Finalize `examples/obar.toml` as the documented default with comments.
+- [ ] Add migration notes from Waybar: module mapping, options that do not
+      exist, and click-action differences.
+- [ ] Add screenshots of the bar on sway and niri, at scale 1 and fractional.
+- [ ] Add `NOTICE`/`CREDITS` with Noctalia MIT attribution if any code was
+      reused, and a full third-party license list.
+- [ ] Write the memory/CPU report with the final measurements and the Waybar
+      baseline comparison.
+- [ ] Run the acceptance criteria in `REQUIREMENTS.md` section 6 one by one and
+      record the result.
+- [ ] Tag the release and write release notes with known limitations.
+- [ ] Do a final GPL/Tide review of the diff and history.
+
+Exit criteria:
+
+- A fresh NixOS user can install and start the bar from the documented steps.
+- Acceptance criteria 1-9 are met or explicitly documented as limitations.
+- G9 passes.
+- The release notes are honest about what is missing.
+
+## Next action
+
+**Phase 1 scaffolding only: Nix dev shell + CMake + protocol generation +
+buildable empty binary.** Do not start the bar or any module yet.
+
+Concretely:
+
+1. Add `flake.nix` and `flake.lock` with the dev shell from Phase 1.1; verify
+   that inside `nix develop` the host's missing Clang and the unresolved
+   `pkg-config` modules (`wayland-client`, `egl`, `glesv2`, `harfbuzz`,
+   `freetype2`) are available.
+2. Add `CMakeLists.txt`, `CMakePresets.json`, the `obar`/`obar_core`/
+   `obar_tests` targets, and a minimal `main.cpp` supporting `--help` and
+   `--version`.
+3. Add `protocols/*.xml` and `wayland-scanner` generation for layer-shell,
+   fractional-scale, viewporter, and xdg-shell. Generation and compilation are
+   enough; no Wayland connection is required in this step.
+4. Build inside `nix develop` and run `obar --version`. Update `CONTEXT.md` and
+   this file before moving on.
+
+Only after this gate passes, implement the minimal layer-shell bar surface
+(Phase 2.1/2.2: one output, background clear, no modules). Then the session
+order is workspaces, then network/WiFi, then the remaining modules, adding only
+the loop/config support each step needs. Do not start workspaces, network, tray,
+or tooltips now; the coarse phases below remain the detailed plan.
+
+## Blocked / open questions
+
+These are pending in `docs/DECISIONS.md` (now present). Keep them visible until
+they are decided; do not silently pick one in code.
+
+- [ ] **P-006** Project name: `obar` or a longer name? Blocks packaging names,
+      binary name, and config path.
+- [ ] **P-004** Remaining config details: the `[bar.main]`, `[colors]`, and
+      `[widget.<name>]` shape with snake_case keys is frozen in D-002 and
+      `ARCHITECTURE.md` section 9. Optional bar geometry keys, per-widget format
+      tokens, color value syntax, state-token vocabulary, and validation
+      messages are still open.
+- [ ] **P-002** Tooltips in v1 or deferred until after the module set works?
+      Blocks Phase 5.2 scheduling.
+- [ ] **P-003** Is the NFR-1 target (PSS < 30 MB, RSS < 50 MB) realistic with
+      FreeType/HarfBuzz and GLES? The Phase 2 slice answers this; record the
+      result.
+- [ ] **P-007** Custom command compatibility: only `text`, `tooltip`, and
+      `class`, or the broader Waybar JSON shape? Blocks Phase 4.3 and
+      migration docs.
+- [ ] **P-005/P-008/P-009** Renderer fallback to sokol, SVG tray icons, and the
+      network backend fallback remain provisional; do not change the default
+      stack without a recorded decision.
+- [ ] Environment: the current host has no Clang, and pkg-config cannot find
+      `wayland-client`, `egl`, `glesv2`, `harfbuzz`, or `freetype2`. Expected
+      to be resolved by Phase 1.1; if not, the dev shell is incomplete.
+- [x] Missing documents: `ARCHITECTURE.md`, `DECISIONS.md`, `MODULES.md`, and
+      `examples/obar.toml` now exist and are reflected in Phase 0 above.
+
+## Parking lot
+
+Tempting, explicitly out of scope. Revisit only after a release and a deliberate
+requirements change.
+
+- Application launcher, control center, or overview.
+- Notification daemon or notification center.
+- Lock screen, wallpaper daemon, dock, OSDs.
+- Calendar, weather, clipboard history, desktop widgets.
+- Plugin API, Lua/Luau runtime, plugin marketplace.
+- Extra compositors: Hyprland, KDE, dwl, labwc.
+- GUI settings application or a web-based config editor.
+- Full CSS parser or Waybar JSON/CSS compatibility.
+- Generic theme marketplace or dynamic theme service.
+- Running arbitrary user code every frame.
+- Full shell state, settings overrides, and per-widget process isolation.
+
+## Changelog of this file
+
+- 2026-10-26: Marked Phase 0 complete: architecture, decisions, module map,
+  example config, and the CONTEXT handoff file now exist. Status is Phase 1 not
+  started. Next action is Phase 1 scaffolding (Nix dev shell + CMake + protocol
+  generation + buildable empty binary), followed by the minimal layer-shell bar.
+  No runtime code.
+- 2026-10-26: Initial progress plan. Phase 0 partially complete (requirements,
+  research, license). Architecture, decisions, module map, and example config
+  still pending. No runtime code.
