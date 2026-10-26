@@ -4,10 +4,14 @@
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
+#include "app/poll_source.h"
 #include "bar/bar.h"
 #include "platform/wayland/wayland_backend.h"
 #include "render/egl_renderer.h"
+#include "render/rect_renderer.h"
+#include "services/compositor/sway_backend.h"
 #include "text/text_renderer.h"
 
 namespace obar {
@@ -27,17 +31,23 @@ private:
   bool setupSignals();
   void handleSignals();
   void handleConfigure(std::uint32_t width, std::uint32_t height);
+  void renderBar();
+  void registerPollSource(PollSource* source);
   int eventLoop();
   void shutdown();
 
   WaylandBackend backend_;
   BarConfig config_;
   Bar bar_;
+  SwayBackend compositor_;
+  std::vector<PollSource*> poll_sources_;
   std::unique_ptr<EglRenderer> renderer_;
+  std::unique_ptr<RectRenderer> rect_renderer_;
   std::unique_ptr<TextRenderer> text_renderer_;
   int signal_fd_ = -1;
   sigset_t old_signal_mask_{};
   bool signal_mask_installed_ = false;
+  bool workspaces_dirty_ = false;
   bool running_ = false;
   int exit_code_ = 0;
 };

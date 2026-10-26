@@ -8,7 +8,8 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
-#include <string_view>
+
+#include "widgets/workspaces.h"
 
 namespace obar {
 
@@ -54,7 +55,15 @@ bool Application::initialize() {
   if (!running_ || backend_.requiredGlobalLost()) {
     return false;
   }
+
+  registerPollSource(&compositor_);
+  compositor_.initialize([this] { workspaces_dirty_ = true; });
+  workspaces_dirty_ = true;
   return true;
+}
+
+void Application::registerPollSource(PollSource* source) {
+  poll_sources_.push_back(source);
 }
 
 bool Application::setupSignals() {
@@ -124,12 +133,12 @@ void Application::handleConfigure(std::uint32_t width, std::uint32_t height) {
     return;
   }
 
-  if (!text_renderer_) {
-    text_renderer_ = std::make_unique<TextRenderer>();
-    if (!text_renderer_->initialize("Inter", 11)) {
-      std::fprintf(stderr, "obar: text initialization failed; continuing without text\n");
-      text_renderer_.reset();
-    }
+  renderBar();
+}
+
+void Application::renderBar() {
+  if (!renderer_ || renderer_->width() == 0 || renderer_->height() == 0) {
+    return;
   }
 
   if (!renderer_->beginFrame(config_.background)) {
@@ -139,13 +148,25 @@ void Application::handleConfigure(std::uint32_t width, std::uint32_t height) {
     return;
   }
 
-  if (text_renderer_) {
-    static constexpr std::string_view kStandInText = "1  2  3";
-    const float baseline =
-        text_renderer_->verticallyCenteredBaseline(static_cast<float>(renderer_->height()));
-    text_renderer_->draw(kStandInText, 8.0F, baseline, config_.foreground,
-                         static_cast<int>(renderer_->width()),
-                         static_cast<int>(renderer_->height()));
+  if (!rect_renderer_) {
+    rect_renderer_ = std::make_unique<RectRenderer>();
+    if (!rect_renderer_->initialize()) {
+      std::fprintf(stderr, "obar: rect initialization failed; continuing without backgrounds\n");
+      rect_renderer_.reset();
+    }
+  }
+
+  if (!text_renderer_) {
+    text_renderer_ = std::make_unique<TextRenderer>();
+    if (!text_renderer_->initialize("Inter", 11)) {
+      std::fprintf(stderr, "obar: text initialization failed; continuing without text\n");
+      text_renderer_.reset();
+    }
+  }
+
+  if (text_renderer_ && rect_renderer_) {
+    drawWorkspaces(compositor_.workspaces(), *text_renderer_, *rect_renderer_, config_,
+                   static_cast<int>(renderer_->width()), static_cast<int>(renderer_->height()));
   }
 
   if (!renderer_->endFrame()) {
@@ -169,6 +190,14 @@ int Application::eventLoop() {
       break;
     }
 
+    if (workspaces_dirty_) {
+      workspaces_dirty_ = false;
+      renderBar();
+      if (!running_) {
+        break;
+      }
+    }
+
     if (!backend_.flush()) {
       return 1;
     }
@@ -181,13 +210,24 @@ int Application::eventLoop() {
       return 1;
     }
 
-    pollfd fds[2] = {
-        {.fd = backend_.fd(), .events = POLLIN, .revents = 0},
-        {.fd = signal_fd_, .events = POLLIN, .revents = 0},
-    };
+    std::vector<pollfd> fds;
+    std::vector<PollSource*> active_sources;
+    fds.reserve(2 + poll_sources_.size());
+    active_sources.reserve(poll_sources_.size());
+    fds.push_back({.fd = backend_.fd(), .events = POLLIN, .revents = 0});
+    fds.push_back({.fd = signal_fd_, .events = POLLIN, .revents = 0});
+    for (PollSource* source : poll_sources_) {
+      const int fd = source->pollFd();
+      if (fd < 0) {
+        continue;
+      }
+      active_sources.push_back(source);
+      fds.push_back({.fd = fd, .events = source->pollEvents(), .revents = 0});
+    }
+
     int ready = 0;
     do {
-      ready = poll(fds, 2, -1);
+      ready = poll(fds.data(), fds.size(), -1);
     } while (ready < 0 && errno == EINTR);
 
     if (ready < 0) {
@@ -227,13 +267,31 @@ int Application::eventLoop() {
       std::fprintf(stderr, "obar: the Wayland connection was lost\n");
       return 1;
     }
+
+    for (std::size_t index = 0; index < active_sources.size(); ++index) {
+      const short revents = fds[2 + index].revents;
+      if (revents != 0) {
+        active_sources[index]->dispatch(revents);
+      }
+    }
+
+    if (workspaces_dirty_) {
+      workspaces_dirty_ = false;
+      renderBar();
+    }
+    if (!running_) {
+      break;
+    }
   }
 
   return exit_code_;
 }
 
 void Application::shutdown() {
+  compositor_.shutdown();
+  poll_sources_.clear();
   text_renderer_.reset();
+  rect_renderer_.reset();
   renderer_.reset();
   bar_.destroy();
   backend_.disconnect();

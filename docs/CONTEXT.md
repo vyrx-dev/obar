@@ -16,18 +16,24 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 
 ## 2. Current status
 
-As of 2026-10-26: **research and design are complete; steps 1A, 1B, and 1C are
-complete, including the 1B review-hardening fixes.** The Nix dev shell, CMake
-skeleton, protocol generation, and a Wayland layer-shell bar now exist. The bar
-connects to Wayland, creates one bottom-anchored 28px layer surface on the top
-layer with an exclusive zone, and clears a solid `#121212` background through
-EGL/GLES3. It runs a `poll` loop with `signalfd` and exits cleanly on
-SIGINT/SIGTERM. The text foundation now draws a static, left-aligned `1  2  3`
-strip at 11px using Fontconfig, FreeType, HarfBuzz, a shelf-packed R8 glyph
-atlas, and a textured-quad shader. There are still no widgets, workspace data,
-config parsing, multi-output, or fractional-scale handling. Phase 1 items such
-as logging, the single-instance lock, lint targets, and sanitizer presets remain
-pending.
+As of 2026-10-26: **research and design are complete; steps 1A, 1B, 1C, and 1D
+are complete, including the 1B review-hardening fixes.** The Nix dev shell,
+CMake skeleton, protocol generation, and a Wayland layer-shell bar now exist.
+The bar connects to Wayland, creates one bottom-anchored 28px layer surface on
+the top layer with an exclusive zone, and clears a solid `#121212` background
+through EGL/GLES3. It runs a `poll` loop with `signalfd` and exits cleanly on
+SIGINT/SIGTERM. Text renders at 11px through Fontconfig, FreeType, HarfBuzz, a
+shelf-packed R8 glyph atlas, and a textured-quad shader. Step 1D replaced the
+static `1  2  3` sample with live sway workspaces: a native i3/sway IPC backend
+uses `GET_WORKSPACES` and `GET_TREE`, subscribes to `workspace` and `window`
+events, parses JSON with yyjson, and counts Wayland and X11 windows for
+occupancy. A solid-rect renderer and text measurement support a left-aligned
+workspace strip with active `#333333` background, active/occupied `#a0a0a0`
+text, empty `#505050`, and urgent `#6b3a3a`. Missing `SWAYSOCK` disables
+workspaces without crashing. There are still no click/scroll actions, niri
+backend, config parsing, multi-output, or fractional-scale handling. Phase 1
+items such as logging, the single-instance lock, lint targets, and sanitizer
+presets remain pending.
 
 Documents that exist:
 
@@ -177,11 +183,11 @@ covers only remaining per-widget tokens and validation details.
 
 ## 6. Current single next step
 
-**1D: sway workspaces (real labels, click/scroll), then the niri event stream.**
+**1E: pointer input for workspace click/scroll + the niri workspace backend.**
 Do not add config parsing, network, tray, or tooltips in these steps.
 
-Steps 1A, 1B, the 1B hardening fixes, and 1C (text foundation) are complete.
-Verified commands (inside the dev shell):
+Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), and 1D (sway
+workspaces) are complete. Verified commands (inside the dev shell):
 
 ```sh
 nix develop --command cmake --preset debug
@@ -212,7 +218,30 @@ Latin-only shaping with family-level fallback (no per-codepoint fallback chain);
 no text layout cache (shaping runs at draw time); the glyph atlas is keyed only
 by glyph id and pixel size.
 
-Environment caveats recorded during 1A/1B/1C:
+1D workspace smoke test (nested headless sway, isolated runtime directory):
+
+```sh
+# Sway was started as in 1C; SWAYSOCK was taken from the generated
+# /tmp/.../sway-ipc.*.sock and passed to obar together with WAYLAND_DISPLAY.
+swaymsg workspace 2
+swaymsg exec foot
+# Observed: obar stayed alive across both changes and rendered without a
+# restart. The bottom-strip screenshot showed active workspace background
+# #333333, active and occupied labels near #a0a0a0, and empty workspace text
+# near #505050. A second headless output was used to exercise the empty state.
+# Fontconfig resolved Inter at 11px. No obar IPC errors; SIGTERM exited 0.
+```
+
+1D baseline from the same headless llvmpipe setup at scale 1: RSS ~144.2 MiB
+(147,660 kB), PSS ~78.6 MiB (80,527 kB). Software rendering dominates this
+number; it is not a hardware-GPU or full-config baseline.
+
+1D deferrals: no click/scroll actions, no niri backend, no config, no
+multi-output filtering, and no fractional scaling. Urgent color is implemented
+but was not triggered during the smoke test. The compositor IPC reconnect path
+uses bounded backoff but was not exercised with a live compositor restart.
+
+Environment caveats recorded during 1A/1B/1C/1D:
 
 - `github:NixOS/nixpkgs/nixos-26.11` does not exist upstream (only
   `nixos-26.05` and `nixos-unstable` as of this date). The flake uses
@@ -235,7 +264,7 @@ Environment caveats recorded during 1A/1B/1C:
 - The headless pixman smoke test logs Mesa warnings about no DRM device; these
   are environment noise, not obar EGL failures.
 
-Then stop and re-measure/update state before adding workspaces.
+Then stop and update state before adding pointer input or the niri backend.
 
 The session's fine-grained build order is intentionally incremental:
 scaffolding → plain bar surface → workspaces → network/WiFi → remaining modules.
@@ -282,6 +311,25 @@ authoritative detailed plan and are not renumbered here.
 
 ## Session log
 
+- 2026-10-26 13:53 UTC — Step 1D sway workspaces — status: complete. Added a
+  native sway IPC backend (`GET_WORKSPACES`, `GET_TREE`, `workspace`/`window`
+  subscription) with non-blocking sockets, partial-read handling, bounded
+  command timeouts, and reconnect backoff; missing `SWAYSOCK` disables
+  workspaces safely. Added defensive yyjson workspace/tree parsers, a solid
+  rect renderer, text measurement, a `PollSource` registration path, and a
+  left-aligned workspace strip with active/occupied/empty/urgent colors. A
+  Wayland-window count fix handles sway leaves with `window: null` plus
+  `app_id`. Verified build, `ctest` (version + new parser test),
+  `--version`/`--help`, and nested headless sway: active `#333333`, occupied
+  and active text near `#a0a0a0`, empty text near `#505050`, live update on
+  workspace switch and window open, no obar IPC errors, SIGTERM exit 0.
+  Fontconfig resolved Inter at 11px. RSS ~144.2 MiB / PSS ~78.6 MiB under
+  llvmpipe. Deferrals: click/scroll, niri, config, multi-output filtering,
+  fractional scaling. Next: 1E pointer input + niri workspace backend.
+- 2026-10-26 13:44 UTC — Step 1D sway workspaces — status: in progress.
+  Scope: native sway IPC backend (GET_WORKSPACES/GET_TREE + workspace/window
+  events), yyjson parsing, solid-rect renderer, text measurement, and a
+  poll-loop workspace source. No click/scroll, niri, config, or scaling yet.
 - 2026-10-26 13:38 UTC — Step 1C text foundation — status: complete. Added
   Fontconfig/FreeType/HarfBuzz font loading with Inter -> Sans Serif family
   fallback, a shelf-packed GL_R8 glyph atlas keyed by glyph id and pixel size,

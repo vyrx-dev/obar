@@ -13,7 +13,7 @@ here conflicts with the non-goals there, the task is wrong.
 | --- | --- | --- | --- |
 | 0 | Research and design | Complete | Requirements, research, architecture, decisions, module map, and draft config are written and reviewed |
 | 1 | Scaffolding and dev environment | In progress (1A, 1B, 1B fixes done) | Clean build and test run from the Nix dev shell |
-| 2 | Vertical slice | In progress (text foundation) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
+| 2 | Vertical slice | In progress (text foundation, sway workspaces) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
 | 3 | Config, event loop, hot reload | Not started | TOML loads, poll loop idles, reload and shutdown are clean |
 | 4 | Modules | Not started | Every required module works on both compositors |
 | 5 | Interactions and polish | Not started | Clicks, scale, multi-monitor, and tray menus pass acceptance checks |
@@ -26,14 +26,16 @@ both satisfied.
 ## Current status
 
 As of 2026-10-26, research and design plus steps 1A, 1B (including their
-review-hardening fixes), and 1C are done. **Phase 1 remains in progress.** The
-Nix dev shell, CMake skeleton, protocol generation, and a Wayland layer-shell bar
-exist. The bar creates one bottom-anchored 28px top-layer surface with an
+review-hardening fixes), 1C, and 1D are done. **Phase 1 remains in progress.**
+The Nix dev shell, CMake skeleton, protocol generation, and a Wayland layer-shell
+bar exist. The bar creates one bottom-anchored 28px top-layer surface with an
 exclusive zone, clears `#121212` through EGL/GLES3, runs a `poll` loop, and
-exits cleanly on SIGINT/SIGTERM. The text foundation draws a static `1  2  3`
-strip at 11px with Fontconfig/FreeType/HarfBuzz and a glyph atlas. There is no
-config parser, widget, or workspace runtime, and multi-output/fractional scaling
-remain deferred.
+exits cleanly on SIGINT/SIGTERM. Text renders at 11px with
+Fontconfig/FreeType/HarfBuzz and a glyph atlas. Step 1D added a native sway IPC
+backend, defensive yyjson parsing, a solid-rect renderer, and a live workspace
+strip with active/occupied/empty/urgent colors. Missing `SWAYSOCK` disables
+workspaces safely. Click/scroll actions, the niri backend, config parsing, and
+multi-output/fractional scaling remain deferred.
 
 Done:
 
@@ -107,14 +109,33 @@ Done:
 - [x] Step 1C verified: build, `--version`/`--help`, `ctest`, and nested
       headless sway (Inter 11px resolved, 30x8px text at +8+10, no obar EGL/GL
       errors, SIGTERM exit 0).
+- [x] Step 1D: native sway IPC backend over `$SWAYSOCK` with separate command
+      and event sockets, `GET_WORKSPACES`/`GET_TREE`, `workspace`/`window`
+      subscriptions, partial-read handling, bounded command timeouts, and
+      reconnect backoff.
+- [x] Step 1D: missing `SWAYSOCK` disables workspaces with a clear log instead
+      of crashing; a timerfd drives non-blocking reconnect attempts.
+- [x] Step 1D: defensive yyjson parsers for workspaces and tree window counts,
+      including Wayland leaves with `window: null` plus `app_id`, covered by a
+      parser unit test.
+- [x] Step 1D: solid-rect renderer, `TextRenderer::lineHeight()`, and a
+      left-aligned workspace strip at x=8 with active `#333333` background,
+      active/occupied `#a0a0a0`, empty `#505050`, and urgent `#6b3a3a`.
+- [x] Step 1D: `PollSource` registration so the compositor event fd joins the
+      existing Wayland/signal poll loop; redraw happens only on data change.
+- [x] Step 1D verified: build, `ctest` (version + sway parser), `--version`/
+      `--help`, and nested headless sway; live workspace switch and window open
+      updated without restart, screenshot colors matched, SIGTERM exit 0.
 
 Not done yet:
 
 - [ ] Phase 1 remainder: `obar_core`/`obar_tests` targets, lint/format targets,
       sanitizer presets, logging, single-instance lock, CI, and build docs.
-- [ ] No config parser, widget, or module runtime exists yet. The text foundation
-      has no layout cache or per-codepoint fallback chain.
-- [ ] Workspaces, clock, and all other modules are pending.
+- [ ] No config parser or general widget/module runtime exists yet; the
+      workspace strip is hard-wired. The text foundation has no layout cache or
+      per-codepoint fallback chain.
+- [ ] Sway workspace click/scroll and the niri workspace backend are pending
+      (step 1E). Clock and all other modules are pending.
 - [ ] Multi-output and fractional scaling are intentionally deferred to
       Phase 5.4 and 5.3.
 
@@ -185,6 +206,7 @@ or NFR-2 in `DECISIONS.md`.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-10-26 | Waybar 0.15.0 | sway | baseline, full set | 79.8 MB | 40.7 MB | not measured | not measured | USS 33.0 MB, from `RESEARCH.md` |
 | 2026-10-26 | 1C text foundation | headless sway (pixman/llvmpipe) | static `1  2  3`, scale 1 | 143.5 MiB (146,948 kB) | 77.8 MiB (79,711 kB) | not measured | not measured | software rendering dominates; not a hardware-GPU baseline |
+| 2026-10-26 | 1D sway workspaces | headless sway (pixman/llvmpipe) | live workspaces, scale 1 | 144.2 MiB (147,660 kB) | 78.6 MiB (80,527 kB) | not measured | not measured | software rendering dominates; not a hardware-GPU baseline |
 
 Add a row per major step. Do not overwrite old rows.
 
@@ -506,17 +528,22 @@ sensor degrades to a disabled state, not a crash.
 
 ### 4.2 Workspaces: sway IPC, then niri event stream
 
-- [ ] Backend interface: snapshot, subscribe, focus, scroll.
-- [ ] Sway backend over the i3/sway IPC socket: workspaces, active, urgent,
+- [ ] Backend interface: snapshot, subscribe, focus, scroll. (Snapshot and
+      subscribe landed in 1D; focus/scroll remain for 1E.)
+- [x] Sway backend over the i3/sway IPC socket: workspaces, active, urgent,
       output, window counts where needed.
 - [ ] Niri backend over the event stream: workspaces, active workspace, focus
       and scroll commands.
-- [ ] Render active/occupied/empty/urgent states.
+- [x] Render active/occupied/empty/urgent states.
 - [ ] Click to focus, scroll to move focus.
-- [ ] Handle compositor restart and missing socket gracefully.
+- [x] Handle compositor restart and missing socket gracefully. (Missing
+      `SWAYSOCK` disables workspaces; IPC disconnects retry with bounded
+      backoff. A full compositor restart also drops Wayland, so the bar exits
+      by design.)
 
-Verification: clicking and scrolling work on both compositors; killing and
-restarting the compositor recovers without restarting the bar.
+Verification: 1D verified live workspace/window updates and missing-socket
+behavior on nested headless sway. Clicking and scrolling on both compositors
+remain pending for 1E.
 
 ### 4.3 Custom command
 
@@ -738,17 +765,19 @@ Exit criteria:
 
 ## Next action
 
-**1D: sway workspaces (real labels, click/scroll), then the niri event stream.**
-Steps 1A, 1B, the 1B hardening fixes, and the 1C text foundation are complete.
+**1E: pointer input for workspace click/scroll + the niri workspace backend.**
+Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), and 1D (sway
+workspaces) are complete.
 
 Concretely:
 
-1. Add the compositor backend interface: snapshot, subscribe, focus, scroll.
-2. Implement the sway/i3 IPC backend first, subscribing to workspace and window
-   events and handling reconnect.
-3. Implement the niri event-stream backend second, including reconnect.
-4. Render active/occupied/empty/urgent workspace states and verify on both
-   compositors.
+1. Add pointer hit rectangles for workspace labels and route click/scroll from
+   the bar surface (fixed semantic actions for now, no config yet).
+2. Extend the sway backend with `RUN_COMMAND` focus and semantic prev/next
+   workspace actions.
+3. Implement the niri event-stream backend with reconnect and the same
+   semantic actions.
+4. Verify click/scroll and live updates on both compositors.
 5. Add config parsing only when a step explicitly calls for it.
 
 Do not start config parsing, network, tray, or tooltips now; the coarse phases
@@ -803,6 +832,13 @@ requirements change.
 
 ## Changelog of this file
 
+- 2026-10-26: Completed step 1D sway workspaces (native sway IPC backend with
+  workspace/window subscription and reconnect, defensive yyjson parsers, solid
+  rect renderer, text measurement, PollSource integration, live
+  active/occupied/empty/urgent workspace strip, missing-SWAYSOCK safe state,
+  parser unit test). Verified build, `ctest`, `--version`/`--help`, and nested
+  headless sway; recorded an llvmpipe RSS/PSS baseline. Deferrals: click/scroll,
+  niri, config, multi-output filtering, fractional scaling. Next action is 1E.
 - 2026-10-26: Completed step 1C text foundation (Fontconfig/FreeType/HarfBuzz
   loading with Inter fallback, shelf-packed GL_R8 glyph atlas, HarfBuzz shaping,
   shader-program helper, textured-quad renderer, static `1  2  3` strip).

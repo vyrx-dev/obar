@@ -29,6 +29,7 @@ public:
             int viewport_height);
 
   [[nodiscard]] float measure(std::string_view text) const;
+  [[nodiscard]] float lineHeight() const;
   [[nodiscard]] float verticallyCenteredBaseline(float surface_height) const;
   [[nodiscard]] const std::string& family() const {
     return font_.family();

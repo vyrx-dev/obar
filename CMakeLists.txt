@@ -16,6 +16,22 @@ pkg_check_modules(GLESV2 REQUIRED IMPORTED_TARGET glesv2)
 pkg_check_modules(FREETYPE REQUIRED IMPORTED_TARGET freetype2)
 pkg_check_modules(HARFBUZZ REQUIRED IMPORTED_TARGET harfbuzz)
 pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
+pkg_check_modules(YYJSON IMPORTED_TARGET yyjson)
+
+if(YYJSON_FOUND)
+  set(YYJSON_TARGET PkgConfig::YYJSON)
+else()
+  find_path(YYJSON_INCLUDE_DIR NAMES yyjson.h)
+  find_library(YYJSON_LIBRARY NAMES yyjson)
+  if(NOT YYJSON_INCLUDE_DIR OR NOT YYJSON_LIBRARY)
+    message(FATAL_ERROR "yyjson not found; enter the Nix dev shell")
+  endif()
+  add_library(yyjson_external UNKNOWN IMPORTED)
+  set_target_properties(yyjson_external PROPERTIES
+    IMPORTED_LOCATION "${YYJSON_LIBRARY}"
+    INTERFACE_INCLUDE_DIRECTORIES "${YYJSON_INCLUDE_DIR}")
+  set(YYJSON_TARGET yyjson_external)
+endif()
 
 find_program(WAYLAND_SCANNER NAMES wayland-scanner REQUIRED)
 
@@ -79,10 +95,14 @@ set(OBAR_SOURCES
   src/platform/wayland/layer_shell_protocol.c
   src/platform/wayland/wayland_backend.cpp
   src/render/egl_renderer.cpp
+  src/render/rect_renderer.cpp
   src/render/shader_program.cpp
+  src/services/compositor/sway_backend.cpp
+  src/services/compositor/sway_workspace_parser.cpp
   src/text/font.cpp
   src/text/glyph_atlas.cpp
   src/text/text_renderer.cpp
+  src/widgets/workspaces.cpp
 )
 
 add_executable(obar ${OBAR_SOURCES} ${PROTOCOL_SOURCES} ${PROTOCOL_HEADERS})
@@ -95,6 +115,7 @@ target_link_libraries(obar PRIVATE
   PkgConfig::FREETYPE
   PkgConfig::HARFBUZZ
   PkgConfig::FONTCONFIG
+  ${YYJSON_TARGET}
 )
 target_compile_options(obar PRIVATE -Wall -Wextra -Wpedantic)
 
@@ -103,3 +124,12 @@ install(TARGETS obar RUNTIME DESTINATION bin)
 enable_testing()
 add_test(NAME version COMMAND obar --version)
 set_tests_properties(version PROPERTIES PASS_REGULAR_EXPRESSION "obar 0.1.0-dev")
+
+add_executable(obar_sway_parser_tests
+  tests/unit/sway_parser_test.cpp
+  src/services/compositor/sway_workspace_parser.cpp
+)
+target_include_directories(obar_sway_parser_tests PRIVATE src)
+target_link_libraries(obar_sway_parser_tests PRIVATE ${YYJSON_TARGET})
+target_compile_options(obar_sway_parser_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME sway_parser COMMAND obar_sway_parser_tests)

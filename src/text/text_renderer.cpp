@@ -154,6 +154,10 @@ float TextRenderer::measure(std::string_view text) const {
   return width;
 }
 
+float TextRenderer::lineHeight() const {
+  return font_.ascent() - font_.descent();
+}
+
 float TextRenderer::verticallyCenteredBaseline(float surface_height) const {
   return surface_height * 0.5F + (font_.ascent() + font_.descent()) * 0.5F;
 }
