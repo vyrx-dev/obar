@@ -16,15 +16,18 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 
 ## 2. Current status
 
-As of 2026-10-26: **research and design are complete; steps 1A and 1B are
+As of 2026-10-26: **research and design are complete; steps 1A, 1B, and 1C are
 complete, including the 1B review-hardening fixes.** The Nix dev shell, CMake
 skeleton, protocol generation, and a Wayland layer-shell bar now exist. The bar
 connects to Wayland, creates one bottom-anchored 28px layer surface on the top
 layer with an exclusive zone, and clears a solid `#121212` background through
 EGL/GLES3. It runs a `poll` loop with `signalfd` and exits cleanly on
-SIGINT/SIGTERM. There are no widgets, no text, no config parsing, and no
-multi-output or fractional-scale handling yet. Phase 1 items such as logging,
-the single-instance lock, lint targets, and sanitizer presets remain pending.
+SIGINT/SIGTERM. The text foundation now draws a static, left-aligned `1  2  3`
+strip at 11px using Fontconfig, FreeType, HarfBuzz, a shelf-packed R8 glyph
+atlas, and a textured-quad shader. There are still no widgets, workspace data,
+config parsing, multi-output, or fractional-scale handling. Phase 1 items such
+as logging, the single-instance lock, lint targets, and sanitizer presets remain
+pending.
 
 Documents that exist:
 
@@ -174,12 +177,11 @@ covers only remaining per-widget tokens and validation details.
 
 ## 6. Current single next step
 
-**Text foundation first (FreeType/HarfBuzz/Fontconfig), then workspaces (sway
-IPC first, niri event stream second).** Do not add config parsing, network,
-tray, or tooltips in these steps.
+**1D: sway workspaces (real labels, click/scroll), then the niri event stream.**
+Do not add config parsing, network, tray, or tooltips in these steps.
 
-Steps 1A, 1B, and the 1B hardening fixes are complete. Verified commands
-(inside the dev shell):
+Steps 1A, 1B, the 1B hardening fixes, and 1C (text foundation) are complete.
+Verified commands (inside the dev shell):
 
 ```sh
 nix develop --command cmake --preset debug
@@ -189,17 +191,28 @@ nix develop --command cmake --build --preset debug
 nix develop --command ctest --preset debug
 ```
 
-1B smoke test (nested headless sway, isolated runtime directory):
+1C text smoke test (nested headless sway, isolated runtime directory):
 
 ```sh
 XDG_RUNTIME_DIR=/tmp/obar-smoke-runtime WLR_BACKENDS=headless \
   WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman sway -c /dev/null &
 XDG_RUNTIME_DIR=/tmp/obar-smoke-runtime WAYLAND_DISPLAY=wayland-1 ./build/obar
-# Observed: process stayed alive, screenshot showed #121212 in the bottom 28px,
-# SIGTERM and SIGINT each exited with status 0.
+# Observed: process stayed alive; Fontconfig resolved "Inter" at 11px; the
+# screenshot's bottom 28px contained the "1  2  3" strip with a 30x8px
+# foreground bounding box at +8+10; SIGTERM exited 0. Mesa/llvmpipe logged
+# environment warnings only (no obar EGL/GL errors).
 ```
 
-Environment caveats recorded during 1A/1B:
+Memory baseline from that headless llvmpipe run at scale 1: RSS ~143.5 MiB
+(146,948 kB), PSS ~77.8 MiB (79,711 kB). Software rendering dominates this
+number; it is not a hardware-GPU or full-config baseline.
+
+1C deferrals: no config, workspaces, multi-output, or fractional scaling;
+Latin-only shaping with family-level fallback (no per-codepoint fallback chain);
+no text layout cache (shaping runs at draw time); the glyph atlas is keyed only
+by glyph id and pixel size.
+
+Environment caveats recorded during 1A/1B/1C:
 
 - `github:NixOS/nixpkgs/nixos-26.11` does not exist upstream (only
   `nixos-26.05` and `nixos-unstable` as of this date). The flake uses
@@ -207,6 +220,9 @@ Environment caveats recorded during 1A/1B:
   `3ec636362e1816bc2f0888fa0fa2c69f1bc9e504` (2026-10-23).
 - `pkg_check_modules(wayland-client ...)` prints cosmetic libffi `.pc` warnings
   even though all required modules resolve. Builds and tests pass.
+- `pkg_check_modules(harfbuzz ...)` similarly prints cosmetic `glib-2.0` `.pc`
+  warnings; core HarfBuzz resolves and links. These are dependency metadata
+  warnings, not build failures.
 - Clang-format 21.1.8 rejects `Standard: c++23`; `.clang-format` uses
   `Standard: Latest` for the same effect.
 - Clang 21.1.8, CMake 4.4.4, and Wayland 1.26.0 are provided by the dev shell.
@@ -266,6 +282,19 @@ authoritative detailed plan and are not renumbered here.
 
 ## Session log
 
+- 2026-10-26 13:38 UTC — Step 1C text foundation — status: complete. Added
+  Fontconfig/FreeType/HarfBuzz font loading with Inter -> Sans Serif family
+  fallback, a shelf-packed GL_R8 glyph atlas keyed by glyph id and pixel size,
+  HarfBuzz shaping, a minimal shader-program helper, and a textured-quad text
+  renderer. The bar now clears, draws the static `1  2  3` strip at x=8 with a
+  vertically centered baseline, and presents only on configure. Fontconfig
+  resolved Inter at 11px. Verified build, `--version`/`--help`, `ctest`, and
+  nested headless sway: text bounding box 30x8px at +8+10, no obar EGL/GL
+  errors, SIGTERM exit 0. Baseline RSS 143.5 MiB / PSS 77.8 MiB under llvmpipe
+  (software rendering; not a hardware baseline). Deferrals: config, workspaces,
+  multi-output, fractional scaling, per-codepoint fallback, text layout cache.
+  Next: 1D sway workspaces (real labels, click/scroll).
+- 2026-10-26 13:34 UTC — Step 1C text foundation — status: in progress.
 - 2026-10-26 13:30 UTC — Step 1B fixes — status: complete. Tracked bound global
   names, removed and nulled matching proxies on registry removal, and exit
   cleanly when `wl_compositor` or `zwlr_layer_shell_v1` disappears. Zero-size

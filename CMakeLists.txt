@@ -13,6 +13,9 @@ pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(WAYLAND_EGL REQUIRED IMPORTED_TARGET wayland-egl)
 pkg_check_modules(EGL REQUIRED IMPORTED_TARGET egl)
 pkg_check_modules(GLESV2 REQUIRED IMPORTED_TARGET glesv2)
+pkg_check_modules(FREETYPE REQUIRED IMPORTED_TARGET freetype2)
+pkg_check_modules(HARFBUZZ REQUIRED IMPORTED_TARGET harfbuzz)
+pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
 
 find_program(WAYLAND_SCANNER NAMES wayland-scanner REQUIRED)
 
@@ -76,6 +79,10 @@ set(OBAR_SOURCES
   src/platform/wayland/layer_shell_protocol.c
   src/platform/wayland/wayland_backend.cpp
   src/render/egl_renderer.cpp
+  src/render/shader_program.cpp
+  src/text/font.cpp
+  src/text/glyph_atlas.cpp
+  src/text/text_renderer.cpp
 )
 
 add_executable(obar ${OBAR_SOURCES} ${PROTOCOL_SOURCES} ${PROTOCOL_HEADERS})
@@ -85,6 +92,9 @@ target_link_libraries(obar PRIVATE
   PkgConfig::WAYLAND_EGL
   PkgConfig::EGL
   PkgConfig::GLESV2
+  PkgConfig::FREETYPE
+  PkgConfig::HARFBUZZ
+  PkgConfig::FONTCONFIG
 )
 target_compile_options(obar PRIVATE -Wall -Wextra -Wpedantic)
 

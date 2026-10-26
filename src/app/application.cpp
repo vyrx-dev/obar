@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <string_view>
 
 namespace obar {
 
@@ -116,8 +117,39 @@ void Application::handleConfigure(std::uint32_t width, std::uint32_t height) {
     }
   }
 
-  if (!renderer_->resize(width, height) || !renderer_->render(config_.background)) {
-    std::fprintf(stderr, "obar: failed to render the bar background\n");
+  if (!renderer_->resize(width, height)) {
+    std::fprintf(stderr, "obar: failed to resize the EGL surface\n");
+    exit_code_ = 1;
+    running_ = false;
+    return;
+  }
+
+  if (!text_renderer_) {
+    text_renderer_ = std::make_unique<TextRenderer>();
+    if (!text_renderer_->initialize("Inter", 11)) {
+      std::fprintf(stderr, "obar: text initialization failed; continuing without text\n");
+      text_renderer_.reset();
+    }
+  }
+
+  if (!renderer_->beginFrame(config_.background)) {
+    std::fprintf(stderr, "obar: failed to begin the bar frame\n");
+    exit_code_ = 1;
+    running_ = false;
+    return;
+  }
+
+  if (text_renderer_) {
+    static constexpr std::string_view kStandInText = "1  2  3";
+    const float baseline =
+        text_renderer_->verticallyCenteredBaseline(static_cast<float>(renderer_->height()));
+    text_renderer_->draw(kStandInText, 8.0F, baseline, config_.foreground,
+                         static_cast<int>(renderer_->width()),
+                         static_cast<int>(renderer_->height()));
+  }
+
+  if (!renderer_->endFrame()) {
+    std::fprintf(stderr, "obar: failed to present the bar frame\n");
     exit_code_ = 1;
     running_ = false;
   }
@@ -201,6 +233,7 @@ int Application::eventLoop() {
 }
 
 void Application::shutdown() {
+  text_renderer_.reset();
   renderer_.reset();
   bar_.destroy();
   backend_.disconnect();

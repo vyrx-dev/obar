@@ -161,7 +161,7 @@ bool EglRenderer::createWindowSurface(std::uint32_t width, std::uint32_t height)
   return true;
 }
 
-bool EglRenderer::render(const Color& color) {
+bool EglRenderer::beginFrame(const Color& color) {
   if (egl_surface_ == EGL_NO_SURFACE) {
     return false;
   }
@@ -171,9 +171,22 @@ bool EglRenderer::render(const Color& color) {
   }
 
   glViewport(0, 0, static_cast<GLsizei>(width_), static_cast<GLsizei>(height_));
+  glDisable(GL_DEPTH_TEST);
+  glDisable(GL_CULL_FACE);
+  glEnable(GL_BLEND);
+  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   glClearColor(static_cast<GLfloat>(color.r) / 255.0F, static_cast<GLfloat>(color.g) / 255.0F,
                static_cast<GLfloat>(color.b) / 255.0F, static_cast<GLfloat>(color.a) / 255.0F);
   glClear(GL_COLOR_BUFFER_BIT);
+  return true;
+}
+
+bool EglRenderer::endFrame() {
+  if (egl_surface_ == EGL_NO_SURFACE) {
+    return false;
+  }
+
+  glDisable(GL_BLEND);
 
   if (eglSwapBuffers(display_, egl_surface_) == EGL_FALSE) {
     logEglError("eglSwapBuffers");

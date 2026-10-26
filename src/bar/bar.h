@@ -4,6 +4,8 @@
 #include <functional>
 #include <utility>
 
+#include "ui/color.h"
+
 struct wl_surface;
 struct zwlr_layer_surface_v1;
 
@@ -14,13 +16,6 @@ class WaylandBackend;
 enum class BarPosition { Top, Bottom };
 enum class BarLayer { Top, Bottom, Overlay };
 
-struct Color {
-  std::uint8_t r;
-  std::uint8_t g;
-  std::uint8_t b;
-  std::uint8_t a;
-};
-
 struct BarConfig {
   BarPosition position = BarPosition::Bottom;
   BarLayer layer = BarLayer::Top;
@@ -28,6 +23,7 @@ struct BarConfig {
   std::uint32_t exclusive_zone = 28;
   const char* name_space = "obar";
   Color background{0x12, 0x12, 0x12, 0xff};
+  Color foreground{0xd0, 0xd0, 0xd0, 0xff};
 };
 
 class Bar {

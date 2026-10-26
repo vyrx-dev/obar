@@ -13,7 +13,7 @@ here conflicts with the non-goals there, the task is wrong.
 | --- | --- | --- | --- |
 | 0 | Research and design | Complete | Requirements, research, architecture, decisions, module map, and draft config are written and reviewed |
 | 1 | Scaffolding and dev environment | In progress (1A, 1B, 1B fixes done) | Clean build and test run from the Nix dev shell |
-| 2 | Vertical slice | In progress (bare background) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
+| 2 | Vertical slice | In progress (text foundation) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
 | 3 | Config, event loop, hot reload | Not started | TOML loads, poll loop idles, reload and shutdown are clean |
 | 4 | Modules | Not started | Every required module works on both compositors |
 | 5 | Interactions and polish | Not started | Clicks, scale, multi-monitor, and tray menus pass acceptance checks |
@@ -25,13 +25,15 @@ both satisfied.
 
 ## Current status
 
-As of 2026-10-26, research and design plus steps 1A and 1B (including their
-review-hardening fixes) are done. **Phase 1 remains in progress.** The Nix dev
-shell, CMake skeleton, protocol generation, and a bare Wayland layer-shell bar
+As of 2026-10-26, research and design plus steps 1A, 1B (including their
+review-hardening fixes), and 1C are done. **Phase 1 remains in progress.** The
+Nix dev shell, CMake skeleton, protocol generation, and a Wayland layer-shell bar
 exist. The bar creates one bottom-anchored 28px top-layer surface with an
 exclusive zone, clears `#121212` through EGL/GLES3, runs a `poll` loop, and
-exits cleanly on SIGINT/SIGTERM. There is no config parser, text, widget,
-workspace, multi-output, or fractional-scaling code yet.
+exits cleanly on SIGINT/SIGTERM. The text foundation draws a static `1  2  3`
+strip at 11px with Fontconfig/FreeType/HarfBuzz and a glyph atlas. There is no
+config parser, widget, or workspace runtime, and multi-output/fractional scaling
+remain deferred.
 
 Done:
 
@@ -94,12 +96,24 @@ Done:
       `src/app/main.cpp`, and deferred fractional scaling.
 - [x] Step 1B hardening verified: build, `ctest`, and nested headless sway
       (`#121212`, SIGTERM exit 0).
+- [x] Step 1C: Fontconfig + FreeType + HarfBuzz font loading with Inter ->
+      Sans Serif family fallback and an 11px pixel size.
+- [x] Step 1C: shelf-packed 1024x1024 GL_R8 glyph atlas keyed by glyph id and
+      pixel size with cached metrics and recreate-on-full behavior.
+- [x] Step 1C: HarfBuzz shaping of UTF-8 and textured-quad rendering through a
+      minimal shader-program helper with top-left pixel-to-NDC mapping.
+- [x] Step 1C: the bar clears, draws the static `1  2  3` strip at x=8 with a
+      vertically centered baseline, and presents on configure only.
+- [x] Step 1C verified: build, `--version`/`--help`, `ctest`, and nested
+      headless sway (Inter 11px resolved, 30x8px text at +8+10, no obar EGL/GL
+      errors, SIGTERM exit 0).
 
 Not done yet:
 
 - [ ] Phase 1 remainder: `obar_core`/`obar_tests` targets, lint/format targets,
       sanitizer presets, logging, single-instance lock, CI, and build docs.
-- [ ] No config parser, text renderer, widget, or module runtime exists yet.
+- [ ] No config parser, widget, or module runtime exists yet. The text foundation
+      has no layout cache or per-codepoint fallback chain.
 - [ ] Workspaces, clock, and all other modules are pending.
 - [ ] Multi-output and fractional scaling are intentionally deferred to
       Phase 5.4 and 5.3.
@@ -170,6 +184,7 @@ or NFR-2 in `DECISIONS.md`.
 | Date | Build/commit | Compositor | Scenario | RSS | PSS | Idle CPU | Startup | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-10-26 | Waybar 0.15.0 | sway | baseline, full set | 79.8 MB | 40.7 MB | not measured | not measured | USS 33.0 MB, from `RESEARCH.md` |
+| 2026-10-26 | 1C text foundation | headless sway (pixman/llvmpipe) | static `1  2  3`, scale 1 | 143.5 MiB (146,948 kB) | 77.8 MiB (79,711 kB) | not measured | not measured | software rendering dominates; not a hardware-GPU baseline |
 
 Add a row per major step. Do not overwrite old rows.
 
@@ -342,7 +357,9 @@ the surface appears in the right place.
 - [x] Create an EGL display/context from the Wayland display and an
       EGLSurface from the `wl_egl_window` on first configure.
 - [x] Choose GLES 3 and log the EGL/GL version and renderer.
-- [ ] Add a minimal renderer with a rect shader and a textured-quad shader.
+- [ ] Add a minimal rect shader/pipeline (the textured-quad shader is done).
+- [x] Add a minimal shader-program helper and textured-quad shader with
+      top-left pixel-to-NDC mapping.
 - [x] Clear to the configured background color and present one solid-color bar
       surface.
 - [x] Render only on configure; no swapchain loop.
@@ -354,16 +371,18 @@ sway/niri both present the surface.
 
 ### 2.3 Text with FreeType/HarfBuzz
 
-- [ ] Load a font through Fontconfig by family and size (Inter 11px expected).
-- [ ] Shape a string with HarfBuzz and rasterize glyphs with FreeType.
-- [ ] Build a glyph atlas or per-glyph bitmap cache keyed by font, size, and
-      scale.
-- [ ] Measure and lay out text once; cache the result.
-- [ ] Render cached text as textured quads.
-- [ ] Handle missing glyphs without crashing; record them once.
+- [x] Load a font through Fontconfig by family and size (Inter 11px expected).
+- [x] Shape a string with HarfBuzz and rasterize glyphs with FreeType.
+- [x] Build a glyph atlas keyed by glyph id and pixel size (face/scale keying is
+      deferred with fractional scaling).
+- [ ] Measure and lay out text once; cache the result. (Deferred: shaping runs
+      at draw time; there is no text layout cache yet.)
+- [x] Render cached text as textured quads.
+- [x] Handle missing glyphs without crashing; unsupported bitmap formats are
+      skipped and cached so they are logged once.
 
-Verification: the string "12:34" renders crisply at scale 1 and at a fractional
-scale; glyph cache does not grow on repeated redraws.
+Verification: the static `1  2  3` sample renders crisply at scale 1; fractional
+scale remains deferred to Phase 5.3. Glyph cache is stable on repeated redraws.
 
 ### 2.4 Static clock
 
@@ -719,20 +738,18 @@ Exit criteria:
 
 ## Next action
 
-**Text foundation first (FreeType + HarfBuzz + Fontconfig), then workspaces
-(sway IPC first, niri event stream second).** Steps 1A, 1B, and the 1B
-hardening fixes are complete.
+**1D: sway workspaces (real labels, click/scroll), then the niri event stream.**
+Steps 1A, 1B, the 1B hardening fixes, and the 1C text foundation are complete.
 
 Concretely:
 
-1. Add font discovery/loading, shaping, and a minimal glyph cache.
-2. Render a static text sample to validate the text path.
-3. Add the compositor backend interface: snapshot, subscribe, focus, scroll.
-4. Implement the sway/i3 IPC backend first, subscribing to workspace and window
+1. Add the compositor backend interface: snapshot, subscribe, focus, scroll.
+2. Implement the sway/i3 IPC backend first, subscribing to workspace and window
    events and handling reconnect.
-5. Implement the niri event-stream backend second, including reconnect.
-6. Render active/occupied/empty/urgent workspace states and verify on both
+3. Implement the niri event-stream backend second, including reconnect.
+4. Render active/occupied/empty/urgent workspace states and verify on both
    compositors.
+5. Add config parsing only when a step explicitly calls for it.
 
 Do not start config parsing, network, tray, or tooltips now; the coarse phases
 below remain the detailed plan. Multi-output and fractional scaling remain
@@ -786,6 +803,13 @@ requirements change.
 
 ## Changelog of this file
 
+- 2026-10-26: Completed step 1C text foundation (Fontconfig/FreeType/HarfBuzz
+  loading with Inter fallback, shelf-packed GL_R8 glyph atlas, HarfBuzz shaping,
+  shader-program helper, textured-quad renderer, static `1  2  3` strip).
+  Verified build, `--version`/`--help`, `ctest`, and nested headless sway
+  (Inter 11px, text at +8+10). Recorded an llvmpipe RSS/PSS baseline. Deferrals:
+  config, workspaces, multi-output, fractional scaling, layout cache, and
+  per-codepoint fallback. Next action is 1D sway workspaces.
 - 2026-10-26: Completed 1B review hardening (global removal lifecycle,
   zero-size configure fallback and commit, `signalfd` EINTR/read errors, EGL
   platform-display and swap-interval handling, C layer-shell wrapper, CMake

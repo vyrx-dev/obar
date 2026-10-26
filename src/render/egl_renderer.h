@@ -4,7 +4,7 @@
 
 #include <cstdint>
 
-#include "bar/bar.h"
+#include "ui/color.h"
 
 struct wl_display;
 struct wl_egl_window;
@@ -22,8 +22,16 @@ public:
 
   bool initialize();
   bool resize(std::uint32_t width, std::uint32_t height);
-  bool render(const Color& color);
+  bool beginFrame(const Color& color);
+  bool endFrame();
   void destroy();
+
+  [[nodiscard]] std::uint32_t width() const {
+    return width_;
+  }
+  [[nodiscard]] std::uint32_t height() const {
+    return height_;
+  }
 
 private:
   bool createWindowSurface(std::uint32_t width, std::uint32_t height);

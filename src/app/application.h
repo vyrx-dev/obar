@@ -8,6 +8,7 @@
 #include "bar/bar.h"
 #include "platform/wayland/wayland_backend.h"
 #include "render/egl_renderer.h"
+#include "text/text_renderer.h"
 
 namespace obar {
 
@@ -33,6 +34,7 @@ private:
   BarConfig config_;
   Bar bar_;
   std::unique_ptr<EglRenderer> renderer_;
+  std::unique_ptr<TextRenderer> text_renderer_;
   int signal_fd_ = -1;
   sigset_t old_signal_mask_{};
   bool signal_mask_installed_ = false;
