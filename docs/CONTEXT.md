@@ -16,9 +16,11 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 
 ## 2. Current status
 
-As of 2026-10-26: **research and design are complete; implementation has not
-started. Phase 1 is not started.** There is no source tree, build system, tests,
-or runtime code.
+As of 2026-10-26: **research and design are complete; step 1A scaffold is
+complete.** The Nix dev shell, CMake skeleton, protocol generation, and a
+buildable empty binary exist. There is still no Wayland connection or bar
+runtime code; Phase 1 items such as logging, the single-instance lock, lint
+targets, and sanitizer presets remain pending.
 
 Documents that exist:
 
@@ -168,29 +170,33 @@ covers only remaining per-widget tokens and validation details.
 
 ## 6. Current single next step
 
-**Phase 1 scaffolding only: Nix dev shell + CMake + protocol generation +
-buildable empty binary.** Do not start the bar or any widget in this step.
+**1B: minimal layer-shell bar surface (background only, config height/position
+hardcoded or minimal).** Do not add workspaces, config parsing, or other widgets
+in this step.
 
-Baby steps, in order:
+Step 1A is complete. Verified build commands (inside the dev shell):
 
-1. Add `flake.nix` (and `flake.lock`) with a dev shell containing Clang, CMake,
-   Ninja, pkg-config, Wayland/Wayland protocols, EGL/GLES headers, FreeType,
-   HarfBuzz, Fontconfig, libsystemd/elogind, libpulse, toml++, yyjson, Catch2,
-   clang-tools, and a formatter. Verify the tools and pkg-config modules inside
-   `nix develop`.
-2. Add `CMakeLists.txt` and `CMakePresets.json` for C++23, warnings, debug,
-   release, and sanitizer presets. Create `obar`, `obar_core`, and
-   `obar_tests` targets with a minimal `main.cpp` supporting `--help` and
-   `--version`.
-3. Add `protocols/*.xml` and `wayland-scanner` generation for layer-shell,
-   fractional-scale, viewporter, and xdg-shell. This only needs to generate and
-   compile; it does not need to connect to Wayland yet.
-4. Build inside `nix develop`, run `obar --version`, and confirm the empty
-   binary exits cleanly. Update `PROGRESS.md` and this file before moving on.
+```sh
+nix develop --command cmake --preset debug
+nix develop --command cmake --build --preset debug
+./build/obar --version          # prints "obar 0.1.0-dev"
+nix develop --command ctest --preset debug
+```
 
-Only after this gate passes: implement the **minimal layer-shell bar surface**
-(Phase 2.1/2.2: one output, background clear, no modules). Then stop and
-re-measure/update state before workspaces.
+Environment caveats recorded during 1A:
+
+- `github:NixOS/nixpkgs/nixos-26.11` does not exist upstream (only
+  `nixos-26.05` and `nixos-unstable` as of this date). The flake uses
+  `nixos-unstable`, pinned by `flake.lock` to revision
+  `3ec636362e1816bc2f0888fa0fa2c69f1bc9e504` (2026-10-23).
+- `pkg_check_modules(wayland-client ...)` prints cosmetic libffi `.pc` warnings
+  even though all required modules resolve. Builds and tests pass.
+- Clang-format 21.1.8 rejects `Standard: c++23`; `.clang-format` uses
+  `Standard: Latest` for the same effect.
+- Clang 21.1.8, CMake 4.4.4, and Wayland 1.26.0 are provided by the dev shell.
+  Do not build outside `nix develop`.
+
+Then stop and re-measure/update state before workspaces.
 
 The session's fine-grained build order is intentionally incremental:
 scaffolding → plain bar surface → workspaces → network/WiFi → remaining modules.
@@ -237,3 +243,13 @@ authoritative detailed plan and are not renumbered here.
 - **No plugin system, Lua/Luau runtime, scripting layer, or plugin API.**
 - **No extra compositors:** no Hyprland, KDE, dwl, labwc, or generic Wayland
   shell support.
+
+## Session log
+
+- 2026-10-26 13:07 UTC — Step 1A scaffold — status: in progress.
+- 2026-10-26 13:07 UTC — Step 1A scaffold — status: complete. Added flake
+  dev shell/lock, CMake skeleton with protocol generation, clang-format/tidy
+  config, minimal `--version` binary, and `scripts/measure-memory.sh`. Verified
+  configure, build, `./build/obar --version`, normal startup, and `ctest`.
+  Caveat: nixpkgs branch `nixos-26.11` is not published; pinned
+  `nixos-unstable` instead. Next: 1B minimal layer-shell bar surface.

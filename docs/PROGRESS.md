@@ -12,7 +12,7 @@ here conflicts with the non-goals there, the task is wrong.
 | Phase | Scope | State | Exit gate |
 | --- | --- | --- | --- |
 | 0 | Research and design | Complete | Requirements, research, architecture, decisions, module map, and draft config are written and reviewed |
-| 1 | Scaffolding and dev environment | Not started | Clean build and test run from the Nix dev shell |
+| 1 | Scaffolding and dev environment | In progress (1A done) | Clean build and test run from the Nix dev shell |
 | 2 | Vertical slice | Not started | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
 | 3 | Config, event loop, hot reload | Not started | TOML loads, poll loop idles, reload and shutdown are clean |
 | 4 | Modules | Not started | Every required module works on both compositors |
@@ -24,9 +24,10 @@ checklist and exit criteria are both satisfied.
 
 ## Current status
 
-As of 2026-10-26, research and design are complete and implementation has not
-started. **Phase 1 is not started.** There is no source tree, build system,
-tests, or runtime behavior yet.
+As of 2026-10-26, research and design are complete and step 1A of Phase 1 is
+done. **Phase 1 is in progress.** The Nix dev shell, CMake skeleton, protocol
+generation, and a buildable empty binary exist. No Wayland connection, bar
+surface, or module code exists yet.
 
 Done:
 
@@ -52,12 +53,23 @@ Done:
 - [x] `LICENSE` is MIT (copyright 2026 vyrx-dev).
 - [x] License constraints are written down: no Tide GPL source, Noctalia MIT
       reuse only with attribution.
+- [x] Step 1A: `flake.nix`/`flake.lock` dev shell with Clang, CMake, Ninja,
+      pkg-config, Wayland/protocols, EGL/GLES, text, D-Bus, audio, TOML, JSON,
+      and Catch2 dependencies.
+- [x] Step 1A: `CMakeLists.txt` with C++23/C11, warnings, protocol generation
+      for layer-shell/fractional-scale/viewporter/xdg-shell, and an `obar`
+      target.
+- [x] Step 1A: `CMakePresets.json` debug/release presets and `.clang-format` /
+      `.clang-tidy`.
+- [x] Step 1A: minimal `src/main.cpp` supporting `--version`, plus CTest smoke
+      test and `scripts/measure-memory.sh` placeholder.
 
 Not done yet:
 
-- [ ] No source tree, build system, tests, or runtime behavior exists.
-- [ ] Phase 1 scaffolding (Nix dev shell, CMake, protocol generation, buildable
-      empty binary) has not started.
+- [ ] Phase 1 remainder: `obar_core`/`obar_tests` targets, lint/format targets,
+      sanitizer presets, logging, single-instance lock, CI, and build docs.
+- [ ] No Wayland connection, bar surface, config parser, or module runtime
+      exists yet.
 
 ## Working rules
 
@@ -176,39 +188,43 @@ unknown global environment.
 
 ### 1.1 Nix flake and dev shell
 
-- [ ] Add `flake.nix` and `flake.lock` with a dev shell containing Clang,
+- [x] Add `flake.nix` and `flake.lock` with a dev shell containing Clang,
       CMake, Ninja, pkg-config, wayland, wayland-protocols, EGL/GLES headers,
       FreeType, HarfBuzz, Fontconfig, libsystemd (or elogind), libpulse, toml++,
       yyjson, Catch2, clang-tools, and a formatter.
 - [ ] Add `nix develop` instructions to the README or a short `docs/BUILD.md`.
-- [ ] Verify inside the shell: `clang --version`, `cmake --version`,
+- [x] Verify inside the shell: `clang --version`, `cmake --version`,
       `pkg-config --exists wayland-client egl glesv2 harfbuzz freetype2`.
 - [ ] Verify the build fails clearly outside the shell instead of silently
       using the wrong toolchain.
-- [ ] Pin the flake inputs and record the Nix revision used for measurements.
+- [x] Pin the flake inputs and record the Nix revision used for measurements.
+      (`nixos-unstable` at `3ec636362e1816bc2f0888fa0fa2c69f1bc9e504`; see
+      `CONTEXT.md` for why `nixos-26.11` was not usable.)
 
 Verification: `nix develop -c sh -c 'clang --version && pkg-config --modversion wayland-client'` succeeds.
 
 ### 1.2 CMake skeleton
 
-- [ ] `CMakeLists.txt` with C++23, Clang, `-Wall -Wextra -Wpedantic`, warnings
-      as errors in CI/development but not forced on downstream packagers.
+- [x] `CMakeLists.txt` with C++23, Clang, `-Wall -Wextra -Wpedantic` (1A does
+      not use `-Werror`; CI enforcement is still pending).
 - [ ] Separate targets: `obar` binary, `obar_core` library for testable code,
       `obar_tests` test binary.
-- [ ] Add `CMakePresets.json` for debug, release, and sanitizer builds.
-- [ ] Add a minimal `main.cpp` that parses `--help` and `--version` and exits.
-- [ ] Add dependency discovery via `pkg-config`/`find_package` with clear
+- [x] Add `CMakePresets.json` for debug and release builds (sanitizer preset
+      pending).
+- [x] Add a minimal `main.cpp` that parses `--version` (and prints a startup
+      line) and exits.
+- [x] Add dependency discovery via `pkg-config`/`find_package` with clear
       failure messages.
 
 Verification: configure and build all presets from a clean build directory.
 
 ### 1.3 Formatting, static analysis, and warnings
 
-- [ ] Add `.clang-format` and a `format` target or script.
-- [ ] Add `.clang-tidy` with a small, useful check set; do not enable checks the
+- [x] Add `.clang-format` (format/lint target still pending).
+- [x] Add `.clang-tidy` with a small, useful check set; do not enable checks the
       project does not intend to follow.
 - [ ] Add a `lint` target that runs formatting check and clang-tidy.
-- [ ] Confirm the skeleton is warning-clean under `-Wall -Wextra -Wpedantic`.
+- [x] Confirm the skeleton is warning-clean under `-Wall -Wextra -Wpedantic`.
 
 Verification: `cmake --build build --target lint` passes on an untouched tree.
 
@@ -217,7 +233,7 @@ Verification: `cmake --build build --target lint` passes on an untouched tree.
 - [ ] Add ASan/UBSan builds (`debug-asan` preset).
 - [ ] Add a minimal assertion-based test harness or Catch2; prefer the smallest
       thing that gives clear failures.
-- [ ] Add `ctest` registration and one passing smoke test.
+- [x] Add `ctest` registration and one passing smoke test.
 - [ ] Add a leak-check run using ASan's leak detector on the test binary.
 - [ ] Document how to run tests and sanitizers in `docs/BUILD.md`.
 
@@ -666,29 +682,22 @@ Exit criteria:
 
 ## Next action
 
-**Phase 1 scaffolding only: Nix dev shell + CMake + protocol generation +
-buildable empty binary.** Do not start the bar or any module yet.
+**1B: minimal layer-shell bar surface (background only, config height/position
+hardcoded or minimal).** Step 1A scaffolding is complete.
 
 Concretely:
 
-1. Add `flake.nix` and `flake.lock` with the dev shell from Phase 1.1; verify
-   that inside `nix develop` the host's missing Clang and the unresolved
-   `pkg-config` modules (`wayland-client`, `egl`, `glesv2`, `harfbuzz`,
-   `freetype2`) are available.
-2. Add `CMakeLists.txt`, `CMakePresets.json`, the `obar`/`obar_core`/
-   `obar_tests` targets, and a minimal `main.cpp` supporting `--help` and
-   `--version`.
-3. Add `protocols/*.xml` and `wayland-scanner` generation for layer-shell,
-   fractional-scale, viewporter, and xdg-shell. Generation and compilation are
-   enough; no Wayland connection is required in this step.
-4. Build inside `nix develop` and run `obar --version`. Update `CONTEXT.md` and
-   this file before moving on.
+1. Connect to Wayland, bind `wl_compositor`, `wl_output`,
+   `zwlr_layer_shell_v1`, `wp_fractional_scale_v1`, and `wp_viewporter`.
+2. Create one layer-shell surface for the primary output with hard-coded edge,
+   height, anchors, and exclusive zone.
+3. Clear a single background color through EGL/GLES3, redraw only when dirty,
+   and handle clean teardown.
+4. Run on sway and niri, then stop and update this file and `CONTEXT.md` before
+   adding workspaces.
 
-Only after this gate passes, implement the minimal layer-shell bar surface
-(Phase 2.1/2.2: one output, background clear, no modules). Then the session
-order is workspaces, then network/WiFi, then the remaining modules, adding only
-the loop/config support each step needs. Do not start workspaces, network, tray,
-or tooltips now; the coarse phases below remain the detailed plan.
+Do not start workspaces, config parsing, network, tray, or tooltips now; the
+coarse phases below remain the detailed plan.
 
 ## Blocked / open questions
 
@@ -738,6 +747,10 @@ requirements change.
 
 ## Changelog of this file
 
+- 2026-10-26: Completed step 1A (Nix dev shell/lock, CMake skeleton, protocol
+  generation, minimal `--version` binary, CTest smoke test, clang-format/tidy,
+  memory script placeholder). Phase 1 is in progress; next action is 1B minimal
+  layer-shell bar surface. No Wayland connection or bar code yet.
 - 2026-10-26: Marked Phase 0 complete: architecture, decisions, module map,
   example config, and the CONTEXT handoff file now exist. Status is Phase 1 not
   started. Next action is Phase 1 scaffolding (Nix dev shell + CMake + protocol
