@@ -1,0 +1,198 @@
+#include "app/application.h"
+
+#include <poll.h>
+#include <sys/signalfd.h>
+#include <unistd.h>
+#include <wayland-client.h>
+
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+
+namespace obar {
+
+Application::Application() : bar_(backend_, config_) {}
+
+Application::~Application() {
+  shutdown();
+}
+
+int Application::run() {
+  if (!initialize()) {
+    shutdown();
+    return 1;
+  }
+
+  const int result = eventLoop();
+  shutdown();
+  return result;
+}
+
+bool Application::initialize() {
+  if (!backend_.connect()) {
+    return false;
+  }
+  if (!setupSignals()) {
+    return false;
+  }
+
+  bar_.setConfigureCallback(
+      [this](std::uint32_t width, std::uint32_t height) { handleConfigure(width, height); });
+  bar_.setClosedCallback([this] { running_ = false; });
+
+  if (!bar_.create()) {
+    std::fprintf(stderr, "obar: failed to create the layer-shell surface\n");
+    return false;
+  }
+
+  running_ = true;
+  if (!backend_.roundtrip()) {
+    return false;
+  }
+
+  if (!running_) {
+    return false;
+  }
+  return true;
+}
+
+bool Application::setupSignals() {
+  sigset_t mask;
+  sigemptyset(&mask);
+  sigaddset(&mask, SIGINT);
+  sigaddset(&mask, SIGTERM);
+
+  if (sigprocmask(SIG_BLOCK, &mask, &old_signal_mask_) != 0) {
+    std::fprintf(stderr, "obar: failed to block termination signals: %s\n", std::strerror(errno));
+    return false;
+  }
+  signal_mask_installed_ = true;
+
+  signal_fd_ = signalfd(-1, &mask, SFD_CLOEXEC | SFD_NONBLOCK);
+  if (signal_fd_ < 0) {
+    std::fprintf(stderr, "obar: failed to create the signal fd: %s\n", std::strerror(errno));
+    return false;
+  }
+  return true;
+}
+
+void Application::handleSignals() {
+  signalfd_siginfo info{};
+  while (read(signal_fd_, &info, sizeof(info)) == static_cast<ssize_t>(sizeof(info))) {
+    if (info.ssi_signo == SIGINT || info.ssi_signo == SIGTERM) {
+      running_ = false;
+    }
+  }
+}
+
+void Application::handleConfigure(std::uint32_t width, std::uint32_t height) {
+  if (width == 0 || height == 0) {
+    return;
+  }
+
+  if (!renderer_) {
+    renderer_ = std::make_unique<EglRenderer>(backend_.display(), bar_.surface());
+    if (!renderer_->initialize()) {
+      std::fprintf(stderr, "obar: EGL initialization failed\n");
+      exit_code_ = 1;
+      running_ = false;
+      return;
+    }
+  }
+
+  if (!renderer_->resize(width, height) || !renderer_->render(config_.background)) {
+    std::fprintf(stderr, "obar: failed to render the bar background\n");
+    exit_code_ = 1;
+    running_ = false;
+  }
+}
+
+int Application::eventLoop() {
+  while (running_) {
+    if (wl_display_dispatch_pending(backend_.display()) < 0) {
+      std::fprintf(stderr, "obar: failed to dispatch pending Wayland events\n");
+      return 1;
+    }
+    if (!running_) {
+      break;
+    }
+
+    if (!backend_.flush()) {
+      return 1;
+    }
+
+    if (wl_display_prepare_read(backend_.display()) != 0) {
+      if (errno == EAGAIN) {
+        continue;
+      }
+      std::fprintf(stderr, "obar: failed to prepare a Wayland read: %s\n", std::strerror(errno));
+      return 1;
+    }
+
+    pollfd fds[2] = {
+        {.fd = backend_.fd(), .events = POLLIN, .revents = 0},
+        {.fd = signal_fd_, .events = POLLIN, .revents = 0},
+    };
+    int ready = 0;
+    do {
+      ready = poll(fds, 2, -1);
+    } while (ready < 0 && errno == EINTR);
+
+    if (ready < 0) {
+      wl_display_cancel_read(backend_.display());
+      std::fprintf(stderr, "obar: poll failed: %s\n", std::strerror(errno));
+      return 1;
+    }
+
+    const bool wayland_ready = (fds[0].revents & POLLIN) != 0;
+    if ((fds[1].revents & POLLIN) != 0) {
+      handleSignals();
+    }
+
+    if (!running_) {
+      if (wayland_ready) {
+        wl_display_read_events(backend_.display());
+      } else {
+        wl_display_cancel_read(backend_.display());
+      }
+      break;
+    }
+
+    if (wayland_ready) {
+      if (wl_display_read_events(backend_.display()) < 0) {
+        std::fprintf(stderr, "obar: failed to read Wayland events\n");
+        return 1;
+      }
+      if (wl_display_dispatch_pending(backend_.display()) < 0) {
+        std::fprintf(stderr, "obar: failed to dispatch Wayland events\n");
+        return 1;
+      }
+    } else {
+      wl_display_cancel_read(backend_.display());
+    }
+
+    if ((fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+      std::fprintf(stderr, "obar: the Wayland connection was lost\n");
+      return 1;
+    }
+  }
+
+  return exit_code_;
+}
+
+void Application::shutdown() {
+  renderer_.reset();
+  bar_.destroy();
+  backend_.disconnect();
+
+  if (signal_fd_ >= 0) {
+    close(signal_fd_);
+    signal_fd_ = -1;
+  }
+  if (signal_mask_installed_) {
+    sigprocmask(SIG_SETMASK, &old_signal_mask_, nullptr);
+    signal_mask_installed_ = false;
+  }
+}
+
+} // namespace obar

@@ -1,0 +1,42 @@
+#pragma once
+
+#include <EGL/egl.h>
+
+#include <cstdint>
+
+#include "bar/bar.h"
+
+struct wl_display;
+struct wl_egl_window;
+struct wl_surface;
+
+namespace obar {
+
+class EglRenderer {
+public:
+  EglRenderer(wl_display* display, wl_surface* surface);
+  ~EglRenderer();
+
+  EglRenderer(const EglRenderer&) = delete;
+  EglRenderer& operator=(const EglRenderer&) = delete;
+
+  bool initialize();
+  bool resize(std::uint32_t width, std::uint32_t height);
+  bool render(const Color& color);
+  void destroy();
+
+private:
+  bool createWindowSurface(std::uint32_t width, std::uint32_t height);
+
+  wl_display* wayland_display_;
+  wl_surface* wayland_surface_;
+  wl_egl_window* egl_window_ = nullptr;
+  EGLDisplay display_ = EGL_NO_DISPLAY;
+  EGLConfig config_ = nullptr;
+  EGLContext context_ = EGL_NO_CONTEXT;
+  EGLSurface egl_surface_ = EGL_NO_SURFACE;
+  std::uint32_t width_ = 0;
+  std::uint32_t height_ = 0;
+};
+
+} // namespace obar

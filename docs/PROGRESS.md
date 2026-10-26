@@ -12,22 +12,26 @@ here conflicts with the non-goals there, the task is wrong.
 | Phase | Scope | State | Exit gate |
 | --- | --- | --- | --- |
 | 0 | Research and design | Complete | Requirements, research, architecture, decisions, module map, and draft config are written and reviewed |
-| 1 | Scaffolding and dev environment | In progress (1A done) | Clean build and test run from the Nix dev shell |
-| 2 | Vertical slice | Not started | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
+| 1 | Scaffolding and dev environment | In progress (1A, 1B done) | Clean build and test run from the Nix dev shell |
+| 2 | Vertical slice | In progress (bare background) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
 | 3 | Config, event loop, hot reload | Not started | TOML loads, poll loop idles, reload and shutdown are clean |
 | 4 | Modules | Not started | Every required module works on both compositors |
 | 5 | Interactions and polish | Not started | Clicks, scale, multi-monitor, and tray menus pass acceptance checks |
 | 6 | Packaging and release | Not started | Tagged release with package, docs, notices, and measurements |
 
-No runtime code exists. Do not describe any phase below as done until its
-checklist and exit criteria are both satisfied.
+The bare bar runtime exists; there is no config parser or module runtime yet. Do
+not describe any phase below as done until its checklist and exit criteria are
+both satisfied.
 
 ## Current status
 
-As of 2026-10-26, research and design are complete and step 1A of Phase 1 is
-done. **Phase 1 is in progress.** The Nix dev shell, CMake skeleton, protocol
-generation, and a buildable empty binary exist. No Wayland connection, bar
-surface, or module code exists yet.
+As of 2026-10-26, research and design plus steps 1A and 1B are done. **Phase 1
+remains in progress.** The Nix dev shell, CMake skeleton, protocol generation,
+and a bare Wayland layer-shell bar exist. The bar creates one bottom-anchored
+28px top-layer surface with an exclusive zone, clears `#121212` through
+EGL/GLES3, runs a `poll` loop, and exits cleanly on SIGINT/SIGTERM. There is no
+config parser, text, widget, workspace, multi-output, or fractional-scaling code
+yet.
 
 Done:
 
@@ -61,15 +65,28 @@ Done:
       target.
 - [x] Step 1A: `CMakePresets.json` debug/release presets and `.clang-format` /
       `.clang-tidy`.
-- [x] Step 1A: minimal `src/main.cpp` supporting `--version`, plus CTest smoke
+- [x] Step 1A: minimal `src/app/main.cpp` supporting `--version`, plus CTest smoke
       test and `scripts/measure-memory.sh` placeholder.
+- [x] Step 1B: `WaylandBackend` connects to the display and binds
+      `wl_compositor` and `zwlr_layer_shell_v1`.
+- [x] Step 1B: one bottom-anchored layer surface, 28px tall, top layer,
+      exclusive zone 28, namespace `obar`, width 0 with left/right anchors, and
+      an opaque region matching the surface.
+- [x] Step 1B: EGL/GLES3 context and window surface created on first configure;
+      viewport and clear color updated on configure; `#121212` background
+      presented with `eglSwapBuffers` and `wl_surface_commit`.
+- [x] Step 1B: `poll` loop over the Wayland fd and a `signalfd` for
+      SIGINT/SIGTERM; clean reverse-order teardown.
+- [x] Step 1B: `--help` added alongside `--version`.
 
 Not done yet:
 
 - [ ] Phase 1 remainder: `obar_core`/`obar_tests` targets, lint/format targets,
       sanitizer presets, logging, single-instance lock, CI, and build docs.
-- [ ] No Wayland connection, bar surface, config parser, or module runtime
-      exists yet.
+- [ ] No config parser, text renderer, widget, or module runtime exists yet.
+- [ ] Workspaces, clock, and all other modules are pending.
+- [ ] Multi-output and fractional scaling are intentionally deferred to
+      Phase 5.4 and 5.3.
 
 ## Working rules
 
@@ -291,26 +308,30 @@ compositor IPC, no modules yet.
 
 ### 2.1 Wayland surface
 
-- [ ] Connect to the Wayland display and handle registry globals.
-- [ ] Bind `wl_compositor`, `wl_shm`, `wl_output`, `zwlr_layer_shell_v1`,
-      `wp_fractional_scale_v1`, `wp_viewporter`, and `xdg_wm_base` as needed.
-- [ ] Create one bottom/top layer surface for the primary output with height,
-      margins, exclusive zone, and anchor from a hard-coded test value.
-- [ ] Handle configure events, output scale, and surface destruction.
-- [ ] Add a clean teardown path.
+- [x] Connect to the Wayland display and handle registry globals.
+- [x] Bind `wl_compositor` and `zwlr_layer_shell_v1`. (`wl_shm` is unused with
+      EGL; `wl_output`, `wp_fractional_scale_v1`, `wp_viewporter`, and
+      `xdg_wm_base` are deferred with their features.)
+- [x] Create one bottom layer surface for the focused output with hard-coded
+      height 28, exclusive zone 28, and left/right/bottom anchors.
+- [x] Handle configure events and surface destruction.
+- [ ] Handle output scale (deferred to Phase 5.3).
+- [x] Add a clean teardown path.
 
 Verification: `WAYLAND_DEBUG=1` shows a valid layer surface on sway and niri;
 the surface appears in the right place.
 
 ### 2.2 EGL and GLES renderer
 
-- [ ] Create an EGL display/context from the Wayland display and an
-      EGLSurface from the `wl_egl_window`.
-- [ ] Choose GLES 3, log the EGL/GL version and renderer.
+- [x] Create an EGL display/context from the Wayland display and an
+      EGLSurface from the `wl_egl_window` on first configure.
+- [x] Choose GLES 3 and log the EGL/GL version and renderer.
 - [ ] Add a minimal renderer with a rect shader and a textured-quad shader.
-- [ ] Clear to the configured background color and draw one solid rect.
-- [ ] Render only when dirty; no swapchain loop.
-- [ ] Handle buffer scale and fractional-scale viewport setup.
+- [x] Clear to the configured background color and present one solid-color bar
+      surface.
+- [x] Render only on configure; no swapchain loop.
+- [ ] Handle buffer scale and fractional-scale viewport setup (deferred to
+      Phase 5.3).
 
 Verification: background color matches the draft config; no GL errors;
 sway/niri both present the surface.
@@ -682,22 +703,21 @@ Exit criteria:
 
 ## Next action
 
-**1B: minimal layer-shell bar surface (background only, config height/position
-hardcoded or minimal).** Step 1A scaffolding is complete.
+**1C: workspaces module (sway IPC first, niri event stream second).** Steps 1A
+and 1B are complete.
 
 Concretely:
 
-1. Connect to Wayland, bind `wl_compositor`, `wl_output`,
-   `zwlr_layer_shell_v1`, `wp_fractional_scale_v1`, and `wp_viewporter`.
-2. Create one layer-shell surface for the primary output with hard-coded edge,
-   height, anchors, and exclusive zone.
-3. Clear a single background color through EGL/GLES3, redraw only when dirty,
-   and handle clean teardown.
-4. Run on sway and niri, then stop and update this file and `CONTEXT.md` before
-   adding workspaces.
+1. Add the compositor backend interface: snapshot, subscribe, focus, scroll.
+2. Implement the sway/i3 IPC backend first, subscribing to workspace and window
+   events and handling reconnect.
+3. Implement the niri event-stream backend second, including reconnect.
+4. Render active/occupied/empty/urgent workspace states and verify on both
+   compositors.
 
-Do not start workspaces, config parsing, network, tray, or tooltips now; the
-coarse phases below remain the detailed plan.
+Do not start config parsing, network, tray, or tooltips now; the coarse phases
+below remain the detailed plan. Multi-output and fractional scaling remain
+deferred.
 
 ## Blocked / open questions
 
@@ -747,6 +767,12 @@ requirements change.
 
 ## Changelog of this file
 
+- 2026-10-26: Completed step 1B (bare layer-shell bar: Wayland backend, 28px
+  bottom top-layer surface with exclusive zone, EGL/GLES3 `#121212` background,
+  configure-driven redraw, `poll`/`signalfd` loop, clean SIGINT/SIGTERM exit,
+  `--help`). Verified with build, `--version`/`--help`, `ctest`, and nested
+  headless sway; niri untested. Text, clock, workspaces, config parsing,
+  multi-output, and fractional scaling remain pending. Next action is 1C.
 - 2026-10-26: Completed step 1A (Nix dev shell/lock, CMake skeleton, protocol
   generation, minimal `--version` binary, CTest smoke test, clang-format/tidy,
   memory script placeholder). Phase 1 is in progress; next action is 1B minimal

@@ -26,6 +26,7 @@ endif()
 set(PROTOCOL_DIR "${CMAKE_BINARY_DIR}/protocols")
 file(MAKE_DIRECTORY "${PROTOCOL_DIR}")
 set(PROTOCOL_SOURCES)
+set(PROTOCOL_HEADERS)
 
 function(add_wayland_protocol xml base)
   set(header "${PROTOCOL_DIR}/${base}-client-protocol.h")
@@ -47,6 +48,7 @@ function(add_wayland_protocol xml base)
   )
 
   set(PROTOCOL_SOURCES "${PROTOCOL_SOURCES}" "${code}" PARENT_SCOPE)
+  set(PROTOCOL_HEADERS "${PROTOCOL_HEADERS}" "${header}" PARENT_SCOPE)
 endfunction()
 
 add_wayland_protocol(
@@ -66,9 +68,22 @@ add_wayland_protocol(
   "xdg-shell"
 )
 
-add_executable(obar src/main.cpp ${PROTOCOL_SOURCES})
-target_include_directories(obar PRIVATE "${PROTOCOL_DIR}")
-target_link_libraries(obar PRIVATE PkgConfig::WAYLAND_CLIENT)
+set(OBAR_SOURCES
+  src/app/main.cpp
+  src/app/application.cpp
+  src/bar/bar.cpp
+  src/platform/wayland/wayland_backend.cpp
+  src/render/egl_renderer.cpp
+)
+
+add_executable(obar ${OBAR_SOURCES} ${PROTOCOL_SOURCES} ${PROTOCOL_HEADERS})
+target_include_directories(obar PRIVATE src "${PROTOCOL_DIR}")
+target_link_libraries(obar PRIVATE
+  PkgConfig::WAYLAND_CLIENT
+  PkgConfig::WAYLAND_EGL
+  PkgConfig::EGL
+  PkgConfig::GLESV2
+)
 target_compile_options(obar PRIVATE -Wall -Wextra -Wpedantic)
 
 install(TARGETS obar RUNTIME DESTINATION bin)

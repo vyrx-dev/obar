@@ -16,11 +16,15 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 
 ## 2. Current status
 
-As of 2026-10-26: **research and design are complete; step 1A scaffold is
+As of 2026-10-26: **research and design are complete; steps 1A and 1B are
 complete.** The Nix dev shell, CMake skeleton, protocol generation, and a
-buildable empty binary exist. There is still no Wayland connection or bar
-runtime code; Phase 1 items such as logging, the single-instance lock, lint
-targets, and sanitizer presets remain pending.
+Wayland layer-shell bar now exist. The bar connects to Wayland, creates one
+bottom-anchored 28px layer surface on the top layer with an exclusive zone, and
+clears a solid `#121212` background through EGL/GLES3. It runs a `poll` loop with
+`signalfd` and exits cleanly on SIGINT/SIGTERM. There are no widgets, no text,
+no config parsing, and no multi-output or fractional-scale handling yet. Phase 1
+items such as logging, the single-instance lock, lint targets, and sanitizer
+presets remain pending.
 
 Documents that exist:
 
@@ -170,20 +174,30 @@ covers only remaining per-widget tokens and validation details.
 
 ## 6. Current single next step
 
-**1B: minimal layer-shell bar surface (background only, config height/position
-hardcoded or minimal).** Do not add workspaces, config parsing, or other widgets
-in this step.
+**1C: workspaces module (sway IPC first, niri event stream second).** Do not add
+config parsing, network, tray, or tooltips in this step.
 
-Step 1A is complete. Verified build commands (inside the dev shell):
+Steps 1A and 1B are complete. Verified commands (inside the dev shell):
 
 ```sh
 nix develop --command cmake --preset debug
 nix develop --command cmake --build --preset debug
 ./build/obar --version          # prints "obar 0.1.0-dev"
+./build/obar --help
 nix develop --command ctest --preset debug
 ```
 
-Environment caveats recorded during 1A:
+1B smoke test (nested headless sway, isolated runtime directory):
+
+```sh
+XDG_RUNTIME_DIR=/tmp/obar-smoke-runtime WLR_BACKENDS=headless \
+  WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman sway -c /dev/null &
+XDG_RUNTIME_DIR=/tmp/obar-smoke-runtime WAYLAND_DISPLAY=wayland-1 ./build/obar
+# Observed: process stayed alive, screenshot showed #121212 in the bottom 28px,
+# SIGTERM and SIGINT each exited with status 0.
+```
+
+Environment caveats recorded during 1A/1B:
 
 - `github:NixOS/nixpkgs/nixos-26.11` does not exist upstream (only
   `nixos-26.05` and `nixos-unstable` as of this date). The flake uses
@@ -195,8 +209,13 @@ Environment caveats recorded during 1A:
   `Standard: Latest` for the same effect.
 - Clang 21.1.8, CMake 4.4.4, and Wayland 1.26.0 are provided by the dev shell.
   Do not build outside `nix develop`.
+- `wayland-scanner` emits `namespace` as a parameter name in the layer-shell
+  header, which is a C++ keyword. `platform/wayland/layer_shell_protocol.h`
+  wraps the generated header with a scoped macro and warning suppression.
+- The headless pixman smoke test logs Mesa warnings about no DRM device; these
+  are environment noise, not obar EGL failures.
 
-Then stop and re-measure/update state before workspaces.
+Then stop and re-measure/update state before adding workspaces.
 
 The session's fine-grained build order is intentionally incremental:
 scaffolding → plain bar surface → workspaces → network/WiFi → remaining modules.
@@ -229,10 +248,7 @@ authoritative detailed plan and are not renumbered here.
 
 ## 8. Do not do yet
 
-- **Workspaces:** step 3 in the fine-grained order, after the plain bar surface
-  renders and its supporting loop/config work is in place. This is Phase 4.2 in
-  `PROGRESS.md`; do not start it now.
-- **Network/WiFi:** step 4, after workspaces.
+- **Network/WiFi:** step 4 in the fine-grained order, after workspaces.
 - **Tray and tooltips:** later, after the core module set. The v1 tray is icons,
   left-click activation, and the drawer; right-click DBusMenu menus, including
   submenus, are Phase 5. SVG is later.
@@ -246,6 +262,16 @@ authoritative detailed plan and are not renumbered here.
 
 ## Session log
 
+- 2026-10-26 13:22 UTC — Step 1B minimal bar — status: complete. Added the
+  Wayland backend, a bottom-anchored 28px top-layer surface with an exclusive
+  zone and opaque region, EGL/GLES3 clear to `#121212` on configure, and a
+  `poll` loop over the Wayland fd and `signalfd`. Verified build,
+  `--version`/`--help`, `ctest`, and nested headless sway: the process stayed
+  alive, the screenshot showed `#121212` in the bottom 28px, and SIGTERM/SIGINT
+  both exited 0. niri was not tested. Intentional deferrals: config parsing,
+  text/widgets, multi-output, fractional scaling. Next: 1C workspaces (sway IPC
+  first, niri event stream second).
+- 2026-10-26 13:14 UTC — Step 1B minimal bar — status: in progress.
 - 2026-10-26 13:07 UTC — Step 1A scaffold — status: in progress.
 - 2026-10-26 13:07 UTC — Step 1A scaffold — status: complete. Added flake
   dev shell/lock, CMake skeleton with protocol generation, clang-format/tidy
