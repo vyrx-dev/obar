@@ -16,8 +16,9 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 
 ## 2. Current status
 
-As of 2026-10-26: **research and design are complete; steps 1A, 1B, 1C, and 1D
-are complete, including the 1B review-hardening fixes and the 1D IPC fixes.**
+As of 2026-10-26: **research and design are complete; steps 1A, 1B, 1C, 1D,
+and 1E are complete, including the 1B review-hardening fixes and the 1D IPC
+fixes.**
 The Nix dev shell, CMake skeleton, protocol generation, and a Wayland
 layer-shell bar now exist. The bar connects to Wayland, creates one
 bottom-anchored 28px layer surface on the top layer with an exclusive zone, and
@@ -39,10 +40,21 @@ complete frames, and the Wayland thread never waits on a compositor reply.
 Reconnect re-reads `SWAYSOCK` and falls back to the newest
 `$XDG_RUNTIME_DIR/sway-ipc.*.sock` after a short connect check. Window counts
 are keyed by output and name, and only leaf nodes count. Noctalia attribution
-and the Tide design-reference note are in `NOTICE`. There are still no
-click/scroll actions, niri backend, config parsing, multi-output display, or
-fractional-scale handling. The next step is 1E network/WiFi. Phase 1 items such as logging, the single-instance
-lock, lint targets, and sanitizer presets remain pending.
+and the Tide design-reference note are in `NOTICE`.
+
+Step 1E adds a NetworkManager service and a right-aligned network label. It
+opens the system bus once, reads `PrimaryConnection`, the active connection
+`Type`/`Id`/`Devices`, the active access point `Ssid` for Wi-Fi (falling back
+to the connection Id), and the device `Interface` for Ethernet (also falling
+back to the Id). The bar shows `wifi <ssid>`, `eth <ifname>`, or `wifi --` in
+`#d0d0d0`, with disconnected/danger `#6b3a3a`, refreshed every 3 seconds by a
+timerfd in the poll loop. Missing NetworkManager, a stopped service, missing
+properties, and malformed replies degrade to `wifi --` without crashing.
+
+There are still no click/scroll actions, niri backend, config parsing,
+tooltips, bandwidth rates, multi-output display, or fractional-scale handling.
+The next step is 1F config + bar layout. Phase 1 items such as logging, the
+single-instance lock, lint targets, and sanitizer presets remain pending.
 
 Documents that exist:
 
@@ -196,13 +208,13 @@ covers only remaining per-widget tokens and validation details.
 
 ## 6. Current single next step
 
-**1E: network/WiFi module.** The requested fine-grained order is bar ->
-workspaces -> WiFi. Do not add config parsing, tray, tooltips, pointer input, or
-niri in this step.
+**1F: config + bar layout (move hardcoded workspaces/network into TOML-driven
+modules).** Do not add click actions, tooltips, bandwidth rates, niri, or
+fractional scaling in this step.
 
-Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), and 1D (sway
-workspaces plus the 1D IPC fixes) are complete. Verified commands (inside the
-dev shell):
+Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), 1D (sway
+workspaces plus the 1D IPC fixes), and 1E (network/WiFi) are complete.
+Verified commands (inside the dev shell):
 
 ```sh
 nix develop --command cmake --preset debug
@@ -271,7 +283,38 @@ connection and the bar exits by design; socket rediscovery was instead checked
 with a local fake IPC peer on a new pid-named socket. Frame/parser edge cases
 are covered by unit tests.
 
-Environment caveats recorded during 1A/1B/1C/1D:
+1E network backend: `NetworkService` owns one system-bus connection and one
+3-second `timerfd`. It refreshes once at startup and on every timer expiry,
+compares the snapshot, and only then marks the bar dirty. NetworkManager calls
+are synchronous with a 50 ms method-call timeout. This is a deliberate
+temporary simplification: the calls are short and the fd is integrated into the
+poll loop, but they can still stall the main thread for up to the timeout per
+property read. Moving to async `sd_bus_call_method` is deferred. Missing
+NetworkManager, a stopped service, missing properties, malformed replies, and a
+missing system bus all resolve to the disconnected snapshot. The widget is
+right-aligned with 8 px padding and vertically centered. Colors live in
+`src/ui/theme.h`; disconnected uses `danger` `#6b3a3a`.
+
+1E smoke test (nested headless sway, isolated runtime directory):
+
+```sh
+# Sway was started as in 1D with WAYLAND_DISPLAY and SWAYSOCK passed to obar.
+# Host NetworkManager was left untouched.
+swaymsg workspace 2
+grim /tmp/obar-smoke.png
+# Observed: "wifi Airtel_vish_0449" on the right of the 28px bar in #d0d0d0,
+# workspace "2" on the left, process stayed alive, SIGTERM exited 0.
+# A second run with DBUS_SYSTEM_BUS_ADDRESS pointing at a nonexistent socket
+# showed "wifi --" in the danger color and exited 0; no NetworkManager was
+# modified.
+```
+
+1E deferrals: no click action (`foot -e wifitui`), no tooltips, no bandwidth
+rates from `/proc/net/dev`, no VPN/cellular handling, no non-NetworkManager
+fallback, and no config-driven formats. The current format is hardcoded to
+`wifi <ssid>`, `eth <ifname>`, and `wifi --`.
+
+Environment caveats recorded during 1A/1B/1C/1D/1E:
 
 - `github:NixOS/nixpkgs/nixos-26.11` does not exist upstream (only
   `nixos-26.05` and `nixos-unstable` as of this date). The flake uses
@@ -293,11 +336,15 @@ Environment caveats recorded during 1A/1B/1C/1D:
   is used.
 - The headless pixman smoke test logs Mesa warnings about no DRM device; these
   are environment noise, not obar EGL failures.
+- `sd_bus_get_property` requires an explicit expected signature; passing `NULL`
+  returns `org.freedesktop.DBus.Error.InvalidArgs`. The network helpers pass
+  `"o"`, `"ao"`, and `"ay"` for object paths, device arrays, and SSID bytes.
 
 Then stop and update state before adding pointer input or the niri backend.
 
 The session's fine-grained build order is intentionally incremental:
-scaffolding → plain bar surface → workspaces → network/WiFi → remaining modules.
+scaffolding → plain bar surface → workspaces → network/WiFi → config/layout →
+remaining modules.
 Each feature step includes only the loop/config support it needs. These step
 numbers are not the coarse phase numbers in `PROGRESS.md`; the phases remain the
 authoritative detailed plan and are not renumbered here.
@@ -329,7 +376,8 @@ authoritative detailed plan and are not renumbered here.
 
 ## 8. Do not do yet
 
-- **Network/WiFi:** step 4 in the fine-grained order, after workspaces.
+- **Network extras:** clicks, tooltips, bandwidth rates, VPN/cellular, and
+  non-NetworkManager fallbacks are later work after the core module set.
 - **Tray and tooltips:** later, after the core module set. The v1 tray is icons,
   left-click activation, and the drawer; right-click DBusMenu menus, including
   submenus, are Phase 5. SVG is later.
@@ -342,6 +390,27 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-26 15:24 UTC — Step 1E network widget — status: complete. Added
+  `NetworkService` (one system bus, 3 s timerfd, short synchronous sd-bus
+  reads), `NetworkSnapshot`, testable format selection, a right-aligned
+  vertically centered `NetworkWidget`, and centralized `src/ui/theme.h` colors.
+  It shows `wifi Airtel_vish_0449` on the host, `wifi --` in danger color with
+  the system bus unavailable, and integrates into the existing multi-fd
+  `PollSource` loop. Build, ctest (4 tests), nested headless sway, fallback
+  screenshot, and SIGTERM exit 0 passed. Temporary caveat: synchronous property
+  reads use a 50 ms timeout, so they can briefly stall the main thread; async
+  sd-bus is deferred. Other deferrals: clicks, tooltips, bandwidth rates,
+  VPN/cellular, non-NM fallback, config formats, niri, fractional scaling.
+  Next: 1F config + bar layout (move hardcoded workspaces/network into
+  TOML-driven modules).
+
+- 2026-10-26 15:05 UTC — Step 1E network widget — status: in progress. Scope:
+  NetworkManager over sd-bus for the primary connection, Wi-Fi SSID (active
+  access point fallback to connection Id), Ethernet interface (fallback to
+  connection Id), a right-aligned `wifi`/`eth`/`wifi --` label, and a 3 s
+  timerfd in the poll loop. No config, clicks, tooltips, bandwidth rate, niri,
+  or fractional scaling yet.
 
 - 2026-10-26 14:11 UTC — Step 1D fixes — status: complete. Made sway command
   IPC fully poll-driven and non-blocking on both command and event fds:

@@ -15,11 +15,13 @@ Currently working:
 - FreeType/HarfBuzz text rendering at 11px.
 - Live sway workspaces over native IPC, with active/occupied/empty/urgent
   states and automatic reconnect/rediscovery.
+- Network status from NetworkManager over sd-bus (`wifi <ssid>`,
+  `eth <ifname>`, or `wifi --`), refreshed every 3 seconds.
 
-Next up: workspace pointer input and the niri backend, then the network/WiFi
-module. Config parsing, the remaining modules, multi-output, and fractional
-scaling are still pending. See [`docs/PROGRESS.md`](docs/PROGRESS.md) for the
-honest phase-by-phase plan.
+Next up: config + bar layout (moving the hardcoded workspaces and network into
+TOML-driven modules), then workspace pointer input and the niri backend. The
+remaining modules, multi-output, and fractional scaling are still pending. See
+[`docs/PROGRESS.md`](docs/PROGRESS.md) for the honest phase-by-phase plan.
 
 ## Goals
 

@@ -12,8 +12,8 @@ here conflicts with the non-goals there, the task is wrong.
 | Phase | Scope | State | Exit gate |
 | --- | --- | --- | --- |
 | 0 | Research and design | Complete | Requirements, research, architecture, decisions, module map, and draft config are written and reviewed |
-| 1 | Scaffolding and dev environment | In progress (1A, 1B, 1C, 1D, fixes done) | Clean build and test run from the Nix dev shell |
-| 2 | Vertical slice | In progress (text foundation, sway workspaces + IPC fixes) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
+| 1 | Scaffolding and dev environment | In progress (1A, 1B, 1C, 1D, 1E, fixes done) | Clean build and test run from the Nix dev shell |
+| 2 | Vertical slice | In progress (text foundation, sway workspaces + IPC fixes, network label) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
 | 3 | Config, event loop, hot reload | Not started | TOML loads, poll loop idles, reload and shutdown are clean |
 | 4 | Modules | Not started | Every required module works on both compositors |
 | 5 | Interactions and polish | Not started | Clicks, scale, multi-monitor, and tray menus pass acceptance checks |
@@ -26,7 +26,7 @@ both satisfied.
 ## Current status
 
 As of 2026-10-26, research and design plus steps 1A, 1B (including their
-review-hardening fixes), 1C, 1D, and the 1D IPC fixes are done. **Phase 1
+review-hardening fixes), 1C, 1D, the 1D IPC fixes, and 1E are done. **Phase 1
 remains in progress.** The Nix dev shell, CMake skeleton, protocol generation,
 and a Wayland layer-shell bar exist. The bar creates one bottom-anchored 28px
 top-layer surface with an exclusive zone, clears `#121212` through EGL/GLES3,
@@ -36,9 +36,15 @@ IPC backend, defensive yyjson parsing, a solid-rect renderer, and a live
 workspace strip with active/occupied/empty/urgent colors. The IPC fixes make
 sway command traffic fully non-blocking on both sockets, parse complete frames
 incrementally, rediscover the socket on reconnect, count only leaf windows, and
-key counts by output. Missing `SWAYSOCK` disables workspaces safely.
-Click/scroll actions, the niri backend, config parsing, and multi-output/
-fractional scaling remain deferred; the next step is the network/WiFi module.
+key counts by output. Missing `SWAYSOCK` disables workspaces safely. Step 1E
+adds a NetworkManager service over sd-bus and a right-aligned network label:
+`wifi <ssid>` with the active access point SSID (connection Id fallback),
+`eth <ifname>` (connection Id fallback), or `wifi --` when disconnected. A 3 s
+timerfd is integrated into the poll loop; the widget redraws only when the
+snapshot changes. Missing NetworkManager or a missing system bus degrades to
+the disconnected label. Click/scroll actions, the niri backend, config parsing,
+tooltips, bandwidth rates, and multi-output/fractional scaling remain deferred;
+the next step is config plus bar layout.
 
 Done:
 
@@ -151,17 +157,42 @@ Done:
 - [x] Step 1D fixes verified: build, `ctest` (version, sway parser, sway IPC),
       nested headless sway workspace updates, IPC socket rediscovery with a
       local fake peer, `git diff --check`, and clean shutdown.
+- [x] Step 1E: `NetworkService` opens the system bus once and reads
+      NetworkManager `PrimaryConnection`, active connection `Type`/`Id`/
+      `Devices`, active access point `Ssid` for Wi-Fi, and device `Interface`
+      for Ethernet, with connection-Id fallbacks.
+- [x] Step 1E: right-aligned, vertically centered `NetworkWidget` using
+      `TextRenderer::measure`, `wifi`/`eth`/`wifi --` formats, `#d0d0d0`
+      foreground, and `#6b3a3a` danger when disconnected; colors centralized in
+      `src/ui/theme.h`.
+- [x] Step 1E: a 3 s `timerfd` joins the multi-fd `PollSource` loop, with one
+      startup refresh, redraw only on snapshot change, and clean fd shutdown.
+- [x] Step 1E: missing NetworkManager, stopped service, missing properties,
+      malformed replies, and an unavailable system bus degrade to `wifi --`
+      without crashing.
+- [x] Step 1E: `network_format` unit test covers Wi-Fi, Ethernet, disconnected,
+      and empty SSID/interface fallbacks without requiring NetworkManager.
+- [x] Step 1E verified: build, `ctest` (4 tests), `--version`/`--help`, nested
+      headless sway showing `wifi Airtel_vish_0449` on the right, workspace
+      labels on the left, and a danger-colored `wifi --` fallback with the
+      system bus unavailable; SIGTERM exited 0 both times.
+- [x] Step 1E caveat: NetworkManager property reads are synchronous with a
+      50 ms method-call timeout (temporary simplification; async sd-bus is
+      deferred).
 
 Not done yet:
 
 - [ ] Phase 1 remainder: `obar_core`/`obar_tests` targets, lint/format targets,
       sanitizer presets, logging, single-instance lock, CI, and build docs.
 - [ ] No config parser or general widget/module runtime exists yet; the
-      workspace strip is hard-wired. The text foundation has no layout cache or
-      per-codepoint fallback chain.
+      workspace strip and network label are hard-wired. The text foundation has
+      no layout cache or per-codepoint fallback chain.
 - [ ] Sway workspace click/scroll and the niri workspace backend are deferred.
-      The next step is 1E network/WiFi, per the requested order
-      bar -> workspaces -> WiFi. Clock and all other modules are pending.
+      The next step is 1F config + bar layout (move hardcoded workspaces and
+      network into TOML-driven modules). Clock and all other modules are
+      pending.
+- [ ] Network click/tooltips/bandwidth rates, VPN/cellular handling, the
+      non-NetworkManager fallback, and async sd-bus are pending.
 - [ ] Multi-output and fractional scaling are intentionally deferred to
       Phase 5.4 and 5.3.
 
@@ -622,14 +653,19 @@ widget rather than a crash.
 
 ### 4.7 Network
 
-- [ ] NetworkManager over sd-bus for primary connection and Wi-Fi SSID.
+- [x] NetworkManager over sd-bus for primary connection and Wi-Fi SSID.
+      Ethernet interface and connection-Id fallbacks are included; the initial
+      format is hardcoded until the config step.
 - [ ] `/proc/net/dev` for throughput, sampled on the configured interval.
-- [ ] Disconnected state with a clear icon/text.
+- [x] Disconnected state with clear text (`wifi --`) and the danger color.
 - [ ] Click action.
-- [ ] Fallback behavior when NetworkManager is absent.
+- [x] Fallback behavior when NetworkManager is absent (show `wifi --` and log
+      once; no alternate backend yet).
 
-Verification: SSID, interface, and rates update correctly; disconnecting shows
-the disconnected state; rates are not computed from a single sample.
+Verification (1E): live host Wi-Fi showed `wifi Airtel_vish_0449`; an
+unavailable system bus showed `wifi --` in danger color. Rates are still
+pending, so they are not computed at all yet. Property reads are synchronous
+with a 50 ms timeout until async sd-bus lands.
 
 ### 4.8 MPRIS
 
@@ -792,22 +828,22 @@ Exit criteria:
 
 ## Next action
 
-**1E: network/WiFi module.** The requested fine-grained order is bar ->
-workspaces -> WiFi. Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation),
-1D (sway workspaces), and the 1D IPC fixes are complete.
+**1F: config + bar layout (move hardcoded workspaces/network into TOML-driven
+modules).** Steps 1A, 1B (including the hardening fixes), 1C, 1D (including the
+IPC fixes), and 1E are complete.
 
 Concretely:
 
-1. Add the NetworkManager data source (primary connection and Wi-Fi SSID) and
-   a small network widget following the existing draw path.
-2. Keep the step self-contained: no config parser, tray, tooltips, pointer
-   input, or niri backend yet.
-3. Verify with unit-testable parsing where possible and a manual nested-sway
-   smoke check; record what remains environment-dependent.
-4. Add config parsing only when a step explicitly calls for it.
+1. Add the TOML parser/schema and resolve the example's bar, colors, and module
+   lists into typed config.
+2. Move the hardcoded workspace strip and network label behind named modules
+   and section lists; keep left/right alignment and existing draw behavior.
+3. Keep this step self-contained: no click actions, tooltips, tray, bandwidth
+   rates, niri backend, or fractional scaling yet.
+4. Verify with config unit/golden tests and a nested-sway smoke check.
 
-Sway workspace click/scroll, the niri backend, config parsing, tray, and
-tooltips remain deferred. Multi-output and fractional scaling remain deferred.
+Network click/tooltips/bandwidth/fallbacks, sway workspace click/scroll, the
+niri backend, tray, multi-output, and fractional scaling remain deferred.
 
 ## Blocked / open questions
 
@@ -857,6 +893,16 @@ requirements change.
 
 ## Changelog of this file
 
+- 2026-10-26: Completed step 1E network/WiFi (NetworkManager system-bus service,
+  Wi-Fi SSID via the active access point with connection-Id fallback, Ethernet
+  interface with Id fallback, disconnected `wifi --`, right-aligned widget,
+  3 s timerfd in the poll loop, snapshot-change-only redraw, centralized theme
+  colors, and a format-selection unit test). Verified build, `ctest` (4 tests),
+  nested headless sway with the live host Wi-Fi label, and a danger-colored
+  disconnected fallback with the system bus unavailable. Temporary caveat:
+  synchronous sd-bus reads with a 50 ms timeout. Deferrals: click, tooltips,
+  bandwidth rates, VPN/cellular, non-NM fallback, config formats, niri,
+  fractional scaling. Next action is 1F config + bar layout.
 - 2026-10-26: Completed the 1D IPC fixes (poll-driven non-blocking command and
   event sockets, incremental frame parsing with bounded buffers, socket
   rediscovery on reconnect, leaf-only output-keyed window counts, framing and

@@ -59,6 +59,9 @@ bool Application::initialize() {
   registerPollSource(&compositor_);
   compositor_.initialize([this] { workspaces_dirty_ = true; });
   workspaces_dirty_ = true;
+
+  registerPollSource(&network_);
+  network_.initialize([this] { network_dirty_ = true; });
   return true;
 }
 
@@ -164,9 +167,15 @@ void Application::renderBar() {
     }
   }
 
-  if (text_renderer_ && rect_renderer_) {
-    drawWorkspaces(compositor_.workspaces(), *text_renderer_, *rect_renderer_, config_,
-                   static_cast<int>(renderer_->width()), static_cast<int>(renderer_->height()));
+  if (text_renderer_) {
+    const int viewport_width = static_cast<int>(renderer_->width());
+    const int viewport_height = static_cast<int>(renderer_->height());
+    if (rect_renderer_) {
+      drawWorkspaces(compositor_.workspaces(), *text_renderer_, *rect_renderer_, config_,
+                     viewport_width, viewport_height);
+    }
+    network_widget_.draw(network_.snapshot(), *text_renderer_, config_, viewport_width,
+                         viewport_height);
   }
 
   if (!renderer_->endFrame()) {
@@ -190,8 +199,9 @@ int Application::eventLoop() {
       break;
     }
 
-    if (workspaces_dirty_) {
+    if (workspaces_dirty_ || network_dirty_) {
       workspaces_dirty_ = false;
+      network_dirty_ = false;
       renderBar();
       if (!running_) {
         break;
@@ -288,8 +298,9 @@ int Application::eventLoop() {
       }
     }
 
-    if (workspaces_dirty_) {
+    if (workspaces_dirty_ || network_dirty_) {
       workspaces_dirty_ = false;
+      network_dirty_ = false;
       renderBar();
     }
     if (!running_) {
@@ -302,6 +313,7 @@ int Application::eventLoop() {
 
 void Application::shutdown() {
   compositor_.shutdown();
+  network_.shutdown();
   poll_sources_.clear();
   text_renderer_.reset();
   rect_renderer_.reset();

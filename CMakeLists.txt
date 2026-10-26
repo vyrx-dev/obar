@@ -16,6 +16,7 @@ pkg_check_modules(GLESV2 REQUIRED IMPORTED_TARGET glesv2)
 pkg_check_modules(FREETYPE REQUIRED IMPORTED_TARGET freetype2)
 pkg_check_modules(HARFBUZZ REQUIRED IMPORTED_TARGET harfbuzz)
 pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
+pkg_check_modules(LIBSYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
 pkg_check_modules(YYJSON IMPORTED_TARGET yyjson)
 
 if(YYJSON_FOUND)
@@ -100,9 +101,12 @@ set(OBAR_SOURCES
   src/services/compositor/sway_backend.cpp
   src/services/compositor/sway_ipc.cpp
   src/services/compositor/sway_workspace_parser.cpp
+  src/services/network/network_service.cpp
+  src/services/network/network_state.cpp
   src/text/font.cpp
   src/text/glyph_atlas.cpp
   src/text/text_renderer.cpp
+  src/widgets/network.cpp
   src/widgets/workspaces.cpp
 )
 
@@ -116,6 +120,7 @@ target_link_libraries(obar PRIVATE
   PkgConfig::FREETYPE
   PkgConfig::HARFBUZZ
   PkgConfig::FONTCONFIG
+  PkgConfig::LIBSYSTEMD
   ${YYJSON_TARGET}
 )
 target_compile_options(obar PRIVATE -Wall -Wextra -Wpedantic)
@@ -142,3 +147,11 @@ add_executable(obar_sway_ipc_tests
 target_include_directories(obar_sway_ipc_tests PRIVATE src)
 target_compile_options(obar_sway_ipc_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME sway_ipc COMMAND obar_sway_ipc_tests)
+
+add_executable(obar_network_tests
+  tests/unit/network_format_test.cpp
+  src/services/network/network_state.cpp
+)
+target_include_directories(obar_network_tests PRIVATE src)
+target_compile_options(obar_network_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME network_format COMMAND obar_network_tests)

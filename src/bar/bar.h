@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "ui/color.h"
+#include "ui/theme.h"
 
 struct wl_surface;
 struct zwlr_layer_surface_v1;
@@ -22,13 +23,17 @@ struct BarConfig {
   std::uint32_t height = 28;
   std::uint32_t exclusive_zone = 28;
   const char* name_space = "obar";
-  Color background{0x12, 0x12, 0x12, 0xff};
-  Color foreground{0xd0, 0xd0, 0xd0, 0xff};
-  Color workspace_active_bg{0x33, 0x33, 0x33, 0xff};
-  Color workspace_active{0xa0, 0xa0, 0xa0, 0xff};
-  Color workspace_occupied{0xa0, 0xa0, 0xa0, 0xff};
-  Color workspace_empty{0x50, 0x50, 0x50, 0xff};
-  Color workspace_urgent{0x6b, 0x3a, 0x3a, 0xff};
+  Color background = theme::background;
+  Color foreground = theme::foreground;
+  Color warning = theme::warning;
+  Color danger = theme::danger;
+  Color charging = theme::charging;
+  Color workspace_active_bg = theme::workspace_active_bg;
+  Color workspace_active = theme::workspace_occupied;
+  Color workspace_occupied = theme::workspace_occupied;
+  Color workspace_empty = theme::workspace_empty;
+  Color workspace_urgent = theme::danger;
+  Color network_disconnected = theme::danger;
 };
 
 class Bar {

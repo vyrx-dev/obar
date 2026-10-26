@@ -12,7 +12,9 @@
 #include "render/egl_renderer.h"
 #include "render/rect_renderer.h"
 #include "services/compositor/sway_backend.h"
+#include "services/network/network_service.h"
 #include "text/text_renderer.h"
+#include "widgets/network.h"
 
 namespace obar {
 
@@ -40,6 +42,8 @@ private:
   BarConfig config_;
   Bar bar_;
   SwayBackend compositor_;
+  NetworkService network_;
+  NetworkWidget network_widget_;
   std::vector<PollSource*> poll_sources_;
   std::unique_ptr<EglRenderer> renderer_;
   std::unique_ptr<RectRenderer> rect_renderer_;
@@ -48,6 +52,7 @@ private:
   sigset_t old_signal_mask_{};
   bool signal_mask_installed_ = false;
   bool workspaces_dirty_ = false;
+  bool network_dirty_ = false;
   bool running_ = false;
   int exit_code_ = 0;
 };
