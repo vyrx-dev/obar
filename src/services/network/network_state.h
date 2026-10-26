@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace obar {
 
@@ -19,6 +20,8 @@ struct NetworkSnapshot {
 
   [[nodiscard]] bool operator==(const NetworkSnapshot&) const = default;
 };
+
+[[nodiscard]] std::string sanitizeSsid(std::string_view raw, std::string_view fallback);
 
 [[nodiscard]] std::string formatNetworkText(const NetworkSnapshot& snapshot);
 

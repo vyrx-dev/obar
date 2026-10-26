@@ -143,7 +143,11 @@ void NetworkService::initialize(ChangeCallback callback) {
     bus_ = nullptr;
     logFailureOnce("cannot connect to the system bus; network shows disconnected");
   } else {
-    sd_bus_set_method_call_timeout(bus_, kMethodTimeoutUsec);
+    const int timeout_result = sd_bus_set_method_call_timeout(bus_, kMethodTimeoutUsec);
+    if (timeout_result < 0) {
+      std::fprintf(stderr, "obar: [service/network] sd_bus_set_method_call_timeout failed: %s\n",
+                   std::strerror(-timeout_result));
+    }
   }
 
   refresh();
@@ -174,7 +178,28 @@ short NetworkService::pollEvents(std::size_t index) const {
 }
 
 void NetworkService::dispatch(std::size_t index, short revents) {
-  if (index != 0 || timer_fd_ < 0 || (revents & POLLIN) == 0) {
+  if (index != 0 || timer_fd_ < 0) {
+    return;
+  }
+
+  if ((revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+    // A failed timer would otherwise stay ready forever and busy-loop the poll
+    // loop. Disable refresh and show the disconnected state.
+    std::fprintf(stderr,
+                 "obar: [service/network] timer fd failed (revents=0x%x); refresh disabled\n",
+                 static_cast<unsigned>(revents));
+    close(timer_fd_);
+    timer_fd_ = -1;
+    if (snapshot_ != NetworkSnapshot{}) {
+      snapshot_ = {};
+      if (callback_) {
+        callback_();
+      }
+    }
+    return;
+  }
+
+  if ((revents & POLLIN) == 0) {
     return;
   }
 
@@ -224,6 +249,7 @@ NetworkSnapshot NetworkService::querySnapshot() {
     snapshot.kind = NetworkKind::Wifi;
     snapshot.connected = true;
 
+    std::string raw_ssid;
     const std::optional<std::string> device = firstDevicePath(bus_, primary->c_str());
     if (device && !device->empty()) {
       const std::optional<std::string> access_point = getObjectPathProperty(
@@ -231,13 +257,11 @@ NetworkSnapshot NetworkService::querySnapshot() {
       if (access_point && !access_point->empty() && *access_point != "/") {
         const std::optional<std::string> ssid = getSsidProperty(bus_, access_point->c_str());
         if (ssid) {
-          snapshot.ssid = *ssid;
+          raw_ssid = *ssid;
         }
       }
     }
-    if (snapshot.ssid.empty() && id) {
-      snapshot.ssid = *id;
-    }
+    snapshot.ssid = sanitizeSsid(raw_ssid, id.value_or(std::string()));
     return snapshot;
   }
 

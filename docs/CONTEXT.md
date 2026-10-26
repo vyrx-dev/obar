@@ -17,8 +17,8 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 ## 2. Current status
 
 As of 2026-10-26: **research and design are complete; steps 1A, 1B, 1C, 1D,
-and 1E are complete, including the 1B review-hardening fixes and the 1D IPC
-fixes.**
+and 1E are complete, including the 1B review-hardening fixes, the 1D IPC
+fixes, and the 1E network hardening fixes.**
 The Nix dev shell, CMake skeleton, protocol generation, and a Wayland
 layer-shell bar now exist. The bar connects to Wayland, creates one
 bottom-anchored 28px layer surface on the top layer with an exclusive zone, and
@@ -48,8 +48,21 @@ opens the system bus once, reads `PrimaryConnection`, the active connection
 to the connection Id), and the device `Interface` for Ethernet (also falling
 back to the Id). The bar shows `wifi <ssid>`, `eth <ifname>`, or `wifi --` in
 `#d0d0d0`, with disconnected/danger `#6b3a3a`, refreshed every 3 seconds by a
-timerfd in the poll loop. Missing NetworkManager, a stopped service, missing
-properties, and malformed replies degrade to `wifi --` without crashing.
+timerfd in the poll loop. A missing NetworkManager, a stopped service, or a
+missing primary connection produces the disconnected snapshot. Missing optional
+properties (connection `Id`, `Devices`, access point `Ssid`, device
+`Interface`) may still produce a connected snapshot with fallback text, such as
+`wifi --` or `eth --`; malformed optional data is sanitized rather than treated
+as disconnection. A failed NetworkManager call degrades gracefully without
+crashing.
+
+The 1E hardening fixes make SSID handling safe for arbitrary D-Bus bytes:
+trailing NULs are stripped, UTF-8 is validated, embedded control characters are
+rejected, and invalid data falls back to the connection Id. Connected Ethernet
+with no interface name now formats as `eth --` instead of drawing `wifi --`
+with foreground styling. Timer-fd `POLLERR`/`POLLHUP`/`POLLNVAL` disable the
+refresh instead of busy-looping and show the disconnected state, and a failed
+`sd_bus_set_method_call_timeout` is logged.
 
 There are still no click/scroll actions, niri backend, config parsing,
 tooltips, bandwidth rates, multi-output display, or fractional-scale handling.
@@ -213,7 +226,11 @@ modules).** Do not add click actions, tooltips, bandwidth rates, niri, or
 fractional scaling in this step.
 
 Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), 1D (sway
-workspaces plus the 1D IPC fixes), and 1E (network/WiFi) are complete.
+workspaces plus the 1D IPC fixes), and 1E (network/WiFi plus the 1E hardening
+fixes) are complete. The remaining 1E caveat is synchronous sd-bus: up to six
+property calls per 3-second refresh can cumulatively stall the Wayland thread
+for roughly 300 ms, so async/worker migration is required before adding more
+D-Bus services.
 Verified commands (inside the dev shell):
 
 ```sh
@@ -289,11 +306,16 @@ compares the snapshot, and only then marks the bar dirty. NetworkManager calls
 are synchronous with a 50 ms method-call timeout. This is a deliberate
 temporary simplification: the calls are short and the fd is integrated into the
 poll loop, but they can still stall the main thread for up to the timeout per
-property read. Moving to async `sd_bus_call_method` is deferred. Missing
-NetworkManager, a stopped service, missing properties, malformed replies, and a
-missing system bus all resolve to the disconnected snapshot. The widget is
-right-aligned with 8 px padding and vertically centered. Colors live in
-`src/ui/theme.h`; disconnected uses `danger` `#6b3a3a`.
+property read. The refresh path can make up to six synchronous property calls
+per 3-second cycle (primary path, type, Id, Devices, active access point, and
+Ssid or Interface), so the cumulative worst case is roughly 300 ms on the
+Wayland thread per refresh. Async/worker migration is required before adding
+more D-Bus services; it remains deferred for this step. Missing NetworkManager,
+a stopped service, or a missing primary connection resolves to the disconnected
+snapshot. Missing optional properties may still produce a connected snapshot
+with fallback text (`wifi --` or `eth --`), not necessarily a disconnected one.
+The widget is right-aligned with 8 px padding and vertically centered. Colors
+live in `src/ui/theme.h`; disconnected uses `danger` `#6b3a3a`.
 
 1E smoke test (nested headless sway, isolated runtime directory):
 
@@ -312,7 +334,7 @@ grim /tmp/obar-smoke.png
 1E deferrals: no click action (`foot -e wifitui`), no tooltips, no bandwidth
 rates from `/proc/net/dev`, no VPN/cellular handling, no non-NetworkManager
 fallback, and no config-driven formats. The current format is hardcoded to
-`wifi <ssid>`, `eth <ifname>`, and `wifi --`.
+`wifi <ssid>`, `eth <ifname>`, `wifi --`, and `eth --`.
 
 Environment caveats recorded during 1A/1B/1C/1D/1E:
 
@@ -390,6 +412,27 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-26 15:45 UTC — Step 1E fixes — status: complete. Connected Ethernet
+  without an interface now formats as `eth --` with foreground styling. SSIDs
+  are sanitized (trailing NULs stripped, UTF-8 validated, embedded controls
+  rejected) and fall back to the connection Id; tests cover valid UTF-8, trailing
+  NUL, invalid UTF-8, empty SSID, embedded control, and all-NUL input. Timer-fd
+  error/hangup disables refresh and marks the snapshot disconnected without a
+  busy loop, and failed `sd_bus_set_method_call_timeout` setup is logged.
+  Corrected the docs to distinguish a missing primary connection (disconnected)
+  from missing optional properties (connected with fallback text), and recorded
+  the cumulative synchronous sd-bus risk: up to six 50 ms property calls per 3 s
+  refresh, worst case ~300 ms on the Wayland thread; async/worker migration is
+  required before adding more D-Bus services. Verified build, `ctest` (4 tests),
+  nested headless sway rendering with the network text present, SIGTERM exit 0,
+  `git diff --check`, and no leftover processes. Next: 1F config + bar layout.
+
+- 2026-10-26 15:30 UTC — Step 1E fixes — status: in progress. Scope: Ethernet
+  missing-interface format, SSID sanitization (trailing NULs, UTF-8 validation,
+  embedded control rejection, connection-Id fallback), poll error/hangup
+  handling, timeout-set logging, tests, and docs accuracy for optional
+  properties plus the cumulative synchronous sd-bus risk.
 
 - 2026-10-26 15:24 UTC — Step 1E network widget — status: complete. Added
   `NetworkService` (one system bus, 3 s timerfd, short synchronous sd-bus

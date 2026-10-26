@@ -40,8 +40,25 @@ int main() {
   obar::NetworkSnapshot ethernet_without_ifname;
   ethernet_without_ifname.kind = obar::NetworkKind::Ethernet;
   ethernet_without_ifname.connected = true;
-  expect(obar::formatNetworkText(ethernet_without_ifname) == "wifi --",
-         "ethernet missing ifname fallback");
+  expect(obar::formatNetworkText(ethernet_without_ifname) == "eth --",
+         "connected ethernet missing ifname fallback");
+
+  obar::NetworkSnapshot ethernet_disconnected;
+  ethernet_disconnected.kind = obar::NetworkKind::Ethernet;
+  expect(obar::formatNetworkText(ethernet_disconnected) == "wifi --",
+         "disconnected ethernet format");
+
+  expect(obar::sanitizeSsid("Caf\xC3\xA9", "fallback") == "Caf\xC3\xA9",
+         "sanitize valid utf-8 ssid");
+  expect(obar::sanitizeSsid(std::string("Home\0\0", 6), "fallback") == "Home",
+         "sanitize strips trailing nuls");
+  expect(obar::sanitizeSsid(std::string("\xFF\xFE", 2), "fallback") == "fallback",
+         "sanitize rejects invalid utf-8");
+  expect(obar::sanitizeSsid("", "fallback") == "fallback", "sanitize empty ssid");
+  expect(obar::sanitizeSsid(std::string("Bad\nName", 8), "fallback") == "fallback",
+         "sanitize rejects embedded control character");
+  expect(obar::sanitizeSsid(std::string("\0\0", 2), "fallback") == "fallback",
+         "sanitize all-nul ssid");
 
   expect(wifi != disconnected, "snapshot equality distinguishes states");
 

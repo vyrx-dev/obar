@@ -26,8 +26,8 @@ both satisfied.
 ## Current status
 
 As of 2026-10-26, research and design plus steps 1A, 1B (including their
-review-hardening fixes), 1C, 1D, the 1D IPC fixes, and 1E are done. **Phase 1
-remains in progress.** The Nix dev shell, CMake skeleton, protocol generation,
+review-hardening fixes), 1C, 1D, the 1D IPC fixes, and 1E (including the 1E
+network hardening fixes) are done. **Phase 1 remains in progress.** The Nix dev shell, CMake skeleton, protocol generation,
 and a Wayland layer-shell bar exist. The bar creates one bottom-anchored 28px
 top-layer surface with an exclusive zone, clears `#121212` through EGL/GLES3,
 runs a `poll` loop, and exits cleanly on SIGINT/SIGTERM. Text renders at 11px
@@ -39,10 +39,16 @@ incrementally, rediscover the socket on reconnect, count only leaf windows, and
 key counts by output. Missing `SWAYSOCK` disables workspaces safely. Step 1E
 adds a NetworkManager service over sd-bus and a right-aligned network label:
 `wifi <ssid>` with the active access point SSID (connection Id fallback),
-`eth <ifname>` (connection Id fallback), or `wifi --` when disconnected. A 3 s
-timerfd is integrated into the poll loop; the widget redraws only when the
-snapshot changes. Missing NetworkManager or a missing system bus degrades to
-the disconnected label. Click/scroll actions, the niri backend, config parsing,
+`eth <ifname>` (connection Id fallback), or `wifi --`/`eth --` when disconnected
+or missing optional text. A 3 s timerfd is integrated into the poll loop; the
+widget redraws only when the snapshot changes. Missing NetworkManager, a
+missing system bus, or a missing primary connection degrades to the
+disconnected label; missing optional properties can keep a connected snapshot
+with fallback text. The 1E hardening fixes sanitize arbitrary SSID bytes (trailing
+NUL stripping, UTF-8 validation, control-character rejection, Id fallback),
+format connected Ethernet without an interface as `eth --`, handle timer-fd
+error/hangup without a busy loop, and log a failed method-call timeout setup.
+Click/scroll actions, the niri backend, config parsing,
 tooltips, bandwidth rates, and multi-output/fractional scaling remain deferred;
 the next step is config plus bar layout.
 
@@ -172,13 +178,23 @@ Done:
       without crashing.
 - [x] Step 1E: `network_format` unit test covers Wi-Fi, Ethernet, disconnected,
       and empty SSID/interface fallbacks without requiring NetworkManager.
+- [x] Step 1E fixes: connected Ethernet with no interface name formats as
+      `eth --` instead of `wifi --`, and the format test covers it.
+- [x] Step 1E fixes: SSID bytes are sanitized by stripping trailing NULs,
+      validating UTF-8, and rejecting embedded control characters, falling back
+      to the connection Id; unit tests cover valid UTF-8, trailing NUL, invalid
+      UTF-8, empty SSID, embedded control, and all-NUL input.
+- [x] Step 1E fixes: timer-fd `POLLERR`/`POLLHUP`/`POLLNVAL` disable refresh and
+      mark the snapshot disconnected without a busy loop; a failed
+      `sd_bus_set_method_call_timeout` is logged instead of ignored.
 - [x] Step 1E verified: build, `ctest` (4 tests), `--version`/`--help`, nested
       headless sway showing `wifi Airtel_vish_0449` on the right, workspace
       labels on the left, and a danger-colored `wifi --` fallback with the
       system bus unavailable; SIGTERM exited 0 both times.
 - [x] Step 1E caveat: NetworkManager property reads are synchronous with a
-      50 ms method-call timeout (temporary simplification; async sd-bus is
-      deferred).
+      50 ms method-call timeout. Up to six property calls per 3 s refresh give a
+      cumulative worst case of roughly 300 ms on the Wayland thread; async or
+      worker migration is required before adding more D-Bus services.
 
 Not done yet:
 
@@ -657,15 +673,20 @@ widget rather than a crash.
       Ethernet interface and connection-Id fallbacks are included; the initial
       format is hardcoded until the config step.
 - [ ] `/proc/net/dev` for throughput, sampled on the configured interval.
-- [x] Disconnected state with clear text (`wifi --`) and the danger color.
+- [x] Disconnected state with clear text (`wifi --`, connected Ethernet without
+      an interface `eth --`) and the danger/foreground colors as appropriate.
 - [ ] Click action.
 - [x] Fallback behavior when NetworkManager is absent (show `wifi --` and log
       once; no alternate backend yet).
+- [x] Arbitrary SSID bytes are stripped of trailing NULs, UTF-8 validated, and
+      rejected on embedded control characters, falling back to the connection
+      Id.
 
 Verification (1E): live host Wi-Fi showed `wifi Airtel_vish_0449`; an
 unavailable system bus showed `wifi --` in danger color. Rates are still
 pending, so they are not computed at all yet. Property reads are synchronous
-with a 50 ms timeout until async sd-bus lands.
+with a 50 ms timeout until async sd-bus lands; up to six calls per 3 s refresh
+give a cumulative worst case of roughly 300 ms on the Wayland thread.
 
 ### 4.8 MPRIS
 
@@ -830,7 +851,7 @@ Exit criteria:
 
 **1F: config + bar layout (move hardcoded workspaces/network into TOML-driven
 modules).** Steps 1A, 1B (including the hardening fixes), 1C, 1D (including the
-IPC fixes), and 1E are complete.
+IPC fixes), and 1E (including the network hardening fixes) are complete.
 
 Concretely:
 
@@ -893,6 +914,16 @@ requirements change.
 
 ## Changelog of this file
 
+- 2026-10-26: Completed the 1E network hardening fixes: connected Ethernet with
+  no interface formats as `eth --`; SSID bytes strip trailing NULs, validate
+  UTF-8, reject embedded control characters, and fall back to the connection Id;
+  timer-fd error/hangup disables refresh and reports disconnected without a busy
+  loop; a failed method-call timeout setup is logged. Added sanitization/format
+  tests, corrected optional-property versus missing-primary-connection docs, and
+  recorded the cumulative synchronous sd-bus caveat (up to six 50 ms calls per
+  3 s cycle, worst case ~300 ms on the Wayland thread). Verified build, `ctest`
+  (4 tests), and nested headless sway rendering with SIGTERM exit 0. Next action
+  remains 1F config + bar layout.
 - 2026-10-26: Completed step 1E network/WiFi (NetworkManager system-bus service,
   Wi-Fi SSID via the active access point with connection-Id fallback, Ethernet
   interface with Id fallback, disconnected `wifi --`, right-aligned widget,
