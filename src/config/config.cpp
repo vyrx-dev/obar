@@ -1,0 +1,718 @@
+#include "config/config.h"
+
+#include <toml++/toml.hpp>
+
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <initializer_list>
+#include <iterator>
+#include <optional>
+#include <regex>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace obar {
+
+namespace {
+
+namespace fs = std::filesystem;
+
+std::string formatLocation(std::string_view source, const toml::source_region& region) {
+  std::string location(source);
+  if (region.begin.line > 0 && region.begin.column > 0) {
+    location += ':' + std::to_string(region.begin.line) + ':' + std::to_string(region.begin.column);
+  }
+  return location;
+}
+
+class Validator {
+public:
+  explicit Validator(std::string_view source) : source_(source) {}
+
+  bool fail(const toml::node& node, std::string message) {
+    if (error_.empty()) {
+      error_ = formatLocation(source_, node.source()) + ": " + std::move(message);
+    }
+    return false;
+  }
+
+  bool fail(std::string message) {
+    if (error_.empty()) {
+      error_ = std::string(source_) + ": " + std::move(message);
+    }
+    return false;
+  }
+
+  [[nodiscard]] bool ok() const {
+    return error_.empty();
+  }
+
+  [[nodiscard]] const std::string& error() const {
+    return error_;
+  }
+
+private:
+  std::string source_;
+  std::string error_;
+};
+
+std::string contextKey(std::string_view context, std::string_view key) {
+  return std::string(context) + ": key '" + std::string(key) + "'";
+}
+
+bool rejectUnknownKeys(const toml::table& table, std::string_view context,
+                       std::initializer_list<std::string_view> allowed, Validator& validator) {
+  bool valid = true;
+  for (const auto& [key, node] : table) {
+    const std::string name(key.str());
+    bool known = false;
+    for (std::string_view candidate : allowed) {
+      if (name == candidate) {
+        known = true;
+        break;
+      }
+    }
+    if (!known) {
+      validator.fail(node, std::string(context) + ": unknown key '" + name + "'");
+      valid = false;
+      break;
+    }
+  }
+  return valid;
+}
+
+const toml::node* keyNode(const toml::table& table, std::string_view key) {
+  return table.get(key);
+}
+
+std::optional<std::string> readString(const toml::node& node, std::string_view context,
+                                      std::string_view key, Validator& validator) {
+  const std::optional<std::string> value = node.value<std::string>();
+  if (!value) {
+    validator.fail(node, contextKey(context, key) + " must be a string");
+  }
+  return value;
+}
+
+std::optional<std::int64_t> readInteger(const toml::node& node, std::string_view context,
+                                        std::string_view key, Validator& validator) {
+  const std::optional<std::int64_t> value = node.value<std::int64_t>();
+  if (!value) {
+    validator.fail(node, contextKey(context, key) + " must be an integer");
+  }
+  return value;
+}
+
+std::optional<bool> readBool(const toml::node& node, std::string_view context, std::string_view key,
+                             Validator& validator) {
+  const std::optional<bool> value = node.value<bool>();
+  if (!value) {
+    validator.fail(node, contextKey(context, key) + " must be a boolean");
+  }
+  return value;
+}
+
+bool readStringArray(const toml::node& node, std::string_view context, std::string_view key,
+                     std::vector<std::string>& output, Validator& validator) {
+  const toml::array* array = node.as_array();
+  if (array == nullptr) {
+    return validator.fail(node, contextKey(context, key) + " must be an array of strings");
+  }
+  for (const toml::node& item : *array) {
+    const std::optional<std::string> value = item.value<std::string>();
+    if (!value) {
+      return validator.fail(item, contextKey(context, key) + " must be an array of strings");
+    }
+    output.push_back(*value);
+  }
+  return true;
+}
+
+int hexValue(char character) {
+  if (character >= '0' && character <= '9') {
+    return character - '0';
+  }
+  if (character >= 'a' && character <= 'f') {
+    return character - 'a' + 10;
+  }
+  if (character >= 'A' && character <= 'F') {
+    return character - 'A' + 10;
+  }
+  return -1;
+}
+
+std::optional<Color> parseColor(std::string_view value) {
+  if (value.size() != 7 && value.size() != 9) {
+    return std::nullopt;
+  }
+  if (value.front() != '#') {
+    return std::nullopt;
+  }
+
+  std::uint8_t channels[4] = {0, 0, 0, 0xff};
+  const std::size_t count = (value.size() - 1) / 2;
+  for (std::size_t index = 0; index < count; ++index) {
+    const int high = hexValue(value[1 + index * 2]);
+    const int low = hexValue(value[2 + index * 2]);
+    if (high < 0 || low < 0) {
+      return std::nullopt;
+    }
+    channels[index] = static_cast<std::uint8_t>((high << 4) | low);
+  }
+  return Color{channels[0], channels[1], channels[2], channels[3]};
+}
+
+bool parseColors(const toml::node& colors_node, BarConfig& bar, Validator& validator) {
+  const toml::table* colors = colors_node.as_table();
+  if (colors == nullptr) {
+    return validator.fail(colors_node, "[colors] must be a table");
+  }
+  if (!rejectUnknownKeys(*colors, "[colors]",
+                         {"background", "foreground", "warning", "danger", "charging",
+                          "workspace_active_bg", "workspace_occupied", "workspace_empty"},
+                         validator)) {
+    return false;
+  }
+
+  struct ColorField {
+    std::string_view key;
+    Color* target;
+  };
+  const ColorField fields[] = {
+      {"background", &bar.background},
+      {"foreground", &bar.foreground},
+      {"warning", &bar.warning},
+      {"danger", &bar.danger},
+      {"charging", &bar.charging},
+      {"workspace_active_bg", &bar.workspace_active_bg},
+      {"workspace_occupied", &bar.workspace_occupied},
+      {"workspace_empty", &bar.workspace_empty},
+  };
+
+  for (const ColorField& field : fields) {
+    const toml::node* node = keyNode(*colors, field.key);
+    if (node == nullptr) {
+      continue;
+    }
+    const std::optional<std::string> text = readString(*node, "[colors]", field.key, validator);
+    if (!text) {
+      return false;
+    }
+    const std::optional<Color> color = parseColor(*text);
+    if (!color) {
+      return validator.fail(*node, contextKey("[colors]", field.key) +
+                                       " must be #rrggbb or #rrggbbaa, got '" + *text + "'");
+    }
+    *field.target = *color;
+  }
+  return true;
+}
+
+bool validateFormat(std::string_view format, std::string_view widget_name, std::string_view key,
+                    std::optional<std::string_view> allowed_token, const toml::node& node,
+                    Validator& validator) {
+  std::size_t position = 0;
+  while (position < format.size()) {
+    if (format[position] == '}') {
+      return validator.fail(node, "widget '" + std::string(widget_name) + "' key '" +
+                                      std::string(key) + "': unmatched '}' in format");
+    }
+    if (format[position] != '{') {
+      ++position;
+      continue;
+    }
+    const std::size_t end = format.find('}', position + 1);
+    if (end == std::string_view::npos) {
+      return validator.fail(node, "widget '" + std::string(widget_name) + "' key '" +
+                                      std::string(key) + "': unmatched '{' in format");
+    }
+    const std::string_view token = format.substr(position, end - position + 1);
+    if (!allowed_token || token != *allowed_token) {
+      std::string supported = allowed_token ? "supported token is " + std::string(*allowed_token)
+                                            : std::string("this format supports no tokens");
+      return validator.fail(node, "widget '" + std::string(widget_name) + "' key '" +
+                                      std::string(key) + "': unknown token '" + std::string(token) +
+                                      "'; " + supported);
+    }
+    position = end + 1;
+  }
+  return true;
+}
+
+std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table& table,
+                                        Validator& validator) {
+  const std::string context = "widget '" + std::string(name) + "'";
+  const toml::node* type_node = keyNode(table, "type");
+  if (type_node == nullptr) {
+    validator.fail(table, context + ": missing required key 'type'");
+    return std::nullopt;
+  }
+  const std::optional<std::string> type = readString(*type_node, context, "type", validator);
+  if (!type) {
+    return std::nullopt;
+  }
+
+  WidgetConfig widget;
+  widget.name = std::string(name);
+
+  if (*type == "workspaces") {
+    if (!rejectUnknownKeys(table, context, {"type", "backend", "format", "show_all_outputs"},
+                           validator)) {
+      return std::nullopt;
+    }
+    widget.type = WidgetType::Workspaces;
+
+    if (const toml::node* backend_node = keyNode(table, "backend")) {
+      const std::optional<std::string> backend =
+          readString(*backend_node, context, "backend", validator);
+      if (!backend) {
+        return std::nullopt;
+      }
+      if (*backend == "auto") {
+        widget.workspace_backend = WorkspaceBackend::Auto;
+      } else if (*backend == "sway") {
+        widget.workspace_backend = WorkspaceBackend::Sway;
+      } else if (*backend == "niri") {
+        validator.fail(*backend_node,
+                       context + ": workspaces backend 'niri' is not implemented yet");
+        return std::nullopt;
+      } else {
+        validator.fail(*backend_node,
+                       context +
+                           ": key 'backend' must be 'auto' or 'sway'; 'niri' is not implemented "
+                           "yet, got '" +
+                           *backend + "'");
+        return std::nullopt;
+      }
+    }
+
+    if (const toml::node* format_node = keyNode(table, "format")) {
+      const std::optional<std::string> format =
+          readString(*format_node, context, "format", validator);
+      if (!format) {
+        return std::nullopt;
+      }
+      if (*format != "{name}") {
+        validator.fail(*format_node, context + ": key 'format' only supports the value \"{name}\"");
+        return std::nullopt;
+      }
+      widget.workspace_format = *format;
+    }
+
+    if (const toml::node* show_node = keyNode(table, "show_all_outputs")) {
+      const std::optional<bool> show_all =
+          readBool(*show_node, context, "show_all_outputs", validator);
+      if (!show_all) {
+        return std::nullopt;
+      }
+      if (*show_all) {
+        validator.fail(*show_node, context + ": show_all_outputs = true is not implemented yet");
+        return std::nullopt;
+      }
+      widget.show_all_outputs = false;
+    }
+    return widget;
+  }
+
+  if (*type == "network") {
+    if (!rejectUnknownKeys(
+            table, context,
+            {"type", "format_wifi", "format_ethernet", "format_disconnected", "interval"},
+            validator)) {
+      return std::nullopt;
+    }
+    widget.type = WidgetType::Network;
+
+    struct FormatField {
+      std::string_view key;
+      std::string* target;
+      std::optional<std::string_view> token;
+    };
+    const FormatField formats[] = {
+        {"format_wifi", &widget.format_wifi, std::string_view("{essid}")},
+        {"format_ethernet", &widget.format_ethernet, std::string_view("{ifname}")},
+        {"format_disconnected", &widget.format_disconnected, std::nullopt},
+    };
+    for (const FormatField& field : formats) {
+      const toml::node* node = keyNode(table, field.key);
+      if (node == nullptr) {
+        continue;
+      }
+      const std::optional<std::string> text = readString(*node, context, field.key, validator);
+      if (!text) {
+        return std::nullopt;
+      }
+      if (!validateFormat(*text, name, field.key, field.token, *node, validator)) {
+        return std::nullopt;
+      }
+      *field.target = *text;
+    }
+
+    if (const toml::node* interval_node = keyNode(table, "interval")) {
+      const std::optional<std::int64_t> interval =
+          readInteger(*interval_node, context, "interval", validator);
+      if (!interval) {
+        return std::nullopt;
+      }
+      if (*interval < 1 || *interval > 3600) {
+        validator.fail(*interval_node,
+                       context + ": key 'interval' must be between 1 and 3600 seconds");
+        return std::nullopt;
+      }
+      widget.network_interval = static_cast<std::uint32_t>(*interval);
+    }
+    return widget;
+  }
+
+  validator.fail(*type_node,
+                 context + ": unsupported widget type '" + *type +
+                     "'; supported types are 'workspaces' and 'network' (other widget types "
+                     "are not implemented yet)");
+  return std::nullopt;
+}
+
+bool parseWidgets(const toml::node& widgets_node, Config& config, Validator& validator) {
+  const toml::table* widgets = widgets_node.as_table();
+  if (widgets == nullptr) {
+    return validator.fail(widgets_node, "[widget] must be a table");
+  }
+
+  static const std::regex kNamePattern(R"(^[a-z0-9][a-z0-9_-]*$)");
+  for (const auto& [key, node] : *widgets) {
+    const std::string name(key.str());
+    if (!std::regex_match(name, kNamePattern)) {
+      return validator.fail(node, "widget name '" + name + "' is invalid; use [a-z0-9][a-z0-9_-]*");
+    }
+    const toml::table* table = node.as_table();
+    if (table == nullptr) {
+      return validator.fail(node, "widget '" + name + "' must be a table");
+    }
+    std::optional<WidgetConfig> widget = parseWidget(name, *table, validator);
+    if (!widget) {
+      return false;
+    }
+    config.widgets.emplace(name, std::move(*widget));
+  }
+  return true;
+}
+
+bool parseBarMain(const toml::node& main_node, BarConfig& bar, Validator& validator) {
+  const toml::table* main = main_node.as_table();
+  if (main == nullptr) {
+    return validator.fail(main_node, "[bar.main] must be a table");
+  }
+  if (!rejectUnknownKeys(*main, "[bar.main]",
+                         {"position", "layer", "height", "exclusive", "spacing", "font",
+                          "font_size", "modules_left", "modules_center", "modules_right"},
+                         validator)) {
+    return false;
+  }
+
+  if (const toml::node* node = keyNode(*main, "position")) {
+    const std::optional<std::string> value = readString(*node, "[bar.main]", "position", validator);
+    if (!value) {
+      return false;
+    }
+    if (*value == "top") {
+      bar.position = BarPosition::Top;
+    } else if (*value == "bottom") {
+      bar.position = BarPosition::Bottom;
+    } else {
+      return validator.fail(*node, "[bar.main]: key 'position' must be 'top' or 'bottom'");
+    }
+  }
+
+  if (const toml::node* node = keyNode(*main, "layer")) {
+    const std::optional<std::string> value = readString(*node, "[bar.main]", "layer", validator);
+    if (!value) {
+      return false;
+    }
+    if (*value == "top") {
+      bar.layer = BarLayer::Top;
+    } else if (*value == "bottom") {
+      bar.layer = BarLayer::Bottom;
+    } else if (*value == "overlay") {
+      bar.layer = BarLayer::Overlay;
+    } else {
+      return validator.fail(*node, "[bar.main]: key 'layer' must be 'top', 'bottom', or 'overlay'");
+    }
+  }
+
+  if (const toml::node* node = keyNode(*main, "height")) {
+    const std::optional<std::int64_t> value = readInteger(*node, "[bar.main]", "height", validator);
+    if (!value) {
+      return false;
+    }
+    if (*value < 1 || *value > 1024) {
+      return validator.fail(*node, "[bar.main]: key 'height' must be between 1 and 1024");
+    }
+    bar.height = static_cast<std::uint32_t>(*value);
+  }
+
+  if (const toml::node* node = keyNode(*main, "exclusive")) {
+    const std::optional<bool> value = readBool(*node, "[bar.main]", "exclusive", validator);
+    if (!value) {
+      return false;
+    }
+    bar.exclusive = *value;
+  }
+
+  if (const toml::node* node = keyNode(*main, "spacing")) {
+    const std::optional<std::int64_t> value =
+        readInteger(*node, "[bar.main]", "spacing", validator);
+    if (!value) {
+      return false;
+    }
+    if (*value < 0 || *value > 256) {
+      return validator.fail(*node, "[bar.main]: key 'spacing' must be between 0 and 256");
+    }
+    bar.spacing = static_cast<std::uint32_t>(*value);
+  }
+
+  if (const toml::node* node = keyNode(*main, "font")) {
+    const std::optional<std::string> value = readString(*node, "[bar.main]", "font", validator);
+    if (!value) {
+      return false;
+    }
+    if (value->empty()) {
+      return validator.fail(*node, "[bar.main]: key 'font' must not be empty");
+    }
+    bar.font = *value;
+  }
+
+  if (const toml::node* node = keyNode(*main, "font_size")) {
+    const std::optional<std::int64_t> value =
+        readInteger(*node, "[bar.main]", "font_size", validator);
+    if (!value) {
+      return false;
+    }
+    if (*value < 6 || *value > 96) {
+      return validator.fail(*node, "[bar.main]: key 'font_size' must be between 6 and 96");
+    }
+    bar.font_size = static_cast<std::uint32_t>(*value);
+  }
+
+  struct ModuleField {
+    std::string_view key;
+    std::vector<std::string>* target;
+  };
+  const ModuleField modules[] = {
+      {"modules_left", &bar.modules_left},
+      {"modules_center", &bar.modules_center},
+      {"modules_right", &bar.modules_right},
+  };
+  for (const ModuleField& field : modules) {
+    const toml::node* node = keyNode(*main, field.key);
+    if (node == nullptr) {
+      continue;
+    }
+    field.target->clear();
+    if (!readStringArray(*node, "[bar.main]", field.key, *field.target, validator)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool validateModules(const Config& config, const toml::node& main_node, Validator& validator) {
+  struct Section {
+    std::string_view name;
+    const std::vector<std::string>* modules;
+  };
+  const Section sections[] = {
+      {"modules_left", &config.bar.modules_left},
+      {"modules_center", &config.bar.modules_center},
+      {"modules_right", &config.bar.modules_right},
+  };
+
+  std::map<std::string, std::string_view> seen;
+  for (const Section& section : sections) {
+    for (const std::string& name : *section.modules) {
+      if (!config.widgets.contains(name)) {
+        return validator.fail(main_node, "[bar.main]." + std::string(section.name) +
+                                             ": references unknown widget '" + name + "'");
+      }
+      const auto [iterator, inserted] = seen.emplace(name, section.name);
+      if (!inserted) {
+        return validator.fail(main_node, "[bar.main]: widget '" + name +
+                                             "' is referenced more than once (in " +
+                                             std::string(iterator->second) + " and " +
+                                             std::string(section.name) + ")");
+      }
+    }
+  }
+  return true;
+}
+
+Config parseDocument(const toml::table& root, Validator& validator) {
+  Config config;
+
+  if (!rejectUnknownKeys(root, "top level", {"bar", "colors", "widget"}, validator)) {
+    return config;
+  }
+
+  const toml::node* bar_node = keyNode(root, "bar");
+  if (bar_node == nullptr) {
+    validator.fail("missing required [bar] table");
+    return config;
+  }
+  const toml::table* bar = bar_node->as_table();
+  if (bar == nullptr) {
+    validator.fail(*bar_node, "[bar] must be a table");
+    return config;
+  }
+  if (!rejectUnknownKeys(*bar, "[bar]", {"main"}, validator)) {
+    return config;
+  }
+
+  const toml::node* main_node = keyNode(*bar, "main");
+  if (main_node == nullptr) {
+    validator.fail(*bar_node, "missing required [bar.main] table");
+    return config;
+  }
+  if (!parseBarMain(*main_node, config.bar, validator)) {
+    return config;
+  }
+
+  if (const toml::node* colors_node = keyNode(root, "colors")) {
+    if (!parseColors(*colors_node, config.bar, validator)) {
+      return config;
+    }
+  }
+
+  config.bar.workspace_active = config.bar.workspace_occupied;
+  config.bar.workspace_urgent = config.bar.danger;
+  config.bar.network_disconnected = config.bar.danger;
+
+  if (const toml::node* widgets_node = keyNode(root, "widget")) {
+    if (!parseWidgets(*widgets_node, config, validator)) {
+      return config;
+    }
+  }
+
+  if (!validateModules(config, *main_node, validator)) {
+    return config;
+  }
+  return config;
+}
+
+std::optional<std::string> readFile(const std::string& path, std::string& error) {
+  std::ifstream file(path, std::ios::binary);
+  if (!file) {
+    error = "cannot read config file '" + path + "'";
+    return std::nullopt;
+  }
+  std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  if (file.bad()) {
+    error = "cannot read config file '" + path + "'";
+    return std::nullopt;
+  }
+  return text;
+}
+
+} // namespace
+
+std::optional<std::string> defaultConfigPath() {
+  if (const char* xdg_config_home = std::getenv("XDG_CONFIG_HOME");
+      xdg_config_home != nullptr && *xdg_config_home != '\0') {
+    return std::string(xdg_config_home) + "/obar/obar.toml";
+  }
+  if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {
+    return std::string(home) + "/.config/obar/obar.toml";
+  }
+  return std::nullopt;
+}
+
+Config defaultConfig() {
+  Config config;
+  config.bar.modules_left = {"workspaces"};
+  config.bar.modules_right = {"network"};
+
+  WidgetConfig workspaces;
+  workspaces.name = "workspaces";
+  workspaces.type = WidgetType::Workspaces;
+  config.widgets.emplace(workspaces.name, workspaces);
+
+  WidgetConfig network;
+  network.name = "network";
+  network.type = WidgetType::Network;
+  config.widgets.emplace(network.name, network);
+
+  return config;
+}
+
+ConfigResult parseConfig(std::string_view text, std::string_view source) {
+  ConfigResult result;
+  try {
+    const toml::table root = toml::parse(text, std::string(source));
+    Validator validator(source);
+    Config config = parseDocument(root, validator);
+    if (!validator.ok()) {
+      result.error = validator.error();
+      return result;
+    }
+    result.config = std::move(config);
+  } catch (const toml::parse_error& error) {
+    result.error = formatLocation(source, error.source()) + ": " + std::string(error.description());
+  } catch (const std::exception& error) {
+    result.error = std::string(source) + ": " + error.what();
+  }
+  return result;
+}
+
+ConfigResult loadConfig(std::optional<std::string> explicit_path) {
+  ConfigResult result;
+
+  if (explicit_path) {
+    std::error_code error_code;
+    const bool exists = fs::exists(*explicit_path, error_code);
+    if (error_code) {
+      result.error = "cannot access config file '" + *explicit_path + "': " + error_code.message();
+      return result;
+    }
+    if (!exists) {
+      result.error = "config file not found: '" + *explicit_path + "'";
+      return result;
+    }
+    std::string read_error;
+    std::optional<std::string> text = readFile(*explicit_path, read_error);
+    if (!text) {
+      result.error = std::move(read_error);
+      return result;
+    }
+    return parseConfig(*text, *explicit_path);
+  }
+
+  const std::optional<std::string> path = defaultConfigPath();
+  if (!path) {
+    result.config = defaultConfig();
+    result.used_defaults = true;
+    return result;
+  }
+
+  std::error_code error_code;
+  const bool exists = fs::exists(*path, error_code);
+  if (error_code) {
+    result.error = "cannot access config file '" + *path + "': " + error_code.message();
+    return result;
+  }
+  if (!exists) {
+    result.config = defaultConfig();
+    result.used_defaults = true;
+    return result;
+  }
+
+  std::string read_error;
+  std::optional<std::string> text = readFile(*path, read_error);
+  if (!text) {
+    result.error = std::move(read_error);
+    return result;
+  }
+  return parseConfig(*text, *path);
+}
+
+} // namespace obar

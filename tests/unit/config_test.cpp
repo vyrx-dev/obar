@@ -1,0 +1,302 @@
+#include <cstdio>
+#include <string>
+#include <string_view>
+
+#include "config/config.h"
+#include "ui/theme.h"
+
+namespace {
+
+int failures = 0;
+
+void expect(bool condition, const char* message) {
+  if (!condition) {
+    std::fprintf(stderr, "FAIL: %s\n", message);
+    ++failures;
+  }
+}
+
+bool contains(std::string_view text, std::string_view needle) {
+  return text.find(needle) != std::string_view::npos;
+}
+
+void expectError(std::string_view text, std::string_view needle, const char* message) {
+  const obar::ConfigResult result = obar::parseConfig(text, "test.toml");
+  const bool passed = !result.config && contains(result.error, needle);
+  expect(passed, message);
+  if (!passed) {
+    std::fprintf(stderr, "  error was: %s\n", result.error.c_str());
+  }
+}
+
+constexpr std::string_view kValidConfig = R"TOML(
+[bar.main]
+position = "bottom"
+layer = "top"
+height = 28
+exclusive = true
+spacing = 0
+font = "Inter"
+font_size = 11
+modules_left = ["workspaces"]
+modules_center = []
+modules_right = ["network"]
+
+[colors]
+background = "#121212"
+foreground = "#d0d0d0"
+warning = "#7a8b6e"
+danger = "#6b3a3a"
+charging = "#8fa3ad"
+workspace_active_bg = "#333333"
+workspace_occupied = "#a0a0a0"
+workspace_empty = "#505050"
+
+[widget.workspaces]
+type = "workspaces"
+backend = "auto"
+format = "{name}"
+show_all_outputs = false
+
+[widget.network]
+type = "network"
+format_wifi = "wifi {essid}"
+format_ethernet = "eth {ifname}"
+format_disconnected = "wifi --"
+interval = 3
+)TOML";
+
+} // namespace
+
+int main() {
+  {
+    const obar::ConfigResult result = obar::parseConfig(kValidConfig, "test.toml");
+    expect(result.ok(), "valid runnable config parses");
+    expect(!result.used_defaults, "parsed config does not use defaults");
+    if (result.config) {
+      const obar::Config& config = *result.config;
+      expect(config.bar.position == obar::BarPosition::Bottom, "valid position");
+      expect(config.bar.layer == obar::BarLayer::Top, "valid layer");
+      expect(config.bar.height == 28, "valid height");
+      expect(config.bar.exclusive, "valid exclusive");
+      expect(config.bar.spacing == 0, "valid spacing");
+      expect(config.bar.font == "Inter", "valid font");
+      expect(config.bar.font_size == 11, "valid font size");
+      expect(config.bar.modules_left.size() == 1 && config.bar.modules_left[0] == "workspaces",
+             "valid left module");
+      expect(config.bar.modules_center.empty(), "valid center modules");
+      expect(config.bar.modules_right.size() == 1 && config.bar.modules_right[0] == "network",
+             "valid right module");
+      expect(config.widgets.size() == 2, "valid widget count");
+      const auto workspaces = config.widgets.find("workspaces");
+      const auto network = config.widgets.find("network");
+      expect(workspaces != config.widgets.end() &&
+                 workspaces->second.type == obar::WidgetType::Workspaces,
+             "workspaces widget type");
+      expect(network != config.widgets.end() && network->second.type == obar::WidgetType::Network,
+             "network widget type");
+      if (network != config.widgets.end()) {
+        expect(network->second.network_interval == 3, "network interval");
+        expect(network->second.format_wifi == "wifi {essid}", "network wifi format");
+        expect(network->second.format_ethernet == "eth {ifname}", "network ethernet format");
+        expect(network->second.format_disconnected == "wifi --", "network disconnected format");
+      }
+    }
+  }
+
+  {
+    const obar::Config config = obar::defaultConfig();
+    expect(config.bar.modules_left.size() == 1 && config.bar.modules_left[0] == "workspaces",
+           "default left module");
+    expect(config.bar.modules_center.empty(), "default center modules");
+    expect(config.bar.modules_right.size() == 1 && config.bar.modules_right[0] == "network",
+           "default right module");
+    expect(config.bar.height == 28, "default height");
+    expect(config.bar.position == obar::BarPosition::Bottom, "default position");
+    expect(config.widgets.contains("workspaces"), "default workspaces widget");
+    expect(config.widgets.contains("network"), "default network widget");
+  }
+
+  {
+    const obar::ConfigResult result = obar::parseConfig(
+        R"TOML(
+[bar.main]
+modules_left = ["network", "workspaces"]
+
+[widget.workspaces]
+type = "workspaces"
+
+[widget.network]
+type = "network"
+)TOML",
+        "test.toml");
+    expect(result.ok(), "module order config parses");
+    if (result.config) {
+      expect(result.config->bar.modules_left.size() == 2, "module order size");
+      expect(result.config->bar.modules_left[0] == "network", "module order first");
+      expect(result.config->bar.modules_left[1] == "workspaces", "module order second");
+    }
+  }
+
+  {
+    const obar::ConfigResult result = obar::parseConfig(
+        R"TOML(
+[bar.main]
+position = "top"
+layer = "overlay"
+height = 32
+exclusive = false
+spacing = 5
+font = "Sans Serif"
+font_size = 13
+modules_left = ["workspaces"]
+modules_center = []
+modules_right = ["network"]
+
+[widget.workspaces]
+type = "workspaces"
+
+[widget.network]
+type = "network"
+)TOML",
+        "test.toml");
+    expect(result.ok(), "all bar values config parses");
+    if (result.config) {
+      expect(result.config->bar.position == obar::BarPosition::Top, "all bar position");
+      expect(result.config->bar.layer == obar::BarLayer::Overlay, "all bar layer");
+      expect(result.config->bar.height == 32, "all bar height");
+      expect(!result.config->bar.exclusive, "all bar exclusive");
+      expect(result.config->bar.spacing == 5, "all bar spacing");
+      expect(result.config->bar.font == "Sans Serif", "all bar font");
+      expect(result.config->bar.font_size == 13, "all bar font size");
+    }
+  }
+
+  {
+    const obar::ConfigResult defaults = obar::parseConfig(
+        "[bar.main]\nmodules_left = []\nmodules_center = []\nmodules_right = []\n", "test.toml");
+    expect(defaults.ok(), "color defaults config parses");
+    if (defaults.config) {
+      expect(defaults.config->bar.background.r == obar::theme::background.r &&
+                 defaults.config->bar.background.g == obar::theme::background.g &&
+                 defaults.config->bar.background.b == obar::theme::background.b &&
+                 defaults.config->bar.background.a == obar::theme::background.a,
+             "default background color");
+      expect(defaults.config->bar.network_disconnected.r == obar::theme::danger.r,
+             "default network disconnected color");
+    }
+  }
+
+  {
+    const obar::ConfigResult result = obar::parseConfig(
+        R"TOML(
+[bar.main]
+modules_left = []
+
+[colors]
+background = "#010203"
+foreground = "#04050678"
+danger = "#0a0b0c"
+)TOML",
+        "test.toml");
+    expect(result.ok(), "6 and 8 digit colors parse");
+    if (result.config) {
+      const obar::BarConfig& bar = result.config->bar;
+      expect(bar.background.r == 1 && bar.background.g == 2 && bar.background.b == 3 &&
+                 bar.background.a == 255,
+             "6 digit color channels");
+      expect(bar.foreground.r == 4 && bar.foreground.g == 5 && bar.foreground.b == 6 &&
+                 bar.foreground.a == 0x78,
+             "8 digit color channels");
+      expect(bar.network_disconnected.r == 0x0a && bar.workspace_urgent.r == 0x0a,
+             "danger propagates to derived colors");
+    }
+  }
+
+  expectError("[bar.main]\nunknown_key = 1\n", "unknown key 'unknown_key'",
+              "unknown bar key rejected");
+  expectError("[bar.main]\n[colors]\nunknown_color = \"#000000\"\n", "unknown key 'unknown_color'",
+              "unknown color key rejected");
+  expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nclick = \"activate\"\n",
+              "unknown key 'click'", "unknown workspaces key rejected");
+  expectError("[bar.main]\n[widget.network]\ntype = \"network\"\ntooltip = true\n",
+              "unknown key 'tooltip'", "unknown network key rejected");
+  expectError("[bar.main]\nposition = \"left\"\n", "'position' must be 'top' or 'bottom'",
+              "bad position rejected");
+  expectError("[bar.main]\nlayer = \"middle\"\n", "'layer' must be 'top', 'bottom', or 'overlay'",
+              "bad layer rejected");
+  expectError("[bar.main]\nheight = 0\n", "'height' must be between 1 and 1024",
+              "bad height rejected");
+  expectError("[bar.main]\nspacing = 257\n", "'spacing' must be between 0 and 256",
+              "bad spacing rejected");
+  expectError("[bar.main]\nfont_size = 5\n", "'font_size' must be between 6 and 96",
+              "bad font size rejected");
+  expectError("[bar.main]\n[colors]\nbackground = \"#12345\"\n", "must be #rrggbb or #rrggbbaa",
+              "bad color rejected");
+  expectError("[bar.main]\nmodules_left = [\"missing\"]\n", "references unknown widget 'missing'",
+              "missing widget reference rejected");
+  expectError("[bar.main]\nmodules_left = [\"workspaces\"]\nmodules_right = [\"workspaces\"]\n"
+              "[widget.workspaces]\ntype = \"workspaces\"\n",
+              "referenced more than once", "duplicate module reference rejected");
+  expectError("[bar.main]\n[widget.clock]\ntype = \"clock\"\n",
+              "supported types are 'workspaces' and 'network'", "unsupported widget type rejected");
+  expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nbackend = \"niri\"\n",
+              "not implemented yet", "niri backend rejected");
+  expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nshow_all_outputs = true\n",
+              "not implemented yet", "show_all_outputs true rejected");
+  expectError("[bar.main]\n[widget.network]\ntype = \"network\"\ninterval = 0\n",
+              "'interval' must be between 1 and 3600", "bad network interval rejected");
+  expectError("[bar.main]\n[widget.network]\ntype = \"network\"\nformat_wifi = \"wifi {ifname}\"\n",
+              "unknown token '{ifname}'", "bad wifi format token rejected");
+  expectError(
+      "[bar.main]\n[widget.network]\ntype = \"network\"\nformat_disconnected = \"{essid}\"\n",
+      "supports no tokens", "token in disconnected format rejected");
+  expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nformat = \"{id}\"\n",
+              "only supports the value", "bad workspaces format rejected");
+
+  {
+    const obar::ConfigResult result =
+        obar::loadConfig(std::string("/tmp/obar-config-test-does-not-exist.toml"));
+    expect(!result.ok(), "missing explicit config fails");
+    expect(contains(result.error, "not found"), "missing explicit config error is readable");
+  }
+
+  {
+    const std::string path = std::string(OBAR_SOURCE_DIR) + "/examples/obar.toml";
+    const obar::ConfigResult result = obar::loadConfig(path);
+    expect(result.ok(), "checked-in examples/obar.toml parses");
+    if (result.config) {
+      expect(result.config->bar.height == 28, "example height");
+      expect(result.config->bar.position == obar::BarPosition::Bottom, "example position");
+      expect(result.config->widgets.size() == 2, "example widget count");
+    }
+  }
+
+  {
+    const obar::ConfigResult result = obar::parseConfig(
+        R"TOML(
+[bar.main]
+modules_left = ["network"]
+
+[widget.network]
+type = "network"
+format_wifi = "SSID {essid}"
+format_ethernet = "IF {ifname}"
+format_disconnected = ""
+)TOML",
+        "test.toml");
+    expect(result.ok(), "empty disconnected format is valid");
+    if (result.config) {
+      const auto network = result.config->widgets.find("network");
+      expect(network != result.config->widgets.end() && network->second.format_disconnected.empty(),
+             "empty disconnected format stored");
+    }
+  }
+
+  if (failures != 0) {
+    std::fprintf(stderr, "%d config test(s) failed\n", failures);
+    return 1;
+  }
+  std::printf("config tests passed\n");
+  return 0;
+}

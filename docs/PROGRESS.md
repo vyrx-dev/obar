@@ -12,9 +12,9 @@ here conflicts with the non-goals there, the task is wrong.
 | Phase | Scope | State | Exit gate |
 | --- | --- | --- | --- |
 | 0 | Research and design | Complete | Requirements, research, architecture, decisions, module map, and draft config are written and reviewed |
-| 1 | Scaffolding and dev environment | In progress (1A, 1B, 1C, 1D, 1E, fixes done) | Clean build and test run from the Nix dev shell |
-| 2 | Vertical slice | In progress (text foundation, sway workspaces + IPC fixes, network label) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
-| 3 | Config, event loop, hot reload | Not started | TOML loads, poll loop idles, reload and shutdown are clean |
+| 1 | Scaffolding and dev environment | In progress (1A, 1B, 1C, 1D, 1E, 1F, fixes done) | Clean build and test run from the Nix dev shell |
+| 2 | Vertical slice | In progress (text foundation, sway workspaces + IPC fixes, network label, config/layout) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
+| 3 | Config, event loop, hot reload | In progress (TOML load/validation and modules; reload pending) | TOML loads, poll loop idles, reload and shutdown are clean |
 | 4 | Modules | Not started | Every required module works on both compositors |
 | 5 | Interactions and polish | Not started | Clicks, scale, multi-monitor, and tray menus pass acceptance checks |
 | 6 | Packaging and release | Not started | Tagged release with package, docs, notices, and measurements |
@@ -26,8 +26,9 @@ both satisfied.
 ## Current status
 
 As of 2026-10-26, research and design plus steps 1A, 1B (including their
-review-hardening fixes), 1C, 1D, the 1D IPC fixes, and 1E (including the 1E
-network hardening fixes) are done. **Phase 1 remains in progress.** The Nix dev shell, CMake skeleton, protocol generation,
+review-hardening fixes), 1C, 1D, the 1D IPC fixes, 1E (including the 1E
+network hardening fixes), and 1F (config plus bar layout) are done. **Phase 1
+remains in progress.** The Nix dev shell, CMake skeleton, protocol generation,
 and a Wayland layer-shell bar exist. The bar creates one bottom-anchored 28px
 top-layer surface with an exclusive zone, clears `#121212` through EGL/GLES3,
 runs a `poll` loop, and exits cleanly on SIGINT/SIGTERM. Text renders at 11px
@@ -48,9 +49,17 @@ with fallback text. The 1E hardening fixes sanitize arbitrary SSID bytes (traili
 NUL stripping, UTF-8 validation, control-character rejection, Id fallback),
 format connected Ethernet without an interface as `eth --`, handle timer-fd
 error/hangup without a busy loop, and log a failed method-call timeout setup.
-Click/scroll actions, the niri backend, config parsing,
-tooltips, bandwidth rates, and multi-output/fractional scaling remain deferred;
-the next step is config plus bar layout.
+Step 1F adds strict TOML configuration and a config-driven bar layout:
+`src/config` owns the bar/widget/config types and loader, `bar/bar.h` includes
+`config/config.h` and derives the exclusive zone from `exclusive ? height : 0`,
+`src/ui/widget.h` defines the small widget interface, `bar/bar_layout` builds
+left/center/right sections from named module lists with configured spacing, and
+the application uses configured geometry, colors, font, and network interval.
+The runnable `examples/obar.toml` uses only workspaces and network; the full
+target module set is preserved in `examples/full.toml` and is not accepted yet.
+Click/scroll actions, the niri backend, hot reload, tooltips, bandwidth rates,
+other modules, and multi-output/fractional scaling remain deferred. No step
+after 1F has started.
 
 Done:
 
@@ -69,8 +78,9 @@ Done:
       D-013.
 - [x] [`MODULES.md`](MODULES.md) now exists with the Waybar-to-obar mapping,
       data sources, tokens, and behavior.
-- [x] [`examples/obar.toml`](../examples/obar.toml) now exists as the draft
-      configuration matching the current Waybar setup.
+- [x] [`examples/obar.toml`](../examples/obar.toml) now exists as the runnable
+      configuration, with the target module set in
+      [`examples/full.toml`](../examples/full.toml).
 - [x] [`CONTEXT.md`](CONTEXT.md) now exists as the implementation handoff and
       state file.
 - [x] `LICENSE` is MIT (copyright 2026 vyrx-dev).
@@ -195,18 +205,41 @@ Done:
       50 ms method-call timeout. Up to six property calls per 3 s refresh give a
       cumulative worst case of roughly 300 ms on the Wayland thread; async or
       worker migration is required before adding more D-Bus services.
+- [x] Step 1F: added `src/config/config.{h,cpp}` with `BarPosition`,
+      `BarLayer`, `BarConfig`, `WidgetConfig`, `Config`, `ConfigResult`,
+      `loadConfig`, `parseConfig`, `defaultConfig`, and `defaultConfigPath`;
+      `bar/bar.h` now includes `config/config.h`.
+- [x] Step 1F: strict TOML validation for bar geometry/colors/font/module
+      lists, unknown keys, supported widget types, workspaces backend/format,
+      network formats/interval, color syntax, widget references, and duplicate
+      references, with source path plus line/column where available.
+- [x] Step 1F: added the `Widget`/`WidgetContext` interface and `BarLayout`
+      with left/center/right sections, configured spacing, left at 8px, right
+      at width-8, centered center, and center skipped on overlap.
+- [x] Step 1F: converted workspaces and network to widgets built from named
+      module lists; network has configurable formats and an empty disconnected
+      format draws nothing.
+- [x] Step 1F: `main.cpp` accepts `-c`/`--config` and `--config=PATH`; the
+      application uses configured geometry/colors/font and network interval,
+      renders background-only before the layout exists, and destroys the layout
+      before services.
+- [x] Step 1F: split examples into runnable `examples/obar.toml` and target
+      `examples/full.toml`, updated README/docs references, and added config
+      tests plus network-format overload tests.
+- [x] Step 1F verified: configure/build, `ctest` (5 tests), `--version`/
+      `--help`, nested headless sway with the runnable config (workspaces left,
+      network right, bottom 28px `#121212`, SIGTERM 0), top height-32
+      `#203040` config, built-in defaults with an empty `XDG_CONFIG_HOME`, and
+      exit-2 readable errors for missing/invalid explicit configs.
 
 Not done yet:
 
 - [ ] Phase 1 remainder: `obar_core`/`obar_tests` targets, lint/format targets,
       sanitizer presets, logging, single-instance lock, CI, and build docs.
-- [ ] No config parser or general widget/module runtime exists yet; the
-      workspace strip and network label are hard-wired. The text foundation has
-      no layout cache or per-codepoint fallback chain.
+- [ ] Hot reload/inotify, per-widget colors/tokens beyond the current keys, and
+      a text layout cache/per-codepoint fallback chain are pending.
 - [ ] Sway workspace click/scroll and the niri workspace backend are deferred.
-      The next step is 1F config + bar layout (move hardcoded workspaces and
-      network into TOML-driven modules). Clock and all other modules are
-      pending.
+      Clock and all other modules are pending. No step after 1F has started.
 - [ ] Network click/tooltips/bandwidth rates, VPN/cellular handling, the
       non-NetworkManager fallback, and async sd-bus are pending.
 - [ ] Multi-output and fractional scaling are intentionally deferred to
@@ -305,8 +338,9 @@ Goal: decide what to build and write it down before writing code.
 - [x] Write `DECISIONS.md`: accepted decisions and pending questions.
 - [x] Write `MODULES.md`: Waybar-to-obar mapping, data sources, update
       intervals, click/scroll behavior, fallback states.
-- [x] Write `examples/obar.toml`: draft config mirroring the current Waybar
-      setup (bottom bar, height 28, top layer, exclusive zone, three groups).
+- [x] Write `examples/obar.toml`: runnable config for the current widgets, and
+      `examples/full.toml`: target config mirroring the current Waybar setup
+      (bottom bar, height 28, top layer, exclusive zone, three groups).
 - [x] Review the design against the non-goals and remove accidental shell
       scope.
 - [x] Write `CONTEXT.md`: single handoff/state file for the implementation
@@ -512,14 +546,17 @@ loop, and clean reload/shutdown.
 
 ### 3.1 TOML parser and schema
 
-- [ ] Add `toml++` and parse `examples/obar.toml`.
-- [ ] Define the C++ config structs for bar, groups, modules, style, and
-      actions.
-- [ ] Validate required fields, unknown module types, invalid enum values, and
-      bad intervals; report file/line where possible.
-- [ ] Apply defaults for omitted optional fields.
-- [ ] Add unit tests with valid, minimal, and invalid fixtures.
-- [ ] Never run custom commands or contact services during parse validation.
+- [x] Add `toml++` and parse `examples/obar.toml`. (1F; the runnable example
+      uses only the accepted workspaces and network widgets.)
+- [x] Define the C++ config structs for bar, modules, and style. (1F; groups
+      and actions are not part of the current subset.)
+- [x] Validate required fields, unknown module types, invalid enum values, and
+      bad intervals; report file/line where possible. (1F)
+- [x] Apply defaults for omitted optional fields. (1F; colors and widget
+      defaults apply, built-in defaults handle a missing default config file.)
+- [x] Add unit tests with valid, minimal, and invalid fixtures. (1F)
+- [x] Never run custom commands or contact services during parse validation.
+      (1F)
 
 Verification: unit tests cover each validation error; a bad config produces a
 single actionable error and does not crash.
@@ -670,8 +707,8 @@ widget rather than a crash.
 ### 4.7 Network
 
 - [x] NetworkManager over sd-bus for primary connection and Wi-Fi SSID.
-      Ethernet interface and connection-Id fallbacks are included; the initial
-      format is hardcoded until the config step.
+      Ethernet interface and connection-Id fallbacks are included; formats are
+      config-driven as of 1F.
 - [ ] `/proc/net/dev` for throughput, sampled on the configured interval.
 - [x] Disconnected state with clear text (`wifi --`, connected Ethernet without
       an interface `eth --`) and the danger/foreground colors as appropriate.
@@ -827,7 +864,8 @@ Goal: make the project installable and publishable without surprises.
 - [ ] Add a Nix package (flake `packages.obar` and an overlay or module snippet).
 - [ ] Add install and uninstall documentation, including the runtime
       dependencies and supported compositors.
-- [ ] Finalize `examples/obar.toml` as the documented default with comments.
+- [x] Finalize `examples/obar.toml` as the runnable documented default with
+      comments, and keep the target module set in `examples/full.toml`. (1F)
 - [ ] Add migration notes from Waybar: module mapping, options that do not
       exist, and click-action differences.
 - [ ] Add screenshots of the bar on sway and niri, at scale 1 and fractional.
@@ -849,22 +887,20 @@ Exit criteria:
 
 ## Next action
 
-**1F: config + bar layout (move hardcoded workspaces/network into TOML-driven
-modules).** Steps 1A, 1B (including the hardening fixes), 1C, 1D (including the
-IPC fixes), and 1E (including the network hardening fixes) are complete.
+**1F is complete; no later step has started.** Steps 1A, 1B (including the
+hardening fixes), 1C, 1D (including the IPC fixes), 1E (including the network
+hardening fixes), and 1F (TOML config plus bar layout) are complete.
 
-Concretely:
-
-1. Add the TOML parser/schema and resolve the example's bar, colors, and module
-   lists into typed config.
-2. Move the hardcoded workspace strip and network label behind named modules
-   and section lists; keep left/right alignment and existing draw behavior.
-3. Keep this step self-contained: no click actions, tooltips, tray, bandwidth
-   rates, niri backend, or fractional scaling yet.
-4. Verify with config unit/golden tests and a nested-sway smoke check.
+1F verified: configure/build, `ctest` (5 tests including config and network
+format), `--version`/`--help`, nested headless sway with `examples/obar.toml`
+(workspaces left, network right, bottom 28px `#121212`, SIGTERM 0), a top
+height-32 `#203040` config, built-in defaults with an empty
+`XDG_CONFIG_HOME`, and exit-2 readable errors for missing/invalid explicit
+configs.
 
 Network click/tooltips/bandwidth/fallbacks, sway workspace click/scroll, the
-niri backend, tray, multi-output, and fractional scaling remain deferred.
+niri backend, hot reload, other modules, tray, multi-output, and fractional
+scaling remain deferred. Choose the next feature step before coding.
 
 ## Blocked / open questions
 
@@ -924,6 +960,19 @@ requirements change.
   3 s cycle, worst case ~300 ms on the Wayland thread). Verified build, `ctest`
   (4 tests), and nested headless sway rendering with SIGTERM exit 0. Next action
   remains 1F config + bar layout.
+- 2026-10-26: Completed step 1F config + bar layout (strict TOML loader and
+  validation in `src/config`, config-driven bar geometry/colors/font, `Widget`
+  interface and `BarLayout` left/center/right sections, workspaces/network
+  widgets built from named module lists, `-c`/`--config` with exit 2 on
+  explicit config errors, runnable `examples/obar.toml`, target
+  `examples/full.toml`, and config/network-format tests). Verified build,
+  `ctest` (5 tests), `--version`/`--help`, nested headless sway with the
+  runnable config (workspaces left, network right, bottom 28px `#121212`,
+  SIGTERM 0), a top height-32 `#203040` config, built-in defaults with an empty
+  `XDG_CONFIG_HOME`, and exit-2 errors for missing/invalid explicit configs.
+  Deferrals: hot reload/inotify, per-widget tokens beyond the current keys,
+  clicks, tooltips, niri, other modules, bandwidth rates, multi-output,
+  fractional scaling. No later step started.
 - 2026-10-26: Completed step 1E network/WiFi (NetworkManager system-bus service,
   Wi-Fi SSID via the active access point with connection-Id fallback, Ethernet
   interface with Id fallback, disconnected `wifi --`, right-aligned widget,

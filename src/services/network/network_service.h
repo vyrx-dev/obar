@@ -20,7 +20,7 @@ public:
   NetworkService(const NetworkService&) = delete;
   NetworkService& operator=(const NetworkService&) = delete;
 
-  void initialize(ChangeCallback callback);
+  void initialize(ChangeCallback callback, int interval_seconds = 3);
   void shutdown();
 
   [[nodiscard]] std::size_t pollSourceCount() const override;

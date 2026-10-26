@@ -1,0 +1,255 @@
+# TARGET CONFIG: This file documents the target obar module set and mirrors
+# ~/.config/waybar/config as closely as the schema in docs/MODULES.md allows.
+# It is NOT accepted by the current obar binary until the remaining widgets
+# (media, custom, cpu, temperature, memory, disk, volume, battery, clock, tray)
+# land. The runnable example today is examples/obar.toml, which uses only the
+# workspaces and network widgets. Intentional differences from Waybar are called
+# out in comments below.
+
+[bar.main]
+position = "bottom"
+layer = "top"
+height = 28
+exclusive = true
+spacing = 0
+font = "Inter"
+font_size = 11
+
+# The current Waybar config lists both sway/workspaces and niri/workspaces.
+# obar has one workspaces widget with backend = "auto".
+modules_left = ["workspaces"]
+modules_center = ["media"]
+modules_right = [
+  "screenrecording",
+  "last-updated",
+  "cpu",
+  "temperature",
+  "memory",
+  "disk",
+  "network",
+  "volume",
+  "battery",
+  "clock",
+  "tray",
+]
+
+[colors]
+background = "#121212"
+foreground = "#d0d0d0"
+warning = "#7a8b6e"
+danger = "#6b3a3a"
+charging = "#8fa3ad"
+workspace_active_bg = "#333333"
+workspace_occupied = "#a0a0a0"
+workspace_empty = "#505050"
+
+[widget.workspaces]
+type = "workspaces"
+backend = "auto" # auto | niri | sway
+format = "{name}"
+show_all_outputs = false
+click = "activate"
+scroll_up = "focus-prev"
+scroll_down = "focus-next"
+# The current niri Waybar module uses explicit commands:
+#   on-scroll-up = "niri msg action focus-window-or-workspace-up"
+#   on-scroll-down = "niri msg action focus-column-right-or-first"
+# The draft uses semantic actions so the same widget can work on sway too.
+active_background = "#333333"
+active_color = "#a0a0a0"
+occupied_color = "#a0a0a0"
+empty_color = "#505050"
+
+[widget.media]
+type = "media"
+format = "{artist} • {title}"
+format_paused = "{artist} • {title}"
+format_stopped = ""
+max_length = 55
+click = "playerctl play-pause"
+middle_click = "playerctl previous"
+right_click = "playerctl next"
+paused_opacity = 0.4
+tooltip = true
+color = "#d0d0d0"
+font_weight = 600
+padding = 6
+margin = 2
+# MPRIS updates are event-driven; no interval is needed.
+# Album art, title scrolling, and a player picker are later work.
+
+[widget.screenrecording]
+type = "custom"
+exec = "~/Scripts/indicator-record"
+interval = 2
+return_type = "json"
+signal = 8 # RTMIN+8; the current script signals waybar, not obar
+format = "{text}"
+tooltip = true
+click = "~/Scripts/screenrecord"
+active_color = "#6b3a3a"
+color = "#d0d0d0"
+font_weight = 600
+padding = 6
+margin = 2
+# v1 keeps the existing indicator-record and screenrecord scripts.
+# A native recording widget is later/optional.
+
+[widget.last-updated]
+type = "custom"
+exec = "~/Scripts/last-updated-nix"
+interval = 1800
+return_type = "json"
+signal = 8
+format = "  {text}" # Waybar used "{}"; {text} is the documented obar token
+tooltip = true
+warning_color = "#7a8b6e"
+critical_color = "#6b3a3a"
+color = "#d0d0d0"
+font_weight = 600
+padding = 6
+margin = 2
+# The script's JSON class (ok/warning/critical) selects these colors.
+# v1 keeps the existing script; a native replacement is later/optional.
+# No click action is configured in Waybar. A future binding could be:
+# click = "nix flake update"
+
+[widget.cpu]
+type = "cpu"
+format = "cpu {usage}%"
+interval = 2
+critical_threshold = 92
+critical_color = "#6b3a3a"
+click = "foot -e btop"
+tooltip = true
+color = "#d0d0d0"
+font_weight = 600
+padding = 6
+margin = 2
+# Waybar uses asymmetric cpu/temperature padding to group them visually.
+# The draft uses uniform padding; per-edge spacing is a later schema addition.
+
+[widget.temperature]
+type = "temperature"
+format = "{temperatureC}°C"
+interval = 5
+thermal_zone = 0
+critical_threshold = 85
+critical_color = "#6b3a3a"
+tooltip = false
+color = "#d0d0d0"
+font_weight = 600
+padding = 6
+margin = 2
+
+[widget.memory]
+type = "memory"
+format = "mem {used:0.1f}gb"
+interval = 2
+tooltip = true
+tooltip_format = "{used:0.1f}G / {total:0.1f}G"
+click = "foot -e btop"
+color = "#d0d0d0"
+font_weight = 600
+padding = 6
+margin = 2
+# Values are GiB. The lowercase "gb" is a literal label copied from the
+# current Waybar format, not a different unit.
+
+[widget.disk]
+type = "disk"
+format = "disk {percentage_used}%"
+path = "/"
+interval = 30
+tooltip = true
+tooltip_format = "{used} / {total} ({percentage_free}% free)"
+click = "foot -e btop"
+color = "#d0d0d0"
+font_weight = 600
+padding = 6
+margin = 2
+
+[widget.network]
+type = "network"
+format_wifi = "wifi {essid}"
+format_ethernet = "eth {ifname}"
+format_disconnected = "wifi --"
+interval = 3
+tooltip = true
+tooltip_format_wifi = "{essid} ({frequency} GHz)\n⇣{bandwidthDownBytes}  ⇡{bandwidthUpBytes}"
+tooltip_format_ethernet = "⇣{bandwidthDownBytes}  ⇡{bandwidthUpBytes}"
+tooltip_format_disconnected = "Disconnected"
+disconnected_color = "#6b3a3a"
+click = "foot -e wifitui"
+color = "#d0d0d0"
+font_weight = 600
+padding = 6
+margin = 2
+# Bandwidth tokens render humanized rates. NetworkManager is the primary
+# backend; VPN/cellular and non-NetworkManager fallbacks are later work.
+
+[widget.volume]
+type = "volume"
+device = "output"
+format = "vol {volume}%"
+format_muted = "vol muted"
+click = "foot -e wiremix"
+right_click = "pamixer -t"
+scroll_step = 5
+tooltip = true
+tooltip_format = "vol {volume}%"
+color = "#d0d0d0"
+font_weight = 600
+padding = 6
+margin = 2
+# Volume and mute updates are event-driven; no interval is needed.
+
+[widget.battery]
+type = "battery"
+format = "bat {capacity}%"
+format_charging = "bat {capacity}%"
+format_discharging = "bat {capacity}%"
+format_plugged = "bat {capacity}%"
+interval = 5
+warning_threshold = 20
+critical_threshold = 10
+warning_color = "#7a8b6e"
+critical_color = "#6b3a3a"
+charging_color = "#8fa3ad"
+tooltip = true
+tooltip_format_charging = "{power:>1.0f}W↑ {capacity}%"
+tooltip_format_discharging = "{power:>1.0f}W↓ {capacity}%"
+click = "~/Scripts/power-profile-menu"
+color = "#d0d0d0"
+font_weight = 600
+padding = 6
+margin = 2
+# {power} is normalized to absolute watts; the arrow is literal text.
+
+[widget.clock]
+type = "clock"
+format = "{:%H:%M}"
+format_alt = "{:%a, %d %b %Y}"
+tooltip = false
+color = "#d0d0d0"
+font_weight = 600
+padding = 6
+margin = 2
+# The current Waybar config has no explicit on-click. format_alt is available,
+# but binding it to a click is an open schema choice; it is not bound here.
+# The clock updates at the next minute boundary; no interval is needed.
+
+[widget.tray]
+type = "tray"
+icon_size = 12
+spacing = 4
+drawer = true
+drawer_glyph = "❮"
+drawer_transition_ms = 200
+drawer_tooltip = false
+hide_passive = true
+padding = 4
+font_weight = 600
+# This replaces group/tray-drawer plus custom/expand. There is no separate
+# expand widget: the tray owns the drawer toggle and the chevron.
+# Deep DBusMenu submenus and SVG icon support are later work.

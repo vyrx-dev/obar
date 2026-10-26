@@ -2,30 +2,35 @@
 
 #include <string>
 
-#include "bar/bar.h"
-#include "services/network/network_state.h"
+#include "services/network/network_service.h"
 #include "text/text_renderer.h"
 
 namespace obar {
 
-namespace {
+NetworkWidget::NetworkWidget(NetworkService& service, NetworkFormats formats)
+    : service_(service), formats_(std::move(formats)) {}
 
-constexpr float kPaddingRight = 8.0F;
+float NetworkWidget::measure(TextRenderer& text) const {
+  const std::string label = formatNetworkText(service_.snapshot(), formats_);
+  return text.measure(label);
+}
 
-} // namespace
-
-void NetworkWidget::draw(const NetworkSnapshot& snapshot, TextRenderer& text,
-                         const BarConfig& config, int viewport_width, int viewport_height) const {
-  if (viewport_width <= 0 || viewport_height <= 0) {
+void NetworkWidget::draw(const WidgetContext& context, float x) const {
+  if (context.viewport_width <= 0 || context.viewport_height <= 0) {
     return;
   }
 
-  const std::string label = formatNetworkText(snapshot);
-  const float label_width = text.measure(label);
-  const float x = static_cast<float>(viewport_width) - kPaddingRight - label_width;
-  const float baseline = text.verticallyCenteredBaseline(static_cast<float>(viewport_height));
-  const Color color = snapshot.connected ? config.foreground : config.network_disconnected;
-  text.draw(label, x, baseline, color, viewport_width, viewport_height);
+  const std::string label = formatNetworkText(service_.snapshot(), formats_);
+  if (label.empty()) {
+    return;
+  }
+
+  const float baseline =
+      context.text_renderer.verticallyCenteredBaseline(static_cast<float>(context.viewport_height));
+  const Color color = service_.snapshot().connected ? context.config.foreground
+                                                    : context.config.network_disconnected;
+  context.text_renderer.draw(label, x, baseline, color, context.viewport_width,
+                             context.viewport_height);
 }
 
 } // namespace obar

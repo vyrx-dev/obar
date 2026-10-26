@@ -17,8 +17,8 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 ## 2. Current status
 
 As of 2026-10-26: **research and design are complete; steps 1A, 1B, 1C, 1D,
-and 1E are complete, including the 1B review-hardening fixes, the 1D IPC
-fixes, and the 1E network hardening fixes.**
+1E, and 1F are complete, including the 1B review-hardening fixes, the 1D IPC
+fixes, the 1E network hardening fixes, and the 1F config/layout work.**
 The Nix dev shell, CMake skeleton, protocol generation, and a Wayland
 layer-shell bar now exist. The bar connects to Wayland, creates one
 bottom-anchored 28px layer surface on the top layer with an exclusive zone, and
@@ -64,10 +64,24 @@ with foreground styling. Timer-fd `POLLERR`/`POLLHUP`/`POLLNVAL` disable the
 refresh instead of busy-looping and show the disconnected state, and a failed
 `sd_bus_set_method_call_timeout` is logged.
 
-There are still no click/scroll actions, niri backend, config parsing,
-tooltips, bandwidth rates, multi-output display, or fractional-scale handling.
-The next step is 1F config + bar layout. Phase 1 items such as logging, the
-single-instance lock, lint targets, and sanitizer presets remain pending.
+Step 1F adds a strict TOML configuration loader and a config-driven bar
+layout. `src/config` owns `BarConfig`, `WidgetConfig`, `Config`,
+`ConfigResult`, `loadConfig`, `parseConfig`, `defaultConfig`, and
+`defaultConfigPath`; `bar/bar.h` now includes `config/config.h` and derives the
+exclusive zone from `exclusive ? height : 0`. The loader accepts only
+`workspaces` and `network`, validates bar/color/widget keys and values, rejects
+unknown keys and bad format tokens, and reports source path plus line/column.
+`src/ui/widget.h` defines the small widget interface; `bar/bar_layout` builds
+left/center/right sections from named module lists, measures them, and aligns
+left at 8px and right at width-8 with configured spacing. `application` uses
+the configured geometry/colors/font and network interval, and renders only the
+background if a configure arrives before the layout is ready.
+
+There are still no click/scroll actions, niri backend, hot reload, tooltips,
+bandwidth rates, other modules, multi-output display, or fractional-scale
+handling. The next work is pointer input/niri or the remaining module set; no
+step beyond 1F has started. Phase 1 items such as logging, the single-instance
+lock, lint targets, and sanitizer presets remain pending.
 
 Documents that exist:
 
@@ -78,7 +92,8 @@ Documents that exist:
 - `docs/DECISIONS.md` — accepted decisions D-001..D-013, pending P-002..P-009.
 - `docs/MODULES.md` — Waybar-to-obar mapping, data sources, tokens, behavior.
 - `docs/PROGRESS.md` — ordered phases, gates, status log, next action.
-- `examples/obar.toml` — example config mirroring the current Waybar setup (canonical schema example).
+- `examples/obar.toml` — runnable example using the accepted workspaces and network widgets.
+- `examples/full.toml` — target module-set config; not accepted until those widgets land.
 - `docs/CONTEXT.md` — this handoff/state file.
 
 `PROGRESS.md` is authoritative for phase details and measurement gates. This
@@ -174,6 +189,7 @@ obar/
 ├── tests/                  # unit/, config/, fixtures/
 ├── scripts/measure-memory.sh
 ├── examples/obar.toml
+├── examples/full.toml
 └── docs/
 ```
 
@@ -221,16 +237,16 @@ covers only remaining per-widget tokens and validation details.
 
 ## 6. Current single next step
 
-**1F: config + bar layout (move hardcoded workspaces/network into TOML-driven
-modules).** Do not add click actions, tooltips, bandwidth rates, niri, or
-fractional scaling in this step.
+**1F is complete. No later step has started.** Future work must not assume
+pointer input, hot reload, niri, other modules, bandwidth rates, tooltips, or
+fractional scaling already exist.
 
 Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), 1D (sway
-workspaces plus the 1D IPC fixes), and 1E (network/WiFi plus the 1E hardening
-fixes) are complete. The remaining 1E caveat is synchronous sd-bus: up to six
-property calls per 3-second refresh can cumulatively stall the Wayland thread
-for roughly 300 ms, so async/worker migration is required before adding more
-D-Bus services.
+workspaces plus the 1D IPC fixes), 1E (network/WiFi plus the 1E hardening
+fixes), and 1F (TOML config plus bar layout) are complete. The remaining 1E
+caveat is synchronous sd-bus: up to six property calls per 3-second refresh
+can cumulatively stall the Wayland thread for roughly 300 ms, so async/worker
+migration is required before adding more D-Bus services.
 Verified commands (inside the dev shell):
 
 ```sh
@@ -336,7 +352,36 @@ rates from `/proc/net/dev`, no VPN/cellular handling, no non-NetworkManager
 fallback, and no config-driven formats. The current format is hardcoded to
 `wifi <ssid>`, `eth <ifname>`, `wifi --`, and `eth --`.
 
-Environment caveats recorded during 1A/1B/1C/1D/1E:
+1F config + layout: `loadConfig` reads an explicit `-c`/`--config` path or
+`$XDG_CONFIG_HOME/obar/obar.toml` / `~/.config/obar/obar.toml`. A missing
+default file returns built-in defaults (`workspaces` left, `network` right,
+current visuals) with a short log line; a missing explicit file or an existing
+invalid default file is an error. `parseConfig` and the loader share the same
+strict validation: unknown keys, unsupported widget types, niri, non-`{name}`
+workspace formats, `show_all_outputs = true`, bad colors, bad format tokens,
+bad intervals, missing widget references, and duplicate module references are
+all rejected with source path plus line/column where toml++ provides it. Bar
+spacing/font/font size and colors come from `[bar.main]` and `[colors]`; the
+exclusive zone is derived from `exclusive ? height : 0`. `BarLayout` owns
+left/center/right widget vectors, uses configured spacing, draws left at 8px,
+right at `width - 8`, centers the center section, and skips center on overlap.
+`NetworkService::initialize` takes the configured interval (default 3 s).
+
+1F smoke test (nested headless sway, isolated runtime, system bus pointed at a
+missing socket): `examples/obar.toml` rendered workspaces left, `wifi --` right,
+`#121212` in the bottom 28px, stayed alive, and exited 0 on SIGTERM. A top
+config with height 32 and `#203040` showed content in the top strip at the
+expected left/right positions and black below. With
+`XDG_CONFIG_HOME=/tmp/obar-empty-config` and no file, the bar logged
+`using built-in defaults` and rendered the default bottom layout. A missing
+`--config` path and an invalid temp config both exited 2 with readable errors.
+`ctest` passes 5 tests, including `examples/obar.toml` parsing.
+
+1F deferrals: no hot reload/inotify, per-widget colors/tokens beyond the current
+keys, clicks, tooltips, niri, other modules, bandwidth rates, multi-output, or
+fractional scaling.
+
+Environment caveats recorded during 1A/1B/1C/1D/1E/1F:
 
 - `github:NixOS/nixpkgs/nixos-26.11` does not exist upstream (only
   `nixos-26.05` and `nixos-unstable` as of this date). The flake uses
@@ -412,6 +457,29 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-26 14:37 UTC — Step 1F config + bar layout — status: complete. Added
+  strict TOML config (`src/config`), moved `BarPosition`/`BarLayer`/`BarConfig`
+  into it, added `Widget`/`WidgetContext` and `BarLayout`, converted workspaces
+  and network to widgets built from named module lists, made the application
+  use configured geometry/colors/font/network interval, added `-c`/`--config`
+  with exit 2 on explicit config errors, and split examples into runnable
+  `obar.toml` and target `full.toml`. Added config and network-format tests.
+  Verified configure/build, `ctest` (5 tests), `--version`/`--help`, nested
+  headless sway with the runnable config (workspaces left, network right,
+  bottom 28px `#121212`, SIGTERM 0), a top height-32 `#203040` config, built-in
+  defaults with an empty `XDG_CONFIG_HOME`, and exit-2 errors for missing and
+  invalid explicit configs. Deferrals: hot reload/inotify, per-widget tokens
+  beyond the current keys, clicks, tooltips, niri, other modules, bandwidth
+  rates, multi-output, fractional scaling. No later step started.
+
+- 2026-10-26 14:28 UTC — Step 1F config + bar layout — status: in progress.
+  Scope: TOML config loader/validation, config-driven bar geometry/colors/font,
+  a generic widget interface, BarLayout with left/center/right sections,
+  workspaces/network widgets built from named module lists, examples split into
+  runnable `obar.toml` and target `full.toml`, config/format tests, and docs.
+  No pointer input, clicks, tooltips, hot reload, niri, other modules, bandwidth
+  rates, or fractional scaling.
 
 - 2026-10-26 15:45 UTC — Step 1E fixes — status: complete. Connected Ethernet
   without an interface now formats as `eth --` with foreground styling. SSIDs

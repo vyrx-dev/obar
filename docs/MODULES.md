@@ -5,8 +5,10 @@ current Waybar 0.15.0 configuration in `~/.config/waybar/` to the proposed
 `obar` widget model. It is a behavior and data-source specification, not a
 promise of Waybar compatibility.
 
-The example configuration that accompanies this document is
-[`../examples/obar.toml`](../examples/obar.toml).
+The runnable configuration that accompanies this document is
+[`../examples/obar.toml`](../examples/obar.toml). The full target module set is
+documented in [`../examples/full.toml`](../examples/full.toml); it is not
+accepted until those widgets land.
 
 ## 1. Overview
 
@@ -577,11 +579,13 @@ corners, per-edge padding, and richer tooltip theming are later work.
 
 ## 12. Example configuration
 
-The example in [`../examples/obar.toml`](../examples/obar.toml) mirrors the
-current Waybar setup. It uses the final `[bar.main]`, `[colors]`, and
-`[widget.<name>]` schema documented in
+The runnable example in [`../examples/obar.toml`](../examples/obar.toml) uses
+only the currently accepted workspaces and network widgets. The full target
+configuration is in [`../examples/full.toml`](../examples/full.toml) and is not
+accepted until the remaining widgets land. Both use the final `[bar.main]`,
+`[colors]`, and `[widget.<name>]` schema documented in
 [`ARCHITECTURE.md`](ARCHITECTURE.md) section 9; remaining per-widget token
-details are tracked by P-004. In particular:
+details are tracked by P-004. For the full target config in particular:
 
 - Workspace scroll actions are semantic (`focus-prev`/`focus-next`) rather than
   the current explicit niri commands, so one widget can serve both compositors.

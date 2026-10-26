@@ -1,15 +1,22 @@
 #pragma once
 
+#include "services/network/network_state.h"
+#include "ui/widget.h"
+
 namespace obar {
 
-struct BarConfig;
-struct NetworkSnapshot;
-class TextRenderer;
+class NetworkService;
 
-class NetworkWidget {
+class NetworkWidget : public Widget {
 public:
-  void draw(const NetworkSnapshot& snapshot, TextRenderer& text, const BarConfig& config,
-            int viewport_width, int viewport_height) const;
+  NetworkWidget(NetworkService& service, NetworkFormats formats);
+
+  [[nodiscard]] float measure(TextRenderer& text) const override;
+  void draw(const WidgetContext& context, float x) const override;
+
+private:
+  NetworkService& service_;
+  NetworkFormats formats_;
 };
 
 } // namespace obar

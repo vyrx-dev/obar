@@ -26,7 +26,7 @@ constexpr const char* kDeviceInterface = "org.freedesktop.NetworkManager.Device"
 constexpr const char* kWirelessDeviceInterface = "org.freedesktop.NetworkManager.Device.Wireless";
 constexpr const char* kAccessPointInterface = "org.freedesktop.NetworkManager.AccessPoint";
 
-constexpr int kRefreshSeconds = 3;
+constexpr int kDefaultRefreshSeconds = 3;
 constexpr std::uint64_t kMethodTimeoutUsec = 50 * 1000;
 
 std::optional<std::string> getStringProperty(sd_bus* bus, const char* path, const char* interface,
@@ -115,8 +115,9 @@ NetworkService::~NetworkService() {
   shutdown();
 }
 
-void NetworkService::initialize(ChangeCallback callback) {
+void NetworkService::initialize(ChangeCallback callback, int interval_seconds) {
   callback_ = std::move(callback);
+  const int refresh_seconds = interval_seconds > 0 ? interval_seconds : kDefaultRefreshSeconds;
 
   timer_fd_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
   if (timer_fd_ < 0) {
@@ -126,8 +127,8 @@ void NetworkService::initialize(ChangeCallback callback) {
   }
 
   itimerspec timer{};
-  timer.it_value.tv_sec = kRefreshSeconds;
-  timer.it_interval.tv_sec = kRefreshSeconds;
+  timer.it_value.tv_sec = refresh_seconds;
+  timer.it_interval.tv_sec = refresh_seconds;
   if (timerfd_settime(timer_fd_, 0, &timer, nullptr) < 0) {
     std::fprintf(stderr, "obar: [service/network] timerfd_settime failed: %s\n",
                  std::strerror(errno));

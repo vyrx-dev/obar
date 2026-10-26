@@ -1,55 +1,99 @@
 #include "widgets/workspaces.h"
 
-#include "bar/bar.h"
+#include <string>
+#include <string_view>
+
 #include "render/rect_renderer.h"
+#include "services/compositor/sway_backend.h"
 #include "text/text_renderer.h"
 
 namespace obar {
 
 namespace {
 
-constexpr float kStartX = 8.0F;
 constexpr float kGap = 12.0F;
 constexpr float kPaddingX = 6.0F;
 constexpr float kPaddingY = 3.0F;
+constexpr std::string_view kNameToken = "{name}";
+
+std::string formatWorkspaceName(std::string_view format, std::string_view name) {
+  std::string output;
+  std::size_t position = 0;
+  for (;;) {
+    const std::size_t token = format.find(kNameToken, position);
+    if (token == std::string_view::npos) {
+      output.append(format.substr(position));
+      break;
+    }
+    output.append(format.substr(position, token - position));
+    output.append(name);
+    position = token + kNameToken.size();
+  }
+  return output;
+}
 
 } // namespace
 
-void drawWorkspaces(const std::vector<Workspace>& workspaces, TextRenderer& text,
-                    RectRenderer& rect, const BarConfig& config, int viewport_width,
-                    int viewport_height) {
-  if (viewport_width <= 0 || viewport_height <= 0) {
+WorkspacesWidget::WorkspacesWidget(SwayBackend& backend, std::string format)
+    : backend_(backend), format_(std::move(format)) {}
+
+float WorkspacesWidget::measure(TextRenderer& text) const {
+  float total = 0.0F;
+  bool first = true;
+  for (const Workspace& workspace : backend_.workspaces()) {
+    if (workspace.name.empty()) {
+      continue;
+    }
+    if (!first) {
+      total += kGap;
+    }
+    const std::string label = formatWorkspaceName(format_, workspace.name);
+    total += text.measure(label);
+    if (workspace.focused) {
+      total += 2.0F * kPaddingX;
+    }
+    first = false;
+  }
+  return total;
+}
+
+void WorkspacesWidget::draw(const WidgetContext& context, float x) const {
+  if (context.viewport_width <= 0 || context.viewport_height <= 0) {
     return;
   }
 
-  const float baseline = text.verticallyCenteredBaseline(static_cast<float>(viewport_height));
+  TextRenderer& text = context.text_renderer;
+  const float baseline =
+      text.verticallyCenteredBaseline(static_cast<float>(context.viewport_height));
   const float label_height = text.lineHeight();
   const float background_height = label_height + 2.0F * kPaddingY;
-  const float background_y = static_cast<float>(viewport_height) * 0.5F - background_height * 0.5F;
+  const float background_y =
+      static_cast<float>(context.viewport_height) * 0.5F - background_height * 0.5F;
 
-  float x = kStartX;
-  for (const Workspace& workspace : workspaces) {
+  for (const Workspace& workspace : backend_.workspaces()) {
     if (workspace.name.empty()) {
       continue;
     }
 
-    const float label_width = text.measure(workspace.name);
-    if (workspace.focused) {
-      rect.draw(x, background_y, label_width + 2.0F * kPaddingX, background_height,
-                config.workspace_active_bg, viewport_width, viewport_height);
+    const std::string label = formatWorkspaceName(format_, workspace.name);
+    const float label_width = text.measure(label);
+    if (workspace.focused && context.rect_renderer != nullptr) {
+      context.rect_renderer->draw(x, background_y, label_width + 2.0F * kPaddingX,
+                                  background_height, context.config.workspace_active_bg,
+                                  context.viewport_width, context.viewport_height);
     }
 
-    Color color = config.workspace_empty;
+    Color color = context.config.workspace_empty;
     if (workspace.urgent) {
-      color = config.workspace_urgent;
+      color = context.config.workspace_urgent;
     } else if (workspace.focused) {
-      color = config.workspace_active;
+      color = context.config.workspace_active;
     } else if (workspace.window_count > 0) {
-      color = config.workspace_occupied;
+      color = context.config.workspace_occupied;
     }
 
     const float label_x = workspace.focused ? x + kPaddingX : x;
-    text.draw(workspace.name, label_x, baseline, color, viewport_width, viewport_height);
+    text.draw(label, label_x, baseline, color, context.viewport_width, context.viewport_height);
 
     x += label_width + kGap;
     if (workspace.focused) {

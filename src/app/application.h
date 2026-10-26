@@ -8,19 +8,21 @@
 
 #include "app/poll_source.h"
 #include "bar/bar.h"
+#include "config/config.h"
 #include "platform/wayland/wayland_backend.h"
 #include "render/egl_renderer.h"
 #include "render/rect_renderer.h"
 #include "services/compositor/sway_backend.h"
 #include "services/network/network_service.h"
 #include "text/text_renderer.h"
-#include "widgets/network.h"
 
 namespace obar {
 
+class BarLayout;
+
 class Application {
 public:
-  Application();
+  explicit Application(Config config);
   ~Application();
 
   Application(const Application&) = delete;
@@ -39,11 +41,11 @@ private:
   void shutdown();
 
   WaylandBackend backend_;
-  BarConfig config_;
+  Config config_;
   Bar bar_;
   SwayBackend compositor_;
   NetworkService network_;
-  NetworkWidget network_widget_;
+  std::unique_ptr<BarLayout> layout_;
   std::vector<PollSource*> poll_sources_;
   std::unique_ptr<EglRenderer> renderer_;
   std::unique_ptr<RectRenderer> rect_renderer_;

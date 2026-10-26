@@ -517,8 +517,9 @@ TOML, one file, default `$XDG_CONFIG_HOME/obar/obar.toml` (falling back to
 `~/.config/obar/obar.toml`). There is no Waybar JSON/CSS compatibility.
 
 The final schema is derived from [`../examples/obar.toml`](../examples/obar.toml)
-and is documented here once; other documents refer to this section. It has three
-top-level table groups:
+(the runnable subset) and [`../examples/full.toml`](../examples/full.toml) (the
+target module set), and is documented here once; other documents refer to this
+section. It has three top-level table groups:
 
 - `[bar.main]` is the single bar definition applied to the selected outputs.
   Its keys are `position`, `layer`, `height`, `exclusive`, `spacing`, `font`,
@@ -689,6 +690,7 @@ first mapped frame using log timestamps.
 - Install layout:
   - `$out/bin/obar`
   - `$out/share/obar/examples/obar.toml`
+  - `$out/share/obar/examples/full.toml`
   - `$out/share/licenses/obar/LICENSE`
   - `NOTICE`/`CREDITS` as applicable
 - Nix:

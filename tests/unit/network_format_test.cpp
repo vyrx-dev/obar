@@ -62,6 +62,24 @@ int main() {
 
   expect(wifi != disconnected, "snapshot equality distinguishes states");
 
+  obar::NetworkFormats custom;
+  custom.wifi = "SSID:{essid}";
+  custom.ethernet = "IF:{ifname}";
+  custom.disconnected = "offline";
+  expect(obar::formatNetworkText(wifi, custom) == "SSID:HomeNet", "custom wifi format");
+  expect(obar::formatNetworkText(ethernet, custom) == "IF:enp3s0", "custom ethernet format");
+  expect(obar::formatNetworkText(disconnected, custom) == "offline", "custom disconnected format");
+
+  obar::NetworkFormats empty_disconnected;
+  empty_disconnected.disconnected = "";
+  expect(obar::formatNetworkText(disconnected, empty_disconnected).empty(),
+         "empty disconnected format draws nothing");
+
+  expect(obar::formatNetworkText(wifi_without_ssid, custom) == "SSID:--",
+         "custom wifi missing ssid fallback");
+  expect(obar::formatNetworkText(ethernet_without_ifname, custom) == "IF:--",
+         "custom ethernet missing ifname fallback");
+
   if (failures != 0) {
     std::fprintf(stderr, "%d network format test(s) failed\n", failures);
     return 1;

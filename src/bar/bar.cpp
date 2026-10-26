@@ -9,6 +9,8 @@ namespace obar {
 
 namespace {
 
+constexpr const char* kNameSpace = "obar";
+
 std::uint32_t toLayerShellLayer(BarLayer layer) {
   switch (layer) {
   case BarLayer::Bottom:
@@ -60,7 +62,7 @@ bool Bar::create() {
   }
 
   layer_surface_ = obar_layer_surface_create(backend_.layerShell(), surface_, nullptr,
-                                             toLayerShellLayer(config_.layer), config_.name_space);
+                                             toLayerShellLayer(config_.layer), kNameSpace);
   if (layer_surface_ == nullptr) {
     wl_surface_destroy(surface_);
     surface_ = nullptr;
@@ -75,8 +77,8 @@ bool Bar::create() {
 
   obar_layer_surface_set_anchor(layer_surface_, anchorsFor(config_.position));
   obar_layer_surface_set_size(layer_surface_, 0, config_.height);
-  obar_layer_surface_set_exclusive_zone(layer_surface_,
-                                        static_cast<std::int32_t>(config_.exclusive_zone));
+  obar_layer_surface_set_exclusive_zone(
+      layer_surface_, config_.exclusive ? static_cast<std::int32_t>(config_.height) : 0);
   obar_layer_surface_set_keyboard_interactivity(layer_surface_, OBAR_KEYBOARD_NONE);
 
   wl_surface_commit(surface_);

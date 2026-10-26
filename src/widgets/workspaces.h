@@ -1,17 +1,23 @@
 #pragma once
 
-#include <vector>
+#include <string>
 
-#include "services/compositor/workspace.h"
+#include "ui/widget.h"
 
 namespace obar {
 
-struct BarConfig;
-class RectRenderer;
-class TextRenderer;
+class SwayBackend;
 
-void drawWorkspaces(const std::vector<Workspace>& workspaces, TextRenderer& text,
-                    RectRenderer& rect, const BarConfig& config, int viewport_width,
-                    int viewport_height);
+class WorkspacesWidget : public Widget {
+public:
+  WorkspacesWidget(SwayBackend& backend, std::string format);
+
+  [[nodiscard]] float measure(TextRenderer& text) const override;
+  void draw(const WidgetContext& context, float x) const override;
+
+private:
+  SwayBackend& backend_;
+  std::string format_;
+};
 
 } // namespace obar

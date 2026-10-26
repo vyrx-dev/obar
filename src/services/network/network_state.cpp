@@ -56,6 +56,22 @@ bool isValidUtf8Text(std::string_view text) {
   return true;
 }
 
+std::string fillToken(std::string_view format, std::string_view token, std::string_view value) {
+  std::string output;
+  std::size_t position = 0;
+  for (;;) {
+    const std::size_t found = format.find(token, position);
+    if (found == std::string_view::npos) {
+      output.append(format.substr(position));
+      break;
+    }
+    output.append(format.substr(position, found - position));
+    output.append(value);
+    position = found + token.size();
+  }
+  return output;
+}
+
 } // namespace
 
 std::string sanitizeSsid(std::string_view raw, std::string_view fallback) {
@@ -68,19 +84,30 @@ std::string sanitizeSsid(std::string_view raw, std::string_view fallback) {
   return std::string(raw);
 }
 
-std::string formatNetworkText(const NetworkSnapshot& snapshot) {
+std::string formatNetworkText(const NetworkSnapshot& snapshot, const NetworkFormats& formats) {
   switch (snapshot.kind) {
   case NetworkKind::Wifi:
-    return snapshot.connected && !snapshot.ssid.empty() ? "wifi " + snapshot.ssid : "wifi --";
-  case NetworkKind::Ethernet:
-    if (!snapshot.connected) {
-      break;
+    if (snapshot.connected) {
+      const std::string_view ssid =
+          snapshot.ssid.empty() ? std::string_view("--") : std::string_view(snapshot.ssid);
+      return fillToken(formats.wifi, "{essid}", ssid);
     }
-    return !snapshot.ifname.empty() ? "eth " + snapshot.ifname : "eth --";
+    break;
+  case NetworkKind::Ethernet:
+    if (snapshot.connected) {
+      const std::string_view ifname =
+          snapshot.ifname.empty() ? std::string_view("--") : std::string_view(snapshot.ifname);
+      return fillToken(formats.ethernet, "{ifname}", ifname);
+    }
+    break;
   case NetworkKind::Disconnected:
     break;
   }
-  return "wifi --";
+  return formats.disconnected;
+}
+
+std::string formatNetworkText(const NetworkSnapshot& snapshot) {
+  return formatNetworkText(snapshot, NetworkFormats{});
 }
 
 } // namespace obar

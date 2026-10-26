@@ -11,17 +11,33 @@ complete, and the first vertical slice is under construction.
 
 Currently working:
 
-- A native Wayland layer-shell bar with a solid background.
-- FreeType/HarfBuzz text rendering at 11px.
+- A native Wayland layer-shell bar with a configured position, height, layer,
+  exclusive zone, spacing, font, and colors.
+- TOML configuration with strict validation and readable file/line errors.
+- Left/center/right bar layout driven by named module lists.
+- FreeType/HarfBuzz text rendering with the configured font and size.
 - Live sway workspaces over native IPC, with active/occupied/empty/urgent
   states and automatic reconnect/rediscovery.
 - Network status from NetworkManager over sd-bus (`wifi <ssid>`,
-  `eth <ifname>`, or `wifi --`), refreshed every 3 seconds.
+  `eth <ifname>`, or `wifi --`), refreshed on the configured interval.
 
-Next up: config + bar layout (moving the hardcoded workspaces and network into
-TOML-driven modules), then workspace pointer input and the niri backend. The
-remaining modules, multi-output, and fractional scaling are still pending. See
-[`docs/PROGRESS.md`](docs/PROGRESS.md) for the honest phase-by-phase plan.
+Next up: workspace pointer input, more modules, and the niri backend. Hot
+reload, clicks, tooltips, bandwidth rates, multi-output, and fractional scaling
+are still pending. See [`docs/PROGRESS.md`](docs/PROGRESS.md) for the honest
+phase-by-phase plan.
+
+## Configuration
+
+`obar` reads `$XDG_CONFIG_HOME/obar/obar.toml` (falling back to
+`~/.config/obar/obar.toml`). Use `-c PATH` or `--config=PATH` to load a
+different file. If no file exists at the default path, built-in defaults are
+used. An explicitly requested file that is missing or invalid is an error and
+exits with status 2.
+
+The currently accepted widgets are `workspaces` and `network`. The runnable
+example is [`examples/obar.toml`](examples/obar.toml);
+[`examples/full.toml`](examples/full.toml) documents the target module set and
+is not accepted until those widgets land.
 
 ## Goals
 
@@ -51,7 +67,8 @@ remaining modules, multi-output, and fractional scaling are still pending. See
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | Accepted and pending architecture decisions |
 | [`docs/PROGRESS.md`](docs/PROGRESS.md) | Small, ordered implementation steps and current status |
 | [`docs/CONTEXT.md`](docs/CONTEXT.md) | Handoff/state file and immediate next step |
-| [`examples/obar.toml`](examples/obar.toml) | Example configuration that mirrors the current Waybar setup |
+| [`examples/obar.toml`](examples/obar.toml) | Runnable example using the currently accepted workspaces and network widgets |
+| [`examples/full.toml`](examples/full.toml) | Target module-set configuration; not accepted until those widgets land |
 
 ## License
 

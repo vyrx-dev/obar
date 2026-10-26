@@ -17,6 +17,7 @@ pkg_check_modules(FREETYPE REQUIRED IMPORTED_TARGET freetype2)
 pkg_check_modules(HARFBUZZ REQUIRED IMPORTED_TARGET harfbuzz)
 pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
 pkg_check_modules(LIBSYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
+pkg_check_modules(TOMLPLUSPLUS REQUIRED IMPORTED_TARGET tomlplusplus)
 pkg_check_modules(YYJSON IMPORTED_TARGET yyjson)
 
 if(YYJSON_FOUND)
@@ -93,6 +94,8 @@ set(OBAR_SOURCES
   src/app/main.cpp
   src/app/application.cpp
   src/bar/bar.cpp
+  src/bar/bar_layout.cpp
+  src/config/config.cpp
   src/platform/wayland/layer_shell_protocol.c
   src/platform/wayland/wayland_backend.cpp
   src/render/egl_renderer.cpp
@@ -121,6 +124,7 @@ target_link_libraries(obar PRIVATE
   PkgConfig::HARFBUZZ
   PkgConfig::FONTCONFIG
   PkgConfig::LIBSYSTEMD
+  PkgConfig::TOMLPLUSPLUS
   ${YYJSON_TARGET}
 )
 target_compile_options(obar PRIVATE -Wall -Wextra -Wpedantic)
@@ -155,3 +159,13 @@ add_executable(obar_network_tests
 target_include_directories(obar_network_tests PRIVATE src)
 target_compile_options(obar_network_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME network_format COMMAND obar_network_tests)
+
+add_executable(obar_config_tests
+  tests/unit/config_test.cpp
+  src/config/config.cpp
+)
+target_include_directories(obar_config_tests PRIVATE src)
+target_compile_definitions(obar_config_tests PRIVATE OBAR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_link_libraries(obar_config_tests PRIVATE PkgConfig::TOMLPLUSPLUS)
+target_compile_options(obar_config_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME config COMMAND obar_config_tests)

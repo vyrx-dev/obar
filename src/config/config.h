@@ -1,0 +1,77 @@
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "ui/color.h"
+#include "ui/theme.h"
+
+namespace obar {
+
+enum class BarPosition { Top, Bottom };
+enum class BarLayer { Top, Bottom, Overlay };
+
+struct BarConfig {
+  BarPosition position = BarPosition::Bottom;
+  BarLayer layer = BarLayer::Top;
+  std::uint32_t height = 28;
+  bool exclusive = true;
+  std::uint32_t spacing = 0;
+  std::string font = "Inter";
+  std::uint32_t font_size = 11;
+  std::vector<std::string> modules_left;
+  std::vector<std::string> modules_center;
+  std::vector<std::string> modules_right;
+  Color background = theme::background;
+  Color foreground = theme::foreground;
+  Color warning = theme::warning;
+  Color danger = theme::danger;
+  Color charging = theme::charging;
+  Color workspace_active_bg = theme::workspace_active_bg;
+  Color workspace_active = theme::workspace_occupied;
+  Color workspace_occupied = theme::workspace_occupied;
+  Color workspace_empty = theme::workspace_empty;
+  Color workspace_urgent = theme::danger;
+  Color network_disconnected = theme::danger;
+};
+
+enum class WidgetType { Workspaces, Network };
+enum class WorkspaceBackend { Auto, Sway };
+
+struct WidgetConfig {
+  std::string name;
+  WidgetType type = WidgetType::Workspaces;
+  WorkspaceBackend workspace_backend = WorkspaceBackend::Auto;
+  std::string workspace_format = "{name}";
+  bool show_all_outputs = false;
+  std::string format_wifi = "wifi {essid}";
+  std::string format_ethernet = "eth {ifname}";
+  std::string format_disconnected = "wifi --";
+  std::uint32_t network_interval = 3;
+};
+
+struct Config {
+  BarConfig bar;
+  std::map<std::string, WidgetConfig> widgets;
+};
+
+struct ConfigResult {
+  std::optional<Config> config;
+  std::string error;
+  bool used_defaults = false;
+
+  [[nodiscard]] bool ok() const {
+    return config.has_value();
+  }
+};
+
+[[nodiscard]] std::optional<std::string> defaultConfigPath();
+[[nodiscard]] Config defaultConfig();
+[[nodiscard]] ConfigResult loadConfig(std::optional<std::string> explicit_path = std::nullopt);
+[[nodiscard]] ConfigResult parseConfig(std::string_view text, std::string_view source);
+
+} // namespace obar

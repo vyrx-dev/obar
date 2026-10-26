@@ -41,9 +41,11 @@ top-level table groups: `[bar.main]` for the single bar definition (including
 color tokens, and named `[widget.<name>]` tables. Keys are snake_case
 (underscores), table names are literal, and every widget has an explicit
 required `type`. The full schema is documented once in
-[`ARCHITECTURE.md`](ARCHITECTURE.md) section 9 and
-[`../examples/obar.toml`](../examples/obar.toml) is the canonical example. There
-is no CSS parser and no Waybar JSON importer.
+[`ARCHITECTURE.md`](ARCHITECTURE.md) section 9.
+[`../examples/obar.toml`](../examples/obar.toml) is the runnable example for the
+currently accepted widgets, and [`../examples/full.toml`](../examples/full.toml)
+documents the target module set. There is no CSS parser and no Waybar JSON
+importer.
 
 **Consequences.** Existing Waybar configurations must be rewritten by hand.
 The schema is smaller and validation can produce precise errors, but it must be

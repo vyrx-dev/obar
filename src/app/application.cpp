@@ -8,12 +8,34 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
-#include "widgets/workspaces.h"
+#include "bar/bar_layout.h"
 
 namespace obar {
 
-Application::Application() : bar_(backend_, config_) {}
+namespace {
+
+int networkInterval(const Config& config) {
+  const std::vector<std::string>* sections[] = {
+      &config.bar.modules_left,
+      &config.bar.modules_center,
+      &config.bar.modules_right,
+  };
+  for (const std::vector<std::string>* section : sections) {
+    for (const std::string& name : *section) {
+      const auto iterator = config.widgets.find(name);
+      if (iterator != config.widgets.end() && iterator->second.type == WidgetType::Network) {
+        return static_cast<int>(iterator->second.network_interval);
+      }
+    }
+  }
+  return 3;
+}
+
+} // namespace
+
+Application::Application(Config config) : config_(std::move(config)), bar_(backend_, config_.bar) {}
 
 Application::~Application() {
   shutdown();
@@ -61,7 +83,11 @@ bool Application::initialize() {
   workspaces_dirty_ = true;
 
   registerPollSource(&network_);
-  network_.initialize([this] { network_dirty_ = true; });
+  network_.initialize([this] { network_dirty_ = true; }, networkInterval(config_));
+
+  layout_ = std::make_unique<BarLayout>(config_, compositor_, network_);
+  workspaces_dirty_ = true;
+  network_dirty_ = true;
   return true;
 }
 
@@ -144,38 +170,34 @@ void Application::renderBar() {
     return;
   }
 
-  if (!renderer_->beginFrame(config_.background)) {
+  if (!renderer_->beginFrame(config_.bar.background)) {
     std::fprintf(stderr, "obar: failed to begin the bar frame\n");
     exit_code_ = 1;
     running_ = false;
     return;
   }
 
-  if (!rect_renderer_) {
-    rect_renderer_ = std::make_unique<RectRenderer>();
-    if (!rect_renderer_->initialize()) {
-      std::fprintf(stderr, "obar: rect initialization failed; continuing without backgrounds\n");
-      rect_renderer_.reset();
+  if (layout_) {
+    if (!rect_renderer_) {
+      rect_renderer_ = std::make_unique<RectRenderer>();
+      if (!rect_renderer_->initialize()) {
+        std::fprintf(stderr, "obar: rect initialization failed; continuing without backgrounds\n");
+        rect_renderer_.reset();
+      }
     }
-  }
 
-  if (!text_renderer_) {
-    text_renderer_ = std::make_unique<TextRenderer>();
-    if (!text_renderer_->initialize("Inter", 11)) {
-      std::fprintf(stderr, "obar: text initialization failed; continuing without text\n");
-      text_renderer_.reset();
+    if (!text_renderer_) {
+      text_renderer_ = std::make_unique<TextRenderer>();
+      if (!text_renderer_->initialize(config_.bar.font, static_cast<int>(config_.bar.font_size))) {
+        std::fprintf(stderr, "obar: text initialization failed; continuing without text\n");
+        text_renderer_.reset();
+      }
     }
-  }
 
-  if (text_renderer_) {
-    const int viewport_width = static_cast<int>(renderer_->width());
-    const int viewport_height = static_cast<int>(renderer_->height());
-    if (rect_renderer_) {
-      drawWorkspaces(compositor_.workspaces(), *text_renderer_, *rect_renderer_, config_,
-                     viewport_width, viewport_height);
+    if (text_renderer_) {
+      layout_->draw(*text_renderer_, rect_renderer_.get(), static_cast<int>(renderer_->width()),
+                    static_cast<int>(renderer_->height()));
     }
-    network_widget_.draw(network_.snapshot(), *text_renderer_, config_, viewport_width,
-                         viewport_height);
   }
 
   if (!renderer_->endFrame()) {
@@ -312,6 +334,7 @@ int Application::eventLoop() {
 }
 
 void Application::shutdown() {
+  layout_.reset();
   compositor_.shutdown();
   network_.shutdown();
   poll_sources_.clear();
