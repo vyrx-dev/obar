@@ -13,7 +13,8 @@ namespace obar {
 
 namespace {
 constexpr std::uint32_t kCompositorVersion = 4;
-constexpr std::uint32_t kLayerShellVersion = 1;
+constexpr std::uint32_t kLayerShellVersion = 3;
+constexpr std::uint32_t kNoGlobal = 0xffffffffU;
 } // namespace
 
 WaylandBackend::~WaylandBackend() {
@@ -30,6 +31,10 @@ bool WaylandBackend::connect() {
     std::fprintf(stderr, "obar: failed to connect to a Wayland display\n");
     return false;
   }
+
+  compositor_name_ = kNoGlobal;
+  layer_shell_name_ = kNoGlobal;
+  required_global_lost_ = false;
 
   registry_ = wl_display_get_registry(display_);
   if (registry_ == nullptr) {
@@ -65,13 +70,16 @@ bool WaylandBackend::connect() {
 
 void WaylandBackend::disconnect() {
   if (layer_shell_ != nullptr) {
-    zwlr_layer_shell_v1_destroy(layer_shell_);
+    obar_layer_shell_destroy(layer_shell_);
     layer_shell_ = nullptr;
   }
   if (compositor_ != nullptr) {
     wl_compositor_destroy(compositor_);
     compositor_ = nullptr;
   }
+  compositor_name_ = kNoGlobal;
+  layer_shell_name_ = kNoGlobal;
+  required_global_lost_ = false;
   if (registry_ != nullptr) {
     wl_registry_destroy(registry_);
     registry_ = nullptr;
@@ -114,21 +122,53 @@ void WaylandBackend::handleGlobal(void* data, wl_registry* /*registry*/, std::ui
   static_cast<WaylandBackend*>(data)->bindGlobal(name, interface, version);
 }
 
-void WaylandBackend::handleGlobalRemove(void* /*data*/, wl_registry* /*registry*/,
-                                        std::uint32_t /*name*/) {}
+void WaylandBackend::handleGlobalRemove(void* data, wl_registry* /*registry*/, std::uint32_t name) {
+  static_cast<WaylandBackend*>(data)->removeGlobal(name);
+}
 
 void WaylandBackend::bindGlobal(std::uint32_t name, const char* interface, std::uint32_t version) {
   if (std::strcmp(interface, wl_compositor_interface.name) == 0) {
+    if (compositor_ != nullptr) {
+      return;
+    }
     const std::uint32_t bind_version = std::min(version, kCompositorVersion);
     compositor_ = static_cast<wl_compositor*>(
         wl_registry_bind(registry_, name, &wl_compositor_interface, bind_version));
+    if (compositor_ != nullptr) {
+      compositor_name_ = name;
+    }
     return;
   }
 
-  if (std::strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
+  if (std::strcmp(interface, obar_layer_shell_interface_name()) == 0) {
+    if (layer_shell_ != nullptr) {
+      return;
+    }
     const std::uint32_t bind_version = std::min(version, kLayerShellVersion);
     layer_shell_ = static_cast<zwlr_layer_shell_v1*>(
-        wl_registry_bind(registry_, name, &zwlr_layer_shell_v1_interface, bind_version));
+        wl_registry_bind(registry_, name, obar_layer_shell_interface(), bind_version));
+    if (layer_shell_ != nullptr) {
+      layer_shell_name_ = name;
+    }
+  }
+}
+
+void WaylandBackend::removeGlobal(std::uint32_t name) {
+  if (name == compositor_name_ && compositor_ != nullptr) {
+    wl_proxy_destroy(reinterpret_cast<wl_proxy*>(compositor_));
+    compositor_ = nullptr;
+    compositor_name_ = kNoGlobal;
+    required_global_lost_ = true;
+    std::fprintf(stderr, "obar: the wl_compositor global was removed\n");
+    return;
+  }
+
+  if (name == layer_shell_name_ && layer_shell_ != nullptr) {
+    wl_proxy_destroy(reinterpret_cast<wl_proxy*>(layer_shell_));
+    layer_shell_ = nullptr;
+    layer_shell_name_ = kNoGlobal;
+    required_global_lost_ = true;
+    std::fprintf(stderr, "obar: the zwlr_layer_shell_v1 global was removed\n");
   }
 }
 

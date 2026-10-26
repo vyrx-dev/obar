@@ -17,14 +17,14 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 ## 2. Current status
 
 As of 2026-10-26: **research and design are complete; steps 1A and 1B are
-complete.** The Nix dev shell, CMake skeleton, protocol generation, and a
-Wayland layer-shell bar now exist. The bar connects to Wayland, creates one
-bottom-anchored 28px layer surface on the top layer with an exclusive zone, and
-clears a solid `#121212` background through EGL/GLES3. It runs a `poll` loop with
-`signalfd` and exits cleanly on SIGINT/SIGTERM. There are no widgets, no text,
-no config parsing, and no multi-output or fractional-scale handling yet. Phase 1
-items such as logging, the single-instance lock, lint targets, and sanitizer
-presets remain pending.
+complete, including the 1B review-hardening fixes.** The Nix dev shell, CMake
+skeleton, protocol generation, and a Wayland layer-shell bar now exist. The bar
+connects to Wayland, creates one bottom-anchored 28px layer surface on the top
+layer with an exclusive zone, and clears a solid `#121212` background through
+EGL/GLES3. It runs a `poll` loop with `signalfd` and exits cleanly on
+SIGINT/SIGTERM. There are no widgets, no text, no config parsing, and no
+multi-output or fractional-scale handling yet. Phase 1 items such as logging,
+the single-instance lock, lint targets, and sanitizer presets remain pending.
 
 Documents that exist:
 
@@ -54,8 +54,9 @@ file is authoritative for the current handoff state and the immediate next step.
   Two pipelines: colored rect/rounded-rect and textured quad. A draw list is
   reused between frames; v1 damages the full surface and redraws only when
   dirty.
-- **Scaling:** `wp_fractional_scale_v1` + `wp_viewporter` from day one, with
-  integer-scale fallback. Scale changes invalidate layout and text caches.
+- **Scaling:** fractional scaling (`wp_fractional_scale_v1` + `wp_viewporter`)
+  is deferred to Phase 5.3 and is not in the current code. Scale changes will
+  invalidate layout and text caches when that phase lands.
 - **Text:** FreeType + HarfBuzz + Fontconfig. Glyph atlas and cached text
   layouts keyed by font, size, and scale. No Pango/Cairo.
 - **Widgets:** explicit compiled C++ types selected by `type`; lifecycle is
@@ -109,8 +110,7 @@ obar/
 ├── protocols/              # layer-shell, fractional-scale, viewporter, xdg-shell XML
 ├── nix/                    # package.nix, dev-shell.nix
 ├── src/
-│   ├── main.cpp
-│   ├── app/                # application, event_loop, poll_source, timer_queue
+│   ├── app/                # main, application, event_loop, poll_source, timer_queue
 │   ├── platform/wayland/   # connection, registry, output, layer_surface,
 │   │                       # popup, seat, egl_surface
 │   ├── render/             # renderer, draw_list, texture_cache, shaders/
@@ -174,10 +174,12 @@ covers only remaining per-widget tokens and validation details.
 
 ## 6. Current single next step
 
-**1C: workspaces module (sway IPC first, niri event stream second).** Do not add
-config parsing, network, tray, or tooltips in this step.
+**Text foundation first (FreeType/HarfBuzz/Fontconfig), then workspaces (sway
+IPC first, niri event stream second).** Do not add config parsing, network,
+tray, or tooltips in these steps.
 
-Steps 1A and 1B are complete. Verified commands (inside the dev shell):
+Steps 1A, 1B, and the 1B hardening fixes are complete. Verified commands
+(inside the dev shell):
 
 ```sh
 nix develop --command cmake --preset debug
@@ -210,8 +212,10 @@ Environment caveats recorded during 1A/1B:
 - Clang 21.1.8, CMake 4.4.4, and Wayland 1.26.0 are provided by the dev shell.
   Do not build outside `nix develop`.
 - `wayland-scanner` emits `namespace` as a parameter name in the layer-shell
-  header, which is a C++ keyword. `platform/wayland/layer_shell_protocol.h`
-  wraps the generated header with a scoped macro and warning suppression.
+  header, which is a C++ keyword. A small C wrapper
+  (`platform/wayland/layer_shell_protocol.c`) includes the generated header and
+  exposes a C++-safe subset through `layer_shell_protocol.h`; no keyword macro
+  is used.
 - The headless pixman smoke test logs Mesa warnings about no DRM device; these
   are environment noise, not obar EGL failures.
 
@@ -262,6 +266,17 @@ authoritative detailed plan and are not renumbered here.
 
 ## Session log
 
+- 2026-10-26 13:30 UTC — Step 1B fixes — status: complete. Tracked bound global
+  names, removed and nulled matching proxies on registry removal, and exit
+  cleanly when `wl_compositor` or `zwlr_layer_shell_v1` disappears. Zero-size
+  configures now use a fallback size and always commit a frame. `signalfd` reads
+  handle EINTR/EAGAIN and treat other read failures as shutdown. EGL now
+  requires `eglGetPlatformDisplayEXT` with a clear error and tolerates
+  `eglSwapInterval` failure. Replaced the keyword-macro layer-shell include with
+  a small C wrapper, documented the reserved xdg-shell generation, and fixed
+  docs accuracy. Verified with build, `ctest`, and nested headless sway
+  (`#121212`, SIGTERM exit 0). Next: text foundation, then workspaces.
+- 2026-10-26 13:28 UTC — Step 1B fixes — status: in progress.
 - 2026-10-26 13:22 UTC — Step 1B minimal bar — status: complete. Added the
   Wayland backend, a bottom-anchored 28px top-layer surface with an exclusive
   zone and opaque region, EGL/GLES3 clear to `#121212` on configure, and a

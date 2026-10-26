@@ -33,15 +33,18 @@ bool EglRenderer::initialize() {
     return false;
   }
 
-  auto get_platform_display = reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(
+  const auto get_platform_display = reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(
       eglGetProcAddress("eglGetPlatformDisplayEXT"));
-  if (get_platform_display != nullptr) {
-    display_ = get_platform_display(EGL_PLATFORM_WAYLAND_KHR, wayland_display_, nullptr);
-  } else {
-    display_ = eglGetDisplay(reinterpret_cast<EGLNativeDisplayType>(wayland_display_));
+  if (get_platform_display == nullptr) {
+    std::fprintf(stderr,
+                 "obar: eglGetPlatformDisplayEXT is unavailable; cannot create a Wayland EGL "
+                 "display\n");
+    return false;
   }
+
+  display_ = get_platform_display(EGL_PLATFORM_WAYLAND_KHR, wayland_display_, nullptr);
   if (display_ == EGL_NO_DISPLAY) {
-    logEglError("eglGetPlatformDisplay");
+    logEglError("eglGetPlatformDisplayEXT");
     return false;
   }
 
@@ -142,7 +145,11 @@ bool EglRenderer::createWindowSurface(std::uint32_t width, std::uint32_t height)
     return false;
   }
 
-  eglSwapInterval(display_, 1);
+  if (eglSwapInterval(display_, 1) == EGL_FALSE) {
+    std::fprintf(stderr,
+                 "obar: eglSwapInterval failed (EGL error 0x%04x); continuing without vsync\n",
+                 eglGetError());
+  }
   width_ = width;
   height_ = height;
 

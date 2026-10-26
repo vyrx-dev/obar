@@ -12,19 +12,18 @@ namespace {
 std::uint32_t toLayerShellLayer(BarLayer layer) {
   switch (layer) {
   case BarLayer::Bottom:
-    return ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM;
+    return OBAR_LAYER_BOTTOM;
   case BarLayer::Overlay:
-    return ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
+    return OBAR_LAYER_OVERLAY;
   case BarLayer::Top:
     break;
   }
-  return ZWLR_LAYER_SHELL_V1_LAYER_TOP;
+  return OBAR_LAYER_TOP;
 }
 
 std::uint32_t anchorsFor(BarPosition position) {
-  std::uint32_t anchors = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
-  anchors |= position == BarPosition::Top ? ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
-                                          : ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
+  std::uint32_t anchors = OBAR_ANCHOR_LEFT | OBAR_ANCHOR_RIGHT;
+  anchors |= position == BarPosition::Top ? OBAR_ANCHOR_TOP : OBAR_ANCHOR_BOTTOM;
   return anchors;
 }
 
@@ -60,27 +59,25 @@ bool Bar::create() {
     return false;
   }
 
-  layer_surface_ =
-      zwlr_layer_shell_v1_get_layer_surface(backend_.layerShell(), surface_, nullptr,
-                                            toLayerShellLayer(config_.layer), config_.name_space);
+  layer_surface_ = obar_layer_surface_create(backend_.layerShell(), surface_, nullptr,
+                                             toLayerShellLayer(config_.layer), config_.name_space);
   if (layer_surface_ == nullptr) {
     wl_surface_destroy(surface_);
     surface_ = nullptr;
     return false;
   }
 
-  static constexpr zwlr_layer_surface_v1_listener kLayerSurfaceListener = {
+  static constexpr obar_layer_surface_listener kLayerSurfaceListener = {
       .configure = handleConfigure,
       .closed = handleClosed,
   };
-  zwlr_layer_surface_v1_add_listener(layer_surface_, &kLayerSurfaceListener, this);
+  obar_layer_surface_add_listener(layer_surface_, &kLayerSurfaceListener, this);
 
-  zwlr_layer_surface_v1_set_anchor(layer_surface_, anchorsFor(config_.position));
-  zwlr_layer_surface_v1_set_size(layer_surface_, 0, config_.height);
-  zwlr_layer_surface_v1_set_exclusive_zone(layer_surface_,
-                                           static_cast<std::int32_t>(config_.exclusive_zone));
-  zwlr_layer_surface_v1_set_keyboard_interactivity(
-      layer_surface_, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+  obar_layer_surface_set_anchor(layer_surface_, anchorsFor(config_.position));
+  obar_layer_surface_set_size(layer_surface_, 0, config_.height);
+  obar_layer_surface_set_exclusive_zone(layer_surface_,
+                                        static_cast<std::int32_t>(config_.exclusive_zone));
+  obar_layer_surface_set_keyboard_interactivity(layer_surface_, OBAR_KEYBOARD_NONE);
 
   wl_surface_commit(surface_);
   return true;
@@ -88,7 +85,7 @@ bool Bar::create() {
 
 void Bar::destroy() {
   if (layer_surface_ != nullptr) {
-    zwlr_layer_surface_v1_destroy(layer_surface_);
+    obar_layer_surface_destroy(layer_surface_);
     layer_surface_ = nullptr;
   }
   if (surface_ != nullptr) {
@@ -100,10 +97,17 @@ void Bar::destroy() {
 void Bar::handleConfigure(void* data, zwlr_layer_surface_v1* surface, std::uint32_t serial,
                           std::uint32_t width, std::uint32_t height) {
   auto* self = static_cast<Bar*>(data);
-  zwlr_layer_surface_v1_ack_configure(surface, serial);
-  self->applyOpaqueRegion(width, height);
+  obar_layer_surface_ack_configure(surface, serial);
+
+  const std::uint32_t fallback_width = width != 0 ? width : 1;
+  const std::uint32_t fallback_height =
+      height != 0 ? height : (self->config_.height != 0 ? self->config_.height : 1);
+  self->applyOpaqueRegion(fallback_width, fallback_height);
   if (self->configure_callback_) {
-    self->configure_callback_(width, height);
+    self->configure_callback_(fallback_width, fallback_height);
+  }
+  if (self->surface_ != nullptr) {
+    wl_surface_commit(self->surface_);
   }
 }
 

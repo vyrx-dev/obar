@@ -12,7 +12,7 @@ here conflicts with the non-goals there, the task is wrong.
 | Phase | Scope | State | Exit gate |
 | --- | --- | --- | --- |
 | 0 | Research and design | Complete | Requirements, research, architecture, decisions, module map, and draft config are written and reviewed |
-| 1 | Scaffolding and dev environment | In progress (1A, 1B done) | Clean build and test run from the Nix dev shell |
+| 1 | Scaffolding and dev environment | In progress (1A, 1B, 1B fixes done) | Clean build and test run from the Nix dev shell |
 | 2 | Vertical slice | In progress (bare background) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
 | 3 | Config, event loop, hot reload | Not started | TOML loads, poll loop idles, reload and shutdown are clean |
 | 4 | Modules | Not started | Every required module works on both compositors |
@@ -25,13 +25,13 @@ both satisfied.
 
 ## Current status
 
-As of 2026-10-26, research and design plus steps 1A and 1B are done. **Phase 1
-remains in progress.** The Nix dev shell, CMake skeleton, protocol generation,
-and a bare Wayland layer-shell bar exist. The bar creates one bottom-anchored
-28px top-layer surface with an exclusive zone, clears `#121212` through
-EGL/GLES3, runs a `poll` loop, and exits cleanly on SIGINT/SIGTERM. There is no
-config parser, text, widget, workspace, multi-output, or fractional-scaling code
-yet.
+As of 2026-10-26, research and design plus steps 1A and 1B (including their
+review-hardening fixes) are done. **Phase 1 remains in progress.** The Nix dev
+shell, CMake skeleton, protocol generation, and a bare Wayland layer-shell bar
+exist. The bar creates one bottom-anchored 28px top-layer surface with an
+exclusive zone, clears `#121212` through EGL/GLES3, runs a `poll` loop, and
+exits cleanly on SIGINT/SIGTERM. There is no config parser, text, widget,
+workspace, multi-output, or fractional-scaling code yet.
 
 Done:
 
@@ -66,7 +66,7 @@ Done:
 - [x] Step 1A: `CMakePresets.json` debug/release presets and `.clang-format` /
       `.clang-tidy`.
 - [x] Step 1A: minimal `src/app/main.cpp` supporting `--version`, plus CTest smoke
-      test and `scripts/measure-memory.sh` placeholder.
+      test and the `scripts/measure-memory.sh` measurement script.
 - [x] Step 1B: `WaylandBackend` connects to the display and binds
       `wl_compositor` and `zwlr_layer_shell_v1`.
 - [x] Step 1B: one bottom-anchored layer surface, 28px tall, top layer,
@@ -78,6 +78,22 @@ Done:
 - [x] Step 1B: `poll` loop over the Wayland fd and a `signalfd` for
       SIGINT/SIGTERM; clean reverse-order teardown.
 - [x] Step 1B: `--help` added alongside `--version`.
+- [x] Step 1B hardening: bound Wayland global names are tracked; removing
+      `wl_compositor` or `zwlr_layer_shell_v1` destroys the proxy, avoids a
+      double-destroy on disconnect, and exits gracefully.
+- [x] Step 1B hardening: zero-size layer-shell configures use a fallback size
+      and always commit a frame after acking.
+- [x] Step 1B hardening: the `signalfd` loop handles EINTR/EAGAIN and treats
+      read failures as shutdown.
+- [x] Step 1B hardening: EGL requires `eglGetPlatformDisplayEXT` with a clear
+      error and tolerates `eglSwapInterval` failure.
+- [x] Step 1B hardening: the layer-shell generated header is wrapped by a small
+      C shim, removing the `namespace` keyword macro; xdg-shell generation is
+      documented as reserved.
+- [x] Step 1B hardening: docs corrected for the memory script,
+      `src/app/main.cpp`, and deferred fractional scaling.
+- [x] Step 1B hardening verified: build, `ctest`, and nested headless sway
+      (`#121212`, SIGTERM exit 0).
 
 Not done yet:
 
@@ -703,16 +719,19 @@ Exit criteria:
 
 ## Next action
 
-**1C: workspaces module (sway IPC first, niri event stream second).** Steps 1A
-and 1B are complete.
+**Text foundation first (FreeType + HarfBuzz + Fontconfig), then workspaces
+(sway IPC first, niri event stream second).** Steps 1A, 1B, and the 1B
+hardening fixes are complete.
 
 Concretely:
 
-1. Add the compositor backend interface: snapshot, subscribe, focus, scroll.
-2. Implement the sway/i3 IPC backend first, subscribing to workspace and window
+1. Add font discovery/loading, shaping, and a minimal glyph cache.
+2. Render a static text sample to validate the text path.
+3. Add the compositor backend interface: snapshot, subscribe, focus, scroll.
+4. Implement the sway/i3 IPC backend first, subscribing to workspace and window
    events and handling reconnect.
-3. Implement the niri event-stream backend second, including reconnect.
-4. Render active/occupied/empty/urgent workspace states and verify on both
+5. Implement the niri event-stream backend second, including reconnect.
+6. Render active/occupied/empty/urgent workspace states and verify on both
    compositors.
 
 Do not start config parsing, network, tray, or tooltips now; the coarse phases
@@ -767,6 +786,11 @@ requirements change.
 
 ## Changelog of this file
 
+- 2026-10-26: Completed 1B review hardening (global removal lifecycle,
+  zero-size configure fallback and commit, `signalfd` EINTR/read errors, EGL
+  platform-display and swap-interval handling, C layer-shell wrapper, CMake
+  xdg-shell note, and docs fixes). Verified with build, `ctest`, and nested
+  headless sway. Next action is the text foundation, then workspaces.
 - 2026-10-26: Completed step 1B (bare layer-shell bar: Wayland backend, 28px
   bottom top-layer surface with exclusive zone, EGL/GLES3 `#121212` background,
   configure-driven redraw, `poll`/`signalfd` loop, clean SIGINT/SIGTERM exit,
@@ -775,7 +799,7 @@ requirements change.
   multi-output, and fractional scaling remain pending. Next action is 1C.
 - 2026-10-26: Completed step 1A (Nix dev shell/lock, CMake skeleton, protocol
   generation, minimal `--version` binary, CTest smoke test, clang-format/tidy,
-  memory script placeholder). Phase 1 is in progress; next action is 1B minimal
+  memory measurement script). Phase 1 is in progress; next action is 1B minimal
   layer-shell bar surface. No Wayland connection or bar code yet.
 - 2026-10-26: Marked Phase 0 complete: architecture, decisions, module map,
   example config, and the CONTEXT handoff file now exist. Status is Phase 1 not

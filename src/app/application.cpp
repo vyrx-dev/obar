@@ -50,7 +50,7 @@ bool Application::initialize() {
     return false;
   }
 
-  if (!running_) {
+  if (!running_ || backend_.requiredGlobalLost()) {
     return false;
   }
   return true;
@@ -77,19 +77,35 @@ bool Application::setupSignals() {
 }
 
 void Application::handleSignals() {
-  signalfd_siginfo info{};
-  while (read(signal_fd_, &info, sizeof(info)) == static_cast<ssize_t>(sizeof(info))) {
-    if (info.ssi_signo == SIGINT || info.ssi_signo == SIGTERM) {
-      running_ = false;
+  for (;;) {
+    signalfd_siginfo info{};
+    const ssize_t bytes = read(signal_fd_, &info, sizeof(info));
+    if (bytes == static_cast<ssize_t>(sizeof(info))) {
+      if (info.ssi_signo == SIGINT || info.ssi_signo == SIGTERM) {
+        running_ = false;
+      }
+      continue;
     }
+    if (bytes < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        return;
+      }
+      std::fprintf(stderr, "obar: failed to read the signal fd: %s\n", std::strerror(errno));
+      running_ = false;
+      exit_code_ = 1;
+      return;
+    }
+    std::fprintf(stderr, "obar: short read from the signal fd\n");
+    running_ = false;
+    exit_code_ = 1;
+    return;
   }
 }
 
 void Application::handleConfigure(std::uint32_t width, std::uint32_t height) {
-  if (width == 0 || height == 0) {
-    return;
-  }
-
   if (!renderer_) {
     renderer_ = std::make_unique<EglRenderer>(backend_.display(), bar_.surface());
     if (!renderer_->initialize()) {
@@ -112,6 +128,10 @@ int Application::eventLoop() {
     if (wl_display_dispatch_pending(backend_.display()) < 0) {
       std::fprintf(stderr, "obar: failed to dispatch pending Wayland events\n");
       return 1;
+    }
+    if (backend_.requiredGlobalLost()) {
+      running_ = false;
+      break;
     }
     if (!running_) {
       break;

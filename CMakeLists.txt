@@ -63,6 +63,7 @@ add_wayland_protocol(
   "$ENV{WAYLAND_PROTOCOLS_DIR}/stable/viewporter/viewporter.xml"
   "viewporter"
 )
+# Reserved for later popup/tooltip surfaces; not used by the bar yet.
 add_wayland_protocol(
   "$ENV{WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml"
   "xdg-shell"
@@ -72,6 +73,7 @@ set(OBAR_SOURCES
   src/app/main.cpp
   src/app/application.cpp
   src/bar/bar.cpp
+  src/platform/wayland/layer_shell_protocol.c
   src/platform/wayland/wayland_backend.cpp
   src/render/egl_renderer.cpp
 )
