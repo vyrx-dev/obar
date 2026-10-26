@@ -25,9 +25,10 @@ public:
   bool initialize(ChangeCallback callback);
   void shutdown();
 
-  [[nodiscard]] int pollFd() const override;
-  [[nodiscard]] short pollEvents() const override;
-  void dispatch(short revents) override;
+  [[nodiscard]] std::size_t pollSourceCount() const override;
+  [[nodiscard]] int pollFd(std::size_t index) const override;
+  [[nodiscard]] short pollEvents(std::size_t index) const override;
+  void dispatch(std::size_t index, short revents) override;
 
   [[nodiscard]] const std::vector<Workspace>& workspaces() const {
     return workspaces_;
@@ -37,19 +38,23 @@ public:
   }
 
 private:
+  enum class CommandPhase { Idle, AwaitWorkspaces, AwaitTree };
+
   bool connectAndSubscribe();
+  [[nodiscard]] std::vector<std::string> socketCandidates() const;
   void closeSockets();
   void scheduleReconnect();
   void handleDisconnect(const char* reason);
-  bool refresh();
-  bool readEvents();
-  bool subscribe();
-  bool request(int fd, std::uint32_t type, std::string_view payload, std::string& reply);
-  bool readMessage(int fd, std::string& payload);
-  bool readExact(int fd, void* data, std::size_t length);
-  bool writeExact(int fd, const void* data, std::size_t length);
-  static bool waitFor(int fd, short events);
-  static int connectSocket(const std::string& path);
+  void pumpRefresh();
+  void enqueueCommand(std::vector<char>& buffer, std::uint32_t type, std::string_view payload);
+  void dispatchCommand(short revents);
+  void dispatchEvent(short revents);
+  void processCommandFrames();
+  void processEventFrames();
+  bool flushWrites(int fd, std::vector<char>& buffer);
+  bool readAvailable(int fd, std::vector<char>& buffer);
+  static bool waitForWritable(int fd, int timeout_ms);
+  static int connectSocket(const std::string& path, int timeout_ms);
 
   std::string socket_path_;
   ChangeCallback callback_;
@@ -60,7 +65,12 @@ private:
   bool connected_ = false;
   bool refresh_pending_ = false;
   int backoff_ms_ = 1000;
-  std::vector<char> event_buffer_;
+  CommandPhase command_phase_ = CommandPhase::Idle;
+  std::vector<char> command_read_buffer_;
+  std::vector<char> command_write_buffer_;
+  std::vector<char> event_read_buffer_;
+  std::vector<char> event_write_buffer_;
+  std::vector<Workspace> pending_workspaces_;
   std::vector<Workspace> workspaces_;
 };
 

@@ -210,19 +210,32 @@ int Application::eventLoop() {
       return 1;
     }
 
+    struct ActiveSource {
+      PollSource* source;
+      std::size_t index;
+    };
+
+    std::size_t source_count = 0;
+    for (PollSource* source : poll_sources_) {
+      source_count += source->pollSourceCount();
+    }
+
     std::vector<pollfd> fds;
-    std::vector<PollSource*> active_sources;
-    fds.reserve(2 + poll_sources_.size());
-    active_sources.reserve(poll_sources_.size());
+    std::vector<ActiveSource> active_sources;
+    fds.reserve(2 + source_count);
+    active_sources.reserve(source_count);
     fds.push_back({.fd = backend_.fd(), .events = POLLIN, .revents = 0});
     fds.push_back({.fd = signal_fd_, .events = POLLIN, .revents = 0});
     for (PollSource* source : poll_sources_) {
-      const int fd = source->pollFd();
-      if (fd < 0) {
-        continue;
+      const std::size_t count = source->pollSourceCount();
+      for (std::size_t index = 0; index < count; ++index) {
+        const int fd = source->pollFd(index);
+        if (fd < 0) {
+          continue;
+        }
+        active_sources.push_back({.source = source, .index = index});
+        fds.push_back({.fd = fd, .events = source->pollEvents(index), .revents = 0});
       }
-      active_sources.push_back(source);
-      fds.push_back({.fd = fd, .events = source->pollEvents(), .revents = 0});
     }
 
     int ready = 0;
@@ -271,7 +284,7 @@ int Application::eventLoop() {
     for (std::size_t index = 0; index < active_sources.size(); ++index) {
       const short revents = fds[2 + index].revents;
       if (revents != 0) {
-        active_sources[index]->dispatch(revents);
+        active_sources[index].source->dispatch(active_sources[index].index, revents);
       }
     }
 

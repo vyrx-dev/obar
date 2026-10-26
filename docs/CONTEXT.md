@@ -17,23 +17,32 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 ## 2. Current status
 
 As of 2026-10-26: **research and design are complete; steps 1A, 1B, 1C, and 1D
-are complete, including the 1B review-hardening fixes.** The Nix dev shell,
-CMake skeleton, protocol generation, and a Wayland layer-shell bar now exist.
-The bar connects to Wayland, creates one bottom-anchored 28px layer surface on
-the top layer with an exclusive zone, and clears a solid `#121212` background
-through EGL/GLES3. It runs a `poll` loop with `signalfd` and exits cleanly on
-SIGINT/SIGTERM. Text renders at 11px through Fontconfig, FreeType, HarfBuzz, a
-shelf-packed R8 glyph atlas, and a textured-quad shader. Step 1D replaced the
-static `1  2  3` sample with live sway workspaces: a native i3/sway IPC backend
-uses `GET_WORKSPACES` and `GET_TREE`, subscribes to `workspace` and `window`
-events, parses JSON with yyjson, and counts Wayland and X11 windows for
-occupancy. A solid-rect renderer and text measurement support a left-aligned
-workspace strip with active `#333333` background, active/occupied `#a0a0a0`
-text, empty `#505050`, and urgent `#6b3a3a`. Missing `SWAYSOCK` disables
-workspaces without crashing. There are still no click/scroll actions, niri
-backend, config parsing, multi-output, or fractional-scale handling. Phase 1
-items such as logging, the single-instance lock, lint targets, and sanitizer
-presets remain pending.
+are complete, including the 1B review-hardening fixes and the 1D IPC fixes.**
+The Nix dev shell, CMake skeleton, protocol generation, and a Wayland
+layer-shell bar now exist. The bar connects to Wayland, creates one
+bottom-anchored 28px layer surface on the top layer with an exclusive zone, and
+clears a solid `#121212` background through EGL/GLES3. It runs a `poll` loop
+with `signalfd` and exits cleanly on SIGINT/SIGTERM. Text renders at 11px
+through Fontconfig, FreeType, HarfBuzz, a shelf-packed R8 glyph atlas, and a
+textured-quad shader. Step 1D replaced the static `1  2  3` sample with live
+sway workspaces: a native i3/sway IPC backend uses `GET_WORKSPACES` and
+`GET_TREE`, subscribes to `workspace` and `window` events, parses JSON with
+yyjson, and counts Wayland and X11 leaf windows for occupancy. A solid-rect
+renderer and text measurement support a left-aligned workspace strip with
+active `#333333` background, active/occupied `#a0a0a0` text, empty `#505050`,
+and urgent `#6b3a3a`. Missing `SWAYSOCK` disables workspaces without crashing.
+
+The 1D fixes make all command IPC asynchronous: both the command and event
+sockets are registered with the poll loop, requests are queued and written with
+non-blocking `send(MSG_NOSIGNAL)`, replies are parsed incrementally from
+complete frames, and the Wayland thread never waits on a compositor reply.
+Reconnect re-reads `SWAYSOCK` and falls back to the newest
+`$XDG_RUNTIME_DIR/sway-ipc.*.sock` after a short connect check. Window counts
+are keyed by output and name, and only leaf nodes count. Noctalia attribution
+and the Tide design-reference note are in `NOTICE`. There are still no
+click/scroll actions, niri backend, config parsing, multi-output display, or
+fractional-scale handling. The next step is 1E network/WiFi. Phase 1 items such as logging, the single-instance
+lock, lint targets, and sanitizer presets remain pending.
 
 Documents that exist:
 
@@ -84,9 +93,13 @@ file is authoritative for the current handoff state and the immediate next step.
   `/proc/net/dev` rates; libpulse audio; MPRIS over sd-bus; SNI tray (DBusMenu
   in Phase 5); custom commands via fork/exec, pipes, and timeouts.
 - **Compositor backends:** `CompositorPlatform` isolates details. Native niri
-  event stream and native sway/i3 IPC (workspace/window subscriptions). No
-  per-update shelling out to `niri msg`/`swaymsg`. Unknown compositor disables
-  workspaces but the bar still renders.
+  event stream and native sway/i3 IPC (workspace/window subscriptions). Sway
+  command requests are queued and driven by the main poll loop over both the
+  command and event sockets: non-blocking writes with `MSG_NOSIGNAL`,
+  incremental complete-frame reads, bounded buffers, and no synchronous reply
+  waits on the Wayland thread. Reconnect rediscovers the socket. No per-update
+  shelling out to `niri msg`/`swaymsg`. Unknown compositor disables workspaces
+  but the bar still renders.
 - **Tray:** v1 ships SNI icons, left-click activate, and a native on-demand
   drawer owned by `TrayWidget`. Right-click DBusMenu menus, including submenus,
   are Phase 5 and a documented v1 limitation. No generic group. SVG and deep
@@ -183,11 +196,13 @@ covers only remaining per-widget tokens and validation details.
 
 ## 6. Current single next step
 
-**1E: pointer input for workspace click/scroll + the niri workspace backend.**
-Do not add config parsing, network, tray, or tooltips in these steps.
+**1E: network/WiFi module.** The requested fine-grained order is bar ->
+workspaces -> WiFi. Do not add config parsing, tray, tooltips, pointer input, or
+niri in this step.
 
 Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), and 1D (sway
-workspaces) are complete. Verified commands (inside the dev shell):
+workspaces plus the 1D IPC fixes) are complete. Verified commands (inside the
+dev shell):
 
 ```sh
 nix develop --command cmake --preset debug
@@ -236,10 +251,25 @@ swaymsg exec foot
 (147,660 kB), PSS ~78.6 MiB (80,527 kB). Software rendering dominates this
 number; it is not a hardware-GPU or full-config baseline.
 
+1D fixes design: the sway backend is poll-driven on both command and event
+fds. Events only queue a refresh; `GET_WORKSPACES` and `GET_TREE` are sent with
+non-blocking writes and replies are consumed incrementally. Any malformed,
+oversized, or unexpected frame closes the sockets, resets IPC state, and retries
+with bounded backoff. Reconnect re-reads `SWAYSOCK` and scans
+`$XDG_RUNTIME_DIR/sway-ipc.*.sock` newest-first with a 50ms connect check, so a
+sway restart that creates a new pid-named socket can recover. Window counts now
+require a leaf node and key by `output + name`; multi-output display filtering
+is still deferred, but same-named workspaces are no longer merged. `NOTICE`
+records the Noctalia MIT-derived parser logic and states that Tide Island was a
+design reference only.
+
 1D deferrals: no click/scroll actions, no niri backend, no config, no
-multi-output filtering, and no fractional scaling. Urgent color is implemented
-but was not triggered during the smoke test. The compositor IPC reconnect path
-uses bounded backoff but was not exercised with a live compositor restart.
+multi-output filtering/display, and no fractional scaling. Urgent color is
+implemented but was not triggered during the smoke test. A full nested sway
+restart is not a feasible recovery test because it also drops the Wayland
+connection and the bar exits by design; socket rediscovery was instead checked
+with a local fake IPC peer on a new pid-named socket. Frame/parser edge cases
+are covered by unit tests.
 
 Environment caveats recorded during 1A/1B/1C/1D:
 
@@ -290,8 +320,10 @@ authoritative detailed plan and are not renumbered here.
    attribution in `NOTICE`/`CREDITS`.
 9. No scope creep. New ideas go to the parking lot in `PROGRESS.md`, not into
    the current step.
-10. Do not commit unless the user explicitly asks. Keep documentation and code
-    changes separate when committing is requested.
+10. Do not commit unless the user explicitly asks. When committing a step,
+    include its `CONTEXT.md`/`PROGRESS.md` updates in the same commit. The rule
+    against mixing changes applies to unrelated refactors or features, not to
+    documenting the step being committed.
 11. Keep docs consistent. If implementation teaches something that changes the
     plan, update the docs and the decision log rather than silently diverging.
 
@@ -310,6 +342,29 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-26 14:11 UTC — Step 1D fixes — status: complete. Made sway command
+  IPC fully poll-driven and non-blocking on both command and event fds:
+  events queue a refresh, requests use `send(MSG_NOSIGNAL)`, replies are read
+  incrementally and parsed only as complete frames, buffers are bounded, and
+  malformed/oversized frames reset and reconnect with bounded backoff.
+  `SIGPIPE` is ignored process-wide as a second guard. Reconnect re-reads
+  `SWAYSOCK` and scans `$XDG_RUNTIME_DIR/sway-ipc.*.sock` newest-first with a
+  50ms connect check and an 8-candidate cap. Window counts require a leaf and
+  key by output+name; nested wrappers, non-leaf containers, and floating
+  wrappers no longer double count. Added `sway_ipc` encode/decode/partial/
+  malformed/oversized tests and expanded parser tests. Added `NOTICE` with the
+  Noctalia MIT attribution and Tide design-reference statement, linked from the
+  README; updated README status and the docs-commit rule. Verified build,
+  `ctest` (version, sway parser, sway IPC), nested headless sway rendering and
+  `swaymsg workspace` updates (`#121212` bar, `#333333` active, text shades,
+  changed frame), and IPC rediscovery with a local fake peer on a new
+  pid-named socket after the old peer closed (no SIGPIPE death, clean exit 0).
+  A full nested sway restart is not a valid recovery test because it also drops
+  the Wayland connection, so the bar exits by design. No processes left
+  running. Deferrals: click/scroll, niri, config, multi-output filtering,
+  fractional scaling. Next: 1E network/WiFi module (requested order bar ->
+  workspaces -> WiFi).
 
 - 2026-10-26 13:53 UTC — Step 1D sway workspaces — status: complete. Added a
   native sway IPC backend (`GET_WORKSPACES`, `GET_TREE`, `workspace`/`window`

@@ -1,3 +1,4 @@
+#include <csignal>
 #include <cstdio>
 #include <cstring>
 
@@ -34,6 +35,11 @@ int main(int argc, char** argv) {
     printHelp();
     return 2;
   }
+
+  // A compositor restart can close IPC sockets at any time. Ignore SIGPIPE
+  // process-wide so a write to a vanished peer cannot terminate the bar; socket
+  // writes additionally use MSG_NOSIGNAL.
+  std::signal(SIGPIPE, SIG_IGN);
 
   obar::Application application;
   return application.run();

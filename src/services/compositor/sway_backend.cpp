@@ -1,21 +1,23 @@
 #include "services/compositor/sway_backend.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/timerfd.h>
 #include <sys/un.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <unordered_map>
 #include <utility>
 
+#include "services/compositor/sway_ipc.h"
 #include "services/compositor/sway_workspace_parser.h"
 
 namespace obar {
@@ -28,24 +30,9 @@ constexpr std::uint32_t kIpcGetTree = 4;
 constexpr std::uint32_t kEventWorkspace = 0x80000000U;
 constexpr std::uint32_t kEventWindow = 0x80000003U;
 
-constexpr std::size_t kIpcHeaderSize = 14;
-constexpr std::size_t kMaxMessageBytes = 16U * 1024U * 1024U;
-constexpr int kIpcTimeoutMs = 100;
+constexpr int kConnectTimeoutMs = 50;
+constexpr std::size_t kMaxConnectCandidates = 8;
 constexpr int kMaxBackoffMs = 30000;
-
-void writeU32(char* destination, std::uint32_t value) {
-  destination[0] = static_cast<char>(value & 0xffU);
-  destination[1] = static_cast<char>((value >> 8U) & 0xffU);
-  destination[2] = static_cast<char>((value >> 16U) & 0xffU);
-  destination[3] = static_cast<char>((value >> 24U) & 0xffU);
-}
-
-std::uint32_t readU32(const char* source) {
-  return static_cast<std::uint32_t>(static_cast<unsigned char>(source[0])) |
-         (static_cast<std::uint32_t>(static_cast<unsigned char>(source[1])) << 8U) |
-         (static_cast<std::uint32_t>(static_cast<unsigned char>(source[2])) << 16U) |
-         (static_cast<std::uint32_t>(static_cast<unsigned char>(source[3])) << 24U);
-}
 
 bool sameWorkspaces(const std::vector<Workspace>& left, const std::vector<Workspace>& right) {
   if (left.size() != right.size()) {
@@ -96,7 +83,6 @@ bool SwayBackend::initialize(ChangeCallback callback) {
     return true;
   }
 
-  refresh();
   return true;
 }
 
@@ -109,82 +95,213 @@ void SwayBackend::shutdown() {
   }
 }
 
-int SwayBackend::pollFd() const {
+std::size_t SwayBackend::pollSourceCount() const {
+  if (!enabled_) {
+    return 0;
+  }
+  return connected_ ? 2 : 1;
+}
+
+int SwayBackend::pollFd(std::size_t index) const {
   if (!enabled_) {
     return -1;
   }
-  return connected_ ? event_fd_ : retry_fd_;
+  if (!connected_) {
+    return index == 0 ? retry_fd_ : -1;
+  }
+  if (index == 0) {
+    return command_fd_;
+  }
+  return index == 1 ? event_fd_ : -1;
 }
 
-short SwayBackend::pollEvents() const {
-  return POLLIN;
+short SwayBackend::pollEvents(std::size_t index) const {
+  if (!enabled_) {
+    return 0;
+  }
+  if (!connected_) {
+    return POLLIN;
+  }
+  const std::vector<char>& writes = index == 0 ? command_write_buffer_ : event_write_buffer_;
+  short events = POLLIN;
+  if (!writes.empty()) {
+    events |= POLLOUT;
+  }
+  return events;
 }
 
-void SwayBackend::dispatch(short revents) {
+void SwayBackend::dispatch(std::size_t index, short revents) {
   if (!enabled_) {
     return;
   }
 
   if (!connected_) {
-    if ((revents & POLLIN) != 0 && retry_fd_ >= 0) {
-      std::uint64_t expirations = 0;
-      while (read(retry_fd_, &expirations, sizeof(expirations)) < 0 && errno == EINTR) {
-      }
-      if (connectAndSubscribe()) {
-        refresh();
-      } else {
-        scheduleReconnect();
-      }
+    if (index != 0 || retry_fd_ < 0 || (revents & POLLIN) == 0) {
+      return;
+    }
+    std::uint64_t expirations = 0;
+    while (read(retry_fd_, &expirations, sizeof(expirations)) < 0 && errno == EINTR) {
+    }
+    if (!connectAndSubscribe()) {
+      scheduleReconnect();
     }
     return;
   }
 
+  if (index == 0) {
+    dispatchCommand(revents);
+  } else if (index == 1) {
+    dispatchEvent(revents);
+  }
+
+  pumpRefresh();
+}
+
+void SwayBackend::dispatchCommand(short revents) {
+  if ((revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+    handleDisconnect("command socket closed");
+    return;
+  }
+  if ((revents & POLLOUT) != 0 && !flushWrites(command_fd_, command_write_buffer_)) {
+    handleDisconnect("command write failed");
+    return;
+  }
+  if ((revents & POLLIN) != 0) {
+    if (!readAvailable(command_fd_, command_read_buffer_)) {
+      handleDisconnect("command read failed");
+      return;
+    }
+    processCommandFrames();
+  }
+}
+
+void SwayBackend::dispatchEvent(short revents) {
   if ((revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
     handleDisconnect("event socket closed");
     return;
   }
-
+  if ((revents & POLLOUT) != 0 && !flushWrites(event_fd_, event_write_buffer_)) {
+    handleDisconnect("event write failed");
+    return;
+  }
   if ((revents & POLLIN) != 0) {
-    if (!readEvents()) {
+    if (!readAvailable(event_fd_, event_read_buffer_)) {
+      handleDisconnect("event read failed");
       return;
     }
-  }
-
-  if (refresh_pending_) {
-    refresh_pending_ = false;
-    refresh();
+    processEventFrames();
   }
 }
 
 bool SwayBackend::connectAndSubscribe() {
   closeSockets();
 
-  const int command_fd = connectSocket(socket_path_);
-  if (command_fd < 0) {
-    return false;
+  const std::vector<std::string> candidates = socketCandidates();
+  std::size_t attempts = 0;
+  for (const std::string& path : candidates) {
+    if (attempts++ >= kMaxConnectCandidates) {
+      break;
+    }
+    const int command_fd = connectSocket(path, kConnectTimeoutMs);
+    if (command_fd < 0) {
+      continue;
+    }
+    const int event_fd = connectSocket(path, kConnectTimeoutMs);
+    if (event_fd < 0) {
+      close(command_fd);
+      continue;
+    }
+
+    socket_path_ = path;
+    command_fd_ = command_fd;
+    event_fd_ = event_fd;
+    command_phase_ = CommandPhase::Idle;
+    command_read_buffer_.clear();
+    command_write_buffer_.clear();
+    event_read_buffer_.clear();
+    event_write_buffer_.clear();
+    pending_workspaces_.clear();
+    connected_ = true;
+    backoff_ms_ = 1000;
+
+    if (retry_fd_ >= 0) {
+      itimerspec timer{};
+      timerfd_settime(retry_fd_, 0, &timer, nullptr);
+    }
+
+    enqueueCommand(event_write_buffer_, kIpcSubscribe, R"(["workspace","window"])");
+    if (!flushWrites(event_fd_, event_write_buffer_)) {
+      closeSockets();
+      continue;
+    }
+
+    refresh_pending_ = true;
+    pumpRefresh();
+    if (!connected_) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+std::vector<std::string> SwayBackend::socketCandidates() const {
+  std::vector<std::string> paths;
+  const auto add = [&paths](std::string path) {
+    if (path.empty() || std::find(paths.begin(), paths.end(), path) != paths.end()) {
+      return;
+    }
+    paths.push_back(std::move(path));
+  };
+
+  // Re-read the environment on every reconnect: sway restart usually creates a
+  // new pid-named socket even though the inherited SWAYSOCK is now stale.
+  if (const char* sway_socket = std::getenv("SWAYSOCK");
+      sway_socket != nullptr && *sway_socket != '\0') {
+    add(sway_socket);
   }
 
-  const int event_fd = connectSocket(socket_path_);
-  if (event_fd < 0) {
-    close(command_fd);
-    return false;
+  const char* runtime = std::getenv("XDG_RUNTIME_DIR");
+  if (runtime == nullptr || *runtime == '\0') {
+    return paths;
   }
 
-  command_fd_ = command_fd;
-  event_fd_ = event_fd;
-
-  if (!subscribe()) {
-    closeSockets();
-    return false;
+  DIR* directory = opendir(runtime);
+  if (directory == nullptr) {
+    return paths;
   }
 
-  connected_ = true;
-  backoff_ms_ = 1000;
-  if (retry_fd_ >= 0) {
-    itimerspec timer{};
-    timerfd_settime(retry_fd_, 0, &timer, nullptr);
+  std::vector<std::pair<long long, std::string>> found;
+  while (dirent* entry = readdir(directory)) {
+    const std::string name = entry->d_name;
+    constexpr std::string_view kPrefix = "sway-ipc.";
+    constexpr std::string_view kSuffix = ".sock";
+    if (name.size() <= kPrefix.size() + kSuffix.size() ||
+        name.compare(0, kPrefix.size(), kPrefix) != 0 ||
+        name.compare(name.size() - kSuffix.size(), kSuffix.size(), kSuffix) != 0) {
+      continue;
+    }
+    std::string full_path = std::string(runtime) + "/" + name;
+    struct stat status{};
+    long long modified = 0;
+    if (stat(full_path.c_str(), &status) == 0) {
+      modified = static_cast<long long>(status.st_mtim.tv_sec) * 1000000000LL +
+                 static_cast<long long>(status.st_mtim.tv_nsec);
+    }
+    found.emplace_back(modified, std::move(full_path));
   }
-  return true;
+  closedir(directory);
+
+  std::sort(found.begin(), found.end(), [](const auto& left, const auto& right) {
+    if (left.first != right.first) {
+      return left.first > right.first;
+    }
+    return left.second > right.second;
+  });
+  for (auto& candidate : found) {
+    add(std::move(candidate.second));
+  }
+  return paths;
 }
 
 void SwayBackend::closeSockets() {
@@ -197,7 +314,13 @@ void SwayBackend::closeSockets() {
     event_fd_ = -1;
   }
   connected_ = false;
-  event_buffer_.clear();
+  refresh_pending_ = false;
+  command_phase_ = CommandPhase::Idle;
+  command_read_buffer_.clear();
+  command_write_buffer_.clear();
+  event_read_buffer_.clear();
+  event_write_buffer_.clear();
+  pending_workspaces_.clear();
 }
 
 void SwayBackend::scheduleReconnect() {
@@ -222,243 +345,191 @@ void SwayBackend::handleDisconnect(const char* reason) {
   }
 }
 
-bool SwayBackend::refresh() {
-  if (!connected_) {
-    return false;
+void SwayBackend::pumpRefresh() {
+  if (!connected_ || command_phase_ != CommandPhase::Idle || !refresh_pending_) {
+    return;
   }
 
-  std::string workspaces_json;
-  if (!request(command_fd_, kIpcGetWorkspaces, {}, workspaces_json)) {
-    handleDisconnect("GET_WORKSPACES failed");
-    return false;
+  refresh_pending_ = false;
+  command_phase_ = CommandPhase::AwaitWorkspaces;
+  enqueueCommand(command_write_buffer_, kIpcGetWorkspaces, {});
+  if (!flushWrites(command_fd_, command_write_buffer_)) {
+    handleDisconnect("GET_WORKSPACES write failed");
   }
+}
 
-  std::string tree_json;
-  if (!request(command_fd_, kIpcGetTree, {}, tree_json)) {
-    handleDisconnect("GET_TREE failed");
-    return false;
-  }
+void SwayBackend::enqueueCommand(std::vector<char>& buffer, std::uint32_t type,
+                                 std::string_view payload) {
+  std::vector<char> frame = encodeSwayIpcRequest(type, payload);
+  buffer.insert(buffer.end(), frame.begin(), frame.end());
+}
 
-  std::vector<Workspace> parsed;
-  if (!parseSwayWorkspaces(workspaces_json, parsed)) {
-    std::fprintf(stderr, "obar: [compositor/sway] malformed GET_WORKSPACES reply\n");
-    return false;
-  }
-
-  std::unordered_map<std::string, std::uint32_t> window_counts;
-  if (!parseSwayWindowCounts(tree_json, window_counts)) {
-    std::fprintf(stderr, "obar: [compositor/sway] malformed GET_TREE reply\n");
-  }
-  for (Workspace& workspace : parsed) {
-    const auto found = window_counts.find(workspace.name);
-    workspace.window_count = found != window_counts.end() ? found->second : 0;
-  }
-
-  if (!sameWorkspaces(workspaces_, parsed)) {
-    workspaces_ = std::move(parsed);
-    if (callback_) {
-      callback_();
+void SwayBackend::processCommandFrames() {
+  for (;;) {
+    if (command_read_buffer_.empty()) {
+      return;
     }
+    SwayIpcFrame frame;
+    std::size_t consumed = 0;
+    const SwayIpcParseStatus status = parseSwayIpcFrame(
+        std::string_view(command_read_buffer_.data(), command_read_buffer_.size()), frame,
+        consumed);
+    if (status == SwayIpcParseStatus::NeedMore) {
+      return;
+    }
+    if (status == SwayIpcParseStatus::Malformed) {
+      handleDisconnect("malformed command frame");
+      return;
+    }
+    if (status == SwayIpcParseStatus::Oversized) {
+      handleDisconnect("oversized command frame");
+      return;
+    }
+    command_read_buffer_.erase(command_read_buffer_.begin(),
+                               command_read_buffer_.begin() +
+                                   static_cast<std::ptrdiff_t>(consumed));
+
+    if (command_phase_ == CommandPhase::Idle) {
+      handleDisconnect("unexpected command reply");
+      return;
+    }
+
+    if (command_phase_ == CommandPhase::AwaitWorkspaces) {
+      if (frame.type != kIpcGetWorkspaces) {
+        handleDisconnect("unexpected GET_WORKSPACES reply type");
+        return;
+      }
+      std::vector<Workspace> parsed;
+      if (!parseSwayWorkspaces(frame.payload, parsed)) {
+        handleDisconnect("malformed GET_WORKSPACES reply");
+        return;
+      }
+      pending_workspaces_ = std::move(parsed);
+      command_phase_ = CommandPhase::AwaitTree;
+      enqueueCommand(command_write_buffer_, kIpcGetTree, {});
+      if (!flushWrites(command_fd_, command_write_buffer_)) {
+        handleDisconnect("GET_TREE write failed");
+        return;
+      }
+      continue;
+    }
+
+    if (frame.type != kIpcGetTree) {
+      handleDisconnect("unexpected GET_TREE reply type");
+      return;
+    }
+    std::unordered_map<std::string, std::uint32_t> window_counts;
+    if (!parseSwayWindowCounts(frame.payload, window_counts)) {
+      handleDisconnect("malformed GET_TREE reply");
+      return;
+    }
+    for (Workspace& workspace : pending_workspaces_) {
+      const auto found = window_counts.find(swayWorkspaceKey(workspace.output, workspace.name));
+      workspace.window_count = found != window_counts.end() ? found->second : 0;
+    }
+
+    command_phase_ = CommandPhase::Idle;
+    if (!sameWorkspaces(workspaces_, pending_workspaces_)) {
+      workspaces_ = std::move(pending_workspaces_);
+      pending_workspaces_.clear();
+      if (callback_) {
+        callback_();
+      }
+    } else {
+      pending_workspaces_.clear();
+    }
+  }
+}
+
+void SwayBackend::processEventFrames() {
+  for (;;) {
+    if (event_read_buffer_.empty()) {
+      return;
+    }
+    SwayIpcFrame frame;
+    std::size_t consumed = 0;
+    const SwayIpcParseStatus status = parseSwayIpcFrame(
+        std::string_view(event_read_buffer_.data(), event_read_buffer_.size()), frame, consumed);
+    if (status == SwayIpcParseStatus::NeedMore) {
+      return;
+    }
+    if (status == SwayIpcParseStatus::Malformed) {
+      handleDisconnect("malformed event frame");
+      return;
+    }
+    if (status == SwayIpcParseStatus::Oversized) {
+      handleDisconnect("oversized event frame");
+      return;
+    }
+    event_read_buffer_.erase(event_read_buffer_.begin(),
+                             event_read_buffer_.begin() + static_cast<std::ptrdiff_t>(consumed));
+
+    if (frame.type == kIpcSubscribe) {
+      if (!parseSwaySuccess(frame.payload)) {
+        handleDisconnect("SUBSCRIBE was rejected");
+        return;
+      }
+    } else if (frame.type == kEventWorkspace || frame.type == kEventWindow) {
+      refresh_pending_ = true;
+    }
+  }
+}
+
+bool SwayBackend::flushWrites(int fd, std::vector<char>& buffer) {
+  while (!buffer.empty()) {
+    // MSG_NOSIGNAL prevents a write to a closed compositor socket from raising
+    // SIGPIPE; SIGPIPE is also ignored process-wide in main as a second guard.
+    const ssize_t result = send(fd, buffer.data(), buffer.size(), MSG_NOSIGNAL);
+    if (result > 0) {
+      buffer.erase(buffer.begin(), buffer.begin() + result);
+      continue;
+    }
+    if (result < 0 && errno == EINTR) {
+      continue;
+    }
+    if (result < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      return true;
+    }
+    return false;
   }
   return true;
 }
 
-bool SwayBackend::readEvents() {
+bool SwayBackend::readAvailable(int fd, std::vector<char>& buffer) {
   for (;;) {
-    char buffer[8192];
-    const ssize_t bytes = read(event_fd_, buffer, sizeof(buffer));
+    char chunk[8192];
+    const ssize_t bytes = recv(fd, chunk, sizeof(chunk), 0);
     if (bytes > 0) {
-      if (event_buffer_.size() + static_cast<std::size_t>(bytes) > kMaxMessageBytes) {
-        handleDisconnect("event buffer overflow");
+      const std::size_t received = static_cast<std::size_t>(bytes);
+      if (buffer.size() + received > kSwayIpcMaxMessageBytes + kSwayIpcHeaderSize) {
         return false;
       }
-      event_buffer_.insert(event_buffer_.end(), buffer, buffer + bytes);
+      buffer.insert(buffer.end(), chunk, chunk + received);
       continue;
     }
     if (bytes == 0) {
-      handleDisconnect("event socket EOF");
       return false;
     }
     if (errno == EINTR) {
       continue;
     }
     if (errno == EAGAIN || errno == EWOULDBLOCK) {
-      break;
+      return true;
     }
-    handleDisconnect(std::strerror(errno));
     return false;
   }
-
-  std::size_t offset = 0;
-  while (event_buffer_.size() - offset >= kIpcHeaderSize) {
-    const char* header = event_buffer_.data() + offset;
-    if (std::memcmp(header, "i3-ipc", 6) != 0) {
-      handleDisconnect("invalid event header");
-      return false;
-    }
-
-    const std::uint32_t length = readU32(header + 6);
-    if (length > kMaxMessageBytes) {
-      handleDisconnect("oversized event");
-      return false;
-    }
-    if (event_buffer_.size() - offset - kIpcHeaderSize < length) {
-      break;
-    }
-
-    const std::uint32_t type = readU32(header + 10);
-    if (type == kEventWorkspace || type == kEventWindow) {
-      refresh_pending_ = true;
-    }
-    offset += kIpcHeaderSize + length;
-  }
-
-  if (offset > 0) {
-    event_buffer_.erase(event_buffer_.begin(),
-                        event_buffer_.begin() + static_cast<std::ptrdiff_t>(offset));
-  }
-  return true;
 }
 
-bool SwayBackend::subscribe() {
-  std::string reply;
-  if (!request(event_fd_, kIpcSubscribe, R"(["workspace","window"])", reply)) {
-    std::fprintf(stderr, "obar: [compositor/sway] SUBSCRIBE request failed\n");
-    return false;
-  }
-  if (!parseSwaySuccess(reply)) {
-    std::fprintf(stderr, "obar: [compositor/sway] SUBSCRIBE was rejected\n");
-    return false;
-  }
-  return true;
-}
-
-bool SwayBackend::request(int fd, std::uint32_t type, std::string_view payload,
-                          std::string& reply) {
-  if (fd < 0) {
-    return false;
-  }
-
-  char header[kIpcHeaderSize];
-  std::memcpy(header, "i3-ipc", 6);
-  writeU32(header + 6, static_cast<std::uint32_t>(payload.size()));
-  writeU32(header + 10, type);
-
-  if (!writeExact(fd, header, sizeof(header))) {
-    return false;
-  }
-  if (!payload.empty() && !writeExact(fd, payload.data(), payload.size())) {
-    return false;
-  }
-  return readMessage(fd, reply);
-}
-
-bool SwayBackend::readMessage(int fd, std::string& payload) {
-  char header[kIpcHeaderSize];
-  if (!readExact(fd, header, sizeof(header))) {
-    return false;
-  }
-  if (std::memcmp(header, "i3-ipc", 6) != 0) {
-    return false;
-  }
-
-  const std::uint32_t length = readU32(header + 6);
-  if (length > kMaxMessageBytes) {
-    return false;
-  }
-
-  payload.resize(length);
-  if (length == 0) {
-    return true;
-  }
-  return readExact(fd, payload.data(), length);
-}
-
-bool SwayBackend::readExact(int fd, void* data, std::size_t length) {
-  auto* bytes = static_cast<char*>(data);
-  std::size_t offset = 0;
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kIpcTimeoutMs);
-
-  while (offset < length) {
-    const ssize_t result = read(fd, bytes + offset, length - offset);
-    if (result > 0) {
-      offset += static_cast<std::size_t>(result);
-      continue;
-    }
-    if (result == 0) {
-      return false;
-    }
-    if (errno == EINTR) {
-      continue;
-    }
-    if (errno != EAGAIN && errno != EWOULDBLOCK) {
-      return false;
-    }
-
-    const auto now = std::chrono::steady_clock::now();
-    if (now >= deadline) {
-      return false;
-    }
-    const auto remaining =
-        std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
-    pollfd descriptor{.fd = fd, .events = POLLIN, .revents = 0};
-    int ready = 0;
-    do {
-      ready = poll(&descriptor, 1, static_cast<int>(remaining));
-    } while (ready < 0 && errno == EINTR);
-    if (ready <= 0) {
-      return false;
-    }
-  }
-  return true;
-}
-
-bool SwayBackend::writeExact(int fd, const void* data, std::size_t length) {
-  const auto* bytes = static_cast<const char*>(data);
-  std::size_t offset = 0;
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kIpcTimeoutMs);
-
-  while (offset < length) {
-    const ssize_t result = write(fd, bytes + offset, length - offset);
-    if (result > 0) {
-      offset += static_cast<std::size_t>(result);
-      continue;
-    }
-    if (result < 0 && errno == EINTR) {
-      continue;
-    }
-    if (result < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
-      return false;
-    }
-
-    const auto now = std::chrono::steady_clock::now();
-    if (now >= deadline) {
-      return false;
-    }
-    const auto remaining =
-        std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
-    pollfd descriptor{.fd = fd, .events = POLLOUT, .revents = 0};
-    int ready = 0;
-    do {
-      ready = poll(&descriptor, 1, static_cast<int>(remaining));
-    } while (ready < 0 && errno == EINTR);
-    if (ready <= 0) {
-      return false;
-    }
-  }
-  return true;
-}
-
-bool SwayBackend::waitFor(int fd, short events) {
-  pollfd descriptor{.fd = fd, .events = events, .revents = 0};
+bool SwayBackend::waitForWritable(int fd, int timeout_ms) {
+  pollfd descriptor{.fd = fd, .events = POLLOUT, .revents = 0};
   int ready = 0;
   do {
-    ready = poll(&descriptor, 1, kIpcTimeoutMs);
+    ready = poll(&descriptor, 1, timeout_ms);
   } while (ready < 0 && errno == EINTR);
-  return ready > 0 && (descriptor.revents & events) != 0;
+  return ready > 0 && (descriptor.revents & POLLOUT) != 0;
 }
 
-int SwayBackend::connectSocket(const std::string& path) {
+int SwayBackend::connectSocket(const std::string& path, int timeout_ms) {
   sockaddr_un address{};
   if (path.size() >= sizeof(address.sun_path)) {
     return -1;
@@ -472,9 +543,13 @@ int SwayBackend::connectSocket(const std::string& path) {
   address.sun_family = AF_UNIX;
   std::memcpy(address.sun_path, path.c_str(), path.size());
 
-  int result = connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address));
+  int result = 0;
+  do {
+    result = connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address));
+  } while (result < 0 && errno == EINTR);
+
   if (result < 0 && errno == EINPROGRESS) {
-    if (!waitFor(fd, POLLOUT)) {
+    if (!waitForWritable(fd, timeout_ms)) {
       close(fd);
       return -1;
     }

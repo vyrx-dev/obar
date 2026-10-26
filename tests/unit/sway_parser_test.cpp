@@ -41,23 +41,44 @@ int main() {
     "type":"root",
     "nodes":[{
       "type":"output",
+      "name":"OUT1",
       "nodes":[{
         "type":"workspace",
         "name":"1",
+        "output":"OUT1",
         "nodes":[
           {"type":"con","window":11,"nodes":[],"floating_nodes":[]},
           {"type":"con","window":null,"app_id":"foot","nodes":[],"floating_nodes":[]},
-          {"type":"con","window":null,"nodes":[
+          {"type":"con","window":null,"app_id":"wrapper","nodes":[
             {"type":"con","window":12,"nodes":[],"floating_nodes":[]}
+          ],"floating_nodes":[]},
+          {"type":"con","window":99,"app_id":"non-leaf","nodes":[
+            {"type":"con","window":13,"nodes":[],"floating_nodes":[]}
           ],"floating_nodes":[]}
         ],
         "floating_nodes":[
-          {"type":"floating_con","window":13,"nodes":[],"floating_nodes":[]}
+          {"type":"floating_con","window":14,"nodes":[],"floating_nodes":[]},
+          {"type":"floating_con","window":null,"app_id":"float-wrapper","nodes":[
+            {"type":"con","window":15,"nodes":[],"floating_nodes":[]}
+          ],"floating_nodes":[]}
         ]
       },{
         "type":"workspace",
         "name":"2",
+        "output":"OUT1",
         "nodes":[],
+        "floating_nodes":[]
+      }]
+    },{
+      "type":"output",
+      "name":"OUT2",
+      "nodes":[{
+        "type":"workspace",
+        "name":"1",
+        "output":"OUT2",
+        "nodes":[
+          {"type":"con","window":21,"nodes":[],"floating_nodes":[]}
+        ],
         "floating_nodes":[]
       }]
     }]
@@ -65,8 +86,12 @@ int main() {
 
   std::unordered_map<std::string, std::uint32_t> counts;
   expect(obar::parseSwayWindowCounts(tree_json, counts), "tree parse");
-  expect(counts["1"] == 4, "workspace 1 window count");
-  expect(counts.find("2") == counts.end(), "empty workspace has no count");
+  expect(counts[obar::swayWorkspaceKey("OUT1", "1")] == 6,
+         "nested wrappers and non-leaves count only leaves");
+  expect(counts[obar::swayWorkspaceKey("OUT2", "1")] == 1,
+         "same-named workspace on another output is kept separate");
+  expect(counts.find(obar::swayWorkspaceKey("OUT1", "2")) == counts.end(),
+         "empty workspace has no count");
 
   expect(obar::parseSwaySuccess(R"({"success":true})"), "success true");
   expect(!obar::parseSwaySuccess(R"({"success":false})"), "success false");

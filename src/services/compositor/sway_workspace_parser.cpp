@@ -30,6 +30,10 @@ std::int32_t readInt(yyjson_val* object, const char* key, std::int32_t fallback)
   return static_cast<std::int32_t>(yyjson_get_int(value));
 }
 
+bool arrayHasEntries(yyjson_val* value) {
+  return yyjson_is_arr(value) && yyjson_arr_size(value) > 0;
+}
+
 void countNodeWindows(yyjson_val* node, const std::string& workspace,
                       std::unordered_map<std::string, std::uint32_t>& counts) {
   if (node == nullptr || !yyjson_is_obj(node)) {
@@ -41,9 +45,16 @@ void countNodeWindows(yyjson_val* node, const std::string& workspace,
   if (yyjson_is_str(type) && std::strcmp(yyjson_get_str(type), "workspace") == 0) {
     const std::string name = readString(node, "name");
     if (!name.empty()) {
-      current_workspace = name;
+      current_workspace = swayWorkspaceKey(readString(node, "output"), name);
     }
   }
+
+  // Containers can carry app_id/window_properties too. Only true leaves with a
+  // window identity are windows; counting parents would double count nested
+  // wrappers and floating containers.
+  yyjson_val* nodes = yyjson_obj_get(node, "nodes");
+  yyjson_val* floating_nodes = yyjson_obj_get(node, "floating_nodes");
+  const bool is_leaf = !arrayHasEntries(nodes) && !arrayHasEntries(floating_nodes);
 
   yyjson_val* window = yyjson_obj_get(node, "window");
   yyjson_val* app_id = yyjson_obj_get(node, "app_id");
@@ -52,12 +63,13 @@ void countNodeWindows(yyjson_val* node, const std::string& workspace,
   const bool has_x11_window = window != nullptr && yyjson_is_int(window);
   const bool has_wayland_window = (yyjson_is_str(app_id) && yyjson_get_len(app_id) > 0) ||
                                   (yyjson_is_str(shell) && yyjson_get_len(shell) > 0);
-  const bool has_window = has_x11_window || has_wayland_window || yyjson_is_obj(window_properties);
-  if (!current_workspace.empty() && has_window) {
+  const bool has_window =
+      has_x11_window || has_wayland_window ||
+      (yyjson_is_obj(window_properties) && yyjson_obj_size(window_properties) > 0);
+  if (is_leaf && !current_workspace.empty() && has_window) {
     ++counts[current_workspace];
   }
 
-  yyjson_val* nodes = yyjson_obj_get(node, "nodes");
   if (yyjson_is_arr(nodes)) {
     yyjson_arr_iter iterator;
     yyjson_arr_iter_init(nodes, &iterator);
@@ -66,7 +78,6 @@ void countNodeWindows(yyjson_val* node, const std::string& workspace,
     }
   }
 
-  yyjson_val* floating_nodes = yyjson_obj_get(node, "floating_nodes");
   if (yyjson_is_arr(floating_nodes)) {
     yyjson_arr_iter iterator;
     yyjson_arr_iter_init(floating_nodes, &iterator);
@@ -77,6 +88,15 @@ void countNodeWindows(yyjson_val* node, const std::string& workspace,
 }
 
 } // namespace
+
+std::string swayWorkspaceKey(std::string_view output, std::string_view name) {
+  std::string key;
+  key.reserve(output.size() + name.size() + 1);
+  key.append(output);
+  key.push_back('\x1f');
+  key.append(name);
+  return key;
+}
 
 bool parseSwayWorkspaces(std::string_view json, std::vector<Workspace>& out) {
   out.clear();

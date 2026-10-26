@@ -98,6 +98,7 @@ set(OBAR_SOURCES
   src/render/rect_renderer.cpp
   src/render/shader_program.cpp
   src/services/compositor/sway_backend.cpp
+  src/services/compositor/sway_ipc.cpp
   src/services/compositor/sway_workspace_parser.cpp
   src/text/font.cpp
   src/text/glyph_atlas.cpp
@@ -133,3 +134,11 @@ target_include_directories(obar_sway_parser_tests PRIVATE src)
 target_link_libraries(obar_sway_parser_tests PRIVATE ${YYJSON_TARGET})
 target_compile_options(obar_sway_parser_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME sway_parser COMMAND obar_sway_parser_tests)
+
+add_executable(obar_sway_ipc_tests
+  tests/unit/sway_ipc_test.cpp
+  src/services/compositor/sway_ipc.cpp
+)
+target_include_directories(obar_sway_ipc_tests PRIVATE src)
+target_compile_options(obar_sway_ipc_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME sway_ipc COMMAND obar_sway_ipc_tests)
