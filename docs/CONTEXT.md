@@ -16,10 +16,11 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 
 ## 2. Current status
 
-As of 2026-10-26: **research and design are complete; steps 1A, 1B, 1C, 1D,
-1E, 1F, and 1G are complete, including the 1B review-hardening fixes, the 1D
-IPC fixes, the 1E network hardening fixes, the 1F config/layout fixes, and the
-1G pointer input plus workspace click/scroll work.**
+As of 2026-10-27: **research and design are complete; steps 1A, 1B, 1C, 1D,
+1E, 1F, and 1G plus niri workspaces are complete, including the 1B
+review-hardening fixes, the 1D IPC fixes, the 1E network hardening fixes, the
+1F config/layout fixes, the 1G pointer input plus workspace click/scroll work,
+and the niri event/action socket backend.**
 The Nix dev shell, CMake skeleton, protocol generation, and a Wayland
 layer-shell bar now exist. The bar connects to Wayland, creates one
 bottom-anchored 28px layer surface on the top layer with an exclusive zone, and
@@ -33,6 +34,8 @@ yyjson, and counts Wayland and X11 leaf windows for occupancy. A solid-rect
 renderer and text measurement support a left-aligned workspace strip with
 active `#333333` background, active/occupied `#a0a0a0` text, empty `#505050`,
 and urgent `#6b3a3a`. Missing `SWAYSOCK` disables workspaces without crashing.
+Niri workspaces use the same widget through `WorkspaceBackend`, `NiriState`,
+and `niri_ipc`, with persistent event/action sockets and reconnect backoff.
 
 The 1D fixes make all command IPC asynchronous: both the command and event
 sockets are registered with the poll loop, requests are queued and written with
@@ -92,12 +95,18 @@ requests with one reply outstanding, coalesces scroll direction, refreshes
 after each command, and clears queued work on disconnect. No shelling out and
 no arbitrary command strings.
 
-The niri backend, hot reload, tooltips, bandwidth rates, other modules,
+The niri workspaces step is **complete**. `NiriState` handles event/state
+tracking and snapshot mapping, `niri_ipc` builds requests and parses replies,
+and `niri_backend` owns two persistent non-blocking sockets (event stream and
+actions) with reconnect backoff and cached snapshots. The workspaces widget
+selects `auto`/`niri`/`sway`, filters to the focused output, and routes click
+and scroll through `WorkspaceBackend`; both niri and sway clicks work without
+shelling out. Hot reload, tooltips, bandwidth rates, other modules,
 multi-output display, fractional-scale handling, GL clipping/scissor,
-per-widget padding/margins, network click, and hover styling are still
-missing. The next step is the niri workspace backend. Phase 1 items such as
-logging, the single-instance lock, lint targets, and sanitizer presets remain
-pending.
+per-widget padding/margins, network click, and hover styling are still missing.
+Phase 1 items such as logging, the single-instance lock, lint targets, and
+sanitizer presets remain pending. Inbuilt module settings are a later request
+and are not designed or implemented in this step.
 
 Documents that exist:
 
@@ -148,14 +157,15 @@ file is authoritative for the current handoff state and the immediate next step.
   `SystemMonitor`; UPower over sd-bus; NetworkManager over sd-bus plus
   `/proc/net/dev` rates; libpulse audio; MPRIS over sd-bus; SNI tray (DBusMenu
   in Phase 5); custom commands via fork/exec, pipes, and timeouts.
-- **Compositor backends:** `CompositorPlatform` isolates details. Native niri
-  event stream and native sway/i3 IPC (workspace/window subscriptions). Sway
-  command requests are queued and driven by the main poll loop over both the
-  command and event sockets: non-blocking writes with `MSG_NOSIGNAL`,
+- **Compositor backends:** `WorkspaceBackend` isolates details, and the
+  application selects `auto`/`niri`/`sway` from the first referenced workspaces
+  widget. Native niri event/action sockets and native sway/i3 IPC
+  (workspace/window subscriptions). Niri and sway requests are queued and
+  driven by the main poll loop: non-blocking writes with `MSG_NOSIGNAL`,
   incremental complete-frame reads, bounded buffers, and no synchronous reply
   waits on the Wayland thread. Reconnect rediscovers the socket. No per-update
-  shelling out to `niri msg`/`swaymsg`. Unknown compositor disables workspaces
-  but the bar still renders.
+  shelling out to `niri msg`/`swaymsg`. Missing sockets disable workspaces but
+  the bar still renders.
 - **Tray:** v1 ships SNI icons, left-click activate, and a native on-demand
   drawer owned by `TrayWidget`. Right-click DBusMenu menus, including submenus,
   are Phase 5 and a documented v1 limitation. No generic group. SVG and deep
@@ -254,11 +264,11 @@ covers only remaining per-widget tokens and validation details.
 
 ## 6. Current single next step
 
-**1F and its fixes plus 1G pointer input and workspace click/scroll are
-complete. The next step is the niri workspace backend.** Future work must not
-assume hot reload, niri, other modules, bandwidth rates, tooltips, GL
-clipping/scissor, per-widget padding/margins, or fractional scaling already
-exist.
+**1F and its fixes, 1G pointer input and workspace click/scroll, and niri
+workspaces are complete. The next step is the clock, then the remaining
+modules.** Future work must not assume hot reload, other modules, bandwidth
+rates, tooltips, GL clipping/scissor, per-widget padding/margins, or fractional
+scaling already exist.
 
 Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), 1D (sway
 workspaces plus the 1D IPC fixes), 1E (network/WiFi plus the 1E hardening
@@ -472,7 +482,7 @@ Environment caveats recorded during 1A/1B/1C/1D/1E/1F:
   returns `org.freedesktop.DBus.Error.InvalidArgs`. The network helpers pass
   `"o"`, `"ao"`, and `"ay"` for object paths, device arrays, and SSID bytes.
 
-Then stop and update state before adding the niri backend or other modules.
+Then stop and update state before adding the clock or other modules.
 
 The session's fine-grained build order is intentionally incremental:
 scaffolding → plain bar surface → workspaces → network/WiFi → config/layout →
@@ -522,6 +532,14 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-27 — Niri workspaces — status: complete. Added `Workspace::id` and
+  equality, `NiriState` event/state handling, `niri_ipc` requests/replies,
+  `WorkspaceBackend`, and `NiriBackend` with two persistent sockets, reconnect
+  backoff, cached snapshots, and serialized/coalesced actions. Wired config
+  `backend = "auto" | "niri" | "sway"`, application selection, and focused-output
+  widget filtering. Build and `ctest` pass (7 tests); a live niri smoke run
+  exited 0. Inbuilt module settings remain a later request.
 
 - 2026-10-26 — 1G pointer input + workspace click/scroll — status: complete.
   Added Wayland seat/pointer/shm/cursor handling with surface-filtered pointer

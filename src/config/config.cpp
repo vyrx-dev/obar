@@ -275,18 +275,14 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
         return std::nullopt;
       }
       if (*backend == "auto") {
-        widget.workspace_backend = WorkspaceBackend::Auto;
-      } else if (*backend == "sway") {
-        widget.workspace_backend = WorkspaceBackend::Sway;
+        widget.workspace_backend = WorkspaceBackendType::Auto;
       } else if (*backend == "niri") {
-        validator.fail(*backend_node,
-                       context + ": workspaces backend 'niri' is not implemented yet");
-        return std::nullopt;
+        widget.workspace_backend = WorkspaceBackendType::Niri;
+      } else if (*backend == "sway") {
+        widget.workspace_backend = WorkspaceBackendType::Sway;
       } else {
         validator.fail(*backend_node,
-                       context +
-                           ": key 'backend' must be 'auto' or 'sway'; 'niri' is not implemented "
-                           "yet, got '" +
+                       context + ": key 'backend' must be 'auto', 'niri', or 'sway'; got '" +
                            *backend + "'");
         return std::nullopt;
       }

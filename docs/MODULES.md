@@ -34,7 +34,7 @@ The tray is the second deliberate simplification. Waybar uses
 | Waybar module | obar widget type/name | Data source | Update strategy | Interactions | Notes |
 | --- | --- | --- | --- | --- | --- |
 | `sway/workspaces` | `workspaces` (`type = "workspaces"`) | sway/i3 IPC: `GET_WORKSPACES`, `GET_TREE`, `workspace` and `window` events | Event-driven; no polling | Left click focuses a workspace; scroll focuses previous/next | Implemented for sway; `backend = "auto"`; `show_all_outputs = false`; `format = "{name}"` |
-| `niri/workspaces` | `workspaces` (`type = "workspaces"`) | niri event stream over `NIRI_SOCKET`: workspaces, activation, window, urgency events | Event-driven; persistent socket | Left click focuses a workspace; scroll focuses up/right | Planned; same widget as sway, with semantic scroll actions mapped to niri actions |
+| `niri/workspaces` | `workspaces` (`type = "workspaces"`) | niri event stream over `NIRI_SOCKET`: workspaces, activation, window, urgency events | Event-driven; persistent event and action sockets | Left click focuses a workspace; scroll focuses up/right | Implemented; same widget as sway, with semantic scroll actions mapped to niri actions |
 | `mpris` | `media` (`type = "media"`) | sd-bus MPRIS: player list, `Metadata`, `PlaybackStatus`, `PropertiesChanged` | Event-driven signals; no polling | Left play/pause, middle previous, right next | `format = "{artist} • {title}"`; `max_length = 55`; paused opacity 0.4; stopped hidden |
 | `custom/screenrecording-indicator` | `screenrecording` (`type = "custom"`) | `~/Scripts/indicator-record` | Interval 2 s and `RTMIN+8` signal | Left click runs `~/Scripts/screenrecord` | JSON `text`/`tooltip`/`class`; `active` class uses the danger color; script stays in v1 |
 | `custom/last-updated` | `last-updated` (`type = "custom"`) | `~/Scripts/last-updated-nix` | Interval 1800 s and `RTMIN+8` signal | None in the current config | JSON `text`/`tooltip`/`class`; `ok`/`warning`/`critical` classes; script stays in v1 |
@@ -66,8 +66,9 @@ The tray is the second deliberate simplification. Waybar uses
 ### obar design
 
 - One `workspaces` widget. The current implementation supports
-  `backend = "auto"` and `backend = "sway"`; niri selection is still rejected.
-  If no sway socket exists, the widget renders empty and logs a clear error.
+  `backend = "auto"`, `backend = "niri"`, and `backend = "sway"`. Auto prefers
+  `NIRI_SOCKET`, then `SWAYSOCK`; with neither socket the widget renders empty
+  and the backend stays disabled.
 - `format = "{name}"`; `show_all_outputs = false` is the only accepted value.
 - Click on a workspace focuses it. This is the equivalent of Waybar's
   `on-click = "activate"`. The only accepted `click` value is `"activate"`;
@@ -77,9 +78,10 @@ The tray is the second deliberate simplification. Waybar uses
   or setting it to an empty string disables that scroll direction.
 - Scroll uses semantic actions rather than command strings. The sway backend
   maps `focus-prev`/`focus-next` to workspace activation for the previous/next
-  workspace on the same output. The planned niri backend maps them to
-  `focus-window-or-workspace-up` and `focus-column-right-or-first`. Arbitrary
-  command strings are not accepted.
+  workspace on the same output. The niri backend maps them to
+  `FocusWorkspaceUp`/`FocusWorkspaceDown` (the `focus-workspace-up` and
+  `focus-workspace-down` actions), keeping semantic scrolling consistent across
+  compositors. Arbitrary command strings are not accepted.
 - Styles are explicit fields rather than CSS selectors:
   `active_background`, `active_color`, `occupied_color`, `empty_color`, and an
   optional `urgent_color`.
@@ -88,12 +90,13 @@ The tray is the second deliberate simplification. Waybar uses
 
 niri:
 
-- Persistent socket at `NIRI_SOCKET`; the backend subscribes to the event
-  stream.
-- Initial request for workspaces and windows.
+- Persistent sockets at `NIRI_SOCKET`: one event stream and one for actions.
+  The backend subscribes with `"EventStream"`.
 - Relevant events include workspaces changed, workspace activated, workspace
-  urgency changed, window opened/changed, window closed, and window focus
-  changed.
+  urgency changed, window opened/changed, window closed, and active-window
+  changes. Windows changed provides the initial window set.
+- Reconnect re-reads `NIRI_SOCKET` and keeps the cached snapshot until the
+  replacement event stream arrives.
 - Track workspace id, name, output, active/focused state, urgency, and whether
   it has windows.
 
@@ -544,7 +547,7 @@ corners, per-edge padding, and richer tooltip theming are later work.
 | --- | --- | --- |
 | Bar surface | Bottom/top, height, exclusive zone, spacing, font, left/center/right groups | Animations, auto-hide, margins UI |
 | Multi-monitor and fractional scale | Correct layout and scale-aware text | Per-monitor overrides beyond the basics |
-| Workspaces | Sway auto-backend widget, niri/sway events, click/scroll, active/occupied/empty colors | Niri backend, urgent styling, output filtering UI, workspace icons |
+| Workspaces | niri/sway auto-backend widget, events, click/scroll, active/occupied/empty/urgent colors, focused-output filtering | Workspace icons, selectable-output UI, per-output styling |
 | Clock | `format`, `format_alt`, no seconds, tooltip off | Seconds, timezones, calendar popup |
 | CPU | Usage, 2 s interval, critical 92, click btop, basic tooltip | Per-core tooltip, graphs, history |
 | Temperature | Thermal zone 0, 5 s interval, critical 85, no tooltip | Sensor picker UI, multiple sensors |

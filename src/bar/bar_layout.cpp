@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "render/rect_renderer.h"
-#include "services/compositor/sway_backend.h"
+#include "services/compositor/workspace_backend.h"
 #include "services/network/network_service.h"
 #include "text/text_renderer.h"
 #include "widgets/network.h"
@@ -17,12 +17,12 @@ namespace {
 
 constexpr float kEdgePadding = 8.0F;
 
-std::unique_ptr<Widget> makeWidget(const WidgetConfig& widget, SwayBackend& workspaces,
+std::unique_ptr<Widget> makeWidget(const WidgetConfig& widget, WorkspaceBackend& workspaces,
                                    NetworkService& network) {
   switch (widget.type) {
   case WidgetType::Workspaces:
     return std::make_unique<WorkspacesWidget>(workspaces, widget.workspace_format,
-                                              widget.workspace_scroll_up,
+                                              widget.show_all_outputs, widget.workspace_scroll_up,
                                               widget.workspace_scroll_down);
   case WidgetType::Network:
     return std::make_unique<NetworkWidget>(
@@ -33,7 +33,8 @@ std::unique_ptr<Widget> makeWidget(const WidgetConfig& widget, SwayBackend& work
 }
 
 std::vector<std::unique_ptr<Widget>> buildSection(const std::vector<std::string>& names,
-                                                  const Config& config, SwayBackend& workspaces,
+                                                  const Config& config,
+                                                  WorkspaceBackend& workspaces,
                                                   NetworkService& network) {
   std::vector<std::unique_ptr<Widget>> widgets;
   widgets.reserve(names.size());
@@ -51,7 +52,7 @@ std::vector<std::unique_ptr<Widget>> buildSection(const std::vector<std::string>
 
 } // namespace
 
-BarLayout::BarLayout(const Config& config, SwayBackend& workspaces, NetworkService& network)
+BarLayout::BarLayout(const Config& config, WorkspaceBackend& workspaces, NetworkService& network)
     : config_(config), left_(buildSection(config.bar.modules_left, config, workspaces, network)),
       center_(buildSection(config.bar.modules_center, config, workspaces, network)),
       right_(buildSection(config.bar.modules_right, config, workspaces, network)) {}

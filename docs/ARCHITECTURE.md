@@ -121,8 +121,10 @@ obar/
 │   │   ├── tray.{h,cpp}
 │   │   ├── custom_command.{h,cpp}
 │   │   └── compositor/
-│   │       ├── compositor_platform.{h,cpp}
+│   │       ├── workspace_backend.h
 │   │       ├── niri_backend.{h,cpp}
+│   │       ├── niri_ipc.{h,cpp}
+│   │       ├── niri_state.{h,cpp}
 │   │       └── sway_backend.{h,cpp}
 │   ├── config/
 │   │   ├── config.{h,cpp}
@@ -169,8 +171,8 @@ protocol code or Tide source is committed.
    platform. Bind `wp_fractional_scale_manager_v1`, `wp_viewporter`, and
    `xdg_wm_base` when advertised.
 5. Initialize EGL/GLES, the renderer, text, and the service set.
-6. Detect the compositor backend (niri or sway), then create one bar surface
-   per selected output.
+6. Select the workspace backend from config (`auto`, `niri`, or `sway`), then
+   create one bar surface per selected output.
 7. Enter the main loop. Run until `SIGINT`/`SIGTERM`.
 
 Startup instrumentation records timestamps for the first mapped/painted frame;
@@ -245,7 +247,7 @@ reaped.
 ### 4.1 Globals and surfaces
 
 The platform layer is protocol transport only. Compositor-specific behavior is
-not added here; it belongs in `CompositorPlatform`.
+not added here; it belongs in the workspace backend.
 
 - Bind `wl_compositor`, `wl_output`, `wl_seat`, `zwlr_layer_shell_v1`,
   `wp_fractional_scale_manager_v1`, `wp_viewporter`, and `xdg_wm_base` when
@@ -454,7 +456,7 @@ never poll in `draw`.
 | `MPRIS` | `sd-bus` player discovery and properties | Active player, artist/title, playback state |
 | `Tray` | StatusNotifierWatcher/Item; DBusMenu later | Icons, activate, and drawer items in v1; DBusMenu menus in Phase 5 |
 | `CustomCommand` | `fork`/`exec`, pipes, `signalfd` | `text`, `tooltip`, `class` or plain text |
-| `CompositorPlatform` | Native Niri IPC or Sway IPC | Workspaces, output filtering, activate/scroll actions |
+| `WorkspaceBackend` | Native Niri IPC or Sway IPC | Workspaces, output filtering, activate/scroll actions |
 
 Data flow rules:
 
@@ -471,21 +473,26 @@ Data flow rules:
 
 ### 8.1 Compositor backends
 
-`CompositorPlatform` is the only place that knows compositor details.
+`WorkspaceBackend` is the only place that knows compositor details. The
+application selects one implementation from the first referenced workspaces
+widget: explicit `backend = "niri"` or `"sway"`, otherwise `auto`, which prefers
+`NIRI_SOCKET` and then `SWAYSOCK`. With neither socket and no explicit backend,
+workspaces are disabled while the bar still renders.
 
-- Detection uses the compositor's socket/environment, with no per-call command
-  spawning. Unsupported compositors log a warning; workspace functionality is
-  disabled, but the bar can still render.
-- **Niri:** one persistent event-stream socket; stateless request/reply for
-  actions; reconnect with bounded backoff after stream reset. Workspace and
-  output details stay inside `niri_backend.cpp`.
+- **Niri:** two persistent non-blocking Unix sockets, one for the event stream
+  and one for actions. The stream is subscribed with `"EventStream"\n`;
+  workspace/window events update a cached snapshot. Actions use request/reply
+  with one outstanding request, coalesced up/down scroll while one is pending,
+  and queued clicks. Reconnect uses bounded 1s..30s backoff, re-reads
+  `NIRI_SOCKET`, and keeps the cached snapshot until replacement. Workspace
+  details stay inside `niri_state.cpp`; wiring stays in `niri_backend.cpp`.
 - **Sway:** native i3/sway IPC, subscribing to `workspace` and `window` events.
   Commands use the IPC `run` request, not a shell process.
 - Workspace activation and scroll are built-in widget actions backed by this
   interface. They are not implemented by shelling out to `niri msg` or `swaymsg`
   on every click.
-- Widgets receive workspace snapshots filtered by output; they never include
-  compositor headers.
+- Widgets receive workspace snapshots filtered to the focused output when
+  `show_all_outputs = false`; they never include compositor headers.
 
 ### 8.2 Custom commands
 
@@ -642,7 +649,8 @@ Validation and reload:
 - Custom-command JSON parsing, size limits, and malformed input.
 - Text layout keys, glyph cache invalidation, and measurement stability.
 - Bar layout: section spacing, center collision, hidden widgets, scale changes.
-- Compositor event parsing using recorded JSON/IPC fixtures.
+- Compositor event parsing using recorded JSON/IPC fixtures, including niri
+  workspace/window events, snapshot mapping, and request/reply strings.
 
 ### Golden configuration tests
 

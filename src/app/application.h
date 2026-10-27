@@ -12,7 +12,7 @@
 #include "platform/wayland/wayland_backend.h"
 #include "render/egl_renderer.h"
 #include "render/rect_renderer.h"
-#include "services/compositor/sway_backend.h"
+#include "services/compositor/workspace_backend.h"
 #include "services/network/network_service.h"
 #include "text/text_renderer.h"
 
@@ -44,7 +44,7 @@ private:
   WaylandBackend backend_;
   Config config_;
   Bar bar_;
-  SwayBackend compositor_;
+  std::unique_ptr<WorkspaceBackend> workspaces_;
   NetworkService network_;
   std::unique_ptr<BarLayout> layout_;
   std::vector<PollSource*> poll_sources_;

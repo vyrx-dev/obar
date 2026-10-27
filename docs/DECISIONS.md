@@ -120,8 +120,9 @@ makes idle behavior predictable and keeps memory bounded.
 `niri msg` or `swaymsg` for every update is slow, noisy, and hard to make
 reliable. Noctalia isolates compositor behavior behind a platform interface.
 
-**Decision.** Support niri and sway only. `CompositorPlatform` selects a native
-backend: a persistent niri event-stream socket with request/reply for actions,
+**Decision.** Support niri and sway only. `WorkspaceBackend` abstracts a native
+backend selected by the application from config (`auto`, `niri`, or `sway`):
+persistent niri event-stream and action sockets with request/reply for actions,
 or the sway/i3 IPC with workspace/window subscriptions. Workspace data and
 actions never leak compositor protocol details into widgets.
 

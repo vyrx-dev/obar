@@ -16,6 +16,9 @@ struct Workspace {
   bool urgent = false;
   std::string output;
   std::uint32_t window_count = 0;
+  std::uint64_t id = 0;
+
+  [[nodiscard]] bool operator==(const Workspace&) const = default;
 
   [[nodiscard]] WorkspaceState state() const {
     if (urgent) {

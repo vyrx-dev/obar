@@ -1,18 +1,19 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "services/compositor/workspace.h"
 #include "ui/widget.h"
 
 namespace obar {
 
-class SwayBackend;
+class WorkspaceBackend;
 
 class WorkspacesWidget : public Widget {
 public:
-  WorkspacesWidget(SwayBackend& backend, std::string format, WorkspaceScrollAction scroll_up,
-                   WorkspaceScrollAction scroll_down);
+  WorkspacesWidget(WorkspaceBackend& backend, std::string format, bool show_all_outputs,
+                   WorkspaceScrollAction scroll_up, WorkspaceScrollAction scroll_down);
 
   [[nodiscard]] float measure(TextRenderer& text) const override;
   void draw(const WidgetContext& context, float x) const override;
@@ -21,9 +22,11 @@ public:
 
 private:
   [[nodiscard]] const Workspace* workspaceAt(float local_x, TextRenderer& text) const;
+  [[nodiscard]] std::vector<const Workspace*> visibleWorkspaces() const;
 
-  SwayBackend& backend_;
+  WorkspaceBackend& backend_;
   std::string format_;
+  bool show_all_outputs_ = false;
   WorkspaceScrollAction scroll_up_;
   WorkspaceScrollAction scroll_down_;
 };

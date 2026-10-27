@@ -10,12 +10,12 @@ namespace obar {
 
 class NetworkService;
 class RectRenderer;
-class SwayBackend;
 class TextRenderer;
+class WorkspaceBackend;
 
 class BarLayout {
 public:
-  BarLayout(const Config& config, SwayBackend& workspaces, NetworkService& network);
+  BarLayout(const Config& config, WorkspaceBackend& workspaces, NetworkService& network);
 
   void measure(TextRenderer& text);
   void draw(TextRenderer& text, RectRenderer* rect, int viewport_width, int viewport_height);

@@ -8,10 +8,13 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <utility>
 
 #include "bar/bar_layout.h"
+#include "services/compositor/niri_backend.h"
+#include "services/compositor/sway_backend.h"
 
 namespace obar {
 
@@ -32,6 +35,44 @@ bool referencesWidgetType(const Config& config, WidgetType type) {
     }
   }
   return false;
+}
+
+const WidgetConfig* firstWorkspaceWidget(const Config& config) {
+  const std::vector<std::string>* sections[] = {
+      &config.bar.modules_left,
+      &config.bar.modules_center,
+      &config.bar.modules_right,
+  };
+  for (const std::vector<std::string>* section : sections) {
+    for (const std::string& name : *section) {
+      const auto iterator = config.widgets.find(name);
+      if (iterator != config.widgets.end() && iterator->second.type == WidgetType::Workspaces) {
+        return &iterator->second;
+      }
+    }
+  }
+  return nullptr;
+}
+
+std::unique_ptr<WorkspaceBackend> makeWorkspaceBackend(WorkspaceBackendType type) {
+  switch (type) {
+  case WorkspaceBackendType::Niri:
+    return std::make_unique<NiriBackend>();
+  case WorkspaceBackendType::Sway:
+    return std::make_unique<SwayBackend>();
+  case WorkspaceBackendType::Auto: {
+    const char* niri_socket = std::getenv("NIRI_SOCKET");
+    if (niri_socket != nullptr && *niri_socket != '\0') {
+      return std::make_unique<NiriBackend>();
+    }
+    const char* sway_socket = std::getenv("SWAYSOCK");
+    if (sway_socket != nullptr && *sway_socket != '\0') {
+      return std::make_unique<SwayBackend>();
+    }
+    return std::make_unique<DisabledWorkspaceBackend>();
+  }
+  }
+  return std::make_unique<DisabledWorkspaceBackend>();
 }
 
 int networkInterval(const Config& config) {
@@ -106,8 +147,15 @@ bool Application::initialize() {
   const bool network_referenced = referencesWidgetType(config_, WidgetType::Network);
 
   if (workspaces_referenced) {
-    registerPollSource(&compositor_);
-    compositor_.initialize([this] { workspaces_dirty_ = true; });
+    const WidgetConfig* workspace_widget = firstWorkspaceWidget(config_);
+    const WorkspaceBackendType type = workspace_widget != nullptr
+                                          ? workspace_widget->workspace_backend
+                                          : WorkspaceBackendType::Auto;
+    workspaces_ = makeWorkspaceBackend(type);
+    registerPollSource(workspaces_.get());
+    workspaces_->initialize([this] { workspaces_dirty_ = true; });
+  } else {
+    workspaces_ = std::make_unique<DisabledWorkspaceBackend>();
   }
 
   if (network_referenced) {
@@ -115,7 +163,7 @@ bool Application::initialize() {
     network_.initialize([this] { network_dirty_ = true; }, networkInterval(config_));
   }
 
-  layout_ = std::make_unique<BarLayout>(config_, compositor_, network_);
+  layout_ = std::make_unique<BarLayout>(config_, *workspaces_, network_);
   workspaces_dirty_ = workspaces_referenced;
   network_dirty_ = network_referenced;
   return true;
@@ -387,7 +435,10 @@ int Application::eventLoop() {
 
 void Application::shutdown() {
   layout_.reset();
-  compositor_.shutdown();
+  if (workspaces_) {
+    workspaces_->shutdown();
+    workspaces_.reset();
+  }
   network_.shutdown();
   poll_sources_.clear();
   text_renderer_.reset();

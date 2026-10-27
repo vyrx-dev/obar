@@ -265,8 +265,8 @@ danger = "#0a0b0c"
               "referenced more than once", "duplicate module reference rejected");
   expectError("[bar.main]\n[widget.clock]\ntype = \"clock\"\n",
               "supported types are 'workspaces' and 'network'", "unsupported widget type rejected");
-  expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nbackend = \"niri\"\n",
-              "not implemented yet", "niri backend rejected");
+  expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nbackend = \"hyprland\"\n",
+              "must be 'auto', 'niri', or 'sway'", "invalid workspace backend rejected");
   expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nshow_all_outputs = true\n",
               "not implemented yet", "show_all_outputs true rejected");
   expectError("[bar.main]\n[widget.network]\ntype = \"network\"\ninterval = 0\n",
@@ -278,6 +278,19 @@ danger = "#0a0b0c"
       "supports no tokens", "token in disconnected format rejected");
   expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nformat = \"{id}\"\n",
               "only supports the value", "bad workspaces format rejected");
+
+  {
+    const obar::ConfigResult result = obar::parseConfig(
+        "[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nbackend = \"niri\"\n",
+        "test.toml");
+    expect(result.ok(), "niri backend parses");
+    if (result.config) {
+      const auto workspaces = result.config->widgets.find("workspaces");
+      expect(workspaces != result.config->widgets.end() &&
+                 workspaces->second.workspace_backend == obar::WorkspaceBackendType::Niri,
+             "niri backend selected");
+    }
+  }
 
   {
     const obar::ConfigResult result =

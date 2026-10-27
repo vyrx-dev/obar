@@ -102,6 +102,9 @@ set(OBAR_SOURCES
   src/render/egl_renderer.cpp
   src/render/rect_renderer.cpp
   src/render/shader_program.cpp
+  src/services/compositor/niri_backend.cpp
+  src/services/compositor/niri_ipc.cpp
+  src/services/compositor/niri_state.cpp
   src/services/compositor/sway_backend.cpp
   src/services/compositor/sway_ipc.cpp
   src/services/compositor/sway_workspace_parser.cpp
@@ -180,3 +183,13 @@ add_executable(obar_workspace_actions_tests
 target_include_directories(obar_workspace_actions_tests PRIVATE src)
 target_compile_options(obar_workspace_actions_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME workspace_actions COMMAND obar_workspace_actions_tests)
+
+add_executable(obar_niri_state_tests
+  tests/unit/niri_state_test.cpp
+  src/services/compositor/niri_state.cpp
+  src/services/compositor/niri_ipc.cpp
+)
+target_include_directories(obar_niri_state_tests PRIVATE src)
+target_link_libraries(obar_niri_state_tests PRIVATE ${YYJSON_TARGET})
+target_compile_options(obar_niri_state_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME niri_state COMMAND obar_niri_state_tests)

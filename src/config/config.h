@@ -40,13 +40,13 @@ struct BarConfig {
 };
 
 enum class WidgetType { Workspaces, Network };
-enum class WorkspaceBackend { Auto, Sway };
+enum class WorkspaceBackendType { Auto, Niri, Sway };
 enum class WorkspaceScrollAction { None, FocusPrev, FocusNext };
 
 struct WidgetConfig {
   std::string name;
   WidgetType type = WidgetType::Workspaces;
-  WorkspaceBackend workspace_backend = WorkspaceBackend::Auto;
+  WorkspaceBackendType workspace_backend = WorkspaceBackendType::Auto;
   std::string workspace_format = "{name}";
   bool show_all_outputs = false;
   WorkspaceScrollAction workspace_scroll_up = WorkspaceScrollAction::None;

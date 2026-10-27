@@ -9,40 +9,37 @@
 #include <string_view>
 #include <vector>
 
-#include "app/poll_source.h"
-#include "services/compositor/workspace.h"
+#include "services/compositor/workspace_backend.h"
 
 namespace obar {
 
 struct SwayIpcFrame;
 
-class SwayBackend : public PollSource {
+class SwayBackend : public WorkspaceBackend {
 public:
-  using ChangeCallback = std::function<void()>;
-
   SwayBackend() = default;
   ~SwayBackend() override;
 
   SwayBackend(const SwayBackend&) = delete;
   SwayBackend& operator=(const SwayBackend&) = delete;
 
-  bool initialize(ChangeCallback callback);
-  void shutdown();
+  bool initialize(ChangeCallback callback) override;
+  void shutdown() override;
 
   [[nodiscard]] std::size_t pollSourceCount() const override;
   [[nodiscard]] int pollFd(std::size_t index) const override;
   [[nodiscard]] short pollEvents(std::size_t index) const override;
   void dispatch(std::size_t index, short revents) override;
 
-  [[nodiscard]] const std::vector<Workspace>& workspaces() const {
+  [[nodiscard]] const std::vector<Workspace>& workspaces() const override {
     return workspaces_;
   }
-  [[nodiscard]] bool connected() const {
+  [[nodiscard]] bool connected() const override {
     return connected_;
   }
 
-  bool activateWorkspace(const Workspace& workspace);
-  bool focusAdjacentWorkspace(bool forward);
+  bool activateWorkspace(const Workspace& workspace) override;
+  bool focusAdjacentWorkspace(bool forward) override;
 
 private:
   enum class CommandPhase { Idle, AwaitWorkspaces, AwaitTree, AwaitRunCommand };
