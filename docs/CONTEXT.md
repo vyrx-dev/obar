@@ -17,12 +17,13 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 ## 2. Current status
 
 As of 2026-10-27: **research and design are complete; steps 1A, 1B, 1C, 1D,
-1E, 1F, and 1G plus niri workspaces, the clock, and the system widgets are
-complete, including the 1B review-hardening fixes, the 1D IPC fixes, the 1E
-network hardening fixes, the 1F config/layout fixes, the 1G pointer input plus
-workspace click/scroll work, the niri event/action socket backend, the clock
-format/service/widget, and the CPU/temperature/memory/disk widgets with their
-config and application wiring.**
+1E, 1F, and 1G plus niri workspaces, the clock, the system widgets, and the
+volume widget are complete, including the 1B review-hardening fixes, the 1D IPC
+fixes, the 1E network hardening fixes, the 1F config/layout fixes, the 1G
+pointer input plus workspace click/scroll work, the niri event/action socket
+backend, the clock format/service/widget, the CPU/temperature/memory/disk
+widgets, and the libpulse volume service/widget with their config and
+application wiring.**
 The Nix dev shell, CMake skeleton, protocol generation, and a Wayland
 layer-shell bar now exist. The bar connects to Wayland, creates one
 bottom-anchored 28px layer surface on the top layer with an exclusive zone, and
@@ -114,6 +115,14 @@ when a clock widget is referenced. `ClockWidget` formats local time with the
 configured `format` in the foreground color. Config accepts `format`,
 `format_alt`, and `tooltip = false`.
 
+The volume widget is **complete** for its approved scope. `VolumeService` uses
+libpulse against the default output sink, subscribes to sink and server
+changes, and drives a 500 ms non-blocking `prepare`/`poll`/`dispatch` pump
+because libpulse does not expose its fds through the bar's poll interface. It
+retries after context failure, renders `--` when unavailable, and adjusts the
+configured step immediately on scroll. Config accepts `format`, `format_muted`,
+and `scroll_step`; click actions, tooltips, and input volume remain deferred.
+
 The system widgets are **complete**. `src/services/system` provides template
 formatting/validation (`formatTemplate`, `validateTemplate`, `formatFixed`, and
 `formatPrecision`), `/proc/stat` CPU totals and usage deltas, `/proc/meminfo`
@@ -128,10 +137,10 @@ unreadable). Config validates the four types, interval/threshold/thermal-zone
 ranges, format tokens, and the non-empty disk path. The application registers
 one shared sampler only when a system widget is referenced, uses the minimum
 configured interval, selects the first temperature widget's thermal zone, and
-deduplicates disk paths. Hot reload, tooltips, bandwidth rates, the remaining
-modules, multi-output display, fractional-scale handling, GL clipping/scissor,
-per-widget padding/margins, network click, and hover styling are still
-missing.
+deduplicates disk paths. Hot reload, tooltips, bandwidth rates, volume click
+actions, the remaining modules, multi-output display, fractional-scale
+handling, GL clipping/scissor, per-widget padding/margins, network click, and
+hover styling are still missing.
 Phase 1 items such as logging, the single-instance lock, lint targets, and
 sanitizer presets remain pending. Inbuilt module settings are a later request
 and are not designed or implemented in this step.
@@ -293,9 +302,10 @@ covers only remaining per-widget tokens and validation details.
 ## 6. Current single next step
 
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
-workspaces, the clock, and the CPU/temperature/memory/disk system widgets are
-complete. The next module step is media, custom commands, volume, battery, and
-tray; hot reload and tooltips remain pending.** Future work must not assume hot
+workspaces, the clock, the CPU/temperature/memory/disk system widgets, and the
+volume widget are complete. The next module step is media, custom commands,
+battery, and tray; hot reload, volume click actions, and tooltips remain
+pending.** Future work must not assume hot
 reload, bandwidth rates, tooltips, GL clipping/scissor, per-widget
 padding/margins, or fractional scaling already exist.
 
@@ -303,7 +313,7 @@ Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), 1D (sway
 workspaces plus the 1D IPC fixes), 1E (network/WiFi plus the 1E hardening
 fixes), 1F (TOML config plus bar layout plus the 1F fixes), 1G (pointer
 input plus workspace click/scroll), niri workspaces, the clock, the system
-module core, and the system widgets are complete.
+module core, the system widgets, and the volume widget are complete.
 The clock was verified with configure/build, `ctest` (8 tests), and a 3-second
 live niri smoke run that exited 0. The system widgets were verified with
 configure/build, `ctest` (10 tests: `format_template` and `system_stats` plus
@@ -568,6 +578,15 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-27 — Volume widget — status: complete. Added libpulse default-output
+  sink support with mute/volume snapshots, server/sink subscriptions, a 500 ms
+  non-blocking mainloop pump fallback, and retry after context failure. Added a
+  pure format helper and test target, config `type = "volume"` with `format`,
+  `format_muted`, and `scroll_step`, a scroll widget, application/layout wiring,
+  runnable and target examples, and documentation. Build and `ctest` pass
+  (11 tests); clang-format is clean; a 3-second live niri smoke run exited 0.
+  Click actions, tooltips, input volume, and settings UI remain deferred.
 
 - 2026-10-27 — System widgets — status: complete. Added `src/widgets/system`
   with CPU, temperature, memory, and disk widgets and `formatPrecision`

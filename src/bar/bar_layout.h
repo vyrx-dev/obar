@@ -12,12 +12,13 @@ class NetworkService;
 class RectRenderer;
 class SystemMonitorService;
 class TextRenderer;
+class VolumeService;
 class WorkspaceBackend;
 
 class BarLayout {
 public:
   BarLayout(const Config& config, WorkspaceBackend& workspaces, NetworkService& network,
-            SystemMonitorService& system);
+            SystemMonitorService& system, VolumeService& volume);
 
   void measure(TextRenderer& text);
   void draw(TextRenderer& text, RectRenderer* rect, int viewport_width, int viewport_height);

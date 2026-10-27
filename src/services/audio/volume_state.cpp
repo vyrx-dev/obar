@@ -1,0 +1,43 @@
+#include "services/audio/volume_state.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+namespace obar {
+
+namespace {
+
+std::string replaceToken(std::string_view format, std::string_view token, std::string_view value) {
+  std::string output;
+  output.reserve(format.size());
+  std::size_t position = 0;
+  for (;;) {
+    const std::size_t found = format.find(token, position);
+    if (found == std::string_view::npos) {
+      output.append(format.substr(position));
+      break;
+    }
+    output.append(format.substr(position, found - position));
+    output.append(value);
+    position = found + token.size();
+  }
+  return output;
+}
+
+} // namespace
+
+std::string formatVolumeText(const VolumeSnapshot& snapshot, std::string_view format,
+                             std::string_view muted_format) {
+  const std::string_view selected = snapshot.muted ? muted_format : format;
+  const std::string volume_text =
+      snapshot.available ? std::to_string(std::clamp(snapshot.volume, 0, 100)) : std::string("--");
+  const std::string_view muted_text =
+      snapshot.muted ? std::string_view("muted") : std::string_view("false");
+
+  std::string output = replaceToken(selected, "{volume}", volume_text);
+  return replaceToken(output, "{muted}", muted_text);
+}
+
+} // namespace obar

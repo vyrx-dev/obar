@@ -1,7 +1,8 @@
 # Modules: Waybar to obar mapping
 
 Status: design draft plus current implementation notes. The implemented
-widgets are `workspaces` (niri/sway), `network`, and `clock`. This document maps the current
+widgets are `workspaces` (niri/sway), `network`, `clock`, `cpu`, `temperature`,
+`memory`, `disk`, and `volume`. This document maps the current
 Waybar 0.15.0 configuration in `~/.config/waybar/` to the `obar` widget model.
 It is a behavior and data-source specification, not a promise of Waybar
 compatibility.
@@ -43,7 +44,7 @@ The tray is the second deliberate simplification. Waybar uses
 | `memory` | `memory` (`type = "memory"`) | `/proc/meminfo` through the shared sampler | Interval 2 s; coalesced | Left click runs `foot -e btop` | Used/total in GiB; explicit tooltip format |
 | `disk` | `disk` (`type = "disk"`) | `statvfs` on `/` | Interval 30 s | Left click runs `foot -e btop` | Used percentage and free/total tooltip |
 | `network` | `network` (`type = "network"`) | NetworkManager D-Bus plus `/proc/net/dev` for rates | Interval 3 s plus NetworkManager signals | Left click runs `foot -e wifitui` | Wi-Fi, Ethernet, disconnected formats; bandwidth tooltip |
-| `pulseaudio` | `volume` (`type = "volume"`) | libpulse against the PipeWire/PulseAudio server | Event-driven sink/volume/mute events | Left `wiremix`, right `pamixer -t`, scroll 5% | Muted format; tooltip; no per-application mixer |
+| `pulseaudio` | `volume` (`type = "volume"`) | libpulse against the PipeWire/PulseAudio server | Sink/server subscriptions with a 500 ms non-blocking mainloop pump; reconnect after failure | Scroll adjusts by the configured step; click actions deferred | Muted format; no tooltip; no per-application mixer |
 | `battery` | `battery` (`type = "battery"`) | UPower over sd-bus | Event-driven UPower signals; 5 s fallback | Left click runs `~/Scripts/power-profile-menu` | Warning 20, critical 10; power tooltip; charging color |
 | `clock` | `clock` (`type = "clock"`) | System local time | Aligned to the next minute; no seconds | None in the current config | `format = "{:%H:%M}"`; `format_alt = "{:%a, %d %b %Y}"`; `tooltip = false` |
 | `tray` | `tray` (`type = "tray"`) | StatusNotifierItem over sd-bus; DBusMenu in Phase 5 | Event-driven SNI signals | Left click activates; chevron toggles drawer; right-click DBusMenu menus are Phase 5 and a known v1 limitation | `icon_size = 12`; `spacing = 4`; `drawer = true`; `drawer_glyph = "❮"` |
@@ -398,17 +399,21 @@ Current Waybar behavior:
 obar mapping:
 
 - Use libpulse against the default output sink. PipeWire's PulseAudio
-  compatibility server is the expected backend. The draft sets
-  `device = "output"`; input volume is later.
-- Subscribe to sink volume and mute events; no polling is required in the normal
-  case. A slow fallback poll can be added if a server does not emit events.
+  compatibility server is the expected backend. Input volume is later work.
+- The implemented service subscribes to sink and server changes. Because
+  libpulse's mainloop does not expose its descriptors through the bar's poll
+  interface, a 500 ms `timerfd` drives a non-blocking
+  `prepare`/`poll`/`dispatch` pump. This also acts as a reconnect fallback.
 - Display volume as an integer percentage and show `format_muted` when muted.
-- Scroll changes volume by 5 percentage points per step.
-- Left click runs `foot -e wiremix`; right click runs `pamixer -t` as configured.
-  These external tools remain the user's choice.
-- Tooltip uses `vol {volume}%`.
-- If the audio server is unavailable, show a disabled state and log it. No
-  per-application mixer in v1.
+  Implemented tokens are `{volume}` and `{muted}`; `{muted}` renders `muted`
+  or `false`, and `{volume}` renders `--` when the server is unavailable.
+- Scroll changes volume by `scroll_step` percentage points per step (default 5,
+  range 1-100).
+- Left click, right click, tooltips, `device`, styling, and padding are not
+  implemented yet. The target interaction is left click `foot -e wiremix` and
+  right click `pamixer -t`; these external tools remain the user's choice.
+- If the audio server is unavailable, the widget shows the disabled `--` state,
+  logs once, and retries after about 5 seconds. No per-application mixer in v1.
 
 ### Battery
 
@@ -486,7 +491,7 @@ or replaced with `--`, depending on the widget.
 | `memory` | `{used}`, `{total}`, `{percentage_used}`, `{percentage_free}` | GiB values; percentage tokens are integers |
 | `disk` | `{used}`, `{total}`, `{percentage_used}`, `{percentage_free}` | GiB values for used/total; percentages are integers |
 | `network` | `{essid}`, `{ifname}`, `{frequency}`, `{bandwidthDownBytes}`, `{bandwidthUpBytes}` | Frequency in GHz; bandwidth tokens render a humanized rate |
-| `volume` | `{volume}`, `{muted}` | Integer percent; `{muted}` is a boolean-like token |
+| `volume` | `{volume}`, `{muted}` | Integer percent (`--` when unavailable); `{muted}` is `muted` or `false` |
 | `battery` | `{capacity}`, `{power}`, `{state}` | Capacity percent; power in watts with one decimal |
 | `clock` | `strftime` tokens | `{:%H:%M}` style |
 
@@ -556,7 +561,7 @@ corners, per-edge padding, and richer tooltip theming are later work.
 | Memory | Used/total GiB, 2 s interval, click btop, tooltip | Swap, per-process detail |
 | Disk | One path, 30 s interval, percentage, free/total tooltip, click btop | Mount list, multiple disks |
 | Network | Wi-Fi/Ethernet/disconnected, SSID/interface, rates, 3 s interval, click wifitui, tooltip | VPN/cellular, backend fallback, interface picker |
-| Volume | Output volume/mute, scroll 5, click wiremix, right-click pamixer, tooltip | Per-application mixer, input volume |
+| Volume | Output volume/mute, configurable scroll step, muted format, reconnect | Click wiremix, right-click pamixer, tooltips, per-application mixer, input volume |
 | Battery | Capacity, state, power tooltip, thresholds, colors, click power menu | Multiple batteries, charge limits |
 | Media | Artist/title, paused opacity, stopped hidden, max length 55, click/middle/right actions | Album art, title scrolling, player picker |
 | Custom widgets | `exec`, interval, JSON/plain, `{text}`, tooltip, class/state, signal refresh, clicks | Native screen-recording and last-updated widgets |

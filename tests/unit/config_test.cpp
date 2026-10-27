@@ -263,9 +263,9 @@ danger = "#0a0b0c"
   expectError("[bar.main]\nmodules_left = [\"workspaces\"]\nmodules_right = [\"workspaces\"]\n"
               "[widget.workspaces]\ntype = \"workspaces\"\n",
               "referenced more than once", "duplicate module reference rejected");
-  expectError("[bar.main]\n[widget.volume]\ntype = \"volume\"\n",
+  expectError("[bar.main]\n[widget.battery]\ntype = \"battery\"\n",
               "supported types are 'workspaces', 'network', 'clock', 'cpu', 'temperature', "
-              "'memory', and 'disk'",
+              "'memory', 'disk', and 'volume'",
               "unsupported widget type rejected");
   expectError("[bar.main]\n[widget.cpu]\ntype = \"cpu\"\ntooltip = true\n", "unknown key 'tooltip'",
               "unknown cpu key rejected");
@@ -358,6 +358,9 @@ tooltip = false
     expect(clock.disk_format == "disk {percentage_used}%", "default disk format");
     expect(clock.disk_path == "/", "default disk path");
     expect(clock.disk_interval == 30, "default disk interval");
+    expect(clock.volume_format == "vol {volume}%", "default volume format");
+    expect(clock.volume_format_muted == "vol muted", "default volume muted format");
+    expect(clock.volume_scroll_step == 5, "default volume scroll step");
   }
 
   {
@@ -434,6 +437,46 @@ interval = 45
     }
   }
 
+  {
+    const obar::ConfigResult result = obar::parseConfig(
+        R"TOML(
+[bar.main]
+modules_right = ["volume"]
+
+[widget.volume]
+type = "volume"
+format = "vol {volume}%"
+format_muted = "muted {muted}"
+scroll_step = 10
+)TOML",
+        "test.toml");
+    expect(result.ok(), "volume config parses");
+    if (result.config) {
+      const auto volume = result.config->widgets.find("volume");
+      expect(volume != result.config->widgets.end() &&
+                 volume->second.type == obar::WidgetType::Volume,
+             "volume widget type");
+      if (volume != result.config->widgets.end()) {
+        expect(volume->second.volume_format == "vol {volume}%", "volume format");
+        expect(volume->second.volume_format_muted == "muted {muted}", "volume muted format");
+        expect(volume->second.volume_scroll_step == 10, "volume scroll step");
+      }
+    }
+  }
+
+  expectError("[bar.main]\n[widget.volume]\ntype = \"volume\"\nformat = \"{level}\"\n",
+              "unknown token '{level}'", "bad volume format token rejected");
+  expectError("[bar.main]\n[widget.volume]\ntype = \"volume\"\nformat_muted = \"{volume\"\n",
+              "unmatched '{'", "unterminated volume muted format rejected");
+  expectError("[bar.main]\n[widget.volume]\ntype = \"volume\"\nscroll_step = 0\n",
+              "'scroll_step' must be between 1 and 100", "bad volume scroll step rejected");
+  expectError("[bar.main]\n[widget.volume]\ntype = \"volume\"\nscroll_step = 101\n",
+              "'scroll_step' must be between 1 and 100", "large volume scroll step rejected");
+  expectError("[bar.main]\n[widget.volume]\ntype = \"volume\"\nclick = \"toggle-mute\"\n",
+              "unknown key 'click'", "unsupported volume click rejected");
+  expectError("[bar.main]\n[widget.volume]\ntype = \"volume\"\nformat = \"volume }\"\n",
+              "unmatched '}'", "stray volume format brace rejected");
+
   expectError("[bar.main]\n[widget.clock]\ntype = \"clock\"\ntooltip = true\n",
               "not implemented yet", "clock tooltip true rejected");
   expectError("[bar.main]\n[widget.clock]\ntype = \"clock\"\nformat = \"\"\n", "must not be empty",
@@ -493,7 +536,7 @@ interval = 45
     if (result.config) {
       expect(result.config->bar.height == 28, "example height");
       expect(result.config->bar.position == obar::BarPosition::Bottom, "example position");
-      expect(result.config->widgets.size() == 7, "example widget count");
+      expect(result.config->widgets.size() == 8, "example widget count");
     }
   }
 

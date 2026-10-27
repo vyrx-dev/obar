@@ -1,7 +1,7 @@
 # Runnable obar configuration for the current binary. It uses only the
-# implemented workspaces, cpu, temperature, memory, disk, network, and clock
-# widgets. The full target module set is documented in examples/full.toml and
-# is not accepted until the remaining widgets land.
+# implemented workspaces, cpu, temperature, memory, disk, network, volume, and
+# clock widgets. The full target module set is documented in examples/full.toml
+# and is not accepted until the remaining widgets land.
 
 [bar.main]
 position = "bottom"
@@ -13,7 +13,7 @@ font = "Inter"
 font_size = 11
 modules_left = ["workspaces"]
 modules_center = []
-modules_right = ["cpu", "temperature", "memory", "disk", "network", "clock"]
+modules_right = ["cpu", "temperature", "memory", "disk", "network", "volume", "clock"]
 
 [colors]
 background = "#121212"
@@ -57,6 +57,12 @@ type = "disk"
 format = "disk {percentage_used}%"
 path = "/"
 interval = 30
+
+[widget.volume]
+type = "volume"
+format = "vol {volume}%"
+format_muted = "vol muted"
+scroll_step = 5
 
 [widget.network]
 type = "network"

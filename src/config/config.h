@@ -39,7 +39,7 @@ struct BarConfig {
   Color network_disconnected = theme::danger;
 };
 
-enum class WidgetType { Workspaces, Network, Clock, Cpu, Temperature, Memory, Disk };
+enum class WidgetType { Workspaces, Network, Clock, Cpu, Temperature, Memory, Disk, Volume };
 enum class WorkspaceBackendType { Auto, Niri, Sway };
 enum class WorkspaceScrollAction { None, FocusPrev, FocusNext };
 
@@ -70,6 +70,9 @@ struct WidgetConfig {
   std::string disk_format = "disk {percentage_used}%";
   std::string disk_path = "/";
   std::uint32_t disk_interval = 30;
+  std::string volume_format = "vol {volume}%";
+  std::string volume_format_muted = "vol muted";
+  int volume_scroll_step = 5;
 };
 
 struct Config {

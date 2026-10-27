@@ -246,6 +246,49 @@ bool validateFormat(std::string_view format, std::string_view widget_name, std::
   return true;
 }
 
+bool validateTokenFormat(std::string_view format, std::string_view widget_name,
+                         std::string_view key,
+                         std::initializer_list<std::string_view> allowed_tokens,
+                         const toml::node& node, Validator& validator) {
+  const std::string prefix =
+      "widget '" + std::string(widget_name) + "' key '" + std::string(key) + "': ";
+  std::size_t position = 0;
+  while (position < format.size()) {
+    if (format[position] == '}') {
+      return validator.fail(node, prefix + "unmatched '}' in format");
+    }
+    if (format[position] != '{') {
+      ++position;
+      continue;
+    }
+    const std::size_t end = format.find('}', position + 1);
+    if (end == std::string_view::npos) {
+      return validator.fail(node, prefix + "unmatched '{' in format");
+    }
+    const std::string_view token = format.substr(position, end - position + 1);
+    bool allowed = false;
+    for (const std::string_view candidate : allowed_tokens) {
+      if (token == candidate) {
+        allowed = true;
+        break;
+      }
+    }
+    if (!allowed) {
+      std::string supported;
+      for (const std::string_view candidate : allowed_tokens) {
+        if (!supported.empty()) {
+          supported += ", ";
+        }
+        supported += std::string(candidate);
+      }
+      return validator.fail(node, prefix + "unknown token '" + std::string(token) +
+                                      "'; supported tokens are " + supported);
+    }
+    position = end + 1;
+  }
+  return true;
+}
+
 bool validateClockFormat(std::string_view format, std::string_view widget_name,
                          std::string_view key, const toml::node& node, Validator& validator) {
   const std::string prefix =
@@ -660,10 +703,56 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
     return widget;
   }
 
-  validator.fail(*type_node, context + ": unsupported widget type '" + *type +
-                                 "'; supported types are 'workspaces', 'network', 'clock', 'cpu', "
-                                 "'temperature', 'memory', and 'disk' (other widget types are not "
-                                 "implemented yet)");
+  if (*type == "volume") {
+    if (!rejectUnknownKeys(table, context, {"type", "format", "format_muted", "scroll_step"},
+                           validator)) {
+      return std::nullopt;
+    }
+    widget.type = WidgetType::Volume;
+
+    struct VolumeFormatField {
+      std::string_view key;
+      std::string* target;
+    };
+    const VolumeFormatField formats[] = {
+        {"format", &widget.volume_format},
+        {"format_muted", &widget.volume_format_muted},
+    };
+    for (const VolumeFormatField& field : formats) {
+      const toml::node* node = keyNode(table, field.key);
+      if (node == nullptr) {
+        continue;
+      }
+      const std::optional<std::string> text = readString(*node, context, field.key, validator);
+      if (!text) {
+        return std::nullopt;
+      }
+      if (!validateTokenFormat(*text, name, field.key, {"{volume}", "{muted}"}, *node, validator)) {
+        return std::nullopt;
+      }
+      *field.target = *text;
+    }
+
+    if (const toml::node* scroll_node = keyNode(table, "scroll_step")) {
+      const std::optional<std::int64_t> scroll =
+          readInteger(*scroll_node, context, "scroll_step", validator);
+      if (!scroll) {
+        return std::nullopt;
+      }
+      if (*scroll < 1 || *scroll > 100) {
+        validator.fail(*scroll_node, context + ": key 'scroll_step' must be between 1 and 100");
+        return std::nullopt;
+      }
+      widget.volume_scroll_step = static_cast<int>(*scroll);
+    }
+    return widget;
+  }
+
+  validator.fail(*type_node,
+                 context + ": unsupported widget type '" + *type +
+                     "'; supported types are 'workspaces', 'network', 'clock', 'cpu', "
+                     "'temperature', 'memory', 'disk', and 'volume' (other widget types "
+                     "are not implemented yet)");
   return std::nullopt;
 }
 

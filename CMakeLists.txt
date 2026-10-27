@@ -18,6 +18,7 @@ pkg_check_modules(FREETYPE REQUIRED IMPORTED_TARGET freetype2)
 pkg_check_modules(HARFBUZZ REQUIRED IMPORTED_TARGET harfbuzz)
 pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
 pkg_check_modules(LIBSYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
+pkg_check_modules(LIBPULSE REQUIRED IMPORTED_TARGET libpulse)
 pkg_check_modules(TOMLPLUSPLUS REQUIRED IMPORTED_TARGET tomlplusplus)
 pkg_check_modules(YYJSON IMPORTED_TARGET yyjson)
 
@@ -102,6 +103,8 @@ set(OBAR_SOURCES
   src/render/egl_renderer.cpp
   src/render/rect_renderer.cpp
   src/render/shader_program.cpp
+  src/services/audio/volume_service.cpp
+  src/services/audio/volume_state.cpp
   src/services/clock/clock_format.cpp
   src/services/clock/clock_service.cpp
   src/services/compositor/niri_backend.cpp
@@ -125,6 +128,7 @@ set(OBAR_SOURCES
   src/widgets/clock.cpp
   src/widgets/network.cpp
   src/widgets/system.cpp
+  src/widgets/volume.cpp
   src/widgets/workspaces.cpp
 )
 
@@ -140,6 +144,7 @@ target_link_libraries(obar PRIVATE
   PkgConfig::HARFBUZZ
   PkgConfig::FONTCONFIG
   PkgConfig::LIBSYSTEMD
+  PkgConfig::LIBPULSE
   PkgConfig::TOMLPLUSPLUS
   ${YYJSON_TARGET}
 )
@@ -186,6 +191,14 @@ target_compile_definitions(obar_config_tests PRIVATE OBAR_SOURCE_DIR="${CMAKE_SO
 target_link_libraries(obar_config_tests PRIVATE PkgConfig::TOMLPLUSPLUS)
 target_compile_options(obar_config_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME config COMMAND obar_config_tests)
+
+add_executable(obar_volume_format_tests
+  tests/unit/volume_format_test.cpp
+  src/services/audio/volume_state.cpp
+)
+target_include_directories(obar_volume_format_tests PRIVATE src)
+target_compile_options(obar_volume_format_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME volume_format COMMAND obar_volume_format_tests)
 
 add_executable(obar_clock_format_tests
   tests/unit/clock_format_test.cpp

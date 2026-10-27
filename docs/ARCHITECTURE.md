@@ -103,7 +103,7 @@ obar/
 │   │   ├── clock.{h,cpp}
 │   │   ├── system.{h,cpp}   # cpu, temperature, memory, disk
 │   │   ├── network.{h,cpp}
-│   │   ├── audio.{h,cpp}
+│   │   ├── volume.{h,cpp}
 │   │   ├── battery.{h,cpp}
 │   │   ├── mpris.{h,cpp}
 │   │   ├── tray.{h,cpp}
@@ -112,7 +112,9 @@ obar/
 │   │   ├── service.h
 │   │   ├── system_monitor.{h,cpp}
 │   │   ├── upower.{h,cpp}
-│   │   ├── audio.{h,cpp}
+│   │   ├── audio/
+│   │   │   ├── volume_service.{h,cpp}
+│   │   │   └── volume_state.{h,cpp}
 │   │   ├── network.{h,cpp}
 │   │   ├── mpris.{h,cpp}
 │   │   ├── tray.{h,cpp}
@@ -191,6 +193,7 @@ plugin API.
 | Sway IPC | IPC socket | `POLLIN/HUP/ERR` | Subscribe to `workspace` and `window` events |
 | Signals | `signalfd` | `POLLIN` | `SIGCHLD`, `SIGINT`, `SIGTERM`; `SIGPIPE` ignored |
 | Sampler | `eventfd` | `POLLIN` | New snapshot or sampler control wake |
+| Audio | 500 ms `timerfd` | `POLLIN` | Non-blocking libpulse `prepare`/`poll`/`dispatch`; reconnect fallback |
 | Custom commands | child pipe fds | `POLLIN/HUP` | Non-blocking reads; SIGCHLD reaps |
 
 `poll` timeout is the minimum of the next timer deadline and any source-specific
@@ -201,7 +204,9 @@ bar surface's redraw path.
 Timer coalescing is explicit: widgets register deadlines with the timer queue,
 which programs a single `timerfd`. Several widgets that need a two-second update
 share one wake. A widget that is not configured has no deadline and is never
-polled.
+polled. The audio service is separate from the widget timer queue: libpulse's
+mainloop does not expose its descriptors through `PollSource`, so a dedicated
+500 ms non-blocking `timerfd` drives the pump and retries failed connections.
 
 ### 3.3 Sampler thread
 
@@ -234,7 +239,9 @@ reaped.
   main-thread-only.
 - D-Bus callbacks are dispatched from `sd_bus_process` on the main thread.
 - libpulse is driven by its mainloop preparation/poll/dispatch functions from
-  the same loop, not a separate pulse thread.
+  the same loop, not a separate pulse thread. A 500 ms non-blocking `timerfd`
+  triggers the pump; callbacks may request a context reset, but the context is
+  unref'd only after dispatch returns.
 - The sampler thread owns only its snapshot buffers and its fds.
 - Custom commands and actions are child processes; they are never run on the
   main thread.
@@ -448,7 +455,7 @@ never poll in `draw`.
 | --- | --- | --- |
 | `SystemMonitor` | Sampler thread: `/proc/stat`, `/proc/meminfo`, `/proc/net/dev`, hwmon, `statvfs` | CPU %, RAM, swap, temperature, network rates, disk usage |
 | `UPower` | `sd-bus` properties and signals | Battery percentage, state, rate |
-| `Audio` | `libpulse` mainloop | Default sink volume, mute |
+| `Audio` | `libpulse` mainloop driven by a 500 ms non-blocking `timerfd` pump | Default sink volume, mute, reconnect |
 | `Network` | NetworkManager D-Bus + `/proc/net/dev` rates | SSID/interface/disconnected, throughput |
 | `MPRIS` | `sd-bus` player discovery and properties | Active player, artist/title, playback state |
 | `Tray` | StatusNotifierWatcher/Item; DBusMenu later | Icons, activate, and drawer items in v1; DBusMenu menus in Phase 5 |

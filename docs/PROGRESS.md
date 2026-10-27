@@ -15,7 +15,7 @@ here conflicts with the non-goals there, the task is wrong.
 | 1 | Scaffolding and dev environment | In progress (1A, 1B, 1C, 1D, 1E, 1F, 1G, fixes done) | Clean build and test run from the Nix dev shell |
 | 2 | Vertical slice | In progress (text foundation, niri/sway workspaces + IPC fixes, network label, config/layout, pointer input, clock) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
 | 3 | Config, event loop, hot reload | In progress (TOML load/validation and modules; reload pending) | TOML loads, poll loop idles, reload and shutdown are clean |
-| 4 | Modules | In progress (system widgets done; remaining modules pending) | Every required module works on both compositors |
+| 4 | Modules | In progress (system widgets and volume done; remaining modules pending) | Every required module works on both compositors |
 | 5 | Interactions and polish | Not started | Clicks, scale, multi-monitor, and tray menus pass acceptance checks |
 | 6 | Packaging and release | Not started | Tagged release with package, docs, notices, and measurements |
 
@@ -58,7 +58,7 @@ Step 1F adds strict TOML configuration and a config-driven bar layout:
 left/center/right sections from named module lists with configured spacing, and
 the application uses configured geometry, colors, font, and network interval.
 The runnable `examples/obar.toml` now uses workspaces, cpu, temperature,
-memory, disk, network, and clock; the full target module set is preserved in
+memory, disk, network, volume, and clock; the full target module set is preserved in
 `examples/full.toml` and is not accepted until the remaining widgets land.
 The 1F fixes add service gating (workspace and network services are
 initialized/registered only when a referenced module uses them), the minimum
@@ -78,9 +78,17 @@ logic (dynamically sized `strftime`, `{:<strftime>}` fields, and second-
 precision detection), a realtime `timerfd` armed to the next minute or second
 boundary, and a config-driven `ClockWidget`. Workspace actions are restricted to
 config values (`activate`, `focus-prev`, `focus-next`); arbitrary command
-strings, network click, hot reload, tooltips, clock format-alt click toggling,
-bandwidth rates, the remaining modules, multi-output/fractional scaling, GL
-clipping/scissor, and per-widget padding/margins remain deferred.
+strings, network click, volume click actions, hot reload, tooltips, clock
+format-alt click toggling, bandwidth rates, the remaining modules,
+multi-output/fractional scaling, GL clipping/scissor, and per-widget
+padding/margins remain deferred.
+
+The volume widget is **complete** for its approved scope. `VolumeService` uses
+libpulse against the default output sink, subscribes to sink and server
+changes, and drives a 500 ms non-blocking `prepare`/`poll`/`dispatch` pump
+because libpulse does not expose its fds through the bar's poll interface. It
+shows `--` and retries after context failure, and scroll changes the configured
+step immediately. Click actions, tooltips, and input volume remain deferred.
 
 The system widgets are **complete**. `src/services/system` provides template
 formatting/validation (`formatTemplate`, `validateTemplate`, `formatFixed`, and
@@ -347,9 +355,10 @@ Not done yet:
 - [ ] Hot reload/inotify, per-widget colors/tokens beyond the current keys,
       per-widget padding/margins, GL clipping/scissor, and a text layout
       cache/per-codepoint fallback chain are pending.
-- [ ] The remaining modules (media, custom commands, volume, battery, and tray)
-      are pending. Inbuilt module settings are a later request, not designed or
-      implemented yet. Tooltips for the system widgets are also pending.
+- [ ] The remaining modules (media, custom commands, battery, and tray) are
+      pending. Inbuilt module settings are a later request, not designed or
+      implemented yet. Tooltips for the system and volume widgets are also
+      pending.
 - [ ] Arbitrary workspace click/scroll command strings, network click/tooltips,
       bandwidth rates, VPN/cellular handling, the non-NetworkManager fallback,
       and async sd-bus are pending.
@@ -798,14 +807,19 @@ needed.
 
 ### 4.5 Volume
 
-- [ ] libpulse client for the default sink: volume, mute, and server state.
-- [ ] Subscribe to changes instead of polling where possible.
-- [ ] Scroll step, click mute, right-click action.
-- [ ] Disabled state when PulseAudio/PipeWire is unavailable.
-- [ ] Reconnect after the sound server restarts.
+- [x] libpulse client for the default sink: volume, mute, and server state.
+- [x] Subscribe to sink/server changes, with a 500 ms non-blocking mainloop
+      pump as the poll-interface fallback.
+- [x] Scroll changes the configured step; left/right click actions are pending.
+- [x] Disabled `--` state and one-time log when PulseAudio/PipeWire is
+      unavailable.
+- [x] Reconnect after context failure with a 5-second retry.
+- [x] Pure format helper and config validation for `{volume}`/`{muted}`.
 
-Verification: volume changes made externally appear promptly; scroll changes
-volume by the configured step.
+Verification: build and `ctest` pass (11 tests); `examples/obar.toml` includes
+volume and parses; a 3-second live niri smoke run exited 0 without new errors.
+External volume changes and scroll adjustment should still be checked manually
+during interaction testing.
 
 ### 4.6 Battery
 
@@ -1002,13 +1016,14 @@ Exit criteria:
 ## Next action
 
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
-workspaces, the clock, and the CPU/temperature/memory/disk system widgets are
-complete. The next module step is media, custom commands, volume, battery, and
-tray; hot reload and tooltips remain pending.** Steps 1A, 1B (including the
+workspaces, the clock, the CPU/temperature/memory/disk system widgets, and the
+volume widget are complete. The next module step is media, custom commands,
+battery, and tray; hot reload, volume click actions, and tooltips remain
+pending.** Steps 1A, 1B (including the
 hardening fixes), 1C, 1D (including the IPC fixes), 1E (including the network
 hardening fixes), 1F (TOML config plus bar layout plus the 1F fixes), 1G
 (pointer input plus workspace click/scroll), niri workspaces, the clock, the
-system core, and the system widgets are complete.
+system core, the system widgets, and the volume widget are complete.
 
 Niri workspaces verified: configure/build, `ctest` (7 tests), and a 3-second
 live niri smoke run that exited 0. Focus/window-changing niri actions were not
@@ -1088,6 +1103,15 @@ requirements change.
 
 ## Changelog of this file
 
+- 2026-10-27: Completed the volume widget. Added libpulse default-output sink
+  support with mute/volume snapshots, server/sink subscriptions, a 500 ms
+  non-blocking mainloop pump fallback with reconnect retry, a pure format
+  helper and test target, config `type = "volume"` (`format`, `format_muted`,
+  `scroll_step`), a scroll widget, application/layout wiring, runnable and
+  target examples, and docs. Verified build, `ctest` (11 tests),
+  `clang-format --dry-run --Werror`, and a 3-second live niri smoke run with
+  SIGTERM exit 0. Click actions, tooltips, input volume, and settings UI are
+  deferred.
 - 2026-10-27: Completed the clock widget. Adapted Noctalia's MIT dynamic
   `strftime` helper, `{:<strftime>}` field parsing, and `formatShowsSeconds`
   into `clock_format`; added a realtime `timerfd` `ClockService`, a

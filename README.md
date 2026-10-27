@@ -27,10 +27,12 @@ Currently working:
 - CPU usage, temperature, memory, and disk usage from `/proc`, hwmon/thermal,
   and `statvfs`, refreshed through one shared system sampler at the minimum
   configured interval.
+- Output volume and mute from libpulse, updated through server/sink
+  subscriptions with vertical scroll adjustment.
 
-Next up: the remaining modules (media, custom commands, volume, battery, and
-tray). Hot reload, click actions for other modules, tooltips, bandwidth rates,
-multi-output, and fractional scaling are still pending. See
+Next up: the remaining modules (media, custom commands, battery, and tray).
+Hot reload, volume click actions, tooltips, bandwidth rates, multi-output, and
+fractional scaling are still pending. See
 [`docs/PROGRESS.md`](docs/PROGRESS.md) for the honest phase-by-phase plan.
 
 ## Configuration
@@ -42,7 +44,7 @@ used. An explicitly requested file that is missing or invalid is an error and
 exits with status 2.
 
 The currently accepted widgets are `workspaces`, `network`, `clock`, `cpu`,
-`temperature`, `memory`, and `disk`. The workspaces widget accepts
+`temperature`, `memory`, `disk`, and `volume`. The workspaces widget accepts
 `backend = "auto"` (default), `backend = "niri"`, or `backend = "sway"`; auto
 prefers `NIRI_SOCKET`, then `SWAYSOCK`, and disables workspaces when neither is
 set. It also accepts `click = "activate"`, `scroll_up = "focus-prev"`, and
@@ -54,7 +56,11 @@ The system widgets accept `format` and `interval` (1-3600 seconds). CPU adds
 `critical_threshold` (default 92) and shows `cpu {usage}%`; temperature adds
 `thermal_zone` (-1 for auto) and `critical_threshold` (default 85) and shows
 `{temperatureC}°C`; memory shows `mem {used:0.1f}gb`; disk adds `path`
-(default `/`) and shows `disk {percentage_used}%`. The runnable example is
+(default `/`) and shows `disk {percentage_used}%`. The volume widget targets
+the default output sink and accepts `format` (default `vol {volume}%`),
+`format_muted` (default `vol muted`), and `scroll_step` (default 5, range
+1-100); click actions and tooltips are not implemented yet. The runnable
+example is
 [`examples/obar.toml`](examples/obar.toml);
 [`examples/full.toml`](examples/full.toml) documents the target module set and
 is not accepted until the remaining widgets land.

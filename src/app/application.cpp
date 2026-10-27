@@ -134,6 +134,7 @@ int systemInterval(const Config& config) {
       case WidgetType::Workspaces:
       case WidgetType::Network:
       case WidgetType::Clock:
+      case WidgetType::Volume:
         break;
       }
       if (configured.has_value()) {
@@ -256,6 +257,7 @@ bool Application::initialize() {
   const bool network_referenced = referencesWidgetType(config_, WidgetType::Network);
   const bool clock_referenced = referencesWidgetType(config_, WidgetType::Clock);
   const bool system_referenced = referencesSystemWidget(config_);
+  const bool volume_referenced = referencesWidgetType(config_, WidgetType::Volume);
 
   if (workspaces_referenced) {
     const WidgetConfig* workspace_widget = firstWorkspaceWidget(config_);
@@ -285,11 +287,17 @@ bool Application::initialize() {
                        systemDiskPaths(config_), systemThermalZone(config_));
   }
 
-  layout_ = std::make_unique<BarLayout>(config_, *workspaces_, network_, system_);
+  if (volume_referenced) {
+    registerPollSource(&volume_);
+    volume_.initialize([this] { volume_dirty_ = true; });
+  }
+
+  layout_ = std::make_unique<BarLayout>(config_, *workspaces_, network_, system_, volume_);
   workspaces_dirty_ = workspaces_referenced;
   network_dirty_ = network_referenced;
   clock_dirty_ = clock_referenced;
   system_dirty_ = system_referenced;
+  volume_dirty_ = volume_referenced;
   return true;
 }
 
@@ -445,11 +453,12 @@ int Application::eventLoop() {
       break;
     }
 
-    if (workspaces_dirty_ || network_dirty_ || clock_dirty_ || system_dirty_) {
+    if (workspaces_dirty_ || network_dirty_ || clock_dirty_ || system_dirty_ || volume_dirty_) {
       workspaces_dirty_ = false;
       network_dirty_ = false;
       clock_dirty_ = false;
       system_dirty_ = false;
+      volume_dirty_ = false;
       renderBar();
       if (!running_) {
         break;
@@ -546,11 +555,12 @@ int Application::eventLoop() {
       }
     }
 
-    if (workspaces_dirty_ || network_dirty_ || clock_dirty_ || system_dirty_) {
+    if (workspaces_dirty_ || network_dirty_ || clock_dirty_ || system_dirty_ || volume_dirty_) {
       workspaces_dirty_ = false;
       network_dirty_ = false;
       clock_dirty_ = false;
       system_dirty_ = false;
+      volume_dirty_ = false;
       renderBar();
     }
     if (!running_) {
@@ -563,6 +573,7 @@ int Application::eventLoop() {
 
 void Application::shutdown() {
   layout_.reset();
+  volume_.shutdown();
   clock_.shutdown();
   system_.shutdown();
   if (workspaces_) {
