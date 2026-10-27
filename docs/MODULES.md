@@ -467,7 +467,8 @@ obar mapping (implemented):
   boundary when the format renders seconds (`%S`, `%T`, `%X`, `%r`, `%c`, `%s`).
 - `format_alt` is parsed and stored but is not bound to a click action yet.
 - `tooltip = false`; `tooltip = true` is rejected as not implemented. Per-widget
-  color, font weight, padding, and margin are not accepted yet.
+  color, font weight, and vertical/per-edge padding are not accepted yet;
+  horizontal `padding` and `margin` are accepted for every widget type.
 
 ## 8. Data normalization and format tokens
 
@@ -534,7 +535,7 @@ workspace_empty = "#505050"
 Per-widget fields:
 
 - `color`, `background`
-- `padding`, `margin` (uniform pixel values in the draft)
+- `padding`, `margin` (horizontal pixels, implemented; 0..64)
 - `font_weight`
 - `warning_threshold`, `critical_threshold`
 - `warning_color`, `critical_color`, `charging_color`, `active_color`,
@@ -544,10 +545,12 @@ Per-widget fields:
   `empty_color`
 
 The current CSS gives the grouped text widgets `margin: 2px 2px 0 0`,
-`padding: 2px 6px`, and `font-weight: 600`; the draft approximates this with
-`padding = 6`, `margin = 2`, and `font_weight = 600`. The asymmetric CPU and
-temperature padding that visually groups them is not modeled yet. Tray and
-expand use `padding: 0 4px`; the draft uses `padding = 4` for the tray.
+`padding: 2px 6px`, and `font-weight: 600`. Horizontal spacing now matches the
+CSS model with `padding = 6` and `margin = 2` by default, except workspaces,
+which defaults both to 0. The asymmetric CPU and temperature padding that
+visually groups them is not modeled yet. Font weight is not implemented yet.
+Tray and expand use `padding: 0 4px`; the draft uses `padding = 4` for the
+tray.
 
 There is no CSS selector engine, gradient engine, or arbitrary style parser in
 v1. Tooltip colors come from the global background and foreground. Rounded
@@ -557,7 +560,7 @@ corners, per-edge padding, and richer tooltip theming are later work.
 
 | Capability | MVP | Later / optional |
 | --- | --- | --- |
-| Bar surface | Bottom/top, height, exclusive zone, spacing, font, left/center/right groups | Animations, auto-hide, margins UI |
+| Bar surface | Bottom/top, height, exclusive zone, spacing, edge padding, per-widget horizontal padding/margin, font, left/center/right groups | Animations, auto-hide, vertical/per-edge styling, margins UI |
 | Multi-monitor and fractional scale | Correct layout and scale-aware text | Per-monitor overrides beyond the basics |
 | Workspaces | niri/sway auto-backend widget, events, click/scroll, active/occupied/empty/urgent colors, focused-output filtering | Workspace icons, selectable-output UI, per-output styling |
 | Clock | `format`, `format_alt`, no seconds, tooltip off | Seconds, timezones, calendar popup |
@@ -594,7 +597,7 @@ corners, per-edge padding, and richer tooltip theming are later work.
 | Thermal zone numbering | Medium | `thermal_zone = 0` is explicit. Missing sensors show a disabled value; hwmon fallback is later. |
 | Glyph and font availability | Medium | Nerd Font glyphs in the current config may be missing. The bar should fall back visibly, not render boxes silently. |
 | Multiple batteries / desktops | Low | v1 uses the UPower display-device aggregate; per-battery widgets and charge limits are later. |
-| Per-edge CSS layout | Low | The draft uses uniform padding/margin. Exact CPU/temperature grouping and tooltip padding are later. |
+| Per-edge CSS layout | Low | Horizontal padding/right margin are implemented. Exact CPU/temperature grouping, vertical/per-edge padding, and tooltip padding are later. |
 | Memory target | Medium | Measure the vertical slice before adding all modules; do not assume the target is met. |
 | License contamination | High | No Tide GPL code or text is used. Noctalia is an MIT design reference only where noted. |
 
@@ -616,4 +619,4 @@ details are tracked by P-004. For the full target config in particular:
   absence of an explicit `on-click` in the current Waybar config.
 - Tray drawer behavior is native to the tray widget; there is no `expand`
   widget.
-- Per-edge padding and exact CSS layout are not modeled.
+- Vertical/per-edge padding and exact CPU/temperature grouping are not modeled.

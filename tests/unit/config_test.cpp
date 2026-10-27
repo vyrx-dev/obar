@@ -87,6 +87,7 @@ int main() {
       expect(config.bar.height == 28, "valid height");
       expect(config.bar.exclusive, "valid exclusive");
       expect(config.bar.spacing == 0, "valid spacing");
+      expect(config.bar.edge_padding == 0, "valid default edge padding");
       expect(config.bar.font == "Inter", "valid font");
       expect(config.bar.font_size == 11, "valid font size");
       expect(config.bar.modules_left.size() == 1 && config.bar.modules_left[0] == "workspaces",
@@ -126,8 +127,18 @@ int main() {
            "default right module");
     expect(config.bar.height == 28, "default height");
     expect(config.bar.position == obar::BarPosition::Bottom, "default position");
+    expect(config.bar.edge_padding == 0, "default edge padding");
     expect(config.widgets.contains("workspaces"), "default workspaces widget");
     expect(config.widgets.contains("network"), "default network widget");
+    if (config.widgets.contains("workspaces")) {
+      expect(config.widgets.at("workspaces").padding_x == 0, "default workspaces padding is zero");
+      expect(config.widgets.at("workspaces").margin_right == 0,
+             "default workspaces margin is zero");
+    }
+    if (config.widgets.contains("network")) {
+      expect(config.widgets.at("network").padding_x == 6, "default network padding");
+      expect(config.widgets.at("network").margin_right == 2, "default network margin");
+    }
   }
 
   {
@@ -160,6 +171,7 @@ layer = "overlay"
 height = 32
 exclusive = false
 spacing = 5
+edge_padding = 12
 font = "Sans Serif"
 font_size = 13
 modules_left = ["workspaces"]
@@ -180,6 +192,7 @@ type = "network"
       expect(result.config->bar.height == 32, "all bar height");
       expect(!result.config->bar.exclusive, "all bar exclusive");
       expect(result.config->bar.spacing == 5, "all bar spacing");
+      expect(result.config->bar.edge_padding == 12, "all bar edge padding");
       expect(result.config->bar.font == "Sans Serif", "all bar font");
       expect(result.config->bar.font_size == 13, "all bar font size");
     }
@@ -254,6 +267,16 @@ danger = "#0a0b0c"
               "bad height rejected");
   expectError("[bar.main]\nspacing = 257\n", "'spacing' must be between 0 and 256",
               "bad spacing rejected");
+  expectError("[bar.main]\nedge_padding = 65\n", "'edge_padding' must be between 0 and 64",
+              "large edge padding rejected");
+  expectError("[bar.main]\nedge_padding = -1\n", "'edge_padding' must be between 0 and 64",
+              "negative edge padding rejected");
+  expectError("[bar.main]\n[widget.network]\ntype = \"network\"\npadding = 65\n",
+              "'padding' must be between 0 and 64", "large widget padding rejected");
+  expectError("[bar.main]\n[widget.network]\ntype = \"network\"\nmargin = -1\n",
+              "'margin' must be between 0 and 64", "negative widget margin rejected");
+  expectError("[bar.main]\n[widget.cpu]\ntype = \"cpu\"\npadding = \"6\"\n",
+              "key 'padding' must be an integer", "string widget padding rejected");
   expectError("[bar.main]\nfont_size = 5\n", "'font_size' must be between 6 and 96",
               "bad font size rejected");
   expectError("[bar.main]\n[colors]\nbackground = \"#12345\"\n", "must be #rrggbb or #rrggbbaa",
@@ -342,7 +365,49 @@ tooltip = false
   }
 
   {
+    const obar::ConfigResult result = obar::parseConfig(
+        R"TOML(
+[bar.main]
+edge_padding = 4
+modules_left = ["workspaces"]
+modules_right = ["network", "cpu"]
+
+[widget.workspaces]
+type = "workspaces"
+
+[widget.network]
+type = "network"
+padding = 9
+margin = 3
+
+[widget.cpu]
+type = "cpu"
+padding = 0
+margin = 0
+)TOML",
+        "test.toml");
+    expect(result.ok(), "custom widget spacing config parses");
+    if (result.config) {
+      const auto workspaces = result.config->widgets.find("workspaces");
+      const auto network = result.config->widgets.find("network");
+      const auto cpu = result.config->widgets.find("cpu");
+      expect(result.config->bar.edge_padding == 4, "custom bar edge padding");
+      expect(workspaces != result.config->widgets.end() && workspaces->second.padding_x == 0 &&
+                 workspaces->second.margin_right == 0,
+             "workspaces spacing defaults to zero");
+      expect(network != result.config->widgets.end() && network->second.padding_x == 9 &&
+                 network->second.margin_right == 3,
+             "custom network padding and margin");
+      expect(cpu != result.config->widgets.end() && cpu->second.padding_x == 0 &&
+                 cpu->second.margin_right == 0,
+             "custom zero cpu padding and margin");
+    }
+  }
+
+  {
     const obar::WidgetConfig clock;
+    expect(clock.padding_x == 6, "default widget padding");
+    expect(clock.margin_right == 2, "default widget margin");
     expect(clock.clock_format == "{:%H:%M}", "default clock format");
     expect(clock.clock_format_alt == "{:%a, %d %b %Y}", "default clock format_alt");
     expect(!clock.clock_tooltip, "default clock tooltip off");

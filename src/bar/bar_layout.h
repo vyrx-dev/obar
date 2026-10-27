@@ -27,8 +27,23 @@ public:
   bool dispatchScroll(float x, float y, double delta, TextRenderer& text, int viewport_width);
 
 private:
+  struct Item {
+    std::unique_ptr<Widget> widget;
+    std::uint32_t padding = 0;
+    std::uint32_t margin_right = 0;
+    float text_width = 0.0F;
+
+    [[nodiscard]] bool visible() const {
+      return text_width > 0.0F;
+    }
+
+    [[nodiscard]] float outerWidth() const {
+      return text_width + 2.0F * static_cast<float>(padding);
+    }
+  };
+
   struct Section {
-    std::vector<float> widths;
+    std::vector<Item> items;
     float total = 0.0F;
   };
 
@@ -41,23 +56,21 @@ private:
     bool draw_center = false;
   };
 
-  [[nodiscard]] Section measureSection(const std::vector<std::unique_ptr<Widget>>& widgets,
-                                       TextRenderer& text) const;
+  [[nodiscard]] static Section buildSection(const std::vector<std::string>& names,
+                                            const Config& config, WorkspaceBackend& workspaces,
+                                            NetworkService& network, BatteryService& battery,
+                                            SystemMonitorService& system, VolumeService& volume);
+  void measureSection(Section& section, TextRenderer& text) const;
   [[nodiscard]] Geometry computeGeometry(int viewport_width);
-  [[nodiscard]] Widget* hitTestSection(const std::vector<std::unique_ptr<Widget>>& widgets,
-                                       const Section& section, float start_x, float x,
+  [[nodiscard]] Widget* hitTestSection(const Section& section, float start_x, float x,
                                        float& local_x) const;
-  void drawSection(const std::vector<std::unique_ptr<Widget>>& widgets, const Section& section,
-                   float start_x, TextRenderer& text, RectRenderer* rect, int viewport_width,
-                   int viewport_height) const;
+  void drawSection(const Section& section, float start_x, TextRenderer& text, RectRenderer* rect,
+                   int viewport_width, int viewport_height) const;
 
   const Config& config_;
-  std::vector<std::unique_ptr<Widget>> left_;
-  std::vector<std::unique_ptr<Widget>> center_;
-  std::vector<std::unique_ptr<Widget>> right_;
-  Section left_metrics_;
-  Section center_metrics_;
-  Section right_metrics_;
+  Section left_;
+  Section center_;
+  Section right_;
   bool left_overlap_warned_ = false;
 };
 

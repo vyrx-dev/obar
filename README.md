@@ -12,9 +12,10 @@ complete, and the first vertical slice is under construction.
 Currently working:
 
 - A native Wayland layer-shell bar with a configured position, height, layer,
-  exclusive zone, spacing, font, and colors.
+  exclusive zone, spacing, edge padding, font, and colors.
 - TOML configuration with strict validation and readable file/line errors.
-- Left/center/right bar layout driven by named module lists.
+- Left/center/right bar layout driven by named module lists, with per-widget
+  horizontal padding/right margin and flush-left workspaces.
 - FreeType/HarfBuzz text rendering with the configured font and size.
 - Live niri and sway workspaces over native IPC, with
   active/occupied/empty/urgent states and automatic reconnect/rediscovery.
@@ -53,6 +54,13 @@ workspaces when neither is set. It also accepts `click = "activate"`,
 `scroll_up = "focus-prev"`, and `scroll_down = "focus-next"`; empty scroll
 values disable that direction. The clock accepts `format` and `format_alt`
 (bare `strftime` or `{:<strftime>}` fields) and `tooltip = false`.
+
+Spacing follows the reference Waybar model: `[bar.main] edge_padding` (default
+0) insets the left and right sections, `spacing` is the gap between modules, and
+each widget accepts horizontal `padding` (both sides) and `margin` (right side).
+Defaults are `padding = 6` and `margin = 2`, except workspaces, which defaults
+both to 0. Values are integers from 0 to 64. Vertical/per-edge styling, a CSS
+parser, and the settings UI are not implemented.
 
 The system widgets accept `format` and `interval` (1-3600 seconds). CPU adds
 `critical_threshold` (default 92) and shows `cpu {usage}%`; temperature adds

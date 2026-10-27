@@ -80,8 +80,8 @@ boundary, and a config-driven `ClockWidget`. Workspace actions are restricted to
 config values (`activate`, `focus-prev`, `focus-next`); arbitrary command
 strings, network click, volume click actions, hot reload, tooltips, clock
 format-alt click toggling, bandwidth rates, the remaining modules,
-multi-output/fractional scaling, GL clipping/scissor, and per-widget
-padding/margins remain deferred.
+multi-output/fractional scaling, GL clipping/scissor, vertical/per-edge
+padding and margins, and the settings UI remain deferred.
 
 The volume widget is **complete** for its approved scope. `VolumeService` uses
 libpulse against the default output sink, subscribes to sink and server
@@ -99,6 +99,17 @@ warning/critical thresholds and a charging color; and shows `--` when UPower or
 a battery is unavailable. Config, widget, application, and layout wiring are
 done. The NetworkService remains temporarily synchronous; click actions,
 tooltips, and per-battery enumeration are deferred.
+
+The Waybar spacing/layout fix is **complete**. It adds `[bar.main] edge_padding`
+(0..64, default 0) and per-widget horizontal `padding`/`margin` (0..64,
+defaults 6/2; workspaces 0/0), removes the hardcoded 8px edge inset, and
+refactors `BarLayout` so section items carry their padding and right margin.
+Visible width includes padding, margin, and spacing; hidden widgets contribute
+nothing; hit testing uses the outer padded box and subtracts the padding before
+dispatch. Workspaces now start flush left, adjacent right modules have the
+Waybar-style text gap, and the last right module sits 8px from the edge. No
+settings UI, vertical/per-edge spacing, CSS parser, or new styling keys are
+part of this step.
 
 The system widgets are **complete**. `src/services/system` provides template
 formatting/validation (`formatTemplate`, `validateTemplate`, `formatFixed`, and
@@ -129,7 +140,7 @@ Done:
       model, poll loop, renderer, text stack, widget lifecycle, services, and
       file layout.
 - [x] [`DECISIONS.md`](DECISIONS.md) now exists with accepted decisions
-      D-001..D-013 and pending decisions P-002..P-009; P-001 was resolved by
+      D-001..D-014 and pending decisions P-002..P-009; P-001 was resolved by
       D-013.
 - [x] [`MODULES.md`](MODULES.md) now exists with the Waybar-to-obar mapping,
       data sources, tokens, and behavior.
@@ -357,14 +368,25 @@ Done:
       config and `formatPrecision` coverage), `clang-format --dry-run --Werror`,
       and a 3-second live niri smoke run of `examples/obar.toml` that exited 0
       with no new errors.
+- [x] Waybar spacing/layout: added `[bar.main] edge_padding` and per-widget
+      horizontal `padding`/`margin` with validated 0..64 ranges, defaulted
+      workspaces to zero, refactored `BarLayout` section items to carry padding
+      and right margin, and replaced the hardcoded 8px inset. Updated the
+      example and docs.
+- [x] Waybar spacing verified: build, `ctest` (12 tests, including defaults,
+      custom values, workspaces 0/0, type/range errors, and edge padding),
+      `clang-format --dry-run --Werror`, and a 3-second live niri smoke run that
+      exited 0 with no overlap warning. A screenshot check showed workspaces
+      flush at the surface left edge and the last right text 8px from the right
+      edge.
 
 Not done yet:
 
 - [ ] Phase 1 remainder: `obar_core`/`obar_tests` targets, lint/format targets,
       sanitizer presets, logging, single-instance lock, CI, and build docs.
 - [ ] Hot reload/inotify, per-widget colors/tokens beyond the current keys,
-      per-widget padding/margins, GL clipping/scissor, and a text layout
-      cache/per-codepoint fallback chain are pending.
+      vertical/per-edge padding and margins, GL clipping/scissor, and a text
+      layout cache/per-codepoint fallback chain are pending.
 - [ ] The remaining modules (media, custom commands, and tray) are pending.
       Inbuilt module settings are a later request, not designed or implemented
       yet. Tooltips for the system, volume, and battery widgets are also
@@ -1033,14 +1055,14 @@ Exit criteria:
 
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
 workspaces, the clock, the CPU/temperature/memory/disk system widgets, the
-volume widget, and the battery widget are complete. The next module step is
-media/MPRIS, then custom commands and tray; hot reload, volume/battery click
-actions, and tooltips remain pending.** Steps 1A, 1B (including the
-hardening fixes), 1C, 1D (including the IPC fixes), 1E (including the network
-hardening fixes), 1F (TOML config plus bar layout plus the 1F fixes), 1G
-(pointer input plus workspace click/scroll), niri workspaces, the clock, the
-system core, the system widgets, the volume widget, and the battery widget are
-complete.
+volume widget, the battery widget, and the Waybar spacing/layout fix are
+complete. The next module step is media/MPRIS, then custom commands and tray;
+hot reload, volume/battery click actions, and tooltips remain pending.** Steps
+1A, 1B (including the hardening fixes), 1C, 1D (including the IPC fixes), 1E
+(including the network hardening fixes), 1F (TOML config plus bar layout plus
+the 1F fixes), 1G (pointer input plus workspace click/scroll), niri workspaces,
+the clock, the system core, the system widgets, the volume widget, the battery
+widget, and the spacing/layout fix are complete.
 
 Niri workspaces verified: configure/build, `ctest` (7 tests), and a 3-second
 live niri smoke run that exited 0. Focus/window-changing niri actions were not
@@ -1066,11 +1088,19 @@ changed `2` back to `1`; clicks on empty bar space and the network area did not
 crash; SIGTERM exited 0. Steps 1A-1F verified build, tests, help/version,
 nested headless sway rendering, and clean shutdown in their own steps.
 
+Spacing verified: configure/build, `ctest` (12 tests), and
+`clang-format --dry-run --Werror` passed. A 3-second live niri smoke run of
+`examples/obar.toml` exited 0 with no overlap warning; a screenshot check showed
+workspaces flush at the left surface edge and the last right module's text 8px
+from the right edge. No separate layout unit test was added because `BarLayout`
+still depends on Wayland services and `TextRenderer`; the config tests cover
+the new keys and defaults.
+
 Arbitrary workspace command strings, network click/tooltips/bandwidth/fallbacks,
 hot reload, the remaining modules, tray, multi-output, fractional scaling, GL
-clipping/scissor, and per-widget padding/margins remain deferred. Inbuilt module
-settings are a later request and are not designed yet. No later step has
-started yet.
+clipping/scissor, vertical/per-edge padding and margins, and the settings UI
+remain deferred. Inbuilt module settings are a later request and are not
+designed yet. No later step has started yet.
 
 ## Blocked / open questions
 

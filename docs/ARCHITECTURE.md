@@ -415,15 +415,25 @@ Rules:
 
 ### 7.2 Bar layout
 
-- The bar has fixed configured height, padding, and inter-widget spacing.
-- Three sections: left, center, right. Left and right are anchored to their
-  edges. The center is centered in the space between them.
-- Section lists are ordered. Fixed spacing is applied between visible widgets.
+- The bar has a fixed configured height, `[bar.main] edge_padding` (default 0),
+  inter-widget `spacing`, and per-widget horizontal `padding` and `margin`.
+- Three sections: left, center, right. Left and right are anchored at
+  `edge_padding` from their edges. The center is centered in the space between
+  them. The default edge padding is 0, so left content starts at x=0.
+- A widget's outer width is its measured text width plus twice its `padding`.
+  Visible section width includes that outer width, the widget's right `margin`,
+  and configured `spacing` between widgets. Hidden widgets (zero text width)
+  contribute no padding, margin, or spacing.
+- Widget defaults are `padding = 6` and `margin = 2`; the workspaces widget
+  defaults both to 0 so the first workspace starts flush left. Values are
+  horizontal only, integers in 0..64. There is no vertical or per-edge styling.
 - A widget may return zero size to hide itself. The center section is
   ellipsized and then hidden if left/right would collide with it; the bar never
   draws overlapping content.
-- Each widget owns its hit rectangle. The bar maps pointer events to the
-  topmost widget and to its configured actions.
+- Each widget owns its outer hit rectangle, which includes its horizontal
+  padding. Pointer local coordinates subtract the padding before dispatch, so
+  existing widget click/scroll behavior stays unchanged. The bar maps pointer
+  events to the topmost widget and to its configured actions.
 
 ### 7.3 Style, state tokens, and tooltips
 
@@ -539,20 +549,24 @@ target module set), and is documented here once; other documents refer to this
 section. It has three top-level table groups:
 
 - `[bar.main]` is the single bar definition applied to the selected outputs.
-  Its keys are `position`, `layer`, `height`, `exclusive`, `spacing`, `font`,
-  `font_size`, `modules_left`, `modules_center`, and `modules_right`. The three
-  module lists reference widget names. v1 does not support multiple distinct
-  bar definitions; per-output behavior comes from the selected monitor set, not
-  from extra bar tables. Optional bar geometry keys for margins, padding, and
-  monitor selection are added under `[bar.main]` with snake_case names; P-004
-  tracks those additions.
+  Its keys are `position`, `layer`, `height`, `exclusive`, `spacing`,
+  `edge_padding`, `font`, `font_size`, `modules_left`, `modules_center`, and
+  `modules_right`. The three module lists reference widget names. v1 does not
+  support multiple distinct bar definitions; per-output behavior comes from the
+  selected monitor set, not from extra bar tables. `edge_padding` is the
+  horizontal inset for left and right sections (0..64, default 0). Remaining
+  bar geometry keys for margins and monitor selection are added under
+  `[bar.main]` with snake_case names; P-004 tracks those additions.
 - `[colors]` holds the named color tokens `background`, `foreground`, `warning`,
   `danger`, `charging`, `workspace_active_bg`, `workspace_occupied`, and
   `workspace_empty`.
 - `[widget.<name>]` holds one table per widget, with a required `type` and the
   fields for that widget. Names may contain lowercase letters, digits,
   underscores, and hyphens; the example's `last-updated` and `screenrecording`
-  names are valid TOML bare keys.
+  names are valid TOML bare keys. Every widget type accepts optional horizontal
+  `padding` and `margin` integers (0..64). `padding` is applied on both sides;
+  `margin` is applied on the right. Defaults are 6 and 2, except workspaces,
+  which defaults both to 0.
 
 Keys are consistently snake_case (underscores), and table names are literal
 (`bar.main`, `colors`, `widget.<name>`); there are no hyphenated keys. Widgets
@@ -571,6 +585,7 @@ layer = "top"
 height = 28
 exclusive = true
 spacing = 0
+edge_padding = 0
 font = "Inter"
 font_size = 11
 modules_left = ["workspaces"]
@@ -585,11 +600,15 @@ danger = "#6b3a3a"
 
 [widget.workspaces]
 type = "workspaces"
+# padding = 0 and margin = 0 are the workspaces defaults.
 
 [widget.clock]
 type = "clock"
 format = "{:%H:%M}"
 format_alt = "{:%a, %d %b %Y}"
+# Optional horizontal spacing, defaults shown:
+# padding = 6
+# margin = 2
 ```
 
 Validation and reload:

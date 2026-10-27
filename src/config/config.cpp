@@ -372,6 +372,34 @@ bool readInterval(const toml::table& table, std::string_view context, std::uint3
   return true;
 }
 
+bool readWidgetSpacing(const toml::table& table, std::string_view context, WidgetConfig& widget,
+                       Validator& validator) {
+  struct SpacingField {
+    std::string_view key;
+    std::uint32_t* target;
+  };
+  const SpacingField fields[] = {
+      {"padding", &widget.padding_x},
+      {"margin", &widget.margin_right},
+  };
+  for (const SpacingField& field : fields) {
+    const toml::node* node = keyNode(table, field.key);
+    if (node == nullptr) {
+      continue;
+    }
+    const std::optional<std::int64_t> value = readInteger(*node, context, field.key, validator);
+    if (!value) {
+      return false;
+    }
+    if (*value < 0 || *value > 64) {
+      return validator.fail(*node, std::string(context) + ": key '" + std::string(field.key) +
+                                       "' must be between 0 and 64");
+    }
+    *field.target = static_cast<std::uint32_t>(*value);
+  }
+  return true;
+}
+
 bool readCriticalThreshold(const toml::table& table, std::string_view context, int& target,
                            Validator& validator) {
   const toml::node* node = keyNode(table, "critical_threshold");
@@ -426,13 +454,18 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
   widget.name = std::string(name);
 
   if (*type == "workspaces") {
-    if (!rejectUnknownKeys(
-            table, context,
-            {"type", "backend", "format", "show_all_outputs", "click", "scroll_up", "scroll_down"},
-            validator)) {
+    if (!rejectUnknownKeys(table, context,
+                           {"type", "backend", "format", "show_all_outputs", "click", "scroll_up",
+                            "scroll_down", "padding", "margin"},
+                           validator)) {
       return std::nullopt;
     }
     widget.type = WidgetType::Workspaces;
+    widget.padding_x = 0;
+    widget.margin_right = 0;
+    if (!readWidgetSpacing(table, context, widget, validator)) {
+      return std::nullopt;
+    }
 
     if (const toml::node* backend_node = keyNode(table, "backend")) {
       const std::optional<std::string> backend =
@@ -528,13 +561,16 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
   }
 
   if (*type == "network") {
-    if (!rejectUnknownKeys(
-            table, context,
-            {"type", "format_wifi", "format_ethernet", "format_disconnected", "interval"},
-            validator)) {
+    if (!rejectUnknownKeys(table, context,
+                           {"type", "format_wifi", "format_ethernet", "format_disconnected",
+                            "interval", "padding", "margin"},
+                           validator)) {
       return std::nullopt;
     }
     widget.type = WidgetType::Network;
+    if (!readWidgetSpacing(table, context, widget, validator)) {
+      return std::nullopt;
+    }
 
     struct FormatField {
       std::string_view key;
@@ -578,11 +614,15 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
   }
 
   if (*type == "clock") {
-    if (!rejectUnknownKeys(table, context, {"type", "format", "format_alt", "tooltip"},
+    if (!rejectUnknownKeys(table, context,
+                           {"type", "format", "format_alt", "tooltip", "padding", "margin"},
                            validator)) {
       return std::nullopt;
     }
     widget.type = WidgetType::Clock;
+    if (!readWidgetSpacing(table, context, widget, validator)) {
+      return std::nullopt;
+    }
 
     struct ClockFormatField {
       std::string_view key;
@@ -622,11 +662,15 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
   }
 
   if (*type == "cpu") {
-    if (!rejectUnknownKeys(table, context, {"type", "format", "interval", "critical_threshold"},
-                           validator)) {
+    if (!rejectUnknownKeys(
+            table, context,
+            {"type", "format", "interval", "critical_threshold", "padding", "margin"}, validator)) {
       return std::nullopt;
     }
     widget.type = WidgetType::Cpu;
+    if (!readWidgetSpacing(table, context, widget, validator)) {
+      return std::nullopt;
+    }
     if (!readFormat(table, context, "format", widget.cpu_format, {"usage"}, validator)) {
       return std::nullopt;
     }
@@ -641,11 +685,15 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
 
   if (*type == "temperature") {
     if (!rejectUnknownKeys(table, context,
-                           {"type", "format", "interval", "thermal_zone", "critical_threshold"},
+                           {"type", "format", "interval", "thermal_zone", "critical_threshold",
+                            "padding", "margin"},
                            validator)) {
       return std::nullopt;
     }
     widget.type = WidgetType::Temperature;
+    if (!readWidgetSpacing(table, context, widget, validator)) {
+      return std::nullopt;
+    }
     if (!readFormat(table, context, "format", widget.temperature_format, {"temperatureC"},
                     validator)) {
       return std::nullopt;
@@ -663,10 +711,14 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
   }
 
   if (*type == "memory") {
-    if (!rejectUnknownKeys(table, context, {"type", "format", "interval"}, validator)) {
+    if (!rejectUnknownKeys(table, context, {"type", "format", "interval", "padding", "margin"},
+                           validator)) {
       return std::nullopt;
     }
     widget.type = WidgetType::Memory;
+    if (!readWidgetSpacing(table, context, widget, validator)) {
+      return std::nullopt;
+    }
     if (!readFormat(table, context, "format", widget.memory_format,
                     {"used", "total", "percentage_used", "percentage_free"}, validator)) {
       return std::nullopt;
@@ -678,10 +730,15 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
   }
 
   if (*type == "disk") {
-    if (!rejectUnknownKeys(table, context, {"type", "format", "path", "interval"}, validator)) {
+    if (!rejectUnknownKeys(table, context,
+                           {"type", "format", "path", "interval", "padding", "margin"},
+                           validator)) {
       return std::nullopt;
     }
     widget.type = WidgetType::Disk;
+    if (!readWidgetSpacing(table, context, widget, validator)) {
+      return std::nullopt;
+    }
     if (!readFormat(table, context, "format", widget.disk_format,
                     {"percentage_used", "percentage_free", "used", "total"}, validator)) {
       return std::nullopt;
@@ -704,11 +761,15 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
   }
 
   if (*type == "volume") {
-    if (!rejectUnknownKeys(table, context, {"type", "format", "format_muted", "scroll_step"},
+    if (!rejectUnknownKeys(table, context,
+                           {"type", "format", "format_muted", "scroll_step", "padding", "margin"},
                            validator)) {
       return std::nullopt;
     }
     widget.type = WidgetType::Volume;
+    if (!readWidgetSpacing(table, context, widget, validator)) {
+      return std::nullopt;
+    }
 
     struct VolumeFormatField {
       std::string_view key;
@@ -751,12 +812,15 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
   if (*type == "battery") {
     if (!rejectUnknownKeys(table, context,
                            {"type", "format", "format_charging", "format_discharging",
-                            "format_plugged", "interval", "warning_threshold",
-                            "critical_threshold"},
+                            "format_plugged", "interval", "warning_threshold", "critical_threshold",
+                            "padding", "margin"},
                            validator)) {
       return std::nullopt;
     }
     widget.type = WidgetType::Battery;
+    if (!readWidgetSpacing(table, context, widget, validator)) {
+      return std::nullopt;
+    }
 
     struct BatteryFormatField {
       std::string_view key;
@@ -865,8 +929,8 @@ bool parseBarMain(const toml::node& main_node, BarConfig& bar, Validator& valida
     return validator.fail(main_node, "[bar.main] must be a table");
   }
   if (!rejectUnknownKeys(*main, "[bar.main]",
-                         {"position", "layer", "height", "exclusive", "spacing", "font",
-                          "font_size", "modules_left", "modules_center", "modules_right"},
+                         {"position", "layer", "height", "exclusive", "spacing", "edge_padding",
+                          "font", "font_size", "modules_left", "modules_center", "modules_right"},
                          validator)) {
     return false;
   }
@@ -930,6 +994,18 @@ bool parseBarMain(const toml::node& main_node, BarConfig& bar, Validator& valida
       return validator.fail(*node, "[bar.main]: key 'spacing' must be between 0 and 256");
     }
     bar.spacing = static_cast<std::uint32_t>(*value);
+  }
+
+  if (const toml::node* node = keyNode(*main, "edge_padding")) {
+    const std::optional<std::int64_t> value =
+        readInteger(*node, "[bar.main]", "edge_padding", validator);
+    if (!value) {
+      return false;
+    }
+    if (*value < 0 || *value > 64) {
+      return validator.fail(*node, "[bar.main]: key 'edge_padding' must be between 0 and 64");
+    }
+    bar.edge_padding = static_cast<std::uint32_t>(*value);
   }
 
   if (const toml::node* node = keyNode(*main, "font")) {
@@ -1094,6 +1170,8 @@ Config defaultConfig() {
   WidgetConfig workspaces;
   workspaces.name = "workspaces";
   workspaces.type = WidgetType::Workspaces;
+  workspaces.padding_x = 0;
+  workspaces.margin_right = 0;
   config.widgets.emplace(workspaces.name, workspaces);
 
   WidgetConfig network;

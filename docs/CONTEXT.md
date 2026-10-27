@@ -23,7 +23,9 @@ fixes, the 1E network hardening fixes, the 1F config/layout fixes, the 1G
 pointer input plus workspace click/scroll work, the niri event/action socket
 backend, the clock format/service/widget, the CPU/temperature/memory/disk
 widgets, and the libpulse volume service/widget with their config and
-application wiring.**
+application wiring. The Waybar spacing/layout fix is complete: it adds
+`edge_padding` plus per-widget horizontal `padding`/`margin`, and removes the
+hardcoded 8px edge inset.**
 The Nix dev shell, CMake skeleton, protocol generation, and a Wayland
 layer-shell bar now exist. The bar connects to Wayland, creates one
 bottom-anchored 28px layer surface on the top layer with an exclusive zone, and
@@ -146,10 +148,12 @@ unreadable). Config validates the four types, interval/threshold/thermal-zone
 ranges, format tokens, and the non-empty disk path. The application registers
 one shared sampler only when a system widget is referenced, uses the minimum
 configured interval, selects the first temperature widget's thermal zone, and
-deduplicates disk paths. Hot reload, tooltips, bandwidth rates, volume click
-actions, the remaining modules, multi-output display, fractional-scale
-handling, GL clipping/scissor, per-widget padding/margins, network click, and
-hover styling are still missing.
+deduplicates disk paths. The Waybar spacing/layout fix adds `[bar.main]
+edge_padding` plus per-widget horizontal `padding`/`margin`; workspaces default
+to zero so they start at x=0. Hot reload, tooltips, bandwidth rates, volume
+click actions, the remaining modules, multi-output display, fractional-scale
+handling, GL clipping/scissor, vertical/per-edge padding, network click, the
+settings UI, and hover styling are still missing.
 Phase 1 items such as logging, the single-instance lock, lint targets, and
 sanitizer presets remain pending. Inbuilt module settings are a later request
 and are not designed or implemented in this step.
@@ -160,7 +164,7 @@ Documents that exist:
 - `docs/REQUIREMENTS.md` — source of truth for scope (FR-1..FR-23, NFR-1..NFR-8).
 - `docs/RESEARCH.md` — Waybar baseline, Tide/Noctalia findings, stack rationale.
 - `docs/ARCHITECTURE.md` — proposed process, loop, renderer, text, UI, services.
-- `docs/DECISIONS.md` — accepted decisions D-001..D-013, pending P-002..P-009.
+- `docs/DECISIONS.md` — accepted decisions D-001..D-014, pending P-002..P-009.
 - `docs/MODULES.md` — Waybar-to-obar mapping, data sources, tokens, behavior.
 - `docs/PROGRESS.md` — ordered phases, gates, status log, next action.
 - `examples/obar.toml` — runnable example using the accepted workspaces, system, network, volume, battery, and clock widgets.
@@ -291,6 +295,9 @@ Confirmed (see `DECISIONS.md` for context/consequences):
 - **D-013** v1 tray scope is icons, left-click activation, and drawer;
   right-click DBusMenu menus (including submenus) are Phase 5 and a documented
   v1 limitation.
+- **D-014** Horizontal module spacing follows the Waybar CSS model:
+  `edge_padding` (default 0), per-widget `padding`/`margin` (defaults 6/2,
+  workspaces 0/0), no CSS parser or vertical/per-edge styling.
 
 Pending (provisional positions are in `DECISIONS.md`):
 
@@ -312,11 +319,12 @@ covers only remaining per-widget tokens and validation details.
 
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
 workspaces, the clock, the CPU/temperature/memory/disk system widgets, the
-volume widget, and the battery widget are complete. The next module step is
-media/MPRIS, then custom commands and tray; hot reload, volume/battery click
-actions, and tooltips remain pending.** Future work must not assume hot reload,
-bandwidth rates, tooltips, GL clipping/scissor, per-widget padding/margins, or
-fractional scaling already exist.
+volume widget, the battery widget, and the Waybar spacing/layout fix are
+complete. The next module step is media/MPRIS, then custom commands and tray;
+hot reload, volume/battery click actions, and tooltips remain pending.** Future
+work must not assume hot reload, bandwidth rates, tooltips, GL
+clipping/scissor, fractional scaling, vertical/per-edge padding and margins, or
+the settings UI already exist.
 
 Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), 1D (sway
 workspaces plus the 1D IPC fixes), 1E (network/WiFi plus the 1E hardening
@@ -595,6 +603,19 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-27 — Waybar module spacing — status: complete. Added
+  `[bar.main] edge_padding` (0..64, default 0) and per-widget horizontal
+  `padding`/`margin` (0..64, defaults 6/2, workspaces 0/0), removed the
+  hardcoded 8px inset, and refactored `BarLayout` so each section item owns its
+  padding and right margin. Visible width includes padding, margin, and spacing;
+  hidden widgets contribute nothing; hit testing uses the outer padded box and
+  subtracts padding before dispatch. Config tests cover defaults, custom values,
+  workspaces 0/0, type/range errors, and edge padding. Build and `ctest`
+  (12 tests) pass; clang-format is clean; a 3-second live niri smoke run exited
+  0 with no overlap warning, and a screenshot check showed workspaces flush at
+  the left surface edge and the last right text 8px from the right edge. No
+  settings UI, vertical/per-edge spacing, CSS parser, or new styling keys.
 
 - 2026-10-27 — Battery widget — status: complete. Added `BatteryService` over
   asynchronous sd-bus: `Properties.GetAll` on the UPower display device,

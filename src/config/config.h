@@ -21,6 +21,7 @@ struct BarConfig {
   std::uint32_t height = 28;
   bool exclusive = true;
   std::uint32_t spacing = 0;
+  std::uint32_t edge_padding = 0;
   std::string font = "Inter";
   std::uint32_t font_size = 11;
   std::vector<std::string> modules_left;
@@ -56,6 +57,8 @@ enum class WorkspaceScrollAction { None, FocusPrev, FocusNext };
 struct WidgetConfig {
   std::string name;
   WidgetType type = WidgetType::Workspaces;
+  std::uint32_t padding_x = 6;
+  std::uint32_t margin_right = 2;
   WorkspaceBackendType workspace_backend = WorkspaceBackendType::Auto;
   std::string workspace_format = "{name}";
   bool show_all_outputs = false;

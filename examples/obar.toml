@@ -9,6 +9,8 @@ layer = "top"
 height = 28
 exclusive = true
 spacing = 0
+# Horizontal spacing is optional: bar `edge_padding` plus per-widget `padding`
+# and `margin` (right side). Workspaces default to 0/0; other widgets to 6/2.
 font = "Inter"
 font_size = 11
 modules_left = ["workspaces"]
