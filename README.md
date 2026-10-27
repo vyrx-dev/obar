@@ -29,8 +29,10 @@ Currently working:
   configured interval.
 - Output volume and mute from libpulse, updated through server/sink
   subscriptions with vertical scroll adjustment.
+- Battery capacity, charging state, and power rate from UPower over
+  asynchronous sd-bus, with warning/critical colors and a fallback interval.
 
-Next up: the remaining modules (media, custom commands, battery, and tray).
+Next up: the remaining modules (media, custom commands, and tray).
 Hot reload, volume click actions, tooltips, bandwidth rates, multi-output, and
 fractional scaling are still pending. See
 [`docs/PROGRESS.md`](docs/PROGRESS.md) for the honest phase-by-phase plan.
@@ -44,13 +46,13 @@ used. An explicitly requested file that is missing or invalid is an error and
 exits with status 2.
 
 The currently accepted widgets are `workspaces`, `network`, `clock`, `cpu`,
-`temperature`, `memory`, `disk`, and `volume`. The workspaces widget accepts
-`backend = "auto"` (default), `backend = "niri"`, or `backend = "sway"`; auto
-prefers `NIRI_SOCKET`, then `SWAYSOCK`, and disables workspaces when neither is
-set. It also accepts `click = "activate"`, `scroll_up = "focus-prev"`, and
-`scroll_down = "focus-next"`; empty scroll values disable that direction. The
-clock accepts `format` and `format_alt` (bare `strftime` or `{:<strftime>}`
-fields) and `tooltip = false`.
+`temperature`, `memory`, `disk`, `volume`, and `battery`. The workspaces
+widget accepts `backend = "auto"` (default), `backend = "niri"`, or
+`backend = "sway"`; auto prefers `NIRI_SOCKET`, then `SWAYSOCK`, and disables
+workspaces when neither is set. It also accepts `click = "activate"`,
+`scroll_up = "focus-prev"`, and `scroll_down = "focus-next"`; empty scroll
+values disable that direction. The clock accepts `format` and `format_alt`
+(bare `strftime` or `{:<strftime>}` fields) and `tooltip = false`.
 
 The system widgets accept `format` and `interval` (1-3600 seconds). CPU adds
 `critical_threshold` (default 92) and shows `cpu {usage}%`; temperature adds
@@ -59,8 +61,12 @@ The system widgets accept `format` and `interval` (1-3600 seconds). CPU adds
 (default `/`) and shows `disk {percentage_used}%`. The volume widget targets
 the default output sink and accepts `format` (default `vol {volume}%`),
 `format_muted` (default `vol muted`), and `scroll_step` (default 5, range
-1-100); click actions and tooltips are not implemented yet. The runnable
-example is
+1-100); click actions and tooltips are not implemented yet. The battery widget
+reads the UPower display device and accepts `format`, `format_charging`,
+`format_discharging`, `format_plugged` (all default `bat {capacity}%`),
+`interval` (default 5), `warning_threshold` (default 20), and
+`critical_threshold` (default 10); battery click actions and tooltips are not
+implemented yet. The runnable example is
 [`examples/obar.toml`](examples/obar.toml);
 [`examples/full.toml`](examples/full.toml) documents the target module set and
 is not accepted until the remaining widgets land.
@@ -93,7 +99,7 @@ is not accepted until the remaining widgets land.
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | Accepted and pending architecture decisions |
 | [`docs/PROGRESS.md`](docs/PROGRESS.md) | Small, ordered implementation steps and current status |
 | [`docs/CONTEXT.md`](docs/CONTEXT.md) | Handoff/state file and immediate next step |
-| [`examples/obar.toml`](examples/obar.toml) | Runnable example using the currently accepted workspaces, system, network, and clock widgets |
+| [`examples/obar.toml`](examples/obar.toml) | Runnable example using the currently accepted workspaces, system, network, volume, battery, and clock widgets |
 | [`examples/full.toml`](examples/full.toml) | Target module-set configuration; not accepted until the remaining widgets land |
 
 ## License

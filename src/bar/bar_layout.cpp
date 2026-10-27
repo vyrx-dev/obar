@@ -6,10 +6,12 @@
 
 #include "render/rect_renderer.h"
 #include "services/audio/volume_service.h"
+#include "services/battery/battery_service.h"
 #include "services/compositor/workspace_backend.h"
 #include "services/network/network_service.h"
 #include "services/system/system_monitor_service.h"
 #include "text/text_renderer.h"
+#include "widgets/battery.h"
 #include "widgets/clock.h"
 #include "widgets/network.h"
 #include "widgets/system.h"
@@ -23,8 +25,8 @@ namespace {
 constexpr float kEdgePadding = 8.0F;
 
 std::unique_ptr<Widget> makeWidget(const WidgetConfig& widget, WorkspaceBackend& workspaces,
-                                   NetworkService& network, SystemMonitorService& system,
-                                   VolumeService& volume) {
+                                   NetworkService& network, BatteryService& battery,
+                                   SystemMonitorService& system, VolumeService& volume) {
   switch (widget.type) {
   case WidgetType::Workspaces:
     return std::make_unique<WorkspacesWidget>(workspaces, widget.workspace_format,
@@ -48,14 +50,20 @@ std::unique_ptr<Widget> makeWidget(const WidgetConfig& widget, WorkspaceBackend&
   case WidgetType::Volume:
     return std::make_unique<VolumeWidget>(volume, widget.volume_format, widget.volume_format_muted,
                                           widget.volume_scroll_step);
+  case WidgetType::Battery:
+    return std::make_unique<BatteryWidget>(
+        battery,
+        BatteryFormats{widget.battery_format, widget.battery_format_charging,
+                       widget.battery_format_discharging, widget.battery_format_plugged},
+        widget.battery_warning_threshold, widget.battery_critical_threshold);
   }
   return nullptr;
 }
 
 std::vector<std::unique_ptr<Widget>>
 buildSection(const std::vector<std::string>& names, const Config& config,
-             WorkspaceBackend& workspaces, NetworkService& network, SystemMonitorService& system,
-             VolumeService& volume) {
+             WorkspaceBackend& workspaces, NetworkService& network, BatteryService& battery,
+             SystemMonitorService& system, VolumeService& volume) {
   std::vector<std::unique_ptr<Widget>> widgets;
   widgets.reserve(names.size());
   for (const std::string& name : names) {
@@ -64,7 +72,7 @@ buildSection(const std::vector<std::string>& names, const Config& config,
       continue;
     }
     if (std::unique_ptr<Widget> widget =
-            makeWidget(iterator->second, workspaces, network, system, volume)) {
+            makeWidget(iterator->second, workspaces, network, battery, system, volume)) {
       widgets.push_back(std::move(widget));
     }
   }
@@ -74,11 +82,13 @@ buildSection(const std::vector<std::string>& names, const Config& config,
 } // namespace
 
 BarLayout::BarLayout(const Config& config, WorkspaceBackend& workspaces, NetworkService& network,
-                     SystemMonitorService& system, VolumeService& volume)
-    : config_(config),
-      left_(buildSection(config.bar.modules_left, config, workspaces, network, system, volume)),
-      center_(buildSection(config.bar.modules_center, config, workspaces, network, system, volume)),
-      right_(buildSection(config.bar.modules_right, config, workspaces, network, system, volume)) {}
+                     BatteryService& battery, SystemMonitorService& system, VolumeService& volume)
+    : config_(config), left_(buildSection(config.bar.modules_left, config, workspaces, network,
+                                          battery, system, volume)),
+      center_(buildSection(config.bar.modules_center, config, workspaces, network, battery, system,
+                           volume)),
+      right_(buildSection(config.bar.modules_right, config, workspaces, network, battery, system,
+                          volume)) {}
 
 BarLayout::Section BarLayout::measureSection(const std::vector<std::unique_ptr<Widget>>& widgets,
                                              TextRenderer& text) const {

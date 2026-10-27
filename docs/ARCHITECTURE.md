@@ -111,10 +111,12 @@ obar/
 │   ├── services/
 │   │   ├── service.h
 │   │   ├── system_monitor.{h,cpp}
-│   │   ├── upower.{h,cpp}
 │   │   ├── audio/
 │   │   │   ├── volume_service.{h,cpp}
 │   │   │   └── volume_state.{h,cpp}
+│   │   ├── battery/
+│   │   │   ├── battery_service.{h,cpp}
+│   │   │   └── battery_state.{h,cpp}
 │   │   ├── network.{h,cpp}
 │   │   ├── mpris.{h,cpp}
 │   │   ├── tray.{h,cpp}
@@ -454,7 +456,7 @@ never poll in `draw`.
 | Service | Mechanism | Output |
 | --- | --- | --- |
 | `SystemMonitor` | Sampler thread: `/proc/stat`, `/proc/meminfo`, `/proc/net/dev`, hwmon, `statvfs` | CPU %, RAM, swap, temperature, network rates, disk usage |
-| `UPower` | `sd-bus` properties and signals | Battery percentage, state, rate |
+| `Battery` | Async `sd-bus` `GetAll` on the UPower display device plus `PropertiesChanged`; fallback `timerfd` | Battery percentage, state, power rate |
 | `Audio` | `libpulse` mainloop driven by a 500 ms non-blocking `timerfd` pump | Default sink volume, mute, reconnect |
 | `Network` | NetworkManager D-Bus + `/proc/net/dev` rates | SSID/interface/disconnected, throughput |
 | `MPRIS` | `sd-bus` player discovery and properties | Active player, artist/title, playback state |
@@ -470,7 +472,10 @@ Data flow rules:
   per-widget timer, thread, or `/proc` read.
 - D-Bus calls are asynchronous. The main loop never waits for a well-known name
   or a property read; missing services start in a disabled state and recover on
-  name-owner changes.
+  name-owner changes. The battery service follows this rule; `NetworkService`
+  remains temporarily synchronous and is the known exception until migrated.
+- The battery service processes bus traffic from `sd_bus_process` only when the
+  bus fd is ready, so callbacks and snapshots stay on the Wayland thread.
 - NetworkManager is the primary network source; `/proc/net/dev` is used only
   for counters. A disconnected or unavailable backend is a visible state, not a
   crash.
@@ -629,7 +634,7 @@ Validation and reload:
   connection, no layer-shell, no EGL/GLES3, or invalid configuration.
 - Optional capabilities degrade:
   - Missing fractional-scale/viewporter: integer scaling.
-  - Missing UPower: battery widget shows disabled.
+  - Missing UPower or no battery: battery widget shows `--` and logs once.
   - Missing sensor or disk path: that widget shows disabled and logs once.
   - Tray item failures: skip the item, keep the bar running.
   - Compositor IPC disconnect: reconnect with backoff, keep cached workspace

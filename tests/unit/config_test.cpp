@@ -263,9 +263,9 @@ danger = "#0a0b0c"
   expectError("[bar.main]\nmodules_left = [\"workspaces\"]\nmodules_right = [\"workspaces\"]\n"
               "[widget.workspaces]\ntype = \"workspaces\"\n",
               "referenced more than once", "duplicate module reference rejected");
-  expectError("[bar.main]\n[widget.battery]\ntype = \"battery\"\n",
+  expectError("[bar.main]\n[widget.media]\ntype = \"media\"\n",
               "supported types are 'workspaces', 'network', 'clock', 'cpu', 'temperature', "
-              "'memory', 'disk', and 'volume'",
+              "'memory', 'disk', 'volume', and 'battery'",
               "unsupported widget type rejected");
   expectError("[bar.main]\n[widget.cpu]\ntype = \"cpu\"\ntooltip = true\n", "unknown key 'tooltip'",
               "unknown cpu key rejected");
@@ -361,6 +361,14 @@ tooltip = false
     expect(clock.volume_format == "vol {volume}%", "default volume format");
     expect(clock.volume_format_muted == "vol muted", "default volume muted format");
     expect(clock.volume_scroll_step == 5, "default volume scroll step");
+    expect(clock.battery_format == "bat {capacity}%", "default battery format");
+    expect(clock.battery_format_charging == "bat {capacity}%", "default battery charging format");
+    expect(clock.battery_format_discharging == "bat {capacity}%",
+           "default battery discharging format");
+    expect(clock.battery_format_plugged == "bat {capacity}%", "default battery plugged format");
+    expect(clock.battery_interval == 5, "default battery interval");
+    expect(clock.battery_warning_threshold == 20, "default battery warning threshold");
+    expect(clock.battery_critical_threshold == 10, "default battery critical threshold");
   }
 
   {
@@ -464,6 +472,60 @@ scroll_step = 10
     }
   }
 
+  {
+    const obar::ConfigResult result = obar::parseConfig(
+        R"TOML(
+[bar.main]
+modules_right = ["battery"]
+
+[widget.battery]
+type = "battery"
+format = "bat {capacity}%"
+format_charging = "chg {capacity}% {power:0.2f}W"
+format_discharging = "dis {capacity}% {power:0.1f}W"
+format_plugged = "plug {capacity}% {state}"
+interval = 7
+warning_threshold = 25
+critical_threshold = 8
+)TOML",
+        "test.toml");
+    expect(result.ok(), "battery config parses");
+    if (result.config) {
+      const auto battery = result.config->widgets.find("battery");
+      expect(battery != result.config->widgets.end() &&
+                 battery->second.type == obar::WidgetType::Battery,
+             "battery widget type");
+      if (battery != result.config->widgets.end()) {
+        expect(battery->second.battery_format == "bat {capacity}%", "battery format");
+        expect(battery->second.battery_format_charging == "chg {capacity}% {power:0.2f}W",
+               "battery charging format");
+        expect(battery->second.battery_format_discharging == "dis {capacity}% {power:0.1f}W",
+               "battery discharging format");
+        expect(battery->second.battery_format_plugged == "plug {capacity}% {state}",
+               "battery plugged format");
+        expect(battery->second.battery_interval == 7, "battery interval");
+        expect(battery->second.battery_warning_threshold == 25, "battery warning threshold");
+        expect(battery->second.battery_critical_threshold == 8, "battery critical threshold");
+      }
+    }
+  }
+
+  expectError("[bar.main]\n[widget.battery]\ntype = \"battery\"\nformat = \"{level}\"\n",
+              "unknown template key 'level'", "bad battery format token rejected");
+  expectError("[bar.main]\n[widget.battery]\ntype = \"battery\"\ninterval = 0\n",
+              "'interval' must be between 1 and 3600", "bad battery interval rejected");
+  expectError("[bar.main]\n[widget.battery]\ntype = \"battery\"\n"
+              "warning_threshold = 10\ncritical_threshold = 20\n",
+              "critical_threshold must be less than or equal to warning_threshold",
+              "battery critical above warning rejected");
+  expectError("[bar.main]\n[widget.battery]\ntype = \"battery\"\nclick = \"menu\"\n",
+              "unknown key 'click'", "unsupported battery click rejected");
+  expectError("[bar.main]\n[widget.battery]\ntype = \"battery\"\ntooltip = true\n",
+              "unknown key 'tooltip'", "unsupported battery tooltip rejected");
+  expectError("[bar.main]\n[widget.battery]\ntype = \"battery\"\n[widget.battery.states]\n"
+              "warning = 20\n",
+              "unknown key 'states'", "battery states table rejected");
+
   expectError("[bar.main]\n[widget.volume]\ntype = \"volume\"\nformat = \"{level}\"\n",
               "unknown token '{level}'", "bad volume format token rejected");
   expectError("[bar.main]\n[widget.volume]\ntype = \"volume\"\nformat_muted = \"{volume\"\n",
@@ -536,7 +598,7 @@ scroll_step = 10
     if (result.config) {
       expect(result.config->bar.height == 28, "example height");
       expect(result.config->bar.position == obar::BarPosition::Bottom, "example position");
-      expect(result.config->widgets.size() == 8, "example widget count");
+      expect(result.config->widgets.size() == 9, "example widget count");
     }
   }
 

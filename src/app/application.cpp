@@ -135,6 +135,7 @@ int systemInterval(const Config& config) {
       case WidgetType::Network:
       case WidgetType::Clock:
       case WidgetType::Volume:
+      case WidgetType::Battery:
         break;
       }
       if (configured.has_value()) {
@@ -206,6 +207,27 @@ int networkInterval(const Config& config) {
   return interval;
 }
 
+int batteryInterval(const Config& config) {
+  int interval = 5;
+  bool found = false;
+  const std::vector<std::string>* sections[] = {
+      &config.bar.modules_left,
+      &config.bar.modules_center,
+      &config.bar.modules_right,
+  };
+  for (const std::vector<std::string>* section : sections) {
+    for (const std::string& name : *section) {
+      const auto iterator = config.widgets.find(name);
+      if (iterator != config.widgets.end() && iterator->second.type == WidgetType::Battery) {
+        const int configured = static_cast<int>(iterator->second.battery_interval);
+        interval = found ? std::min(interval, configured) : configured;
+        found = true;
+      }
+    }
+  }
+  return interval;
+}
+
 } // namespace
 
 Application::Application(Config config) : config_(std::move(config)), bar_(backend_, config_.bar) {}
@@ -256,6 +278,7 @@ bool Application::initialize() {
   const bool workspaces_referenced = referencesWidgetType(config_, WidgetType::Workspaces);
   const bool network_referenced = referencesWidgetType(config_, WidgetType::Network);
   const bool clock_referenced = referencesWidgetType(config_, WidgetType::Clock);
+  const bool battery_referenced = referencesWidgetType(config_, WidgetType::Battery);
   const bool system_referenced = referencesSystemWidget(config_);
   const bool volume_referenced = referencesWidgetType(config_, WidgetType::Volume);
 
@@ -281,6 +304,11 @@ bool Application::initialize() {
     clock_.initialize([this] { clock_dirty_ = true; }, clockShowsSeconds(config_));
   }
 
+  if (battery_referenced) {
+    registerPollSource(&battery_);
+    battery_.initialize([this] { battery_dirty_ = true; }, batteryInterval(config_));
+  }
+
   if (system_referenced) {
     registerPollSource(&system_);
     system_.initialize([this] { system_dirty_ = true; }, systemInterval(config_),
@@ -292,10 +320,12 @@ bool Application::initialize() {
     volume_.initialize([this] { volume_dirty_ = true; });
   }
 
-  layout_ = std::make_unique<BarLayout>(config_, *workspaces_, network_, system_, volume_);
+  layout_ =
+      std::make_unique<BarLayout>(config_, *workspaces_, network_, battery_, system_, volume_);
   workspaces_dirty_ = workspaces_referenced;
   network_dirty_ = network_referenced;
   clock_dirty_ = clock_referenced;
+  battery_dirty_ = battery_referenced;
   system_dirty_ = system_referenced;
   volume_dirty_ = volume_referenced;
   return true;
@@ -453,10 +483,12 @@ int Application::eventLoop() {
       break;
     }
 
-    if (workspaces_dirty_ || network_dirty_ || clock_dirty_ || system_dirty_ || volume_dirty_) {
+    if (workspaces_dirty_ || network_dirty_ || clock_dirty_ || battery_dirty_ || system_dirty_ ||
+        volume_dirty_) {
       workspaces_dirty_ = false;
       network_dirty_ = false;
       clock_dirty_ = false;
+      battery_dirty_ = false;
       system_dirty_ = false;
       volume_dirty_ = false;
       renderBar();
@@ -555,10 +587,12 @@ int Application::eventLoop() {
       }
     }
 
-    if (workspaces_dirty_ || network_dirty_ || clock_dirty_ || system_dirty_ || volume_dirty_) {
+    if (workspaces_dirty_ || network_dirty_ || clock_dirty_ || battery_dirty_ || system_dirty_ ||
+        volume_dirty_) {
       workspaces_dirty_ = false;
       network_dirty_ = false;
       clock_dirty_ = false;
+      battery_dirty_ = false;
       system_dirty_ = false;
       volume_dirty_ = false;
       renderBar();
@@ -573,6 +607,7 @@ int Application::eventLoop() {
 
 void Application::shutdown() {
   layout_.reset();
+  battery_.shutdown();
   volume_.shutdown();
   clock_.shutdown();
   system_.shutdown();

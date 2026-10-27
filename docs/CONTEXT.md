@@ -123,6 +123,15 @@ retries after context failure, renders `--` when unavailable, and adjusts the
 configured step immediately on scroll. Config accepts `format`, `format_muted`,
 and `scroll_step`; click actions, tooltips, and input volume remain deferred.
 
+The battery widget is **complete** for its approved scope. `BatteryService`
+uses asynchronous sd-bus (`GetAll` on the UPower display device plus
+`PropertiesChanged` refresh), a configurable fallback timerfd, and a pure
+battery formatter for capacity/power/state. Warning and critical thresholds,
+charging color precedence, config/widget/application wiring, `--` handling for
+missing UPower or no battery, and bus-failure recovery are implemented. Click
+actions, tooltips, and per-battery enumeration remain deferred. The network
+service stays temporarily synchronous.
+
 The system widgets are **complete**. `src/services/system` provides template
 formatting/validation (`formatTemplate`, `validateTemplate`, `formatFixed`, and
 `formatPrecision`), `/proc/stat` CPU totals and usage deltas, `/proc/meminfo`
@@ -154,7 +163,7 @@ Documents that exist:
 - `docs/DECISIONS.md` — accepted decisions D-001..D-013, pending P-002..P-009.
 - `docs/MODULES.md` — Waybar-to-obar mapping, data sources, tokens, behavior.
 - `docs/PROGRESS.md` — ordered phases, gates, status log, next action.
-- `examples/obar.toml` — runnable example using the accepted workspaces, system, network, and clock widgets.
+- `examples/obar.toml` — runnable example using the accepted workspaces, system, network, volume, battery, and clock widgets.
 - `examples/full.toml` — target module-set config; not accepted until the remaining widgets land.
 - `docs/CONTEXT.md` — this handoff/state file.
 
@@ -246,7 +255,7 @@ obar/
 │   ├── widgets/            # widget_factory + workspaces, clock, cpu, memory,
 │   │                       # temperature, disk, network, audio, battery, mpris,
 │   │                       # tray, custom_command
-│   ├── services/           # service, system_monitor, upower, audio, network,
+│   ├── services/           # service, system_monitor, audio, battery, network,
 │   │                       # mpris, tray, custom_command, compositor/
 │   ├── config/             # config, schema, load, validate, watch
 │   └── util/               # log, fd, proc, json, exec
@@ -302,27 +311,35 @@ covers only remaining per-widget tokens and validation details.
 ## 6. Current single next step
 
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
-workspaces, the clock, the CPU/temperature/memory/disk system widgets, and the
-volume widget are complete. The next module step is media, custom commands,
-battery, and tray; hot reload, volume click actions, and tooltips remain
-pending.** Future work must not assume hot
-reload, bandwidth rates, tooltips, GL clipping/scissor, per-widget
-padding/margins, or fractional scaling already exist.
+workspaces, the clock, the CPU/temperature/memory/disk system widgets, the
+volume widget, and the battery widget are complete. The next module step is
+media/MPRIS, then custom commands and tray; hot reload, volume/battery click
+actions, and tooltips remain pending.** Future work must not assume hot reload,
+bandwidth rates, tooltips, GL clipping/scissor, per-widget padding/margins, or
+fractional scaling already exist.
 
 Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), 1D (sway
 workspaces plus the 1D IPC fixes), 1E (network/WiFi plus the 1E hardening
 fixes), 1F (TOML config plus bar layout plus the 1F fixes), 1G (pointer
 input plus workspace click/scroll), niri workspaces, the clock, the system
-module core, the system widgets, and the volume widget are complete.
+module core, the system widgets, the volume widget, and the battery widget are
+complete.
 The clock was verified with configure/build, `ctest` (8 tests), and a 3-second
 live niri smoke run that exited 0. The system widgets were verified with
 configure/build, `ctest` (10 tests: `format_template` and `system_stats` plus
 expanded config and `formatPrecision` coverage), `clang-format --dry-run
 --Werror` on the changed files, and a 3-second live niri smoke run of
-`examples/obar.toml` that exited 0 with no new errors. The
-remaining 1E caveat is synchronous sd-bus: up to six property calls per
-3-second refresh can cumulatively stall the Wayland thread for roughly 300 ms,
-so async/worker migration is required before adding more D-Bus services.
+`examples/obar.toml` that exited 0 with no new errors. The volume and battery
+widgets were verified with configure/build, `ctest` (12 tests, including
+battery format and config coverage), `clang-format --dry-run --Werror` on the
+changed files, and a 3-second live niri smoke run that exited 0. A temporary
+battery debug snapshot confirmed available/present, 97% capacity,
+fully-charged state, and 0 W power. Unplug/plug transitions and a live UPower
+restart were not exercised. The remaining 1E caveat is the synchronous
+`NetworkService`: up to six property calls per 3-second refresh can
+cumulatively stall the Wayland thread for roughly 300 ms, so it must be
+migrated before adding more synchronous D-Bus work. The battery service is
+already asynchronous and processes replies only from the main poll loop.
 Verified commands (inside the dev shell):
 
 ```sh
@@ -578,6 +595,18 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-27 — Battery widget — status: complete. Added `BatteryService` over
+  asynchronous sd-bus: `Properties.GetAll` on the UPower display device,
+  `PropertiesChanged` refresh, reconnect on bus-failure events, a configurable
+  fallback timerfd, and `--` snapshots when UPower or a battery is unavailable.
+  Added a pure battery state/format helper, `BatteryWidget` with warning,
+  critical, and charging colors, config `type = "battery"` with four formats,
+  interval, and thresholds, plus application/layout wiring and examples.
+  Build and `ctest` pass (12 tests); clang-format is clean; a 3-second live niri
+  smoke run exited 0; a debug snapshot confirmed the 97% fully-charged display
+  device. No click action, tooltip, settings UI, multiple-battery enumeration,
+  or network async migration in this step.
 
 - 2026-10-27 — Volume widget — status: complete. Added libpulse default-output
   sink support with mute/volume snapshots, server/sink subscriptions, a 500 ms

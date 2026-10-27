@@ -15,7 +15,7 @@ here conflicts with the non-goals there, the task is wrong.
 | 1 | Scaffolding and dev environment | In progress (1A, 1B, 1C, 1D, 1E, 1F, 1G, fixes done) | Clean build and test run from the Nix dev shell |
 | 2 | Vertical slice | In progress (text foundation, niri/sway workspaces + IPC fixes, network label, config/layout, pointer input, clock) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
 | 3 | Config, event loop, hot reload | In progress (TOML load/validation and modules; reload pending) | TOML loads, poll loop idles, reload and shutdown are clean |
-| 4 | Modules | In progress (system widgets and volume done; remaining modules pending) | Every required module works on both compositors |
+| 4 | Modules | In progress (system widgets, volume, and battery done; remaining modules pending) | Every required module works on both compositors |
 | 5 | Interactions and polish | Not started | Clicks, scale, multi-monitor, and tray menus pass acceptance checks |
 | 6 | Packaging and release | Not started | Tagged release with package, docs, notices, and measurements |
 
@@ -89,6 +89,16 @@ changes, and drives a 500 ms non-blocking `prepare`/`poll`/`dispatch` pump
 because libpulse does not expose its fds through the bar's poll interface. It
 shows `--` and retries after context failure, and scroll changes the configured
 step immediately. Click actions, tooltips, and input volume remain deferred.
+
+The battery widget is **complete** for its approved scope. `BatteryService`
+reads the UPower display device through an asynchronous `Properties.GetAll`
+call, refreshes on `PropertiesChanged`, and keeps a configurable fallback
+`timerfd`. It maps charging, discharging, empty, fully-charged, and pending
+states; formats capacity/power/state through a pure helper; applies
+warning/critical thresholds and a charging color; and shows `--` when UPower or
+a battery is unavailable. Config, widget, application, and layout wiring are
+done. The NetworkService remains temporarily synchronous; click actions,
+tooltips, and per-battery enumeration are deferred.
 
 The system widgets are **complete**. `src/services/system` provides template
 formatting/validation (`formatTemplate`, `validateTemplate`, `formatFixed`, and
@@ -355,13 +365,13 @@ Not done yet:
 - [ ] Hot reload/inotify, per-widget colors/tokens beyond the current keys,
       per-widget padding/margins, GL clipping/scissor, and a text layout
       cache/per-codepoint fallback chain are pending.
-- [ ] The remaining modules (media, custom commands, battery, and tray) are
-      pending. Inbuilt module settings are a later request, not designed or
-      implemented yet. Tooltips for the system and volume widgets are also
+- [ ] The remaining modules (media, custom commands, and tray) are pending.
+      Inbuilt module settings are a later request, not designed or implemented
+      yet. Tooltips for the system, volume, and battery widgets are also
       pending.
 - [ ] Arbitrary workspace click/scroll command strings, network click/tooltips,
       bandwidth rates, VPN/cellular handling, the non-NetworkManager fallback,
-      and async sd-bus are pending.
+      and the NetworkService async migration are pending.
 - [ ] Multi-output and fractional scaling are intentionally deferred to
       Phase 5.4 and 5.3.
 
@@ -823,14 +833,20 @@ during interaction testing.
 
 ### 4.6 Battery
 
-- [ ] UPower over sd-bus: percentage, state, and power rate.
-- [ ] Warning/critical thresholds and style classes.
+- [x] UPower display device over asynchronous sd-bus: percentage, state, and
+      power rate, with `PropertiesChanged` refresh and a fallback timerfd.
+- [x] Warning/critical thresholds and charging/critical/warning colors.
 - [ ] Click action.
-- [ ] Handle no battery and multiple batteries explicitly.
-- [ ] Reconnect if UPower restarts.
+- [x] Handle no battery or missing UPower with `--` tokens and one log entry.
+- [ ] Multiple batteries and charge limits; v1 uses the UPower display-device
+      aggregate.
+- [x] Recover on bus failure and retry periodically after UPower restarts.
 
-Verification: unplug/plug shows state changes; absent battery shows a disabled
-widget rather than a crash.
+Verification: build and `ctest` pass (12 tests, including battery format and
+config coverage); clang-format is clean; a 3-second live niri smoke run of
+`examples/obar.toml` exited 0. A temporary debug snapshot confirmed
+available/present, 97% capacity, fully-charged state, and 0 W power. Unplug/plug
+transitions and a live UPower restart were not exercised.
 
 ### 4.7 Network
 
@@ -1016,14 +1032,15 @@ Exit criteria:
 ## Next action
 
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
-workspaces, the clock, the CPU/temperature/memory/disk system widgets, and the
-volume widget are complete. The next module step is media, custom commands,
-battery, and tray; hot reload, volume click actions, and tooltips remain
-pending.** Steps 1A, 1B (including the
+workspaces, the clock, the CPU/temperature/memory/disk system widgets, the
+volume widget, and the battery widget are complete. The next module step is
+media/MPRIS, then custom commands and tray; hot reload, volume/battery click
+actions, and tooltips remain pending.** Steps 1A, 1B (including the
 hardening fixes), 1C, 1D (including the IPC fixes), 1E (including the network
 hardening fixes), 1F (TOML config plus bar layout plus the 1F fixes), 1G
 (pointer input plus workspace click/scroll), niri workspaces, the clock, the
-system core, the system widgets, and the volume widget are complete.
+system core, the system widgets, the volume widget, and the battery widget are
+complete.
 
 Niri workspaces verified: configure/build, `ctest` (7 tests), and a 3-second
 live niri smoke run that exited 0. Focus/window-changing niri actions were not

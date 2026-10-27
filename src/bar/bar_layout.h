@@ -8,6 +8,7 @@
 
 namespace obar {
 
+class BatteryService;
 class NetworkService;
 class RectRenderer;
 class SystemMonitorService;
@@ -18,7 +19,7 @@ class WorkspaceBackend;
 class BarLayout {
 public:
   BarLayout(const Config& config, WorkspaceBackend& workspaces, NetworkService& network,
-            SystemMonitorService& system, VolumeService& volume);
+            BatteryService& battery, SystemMonitorService& system, VolumeService& volume);
 
   void measure(TextRenderer& text);
   void draw(TextRenderer& text, RectRenderer* rect, int viewport_width, int viewport_height);

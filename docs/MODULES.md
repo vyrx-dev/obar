@@ -2,7 +2,7 @@
 
 Status: design draft plus current implementation notes. The implemented
 widgets are `workspaces` (niri/sway), `network`, `clock`, `cpu`, `temperature`,
-`memory`, `disk`, and `volume`. This document maps the current
+`memory`, `disk`, `volume`, and `battery`. This document maps the current
 Waybar 0.15.0 configuration in `~/.config/waybar/` to the `obar` widget model.
 It is a behavior and data-source specification, not a promise of Waybar
 compatibility.
@@ -45,7 +45,7 @@ The tray is the second deliberate simplification. Waybar uses
 | `disk` | `disk` (`type = "disk"`) | `statvfs` on `/` | Interval 30 s | Left click runs `foot -e btop` | Used percentage and free/total tooltip |
 | `network` | `network` (`type = "network"`) | NetworkManager D-Bus plus `/proc/net/dev` for rates | Interval 3 s plus NetworkManager signals | Left click runs `foot -e wifitui` | Wi-Fi, Ethernet, disconnected formats; bandwidth tooltip |
 | `pulseaudio` | `volume` (`type = "volume"`) | libpulse against the PipeWire/PulseAudio server | Sink/server subscriptions with a 500 ms non-blocking mainloop pump; reconnect after failure | Scroll adjusts by the configured step; click actions deferred | Muted format; no tooltip; no per-application mixer |
-| `battery` | `battery` (`type = "battery"`) | UPower over sd-bus | Event-driven UPower signals; 5 s fallback | Left click runs `~/Scripts/power-profile-menu` | Warning 20, critical 10; power tooltip; charging color |
+| `battery` | `battery` (`type = "battery"`) | UPower display device over asynchronous sd-bus | `PropertiesChanged` signals; 5 s fallback timer | Deferred; target is `~/Scripts/power-profile-menu` | Implemented: capacity/power/state, warning 20, critical 10, charging color; no tooltip or click yet |
 | `clock` | `clock` (`type = "clock"`) | System local time | Aligned to the next minute; no seconds | None in the current config | `format = "{:%H:%M}"`; `format_alt = "{:%a, %d %b %Y}"`; `tooltip = false` |
 | `tray` | `tray` (`type = "tray"`) | StatusNotifierItem over sd-bus; DBusMenu in Phase 5 | Event-driven SNI signals | Left click activates; chevron toggles drawer; right-click DBusMenu menus are Phase 5 and a known v1 limitation | `icon_size = 12`; `spacing = 4`; `drawer = true`; `drawer_glyph = "❮"` |
 | `custom/expand` + `group/tray-drawer` | Native tray drawer in `tray` | Internal tray drawer state | Event-driven | Click the chevron to open/close the drawer | No separate `expand` widget and no generic group; 200 ms transition retained |
@@ -428,21 +428,26 @@ Current Waybar behavior:
 - Discharging tooltip: `{power:>1.0f}W↓ {capacity}%`.
 - CSS: warning uses `#7a8b6e`, charging uses `#8fa3ad`, critical uses `#6b3a3a`.
 
-obar mapping:
+obar implementation:
 
-- Use UPower over sd-bus. Track capacity, state, and energy/power rate.
-- Prefer UPower signals; keep a 5 s fallback refresh.
-- Display capacity as an integer percentage.
-- Warning at 20%, critical at 10%.
-- Color precedence: critical over charging over warning over normal. This
-  matches the effective order of the current CSS rules.
-- Tooltips use the configured charging/discharging formats.
-- Normalize `{power}` to absolute watts with one decimal; the arrows are
-  literal characters in the format. If UPower reports a signed rate, do not
-  print a negative wattage.
-- Left click runs `~/Scripts/power-profile-menu`.
-- If no battery is present, hide the widget. If UPower is unavailable, show a
-  disabled state and log it. Multiple batteries are later.
+- `BatteryService` reads `/org/freedesktop/UPower/devices/DisplayDevice` with an
+  asynchronous `org.freedesktop.DBus.Properties.GetAll` call, then refreshes on
+  UPower `PropertiesChanged` signals and a configurable fallback `timerfd`
+  (default 5 s). It never blocks the Wayland thread on a property call.
+- The service tracks capacity, state, presence, power-supply status, and energy
+  rate. Capacity is rounded and clamped to 0-100; `{power}` is absolute watts
+  with one decimal by default.
+- `format`, `format_charging`, `format_discharging`, and `format_plugged` select
+  the text by UPower state. `{state}` renders `charging`, `discharging`,
+  `plugged`, or `unknown`; pending states map to the corresponding token.
+- Warning and critical thresholds default to 20 and 10. Color precedence is
+  critical, warning, charging, then normal.
+- If UPower is unavailable or no display device exists, the widget shows `--`
+  tokens and logs once. Multiple batteries are not enumerated; the display
+  device is the aggregate UPower reports.
+- Click actions and tooltips are deferred. The target left click is
+  `~/Scripts/power-profile-menu`; the target tooltip uses the configured power
+  and capacity formats.
 
 ### Clock
 
@@ -562,7 +567,7 @@ corners, per-edge padding, and richer tooltip theming are later work.
 | Disk | One path, 30 s interval, percentage, free/total tooltip, click btop | Mount list, multiple disks |
 | Network | Wi-Fi/Ethernet/disconnected, SSID/interface, rates, 3 s interval, click wifitui, tooltip | VPN/cellular, backend fallback, interface picker |
 | Volume | Output volume/mute, configurable scroll step, muted format, reconnect | Click wiremix, right-click pamixer, tooltips, per-application mixer, input volume |
-| Battery | Capacity, state, power tooltip, thresholds, colors, click power menu | Multiple batteries, charge limits |
+| Battery | Capacity, state, power rate, thresholds, warning/critical/charging colors | Click power menu, power tooltip, multiple batteries, charge limits |
 | Media | Artist/title, paused opacity, stopped hidden, max length 55, click/middle/right actions | Album art, title scrolling, player picker |
 | Custom widgets | `exec`, interval, JSON/plain, `{text}`, tooltip, class/state, signal refresh, clicks | Native screen-recording and last-updated widgets |
 | Tray | Icons, left-click activate, drawer chevron, explicit no-menu limitation | Phase 5 DBusMenu menus including submenus; menu icons, keyboard navigation, SVG icons, pinning |
@@ -578,7 +583,7 @@ corners, per-edge padding, and richer tooltip theming are later work.
 | Exact Waybar format-token compatibility | Medium | Not a goal. Documented subset in section 8; unsupported tokens are logged or rendered literally. |
 | Network backend differences | Medium | NetworkManager is primary. iwd, wpa_supplicant, VPN, and cellular behavior may differ or be absent; fallback is later. |
 | Frequency availability | Low | Some backends do not report frequency. Omit the parenthetical or show unknown; do not fabricate a value. |
-| UPower availability | Medium | No battery hides the widget; no UPower shows a disabled state and logs it. |
+| UPower availability | Medium | No battery or no UPower shows `--` tokens and logs once; multiple batteries are aggregated by the UPower display device. |
 | Audio server availability | Medium | No PulseAudio/PipeWire shows a disabled state and logs it. |
 | Tray DBusMenu complexity | High | v1 guarantees icons, activation, and a drawer; right-click DBusMenu menus including submenus are Phase 5 and an explicit known v1 limitation. |
 | Tray SVG icons | Medium | PNG/ARGB and icon-theme lookup first; optional `librsvg` later. Symbolic icon recoloring is later. |
@@ -588,7 +593,7 @@ corners, per-edge padding, and richer tooltip theming are later work.
 | Sway IPC differences | Low | Keep all sway details in one backend; use semantic actions where possible. |
 | Thermal zone numbering | Medium | `thermal_zone = 0` is explicit. Missing sensors show a disabled value; hwmon fallback is later. |
 | Glyph and font availability | Medium | Nerd Font glyphs in the current config may be missing. The bar should fall back visibly, not render boxes silently. |
-| Multiple batteries / desktops | Low | v1 assumes one system battery. Hide or disable when none is present. |
+| Multiple batteries / desktops | Low | v1 uses the UPower display-device aggregate; per-battery widgets and charge limits are later. |
 | Per-edge CSS layout | Low | The draft uses uniform padding/margin. Exact CPU/temperature grouping and tooltip padding are later. |
 | Memory target | Medium | Measure the vertical slice before adding all modules; do not assume the target is met. |
 | License contamination | High | No Tide GPL code or text is used. Noctalia is an MIT design reference only where noted. |
@@ -596,8 +601,8 @@ corners, per-edge padding, and richer tooltip theming are later work.
 ## 12. Example configuration
 
 The runnable example in [`../examples/obar.toml`](../examples/obar.toml) uses
-the currently accepted workspaces, cpu, temperature, memory, disk, network, and
-clock widgets. The full target configuration is in
+the currently accepted workspaces, cpu, temperature, memory, disk, network,
+volume, battery, and clock widgets. The full target configuration is in
 [`../examples/full.toml`](../examples/full.toml) and is not accepted until the
 remaining widgets land. Both use the final `[bar.main]`,
 `[colors]`, and `[widget.<name>]` schema documented in

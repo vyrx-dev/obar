@@ -105,6 +105,8 @@ set(OBAR_SOURCES
   src/render/shader_program.cpp
   src/services/audio/volume_service.cpp
   src/services/audio/volume_state.cpp
+  src/services/battery/battery_service.cpp
+  src/services/battery/battery_state.cpp
   src/services/clock/clock_format.cpp
   src/services/clock/clock_service.cpp
   src/services/compositor/niri_backend.cpp
@@ -125,6 +127,7 @@ set(OBAR_SOURCES
   src/text/font.cpp
   src/text/glyph_atlas.cpp
   src/text/text_renderer.cpp
+  src/widgets/battery.cpp
   src/widgets/clock.cpp
   src/widgets/network.cpp
   src/widgets/system.cpp
@@ -199,6 +202,15 @@ add_executable(obar_volume_format_tests
 target_include_directories(obar_volume_format_tests PRIVATE src)
 target_compile_options(obar_volume_format_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME volume_format COMMAND obar_volume_format_tests)
+
+add_executable(obar_battery_format_tests
+  tests/unit/battery_format_test.cpp
+  src/services/battery/battery_state.cpp
+  src/services/system/format_template.cpp
+)
+target_include_directories(obar_battery_format_tests PRIVATE src)
+target_compile_options(obar_battery_format_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME battery_format COMMAND obar_battery_format_tests)
 
 add_executable(obar_clock_format_tests
   tests/unit/clock_format_test.cpp

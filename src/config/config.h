@@ -39,7 +39,17 @@ struct BarConfig {
   Color network_disconnected = theme::danger;
 };
 
-enum class WidgetType { Workspaces, Network, Clock, Cpu, Temperature, Memory, Disk, Volume };
+enum class WidgetType {
+  Workspaces,
+  Network,
+  Clock,
+  Cpu,
+  Temperature,
+  Memory,
+  Disk,
+  Volume,
+  Battery
+};
 enum class WorkspaceBackendType { Auto, Niri, Sway };
 enum class WorkspaceScrollAction { None, FocusPrev, FocusNext };
 
@@ -73,6 +83,13 @@ struct WidgetConfig {
   std::string volume_format = "vol {volume}%";
   std::string volume_format_muted = "vol muted";
   int volume_scroll_step = 5;
+  std::string battery_format = "bat {capacity}%";
+  std::string battery_format_charging = "bat {capacity}%";
+  std::string battery_format_discharging = "bat {capacity}%";
+  std::string battery_format_plugged = "bat {capacity}%";
+  std::uint32_t battery_interval = 5;
+  int battery_warning_threshold = 20;
+  int battery_critical_threshold = 10;
 };
 
 struct Config {

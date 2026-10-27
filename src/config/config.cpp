@@ -748,11 +748,89 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
     return widget;
   }
 
+  if (*type == "battery") {
+    if (!rejectUnknownKeys(table, context,
+                           {"type", "format", "format_charging", "format_discharging",
+                            "format_plugged", "interval", "warning_threshold",
+                            "critical_threshold"},
+                           validator)) {
+      return std::nullopt;
+    }
+    widget.type = WidgetType::Battery;
+
+    struct BatteryFormatField {
+      std::string_view key;
+      std::string* target;
+    };
+    const BatteryFormatField formats[] = {
+        {"format", &widget.battery_format},
+        {"format_charging", &widget.battery_format_charging},
+        {"format_discharging", &widget.battery_format_discharging},
+        {"format_plugged", &widget.battery_format_plugged},
+    };
+    for (const BatteryFormatField& field : formats) {
+      if (!readFormat(table, context, field.key, *field.target, {"capacity", "power", "state"},
+                      validator)) {
+        return std::nullopt;
+      }
+    }
+
+    if (!readInterval(table, context, widget.battery_interval, validator)) {
+      return std::nullopt;
+    }
+
+    int warning_threshold = widget.battery_warning_threshold;
+    int critical_threshold = widget.battery_critical_threshold;
+    const toml::node* warning_node = keyNode(table, "warning_threshold");
+    const toml::node* critical_node = keyNode(table, "critical_threshold");
+
+    if (warning_node != nullptr) {
+      const std::optional<std::int64_t> value =
+          readInteger(*warning_node, context, "warning_threshold", validator);
+      if (!value) {
+        return std::nullopt;
+      }
+      if (*value < 0 || *value > 100) {
+        validator.fail(*warning_node,
+                       context + ": key 'warning_threshold' must be between 0 and 100");
+        return std::nullopt;
+      }
+      warning_threshold = static_cast<int>(*value);
+    }
+
+    if (critical_node != nullptr) {
+      const std::optional<std::int64_t> value =
+          readInteger(*critical_node, context, "critical_threshold", validator);
+      if (!value) {
+        return std::nullopt;
+      }
+      if (*value < 0 || *value > 100) {
+        validator.fail(*critical_node,
+                       context + ": key 'critical_threshold' must be between 0 and 100");
+        return std::nullopt;
+      }
+      critical_threshold = static_cast<int>(*value);
+    }
+
+    if (critical_threshold > warning_threshold) {
+      const toml::node& node = critical_node != nullptr
+                                   ? *critical_node
+                                   : (warning_node != nullptr ? *warning_node : table);
+      validator.fail(node, context + ": critical_threshold must be less than or equal to "
+                                     "warning_threshold");
+      return std::nullopt;
+    }
+
+    widget.battery_warning_threshold = warning_threshold;
+    widget.battery_critical_threshold = critical_threshold;
+    return widget;
+  }
+
   validator.fail(*type_node,
                  context + ": unsupported widget type '" + *type +
                      "'; supported types are 'workspaces', 'network', 'clock', 'cpu', "
-                     "'temperature', 'memory', 'disk', and 'volume' (other widget types "
-                     "are not implemented yet)");
+                     "'temperature', 'memory', 'disk', 'volume', and 'battery' (other widget "
+                     "types are not implemented yet)");
   return std::nullopt;
 }
 

@@ -13,6 +13,7 @@
 #include "render/egl_renderer.h"
 #include "render/rect_renderer.h"
 #include "services/audio/volume_service.h"
+#include "services/battery/battery_service.h"
 #include "services/clock/clock_service.h"
 #include "services/compositor/workspace_backend.h"
 #include "services/network/network_service.h"
@@ -50,6 +51,7 @@ private:
   std::unique_ptr<WorkspaceBackend> workspaces_;
   NetworkService network_;
   ClockService clock_;
+  BatteryService battery_;
   VolumeService volume_;
   SystemMonitorService system_;
   std::unique_ptr<BarLayout> layout_;
@@ -63,6 +65,7 @@ private:
   bool workspaces_dirty_ = false;
   bool network_dirty_ = false;
   bool clock_dirty_ = false;
+  bool battery_dirty_ = false;
   bool system_dirty_ = false;
   bool volume_dirty_ = false;
   bool running_ = false;
