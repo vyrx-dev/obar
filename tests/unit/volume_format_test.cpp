@@ -15,6 +15,13 @@ void expectEqual(const std::string& actual, const std::string& expected, const c
   }
 }
 
+void expectInt(int actual, int expected, const char* message) {
+  if (actual != expected) {
+    std::fprintf(stderr, "FAIL: %s (expected %d, got %d)\n", message, expected, actual);
+    ++failures;
+  }
+}
+
 } // namespace
 
 int main() {
@@ -68,6 +75,14 @@ int main() {
     snapshot.volume = -5;
     expectEqual(obar::formatVolumeText(snapshot, "{volume}", "vol muted"), "0",
                 "volume clamps below 0");
+  }
+
+  {
+    expectInt(obar::volumeScrollDirection(-1.0), 1, "Wayland scroll up increases volume");
+    expectInt(obar::volumeScrollDirection(-0.5), 1, "fractional scroll up increases volume");
+    expectInt(obar::volumeScrollDirection(1.0), -1, "Wayland scroll down decreases volume");
+    expectInt(obar::volumeScrollDirection(0.5), -1, "fractional scroll down decreases volume");
+    expectInt(obar::volumeScrollDirection(0.0), 0, "zero delta has no direction");
   }
 
   if (failures != 0) {

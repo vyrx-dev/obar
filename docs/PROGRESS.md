@@ -108,14 +108,18 @@ need the Waybar Semibold weight. The CPU/temperature grouping correction is
 remains a shorthand for both, the parser reads the shorthand first and then the
 specific overrides, `BarLayout::Item` carries both edges, and the examples use
 CPU 6/3 + margin 0 and temperature 3/6 + margin 2 for a 6px text-to-text gap.
+The volume scroll direction correction is also **complete**: the pure
+`volumeScrollDirection` helper maps Wayland scroll up to +1 and scroll down to
+-1, so scroll up increases volume and scroll down decreases it, with
+`scroll_step` and `VolumeService` clamping unchanged.
 Research confirmed the Omarchy drag bar lives
 in `omarchy/shell/plugins/bar/Bar.qml` (untracked reference) and uses a
 full-output transparent panel with strip-only input, drag-time cleared input,
 nearest-edge diagonal detection, a ghost preview, and JSON persistence. Tray v1
 is scoped to SNI icons, left-click activation, and a native drawer; DBusMenu is
 deferred. Media/MPRIS and the Option A in-bar module menu remain unimplemented.
-The other corrections and research items remain pending; see the CONTEXT
-next-step list.
+The memory GiB conversion, Semibold weight, and the research items remain
+pending; see the CONTEXT next-step list.
 
 The volume widget is **complete** for its approved scope. `VolumeService` uses
 libpulse against the default output sink, subscribes to sink and server
@@ -1240,6 +1244,17 @@ requirements change.
 
 ## Changelog of this file
 
+- 2026-10-28: Completed volume scroll direction inversion. Added the pure
+  `volumeScrollDirection` helper in `services/audio/volume_state` (Wayland
+  negative vertical axis = scroll up -> +1, positive axis = scroll down -> -1,
+  zero -> 0) and used it from `VolumeWidget::handleScroll`, so scroll up now
+  increases volume and scroll down decreases it. `scroll_step` and
+  `VolumeService` clamping are unchanged. The `volume_format` test target now
+  asserts +1/-1/0 for whole and fractional deltas. Verified configure/build,
+  `ctest` (13/13, including `volume_format`), `clang-format --dry-run
+  --Werror` on the changed files, `git diff --check`, and a 3-second live niri
+  smoke run of `examples/obar.toml` that exited 0 without changing
+  focus/windows. No workspace scroll, formatting, or other widget changes.
 - 2026-10-28: Completed CPU/temperature visual grouping. Added per-edge
   `padding_left`/`padding_right` while keeping `padding` as a both-sides
   shorthand, carried both edges through `BarLayout`, removed the example

@@ -19,4 +19,9 @@ struct VolumeSnapshot {
 [[nodiscard]] std::string formatVolumeText(const VolumeSnapshot& snapshot, std::string_view format,
                                            std::string_view muted_format);
 
+// Maps a Wayland vertical wheel delta to a volume direction: +1 = scroll up
+// (increase), -1 = scroll down (decrease), 0 = no movement. For this backend a
+// positive Wayland axis value means scroll down, so the sign is inverted.
+[[nodiscard]] int volumeScrollDirection(double delta);
+
 } // namespace obar

@@ -42,11 +42,11 @@ bool VolumeWidget::handleScroll(float local_x, float y, double delta, TextRender
   (void)local_x;
   (void)y;
   (void)text;
-  if (delta == 0.0) {
+  const int direction = volumeScrollDirection(delta);
+  if (direction == 0) {
     return false;
   }
 
-  const int direction = delta > 0.0 ? 1 : -1;
   const int before = service_.snapshot().volume;
   if (!service_.adjustVolume(direction * scroll_step_)) {
     return false;

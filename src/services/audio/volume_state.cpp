@@ -40,4 +40,14 @@ std::string formatVolumeText(const VolumeSnapshot& snapshot, std::string_view fo
   return replaceToken(output, "{muted}", muted_text);
 }
 
+int volumeScrollDirection(double delta) {
+  if (delta > 0.0) {
+    return -1;
+  }
+  if (delta < 0.0) {
+    return 1;
+  }
+  return 0;
+}
+
 } // namespace obar

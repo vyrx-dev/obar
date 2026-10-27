@@ -184,10 +184,12 @@ The user reported these corrections after the workspace expansion commit
   `margin = 0` and temperature `padding_left = 3`, `padding_right = 6`,
   `margin = 2`; the CPU separator dot is removed, so the pair reads
   `cpu N% M°C`.
-- **Volume scroll direction:** scrolling up currently decreases volume and
-  scrolling down increases it. The user wants scroll up to increase and scroll
-  down to decrease. `VolumeWidget::handleScroll` maps positive delta to +step;
-  invert that mapping and cover it with a focused test if practical.
+- **Volume scroll direction:** **complete** (2026-10-28). Scroll up now
+  increases volume and scroll down decreases it. `VolumeWidget::handleScroll`
+  uses the pure `volumeScrollDirection` helper in
+  `services/audio/volume_state`: Wayland negative vertical axis (scroll up for
+  this backend) maps to +1 and positive axis (scroll down) maps to -1; zero is
+  ignored. `scroll_step` and `VolumeService` clamping are unchanged.
 - **Memory units:** the system widget still reports `6795.6gb` instead of
   `6.7gb`. Root cause is `constexpr double kGib = 1024.0 * 1024.0` in
   `src/widgets/system.cpp`; `used_kb * 1024 / kGib` is MiB labeled as GiB.
@@ -695,6 +697,19 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-28 — Volume scroll direction — status: complete. Added the pure
+  `volumeScrollDirection` helper in `services/audio/volume_state` and used it
+  from `VolumeWidget::handleScroll`. Scroll up (Wayland negative vertical axis
+  for this backend) now returns +1 and increases volume; scroll down (positive
+  axis) returns -1 and decreases it; zero returns 0 and is ignored.
+  `scroll_step` behavior and `VolumeService` clamping are unchanged. The
+  existing `volume_format` test target now asserts +1/-1/0 for whole and
+  fractional deltas. Verified configure/build, `ctest` (13/13, including
+  `volume_format`), `clang-format --dry-run --Werror` on the changed files,
+  `git diff --check`, and a 3-second live niri smoke run of
+  `examples/obar.toml` that exited 0 without changing focus/windows. No
+  workspace scroll, formatting, or other widget changes.
 
 - 2026-10-28 — CPU/temperature visual grouping — status: complete. Added
   per-edge `padding_left`/`padding_right` to `WidgetConfig` (defaults 6/6)
