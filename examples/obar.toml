@@ -10,7 +10,9 @@ height = 28
 exclusive = true
 spacing = 0
 # Horizontal spacing is optional: bar `edge_padding` plus per-widget `padding`
-# and `margin` (right side). Workspaces default to 0/0; other widgets to 6/2.
+# (or `padding_left`/`padding_right`) and `margin` (right side). Workspaces
+# default to zero on all edges; other widgets default to 6/6 padding and 2px
+# right margin.
 font = "Inter"
 font_size = 11
 modules_left = ["workspaces"]
@@ -38,11 +40,15 @@ scroll_down = "focus-next"
 
 [widget.cpu]
 type = "cpu"
-# Literal separators are just format text: the trailing dot appears between
-# this module and the next one.
-format = "cpu {usage}% ·"
+format = "cpu {usage}%"
 interval = 2
 critical_threshold = 92
+# Group CPU and temperature like one Waybar module: CPU has 3px on its inner
+# right edge and temperature has 3px on its inner left edge, so the text-to-text
+# gap is 6px. The outer edges keep the normal 6px padding / 2px right margin.
+padding_left = 6
+padding_right = 3
+margin = 0
 
 [widget.temperature]
 type = "temperature"
@@ -50,6 +56,9 @@ format = "{temperatureC}°C"
 interval = 5
 thermal_zone = -1
 critical_threshold = 85
+padding_left = 3
+padding_right = 6
+margin = 2
 
 [widget.memory]
 type = "memory"

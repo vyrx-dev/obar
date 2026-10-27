@@ -156,10 +156,13 @@ one shared sampler only when a system widget is referenced, uses the minimum
 configured interval, selects the first temperature widget's thermal zone, and
 deduplicates disk paths. The Waybar spacing/layout fix adds `[bar.main]
 edge_padding` plus per-widget horizontal `padding`/`margin`; workspaces default
-to zero so they start at x=0. Hot reload, tooltips, bandwidth rates, volume
-click actions, the remaining modules, multi-output display, fractional-scale
-handling, GL clipping/scissor, vertical/per-edge padding, network click, the
-settings UI, and hover styling are still missing.
+to zero so they start at x=0. Per-edge horizontal padding is now implemented:
+`padding_left`/`padding_right` override the `padding` shorthand, and CPU plus
+temperature use it for Waybar-style grouping (6px inner text gap, no separator
+dot). Hot reload, tooltips, bandwidth rates, volume click actions, the remaining
+modules, multi-output display, fractional-scale handling, GL clipping/scissor,
+vertical per-edge padding, network click, the settings UI, and hover styling are
+still missing.
 Phase 1 items such as logging, the single-instance lock, lint targets, and
 sanitizer presets remain pending. Inbuilt module settings are a later request
 and are chosen as Option A (in-bar module menu) but not implemented.
@@ -169,16 +172,18 @@ and are chosen as Option A (in-bar module menu) but not implemented.
 The user reported these corrections after the workspace expansion commit
 `f5380b2`:
 
-- **CPU/temperature grouping:** CPU and temperature should look like one
-  Waybar-style module. Waybar uses `#cpu { margin-right: 0; padding-right: 3px }`
-  and `#temperature { margin-left: 0; padding-left: 3px }` on top of the shared
-  `padding: 2px 6px; margin: 2px 2px 0 0`. That yields a 6px text-to-text gap
-  inside the pair and 6px/2px group edges. ObAr currently gives both widgets
-  symmetric 6px padding + 2px right margin (14px inner gap), and the runnable
-  example appends a literal `·` to the CPU format. The dot should be removed;
-  the gap should match Waybar. The schema currently has only symmetric
-  `padding` + right `margin`, so exact grouping needs per-edge
-  `padding_left`/`padding_right` (or a CPU/temperature group special case).
+- **CPU/temperature grouping:** **complete** (2026-10-28). CPU and temperature
+  look like one Waybar-style module. Waybar uses
+  `#cpu { margin-right: 0; padding-right: 3px }` and
+  `#temperature { margin-left: 0; padding-left: 3px }` on top of the shared
+  `padding: 2px 6px; margin: 2px 2px 0 0`, yielding a 6px text-to-text gap
+  inside the pair and 6px/2px group edges. ObAr now supports per-edge
+  `padding_left`/`padding_right` on every widget, with `padding` as a
+  both-sides shorthand and specific keys overriding it regardless of TOML
+  order. The examples set CPU `padding_left = 6`, `padding_right = 3`,
+  `margin = 0` and temperature `padding_left = 3`, `padding_right = 6`,
+  `margin = 2`; the CPU separator dot is removed, so the pair reads
+  `cpu N% M°C`.
 - **Volume scroll direction:** scrolling up currently decreases volume and
   scrolling down increases it. The user wants scroll up to increase and scroll
   down to decrease. `VolumeWidget::handleScroll` maps positive delta to +step;
@@ -365,8 +370,10 @@ Confirmed (see `DECISIONS.md` for context/consequences):
   right-click DBusMenu menus (including submenus) are Phase 5 and a documented
   v1 limitation.
 - **D-014** Horizontal module spacing follows the Waybar CSS model:
-  `edge_padding` (default 0), per-widget `padding`/`margin` (defaults 6/2,
-  workspaces 0/0), no CSS parser or vertical/per-edge styling.
+  `edge_padding` (default 0), per-widget `padding` plus
+  `padding_left`/`padding_right` and `margin` (defaults 6/6/2, workspaces
+  0/0/0), no CSS parser or vertical styling. Per-edge horizontal padding groups
+  CPU and temperature like one module.
 
 Pending (provisional positions are in `DECISIONS.md`):
 
@@ -408,7 +415,7 @@ Use separate subagents for each task and commit each completed step. Do not
 start the drag bar with only a pointer handler: first adopt the full-screen
 transparent strip/input-region model and runtime re-anchor. Future work must
 not assume hot reload, bandwidth rates, tooltips, GL clipping/scissor,
-fractional scaling, vertical/per-edge padding, vertical bars, the tray, media,
+fractional scaling, vertical per-edge padding, vertical bars, the tray, media,
 the drag bar, or the settings menu already exist.
 
 Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), 1D (sway
@@ -689,6 +696,26 @@ authoritative detailed plan and are not renumbered here.
 
 ## Session log
 
+- 2026-10-28 — CPU/temperature visual grouping — status: complete. Added
+  per-edge `padding_left`/`padding_right` to `WidgetConfig` (defaults 6/6)
+  while keeping `padding` as a shorthand for both and `margin` as the right
+  margin. The parser reads `padding` first and lets the specific keys override
+  it regardless of TOML order, validates all three at 0..64, and accepts the
+  new keys on every widget type; workspaces still default to 0/0/0.
+  `BarLayout::Item` carries separate left/right padding, so outer width, text
+  draw offset, total measurement, and hit testing use the correct edge. Both
+  examples now use CPU `padding_left = 6`, `padding_right = 3`, `margin = 0`
+  and temperature `padding_left = 3`, `padding_right = 6`, `margin = 2`; the
+  CPU separator dot is gone. Config tests cover defaults, the `padding`
+  shorthand, per-key overrides in reverse TOML order, workspaces 0/0/0,
+  example grouping values, and range/type errors for the new keys. No
+  EGL-dependent layout test was added because `BarLayout` still depends on
+  Wayland services and `TextRenderer`; config coverage is the focused spacing
+  test. Verified configure/build, `ctest` (13/13), `clang-format` on the
+  changed C++ files, `git diff --check`, and a 3-second live niri smoke run of
+  `examples/obar.toml` that exited 0 with no new errors and no focus/window
+  changes. A pixel-level screenshot check was not taken.
+
 - 2026-10-28 — Pending corrections + research handoff — status: documented,
   implementation pending. Recorded the user's post-`f5380b2` corrections:
   CPU/temperature should be visually grouped with the Waybar 3px+3px inner
@@ -761,7 +788,7 @@ authoritative detailed plan and are not renumbered here.
   (12 tests) pass; clang-format is clean; a 3-second live niri smoke run exited
   0 with no overlap warning, and a screenshot check showed workspaces flush at
   the left surface edge and the last right text 8px from the right edge. No
-  settings UI, vertical/per-edge spacing, CSS parser, or new styling keys.
+  settings UI, vertical per-edge spacing, CSS parser, or new styling keys.
 
 - 2026-10-27 — Battery widget — status: complete. Added `BatteryService` over
   asynchronous sd-bus: `Properties.GetAll` on the UPower display device,

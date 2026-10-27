@@ -15,7 +15,7 @@ Currently working:
   exclusive zone, spacing, edge padding, font, and colors.
 - TOML configuration with strict validation and readable file/line errors.
 - Left/center/right bar layout driven by named module lists, with per-widget
-  horizontal padding/right margin and flush-left workspaces.
+  per-edge horizontal padding/right margin and flush-left workspaces.
 - FreeType/HarfBuzz text rendering with the configured font and size.
 - Live niri and sway workspaces over native IPC, with
   active/occupied/empty/urgent states and automatic reconnect/rediscovery.
@@ -60,15 +60,18 @@ values disable that direction. The clock accepts `format` and `format_alt`
 
 Spacing follows the reference Waybar model: `[bar.main] edge_padding` (default
 0) insets the left and right sections, `spacing` is the gap between modules, and
-each widget accepts horizontal `padding` (both sides) and `margin` (right side).
-Format strings are plain text plus the documented tokens. Literal separators
-such as `·` or `|` are not a separate widget type; put them in the format text
-of an adjacent module. The runnable example appends a `·` to the CPU format so
-it appears between CPU and temperature.
+each widget accepts horizontal `padding` (both sides), `padding_left`/
+`padding_right` overrides, and `margin` (right side). Format strings are plain
+text plus the documented tokens. Literal separators such as `·` or `|` are not a
+separate widget type; put them in the format text of an adjacent module. The
+runnable example groups CPU and temperature with per-edge padding instead of a
+separator: CPU 6/3 + margin 0, temperature 3/6 + margin 2, so the pair reads
+`cpu N% M°C` with a 6px text-to-text gap.
 
-Defaults are `padding = 6` and `margin = 2`, except workspaces, which defaults
-both to 0. Values are integers from 0 to 64. Vertical/per-edge styling, a CSS
-parser, and the settings UI are not implemented.
+Defaults are `padding_left = 6`, `padding_right = 6`, and `margin = 2`, except
+workspaces, which defaults all three to 0. Values are integers from 0 to 64.
+Vertical per-edge styling, a CSS parser, and the settings UI are not
+implemented.
 
 The system widgets accept `format` and `interval` (1-3600 seconds). CPU adds
 `critical_threshold` (default 92) and shows `cpu {usage}%`; temperature adds

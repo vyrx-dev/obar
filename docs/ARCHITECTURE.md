@@ -429,23 +429,27 @@ Rules:
 ### 7.2 Bar layout
 
 - The bar has a fixed configured height, `[bar.main] edge_padding` (default 0),
-  inter-widget `spacing`, and per-widget horizontal `padding` and `margin`.
+  inter-widget `spacing`, and per-widget horizontal `padding`,
+  `padding_left`/`padding_right`, and `margin`.
 - Three sections: left, center, right. Left and right are anchored at
   `edge_padding` from their edges. The center is centered in the space between
   them. The default edge padding is 0, so left content starts at x=0.
-- A widget's outer width is its measured text width plus twice its `padding`.
-  Visible section width includes that outer width, the widget's right `margin`,
-  and configured `spacing` between widgets. Hidden widgets (zero text width)
-  contribute no padding, margin, or spacing.
-- Widget defaults are `padding = 6` and `margin = 2`; the workspaces widget
-  defaults both to 0 so the first workspace starts flush left. Values are
-  horizontal only, integers in 0..64. There is no vertical or per-edge styling.
+- A widget's outer width is its measured text width plus its `padding_left`
+  and `padding_right`. `padding` is a shorthand that sets both sides; the
+  specific keys override it regardless of TOML order. Visible section width
+  includes that outer width, the widget's right `margin`, and configured
+  `spacing` between widgets. Hidden widgets (zero text width) contribute no
+  padding, margin, or spacing.
+- Widget defaults are `padding_left = 6`, `padding_right = 6`, and `margin = 2`;
+  the workspaces widget defaults all three to 0 so the first workspace starts
+  flush left. Values are horizontal only, integers in 0..64. Per-edge
+  horizontal padding is supported; there is no vertical styling.
 - A widget may return zero size to hide itself. The center section is
   ellipsized and then hidden if left/right would collide with it; the bar never
   draws overlapping content.
 - Each widget owns its outer hit rectangle, which includes its horizontal
-  padding. Pointer local coordinates subtract the padding before dispatch, so
-  existing widget click/scroll behavior stays unchanged. The bar maps pointer
+  padding. Pointer local coordinates subtract the left padding before dispatch,
+  so existing widget click/scroll behavior stays unchanged. The bar maps pointer
   events to the topmost widget and to its configured actions.
 - Workspaces use a stable slot per visible workspace: `slot width = text width
   + 2 * 6px`, adjacent slots are flush (gap 0), and text starts at `slot_x +
@@ -591,9 +595,10 @@ section. It has three top-level table groups:
   fields for that widget. Names may contain lowercase letters, digits,
   underscores, and hyphens; the example's `last-updated` and `screenrecording`
   names are valid TOML bare keys. Every widget type accepts optional horizontal
-  `padding` and `margin` integers (0..64). `padding` is applied on both sides;
-  `margin` is applied on the right. Defaults are 6 and 2, except workspaces,
-  which defaults both to 0.
+  `padding`, `padding_left`, `padding_right`, and `margin` integers (0..64).
+  `padding` sets both sides; `padding_left`/`padding_right` override it
+  regardless of TOML order, and `margin` is applied on the right. Defaults are
+  6/6 and 2, except workspaces, which defaults all three to 0.
 
 Keys are consistently snake_case (underscores), and table names are literal
 (`bar.main`, `colors`, `widget.<name>`); there are no hyphenated keys. Widgets
@@ -635,6 +640,8 @@ format = "{:%H:%M}"
 format_alt = "{:%a, %d %b %Y}"
 # Optional horizontal spacing, defaults shown:
 # padding = 6
+# padding_left = 6
+# padding_right = 6
 # margin = 2
 ```
 

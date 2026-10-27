@@ -80,7 +80,7 @@ boundary, and a config-driven `ClockWidget`. Workspace actions are restricted to
 config values (`activate`, `focus-prev`, `focus-next`); arbitrary command
 strings, network click, volume click actions, hot reload, tooltips, clock
 format-alt click toggling, bandwidth rates, the remaining modules,
-multi-output/fractional scaling, GL clipping/scissor, vertical/per-edge
+multi-output/fractional scaling, GL clipping/scissor, vertical per-edge
 padding and margins, and the settings UI remain deferred.
 
 Workspace stabilization and highlight expansion are **complete**. Every visible
@@ -103,13 +103,19 @@ On 2026-10-28 the user requested four corrections: (1) CPU and temperature
 should be visually grouped with Waybar's 3px + 3px inner padding and no
 separator dot, (2) volume scroll up should increase instead of decrease,
 (3) memory must display GiB instead of MiB-as-GiB, and (4) right-side modules
-need the Waybar Semibold weight. Research confirmed the Omarchy drag bar lives
+need the Waybar Semibold weight. The CPU/temperature grouping correction is
+**complete**: `WidgetConfig` has `padding_left`/`padding_right`, `padding`
+remains a shorthand for both, the parser reads the shorthand first and then the
+specific overrides, `BarLayout::Item` carries both edges, and the examples use
+CPU 6/3 + margin 0 and temperature 3/6 + margin 2 for a 6px text-to-text gap.
+Research confirmed the Omarchy drag bar lives
 in `omarchy/shell/plugins/bar/Bar.qml` (untracked reference) and uses a
 full-output transparent panel with strip-only input, drag-time cleared input,
 nearest-edge diagonal detection, a ghost preview, and JSON persistence. Tray v1
 is scoped to SNI icons, left-click activation, and a native drawer; DBusMenu is
 deferred. Media/MPRIS and the Option A in-bar module menu remain unimplemented.
-Implementation is pending; see the CONTEXT next-step list.
+The other corrections and research items remain pending; see the CONTEXT
+next-step list.
 
 The volume widget is **complete** for its approved scope. `VolumeService` uses
 libpulse against the default output sink, subscribes to sink and server
@@ -136,7 +142,7 @@ Visible width includes padding, margin, and spacing; hidden widgets contribute
 nothing; hit testing uses the outer padded box and subtracts the padding before
 dispatch. Workspaces now start flush left, adjacent right modules have the
 Waybar-style text gap, and the last right module sits 8px from the edge. No
-settings UI, vertical/per-edge spacing, CSS parser, or new styling keys are
+settings UI, vertical per-edge spacing, CSS parser, or new styling keys are
 part of this step.
 
 The system widgets are **complete**. `src/services/system` provides template
@@ -421,9 +427,20 @@ Done:
       `FrameTimer` `PollSource`, `Widget`/`BarLayout` animation hooks, and
       application wiring. A frame is requested only while an animation is
       active; shutdown stops the timer before the layout is reset.
-- [x] CPU/temperature separator: the runnable example uses
-      `format = "cpu {usage}% ·"` and docs note that literal separators are
-      just format text, not a new widget type.
+- [x] CPU/temperature visual grouping: added per-edge
+      `padding_left`/`padding_right` to `WidgetConfig` and `BarLayout::Item`,
+      kept `padding` as a both-sides shorthand, removed the example separator
+      dot, and set CPU 6/3 + margin 0 and temperature 3/6 + margin 2. Config
+      tests cover defaults, shorthand, per-key overrides in reverse TOML order,
+      workspaces 0/0/0, example grouping values, and range/type errors;
+      `BarLayout` still depends on Wayland services and `TextRenderer`, so
+      config coverage is the focused spacing test. Verified configure/build,
+      `ctest` (13 tests), `clang-format`, `git diff --check`, and a 3-second
+      live niri smoke run of `examples/obar.toml` that exited 0 without
+      changing focus/windows.
+- [x] CPU/temperature separator (superseded by the grouping item above): the
+      runnable example used `format = "cpu {usage}% ·"` and docs noted that
+      literal separators are just format text, not a new widget type.
 - [x] Workspace stabilization verified: build, `ctest` (13 tests, including
       stable slots, the 12px text gap, expansion endpoints, a fixed highlight
       center, and unchanged slot x positions), and
@@ -438,7 +455,7 @@ Not done yet:
 - [ ] Phase 1 remainder: `obar_core`/`obar_tests` targets, lint/format targets,
       sanitizer presets, logging, single-instance lock, CI, and build docs.
 - [ ] Hot reload/inotify, per-widget colors/tokens beyond the current keys,
-      vertical/per-edge padding and margins, GL clipping/scissor, and a text
+      vertical per-edge padding and margins, GL clipping/scissor, and a text
       layout cache/per-codepoint fallback chain are pending.
 - [ ] The remaining modules (media, custom commands, and tray) are pending.
       Inbuilt module settings are a later request, not designed or implemented
@@ -1108,15 +1125,17 @@ Exit criteria:
 
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
 workspaces, the clock, the CPU/temperature/memory/disk system widgets, the
-volume widget, the battery widget, and the Waybar spacing/layout fix are
-complete. The next module step is media/MPRIS, then custom commands and tray;
-hot reload, volume/battery click actions, and tooltips remain pending.** Steps
-1A, 1B (including the hardening fixes), 1C, 1D (including the IPC fixes), 1E
-(including the network hardening fixes), 1F (TOML config plus bar layout plus
-the 1F fixes), 1G (pointer input plus workspace click/scroll), niri workspaces,
-the clock, the system core, the system widgets, the volume widget, the battery
-widget, the spacing/layout fix, and the workspace highlight expansion correction
-are complete.
+volume widget, the battery widget, the Waybar spacing/layout fix, and the
+CPU/temperature grouping correction are complete. The next module step is
+media/MPRIS, then custom commands and tray; volume scroll direction, memory
+GiB conversion, Semibold weight, hot reload, volume/battery click actions, and
+tooltips remain pending.** Steps 1A, 1B (including the hardening fixes), 1C, 1D
+(including the IPC fixes), 1E (including the network hardening fixes), 1F (TOML
+config plus bar layout plus the 1F fixes), 1G (pointer input plus workspace
+click/scroll), niri workspaces, the clock, the system core, the system widgets,
+the volume widget, the battery widget, the spacing/layout fix, the workspace
+highlight expansion correction, and the CPU/temperature grouping correction are
+complete.
 
 Niri workspaces verified: configure/build, `ctest` (7 tests), and a 3-second
 live niri smoke run that exited 0. Focus/window-changing niri actions were not
@@ -1150,17 +1169,26 @@ from the right edge. No separate layout unit test was added because `BarLayout`
 still depends on Wayland services and `TextRenderer`; the config tests cover
 the new keys and defaults.
 
+CPU/temperature grouping verified: configure/build, `ctest` (13 tests,
+including defaults, the `padding` shorthand, per-key overrides in reverse TOML
+order, workspaces 0/0/0, example grouping values, and range/type errors for
+`padding_left`/`padding_right`), `clang-format` on the changed C++ files,
+`git diff --check`, and a 3-second live niri smoke run of `examples/obar.toml`
+that exited 0 with no new errors and no focus/window changes. No screenshot
+pixel measurement was taken, so the exact 6px gap is verified by the config and
+layout math plus the smoke run, not by a live visual capture.
+
 Workspace highlight expansion verified: configure/build, `ctest` (13 tests,
 including expansion start/end geometry, a fixed highlight center, and unchanged
 slot x positions), `clang-format --dry-run --Werror` on the changed files, and
 a 3-second live niri smoke run of `examples/obar.toml` that exited 0 with no new
 errors and no focus/window changes. Live visual smoothness was not exercised
 because the user's session was left untouched; the expansion math is covered by
-unit tests. The example CPU/temperature separator dot is unchanged.
+unit tests. At that time the example still had the CPU/temperature separator dot, which the later grouping correction removed.
 
 Arbitrary workspace command strings, network click/tooltips/bandwidth/fallbacks,
 hot reload, the remaining modules, tray, multi-output, fractional scaling, GL
-clipping/scissor, vertical/per-edge padding and margins, and the settings UI
+clipping/scissor, vertical per-edge padding and margins, and the settings UI
 remain deferred. Inbuilt module settings are a later request and are not
 designed yet. No later step has started yet.
 
@@ -1212,6 +1240,15 @@ requirements change.
 
 ## Changelog of this file
 
+- 2026-10-28: Completed CPU/temperature visual grouping. Added per-edge
+  `padding_left`/`padding_right` while keeping `padding` as a both-sides
+  shorthand, carried both edges through `BarLayout`, removed the example
+  separator dot, and set CPU 6/3 + margin 0 with temperature 3/6 + margin 2.
+  Config tests cover defaults, shorthand, per-key overrides in reverse TOML
+  order, workspaces 0/0/0, example grouping values, and range/type errors;
+  config coverage is the focused spacing test because `BarLayout` is not a pure
+  surface. Verified build, `ctest` (13 tests), `clang-format`, `git diff
+  --check`, and a 3-second live niri smoke run that exited 0. No push.
 - 2026-10-28: Recorded pending user corrections and research handoff. CPU and
   temperature should use the Waybar grouping (3px + 3px inner padding, no
   separator dot); volume scroll up should increase; memory GiB conversion is

@@ -73,8 +73,8 @@ BarLayout::Section BarLayout::buildSection(const std::vector<std::string>& names
     }
     if (std::unique_ptr<Widget> widget =
             makeWidget(iterator->second, workspaces, network, battery, system, volume)) {
-      section.items.push_back(
-          Item{std::move(widget), iterator->second.padding_x, iterator->second.margin_right});
+      section.items.push_back(Item{std::move(widget), iterator->second.padding_left,
+                                   iterator->second.padding_right, iterator->second.margin_right});
     }
   }
   return section;
@@ -131,7 +131,7 @@ void BarLayout::drawSection(const Section& section, float start_x, TextRenderer&
         text,
         rect,
     };
-    item.widget->draw(context, x + static_cast<float>(item.padding));
+    item.widget->draw(context, x + static_cast<float>(item.padding_left));
     x += outer_width + static_cast<float>(item.margin_right);
     has_visible = true;
   }
@@ -199,7 +199,7 @@ Widget* BarLayout::hitTestSection(const Section& section, float start_x, float x
     }
     const float outer_width = item.outerWidth();
     if (x >= cursor && x < cursor + outer_width) {
-      local_x = x - cursor - static_cast<float>(item.padding);
+      local_x = x - cursor - static_cast<float>(item.padding_left);
       return item.widget.get();
     }
     cursor += outer_width + static_cast<float>(item.margin_right);

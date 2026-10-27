@@ -57,7 +57,8 @@ enum class WorkspaceScrollAction { None, FocusPrev, FocusNext };
 struct WidgetConfig {
   std::string name;
   WidgetType type = WidgetType::Workspaces;
-  std::uint32_t padding_x = 6;
+  std::uint32_t padding_left = 6;
+  std::uint32_t padding_right = 6;
   std::uint32_t margin_right = 2;
   WorkspaceBackendType workspace_backend = WorkspaceBackendType::Auto;
   std::string workspace_format = "{name}";

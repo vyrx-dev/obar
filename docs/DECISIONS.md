@@ -285,20 +285,23 @@ inset and drew widget text directly against adjacent text, so it did not match
 the real bar.
 
 **Decision.** Add `[bar.main] edge_padding` (integer 0..64, default 0) and
-optional per-widget horizontal `padding` and `margin` keys (integer 0..64).
-Defaults are `padding = 6` and `margin = 2`, except workspaces, which defaults
-both to 0. Padding applies to both sides of a widget's text; margin applies to
-the right side. Section width includes padding, margin, and `spacing`; hidden
+optional per-widget horizontal `padding`, `padding_left`, `padding_right`, and
+`margin` keys (integer 0..64). Defaults are `padding_left = 6`,
+`padding_right = 6`, and `margin = 2`, except workspaces, which defaults all
+three to 0. `padding` is a shorthand for both sides; the specific keys override
+it regardless of TOML order. Margin applies to the right side. Section width includes padding, margin, and `spacing`; hidden
 widgets contribute nothing. Left and right sections are inset by
 `edge_padding`; the center stays centered. Hit testing uses the outer padded
 box and subtracts the padding before dispatching to the widget. This is a small
-layout/config model, not a CSS parser: there is no vertical padding, per-edge
-padding, border, or arbitrary style support yet.
+layout/config model, not a CSS parser: there is no vertical padding, border, or
+arbitrary style support yet.
 
 **Consequences.** With the defaults and `spacing = 0`, workspaces start at x=0,
 adjacent right-side text modules are about 14px apart, and the last right module
 is about 8px from the right edge (6px padding + 2px margin). Existing configs
-without the new keys keep these defaults. The settings UI and richer CSS-like
+without the new keys keep these defaults. Per-edge overrides group CPU and
+temperature like one module (CPU 6/3 + margin 0, temperature 3/6 + margin 2, a
+6px text-to-text gap). The settings UI and richer CSS-like
 styling remain deferred.
 
 **Status.** Accepted.

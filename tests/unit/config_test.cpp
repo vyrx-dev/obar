@@ -131,12 +131,16 @@ int main() {
     expect(config.widgets.contains("workspaces"), "default workspaces widget");
     expect(config.widgets.contains("network"), "default network widget");
     if (config.widgets.contains("workspaces")) {
-      expect(config.widgets.at("workspaces").padding_x == 0, "default workspaces padding is zero");
+      expect(config.widgets.at("workspaces").padding_left == 0,
+             "default workspaces left padding is zero");
+      expect(config.widgets.at("workspaces").padding_right == 0,
+             "default workspaces right padding is zero");
       expect(config.widgets.at("workspaces").margin_right == 0,
              "default workspaces margin is zero");
     }
     if (config.widgets.contains("network")) {
-      expect(config.widgets.at("network").padding_x == 6, "default network padding");
+      expect(config.widgets.at("network").padding_left == 6, "default network left padding");
+      expect(config.widgets.at("network").padding_right == 6, "default network right padding");
       expect(config.widgets.at("network").margin_right == 2, "default network margin");
     }
   }
@@ -277,6 +281,12 @@ danger = "#0a0b0c"
               "'margin' must be between 0 and 64", "negative widget margin rejected");
   expectError("[bar.main]\n[widget.cpu]\ntype = \"cpu\"\npadding = \"6\"\n",
               "key 'padding' must be an integer", "string widget padding rejected");
+  expectError("[bar.main]\n[widget.network]\ntype = \"network\"\npadding_left = 65\n",
+              "'padding_left' must be between 0 and 64", "large widget left padding rejected");
+  expectError("[bar.main]\n[widget.network]\ntype = \"network\"\npadding_right = -1\n",
+              "'padding_right' must be between 0 and 64", "negative widget right padding rejected");
+  expectError("[bar.main]\n[widget.cpu]\ntype = \"cpu\"\npadding_right = \"6\"\n",
+              "key 'padding_right' must be an integer", "string widget right padding rejected");
   expectError("[bar.main]\nfont_size = 5\n", "'font_size' must be between 6 and 96",
               "bad font size rejected");
   expectError("[bar.main]\n[colors]\nbackground = \"#12345\"\n", "must be #rrggbb or #rrggbbaa",
@@ -382,8 +392,9 @@ margin = 3
 
 [widget.cpu]
 type = "cpu"
-padding = 0
-margin = 0
+padding_left = 4
+padding_right = 8
+margin = 1
 )TOML",
         "test.toml");
     expect(result.ok(), "custom widget spacing config parses");
@@ -392,21 +403,47 @@ margin = 0
       const auto network = result.config->widgets.find("network");
       const auto cpu = result.config->widgets.find("cpu");
       expect(result.config->bar.edge_padding == 4, "custom bar edge padding");
-      expect(workspaces != result.config->widgets.end() && workspaces->second.padding_x == 0 &&
-                 workspaces->second.margin_right == 0,
+      expect(workspaces != result.config->widgets.end() && workspaces->second.padding_left == 0 &&
+                 workspaces->second.padding_right == 0 && workspaces->second.margin_right == 0,
              "workspaces spacing defaults to zero");
-      expect(network != result.config->widgets.end() && network->second.padding_x == 9 &&
-                 network->second.margin_right == 3,
-             "custom network padding and margin");
-      expect(cpu != result.config->widgets.end() && cpu->second.padding_x == 0 &&
-                 cpu->second.margin_right == 0,
-             "custom zero cpu padding and margin");
+      expect(network != result.config->widgets.end() && network->second.padding_left == 9 &&
+                 network->second.padding_right == 9 && network->second.margin_right == 3,
+             "custom network padding shorthand and margin");
+      expect(cpu != result.config->widgets.end() && cpu->second.padding_left == 4 &&
+                 cpu->second.padding_right == 8 && cpu->second.margin_right == 1,
+             "custom cpu per-edge padding and margin");
+    }
+  }
+
+  {
+    const obar::ConfigResult result = obar::parseConfig(
+        R"TOML(
+[bar.main]
+modules_right = ["cpu"]
+
+[widget.cpu]
+type = "cpu"
+padding_left = 4
+padding = 9
+padding_right = 7
+)TOML",
+        "test.toml");
+    expect(result.ok(), "padding shorthand with per-edge overrides parses");
+    if (result.config) {
+      const auto cpu = result.config->widgets.find("cpu");
+      expect(cpu != result.config->widgets.end() && cpu->second.padding_left == 4,
+             "padding_left overrides padding regardless of TOML order");
+      expect(cpu != result.config->widgets.end() && cpu->second.padding_right == 7,
+             "padding_right overrides padding regardless of TOML order");
+      expect(cpu != result.config->widgets.end() && cpu->second.margin_right == 2,
+             "margin keeps its default when omitted");
     }
   }
 
   {
     const obar::WidgetConfig clock;
-    expect(clock.padding_x == 6, "default widget padding");
+    expect(clock.padding_left == 6, "default widget left padding");
+    expect(clock.padding_right == 6, "default widget right padding");
     expect(clock.margin_right == 2, "default widget margin");
     expect(clock.clock_format == "{:%H:%M}", "default clock format");
     expect(clock.clock_format_alt == "{:%a, %d %b %Y}", "default clock format_alt");
@@ -664,6 +701,16 @@ critical_threshold = 8
       expect(result.config->bar.height == 28, "example height");
       expect(result.config->bar.position == obar::BarPosition::Bottom, "example position");
       expect(result.config->widgets.size() == 9, "example widget count");
+      const auto cpu = result.config->widgets.find("cpu");
+      const auto temperature = result.config->widgets.find("temperature");
+      expect(cpu != result.config->widgets.end() && cpu->second.cpu_format == "cpu {usage}%",
+             "example cpu format has no separator dot");
+      expect(cpu != result.config->widgets.end() && cpu->second.padding_left == 6 &&
+                 cpu->second.padding_right == 3 && cpu->second.margin_right == 0,
+             "example cpu uses grouped per-edge spacing");
+      expect(temperature != result.config->widgets.end() && temperature->second.padding_left == 3 &&
+                 temperature->second.padding_right == 6 && temperature->second.margin_right == 2,
+             "example temperature uses grouped per-edge spacing");
     }
   }
 

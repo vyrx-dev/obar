@@ -31,7 +31,8 @@ public:
 private:
   struct Item {
     std::unique_ptr<Widget> widget;
-    std::uint32_t padding = 0;
+    std::uint32_t padding_left = 0;
+    std::uint32_t padding_right = 0;
     std::uint32_t margin_right = 0;
     float text_width = 0.0F;
 
@@ -40,7 +41,7 @@ private:
     }
 
     [[nodiscard]] float outerWidth() const {
-      return text_width + 2.0F * static_cast<float>(padding);
+      return text_width + static_cast<float>(padding_left) + static_cast<float>(padding_right);
     }
   };
 
