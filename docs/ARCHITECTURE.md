@@ -453,13 +453,14 @@ Rules:
   12px text-to-text gap. The first slot starts at x=0, so the module is flush
   left. Total width reserves padding for every workspace, including inactive
   ones, and hit testing uses the full slot bounds.
-- Only the active workspace background moves and resizes. It starts at the
-  active slot with the same 6px horizontal padding and stays at label height
-  plus `2 * 3px`, vertically centered. Focus changes animate it from the old
-  slot to the new slot over 160 ms with an ease-out cubic curve; the first
-  layout is immediate. A focus change during an animation retargets from the
-  current interpolated position. With no active workspace the highlight
-  animates out to zero width. Text positions never depend on the highlight.
+- The active workspace background expands in place; it never slides between
+  slots. It starts at the label text width x line height, centered on its slot,
+  and grows to the full slot width x (label height plus `2 * 3px`) over 160 ms
+  with an ease-out cubic curve. The old highlight disappears immediately on a
+  focus change, and a focus change during an animation restarts the new slot
+  from the small size. The first layout is immediate at full size, and no
+  active workspace draws no highlight. Text positions and total module width
+  never depend on the highlight.
 
 ### 7.3 Style, state tokens, and tooltips
 
@@ -704,8 +705,8 @@ Validation and reload:
 - Text layout keys, glyph cache invalidation, and measurement stability.
 - Bar layout: section spacing, center collision, hidden widgets, scale changes.
 - Workspace layout and animation math: stable slot widths, the 12px
-  text-to-text gap, ease-out interpolation endpoints, and mid-animation
-  retarget positions. These helpers do not require EGL/Wayland.
+  text-to-text gap, expansion start/end geometry, a fixed highlight center, and
+  unchanged slot x positions. These helpers do not require EGL/Wayland.
 - Compositor event parsing using recorded JSON/IPC fixtures, including niri
   workspace/window events, snapshot mapping, and request/reply strings.
 

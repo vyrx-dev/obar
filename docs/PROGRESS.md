@@ -83,18 +83,21 @@ format-alt click toggling, bandwidth rates, the remaining modules,
 multi-output/fractional scaling, GL clipping/scissor, vertical/per-edge
 padding and margins, and the settings UI remain deferred.
 
-Workspace stabilization and highlight animation are **complete**. Every visible
+Workspace stabilization and highlight expansion are **complete**. Every visible
 workspace owns a stable slot (`text width + 12px`) with zero gap and text at
 `slot_x + 6px`, so the 12px text-to-text gap and total module width do not depend
-on focus. Labels never move; only the active background slides/resizes over
-160 ms with ease-out cubic, retargeting from the current interpolated position
-when focus changes mid-animation. The first layout is immediate, and no active
-workspace animates the highlight out to zero width. A generic one-shot
-`FrameTimer` `timerfd` is requested only while an animation is active, so idle
-has no 60 Hz wakeup. `Widget`/`BarLayout` expose animation hooks, and pure
-workspace-layout/animation helpers have unit tests. The runnable example adds a
-literal CPU/temperature separator dot. No workspace names/order/backend
-changes; no focus/window changes were made during testing.
+on focus. Labels never move. The active highlight expands in place from a
+label-sized box (`text width` x `line height`, centered on its slot) to the full
+slot highlight (`slot width` x `line height + 6px`) over 160 ms with ease-out
+cubic. It does not slide between slots; the old highlight disappears
+immediately, and a focus change mid-animation restarts the new slot from the
+small size. The first layout is immediate at full size, and no active workspace
+draws no highlight. A generic one-shot `FrameTimer` `timerfd` is requested only
+while an animation is active, so idle has no 60 Hz wakeup. `Widget`/`BarLayout`
+expose animation hooks, and pure workspace-layout/animation helpers have unit
+tests covering expansion endpoints and unchanged slot x positions. The runnable
+example adds a literal CPU/temperature separator dot. No workspace
+names/order/backend changes; no focus/window changes were made during testing.
 
 The volume widget is **complete** for its approved scope. `VolumeService` uses
 libpulse against the default output sink, subscribes to sink and server
@@ -394,12 +397,14 @@ Done:
       edge.
 - [x] Workspace stabilization: every visible workspace gets a stable slot of
       `text width + 2 * 6px` with zero gap and text at `slot_x + 6px`. Labels,
-      total module width, and hit testing use the stable slots; only the active
-      background moves.
-- [x] Workspace highlight animation: 160 ms ease-out cubic from the previous
-      slot to the active slot, immediate first layout, mid-animation retarget
-      from the current interpolated position, and animate-out to zero when no
-      workspace is active. Added pure `workspace_layout` helpers and tests.
+      total module width, and hit testing use the stable slots.
+- [x] Workspace highlight expansion: the active background expands in place
+      from `text width` x `line height` (centered) to `slot width` x
+      `line height + 6px` over 160 ms with ease-out cubic. It never slides
+      between slots; the old highlight disappears immediately. The first layout
+      is immediate at full size, and a mid-animation focus change restarts the
+      new slot from the small size. Added the pure `highlightGeometry` helper
+      and tests.
 - [x] Animation frames: added a generic one-shot non-blocking CLOEXEC
       `FrameTimer` `PollSource`, `Widget`/`BarLayout` animation hooks, and
       application wiring. A frame is requested only while an animation is
@@ -408,7 +413,8 @@ Done:
       `format = "cpu {usage}% ·"` and docs note that literal separators are
       just format text, not a new widget type.
 - [x] Workspace stabilization verified: build, `ctest` (13 tests, including
-      stable slots, the 12px text gap, and ease-out endpoints), and
+      stable slots, the 12px text gap, expansion endpoints, a fixed highlight
+      center, and unchanged slot x positions), and
       `clang-format --dry-run --Werror` on changed files. A 3-second live niri
       smoke run exited 0 with no new errors. An idle check showed the frame
       timerfd disarmed and zero CPU ticks over four idle seconds. Live workspace
@@ -1097,7 +1103,8 @@ hot reload, volume/battery click actions, and tooltips remain pending.** Steps
 (including the network hardening fixes), 1F (TOML config plus bar layout plus
 the 1F fixes), 1G (pointer input plus workspace click/scroll), niri workspaces,
 the clock, the system core, the system widgets, the volume widget, the battery
-widget, and the spacing/layout fix are complete.
+widget, the spacing/layout fix, and the workspace highlight expansion correction
+are complete.
 
 Niri workspaces verified: configure/build, `ctest` (7 tests), and a 3-second
 live niri smoke run that exited 0. Focus/window-changing niri actions were not
@@ -1130,6 +1137,14 @@ workspaces flush at the left surface edge and the last right module's text 8px
 from the right edge. No separate layout unit test was added because `BarLayout`
 still depends on Wayland services and `TextRenderer`; the config tests cover
 the new keys and defaults.
+
+Workspace highlight expansion verified: configure/build, `ctest` (13 tests,
+including expansion start/end geometry, a fixed highlight center, and unchanged
+slot x positions), `clang-format --dry-run --Werror` on the changed files, and
+a 3-second live niri smoke run of `examples/obar.toml` that exited 0 with no new
+errors and no focus/window changes. Live visual smoothness was not exercised
+because the user's session was left untouched; the expansion math is covered by
+unit tests. The example CPU/temperature separator dot is unchanged.
 
 Arbitrary workspace command strings, network click/tooltips/bandwidth/fallbacks,
 hot reload, the remaining modules, tray, multi-output, fractional scaling, GL
@@ -1185,6 +1200,19 @@ requirements change.
 
 ## Changelog of this file
 
+- 2026-10-27: Completed the workspace highlight expansion correction. The
+  active highlight no longer slides horizontally between slots. It expands in
+  place from the label text width x line height (centered) to the full slot
+  width x (line height + 6px) over 160 ms with ease-out cubic. Old highlights
+  disappear immediately; stable slot widths, text positions, hit boxes, and
+  total module width are unchanged. First layout remains immediate,
+  mid-animation focus changes restart the new slot at the small size, and the
+  one-shot frame timer remains idle-disarmed. Added a pure `highlightGeometry`
+  helper, removed the cross-slot interpolation state, and updated tests to
+  assert expansion endpoints, a fixed center, and unchanged slot x positions.
+  Verified build, `ctest` (13 tests), `clang-format --dry-run --Werror`, and a
+  3-second live niri smoke run that exited 0 without changing focus/windows.
+  Live visual smoothness was not exercised; the expansion math is unit-tested.
 - 2026-10-27: Completed the volume widget. Added libpulse default-output sink
   support with mute/volume snapshots, server/sink subscriptions, a 500 ms
   non-blocking mainloop pump fallback with reconnect retry, a pure format

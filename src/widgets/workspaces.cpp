@@ -110,65 +110,21 @@ void WorkspacesWidget::syncAnimation(const std::vector<Slot>& slots) const {
                                             active->workspace->name);
   }
 
-  const auto now = std::chrono::steady_clock::now();
   if (!has_layout_) {
     has_layout_ = true;
     active_key_ = std::move(active_key);
     animating_ = false;
-    seen_active_ = active != nullptr;
-    if (active != nullptr) {
-      highlight_x_ = active->x;
-      highlight_width_ = active->width;
-    } else {
-      highlight_x_ = 0.0F;
-      highlight_width_ = 0.0F;
-    }
     return;
   }
 
   if (active_key == active_key_) {
-    if (active != nullptr) {
-      seen_active_ = true;
-    }
     return;
-  }
-
-  if (!seen_active_ && active != nullptr) {
-    active_key_ = std::move(active_key);
-    seen_active_ = true;
-    animating_ = false;
-    highlight_x_ = active->x;
-    highlight_width_ = active->width;
-    return;
-  }
-
-  float current_x = highlight_x_;
-  float current_width = highlight_width_;
-  if (animating_) {
-    const double elapsed = std::chrono::duration<double>(now - animation_start_).count();
-    const double progress = workspace_layout::animationProgress(elapsed);
-    current_x = workspace_layout::interpolate(from_x_, to_x_, progress);
-    current_width = workspace_layout::interpolate(from_width_, to_width_, progress);
   }
 
   active_key_ = std::move(active_key);
-  seen_active_ = seen_active_ || active != nullptr;
-  from_x_ = current_x;
-  from_width_ = current_width;
-  if (active != nullptr) {
-    to_x_ = active->x;
-    to_width_ = active->width;
-  } else {
-    to_x_ = current_x;
-    to_width_ = 0.0F;
-  }
-  highlight_x_ = current_x;
-  highlight_width_ = current_width;
-  animation_start_ = now;
-  animating_ = current_x != to_x_ || current_width != to_width_;
-  if (!animating_) {
-    highlight_x_ = to_x_;
-    highlight_width_ = to_width_;
+  animating_ = active != nullptr;
+  if (animating_) {
+    animation_start_ = std::chrono::steady_clock::now();
   }
 }
 
@@ -194,12 +150,27 @@ void WorkspacesWidget::draw(const WidgetContext& context, float x) const {
   const float baseline =
       text.verticallyCenteredBaseline(static_cast<float>(context.viewport_height));
   const float label_height = text.lineHeight();
-  const float background_height = label_height + 2.0F * workspace_layout::kPaddingY;
-  const float background_y =
-      static_cast<float>(context.viewport_height) * 0.5F - background_height * 0.5F;
 
-  if (highlight_width_ > 0.0F && context.rect_renderer != nullptr) {
-    context.rect_renderer->draw(x + highlight_x_, background_y, highlight_width_, background_height,
+  const Slot* active = nullptr;
+  for (const Slot& slot : slots) {
+    if (slot.workspace->focused) {
+      active = &slot;
+      break;
+    }
+  }
+
+  if (active != nullptr && context.rect_renderer != nullptr) {
+    double progress = 1.0;
+    if (animating_) {
+      const auto now = std::chrono::steady_clock::now();
+      const double elapsed = std::chrono::duration<double>(now - animation_start_).count();
+      progress = workspace_layout::animationProgress(elapsed);
+    }
+    const workspace_layout::HighlightGeometry highlight = workspace_layout::highlightGeometry(
+        active->x, active->width, active->text_width, label_height, progress);
+    const float background_y =
+        static_cast<float>(context.viewport_height) * 0.5F - highlight.height * 0.5F;
+    context.rect_renderer->draw(x + highlight.x, background_y, highlight.width, highlight.height,
                                 context.config.workspace_active_bg, context.viewport_width,
                                 context.viewport_height);
   }
@@ -230,16 +201,9 @@ bool WorkspacesWidget::tickAnimation() {
 
   const auto now = std::chrono::steady_clock::now();
   const double elapsed = std::chrono::duration<double>(now - animation_start_).count();
-  const double progress = workspace_layout::animationProgress(elapsed);
-  if (progress >= 1.0) {
-    highlight_x_ = to_x_;
-    highlight_width_ = to_width_;
+  if (workspace_layout::animationProgress(elapsed) >= 1.0) {
     animating_ = false;
-    return true;
   }
-
-  highlight_x_ = workspace_layout::interpolate(from_x_, to_x_, progress);
-  highlight_width_ = workspace_layout::interpolate(from_width_, to_width_, progress);
   return true;
 }
 

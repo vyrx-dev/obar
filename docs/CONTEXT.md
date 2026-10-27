@@ -26,9 +26,12 @@ widgets, and the libpulse volume service/widget with their config and
 application wiring. The Waybar spacing/layout fix is complete: it adds
 `edge_padding` plus per-widget horizontal `padding`/`margin`, and removes the
 hardcoded 8px edge inset. The workspace stabilization/highlight-animation step
-is also complete: every visible workspace owns a stable padded slot, labels no
-longer move on focus changes, and only the active background slides (160 ms
-ease-out cubic) through a one-shot frame timer that is disarmed at idle.**
+is also complete: every visible workspace owns a stable padded slot and labels
+never move on focus changes. The active highlight expands in place from the
+label text width x line height, centered in its slot, to the full slot width x
+(line height + 6px) over 160 ms with ease-out cubic. It never slides between
+slots; the old highlight disappears immediately on a focus change. The one-shot
+frame timer is disarmed at idle.**
 The Nix dev shell, CMake skeleton, protocol generation, and a Wayland
 layer-shell bar now exist. The bar connects to Wayland, creates one
 bottom-anchored 28px layer surface on the top layer with an exclusive zone, and
@@ -323,8 +326,8 @@ covers only remaining per-widget tokens and validation details.
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
 workspaces, the clock, the CPU/temperature/memory/disk system widgets, the
 volume widget, the battery widget, the Waybar spacing/layout fix, and the
-workspace stabilization/highlight animation are complete. The next module step
-is media/MPRIS, then custom commands and tray;
+workspace stabilization/highlight expansion correction are complete. The next
+module step is media/MPRIS, then custom commands and tray;
 hot reload, volume/battery click actions, and tooltips remain pending.** Future
 work must not assume hot reload, bandwidth rates, tooltips, GL
 clipping/scissor, fractional scaling, vertical/per-edge padding and margins, or
@@ -608,8 +611,29 @@ authoritative detailed plan and are not renumbered here.
 
 ## Session log
 
+- 2026-10-27 — Workspace highlight expansion — status: complete. Corrected the
+  previous animation: the active highlight no longer slides horizontally
+  between slots. It now expands in place from a label-sized highlight (text
+  width x line height, centered on its slot) to the full slot highlight (slot
+  width x line height + 2 * 3px) over 160 ms with ease-out cubic. The old
+  highlight disappears immediately on a focus change and is never interpolated
+  toward the new slot. Stable slot widths, fixed text positions, hit boxes, and
+  total module width are unchanged. First layout is immediate at full size,
+  mid-animation focus changes restart the new slot at the small size, and the
+  one-shot frame timer still runs only while animating. Added a pure
+  `highlightGeometry` helper, removed the cross-slot `from_x`/`to_x` animation
+  state, and updated the pure layout tests to assert expansion endpoints, a
+  fixed center/x within each slot, and unchanged slot positions. The example
+  CPU/temp dot stays. Verified configure/build, `ctest` (13 tests),
+  `clang-format --dry-run --Werror` on the changed files, and a 3-second live
+  niri smoke run of `examples/obar.toml` that exited 0 with no new errors and no
+  focus/window changes. Live visual smoothness was not exercised because the
+  user's focus/windows were left untouched; the expansion math is covered by
+  unit tests.
+
 - 2026-10-27 — Workspace stabilization + highlight animation — status:
-  complete. Every visible workspace now owns a stable slot (`text width + 12px`)
+  complete (superseded by the expansion correction above). Every visible
+  workspace now owns a stable slot (`text width + 12px`)
   with no gap and text at `slot_x + 6px`, so the 12px text-to-text gap and the
   module width no longer depend on focus. Text positions are fixed; only the
   active background slides and resizes. Focus changes animate it over 160 ms

@@ -17,6 +17,12 @@ struct SlotGeometry {
   float width = 0.0F;
 };
 
+struct HighlightGeometry {
+  float x = 0.0F;
+  float width = 0.0F;
+  float height = 0.0F;
+};
+
 [[nodiscard]] inline float slotWidth(float text_width) {
   return text_width + 2.0F * kPaddingX;
 }
@@ -63,6 +69,15 @@ struct SlotGeometry {
 
 [[nodiscard]] inline float interpolate(float from, float to, double progress) {
   return from + (to - from) * static_cast<float>(progress);
+}
+
+[[nodiscard]] inline HighlightGeometry highlightGeometry(float slot_x, float slot_width,
+                                                         float text_width, float line_height,
+                                                         double progress) {
+  const float width = interpolate(text_width, slot_width, progress);
+  const float height = interpolate(line_height, line_height + 2.0F * kPaddingY, progress);
+  const float x = slot_x + (slot_width - width) * 0.5F;
+  return HighlightGeometry{x, width, height};
 }
 
 } // namespace obar::workspace_layout

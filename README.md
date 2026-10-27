@@ -19,8 +19,9 @@ Currently working:
 - FreeType/HarfBuzz text rendering with the configured font and size.
 - Live niri and sway workspaces over native IPC, with
   active/occupied/empty/urgent states and automatic reconnect/rediscovery.
-  Every workspace keeps a stable slot, so focus changes never move labels; only
-  the active highlight slides (160 ms ease-out) between slots.
+  Every workspace keeps a stable slot, so focus changes never move labels; the
+  active highlight expands in place (160 ms ease-out) without sliding between
+  slots.
 - Workspace click and scroll over Wayland pointer input, with a themed cursor
   and semantic `activate`/`focus-prev`/`focus-next` actions.
 - Network status from NetworkManager over sd-bus (`wifi <ssid>`,

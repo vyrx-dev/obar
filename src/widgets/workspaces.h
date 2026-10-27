@@ -44,15 +44,8 @@ private:
   WorkspaceScrollAction scroll_down_;
 
   mutable bool has_layout_ = false;
-  mutable bool seen_active_ = false;
   mutable bool animating_ = false;
   mutable std::string active_key_;
-  mutable float highlight_x_ = 0.0F;
-  mutable float highlight_width_ = 0.0F;
-  mutable float from_x_ = 0.0F;
-  mutable float from_width_ = 0.0F;
-  mutable float to_x_ = 0.0F;
-  mutable float to_width_ = 0.0F;
   mutable std::chrono::steady_clock::time_point animation_start_{};
 };
 
