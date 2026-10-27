@@ -10,6 +10,13 @@ Noctalia's sway workspace window tallying logic
 The recursive tree walk, workspace tracking, and leaf/window detection were
 adapted to yyjson and to obar's data model.
 
+Parts of `src/services/clock/clock_format.cpp` are derived from Noctalia's time
+formatting code in `src/time/time_format.cpp`: the dynamically sized
+`formatStrftimeRaw` helper, the `{:<strftime>}` field parsing semantics from
+`formatStrftimeCompat`, and the `formatShowsSeconds` scan. The adaptation is
+simplified to `std::tm`/`strftime` (no C++20 timezone database, i18n, or
+Quickshell types).
+
 Copyright (c) 2026 noctalia-dev
 
 MIT License

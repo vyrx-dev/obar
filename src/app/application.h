@@ -12,6 +12,7 @@
 #include "platform/wayland/wayland_backend.h"
 #include "render/egl_renderer.h"
 #include "render/rect_renderer.h"
+#include "services/clock/clock_service.h"
 #include "services/compositor/workspace_backend.h"
 #include "services/network/network_service.h"
 #include "text/text_renderer.h"
@@ -46,6 +47,7 @@ private:
   Bar bar_;
   std::unique_ptr<WorkspaceBackend> workspaces_;
   NetworkService network_;
+  ClockService clock_;
   std::unique_ptr<BarLayout> layout_;
   std::vector<PollSource*> poll_sources_;
   std::unique_ptr<EglRenderer> renderer_;
@@ -56,6 +58,7 @@ private:
   bool signal_mask_installed_ = false;
   bool workspaces_dirty_ = false;
   bool network_dirty_ = false;
+  bool clock_dirty_ = false;
   bool running_ = false;
   int exit_code_ = 0;
 };

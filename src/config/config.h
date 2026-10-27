@@ -39,7 +39,7 @@ struct BarConfig {
   Color network_disconnected = theme::danger;
 };
 
-enum class WidgetType { Workspaces, Network };
+enum class WidgetType { Workspaces, Network, Clock };
 enum class WorkspaceBackendType { Auto, Niri, Sway };
 enum class WorkspaceScrollAction { None, FocusPrev, FocusNext };
 
@@ -55,6 +55,9 @@ struct WidgetConfig {
   std::string format_ethernet = "eth {ifname}";
   std::string format_disconnected = "wifi --";
   std::uint32_t network_interval = 3;
+  std::string clock_format = "{:%H:%M}";
+  std::string clock_format_alt = "{:%a, %d %b %Y}";
+  bool clock_tooltip = false;
 };
 
 struct Config {

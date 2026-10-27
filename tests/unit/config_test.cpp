@@ -263,8 +263,9 @@ danger = "#0a0b0c"
   expectError("[bar.main]\nmodules_left = [\"workspaces\"]\nmodules_right = [\"workspaces\"]\n"
               "[widget.workspaces]\ntype = \"workspaces\"\n",
               "referenced more than once", "duplicate module reference rejected");
-  expectError("[bar.main]\n[widget.clock]\ntype = \"clock\"\n",
-              "supported types are 'workspaces' and 'network'", "unsupported widget type rejected");
+  expectError("[bar.main]\n[widget.cpu]\ntype = \"cpu\"\n",
+              "supported types are 'workspaces', 'network', and 'clock'",
+              "unsupported widget type rejected");
   expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nbackend = \"hyprland\"\n",
               "must be 'auto', 'niri', or 'sway'", "invalid workspace backend rejected");
   expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nshow_all_outputs = true\n",
@@ -291,6 +292,54 @@ danger = "#0a0b0c"
              "niri backend selected");
     }
   }
+
+  {
+    const obar::ConfigResult result = obar::parseConfig(
+        R"TOML(
+[bar.main]
+modules_right = ["clock"]
+
+[widget.clock]
+type = "clock"
+format = "{:%H:%M}"
+format_alt = "{:%a, %d %b %Y}"
+tooltip = false
+)TOML",
+        "test.toml");
+    expect(result.ok(), "clock config parses");
+    if (result.config) {
+      const auto clock = result.config->widgets.find("clock");
+      expect(clock != result.config->widgets.end() && clock->second.type == obar::WidgetType::Clock,
+             "clock widget type");
+      if (clock != result.config->widgets.end()) {
+        expect(clock->second.clock_format == "{:%H:%M}", "clock format");
+        expect(clock->second.clock_format_alt == "{:%a, %d %b %Y}", "clock format_alt");
+        expect(!clock->second.clock_tooltip, "clock tooltip false");
+      }
+    }
+  }
+
+  {
+    const obar::WidgetConfig clock;
+    expect(clock.clock_format == "{:%H:%M}", "default clock format");
+    expect(clock.clock_format_alt == "{:%a, %d %b %Y}", "default clock format_alt");
+    expect(!clock.clock_tooltip, "default clock tooltip off");
+  }
+
+  expectError("[bar.main]\n[widget.clock]\ntype = \"clock\"\ntooltip = true\n",
+              "not implemented yet", "clock tooltip true rejected");
+  expectError("[bar.main]\n[widget.clock]\ntype = \"clock\"\nformat = \"\"\n", "must not be empty",
+              "empty clock format rejected");
+  expectError("[bar.main]\n[widget.clock]\ntype = \"clock\"\nformat = \"{:%H:%M\"\n",
+              "unmatched '{'", "unterminated clock field rejected");
+  expectError("[bar.main]\n[widget.clock]\ntype = \"clock\"\nformat = \"{foo}\"\n",
+              "must contain ':'", "clock field without colon rejected");
+  expectError("[bar.main]\n[widget.clock]\ntype = \"clock\"\nformat = \"{:foo}\"\n",
+              "must contain a strftime", "clock field without percent rejected");
+  expectError("[bar.main]\n[widget.clock]\ntype = \"clock\"\nformat_alt = \"}\"\n", "unmatched '}'",
+              "malformed clock format_alt rejected");
+  expectError("[bar.main]\n[widget.clock]\ntype = \"clock\"\ncolor = \"#ffffff\"\n",
+              "unknown key 'color'", "unknown clock styling key rejected");
 
   {
     const obar::ConfigResult result =
@@ -336,7 +385,7 @@ danger = "#0a0b0c"
     if (result.config) {
       expect(result.config->bar.height == 28, "example height");
       expect(result.config->bar.position == obar::BarPosition::Bottom, "example position");
-      expect(result.config->widgets.size() == 2, "example widget count");
+      expect(result.config->widgets.size() == 3, "example widget count");
     }
   }
 

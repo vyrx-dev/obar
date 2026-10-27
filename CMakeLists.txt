@@ -102,6 +102,8 @@ set(OBAR_SOURCES
   src/render/egl_renderer.cpp
   src/render/rect_renderer.cpp
   src/render/shader_program.cpp
+  src/services/clock/clock_format.cpp
+  src/services/clock/clock_service.cpp
   src/services/compositor/niri_backend.cpp
   src/services/compositor/niri_ipc.cpp
   src/services/compositor/niri_state.cpp
@@ -114,6 +116,7 @@ set(OBAR_SOURCES
   src/text/font.cpp
   src/text/glyph_atlas.cpp
   src/text/text_renderer.cpp
+  src/widgets/clock.cpp
   src/widgets/network.cpp
   src/widgets/workspaces.cpp
 )
@@ -175,6 +178,14 @@ target_compile_definitions(obar_config_tests PRIVATE OBAR_SOURCE_DIR="${CMAKE_SO
 target_link_libraries(obar_config_tests PRIVATE PkgConfig::TOMLPLUSPLUS)
 target_compile_options(obar_config_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME config COMMAND obar_config_tests)
+
+add_executable(obar_clock_format_tests
+  tests/unit/clock_format_test.cpp
+  src/services/clock/clock_format.cpp
+)
+target_include_directories(obar_clock_format_tests PRIVATE src)
+target_compile_options(obar_clock_format_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME clock_format COMMAND obar_clock_format_tests)
 
 add_executable(obar_workspace_actions_tests
   tests/unit/workspace_actions_test.cpp

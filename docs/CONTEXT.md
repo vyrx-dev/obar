@@ -17,10 +17,10 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 ## 2. Current status
 
 As of 2026-10-27: **research and design are complete; steps 1A, 1B, 1C, 1D,
-1E, 1F, and 1G plus niri workspaces are complete, including the 1B
-review-hardening fixes, the 1D IPC fixes, the 1E network hardening fixes, the
-1F config/layout fixes, the 1G pointer input plus workspace click/scroll work,
-and the niri event/action socket backend.**
+1E, 1F, and 1G plus niri workspaces and the clock are complete, including the
+1B review-hardening fixes, the 1D IPC fixes, the 1E network hardening fixes,
+the 1F config/layout fixes, the 1G pointer input plus workspace click/scroll
+work, the niri event/action socket backend, and the clock format/service/widget.**
 The Nix dev shell, CMake skeleton, protocol generation, and a Wayland
 layer-shell bar now exist. The bar connects to Wayland, creates one
 bottom-anchored 28px layer surface on the top layer with an exclusive zone, and
@@ -101,9 +101,19 @@ and `niri_backend` owns two persistent non-blocking sockets (event stream and
 actions) with reconnect backoff and cached snapshots. The workspaces widget
 selects `auto`/`niri`/`sway`, filters to the focused output, and routes click
 and scroll through `WorkspaceBackend`; both niri and sway clicks work without
-shelling out. Hot reload, tooltips, bandwidth rates, other modules,
-multi-output display, fractional-scale handling, GL clipping/scissor,
-per-widget padding/margins, network click, and hover styling are still missing.
+shelling out.
+
+The clock step is **complete**. `clock_format` adapts Noctalia's MIT dynamically
+sized `strftime` helper, `{:<strftime>}` field parsing with literal text and
+`{{`/`}}` escapes, and `formatShowsSeconds` second-precision detection.
+`ClockService` is a realtime `timerfd` armed to the next minute boundary, or
+the next second boundary when the format shows seconds, and is registered only
+when a clock widget is referenced. `ClockWidget` formats local time with the
+configured `format` in the foreground color. Config accepts `format`,
+`format_alt`, and `tooltip = false`. Hot reload, tooltips, bandwidth rates, the
+remaining modules, multi-output display, fractional-scale handling, GL
+clipping/scissor, per-widget padding/margins, network click, and hover styling
+are still missing.
 Phase 1 items such as logging, the single-instance lock, lint targets, and
 sanitizer presets remain pending. Inbuilt module settings are a later request
 and are not designed or implemented in this step.
@@ -117,7 +127,7 @@ Documents that exist:
 - `docs/DECISIONS.md` — accepted decisions D-001..D-013, pending P-002..P-009.
 - `docs/MODULES.md` — Waybar-to-obar mapping, data sources, tokens, behavior.
 - `docs/PROGRESS.md` — ordered phases, gates, status log, next action.
-- `examples/obar.toml` — runnable example using the accepted workspaces and network widgets.
+- `examples/obar.toml` — runnable example using the accepted workspaces, network, and clock widgets.
 - `examples/full.toml` — target module-set config; not accepted until those widgets land.
 - `docs/CONTEXT.md` — this handoff/state file.
 
@@ -264,16 +274,18 @@ covers only remaining per-widget tokens and validation details.
 
 ## 6. Current single next step
 
-**1F and its fixes, 1G pointer input and workspace click/scroll, and niri
-workspaces are complete. The next step is the clock, then the remaining
+**1F and its fixes, 1G pointer input and workspace click/scroll, niri
+workspaces, and the clock are complete. The next step is the remaining
 modules.** Future work must not assume hot reload, other modules, bandwidth
 rates, tooltips, GL clipping/scissor, per-widget padding/margins, or fractional
 scaling already exist.
 
 Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), 1D (sway
 workspaces plus the 1D IPC fixes), 1E (network/WiFi plus the 1E hardening
-fixes), 1F (TOML config plus bar layout plus the 1F fixes), and 1G (pointer
-input plus workspace click/scroll) are complete.
+fixes), 1F (TOML config plus bar layout plus the 1F fixes), 1G (pointer
+input plus workspace click/scroll), niri workspaces, and the clock are complete.
+The clock was verified with configure/build, `ctest` (8 tests), and a 3-second
+live niri smoke run that exited 0.
 The remaining 1E caveat is synchronous sd-bus: up to six property calls per
 3-second refresh can cumulatively stall the Wayland thread for roughly 300 ms,
 so async/worker migration is required before adding more D-Bus services.
@@ -482,7 +494,7 @@ Environment caveats recorded during 1A/1B/1C/1D/1E/1F:
   returns `org.freedesktop.DBus.Error.InvalidArgs`. The network helpers pass
   `"o"`, `"ao"`, and `"ay"` for object paths, device arrays, and SSID bytes.
 
-Then stop and update state before adding the clock or other modules.
+Then stop and update state before adding other modules.
 
 The session's fine-grained build order is intentionally incremental:
 scaffolding → plain bar surface → workspaces → network/WiFi → config/layout →
@@ -523,7 +535,7 @@ authoritative detailed plan and are not renumbered here.
 - **Tray and tooltips:** later, after the core module set. The v1 tray is icons,
   left-click activation, and the drawer; right-click DBusMenu menus, including
   submenus, are Phase 5. SVG is later.
-- **Config system / hot reload / clock / other modules:** not part of the first
+- **Config system / hot reload / remaining modules:** not part of the first
   scaffolding or the first plain bar surface unless the step explicitly says so.
 - **No launcher, control center, notifications, lock screen, OSDs, dock,
   calendar, weather, clipboard, or GUI settings.**
@@ -532,6 +544,17 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-27 — Clock widget — status: complete. Adapted Noctalia's MIT
+  dynamically sized `strftime` helper, `{:<strftime>}` field parsing, and
+  `formatShowsSeconds` into `clock_format`, with literal text and `{{`/`}}`
+  escaping. Added a realtime `timerfd` `ClockService` armed to the next
+  second/minute boundary, a `ClockWidget`, config `type = "clock"` with
+  `format`, `format_alt`, and `tooltip = false`, and application/layout/event
+  loop wiring. Added clock format and config tests, updated the example, README,
+  MODULES, and `NOTICE`. Build and `ctest` pass (8 tests); a 3-second live niri
+  smoke run exited 0. Deferrals: tooltips, format-alt click toggle, C++20
+  timezone database, i18n, and inbuilt settings UI.
 
 - 2026-10-27 — Niri workspaces — status: complete. Added `Workspace::id` and
   equality, `NiriState` event/state handling, `niri_ipc` requests/replies,

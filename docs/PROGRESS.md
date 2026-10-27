@@ -13,7 +13,7 @@ here conflicts with the non-goals there, the task is wrong.
 | --- | --- | --- | --- |
 | 0 | Research and design | Complete | Requirements, research, architecture, decisions, module map, and draft config are written and reviewed |
 | 1 | Scaffolding and dev environment | In progress (1A, 1B, 1C, 1D, 1E, 1F, 1G, fixes done) | Clean build and test run from the Nix dev shell |
-| 2 | Vertical slice | In progress (text foundation, niri/sway workspaces + IPC fixes, network label, config/layout, pointer input) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
+| 2 | Vertical slice | In progress (text foundation, niri/sway workspaces + IPC fixes, network label, config/layout, pointer input, clock) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
 | 3 | Config, event loop, hot reload | In progress (TOML load/validation and modules; reload pending) | TOML loads, poll loop idles, reload and shutdown are clean |
 | 4 | Modules | Not started | Every required module works on both compositors |
 | 5 | Interactions and polish | Not started | Clicks, scale, multi-monitor, and tray menus pass acceptance checks |
@@ -28,7 +28,8 @@ criteria are both satisfied.
 As of 2026-10-27, research and design plus steps 1A, 1B (including their
 review-hardening fixes), 1C, 1D, the 1D IPC fixes, 1E (including the 1E
 network hardening fixes), 1F (config plus bar layout and its fixes), 1G
-(pointer input plus workspace click/scroll), and niri workspaces are done.
+(pointer input plus workspace click/scroll), niri workspaces, and the clock are
+done.
 **Phase 1 remains in progress.** The Nix dev shell, CMake skeleton, protocol
 generation, and a Wayland layer-shell bar exist. The bar creates one bottom-anchored 28px
 top-layer surface with an exclusive zone, clears `#121212` through EGL/GLES3,
@@ -56,8 +57,9 @@ Step 1F adds strict TOML configuration and a config-driven bar layout:
 `src/ui/widget.h` defines the small widget interface, `bar/bar_layout` builds
 left/center/right sections from named module lists with configured spacing, and
 the application uses configured geometry, colors, font, and network interval.
-The runnable `examples/obar.toml` uses only workspaces and network; the full
-target module set is preserved in `examples/full.toml` and is not accepted yet.
+The runnable `examples/obar.toml` uses only workspaces, network, and clock; the
+full target module set is preserved in `examples/full.toml` and is not accepted
+yet.
 The 1F fixes add service gating (workspace and network services are
 initialized/registered only when a referenced module uses them), the minimum
 configured network interval across referenced network widgets,
@@ -71,11 +73,14 @@ serializes `RUN_COMMAND` requests with one reply outstanding, coalesces scroll
 direction, refreshes after commands, and clears queued work on disconnect.
 Niri workspaces use `WorkspaceBackend`, `NiriState`, and `niri_ipc`: persistent
 event/action sockets, request/reply serialization, coalesced scroll, cached
-snapshots, and reconnect backoff. Workspace actions are restricted to config
-values (`activate`, `focus-prev`, `focus-next`); arbitrary command strings,
-network click, hot reload, tooltips, bandwidth rates, other modules,
-multi-output/fractional scaling, GL clipping/scissor, and per-widget
-padding/margins remain deferred.
+snapshots, and reconnect backoff. The clock uses Noctalia-derived MIT formatting
+logic (dynamically sized `strftime`, `{:<strftime>}` fields, and second-
+precision detection), a realtime `timerfd` armed to the next minute or second
+boundary, and a config-driven `ClockWidget`. Workspace actions are restricted to
+config values (`activate`, `focus-prev`, `focus-next`); arbitrary command
+strings, network click, hot reload, tooltips, clock format-alt click toggling,
+bandwidth rates, the remaining modules, multi-output/fractional scaling, GL
+clipping/scissor, and per-widget padding/margins remain deferred.
 
 Done:
 
@@ -284,6 +289,17 @@ Done:
       smoke with a temporary wlr virtual pointer (`2` -> `1`), scroll smoke
       (`1` -> `2` down, `2` -> `1` up), empty-bar and network-area clicks with
       no crash, and SIGTERM exit 0.
+- [x] Clock: added `clock_format` with Noctalia-derived MIT dynamic `strftime`,
+      bare/`{:<strftime>}` field parsing, literal text and `{{`/`}}` escapes,
+      and `formatShowsSeconds` second-precision detection; added unit tests.
+- [x] Clock: added a realtime `timerfd` `ClockService` armed to the next
+      minute/second boundary, registered only when a clock widget is referenced,
+      with clean shutdown and no idle polling.
+- [x] Clock: added `ClockWidget`, config `type = "clock"` (`format`,
+      `format_alt`, `tooltip = false`), application/layout wiring, a runnable
+      example block, and Noctalia attribution in `NOTICE`.
+- [x] Clock verified: build, `ctest` (8 tests), and a 3-second live niri smoke
+      run that exited 0 with no new errors.
 
 Not done yet:
 
@@ -292,8 +308,8 @@ Not done yet:
 - [ ] Hot reload/inotify, per-widget colors/tokens beyond the current keys,
       per-widget padding/margins, GL clipping/scissor, and a text layout
       cache/per-codepoint fallback chain are pending.
-- [ ] The clock and all other modules are pending. Inbuilt module settings are
-      a later request, not designed or implemented yet.
+- [ ] The remaining modules are pending. Inbuilt module settings are a later
+      request, not designed or implemented yet.
 - [ ] Arbitrary workspace click/scroll command strings, network click/tooltips,
       bandwidth rates, VPN/cellular handling, the non-NetworkManager fallback,
       and async sd-bus are pending.
@@ -602,7 +618,7 @@ loop, and clean reload/shutdown.
 ### 3.1 TOML parser and schema
 
 - [x] Add `toml++` and parse `examples/obar.toml`. (1F; the runnable example
-      uses only the accepted workspaces and network widgets.)
+      uses only the accepted workspaces, network, and clock widgets.)
 - [x] Define the C++ config structs for bar, modules, and style. (1F; groups
       and actions are not part of the current subset.)
 - [x] Validate required fields, unknown module types, invalid enum values, and
@@ -944,16 +960,21 @@ Exit criteria:
 
 ## Next action
 
-**1F and its fixes, 1G pointer input and workspace click/scroll, and niri
-workspaces are complete. The next step is the clock, then the remaining
+**1F and its fixes, 1G pointer input and workspace click/scroll, niri
+workspaces, and the clock are complete. The next step is the remaining
 modules.** Steps 1A, 1B (including the hardening fixes), 1C, 1D (including the
 IPC fixes), 1E (including the network hardening fixes), 1F (TOML config plus
 bar layout plus the 1F fixes), 1G (pointer input plus workspace click/scroll),
-and niri workspaces are complete.
+niri workspaces, and the clock are complete.
 
 Niri workspaces verified: configure/build, `ctest` (7 tests), and a 3-second
 live niri smoke run that exited 0. Focus/window-changing niri actions were not
 exercised to avoid disturbing the active session.
+
+Clock verified: configure/build, `ctest` (8 tests), and a 3-second live niri
+smoke run with `examples/obar.toml` that exited 0 with no new errors. Format-alt
+click toggling, tooltips, seconds by default, timezone database, i18n, and the
+inbuilt settings UI were not implemented.
 
 1G verified: configure/build, `ctest` (6 tests), nested headless sway with a
 temporary wlr virtual pointer because `WLR_LIBINPUT_NO_DEVICES=1` leaves the
@@ -964,7 +985,7 @@ crash; SIGTERM exited 0. Steps 1A-1F verified build, tests, help/version,
 nested headless sway rendering, and clean shutdown in their own steps.
 
 Arbitrary workspace command strings, network click/tooltips/bandwidth/fallbacks,
-hot reload, other modules, tray, multi-output, fractional scaling, GL
+hot reload, the remaining modules, tray, multi-output, fractional scaling, GL
 clipping/scissor, and per-widget padding/margins remain deferred. Inbuilt module
 settings are a later request and are not designed yet. No later step has
 started yet.
@@ -1017,6 +1038,15 @@ requirements change.
 
 ## Changelog of this file
 
+- 2026-10-27: Completed the clock widget. Adapted Noctalia's MIT dynamic
+  `strftime` helper, `{:<strftime>}` field parsing, and `formatShowsSeconds`
+  into `clock_format`; added a realtime `timerfd` `ClockService`, a
+  `ClockWidget`, config `type = "clock"` (`format`, `format_alt`,
+  `tooltip = false`), application/layout wiring, clock format and config tests,
+  a runnable example block, docs, and `NOTICE` attribution. Verified build,
+  `ctest` (8 tests), and a 3-second live niri smoke run with SIGTERM exit 0.
+  Deferrals: tooltips, format-alt click toggle, C++20 timezone database, i18n,
+  and the inbuilt settings UI.
 - 2026-10-27: Completed niri workspaces. Added `Workspace::id` plus defaulted
   equality, `NiriState` event/state handling with snapshot mapping, `niri_ipc`
   request/reply helpers, `WorkspaceBackend`, and `NiriBackend` with persistent

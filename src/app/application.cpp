@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "bar/bar_layout.h"
+#include "services/clock/clock_format.h"
 #include "services/compositor/niri_backend.h"
 #include "services/compositor/sway_backend.h"
 
@@ -73,6 +74,24 @@ std::unique_ptr<WorkspaceBackend> makeWorkspaceBackend(WorkspaceBackendType type
   }
   }
   return std::make_unique<DisabledWorkspaceBackend>();
+}
+
+bool clockShowsSeconds(const Config& config) {
+  const std::vector<std::string>* sections[] = {
+      &config.bar.modules_left,
+      &config.bar.modules_center,
+      &config.bar.modules_right,
+  };
+  for (const std::vector<std::string>* section : sections) {
+    for (const std::string& name : *section) {
+      const auto iterator = config.widgets.find(name);
+      if (iterator != config.widgets.end() && iterator->second.type == WidgetType::Clock &&
+          formatShowsSeconds(iterator->second.clock_format)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 int networkInterval(const Config& config) {
@@ -145,6 +164,7 @@ bool Application::initialize() {
 
   const bool workspaces_referenced = referencesWidgetType(config_, WidgetType::Workspaces);
   const bool network_referenced = referencesWidgetType(config_, WidgetType::Network);
+  const bool clock_referenced = referencesWidgetType(config_, WidgetType::Clock);
 
   if (workspaces_referenced) {
     const WidgetConfig* workspace_widget = firstWorkspaceWidget(config_);
@@ -163,9 +183,15 @@ bool Application::initialize() {
     network_.initialize([this] { network_dirty_ = true; }, networkInterval(config_));
   }
 
+  if (clock_referenced) {
+    registerPollSource(&clock_);
+    clock_.initialize([this] { clock_dirty_ = true; }, clockShowsSeconds(config_));
+  }
+
   layout_ = std::make_unique<BarLayout>(config_, *workspaces_, network_);
   workspaces_dirty_ = workspaces_referenced;
   network_dirty_ = network_referenced;
+  clock_dirty_ = clock_referenced;
   return true;
 }
 
@@ -321,9 +347,10 @@ int Application::eventLoop() {
       break;
     }
 
-    if (workspaces_dirty_ || network_dirty_) {
+    if (workspaces_dirty_ || network_dirty_ || clock_dirty_) {
       workspaces_dirty_ = false;
       network_dirty_ = false;
+      clock_dirty_ = false;
       renderBar();
       if (!running_) {
         break;
@@ -420,9 +447,10 @@ int Application::eventLoop() {
       }
     }
 
-    if (workspaces_dirty_ || network_dirty_) {
+    if (workspaces_dirty_ || network_dirty_ || clock_dirty_) {
       workspaces_dirty_ = false;
       network_dirty_ = false;
+      clock_dirty_ = false;
       renderBar();
     }
     if (!running_) {
@@ -435,6 +463,7 @@ int Application::eventLoop() {
 
 void Application::shutdown() {
   layout_.reset();
+  clock_.shutdown();
   if (workspaces_) {
     workspaces_->shutdown();
     workspaces_.reset();

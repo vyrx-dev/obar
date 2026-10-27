@@ -1,6 +1,7 @@
 # Runnable obar configuration for the current binary. It uses only the
-# implemented workspaces and network widgets. The full target module set is
-# documented in examples/full.toml and is not accepted until those widgets land.
+# implemented workspaces, network, and clock widgets. The full target module set
+# is documented in examples/full.toml and is not accepted until those widgets
+# land.
 
 [bar.main]
 position = "bottom"
@@ -12,7 +13,7 @@ font = "Inter"
 font_size = 11
 modules_left = ["workspaces"]
 modules_center = []
-modules_right = ["network"]
+modules_right = ["network", "clock"]
 
 [colors]
 background = "#121212"
@@ -39,3 +40,9 @@ format_wifi = "wifi {essid}"
 format_ethernet = "eth {ifname}"
 format_disconnected = "wifi --"
 interval = 3
+
+[widget.clock]
+type = "clock"
+format = "{:%H:%M}"
+format_alt = "{:%a, %d %b %Y}"
+tooltip = false

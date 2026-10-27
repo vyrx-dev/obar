@@ -22,10 +22,12 @@ Currently working:
   and semantic `activate`/`focus-prev`/`focus-next` actions.
 - Network status from NetworkManager over sd-bus (`wifi <ssid>`,
   `eth <ifname>`, or `wifi --`), refreshed on the configured interval.
+- A configurable local clock with `strftime` formats, aligned to the next
+  minute or second boundary.
 
-Next up: the clock and the remaining modules. Hot reload, click actions for
-other modules, tooltips, bandwidth rates, multi-output, and fractional scaling
-are still pending. See
+Next up: the remaining modules. Hot reload, click actions for other modules,
+tooltips, bandwidth rates, multi-output, and fractional scaling are still
+pending. See
 [`docs/PROGRESS.md`](docs/PROGRESS.md) for the honest phase-by-phase plan.
 
 ## Configuration
@@ -36,12 +38,13 @@ different file. If no file exists at the default path, built-in defaults are
 used. An explicitly requested file that is missing or invalid is an error and
 exits with status 2.
 
-The currently accepted widgets are `workspaces` and `network`. The workspaces
-widget accepts `backend = "auto"` (default), `backend = "niri"`, or
+The currently accepted widgets are `workspaces`, `network`, and `clock`. The
+workspaces widget accepts `backend = "auto"` (default), `backend = "niri"`, or
 `backend = "sway"`; auto prefers `NIRI_SOCKET`, then `SWAYSOCK`, and disables
 workspaces when neither is set. It also accepts `click = "activate"`,
 `scroll_up = "focus-prev"`, and `scroll_down = "focus-next"`; empty scroll
-values disable that direction. The
+values disable that direction. The clock accepts `format` and `format_alt`
+(bare `strftime` or `{:<strftime>}` fields) and `tooltip = false`. The
 runnable example is [`examples/obar.toml`](examples/obar.toml);
 [`examples/full.toml`](examples/full.toml) documents the target module set and
 is not accepted until those widgets land.
@@ -74,7 +77,7 @@ is not accepted until those widgets land.
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | Accepted and pending architecture decisions |
 | [`docs/PROGRESS.md`](docs/PROGRESS.md) | Small, ordered implementation steps and current status |
 | [`docs/CONTEXT.md`](docs/CONTEXT.md) | Handoff/state file and immediate next step |
-| [`examples/obar.toml`](examples/obar.toml) | Runnable example using the currently accepted workspaces and network widgets |
+| [`examples/obar.toml`](examples/obar.toml) | Runnable example using the currently accepted workspaces, network, and clock widgets |
 | [`examples/full.toml`](examples/full.toml) | Target module-set configuration; not accepted until those widgets land |
 
 ## License

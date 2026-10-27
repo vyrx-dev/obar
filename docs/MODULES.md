@@ -1,7 +1,7 @@
 # Modules: Waybar to obar mapping
 
 Status: design draft plus current implementation notes. The implemented
-widgets are `workspaces` (sway) and `network`. This document maps the current
+widgets are `workspaces` (niri/sway), `network`, and `clock`. This document maps the current
 Waybar 0.15.0 configuration in `~/.config/waybar/` to the `obar` widget model.
 It is a behavior and data-source specification, not a promise of Waybar
 compatibility.
@@ -447,15 +447,16 @@ Current Waybar behavior:
 - `tooltip = false`.
 - No explicit click action in the config.
 
-obar mapping:
+obar mapping (implemented):
 
-- Use the system local time and a documented `strftime` subset. No seconds.
-- Update at the next minute boundary, and immediately on timezone or clock
-  changes.
-- `format_alt` is available. Waybar may toggle it on click when no explicit
-  `on-click` is set; the draft leaves the binding unset because the current
-  config does not define one. This is an open schema choice.
-- `tooltip = false`.
+- Use the system local time and a documented `strftime` subset. Formats accept
+  bare `strftime` (`"%H:%M"`) or Waybar-style fields (`"{:%H:%M}"`) with literal
+  text and `{{`/`}}` escaping. No C++20 timezone database and no i18n.
+- A realtime `timerfd` wakes at the next minute boundary, or the next second
+  boundary when the format renders seconds (`%S`, `%T`, `%X`, `%r`, `%c`, `%s`).
+- `format_alt` is parsed and stored but is not bound to a click action yet.
+- `tooltip = false`; `tooltip = true` is rejected as not implemented. Per-widget
+  color, font weight, padding, and margin are not accepted yet.
 
 ## 8. Data normalization and format tokens
 
@@ -589,7 +590,7 @@ corners, per-edge padding, and richer tooltip theming are later work.
 ## 12. Example configuration
 
 The runnable example in [`../examples/obar.toml`](../examples/obar.toml) uses
-only the currently accepted workspaces and network widgets. The full target
+only the currently accepted workspaces, network, and clock widgets. The full target
 configuration is in [`../examples/full.toml`](../examples/full.toml) and is not
 accepted until the remaining widgets land. Both use the final `[bar.main]`,
 `[colors]`, and `[widget.<name>]` schema documented in

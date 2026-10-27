@@ -243,6 +243,51 @@ bool validateFormat(std::string_view format, std::string_view widget_name, std::
   return true;
 }
 
+bool validateClockFormat(std::string_view format, std::string_view widget_name,
+                         std::string_view key, const toml::node& node, Validator& validator) {
+  const std::string prefix =
+      "widget '" + std::string(widget_name) + "' key '" + std::string(key) + "': ";
+  if (format.empty()) {
+    return validator.fail(node, prefix + "must not be empty");
+  }
+
+  for (std::size_t position = 0; position < format.size();) {
+    if (format[position] == '{' && position + 1 < format.size() && format[position + 1] == '{') {
+      position += 2;
+      continue;
+    }
+    if (format[position] == '}' && position + 1 < format.size() && format[position + 1] == '}') {
+      position += 2;
+      continue;
+    }
+    if (format[position] == '}') {
+      return validator.fail(node, prefix + "unmatched '}' in format");
+    }
+    if (format[position] != '{') {
+      ++position;
+      continue;
+    }
+
+    const std::size_t end = format.find('}', position + 1);
+    if (end == std::string_view::npos) {
+      return validator.fail(node, prefix + "unmatched '{' in format");
+    }
+    const std::string_view field = format.substr(position + 1, end - position - 1);
+    const std::size_t colon = field.find(':');
+    if (colon == std::string_view::npos) {
+      return validator.fail(node,
+                            prefix + "clock field '{" + std::string(field) + "}' must contain ':'");
+    }
+    const std::string_view spec = field.substr(colon + 1);
+    if (spec.find('%') == std::string_view::npos) {
+      return validator.fail(node, prefix + "clock field '{" + std::string(field) +
+                                      "}' must contain a strftime '%'");
+    }
+    position = end + 1;
+  }
+  return true;
+}
+
 std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table& table,
                                         Validator& validator) {
   const std::string context = "widget '" + std::string(name) + "'";
@@ -411,10 +456,54 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
     return widget;
   }
 
+  if (*type == "clock") {
+    if (!rejectUnknownKeys(table, context, {"type", "format", "format_alt", "tooltip"},
+                           validator)) {
+      return std::nullopt;
+    }
+    widget.type = WidgetType::Clock;
+
+    struct ClockFormatField {
+      std::string_view key;
+      std::string* target;
+    };
+    const ClockFormatField formats[] = {
+        {"format", &widget.clock_format},
+        {"format_alt", &widget.clock_format_alt},
+    };
+    for (const ClockFormatField& field : formats) {
+      const toml::node* node = keyNode(table, field.key);
+      if (node == nullptr) {
+        continue;
+      }
+      const std::optional<std::string> text = readString(*node, context, field.key, validator);
+      if (!text) {
+        return std::nullopt;
+      }
+      if (!validateClockFormat(*text, name, field.key, *node, validator)) {
+        return std::nullopt;
+      }
+      *field.target = *text;
+    }
+
+    if (const toml::node* tooltip_node = keyNode(table, "tooltip")) {
+      const std::optional<bool> tooltip = readBool(*tooltip_node, context, "tooltip", validator);
+      if (!tooltip) {
+        return std::nullopt;
+      }
+      if (*tooltip) {
+        validator.fail(*tooltip_node, context + ": tooltip = true is not implemented yet");
+        return std::nullopt;
+      }
+      widget.clock_tooltip = false;
+    }
+    return widget;
+  }
+
   validator.fail(*type_node,
                  context + ": unsupported widget type '" + *type +
-                     "'; supported types are 'workspaces' and 'network' (other widget types "
-                     "are not implemented yet)");
+                     "'; supported types are 'workspaces', 'network', and 'clock' (other "
+                     "widget types are not implemented yet)");
   return std::nullopt;
 }
 

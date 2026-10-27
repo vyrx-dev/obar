@@ -8,6 +8,7 @@
 #include "services/compositor/workspace_backend.h"
 #include "services/network/network_service.h"
 #include "text/text_renderer.h"
+#include "widgets/clock.h"
 #include "widgets/network.h"
 #include "widgets/workspaces.h"
 
@@ -28,6 +29,8 @@ std::unique_ptr<Widget> makeWidget(const WidgetConfig& widget, WorkspaceBackend&
     return std::make_unique<NetworkWidget>(
         network,
         NetworkFormats{widget.format_wifi, widget.format_ethernet, widget.format_disconnected});
+  case WidgetType::Clock:
+    return std::make_unique<ClockWidget>(widget.clock_format);
   }
   return nullptr;
 }
