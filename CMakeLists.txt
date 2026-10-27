@@ -113,11 +113,18 @@ set(OBAR_SOURCES
   src/services/compositor/workspace_actions.cpp
   src/services/network/network_service.cpp
   src/services/network/network_state.cpp
+  src/services/system/cpu_stat.cpp
+  src/services/system/disk_stats.cpp
+  src/services/system/format_template.cpp
+  src/services/system/memory_info.cpp
+  src/services/system/system_monitor_service.cpp
+  src/services/system/temp_sensor.cpp
   src/text/font.cpp
   src/text/glyph_atlas.cpp
   src/text/text_renderer.cpp
   src/widgets/clock.cpp
   src/widgets/network.cpp
+  src/widgets/system.cpp
   src/widgets/workspaces.cpp
 )
 
@@ -172,6 +179,7 @@ add_test(NAME network_format COMMAND obar_network_tests)
 add_executable(obar_config_tests
   tests/unit/config_test.cpp
   src/config/config.cpp
+  src/services/system/format_template.cpp
 )
 target_include_directories(obar_config_tests PRIVATE src)
 target_compile_definitions(obar_config_tests PRIVATE OBAR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

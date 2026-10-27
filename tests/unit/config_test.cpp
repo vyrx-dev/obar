@@ -263,9 +263,31 @@ danger = "#0a0b0c"
   expectError("[bar.main]\nmodules_left = [\"workspaces\"]\nmodules_right = [\"workspaces\"]\n"
               "[widget.workspaces]\ntype = \"workspaces\"\n",
               "referenced more than once", "duplicate module reference rejected");
-  expectError("[bar.main]\n[widget.cpu]\ntype = \"cpu\"\n",
-              "supported types are 'workspaces', 'network', and 'clock'",
+  expectError("[bar.main]\n[widget.volume]\ntype = \"volume\"\n",
+              "supported types are 'workspaces', 'network', 'clock', 'cpu', 'temperature', "
+              "'memory', and 'disk'",
               "unsupported widget type rejected");
+  expectError("[bar.main]\n[widget.cpu]\ntype = \"cpu\"\ntooltip = true\n", "unknown key 'tooltip'",
+              "unknown cpu key rejected");
+  expectError("[bar.main]\n[widget.cpu]\ntype = \"cpu\"\nformat = \"cpu {id}\"\n",
+              "unknown template key 'id'", "bad cpu format token rejected");
+  expectError("[bar.main]\n[widget.cpu]\ntype = \"cpu\"\ninterval = 0\n",
+              "'interval' must be between 1 and 3600", "bad cpu interval rejected");
+  expectError("[bar.main]\n[widget.cpu]\ntype = \"cpu\"\ncritical_threshold = 101\n",
+              "'critical_threshold' must be between 0 and 100",
+              "bad cpu critical threshold rejected");
+  expectError("[bar.main]\n[widget.temperature]\ntype = \"temperature\"\nthermal_zone = -2\n",
+              "'thermal_zone' must be between -1 and 64", "bad thermal zone rejected");
+  expectError("[bar.main]\n[widget.temperature]\ntype = \"temperature\"\nformat = \"{usage}\"\n",
+              "unknown template key 'usage'", "bad temperature format token rejected");
+  expectError("[bar.main]\n[widget.memory]\ntype = \"memory\"\nformat = \"{free}\"\n",
+              "unknown template key 'free'", "bad memory format token rejected");
+  expectError("[bar.main]\n[widget.memory]\ntype = \"memory\"\nformat = \"{used:1.2f}\"\n",
+              "invalid format spec", "bad memory format spec rejected");
+  expectError("[bar.main]\n[widget.disk]\ntype = \"disk\"\npath = \"\"\n",
+              "key 'path' must not be empty", "empty disk path rejected");
+  expectError("[bar.main]\n[widget.disk]\ntype = \"disk\"\ntooltip = true\n",
+              "unknown key 'tooltip'", "unknown disk key rejected");
   expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nbackend = \"hyprland\"\n",
               "must be 'auto', 'niri', or 'sway'", "invalid workspace backend rejected");
   expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nshow_all_outputs = true\n",
@@ -324,6 +346,92 @@ tooltip = false
     expect(clock.clock_format == "{:%H:%M}", "default clock format");
     expect(clock.clock_format_alt == "{:%a, %d %b %Y}", "default clock format_alt");
     expect(!clock.clock_tooltip, "default clock tooltip off");
+    expect(clock.cpu_format == "cpu {usage}%", "default cpu format");
+    expect(clock.cpu_interval == 2, "default cpu interval");
+    expect(clock.cpu_critical_threshold == 92, "default cpu critical threshold");
+    expect(clock.temperature_format == "{temperatureC}°C", "default temperature format");
+    expect(clock.temperature_interval == 5, "default temperature interval");
+    expect(clock.temperature_thermal_zone == -1, "default temperature thermal zone");
+    expect(clock.temperature_critical_threshold == 85, "default temperature threshold");
+    expect(clock.memory_format == "mem {used:0.1f}gb", "default memory format");
+    expect(clock.memory_interval == 2, "default memory interval");
+    expect(clock.disk_format == "disk {percentage_used}%", "default disk format");
+    expect(clock.disk_path == "/", "default disk path");
+    expect(clock.disk_interval == 30, "default disk interval");
+  }
+
+  {
+    const obar::ConfigResult result = obar::parseConfig(
+        R"TOML(
+[bar.main]
+modules_left = ["cpu"]
+modules_center = ["temperature"]
+modules_right = ["memory", "disk"]
+
+[widget.cpu]
+type = "cpu"
+format = "cpu {usage}%"
+interval = 4
+critical_threshold = 80
+
+[widget.temperature]
+type = "temperature"
+format = "{temperatureC}°C"
+interval = 6
+thermal_zone = 2
+critical_threshold = 75
+
+[widget.memory]
+type = "memory"
+format = "mem {used:0.2f}/{total:0.1f}gb"
+interval = 3
+
+[widget.disk]
+type = "disk"
+format = "disk {percentage_used}% {used:0.1f}/{total:0.1f}"
+path = "/home"
+interval = 45
+)TOML",
+        "test.toml");
+    expect(result.ok(), "system widget config parses");
+    if (result.config) {
+      const auto cpu = result.config->widgets.find("cpu");
+      const auto temperature = result.config->widgets.find("temperature");
+      const auto memory = result.config->widgets.find("memory");
+      const auto disk = result.config->widgets.find("disk");
+      expect(cpu != result.config->widgets.end() && cpu->second.type == obar::WidgetType::Cpu,
+             "cpu widget type");
+      if (cpu != result.config->widgets.end()) {
+        expect(cpu->second.cpu_format == "cpu {usage}%", "cpu format");
+        expect(cpu->second.cpu_interval == 4, "cpu interval");
+        expect(cpu->second.cpu_critical_threshold == 80, "cpu critical threshold");
+      }
+      expect(temperature != result.config->widgets.end() &&
+                 temperature->second.type == obar::WidgetType::Temperature,
+             "temperature widget type");
+      if (temperature != result.config->widgets.end()) {
+        expect(temperature->second.temperature_format == "{temperatureC}°C", "temperature format");
+        expect(temperature->second.temperature_interval == 6, "temperature interval");
+        expect(temperature->second.temperature_thermal_zone == 2, "temperature thermal zone");
+        expect(temperature->second.temperature_critical_threshold == 75,
+               "temperature critical threshold");
+      }
+      expect(memory != result.config->widgets.end() &&
+                 memory->second.type == obar::WidgetType::Memory,
+             "memory widget type");
+      if (memory != result.config->widgets.end()) {
+        expect(memory->second.memory_format == "mem {used:0.2f}/{total:0.1f}gb", "memory format");
+        expect(memory->second.memory_interval == 3, "memory interval");
+      }
+      expect(disk != result.config->widgets.end() && disk->second.type == obar::WidgetType::Disk,
+             "disk widget type");
+      if (disk != result.config->widgets.end()) {
+        expect(disk->second.disk_format == "disk {percentage_used}% {used:0.1f}/{total:0.1f}",
+               "disk format");
+        expect(disk->second.disk_path == "/home", "disk path");
+        expect(disk->second.disk_interval == 45, "disk interval");
+      }
+    }
   }
 
   expectError("[bar.main]\n[widget.clock]\ntype = \"clock\"\ntooltip = true\n",
@@ -385,7 +493,7 @@ tooltip = false
     if (result.config) {
       expect(result.config->bar.height == 28, "example height");
       expect(result.config->bar.position == obar::BarPosition::Bottom, "example position");
-      expect(result.config->widgets.size() == 3, "example widget count");
+      expect(result.config->widgets.size() == 7, "example widget count");
     }
   }
 

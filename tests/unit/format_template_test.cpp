@@ -85,6 +85,12 @@ int main() {
   expectText(obar::formatFixed(3.14159), "3.1", "formatFixed defaults to one decimal");
   expectText(obar::formatFixed(42.0, 1), "42.0", "formatFixed keeps a decimal");
 
+  expect(obar::formatPrecision("0.2f") == 2, "formatPrecision reads the digit count");
+  expect(obar::formatPrecision("0.10f") == 10, "formatPrecision supports two digits");
+  expect(obar::formatPrecision("") == 1, "formatPrecision falls back for an empty spec");
+  expect(obar::formatPrecision("garbage", 3) == 3, "formatPrecision uses the fallback");
+  expect(obar::formatPrecision("0.25f") == 20, "formatPrecision caps at twenty digits");
+
   constexpr std::array<std::string_view, 2> keys{"usage", "name"};
   const std::span<const std::string_view> allowed{keys};
 

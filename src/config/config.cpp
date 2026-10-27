@@ -10,10 +10,13 @@
 #include <iterator>
 #include <optional>
 #include <regex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include "services/system/format_template.h"
 
 namespace obar {
 
@@ -288,6 +291,81 @@ bool validateClockFormat(std::string_view format, std::string_view widget_name,
   return true;
 }
 
+bool readFormat(const toml::table& table, std::string_view context, std::string_view key,
+                std::string& target, std::initializer_list<std::string_view> allowed,
+                Validator& validator) {
+  const toml::node* node = keyNode(table, key);
+  if (node == nullptr) {
+    return true;
+  }
+  const std::optional<std::string> text = readString(*node, context, key, validator);
+  if (!text) {
+    return false;
+  }
+  const std::span<const std::string_view> keys(allowed.begin(), allowed.size());
+  if (const std::optional<std::string> error = validateTemplate(*text, keys); error.has_value()) {
+    return validator.fail(*node,
+                          std::string(context) + ": key '" + std::string(key) + "': " + *error);
+  }
+  target = *text;
+  return true;
+}
+
+bool readInterval(const toml::table& table, std::string_view context, std::uint32_t& target,
+                  Validator& validator) {
+  const toml::node* node = keyNode(table, "interval");
+  if (node == nullptr) {
+    return true;
+  }
+  const std::optional<std::int64_t> value = readInteger(*node, context, "interval", validator);
+  if (!value) {
+    return false;
+  }
+  if (*value < 1 || *value > 3600) {
+    return validator.fail(*node, std::string(context) +
+                                     ": key 'interval' must be between 1 and 3600 seconds");
+  }
+  target = static_cast<std::uint32_t>(*value);
+  return true;
+}
+
+bool readCriticalThreshold(const toml::table& table, std::string_view context, int& target,
+                           Validator& validator) {
+  const toml::node* node = keyNode(table, "critical_threshold");
+  if (node == nullptr) {
+    return true;
+  }
+  const std::optional<std::int64_t> value =
+      readInteger(*node, context, "critical_threshold", validator);
+  if (!value) {
+    return false;
+  }
+  if (*value < 0 || *value > 100) {
+    return validator.fail(*node, std::string(context) +
+                                     ": key 'critical_threshold' must be between 0 and 100");
+  }
+  target = static_cast<int>(*value);
+  return true;
+}
+
+bool readThermalZone(const toml::table& table, std::string_view context, int& target,
+                     Validator& validator) {
+  const toml::node* node = keyNode(table, "thermal_zone");
+  if (node == nullptr) {
+    return true;
+  }
+  const std::optional<std::int64_t> value = readInteger(*node, context, "thermal_zone", validator);
+  if (!value) {
+    return false;
+  }
+  if (*value < -1 || *value > 64) {
+    return validator.fail(*node,
+                          std::string(context) + ": key 'thermal_zone' must be between -1 and 64");
+  }
+  target = static_cast<int>(*value);
+  return true;
+}
+
 std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table& table,
                                         Validator& validator) {
   const std::string context = "widget '" + std::string(name) + "'";
@@ -500,10 +578,92 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
     return widget;
   }
 
-  validator.fail(*type_node,
-                 context + ": unsupported widget type '" + *type +
-                     "'; supported types are 'workspaces', 'network', and 'clock' (other "
-                     "widget types are not implemented yet)");
+  if (*type == "cpu") {
+    if (!rejectUnknownKeys(table, context, {"type", "format", "interval", "critical_threshold"},
+                           validator)) {
+      return std::nullopt;
+    }
+    widget.type = WidgetType::Cpu;
+    if (!readFormat(table, context, "format", widget.cpu_format, {"usage"}, validator)) {
+      return std::nullopt;
+    }
+    if (!readInterval(table, context, widget.cpu_interval, validator)) {
+      return std::nullopt;
+    }
+    if (!readCriticalThreshold(table, context, widget.cpu_critical_threshold, validator)) {
+      return std::nullopt;
+    }
+    return widget;
+  }
+
+  if (*type == "temperature") {
+    if (!rejectUnknownKeys(table, context,
+                           {"type", "format", "interval", "thermal_zone", "critical_threshold"},
+                           validator)) {
+      return std::nullopt;
+    }
+    widget.type = WidgetType::Temperature;
+    if (!readFormat(table, context, "format", widget.temperature_format, {"temperatureC"},
+                    validator)) {
+      return std::nullopt;
+    }
+    if (!readInterval(table, context, widget.temperature_interval, validator)) {
+      return std::nullopt;
+    }
+    if (!readThermalZone(table, context, widget.temperature_thermal_zone, validator)) {
+      return std::nullopt;
+    }
+    if (!readCriticalThreshold(table, context, widget.temperature_critical_threshold, validator)) {
+      return std::nullopt;
+    }
+    return widget;
+  }
+
+  if (*type == "memory") {
+    if (!rejectUnknownKeys(table, context, {"type", "format", "interval"}, validator)) {
+      return std::nullopt;
+    }
+    widget.type = WidgetType::Memory;
+    if (!readFormat(table, context, "format", widget.memory_format,
+                    {"used", "total", "percentage_used", "percentage_free"}, validator)) {
+      return std::nullopt;
+    }
+    if (!readInterval(table, context, widget.memory_interval, validator)) {
+      return std::nullopt;
+    }
+    return widget;
+  }
+
+  if (*type == "disk") {
+    if (!rejectUnknownKeys(table, context, {"type", "format", "path", "interval"}, validator)) {
+      return std::nullopt;
+    }
+    widget.type = WidgetType::Disk;
+    if (!readFormat(table, context, "format", widget.disk_format,
+                    {"percentage_used", "percentage_free", "used", "total"}, validator)) {
+      return std::nullopt;
+    }
+    if (const toml::node* path_node = keyNode(table, "path")) {
+      const std::optional<std::string> path = readString(*path_node, context, "path", validator);
+      if (!path) {
+        return std::nullopt;
+      }
+      if (path->empty()) {
+        validator.fail(*path_node, context + ": key 'path' must not be empty");
+        return std::nullopt;
+      }
+      widget.disk_path = *path;
+    }
+    if (!readInterval(table, context, widget.disk_interval, validator)) {
+      return std::nullopt;
+    }
+    return widget;
+  }
+
+  validator.fail(*type_node, context + ": unsupported widget type '" + *type +
+                                 "'; supported types are 'workspaces', 'network', 'clock', 'cpu', "
+                                 "'temperature', 'memory', and 'disk' (other widget types are not "
+                                 "implemented yet)");
   return std::nullopt;
 }
 

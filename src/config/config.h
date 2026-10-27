@@ -39,7 +39,7 @@ struct BarConfig {
   Color network_disconnected = theme::danger;
 };
 
-enum class WidgetType { Workspaces, Network, Clock };
+enum class WidgetType { Workspaces, Network, Clock, Cpu, Temperature, Memory, Disk };
 enum class WorkspaceBackendType { Auto, Niri, Sway };
 enum class WorkspaceScrollAction { None, FocusPrev, FocusNext };
 
@@ -58,6 +58,18 @@ struct WidgetConfig {
   std::string clock_format = "{:%H:%M}";
   std::string clock_format_alt = "{:%a, %d %b %Y}";
   bool clock_tooltip = false;
+  std::string cpu_format = "cpu {usage}%";
+  std::uint32_t cpu_interval = 2;
+  int cpu_critical_threshold = 92;
+  std::string temperature_format = "{temperatureC}°C";
+  std::uint32_t temperature_interval = 5;
+  int temperature_thermal_zone = -1;
+  int temperature_critical_threshold = 85;
+  std::string memory_format = "mem {used:0.1f}gb";
+  std::uint32_t memory_interval = 2;
+  std::string disk_format = "disk {percentage_used}%";
+  std::string disk_path = "/";
+  std::uint32_t disk_interval = 30;
 };
 
 struct Config {

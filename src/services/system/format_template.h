@@ -18,4 +18,6 @@ validateTemplate(std::string_view format, std::span<const std::string_view> allo
 
 [[nodiscard]] std::string formatFixed(double value, int precision = 1);
 
+[[nodiscard]] int formatPrecision(std::string_view spec, int fallback = 1);
+
 } // namespace obar

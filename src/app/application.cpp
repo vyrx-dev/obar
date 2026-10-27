@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <utility>
 
 #include "bar/bar_layout.h"
@@ -94,6 +95,95 @@ bool clockShowsSeconds(const Config& config) {
   return false;
 }
 
+bool referencesSystemWidget(const Config& config) {
+  return referencesWidgetType(config, WidgetType::Cpu) ||
+         referencesWidgetType(config, WidgetType::Temperature) ||
+         referencesWidgetType(config, WidgetType::Memory) ||
+         referencesWidgetType(config, WidgetType::Disk);
+}
+
+int systemInterval(const Config& config) {
+  int interval = 2;
+  bool found = false;
+  const std::vector<std::string>* sections[] = {
+      &config.bar.modules_left,
+      &config.bar.modules_center,
+      &config.bar.modules_right,
+  };
+  for (const std::vector<std::string>* section : sections) {
+    for (const std::string& name : *section) {
+      const auto iterator = config.widgets.find(name);
+      if (iterator == config.widgets.end()) {
+        continue;
+      }
+      const WidgetConfig& widget = iterator->second;
+      std::optional<int> configured;
+      switch (widget.type) {
+      case WidgetType::Cpu:
+        configured = static_cast<int>(widget.cpu_interval);
+        break;
+      case WidgetType::Temperature:
+        configured = static_cast<int>(widget.temperature_interval);
+        break;
+      case WidgetType::Memory:
+        configured = static_cast<int>(widget.memory_interval);
+        break;
+      case WidgetType::Disk:
+        configured = static_cast<int>(widget.disk_interval);
+        break;
+      case WidgetType::Workspaces:
+      case WidgetType::Network:
+      case WidgetType::Clock:
+        break;
+      }
+      if (configured.has_value()) {
+        interval = found ? std::min(interval, *configured) : *configured;
+        found = true;
+      }
+    }
+  }
+  return interval;
+}
+
+std::vector<std::string> systemDiskPaths(const Config& config) {
+  std::vector<std::string> paths;
+  const std::vector<std::string>* sections[] = {
+      &config.bar.modules_left,
+      &config.bar.modules_center,
+      &config.bar.modules_right,
+  };
+  for (const std::vector<std::string>* section : sections) {
+    for (const std::string& name : *section) {
+      const auto iterator = config.widgets.find(name);
+      if (iterator == config.widgets.end() || iterator->second.type != WidgetType::Disk) {
+        continue;
+      }
+      const std::string& path = iterator->second.disk_path;
+      if (std::find(paths.begin(), paths.end(), path) == paths.end()) {
+        paths.push_back(path);
+      }
+    }
+  }
+  return paths;
+}
+
+int systemThermalZone(const Config& config) {
+  const std::vector<std::string>* sections[] = {
+      &config.bar.modules_left,
+      &config.bar.modules_center,
+      &config.bar.modules_right,
+  };
+  for (const std::vector<std::string>* section : sections) {
+    for (const std::string& name : *section) {
+      const auto iterator = config.widgets.find(name);
+      if (iterator != config.widgets.end() && iterator->second.type == WidgetType::Temperature) {
+        return iterator->second.temperature_thermal_zone;
+      }
+    }
+  }
+  return -1;
+}
+
 int networkInterval(const Config& config) {
   int interval = 3;
   bool found = false;
@@ -165,6 +255,7 @@ bool Application::initialize() {
   const bool workspaces_referenced = referencesWidgetType(config_, WidgetType::Workspaces);
   const bool network_referenced = referencesWidgetType(config_, WidgetType::Network);
   const bool clock_referenced = referencesWidgetType(config_, WidgetType::Clock);
+  const bool system_referenced = referencesSystemWidget(config_);
 
   if (workspaces_referenced) {
     const WidgetConfig* workspace_widget = firstWorkspaceWidget(config_);
@@ -188,10 +279,17 @@ bool Application::initialize() {
     clock_.initialize([this] { clock_dirty_ = true; }, clockShowsSeconds(config_));
   }
 
-  layout_ = std::make_unique<BarLayout>(config_, *workspaces_, network_);
+  if (system_referenced) {
+    registerPollSource(&system_);
+    system_.initialize([this] { system_dirty_ = true; }, systemInterval(config_),
+                       systemDiskPaths(config_), systemThermalZone(config_));
+  }
+
+  layout_ = std::make_unique<BarLayout>(config_, *workspaces_, network_, system_);
   workspaces_dirty_ = workspaces_referenced;
   network_dirty_ = network_referenced;
   clock_dirty_ = clock_referenced;
+  system_dirty_ = system_referenced;
   return true;
 }
 
@@ -347,10 +445,11 @@ int Application::eventLoop() {
       break;
     }
 
-    if (workspaces_dirty_ || network_dirty_ || clock_dirty_) {
+    if (workspaces_dirty_ || network_dirty_ || clock_dirty_ || system_dirty_) {
       workspaces_dirty_ = false;
       network_dirty_ = false;
       clock_dirty_ = false;
+      system_dirty_ = false;
       renderBar();
       if (!running_) {
         break;
@@ -447,10 +546,11 @@ int Application::eventLoop() {
       }
     }
 
-    if (workspaces_dirty_ || network_dirty_ || clock_dirty_) {
+    if (workspaces_dirty_ || network_dirty_ || clock_dirty_ || system_dirty_) {
       workspaces_dirty_ = false;
       network_dirty_ = false;
       clock_dirty_ = false;
+      system_dirty_ = false;
       renderBar();
     }
     if (!running_) {
@@ -464,6 +564,7 @@ int Application::eventLoop() {
 void Application::shutdown() {
   layout_.reset();
   clock_.shutdown();
+  system_.shutdown();
   if (workspaces_) {
     workspaces_->shutdown();
     workspaces_.reset();

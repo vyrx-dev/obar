@@ -101,10 +101,7 @@ obar/
 │   │   ├── widget_factory.{h,cpp}
 │   │   ├── workspaces.{h,cpp}
 │   │   ├── clock.{h,cpp}
-│   │   ├── cpu.{h,cpp}
-│   │   ├── memory.{h,cpp}
-│   │   ├── temperature.{h,cpp}
-│   │   ├── disk.{h,cpp}
+│   │   ├── system.{h,cpp}   # cpu, temperature, memory, disk
 │   │   ├── network.{h,cpp}
 │   │   ├── audio.{h,cpp}
 │   │   ├── battery.{h,cpp}

@@ -1,10 +1,10 @@
 # TARGET CONFIG: This file documents the target obar module set and mirrors
 # ~/.config/waybar/config as closely as the schema in docs/MODULES.md allows.
 # It is NOT accepted by the current obar binary until the remaining widgets
-# (media, custom, cpu, temperature, memory, disk, volume, battery, tray) land.
-# The runnable example today is examples/obar.toml, which uses only the
-# workspaces, network, and clock widgets. Intentional differences from Waybar
-# are called out in comments below.
+# (media, custom, volume, battery, tray) land. The runnable example today is
+# examples/obar.toml, which uses the workspaces, cpu, temperature, memory,
+# disk, network, and clock widgets. Intentional differences from Waybar are
+# called out in comments below.
 
 [bar.main]
 position = "bottom"

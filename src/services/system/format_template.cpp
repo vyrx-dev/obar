@@ -1,5 +1,6 @@
 #include "services/system/format_template.h"
 
+#include <algorithm>
 #include <format>
 
 namespace obar {
@@ -130,6 +131,22 @@ std::optional<std::string> validateTemplate(std::string_view format,
   }
 
   return std::nullopt;
+}
+
+int formatPrecision(std::string_view spec, int fallback) {
+  if (!isFixedPointSpec(spec)) {
+    return std::clamp(fallback, 0, 20);
+  }
+
+  const std::string_view digits = spec.substr(2, spec.size() - 3);
+  int precision = 0;
+  for (const char digit : digits) {
+    if (precision > 100) {
+      break;
+    }
+    precision = precision * 10 + (digit - '0');
+  }
+  return std::min(precision, 20);
 }
 
 std::string formatFixed(double value, int precision) {

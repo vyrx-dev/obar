@@ -15,6 +15,7 @@
 #include "services/clock/clock_service.h"
 #include "services/compositor/workspace_backend.h"
 #include "services/network/network_service.h"
+#include "services/system/system_monitor_service.h"
 #include "text/text_renderer.h"
 
 namespace obar {
@@ -48,6 +49,7 @@ private:
   std::unique_ptr<WorkspaceBackend> workspaces_;
   NetworkService network_;
   ClockService clock_;
+  SystemMonitorService system_;
   std::unique_ptr<BarLayout> layout_;
   std::vector<PollSource*> poll_sources_;
   std::unique_ptr<EglRenderer> renderer_;
@@ -59,6 +61,7 @@ private:
   bool workspaces_dirty_ = false;
   bool network_dirty_ = false;
   bool clock_dirty_ = false;
+  bool system_dirty_ = false;
   bool running_ = false;
   int exit_code_ = 0;
 };

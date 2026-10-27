@@ -7,9 +7,11 @@
 #include "render/rect_renderer.h"
 #include "services/compositor/workspace_backend.h"
 #include "services/network/network_service.h"
+#include "services/system/system_monitor_service.h"
 #include "text/text_renderer.h"
 #include "widgets/clock.h"
 #include "widgets/network.h"
+#include "widgets/system.h"
 #include "widgets/workspaces.h"
 
 namespace obar {
@@ -19,7 +21,7 @@ namespace {
 constexpr float kEdgePadding = 8.0F;
 
 std::unique_ptr<Widget> makeWidget(const WidgetConfig& widget, WorkspaceBackend& workspaces,
-                                   NetworkService& network) {
+                                   NetworkService& network, SystemMonitorService& system) {
   switch (widget.type) {
   case WidgetType::Workspaces:
     return std::make_unique<WorkspacesWidget>(workspaces, widget.workspace_format,
@@ -31,14 +33,22 @@ std::unique_ptr<Widget> makeWidget(const WidgetConfig& widget, WorkspaceBackend&
         NetworkFormats{widget.format_wifi, widget.format_ethernet, widget.format_disconnected});
   case WidgetType::Clock:
     return std::make_unique<ClockWidget>(widget.clock_format);
+  case WidgetType::Cpu:
+    return std::make_unique<CpuWidget>(system, widget.cpu_format, widget.cpu_critical_threshold);
+  case WidgetType::Temperature:
+    return std::make_unique<TemperatureWidget>(system, widget.temperature_format,
+                                               widget.temperature_critical_threshold);
+  case WidgetType::Memory:
+    return std::make_unique<MemoryWidget>(system, widget.memory_format);
+  case WidgetType::Disk:
+    return std::make_unique<DiskWidget>(system, widget.disk_format, widget.disk_path);
   }
   return nullptr;
 }
 
-std::vector<std::unique_ptr<Widget>> buildSection(const std::vector<std::string>& names,
-                                                  const Config& config,
-                                                  WorkspaceBackend& workspaces,
-                                                  NetworkService& network) {
+std::vector<std::unique_ptr<Widget>>
+buildSection(const std::vector<std::string>& names, const Config& config,
+             WorkspaceBackend& workspaces, NetworkService& network, SystemMonitorService& system) {
   std::vector<std::unique_ptr<Widget>> widgets;
   widgets.reserve(names.size());
   for (const std::string& name : names) {
@@ -46,7 +56,8 @@ std::vector<std::unique_ptr<Widget>> buildSection(const std::vector<std::string>
     if (iterator == config.widgets.end()) {
       continue;
     }
-    if (std::unique_ptr<Widget> widget = makeWidget(iterator->second, workspaces, network)) {
+    if (std::unique_ptr<Widget> widget =
+            makeWidget(iterator->second, workspaces, network, system)) {
       widgets.push_back(std::move(widget));
     }
   }
@@ -55,10 +66,12 @@ std::vector<std::unique_ptr<Widget>> buildSection(const std::vector<std::string>
 
 } // namespace
 
-BarLayout::BarLayout(const Config& config, WorkspaceBackend& workspaces, NetworkService& network)
-    : config_(config), left_(buildSection(config.bar.modules_left, config, workspaces, network)),
-      center_(buildSection(config.bar.modules_center, config, workspaces, network)),
-      right_(buildSection(config.bar.modules_right, config, workspaces, network)) {}
+BarLayout::BarLayout(const Config& config, WorkspaceBackend& workspaces, NetworkService& network,
+                     SystemMonitorService& system)
+    : config_(config),
+      left_(buildSection(config.bar.modules_left, config, workspaces, network, system)),
+      center_(buildSection(config.bar.modules_center, config, workspaces, network, system)),
+      right_(buildSection(config.bar.modules_right, config, workspaces, network, system)) {}
 
 BarLayout::Section BarLayout::measureSection(const std::vector<std::unique_ptr<Widget>>& widgets,
                                              TextRenderer& text) const {

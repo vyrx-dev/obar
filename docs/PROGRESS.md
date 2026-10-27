@@ -15,7 +15,7 @@ here conflicts with the non-goals there, the task is wrong.
 | 1 | Scaffolding and dev environment | In progress (1A, 1B, 1C, 1D, 1E, 1F, 1G, fixes done) | Clean build and test run from the Nix dev shell |
 | 2 | Vertical slice | In progress (text foundation, niri/sway workspaces + IPC fixes, network label, config/layout, pointer input, clock) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
 | 3 | Config, event loop, hot reload | In progress (TOML load/validation and modules; reload pending) | TOML loads, poll loop idles, reload and shutdown are clean |
-| 4 | Modules | In progress (system monitor core; widgets/config next) | Every required module works on both compositors |
+| 4 | Modules | In progress (system widgets done; remaining modules pending) | Every required module works on both compositors |
 | 5 | Interactions and polish | Not started | Clicks, scale, multi-monitor, and tray menus pass acceptance checks |
 | 6 | Packaging and release | Not started | Tagged release with package, docs, notices, and measurements |
 
@@ -57,9 +57,9 @@ Step 1F adds strict TOML configuration and a config-driven bar layout:
 `src/ui/widget.h` defines the small widget interface, `bar/bar_layout` builds
 left/center/right sections from named module lists with configured spacing, and
 the application uses configured geometry, colors, font, and network interval.
-The runnable `examples/obar.toml` uses only workspaces, network, and clock; the
-full target module set is preserved in `examples/full.toml` and is not accepted
-yet.
+The runnable `examples/obar.toml` now uses workspaces, cpu, temperature,
+memory, disk, network, and clock; the full target module set is preserved in
+`examples/full.toml` and is not accepted until the remaining widgets land.
 The 1F fixes add service gating (workspace and network services are
 initialized/registered only when a referenced module uses them), the minimum
 configured network interval across referenced network widgets,
@@ -82,14 +82,21 @@ strings, network click, hot reload, tooltips, clock format-alt click toggling,
 bandwidth rates, the remaining modules, multi-output/fractional scaling, GL
 clipping/scissor, and per-widget padding/margins remain deferred.
 
-The system modules are **IN PROGRESS**. `src/services/system` now provides
-template formatting/validation, `/proc/stat` CPU totals and usage deltas,
-`/proc/meminfo` parsing, simplified hwmon/thermal temperature selection,
-`statvfs` disk stats, and a non-blocking `timerfd` `SystemMonitorService`. The
-service samples immediately, clamps its interval to 1..3600 seconds,
-deduplicates disk paths, and reports first-sample CPU usage as 0.0. There are
-no CPU/memory/temperature/disk widgets, config keys, or application wiring yet;
-those are the next phase.
+The system widgets are **complete**. `src/services/system` provides template
+formatting/validation (`formatTemplate`, `validateTemplate`, `formatFixed`, and
+`formatPrecision`), `/proc/stat` CPU totals and usage deltas, `/proc/meminfo`
+parsing, simplified hwmon/thermal temperature selection, `statvfs` disk stats,
+and a non-blocking `timerfd` `SystemMonitorService`. The service samples
+immediately, clamps its interval to 1..3600 seconds, deduplicates disk paths,
+and reports first-sample CPU usage as 0.0. `src/widgets/system` renders CPU
+(`cpu {usage}%`, danger at `critical_threshold`), temperature
+(`{temperatureC}°C`, danger at `critical_threshold`, `--` when missing),
+memory (`mem {used:0.1f}gb`, base-1024 GiB), and disk
+(`disk {percentage_used}%`, configurable path, `--` when unreadable). Config
+validates the four widget types, interval/threshold/thermal-zone ranges, format
+tokens, and the non-empty disk path. The application shares one sampler at the
+minimum configured interval across referenced system widgets, registers it only
+when one is used, and shuts it down cleanly.
 
 Done:
 
@@ -323,6 +330,15 @@ Done:
 - [x] System core verified: build, `ctest` (10 tests, including
       `format_template` and `system_stats`), and `clang-format --dry-run
       --Werror` on the new/changed files.
+- [x] System widgets: added `CpuWidget`, `TemperatureWidget`, `MemoryWidget`,
+      and `DiskWidget`, config `type = "cpu" | "temperature" | "memory" |
+      "disk"` with validated keys and defaults, shared-system-sampler
+      application wiring at the minimum configured interval, disk-path/
+      thermal-zone selection, and layout integration.
+- [x] System widgets verified: build, `ctest` (10 tests, including expanded
+      config and `formatPrecision` coverage), `clang-format --dry-run --Werror`,
+      and a 3-second live niri smoke run of `examples/obar.toml` that exited 0
+      with no new errors.
 
 Not done yet:
 
@@ -331,10 +347,9 @@ Not done yet:
 - [ ] Hot reload/inotify, per-widget colors/tokens beyond the current keys,
       per-widget padding/margins, GL clipping/scissor, and a text layout
       cache/per-codepoint fallback chain are pending.
-- [ ] The remaining modules are pending. The system core parsers and sampler
-      exist, but the CPU, memory, temperature, and disk widgets, their config
-      keys, and application wiring are not implemented yet. Inbuilt module
-      settings are a later request, not designed or implemented yet.
+- [ ] The remaining modules (media, custom commands, volume, battery, and tray)
+      are pending. Inbuilt module settings are a later request, not designed or
+      implemented yet. Tooltips for the system widgets are also pending.
 - [ ] Arbitrary workspace click/scroll command strings, network click/tooltips,
       bandwidth rates, VPN/cellular handling, the non-NetworkManager fallback,
       and async sd-bus are pending.
@@ -643,7 +658,7 @@ loop, and clean reload/shutdown.
 ### 3.1 TOML parser and schema
 
 - [x] Add `toml++` and parse `examples/obar.toml`. (1F; the runnable example
-      uses only the accepted workspaces, network, and clock widgets.)
+      uses only the accepted widgets, now including the system widgets.)
 - [x] Define the C++ config structs for bar, modules, and style. (1F; groups
       and actions are not part of the current subset.)
 - [x] Validate required fields, unknown module types, invalid enum values, and
@@ -720,14 +735,15 @@ their backends.
 
 ### 4.1 System monitor: CPU, memory, temperature, disk
 
-- [ ] One sampler with a fixed interval and a small history ring.
-- [ ] CPU from `/proc/stat`; handle the first sample and counter wraparound.
-- [ ] Memory from `/proc/meminfo`; present used/total consistently with Waybar.
-- [ ] Temperature from hwmon/sysfs; configurable sensor and critical threshold.
-- [ ] Disk from `statvfs`; configurable path and interval.
-- [ ] Warning/critical states mapped to style classes.
+- [x] One shared sampler with a configurable interval (no history ring yet).
+- [x] CPU from `/proc/stat`; handle the first sample and counter wraparound.
+- [x] Memory from `/proc/meminfo`; present used/total consistently with Waybar.
+- [x] Temperature from hwmon/sysfs; configurable sensor and critical threshold.
+- [x] Disk from `statvfs`; configurable path and interval.
+- [x] Warning/critical states map to the configured danger color for CPU and
+      temperature.
 - [ ] Tooltips with percent, used/total, and sensor/path details.
-- [ ] Unit tests for parsers using fixture files.
+- [x] Unit tests for parsers using fixture data.
 
 Verification: values are plausible on the reference machine; an unreadable
 sensor degrades to a disabled state, not a crash.
@@ -986,13 +1002,13 @@ Exit criteria:
 ## Next action
 
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
-workspaces, the clock, and the system module core are complete. The system
-modules remain IN PROGRESS: the next step is the CPU, memory, temperature, and
-disk widgets plus config and application wiring.** Steps 1A, 1B (including the
+workspaces, the clock, and the CPU/temperature/memory/disk system widgets are
+complete. The next module step is media, custom commands, volume, battery, and
+tray; hot reload and tooltips remain pending.** Steps 1A, 1B (including the
 hardening fixes), 1C, 1D (including the IPC fixes), 1E (including the network
 hardening fixes), 1F (TOML config plus bar layout plus the 1F fixes), 1G
-(pointer input plus workspace click/scroll), niri workspaces, the clock, and
-the system core are complete.
+(pointer input plus workspace click/scroll), niri workspaces, the clock, the
+system core, and the system widgets are complete.
 
 Niri workspaces verified: configure/build, `ctest` (7 tests), and a 3-second
 live niri smoke run that exited 0. Focus/window-changing niri actions were not
@@ -1003,10 +1019,12 @@ smoke run with `examples/obar.toml` that exited 0 with no new errors. Format-alt
 click toggling, tooltips, seconds by default, timezone database, i18n, and the
 inbuilt settings UI were not implemented.
 
-System core verified: configure/build, `ctest` (10 tests, including the new
-`format_template` and `system_stats` targets), and `clang-format --dry-run
---Werror` on the new and changed files. The core is not wired into the
-application and has no widgets or config keys yet; the next phase adds those.
+System widgets verified: configure/build, `ctest` (10 tests, including the new
+`format_template` and `system_stats` targets plus expanded config and
+`formatPrecision` coverage), `clang-format --dry-run --Werror` on the changed
+files, and a 3-second live niri smoke run of `examples/obar.toml` that exited 0
+with no new errors. The widgets show `--` when their data source is missing;
+tooltips and click actions are not implemented.
 
 1G verified: configure/build, `ctest` (6 tests), nested headless sway with a
 temporary wlr virtual pointer because `WLR_LIBINPUT_NO_DEVICES=1` leaves the

@@ -17,10 +17,12 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 ## 2. Current status
 
 As of 2026-10-27: **research and design are complete; steps 1A, 1B, 1C, 1D,
-1E, 1F, and 1G plus niri workspaces and the clock are complete, including the
-1B review-hardening fixes, the 1D IPC fixes, the 1E network hardening fixes,
-the 1F config/layout fixes, the 1G pointer input plus workspace click/scroll
-work, the niri event/action socket backend, and the clock format/service/widget.**
+1E, 1F, and 1G plus niri workspaces, the clock, and the system widgets are
+complete, including the 1B review-hardening fixes, the 1D IPC fixes, the 1E
+network hardening fixes, the 1F config/layout fixes, the 1G pointer input plus
+workspace click/scroll work, the niri event/action socket backend, the clock
+format/service/widget, and the CPU/temperature/memory/disk widgets with their
+config and application wiring.**
 The Nix dev shell, CMake skeleton, protocol generation, and a Wayland
 layer-shell bar now exist. The bar connects to Wayland, creates one
 bottom-anchored 28px layer surface on the top layer with an exclusive zone, and
@@ -112,16 +114,24 @@ when a clock widget is referenced. `ClockWidget` formats local time with the
 configured `format` in the foreground color. Config accepts `format`,
 `format_alt`, and `tooltip = false`.
 
-The system modules are **IN PROGRESS**. The core sampler landing exists in
-`src/services/system`: template formatting/validation, `/proc/stat` CPU totals
-and usage deltas, `/proc/meminfo` parsing, simplified hwmon/thermal temperature
-selection, `statvfs` disk stats, and a non-blocking `timerfd`
-`SystemMonitorService` with optional disk paths and first-sample CPU usage of
-0.0. It is not wired into the application; CPU, memory, temperature, and disk
-widgets, config keys, and application wiring are the next phase. Hot reload,
-tooltips, bandwidth rates, the remaining modules, multi-output display,
-fractional-scale handling, GL clipping/scissor, per-widget padding/margins,
-network click, and hover styling are still missing.
+The system widgets are **complete**. `src/services/system` provides template
+formatting/validation (`formatTemplate`, `validateTemplate`, `formatFixed`, and
+`formatPrecision`), `/proc/stat` CPU totals and usage deltas, `/proc/meminfo`
+parsing, simplified hwmon/thermal temperature selection, `statvfs` disk stats,
+and a non-blocking `timerfd` `SystemMonitorService` with optional disk paths,
+deduplicated paths, and first-sample CPU usage of 0.0. `src/widgets/system`
+adds `CpuWidget` (`cpu {usage}%`, danger at `critical_threshold`),
+`TemperatureWidget` (`{temperatureC}°C`, danger at `critical_threshold`, `--`
+when missing), `MemoryWidget` (`mem {used:0.1f}gb`, base-1024 GiB), and
+`DiskWidget` (`disk {percentage_used}%`, configurable path, `--` when
+unreadable). Config validates the four types, interval/threshold/thermal-zone
+ranges, format tokens, and the non-empty disk path. The application registers
+one shared sampler only when a system widget is referenced, uses the minimum
+configured interval, selects the first temperature widget's thermal zone, and
+deduplicates disk paths. Hot reload, tooltips, bandwidth rates, the remaining
+modules, multi-output display, fractional-scale handling, GL clipping/scissor,
+per-widget padding/margins, network click, and hover styling are still
+missing.
 Phase 1 items such as logging, the single-instance lock, lint targets, and
 sanitizer presets remain pending. Inbuilt module settings are a later request
 and are not designed or implemented in this step.
@@ -135,8 +145,8 @@ Documents that exist:
 - `docs/DECISIONS.md` — accepted decisions D-001..D-013, pending P-002..P-009.
 - `docs/MODULES.md` — Waybar-to-obar mapping, data sources, tokens, behavior.
 - `docs/PROGRESS.md` — ordered phases, gates, status log, next action.
-- `examples/obar.toml` — runnable example using the accepted workspaces, network, and clock widgets.
-- `examples/full.toml` — target module-set config; not accepted until those widgets land.
+- `examples/obar.toml` — runnable example using the accepted workspaces, system, network, and clock widgets.
+- `examples/full.toml` — target module-set config; not accepted until the remaining widgets land.
 - `docs/CONTEXT.md` — this handoff/state file.
 
 `PROGRESS.md` is authoritative for phase details and measurement gates. This
@@ -283,22 +293,23 @@ covers only remaining per-widget tokens and validation details.
 ## 6. Current single next step
 
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
-workspaces, the clock, and the system module core are complete. The system
-modules remain IN PROGRESS: the next step is the CPU, memory, temperature, and
-disk widgets plus their config and application wiring.** Future work must not
-assume hot reload, those widgets, bandwidth rates, tooltips, GL
-clipping/scissor, per-widget padding/margins, or fractional scaling already
-exist.
+workspaces, the clock, and the CPU/temperature/memory/disk system widgets are
+complete. The next module step is media, custom commands, volume, battery, and
+tray; hot reload and tooltips remain pending.** Future work must not assume hot
+reload, bandwidth rates, tooltips, GL clipping/scissor, per-widget
+padding/margins, or fractional scaling already exist.
 
 Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), 1D (sway
 workspaces plus the 1D IPC fixes), 1E (network/WiFi plus the 1E hardening
 fixes), 1F (TOML config plus bar layout plus the 1F fixes), 1G (pointer
-input plus workspace click/scroll), niri workspaces, the clock, and the system
-module core are complete.
+input plus workspace click/scroll), niri workspaces, the clock, the system
+module core, and the system widgets are complete.
 The clock was verified with configure/build, `ctest` (8 tests), and a 3-second
-live niri smoke run that exited 0. The system module core was verified with
-configure/build, `ctest` (10 tests: `format_template` and `system_stats` added),
-and `clang-format --dry-run --Werror` on the new and changed files. The
+live niri smoke run that exited 0. The system widgets were verified with
+configure/build, `ctest` (10 tests: `format_template` and `system_stats` plus
+expanded config and `formatPrecision` coverage), `clang-format --dry-run
+--Werror` on the changed files, and a 3-second live niri smoke run of
+`examples/obar.toml` that exited 0 with no new errors. The
 remaining 1E caveat is synchronous sd-bus: up to six property calls per
 3-second refresh can cumulatively stall the Wayland thread for roughly 300 ms,
 so async/worker migration is required before adding more D-Bus services.
@@ -558,7 +569,21 @@ authoritative detailed plan and are not renumbered here.
 
 ## Session log
 
-- 2026-10-27 — System modules (core) — status: in progress. Added
+- 2026-10-27 — System widgets — status: complete. Added `src/widgets/system`
+  with CPU, temperature, memory, and disk widgets and `formatPrecision`
+  support. Added config `type = "cpu" | "temperature" | "memory" | "disk"` with
+  validated formats, intervals, critical thresholds, thermal zone, and disk
+  path plus defaults. Wired one shared `SystemMonitorService` into
+  `Application` and `BarLayout` at the minimum configured interval, with
+  referenced-widget gating, first-temperature-widget thermal-zone selection,
+  deduplicated disk paths, dirty rendering, and clean shutdown. Updated
+  `examples/obar.toml` and `examples/full.toml` for the now-runnable system
+  widgets, expanded config and format-template tests, and updated README,
+  ARCHITECTURE, PROGRESS, and CONTEXT. Build and `ctest` pass (10 tests);
+  clang-format is clean; a 3-second live niri smoke run exited 0. Tooltips,
+  click actions, and the remaining modules are still pending.
+
+- 2026-10-27 — System modules (core) — status: complete. Added
   `src/services/system`: `format_template` (tokens, specs, escapes,
   validation, fixed-point helper), `cpu_stat` (`/proc/stat` totals and usage
   deltas), `memory_info` (`/proc/meminfo`), `temp_sensor` (simplified

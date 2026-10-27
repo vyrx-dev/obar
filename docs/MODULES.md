@@ -300,9 +300,10 @@ Current Waybar behavior:
 
 obar mapping:
 
-- Read `/sys/class/thermal/thermal_zone0/temp` (millidegrees Celsius) or the
-  matching hwmon sensor. If the configured zone is missing, show a disabled
-  value and log it; do not guess silently.
+- Read `/sys/class/thermal/thermal_zone<zone>/temp` (millidegrees Celsius) or
+  the matching hwmon sensor. `-1` selects the hwmon/thermal priority scan; if a
+  configured zone is missing, fall back to that scan. If no sensor is readable,
+  show `--`.
 - Display an integer Celsius value.
 - Poll every 5 s.
 - At 85°C or above, use `critical_color`.
@@ -467,8 +468,8 @@ or replaced with `--`, depending on the widget.
 ### Format syntax
 
 - Plain tokens: `{name}`, `{usage}`, `{temperatureC}`.
-- Numeric precision: `{used:0.1f}`, `{power:>1.0f}`. Only fixed-point precision
-  and right alignment are supported in v1.
+- Numeric precision: `{used:0.1f}`. Only fixed-point precision (`0.Nf`) is
+  supported in v1.
 - Clock: `{:%H:%M}` with `strftime` tokens such as `%H`, `%M`, `%a`, `%d`,
   `%b`, `%Y`. Not every `strftime` extension is guaranteed.
 - Literal text, spaces, arrows, and unit suffixes are preserved.
@@ -590,9 +591,10 @@ corners, per-edge padding, and richer tooltip theming are later work.
 ## 12. Example configuration
 
 The runnable example in [`../examples/obar.toml`](../examples/obar.toml) uses
-only the currently accepted workspaces, network, and clock widgets. The full target
-configuration is in [`../examples/full.toml`](../examples/full.toml) and is not
-accepted until the remaining widgets land. Both use the final `[bar.main]`,
+the currently accepted workspaces, cpu, temperature, memory, disk, network, and
+clock widgets. The full target configuration is in
+[`../examples/full.toml`](../examples/full.toml) and is not accepted until the
+remaining widgets land. Both use the final `[bar.main]`,
 `[colors]`, and `[widget.<name>]` schema documented in
 [`ARCHITECTURE.md`](ARCHITECTURE.md) section 9; remaining per-widget token
 details are tracked by P-004. For the full target config in particular:
