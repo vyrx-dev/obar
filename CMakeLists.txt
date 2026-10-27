@@ -95,6 +95,7 @@ add_wayland_protocol(
 set(OBAR_SOURCES
   src/app/main.cpp
   src/app/application.cpp
+  src/app/frame_timer.cpp
   src/bar/bar.cpp
   src/bar/bar_layout.cpp
   src/config/config.cpp
@@ -227,6 +228,13 @@ add_executable(obar_workspace_actions_tests
 target_include_directories(obar_workspace_actions_tests PRIVATE src)
 target_compile_options(obar_workspace_actions_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME workspace_actions COMMAND obar_workspace_actions_tests)
+
+add_executable(obar_workspace_layout_tests
+  tests/unit/workspace_layout_test.cpp
+)
+target_include_directories(obar_workspace_layout_tests PRIVATE src)
+target_compile_options(obar_workspace_layout_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME workspace_layout COMMAND obar_workspace_layout_tests)
 
 add_executable(obar_niri_state_tests
   tests/unit/niri_state_test.cpp

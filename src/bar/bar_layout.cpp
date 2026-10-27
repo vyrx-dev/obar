@@ -208,6 +208,31 @@ Widget* BarLayout::hitTestSection(const Section& section, float start_x, float x
   return nullptr;
 }
 
+bool BarLayout::animationActive() const {
+  const Section* sections[] = {&left_, &center_, &right_};
+  for (const Section* section : sections) {
+    for (const Item& item : section->items) {
+      if (item.widget->animationActive()) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool BarLayout::tickAnimation() {
+  bool active = false;
+  Section* sections[] = {&left_, &center_, &right_};
+  for (Section* section : sections) {
+    for (Item& item : section->items) {
+      if (item.widget->tickAnimation()) {
+        active = true;
+      }
+    }
+  }
+  return active;
+}
+
 bool BarLayout::dispatchClick(float x, float y, MouseButton button, TextRenderer& text,
                               int viewport_width) {
   if (viewport_width <= 0) {

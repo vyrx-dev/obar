@@ -1,20 +1,20 @@
 #include "widgets/workspaces.h"
 
+#include <chrono>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "render/rect_renderer.h"
 #include "services/compositor/workspace_backend.h"
 #include "text/text_renderer.h"
+#include "widgets/workspace_layout.h"
 
 namespace obar {
 
 namespace {
 
-constexpr float kGap = 12.0F;
-constexpr float kPaddingX = 6.0F;
-constexpr float kPaddingY = 3.0F;
 constexpr std::string_view kNameToken = "{name}";
 
 std::string formatWorkspaceName(std::string_view format, std::string_view name) {
@@ -76,21 +76,110 @@ std::vector<const Workspace*> WorkspacesWidget::visibleWorkspaces() const {
   return visible;
 }
 
-float WorkspacesWidget::measure(TextRenderer& text) const {
-  float total = 0.0F;
-  bool first = true;
-  for (const Workspace* workspace : visibleWorkspaces()) {
-    if (!first) {
-      total += kGap;
-    }
-    const std::string label = formatWorkspaceName(format_, workspace->name);
-    total += text.measure(label);
-    if (workspace->focused) {
-      total += 2.0F * kPaddingX;
-    }
-    first = false;
+std::vector<WorkspacesWidget::Slot> WorkspacesWidget::computeSlots(TextRenderer& text) const {
+  std::vector<Slot> slots;
+  const std::vector<const Workspace*> visible = visibleWorkspaces();
+  slots.reserve(visible.size());
+
+  float x = 0.0F;
+  for (const Workspace* workspace : visible) {
+    Slot slot;
+    slot.workspace = workspace;
+    slot.label = formatWorkspaceName(format_, workspace->name);
+    slot.text_width = text.measure(slot.label);
+    slot.width = workspace_layout::slotWidth(slot.text_width);
+    slot.x = x;
+    x += slot.width;
+    slots.push_back(std::move(slot));
   }
-  return total;
+  return slots;
+}
+
+void WorkspacesWidget::syncAnimation(const std::vector<Slot>& slots) const {
+  const Slot* active = nullptr;
+  for (const Slot& slot : slots) {
+    if (slot.workspace->focused) {
+      active = &slot;
+      break;
+    }
+  }
+
+  std::string active_key;
+  if (active != nullptr) {
+    active_key = workspace_layout::identity(active->workspace->id, active->workspace->output,
+                                            active->workspace->name);
+  }
+
+  const auto now = std::chrono::steady_clock::now();
+  if (!has_layout_) {
+    has_layout_ = true;
+    active_key_ = std::move(active_key);
+    animating_ = false;
+    seen_active_ = active != nullptr;
+    if (active != nullptr) {
+      highlight_x_ = active->x;
+      highlight_width_ = active->width;
+    } else {
+      highlight_x_ = 0.0F;
+      highlight_width_ = 0.0F;
+    }
+    return;
+  }
+
+  if (active_key == active_key_) {
+    if (active != nullptr) {
+      seen_active_ = true;
+    }
+    return;
+  }
+
+  if (!seen_active_ && active != nullptr) {
+    active_key_ = std::move(active_key);
+    seen_active_ = true;
+    animating_ = false;
+    highlight_x_ = active->x;
+    highlight_width_ = active->width;
+    return;
+  }
+
+  float current_x = highlight_x_;
+  float current_width = highlight_width_;
+  if (animating_) {
+    const double elapsed = std::chrono::duration<double>(now - animation_start_).count();
+    const double progress = workspace_layout::animationProgress(elapsed);
+    current_x = workspace_layout::interpolate(from_x_, to_x_, progress);
+    current_width = workspace_layout::interpolate(from_width_, to_width_, progress);
+  }
+
+  active_key_ = std::move(active_key);
+  seen_active_ = seen_active_ || active != nullptr;
+  from_x_ = current_x;
+  from_width_ = current_width;
+  if (active != nullptr) {
+    to_x_ = active->x;
+    to_width_ = active->width;
+  } else {
+    to_x_ = current_x;
+    to_width_ = 0.0F;
+  }
+  highlight_x_ = current_x;
+  highlight_width_ = current_width;
+  animation_start_ = now;
+  animating_ = current_x != to_x_ || current_width != to_width_;
+  if (!animating_) {
+    highlight_x_ = to_x_;
+    highlight_width_ = to_width_;
+  }
+}
+
+float WorkspacesWidget::measure(TextRenderer& text) const {
+  const std::vector<Slot> slots = computeSlots(text);
+  syncAnimation(slots);
+  if (slots.empty()) {
+    return 0.0F;
+  }
+  const Slot& last = slots.back();
+  return last.x + last.width;
 }
 
 void WorkspacesWidget::draw(const WidgetContext& context, float x) const {
@@ -99,51 +188,66 @@ void WorkspacesWidget::draw(const WidgetContext& context, float x) const {
   }
 
   TextRenderer& text = context.text_renderer;
+  const std::vector<Slot> slots = computeSlots(text);
+  syncAnimation(slots);
+
   const float baseline =
       text.verticallyCenteredBaseline(static_cast<float>(context.viewport_height));
   const float label_height = text.lineHeight();
-  const float background_height = label_height + 2.0F * kPaddingY;
+  const float background_height = label_height + 2.0F * workspace_layout::kPaddingY;
   const float background_y =
       static_cast<float>(context.viewport_height) * 0.5F - background_height * 0.5F;
 
-  for (const Workspace* workspace : visibleWorkspaces()) {
-    const std::string label = formatWorkspaceName(format_, workspace->name);
-    const float label_width = text.measure(label);
-    if (workspace->focused && context.rect_renderer != nullptr) {
-      context.rect_renderer->draw(x, background_y, label_width + 2.0F * kPaddingX,
-                                  background_height, context.config.workspace_active_bg,
-                                  context.viewport_width, context.viewport_height);
-    }
+  if (highlight_width_ > 0.0F && context.rect_renderer != nullptr) {
+    context.rect_renderer->draw(x + highlight_x_, background_y, highlight_width_, background_height,
+                                context.config.workspace_active_bg, context.viewport_width,
+                                context.viewport_height);
+  }
 
+  for (const Slot& slot : slots) {
     Color color = context.config.workspace_empty;
-    if (workspace->urgent) {
+    if (slot.workspace->urgent) {
       color = context.config.workspace_urgent;
-    } else if (workspace->focused) {
+    } else if (slot.workspace->focused) {
       color = context.config.workspace_active;
-    } else if (workspace->window_count > 0) {
+    } else if (slot.workspace->window_count > 0) {
       color = context.config.workspace_occupied;
     }
 
-    const float label_x = workspace->focused ? x + kPaddingX : x;
-    text.draw(label, label_x, baseline, color, context.viewport_width, context.viewport_height);
-
-    x += label_width + kGap;
-    if (workspace->focused) {
-      x += 2.0F * kPaddingX;
-    }
+    text.draw(slot.label, x + slot.x + workspace_layout::textOffset(), baseline, color,
+              context.viewport_width, context.viewport_height);
   }
 }
 
+bool WorkspacesWidget::animationActive() const {
+  return animating_;
+}
+
+bool WorkspacesWidget::tickAnimation() {
+  if (!animating_) {
+    return false;
+  }
+
+  const auto now = std::chrono::steady_clock::now();
+  const double elapsed = std::chrono::duration<double>(now - animation_start_).count();
+  const double progress = workspace_layout::animationProgress(elapsed);
+  if (progress >= 1.0) {
+    highlight_x_ = to_x_;
+    highlight_width_ = to_width_;
+    animating_ = false;
+    return true;
+  }
+
+  highlight_x_ = workspace_layout::interpolate(from_x_, to_x_, progress);
+  highlight_width_ = workspace_layout::interpolate(from_width_, to_width_, progress);
+  return true;
+}
+
 const Workspace* WorkspacesWidget::workspaceAt(float local_x, TextRenderer& text) const {
-  float x = 0.0F;
-  for (const Workspace* workspace : visibleWorkspaces()) {
-    const std::string label = formatWorkspaceName(format_, workspace->name);
-    const float label_width = text.measure(label);
-    const float padding = workspace->focused ? 2.0F * kPaddingX : 0.0F;
-    if (local_x >= x && local_x < x + label_width + padding) {
-      return workspace;
+  for (const Slot& slot : computeSlots(text)) {
+    if (local_x >= slot.x && local_x < slot.x + slot.width) {
+      return slot.workspace;
     }
-    x += label_width + padding + kGap;
   }
   return nullptr;
 }

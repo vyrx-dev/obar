@@ -83,6 +83,19 @@ format-alt click toggling, bandwidth rates, the remaining modules,
 multi-output/fractional scaling, GL clipping/scissor, vertical/per-edge
 padding and margins, and the settings UI remain deferred.
 
+Workspace stabilization and highlight animation are **complete**. Every visible
+workspace owns a stable slot (`text width + 12px`) with zero gap and text at
+`slot_x + 6px`, so the 12px text-to-text gap and total module width do not depend
+on focus. Labels never move; only the active background slides/resizes over
+160 ms with ease-out cubic, retargeting from the current interpolated position
+when focus changes mid-animation. The first layout is immediate, and no active
+workspace animates the highlight out to zero width. A generic one-shot
+`FrameTimer` `timerfd` is requested only while an animation is active, so idle
+has no 60 Hz wakeup. `Widget`/`BarLayout` expose animation hooks, and pure
+workspace-layout/animation helpers have unit tests. The runnable example adds a
+literal CPU/temperature separator dot. No workspace names/order/backend
+changes; no focus/window changes were made during testing.
+
 The volume widget is **complete** for its approved scope. `VolumeService` uses
 libpulse against the default output sink, subscribes to sink and server
 changes, and drives a 500 ms non-blocking `prepare`/`poll`/`dispatch` pump
@@ -379,6 +392,28 @@ Done:
       exited 0 with no overlap warning. A screenshot check showed workspaces
       flush at the surface left edge and the last right text 8px from the right
       edge.
+- [x] Workspace stabilization: every visible workspace gets a stable slot of
+      `text width + 2 * 6px` with zero gap and text at `slot_x + 6px`. Labels,
+      total module width, and hit testing use the stable slots; only the active
+      background moves.
+- [x] Workspace highlight animation: 160 ms ease-out cubic from the previous
+      slot to the active slot, immediate first layout, mid-animation retarget
+      from the current interpolated position, and animate-out to zero when no
+      workspace is active. Added pure `workspace_layout` helpers and tests.
+- [x] Animation frames: added a generic one-shot non-blocking CLOEXEC
+      `FrameTimer` `PollSource`, `Widget`/`BarLayout` animation hooks, and
+      application wiring. A frame is requested only while an animation is
+      active; shutdown stops the timer before the layout is reset.
+- [x] CPU/temperature separator: the runnable example uses
+      `format = "cpu {usage}% ·"` and docs note that literal separators are
+      just format text, not a new widget type.
+- [x] Workspace stabilization verified: build, `ctest` (13 tests, including
+      stable slots, the 12px text gap, and ease-out endpoints), and
+      `clang-format --dry-run --Werror` on changed files. A 3-second live niri
+      smoke run exited 0 with no new errors. An idle check showed the frame
+      timerfd disarmed and zero CPU ticks over four idle seconds. Live workspace
+      switching and visual smoothness were not exercised because that would
+      change the user's focus/windows.
 
 Not done yet:
 

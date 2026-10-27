@@ -6,6 +6,7 @@
 #include <memory>
 #include <vector>
 
+#include "app/frame_timer.h"
 #include "app/poll_source.h"
 #include "bar/bar.h"
 #include "config/config.h"
@@ -54,6 +55,7 @@ private:
   BatteryService battery_;
   VolumeService volume_;
   SystemMonitorService system_;
+  FrameTimer frame_timer_;
   std::unique_ptr<BarLayout> layout_;
   std::vector<PollSource*> poll_sources_;
   std::unique_ptr<EglRenderer> renderer_;

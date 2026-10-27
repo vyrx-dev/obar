@@ -59,6 +59,7 @@ obar/
 │   ├── app/
 │   │   ├── application.{h,cpp}
 │   │   ├── event_loop.{h,cpp}
+│   │   ├── frame_timer.{h,cpp}
 │   │   ├── poll_source.h
 │   │   └── timer_queue.{h,cpp}
 │   ├── platform/
@@ -99,6 +100,7 @@ obar/
 │   │   └── tooltip_manager.{h,cpp}
 │   ├── widgets/
 │   │   ├── widget_factory.{h,cpp}
+│   │   ├── workspace_layout.h
 │   │   ├── workspaces.{h,cpp}
 │   │   ├── clock.{h,cpp}
 │   │   ├── system.{h,cpp}   # cpu, temperature, memory, disk
@@ -189,6 +191,7 @@ plugin API.
 | --- | --- | --- | --- |
 | Wayland | `wl_display_get_fd()` | `POLLIN` | `wl_display_prepare_read` / flush / poll / read / dispatch |
 | Timers | one `timerfd` | `POLLIN` | Earliest deadline; all due timers dispatched in one wake |
+| Animation frames | one-shot `timerfd` | `POLLIN` | ~16 ms tick requested only while a widget animation is active; disarmed at idle |
 | Config watch | `inotify` fd | `POLLIN` | Watch config file and parent directory; debounce reload |
 | D-Bus | `sd_bus_get_fd()` | from `sd_bus_get_events()` | `sd_bus_process`; async calls, no blocking method calls |
 | Niri IPC | event-stream socket | `POLLIN/HUP/ERR` | Persistent socket; reconnect with backoff |
@@ -209,6 +212,14 @@ share one wake. A widget that is not configured has no deadline and is never
 polled. The audio service is separate from the widget timer queue: libpulse's
 mainloop does not expose its descriptors through `PollSource`, so a dedicated
 500 ms non-blocking `timerfd` drives the pump and retries failed connections.
+
+Animations use a separate one-shot `FrameTimer` source. It is a non-blocking,
+close-on-exec `timerfd`; `request()` arms the next ~16 ms tick, `stop()` disarms
+it, and `dispatch()` reads the expiration before invoking the frame callback.
+The application requests a frame after a render only when
+`BarLayout::animationActive()` is true, and the callback ticks the layout and
+re-renders. When no animation is active the timer is disarmed, so idle has no
+60 Hz wakeup. Animations are widget-owned state, not a global render loop.
 
 ### 3.3 Sampler thread
 
@@ -361,9 +372,10 @@ between frames; per-frame heap allocation is avoided in steady state.
   unions are a later optimization, accepted only after profiling.
 - On a dirty frame: acquire the EGL context, render the draw list, damage the
   buffer, commit, then swap. Static changes commit once and stop.
-- A `wl_surface.frame` callback is requested only while an animation is active,
-  and drives the next frame. When the animation ends, no frame callback is
-  pending. There is no unconditional `while (running) { render(); }`.
+- A one-shot `FrameTimer` tick is requested only while an animation is active
+  and drives the next frame. When the animation ends, the timer is disarmed and
+  no frame is pending. There is no unconditional `while (running) { render(); }`
+  and no idle 60 Hz timer.
 - Tooltip/drawer/menu surfaces have independent dirty tracking and are not
   rendered when hidden.
 
@@ -403,6 +415,7 @@ scene graph or generic control layer.
 | `update` | Consume a service snapshot; mark dirty only on change |
 | `draw` | Append rects/quads/text to the draw list |
 | `input` | Hit-test and handle click/scroll; return handled |
+| `animate` | Report whether a frame is needed and advance widget animation state |
 
 Rules:
 
@@ -434,6 +447,19 @@ Rules:
   padding. Pointer local coordinates subtract the padding before dispatch, so
   existing widget click/scroll behavior stays unchanged. The bar maps pointer
   events to the topmost widget and to its configured actions.
+- Workspaces use a stable slot per visible workspace: `slot width = text width
+  + 2 * 6px`, adjacent slots are flush (gap 0), and text starts at `slot_x +
+  6px`. This keeps every label fixed on focus changes and yields the existing
+  12px text-to-text gap. The first slot starts at x=0, so the module is flush
+  left. Total width reserves padding for every workspace, including inactive
+  ones, and hit testing uses the full slot bounds.
+- Only the active workspace background moves and resizes. It starts at the
+  active slot with the same 6px horizontal padding and stays at label height
+  plus `2 * 3px`, vertically centered. Focus changes animate it from the old
+  slot to the new slot over 160 ms with an ease-out cubic curve; the first
+  layout is immediate. A focus change during an animation retargets from the
+  current interpolated position. With no active workspace the highlight
+  animates out to zero width. Text positions never depend on the highlight.
 
 ### 7.3 Style, state tokens, and tooltips
 
@@ -677,6 +703,9 @@ Validation and reload:
 - Custom-command JSON parsing, size limits, and malformed input.
 - Text layout keys, glyph cache invalidation, and measurement stability.
 - Bar layout: section spacing, center collision, hidden widgets, scale changes.
+- Workspace layout and animation math: stable slot widths, the 12px
+  text-to-text gap, ease-out interpolation endpoints, and mid-animation
+  retarget positions. These helpers do not require EGL/Wayland.
 - Compositor event parsing using recorded JSON/IPC fixtures, including niri
   workspace/window events, snapshot mapping, and request/reply strings.
 

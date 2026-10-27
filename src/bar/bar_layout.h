@@ -25,6 +25,8 @@ public:
   void draw(TextRenderer& text, RectRenderer* rect, int viewport_width, int viewport_height);
   bool dispatchClick(float x, float y, MouseButton button, TextRenderer& text, int viewport_width);
   bool dispatchScroll(float x, float y, double delta, TextRenderer& text, int viewport_width);
+  [[nodiscard]] bool animationActive() const;
+  bool tickAnimation();
 
 private:
   struct Item {

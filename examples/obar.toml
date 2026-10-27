@@ -38,7 +38,9 @@ scroll_down = "focus-next"
 
 [widget.cpu]
 type = "cpu"
-format = "cpu {usage}%"
+# Literal separators are just format text: the trailing dot appears between
+# this module and the next one.
+format = "cpu {usage}% ·"
 interval = 2
 critical_threshold = 92
 

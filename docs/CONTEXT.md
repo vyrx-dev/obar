@@ -25,7 +25,10 @@ backend, the clock format/service/widget, the CPU/temperature/memory/disk
 widgets, and the libpulse volume service/widget with their config and
 application wiring. The Waybar spacing/layout fix is complete: it adds
 `edge_padding` plus per-widget horizontal `padding`/`margin`, and removes the
-hardcoded 8px edge inset.**
+hardcoded 8px edge inset. The workspace stabilization/highlight-animation step
+is also complete: every visible workspace owns a stable padded slot, labels no
+longer move on focus changes, and only the active background slides (160 ms
+ease-out cubic) through a one-shot frame timer that is disarmed at idle.**
 The Nix dev shell, CMake skeleton, protocol generation, and a Wayland
 layer-shell bar now exist. The bar connects to Wayland, creates one
 bottom-anchored 28px layer surface on the top layer with an exclusive zone, and
@@ -248,7 +251,7 @@ obar/
 ├── protocols/              # layer-shell, fractional-scale, viewporter, xdg-shell XML
 ├── nix/                    # package.nix, dev-shell.nix
 ├── src/
-│   ├── app/                # main, application, event_loop, poll_source, timer_queue
+│   ├── app/                # main, application, event_loop, poll_source, timer_queue, frame_timer
 │   ├── platform/wayland/   # connection, registry, output, layer_surface,
 │   │                       # popup, seat, egl_surface
 │   ├── render/             # renderer, draw_list, texture_cache, shaders/
@@ -256,7 +259,7 @@ obar/
 │   ├── input/              # pointer input enums/events
 │   ├── ui/                 # geometry, color, style, widget, label, icon
 │   ├── bar/                # bar_manager, bar_surface, bar_layout, tooltip_manager
-│   ├── widgets/            # widget_factory + workspaces, clock, cpu, memory,
+│   ├── widgets/            # widget_factory + workspace_layout, workspaces, clock, cpu, memory,
 │   │                       # temperature, disk, network, audio, battery, mpris,
 │   │                       # tray, custom_command
 │   ├── services/           # service, system_monitor, audio, battery, network,
@@ -319,8 +322,9 @@ covers only remaining per-widget tokens and validation details.
 
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
 workspaces, the clock, the CPU/temperature/memory/disk system widgets, the
-volume widget, the battery widget, and the Waybar spacing/layout fix are
-complete. The next module step is media/MPRIS, then custom commands and tray;
+volume widget, the battery widget, the Waybar spacing/layout fix, and the
+workspace stabilization/highlight animation are complete. The next module step
+is media/MPRIS, then custom commands and tray;
 hot reload, volume/battery click actions, and tooltips remain pending.** Future
 work must not assume hot reload, bandwidth rates, tooltips, GL
 clipping/scissor, fractional scaling, vertical/per-edge padding and margins, or
@@ -603,6 +607,31 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-27 — Workspace stabilization + highlight animation — status:
+  complete. Every visible workspace now owns a stable slot (`text width + 12px`)
+  with no gap and text at `slot_x + 6px`, so the 12px text-to-text gap and the
+  module width no longer depend on focus. Text positions are fixed; only the
+  active background slides and resizes. Focus changes animate it over 160 ms
+  with ease-out cubic from the old slot to the new one, retargeting from the
+  current interpolated position if focus changes mid-animation. The first layout
+  is immediate, and a missing active workspace animates out to zero width.
+  Added `workspace_layout` pure helpers and tests, `Widget::animationActive` /
+  `tickAnimation` hooks forwarded by `BarLayout`, and a generic
+  `src/app/frame_timer.{h,cpp}` one-shot non-blocking CLOEXEC timerfd
+  `PollSource`. `Application` registers it, requests a frame after a render only
+  while an animation is active, and disarms/stops it during shutdown. The
+  runnable example appends a literal `·` to the CPU format so it appears between
+  CPU and temperature; docs explain that separators are just format text. No
+  workspace names/order/backend behavior changed. Verified configure/build,
+  `ctest` (13 tests, including the new `workspace_layout` math test),
+  `clang-format --dry-run --Werror` on changed files, and a 3-second live niri
+  smoke run of `examples/obar.toml` that exited 0 with no new errors. A
+  live-idle check showed the frame timerfd disarmed (`it_value 0`, interval 0)
+  and zero CPU ticks over four idle seconds. Live workspace switching and the
+  animation's visual smoothness were not exercised because that would change
+  the user's focus/windows; the layout and interpolation math is covered by
+  unit tests instead.
 
 - 2026-10-27 — Waybar module spacing — status: complete. Added
   `[bar.main] edge_padding` (0..64, default 0) and per-widget horizontal

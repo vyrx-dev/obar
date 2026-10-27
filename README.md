@@ -19,6 +19,8 @@ Currently working:
 - FreeType/HarfBuzz text rendering with the configured font and size.
 - Live niri and sway workspaces over native IPC, with
   active/occupied/empty/urgent states and automatic reconnect/rediscovery.
+  Every workspace keeps a stable slot, so focus changes never move labels; only
+  the active highlight slides (160 ms ease-out) between slots.
 - Workspace click and scroll over Wayland pointer input, with a themed cursor
   and semantic `activate`/`focus-prev`/`focus-next` actions.
 - Network status from NetworkManager over sd-bus (`wifi <ssid>`,
@@ -58,6 +60,11 @@ values disable that direction. The clock accepts `format` and `format_alt`
 Spacing follows the reference Waybar model: `[bar.main] edge_padding` (default
 0) insets the left and right sections, `spacing` is the gap between modules, and
 each widget accepts horizontal `padding` (both sides) and `margin` (right side).
+Format strings are plain text plus the documented tokens. Literal separators
+such as `·` or `|` are not a separate widget type; put them in the format text
+of an adjacent module. The runnable example appends a `·` to the CPU format so
+it appears between CPU and temperature.
+
 Defaults are `padding = 6` and `margin = 2`, except workspaces, which defaults
 both to 0. Values are integers from 0 to 64. Vertical/per-edge styling, a CSS
 parser, and the settings UI are not implemented.
