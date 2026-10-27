@@ -17,6 +17,27 @@ formatting code in `src/time/time_format.cpp`: the dynamically sized
 simplified to `std::tm`/`strftime` (no C++20 timezone database, i18n, or
 Quickshell types).
 
+Parts of `src/services/system/cpu_stat.{h,cpp}` are derived from Noctalia's
+`src/system/cpu_stat.{h,cpp}`: the `/proc/stat` row parsing, aggregate usage
+delta, label pinning, and backwards-counter handling (`parseLine`,
+`usageBetween`, and `readTotals`). The adaptation renames the API to
+`parseCpuLine`, `cpuUsageBetween`, and `readCpuTotals` and drops per-core
+reading.
+
+Parts of `src/services/system/temp_sensor.{h,cpp}` are derived from Noctalia's
+`src/system/cpu_temp_sensor.{h,cpp}`: the hwmon driver and sensor selection
+priorities (k10temp, zenpower, coretemp, `Tctl`/`Tdie`, `Package id`/`temp1`),
+thermal-zone type priorities, millidegree conversion, and zero/invalid sensor
+filtering. The adaptation removes the configured-sensor override and the
+Noctalia utility dependencies.
+
+Parts of `src/services/system/memory_info.{h,cpp}` and
+`src/services/system/disk_stats.{h,cpp}` are derived from Noctalia's
+`src/system/system_monitor_service.cpp`: the `/proc/meminfo`
+`MemTotal`/`MemAvailable`/swap parsing and validation, and the `statvfs`
+used-percent/total/free/available calculation using `f_frsize`. The adaptation
+returns standalone structs and optional results.
+
 Copyright (c) 2026 noctalia-dev
 
 MIT License

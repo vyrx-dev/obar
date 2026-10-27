@@ -110,10 +110,18 @@ sized `strftime` helper, `{:<strftime>}` field parsing with literal text and
 the next second boundary when the format shows seconds, and is registered only
 when a clock widget is referenced. `ClockWidget` formats local time with the
 configured `format` in the foreground color. Config accepts `format`,
-`format_alt`, and `tooltip = false`. Hot reload, tooltips, bandwidth rates, the
-remaining modules, multi-output display, fractional-scale handling, GL
-clipping/scissor, per-widget padding/margins, network click, and hover styling
-are still missing.
+`format_alt`, and `tooltip = false`.
+
+The system modules are **IN PROGRESS**. The core sampler landing exists in
+`src/services/system`: template formatting/validation, `/proc/stat` CPU totals
+and usage deltas, `/proc/meminfo` parsing, simplified hwmon/thermal temperature
+selection, `statvfs` disk stats, and a non-blocking `timerfd`
+`SystemMonitorService` with optional disk paths and first-sample CPU usage of
+0.0. It is not wired into the application; CPU, memory, temperature, and disk
+widgets, config keys, and application wiring are the next phase. Hot reload,
+tooltips, bandwidth rates, the remaining modules, multi-output display,
+fractional-scale handling, GL clipping/scissor, per-widget padding/margins,
+network click, and hover styling are still missing.
 Phase 1 items such as logging, the single-instance lock, lint targets, and
 sanitizer presets remain pending. Inbuilt module settings are a later request
 and are not designed or implemented in this step.
@@ -275,18 +283,23 @@ covers only remaining per-widget tokens and validation details.
 ## 6. Current single next step
 
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
-workspaces, and the clock are complete. The next step is the remaining
-modules.** Future work must not assume hot reload, other modules, bandwidth
-rates, tooltips, GL clipping/scissor, per-widget padding/margins, or fractional
-scaling already exist.
+workspaces, the clock, and the system module core are complete. The system
+modules remain IN PROGRESS: the next step is the CPU, memory, temperature, and
+disk widgets plus their config and application wiring.** Future work must not
+assume hot reload, those widgets, bandwidth rates, tooltips, GL
+clipping/scissor, per-widget padding/margins, or fractional scaling already
+exist.
 
 Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), 1D (sway
 workspaces plus the 1D IPC fixes), 1E (network/WiFi plus the 1E hardening
 fixes), 1F (TOML config plus bar layout plus the 1F fixes), 1G (pointer
-input plus workspace click/scroll), niri workspaces, and the clock are complete.
+input plus workspace click/scroll), niri workspaces, the clock, and the system
+module core are complete.
 The clock was verified with configure/build, `ctest` (8 tests), and a 3-second
-live niri smoke run that exited 0.
-The remaining 1E caveat is synchronous sd-bus: up to six property calls per
+live niri smoke run that exited 0. The system module core was verified with
+configure/build, `ctest` (10 tests: `format_template` and `system_stats` added),
+and `clang-format --dry-run --Werror` on the new and changed files. The
+remaining 1E caveat is synchronous sd-bus: up to six property calls per
 3-second refresh can cumulatively stall the Wayland thread for roughly 300 ms,
 so async/worker migration is required before adding more D-Bus services.
 Verified commands (inside the dev shell):
@@ -544,6 +557,18 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-27 — System modules (core) — status: in progress. Added
+  `src/services/system`: `format_template` (tokens, specs, escapes,
+  validation, fixed-point helper), `cpu_stat` (`/proc/stat` totals and usage
+  deltas), `memory_info` (`/proc/meminfo`), `temp_sensor` (simplified
+  hwmon/thermal selection), `disk_stats` (`statvfs`), and a non-blocking
+  `timerfd` `SystemMonitorService` with immediate sampling, deduplicated disk
+  paths, and no threads. Adapted Noctalia MIT logic for the parsers and sensor
+  priority; Tide was not used. Added `format_template` and `system_stats`
+  tests and updated `NOTICE`; no widgets, config keys, or application wiring
+  yet. Build and `ctest` pass (10 tests) and clang-format is clean. Next: CPU,
+  memory, temperature, and disk widgets plus config/wiring.
 
 - 2026-10-27 — Clock widget — status: complete. Adapted Noctalia's MIT
   dynamically sized `strftime` helper, `{:<strftime>}` field parsing, and

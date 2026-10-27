@@ -15,7 +15,7 @@ here conflicts with the non-goals there, the task is wrong.
 | 1 | Scaffolding and dev environment | In progress (1A, 1B, 1C, 1D, 1E, 1F, 1G, fixes done) | Clean build and test run from the Nix dev shell |
 | 2 | Vertical slice | In progress (text foundation, niri/sway workspaces + IPC fixes, network label, config/layout, pointer input, clock) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
 | 3 | Config, event loop, hot reload | In progress (TOML load/validation and modules; reload pending) | TOML loads, poll loop idles, reload and shutdown are clean |
-| 4 | Modules | Not started | Every required module works on both compositors |
+| 4 | Modules | In progress (system monitor core; widgets/config next) | Every required module works on both compositors |
 | 5 | Interactions and polish | Not started | Clicks, scale, multi-monitor, and tray menus pass acceptance checks |
 | 6 | Packaging and release | Not started | Tagged release with package, docs, notices, and measurements |
 
@@ -81,6 +81,15 @@ config values (`activate`, `focus-prev`, `focus-next`); arbitrary command
 strings, network click, hot reload, tooltips, clock format-alt click toggling,
 bandwidth rates, the remaining modules, multi-output/fractional scaling, GL
 clipping/scissor, and per-widget padding/margins remain deferred.
+
+The system modules are **IN PROGRESS**. `src/services/system` now provides
+template formatting/validation, `/proc/stat` CPU totals and usage deltas,
+`/proc/meminfo` parsing, simplified hwmon/thermal temperature selection,
+`statvfs` disk stats, and a non-blocking `timerfd` `SystemMonitorService`. The
+service samples immediately, clamps its interval to 1..3600 seconds,
+deduplicates disk paths, and reports first-sample CPU usage as 0.0. There are
+no CPU/memory/temperature/disk widgets, config keys, or application wiring yet;
+those are the next phase.
 
 Done:
 
@@ -300,6 +309,20 @@ Done:
       example block, and Noctalia attribution in `NOTICE`.
 - [x] Clock verified: build, `ctest` (8 tests), and a 3-second live niri smoke
       run that exited 0 with no new errors.
+- [x] System core: added `format_template` with `{key}`/`{key:spec}` fields,
+      literal text, `{{`/`}}` escapes, missing-value `--`, allowed-key/spec
+      validation, and a `formatFixed` helper.
+- [x] System core: added `/proc/stat` CPU totals and clamped usage deltas with
+      backwards-counter handling, `/proc/meminfo` parsing, simplified
+      hwmon/thermal temperature selection, and `statvfs` disk stats.
+- [x] System core: added a non-blocking `timerfd` `SystemMonitorService` with
+      immediate sampling, clamped intervals, deduplicated disk paths, and no
+      threads or application wiring.
+- [x] System core: adapted Noctalia MIT parser/sensor logic and recorded the
+      files and functions in `NOTICE`.
+- [x] System core verified: build, `ctest` (10 tests, including
+      `format_template` and `system_stats`), and `clang-format --dry-run
+      --Werror` on the new/changed files.
 
 Not done yet:
 
@@ -308,8 +331,10 @@ Not done yet:
 - [ ] Hot reload/inotify, per-widget colors/tokens beyond the current keys,
       per-widget padding/margins, GL clipping/scissor, and a text layout
       cache/per-codepoint fallback chain are pending.
-- [ ] The remaining modules are pending. Inbuilt module settings are a later
-      request, not designed or implemented yet.
+- [ ] The remaining modules are pending. The system core parsers and sampler
+      exist, but the CPU, memory, temperature, and disk widgets, their config
+      keys, and application wiring are not implemented yet. Inbuilt module
+      settings are a later request, not designed or implemented yet.
 - [ ] Arbitrary workspace click/scroll command strings, network click/tooltips,
       bandwidth rates, VPN/cellular handling, the non-NetworkManager fallback,
       and async sd-bus are pending.
@@ -961,11 +986,13 @@ Exit criteria:
 ## Next action
 
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
-workspaces, and the clock are complete. The next step is the remaining
-modules.** Steps 1A, 1B (including the hardening fixes), 1C, 1D (including the
-IPC fixes), 1E (including the network hardening fixes), 1F (TOML config plus
-bar layout plus the 1F fixes), 1G (pointer input plus workspace click/scroll),
-niri workspaces, and the clock are complete.
+workspaces, the clock, and the system module core are complete. The system
+modules remain IN PROGRESS: the next step is the CPU, memory, temperature, and
+disk widgets plus config and application wiring.** Steps 1A, 1B (including the
+hardening fixes), 1C, 1D (including the IPC fixes), 1E (including the network
+hardening fixes), 1F (TOML config plus bar layout plus the 1F fixes), 1G
+(pointer input plus workspace click/scroll), niri workspaces, the clock, and
+the system core are complete.
 
 Niri workspaces verified: configure/build, `ctest` (7 tests), and a 3-second
 live niri smoke run that exited 0. Focus/window-changing niri actions were not
@@ -975,6 +1002,11 @@ Clock verified: configure/build, `ctest` (8 tests), and a 3-second live niri
 smoke run with `examples/obar.toml` that exited 0 with no new errors. Format-alt
 click toggling, tooltips, seconds by default, timezone database, i18n, and the
 inbuilt settings UI were not implemented.
+
+System core verified: configure/build, `ctest` (10 tests, including the new
+`format_template` and `system_stats` targets), and `clang-format --dry-run
+--Werror` on the new and changed files. The core is not wired into the
+application and has no widgets or config keys yet; the next phase adds those.
 
 1G verified: configure/build, `ctest` (6 tests), nested headless sway with a
 temporary wlr virtual pointer because `WLR_LIBINPUT_NO_DEVICES=1` leaves the
