@@ -99,6 +99,18 @@ tests covering expansion endpoints and unchanged slot x positions. The runnable
 example adds a literal CPU/temperature separator dot. No workspace
 names/order/backend changes; no focus/window changes were made during testing.
 
+On 2026-10-28 the user requested four corrections: (1) CPU and temperature
+should be visually grouped with Waybar's 3px + 3px inner padding and no
+separator dot, (2) volume scroll up should increase instead of decrease,
+(3) memory must display GiB instead of MiB-as-GiB, and (4) right-side modules
+need the Waybar Semibold weight. Research confirmed the Omarchy drag bar lives
+in `omarchy/shell/plugins/bar/Bar.qml` (untracked reference) and uses a
+full-output transparent panel with strip-only input, drag-time cleared input,
+nearest-edge diagonal detection, a ghost preview, and JSON persistence. Tray v1
+is scoped to SNI icons, left-click activation, and a native drawer; DBusMenu is
+deferred. Media/MPRIS and the Option A in-bar module menu remain unimplemented.
+Implementation is pending; see the CONTEXT next-step list.
+
 The volume widget is **complete** for its approved scope. `VolumeService` uses
 libpulse against the default output sink, subscribes to sink and server
 changes, and drives a 500 ms non-blocking `prepare`/`poll`/`dispatch` pump
@@ -1200,6 +1212,14 @@ requirements change.
 
 ## Changelog of this file
 
+- 2026-10-28: Recorded pending user corrections and research handoff. CPU and
+  temperature should use the Waybar grouping (3px + 3px inner padding, no
+  separator dot); volume scroll up should increase; memory GiB conversion is
+  wrong (`kGib` is 1024²); right-side modules need Semibold 600. Documented the
+  Omarchy drag-bar mechanism (full-output transparent panel, strip-only input,
+  cleared input while dragging, nearest-edge detection, ghost preview, JSON
+  persistence), tray v1 scope, and the chosen Option A in-bar menu. No code
+  changed in this documentation step; HEAD `f5380b2`, tests 13/13.
 - 2026-10-27: Completed the workspace highlight expansion correction. The
   active highlight no longer slides horizontally between slots. It expands in
   place from the label text width x line height (centered) to the full slot

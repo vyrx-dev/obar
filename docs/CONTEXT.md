@@ -16,7 +16,7 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 
 ## 2. Current status
 
-As of 2026-10-27: **research and design are complete; steps 1A, 1B, 1C, 1D,
+As of 2026-10-28: **research and design are complete; steps 1A, 1B, 1C, 1D,
 1E, 1F, and 1G plus niri workspaces, the clock, the system widgets, and the
 volume widget are complete, including the 1B review-hardening fixes, the 1D IPC
 fixes, the 1E network hardening fixes, the 1F config/layout fixes, the 1G
@@ -162,7 +162,70 @@ handling, GL clipping/scissor, vertical/per-edge padding, network click, the
 settings UI, and hover styling are still missing.
 Phase 1 items such as logging, the single-instance lock, lint targets, and
 sanitizer presets remain pending. Inbuilt module settings are a later request
-and are not designed or implemented in this step.
+and are chosen as Option A (in-bar module menu) but not implemented.
+
+### Pending corrections and research (2026-10-28)
+
+The user reported these corrections after the workspace expansion commit
+`f5380b2`:
+
+- **CPU/temperature grouping:** CPU and temperature should look like one
+  Waybar-style module. Waybar uses `#cpu { margin-right: 0; padding-right: 3px }`
+  and `#temperature { margin-left: 0; padding-left: 3px }` on top of the shared
+  `padding: 2px 6px; margin: 2px 2px 0 0`. That yields a 6px text-to-text gap
+  inside the pair and 6px/2px group edges. ObAr currently gives both widgets
+  symmetric 6px padding + 2px right margin (14px inner gap), and the runnable
+  example appends a literal `·` to the CPU format. The dot should be removed;
+  the gap should match Waybar. The schema currently has only symmetric
+  `padding` + right `margin`, so exact grouping needs per-edge
+  `padding_left`/`padding_right` (or a CPU/temperature group special case).
+- **Volume scroll direction:** scrolling up currently decreases volume and
+  scrolling down increases it. The user wants scroll up to increase and scroll
+  down to decrease. `VolumeWidget::handleScroll` maps positive delta to +step;
+  invert that mapping and cover it with a focused test if practical.
+- **Memory units:** the system widget still reports `6795.6gb` instead of
+  `6.7gb`. Root cause is `constexpr double kGib = 1024.0 * 1024.0` in
+  `src/widgets/system.cpp`; `used_kb * 1024 / kGib` is MiB labeled as GiB.
+  Change it to `1024.0 * 1024.0 * 1024.0` and add a conversion test.
+- **Brightness/font:** obar resolves Inter Regular because
+  `src/text/font.cpp` hardcodes `FC_WEIGHT_REGULAR`. Waybar applies
+  `font-weight: 600` to right-side modules. Inter SemiBold is installed.
+  `fc-match 'Inter:weight=600'` resolves to Inter Black, so map CSS/OpenType
+  weight through `FcWeightFromOpenType(600)` (= 180) or `FC_WEIGHT_SEMIBOLD`,
+  not raw 600. Font size is already 11px in both; do not change size first.
+  Global weight makes workspaces semibold too; per-widget `font_weight` with
+  two text renderers is the faithful target and matches `examples/full.toml`.
+
+Research completed on 2026-10-28:
+
+- **Omarchy drag bar:** confirmed implemented in
+  `/home/vyrx/testing/obar/omarchy/shell/plugins/bar/Bar.qml` (untracked
+  reference checkout). The key mechanism is a full-output transparent
+  `PanelWindow` with anchors for the active edge, the visible strip positioned
+  at that edge, and the input region normally restricted to the strip; during a
+  drag the input region is cleared so pointer motion keeps reaching the
+  surface. `CenterGestureArea` starts a drag after 4px or a 200ms hold; the
+  nearest edge is chosen by splitting the screen along diagonals; a full-screen
+  ghost panel previews the candidate edge; the chosen position is persisted to
+  `~/.config/omarchy/shell.json`. ObAr would need `ButtonRelease`, drag state,
+  runtime re-anchor/size/exclusive-zone updates, a full-screen transparent
+  surface with strip-only input/opaque regions, a config/state writer, and
+  vertical `BarLayout`/widget drawing (currently x-only). A narrower v1 could
+  support left/right by stacking existing horizontal widgets. Estimated
+  ~650–1150 LOC, medium risk. Do not start with the drag handler alone; change
+  the surface model first.
+- **Tray scope:** a minimal v1 is StatusNotifierWatcher registration, item
+  discovery, icon pixmap/icon-name rendering, left-click `Activate`, and a
+  native on-demand drawer; right-click DBusMenu, submenus, SVG, and symbolic
+  recoloring stay deferred (D-013). ObAr currently has no icon decoding/scaling,
+  icon-theme lookup, popup/menu model, or drawer surface. Media/MPRIS should be
+  implemented first because it is simpler and uses the same async sd-bus style
+  as battery.
+- **Media:** not implemented yet; target is MPRIS over sd-bus with
+  artist/title formatting, paused/stopped states, and click actions later.
+- **Settings:** Option A (in-bar module menu on middle/right click, actions
+  such as Open config, Reload bar, Hide module) is chosen but not implemented.
+  A full Noctalia-style standalone settings window is not chosen.
 
 Documents that exist:
 
@@ -326,12 +389,27 @@ covers only remaining per-widget tokens and validation details.
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
 workspaces, the clock, the CPU/temperature/memory/disk system widgets, the
 volume widget, the battery widget, the Waybar spacing/layout fix, and the
-workspace stabilization/highlight expansion correction are complete. The next
-module step is media/MPRIS, then custom commands and tray;
-hot reload, volume/battery click actions, and tooltips remain pending.** Future
-work must not assume hot reload, bandwidth rates, tooltips, GL
-clipping/scissor, fractional scaling, vertical/per-edge padding and margins, or
-the settings UI already exist.
+workspace stabilization/highlight expansion correction are complete.** The
+immediate user-reported corrections are, in order:
+
+1. Update `CONTEXT.md`/`PROGRESS.md` (this change).
+2. Group CPU + temperature like Waybar: remove the example dot, add
+   per-edge padding support (or an equivalent grouping mechanism), and use a
+   6px inner gap with outer 6px padding / 2px margin.
+3. Invert volume scroll: up increases, down decreases.
+4. Fix memory GiB conversion (`kGib` must be 1024³).
+5. Add Semibold font weight (prefer per-widget `font_weight = 600` for right
+   modules; at minimum a global `[bar.main] font_weight` mapping through
+   `FcWeightFromOpenType`).
+6. Implement media/MPRIS, then the tray v1 (icons + left click + drawer),
+   then the Omarchy-style drag bar v1, then the Option A in-bar module menu.
+
+Use separate subagents for each task and commit each completed step. Do not
+start the drag bar with only a pointer handler: first adopt the full-screen
+transparent strip/input-region model and runtime re-anchor. Future work must
+not assume hot reload, bandwidth rates, tooltips, GL clipping/scissor,
+fractional scaling, vertical/per-edge padding, vertical bars, the tray, media,
+the drag bar, or the settings menu already exist.
 
 Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), 1D (sway
 workspaces plus the 1D IPC fixes), 1E (network/WiFi plus the 1E hardening
@@ -610,6 +688,21 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-28 — Pending corrections + research handoff — status: documented,
+  implementation pending. Recorded the user's post-`f5380b2` corrections:
+  CPU/temperature should be visually grouped with the Waybar 3px+3px inner
+  padding and no separator dot; volume scroll up must increase volume; memory
+  must show GiB (`kGib` currently 1024²); right-side modules need Waybar's
+  Semibold 600 weight (hardcoded Regular now). Documented research: Omarchy's
+  drag bar is real in `omarchy/shell/plugins/bar/Bar.qml` and uses a
+  full-output transparent panel with strip-only input and drag-time cleared
+  input, nearest-edge diagonal detection, ghost preview, and JSON persistence;
+  obar needs `ButtonRelease`, runtime re-anchor, full-screen surface changes,
+  vertical layout, and a persistence path. Tray v1 is SNI icons + left click +
+  drawer, with DBusMenu deferred; media/MPRIS should come first. Settings
+  Option A is chosen but unimplemented. No code changed in this documentation
+  step; HEAD remains `f5380b2`, tests 13/13, tree only has untracked `omarchy/`.
 
 - 2026-10-27 — Workspace highlight expansion — status: complete. Corrected the
   previous animation: the active highlight no longer slides horizontally
