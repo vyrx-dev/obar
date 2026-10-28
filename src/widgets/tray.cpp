@@ -1,8 +1,6 @@
 #include "widgets/tray.h"
 
-#include <algorithm>
 #include <cstddef>
-#include <utility>
 
 #include "render/image_renderer.h"
 #include "render/rect_renderer.h"
@@ -20,40 +18,17 @@ float TrayWidget::step() const {
 
 float TrayWidget::measure(TextRenderer& text) const {
   (void)text;
-  const std::size_t count = service_.items().size();
+  const std::vector<TrayItem>& items = service_.items();
+  icons_.retain(items);
+  const std::size_t count = items.size();
   if (count == 0) {
-    icon_cache_.clear();
     return 0.0F;
   }
   return static_cast<float>(count * icon_size_ + (count - 1) * spacing_);
 }
 
 const TrayIcon* TrayWidget::iconFor(const TrayItem& item) const {
-  const auto cached = icon_cache_.find(item.key);
-  if (cached != icon_cache_.end() && cached->second.revision == item.revision &&
-      cached->second.size == static_cast<int>(icon_size_)) {
-    return cached->second.icon.valid() ? &cached->second.icon : nullptr;
-  }
-
-  const TrayPixmap* pixmap = chooseTrayPixmap(item.pixmaps);
-  if (pixmap == nullptr) {
-    icon_cache_.erase(item.key);
-    return nullptr;
-  }
-
-  std::optional<TrayIcon> icon = prepareTrayIcon(*pixmap, static_cast<int>(icon_size_));
-  if (!icon) {
-    icon_cache_.erase(item.key);
-    return nullptr;
-  }
-
-  CachedIcon entry;
-  entry.revision = item.revision;
-  entry.size = static_cast<int>(icon_size_);
-  entry.icon = std::move(*icon);
-  const auto [iterator, inserted] = icon_cache_.insert_or_assign(item.key, std::move(entry));
-  (void)inserted;
-  return &iterator->second.icon;
+  return icons_.iconFor(item, static_cast<int>(icon_size_));
 }
 
 void TrayWidget::draw(const WidgetContext& context, float x) const {
@@ -62,20 +37,9 @@ void TrayWidget::draw(const WidgetContext& context, float x) const {
   }
 
   const std::vector<TrayItem>& items = service_.items();
+  icons_.retain(items);
   if (items.empty()) {
-    icon_cache_.clear();
     return;
-  }
-
-  for (auto iterator = icon_cache_.begin(); iterator != icon_cache_.end();) {
-    const bool present = std::any_of(items.begin(), items.end(), [&iterator](const TrayItem& item) {
-      return item.key == iterator->first;
-    });
-    if (present) {
-      ++iterator;
-    } else {
-      iterator = icon_cache_.erase(iterator);
-    }
   }
 
   const float size = static_cast<float>(icon_size_);
@@ -90,8 +54,9 @@ void TrayWidget::draw(const WidgetContext& context, float x) const {
     }
 
     if (context.rect_renderer != nullptr && icon_size_ > 2) {
-      Color placeholder = context.config.foreground;
-      placeholder.a = 70;
+      // Neutral, clearly visible stand-in: it does not imitate an app icon and
+      // stays legible on the dark bar when no pixmap or theme PNG is available.
+      constexpr Color placeholder{128, 128, 128, 190};
       context.rect_renderer->draw(item_x + 1.0F, top + 1.0F, size - 2.0F, size - 2.0F, placeholder,
                                   context.viewport_width, context.viewport_height);
     }

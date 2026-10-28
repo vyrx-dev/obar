@@ -114,8 +114,8 @@ tooltip = false
 type = "tray"
 icon_size = 12
 spacing = 4
-# v1 shows StatusNotifierItem icons and activates them on left click. The
-# drawer, right-click DBusMenu menus, SVG/icon-theme lookup, hover, and tooltips
-# are deferred.
+# v1 shows StatusNotifierItem icons (ARGB pixmaps or XDG hicolor PNG IconName),
+# hides Passive items, and activates them on left click. The drawer, right-click
+# DBusMenu menus, SVG decoding, hover, and tooltips are deferred.
 drawer = false
 padding = 4

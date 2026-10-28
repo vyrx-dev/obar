@@ -495,7 +495,7 @@ never poll in `draw`.
 | `Audio` | `libpulse` mainloop driven by a 500 ms non-blocking `timerfd` pump | Default sink volume, mute, reconnect |
 | `Network` | NetworkManager D-Bus + `/proc/net/dev` rates | SSID/interface/disconnected, throughput |
 | `MPRIS` | `sd-bus` player discovery and properties | Active player, artist/title, playback state |
-| `Tray` | StatusNotifierHost/Watcher and Item `Properties.GetAll` over async `sd-bus` | Reduced v1: ARGB icons and activate; drawer and DBusMenu deferred |
+| `Tray` | StatusNotifierHost/Watcher and Item `Properties.GetAll` over async `sd-bus`; XDG hicolor PNG `IconName` lookup | Reduced v1: ARGB or IconName PNG icons, Passive filtering, and activate; SVG, drawer, and DBusMenu deferred |
 | `CustomCommand` | `fork`/`exec`, pipes, `signalfd` | `text`, `tooltip`, `class` or plain text |
 | `WorkspaceBackend` | Native Niri IPC or Sway IPC | Workspaces, output filtering, activate/scroll actions |
 
@@ -553,14 +553,18 @@ workspaces are disabled while the bar still renders.
 
 - Implements StatusNotifierWatcher registration and StatusNotifierItem property
   reads/signals.
-- Icon pixmaps are preferred; icon-name lookup is a fallback. Failures from
-  non-standard tray applications are non-fatal and logged with the item name.
-- Reduced v1 ships ARGB icons, IconName-only placeholders, and left-click
+- `Status = Passive` items are not published to the widget. Active,
+  NeedsAttention, and empty/unknown status values remain visible.
+- Icon pixmaps are preferred. When no usable pixmap exists, `IconName` resolves
+  through XDG icon roots, preferring hicolor PNG sizes closest to `icon_size`
+  before falling back to other themes. SVG is not decoded; unresolved names draw
+  a visible neutral placeholder. Failures from non-standard tray applications
+  are non-fatal and logged with the item name.
+- Reduced v1 ships ARGB or IconName PNG icons, Passive filtering, and left-click
   activation. The native drawer/chevron, right-click DBusMenu menus (including
-  submenus), icon-theme/SVG lookup, hover, and tooltips are deferred and
-  documented as known limitations. When added, menu loading is async and never
-  blocks a frame; the menu surface is destroyed when closed and cached menu data
-  is bounded.
+  submenus), SVG decoding, hover, and tooltips are deferred and documented as
+  known limitations. When added, menu loading is async and never blocks a frame;
+  the menu surface is destroyed when closed and cached menu data is bounded.
 - When the drawer lands, `drawer = true` will make the tray widget show a
   chevron and own an on-demand drawer surface containing its items. No generic
   group object exists.
@@ -731,8 +735,8 @@ example config is also checked for every documented widget type.
 - Scales 1.0, 1.25, 1.5, and 2.0 with the bar at top and bottom.
 - Output hotplug, resolution change, and scale change.
 - Workspace click/scroll on both compositors.
-- Tray: ARGB icons, activation, and missing tray host in reduced v1; drawer and
-  DBusMenu menus deferred.
+- Tray: ARGB and IconName PNG icons, Passive filtering, activation, and missing
+  tray host in reduced v1; SVG, drawer, and DBusMenu menus deferred.
 - Config reload: valid edit, invalid edit, geometry change, atomic replace.
 - Suspend/resume and compositor restart for IPC reconnect.
 

@@ -31,6 +31,13 @@ bool TrayPixmap::usable() const {
   return pixels > 0 && argb32.size() >= pixels * 4U;
 }
 
+bool isTrayItemVisible(const TrayItem& item) {
+  // Only the exact SNI Passive value hides an item. Empty or unrecognised
+  // status values remain visible so an incomplete property reply cannot make an
+  // application silently disappear.
+  return item.status != "Passive";
+}
+
 bool trayItemContentEqual(const TrayItem& left, const TrayItem& right) {
   return left.key == right.key && left.bus_name == right.bus_name &&
          left.object_path == right.object_path && left.id == right.id &&
@@ -72,18 +79,22 @@ std::vector<std::uint8_t> argb32ToRgba(const TrayPixmap& pixmap) {
   return rgba;
 }
 
-std::optional<TrayIcon> prepareTrayIcon(const TrayPixmap& pixmap, int size) {
-  if (size <= 0 || !pixmap.usable()) {
+std::optional<TrayIcon> prepareRgbaIcon(const std::vector<std::uint8_t>& rgba, int width,
+                                        int height, int size) {
+  constexpr int kMaxDimension = 4096;
+  if (size <= 0 || size > kMaxDimension || width <= 0 || width > kMaxDimension || height <= 0 ||
+      height > kMaxDimension) {
+    return std::nullopt;
+  }
+  const std::size_t pixels = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+  if (rgba.size() < pixels * 4U) {
     return std::nullopt;
   }
 
-  const int source_width = pixmap.width;
-  const int source_height = pixmap.height;
   const double scale =
-      std::min(static_cast<double>(size) / source_width, static_cast<double>(size) / source_height);
-  const int target_width = std::clamp(static_cast<int>(std::lround(source_width * scale)), 1, size);
-  const int target_height =
-      std::clamp(static_cast<int>(std::lround(source_height * scale)), 1, size);
+      std::min(static_cast<double>(size) / width, static_cast<double>(size) / height);
+  const int target_width = std::clamp(static_cast<int>(std::lround(width * scale)), 1, size);
+  const int target_height = std::clamp(static_cast<int>(std::lround(height * scale)), 1, size);
   const int offset_x = (size - target_width) / 2;
   const int offset_y = (size - target_height) / 2;
 
@@ -92,22 +103,26 @@ std::optional<TrayIcon> prepareTrayIcon(const TrayPixmap& pixmap, int size) {
   icon.rgba.assign(static_cast<std::size_t>(size) * size * 4U, 0);
 
   for (int y = 0; y < target_height; ++y) {
-    const int source_y =
-        static_cast<int>((static_cast<std::int64_t>(y) * source_height) / target_height);
+    const int source_y = static_cast<int>((static_cast<std::int64_t>(y) * height) / target_height);
     for (int x = 0; x < target_width; ++x) {
-      const int source_x =
-          static_cast<int>((static_cast<std::int64_t>(x) * source_width) / target_width);
-      const std::size_t source =
-          (static_cast<std::size_t>(source_y) * source_width + source_x) * 4U;
+      const int source_x = static_cast<int>((static_cast<std::int64_t>(x) * width) / target_width);
+      const std::size_t source = (static_cast<std::size_t>(source_y) * width + source_x) * 4U;
       const std::size_t target =
           (static_cast<std::size_t>(offset_y + y) * size + offset_x + x) * 4U;
-      icon.rgba[target] = pixmap.argb32[source + 1U];
-      icon.rgba[target + 1U] = pixmap.argb32[source + 2U];
-      icon.rgba[target + 2U] = pixmap.argb32[source + 3U];
-      icon.rgba[target + 3U] = pixmap.argb32[source];
+      icon.rgba[target] = rgba[source];
+      icon.rgba[target + 1U] = rgba[source + 1U];
+      icon.rgba[target + 2U] = rgba[source + 2U];
+      icon.rgba[target + 3U] = rgba[source + 3U];
     }
   }
   return icon;
+}
+
+std::optional<TrayIcon> prepareTrayIcon(const TrayPixmap& pixmap, int size) {
+  if (size <= 0 || !pixmap.usable()) {
+    return std::nullopt;
+  }
+  return prepareRgbaIcon(argb32ToRgba(pixmap), pixmap.width, pixmap.height, size);
 }
 
 } // namespace obar

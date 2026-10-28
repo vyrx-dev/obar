@@ -16,6 +16,25 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 
 ## 2. Current status
 
+**COMPLETE (2026-10-29): tray regressions.** HEAD `177efdf`, tests 17/17 after
+adding the icon-theme target, tree clean except untracked `omarchy/`. The live
+watcher exposed three items: Telegram (`:1.66/StatusNotifierItem`, Active,
+IconPixmap), blueman (`:1.38/org/blueman/sni`, Active, IconName
+`blueman-tray`, no IconPixmap), and KDE Connect (`:1.31/StatusNotifierItem`,
+Passive, IconName `kdeconnectindicatordark`, no IconPixmap). The tray now
+filters Passive items in the published snapshot and in the property-commit
+path, so a live Passive transition removes the item and its width. A new
+`tray_icon_theme` helper resolves IconName through XDG icon roots, prefers
+hicolor PNG sizes nearest to `icon_size`, falls back to other themes only when
+needed, and decodes PNG with libpng into straight RGBA for the existing
+ImageRenderer. IconPixmap keeps precedence; decoded/failed icons are cached by
+item key, revision, and icon size with stale-entry pruning. Unresolved icons
+draw a clearly visible neutral placeholder. SVG decoding, the drawer,
+DBusMenu/right-click, hover, and tooltips stay deferred. Verified with
+configure/build, `ctest` 17/17, clang-format, `git diff --check`, and a 3-second
+live smoke whose temporary debug output showed a final 2-item snapshot and
+blueman decoded from the hicolor 16px PNG.
+
 **COMPLETE (2026-10-29): `examples/full.toml` is runnable.** The checked-in
 target config now loads and runs with the current binary. Only implemented
 widget types and accepted keys are active: workspaces, media, cpu, temperature,
@@ -266,12 +285,13 @@ Research completed on 2026-10-28:
   the surface model first.
 - **Tray scope:** **reduced v1 complete (2026-10-29).** StatusNotifierHost
   registration with an existing `org.kde.StatusNotifierWatcher`, item discovery,
-  async item `GetAll`, ARGB32 `IconPixmap` selection/scaling, placeholder for
-  IconName-only items, and left-click `Activate` are implemented. The drawer,
-  chevron, right-click DBusMenu/submenus, icon-theme/SVG lookup, symbolic
-  recoloring, hover, and tooltips remain deferred (D-013). ObAr still has no
-  popup/menu model or drawer surface; the media/MPRIS service established the
-  async sd-bus style the tray follows.
+  async item `GetAll`, ARGB32 `IconPixmap` selection/scaling, XDG-hicolor PNG
+  `IconName` lookup, Passive filtering, a visible placeholder for unresolved
+  icons, and left-click `Activate` are implemented. The drawer, chevron,
+  right-click DBusMenu/submenus, SVG decoding, symbolic recoloring, hover, and
+  tooltips remain deferred (D-013). ObAr still has no popup/menu model or drawer
+  surface; the media/MPRIS service established the async sd-bus style the tray
+  follows.
 - **Media:** **complete (2026-10-29).** MPRIS over sd-bus with deterministic
   player selection, artist/title/album/player/status formatting,
   paused/stopped formats, and UTF-8-aware truncation. Click actions, album art,
@@ -328,8 +348,8 @@ file is authoritative for the current handoff state and the immediate next step.
 - **Services:** immutable snapshots plus change callbacks. One shared
   `SystemMonitor`; UPower over sd-bus; NetworkManager over sd-bus plus
   `/proc/net/dev` rates; libpulse audio; MPRIS over sd-bus; SNI tray icons and
-  activation over sd-bus (drawer and DBusMenu deferred); custom commands via
-  fork/exec, pipes, and timeouts.
+  activation over sd-bus plus libpng for icon-theme PNGs (drawer and DBusMenu
+  deferred); custom commands via fork/exec, pipes, and timeouts.
 - **Compositor backends:** `WorkspaceBackend` isolates details, and the
   application selects `auto`/`niri`/`sway` from the first referenced workspaces
   widget. Native niri event/action sockets and native sway/i3 IPC
@@ -341,12 +361,14 @@ file is authoritative for the current handoff state and the immediate next step.
   the bar still renders.
 - **Tray:** reduced v1 ships SNI icon rendering and left-click activate. The
   async `TrayService` registers as a StatusNotifierHost, discovers items through
-  the watcher, and refreshes `Id`/`Title`/`Status`/`IconPixmap`. `TrayWidget`
-  draws cached ARGB icons with a small GLES3 image renderer, shows a neutral
-  placeholder for IconName-only items, measures zero width when no watcher or
-  items exist, and maps left clicks to SNI `Activate`. The drawer/chevron,
-  right-click DBusMenu menus, icon-theme/SVG lookup, hover, and tooltips are
-  deferred and documented as known v1 limitations. No generic group.
+  the watcher, refreshes `Id`/`Title`/`Status`/`IconName`/`IconPixmap`, and
+  publishes only non-Passive items. `TrayWidget` draws cached ARGB icons or
+  XDG-hicolor PNG `IconName` icons decoded with libpng through a small GLES3
+  image renderer, shows a visible neutral placeholder when no icon resolves,
+  measures zero width when no watcher or items exist, and maps left clicks to
+  SNI `Activate`. The drawer/chevron, right-click DBusMenu menus, SVG decoding,
+  hover, and tooltips are deferred and documented as known v1 limitations. No
+  generic group.
 - **Licensing:** project is MIT. Tide Island is GPL-3.0 and is ideas-only: no
   source, shaders, snippets, or data may be copied. Noctalia is MIT; any code
   reuse keeps its notice and is recorded in `NOTICE`/`CREDITS`. Every dependency
@@ -417,13 +439,14 @@ Confirmed (see `DECISIONS.md` for context/consequences):
   The reduced v1 does not implement the drawer yet.
 - **D-009** MIT; Tide ideas-only; Noctalia attributed reuse.
 - **D-010** Dependency set (Wayland/EGL/GLES, FreeType/HarfBuzz/Fontconfig,
-  sd-bus, libpulse, toml++, yyjson, stb_image, optional librsvg, Catch2).
+  sd-bus, libpulse, toml++, yyjson, libpng, optional librsvg, Catch2).
 - **D-011** Unit + golden + manual + measurement verification.
 - **D-012** CMake + Nix flake/dev shell.
-- **D-013** Tray ships incrementally: reduced v1 covers ARGB icons,
-  IconName-only placeholders, and left-click activation. The drawer/chevron,
-  right-click DBusMenu menus (including submenus), SVG/icon-theme lookup, hover,
-  and tooltips are deferred and documented as known limitations.
+- **D-013** Tray ships incrementally: reduced v1 covers ARGB icons, XDG-hicolor
+  PNG `IconName` lookup, Passive filtering, a visible placeholder, and
+  left-click activation. The drawer/chevron, right-click DBusMenu menus
+  (including submenus), SVG decoding, hover, and tooltips are deferred and
+  documented as known limitations.
 - **D-014** Horizontal module spacing follows the Waybar CSS model:
   `edge_padding` (default 0), per-widget `padding` plus
   `padding_left`/`padding_right` and `margin` (defaults 6/6/2, workspaces
@@ -751,10 +774,10 @@ authoritative detailed plan and are not renumbered here.
 
 - **Network extras:** clicks, tooltips, bandwidth rates, VPN/cellular, and
   non-NetworkManager fallbacks are later work after the core module set.
-- **Tray drawer, menus, and tooltips:** reduced tray v1 icons and left-click
-  activation are implemented. The drawer/chevron, right-click DBusMenu menus
-  (including submenus), icon-theme/SVG lookup, hover, and tooltips are later.
-  Tooltips for other modules are also later.
+- **Tray drawer, menus, and tooltips:** reduced tray v1 icons (ARGB or
+  IconName PNG) and left-click activation are implemented. The drawer/chevron,
+  right-click DBusMenu menus (including submenus), SVG decoding, hover, and
+  tooltips are later. Tooltips for other modules are also later.
 - **Config system / hot reload / remaining modules:** not part of the first
   scaffolding or the first plain bar surface unless the step explicitly says so.
 - **No launcher, control center, notifications, lock screen, OSDs, dock,
@@ -764,6 +787,29 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-29 — Tray Passive/IconName regression fix — status: complete. HEAD
+  `177efdf` before this step, tests 17/17, tree clean except untracked
+  `omarchy/`. Added the pure `isTrayItemVisible` filter and applied it in
+  `publishItems`, including the item-property commit path, so Active ->
+  Passive removes the slot immediately; Active, NeedsAttention, and
+  empty/unknown status stay visible. Added
+  `src/services/tray/tray_icon_theme.{h,cpp}` for XDG root discovery
+  (`$XDG_DATA_HOME/icons`, `$XDG_DATA_DIRS/icons`, `~/.icons`,
+  `/run/current-system/sw/share/icons`, `/usr/share/icons`), hicolor PNG size
+  preference 16/22/24/32/48/64/128 across roots, other-theme fallback, libpng
+  PNG decoding to straight RGBA, and a key/revision/icon-size cache with
+  `retain` pruning and negative-result caching. `TrayWidget` delegates icon
+  preparation to that helper and draws a neutral gray alpha-190 placeholder
+  when nothing resolves. IconPixmap still wins over IconName. Added libpng to
+  `flake.nix` and CMake. Live `busctl --user` showed Telegram Active with
+  IconPixmap, blueman Active with IconName `blueman-tray`, and KDE Connect
+  Passive; a 3-second smoke with temporary debug logging ended with 2 items
+  and decoded `/run/current-system/sw/share/icons/hicolor/16x16/status/
+  blueman-tray.png` (16x16). Removed the debug logging, then verified build,
+  `ctest` 17/17, clang-format, `git diff --check`, and the final smoke. SVG
+  decoding, drawer, DBusMenu/right-click, hover, and tooltips remain deferred.
+  No push.
 
 - 2026-10-29 — Runnable `examples/full.toml` — status: complete. HEAD
   `d7a130e` before this step, tests 16/16, tree clean except untracked

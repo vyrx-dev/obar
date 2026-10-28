@@ -236,12 +236,13 @@ spacing = 4
 drawer = false
 padding = 4
 # This replaces group/tray-drawer plus custom/expand. v1 renders
-# StatusNotifierItem IconPixmap icons and sends SNI Activate on left click.
+# StatusNotifierItem IconPixmap or XDG hicolor PNG IconName icons, hides
+# Passive items, and sends SNI Activate on left click.
 # target-only, deferred:
 # drawer = true with drawer_glyph = "❮" and a 200 ms transition,
 # right-click DBusMenu menus (including submenus), menu icons, hide_passive,
-# hover, tooltips, SVG icons, icon-theme/symbolic lookup, and the drawer
-# tooltip. Icon-name-only items use a neutral placeholder.
+# hover, tooltips, SVG icons, symbolic recoloring, and the drawer tooltip.
+# SVG-only or unresolvable icon names use a visible neutral placeholder.
 # The target drawer keys are:
 # drawer_glyph = "❮"
 # drawer_transition_ms = 200

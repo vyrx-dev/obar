@@ -267,20 +267,23 @@ acceptance criteria allowed documenting missing menu support. The drawer and
 DBusMenu are both substantially larger than SNI activation, so the tray ships
 in stages to keep the first step reviewable.
 
-**Decision.** Reduced v1 ships StatusNotifierItem `IconPixmap` icons, a neutral
-placeholder for IconName-only items, and left-click activation. The native tray
-drawer/chevron, right-click DBusMenu menus (including submenus), icon-theme/SVG
-lookup, hover, and tooltips are deferred and explicitly documented as known v1
-limitations. The service boundaries and configuration must stay asynchronous
-and optional so those features can be added without changing the bar model.
+**Decision.** Reduced v1 ships StatusNotifierItem `IconPixmap` icons,
+XDG-hicolor PNG `IconName` lookup, Passive-item filtering, and left-click
+activation. `IconPixmap` keeps precedence; unresolved names draw a visible
+neutral placeholder. The native tray drawer/chevron, right-click DBusMenu menus
+(including submenus), SVG decoding, hover, and tooltips are deferred and
+explicitly documented as known v1 limitations. The service boundaries and
+configuration must stay asynchronous and optional so those features can be
+added without changing the bar model.
 
 **Consequences.** Some tray applications are only partially usable in v1, and
-items that expose only an icon name show a placeholder. The tray widget,
-service boundaries, and configuration do not need to change when the drawer and
-DBusMenu support land; the drawer surface, menu surface, and icon-theme lookup
-are added separately.
+items that expose only SVG or an unresolvable icon name show a placeholder. The
+tray widget, service boundaries, and configuration do not need to change when
+the drawer and DBusMenu support land; the drawer surface, menu surface, and SVG
+decoder are added separately.
 
-**Status.** Accepted; reduced v1 implemented 2026-10-29.
+**Status.** Accepted; reduced v1 implemented 2026-10-29, including PNG
+`IconName` lookup and Passive filtering.
 
 ### D-014: Horizontal module spacing follows the Waybar CSS model
 
@@ -420,17 +423,19 @@ to the disabled state with a rate-limited error.
 ### P-008: SVG tray icons
 
 **Context.** RESEARCH proposes PNG/ARGB first and optional `librsvg` for SVG.
-Tray applications vary in which icon formats they publish.
+Tray applications vary in which icon formats they publish. ARGB `IconPixmap`
+and XDG theme PNG `IconName` lookup are now implemented with libpng.
 
-**Decision (provisional).** Implement ARGB pixmaps and PNG/JPEG first. Add
-`librsvg` only if real tray items in the target session require SVG. Keep SVG
-out of the default dependency set.
+**Decision (provisional).** Keep PNG/ARGB first. Add `librsvg` only if real tray
+items in the target session require SVG. Keep SVG out of the default dependency
+set.
 
-**Consequences.** Some icon-name-only items may render as a placeholder until
-SVG support or icon-theme lookup is complete. The optional dependency must not
-change the default build's license or package requirements.
+**Consequences.** Icon-name-only items resolve to a PNG when their theme
+provides one; an SVG-only icon falls back to a visible neutral placeholder. The
+optional SVG dependency must not change the default build's license or package
+requirements.
 
-**Status.** Pending.
+**Status.** Pending (PNG icon-theme lookup implemented 2026-10-29).
 
 ### P-009: Network backend fallback
 

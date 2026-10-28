@@ -20,6 +20,7 @@ pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
 pkg_check_modules(LIBSYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
 pkg_check_modules(LIBPULSE REQUIRED IMPORTED_TARGET libpulse)
 pkg_check_modules(TOMLPLUSPLUS REQUIRED IMPORTED_TARGET tomlplusplus)
+pkg_check_modules(LIBPNG REQUIRED IMPORTED_TARGET libpng)
 pkg_check_modules(YYJSON IMPORTED_TARGET yyjson)
 
 if(YYJSON_FOUND)
@@ -128,6 +129,7 @@ set(OBAR_SOURCES
   src/services/system/memory_info.cpp
   src/services/system/system_monitor_service.cpp
   src/services/system/temp_sensor.cpp
+  src/services/tray/tray_icon_theme.cpp
   src/services/tray/tray_service.cpp
   src/services/tray/tray_state.cpp
   src/text/font.cpp
@@ -157,6 +159,7 @@ target_link_libraries(obar PRIVATE
   PkgConfig::LIBSYSTEMD
   PkgConfig::LIBPULSE
   PkgConfig::TOMLPLUSPLUS
+  PkgConfig::LIBPNG
   ${YYJSON_TARGET}
 )
 target_compile_options(obar PRIVATE -Wall -Wextra -Wpedantic)
@@ -244,6 +247,16 @@ add_executable(obar_tray_icon_tests
 target_include_directories(obar_tray_icon_tests PRIVATE src)
 target_compile_options(obar_tray_icon_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME tray_icon COMMAND obar_tray_icon_tests)
+
+add_executable(obar_tray_icon_theme_tests
+  tests/unit/tray_icon_theme_test.cpp
+  src/services/tray/tray_icon_theme.cpp
+  src/services/tray/tray_state.cpp
+)
+target_include_directories(obar_tray_icon_theme_tests PRIVATE src)
+target_link_libraries(obar_tray_icon_theme_tests PRIVATE PkgConfig::LIBPNG)
+target_compile_options(obar_tray_icon_theme_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME tray_icon_theme COMMAND obar_tray_icon_theme_tests)
 
 add_executable(obar_workspace_actions_tests
   tests/unit/workspace_actions_test.cpp

@@ -387,7 +387,9 @@ void TrayService::publishItems() {
   next.reserve(items_.size());
   for (const auto& [key, item] : items_) {
     (void)key;
-    next.push_back(item);
+    if (isTrayItemVisible(item)) {
+      next.push_back(item);
+    }
   }
   if (next == snapshot_) {
     return;

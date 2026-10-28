@@ -33,6 +33,7 @@
             libpulseaudio
             tomlplusplus
             yyjson
+            libpng
             catch2
           ];
 

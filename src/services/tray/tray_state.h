@@ -44,6 +44,11 @@ struct TrayIcon {
   }
 };
 
+// The tray only publishes items that should occupy a slot. StatusNotifierItem
+// defines Passive as explicitly hidden by the host; Active and NeedsAttention
+// stay visible. An empty or unknown status is kept visible rather than guessed.
+[[nodiscard]] bool isTrayItemVisible(const TrayItem& item);
+
 // Compares everything that affects rendering; revision is deliberately ignored
 // so the service only bumps it when visible content changes.
 [[nodiscard]] bool trayItemContentEqual(const TrayItem& left, const TrayItem& right);
@@ -55,6 +60,11 @@ struct TrayIcon {
 // Converts ARGB32 network-order bytes (A, R, G, B) to straight RGBA bytes.
 // Returns an empty vector when the pixmap is unusable.
 [[nodiscard]] std::vector<std::uint8_t> argb32ToRgba(const TrayPixmap& pixmap);
+
+// Aspect-fits straight RGBA pixels into a transparent size x size square using
+// nearest-neighbour sampling. The destination is centered.
+[[nodiscard]] std::optional<TrayIcon> prepareRgbaIcon(const std::vector<std::uint8_t>& rgba,
+                                                      int width, int height, int size);
 
 // Aspect-fits the pixmap into a transparent size x size square using
 // nearest-neighbour sampling. The destination is centered.

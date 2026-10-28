@@ -37,9 +37,10 @@ Currently working:
   asynchronous sd-bus, with warning/critical colors and a fallback interval.
 - Media artist/title and playback state from MPRIS over asynchronous sd-bus,
   with paused opacity and UTF-8-aware truncation.
-- StatusNotifierItem tray icons from ARGB pixmaps, with left-click activation.
-  IconName-only items show a placeholder. The drawer, right-click DBusMenu
-  menus, icon-theme/SVG lookup, hover, and tooltips are deferred.
+- StatusNotifierItem tray icons from ARGB pixmaps or XDG icon-theme PNG
+  `IconName` lookup, with Passive items hidden and left-click activation.
+  Unresolved names show a visible neutral placeholder. The drawer, right-click
+  DBusMenu menus, SVG decoding, hover, and tooltips are deferred.
 
 Next up: custom commands, then the tray drawer and DBusMenu menus.
 Hot reload, volume click actions, tooltips, bandwidth rates, multi-output, and

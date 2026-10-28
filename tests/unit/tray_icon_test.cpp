@@ -103,15 +103,47 @@ int main() {
   }
 
   {
-    obar::TrayItem left;
-    left.key = "key";
-    left.revision = 1;
-    left.pixmaps.push_back(pixmap(1, 1, {0, 0, 0, 0}));
+    obar::TrayItem item;
+    item.status = "Active";
+    expect(obar::isTrayItemVisible(item), "Active item is visible");
+    item.status = "NeedsAttention";
+    expect(obar::isTrayItemVisible(item), "NeedsAttention item is visible");
+    item.status = "Passive";
+    expect(!obar::isTrayItemVisible(item), "Passive item is hidden");
+    item.status = "";
+    expect(obar::isTrayItemVisible(item), "empty status is kept visible");
+    item.status = "UnknownFutureValue";
+    expect(obar::isTrayItemVisible(item), "unknown status is kept visible");
+  }
+
+  {
+    const obar::TrayItem left;
     obar::TrayItem right = left;
-    right.revision = 9;
-    expect(obar::trayItemContentEqual(left, right), "content comparison ignores revision");
-    right.title = "changed";
-    expect(!obar::trayItemContentEqual(left, right), "content comparison sees title changes");
+    right.key = "key";
+    right.revision = 1;
+    right.pixmaps.push_back(pixmap(1, 1, {0, 0, 0, 0}));
+    obar::TrayItem changed = right;
+    changed.revision = 9;
+    expect(obar::trayItemContentEqual(right, changed), "content comparison ignores revision");
+    changed.title = "changed";
+    expect(!obar::trayItemContentEqual(right, changed), "content comparison sees title changes");
+  }
+
+  {
+    const std::vector<std::uint8_t> rgba = {255, 0, 0, 255, 0, 255, 0, 255};
+    const std::optional<obar::TrayIcon> icon = obar::prepareRgbaIcon(rgba, 2, 1, 2);
+    expect(icon.has_value(), "straight RGBA image scales to a square icon");
+    if (icon) {
+      expect(icon->valid(), "scaled RGBA icon is valid");
+      expect(icon->rgba[0] == 255 && icon->rgba[1] == 0 && icon->rgba[2] == 0 &&
+                 icon->rgba[3] == 255,
+             "RGBA scaling keeps the first pixel");
+      expect(icon->rgba[4] == 0 && icon->rgba[5] == 255 && icon->rgba[6] == 0 &&
+                 icon->rgba[7] == 255,
+             "RGBA scaling keeps the second pixel");
+    }
+    expect(!obar::prepareRgbaIcon({1, 2, 3}, 2, 2, 4).has_value(),
+           "short RGBA payload is rejected");
   }
 
   if (failures != 0) {

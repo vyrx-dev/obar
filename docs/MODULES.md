@@ -49,7 +49,7 @@ general-purpose group abstraction in v1.
 | `pulseaudio` | `volume` (`type = "volume"`) | libpulse against the PipeWire/PulseAudio server | Sink/server subscriptions with a 500 ms non-blocking mainloop pump; reconnect after failure | Scroll adjusts by the configured step; click actions deferred | Muted format; no tooltip; no per-application mixer |
 | `battery` | `battery` (`type = "battery"`) | UPower display device over asynchronous sd-bus | `PropertiesChanged` signals; 5 s fallback timer | Deferred; target is `~/Scripts/power-profile-menu` | Implemented: capacity/power/state, warning 20, critical 10, charging color; no tooltip or click yet |
 | `clock` | `clock` (`type = "clock"`) | System local time | Aligned to the next minute; no seconds | None in the current config | `format = "{:%H:%M}"`; `format_alt = "{:%a, %d %b %Y}"`; `tooltip = false` |
-| `tray` | `tray` (`type = "tray"`) | StatusNotifierItem over sd-bus; DBusMenu deferred | Event-driven SNI signals | Left click activates; right-click menus, hover, and tooltips deferred | Reduced v1: `icon_size = 12`; `spacing = 4`; `drawer = false` only; ARGB pixmaps; IconName-only items use a placeholder |
+| `tray` | `tray` (`type = "tray"`) | StatusNotifierItem over sd-bus; DBusMenu deferred | Event-driven SNI signals | Left click activates; right-click menus, hover, and tooltips deferred | Reduced v1: `icon_size = 12`; `spacing = 4`; `drawer = false` only; ARGB pixmaps or XDG hicolor PNG IconName; Passive items hidden; visible placeholder fallback |
 | `custom/expand` + `group/tray-drawer` | Deferred tray drawer | Internal tray drawer state | Deferred | Deferred | No separate `expand` widget and no generic group; drawer and 200 ms transition are later work |
 
 ## 3. Workspaces
@@ -234,12 +234,23 @@ Both stay as scripts in v1. Native replacements are later and optional.
   watcher or session bus is missing, the widget measures zero width and a
   timer retries; there is no crash or per-frame log spam.
 - Items are read asynchronously through one queued `org.freedesktop.DBus.Properties.GetAll`
-  at a time. `Id`, `Title`, `Status`, and `IconPixmap` are used. The largest
-  usable `a(iiay)` ARGB32 pixmap is aspect-fit into the configured icon size
-  with nearest-neighbour sampling and transparent centered padding.
-- Icons are rendered by a small GLES3 textured-quad renderer. Items that only
-  provide `IconName` (no usable pixmap) draw a neutral placeholder; icon-theme
-  and SVG lookup are deferred.
+  at a time. `Id`, `Title`, `Status`, `IconName`, and `IconPixmap` are used. The
+  largest usable `a(iiay)` ARGB32 pixmap is aspect-fit into the configured icon
+  size with nearest-neighbour sampling and transparent centered padding.
+- `Status = Passive` items are not published to the widget; Active,
+  NeedsAttention, and empty/unknown status values stay visible. The filter is
+  applied when properties are committed, so a live Passive transition removes
+  the item and its width immediately.
+- When no usable pixmap exists, `IconName` is resolved through
+  `$XDG_DATA_HOME/icons`, each `$XDG_DATA_DIRS/icons`, `~/.icons`,
+  `/run/current-system/sw/share/icons`, and `/usr/share/icons`. hicolor PNG
+  sizes nearest to `icon_size` (16/22/24/32/48/64/128) are preferred, and other
+  themes are only consulted when hicolor has no PNG. PNGs are decoded to
+  straight RGBA with libpng.
+- Icons are rendered by a small GLES3 textured-quad renderer, and decoded icons
+  are cached by item key, revision, and icon size. SVG decoding is not
+  implemented; an SVG-only or unresolvable `IconName` draws a visible neutral
+  placeholder.
 - Left click calls the item's asynchronous SNI `Activate`. The number of items
   determines the width (`n * icon_size + (n - 1) * spacing`); an empty tray
   takes no space.
@@ -251,7 +262,7 @@ Both stay as scripts in v1. Native replacements are later and optional.
   the 200 ms transition.
 - Right-click DBusMenu menus, including submenus, menu icons, checkboxes,
   keyboard navigation, and lazy menus.
-- Icon-theme lookup, SVG icons, and symbolic recoloring.
+- SVG icons and symbolic recoloring.
 - Hover states and tooltips.
 
 ### Why this is a deliberate simplification
@@ -279,9 +290,9 @@ feature.
 - If `org.kde.StatusNotifierWatcher` is unavailable, the reduced v1 hides the
   tray, logs the reason once, and retries. If an item registers after the bar
   starts, the watcher signal adds it without a restart.
-- SVG tray icons and icon-theme lookup are not implemented in the reduced v1;
-  only `IconPixmap` ARGB32 data is decoded. Items with only `IconName` show a
-  placeholder.
+- SVG tray icons are not decoded in the reduced v1. `IconName` resolves to PNGs
+  in XDG icon themes, but an SVG-only item shows a visible neutral placeholder.
+  Symbolic recoloring is also deferred.
 
 ## 7. System widgets
 
@@ -606,7 +617,7 @@ corners, vertical per-edge padding, and richer tooltip theming are later work.
 | Battery | Capacity, state, power rate, thresholds, warning/critical/charging colors | Click power menu, power tooltip, multiple batteries, charge limits |
 | Media | Artist/title, paused opacity, stopped hidden, max length 55, click/middle/right actions | Album art, title scrolling, player picker |
 | Custom widgets | `exec`, interval, JSON/plain, `{text}`, tooltip, class/state, signal refresh, clicks | Native screen-recording and last-updated widgets |
-| Tray | Reduced v1: ARGB icons, placeholder for IconName-only items, left-click activate, zero-width when absent | Drawer and chevron, DBusMenu/right-click menus, icon-theme/SVG lookup, hover, tooltips, pinning |
+| Tray | Reduced v1: ARGB or IconName PNG icons, Passive filtering, visible placeholder, left-click activate, zero-width when absent | Drawer and chevron, DBusMenu/right-click menus, SVG, hover, tooltips, pinning |
 | Tooltips | Basic tooltips for modules that request them | Rich multi-line/per-core tooltips and hover timing |
 | Config | One TOML file, explicit widget types, hot reload | GUI settings, migration tools |
 | Styling | Global colors and simple per-widget fields | Gradients, borders, radius engine, CSS compatibility |
@@ -622,7 +633,7 @@ corners, vertical per-edge padding, and richer tooltip theming are later work.
 | UPower availability | Medium | No battery or no UPower shows `--` tokens and logs once; multiple batteries are aggregated by the UPower display device. |
 | Audio server availability | Medium | No PulseAudio/PipeWire shows a disabled state and logs it. |
 | Tray DBusMenu complexity | High | Reduced v1 ships icons and activation only. Drawer/chevron and right-click DBusMenu menus including submenus are deferred and documented as known v1 limitations. |
-| Tray SVG and icon-theme icons | Medium | Only ARGB32 `IconPixmap` data is decoded in v1; IconName-only items show a placeholder. Icon-theme lookup, SVG, and symbolic recoloring are deferred. |
+| Tray SVG and icon-theme icons | Medium | ARGB32 `IconPixmap` and XDG hicolor PNG `IconName` data are decoded in v1; SVG-only or unresolvable names show a visible placeholder. SVG and symbolic recoloring are deferred. |
 | Custom script JSON compatibility | Medium | Only `text`, `tooltip`, and `class` are interpreted. Extra keys are ignored. |
 | Custom script signal target | Medium | Current scripts signal `waybar`; they must signal `obar` or use a configurable command. Documented in section 5. |
 | Niri IPC changes | Medium | Keep all niri details in one backend; widgets see a normalized workspace model. |
@@ -650,8 +661,9 @@ details are tracked by P-004. For the full target config in particular:
 - Custom formats use `{text}`; `{}` remains an accepted alias.
 - Clock `format_alt` is present but not bound to a click action, matching the
   absence of an explicit `on-click` in the current Waybar config.
-- The tray is a reduced v1: ARGB `IconPixmap` icons and left-click activation
-  only. The drawer, chevron, right-click DBusMenu menus, icon-theme/SVG lookup,
-  hover, and tooltips are deferred. There is no `expand` widget.
+- The tray is a reduced v1: ARGB `IconPixmap` or XDG hicolor PNG `IconName`
+  icons, Passive filtering, and left-click activation. The drawer, chevron,
+  right-click DBusMenu menus, SVG decoding, hover, and tooltips are deferred.
+  There is no `expand` widget.
 - Vertical per-edge padding is not modeled; CPU/temperature grouping uses the
   implemented horizontal per-edge `padding_left`/`padding_right` keys.
