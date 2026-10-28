@@ -95,7 +95,6 @@ add_wayland_protocol(
 set(OBAR_SOURCES
   src/app/main.cpp
   src/app/application.cpp
-  src/app/frame_timer.cpp
   src/bar/bar.cpp
   src/bar/bar_layout.cpp
   src/config/config.cpp

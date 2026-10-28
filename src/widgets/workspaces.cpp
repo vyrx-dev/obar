@@ -1,6 +1,5 @@
 #include "widgets/workspaces.h"
 
-#include <chrono>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -86,8 +85,7 @@ std::vector<WorkspacesWidget::Slot> WorkspacesWidget::computeSlots(TextRenderer&
     Slot slot;
     slot.workspace = workspace;
     slot.label = formatWorkspaceName(format_, workspace->name);
-    slot.text_width = text.measure(slot.label);
-    slot.width = workspace_layout::slotWidth(slot.text_width);
+    slot.width = workspace_layout::slotWidth(text.measure(slot.label));
     slot.x = x;
     x += slot.width;
     slots.push_back(std::move(slot));
@@ -95,42 +93,8 @@ std::vector<WorkspacesWidget::Slot> WorkspacesWidget::computeSlots(TextRenderer&
   return slots;
 }
 
-void WorkspacesWidget::syncAnimation(const std::vector<Slot>& slots) const {
-  const Slot* active = nullptr;
-  for (const Slot& slot : slots) {
-    if (slot.workspace->focused) {
-      active = &slot;
-      break;
-    }
-  }
-
-  std::string active_key;
-  if (active != nullptr) {
-    active_key = workspace_layout::identity(active->workspace->id, active->workspace->output,
-                                            active->workspace->name);
-  }
-
-  if (!has_layout_) {
-    has_layout_ = true;
-    active_key_ = std::move(active_key);
-    animating_ = false;
-    return;
-  }
-
-  if (active_key == active_key_) {
-    return;
-  }
-
-  active_key_ = std::move(active_key);
-  animating_ = active != nullptr;
-  if (animating_) {
-    animation_start_ = std::chrono::steady_clock::now();
-  }
-}
-
 float WorkspacesWidget::measure(TextRenderer& text) const {
   const std::vector<Slot> slots = computeSlots(text);
-  syncAnimation(slots);
   if (slots.empty()) {
     return 0.0F;
   }
@@ -145,7 +109,6 @@ void WorkspacesWidget::draw(const WidgetContext& context, float x) const {
 
   TextRenderer& text = context.text_renderer;
   const std::vector<Slot> slots = computeSlots(text);
-  syncAnimation(slots);
 
   const float baseline =
       text.verticallyCenteredBaseline(static_cast<float>(context.viewport_height));
@@ -160,14 +123,8 @@ void WorkspacesWidget::draw(const WidgetContext& context, float x) const {
   }
 
   if (active != nullptr && context.rect_renderer != nullptr) {
-    double progress = 1.0;
-    if (animating_) {
-      const auto now = std::chrono::steady_clock::now();
-      const double elapsed = std::chrono::duration<double>(now - animation_start_).count();
-      progress = workspace_layout::animationProgress(elapsed);
-    }
-    const workspace_layout::HighlightGeometry highlight = workspace_layout::highlightGeometry(
-        active->x, active->width, active->text_width, label_height, progress);
+    const workspace_layout::HighlightGeometry highlight =
+        workspace_layout::highlightGeometry(active->x, active->width, label_height);
     const float background_y =
         static_cast<float>(context.viewport_height) * 0.5F - highlight.height * 0.5F;
     context.rect_renderer->draw(x + highlight.x, background_y, highlight.width, highlight.height,
@@ -188,23 +145,6 @@ void WorkspacesWidget::draw(const WidgetContext& context, float x) const {
     text.draw(slot.label, x + slot.x + workspace_layout::textOffset(), baseline, color,
               context.viewport_width, context.viewport_height);
   }
-}
-
-bool WorkspacesWidget::animationActive() const {
-  return animating_;
-}
-
-bool WorkspacesWidget::tickAnimation() {
-  if (!animating_) {
-    return false;
-  }
-
-  const auto now = std::chrono::steady_clock::now();
-  const double elapsed = std::chrono::duration<double>(now - animation_start_).count();
-  if (workspace_layout::animationProgress(elapsed) >= 1.0) {
-    animating_ = false;
-  }
-  return true;
 }
 
 const Workspace* WorkspacesWidget::workspaceAt(float local_x, TextRenderer& text) const {

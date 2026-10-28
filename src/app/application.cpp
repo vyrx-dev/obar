@@ -255,16 +255,6 @@ bool Application::initialize() {
     return false;
   }
 
-  if (!frame_timer_.initialize([this] {
-        if (layout_ != nullptr) {
-          layout_->tickAnimation();
-        }
-        renderBar();
-      })) {
-    std::fprintf(stderr, "obar: workspace animation frames are disabled\n");
-  }
-  registerPollSource(&frame_timer_);
-
   bar_.setConfigureCallback(
       [this](std::uint32_t width, std::uint32_t height) { handleConfigure(width, height); });
   bar_.setClosedCallback([this] { running_ = false; });
@@ -476,11 +466,6 @@ void Application::renderBar() {
     std::fprintf(stderr, "obar: failed to present the bar frame\n");
     exit_code_ = 1;
     running_ = false;
-    return;
-  }
-
-  if (layout_ != nullptr && layout_->animationActive()) {
-    frame_timer_.request();
   }
 }
 
@@ -621,7 +606,6 @@ int Application::eventLoop() {
 }
 
 void Application::shutdown() {
-  frame_timer_.stop();
   layout_.reset();
   battery_.shutdown();
   volume_.shutdown();
@@ -633,7 +617,6 @@ void Application::shutdown() {
   }
   network_.shutdown();
   poll_sources_.clear();
-  frame_timer_.shutdown();
   text_renderer_.reset();
   rect_renderer_.reset();
   renderer_.reset();

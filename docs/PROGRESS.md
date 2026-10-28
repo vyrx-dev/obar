@@ -83,20 +83,17 @@ format-alt click toggling, bandwidth rates, the remaining modules,
 multi-output/fractional scaling, GL clipping/scissor, vertical per-edge
 padding and margins, and the settings UI remain deferred.
 
-Workspace stabilization and highlight expansion are **complete**. Every visible
-workspace owns a stable slot (`text width + 12px`) with zero gap and text at
-`slot_x + 6px`, so the 12px text-to-text gap and total module width do not depend
-on focus. Labels never move. The active highlight expands in place from a
-label-sized box (`text width` x `line height`, centered on its slot) to the full
-slot highlight (`slot width` x `line height + 6px`) over 160 ms with ease-out
-cubic. It does not slide between slots; the old highlight disappears
-immediately, and a focus change mid-animation restarts the new slot from the
-small size. The first layout is immediate at full size, and no active workspace
-draws no highlight. A generic one-shot `FrameTimer` `timerfd` is requested only
-while an animation is active, so idle has no 60 Hz wakeup. `Widget`/`BarLayout`
-expose animation hooks, and pure workspace-layout/animation helpers have unit
-tests covering expansion endpoints and unchanged slot x positions. The runnable
-example adds a literal CPU/temperature separator dot. No workspace
+Workspace stabilization and the animation removal are **complete**. Every
+visible workspace owns a stable slot (`text width + 12px`) with zero gap and text
+at `slot_x + 6px`, so the 12px text-to-text gap and total module width do not
+depend on focus. Labels never move. Workspace focus is immediate and static like
+Waybar: the active highlight is drawn at the focused workspace's full slot
+width x (`line height + 6px`), centered, in the same frame as the focus change.
+There is no expansion, easing, animation state, or widget animation hook, and no
+active workspace draws no highlight. The one-shot `FrameTimer` and the animation
+math were removed, so idle has no frame wakeup. Pure workspace-layout helpers
+have unit tests covering static full-slot geometry, the expected height,
+centering, containment, and focus-independent slot/text positions. No workspace
 names/order/backend changes; no focus/window changes were made during testing.
 
 On 2026-10-28 the user requested four corrections: (1) CPU and temperature
@@ -442,17 +439,14 @@ Done:
 - [x] Workspace stabilization: every visible workspace gets a stable slot of
       `text width + 2 * 6px` with zero gap and text at `slot_x + 6px`. Labels,
       total module width, and hit testing use the stable slots.
-- [x] Workspace highlight expansion: the active background expands in place
-      from `text width` x `line height` (centered) to `slot width` x
-      `line height + 6px` over 160 ms with ease-out cubic. It never slides
-      between slots; the old highlight disappears immediately. The first layout
-      is immediate at full size, and a mid-animation focus change restarts the
-      new slot from the small size. Added the pure `highlightGeometry` helper
-      and tests.
-- [x] Animation frames: added a generic one-shot non-blocking CLOEXEC
-      `FrameTimer` `PollSource`, `Widget`/`BarLayout` animation hooks, and
-      application wiring. A frame is requested only while an animation is
-      active; shutdown stops the timer before the layout is reset.
+- [x] Workspace static highlight (2026-10-29): removed the 160 ms in-place
+      expansion, easing, animation state, and widget animation hooks. The active
+      background is drawn immediately at the full slot width x
+      `line height + 6px`, centered, with no transition. Stable slots and text
+      positions remain, and `highlightGeometry` is now static.
+- [x] Frame timer removal: deleted the generic one-shot non-blocking CLOEXEC
+      `FrameTimer` `PollSource`, its application wiring, and its CMake entry.
+      Widgets no longer expose animation hooks, so idle has no frame wakeup.
 - [x] CPU/temperature visual grouping: added per-edge
       `padding_left`/`padding_right` to `WidgetConfig` and `BarLayout::Item`,
       kept `padding` as a both-sides shorthand, removed the example separator
@@ -467,14 +461,13 @@ Done:
 - [x] CPU/temperature separator (superseded by the grouping item above): the
       runnable example used `format = "cpu {usage}% ·"` and docs noted that
       literal separators are just format text, not a new widget type.
-- [x] Workspace stabilization verified: build, `ctest` (13 tests, including
-      stable slots, the 12px text gap, expansion endpoints, a fixed highlight
-      center, and unchanged slot x positions), and
-      `clang-format --dry-run --Werror` on changed files. A 3-second live niri
-      smoke run exited 0 with no new errors. An idle check showed the frame
-      timerfd disarmed and zero CPU ticks over four idle seconds. Live workspace
-      switching and visual smoothness were not exercised because that would
-      change the user's focus/windows.
+- [x] Workspace static highlight verified (2026-10-29): build, `ctest`
+      (13 tests, including stable slots, the 12px text gap, full-slot highlight
+      width, padded height, centering, containment, and focus-independent
+      slot/text positions), `clang-format` on the changed C++ files,
+      `git diff --check`, and a 3-second `./build/obar -c examples/obar.toml`
+      smoke that did not change focus/windows. Live workspace switching was not
+      exercised because that would change the user's focus/windows.
 
 Not done yet:
 
@@ -826,7 +819,7 @@ expected timer wakeups; strace shows the process blocked in `poll`.
 
 - [ ] Implement per-module next-deadline scheduling with a shared timerfd.
 - [ ] Mark regions/widgets dirty; redraw only dirty content where practical.
-- [ ] Redraw immediately on state change, input, and animation frames only.
+- [ ] Redraw immediately on state change, input, and due timers only.
 - [ ] Do not redraw when the computed text and style are unchanged.
 - [ ] Add tests for deadline coalescing and dirty propagation.
 
@@ -1160,8 +1153,8 @@ tooltips remain pending.** Steps 1A, 1B (including the hardening fixes), 1C, 1D
 config plus bar layout plus the 1F fixes), 1G (pointer input plus workspace
 click/scroll), niri workspaces, the clock, the system core, the system widgets,
 the volume widget, the battery widget, the spacing/layout fix, the workspace
-highlight expansion correction, and the CPU/temperature grouping correction are
-complete.
+stabilization and animation removal, and the CPU/temperature grouping
+correction are complete.
 
 Niri workspaces verified: configure/build, `ctest` (7 tests), and a 3-second
 live niri smoke run that exited 0. Focus/window-changing niri actions were not
@@ -1204,13 +1197,14 @@ that exited 0 with no new errors and no focus/window changes. No screenshot
 pixel measurement was taken, so the exact 6px gap is verified by the config and
 layout math plus the smoke run, not by a live visual capture.
 
-Workspace highlight expansion verified: configure/build, `ctest` (13 tests,
-including expansion start/end geometry, a fixed highlight center, and unchanged
-slot x positions), `clang-format --dry-run --Werror` on the changed files, and
-a 3-second live niri smoke run of `examples/obar.toml` that exited 0 with no new
-errors and no focus/window changes. Live visual smoothness was not exercised
-because the user's session was left untouched; the expansion math is covered by
-unit tests. At that time the example still had the CPU/temperature separator dot, which the later grouping correction removed.
+Workspace static highlight verified (2026-10-29): configure/build, `ctest`
+(13 tests, including full-slot highlight geometry, the padded height, a fixed
+center, containment, and unchanged slot/text positions), `clang-format` on the
+changed C++ files, `git diff --check`, and a 3-second
+`./build/obar -c examples/obar.toml` smoke that did not change focus/windows.
+Live workspace switching was not exercised because the user's session was left
+untouched; the static geometry is covered by unit tests. The earlier 160 ms
+expansion was removed at the user's request.
 
 Arbitrary workspace command strings, network click/tooltips/bandwidth/fallbacks,
 hot reload, the remaining modules, tray, multi-output, fractional scaling, GL
@@ -1266,6 +1260,16 @@ requirements change.
 
 ## Changelog of this file
 
+- 2026-10-29: Completed the workspace animation removal. Deleted the 160 ms
+  in-place highlight expansion, animation state and widget hooks, animation math
+  (`easeOutCubic`, `animationProgress`, `interpolate`, and the unused
+  `identity`), and the generic `FrameTimer` plus its CMake/application wiring.
+  The active background is now static at the full slot geometry (slot x/width,
+  `line height + 6px`, centered); stable slot widths and text positions stay.
+  Tests now assert full-slot width, height, centering, containment, and
+  focus-independent slot/text positions. Verified build, `ctest` (13/13),
+  `clang-format`, `git diff --check`, and a 3-second smoke without changing
+  focus/windows. No push.
 - 2026-10-28: Completed volume scroll direction inversion. Added the pure
   `volumeScrollDirection` helper in `services/audio/volume_state` (Wayland
   negative vertical axis = scroll up -> +1, positive axis = scroll down -> -1,
@@ -1294,8 +1298,9 @@ requirements change.
   cleared input while dragging, nearest-edge detection, ghost preview, JSON
   persistence), tray v1 scope, and the chosen Option A in-bar menu. No code
   changed in this documentation step; HEAD `f5380b2`, tests 13/13.
-- 2026-10-27: Completed the workspace highlight expansion correction. The
-  active highlight no longer slides horizontally between slots. It expands in
+- 2026-10-27: Completed the workspace highlight expansion correction
+  (superseded by the 2026-10-29 animation removal; focus is now static). The
+  active highlight no longer slides horizontally between slots. It expanded in
   place from the label text width x line height (centered) to the full slot
   width x (line height + 6px) over 160 ms with ease-out cubic. Old highlights
   disappear immediately; stable slot widths, text positions, hit boxes, and

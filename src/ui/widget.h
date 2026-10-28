@@ -44,12 +44,6 @@ public:
     (void)text;
     return false;
   }
-  [[nodiscard]] virtual bool animationActive() const {
-    return false;
-  }
-  virtual bool tickAnimation() {
-    return false;
-  }
 };
 
 } // namespace obar

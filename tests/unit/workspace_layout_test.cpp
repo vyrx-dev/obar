@@ -1,7 +1,5 @@
 #include <cmath>
-#include <cstdint>
 #include <cstdio>
-#include <string>
 #include <vector>
 
 #include "widgets/workspace_layout.h"
@@ -66,42 +64,26 @@ int main() {
              "changing the active workspace does not move any slot x position");
       expect(near(first[index].width, second[index].width),
              "changing the active workspace does not resize any slot");
+      expect(near(first[index].x + layout::textOffset(), second[index].x + layout::textOffset()),
+             "changing the active workspace does not move any label");
     }
   }
 
   {
     const float slot_x = 22.0F;
     const float slot_width = 32.0F;
-    const float text_width = 20.0F;
     const float line_height = 8.0F;
-    const float slot_center = slot_x + slot_width * 0.5F;
 
-    const layout::HighlightGeometry start =
-        layout::highlightGeometry(slot_x, slot_width, text_width, line_height, 0.0);
-    expect(near(start.width, text_width), "highlight starts at the label text width");
-    expect(near(start.height, line_height), "highlight starts at the label line height");
-    expect(near(start.x, slot_x + layout::kPaddingX),
-           "start highlight is centered on the label text offset");
-    expect(near(start.x + start.width * 0.5, slot_center),
-           "start highlight is centered in its own slot");
-
-    const layout::HighlightGeometry end =
-        layout::highlightGeometry(slot_x, slot_width, text_width, line_height, 1.0);
-    expect(near(end.width, slot_width), "highlight ends at the full slot width");
-    expect(near(end.height, line_height + 2.0F * layout::kPaddingY),
-           "highlight ends at the padded slot height");
-    expect(near(end.x, slot_x), "highlight ends at the slot left edge");
-    expect(near(end.x + end.width * 0.5, start.x + start.width * 0.5),
-           "highlight center does not move horizontally while expanding");
-
-    const layout::HighlightGeometry middle =
-        layout::highlightGeometry(slot_x, slot_width, text_width, line_height, 0.5);
-    expect(middle.width > start.width && middle.width < end.width,
-           "highlight width expands monotonically");
-    expect(middle.height > start.height && middle.height < end.height,
-           "highlight height expands monotonically");
-    expect(near(middle.x + middle.width * 0.5, slot_center),
-           "mid-expansion highlight stays centered on the same slot");
+    const layout::HighlightGeometry highlight =
+        layout::highlightGeometry(slot_x, slot_width, line_height);
+    expect(near(highlight.width, slot_width), "highlight fills the full slot width");
+    expect(near(highlight.height, line_height + 2.0F * layout::kPaddingY),
+           "highlight uses the padded line height");
+    expect(near(highlight.x, slot_x), "highlight starts at the slot left edge");
+    expect(near(highlight.x + highlight.width, slot_x + slot_width),
+           "highlight ends at the slot right edge");
+    expect(near(highlight.x + highlight.width * 0.5, slot_x + slot_width * 0.5),
+           "highlight is centered in its slot");
   }
 
   {
@@ -110,48 +92,25 @@ int main() {
     const float line_height = 8.0F;
     for (std::size_t index = 0; index < slots.size(); ++index) {
       const layout::SlotGeometry& slot = slots[index];
-      const layout::HighlightGeometry start =
-          layout::highlightGeometry(slot.x, slot.width, widths[index], line_height, 0.0);
-      const layout::HighlightGeometry end =
-          layout::highlightGeometry(slot.x, slot.width, widths[index], line_height, 1.0);
-      expect(start.x >= slot.x && start.x + start.width <= slot.x + slot.width,
-             "the small highlight starts inside its own slot");
-      expect(near(end.x, slot.x) && near(end.width, slot.width),
-             "each slot expands to its own full highlight, not a neighbor's");
-      expect(near(start.x + start.width * 0.5, end.x + end.width * 0.5),
-             "the highlight expands in place without sliding");
+      const layout::HighlightGeometry highlight =
+          layout::highlightGeometry(slot.x, slot.width, line_height);
+      expect(near(highlight.x, slot.x) && near(highlight.width, slot.width),
+             "each active highlight equals its own full slot, not a neighbor's");
+      expect(highlight.x >= slot.x && highlight.x + highlight.width <= slot.x + slot.width,
+             "the highlight stays within its own slot");
+      expect(near(highlight.x + highlight.width * 0.5, slot.x + slot.width * 0.5),
+             "the highlight is centered on its own slot");
+
+      const float text_start = slot.x + layout::textOffset();
+      const float text_end = text_start + widths[index];
+      expect(text_start >= slot.x && text_end <= slot.x + slot.width,
+             "the label stays inside its slot");
+      expect(near(text_start - slot.x, layout::textOffset()),
+             "the label keeps a fixed left offset");
+      expect(near(slot.x + slot.width - text_end, layout::textOffset()),
+             "the label keeps a fixed right offset");
     }
-
-    const layout::HighlightGeometry first_start =
-        layout::highlightGeometry(slots[0].x, slots[0].width, widths[0], line_height, 0.0);
-    const layout::HighlightGeometry second_start =
-        layout::highlightGeometry(slots[1].x, slots[1].width, widths[1], line_height, 0.0);
-    expect(!near(first_start.x, second_start.x),
-           "a new active slot restarts at its own x position, not the old slot");
   }
-
-  expect(layout::identity(42, "DP-1", "one") == "42", "nonzero id is the stable identity");
-  expect(layout::identity(0, "DP-1", "one") != layout::identity(0, "DP-1", "two"),
-         "output plus name distinguishes workspaces without ids");
-  expect(layout::identity(0, "DP-1", "one") != layout::identity(0, "HDMI-1", "one"),
-         "output distinguishes same-named workspaces without ids");
-
-  expect(near(layout::easeOutCubic(0.0), 0.0), "ease-out starts at zero");
-  expect(near(layout::easeOutCubic(1.0), 1.0), "ease-out ends at one");
-  expect(near(layout::easeOutCubic(0.5), 0.875), "ease-out midpoint");
-  expect(layout::easeOutCubic(0.25) < layout::easeOutCubic(0.5), "ease-out is monotonic");
-
-  expect(near(layout::animationProgress(-1.0), 0.0), "negative elapsed clamps to zero");
-  expect(near(layout::animationProgress(0.0), 0.0), "zero elapsed starts the animation");
-  expect(near(layout::animationProgress(layout::kAnimationDurationSeconds), 1.0),
-         "full duration completes the animation");
-  expect(near(layout::animationProgress(layout::kAnimationDurationSeconds * 2.0), 1.0),
-         "overshoot clamps to complete");
-
-  expect(near(layout::interpolate(10.0F, 30.0F, 0.0), 10.0), "interpolation starts at from");
-  expect(near(layout::interpolate(10.0F, 30.0F, 1.0), 30.0), "interpolation ends at to");
-  expect(near(layout::interpolate(0.0F, 100.0F, layout::easeOutCubic(0.5)), 87.5),
-         "eased midpoint interpolation");
 
   if (failures != 0) {
     std::fprintf(stderr, "%d workspace layout test(s) failed\n", failures);

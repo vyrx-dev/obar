@@ -25,13 +25,13 @@ backend, the clock format/service/widget, the CPU/temperature/memory/disk
 widgets, and the libpulse volume service/widget with their config and
 application wiring. The Waybar spacing/layout fix is complete: it adds
 `edge_padding` plus per-widget horizontal `padding`/`margin`, and removes the
-hardcoded 8px edge inset. The workspace stabilization/highlight-animation step
-is also complete: every visible workspace owns a stable padded slot and labels
-never move on focus changes. The active highlight expands in place from the
-label text width x line height, centered in its slot, to the full slot width x
-(line height + 6px) over 160 ms with ease-out cubic. It never slides between
-slots; the old highlight disappears immediately on a focus change. The one-shot
-frame timer is disarmed at idle.**
+hardcoded 8px edge inset. The workspace stabilization step is also complete:
+every visible workspace owns a stable padded slot and labels never move on
+focus changes. Workspace focus is immediate and static, like Waybar: the active
+highlight is drawn at the full slot width x (line height + 6px), centered, in
+the same frame as the focus change. There is no expansion, easing, animation
+state, widget animation hook, or frame timer. The generic one-shot `FrameTimer`
+was removed, so idle has no frame wakeup.**
 The Nix dev shell, CMake skeleton, protocol generation, and a Wayland
 layer-shell bar now exist. The bar connects to Wayland, creates one
 bottom-anchored 28px layer surface on the top layer with an exclusive zone, and
@@ -324,7 +324,7 @@ obar/
 ├── protocols/              # layer-shell, fractional-scale, viewporter, xdg-shell XML
 ├── nix/                    # package.nix, dev-shell.nix
 ├── src/
-│   ├── app/                # main, application, event_loop, poll_source, timer_queue, frame_timer
+│   ├── app/                # main, application, event_loop, poll_source, timer_queue
 │   ├── platform/wayland/   # connection, registry, output, layer_surface,
 │   │                       # popup, seat, egl_surface
 │   ├── render/             # renderer, draw_list, texture_cache, shaders/
@@ -397,8 +397,8 @@ covers only remaining per-widget tokens and validation details.
 
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
 workspaces, the clock, the CPU/temperature/memory/disk system widgets, the
-volume widget, the battery widget, the Waybar spacing/layout fix, and the
-workspace stabilization/highlight expansion correction are complete.** The
+volume widget, the battery widget, the Waybar spacing/layout fix, the workspace
+stabilization fix, and the workspace animation removal are complete.** The
 immediate user-reported corrections are, in order:
 
 1. Update `CONTEXT.md`/`PROGRESS.md` (this change).
@@ -698,6 +698,25 @@ authoritative detailed plan and are not renumbered here.
 
 ## Session log
 
+- 2026-10-29 — Workspace animation removal — status: complete. Removed the
+  160 ms in-place highlight expansion and the one-shot `FrameTimer` after the
+  user asked for Waybar-like immediacy. The active background is now drawn
+  immediately at the full slot geometry (slot x/width, height = line height +
+  2 * 3px, vertically centered), with no animation state, easing, progress
+  helpers, or widget animation hooks. Stable slot widths and text positions
+  remain. Removed `WorkspacesWidget::{animating_, animation_start_, active_key_,
+  has_layout_, syncAnimation, animationActive, tickAnimation}`,
+  `Widget::{animationActive, tickAnimation}`, `BarLayout` animation forwarding,
+  and `src/app/frame_timer.{h,cpp}` plus its CMake/application wiring.
+  `highlightGeometry` is now static, and `identity`, `easeOutCubic`,
+  `animationProgress`, and `interpolate` were removed as unused. Updated tests
+  to assert full-slot width, expected height, centering, containment, and
+  focus-independent slot/text positions. Updated CONTEXT, PROGRESS,
+  ARCHITECTURE, and README to remove the animation claims. Verified
+  configure/build, `ctest` (13/13), clang-format on the changed C++ files,
+  `git diff --check`, and a 3-second `./build/obar -c examples/obar.toml` smoke
+  without changing focus/windows. No push.
+
 - 2026-10-28 — Transient volume `--` — status: complete. The label flashed
   `--` from two sources: `VolumeSnapshot` defaulted to unavailable, so the
   widget rendered `--` from launch until the first sink sample; and
@@ -770,7 +789,8 @@ authoritative detailed plan and are not renumbered here.
   Option A is chosen but unimplemented. No code changed in this documentation
   step; HEAD remains `f5380b2`, tests 13/13, tree only has untracked `omarchy/`.
 
-- 2026-10-27 — Workspace highlight expansion — status: complete. Corrected the
+- 2026-10-27 — Workspace highlight expansion — status: complete (superseded by
+  the 2026-10-29 animation removal; focus is now static). Corrected the
   previous animation: the active highlight no longer slides horizontally
   between slots. It now expands in place from a label-sized highlight (text
   width x line height, centered on its slot) to the full slot highlight (slot
@@ -791,7 +811,8 @@ authoritative detailed plan and are not renumbered here.
   unit tests.
 
 - 2026-10-27 — Workspace stabilization + highlight animation — status:
-  complete (superseded by the expansion correction above). Every visible
+  complete (superseded by the expansion correction and later animation
+  removal; the static slots remain). Every visible
   workspace now owns a stable slot (`text width + 12px`)
   with no gap and text at `slot_x + 6px`, so the 12px text-to-text gap and the
   module width no longer depend on focus. Text positions are fixed; only the

@@ -11,8 +11,8 @@ the implementation we intend to build, not a framework for future products.
   process. The only extra threads/processes are the single sampler thread and
   short-lived child processes for configured commands.
 - **Event-driven.** The main loop blocks in `poll`. Redraws happen on state
-  change, input, configuration reload, or an active animation. There is no idle
-  frame loop.
+  change, input, configuration reload, or a due timer. There is no idle frame
+  loop and no animation frame source; workspace focus is immediate.
 - **No toolkit.** No GTK, Qt, QML, JavaScript engine, web view, Pango, or Cairo.
   Wayland, EGL/GLES, FreeType/HarfBuzz, and small support libraries are the
   stack.
@@ -59,7 +59,6 @@ obar/
 │   ├── app/
 │   │   ├── application.{h,cpp}
 │   │   ├── event_loop.{h,cpp}
-│   │   ├── frame_timer.{h,cpp}
 │   │   ├── poll_source.h
 │   │   └── timer_queue.{h,cpp}
 │   ├── platform/
@@ -191,7 +190,6 @@ plugin API.
 | --- | --- | --- | --- |
 | Wayland | `wl_display_get_fd()` | `POLLIN` | `wl_display_prepare_read` / flush / poll / read / dispatch |
 | Timers | one `timerfd` | `POLLIN` | Earliest deadline; all due timers dispatched in one wake |
-| Animation frames | one-shot `timerfd` | `POLLIN` | ~16 ms tick requested only while a widget animation is active; disarmed at idle |
 | Config watch | `inotify` fd | `POLLIN` | Watch config file and parent directory; debounce reload |
 | D-Bus | `sd_bus_get_fd()` | from `sd_bus_get_events()` | `sd_bus_process`; async calls, no blocking method calls |
 | Niri IPC | event-stream socket | `POLLIN/HUP/ERR` | Persistent socket; reconnect with backoff |
@@ -213,13 +211,10 @@ polled. The audio service is separate from the widget timer queue: libpulse's
 mainloop does not expose its descriptors through `PollSource`, so a dedicated
 500 ms non-blocking `timerfd` drives the pump and retries failed connections.
 
-Animations use a separate one-shot `FrameTimer` source. It is a non-blocking,
-close-on-exec `timerfd`; `request()` arms the next ~16 ms tick, `stop()` disarms
-it, and `dispatch()` reads the expiration before invoking the frame callback.
-The application requests a frame after a render only when
-`BarLayout::animationActive()` is true, and the callback ticks the layout and
-re-renders. When no animation is active the timer is disarmed, so idle has no
-60 Hz wakeup. Animations are widget-owned state, not a global render loop.
+There is no animation frame source and no generic frame timer. Workspace focus
+changes draw the new active highlight immediately at its final slot size, so
+there is nothing to tick between state changes. The bar therefore has no
+60 Hz wakeup and no idle frame loop.
 
 ### 3.3 Sampler thread
 
@@ -366,16 +361,15 @@ between frames; per-frame heap allocation is avoided in steady state.
 
 ### 5.4 Damage, redraw, and frame callbacks
 
-- Each bar surface has a dirty flag and an optional animation state. Data
-  changes, input, config reload, and scale changes set dirty.
+- Each bar surface has a dirty flag. Data changes, input, config reload, and
+  scale changes set dirty.
 - v1 damages the full surface and clears it before painting. Dirty-rectangle
   unions are a later optimization, accepted only after profiling.
 - On a dirty frame: acquire the EGL context, render the draw list, damage the
   buffer, commit, then swap. Static changes commit once and stop.
-- A one-shot `FrameTimer` tick is requested only while an animation is active
-  and drives the next frame. When the animation ends, the timer is disarmed and
-  no frame is pending. There is no unconditional `while (running) { render(); }`
-  and no idle 60 Hz timer.
+- No animation frame is requested. Workspace focus changes are drawn once at
+  their final static geometry. There is no unconditional
+  `while (running) { render(); }` and no idle 60 Hz timer.
 - Tooltip/drawer/menu surfaces have independent dirty tracking and are not
   rendered when hidden.
 
@@ -415,7 +409,6 @@ scene graph or generic control layer.
 | `update` | Consume a service snapshot; mark dirty only on change |
 | `draw` | Append rects/quads/text to the draw list |
 | `input` | Hit-test and handle click/scroll; return handled |
-| `animate` | Report whether a frame is needed and advance widget animation state |
 
 Rules:
 
@@ -457,14 +450,13 @@ Rules:
   12px text-to-text gap. The first slot starts at x=0, so the module is flush
   left. Total width reserves padding for every workspace, including inactive
   ones, and hit testing uses the full slot bounds.
-- The active workspace background expands in place; it never slides between
-  slots. It starts at the label text width x line height, centered on its slot,
-  and grows to the full slot width x (label height plus `2 * 3px`) over 160 ms
-  with an ease-out cubic curve. The old highlight disappears immediately on a
-  focus change, and a focus change during an animation restarts the new slot
-  from the small size. The first layout is immediate at full size, and no
-  active workspace draws no highlight. Text positions and total module width
-  never depend on the highlight.
+- The active workspace background is static and immediate. It is drawn at the
+  focused workspace's full slot geometry: slot `x`/width, height = label line
+  height plus `2 * 3px`, vertically centered. It never slides, expands, or
+  eases between slots, matching Waybar's instant focus feedback. A focus change
+  draws the new highlight at full size in the same frame; with no active
+  workspace, no highlight is drawn. Text positions and total module width never
+  depend on the highlight.
 
 ### 7.3 Style, state tokens, and tooltips
 
@@ -711,9 +703,10 @@ Validation and reload:
 - Custom-command JSON parsing, size limits, and malformed input.
 - Text layout keys, glyph cache invalidation, and measurement stability.
 - Bar layout: section spacing, center collision, hidden widgets, scale changes.
-- Workspace layout and animation math: stable slot widths, the 12px
-  text-to-text gap, expansion start/end geometry, a fixed highlight center, and
-  unchanged slot x positions. These helpers do not require EGL/Wayland.
+- Workspace layout and highlight math: stable slot widths, the 12px
+  text-to-text gap, full-slot static highlight geometry, a centered highlight,
+  and slot/text positions that do not depend on focus. These helpers do not
+  require EGL/Wayland.
 - Compositor event parsing using recorded JSON/IPC fixtures, including niri
   workspace/window events, snapshot mapping, and request/reply strings.
 
