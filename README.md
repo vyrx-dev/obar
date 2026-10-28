@@ -92,8 +92,9 @@ reads the UPower display device and accepts `format`, `format_charging`,
 `critical_threshold` (default 10); battery click actions and tooltips are not
 implemented yet. The runnable example is
 [`examples/obar.toml`](examples/obar.toml);
-[`examples/full.toml`](examples/full.toml) documents the target module set and
-is not accepted until the remaining widgets land.
+[`examples/full.toml`](examples/full.toml) documents the full target module set,
+is runnable with the current binary, and keeps unsupported target fields as
+"target-only, deferred" comments.
 
 ## Goals
 
@@ -124,7 +125,7 @@ is not accepted until the remaining widgets land.
 | [`docs/PROGRESS.md`](docs/PROGRESS.md) | Small, ordered implementation steps and current status |
 | [`docs/CONTEXT.md`](docs/CONTEXT.md) | Handoff/state file and immediate next step |
 | [`examples/obar.toml`](examples/obar.toml) | Runnable example using the currently accepted workspaces, system, network, volume, battery, and clock widgets |
-| [`examples/full.toml`](examples/full.toml) | Target module-set configuration; not accepted until the remaining widgets land |
+| [`examples/full.toml`](examples/full.toml) | Runnable target module-set configuration; unsupported target widgets and keys are labeled deferred comments |
 
 ## License
 

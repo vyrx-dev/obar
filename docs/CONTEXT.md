@@ -16,6 +16,19 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 
 ## 2. Current status
 
+**COMPLETE (2026-10-29): `examples/full.toml` is runnable.** The checked-in
+target config now loads and runs with the current binary. Only implemented
+widget types and accepted keys are active: workspaces, media, cpu, temperature,
+memory, disk, network, volume, battery, clock, and tray. The two custom widgets
+(`screenrecording`, `last-updated`), per-widget `click`/`tooltip`, per-widget
+colors/weights, tooltip formats, volume `device`, and the tray drawer/menu keys
+remain as adjacent "target-only, deferred" comments. The volume widget stays in
+`modules_right` with `type`, `format`, `format_muted`, and `scroll_step`; the
+tray keeps v1 `type`/`icon_size`/`spacing`/`drawer = false`/`padding`. A config
+test now asserts `examples/full.toml` parses and keeps volume and tray active.
+Verified with build, `ctest` 16/16, clang-format, `git diff --check`, and a
+3-second smoke run that reached EGL/GLES with no `unknown key` error.
+
 As of 2026-10-29: **research and design are complete; steps 1A, 1B, 1C, 1D,
 1E, 1F, and 1G plus niri workspaces, the clock, the system widgets, the
 volume widget, and the media/MPRIS v1 widget are complete, including the 1B
@@ -277,7 +290,7 @@ Documents that exist:
 - `docs/MODULES.md` — Waybar-to-obar mapping, data sources, tokens, behavior.
 - `docs/PROGRESS.md` — ordered phases, gates, status log, next action.
 - `examples/obar.toml` — runnable example using the accepted workspaces, media, system, network, volume, battery, and clock widgets.
-- `examples/full.toml` — target module-set config; not accepted until the remaining widgets land.
+- `examples/full.toml` — runnable target module-set config; unsupported target widgets and keys are labeled "target-only, deferred" comments.
 - `docs/CONTEXT.md` — this handoff/state file.
 
 `PROGRESS.md` is authoritative for phase details and measurement gates. This
@@ -751,6 +764,32 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-29 — Runnable `examples/full.toml` — status: complete. HEAD
+  `d7a130e` before this step, tests 16/16, tree clean except untracked
+  `omarchy/`. Rewrote the target config so it parses with the current binary:
+  removed the `screenrecording`/`last-updated` module references and converted
+  both `[widget.*]` blocks, plus every unsupported per-widget key, into clearly
+  labeled "target-only, deferred" comments. Active keys are now limited to the
+  accepted schema: workspaces keeps `click`/`scroll_*`; media keeps formats and
+  `max_length`; cpu/temperature keep thresholds and per-edge padding; network
+  keeps the three formats; volume keeps `format`/`format_muted`/`scroll_step`
+  and stays in `modules_right`; battery keeps formats/thresholds; clock keeps
+  `format`/`format_alt`/`tooltip = false`; tray keeps
+  `icon_size`/`spacing`/`drawer = false`. Added a `full.toml` check to the config
+  test (still one `config` CTest target) asserting it parses, defers the custom
+  widgets, and keeps the volume and tray widgets active. Verified configure/
+  build, `ctest` 16/16, clang-format on the changed test, `git diff --check`,
+  and a 3-second `./build/obar -c examples/full.toml` run that printed EGL/GLES
+  initialization and exited 124 only from the timeout; no `unknown key` line.
+  Deferred keys remain documented in the file: custom widget
+  `type`/`exec`/`interval`/`return_type`/`signal`/`format`/`tooltip`/`click`/
+  colors/weights; workspaces per-widget colors; media click/opacity/color/
+  weight; cpu/temperature critical color, click, tooltip, color, weight;
+  memory/disk/network tooltip formats, click, color, weight; volume `device`,
+  click/right-click, tooltip format, color, weight; battery warning/critical/
+  charging colors, tooltip formats, click, color, weight; clock color/weight;
+  tray drawer/menu/hide-passive/right-click keys. No push.
 
 - 2026-10-29 — Reduced tray v1 — status: complete. HEAD `86ed664`, tests
   16/16 after adding the tray test, tree clean except untracked `omarchy/`.

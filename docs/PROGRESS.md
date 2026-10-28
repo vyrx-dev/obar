@@ -25,6 +25,21 @@ criteria are both satisfied.
 
 ## Current status
 
+**COMPLETE (2026-10-29): `examples/full.toml` is runnable.** The target config
+now loads and runs with the current binary. Active keys are limited to the
+implemented schema across workspaces, media, cpu, temperature, memory, disk,
+network, volume, battery, clock, and tray. The two custom widgets
+(`screenrecording`, `last-updated`) and unsupported target keys remain as
+labeled "target-only, deferred" comments: per-widget
+`click`/`tooltip`, colors/weights, tooltip formats, volume `device`, paused
+opacity, and the tray drawer/DBusMenu/menu keys. The volume widget stays in
+`modules_right` with `type`, `format`, `format_muted`, and `scroll_step`. Added
+a regression assertion that `examples/full.toml` parses, defers the custom
+widgets, and keeps volume and tray active. Verified with build, `ctest` 16/16,
+clang-format, `git diff --check`, and a 3-second smoke run that reached
+EGL/GLES initialization without an `unknown key` error (exit 124 from the
+timeout).
+
 **COMPLETE (2026-10-29): reduced tray v1.** HEAD `86ed664`, tests 16/16 after
 adding the tray test, tree clean except untracked `omarchy/`. This step adds an
 asynchronous session-bus `TrayService`: host registration with an existing
@@ -84,8 +99,11 @@ Step 1F adds strict TOML configuration and a config-driven bar layout:
 left/center/right sections from named module lists with configured spacing, and
 the application uses configured geometry, colors, font, and network interval.
 The runnable `examples/obar.toml` now uses workspaces, cpu, temperature,
-memory, disk, network, volume, and clock; the full target module set is preserved in
-`examples/full.toml` and is not accepted until the remaining widgets land.
+memory, disk, network, volume, and clock; the full target module set lives in
+`examples/full.toml`, which now also parses and runs. Its unsupported target
+fields (custom widgets plus per-widget clicks, tooltips, colors/weights, tooltip
+formats, volume `device`, and drawer/menu keys) remain as "target-only,
+deferred" comments until those features land.
 The 1F fixes add service gating (workspace and network services are
 initialized/registered only when a referenced module uses them), the minimum
 configured network interval across referenced network widgets,
@@ -243,6 +261,10 @@ Done:
 - [x] [`examples/obar.toml`](../examples/obar.toml) now exists as the runnable
       configuration, with the target module set in
       [`examples/full.toml`](../examples/full.toml).
+- [x] `examples/full.toml` is runnable (2026-10-29): active keys match the
+      current parser, the custom widgets and unsupported per-widget keys are
+      preserved as "target-only, deferred" comments, volume stays in
+      `modules_right`, and a config assertion covers parsing plus volume/tray.
 - [x] [`CONTEXT.md`](CONTEXT.md) now exists as the implementation handoff and
       state file.
 - [x] `LICENSE` is MIT (copyright 2026 vyrx-dev).

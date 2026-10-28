@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -855,6 +856,33 @@ padding = 4
       expect(temperature != result.config->widgets.end() && temperature->second.padding_left == 3 &&
                  temperature->second.padding_right == 6 && temperature->second.margin_right == 2,
              "example temperature uses grouped per-edge spacing");
+    }
+  }
+
+  {
+    const std::string path = std::string(OBAR_SOURCE_DIR) + "/examples/full.toml";
+    const obar::ConfigResult result = obar::loadConfig(path);
+    expect(result.ok(), "checked-in examples/full.toml parses");
+    if (result.config) {
+      expect(result.config->widgets.size() == 11, "full example widget count");
+      expect(!result.config->widgets.contains("screenrecording") &&
+                 !result.config->widgets.contains("last-updated"),
+             "full example defers custom widgets");
+      const auto right = result.config->bar.modules_right;
+      expect(std::find(right.begin(), right.end(), "volume") != right.end(),
+             "full example keeps volume in modules_right");
+      const auto volume = result.config->widgets.find("volume");
+      expect(volume != result.config->widgets.end() &&
+                 volume->second.type == obar::WidgetType::Volume &&
+                 volume->second.volume_format == "vol {volume}%" &&
+                 volume->second.volume_format_muted == "vol muted" &&
+                 volume->second.volume_scroll_step == 5,
+             "full example volume widget is active and configured");
+      const auto tray = result.config->widgets.find("tray");
+      expect(tray != result.config->widgets.end() && tray->second.type == obar::WidgetType::Tray &&
+                 tray->second.tray_icon_size == 12 && tray->second.tray_spacing == 4 &&
+                 !tray->second.tray_drawer,
+             "full example tray widget uses v1 keys");
     }
   }
 
