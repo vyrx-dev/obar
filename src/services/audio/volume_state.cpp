@@ -63,4 +63,33 @@ int volumeScrollDirection(double delta) {
   return 0;
 }
 
+int volumePercentFromAverage(std::uint64_t average, std::uint32_t norm) {
+  if (norm == 0) {
+    return 0;
+  }
+  const std::uint64_t scaled = (average * 100 + norm / 2) / norm;
+  return static_cast<int>(std::clamp<std::uint64_t>(scaled, 0, 100));
+}
+
+std::uint32_t volumeValueForPercent(int percent, std::uint32_t norm) {
+  const std::uint64_t scaled =
+      (static_cast<std::uint64_t>(std::clamp(percent, 0, 100)) * norm + 50) / 100;
+  return static_cast<std::uint32_t>(scaled);
+}
+
+std::size_t selectDefaultSink(std::string_view default_sink_name,
+                              std::span<const std::string_view> sink_names) {
+  if (!default_sink_name.empty()) {
+    for (std::size_t index = 0; index < sink_names.size(); ++index) {
+      if (sink_names[index] == default_sink_name) {
+        return index;
+      }
+    }
+  }
+  if (sink_names.size() == 1) {
+    return 0;
+  }
+  return kNoSink;
+}
+
 } // namespace obar

@@ -1,10 +1,19 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 
 namespace obar {
+
+// libpulse's PA_VOLUME_NORM. Kept here so volume conversion helpers stay pure
+// and GL-free test targets do not need the libpulse headers.
+inline constexpr std::uint32_t kPulseVolumeNorm = 65536;
+
+// Returned by selectDefaultSink when no candidate can be chosen.
+inline constexpr std::size_t kNoSink = static_cast<std::size_t>(-1);
 
 struct VolumeSnapshot {
   // False until the service has a definitive status. The widget draws nothing
@@ -33,5 +42,19 @@ struct VolumeSnapshot {
 // (increase), -1 = scroll down (decrease), 0 = no movement. For this backend a
 // positive Wayland axis value means scroll down, so the sign is inverted.
 [[nodiscard]] int volumeScrollDirection(double delta);
+
+// Converts an averaged libpulse volume to the displayed 0..100 percentage.
+[[nodiscard]] int volumePercentFromAverage(std::uint64_t average,
+                                           std::uint32_t norm = kPulseVolumeNorm);
+
+// Converts a 0..100 percentage to a libpulse volume value.
+[[nodiscard]] std::uint32_t volumeValueForPercent(int percent,
+                                                  std::uint32_t norm = kPulseVolumeNorm);
+
+// Picks the sink index to track from a sink-info-list result. The exact
+// server default name wins; a lone sink is accepted as a recovery fallback
+// when the name is empty or temporarily stale. Returns kNoSink otherwise.
+[[nodiscard]] std::size_t selectDefaultSink(std::string_view default_sink_name,
+                                            std::span<const std::string_view> sink_names);
 
 } // namespace obar

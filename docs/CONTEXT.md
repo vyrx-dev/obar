@@ -16,6 +16,32 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 
 ## 2. Current status
 
+**COMPLETE (2026-10-29): volume synchronization/latency.** HEAD `fe09e25`,
+tests 17/17, tree clean except untracked `omarchy/`. Root causes: the libpulse
+mainloop was driven only by a 500 ms timer and its own fds were not in the
+app poll, so external sink/server events waited for a timer tick; subscription
+handling only refreshed the tracked index, so default-sink switches and
+NEW/REMOVE were missed; a failed lookup was logged on every 1 s retry; and
+scroll queued a set request without pumping it. The service now registers a
+`pa_mainloop_set_poll_func` wrapper that exposes libpulse fds through
+`PollSource`, handles sink CHANGE/NEW/REMOVE and server events, resolves a
+stale/default-less server via `pa_context_get_sink_info_list` matched against
+`default_sink_name` (single-sink recovery, retained tracked sink for transient
+names), retries lookups every 1 s, and rate-limits genuine failures. Scroll
+pumps immediately, runs a 10 ms fast-pump burst for 250 ms, and holds the
+optimistic target for at most 300 ms so an older authoritative reply cannot
+flicker the UI. Pure `volumePercentFromAverage`, `volumeValueForPercent`, and
+`selectDefaultSink` helpers are covered by the GL-free tests. Live evidence in
+nested headless sway with the real binary: external volume 60% in 15 ms, mute
+in 13 ms, default switch to PCI 45% in 18 ms, restore USB 60% in 15 ms, and
+final volume 55% in 14 ms, with no `[service/volume]` errors; the probe measured
+`adjustVolume(+5)` in 16 µs with `pactl` already at 60%. Limitation: pointer
+scroll cannot be injected into headless sway, so the obar-side measurement used
+the same `VolumeService`/poll path; a fullscreen terminal can hide the layer
+surface so `eglSwapBuffers` blocks, hence live widget verification used the
+nested compositor. No push; `Tide-Island-New/` untouched and `omarchy/` not
+committed.
+
 **COMPLETE (2026-10-29): tray regressions.** HEAD `177efdf`, tests 17/17 after
 adding the icon-theme target, tree clean except untracked `omarchy/`. The live
 watcher exposed three items: Telegram (`:1.66/StatusNotifierItem`, Active,

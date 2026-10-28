@@ -1,5 +1,8 @@
 #include <cstdio>
+#include <span>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include "services/audio/volume_state.h"
 
@@ -123,6 +126,48 @@ int main() {
     expectInt(obar::volumeScrollDirection(1.0), -1, "Wayland scroll down decreases volume");
     expectInt(obar::volumeScrollDirection(0.5), -1, "fractional scroll down decreases volume");
     expectInt(obar::volumeScrollDirection(0.0), 0, "zero delta has no direction");
+  }
+
+  {
+    expectInt(obar::volumePercentFromAverage(0), 0, "zero pulse volume is 0%");
+    expectInt(obar::volumePercentFromAverage(obar::kPulseVolumeNorm), 100,
+              "normal pulse volume is 100%");
+    expectInt(obar::volumePercentFromAverage(obar::kPulseVolumeNorm / 2), 50,
+              "half pulse volume is 50%");
+    expectInt(obar::volumePercentFromAverage(obar::kPulseVolumeNorm * 2), 100,
+              "above-normal pulse volume clamps to 100%");
+    expectInt(obar::volumePercentFromAverage(1, 0), 0, "zero norm does not divide by zero");
+
+    expectInt(static_cast<int>(obar::volumeValueForPercent(0)), 0, "0% maps to zero volume");
+    expectInt(static_cast<int>(obar::volumeValueForPercent(50)), 32768,
+              "50% maps to half normal volume");
+    expectInt(static_cast<int>(obar::volumeValueForPercent(100)),
+              static_cast<int>(obar::kPulseVolumeNorm), "100% maps to normal volume");
+    expectInt(static_cast<int>(obar::volumeValueForPercent(150)),
+              static_cast<int>(obar::kPulseVolumeNorm), "above-100% percent clamps");
+    expectInt(static_cast<int>(obar::volumeValueForPercent(-10)), 0,
+              "negative percent clamps to zero");
+  }
+
+  {
+    const std::vector<std::string_view> two_sinks{"sink-a", "sink-b"};
+    expectInt(static_cast<int>(obar::selectDefaultSink("sink-b", two_sinks)), 1,
+              "default sink name selects the matching list entry");
+    expectInt(static_cast<int>(obar::selectDefaultSink("missing", two_sinks)),
+              static_cast<int>(obar::kNoSink),
+              "unknown default name with multiple sinks is not guessed");
+    expectInt(static_cast<int>(obar::selectDefaultSink("", two_sinks)),
+              static_cast<int>(obar::kNoSink), "empty default with multiple sinks is ambiguous");
+
+    const std::vector<std::string_view> one_sink{"only-sink"};
+    expectInt(static_cast<int>(obar::selectDefaultSink("", one_sink)), 0,
+              "empty default recovers with a single sink");
+    expectInt(static_cast<int>(obar::selectDefaultSink("stale-name", one_sink)), 0,
+              "stale default recovers with a single sink");
+
+    const std::span<const std::string_view> no_sinks;
+    expectInt(static_cast<int>(obar::selectDefaultSink("sink-a", no_sinks)),
+              static_cast<int>(obar::kNoSink), "empty sink list selects nothing");
   }
 
   if (failures != 0) {

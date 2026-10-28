@@ -25,6 +25,27 @@ criteria are both satisfied.
 
 ## Current status
 
+**COMPLETE (2026-10-29): volume synchronization/latency.** HEAD `fe09e25`,
+tests 17/17, tree clean except untracked `omarchy/`. The 500 ms pump was the
+only driver and libpulse-owned fds were not in the app poll, so external
+volume/mute/default-sink changes lagged or were missed; subscription handling
+only refreshed the tracked index; lookup failures logged on every retry; and
+scroll queued a set request without pumping. `VolumeService` now installs a
+`pa_mainloop_set_poll_func` wrapper so libpulse fds participate in the main
+poll, handles sink CHANGE/NEW/REMOVE plus server events, and falls back to
+`pa_context_get_sink_info_list` matched against `default_sink_name` when the
+name is missing/stale (keeping a still-present tracked sink, recovering a lone
+sink). Lookups retry every 1 s and genuine failures log once per episode.
+Scroll flushes the mainloop immediately, then runs 10 ms fast pumps for 250 ms;
+the optimistic target is held for at most 300 ms and releases when a matching
+authoritative reply arrives. Pure conversion/default-selection helpers and
+their tests were added. Live nested-headless-sway evidence with the real
+binary: external 60% volume in 15 ms, mute in 13 ms, default switch
+USB 55% -> PCI 45% in 18 ms, restore USB 60% in 15 ms, and 55% in 14 ms, with
+no volume errors; probe `adjustVolume(+5)` took 16 µs and `pactl` read 60%
+immediately. No push; `Tide-Island-New/` untouched and `omarchy/` not
+committed.
+
 **COMPLETE (2026-10-29): tray regressions.** HEAD `177efdf`, tests 17/17 after
 adding the icon-theme target, tree clean except untracked `omarchy/`. The tray
 now publishes only non-Passive SNI items, so the live KDE Connect Passive item
