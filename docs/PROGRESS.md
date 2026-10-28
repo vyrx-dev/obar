@@ -115,8 +115,16 @@ full-output transparent panel with strip-only input, drag-time cleared input,
 nearest-edge diagonal detection, a ghost preview, and JSON persistence. Tray v1
 is scoped to SNI icons, left-click activation, and a native drawer; DBusMenu is
 deferred. Media/MPRIS and the Option A in-bar module menu remain unimplemented.
-The memory GiB conversion, Semibold weight, and the research items remain
-pending; see the CONTEXT next-step list.
+The memory GiB correction is **complete (2026-10-29)**: the old
+`kGib = 1024²` in `src/widgets/system.cpp` returned MiB while the format
+labeled it `gb`. The conversion now lives in the pure
+`gibFromBytes`/`gibFromKib` + `formatGib`/`formatGibFromKib` helper in
+`src/services/system/gib_format.{h,cpp}` using `1024³`; `MemoryWidget` converts
+`/proc/meminfo` KiB and `DiskWidget` shares the byte path. Focused
+`system_stats` tests prove 6.7 GiB renders `6.7` from bytes and KiB, preserve
+`0.1f`/`0.2f`/default precision, and guard against the MiB value `6860.7`. The
+example `mem {used:0.1f}gb` token is unchanged. Semibold weight and the
+research items remain pending; see the CONTEXT next-step list.
 
 The volume widget is **complete** for its approved scope. `VolumeService` uses
 libpulse against the default output sink, subscribes to sink and server
@@ -1145,9 +1153,10 @@ Exit criteria:
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
 workspaces, the clock, the CPU/temperature/memory/disk system widgets, the
 volume widget, the battery widget, the Waybar spacing/layout fix, and the
-CPU/temperature grouping correction are complete. The next module step is
-media/MPRIS, then custom commands and tray; volume scroll direction, memory
-GiB conversion, Semibold weight, hot reload, volume/battery click actions, and
+CPU/temperature grouping correction are complete, and the memory GiB
+conversion is fixed. The next module step is
+media/MPRIS, then custom commands and tray; volume scroll direction, Semibold
+weight, hot reload, volume/battery click actions, and
 tooltips remain pending.** Steps 1A, 1B (including the hardening fixes), 1C, 1D
 (including the IPC fixes), 1E (including the network hardening fixes), 1F (TOML
 config plus bar layout plus the 1F fixes), 1G (pointer input plus workspace
@@ -1260,6 +1269,24 @@ requirements change.
 
 ## Changelog of this file
 
+- 2026-10-29: Completed the memory GiB conversion fix. The old `kGib = 1024²`
+  in `src/widgets/system.cpp` made memory and disk render MiB while labeled
+  `gb`. Added pure `gibFromBytes`/`gibFromKib` and
+  `formatGib`/`formatGibFromKib` helpers in `src/services/system/gib_format`
+  using `kBytesPerGib = 1024³`; memory now converts KiB via
+  `formatGibFromKib` and disk uses `formatGib` for bytes. Format tokens and
+  precision are unchanged (`mem {used:0.1f}gb`). Focused `system_stats`
+  assertions prove 6.7 GiB -> `6.7` from bytes `7194070221` and KiB `7025459`,
+  preserve 0.1f/0.2f/default precision, and reject the MiB value `6860.7`.
+  Verified build, `ctest` (13/13), clang-format, `git diff --check`, and a
+  3-second smoke with a clean SIGTERM exit 0. Host `used_kb 5026932` changed
+  from `4909.1gb` to `4.8gb`. No push.
+- 2026-10-29: Memory GiB conversion IN PROGRESS. Confirmed `kGib = 1024²` in
+  `src/widgets/system.cpp` makes memory (`used_kb * 1024`) and disk bytes render
+  as MiB while labeled `gb` (observed report `6795.6gb`). Plan: pure
+  `gibFromBytes`/`formatGib` helper with `1024³`, shared by memory and disk,
+  focused tests for 6.7 GiB -> `6.7` and a MiB-vs-GiB guard, unchanged format
+  tokens/precision. HEAD `7273fe3`, tests 13/13.
 - 2026-10-29: Completed the workspace animation removal. Deleted the 160 ms
   in-place highlight expansion, animation state and widget hooks, animation math
   (`easeOutCubic`, `animationProgress`, `interpolate`, and the unused

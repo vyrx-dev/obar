@@ -121,6 +121,7 @@ set(OBAR_SOURCES
   src/services/system/cpu_stat.cpp
   src/services/system/disk_stats.cpp
   src/services/system/format_template.cpp
+  src/services/system/gib_format.cpp
   src/services/system/memory_info.cpp
   src/services/system/system_monitor_service.cpp
   src/services/system/temp_sensor.cpp
@@ -257,6 +258,8 @@ add_executable(obar_system_stats_tests
   tests/unit/system_stats_test.cpp
   src/services/system/cpu_stat.cpp
   src/services/system/disk_stats.cpp
+  src/services/system/format_template.cpp
+  src/services/system/gib_format.cpp
   src/services/system/memory_info.cpp
   src/services/system/system_monitor_service.cpp
   src/services/system/temp_sensor.cpp

@@ -1,6 +1,7 @@
 #include <unistd.h>
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -9,6 +10,7 @@
 
 #include "services/system/cpu_stat.h"
 #include "services/system/disk_stats.h"
+#include "services/system/gib_format.h"
 #include "services/system/memory_info.h"
 #include "services/system/temp_sensor.h"
 
@@ -208,6 +210,33 @@ void testTemperature() {
   }
 }
 
+void testGibConversion() {
+  using obar::formatGib;
+  using obar::formatGibFromKib;
+  using obar::gibFromBytes;
+  using obar::gibFromKib;
+
+  // 6.7 GiB in bytes and KiB. The old 1024^2 divisor rendered these as
+  // 6860.7 (bytes) and 6860.7 (KiB / 1024), not as a rounded GiB value.
+  constexpr std::uint64_t bytes_6_7_gib = 7194070221;
+  constexpr std::uint64_t kib_6_7_gib = 7025459;
+
+  expectNear(gibFromBytes(bytes_6_7_gib), 6.7, 0.001, "bytes convert to GiB, not MiB");
+  expectNear(gibFromKib(kib_6_7_gib), 6.7, 0.001, "meminfo KiB converts to GiB, not MiB");
+
+  expect(formatGib(bytes_6_7_gib, "0.1f") == "6.7", "6.7 GiB of bytes formats with one decimal");
+  expect(formatGibFromKib(kib_6_7_gib, "0.1f") == "6.7",
+         "6.7 GiB of memory KiB formats with one decimal");
+  expect(formatGib(bytes_6_7_gib) == "6.7", "default precision stays one decimal");
+  expect(formatGib(bytes_6_7_gib, "0.2f") == "6.70",
+         "the template fixed-point precision is preserved");
+  expect(formatGib(1073741824, "0.1f") == "1.0", "one GiB formats as 1.0");
+  expect(formatGib(8589934592, "0.1f") == "8.0", "eight GiB formats as 8.0");
+
+  expect(formatGib(bytes_6_7_gib, "0.1f") != "6860.7",
+         "GiB conversion never renders the MiB value");
+}
+
 void testDisk() {
   const auto root = obar::readDiskStats("/");
   expect(root.has_value(), "root filesystem stats are available");
@@ -228,6 +257,7 @@ int main() {
   testCpu();
   testMemory();
   testTemperature();
+  testGibConversion();
   testDisk();
 
   if (failures != 0) {

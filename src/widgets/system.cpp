@@ -8,14 +8,13 @@
 #include <utility>
 
 #include "services/system/format_template.h"
+#include "services/system/gib_format.h"
 #include "services/system/system_monitor_service.h"
 #include "text/text_renderer.h"
 
 namespace obar {
 
 namespace {
-
-constexpr double kGib = 1024.0 * 1024.0;
 
 int roundedPercent(double value) {
   return static_cast<int>(std::lround(std::clamp(value, 0.0, 100.0)));
@@ -27,10 +26,6 @@ std::optional<std::string> formatPercent(std::uint64_t part, std::uint64_t total
   }
   return std::to_string(
       roundedPercent(100.0 * static_cast<double>(part) / static_cast<double>(total)));
-}
-
-std::string formatGib(std::uint64_t bytes, std::string_view spec) {
-  return formatFixed(static_cast<double>(bytes) / kGib, formatPrecision(spec));
 }
 
 void drawLabel(const WidgetContext& context, float x, const std::string& label,
@@ -109,10 +104,10 @@ std::string MemoryWidget::label() const {
                         [used, total, free](std::string_view key,
                                             std::string_view spec) -> std::optional<std::string> {
                           if (key == "used") {
-                            return formatGib(used * 1024, spec);
+                            return formatGibFromKib(used, spec);
                           }
                           if (key == "total") {
-                            return formatGib(total * 1024, spec);
+                            return formatGibFromKib(total, spec);
                           }
                           if (key == "percentage_used") {
                             return formatPercent(used, total);

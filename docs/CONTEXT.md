@@ -190,10 +190,14 @@ The user reported these corrections after the workspace expansion commit
   `services/audio/volume_state`: Wayland negative vertical axis (scroll up for
   this backend) maps to +1 and positive axis (scroll down) maps to -1; zero is
   ignored. `scroll_step` and `VolumeService` clamping are unchanged.
-- **Memory units:** the system widget still reports `6795.6gb` instead of
-  `6.7gb`. Root cause is `constexpr double kGib = 1024.0 * 1024.0` in
-  `src/widgets/system.cpp`; `used_kb * 1024 / kGib` is MiB labeled as GiB.
-  Change it to `1024.0 * 1024.0 * 1024.0` and add a conversion test.
+- **Memory units:** **complete** (2026-10-29). Added the pure
+  `gibFromBytes`/`gibFromKib` plus `formatGib`/`formatGibFromKib` helper in
+  `src/services/system/gib_format.{h,cpp}` with `kBytesPerGib = 1024³`.
+  `MemoryWidget` converts `/proc/meminfo` KiB directly, and `DiskWidget` shares
+  the byte path, so both render GiB. Focused `system_stats` assertions cover
+  6.7 GiB -> `6.7` (bytes and KiB), `0.1f`/`0.2f`/default precision, 1/8 GiB, and
+  a guard that the MiB value `6860.7` is never produced. The example token
+  `mem {used:0.1f}gb` is unchanged.
 - **Brightness/font:** obar resolves Inter Regular because
   `src/text/font.cpp` hardcodes `FC_WEIGHT_REGULAR`. Waybar applies
   `font-weight: 600` to right-side modules. Inter SemiBold is installed.
@@ -406,7 +410,8 @@ immediate user-reported corrections are, in order:
    per-edge padding support (or an equivalent grouping mechanism), and use a
    6px inner gap with outer 6px padding / 2px margin.
 3. Invert volume scroll: up increases, down decreases.
-4. Fix memory GiB conversion (`kGib` must be 1024³).
+4. **Complete (2026-10-29):** memory GiB conversion (`kGib` is now 1024³ via
+   the shared `gib_format` helper, with focused tests).
 5. Add Semibold font weight (prefer per-widget `font_weight = 600` for right
    modules; at minimum a global `[bar.main] font_weight` mapping through
    `FcWeightFromOpenType`).
@@ -697,6 +702,23 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-29 — Memory GiB conversion — status: complete. Root cause confirmed:
+  `src/widgets/system.cpp` defined `kGib = 1024²` (MiB) while `formatGib` was
+  fed bytes and labeled `gb`, so a ~6.7 GiB use rendered `6795.6gb`. Added the
+  pure `gibFromBytes`/`gibFromKib` and `formatGib`/`formatGibFromKib` helper in
+  `src/services/system/gib_format.{h,cpp}` using
+  `kBytesPerGib = 1024³`; `MemoryWidget` now converts `/proc/meminfo` KiB via
+  `formatGibFromKib`, and `DiskWidget` shares `formatGib` for bytes. Format
+  tokens and precision semantics are unchanged, including
+  `mem {used:0.1f}gb`. Focused `system_stats` assertions prove 6.7 GiB formats
+  as `6.7` from both bytes (`7194070221`) and KiB (`7025459`), that `0.2f` still
+  yields `6.70`, and that the MiB value `6860.7` is never produced. Verified
+  configure/build, `ctest` (13/13 including `system_stats`), clang-format
+  `--dry-run --Werror` on the four changed files, `git diff --check`, and a
+  3-second `./build/obar -c examples/obar.toml` smoke (alive after 3 s, clean
+  SIGTERM exit 0, no service errors). On this host `used_kb 5026932` moved from
+  `4909.1gb` (old formula) to `4.8gb`. No push.
 
 - 2026-10-29 — Workspace animation removal — status: complete. Removed the
   160 ms in-place highlight expansion and the one-shot `FrameTimer` after the
