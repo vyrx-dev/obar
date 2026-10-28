@@ -22,7 +22,7 @@ public:
   TextRenderer(const TextRenderer&) = delete;
   TextRenderer& operator=(const TextRenderer&) = delete;
 
-  bool initialize(const std::string& family, int pixel_size);
+  bool initialize(const std::string& family, int pixel_size, int weight = 400);
   void destroy();
 
   void draw(std::string_view text, float x, float baseline, const Color& color, int viewport_width,

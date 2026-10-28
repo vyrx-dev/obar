@@ -46,10 +46,10 @@ TextRenderer::~TextRenderer() {
   destroy();
 }
 
-bool TextRenderer::initialize(const std::string& family, int pixel_size) {
+bool TextRenderer::initialize(const std::string& family, int pixel_size, int weight) {
   destroy();
 
-  if (!font_.load(family, pixel_size)) {
+  if (!font_.load(family, pixel_size, weight)) {
     std::fprintf(stderr, "obar: failed to load the text font\n");
     return false;
   }

@@ -950,7 +950,8 @@ bool parseBarMain(const toml::node& main_node, BarConfig& bar, Validator& valida
   }
   if (!rejectUnknownKeys(*main, "[bar.main]",
                          {"position", "layer", "height", "exclusive", "spacing", "edge_padding",
-                          "font", "font_size", "modules_left", "modules_center", "modules_right"},
+                          "font", "font_size", "font_weight", "modules_left", "modules_center",
+                          "modules_right"},
                          validator)) {
     return false;
   }
@@ -1049,6 +1050,18 @@ bool parseBarMain(const toml::node& main_node, BarConfig& bar, Validator& valida
       return validator.fail(*node, "[bar.main]: key 'font_size' must be between 6 and 96");
     }
     bar.font_size = static_cast<std::uint32_t>(*value);
+  }
+
+  if (const toml::node* node = keyNode(*main, "font_weight")) {
+    const std::optional<std::int64_t> value =
+        readInteger(*node, "[bar.main]", "font_weight", validator);
+    if (!value) {
+      return false;
+    }
+    if (*value < 100 || *value > 900) {
+      return validator.fail(*node, "[bar.main]: key 'font_weight' must be between 100 and 900");
+    }
+    bar.font_weight = static_cast<int>(*value);
   }
 
   struct ModuleField {

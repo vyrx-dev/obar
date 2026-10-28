@@ -573,11 +573,15 @@ section. It has three top-level table groups:
 
 - `[bar.main]` is the single bar definition applied to the selected outputs.
   Its keys are `position`, `layer`, `height`, `exclusive`, `spacing`,
-  `edge_padding`, `font`, `font_size`, `modules_left`, `modules_center`, and
-  `modules_right`. The three module lists reference widget names. v1 does not
+  `edge_padding`, `font`, `font_size`, `font_weight`, `modules_left`,
+  `modules_center`, and `modules_right`. The three module lists reference widget
+  names. v1 does not
   support multiple distinct bar definitions; per-output behavior comes from the
   selected monitor set, not from extra bar tables. `edge_padding` is the
-  horizontal inset for left and right sections (0..64, default 0). Remaining
+  horizontal inset for left and right sections (0..64, default 0).
+  `font_weight` is a CSS/OpenType weight (100..900, default 600) mapped through
+  `FcWeightFromOpenType`; it is global and per-widget weights remain deferred.
+  Remaining
   bar geometry keys for margins and monitor selection are added under
   `[bar.main]` with snake_case names; P-004 tracks those additions.
 - `[colors]` holds the named color tokens `background`, `foreground`, `warning`,
@@ -612,6 +616,7 @@ spacing = 0
 edge_padding = 0
 font = "Inter"
 font_size = 11
+font_weight = 600
 modules_left = ["workspaces"]
 modules_center = ["media"]
 modules_right = ["cpu", "memory", "temperature", "disk", "network", "volume", "battery", "clock", "tray"]

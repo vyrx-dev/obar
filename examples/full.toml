@@ -18,6 +18,9 @@ exclusive = true
 spacing = 0
 font = "Inter"
 font_size = 11
+# Global CSS/OpenType weight. Per-widget font_weight values below remain the
+# target; they are not accepted until per-widget text renderers land.
+font_weight = 600
 
 # The current Waybar config lists both sway/workspaces and niri/workspaces.
 # obar has one workspaces widget with backend = "auto".

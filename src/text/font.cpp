@@ -24,11 +24,18 @@ bool sameFamily(const std::string& requested, const std::string& resolved) {
 
 } // namespace
 
+int fontconfigWeight(int open_type_weight) {
+  if (open_type_weight <= 0) {
+    open_type_weight = 400;
+  }
+  return FcWeightFromOpenType(open_type_weight);
+}
+
 Font::~Font() {
   destroy();
 }
 
-bool Font::load(const std::string& family, int pixel_size) {
+bool Font::load(const std::string& family, int pixel_size, int weight) {
   destroy();
 
   if (pixel_size <= 0) {
@@ -40,10 +47,12 @@ bool Font::load(const std::string& family, int pixel_size) {
     return false;
   }
 
+  const int fc_weight = fontconfigWeight(weight);
   std::string file;
   int index = 0;
   std::string resolved;
-  bool found = resolve(family, pixel_size, file, index, resolved);
+  std::string resolved_style;
+  bool found = resolve(family, pixel_size, fc_weight, file, index, resolved, resolved_style);
 
   if (found && !sameFamily(family, resolved) && !sameFamily(family, "Sans Serif")) {
     std::fprintf(stderr, "obar: font '%s' resolved to '%s'; trying 'Sans Serif' fallback\n",
@@ -51,15 +60,18 @@ bool Font::load(const std::string& family, int pixel_size) {
     std::string fallback_file;
     int fallback_index = 0;
     std::string fallback_resolved;
-    if (resolve("Sans Serif", pixel_size, fallback_file, fallback_index, fallback_resolved)) {
+    std::string fallback_style;
+    if (resolve("Sans Serif", pixel_size, fc_weight, fallback_file, fallback_index,
+                fallback_resolved, fallback_style)) {
       file = std::move(fallback_file);
       index = fallback_index;
       resolved = std::move(fallback_resolved);
+      resolved_style = std::move(fallback_style);
       found = true;
     }
   } else if (!found) {
     std::fprintf(stderr, "obar: font '%s' was not found; trying 'Sans Serif'\n", family.c_str());
-    found = resolve("Sans Serif", pixel_size, file, index, resolved);
+    found = resolve("Sans Serif", pixel_size, fc_weight, file, index, resolved, resolved_style);
   }
 
   if (!found || !loadFace(file, index, pixel_size)) {
@@ -82,8 +94,12 @@ bool Font::load(const std::string& family, int pixel_size) {
   ascent_ = static_cast<float>(face_->size->metrics.ascender) / 64.0F;
   descent_ = static_cast<float>(face_->size->metrics.descender) / 64.0F;
 
-  std::fprintf(stderr, "obar: text font resolved: %s at %dpx\n", resolved_family_.c_str(),
-               pixel_size);
+  std::fprintf(stderr,
+               "obar: text font resolved: %s (%s) at %dpx; requested weight %d, fontconfig "
+               "weight %d\n",
+               resolved_family_.c_str(),
+               resolved_style.empty() ? "unknown" : resolved_style.c_str(), pixel_size, weight,
+               fc_weight);
   return true;
 }
 
@@ -106,8 +122,9 @@ void Font::destroy() {
   descent_ = 0.0F;
 }
 
-bool Font::resolve(const std::string& family, int pixel_size, std::string& file, int& index,
-                   std::string& resolved_family) const {
+bool Font::resolve(const std::string& family, int pixel_size, int fontconfig_weight,
+                   std::string& file, int& index, std::string& resolved_family,
+                   std::string& resolved_style) const {
   FcPattern* pattern = FcPatternCreate();
   if (pattern == nullptr) {
     return false;
@@ -115,7 +132,7 @@ bool Font::resolve(const std::string& family, int pixel_size, std::string& file,
 
   FcPatternAddString(pattern, FC_FAMILY, reinterpret_cast<const FcChar8*>(family.c_str()));
   FcPatternAddDouble(pattern, FC_PIXEL_SIZE, static_cast<double>(pixel_size));
-  FcPatternAddInteger(pattern, FC_WEIGHT, FC_WEIGHT_REGULAR);
+  FcPatternAddInteger(pattern, FC_WEIGHT, fontconfig_weight);
   FcConfigSubstitute(nullptr, pattern, FcMatchPattern);
   FcDefaultSubstitute(pattern);
 
@@ -128,16 +145,19 @@ bool Font::resolve(const std::string& family, int pixel_size, std::string& file,
 
   FcChar8* matched_file = nullptr;
   FcChar8* matched_family = nullptr;
+  FcChar8* matched_style = nullptr;
   int matched_index = 0;
   const bool ok = FcPatternGetString(match, FC_FILE, 0, &matched_file) == FcResultMatch &&
                   matched_file != nullptr;
   if (ok) {
     FcPatternGetString(match, FC_FAMILY, 0, &matched_family);
+    FcPatternGetString(match, FC_STYLE, 0, &matched_style);
     FcPatternGetInteger(match, FC_INDEX, 0, &matched_index);
     file = reinterpret_cast<const char*>(matched_file);
     index = matched_index;
     resolved_family =
         matched_family != nullptr ? reinterpret_cast<const char*>(matched_family) : family;
+    resolved_style = matched_style != nullptr ? reinterpret_cast<const char*>(matched_style) : "";
   }
 
   FcPatternDestroy(match);

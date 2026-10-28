@@ -123,8 +123,12 @@ labeled it `gb`. The conversion now lives in the pure
 `/proc/meminfo` KiB and `DiskWidget` shares the byte path. Focused
 `system_stats` tests prove 6.7 GiB renders `6.7` from bytes and KiB, preserve
 `0.1f`/`0.2f`/default precision, and guard against the MiB value `6860.7`. The
-example `mem {used:0.1f}gb` token is unchanged. Semibold weight and the
-research items remain pending; see the CONTEXT next-step list.
+example `mem {used:0.1f}gb` token is unchanged. The Waybar Semibold weight fix
+is **complete (2026-10-29)**: `[bar.main] font_weight` (100..900, default 600)
+maps through `FcWeightFromOpenType`, the 11px size is unchanged, and the runnable
+example sets 600. The setting is global, so workspaces are also semibold;
+per-widget weights remain deferred. The research items remain pending; see the
+CONTEXT next-step list.
 
 The volume widget is **complete** for its approved scope. `VolumeService` uses
 libpulse against the default output sink, subscribes to sink and server
@@ -1152,12 +1156,12 @@ Exit criteria:
 
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
 workspaces, the clock, the CPU/temperature/memory/disk system widgets, the
-volume widget, the battery widget, the Waybar spacing/layout fix, and the
-CPU/temperature grouping correction are complete, and the memory GiB
-conversion is fixed. The next module step is
-media/MPRIS, then custom commands and tray; volume scroll direction, Semibold
-weight, hot reload, volume/battery click actions, and
-tooltips remain pending.** Steps 1A, 1B (including the hardening fixes), 1C, 1D
+volume widget, the battery widget, the Waybar spacing/layout fix, the
+CPU/temperature grouping correction, the memory GiB conversion, and the global
+Waybar Semibold weight are complete. The next module step is media/MPRIS, then
+custom commands and tray; per-widget font weights, hot reload, volume/battery
+click actions, and tooltips remain pending.** Steps 1A, 1B (including the
+hardening fixes), 1C, 1D
 (including the IPC fixes), 1E (including the network hardening fixes), 1F (TOML
 config plus bar layout plus the 1F fixes), 1G (pointer input plus workspace
 click/scroll), niri workspaces, the clock, the system core, the system widgets,
@@ -1215,6 +1219,16 @@ Live workspace switching was not exercised because the user's session was left
 untouched; the static geometry is covered by unit tests. The earlier 160 ms
 expansion was removed at the user's request.
 
+Font weight verified (2026-10-29): configure/build, `ctest` (14/14, including
+the new GL-free `font_weight` mapping target and config coverage for default
+600, explicit 600/400, range errors, and a string type error),
+`clang-format --dry-run --Werror` on the changed C++ files, `git diff --check`,
+and a 3-second `./build/obar -c examples/obar.toml` smoke that stayed alive
+until the timeout (124). Stderr reported
+`obar: text font resolved: Inter (SemiBold) at 11px; requested weight 600,
+fontconfig weight 180`. Font size remains 11px. Because the setting is global,
+workspaces are also semibold; per-widget weights are deferred.
+
 Arbitrary workspace command strings, network click/tooltips/bandwidth/fallbacks,
 hot reload, the remaining modules, tray, multi-output, fractional scaling, GL
 clipping/scissor, vertical per-edge padding and margins, and the settings UI
@@ -1269,6 +1283,31 @@ requirements change.
 
 ## Changelog of this file
 
+- 2026-10-29: Completed the Waybar Semibold weight fix. `Font::resolve`
+  previously hardcoded `FC_WEIGHT_REGULAR`, while Waybar's modules use CSS
+  `font-weight: 600`. Added global `[bar.main] font_weight` (100..900, default
+  600) with strict validation, threaded it through `Font::load` and
+  `TextRenderer::initialize` (default 400 for compatibility), and mapped it
+  with `FcWeightFromOpenType` because raw 600 matches Inter Black. The log now
+  reports the resolved family/style and both weights; `application.cpp` passes
+  the config value; both examples set 600. The size stays 11px. Config tests
+  cover default 600, explicit 600/400, range errors 99/901, and a string type
+  error. A GL-free `font_weight` test covers 400 -> `FC_WEIGHT_REGULAR`, 600 ->
+  `FC_WEIGHT_SEMIBOLD`/`FcWeightFromOpenType(600)` and not Black/raw 600, 700 ->
+  Bold, 900 -> Black, and the invalid fallback. Verified build, `ctest` (14/14),
+  clang-format `--dry-run --Werror`, `git diff --check`, and a 3-second smoke
+  that stayed alive until timeout (124); stderr showed
+  `Inter (SemiBold) at 11px; requested weight 600, fontconfig weight 180`.
+  Global weight makes workspaces semibold too; per-widget weights stay
+  deferred. No push.
+- 2026-10-29: Waybar font weight IN PROGRESS. HEAD `95f3b9b`, tests 13/13,
+  clean tree except untracked `omarchy/`. Plan: add `[bar.main] font_weight`
+  (100..900, default 600), thread a CSS/OpenType weight through `Font::load`
+  and `TextRenderer::initialize` (default 400), map with
+  `FcWeightFromOpenType` because raw `Inter:weight=600` matches Inter Black,
+  log the resolved family/style, set 600 in `examples/obar.toml`, and add config
+  plus weight-mapping tests. Size stays 11px; the setting is global, so
+  workspaces also become semibold. Per-widget weights remain deferred.
 - 2026-10-29: Completed the memory GiB conversion fix. The old `kGib = 1024²`
   in `src/widgets/system.cpp` made memory and disk render MiB while labeled
   `gb`. Added pure `gibFromBytes`/`gibFromKib` and

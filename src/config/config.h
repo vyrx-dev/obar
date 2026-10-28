@@ -24,6 +24,7 @@ struct BarConfig {
   std::uint32_t edge_padding = 0;
   std::string font = "Inter";
   std::uint32_t font_size = 11;
+  int font_weight = 600;
   std::vector<std::string> modules_left;
   std::vector<std::string> modules_center;
   std::vector<std::string> modules_right;

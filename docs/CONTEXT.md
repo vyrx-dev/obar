@@ -16,7 +16,7 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 
 ## 2. Current status
 
-As of 2026-10-28: **research and design are complete; steps 1A, 1B, 1C, 1D,
+As of 2026-10-29: **research and design are complete; steps 1A, 1B, 1C, 1D,
 1E, 1F, and 1G plus niri workspaces, the clock, the system widgets, and the
 volume widget are complete, including the 1B review-hardening fixes, the 1D IPC
 fixes, the 1E network hardening fixes, the 1F config/layout fixes, the 1G
@@ -31,7 +31,10 @@ focus changes. Workspace focus is immediate and static, like Waybar: the active
 highlight is drawn at the full slot width x (line height + 6px), centered, in
 the same frame as the focus change. There is no expansion, easing, animation
 state, widget animation hook, or frame timer. The generic one-shot `FrameTimer`
-was removed, so idle has no frame wakeup.**
+was removed, so idle has no frame wakeup. The global font-weight fix is also
+complete: `[bar.main] font_weight` defaults to 600 and resolves Inter SemiBold
+through `FcWeightFromOpenType`, matching Waybar's CSS weight while keeping the
+11px size. Per-widget weights remain deferred.**
 The Nix dev shell, CMake skeleton, protocol generation, and a Wayland
 layer-shell bar now exist. The bar connects to Wayland, creates one
 bottom-anchored 28px layer surface on the top layer with an exclusive zone, and
@@ -198,14 +201,19 @@ The user reported these corrections after the workspace expansion commit
   6.7 GiB -> `6.7` (bytes and KiB), `0.1f`/`0.2f`/default precision, 1/8 GiB, and
   a guard that the MiB value `6860.7` is never produced. The example token
   `mem {used:0.1f}gb` is unchanged.
-- **Brightness/font:** obar resolves Inter Regular because
-  `src/text/font.cpp` hardcodes `FC_WEIGHT_REGULAR`. Waybar applies
-  `font-weight: 600` to right-side modules. Inter SemiBold is installed.
-  `fc-match 'Inter:weight=600'` resolves to Inter Black, so map CSS/OpenType
-  weight through `FcWeightFromOpenType(600)` (= 180) or `FC_WEIGHT_SEMIBOLD`,
-  not raw 600. Font size is already 11px in both; do not change size first.
-  Global weight makes workspaces semibold too; per-widget `font_weight` with
-  two text renderers is the faithful target and matches `examples/full.toml`.
+- **Brightness/font:** **complete (2026-10-29).** obar resolved Inter Regular
+  because `src/text/font.cpp` hardcoded `FC_WEIGHT_REGULAR`; Waybar applies
+  `font-weight: 600` to right-side modules. Added global
+  `[bar.main] font_weight` (100..900, default 600, strict validation). A
+  CSS/OpenType weight now flows through `Font::load` and
+  `TextRenderer::initialize`
+  (default 400 for compatibility) and is mapped with `FcWeightFromOpenType`
+  before setting `FC_WEIGHT`, because raw 600 makes Fontconfig choose Inter
+  Black. The resolved family/style is logged, and the runnable example sets
+  `font_weight = 600`. The 11px size is unchanged. The setting is global, so
+  workspaces also become semibold; per-widget `font_weight` with two text
+  renderers remains deferred and is the faithful target for
+  `examples/full.toml`.
 
 Research completed on 2026-10-28:
 
@@ -412,9 +420,9 @@ immediate user-reported corrections are, in order:
 3. Invert volume scroll: up increases, down decreases.
 4. **Complete (2026-10-29):** memory GiB conversion (`kGib` is now 1024³ via
    the shared `gib_format` helper, with focused tests).
-5. Add Semibold font weight (prefer per-widget `font_weight = 600` for right
-   modules; at minimum a global `[bar.main] font_weight` mapping through
-   `FcWeightFromOpenType`).
+5. **Complete (2026-10-29):** global Semibold font weight via
+   `[bar.main] font_weight` (default 600), mapped through
+   `FcWeightFromOpenType`; per-widget `font_weight` remains deferred.
 6. Implement media/MPRIS, then the tray v1 (icons + left click + drawer),
    then the Omarchy-style drag bar v1, then the Option A in-bar module menu.
 
@@ -702,6 +710,31 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-29 — Waybar font weight — status: complete. Root cause:
+  `Font::resolve` hardcoded `FC_WEIGHT_REGULAR`; Waybar's right-side modules use
+  CSS `font-weight: 600`. `fc-match 'Inter:weight=600'` selects Inter Black, so
+  the raw CSS number cannot be passed as `FC_WEIGHT`. Added global
+  `[bar.main] font_weight` (100..900, default 600) with strict
+  integer/range validation,
+  passed it through `Font::load` and `TextRenderer::initialize` (default 400 for
+  compatibility), and mapped it with `FcWeightFromOpenType` before setting
+  `FC_WEIGHT`. The font log now includes the resolved family/style plus the
+  requested and Fontconfig weights. `application.cpp` passes
+  `config_.bar.font_weight`; `examples/obar.toml` and `examples/full.toml` set
+  `font_weight = 600`; `examples/full.toml` stays target-only. Font size stays
+  11px. Config tests cover the default 600, explicit 600/400, out-of-range
+  99/901, and string rejection. A GL-free `font_weight` test checks 400 ->
+  `FC_WEIGHT_REGULAR`, 600 -> `FC_WEIGHT_SEMIBOLD` (180, equal to
+  `FcWeightFromOpenType(600)` and not `FC_WEIGHT_BLACK` or raw 600), 700 ->
+  `FC_WEIGHT_BOLD`, 900 -> `FC_WEIGHT_BLACK`, and the invalid-weight fallback.
+  Verified configure/build, `ctest` (14/14), clang-format `--dry-run --Werror`
+  on the changed C++ files, `git diff --check`, and a 3-second
+  `./build/obar -c examples/obar.toml` smoke that stayed alive until the
+  timeout (124). Stderr showed
+  `obar: text font resolved: Inter (SemiBold) at 11px; requested weight 600,
+  fontconfig weight 180`. The setting is global, so workspaces are also
+  semibold; per-widget weights remain deferred. No push.
 
 - 2026-10-29 — Memory GiB conversion — status: complete. Root cause confirmed:
   `src/widgets/system.cpp` defined `kGib = 1024²` (MiB) while `formatGib` was

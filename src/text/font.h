@@ -17,7 +17,7 @@ public:
   Font(const Font&) = delete;
   Font& operator=(const Font&) = delete;
 
-  bool load(const std::string& family, int pixel_size);
+  bool load(const std::string& family, int pixel_size, int weight = 400);
   void destroy();
 
   [[nodiscard]] bool valid() const {
@@ -43,8 +43,8 @@ public:
   }
 
 private:
-  bool resolve(const std::string& family, int pixel_size, std::string& file, int& index,
-               std::string& resolved_family) const;
+  bool resolve(const std::string& family, int pixel_size, int fontconfig_weight, std::string& file,
+               int& index, std::string& resolved_family, std::string& resolved_style) const;
   bool loadFace(const std::string& file, int index, int pixel_size);
 
   FT_Library library_ = nullptr;
@@ -55,5 +55,10 @@ private:
   float ascent_ = 0.0F;
   float descent_ = 0.0F;
 };
+
+// Maps a CSS/OpenType weight (100..900) to the Fontconfig FC_WEIGHT scale.
+// Fontconfig does not use the CSS numbers directly: for example CSS/OpenType
+// 600 is FC_WEIGHT_SEMIBOLD (180), while the raw value 600 matches Inter Black.
+[[nodiscard]] int fontconfigWeight(int open_type_weight);
 
 } // namespace obar

@@ -450,7 +450,8 @@ void Application::renderBar() {
 
     if (!text_renderer_) {
       text_renderer_ = std::make_unique<TextRenderer>();
-      if (!text_renderer_->initialize(config_.bar.font, static_cast<int>(config_.bar.font_size))) {
+      if (!text_renderer_->initialize(config_.bar.font, static_cast<int>(config_.bar.font_size),
+                                      config_.bar.font_weight)) {
         std::fprintf(stderr, "obar: text initialization failed; continuing without text\n");
         text_renderer_.reset();
       }

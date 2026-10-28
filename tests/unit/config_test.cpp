@@ -90,6 +90,7 @@ int main() {
       expect(config.bar.edge_padding == 0, "valid default edge padding");
       expect(config.bar.font == "Inter", "valid font");
       expect(config.bar.font_size == 11, "valid font size");
+      expect(config.bar.font_weight == 600, "valid default font weight");
       expect(config.bar.modules_left.size() == 1 && config.bar.modules_left[0] == "workspaces",
              "valid left module");
       expect(config.bar.modules_center.empty(), "valid center modules");
@@ -128,6 +129,7 @@ int main() {
     expect(config.bar.height == 28, "default height");
     expect(config.bar.position == obar::BarPosition::Bottom, "default position");
     expect(config.bar.edge_padding == 0, "default edge padding");
+    expect(config.bar.font_weight == 600, "default font weight is 600");
     expect(config.widgets.contains("workspaces"), "default workspaces widget");
     expect(config.widgets.contains("network"), "default network widget");
     if (config.widgets.contains("workspaces")) {
@@ -199,6 +201,22 @@ type = "network"
       expect(result.config->bar.edge_padding == 12, "all bar edge padding");
       expect(result.config->bar.font == "Sans Serif", "all bar font");
       expect(result.config->bar.font_size == 13, "all bar font size");
+    }
+  }
+
+  {
+    const obar::ConfigResult semibold =
+        obar::parseConfig("[bar.main]\nfont_weight = 600\n", "test.toml");
+    expect(semibold.ok(), "explicit font weight 600 parses");
+    if (semibold.config) {
+      expect(semibold.config->bar.font_weight == 600, "explicit font weight 600 stored");
+    }
+
+    const obar::ConfigResult regular =
+        obar::parseConfig("[bar.main]\nfont_weight = 400\n", "test.toml");
+    expect(regular.ok(), "explicit font weight 400 parses");
+    if (regular.config) {
+      expect(regular.config->bar.font_weight == 400, "explicit font weight 400 stored");
     }
   }
 
@@ -289,6 +307,12 @@ danger = "#0a0b0c"
               "key 'padding_right' must be an integer", "string widget right padding rejected");
   expectError("[bar.main]\nfont_size = 5\n", "'font_size' must be between 6 and 96",
               "bad font size rejected");
+  expectError("[bar.main]\nfont_weight = 99\n", "'font_weight' must be between 100 and 900",
+              "low font weight rejected");
+  expectError("[bar.main]\nfont_weight = 901\n", "'font_weight' must be between 100 and 900",
+              "high font weight rejected");
+  expectError("[bar.main]\nfont_weight = \"600\"\n", "key 'font_weight' must be an integer",
+              "string font weight rejected");
   expectError("[bar.main]\n[colors]\nbackground = \"#12345\"\n", "must be #rrggbb or #rrggbbaa",
               "bad color rejected");
   expectError("[bar.main]\nmodules_left = [\"missing\"]\n", "references unknown widget 'missing'",
@@ -700,6 +724,7 @@ critical_threshold = 8
     if (result.config) {
       expect(result.config->bar.height == 28, "example height");
       expect(result.config->bar.position == obar::BarPosition::Bottom, "example position");
+      expect(result.config->bar.font_weight == 600, "example font weight is 600");
       expect(result.config->widgets.size() == 9, "example widget count");
       const auto cpu = result.config->widgets.find("cpu");
       const auto temperature = result.config->widgets.find("temperature");

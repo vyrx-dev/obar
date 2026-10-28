@@ -267,3 +267,16 @@ add_executable(obar_system_stats_tests
 target_include_directories(obar_system_stats_tests PRIVATE src)
 target_compile_options(obar_system_stats_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME system_stats COMMAND obar_system_stats_tests)
+
+add_executable(obar_font_weight_tests
+  tests/unit/font_weight_test.cpp
+  src/text/font.cpp
+)
+target_include_directories(obar_font_weight_tests PRIVATE src)
+target_link_libraries(obar_font_weight_tests PRIVATE
+  PkgConfig::FREETYPE
+  PkgConfig::HARFBUZZ
+  PkgConfig::FONTCONFIG
+)
+target_compile_options(obar_font_weight_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME font_weight COMMAND obar_font_weight_tests)
