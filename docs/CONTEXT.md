@@ -16,6 +16,34 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 
 ## 2. Current status
 
+**COMPLETE (2026-10-29): per-output bars and workspace filtering.** HEAD
+`b74e20d` before the step, tests 18/18, tree clean except untracked `omarchy/`.
+`WaylandBackend` now binds `wl_output` v4 (when offered), tracks name/scale/
+mode/done, exposes a stable output list, notifies add/remove, and never marks a
+lost output as a required-global failure. `Bar` takes an optional `wl_output*`
+and pins the layer surface to it; `output=nullptr` remains the startup fallback.
+`Application` now owns heap-allocated `BarRuntime`s (one per output, each with
+its own Bar, EGL renderer, rect/image/text renderers, and BarLayout) and shares
+only the services. Output hotplug reconciles the runtime vector. EGL display
+initialization is shared/refcounted across runtimes so removing one output does
+not terminate another output's display. `PointerEvent` carries the target
+`wl_surface`, and every bar surface is registered with the backend, so clicks
+and scrolls dispatch to the matching runtime. `WorkspacesWidget` receives its
+runtime output name; the pure `visibleWorkspacesForOutput` helper filters by
+exact output and returns none for an output with no workspaces. Empty output
+names keep the startup focused-output fallback. `show_all_outputs = true` is now
+accepted and keeps showing every workspace. Nested headless sway with two
+outputs showed runtime `HEADLESS-2` with workspaces `1@HEADLESS-2` and runtime
+`HEADLESS-1` with `2@HEADLESS-1`; the final binary initialized one shared EGL
+display and two GLES contexts (two window surfaces). `create_output` and
+`output HEADLESS-2 unplug` added and removed one runtime while obar stayed
+alive; unplugging `HEADLESS-1`, the last output, left obar running with no
+runtimes, and `create_output` brought a bar back. SIGTERM exited 0. Input
+routing across two surfaces was implemented
+but not injected in headless sway; niri was not live-tested, though its
+`workspace.output` is the same connector name exposed by `wl_output`. No push;
+`Tide-Island-New/` untouched and `omarchy/` not committed.
+
 **COMPLETE (2026-10-29): volume synchronization/latency.** HEAD `fe09e25`,
 tests 17/17, tree clean except untracked `omarchy/`. Root causes: the libpulse
 mainloop was driven only by a 500 ms timer and its own fds were not in the
@@ -238,10 +266,10 @@ edge_padding` plus per-widget horizontal `padding`/`margin`; workspaces default
 to zero so they start at x=0. Per-edge horizontal padding is now implemented:
 `padding_left`/`padding_right` override the `padding` shorthand, and CPU plus
 temperature use it for Waybar-style grouping (6px inner text gap, no separator
-dot). Hot reload, tooltips, bandwidth rates, volume click actions, the remaining
-modules, multi-output display, fractional-scale handling, GL clipping/scissor,
-vertical per-edge padding, network click, the settings UI, and hover styling are
-still missing.
+dot). Per-output layer surfaces and workspace filtering are now implemented;
+hot reload, tooltips, bandwidth rates, volume click actions, the remaining
+modules, fractional-scale handling, GL clipping/scissor, vertical per-edge
+padding, network click, the settings UI, and hover styling are still missing.
 Phase 1 items such as logging, the single-instance lock, lint targets, and
 sanitizer presets remain pending. Inbuilt module settings are a later request
 and are chosen as Option A (in-bar module menu) but not implemented.
@@ -532,8 +560,8 @@ start the drag bar with only a pointer handler: first adopt the full-screen
 transparent strip/input-region model and runtime re-anchor. Future work must
 not assume hot reload, bandwidth rates, tooltips, GL clipping/scissor,
 fractional scaling, vertical per-edge padding, vertical bars, the tray drawer,
-the drag bar, or the settings menu already exist. Reduced tray v1 icons and
-left-click activation do exist.
+the drag bar, or the settings menu already exist. Per-output bars and workspace
+filtering do exist. Reduced tray v1 icons and left-click activation do exist.
 
 Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), 1D (sway
 workspaces plus the 1D IPC fixes), 1E (network/WiFi plus the 1E hardening
@@ -669,9 +697,9 @@ default file returns built-in defaults (`workspaces` left, `network` right,
 current visuals) with a short log line; a missing explicit file or an existing
 invalid default file is an error. `parseConfig` and the loader share the same
 strict validation: unknown keys, unsupported widget types, niri, non-`{name}`
-workspace formats, `show_all_outputs = true`, bad colors, bad format tokens,
-bad intervals, missing widget references, and duplicate module references are
-all rejected with source path plus line/column where toml++ provides it. Bar
+workspace formats, bad colors, bad format tokens, bad intervals, missing widget
+references, and duplicate module references are all rejected with source path
+plus line/column where toml++ provides it. Bar
 spacing/font/font size and colors come from `[bar.main]` and `[colors]`; the
 exclusive zone is derived from `exclusive ? height : 0`. `BarLayout` owns
 left/center/right widget vectors, uses configured spacing, draws left at 8px,
@@ -813,6 +841,32 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-29 — Per-output bars and workspace filtering — status: complete.
+  HEAD `b74e20d` before this step, tests 18/18, tree clean except untracked
+  `omarchy/`. Added `wl_output` v4 tracking (name/scale/mode/done) with a stable
+  output list and add/remove notifications; output removal no longer sets
+  `required_global_lost_`. `Bar` accepts an optional `wl_output*` for
+  layer-surface output pinning. Replaced the application's single bar/EGL/
+  renderer/layout set with heap-owned `BarRuntime`s (one per output, each with
+  its own Bar, EGL renderer, rect/image/text renderers, and BarLayout) and a
+  refcounted shared EGL display so hot-unplugging one output cannot terminate
+  another output's EGL. Pointer events now carry the entered `wl_surface` and
+  dispatch to that runtime; all bar surfaces are registered with the backend.
+  Added the pure `visibleWorkspacesForOutput` helper and an `output_name`
+  constructor parameter for `WorkspacesWidget`; exact output matches are
+  authoritative and an empty match shows no workspaces. `show_all_outputs =
+  true` is accepted and keeps the existing show-everything behavior; an empty
+  bar output name keeps the startup focused-output fallback. Recorded the
+  Noctalia reference for per-output workspace selection in `NOTICE`. Headless
+  sway with `WLR_HEADLESS_OUTPUTS=2` reported runtime `HEADLESS-2` with
+  `1@HEADLESS-2` and runtime `HEADLESS-1` with `2@HEADLESS-1`; final logs
+  showed one EGL display initialization and two GLES contexts. `create_output`
+  added a runtime and `output HEADLESS-2 unplug` removed it without stopping
+  obar; unplugging the last output (`HEADLESS-1`) left obar running with no
+  runtimes, and `create_output` recreated a bar. SIGTERM then exited 0.
+  Limitations: multi-surface pointer injection and niri live testing were not
+  performed. No push.
 
 - 2026-10-29 — Tray Passive/IconName regression fix — status: complete. HEAD
   `177efdf` before this step, tests 17/17, tree clean except untracked

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <memory>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "config/config.h"
@@ -23,7 +25,7 @@ class BarLayout {
 public:
   BarLayout(const Config& config, WorkspaceBackend& workspaces, NetworkService& network,
             BatteryService& battery, SystemMonitorService& system, VolumeService& volume,
-            MprisService& media, TrayService& tray);
+            MprisService& media, TrayService& tray, std::string output_name);
 
   void measure(TextRenderer& text);
   void draw(TextRenderer& text, RectRenderer* rect, ImageRenderer* image, int viewport_width,
@@ -66,7 +68,8 @@ private:
                                             const Config& config, WorkspaceBackend& workspaces,
                                             NetworkService& network, BatteryService& battery,
                                             SystemMonitorService& system, VolumeService& volume,
-                                            MprisService& media, TrayService& tray);
+                                            MprisService& media, TrayService& tray,
+                                            std::string_view output_name);
   void measureSection(Section& section, TextRenderer& text) const;
   [[nodiscard]] Geometry computeGeometry(int viewport_width);
   [[nodiscard]] Widget* hitTestSection(const Section& section, float start_x, float x,

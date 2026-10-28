@@ -6,6 +6,7 @@
 #include <wayland-egl.h>
 
 #include <cstdio>
+#include <map>
 
 namespace obar {
 
@@ -13,6 +14,71 @@ namespace {
 
 void logEglError(const char* operation) {
   std::fprintf(stderr, "obar: %s failed (EGL error 0x%04x)\n", operation, eglGetError());
+}
+
+struct SharedEglDisplay {
+  EGLDisplay display = EGL_NO_DISPLAY;
+  int references = 0;
+};
+
+// A Wayland display has one EGLDisplay shared by every output's window surface.
+// Each EglRenderer owns its own context; the display is terminated only after the
+// last renderer goes away (for example when an output is hot-unplugged).
+std::map<wl_display*, SharedEglDisplay>& sharedEglDisplays() {
+  static std::map<wl_display*, SharedEglDisplay> displays;
+  return displays;
+}
+
+EGLDisplay acquireSharedDisplay(wl_display* wayland_display) {
+  SharedEglDisplay& shared = sharedEglDisplays()[wayland_display];
+  if (shared.references > 0) {
+    ++shared.references;
+    return shared.display;
+  }
+
+  const auto get_platform_display = reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(
+      eglGetProcAddress("eglGetPlatformDisplayEXT"));
+  if (get_platform_display == nullptr) {
+    std::fprintf(stderr,
+                 "obar: eglGetPlatformDisplayEXT is unavailable; cannot create a Wayland EGL "
+                 "display\n");
+    sharedEglDisplays().erase(wayland_display);
+    return EGL_NO_DISPLAY;
+  }
+
+  const EGLDisplay display =
+      get_platform_display(EGL_PLATFORM_WAYLAND_KHR, wayland_display, nullptr);
+  if (display == EGL_NO_DISPLAY) {
+    logEglError("eglGetPlatformDisplayEXT");
+    sharedEglDisplays().erase(wayland_display);
+    return EGL_NO_DISPLAY;
+  }
+
+  EGLint major = 0;
+  EGLint minor = 0;
+  if (eglInitialize(display, &major, &minor) == EGL_FALSE) {
+    logEglError("eglInitialize");
+    sharedEglDisplays().erase(wayland_display);
+    return EGL_NO_DISPLAY;
+  }
+
+  std::fprintf(stderr, "obar: EGL %d.%d initialized\n", major, minor);
+  shared.display = display;
+  shared.references = 1;
+  return display;
+}
+
+void releaseSharedDisplay(wl_display* wayland_display, EGLDisplay display) {
+  const auto iterator = sharedEglDisplays().find(wayland_display);
+  if (iterator == sharedEglDisplays().end()) {
+    return;
+  }
+  if (iterator->second.references > 1) {
+    --iterator->second.references;
+    return;
+  }
+  eglTerminate(display);
+  sharedEglDisplays().erase(iterator);
 }
 
 } // namespace
@@ -33,26 +99,8 @@ bool EglRenderer::initialize() {
     return false;
   }
 
-  const auto get_platform_display = reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(
-      eglGetProcAddress("eglGetPlatformDisplayEXT"));
-  if (get_platform_display == nullptr) {
-    std::fprintf(stderr,
-                 "obar: eglGetPlatformDisplayEXT is unavailable; cannot create a Wayland EGL "
-                 "display\n");
-    return false;
-  }
-
-  display_ = get_platform_display(EGL_PLATFORM_WAYLAND_KHR, wayland_display_, nullptr);
+  display_ = acquireSharedDisplay(wayland_display_);
   if (display_ == EGL_NO_DISPLAY) {
-    logEglError("eglGetPlatformDisplayEXT");
-    return false;
-  }
-
-  EGLint major = 0;
-  EGLint minor = 0;
-  if (eglInitialize(display_, &major, &minor) == EGL_FALSE) {
-    logEglError("eglInitialize");
-    display_ = EGL_NO_DISPLAY;
     return false;
   }
 
@@ -95,7 +143,6 @@ bool EglRenderer::initialize() {
     return false;
   }
 
-  std::fprintf(stderr, "obar: EGL %d.%d initialized\n", major, minor);
   return true;
 }
 
@@ -214,8 +261,9 @@ void EglRenderer::destroy() {
     eglDestroyContext(display_, context_);
     context_ = EGL_NO_CONTEXT;
   }
-  eglTerminate(display_);
+  const EGLDisplay display = display_;
   display_ = EGL_NO_DISPLAY;
+  releaseSharedDisplay(wayland_display_, display);
   config_ = nullptr;
   width_ = 0;
   height_ = 0;

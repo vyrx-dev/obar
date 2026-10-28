@@ -142,6 +142,7 @@ set(OBAR_SOURCES
   src/widgets/system.cpp
   src/widgets/tray.cpp
   src/widgets/volume.cpp
+  src/widgets/workspace_filter.cpp
   src/widgets/workspaces.cpp
 )
 
@@ -272,6 +273,14 @@ add_executable(obar_workspace_layout_tests
 target_include_directories(obar_workspace_layout_tests PRIVATE src)
 target_compile_options(obar_workspace_layout_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME workspace_layout COMMAND obar_workspace_layout_tests)
+
+add_executable(obar_workspace_filter_tests
+  tests/unit/workspace_filter_test.cpp
+  src/widgets/workspace_filter.cpp
+)
+target_include_directories(obar_workspace_filter_tests PRIVATE src)
+target_compile_options(obar_workspace_filter_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME workspace_filter COMMAND obar_workspace_filter_tests)
 
 add_executable(obar_niri_state_tests
   tests/unit/niri_state_test.cpp

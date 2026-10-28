@@ -6,6 +6,7 @@
 
 #include "config/config.h"
 
+struct wl_output;
 struct wl_surface;
 struct zwlr_layer_surface_v1;
 
@@ -18,7 +19,7 @@ public:
   using ConfigureCallback = std::function<void(std::uint32_t width, std::uint32_t height)>;
   using ClosedCallback = std::function<void()>;
 
-  Bar(WaylandBackend& backend, BarConfig config);
+  Bar(WaylandBackend& backend, BarConfig config, wl_output* output = nullptr);
   ~Bar();
 
   Bar(const Bar&) = delete;
@@ -50,6 +51,7 @@ private:
 
   WaylandBackend& backend_;
   BarConfig config_;
+  wl_output* output_ = nullptr;
   wl_surface* surface_ = nullptr;
   zwlr_layer_surface_v1* layer_surface_ = nullptr;
   ConfigureCallback configure_callback_;

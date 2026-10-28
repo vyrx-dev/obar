@@ -36,7 +36,7 @@ general-purpose group abstraction in v1.
 
 | Waybar module | obar widget type/name | Data source | Update strategy | Interactions | Notes |
 | --- | --- | --- | --- | --- | --- |
-| `sway/workspaces` | `workspaces` (`type = "workspaces"`) | sway/i3 IPC: `GET_WORKSPACES`, `GET_TREE`, `workspace` and `window` events | Event-driven; no polling | Left click focuses a workspace; scroll focuses previous/next | Implemented for sway; `backend = "auto"`; `show_all_outputs = false`; `format = "{name}"` |
+| `sway/workspaces` | `workspaces` (`type = "workspaces"`) | sway/i3 IPC: `GET_WORKSPACES`, `GET_TREE`, `workspace` and `window` events | Event-driven; no polling | Left click focuses a workspace; scroll focuses previous/next | Implemented for sway; `backend = "auto"`; each bar shows only its output by default; `show_all_outputs = false`; `format = "{name}"` |
 | `niri/workspaces` | `workspaces` (`type = "workspaces"`) | niri event stream over `NIRI_SOCKET`: workspaces, activation, window, urgency events | Event-driven; persistent event and action sockets | Left click focuses a workspace; scroll focuses up/right | Implemented; same widget as sway, with semantic scroll actions mapped to niri actions |
 | `mpris` | `media` (`type = "media"`) | sd-bus MPRIS: player list, `Metadata`, `PlaybackStatus`, `PropertiesChanged` | Event-driven signals; no polling | Left play/pause, middle previous, right next | `format = "{artist} • {title}"`; `max_length = 55`; paused opacity 0.4; stopped hidden |
 | `custom/screenrecording-indicator` | `screenrecording` (`type = "custom"`) | `~/Scripts/indicator-record` | Interval 2 s and `RTMIN+8` signal | Left click runs `~/Scripts/screenrecord` | JSON `text`/`tooltip`/`class`; `active` class uses the danger color; script stays in v1 |
@@ -72,7 +72,11 @@ general-purpose group abstraction in v1.
   `backend = "auto"`, `backend = "niri"`, and `backend = "sway"`. Auto prefers
   `NIRI_SOCKET`, then `SWAYSOCK`; with neither socket the widget renders empty
   and the backend stays disabled.
-- `format = "{name}"`; `show_all_outputs = false` is the only accepted value.
+- `format = "{name}"`. With `show_all_outputs = false` (default), each bar
+  filters to workspaces whose `output` exactly matches its `wl_output` name;
+  an output with no workspaces shows none. If the output name is unavailable
+  during startup, the widget falls back to the focused output. Setting
+  `show_all_outputs = true` shows every workspace on every bar.
 - Click on a workspace focuses it. This is the equivalent of Waybar's
   `on-click = "activate"`. The only accepted `click` value is `"activate"`;
   click is enabled by default.

@@ -232,7 +232,24 @@ int batteryInterval(const Config& config) {
 
 } // namespace
 
-Application::Application(Config config) : config_(std::move(config)), bar_(backend_, config_.bar) {}
+struct BarRuntime {
+  BarRuntime(WaylandBackend& backend, const Config& config, const OutputInfo& output)
+      : output(output.output), output_name(output.name), scale(output.scale),
+        bar(backend, config.bar, output.output) {}
+
+  wl_output* output = nullptr;
+  std::string output_name;
+  int scale = 1;
+  Bar bar;
+  std::unique_ptr<EglRenderer> renderer;
+  std::unique_ptr<RectRenderer> rect_renderer;
+  std::unique_ptr<ImageRenderer> image_renderer;
+  std::unique_ptr<TextRenderer> text_renderer;
+  std::unique_ptr<BarLayout> layout;
+  bool closed = false;
+};
+
+Application::Application(Config config) : config_(std::move(config)) {}
 
 Application::~Application() {
   shutdown();
@@ -257,23 +274,20 @@ bool Application::initialize() {
     return false;
   }
 
-  bar_.setConfigureCallback(
-      [this](std::uint32_t width, std::uint32_t height) { handleConfigure(width, height); });
-  bar_.setClosedCallback([this] { running_ = false; });
-
-  if (!bar_.create()) {
-    std::fprintf(stderr, "obar: failed to create the layer-shell surface\n");
-    return false;
-  }
   backend_.setPointerCallback([this](const PointerEvent& event) { handlePointerEvent(event); });
-  backend_.setInputSurface(bar_.surface());
+  backend_.setOutputCallbacks([this](const OutputInfo& /*output*/) { outputs_dirty_ = true; },
+                              [this](wl_output* /*output*/) { outputs_dirty_ = true; });
 
-  running_ = true;
+  // The registry roundtrip with connect() binds wl_output; a second roundtrip
+  // delivers geometry/mode/scale/name/done before the first runtime is created.
   if (!backend_.roundtrip()) {
     return false;
   }
 
-  if (!running_ || backend_.requiredGlobalLost()) {
+  running_ = true;
+  syncRuntimes();
+  if (!running_) {
+    std::fprintf(stderr, "obar: failed to create any layer-shell surfaces\n");
     return false;
   }
 
@@ -334,8 +348,10 @@ bool Application::initialize() {
     tray_.initialize([this] { tray_dirty_ = true; });
   }
 
-  layout_ = std::make_unique<BarLayout>(config_, *workspaces_, network_, battery_, system_, volume_,
-                                        media_, tray_);
+  services_ready_ = true;
+  for (const std::unique_ptr<BarRuntime>& runtime : runtimes_) {
+    attachLayout(*runtime);
+  }
   workspaces_dirty_ = workspaces_referenced;
   network_dirty_ = network_referenced;
   clock_dirty_ = clock_referenced;
@@ -344,7 +360,249 @@ bool Application::initialize() {
   volume_dirty_ = volume_referenced;
   media_dirty_ = media_referenced;
   tray_dirty_ = tray_referenced;
+
+  if (!backend_.roundtrip()) {
+    return false;
+  }
+  if (!running_ || backend_.requiredGlobalLost()) {
+    return false;
+  }
   return true;
+}
+
+BarRuntime* Application::createRuntime(const OutputInfo& output) {
+  auto runtime = std::make_unique<BarRuntime>(backend_, config_, output);
+  BarRuntime* pointer = runtime.get();
+  pointer->bar.setConfigureCallback([this, pointer](std::uint32_t width, std::uint32_t height) {
+    handleConfigure(pointer, width, height);
+  });
+  pointer->bar.setClosedCallback([this, pointer] { handleClosed(pointer); });
+  if (!pointer->bar.create()) {
+    std::fprintf(stderr, "obar: failed to create a layer-shell surface for output '%s'\n",
+                 output.name.c_str());
+    return nullptr;
+  }
+  backend_.addInputSurface(pointer->bar.surface());
+  if (services_ready_) {
+    attachLayout(*pointer);
+  }
+  runtimes_.push_back(std::move(runtime));
+  return pointer;
+}
+
+BarRuntime* Application::createFallbackRuntime() {
+  OutputInfo fallback;
+  return createRuntime(fallback);
+}
+
+void Application::attachLayout(BarRuntime& runtime) {
+  if (runtime.layout) {
+    return;
+  }
+  runtime.layout = std::make_unique<BarLayout>(config_, *workspaces_, network_, battery_, system_,
+                                               volume_, media_, tray_, runtime.output_name);
+}
+
+void Application::syncRuntimes() {
+  const std::vector<OutputInfo> outputs = backend_.outputs();
+
+  if (!outputs.empty()) {
+    for (auto iterator = runtimes_.begin(); iterator != runtimes_.end();) {
+      if ((*iterator)->output == nullptr) {
+        backend_.removeInputSurface((*iterator)->bar.surface());
+        iterator = runtimes_.erase(iterator);
+      } else {
+        ++iterator;
+      }
+    }
+  }
+
+  for (const OutputInfo& output : outputs) {
+    const auto existing = std::find_if(runtimes_.begin(), runtimes_.end(),
+                                       [&output](const std::unique_ptr<BarRuntime>& runtime) {
+                                         return runtime->output == output.output;
+                                       });
+    if (existing == runtimes_.end()) {
+      createRuntime(output);
+      continue;
+    }
+    BarRuntime& runtime = **existing;
+    if (runtime.output_name != output.name || runtime.scale != output.scale) {
+      const bool name_changed = runtime.output_name != output.name;
+      runtime.output_name = output.name;
+      runtime.scale = output.scale;
+      if (name_changed && runtime.layout) {
+        runtime.layout.reset();
+        if (services_ready_) {
+          attachLayout(runtime);
+        }
+      }
+    }
+  }
+
+  for (auto iterator = runtimes_.begin(); iterator != runtimes_.end();) {
+    BarRuntime* runtime = iterator->get();
+    if (runtime->output == nullptr) {
+      ++iterator;
+      continue;
+    }
+    const bool present =
+        std::any_of(outputs.begin(), outputs.end(), [runtime](const OutputInfo& output) {
+          return output.output == runtime->output;
+        });
+    if (!present) {
+      backend_.removeInputSurface(runtime->bar.surface());
+      iterator = runtimes_.erase(iterator);
+    } else {
+      ++iterator;
+    }
+  }
+
+  if (outputs.empty() && runtimes_.empty() && !services_ready_) {
+    // A compositor with no outputs yet still gets the startup nullptr fallback.
+    createFallbackRuntime();
+  }
+  if (runtimes_.empty() && (!services_ready_ || !outputs.empty())) {
+    running_ = false;
+  }
+}
+
+void Application::pruneRuntimes() {
+  for (auto iterator = runtimes_.begin(); iterator != runtimes_.end();) {
+    if ((*iterator)->closed) {
+      backend_.removeInputSurface((*iterator)->bar.surface());
+      iterator = runtimes_.erase(iterator);
+    } else {
+      ++iterator;
+    }
+  }
+  // During startup a failed fallback surface is fatal. Once services are ready,
+  // zero runtimes can mean the last output was unplugged; stay alive and wait
+  // for a later output hotplug instead of exiting in the closed callback.
+  if (runtimes_.empty() && !services_ready_) {
+    running_ = false;
+  }
+}
+
+void Application::handleConfigure(BarRuntime* runtime, std::uint32_t width, std::uint32_t height) {
+  if (runtime->closed) {
+    return;
+  }
+  if (!runtime->renderer) {
+    runtime->renderer = std::make_unique<EglRenderer>(backend_.display(), runtime->bar.surface());
+    if (!runtime->renderer->initialize()) {
+      std::fprintf(stderr, "obar: EGL initialization failed for output '%s'\n",
+                   runtime->output_name.c_str());
+      runtime->closed = true;
+      return;
+    }
+  }
+
+  if (!runtime->renderer->resize(width, height)) {
+    std::fprintf(stderr, "obar: failed to resize the EGL surface for output '%s'\n",
+                 runtime->output_name.c_str());
+    runtime->closed = true;
+    return;
+  }
+
+  renderRuntime(*runtime);
+}
+
+void Application::handleClosed(BarRuntime* runtime) {
+  runtime->closed = true;
+}
+
+BarRuntime* Application::runtimeForSurface(wl_surface* surface) const {
+  for (const std::unique_ptr<BarRuntime>& runtime : runtimes_) {
+    if (runtime->bar.surface() == surface) {
+      return runtime.get();
+    }
+  }
+  return nullptr;
+}
+
+void Application::handlePointerEvent(const PointerEvent& event) {
+  BarRuntime* runtime = runtimeForSurface(event.target);
+  if (runtime == nullptr || !runtime->layout || !runtime->text_renderer || !runtime->renderer) {
+    return;
+  }
+
+  const int viewport_width = static_cast<int>(runtime->renderer->width());
+  switch (event.type) {
+  case PointerEventType::ButtonPress:
+    runtime->layout->dispatchClick(static_cast<float>(event.x), static_cast<float>(event.y),
+                                   event.button, *runtime->text_renderer, viewport_width);
+    break;
+  case PointerEventType::Scroll:
+    runtime->layout->dispatchScroll(static_cast<float>(event.x), static_cast<float>(event.y),
+                                    event.scroll, *runtime->text_renderer, viewport_width);
+    break;
+  case PointerEventType::Enter:
+  case PointerEventType::Leave:
+  case PointerEventType::Motion:
+    break;
+  }
+}
+
+void Application::renderRuntime(BarRuntime& runtime) {
+  if (runtime.closed || !runtime.renderer || runtime.renderer->width() == 0 ||
+      runtime.renderer->height() == 0) {
+    return;
+  }
+
+  if (!runtime.renderer->beginFrame(config_.bar.background)) {
+    std::fprintf(stderr, "obar: failed to begin the bar frame for output '%s'\n",
+                 runtime.output_name.c_str());
+    runtime.closed = true;
+    return;
+  }
+
+  if (runtime.layout) {
+    if (!runtime.rect_renderer) {
+      runtime.rect_renderer = std::make_unique<RectRenderer>();
+      if (!runtime.rect_renderer->initialize()) {
+        std::fprintf(stderr, "obar: rect initialization failed; continuing without backgrounds\n");
+        runtime.rect_renderer.reset();
+      }
+    }
+
+    if (!runtime.text_renderer) {
+      runtime.text_renderer = std::make_unique<TextRenderer>();
+      if (!runtime.text_renderer->initialize(
+              config_.bar.font, static_cast<int>(config_.bar.font_size), config_.bar.font_weight)) {
+        std::fprintf(stderr, "obar: text initialization failed; continuing without text\n");
+        runtime.text_renderer.reset();
+      }
+    }
+
+    if (!runtime.image_renderer) {
+      runtime.image_renderer = std::make_unique<ImageRenderer>();
+      if (!runtime.image_renderer->initialize()) {
+        std::fprintf(stderr, "obar: image initialization failed; continuing without tray icons\n");
+        runtime.image_renderer.reset();
+      }
+    }
+
+    if (runtime.text_renderer) {
+      runtime.layout->draw(*runtime.text_renderer, runtime.rect_renderer.get(),
+                           runtime.image_renderer.get(),
+                           static_cast<int>(runtime.renderer->width()),
+                           static_cast<int>(runtime.renderer->height()));
+    }
+  }
+
+  if (!runtime.renderer->endFrame()) {
+    std::fprintf(stderr, "obar: failed to present the bar frame for output '%s'\n",
+                 runtime.output_name.c_str());
+    runtime.closed = true;
+  }
+}
+
+void Application::renderAllBars() {
+  for (const std::unique_ptr<BarRuntime>& runtime : runtimes_) {
+    renderRuntime(*runtime);
+  }
+  pruneRuntimes();
 }
 
 void Application::registerPollSource(PollSource* source) {
@@ -400,100 +658,6 @@ void Application::handleSignals() {
   }
 }
 
-void Application::handleConfigure(std::uint32_t width, std::uint32_t height) {
-  if (!renderer_) {
-    renderer_ = std::make_unique<EglRenderer>(backend_.display(), bar_.surface());
-    if (!renderer_->initialize()) {
-      std::fprintf(stderr, "obar: EGL initialization failed\n");
-      exit_code_ = 1;
-      running_ = false;
-      return;
-    }
-  }
-
-  if (!renderer_->resize(width, height)) {
-    std::fprintf(stderr, "obar: failed to resize the EGL surface\n");
-    exit_code_ = 1;
-    running_ = false;
-    return;
-  }
-
-  renderBar();
-}
-
-void Application::handlePointerEvent(const PointerEvent& event) {
-  if (!layout_ || !text_renderer_ || !renderer_) {
-    return;
-  }
-
-  const int viewport_width = static_cast<int>(renderer_->width());
-  switch (event.type) {
-  case PointerEventType::ButtonPress:
-    layout_->dispatchClick(static_cast<float>(event.x), static_cast<float>(event.y), event.button,
-                           *text_renderer_, viewport_width);
-    break;
-  case PointerEventType::Scroll:
-    layout_->dispatchScroll(static_cast<float>(event.x), static_cast<float>(event.y), event.scroll,
-                            *text_renderer_, viewport_width);
-    break;
-  case PointerEventType::Enter:
-  case PointerEventType::Leave:
-  case PointerEventType::Motion:
-    break;
-  }
-}
-
-void Application::renderBar() {
-  if (!renderer_ || renderer_->width() == 0 || renderer_->height() == 0) {
-    return;
-  }
-
-  if (!renderer_->beginFrame(config_.bar.background)) {
-    std::fprintf(stderr, "obar: failed to begin the bar frame\n");
-    exit_code_ = 1;
-    running_ = false;
-    return;
-  }
-
-  if (layout_) {
-    if (!rect_renderer_) {
-      rect_renderer_ = std::make_unique<RectRenderer>();
-      if (!rect_renderer_->initialize()) {
-        std::fprintf(stderr, "obar: rect initialization failed; continuing without backgrounds\n");
-        rect_renderer_.reset();
-      }
-    }
-
-    if (!text_renderer_) {
-      text_renderer_ = std::make_unique<TextRenderer>();
-      if (!text_renderer_->initialize(config_.bar.font, static_cast<int>(config_.bar.font_size),
-                                      config_.bar.font_weight)) {
-        std::fprintf(stderr, "obar: text initialization failed; continuing without text\n");
-        text_renderer_.reset();
-      }
-    }
-
-    if (!image_renderer_) {
-      image_renderer_ = std::make_unique<ImageRenderer>();
-      if (!image_renderer_->initialize()) {
-        std::fprintf(stderr, "obar: image initialization failed; continuing without tray icons\n");
-        image_renderer_.reset();
-      }
-    }
-
-    if (text_renderer_) {
-      layout_->draw(*text_renderer_, rect_renderer_.get(), image_renderer_.get(),
-                    static_cast<int>(renderer_->width()), static_cast<int>(renderer_->height()));
-    }
-  }
-
-  if (!renderer_->endFrame()) {
-    std::fprintf(stderr, "obar: failed to present the bar frame\n");
-    exit_code_ = 1;
-    running_ = false;
-  }
-}
-
 int Application::eventLoop() {
   while (running_) {
     if (wl_display_dispatch_pending(backend_.display()) < 0) {
@@ -504,6 +668,11 @@ int Application::eventLoop() {
       running_ = false;
       break;
     }
+    if (outputs_dirty_) {
+      outputs_dirty_ = false;
+      syncRuntimes();
+    }
+    pruneRuntimes();
     if (!running_) {
       break;
     }
@@ -518,7 +687,7 @@ int Application::eventLoop() {
       volume_dirty_ = false;
       media_dirty_ = false;
       tray_dirty_ = false;
-      renderBar();
+      renderAllBars();
       if (!running_) {
         break;
       }
@@ -614,6 +783,15 @@ int Application::eventLoop() {
       }
     }
 
+    if (outputs_dirty_) {
+      outputs_dirty_ = false;
+      syncRuntimes();
+    }
+    pruneRuntimes();
+    if (!running_) {
+      break;
+    }
+
     if (workspaces_dirty_ || network_dirty_ || clock_dirty_ || battery_dirty_ || system_dirty_ ||
         volume_dirty_ || media_dirty_ || tray_dirty_) {
       workspaces_dirty_ = false;
@@ -624,7 +802,7 @@ int Application::eventLoop() {
       volume_dirty_ = false;
       media_dirty_ = false;
       tray_dirty_ = false;
-      renderBar();
+      renderAllBars();
     }
     if (!running_) {
       break;
@@ -635,7 +813,10 @@ int Application::eventLoop() {
 }
 
 void Application::shutdown() {
-  layout_.reset();
+  for (const std::unique_ptr<BarRuntime>& runtime : runtimes_) {
+    backend_.removeInputSurface(runtime->bar.surface());
+  }
+  runtimes_.clear();
   battery_.shutdown();
   volume_.shutdown();
   media_.shutdown();
@@ -648,13 +829,8 @@ void Application::shutdown() {
   }
   network_.shutdown();
   poll_sources_.clear();
-  text_renderer_.reset();
-  image_renderer_.reset();
-  rect_renderer_.reset();
-  renderer_.reset();
-  backend_.setInputSurface(nullptr);
   backend_.setPointerCallback({});
-  bar_.destroy();
+  backend_.setOutputCallbacks({}, {});
   backend_.disconnect();
 
   if (signal_fd_ >= 0) {

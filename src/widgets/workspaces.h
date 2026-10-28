@@ -12,8 +12,9 @@ class WorkspaceBackend;
 
 class WorkspacesWidget : public Widget {
 public:
-  WorkspacesWidget(WorkspaceBackend& backend, std::string format, bool show_all_outputs,
-                   WorkspaceScrollAction scroll_up, WorkspaceScrollAction scroll_down);
+  WorkspacesWidget(WorkspaceBackend& backend, std::string format, std::string output_name,
+                   bool show_all_outputs, WorkspaceScrollAction scroll_up,
+                   WorkspaceScrollAction scroll_down);
 
   [[nodiscard]] float measure(TextRenderer& text) const override;
   void draw(const WidgetContext& context, float x) const override;
@@ -34,6 +35,7 @@ private:
 
   WorkspaceBackend& backend_;
   std::string format_;
+  std::string output_name_;
   bool show_all_outputs_ = false;
   WorkspaceScrollAction scroll_up_;
   WorkspaceScrollAction scroll_down_;

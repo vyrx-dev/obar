@@ -8,6 +8,7 @@
 #include "render/rect_renderer.h"
 #include "services/compositor/workspace_backend.h"
 #include "text/text_renderer.h"
+#include "widgets/workspace_filter.h"
 #include "widgets/workspace_layout.h"
 
 namespace obar {
@@ -35,44 +36,14 @@ std::string formatWorkspaceName(std::string_view format, std::string_view name) 
 } // namespace
 
 WorkspacesWidget::WorkspacesWidget(WorkspaceBackend& backend, std::string format,
-                                   bool show_all_outputs, WorkspaceScrollAction scroll_up,
+                                   std::string output_name, bool show_all_outputs,
+                                   WorkspaceScrollAction scroll_up,
                                    WorkspaceScrollAction scroll_down)
-    : backend_(backend), format_(std::move(format)), show_all_outputs_(show_all_outputs),
-      scroll_up_(scroll_up), scroll_down_(scroll_down) {}
+    : backend_(backend), format_(std::move(format)), output_name_(std::move(output_name)),
+      show_all_outputs_(show_all_outputs), scroll_up_(scroll_up), scroll_down_(scroll_down) {}
 
 std::vector<const Workspace*> WorkspacesWidget::visibleWorkspaces() const {
-  const std::vector<Workspace>& all = backend_.workspaces();
-  std::vector<const Workspace*> visible;
-  visible.reserve(all.size());
-
-  const Workspace* focused = nullptr;
-  if (!show_all_outputs_) {
-    for (const Workspace& workspace : all) {
-      if (workspace.focused) {
-        focused = &workspace;
-        break;
-      }
-    }
-  }
-
-  if (focused == nullptr || focused->output.empty()) {
-    for (const Workspace& workspace : all) {
-      visible.push_back(&workspace);
-    }
-    return visible;
-  }
-
-  for (const Workspace& workspace : all) {
-    if (workspace.output == focused->output) {
-      visible.push_back(&workspace);
-    }
-  }
-  if (visible.empty()) {
-    for (const Workspace& workspace : all) {
-      visible.push_back(&workspace);
-    }
-  }
-  return visible;
+  return visibleWorkspacesForOutput(backend_.workspaces(), show_all_outputs_, output_name_);
 }
 
 std::vector<WorkspacesWidget::Slot> WorkspacesWidget::computeSlots(TextRenderer& text) const {

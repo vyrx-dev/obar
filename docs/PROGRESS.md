@@ -16,7 +16,7 @@ here conflicts with the non-goals there, the task is wrong.
 | 2 | Vertical slice | In progress (text foundation, niri/sway workspaces + IPC fixes, network label, config/layout, pointer input, clock) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
 | 3 | Config, event loop, hot reload | In progress (TOML load/validation and modules; reload pending) | TOML loads, poll loop idles, reload and shutdown are clean |
 | 4 | Modules | In progress (system widgets, volume, battery, media, and reduced tray v1 done; remaining modules pending) | Every required module works on both compositors |
-| 5 | Interactions and polish | Not started | Clicks, scale, multi-monitor, and tray menus pass acceptance checks |
+| 5 | Interactions and polish | In progress (per-output bars and workspace filtering done; scale and tray menus pending) | Clicks, scale, multi-monitor, and tray menus pass acceptance checks |
 | 6 | Packaging and release | Not started | Tagged release with package, docs, notices, and measurements |
 
 The bar runtime, TOML config loader, and workspaces/network/media module runtime
@@ -24,6 +24,28 @@ exist. Do not describe any phase below as done until its checklist and exit
 criteria are both satisfied.
 
 ## Current status
+
+**COMPLETE (2026-10-29): per-output bars and workspace filtering.** HEAD
+`b74e20d` before the step, tests 18/18, tree clean except untracked `omarchy/`.
+`WaylandBackend` binds `wl_output` v4 when offered, tracks name/scale/mode/done,
+keeps a stable output list, and reports add/remove without treating output
+removal as a required-global loss. `Bar` passes the optional `wl_output*` to
+the layer surface. `Application` now owns one heap `BarRuntime` per output, each
+with its own Bar, EGL renderer, rect/image/text renderers, and BarLayout, while
+services stay shared; one refcounted EGL display backs all window surfaces so
+removing one output cannot terminate another. Pointer events carry their target
+`wl_surface`, all bar surfaces are registered, and hits dispatch to the matching
+runtime. `WorkspacesWidget` takes its runtime output name and uses the pure
+`visibleWorkspacesForOutput` helper: exact output matches only, empty matches
+show none, and an empty output name keeps the startup focused-output fallback.
+`show_all_outputs = true` remains show-everything and is now accepted by the
+config parser. Headless sway with two outputs logged runtime `HEADLESS-2`
+showing `1@HEADLESS-2` and runtime `HEADLESS-1` showing `2@HEADLESS-1`; the
+final binary initialized one EGL display and two GLES contexts. `create_output`
+added a runtime and `output HEADLESS-2 unplug` removed it while obar stayed
+alive; unplugging the last output left obar running with no runtimes, and
+`create_output` recreated a bar. SIGTERM exited 0. Multi-surface pointer
+injection and niri live testing remain unverified.
 
 **COMPLETE (2026-10-29): volume synchronization/latency.** HEAD `fe09e25`,
 tests 17/17, tree clean except untracked `omarchy/`. The 500 ms pump was the
@@ -165,8 +187,9 @@ boundary, and a config-driven `ClockWidget`. Workspace actions are restricted to
 config values (`activate`, `focus-prev`, `focus-next`); arbitrary command
 strings, network click, volume click actions, hot reload, tooltips, clock
 format-alt click toggling, bandwidth rates, the remaining modules,
-multi-output/fractional scaling, GL clipping/scissor, vertical per-edge
-padding and margins, and the settings UI remain deferred.
+fractional scaling, GL clipping/scissor, vertical per-edge padding and margins,
+and the settings UI remain deferred. Per-output bars and workspace filtering
+are complete (see Current status).
 
 Workspace stabilization and the animation removal are **complete**. Every
 visible workspace owns a stable slot (`text width + 12px`) with zero gap and text
@@ -586,8 +609,9 @@ Not done yet:
 - [ ] Arbitrary workspace click/scroll command strings, network click/tooltips,
       bandwidth rates, VPN/cellular handling, the non-NetworkManager fallback,
       and the NetworkService async migration are pending.
-- [ ] Multi-output and fractional scaling are intentionally deferred to
-      Phase 5.4 and 5.3.
+- [ ] Multi-output bars and per-output workspace filtering are complete
+      (2026-10-29). Fractional scaling (Phase 5.3) remains deferred, along with
+      multi-surface pointer injection and niri live verification for hotplug.
 
 ## Working rules
 
@@ -1198,11 +1222,15 @@ Verification: text is sharp and layout is correct at each tested scale (FR-3).
 
 ### 5.4 Multi-monitor and hotplug
 
-- [ ] One surface per configured output, or all outputs by default.
-- [ ] Handle output added/removed and resolution changes.
-- [ ] Recompute exclusive zones and anchors per output.
-- [ ] Do not duplicate module state or timers per output.
-- [ ] Test monitor enable/disable and a resolution change.
+- [x] One surface per output, with a `nullptr` output fallback when no
+      `wl_output` exists.
+- [x] Handle output added/removed, including unplugging the last output while
+      keeping the process alive for a later hotplug. Layer configure events
+      drive size changes.
+- [x] Set exclusive zone and anchors for every output surface.
+- [x] Keep services, timers, and workspace data shared; only per-surface
+      rendering and layout are duplicated.
+- [ ] Test a live resolution/mode change (hotplug add and unplug are verified).
 
 Verification: no overlap, clipping, or duplicate timers; removing an output
 destroys only its surface (FR-1, FR-3).

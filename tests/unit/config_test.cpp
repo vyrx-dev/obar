@@ -348,8 +348,17 @@ danger = "#0a0b0c"
               "unknown key 'tooltip'", "unknown disk key rejected");
   expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nbackend = \"hyprland\"\n",
               "must be 'auto', 'niri', or 'sway'", "invalid workspace backend rejected");
-  expectError("[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nshow_all_outputs = true\n",
-              "not implemented yet", "show_all_outputs true rejected");
+  {
+    const obar::ConfigResult result = obar::parseConfig(
+        "[bar.main]\n[widget.workspaces]\ntype = \"workspaces\"\nshow_all_outputs = true\n",
+        "test.toml");
+    expect(result.ok(), "show_all_outputs true parses");
+    if (result.config) {
+      const auto iterator = result.config->widgets.find("workspaces");
+      expect(iterator != result.config->widgets.end() && iterator->second.show_all_outputs,
+             "show_all_outputs true is retained");
+    }
+  }
   expectError("[bar.main]\n[widget.network]\ntype = \"network\"\ninterval = 0\n",
               "'interval' must be between 1 and 3600", "bad network interval rejected");
   expectError("[bar.main]\n[widget.network]\ntype = \"network\"\nformat_wifi = \"wifi {ifname}\"\n",

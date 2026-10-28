@@ -18,6 +18,7 @@ namespace obar {
 namespace {
 constexpr std::uint32_t kCompositorVersion = 4;
 constexpr std::uint32_t kLayerShellVersion = 3;
+constexpr std::uint32_t kOutputVersion = 4;
 constexpr std::uint32_t kSeatVersion = 7;
 constexpr std::uint32_t kNoGlobal = 0xffffffffU;
 constexpr int kDefaultCursorSize = 24;
@@ -119,6 +120,14 @@ bool WaylandBackend::connect() {
 void WaylandBackend::disconnect() {
   destroyPointer();
   destroyCursor();
+  entered_surface_ = nullptr;
+  input_surfaces_.clear();
+  for (const std::unique_ptr<OutputState>& state : outputs_) {
+    if (state->info.output != nullptr) {
+      wl_output_destroy(state->info.output);
+    }
+  }
+  outputs_.clear();
   if (seat_ != nullptr) {
     wl_seat_destroy(seat_);
     seat_ = nullptr;
@@ -140,7 +149,6 @@ void WaylandBackend::disconnect() {
   seat_name_ = kNoGlobal;
   shm_name_ = kNoGlobal;
   seat_version_ = 0;
-  input_surface_ = nullptr;
   required_global_lost_ = false;
   if (registry_ != nullptr) {
     wl_registry_destroy(registry_);
@@ -179,14 +187,36 @@ int WaylandBackend::fd() const {
   return display_ != nullptr ? wl_display_get_fd(display_) : -1;
 }
 
-void WaylandBackend::setInputSurface(wl_surface* surface) {
-  if (input_surface_ == surface) {
+bool WaylandBackend::isInputSurface(wl_surface* surface) const {
+  return std::find(input_surfaces_.begin(), input_surfaces_.end(), surface) !=
+         input_surfaces_.end();
+}
+
+void WaylandBackend::addInputSurface(wl_surface* surface) {
+  if (surface == nullptr || isInputSurface(surface)) {
     return;
   }
-  if (pointer_inside_) {
+  input_surfaces_.push_back(surface);
+}
+
+void WaylandBackend::removeInputSurface(wl_surface* surface) {
+  if (surface == nullptr) {
+    return;
+  }
+  if (entered_surface_ == surface) {
     notifyLeave();
   }
-  input_surface_ = surface;
+  input_surfaces_.erase(std::remove(input_surfaces_.begin(), input_surfaces_.end(), surface),
+                        input_surfaces_.end());
+}
+
+std::vector<OutputInfo> WaylandBackend::outputs() const {
+  std::vector<OutputInfo> result;
+  result.reserve(outputs_.size());
+  for (const std::unique_ptr<OutputState>& state : outputs_) {
+    result.push_back(state->info);
+  }
+  return result;
 }
 
 void WaylandBackend::handleGlobal(void* data, wl_registry* /*registry*/, std::uint32_t name,
@@ -245,6 +275,34 @@ void WaylandBackend::bindGlobal(std::uint32_t name, const char* interface, std::
     return;
   }
 
+  if (std::strcmp(interface, wl_output_interface.name) == 0) {
+    const std::uint32_t bind_version = std::min(version, kOutputVersion);
+    auto state = std::make_unique<OutputState>();
+    state->owner = this;
+    state->info.registry_name = name;
+    state->info.output = static_cast<wl_output*>(
+        wl_registry_bind(registry_, name, &wl_output_interface, bind_version));
+    if (state->info.output == nullptr) {
+      return;
+    }
+
+    static constexpr wl_output_listener kOutputListener = {
+        .geometry = handleOutputGeometry,
+        .mode = handleOutputMode,
+        .done = handleOutputDone,
+        .scale = handleOutputScale,
+        .name = handleOutputName,
+        .description = handleOutputDescription,
+    };
+    wl_output_add_listener(state->info.output, &kOutputListener, state.get());
+    if (bind_version < 2) {
+      // wl_output.done is only available from version 2; announce immediately.
+      announceOutput(*state);
+    }
+    outputs_.push_back(std::move(state));
+    return;
+  }
+
   if (std::strcmp(interface, obar_layer_shell_interface_name()) == 0) {
     if (layer_shell_ != nullptr) {
       return;
@@ -259,6 +317,21 @@ void WaylandBackend::bindGlobal(std::uint32_t name, const char* interface, std::
 }
 
 void WaylandBackend::removeGlobal(std::uint32_t name) {
+  for (auto iterator = outputs_.begin(); iterator != outputs_.end(); ++iterator) {
+    OutputState& state = **iterator;
+    if (state.info.registry_name != name) {
+      continue;
+    }
+    if (state.announced && output_removed_callback_) {
+      output_removed_callback_(state.info.output);
+    }
+    if (state.info.output != nullptr) {
+      wl_output_destroy(state.info.output);
+    }
+    outputs_.erase(iterator);
+    return;
+  }
+
   if (name == compositor_name_ && compositor_ != nullptr) {
     destroyPointer();
     destroyCursor();
@@ -311,6 +384,53 @@ void WaylandBackend::handleSeatCapabilities(void* data, wl_seat* /*seat*/,
 
 void WaylandBackend::handleSeatName(void* /*data*/, wl_seat* /*seat*/, const char* /*name*/) {}
 
+void WaylandBackend::announceOutput(OutputState& state) {
+  if (state.announced) {
+    return;
+  }
+  state.announced = true;
+  if (state.owner->output_added_callback_) {
+    state.owner->output_added_callback_(state.info);
+  }
+}
+
+void WaylandBackend::handleOutputGeometry(void* data, wl_output* /*output*/, std::int32_t /*x*/,
+                                          std::int32_t /*y*/, std::int32_t /*physical_width*/,
+                                          std::int32_t /*physical_height*/,
+                                          std::int32_t /*subpixel*/, const char* /*make*/,
+                                          const char* /*model*/, std::int32_t /*transform*/) {
+  (void)data;
+}
+
+void WaylandBackend::handleOutputMode(void* data, wl_output* /*output*/, std::uint32_t flags,
+                                      std::int32_t width, std::int32_t height,
+                                      std::int32_t /*refresh*/) {
+  if ((flags & WL_OUTPUT_MODE_CURRENT) == 0) {
+    return;
+  }
+  auto* state = static_cast<OutputState*>(data);
+  state->info.width = width;
+  state->info.height = height;
+}
+
+void WaylandBackend::handleOutputDone(void* data, wl_output* /*output*/) {
+  auto* state = static_cast<OutputState*>(data);
+  state->owner->announceOutput(*state);
+}
+
+void WaylandBackend::handleOutputScale(void* data, wl_output* /*output*/, std::int32_t factor) {
+  auto* state = static_cast<OutputState*>(data);
+  state->info.scale = factor > 0 ? factor : 1;
+}
+
+void WaylandBackend::handleOutputName(void* data, wl_output* /*output*/, const char* name) {
+  auto* state = static_cast<OutputState*>(data);
+  state->info.name = name != nullptr ? name : "";
+}
+
+void WaylandBackend::handleOutputDescription(void* /*data*/, wl_output* /*output*/,
+                                             const char* /*description*/) {}
+
 void WaylandBackend::createPointer() {
   if (seat_ == nullptr || pointer_ != nullptr) {
     return;
@@ -358,9 +478,11 @@ void WaylandBackend::notifyLeave() {
   pointer_inside_ = false;
   PointerEvent event;
   event.type = PointerEventType::Leave;
+  event.target = entered_surface_;
   event.x = pointer_x_;
   event.y = pointer_y_;
   dispatchPointerEvent(event);
+  entered_surface_ = nullptr;
 }
 
 void WaylandBackend::ensureCursor(std::uint32_t serial) {
@@ -440,10 +562,14 @@ void WaylandBackend::handlePointerEnter(void* data, wl_pointer* /*pointer*/, std
                                         wl_surface* surface, std::int32_t surface_x,
                                         std::int32_t surface_y) {
   auto* self = static_cast<WaylandBackend*>(data);
-  if (surface != self->input_surface_) {
+  if (!self->isInputSurface(surface)) {
     return;
   }
+  if (self->pointer_inside_ && self->entered_surface_ != surface) {
+    self->notifyLeave();
+  }
   self->pointer_inside_ = true;
+  self->entered_surface_ = surface;
   self->pointer_x_ = wl_fixed_to_double(surface_x);
   self->pointer_y_ = wl_fixed_to_double(surface_y);
   self->resetScrollState();
@@ -451,6 +577,7 @@ void WaylandBackend::handlePointerEnter(void* data, wl_pointer* /*pointer*/, std
 
   PointerEvent event;
   event.type = PointerEventType::Enter;
+  event.target = surface;
   event.x = self->pointer_x_;
   event.y = self->pointer_y_;
   self->dispatchPointerEvent(event);
@@ -459,7 +586,7 @@ void WaylandBackend::handlePointerEnter(void* data, wl_pointer* /*pointer*/, std
 void WaylandBackend::handlePointerLeave(void* data, wl_pointer* /*pointer*/,
                                         std::uint32_t /*serial*/, wl_surface* surface) {
   auto* self = static_cast<WaylandBackend*>(data);
-  if (surface != self->input_surface_ || !self->pointer_inside_) {
+  if (surface != self->entered_surface_ || !self->pointer_inside_) {
     return;
   }
   self->notifyLeave();
@@ -470,7 +597,7 @@ void WaylandBackend::handlePointerMotion(void* data, wl_pointer* /*pointer*/,
                                          std::uint32_t /*time*/, std::int32_t surface_x,
                                          std::int32_t surface_y) {
   auto* self = static_cast<WaylandBackend*>(data);
-  if (!self->pointer_inside_ || self->input_surface_ == nullptr) {
+  if (!self->pointer_inside_ || self->entered_surface_ == nullptr) {
     return;
   }
   self->pointer_x_ = wl_fixed_to_double(surface_x);
@@ -478,6 +605,7 @@ void WaylandBackend::handlePointerMotion(void* data, wl_pointer* /*pointer*/,
 
   PointerEvent event;
   event.type = PointerEventType::Motion;
+  event.target = self->entered_surface_;
   event.x = self->pointer_x_;
   event.y = self->pointer_y_;
   self->dispatchPointerEvent(event);
@@ -493,6 +621,7 @@ void WaylandBackend::handlePointerButton(void* data, wl_pointer* /*pointer*/,
 
   PointerEvent event;
   event.type = PointerEventType::ButtonPress;
+  event.target = self->entered_surface_;
   event.x = self->pointer_x_;
   event.y = self->pointer_y_;
   event.button = translateButton(button);
@@ -545,6 +674,7 @@ void WaylandBackend::emitFallbackScroll(double value) {
 
   PointerEvent event;
   event.type = PointerEventType::Scroll;
+  event.target = entered_surface_;
   event.x = pointer_x_;
   event.y = pointer_y_;
   event.scroll = direction ? 1.0 : -1.0;
@@ -563,6 +693,7 @@ void WaylandBackend::flushScrollFrame() {
 
     PointerEvent event;
     event.type = PointerEventType::Scroll;
+    event.target = entered_surface_;
     event.x = pointer_x_;
     event.y = pointer_y_;
     event.scroll = delta;

@@ -30,12 +30,13 @@ namespace {
 std::unique_ptr<Widget> makeWidget(const WidgetConfig& widget, WorkspaceBackend& workspaces,
                                    NetworkService& network, BatteryService& battery,
                                    SystemMonitorService& system, VolumeService& volume,
-                                   MprisService& media, TrayService& tray) {
+                                   MprisService& media, TrayService& tray,
+                                   std::string_view output_name) {
   switch (widget.type) {
   case WidgetType::Workspaces:
-    return std::make_unique<WorkspacesWidget>(workspaces, widget.workspace_format,
-                                              widget.show_all_outputs, widget.workspace_scroll_up,
-                                              widget.workspace_scroll_down);
+    return std::make_unique<WorkspacesWidget>(
+        workspaces, widget.workspace_format, std::string(output_name), widget.show_all_outputs,
+        widget.workspace_scroll_up, widget.workspace_scroll_down);
   case WidgetType::Network:
     return std::make_unique<NetworkWidget>(
         network,
@@ -77,7 +78,8 @@ BarLayout::Section BarLayout::buildSection(const std::vector<std::string>& names
                                            const Config& config, WorkspaceBackend& workspaces,
                                            NetworkService& network, BatteryService& battery,
                                            SystemMonitorService& system, VolumeService& volume,
-                                           MprisService& media, TrayService& tray) {
+                                           MprisService& media, TrayService& tray,
+                                           std::string_view output_name) {
   Section section;
   section.items.reserve(names.size());
   for (const std::string& name : names) {
@@ -86,7 +88,7 @@ BarLayout::Section BarLayout::buildSection(const std::vector<std::string>& names
       continue;
     }
     if (std::unique_ptr<Widget> widget = makeWidget(iterator->second, workspaces, network, battery,
-                                                    system, volume, media, tray)) {
+                                                    system, volume, media, tray, output_name)) {
       section.items.push_back(Item{std::move(widget), iterator->second.padding_left,
                                    iterator->second.padding_right, iterator->second.margin_right});
     }
@@ -96,13 +98,13 @@ BarLayout::Section BarLayout::buildSection(const std::vector<std::string>& names
 
 BarLayout::BarLayout(const Config& config, WorkspaceBackend& workspaces, NetworkService& network,
                      BatteryService& battery, SystemMonitorService& system, VolumeService& volume,
-                     MprisService& media, TrayService& tray)
+                     MprisService& media, TrayService& tray, std::string output_name)
     : config_(config), left_(buildSection(config.bar.modules_left, config, workspaces, network,
-                                          battery, system, volume, media, tray)),
+                                          battery, system, volume, media, tray, output_name)),
       center_(buildSection(config.bar.modules_center, config, workspaces, network, battery, system,
-                           volume, media, tray)),
+                           volume, media, tray, output_name)),
       right_(buildSection(config.bar.modules_right, config, workspaces, network, battery, system,
-                          volume, media, tray)) {}
+                          volume, media, tray, output_name)) {}
 
 void BarLayout::measureSection(Section& section, TextRenderer& text) const {
   section.total = 0.0F;

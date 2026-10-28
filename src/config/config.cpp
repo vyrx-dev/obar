@@ -520,11 +520,7 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
       if (!show_all) {
         return std::nullopt;
       }
-      if (*show_all) {
-        validator.fail(*show_node, context + ": show_all_outputs = true is not implemented yet");
-        return std::nullopt;
-      }
-      widget.show_all_outputs = false;
+      widget.show_all_outputs = *show_all;
     }
 
     if (const toml::node* click_node = keyNode(table, "click")) {

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "app/poll_source.h"
@@ -23,9 +24,12 @@
 #include "services/tray/tray_service.h"
 #include "text/text_renderer.h"
 
+struct wl_surface;
+
 namespace obar {
 
 class BarLayout;
+struct BarRuntime;
 
 class Application {
 public:
@@ -41,16 +45,24 @@ private:
   bool initialize();
   bool setupSignals();
   void handleSignals();
-  void handleConfigure(std::uint32_t width, std::uint32_t height);
+  BarRuntime* createRuntime(const OutputInfo& output);
+  BarRuntime* createFallbackRuntime();
+  void attachLayout(BarRuntime& runtime);
+  void syncRuntimes();
+  void pruneRuntimes();
+  void handleConfigure(BarRuntime* runtime, std::uint32_t width, std::uint32_t height);
+  void handleClosed(BarRuntime* runtime);
   void handlePointerEvent(const PointerEvent& event);
-  void renderBar();
+  BarRuntime* runtimeForSurface(wl_surface* surface) const;
+  void renderRuntime(BarRuntime& runtime);
+  void renderAllBars();
   void registerPollSource(PollSource* source);
   int eventLoop();
   void shutdown();
 
   WaylandBackend backend_;
   Config config_;
-  Bar bar_;
+  std::vector<std::unique_ptr<BarRuntime>> runtimes_;
   std::unique_ptr<WorkspaceBackend> workspaces_;
   NetworkService network_;
   ClockService clock_;
@@ -59,12 +71,7 @@ private:
   MprisService media_;
   TrayService tray_;
   SystemMonitorService system_;
-  std::unique_ptr<BarLayout> layout_;
   std::vector<PollSource*> poll_sources_;
-  std::unique_ptr<EglRenderer> renderer_;
-  std::unique_ptr<RectRenderer> rect_renderer_;
-  std::unique_ptr<ImageRenderer> image_renderer_;
-  std::unique_ptr<TextRenderer> text_renderer_;
   int signal_fd_ = -1;
   sigset_t old_signal_mask_{};
   bool signal_mask_installed_ = false;
@@ -76,6 +83,8 @@ private:
   bool volume_dirty_ = false;
   bool media_dirty_ = false;
   bool tray_dirty_ = false;
+  bool outputs_dirty_ = false;
+  bool services_ready_ = false;
   bool running_ = false;
   int exit_code_ = 0;
 };

@@ -38,6 +38,14 @@ Parts of `src/services/system/memory_info.{h,cpp}` and
 used-percent/total/free/available calculation using `f_frsize`. The adaptation
 returns standalone structs and optional results.
 
+The per-output workspace selection in `src/widgets/workspace_filter.{h,cpp}`
+was informed by Noctalia's `WorkspacesWidget` handling in
+`src/shell/bar/widgets/workspaces_widget.cpp`, where each bar surface is tied to
+one `wl_output` and chooses that output's workspaces instead of following the
+globally focused output. obar's implementation is a clean-room adaptation to
+workspace output-name strings, with the `show_all_outputs` override and the
+startup-only focused-output fallback.
+
 Copyright (c) 2026 noctalia-dev
 
 MIT License

@@ -42,7 +42,8 @@ void updateOpaqueRegion(wl_compositor* compositor, wl_surface* surface, std::uin
 
 } // namespace
 
-Bar::Bar(WaylandBackend& backend, BarConfig config) : backend_(backend), config_(config) {}
+Bar::Bar(WaylandBackend& backend, BarConfig config, wl_output* output)
+    : backend_(backend), config_(config), output_(output) {}
 
 Bar::~Bar() {
   destroy();
@@ -61,7 +62,7 @@ bool Bar::create() {
     return false;
   }
 
-  layer_surface_ = obar_layer_surface_create(backend_.layerShell(), surface_, nullptr,
+  layer_surface_ = obar_layer_surface_create(backend_.layerShell(), surface_, output_,
                                              toLayerShellLayer(config_.layer), kNameSpace);
   if (layer_surface_ == nullptr) {
     wl_surface_destroy(surface_);
