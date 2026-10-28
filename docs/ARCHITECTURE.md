@@ -269,8 +269,9 @@ not added here; it belongs in the workspace backend.
   `exclusive = true`.
 - Use layer-shell width `0` with left/right anchors so the compositor gives the
   bar the output width; height is the configured bar height.
-- Tooltips, the tray drawer, and tray menus are separate surfaces created only
-  when visible and destroyed when closed. They do not exist at idle.
+- Tooltips, the deferred tray drawer, and tray menus are separate surfaces
+  created only when visible and destroyed when closed. They do not exist at idle.
+  Reduced tray v1 has no popup/drawer surface.
 - There is no `xdg_toplevel`. `xdg_wm_base` is used only for
   `xdg_popup`/`xdg_positioner`; where layer-shell supports associating a popup
   with a layer surface, that path is used. Otherwise a tray menu falls back to
@@ -474,9 +475,10 @@ Rules:
 
 ### 7.4 What is intentionally not abstracted
 
-- No generic group/container abstraction. The Waybar `group/tray-drawer` maps
-  to `TrayWidget` with a native drawer and chevron; the drawer, its animation,
-  and its item row belong to the tray widget.
+- No generic group/container abstraction. The Waybar `group/tray-drawer` will
+  map to `TrayWidget` with a native drawer and chevron; the drawer, its
+  animation, and its item row belong to the tray widget. The drawer is deferred;
+  reduced v1 renders inline icons and activation.
 - No plugin/loader layer. `CustomCommandWidget` is the only extension
   mechanism.
 - No reusable theme engine. Theme resolution is a small token table.
@@ -493,7 +495,7 @@ never poll in `draw`.
 | `Audio` | `libpulse` mainloop driven by a 500 ms non-blocking `timerfd` pump | Default sink volume, mute, reconnect |
 | `Network` | NetworkManager D-Bus + `/proc/net/dev` rates | SSID/interface/disconnected, throughput |
 | `MPRIS` | `sd-bus` player discovery and properties | Active player, artist/title, playback state |
-| `Tray` | StatusNotifierWatcher/Item; DBusMenu later | Icons, activate, and drawer items in v1; DBusMenu menus in Phase 5 |
+| `Tray` | StatusNotifierHost/Watcher and Item `Properties.GetAll` over async `sd-bus` | Reduced v1: ARGB icons and activate; drawer and DBusMenu deferred |
 | `CustomCommand` | `fork`/`exec`, pipes, `signalfd` | `text`, `tooltip`, `class` or plain text |
 | `WorkspaceBackend` | Native Niri IPC or Sway IPC | Workspaces, output filtering, activate/scroll actions |
 
@@ -553,13 +555,15 @@ workspaces are disabled while the bar still renders.
   reads/signals.
 - Icon pixmaps are preferred; icon-name lookup is a fallback. Failures from
   non-standard tray applications are non-fatal and logged with the item name.
-- v1 ships icons, left-click activation, and the drawer. Right-click DBusMenu
-  menus, including submenus, are Phase 5 work and are documented as a known
-  limitation until then. When added, menu loading is async and never blocks a
-  frame; the menu surface is destroyed when closed and cached menu data is
-  bounded.
-- With `drawer = true`, the tray widget shows a chevron and owns an on-demand
-  drawer surface containing its items. No generic group object exists.
+- Reduced v1 ships ARGB icons, IconName-only placeholders, and left-click
+  activation. The native drawer/chevron, right-click DBusMenu menus (including
+  submenus), icon-theme/SVG lookup, hover, and tooltips are deferred and
+  documented as known limitations. When added, menu loading is async and never
+  blocks a frame; the menu surface is destroyed when closed and cached menu data
+  is bounded.
+- When the drawer lands, `drawer = true` will make the tray widget show a
+  chevron and own an on-demand drawer surface containing its items. No generic
+  group object exists.
 
 ## 9. Configuration model
 
@@ -727,8 +731,8 @@ example config is also checked for every documented widget type.
 - Scales 1.0, 1.25, 1.5, and 2.0 with the bar at top and bottom.
 - Output hotplug, resolution change, and scale change.
 - Workspace click/scroll on both compositors.
-- Tray: icons, activate, drawer, and missing tray host in v1; DBusMenu menus in
-  Phase 5.
+- Tray: ARGB icons, activation, and missing tray host in reduced v1; drawer and
+  DBusMenu menus deferred.
 - Config reload: valid edit, invalid edit, geometry change, atomic replace.
 - Suspend/resume and compositor restart for IPC reconnect.
 

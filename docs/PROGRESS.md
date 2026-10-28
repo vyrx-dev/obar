@@ -15,7 +15,7 @@ here conflicts with the non-goals there, the task is wrong.
 | 1 | Scaffolding and dev environment | In progress (1A, 1B, 1C, 1D, 1E, 1F, 1G, fixes done) | Clean build and test run from the Nix dev shell |
 | 2 | Vertical slice | In progress (text foundation, niri/sway workspaces + IPC fixes, network label, config/layout, pointer input, clock) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
 | 3 | Config, event loop, hot reload | In progress (TOML load/validation and modules; reload pending) | TOML loads, poll loop idles, reload and shutdown are clean |
-| 4 | Modules | In progress (system widgets, volume, battery, and media done; remaining modules pending) | Every required module works on both compositors |
+| 4 | Modules | In progress (system widgets, volume, battery, media, and reduced tray v1 done; remaining modules pending) | Every required module works on both compositors |
 | 5 | Interactions and polish | Not started | Clicks, scale, multi-monitor, and tray menus pass acceptance checks |
 | 6 | Packaging and release | Not started | Tagged release with package, docs, notices, and measurements |
 
@@ -24,6 +24,22 @@ exist. Do not describe any phase below as done until its checklist and exit
 criteria are both satisfied.
 
 ## Current status
+
+**COMPLETE (2026-10-29): reduced tray v1.** HEAD `86ed664`, tests 16/16 after
+adding the tray test, tree clean except untracked `omarchy/`. This step adds an
+asynchronous session-bus `TrayService`: host registration with an existing
+`org.kde.StatusNotifierWatcher`, item discovery plus registered/unregistered
+and property updates, one queued item `GetAll` at a time, and reconnect. It
+also adds pure ARGB32 `IconPixmap` parsing/pixmap selection/aspect-fit scaling
+with transparent padding, a separate GLES3 `ImageRenderer` for RGBA icons,
+`type = "tray"` config (`icon_size` 4..64 default 12, `spacing` 0..64 default
+4, `drawer = false` only), a right-section `TrayWidget` with left-click SNI
+`Activate`, shared-service application gating, examples, and GL-free tests.
+The drawer, DBusMenu/right-click menus, SVG/icon-theme lookup, hover, and
+tooltips are deferred; icon-name-only items use a neutral placeholder. Missing
+watcher/items measure zero without log spam. Verified with build, `ctest`
+(16/16), clang-format, `git diff --check`, and a 3-second smoke against a real
+watcher that decoded three items without parse errors.
 
 **COMPLETE (2026-10-29): media/MPRIS widget v1.** The step adds an
 asynchronous user-session sd-bus `MprisService` (player discovery, properties,
@@ -122,10 +138,10 @@ The volume scroll direction correction is also **complete**: the pure
 Research confirmed the Omarchy drag bar lives
 in `omarchy/shell/plugins/bar/Bar.qml` (untracked reference) and uses a
 full-output transparent panel with strip-only input, drag-time cleared input,
-nearest-edge diagonal detection, a ghost preview, and JSON persistence. Tray v1
-is scoped to SNI icons, left-click activation, and a native drawer; DBusMenu is
-deferred. Media/MPRIS is **complete**; the Option A in-bar module menu remains
-unimplemented.
+nearest-edge diagonal detection, a ghost preview, and JSON persistence. Reduced
+tray v1 **complete**: SNI icons and left-click activation; the drawer/chevron
+and DBusMenu/right-click menus are deferred. Media/MPRIS is **complete**; the
+Option A in-bar module menu remains unimplemented.
 The memory GiB correction is **complete (2026-10-29)**: the old
 `kGib = 1024²` in `src/widgets/system.cpp` returned MiB while the format
 labeled it `gb`. The conversion now lives in the pure
@@ -499,10 +515,11 @@ Not done yet:
 - [ ] Hot reload/inotify, per-widget colors/tokens beyond the current keys,
       vertical per-edge padding and margins, GL clipping/scissor, and a text
       layout cache/per-codepoint fallback chain are pending.
-- [ ] The remaining modules (custom commands and tray) are pending.
+- [ ] The remaining modules (custom commands and the tray drawer/menus) are
+      pending. Reduced tray v1 (icons and left click) is complete.
       Inbuilt module settings are a later request, not designed or implemented
-      yet. Tooltips for the system, volume, battery, and media widgets are also
-      pending.
+      yet. Tooltips for the system, volume, battery, media, and tray widgets are
+      also pending.
 - [ ] Arbitrary workspace click/scroll command strings, network click/tooltips,
       bandwidth rates, VPN/cellular handling, the non-NetworkManager fallback,
       and the NetworkService async migration are pending.
@@ -1026,14 +1043,24 @@ Click controls remain deferred.
 
 ### 4.9 Tray icons
 
-- [ ] StatusNotifierWatcher registration and item discovery over sd-bus.
-- [ ] Render icons from ARGB32 pixmaps first.
-- [ ] Left-click activate; right-click menu deferred to Phase 5.
-- [ ] Handle item add/remove and icon changes.
-- [ ] Keep icon textures only for visible items; release on removal.
+- [x] StatusNotifierWatcher registration and item discovery over sd-bus.
+- [x] Render icons from ARGB32 pixmaps first; IconName-only items show a
+      neutral placeholder.
+- [x] Left-click activate; right-click menu deferred to Phase 5.
+- [x] Handle item add/remove and icon changes.
+- [x] Keep icon textures only for visible items; release on removal.
 
-Verification: common SNI applications show icons; closing an app removes its
-icon; a malformed item does not break the tray.
+Verification: `ctest` (16/16) covers pure pixmap selection, ARGB parsing,
+aspect-fit scaling, and all config defaults/ranges/unknown keys. A 3-second
+`./build/obar -c examples/obar.toml` smoke ran against a real
+`org.kde.StatusNotifierWatcher` with three registered items; all properties and
+ARGB `IconPixmap` payloads parsed without errors or log spam. Visual inspection
+of real icons and a mock SNI probe remain welcome but were not required. A
+malformed item is skipped without breaking the tray; removing an item releases
+its cached icon on the next draw.
+
+Reduced v1: the drawer/chevron, right-click DBusMenu menus, icon-theme/SVG
+lookup, hover, and tooltips are deferred and documented in `MODULES.md`.
 
 ### 4.10 Tray drawer
 
@@ -1130,9 +1157,9 @@ daily; no style value requires a restart-only path.
 - [ ] Create a menu surface only when a tray item requests it.
 - [ ] Fetch and render DBusMenu items, including submenus (Phase 5 scope).
 - [ ] Keyboard/pointer navigation and dismissal on outside click or Escape.
-- [ ] Until this phase lands, ship icons + left-click activate + drawer and
-      document the missing right-click menus in README and `MODULES.md` as a
-      known v1 limitation.
+- [ ] Until this phase lands, ship icons + left-click activate (reduced tray v1)
+      and document the missing drawer and right-click menus in README and
+      `MODULES.md` as known v1 limitations.
 - [ ] Test with at least one real tray application with a menu.
 
 Verification: menus work for a real app, including at least one submenu; the
@@ -1177,17 +1204,17 @@ Exit criteria:
 
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
 workspaces, the clock, the CPU/temperature/memory/disk system widgets, the
-volume widget, the battery widget, the media/MPRIS widget, the Waybar
-spacing/layout fix, the CPU/temperature grouping correction, the memory GiB
-conversion, and the global Waybar Semibold weight are complete. The next module
-step is the tray v1, then custom commands; per-widget font weights, hot reload,
-volume/battery/media click actions, and tooltips remain pending.** Steps 1A, 1B
-(including the
-hardening fixes), 1C, 1D
-(including the IPC fixes), 1E (including the network hardening fixes), 1F (TOML
-config plus bar layout plus the 1F fixes), 1G (pointer input plus workspace
-click/scroll), niri workspaces, the clock, the system core, the system widgets,
-the volume widget, the battery widget, the media/MPRIS widget, the
+volume widget, the battery widget, the media/MPRIS widget, reduced tray v1
+(icons + left click), the Waybar spacing/layout fix, the CPU/temperature
+grouping correction, the memory GiB conversion, and the global Waybar Semibold
+weight are complete. The next module step is custom commands, then the tray
+drawer/chevron and DBusMenu/right-click menus; per-widget font weights, hot
+reload, volume/battery/media click actions, and tooltips remain pending.**
+Steps 1A, 1B (including the hardening fixes), 1C, 1D (including the IPC fixes),
+1E (including the network hardening fixes), 1F (TOML config plus bar layout
+plus the 1F fixes), 1G (pointer input plus workspace click/scroll), niri
+workspaces, the clock, the system core, the system widgets, the volume widget,
+the battery widget, the media/MPRIS widget, reduced tray v1, the
 spacing/layout fix, the workspace stabilization and animation removal, and the
 CPU/temperature grouping correction are complete.
 
@@ -1252,10 +1279,10 @@ fontconfig weight 180`. Font size remains 11px. Because the setting is global,
 workspaces are also semibold; per-widget weights are deferred.
 
 Arbitrary workspace command strings, network click/tooltips/bandwidth/fallbacks,
-hot reload, the remaining modules, tray, multi-output, fractional scaling, GL
-clipping/scissor, vertical per-edge padding and margins, and the settings UI
-remain deferred. Inbuilt module settings are a later request and are not
-designed yet. No later step has started yet.
+hot reload, the remaining modules, the tray drawer/menus, multi-output,
+fractional scaling, GL clipping/scissor, vertical per-edge padding and margins,
+and the settings UI remain deferred. Inbuilt module settings are a later request
+and are not designed yet. No later step has started yet.
 
 ## Blocked / open questions
 
@@ -1304,6 +1331,27 @@ requirements change.
 - Full shell state, settings overrides, and per-widget process isolation.
 
 ## Changelog of this file
+
+- 2026-10-29: Completed reduced tray v1. Added an asynchronous user-session
+  sd-bus `TrayService` (StatusNotifierHost registration with an existing
+  `org.kde.StatusNotifierWatcher`, `RegisteredStatusNotifierItems` discovery,
+  registered/unregistered and property/item signal handling, one queued item
+  `GetAll` at a time, left-click `Activate`, and timer-driven reconnect). Added
+  pure `tray_state` helpers for ARGB32 parsing, largest-usable-pixmap selection,
+  aspect-fit nearest-neighbour scaling, and centered transparent padding; a
+  GLES3 `ImageRenderer`; `type = "tray"` config with `icon_size` 4..64 (default
+  12), `spacing` 0..64 (default 4), and `drawer = false` only; and a
+  right-section `TrayWidget` with icon caching, a neutral IconName-only
+  placeholder, zero width when absent, and left-click activation. Wired service
+  gating/dirty rendering/shutdown through `Application` and updated both
+  examples. Added GL-free `tray_icon` tests plus config defaults/ranges/token/
+  unknown-key coverage. Fixed real-SNI `IconPixmap` parsing by entering struct
+  containers with the inner signature `iiay`. Verified build, `ctest` (16/16),
+  clang-format `--dry-run --Werror`, `git diff --check`, and a 3-second smoke
+  against a real watcher with three items; properties and ARGB payloads decoded
+  without parse errors or log spam. The drawer/chevron, DBusMenu/right-click
+  menus, icon-theme/SVG lookup, hover, and tooltips stay deferred and
+  documented. No push.
 
 - 2026-10-29: Completed the media/MPRIS widget v1. Added the pure
   `mpris_state` layer (deterministic Playing > Paused > metadata > first

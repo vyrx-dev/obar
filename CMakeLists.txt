@@ -101,6 +101,7 @@ set(OBAR_SOURCES
   src/platform/wayland/layer_shell_protocol.c
   src/platform/wayland/wayland_backend.cpp
   src/render/egl_renderer.cpp
+  src/render/image_renderer.cpp
   src/render/rect_renderer.cpp
   src/render/shader_program.cpp
   src/services/audio/volume_service.cpp
@@ -127,6 +128,8 @@ set(OBAR_SOURCES
   src/services/system/memory_info.cpp
   src/services/system/system_monitor_service.cpp
   src/services/system/temp_sensor.cpp
+  src/services/tray/tray_service.cpp
+  src/services/tray/tray_state.cpp
   src/text/font.cpp
   src/text/glyph_atlas.cpp
   src/text/text_renderer.cpp
@@ -135,6 +138,7 @@ set(OBAR_SOURCES
   src/widgets/media.cpp
   src/widgets/network.cpp
   src/widgets/system.cpp
+  src/widgets/tray.cpp
   src/widgets/volume.cpp
   src/widgets/workspaces.cpp
 )
@@ -232,6 +236,14 @@ add_executable(obar_media_format_tests
 target_include_directories(obar_media_format_tests PRIVATE src)
 target_compile_options(obar_media_format_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME media_format COMMAND obar_media_format_tests)
+
+add_executable(obar_tray_icon_tests
+  tests/unit/tray_icon_test.cpp
+  src/services/tray/tray_state.cpp
+)
+target_include_directories(obar_tray_icon_tests PRIVATE src)
+target_compile_options(obar_tray_icon_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME tray_icon COMMAND obar_tray_icon_tests)
 
 add_executable(obar_workspace_actions_tests
   tests/unit/workspace_actions_test.cpp

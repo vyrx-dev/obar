@@ -157,16 +157,19 @@ run with the user's privileges; this must be documented.
 group abstraction would be needed to reproduce that literally, but this project
 has no other use for groups.
 
-**Decision.** `TrayWidget` owns the optional drawer and chevron, including the
-drawer surface, item row, and open/close state. There is no generic group,
-container, or accordion abstraction. The configuration exposes only tray
-options such as drawer enablement and item spacing.
+**Decision.** When the drawer is implemented, `TrayWidget` will own it and its
+chevron, including the drawer surface, item row, and open/close state. There is
+no generic group, container, or accordion abstraction. The configuration will
+expose only tray options such as drawer enablement and item spacing. Reduced v1
+implements the tray icons and activation but not the drawer.
 
 **Consequences.** The code is simpler and the drawer can be tuned to tray
 behavior. A second drawer-like feature would need its own implementation or a
-future refactor; it should not motivate a generic group framework now.
+future refactor; it should not motivate a generic group framework now. The
+drawer itself is deferred; reduced v1 implements only the inline tray icons.
 
-**Status.** Accepted.
+**Status.** Accepted; drawer deferred, reduced v1 without it implemented
+2026-10-29.
 
 ### D-009: Project license is MIT; Tide is ideas-only; Noctalia is attributed
 
@@ -257,24 +260,27 @@ documented dependency list. The default host shell is not assumed to be usable.
 
 **Status.** Accepted.
 
-### D-013: v1 tray scope is icons, activation, and the drawer; DBusMenu is Phase 5
+### D-013: Reduced v1 tray scope is ARGB icons and left-click activation
 
 **Context.** FR-16 originally asked for a right-click tray menu, while the
-acceptance criteria allowed documenting missing menu support. SNI activation and
-the native drawer are much simpler than DBusMenu, and the drawer is the daily
-workflow this project must replace.
+acceptance criteria allowed documenting missing menu support. The drawer and
+DBusMenu are both substantially larger than SNI activation, so the tray ships
+in stages to keep the first step reviewable.
 
-**Decision.** v1 ships StatusNotifierItem icons, left-click activation, and the
-native tray drawer. Right-click DBusMenu menus, including submenus, are Phase 5
-work and are explicitly documented as a known v1 limitation until then. The
-menu implementation must stay asynchronous and optional so it can be added
-without changing the bar model.
+**Decision.** Reduced v1 ships StatusNotifierItem `IconPixmap` icons, a neutral
+placeholder for IconName-only items, and left-click activation. The native tray
+drawer/chevron, right-click DBusMenu menus (including submenus), icon-theme/SVG
+lookup, hover, and tooltips are deferred and explicitly documented as known v1
+limitations. The service boundaries and configuration must stay asynchronous
+and optional so those features can be added without changing the bar model.
 
-**Consequences.** Some tray applications are only partially usable in v1. The
-tray widget, service boundaries, and configuration do not need to change when
-DBusMenu support lands; only the menu surface and menu-item handling are added.
+**Consequences.** Some tray applications are only partially usable in v1, and
+items that expose only an icon name show a placeholder. The tray widget,
+service boundaries, and configuration do not need to change when the drawer and
+DBusMenu support land; the drawer surface, menu surface, and icon-theme lookup
+are added separately.
 
-**Status.** Accepted.
+**Status.** Accepted; reduced v1 implemented 2026-10-29.
 
 ### D-014: Horizontal module spacing follows the Waybar CSS model
 

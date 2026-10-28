@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "render/image_renderer.h"
 #include "render/rect_renderer.h"
 #include "services/audio/volume_service.h"
 #include "services/battery/battery_service.h"
@@ -11,12 +12,14 @@
 #include "services/mpris/mpris_service.h"
 #include "services/network/network_service.h"
 #include "services/system/system_monitor_service.h"
+#include "services/tray/tray_service.h"
 #include "text/text_renderer.h"
 #include "widgets/battery.h"
 #include "widgets/clock.h"
 #include "widgets/media.h"
 #include "widgets/network.h"
 #include "widgets/system.h"
+#include "widgets/tray.h"
 #include "widgets/volume.h"
 #include "widgets/workspaces.h"
 
@@ -27,7 +30,7 @@ namespace {
 std::unique_ptr<Widget> makeWidget(const WidgetConfig& widget, WorkspaceBackend& workspaces,
                                    NetworkService& network, BatteryService& battery,
                                    SystemMonitorService& system, VolumeService& volume,
-                                   MprisService& media) {
+                                   MprisService& media, TrayService& tray) {
   switch (widget.type) {
   case WidgetType::Workspaces:
     return std::make_unique<WorkspacesWidget>(workspaces, widget.workspace_format,
@@ -62,6 +65,8 @@ std::unique_ptr<Widget> makeWidget(const WidgetConfig& widget, WorkspaceBackend&
         media,
         MediaFormats{widget.media_format, widget.media_format_paused, widget.media_format_stopped},
         widget.media_max_length);
+  case WidgetType::Tray:
+    return std::make_unique<TrayWidget>(tray, widget.tray_icon_size, widget.tray_spacing);
   }
   return nullptr;
 }
@@ -72,7 +77,7 @@ BarLayout::Section BarLayout::buildSection(const std::vector<std::string>& names
                                            const Config& config, WorkspaceBackend& workspaces,
                                            NetworkService& network, BatteryService& battery,
                                            SystemMonitorService& system, VolumeService& volume,
-                                           MprisService& media) {
+                                           MprisService& media, TrayService& tray) {
   Section section;
   section.items.reserve(names.size());
   for (const std::string& name : names) {
@@ -80,8 +85,8 @@ BarLayout::Section BarLayout::buildSection(const std::vector<std::string>& names
     if (iterator == config.widgets.end()) {
       continue;
     }
-    if (std::unique_ptr<Widget> widget =
-            makeWidget(iterator->second, workspaces, network, battery, system, volume, media)) {
+    if (std::unique_ptr<Widget> widget = makeWidget(iterator->second, workspaces, network, battery,
+                                                    system, volume, media, tray)) {
       section.items.push_back(Item{std::move(widget), iterator->second.padding_left,
                                    iterator->second.padding_right, iterator->second.margin_right});
     }
@@ -91,13 +96,13 @@ BarLayout::Section BarLayout::buildSection(const std::vector<std::string>& names
 
 BarLayout::BarLayout(const Config& config, WorkspaceBackend& workspaces, NetworkService& network,
                      BatteryService& battery, SystemMonitorService& system, VolumeService& volume,
-                     MprisService& media)
+                     MprisService& media, TrayService& tray)
     : config_(config), left_(buildSection(config.bar.modules_left, config, workspaces, network,
-                                          battery, system, volume, media)),
+                                          battery, system, volume, media, tray)),
       center_(buildSection(config.bar.modules_center, config, workspaces, network, battery, system,
-                           volume, media)),
+                           volume, media, tray)),
       right_(buildSection(config.bar.modules_right, config, workspaces, network, battery, system,
-                          volume, media)) {}
+                          volume, media, tray)) {}
 
 void BarLayout::measureSection(Section& section, TextRenderer& text) const {
   section.total = 0.0F;
@@ -122,7 +127,8 @@ void BarLayout::measure(TextRenderer& text) {
 }
 
 void BarLayout::drawSection(const Section& section, float start_x, TextRenderer& text,
-                            RectRenderer* rect, int viewport_width, int viewport_height) const {
+                            RectRenderer* rect, ImageRenderer* image, int viewport_width,
+                            int viewport_height) const {
   float x = start_x;
   bool has_visible = false;
   for (const Item& item : section.items) {
@@ -140,6 +146,7 @@ void BarLayout::drawSection(const Section& section, float start_x, TextRenderer&
         viewport_height,
         text,
         rect,
+        image,
     };
     item.widget->draw(context, x + static_cast<float>(item.padding_left));
     x += outer_width + static_cast<float>(item.margin_right);
@@ -176,8 +183,8 @@ BarLayout::Geometry BarLayout::computeGeometry(int viewport_width) {
   return geometry;
 }
 
-void BarLayout::draw(TextRenderer& text, RectRenderer* rect, int viewport_width,
-                     int viewport_height) {
+void BarLayout::draw(TextRenderer& text, RectRenderer* rect, ImageRenderer* image,
+                     int viewport_width, int viewport_height) {
   if (viewport_width <= 0 || viewport_height <= 0) {
     return;
   }
@@ -186,13 +193,13 @@ void BarLayout::draw(TextRenderer& text, RectRenderer* rect, int viewport_width,
   const Geometry geometry = computeGeometry(viewport_width);
 
   if (geometry.draw_left) {
-    drawSection(left_, geometry.left_x, text, rect, viewport_width, viewport_height);
+    drawSection(left_, geometry.left_x, text, rect, image, viewport_width, viewport_height);
   }
   if (geometry.draw_right) {
-    drawSection(right_, geometry.right_x, text, rect, viewport_width, viewport_height);
+    drawSection(right_, geometry.right_x, text, rect, image, viewport_width, viewport_height);
   }
   if (geometry.draw_center) {
-    drawSection(center_, geometry.center_x, text, rect, viewport_width, viewport_height);
+    drawSection(center_, geometry.center_x, text, rect, image, viewport_width, viewport_height);
   }
 }
 

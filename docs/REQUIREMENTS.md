@@ -66,7 +66,9 @@ The detailed behavior of every module is mapped in
   play-pause, middle previous, right next.
 - **FR-16** Tray: StatusNotifierItem icons, left-click activate, optional drawer
   with a chevron. Right-click DBusMenu menus, including submenus, are Phase 5
-  work; until then they are an explicit known v1 limitation.
+  work; until then they are an explicit known v1 limitation. The drawer is also
+  staged: reduced v1 ships ARGB icons, IconName-only placeholders, and
+  left-click activation, while the drawer/chevron and DBusMenu are deferred.
 - **FR-17** Custom command widgets: `exec`, `interval`, JSON or plain output,
   `{text}`, tooltip, CSS-like state class, optional signal-triggered refresh.
 - **FR-18** Tooltips for modules that request them, including formatted values

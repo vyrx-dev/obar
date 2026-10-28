@@ -51,7 +51,8 @@ enum class WidgetType {
   Disk,
   Volume,
   Battery,
-  Media
+  Media,
+  Tray
 };
 enum class WorkspaceBackendType { Auto, Niri, Sway };
 enum class WorkspaceScrollAction { None, FocusPrev, FocusNext };
@@ -100,6 +101,9 @@ struct WidgetConfig {
   std::string media_format_paused = "{artist} • {title}";
   std::string media_format_stopped;
   std::uint32_t media_max_length = 0;
+  std::uint32_t tray_icon_size = 12;
+  std::uint32_t tray_spacing = 4;
+  bool tray_drawer = false;
 };
 
 struct Config {

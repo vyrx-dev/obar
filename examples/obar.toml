@@ -1,7 +1,8 @@
 # Runnable obar configuration for the current binary. It uses only the
 # implemented workspaces, media, cpu, temperature, memory, disk, network,
-# volume, battery, and clock widgets. The full target module set is documented
-# in examples/full.toml and is not accepted until the remaining widgets land.
+# volume, battery, clock, and tray widgets. The full target module set is
+# documented in examples/full.toml and is not accepted until the remaining
+# widgets land.
 
 [bar.main]
 position = "bottom"
@@ -19,7 +20,7 @@ font_size = 11
 font_weight = 600
 modules_left = ["workspaces"]
 modules_center = ["media"]
-modules_right = ["cpu", "temperature", "memory", "disk", "network", "volume", "battery", "clock"]
+modules_right = ["cpu", "temperature", "memory", "disk", "network", "volume", "battery", "clock", "tray"]
 
 [colors]
 background = "#121212"
@@ -108,3 +109,13 @@ type = "clock"
 format = "{:%H:%M}"
 format_alt = "{:%a, %d %b %Y}"
 tooltip = false
+
+[widget.tray]
+type = "tray"
+icon_size = 12
+spacing = 4
+# v1 shows StatusNotifierItem icons and activates them on left click. The
+# drawer, right-click DBusMenu menus, SVG/icon-theme lookup, hover, and tooltips
+# are deferred.
+drawer = false
+padding = 4

@@ -963,11 +963,64 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
     return widget;
   }
 
+  if (*type == "tray") {
+    if (!rejectUnknownKeys(table, context,
+                           {"type", "icon_size", "spacing", "drawer", "padding", "padding_left",
+                            "padding_right", "margin"},
+                           validator)) {
+      return std::nullopt;
+    }
+    widget.type = WidgetType::Tray;
+    if (!readWidgetSpacing(table, context, widget, validator)) {
+      return std::nullopt;
+    }
+
+    if (const toml::node* icon_node = keyNode(table, "icon_size")) {
+      const std::optional<std::int64_t> icon =
+          readInteger(*icon_node, context, "icon_size", validator);
+      if (!icon) {
+        return std::nullopt;
+      }
+      if (*icon < 4 || *icon > 64) {
+        validator.fail(*icon_node, context + ": key 'icon_size' must be between 4 and 64");
+        return std::nullopt;
+      }
+      widget.tray_icon_size = static_cast<std::uint32_t>(*icon);
+    }
+
+    if (const toml::node* spacing_node = keyNode(table, "spacing")) {
+      const std::optional<std::int64_t> spacing =
+          readInteger(*spacing_node, context, "spacing", validator);
+      if (!spacing) {
+        return std::nullopt;
+      }
+      if (*spacing < 0 || *spacing > 64) {
+        validator.fail(*spacing_node, context + ": key 'spacing' must be between 0 and 64");
+        return std::nullopt;
+      }
+      widget.tray_spacing = static_cast<std::uint32_t>(*spacing);
+    }
+
+    if (const toml::node* drawer_node = keyNode(table, "drawer")) {
+      const std::optional<bool> drawer = readBool(*drawer_node, context, "drawer", validator);
+      if (!drawer) {
+        return std::nullopt;
+      }
+      if (*drawer) {
+        validator.fail(*drawer_node,
+                       context + ": drawer = true is not implemented yet; set drawer = false");
+        return std::nullopt;
+      }
+      widget.tray_drawer = false;
+    }
+    return widget;
+  }
+
   validator.fail(*type_node,
                  context + ": unsupported widget type '" + *type +
                      "'; supported types are 'workspaces', 'network', 'clock', 'cpu', "
-                     "'temperature', 'memory', 'disk', 'volume', 'battery', and 'media' "
-                     "(other widget types are not implemented yet)");
+                     "'temperature', 'memory', 'disk', 'volume', 'battery', 'media', and "
+                     "'tray' (other widget types are not implemented yet)");
   return std::nullopt;
 }
 

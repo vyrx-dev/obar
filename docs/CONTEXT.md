@@ -251,13 +251,14 @@ Research completed on 2026-10-28:
   support left/right by stacking existing horizontal widgets. Estimated
   ~650–1150 LOC, medium risk. Do not start with the drag handler alone; change
   the surface model first.
-- **Tray scope:** a minimal v1 is StatusNotifierWatcher registration, item
-  discovery, icon pixmap/icon-name rendering, left-click `Activate`, and a
-  native on-demand drawer; right-click DBusMenu, submenus, SVG, and symbolic
-  recoloring stay deferred (D-013). ObAr currently has no icon decoding/scaling,
-  icon-theme lookup, popup/menu model, or drawer surface. The media/MPRIS
-  service is now implemented and demonstrates the async sd-bus style the tray
-  can follow.
+- **Tray scope:** **reduced v1 complete (2026-10-29).** StatusNotifierHost
+  registration with an existing `org.kde.StatusNotifierWatcher`, item discovery,
+  async item `GetAll`, ARGB32 `IconPixmap` selection/scaling, placeholder for
+  IconName-only items, and left-click `Activate` are implemented. The drawer,
+  chevron, right-click DBusMenu/submenus, icon-theme/SVG lookup, symbolic
+  recoloring, hover, and tooltips remain deferred (D-013). ObAr still has no
+  popup/menu model or drawer surface; the media/MPRIS service established the
+  async sd-bus style the tray follows.
 - **Media:** **complete (2026-10-29).** MPRIS over sd-bus with deterministic
   player selection, artist/title/album/player/status formatting,
   paused/stopped formats, and UTF-8-aware truncation. Click actions, album art,
@@ -313,8 +314,9 @@ file is authoritative for the current handoff state and the immediate next step.
   Widgets are named and referenced from section lists.
 - **Services:** immutable snapshots plus change callbacks. One shared
   `SystemMonitor`; UPower over sd-bus; NetworkManager over sd-bus plus
-  `/proc/net/dev` rates; libpulse audio; MPRIS over sd-bus; SNI tray (DBusMenu
-  in Phase 5); custom commands via fork/exec, pipes, and timeouts.
+  `/proc/net/dev` rates; libpulse audio; MPRIS over sd-bus; SNI tray icons and
+  activation over sd-bus (drawer and DBusMenu deferred); custom commands via
+  fork/exec, pipes, and timeouts.
 - **Compositor backends:** `WorkspaceBackend` isolates details, and the
   application selects `auto`/`niri`/`sway` from the first referenced workspaces
   widget. Native niri event/action sockets and native sway/i3 IPC
@@ -324,10 +326,14 @@ file is authoritative for the current handoff state and the immediate next step.
   waits on the Wayland thread. Reconnect rediscovers the socket. No per-update
   shelling out to `niri msg`/`swaymsg`. Missing sockets disable workspaces but
   the bar still renders.
-- **Tray:** v1 ships SNI icons, left-click activate, and a native on-demand
-  drawer owned by `TrayWidget`. Right-click DBusMenu menus, including submenus,
-  are Phase 5 and a documented v1 limitation. No generic group. SVG and deep
-  keyboard navigation are later.
+- **Tray:** reduced v1 ships SNI icon rendering and left-click activate. The
+  async `TrayService` registers as a StatusNotifierHost, discovers items through
+  the watcher, and refreshes `Id`/`Title`/`Status`/`IconPixmap`. `TrayWidget`
+  draws cached ARGB icons with a small GLES3 image renderer, shows a neutral
+  placeholder for IconName-only items, measures zero width when no watcher or
+  items exist, and maps left clicks to SNI `Activate`. The drawer/chevron,
+  right-click DBusMenu menus, icon-theme/SVG lookup, hover, and tooltips are
+  deferred and documented as known v1 limitations. No generic group.
 - **Licensing:** project is MIT. Tide Island is GPL-3.0 and is ideas-only: no
   source, shaders, snippets, or data may be copied. Noctalia is MIT; any code
   reuse keeps its notice and is recorded in `NOTICE`/`CREDITS`. Every dependency
@@ -394,15 +400,17 @@ Confirmed (see `DECISIONS.md` for context/consequences):
 - **D-005** One process, one poll loop, one sampler thread.
 - **D-006** niri + sway only, with native backends.
 - **D-007** No plugin system; custom commands are the only extension point.
-- **D-008** Tray drawer is native to `TrayWidget`; no generic group.
+- **D-008** The tray drawer will be native to `TrayWidget`; no generic group.
+  The reduced v1 does not implement the drawer yet.
 - **D-009** MIT; Tide ideas-only; Noctalia attributed reuse.
 - **D-010** Dependency set (Wayland/EGL/GLES, FreeType/HarfBuzz/Fontconfig,
   sd-bus, libpulse, toml++, yyjson, stb_image, optional librsvg, Catch2).
 - **D-011** Unit + golden + manual + measurement verification.
 - **D-012** CMake + Nix flake/dev shell.
-- **D-013** v1 tray scope is icons, left-click activation, and drawer;
-  right-click DBusMenu menus (including submenus) are Phase 5 and a documented
-  v1 limitation.
+- **D-013** Tray ships incrementally: reduced v1 covers ARGB icons,
+  IconName-only placeholders, and left-click activation. The drawer/chevron,
+  right-click DBusMenu menus (including submenus), SVG/icon-theme lookup, hover,
+  and tooltips are deferred and documented as known limitations.
 - **D-014** Horizontal module spacing follows the Waybar CSS model:
   `edge_padding` (default 0), per-widget `padding` plus
   `padding_left`/`padding_right` and `margin` (defaults 6/6/2, workspaces
@@ -453,23 +461,24 @@ complete:
 
 Next, in order:
 
-1. Implement the tray v1 (SNI icons + left click + drawer).
-2. Implement the Omarchy-style drag bar v1.
-3. Implement the Option A in-bar module menu.
+1. Implement the Omarchy-style drag bar v1.
+2. Implement the Option A in-bar module menu.
+3. Design the deferred tray drawer/chevron and DBusMenu/right-click support.
 
 Use separate subagents for each task and commit each completed step. Do not
 start the drag bar with only a pointer handler: first adopt the full-screen
 transparent strip/input-region model and runtime re-anchor. Future work must
 not assume hot reload, bandwidth rates, tooltips, GL clipping/scissor,
-fractional scaling, vertical per-edge padding, vertical bars, the tray, the
-drag bar, or the settings menu already exist.
+fractional scaling, vertical per-edge padding, vertical bars, the tray drawer,
+the drag bar, or the settings menu already exist. Reduced tray v1 icons and
+left-click activation do exist.
 
 Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), 1D (sway
 workspaces plus the 1D IPC fixes), 1E (network/WiFi plus the 1E hardening
 fixes), 1F (TOML config plus bar layout plus the 1F fixes), 1G (pointer
 input plus workspace click/scroll), niri workspaces, the clock, the system
-module core, the system widgets, the volume widget, the battery widget, and the
-media/MPRIS widget are complete.
+module core, the system widgets, the volume widget, the battery widget, the
+media/MPRIS widget, and reduced tray v1 (icons + left click) are complete.
 The clock was verified with configure/build, `ctest` (8 tests), and a 3-second
 live niri smoke run that exited 0. The system widgets were verified with
 configure/build, `ctest` (10 tests: `format_template` and `system_stats` plus
@@ -729,9 +738,10 @@ authoritative detailed plan and are not renumbered here.
 
 - **Network extras:** clicks, tooltips, bandwidth rates, VPN/cellular, and
   non-NetworkManager fallbacks are later work after the core module set.
-- **Tray and tooltips:** later, after the core module set. The v1 tray is icons,
-  left-click activation, and the drawer; right-click DBusMenu menus, including
-  submenus, are Phase 5. SVG is later.
+- **Tray drawer, menus, and tooltips:** reduced tray v1 icons and left-click
+  activation are implemented. The drawer/chevron, right-click DBusMenu menus
+  (including submenus), icon-theme/SVG lookup, hover, and tooltips are later.
+  Tooltips for other modules are also later.
 - **Config system / hot reload / remaining modules:** not part of the first
   scaffolding or the first plain bar surface unless the step explicitly says so.
 - **No launcher, control center, notifications, lock screen, OSDs, dock,
@@ -741,6 +751,28 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-29 — Reduced tray v1 — status: complete. HEAD `86ed664`, tests
+  16/16 after adding the tray test, tree clean except untracked `omarchy/`.
+  Added an async user-session sd-bus `TrayService` (register as
+  StatusNotifierHost with an existing `org.kde.StatusNotifierWatcher`, read
+  `RegisteredStatusNotifierItems`, subscribe to item registered/unregistered
+  and property changes, reconnect, one queued item `GetAll` at a time), a pure
+  `tray_state` layer for ARGB32 parsing/pixmap selection/aspect-fit scaling and
+  centered padding, and a separate GLES3 `ImageRenderer` for RGBA icons.
+  Added `type = "tray"` with `icon_size` (4..64, default 12), `spacing`
+  (0..64, default 4), and `drawer = false` only, a right-section `TrayWidget`
+  with left-click SNI `Activate`, shared-service application gating,
+  `examples/obar.toml`/`examples/full.toml` updates, and GL-free tests.
+  Verified with configure/build, `ctest` (16/16), `clang-format --dry-run
+  --Werror` on changed files, `git diff --check`, and a 3-second
+  `./build/obar -c examples/obar.toml` smoke run that stayed alive and decoded
+  real watcher items without parse errors or log spam. The drawer, DBusMenu/
+  right-click, SVG/icon-theme lookup, hover, and tooltips are deferred and
+  documented; no item/icon-name is invented. Missing watcher/items measure zero
+  and stay quiet. This is a reduced tray v1: icons + left-click only.
+  Fixed real-SNI parsing by entering `IconPixmap` struct containers with the
+  inner signature `iiay` (sd-bus struct contents exclude the parentheses).
 
 - 2026-10-29 — Media/MPRIS widget v1 — status: complete. Added
   `src/services/mpris/mpris_state.{h,cpp}` for pure player selection, snapshot

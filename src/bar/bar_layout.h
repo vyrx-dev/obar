@@ -9,11 +9,13 @@
 namespace obar {
 
 class BatteryService;
+class ImageRenderer;
 class MprisService;
 class NetworkService;
 class RectRenderer;
 class SystemMonitorService;
 class TextRenderer;
+class TrayService;
 class VolumeService;
 class WorkspaceBackend;
 
@@ -21,10 +23,11 @@ class BarLayout {
 public:
   BarLayout(const Config& config, WorkspaceBackend& workspaces, NetworkService& network,
             BatteryService& battery, SystemMonitorService& system, VolumeService& volume,
-            MprisService& media);
+            MprisService& media, TrayService& tray);
 
   void measure(TextRenderer& text);
-  void draw(TextRenderer& text, RectRenderer* rect, int viewport_width, int viewport_height);
+  void draw(TextRenderer& text, RectRenderer* rect, ImageRenderer* image, int viewport_width,
+            int viewport_height);
   bool dispatchClick(float x, float y, MouseButton button, TextRenderer& text, int viewport_width);
   bool dispatchScroll(float x, float y, double delta, TextRenderer& text, int viewport_width);
 
@@ -63,13 +66,13 @@ private:
                                             const Config& config, WorkspaceBackend& workspaces,
                                             NetworkService& network, BatteryService& battery,
                                             SystemMonitorService& system, VolumeService& volume,
-                                            MprisService& media);
+                                            MprisService& media, TrayService& tray);
   void measureSection(Section& section, TextRenderer& text) const;
   [[nodiscard]] Geometry computeGeometry(int viewport_width);
   [[nodiscard]] Widget* hitTestSection(const Section& section, float start_x, float x,
                                        float& local_x) const;
   void drawSection(const Section& section, float start_x, TextRenderer& text, RectRenderer* rect,
-                   int viewport_width, int viewport_height) const;
+                   ImageRenderer* image, int viewport_width, int viewport_height) const;
 
   const Config& config_;
   Section left_;

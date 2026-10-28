@@ -27,8 +27,10 @@ write separate niri and sway workspace sections.
 
 The tray is the second deliberate simplification. Waybar uses
 `group/tray-drawer` plus `custom/expand` to make a chevron that opens a drawer.
-`obar` folds that into the native `tray` widget with `drawer = true` and
-`drawer_glyph = "❮"`. There is no general-purpose group abstraction in v1.
+`obar` will eventually fold that into the native `tray` widget, but the reduced
+v1 implements only icons and left-click activation. The drawer, its chevron,
+right-click menus, hover, and tooltips are deferred; there is no
+general-purpose group abstraction in v1.
 
 ## 2. Mapping table
 
@@ -47,8 +49,8 @@ The tray is the second deliberate simplification. Waybar uses
 | `pulseaudio` | `volume` (`type = "volume"`) | libpulse against the PipeWire/PulseAudio server | Sink/server subscriptions with a 500 ms non-blocking mainloop pump; reconnect after failure | Scroll adjusts by the configured step; click actions deferred | Muted format; no tooltip; no per-application mixer |
 | `battery` | `battery` (`type = "battery"`) | UPower display device over asynchronous sd-bus | `PropertiesChanged` signals; 5 s fallback timer | Deferred; target is `~/Scripts/power-profile-menu` | Implemented: capacity/power/state, warning 20, critical 10, charging color; no tooltip or click yet |
 | `clock` | `clock` (`type = "clock"`) | System local time | Aligned to the next minute; no seconds | None in the current config | `format = "{:%H:%M}"`; `format_alt = "{:%a, %d %b %Y}"`; `tooltip = false` |
-| `tray` | `tray` (`type = "tray"`) | StatusNotifierItem over sd-bus; DBusMenu in Phase 5 | Event-driven SNI signals | Left click activates; chevron toggles drawer; right-click DBusMenu menus are Phase 5 and a known v1 limitation | `icon_size = 12`; `spacing = 4`; `drawer = true`; `drawer_glyph = "❮"` |
-| `custom/expand` + `group/tray-drawer` | Native tray drawer in `tray` | Internal tray drawer state | Event-driven | Click the chevron to open/close the drawer | No separate `expand` widget and no generic group; 200 ms transition retained |
+| `tray` | `tray` (`type = "tray"`) | StatusNotifierItem over sd-bus; DBusMenu deferred | Event-driven SNI signals | Left click activates; right-click menus, hover, and tooltips deferred | Reduced v1: `icon_size = 12`; `spacing = 4`; `drawer = false` only; ARGB pixmaps; IconName-only items use a placeholder |
+| `custom/expand` + `group/tray-drawer` | Deferred tray drawer | Internal tray drawer state | Deferred | Deferred | No separate `expand` widget and no generic group; drawer and 200 ms transition are later work |
 
 ## 3. Workspaces
 
@@ -211,7 +213,7 @@ Both stay as scripts in v1. Native replacements are later and optional.
 - The current format is a Nerd Font snowflake followed by the text; the draft
   keeps that glyph and uses `{text}`.
 
-## 6. Tray and drawer
+## 6. Tray (reduced v1)
 
 ### Current Waybar behavior
 
@@ -221,28 +223,45 @@ Both stay as scripts in v1. Native replacements are later and optional.
 - `tray`: `icon-size = 12`, `spacing = 4`.
 - CSS: tray and expand use `padding: 0 4px`, `font-weight: 600`, opacity 1.
 
-### obar design
+### obar reduced v1
 
-- One `tray` widget with `icon_size = 12`, `spacing = 4`, `drawer = true`,
-  `drawer_glyph = "❮"`, `drawer_transition_ms = 200`, `hide_passive = true`,
-  and `drawer_tooltip = false`.
-- The chevron is part of the tray widget. There is no separate `expand` widget
-  and no generic `group` type in v1. `drawer_tooltip = false` preserves the
-  current `custom/expand` behavior.
-- Clicking the chevron toggles a drawer panel anchored to the bar edge. Tray
-  icons live in the drawer and left click activates an item. Right-click
-  DBusMenu menus, including submenus, are Phase 5 work and a documented v1
-  limitation.
-- Pinned items and hidden items can be added later. The current configuration
-  does not use them.
+- One `tray` widget with `icon_size = 12` (range 4..64) and `spacing = 4`
+  (range 0..64). `drawer = false` is accepted for forward compatibility; any
+  other value is rejected. Right-click, menu, and drawer keys are rejected.
+- The widget registers as a StatusNotifierHost with an existing
+  `org.kde.StatusNotifierWatcher`, reads `RegisteredStatusNotifierItems`, and
+  follows registered/unregistered signals and item property changes. If the
+  watcher or session bus is missing, the widget measures zero width and a
+  timer retries; there is no crash or per-frame log spam.
+- Items are read asynchronously through one queued `org.freedesktop.DBus.Properties.GetAll`
+  at a time. `Id`, `Title`, `Status`, and `IconPixmap` are used. The largest
+  usable `a(iiay)` ARGB32 pixmap is aspect-fit into the configured icon size
+  with nearest-neighbour sampling and transparent centered padding.
+- Icons are rendered by a small GLES3 textured-quad renderer. Items that only
+  provide `IconName` (no usable pixmap) draw a neutral placeholder; icon-theme
+  and SVG lookup are deferred.
+- Left click calls the item's asynchronous SNI `Activate`. The number of items
+  determines the width (`n * icon_size + (n - 1) * spacing`); an empty tray
+  takes no space.
+- No separate `expand` widget and no generic `group` type exist.
+
+### Deferred and explicitly not working yet
+
+- The drawer and its chevron, including `drawer = true`, `drawer_glyph`, and
+  the 200 ms transition.
+- Right-click DBusMenu menus, including submenus, menu icons, checkboxes,
+  keyboard navigation, and lazy menus.
+- Icon-theme lookup, SVG icons, and symbolic recoloring.
+- Hover states and tooltips.
 
 ### Why this is a deliberate simplification
 
 Waybar's group is a generic container that can hold arbitrary modules and has
-its own layout, drawer, and event semantics. `obar` needs exactly one drawer for
-the tray. Folding the chevron into the tray removes a generic abstraction, one
-widget instance, and one configuration section. If a real need for arbitrary
-groups appears later, it can be designed then; it should not be a v1 feature.
+its own layout, drawer, and event semantics. `obar` needs exactly one tray.
+Splitting the work lets the reduced v1 ship icons and activation while the
+drawer and menu surface are designed and tested separately. If a real need for
+arbitrary groups appears later, it can be designed then; it should not be a v1
+feature.
 
 ### DBusMenu complexity and limitations
 
@@ -253,15 +272,16 @@ groups appears later, it can be designed then; it should not be a v1 feature.
   build menus lazily.
 - Menu positioning must account for bar position, monitor bounds, fractional
   scale, and drawer anchoring.
-- v1 guarantees icons, left-click activation, and a drawer. It does not
-  implement DBusMenu: right-click menus, including submenus, are Phase 5 work
-  and are documented as a known v1 limitation. Menu icons, keyboard navigation,
-  and hover-expanded submenus remain later polish even after Phase 5.
-- If `org.kde.StatusNotifierWatcher` is unavailable, the tray shows a disabled
-  state and logs the reason. If an item registers after the bar starts, the
-  watcher signal must add it without a restart.
-- SVG tray icons are not guaranteed in v1. PNG/ARGB pixmaps and icon-theme
-  lookup come first; `librsvg` is optional and later.
+- The reduced v1 does not implement DBusMenu or a drawer. Right-click menus,
+  chevrons, and drawer anchoring remain later work and are documented as known
+  v1 limitations. Menu icons, keyboard navigation, and hover-expanded submenus
+  remain later polish even after menus land.
+- If `org.kde.StatusNotifierWatcher` is unavailable, the reduced v1 hides the
+  tray, logs the reason once, and retries. If an item registers after the bar
+  starts, the watcher signal adds it without a restart.
+- SVG tray icons and icon-theme lookup are not implemented in the reduced v1;
+  only `IconPixmap` ARGB32 data is decoded. Items with only `IconName` show a
+  placeholder.
 
 ## 7. System widgets
 
@@ -560,8 +580,10 @@ which defaults both to 0. Per-edge horizontal padding is modeled: the runnable
 and target examples set CPU `padding_left = 6`, `padding_right = 3`, `margin =
 0` and temperature `padding_left = 3`, `padding_right = 6`, `margin = 2`, so the
 pair reads `cpu N% M°C` with a 6px text-to-text gap and normal 6px/2px outer
-edges. Font weight is not implemented yet. Tray and expand use `padding: 0 4px`;
-the draft uses `padding = 4` for the tray.
+edges. Font weight is not implemented yet. The tray accepts the same per-widget
+padding fields; the runnable example uses `padding = 4`. Waybar's
+`tray`/`custom/expand` use `padding: 0 4px`; the expand widget and drawer are
+deferred.
 
 There is no CSS selector engine, gradient engine, or arbitrary style parser in
 v1. Tooltip colors come from the global background and foreground. Rounded
@@ -584,7 +606,7 @@ corners, vertical per-edge padding, and richer tooltip theming are later work.
 | Battery | Capacity, state, power rate, thresholds, warning/critical/charging colors | Click power menu, power tooltip, multiple batteries, charge limits |
 | Media | Artist/title, paused opacity, stopped hidden, max length 55, click/middle/right actions | Album art, title scrolling, player picker |
 | Custom widgets | `exec`, interval, JSON/plain, `{text}`, tooltip, class/state, signal refresh, clicks | Native screen-recording and last-updated widgets |
-| Tray | Icons, left-click activate, drawer chevron, explicit no-menu limitation | Phase 5 DBusMenu menus including submenus; menu icons, keyboard navigation, SVG icons, pinning |
+| Tray | Reduced v1: ARGB icons, placeholder for IconName-only items, left-click activate, zero-width when absent | Drawer and chevron, DBusMenu/right-click menus, icon-theme/SVG lookup, hover, tooltips, pinning |
 | Tooltips | Basic tooltips for modules that request them | Rich multi-line/per-core tooltips and hover timing |
 | Config | One TOML file, explicit widget types, hot reload | GUI settings, migration tools |
 | Styling | Global colors and simple per-widget fields | Gradients, borders, radius engine, CSS compatibility |
@@ -599,8 +621,8 @@ corners, vertical per-edge padding, and richer tooltip theming are later work.
 | Frequency availability | Low | Some backends do not report frequency. Omit the parenthetical or show unknown; do not fabricate a value. |
 | UPower availability | Medium | No battery or no UPower shows `--` tokens and logs once; multiple batteries are aggregated by the UPower display device. |
 | Audio server availability | Medium | No PulseAudio/PipeWire shows a disabled state and logs it. |
-| Tray DBusMenu complexity | High | v1 guarantees icons, activation, and a drawer; right-click DBusMenu menus including submenus are Phase 5 and an explicit known v1 limitation. |
-| Tray SVG icons | Medium | PNG/ARGB and icon-theme lookup first; optional `librsvg` later. Symbolic icon recoloring is later. |
+| Tray DBusMenu complexity | High | Reduced v1 ships icons and activation only. Drawer/chevron and right-click DBusMenu menus including submenus are deferred and documented as known v1 limitations. |
+| Tray SVG and icon-theme icons | Medium | Only ARGB32 `IconPixmap` data is decoded in v1; IconName-only items show a placeholder. Icon-theme lookup, SVG, and symbolic recoloring are deferred. |
 | Custom script JSON compatibility | Medium | Only `text`, `tooltip`, and `class` are interpreted. Extra keys are ignored. |
 | Custom script signal target | Medium | Current scripts signal `waybar`; they must signal `obar` or use a configurable command. Documented in section 5. |
 | Niri IPC changes | Medium | Keep all niri details in one backend; widgets see a normalized workspace model. |
@@ -616,7 +638,7 @@ corners, vertical per-edge padding, and richer tooltip theming are later work.
 
 The runnable example in [`../examples/obar.toml`](../examples/obar.toml) uses
 the currently accepted workspaces, cpu, temperature, memory, disk, network,
-volume, battery, and clock widgets. The full target configuration is in
+volume, battery, clock, and tray widgets. The full target configuration is in
 [`../examples/full.toml`](../examples/full.toml) and is not accepted until the
 remaining widgets land. Both use the final `[bar.main]`,
 `[colors]`, and `[widget.<name>]` schema documented in
@@ -628,7 +650,8 @@ details are tracked by P-004. For the full target config in particular:
 - Custom formats use `{text}`; `{}` remains an accepted alias.
 - Clock `format_alt` is present but not bound to a click action, matching the
   absence of an explicit `on-click` in the current Waybar config.
-- Tray drawer behavior is native to the tray widget; there is no `expand`
-  widget.
+- The tray is a reduced v1: ARGB `IconPixmap` icons and left-click activation
+  only. The drawer, chevron, right-click DBusMenu menus, icon-theme/SVG lookup,
+  hover, and tooltips are deferred. There is no `expand` widget.
 - Vertical per-edge padding is not modeled; CPU/temperature grouping uses the
   implemented horizontal per-edge `padding_left`/`padding_right` keys.

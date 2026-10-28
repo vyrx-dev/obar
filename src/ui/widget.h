@@ -5,6 +5,7 @@
 
 namespace obar {
 
+class ImageRenderer;
 class RectRenderer;
 class TextRenderer;
 
@@ -22,6 +23,7 @@ struct WidgetContext {
   int viewport_height = 0;
   TextRenderer& text_renderer;
   RectRenderer* rect_renderer = nullptr;
+  ImageRenderer* image_renderer = nullptr;
 };
 
 class Widget {

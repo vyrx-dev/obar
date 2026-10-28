@@ -137,6 +137,7 @@ int systemInterval(const Config& config) {
       case WidgetType::Volume:
       case WidgetType::Battery:
       case WidgetType::Media:
+      case WidgetType::Tray:
         break;
       }
       if (configured.has_value()) {
@@ -283,6 +284,7 @@ bool Application::initialize() {
   const bool system_referenced = referencesSystemWidget(config_);
   const bool volume_referenced = referencesWidgetType(config_, WidgetType::Volume);
   const bool media_referenced = referencesWidgetType(config_, WidgetType::Media);
+  const bool tray_referenced = referencesWidgetType(config_, WidgetType::Tray);
 
   if (workspaces_referenced) {
     const WidgetConfig* workspace_widget = firstWorkspaceWidget(config_);
@@ -327,8 +329,13 @@ bool Application::initialize() {
     media_.initialize([this] { media_dirty_ = true; });
   }
 
+  if (tray_referenced) {
+    registerPollSource(&tray_);
+    tray_.initialize([this] { tray_dirty_ = true; });
+  }
+
   layout_ = std::make_unique<BarLayout>(config_, *workspaces_, network_, battery_, system_, volume_,
-                                        media_);
+                                        media_, tray_);
   workspaces_dirty_ = workspaces_referenced;
   network_dirty_ = network_referenced;
   clock_dirty_ = clock_referenced;
@@ -336,6 +343,7 @@ bool Application::initialize() {
   system_dirty_ = system_referenced;
   volume_dirty_ = volume_referenced;
   media_dirty_ = media_referenced;
+  tray_dirty_ = tray_referenced;
   return true;
 }
 
@@ -465,9 +473,17 @@ void Application::renderBar() {
       }
     }
 
+    if (!image_renderer_) {
+      image_renderer_ = std::make_unique<ImageRenderer>();
+      if (!image_renderer_->initialize()) {
+        std::fprintf(stderr, "obar: image initialization failed; continuing without tray icons\n");
+        image_renderer_.reset();
+      }
+    }
+
     if (text_renderer_) {
-      layout_->draw(*text_renderer_, rect_renderer_.get(), static_cast<int>(renderer_->width()),
-                    static_cast<int>(renderer_->height()));
+      layout_->draw(*text_renderer_, rect_renderer_.get(), image_renderer_.get(),
+                    static_cast<int>(renderer_->width()), static_cast<int>(renderer_->height()));
     }
   }
 
@@ -493,7 +509,7 @@ int Application::eventLoop() {
     }
 
     if (workspaces_dirty_ || network_dirty_ || clock_dirty_ || battery_dirty_ || system_dirty_ ||
-        volume_dirty_ || media_dirty_) {
+        volume_dirty_ || media_dirty_ || tray_dirty_) {
       workspaces_dirty_ = false;
       network_dirty_ = false;
       clock_dirty_ = false;
@@ -501,6 +517,7 @@ int Application::eventLoop() {
       system_dirty_ = false;
       volume_dirty_ = false;
       media_dirty_ = false;
+      tray_dirty_ = false;
       renderBar();
       if (!running_) {
         break;
@@ -598,7 +615,7 @@ int Application::eventLoop() {
     }
 
     if (workspaces_dirty_ || network_dirty_ || clock_dirty_ || battery_dirty_ || system_dirty_ ||
-        volume_dirty_ || media_dirty_) {
+        volume_dirty_ || media_dirty_ || tray_dirty_) {
       workspaces_dirty_ = false;
       network_dirty_ = false;
       clock_dirty_ = false;
@@ -606,6 +623,7 @@ int Application::eventLoop() {
       system_dirty_ = false;
       volume_dirty_ = false;
       media_dirty_ = false;
+      tray_dirty_ = false;
       renderBar();
     }
     if (!running_) {
@@ -621,6 +639,7 @@ void Application::shutdown() {
   battery_.shutdown();
   volume_.shutdown();
   media_.shutdown();
+  tray_.shutdown();
   clock_.shutdown();
   system_.shutdown();
   if (workspaces_) {
@@ -630,6 +649,7 @@ void Application::shutdown() {
   network_.shutdown();
   poll_sources_.clear();
   text_renderer_.reset();
+  image_renderer_.reset();
   rect_renderer_.reset();
   renderer_.reset();
   backend_.setInputSurface(nullptr);

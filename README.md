@@ -35,8 +35,13 @@ Currently working:
   subscriptions with vertical scroll adjustment.
 - Battery capacity, charging state, and power rate from UPower over
   asynchronous sd-bus, with warning/critical colors and a fallback interval.
+- Media artist/title and playback state from MPRIS over asynchronous sd-bus,
+  with paused opacity and UTF-8-aware truncation.
+- StatusNotifierItem tray icons from ARGB pixmaps, with left-click activation.
+  IconName-only items show a placeholder. The drawer, right-click DBusMenu
+  menus, icon-theme/SVG lookup, hover, and tooltips are deferred.
 
-Next up: the remaining modules (media, custom commands, and tray).
+Next up: custom commands, then the tray drawer and DBusMenu menus.
 Hot reload, volume click actions, tooltips, bandwidth rates, multi-output, and
 fractional scaling are still pending. See
 [`docs/PROGRESS.md`](docs/PROGRESS.md) for the honest phase-by-phase plan.

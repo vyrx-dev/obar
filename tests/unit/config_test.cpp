@@ -322,7 +322,7 @@ danger = "#0a0b0c"
               "referenced more than once", "duplicate module reference rejected");
   expectError("[bar.main]\n[widget.custom]\ntype = \"custom\"\n",
               "supported types are 'workspaces', 'network', 'clock', 'cpu', 'temperature', "
-              "'memory', 'disk', 'volume', 'battery', and 'media'",
+              "'memory', 'disk', 'volume', 'battery', 'media', and 'tray'",
               "unsupported widget type rejected");
   expectError("[bar.main]\n[widget.cpu]\ntype = \"cpu\"\ntooltip = true\n", "unknown key 'tooltip'",
               "unknown cpu key rejected");
@@ -499,6 +499,9 @@ padding_right = 7
     expect(clock.media_format_paused == "{artist} • {title}", "default media paused format");
     expect(clock.media_format_stopped.empty(), "default media stopped format is empty");
     expect(clock.media_max_length == 0, "default media max length is unlimited");
+    expect(clock.tray_icon_size == 12, "default tray icon size");
+    expect(clock.tray_spacing == 4, "default tray spacing");
+    expect(!clock.tray_drawer, "default tray drawer off");
   }
 
   {
@@ -674,6 +677,52 @@ margin = 1
     }
   }
 
+  {
+    const obar::ConfigResult result = obar::parseConfig(
+        R"TOML(
+[bar.main]
+modules_right = ["tray"]
+
+[widget.tray]
+type = "tray"
+icon_size = 16
+spacing = 2
+drawer = false
+padding = 4
+)TOML",
+        "test.toml");
+    expect(result.ok(), "tray config parses");
+    if (result.config) {
+      const auto tray = result.config->widgets.find("tray");
+      expect(tray != result.config->widgets.end() && tray->second.type == obar::WidgetType::Tray,
+             "tray widget type");
+      if (tray != result.config->widgets.end()) {
+        expect(tray->second.tray_icon_size == 16, "tray icon size");
+        expect(tray->second.tray_spacing == 2, "tray spacing");
+        expect(!tray->second.tray_drawer, "tray drawer false");
+        expect(tray->second.padding_left == 4 && tray->second.padding_right == 4,
+               "tray padding shorthand");
+      }
+    }
+  }
+
+  expectError("[bar.main]\n[widget.tray]\ntype = \"tray\"\nicon_size = 3\n",
+              "'icon_size' must be between 4 and 64", "small tray icon size rejected");
+  expectError("[bar.main]\n[widget.tray]\ntype = \"tray\"\nicon_size = 65\n",
+              "'icon_size' must be between 4 and 64", "large tray icon size rejected");
+  expectError("[bar.main]\n[widget.tray]\ntype = \"tray\"\nspacing = -1\n",
+              "'spacing' must be between 0 and 64", "negative tray spacing rejected");
+  expectError("[bar.main]\n[widget.tray]\ntype = \"tray\"\nspacing = 65\n",
+              "'spacing' must be between 0 and 64", "large tray spacing rejected");
+  expectError("[bar.main]\n[widget.tray]\ntype = \"tray\"\ndrawer = true\n",
+              "drawer = true is not implemented yet", "tray drawer true rejected");
+  expectError("[bar.main]\n[widget.tray]\ntype = \"tray\"\nright_click = \"menu\"\n",
+              "unknown key 'right_click'", "tray right click rejected");
+  expectError("[bar.main]\n[widget.tray]\ntype = \"tray\"\nmenu = \"auto\"\n", "unknown key 'menu'",
+              "tray menu key rejected");
+  expectError("[bar.main]\n[widget.tray]\ntype = \"tray\"\nhide_passive = true\n",
+              "unknown key 'hide_passive'", "tray hide passive key rejected");
+
   expectError("[bar.main]\n[widget.media]\ntype = \"media\"\nformat = \"{artist} {unknown}\"\n",
               "unknown token '{unknown}'", "bad media format token rejected");
   expectError("[bar.main]\n[widget.media]\ntype = \"media\"\nformat_paused = \"{artist\"\n",
@@ -782,17 +831,22 @@ margin = 1
       expect(result.config->bar.height == 28, "example height");
       expect(result.config->bar.position == obar::BarPosition::Bottom, "example position");
       expect(result.config->bar.font_weight == 600, "example font weight is 600");
-      expect(result.config->widgets.size() == 10, "example widget count");
+      expect(result.config->widgets.size() == 11, "example widget count");
       expect(result.config->bar.modules_center.size() == 1 &&
                  result.config->bar.modules_center[0] == "media",
              "example center media module");
       const auto cpu = result.config->widgets.find("cpu");
       const auto temperature = result.config->widgets.find("temperature");
       const auto media = result.config->widgets.find("media");
+      const auto tray = result.config->widgets.find("tray");
       expect(media != result.config->widgets.end() &&
                  media->second.type == obar::WidgetType::Media &&
                  media->second.media_max_length == 55,
              "example media widget");
+      expect(tray != result.config->widgets.end() && tray->second.type == obar::WidgetType::Tray &&
+                 tray->second.tray_icon_size == 12 && tray->second.tray_spacing == 4 &&
+                 !tray->second.tray_drawer,
+             "example tray widget");
       expect(cpu != result.config->widgets.end() && cpu->second.cpu_format == "cpu {usage}%",
              "example cpu format has no separator dot");
       expect(cpu != result.config->widgets.end() && cpu->second.padding_left == 6 &&

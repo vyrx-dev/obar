@@ -11,6 +11,7 @@
 #include "config/config.h"
 #include "platform/wayland/wayland_backend.h"
 #include "render/egl_renderer.h"
+#include "render/image_renderer.h"
 #include "render/rect_renderer.h"
 #include "services/audio/volume_service.h"
 #include "services/battery/battery_service.h"
@@ -19,6 +20,7 @@
 #include "services/mpris/mpris_service.h"
 #include "services/network/network_service.h"
 #include "services/system/system_monitor_service.h"
+#include "services/tray/tray_service.h"
 #include "text/text_renderer.h"
 
 namespace obar {
@@ -55,11 +57,13 @@ private:
   BatteryService battery_;
   VolumeService volume_;
   MprisService media_;
+  TrayService tray_;
   SystemMonitorService system_;
   std::unique_ptr<BarLayout> layout_;
   std::vector<PollSource*> poll_sources_;
   std::unique_ptr<EglRenderer> renderer_;
   std::unique_ptr<RectRenderer> rect_renderer_;
+  std::unique_ptr<ImageRenderer> image_renderer_;
   std::unique_ptr<TextRenderer> text_renderer_;
   int signal_fd_ = -1;
   sigset_t old_signal_mask_{};
@@ -71,6 +75,7 @@ private:
   bool system_dirty_ = false;
   bool volume_dirty_ = false;
   bool media_dirty_ = false;
+  bool tray_dirty_ = false;
   bool running_ = false;
   int exit_code_ = 0;
 };

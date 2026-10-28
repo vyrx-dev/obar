@@ -1,14 +1,16 @@
 # TARGET CONFIG: This file documents the target obar module set and mirrors
 # ~/.config/waybar/config as closely as the schema in docs/MODULES.md allows.
 # It is NOT accepted by the current obar binary until the remaining widgets
-# (custom, tray) land. The runnable example today is examples/obar.toml, which
-# uses the workspaces, media, cpu, temperature, memory, disk, network, volume,
-# battery, and clock widgets. The volume and battery blocks below keep target
-# fields that are not accepted yet; the implemented volume subset is type,
-# format, format_muted, and scroll_step. The implemented battery subset is type,
-# format, format_charging, format_discharging, format_plugged, interval,
-# warning_threshold, and critical_threshold. Intentional differences from
-# Waybar are called out in comments below.
+# (custom) land. The runnable example today is examples/obar.toml, which uses
+# the workspaces, media, cpu, temperature, memory, disk, network, volume,
+# battery, clock, and tray widgets. The volume and battery blocks below keep
+# target fields that are not accepted yet; the implemented volume subset is
+# type, format, format_muted, and scroll_step. The implemented battery subset is
+# type, format, format_charging, format_discharging, format_plugged, interval,
+# warning_threshold, and critical_threshold. Tray v1 accepts type, icon_size,
+# spacing, drawer = false, and horizontal padding; drawer/menu fields below are
+# deferred and documented in comments. Intentional differences from Waybar are
+# called out in comments below.
 
 [bar.main]
 position = "bottom"
@@ -254,13 +256,17 @@ margin = 2
 type = "tray"
 icon_size = 12
 spacing = 4
-drawer = true
-drawer_glyph = "❮"
-drawer_transition_ms = 200
-drawer_tooltip = false
-hide_passive = true
+drawer = false
 padding = 4
-font_weight = 600
-# This replaces group/tray-drawer plus custom/expand. There is no separate
-# expand widget: the tray owns the drawer toggle and the chevron.
-# Deep DBusMenu submenus and SVG icon support are later work.
+# This replaces group/tray-drawer plus custom/expand. v1 renders
+# StatusNotifierItem IconPixmap icons and sends SNI Activate on left click.
+# Deferred: drawer = true with drawer_glyph = "❮" and a 200 ms transition,
+# right-click DBusMenu menus (including submenus), menu icons, hide_passive,
+# hover, tooltips, SVG icons, icon-theme/symbolic lookup, and the drawer
+# tooltip. Icon-name-only items use a neutral placeholder.
+# The target drawer keys are:
+# drawer_glyph = "❮"
+# drawer_transition_ms = 200
+# drawer_tooltip = false
+# hide_passive = true
+# right_click = "menu"
