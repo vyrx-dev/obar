@@ -8,11 +8,13 @@
 #include "services/audio/volume_service.h"
 #include "services/battery/battery_service.h"
 #include "services/compositor/workspace_backend.h"
+#include "services/mpris/mpris_service.h"
 #include "services/network/network_service.h"
 #include "services/system/system_monitor_service.h"
 #include "text/text_renderer.h"
 #include "widgets/battery.h"
 #include "widgets/clock.h"
+#include "widgets/media.h"
 #include "widgets/network.h"
 #include "widgets/system.h"
 #include "widgets/volume.h"
@@ -24,7 +26,8 @@ namespace {
 
 std::unique_ptr<Widget> makeWidget(const WidgetConfig& widget, WorkspaceBackend& workspaces,
                                    NetworkService& network, BatteryService& battery,
-                                   SystemMonitorService& system, VolumeService& volume) {
+                                   SystemMonitorService& system, VolumeService& volume,
+                                   MprisService& media) {
   switch (widget.type) {
   case WidgetType::Workspaces:
     return std::make_unique<WorkspacesWidget>(workspaces, widget.workspace_format,
@@ -54,6 +57,11 @@ std::unique_ptr<Widget> makeWidget(const WidgetConfig& widget, WorkspaceBackend&
         BatteryFormats{widget.battery_format, widget.battery_format_charging,
                        widget.battery_format_discharging, widget.battery_format_plugged},
         widget.battery_warning_threshold, widget.battery_critical_threshold);
+  case WidgetType::Media:
+    return std::make_unique<MediaWidget>(
+        media,
+        MediaFormats{widget.media_format, widget.media_format_paused, widget.media_format_stopped},
+        widget.media_max_length);
   }
   return nullptr;
 }
@@ -63,7 +71,8 @@ std::unique_ptr<Widget> makeWidget(const WidgetConfig& widget, WorkspaceBackend&
 BarLayout::Section BarLayout::buildSection(const std::vector<std::string>& names,
                                            const Config& config, WorkspaceBackend& workspaces,
                                            NetworkService& network, BatteryService& battery,
-                                           SystemMonitorService& system, VolumeService& volume) {
+                                           SystemMonitorService& system, VolumeService& volume,
+                                           MprisService& media) {
   Section section;
   section.items.reserve(names.size());
   for (const std::string& name : names) {
@@ -72,7 +81,7 @@ BarLayout::Section BarLayout::buildSection(const std::vector<std::string>& names
       continue;
     }
     if (std::unique_ptr<Widget> widget =
-            makeWidget(iterator->second, workspaces, network, battery, system, volume)) {
+            makeWidget(iterator->second, workspaces, network, battery, system, volume, media)) {
       section.items.push_back(Item{std::move(widget), iterator->second.padding_left,
                                    iterator->second.padding_right, iterator->second.margin_right});
     }
@@ -81,13 +90,14 @@ BarLayout::Section BarLayout::buildSection(const std::vector<std::string>& names
 }
 
 BarLayout::BarLayout(const Config& config, WorkspaceBackend& workspaces, NetworkService& network,
-                     BatteryService& battery, SystemMonitorService& system, VolumeService& volume)
+                     BatteryService& battery, SystemMonitorService& system, VolumeService& volume,
+                     MprisService& media)
     : config_(config), left_(buildSection(config.bar.modules_left, config, workspaces, network,
-                                          battery, system, volume)),
+                                          battery, system, volume, media)),
       center_(buildSection(config.bar.modules_center, config, workspaces, network, battery, system,
-                           volume)),
+                           volume, media)),
       right_(buildSection(config.bar.modules_right, config, workspaces, network, battery, system,
-                          volume)) {}
+                          volume, media)) {}
 
 void BarLayout::measureSection(Section& section, TextRenderer& text) const {
   section.total = 0.0F;

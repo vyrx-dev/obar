@@ -116,6 +116,8 @@ set(OBAR_SOURCES
   src/services/compositor/sway_ipc.cpp
   src/services/compositor/sway_workspace_parser.cpp
   src/services/compositor/workspace_actions.cpp
+  src/services/mpris/mpris_service.cpp
+  src/services/mpris/mpris_state.cpp
   src/services/network/network_service.cpp
   src/services/network/network_state.cpp
   src/services/system/cpu_stat.cpp
@@ -130,6 +132,7 @@ set(OBAR_SOURCES
   src/text/text_renderer.cpp
   src/widgets/battery.cpp
   src/widgets/clock.cpp
+  src/widgets/media.cpp
   src/widgets/network.cpp
   src/widgets/system.cpp
   src/widgets/volume.cpp
@@ -220,6 +223,15 @@ add_executable(obar_clock_format_tests
 target_include_directories(obar_clock_format_tests PRIVATE src)
 target_compile_options(obar_clock_format_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME clock_format COMMAND obar_clock_format_tests)
+
+add_executable(obar_media_format_tests
+  tests/unit/media_format_test.cpp
+  src/services/mpris/mpris_state.cpp
+  src/services/system/format_template.cpp
+)
+target_include_directories(obar_media_format_tests PRIVATE src)
+target_compile_options(obar_media_format_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME media_format COMMAND obar_media_format_tests)
 
 add_executable(obar_workspace_actions_tests
   tests/unit/workspace_actions_test.cpp

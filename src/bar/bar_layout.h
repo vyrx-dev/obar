@@ -9,6 +9,7 @@
 namespace obar {
 
 class BatteryService;
+class MprisService;
 class NetworkService;
 class RectRenderer;
 class SystemMonitorService;
@@ -19,7 +20,8 @@ class WorkspaceBackend;
 class BarLayout {
 public:
   BarLayout(const Config& config, WorkspaceBackend& workspaces, NetworkService& network,
-            BatteryService& battery, SystemMonitorService& system, VolumeService& volume);
+            BatteryService& battery, SystemMonitorService& system, VolumeService& volume,
+            MprisService& media);
 
   void measure(TextRenderer& text);
   void draw(TextRenderer& text, RectRenderer* rect, int viewport_width, int viewport_height);
@@ -60,7 +62,8 @@ private:
   [[nodiscard]] static Section buildSection(const std::vector<std::string>& names,
                                             const Config& config, WorkspaceBackend& workspaces,
                                             NetworkService& network, BatteryService& battery,
-                                            SystemMonitorService& system, VolumeService& volume);
+                                            SystemMonitorService& system, VolumeService& volume,
+                                            MprisService& media);
   void measureSection(Section& section, TextRenderer& text) const;
   [[nodiscard]] Geometry computeGeometry(int viewport_width);
   [[nodiscard]] Widget* hitTestSection(const Section& section, float start_x, float x,

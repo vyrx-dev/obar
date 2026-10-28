@@ -1,7 +1,7 @@
 # Runnable obar configuration for the current binary. It uses only the
-# implemented workspaces, cpu, temperature, memory, disk, network, volume,
-# battery, and clock widgets. The full target module set is documented in
-# examples/full.toml and is not accepted until the remaining widgets land.
+# implemented workspaces, media, cpu, temperature, memory, disk, network,
+# volume, battery, and clock widgets. The full target module set is documented
+# in examples/full.toml and is not accepted until the remaining widgets land.
 
 [bar.main]
 position = "bottom"
@@ -18,7 +18,7 @@ font_size = 11
 # CSS/OpenType weight. Waybar applies font-weight 600 to its modules.
 font_weight = 600
 modules_left = ["workspaces"]
-modules_center = []
+modules_center = ["media"]
 modules_right = ["cpu", "temperature", "memory", "disk", "network", "volume", "battery", "clock"]
 
 [colors]
@@ -39,6 +39,13 @@ show_all_outputs = false
 click = "activate"
 scroll_up = "focus-prev"
 scroll_down = "focus-next"
+
+[widget.media]
+type = "media"
+format = "{artist} • {title}"
+format_paused = "{artist} • {title}"
+format_stopped = ""
+max_length = 55
 
 [widget.cpu]
 type = "cpu"

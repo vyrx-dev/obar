@@ -17,13 +17,14 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 ## 2. Current status
 
 As of 2026-10-29: **research and design are complete; steps 1A, 1B, 1C, 1D,
-1E, 1F, and 1G plus niri workspaces, the clock, the system widgets, and the
-volume widget are complete, including the 1B review-hardening fixes, the 1D IPC
-fixes, the 1E network hardening fixes, the 1F config/layout fixes, the 1G
-pointer input plus workspace click/scroll work, the niri event/action socket
-backend, the clock format/service/widget, the CPU/temperature/memory/disk
-widgets, and the libpulse volume service/widget with their config and
-application wiring. The Waybar spacing/layout fix is complete: it adds
+1E, 1F, and 1G plus niri workspaces, the clock, the system widgets, the
+volume widget, and the media/MPRIS v1 widget are complete, including the 1B
+review-hardening fixes, the 1D IPC fixes, the 1E network hardening fixes, the
+1F config/layout fixes, the 1G pointer input plus workspace click/scroll work,
+the niri event/action socket backend, the clock format/service/widget, the
+CPU/temperature/memory/disk widgets, the libpulse volume service/widget, and the
+asynchronous sd-bus MPRIS service/widget with their config and application
+wiring. The Waybar spacing/layout fix is complete: it adds
 `edge_padding` plus per-widget horizontal `padding`/`margin`, and removes the
 hardcoded 8px edge inset. The workspace stabilization step is also complete:
 every visible workspace owns a stable padded slot and labels never move on
@@ -134,6 +135,23 @@ retries after context failure, renders `--` when unavailable, and adjusts the
 configured step immediately on scroll. Config accepts `format`, `format_muted`,
 and `scroll_step`; click actions, tooltips, and input volume remain deferred.
 
+The media/MPRIS widget v1 is **complete**. `src/services/mpris` provides an
+asynchronous user-session sd-bus `MprisService` that discovers
+`org.mpris.MediaPlayer2.*` names through `ListNames`, reads
+`PlaybackStatus`/`Metadata` plus root `Identity`, subscribes to
+`PropertiesChanged` and `NameOwnerChanged`, and uses a 5-second fallback
+`timerfd`. All replies are processed from the main poll loop; a missing bus or
+player degrades to an empty widget. Player selection prefers the first Playing
+player, then Paused, then the first player with usable metadata. The pure
+`mpris_state` layer parses artist arrays/strings, title, album, and length
+safely, formats only exact `{artist}`, `{title}`, `{album}`, `{player}`, and
+`{status}` tokens, and truncates by Unicode code point with an ellipsis.
+`MediaWidget` lives in the center section, uses `format_paused` at 40% of the
+foreground alpha while paused, and measures/draws nothing for an empty or
+stopped label. One service is shared by all media widgets and is only created
+when a media widget is referenced. Click actions, album art, player pickers,
+and title scrolling remain deferred.
+
 The battery widget is **complete** for its approved scope. `BatteryService`
 uses asynchronous sd-bus (`GetAll` on the UPower display device plus
 `PropertiesChanged` refresh), a configurable fallback timerfd, and a pure
@@ -237,11 +255,13 @@ Research completed on 2026-10-28:
   discovery, icon pixmap/icon-name rendering, left-click `Activate`, and a
   native on-demand drawer; right-click DBusMenu, submenus, SVG, and symbolic
   recoloring stay deferred (D-013). ObAr currently has no icon decoding/scaling,
-  icon-theme lookup, popup/menu model, or drawer surface. Media/MPRIS should be
-  implemented first because it is simpler and uses the same async sd-bus style
-  as battery.
-- **Media:** not implemented yet; target is MPRIS over sd-bus with
-  artist/title formatting, paused/stopped states, and click actions later.
+  icon-theme lookup, popup/menu model, or drawer surface. The media/MPRIS
+  service is now implemented and demonstrates the async sd-bus style the tray
+  can follow.
+- **Media:** **complete (2026-10-29).** MPRIS over sd-bus with deterministic
+  player selection, artist/title/album/player/status formatting,
+  paused/stopped formats, and UTF-8-aware truncation. Click actions, album art,
+  a player picker, and title scrolling remain deferred.
 - **Settings:** Option A (in-bar module menu on middle/right click, actions
   such as Open config, Reload bar, Hide module) is chosen but not implemented.
   A full Noctalia-style standalone settings window is not chosen.
@@ -255,7 +275,7 @@ Documents that exist:
 - `docs/DECISIONS.md` — accepted decisions D-001..D-014, pending P-002..P-009.
 - `docs/MODULES.md` — Waybar-to-obar mapping, data sources, tokens, behavior.
 - `docs/PROGRESS.md` — ordered phases, gates, status log, next action.
-- `examples/obar.toml` — runnable example using the accepted workspaces, system, network, volume, battery, and clock widgets.
+- `examples/obar.toml` — runnable example using the accepted workspaces, media, system, network, volume, battery, and clock widgets.
 - `examples/full.toml` — target module-set config; not accepted until the remaining widgets land.
 - `docs/CONTEXT.md` — this handoff/state file.
 
@@ -407,11 +427,21 @@ covers only remaining per-widget tokens and validation details.
 
 ## 6. Current single next step
 
+**COMPLETE (2026-10-29): media/MPRIS widget v1.** Added the asynchronous
+`MprisService` on the user/session sd-bus, the `media` widget type with
+`format`/`format_paused`/`format_stopped`/`max_length`, center-section wiring,
+example config, and pure formatting/selection tests. The service is gated on a
+referenced `media` widget, drives discovery and properties from the poll loop,
+and never blocks the Wayland thread. Paused text uses the paused format at 0.4
+opacity; stopped/empty text measures and draws nothing. Click actions, album
+art, a player picker, and title scrolling stay deferred.
+
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
 workspaces, the clock, the CPU/temperature/memory/disk system widgets, the
-volume widget, the battery widget, the Waybar spacing/layout fix, the workspace
-stabilization fix, and the workspace animation removal are complete.** The
-immediate user-reported corrections are complete:
+volume widget, the battery widget, the media/MPRIS widget, the Waybar
+spacing/layout fix, the workspace stabilization fix, and the workspace
+animation removal are complete.** The immediate user-reported corrections are
+complete:
 
 - CPU/temperature are grouped with per-edge padding and no separator dot.
 - Volume scroll up increases and scroll down decreases.
@@ -423,24 +453,23 @@ immediate user-reported corrections are complete:
 
 Next, in order:
 
-1. Implement media/MPRIS.
-2. Implement the tray v1 (SNI icons + left click + drawer).
-3. Implement the Omarchy-style drag bar v1.
-4. Implement the Option A in-bar module menu.
+1. Implement the tray v1 (SNI icons + left click + drawer).
+2. Implement the Omarchy-style drag bar v1.
+3. Implement the Option A in-bar module menu.
 
 Use separate subagents for each task and commit each completed step. Do not
 start the drag bar with only a pointer handler: first adopt the full-screen
 transparent strip/input-region model and runtime re-anchor. Future work must
 not assume hot reload, bandwidth rates, tooltips, GL clipping/scissor,
-fractional scaling, vertical per-edge padding, vertical bars, the tray, media,
-the drag bar, or the settings menu already exist.
+fractional scaling, vertical per-edge padding, vertical bars, the tray, the
+drag bar, or the settings menu already exist.
 
 Steps 1A, 1B, the 1B hardening fixes, 1C (text foundation), 1D (sway
 workspaces plus the 1D IPC fixes), 1E (network/WiFi plus the 1E hardening
 fixes), 1F (TOML config plus bar layout plus the 1F fixes), 1G (pointer
 input plus workspace click/scroll), niri workspaces, the clock, the system
-module core, the system widgets, the volume widget, and the battery widget are
-complete.
+module core, the system widgets, the volume widget, the battery widget, and the
+media/MPRIS widget are complete.
 The clock was verified with configure/build, `ctest` (8 tests), and a 3-second
 live niri smoke run that exited 0. The system widgets were verified with
 configure/build, `ctest` (10 tests: `format_template` and `system_stats` plus
@@ -713,6 +742,33 @@ authoritative detailed plan and are not renumbered here.
 
 ## Session log
 
+- 2026-10-29 — Media/MPRIS widget v1 — status: complete. Added
+  `src/services/mpris/mpris_state.{h,cpp}` for pure player selection, snapshot
+  conversion, exact-token formatting, and Unicode-aware truncation, and
+  `src/services/mpris/mpris_service.{h,cpp}` for asynchronous user-session
+  sd-bus discovery (`ListNames`), `GetAll` of player/root properties,
+  `PropertiesChanged`/`NameOwnerChanged` subscriptions, a 5-second fallback
+  timerfd, queued queries, and reconnect. Parsing accepts `xesam:artist` as an
+  array or string plus title, album, and `mpris:length`; odd or missing values
+  are ignored and album art is not retained. Added `WidgetType::Media`
+  (`type = "media"`) with `format`, `format_paused`, `format_stopped`, and
+  `max_length` (0..256, 0 = unlimited), rejecting unknown tokens and click
+  actions. `MediaWidget` is center-section only, shares one service across
+  widgets, renders `format_paused` at 40% of the foreground alpha, and draws
+  nothing for stopped/empty text. The service is created only when a media
+  widget is referenced and is shut down with the application. Both examples
+  were updated; `examples/full.toml` keeps click/opacity/tooltip/color/weight
+  keys target-only. Added focused `media_format` tests and media config
+  coverage. Clean-room implementation; no Noctalia source was reused, so
+  `NOTICE`/`CREDITS` are unchanged. Verified configure/build, `ctest` (15/15),
+  clang-format `--dry-run --Werror` on the changed C++ files,
+  `git diff --check`, a private-D-Bus mock probe (discovery, metadata,
+  identity, live pause/title update), a nested headless sway screenshot with
+  playing text at full foreground and paused text at reduced opacity, and a
+  3-second `./build/obar -c examples/obar.toml` smoke that stayed alive until
+  the timeout. Click actions, album art, a player picker, and title scrolling
+  remain deferred. No push.
+
 - 2026-10-29 — Waybar font weight — status: complete. Root cause:
   `Font::resolve` hardcoded `FC_WEIGHT_REGULAR`; Waybar's right-side modules use
   CSS `font-weight: 600`. `fc-match 'Inter:weight=600'` selects Inter Black, so
@@ -842,7 +898,7 @@ authoritative detailed plan and are not renumbered here.
   input, nearest-edge diagonal detection, ghost preview, and JSON persistence;
   obar needs `ButtonRelease`, runtime re-anchor, full-screen surface changes,
   vertical layout, and a persistence path. Tray v1 is SNI icons + left click +
-  drawer, with DBusMenu deferred; media/MPRIS should come first. Settings
+  drawer, with DBusMenu deferred; media/MPRIS v1 is complete. Settings
   Option A is chosen but unimplemented. No code changed in this documentation
   step; HEAD remains `f5380b2`, tests 13/13, tree only has untracked `omarchy/`.
 

@@ -1,8 +1,8 @@
 # TARGET CONFIG: This file documents the target obar module set and mirrors
 # ~/.config/waybar/config as closely as the schema in docs/MODULES.md allows.
 # It is NOT accepted by the current obar binary until the remaining widgets
-# (media, custom, tray) land. The runnable example today is examples/obar.toml,
-# which uses the workspaces, cpu, temperature, memory, disk, network, volume,
+# (custom, tray) land. The runnable example today is examples/obar.toml, which
+# uses the workspaces, media, cpu, temperature, memory, disk, network, volume,
 # battery, and clock widgets. The volume and battery blocks below keep target
 # fields that are not accepted yet; the implemented volume subset is type,
 # format, format_muted, and scroll_step. The implemented battery subset is type,
@@ -73,16 +73,18 @@ format = "{artist} • {title}"
 format_paused = "{artist} • {title}"
 format_stopped = ""
 max_length = 55
-click = "playerctl play-pause"
-middle_click = "playerctl previous"
-right_click = "playerctl next"
-paused_opacity = 0.4
-tooltip = true
-color = "#d0d0d0"
-font_weight = 600
 padding = 6
 margin = 2
 # MPRIS updates are event-driven; no interval is needed.
+# Paused playback uses the paused format at a fixed 0.4 opacity.
+# Target-only keys, not accepted by the v1 media widget yet:
+# click = "playerctl play-pause"
+# middle_click = "playerctl previous"
+# right_click = "playerctl next"
+# paused_opacity = 0.4
+# tooltip = true
+# color = "#d0d0d0"
+# font_weight = 600
 # Album art, title scrolling, and a player picker are later work.
 
 [widget.screenrecording]

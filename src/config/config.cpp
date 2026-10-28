@@ -910,11 +910,64 @@ std::optional<WidgetConfig> parseWidget(std::string_view name, const toml::table
     return widget;
   }
 
+  if (*type == "media") {
+    if (!rejectUnknownKeys(table, context,
+                           {"type", "format", "format_paused", "format_stopped", "max_length",
+                            "padding", "padding_left", "padding_right", "margin"},
+                           validator)) {
+      return std::nullopt;
+    }
+    widget.type = WidgetType::Media;
+    if (!readWidgetSpacing(table, context, widget, validator)) {
+      return std::nullopt;
+    }
+
+    struct MediaFormatField {
+      std::string_view key;
+      std::string* target;
+    };
+    const MediaFormatField formats[] = {
+        {"format", &widget.media_format},
+        {"format_paused", &widget.media_format_paused},
+        {"format_stopped", &widget.media_format_stopped},
+    };
+    for (const MediaFormatField& field : formats) {
+      const toml::node* node = keyNode(table, field.key);
+      if (node == nullptr) {
+        continue;
+      }
+      const std::optional<std::string> text = readString(*node, context, field.key, validator);
+      if (!text) {
+        return std::nullopt;
+      }
+      if (!validateTokenFormat(*text, name, field.key,
+                               {"{artist}", "{title}", "{album}", "{player}", "{status}"}, *node,
+                               validator)) {
+        return std::nullopt;
+      }
+      *field.target = *text;
+    }
+
+    if (const toml::node* length_node = keyNode(table, "max_length")) {
+      const std::optional<std::int64_t> length =
+          readInteger(*length_node, context, "max_length", validator);
+      if (!length) {
+        return std::nullopt;
+      }
+      if (*length < 0 || *length > 256) {
+        validator.fail(*length_node, context + ": key 'max_length' must be between 0 and 256");
+        return std::nullopt;
+      }
+      widget.media_max_length = static_cast<std::uint32_t>(*length);
+    }
+    return widget;
+  }
+
   validator.fail(*type_node,
                  context + ": unsupported widget type '" + *type +
                      "'; supported types are 'workspaces', 'network', 'clock', 'cpu', "
-                     "'temperature', 'memory', 'disk', 'volume', and 'battery' (other widget "
-                     "types are not implemented yet)");
+                     "'temperature', 'memory', 'disk', 'volume', 'battery', and 'media' "
+                     "(other widget types are not implemented yet)");
   return std::nullopt;
 }
 

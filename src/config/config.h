@@ -50,7 +50,8 @@ enum class WidgetType {
   Memory,
   Disk,
   Volume,
-  Battery
+  Battery,
+  Media
 };
 enum class WorkspaceBackendType { Auto, Niri, Sway };
 enum class WorkspaceScrollAction { None, FocusPrev, FocusNext };
@@ -95,6 +96,10 @@ struct WidgetConfig {
   std::uint32_t battery_interval = 5;
   int battery_warning_threshold = 20;
   int battery_critical_threshold = 10;
+  std::string media_format = "{artist} • {title}";
+  std::string media_format_paused = "{artist} • {title}";
+  std::string media_format_stopped;
+  std::uint32_t media_max_length = 0;
 };
 
 struct Config {

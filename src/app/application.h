@@ -16,6 +16,7 @@
 #include "services/battery/battery_service.h"
 #include "services/clock/clock_service.h"
 #include "services/compositor/workspace_backend.h"
+#include "services/mpris/mpris_service.h"
 #include "services/network/network_service.h"
 #include "services/system/system_monitor_service.h"
 #include "text/text_renderer.h"
@@ -53,6 +54,7 @@ private:
   ClockService clock_;
   BatteryService battery_;
   VolumeService volume_;
+  MprisService media_;
   SystemMonitorService system_;
   std::unique_ptr<BarLayout> layout_;
   std::vector<PollSource*> poll_sources_;
@@ -68,6 +70,7 @@ private:
   bool battery_dirty_ = false;
   bool system_dirty_ = false;
   bool volume_dirty_ = false;
+  bool media_dirty_ = false;
   bool running_ = false;
   int exit_code_ = 0;
 };

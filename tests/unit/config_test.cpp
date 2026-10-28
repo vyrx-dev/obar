@@ -320,9 +320,9 @@ danger = "#0a0b0c"
   expectError("[bar.main]\nmodules_left = [\"workspaces\"]\nmodules_right = [\"workspaces\"]\n"
               "[widget.workspaces]\ntype = \"workspaces\"\n",
               "referenced more than once", "duplicate module reference rejected");
-  expectError("[bar.main]\n[widget.media]\ntype = \"media\"\n",
+  expectError("[bar.main]\n[widget.custom]\ntype = \"custom\"\n",
               "supported types are 'workspaces', 'network', 'clock', 'cpu', 'temperature', "
-              "'memory', 'disk', 'volume', and 'battery'",
+              "'memory', 'disk', 'volume', 'battery', and 'media'",
               "unsupported widget type rejected");
   expectError("[bar.main]\n[widget.cpu]\ntype = \"cpu\"\ntooltip = true\n", "unknown key 'tooltip'",
               "unknown cpu key rejected");
@@ -495,6 +495,10 @@ padding_right = 7
     expect(clock.battery_interval == 5, "default battery interval");
     expect(clock.battery_warning_threshold == 20, "default battery warning threshold");
     expect(clock.battery_critical_threshold == 10, "default battery critical threshold");
+    expect(clock.media_format == "{artist} • {title}", "default media format");
+    expect(clock.media_format_paused == "{artist} • {title}", "default media paused format");
+    expect(clock.media_format_stopped.empty(), "default media stopped format is empty");
+    expect(clock.media_max_length == 0, "default media max length is unlimited");
   }
 
   {
@@ -636,6 +640,59 @@ critical_threshold = 8
     }
   }
 
+  {
+    const obar::ConfigResult result = obar::parseConfig(
+        R"TOML(
+[bar.main]
+modules_center = ["media"]
+
+[widget.media]
+type = "media"
+format = "{player}: {artist} - {title}"
+format_paused = "paused {title}"
+format_stopped = "{status}"
+max_length = 42
+padding_left = 3
+padding_right = 7
+margin = 1
+)TOML",
+        "test.toml");
+    expect(result.ok(), "media config parses");
+    if (result.config) {
+      const auto media = result.config->widgets.find("media");
+      expect(media != result.config->widgets.end() && media->second.type == obar::WidgetType::Media,
+             "media widget type");
+      if (media != result.config->widgets.end()) {
+        expect(media->second.media_format == "{player}: {artist} - {title}", "media format");
+        expect(media->second.media_format_paused == "paused {title}", "media paused format");
+        expect(media->second.media_format_stopped == "{status}", "media stopped format");
+        expect(media->second.media_max_length == 42, "media max length");
+        expect(media->second.padding_left == 3 && media->second.padding_right == 7 &&
+                   media->second.margin_right == 1,
+               "media per-edge spacing");
+      }
+    }
+  }
+
+  expectError("[bar.main]\n[widget.media]\ntype = \"media\"\nformat = \"{artist} {unknown}\"\n",
+              "unknown token '{unknown}'", "bad media format token rejected");
+  expectError("[bar.main]\n[widget.media]\ntype = \"media\"\nformat_paused = \"{artist\"\n",
+              "unmatched '{'", "unterminated media format rejected");
+  expectError("[bar.main]\n[widget.media]\ntype = \"media\"\nformat_stopped = \"}\"\n",
+              "unmatched '}'", "stray media brace rejected");
+  expectError("[bar.main]\n[widget.media]\ntype = \"media\"\nmax_length = -1\n",
+              "'max_length' must be between 0 and 256", "negative media max length rejected");
+  expectError("[bar.main]\n[widget.media]\ntype = \"media\"\nmax_length = 257\n",
+              "'max_length' must be between 0 and 256", "large media max length rejected");
+  expectError("[bar.main]\n[widget.media]\ntype = \"media\"\nmax_length = \"55\"\n",
+              "key 'max_length' must be an integer", "string media max length rejected");
+  expectError("[bar.main]\n[widget.media]\ntype = \"media\"\nclick = \"playerctl play-pause\"\n",
+              "unknown key 'click'", "unsupported media click rejected");
+  expectError("[bar.main]\n[widget.media]\ntype = \"media\"\nright_click = \"playerctl next\"\n",
+              "unknown key 'right_click'", "unsupported media right click rejected");
+  expectError("[bar.main]\n[widget.media]\ntype = \"media\"\npaused_opacity = 0.4\n",
+              "unknown key 'paused_opacity'", "unsupported media opacity rejected");
+
   expectError("[bar.main]\n[widget.battery]\ntype = \"battery\"\nformat = \"{level}\"\n",
               "unknown template key 'level'", "bad battery format token rejected");
   expectError("[bar.main]\n[widget.battery]\ntype = \"battery\"\ninterval = 0\n",
@@ -725,9 +782,17 @@ critical_threshold = 8
       expect(result.config->bar.height == 28, "example height");
       expect(result.config->bar.position == obar::BarPosition::Bottom, "example position");
       expect(result.config->bar.font_weight == 600, "example font weight is 600");
-      expect(result.config->widgets.size() == 9, "example widget count");
+      expect(result.config->widgets.size() == 10, "example widget count");
+      expect(result.config->bar.modules_center.size() == 1 &&
+                 result.config->bar.modules_center[0] == "media",
+             "example center media module");
       const auto cpu = result.config->widgets.find("cpu");
       const auto temperature = result.config->widgets.find("temperature");
+      const auto media = result.config->widgets.find("media");
+      expect(media != result.config->widgets.end() &&
+                 media->second.type == obar::WidgetType::Media &&
+                 media->second.media_max_length == 55,
+             "example media widget");
       expect(cpu != result.config->widgets.end() && cpu->second.cpu_format == "cpu {usage}%",
              "example cpu format has no separator dot");
       expect(cpu != result.config->widgets.end() && cpu->second.padding_left == 6 &&

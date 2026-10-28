@@ -15,15 +15,25 @@ here conflicts with the non-goals there, the task is wrong.
 | 1 | Scaffolding and dev environment | In progress (1A, 1B, 1C, 1D, 1E, 1F, 1G, fixes done) | Clean build and test run from the Nix dev shell |
 | 2 | Vertical slice | In progress (text foundation, niri/sway workspaces + IPC fixes, network label, config/layout, pointer input, clock) | Bar renders on sway and niri with clock; memory/CPU baseline recorded |
 | 3 | Config, event loop, hot reload | In progress (TOML load/validation and modules; reload pending) | TOML loads, poll loop idles, reload and shutdown are clean |
-| 4 | Modules | In progress (system widgets, volume, and battery done; remaining modules pending) | Every required module works on both compositors |
+| 4 | Modules | In progress (system widgets, volume, battery, and media done; remaining modules pending) | Every required module works on both compositors |
 | 5 | Interactions and polish | Not started | Clicks, scale, multi-monitor, and tray menus pass acceptance checks |
 | 6 | Packaging and release | Not started | Tagged release with package, docs, notices, and measurements |
 
-The bar runtime, TOML config loader, and workspaces/network module runtime
+The bar runtime, TOML config loader, and workspaces/network/media module runtime
 exist. Do not describe any phase below as done until its checklist and exit
 criteria are both satisfied.
 
 ## Current status
+
+**COMPLETE (2026-10-29): media/MPRIS widget v1.** The step adds an
+asynchronous user-session sd-bus `MprisService` (player discovery, properties,
+`PropertiesChanged`/`NameOwnerChanged`, and a 5-second fallback timer), a
+`media` widget with default artist/title formatting, paused 0.4 opacity,
+empty stopped state, UTF-8-aware `max_length` truncation, center-section
+wiring, example config, and pure tests. The service is created only when a
+media widget is referenced, runs entirely from the main poll loop, and is shut
+down cleanly. Click actions, album art, a player picker, and title scrolling
+remain deferred.
 
 As of 2026-10-27, research and design plus steps 1A, 1B (including their
 review-hardening fixes), 1C, 1D, the 1D IPC fixes, 1E (including the 1E
@@ -114,7 +124,8 @@ in `omarchy/shell/plugins/bar/Bar.qml` (untracked reference) and uses a
 full-output transparent panel with strip-only input, drag-time cleared input,
 nearest-edge diagonal detection, a ghost preview, and JSON persistence. Tray v1
 is scoped to SNI icons, left-click activation, and a native drawer; DBusMenu is
-deferred. Media/MPRIS and the Option A in-bar module menu remain unimplemented.
+deferred. Media/MPRIS is **complete**; the Option A in-bar module menu remains
+unimplemented.
 The memory GiB correction is **complete (2026-10-29)**: the old
 `kGib = 1024²` in `src/widgets/system.cpp` returned MiB while the format
 labeled it `gb`. The conversion now lives in the pure
@@ -488,9 +499,9 @@ Not done yet:
 - [ ] Hot reload/inotify, per-widget colors/tokens beyond the current keys,
       vertical per-edge padding and margins, GL clipping/scissor, and a text
       layout cache/per-codepoint fallback chain are pending.
-- [ ] The remaining modules (media, custom commands, and tray) are pending.
+- [ ] The remaining modules (custom commands and tray) are pending.
       Inbuilt module settings are a later request, not designed or implemented
-      yet. Tooltips for the system, volume, and battery widgets are also
+      yet. Tooltips for the system, volume, battery, and media widgets are also
       pending.
 - [ ] Arbitrary workspace click/scroll command strings, network click/tooltips,
       bandwidth rates, VPN/cellular handling, the non-NetworkManager fallback,
@@ -994,14 +1005,24 @@ give a cumulative worst case of roughly 300 ms on the Wayland thread.
 
 ### 4.8 MPRIS
 
-- [ ] sd-bus MPRIS client; pick the active player deterministically.
-- [ ] Metadata: artist, title, playback status.
-- [ ] Click play/pause, middle previous, right next.
-- [ ] Paused state styling and player disappearance.
-- [ ] Artwork is out of scope for v1 unless it is cheap; do not retain textures.
+- [x] sd-bus MPRIS client; pick the playing player deterministically, then
+      paused, then the first player with usable metadata.
+- [x] Metadata: artist, title, album, player identity, playback status, and
+      length parsing.
+- [x] Paused state styling at 0.4 opacity and player disappearance clearing the
+      widget.
+- [x] Asynchronous discovery plus `PropertiesChanged`/`NameOwnerChanged`
+      updates and a 5-second fallback timer; the Wayland thread never waits on a
+      D-Bus reply.
+- [ ] Click play/pause, middle previous, right next (deferred).
+- [ ] Artwork is out of scope for v1; no textures are retained.
 
-Verification: controls work against a real player; stopping the player clears
-the widget cleanly.
+Verification: pure `media_format` tests cover selection, formatting, missing
+metadata, status selection, and ASCII/UTF-8/invalid-byte truncation. A private
+D-Bus mock verified discovery, metadata parsing, identity refresh, live
+pause/title changes, and clean shutdown. A nested headless sway run rendered
+playing text at full foreground and paused text at 40% opacity and exited 0.
+Click controls remain deferred.
 
 ### 4.9 Tray icons
 
@@ -1156,18 +1177,19 @@ Exit criteria:
 
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
 workspaces, the clock, the CPU/temperature/memory/disk system widgets, the
-volume widget, the battery widget, the Waybar spacing/layout fix, the
-CPU/temperature grouping correction, the memory GiB conversion, and the global
-Waybar Semibold weight are complete. The next module step is media/MPRIS, then
-custom commands and tray; per-widget font weights, hot reload, volume/battery
-click actions, and tooltips remain pending.** Steps 1A, 1B (including the
+volume widget, the battery widget, the media/MPRIS widget, the Waybar
+spacing/layout fix, the CPU/temperature grouping correction, the memory GiB
+conversion, and the global Waybar Semibold weight are complete. The next module
+step is the tray v1, then custom commands; per-widget font weights, hot reload,
+volume/battery/media click actions, and tooltips remain pending.** Steps 1A, 1B
+(including the
 hardening fixes), 1C, 1D
 (including the IPC fixes), 1E (including the network hardening fixes), 1F (TOML
 config plus bar layout plus the 1F fixes), 1G (pointer input plus workspace
 click/scroll), niri workspaces, the clock, the system core, the system widgets,
-the volume widget, the battery widget, the spacing/layout fix, the workspace
-stabilization and animation removal, and the CPU/temperature grouping
-correction are complete.
+the volume widget, the battery widget, the media/MPRIS widget, the
+spacing/layout fix, the workspace stabilization and animation removal, and the
+CPU/temperature grouping correction are complete.
 
 Niri workspaces verified: configure/build, `ctest` (7 tests), and a 3-second
 live niri smoke run that exited 0. Focus/window-changing niri actions were not
@@ -1282,6 +1304,25 @@ requirements change.
 - Full shell state, settings overrides, and per-widget process isolation.
 
 ## Changelog of this file
+
+- 2026-10-29: Completed the media/MPRIS widget v1. Added the pure
+  `mpris_state` layer (deterministic Playing > Paused > metadata > first
+  selection, snapshot conversion, exact-token formatting, Unicode-aware
+  truncation) and the asynchronous user-session sd-bus `MprisService`
+  (`ListNames`, `GetAll` for player/root properties, `PropertiesChanged` and
+  `NameOwnerChanged` subscriptions, a 5-second fallback timerfd, queued
+  queries, and reconnect). `WidgetType::Media` accepts `format`,
+  `format_paused`, `format_stopped`, and `max_length` (0..256); unknown tokens
+  and click actions are rejected. `MediaWidget` is center-section only, shares
+  one service, uses the paused format at 40% foreground alpha, and draws
+  nothing when stopped or empty. Both examples were updated, with target-only
+  media keys commented out in `examples/full.toml`. Added `media_format` tests
+  plus config/default/error coverage. Verified build, `ctest` (15/15),
+  clang-format `--dry-run --Werror`, `git diff --check`, a private-D-Bus mock
+  probe (discovery, metadata, identity, live pause/title update), nested
+  headless sway screenshots showing playing and 40%-opacity paused text, and a
+  3-second `./build/obar -c examples/obar.toml` smoke. Click actions, album
+  art, a player picker, and title scrolling stay deferred. No push.
 
 - 2026-10-29: Completed the Waybar Semibold weight fix. `Font::resolve`
   previously hardcoded `FC_WEIGHT_REGULAR`, while Waybar's modules use CSS

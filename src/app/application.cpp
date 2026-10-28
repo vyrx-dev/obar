@@ -136,6 +136,7 @@ int systemInterval(const Config& config) {
       case WidgetType::Clock:
       case WidgetType::Volume:
       case WidgetType::Battery:
+      case WidgetType::Media:
         break;
       }
       if (configured.has_value()) {
@@ -281,6 +282,7 @@ bool Application::initialize() {
   const bool battery_referenced = referencesWidgetType(config_, WidgetType::Battery);
   const bool system_referenced = referencesSystemWidget(config_);
   const bool volume_referenced = referencesWidgetType(config_, WidgetType::Volume);
+  const bool media_referenced = referencesWidgetType(config_, WidgetType::Media);
 
   if (workspaces_referenced) {
     const WidgetConfig* workspace_widget = firstWorkspaceWidget(config_);
@@ -320,14 +322,20 @@ bool Application::initialize() {
     volume_.initialize([this] { volume_dirty_ = true; });
   }
 
-  layout_ =
-      std::make_unique<BarLayout>(config_, *workspaces_, network_, battery_, system_, volume_);
+  if (media_referenced) {
+    registerPollSource(&media_);
+    media_.initialize([this] { media_dirty_ = true; });
+  }
+
+  layout_ = std::make_unique<BarLayout>(config_, *workspaces_, network_, battery_, system_, volume_,
+                                        media_);
   workspaces_dirty_ = workspaces_referenced;
   network_dirty_ = network_referenced;
   clock_dirty_ = clock_referenced;
   battery_dirty_ = battery_referenced;
   system_dirty_ = system_referenced;
   volume_dirty_ = volume_referenced;
+  media_dirty_ = media_referenced;
   return true;
 }
 
@@ -485,13 +493,14 @@ int Application::eventLoop() {
     }
 
     if (workspaces_dirty_ || network_dirty_ || clock_dirty_ || battery_dirty_ || system_dirty_ ||
-        volume_dirty_) {
+        volume_dirty_ || media_dirty_) {
       workspaces_dirty_ = false;
       network_dirty_ = false;
       clock_dirty_ = false;
       battery_dirty_ = false;
       system_dirty_ = false;
       volume_dirty_ = false;
+      media_dirty_ = false;
       renderBar();
       if (!running_) {
         break;
@@ -589,13 +598,14 @@ int Application::eventLoop() {
     }
 
     if (workspaces_dirty_ || network_dirty_ || clock_dirty_ || battery_dirty_ || system_dirty_ ||
-        volume_dirty_) {
+        volume_dirty_ || media_dirty_) {
       workspaces_dirty_ = false;
       network_dirty_ = false;
       clock_dirty_ = false;
       battery_dirty_ = false;
       system_dirty_ = false;
       volume_dirty_ = false;
+      media_dirty_ = false;
       renderBar();
     }
     if (!running_) {
@@ -610,6 +620,7 @@ void Application::shutdown() {
   layout_.reset();
   battery_.shutdown();
   volume_.shutdown();
+  media_.shutdown();
   clock_.shutdown();
   system_.shutdown();
   if (workspaces_) {
