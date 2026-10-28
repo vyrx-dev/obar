@@ -411,20 +411,22 @@ covers only remaining per-widget tokens and validation details.
 workspaces, the clock, the CPU/temperature/memory/disk system widgets, the
 volume widget, the battery widget, the Waybar spacing/layout fix, the workspace
 stabilization fix, and the workspace animation removal are complete.** The
-immediate user-reported corrections are, in order:
+immediate user-reported corrections are complete:
 
-1. Update `CONTEXT.md`/`PROGRESS.md` (this change).
-2. Group CPU + temperature like Waybar: remove the example dot, add
-   per-edge padding support (or an equivalent grouping mechanism), and use a
-   6px inner gap with outer 6px padding / 2px margin.
-3. Invert volume scroll: up increases, down decreases.
-4. **Complete (2026-10-29):** memory GiB conversion (`kGib` is now 1024³ via
-   the shared `gib_format` helper, with focused tests).
-5. **Complete (2026-10-29):** global Semibold font weight via
-   `[bar.main] font_weight` (default 600), mapped through
-   `FcWeightFromOpenType`; per-widget `font_weight` remains deferred.
-6. Implement media/MPRIS, then the tray v1 (icons + left click + drawer),
-   then the Omarchy-style drag bar v1, then the Option A in-bar module menu.
+- CPU/temperature are grouped with per-edge padding and no separator dot.
+- Volume scroll up increases and scroll down decreases.
+- Memory/disk use the corrected 1024³ GiB conversion and rounded formatting.
+- `[bar.main] font_weight` defaults to 600 and resolves Inter SemiBold through
+  `FcWeightFromOpenType`; `font_size` stays at the Waybar CSS value of 11px.
+- The workspace highlight is static and immediate; there is no animation,
+  easing, or frame timer.
+
+Next, in order:
+
+1. Implement media/MPRIS.
+2. Implement the tray v1 (SNI icons + left click + drawer).
+3. Implement the Omarchy-style drag bar v1.
+4. Implement the Option A in-bar module menu.
 
 Use separate subagents for each task and commit each completed step. Do not
 start the drag bar with only a pointer handler: first adopt the full-screen
