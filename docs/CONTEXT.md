@@ -698,6 +698,30 @@ authoritative detailed plan and are not renumbered here.
 
 ## Session log
 
+- 2026-10-28 — Transient volume `--` — status: complete. The label flashed
+  `--` from two sources: `VolumeSnapshot` defaulted to unavailable, so the
+  widget rendered `--` from launch until the first sink sample; and
+  `serverInfoCallback` reset the snapshot to unavailable whenever
+  `pa_server_info` reported an empty or null default sink, which happens
+  transiently at startup and during default-sink changes, before the next sink
+  sample restored the percentage. Added `VolumeSnapshot::status_known`, which
+  stays false only while initially connecting; `formatVolumeText` then returns
+  an empty label so the widget measures/draws nothing instead of `--`. Every
+  definitive path sets it: the first sink sample, a failed default-sink lookup,
+  context failure/termination, pump failure, initialization failure, and a
+  genuinely absent audio server.
+  The pure `volumeSnapshotForServerInfo` helper keeps the current snapshot when
+  a default sink is present, keeps the last available snapshot and schedules a
+  1 s server-info retry when the name is transiently empty, and marks an
+  unsampled empty result as known-unavailable so `--` still appears when there
+  is truly no sink. `pump()` only issues the retry for a `PA_CONTEXT_READY`
+  context, and `resetContext()`/`shutdown()` clear the timer. Verified build,
+  `ctest` (13/13, including new status/empty-server assertions in
+  `volume_format`), `clang-format --dry-run --Werror` on the five changed C++
+  files, `git diff --check`, and a 3-second `./build/obar -c
+  examples/obar.toml` smoke that exited only on the timeout (124) with no
+  audio-service errors. Pixel-level verification of the label was not captured.
+
 - 2026-10-28 — Volume scroll direction — status: complete. Added the pure
   `volumeScrollDirection` helper in `services/audio/volume_state` and used it
   from `VolumeWidget::handleScroll`. Scroll up (Wayland negative vertical axis

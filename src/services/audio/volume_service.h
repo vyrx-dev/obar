@@ -68,6 +68,7 @@ private:
   VolumeSnapshot snapshot_;
   ChangeCallback callback_;
   std::chrono::steady_clock::time_point retry_at_{};
+  std::chrono::steady_clock::time_point server_info_retry_at_{};
 };
 
 } // namespace obar

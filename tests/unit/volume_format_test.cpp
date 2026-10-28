@@ -27,6 +27,7 @@ void expectInt(int actual, int expected, const char* message) {
 int main() {
   {
     obar::VolumeSnapshot snapshot;
+    snapshot.status_known = true;
     snapshot.available = true;
     snapshot.muted = false;
     snapshot.volume = 42;
@@ -46,6 +47,7 @@ int main() {
 
   {
     obar::VolumeSnapshot snapshot;
+    snapshot.status_known = true;
     snapshot.available = true;
     snapshot.muted = true;
     snapshot.volume = 30;
@@ -58,6 +60,7 @@ int main() {
 
   {
     obar::VolumeSnapshot snapshot;
+    snapshot.status_known = true;
     snapshot.available = false;
     snapshot.volume = 77;
 
@@ -67,6 +70,7 @@ int main() {
 
   {
     obar::VolumeSnapshot snapshot;
+    snapshot.status_known = true;
     snapshot.available = true;
     snapshot.volume = 150;
     expectEqual(obar::formatVolumeText(snapshot, "{volume}", "vol muted"), "100",
@@ -75,6 +79,42 @@ int main() {
     snapshot.volume = -5;
     expectEqual(obar::formatVolumeText(snapshot, "{volume}", "vol muted"), "0",
                 "volume clamps below 0");
+  }
+
+  {
+    obar::VolumeSnapshot snapshot;
+    snapshot.available = false;
+    snapshot.volume = 42;
+    expectEqual(obar::formatVolumeText(snapshot, "vol {volume}%", "vol muted"), "",
+                "unknown status renders nothing before the first sample");
+  }
+
+  {
+    obar::VolumeSnapshot available;
+    available.status_known = true;
+    available.available = true;
+    available.volume = 42;
+    available.sink_index = 7;
+    available.sink_name = "alsa_output.test";
+
+    const obar::VolumeSnapshot kept = obar::volumeSnapshotForServerInfo(available, false);
+    expectInt(kept == available ? 1 : 0, 1,
+              "empty default sink keeps an already-available snapshot");
+    expectInt(obar::volumeSnapshotForServerInfo(available, true) == available ? 1 : 0, 1,
+              "present default sink leaves the snapshot unchanged");
+
+    obar::VolumeSnapshot unknown;
+    const obar::VolumeSnapshot unavailable = obar::volumeSnapshotForServerInfo(unknown, false);
+    expectInt(unavailable.status_known ? 1 : 0, 1,
+              "empty default sink marks an unsampled snapshot known");
+    expectInt(unavailable.available ? 1 : 0, 0,
+              "empty default sink without a sample is unavailable");
+    expectEqual(obar::formatVolumeText(unavailable, "vol {volume}%", "vol muted"), "vol --%",
+                "known unavailable snapshot renders --");
+
+    const obar::VolumeSnapshot still_unknown = obar::volumeSnapshotForServerInfo(unknown, true);
+    expectInt(still_unknown.status_known ? 1 : 0, 0,
+              "present default sink leaves an unsampled snapshot unknown");
   }
 
   {

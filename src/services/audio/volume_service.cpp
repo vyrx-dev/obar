@@ -19,6 +19,13 @@ namespace {
 
 constexpr int kPumpIntervalMs = 500;
 constexpr int kRetrySeconds = 5;
+constexpr int kServerInfoRetryMs = 1000;
+
+VolumeSnapshot unavailableSnapshot() {
+  VolumeSnapshot snapshot;
+  snapshot.status_known = true;
+  return snapshot;
+}
 
 void unrefOperation(pa_operation* operation) {
   if (operation != nullptr) {
@@ -53,6 +60,7 @@ bool VolumeService::initialize(ChangeCallback callback) {
   if (timer_fd_ < 0) {
     std::fprintf(stderr, "obar: [service/volume] timerfd_create failed: %s\n",
                  std::strerror(errno));
+    updateSnapshot(unavailableSnapshot());
     return false;
   }
 
@@ -64,6 +72,7 @@ bool VolumeService::initialize(ChangeCallback callback) {
                  std::strerror(errno));
     close(timer_fd_);
     timer_fd_ = -1;
+    updateSnapshot(unavailableSnapshot());
     return false;
   }
 
@@ -72,6 +81,7 @@ bool VolumeService::initialize(ChangeCallback callback) {
     std::fprintf(stderr, "obar: [service/volume] pa_mainloop_new failed\n");
     close(timer_fd_);
     timer_fd_ = -1;
+    updateSnapshot(unavailableSnapshot());
     return false;
   }
 
@@ -108,6 +118,7 @@ void VolumeService::shutdown() {
   snapshot_ = {};
   failure_logged_ = false;
   retry_at_ = {};
+  server_info_retry_at_ = {};
 }
 
 std::size_t VolumeService::pollSourceCount() const {
@@ -134,7 +145,7 @@ void VolumeService::dispatch(std::size_t index, short revents) {
     close(timer_fd_);
     timer_fd_ = -1;
     active_ = false;
-    updateSnapshot(VolumeSnapshot{});
+    updateSnapshot(unavailableSnapshot());
     return;
   }
 
@@ -162,7 +173,7 @@ void VolumeService::dispatch(std::size_t index, short revents) {
       close(timer_fd_);
       timer_fd_ = -1;
       active_ = false;
-      updateSnapshot(VolumeSnapshot{});
+      updateSnapshot(unavailableSnapshot());
       return;
     }
     break;
@@ -212,7 +223,7 @@ bool VolumeService::createContext() {
   context_ = pa_context_new(pa_mainloop_get_api(mainloop_), "obar");
   if (context_ == nullptr) {
     std::fprintf(stderr, "obar: [service/volume] pa_context_new failed\n");
-    updateSnapshot(VolumeSnapshot{});
+    updateSnapshot(unavailableSnapshot());
     logDisconnectedOnce();
     retry_at_ = std::chrono::steady_clock::now() + std::chrono::seconds(kRetrySeconds);
     return false;
@@ -222,7 +233,7 @@ bool VolumeService::createContext() {
   pa_context_set_subscribe_callback(context_, &VolumeService::subscribeCallback, this);
 
   if (pa_context_connect(context_, nullptr, PA_CONTEXT_NOFLAGS, nullptr) < 0) {
-    updateSnapshot(VolumeSnapshot{});
+    updateSnapshot(unavailableSnapshot());
     logDisconnectedOnce();
     resetContext();
     retry_at_ = std::chrono::steady_clock::now() + std::chrono::seconds(kRetrySeconds);
@@ -249,9 +260,16 @@ void VolumeService::pump() {
     return;
   }
 
+  if (server_info_retry_at_ != std::chrono::steady_clock::time_point{} &&
+      pa_context_get_state(context_) == PA_CONTEXT_READY &&
+      std::chrono::steady_clock::now() >= server_info_retry_at_) {
+    server_info_retry_at_ = {};
+    requestServerInfo();
+  }
+
   const auto failPump = [this](const char* message) {
     std::fprintf(stderr, "obar: [service/volume] %s\n", message);
-    updateSnapshot(VolumeSnapshot{});
+    updateSnapshot(unavailableSnapshot());
     logDisconnectedOnce();
     resetContext();
     retry_at_ = std::chrono::steady_clock::now() + std::chrono::seconds(kRetrySeconds);
@@ -287,6 +305,7 @@ void VolumeService::resetContext() {
   have_cvolume_ = false;
   cvolume_ = pa_cvolume{};
   tracked_index_ = PA_INVALID_INDEX;
+  server_info_retry_at_ = {};
 }
 
 void VolumeService::requestServerInfo() {
@@ -314,6 +333,7 @@ void VolumeService::requestSinkInfoByIndex(std::uint32_t index) {
 
 void VolumeService::applySinkInfo(const pa_sink_info& info) {
   VolumeSnapshot next;
+  next.status_known = true;
   next.available = true;
   next.muted = info.mute != 0;
   next.volume = volumePercent(info.volume);
@@ -355,6 +375,7 @@ void VolumeService::contextStateCallback(pa_context* context, void* userdata) {
   case PA_CONTEXT_READY: {
     self->failure_logged_ = false;
     self->reset_pending_ = false;
+    self->server_info_retry_at_ = {};
     pa_operation* operation =
         pa_context_subscribe(context,
                              static_cast<pa_subscription_mask_t>(PA_SUBSCRIPTION_MASK_SINK |
@@ -370,7 +391,7 @@ void VolumeService::contextStateCallback(pa_context* context, void* userdata) {
   }
   case PA_CONTEXT_FAILED:
   case PA_CONTEXT_TERMINATED:
-    self->updateSnapshot(VolumeSnapshot{});
+    self->updateSnapshot(unavailableSnapshot());
     self->logDisconnectedOnce();
     self->reset_pending_ = true;
     self->retry_at_ = std::chrono::steady_clock::now() + std::chrono::seconds(kRetrySeconds);
@@ -407,10 +428,15 @@ void VolumeService::serverInfoCallback(pa_context* context, const pa_server_info
   if (self == nullptr || self->context_ != context) {
     return;
   }
-  if (info == nullptr || info->default_sink_name == nullptr || *info->default_sink_name == '\0') {
-    self->updateSnapshot(VolumeSnapshot{});
+  const bool has_default_sink =
+      info != nullptr && info->default_sink_name != nullptr && *info->default_sink_name != '\0';
+  if (!has_default_sink) {
+    self->updateSnapshot(volumeSnapshotForServerInfo(self->snapshot_, false));
+    self->server_info_retry_at_ =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(kServerInfoRetryMs);
     return;
   }
+  self->server_info_retry_at_ = {};
   self->requestSinkInfoByName(info->default_sink_name);
 }
 
@@ -422,6 +448,9 @@ void VolumeService::sinkInfoCallback(pa_context* context, const pa_sink_info* in
   }
   if (eol < 0) {
     std::fprintf(stderr, "obar: [service/volume] failed to read the default sink\n");
+    self->updateSnapshot(volumeSnapshotForServerInfo(self->snapshot_, false));
+    self->server_info_retry_at_ =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(kServerInfoRetryMs);
     return;
   }
   if (eol > 0 || info == nullptr) {

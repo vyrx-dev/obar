@@ -128,6 +128,28 @@ because libpulse does not expose its fds through the bar's poll interface. It
 shows `--` and retries after context failure, and scroll changes the configured
 step immediately. Click actions, tooltips, and input volume remain deferred.
 
+On 2026-10-28 the user reported a transient volume `--` that appears after a
+few seconds and then returns to the percentage. This is **complete**. Two
+paths caused it: the default unavailable snapshot rendered `--` from launch
+until the first sink sample, and `serverInfoCallback` cleared the snapshot to
+unavailable when `pa_server_info` transiently reported an empty/null default
+sink at startup or during a default-sink change. `VolumeSnapshot` now carries
+`status_known`; `formatVolumeText` returns an empty label while it is false,
+so the widget draws nothing during the initial libpulse connection. Sink
+samples, a failed default-sink lookup, context failure/termination,
+pump/initialization failures, and an absent audio server all set
+`status_known`. The pure
+`volumeSnapshotForServerInfo` helper keeps the current value when a default
+sink is present, keeps the last available value and schedules a 1 s retry when
+the name is transiently empty, and marks an unsampled empty result unavailable
+so `--` still appears when no sink exists. The retry runs only on a ready
+context and is cleared by `resetContext()` and `shutdown()`. Format, mute, and
+scroll behavior are unchanged. Verified build, `ctest` (13/13, including new
+status/empty-server assertions), `clang-format --dry-run --Werror` on the five
+changed C++ files, `git diff --check`, and a 3-second `./build/obar -c
+examples/obar.toml` smoke (exit 124 from the timeout, no audio-service errors).
+Pixel-level label verification was not captured.
+
 The battery widget is **complete** for its approved scope. `BatteryService`
 reads the UPower display device through an asynchronous `Properties.GetAll`
 call, refreshes on `PropertiesChanged`, and keeps a configurable fallback
