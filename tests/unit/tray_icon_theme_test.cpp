@@ -120,11 +120,12 @@ private:
 };
 
 obar::TrayItem itemWithIcon(const std::string& key, std::uint64_t revision,
-                            const std::string& icon_name) {
+                            const std::string& icon_name, const std::string& icon_theme_path = "") {
   obar::TrayItem item;
   item.key = key;
   item.revision = revision;
   item.icon_name = icon_name;
+  item.icon_theme_path = icon_theme_path;
   item.status = "Active";
   return item;
 }
@@ -179,9 +180,28 @@ int main() {
          "wrote a fallback-theme icon");
   expect(temporary.writePng("icons-a/hicolor/16x16/status/second.png", 0, 255, 0, 255),
          "wrote the replacement icon");
+  expect(temporary.writePng("icons-a/hicolor/16x16/status/direct-icon.png", 255, 0, 0, 255),
+         "wrote the XDG copy of the direct icon");
+  expect(temporary.writePng("icons-a/hicolor/16x16/status/standard-icon.png", 0, 0, 255, 255),
+         "wrote the standard fallback icon");
+  expect(temporary.writePng("item-theme/direct-icon.png", 255, 0, 255, 255),
+         "wrote a direct IconThemePath icon");
+  expect(temporary.writePng("item-theme/no-extension", 0, 255, 255, 255),
+         "wrote a direct IconThemePath file without an extension");
+  expect(temporary.writePng("item-theme/hicolor/24x24/status/layout-icon.png", 255, 255, 0, 255),
+         "wrote a hicolor IconThemePath layout icon");
+  expect(temporary.writePng("item-theme/32x32/apps/plain-layout.png", 0, 255, 0, 255),
+         "wrote a plain size IconThemePath layout icon");
+  expect(temporary.writePng("item-theme-a/cache-icon.png", 0, 0, 255, 255),
+         "wrote the first cache-invalidation icon");
+  expect(temporary.writePng("item-theme-b/cache-icon.png", 255, 0, 0, 255),
+         "wrote the second cache-invalidation icon");
   expect(!temporary.path().empty(), "temporary paths are usable");
 
   const std::vector<std::string> roots = {root_a.string(), root_b.string(), root_c.string()};
+  const std::string item_theme = (temporary.path() / "item-theme").string();
+  const std::string item_theme_a = (temporary.path() / "item-theme-a").string();
+  const std::string item_theme_b = (temporary.path() / "item-theme-b").string();
 
   {
     const auto path = obar::resolveIconPath(roots, "blueman-tray", 12);
@@ -223,6 +243,39 @@ int main() {
            "path traversal in an icon name is rejected");
     expect(!obar::resolveIconPath(roots, "nested/name", 16).has_value(),
            "path separators in an icon name are rejected");
+  }
+
+  {
+    const auto path = obar::resolveIconThemePath(item_theme, "direct-icon", 16);
+    expect(path.has_value() && path->find("item-theme/direct-icon.png") != std::string::npos,
+           "IconThemePath resolves a direct PNG before XDG roots");
+  }
+  {
+    const auto path = obar::resolveIconThemePath(item_theme, "no-extension", 16);
+    expect(path.has_value() && path->find("item-theme/no-extension") != std::string::npos,
+           "IconThemePath resolves an exact file without a .png suffix");
+  }
+  {
+    const auto path = obar::resolveIconThemePath(item_theme, "layout-icon", 24);
+    expect(path.has_value() &&
+               path->find("item-theme/hicolor/24x24/status/layout-icon.png") != std::string::npos,
+           "IconThemePath searches the hicolor size/context layout");
+  }
+  {
+    const auto path = obar::resolveIconThemePath(item_theme, "plain-layout", 32);
+    expect(path.has_value() &&
+               path->find("item-theme/32x32/apps/plain-layout.png") != std::string::npos,
+           "IconThemePath searches a plain size/context layout");
+  }
+  {
+    expect(!obar::resolveIconThemePath(item_theme, "missing", 16).has_value(),
+           "a missing IconThemePath icon resolves to nothing");
+    expect(!obar::resolveIconThemePath("relative/icons", "direct-icon", 16).has_value(),
+           "a relative IconThemePath is rejected");
+    expect(!obar::resolveIconThemePath(item_theme + "/../icons-a", "direct-icon", 16).has_value(),
+           "IconThemePath traversal is rejected");
+    expect(!obar::resolveIconThemePath(item_theme, "../direct-icon", 16).has_value(),
+           "IconThemePath traversal in the icon name is rejected");
   }
 
   {
@@ -280,6 +333,31 @@ int main() {
 
     theme.retain({});
     expect(theme.cachedIconCount() == 0, "retain clears stale cached icons");
+  }
+
+  {
+    obar::TrayIconTheme theme(roots);
+    const obar::TrayItem direct = itemWithIcon("direct", 1, "direct-icon", item_theme);
+    const obar::TrayIcon* direct_icon = theme.iconFor(direct, 16);
+    expect(direct_icon != nullptr && direct_icon->rgba[0] == 255 && direct_icon->rgba[1] == 0 &&
+               direct_icon->rgba[2] == 255,
+           "an item IconThemePath PNG wins over the XDG root icon");
+
+    const obar::TrayItem fallback = itemWithIcon("fallback", 1, "standard-icon", item_theme);
+    const obar::TrayIcon* fallback_icon = theme.iconFor(fallback, 16);
+    expect(fallback_icon != nullptr && fallback_icon->rgba[2] == 255 && fallback_icon->rgba[0] == 0,
+           "XDG roots are used when the item IconThemePath has no match");
+
+    obar::TrayItem cached = itemWithIcon("cached", 1, "cache-icon", item_theme_a);
+    const obar::TrayIcon* first = theme.iconFor(cached, 16);
+    expect(first != nullptr && first->rgba[2] == 255 && first->rgba[0] == 0,
+           "the first IconThemePath icon is decoded");
+
+    cached.revision = 2;
+    cached.icon_theme_path = item_theme_b;
+    const obar::TrayIcon* changed = theme.iconFor(cached, 16);
+    expect(changed != nullptr && changed->rgba[0] == 255 && changed->rgba[2] == 0,
+           "changing IconThemePath with a new revision invalidates the cache");
   }
 
   if (failures != 0) {

@@ -727,8 +727,10 @@ int TrayService::onItemPropertiesReply(sd_bus_message* message, void* userdata,
   }
 
   if (replyFailed(message, error) || message == nullptr) {
-    service->items_.erase(existing);
-    service->publishItems();
+    // The watcher still lists the item, so a transient property failure must not
+    // remove its slot. Keep the last known content (or the registration
+    // placeholder) until the watcher unregisters the item or it reports again.
+    service->logFailureOnce("cannot read a tray item's properties; keeping a placeholder");
     service->finishCurrentQuery();
     return 0;
   }
@@ -805,6 +807,11 @@ bool TrayService::parseItemProperties(sd_bus_message* message, TrayItem& item) {
       } else if (name == "IconName" && std::strcmp(contents, "s") == 0) {
         handled = true;
         if (!readStringVariant(message, item.icon_name)) {
+          return false;
+        }
+      } else if (name == "IconThemePath" && std::strcmp(contents, "s") == 0) {
+        handled = true;
+        if (!readStringVariant(message, item.icon_theme_path)) {
           return false;
         }
       } else if (name == "IconPixmap" && std::strcmp(contents, "a(iiay)") == 0) {

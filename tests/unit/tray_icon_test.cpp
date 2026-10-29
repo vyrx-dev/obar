@@ -127,6 +127,10 @@ int main() {
     expect(obar::trayItemContentEqual(right, changed), "content comparison ignores revision");
     changed.title = "changed";
     expect(!obar::trayItemContentEqual(right, changed), "content comparison sees title changes");
+    changed = right;
+    changed.icon_theme_path = "/tmp/theme";
+    expect(!obar::trayItemContentEqual(right, changed),
+           "content comparison sees IconThemePath changes");
   }
 
   {

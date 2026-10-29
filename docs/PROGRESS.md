@@ -25,6 +25,29 @@ criteria are both satisfied.
 
 ## Current status
 
+**COMPLETE (2026-10-29): tray `IconThemePath` icon resolution.** HEAD
+`650f1f7` before the step, tests 18/18, tree clean except untracked `omarchy/`.
+The live Steam item reports Id `steam`, Status `Active`, IconName
+`steam_tray_mono`, IconThemePath
+`/home/vyrx/.local/share/Steam/public`, and no IconPixmap. `TrayItem` now
+carries `icon_theme_path`, parsed from the `s` property in `GetAll` and
+included in `trayItemContentEqual`, so the service revision bumps when it
+changes. Icon resolution is generic and ordered: usable `IconPixmap`, then the
+item `IconThemePath` (direct `<path>/<icon>.png` and `<path>/<icon>`, then
+`<path>/hicolor/<size>x<size>/<context>/...` and
+`<path>/<size>x<size>/<context>/...`), then the existing XDG roots. Theme paths
+must be absolute, bounded, and free of NULs, backslashes, and `..` components;
+size and context searches are fixed lists. The icon cache stays keyed by item
+key plus revision and size. Temporary debug logging showed three visible
+snapshot items and Steam resolving to
+`/home/vyrx/.local/share/Steam/public/steam_tray_mono.png`; the logs were then
+removed. The only generic path that removed a still-registered Active item was
+a failed item `GetAll`, which erased it from the snapshot; failures now keep the
+item and its placeholder slot until the watcher unregisters it. KDE Connect
+reported `Active` during the final live check (not `Passive` as in the original
+report), so it was correctly visible; the Passive filter remains covered by
+tests. No app or icon name is hardcoded.
+
 **COMPLETE (2026-10-29): per-output bars and workspace filtering.** HEAD
 `b74e20d` before the step, tests 18/18, tree clean except untracked `omarchy/`.
 `WaylandBackend` binds `wl_output` v4 when offered, tracks name/scale/mode/done,
@@ -1132,33 +1155,36 @@ Click controls remain deferred.
 
 - [x] StatusNotifierWatcher registration and item discovery over sd-bus.
 - [x] Render icons from ARGB32 pixmaps first.
-- [x] Resolve `IconName` through XDG icon roots, preferring hicolor PNG sizes
-      nearest to `icon_size`; decode PNG with libpng and keep IconPixmap
-      precedence.
+- [x] Resolve `IconName` through the item `IconThemePath` first, then XDG icon
+      roots, preferring hicolor PNG sizes nearest to `icon_size`; decode PNG
+      with libpng and keep IconPixmap precedence.
+- [x] Accept direct item-theme PNGs and common hicolor/size/context layouts,
+      validating absolute traversal-free paths and bounding the search.
 - [x] Hide `Status = Passive` items in the snapshot and in the item-property
       commit path; keep Active, NeedsAttention, and empty/unknown status.
-- [x] Unresolved IconName or SVG-only items show a visible neutral placeholder.
+- [x] Unresolved IconName or SVG-only items show a visible neutral placeholder,
+      and a failed property reply keeps a registered item's placeholder slot.
 - [x] Cache icons by item key, revision, and icon size; prune stale entries.
 - [x] Left-click activate; right-click menu deferred to Phase 5.
 - [x] Handle item add/remove and icon changes.
 - [x] Keep icon textures only for visible items; release on removal.
 
-Verification: `ctest` (17/17) covers Passive filtering, empty/unknown status
+Verification: `ctest` (18/18) covers Passive filtering, empty/unknown status
 retention, ARGB parsing, pixmap selection, RGBA aspect-fit scaling, XDG root
 ordering/deduplication, hicolor size preference across roots, fallback-theme
-behavior, PNG decoding, and cache invalidation on revision/size change plus
-retain pruning. `busctl --user` showed the live watcher's three registrations:
-Telegram (`:1.66/StatusNotifierItem`, Active, IconPixmap), blueman
-(`:1.38/org/blueman/sni`, Active, IconName `blueman-tray`, no IconPixmap), and
-KDE Connect (`:1.31/StatusNotifierItem`, Passive, IconName
-`kdeconnectindicatordark`, no IconPixmap). A 3-second
-`./build/obar -c examples/obar.toml` smoke with temporary debug logging showed
-the final snapshot at 2 items (Telegram and blueman), the Passive KDE Connect
-item removed after its property reply, and blueman decoded from
-`/run/current-system/sw/share/icons/hicolor/16x16/status/blueman-tray.png`
-(16x16). The debug logging was removed before commit. A malformed item is
-skipped without breaking the tray; removing an item releases its cached icon on
-the next draw/measure.
+behavior, PNG decoding, IconThemePath precedence, direct PNG and extensionless
+paths, hicolor/plain theme layouts, path traversal rejection, standard XDG
+fallback, and cache invalidation on revision, size, and theme-path change plus
+retain pruning. Temporary live debug logging showed one Active Steam item
+(`Id` `steam`, IconName `steam_tray_mono`, IconThemePath
+`/home/vyrx/.local/share/Steam/public`, no IconPixmap) in a three-item visible
+snapshot, resolving to
+`/home/vyrx/.local/share/Steam/public/steam_tray_mono.png`; blueman still
+resolved from `/run/current-system/sw/share/icons/hicolor/16x16/status/
+blueman-tray.png`. KDE Connect reported `Active` on the live bus during the
+final check rather than `Passive`, so it correctly occupied a slot; the Passive
+filter remains covered by unit tests. The debug logging was removed before
+commit.
 
 Reduced v1: the drawer/chevron, right-click DBusMenu menus, SVG decoding,
 symbolic recoloring, hover, and tooltips are deferred and documented in
@@ -1308,6 +1334,12 @@ Exit criteria:
 
 ## Next action
 
+**Tray `IconThemePath` resolution is complete.** The item-provided theme path
+is parsed, validated, resolved before XDG roots, cached with revision/size
+invalidation, and covered by GL-free tests for direct paths, theme layouts,
+precedence, standard fallback, and cache invalidation. A failed item `GetAll`
+no longer drops a still-registered item's placeholder slot.
+
 **1F and its fixes, 1G pointer input and workspace click/scroll, niri
 workspaces, the clock, the CPU/temperature/memory/disk system widgets, the
 volume widget, the battery widget, the media/MPRIS widget, reduced tray v1
@@ -1439,6 +1471,26 @@ requirements change.
 - Full shell state, settings overrides, and per-widget process isolation.
 
 ## Changelog of this file
+
+- 2026-10-29: Completed generic tray `IconThemePath` resolution. Added
+  `TrayItem::icon_theme_path`, parsed the SNI `IconThemePath` `s` property from
+  `GetAll`, and included it in `trayItemContentEqual` so revisions invalidate
+  cached icons. Icon precedence is now usable IconPixmap, then the item theme
+  path, then XDG roots. The item path accepts direct `<path>/<icon>.png` and
+  `<path>/<icon>` files plus common hicolor and plain size/context layouts;
+  paths must be absolute, bounded, NUL/backslash-free, and traversal-free, and
+  the size/context search is fixed. A failed item `GetAll` no longer erases a
+  still-registered item's slot; it keeps the last content or registration
+  placeholder until the watcher unregisters it. Added GL-free tests for
+  precedence, direct PNG and extensionless paths, theme layouts, standard XDG
+  fallback, path rejection, and cache invalidation on theme-path revision.
+  Verified configure/build, `ctest` 18/18, clang-format
+  `--dry-run --Werror`, `git diff --check`, and live temporary debug logging
+  showing three visible snapshot items with Steam resolving to
+  `/home/vyrx/.local/share/Steam/public/steam_tray_mono.png`; the logging was
+  removed. KDE Connect reported Active during the final live check, so it stayed
+  visible; Passive filtering remains unit-tested. No app or icon name is
+  hardcoded. No push.
 
 - 2026-10-29: Fixed tray Passive/IconName regressions. Added the pure
   `isTrayItemVisible` filter (exact `Passive` only; Active, NeedsAttention, and

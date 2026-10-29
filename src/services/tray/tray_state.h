@@ -27,6 +27,7 @@ struct TrayItem {
   std::string id;
   std::string title;
   std::string icon_name;
+  std::string icon_theme_path;
   std::string status;
   std::vector<TrayPixmap> pixmaps;
   std::uint64_t revision = 0;

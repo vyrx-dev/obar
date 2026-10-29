@@ -60,6 +60,29 @@ bool isSafeIconName(const std::string& icon_name) {
          icon_name.find('\0') == std::string::npos;
 }
 
+bool isSafeIconThemePath(const std::string& path) {
+  constexpr std::size_t kMaxPathLength = 4096;
+  if (path.empty() || path.size() > kMaxPathLength || path.front() != '/' ||
+      path.find('\0') != std::string::npos || path.find('\\') != std::string::npos) {
+    return false;
+  }
+
+  std::size_t start = 0;
+  while (start <= path.size()) {
+    const std::size_t end = path.find('/', start);
+    const std::string_view component = std::string_view(path).substr(
+        start, end == std::string::npos ? std::string::npos : end - start);
+    if (component == "..") {
+      return false;
+    }
+    if (end == std::string::npos) {
+      break;
+    }
+    start = end + 1;
+  }
+  return true;
+}
+
 std::string pngFileName(const std::string& icon_name) {
   constexpr std::string_view suffix = ".png";
   if (icon_name.size() >= suffix.size() &&
@@ -217,6 +240,38 @@ std::optional<std::string> resolveIconPath(const std::vector<std::string>& roots
   return std::nullopt;
 }
 
+std::optional<std::string> resolveIconThemePath(const std::string& theme_path,
+                                                const std::string& icon_name, int icon_size) {
+  if (!isSafeIconThemePath(theme_path) || !isSafeIconName(icon_name)) {
+    return std::nullopt;
+  }
+
+  const std::filesystem::path base(theme_path);
+  if (!isDirectory(base)) {
+    return std::nullopt;
+  }
+
+  const std::string file_name = pngFileName(icon_name);
+  const std::filesystem::path direct = base / file_name;
+  if (isRegularFile(direct)) {
+    return direct.string();
+  }
+  if (file_name != icon_name) {
+    const std::filesystem::path exact = base / icon_name;
+    if (isRegularFile(exact)) {
+      return exact.string();
+    }
+  }
+
+  const std::vector<int> sizes = preferredIconSizes(icon_size);
+  // Some items point at a theme root that contains hicolor; others point
+  // straight at a theme directory (or hicolor itself) with size directories.
+  if (const std::optional<std::string> path = findInTheme(base / "hicolor", file_name, sizes)) {
+    return path;
+  }
+  return findInTheme(base, file_name, sizes);
+}
+
 std::optional<DecodedImage> decodePngFile(const std::string& path) {
   if (path.empty()) {
     return std::nullopt;
@@ -268,8 +323,14 @@ const TrayIcon* TrayIconTheme::iconFor(const TrayItem& item, int icon_size) cons
   if (const TrayPixmap* pixmap = chooseTrayPixmap(item.pixmaps); pixmap != nullptr) {
     icon = prepareTrayIcon(*pixmap, icon_size);
   } else if (!item.icon_name.empty()) {
-    if (const std::optional<std::string> path =
-            resolveIconPath(roots_, item.icon_name, icon_size)) {
+    std::optional<std::string> path;
+    if (!item.icon_theme_path.empty()) {
+      path = resolveIconThemePath(item.icon_theme_path, item.icon_name, icon_size);
+    }
+    if (!path) {
+      path = resolveIconPath(roots_, item.icon_name, icon_size);
+    }
+    if (path) {
       if (const std::optional<DecodedImage> decoded = decodePngFile(*path)) {
         icon = prepareRgbaIcon(decoded->rgba, decoded->width, decoded->height, icon_size);
       }

@@ -42,7 +42,8 @@ bool trayItemContentEqual(const TrayItem& left, const TrayItem& right) {
   return left.key == right.key && left.bus_name == right.bus_name &&
          left.object_path == right.object_path && left.id == right.id &&
          left.title == right.title && left.icon_name == right.icon_name &&
-         left.status == right.status && left.pixmaps == right.pixmaps;
+         left.icon_theme_path == right.icon_theme_path && left.status == right.status &&
+         left.pixmaps == right.pixmaps;
 }
 
 const TrayPixmap* chooseTrayPixmap(const std::vector<TrayPixmap>& pixmaps) {

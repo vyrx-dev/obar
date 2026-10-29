@@ -16,6 +16,29 @@ Linux + Wayland only. One binary, one config file, explicit compiled widgets.
 
 ## 2. Current status
 
+**COMPLETE (2026-10-29): tray `IconThemePath` icon resolution.** HEAD
+`650f1f7` before the step, tests 18/18, tree clean except untracked `omarchy/`.
+`TrayItem` now stores `icon_theme_path`, parsed from the SNI `GetAll`
+`IconThemePath` string property and included in `trayItemContentEqual`, so a
+theme-path change bumps the revision. Icon precedence is generic: a usable
+`IconPixmap`, then the item's validated `IconThemePath`, then the XDG roots.
+The item path accepts a direct `<path>/<icon>.png` or `<path>/<icon>` file and
+the common `<path>/hicolor/<size>x<size>/<context>/...` and
+`<path>/<size>x<size>/<context>/...` layouts, with a fixed size/context search
+bound. Paths must be absolute, bounded, NUL/backslash-free, and traversal-free.
+The cache remains keyed by item key with revision and icon size, so theme-path
+changes invalidate it. Live debug showed the Steam item registered, published,
+and resolved to
+`/home/vyrx/.local/share/Steam/public/steam_tray_mono.png`; the final snapshot
+had three visible items. The only generic path that removed a still-registered
+Active item was a failed item `GetAll`, which previously erased the slot; a
+property-reply failure now keeps the last content or registration placeholder
+until the watcher unregisters the item. No app or icon name is hardcoded. KDE
+Connect reported `Active` during the final live check (not `Passive` as in the
+original report), so it correctly remained visible; Passive filtering is still
+covered by the GL-free tests. Temporary debug output was removed before commit.
+No push; `Tide-Island-New/` untouched and `omarchy/` not committed.
+
 **COMPLETE (2026-10-29): per-output bars and workspace filtering.** HEAD
 `b74e20d` before the step, tests 18/18, tree clean except untracked `omarchy/`.
 `WaylandBackend` now binds `wl_output` v4 (when offered), tracks name/scale/
@@ -568,7 +591,8 @@ workspaces plus the 1D IPC fixes), 1E (network/WiFi plus the 1E hardening
 fixes), 1F (TOML config plus bar layout plus the 1F fixes), 1G (pointer
 input plus workspace click/scroll), niri workspaces, the clock, the system
 module core, the system widgets, the volume widget, the battery widget, the
-media/MPRIS widget, and reduced tray v1 (icons + left click) are complete.
+media/MPRIS widget, reduced tray v1 (icons + left click), and generic tray
+`IconThemePath` resolution are complete.
 The clock was verified with configure/build, `ctest` (8 tests), and a 3-second
 live niri smoke run that exited 0. The system widgets were verified with
 configure/build, `ctest` (10 tests: `format_template` and `system_stats` plus
@@ -841,6 +865,24 @@ authoritative detailed plan and are not renumbered here.
   shell support.
 
 ## Session log
+
+- 2026-10-29 — Tray `IconThemePath` resolution — status: complete. HEAD
+  `650f1f7` before this step, tests 18/18, tree clean except untracked
+  `omarchy/`. Added `TrayItem::icon_theme_path`, parsed `IconThemePath` from
+  item `GetAll`, and included it in `trayItemContentEqual`. Icon precedence is
+  usable `IconPixmap`, then the item theme path, then XDG roots. The item path
+  handles direct `<path>/<icon>.png` and `<path>/<icon>` files plus common
+  hicolor and plain size/context layouts; paths must be absolute, bounded, and
+  free of NULs, backslashes, and `..` components, and the size/context search
+  uses fixed lists. Cache keys remain item key plus revision and size. A failed
+  item `GetAll` now keeps the registered item and placeholder slot instead of
+  erasing it. Live temporary debug logging showed three visible snapshot items
+  and Steam resolving to
+  `/home/vyrx/.local/share/Steam/public/steam_tray_mono.png`; blueman still
+  resolved from its XDG hicolor PNG. KDE Connect reported `Active` during the
+  final check, not `Passive`, so it was correctly visible; the Passive filter
+  remains unit-tested. Temporary logging was removed. No app or icon name is
+  hardcoded. No push; `Tide-Island-New/` untouched and `omarchy/` not committed.
 
 - 2026-10-29 — Per-output bars and workspace filtering — status: complete.
   HEAD `b74e20d` before this step, tests 18/18, tree clean except untracked

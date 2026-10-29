@@ -37,6 +37,12 @@ struct DecodedImage {
 [[nodiscard]] std::optional<std::string>
 resolveIconPath(const std::vector<std::string>& roots, const std::string& icon_name, int icon_size);
 
+// Resolves an SNI IconName inside an item-provided IconThemePath. The path
+// must be absolute and traversal-free. Direct files win over theme layouts:
+// <path>/<icon>.png, <path>/<icon>, then hicolor and plain size/context trees.
+[[nodiscard]] std::optional<std::string>
+resolveIconThemePath(const std::string& theme_path, const std::string& icon_name, int icon_size);
+
 // Decodes a PNG to straight (non-premultiplied) RGBA8. Returns nullopt for
 // unreadable, malformed, or unreasonably large images.
 [[nodiscard]] std::optional<DecodedImage> decodePngFile(const std::string& path);
