@@ -4,6 +4,7 @@
 /Tide-island/
 
 # Build output
+/obar
 /build/
 /build-*/
 /result
