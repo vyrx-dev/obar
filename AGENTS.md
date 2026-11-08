@@ -1,0 +1,132 @@
+# Obar
+
+A lightweight Wayland status bar. Full-width, edge-to-edge, visually a replica of the owner's Waybar, with Tide Island-style interactive menus added step by step. Priorities: low memory and CPU, few dependencies, code a stranger can read.
+
+The owner's full brief is `docs/brief.md`. Read it only when scope is unclear.
+
+## Start of every session
+
+1. `PROGRESS.md` - what exists, decisions made, performance ledger
+2. `TODO.md` - what is next
+3. `PIPELINE.md` - the prompt for the current phase
+
+Do not open the reference repos (Tide Island, Noctalia) unless the phase says so. Use `@researcher` for that.
+
+## Stack
+
+Go 1.27+, no UI toolkit. Decided in `docs/decisions/0001-stack.md`; the owner approved it on 2026-11-09.
+
+- Rendering: one `wl_shm` ARGB8888 layer surface per output, `zwlr_layer_shell_v1`, a small custom canvas, FreeType text through cgo. No GTK, Qt, QML, EGL or web runtime.
+- Wayland: `internal/wl`, adapted from wlbar (MIT, attribution kept) and the generated layer-shell protocol. Direct `wayland-client`; no compositor-specific IPC for the bar itself.
+- D-Bus: `godbus/dbus/v5` for MPRIS, UPower, NetworkManager, power profiles and the StatusNotifierItem watcher/host. dbusmenu is hand-written when Phase 10 needs it.
+- Build: a Go module plus `flake.nix` so it builds without global packages. FreeType, fontconfig and Inter are the only non-Go runtime dependencies.
+- Performance contract: the three-label pure-Go spike measured 8.27 MB idle RSS, 0.00 % idle CPU, 2 process-wide context switches in 60 s. The full bar must stay well under the GTK option and at or below Waybar.
+
+The owner runs NixOS with niri 26.04. The live session already runs Noctalia as the bar; stop it or tolerate the overlap when testing.
+
+## Directory layout
+
+```text
+cmd/obar/main.go          entry point, flags, wiring
+internal/wl/              Wayland client, layer-shell, shm, seat, event loop
+internal/render/          canvas, text, shapes, easing
+internal/bar/             bar layout, module wiring, hit testing
+internal/menu/            popup surface and the reusable row-list menu
+internal/modules/         one file per module: workspaces, clock, battery,
+                          volume, nixupdate, cpu, memory, disk, wifi, mpris, tray
+internal/dbus/            godbus helpers, SNI watcher/host, dbusmenu
+internal/theme/           colours, font, sizes from the Waybar spec
+scripts/                  idle and animation measurement
+docs/                     brief, decisions, research, reference
+flake.nix                 dev shell
+```
+
+No config system. Values that vary per machine are flags or constants in
+`internal/theme`, not a new file format.
+
+## Visual spec
+
+Measured from `docs/reference/waybar.png` (1949x45 crop of the real screen). The image gives colours and spacing. The owner's Waybar `style.css` and config are the source of truth for font family, font size, exact paddings, intervals and module actions; the Phase 0 extraction is in `docs/research/waybar-env.md`.
+
+| Thing | Value |
+|---|---|
+| Font | Inter 11px; weight 600 on modules, 400 on workspace labels. The nix glyph is `U+F2DC` and needs a Nerd Font fallback. |
+| Bar background | `#121212`, no visible border or radius |
+| Bar geometry | 28px tall, **bottom edge**, layer top, exclusive zone 28, full width per output, no margins |
+| Module text | `#d0d0d0` |
+| Media text | `#5e5e5e` (dim), centred on the bar; paused = `#d0d0d0` at opacity 0.4 |
+| Nix update text | `#7a8b6e` (muted green) |
+| CPU critical | `#6b3a3a` at 92% or above |
+| Charging | `#8fa3ad` |
+| Active workspace | `#333333` block, full bar height, exactly 16px wide, label `#a0a0a0` |
+| Inactive workspace label | `#505050`, no background |
+| Module box | margin `2px 2px 0 0`, padding `2px 6px`, so text edges sit ~14px apart |
+| Tray | padding `0 4px`, 12px icons; the last icon ends ~4px from the screen edge |
+| Labels | lowercase, plain text, no icons except the nix glyph |
+
+Text as shown: `❄ 8d`, `cpu 11%`, `mem 5.6gb`, `disk 55%`, `wifi <ssid>`, `vol 70%`, `bat 80%`, `21:27`, media as `artist • title`.
+
+The screenshot's CPU module also shows `79°C`. The brief says no temperature. Follow the brief. The Waybar config still contains a temperature module; do not port it.
+
+### Behaviour facts from the Waybar config
+
+| Thing | Value |
+|---|---|
+| CPU | `100 * (1 - Δ(idle + iowait) / Δtotal)` from `/proc/stat`, 2s interval |
+| Memory | `MemTotal - MemAvailable`, GiB to one decimal, displayed as `5.6gb` (label says gb, value is GiB) |
+| Disk | `(f_blocks - f_bfree) * 100 / f_blocks` on `/`, floor; 30s interval |
+| Nix update | mtime of `/etc/nixos/flake.lock`; prints `8d`; `<7d` ok, `7–13d` warning, `14d+` critical; 1800s interval plus signal 8 |
+| Clock | 60s interval, aligned to the minute |
+| Event-driven | battery (UPower + udev), network (netlink/NetworkManager), MPRIS, volume (PipeWire/Pulse), tray, niri workspaces |
+| Fixed timers | cpu 2s, memory 2s, network 3s, battery 5s, disk 30s, nix 1800s |
+
+Live stack: niri 26.04 with `$NIRI_SOCKET` JSON events; PipeWire 1.6.9 + WirePlumber 0.5.18 (`wpctl`/`pactl`); NetworkManager (no iwd); SNI watcher; UPower 1.91.5; `powerprofilesctl` works.
+
+## Layout
+
+Left: workspaces.
+Middle: MPRIS media.
+Right, in this order: nix update, cpu, mem, disk, wifi, vol, bat, clock, tray.
+
+## Conventions
+
+- Names say what a thing is: `batteryPercentage`, not `val`. No abbreviations a newcomer would have to guess.
+- One file per bar module. Pull shared code out only when a second module needs it.
+- Comments only for the why of something non-obvious. No section banners, no comments restating the code.
+- Event-driven by default: D-Bus signals, compositor events, inotify. Use a timer only where no signal exists (cpu, mem, disk), and never faster than the interval in the owner's Waybar config. An idle bar must not redraw or wake up.
+- Shelling out is fine for one-shot actions (`powerprofilesctl set ...`). Never in a polling loop.
+- A failing module shows a placeholder and logs once. It never takes the bar down.
+- New dependency: add a line to the decision log in `PROGRESS.md` saying why.
+- Scope: only what the brief asks. No extra modules, settings systems, plugin APIs or config formats.
+- Commits: one per finished phase, plain imperative message. No generated-by trailers. Use the branch workflow below.
+
+## Branches and commits
+
+- One phase per branch, named `phase-N-short-name` (for example `phase-1-skeleton-workspaces`).
+- Commit on the branch with a plain imperative message.
+- Merge with `git merge --no-ff phase-N-short-name`; do not squash, so the phase boundary stays visible in history.
+- Tag an archived attempt before replacing it, so old work is never lost.
+- No generated-by trailers, no fixup commits in the merged branch.
+
+## Working with subagents
+
+Agents live in `.opencode/agents/`: `researcher`, `architect`, `implementer`, `reviewer`.
+
+- The main agent orchestrates and keeps its context small. Large reads and reviews go to subagents, and only a short summary comes back.
+- Delegate one level deep. Subagents do not call other subagents.
+- Every phase ends with `@reviewer` on the diff, then fixes, then docs, then commit.
+- One phase per session. Stop at the phase gate and wait for the owner.
+
+## Commands
+
+Phase 1 creates the skeleton, `flake.nix` and `scripts/measure-idle.sh`. The intended interface, to be verified in Phase 1:
+
+- Dev shell: `nix develop`
+- Build: `nix develop --command go build -o obar ./cmd/obar`
+- Run: `nix develop --command ./obar`
+- Restart: `pkill -x obar; nix develop --command go run ./cmd/obar &`
+- Kill: `pkill -x obar`
+- Measure idle: `scripts/measure-idle.sh` - RSS, CPU over 60 s, process-wide context switches
+- Conflicting bars: stop Noctalia or Waybar before comparing geometry.
+
+Phase 0 has no bar binary; the spike evidence is in `docs/research/phase-0-spikes/`.

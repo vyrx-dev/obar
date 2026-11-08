@@ -1,6 +1,7 @@
 # Local reference checkouts
 /noctalia/
 /Tide-Island-New/
+/Tide-island/
 
 # Build output
 /build/
@@ -10,6 +11,7 @@
 
 # Environment
 .direnv/
+.cache/
 
 # Editor and OS files
 *.swp

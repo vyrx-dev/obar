@@ -1,0 +1,116 @@
+# Obar pipeline
+
+One phase per session. Start each session with:
+
+> Read AGENTS.md, PROGRESS.md and TODO.md. Then execute Phase N from PIPELINE.md. Stop at the gate.
+
+Start a fresh session (`/new`) per phase. The project files carry the memory, not the chat.
+
+## Common gate (every phase ends with this)
+
+1. Build and run on the real Wayland session. Stop Waybar first if the bars overlap.
+2. Measure idle RSS and idle CPU over 60s. Add a row to the performance ledger in `PROGRESS.md`.
+3. Delegate `@reviewer` on the diff. Fix every BLOCKER and SHOULD.
+4. Update `PROGRESS.md` (status, decisions), `TODO.md`, and `AGENTS.md` if an architecture fact changed.
+5. One commit with a plain message.
+6. Reply in 8 lines or fewer: what works, the numbers, open issues. Then stop and wait for "next".
+
+For anything visual, take a screenshot of the bar region (`grim -g ...`) and save it to `docs/reference/`. If you cannot view images yourself, say so and ask the owner to compare it with `docs/reference/waybar.png`. Do not claim a visual match you could not check.
+
+---
+
+## Phase 0: Research and stack decision
+
+Goal: a reasoned stack choice backed by numbers. No application code beyond throwaway spikes.
+
+**Step A. Research.** Launch these four `@researcher` tasks in parallel, in one message:
+
+1. `waybar-env`: read `~/.config/waybar/config*` and `style.css`, and `/etc/nixos/modules/home-manager/files/scripts/last-updated-nix`. Extract exact font family and size, bar height and position (top or bottom), padding and margins, colours including the critical-red for cpu, update intervals, click and scroll actions per module, how cpu, mem and disk values are calculated, and the nix script's output format. Also detect: compositor and its workspace IPC, audio stack (PipeWire, `wpctl`, `pactl`), network stack (NetworkManager or iwd), tray protocol availability, and whether `powerprofilesctl` works. Report only facts.
+2. `tide-island`: in the local clone, list the interactive menus, how each opens and closes, the animation durations and easing, and the states of each. End with at most eight ideas worth recreating and a list of things to skip, with a reason each.
+3. `noctalia`: in the local clone, state the language, UI and rendering approach, how it creates layer-shell surfaces and positions popups, and how it implements MPRIS, power profiles and the tray. Note which parts are custom code and roughly how large they are. Do not summarise features we did not ask for.
+4. `go-feasibility`: find out whether a Go bar is practical. For each candidate, give the repo, last commit date, maintained or not, and the exact function names that prove it supports what we need (layer-shell surface, anchoring and exclusive zone, popup placement, drawing text and rounded shapes, animation frames). Candidates to check at least: gotk4 with gtk4-layer-shell, a pure Go Wayland client (go-wayland) with the wlr-layer-shell protocol and a custom renderer. For D-Bus (MPRIS, StatusNotifierItem, dbusmenu, UPower, NetworkManager) check godbus. Also state how text rendering would work in the pure Go case. State what would have to be written by hand.
+
+**Step B. Shortlist.** Read only the four short replies. Write a shortlist of at most 15 lines: viable stacks, and anything that eliminates an option outright. Do not include Rust.
+
+**Step C. Spikes, only if two or more stacks are still viable.** For each, one `@implementer` task, throwaway code in `spikes/<name>/`, at most 150 lines:
+
+- full-width layer-shell bar, bar colour and height from the visual spec, three text labels
+- clicking a label opens a popup anchored to it, with a 200ms ease-out grow animation
+- measure with the same script for every spike: time to first frame, idle RSS, idle CPU over 60s, CPU during five open/close cycles, `ldd` library count, binary size
+
+Add the dev shell needed to build each spike on NixOS. Delete failed spikes' build artefacts but keep their measurements.
+
+**Step D. Decision.** `@architect` reads the research reports and the spike numbers and writes `docs/decisions/0001-stack.md`. It must compare the options on: memory and CPU, startup and idle, animation smoothness, layer-shell and popup positioning, menus and styling flexibility, system integration (audio, network, Bluetooth, battery, MPRIS, tray), dependency footprint, build complexity and cross-distro use, maintainability, and ease for outside contributors. For each option, it must give the estimated amount of custom code. If Go needs hand-written text shaping, popup placement and menu rendering, it must say so plainly and say whether that is over-engineering. Recommend one stack and the main risk.
+
+**Gate for Phase 0:** stop after the ADR and show the owner the table and recommendation. Do not continue until the owner approves. After approval: fill the Stack and Commands sections of `AGENTS.md` (including the directory layout), fill the visual spec gaps from `waybar-env.md`, update `PROGRESS.md` and `TODO.md`, remove `spikes/` or keep it under `docs/` only if the owner wants it, commit.
+
+---
+
+## Phase 1: Skeleton, bar, workspaces
+
+Scope: project setup, dev shell, one full-width layer-shell surface, workspaces. Nothing else.
+
+- Initialise the repo with the layout decided in the ADR. Add `.gitignore`.
+- Bar: anchored full width at the position Waybar uses, exclusive zone so windows do not overlap, colours, font and height from the visual spec and `waybar-env.md`.
+- Left side: workspace indicators matching the screenshot. Active workspace is a `#333333` block at full bar height. Data comes from the compositor's event socket, not polling.
+- Leave the middle and right empty. No placeholder modules.
+- Verify: switch workspaces, create and close one, restart the bar. Compare against `docs/reference/waybar.png`.
+
+Delegate the layer-shell setup to `@implementer` if it is large. Then the common gate.
+
+## Phase 2: Clock
+
+`21:27` format, right side position per the order in `AGENTS.md`. One timer aligned to the minute boundary. No per-second wakeups. Verify the clock changes exactly at the minute and does not drift after suspend and resume. Common gate.
+
+## Phase 3: Battery and power profiles
+
+- Label `bat 80%`, from UPower over D-Bus, updated on property change events, not polled.
+- Click opens a small popup listing the power profiles from `powerprofilesctl`, the current one marked, selecting one sets it. Shell out only on open and on select.
+- This is the first popup. Build it as simply as it can be: open, close on outside click or Escape, positioned under the module. Basic opening animation only if the spike already proved it cheap. Polishing waits for Phase 10.
+- Check Noctalia's power-profile popup only through a `@researcher` call with a narrow question.
+- Verify with the battery on a laptop at different levels and while charging. If the machine has no battery, say that and test with a fake UPower source or mark it untested.
+
+`@implementer` for the module, then the common gate.
+
+## Phase 4: Volume
+
+`vol 70%` label from the audio stack found in Phase 0, driven by events, not polling. Right-click toggles mute, using the muted display format from the owner's Waybar config. Add scroll or left-click behaviour only if the owner's Waybar config has it. Verify with external changes (keyboard volume keys, another app). Common gate.
+
+## Phase 5: Nix update
+
+Read the owner's `last-updated-nix` script and reproduce its output as `❄ 8d` in `#7a8b6e`. Read the underlying timestamp directly if the script only formats it. Refresh when the source changes (inotify) or at a low fixed interval, and do not run the script in a tight loop. Verify with a changed timestamp. Common gate.
+
+## Phase 6: CPU, RAM, disk
+
+- `cpu 11%` from `/proc/stat`, no temperature. Colour turns red at the critical threshold from the owner's Waybar config. If there is no such value, ask the owner for the threshold and the exact red.
+- `mem 5.6gb`, using the same calculation as Waybar (from `waybar-env.md`).
+- `disk 55%`, for the same mount Waybar reports.
+- One timer shared by these three, at the interval in Waybar's config.
+- Verify cpu goes red with `stress-ng` or a busy loop, then returns to normal. Check that these modules do not raise idle CPU noticeably.
+
+Common gate.
+
+## Phase 7: Wi-Fi label
+
+`wifi <ssid>` from the network stack found in Phase 0, event-driven. Define what shows when disconnected or when Wi-Fi is off, matching the Waybar config. Label only. The menu comes in Phase 10. Verify by connecting, disconnecting, toggling Wi-Fi. Common gate.
+
+## Phase 8: MPRIS media
+
+Centered in the bar, `artist • title` in `#5e5e5e`. Discover players on D-Bus (`org.mpris.MediaPlayer2.*`). Show the one that is playing, otherwise the most recently active, hide when there is none. Ellipsise to a maximum width so it never pushes other modules. Display only, no click actions unless the owner asks. Use a narrow `@researcher` question about Noctalia's player selection logic if needed. Verify with a browser and an MPD client, and with players starting and exiting. Common gate.
+
+## Phase 9: System tray
+
+Implement the StatusNotifierItem host and watcher (or the minimum the stack needs). Show icons at the right edge, `~5px` from the screen edge. Left click activates, right click asks the application to show its own menu. Rendering dbusmenu menus ourselves is Phase 10 material, so do not build it here. Verify with at least three real tray apps, including one that exits and restarts. Common gate.
+
+## Phase 10: Interactive menus and animations
+
+Do this one menu at a time.
+
+1. `@researcher` re-reads `docs/research/tide-island.md` and proposes a list of which module menus are worth building, with one line each. Owner picks. Wi-Fi first: list networks, current one marked, connect to known networks, toggle Wi-Fi.
+2. Put animation durations and easing in one place so every menu feels the same.
+3. For each menu: implement, then measure CPU while it animates against the spike baseline, then the common gate.
+4. Keep the idle cost unchanged. An open menu is allowed to cost CPU, a closed one is not.
+
+## Phase 11: Publish prep (only if the owner asks)
+
+README with screenshot, install and build instructions, dependency list, a short CONTRIBUTING, the license the owner chooses. Final idle and memory comparison against the owner's Waybar. Check the dev shell and build on a clean checkout.

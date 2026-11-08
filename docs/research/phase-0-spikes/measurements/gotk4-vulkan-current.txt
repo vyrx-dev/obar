@@ -1,0 +1,17 @@
+spike=gotk4
+binary=/home/vyrx/testing/obar/spikes/gotk4/spike
+date=2026-11-09T00:48:03+05:30
+first_frame_us=1005381
+idle_rss_start_kb=144840
+idle_rss_end_kb=144992
+idle_rss_peak_kb=144992
+idle_cpu_percent=0.00
+idle_threads_start=17
+idle_threads_end=16
+idle_context_switches_60s=1
+five_cycles_wall_ms=5044
+five_cycles_cpu_ms=100
+five_cycles_cpu_percent=2.0
+shared_libraries=108
+binary_bytes=18784024
+log=/tmp/obar-spike-gotk4.3vf7Y5.log
