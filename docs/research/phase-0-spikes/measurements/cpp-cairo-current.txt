@@ -1,0 +1,17 @@
+spike=cpp-cairo
+binary=/home/vyrx/testing/obar/spikes/cpp-cairo/spike
+date=2026-11-09T00:51:32+05:30
+first_frame_us=15010
+idle_rss_start_kb=23084
+idle_rss_end_kb=23084
+idle_rss_peak_kb=23084
+idle_cpu_percent=0.00
+idle_threads_start=2
+idle_threads_end=2
+idle_context_switches_60s=0
+five_cycles_wall_ms=5042
+five_cycles_cpu_ms=150
+five_cycles_cpu_percent=3.0
+shared_libraries=44
+binary_bytes=38104
+log=/tmp/obar-spike-cpp-cairo.pBZ7e3.log

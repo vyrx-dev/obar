@@ -1,0 +1,17 @@
+spike=go-wayland
+binary=/home/vyrx/testing/obar/spikes/go-wayland/spike
+date=2026-11-09T00:50:23+05:30
+first_frame_us=13732
+idle_rss_start_kb=8272
+idle_rss_end_kb=8272
+idle_rss_peak_kb=8272
+idle_cpu_percent=0.00
+idle_threads_start=8
+idle_threads_end=8
+idle_context_switches_60s=2
+five_cycles_wall_ms=5045
+five_cycles_cpu_ms=40
+five_cycles_cpu_percent=0.8
+shared_libraries=12
+binary_bytes=3660248
+log=/tmp/obar-spike-go-wayland.EJW3k7.log
