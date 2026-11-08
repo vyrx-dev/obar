@@ -12,18 +12,54 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl/proto/layershell"
 )
 
+// Anchor bits, mirroring zwlr_layer_surface_v1.anchor.
 const (
 	AnchorTop    = 1
 	AnchorBottom = 2
 	AnchorLeft   = 4
 	AnchorRight  = 8
-
-	LayerTop = 2
 )
 
-// BarSurface is a layer-shell surface used as a horizontal bar on one output.
-// Phase 1 supports integer output scale only.
-type BarSurface struct {
+// Layer constants from zwlr_layer_shell_v1.layer.
+const (
+	LayerBackground = 0
+	LayerBottom     = 1
+	LayerTop        = 2
+	LayerOverlay    = 3
+)
+
+// Keyboard interactivity constants from zwlr_layer_surface_v1.
+const (
+	KeyboardNone      = 0
+	KeyboardExclusive = 1
+	KeyboardOnDemand  = 2
+)
+
+// SurfaceOptions describes one layer-shell surface.
+type SurfaceOptions struct {
+	Output        *Output
+	Namespace     string
+	Anchor        uint32
+	Width         int32 // logical; 0 with both horizontal anchors means stretch
+	Height        int32 // logical; 0 with both vertical anchors means stretch
+	MarginTop     int32
+	MarginRight   int32
+	MarginBottom  int32
+	MarginLeft    int32
+	ExclusiveZone int32
+	Layer         uint32
+	Keyboard      uint32
+	Scale         int32
+	SingleBuffer  bool
+	// InputExcludeBottom carves a strip that many logical pixels tall off the
+	// bottom of the surface's input region. The menu catcher uses it so the
+	// bar underneath still receives clicks.
+	InputExcludeBottom int32
+}
+
+// LayerSurface is a generic wl_shm layer-shell surface. The bar, popup and
+// click catcher all use it.
+type LayerSurface struct {
 	client    *Client
 	wlSurface *client.Surface
 	layerSurf *layershell.LayerSurface
@@ -33,28 +69,48 @@ type BarSurface struct {
 	Height int32
 	Scale  int32
 
-	// Draw fills the physical buffer. scale is the output scale the buffer was
-	// allocated for, so geometry can be expressed in logical pixels.
+	// Draw fills the physical buffer. scale is the output scale, so geometry can
+	// be expressed in logical pixels.
 	Draw func(pixels []byte, width, height, stride int32, scale int32)
 
 	// OnFirstFrame fires once, after this surface's first successful commit.
 	OnFirstFrame func()
 
 	bufA, bufB *ShmBuffer
+	single     bool
 
+	inputExcludeBottom int32
+
+	requestedWidth  int32
 	requestedHeight int32
 	logicalW        int32
 	logicalH        int32
 
+	// The compositor discards a layer surface's double-buffered state when it
+	// is unmapped, so Show has to re-send all of it.
+	layer         uint32
+	anchor        uint32
+	exclusiveZone int32
+	keyboard      uint32
+	marginTop     int32
+	marginRight   int32
+	marginBottom  int32
+	marginLeft    int32
+
 	configured bool
 	presented  bool
+	hidden     bool
 	dirty      bool
 	frameCB    *client.Callback
+	// painted is true once a buffer has been committed since the last unmap;
+	// unmapping a painted surface makes the compositor reset the role, so the
+	// next map needs a fresh configure. needsConfigure tracks that.
+	painted        bool
+	needsConfigure bool
 }
 
-// NewBarSurface creates the bar's layer surface on output, anchored to the
-// bottom, left and right edges. logicalHeight is in surface-local pixels.
-func NewBarSurface(c *Client, output *Output, logicalHeight int32, scale int32) (*BarSurface, error) {
+func NewLayerSurface(c *Client, opts SurfaceOptions) (*LayerSurface, error) {
+	scale := opts.Scale
 	if scale < 1 {
 		scale = 1
 	}
@@ -69,38 +125,55 @@ func NewBarSurface(c *Client, output *Output, logicalHeight int32, scale int32) 
 
 	layer := layershell.NewLayerSurface(c.ctx)
 	var outputProxy client.Proxy
-	if output != nil {
-		outputProxy = output.WL
+	if opts.Output != nil {
+		outputProxy = opts.Output.WL
 	}
-	if err := getLayerSurface(c.ctx, c.Globals.LayerShell, layer, wl, outputProxy, LayerTop, "obar"); err != nil {
+	if err := getLayerSurface(c.ctx, c.Globals.LayerShell, layer, wl, outputProxy, opts.Layer, opts.Namespace); err != nil {
 		_ = wl.Destroy()
 		return nil, fmt.Errorf("get_layer_surface: %w", err)
 	}
 
-	b := &BarSurface{
-		client:          c,
-		wlSurface:       wl,
-		layerSurf:       layer,
-		output:          output,
-		Scale:           scale,
-		requestedHeight: logicalHeight,
-		logicalH:        logicalHeight,
+	b := &LayerSurface{
+		client:             c,
+		wlSurface:          wl,
+		layerSurf:          layer,
+		output:             opts.Output,
+		Scale:              scale,
+		requestedWidth:     opts.Width,
+		requestedHeight:    opts.Height,
+		logicalW:           opts.Width,
+		logicalH:           opts.Height,
+		layer:              opts.Layer,
+		anchor:             opts.Anchor,
+		exclusiveZone:      opts.ExclusiveZone,
+		keyboard:           opts.Keyboard,
+		marginTop:          opts.MarginTop,
+		marginRight:        opts.MarginRight,
+		marginBottom:       opts.MarginBottom,
+		marginLeft:         opts.MarginLeft,
+		single:             opts.SingleBuffer,
+		inputExcludeBottom: opts.InputExcludeBottom,
 	}
 
 	if err := wl.SetBufferScale(scale); err != nil {
 		return nil, fmt.Errorf("set_buffer_scale: %w", err)
 	}
-	if err := layer.SetAnchor(AnchorBottom | AnchorLeft | AnchorRight); err != nil {
+	if err := layer.SetAnchor(opts.Anchor); err != nil {
 		return nil, err
 	}
-	if err := layer.SetSize(0, uint32(logicalHeight)); err != nil {
+	if err := layer.SetSize(uint32(opts.Width), uint32(opts.Height)); err != nil {
 		return nil, err
 	}
-	if err := layer.SetExclusiveZone(logicalHeight); err != nil {
+	if err := layer.SetExclusiveZone(opts.ExclusiveZone); err != nil {
 		return nil, err
 	}
-	if err := layer.SetKeyboardInteractivity(0); err != nil {
+	if err := layer.SetKeyboardInteractivity(opts.Keyboard); err != nil {
 		return nil, err
+	}
+	if opts.MarginTop != 0 || opts.MarginRight != 0 || opts.MarginBottom != 0 || opts.MarginLeft != 0 {
+		if err := layer.SetMargin(opts.MarginTop, opts.MarginRight, opts.MarginBottom, opts.MarginLeft); err != nil {
+			return nil, err
+		}
 	}
 
 	layer.SetConfigureHandler(func(e layershell.LayerSurfaceConfigureEvent) {
@@ -110,14 +183,24 @@ func NewBarSurface(c *Client, output *Output, logicalHeight int32, scale int32) 
 
 		w, h := int32(e.Width), int32(e.Height)
 		if w == 0 {
-			w = b.outputWidthLocked()
+			w = b.requestedWidth
+			if w == 0 {
+				w = b.outputWidthLocked()
+			}
 		}
 		if h == 0 {
 			h = b.requestedHeight
+			if h == 0 {
+				h = b.outputHeightLocked()
+			}
 		}
 		b.logicalW, b.logicalH = w, h
 		b.configured = true
-		b.resizeLocked()
+		b.needsConfigure = false
+		if !b.hidden {
+			b.setInputLocked(true)
+			b.resizeLocked()
+		}
 	})
 	layer.SetClosedHandler(func(layershell.LayerSurfaceClosedEvent) {
 		c.WlLock()
@@ -128,7 +211,7 @@ func NewBarSurface(c *Client, output *Output, logicalHeight int32, scale int32) 
 	return b, nil
 }
 
-func (b *BarSurface) outputWidthLocked() int32 {
+func (b *LayerSurface) outputWidthLocked() int32 {
 	if b.output != nil {
 		if info := b.output.Snapshot(); info.Width > 0 {
 			return info.Width / b.Scale
@@ -137,15 +220,24 @@ func (b *BarSurface) outputWidthLocked() int32 {
 	return b.logicalW
 }
 
+func (b *LayerSurface) outputHeightLocked() int32 {
+	if b.output != nil {
+		if info := b.output.Snapshot(); info.Height > 0 {
+			return info.Height / b.Scale
+		}
+	}
+	return b.logicalH
+}
+
 // Realize commits the initial state so the compositor sends the first
 // configure. Call it after Draw and OnFirstFrame are set.
-func (b *BarSurface) Realize() error {
+func (b *LayerSurface) Realize() error {
 	b.client.WlLock()
 	defer b.client.WlUnlock()
 	return b.wlSurface.Commit()
 }
 
-func (b *BarSurface) resizeLocked() {
+func (b *LayerSurface) resizeLocked() {
 	if !b.configured || b.logicalW <= 0 || b.logicalH <= 0 {
 		return
 	}
@@ -162,36 +254,67 @@ func (b *BarSurface) resizeLocked() {
 	b.paintLocked()
 }
 
-func (b *BarSurface) allocateBuffersLocked() error {
-	if b.bufA != nil {
-		b.bufA.onRelease = nil
-		b.bufA.Destroy()
+// releaseBufferLocked forgets a buffer and frees it now when the compositor no
+// longer holds it. A busy buffer is marked so its own release handler frees it;
+// destroying it here could unmap memory the compositor is still reading.
+func (b *LayerSurface) releaseBufferLocked(buf *ShmBuffer) {
+	if buf == nil {
+		return
+	}
+	if b.bufA == buf {
 		b.bufA = nil
 	}
-	if b.bufB != nil {
-		b.bufB.onRelease = nil
-		b.bufB.Destroy()
+	if b.bufB == buf {
 		b.bufB = nil
 	}
+	if buf.Available() {
+		buf.onRelease = nil
+		buf.Destroy()
+		return
+	}
+	buf.destroyWhenFree = true
+}
+
+func (b *LayerSurface) allocateBuffersLocked() error {
+	b.releaseBufferLocked(b.bufA)
+	b.releaseBufferLocked(b.bufB)
 	a, err := NewShmBuffer(b.client, b.Width, b.Height)
 	if err != nil {
 		return fmt.Errorf("buffer A: %w", err)
 	}
 	a.onRelease = b.bufferReleased
+	b.bufA = a
+	if b.single {
+		return nil
+	}
 	bb, err := NewShmBuffer(b.client, b.Width, b.Height)
 	if err != nil {
 		a.Destroy()
+		b.bufA = nil
 		return fmt.Errorf("buffer B: %w", err)
 	}
 	bb.onRelease = b.bufferReleased
-	b.bufA, b.bufB = a, bb
+	b.bufB = bb
 	return nil
 }
 
-// bufferReleased runs under the wl lock when a buffer comes back. If a repaint
-// was deferred because both buffers were busy (or a frame callback stalled on
-// an occluded surface), this is the point where it can be serviced.
-func (b *BarSurface) bufferReleased() {
+// bufferReleased runs under the wl lock when a specific buffer comes back. Only
+// that buffer may be freed: the other one can still be in the compositor's
+// hands. If a repaint was deferred because both buffers were busy (or a frame
+// callback stalled on an occluded surface), this is also the point where it can
+// be serviced.
+func (b *LayerSurface) bufferReleased(buf *ShmBuffer) {
+	if buf.destroyWhenFree || b.hidden {
+		if b.bufA == buf {
+			b.bufA = nil
+		}
+		if b.bufB == buf {
+			b.bufB = nil
+		}
+		buf.onRelease = nil
+		buf.Destroy()
+		return
+	}
 	if !b.dirty {
 		return
 	}
@@ -203,22 +326,22 @@ func (b *BarSurface) bufferReleased() {
 }
 
 // Invalidate requests a repaint. Safe from any goroutine.
-func (b *BarSurface) Invalidate() {
+func (b *LayerSurface) Invalidate() {
 	b.client.WlLock()
 	defer b.client.WlUnlock()
 	b.dirty = true
 	b.paintLocked()
 }
 
-func (b *BarSurface) paintLocked() {
-	if !b.configured || b.Draw == nil || b.frameCB != nil {
+func (b *LayerSurface) paintLocked() {
+	if b.hidden || !b.configured || b.Draw == nil || b.frameCB != nil {
 		return
 	}
 	b.paint()
 }
 
-func (b *BarSurface) paint() {
-	if !b.configured || b.Draw == nil {
+func (b *LayerSurface) paint() {
+	if b.hidden || !b.configured || b.Draw == nil {
 		return
 	}
 	buf := b.pickBuffer()
@@ -256,6 +379,7 @@ func (b *BarSurface) paint() {
 	}
 	buf.MarkBusy()
 	b.dirty = false
+	b.painted = true
 	if !b.presented {
 		b.presented = true
 		if b.OnFirstFrame != nil {
@@ -264,7 +388,7 @@ func (b *BarSurface) paint() {
 	}
 }
 
-func (b *BarSurface) pickBuffer() *ShmBuffer {
+func (b *LayerSurface) pickBuffer() *ShmBuffer {
 	if b.bufA != nil && b.bufA.Available() {
 		return b.bufA
 	}
@@ -274,11 +398,122 @@ func (b *BarSurface) pickBuffer() *ShmBuffer {
 	return nil
 }
 
-// Destroy tears down the surface and its buffers. Safe from any goroutine.
-func (b *BarSurface) Destroy() {
+// Surface exposes the underlying wl_surface for pointer/keyboard routing.
+func (b *LayerSurface) Surface() *client.Surface { return b.wlSurface }
+
+// SetMargin updates the layer-shell margins. The next commit applies them.
+func (b *LayerSurface) SetMargin(top, right, bottom, left int32) error {
+	b.client.WlLock()
+	defer b.client.WlUnlock()
+	b.marginTop, b.marginRight, b.marginBottom, b.marginLeft = top, right, bottom, left
+	return b.layerSurf.SetMargin(top, right, bottom, left)
+}
+
+// Show maps the surface again after Hide.
+//
+// Unmapping a painted layer surface discards its role state: the compositor
+// forgets the anchor, margins, exclusive zone, keyboard mode and layer, and
+// refuses a buffer until it has sent and seen acknowledged a fresh initial
+// configure. Show re-sends the whole state and waits for that configure, which
+// is also what makes the surface return to its original anchor instead of the
+// compositor's default centre. A surface hidden before its first paint kept
+// its configure, so it repaints directly.
+func (b *LayerSurface) Show() {
+	b.client.WlLock()
+	defer b.client.WlUnlock()
+	if !b.hidden {
+		// First map: Realize's commit already carried the full state and is
+		// waiting for the configure; a configured surface only needs a repaint.
+		b.dirty = true
+		b.paintLocked()
+		return
+	}
+	b.hidden = false
+	b.dirty = true
+	b.setInputLocked(true)
+	if b.needsConfigure || !b.configured {
+		b.resendLayerStateLocked()
+		_ = b.wlSurface.Commit()
+		return
+	}
+	b.resizeLocked()
+}
+
+// resendLayerStateLocked restores the double-buffered layer-shell state the
+// compositor discarded when the surface was unmapped. The layer itself is
+// resent too: some compositors keep the default (Background) layer after the
+// reset, which would put the popup below the wallpaper.
+func (b *LayerSurface) resendLayerStateLocked() {
+	if b.client.Globals.LayerShellVersion >= 2 {
+		b.layerSurf.SetLayer(b.layer)
+	}
+	b.layerSurf.SetAnchor(b.anchor)
+	b.layerSurf.SetSize(uint32(b.requestedWidth), uint32(b.requestedHeight))
+	b.layerSurf.SetExclusiveZone(b.exclusiveZone)
+	b.layerSurf.SetKeyboardInteractivity(b.keyboard)
+	b.layerSurf.SetMargin(b.marginTop, b.marginRight, b.marginBottom, b.marginLeft)
+}
+
+// Hide unmaps the surface without destroying its Wayland proxies. Destroying a
+// surface while queued pointer enter/leave events still reference it makes
+// go-wayland panic, and a menu is reopened often; hiding is both safer and
+// cheaper.
+func (b *LayerSurface) Hide() {
+	b.client.WlLock()
+	defer b.client.WlUnlock()
+	if b.hidden {
+		return
+	}
+	b.hidden = true
+	b.dirty = false
+	// Only a surface that actually had a buffer can trigger the compositor's
+	// role reset on unmap. A surface hidden before its first paint keeps its
+	// configure and can repaint directly next time.
+	if b.painted {
+		b.needsConfigure = true
+		b.painted = false
+	}
+	// Park an unmapped surface on the background layer so it is not arranged
+	// with visible layers; Show moves it back before the remap commit.
+	if b.client.Globals.LayerShellVersion >= 2 {
+		_ = b.layerSurf.SetLayer(LayerBackground)
+	}
+	if b.frameCB != nil {
+		_ = b.frameCB.Destroy()
+		b.frameCB = nil
+	}
+	b.setInputLocked(false)
+	_ = b.wlSurface.Attach(nil, 0, 0)
+	_ = b.wlSurface.Commit()
+	// Buffers that the compositor has already released can go now; busy ones
+	// are destroyed from their own release handler.
+	b.releaseBufferLocked(b.bufA)
+	b.releaseBufferLocked(b.bufB)
+}
+
+func (b *LayerSurface) setInputLocked(enabled bool) {
+	region, err := b.client.Globals.Compositor.CreateRegion()
+	if err != nil {
+		return
+	}
+	defer region.Destroy()
+	if enabled {
+		_ = region.Add(0, 0, b.logicalW, b.logicalH)
+		if b.inputExcludeBottom > 0 && b.logicalH > b.inputExcludeBottom {
+			_ = region.Subtract(0, b.logicalH-b.inputExcludeBottom, b.logicalW, b.inputExcludeBottom)
+		}
+	}
+	_ = b.wlSurface.SetInputRegion(region)
+}
+
+// Destroy tears down the surface and the buffers the compositor has released.
+// A buffer it still holds is left to the release handler: destroying it here
+// would unmap memory the compositor may still read.
+func (b *LayerSurface) Destroy() {
 	b.client.WlLock()
 	defer b.client.WlUnlock()
 	b.configured = false
+	b.hidden = true
 	if b.frameCB != nil {
 		_ = b.frameCB.Destroy()
 		b.frameCB = nil
@@ -291,14 +526,6 @@ func (b *BarSurface) Destroy() {
 		_ = b.wlSurface.Destroy()
 		b.wlSurface = nil
 	}
-	if b.bufA != nil {
-		b.bufA.onRelease = nil
-		b.bufA.Destroy()
-		b.bufA = nil
-	}
-	if b.bufB != nil {
-		b.bufB.onRelease = nil
-		b.bufB.Destroy()
-		b.bufB = nil
-	}
+	b.releaseBufferLocked(b.bufA)
+	b.releaseBufferLocked(b.bufB)
 }

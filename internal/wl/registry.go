@@ -25,8 +25,12 @@ type global struct {
 type Globals struct {
 	Compositor *client.Compositor
 	Shm        *client.Shm
+	Seat       *client.Seat
 	LayerShell *layershell.LayerShell
-	Outputs    []*Output
+	// LayerShellVersion is the zwlr_layer_shell_v1 version actually bound;
+	// set_layer only exists from version 2.
+	LayerShellVersion uint32
+	Outputs           []*Output
 }
 
 type OutputEventKind int
@@ -138,16 +142,27 @@ func (c *Client) resolveGlobals() error {
 				return fmt.Errorf("bind wl_shm: %w", err)
 			}
 			c.Globals.Shm = p
+		case "wl_seat":
+			p := client.NewSeat(c.ctx)
+			if err := bind(c.ctx, c.registry, g.name, g.iface, min32(g.version, 7), p); err != nil {
+				return fmt.Errorf("bind wl_seat: %w", err)
+			}
+			p.SetCapabilitiesHandler(func(e client.SeatCapabilitiesEvent) {
+				c.seatCaps.Store(e.Capabilities)
+			})
+			c.Globals.Seat = p
 		case "wl_output":
 			if _, err := c.bindOutputLocked(g); err != nil {
 				return err
 			}
 		case "zwlr_layer_shell_v1":
 			p := layershell.NewLayerShell(c.ctx)
-			if err := bind(c.ctx, c.registry, g.name, g.iface, min32(g.version, 4), p); err != nil {
+			version := min32(g.version, 4)
+			if err := bind(c.ctx, c.registry, g.name, g.iface, version, p); err != nil {
 				return fmt.Errorf("bind layer_shell: %w", err)
 			}
 			c.Globals.LayerShell = p
+			c.Globals.LayerShellVersion = version
 		}
 	}
 	c.pending = nil

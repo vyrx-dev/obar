@@ -19,10 +19,11 @@ type ShmBuffer struct {
 	Height int32
 	Stride int32
 
-	busy      bool
-	fd        int
-	pool      *client.ShmPool
-	onRelease func()
+	busy            bool
+	destroyWhenFree bool
+	fd              int
+	pool            *client.ShmPool
+	onRelease       func(*ShmBuffer)
 }
 
 // NewShmBuffer allocates one ARGB8888 shm buffer. The bytes are laid out as
@@ -72,7 +73,7 @@ func NewShmBuffer(c *Client, width, height int32) (*ShmBuffer, error) {
 		c.WlLock()
 		b.busy = false
 		if b.onRelease != nil {
-			b.onRelease()
+			b.onRelease(b)
 		}
 		c.WlUnlock()
 	})

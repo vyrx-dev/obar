@@ -2,12 +2,17 @@
 
 ## Status
 
-Phase 2 (clock): complete. Phase 3 (battery and power-profile popup) is next.
+Phase 3 (battery and power-profile popup): complete. Phase 4 (volume, right-click mute) is next.
 
 ## Decision log
 
 Newest first. One line each: date, decision, reason.
 
+- 2026-11-09 - Battery is event-driven through UPower: `EnumerateDevices`, one `PropertiesChanged` match on the battery path, rounded `Percentage` and `State` cached; no timer and no polling. Reason: UPower already emits the change, and a poll would wake an idle bar.
+- 2026-11-09 - Battery draws as `bat <n>%` immediately left of the clock, with `bat --` when no reading exists and `#8fa3ad` only while UPower state is 1 (charging). The hit box adds the module padding around the text. Reason: matches the right-side order and Waybar's colour rule without inventing extra state.
+- 2026-11-09 - First popup is an overlay card anchored above the battery plus a full-output top-layer catcher; outside click, Escape, row select and a second battery click all close it. Surfaces hide and are reused rather than destroyed, and stale pointer/keyboard enter events for dead surfaces are dropped. Reason: destroying a surface under the pointer crashes go-wayland's generated dispatcher.
+- 2026-11-09 - Profiles come from `powerprofilesctl list/get/set`, called only on open and select, prefetched and cached off the Wayland dispatch path. Reason: a subprocess must never block input; the cache may be one open behind, which the background refresh corrects.
+- 2026-11-09 - No animation in Phase 3: the popup opens raw. All Tide-style animation, rounded corners and morphing stay in Phase 10. Reason: Phase 3 only needs a working first popup, and animation must not raise idle cost.
 - 2026-11-09 - Clock: `%H:%M`, `#d0d0d0`, Inter 11 px weight 600, right inset 8 px (2 px margin + 6 px padding). Reason: matches the Waybar module box; the semibold TTC face is index 12, not face 0.
 - 2026-11-09 - Clock timing: one timer to the next minute boundary, re-armed if a wall-clock slew wakes it early; logind `PrepareForSleep(false)` sends one repaint after resume. Reason: no per-second wakeups and no stale minute after suspend.
 - 2026-11-09 - `godbus/dbus/v5` v5.2.4 added for the logind resume watch; it will also serve battery, MPRIS and the tray in later phases. Reason: correct suspend handling needs an event, not a poll.
@@ -30,12 +35,18 @@ Measured after every phase on the real session: idle RSS, idle CPU over 60s, wak
 
 | Phase | RSS idle (MB) | CPU idle (%) | Notes |
 |---|---|---|---|
+| 3 (battery + popup) | 12.14 | 0.00 | Two bars + clock + UPower battery, 10 threads, 12 shared libraries, 6.42 MB binary. 0 CPU ticks and 79 process-wide context switches/60 s; first frame 28.7 ms. Menu open/close: 10/10 same-point toggles, catcher buffer transient on close. |
 | 2 (clock) | 11.21 | 0.00 | Two bars + clock, 7 threads, 12 shared libraries, 5.92 MB binary. 105 context switches/60 s come from one minute-boundary repaint burst; steady state is zero. First commit 27.5 ms. godbus added for the logind resume watch. |
 | 1 (bar + workspaces) | 9.43 | 0.00 | Two 28 px bars, 7 threads, 2 process-wide context switches/60 s, 14.6 ms first commit, 12 shared libraries, 5.45 MB binary, 5.47 s cold build. Live samples ranged 9.2-10.8 MB. |
 | 0 (three-label spike) | 8.27 | 0.00 | Pure-Go spike with one popup, 13.7 ms first frame, 2 process-wide context switches/60 s. Not a full bar. GTK cairo was 58.5-59.3 MB / 108 libs; C++ cairo-Pango was 23.08 MB / 44 libs. |
 
 ## Known issues
 
+- The charging colour `#8fa3ad` is wired to UPower state 1, but the test machine was pending-charge, so it could not be observed. Verify on a machine that is actually charging.
+- Output hotplug and reconfigure were not exercised in Phase 3. The menu teardown path is the same one used on shutdown, but a live unplug with a menu open is untested.
+- The cached power-profile list can be one open behind: opening from cache refreshes in the background and the next open shows the newer list. `set` updates the current marker immediately.
+- The menu catcher's shm buffer is freed on close, but Go's heap retains some of the allocation; idle RSS settles above the pre-menu figure rather than returning exactly to it.
+- A hidden menu surface is parked on the Background layer, so `niri msg layers` reports it there even though it is unmapped and invisible.
 - Fractional scaling and viewporter are not implemented; the bar supports integer scale only. A scale change recreates the bar. Add `wp_fractional_scale_v1` + `wp_viewporter` before Phase 11.
 - Niri suppresses layer surfaces on an output while a fullscreen window covers it, so the HDMI bar disappears behind fullscreen video. The surface remains in the layer list and returns when the fullscreen window closes.
 - `niri msg action focus-workspace N` is clamped to existing workspaces; it does not create an empty one. Dynamic workspace creation/removal is handled through `WorkspacesChanged`, but was not exercised by an IPC-created workspace.

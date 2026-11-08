@@ -4,9 +4,11 @@ package wl
 // See LICENSE.wlbar.
 
 import (
+	"encoding/binary"
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/rajveermalviya/go-wayland/wayland/client"
@@ -26,8 +28,9 @@ type Client struct {
 
 	wlMu sync.Mutex
 
-	pending []global
-	Globals Globals
+	pending  []global
+	Globals  Globals
+	seatCaps atomic.Uint32
 
 	outputsMu    sync.Mutex
 	outputEvents chan OutputEvent
@@ -37,6 +40,14 @@ type Client struct {
 
 func (c *Client) WlLock()   { c.wlMu.Lock() }
 func (c *Client) WlUnlock() { c.wlMu.Unlock() }
+
+func (c *Client) SeatHasPointer() bool {
+	return c.seatCaps.Load()&uint32(client.SeatCapabilityPointer) != 0
+}
+
+func (c *Client) SeatHasKeyboard() bool {
+	return c.seatCaps.Load()&uint32(client.SeatCapabilityKeyboard) != 0
+}
 
 // Connect opens the Wayland socket, binds the required globals and performs
 // the two roundtrips needed to settle output properties.
@@ -52,8 +63,12 @@ func Connect() (*Client, error) {
 	}
 
 	disp.SetErrorHandler(func(e client.DisplayErrorEvent) {
+		id := uint32(0)
+		if e.ObjectId != nil {
+			id = e.ObjectId.ID()
+		}
 		fmt.Fprintf(os.Stderr, "obar: wl_display protocol error: object_id=%d code=%d message=%q\n",
-			e.ObjectId, e.Code, e.Message)
+			id, e.Code, e.Message)
 	})
 
 	if err := c.bindRegistry(); err != nil {
@@ -92,12 +107,48 @@ func (c *Client) Dispatch() error {
 		}
 		return nil
 	}
+	if c.staleSurfaceEvent(sender, opcode, data) {
+		// Pointer/keyboard enter and leave events embed a wl_surface proxy.
+		// go-wayland dereferences it without a nil check, so an event that
+		// races with surface destruction would panic inside its dispatcher.
+		if fd >= 0 {
+			_ = syscall.Close(fd)
+		}
+		return nil
+	}
 	d, ok := sender.(client.Dispatcher)
 	if !ok {
 		return fmt.Errorf("wayland dispatch: sender id %d does not implement Dispatch", senderID)
 	}
 	d.Dispatch(opcode, fd, data)
 	return nil
+}
+
+// staleSurfaceEvent reports whether a wl_pointer/wl_keyboard enter or leave
+// event refers to a wl_surface that has already been destroyed. The generated
+// go-wayland dispatchers look the proxy up and type-assert it unconditionally.
+func (c *Client) staleSurfaceEvent(sender client.Proxy, opcode uint32, data []byte) bool {
+	var guard bool
+	switch sender.(type) {
+	case *client.Pointer:
+		guard = opcode == 0 || opcode == 1 // enter, leave
+	case *client.Keyboard:
+		guard = opcode == 1 || opcode == 2 // enter, leave; keymap is 0
+	default:
+		return false
+	}
+	if !guard || len(data) < 8 {
+		return false
+	}
+	id := binary.LittleEndian.Uint32(data[4:8])
+	c.WlLock()
+	proxy := c.ctx.GetProxy(id)
+	c.WlUnlock()
+	if proxy == nil {
+		return true
+	}
+	_, ok := proxy.(*client.Surface)
+	return !ok
 }
 
 func (c *Client) Roundtrip() error {

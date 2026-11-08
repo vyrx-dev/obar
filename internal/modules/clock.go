@@ -10,9 +10,9 @@ import (
 // DrawClock draws the current HH:MM time against the right edge. The clock
 // timer only wakes the bar at minute boundaries; the text itself is sampled at
 // paint time so a late wake always shows the current minute.
-func DrawClock(canvas *render.Canvas, faces *render.FaceSet, scale int32) {
+func DrawClock(canvas *render.Canvas, faces *render.FaceSet, scale int32) int32 {
 	if faces == nil {
-		return
+		return 0
 	}
 	text := time.Now().Format("15:04")
 	width := int32(faces.MeasureStringBold(text))
@@ -21,4 +21,5 @@ func DrawClock(canvas *render.Canvas, faces *render.FaceSet, scale int32) {
 		x = 0
 	}
 	canvas.DrawStringBold(faces, x, textBaseline(canvas, faces, "0", scale), text, theme.ClockForeground)
+	return x
 }
