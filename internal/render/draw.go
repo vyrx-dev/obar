@@ -77,9 +77,19 @@ func (c *Canvas) FillRect(x, y, w, h int32, col color.RGBA) {
 
 // DrawString rasterises s at the given baseline and returns the final pen X.
 func (c *Canvas) DrawString(set *FaceSet, penX, baselineY int32, s string, fg color.RGBA) int32 {
+	return c.drawString(set.Lookup, penX, baselineY, s, fg)
+}
+
+// DrawStringBold rasterises s with the bold face when one is loaded, falling
+// back to the regular face otherwise.
+func (c *Canvas) DrawStringBold(set *FaceSet, penX, baselineY int32, s string, fg color.RGBA) int32 {
+	return c.drawString(set.LookupBold, penX, baselineY, s, fg)
+}
+
+func (c *Canvas) drawString(lookup func(rune) *glyph, penX, baselineY int32, s string, fg color.RGBA) int32 {
 	dotX := penX
 	for _, r := range s {
-		g := set.Lookup(r)
+		g := lookup(r)
 		if g == nil {
 			continue
 		}

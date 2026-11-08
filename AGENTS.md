@@ -18,9 +18,9 @@ Go 1.27+, no UI toolkit. Decided in `docs/decisions/0001-stack.md`; the owner ap
 
 - Rendering: one `wl_shm` ARGB8888 layer surface per output, `zwlr_layer_shell_v1`, a small custom canvas, FreeType text through cgo. No GTK, Qt, QML, EGL or web runtime.
 - Wayland: `internal/wl`, adapted from wlbar (MIT, attribution kept) and the generated layer-shell protocol. Direct `wayland-client`; no compositor-specific IPC for the bar itself.
-- D-Bus: `godbus/dbus/v5` for MPRIS, UPower, NetworkManager, power profiles and the StatusNotifierItem watcher/host. dbusmenu is hand-written when Phase 10 needs it.
+- D-Bus: `godbus/dbus/v5` for MPRIS, UPower, NetworkManager, power profiles and the StatusNotifierItem watcher/host; first use is the logind resume watch. dbusmenu is hand-written when Phase 10 needs it.
 - Build: a Go module plus `flake.nix` so it builds without global packages. FreeType, fontconfig and Inter are the only non-Go runtime dependencies.
-- Performance contract: Phase 1 measures 9.43 MB idle RSS, 0.00 % idle CPU, 2 process-wide context switches in 60 s, 12 shared libraries and 5.45 MB binary. The full bar must stay at or below Waybar.
+- Performance contract: Phase 2 measures 11.21 MB idle RSS, 0.00 % idle CPU, 12 shared libraries and 5.92 MB binary. There are no per-second wakeups; the clock wakes once per minute. The full bar must stay at or below Waybar.
 
 The owner runs NixOS with niri 26.04. Noctalia runs at the top; obar is anchored to the bottom, so they do not overlap. Waybar must not be running while testing.
 
@@ -32,6 +32,7 @@ internal/wl/              Wayland client, layer-shell, shm, seat, event loop
 internal/wl/proto/        generated layer-shell protocol binding
 internal/render/          canvas, text, shapes, easing
 internal/niri/            niri workspace JSON event stream
+internal/clock/           minute-boundary timer and logind resume watch
 internal/bar/             bar layout, module wiring, hit testing
 internal/menu/            popup surface and the reusable row-list menu
 internal/modules/         one file per module: workspaces, clock, battery,
@@ -78,7 +79,7 @@ The screenshot's CPU module also shows `79°C`. The brief says no temperature. F
 | Memory | `MemTotal - MemAvailable`, GiB to one decimal, displayed as `5.6gb` (label says gb, value is GiB) |
 | Disk | `(f_blocks - f_bfree) * 100 / f_blocks` on `/`, floor; 30s interval |
 | Nix update | mtime of `/etc/nixos/flake.lock`; prints `8d`; `<7d` ok, `7–13d` warning, `14d+` critical; 1800s interval plus signal 8 |
-| Clock | 60s interval, aligned to the minute |
+| Clock | one timer to the next minute boundary; logind `PrepareForSleep(false)` refreshes after resume; no per-second tick |
 | Event-driven | battery (UPower + udev), network (netlink/NetworkManager), MPRIS, volume (PipeWire/Pulse), tray, niri workspaces |
 | Fixed timers | cpu 2s, memory 2s, network 3s, battery 5s, disk 30s, nix 1800s |
 

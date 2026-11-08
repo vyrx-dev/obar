@@ -63,4 +63,5 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 		workspaces = b.niri.WorkspacesFor(b.outputName)
 	}
 	modules.DrawWorkspaces(canvas, b.faces, workspaces, scale)
+	modules.DrawClock(canvas, b.faces, scale)
 }
