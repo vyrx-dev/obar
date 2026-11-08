@@ -11,13 +11,14 @@ import (
 	"time"
 
 	"github.com/vyrx-dev/obar/internal/bar"
+	"github.com/vyrx-dev/obar/internal/clock"
 	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
-const version = "0.1.0-phase1"
+const version = "0.1.0-phase2"
 
 func main() {
 	startedAt := time.Now()
@@ -36,8 +37,16 @@ func main() {
 	defer client.Close()
 
 	niriClient := niri.NewClient()
+	clockClient := clock.New()
+	defer clockClient.Close()
+	resumeUpdates := clock.WatchResume()
 
 	bars := make(map[*wl.Output]*bar.Bar)
+	invalidateAll := func() {
+		for _, b := range bars {
+			b.Invalidate()
+		}
+	}
 	facesByScale := make(map[int32]*render.FaceSet)
 
 	var firstFrameOnce sync.Once
@@ -56,7 +65,12 @@ func main() {
 		if err != nil {
 			return nil, fmt.Errorf("load workspace font: %w", err)
 		}
-		faces := &render.FaceSet{Primary: primary}
+		bold, err := render.LoadFace(theme.ModuleFontPattern, float64(theme.FontSize*scale))
+		if err != nil {
+			log.Printf("obar: clock font: %v (using regular weight)", err)
+			bold = nil
+		}
+		faces := &render.FaceSet{Primary: primary, Bold: bold}
 		facesByScale[scale] = faces
 		return faces, nil
 	}
@@ -112,9 +126,11 @@ func main() {
 	for {
 		select {
 		case <-niriClient.Updates():
-			for _, b := range bars {
-				b.Invalidate()
-			}
+			invalidateAll()
+		case <-clockClient.Updates():
+			invalidateAll()
+		case <-resumeUpdates:
+			invalidateAll()
 		case event := <-client.OutputEvents():
 			switch event.Kind {
 			case wl.OutputReady:

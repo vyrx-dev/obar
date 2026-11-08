@@ -9,8 +9,12 @@ const (
 
 	FontSize = 11
 
-	// CSS weight 400. fontconfig spells that "regular".
+	// CSS weight 400 for workspaces; 600 for the right-side modules.
 	WorkspaceFontPattern = "Inter:weight=regular"
+	ModuleFontPattern    = "Inter:weight=semibold"
+
+	// Right margin 2 px + right padding 6 px from the Waybar module box.
+	ClockRightInset int32 = 8
 )
 
 var (
@@ -18,4 +22,5 @@ var (
 	WorkspaceActiveBackground   = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
 	WorkspaceActiveForeground   = color.RGBA{R: 0xa0, G: 0xa0, B: 0xa0, A: 0xff}
 	WorkspaceInactiveForeground = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
+	ClockForeground             = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 )

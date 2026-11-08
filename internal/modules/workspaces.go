@@ -1,5 +1,4 @@
-// Package modules draws the bar's modules. Phase 1 has only the workspace
-// indicators.
+// Package modules draws the bar's modules: workspaces and the clock.
 package modules
 
 import (
@@ -35,14 +34,4 @@ func DrawWorkspaces(canvas *render.Canvas, faces *render.FaceSet, workspaces []n
 
 		x += cellWidth
 	}
-}
-
-func textBaseline(canvas *render.Canvas, faces *render.FaceSet, label string, scale int32) int32 {
-	minY, maxY, ok := faces.InkExtent(label)
-	if ok {
-		// The reference bar sits one logical pixel lower than ink centring.
-		return (canvas.H-int32(maxY-minY))/2 - int32(minY) + scale
-	}
-	ascent, descent, _ := faces.Metrics()
-	return (canvas.H+int32(ascent)-int32(descent))/2 + scale
 }

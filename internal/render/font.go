@@ -52,20 +52,21 @@ func ftInit() {
 
 // Face is one FreeType face opened at a fixed pixel size.
 type Face struct {
-	face   C.FT_Face
-	sizePx float64
-	cache  map[rune]*glyph
+	face  C.FT_Face
+	cache map[rune]*glyph
 }
 
 // LoadFace opens a font path or a fontconfig pattern (resolved through
-// fc-match once) at sizePx physical pixels.
+// fc-match once) at sizePx physical pixels. For a collection, the matched face
+// index is preserved instead of always opening face 0.
 func LoadFace(path string, sizePx float64) (*Face, error) {
+	index := 0
 	if !looksLikePath(path) {
-		resolved, err := resolveFontConfigName(path, sizePx)
+		resolved, resolvedIndex, err := resolveFontConfigName(path, sizePx)
 		if err != nil {
 			return nil, err
 		}
-		path = resolved
+		path, index = resolved, resolvedIndex
 	}
 
 	ftInit()
@@ -80,8 +81,8 @@ func LoadFace(path string, sizePx float64) (*Face, error) {
 	defer ftMu.Unlock()
 
 	var face C.FT_Face
-	if e := C.FT_New_Face(ftLib, cpath, 0, &face); e != 0 {
-		return nil, fmt.Errorf("FT_New_Face %s: error %d", path, int(e))
+	if e := C.FT_New_Face(ftLib, cpath, C.FT_Long(index), &face); e != 0 {
+		return nil, fmt.Errorf("FT_New_Face %s (index %d): error %d", path, index, int(e))
 	}
 	sz := C.FT_F26Dot6(sizePx*64 + 0.5)
 	if sz < 1 {
@@ -93,9 +94,8 @@ func LoadFace(path string, sizePx float64) (*Face, error) {
 	}
 
 	f := &Face{
-		face:   face,
-		sizePx: sizePx,
-		cache:  make(map[rune]*glyph, 128),
+		face:  face,
+		cache: make(map[rune]*glyph, 128),
 	}
 	runtime.SetFinalizer(f, func(fc *Face) {
 		ftMu.Lock()
@@ -201,10 +201,11 @@ func (f *Face) renderLocked(r rune) *glyph {
 
 func ceil26_6(v int64) int { return int((v + 63) >> 6) }
 
-// FaceSet bundles a primary face with an optional fallback.
+// FaceSet bundles a primary face with an optional fallback and bold face.
 type FaceSet struct {
 	Primary  *Face
 	Fallback *Face
+	Bold     *Face
 }
 
 func (s *FaceSet) Lookup(r rune) *glyph {
@@ -245,10 +246,27 @@ func (s *FaceSet) InkExtent(sample string) (minY, maxY int, ok bool) {
 	return minY, maxY, ok
 }
 
+func (s *FaceSet) LookupBold(r rune) *glyph {
+	if s.Bold != nil {
+		if g := s.Bold.lookup(r); g != nil && g.ok {
+			return g
+		}
+	}
+	return s.Lookup(r)
+}
+
 func (s *FaceSet) MeasureString(str string) int {
+	return measureString(s.Lookup, str)
+}
+
+func (s *FaceSet) MeasureStringBold(str string) int {
+	return measureString(s.LookupBold, str)
+}
+
+func measureString(lookup func(rune) *glyph, str string) int {
 	w := 0
 	for _, r := range str {
-		if g := s.Lookup(r); g != nil {
+		if g := lookup(r); g != nil {
 			w += g.advance.Ceil()
 		}
 	}
