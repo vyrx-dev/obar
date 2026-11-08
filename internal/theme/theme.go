@@ -15,6 +15,13 @@ const (
 
 	// Right margin 2 px + right padding 6 px from the Waybar module box.
 	ClockRightInset int32 = 8
+	// Text-to-text gap between adjacent right-side modules is 6 + 2 + 6 px.
+	ModuleTextGap int32 = 14
+
+	MenuWidth      int32 = 220
+	MenuRowHeight  int32 = 28
+	MenuPadding    int32 = 8
+	MenuTextIndent int32 = 12
 )
 
 var (
@@ -23,4 +30,10 @@ var (
 	WorkspaceActiveForeground   = color.RGBA{R: 0xa0, G: 0xa0, B: 0xa0, A: 0xff}
 	WorkspaceInactiveForeground = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
 	ClockForeground             = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	BatteryForeground           = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	BatteryChargingForeground   = color.RGBA{R: 0x8f, G: 0xa3, B: 0xad, A: 0xff}
+	MenuBackground              = color.RGBA{R: 0x20, G: 0x21, B: 0x25, A: 0xff}
+	MenuCurrentBackground       = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
+	MenuForeground              = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	MenuCurrentForeground       = color.RGBA{R: 0xa0, G: 0xa0, B: 0xa0, A: 0xff}
 )

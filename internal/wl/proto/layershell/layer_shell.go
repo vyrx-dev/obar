@@ -31,9 +31,10 @@
 // go-wayland's buggy PutString. Use getLayerSurface from internal/wl/wire.go.
 //
 // Regenerate from wlr-layer-shell-unstable-v1.xml with go-wayland-scanner:
-//   go run github.com/rajveermalviya/go-wayland/cmd/go-wayland-scanner@v0.0.0-20230130181619-0ad78d1310b2 \
-//     -i "$OBAR_WLR_PROTOCOLS/unstable/wlr-layer-shell-unstable-v1.xml" \
-//     -o internal/wl/proto/layershell/layer_shell.go -pkg layershell
+//
+//	go run github.com/rajveermalviya/go-wayland/cmd/go-wayland-scanner@v0.0.0-20230130181619-0ad78d1310b2 \
+//	  -i "$OBAR_WLR_PROTOCOLS/unstable/wlr-layer-shell-unstable-v1.xml" \
+//	  -o internal/wl/proto/layershell/layer_shell.go -pkg layershell
 package layershell
 
 import (

@@ -20,7 +20,7 @@ Go 1.27+, no UI toolkit. Decided in `docs/decisions/0001-stack.md`; the owner ap
 - Wayland: `internal/wl`, adapted from wlbar (MIT, attribution kept) and the generated layer-shell protocol. Direct `wayland-client`; no compositor-specific IPC for the bar itself.
 - D-Bus: `godbus/dbus/v5` for MPRIS, UPower, NetworkManager, power profiles and the StatusNotifierItem watcher/host; first use is the logind resume watch. dbusmenu is hand-written when Phase 10 needs it.
 - Build: a Go module plus `flake.nix` so it builds without global packages. FreeType, fontconfig and Inter are the only non-Go runtime dependencies.
-- Performance contract: Phase 2 measures 11.21 MB idle RSS, 0.00 % idle CPU, 12 shared libraries and 5.92 MB binary. There are no per-second wakeups; the clock wakes once per minute. The full bar must stay at or below Waybar.
+- Performance contract: Phase 3 measures 12.14 MB idle RSS, 0.00 % idle CPU, 12 shared libraries and 6.42 MB binary. There are no per-second wakeups; the clock wakes once per minute and battery changes arrive as UPower signals. The full bar must stay at or below Waybar.
 
 The owner runs NixOS with niri 26.04. Noctalia runs at the top; obar is anchored to the bottom, so they do not overlap. Waybar must not be running while testing.
 
@@ -34,6 +34,8 @@ internal/render/          canvas, text, shapes, easing
 internal/niri/            niri workspace JSON event stream
 internal/clock/           minute-boundary timer and logind resume watch
 internal/bar/             bar layout, module wiring, hit testing
+internal/battery/         UPower device snapshot and property signals
+internal/powerprofile/    powerprofilesctl list/get/set wrapper
 internal/menu/            popup surface and the reusable row-list menu
 internal/modules/         one file per module: workspaces, clock, battery,
                           volume, nixupdate, cpu, memory, disk, wifi, mpris, tray
@@ -71,6 +73,8 @@ Text as shown: `❄ 8d`, `cpu 11%`, `mem 5.6gb`, `disk 55%`, `wifi <ssid>`, `vol
 
 The screenshot's CPU module also shows `79°C`. The brief says no temperature. Follow the brief. The Waybar config still contains a temperature module; do not port it.
 
+The Phase 3 power-profile popup is intentionally raw: plain rows on a flat card above the battery, no animation. Tide-style animation, rounded corners and morphing are Phase 10.
+
 ### Behaviour facts from the Waybar config
 
 | Thing | Value |
@@ -80,6 +84,7 @@ The screenshot's CPU module also shows `79°C`. The brief says no temperature. F
 | Disk | `(f_blocks - f_bfree) * 100 / f_blocks` on `/`, floor; 30s interval |
 | Nix update | mtime of `/etc/nixos/flake.lock`; prints `8d`; `<7d` ok, `7–13d` warning, `14d+` critical; 1800s interval plus signal 8 |
 | Clock | one timer to the next minute boundary; logind `PrepareForSleep(false)` refreshes after resume; no per-second tick |
+| Battery | UPower `Percentage` rounded, `bat <n>%`; `#8fa3ad` only for UPower state 1 (charging); `bat --` placeholder; `PropertiesChanged` only, no polling |
 | Event-driven | battery (UPower + udev), network (netlink/NetworkManager), MPRIS, volume (PipeWire/Pulse), tray, niri workspaces |
 | Fixed timers | cpu 2s, memory 2s, network 3s, battery 5s, disk 30s, nix 1800s |
 
@@ -107,7 +112,8 @@ Right, in this order: nix update, cpu, mem, disk, wifi, vol, bat, clock, tray.
 
 - One phase per branch, named `phase-N-short-name` (for example `phase-1-skeleton-workspaces`).
 - Commit on the branch with a plain imperative message.
-- Merge with `git merge --no-ff phase-N-short-name`; do not squash, so the phase boundary stays visible in history.
+- Push the branch with `git push -u origin phase-N-short-name`, then open a pull request: `gh pr create --base main --head phase-N-short-name`.
+- Merge through GitHub with `gh pr merge <number> --merge --delete-branch`, then switch to `main` and `git pull --ff-only`.
 - Tag an archived attempt before replacing it, so old work is never lost.
 - No generated-by trailers, no fixup commits in the merged branch.
 
