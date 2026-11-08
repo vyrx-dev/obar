@@ -20,16 +20,18 @@ Go 1.27+, no UI toolkit. Decided in `docs/decisions/0001-stack.md`; the owner ap
 - Wayland: `internal/wl`, adapted from wlbar (MIT, attribution kept) and the generated layer-shell protocol. Direct `wayland-client`; no compositor-specific IPC for the bar itself.
 - D-Bus: `godbus/dbus/v5` for MPRIS, UPower, NetworkManager, power profiles and the StatusNotifierItem watcher/host. dbusmenu is hand-written when Phase 10 needs it.
 - Build: a Go module plus `flake.nix` so it builds without global packages. FreeType, fontconfig and Inter are the only non-Go runtime dependencies.
-- Performance contract: the three-label pure-Go spike measured 8.27 MB idle RSS, 0.00 % idle CPU, 2 process-wide context switches in 60 s. The full bar must stay well under the GTK option and at or below Waybar.
+- Performance contract: Phase 1 measures 9.43 MB idle RSS, 0.00 % idle CPU, 2 process-wide context switches in 60 s, 12 shared libraries and 5.45 MB binary. The full bar must stay at or below Waybar.
 
-The owner runs NixOS with niri 26.04. The live session already runs Noctalia as the bar; stop it or tolerate the overlap when testing.
+The owner runs NixOS with niri 26.04. Noctalia runs at the top; obar is anchored to the bottom, so they do not overlap. Waybar must not be running while testing.
 
 ## Directory layout
 
 ```text
 cmd/obar/main.go          entry point, flags, wiring
 internal/wl/              Wayland client, layer-shell, shm, seat, event loop
+internal/wl/proto/        generated layer-shell protocol binding
 internal/render/          canvas, text, shapes, easing
+internal/niri/            niri workspace JSON event stream
 internal/bar/             bar layout, module wiring, hit testing
 internal/menu/            popup surface and the reusable row-list menu
 internal/modules/         one file per module: workspaces, clock, battery,
@@ -119,14 +121,15 @@ Agents live in `.opencode/agents/`: `researcher`, `architect`, `implementer`, `r
 
 ## Commands
 
-Phase 1 creates the skeleton, `flake.nix` and `scripts/measure-idle.sh`. The intended interface, to be verified in Phase 1:
-
 - Dev shell: `nix develop`
 - Build: `nix develop --command go build -o obar ./cmd/obar`
 - Run: `nix develop --command ./obar`
-- Restart: `pkill -x obar; nix develop --command go run ./cmd/obar &`
+- Restart: `pkill -x obar; nix develop --command ./obar &`
 - Kill: `pkill -x obar`
-- Measure idle: `scripts/measure-idle.sh` - RSS, CPU over 60 s, process-wide context switches
-- Conflicting bars: stop Noctalia or Waybar before comparing geometry.
+- Measure idle: `nix develop --command scripts/measure-idle.sh`
+- Layer check: `niri msg layers`
+- Screenshot eDP bar: `grim -g "0,1052 1920x28" docs/reference/phase1-edp-bar.png`
+- Screenshot HDMI bar: `grim -g "1920,1052 1920x28" ...` (hidden while a fullscreen window covers HDMI)
+- Conflicting bars: Noctalia is at the top; Waybar must not be running.
 
-Phase 0 has no bar binary; the spike evidence is in `docs/research/phase-0-spikes/`.
+Phase 0 evidence is in `docs/research/phase-0-spikes/`.

@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Measures obar while idle: RSS, process-wide CPU ticks, context switches and
+# time to first frame. Run inside the dev shell:
+#   nix develop --command scripts/measure-idle.sh
+set -euo pipefail
+
+if [ -z "${OBAR_WLR_PROTOCOLS:-}" ]; then
+  echo "measure-idle: run inside nix develop (OBAR_WLR_PROTOCOLS is unset)" >&2
+  exit 1
+fi
+if [ ! -x ./obar ]; then
+  echo "measure-idle: ./obar not found; build it first" >&2
+  exit 1
+fi
+if pgrep -x obar >/dev/null 2>&1; then
+  echo "measure-idle: another obar is already running" >&2
+  exit 1
+fi
+
+interval_seconds=60
+settle_seconds=4
+log=$(mktemp /tmp/obar-measure.XXXXXX)
+pid=""
+
+cleanup() {
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  fi
+  rm -f "$log"
+}
+trap cleanup EXIT
+
+./obar >"$log" 2>&1 &
+pid=$!
+
+first_frame_us=""
+for _ in $(seq 1 200); do
+  if ! kill -0 "$pid" 2>/dev/null; then
+    echo "measure-idle: obar exited during startup" >&2
+    cat "$log" >&2
+    exit 1
+  fi
+  first_frame_us=$(awk -F= '/^first-frame-us=/{print $2; exit}' "$log")
+  [ -n "$first_frame_us" ] && break
+  sleep 0.05
+done
+if [ -z "$first_frame_us" ]; then
+  echo "measure-idle: no first-frame-us line within 10 s" >&2
+  cat "$log" >&2
+  exit 1
+fi
+
+sleep "$settle_seconds"
+
+read_rss_kb() {
+  awk '/^VmRSS:/{print $2; exit}' "/proc/$pid/status" 2>/dev/null || echo 0
+}
+
+read_cpu_ticks() {
+  local total=0 file ticks
+  for file in "/proc/$pid/task/"*/stat; do
+    [ -r "$file" ] || continue
+    ticks=$(awk '{print $14 + $15}' "$file" 2>/dev/null) || continue
+    total=$((total + ticks))
+  done
+  echo "$total"
+}
+
+read_context_switches() {
+  local total=0 file voluntary nonvoluntary
+  for file in "/proc/$pid/task/"*/status; do
+    [ -r "$file" ] || continue
+    voluntary=$(awk '/^voluntary_ctxt_switches:/{print $2}' "$file" 2>/dev/null) || continue
+    nonvoluntary=$(awk '/^nonvoluntary_ctxt_switches:/{print $2}' "$file" 2>/dev/null) || continue
+    total=$((total + voluntary + nonvoluntary))
+  done
+  echo "$total"
+}
+
+clock_ticks=$(getconf CLK_TCK)
+rss_kb_start=$(read_rss_kb)
+cpu_start=$(read_cpu_ticks)
+ctxt_start=$(read_context_switches)
+
+sleep "$interval_seconds"
+
+if ! kill -0 "$pid" 2>/dev/null; then
+  echo "measure-idle: obar exited during measurement" >&2
+  cat "$log" >&2
+  exit 1
+fi
+
+rss_kb_end=$(read_rss_kb)
+cpu_end=$(read_cpu_ticks)
+ctxt_end=$(read_context_switches)
+cpu_delta=$((cpu_end - cpu_start))
+ctxt_delta=$((ctxt_end - ctxt_start))
+cpu_percent=$(awk -v ticks="$cpu_delta" -v hz="$clock_ticks" -v seconds="$interval_seconds" \
+  'BEGIN { printf "%.2f", 100 * ticks / (hz * seconds) }')
+rss_mb=$(awk -v kb="$rss_kb_end" 'BEGIN { printf "%.2f", kb / 1024 }')
+threads=$(find "/proc/$pid/task" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
+binary_bytes=$(stat -c %s ./obar)
+
+echo "first_frame_us=$first_frame_us"
+echo "rss_kb=$rss_kb_end"
+echo "rss_mb=$rss_mb"
+echo "rss_kb_start=$rss_kb_start"
+echo "cpu_percent=$cpu_percent"
+echo "cpu_ticks_60s=$cpu_delta"
+echo "context_switches_60s=$ctxt_delta"
+echo "threads=$threads"
+echo "binary_bytes=$binary_bytes"
+echo "interval_seconds=$interval_seconds"

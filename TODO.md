@@ -1,7 +1,7 @@
 # TODO
 
 - [x] 0. Research and stack decision (owner approved pure Go + direct Wayland)
-- [ ] 1. Project skeleton, full-width bar matching Waybar, workspaces
+- [x] 1. Project skeleton, full-width bar matching Waybar, workspaces
 - [ ] 2. Clock
 - [ ] 3. Battery, with power-profile popup (first popup)
 - [ ] 4. Volume, right-click mute

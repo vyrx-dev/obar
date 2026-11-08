@@ -1,0 +1,267 @@
+package wl
+
+// Adapted from wlbar (MIT, Copyright (c) 2026 Daniel Vigh).
+// See LICENSE.wlbar.
+
+import (
+	"fmt"
+	"os"
+	"sync"
+
+	"github.com/rajveermalviya/go-wayland/wayland/client"
+
+	"github.com/vyrx-dev/obar/internal/wl/proto/layershell"
+)
+
+type global struct {
+	name    uint32
+	iface   string
+	version uint32
+}
+
+// Globals is the set of bound singletons the bar uses. Outputs grow and shrink
+// at runtime; they are mutated on the dispatch goroutine and read through
+// OutputsSnapshot.
+type Globals struct {
+	Compositor *client.Compositor
+	Shm        *client.Shm
+	LayerShell *layershell.LayerShell
+	Outputs    []*Output
+}
+
+type OutputEventKind int
+
+const (
+	OutputReady OutputEventKind = iota
+	OutputChanged
+	OutputRemoved
+)
+
+type OutputEvent struct {
+	Kind   OutputEventKind
+	Output *Output
+}
+
+// Output bundles a wl_output with the properties the bar needs. The mutable
+// properties are read through Snapshot so the dispatch goroutine and the main
+// goroutine do not race.
+type Output struct {
+	WL   *client.Output
+	Name uint32
+
+	mu          sync.Mutex
+	displayName string
+	description string
+	scale       int32
+	width       int32
+	height      int32
+	ready       bool
+
+	// Last values already announced to the main loop, so a repeated wl_output
+	// done does not recreate the bar unless something visible changed.
+	emittedScale int32
+	emittedName  string
+}
+
+// OutputInfo is a consistent copy of an output's mutable properties.
+type OutputInfo struct {
+	DisplayName string
+	Description string
+	Scale       int32
+	Width       int32
+	Height      int32
+	Ready       bool
+}
+
+func (o *Output) Snapshot() OutputInfo {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return OutputInfo{
+		DisplayName: o.displayName,
+		Description: o.description,
+		Scale:       o.scale,
+		Width:       o.width,
+		Height:      o.height,
+		Ready:       o.ready,
+	}
+}
+
+func (c *Client) bindRegistry() error {
+	reg, err := c.display.GetRegistry()
+	if err != nil {
+		return fmt.Errorf("get_registry: %w", err)
+	}
+	c.registry = reg
+
+	reg.SetGlobalHandler(func(e client.RegistryGlobalEvent) {
+		if !c.live {
+			c.pending = append(c.pending, global{name: e.Name, iface: e.Interface, version: e.Version})
+			return
+		}
+		if e.Interface != "wl_output" {
+			return
+		}
+		c.WlLock()
+		_, err := c.bindOutputLocked(global{name: e.Name, iface: e.Interface, version: e.Version})
+		c.WlUnlock()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "obar: bind late wl_output: %v\n", err)
+		}
+	})
+	reg.SetGlobalRemoveHandler(func(e client.RegistryGlobalRemoveEvent) {
+		c.WlLock()
+		out := c.findOutputByName(e.Name)
+		if out != nil {
+			c.removeOutputLocked(out)
+			_ = out.WL.Release()
+		}
+		c.WlUnlock()
+		if out != nil {
+			c.emitOutputEvent(OutputEvent{Kind: OutputRemoved, Output: out})
+		}
+	})
+	return nil
+}
+
+func (c *Client) resolveGlobals() error {
+	for _, g := range c.pending {
+		switch g.iface {
+		case "wl_compositor":
+			p := client.NewCompositor(c.ctx)
+			if err := bind(c.ctx, c.registry, g.name, g.iface, min32(g.version, 4), p); err != nil {
+				return fmt.Errorf("bind wl_compositor: %w", err)
+			}
+			c.Globals.Compositor = p
+		case "wl_shm":
+			p := client.NewShm(c.ctx)
+			if err := bind(c.ctx, c.registry, g.name, g.iface, min32(g.version, 2), p); err != nil {
+				return fmt.Errorf("bind wl_shm: %w", err)
+			}
+			c.Globals.Shm = p
+		case "wl_output":
+			if _, err := c.bindOutputLocked(g); err != nil {
+				return err
+			}
+		case "zwlr_layer_shell_v1":
+			p := layershell.NewLayerShell(c.ctx)
+			if err := bind(c.ctx, c.registry, g.name, g.iface, min32(g.version, 4), p); err != nil {
+				return fmt.Errorf("bind layer_shell: %w", err)
+			}
+			c.Globals.LayerShell = p
+		}
+	}
+	c.pending = nil
+
+	if c.Globals.Compositor == nil {
+		return fmt.Errorf("compositor did not advertise wl_compositor")
+	}
+	if c.Globals.Shm == nil {
+		return fmt.Errorf("compositor did not advertise wl_shm")
+	}
+	if c.Globals.LayerShell == nil {
+		return fmt.Errorf("compositor did not advertise zwlr_layer_shell_v1 (required for the bar surface)")
+	}
+	return nil
+}
+
+func (c *Client) bindOutputLocked(g global) (*Output, error) {
+	p := client.NewOutput(c.ctx)
+	if err := bind(c.ctx, c.registry, g.name, g.iface, min32(g.version, 4), p); err != nil {
+		return nil, fmt.Errorf("bind wl_output: %w", err)
+	}
+	out := &Output{WL: p, Name: g.name, scale: 1}
+	c.outputsMu.Lock()
+	c.Globals.Outputs = append(c.Globals.Outputs, out)
+	c.outputsMu.Unlock()
+
+	p.SetNameHandler(func(e client.OutputNameEvent) {
+		out.mu.Lock()
+		out.displayName = e.Name
+		out.mu.Unlock()
+	})
+	p.SetDescriptionHandler(func(e client.OutputDescriptionEvent) {
+		out.mu.Lock()
+		out.description = e.Description
+		out.mu.Unlock()
+	})
+	p.SetScaleHandler(func(e client.OutputScaleEvent) {
+		out.mu.Lock()
+		out.scale = e.Factor
+		out.mu.Unlock()
+	})
+	p.SetModeHandler(func(e client.OutputModeEvent) {
+		out.mu.Lock()
+		out.width = e.Width
+		out.height = e.Height
+		out.mu.Unlock()
+	})
+	p.SetDoneHandler(func(client.OutputDoneEvent) {
+		out.mu.Lock()
+		wasReady := out.ready
+		out.ready = true
+		visibleChange := wasReady &&
+			(out.scale != out.emittedScale || out.displayName != out.emittedName)
+		out.emittedScale = out.scale
+		out.emittedName = out.displayName
+		out.mu.Unlock()
+		if !c.live {
+			return
+		}
+		if !wasReady {
+			c.emitOutputEvent(OutputEvent{Kind: OutputReady, Output: out})
+		} else if visibleChange {
+			c.emitOutputEvent(OutputEvent{Kind: OutputChanged, Output: out})
+		}
+	})
+	return out, nil
+}
+
+func (c *Client) findOutputByName(name uint32) *Output {
+	c.outputsMu.Lock()
+	defer c.outputsMu.Unlock()
+	for _, o := range c.Globals.Outputs {
+		if o.Name == name {
+			return o
+		}
+	}
+	return nil
+}
+
+func (c *Client) removeOutputLocked(out *Output) {
+	c.outputsMu.Lock()
+	defer c.outputsMu.Unlock()
+	for i, o := range c.Globals.Outputs {
+		if o != out {
+			continue
+		}
+		c.Globals.Outputs = append(c.Globals.Outputs[:i], c.Globals.Outputs[i+1:]...)
+		return
+	}
+}
+
+func (c *Client) OutputsSnapshot() []*Output {
+	c.outputsMu.Lock()
+	defer c.outputsMu.Unlock()
+	out := make([]*Output, len(c.Globals.Outputs))
+	copy(out, c.Globals.Outputs)
+	return out
+}
+
+func (c *Client) OutputEvents() <-chan OutputEvent {
+	return c.outputEvents
+}
+
+func (c *Client) emitOutputEvent(ev OutputEvent) {
+	select {
+	case c.outputEvents <- ev:
+	default:
+		fmt.Fprintf(os.Stderr, "obar: output event channel full, dropping event for %q\n", ev.Output.Snapshot().DisplayName)
+	}
+}
+
+func min32(a, b uint32) uint32 {
+	if a < b {
+		return a
+	}
+	return b
+}

@@ -1,0 +1,256 @@
+package render
+
+// Adapted from wlbar (MIT, Copyright (c) 2026 Daniel Vigh).
+// See ../wl/LICENSE.wlbar.
+
+/*
+#cgo pkg-config: freetype2
+#include <stdlib.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+
+// Autohinting with the normal target snaps stems to the pixel grid, matching
+// the full-coverage glyphs GTK/Pango produces for the reference bar. Light
+// hinting left 11 px workspace digits at partial coverage and visibly dimmer.
+static int rb_load_flags(void) { return FT_LOAD_RENDER | FT_LOAD_TARGET_NORMAL | FT_LOAD_FORCE_AUTOHINT; }
+*/
+import "C"
+
+import (
+	"fmt"
+	"image"
+	"runtime"
+	"sync"
+	"unsafe"
+
+	"golang.org/x/image/math/fixed"
+)
+
+type glyph struct {
+	bounds  image.Rectangle
+	mask    *image.Alpha
+	maskOff image.Point
+	advance fixed.Int26_6
+	ok      bool
+}
+
+// FreeType is not safe for concurrent use, so every FT_* call is serialised.
+var (
+	ftOnce sync.Once
+	ftLib  C.FT_Library
+	ftErr  error
+	ftMu   sync.Mutex
+)
+
+func ftInit() {
+	ftOnce.Do(func() {
+		if e := C.FT_Init_FreeType(&ftLib); e != 0 {
+			ftErr = fmt.Errorf("FT_Init_FreeType: error %d", int(e))
+		}
+	})
+}
+
+// Face is one FreeType face opened at a fixed pixel size.
+type Face struct {
+	face   C.FT_Face
+	sizePx float64
+	cache  map[rune]*glyph
+}
+
+// LoadFace opens a font path or a fontconfig pattern (resolved through
+// fc-match once) at sizePx physical pixels.
+func LoadFace(path string, sizePx float64) (*Face, error) {
+	if !looksLikePath(path) {
+		resolved, err := resolveFontConfigName(path, sizePx)
+		if err != nil {
+			return nil, err
+		}
+		path = resolved
+	}
+
+	ftInit()
+	if ftErr != nil {
+		return nil, ftErr
+	}
+
+	cpath := C.CString(path)
+	defer C.free(unsafe.Pointer(cpath))
+
+	ftMu.Lock()
+	defer ftMu.Unlock()
+
+	var face C.FT_Face
+	if e := C.FT_New_Face(ftLib, cpath, 0, &face); e != 0 {
+		return nil, fmt.Errorf("FT_New_Face %s: error %d", path, int(e))
+	}
+	sz := C.FT_F26Dot6(sizePx*64 + 0.5)
+	if sz < 1 {
+		sz = 1
+	}
+	if e := C.FT_Set_Char_Size(face, 0, sz, 72, 72); e != 0 {
+		C.FT_Done_Face(face)
+		return nil, fmt.Errorf("FT_Set_Char_Size %s (%.1fpx): error %d", path, sizePx, int(e))
+	}
+
+	f := &Face{
+		face:   face,
+		sizePx: sizePx,
+		cache:  make(map[rune]*glyph, 128),
+	}
+	runtime.SetFinalizer(f, func(fc *Face) {
+		ftMu.Lock()
+		C.FT_Done_Face(fc.face)
+		ftMu.Unlock()
+	})
+	return f, nil
+}
+
+// Metrics returns ascent/descent/line-height in pixels.
+func (f *Face) Metrics() (ascent, descent, height int) {
+	ftMu.Lock()
+	m := f.face.size.metrics
+	ftMu.Unlock()
+	return ceil26_6(int64(m.ascender)), ceil26_6(int64(-m.descender)), ceil26_6(int64(m.height))
+}
+
+func (f *Face) Advance(r rune) int {
+	g := f.lookup(r)
+	if g == nil || !g.ok {
+		return 0
+	}
+	return g.advance.Ceil()
+}
+
+func (f *Face) MeasureString(s string) int {
+	w := 0
+	for _, r := range s {
+		w += f.Advance(r)
+	}
+	return w
+}
+
+func (f *Face) lookup(r rune) *glyph {
+	ftMu.Lock()
+	defer ftMu.Unlock()
+	if g, ok := f.cache[r]; ok {
+		return g
+	}
+	g := f.renderLocked(r)
+	f.cache[r] = g
+	return g
+}
+
+func (f *Face) renderLocked(r rune) *glyph {
+	idx := C.FT_Get_Char_Index(f.face, C.FT_ULong(r))
+	if idx == 0 {
+		return &glyph{ok: false}
+	}
+	if e := C.FT_Load_Glyph(f.face, idx, C.FT_Int32(C.rb_load_flags())); e != 0 {
+		return &glyph{ok: false}
+	}
+	slot := f.face.glyph
+	adv := fixed.Int26_6(int32(slot.advance.x))
+
+	bm := slot.bitmap
+	w, h := int(bm.width), int(bm.rows)
+	left, top := int(slot.bitmap_left), int(slot.bitmap_top)
+	if w <= 0 || h <= 0 {
+		return &glyph{ok: true, advance: adv}
+	}
+
+	mask := image.NewAlpha(image.Rect(0, 0, w, h))
+	pitch := int(bm.pitch)
+	if pitch < 0 {
+		pitch = -pitch
+	}
+	src := unsafe.Slice((*byte)(unsafe.Pointer(bm.buffer)), pitch*h)
+	switch int(bm.pixel_mode) {
+	case int(C.FT_PIXEL_MODE_GRAY):
+		for y := 0; y < h; y++ {
+			copy(mask.Pix[y*w:y*w+w], src[y*pitch:y*pitch+w])
+		}
+	case int(C.FT_PIXEL_MODE_MONO):
+		for y := 0; y < h; y++ {
+			row := src[y*pitch:]
+			drow := mask.Pix[y*w : y*w+w]
+			for x := 0; x < w; x++ {
+				if row[x/8]&(0x80>>uint(x%8)) != 0 {
+					drow[x] = 0xff
+				}
+			}
+		}
+	default:
+		for y := 0; y < h; y++ {
+			drow := mask.Pix[y*w : y*w+w]
+			for x := 0; x < w; x++ {
+				if src[y*pitch+x] != 0 {
+					drow[x] = 0xff
+				}
+			}
+		}
+	}
+
+	return &glyph{
+		bounds:  image.Rect(left, -top, left+w, -top+h),
+		mask:    mask,
+		maskOff: image.Point{},
+		advance: adv,
+		ok:      true,
+	}
+}
+
+func ceil26_6(v int64) int { return int((v + 63) >> 6) }
+
+// FaceSet bundles a primary face with an optional fallback.
+type FaceSet struct {
+	Primary  *Face
+	Fallback *Face
+}
+
+func (s *FaceSet) Lookup(r rune) *glyph {
+	if g := s.Primary.lookup(r); g != nil && g.ok {
+		return g
+	}
+	if s.Fallback != nil {
+		if g := s.Fallback.lookup(r); g != nil && g.ok {
+			return g
+		}
+	}
+	return nil
+}
+
+func (s *FaceSet) Metrics() (ascent, descent, height int) {
+	return s.Primary.Metrics()
+}
+
+// InkExtent returns the vertical ink bounds across sample, relative to the
+// baseline. It lets callers centre text by its actual pixels.
+func (s *FaceSet) InkExtent(sample string) (minY, maxY int, ok bool) {
+	for _, r := range sample {
+		g := s.Primary.lookup(r)
+		if g == nil || !g.ok || g.mask == nil {
+			continue
+		}
+		if !ok {
+			minY, maxY, ok = g.bounds.Min.Y, g.bounds.Max.Y, true
+			continue
+		}
+		if g.bounds.Min.Y < minY {
+			minY = g.bounds.Min.Y
+		}
+		if g.bounds.Max.Y > maxY {
+			maxY = g.bounds.Max.Y
+		}
+	}
+	return minY, maxY, ok
+}
+
+func (s *FaceSet) MeasureString(str string) int {
+	w := 0
+	for _, r := range str {
+		if g := s.Lookup(r); g != nil {
+			w += g.advance.Ceil()
+		}
+	}
+	return w
+}
