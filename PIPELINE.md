@@ -6,16 +6,21 @@ One phase per session. Start each session with:
 
 Start a fresh session (`/new`) per phase. The project files carry the memory, not the chat.
 
+The `@researcher`, `@architect`, `@implementer` and `@reviewer` names in older phase prompts are roles, not project-local agents. Use the harness's `explore` and `general` subagents; if none is available, do the work or the review directly and say so.
+
 ## Common gate (every phase ends with this)
 
-1. Build and run on the real Wayland session. Stop Waybar first if the bars overlap.
-2. Measure idle RSS and idle CPU over 60s. Add a row to the performance ledger in `PROGRESS.md`.
-3. Delegate `@reviewer` on the diff. Fix every BLOCKER and SHOULD.
-4. Update `PROGRESS.md` (status, decisions), `TODO.md`, and `AGENTS.md` if an architecture fact changed.
-5. One commit with a plain message.
-6. Reply in 8 lines or fewer: what works, the numbers, open issues. Then stop and wait for "next".
+1. Build. Run on the real Wayland session from a clean bottom bar; a drag test leaves the bar on the dragged edge, so restart before screenshots or measurement. Stop Waybar first if the bars overlap.
+2. Run `nix develop --command go test ./...` and `nix develop --command go test -race ./...`.
+3. Measure idle RSS and idle CPU over 60s. Add a row to the performance ledger in `PROGRESS.md`. `scripts/measure-idle.sh` refuses while another obar is live and starts/stops its own bar.
+4. Review the diff (use a `general` subagent if one is available; otherwise review it yourself and say so). Fix every blocker and should-fix.
+5. Update `PROGRESS.md` (status, decisions), `TODO.md`, and `AGENTS.md` if an architecture fact changed.
+6. One commit with a plain message.
+7. Reply in 8 lines or fewer: what works, the numbers, open issues. Then stop and wait for "next".
 
-For anything visual, take a screenshot of the bar region (`grim -g ...`) and save it to `docs/reference/`. If you cannot view images yourself, say so and ask the owner to compare it with `docs/reference/waybar.png`. Do not claim a visual match you could not check.
+Safety: one niri session only; never start a nested compositor, a second niri, a headless backend or a second Wayland session. Do not toggle or disconnect Wi-Fi while the agent session depends on it, do not change volume or mute during unrelated tests, launch no TUI, and never run `~/Scripts/screenrecord` in an indicator test.
+
+For anything visual, take a screenshot of the bar region (`grim -g ...`, top or bottom coordinates) and save it to `docs/reference/`. If you cannot view images yourself, say so and ask the owner to compare it with `docs/reference/waybar.png`. Do not claim a visual match you could not check.
 
 ---
 
@@ -66,7 +71,7 @@ Delegate the layer-shell setup to `@implementer` if it is large. Then the common
 
 - Label `bat 80%`, from UPower over D-Bus, updated on property change events, not polled.
 - Click opens a small popup listing the power profiles from `powerprofilesctl`, the current one marked, selecting one sets it. Shell out only on open and on select.
-- This is the first popup. Build it as simply as it can be: open, close on outside click or Escape, positioned under the module. Basic opening animation only if the spike already proved it cheap. Polishing waits for Phase 10.
+- This is the first popup. Build it as simply as it can be: open, close on outside click or Escape, against the bar's inner edge (above a bottom bar, below a top bar). Basic opening animation only if the spike already proved it cheap. Polishing waits for Phase 10.
 - Check Noctalia's power-profile popup only through a `@researcher` call with a narrow question.
 - Verify with the battery on a laptop at different levels and while charging. If the machine has no battery, say that and test with a fake UPower source or mark it untested.
 
@@ -92,15 +97,17 @@ Common gate.
 
 ## Phase 7: Wi-Fi label
 
-`wifi <ssid>` from the network stack found in Phase 0, event-driven. Define what shows when disconnected or when Wi-Fi is off, matching the Waybar config. Label only. The menu comes in Phase 10. Verify by connecting, disconnecting, toggling Wi-Fi. Common gate.
+`wifi <ssid>` from the network stack found in Phase 0, event-driven. Define what shows when disconnected or when Wi-Fi is off, matching the Waybar config. Label only. The menu comes in Phase 10. Verify the connected label live. Do not connect, disconnect or toggle Wi-Fi while the agent session depends on the connection; unit-test the disconnected label or ask the owner to test it. Common gate.
+
+Completed extras: the screen-recording dot and the Phase 7.5 top/bottom bar drag are recorded in `PROGRESS.md`; no separate pipeline phase remains for them.
 
 ## Phase 8: MPRIS media
 
-Centered in the bar, `artist • title` in `#5e5e5e`. Discover players on D-Bus (`org.mpris.MediaPlayer2.*`). Show the one that is playing, otherwise the most recently active, hide when there is none. Ellipsise to a maximum width so it never pushes other modules. Display only, no click actions unless the owner asks. Use a narrow `@researcher` question about Noctalia's player selection logic if needed. Verify with a browser and an MPD client, and with players starting and exiting. Common gate.
+Centred in the bar, `artist • title`. Discover players on D-Bus (`org.mpris.MediaPlayer2.*`; decide direct discovery vs Waybar's `playerctld` proxy and record the choice). Show the playing player, otherwise the most recently active; hide when there is none or playback is stopped. Display only: no click, no animation and no timer (MPRIS properties and `NameOwnerChanged` are the events). Cap the text at 55 characters and ellipsise it to the free centre width so the right chain never moves. Playing text `#d0d0d0`; paused `#d0d0d0` at 0.4 opacity over `#121212` (composites to `#5e5e5e`; the reference screenshot is paused). Add the media hit box to `Bar.DragAllowed` so it never starts a bar drag. Verify with Brave and an MPD client, players starting and exiting, and the paused state. Do not toggle Wi-Fi or other session services during the test. Common gate.
 
 ## Phase 9: System tray
 
-Implement the StatusNotifierItem host and watcher (or the minimum the stack needs). Show icons at the right edge, `~5px` from the screen edge. Left click activates, right click asks the application to show its own menu. Rendering dbusmenu menus ourselves is Phase 10 material, so do not build it here. Verify with at least three real tray apps, including one that exits and restarts. Common gate.
+Implement the StatusNotifierItem host and watcher (or the minimum the stack needs). Show icons at the right edge, `4px` from the screen edge. Left click activates, right click asks the application to show its own menu. Rendering dbusmenu menus ourselves is Phase 10 material, so do not build it here. Verify with at least three real tray apps, including one that exits and restarts. Common gate.
 
 ## Phase 10: Interactive menus and animations
 

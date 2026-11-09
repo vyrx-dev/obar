@@ -10,7 +10,7 @@ The owner's full brief is `docs/brief.md`. Read it only when scope is unclear.
 2. `TODO.md` - what is next
 3. `PIPELINE.md` - the prompt for the current phase
 
-Do not open the reference repos (Tide Island, Noctalia) unless the phase says so. Use `@researcher` for that.
+Do not open the reference repos (Tide Island, Noctalia) unless the phase says so. Delegate that reading to an `explore` subagent and keep only its summary.
 
 ## Stack
 
@@ -20,9 +20,9 @@ Go 1.27+, no UI toolkit. Decided in `docs/decisions/0001-stack.md`; the owner ap
 - Wayland: `internal/wl`, adapted from wlbar (MIT, attribution kept) and the generated layer-shell protocol. Direct `wayland-client`; no compositor-specific IPC for the bar itself.
 - D-Bus: `godbus/dbus/v5` for MPRIS, UPower, NetworkManager, power profiles and the StatusNotifierItem watcher/host; first use is the logind resume watch. dbusmenu is hand-written when Phase 10 needs it.
 - Build: a Go module plus `flake.nix` so it builds without global packages. FreeType, fontconfig, Inter and the CaskaydiaCove Nerd Font fallback are the only non-Go runtime dependencies; `x/sys/unix` provides inotify.
-- Performance contract: Phase 7 measures 14.28 MB idle RSS at start and 16.91 MB at 60 s (a second run measured 13.57→16.66 MB), 0.23-0.27 % idle CPU, 15 threads (13 on the second run), 12 shared libraries and a 6,623,968 B (6.624 MB) binary; the plateau is about 16.9-17.7 MB and the first frame is 52-57 ms. The 12-16 CPU ticks and 2.5-4.3k context switches per 60 s come from the screen-recording dot's `/proc` scan on the existing 2 s tick, not from the network label, which adds no timer, no polling and no netlink socket. One shared 2 s ticker drives CPU and memory; the clock wakes once per minute, nix update watches its directory with inotify and ticks only every 30 minutes, and battery, volume and network changes arrive as UPower, `pactl` and NetworkManager signals. The full bar must stay at or below Waybar.
+- Performance contract: Phase 7.5 measures 15.10 MB idle RSS at start and 17.12 MB at 60 s, 0.23 % idle CPU, 3777 context switches per 60 s and 13 threads; the Phase 7 binary is 6,623,968 B (6.624 MB) with 12 shared libraries and a 52-57 ms first frame. The 12-16 CPU ticks per 60 s come from the shared 2 s tick, mostly the recording dot's `/proc` scan; the ticker alone is about 1033 context switches. The bar drag adds no timer (one stopped `time.AfterFunc` per press) and each dragged bar parks up to two hidden preview surfaces with no buffer. One shared 2 s ticker drives CPU and memory; the clock wakes once per minute, nix update watches its directory with inotify and ticks only every 30 minutes, and battery, volume and network changes arrive as UPower, `pactl` and NetworkManager signals. The full bar must stay at or below Waybar.
 
-The owner runs NixOS with niri 26.04. Noctalia runs at the top; obar is anchored to the bottom, so they do not overlap. Waybar must not be running while testing.
+The owner runs NixOS with niri 26.04. Noctalia runs at the top; obar defaults to the bottom, so they do not overlap. A top obar clears Noctalia's popup with `-margin 30`. Waybar must not be running while testing.
 
 ## Directory layout
 
@@ -34,7 +34,8 @@ internal/render/          canvas, text, shapes, easing
 internal/niri/            niri workspace JSON event stream
 internal/clock/           minute-boundary timer and logind resume watch
 internal/nixupdate/       flake.lock mtime, inotify watch, 30 min day tick
-internal/system/          one 2 s ticker for CPU and memory, disk every 30 s
+internal/system/          one 2 s ticker for CPU and memory, disk every 30 s,
+                          plus the recording /proc scan
 internal/network/         NetworkManager primary connection and Wi-Fi label events
 internal/bar/             bar layout, module wiring, hit testing, drag gesture
 internal/battery/         UPower device snapshot and property signals
@@ -42,11 +43,12 @@ internal/audio/           default-sink volume via wpctl, pactl subscribe events
 internal/powerprofile/    powerprofilesctl list/get/set wrapper
 internal/menu/            popup surface and the reusable row-list menu
 internal/modules/         one file per module: workspaces, clock, battery,
-                          volume, nixupdate, cpu, memory, disk, wifi, mpris, tray,
-                          recording
-internal/dbus/            godbus helpers, SNI watcher/host, dbusmenu
+                          volume, nixupdate, cpu, memory, disk, wifi, recording
+                          (mpris Phase 8 and tray Phase 9 are planned)
+internal/dbus/            planned Phase 9-10: SNI watcher/host and dbusmenu;
+                          today godbus is used directly in clock, battery, network
 internal/theme/           colours, font, sizes from the Waybar spec
-scripts/                  idle and animation measurement
+scripts/                  measure-idle.sh only; animation measurement in Phase 10
 docs/                     brief, decisions, research, reference
 flake.nix                 dev shell
 ```
@@ -64,7 +66,7 @@ Measured from `docs/reference/waybar.png` (1949x45 crop of the real screen). The
 | Bar background | `#121212`, no visible border or radius |
 | Bar geometry | 28px tall, **bottom edge** by default; `-position top` anchors it to the top instead; `-margin N` records the gap another bar leaves on that edge so popups clear it; layer top, exclusive zone 28, full width per output, no margins. Left-click-hold on empty bar background drags the bar between the bottom and top edges; the choice applies to every output and is not persisted, so `-position` wins on restart. |
 | Module text | `#d0d0d0` |
-| Media text | `#5e5e5e` (dim), centred on the bar; paused = `#d0d0d0` at opacity 0.4 |
+| Media text | playing `#d0d0d0`; paused `#d0d0d0` at opacity 0.4 over `#121212` (composites to `#5e5e5e`, so the reference screenshot is paused); centred; hidden when stopped or no player; max 55 characters and ellipsised to the free centre width (planned Phase 8) |
 | Nix update text | `#7a8b6e` (muted green) |
 | CPU critical | `#6b3a3a` at >= 92%, normal `#d0d0d0` |
 | Recording | `󰻂` (`U+F0EC2`, CaskaydiaCove Nerd Font semibold) in `#6b3a3a`, right edge 14 px left of the nix text; nothing drawn and no gap when idle |
@@ -79,7 +81,7 @@ Text as shown: `❄  8d`, `cpu 11%`, `mem 5.6gb`, `disk 55%`, `wifi <ssid>`, `vo
 
 The screenshot's CPU module also shows `79°C`. The brief says no temperature. Follow the brief. The Waybar config still contains a temperature module; do not port it.
 
-The Phase 3 power-profile popup is intentionally raw: plain rows on a flat card above the battery, no animation. Tide-style animation, rounded corners and morphing are Phase 10.
+The Phase 3 power-profile popup is intentionally raw: plain rows on a flat card against the bar's inner edge (above a bottom bar, below a top bar), no animation. Tide-style animation, rounded corners and morphing are Phase 10.
 
 ### Behaviour facts
 
@@ -94,10 +96,11 @@ The Waybar config is the source for every row except the bar drag, which the own
 | Recording | `/proc` scan on the existing 2 s CPU/memory tick: read each pid's `comm`, and only when it starts `gpu-screen-rec` read `cmdline` for `gpu-screen-recorder` (same process as the owner's `pgrep -f`); skip obar's own pid. `󰻂` in `#6b3a3a` right edge 14 px left of nix; absent when idle. Left-click runs `~/Scripts/screenrecord` once in a goroutine; no right-click, scroll or TUI, and no animation |
 | Bar drag | Left press on empty background arms a gesture; a 200 ms hold or 4 px of Manhattan movement starts it, and an earlier release is a plain click (nothing happens on empty background). The candidate edge is `origin + surface Y < output height / 2 ? top : bottom`, recomputed on motion and again on release, so a mid-screen release still snaps to the nearest edge. Module presses keep acting on press; the workspace cells, the whole right-side chain and the battery, volume and recording hit boxes never arm a drag. Painting pauses for the gesture so no commit can make the compositor re-pick the pointer target; release hides the ghost and re-anchors every bar with one `set_anchor` + commit. Escape cancels. The ghost is a 28 px layer-top strip with exclusive zone 0 (it moves with other bars' zones but reserves nothing) and an empty input region, created lazily per edge. No animation, no timer, no persistence |
 | Network | `wifi <ssid>` for 802-11-wireless, `eth <ifname>` for 802-3-ethernet, `wifi --` otherwise; connected and ethernet `#d0d0d0`, disconnected or Wi-Fi off `#6b3a3a`; NetworkManager `PrimaryConnection`/`PrimaryConnectionType` from one `GetAll`, AP `Ssid` bytes (first NUL, `Id` fallback) or device `Interface`; `PropertiesChanged` + `StateChanged` + scoped `NameOwnerChanged`, no polling and no timer; no click, scroll or TUI |
+| Media (planned Phase 8) | centred `artist • title`; discover `org.mpris.MediaPlayer2.*` on D-Bus (decide direct discovery vs Waybar's `playerctld` proxy); show the playing player, else the most recently active; hide when stopped or none; max 55 characters, ellipsised to the free centre width; playing `#d0d0d0`, paused `#d0d0d0` at 0.4 opacity; display-only, no click, no animation, no timer; its hit box must never start a bar drag |
 | Clock | one timer to the next minute boundary; logind `PrepareForSleep(false)` refreshes after resume; no per-second tick |
 | Battery | UPower `Percentage` rounded, `bat <n>%`; `#8fa3ad` only for UPower state 1 (charging); `bat --` placeholder; `PropertiesChanged` only, no polling |
-| Volume | `pactl subscribe` filtered to sink/server changes + one `wpctl get-volume @DEFAULT_AUDIO_SINK@` query; `vol <n>%`, `vol muted`, `vol --` placeholder; right-click toggles mute, left-click is reserved for the Phase 10 in-bar volume menu, one wheel notch is 5 %; semibold 11, `#d0d0d0`, no muted colour |
-| Event-driven | battery (UPower + udev), network (NetworkManager D-Bus), MPRIS, volume (PipeWire/Pulse), nix update (inotify), tray, niri workspaces |
+| Volume | `pactl subscribe` filtered to sink/server changes + one `wpctl get-volume @DEFAULT_AUDIO_SINK@` query; `vol <n>%`, `vol muted`, `vol --` placeholder; right-click toggles mute, left-click is reserved for the Phase 10 in-bar volume menu, one wheel notch is 5 % (wheel up is louder); semibold 11, `#d0d0d0`, no muted colour |
+| Event-driven | battery (UPower + udev), network (NetworkManager D-Bus), volume (PipeWire/Pulse), nix update (inotify), niri workspaces; MPRIS (Phase 8) and tray (Phase 9) are planned |
 | Fixed timers | one shared 2 s ticker drives CPU and memory; disk is sampled every 15th tick (30 s); nix 1800 s. CPU/memory/disk have no click action and no TUI. |
 
 Live stack: niri 26.04 with `$NIRI_SOCKET` JSON events; PipeWire 1.6.9 + WirePlumber 0.5.18 (`wpctl`/`pactl`); NetworkManager (no iwd); SNI watcher; UPower 1.91.5; `powerprofilesctl` works.
@@ -105,12 +108,12 @@ Live stack: niri 26.04 with `$NIRI_SOCKET` JSON events; PipeWire 1.6.9 + WirePlu
 ## Layout
 
 Left: workspaces.
-Middle: MPRIS media.
-Right, in this order: recording (only while recording), nix update, cpu, mem, disk, wifi, vol, bat, clock, tray. While idle the dot is absent, so nix is leftmost with no gap.
+Middle: MPRIS media (planned Phase 8).
+Right, in this order: recording (only while recording), nix update, cpu, mem, disk, wifi, vol, bat, clock, tray (planned Phase 9). While idle the dot is absent, so nix is leftmost with no gap.
 
-Only the empty background between the workspace cells and the right-side chain is draggable. MPRIS will need its own hit box added to `Bar.DragAllowed` when it arrives.
+Only the empty background between the workspace cells and the right-side chain is draggable. The Phase 8 media hit box must be added to `Bar.DragAllowed` and must never start a drag.
 
-Popups open against the bar's current edge: an edge change destroys the old menus and recreates them from the new `theme.BarPlacement`, so the battery card follows the bar. `-margin` still describes the gap another bar leaves on the edge obar currently occupies; with Noctalia at the top, a top obar needs its popup margin to account for Noctalia's height.
+Popups open against the bar's inner edge (above a bottom bar, below a top bar): an edge change destroys the old menus and recreates them from the new `theme.BarPlacement`, so the battery card follows the bar. `-margin` is the gap another bar leaves on the edge obar occupies; with Noctalia at the top, use `-margin 30` for the current 30 px Noctalia bar so the popup clears it. If Noctalia's height changes, use that exclusive height.
 
 ### Planned module layout editor
 
@@ -131,6 +134,15 @@ in-memory default matching the current Waybar arrangement. Hidden modules keep
 their slot. The live bar is untouched: module clicks stay press actions and the
 left-hold top/bottom bar drag stays on the bar background, never in the panel.
 
+## Safety and environment
+
+- One niri session only. Never start a nested compositor, a second niri, a headless backend or a second Wayland session for testing. Use the live `$NIRI_SOCKET` and `WAYLAND_DISPLAY` read-only unless the phase says otherwise.
+- Do not run `niri msg action` or change outputs in a way that moves windows or workspaces without asking the owner.
+- Do not toggle or disconnect Wi-Fi while the agent session depends on the connection. Do not change volume or mute during unrelated tests.
+- No TUI or external launcher from any module.
+- Never run `~/Scripts/screenrecord` in an indicator test, and do not repeat the fake-process recording click test that produced a false notification.
+- Do not kill Noctalia. Waybar must not be running while testing.
+
 ## Conventions
 
 - Names say what a thing is: `batteryPercentage`, not `val`. No abbreviations a newcomer would have to guess.
@@ -146,20 +158,21 @@ left-hold top/bottom bar drag stays on the bar background, never in the panel.
 
 ## Branches and commits
 
-- One phase per branch, named `phase-N-short-name` (for example `phase-1-skeleton-workspaces`).
-- Commit on the branch with a plain imperative message.
-- Push the branch with `git push -u origin phase-N-short-name`, then open a pull request: `gh pr create --base main --head phase-N-short-name`.
-- Merge through GitHub with `gh pr merge <number> --merge --delete-branch`, then switch to `main` and `git pull --ff-only`.
+- Phase work uses `phase-N-short-name` (for example `phase-1-skeleton-workspaces`); `feature/`, `fix/` and `docs/` are fine for non-phase work.
+- Never commit directly to `main`. Branch, commit with a plain imperative message, push with `-u`, then `gh pr create --base main --head <branch>`.
+- Merge with `gh pr merge <number> --merge --delete-branch`, then `git switch main` and `git pull --ff-only`.
+- Commit as the owner's configured identity. No generated-by trailers, no assistant/Claude attribution, no co-author lines, no fixup commits in the merged branch.
 - Tag an archived attempt before replacing it, so old work is never lost.
-- No generated-by trailers, no fixup commits in the merged branch.
 
 ## Working with subagents
 
-Agents live in `.opencode/agents/`: `researcher`, `architect`, `implementer`, `reviewer`.
+There are no project-local `.opencode/agents/`; use the harness's `explore` and `general` subagents.
 
-- The main agent orchestrates and keeps its context small. Large reads and reviews go to subagents, and only a short summary comes back.
+- `explore` for large reads, reference repos and fact-finding; only a short summary comes back.
+- `general` for a review pass on the phase diff; give it the diff and this file.
+- If no subagent is available, do the review yourself against the gate and say so in the reply.
 - Delegate one level deep. Subagents do not call other subagents.
-- Every phase ends with `@reviewer` on the diff, then fixes, then docs, then commit.
+- Every phase ends with a review pass on the diff, then fixes, then docs, then commit.
 - One phase per session. Stop at the phase gate and wait for the owner.
 
 ## Commands
@@ -167,14 +180,20 @@ Agents live in `.opencode/agents/`: `researcher`, `architect`, `implementer`, `r
 - Dev shell: `nix develop`
 - Build: `nix develop --command go build -o obar ./cmd/obar`
 - Run: `nix develop --command ./obar`
+- Run on the bottom edge: `nix develop --command ./obar -position bottom`
 - Run on the top edge: `nix develop --command ./obar -position top`
-- Run on the top edge below Noctalia: `nix develop --command ./obar -position top -margin 28`
+- Run on the top edge below Noctalia: `nix develop --command ./obar -position top -margin 30`
 - Restart: `pkill -x obar; nix develop --command ./obar &`
 - Kill: `pkill -x obar`
-- Measure idle: `nix develop --command scripts/measure-idle.sh`
+- Tests: `nix develop --command go test ./...`
+- Race tests: `nix develop --command go test -race ./...`
+- Measure idle: `nix develop --command scripts/measure-idle.sh` (refuses while another obar is live; starts and stops its own bar)
 - Layer check: `niri msg layers`
-- Screenshot eDP bar: `grim -g "0,1052 1920x28" docs/reference/phase1-edp-bar.png`
-- Screenshot HDMI bar: `grim -g "1920,1052 1920x28" ...` (hidden while a fullscreen window covers HDMI)
+- Screenshot bottom eDP bar: `grim -g "0,1052 1920x28" docs/reference/phase1-edp-bar.png`
+- Screenshot bottom HDMI bar: `grim -g "1920,1052 1920x28" ...` (hidden while a fullscreen window covers HDMI)
+- Screenshot top eDP bar: `grim -g "0,0 1920x28" ...`
+- Screenshot top HDMI bar: `grim -g "1920,0 1920x28" ...`
+- After a drag test: restart with the bottom default before screenshots or measurement; a drag leaves the bar on the dragged edge.
 - Conflicting bars: Noctalia is at the top; Waybar must not be running.
 
 Phase 0 evidence is in `docs/research/phase-0-spikes/`.

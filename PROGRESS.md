@@ -2,7 +2,29 @@
 
 ## Status
 
-Phase 7.5 (bar drag): complete. A left-click-hold on empty bar background drags the bar between the bottom and top edges, with a ghost strip at the target edge and Escape to cancel. Phase 8 (MPRIS media) is next, then Phase 9 tray and Phase 10 menus. The module layout editor (10.5) is designed in `docs/decisions/0002-module-layout-editor.md` and is the final feature, after Phase 10 and before Phase 11. A screen-recording dot was added on top of Phase 6 as an extra feature.
+Phases 0-7 are complete: bar and workspaces, clock, battery with the power-profile popup, volume, nix update, CPU/mem/disk and the Wi-Fi label. Extras on top: the screen-recording dot and popup anchoring on either bar edge. Phase 7.5 (bar drag) is complete: a left-click-hold on empty bar background drags the bar between the bottom and top edges, with a ghost strip at the target edge and Escape to cancel. Phase 8 (MPRIS media) is next, then Phase 9 tray, Phase 10 menus, and the module layout editor (10.5, the final feature, designed in `docs/decisions/0002-module-layout-editor.md`). Phase 11 is publish prep and happens only if the owner asks.
+
+## Current state / handoff
+
+Durable handoff for a fresh session; no live PID, RSS or edge belongs here.
+
+- **Phases:** 0-7, the recording dot, popup anchoring on either edge and Phase 7.5 bar drag are complete. Phase 8 MPRIS is next; 9 tray, 10 menus and 10.5 layout editor (last) follow.
+- **Merged:** all PRs through #10 are on `main`; start Phase 8 from a clean `main`.
+- **Modules, left to right:** workspaces on the left; recording (only while active), nix, cpu, mem, disk, wifi, vol, bat, clock on the right; media in the centre and the tray at the right edge are planned (Phases 8 and 9).
+- **Build and run:** `nix develop --command go build -o obar ./cmd/obar`; `nix develop --command ./obar`; restart with `pkill -x obar; nix develop --command ./obar &`.
+- **Tests:** `nix develop --command go test ./...` and `nix develop --command go test -race ./...`.
+- **Idle:** `nix develop --command scripts/measure-idle.sh`; it refuses while another obar is live and starts/stops its own bar, so it leaves no bar running.
+- **Edges:** `-position bottom` is the default, `-position top` anchors at the top, and `-margin N` is the gap another bar leaves on that edge so popups clear it. A top obar under Noctalia needs `-margin 30` (Noctalia's configured bar thickness; re-check if it changes).
+- **Safe testing:** one niri session only; never start a nested compositor, a second niri, a headless backend or a second Wayland session. Do not toggle or disconnect Wi-Fi while the agent session depends on it, do not change volume or mute during unrelated tests, launch no TUI, and never run `~/Scripts/screenrecord` in an indicator test.
+- **Running bar:** a drag test leaves the bar on the dragged edge. Restart a normal bottom bar before screenshots or measurements.
+- **Git:** branch, push, `gh pr create`, then `gh pr merge <n> --merge --delete-branch` and `git pull --ff-only`; never commit to `main`. Commit as the owner's configured identity, with no AI/assistant/Claude attribution or trailers.
+
+### Handoff checklist
+
+1. Read this file, `TODO.md`, then the current phase in `PIPELINE.md`.
+2. `git switch main && git pull --ff-only`, then branch before editing.
+3. Start a normal bottom bar; run `go test ./...` before changing anything.
+4. One phase per session; stop at the phase gate and wait for the owner.
 
 ## Decision log
 
@@ -42,10 +64,10 @@ Newest first. One line each: date, decision, reason.
 - 2026-11-09 - Volume is event-driven: `pactl subscribe` is filtered to `change` events on sinks and the server, and each match queues one `wpctl get-volume @DEFAULT_AUDIO_SINK@` query. No timer and no polling. Reason: PipeWire already emits the change, and a poll would wake an idle bar.
 - 2026-11-09 - One audio worker goroutine runs every `wpctl` call, coalescing queued scroll notches and mute toggles into a single set/query pass, with a 2 s timeout per command; `Close` kills the `pactl subscribe` child and the fatal paths run the same shutdown. Reason: a subprocess must never block the Wayland dispatch, and no child may outlive the bar.
 - 2026-11-09 - Volume sits immediately left of the battery in the right-side order volume → battery → clock, as `vol <n>%`, `vol muted` or `vol --`, semibold 11 px, `#d0d0d0`, 14 px text gap. Muting changes only the text because the owner's Waybar has no muted colour. Reason: matches the reference layout and Waybar's format rules.
-- 2026-11-09 - Right-click toggles mute, left-click spawns `foot -e wiremix`, and one wheel notch changes the volume by 5 %, matching the owner's Waybar actions. Coalesced notches are capped at 20 so a fast spin cannot become an absurd `wpctl` argument. Reason: same actions as the bar being replaced, without adding a menu.
+- 2026-11-09 - Right-click toggles mute and one wheel notch changes the volume by 5 % (wheel up is louder), matching the owner's Waybar actions; left-click is a no-op reserved for the Phase 10 in-bar volume menu, and the earlier `foot -e wiremix` action was dropped under the no-TUI rule. Coalesced notches are capped at 20 so a fast spin cannot become an absurd `wpctl` argument. Reason: same actions as the bar being replaced, without adding a menu.
 - 2026-11-09 - No animation in Phase 4: volume and mute changes repaint the label directly. All Tide-style animation stays in Phase 10. Reason: the phase only asks for the label and actions, and animation must not raise idle cost.
 - 2026-11-09 - Battery draws as `bat <n>%` immediately left of the clock, with `bat --` when no reading exists and `#8fa3ad` only while UPower state is 1 (charging). The hit box adds the module padding around the text. Reason: matches the right-side order and Waybar's colour rule without inventing extra state.
-- 2026-11-09 - First popup is an overlay card anchored above the battery plus a full-output top-layer catcher; outside click, Escape, row select and a second battery click all close it. Surfaces hide and are reused rather than destroyed, and stale pointer/keyboard enter events for dead surfaces are dropped. Reason: destroying a surface under the pointer crashes go-wayland's generated dispatcher.
+- 2026-11-09 - First popup is an overlay card against the bar's inner edge (above the battery on a bottom bar) plus a full-output top-layer catcher; outside click, Escape, row select and a second battery click all close it. Surfaces hide and are reused rather than destroyed, and stale pointer/keyboard enter events for dead surfaces are dropped. Reason: destroying a surface under the pointer crashes go-wayland's generated dispatcher.
 - 2026-11-09 - Profiles come from `powerprofilesctl list/get/set`, called only on open and select, prefetched and cached off the Wayland dispatch path. Reason: a subprocess must never block input; the cache may be one open behind, which the background refresh corrects.
 - 2026-11-09 - No animation in Phase 3: the popup opens raw. All Tide-style animation, rounded corners and morphing stay in Phase 10. Reason: Phase 3 only needs a working first popup, and animation must not raise idle cost.
 - 2026-11-09 - Clock: `%H:%M`, `#d0d0d0`, Inter 11 px weight 600, right inset 8 px (2 px margin + 6 px padding). Reason: matches the Waybar module box; the semibold TTC face is index 12, not face 0.
@@ -70,8 +92,8 @@ Measured after every phase on the real session: idle RSS, idle CPU over 60s, wak
 
 | Phase | RSS idle (MB) | CPU idle (%) | Notes |
 |---|---|---|---|
-| 7.5 (bar drag) | 15.10-17.12 | 0.23 | Measured after two live drags, so both preview strips already exist and are hidden. Two bars + all Phase 7 sources: 14 CPU ticks/60 s, 3777 process-wide context switches, 13 threads; the ticks are still the 2 s recording scan. Each dragged bar keeps up to two hidden preview layer surfaces parked on the Background layer with no buffer. |
-| 7 (wifi label) | 14.28-16.91 | 0.23-0.27 | One bar + clock + UPower battery + volume + nix watch + NetworkManager signals, 13-15 threads, 12 shared libraries, 6,623,968 B (6.624 MB) binary, 52-57 ms first frame. Start→end RSS 14.28→16.91 MB in the 60 s sample; a second run measured 13.57→16.66 MB at 0.23 %, 14 ticks and 13 threads; plateau ~16.9-17.7 MB. The 12-16 CPU ticks/60 s are the recording `/proc` scan on the shared 2 s tick, not the network label, which adds no timer or polling. |
+| 7.5 (bar drag) | 15.10-17.12 | 0.23 | Measured after two live drags, so both preview strips already exist and are hidden. Two bars + all Phase 7 sources: 14 CPU ticks/60 s, 3777 process-wide context switches, 13 threads; the ticks are still the 2 s recording scan. Each dragged bar keeps up to two hidden preview layer surfaces parked on the Background layer with no buffer. The gesture adds no timer: the 200 ms hold is one stopped `time.AfterFunc` per press. |
+| 7 (wifi label) | 14.28-16.91 | 0.23-0.27 | One bar + clock + UPower battery + volume + nix watch + NetworkManager signals, 13-15 threads, 12 shared libraries, 6,623,968 B (6.624 MB) binary, 52-57 ms first frame. Start→end RSS 14.28→16.91 MB in the 60 s sample; a second run measured 13.57→16.66 MB at 0.23 %, 14 ticks and 13 threads; plateau ~16.9-17.7 MB. The 12-16 CPU ticks/60 s are the recording `/proc` scan on the shared 2 s tick (the ticker alone is about 1033 context switches/60 s), not the network label, which adds no timer or polling. |
 | 6 + recording dot | 16.2-16.5 | 0.18-0.25 | One bar + clock + UPower battery + volume + nix watch + the shared 2 s ticker, now with the `/proc` scan. 13-14 threads, 6.591 MB binary, 49.98-51.57 ms first frame. Scan cost 4.1 ms and ~88 KB / 2249 allocations per 2 s (413 processes on this host); 11-15 CPU ticks and 3133-4292 process-wide context switches per 60 s. No new timer: the scan runs inside the existing CPU/memory tick. RSS starts at 13.3-13.6 MB and ends at 16.2-16.5 MB in the 60 s sample. |
 | 6 (cpu/mem/disk) | 14.54 | 0.00 | Two bars + clock + UPower battery + volume + nix watch + one shared 2 s CPU/memory ticker (disk every 30 s), 11 threads, 12 shared libraries, 6.553 MB binary. 0 CPU ticks and ~1033 process-wide context switches/60 s from the ticker; first frame 45.58 ms. 10-minute soak: start 13.17 MB, end/peak ~16.5 MB, plateau after ~6 min (+12 KB over the last 5.5 min), threads settle at 15. |
 | 5 (nix update) | 12.83 | 0.00 | Two bars + clock + UPower battery + volume + the nix inotify watch, 10 threads, 12 shared libraries, 6.51 MB binary. 0 CPU ticks and 79 process-wide context switches/60 s; first frame 45.1 ms. The 30 min day-rollover tick did not fire in the 60 s sample. |
@@ -85,13 +107,15 @@ Measured after every phase on the real session: idle RSS, idle CPU over 60s, wak
 
 - The module layout editor is design-only (`docs/decisions/0002-module-layout-editor.md`): no code, no file and no measurement exist yet, and the bar still uses the hardcoded sections. Nothing is in the performance ledger for it.
 - The dragged edge is not persisted: restarting obar returns the bar to its `-position` edge. That is deliberate (no new config format); a one-token state file is the smallest change if the owner wants it to stick.
-- With Noctalia at the top, a top-anchored obar is pushed below Noctalia by the compositor's exclusive zones, but the battery popup is placed from `-margin` (0 by default) and overlaps the bar by Noctalia's height; launching with `-margin 30` lines the popup up. The bar itself is placed correctly. The smallest full fix is a top-layer popup with exclusive zone 0, which would be a menu change.
+- With Noctalia at the top, the bar itself is placed by the compositor's exclusive zones; a top obar needs `-margin 30` so its popup clears Noctalia's 30 px bar (verified from `noctalia config export`: `[bar.default] thickness = 30`; Noctalia was auto-hidden, so the popup was not re-checked with its bar visible). `-margin` moves only the popup, never the bar. If Noctalia's bar height changes, use that exclusive height; when Noctalia auto-hides it may reserve no gap, so re-check the popup live after changing the Noctalia bar. A top-layer popup with exclusive zone 0 would remove the flag, but that is a menu change.
 - While a drag is active the bar owns exclusive keyboard focus so Escape can cancel; keys typed during those 1-2 s go to obar. Focus returns to none on release or cancel.
 - Each dragged bar keeps two hidden drag-preview surfaces parked on the Background layer, so `niri msg layers` lists them; buffers are freed on hide, and a bar that was never dragged has none.
 - Rotated outputs would pick the wrong edge: the midpoint is `output height / scale` and `wl_output` carries no transform. Both current outputs are normal.
 - The HDMI bar's move could not be seen live because a fullscreen video on that output makes niri suppress layer surfaces; the anchor request is sent to every bar and the surface stays listed in the top layer.
-- The recording dot's click was not exercised this phase because running `~/Scripts/screenrecord` was forbidden; its hit box is unit-tested as a no-drag area and the click path is unchanged from Phase 7.
+- The recording dot's click path exists and was exercised once: it ran the owner's real `~/Scripts/screenrecord`, which produced the false notification described below. Do not repeat that test, and never run the owner's script from an indicator test; the hit box is unit-tested as a no-drag area.
 - Volume right-click mute and scroll were not exercised because changing volume or mute was forbidden; the left-click no-op and the no-drag box were checked, and the sink stayed at 85 % unmuted.
+- Volume left-click is a no-op reserved for the Phase 10 in-bar volume menu; no volume menu exists yet.
+- A live drag leaves the bar on the dragged edge until restart; restart a normal bottom bar before screenshots or idle measurement.
 - The drag gesture was exercised with `zwlr_virtual_pointer` on eDP; the implicit grab it relies on is the seat-level path a physical mouse uses, so the two are the same, but only the virtual pointer was used for the measured runs.
 
 - Live Wi-Fi connect, disconnect and toggle were not exercised: changing the radio state would have dropped the agent's session. The connected label was verified live, but the red `wifi --` disconnected state is unit-tested only.
