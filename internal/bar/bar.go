@@ -17,6 +17,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/system"
 	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/tray"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
@@ -30,6 +31,7 @@ type Clients struct {
 	System  *system.Client
 	Network *network.Client
 	Media   *mpris.Client
+	Tray    *tray.Client
 }
 
 // Bar is one output's bar surface plus the state needed to draw it.
@@ -48,6 +50,7 @@ type Bar struct {
 	system     *system.Client
 	wifi       *network.Client
 	media      *mpris.Client
+	tray       *tray.Client
 
 	// batteryBox and volumeBox pack each hit box's physical left and right
 	// edges. Draw runs on the dispatch goroutine while clicks are handled
@@ -59,6 +62,7 @@ type Bar struct {
 	mediaBox     atomic.Int64
 	workspaceBox atomic.Int64
 	moduleBox    atomic.Int64
+	trayHits     atomic.Pointer[[]tray.Hit]
 
 	// Drag previews are created on the first drag and reused. They are 28 px
 	// layer-top strips with an empty input region, so the bar keeps the pointer
@@ -120,6 +124,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 		system:     clients.System,
 		wifi:       clients.Network,
 		media:      clients.Media,
+		tray:       clients.Tray,
 	}
 	surface.Draw = b.draw
 	surface.OnFirstFrame = onFirstFrame
@@ -152,7 +157,8 @@ func (b *Bar) DragAllowed(x, y int32) bool {
 		containsBox(b.mediaBox.Load(), x, y, b.scale) {
 		return false
 	}
-	return !b.BatteryContains(x, y) && !b.VolumeContains(x, y) && !b.RecordingContains(x, y)
+	return !b.BatteryContains(x, y) && !b.VolumeContains(x, y) &&
+		!b.RecordingContains(x, y) && !b.TrayContains(x, y)
 }
 
 // BeginDrag freezes the bar so no repaint can make the compositor re-pick the
@@ -311,6 +317,31 @@ func (b *Bar) RecordingContains(x, y int32) bool {
 	return containsBox(b.recordingBox.Load(), x, y, b.scale)
 }
 
+// TrayItemAt returns the tray icon under a logical surface coordinate.
+func (b *Bar) TrayItemAt(x, y int32) (tray.Target, bool) {
+	hits := b.trayHits.Load()
+	if hits == nil {
+		return tray.Target{}, false
+	}
+	physicalX, physicalY := x*b.scale, y*b.scale
+	if physicalY < 0 || physicalY >= theme.BarHeight*b.scale {
+		return tray.Target{}, false
+	}
+	for _, hit := range *hits {
+		if physicalX >= hit.Left && physicalX < hit.Right {
+			return hit.Target, true
+		}
+	}
+	return tray.Target{}, false
+}
+
+// TrayContains reports whether a logical surface coordinate is inside a tray
+// icon's click box.
+func (b *Bar) TrayContains(x, y int32) bool {
+	_, ok := b.TrayItemAt(x, y)
+	return ok
+}
+
 func containsBox(packed int64, x, y, scale int32) bool {
 	left, right := unpackBox(packed)
 	if right <= left {
@@ -356,7 +387,14 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 			charging = state == 1
 		}
 	}
-	clockX := modules.DrawClock(canvas, b.faces, scale)
+	var trayEntries []tray.Entry
+	if b.tray != nil {
+		trayEntries = b.tray.Entries(scale)
+	}
+	trayLeft, trayBoxes := modules.DrawTray(canvas, trayEntries, scale)
+	b.trayHits.Store(&trayBoxes)
+
+	clockX := modules.DrawClock(canvas, b.faces, scale, trayLeft)
 	batteryLeft, batteryRight := modules.DrawBattery(canvas, b.faces, scale, clockX, label, charging)
 	b.batteryBox.Store(packBox(batteryLeft-6*scale, batteryRight+8*scale))
 

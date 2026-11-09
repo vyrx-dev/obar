@@ -26,6 +26,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/system"
 	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/tray"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
@@ -111,6 +112,8 @@ func main() {
 	defer networkClient.Close()
 	mediaClient := mpris.New()
 	defer mediaClient.Close()
+	trayClient := tray.New()
+	defer trayClient.Close()
 
 	pointer, err := wl.NewPointer(client)
 	if err != nil {
@@ -132,6 +135,7 @@ func main() {
 		targetBattery
 		targetVolume
 		targetRecording
+		targetTray
 	)
 	type pointerKind int
 	const (
@@ -339,6 +343,7 @@ func main() {
 			System:  systemClient,
 			Network: networkClient,
 			Media:   mediaClient,
+			Tray:    trayClient,
 		}, onFirstFrame)
 		if err != nil {
 			return fmt.Errorf("bar for output %q: %w", info.DisplayName, err)
@@ -349,6 +354,8 @@ func main() {
 				Press: func(x, y int32, button uint32, pressID uint64) {
 					target := targetElsewhere
 					switch {
+					case b.TrayContains(x, y):
+						target = targetTray
 					case b.RecordingContains(x, y):
 						target = targetRecording
 					case b.BatteryContains(x, y):
@@ -438,6 +445,7 @@ func main() {
 		systemClient.Close()
 		networkClient.Close()
 		mediaClient.Close()
+		trayClient.Close()
 	}
 	exitWithError := func(err error) {
 		log.Printf("obar: %v", err)
@@ -489,6 +497,8 @@ func main() {
 			invalidateAll()
 		case <-mediaClient.Updates():
 			invalidateAll()
+		case <-trayClient.Updates():
+			invalidateAll()
 		case event := <-pointerEvents:
 			switch event.kind {
 			case pointerPress:
@@ -505,6 +515,20 @@ func main() {
 					drag.Cancel()
 				}
 				switch event.target {
+				case targetTray:
+					closeBatteryMenu()
+					target, ok := event.bar.TrayItemAt(event.x, event.y)
+					if !ok {
+						break
+					}
+					switch event.button {
+					case wl.BtnLeft:
+						trayClient.Activate(target, event.x, event.y)
+					case wl.BtnRight:
+						trayClient.ContextMenu(target, event.x, event.y)
+					case wl.BtnMiddle:
+						trayClient.SecondaryActivate(target, event.x, event.y)
+					}
 				case targetRecording:
 					if event.button == wl.BtnLeft {
 						closeBatteryMenu()

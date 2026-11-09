@@ -3,7 +3,10 @@ package render
 // Adapted from wlbar (MIT, Copyright (c) 2026 Daniel Vigh).
 // See ../wl/LICENSE.wlbar.
 
-import "image/color"
+import (
+	"image"
+	"image/color"
+)
 
 // Canvas is a view over the raw ARGB8888 shm buffer bytes.
 type Canvas struct {
@@ -71,6 +74,42 @@ func (c *Canvas) FillRect(x, y, w, h int32, col color.RGBA) {
 			c.Pix[off+1] = byte(sg + uint32(c.Pix[off+1])*inv/255)
 			c.Pix[off+2] = byte(sr + uint32(c.Pix[off+2])*inv/255)
 			c.Pix[off+3] = byte(sa + uint32(c.Pix[off+3])*inv/255)
+		}
+	}
+}
+
+// DrawImage alpha-composites a straight-alpha NRGBA image at x, y, clipped to
+// the canvas. Tray icons are pre-scaled and already at physical pixel size.
+func (c *Canvas) DrawImage(img *image.NRGBA, x, y int32) {
+	if img == nil {
+		return
+	}
+	bounds := img.Bounds()
+	width, height := int32(bounds.Dx()), int32(bounds.Dy())
+	x0 := clampInt32(x, 0, c.W)
+	y0 := clampInt32(y, 0, c.H)
+	x1 := clampInt32(x+width, 0, c.W)
+	y1 := clampInt32(y+height, 0, c.H)
+	if x0 >= x1 || y0 >= y1 {
+		return
+	}
+	stride := int(c.Stride)
+	srcStride := bounds.Dx() * 4
+	for dy := int(y0); dy < int(y1); dy++ {
+		srcRow := img.Pix[(dy-int(y))*srcStride:]
+		dstRow := c.Pix[dy*stride:]
+		for dx := int(x0); dx < int(x1); dx++ {
+			src := srcRow[(dx-int(x))*4:]
+			alpha := uint32(src[3])
+			if alpha == 0 {
+				continue
+			}
+			offset := dx * 4
+			inverse := 255 - alpha
+			dstRow[offset+0] = byte((uint32(src[2])*alpha + uint32(dstRow[offset+0])*inverse) / 255)
+			dstRow[offset+1] = byte((uint32(src[1])*alpha + uint32(dstRow[offset+1])*inverse) / 255)
+			dstRow[offset+2] = byte((uint32(src[0])*alpha + uint32(dstRow[offset+2])*inverse) / 255)
+			dstRow[offset+3] = byte(alpha + uint32(dstRow[offset+3])*inverse/255)
 		}
 	}
 }
