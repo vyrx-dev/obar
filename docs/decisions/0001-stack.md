@@ -107,7 +107,7 @@ Mitigations:
 2. Pin the protocol set and generate it once: compositor, shm, seat, output, layer-shell. No xdg-shell, no EGL.
 3. Keep the idle contract testable: after every phase, measure process-wide context switches and confirm the bar does not redraw. A timer that `waybar-env.md` does not require is a bug.
 4. Build the popup and the row-list menu once in Phase 3 and reuse them; clamp to the output rect there, not in each menu.
-5. Add `wp_fractional_scale_v1` and `wp_viewporter`, and test at 1.25 scale, before publish prep in Phase 13. The spike is scale 1 only.
+5. Add `wp_fractional_scale_v1` and `wp_viewporter`, and test at 1.25 scale, before publish prep in Phase 15. The spike is scale 1 only.
 6. Re-check this decision at the Phase 3 gate, the first popup. If the Wayland layer has blocked a phase, moving to C++ + cairo/Pango is still cheap there; after Phase 6 it is not.
 
 ## What would change this decision

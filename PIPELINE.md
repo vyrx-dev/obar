@@ -112,8 +112,8 @@ Implement the StatusNotifierItem host and watcher (or the minimum the stack need
 ## Phase 10: Interactive menus and animations
 
 Do this one menu at a time. The Tide-style menus are an explicit brief
-requirement, so they stay before the AI usage bar and the layout editor even
-though the editor is the owner's last requested feature.
+requirement, so they stay before the AI usage bar, the wallpaper picker and the
+layout editor, even though the later features are the owner's requested extras.
 
 1. **10.0 Foundation.** `@researcher` re-reads `docs/research/tide-island.md` and proposes the menu list, one line each; the owner confirms or reorders. Put animation durations and easing in one place so every menu feels the same, and reuse the existing row-list card.
 2. **10.1 Wi-Fi.** List networks, mark the current one, connect to known networks, toggle Wi-Fi.
@@ -123,15 +123,17 @@ though the editor is the owner's last requested feature.
 6. **10.5 Tray/dbusmenu.** Render app menus in the bar, not only the app's own popup.
 7. **10.6 CPU, 10.7 memory, 10.8 disk, 10.9 clock calendar.** In-bar cards opened from the module: CPU overall percentage, per-core bars and load average; memory used/total GiB, a usage bar, available and cached; disk `/` used/total and a bar, with optional per-mount rows; clock month grid with a weekday header, a today block and previous/next month. The first three read the existing 2 s CPU/memory sample and the existing 30 s disk sample, refreshed on open or on the existing 2 s tick while open, so they add no timer. Tide has no CPU/memory/disk menu, so use a modified Noctalia/system-panel layout, not Material. The calendar follows Tide's month grid without notes or per-day editing. All cards use the bar-harmonised palette in `AGENTS.md` ("Menu card"): dark neutral, no blue tint, no Material elevation or ripple. Reference: `docs/research/phase-10-menu-references.md`.
 8. **10.10 Remaining owner picks.** Nix update detail, Wi-Fi detail beyond 10.1, clock/timezone, or anything else the owner names.
-9. For each menu: implement, then measure CPU while it animates against the spike baseline, then the common gate.
-10. Keep the idle cost unchanged. An open menu is allowed to cost CPU, a closed one is not.
+9. **10.11 Workspace active-highlight polish.** Follow `docs/decisions/0006-workspace-highlight-motion.md`. The default is option 3: on a workspace switch only, animate the active label's opacity from 0.6 to 1.0 over 120 ms `EaseOutCubic` with a 1 px horizontal settle, so the 16 px cell width and the media centre do not move. Do not animate on every niri burst and never while idle. If the performance ledger must not move, fall back to option 1: a static 16→20 px active block with no animation. Measure after the change and add a ledger row.
+10. For each menu: implement, then measure CPU while it animates against the spike baseline, then the common gate.
+11. Keep the idle cost unchanged. An open menu is allowed to cost CPU, a closed one is not.
 
 ## Phase 11: AI usage bar
 
 Add the optional AI usage module designed in
 `docs/decisions/0003-ai-usage-bar.md`, using the verified research in
-`docs/research/ai-usage-bar.md`. This lands after Phase 10 and before the layout
-editor so the editor can include the module and preserve its setting.
+`docs/research/ai-usage-bar.md`. This lands after Phase 10 and before the
+wallpaper picker and layout editor so the editor can include the module and
+preserve its setting.
 
 Facts to build against:
 
@@ -176,7 +178,7 @@ Build:
    provider logos, no TUI or external launcher.
 4. Persistence: store the choice as `settings.aiProvider` in
    `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`; create it in this phase
-   and let Phase 12 preserve it. With no file, use the `-ai-provider` flag or an
+   and let Phase 13 preserve it. With no file, use the `-ai-provider` flag or an
    in-memory default. Write on a settled selection only, with a temp file plus
    rename. Do not add a second config file.
 5. Privacy and failure: render only numeric/label fields, never raw report JSON,
@@ -193,16 +195,81 @@ Guardrails: never call `detect`, `auth` or `login`, never mutate the CLI's
 and never let a slow CLI block the Wayland dispatch. Do not claim provider
 numbers you did not read from the live report. Common gate.
 
-## Phase 12: Module layout editor (last feature)
+## Phase 12: Wallpaper picker
+
+Follow `docs/decisions/0004-wallpaper-picker.md` and the verified citations in
+`docs/research/phase-12-14-references.md`.
+
+Add an in-bar wallpaper picker opened by middle-click on empty bar background.
+Use the Tide-style selector layout, reimplemented from the published behaviour
+only: Tide is GPL-3.0, so do not copy its QML. The card sits against the bar's
+inner edge, is about 600×230, and shows a horizontal 5-card carousel with 16:9
+previews, the filename under each card, a selected border from the Phase 10 menu
+palette, and wheel/PageUp-PageDown paging. No scrollbar and no search in v1.
+
+Build:
+
+1. Scan incrementally and cancellably over `~/Pictures/Wallpapers` (jpg, jpeg,
+   png, webp, gif, avif, tiff, bmp). Skip non-regular files and symlinks, reject
+   images over 50 MP, and accept that v1 does not read EXIF orientation.
+2. Decode with Go stdlib plus `x/image/webp` and `x/image/bmp`, scale with
+   `x/image/draw`, and generate thumbnails lazily for the visible page only.
+   Cache 16:9 q80 JPEGs at `$XDG_CACHE_HOME/obar/wallpapers/`, keyed by
+   path+mtime+size+WxH. Do not add a thumbnail pass for the whole directory.
+3. Apply with `swaybg`, which is the owner's explicit choice over Noctalia or
+   `swww`. swaybg has no IPC: keep one child per output and, on apply, kill and
+   restart `swaybg -o <connector> -i <path> -m fill`. The picker applies to the
+   output it was opened on, plus an "all outputs" row. Never block the Wayland
+   dispatch on the restart, and log one line on failure.
+4. Resolve the Noctalia wallpaper conflict before claiming success. Noctalia
+   currently draws `noctalia-wallpaper` on both outputs, so swaybg may be hidden
+   underneath or the two may fight. Verify live on the owner's session, then
+   either stop/disable Noctalia's wallpaper layer or document the exact Noctalia
+   setting the owner must change. Do not kill Noctalia and do not claim
+   visibility without the live check.
+5. Failure: a scan, decode, cache or swaybg error shows one error row and logs
+   once; it never takes the bar down. The picker adds no timer and does no work
+   while closed.
+
+Tests: generated images in a temp directory, scan/extension/50 MP/symlink skip,
+cache key and hit/miss, and a fake `swaybg` on a PATH shim checking the per-output
+arguments and restart sequence. Do not apply a real wallpaper in tests. Then the
+common gate, including a live check of the open card and one wallpaper change on
+the owner's session.
+
+## Phase 13: Module layout editor
 
 Follow `docs/decisions/0002-module-layout-editor.md`. Right-click on empty bar
 background opens the checkbox and three-column layout panel; drag rows between
 `left`, `center` and `right`; persist to
-`${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`. Preserve the Phase 11
-`settings.aiProvider` field and include the AI usage module in the panel and the
+`${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`. This is no longer the final
+feature. Preserve both the Phase 11 `settings.aiProvider` field and the Phase 14
+`settings.iconModules` field, and include the AI usage module in the panel and the
 default right chain. Do not change the existing press-only module actions or the
 bar drag. Common gate.
 
-## Phase 13: Publish prep (only if the owner asks)
+## Phase 14: Icon/text toggle (last feature)
 
-README with screenshot, install and build instructions, dependency list, a short CONTRIBUTING, the license the owner chooses. Final idle and memory comparison against the owner's Waybar. Check the dev shell and build on a clean checkout.
+Follow `docs/decisions/0005-icon-text-toggle.md`. Middle-click only inside the
+cpu, memory, disk, wifi, volume and battery module boxes toggles that module
+between its current text and a Nerd Font glyph; a second middle-click returns it
+to text. No other module gains middle-click, and the empty background keeps its
+Phase 12 wallpaper trigger. Add six separate per-module hit boxes so the trigger
+cannot leak into the rest of the right chain.
+
+Draw the glyphs through the existing CaskaydiaCove Nerd Font fallback at 12 px:
+cpu `U+F061A`, memory `U+F035B`, disk `U+F1C0`, wifi `U+F1EB`, volume `U+F057E`
+(mute `U+F075F`), battery `U+F244` (charging `U+F0E7`). Verify each codepoint
+exists in the installed font before implementation. Centre each glyph by measure
+and recompute the 14 px gap so the right chain does not jump.
+
+Persist the icon state as `settings.iconModules` in the same `layout.json`,
+default `[]` = text, and preserve `settings.aiProvider`. Do not add a second
+config file. Left-click, right-click, wheel, the volume 5 % step and the bar drag
+keep their existing behaviour. Tests cover the six boxes, six-module isolation,
+glyph presence, width/gap, persistence and reload. Common gate.
+
+## Phase 15: Publish prep (only if the owner asks)
+
+README with screenshot, install and build instructions, dependency list, a short
+CONTRIBUTING, the license the owner chooses. Final idle and memory comparison against the owner's Waybar. Check the dev shell and build on a clean checkout.

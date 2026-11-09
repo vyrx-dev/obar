@@ -26,8 +26,9 @@
   - [ ] 10.7 Memory menu: used/total GiB, usage bar, available and cached; existing 2 s sample, no new timer
   - [ ] 10.8 Disk menu: `/` used/total and a usage bar, optional per-mount rows from the existing 30 s sample
   - [ ] 10.9 Clock calendar popup: month grid, weekday header, today block, previous/next month; no Material look, no notes
-  - Reference: `docs/research/phase-10-menu-references.md` for the Tide calendar, Noctalia stats/calendar, palette and motion findings behind 10.6-10.9
   - [ ] 10.10 Remaining owner picks: nix update detail (if wanted), Wi-Fi detail beyond 10.1, clock/timezone; nothing else until the owner names it
+  - [ ] 10.11 Workspace active-highlight polish: option 3, label opacity 0.6→1.0 over 120 ms `EaseOutCubic` plus a 1 px horizontal settle on a switch only, with no layout shift and no idle animation; fallback option 1, a static 16→20 px active block if the performance ledger must not move
+  - Reference: `docs/research/phase-10-menu-references.md` for the Tide calendar, Noctalia stats/calendar, palette and motion findings behind 10.6-10.9, and `docs/research/phase-12-14-references.md` for the workspace-motion facts behind 10.11
 - [ ] 11. AI usage bar: in-bar label and a click card with usage and providers tabs
   - [ ] 11.1 Client/JSON: `internal/aiusage` shells out to `ai-usagebar usage --json` and `ai-usagebar vendors --json`; ~30 s timeout, placeholders, no new Go dependency, no HTTP/OAuth
   - [ ] 11.2 Bar label and refresh: `ocg 25%` style label after disk and before wifi, fallback `ai 25%`, critical `#6b3a3a` at >= 92%, placeholder `ai --`; refresh on every 150th 2 s tick (5 min) and once on card open with a 60 s floor
@@ -35,10 +36,26 @@
   - [ ] 11.4 Provider persistence: `settings.aiProvider` in `layout.json`; in-memory and `-ai-provider` fallback when the file is absent
   - [ ] 11.5 Tests: golden JSON fixtures, a fake `ai-usagebar` script on a PATH shim, window classification, percent/remaining, RFC3339/DST resets, countdowns, stale and missing-CLI paths; no network or credentials
   - [ ] 11.6 Docs: finish the decision, research, progress, dependencies and AGENTS entries
-- [ ] 12. Module layout editor (last feature): right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user
-- [ ] 13. Publish prep (only if the owner asks)
+- [ ] 12. Wallpaper picker: Tide-style in-bar carousel, applied with `swaybg` (owner choice)
+  - [ ] 12.1 Scan: incremental, cancellable walk of `~/Pictures/Wallpapers`; jpg/jpeg/png/webp/gif/avif/tiff/bmp; regular files only, no symlinks; reject images over 50 MP; no EXIF orientation in v1
+  - [ ] 12.2 Thumbnails and cache: lazy decode for the visible page only with Go stdlib plus `x/image/webp` and `x/image/bmp`, scale with `x/image/draw`, store 16:9 q80 JPEG previews under `$XDG_CACHE_HOME/obar/wallpapers/` keyed by path+mtime+size+WxH
+  - [ ] 12.3 Carousel: in-bar card against the bar's inner edge, about 600×230, a 5-card horizontal Tide-style layout with 16:9 previews, filename below each card, selected border, wheel/PageUp-PageDown paging, no scrollbar and no search in v1
+  - [ ] 12.4 Apply with `swaybg`: kill and restart one `swaybg -o <connector> -i <path> -m fill` process per output; apply to the output the picker was opened on, plus an "all outputs" row; one error row and one log line on failure
+  - [ ] 12.5 Multi-output: one swaybg process per connector; the picker records the connector it opened on; the all-outputs row restarts every output
+  - [ ] 12.6 Noctalia conflict: verify live whether Noctalia's `noctalia-wallpaper` layer hides or fights swaybg, then stop/disable that layer or document the required Noctalia setting; do not claim it works before the check
+  - [ ] 12.7 Tests: temp-directory scan and cache tests with generated images, extension and 50 MP rejection, symlink skip, cache key and eviction; fake `swaybg` on a PATH shim for arguments and per-output restarts; no real wallpaper applied in tests and no automatic cache eviction in v1
+- [ ] 13. Module layout editor: right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user; preserves `settings.aiProvider` and `settings.iconModules`
+- [ ] 14. Icon/text toggle (very last feature): middle-click only on cpu, memory, disk, wifi, volume and battery toggles those modules between their existing text and a Nerd Font glyph; middle-click again returns to text; persisted as `settings.iconModules` in `layout.json`
+  - [ ] 14.1 Six hit boxes: add separate per-module boxes for cpu, memory, disk, wifi, volume and battery without changing any existing click, wheel, right-click or drag behaviour
+  - [ ] 14.2 Glyphs: cpu `U+F061A`, memory `U+F035B`, disk `U+F1C0`, wifi `U+F1EB`, volume `U+F057E` / mute `U+F075F`, battery `U+F244` / charging `U+F0E7`; draw through the CaskaydiaCove Nerd Font fallback at 12 px, centre by measure and recompute the 14 px gap; verify every codepoint exists in the installed font first
+  - [ ] 14.3 Trigger: middle-click on press only, inside those six module boxes only, and nowhere else; do not add middle-click to workspaces, media, recording, nix, clock, tray or AI usage
+  - [ ] 14.4 Persistence: `settings.iconModules` in the same `layout.json`, default `[]` = text; the layout editor preserves both settings keys; no second config file
+  - [ ] 14.5 Tests: hit boxes, six-module isolation, glyph presence, text/icon width and gap, persistence and reload, and no change to left-click, right-click, wheel or bar drag
+- [ ] 15. Publish prep (only if the owner asks)
 
-Phase 10 stays before the AI usage bar and the layout editor because the Tide-style
-menus are an explicit brief requirement. AI usage (11) comes before the layout
-editor (12) so the editor can include the new module and preserve the provider
-setting; the editor remains the last feature the owner requested.
+Phase 10 stays before the AI usage bar, wallpaper picker and layout editor because
+the Tide-style menus are an explicit brief requirement. AI usage (11) comes before
+the wallpaper picker (12) and the layout editor (13) so the editor can include the
+new module and preserve the provider setting. The icon/text toggle (14) is the very
+last feature because it changes six module hit boxes and the settings file; publish
+prep moves to Phase 15.

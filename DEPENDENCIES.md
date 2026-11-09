@@ -11,6 +11,8 @@ Grouped by what obar needs them for. `[optional]` means the bar still starts and
 
 The repo's `flake.nix` provides all of these: build and test inside `nix develop`. On another distribution install the development packages for the same libraries (`freetype`, `fontconfig`, `wayland`, `wayland-protocols`, `wlr-protocols`, `pkg-config`, `gcc`).
 
+`x/image/webp` and `x/image/bmp` are Go modules used by the planned Phase 12 wallpaper thumbnails, not runtime services: they are compiled into the binary and need no package, daemon or external tool at run time. The same is true of `x/image/draw`.
+
 ## Required at runtime
 
 - A Wayland compositor with `zwlr_layer_shell_v1` (niri, or another wlroots/smithay compositor) and `wl_shm`.
@@ -30,14 +32,15 @@ Nix packages: `upower`, `networkmanager`, `pipewire`, `wireplumber`, `power-prof
 Loaded through fontconfig:
 
 - Inter, weights 400 and 600.
-- CaskaydiaCove Nerd Font, for `❄` (`U+F2DC`, nix update) and `󰻂` (`U+F0EC2`, recording).
+- CaskaydiaCove Nerd Font, for `❄` (`U+F2DC`, nix update), `󰻂` (`U+F0EC2`, recording) and the planned Phase 14 module glyphs (cpu `U+F061A`, memory `U+F035B`, disk `U+F1C0`, wifi `U+F1EB`, volume `U+F057E` / mute `U+F075F`, battery `U+F244` / charging `U+F0E7`).
 
-Nix packages: `inter`, `nerd-fonts.caskaydia-cove`. `[optional]` the Nerd Font fallback is needed only for those two glyphs; without it they render blank and the rest of the bar is unchanged.
+Nix packages: `inter`, `nerd-fonts.caskaydia-cove`. `[optional]` the Nerd Font fallback is needed only for those glyphs; without it they render blank and the rest of the bar is unchanged. The Phase 14 codepoints must be checked against the installed font before implementation.
 
 ## Optional
 
 - `[optional]` NixOS `/etc/nixos/flake.lock` for the nix-update module. Without it the label shows the red `❄  ?`.
 - `[optional]` `gpu-screen-recorder` plus the owner's `~/Scripts/screenrecord` for the recording dot and its left-click. Without them the dot never appears and there is no click action.
+- `[optional]` `swaybg`, for applying wallpapers from the Phase 12 picker. Obar starts one child per output as `swaybg -o <connector> -i <path> -m fill` and kills/restarts it on apply; without `swaybg` the picker still opens but shows one error row and logs once, and the rest of the bar is unchanged. On the owner's machine it lives at `/run/current-system/sw/bin/swaybg`. **Conflict:** Noctalia currently draws `noctalia-wallpaper` on both outputs, so a swaybg wallpaper may be hidden beneath it or the two may fight; Phase 12 must verify this live and either stop/disable the Noctalia wallpaper layer or document the required Noctalia setting. Obar must not kill Noctalia.
 - `[optional]` `ai-usagebar`, the Rust CLI behind the installed Noctalia plugin, for the Phase 11 AI usage bar. obar only shells out to `ai-usagebar usage --json` and `ai-usagebar vendors --json`; it does not read the CLI's config or provider credentials, and it makes no HTTP/OAuth calls itself. Without the CLI the module shows `ai --`. Fresh numbers need the user's existing provider credentials and network access; obar never reads credentials. The CLI's 60 s cache TTL and the 300 s vendor poll floor set the refresh guardrails.
 - `[optional]` An MPRIS player for the centred media label: `mpd` + `mpd-mpris`, a browser while a tab is actually playing, Spotify, or `mpv` + `mpv-mpris`. Without one the label is hidden.
   - obar does not launch or control players; it only reads MPRIS metadata from the session bus.

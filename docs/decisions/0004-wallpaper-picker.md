@@ -1,0 +1,254 @@
+# 0004. Wallpaper picker
+
+| | |
+|---|---|
+| Status | Planned, Phase 12 |
+| Date | 2026-11-09 |
+| Phase | 12, after the AI usage bar in Phase 11 and before the module layout editor in Phase 13 |
+| Inputs | Owner request (2026-11-09), `docs/research/phase-12-14-references.md`, `AGENTS.md` Layout and Conventions, `docs/decisions/0002-module-layout-editor.md` |
+
+## Context
+
+The bar has no wallpaper control. The owner wants a small in-bar picker rather
+than a separate application or a terminal command, opened directly from the bar.
+
+The owner made three choices explicit:
+
+- the selector layout should follow Tide Island's wallpaper picker;
+- the wallpaper is applied with `swaybg`, not Noctalia's wallpaper service and
+  not `swww`;
+- the picker opens on middle-click over empty bar background.
+
+The picker is designed only. This decision records the trigger, the card, the
+scan and cache limits, the apply path, the multi-output behaviour and the known
+Noctalia conflict. No code exists for it yet.
+
+## Decision
+
+Add one in-bar wallpaper picker, opened by middle-click on empty bar background.
+It shows a Tide-style horizontal carousel of preview cards in a card against the
+bar's inner edge and applies the selected file with `swaybg` on the output where
+the picker was opened, or on every output.
+
+Tide's selector layout is reimplemented from its published behaviour. Tide is
+GPL-3.0, so none of its QML, Python or assets are copied into obar.
+
+## Trigger
+
+Middle-click on empty bar background is the only way to open the picker. The
+region is the same one that left-hold drags the bar and right-click opens the
+Phase 13 layout editor: between the workspace cells, the media label and the
+right-side chain, and only where `Bar.DragAllowed` is true and no module box
+contains the point.
+
+Middle-click was chosen over double-click. A middle click is one event with no
+timeout and no timer; double-click needs a 250-350 ms disambiguation window and a
+second timer to tell a single click from a double click. Middle-click also does
+not collide with the existing 200 ms / 4 px left-hold bar drag or the right-click
+layout editor.
+
+Middle-click inside a module box is not part of this feature. Phase 14 gives
+middle-click to cpu, memory, disk, wifi, volume and battery for the icon/text
+toggle; everywhere else, including every other module, middle-click does nothing.
+
+## The card
+
+The picker is an in-bar card, never a TUI, external launcher or separate window.
+It opens against the bar's inner edge (above a bottom bar, below a top bar), the
+same placement and screen clamping as the other Phase 10 cards.
+
+| Element | Value |
+|---|---|
+| Card | about 600×230 px, against the bar's inner edge |
+| Carousel | 5 preview cards in one horizontal row, Tide-style |
+| Preview | 16:9 image, filename below the card, ellipsised if needed |
+| Selected card | a border from the Phase 10 menu palette; Tide's `#60a5fa` blue is not copied, so the card stays dark neutral |
+| Paging | mouse wheel and PageUp/PageDown |
+| Scrollbar | none |
+| Search | none in v1 |
+| Apply row | the open output plus an "all outputs" row |
+
+The card shows no scrollbar because the carousel pages in fixed steps of five.
+Opening the picker does not start a slideshow, a shuffle or a timer.
+
+Tide's measured layout facts are recorded in
+`docs/research/phase-12-14-references.md`: card slot×1.15, 0.58 aspect, 200 ms
+OutCubic scale/opacity, a 2.5 px selected border, five visible and four cached
+cards, and a filename under each card. Obar keeps the layout idea, not Tide's
+colours or animation code.
+
+## Scan
+
+The picker scans `~/Pictures/Wallpapers`, the owner's wallpaper directory. The
+live machine has 446 files / 1.9 GB: png 332, jpg 306, jpeg 5 and webp 2, with
+`green-house.jpg` at 44.3 MB. The scan therefore must be incremental and
+cancellable, not an eager decode of every file.
+
+Accepted extensions: jpg, jpeg, png, webp, gif, avif, tiff and bmp. The extension
+set follows Tide's scanner. Skipped entries:
+
+- non-regular files and symlinks;
+- images whose header reports more than 50 MP;
+- files that fail to decode.
+
+AVIF is in the extension list for compatibility, but Go's standard library has
+no AVIF decoder and this plan adds only `x/image/webp` and `x/image/bmp`. An AVIF
+file may therefore be skipped or reported as a decode failure until a decoder is
+chosen; it must not block the rest of the scan. See the open questions.
+
+The scan runs off the Wayland dispatch path and is cancelled when the card
+closes. It publishes files in stable pages; the card never waits for the whole
+directory before showing its first page. There is no inotify watch and no
+background rescan while the picker is closed.
+
+## Thumbnails and cache
+
+Thumbnails are generated lazily for the visible page only. The picker does not
+derive thumbnails for all 446 files on open.
+
+Decoding uses Go's standard image packages plus `x/image/webp` and `x/image/bmp`.
+Scaling uses `x/image/draw`. There is no rasteriser, no image daemon and no
+external thumbnailer.
+
+Previews are cached as q80 JPEGs under
+`$XDG_CACHE_HOME/obar/wallpapers/`, or the platform config/cache equivalent when
+`XDG_CACHE_HOME` is unset. The cache key contains:
+
+- the absolute source path;
+- the source mtime;
+- the source size;
+- the requested width and height.
+
+A changed source file therefore misses the old entry and is re-rendered. The
+cache holds only thumbnails; the original wallpaper is never modified or copied
+over. An unwritable cache directory degrades to in-memory previews and logs once.
+
+## Apply with swaybg
+
+`swaybg` is the owner's explicit choice. Obar runs one `swaybg` child per output
+and keeps it after the picker closes, so the wallpaper stays up without a daemon
+of obar's own.
+
+`swaybg` has no IPC. To change a wallpaper, obar kills the child for that output
+and starts a new one:
+
+```text
+swaybg -o <connector> -i <path> -m fill
+```
+
+- The picker applies to the connector of the output it was opened on.
+- The "all outputs" row applies the same file to every connected output, one
+  kill/restart per output.
+- The restart runs off the Wayland dispatch path and never blocks input.
+- A missing `swaybg`, a non-zero exit or a failed spawn shows one error row in
+  the card and logs once. It never takes the bar down or stops the picker.
+- Children are terminated on bar shutdown. A stale child from an earlier obar
+  run is not trusted to belong to this process; the phase must identify its own
+  children before killing anything.
+
+There is no slideshow, interval, random rotation or per-output persistence in
+this feature. Applying a wallpaper is a one-shot action.
+
+## Multi-output
+
+The bar already creates one layer surface per output. The picker follows the same
+model: its card opens on the output whose bar received the middle-click, and its
+apply target defaults to that connector. The "all outputs" row iterates the
+outputs the bar currently knows.
+
+If an output is unplugged while a swaybg child is running, the child is not
+re-parented or migrated; the next apply starts a child for the connected outputs.
+Per-output wallpaper memory is not kept across restarts. A future "remember last
+wallpaper per output" would need a settings field and is out of scope here.
+
+## Noctalia conflict and open risk
+
+Noctalia currently draws a `noctalia-wallpaper` background surface on both
+outputs (`niri msg layers`). `swaybg` exists at
+`/run/current-system/sw/bin/swaybg`, but no swaybg, awww or hyprpaper process is
+running.
+
+This is an open risk: swaybg may be hidden underneath Noctalia's background, or
+the two may fight over the output. The owner explicitly wants swaybg, so Phase 12
+must resolve the conflict as part of the feature:
+
+1. Verify visibility live on the owner's session with Noctalia running.
+2. Either stop/disable Noctalia's wallpaper layer, or document the exact Noctalia
+   setting the owner must change.
+3. Do not kill Noctalia. Only the wallpaper layer or its configuration may be
+   changed, and only with the owner's knowledge.
+4. Do not claim the wallpaper works before this check. A card that updates while
+   the screen does not change is a failure, not a success.
+
+## Failure and recovery
+
+| Failure | Behaviour |
+|---|---|
+| Directory missing or unreadable | Empty card with one error row; one log line. |
+| A file fails to decode | Skip it, continue the page, one log line per distinct failure. |
+| Image over 50 MP | Reject before decode, no preview card. |
+| Cache directory unwritable | In-memory previews only, one log line. |
+| `swaybg` missing | One error row and one log line; the picker stays open. |
+| `swaybg` exits non-zero | One error row and one log line; the previous child is gone. |
+| Output disconnected during apply | Skip that output, finish the others, one log line. |
+| Card closed during scan or decode | Cancel the work; no commit after close. |
+
+A failed apply leaves the bar and the picker running. The user can close and
+reopen the card or pick another file.
+
+## Licensing
+
+- Tide Island is GPL-3.0. Its `WallpaperPickerLayer.qml`, embedded Python scanner
+  and assets are not copied. Only the observed layout behaviour is reimplemented.
+- Noctalia is MIT; any adapted Noctalia pattern needs its notice.
+- Tabler icons are MIT, but this feature uses no Tabler assets.
+- CaskaydiaCove Nerd Font is OFL-1.1 and is already a runtime font dependency; the
+  wallpaper picker adds no glyph.
+
+No new font, icon set, image asset or QML/runtime is added.
+
+## Scope boundary
+
+In scope: one directory, one in-bar carousel, apply with swaybg on one output or
+all outputs, lazy thumbnails, one cache, error rows and logs.
+
+Out of scope for v1:
+
+- search, tags, favourites or sorting controls;
+- a scrollbar, grid view or free arrangement;
+- a slideshow, shuffle, interval or random wallpaper;
+- EXIF orientation parsing (a rotated photo may draw sideways; the 4-byte
+  orientation tag can be added later);
+- an AVIF decoder beyond the extension list;
+- copying, editing or deleting the user's wallpaper files;
+- a second config file, per-output wallpaper memory or a wallpaper history;
+- applying through Noctalia, `swww` or any other wallpaper daemon;
+- a TUI, external launcher or separate picker window.
+
+## Open questions
+
+- **Noctalia conflict:** can swaybg be visible while Noctalia still draws its
+  background, or must the owner disable Noctalia's wallpaper layer? Phase 12 must
+  answer this live.
+- **Default selection:** should the picker preselect the wallpaper currently on
+  screen? swaybg has no IPC, so obar cannot ask it which file it is showing; a
+  remembered path would need persistence. Proposed: no preselection in v1, just
+  the first page of files.
+- **AVIF:** accept the extension and skip files that fail, or remove avif from the
+  v1 list until a decoder is chosen? Proposed: keep the list and skip decode
+  failures, without claiming AVIF support.
+- **EXIF orientation:** accept sideways previews in v1, or read the 4-byte
+  orientation tag during the scan? Proposed: accept in v1 and revisit only if the
+  owner hits a rotated file.
+- **Cache growth:** evict by total size, by age, or not at all in v1? Proposed:
+  no automatic eviction; the cache is small JPEGs and lives under the user cache
+  directory, so the owner can delete it.
+
+## References
+
+- `docs/research/phase-12-14-references.md` - Tide and Noctalia citations, live
+  wallpaper counts and the conflict evidence
+- `docs/decisions/0002-module-layout-editor.md` - Phase 13, the next feature
+- `docs/decisions/0003-ai-usage-bar.md` - Phase 11, the preceding feature
+- `AGENTS.md` - layout, gesture regions, menu palette and safety rules
+- `PROGRESS.md` - performance ledger and known issues

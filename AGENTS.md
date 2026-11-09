@@ -45,6 +45,8 @@ internal/menu/            popup surface and the reusable row-list menu
 internal/mpris/           session-bus player discovery, metadata and selection
 internal/aiusage/         planned Phase 11: ai-usagebar CLI client, JSON report
                           and provider selection
+internal/wallpaper/       planned Phase 12: directory scan, thumbnail cache,
+                          carousel data and swaybg apply/restart
 internal/modules/         one file per module: workspaces, clock, battery,
                           volume, nixupdate, cpu, memory, disk, wifi, recording,
                           media (tray Phase 9 is planned)
@@ -114,7 +116,9 @@ The Waybar config is the source for every row except the bar drag, which the own
 | Volume | `pactl subscribe` filtered to sink/server changes + one `wpctl get-volume @DEFAULT_AUDIO_SINK@` query; `vol <n>%`, `vol muted`, `vol --` placeholder; right-click toggles mute, left-click is reserved for the Phase 10 in-bar volume menu, one wheel notch is 5 % (wheel up is louder); semibold 12, `#d0d0d0`, no muted colour |
 | Event-driven | battery (UPower + udev), network (NetworkManager D-Bus), volume (PipeWire/Pulse), nix update (inotify), niri workspaces, MPRIS (session-bus names and properties); tray (Phase 9) is planned |
 | Fixed timers | one shared 2 s ticker drives CPU and memory; disk is sampled every 15th tick (30 s); nix 1800 s. CPU/memory/disk have no click action and no TUI. |
-| Menus (planned Phase 10) | in-bar cards only, never a TUI or external launcher; Wi-Fi, volume, battery polish, optional media, tray/dbusmenu, then CPU, memory, disk and clock calendar; CPU/memory/disk refresh on open or on the existing 2 s tick while the card is open, so a closed menu adds no timer; palette and the no-Material rule are in the Menu card row above |
+| Menus (planned Phase 10) | in-bar cards only, never a TUI or external launcher; Wi-Fi, volume, battery polish, optional media, tray/dbusmenu, then CPU, memory, disk and clock calendar; CPU/memory/disk refresh on open or on the existing 2 s tick while the card is open, so a closed menu adds no timer; palette and the no-Material rule are in the Menu card row above. 10.11 adds the workspace active-highlight polish: option 3, label opacity 0.6→1.0 over 120 ms `EaseOutCubic` plus a 1 px horizontal settle on a switch, with no layout shift and no idle animation; option 1, a static 16→20 px active block, is the fallback |
+| Wallpaper picker (planned Phase 12) | middle-click on empty bar background opens an in-bar Tide-style 5-card carousel against the bar's inner edge, about 600×230, 16:9 previews, filename under each card, selected border, wheel/PageUp-PageDown paging, no scrollbar and no search in v1; applies with `swaybg` (owner choice), one process per output via `swaybg -o <connector> -i <path> -m fill`, kill/restart on apply, open-output plus an "all outputs" row; incremental cancellable scan, lazy visible-page thumbnails, q80 JPEG cache at `$XDG_CACHE_HOME/obar/wallpapers/` keyed by path+mtime+size+WxH; Noctalia's wallpaper layer conflict is an open risk, never claim visibility without a live check |
+| Icon/text toggle (planned Phase 14) | middle-click on press only inside the cpu, memory, disk, wifi, volume and battery module boxes toggles that module between its existing text and a Nerd Font glyph; a second middle-click returns it to text; no other module gains middle-click; persists as `settings.iconModules` in `layout.json`, default `[]` = text; left-click, right-click, wheel and the bar drag are unchanged |
 
 Live stack: niri 26.04 with `$NIRI_SOCKET` JSON events; PipeWire 1.6.9 + WirePlumber 0.5.18 (`wpctl`/`pactl`); NetworkManager (no iwd); SNI watcher; UPower 1.91.5; `powerprofilesctl` works.
 
@@ -124,14 +128,16 @@ Left: workspaces.
 Middle: MPRIS media.
 Right, in this order: recording (only while recording), nix update, cpu, mem, disk, AI usage (planned Phase 11), wifi, vol, bat, clock, tray (planned Phase 9). While idle the dot is absent, so nix is leftmost with no gap.
 
-Only the empty background between the workspace cells, the media label and the right-side chain is draggable. The media hit box is part of `Bar.DragAllowed` and never starts a drag.
+Only the empty background between the workspace cells, the media label and the right-side chain is draggable, and only there do the other empty-background gestures apply: left-hold drags the bar, right-click opens the Phase 13 layout editor, and middle-click opens the Phase 12 wallpaper picker. Middle-click inside the cpu, memory, disk, wifi, volume or battery module boxes toggles that module's text/icon state (Phase 14); middle-click on any other module or region does nothing. The media hit box is part of `Bar.DragAllowed` and never starts a drag.
+
+When icon/text mode is on, those six modules draw their glyph in place of their text in the same right-chain slot; no other module changes, and the other modules keep their order.
 
 Popups open against the bar's inner edge (above a bottom bar, below a top bar): an edge change destroys the old menus and recreates them from the new `theme.BarPlacement`, so the battery card follows the bar. `-margin` is the gap another bar leaves on the edge obar occupies; with Noctalia at the top, use `-margin 30` for the current 30 px Noctalia bar so the popup clears it. If Noctalia's height changes, use that exclusive height.
 
 ### Planned AI usage bar
 
-Phase 11, after the per-menu work in Phase 10 and before the layout editor, adds
-an optional AI usage module designed in
+Phase 11, after the per-menu work in Phase 10 and before the wallpaper picker and
+the layout editor, adds an optional AI usage module designed in
 `docs/decisions/0003-ai-usage-bar.md`. It shells out to the external
 `ai-usagebar` CLI (`usage --json` and `vendors --json`) with no HTTP, OAuth or
 credential reading in Go, shows the selected provider's primary percent after
@@ -143,10 +149,36 @@ Without the CLI the label shows `ai --` and the module logs once. It reuses the
 existing 2 s tick every 150th tick (5 minutes), plus one refresh on card open with
 a 60 s floor.
 
+### Planned wallpaper picker
+
+Phase 12, after the AI usage bar in Phase 11, adds the wallpaper picker designed
+in `docs/decisions/0004-wallpaper-picker.md`. Middle-click on empty bar
+background opens a Tide-style 5-card carousel in an in-bar card against the bar's
+inner edge, about 600×230, with 16:9 previews, the filename under each card, a
+selected border from the Phase 10 menu palette, and wheel/PageUp-PageDown paging;
+there is no scrollbar and no search in v1. The scan is incremental and
+cancellable over `~/Pictures/Wallpapers` (jpg, jpeg, png, webp, gif, avif, tiff,
+bmp), skips symlinks and non-regular files, and rejects images over 50 MP.
+Thumbnails are decoded lazily for the visible page only with Go stdlib plus
+`x/image/webp` and `x/image/bmp`, scaled with `x/image/draw`, and cached as q80
+JPEGs at `$XDG_CACHE_HOME/obar/wallpapers/` keyed by path+mtime+size+WxH. v1 does
+not read EXIF orientation.
+
+Apply with `swaybg`, the owner's explicit choice over Noctalia or `swww`. swaybg
+has no IPC, so obar keeps one child per output and kills/restarts
+`swaybg -o <connector> -i <path> -m fill` on apply; the picker applies to the
+output it opened on, plus an "all outputs" row. Noctalia currently draws
+`noctalia-wallpaper` on both outputs, so swaybg may be hidden underneath or the
+two may fight. Phase 12 must verify visibility live and either stop/disable
+Noctalia's wallpaper layer or document the required Noctalia setting; it must not
+claim the wallpaper is visible before that check, and must not kill Noctalia.
+
 ### Planned module layout editor
 
-The last feature (Phase 12, after the AI usage bar in Phase 11) is the module
-layout editor in `docs/decisions/0002-module-layout-editor.md`. Right-click on empty bar
+The module layout editor is Phase 13, after the AI usage bar in Phase 11 and the
+wallpaper picker in Phase 12. It is no longer the final feature: the icon/text
+toggle in Phase 14 is. It is designed in
+`docs/decisions/0002-module-layout-editor.md`. Right-click on empty bar
 background opens a panel with one checkbox row per module and three columns
 (`left`, `center`, `right`). Click-hold a row's label and drag it between the
 columns; while holding, all three drop lanes highlight and a 2 px insertion
@@ -161,7 +193,28 @@ enabled, section, order) once at startup and on each settled change, with the
 in-memory default matching the current Waybar arrangement. Hidden modules keep
 their slot. The live bar is untouched: module clicks stay press actions and the
 left-hold top/bottom bar drag stays on the bar background, never in the panel.
-It preserves the Phase 11 `settings.aiProvider` field when it rewrites the file.
+It preserves both the Phase 11 `settings.aiProvider` field and the Phase 14
+`settings.iconModules` field when it rewrites the file.
+
+### Planned icon/text toggle
+
+The icon/text toggle is Phase 14, the very last feature, designed in
+`docs/decisions/0005-icon-text-toggle.md`. Middle-click on press only inside the
+cpu, memory, disk, wifi, volume and battery module boxes toggles that module
+between its existing text and a Nerd Font glyph; a second middle-click returns it
+to text. No other module gains middle-click: workspaces, media, recording, nix,
+clock, tray and AI usage keep their current behaviour. The empty-background
+middle-click stays the Phase 12 wallpaper trigger.
+
+Glyphs come from the existing CaskaydiaCove Nerd Font fallback at the same 12 px
+size: cpu `U+F061A` (chip), memory `U+F035B`, disk `U+F1C0`, wifi `U+F1EB`,
+volume `U+F057E` (mute `U+F075F`), battery `U+F244` (charging `U+F0E7`). Verify
+each codepoint exists in the installed font before implementing. Draw with the
+same fallback and size as `❄`, centre by measure, and recompute the 14 px gap so
+the right chain does not jump. The state is stored as `settings.iconModules` in
+the same `layout.json`, default `[]` = text; no second config file and no new
+font, rasteriser or image asset. The six hit boxes are separate per-module boxes,
+and left-click, right-click, wheel and the bar drag do not change.
 
 ## Safety and environment
 
@@ -171,6 +224,7 @@ It preserves the Phase 11 `settings.aiProvider` field when it rewrites the file.
 - No TUI or external launcher from any module.
 - Never run `~/Scripts/screenrecord` in an indicator test, and do not repeat the fake-process recording click test that produced a false notification.
 - Do not kill Noctalia. Waybar must not be running while testing.
+- Do not assume a swaybg wallpaper is visible while Noctalia's `noctalia-wallpaper` layer is drawing on the same output. The Phase 12 picker must verify it live, then either stop/disable that layer or document the required Noctalia setting; never claim visibility without the check. swaybg is optional and its absence must leave the bar running with one error row.
 
 ## Conventions
 
@@ -182,14 +236,14 @@ It preserves the Phase 11 `settings.aiProvider` field when it rewrites the file.
 - Shelling out is fine for one-shot actions (`powerprofilesctl set ...`). Never in a polling loop.
 - A failing module shows a placeholder and logs once. It never takes the bar down.
 - New dependency: add a line to the decision log in `PROGRESS.md` saying why.
-- Scope: only what the brief asks. No extra modules, settings systems, plugin APIs or config formats. The one config exception is the module layout file in `docs/decisions/0002-module-layout-editor.md`, which also stores `settings.aiProvider` for the Phase 11 AI usage bar; no second config file is added.
-- Commits: one per finished phase, plain imperative message. No generated-by trailers. Use the branch workflow below.
+- Scope: only what the brief asks. No extra modules, settings systems, plugin APIs or config formats. The one config exception is the module layout file in `docs/decisions/0002-module-layout-editor.md`, which also stores `settings.aiProvider` for the Phase 11 AI usage bar and `settings.iconModules` for the Phase 14 icon/text toggle; no second config file is added.
+- Commits: one per finished phase, plain imperative message. No generated-by trailers. Code changes use the branch workflow below; docs-only Markdown changes may be committed directly to `main`.
 
 ## Branches and commits
 
-- Phase work uses `phase-N-short-name` (for example `phase-1-skeleton-workspaces`); `feature/`, `fix/` and `docs/` are fine for non-phase work.
-- Never commit directly to `main`. Branch, commit with a plain imperative message, push with `-u`, then `gh pr create --base main --head <branch>`.
+- Code changes always use a branch and a pull request. Phase work uses `phase-N-short-name` (for example `phase-1-skeleton-workspaces`); `feature/`, `fix/` and `docs/` are fine for non-phase work. Branch, commit with a plain imperative message, push with `-u`, then `gh pr create --base main --head <branch>`.
 - Merge with `gh pr merge <number> --merge --delete-branch`, then `git switch main` and `git pull --ff-only`.
+- Docs-only Markdown changes may be committed directly to `main` and pushed without a PR. Do not mix code into a docs-only commit; if a change touches code, use the branch and PR workflow.
 - Commit as the owner's configured identity. No generated-by trailers, no assistant/Claude attribution, no co-author lines, no fixup commits in the merged branch.
 - Tag an archived attempt before replacing it, so old work is never lost.
 

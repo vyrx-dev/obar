@@ -4,7 +4,7 @@
 |---|---|
 | Status | Planned, Phase 11 |
 | Date | 2026-11-09 |
-| Phase | 11, after the Phase 10 menus and before the module layout editor in Phase 12 |
+| Phase | 11, after the Phase 10 menus and before the wallpaper picker in Phase 12 and the module layout editor in Phase 13 |
 | Inputs | Owner request (2026-11-09), `docs/research/ai-usage-bar.md`, installed Noctalia plugin `felipeartur/ai-usagebar` v2.13.1, `ai-usagebar` CLI 1.47.0, `AGENTS.md` Menu card palette, `docs/decisions/0002-module-layout-editor.md` |
 
 ## Context
@@ -17,7 +17,8 @@ reimplementing provider authentication or vendor HTTP APIs.
 The bar itself must stay lightweight and readable: one short label in the right
 chain, one in-bar card, no TUI, no external launcher and no new timer. The
 provider choice has to survive a restart without adding a second config file.
-The only approved config file is the module layout file that Phase 12 introduces.
+The only approved config file is the module layout file that Phase 13 owns; Phase
+11 creates it to store `settings.aiProvider`.
 
 This decision records the UX, the data contract, the reset and refresh rules, the
 persistence shape and the privacy boundaries. Implementation starts only after
@@ -36,8 +37,8 @@ left-click:
   failing state, and a click that selects and persists a provider.
 
 The chosen provider is stored as `settings.aiProvider` in
-`${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`, the same file the Phase 12
-layout editor owns. Phase 11 creates the field; Phase 12 preserves it.
+`${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`, the same file the Phase 13
+layout editor owns. Phase 11 creates the field; Phase 13 preserves it.
 
 The module is optional. If the CLI is missing, the bar draws `ai --` and the card
 shows a short unavailable state. Neither the module nor its tests read provider
@@ -47,7 +48,7 @@ credentials, call a vendor endpoint, or mutate the CLI's configuration.
 
 ### Bar label
 
-- Placement: right chain after `disk`, before `wifi`. The Phase 12 layout editor
+- Placement: right chain after `disk`, before `wifi`. The Phase 13 layout editor
   can move it like any other module.
 - Text: the selected provider's lowercased `short_name` plus the primary metric
   percent, for example `ocg 25%`. If no provider short name is available, use
@@ -196,7 +197,7 @@ new report arrives, so a slow or unavailable CLI cannot stall a repaint.
 ## Persistence
 
 Path: `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`, the same file and
-`os.UserConfigDir()` rule as the Phase 12 layout editor.
+`os.UserConfigDir()` rule as the Phase 13 layout editor.
 
 Phase 11 adds a top-level `settings` object and owns only
 `settings.aiProvider`:
@@ -212,10 +213,11 @@ Phase 11 adds a top-level `settings` object and owns only
 Rules:
 
 - Phase 11 creates the file if it is absent, with the selected provider and an
-  empty or default module list as appropriate. Phase 12 reads the same file and
+  empty or default module list as appropriate. Phase 13 reads the same file and
   preserves `settings.aiProvider` on every write.
-- Phase 12 owns `modules` and preserves unknown `settings` keys; the two phases
-  do not overwrite each other's fields.
+- Phase 13 owns `modules` and preserves unknown `settings` keys, including
+  `settings.aiProvider` and the Phase 14 `settings.iconModules`; the phases do not
+  overwrite each other's fields.
 - Missing file: use the `-ai-provider` flag if given, otherwise the in-memory
   default for the session; no file is required.
 - Missing `settings` or `settings.aiProvider`: same fallback; do not reject the
@@ -266,7 +268,7 @@ Out of scope, deliberately:
 - polling faster than the 5-minute tick, or a timer while the card is closed;
 - adding providers that the installed CLI does not report.
 
-## Why it comes before the layout editor
+## Why it comes before the wallpaper picker and layout editor
 
 The layout editor must know about the AI usage module: it needs a row in the
 panel, a default slot after `disk`, and it must preserve `settings.aiProvider`
@@ -274,10 +276,11 @@ when it rewrites the file. Landing AI usage first means the editor is written
 once against the final module set and the final file shape, instead of needing a
 follow-up amendment for a module and a settings field.
 
-The editor still remains the last feature because it is a cross-cutting change
-to layout, persistence and input, not another bar module. It also depends on the
-Phase 10 foundation for its panel and palette. Publish prep moves to Phase 13 and
-still happens only if the owner asks.
+The wallpaper picker is Phase 12 because the owner placed it after the AI usage
+bar and before the layout editor. The editor is Phase 13 and is no longer the
+final feature; it depends on the Phase 10 foundation for its panel and palette.
+The icon/text toggle is Phase 14, the last feature, and publish prep moves to
+Phase 15 and still happens only if the owner asks.
 
 ## Open questions
 
@@ -301,7 +304,7 @@ still happens only if the owner asks.
 - **Stale display.** Confirm that showing the last numbers with a stale marker
   is preferable to `ai --` after a failed refresh. The proposal keeps numbers
   visible so a transient vendor error does not blank the bar.
-- **Disabled module.** Should the Phase 12 toggle stop the 5-minute CLI call?
+- **Disabled module.** Should the Phase 13 toggle stop the 5-minute CLI call?
   Proposed yes, because a hidden module should not spend vendor quota or spawn a
   process. The editor's general rule keeps data sources connected; this module
   needs an explicit exception unless the owner prefers the opposite.

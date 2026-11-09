@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| Status | Planned, last feature (after Phase 11 AI usage) |
+| Status | Planned, Phase 13 (no longer the final feature) |
 | Date | 2026-11-09 |
-| Phase | 12, after the AI usage bar in Phase 11, before publish prep in Phase 13 |
-| Inputs | Owner request (2026-11-09), `TODO.md`, `AGENTS.md` Layout and Conventions, the drag decision in `PROGRESS.md`, `docs/decisions/0003-ai-usage-bar.md`, `internal/bar`, `internal/menu`, `internal/theme` |
+| Phase | 13, after the AI usage bar in Phase 11 and the wallpaper picker in Phase 12, before the icon/text toggle in Phase 14 and publish prep in Phase 15 |
+| Inputs | Owner request (2026-11-09), `TODO.md`, `AGENTS.md` Layout and Conventions, the drag decision in `PROGRESS.md`, `docs/decisions/0003-ai-usage-bar.md`, `docs/decisions/0004-wallpaper-picker.md`, `docs/decisions/0005-icon-text-toggle.md`, `internal/bar`, `internal/menu`, `internal/theme` |
 
 ## Context
 
@@ -14,7 +14,9 @@ a fixed right-side chain (recording, nix, cpu, mem, disk, wifi, vol, bat, clock,
 tray). Toggling a module off and choosing what sits where currently means
 editing Go and rebuilding the bar.
 
-The owner wants the last feature to be a per-user layout editor:
+The owner wants a per-user layout editor. It was originally the last feature;
+the owner later moved it to Phase 13, put the wallpaper picker in Phase 12 and
+made the icon/text toggle in Phase 14 the final feature.
 
 - right-click on empty bar background opens a panel that lists every module with
   an on/off toggle;
@@ -188,7 +190,8 @@ Schema, version 1:
 {
   "version": 1,
   "settings": {
-    "aiProvider": "opencode-go"
+    "aiProvider": "opencode-go",
+    "iconModules": ["cpu", "battery"]
   },
   "modules": [
     { "id": "workspaces", "enabled": true, "section": "left",   "order": 0 },
@@ -212,12 +215,14 @@ Schema, version 1:
 That is what preserves a hidden module's place. Sections are fixed; only the
 `section` string and `order` change.
 
-The top-level `settings` object belongs to the Phase 11 AI usage bar, which owns
-`settings.aiProvider`. The editor owns only `modules` and preserves the settings
-object verbatim on every write, including keys it does not understand. A missing
-`settings` object or a missing `aiProvider` is not an error; the AI module falls
-back to its flag or in-memory default, and the editor writes no settings of its
-own.
+The top-level `settings` object is shared by the Phase 11 AI usage bar, which owns
+`settings.aiProvider`, and the Phase 14 icon/text toggle, which owns
+`settings.iconModules`. The editor owns only `modules` and preserves the settings
+object verbatim on every write, including both keys and any key it does not
+understand. A missing `settings` object, a missing `aiProvider` or a missing
+`iconModules` is not an error; the AI module falls back to its flag or in-memory
+default, the icon/text modules stay in text mode, and the editor writes no
+settings of its own.
 
 Write rules:
 
@@ -227,7 +232,7 @@ Write rules:
   crash cannot leave a half-written layout. Ignore and overwrite any stale
   `layout.json.tmp` on the next write.
 - Merge the current `settings` object into the file on every write so a layout
-  change cannot drop `settings.aiProvider`.
+  change cannot drop `settings.aiProvider` or `settings.iconModules`.
 - Create `obar/` on first write with mode 0755; the file is 0644.
 - No watcher on the file: the running bar owns the layout while it runs, and a
   second writer is not a supported case. The file is read once before the first
@@ -238,8 +243,9 @@ Write rules:
 A missing file is not an error. The in-memory default is the current hardcoded
 arrangement, and no file is written until the user toggles or drops something.
 That means a new user's first run creates nothing on disk. The AI usage phase may
-create the file first to store `settings.aiProvider`; the editor still treats a
-missing `modules` array as the default arrangement.
+create the file first to store `settings.aiProvider`, and the icon/text toggle may
+add `settings.iconModules`; the editor still treats a missing `modules` array as
+the default arrangement.
 
 When reading:
 
@@ -329,7 +335,7 @@ the bar's normal `KeyboardNone` state.
 | Duplicate id | First entry wins. |
 | Bad section or order | Per-entry fallback, then stable renumber. |
 | `version` other than 1 | Defaults and one log line, as for a parse failure. |
-| Missing `settings` or `aiProvider` | Treated as empty; the editor preserves it, and the AI module falls back to its flag or in-memory default. |
+| Missing `settings`, `aiProvider` or `iconModules` | Treated as empty; the editor preserves what exists, the AI module falls back to its flag or in-memory default, and the icon/text modules stay in text mode. |
 | `settings` is not an object | Ignored for the editor, one log line; the editor writes only `modules` and leaves the field for a human or the AI module to repair. |
 | Write fails (read-only home, disk full) | One log line, keep the in-memory layout for the session, try again on the next change. No timer, no retry loop. |
 | `layout.json` is a directory or unreadable | Read fails, defaults are used, one log line; writes fail and log once. The path is never deleted or replaced with a directory. |
@@ -389,9 +395,11 @@ Out of scope, deliberately:
 - animations, morphing or Tide-style transitions in the editor;
 - a config file for anything other than this layout.
 
-The feature is the last one. Phase 13 stays publishing prep, and only if the
-owner asks. The AI usage bar is Phase 11 and lands before this editor, so the
-editor includes its module and preserves `settings.aiProvider`.
+This feature is no longer the last one. It is Phase 13; the icon/text toggle in
+Phase 14 is the final feature, and Phase 15 stays publishing prep, only if the
+owner asks. The AI usage bar is Phase 11 and the wallpaper picker is Phase 12, so
+the editor includes the AI module, preserves `settings.aiProvider` and
+`settings.iconModules`, and does not disturb the wallpaper trigger.
 
 ## Open questions
 
@@ -423,6 +431,8 @@ editor includes its module and preserves `settings.aiProvider`.
 - `docs/brief.md` - owner priorities
 - `docs/decisions/0001-stack.md` - no-toolkit, low-cost constraints
 - `docs/decisions/0003-ai-usage-bar.md` - Phase 11 module that adds `settings.aiProvider`
+- `docs/decisions/0004-wallpaper-picker.md` - Phase 12, which adds the empty-background middle-click
+- `docs/decisions/0005-icon-text-toggle.md` - Phase 14, which adds `settings.iconModules`
 - `PROGRESS.md` - bar-drag decisions this feature must not disturb
 - `internal/bar` - section assembly and hit testing
 - `internal/menu` - reusable card, catcher and input routing the panel builds on
