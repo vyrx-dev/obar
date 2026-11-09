@@ -125,19 +125,6 @@ func (c *Client) ToggleMute() {
 	c.signalWorker()
 }
 
-// OpenMixer launches the owner's mixer in a terminal. Its exit status is not a
-// failure: closing the terminal is the normal way to dismiss it.
-func (c *Client) OpenMixer() {
-	go func() {
-		cmd := exec.Command("foot", "-e", "wiremix")
-		if err := cmd.Start(); err != nil {
-			c.logAction("open mixer", err)
-			return
-		}
-		_ = cmd.Wait()
-	}()
-}
-
 // Close stops the subscription and kills its child. It is safe to call twice.
 func (c *Client) Close() {
 	c.closeOnce.Do(func() {

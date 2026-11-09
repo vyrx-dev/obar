@@ -86,7 +86,7 @@ The Phase 3 power-profile popup is intentionally raw: plain rows on a flat card 
 | Nix update | mtime of `/etc/nixos/flake.lock`; prints `8d`; `<7d` ok, `7–13d` warning, `14d+` critical; 1800s interval plus signal 8 |
 | Clock | one timer to the next minute boundary; logind `PrepareForSleep(false)` refreshes after resume; no per-second tick |
 | Battery | UPower `Percentage` rounded, `bat <n>%`; `#8fa3ad` only for UPower state 1 (charging); `bat --` placeholder; `PropertiesChanged` only, no polling |
-| Volume | `pactl subscribe` filtered to sink/server changes + one `wpctl get-volume @DEFAULT_AUDIO_SINK@` query; `vol <n>%`, `vol muted`, `vol --` placeholder; right-click toggles mute, left-click `foot -e wiremix`, one wheel notch is 5 %; semibold 11, `#d0d0d0`, no muted colour |
+| Volume | `pactl subscribe` filtered to sink/server changes + one `wpctl get-volume @DEFAULT_AUDIO_SINK@` query; `vol <n>%`, `vol muted`, `vol --` placeholder; right-click toggles mute, left-click is reserved for the Phase 10 in-bar volume menu, one wheel notch is 5 %; semibold 11, `#d0d0d0`, no muted colour |
 | Event-driven | battery (UPower + udev), network (netlink/NetworkManager), MPRIS, volume (PipeWire/Pulse), tray, niri workspaces |
 | Fixed timers | cpu 2s, memory 2s, network 3s, battery 5s, disk 30s, nix 1800s |
 
@@ -104,6 +104,7 @@ Right, in this order: nix update, cpu, mem, disk, wifi, vol, bat, clock, tray.
 - One file per bar module. Pull shared code out only when a second module needs it.
 - Comments only for the why of something non-obvious. No section banners, no comments restating the code.
 - Event-driven by default: D-Bus signals, compositor events, inotify. Use a timer only where no signal exists (cpu, mem, disk), and never faster than the interval in the owner's Waybar config. An idle bar must not redraw or wake up.
+- No module launches a TUI or external menu; module clicks open in-bar menus (Phase 10).
 - Shelling out is fine for one-shot actions (`powerprofilesctl set ...`). Never in a polling loop.
 - A failing module shows a placeholder and logs once. It never takes the bar down.
 - New dependency: add a line to the decision log in `PROGRESS.md` saying why.

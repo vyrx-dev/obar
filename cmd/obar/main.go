@@ -343,11 +343,7 @@ func main() {
 					handleBatteryClick(click.bar)
 				}
 			case targetVolume:
-				switch click.button {
-				case wl.BtnLeft:
-					closeBatteryMenu()
-					audioClient.OpenMixer()
-				case wl.BtnRight:
+				if click.button == wl.BtnRight {
 					closeBatteryMenu()
 					audioClient.ToggleMute()
 				}

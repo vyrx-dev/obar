@@ -8,6 +8,7 @@ Phase 4 (volume and mute controls): complete. Phase 5 (nix update) is next.
 
 Newest first. One line each: date, decision, reason.
 
+- 2026-11-09 - The owner overrode the Waybar `on-click` actions: no module launches a TUI or external menu. Volume left-click is now a no-op, reserved for the Phase 10 in-bar volume menu; right-click mute and 5 % scroll remain. Reason: module clicks belong to in-bar Tide-style menus, not terminal programs.
 - 2026-11-09 - Volume is event-driven: `pactl subscribe` is filtered to `change` events on sinks and the server, and each match queues one `wpctl get-volume @DEFAULT_AUDIO_SINK@` query. No timer and no polling. Reason: PipeWire already emits the change, and a poll would wake an idle bar.
 - 2026-11-09 - One audio worker goroutine runs every `wpctl` call, coalescing queued scroll notches and mute toggles into a single set/query pass, with a 2 s timeout per command; `Close` kills the `pactl subscribe` child and the fatal paths run the same shutdown. Reason: a subprocess must never block the Wayland dispatch, and no child may outlive the bar.
 - 2026-11-09 - Volume sits immediately left of the battery in the right-side order volume → battery → clock, as `vol <n>%`, `vol muted` or `vol --`, semibold 11 px, `#d0d0d0`, 14 px text gap. Muting changes only the text because the owner's Waybar has no muted colour. Reason: matches the reference layout and Waybar's format rules.
