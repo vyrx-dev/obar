@@ -1,0 +1,32 @@
+package bar
+
+import "testing"
+
+func TestDragAllowedOnlyOnEmptyBackground(t *testing.T) {
+	b := &Bar{scale: 1}
+	b.workspaceBox.Store(packBox(0, 50))
+	b.moduleBox.Store(packBox(1400, 1920))
+	b.batteryBox.Store(packBox(1814, 1869))
+
+	tests := []struct {
+		name string
+		x, y int32
+		want bool
+	}{
+		{"workspace cell", 10, 10, false},
+		{"workspace right edge", 49, 10, false},
+		{"empty centre", 800, 10, true},
+		{"empty just before the right chain", 1399, 10, true},
+		{"right chain starts", 1400, 10, false},
+		{"module label", 1500, 10, false},
+		{"battery hit box", 1840, 10, false},
+		{"clock and right margin", 1900, 10, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := b.DragAllowed(test.x, test.y); got != test.want {
+				t.Fatalf("DragAllowed(%d, %d) = %v, want %v", test.x, test.y, got, test.want)
+			}
+		})
+	}
+}

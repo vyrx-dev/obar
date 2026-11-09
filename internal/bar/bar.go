@@ -3,6 +3,8 @@ package bar
 
 import (
 	"fmt"
+	"log"
+	"sync"
 	"sync/atomic"
 
 	"github.com/vyrx-dev/obar/internal/audio"
@@ -30,6 +32,7 @@ type Clients struct {
 
 // Bar is one output's bar surface plus the state needed to draw it.
 type Bar struct {
+	client     *wl.Client
 	outputName string
 	output     *wl.Output
 	placement  theme.BarPlacement
@@ -50,6 +53,14 @@ type Bar struct {
 	batteryBox   atomic.Int64
 	volumeBox    atomic.Int64
 	recordingBox atomic.Int64
+	workspaceBox atomic.Int64
+	moduleBox    atomic.Int64
+
+	// Drag previews are created on the first drag and reused. They are 28 px
+	// layer-top strips with an empty input region, so the bar keeps the pointer
+	// grab and the compositor places them with the bar's own exclusive zones.
+	dragPreviews       map[theme.BarPosition]*wl.LayerSurface
+	previewFailureOnce sync.Once
 }
 
 func packBox(left, right int32) int64 {
@@ -60,6 +71,13 @@ func unpackBox(packed int64) (left, right int32) {
 	return int32(uint32(packed >> 32)), int32(uint32(packed))
 }
 
+func verticalAnchor(position theme.BarPosition) uint32 {
+	if position == theme.BarTop {
+		return wl.AnchorTop
+	}
+	return wl.AnchorBottom
+}
+
 // New creates and realizes the bar for one output. An empty connector name
 // means the compositor did not advertise wl_output v4; the bar then shows every
 // workspace rather than silently showing none.
@@ -68,14 +86,10 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 	if scale < 1 {
 		scale = 1
 	}
-	verticalAnchor := uint32(wl.AnchorBottom)
-	if placement.Position == theme.BarTop {
-		verticalAnchor = wl.AnchorTop
-	}
 	surface, err := wl.NewLayerSurface(client, wl.SurfaceOptions{
 		Output:        output,
 		Namespace:     "obar",
-		Anchor:        verticalAnchor | wl.AnchorLeft | wl.AnchorRight,
+		Anchor:        verticalAnchor(placement.Position) | wl.AnchorLeft | wl.AnchorRight,
 		Width:         0,
 		Height:        placement.Height,
 		ExclusiveZone: placement.Height,
@@ -88,6 +102,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 	}
 
 	b := &Bar{
+		client:     client,
 		outputName: info.DisplayName,
 		output:     output,
 		placement:  placement,
@@ -115,7 +130,148 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 func (b *Bar) Invalidate() { b.surface.Invalidate() }
 
 // Destroy tears the bar down.
-func (b *Bar) Destroy() { b.surface.Destroy() }
+func (b *Bar) Destroy() {
+	for _, preview := range b.dragPreviews {
+		preview.Destroy()
+	}
+	b.dragPreviews = nil
+	b.surface.Destroy()
+}
+
+// DragAllowed reports whether a press is on empty bar background. Workspace
+// labels, the whole right-side module chain and the module hit boxes do not
+// start a drag.
+func (b *Bar) DragAllowed(x, y int32) bool {
+	if containsBox(b.workspaceBox.Load(), x, y, b.scale) ||
+		containsBox(b.moduleBox.Load(), x, y, b.scale) {
+		return false
+	}
+	return !b.BatteryContains(x, y) && !b.VolumeContains(x, y) && !b.RecordingContains(x, y)
+}
+
+// BeginDrag freezes the bar so no repaint can make the compositor re-pick the
+// pointer target while the drag is in flight. Exclusive keyboard focus lets
+// Escape cancel without changing the bar's normal keyboard mode.
+func (b *Bar) BeginDrag() {
+	b.surface.Pause()
+	b.surface.SetKeyboardInteractivity(wl.KeyboardExclusive)
+}
+
+// EndDrag restores the normal keyboard mode and resumes painting after a drag
+// that did not change the edge.
+func (b *Bar) EndDrag() {
+	b.surface.SetKeyboardInteractivity(wl.KeyboardNone)
+	b.surface.Resume()
+}
+
+// SetPlacement moves this bar to placement's edge with one anchor commit and
+// resumes painting immediately.
+func (b *Bar) SetPlacement(placement theme.BarPlacement) {
+	b.placement = placement
+	b.surface.SetKeyboardInteractivity(wl.KeyboardNone)
+	b.surface.Reanchor(verticalAnchor(placement.Position) | wl.AnchorLeft | wl.AnchorRight)
+}
+
+// ShowDragPreview draws one 28 px strip at edge on this output. The strip has
+// an empty input region so it never takes the implicit pointer grab. Nothing is
+// drawn while edge is the bar's current edge: the bar itself is already there,
+// and the preview only exists to show where it would land. Previews share the
+// bar's layer, so the compositor places them in the same exclusive-zone stack
+// as the bar and a ghost lands exactly where the re-anchored bar will.
+func (b *Bar) ShowDragPreview(edge theme.BarPosition) {
+	if edge == b.placement.Position {
+		b.HideDragPreview()
+		return
+	}
+	preview := b.ensureDragPreview(edge)
+	for position, other := range b.dragPreviews {
+		if position != edge {
+			other.Hide()
+		}
+	}
+	if preview != nil {
+		preview.Show()
+	}
+}
+
+// HideDragPreview unmaps both preview strips and frees their buffers.
+func (b *Bar) HideDragPreview() {
+	for _, preview := range b.dragPreviews {
+		preview.Hide()
+	}
+}
+
+func (b *Bar) ensureDragPreview(edge theme.BarPosition) *wl.LayerSurface {
+	if b.dragPreviews == nil {
+		b.dragPreviews = make(map[theme.BarPosition]*wl.LayerSurface)
+	}
+	if preview := b.dragPreviews[edge]; preview != nil {
+		return preview
+	}
+	// The preview reserves no space but does move with other exclusive zones
+	// (0, not -1), so a ghost at the top lands below Noctalia just like the
+	// re-anchored bar will instead of covering it at the raw screen edge.
+	preview, err := wl.NewLayerSurface(b.client, wl.SurfaceOptions{
+		Output:        b.output,
+		Namespace:     "obar-drag-preview",
+		Anchor:        verticalAnchor(edge) | wl.AnchorLeft | wl.AnchorRight,
+		Width:         0,
+		Height:        b.placement.Height,
+		ExclusiveZone: 0,
+		Layer:         wl.LayerTop,
+		Keyboard:      wl.KeyboardNone,
+		Scale:         b.scale,
+		SingleBuffer:  true,
+		InputNone:     true,
+	})
+	if err != nil {
+		b.previewFailureOnce.Do(func() {
+			log.Printf("obar: drag preview: %v", err)
+		})
+		return nil
+	}
+	preview.Draw = func(pixels []byte, width, height, stride int32, scale int32) {
+		canvas := &render.Canvas{Pix: pixels, W: width, H: height, Stride: stride}
+		canvas.Fill(theme.BarBackground)
+		lineY := int32(0)
+		if edge == theme.BarTop {
+			lineY = height - scale
+		}
+		canvas.FillRect(0, lineY, width, scale, theme.WorkspaceActiveBackground)
+	}
+	if err := preview.Realize(); err != nil {
+		preview.Destroy()
+		b.previewFailureOnce.Do(func() {
+			log.Printf("obar: drag preview: %v", err)
+		})
+		return nil
+	}
+	b.dragPreviews[edge] = preview
+	return preview
+}
+
+// edgeAt maps a surface-local pointer Y to the nearest screen edge. The bar
+// keeps its anchor during a drag, so the surface origin is fixed and the
+// pointer's screen Y is origin plus local Y.
+func (b *Bar) edgeAt(surfaceY int32) theme.BarPosition {
+	info := b.output.Snapshot()
+	height := info.Height / b.scale
+	if height <= 0 {
+		return b.placement.Position
+	}
+	return edgeFor(surfaceY, b.placement, height)
+}
+
+func edgeFor(surfaceY int32, placement theme.BarPlacement, outputHeight int32) theme.BarPosition {
+	origin := int32(0)
+	if placement.Position == theme.BarBottom {
+		origin = outputHeight - placement.Height
+	}
+	if origin+surfaceY < outputHeight/2 {
+		return theme.BarTop
+	}
+	return theme.BarBottom
+}
 
 // LayerSurface exposes the surface for pointer registration.
 func (b *Bar) LayerSurface() *wl.LayerSurface { return b.surface }
@@ -183,7 +339,8 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	} else {
 		workspaces = b.niri.WorkspacesFor(b.outputName)
 	}
-	modules.DrawWorkspaces(canvas, b.faces, workspaces, scale)
+	workspaceRight := modules.DrawWorkspaces(canvas, b.faces, workspaces, scale)
+	b.workspaceBox.Store(packBox(0, workspaceRight))
 
 	label := "bat --"
 	charging := false
@@ -234,4 +391,12 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	} else {
 		b.recordingBox.Store(0)
 	}
+
+	// The whole right chain is a no-drag area, including the gaps between
+	// labels: a 14 px gap is not a reliable drag target.
+	rightChainLeft := nixLeft
+	if recordingRight > recordingLeft {
+		rightChainLeft = recordingLeft
+	}
+	b.moduleBox.Store(packBox(rightChainLeft-6*scale, width))
 }

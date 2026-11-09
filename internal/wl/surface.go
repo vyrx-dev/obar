@@ -56,6 +56,9 @@ type SurfaceOptions struct {
 	// the bar underneath still receives clicks.
 	InputExcludeTop    int32
 	InputExcludeBottom int32
+	// InputNone keeps the whole input region empty. The drag preview uses it so
+	// the overlay never takes the pointer away from the dragged bar.
+	InputNone bool
 }
 
 // LayerSurface is a generic wl_shm layer-shell surface. The bar, popup and
@@ -82,6 +85,11 @@ type LayerSurface struct {
 
 	inputExcludeTop    int32
 	inputExcludeBottom int32
+	inputNone          bool
+
+	// paused stops buffer commits. A bar drag pauses its bar so no repaint can
+	// make the compositor re-pick the pointer target mid-drag.
+	paused bool
 
 	requestedWidth  int32
 	requestedHeight int32
@@ -109,6 +117,7 @@ type LayerSurface struct {
 	// next map needs a fresh configure. needsConfigure tracks that.
 	painted        bool
 	needsConfigure bool
+	layerParked    bool
 }
 
 func NewLayerSurface(c *Client, opts SurfaceOptions) (*LayerSurface, error) {
@@ -156,6 +165,7 @@ func NewLayerSurface(c *Client, opts SurfaceOptions) (*LayerSurface, error) {
 		single:             opts.SingleBuffer,
 		inputExcludeTop:    opts.InputExcludeTop,
 		inputExcludeBottom: opts.InputExcludeBottom,
+		inputNone:          opts.InputNone,
 	}
 
 	if err := wl.SetBufferScale(scale); err != nil {
@@ -337,14 +347,14 @@ func (b *LayerSurface) Invalidate() {
 }
 
 func (b *LayerSurface) paintLocked() {
-	if b.hidden || !b.configured || b.Draw == nil || b.frameCB != nil {
+	if b.paused || b.hidden || !b.configured || b.Draw == nil || b.frameCB != nil {
 		return
 	}
 	b.paint()
 }
 
 func (b *LayerSurface) paint() {
-	if b.hidden || !b.configured || b.Draw == nil {
+	if b.paused || b.hidden || !b.configured || b.Draw == nil {
 		return
 	}
 	buf := b.pickBuffer()
@@ -412,6 +422,53 @@ func (b *LayerSurface) SetMargin(top, right, bottom, left int32) error {
 	return b.layerSurf.SetMargin(top, right, bottom, left)
 }
 
+// Pause stops buffer commits until Resume. Invalidate still marks the surface
+// dirty, so the last frame is refreshed once painting resumes.
+func (b *LayerSurface) Pause() {
+	b.client.WlLock()
+	defer b.client.WlUnlock()
+	b.paused = true
+}
+
+// Resume allows painting again and repaints immediately, which also catches up
+// any Invalidate that arrived while the surface was paused.
+func (b *LayerSurface) Resume() {
+	b.client.WlLock()
+	defer b.client.WlUnlock()
+	b.paused = false
+	b.paintLocked()
+}
+
+// Reanchor changes the layer-shell anchor, commits that state once and paints
+// the unchanged size at the new edge. The compositor only sends a configure for
+// a size change, so the surface must not wait for one before painting again.
+func (b *LayerSurface) Reanchor(anchor uint32) {
+	b.client.WlLock()
+	defer b.client.WlUnlock()
+	if b.layerSurf == nil || b.wlSurface == nil {
+		return
+	}
+	b.anchor = anchor
+	_ = b.layerSurf.SetAnchor(anchor)
+	_ = b.wlSurface.Commit()
+	b.paused = false
+	b.paintLocked()
+}
+
+// SetKeyboardInteractivity changes the layer-surface keyboard mode and commits
+// that state. The bar uses exclusive focus only while a drag is active, so
+// Escape can cancel, then returns to none.
+func (b *LayerSurface) SetKeyboardInteractivity(mode uint32) {
+	b.client.WlLock()
+	defer b.client.WlUnlock()
+	if b.layerSurf == nil || b.wlSurface == nil || b.keyboard == mode {
+		return
+	}
+	b.keyboard = mode
+	_ = b.layerSurf.SetKeyboardInteractivity(mode)
+	_ = b.wlSurface.Commit()
+}
+
 // Show maps the surface again after Hide.
 //
 // Unmapping a painted layer surface discards its role state: the compositor
@@ -434,7 +491,8 @@ func (b *LayerSurface) Show() {
 	b.hidden = false
 	b.dirty = true
 	b.setInputLocked(true)
-	if b.needsConfigure || !b.configured {
+	if b.needsConfigure || !b.configured || b.layerParked {
+		b.layerParked = false
 		b.resendLayerStateLocked()
 		_ = b.wlSurface.Commit()
 		return
@@ -480,6 +538,7 @@ func (b *LayerSurface) Hide() {
 	// with visible layers; Show moves it back before the remap commit.
 	if b.client.Globals.LayerShellVersion >= 2 {
 		_ = b.layerSurf.SetLayer(LayerBackground)
+		b.layerParked = true
 	}
 	if b.frameCB != nil {
 		_ = b.frameCB.Destroy()
@@ -500,7 +559,7 @@ func (b *LayerSurface) setInputLocked(enabled bool) {
 		return
 	}
 	defer region.Destroy()
-	if enabled {
+	if enabled && !b.inputNone {
 		_ = region.Add(0, 0, b.logicalW, b.logicalH)
 		if b.inputExcludeTop > 0 && b.logicalH > b.inputExcludeTop {
 			_ = region.Subtract(0, 0, b.logicalW, b.inputExcludeTop)

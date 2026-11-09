@@ -9,7 +9,7 @@
 - [x] 6. CPU (red at critical), RAM, disk
 - [x] Extra: screen recording dot (left of nix, click runs `~/Scripts/screenrecord`)
 - [x] 7. Wi-Fi label
-- [ ] 7.5 Bar drag top/bottom (requested; research done)
+- [x] 7.5 Bar drag top/bottom (requested; research done)
 - [ ] 8. MPRIS media
 - [ ] 9. System tray
 - [ ] 10. Tide Island-style menus and animations, one menu at a time

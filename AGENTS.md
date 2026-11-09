@@ -36,7 +36,7 @@ internal/clock/           minute-boundary timer and logind resume watch
 internal/nixupdate/       flake.lock mtime, inotify watch, 30 min day tick
 internal/system/          one 2 s ticker for CPU and memory, disk every 30 s
 internal/network/         NetworkManager primary connection and Wi-Fi label events
-internal/bar/             bar layout, module wiring, hit testing
+internal/bar/             bar layout, module wiring, hit testing, drag gesture
 internal/battery/         UPower device snapshot and property signals
 internal/audio/           default-sink volume via wpctl, pactl subscribe events
 internal/powerprofile/    powerprofilesctl list/get/set wrapper
@@ -62,7 +62,7 @@ Measured from `docs/reference/waybar.png` (1949x45 crop of the real screen). The
 |---|---|
 | Font | Inter 11px; weight 600 on modules, 400 on workspace labels. The nix glyph is `U+F2DC` and comes from the CaskaydiaCove Nerd Font fallback at the same weight (600). |
 | Bar background | `#121212`, no visible border or radius |
-| Bar geometry | 28px tall, **bottom edge** by default; `-position top` anchors it to the top instead; `-margin N` records the gap another bar leaves on that edge so popups clear it; layer top, exclusive zone 28, full width per output, no margins |
+| Bar geometry | 28px tall, **bottom edge** by default; `-position top` anchors it to the top instead; `-margin N` records the gap another bar leaves on that edge so popups clear it; layer top, exclusive zone 28, full width per output, no margins. Left-click-hold on empty bar background drags the bar between the bottom and top edges; the choice applies to every output and is not persisted, so `-position` wins on restart. |
 | Module text | `#d0d0d0` |
 | Media text | `#5e5e5e` (dim), centred on the bar; paused = `#d0d0d0` at opacity 0.4 |
 | Nix update text | `#7a8b6e` (muted green) |
@@ -81,7 +81,9 @@ The screenshot's CPU module also shows `79°C`. The brief says no temperature. F
 
 The Phase 3 power-profile popup is intentionally raw: plain rows on a flat card above the battery, no animation. Tide-style animation, rounded corners and morphing are Phase 10.
 
-### Behaviour facts from the Waybar config
+### Behaviour facts
+
+The Waybar config is the source for every row except the bar drag, which the owner requested after the port started.
 
 | Thing | Value |
 |---|---|
@@ -90,6 +92,7 @@ The Phase 3 power-profile popup is intentionally raw: plain rows on a flat card 
 | Disk | `(f_blocks - f_bfree) * 100 / f_blocks` on `/`, floor; 30 s interval (every 15th 2 s tick) |
 | Nix update | mtime of `/etc/nixos/flake.lock`, whole days since (`❄  8d`, two spaces after the glyph); `<7d` ok `#d0d0d0`, `7–13d` warning `#7a8b6e`, `14d+` critical `#6b3a3a`, missing file `❄  ?` critical; inotify on `/etc/nixos` (modify, attrib, close-write, create, moved, delete) plus a 1800s ticker for the day rollover; signals only when the day count or presence changes, no polling and no signal 8 |
 | Recording | `/proc` scan on the existing 2 s CPU/memory tick: read each pid's `comm`, and only when it starts `gpu-screen-rec` read `cmdline` for `gpu-screen-recorder` (same process as the owner's `pgrep -f`); skip obar's own pid. `󰻂` in `#6b3a3a` right edge 14 px left of nix; absent when idle. Left-click runs `~/Scripts/screenrecord` once in a goroutine; no right-click, scroll or TUI, and no animation |
+| Bar drag | Left press on empty background arms a gesture; a 200 ms hold or 4 px of Manhattan movement starts it, and an earlier release is a plain click (nothing happens on empty background). The candidate edge is `origin + surface Y < output height / 2 ? top : bottom`, recomputed on motion and again on release, so a mid-screen release still snaps to the nearest edge. Module presses keep acting on press; the workspace cells, the whole right-side chain and the battery, volume and recording hit boxes never arm a drag. Painting pauses for the gesture so no commit can make the compositor re-pick the pointer target; release hides the ghost and re-anchors every bar with one `set_anchor` + commit. Escape cancels. The ghost is a 28 px layer-top strip with exclusive zone 0 (it moves with other bars' zones but reserves nothing) and an empty input region, created lazily per edge. No animation, no timer, no persistence |
 | Network | `wifi <ssid>` for 802-11-wireless, `eth <ifname>` for 802-3-ethernet, `wifi --` otherwise; connected and ethernet `#d0d0d0`, disconnected or Wi-Fi off `#6b3a3a`; NetworkManager `PrimaryConnection`/`PrimaryConnectionType` from one `GetAll`, AP `Ssid` bytes (first NUL, `Id` fallback) or device `Interface`; `PropertiesChanged` + `StateChanged` + scoped `NameOwnerChanged`, no polling and no timer; no click, scroll or TUI |
 | Clock | one timer to the next minute boundary; logind `PrepareForSleep(false)` refreshes after resume; no per-second tick |
 | Battery | UPower `Percentage` rounded, `bat <n>%`; `#8fa3ad` only for UPower state 1 (charging); `bat --` placeholder; `PropertiesChanged` only, no polling |
@@ -104,6 +107,10 @@ Live stack: niri 26.04 with `$NIRI_SOCKET` JSON events; PipeWire 1.6.9 + WirePlu
 Left: workspaces.
 Middle: MPRIS media.
 Right, in this order: recording (only while recording), nix update, cpu, mem, disk, wifi, vol, bat, clock, tray. While idle the dot is absent, so nix is leftmost with no gap.
+
+Only the empty background between the workspace cells and the right-side chain is draggable. MPRIS will need its own hit box added to `Bar.DragAllowed` when it arrives.
+
+Popups open against the bar's current edge: an edge change destroys the old menus and recreates them from the new `theme.BarPlacement`, so the battery card follows the bar. `-margin` still describes the gap another bar leaves on the edge obar currently occupies; with Noctalia at the top, a top obar needs its popup margin to account for Noctalia's height.
 
 ## Conventions
 

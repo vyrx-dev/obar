@@ -2,12 +2,20 @@
 
 ## Status
 
-Phase 7 (Wi-Fi label): complete. The next requested feature is bar drag between the top and bottom edges (research done); Phase 8 (MPRIS media) follows it. A screen-recording dot was added on top of Phase 6 as an extra feature.
+Phase 7.5 (bar drag): complete. A left-click-hold on empty bar background drags the bar between the bottom and top edges, with a ghost strip at the target edge and Escape to cancel. Phase 8 (MPRIS media) is next. A screen-recording dot was added on top of Phase 6 as an extra feature.
 
 ## Decision log
 
 Newest first. One line each: date, decision, reason.
 
+- 2026-11-09 - Bar drag is left button only and empty background only: a 200 ms hold or 4 px of Manhattan movement starts it, and the workspace cells, the whole right-side chain and the battery, volume and recording boxes never arm it. Module actions stay on press. Reason: the gesture matches Omarchy's and cannot delay or steal an existing module click; moving activation to release would have touched every module.
+- 2026-11-09 - The bar never moves or commits during the gesture: painting pauses at drag start, the candidate edge comes from `origin + surface Y`, and release sends one `set_anchor` per bar. Reason: `wl_pointer` has no grab request, so a commit or re-anchor while the button is held can make the compositor re-pick the pointer target, and moving the 28 px surface would shift its local coordinates. Live niri kept sending motion from y=-605 to y=+1040, far outside the bar, so the implicit grab holds.
+- 2026-11-09 - A re-anchor resumes painting immediately instead of waiting for a configure. Reason: layer-shell only sends a configure when the size changes, and `set_anchor` leaves the size alone; the first implementation waited for one and froze the bar's clock at the first drag (found live with the minute stuck at 10:32).
+- 2026-11-09 - The ghost is a second 28 px layer-top strip with `ExclusiveZone: 0` and an empty input region, created lazily per edge and hidden after the drag. Reason: zone 0 makes the compositor place it in the same exclusive-zone stack as the bar (below Noctalia on the top edge) without reserving space, so it lands exactly where the bar will; the earlier -1 strip covered Noctalia at the raw screen edge.
+- 2026-11-09 - Escape cancels because the bar takes `KeyboardExclusive` only while a gesture is active and returns to `KeyboardNone` on release or cancel. Reason: `wl_keyboard` only delivers keys to the focused surface. Trade-off: keys typed during the 1-2 s gesture go to obar instead of the focused window.
+- 2026-11-09 - The chosen edge is global and in memory only: every output re-anchors together, and a restart returns to `-position`. Reason: Omarchy also keeps one global bar position; Obar has no config format and a state file would invent one. Add persistence only if the owner asks.
+- 2026-11-09 - An edge change destroys and recreates each menu from the new `theme.BarPlacement`, so the battery popup opens on the new edge. Reason: popup placement already flows from the placement and edge changes are rare; live re-anchoring inside the menu would be more code for no visible gain.
+- 2026-11-09 - The gesture adds no timer or polling: the 200 ms hold is one `time.AfterFunc` per press (stopped on release or cancel) and the hidden previews hold no buffer. Reason: the idle CPU and wakeup contract.
 - 2026-11-09 - The Wi-Fi label reads NetworkManager over the system bus: one `Properties.GetAll` snapshot of `PrimaryConnection` and `PrimaryConnectionType`, then the wireless access point's raw `Ssid` bytes (first NUL ends the string, connection `Id` as fallback), or the ethernet device's `Interface`. Reason: the same SSID and interface text as Waybar, from NetworkManager's own state, in two calls at most.
 - 2026-11-09 - `wifi <ssid>` and `eth <ifname>` draw `#d0d0d0`; no primary connection, Wi-Fi off, or any other primary type draw the red `#6b3a3a` `wifi --`. Reason: the owner's Waybar has only wifi, ethernet and disconnected formats, so VPN, mesh and bluetooth primaries use the documented placeholder instead of an invented label.
 - 2026-11-09 - The network label is event-driven: `PropertiesChanged` limited to `PrimaryConnection`, `PrimaryConnectionType`, `WirelessEnabled` and `State`, plus `StateChanged` and a `NameOwnerChanged` scoped to NetworkManager's name. There is no timer, no polling and no netlink socket, and a signal repaints only when the label text changes. Reason: an idle bar must not wake up, and connectivity checks or unrelated properties must not cost a read.
@@ -58,6 +66,7 @@ Measured after every phase on the real session: idle RSS, idle CPU over 60s, wak
 
 | Phase | RSS idle (MB) | CPU idle (%) | Notes |
 |---|---|---|---|
+| 7.5 (bar drag) | 15.10-17.12 | 0.23 | Measured after two live drags, so both preview strips already exist and are hidden. Two bars + all Phase 7 sources: 14 CPU ticks/60 s, 3777 process-wide context switches, 13 threads; the ticks are still the 2 s recording scan. Each dragged bar keeps up to two hidden preview layer surfaces parked on the Background layer with no buffer. |
 | 7 (wifi label) | 14.28-16.91 | 0.23-0.27 | One bar + clock + UPower battery + volume + nix watch + NetworkManager signals, 13-15 threads, 12 shared libraries, 6,623,968 B (6.624 MB) binary, 52-57 ms first frame. Start→end RSS 14.28→16.91 MB in the 60 s sample; a second run measured 13.57→16.66 MB at 0.23 %, 14 ticks and 13 threads; plateau ~16.9-17.7 MB. The 12-16 CPU ticks/60 s are the recording `/proc` scan on the shared 2 s tick, not the network label, which adds no timer or polling. |
 | 6 + recording dot | 16.2-16.5 | 0.18-0.25 | One bar + clock + UPower battery + volume + nix watch + the shared 2 s ticker, now with the `/proc` scan. 13-14 threads, 6.591 MB binary, 49.98-51.57 ms first frame. Scan cost 4.1 ms and ~88 KB / 2249 allocations per 2 s (413 processes on this host); 11-15 CPU ticks and 3133-4292 process-wide context switches per 60 s. No new timer: the scan runs inside the existing CPU/memory tick. RSS starts at 13.3-13.6 MB and ends at 16.2-16.5 MB in the 60 s sample. |
 | 6 (cpu/mem/disk) | 14.54 | 0.00 | Two bars + clock + UPower battery + volume + nix watch + one shared 2 s CPU/memory ticker (disk every 30 s), 11 threads, 12 shared libraries, 6.553 MB binary. 0 CPU ticks and ~1033 process-wide context switches/60 s from the ticker; first frame 45.58 ms. 10-minute soak: start 13.17 MB, end/peak ~16.5 MB, plateau after ~6 min (+12 KB over the last 5.5 min), threads settle at 15. |
@@ -69,6 +78,16 @@ Measured after every phase on the real session: idle RSS, idle CPU over 60s, wak
 | 0 (three-label spike) | 8.27 | 0.00 | Pure-Go spike with one popup, 13.7 ms first frame, 2 process-wide context switches/60 s. Not a full bar. GTK cairo was 58.5-59.3 MB / 108 libs; C++ cairo-Pango was 23.08 MB / 44 libs. |
 
 ## Known issues
+
+- The dragged edge is not persisted: restarting obar returns the bar to its `-position` edge. That is deliberate (no new config format); a one-token state file is the smallest change if the owner wants it to stick.
+- With Noctalia at the top, a top-anchored obar is pushed below Noctalia by the compositor's exclusive zones, but the battery popup is placed from `-margin` (0 by default) and overlaps the bar by Noctalia's height; launching with `-margin 30` lines the popup up. The bar itself is placed correctly. The smallest full fix is a top-layer popup with exclusive zone 0, which would be a menu change.
+- While a drag is active the bar owns exclusive keyboard focus so Escape can cancel; keys typed during those 1-2 s go to obar. Focus returns to none on release or cancel.
+- Each dragged bar keeps two hidden drag-preview surfaces parked on the Background layer, so `niri msg layers` lists them; buffers are freed on hide, and a bar that was never dragged has none.
+- Rotated outputs would pick the wrong edge: the midpoint is `output height / scale` and `wl_output` carries no transform. Both current outputs are normal.
+- The HDMI bar's move could not be seen live because a fullscreen video on that output makes niri suppress layer surfaces; the anchor request is sent to every bar and the surface stays listed in the top layer.
+- The recording dot's click was not exercised this phase because running `~/Scripts/screenrecord` was forbidden; its hit box is unit-tested as a no-drag area and the click path is unchanged from Phase 7.
+- Volume right-click mute and scroll were not exercised because changing volume or mute was forbidden; the left-click no-op and the no-drag box were checked, and the sink stayed at 85 % unmuted.
+- The drag gesture was exercised with `zwlr_virtual_pointer` on eDP; the implicit grab it relies on is the seat-level path a physical mouse uses, so the two are the same, but only the virtual pointer was used for the measured runs.
 
 - Live Wi-Fi connect, disconnect and toggle were not exercised: changing the radio state would have dropped the agent's session. The connected label was verified live, but the red `wifi --` disconnected state is unit-tested only.
 - VPN, mesh and bluetooth primary connections render the red `wifi --` by design, even when Wi-Fi underneath is still up, because the owner's Waybar has no format for those types.
