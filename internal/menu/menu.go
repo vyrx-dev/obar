@@ -331,6 +331,13 @@ func (m *Menu) Open(moduleLeft, moduleWidth int32, header Header, items []Item) 
 		return fmt.Errorf("menu: no items")
 	}
 	fromProgress := m.progressValue()
+	// A menu always opens on its list view; a prompt from a previous open
+	// must never leak into the new card.
+	m.prompt = nil
+	m.promptProgress.Store(1000)
+	if m.popup != nil {
+		m.popup.SetKeyboardInteractivity(wl.KeyboardNone)
+	}
 	m.header, m.items = header, items
 	m.scroll = 0
 	m.actionHover = false
@@ -360,6 +367,12 @@ func (m *Menu) Open(moduleLeft, moduleWidth int32, header Header, items []Item) 
 	}
 
 	m.open = true
+	if fromProgress <= 0 {
+		// A fully transparent first frame can be culled by the compositor and
+		// never get a frame callback; a 4 px sliver is visible and keeps the
+		// morph frame-synced.
+		fromProgress = 0.001
+	}
 	m.catcher.Show()
 	m.popup.Show()
 	contentDelay := time.Duration(0)
@@ -633,7 +646,11 @@ func (m *Menu) startAnimationLocked(popup *wl.LayerSurface, from, to float64, du
 	}
 	m.animMu.Unlock()
 
-	m.progress.Store(int64(from*1000 + 0.5))
+	progressStart := from
+	if progressStart <= 0 {
+		progressStart = 0.001
+	}
+	m.progress.Store(int64(progressStart*1000 + 0.5))
 	m.content.Store(int64(contentFrom*1000 + 0.5))
 	if popup != nil {
 		popup.Invalidate()
@@ -743,7 +760,10 @@ func (m *Menu) startCloseAnimationLocked() {
 			if m.destroyed || m.open || !m.animationCurrent(generation) {
 				return
 			}
+			m.prompt = nil
+			m.promptProgress.Store(1000)
 			if m.popup != nil {
+				m.popup.SetKeyboardInteractivity(wl.KeyboardNone)
 				m.popup.Hide()
 			}
 		})
@@ -940,9 +960,9 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		top = dividerY + border + theme.MenuHeaderGap*scale
 	}
 
-	drawRight := func(text string, baseline int32, colour color.RGBA) {
+	drawRight := func(text string, baseline int32, colour color.RGBA, fade func(color.RGBA) color.RGBA) {
 		textWidth := int32(m.faces.MeasureStringBold(text))
-		canvas.DrawStringBold(m.faces, rightEdge-textWidth, baseline, text, withAlpha(colour))
+		canvas.DrawStringBold(m.faces, rightEdge-textWidth, baseline, text, fade(colour))
 	}
 
 	rowRise := int32((1 - content) * 6 * float64(scale))
@@ -1017,7 +1037,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 
 		if item.Trailing != "" {
 			trailingWidth := int32(m.faces.MeasureStringBold(item.Trailing))
-			drawRight(item.Trailing, labelBaseline, theme.MenuForeground)
+			drawRight(item.Trailing, labelBaseline, theme.MenuForeground, withAlpha)
 			if item.TrailingLock {
 				lock := "\uf023"
 				lockWidth := int32(m.faces.MeasureStringBold(lock))
@@ -1029,7 +1049,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		if item.Detail != "" {
 			canvas.DrawStringBold(m.faces, labelX, detailBaseline, fitText(m.faces, item.Detail, textWidth), withAlpha(detailColour))
 			if item.TrailingDetail != "" {
-				drawRight(item.TrailingDetail, detailBaseline, theme.MenuSecondaryForeground)
+				drawRight(item.TrailingDetail, detailBaseline, theme.MenuSecondaryForeground, withAlpha)
 			}
 		}
 		if item.Inset && item.ActionID != "" {
