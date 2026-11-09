@@ -31,6 +31,13 @@ const (
 	MenuRowHeight  int32 = 28
 	MenuPadding    int32 = 8
 	MenuTextIndent int32 = 12
+
+	// Tray: a 12 px icon with 4 px padding on both sides of the container, so
+	// the last icon ends 4 px from the screen edge. Adjacent icons keep a 4 px
+	// gap.
+	TrayIconSize int32 = 12
+	TrayPadding  int32 = 4
+	TrayIconGap  int32 = 4
 )
 
 var (
@@ -58,4 +65,8 @@ var (
 	// Paused media is the playing colour at the owner's 0.4 CSS opacity, not a
 	// separate solid token. Over #121212 it composites to #5e5e5e.
 	MediaPausedForeground = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0x66}
+
+	// A tray item with no usable image gets a dim block instead of an empty
+	// hole in the right chain.
+	TrayPlaceholderForeground = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
 )
