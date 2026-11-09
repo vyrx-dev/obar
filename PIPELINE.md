@@ -119,6 +119,7 @@ layout editor, even though the later features are the owner's requested extras.
 
 10.0 and 10.1 are complete: the shared card palette, module-origin morph and Wi-Fi card are live.  `@researcher` re-reads `docs/research/tide-island.md` and proposes the menu list, one line each; the owner confirms or reorders. Put animation durations and easing in one place so every menu feels the same, and reuse the existing row-list card.
 2. **10.1 Wi-Fi.** List networks, mark the current one, connect to known networks, toggle Wi-Fi.
+Next: **10.5 tray/dbusmenu** before 10.2 volume, per the owner.
 3. **10.2 Volume.** Default-sink level, mute, current percentage.
 4. **10.3 Battery/power popup polish.** Animate and restyle the existing power-profile card without changing profile selection.
 5. **10.4 Media (optional, owner picks).** Left-click opens a Tide-style media card (track/artist, progress, transport; light, no album-art dependency, reuses the menu card; position refreshes on open or on the existing 2 s tick), and right-click toggles play/pause over MPRIS `PlayPause`, one call rather than a separate pause-only path. The media hit box never starts the bar drag. The Phase 8 label stays display-only until this lands.

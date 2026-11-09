@@ -119,6 +119,7 @@ type Menu struct {
 	popupX      int32
 	hover       int32
 	actionHover bool
+	promptToken uint64
 	prompt      *prompt
 	cardWidth   int32
 	maxHeight   int32
@@ -235,6 +236,7 @@ func (m *Menu) ShowPrompt(rowID, ssid string, onSubmit func(string)) {
 	if !m.open {
 		return
 	}
+	m.promptToken++
 	m.prompt = &prompt{rowID: rowID, ssid: ssid, onSubmit: onSubmit, savedScroll: m.scroll}
 	m.hover = -1
 	m.actionHover = false
@@ -245,6 +247,14 @@ func (m *Menu) ShowPrompt(rowID, ssid string, onSubmit func(string)) {
 		m.popup.Invalidate()
 	}
 	m.startPromptAnimationLocked(0, 1)
+}
+
+// PromptToken identifies the current prompt, so a late activation result for
+// an older network cannot be applied to a new prompt in the same menu.
+func (m *Menu) PromptToken() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.promptToken
 }
 
 // CancelPrompt closes the password prompt without closing the card.
@@ -276,6 +286,7 @@ func (m *Menu) startPromptAnimationLocked(from, to float64) {
 	if m.popup != nil {
 		m.popup.Invalidate()
 	}
+	m.kickWatchdog()
 }
 
 func (m *Menu) finishPromptCollapse() {
@@ -692,6 +703,10 @@ func (m *Menu) frameStep() {
 		m.animMu.Unlock()
 		return
 	}
+	if m.watchdog != nil {
+		m.watchdog.Stop()
+		m.watchdog = nil
+	}
 	m.lastFrame = time.Now()
 	menuActive := current.active
 	menuFinished := false
@@ -744,9 +759,6 @@ func (m *Menu) frameStep() {
 	}
 	if promptAnim.active || promptFinished {
 		m.promptProgress.Store(int64(promptProgress*1000 + 0.5))
-		m.mu.Lock()
-		m.publishDrawStateLocked()
-		m.mu.Unlock()
 	}
 
 	if menuFinished {
@@ -797,12 +809,6 @@ func (m *Menu) watchdogStep() {
 	if stale {
 		m.frameStep()
 	}
-	m.animMu.Lock()
-	active := m.anim.active || m.promptAnim.active
-	if active {
-		m.watchdog = time.AfterFunc(30*time.Millisecond, m.watchdogStep)
-	}
-	m.animMu.Unlock()
 }
 
 func (m *Menu) startCloseAnimationLocked() {
@@ -875,7 +881,6 @@ func (m *Menu) publishDrawStateLocked() {
 			masked += "•"
 		}
 		prompt = &promptDraw{
-			ratio:      m.promptProgressValue(),
 			revealed:   m.prompt.revealed,
 			plain:      string(m.prompt.password),
 			rowID:      m.prompt.rowID,
@@ -930,7 +935,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	}
 	promptRatio := 0.0
 	if state.prompt != nil {
-		promptRatio = state.prompt.ratio
+		promptRatio = m.promptProgressValue()
 		promptHeight := theme.MenuPromptCompactHeight * scale
 		if state.closing {
 			// Unified close: shrink the prompt card back to the module.
