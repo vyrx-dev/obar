@@ -2,12 +2,17 @@
 
 ## Status
 
-Phase 5 (nix update): complete. Phase 6 (CPU, RAM, disk) is next.
+Phase 6 (CPU, RAM, disk): complete. Phase 7 (Wi-Fi label) is next.
 
 ## Decision log
 
 Newest first. One line each: date, decision, reason.
 
+- 2026-11-09 - CPU, memory and disk share one 2 s ticker in `internal/system`; memory refreshes every tick and disk every 15th tick (30 s), so no second timer exists. Reason: matches the Waybar intervals with one wakeup source and no polling loop per module.
+- 2026-11-09 - Readings use Waybar's exact formulas: CPU from the aggregate `/proc/stat` line as `100 * (1 - Δ(idle+iowait)/Δtotal)`, memory as `MemTotal - MemAvailable` in GiB to one decimal, disk as floored `(f_blocks - f_bfree) * 100 / f_blocks` on `/`. Labels are `cpu <n>%`, `mem <n.n>gb`, `disk <n>%` in the right-side order nix → cpu → mem → disk → volume → battery → clock, with 14 px text gaps. Reason: same numbers and spacing as the bar being replaced.
+- 2026-11-09 - CPU turns `#6b3a3a` at >= 92 % and stays `#d0d0d0` below it; the threshold is the owner's Waybar `states.critical`. Reason: matches the reference and keeps a single colour rule.
+- 2026-11-09 - A failed `/proc/stat`, `/proc/meminfo` or `statfs` read logs once and keeps the last good value on screen; the `--` placeholder appears only before the first successful read. Reason: a transient read failure must not blank a live label or take the bar down.
+- 2026-11-09 - 10-minute soak: start 13.17 MB, end/peak ~16.5 MB, plateau after ~6 minutes, +12 KB over the last 5.5 minutes, threads settle at 15. The 2 s ticker explains the ~1033 context switches per 60 s and the heap plateau (two bars × 30 ticks/min), not a leak, and CPU stays 0.00 %. Reason: records the Phase 6 cost and its known source.
 - 2026-11-09 - Nix update stats `/etc/nixos/flake.lock` directly instead of running the owner's last-updated-nix script, and prints whole days as `❄  8d`: `<7` ok `#d0d0d0`, `7–13` warning `#7a8b6e`, `14+` critical `#6b3a3a`, missing file `❄  ?` critical. Reason: same answer with no subprocess in the bar.
 - 2026-11-09 - Nix refresh is inotify on `/etc/nixos` (modify, attrib, close-write, create, moved, delete) plus a 1800 s ticker for the midnight day rollover. Only a changed day count or presence signals a repaint, the watch is re-armed after a directory replacement, and errors log once per distinct failure. Reason: instant refresh on real changes, one timer as a safety net, and an idle bar never wakes.
 - 2026-11-09 - The Nix glyph `U+F2DC` comes from `CaskaydiaCove Nerd Font:weight=semibold`, added to the flake, with two spaces after the glyph to match the owner's format string. Reason: Inter has no private-use glyph, and the semibold fallback keeps the 9 px glyph and 3 px gap of the reference.
@@ -44,6 +49,7 @@ Measured after every phase on the real session: idle RSS, idle CPU over 60s, wak
 
 | Phase | RSS idle (MB) | CPU idle (%) | Notes |
 |---|---|---|---|
+| 6 (cpu/mem/disk) | 14.54 | 0.00 | Two bars + clock + UPower battery + volume + nix watch + one shared 2 s CPU/memory ticker (disk every 30 s), 11 threads, 12 shared libraries, 6.553 MB binary. 0 CPU ticks and ~1033 process-wide context switches/60 s from the ticker; first frame 45.58 ms. 10-minute soak: start 13.17 MB, end/peak ~16.5 MB, plateau after ~6 min (+12 KB over the last 5.5 min), threads settle at 15. |
 | 5 (nix update) | 12.83 | 0.00 | Two bars + clock + UPower battery + volume + the nix inotify watch, 10 threads, 12 shared libraries, 6.51 MB binary. 0 CPU ticks and 79 process-wide context switches/60 s; first frame 45.1 ms. The 30 min day-rollover tick did not fire in the 60 s sample. |
 | 4 (volume) | 12.60 | 0.00 | Two bars + clock + UPower battery + `pactl subscribe` watcher, 10 threads, 12 shared libraries, 6.48 MB binary. 0 CPU ticks and 78 process-wide context switches/60 s (the sleeping `pactl` child accounts for about 60); first frame 34.5 ms. No timer while the subscription is connected. |
 | 3 (battery + popup) | 12.14 | 0.00 | Two bars + clock + UPower battery, 10 threads, 12 shared libraries, 6.42 MB binary. 0 CPU ticks and 79 process-wide context switches/60 s; first frame 28.7 ms. Menu open/close: 10/10 same-point toggles, catcher buffer transient on close. |
@@ -53,6 +59,9 @@ Measured after every phase on the real session: idle RSS, idle CPU over 60s, wak
 
 ## Known issues
 
+- The shared 2 s CPU/memory ticker raises process-wide context switches to about 1033 per 60 s with two bars (30 ticks/min each) and produces the heap plateau at ~16.5 MB; CPU remains 0.00 % and the plateau is flat, so it is timer cost rather than a leak.
+- The CPU critical boundary is unit-tested at exactly 92 %, but a live 92 %+ reading was only observed at 99 %; the red `#6b3a3a` was verified live at that point.
+- `/` on this host is not ZFS, so the disk formula was not exercised against ZFS ARC accounting; it matches `statfs("/")` on the tested filesystem.
 - The 30 minute day-rollover tick did not fire in the 60 s idle sample. Day rollover itself is unit-tested only; the live check changed the file mtime, not the clock.
 - The Nerd Font fallback is required: without `CaskaydiaCove Nerd Font` installed, the Nix glyph renders blank while the day count still shows.
 - The Nix label uses two spaces after the glyph to match the owner's format string, so it differs from the one-space example in older notes.
