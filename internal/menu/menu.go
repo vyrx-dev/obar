@@ -72,6 +72,7 @@ type drawState struct {
 	popupX      int32
 	hover       int32
 	actionHover bool
+	closing     bool
 	prompt      *promptDraw
 }
 
@@ -267,7 +268,7 @@ func (m *Menu) promptProgressValue() float64 {
 
 func (m *Menu) startPromptAnimationLocked(from, to float64) {
 	m.animMu.Lock()
-	m.promptAnim = promptAnimation{active: true, start: time.Now(), from: from, to: to, duration: 140 * time.Millisecond}
+	m.promptAnim = promptAnimation{active: true, start: time.Now(), from: from, to: to, duration: 180 * time.Millisecond}
 	m.animMu.Unlock()
 	m.promptProgress.Store(int64(from*1000 + 0.5))
 	if m.popup != nil {
@@ -809,6 +810,7 @@ func (m *Menu) publishDrawStateLocked() {
 		startWide:   m.startWide,
 		hover:       m.hover,
 		actionHover: m.actionHover,
+		closing:     !m.open,
 		prompt:      prompt,
 	})
 }
@@ -842,24 +844,34 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if card.w <= 0 || card.h <= 0 {
 		return
 	}
+	promptRatio := 0.0
 	if state.prompt != nil {
-		finalHeight := theme.MenuPromptCompactHeight * scale
-		finalY := int32(0)
-		if position == theme.BarBottom {
-			finalY = height - finalHeight
+		promptRatio = state.prompt.ratio
+		promptHeight := theme.MenuPromptCompactHeight * scale
+		if state.closing {
+			// Unified close: shrink the prompt card back to the module.
+			startWidth := state.startWide * scale
+			startX := state.startX * scale
+			startHeight := theme.MenuMorphStartHeight * scale
+			w := int32(math.Round(float64(startWidth) + float64(width-startWidth)*progress))
+			h := int32(math.Round(float64(startHeight) + float64(promptHeight-startHeight)*progress))
+			x := int32(math.Round(float64(startX) * (1 - progress)))
+			y := int32(0)
+			if position == theme.BarBottom {
+				y = height - h
+			}
+			card = rect{x: x, y: y, w: w, h: h}
+		} else {
+			h := int32(math.Round(float64(height)*(1-promptRatio) + float64(promptHeight)*promptRatio))
+			if h < 1 {
+				h = 1
+			}
+			y := int32(0)
+			if position == theme.BarBottom {
+				y = height - h
+			}
+			card = rect{x: 0, y: y, w: width, h: h}
 		}
-		startWidth := state.startWide * scale
-		startX := state.startX * scale
-		startHeight := theme.MenuMorphStartHeight * scale
-		w := int32(math.Round(float64(startWidth) + float64(width-startWidth)*progress))
-		h := int32(math.Round(float64(startHeight) + float64(finalHeight-startHeight)*progress))
-		x := int32(math.Round(float64(startX) * (1 - progress)))
-		y := int32(0)
-		if position == theme.BarBottom {
-			y = height - h
-		}
-		card = rect{x: x, y: y, w: w, h: h}
-		_ = finalY
 	}
 	canvas.SetClip(card.x, card.y, card.w, card.h)
 
@@ -871,8 +883,16 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		col.A = uint8(float64(col.A)*alpha + 0.5)
 		return col
 	}
+	listFade := 1.0
+	if state.prompt != nil {
+		if state.closing {
+			listFade = 0
+		} else {
+			listFade = 1 - promptRatio
+		}
+	}
 	withContent := func(col color.RGBA) color.RGBA {
-		col.A = uint8(float64(col.A)*alpha*content + 0.5)
+		col.A = uint8(float64(col.A)*alpha*content*listFade + 0.5)
 		return col
 	}
 
@@ -918,11 +938,6 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		dividerY := top + theme.MenuTitleHeight*scale
 		canvas.FillRect(card.x+border, dividerY, card.w-2*border, border, withAlpha(theme.MenuDivider))
 		top = dividerY + border + theme.MenuHeaderGap*scale
-	}
-
-	if state.prompt != nil {
-		m.drawPrompt(canvas, state.prompt, card, contentX, contentW, rightEdge, top, scale, ascent, descent, withAlpha)
-		return
 	}
 
 	drawRight := func(text string, baseline int32, colour color.RGBA) {
