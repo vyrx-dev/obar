@@ -23,6 +23,7 @@
   - [ ] 10.7 Memory menu: used/total GiB, usage bar, available and cached; existing 2 s sample, no new timer
   - [ ] 10.8 Disk menu: `/` used/total and a usage bar, optional per-mount rows from the existing 30 s sample
   - [ ] 10.9 Clock calendar popup: month grid, weekday header, today block, previous/next month; no Material look, no notes
+  - Reference: `docs/research/phase-10-menu-references.md` for the Tide calendar, Noctalia stats/calendar, palette and motion findings behind 10.6-10.9
   - [ ] 10.10 Remaining owner picks: nix update detail (if wanted), Wi-Fi detail beyond 10.1, clock/timezone; nothing else until the owner names it
 - [ ] 11. Module layout editor (last feature): right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user
 - [ ] 12. Publish prep (only if the owner asks)
