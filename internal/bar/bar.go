@@ -19,6 +19,7 @@ import (
 type Bar struct {
 	outputName string
 	output     *wl.Output
+	placement  theme.BarPlacement
 	scale      int32
 	surface    *wl.LayerSurface
 	faces      *render.FaceSet
@@ -46,18 +47,22 @@ func unpackBox(packed int64) (left, right int32) {
 // New creates and realizes the bar for one output. An empty connector name
 // means the compositor did not advertise wl_output v4; the bar then shows every
 // workspace rather than silently showing none.
-func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, faces *render.FaceSet, niriClient *niri.Client, batteryClient *battery.Client, audioClient *audio.Client, nixClient *nixupdate.Client, onFirstFrame func()) (*Bar, error) {
+func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, faces *render.FaceSet, niriClient *niri.Client, batteryClient *battery.Client, audioClient *audio.Client, nixClient *nixupdate.Client, onFirstFrame func()) (*Bar, error) {
 	scale := info.Scale
 	if scale < 1 {
 		scale = 1
 	}
+	verticalAnchor := uint32(wl.AnchorBottom)
+	if placement.Position == theme.BarTop {
+		verticalAnchor = wl.AnchorTop
+	}
 	surface, err := wl.NewLayerSurface(client, wl.SurfaceOptions{
 		Output:        output,
 		Namespace:     "obar",
-		Anchor:        wl.AnchorBottom | wl.AnchorLeft | wl.AnchorRight,
+		Anchor:        verticalAnchor | wl.AnchorLeft | wl.AnchorRight,
 		Width:         0,
-		Height:        theme.BarHeight,
-		ExclusiveZone: theme.BarHeight,
+		Height:        placement.Height,
+		ExclusiveZone: placement.Height,
 		Layer:         wl.LayerTop,
 		Keyboard:      wl.KeyboardNone,
 		Scale:         scale,
@@ -69,6 +74,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, faces *render
 	b := &Bar{
 		outputName: info.DisplayName,
 		output:     output,
+		placement:  placement,
 		scale:      scale,
 		surface:    surface,
 		faces:      faces,
@@ -101,6 +107,12 @@ func (b *Bar) Output() *wl.Output { return b.output }
 
 // Scale is the output's integer scale.
 func (b *Bar) Scale() int32 { return b.scale }
+
+// Placement reports the edge this bar is anchored to and its gap from that
+// edge so popups can open against the bar's inner edge.
+func (b *Bar) Placement() theme.BarPlacement {
+	return b.placement
+}
 
 // Faces are the fonts used by this bar.
 func (b *Bar) Faces() *render.FaceSet { return b.faces }

@@ -1,4 +1,4 @@
-// Package menu implements the first Obar popup: a small row list above the bar.
+// Package menu implements the first Obar popup: a small row list next to the bar.
 package menu
 
 import (
@@ -18,12 +18,13 @@ import (
 type Menu struct {
 	mu sync.Mutex
 
-	client   *wl.Client
-	output   *wl.Output
-	scale    int32
-	faces    *render.FaceSet
-	pointer  *wl.PointerRouter
-	keyboard *wl.KeyboardRouter
+	client    *wl.Client
+	output    *wl.Output
+	scale     int32
+	placement theme.BarPlacement
+	faces     *render.FaceSet
+	pointer   *wl.PointerRouter
+	keyboard  *wl.KeyboardRouter
 
 	rows     []string
 	current  string
@@ -39,23 +40,25 @@ func New(
 	client *wl.Client,
 	output *wl.Output,
 	scale int32,
+	placement theme.BarPlacement,
 	faces *render.FaceSet,
 	pointer *wl.PointerRouter,
 	keyboard *wl.KeyboardRouter,
 	onSelect func(string),
 ) *Menu {
 	return &Menu{
-		client:   client,
-		output:   output,
-		scale:    scale,
-		faces:    faces,
-		pointer:  pointer,
-		keyboard: keyboard,
-		onSelect: onSelect,
+		client:    client,
+		output:    output,
+		scale:     scale,
+		placement: placement,
+		faces:     faces,
+		pointer:   pointer,
+		keyboard:  keyboard,
+		onSelect:  onSelect,
 	}
 }
 
-// Open shows the menu, anchored above the bar at anchorX (logical pixels).
+// Open shows the menu against the bar's inner edge at anchorX (logical pixels).
 func (m *Menu) Open(anchorX int32, rows []string, current string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -86,8 +89,11 @@ func (m *Menu) Open(anchorX int32, rows []string, current string) error {
 		if err := m.createLocked(x); err != nil {
 			return err
 		}
-	} else if err := m.popup.SetMargin(0, 0, theme.BarHeight, x); err != nil {
-		return err
+	} else {
+		top, bottom := m.barOffsets()
+		if err := m.popup.SetMargin(top, 0, bottom, x); err != nil {
+			return err
+		}
 	}
 
 	m.open = true
@@ -96,12 +102,25 @@ func (m *Menu) Open(anchorX int32, rows []string, current string) error {
 	return nil
 }
 
+// barOffsets returns the strips the bar occupies from the top and bottom screen
+// edges. A popup anchored to the same edge uses the matching margin, so it
+// opens against the bar instead of the screen edge; the catcher leaves those
+// strips out of its input region so the bar stays clickable.
+func (m *Menu) barOffsets() (top, bottom int32) {
+	offset := m.placement.Offset()
+	if m.placement.Position == theme.BarTop {
+		return offset, 0
+	}
+	return 0, offset
+}
+
 func (m *Menu) createLocked(x int32) error {
 	info := m.output.Snapshot()
 	screenWidth, screenHeight := info.Width/m.scale, info.Height/m.scale
 	if screenWidth <= 0 || screenHeight <= 0 {
 		return fmt.Errorf("menu: output has no size")
 	}
+	top, bottom := m.barOffsets()
 
 	catcher, err := wl.NewLayerSurface(m.client, wl.SurfaceOptions{
 		Output:        m.output,
@@ -116,7 +135,8 @@ func (m *Menu) createLocked(x int32) error {
 		SingleBuffer:  true,
 		// Leave the bar strip clickable so a second battery click reaches the
 		// bar and can close the menu without moving the cursor.
-		InputExcludeBottom: theme.BarHeight,
+		InputExcludeTop:    top,
+		InputExcludeBottom: bottom,
 	})
 	if err != nil {
 		return err
@@ -126,13 +146,20 @@ func (m *Menu) createLocked(x int32) error {
 	}
 
 	height := theme.MenuPadding*2 + int32(len(m.rows))*theme.MenuRowHeight
+	anchor := uint32(wl.AnchorLeft)
+	if m.placement.Position == theme.BarTop {
+		anchor |= wl.AnchorTop
+	} else {
+		anchor |= wl.AnchorBottom
+	}
 	popup, err := wl.NewLayerSurface(m.client, wl.SurfaceOptions{
 		Output:        m.output,
 		Namespace:     "obar-menu",
-		Anchor:        wl.AnchorBottom | wl.AnchorLeft,
+		Anchor:        anchor,
 		Width:         theme.MenuWidth,
 		Height:        height,
-		MarginBottom:  theme.BarHeight,
+		MarginTop:     top,
+		MarginBottom:  bottom,
 		MarginLeft:    x,
 		ExclusiveZone: -1,
 		Layer:         wl.LayerOverlay,

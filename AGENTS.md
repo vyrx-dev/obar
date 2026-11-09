@@ -59,7 +59,7 @@ Measured from `docs/reference/waybar.png` (1949x45 crop of the real screen). The
 |---|---|
 | Font | Inter 11px; weight 600 on modules, 400 on workspace labels. The nix glyph is `U+F2DC` and comes from the CaskaydiaCove Nerd Font fallback at the same weight (600). |
 | Bar background | `#121212`, no visible border or radius |
-| Bar geometry | 28px tall, **bottom edge**, layer top, exclusive zone 28, full width per output, no margins |
+| Bar geometry | 28px tall, **bottom edge** by default; `-position top` anchors it to the top instead; `-margin N` records the gap another bar leaves on that edge so popups clear it; layer top, exclusive zone 28, full width per output, no margins |
 | Module text | `#d0d0d0` |
 | Media text | `#5e5e5e` (dim), centred on the bar; paused = `#d0d0d0` at opacity 0.4 |
 | Nix update text | `#7a8b6e` (muted green) |
@@ -135,6 +135,8 @@ Agents live in `.opencode/agents/`: `researcher`, `architect`, `implementer`, `r
 - Dev shell: `nix develop`
 - Build: `nix develop --command go build -o obar ./cmd/obar`
 - Run: `nix develop --command ./obar`
+- Run on the top edge: `nix develop --command ./obar -position top`
+- Run on the top edge below Noctalia: `nix develop --command ./obar -position top -margin 28`
 - Restart: `pkill -x obar; nix develop --command ./obar &`
 - Kill: `pkill -x obar`
 - Measure idle: `nix develop --command scripts/measure-idle.sh`

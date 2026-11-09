@@ -51,9 +51,10 @@ type SurfaceOptions struct {
 	Keyboard      uint32
 	Scale         int32
 	SingleBuffer  bool
-	// InputExcludeBottom carves a strip that many logical pixels tall off the
-	// bottom of the surface's input region. The menu catcher uses it so the
-	// bar underneath still receives clicks.
+	// InputExcludeTop and InputExcludeBottom carve strips that many logical
+	// pixels tall off the surface's input region. The menu catcher uses them so
+	// the bar underneath still receives clicks.
+	InputExcludeTop    int32
 	InputExcludeBottom int32
 }
 
@@ -79,6 +80,7 @@ type LayerSurface struct {
 	bufA, bufB *ShmBuffer
 	single     bool
 
+	inputExcludeTop    int32
 	inputExcludeBottom int32
 
 	requestedWidth  int32
@@ -152,6 +154,7 @@ func NewLayerSurface(c *Client, opts SurfaceOptions) (*LayerSurface, error) {
 		marginBottom:       opts.MarginBottom,
 		marginLeft:         opts.MarginLeft,
 		single:             opts.SingleBuffer,
+		inputExcludeTop:    opts.InputExcludeTop,
 		inputExcludeBottom: opts.InputExcludeBottom,
 	}
 
@@ -499,6 +502,9 @@ func (b *LayerSurface) setInputLocked(enabled bool) {
 	defer region.Destroy()
 	if enabled {
 		_ = region.Add(0, 0, b.logicalW, b.logicalH)
+		if b.inputExcludeTop > 0 && b.logicalH > b.inputExcludeTop {
+			_ = region.Subtract(0, 0, b.logicalW, b.inputExcludeTop)
+		}
 		if b.inputExcludeBottom > 0 && b.logicalH > b.inputExcludeBottom {
 			_ = region.Subtract(0, b.logicalH-b.inputExcludeBottom, b.logicalW, b.inputExcludeBottom)
 		}
