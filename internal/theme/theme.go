@@ -68,7 +68,6 @@ const (
 	// Content starts after the card has begun growing, then settles inside it.
 	MenuContentDelay    = 50 * time.Millisecond
 	MenuContentDuration = 140 * time.Millisecond
-	MenuAnimationFrame  = 16 * time.Millisecond
 
 	// Tray: a 12 px icon with 4 px padding on both sides of the container, so
 	// the last icon ends 4 px from the screen edge. Adjacent icons keep a 4 px

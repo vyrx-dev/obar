@@ -296,12 +296,37 @@ func TestPSKActivationAndWatcherOnPrivateBus(t *testing.T) {
 	}
 }
 
-func TestActivationErrorClassification(t *testing.T) {
-	if !wrongPasswordReason(5) || !wrongPasswordReason(54) || !wrongPasswordReason(57) {
-		t.Fatal("supplicant/no-secrets reasons must map to wrong password")
+func TestCompatibleSavedProfile(t *testing.T) {
+	if !compatibleSavedProfile("wpa-psk", "wpa2") || !compatibleSavedProfile("sae", "wpa3") {
+		t.Fatal("matching security must be saved")
 	}
-	if wrongPasswordReason(4) || wrongPasswordReason(60) {
-		t.Fatal("unrelated reasons must stay generic")
+	if compatibleSavedProfile("wpa-eap", "wpa2") || compatibleSavedProfile("wpa-psk", "enterprise") {
+		t.Fatal("enterprise and personal profiles must not cross-match")
+	}
+	if !compatibleSavedProfile("", "open") {
+		t.Fatal("an open profile must match an open AP")
+	}
+}
+
+func TestPromptSupported(t *testing.T) {
+	for _, s := range []string{"wpa", "wpa2", "wpa3"} {
+		if !(WiFiNetwork{Security: s}).PromptSupported() {
+			t.Fatalf("%s must support the prompt", s)
+		}
+	}
+	for _, s := range []string{"wep", "enterprise", "open"} {
+		if (WiFiNetwork{Security: s}).PromptSupported() {
+			t.Fatalf("%s must not open the prompt", s)
+		}
+	}
+}
+
+func TestActivationErrorClassification(t *testing.T) {
+	if !wrongPasswordReason(7) || !wrongPasswordReason(8) || !wrongPasswordReason(11) {
+		t.Fatal("NO_SECRETS/SUPPLICANT reasons must map to wrong password")
+	}
+	if wrongPasswordReason(5) || wrongPasswordReason(54) || wrongPasswordReason(57) {
+		t.Fatal("IP_CONFIG_UNAVAILABLE and 54-57 are not wrong password")
 	}
 	if !errors.Is(classifyConnectError(fmt.Errorf("supplicant failed")), ErrWrongPassword) {
 		t.Fatal("supplicant text must map to wrong password")
@@ -517,6 +542,9 @@ func startFakeNetworkManager(t *testing.T) *fakeNetworkManager {
 			}, Writable: false},
 			"802-11-wireless": {Value: map[string]dbus.Variant{
 				"ssid": dbus.MakeVariant([]byte("home")),
+			}, Writable: false},
+			"802-11-wireless-security": {Value: map[string]dbus.Variant{
+				"key-mgmt": dbus.MakeVariant("wpa-psk"),
 			}, Writable: false},
 		},
 	}); err != nil {

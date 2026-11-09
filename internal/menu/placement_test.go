@@ -323,6 +323,19 @@ func TestFitTextEllipsisesAtTheRight(t *testing.T) {
 	}
 }
 
+func TestPromptTokenChanges(t *testing.T) {
+	m := &Menu{open: true, height: 400, cardWidth: 400}
+	first := m.PromptToken()
+	m.ShowPrompt("a", "A", nil)
+	second := m.PromptToken()
+	m.ShowPrompt("b", "B", nil)
+	third := m.PromptToken()
+	if second == first || third == second {
+		t.Fatalf("prompt tokens did not advance: %d %d %d", first, second, third)
+	}
+	m.stopAnimationLocked()
+}
+
 func TestSameItems(t *testing.T) {
 	a := []Item{{ID: "a", Label: "A", Current: true}, {ID: "b", Label: "B", Detail: "x"}}
 	if !sameItems(a, append([]Item(nil), a...)) {

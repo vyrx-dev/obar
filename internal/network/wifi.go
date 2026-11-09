@@ -116,9 +116,20 @@ func (n WiFiNetwork) Secured() bool {
 
 // NeedsPrompt reports whether the row must ask for a password. A saved profile
 // never prompts, even after switching to another network; only a locked AP with
-// no saved profile (or a missing-secrets activation) does.
+// no saved profile does.
 func (n WiFiNetwork) NeedsPrompt() bool {
 	return !n.CanActivate()
+}
+
+// PromptSupported reports whether the password prompt can build a profile for
+// this security type. WEP and enterprise need dialogs this card does not have.
+func (n WiFiNetwork) PromptSupported() bool {
+	switch n.Security {
+	case "wpa", "wpa2", "wpa3":
+		return true
+	default:
+		return false
+	}
 }
 
 // CanActivate reports whether clicking the row can connect without a secret:
@@ -415,9 +426,9 @@ func readWiFi(conn *dbus.Conn) (WiFiSnapshot, error) {
 			Frequency: uint32Property(properties, "Frequency"),
 			APPath:    path,
 		}
-		if savedPath, ok := saved[name]; ok {
+		if profile, ok := saved[name]; ok && compatibleSavedProfile(profile.keyMgmt, network.Security) {
 			network.Known = true
-			network.SavedPath = savedPath
+			network.SavedPath = profile.path
 		}
 		raw = append(raw, network)
 	}
@@ -460,13 +471,35 @@ func findWirelessDevice(conn *dbus.Conn) (dbus.ObjectPath, error) {
 }
 
 // savedWiFiProfiles maps an SSID to its connection profile path.
-func savedWiFiProfiles(conn *dbus.Conn) (map[string]dbus.ObjectPath, error) {
+type savedProfile struct {
+	path    dbus.ObjectPath
+	keyMgmt string
+}
+
+// compatibleSavedProfile avoids treating an enterprise profile as the saved
+// profile for a WPA2 AP (and vice versa).
+func compatibleSavedProfile(profileKeyMgmt, apSecurity string) bool {
+	switch apSecurity {
+	case "wpa", "wpa2":
+		return profileKeyMgmt == "wpa-psk"
+	case "wpa3":
+		return profileKeyMgmt == "sae"
+	case "enterprise":
+		return profileKeyMgmt == "wpa-eap"
+	case "open":
+		return profileKeyMgmt == ""
+	default:
+		return false
+	}
+}
+
+func savedWiFiProfiles(conn *dbus.Conn) (map[string]savedProfile, error) {
 	var paths []dbus.ObjectPath
 	if err := conn.Object(networkManagerService, settingsPath).
 		Call(settingsIface+".ListConnections", 0).Store(&paths); err != nil {
 		return nil, fmt.Errorf("list saved connections: %w", err)
 	}
-	saved := make(map[string]dbus.ObjectPath, len(paths))
+	saved := make(map[string]savedProfile, len(paths))
 	for _, path := range paths {
 		var properties map[string]dbus.Variant
 		if err := conn.Object(networkManagerService, path).
@@ -482,8 +515,10 @@ func savedWiFiProfiles(conn *dbus.Conn) (map[string]dbus.ObjectPath, error) {
 		if name == "" {
 			continue
 		}
+		security, _ := variantMap(properties, "802-11-wireless-security")
+		keyMgmt := stringProperty(security, "key-mgmt")
 		if _, exists := saved[name]; !exists {
-			saved[name] = path
+			saved[name] = savedProfile{path: path, keyMgmt: keyMgmt}
 		}
 	}
 	return saved, nil
@@ -785,7 +820,12 @@ func activationFailure(conn *dbus.Conn, active dbus.ObjectPath) error {
 // wrongPasswordReason covers NO_SECRETS (5) and the supplicant failures
 // (54-57) that a bad PSK produces.
 func wrongPasswordReason(reason uint32) bool {
-	return reason == 5 || (reason >= 54 && reason <= 57)
+	switch reason {
+	case 7, 8, 9, 10, 11:
+		return true
+	default:
+		return false
+	}
 }
 
 // classifyConnectError maps a synchronous NM error text to ErrWrongPassword

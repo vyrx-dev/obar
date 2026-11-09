@@ -274,12 +274,14 @@ func main() {
 	menuCloses := make(chan struct{}, 4)
 	type promptSubmit struct {
 		menu     *menu.Menu
+		token    uint64
 		target   network.WiFiNetwork
 		password string
 	}
 	type promptResult struct {
-		menu *menu.Menu
-		err  error
+		menu  *menu.Menu
+		token uint64
+		err   error
 	}
 	promptSubmits := make(chan promptSubmit, 4)
 	promptResults := make(chan promptResult, 4)
@@ -384,7 +386,7 @@ func main() {
 					target := candidate
 					wifiMenu.ShowPrompt(string(target.APPath), target.SSID, func(password string) {
 						select {
-						case promptSubmits <- promptSubmit{menu: wifiMenu, target: target, password: password}:
+						case promptSubmits <- promptSubmit{menu: wifiMenu, token: wifiMenu.PromptToken(), target: target, password: password}:
 						default:
 						}
 					})
@@ -780,10 +782,10 @@ func main() {
 				if err == nil {
 					err = network.WaitWiFiActivation(activePath)
 				}
-				promptResults <- promptResult{menu: submit.menu, err: err}
+				promptResults <- promptResult{menu: submit.menu, token: submit.token, err: err}
 			}(submit)
 		case result := <-promptResults:
-			if result.menu == wifiMenu && result.menu.PromptActive() {
+			if result.menu == wifiMenu && result.token == result.menu.PromptToken() && result.menu.PromptActive() {
 				if result.err != nil {
 					if errors.Is(result.err, network.ErrWrongPassword) {
 						result.menu.PromptError("wrong password")
