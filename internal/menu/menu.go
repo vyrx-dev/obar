@@ -1500,7 +1500,9 @@ func (m *Menu) actionHoverAtLocked(x, y int32) bool {
 	return false
 }
 
-// promptActionAtLocked maps a click to the compact prompt's actions.
+// promptActionAtLocked maps a click to the compact prompt's actions. The
+// whole action row is split in half, so a click in the visual gap still picks
+// the nearer action instead of doing nothing.
 func (m *Menu) promptActionAtLocked(x, y int32) string {
 	if m.prompt == nil || m.prompt.connecting {
 		return ""
@@ -1514,22 +1516,21 @@ func (m *Menu) promptActionAtLocked(x, y int32) string {
 	if x >= m.cardWidth-theme.MenuTextIndent-24 && x <= m.cardWidth-theme.MenuTextIndent && y >= fieldTop && y < fieldTop+fieldHeight {
 		return "prompt:reveal"
 	}
-	// The actions sit under the password field, about 123 px below the
-	// prompt card's top edge.
-	if y < promptTop+90 || y > promptTop+175 {
+	if y < promptTop+80 || y > promptTop+180 {
 		return ""
 	}
 	connectWidth := int32(m.faces.MeasureStringBold("connect")) / m.scale
-	connectRight := m.cardWidth - theme.MenuTextIndent
+	connectRight := m.cardWidth - theme.MenuTextIndent + 8
 	connectLeft := connectRight - connectWidth
-	if x >= connectLeft-6 && x <= connectRight+6 {
-		return "prompt:connect"
-	}
 	cancelWidth := int32(m.faces.MeasureStringBold("cancel")) / m.scale
 	cancelRight := connectLeft - 20
 	cancelLeft := cancelRight - cancelWidth
-	if x >= cancelLeft-6 && x <= cancelRight {
+	midpoint := (cancelRight + connectLeft) / 2
+	if x >= cancelLeft-10 && x < midpoint {
 		return "prompt:cancel"
+	}
+	if x >= midpoint && x <= connectRight {
+		return "prompt:connect"
 	}
 	return ""
 }
