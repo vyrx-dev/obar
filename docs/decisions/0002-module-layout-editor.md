@@ -1,0 +1,403 @@
+# 0002. Module layout editor
+
+| | |
+|---|---|
+| Status | Planned, last feature (after Phase 10) |
+| Date | 2026-11-09 |
+| Phase | 10.5, after the Tide-style menus, before Phase 11 |
+| Inputs | Owner request (2026-11-09), `TODO.md`, `AGENTS.md` Layout and Conventions, the drag decision in `PROGRESS.md`, `internal/bar`, `internal/menu`, `internal/theme` |
+
+## Context
+
+Obar's sections are hardcoded: workspaces on the left, MPRIS in the centre, and
+a fixed right-side chain (recording, nix, cpu, mem, disk, wifi, vol, bat, clock,
+tray). Toggling a module off and choosing what sits where currently means
+editing Go and rebuilding the bar.
+
+The owner wants the last feature to be a per-user layout editor:
+
+- right-click on empty bar background opens a panel that lists every module with
+  an on/off toggle;
+- click-hold a module in that panel and drag it to the left, centre or right
+  section, with the three sections visibly highlighted as drop targets while
+  the button is held;
+- dropping assigns the section and the position within it, including first and
+  last in a section and reordering inside the same section;
+- the layout is persisted per user, hidden modules keep their position, and a
+  new user starts from the current Waybar arrangement.
+
+This is a deliberate exception to the project rule "no config system". The
+sidebar/status-bar layout is the one thing the owner changes often enough to
+justify a file; nothing else gains one.
+
+The editor is designed only. This decision records the UX, the file format and
+the boundaries so the implementation phase has a target. No code exists for it
+yet.
+
+## Decision
+
+Add a single layout panel, opened by right-clicking empty bar background. The
+panel is an editor with three columns, one per bar section. Each column lists
+its modules in order; every row has a checkbox that enables or disables that
+module. Dragging a row inside the panel moves it between columns and positions.
+The layout is stored in one small JSON file per user and read once at startup.
+
+Everything about the panel happens inside the panel surface, not on the live
+bar. Live modules keep acting on press; the top/bottom bar drag keeps its own
+gesture. The two drags never share a surface, a button or a threshold beyond
+the feel of the gesture.
+
+## UX flow
+
+1. Right-click on empty bar background (the same region that a left-hold drags
+   the bar, between the workspace cells and the right-side chain, including
+   space in an empty section). A menu card opens against the bar's inner edge,
+   above a bottom bar or below a top bar.
+2. The card shows three columns headed `left`, `center`, `right`, each listing
+   the modules assigned to that section in bar order. Hidden modules stay in
+   their column, dimmed, so their position is visible and preserved.
+3. Left-click a checkbox to toggle a module. The bar repaints immediately and
+   the change is written to disk.
+4. Press and hold a row's label (not its checkbox) for 200 ms, or move 4 px
+   while holding, to start a rearrange. All three columns highlight as drop
+   targets, the hovered column brightens, and a 2 px insertion marker appears
+   between the rows where the drop would land.
+5. Release over a column to drop. The module takes that section and insertion
+   index; both affected columns renumber. Release outside all three columns, or
+   press Escape, cancels and restores the original position.
+6. A plain click on a row label (no hold, no movement) does nothing. Only the
+   checkbox toggles, so a hesitant click cannot flip a module by accident.
+7. Escape, a click outside the card, a right-click on the bar background, or
+   any press on a bar module closes the panel. A right-click on the background
+   while the panel is open simply closes it; the next one reopens it.
+
+The panel opens instantly. The Phase 10 animation and morphing do not apply to
+it, and this feature adds no animation; it reuses the existing card palette and
+placement rules.
+
+## The panel
+
+Geometry is fixed, like the existing menu:
+
+- three columns of 116 px each, 8 px card padding, so the card is 364 px wide;
+- 22 px rows, 18 px column header, 8 px card padding top and bottom;
+- the default 12 modules put at most 10 rows in the right column: about 250 px
+  tall, which fits every output the project targets;
+- the same 8 px screen clamping as the existing menu; the card is anchored to
+  the click X and clamped at the output edges.
+
+The card's left edge starts at the click X and is shifted left if it would cross
+the output's right margin, the same rule the existing menu uses. On a bottom bar
+it opens above the bar; on a top bar it opens below it, honouring `-margin`
+exactly as the battery card does.
+
+Rows are drawn with the existing palette, no new colours beyond two constants:
+
+| Element | Value |
+|---|---|
+| Card background | `#202125` (`theme.MenuBackground`) |
+| Row text, enabled | `#d0d0d0` (`theme.MenuForeground`) |
+| Row text, disabled | `#5e5e5e` (same dim as paused media) |
+| Column header | `#505050` |
+| Checkbox border, off | `#505050`, 1 px, 12x12 |
+| Checkbox fill, on | `#d0d0d0`, 12x12, 2 px `#202125` inset, no glyph |
+| Checkbox hit box | 22x22 (row height), so the target is comfortable |
+| Lane highlight while dragging | `#333333` fill (`theme.MenuCurrentBackground`) |
+| Hovered lane | `#333333` plus a 1 px `#d0d0d0` border |
+| Insertion marker | 2 px `#d0d0d0` line across the lane |
+
+No horizontal scroll, wrapping or truncation is needed: the labels are the
+fixed module names (`workspaces`, `mpris`, `recording`, `nix update`, `cpu`,
+`memory`, `disk`, `wifi`, `volume`, `battery`, `clock`, `tray`). Module content,
+such as a long SSID or media title, never appears in the panel.
+
+## Rearranging
+
+A row drag is tracked by the panel surface's pointer handlers. Wayland's
+implicit grab keeps sending motion and the release to the panel after the
+pointer leaves the card, which is the same mechanism the bar drag relies on, so
+the drag does not need a separate grab or a full-output overlay.
+
+State during the gesture:
+
+- `draggedID`: the module being moved;
+- `sourceSection`, `sourceIndex`: where it came from;
+- `targetSection`: the column under the pointer, or none;
+- `targetIndex`: the insertion slot in that column;
+- `started`: false until the 200 ms hold expires or 4 px of movement is seen.
+
+The insertion slot comes from the pointer Y inside the target column: the
+nearest boundary between rows, including before the first and after the last.
+This is what makes "first in the centre", "last in the right" and "reorder
+inside a column" the same operation. When the dragged row is already in the
+target column, the slot is computed as if the row were removed first, so a
+one-slot nudge moves it one place rather than two.
+
+On release:
+
+1. Remove `draggedID` from its section.
+2. Insert it at `targetIndex` in `targetSection`.
+3. Renumber both sections from 0 in their new order, including disabled rows.
+4. If the section and index are unchanged, do nothing: no write, no repaint.
+5. Otherwise repaint the bar and write the file once.
+
+Motion repaints the panel only when the hovered column or the insertion index
+changes, not on every pointer event. There is no frame loop and no timer.
+
+Same-section reorder is deliberately part of the same gesture. A separate
+"move up/down" affordance would duplicate the drag and add two more hit targets
+to a small card.
+
+## Toggling
+
+The checkbox hit box is the full row height at the row's left edge. Toggling
+changes only `enabled`; `section` and `order` are untouched, so a hidden module
+returns to the same place when re-enabled. Disabled modules are skipped when the
+bar lays out a section, so the remaining modules close the gap; empty sections
+are allowed, including an empty left or right side.
+
+What a toggle does to data sources:
+
+- Drawing and hit testing stop for the disabled module immediately.
+- Existing sources stay connected: niri's workspace stream, UPower, the
+  NetworkManager signals, the SNI watcher and the MPRIS player stay live, so
+  re-enabling is instant and no source is torn down and rebuilt by a toggle.
+- The one exception is the recording module: its `/proc` scan step is skipped
+  while it is disabled, because the dot is the only consumer of that probe and
+  it is the one measurable idle cost. CPU and memory sampling are unaffected.
+- Tray icons disappear while the tray is disabled, but the watcher and host
+  registration stay up; unregistering the SNI host on a toggle would churn the
+  session bus and can make applications re-add or drop icons.
+
+The panel has no "toggle all" and no "reset" control. The owner asked for a
+per-module toggle only.
+
+## Persistence
+
+Path: `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`. Go's
+`os.UserConfigDir()` already applies that rule, so the implementation uses it
+rather than reading the variable by hand.
+
+Schema, version 1:
+
+```json
+{
+  "version": 1,
+  "modules": [
+    { "id": "workspaces", "enabled": true, "section": "left",   "order": 0 },
+    { "id": "mpris",      "enabled": true, "section": "center", "order": 0 },
+    { "id": "recording",  "enabled": true, "section": "right",  "order": 0 },
+    { "id": "nixupdate",  "enabled": true, "section": "right",  "order": 1 },
+    { "id": "cpu",        "enabled": true, "section": "right",  "order": 2 },
+    { "id": "memory",     "enabled": true, "section": "right",  "order": 3 },
+    { "id": "disk",       "enabled": true, "section": "right",  "order": 4 },
+    { "id": "wifi",       "enabled": true, "section": "right",  "order": 5 },
+    { "id": "volume",     "enabled": true, "section": "right",  "order": 6 },
+    { "id": "battery",    "enabled": true, "section": "right",  "order": 7 },
+    { "id": "clock",      "enabled": true, "section": "right",  "order": 8 },
+    { "id": "tray",       "enabled": true, "section": "right",  "order": 9 }
+  ]
+}
+```
+
+`order` is a 0-based index within the section and counts disabled modules too.
+That is what preserves a hidden module's place. Sections are fixed; only the
+`section` string and `order` change.
+
+Write rules:
+
+- Only a settled change writes: one write per checkbox click, one per drop.
+- Never during motion, never on open or close, never on startup.
+- Write a temp file in the same directory, then rename over the target, so a
+  crash cannot leave a half-written layout. Ignore and overwrite any stale
+  `layout.json.tmp` on the next write.
+- Create `obar/` on first write with mode 0755; the file is 0644.
+- No watcher on the file: the running bar owns the layout while it runs, and a
+  second writer is not a supported case. The file is read once before the first
+  frame.
+
+## Defaults and migration
+
+A missing file is not an error. The in-memory default is the current hardcoded
+arrangement, and no file is written until the user toggles or drops something.
+That means a new user's first run creates nothing on disk.
+
+When reading:
+
+- Missing ids are appended at the end of their default section. This is how a
+  module added after the file was written (MPRIS, tray on an older build) lands
+  in the right place.
+- Unknown ids are ignored for drawing. They are dropped on the next save: the
+  module registry is code, and keeping ids for modules this build does not know
+  would leave permanent rot in the file.
+- Duplicate ids: the first entry wins, later copies are ignored.
+- A bad `section` string falls back to that module's default section.
+- Out-of-range, negative or duplicate `order` values are fixed by a stable sort
+  followed by renumbering. Equal orders keep file order.
+- A missing or non-1 `version`, invalid JSON, a non-object root, or wrong field
+  types: the whole file is rejected and the defaults are used, with one log
+  line. The file is left untouched so a human can look at it; the next
+  successful change overwrites it.
+- A parse failure never stops the bar: defaults in memory, one log line, the
+  bar draws normally.
+
+Section assembly then draws, per section, the enabled modules in ascending
+`order`. Existing geometry rules do not change: left starts at x=1, centre is
+centred, right is right-aligned, 14 px between module texts. The two outputs
+share one layout; there is no per-output file in this feature.
+
+## Why it is separate from the top/bottom bar drag
+
+The bar drag moves the whole 28 px surface between two edges. It is global,
+in-memory by decision, and happens on the live bar. The layout editor changes
+which modules exist and where they sit. It is per user, persisted, and happens
+inside a panel. One gesture cannot do both without becoming ambiguous.
+
+Three concrete constraints keep them apart:
+
+- **Live modules act on press.** Battery, volume, recording and the workspace
+  cells handle the press, not the release. A click-hold on a live module to
+  start a rearrange would have to delay or steal that action, or move every
+  module's activation to release. The existing drag avoided exactly that change.
+- **Painting the bar under a held pointer is the known hazard.** The bar drag
+  pauses painting at gesture start because a commit can make the compositor
+  re-pick the pointer target while the button is down. A drag over the live bar
+  would need to commit the bar to draw section highlights, reintroducing the
+  hazard the bar drag was designed around.
+- **Different persistence rules.** The bar edge intentionally resets to
+  `-position` on restart. The layout persists. Two gestures on the same surface
+  with opposite persistence rules would surprise the user.
+
+Keeping the editor in a catcher-covered panel also means the panel can own
+exclusive keyboard focus for Escape and the keyboard fallback without touching
+the bar's normal `KeyboardNone` state.
+
+## Interaction with existing input
+
+- Right-click on empty bar background opens the panel. Before this feature the
+  right button did nothing there; left press-hold still drags the bar and is not
+  changed.
+- Right-click on a module keeps its module action (volume mute, for example)
+  and does not open the panel. The panel is empty background only, the same
+  region as `Bar.DragAllowed`.
+- Module clicks stay press actions. Opening a module menu while the panel is
+  open closes the panel first: only one popup is open at a time, as with the
+  existing battery card.
+- The catcher leaves the bar strip out of its input region, as the existing
+  menu catcher does. Clicks on the bar therefore still reach the bar while the
+  panel is open: a press on a module closes the panel and performs the module
+  action; a press on empty background closes the panel and does not start a bar
+  drag. One press, one effect.
+- The panel itself follows the bar's current edge and is destroyed and recreated
+  when the edge changes, like the other menus. An open panel closes on an edge
+  change and is reopened by the next right-click; it does not try to migrate a
+  half-finished drag.
+- Escape closes the panel. While it is open the panel has `KeyboardExclusive`,
+  so keys go to obar; that is the same trade-off as an open module menu.
+
+## Failure and recovery
+
+| Failure | Behaviour |
+|---|---|
+| Config directory missing | Created on the first write. |
+| File missing on first run | In-memory defaults, no write. |
+| Invalid JSON or wrong types | Defaults, one log line, file left alone. |
+| Unknown module id | Ignored for drawing, dropped on the next save. |
+| Known id missing from file | Appended at the end of its default section. |
+| Duplicate id | First entry wins. |
+| Bad section or order | Per-entry fallback, then stable renumber. |
+| `version` other than 1 | Defaults and one log line, as for a parse failure. |
+| Write fails (read-only home, disk full) | One log line, keep the in-memory layout for the session, try again on the next change. No timer, no retry loop. |
+| `layout.json` is a directory or unreadable | Read fails, defaults are used, one log line; writes fail and log once. The path is never deleted or replaced with a directory. |
+
+A corrupt layout can always be recovered by deleting the file and restarting;
+the defaults are the current Waybar arrangement. The panel has no reset button,
+so deleting the file is the documented recovery path. A failed module is not
+affected by the editor: each module's own placeholder and log-once behaviour
+stays as it is.
+
+## Accessibility and keyboard fallback
+
+The bar is a custom-drawn layer surface, so there is no AT-SPI tree and no
+screen-reader support. Keyboard operation is the accessibility path, and it
+covers the whole feature without a pointer:
+
+- `Tab` / `Shift+Tab` move a visible focus ring through the rows, column by
+  column and top to bottom.
+- `Space` or `Enter` toggles the focused row.
+- `Ctrl+Left` / `Ctrl+Right` move the focused row to the previous or next
+  section, appending at the end.
+- `Ctrl+Up` / `Ctrl+Down` move the focused row one slot up or down inside its
+  section.
+- `Escape` closes the panel.
+
+The focus ring is a 1 px `#d0d0d0` outline around the row, drawn in the same
+buffer as the rest of the panel. Every keyboard move is persisted with the same
+write-on-settle rule as the pointer. The keyboard path is a fallback, not a
+second full editor; it needs no drag, no ghost and no timing.
+
+## Cost
+
+The editor adds no idle work: no timer, no polling, no inotify watch on its own
+file, and no redraw while closed. Startup gains one small file read before the
+first frame. The panel allocates one buffer when opened and frees it on close,
+like the existing menus. Dragging repaints only when the target column or slot
+changes. When the phase is implemented, the ledger gets a line and the
+measurement script runs as usual; until then this document records a design,
+not a measurement.
+
+## Scope boundary
+
+In scope: module on/off, section assignment, order within a section, one
+per-user file, mouse and keyboard paths.
+
+Out of scope, deliberately:
+
+- themes, colours, fonts, size or spacing controls;
+- a plugin or module API, user-defined modules or arbitrary module ids;
+- per-output or per-workspace layouts (the layout is per user, same on every
+  output);
+- free x/y positioning of modules, gaps, margins or bar-height settings;
+- module-specific settings (volume step, CPU threshold, media length, tray icon
+  size) - those stay constants in `internal/theme` and the module files;
+- drag-reordering live modules on the bar;
+- persist the bar's top/bottom edge (still in memory by decision);
+- animations, morphing or Tide-style transitions in the editor;
+- a config file for anything other than this layout.
+
+The feature is the last one. Phase 11 stays publishing prep, and only if the
+owner asks.
+
+## Open questions
+
+- Should the panel get a "reset to defaults" row? It would make recovery a
+  click instead of deleting a file, at the cost of a fourth kind of control in
+  a toggle-only panel. Not included.
+- Should modules not yet implemented in a build appear greyed out, or not at
+  all? Proposed: not at all. The registry is code, so the panel only shows what
+  the bar can draw; the default layout already reserves the right places for
+  MPRIS and the tray.
+- The panel assumes its rows fit the output (about 250 px for the default 12).
+  If later modules or a very short output break that, per-column wheel scrolling
+  is the next step; it is not in this design.
+- Should a hidden module stay draggable? Proposed yes: it keeps its place
+  visible, and moving it while off is harmless because it returns where the
+  user put it.
+- Should the whole layout be writable from the panel's keyboard path only?
+  Proposed yes, as above; the drag is a shortcut, not the only way.
+- The centre section already has to define what happens when MPRIS and a wide
+  title collide with the right chain. The editor can put several modules in the
+  centre, making overflow more likely. Truncation or a width rule belongs to
+  Phase 8/Phase 10, not here.
+- Does the owner want the panel on the bar's empty background only, or also a
+  keybind/tray entry point? The request says right-click empty background;
+  nothing else is added.
+
+## References
+
+- `docs/brief.md` - owner priorities
+- `docs/decisions/0001-stack.md` - no-toolkit, low-cost constraints
+- `PROGRESS.md` - bar-drag decisions this feature must not disturb
+- `internal/bar` - section assembly and hit testing
+- `internal/menu` - reusable card, catcher and input routing the panel builds on
+- `internal/theme` - palette, sizes, `MenuBackground` and the module box

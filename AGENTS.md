@@ -112,6 +112,25 @@ Only the empty background between the workspace cells and the right-side chain i
 
 Popups open against the bar's current edge: an edge change destroys the old menus and recreates them from the new `theme.BarPlacement`, so the battery card follows the bar. `-margin` still describes the gap another bar leaves on the edge obar currently occupies; with Noctalia at the top, a top obar needs its popup margin to account for Noctalia's height.
 
+### Planned module layout editor
+
+The last feature (10.5, after Phase 10) is the module layout editor in
+`docs/decisions/0002-module-layout-editor.md`. Right-click on empty bar
+background opens a panel with one checkbox row per module and three columns
+(`left`, `center`, `right`). Click-hold a row's label and drag it between the
+columns; while holding, all three drop lanes highlight and a 2 px insertion
+marker shows the landing slot, so a drop can set the section, the first or last
+place, or a reorder inside the same section. A plain click on a label does
+nothing; only the checkbox toggles. Escape or a release outside the lanes
+cancels.
+
+The editor is a deliberate exception to the "no config system" rule: it reads
+and writes `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` (module id,
+enabled, section, order) once at startup and on each settled change, with the
+in-memory default matching the current Waybar arrangement. Hidden modules keep
+their slot. The live bar is untouched: module clicks stay press actions and the
+left-hold top/bottom bar drag stays on the bar background, never in the panel.
+
 ## Conventions
 
 - Names say what a thing is: `batteryPercentage`, not `val`. No abbreviations a newcomer would have to guess.
@@ -122,7 +141,7 @@ Popups open against the bar's current edge: an edge change destroys the old menu
 - Shelling out is fine for one-shot actions (`powerprofilesctl set ...`). Never in a polling loop.
 - A failing module shows a placeholder and logs once. It never takes the bar down.
 - New dependency: add a line to the decision log in `PROGRESS.md` saying why.
-- Scope: only what the brief asks. No extra modules, settings systems, plugin APIs or config formats.
+- Scope: only what the brief asks. No extra modules, settings systems, plugin APIs or config formats. The one config exception is the module layout file in `docs/decisions/0002-module-layout-editor.md`.
 - Commits: one per finished phase, plain imperative message. No generated-by trailers. Use the branch workflow below.
 
 ## Branches and commits
