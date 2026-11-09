@@ -2,9 +2,11 @@ package network
 
 import (
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -40,6 +42,8 @@ const (
 	WiFiDisconnectID = "wifi:disconnect"
 )
 
+const activationTimeout = 13 * time.Second
+
 // Short card problems. They are shown instead of raw D-Bus errors so the card
 // never leaks paths or error text.
 const (
@@ -48,6 +52,10 @@ const (
 	WiFiProblemOff       = "wi-fi is off"
 	WiFiProblemScan      = "could not read networks"
 )
+
+// ErrWrongPassword marks a supplicant/secret failure, so the card can say
+// "wrong password" instead of a generic connection error.
+var ErrWrongPassword = errors.New("wrong password")
 
 // WiFiNetwork is one access point as the card shows it. Several BSSIDs that
 // share an SSID are collapsed into one row.
@@ -104,6 +112,13 @@ func (n WiFiNetwork) Signal() string {
 // Secured reports whether the card should draw a lock beside the signal.
 func (n WiFiNetwork) Secured() bool {
 	return n.Security != "open"
+}
+
+// NeedsPrompt reports whether the row must ask for a password. A saved profile
+// never prompts, even after switching to another network; only a locked AP with
+// no saved profile (or a missing-secrets activation) does.
+func (n WiFiNetwork) NeedsPrompt() bool {
+	return !n.CanActivate()
 }
 
 // CanActivate reports whether clicking the row can connect without a secret:
@@ -670,7 +685,7 @@ func activateWiFiWithPassword(connect func() (*dbus.Conn, error), network WiFiNe
 	if err := conn.Object(networkManagerService, networkManagerPath).
 		Call(managerInterface+".AddAndActivateConnection", 0, settings, device, network.APPath).
 		Store(&connectionPath, &activePath); err != nil {
-		return "", fmt.Errorf("connect %q: %w", network.SSID, err)
+		return "", fmt.Errorf("connect %q: %w", network.SSID, classifyConnectError(err))
 	}
 	return activePath, nil
 }
@@ -715,10 +730,10 @@ func waitWiFiActivation(connect func() (*dbus.Conn, error), active dbus.ObjectPa
 			return nil
 		}
 		if current == activeStateDeactivated {
-			return fmt.Errorf("could not connect")
+			return activationFailure(conn, active)
 		}
 	}
-	timer := time.NewTimer(20 * time.Second)
+	timer := time.NewTimer(activationTimeout)
 	defer timer.Stop()
 	for {
 		select {
@@ -739,12 +754,53 @@ func waitWiFiActivation(connect func() (*dbus.Conn, error), active dbus.ObjectPa
 				return nil
 			}
 			if currentState == activeStateDeactivated {
-				return fmt.Errorf("could not connect")
+				return activationFailure(conn, active)
 			}
 		case <-timer.C:
 			return fmt.Errorf("connection timed out")
 		}
 	}
+}
+
+// activationFailure inspects the device StateReason after an ActiveConnection
+// deactivates. Supplicant and no-secrets reasons map to ErrWrongPassword; the
+// rest stay generic. Reason codes are from NetworkManager's Device interface.
+func activationFailure(conn *dbus.Conn, active dbus.ObjectPath) error {
+	var properties map[string]dbus.Variant
+	if err := conn.Object(networkManagerService, active).
+		Call(propertiesInterface+".GetAll", 0, activeConnectionIface).Store(&properties); err == nil {
+		if devices := objectPaths(properties, "Devices"); len(devices) > 0 {
+			var deviceProperties map[string]dbus.Variant
+			if err := conn.Object(networkManagerService, devices[0]).
+				Call(propertiesInterface+".GetAll", 0, deviceInterface).Store(&deviceProperties); err == nil {
+				if wrongPasswordReason(uint32Property(deviceProperties, "StateReason")) {
+					return ErrWrongPassword
+				}
+			}
+		}
+	}
+	return fmt.Errorf("could not connect")
+}
+
+// wrongPasswordReason covers NO_SECRETS (5) and the supplicant failures
+// (54-57) that a bad PSK produces.
+func wrongPasswordReason(reason uint32) bool {
+	return reason == 5 || (reason >= 54 && reason <= 57)
+}
+
+// classifyConnectError maps a synchronous NM error text to ErrWrongPassword
+// without ever exposing the text or the password.
+func classifyConnectError(err error) error {
+	if err == nil {
+		return nil
+	}
+	text := strings.ToLower(err.Error())
+	for _, hint := range []string{"secret", "supplicant", "802-1x", "psk", "pre-shared"} {
+		if strings.Contains(text, hint) {
+			return ErrWrongPassword
+		}
+	}
+	return err
 }
 
 // DisconnectWiFi drops the active Wi-Fi connection. The card calls it from the

@@ -785,7 +785,11 @@ func main() {
 		case result := <-promptResults:
 			if result.menu == wifiMenu && result.menu.PromptActive() {
 				if result.err != nil {
-					result.menu.PromptError("could not connect — check the password")
+					if errors.Is(result.err, network.ErrWrongPassword) {
+						result.menu.PromptError("wrong password")
+					} else {
+						result.menu.PromptError("could not connect")
+					}
 				} else {
 					result.menu.CancelPrompt()
 				}
