@@ -9,6 +9,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/battery"
 	"github.com/vyrx-dev/obar/internal/modules"
 	"github.com/vyrx-dev/obar/internal/niri"
+	"github.com/vyrx-dev/obar/internal/nixupdate"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wl"
@@ -24,6 +25,7 @@ type Bar struct {
 	niri       *niri.Client
 	battery    *battery.Client
 	audio      *audio.Client
+	nix        *nixupdate.Client
 
 	// batteryBox and volumeBox pack each hit box's physical left and right
 	// edges. Draw runs on the dispatch goroutine while clicks are handled
@@ -44,7 +46,7 @@ func unpackBox(packed int64) (left, right int32) {
 // New creates and realizes the bar for one output. An empty connector name
 // means the compositor did not advertise wl_output v4; the bar then shows every
 // workspace rather than silently showing none.
-func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, faces *render.FaceSet, niriClient *niri.Client, batteryClient *battery.Client, audioClient *audio.Client, onFirstFrame func()) (*Bar, error) {
+func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, faces *render.FaceSet, niriClient *niri.Client, batteryClient *battery.Client, audioClient *audio.Client, nixClient *nixupdate.Client, onFirstFrame func()) (*Bar, error) {
 	scale := info.Scale
 	if scale < 1 {
 		scale = 1
@@ -73,6 +75,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, faces *render
 		niri:       niriClient,
 		battery:    batteryClient,
 		audio:      audioClient,
+		nix:        nixClient,
 	}
 	surface.Draw = b.draw
 	surface.OnFirstFrame = onFirstFrame
@@ -171,4 +174,10 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	}
 	volumeLeft, volumeRight := modules.DrawVolume(canvas, b.faces, scale, batteryLeft, volumeLabel)
 	b.volumeBox.Store(packBox(volumeLeft-6*scale, volumeRight+8*scale))
+
+	nixStatus := nixupdate.Status{Missing: true}
+	if b.nix != nil {
+		nixStatus = b.nix.Snapshot()
+	}
+	modules.DrawNixUpdate(canvas, b.faces, scale, volumeLeft, nixStatus)
 }

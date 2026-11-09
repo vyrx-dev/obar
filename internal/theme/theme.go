@@ -12,6 +12,9 @@ const (
 	// CSS weight 400 for workspaces; 600 for the right-side modules.
 	WorkspaceFontPattern = "Inter:weight=regular"
 	ModuleFontPattern    = "Inter:weight=semibold"
+	// Inter has no private-use glyphs; the Nix logo (U+F2DC) comes from here.
+	// Weight 600 matches the module CSS so the glyph has the reference weight.
+	NerdFontPattern = "CaskaydiaCove Nerd Font:weight=semibold"
 
 	// Right margin 2 px + right padding 6 px from the Waybar module box.
 	ClockRightInset int32 = 8
@@ -33,6 +36,9 @@ var (
 	BatteryForeground           = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	BatteryChargingForeground   = color.RGBA{R: 0x8f, G: 0xa3, B: 0xad, A: 0xff}
 	VolumeForeground            = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	NixUpdateForeground         = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	NixUpdateWarningForeground  = color.RGBA{R: 0x7a, G: 0x8b, B: 0x6e, A: 0xff}
+	NixUpdateCriticalForeground = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
 	MenuBackground              = color.RGBA{R: 0x20, G: 0x21, B: 0x25, A: 0xff}
 	MenuCurrentBackground       = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
 	MenuForeground              = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}

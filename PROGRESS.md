@@ -2,12 +2,16 @@
 
 ## Status
 
-Phase 4 (volume and mute controls): complete. Phase 5 (nix update) is next.
+Phase 5 (nix update): complete. Phase 6 (CPU, RAM, disk) is next.
 
 ## Decision log
 
 Newest first. One line each: date, decision, reason.
 
+- 2026-11-09 - Nix update stats `/etc/nixos/flake.lock` directly instead of running the owner's last-updated-nix script, and prints whole days as `❄  8d`: `<7` ok `#d0d0d0`, `7–13` warning `#7a8b6e`, `14+` critical `#6b3a3a`, missing file `❄  ?` critical. Reason: same answer with no subprocess in the bar.
+- 2026-11-09 - Nix refresh is inotify on `/etc/nixos` (modify, attrib, close-write, create, moved, delete) plus a 1800 s ticker for the midnight day rollover. Only a changed day count or presence signals a repaint, the watch is re-armed after a directory replacement, and errors log once per distinct failure. Reason: instant refresh on real changes, one timer as a safety net, and an idle bar never wakes.
+- 2026-11-09 - The Nix glyph `U+F2DC` comes from `CaskaydiaCove Nerd Font:weight=semibold`, added to the flake, with two spaces after the glyph to match the owner's format string. Reason: Inter has no private-use glyph, and the semibold fallback keeps the 9 px glyph and 3 px gap of the reference.
+- 2026-11-09 - Nix update has no click action and no TUI. Any menu belongs to the Phase 10 Tide-style menus. Reason: keeps the Phase 4 no-TUI rule and the label-only scope of this phase.
 - 2026-11-09 - The owner overrode the Waybar `on-click` actions: no module launches a TUI or external menu. Volume left-click is now a no-op, reserved for the Phase 10 in-bar volume menu; right-click mute and 5 % scroll remain. Reason: module clicks belong to in-bar Tide-style menus, not terminal programs.
 - 2026-11-09 - Volume is event-driven: `pactl subscribe` is filtered to `change` events on sinks and the server, and each match queues one `wpctl get-volume @DEFAULT_AUDIO_SINK@` query. No timer and no polling. Reason: PipeWire already emits the change, and a poll would wake an idle bar.
 - 2026-11-09 - One audio worker goroutine runs every `wpctl` call, coalescing queued scroll notches and mute toggles into a single set/query pass, with a 2 s timeout per command; `Close` kills the `pactl subscribe` child and the fatal paths run the same shutdown. Reason: a subprocess must never block the Wayland dispatch, and no child may outlive the bar.
@@ -40,6 +44,7 @@ Measured after every phase on the real session: idle RSS, idle CPU over 60s, wak
 
 | Phase | RSS idle (MB) | CPU idle (%) | Notes |
 |---|---|---|---|
+| 5 (nix update) | 12.83 | 0.00 | Two bars + clock + UPower battery + volume + the nix inotify watch, 10 threads, 12 shared libraries, 6.51 MB binary. 0 CPU ticks and 79 process-wide context switches/60 s; first frame 45.1 ms. The 30 min day-rollover tick did not fire in the 60 s sample. |
 | 4 (volume) | 12.60 | 0.00 | Two bars + clock + UPower battery + `pactl subscribe` watcher, 10 threads, 12 shared libraries, 6.48 MB binary. 0 CPU ticks and 78 process-wide context switches/60 s (the sleeping `pactl` child accounts for about 60); first frame 34.5 ms. No timer while the subscription is connected. |
 | 3 (battery + popup) | 12.14 | 0.00 | Two bars + clock + UPower battery, 10 threads, 12 shared libraries, 6.42 MB binary. 0 CPU ticks and 79 process-wide context switches/60 s; first frame 28.7 ms. Menu open/close: 10/10 same-point toggles, catcher buffer transient on close. |
 | 2 (clock) | 11.21 | 0.00 | Two bars + clock, 7 threads, 12 shared libraries, 5.92 MB binary. 105 context switches/60 s come from one minute-boundary repaint burst; steady state is zero. First commit 27.5 ms. godbus added for the logind resume watch. |
@@ -48,6 +53,10 @@ Measured after every phase on the real session: idle RSS, idle CPU over 60s, wak
 
 ## Known issues
 
+- The 30 minute day-rollover tick did not fire in the 60 s idle sample. Day rollover itself is unit-tested only; the live check changed the file mtime, not the clock.
+- The Nerd Font fallback is required: without `CaskaydiaCove Nerd Font` installed, the Nix glyph renders blank while the day count still shows.
+- The Nix label uses two spaces after the glyph to match the owner's format string, so it differs from the one-space example in older notes.
+- The live mtime check modified the user-owned `/etc/nixos/flake.lock` and restored epoch `1793454299`; do not repeat it on a lock file that is not disposable.
 - niri's virtual pointer rewrites `axis_source` to continuous and drops `axis_stop`, so the scroll reset paths (source change, axis stop, focus leave) are unit-tested only; a real wheel still steps 5 % per notch.
 - Keyboard media keys could not be exercised. External change verification used `pactl`/`wpctl` instead, and mute, default-sink changes and reconnect were confirmed.
 - The audio subscription backoff resets only after 3 s of uptime, so a `pactl subscribe` that dies sooner keeps the previous retry delay (bounded at 30 s).

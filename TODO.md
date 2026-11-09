@@ -5,7 +5,7 @@
 - [x] 2. Clock
 - [x] 3. Battery, with power-profile popup (first popup)
 - [x] 4. Volume, right-click mute
-- [ ] 5. Nix update
+- [x] 5. Nix update
 - [ ] 6. CPU (red at critical), RAM, disk
 - [ ] 7. Wi-Fi label
 - [ ] 8. MPRIS media
