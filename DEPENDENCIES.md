@@ -63,3 +63,7 @@ Nix packages: `inter`, `nerd-fonts.caskaydia-cove`. `[optional]` the Nerd Font f
 ## Not dependencies
 
 No GTK, Qt, QML, EGL or web runtime: rendering is `wl_shm` plus FreeType.
+
+## libxkbcommon
+
+Required by the Wi-Fi password prompt to turn compositor keycodes into layout text; linked through cgo (`pkg-config xkbcommon`) and provided by `flake.nix`.

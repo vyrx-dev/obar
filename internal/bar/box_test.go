@@ -2,6 +2,26 @@ package bar
 
 import "testing"
 
+func TestWiFiBoxAndPopupAnchor(t *testing.T) {
+	b := &Bar{scale: 1}
+	b.wifiBox.Store(packBox(1400, 1490))
+	if !b.WiFiContains(1400, 10) || !b.WiFiContains(1489, 27) {
+		t.Fatal("Wi-Fi hit box does not contain its own edges")
+	}
+	if b.WiFiContains(1399, 10) || b.WiFiContains(1490, 10) || b.WiFiContains(1400, 28) {
+		t.Fatal("Wi-Fi hit box contains a point outside it")
+	}
+	left, width := b.WiFiPopupAnchor()
+	if left != 1400 || width != 90 {
+		t.Fatalf("WiFiPopupAnchor() = (%d, %d), want (1400, 90)", left, width)
+	}
+
+	b.wifiBox.Store(0)
+	if left, width := b.WiFiPopupAnchor(); left != 0 || width != 0 {
+		t.Fatalf("empty WiFiPopupAnchor() = (%d, %d), want (0, 0)", left, width)
+	}
+}
+
 func TestDragAllowedOnlyOnEmptyBackground(t *testing.T) {
 	b := &Bar{scale: 1}
 	b.workspaceBox.Store(packBox(0, 50))

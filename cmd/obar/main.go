@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -61,6 +62,95 @@ func runRecordingScript() {
 	recordingScriptFailureOnce.Do(func() {
 		log.Printf("obar: screen recording: %v", err)
 	})
+}
+
+// wifiMenuItems maps one scan onto the Tide-shaped card: a pinned current
+// connection block, an "available" section label and the scrollable list.
+// The connected network is never repeated in the list.
+func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
+	header := menu.Header{
+		Title:    "wifi",
+		Icon:     '\uf1eb',
+		ActionID: network.WiFiToggleID,
+		Switch:   true,
+		SwitchOn: snapshot.Enabled,
+	}
+	header.ActionDisabled = !snapshot.Ready ||
+		snapshot.Problem == network.WiFiProblemNoManager ||
+		snapshot.Problem == network.WiFiProblemNoDevice ||
+		snapshot.Problem == network.WiFiProblemScan
+
+	var current *network.WiFiNetwork
+	for i := range snapshot.Networks {
+		if snapshot.Networks[i].Active {
+			current = &snapshot.Networks[i]
+			break
+		}
+	}
+
+	var items []menu.Item
+	if current != nil {
+		details := make([]string, 0, 3)
+		if current.IP != "" {
+			details = append(details, current.IP)
+		}
+		if band := current.Band(); band != "" {
+			details = append(details, band)
+		}
+		details = append(details, fmt.Sprintf("%d%%", current.Strength))
+		items = append(items, menu.Item{
+			ID:         string(current.APPath),
+			Label:      current.SSID,
+			Detail:     strings.Join(details, " · "),
+			Suffix:     "\uf00c",
+			ActionID:   network.WiFiDisconnectID,
+			ActionIcon: '\uf011',
+			Height:     54,
+			Inset:      true,
+			Current:    true,
+			Pinned:     true,
+		})
+		items = append(items, menu.Item{ID: "gap", Spacer: true, Pinned: true, Height: 8})
+	}
+
+	added := 0
+	for _, candidate := range snapshot.Networks {
+		if candidate.Active {
+			continue
+		}
+		items = append(items, menu.Item{
+			ID:           string(candidate.APPath),
+			Label:        candidate.SSID,
+			Trailing:     candidate.Signal(),
+			TrailingLock: candidate.Secured(),
+			Height:       42,
+			KeepOpen:     !candidate.CanActivate(),
+		})
+		added++
+	}
+	if snapshot.Problem != "" {
+		items = append(items, menu.Item{ID: "problem", Label: snapshot.Problem, Height: 42, Disabled: true})
+	} else if !snapshot.Ready {
+		items = append(items, menu.Item{ID: "scanning", Label: "scanning…", Height: 42, Disabled: true})
+	} else if added == 0 {
+		items = append(items, menu.Item{ID: "empty", Label: "no other networks", Height: 42, Disabled: true})
+	}
+	return header, items
+}
+
+// powerProfileIcon follows Noctalia's semantic mapping, drawn from the
+// verified Nerd Font equivalents: gauge, balance scale and leaf.
+func powerProfileIcon(name string) rune {
+	switch name {
+	case "performance":
+		return '\uf0e4'
+	case "balanced":
+		return '\uf24e'
+	case "power-saver":
+		return '\uf06c'
+	default:
+		return 0
+	}
 }
 
 func main() {
@@ -128,12 +218,14 @@ func main() {
 
 	bars := make(map[*wl.Output]*bar.Bar)
 	batteryMenus := make(map[*bar.Bar]*menu.Menu)
+	wifiMenus := make(map[*bar.Bar]*menu.Menu)
 
 	type clickTarget int
 	const (
 		targetElsewhere clickTarget = iota
 		targetBattery
 		targetVolume
+		targetWiFi
 		targetRecording
 		targetTray
 	)
@@ -174,6 +266,23 @@ func main() {
 	barScrolls := make(chan barScroll, 8)
 	profilesResults := make(chan profilesResult, 4)
 	profileSet := make(chan string, 4)
+	type wifiUpdate struct {
+		generation uint64
+		snapshot   network.WiFiSnapshot
+	}
+	wifiUpdates := make(chan wifiUpdate, 4)
+	menuCloses := make(chan struct{}, 4)
+	type promptSubmit struct {
+		menu     *menu.Menu
+		target   network.WiFiNetwork
+		password string
+	}
+	type promptResult struct {
+		menu *menu.Menu
+		err  error
+	}
+	promptSubmits := make(chan promptSubmit, 4)
+	promptResults := make(chan promptResult, 4)
 
 	drag := bar.NewDrag(func(seq uint64) {
 		select {
@@ -190,12 +299,146 @@ func main() {
 	var currentProfile string
 	var refreshInFlight bool
 
+	var wifiMenu *menu.Menu
+	var wifiMenuBar *bar.Bar
+	var wifiSession *network.WiFiSession
+	var wifiSnapshot network.WiFiSnapshot
+	var wifiGeneration uint64
+
+	stopWiFiSession := func() {
+		wifiGeneration++
+		if wifiSession != nil {
+			wifiSession.Close()
+			wifiSession = nil
+		}
+	}
 	closeBatteryMenu := func() {
 		m := batteryMenu
 		batteryMenu, batteryMenuBar = nil, nil
 		if m != nil {
 			m.Close()
 		}
+	}
+	closeWiFiMenu := func() {
+		m := wifiMenu
+		wifiMenu, wifiMenuBar = nil, nil
+		if m != nil {
+			m.Close()
+		}
+		stopWiFiSession()
+	}
+	closeMenus := func() {
+		closeBatteryMenu()
+		closeWiFiMenu()
+	}
+	startWiFiSession := func() {
+		stopWiFiSession()
+		session := network.OpenWiFi()
+		wifiSession = session
+		wifiSnapshot = network.WiFiSnapshot{}
+		generation := wifiGeneration
+		// Forwarding from a goroutine keeps a slow bus read off the Wayland
+		// dispatch and out of the main select.
+		go func() {
+			for {
+				select {
+				case snapshot := <-session.Updates():
+					select {
+					case wifiUpdates <- wifiUpdate{generation: generation, snapshot: snapshot}:
+					case <-session.Finished():
+						return
+					}
+				case <-session.Finished():
+					return
+				}
+			}
+		}()
+	}
+	handleWiFiSelect := func(item menu.Item) {
+		if item.ID == network.WiFiDisconnectID {
+			go func() {
+				if err := network.DisconnectWiFi(); err != nil {
+					log.Printf("obar: wifi disconnect: %v", err)
+				}
+			}()
+			return
+		}
+		if item.ID == network.WiFiToggleID {
+			enabled := !wifiSnapshot.Enabled
+			go func() {
+				if err := network.SetWiFiEnabled(enabled); err != nil {
+					log.Printf("obar: wifi radio: %v", err)
+				}
+			}()
+			return
+		}
+		for _, candidate := range wifiSnapshot.Networks {
+			if string(candidate.APPath) != item.ID {
+				continue
+			}
+			if candidate.Active {
+				return
+			}
+			if !candidate.CanActivate() {
+				if wifiMenu != nil {
+					target := candidate
+					wifiMenu.ShowPrompt(string(target.APPath), target.SSID, func(password string) {
+						select {
+						case promptSubmits <- promptSubmit{menu: wifiMenu, target: target, password: password}:
+						default:
+						}
+					})
+				}
+				return
+			}
+			go func(target network.WiFiNetwork) {
+				if err := network.ActivateWiFi(target); err != nil {
+					log.Printf("obar: wifi connect: %v", err)
+				}
+			}(candidate)
+			return
+		}
+	}
+	openWiFiMenu := func(b *bar.Bar) {
+		if bars[b.Output()] != b {
+			return
+		}
+		m := wifiMenus[b]
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+				handleWiFiSelect,
+				func() {
+					// The card closed itself (outside click, Escape, row
+					// choice); tear the scan subscription down on the main
+					// loop so no D-Bus work runs in the pointer callback.
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.WifiMenuWidth)
+			m.SetMaxHeight(theme.WifiMenuMaxHeight)
+			wifiMenus[b] = m
+		}
+		header, items := wifiMenuItems(wifiSnapshot)
+		left, width := b.WiFiPopupAnchor()
+		if err := m.Open(left, width, header, items); err != nil {
+			log.Printf("obar: wifi menu: %v", err)
+			m.Close()
+			return
+		}
+		wifiMenu, wifiMenuBar = m, b
+		if wifiSession == nil {
+			startWiFiSession()
+		}
+	}
+	handleWiFiClick := func(b *bar.Bar) {
+		if wifiMenu != nil && wifiMenuBar == b && wifiMenu.IsOpen() {
+			closeWiFiMenu()
+			return
+		}
+		closeMenus()
+		openWiFiMenu(b)
 	}
 	destroyBarMenu := func(b *bar.Bar) {
 		m := batteryMenus[b]
@@ -211,24 +454,49 @@ func main() {
 			m.Destroy()
 		}
 	}
+	destroyBarWiFiMenu := func(b *bar.Bar) {
+		m := wifiMenus[b]
+		delete(wifiMenus, b)
+		if wifiMenu == m {
+			wifiMenu, wifiMenuBar = nil, nil
+			stopWiFiSession()
+		}
+		if m != nil {
+			m.Destroy()
+		}
+	}
 	openBatteryMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
 			return
 		}
 		m := batteryMenus[b]
 		if m == nil {
-			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, func(name string) {
-				go func() {
-					if err := powerprofile.Set(name); err != nil {
-						log.Printf("obar: %v", err)
-						return
-					}
-					profileSet <- name
-				}()
-			})
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+				func(item menu.Item) {
+					name := item.ID
+					go func() {
+						if err := powerprofile.Set(name); err != nil {
+							log.Printf("obar: %v", err)
+							return
+						}
+						profileSet <- name
+					}()
+				}, nil)
+			m.SetWidth(theme.BatteryMenuWidth)
 			batteryMenus[b] = m
 		}
-		if err := m.Open(b.BatteryPopupAnchor(), profilesCache, currentProfile); err != nil {
+		items := make([]menu.Item, len(profilesCache))
+		for i, name := range profilesCache {
+			items[i] = menu.Item{
+				ID:      name,
+				Label:   name,
+				Icon:    powerProfileIcon(name),
+				Height:  34,
+				Current: name == currentProfile,
+			}
+		}
+		left, width := b.BatteryPopupAnchor()
+		if err := m.Open(left, width, menu.Header{}, items); err != nil {
 			log.Printf("obar: power menu: %v", err)
 			m.Close()
 			return
@@ -246,6 +514,7 @@ func main() {
 		}()
 	}
 	handleBatteryClick := func(b *bar.Bar) {
+		closeWiFiMenu()
 		if batteryMenu != nil && batteryMenuBar == b && batteryMenu.IsOpen() {
 			// Same battery clicked again: toggle the open menu shut.
 			closeBatteryMenu()
@@ -312,6 +581,9 @@ func main() {
 			log.Printf("obar: nerd font fallback: %v (the nix glyph will be blank)", err)
 		} else {
 			faces.Fallback = fallback
+			if large, err := render.LoadFace(theme.NerdFontPattern, float64(16*scale)); err == nil {
+				faces.Large = large
+			}
 		}
 		facesByScale[scale] = faces
 		return faces, nil
@@ -362,6 +634,8 @@ func main() {
 						target = targetBattery
 					case b.VolumeContains(x, y):
 						target = targetVolume
+					case b.WiFiContains(x, y):
+						target = targetWiFi
 					}
 					pointerEvents <- pointerEvent{
 						kind: pointerPress, bar: b, x: x, y: y,
@@ -402,8 +676,8 @@ func main() {
 		if keyboard != nil {
 			// The bar only takes exclusive keyboard focus while a drag is
 			// active; Escape there abandons the gesture.
-			keyboard.On(surface, func(key uint32) {
-				if key != wl.KeyEscape {
+			keyboard.On(surface, func(event wl.KeyEvent) {
+				if event.Key != wl.KeyEscape {
 					return
 				}
 				select {
@@ -424,6 +698,7 @@ func main() {
 			drag.Cancel()
 		}
 		destroyBarMenu(b)
+		destroyBarWiFiMenu(b)
 		if pointer != nil {
 			pointer.Forget(b.LayerSurface().Surface())
 		}
@@ -436,7 +711,7 @@ func main() {
 	// os.Exit skips the deferred Closes, so every fatal path runs this first:
 	// the audio child must never outlive the bar.
 	shutdown := func() {
-		closeBatteryMenu()
+		closeMenus()
 		for output := range bars {
 			removeBar(output)
 		}
@@ -499,6 +774,37 @@ func main() {
 			invalidateAll()
 		case <-trayClient.Updates():
 			invalidateAll()
+		case submit := <-promptSubmits:
+			go func(submit promptSubmit) {
+				activePath, err := network.ActivateWiFiWithPassword(submit.target, submit.password)
+				if err == nil {
+					err = network.WaitWiFiActivation(activePath)
+				}
+				promptResults <- promptResult{menu: submit.menu, err: err}
+			}(submit)
+		case result := <-promptResults:
+			if result.menu == wifiMenu && result.menu.PromptActive() {
+				if result.err != nil {
+					result.menu.PromptError("could not connect — check the password")
+				} else {
+					result.menu.CancelPrompt()
+				}
+			}
+		case update := <-wifiUpdates:
+			if update.generation != wifiGeneration {
+				continue
+			}
+			wifiSnapshot = update.snapshot
+			if wifiMenu != nil && wifiMenu.IsOpen() {
+				header, items := wifiMenuItems(wifiSnapshot)
+				wifiMenu.SetItems(header, items)
+			}
+		case <-menuCloses:
+			// A card closed itself. Only the Wi-Fi card holds a bus
+			// subscription, so stop it unless that card is still open.
+			if wifiMenu == nil || !wifiMenu.IsOpen() {
+				stopWiFiSession()
+			}
 		case event := <-pointerEvents:
 			switch event.kind {
 			case pointerPress:
@@ -516,7 +822,7 @@ func main() {
 				}
 				switch event.target {
 				case targetTray:
-					closeBatteryMenu()
+					closeMenus()
 					target, ok := event.bar.TrayItemAt(event.x, event.y)
 					if !ok {
 						break
@@ -531,7 +837,7 @@ func main() {
 					}
 				case targetRecording:
 					if event.button == wl.BtnLeft {
-						closeBatteryMenu()
+						closeMenus()
 						go runRecordingScript()
 					}
 				case targetBattery:
@@ -540,15 +846,20 @@ func main() {
 					}
 				case targetVolume:
 					if event.button == wl.BtnRight {
-						closeBatteryMenu()
+						closeMenus()
 						audioClient.ToggleMute()
+					}
+				case targetWiFi:
+					if event.button == wl.BtnLeft {
+						handleWiFiClick(event.bar)
 					}
 				default:
 					if event.button == wl.BtnLeft {
 						// A press that closes an open menu is consumed: the
 						// next press-hold can start a drag.
-						menuWasOpen := batteryMenu != nil && batteryMenu.IsOpen()
-						closeBatteryMenu()
+						menuWasOpen := (batteryMenu != nil && batteryMenu.IsOpen()) ||
+							(wifiMenu != nil && wifiMenu.IsOpen())
+						closeMenus()
 						if !menuWasOpen && event.bar.DragAllowed(event.x, event.y) {
 							drag.Press(event.bar, event.x, event.y, event.pressID)
 						}
@@ -559,7 +870,7 @@ func main() {
 					continue
 				}
 				if drag.Motion(event.x, event.y, event.pressID) {
-					closeBatteryMenu()
+					closeMenus()
 					cancelBatteryPending()
 				}
 			case pointerRelease:
@@ -574,6 +885,7 @@ func main() {
 					barPlacement.Position = edge
 					for _, other := range bars {
 						destroyBarMenu(other)
+						destroyBarWiFiMenu(other)
 						other.SetPlacement(barPlacement)
 					}
 				}
@@ -585,7 +897,7 @@ func main() {
 			}
 		case seq := <-dragHolds:
 			if drag.Hold(seq) {
-				closeBatteryMenu()
+				closeMenus()
 				cancelBatteryPending()
 			}
 		case <-escapeCancels:
@@ -638,7 +950,7 @@ func main() {
 		case err := <-dispatchErrors:
 			exitWithError(err)
 		case <-signals:
-			closeBatteryMenu()
+			closeMenus()
 			for output := range bars {
 				removeBar(output)
 			}

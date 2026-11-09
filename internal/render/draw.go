@@ -6,6 +6,7 @@ package render
 import (
 	"image"
 	"image/color"
+	"math"
 )
 
 // Canvas is a view over the raw ARGB8888 shm buffer bytes.
@@ -13,6 +14,47 @@ type Canvas struct {
 	Pix    []byte
 	W, H   int32
 	Stride int32
+
+	// The menu morphs a card inside a fixed surface, so every fill, image and
+	// glyph must stay inside the growing card rectangle.
+	clip    image.Rectangle
+	hasClip bool
+}
+
+// SetClip restricts subsequent drawing to the given logical rectangle,
+// intersected with any existing clip and the canvas bounds.
+func (c *Canvas) SetClip(x, y, w, h int32) {
+	clip := image.Rect(int(x), int(y), int(x+w), int(y+h)).
+		Intersect(image.Rect(0, 0, int(c.W), int(c.H)))
+	if c.hasClip {
+		clip = clip.Intersect(c.clip)
+	}
+	c.clip, c.hasClip = clip, true
+}
+
+// ClearClip removes a previous SetClip.
+func (c *Canvas) ClearClip() {
+	c.hasClip = false
+	c.clip = image.Rectangle{}
+}
+
+func (c *Canvas) clipRect(x0, y0, x1, y1 int32) (int32, int32, int32, int32) {
+	if !c.hasClip {
+		return x0, y0, x1, y1
+	}
+	if int(x0) < c.clip.Min.X {
+		x0 = int32(c.clip.Min.X)
+	}
+	if int(y0) < c.clip.Min.Y {
+		y0 = int32(c.clip.Min.Y)
+	}
+	if int(x1) > c.clip.Max.X {
+		x1 = int32(c.clip.Max.X)
+	}
+	if int(y1) > c.clip.Max.Y {
+		y1 = int32(c.clip.Max.Y)
+	}
+	return x0, y0, x1, y1
 }
 
 // Fill paints the whole canvas with a solid colour.
@@ -39,6 +81,7 @@ func (c *Canvas) FillRect(x, y, w, h int32, col color.RGBA) {
 	y0 := clampInt32(y, 0, c.H)
 	x1 := clampInt32(x+w, 0, c.W)
 	y1 := clampInt32(y+h, 0, c.H)
+	x0, y0, x1, y1 = c.clipRect(x0, y0, x1, y1)
 	if x0 >= x1 || y0 >= y1 {
 		return
 	}
@@ -78,6 +121,113 @@ func (c *Canvas) FillRect(x, y, w, h int32, col color.RGBA) {
 	}
 }
 
+// FillRoundRect paints a rectangle with rounded corners, clipped to the canvas.
+// Corners are anti-aliased only by the integer row inset, which is enough for
+// the 4 px menu radius and stays cheap to redraw during a fade.
+func (c *Canvas) FillRoundRect(x, y, w, h, radius int32, col color.RGBA) {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	if radius <= 0 || radius*2 > w || radius*2 > h {
+		c.FillRect(x, y, w, h, col)
+		return
+	}
+	for row := int32(0); row < h; row++ {
+		inset := roundRectInset(row, h, radius)
+		c.FillRect(x+inset, y+row, w-2*inset, 1, col)
+	}
+}
+
+// roundRectInset is the horizontal cut on one row of a rounded rectangle. It
+// follows the circle whose centre sits radius pixels from the corner.
+func roundRectInset(row, height, radius int32) int32 {
+	centreY := float64(row) + 0.5
+	var distance float64
+	switch {
+	case centreY < float64(radius):
+		distance = float64(radius) - centreY
+	case centreY > float64(height-radius):
+		distance = centreY - float64(height-radius)
+	default:
+		return 0
+	}
+	if distance <= 0 {
+		return 0
+	}
+	inset := float64(radius) - math.Sqrt(float64(radius*radius)-distance*distance)
+	if inset < 0 {
+		return 0
+	}
+	return int32(math.Round(inset))
+}
+
+// FillCapsule paints a stadium: a rectangle with semicircular ends. The
+// toggle track uses it so the ends are true circles, not a low-segment
+// rounded rectangle.
+func (c *Canvas) FillCapsule(x, y, w, h int32, col color.RGBA) {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	radius := h / 2
+	if radius <= 0 || w <= h {
+		c.FillRect(x, y, w, h, col)
+		return
+	}
+	c.FillRect(x+radius, y, w-2*radius, h, col)
+	c.FillCircle(x+radius, y+radius, radius, col)
+	c.FillCircle(x+w-radius, y+radius, radius, col)
+}
+
+// FillCircle paints an anti-aliased circle with 4x4 coverage sampling. The
+// toggle knob is the only caller; it must look round at 1x.
+func (c *Canvas) FillCircle(cx, cy, radius int32, col color.RGBA) {
+	if radius <= 0 {
+		return
+	}
+	radiusSquared := float64(radius * radius)
+	x0 := clampInt32(cx-radius, 0, c.W)
+	x1 := clampInt32(cx+radius+1, 0, c.W)
+	y0 := clampInt32(cy-radius, 0, c.H)
+	y1 := clampInt32(cy+radius+1, 0, c.H)
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			inside := 0
+			for sy := 0; sy < 4; sy++ {
+				for sx := 0; sx < 4; sx++ {
+					px := float64(x) + (float64(sx)+0.5)/4
+					py := float64(y) + (float64(sy)+0.5)/4
+					dx := px - float64(cx)
+					dy := py - float64(cy)
+					if dx*dx+dy*dy <= radiusSquared {
+						inside++
+					}
+				}
+			}
+			if inside == 0 {
+				continue
+			}
+			coverage := color.RGBA{R: col.R, G: col.G, B: col.B, A: uint8(uint32(col.A) * uint32(inside) / 16)}
+			c.blendPixel(x, y, coverage)
+		}
+	}
+}
+
+func (c *Canvas) blendPixel(x, y int32, col color.RGBA) {
+	if col.A == 0 || x < 0 || y < 0 || x >= c.W || y >= c.H {
+		return
+	}
+	if c.hasClip && !image.Pt(int(x), int(y)).In(c.clip) {
+		return
+	}
+	offset := int(y)*int(c.Stride) + int(x)*4
+	sourceAlpha := uint32(col.A)
+	inverse := 255 - sourceAlpha
+	c.Pix[offset+0] = byte((uint32(col.B)*sourceAlpha + uint32(c.Pix[offset+0])*inverse) / 255)
+	c.Pix[offset+1] = byte((uint32(col.G)*sourceAlpha + uint32(c.Pix[offset+1])*inverse) / 255)
+	c.Pix[offset+2] = byte((uint32(col.R)*sourceAlpha + uint32(c.Pix[offset+2])*inverse) / 255)
+	c.Pix[offset+3] = byte(sourceAlpha + uint32(c.Pix[offset+3])*inverse/255)
+}
+
 // DrawImage alpha-composites a straight-alpha NRGBA image at x, y, clipped to
 // the canvas. Tray icons are pre-scaled and already at physical pixel size.
 func (c *Canvas) DrawImage(img *image.NRGBA, x, y int32) {
@@ -90,6 +240,7 @@ func (c *Canvas) DrawImage(img *image.NRGBA, x, y int32) {
 	y0 := clampInt32(y, 0, c.H)
 	x1 := clampInt32(x+width, 0, c.W)
 	y1 := clampInt32(y+height, 0, c.H)
+	x0, y0, x1, y1 = c.clipRect(x0, y0, x1, y1)
 	if x0 >= x1 || y0 >= y1 {
 		return
 	}
@@ -153,6 +304,7 @@ func (c *Canvas) blitGlyph(g *glyph, penX, baselineY int32, fg color.RGBA) {
 	cy0 := clampInt32(dstY0, 0, c.H)
 	cx1 := clampInt32(dstX1, 0, c.W)
 	cy1 := clampInt32(dstY1, 0, c.H)
+	cx0, cy0, cx1, cy1 = c.clipRect(cx0, cy0, cx1, cy1)
 	if cx0 >= cx1 || cy0 >= cy1 {
 		return
 	}

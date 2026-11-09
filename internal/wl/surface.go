@@ -79,6 +79,9 @@ type LayerSurface struct {
 
 	// OnFirstFrame fires once, after this surface's first successful commit.
 	OnFirstFrame func()
+	// OnFrame fires after each committed frame callback, outside the Wayland
+	// lock. An animated menu uses it to advance one step per compositor frame.
+	OnFrame func()
 
 	bufA, bufB *ShmBuffer
 	single     bool
@@ -377,11 +380,14 @@ func (b *LayerSurface) paint() {
 		b.frameCB = cb
 		cb.SetDoneHandler(func(client.CallbackDoneEvent) {
 			b.client.WlLock()
-			defer b.client.WlUnlock()
 			_ = cb.Destroy()
 			b.frameCB = nil
 			if b.dirty {
 				b.paint()
+			}
+			b.client.WlUnlock()
+			if b.OnFrame != nil {
+				b.OnFrame()
 			}
 		})
 	}
@@ -420,6 +426,19 @@ func (b *LayerSurface) SetMargin(top, right, bottom, left int32) error {
 	defer b.client.WlUnlock()
 	b.marginTop, b.marginRight, b.marginBottom, b.marginLeft = top, right, bottom, left
 	return b.layerSurf.SetMargin(top, right, bottom, left)
+}
+
+// SetSize changes the requested logical size. The next commit applies it and
+// the compositor answers with a new configure and a buffer reallocation. The
+// menu uses it when an open card's row count changes.
+func (b *LayerSurface) SetSize(width, height int32) error {
+	b.client.WlLock()
+	defer b.client.WlUnlock()
+	if b.layerSurf == nil {
+		return fmt.Errorf("layer surface destroyed")
+	}
+	b.requestedWidth, b.requestedHeight = width, height
+	return b.layerSurf.SetSize(uint32(width), uint32(height))
 }
 
 // Pause stops buffer commits until Resume. Invalidate still marks the surface
@@ -560,12 +579,22 @@ func (b *LayerSurface) setInputLocked(enabled bool) {
 	}
 	defer region.Destroy()
 	if enabled && !b.inputNone {
-		_ = region.Add(0, 0, b.logicalW, b.logicalH)
-		if b.inputExcludeTop > 0 && b.logicalH > b.inputExcludeTop {
-			_ = region.Subtract(0, 0, b.logicalW, b.inputExcludeTop)
+		// Use the requested size as well as the last configure: a click that
+		// arrives before the resize configure must still land on the card
+		// instead of falling through to the click catcher.
+		width, height := b.logicalW, b.logicalH
+		if b.requestedWidth > width {
+			width = b.requestedWidth
 		}
-		if b.inputExcludeBottom > 0 && b.logicalH > b.inputExcludeBottom {
-			_ = region.Subtract(0, b.logicalH-b.inputExcludeBottom, b.logicalW, b.inputExcludeBottom)
+		if b.requestedHeight > height {
+			height = b.requestedHeight
+		}
+		_ = region.Add(0, 0, width, height)
+		if b.inputExcludeTop > 0 && height > b.inputExcludeTop {
+			_ = region.Subtract(0, 0, width, b.inputExcludeTop)
+		}
+		if b.inputExcludeBottom > 0 && height > b.inputExcludeBottom {
+			_ = region.Subtract(0, height-b.inputExcludeBottom, width, b.inputExcludeBottom)
 		}
 	}
 	_ = b.wlSurface.SetInputRegion(region)

@@ -117,7 +117,7 @@ Do this one menu at a time. The Tide-style menus are an explicit brief
 requirement, so they stay before the AI usage bar, the wallpaper picker and the
 layout editor, even though the later features are the owner's requested extras.
 
-1. **10.0 Foundation.** `@researcher` re-reads `docs/research/tide-island.md` and proposes the menu list, one line each; the owner confirms or reorders. Put animation durations and easing in one place so every menu feels the same, and reuse the existing row-list card.
+10.0 and 10.1 are complete: the shared card palette, module-origin morph and Wi-Fi card are live.  `@researcher` re-reads `docs/research/tide-island.md` and proposes the menu list, one line each; the owner confirms or reorders. Put animation durations and easing in one place so every menu feels the same, and reuse the existing row-list card.
 2. **10.1 Wi-Fi.** List networks, mark the current one, connect to known networks, toggle Wi-Fi.
 3. **10.2 Volume.** Default-sink level, mute, current percentage.
 4. **10.3 Battery/power popup polish.** Animate and restyle the existing power-profile card without changing profile selection.

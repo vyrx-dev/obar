@@ -206,6 +206,8 @@ type FaceSet struct {
 	Primary  *Face
 	Fallback *Face
 	Bold     *Face
+	// Large is the same family at 16 px, used for the Wi-Fi disconnect icon.
+	Large *Face
 }
 
 func (s *FaceSet) Lookup(r rune) *glyph {

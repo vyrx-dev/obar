@@ -6,6 +6,95 @@ import (
 	"testing"
 )
 
+func TestSetClipRestrictsDrawing(t *testing.T) {
+	canvas := &Canvas{Pix: make([]byte, 8*8*4), W: 8, H: 8, Stride: 32}
+	canvas.SetClip(2, 2, 3, 3)
+	canvas.FillRect(0, 0, 8, 8, color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
+	alphaAt := func(x, y int32) byte { return canvas.Pix[y*canvas.Stride+x*4+3] }
+	if got := alphaAt(2, 2); got != 0xff {
+		t.Fatalf("inside clip alpha = %d, want 255", got)
+	}
+	if got := alphaAt(1, 2); got != 0 {
+		t.Fatalf("left of clip alpha = %d, want 0", got)
+	}
+	if got := alphaAt(5, 5); got != 0 {
+		t.Fatalf("right of clip alpha = %d, want 0", got)
+	}
+	canvas.ClearClip()
+	canvas.FillRect(0, 0, 8, 8, color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
+	if got := alphaAt(5, 5); got != 0xff {
+		t.Fatalf("after ClearClip alpha = %d, want 255", got)
+	}
+}
+
+func TestFillCircleIsRoundAndAntiAliased(t *testing.T) {
+	canvas := &Canvas{Pix: make([]byte, 21*21*4), W: 21, H: 21, Stride: 84}
+	canvas.FillCircle(10, 10, 7, color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff})
+	alphaAt := func(x, y int32) byte { return canvas.Pix[y*canvas.Stride+x*4+3] }
+	if got := alphaAt(10, 10); got != 0xff {
+		t.Fatalf("centre alpha = %d, want 255", got)
+	}
+	if got := alphaAt(3, 3); got != 0 {
+		t.Fatalf("outside corner alpha = %d, want 0", got)
+	}
+	partial := false
+	for y := int32(0); y < 21 && !partial; y++ {
+		for x := int32(0); x < 21; x++ {
+			if value := alphaAt(x, y); value != 0 && value != 0xff {
+				partial = true
+				break
+			}
+		}
+	}
+	if !partial {
+		t.Fatal("circle has no partially covered pixel, want anti-aliasing")
+	}
+	for _, point := range [][2]int32{{10, 4}, {4, 10}, {16, 10}, {10, 16}} {
+		if got := alphaAt(point[0], point[1]); got == 0 {
+			t.Errorf("cardinal edge (%d, %d) alpha = 0, want visible", point[0], point[1])
+		}
+	}
+}
+
+func TestFillCapsuleEndsAreRound(t *testing.T) {
+	canvas := &Canvas{Pix: make([]byte, 40*20*4), W: 40, H: 20, Stride: 160}
+	canvas.FillCapsule(0, 0, 36, 20, color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff})
+	alphaAt := func(x, y int32) byte { return canvas.Pix[y*canvas.Stride+x*4+3] }
+	if got := alphaAt(18, 10); got != 0xff {
+		t.Fatalf("centre alpha = %d, want 255", got)
+	}
+	if got := alphaAt(0, 0); got != 0 {
+		t.Fatalf("top-left corner alpha = %d, want 0 for a capsule", got)
+	}
+}
+
+func TestFillRoundRectLeavesCornersTransparent(t *testing.T) {
+	canvas := &Canvas{Pix: make([]byte, 10*10*4), W: 10, H: 10, Stride: 40}
+	fill := color.RGBA{R: 0x18, G: 0x18, B: 0x18, A: 0xff}
+	canvas.FillRoundRect(0, 0, 10, 10, 4, fill)
+
+	alphaAt := func(x, y int32) byte { return canvas.Pix[y*canvas.Stride+x*4+3] }
+	for _, corner := range [][2]int32{{0, 0}, {9, 0}, {0, 9}, {9, 9}} {
+		if got := alphaAt(corner[0], corner[1]); got != 0 {
+			t.Errorf("corner (%d, %d) alpha = %d, want 0", corner[0], corner[1], got)
+		}
+	}
+	if got := alphaAt(5, 5); got != 0xff {
+		t.Errorf("centre alpha = %d, want 255", got)
+	}
+	if got := alphaAt(0, 5); got != 0xff {
+		t.Errorf("left edge alpha = %d, want 255", got)
+	}
+}
+
+func TestFillRoundRectFallsBackToPlainRect(t *testing.T) {
+	canvas := &Canvas{Pix: make([]byte, 4*4*4), W: 4, H: 4, Stride: 16}
+	canvas.FillRoundRect(0, 0, 4, 4, 0, color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff})
+	if got := canvas.Pix[3]; got != 0xff {
+		t.Fatalf("corner alpha = %d, want 255 for zero radius", got)
+	}
+}
+
 func TestGlyphCompositesPausedMediaColour(t *testing.T) {
 	const barBackground = 0x12
 
