@@ -33,10 +33,28 @@ func main() {
 	startedAt := time.Now()
 
 	showVersion := flag.Bool("version", false, "print version and exit")
+	position := flag.String("position", "bottom", "screen edge for the bar: bottom or top")
+	margin := flag.Int("margin", 0, "gap in logical pixels another bar leaves between obar and its screen edge")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("obar", version)
 		return
+	}
+	if *margin < 0 {
+		log.Fatalf("obar: -margin must not be negative, got %d", *margin)
+	}
+	barPosition := theme.BarBottom
+	switch *position {
+	case "bottom":
+	case "top":
+		barPosition = theme.BarTop
+	default:
+		log.Fatalf("obar: -position must be top or bottom, got %q", *position)
+	}
+	barPlacement := theme.BarPlacement{
+		Position: barPosition,
+		Height:   theme.BarHeight,
+		Margin:   int32(*margin),
 	}
 
 	client, err := wl.Connect()
@@ -133,7 +151,7 @@ func main() {
 		}
 		m := batteryMenus[b]
 		if m == nil {
-			m = menu.New(client, b.Output(), b.Scale(), b.Faces(), pointer, keyboard, func(name string) {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, func(name string) {
 				go func() {
 					if err := powerprofile.Set(name); err != nil {
 						log.Printf("obar: %v", err)
@@ -247,7 +265,7 @@ func main() {
 				log.Printf("obar: output %d has no connector name; showing all workspaces", output.Name)
 			})
 		}
-		b, err := bar.New(client, output, info, faces, niriClient, batteryClient, audioClient, nixClient, onFirstFrame)
+		b, err := bar.New(client, output, info, barPlacement, faces, niriClient, batteryClient, audioClient, nixClient, onFirstFrame)
 		if err != nil {
 			return fmt.Errorf("bar for output %q: %w", info.DisplayName, err)
 		}
