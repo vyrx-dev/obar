@@ -5,6 +5,7 @@ import "testing"
 func TestDragAllowedOnlyOnEmptyBackground(t *testing.T) {
 	b := &Bar{scale: 1}
 	b.workspaceBox.Store(packBox(0, 50))
+	b.mediaBox.Store(packBox(700, 1000))
 	b.moduleBox.Store(packBox(1400, 1920))
 	b.batteryBox.Store(packBox(1814, 1869))
 
@@ -15,7 +16,10 @@ func TestDragAllowedOnlyOnEmptyBackground(t *testing.T) {
 	}{
 		{"workspace cell", 10, 10, false},
 		{"workspace right edge", 49, 10, false},
-		{"empty centre", 800, 10, true},
+		{"empty centre", 600, 10, true},
+		{"media text", 800, 10, false},
+		{"media right edge", 999, 10, false},
+		{"empty after the media text", 1000, 10, true},
 		{"empty just before the right chain", 1399, 10, true},
 		{"right chain starts", 1400, 10, false},
 		{"module label", 1500, 10, false},

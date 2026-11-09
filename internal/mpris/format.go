@@ -1,0 +1,48 @@
+package mpris
+
+import "strings"
+
+// maxMediaRunes is the owner's Waybar `max-length: 55`.
+const maxMediaRunes = 55
+
+// Format renders the owner's `{artist} • {title}` format. Multiple artists are
+// joined with ", ". A field that is missing is omitted rather than leaving a
+// dangling separator, and a track with neither field is not shown at all.
+func Format(artists []string, title string) (string, bool) {
+	artistText := strings.Join(cleanArtists(artists), ", ")
+	title = strings.TrimSpace(title)
+
+	switch {
+	case artistText != "" && title != "":
+		return artistText + " • " + title, true
+	case artistText != "":
+		return artistText, true
+	case title != "":
+		return title, true
+	default:
+		return "", false
+	}
+}
+
+// capRunes limits s to max runes, replacing the last rune with an ellipsis when
+// it had to cut. It operates on runes so a multi-byte character is never split.
+func capRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= max {
+		return s
+	}
+	return string(runes[:max-1]) + "…"
+}
+
+func cleanArtists(artists []string) []string {
+	cleaned := make([]string, 0, len(artists))
+	for _, artist := range artists {
+		if artist = strings.TrimSpace(artist); artist != "" {
+			cleaned = append(cleaned, artist)
+		}
+	}
+	return cleaned
+}

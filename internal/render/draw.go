@@ -142,12 +142,12 @@ func (c *Canvas) blitGlyph(g *glyph, penX, baselineY int32, fg color.RGBA) {
 			off := int(dx) * 4
 			sa := fgA * cov / 255
 			invA := 255 - sa
-			sb := fgB * sa / 255
-			sg := fgG * sa / 255
-			sr := fgR * sa / 255
-			dRow[off+0] = byte(sb + uint32(dRow[off+0])*invA/255)
-			dRow[off+1] = byte(sg + uint32(dRow[off+1])*invA/255)
-			dRow[off+2] = byte(sr + uint32(dRow[off+2])*invA/255)
+			// Combine the two terms before dividing: flooring each separately
+			// loses the carry and turns 0.4 x #d0d0d0 over #121212 into #5d5d5d
+			// instead of the #5e5e5e the reference bar shows.
+			dRow[off+0] = byte((fgB*sa + uint32(dRow[off+0])*invA) / 255)
+			dRow[off+1] = byte((fgG*sa + uint32(dRow[off+1])*invA) / 255)
+			dRow[off+2] = byte((fgR*sa + uint32(dRow[off+2])*invA) / 255)
 			dRow[off+3] = byte(sa + uint32(dRow[off+3])*invA/255)
 		}
 	}

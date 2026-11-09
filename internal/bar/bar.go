@@ -10,6 +10,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/audio"
 	"github.com/vyrx-dev/obar/internal/battery"
 	"github.com/vyrx-dev/obar/internal/modules"
+	"github.com/vyrx-dev/obar/internal/mpris"
 	"github.com/vyrx-dev/obar/internal/network"
 	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/nixupdate"
@@ -28,6 +29,7 @@ type Clients struct {
 	Nix     *nixupdate.Client
 	System  *system.Client
 	Network *network.Client
+	Media   *mpris.Client
 }
 
 // Bar is one output's bar surface plus the state needed to draw it.
@@ -45,6 +47,7 @@ type Bar struct {
 	nix        *nixupdate.Client
 	system     *system.Client
 	wifi       *network.Client
+	media      *mpris.Client
 
 	// batteryBox and volumeBox pack each hit box's physical left and right
 	// edges. Draw runs on the dispatch goroutine while clicks are handled
@@ -53,6 +56,7 @@ type Bar struct {
 	batteryBox   atomic.Int64
 	volumeBox    atomic.Int64
 	recordingBox atomic.Int64
+	mediaBox     atomic.Int64
 	workspaceBox atomic.Int64
 	moduleBox    atomic.Int64
 
@@ -115,6 +119,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 		nix:        clients.Nix,
 		system:     clients.System,
 		wifi:       clients.Network,
+		media:      clients.Media,
 	}
 	surface.Draw = b.draw
 	surface.OnFirstFrame = onFirstFrame
@@ -143,7 +148,8 @@ func (b *Bar) Destroy() {
 // start a drag.
 func (b *Bar) DragAllowed(x, y int32) bool {
 	if containsBox(b.workspaceBox.Load(), x, y, b.scale) ||
-		containsBox(b.moduleBox.Load(), x, y, b.scale) {
+		containsBox(b.moduleBox.Load(), x, y, b.scale) ||
+		containsBox(b.mediaBox.Load(), x, y, b.scale) {
 		return false
 	}
 	return !b.BatteryContains(x, y) && !b.VolumeContains(x, y) && !b.RecordingContains(x, y)
@@ -399,4 +405,18 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 		rightChainLeft = recordingLeft
 	}
 	b.moduleBox.Store(packBox(rightChainLeft-6*scale, width))
+
+	mediaState := mpris.State{}
+	if b.media != nil {
+		mediaState = b.media.Snapshot()
+	}
+	var mediaLeft, mediaRight int32
+	if mediaState.Visible {
+		mediaLeft, mediaRight = modules.DrawMedia(canvas, b.faces, scale, workspaceRight, rightChainLeft, mediaState.Text, mediaState.Paused)
+	}
+	if mediaRight > mediaLeft {
+		b.mediaBox.Store(packBox(mediaLeft-6*scale, mediaRight+8*scale))
+	} else {
+		b.mediaBox.Store(0)
+	}
 }
