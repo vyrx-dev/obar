@@ -75,6 +75,7 @@ Measured from `docs/reference/waybar.png` (1949x45 crop of the real screen). The
 | Inactive workspace label | `#505050`, no background |
 | Module box | margin `2px 2px 0 0`, padding `2px 6px`, so text edges sit ~14px apart |
 | Tray | padding `0 4px`, 12px icons; the last icon ends ~4px from the screen edge |
+| Menu card (planned Phase 10) | card `#181818`, 1 px divider/border `#2a2a2a`, selected/hover `#333333`, primary text `#d0d0d0`, secondary `#8a8a8a`, critical `#6b3a3a`; flat and dark neutral, no blue tint, no Material elevation, ripple or tonal surfaces. This row is the single source for the menu palette; it replaces `internal/theme` `MenuBackground #202125` when the Phase 10.0 foundation lands. |
 | Labels | lowercase, plain text, no icons except the nix glyph |
 
 Text as shown: `❄  8d`, `cpu 11%`, `mem 5.6gb`, `disk 55%`, `wifi <ssid>`, `vol 70%`, `bat 80%`, `21:27`, media as `artist • title`. The Phase 7 live bar reads `❄  8d  cpu N%  mem 5.9gb  disk 64%  wifi Airtel_vish_0449  vol 85%  bat 79%  HH:MM`, right side in that order with 14 px text gaps.
@@ -82,6 +83,8 @@ Text as shown: `❄  8d`, `cpu 11%`, `mem 5.6gb`, `disk 55%`, `wifi <ssid>`, `vo
 The screenshot's CPU module also shows `79°C`. The brief says no temperature. Follow the brief. The Waybar config still contains a temperature module; do not port it.
 
 The Phase 3 power-profile popup is intentionally raw: plain rows on a flat card against the bar's inner edge (above a bottom bar, below a top bar), no animation. Tide-style animation, rounded corners and morphing are Phase 10.
+
+Phase 10 menu cards use the Menu card row above: in-bar only, never a TUI or external launcher, display and actions only, and dark neutral so they sit against the `#121212` bar and echo the `#333333` active workspace. CPU, memory and disk cards read the existing samples when they open, or the existing 2 s tick while open; a closed menu adds no timer. Calendar is a month grid, not a Material date picker.
 
 ### Behaviour facts
 
@@ -102,6 +105,7 @@ The Waybar config is the source for every row except the bar drag, which the own
 | Volume | `pactl subscribe` filtered to sink/server changes + one `wpctl get-volume @DEFAULT_AUDIO_SINK@` query; `vol <n>%`, `vol muted`, `vol --` placeholder; right-click toggles mute, left-click is reserved for the Phase 10 in-bar volume menu, one wheel notch is 5 % (wheel up is louder); semibold 12, `#d0d0d0`, no muted colour |
 | Event-driven | battery (UPower + udev), network (NetworkManager D-Bus), volume (PipeWire/Pulse), nix update (inotify), niri workspaces; MPRIS (Phase 8) and tray (Phase 9) are planned |
 | Fixed timers | one shared 2 s ticker drives CPU and memory; disk is sampled every 15th tick (30 s); nix 1800 s. CPU/memory/disk have no click action and no TUI. |
+| Menus (planned Phase 10) | in-bar cards only, never a TUI or external launcher; Wi-Fi, volume, battery polish, optional media, tray/dbusmenu, then CPU, memory, disk and clock calendar; CPU/memory/disk refresh on open or on the existing 2 s tick while the card is open, so a closed menu adds no timer; palette and the no-Material rule are in the Menu card row above |
 
 Live stack: niri 26.04 with `$NIRI_SOCKET` JSON events; PipeWire 1.6.9 + WirePlumber 0.5.18 (`wpctl`/`pactl`); NetworkManager (no iwd); SNI watcher; UPower 1.91.5; `powerprofilesctl` works.
 

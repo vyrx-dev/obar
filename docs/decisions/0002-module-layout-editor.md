@@ -72,8 +72,8 @@ the feel of the gesture.
    while the panel is open simply closes it; the next one reopens it.
 
 The panel opens instantly. The Phase 10 animation and morphing do not apply to
-it, and this feature adds no animation; it reuses the existing card palette and
-placement rules.
+it, and this feature adds no animation; it reuses the Phase 10 menu card palette
+and placement rules.
 
 ## The panel
 
@@ -91,18 +91,21 @@ the output's right margin, the same rule the existing menu uses. On a bottom bar
 it opens above the bar; on a top bar it opens below it, honouring `-margin`
 exactly as the battery card does.
 
-Rows are drawn with the existing palette, no new colours beyond two constants:
+Rows are drawn with the Phase 10 menu palette in `AGENTS.md` (visual spec,
+"Menu card"), so the editor matches every other card and adds no colours of its
+own. Until the 10.0 foundation lands, `internal/theme` still has the old
+`MenuBackground #202125`; it is replaced by the planned `#181818`.
 
 | Element | Value |
 |---|---|
-| Card background | `#202125` (`theme.MenuBackground`) |
-| Row text, enabled | `#d0d0d0` (`theme.MenuForeground`) |
-| Row text, disabled | `#5e5e5e` (same dim as paused media) |
+| Card background | `theme.MenuBackground` (today `#202125`; planned `#181818`, per `AGENTS.md`) |
+| Row text, enabled | primary menu text `#d0d0d0` (`theme.MenuForeground`) |
+| Row text, disabled | dim `#5e5e5e` (same dim as paused media) |
 | Column header | `#505050` |
 | Checkbox border, off | `#505050`, 1 px, 12x12 |
 | Checkbox fill, on | `#d0d0d0`, 12x12, 2 px `#202125` inset, no glyph |
 | Checkbox hit box | 22x22 (row height), so the target is comfortable |
-| Lane highlight while dragging | `#333333` fill (`theme.MenuCurrentBackground`) |
+| Lane highlight while dragging | selected/hover `#333333` (`theme.MenuCurrentBackground`) |
 | Hovered lane | `#333333` plus a 1 px `#d0d0d0` border |
 | Insertion marker | 2 px `#d0d0d0` line across the lane |
 
