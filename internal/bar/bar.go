@@ -44,8 +44,9 @@ type Bar struct {
 	// edges. Draw runs on the dispatch goroutine while clicks are handled
 	// there too, but the main loop can repaint after an output change, so
 	// keep them race-free.
-	batteryBox atomic.Int64
-	volumeBox  atomic.Int64
+	batteryBox   atomic.Int64
+	volumeBox    atomic.Int64
+	recordingBox atomic.Int64
 }
 
 func packBox(left, right int32) int64 {
@@ -140,6 +141,10 @@ func (b *Bar) BatteryContains(x, y int32) bool {
 	return containsBox(b.batteryBox.Load(), x, y, b.scale)
 }
 
+func (b *Bar) RecordingContains(x, y int32) bool {
+	return containsBox(b.recordingBox.Load(), x, y, b.scale)
+}
+
 func containsBox(packed int64, x, y, scale int32) bool {
 	left, right := unpackBox(packed)
 	if right <= left {
@@ -212,5 +217,12 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if b.nix != nil {
 		nixStatus = b.nix.Snapshot()
 	}
-	modules.DrawNixUpdate(canvas, b.faces, scale, cpuLeft, nixStatus)
+	nixLeft, _ := modules.DrawNixUpdate(canvas, b.faces, scale, cpuLeft, nixStatus)
+
+	recordingLeft, recordingRight := modules.DrawRecording(canvas, b.faces, scale, nixLeft, snapshot.Recording)
+	if recordingRight > recordingLeft {
+		b.recordingBox.Store(packBox(recordingLeft-6*scale, recordingRight+8*scale))
+	} else {
+		b.recordingBox.Store(0)
+	}
 }

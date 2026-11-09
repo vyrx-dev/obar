@@ -20,7 +20,7 @@ Go 1.27+, no UI toolkit. Decided in `docs/decisions/0001-stack.md`; the owner ap
 - Wayland: `internal/wl`, adapted from wlbar (MIT, attribution kept) and the generated layer-shell protocol. Direct `wayland-client`; no compositor-specific IPC for the bar itself.
 - D-Bus: `godbus/dbus/v5` for MPRIS, UPower, NetworkManager, power profiles and the StatusNotifierItem watcher/host; first use is the logind resume watch. dbusmenu is hand-written when Phase 10 needs it.
 - Build: a Go module plus `flake.nix` so it builds without global packages. FreeType, fontconfig, Inter and the CaskaydiaCove Nerd Font fallback are the only non-Go runtime dependencies; `x/sys/unix` provides inotify.
-- Performance contract: Phase 6 measures 14.54 MB idle RSS at 60 s, 0.00 % idle CPU, 12 shared libraries and a 6.553 MB binary. A 10-minute soak plateaus at about 16.5 MB and 15 threads after roughly 6 minutes, with +12 KB over the last 5.5 minutes. One shared 2 s ticker for CPU and memory raises process-wide context switches to about 1033 per 60 s (two bars were running), but CPU stays at 0.00 %. The clock wakes once per minute, nix update watches its directory with inotify and ticks only every 30 minutes, and battery and volume changes arrive as UPower and `pactl` signals. The full bar must stay at or below Waybar.
+- Performance contract: Phase 6 measures 14.54 MB idle RSS at 60 s, 0.00 % idle CPU, 12 shared libraries and a 6.553 MB binary. A 10-minute soak plateaus at about 16.5 MB and 15 threads after roughly 6 minutes, with +12 KB over the last 5.5 minutes. One shared 2 s ticker for CPU and memory raises process-wide context switches to about 1033 per 60 s (two bars were running), but CPU stays at 0.00 %. The clock wakes once per minute, nix update watches its directory with inotify and ticks only every 30 minutes, and battery and volume changes arrive as UPower and `pactl` signals. The screen-recording dot adds a `/proc` scan to the same 2 s tick; measured on one bar it costs 4.1 ms per scan, 16.2-16.5 MB RSS, 0.18-0.25 % CPU (11-15 ticks/60 s), 2.5-4.3k context switches/60 s and ~50 ms first frame, with no new timer. The full bar must stay at or below Waybar.
 
 The owner runs NixOS with niri 26.04. Noctalia runs at the top; obar is anchored to the bottom, so they do not overlap. Waybar must not be running while testing.
 
@@ -41,7 +41,8 @@ internal/audio/           default-sink volume via wpctl, pactl subscribe events
 internal/powerprofile/    powerprofilesctl list/get/set wrapper
 internal/menu/            popup surface and the reusable row-list menu
 internal/modules/         one file per module: workspaces, clock, battery,
-                          volume, nixupdate, cpu, memory, disk, wifi, mpris, tray
+                          volume, nixupdate, cpu, memory, disk, wifi, mpris, tray,
+                          recording
 internal/dbus/            godbus helpers, SNI watcher/host, dbusmenu
 internal/theme/           colours, font, sizes from the Waybar spec
 scripts/                  idle and animation measurement
@@ -65,6 +66,7 @@ Measured from `docs/reference/waybar.png` (1949x45 crop of the real screen). The
 | Media text | `#5e5e5e` (dim), centred on the bar; paused = `#d0d0d0` at opacity 0.4 |
 | Nix update text | `#7a8b6e` (muted green) |
 | CPU critical | `#6b3a3a` at >= 92%, normal `#d0d0d0` |
+| Recording | `󰻂` (`U+F0EC2`, CaskaydiaCove Nerd Font semibold) in `#6b3a3a`, right edge 14 px left of the nix text; nothing drawn and no gap when idle |
 | Charging | `#8fa3ad` |
 | Active workspace | `#333333` block, full bar height, exactly 16px wide, label `#a0a0a0` |
 | Inactive workspace label | `#505050`, no background |
@@ -86,6 +88,7 @@ The Phase 3 power-profile popup is intentionally raw: plain rows on a flat card 
 | Memory | `MemTotal - MemAvailable`, GiB to one decimal, displayed as `5.9gb` (label says gb, value is GiB) |
 | Disk | `(f_blocks - f_bfree) * 100 / f_blocks` on `/`, floor; 30 s interval (every 15th 2 s tick) |
 | Nix update | mtime of `/etc/nixos/flake.lock`, whole days since (`❄  8d`, two spaces after the glyph); `<7d` ok `#d0d0d0`, `7–13d` warning `#7a8b6e`, `14d+` critical `#6b3a3a`, missing file `❄  ?` critical; inotify on `/etc/nixos` (modify, attrib, close-write, create, moved, delete) plus a 1800s ticker for the day rollover; signals only when the day count or presence changes, no polling and no signal 8 |
+| Recording | `/proc` scan on the existing 2 s CPU/memory tick: read each pid's `comm`, and only when it starts `gpu-screen-rec` read `cmdline` for `gpu-screen-recorder` (same process as the owner's `pgrep -f`); skip obar's own pid. `󰻂` in `#6b3a3a` right edge 14 px left of nix; absent when idle. Left-click runs `~/Scripts/screenrecord` once in a goroutine; no right-click, scroll or TUI, and no animation |
 | Clock | one timer to the next minute boundary; logind `PrepareForSleep(false)` refreshes after resume; no per-second tick |
 | Battery | UPower `Percentage` rounded, `bat <n>%`; `#8fa3ad` only for UPower state 1 (charging); `bat --` placeholder; `PropertiesChanged` only, no polling |
 | Volume | `pactl subscribe` filtered to sink/server changes + one `wpctl get-volume @DEFAULT_AUDIO_SINK@` query; `vol <n>%`, `vol muted`, `vol --` placeholder; right-click toggles mute, left-click is reserved for the Phase 10 in-bar volume menu, one wheel notch is 5 %; semibold 11, `#d0d0d0`, no muted colour |
@@ -98,7 +101,7 @@ Live stack: niri 26.04 with `$NIRI_SOCKET` JSON events; PipeWire 1.6.9 + WirePlu
 
 Left: workspaces.
 Middle: MPRIS media.
-Right, in this order: nix update, cpu, mem, disk, wifi, vol, bat, clock, tray.
+Right, in this order: recording (only while recording), nix update, cpu, mem, disk, wifi, vol, bat, clock, tray. While idle the dot is absent, so nix is leftmost with no gap.
 
 ## Conventions
 

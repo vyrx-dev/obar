@@ -2,11 +2,13 @@
 // the owner's Waybar uses: CPU from the aggregate /proc/stat line over a delta,
 // memory as Waybar's rounded GiB of MemTotal minus MemAvailable, and disk as the
 // floored used-block percentage of "/". One 2 s ticker drives all three; disk is
-// sampled every fifteenth tick, so no second timer exists.
+// sampled every fifteenth tick, so no second timer exists. The same tick scans
+// /proc for gpu-screen-recorder to drive the recording dot.
 package system
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -24,7 +26,13 @@ import (
 const (
 	procStatPath  = "/proc/stat"
 	procMemPath   = "/proc/meminfo"
+	procRootPath  = "/proc"
 	diskMountPath = "/"
+
+	// The owner's screenrecording-indicator script looks for this process
+	// with pgrep, so both a script launch and a direct run are detected.
+	recordingProcess    = "gpu-screen-recorder"
+	recordingCommPrefix = "gpu-screen-rec"
 
 	tickInterval = 2 * time.Second
 	// Waybar's CPU module takes a second sample 100 ms after its baseline so the
@@ -45,6 +53,7 @@ type Snapshot struct {
 	MemoryOK    bool
 	DiskPercent int
 	DiskOK      bool
+	Recording   bool
 }
 
 // Client keeps the last snapshot and signals Updates after every tick.
@@ -78,6 +87,7 @@ func New() *Client {
 	}
 	c.refreshMemory()
 	c.refreshDisk()
+	c.refreshRecording()
 	c.baselineCPU()
 	go c.run()
 	return c
@@ -124,6 +134,7 @@ func (c *Client) run() {
 			ticks++
 			c.refreshCPU()
 			c.refreshMemory()
+			c.refreshRecording()
 			if ticks%diskTicks == 0 {
 				c.refreshDisk()
 			}
@@ -195,6 +206,75 @@ func (c *Client) refreshDisk() {
 	c.setDisk(percentage, ok)
 }
 
+// refreshRecording runs on the same 2 s tick as CPU and memory, so the dot
+// appears and disappears within one Waybar interval without a second timer.
+func (c *Client) refreshRecording() {
+	active, err := recordingRunning(procRootPath, os.Getpid())
+	if err != nil {
+		c.logOnce(fmt.Errorf("recording: %w", err))
+		return
+	}
+	c.setRecording(active)
+}
+
+// recordingRunning looks for the recorder process the owner's pgrep check
+// finds. obar's own pid is skipped because the scan belongs to obar. It reads
+// /proc/<pid>/comm first and only opens the full cmdline for a name that could
+// be the recorder; reading every cmdline makes the 2 s scan noticeably more
+// expensive because procfs has to copy another process's argv.
+func recordingRunning(root string, selfPID int) (bool, error) {
+	directory, err := os.Open(root)
+	if err != nil {
+		return false, err
+	}
+	defer directory.Close()
+	names, err := directory.Readdirnames(-1)
+	if err != nil {
+		return false, err
+	}
+	buffer := make([]byte, 4096)
+	for _, name := range names {
+		pid, err := strconv.Atoi(name)
+		if err != nil || pid == selfPID {
+			continue
+		}
+		if !bytes.Contains(readProcFile(root+"/"+name+"/comm", buffer), []byte(recordingCommPrefix)) {
+			continue
+		}
+		if cmdlineHasRecorder(readProcFile(root+"/"+name+"/cmdline", buffer)) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// readProcFile reads the first buffer-sized chunk of path. Processes come and
+// go during the scan and other users' files may be unreadable, so a failed
+// read is simply empty.
+func readProcFile(path string, buffer []byte) []byte {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	n, _ := file.Read(buffer)
+	file.Close()
+	if n <= 0 {
+		return nil
+	}
+	return buffer[:n]
+}
+
+// cmdlineHasRecorder matches any argument, mirroring pgrep -f: a wrapper such
+// as "bash -c 'gpu-screen-recorder ...'" counts as much as the binary itself.
+func cmdlineHasRecorder(cmdline []byte) bool {
+	for _, argument := range bytes.Split(cmdline, []byte{0}) {
+		if bytes.Contains(argument, []byte(recordingProcess)) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Client) setCPU(percentage int, ok bool) {
 	c.mu.Lock()
 	c.snapshot.CPUPercent, c.snapshot.CPUOK = percentage, ok
@@ -210,6 +290,12 @@ func (c *Client) setMemory(gib float64, ok bool) {
 func (c *Client) setDisk(percentage int, ok bool) {
 	c.mu.Lock()
 	c.snapshot.DiskPercent, c.snapshot.DiskOK = percentage, ok
+	c.mu.Unlock()
+}
+
+func (c *Client) setRecording(active bool) {
+	c.mu.Lock()
+	c.snapshot.Recording = active
 	c.mu.Unlock()
 }
 

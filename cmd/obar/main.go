@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -29,6 +31,34 @@ const version = "0.1.0-phase6"
 
 // flakeLock is the file the owner's last-updated-nix script reads.
 const flakeLock = "/etc/nixos/flake.lock"
+
+// recordingScriptFailureOnce keeps a missing or unexecutable screenrecord
+// script from logging one line per click.
+var recordingScriptFailureOnce sync.Once
+
+// runRecordingScript toggles the owner's recorder through the script the
+// Waybar on-click used. It runs once per click off the dispatch path; the 2 s
+// system tick notices the process starting or stopping.
+func runRecordingScript() {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		log.Printf("obar: screen recording: %v", err)
+		return
+	}
+	err = exec.Command(filepath.Join(home, "Scripts", "screenrecord")).Run()
+	if err == nil {
+		return
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		// The script reports its own failures with notify-send. It also ends
+		// with a pkill aimed at Waybar, which exits 1 on this host.
+		return
+	}
+	recordingScriptFailureOnce.Do(func() {
+		log.Printf("obar: screen recording: %v", err)
+	})
+}
 
 func main() {
 	startedAt := time.Now()
@@ -95,6 +125,7 @@ func main() {
 		targetElsewhere clickTarget = iota
 		targetBattery
 		targetVolume
+		targetRecording
 	)
 	type barClick struct {
 		bar    *bar.Bar
@@ -283,6 +314,8 @@ func main() {
 			pointer.On(surface, func(x, y int32, button uint32) {
 				target := targetElsewhere
 				switch {
+				case b.RecordingContains(x, y):
+					target = targetRecording
 				case b.BatteryContains(x, y):
 					target = targetBattery
 				case b.VolumeContains(x, y):
@@ -383,6 +416,11 @@ func main() {
 				continue
 			}
 			switch click.target {
+			case targetRecording:
+				if click.button == wl.BtnLeft {
+					closeBatteryMenu()
+					go runRecordingScript()
+				}
 			case targetBattery:
 				if click.button == wl.BtnLeft {
 					handleBatteryClick(click.bar)

@@ -42,6 +42,7 @@ var (
 	VolumeForeground            = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	ModuleForeground            = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	CPUCriticalForeground       = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
+	RecordingForeground         = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
 	NixUpdateForeground         = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	NixUpdateWarningForeground  = color.RGBA{R: 0x7a, G: 0x8b, B: 0x6e, A: 0xff}
 	NixUpdateCriticalForeground = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
