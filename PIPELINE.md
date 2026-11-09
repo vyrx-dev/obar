@@ -109,6 +109,8 @@ Centred in the bar, `artist • title`. Discover players on D-Bus (`org.mpris.Me
 
 Implement the StatusNotifierItem host and watcher (or the minimum the stack needs). Show icons at the right edge, `4px` from the screen edge. Left click activates, right click asks the application to show its own menu. Rendering dbusmenu menus ourselves is Phase 10 material, so do not build it here. Verify with at least three real tray apps, including one that exits and restarts. Common gate.
 
+Completed: PR #18 (merge `3e0c1e3`, code commit `ac05ce5`). `internal/tray` is the SNI host and, when the watcher name is free, the watcher too; icons draw at the right edge with 4 px padding, left click activates, right click delegates `ContextMenu`, and dbusmenu is not implemented. Numbers and caveats are in `PROGRESS.md`. The next phase is 10.
+
 ## Phase 10: Interactive menus and animations
 
 Do this one menu at a time. The Tide-style menus are an explicit brief

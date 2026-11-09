@@ -11,7 +11,7 @@
 - [x] 7. Wi-Fi label
 - [x] 7.5 Bar drag top/bottom (requested; research done)
 - [x] 8. MPRIS media: centre, display-only, playing/paused colour, 55-character ellipsis, hide when none, no timer, no bar drag
-- [ ] 9. System tray: SNI host/watcher, icons at the right edge, click activates, right-click asks the app for its menu
+- [x] 9. System tray: SNI host/watcher, icons at the right edge, click activates, right-click asks the app for its menu
 - [ ] 10. Tide Island-style menus and animations, one menu at a time (explicit brief requirement)
   - [ ] 10.0 Shared animation, timing and menu foundation: one duration/easing table, reusable row-list card, open/close on outside click and Escape
   - [ ] 10.1 Wi-Fi menu: list networks, mark the current one, connect to known networks, toggle Wi-Fi

@@ -13,10 +13,12 @@ The repo's `flake.nix` provides all of these: build and test inside `nix develop
 
 `x/image/webp` and `x/image/bmp` are Go modules used by the planned Phase 12 wallpaper thumbnails, not runtime services: they are compiled into the binary and need no package, daemon or external tool at run time. The same is true of `x/image/draw`.
 
+`github.com/srwiley/oksvg` and `github.com/srwiley/rasterx` (both MIT) are bundled Go modules for the Phase 9 tray's SVG icons. They are compiled into the binary and pull `golang.org/x/net` and `golang.org/x/text` in indirectly. No external SVG rasteriser (`rsvg-convert`, `resvg`, `gdk-pixbuf`) is needed or used: KDE Connect ships an SVG-only icon, and oksvg handles that subset. A tray item that supplies a pixmap or a PNG never touches this path.
+
 ## Required at runtime
 
 - A Wayland compositor with `zwlr_layer_shell_v1` (niri, or another wlroots/smithay compositor) and `wl_shm`.
-- D-Bus: the session bus for MPRIS, the system bus for UPower, NetworkManager and logind.
+- D-Bus: the session bus for MPRIS and the tray, the system bus for UPower, NetworkManager and logind.
 - systemd-logind, for the `PrepareForSleep(false)` signal that refreshes the clock after resume.
 - UPower, for `bat <n>%`.
 - NetworkManager, for `wifi <ssid>` and `eth <ifname>`.
@@ -38,6 +40,7 @@ Nix packages: `inter`, `nerd-fonts.caskaydia-cove`. `[optional]` the Nerd Font f
 
 ## Optional
 
+- `[optional]` A StatusNotifierWatcher for tray icons. On the owner's machine Noctalia owns `org.kde.StatusNotifierWatcher`, so obar runs as host only; if no watcher is running, obar acquires the watcher name itself and also becomes the host. Without either role working, no tray icons are shown and the rest of the bar is unchanged.
 - `[optional]` NixOS `/etc/nixos/flake.lock` for the nix-update module. Without it the label shows the red `❄  ?`.
 - `[optional]` `gpu-screen-recorder` plus the owner's `~/Scripts/screenrecord` for the recording dot and its left-click. Without them the dot never appears and there is no click action.
 - `[optional]` `swaybg`, for applying wallpapers from the Phase 12 picker. Obar starts one child per output as `swaybg -o <connector> -i <path> -m fill` and kills/restarts it on apply; without `swaybg` the picker still opens but shows one error row and logs once, and the rest of the bar is unchanged. On the owner's machine it lives at `/run/current-system/sw/bin/swaybg`. **Conflict:** Noctalia currently draws `noctalia-wallpaper` on both outputs, so a swaybg wallpaper may be hidden beneath it or the two may fight; Phase 12 must verify this live and either stop/disable the Noctalia wallpaper layer or document the required Noctalia setting. Obar must not kill Noctalia.
