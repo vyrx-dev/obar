@@ -18,6 +18,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/battery"
 	"github.com/vyrx-dev/obar/internal/clock"
 	"github.com/vyrx-dev/obar/internal/menu"
+	"github.com/vyrx-dev/obar/internal/network"
 	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/nixupdate"
 	"github.com/vyrx-dev/obar/internal/powerprofile"
@@ -27,7 +28,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
-const version = "0.1.0-phase6"
+const version = "0.1.0-phase7"
 
 // flakeLock is the file the owner's last-updated-nix script reads.
 const flakeLock = "/etc/nixos/flake.lock"
@@ -105,6 +106,8 @@ func main() {
 	defer nixClient.Close()
 	systemClient := system.New()
 	defer systemClient.Close()
+	networkClient := network.New()
+	defer networkClient.Close()
 
 	pointer, err := wl.NewPointer(client)
 	if err != nil {
@@ -305,6 +308,7 @@ func main() {
 			Audio:   audioClient,
 			Nix:     nixClient,
 			System:  systemClient,
+			Network: networkClient,
 		}, onFirstFrame)
 		if err != nil {
 			return fmt.Errorf("bar for output %q: %w", info.DisplayName, err)
@@ -364,6 +368,7 @@ func main() {
 		audioClient.Close()
 		nixClient.Close()
 		systemClient.Close()
+		networkClient.Close()
 	}
 	exitWithError := func(err error) {
 		log.Printf("obar: %v", err)
@@ -410,6 +415,8 @@ func main() {
 		case <-nixClient.Updates():
 			invalidateAll()
 		case <-systemClient.Updates():
+			invalidateAll()
+		case <-networkClient.Updates():
 			invalidateAll()
 		case click := <-barClicks:
 			if bars[click.bar.Output()] != click.bar {

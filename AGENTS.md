@@ -20,7 +20,7 @@ Go 1.27+, no UI toolkit. Decided in `docs/decisions/0001-stack.md`; the owner ap
 - Wayland: `internal/wl`, adapted from wlbar (MIT, attribution kept) and the generated layer-shell protocol. Direct `wayland-client`; no compositor-specific IPC for the bar itself.
 - D-Bus: `godbus/dbus/v5` for MPRIS, UPower, NetworkManager, power profiles and the StatusNotifierItem watcher/host; first use is the logind resume watch. dbusmenu is hand-written when Phase 10 needs it.
 - Build: a Go module plus `flake.nix` so it builds without global packages. FreeType, fontconfig, Inter and the CaskaydiaCove Nerd Font fallback are the only non-Go runtime dependencies; `x/sys/unix` provides inotify.
-- Performance contract: Phase 6 measures 14.54 MB idle RSS at 60 s, 0.00 % idle CPU, 12 shared libraries and a 6.553 MB binary. A 10-minute soak plateaus at about 16.5 MB and 15 threads after roughly 6 minutes, with +12 KB over the last 5.5 minutes. One shared 2 s ticker for CPU and memory raises process-wide context switches to about 1033 per 60 s (two bars were running), but CPU stays at 0.00 %. The clock wakes once per minute, nix update watches its directory with inotify and ticks only every 30 minutes, and battery and volume changes arrive as UPower and `pactl` signals. The screen-recording dot adds a `/proc` scan to the same 2 s tick; measured on one bar it costs 4.1 ms per scan, 16.2-16.5 MB RSS, 0.18-0.25 % CPU (11-15 ticks/60 s), 2.5-4.3k context switches/60 s and ~50 ms first frame, with no new timer. The full bar must stay at or below Waybar.
+- Performance contract: Phase 7 measures 14.28 MB idle RSS at start and 16.91 MB at 60 s (a second run measured 13.57→16.66 MB), 0.23-0.27 % idle CPU, 15 threads (13 on the second run), 12 shared libraries and a 6,623,968 B (6.624 MB) binary; the plateau is about 16.9-17.7 MB and the first frame is 52-57 ms. The 12-16 CPU ticks and 2.5-4.3k context switches per 60 s come from the screen-recording dot's `/proc` scan on the existing 2 s tick, not from the network label, which adds no timer, no polling and no netlink socket. One shared 2 s ticker drives CPU and memory; the clock wakes once per minute, nix update watches its directory with inotify and ticks only every 30 minutes, and battery, volume and network changes arrive as UPower, `pactl` and NetworkManager signals. The full bar must stay at or below Waybar.
 
 The owner runs NixOS with niri 26.04. Noctalia runs at the top; obar is anchored to the bottom, so they do not overlap. Waybar must not be running while testing.
 
@@ -35,6 +35,7 @@ internal/niri/            niri workspace JSON event stream
 internal/clock/           minute-boundary timer and logind resume watch
 internal/nixupdate/       flake.lock mtime, inotify watch, 30 min day tick
 internal/system/          one 2 s ticker for CPU and memory, disk every 30 s
+internal/network/         NetworkManager primary connection and Wi-Fi label events
 internal/bar/             bar layout, module wiring, hit testing
 internal/battery/         UPower device snapshot and property signals
 internal/audio/           default-sink volume via wpctl, pactl subscribe events
@@ -74,7 +75,7 @@ Measured from `docs/reference/waybar.png` (1949x45 crop of the real screen). The
 | Tray | padding `0 4px`, 12px icons; the last icon ends ~4px from the screen edge |
 | Labels | lowercase, plain text, no icons except the nix glyph |
 
-Text as shown: `❄  8d`, `cpu 11%`, `mem 5.6gb`, `disk 55%`, `wifi <ssid>`, `vol 70%`, `bat 80%`, `21:27`, media as `artist • title`. The Phase 6 live bar reads `❄  8d  cpu N%  mem 5.9gb  disk 64%  vol 85%  bat 79%  HH:MM`, right side in that order with 14 px text gaps.
+Text as shown: `❄  8d`, `cpu 11%`, `mem 5.6gb`, `disk 55%`, `wifi <ssid>`, `vol 70%`, `bat 80%`, `21:27`, media as `artist • title`. The Phase 7 live bar reads `❄  8d  cpu N%  mem 5.9gb  disk 64%  wifi Airtel_vish_0449  vol 85%  bat 79%  HH:MM`, right side in that order with 14 px text gaps.
 
 The screenshot's CPU module also shows `79°C`. The brief says no temperature. Follow the brief. The Waybar config still contains a temperature module; do not port it.
 
@@ -89,11 +90,12 @@ The Phase 3 power-profile popup is intentionally raw: plain rows on a flat card 
 | Disk | `(f_blocks - f_bfree) * 100 / f_blocks` on `/`, floor; 30 s interval (every 15th 2 s tick) |
 | Nix update | mtime of `/etc/nixos/flake.lock`, whole days since (`❄  8d`, two spaces after the glyph); `<7d` ok `#d0d0d0`, `7–13d` warning `#7a8b6e`, `14d+` critical `#6b3a3a`, missing file `❄  ?` critical; inotify on `/etc/nixos` (modify, attrib, close-write, create, moved, delete) plus a 1800s ticker for the day rollover; signals only when the day count or presence changes, no polling and no signal 8 |
 | Recording | `/proc` scan on the existing 2 s CPU/memory tick: read each pid's `comm`, and only when it starts `gpu-screen-rec` read `cmdline` for `gpu-screen-recorder` (same process as the owner's `pgrep -f`); skip obar's own pid. `󰻂` in `#6b3a3a` right edge 14 px left of nix; absent when idle. Left-click runs `~/Scripts/screenrecord` once in a goroutine; no right-click, scroll or TUI, and no animation |
+| Network | `wifi <ssid>` for 802-11-wireless, `eth <ifname>` for 802-3-ethernet, `wifi --` otherwise; connected and ethernet `#d0d0d0`, disconnected or Wi-Fi off `#6b3a3a`; NetworkManager `PrimaryConnection`/`PrimaryConnectionType` from one `GetAll`, AP `Ssid` bytes (first NUL, `Id` fallback) or device `Interface`; `PropertiesChanged` + `StateChanged` + scoped `NameOwnerChanged`, no polling and no timer; no click, scroll or TUI |
 | Clock | one timer to the next minute boundary; logind `PrepareForSleep(false)` refreshes after resume; no per-second tick |
 | Battery | UPower `Percentage` rounded, `bat <n>%`; `#8fa3ad` only for UPower state 1 (charging); `bat --` placeholder; `PropertiesChanged` only, no polling |
 | Volume | `pactl subscribe` filtered to sink/server changes + one `wpctl get-volume @DEFAULT_AUDIO_SINK@` query; `vol <n>%`, `vol muted`, `vol --` placeholder; right-click toggles mute, left-click is reserved for the Phase 10 in-bar volume menu, one wheel notch is 5 %; semibold 11, `#d0d0d0`, no muted colour |
-| Event-driven | battery (UPower + udev), network (netlink/NetworkManager), MPRIS, volume (PipeWire/Pulse), nix update (inotify), tray, niri workspaces |
-| Fixed timers | one shared 2 s ticker drives CPU and memory; disk is sampled every 15th tick (30 s); network 3 s; nix 1800 s. CPU/memory/disk have no click action and no TUI. |
+| Event-driven | battery (UPower + udev), network (NetworkManager D-Bus), MPRIS, volume (PipeWire/Pulse), nix update (inotify), tray, niri workspaces |
+| Fixed timers | one shared 2 s ticker drives CPU and memory; disk is sampled every 15th tick (30 s); nix 1800 s. CPU/memory/disk have no click action and no TUI. |
 
 Live stack: niri 26.04 with `$NIRI_SOCKET` JSON events; PipeWire 1.6.9 + WirePlumber 0.5.18 (`wpctl`/`pactl`); NetworkManager (no iwd); SNI watcher; UPower 1.91.5; `powerprofilesctl` works.
 
