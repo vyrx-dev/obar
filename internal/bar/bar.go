@@ -8,6 +8,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/audio"
 	"github.com/vyrx-dev/obar/internal/battery"
 	"github.com/vyrx-dev/obar/internal/modules"
+	"github.com/vyrx-dev/obar/internal/network"
 	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/nixupdate"
 	"github.com/vyrx-dev/obar/internal/render"
@@ -24,6 +25,7 @@ type Clients struct {
 	Audio   *audio.Client
 	Nix     *nixupdate.Client
 	System  *system.Client
+	Network *network.Client
 }
 
 // Bar is one output's bar surface plus the state needed to draw it.
@@ -39,6 +41,7 @@ type Bar struct {
 	audio      *audio.Client
 	nix        *nixupdate.Client
 	system     *system.Client
+	wifi       *network.Client
 
 	// batteryBox and volumeBox pack each hit box's physical left and right
 	// edges. Draw runs on the dispatch goroutine while clicks are handled
@@ -96,6 +99,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 		audio:      clients.Audio,
 		nix:        clients.Nix,
 		system:     clients.System,
+		wifi:       clients.Network,
 	}
 	surface.Draw = b.draw
 	surface.OnFirstFrame = onFirstFrame
@@ -209,7 +213,12 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if b.system != nil {
 		snapshot = b.system.Snapshot()
 	}
-	diskLeft, _ := modules.DrawDisk(canvas, b.faces, scale, volumeLeft, snapshot.DiskPercent, snapshot.DiskOK)
+	networkState := network.State{Kind: network.KindDisconnected}
+	if b.wifi != nil {
+		networkState = b.wifi.Snapshot()
+	}
+	wifiLeft, _ := modules.DrawWiFi(canvas, b.faces, scale, volumeLeft, networkState.Label(), networkState.Disconnected())
+	diskLeft, _ := modules.DrawDisk(canvas, b.faces, scale, wifiLeft, snapshot.DiskPercent, snapshot.DiskOK)
 	memoryLeft, _ := modules.DrawMemory(canvas, b.faces, scale, diskLeft, snapshot.MemoryGiB, snapshot.MemoryOK)
 	cpuLeft, _ := modules.DrawCPU(canvas, b.faces, scale, memoryLeft, snapshot.CPUPercent, snapshot.CPUOK)
 
