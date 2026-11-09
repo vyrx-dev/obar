@@ -148,6 +148,7 @@ type Menu struct {
 	animGeneration uint64
 	anim           animation
 	promptAnim     promptAnimation
+	frameTimer     *time.Timer
 	promptProgress atomic.Int64
 }
 
@@ -274,6 +275,7 @@ func (m *Menu) startPromptAnimationLocked(from, to float64) {
 	if m.popup != nil {
 		m.popup.Invalidate()
 	}
+	m.scheduleFrame()
 }
 
 func (m *Menu) finishPromptCollapse() {
@@ -482,7 +484,6 @@ func (m *Menu) createLocked(x, height int32) error {
 		return err
 	}
 	popup.Draw = m.draw
-	popup.OnFrame = m.frameStep
 
 	m.catcher, m.popup = catcher, popup
 	if m.pointer != nil {
@@ -655,6 +656,7 @@ func (m *Menu) startAnimationLocked(popup *wl.LayerSurface, from, to float64, du
 	if popup != nil {
 		popup.Invalidate()
 	}
+	m.scheduleFrame()
 }
 
 // frameStep advances the morph by elapsed monotonic time after a frame
@@ -665,6 +667,7 @@ func (m *Menu) frameStep() {
 	current := m.anim
 	promptAnim := m.promptAnim
 	if !current.active && !promptAnim.active {
+		m.frameTimer = nil
 		m.animMu.Unlock()
 		return
 	}
@@ -745,6 +748,25 @@ func (m *Menu) frameStep() {
 			popup.Invalidate()
 		}
 	}
+	m.animMu.Lock()
+	m.frameTimer = nil
+	active := m.anim.active || m.promptAnim.active
+	m.animMu.Unlock()
+	if active {
+		m.scheduleFrame()
+	}
+}
+
+// scheduleFrame keeps a one-shot timer chain alive while an animation is
+// active. wl frame callbacks are still used for commits, but a fully
+// transparent first frame can be culled and never call back; the timer makes
+// the morph advance regardless.
+func (m *Menu) scheduleFrame() {
+	m.animMu.Lock()
+	if m.frameTimer == nil {
+		m.frameTimer = time.AfterFunc(theme.MenuAnimationFrame, m.frameStep)
+	}
+	m.animMu.Unlock()
 }
 
 func (m *Menu) startCloseAnimationLocked() {
@@ -774,6 +796,11 @@ func (m *Menu) stopAnimationLocked() {
 	defer m.animMu.Unlock()
 	m.animGeneration++
 	m.anim.active = false
+	m.promptAnim.active = false
+	if m.frameTimer != nil {
+		m.frameTimer.Stop()
+		m.frameTimer = nil
+	}
 }
 
 func (m *Menu) popupSurface() *wl.LayerSurface {
@@ -1125,6 +1152,21 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			}
 			canvas.FillRect(trackX, thumbY, thumbWidth, thumbHeight, withAlpha(theme.MenuScrollThumb))
 		}
+	}
+	if state.prompt != nil {
+		fade := promptRatio
+		if state.closing {
+			fade = 1
+		}
+		withPrompt := func(col color.RGBA) color.RGBA {
+			col.A = uint8(float64(col.A)*alpha*fade + 0.5)
+			return col
+		}
+		promptTop := card.y + border
+		if header.Title != "" {
+			promptTop += theme.MenuTitleHeight*scale + border + theme.MenuHeaderGap*scale
+		}
+		m.drawPrompt(canvas, state.prompt, card, contentX, contentW, rightEdge, promptTop, scale, ascent, descent, withPrompt)
 	}
 }
 

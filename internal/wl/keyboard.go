@@ -12,10 +12,12 @@ package wl
 import "C"
 
 import (
-	"os"
 	"sync"
+	"syscall"
 	"unicode/utf8"
 	"unsafe"
+
+	"golang.org/x/sys/unix"
 )
 
 // KeyEvent is one key press with its layout text, if any.
@@ -114,20 +116,20 @@ func (s *xkbState) close() {
 	}
 }
 
-// readKeymap reads the keymap fd the compositor sent. The fd is always closed.
+// readKeymap reads the keymap fd the compositor sent. The fd is an mmap'd
+// memfd with its file offset at the end, so a sequential Read returns zero
+// bytes; map it instead. The fd is always closed.
 func readKeymap(fd int, size uint32) []byte {
-	file := os.NewFile(uintptr(fd), "wl-keymap")
-	if file == nil {
-		return nil
-	}
-	defer file.Close()
+	defer syscall.Close(fd)
 	if size == 0 || size > 1<<20 {
-		size = 1 << 20
-	}
-	buffer := make([]byte, size)
-	n, err := file.Read(buffer)
-	if err != nil && n == 0 {
 		return nil
 	}
-	return buffer[:n]
+	data, err := unix.Mmap(fd, 0, int(size), unix.PROT_READ, unix.MAP_PRIVATE)
+	if err != nil {
+		return nil
+	}
+	defer unix.Munmap(data)
+	out := make([]byte, len(data))
+	copy(out, data)
+	return out
 }
