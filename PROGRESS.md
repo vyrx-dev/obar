@@ -2,13 +2,13 @@
 
 ## Status
 
-Phases 0-7 are complete: bar and workspaces, clock, battery with the power-profile popup, volume, nix update, CPU/mem/disk and the Wi-Fi label. Extras on top: the screen-recording dot and popup anchoring on either bar edge. Phase 7.5 (bar drag) is complete: a left-click-hold on empty bar background drags the bar between the bottom and top edges, with a ghost strip at the target edge and Escape to cancel. Phase 8 (MPRIS media) is next, then Phase 9 tray, Phase 10 menus, and the module layout editor (10.5, the final feature, designed in `docs/decisions/0002-module-layout-editor.md`). Phase 11 is publish prep and happens only if the owner asks.
+Phases 0-7 are complete: bar and workspaces, clock, battery with the power-profile popup, volume, nix update, CPU/mem/disk and the Wi-Fi label. Extras on top: the screen-recording dot and popup anchoring on either bar edge. Phase 7.5 (bar drag) is complete: a left-click-hold on empty bar background drags the bar between the bottom and top edges, with a ghost strip at the target edge and Escape to cancel. Phase 8 (MPRIS media) is next, then Phase 9 tray, Phase 10 menus (Wi-Fi, volume, battery popup polish, optional media, tray/dbusmenu, then remaining owner picks), Phase 11 module layout editor (the final feature, designed in `docs/decisions/0002-module-layout-editor.md`), and Phase 12 publish prep only if the owner asks. The bar draws Inter 12 px (the reference Waybar is 11 px) as an owner-requested readability bump in the same 28 px bar.
 
 ## Current state / handoff
 
 Durable handoff for a fresh session; no live PID, RSS or edge belongs here.
 
-- **Phases:** 0-7, the recording dot, popup anchoring on either edge and Phase 7.5 bar drag are complete. Phase 8 MPRIS is next; 9 tray, 10 menus and 10.5 layout editor (last) follow.
+- **Phases:** 0-7, the recording dot, popup anchoring on either edge and Phase 7.5 bar drag are complete. Phase 8 MPRIS is next; 9 tray, 10 menus (10.0 foundation, 10.1 Wi-Fi, 10.2 volume, 10.3 battery polish, 10.4 optional media, 10.5 tray/dbusmenu, 10.6 owner picks), 11 layout editor (last) and 12 publish prep follow.
 - **Merged:** all PRs through #10 are on `main`; start Phase 8 from a clean `main`.
 - **Modules, left to right:** workspaces on the left; recording (only while active), nix, cpu, mem, disk, wifi, vol, bat, clock on the right; media in the centre and the tray at the right edge are planned (Phases 8 and 9).
 - **Build and run:** `nix develop --command go build -o obar ./cmd/obar`; `nix develop --command ./obar`; restart with `pkill -x obar; nix develop --command ./obar &`.
@@ -30,7 +30,9 @@ Durable handoff for a fresh session; no live PID, RSS or edge belongs here.
 
 Newest first. One line each: date, decision, reason.
 
-- 2026-11-09 - The module layout editor is the last feature (10.5, after Phase 10) and is designed in `docs/decisions/0002-module-layout-editor.md`; no code is written yet. Reason: the owner asked for it after media, tray and the per-module menus.
+- 2026-11-09 - Bar text is Inter 12 px instead of the reference Waybar's 11 px; bar height stays 28 px and the active workspace cell stays 16 px. Reason: the owner asked for a small readability bump. Checked live at 1920x28 with every right-side label, the nix glyph, the recording dot, the active workspace block, the clock and the battery popup; nothing clips or overlaps. Evidence: `docs/reference/readability-12px.png`.
+- 2026-11-09 - Phase 10 stays before the module layout editor: the Tide-style menus are an explicit brief requirement, while the layout editor is an extra the owner asked for later. Phase 10 is split into 10.0 foundation, 10.1 Wi-Fi, 10.2 volume, 10.3 battery popup polish, 10.4 optional media, 10.5 tray/dbusmenu and 10.6 remaining owner picks; the layout editor is Phase 11 and publish prep is Phase 12.
+- 2026-11-09 - The module layout editor is the last feature (Phase 11, after Phase 10) and is designed in `docs/decisions/0002-module-layout-editor.md`; no code is written yet. Reason: the owner asked for it after media, tray and the per-module menus.
 - 2026-11-09 - The layout panel is toggle-only, with right-click on empty bar background opening a three-column card (`left`, `center`, `right`) and one checkbox row per module; rearranging is a separate click-hold drag inside that card, with all three drop lanes highlighted and a 2 px insertion marker. Reason: the owner asked for on/off and rearrange as distinct actions, and keeping the drag off the live bar preserves press-only module actions and the existing bar-drag hazard rules.
 - 2026-11-09 - The layout is persisted per user at `${XDG_CONFIG_HOME:-~/.config}/obar/layout.json` as `{version, modules: [{id, enabled, section, order}]}`, written once per settled change; hidden modules keep their section and order. Reason: the only setting the owner changes often enough to justify the project's single config-file exception.
 - 2026-11-09 - A missing or invalid layout file falls back to the current Waybar arrangement, unknown module ids are ignored, and a failed write keeps the in-memory layout for the session. Reason: the editor must never stop the bar, and every user needs a working layout with no file at all.
@@ -143,7 +145,7 @@ Measured after every phase on the real session: idle RSS, idle CPU over 60s, wak
 - The cached power-profile list can be one open behind: opening from cache refreshes in the background and the next open shows the newer list. `set` updates the current marker immediately.
 - The menu catcher's shm buffer is freed on close, but Go's heap retains some of the allocation; idle RSS settles above the pre-menu figure rather than returning exactly to it.
 - A hidden menu surface is parked on the Background layer, so `niri msg layers` reports it there even though it is unmapped and invisible.
-- Fractional scaling and viewporter are not implemented; the bar supports integer scale only. A scale change recreates the bar. Add `wp_fractional_scale_v1` + `wp_viewporter` before Phase 11.
+- Fractional scaling and viewporter are not implemented; the bar supports integer scale only. A scale change recreates the bar. Add `wp_fractional_scale_v1` + `wp_viewporter` before publish prep in Phase 12.
 - Niri suppresses layer surfaces on an output while a fullscreen window covers it, so the HDMI bar disappears behind fullscreen video. The surface remains in the layer list and returns when the fullscreen window closes.
 - `niri msg action focus-workspace N` is clamped to existing workspaces; it does not create an empty one. Dynamic workspace creation/removal is handled through `WorkspacesChanged`, but was not exercised by an IPC-created workspace.
 - A real suspend/resume was not exercised. The logind `PrepareForSleep(false)` watcher is implemented and the SIGSTOP/SIGCONT test refreshed to the current minute. If logind is unavailable, resume can leave the pre-suspend minute visible for up to 60 s.

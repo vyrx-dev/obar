@@ -7,7 +7,9 @@ const (
 	WorkspaceCellWidth   int32 = 16
 	WorkspaceLeftPadding int32 = 1
 
-	FontSize = 11
+	// One pixel over the reference Waybar's 11 px: an owner-requested
+	// readability bump, still inside the same 28 px bar.
+	FontSize = 12
 
 	// CSS weight 400 for workspaces; 600 for the right-side modules.
 	WorkspaceFontPattern = "Inter:weight=regular"

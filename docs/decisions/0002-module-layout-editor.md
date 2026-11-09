@@ -4,7 +4,7 @@
 |---|---|
 | Status | Planned, last feature (after Phase 10) |
 | Date | 2026-11-09 |
-| Phase | 10.5, after the Tide-style menus, before Phase 11 |
+| Phase | 11, after the Tide-style menus in Phase 10, before publish prep in Phase 12 |
 | Inputs | Owner request (2026-11-09), `TODO.md`, `AGENTS.md` Layout and Conventions, the drag decision in `PROGRESS.md`, `internal/bar`, `internal/menu`, `internal/theme` |
 
 ## Context
@@ -365,7 +365,7 @@ Out of scope, deliberately:
 - animations, morphing or Tide-style transitions in the editor;
 - a config file for anything other than this layout.
 
-The feature is the last one. Phase 11 stays publishing prep, and only if the
+The feature is the last one. Phase 12 stays publishing prep, and only if the
 owner asks.
 
 ## Open questions

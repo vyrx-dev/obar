@@ -58,11 +58,11 @@ No config system. Values that vary per machine are flags or constants in
 
 ## Visual spec
 
-Measured from `docs/reference/waybar.png` (1949x45 crop of the real screen). The image gives colours and spacing. The owner's Waybar `style.css` and config are the source of truth for font family, font size, exact paddings, intervals and module actions; the Phase 0 extraction is in `docs/research/waybar-env.md`.
+Measured from `docs/reference/waybar.png` (1949x45 crop of the real screen). The image gives colours and spacing. The owner's Waybar `style.css` and config are the source of truth for font family, exact paddings, intervals and module actions; the Phase 0 extraction is in `docs/research/waybar-env.md`. Font size is the one deliberate exception: the reference is 11 px and the owner asked for a small readability bump to 12 px in the same 28 px bar.
 
 | Thing | Value |
 |---|---|
-| Font | Inter 11px; weight 600 on modules, 400 on workspace labels. The nix glyph is `U+F2DC` and comes from the CaskaydiaCove Nerd Font fallback at the same weight (600). |
+| Font | Inter 12px; weight 600 on modules, 400 on workspace labels. The reference Waybar is 11px; 12px is the owner-requested readability bump. The nix glyph is `U+F2DC` and comes from the CaskaydiaCove Nerd Font fallback at the same weight (600). |
 | Bar background | `#121212`, no visible border or radius |
 | Bar geometry | 28px tall, **bottom edge** by default; `-position top` anchors it to the top instead; `-margin N` records the gap another bar leaves on that edge so popups clear it; layer top, exclusive zone 28, full width per output, no margins. Left-click-hold on empty bar background drags the bar between the bottom and top edges; the choice applies to every output and is not persisted, so `-position` wins on restart. |
 | Module text | `#d0d0d0` |
@@ -99,7 +99,7 @@ The Waybar config is the source for every row except the bar drag, which the own
 | Media (planned Phase 8) | centred `artist • title`; discover `org.mpris.MediaPlayer2.*` on D-Bus (decide direct discovery vs Waybar's `playerctld` proxy); show the playing player, else the most recently active; hide when stopped or none; max 55 characters, ellipsised to the free centre width; playing `#d0d0d0`, paused `#d0d0d0` at 0.4 opacity; display-only, no click, no animation, no timer; its hit box must never start a bar drag |
 | Clock | one timer to the next minute boundary; logind `PrepareForSleep(false)` refreshes after resume; no per-second tick |
 | Battery | UPower `Percentage` rounded, `bat <n>%`; `#8fa3ad` only for UPower state 1 (charging); `bat --` placeholder; `PropertiesChanged` only, no polling |
-| Volume | `pactl subscribe` filtered to sink/server changes + one `wpctl get-volume @DEFAULT_AUDIO_SINK@` query; `vol <n>%`, `vol muted`, `vol --` placeholder; right-click toggles mute, left-click is reserved for the Phase 10 in-bar volume menu, one wheel notch is 5 % (wheel up is louder); semibold 11, `#d0d0d0`, no muted colour |
+| Volume | `pactl subscribe` filtered to sink/server changes + one `wpctl get-volume @DEFAULT_AUDIO_SINK@` query; `vol <n>%`, `vol muted`, `vol --` placeholder; right-click toggles mute, left-click is reserved for the Phase 10 in-bar volume menu, one wheel notch is 5 % (wheel up is louder); semibold 12, `#d0d0d0`, no muted colour |
 | Event-driven | battery (UPower + udev), network (NetworkManager D-Bus), volume (PipeWire/Pulse), nix update (inotify), niri workspaces; MPRIS (Phase 8) and tray (Phase 9) are planned |
 | Fixed timers | one shared 2 s ticker drives CPU and memory; disk is sampled every 15th tick (30 s); nix 1800 s. CPU/memory/disk have no click action and no TUI. |
 
@@ -117,8 +117,8 @@ Popups open against the bar's inner edge (above a bottom bar, below a top bar): 
 
 ### Planned module layout editor
 
-The last feature (10.5, after Phase 10) is the module layout editor in
-`docs/decisions/0002-module-layout-editor.md`. Right-click on empty bar
+The last feature (Phase 11, after the per-menu work in Phase 10) is the module
+layout editor in `docs/decisions/0002-module-layout-editor.md`. Right-click on empty bar
 background opens a panel with one checkbox row per module and three columns
 (`left`, `center`, `right`). Click-hold a row's label and drag it between the
 columns; while holding, all three drop lanes highlight and a 2 px insertion

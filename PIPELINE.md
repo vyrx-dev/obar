@@ -111,13 +111,28 @@ Implement the StatusNotifierItem host and watcher (or the minimum the stack need
 
 ## Phase 10: Interactive menus and animations
 
-Do this one menu at a time.
+Do this one menu at a time. The Tide-style menus are an explicit brief
+requirement, so they stay before the layout editor even though the editor is the
+owner's last requested feature.
 
-1. `@researcher` re-reads `docs/research/tide-island.md` and proposes a list of which module menus are worth building, with one line each. Owner picks. Wi-Fi first: list networks, current one marked, connect to known networks, toggle Wi-Fi.
-2. Put animation durations and easing in one place so every menu feels the same.
-3. For each menu: implement, then measure CPU while it animates against the spike baseline, then the common gate.
-4. Keep the idle cost unchanged. An open menu is allowed to cost CPU, a closed one is not.
+1. **10.0 Foundation.** `@researcher` re-reads `docs/research/tide-island.md` and proposes the menu list, one line each; the owner confirms or reorders. Put animation durations and easing in one place so every menu feels the same, and reuse the existing row-list card.
+2. **10.1 Wi-Fi.** List networks, mark the current one, connect to known networks, toggle Wi-Fi.
+3. **10.2 Volume.** Default-sink level, mute, current percentage.
+4. **10.3 Battery/power popup polish.** Animate and restyle the existing power-profile card without changing profile selection.
+5. **10.4 Media (optional, owner picks).** Play/pause, next/previous, player and track text.
+6. **10.5 Tray/dbusmenu.** Render app menus in the bar, not only the app's own popup.
+7. **10.6 Remaining owner-picked menus.** CPU, memory, disk, calendar and anything else the owner wants.
+8. For each menu: implement, then measure CPU while it animates against the spike baseline, then the common gate.
+9. Keep the idle cost unchanged. An open menu is allowed to cost CPU, a closed one is not.
 
-## Phase 11: Publish prep (only if the owner asks)
+## Phase 11: Module layout editor (last feature)
+
+Follow `docs/decisions/0002-module-layout-editor.md`. Right-click on empty bar
+background opens the checkbox and three-column layout panel; drag rows between
+`left`, `center` and `right`; persist to
+`${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`. Do not change the existing
+press-only module actions or the bar drag. Common gate.
+
+## Phase 12: Publish prep (only if the owner asks)
 
 README with screenshot, install and build instructions, dependency list, a short CONTRIBUTING, the license the owner chooses. Final idle and memory comparison against the owner's Waybar. Check the dev shell and build on a clean checkout.

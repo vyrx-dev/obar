@@ -11,7 +11,17 @@
 - [x] 7. Wi-Fi label
 - [x] 7.5 Bar drag top/bottom (requested; research done)
 - [ ] 8. MPRIS media (next): centre, display-only, playing/paused colour, 55-character ellipsis, hide when none, no timer, no bar drag
-- [ ] 9. System tray
-- [ ] 10. Tide Island-style menus and animations, one menu at a time
-- [ ] 10.5 Module layout editor (last feature): right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user
-- [ ] 11. Publish prep (only if the owner asks)
+- [ ] 9. System tray: SNI host/watcher, icons at the right edge, click activates, right-click asks the app for its menu
+- [ ] 10. Tide Island-style menus and animations, one menu at a time (explicit brief requirement)
+  - [ ] 10.0 Shared animation, timing and menu foundation: one duration/easing table, reusable row-list card, open/close on outside click and Escape
+  - [ ] 10.1 Wi-Fi menu: list networks, mark the current one, connect to known networks, toggle Wi-Fi
+  - [ ] 10.2 Volume menu: default-sink slider or step controls, mute, current percentage
+  - [ ] 10.3 Battery popup polish: animate and restyle the existing power-profile card; charging state and profile selection stay unchanged
+  - [ ] 10.4 Media controls (optional; owner picks): play/pause, next/previous, player and track text
+  - [ ] 10.5 Tray and dbusmenu: render app menus in the bar, not only the app's own popup
+  - [ ] 10.6 Remaining owner-picked menus: cpu, mem, disk, calendar and anything else the owner wants
+- [ ] 11. Module layout editor (last feature): right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user
+- [ ] 12. Publish prep (only if the owner asks)
+
+Phase 10 stays before the layout editor because the Tide-style menus are an explicit
+brief requirement, while the layout editor is an extra the owner added later.
