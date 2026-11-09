@@ -15,7 +15,8 @@
 - [ ] 10. Tide Island-style menus and animations, one menu at a time (explicit brief requirement)
   - [x] 10.0 Shared animation, timing and menu foundation: one duration/easing table, reusable row-list card, open/close on outside click and Escape
   - [x] 10.1 Wi-Fi menu: list networks, mark the current one, connect to known networks, toggle Wi-Fi
-  - [ ] 10.2 Volume menu: default-sink slider or step controls, mute, current percentage
+  - Next: 10.5 tray/dbusmenu before 10.2 (owner order).
+- [ ] 10.2 Volume menu: default-sink slider or step controls, mute, current percentage
   - [ ] 10.3 Battery popup polish: animate and restyle the existing power-profile card; charging state and profile selection stay unchanged
   - [ ] 10.4 Media (optional; owner picks): the Phase 8 label stays display-only until this lands
     - left-click opens a Tide-style media card: track/artist, progress, transport; light, no album-art dependency, reuses the menu card; position refreshes on open or on the existing 2 s tick

@@ -148,7 +148,8 @@ type Menu struct {
 	animGeneration uint64
 	anim           animation
 	promptAnim     promptAnimation
-	frameTimer     *time.Timer
+	lastFrame      time.Time
+	watchdog       *time.Timer
 	promptProgress atomic.Int64
 }
 
@@ -275,7 +276,6 @@ func (m *Menu) startPromptAnimationLocked(from, to float64) {
 	if m.popup != nil {
 		m.popup.Invalidate()
 	}
-	m.scheduleFrame()
 }
 
 func (m *Menu) finishPromptCollapse() {
@@ -484,6 +484,7 @@ func (m *Menu) createLocked(x, height int32) error {
 		return err
 	}
 	popup.Draw = m.draw
+	popup.OnFrame = m.frameStep
 
 	m.catcher, m.popup = catcher, popup
 	if m.pointer != nil {
@@ -656,7 +657,7 @@ func (m *Menu) startAnimationLocked(popup *wl.LayerSurface, from, to float64, du
 	if popup != nil {
 		popup.Invalidate()
 	}
-	m.scheduleFrame()
+	m.kickWatchdog()
 }
 
 // frameStep advances the morph by elapsed monotonic time after a frame
@@ -667,10 +668,10 @@ func (m *Menu) frameStep() {
 	current := m.anim
 	promptAnim := m.promptAnim
 	if !current.active && !promptAnim.active {
-		m.frameTimer = nil
 		m.animMu.Unlock()
 		return
 	}
+	m.lastFrame = time.Now()
 	menuActive := current.active
 	menuFinished := false
 	progress := 0.0
@@ -728,6 +729,7 @@ func (m *Menu) frameStep() {
 	}
 
 	if menuFinished {
+
 		if current.to > 0 {
 			if popup := m.popupSurface(); popup != nil {
 				popup.Invalidate()
@@ -748,23 +750,36 @@ func (m *Menu) frameStep() {
 			popup.Invalidate()
 		}
 	}
-	m.animMu.Lock()
-	m.frameTimer = nil
-	active := m.anim.active || m.promptAnim.active
-	m.animMu.Unlock()
-	if active {
-		m.scheduleFrame()
-	}
 }
 
-// scheduleFrame keeps a one-shot timer chain alive while an animation is
-// active. wl frame callbacks are still used for commits, but a fully
-// transparent first frame can be culled and never call back; the timer makes
-// the morph advance regardless.
-func (m *Menu) scheduleFrame() {
+// kickWatchdog is a fallback only: frame callbacks drive the animation, but a
+// fully transparent first frame can be culled and never call back. The
+// watchdog checks for a stale animation and advances it once, without
+// competing with healthy callbacks.
+func (m *Menu) kickWatchdog() {
 	m.animMu.Lock()
-	if m.frameTimer == nil {
-		m.frameTimer = time.AfterFunc(theme.MenuAnimationFrame, m.frameStep)
+	if m.watchdog != nil {
+		m.animMu.Unlock()
+		return
+	}
+	m.watchdog = time.AfterFunc(30*time.Millisecond, m.watchdogStep)
+	m.animMu.Unlock()
+}
+
+func (m *Menu) watchdogStep() {
+	m.animMu.Lock()
+	current := m.anim
+	promptAnim := m.promptAnim
+	stale := (current.active || promptAnim.active) && time.Since(m.lastFrame) > 25*time.Millisecond
+	m.watchdog = nil
+	m.animMu.Unlock()
+	if stale {
+		m.frameStep()
+	}
+	m.animMu.Lock()
+	active := m.anim.active || m.promptAnim.active
+	if active {
+		m.watchdog = time.AfterFunc(30*time.Millisecond, m.watchdogStep)
 	}
 	m.animMu.Unlock()
 }
@@ -797,9 +812,10 @@ func (m *Menu) stopAnimationLocked() {
 	m.animGeneration++
 	m.anim.active = false
 	m.promptAnim.active = false
-	if m.frameTimer != nil {
-		m.frameTimer.Stop()
-		m.frameTimer = nil
+	m.lastFrame = time.Time{}
+	if m.watchdog != nil {
+		m.watchdog.Stop()
+		m.watchdog = nil
 	}
 }
 
@@ -1213,6 +1229,12 @@ func (m *Menu) drawPrompt(canvas *render.Canvas, prompt *promptDraw, card rect, 
 	}
 	if prompt.error != "" {
 		canvas.DrawStringBold(m.faces, contentX, fieldTop+fieldHeight+14*scale, fitText(m.faces, prompt.error, contentW), withAlpha(theme.MenuCriticalForeground))
+	}
+	if prompt.connecting {
+		label := "connecting…"
+		width := int32(m.faces.MeasureStringBold(label))
+		canvas.DrawStringBold(m.faces, rightEdge-width, fieldTop+fieldHeight+18*scale, label, withAlpha(theme.MenuSecondaryForeground))
+		return
 	}
 	actionBaseline := fieldTop + fieldHeight + 18*scale
 	connect := "connect"

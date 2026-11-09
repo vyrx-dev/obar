@@ -3,6 +3,8 @@ package network
 import (
 	"bufio"
 	"bytes"
+	"errors"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -97,6 +99,9 @@ func TestWiFiNetworkCanActivate(t *testing.T) {
 	}
 	if secured.CanActivate() {
 		t.Fatal("an unsaved secured network must report that it needs a password")
+	}
+	if !secured.NeedsPrompt() || saved.NeedsPrompt() || open.NeedsPrompt() {
+		t.Fatal("NeedsPrompt must be true only for the unsaved secured network")
 	}
 }
 
@@ -288,6 +293,21 @@ func TestPSKActivationAndWatcherOnPrivateBus(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("activation watcher timed out")
+	}
+}
+
+func TestActivationErrorClassification(t *testing.T) {
+	if !wrongPasswordReason(5) || !wrongPasswordReason(54) || !wrongPasswordReason(57) {
+		t.Fatal("supplicant/no-secrets reasons must map to wrong password")
+	}
+	if wrongPasswordReason(4) || wrongPasswordReason(60) {
+		t.Fatal("unrelated reasons must stay generic")
+	}
+	if !errors.Is(classifyConnectError(fmt.Errorf("supplicant failed")), ErrWrongPassword) {
+		t.Fatal("supplicant text must map to wrong password")
+	}
+	if errors.Is(classifyConnectError(fmt.Errorf("timeout")), ErrWrongPassword) {
+		t.Fatal("generic errors must not map to wrong password")
 	}
 }
 
