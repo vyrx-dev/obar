@@ -13,8 +13,8 @@
 - [x] 8. MPRIS media: centre, display-only, playing/paused colour, 55-character ellipsis, hide when none, no timer, no bar drag
 - [x] 9. System tray: SNI host/watcher, icons at the right edge, click activates, right-click asks the app for its menu
 - [ ] 10. Tide Island-style menus and animations, one menu at a time (explicit brief requirement)
-  - [ ] 10.0 Shared animation, timing and menu foundation: one duration/easing table, reusable row-list card, open/close on outside click and Escape
-  - [ ] 10.1 Wi-Fi menu: list networks, mark the current one, connect to known networks, toggle Wi-Fi
+  - [x] 10.0 Shared animation, timing and menu foundation: one duration/easing table, reusable row-list card, open/close on outside click and Escape
+  - [x] 10.1 Wi-Fi menu: list networks, mark the current one, connect to known networks, toggle Wi-Fi
   - [ ] 10.2 Volume menu: default-sink slider or step controls, mute, current percentage
   - [ ] 10.3 Battery popup polish: animate and restyle the existing power-profile card; charging state and profile selection stay unchanged
   - [ ] 10.4 Media (optional; owner picks): the Phase 8 label stays display-only until this lands

@@ -4,7 +4,6 @@ package wl
 
 import (
 	"sync"
-	"syscall"
 
 	"github.com/rajveermalviya/go-wayland/wayland/client"
 )
@@ -15,7 +14,11 @@ const (
 	BtnRight  uint32 = 0x111
 	BtnMiddle uint32 = 0x112
 
-	KeyEscape uint32 = 1
+	KeyEscape    uint32 = 1
+	KeyBackspace uint32 = 14
+	KeyEnter     uint32 = 28
+	KeyPageUp    uint32 = 104
+	KeyPageDown  uint32 = 109
 )
 
 // ButtonHandler is called on a pointer button press or release on a registered
@@ -41,6 +44,10 @@ type PointerHandlers struct {
 	Cancel  CancelHandler
 }
 
+// HoverHandler is called on pointer motion over a registered surface without a
+// button, and once with inside=false when the pointer leaves it.
+type HoverHandler func(x, y int32, inside bool)
+
 // AxisHandler is called when a vertical scroll gesture completes whole wheel
 // notches on a registered surface. notches is positive for a scroll toward the
 // end of the axis (down) and negative for a scroll toward the start (up).
@@ -57,6 +64,7 @@ type PointerRouter struct {
 	lastY     int32
 	handlers  map[*client.Surface]PointerHandlers
 	scrollers map[*client.Surface]AxisHandler
+	hoverers  map[*client.Surface]HoverHandler
 
 	// dragSurface is the surface that received the left press. The implicit
 	// grab keeps sending motion and the release here even when the pointer is
@@ -88,6 +96,7 @@ func NewPointer(c *Client) (*PointerRouter, error) {
 		pointer:   pointer,
 		handlers:  make(map[*client.Surface]PointerHandlers),
 		scrollers: make(map[*client.Surface]AxisHandler),
+		hoverers:  make(map[*client.Surface]HoverHandler),
 	}
 	pointer.SetEnterHandler(func(e client.PointerEnterEvent) {
 		r.mu.Lock()
@@ -101,6 +110,7 @@ func NewPointer(c *Client) (*PointerRouter, error) {
 		if r.focused == e.Surface {
 			r.focused = nil
 		}
+		hover := r.hoverers[e.Surface]
 		r.scroll.reset()
 		r.scrollTarget = nil
 		var cancel CancelHandler
@@ -111,6 +121,9 @@ func NewPointer(c *Client) (*PointerRouter, error) {
 			r.leftDown = false
 		}
 		r.mu.Unlock()
+		if hover != nil {
+			hover(0, 0, false)
+		}
 		if cancel != nil {
 			cancel(pressID)
 		}
@@ -125,9 +138,13 @@ func NewPointer(c *Client) (*PointerRouter, error) {
 		if r.dragSurface != nil {
 			handler = r.handlers[r.dragSurface].Motion
 		}
+		hover := r.hoverers[r.focused]
 		r.mu.Unlock()
 		if handler != nil {
 			handler(x, y, pressID)
+		}
+		if hover != nil {
+			hover(x, y, true)
 		}
 	})
 	pointer.SetButtonHandler(func(e client.PointerButtonEvent) {
@@ -257,11 +274,23 @@ func (r *PointerRouter) OnScroll(surface *client.Surface, handler AxisHandler) {
 	r.scrollers[surface] = handler
 }
 
+// OnHover registers the hover handler for a surface. A nil handler removes it.
+func (r *PointerRouter) OnHover(surface *client.Surface, handler HoverHandler) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if handler == nil {
+		delete(r.hoverers, surface)
+		return
+	}
+	r.hoverers[surface] = handler
+}
+
 func (r *PointerRouter) Forget(surface *client.Surface) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.handlers, surface)
 	delete(r.scrollers, surface)
+	delete(r.hoverers, surface)
 	if r.focused == surface {
 		r.focused = nil
 	}
@@ -277,8 +306,9 @@ func (r *PointerRouter) Close() {
 	}
 }
 
-// KeyHandler is called on a keyboard key press on a registered surface.
-type KeyHandler func(key uint32)
+// KeyHandler is called on a keyboard key press on a registered surface. Rune
+// is the layout text for printable keys and 0 for special keys.
+type KeyHandler func(event KeyEvent)
 
 // KeyboardRouter routes wl_keyboard presses to per-surface handlers.
 type KeyboardRouter struct {
@@ -287,6 +317,7 @@ type KeyboardRouter struct {
 	mu       sync.Mutex
 	focused  *client.Surface
 	handlers map[*client.Surface]KeyHandler
+	xkb      *xkbState
 }
 
 func NewKeyboard(c *Client) (*KeyboardRouter, error) {
@@ -302,13 +333,15 @@ func NewKeyboard(c *Client) (*KeyboardRouter, error) {
 	r := &KeyboardRouter{
 		keyboard: keyboard,
 		handlers: make(map[*client.Surface]KeyHandler),
+		xkb:      newXKBState(),
 	}
-	// The bar never needs the keymap; close the fd so it does not leak. The
-	// generated dispatcher does this only when no handler is installed.
 	keyboard.SetKeymapHandler(func(e client.KeyboardKeymapEvent) {
 		if e.Fd >= 0 {
-			_ = syscall.Close(e.Fd)
+			r.xkb.setKeymap(readKeymap(e.Fd, e.Size))
 		}
+	})
+	keyboard.SetModifiersHandler(func(e client.KeyboardModifiersEvent) {
+		r.xkb.updateModifiers(e.ModsDepressed, e.ModsLatched, e.ModsLocked)
 	})
 	keyboard.SetEnterHandler(func(e client.KeyboardEnterEvent) {
 		r.mu.Lock()
@@ -334,7 +367,7 @@ func NewKeyboard(c *Client) (*KeyboardRouter, error) {
 		}
 		r.mu.Unlock()
 		if handler != nil {
-			handler(e.Key)
+			handler(KeyEvent{Key: e.Key, Rune: r.xkb.runeFor(e.Key)})
 		}
 	})
 	return r, nil
@@ -368,5 +401,8 @@ func (r *KeyboardRouter) Forget(surface *client.Surface) {
 func (r *KeyboardRouter) Close() {
 	if r != nil && r.keyboard != nil {
 		_ = r.keyboard.Release()
+	}
+	if r != nil && r.xkb != nil {
+		r.xkb.close()
 	}
 }

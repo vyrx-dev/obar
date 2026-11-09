@@ -22,6 +22,7 @@
           fontconfig
           inter
           nerd-fonts.caskaydia-cove
+          libxkbcommon
         ];
 
         shellHook = ''

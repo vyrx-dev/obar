@@ -1,6 +1,9 @@
 package theme
 
-import "image/color"
+import (
+	"image/color"
+	"time"
+)
 
 const (
 	BarHeight            int32 = 28
@@ -27,10 +30,45 @@ const (
 	// above this percentage the label stays the same but turns danger red.
 	CPUCriticalUsage = 92
 
-	MenuWidth      int32 = 220
-	MenuRowHeight  int32 = 28
-	MenuPadding    int32 = 8
-	MenuTextIndent int32 = 12
+	MenuWidth int32 = 220
+	// The battery card carries only power-profile names; 160 px fits
+	// power-saver plus both margins without the old empty right side.
+	BatteryMenuWidth int32 = 180
+	MenuRowHeight    int32 = 28
+	MenuPadding      int32 = 5
+	MenuTextIndent   int32 = 17
+	// A row with a Detail line carries the label above and the detail below.
+	MenuDetailRowHeight int32 = 42
+	MenuTitleHeight     int32 = 40
+	MenuHeaderGap       int32 = 0
+	// The fixed right column keeps signal, lock and connected markers aligned,
+	// with a clear gap from the SSID column.
+	MenuTrailingWidth int32 = 104
+	MenuTrailingGap   int32 = 16
+	// Battery rows put a Nerd Font glyph in this column.
+	MenuIconColumn int32 = 22
+	MenuIconGap    int32 = 10
+	// The bar is square, so its cards are too. No Material rounding.
+	MenuCornerRadius int32 = 0
+	MenuBorderWidth  int32 = 1
+	// A card taller than this scrolls instead of filling the screen.
+	MenuMaxCardHeight int32 = 560
+	// The Wi-Fi card follows Tide's expanded detail proportions: a wide side
+	// card, sized to its list and not to the screen.
+	WifiMenuWidth     int32 = 460
+	WifiMenuMaxHeight int32 = 372
+
+	// One motion table for every Phase 10 card. The card morphs from a short
+	// sliver at the clicked module (MenuMorphStartHeight) to its final size.
+	MenuMorphStartHeight    int32 = 4
+	MenuPromptRowHeight     int32 = 48
+	MenuPromptCompactHeight int32 = 160
+	MenuOpenDuration              = 240 * time.Millisecond
+	MenuCloseDuration             = 160 * time.Millisecond
+	// Content starts after the card has begun growing, then settles inside it.
+	MenuContentDelay    = 50 * time.Millisecond
+	MenuContentDuration = 140 * time.Millisecond
+	MenuAnimationFrame  = 16 * time.Millisecond
 
 	// Tray: a 12 px icon with 4 px padding on both sides of the container, so
 	// the last icon ends 4 px from the screen edge. Adjacent icons keep a 4 px
@@ -56,10 +94,16 @@ var (
 	NixUpdateForeground           = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	NixUpdateWarningForeground    = color.RGBA{R: 0x7a, G: 0x8b, B: 0x6e, A: 0xff}
 	NixUpdateCriticalForeground   = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
-	MenuBackground                = color.RGBA{R: 0x20, G: 0x21, B: 0x25, A: 0xff}
-	MenuCurrentBackground         = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
-	MenuForeground                = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
-	MenuCurrentForeground         = color.RGBA{R: 0xa0, G: 0xa0, B: 0xa0, A: 0xff}
+	// Phase 10 menu card palette. Flat dark neutral, shared with the bar's
+	// #121212 background and #333333 active workspace; no blue tint.
+	MenuBackground          = color.RGBA{R: 0x18, G: 0x18, B: 0x18, A: 0xff}
+	MenuDivider             = color.RGBA{R: 0x2a, G: 0x2a, B: 0x2a, A: 0xff}
+	MenuSelectedBackground  = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
+	MenuForeground          = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	MenuSecondaryForeground = color.RGBA{R: 0x8a, G: 0x8a, B: 0x8a, A: 0xff}
+	MenuCriticalForeground  = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
+	MenuScrollThumb         = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
+	MenuHoverBackground     = color.RGBA{R: 0x24, G: 0x24, B: 0x24, A: 0xff}
 
 	MediaForeground = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	// Paused media is the playing colour at the owner's 0.4 CSS opacity, not a

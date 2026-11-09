@@ -58,6 +58,7 @@ type Bar struct {
 	// keep them race-free.
 	batteryBox   atomic.Int64
 	volumeBox    atomic.Int64
+	wifiBox      atomic.Int64
 	recordingBox atomic.Int64
 	mediaBox     atomic.Int64
 	workspaceBox atomic.Int64
@@ -317,6 +318,12 @@ func (b *Bar) RecordingContains(x, y int32) bool {
 	return containsBox(b.recordingBox.Load(), x, y, b.scale)
 }
 
+// WiFiContains reports whether a logical surface coordinate is inside the
+// Wi-Fi module box.
+func (b *Bar) WiFiContains(x, y int32) bool {
+	return containsBox(b.wifiBox.Load(), x, y, b.scale)
+}
+
 // TrayItemAt returns the tray icon under a logical surface coordinate.
 func (b *Bar) TrayItemAt(x, y int32) (tray.Target, bool) {
 	hits := b.trayHits.Load()
@@ -352,18 +359,23 @@ func containsBox(packed int64, x, y, scale int32) bool {
 		y >= 0 && y < theme.BarHeight*scale
 }
 
-// BatteryPopupAnchor is the popup's logical left edge: align the popup's right
-// edge with the battery's right edge, then clamp on the left.
-func (b *Bar) BatteryPopupAnchor() int32 {
-	_, right := unpackBox(b.batteryBox.Load())
-	if right <= 0 {
-		return 0
+// BatteryPopupAnchor is the battery module's logical hit box; the menu uses it
+// both to align the card and as the rect it morphs out of.
+func (b *Bar) BatteryPopupAnchor() (left, width int32) {
+	return b.popupAnchorBox(b.batteryBox.Load())
+}
+
+// WiFiPopupAnchor is the Wi-Fi module's logical hit box.
+func (b *Bar) WiFiPopupAnchor() (left, width int32) {
+	return b.popupAnchorBox(b.wifiBox.Load())
+}
+
+func (b *Bar) popupAnchorBox(packed int64) (left, width int32) {
+	boxLeft, boxRight := unpackBox(packed)
+	if boxRight <= boxLeft {
+		return 0, 0
 	}
-	anchor := right/b.scale - theme.MenuWidth
-	if anchor < 0 {
-		return 0
-	}
-	return anchor
+	return boxLeft / b.scale, (boxRight - boxLeft) / b.scale
 }
 
 func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
@@ -418,7 +430,8 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if b.wifi != nil {
 		networkState = b.wifi.Snapshot()
 	}
-	wifiLeft, _ := modules.DrawWiFi(canvas, b.faces, scale, volumeLeft, networkState.Label(), networkState.Disconnected())
+	wifiLeft, wifiRight := modules.DrawWiFi(canvas, b.faces, scale, volumeLeft, networkState.Label(), networkState.Disconnected())
+	b.wifiBox.Store(packBox(wifiLeft-6*scale, wifiRight+8*scale))
 	diskLeft, _ := modules.DrawDisk(canvas, b.faces, scale, wifiLeft, snapshot.DiskPercent, snapshot.DiskOK)
 	memoryLeft, _ := modules.DrawMemory(canvas, b.faces, scale, diskLeft, snapshot.MemoryGiB, snapshot.MemoryOK)
 	cpuLeft, _ := modules.DrawCPU(canvas, b.faces, scale, memoryLeft, snapshot.CPUPercent, snapshot.CPUOK)
