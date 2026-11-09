@@ -69,6 +69,7 @@ type drawState struct {
 	scroll      int32
 	startX      int32
 	startWide   int32
+	popupX      int32
 	hover       int32
 	actionHover bool
 	prompt      *promptDraw
@@ -114,6 +115,7 @@ type Menu struct {
 	header      Header
 	items       []Item
 	scroll      int32
+	popupX      int32
 	hover       int32
 	actionHover bool
 	prompt      *prompt
@@ -337,6 +339,7 @@ func (m *Menu) Open(moduleLeft, moduleWidth int32, header Header, items []Item) 
 		screenWidth = info.Width / m.scale
 	}
 	x := popupLeft(moduleLeft+moduleWidth, screenWidth, m.cardWidth)
+	m.popupX = x
 	m.startX, m.startWide = morphStart(x, moduleLeft, moduleWidth, m.cardWidth)
 	m.height = m.clampedCardHeightLocked(header, items)
 	m.publishDrawStateLocked()
@@ -469,10 +472,14 @@ func (m *Menu) createLocked(x, height int32) error {
 
 	m.catcher, m.popup = catcher, popup
 	if m.pointer != nil {
-		m.pointer.On(catcher.Surface(), func(_, _ int32, button uint32, _ uint64) {
-			if button == wl.BtnLeft {
-				m.Close()
+		m.pointer.On(catcher.Surface(), func(x, y int32, button uint32, _ uint64) {
+			if button != wl.BtnLeft {
+				return
 			}
+			if m.catcherPress(x, y) {
+				return
+			}
+			m.Close()
 		})
 		m.pointer.On(popup.Surface(), m.handleClick)
 		m.pointer.OnScroll(popup.Surface(), m.handleScroll)
@@ -488,6 +495,37 @@ func (m *Menu) createLocked(x, height int32) error {
 		return err
 	}
 	return nil
+}
+
+// catcherPress forwards a click that landed on the full-screen catcher but
+// falls inside the card. The popup's own input region usually wins, but after
+// a height change a click can arrive before the compositor's configure; this
+// keeps the card usable instead of closing it.
+func (m *Menu) catcherPress(x, y int32) bool {
+	m.mu.Lock()
+	if !m.open {
+		m.mu.Unlock()
+		return false
+	}
+	if x < m.popupX || x >= m.popupX+m.cardWidth {
+		m.mu.Unlock()
+		return false
+	}
+	info := m.output.Snapshot()
+	screenHeight := info.Height / m.scale
+	top := int32(theme.BarHeight)
+	if m.placement.Position == theme.BarBottom {
+		top = screenHeight - theme.BarHeight - m.height
+	}
+	localY := y - top
+	if localY < 0 || localY >= m.height {
+		m.mu.Unlock()
+		return false
+	}
+	localX := x - m.popupX
+	m.mu.Unlock()
+	m.handleClick(localX, localY, wl.BtnLeft, 0)
+	return true
 }
 
 func (m *Menu) Close() {
@@ -1463,7 +1501,7 @@ func (m *Menu) promptActionAtLocked(x, y int32) string {
 	}
 	// The actions sit under the password field, about 123 px below the
 	// prompt card's top edge.
-	if y < promptTop+100 || y > promptTop+150 {
+	if y < promptTop+90 || y > promptTop+175 {
 		return ""
 	}
 	connectWidth := int32(m.faces.MeasureStringBold("connect")) / m.scale
