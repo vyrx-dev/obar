@@ -8,13 +8,15 @@ import (
 )
 
 // DrawWorkspaces draws one 16 px cell per workspace, starting one pixel from
-// the left edge. The active workspace gets a full-height block.
-func DrawWorkspaces(canvas *render.Canvas, faces *render.FaceSet, workspaces []niri.Workspace, scale int32) {
+// the left edge. The active workspace gets a full-height block. It returns the
+// right edge of the last cell so the bar can keep drags off the labels.
+func DrawWorkspaces(canvas *render.Canvas, faces *render.FaceSet, workspaces []niri.Workspace, scale int32) int32 {
 	if faces == nil {
-		return
+		return 0
 	}
 	cellWidth := theme.WorkspaceCellWidth * scale
 	x := theme.WorkspaceLeftPadding * scale
+	right := int32(0)
 	baseline := textBaseline(canvas, faces, "0", scale)
 
 	for _, workspace := range workspaces {
@@ -33,5 +35,7 @@ func DrawWorkspaces(canvas *render.Canvas, faces *render.FaceSet, workspaces []n
 		canvas.DrawString(faces, textX, baseline, label, foreground)
 
 		x += cellWidth
+		right = x
 	}
+	return right
 }

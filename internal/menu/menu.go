@@ -175,7 +175,7 @@ func (m *Menu) createLocked(x int32) error {
 
 	m.catcher, m.popup = catcher, popup
 	if m.pointer != nil {
-		m.pointer.On(catcher.Surface(), func(_, _ int32, button uint32) {
+		m.pointer.On(catcher.Surface(), func(_, _ int32, button uint32, _ uint64) {
 			if button == wl.BtnLeft {
 				m.Close()
 			}
@@ -274,7 +274,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	}
 }
 
-func (m *Menu) handleClick(x, y int32, button uint32) {
+func (m *Menu) handleClick(x, y int32, button uint32, _ uint64) {
 	if button != wl.BtnLeft {
 		return
 	}
@@ -298,7 +298,7 @@ func (m *Menu) handleClick(x, y int32, button uint32) {
 }
 
 func (m *Menu) handleKey(key uint32) {
-	if key == 1 { // Escape
+	if key == wl.KeyEscape {
 		m.Close()
 	}
 }

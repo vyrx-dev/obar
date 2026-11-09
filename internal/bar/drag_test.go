@@ -1,0 +1,71 @@
+package bar
+
+import (
+	"testing"
+
+	"github.com/vyrx-dev/obar/internal/theme"
+)
+
+func TestEdgeForPicksNearestScreenEdge(t *testing.T) {
+	tests := []struct {
+		name      string
+		surfaceY  int32
+		placement theme.BarPlacement
+		want      theme.BarPosition
+	}{
+		{"bottom bar still on its edge", 0, theme.BarPlacement{Position: theme.BarBottom, Height: 28}, theme.BarBottom},
+		{"bottom bar just above the middle", -513, theme.BarPlacement{Position: theme.BarBottom, Height: 28}, theme.BarTop},
+		{"bottom bar exactly at the middle", -512, theme.BarPlacement{Position: theme.BarBottom, Height: 28}, theme.BarBottom},
+		{"top bar still on its edge", 27, theme.BarPlacement{Position: theme.BarTop, Height: 28}, theme.BarTop},
+		{"top bar just past the middle", 540, theme.BarPlacement{Position: theme.BarTop, Height: 28}, theme.BarBottom},
+		// -margin only moves popups, so it must not shift the drag midpoint.
+		{"top bar with margin just above the middle", 539, theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 28}, theme.BarTop},
+		{"top bar with margin at the middle", 540, theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 28}, theme.BarBottom},
+		{"bottom bar with margin just above the middle", -513, theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 28}, theme.BarTop},
+		{"bottom bar with margin at the middle", -512, theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 28}, theme.BarBottom},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := edgeFor(test.surfaceY, test.placement, 1080); got != test.want {
+				t.Fatalf("edgeFor(%d, %+v, 1080) = %v, want %v", test.surfaceY, test.placement, got, test.want)
+			}
+		})
+	}
+}
+
+func TestReleaseWithoutThresholdIsAClick(t *testing.T) {
+	drag := NewDrag(nil)
+	bar := &Bar{}
+	if !drag.Press(bar, 10, 10, 7) {
+		t.Fatal("Press did not arm the gesture")
+	}
+	if drag.Motion(12, 11, 7) {
+		t.Fatal("three pixels of movement must not start a drag")
+	}
+	released, _, changed, committed := drag.Release(13, 11, 7)
+	if committed || changed || released != nil {
+		t.Fatalf("click reported a commit: bar=%v changed=%v committed=%v", released, changed, committed)
+	}
+	if drag.Pending() || drag.Dragging() || drag.Bar() != nil {
+		t.Fatal("click left the gesture armed")
+	}
+	if drag.Hold(1) {
+		t.Fatal("a hold after the click started a drag")
+	}
+}
+
+func TestStalePressIDSessionIsIgnored(t *testing.T) {
+	drag := NewDrag(nil)
+	bar := &Bar{}
+	drag.Press(bar, 10, 10, 3)
+	if drag.Motion(200, 200, 2) {
+		t.Fatal("motion from an older press started a drag")
+	}
+	if _, _, _, committed := drag.Release(200, 200, 2); committed {
+		t.Fatal("release from an older press ended the gesture")
+	}
+	if !drag.Pending() {
+		t.Fatal("stale events ended the gesture")
+	}
+	drag.Release(10, 10, 3)
+}

@@ -9,22 +9,45 @@ import (
 	"github.com/rajveermalviya/go-wayland/wayland/client"
 )
 
-// Linux input-event-codes button codes.
+// Linux input-event-codes button and key codes.
 const (
 	BtnLeft   uint32 = 0x110
 	BtnRight  uint32 = 0x111
 	BtnMiddle uint32 = 0x112
+
+	KeyEscape uint32 = 1
 )
 
-// ButtonHandler is called on a pointer button press on a registered surface.
-type ButtonHandler func(x, y int32, button uint32)
+// ButtonHandler is called on a pointer button press or release on a registered
+// surface. pressID identifies the left-press session, so a handler can ignore
+// events queued before a newer press.
+type ButtonHandler func(x, y int32, button uint32, pressID uint64)
+
+// MotionHandler is called with the surface-local pointer position while a
+// button press is held on the registered surface.
+type MotionHandler func(x, y int32, pressID uint64)
+
+// CancelHandler is called when the compositor ends the implicit pointer grab
+// without a button release.
+type CancelHandler func(pressID uint64)
+
+// PointerHandlers groups the pointer callbacks for one surface. Press is also
+// the click handler: module actions stay on press, so a drag never changes an
+// existing battery, volume or recording click.
+type PointerHandlers struct {
+	Press   ButtonHandler
+	Motion  MotionHandler
+	Release ButtonHandler
+	Cancel  CancelHandler
+}
 
 // AxisHandler is called when a vertical scroll gesture completes whole wheel
 // notches on a registered surface. notches is positive for a scroll toward the
 // end of the axis (down) and negative for a scroll toward the start (up).
 type AxisHandler func(x, y int32, notches int)
 
-// PointerRouter routes wl_pointer presses and scrolls to per-surface handlers.
+// PointerRouter routes wl_pointer presses, drags and scrolls to per-surface
+// handlers.
 type PointerRouter struct {
 	pointer *client.Pointer
 
@@ -32,8 +55,16 @@ type PointerRouter struct {
 	focused   *client.Surface
 	lastX     int32
 	lastY     int32
-	handlers  map[*client.Surface]ButtonHandler
+	handlers  map[*client.Surface]PointerHandlers
 	scrollers map[*client.Surface]AxisHandler
+
+	// dragSurface is the surface that received the left press. The implicit
+	// grab keeps sending motion and the release here even when the pointer is
+	// far outside the surface, so a leave while leftDown is the compositor
+	// taking the pointer away, not a normal exit.
+	dragSurface *client.Surface
+	leftDown    bool
+	pressID     uint64
 
 	// Scroll state for the focused surface. A gesture can span many axis
 	// events; only whole notches are reported, and the leftover travel is
@@ -55,7 +86,7 @@ func NewPointer(c *Client) (*PointerRouter, error) {
 	}
 	r := &PointerRouter{
 		pointer:   pointer,
-		handlers:  make(map[*client.Surface]ButtonHandler),
+		handlers:  make(map[*client.Surface]PointerHandlers),
 		scrollers: make(map[*client.Surface]AxisHandler),
 	}
 	pointer.SetEnterHandler(func(e client.PointerEnterEvent) {
@@ -72,28 +103,67 @@ func NewPointer(c *Client) (*PointerRouter, error) {
 		}
 		r.scroll.reset()
 		r.scrollTarget = nil
+		var cancel CancelHandler
+		pressID := r.pressID
+		if r.leftDown && r.dragSurface == e.Surface {
+			cancel = r.handlers[e.Surface].Cancel
+			r.dragSurface = nil
+			r.leftDown = false
+		}
 		r.mu.Unlock()
+		if cancel != nil {
+			cancel(pressID)
+		}
 	})
 	pointer.SetMotionHandler(func(e client.PointerMotionEvent) {
 		r.mu.Lock()
 		r.lastX = int32(e.SurfaceX)
 		r.lastY = int32(e.SurfaceY)
-		r.mu.Unlock()
-	})
-	pointer.SetButtonHandler(func(e client.PointerButtonEvent) {
-		if e.State != 1 {
-			return
-		}
-		r.mu.Lock()
-		focused := r.focused
 		x, y := r.lastX, r.lastY
-		var handler ButtonHandler
-		if focused != nil {
-			handler = r.handlers[focused]
+		pressID := r.pressID
+		var handler MotionHandler
+		if r.dragSurface != nil {
+			handler = r.handlers[r.dragSurface].Motion
 		}
 		r.mu.Unlock()
 		if handler != nil {
-			handler(x, y, e.Button)
+			handler(x, y, pressID)
+		}
+	})
+	pointer.SetButtonHandler(func(e client.PointerButtonEvent) {
+		if e.State == 1 {
+			r.mu.Lock()
+			focused := r.focused
+			x, y := r.lastX, r.lastY
+			var handler ButtonHandler
+			if focused != nil {
+				handler = r.handlers[focused].Press
+			}
+			if e.Button == BtnLeft && focused != nil {
+				r.pressID++
+				r.dragSurface = focused
+				r.leftDown = true
+			}
+			pressID := r.pressID
+			r.mu.Unlock()
+			if handler != nil {
+				handler(x, y, e.Button, pressID)
+			}
+			return
+		}
+		r.mu.Lock()
+		drag := r.dragSurface
+		var handler ButtonHandler
+		if e.Button == BtnLeft && drag != nil {
+			handler = r.handlers[drag].Release
+			r.dragSurface = nil
+			r.leftDown = false
+		}
+		x, y := r.lastX, r.lastY
+		pressID := r.pressID
+		r.mu.Unlock()
+		if handler != nil {
+			handler(x, y, e.Button, pressID)
 		}
 	})
 	pointer.SetAxisHandler(func(e client.PointerAxisEvent) {
@@ -153,9 +223,26 @@ func (r *PointerRouter) On(surface *client.Surface, handler ButtonHandler) {
 	defer r.mu.Unlock()
 	if handler == nil {
 		delete(r.handlers, surface)
+		if r.dragSurface == surface {
+			r.dragSurface = nil
+			r.leftDown = false
+		}
 		return
 	}
-	r.handlers[surface] = handler
+	handlers := r.handlers[surface]
+	handlers.Press = handler
+	r.handlers[surface] = handlers
+}
+
+// OnPointer registers all pointer callbacks for a surface, replacing any
+// previous handlers for it.
+func (r *PointerRouter) OnPointer(surface *client.Surface, handlers PointerHandlers) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.handlers[surface] = handlers
 }
 
 // OnScroll registers the vertical scroll handler for a surface. A nil handler
@@ -177,6 +264,10 @@ func (r *PointerRouter) Forget(surface *client.Surface) {
 	delete(r.scrollers, surface)
 	if r.focused == surface {
 		r.focused = nil
+	}
+	if r.dragSurface == surface {
+		r.dragSurface = nil
+		r.leftDown = false
 	}
 }
 

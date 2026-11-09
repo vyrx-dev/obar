@@ -28,7 +28,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
-const version = "0.1.0-phase7"
+const version = "0.1.0-phase7.5"
 
 // flakeLock is the file the owner's last-updated-nix script reads.
 const flakeLock = "/etc/nixos/flake.lock"
@@ -130,10 +130,20 @@ func main() {
 		targetVolume
 		targetRecording
 	)
-	type barClick struct {
-		bar    *bar.Bar
-		button uint32
-		target clickTarget
+	type pointerKind int
+	const (
+		pointerPress pointerKind = iota
+		pointerMotion
+		pointerRelease
+		pointerCancel
+	)
+	type pointerEvent struct {
+		kind    pointerKind
+		bar     *bar.Bar
+		x, y    int32
+		pressID uint64
+		button  uint32
+		target  clickTarget
 	}
 	type barScroll struct {
 		bar     *bar.Bar
@@ -145,13 +155,25 @@ func main() {
 		current  string
 		err      error
 	}
-	// The pointer handler runs on the dispatch goroutine; it only posts a
-	// click here so a powerprofilesctl call, a wpctl call or a terminal spawn
-	// can never block input. All menu bookkeeping stays on the main goroutine.
-	barClicks := make(chan barClick, 8)
+	// The pointer handler runs on the dispatch goroutine; it only posts events
+	// here so a powerprofilesctl call, a wpctl call or a terminal spawn can
+	// never block input. All menu and drag bookkeeping stays on the main
+	// goroutine. One ordered queue keeps a motion, its press and its release in
+	// order; motion is dropped when the queue is full, while a press or release
+	// waits for the main loop, which never blocks on external work.
+	pointerEvents := make(chan pointerEvent, 1024)
+	dragHolds := make(chan uint64, 4)
+	escapeCancels := make(chan struct{}, 1)
 	barScrolls := make(chan barScroll, 8)
 	profilesResults := make(chan profilesResult, 4)
 	profileSet := make(chan string, 4)
+
+	drag := bar.NewDrag(func(seq uint64) {
+		select {
+		case dragHolds <- seq:
+		default:
+		}
+	})
 
 	var batteryMenu *menu.Menu
 	var batteryMenuBar *bar.Bar
@@ -245,6 +267,10 @@ func main() {
 			profilesResults <- profilesResult{request: request, profiles: profiles, current: current, err: err}
 		}()
 	}
+	cancelBatteryPending := func() {
+		batteryPending = nil
+		batteryRequest++
+	}
 	invalidateAll := func() {
 		for _, b := range bars {
 			b.Invalidate()
@@ -313,22 +339,41 @@ func main() {
 		if err != nil {
 			return fmt.Errorf("bar for output %q: %w", info.DisplayName, err)
 		}
+		surface := b.LayerSurface().Surface()
 		if pointer != nil {
-			surface := b.LayerSurface().Surface()
-			pointer.On(surface, func(x, y int32, button uint32) {
-				target := targetElsewhere
-				switch {
-				case b.RecordingContains(x, y):
-					target = targetRecording
-				case b.BatteryContains(x, y):
-					target = targetBattery
-				case b.VolumeContains(x, y):
-					target = targetVolume
-				}
-				select {
-				case barClicks <- barClick{bar: b, button: button, target: target}:
-				default:
-				}
+			pointer.OnPointer(surface, wl.PointerHandlers{
+				Press: func(x, y int32, button uint32, pressID uint64) {
+					target := targetElsewhere
+					switch {
+					case b.RecordingContains(x, y):
+						target = targetRecording
+					case b.BatteryContains(x, y):
+						target = targetBattery
+					case b.VolumeContains(x, y):
+						target = targetVolume
+					}
+					pointerEvents <- pointerEvent{
+						kind: pointerPress, bar: b, x: x, y: y,
+						pressID: pressID, button: button, target: target,
+					}
+				},
+				Motion: func(x, y int32, pressID uint64) {
+					select {
+					case pointerEvents <- pointerEvent{
+						kind: pointerMotion, bar: b, x: x, y: y, pressID: pressID,
+					}:
+					default:
+					}
+				},
+				Release: func(x, y int32, button uint32, pressID uint64) {
+					pointerEvents <- pointerEvent{
+						kind: pointerRelease, bar: b, x: x, y: y,
+						pressID: pressID, button: button,
+					}
+				},
+				Cancel: func(pressID uint64) {
+					pointerEvents <- pointerEvent{kind: pointerCancel, bar: b, pressID: pressID}
+				},
 			})
 			// Only the volume module reacts to scrolling. Scrolling over the
 			// battery or the workspaces keeps doing whatever the compositor
@@ -343,6 +388,19 @@ func main() {
 				}
 			})
 		}
+		if keyboard != nil {
+			// The bar only takes exclusive keyboard focus while a drag is
+			// active; Escape there abandons the gesture.
+			keyboard.On(surface, func(key uint32) {
+				if key != wl.KeyEscape {
+					return
+				}
+				select {
+				case escapeCancels <- struct{}{}:
+				default:
+				}
+			})
+		}
 		bars[output] = b
 		return nil
 	}
@@ -351,9 +409,15 @@ func main() {
 		if !ok {
 			return
 		}
+		if drag.Bar() == b {
+			drag.Cancel()
+		}
 		destroyBarMenu(b)
 		if pointer != nil {
 			pointer.Forget(b.LayerSurface().Surface())
+		}
+		if keyboard != nil {
+			keyboard.Forget(b.LayerSurface().Surface())
 		}
 		b.Destroy()
 		delete(bars, output)
@@ -418,29 +482,84 @@ func main() {
 			invalidateAll()
 		case <-networkClient.Updates():
 			invalidateAll()
-		case click := <-barClicks:
-			if bars[click.bar.Output()] != click.bar {
-				continue
+		case event := <-pointerEvents:
+			switch event.kind {
+			case pointerPress:
+				if bars[event.bar.Output()] != event.bar {
+					continue
+				}
+				if drag.Pending() || drag.Dragging() {
+					// A fresh left press means the previous release never
+					// arrived. Drop the stale gesture instead of blocking every
+					// later press; other buttons are ignored mid-drag.
+					if event.button != wl.BtnLeft {
+						continue
+					}
+					drag.Cancel()
+				}
+				switch event.target {
+				case targetRecording:
+					if event.button == wl.BtnLeft {
+						closeBatteryMenu()
+						go runRecordingScript()
+					}
+				case targetBattery:
+					if event.button == wl.BtnLeft {
+						handleBatteryClick(event.bar)
+					}
+				case targetVolume:
+					if event.button == wl.BtnRight {
+						closeBatteryMenu()
+						audioClient.ToggleMute()
+					}
+				default:
+					if event.button == wl.BtnLeft {
+						// A press that closes an open menu is consumed: the
+						// next press-hold can start a drag.
+						menuWasOpen := batteryMenu != nil && batteryMenu.IsOpen()
+						closeBatteryMenu()
+						if !menuWasOpen && event.bar.DragAllowed(event.x, event.y) {
+							drag.Press(event.bar, event.x, event.y, event.pressID)
+						}
+					}
+				}
+			case pointerMotion:
+				if drag.Bar() != event.bar || drag.PressID() != event.pressID {
+					continue
+				}
+				if drag.Motion(event.x, event.y, event.pressID) {
+					closeBatteryMenu()
+					cancelBatteryPending()
+				}
+			case pointerRelease:
+				if drag.Bar() != event.bar || drag.PressID() != event.pressID {
+					continue
+				}
+				_, edge, changed, committed := drag.Release(event.x, event.y, event.pressID)
+				if !committed {
+					continue
+				}
+				if changed {
+					barPlacement.Position = edge
+					for _, other := range bars {
+						destroyBarMenu(other)
+						other.SetPlacement(barPlacement)
+					}
+				}
+			case pointerCancel:
+				if drag.Bar() == event.bar && drag.PressID() == event.pressID {
+					log.Printf("obar: bar drag: pointer grab lost")
+					drag.Cancel()
+				}
 			}
-			switch click.target {
-			case targetRecording:
-				if click.button == wl.BtnLeft {
-					closeBatteryMenu()
-					go runRecordingScript()
-				}
-			case targetBattery:
-				if click.button == wl.BtnLeft {
-					handleBatteryClick(click.bar)
-				}
-			case targetVolume:
-				if click.button == wl.BtnRight {
-					closeBatteryMenu()
-					audioClient.ToggleMute()
-				}
-			default:
-				if click.button == wl.BtnLeft {
-					closeBatteryMenu()
-				}
+		case seq := <-dragHolds:
+			if drag.Hold(seq) {
+				closeBatteryMenu()
+				cancelBatteryPending()
+			}
+		case <-escapeCancels:
+			if drag.Pending() || drag.Dragging() {
+				drag.Cancel()
 			}
 		case scroll := <-barScrolls:
 			if bars[scroll.bar.Output()] != scroll.bar {
