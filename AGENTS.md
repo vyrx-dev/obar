@@ -19,8 +19,8 @@ Go 1.27+, no UI toolkit. Decided in `docs/decisions/0001-stack.md`; the owner ap
 - Rendering: one `wl_shm` ARGB8888 layer surface per output, `zwlr_layer_shell_v1`, a small custom canvas, FreeType text through cgo. No GTK, Qt, QML, EGL or web runtime.
 - Wayland: `internal/wl`, adapted from wlbar (MIT, attribution kept) and the generated layer-shell protocol. Direct `wayland-client`; no compositor-specific IPC for the bar itself.
 - D-Bus: `godbus/dbus/v5` for MPRIS, UPower, NetworkManager, power profiles and the StatusNotifierItem watcher/host; first use is the logind resume watch. dbusmenu is hand-written when Phase 10 needs it.
-- Build: a Go module plus `flake.nix` so it builds without global packages. FreeType, fontconfig and Inter are the only non-Go runtime dependencies.
-- Performance contract: Phase 4 measures 12.60 MB idle RSS, 0.00 % idle CPU, 12 shared libraries and 6.48 MB binary. There are no per-second wakeups; the clock wakes once per minute and battery and volume changes arrive as UPower and `pactl` signals. The full bar must stay at or below Waybar.
+- Build: a Go module plus `flake.nix` so it builds without global packages. FreeType, fontconfig, Inter and the CaskaydiaCove Nerd Font fallback are the only non-Go runtime dependencies; `x/sys/unix` provides inotify.
+- Performance contract: Phase 5 measures 12.83 MB idle RSS, 0.00 % idle CPU, 12 shared libraries and 6.51 MB binary. There are no per-second wakeups; the clock wakes once per minute, nix update watches its directory with inotify and ticks only every 30 minutes, and battery and volume changes arrive as UPower and `pactl` signals. The full bar must stay at or below Waybar.
 
 The owner runs NixOS with niri 26.04. Noctalia runs at the top; obar is anchored to the bottom, so they do not overlap. Waybar must not be running while testing.
 
@@ -33,6 +33,7 @@ internal/wl/proto/        generated layer-shell protocol binding
 internal/render/          canvas, text, shapes, easing
 internal/niri/            niri workspace JSON event stream
 internal/clock/           minute-boundary timer and logind resume watch
+internal/nixupdate/       flake.lock mtime, inotify watch, 30 min day tick
 internal/bar/             bar layout, module wiring, hit testing
 internal/battery/         UPower device snapshot and property signals
 internal/audio/           default-sink volume via wpctl, pactl subscribe events
@@ -56,7 +57,7 @@ Measured from `docs/reference/waybar.png` (1949x45 crop of the real screen). The
 
 | Thing | Value |
 |---|---|
-| Font | Inter 11px; weight 600 on modules, 400 on workspace labels. The nix glyph is `U+F2DC` and needs a Nerd Font fallback. |
+| Font | Inter 11px; weight 600 on modules, 400 on workspace labels. The nix glyph is `U+F2DC` and comes from the CaskaydiaCove Nerd Font fallback at the same weight (600). |
 | Bar background | `#121212`, no visible border or radius |
 | Bar geometry | 28px tall, **bottom edge**, layer top, exclusive zone 28, full width per output, no margins |
 | Module text | `#d0d0d0` |
@@ -70,7 +71,7 @@ Measured from `docs/reference/waybar.png` (1949x45 crop of the real screen). The
 | Tray | padding `0 4px`, 12px icons; the last icon ends ~4px from the screen edge |
 | Labels | lowercase, plain text, no icons except the nix glyph |
 
-Text as shown: `❄ 8d`, `cpu 11%`, `mem 5.6gb`, `disk 55%`, `wifi <ssid>`, `vol 70%`, `bat 80%`, `21:27`, media as `artist • title`.
+Text as shown: `❄  8d`, `cpu 11%`, `mem 5.6gb`, `disk 55%`, `wifi <ssid>`, `vol 70%`, `bat 80%`, `21:27`, media as `artist • title`.
 
 The screenshot's CPU module also shows `79°C`. The brief says no temperature. Follow the brief. The Waybar config still contains a temperature module; do not port it.
 
@@ -83,11 +84,11 @@ The Phase 3 power-profile popup is intentionally raw: plain rows on a flat card 
 | CPU | `100 * (1 - Δ(idle + iowait) / Δtotal)` from `/proc/stat`, 2s interval |
 | Memory | `MemTotal - MemAvailable`, GiB to one decimal, displayed as `5.6gb` (label says gb, value is GiB) |
 | Disk | `(f_blocks - f_bfree) * 100 / f_blocks` on `/`, floor; 30s interval |
-| Nix update | mtime of `/etc/nixos/flake.lock`; prints `8d`; `<7d` ok, `7–13d` warning, `14d+` critical; 1800s interval plus signal 8 |
+| Nix update | mtime of `/etc/nixos/flake.lock`, whole days since (`❄  8d`, two spaces after the glyph); `<7d` ok `#d0d0d0`, `7–13d` warning `#7a8b6e`, `14d+` critical `#6b3a3a`, missing file `❄  ?` critical; inotify on `/etc/nixos` (modify, attrib, close-write, create, moved, delete) plus a 1800s ticker for the day rollover; signals only when the day count or presence changes, no polling and no signal 8 |
 | Clock | one timer to the next minute boundary; logind `PrepareForSleep(false)` refreshes after resume; no per-second tick |
 | Battery | UPower `Percentage` rounded, `bat <n>%`; `#8fa3ad` only for UPower state 1 (charging); `bat --` placeholder; `PropertiesChanged` only, no polling |
 | Volume | `pactl subscribe` filtered to sink/server changes + one `wpctl get-volume @DEFAULT_AUDIO_SINK@` query; `vol <n>%`, `vol muted`, `vol --` placeholder; right-click toggles mute, left-click is reserved for the Phase 10 in-bar volume menu, one wheel notch is 5 %; semibold 11, `#d0d0d0`, no muted colour |
-| Event-driven | battery (UPower + udev), network (netlink/NetworkManager), MPRIS, volume (PipeWire/Pulse), tray, niri workspaces |
+| Event-driven | battery (UPower + udev), network (netlink/NetworkManager), MPRIS, volume (PipeWire/Pulse), nix update (inotify), tray, niri workspaces |
 | Fixed timers | cpu 2s, memory 2s, network 3s, battery 5s, disk 30s, nix 1800s |
 
 Live stack: niri 26.04 with `$NIRI_SOCKET` JSON events; PipeWire 1.6.9 + WirePlumber 0.5.18 (`wpctl`/`pactl`); NetworkManager (no iwd); SNI watcher; UPower 1.91.5; `powerprofilesctl` works.

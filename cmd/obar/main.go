@@ -17,13 +17,17 @@ import (
 	"github.com/vyrx-dev/obar/internal/clock"
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/niri"
+	"github.com/vyrx-dev/obar/internal/nixupdate"
 	"github.com/vyrx-dev/obar/internal/powerprofile"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
-const version = "0.1.0-phase4"
+const version = "0.1.0-phase5"
+
+// flakeLock is the file the owner's last-updated-nix script reads.
+const flakeLock = "/etc/nixos/flake.lock"
 
 func main() {
 	startedAt := time.Now()
@@ -48,6 +52,8 @@ func main() {
 	batteryClient := battery.New()
 	audioClient := audio.New()
 	defer audioClient.Close()
+	nixClient := nixupdate.New(flakeLock)
+	defer nixClient.Close()
 
 	pointer, err := wl.NewPointer(client)
 	if err != nil {
@@ -213,6 +219,12 @@ func main() {
 			bold = nil
 		}
 		faces := &render.FaceSet{Primary: primary, Bold: bold}
+		fallback, err := render.LoadFace(theme.NerdFontPattern, float64(theme.FontSize*scale))
+		if err != nil {
+			log.Printf("obar: nerd font fallback: %v (the nix glyph will be blank)", err)
+		} else {
+			faces.Fallback = fallback
+		}
 		facesByScale[scale] = faces
 		return faces, nil
 	}
@@ -235,7 +247,7 @@ func main() {
 				log.Printf("obar: output %d has no connector name; showing all workspaces", output.Name)
 			})
 		}
-		b, err := bar.New(client, output, info, faces, niriClient, batteryClient, audioClient, onFirstFrame)
+		b, err := bar.New(client, output, info, faces, niriClient, batteryClient, audioClient, nixClient, onFirstFrame)
 		if err != nil {
 			return fmt.Errorf("bar for output %q: %w", info.DisplayName, err)
 		}
@@ -290,6 +302,7 @@ func main() {
 			removeBar(output)
 		}
 		audioClient.Close()
+		nixClient.Close()
 	}
 	exitWithError := func(err error) {
 		log.Printf("obar: %v", err)
@@ -332,6 +345,8 @@ func main() {
 		case <-batteryClient.Updates():
 			invalidateAll()
 		case <-audioClient.Updates():
+			invalidateAll()
+		case <-nixClient.Updates():
 			invalidateAll()
 		case click := <-barClicks:
 			if bars[click.bar.Output()] != click.bar {

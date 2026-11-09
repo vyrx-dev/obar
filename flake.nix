@@ -21,6 +21,7 @@
           freetype
           fontconfig
           inter
+          nerd-fonts.caskaydia-cove
         ];
 
         shellHook = ''
