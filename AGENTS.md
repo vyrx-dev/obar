@@ -20,7 +20,7 @@ Go 1.27+, no UI toolkit. Decided in `docs/decisions/0001-stack.md`; the owner ap
 - Wayland: `internal/wl`, adapted from wlbar (MIT, attribution kept) and the generated layer-shell protocol. Direct `wayland-client`; no compositor-specific IPC for the bar itself.
 - D-Bus: `godbus/dbus/v5` for MPRIS, UPower, NetworkManager, power profiles and the StatusNotifierItem watcher/host; first use is the logind resume watch. dbusmenu is hand-written when Phase 10 needs it.
 - Build: a Go module plus `flake.nix` so it builds without global packages. FreeType, fontconfig and Inter are the only non-Go runtime dependencies.
-- Performance contract: Phase 3 measures 12.14 MB idle RSS, 0.00 % idle CPU, 12 shared libraries and 6.42 MB binary. There are no per-second wakeups; the clock wakes once per minute and battery changes arrive as UPower signals. The full bar must stay at or below Waybar.
+- Performance contract: Phase 4 measures 12.60 MB idle RSS, 0.00 % idle CPU, 12 shared libraries and 6.48 MB binary. There are no per-second wakeups; the clock wakes once per minute and battery and volume changes arrive as UPower and `pactl` signals. The full bar must stay at or below Waybar.
 
 The owner runs NixOS with niri 26.04. Noctalia runs at the top; obar is anchored to the bottom, so they do not overlap. Waybar must not be running while testing.
 
@@ -35,6 +35,7 @@ internal/niri/            niri workspace JSON event stream
 internal/clock/           minute-boundary timer and logind resume watch
 internal/bar/             bar layout, module wiring, hit testing
 internal/battery/         UPower device snapshot and property signals
+internal/audio/           default-sink volume via wpctl, pactl subscribe events
 internal/powerprofile/    powerprofilesctl list/get/set wrapper
 internal/menu/            popup surface and the reusable row-list menu
 internal/modules/         one file per module: workspaces, clock, battery,
@@ -85,6 +86,7 @@ The Phase 3 power-profile popup is intentionally raw: plain rows on a flat card 
 | Nix update | mtime of `/etc/nixos/flake.lock`; prints `8d`; `<7d` ok, `7–13d` warning, `14d+` critical; 1800s interval plus signal 8 |
 | Clock | one timer to the next minute boundary; logind `PrepareForSleep(false)` refreshes after resume; no per-second tick |
 | Battery | UPower `Percentage` rounded, `bat <n>%`; `#8fa3ad` only for UPower state 1 (charging); `bat --` placeholder; `PropertiesChanged` only, no polling |
+| Volume | `pactl subscribe` filtered to sink/server changes + one `wpctl get-volume @DEFAULT_AUDIO_SINK@` query; `vol <n>%`, `vol muted`, `vol --` placeholder; right-click toggles mute, left-click `foot -e wiremix`, one wheel notch is 5 %; semibold 11, `#d0d0d0`, no muted colour |
 | Event-driven | battery (UPower + udev), network (netlink/NetworkManager), MPRIS, volume (PipeWire/Pulse), tray, niri workspaces |
 | Fixed timers | cpu 2s, memory 2s, network 3s, battery 5s, disk 30s, nix 1800s |
 

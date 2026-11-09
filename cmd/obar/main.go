@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -10,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/vyrx-dev/obar/internal/audio"
 	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/battery"
 	"github.com/vyrx-dev/obar/internal/clock"
@@ -21,7 +23,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
-const version = "0.1.0-phase3"
+const version = "0.1.0-phase4"
 
 func main() {
 	startedAt := time.Now()
@@ -44,6 +46,8 @@ func main() {
 	defer clockClient.Close()
 	resumeUpdates := clock.WatchResume()
 	batteryClient := battery.New()
+	audioClient := audio.New()
+	defer audioClient.Close()
 
 	pointer, err := wl.NewPointer(client)
 	if err != nil {
@@ -59,9 +63,20 @@ func main() {
 	bars := make(map[*wl.Output]*bar.Bar)
 	batteryMenus := make(map[*bar.Bar]*menu.Menu)
 
+	type clickTarget int
+	const (
+		targetElsewhere clickTarget = iota
+		targetBattery
+		targetVolume
+	)
 	type barClick struct {
+		bar    *bar.Bar
+		button uint32
+		target clickTarget
+	}
+	type barScroll struct {
 		bar     *bar.Bar
-		battery bool
+		notches int
 	}
 	type profilesResult struct {
 		request  uint64
@@ -70,9 +85,10 @@ func main() {
 		err      error
 	}
 	// The pointer handler runs on the dispatch goroutine; it only posts a
-	// click here so a powerprofilesctl call can never block input. All menu
-	// bookkeeping stays on the main goroutine.
+	// click here so a powerprofilesctl call, a wpctl call or a terminal spawn
+	// can never block input. All menu bookkeeping stays on the main goroutine.
 	barClicks := make(chan barClick, 8)
+	barScrolls := make(chan barScroll, 8)
 	profilesResults := make(chan profilesResult, 4)
 	profileSet := make(chan string, 4)
 
@@ -139,7 +155,7 @@ func main() {
 			profilesResults <- profilesResult{profiles: profiles, current: current, err: err}
 		}()
 	}
-	clickBattery := func(b *bar.Bar) {
+	handleBatteryClick := func(b *bar.Bar) {
 		if batteryMenu != nil && batteryMenuBar == b && batteryMenu.IsOpen() {
 			// Same battery clicked again: toggle the open menu shut.
 			closeBatteryMenu()
@@ -219,17 +235,34 @@ func main() {
 				log.Printf("obar: output %d has no connector name; showing all workspaces", output.Name)
 			})
 		}
-		b, err := bar.New(client, output, info, faces, niriClient, batteryClient, onFirstFrame)
+		b, err := bar.New(client, output, info, faces, niriClient, batteryClient, audioClient, onFirstFrame)
 		if err != nil {
 			return fmt.Errorf("bar for output %q: %w", info.DisplayName, err)
 		}
 		if pointer != nil {
-			pointer.On(b.LayerSurface().Surface(), func(x, y int32, button uint32) {
-				if button != wl.BtnLeft {
+			surface := b.LayerSurface().Surface()
+			pointer.On(surface, func(x, y int32, button uint32) {
+				target := targetElsewhere
+				switch {
+				case b.BatteryContains(x, y):
+					target = targetBattery
+				case b.VolumeContains(x, y):
+					target = targetVolume
+				}
+				select {
+				case barClicks <- barClick{bar: b, button: button, target: target}:
+				default:
+				}
+			})
+			// Only the volume module reacts to scrolling. Scrolling over the
+			// battery or the workspaces keeps doing whatever the compositor
+			// does with it.
+			pointer.OnScroll(surface, func(x, y int32, notches int) {
+				if !b.VolumeContains(x, y) {
 					return
 				}
 				select {
-				case barClicks <- barClick{bar: b, battery: b.BatteryContains(x, y)}:
+				case barScrolls <- barScroll{bar: b, notches: notches}:
 				default:
 				}
 			})
@@ -249,14 +282,28 @@ func main() {
 		b.Destroy()
 		delete(bars, output)
 	}
+	// os.Exit skips the deferred Closes, so every fatal path runs this first:
+	// the audio child must never outlive the bar.
+	shutdown := func() {
+		closeBatteryMenu()
+		for output := range bars {
+			removeBar(output)
+		}
+		audioClient.Close()
+	}
+	exitWithError := func(err error) {
+		log.Printf("obar: %v", err)
+		shutdown()
+		os.Exit(1)
+	}
 
 	for _, output := range client.OutputsSnapshot() {
 		if err := addBar(output); err != nil {
-			log.Fatalf("obar: %v", err)
+			exitWithError(err)
 		}
 	}
 	if len(bars) == 0 {
-		log.Fatal("obar: no outputs found")
+		exitWithError(errors.New("no outputs found"))
 	}
 
 	dispatchErrors := make(chan error, 1)
@@ -284,15 +331,38 @@ func main() {
 			invalidateAll()
 		case <-batteryClient.Updates():
 			invalidateAll()
+		case <-audioClient.Updates():
+			invalidateAll()
 		case click := <-barClicks:
 			if bars[click.bar.Output()] != click.bar {
 				continue
 			}
-			if click.battery {
-				clickBattery(click.bar)
-			} else {
-				closeBatteryMenu()
+			switch click.target {
+			case targetBattery:
+				if click.button == wl.BtnLeft {
+					handleBatteryClick(click.bar)
+				}
+			case targetVolume:
+				switch click.button {
+				case wl.BtnLeft:
+					closeBatteryMenu()
+					audioClient.OpenMixer()
+				case wl.BtnRight:
+					closeBatteryMenu()
+					audioClient.ToggleMute()
+				}
+			default:
+				if click.button == wl.BtnLeft {
+					closeBatteryMenu()
+				}
 			}
+		case scroll := <-barScrolls:
+			if bars[scroll.bar.Output()] != scroll.bar {
+				continue
+			}
+			// Axis notches are positive towards the end of the bar (down);
+			// scrolling up turns the volume up.
+			audioClient.StepVolume(-scroll.notches)
 		case result := <-profilesResults:
 			if result.request != 0 {
 				if result.request != batteryRequest || batteryPending == nil {
@@ -330,7 +400,7 @@ func main() {
 				removeBar(event.Output)
 			}
 		case err := <-dispatchErrors:
-			log.Fatalf("obar: %v", err)
+			exitWithError(err)
 		case <-signals:
 			closeBatteryMenu()
 			for output := range bars {
