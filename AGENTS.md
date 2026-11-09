@@ -19,7 +19,7 @@ Go 1.27+, no UI toolkit. Decided in `docs/decisions/0001-stack.md`; the owner ap
 - Rendering: one `wl_shm` ARGB8888 layer surface per output, `zwlr_layer_shell_v1`, a small custom canvas, FreeType text through cgo. No GTK, Qt, QML, EGL or web runtime.
 - Wayland: `internal/wl`, adapted from wlbar (MIT, attribution kept) and the generated layer-shell protocol. Direct `wayland-client`; no compositor-specific IPC for the bar itself.
 - D-Bus: `godbus/dbus/v5` for MPRIS, UPower, NetworkManager, power profiles and the StatusNotifierItem watcher/host; first use is the logind resume watch. dbusmenu is hand-written when Phase 10 needs it.
-- Build: a Go module plus `flake.nix` so it builds without global packages. FreeType, fontconfig, Inter and the CaskaydiaCove Nerd Font fallback are the only non-Go runtime dependencies; `x/sys/unix` provides inotify.
+- Build: a Go module plus `flake.nix` so it builds without global packages. FreeType, fontconfig, Inter and the CaskaydiaCove Nerd Font fallback are the only non-Go runtime dependencies of the bar itself; `x/sys/unix` provides inotify. The optional Phase 11 AI usage module also shells out to the external `ai-usagebar` CLI when it is installed.
 - Performance contract: Phase 8 measures 15.24 MB idle RSS at start and 17.05 MB at 60 s, 0.22 % idle CPU, 13 CPU ticks, 2782 context switches per 60 s and 13 threads; the Phase 8 binary is 6,744,392 B (6.744 MB) with 12 shared libraries and a 51.07 ms first frame. The 13 CPU ticks per 60 s come from the shared 2 s tick, mostly the recording dot's `/proc` scan; the ticker alone is about 1033 context switches. The bar drag adds no timer (one stopped `time.AfterFunc` per press) and each dragged bar parks up to two hidden preview surfaces with no buffer. One shared 2 s ticker drives CPU and memory; the clock wakes once per minute, nix update watches its directory with inotify and ticks only every 30 minutes, battery, volume and network changes arrive as UPower, `pactl` and NetworkManager signals, and MPRIS reads only on `NameOwnerChanged` and `PropertiesChanged`. The full bar must stay at or below Waybar.
 
 The owner runs NixOS with niri 26.04. Noctalia runs at the top; obar defaults to the bottom, so they do not overlap. A top obar clears Noctalia's popup with `-margin 30`. Waybar must not be running while testing.
@@ -43,6 +43,8 @@ internal/audio/           default-sink volume via wpctl, pactl subscribe events
 internal/powerprofile/    powerprofilesctl list/get/set wrapper
 internal/menu/            popup surface and the reusable row-list menu
 internal/mpris/           session-bus player discovery, metadata and selection
+internal/aiusage/         planned Phase 11: ai-usagebar CLI client, JSON report
+                          and provider selection
 internal/modules/         one file per module: workspaces, clock, battery,
                           volume, nixupdate, cpu, memory, disk, wifi, recording,
                           media (tray Phase 9 is planned)
@@ -107,6 +109,7 @@ The Waybar config is the source for every row except the bar drag, which the own
 | Network | `wifi <ssid>` for 802-11-wireless, `eth <ifname>` for 802-3-ethernet, `wifi --` otherwise; connected and ethernet `#d0d0d0`, disconnected or Wi-Fi off `#6b3a3a`; NetworkManager `PrimaryConnection`/`PrimaryConnectionType` from one `GetAll`, AP `Ssid` bytes (first NUL, `Id` fallback) or device `Interface`; `PropertiesChanged` + `StateChanged` + scoped `NameOwnerChanged`, no polling and no timer; no click, scroll or TUI |
 | Media | centred `artist • title`; direct `ListNames` + `NameOwnerChanged` discovery of `org.mpris.MediaPlayer2.*` (`playerctld` ignored; KDE Connect only when no other eligible player exists); show the playing player by latest Playing transition, else the most recently active paused; hide when stopped or none; max 55 characters, ellipsised to the free centre width; playing `#d0d0d0`, paused `#d0d0d0` at 0.4 opacity (`0x66`, composites to `#5e5e5e`); no animation, no timer; its hit box never starts a bar drag. Display-only until Phase 10.4, so left-click does nothing today. Phase 10.4: left-click opens a Tide-style media card (track/artist, progress, transport; light, no album-art dependency, reusing the menu card; position refreshes on open or on the existing 2 s tick) and right-click toggles play/pause over MPRIS `PlayPause` |
 | Clock | one timer to the next minute boundary; logind `PrepareForSleep(false)` refreshes after resume; no per-second tick |
+| AI usage (planned Phase 11) | right chain after `disk` and before `wifi`; label is the selected provider's lowercased `short_name` plus the primary percent (`ocg 25%`), fallback `ai 25%`, placeholder `ai --`, critical `#6b3a3a` at >= 92%; left-click opens a two-tab in-bar card (usage and providers); reads only `ai-usagebar usage --json` and `ai-usagebar vendors --json`, with no HTTP/OAuth or credentials in obar; refreshes on every 150th 2 s tick (5 min) and once on card open with a 60 s floor; the provider is stored as `settings.aiProvider` in `layout.json`; optional external CLI |
 | Battery | UPower `Percentage` rounded, `bat <n>%`; `#8fa3ad` only for UPower state 1 (charging); `bat --` placeholder; `PropertiesChanged` only, no polling |
 | Volume | `pactl subscribe` filtered to sink/server changes + one `wpctl get-volume @DEFAULT_AUDIO_SINK@` query; `vol <n>%`, `vol muted`, `vol --` placeholder; right-click toggles mute, left-click is reserved for the Phase 10 in-bar volume menu, one wheel notch is 5 % (wheel up is louder); semibold 12, `#d0d0d0`, no muted colour |
 | Event-driven | battery (UPower + udev), network (NetworkManager D-Bus), volume (PipeWire/Pulse), nix update (inotify), niri workspaces, MPRIS (session-bus names and properties); tray (Phase 9) is planned |
@@ -119,15 +122,30 @@ Live stack: niri 26.04 with `$NIRI_SOCKET` JSON events; PipeWire 1.6.9 + WirePlu
 
 Left: workspaces.
 Middle: MPRIS media.
-Right, in this order: recording (only while recording), nix update, cpu, mem, disk, wifi, vol, bat, clock, tray (planned Phase 9). While idle the dot is absent, so nix is leftmost with no gap.
+Right, in this order: recording (only while recording), nix update, cpu, mem, disk, AI usage (planned Phase 11), wifi, vol, bat, clock, tray (planned Phase 9). While idle the dot is absent, so nix is leftmost with no gap.
 
 Only the empty background between the workspace cells, the media label and the right-side chain is draggable. The media hit box is part of `Bar.DragAllowed` and never starts a drag.
 
 Popups open against the bar's inner edge (above a bottom bar, below a top bar): an edge change destroys the old menus and recreates them from the new `theme.BarPlacement`, so the battery card follows the bar. `-margin` is the gap another bar leaves on the edge obar occupies; with Noctalia at the top, use `-margin 30` for the current 30 px Noctalia bar so the popup clears it. If Noctalia's height changes, use that exclusive height.
 
+### Planned AI usage bar
+
+Phase 11, after the per-menu work in Phase 10 and before the layout editor, adds
+an optional AI usage module designed in
+`docs/decisions/0003-ai-usage-bar.md`. It shells out to the external
+`ai-usagebar` CLI (`usage --json` and `vendors --json`) with no HTTP, OAuth or
+credential reading in Go, shows the selected provider's primary percent after
+`disk`, and opens a two-tab in-bar card on click: usage first, providers second.
+The card shows used/limit text from the CLI's own strings, local reset times and
+countdowns, and a provider picker. The selected provider is stored as
+`settings.aiProvider` in the same `layout.json`; no second config file is added.
+Without the CLI the label shows `ai --` and the module logs once. It reuses the
+existing 2 s tick every 150th tick (5 minutes), plus one refresh on card open with
+a 60 s floor.
+
 ### Planned module layout editor
 
-The last feature (Phase 11, after the per-menu work in Phase 10) is the module
+The last feature (Phase 12, after the AI usage bar in Phase 11) is the module
 layout editor in `docs/decisions/0002-module-layout-editor.md`. Right-click on empty bar
 background opens a panel with one checkbox row per module and three columns
 (`left`, `center`, `right`). Click-hold a row's label and drag it between the
@@ -143,6 +161,7 @@ enabled, section, order) once at startup and on each settled change, with the
 in-memory default matching the current Waybar arrangement. Hidden modules keep
 their slot. The live bar is untouched: module clicks stay press actions and the
 left-hold top/bottom bar drag stays on the bar background, never in the panel.
+It preserves the Phase 11 `settings.aiProvider` field when it rewrites the file.
 
 ## Safety and environment
 
@@ -163,7 +182,7 @@ left-hold top/bottom bar drag stays on the bar background, never in the panel.
 - Shelling out is fine for one-shot actions (`powerprofilesctl set ...`). Never in a polling loop.
 - A failing module shows a placeholder and logs once. It never takes the bar down.
 - New dependency: add a line to the decision log in `PROGRESS.md` saying why.
-- Scope: only what the brief asks. No extra modules, settings systems, plugin APIs or config formats. The one config exception is the module layout file in `docs/decisions/0002-module-layout-editor.md`.
+- Scope: only what the brief asks. No extra modules, settings systems, plugin APIs or config formats. The one config exception is the module layout file in `docs/decisions/0002-module-layout-editor.md`, which also stores `settings.aiProvider` for the Phase 11 AI usage bar; no second config file is added.
 - Commits: one per finished phase, plain imperative message. No generated-by trailers. Use the branch workflow below.
 
 ## Branches and commits

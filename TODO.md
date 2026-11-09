@@ -28,8 +28,17 @@
   - [ ] 10.9 Clock calendar popup: month grid, weekday header, today block, previous/next month; no Material look, no notes
   - Reference: `docs/research/phase-10-menu-references.md` for the Tide calendar, Noctalia stats/calendar, palette and motion findings behind 10.6-10.9
   - [ ] 10.10 Remaining owner picks: nix update detail (if wanted), Wi-Fi detail beyond 10.1, clock/timezone; nothing else until the owner names it
-- [ ] 11. Module layout editor (last feature): right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user
-- [ ] 12. Publish prep (only if the owner asks)
+- [ ] 11. AI usage bar: in-bar label and a click card with usage and providers tabs
+  - [ ] 11.1 Client/JSON: `internal/aiusage` shells out to `ai-usagebar usage --json` and `ai-usagebar vendors --json`; ~30 s timeout, placeholders, no new Go dependency, no HTTP/OAuth
+  - [ ] 11.2 Bar label and refresh: `ocg 25%` style label after disk and before wifi, fallback `ai 25%`, critical `#6b3a3a` at >= 92%, placeholder `ai --`; refresh on every 150th 2 s tick (5 min) and once on card open with a 60 s floor
+  - [ ] 11.3 Two-tab card: usage rows with percent, `value`/`headline`, local reset time and countdown (countdown reuses the existing 2 s tick while the card is open); provider rows with configured/enabled/failing marks and click-to-select
+  - [ ] 11.4 Provider persistence: `settings.aiProvider` in `layout.json`; in-memory and `-ai-provider` fallback when the file is absent
+  - [ ] 11.5 Tests: golden JSON fixtures, a fake `ai-usagebar` script on a PATH shim, window classification, percent/remaining, RFC3339/DST resets, countdowns, stale and missing-CLI paths; no network or credentials
+  - [ ] 11.6 Docs: finish the decision, research, progress, dependencies and AGENTS entries
+- [ ] 12. Module layout editor (last feature): right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user
+- [ ] 13. Publish prep (only if the owner asks)
 
-Phase 10 stays before the layout editor because the Tide-style menus are an explicit
-brief requirement, while the layout editor is an extra the owner added later.
+Phase 10 stays before the AI usage bar and the layout editor because the Tide-style
+menus are an explicit brief requirement. AI usage (11) comes before the layout
+editor (12) so the editor can include the new module and preserve the provider
+setting; the editor remains the last feature the owner requested.
