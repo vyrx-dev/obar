@@ -2,12 +2,16 @@
 
 ## Status
 
-Phase 7.5 (bar drag): complete. A left-click-hold on empty bar background drags the bar between the bottom and top edges, with a ghost strip at the target edge and Escape to cancel. Phase 8 (MPRIS media) is next. A screen-recording dot was added on top of Phase 6 as an extra feature.
+Phase 7.5 (bar drag): complete. A left-click-hold on empty bar background drags the bar between the bottom and top edges, with a ghost strip at the target edge and Escape to cancel. Phase 8 (MPRIS media) is next, then Phase 9 tray and Phase 10 menus. The module layout editor (10.5) is designed in `docs/decisions/0002-module-layout-editor.md` and is the final feature, after Phase 10 and before Phase 11. A screen-recording dot was added on top of Phase 6 as an extra feature.
 
 ## Decision log
 
 Newest first. One line each: date, decision, reason.
 
+- 2026-11-09 - The module layout editor is the last feature (10.5, after Phase 10) and is designed in `docs/decisions/0002-module-layout-editor.md`; no code is written yet. Reason: the owner asked for it after media, tray and the per-module menus.
+- 2026-11-09 - The layout panel is toggle-only, with right-click on empty bar background opening a three-column card (`left`, `center`, `right`) and one checkbox row per module; rearranging is a separate click-hold drag inside that card, with all three drop lanes highlighted and a 2 px insertion marker. Reason: the owner asked for on/off and rearrange as distinct actions, and keeping the drag off the live bar preserves press-only module actions and the existing bar-drag hazard rules.
+- 2026-11-09 - The layout is persisted per user at `${XDG_CONFIG_HOME:-~/.config}/obar/layout.json` as `{version, modules: [{id, enabled, section, order}]}`, written once per settled change; hidden modules keep their section and order. Reason: the only setting the owner changes often enough to justify the project's single config-file exception.
+- 2026-11-09 - A missing or invalid layout file falls back to the current Waybar arrangement, unknown module ids are ignored, and a failed write keeps the in-memory layout for the session. Reason: the editor must never stop the bar, and every user needs a working layout with no file at all.
 - 2026-11-09 - Bar drag is left button only and empty background only: a 200 ms hold or 4 px of Manhattan movement starts it, and the workspace cells, the whole right-side chain and the battery, volume and recording boxes never arm it. Module actions stay on press. Reason: the gesture matches Omarchy's and cannot delay or steal an existing module click; moving activation to release would have touched every module.
 - 2026-11-09 - The bar never moves or commits during the gesture: painting pauses at drag start, the candidate edge comes from `origin + surface Y`, and release sends one `set_anchor` per bar. Reason: `wl_pointer` has no grab request, so a commit or re-anchor while the button is held can make the compositor re-pick the pointer target, and moving the 28 px surface would shift its local coordinates. Live niri kept sending motion from y=-605 to y=+1040, far outside the bar, so the implicit grab holds.
 - 2026-11-09 - A re-anchor resumes painting immediately instead of waiting for a configure. Reason: layer-shell only sends a configure when the size changes, and `set_anchor` leaves the size alone; the first implementation waited for one and froze the bar's clock at the first drag (found live with the minute stuck at 10:32).
@@ -79,6 +83,7 @@ Measured after every phase on the real session: idle RSS, idle CPU over 60s, wak
 
 ## Known issues
 
+- The module layout editor is design-only (`docs/decisions/0002-module-layout-editor.md`): no code, no file and no measurement exist yet, and the bar still uses the hardcoded sections. Nothing is in the performance ledger for it.
 - The dragged edge is not persisted: restarting obar returns the bar to its `-position` edge. That is deliberate (no new config format); a one-token state file is the smallest change if the owner wants it to stick.
 - With Noctalia at the top, a top-anchored obar is pushed below Noctalia by the compositor's exclusive zones, but the battery popup is placed from `-margin` (0 by default) and overlaps the bar by Noctalia's height; launching with `-margin 30` lines the popup up. The bar itself is placed correctly. The smallest full fix is a top-layer popup with exclusive zone 0, which would be a menu change.
 - While a drag is active the bar owns exclusive keyboard focus so Escape can cancel; keys typed during those 1-2 s go to obar. Focus returns to none on release or cancel.

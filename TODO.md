@@ -13,4 +13,5 @@
 - [ ] 8. MPRIS media
 - [ ] 9. System tray
 - [ ] 10. Tide Island-style menus and animations, one menu at a time
+- [ ] 10.5 Module layout editor: right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user
 - [ ] 11. Publish prep (only if the owner asks)
