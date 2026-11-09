@@ -7,6 +7,7 @@
 - [x] 4. Volume, right-click mute
 - [x] 5. Nix update
 - [x] 6. CPU (red at critical), RAM, disk
+- [x] Extra: screen recording dot (left of nix, click runs `~/Scripts/screenrecord`)
 - [ ] 7. Wi-Fi label
 - [ ] 8. MPRIS media
 - [ ] 9. System tray

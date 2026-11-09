@@ -2,12 +2,16 @@
 
 ## Status
 
-Phase 6 (CPU, RAM, disk): complete. Phase 7 (Wi-Fi label) is next.
+Phase 6 (CPU, RAM, disk): complete. Phase 7 (Wi-Fi label) is next. A screen-recording dot was added on top of Phase 6 as an extra feature.
 
 ## Decision log
 
 Newest first. One line each: date, decision, reason.
 
+- 2026-11-09 - The screen-recording dot reuses the existing 2 s `internal/system` ticker; there is no second timer and no separate polling loop. Each tick reads `/proc/<pid>/comm` for every pid, skips obar's own pid, and reads `cmdline` only when `comm` starts `gpu-screen-rec` to confirm `gpu-screen-recorder`, the same process the owner's `pgrep -f` finds. Reason: exactly the 2 s cadence of the Waybar `custom/screenrecording-indicator`, with one wakeup source.
+- 2026-11-09 - The `comm` prefilter exists because scanning all 413 cmdlines on this host measured 4.1 ms and ~88 KB of allocations per 2 s scan; comm is a cheaper procfs read and only the recorder's own pid needs the cmdline confirm. Reason: keeps the extra idle cost to about 0.2 % CPU instead of scanning another process's argv every tick.
+- 2026-11-09 - Recording draws only `󰻂` (`U+F0EC2`) from the CaskaydiaCove Nerd Font semibold fallback in `#6b3a3a` (`theme.RecordingForeground`), right edge 14 px left of the nix text. Idle draws nothing, so nix stays leftmost with no gap, and there is no animation. Reason: same glyph, class colour and spacing as the owner's Waybar, without moving the existing chain.
+- 2026-11-09 - Left-click on the dot runs `~/Scripts/screenrecord` once in a goroutine; the dot follows the next 2 s scan. There is no right-click, scroll or TUI, and a failed spawn logs once. Reason: the owner's script already toggles the recorder and covers both script and direct runs, and module clicks stay in-bar per the Phase 10 rule.
 - 2026-11-09 - CPU, memory and disk share one 2 s ticker in `internal/system`; memory refreshes every tick and disk every 15th tick (30 s), so no second timer exists. Reason: matches the Waybar intervals with one wakeup source and no polling loop per module.
 - 2026-11-09 - Readings use Waybar's exact formulas: CPU from the aggregate `/proc/stat` line as `100 * (1 - Δ(idle+iowait)/Δtotal)`, memory as `MemTotal - MemAvailable` in GiB to one decimal, disk as floored `(f_blocks - f_bfree) * 100 / f_blocks` on `/`. Labels are `cpu <n>%`, `mem <n.n>gb`, `disk <n>%` in the right-side order nix → cpu → mem → disk → volume → battery → clock, with 14 px text gaps. Reason: same numbers and spacing as the bar being replaced.
 - 2026-11-09 - CPU turns `#6b3a3a` at >= 92 % and stays `#d0d0d0` below it; the threshold is the owner's Waybar `states.critical`. Reason: matches the reference and keeps a single colour rule.
@@ -49,6 +53,7 @@ Measured after every phase on the real session: idle RSS, idle CPU over 60s, wak
 
 | Phase | RSS idle (MB) | CPU idle (%) | Notes |
 |---|---|---|---|
+| 6 + recording dot | 16.2-16.5 | 0.18-0.25 | One bar + clock + UPower battery + volume + nix watch + the shared 2 s ticker, now with the `/proc` scan. 13-14 threads, 6.591 MB binary, 49.98-51.57 ms first frame. Scan cost 4.1 ms and ~88 KB / 2249 allocations per 2 s (413 processes on this host); 11-15 CPU ticks and 3133-4292 process-wide context switches per 60 s. No new timer: the scan runs inside the existing CPU/memory tick. RSS starts at 13.3-13.6 MB and ends at 16.2-16.5 MB in the 60 s sample. |
 | 6 (cpu/mem/disk) | 14.54 | 0.00 | Two bars + clock + UPower battery + volume + nix watch + one shared 2 s CPU/memory ticker (disk every 30 s), 11 threads, 12 shared libraries, 6.553 MB binary. 0 CPU ticks and ~1033 process-wide context switches/60 s from the ticker; first frame 45.58 ms. 10-minute soak: start 13.17 MB, end/peak ~16.5 MB, plateau after ~6 min (+12 KB over the last 5.5 min), threads settle at 15. |
 | 5 (nix update) | 12.83 | 0.00 | Two bars + clock + UPower battery + volume + the nix inotify watch, 10 threads, 12 shared libraries, 6.51 MB binary. 0 CPU ticks and 79 process-wide context switches/60 s; first frame 45.1 ms. The 30 min day-rollover tick did not fire in the 60 s sample. |
 | 4 (volume) | 12.60 | 0.00 | Two bars + clock + UPower battery + `pactl subscribe` watcher, 10 threads, 12 shared libraries, 6.48 MB binary. 0 CPU ticks and 78 process-wide context switches/60 s (the sleeping `pactl` child accounts for about 60); first frame 34.5 ms. No timer while the subscription is connected. |
@@ -59,6 +64,11 @@ Measured after every phase on the real session: idle RSS, idle CPU over 60s, wak
 
 ## Known issues
 
+- The recording-dot verification used a fake `/tmp/gpu-screen-recorder` (a 60 s sleep) and `kill -9` to stop it. Exercising the dot's left-click path ran the owner's real `~/Scripts/screenrecord`; because the test shell's own command line also matched `pkill -f "gpu-screen-recorder"`, the script waited, force-killed the fake and sent the owner a false "Screen recording error" notification. No real recording was running and the owner's scripts were not modified. Do not repeat this click test with a fake process.
+- The click handler was confirmed to invoke `~/Scripts/screenrecord` (one log line, exit status 1 from the script's final `pkill -RTMIN+8 waybar`) and the fake was stopped, but the click path was not re-run after the false notification. The script's non-zero exit is ignored in the bar because it reports its own failures through `notify-send`.
+- The recording detector reads `comm` first and requires it to start `gpu-screen-rec` before confirming `cmdline`. A recorder that renames its comm away from the binary name would be missed even though `pgrep -f` would find its argv; the real `gpu-screen-recorder` binary was not installed, so only the fake was detected live.
+- The recording scan raises one-bar idle CPU from 0.00 % to about 0.2 % and context switches to 2.5-4.3k per 60 s because it touches 413 procfs entries every 2 s. It reuses the existing tick, so there is no extra timer or wakeup source, and the cost is below Waybar's 2 s `pgrep` script.
+- The dot's exact x position moves by a few pixels as the right-side labels change width, because the chain is right-aligned and the dot sits 14 px left of the nix text.
 - The shared 2 s CPU/memory ticker raises process-wide context switches to about 1033 per 60 s with two bars (30 ticks/min each) and produces the heap plateau at ~16.5 MB; CPU remains 0.00 % and the plateau is flat, so it is timer cost rather than a leak.
 - The CPU critical boundary is unit-tested at exactly 92 %, but a live 92 %+ reading was only observed at 99 %; the red `#6b3a3a` was verified live at that point.
 - `/` on this host is not ZFS, so the disk formula was not exercised against ZFS ARC accounting; it matches `statfs("/")` on the tested filesystem.
