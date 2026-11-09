@@ -489,10 +489,7 @@ func (m *Menu) createLocked(x, height int32) error {
 	m.catcher, m.popup = catcher, popup
 	if m.pointer != nil {
 		m.pointer.On(catcher.Surface(), func(x, y int32, button uint32, _ uint64) {
-			if button != wl.BtnLeft {
-				return
-			}
-			if m.catcherPress(x, y) {
+			if m.catcherPress(x, y, button) {
 				return
 			}
 			m.Close()
@@ -513,13 +510,39 @@ func (m *Menu) createLocked(x, height int32) error {
 	return nil
 }
 
-// catcherPress forwards a click that landed on the full-screen catcher but
-// falls inside the card. The popup's own input region usually wins, but after
-// a height change a click can arrive before the compositor's configure; this
-// keeps the card usable instead of closing it.
-func (m *Menu) catcherPress(x, y int32) bool {
+// catcherPress forwards a click inside the card and lets anything outside
+// close the menu. In prompt mode only the compact prompt card counts as
+// inside; right-clicks inside it are ignored, outside clicks of either button
+// use the unified module-anchored close.
+func (m *Menu) catcherPress(x, y int32, button uint32) bool {
 	m.mu.Lock()
 	if !m.open {
+		m.mu.Unlock()
+		return false
+	}
+	info := m.output.Snapshot()
+	screenHeight := info.Height / m.scale
+	if m.prompt != nil {
+		cardTop := int32(theme.BarHeight)
+		if m.placement.Position == theme.BarBottom {
+			cardTop = screenHeight - theme.BarHeight - theme.MenuPromptCompactHeight
+		}
+		localX := x - m.popupX
+		localY := y - cardTop
+		inside := localX >= 0 && localX < m.cardWidth && localY >= 0 && localY < theme.MenuPromptCompactHeight
+		if inside {
+			if button == wl.BtnLeft {
+				m.mu.Unlock()
+				m.handleClick(localX, localY, wl.BtnLeft, 0)
+				return true
+			}
+			m.mu.Unlock()
+			return true
+		}
+		m.mu.Unlock()
+		return false
+	}
+	if button != wl.BtnLeft {
 		m.mu.Unlock()
 		return false
 	}
@@ -527,8 +550,6 @@ func (m *Menu) catcherPress(x, y int32) bool {
 		m.mu.Unlock()
 		return false
 	}
-	info := m.output.Snapshot()
-	screenHeight := info.Height / m.scale
 	top := int32(theme.BarHeight)
 	if m.placement.Position == theme.BarBottom {
 		top = screenHeight - theme.BarHeight - m.height
@@ -1322,6 +1343,13 @@ func fitText(faces *render.FaceSet, text string, maxWidth int32) string {
 }
 
 func (m *Menu) handleClick(x, y int32, button uint32, _ uint64) {
+	m.mu.Lock()
+	if m.open && m.prompt != nil && !m.promptContainsLocked(x, y) {
+		m.mu.Unlock()
+		m.Close()
+		return
+	}
+	m.mu.Unlock()
 	if button != wl.BtnLeft {
 		return
 	}
@@ -1631,6 +1659,17 @@ func (m *Menu) handleScroll(_x, _y int32, notches int) {
 	if m.popup != nil {
 		m.popup.Invalidate()
 	}
+}
+
+func (m *Menu) promptContainsLocked(x, y int32) bool {
+	if m.prompt == nil {
+		return false
+	}
+	top := int32(0)
+	if m.placement.Position == theme.BarBottom {
+		top = m.height - theme.MenuPromptCompactHeight
+	}
+	return x >= 0 && x < m.cardWidth && y >= top && y < top+theme.MenuPromptCompactHeight
 }
 
 func (m *Menu) handleKey(event wl.KeyEvent) {
