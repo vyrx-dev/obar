@@ -19,7 +19,11 @@
   - [ ] 10.3 Battery popup polish: animate and restyle the existing power-profile card; charging state and profile selection stay unchanged
   - [ ] 10.4 Media controls (optional; owner picks): play/pause, next/previous, player and track text
   - [ ] 10.5 Tray and dbusmenu: render app menus in the bar, not only the app's own popup
-  - [ ] 10.6 Remaining owner-picked menus: cpu, mem, disk, calendar and anything else the owner wants
+  - [ ] 10.6 CPU menu: overall percentage, per-core bars, load average; reads the existing 2 s sample, no new timer
+  - [ ] 10.7 Memory menu: used/total GiB, usage bar, available and cached; existing 2 s sample, no new timer
+  - [ ] 10.8 Disk menu: `/` used/total and a usage bar, optional per-mount rows from the existing 30 s sample
+  - [ ] 10.9 Clock calendar popup: month grid, weekday header, today block, previous/next month; no Material look, no notes
+  - [ ] 10.10 Remaining owner picks: nix update detail (if wanted), Wi-Fi detail beyond 10.1, clock/timezone; nothing else until the owner names it
 - [ ] 11. Module layout editor (last feature): right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user
 - [ ] 12. Publish prep (only if the owner asks)
 
