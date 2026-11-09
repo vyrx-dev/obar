@@ -27,6 +27,8 @@ The repo's `flake.nix` provides all of these: build and test inside `nix develop
 - niri's `$NIRI_SOCKET`, for the workspace JSON event stream.
 - `/proc` and inotify, for CPU, memory, disk, the recording scan and the nix-update watch.
 
+The planned Phase 10.12 brightness and volume OSD adds no runtime dependency to this list. It reads `/sys/class/backlight/*/actual_brightness` directly and waits on it with `poll(2)` through `golang.org/x/sys/unix`, and it takes volume from the existing `pactl`/`wpctl` path. It needs no root, udev rule, daemon, subprocess or DDC library.
+
 Nix packages: `upower`, `networkmanager`, `pipewire`, `wireplumber`, `power-profiles-daemon`.
 
 ## Fonts
@@ -49,6 +51,8 @@ Nix packages: `inter`, `nerd-fonts.caskaydia-cove`. `[optional]` the Nerd Font f
 - `[optional]` An MPRIS player for the centred media label: `mpd` + `mpd-mpris`, a browser while a tab is actually playing, Spotify, or `mpv` + `mpv-mpris`. Without one the label is hidden.
   - obar does not launch or control players; it only reads MPRIS metadata from the session bus.
   - mpv without `mpv-mpris` is invisible to the bar. Nix package: `pkgs.mpvScripts.mpris`. With an overridden mpv: `(pkgs.mpv.override { scripts = [ pkgs.mpvScripts.mpris ]; })`. Home Manager's `programs.mpv` is a different option and is not part of that package expression.
+- `[optional]` A readable `/sys/class/backlight` device with `actual_brightness` and `max_brightness`, for the planned Phase 10.12 brightness OSD. Without it the brightness OSD never appears and the volume OSD and the rest of the bar are unchanged.
+- `[optional]` `brightnessctl` and `ddcutil`, only for the owner's own brightness keybinds. Obar never invokes either tool: the OSD reads the kernel backlight class directly, and external DDC/CI brightness is out of scope for v1. Without them the bar, the volume OSD and the internal-panel brightness OSD are unchanged.
 
 ## Testing only
 
