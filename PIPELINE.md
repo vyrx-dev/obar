@@ -112,8 +112,8 @@ Implement the StatusNotifierItem host and watcher (or the minimum the stack need
 ## Phase 10: Interactive menus and animations
 
 Do this one menu at a time. The Tide-style menus are an explicit brief
-requirement, so they stay before the layout editor even though the editor is the
-owner's last requested feature.
+requirement, so they stay before the AI usage bar and the layout editor even
+though the editor is the owner's last requested feature.
 
 1. **10.0 Foundation.** `@researcher` re-reads `docs/research/tide-island.md` and proposes the menu list, one line each; the owner confirms or reorders. Put animation durations and easing in one place so every menu feels the same, and reuse the existing row-list card.
 2. **10.1 Wi-Fi.** List networks, mark the current one, connect to known networks, toggle Wi-Fi.
@@ -126,14 +126,83 @@ owner's last requested feature.
 9. For each menu: implement, then measure CPU while it animates against the spike baseline, then the common gate.
 10. Keep the idle cost unchanged. An open menu is allowed to cost CPU, a closed one is not.
 
-## Phase 11: Module layout editor (last feature)
+## Phase 11: AI usage bar
+
+Add the optional AI usage module designed in
+`docs/decisions/0003-ai-usage-bar.md`, using the verified research in
+`docs/research/ai-usage-bar.md`. This lands after Phase 10 and before the layout
+editor so the editor can include the module and preserve its setting.
+
+Facts to build against:
+
+- The installed Noctalia plugin is `felipeartur/ai-usagebar` 2.13.1 (MIT, Luau)
+  at `~/.local/state/noctalia/plugins/materialized/community/ai-usagebar/`; its
+  bar widget uses `vendor = "opencode-go"`.
+- The `ai-usagebar` CLI is the Rust binary 1.47.0 from the `/etc/nixos/flake.nix`
+  input, not the plugin. It reads the user's credentials locally and calls the
+  vendors; the plugin only runs `ai-usagebar usage --json` and
+  `ai-usagebar vendors --json`.
+- The CLI exposes 32 provider ids and a report with `schema_version`, `primary`,
+  `entries[]` (`id`, `display_name`, `short_name`, `status`, `stale`,
+  `fetched_at`, `metrics[]`, `sections[]`) and metrics with `label`, `percent`,
+  `percent_precise`, `value`, `headline`, `severity`, `reset_at`,
+  `window_secs`, `model_pool` and `reading`.
+- `window_secs` <= 86400 is session/hour, 604800 is weekly, 2419200-2678400 is
+  monthly; otherwise use the provider's own label. Never guess a reset when
+  `reset_at` is absent. Percent is the provider's integer quota; do not invent a
+  limit, use `value`/`headline` for the readable amount.
+- Refresh reuses the existing 2 s tick: every 150th tick (5 minutes), plus one
+  refresh on card open with a 60 s floor. The CLI cache TTL is 60 s and the
+  vendor poll floor is 300 s, so do not poll faster. A failed refresh keeps the
+  last report marked stale and retries at the normal cadence.
+
+Build:
+
+1. `internal/aiusage`: a client that shells out to `ai-usagebar usage --json` and
+   `ai-usagebar vendors --json` with a timeout of about 30 s, parses only the
+   fields above, and does not add a Go HTTP/OAuth dependency. The module is
+   optional: a missing CLI shows `ai --` and logs once.
+2. Bar label: right chain after `disk`, before `wifi`; the selected provider's
+   lowercased `short_name` plus the primary percent (`ocg 25%`), fallback
+   `ai 25%`, placeholder `ai --`; `#6b3a3a` at >= 92 %, otherwise `#d0d0d0`.
+   Add its hit box to the no-drag set.
+3. Two-tab in-bar card on left-click, using the Phase 10 menu card and palette
+   from `AGENTS.md` (`#181818`, `#2a2a2a`, `#333333`, `#d0d0d0`, `#8a8a8a`,
+   `#6b3a3a`). Tab 1 shows each metric/window with percent, a bar, the CLI
+   `value`/`headline`, local reset time and countdown, and a stale/updated
+   marker; the countdown reuses the existing 2 s tick while the card is open, so
+   it adds no timer. Tab 2 lists vendors joined with the last report, marks
+   configured/enabled/failing state, and selects on click. No album art, no
+   provider logos, no TUI or external launcher.
+4. Persistence: store the choice as `settings.aiProvider` in
+   `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`; create it in this phase
+   and let Phase 12 preserve it. With no file, use the `-ai-provider` flag or an
+   in-memory default. Write on a settled selection only, with a temp file plus
+   rename. Do not add a second config file.
+5. Privacy and failure: render only numeric/label fields, never raw report JSON,
+   raw CLI stderr/error text or credential paths, and never log the report. Keep
+   the last numbers on a failed refresh; show `ai --` only before the first
+   successful read or without the CLI. One log line per distinct failure.
+6. Tests: golden JSON fixtures, a fake `ai-usagebar` shell script on a PATH
+   shim, window classification, percent/remaining values, RFC3339 and DST reset
+   conversion, countdowns, stale reports, missing CLI and non-zero exit. No
+   network, no credentials and no provider calls in tests.
+
+Guardrails: never call `detect`, `auth` or `login`, never mutate the CLI's
+`[ui] primary`, never read credential files, never add a timer or a faster poll,
+and never let a slow CLI block the Wayland dispatch. Do not claim provider
+numbers you did not read from the live report. Common gate.
+
+## Phase 12: Module layout editor (last feature)
 
 Follow `docs/decisions/0002-module-layout-editor.md`. Right-click on empty bar
 background opens the checkbox and three-column layout panel; drag rows between
 `left`, `center` and `right`; persist to
-`${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`. Do not change the existing
-press-only module actions or the bar drag. Common gate.
+`${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`. Preserve the Phase 11
+`settings.aiProvider` field and include the AI usage module in the panel and the
+default right chain. Do not change the existing press-only module actions or the
+bar drag. Common gate.
 
-## Phase 12: Publish prep (only if the owner asks)
+## Phase 13: Publish prep (only if the owner asks)
 
 README with screenshot, install and build instructions, dependency list, a short CONTRIBUTING, the license the owner chooses. Final idle and memory comparison against the owner's Waybar. Check the dev shell and build on a clean checkout.

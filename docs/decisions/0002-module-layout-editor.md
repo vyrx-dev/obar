@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| Status | Planned, last feature (after Phase 10) |
+| Status | Planned, last feature (after Phase 11 AI usage) |
 | Date | 2026-11-09 |
-| Phase | 11, after the Tide-style menus in Phase 10, before publish prep in Phase 12 |
-| Inputs | Owner request (2026-11-09), `TODO.md`, `AGENTS.md` Layout and Conventions, the drag decision in `PROGRESS.md`, `internal/bar`, `internal/menu`, `internal/theme` |
+| Phase | 12, after the AI usage bar in Phase 11, before publish prep in Phase 13 |
+| Inputs | Owner request (2026-11-09), `TODO.md`, `AGENTS.md` Layout and Conventions, the drag decision in `PROGRESS.md`, `docs/decisions/0003-ai-usage-bar.md`, `internal/bar`, `internal/menu`, `internal/theme` |
 
 ## Context
 
@@ -81,7 +81,7 @@ Geometry is fixed, like the existing menu:
 
 - three columns of 116 px each, 8 px card padding, so the card is 364 px wide;
 - 22 px rows, 18 px column header, 8 px card padding top and bottom;
-- the default 12 modules put at most 10 rows in the right column: about 250 px
+- the default 13 modules put at most 11 rows in the right column: about 276 px
   tall, which fits every output the project targets;
 - the same 8 px screen clamping as the existing menu; the card is anchored to
   the click X and clamped at the output edges.
@@ -111,7 +111,8 @@ own. Until the 10.0 foundation lands, `internal/theme` still has the old
 
 No horizontal scroll, wrapping or truncation is needed: the labels are the
 fixed module names (`workspaces`, `mpris`, `recording`, `nix update`, `cpu`,
-`memory`, `disk`, `wifi`, `volume`, `battery`, `clock`, `tray`). Module content,
+`memory`, `disk`, `ai usage`, `wifi`, `volume`, `battery`, `clock`, `tray`).
+Module content,
 such as a long SSID or media title, never appears in the panel.
 
 ## Rearranging
@@ -186,6 +187,9 @@ Schema, version 1:
 ```json
 {
   "version": 1,
+  "settings": {
+    "aiProvider": "opencode-go"
+  },
   "modules": [
     { "id": "workspaces", "enabled": true, "section": "left",   "order": 0 },
     { "id": "mpris",      "enabled": true, "section": "center", "order": 0 },
@@ -194,11 +198,12 @@ Schema, version 1:
     { "id": "cpu",        "enabled": true, "section": "right",  "order": 2 },
     { "id": "memory",     "enabled": true, "section": "right",  "order": 3 },
     { "id": "disk",       "enabled": true, "section": "right",  "order": 4 },
-    { "id": "wifi",       "enabled": true, "section": "right",  "order": 5 },
-    { "id": "volume",     "enabled": true, "section": "right",  "order": 6 },
-    { "id": "battery",    "enabled": true, "section": "right",  "order": 7 },
-    { "id": "clock",      "enabled": true, "section": "right",  "order": 8 },
-    { "id": "tray",       "enabled": true, "section": "right",  "order": 9 }
+    { "id": "aiusage",    "enabled": true, "section": "right",  "order": 5 },
+    { "id": "wifi",       "enabled": true, "section": "right",  "order": 6 },
+    { "id": "volume",     "enabled": true, "section": "right",  "order": 7 },
+    { "id": "battery",    "enabled": true, "section": "right",  "order": 8 },
+    { "id": "clock",      "enabled": true, "section": "right",  "order": 9 },
+    { "id": "tray",       "enabled": true, "section": "right",  "order": 10 }
   ]
 }
 ```
@@ -207,6 +212,13 @@ Schema, version 1:
 That is what preserves a hidden module's place. Sections are fixed; only the
 `section` string and `order` change.
 
+The top-level `settings` object belongs to the Phase 11 AI usage bar, which owns
+`settings.aiProvider`. The editor owns only `modules` and preserves the settings
+object verbatim on every write, including keys it does not understand. A missing
+`settings` object or a missing `aiProvider` is not an error; the AI module falls
+back to its flag or in-memory default, and the editor writes no settings of its
+own.
+
 Write rules:
 
 - Only a settled change writes: one write per checkbox click, one per drop.
@@ -214,6 +226,8 @@ Write rules:
 - Write a temp file in the same directory, then rename over the target, so a
   crash cannot leave a half-written layout. Ignore and overwrite any stale
   `layout.json.tmp` on the next write.
+- Merge the current `settings` object into the file on every write so a layout
+  change cannot drop `settings.aiProvider`.
 - Create `obar/` on first write with mode 0755; the file is 0644.
 - No watcher on the file: the running bar owns the layout while it runs, and a
   second writer is not a supported case. The file is read once before the first
@@ -223,7 +237,9 @@ Write rules:
 
 A missing file is not an error. The in-memory default is the current hardcoded
 arrangement, and no file is written until the user toggles or drops something.
-That means a new user's first run creates nothing on disk.
+That means a new user's first run creates nothing on disk. The AI usage phase may
+create the file first to store `settings.aiProvider`; the editor still treats a
+missing `modules` array as the default arrangement.
 
 When reading:
 
@@ -235,6 +251,9 @@ When reading:
   would leave permanent rot in the file.
 - Duplicate ids: the first entry wins, later copies are ignored.
 - A bad `section` string falls back to that module's default section.
+- Missing `settings`: treated as empty; a non-object `settings` is ignored for
+  reading with one log line and left untouched for a human or the AI module.
+- A missing `modules` array is treated as the default arrangement.
 - Out-of-range, negative or duplicate `order` values are fixed by a stable sort
   followed by renumbering. Equal orders keep file order.
 - A missing or non-1 `version`, invalid JSON, a non-object root, or wrong field
@@ -310,6 +329,8 @@ the bar's normal `KeyboardNone` state.
 | Duplicate id | First entry wins. |
 | Bad section or order | Per-entry fallback, then stable renumber. |
 | `version` other than 1 | Defaults and one log line, as for a parse failure. |
+| Missing `settings` or `aiProvider` | Treated as empty; the editor preserves it, and the AI module falls back to its flag or in-memory default. |
+| `settings` is not an object | Ignored for the editor, one log line; the editor writes only `modules` and leaves the field for a human or the AI module to repair. |
 | Write fails (read-only home, disk full) | One log line, keep the in-memory layout for the session, try again on the next change. No timer, no retry loop. |
 | `layout.json` is a directory or unreadable | Read fails, defaults are used, one log line; writes fail and log once. The path is never deleted or replaced with a directory. |
 
@@ -368,8 +389,9 @@ Out of scope, deliberately:
 - animations, morphing or Tide-style transitions in the editor;
 - a config file for anything other than this layout.
 
-The feature is the last one. Phase 12 stays publishing prep, and only if the
-owner asks.
+The feature is the last one. Phase 13 stays publishing prep, and only if the
+owner asks. The AI usage bar is Phase 11 and lands before this editor, so the
+editor includes its module and preserves `settings.aiProvider`.
 
 ## Open questions
 
@@ -379,8 +401,8 @@ owner asks.
 - Should modules not yet implemented in a build appear greyed out, or not at
   all? Proposed: not at all. The registry is code, so the panel only shows what
   the bar can draw; the default layout already reserves the right places for
-  MPRIS and the tray.
-- The panel assumes its rows fit the output (about 250 px for the default 12).
+  MPRIS, AI usage and the tray.
+- The panel assumes its rows fit the output (about 276 px for the default 13).
   If later modules or a very short output break that, per-column wheel scrolling
   is the next step; it is not in this design.
 - Should a hidden module stay draggable? Proposed yes: it keeps its place
@@ -400,6 +422,7 @@ owner asks.
 
 - `docs/brief.md` - owner priorities
 - `docs/decisions/0001-stack.md` - no-toolkit, low-cost constraints
+- `docs/decisions/0003-ai-usage-bar.md` - Phase 11 module that adds `settings.aiProvider`
 - `PROGRESS.md` - bar-drag decisions this feature must not disturb
 - `internal/bar` - section assembly and hit testing
 - `internal/menu` - reusable card, catcher and input routing the panel builds on

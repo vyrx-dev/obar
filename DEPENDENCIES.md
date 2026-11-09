@@ -38,6 +38,7 @@ Nix packages: `inter`, `nerd-fonts.caskaydia-cove`. `[optional]` the Nerd Font f
 
 - `[optional]` NixOS `/etc/nixos/flake.lock` for the nix-update module. Without it the label shows the red `❄  ?`.
 - `[optional]` `gpu-screen-recorder` plus the owner's `~/Scripts/screenrecord` for the recording dot and its left-click. Without them the dot never appears and there is no click action.
+- `[optional]` `ai-usagebar`, the Rust CLI behind the installed Noctalia plugin, for the Phase 11 AI usage bar. obar only shells out to `ai-usagebar usage --json` and `ai-usagebar vendors --json`; it does not read the CLI's config or provider credentials, and it makes no HTTP/OAuth calls itself. Without the CLI the module shows `ai --`. Fresh numbers need the user's existing provider credentials and network access; obar never reads credentials. The CLI's 60 s cache TTL and the 300 s vendor poll floor set the refresh guardrails.
 - `[optional]` An MPRIS player for the centred media label: `mpd` + `mpd-mpris`, a browser while a tab is actually playing, Spotify, or `mpv` + `mpv-mpris`. Without one the label is hidden.
   - obar does not launch or control players; it only reads MPRIS metadata from the session bus.
   - mpv without `mpv-mpris` is invisible to the bar. Nix package: `pkgs.mpvScripts.mpris`. With an overridden mpv: `(pkgs.mpv.override { scripts = [ pkgs.mpvScripts.mpris ]; })`. Home Manager's `programs.mpv` is a different option and is not part of that package expression.
