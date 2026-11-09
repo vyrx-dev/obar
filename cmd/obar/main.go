@@ -20,11 +20,12 @@ import (
 	"github.com/vyrx-dev/obar/internal/nixupdate"
 	"github.com/vyrx-dev/obar/internal/powerprofile"
 	"github.com/vyrx-dev/obar/internal/render"
+	"github.com/vyrx-dev/obar/internal/system"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
-const version = "0.1.0-phase5"
+const version = "0.1.0-phase6"
 
 // flakeLock is the file the owner's last-updated-nix script reads.
 const flakeLock = "/etc/nixos/flake.lock"
@@ -72,6 +73,8 @@ func main() {
 	defer audioClient.Close()
 	nixClient := nixupdate.New(flakeLock)
 	defer nixClient.Close()
+	systemClient := system.New()
+	defer systemClient.Close()
 
 	pointer, err := wl.NewPointer(client)
 	if err != nil {
@@ -265,7 +268,13 @@ func main() {
 				log.Printf("obar: output %d has no connector name; showing all workspaces", output.Name)
 			})
 		}
-		b, err := bar.New(client, output, info, barPlacement, faces, niriClient, batteryClient, audioClient, nixClient, onFirstFrame)
+		b, err := bar.New(client, output, info, barPlacement, faces, bar.Clients{
+			Niri:    niriClient,
+			Battery: batteryClient,
+			Audio:   audioClient,
+			Nix:     nixClient,
+			System:  systemClient,
+		}, onFirstFrame)
 		if err != nil {
 			return fmt.Errorf("bar for output %q: %w", info.DisplayName, err)
 		}
@@ -321,6 +330,7 @@ func main() {
 		}
 		audioClient.Close()
 		nixClient.Close()
+		systemClient.Close()
 	}
 	exitWithError := func(err error) {
 		log.Printf("obar: %v", err)
@@ -365,6 +375,8 @@ func main() {
 		case <-audioClient.Updates():
 			invalidateAll()
 		case <-nixClient.Updates():
+			invalidateAll()
+		case <-systemClient.Updates():
 			invalidateAll()
 		case click := <-barClicks:
 			if bars[click.bar.Output()] != click.bar {

@@ -21,6 +21,10 @@ const (
 	// Text-to-text gap between adjacent right-side modules is 6 + 2 + 6 px.
 	ModuleTextGap int32 = 14
 
+	// The owner's Waybar has states.critical: 92 for the cpu module. At or
+	// above this percentage the label stays the same but turns danger red.
+	CPUCriticalUsage = 92
+
 	MenuWidth      int32 = 220
 	MenuRowHeight  int32 = 28
 	MenuPadding    int32 = 8
@@ -36,6 +40,8 @@ var (
 	BatteryForeground           = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	BatteryChargingForeground   = color.RGBA{R: 0x8f, G: 0xa3, B: 0xad, A: 0xff}
 	VolumeForeground            = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	ModuleForeground            = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	CPUCriticalForeground       = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
 	NixUpdateForeground         = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	NixUpdateWarningForeground  = color.RGBA{R: 0x7a, G: 0x8b, B: 0x6e, A: 0xff}
 	NixUpdateCriticalForeground = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}

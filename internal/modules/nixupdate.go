@@ -18,10 +18,10 @@ const (
 	nixMissing = nixGlyph + "  ?"
 )
 
-// DrawNixUpdate draws the glyph and day count to the left of the volume module
+// DrawNixUpdate draws the glyph and day count to the left of the CPU module
 // and returns the text's left and right edges.
-func DrawNixUpdate(canvas *render.Canvas, faces *render.FaceSet, scale, volumeLeft int32, status nixupdate.Status) (int32, int32) {
-	return drawRightAlignedModule(canvas, faces, scale, volumeLeft, nixLabel(status), nixUpdateForeground(status))
+func DrawNixUpdate(canvas *render.Canvas, faces *render.FaceSet, scale, cpuLeft int32, status nixupdate.Status) (int32, int32) {
+	return drawRightAlignedModule(canvas, faces, scale, cpuLeft, nixLabel(status), nixUpdateForeground(status))
 }
 
 func nixLabel(status nixupdate.Status) string {

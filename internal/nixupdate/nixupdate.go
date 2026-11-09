@@ -90,10 +90,10 @@ type Client struct {
 // /etc/nixos/flake.lock.
 func New(path string) *Client {
 	c := &Client{
-		path:      path,
-		dir:       filepath.Dir(path),
-		name:      filepath.Base(path),
-		updates:   make(chan struct{}, 1),
+		path:            path,
+		dir:             filepath.Dir(path),
+		name:            filepath.Base(path),
+		updates:         make(chan struct{}, 1),
 		inotifyFd:       -1,
 		stopRead:        -1,
 		stopWrite:       -1,
