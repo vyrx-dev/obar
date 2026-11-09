@@ -79,10 +79,51 @@ colours or animation code.
 
 ## Scan
 
-The picker scans `~/Pictures/Wallpapers`, the owner's wallpaper directory. The
-live machine has 446 files / 1.9 GB: png 332, jpg 306, jpeg 5 and webp 2, with
-`green-house.jpg` at 44.3 MB. The scan therefore must be incremental and
-cancellable, not an eager decode of every file.
+The primary directory is `$XDG_PICTURES_DIR/Wallpapers`, not a hardcoded home
+path, so the picker works on another distribution with a different user name.
+
+`XDG_PICTURES_DIR` is resolved in this order, stopping at the first that gives a
+usable value:
+
+1. the `XDG_PICTURES_DIR` environment variable;
+2. `xdg-user-dir PICTURES`, only when that binary exists on `PATH`;
+3. the `XDG_PICTURES_DIR` assignment in `~/.config/user-dirs.dirs`, parsed as a
+   shell-style quoted value;
+4. `~/Pictures`, the XDG default when nothing else is set.
+
+Parsing `user-dirs.dirs` is a few lines and needs no package, so the helper binary
+is optional: the picker never requires `xdg-user-dirs` to be installed, and a
+missing binary is not an error.
+
+If the primary directory is missing or empty, the scan list falls back in this
+order:
+
+1. `$XDG_DATA_HOME/wallpapers`, defaulting to `~/.local/share/wallpapers`;
+2. `~/.local/share/wallpapers` (also covered by 1 when `XDG_DATA_HOME` is unset);
+3. `/usr/share/wallpapers`;
+4. `/usr/share/backgrounds`;
+5. each entry of `$XDG_DATA_DIRS` whose path ends in `/backgrounds` or
+   `/wallpapers`.
+
+Only existing directories are kept, duplicates are removed by real path (so a
+symlinked or repeated entry appears once), and the scan does not recurse by
+default: one directory level, as on the owner's machine.
+
+`-wallpaper-dir <path>` overrides the whole scan list. The flag is repeatable:
+each occurrence appends one directory in the order given, and when the flag
+appears at all the default resolution and the fallback list are skipped. It does
+not extend the default list and it is not a config file. No second config file is
+added.
+
+On this machine `XDG_PICTURES_DIR` is unset in the environment, `xdg-user-dir
+PICTURES` prints `/home/vyrx/Pictures` and `~/.config/user-dirs.dirs` contains
+`XDG_PICTURES_DIR="/home/vyrx/Pictures"`, so the picker resolves
+`/home/vyrx/Pictures/Wallpapers`. That directory has 446 files / 1.9 GB: png 332,
+jpg 306, jpeg 5 and webp 2, with `green-house.jpg` at 44.3 MB. The scan therefore
+must be incremental and cancellable, not an eager decode of every file.
+
+If no directory in the final list exists, the card shows one error row and the
+module logs once; the bar keeps running.
 
 Accepted extensions: jpg, jpeg, png, webp, gif, avif, tiff and bmp. The extension
 set follows Tide's scanner. Skipped entries:
@@ -184,7 +225,7 @@ must resolve the conflict as part of the feature:
 
 | Failure | Behaviour |
 |---|---|
-| Directory missing or unreadable | Empty card with one error row; one log line. |
+| No resolved scan directory exists, or it is unreadable | Empty card with one error row; one log line. |
 | A file fails to decode | Skip it, continue the page, one log line per distinct failure. |
 | Image over 50 MP | Reject before decode, no preview card. |
 | Cache directory unwritable | In-memory previews only, one log line. |
@@ -209,8 +250,8 @@ No new font, icon set, image asset or QML/runtime is added.
 
 ## Scope boundary
 
-In scope: one directory, one in-bar carousel, apply with swaybg on one output or
-all outputs, lazy thumbnails, one cache, error rows and logs.
+In scope: one scanned directory list, one in-bar carousel, apply with swaybg on
+one output or all outputs, lazy thumbnails, one cache, error rows and logs.
 
 Out of scope for v1:
 

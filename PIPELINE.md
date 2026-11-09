@@ -209,33 +209,46 @@ palette, and wheel/PageUp-PageDown paging. No scrollbar and no search in v1.
 
 Build:
 
-1. Scan incrementally and cancellably over `~/Pictures/Wallpapers` (jpg, jpeg,
-   png, webp, gif, avif, tiff, bmp). Skip non-regular files and symlinks, reject
-   images over 50 MP, and accept that v1 does not read EXIF orientation.
-2. Decode with Go stdlib plus `x/image/webp` and `x/image/bmp`, scale with
+1. Resolve the scan list from `$XDG_PICTURES_DIR/Wallpapers`, not a hardcoded
+   home path. Resolve `XDG_PICTURES_DIR` from the environment variable, then
+   `xdg-user-dir PICTURES` when that binary exists, then the
+   `~/.config/user-dirs.dirs` assignment, then `~/Pictures`. If the primary
+   directory is missing or empty, fall back to `$XDG_DATA_HOME/wallpapers`
+   (default `~/.local/share/wallpapers`), `~/.local/share/wallpapers`,
+   `/usr/share/wallpapers`, `/usr/share/backgrounds`, then the `$XDG_DATA_DIRS`
+   entries ending in `/backgrounds` or `/wallpapers`; keep only existing
+   directories, deduplicate by real path, do not recurse. A repeatable
+   `-wallpaper-dir <path>` replaces the whole list; no second config file. On
+   this machine the primary resolves to `/home/vyrx/Pictures/Wallpapers`
+   (446 files, 1.9 GB) and no `xdg-user-dirs` package is required.
+2. Scan incrementally and cancellably over that list (jpg, jpeg, png, webp, gif,
+   avif, tiff, bmp). Skip non-regular files and symlinks, reject images over
+   50 MP, and accept that v1 does not read EXIF orientation.
+3. Decode with Go stdlib plus `x/image/webp` and `x/image/bmp`, scale with
    `x/image/draw`, and generate thumbnails lazily for the visible page only.
    Cache 16:9 q80 JPEGs at `$XDG_CACHE_HOME/obar/wallpapers/`, keyed by
    path+mtime+size+WxH. Do not add a thumbnail pass for the whole directory.
-3. Apply with `swaybg`, which is the owner's explicit choice over Noctalia or
+4. Apply with `swaybg`, which is the owner's explicit choice over Noctalia or
    `swww`. swaybg has no IPC: keep one child per output and, on apply, kill and
    restart `swaybg -o <connector> -i <path> -m fill`. The picker applies to the
    output it was opened on, plus an "all outputs" row. Never block the Wayland
    dispatch on the restart, and log one line on failure.
-4. Resolve the Noctalia wallpaper conflict before claiming success. Noctalia
+5. Resolve the Noctalia wallpaper conflict before claiming success. Noctalia
    currently draws `noctalia-wallpaper` on both outputs, so swaybg may be hidden
    underneath or the two may fight. Verify live on the owner's session, then
    either stop/disable Noctalia's wallpaper layer or document the exact Noctalia
    setting the owner must change. Do not kill Noctalia and do not claim
    visibility without the live check.
-5. Failure: a scan, decode, cache or swaybg error shows one error row and logs
-   once; it never takes the bar down. The picker adds no timer and does no work
-   while closed.
+6. Failure: a missing primary directory, an empty final list, a scan, decode,
+   cache or swaybg error shows one error row and logs once; it never takes the
+   bar down. The picker adds no timer and does no work while closed.
 
 Tests: generated images in a temp directory, scan/extension/50 MP/symlink skip,
-cache key and hit/miss, and a fake `swaybg` on a PATH shim checking the per-output
-arguments and restart sequence. Do not apply a real wallpaper in tests. Then the
-common gate, including a live check of the open card and one wallpaper change on
-the owner's session.
+the XDG resolution order and fallback list, the repeatable `-wallpaper-dir`
+override, cache key and hit/miss, and a fake `swaybg` on a PATH shim checking the
+per-output arguments and restart sequence. Do not apply a real wallpaper in
+tests. Then the common gate, including a live check of the open card and one
+wallpaper change on the owner's session.
 
 ## Phase 13: Module layout editor
 

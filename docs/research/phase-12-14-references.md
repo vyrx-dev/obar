@@ -32,8 +32,12 @@ applies instead).
 
 ## Live wallpaper state
 
-- `~/Pictures/Wallpapers`: 446 files, 1.9 GB total. png 332, jpg 306, jpeg 5,
-  webp 2. The largest file is `green-house.jpg` at 44.3 MB.
+- Wallpaper directory: `XDG_PICTURES_DIR` is unset in the environment,
+  `xdg-user-dir PICTURES` prints `/home/vyrx/Pictures` and
+  `~/.config/user-dirs.dirs` contains `XDG_PICTURES_DIR="/home/vyrx/Pictures"`, so
+  the picker's primary directory resolves to `/home/vyrx/Pictures/Wallpapers`:
+  446 files, 1.9 GB total. png 332, jpg 306, jpeg 5, webp 2. The largest file is
+  `green-house.jpg` at 44.3 MB.
 - `swaybg` exists at `/run/current-system/sw/bin/swaybg`.
 - No swaybg, awww or hyprpaper process is running.
 - Both outputs currently have a Noctalia background surface named
@@ -52,9 +56,18 @@ applies instead).
 - Card: in-bar against the bar's inner edge, about 600×230, horizontal 5-card
   carousel, 16:9 previews, filename under each card, selected border, wheel and
   PageUp/PageDown paging. No scrollbar and no search in v1.
-- Scan: incremental, cancellable, over `~/Pictures/Wallpapers`; jpg, jpeg, png,
-  webp, gif, avif, tiff, bmp; regular files only; no symlinks; reject over
-  50 MP; no EXIF orientation in v1.
+- Scan: incremental, cancellable, over `$XDG_PICTURES_DIR/Wallpapers` resolved
+  from the environment variable, then `xdg-user-dir PICTURES` when present, then
+  `~/.config/user-dirs.dirs`, then `~/Pictures`; if the primary is missing or
+  empty, fall back to `$XDG_DATA_HOME/wallpapers` (default
+  `~/.local/share/wallpapers`), `~/.local/share/wallpapers`,
+  `/usr/share/wallpapers`, `/usr/share/backgrounds` and the `$XDG_DATA_DIRS`
+  entries ending in `/backgrounds` or `/wallpapers`, keeping only existing
+  directories, deduplicated by real path, no recursion. A repeatable
+  `-wallpaper-dir <path>` replaces the list; no second config file and no
+  `xdg-user-dirs` runtime package required. Extensions jpg, jpeg, png, webp, gif,
+  avif, tiff, bmp; regular files only; no symlinks; reject over 50 MP; no EXIF
+  orientation in v1.
 - Thumbnails: lazy for the visible page only. Decode with Go stdlib plus
   `x/image/webp` and `x/image/bmp` (already in the module), scale with
   `x/image/draw`, cache q80 JPEGs under `$XDG_CACHE_HOME/obar/wallpapers/`,

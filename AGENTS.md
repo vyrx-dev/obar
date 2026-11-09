@@ -117,7 +117,7 @@ The Waybar config is the source for every row except the bar drag, which the own
 | Event-driven | battery (UPower + udev), network (NetworkManager D-Bus), volume (PipeWire/Pulse), nix update (inotify), niri workspaces, MPRIS (session-bus names and properties); tray (Phase 9) is planned |
 | Fixed timers | one shared 2 s ticker drives CPU and memory; disk is sampled every 15th tick (30 s); nix 1800 s. CPU/memory/disk have no click action and no TUI. |
 | Menus (planned Phase 10) | in-bar cards only, never a TUI or external launcher; Wi-Fi, volume, battery polish, optional media, tray/dbusmenu, then CPU, memory, disk and clock calendar; CPU/memory/disk refresh on open or on the existing 2 s tick while the card is open, so a closed menu adds no timer; palette and the no-Material rule are in the Menu card row above. 10.11 adds the workspace active-highlight polish: option 3, label opacity 0.6→1.0 over 120 ms `EaseOutCubic` plus a 1 px horizontal settle on a switch, with no layout shift and no idle animation; option 1, a static 16→20 px active block, is the fallback |
-| Wallpaper picker (planned Phase 12) | middle-click on empty bar background opens an in-bar Tide-style 5-card carousel against the bar's inner edge, about 600×230, 16:9 previews, filename under each card, selected border, wheel/PageUp-PageDown paging, no scrollbar and no search in v1; applies with `swaybg` (owner choice), one process per output via `swaybg -o <connector> -i <path> -m fill`, kill/restart on apply, open-output plus an "all outputs" row; incremental cancellable scan, lazy visible-page thumbnails, q80 JPEG cache at `$XDG_CACHE_HOME/obar/wallpapers/` keyed by path+mtime+size+WxH; Noctalia's wallpaper layer conflict is an open risk, never claim visibility without a live check |
+| Wallpaper picker (planned Phase 12) | middle-click on empty bar background opens an in-bar Tide-style 5-card carousel against the bar's inner edge, about 600×230, 16:9 previews, filename under each card, selected border, wheel/PageUp-PageDown paging, no scrollbar and no search in v1; applies with `swaybg` (owner choice), one process per output via `swaybg -o <connector> -i <path> -m fill`, kill/restart on apply, open-output plus an "all outputs" row; incremental cancellable scan of `$XDG_PICTURES_DIR/Wallpapers` with the XDG data-dir and `/usr/share` fallbacks and a repeatable `-wallpaper-dir` override, lazy visible-page thumbnails, q80 JPEG cache at `$XDG_CACHE_HOME/obar/wallpapers/` keyed by path+mtime+size+WxH; Noctalia's wallpaper layer conflict is an open risk, never claim visibility without a live check |
 | Icon/text toggle (planned Phase 14) | middle-click on press only inside the cpu, memory, disk, wifi, volume and battery module boxes toggles that module between its existing text and a Nerd Font glyph; a second middle-click returns it to text; no other module gains middle-click; persists as `settings.iconModules` in `layout.json`, default `[]` = text; left-click, right-click, wheel and the bar drag are unchanged |
 
 Live stack: niri 26.04 with `$NIRI_SOCKET` JSON events; PipeWire 1.6.9 + WirePlumber 0.5.18 (`wpctl`/`pactl`); NetworkManager (no iwd); SNI watcher; UPower 1.91.5; `powerprofilesctl` works.
@@ -157,12 +157,24 @@ background opens a Tide-style 5-card carousel in an in-bar card against the bar'
 inner edge, about 600×230, with 16:9 previews, the filename under each card, a
 selected border from the Phase 10 menu palette, and wheel/PageUp-PageDown paging;
 there is no scrollbar and no search in v1. The scan is incremental and
-cancellable over `~/Pictures/Wallpapers` (jpg, jpeg, png, webp, gif, avif, tiff,
-bmp), skips symlinks and non-regular files, and rejects images over 50 MP.
-Thumbnails are decoded lazily for the visible page only with Go stdlib plus
-`x/image/webp` and `x/image/bmp`, scaled with `x/image/draw`, and cached as q80
-JPEGs at `$XDG_CACHE_HOME/obar/wallpapers/` keyed by path+mtime+size+WxH. v1 does
-not read EXIF orientation.
+cancellable over `$XDG_PICTURES_DIR/Wallpapers`, not a hardcoded home path:
+`XDG_PICTURES_DIR` comes from the environment variable, then `xdg-user-dir
+PICTURES` when that binary exists, then the `user-dirs.dirs` assignment, then
+`~/Pictures`. When the primary directory is missing or empty it falls back to
+`$XDG_DATA_HOME/wallpapers` (default `~/.local/share/wallpapers`),
+`~/.local/share/wallpapers`, `/usr/share/wallpapers`, `/usr/share/backgrounds`
+and the `$XDG_DATA_DIRS` entries ending in `/backgrounds` or `/wallpapers`;
+only existing directories are kept, deduplicated by real path, and not recursed.
+A repeatable `-wallpaper-dir <path>` replaces the whole list, and no second config
+file is added. On the owner's machine the resolved directory is
+`/home/vyrx/Pictures/Wallpapers`. Accepted files are jpg, jpeg, png, webp, gif,
+avif, tiff and bmp; the scan skips symlinks and non-regular files and rejects
+images over 50 MP. Thumbnails are decoded lazily for the visible page only with Go
+stdlib plus `x/image/webp` and `x/image/bmp`, scaled with `x/image/draw`, and
+cached as q80 JPEGs at `$XDG_CACHE_HOME/obar/wallpapers/` keyed by
+path+mtime+size+WxH. v1 does not read EXIF orientation. If no directory in the
+final list exists, the card shows one error row and logs once while the bar keeps
+running.
 
 Apply with `swaybg`, the owner's explicit choice over Noctalia or `swww`. swaybg
 has no IPC, so obar keeps one child per output and kills/restarts
