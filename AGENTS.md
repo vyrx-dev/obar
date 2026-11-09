@@ -20,7 +20,7 @@ Go 1.27+, no UI toolkit. Decided in `docs/decisions/0001-stack.md`; the owner ap
 - Wayland: `internal/wl`, adapted from wlbar (MIT, attribution kept) and the generated layer-shell protocol. Direct `wayland-client`; no compositor-specific IPC for the bar itself.
 - D-Bus: `godbus/dbus/v5` for MPRIS, UPower, NetworkManager, power profiles and the StatusNotifierItem watcher/host; first use is the logind resume watch. dbusmenu is hand-written when Phase 10 needs it.
 - Build: a Go module plus `flake.nix` so it builds without global packages. FreeType, fontconfig, Inter and the CaskaydiaCove Nerd Font fallback are the only non-Go runtime dependencies; `x/sys/unix` provides inotify.
-- Performance contract: Phase 7.5 measures 15.10 MB idle RSS at start and 17.12 MB at 60 s, 0.23 % idle CPU, 3777 context switches per 60 s and 13 threads; the Phase 7 binary is 6,623,968 B (6.624 MB) with 12 shared libraries and a 52-57 ms first frame. The 12-16 CPU ticks per 60 s come from the shared 2 s tick, mostly the recording dot's `/proc` scan; the ticker alone is about 1033 context switches. The bar drag adds no timer (one stopped `time.AfterFunc` per press) and each dragged bar parks up to two hidden preview surfaces with no buffer. One shared 2 s ticker drives CPU and memory; the clock wakes once per minute, nix update watches its directory with inotify and ticks only every 30 minutes, and battery, volume and network changes arrive as UPower, `pactl` and NetworkManager signals. The full bar must stay at or below Waybar.
+- Performance contract: Phase 8 measures 15.24 MB idle RSS at start and 17.05 MB at 60 s, 0.22 % idle CPU, 13 CPU ticks, 2782 context switches per 60 s and 13 threads; the Phase 8 binary is 6,744,392 B (6.744 MB) with 12 shared libraries and a 51.07 ms first frame. The 13 CPU ticks per 60 s come from the shared 2 s tick, mostly the recording dot's `/proc` scan; the ticker alone is about 1033 context switches. The bar drag adds no timer (one stopped `time.AfterFunc` per press) and each dragged bar parks up to two hidden preview surfaces with no buffer. One shared 2 s ticker drives CPU and memory; the clock wakes once per minute, nix update watches its directory with inotify and ticks only every 30 minutes, battery, volume and network changes arrive as UPower, `pactl` and NetworkManager signals, and MPRIS reads only on `NameOwnerChanged` and `PropertiesChanged`. The full bar must stay at or below Waybar.
 
 The owner runs NixOS with niri 26.04. Noctalia runs at the top; obar defaults to the bottom, so they do not overlap. A top obar clears Noctalia's popup with `-margin 30`. Waybar must not be running while testing.
 
@@ -42,11 +42,13 @@ internal/battery/         UPower device snapshot and property signals
 internal/audio/           default-sink volume via wpctl, pactl subscribe events
 internal/powerprofile/    powerprofilesctl list/get/set wrapper
 internal/menu/            popup surface and the reusable row-list menu
+internal/mpris/           session-bus player discovery, metadata and selection
 internal/modules/         one file per module: workspaces, clock, battery,
-                          volume, nixupdate, cpu, memory, disk, wifi, recording
-                          (mpris Phase 8 and tray Phase 9 are planned)
+                          volume, nixupdate, cpu, memory, disk, wifi, recording,
+                          media (tray Phase 9 is planned)
 internal/dbus/            planned Phase 9-10: SNI watcher/host and dbusmenu;
-                          today godbus is used directly in clock, battery, network
+                          today godbus is used directly in clock, battery,
+                          network and mpris
 internal/theme/           colours, font, sizes from the Waybar spec
 scripts/                  measure-idle.sh only; animation measurement in Phase 10
 docs/                     brief, decisions, research, reference
@@ -66,7 +68,7 @@ Measured from `docs/reference/waybar.png` (1949x45 crop of the real screen). The
 | Bar background | `#121212`, no visible border or radius |
 | Bar geometry | 28px tall, **bottom edge** by default; `-position top` anchors it to the top instead; `-margin N` records the gap another bar leaves on that edge so popups clear it; layer top, exclusive zone 28, full width per output, no margins. Left-click-hold on empty bar background drags the bar between the bottom and top edges; the choice applies to every output and is not persisted, so `-position` wins on restart. |
 | Module text | `#d0d0d0` |
-| Media text | playing `#d0d0d0`; paused `#d0d0d0` at opacity 0.4 over `#121212` (composites to `#5e5e5e`, so the reference screenshot is paused); centred; hidden when stopped or no player; max 55 characters and ellipsised to the free centre width (planned Phase 8) |
+| Media text | playing `#d0d0d0`; paused `#d0d0d0` at opacity 0.4 over `#121212` (composites to `#5e5e5e`, so the reference screenshot is paused); centred; hidden when stopped or no player; max 55 characters and ellipsised to the free centre width |
 | Nix update text | `#7a8b6e` (muted green) |
 | CPU critical | `#6b3a3a` at >= 92%, normal `#d0d0d0` |
 | Recording | `󰻂` (`U+F0EC2`, CaskaydiaCove Nerd Font semibold) in `#6b3a3a`, right edge 14 px left of the nix text; nothing drawn and no gap when idle |
@@ -78,7 +80,7 @@ Measured from `docs/reference/waybar.png` (1949x45 crop of the real screen). The
 | Menu card (planned Phase 10) | card `#181818`, 1 px divider/border `#2a2a2a`, selected/hover `#333333`, primary text `#d0d0d0`, secondary `#8a8a8a`, critical `#6b3a3a`; flat and dark neutral, no blue tint, no Material elevation, ripple or tonal surfaces. This row is the single source for the menu palette; it replaces `internal/theme` `MenuBackground #202125` when the Phase 10.0 foundation lands. |
 | Labels | lowercase, plain text, no icons except the nix glyph |
 
-Text as shown: `❄  8d`, `cpu 11%`, `mem 5.6gb`, `disk 55%`, `wifi <ssid>`, `vol 70%`, `bat 80%`, `21:27`, media as `artist • title`. The Phase 7 live bar reads `❄  8d  cpu N%  mem 5.9gb  disk 64%  wifi Airtel_vish_0449  vol 85%  bat 79%  HH:MM`, right side in that order with 14 px text gaps.
+Text as shown: `❄  8d`, `cpu 11%`, `mem 5.6gb`, `disk 55%`, `wifi <ssid>`, `vol 70%`, `bat 80%`, `21:27`, media as `artist • title`. The Phase 8 live bar shows the centred paused label `kensuke ushio • in the pool`; its right side reads `❄  8d  cpu N%  mem 5.9gb  disk 64%  wifi Airtel_vish_0449  vol 85%  bat 79%  HH:MM`, in that order with 14 px text gaps.
 
 The screenshot's CPU module also shows `79°C`. The brief says no temperature. Follow the brief. The Waybar config still contains a temperature module; do not port it.
 
@@ -97,13 +99,13 @@ The Waybar config is the source for every row except the bar drag, which the own
 | Disk | `(f_blocks - f_bfree) * 100 / f_blocks` on `/`, floor; 30 s interval (every 15th 2 s tick) |
 | Nix update | mtime of `/etc/nixos/flake.lock`, whole days since (`❄  8d`, two spaces after the glyph); `<7d` ok `#d0d0d0`, `7–13d` warning `#7a8b6e`, `14d+` critical `#6b3a3a`, missing file `❄  ?` critical; inotify on `/etc/nixos` (modify, attrib, close-write, create, moved, delete) plus a 1800s ticker for the day rollover; signals only when the day count or presence changes, no polling and no signal 8 |
 | Recording | `/proc` scan on the existing 2 s CPU/memory tick: read each pid's `comm`, and only when it starts `gpu-screen-rec` read `cmdline` for `gpu-screen-recorder` (same process as the owner's `pgrep -f`); skip obar's own pid. `󰻂` in `#6b3a3a` right edge 14 px left of nix; absent when idle. Left-click runs `~/Scripts/screenrecord` once in a goroutine; no right-click, scroll or TUI, and no animation |
-| Bar drag | Left press on empty background arms a gesture; a 200 ms hold or 4 px of Manhattan movement starts it, and an earlier release is a plain click (nothing happens on empty background). The candidate edge is `origin + surface Y < output height / 2 ? top : bottom`, recomputed on motion and again on release, so a mid-screen release still snaps to the nearest edge. Module presses keep acting on press; the workspace cells, the whole right-side chain and the battery, volume and recording hit boxes never arm a drag. Painting pauses for the gesture so no commit can make the compositor re-pick the pointer target; release hides the ghost and re-anchors every bar with one `set_anchor` + commit. Escape cancels. The ghost is a 28 px layer-top strip with exclusive zone 0 (it moves with other bars' zones but reserves nothing) and an empty input region, created lazily per edge. No animation, no timer, no persistence |
+| Bar drag | Left press on empty background arms a gesture; a 200 ms hold or 4 px of Manhattan movement starts it, and an earlier release is a plain click (nothing happens on empty background). The candidate edge is `origin + surface Y < output height / 2 ? top : bottom`, recomputed on motion and again on release, so a mid-screen release still snaps to the nearest edge. Module presses keep acting on press; the workspace cells, the whole right-side chain and the battery, volume, recording and media hit boxes never arm a drag. Painting pauses for the gesture so no commit can make the compositor re-pick the pointer target; release hides the ghost and re-anchors every bar with one `set_anchor` + commit. Escape cancels. The ghost is a 28 px layer-top strip with exclusive zone 0 (it moves with other bars' zones but reserves nothing) and an empty input region, created lazily per edge. No animation, no timer, no persistence |
 | Network | `wifi <ssid>` for 802-11-wireless, `eth <ifname>` for 802-3-ethernet, `wifi --` otherwise; connected and ethernet `#d0d0d0`, disconnected or Wi-Fi off `#6b3a3a`; NetworkManager `PrimaryConnection`/`PrimaryConnectionType` from one `GetAll`, AP `Ssid` bytes (first NUL, `Id` fallback) or device `Interface`; `PropertiesChanged` + `StateChanged` + scoped `NameOwnerChanged`, no polling and no timer; no click, scroll or TUI |
-| Media (planned Phase 8) | centred `artist • title`; discover `org.mpris.MediaPlayer2.*` on D-Bus (decide direct discovery vs Waybar's `playerctld` proxy); show the playing player, else the most recently active; hide when stopped or none; max 55 characters, ellipsised to the free centre width; playing `#d0d0d0`, paused `#d0d0d0` at 0.4 opacity; display-only, no click, no animation, no timer; its hit box must never start a bar drag |
+| Media | centred `artist • title`; direct `ListNames` + `NameOwnerChanged` discovery of `org.mpris.MediaPlayer2.*` (`playerctld` ignored; KDE Connect only when no other eligible player exists); show the playing player by latest Playing transition, else the most recently active paused; hide when stopped or none; max 55 characters, ellipsised to the free centre width; playing `#d0d0d0`, paused `#d0d0d0` at 0.4 opacity (`0x66`, composites to `#5e5e5e`); display-only, no click, no animation, no timer; its hit box never starts a bar drag |
 | Clock | one timer to the next minute boundary; logind `PrepareForSleep(false)` refreshes after resume; no per-second tick |
 | Battery | UPower `Percentage` rounded, `bat <n>%`; `#8fa3ad` only for UPower state 1 (charging); `bat --` placeholder; `PropertiesChanged` only, no polling |
 | Volume | `pactl subscribe` filtered to sink/server changes + one `wpctl get-volume @DEFAULT_AUDIO_SINK@` query; `vol <n>%`, `vol muted`, `vol --` placeholder; right-click toggles mute, left-click is reserved for the Phase 10 in-bar volume menu, one wheel notch is 5 % (wheel up is louder); semibold 12, `#d0d0d0`, no muted colour |
-| Event-driven | battery (UPower + udev), network (NetworkManager D-Bus), volume (PipeWire/Pulse), nix update (inotify), niri workspaces; MPRIS (Phase 8) and tray (Phase 9) are planned |
+| Event-driven | battery (UPower + udev), network (NetworkManager D-Bus), volume (PipeWire/Pulse), nix update (inotify), niri workspaces, MPRIS (session-bus names and properties); tray (Phase 9) is planned |
 | Fixed timers | one shared 2 s ticker drives CPU and memory; disk is sampled every 15th tick (30 s); nix 1800 s. CPU/memory/disk have no click action and no TUI. |
 | Menus (planned Phase 10) | in-bar cards only, never a TUI or external launcher; Wi-Fi, volume, battery polish, optional media, tray/dbusmenu, then CPU, memory, disk and clock calendar; CPU/memory/disk refresh on open or on the existing 2 s tick while the card is open, so a closed menu adds no timer; palette and the no-Material rule are in the Menu card row above |
 
@@ -112,10 +114,10 @@ Live stack: niri 26.04 with `$NIRI_SOCKET` JSON events; PipeWire 1.6.9 + WirePlu
 ## Layout
 
 Left: workspaces.
-Middle: MPRIS media (planned Phase 8).
+Middle: MPRIS media.
 Right, in this order: recording (only while recording), nix update, cpu, mem, disk, wifi, vol, bat, clock, tray (planned Phase 9). While idle the dot is absent, so nix is leftmost with no gap.
 
-Only the empty background between the workspace cells and the right-side chain is draggable. The Phase 8 media hit box must be added to `Bar.DragAllowed` and must never start a drag.
+Only the empty background between the workspace cells, the media label and the right-side chain is draggable. The media hit box is part of `Bar.DragAllowed` and never starts a drag.
 
 Popups open against the bar's inner edge (above a bottom bar, below a top bar): an edge change destroys the old menus and recreates them from the new `theme.BarPlacement`, so the battery card follows the bar. `-margin` is the gap another bar leaves on the edge obar occupies; with Noctalia at the top, use `-margin 30` for the current 30 px Noctalia bar so the popup clears it. If Noctalia's height changes, use that exclusive height.
 

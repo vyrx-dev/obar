@@ -53,4 +53,9 @@ var (
 	MenuCurrentBackground         = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
 	MenuForeground                = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	MenuCurrentForeground         = color.RGBA{R: 0xa0, G: 0xa0, B: 0xa0, A: 0xff}
+
+	MediaForeground = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	// Paused media is the playing colour at the owner's 0.4 CSS opacity, not a
+	// separate solid token. Over #121212 it composites to #5e5e5e.
+	MediaPausedForeground = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0x66}
 )

@@ -18,6 +18,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/battery"
 	"github.com/vyrx-dev/obar/internal/clock"
 	"github.com/vyrx-dev/obar/internal/menu"
+	"github.com/vyrx-dev/obar/internal/mpris"
 	"github.com/vyrx-dev/obar/internal/network"
 	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/nixupdate"
@@ -108,6 +109,8 @@ func main() {
 	defer systemClient.Close()
 	networkClient := network.New()
 	defer networkClient.Close()
+	mediaClient := mpris.New()
+	defer mediaClient.Close()
 
 	pointer, err := wl.NewPointer(client)
 	if err != nil {
@@ -335,6 +338,7 @@ func main() {
 			Nix:     nixClient,
 			System:  systemClient,
 			Network: networkClient,
+			Media:   mediaClient,
 		}, onFirstFrame)
 		if err != nil {
 			return fmt.Errorf("bar for output %q: %w", info.DisplayName, err)
@@ -433,6 +437,7 @@ func main() {
 		nixClient.Close()
 		systemClient.Close()
 		networkClient.Close()
+		mediaClient.Close()
 	}
 	exitWithError := func(err error) {
 		log.Printf("obar: %v", err)
@@ -481,6 +486,8 @@ func main() {
 		case <-systemClient.Updates():
 			invalidateAll()
 		case <-networkClient.Updates():
+			invalidateAll()
+		case <-mediaClient.Updates():
 			invalidateAll()
 		case event := <-pointerEvents:
 			switch event.kind {
