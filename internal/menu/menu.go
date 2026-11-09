@@ -148,6 +148,7 @@ type Menu struct {
 	animGeneration uint64
 	anim           animation
 	promptAnim     promptAnimation
+	frameTimer     *time.Timer
 	promptProgress atomic.Int64
 }
 
@@ -274,6 +275,7 @@ func (m *Menu) startPromptAnimationLocked(from, to float64) {
 	if m.popup != nil {
 		m.popup.Invalidate()
 	}
+	m.scheduleFrame()
 }
 
 func (m *Menu) finishPromptCollapse() {
@@ -331,6 +333,13 @@ func (m *Menu) Open(moduleLeft, moduleWidth int32, header Header, items []Item) 
 		return fmt.Errorf("menu: no items")
 	}
 	fromProgress := m.progressValue()
+	// A menu always opens on its list view; a prompt from a previous open
+	// must never leak into the new card.
+	m.prompt = nil
+	m.promptProgress.Store(1000)
+	if m.popup != nil {
+		m.popup.SetKeyboardInteractivity(wl.KeyboardNone)
+	}
 	m.header, m.items = header, items
 	m.scroll = 0
 	m.actionHover = false
@@ -360,6 +369,12 @@ func (m *Menu) Open(moduleLeft, moduleWidth int32, header Header, items []Item) 
 	}
 
 	m.open = true
+	if fromProgress <= 0 {
+		// A fully transparent first frame can be culled by the compositor and
+		// never get a frame callback; a 4 px sliver is visible and keeps the
+		// morph frame-synced.
+		fromProgress = 0.001
+	}
 	m.catcher.Show()
 	m.popup.Show()
 	contentDelay := time.Duration(0)
@@ -469,7 +484,6 @@ func (m *Menu) createLocked(x, height int32) error {
 		return err
 	}
 	popup.Draw = m.draw
-	popup.OnFrame = m.frameStep
 
 	m.catcher, m.popup = catcher, popup
 	if m.pointer != nil {
@@ -633,11 +647,16 @@ func (m *Menu) startAnimationLocked(popup *wl.LayerSurface, from, to float64, du
 	}
 	m.animMu.Unlock()
 
-	m.progress.Store(int64(from*1000 + 0.5))
+	progressStart := from
+	if progressStart <= 0 {
+		progressStart = 0.001
+	}
+	m.progress.Store(int64(progressStart*1000 + 0.5))
 	m.content.Store(int64(contentFrom*1000 + 0.5))
 	if popup != nil {
 		popup.Invalidate()
 	}
+	m.scheduleFrame()
 }
 
 // frameStep advances the morph by elapsed monotonic time after a frame
@@ -648,6 +667,7 @@ func (m *Menu) frameStep() {
 	current := m.anim
 	promptAnim := m.promptAnim
 	if !current.active && !promptAnim.active {
+		m.frameTimer = nil
 		m.animMu.Unlock()
 		return
 	}
@@ -728,6 +748,25 @@ func (m *Menu) frameStep() {
 			popup.Invalidate()
 		}
 	}
+	m.animMu.Lock()
+	m.frameTimer = nil
+	active := m.anim.active || m.promptAnim.active
+	m.animMu.Unlock()
+	if active {
+		m.scheduleFrame()
+	}
+}
+
+// scheduleFrame keeps a one-shot timer chain alive while an animation is
+// active. wl frame callbacks are still used for commits, but a fully
+// transparent first frame can be culled and never call back; the timer makes
+// the morph advance regardless.
+func (m *Menu) scheduleFrame() {
+	m.animMu.Lock()
+	if m.frameTimer == nil {
+		m.frameTimer = time.AfterFunc(theme.MenuAnimationFrame, m.frameStep)
+	}
+	m.animMu.Unlock()
 }
 
 func (m *Menu) startCloseAnimationLocked() {
@@ -743,7 +782,10 @@ func (m *Menu) startCloseAnimationLocked() {
 			if m.destroyed || m.open || !m.animationCurrent(generation) {
 				return
 			}
+			m.prompt = nil
+			m.promptProgress.Store(1000)
 			if m.popup != nil {
+				m.popup.SetKeyboardInteractivity(wl.KeyboardNone)
 				m.popup.Hide()
 			}
 		})
@@ -754,6 +796,11 @@ func (m *Menu) stopAnimationLocked() {
 	defer m.animMu.Unlock()
 	m.animGeneration++
 	m.anim.active = false
+	m.promptAnim.active = false
+	if m.frameTimer != nil {
+		m.frameTimer.Stop()
+		m.frameTimer = nil
+	}
 }
 
 func (m *Menu) popupSurface() *wl.LayerSurface {
@@ -940,9 +987,9 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		top = dividerY + border + theme.MenuHeaderGap*scale
 	}
 
-	drawRight := func(text string, baseline int32, colour color.RGBA) {
+	drawRight := func(text string, baseline int32, colour color.RGBA, fade func(color.RGBA) color.RGBA) {
 		textWidth := int32(m.faces.MeasureStringBold(text))
-		canvas.DrawStringBold(m.faces, rightEdge-textWidth, baseline, text, withAlpha(colour))
+		canvas.DrawStringBold(m.faces, rightEdge-textWidth, baseline, text, fade(colour))
 	}
 
 	rowRise := int32((1 - content) * 6 * float64(scale))
@@ -1017,7 +1064,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 
 		if item.Trailing != "" {
 			trailingWidth := int32(m.faces.MeasureStringBold(item.Trailing))
-			drawRight(item.Trailing, labelBaseline, theme.MenuForeground)
+			drawRight(item.Trailing, labelBaseline, theme.MenuForeground, withAlpha)
 			if item.TrailingLock {
 				lock := "\uf023"
 				lockWidth := int32(m.faces.MeasureStringBold(lock))
@@ -1029,7 +1076,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		if item.Detail != "" {
 			canvas.DrawStringBold(m.faces, labelX, detailBaseline, fitText(m.faces, item.Detail, textWidth), withAlpha(detailColour))
 			if item.TrailingDetail != "" {
-				drawRight(item.TrailingDetail, detailBaseline, theme.MenuSecondaryForeground)
+				drawRight(item.TrailingDetail, detailBaseline, theme.MenuSecondaryForeground, withAlpha)
 			}
 		}
 		if item.Inset && item.ActionID != "" {
@@ -1105,6 +1152,21 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			}
 			canvas.FillRect(trackX, thumbY, thumbWidth, thumbHeight, withAlpha(theme.MenuScrollThumb))
 		}
+	}
+	if state.prompt != nil {
+		fade := promptRatio
+		if state.closing {
+			fade = 1
+		}
+		withPrompt := func(col color.RGBA) color.RGBA {
+			col.A = uint8(float64(col.A)*alpha*fade + 0.5)
+			return col
+		}
+		promptTop := card.y + border
+		if header.Title != "" {
+			promptTop += theme.MenuTitleHeight*scale + border + theme.MenuHeaderGap*scale
+		}
+		m.drawPrompt(canvas, state.prompt, card, contentX, contentW, rightEdge, promptTop, scale, ascent, descent, withPrompt)
 	}
 }
 
