@@ -2,13 +2,17 @@
 
 ## Status
 
-Phase 3 (battery and power-profile popup): complete. Phase 4 (volume, right-click mute) is next.
+Phase 4 (volume and mute controls): complete. Phase 5 (nix update) is next.
 
 ## Decision log
 
 Newest first. One line each: date, decision, reason.
 
-- 2026-11-09 - Battery is event-driven through UPower: `EnumerateDevices`, one `PropertiesChanged` match on the battery path, rounded `Percentage` and `State` cached; no timer and no polling. Reason: UPower already emits the change, and a poll would wake an idle bar.
+- 2026-11-09 - Volume is event-driven: `pactl subscribe` is filtered to `change` events on sinks and the server, and each match queues one `wpctl get-volume @DEFAULT_AUDIO_SINK@` query. No timer and no polling. Reason: PipeWire already emits the change, and a poll would wake an idle bar.
+- 2026-11-09 - One audio worker goroutine runs every `wpctl` call, coalescing queued scroll notches and mute toggles into a single set/query pass, with a 2 s timeout per command; `Close` kills the `pactl subscribe` child and the fatal paths run the same shutdown. Reason: a subprocess must never block the Wayland dispatch, and no child may outlive the bar.
+- 2026-11-09 - Volume sits immediately left of the battery in the right-side order volume → battery → clock, as `vol <n>%`, `vol muted` or `vol --`, semibold 11 px, `#d0d0d0`, 14 px text gap. Muting changes only the text because the owner's Waybar has no muted colour. Reason: matches the reference layout and Waybar's format rules.
+- 2026-11-09 - Right-click toggles mute, left-click spawns `foot -e wiremix`, and one wheel notch changes the volume by 5 %, matching the owner's Waybar actions. Coalesced notches are capped at 20 so a fast spin cannot become an absurd `wpctl` argument. Reason: same actions as the bar being replaced, without adding a menu.
+- 2026-11-09 - No animation in Phase 4: volume and mute changes repaint the label directly. All Tide-style animation stays in Phase 10. Reason: the phase only asks for the label and actions, and animation must not raise idle cost.
 - 2026-11-09 - Battery draws as `bat <n>%` immediately left of the clock, with `bat --` when no reading exists and `#8fa3ad` only while UPower state is 1 (charging). The hit box adds the module padding around the text. Reason: matches the right-side order and Waybar's colour rule without inventing extra state.
 - 2026-11-09 - First popup is an overlay card anchored above the battery plus a full-output top-layer catcher; outside click, Escape, row select and a second battery click all close it. Surfaces hide and are reused rather than destroyed, and stale pointer/keyboard enter events for dead surfaces are dropped. Reason: destroying a surface under the pointer crashes go-wayland's generated dispatcher.
 - 2026-11-09 - Profiles come from `powerprofilesctl list/get/set`, called only on open and select, prefetched and cached off the Wayland dispatch path. Reason: a subprocess must never block input; the cache may be one open behind, which the background refresh corrects.
@@ -35,6 +39,7 @@ Measured after every phase on the real session: idle RSS, idle CPU over 60s, wak
 
 | Phase | RSS idle (MB) | CPU idle (%) | Notes |
 |---|---|---|---|
+| 4 (volume) | 12.60 | 0.00 | Two bars + clock + UPower battery + `pactl subscribe` watcher, 10 threads, 12 shared libraries, 6.48 MB binary. 0 CPU ticks and 78 process-wide context switches/60 s (the sleeping `pactl` child accounts for about 60); first frame 34.5 ms. No timer while the subscription is connected. |
 | 3 (battery + popup) | 12.14 | 0.00 | Two bars + clock + UPower battery, 10 threads, 12 shared libraries, 6.42 MB binary. 0 CPU ticks and 79 process-wide context switches/60 s; first frame 28.7 ms. Menu open/close: 10/10 same-point toggles, catcher buffer transient on close. |
 | 2 (clock) | 11.21 | 0.00 | Two bars + clock, 7 threads, 12 shared libraries, 5.92 MB binary. 105 context switches/60 s come from one minute-boundary repaint burst; steady state is zero. First commit 27.5 ms. godbus added for the logind resume watch. |
 | 1 (bar + workspaces) | 9.43 | 0.00 | Two 28 px bars, 7 threads, 2 process-wide context switches/60 s, 14.6 ms first commit, 12 shared libraries, 5.45 MB binary, 5.47 s cold build. Live samples ranged 9.2-10.8 MB. |
@@ -42,6 +47,10 @@ Measured after every phase on the real session: idle RSS, idle CPU over 60s, wak
 
 ## Known issues
 
+- niri's virtual pointer rewrites `axis_source` to continuous and drops `axis_stop`, so the scroll reset paths (source change, axis stop, focus leave) are unit-tested only; a real wheel still steps 5 % per notch.
+- Keyboard media keys could not be exercised. External change verification used `pactl`/`wpctl` instead, and mute, default-sink changes and reconnect were confirmed.
+- The audio subscription backoff resets only after 3 s of uptime, so a `pactl subscribe` that dies sooner keeps the previous retry delay (bounded at 30 s).
+- The first paint can show `vol --` for one frame before the initial `wpctl` query returns; the query deliberately runs off the startup path.
 - The charging colour `#8fa3ad` is wired to UPower state 1, but the test machine was pending-charge, so it could not be observed. Verify on a machine that is actually charging.
 - Output hotplug and reconfigure were not exercised in Phase 3. The menu teardown path is the same one used on shutdown, but a live unplug with a menu open is untested.
 - The cached power-profile list can be one open behind: opening from cache refreshes in the background and the next open shows the newer list. `set` updates the current marker immediately.

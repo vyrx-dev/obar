@@ -4,7 +4,7 @@
 - [x] 1. Project skeleton, full-width bar matching Waybar, workspaces
 - [x] 2. Clock
 - [x] 3. Battery, with power-profile popup (first popup)
-- [ ] 4. Volume, right-click mute
+- [x] 4. Volume, right-click mute
 - [ ] 5. Nix update
 - [ ] 6. CPU (red at critical), RAM, disk
 - [ ] 7. Wi-Fi label

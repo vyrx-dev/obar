@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync/atomic"
 
+	"github.com/vyrx-dev/obar/internal/audio"
 	"github.com/vyrx-dev/obar/internal/battery"
 	"github.com/vyrx-dev/obar/internal/modules"
 	"github.com/vyrx-dev/obar/internal/niri"
@@ -22,25 +23,28 @@ type Bar struct {
 	faces      *render.FaceSet
 	niri       *niri.Client
 	battery    *battery.Client
+	audio      *audio.Client
 
-	// batteryBox packs the hit box's physical left and right edges. Draw runs
-	// on the dispatch goroutine while clicks are handled there too, but the
-	// main loop can repaint after an output change, so keep it race-free.
+	// batteryBox and volumeBox pack each hit box's physical left and right
+	// edges. Draw runs on the dispatch goroutine while clicks are handled
+	// there too, but the main loop can repaint after an output change, so
+	// keep them race-free.
 	batteryBox atomic.Int64
+	volumeBox  atomic.Int64
 }
 
-func packBatteryBox(left, right int32) int64 {
+func packBox(left, right int32) int64 {
 	return int64(uint64(uint32(left))<<32 | uint64(uint32(right)))
 }
 
-func unpackBatteryBox(packed int64) (left, right int32) {
+func unpackBox(packed int64) (left, right int32) {
 	return int32(uint32(packed >> 32)), int32(uint32(packed))
 }
 
 // New creates and realizes the bar for one output. An empty connector name
 // means the compositor did not advertise wl_output v4; the bar then shows every
 // workspace rather than silently showing none.
-func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, faces *render.FaceSet, niriClient *niri.Client, batteryClient *battery.Client, onFirstFrame func()) (*Bar, error) {
+func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, faces *render.FaceSet, niriClient *niri.Client, batteryClient *battery.Client, audioClient *audio.Client, onFirstFrame func()) (*Bar, error) {
 	scale := info.Scale
 	if scale < 1 {
 		scale = 1
@@ -68,6 +72,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, faces *render
 		faces:      faces,
 		niri:       niriClient,
 		battery:    batteryClient,
+		audio:      audioClient,
 	}
 	surface.Draw = b.draw
 	surface.OnFirstFrame = onFirstFrame
@@ -97,22 +102,30 @@ func (b *Bar) Scale() int32 { return b.scale }
 // Faces are the fonts used by this bar.
 func (b *Bar) Faces() *render.FaceSet { return b.faces }
 
-// BatteryContains reports whether a logical surface coordinate is inside the
-// battery module box.
+// VolumeContains reports whether a logical surface coordinate is inside the
+// volume module box.
+func (b *Bar) VolumeContains(x, y int32) bool {
+	return containsBox(b.volumeBox.Load(), x, y, b.scale)
+}
+
 func (b *Bar) BatteryContains(x, y int32) bool {
-	left, right := unpackBatteryBox(b.batteryBox.Load())
+	return containsBox(b.batteryBox.Load(), x, y, b.scale)
+}
+
+func containsBox(packed int64, x, y, scale int32) bool {
+	left, right := unpackBox(packed)
 	if right <= left {
 		return false
 	}
-	x, y = x*b.scale, y*b.scale
+	x, y = x*scale, y*scale
 	return x >= left && x < right &&
-		y >= 0 && y < theme.BarHeight*b.scale
+		y >= 0 && y < theme.BarHeight*scale
 }
 
 // BatteryPopupAnchor is the popup's logical left edge: align the popup's right
 // edge with the battery's right edge, then clamp on the left.
 func (b *Bar) BatteryPopupAnchor() int32 {
-	_, right := unpackBatteryBox(b.batteryBox.Load())
+	_, right := unpackBox(b.batteryBox.Load())
 	if right <= 0 {
 		return 0
 	}
@@ -144,6 +157,18 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 	}
 	clockX := modules.DrawClock(canvas, b.faces, scale)
-	left, right := modules.DrawBattery(canvas, b.faces, scale, clockX, label, charging)
-	b.batteryBox.Store(packBatteryBox(left-6*scale, right+8*scale))
+	batteryLeft, batteryRight := modules.DrawBattery(canvas, b.faces, scale, clockX, label, charging)
+	b.batteryBox.Store(packBox(batteryLeft-6*scale, batteryRight+8*scale))
+
+	volumeLabel := "vol --"
+	if b.audio != nil {
+		if percentage, muted, ok := b.audio.Snapshot(); ok {
+			volumeLabel = fmt.Sprintf("vol %d%%", percentage)
+			if muted {
+				volumeLabel = "vol muted"
+			}
+		}
+	}
+	volumeLeft, volumeRight := modules.DrawVolume(canvas, b.faces, scale, batteryLeft, volumeLabel)
+	b.volumeBox.Store(packBox(volumeLeft-6*scale, volumeRight+8*scale))
 }
