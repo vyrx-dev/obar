@@ -217,6 +217,7 @@ func main() {
 	showVersion := flag.Bool("version", false, "print version and exit")
 	position := flag.String("position", "bottom", "screen edge for the bar: bottom or top")
 	margin := flag.Int("margin", 0, "gap in logical pixels another bar leaves between obar and its screen edge")
+	trayShowPassive := flag.Bool("tray-show-passive", false, "show tray items whose StatusNotifierItem status is Passive")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("obar", version)
@@ -260,7 +261,7 @@ func main() {
 	defer networkClient.Close()
 	mediaClient := mpris.New()
 	defer mediaClient.Close()
-	trayClient := tray.New()
+	trayClient := tray.New(*trayShowPassive)
 	defer trayClient.Close()
 
 	pointer, err := wl.NewPointer(client)
