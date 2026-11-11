@@ -1,7 +1,7 @@
 # 0008: Tray application menus render in the bar
 
 Date: 2026-11-12
-Status: implemented on `phase-10.5-tray-dbusmenu`, awaiting review
+Status: merged as PR #27 (merge `6e580f7`)
 
 ## Context
 
