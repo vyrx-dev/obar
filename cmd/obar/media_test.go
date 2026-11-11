@@ -95,6 +95,9 @@ func TestMediaCardRowsCarryTrackAndControls(t *testing.T) {
 		track.Album != "the pool" || track.Art != cover || track.ArtSize != theme.MediaArtSize {
 		t.Fatalf("track row = %+v", track)
 	}
+	if track.CornerID != mediaPlayersID || track.CornerIcon != mediaPlayerPickerIcon {
+		t.Fatalf("track picker button = %+v", track)
+	}
 	progress := items[2]
 	if !progress.Progress || !progress.Seekable || progress.Trailing != "1:30" || progress.ProgressTotal != "4:30" {
 		t.Fatalf("progress row = %+v", progress)
@@ -139,6 +142,35 @@ func TestMediaCardWithoutPlayerSaysSo(t *testing.T) {
 	}
 	if len(control.calls) != 0 {
 		t.Fatalf("building the empty card ran %v", control.calls)
+	}
+}
+
+func TestMediaPlayerRows(t *testing.T) {
+	players := []mpris.Player{
+		{Key: "brave", Identity: "Brave", Playing: true, Selected: true},
+		{Key: "mpd", Identity: "mpd", Paused: true},
+	}
+	rows := mediaPlayerRows(players)
+	if len(rows) != 3 {
+		t.Fatalf("rows = %d, want the back row and two players: %+v", len(rows), rows)
+	}
+	if rows[0].ID != mediaBackID || !rows[0].KeepOpen || rows[0].Label != "" ||
+		rows[0].Icon != mediaBackIcon || !rows[0].LargeIcon {
+		t.Fatalf("back row = %+v", rows[0])
+	}
+	if rows[1].ID != mediaPlayerIDPrefix+"brave" || rows[1].Label != "Brave" ||
+		rows[1].Trailing != "playing" || !rows[1].Check || !rows[1].ToggleOn || !rows[1].KeepOpen {
+		t.Fatalf("brave row = %+v", rows[1])
+	}
+	if rows[2].ID != mediaPlayerIDPrefix+"mpd" || rows[2].Trailing != "paused" ||
+		!rows[2].Check || rows[2].ToggleOn {
+		t.Fatalf("mpd row = %+v", rows[2])
+	}
+
+	empty := mediaPlayerRows(nil)
+	last := empty[len(empty)-1]
+	if last.Label != "no players" || !last.Disabled || last.ID != "media:players:none" {
+		t.Fatalf("empty picker = %+v", empty)
 	}
 }
 

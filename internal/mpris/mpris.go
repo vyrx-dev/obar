@@ -36,11 +36,27 @@ const (
 // click while nothing plays is a no-op instead of a bus error.
 var ErrNoPlayer = errors.New("mpris: no selected player")
 
+// rootInterface names the player's application interface, which carries the
+// human-readable Identity used by the picker.
+const rootInterface = "org.mpris.MediaPlayer2"
+
 // State is the displayed media label.
 type State struct {
 	Text    string
 	Paused  bool
 	Visible bool
+}
+
+// Player is one entry in the media card's player picker. Key is stable across
+// bus-name instance suffixes, so a browser or player that restarts comes back
+// under the same stored choice.
+type Player struct {
+	Key      string
+	BusName  string
+	Identity string
+	Playing  bool
+	Paused   bool
+	Selected bool
 }
 
 // NowPlaying is the selected player's card data: the same track the label shows
@@ -69,7 +85,13 @@ type Client struct {
 	// calls read it under mu; the player cache itself stays on the watch
 	// goroutine.
 	selected string
-	update   chan struct{}
+	// preferred is the owner's manual player choice (a key or a bus name). It
+	// outlives that player disappearing, so the choice returns with the player.
+	preferred  string
+	playersUI  []Player
+	update     chan struct{}
+	reselect   chan struct{}
+	reselected chan struct{}
 
 	conn      *dbus.Conn
 	signals   chan *dbus.Signal
@@ -90,10 +112,12 @@ type Client struct {
 // with one log line; there is no reconnect timer.
 func New() *Client {
 	c := &Client{
-		update:  make(chan struct{}, 1),
-		done:    make(chan struct{}),
-		players: make(map[string]*player),
-		owners:  make(map[string]string),
+		update:     make(chan struct{}, 1),
+		reselect:   make(chan struct{}, 1),
+		reselected: make(chan struct{}, 1),
+		done:       make(chan struct{}),
+		players:    make(map[string]*player),
+		owners:     make(map[string]string),
 	}
 	if err := c.connect(); err != nil {
 		c.logFailure(err)
@@ -184,6 +208,12 @@ func (c *Client) watch() {
 		select {
 		case <-c.done:
 			return
+		case <-c.reselect:
+			c.publish()
+			select {
+			case c.reselected <- struct{}{}:
+			default:
+			}
 		case signal, ok := <-c.signals:
 			if !ok {
 				c.flush(pending)
@@ -316,7 +346,7 @@ func (c *Client) refreshPlayerAt(name string, now time.Time) {
 		c.removePlayer(name, "")
 		return
 	}
-	properties, err := c.playerProperties(name)
+	properties, err := c.playerProperties(name, playerInterface)
 	if err != nil {
 		if c.closed() {
 			return
@@ -326,7 +356,10 @@ func (c *Client) refreshPlayerAt(name string, now time.Time) {
 		c.logFailure(fmt.Errorf("properties of %s: %w", name, err))
 		return
 	}
-	replacement := c.playerFrom(name, owner, properties, now)
+	// Identity names the player in the picker. A player that does not expose
+	// the root interface still works and falls back to its bus-name key.
+	identityProperties, _ := c.playerProperties(name, rootInterface)
+	replacement := c.playerFrom(name, owner, properties, stringProperty(identityProperties, "Identity"), now)
 	c.players[name] = replacement
 	c.owners[owner] = name
 	c.clearLog()
@@ -346,23 +379,25 @@ func (c *Client) nameOwner(name string) (string, error) {
 	return owner, nil
 }
 
-func (c *Client) playerProperties(name string) (map[string]dbus.Variant, error) {
+func (c *Client) playerProperties(name, iface string) (map[string]dbus.Variant, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	var properties map[string]dbus.Variant
 	object := c.conn.Object(name, mprisPath)
-	if err := object.CallWithContext(ctx, propertiesInterface+".GetAll", 0, playerInterface).Store(&properties); err != nil {
+	if err := object.CallWithContext(ctx, propertiesInterface+".GetAll", 0, iface).Store(&properties); err != nil {
 		return nil, err
 	}
 	return properties, nil
 }
 
-func (c *Client) playerFrom(name, owner string, properties map[string]dbus.Variant, now time.Time) *player {
+func (c *Client) playerFrom(name, owner string, properties map[string]dbus.Variant, identity string, now time.Time) *player {
 	status := parsePlaybackStatus(stringProperty(properties, "PlaybackStatus"))
 	metadata := parseMetadata(properties)
 
 	replacement := &player{
 		busName:      name,
+		key:          playerKey(name),
+		identity:     identity,
 		owner:        owner,
 		status:       status,
 		artists:      metadata.artists,
@@ -409,11 +444,13 @@ func (c *Client) publish() {
 		players = append(players, *cached)
 	}
 
+	preferred := c.Preferred()
+
 	var next State
 	var card NowPlaying
 	selectedName := ""
 	hasCard := false
-	if selected, ok := choosePlayer(players); ok {
+	if selected, ok := choosePlayer(players, preferred); ok {
 		if text, ok := Format(selected.artists, selected.title); ok {
 			next = State{
 				Text:    capRunes(text, maxMediaRunes),
@@ -435,10 +472,34 @@ func (c *Client) publish() {
 		hasCard = true
 	}
 
+	// The picker lists every player the bar can actually show: paused players
+	// are included, stopped and track-less stubs are not.
+	list := make([]Player, 0, len(players))
+	for _, candidate := range players {
+		if !candidate.hasTrack() || candidate.status == statusStopped || candidate.status == statusUnknown {
+			continue
+		}
+		list = append(list, Player{
+			Key:      candidate.key,
+			BusName:  candidate.busName,
+			Identity: candidate.identity,
+			Playing:  candidate.status == statusPlaying,
+			Paused:   candidate.status == statusPaused,
+			Selected: candidate.busName == selectedName,
+		})
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].Identity != list[j].Identity {
+			return list[i].Identity < list[j].Identity
+		}
+		return list[i].Key < list[j].Key
+	})
+
 	c.mu.Lock()
 	changed := c.state != next
 	c.state = next
 	c.track, c.hasCard, c.selected = card, hasCard, selectedName
+	c.playersUI = list
 	c.mu.Unlock()
 	if !changed {
 		return
@@ -462,6 +523,49 @@ func (c *Client) NowPlaying() (NowPlaying, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.track, c.hasCard && c.state.Visible
+}
+
+// Select sets the owner's manual player choice. key is a stable player key or a
+// full bus name. It never changes playback; the watch goroutine republishes the
+// label and card and signals Reselections. An empty key returns to automatic
+// selection.
+func (c *Client) Select(key string) {
+	key = strings.TrimSpace(key)
+	c.mu.Lock()
+	c.preferred = key
+	c.mu.Unlock()
+	select {
+	case c.reselect <- struct{}{}:
+	default:
+	}
+}
+
+// Preferred returns the stored manual choice, if any.
+func (c *Client) Preferred() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.preferred
+}
+
+// Reselections fires after Select has been applied to the cached label, even
+// when the label text did not change, so an open card can rebuild.
+func (c *Client) Reselections() <-chan struct{} { return c.reselected }
+
+// Players returns the displayable players for the picker, sorted by identity.
+func (c *Client) Players() []Player {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]Player(nil), c.playersUI...)
+}
+
+// playerKey strips the per-process instance suffix so a restarted browser or
+// player matches the stored manual choice.
+func playerKey(busName string) string {
+	key := strings.TrimPrefix(busName, mediaPlayerPrefix)
+	if index := strings.Index(key, ".instance"); index > 0 {
+		key = key[:index]
+	}
+	return key
 }
 
 // Position reads the selected player's Position. It is a D-Bus call, so callers

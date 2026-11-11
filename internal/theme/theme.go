@@ -85,6 +85,7 @@ const (
 	MediaTrackRow            int32 = 96
 	MediaArtSize             int32 = 96
 	MediaArtGap              int32 = 16
+	MediaPickerBox           int32 = 28
 	MediaMenuProgressRow     int32 = 34
 	MediaMenuTransportRow    int32 = 44
 	MediaProgressTrackHeight int32 = 6

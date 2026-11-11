@@ -40,8 +40,14 @@ The bar side is square and carries no divider or outer border line:
 
 This uses `render.Canvas.FillRoundRectCorners`, a per-corner extension of the
 existing `FillRoundRect`, plus `Menu.SetBackground` for the `#121212` fill, so no
-connector tab, shadow or notch is needed. The card's cover sits 15-16 px inside
-the rounded edge and is therefore fully inside the kept area.
+connector tab, shadow or notch is needed. Edge pixels are 4x4 supersampled against
+the exact rounded-rect geometry, so the 18 px curve is smooth at 1x instead of
+stepping one integer row at a time; the same function paints the 1 px border and
+the inner card. Row backgrounds (hover, selected, current) go through
+`FillRoundRectSegment`, which clips the row to the card's inner rounded rect, so a
+first or last row can never paint square pixels into a corner. The card's cover
+sits 15-16 px inside the rounded edge and is therefore fully inside the kept
+area.
 
 ### Layout
 
@@ -76,8 +82,8 @@ memory; the cache is released when the card closes or the track changes.
 
 - `file://` and `data:` URIs decode with the Go standard library.
 - `http(s)` is deferred in v1. Linking `net/http` plus the TLS stack measured
-  4,925,968 B of extra binary (16,121,360 B with HTTP against 11,195,328 B
-  without) and left idle RSS about 3.5 MB higher, which is not "cheap" for the
+  4,925,968 B of extra binary at the time of the experiment (16,121,360 B
+  with HTTP against 11,195,328 B without; the final local build is 11,272,776 B) and left idle RSS about 3.5 MB higher, which is not "cheap" for the
   bar's performance contract. Remote art therefore falls back to the neutral
   placeholder; no request is made and nothing is logged. The two live players
   on this host publish a local `file://` temp file, so cover art still works.
@@ -113,10 +119,43 @@ right-click on the media label runs a single `PlayPause` without opening the
 card. Every D-Bus call runs on a worker goroutine; the pointer callback only
 posts a command.
 
+### Player picker
+
+A 16 px headphones glyph (`U+F02CB`) in a 28 px box at the card's top-right opens
+a player page in the same card. The button is the only hover target on the track
+row: hover fills its box with `#333333` and brightens the glyph, and the title
+column reserves its width.
+
+The picker page has no heading: an icon-only back chevron (`U+F060`, 16 px) in a
+36 px row whose whole width is the hit box comes first, then one 36 px row per
+showable player with the identity (or its bus-name key), `playing`/`paused` and
+the same leading tick used by the device pickers on the row the bar shows. This
+is the first icon-only back; the 10.4b pass brings it to the audio device
+pickers. Players are listed regardless of who is playing, so a paused player can
+be chosen. `no players` is the only row when none is showable. Selecting a row
+only changes what the card and label display; no playback method is called.
+
+Selection precedence is manual-first: a stored choice wins whenever that player
+exists, has a track and is playing or paused. If it is gone or stopped, the
+existing automatic rule takes over, the stored key stays, and the choice returns
+when the player reappears. The stable key is the bus name without its
+per-process `.instanceNNNN` suffix, so a restarted browser matches again; an
+exact bus name also matches.
+
+The choice is stored as `settings.mediaPlayer` in
+`${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`, the same approved file the
+Phase 13 editor will own. The media card reads it once at startup and writes on a
+settled selection through a temporary file plus rename, preserving unknown
+top-level keys, unknown settings keys and the module list. A file that does not
+parse is left untouched and the bar keeps the in-memory choice; a failed write
+logs once and the session keeps the choice. Unlike the layout editor, the picker
+does not add a second config file or a config format.
+
 ### Interactions
 
 - Clicking the label opens the card; a second click on the label, outside click
-  or Escape closes it.
+  or Escape closes it. The picker's back chevron returns to the main page; Escape while the picker is
+  open closes the whole card.
 - Opening any card closes the others; the media card participates in the shared
   one-popup guard.
 - The media hit box stays in `Bar.DragAllowed`, so it never starts the bar drag.
@@ -143,15 +182,24 @@ posts a command.
   centre crop.
 - `internal/mpris/integration_test.go`: album, art URL and track id parsing,
   `NowPlaying`, `Position`, paused position reads, `PlayPause`, `Previous`,
-  `Next`, `SetPosition` and `Seek` on a private bus, and `ErrNoPlayer`.
+  `Next`, `SetPosition` and `Seek` on a private bus, `ErrNoPlayer`, the player
+  list and statuses, manual selection over a playing player, the no-call rule,
+  fallback when the chosen player exits and its return. `internal/mpris/select_test.go`
+  also covers manual precedence, a missing preference and a stopped preference.
 - `internal/menu/media_test.go`: transport 32 px boxes and gaps, progress
   press/drag/release preview and single seek call, lengthless rows, centring.
 - `internal/render/draw_test.go`: per-corner radius, square bar-side corners for
-  both bar edges.
+  both bar edges, 4x4 antialiased corner coverage and a top row whose background
+  is clipped to the rounded card.
 - `internal/bar/media_test.go`: media hit box, popup anchor and no drag.
-- `cmd/obar/media_test.go`: card rows, no calls on open, play/pause glyph,
+- `internal/settings/settings_test.go`: missing file, create, temp-file/rename,
+  unknown-key preservation, malformed-file refusal and clearing the choice.
+- `cmd/obar/media_test.go`: card rows, the picker button, player rows and status,
+  the selected check and the empty picker, no calls on open, play/pause glyph,
   duration/progress formatting, paused no-advance, absolute and relative seek,
   clamping and `errNoMediaLength`.
+- `internal/menu/media_test.go`: the top-right button's hit box and hover box,
+  plus the transport, progress and centring cases.
 
 ## Evidence
 
@@ -162,3 +210,10 @@ posts a command.
   y=58..257 below the bar at y=57, square top corners and no top border.
 - `docs/reference/phase10.4-media-junction.png`: close-up of the bottom
   junction, no border line or notch.
+- `docs/reference/phase10.4-media-corner.png`: 10x zoom of the top-left corner,
+  showing the blended edge pixels rather than stair steps.
+- `docs/reference/phase10.4-media-players.png`: the heading-free player page with
+  the icon-only back chevron, the current tick, `playing`/`paused` statuses and
+  the paused players included.
+- `docs/reference/phase10.4-media-selected.png`: a manual MPD selection showing
+  its paused track, album line and cover while the bar label follows it.

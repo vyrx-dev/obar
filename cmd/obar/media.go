@@ -13,18 +13,24 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// Nerd Font transport glyphs, verified in the installed CaskaydiaCove Nerd
-// Font: step-backward, play and pause, step-forward.
+// Nerd Font glyphs, verified in the installed CaskaydiaCove Nerd Font:
+// headphones for the player picker, then step-backward, play, pause and
+// step-forward for the transport.
 const (
-	mediaPreviousIcon = '\uf048'
-	mediaPlayIcon     = '\uf04b'
-	mediaPauseIcon    = '\uf04c'
-	mediaNextIcon     = '\uf051'
+	mediaPlayerPickerIcon = '\U000F02CB'
+	mediaBackIcon         = '\uf060'
+	mediaPreviousIcon     = '\uf048'
+	mediaPlayIcon         = '\uf04b'
+	mediaPauseIcon        = '\uf04c'
+	mediaNextIcon         = '\uf051'
 )
 
 const (
+	mediaPlayersID      = "media:players"
+	mediaBackID         = "media:back"
+	mediaPlayerIDPrefix = "media:player:"
+
 	mediaTitleID     = "media:title"
-	mediaAlbumID     = "media:album"
 	mediaProgressID  = "media:progress"
 	mediaTransportID = "media:transport"
 	mediaPreviousID  = "media:previous"
@@ -113,6 +119,15 @@ func (p mediaPosition) elapsed(now time.Time) time.Duration {
 	return elapsed
 }
 
+// mediaPage is the media card's two-level shape: the player page only chooses
+// what the card and label display.
+type mediaPage int
+
+const (
+	mediaMainPage mediaPage = iota
+	mediaPlayersPage
+)
+
 // mediaCard renders the media menu from the selected player. The card is
 // display, seek and transport only: it draws the player's own metadata, cover
 // and position and never invents a track.
@@ -140,15 +155,17 @@ func (c mediaCard) build(position mediaPosition, art *image.NRGBA, now time.Time
 	items := []menu.Item{
 		{ID: "media:gap:top", Spacer: true, Height: theme.MediaMenuTopPadding},
 		{
-			ID:      mediaTitleID,
-			Track:   true,
-			Label:   title,
-			Detail:  artists,
-			Album:   strings.TrimSpace(track.Album),
-			Art:     art,
-			ArtSize: theme.MediaArtSize,
-			Height:  theme.MediaTrackRow,
-			Static:  true,
+			ID:         mediaTitleID,
+			Track:      true,
+			Label:      title,
+			Detail:     artists,
+			Album:      strings.TrimSpace(track.Album),
+			Art:        art,
+			ArtSize:    theme.MediaArtSize,
+			CornerID:   mediaPlayersID,
+			CornerIcon: mediaPlayerPickerIcon,
+			Height:     theme.MediaTrackRow,
+			Static:     true,
 		},
 	}
 	position.length = track.Length
@@ -179,6 +196,53 @@ func (c mediaCard) build(position mediaPosition, art *image.NRGBA, now time.Time
 	})
 	items = append(items, menu.Item{ID: "media:gap:bottom", Spacer: true, Height: theme.MediaMenuBottomPadding})
 	return menu.Header{}, items
+}
+
+// mediaTrackChanged reports whether the card's content moved to another
+// track, so the old position and cover are discarded before the next build.
+func mediaTrackChanged(previous, current mpris.NowPlaying) bool {
+	return previous.Title != current.Title || previous.Length != current.Length ||
+		previous.ArtURL != current.ArtURL || previous.TrackID != current.TrackID ||
+		previous.Album != current.Album || len(previous.Artists) != len(current.Artists)
+}
+
+// mediaPlayerRows is the picker page: a back row, a "players" label and one
+// row per displayable player, with the player the bar currently shows marked.
+// Paused players are included; selecting a row only changes what is displayed.
+func mediaPlayerRows(players []mpris.Player) []menu.Item {
+	// The back chevron is icon-only; the whole 36 px row is the hit box. The
+	// 10.4b pass will bring this pattern to the audio device pickers.
+	items := []menu.Item{
+		{ID: mediaBackID, Icon: mediaBackIcon, LargeIcon: true, Height: theme.VolumePickerRowHeight, KeepOpen: true},
+	}
+	if len(players) == 0 {
+		return append(items, menu.Item{
+			ID:       "media:players:none",
+			Label:    "no players",
+			Height:   theme.VolumePickerRowHeight,
+			Disabled: true,
+		})
+	}
+	for _, player := range players {
+		label := strings.TrimSpace(player.Identity)
+		if label == "" {
+			label = player.Key
+		}
+		status := "paused"
+		if player.Playing {
+			status = "playing"
+		}
+		items = append(items, menu.Item{
+			ID:       mediaPlayerIDPrefix + player.Key,
+			Label:    label,
+			Trailing: status,
+			Check:    true,
+			ToggleOn: player.Selected,
+			Height:   theme.VolumePickerRowHeight,
+			KeepOpen: true,
+		})
+	}
+	return items
 }
 
 // errNoMediaLength disables seeking when the player publishes no length.

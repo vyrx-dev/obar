@@ -28,6 +28,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/nixupdate"
 	"github.com/vyrx-dev/obar/internal/powerprofile"
 	"github.com/vyrx-dev/obar/internal/render"
+	"github.com/vyrx-dev/obar/internal/settings"
 	"github.com/vyrx-dev/obar/internal/system"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/tray"
@@ -263,6 +264,11 @@ func main() {
 	defer networkClient.Close()
 	mediaClient := mpris.New()
 	defer mediaClient.Close()
+	if values, err := settings.Load(); err != nil {
+		log.Printf("obar: media player setting: %v", err)
+	} else if values.MediaPlayer != "" {
+		mediaClient.Select(values.MediaPlayer)
+	}
 	trayClient := tray.New(*trayShowPassive)
 	defer trayClient.Close()
 
@@ -339,6 +345,8 @@ func main() {
 	menuCloses := make(chan struct{}, 4)
 	mediaCommands := make(chan mediaCommand, 4)
 	mediaSeeks := make(chan int, 4)
+	mediaPages := make(chan mediaPage, 4)
+	mediaPlayerChoices := make(chan string, 4)
 	type mediaPositionResult struct {
 		generation uint64
 		position   time.Duration
@@ -431,6 +439,9 @@ func main() {
 	var mediaPositionGeneration uint64
 	var mediaArt *image.NRGBA
 	var mediaArtURL string
+	var mediaCurrentPage = mediaMainPage
+	var mediaPendingMain bool
+	var mediaSettingFailureOnce sync.Once
 	artLoader := artwork.NewLoader()
 	mediaActionResults := make(chan error, 4)
 
@@ -485,6 +496,7 @@ func main() {
 		mediaPositionState = mediaPosition{}
 		mediaTrack = mpris.NowPlaying{}
 		mediaArt, mediaArtURL = nil, ""
+		mediaCurrentPage, mediaPendingMain = mediaMainPage, false
 		artLoader.Release()
 		if m != nil {
 			m.Close()
@@ -733,6 +745,11 @@ func main() {
 		if mediaMenu == nil || !mediaMenu.IsOpen() || mediaMenuBar == nil {
 			return
 		}
+		if mediaCurrentPage == mediaPlayersPage {
+			// A position or art result must not replace the open picker.
+			mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players()))
+			return
+		}
 		track, ok := mediaClient.NowPlaying()
 		if !ok {
 			// The player stopped or exited while the card was open.
@@ -741,9 +758,7 @@ func main() {
 		}
 		previous := mediaTrack
 		mediaTrack = track
-		if previous.Title != track.Title || previous.Length != track.Length ||
-			previous.ArtURL != track.ArtURL || previous.TrackID != track.TrackID ||
-			previous.Album != track.Album || len(previous.Artists) != len(track.Artists) {
+		if mediaTrackChanged(previous, track) {
 			// A new track makes the old sample meaningless; the position read
 			// that follows this refresh fills the bar in.
 			mediaPositionState = mediaPosition{length: track.Length, playing: track.Playing}
@@ -760,7 +775,50 @@ func main() {
 		header, items := media.build(mediaPositionState, mediaArt, time.Now())
 		mediaMenu.SetItems(header, items)
 	}
+	showMediaPage := func(page mediaPage) {
+		if mediaMenu == nil || !mediaMenu.IsOpen() || mediaMenuBar == nil {
+			return
+		}
+		mediaCurrentPage = page
+		mediaMenu.ResetScroll()
+		if page == mediaPlayersPage {
+			mediaMenu.SetPage(menu.Header{}, mediaPlayerRows(mediaClient.Players()), theme.MediaMenuWidth)
+			return
+		}
+		track, ok := mediaClient.NowPlaying()
+		if !ok {
+			closeMediaMenu()
+			return
+		}
+		if mediaTrackChanged(mediaTrack, track) {
+			mediaTrack = track
+			mediaPositionState = mediaPosition{length: track.Length, playing: track.Playing}
+			requestMediaArt(track, mediaMenuBar.Scale())
+		}
+		header, items := media.build(mediaPositionState, mediaArt, time.Now())
+		mediaMenu.SetPage(header, items, theme.MediaMenuWidth)
+	}
 	handleMediaSelect := func(item menu.Item) {
+		switch {
+		case item.ID == mediaPlayersID:
+			select {
+			case mediaPages <- mediaPlayersPage:
+			default:
+			}
+			return
+		case item.ID == mediaBackID:
+			select {
+			case mediaPages <- mediaMainPage:
+			default:
+			}
+			return
+		case strings.HasPrefix(item.ID, mediaPlayerIDPrefix):
+			select {
+			case mediaPlayerChoices <- strings.TrimPrefix(item.ID, mediaPlayerIDPrefix):
+			default:
+			}
+			return
+		}
 		command, ok := mediaCommandForID(item.ID)
 		if !ok {
 			return
@@ -805,6 +863,7 @@ func main() {
 			m.SetSeekHandler(handleMediaSeek)
 			mediaMenus[b] = m
 		}
+		mediaCurrentPage = mediaMainPage
 		mediaTrack = track
 		mediaPositionState = mediaPosition{length: track.Length, playing: track.Playing}
 		requestMediaArt(track, b.Scale())
@@ -1312,8 +1371,21 @@ func main() {
 		case <-mediaClient.Updates():
 			invalidateAll()
 			if mediaMenu != nil {
-				refreshMediaMenu()
+				if mediaCurrentPage == mediaPlayersPage {
+					mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players()))
+				} else {
+					refreshMediaMenu()
+				}
 				requestMediaPosition()
+			}
+		case <-mediaClient.Reselections():
+			invalidateAll()
+			if mediaPendingMain {
+				mediaPendingMain = false
+				showMediaPage(mediaMainPage)
+			}
+			if mediaMenu != nil && mediaMenu.IsOpen() && mediaCurrentPage == mediaPlayersPage {
+				mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players()))
 			}
 		case <-trayClient.Updates():
 			invalidateAll()
@@ -1510,6 +1582,19 @@ func main() {
 			go func(command mediaCommand) {
 				mediaActionResults <- runMediaCommand(media.media, command)
 			}(command)
+		case page := <-mediaPages:
+			showMediaPage(page)
+		case key := <-mediaPlayerChoices:
+			if mediaMenu == nil || !mediaMenu.IsOpen() {
+				continue
+			}
+			if err := settings.SaveMediaPlayer(key); err != nil {
+				mediaSettingFailureOnce.Do(func() {
+					log.Printf("obar: media player setting: %v", err)
+				})
+			}
+			mediaClient.Select(key)
+			mediaPendingMain = true
 		case err := <-mediaActionResults:
 			if err != nil && !errors.Is(err, mpris.ErrNoPlayer) {
 				log.Printf("obar: media: %v", err)

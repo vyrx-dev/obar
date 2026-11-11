@@ -137,6 +137,7 @@ type fakePlayer struct {
 	artists        []string
 	title          string
 	album          string
+	identity       string
 	artURL         string
 	trackID        string
 	lengthMicros   int64
@@ -181,6 +182,9 @@ func startFakePlayer(t *testing.T, name, status string, artists []string, title 
 func (f *fakePlayer) GetAll(interfaceName string) (map[string]dbus.Variant, *dbus.Error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if interfaceName == rootInterface {
+		return map[string]dbus.Variant{"Identity": dbus.MakeVariant(f.identity)}, nil
+	}
 	if interfaceName != playerInterface {
 		return map[string]dbus.Variant{}, nil
 	}
@@ -381,6 +385,70 @@ func TestNowPlayingPositionAndControlsOnPrivateBus(t *testing.T) {
 	if got := fake.called(); !slices.Equal(got, want) {
 		t.Fatalf("player calls = %v, want %v", got, want)
 	}
+}
+
+func TestManualPlayerSelectionOnPrivateBus(t *testing.T) {
+	startPrivateSessionBus(t)
+
+	brave := startFakePlayer(t, "org.mpris.MediaPlayer2.brave.instance3048", "Playing", []string{"Studio Gek"}, "anime amvs")
+	brave.mu.Lock()
+	brave.identity = "Brave"
+	brave.mu.Unlock()
+	mpd := startFakePlayer(t, "org.mpris.MediaPlayer2.mpd", "Paused", []string{"kensuke ushio"}, "Bomb")
+	mpd.mu.Lock()
+	mpd.identity = "mpd"
+	mpd.mu.Unlock()
+
+	client := New()
+	t.Cleanup(client.Close)
+	waitForState(t, client, State{Text: "Studio Gek • anime amvs", Visible: true})
+
+	players := client.Players()
+	if len(players) != 2 {
+		t.Fatalf("Players() = %+v, want Brave and mpd", players)
+	}
+	if players[0].Identity != "Brave" || !players[0].Playing || !players[0].Selected {
+		t.Fatalf("brave row = %+v", players[0])
+	}
+	if players[1].Key != "mpd" || !players[1].Paused || players[1].Selected {
+		t.Fatalf("mpd row = %+v", players[1])
+	}
+
+	// Selecting a paused player shows it without touching playback.
+	client.Select("mpd")
+	waitForState(t, client, State{Text: "kensuke ushio • Bomb", Paused: true, Visible: true})
+	select {
+	case <-client.Reselections():
+	case <-time.After(2 * time.Second):
+		t.Fatal("Select did not signal a reselection")
+	}
+	if calls := append(brave.called(), mpd.called()...); len(calls) != 0 {
+		t.Fatalf("selecting a player called %v, want no playback call", calls)
+	}
+	for _, player := range client.Players() {
+		if player.Key == "mpd" && !player.Selected {
+			t.Fatalf("mpd row is not selected: %+v", player)
+		}
+		if player.Key == "brave" && player.Selected {
+			t.Fatalf("brave row stayed selected: %+v", player)
+		}
+	}
+
+	// The manual player disappears: the automatic rule takes over, but the
+	// stored key survives.
+	mpd.conn.Close()
+	waitForState(t, client, State{Text: "Studio Gek • anime amvs", Visible: true})
+	if client.Preferred() != "mpd" {
+		t.Fatalf("Preferred() = %q after the player left, want mpd", client.Preferred())
+	}
+
+	// The same player returns under a new bus name with the same key, and the
+	// manual choice wins again.
+	restarted := startFakePlayer(t, "org.mpris.MediaPlayer2.mpd", "Playing", []string{"kensuke ushio"}, "Bomb")
+	restarted.mu.Lock()
+	restarted.identity = "mpd"
+	restarted.mu.Unlock()
+	waitForState(t, client, State{Text: "kensuke ushio • Bomb", Visible: true})
 }
 
 func TestControlsWithoutPlayerReturnErrNoPlayer(t *testing.T) {

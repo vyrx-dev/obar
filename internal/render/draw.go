@@ -130,9 +130,17 @@ func (c *Canvas) FillRoundRect(x, y, w, h, radius int32, col color.RGBA) {
 
 // FillRoundRectCorners paints a rectangle whose four corners may differ. The
 // media card uses it to keep the bar-side corners square so the card meets the
-// bar with no see-through notch.
+// bar with no see-through notch. Edge pixels are 4x4 supersampled so the curve
+// is smooth at 1x instead of stepping one integer row at a time.
 func (c *Canvas) FillRoundRectCorners(x, y, w, h, topLeft, topRight, bottomRight, bottomLeft int32, col color.RGBA) {
-	if w <= 0 || h <= 0 {
+	c.FillRoundRectSegment(x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, x, y, w, h, col)
+}
+
+// FillRoundRectSegment paints the intersection of clipX/clipY/clipW/clipH with
+// a per-corner rounded rectangle. Rows and highlights use it so a square row
+// background can never paint over the card's rounded corner.
+func (c *Canvas) FillRoundRectSegment(x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, clipX, clipY, clipW, clipH int32, col color.RGBA) {
+	if w <= 0 || h <= 0 || clipW <= 0 || clipH <= 0 {
 		return
 	}
 	limit := w / 2
@@ -143,15 +151,128 @@ func (c *Canvas) FillRoundRectCorners(x, y, w, h, topLeft, topRight, bottomRight
 	topRight = clampRadius(topRight, limit)
 	bottomRight = clampRadius(bottomRight, limit)
 	bottomLeft = clampRadius(bottomLeft, limit)
-	if topLeft == 0 && topRight == 0 && bottomRight == 0 && bottomLeft == 0 {
-		c.FillRect(x, y, w, h, col)
+
+	clipLeft := clampInt32(clipX, 0, c.W)
+	clipRight := clampInt32(clipX+clipW, 0, c.W)
+	clipTop := clampInt32(clipY, 0, c.H)
+	clipBottom := clampInt32(clipY+clipH, 0, c.H)
+	if clipLeft >= clipRight || clipTop >= clipBottom {
 		return
 	}
+
 	for row := int32(0); row < h; row++ {
-		left := cornerInset(row, h, topLeft, bottomLeft)
-		right := cornerInset(row, h, topRight, bottomRight)
-		c.FillRect(x+left, y+row, w-left-right, 1, col)
+		py := y + row
+		if py < clipTop || py >= clipBottom {
+			continue
+		}
+		leftActive := (topLeft > 0 && row < topLeft) || (bottomLeft > 0 && row >= h-bottomLeft)
+		rightActive := (topRight > 0 && row < topRight) || (bottomRight > 0 && row >= h-bottomRight)
+		if !leftActive && !rightActive {
+			left := clampInt32(x, clipLeft, clipRight)
+			right := clampInt32(x+w, clipLeft, clipRight)
+			if right > left {
+				c.FillRect(left, py, right-left, 1, col)
+			}
+			continue
+		}
+
+		// The widest part of a corner row is at its bottom for a top corner and
+		// at its top for a bottom corner, so sample from the innermost edge and
+		// fill the middle solid.
+		leftInner, rightInner := int32(0), w
+		if leftActive {
+			topInset := cornerInset(row, h, topLeft, bottomLeft)
+			bottomInset := cornerInset(row+1, h, topLeft, bottomLeft)
+			// The row spans from the widest to the narrowest inset, so the
+			// solid middle starts after the larger (narrower) inset and every
+			// pixel in the boundary band is sampled.
+			if bottomInset > topInset {
+				leftInner = bottomInset
+			} else {
+				leftInner = topInset
+			}
+		}
+		if rightActive {
+			topInset := cornerInset(row, h, topRight, bottomRight)
+			bottomInset := cornerInset(row+1, h, topRight, bottomRight)
+			if bottomInset > topInset {
+				rightInner = w - bottomInset
+			} else {
+				rightInner = w - topInset
+			}
+		}
+
+		middleLeft := clampInt32(x+leftInner, clipLeft, clipRight)
+		middleRight := clampInt32(x+rightInner, clipLeft, clipRight)
+		if middleRight > middleLeft {
+			c.FillRect(middleLeft, py, middleRight-middleLeft, 1, col)
+		}
+		if leftActive {
+			sampleLeft := clampInt32(x, clipLeft, clipRight)
+			sampleRight := clampInt32(x+leftInner+1, clipLeft, clipRight)
+			for px := sampleLeft; px < sampleRight; px++ {
+				c.fillCornerPixel(px, py, x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, col)
+			}
+		}
+		if rightActive {
+			sampleLeft := clampInt32(x+rightInner-1, clipLeft, clipRight)
+			sampleRight := clampInt32(x+w, clipLeft, clipRight)
+			for px := sampleLeft; px < sampleRight; px++ {
+				c.fillCornerPixel(px, py, x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, col)
+			}
+		}
 	}
+}
+
+// fillCornerPixel blends one supersampled rounded-rect edge pixel. Pixels fully
+// inside get the full colour; outside pixels are skipped.
+func (c *Canvas) fillCornerPixel(px, py, x, y, w, h, topLeft, topRight, bottomRight, bottomLeft int32, col color.RGBA) {
+	inside := 0
+	for sy := 0; sy < 4; sy++ {
+		for sx := 0; sx < 4; sx++ {
+			fx := float64(px-x) + (float64(sx)+0.5)/4
+			fy := float64(py-y) + (float64(sy)+0.5)/4
+			if roundRectContains(fx, fy, float64(w), float64(h),
+				float64(topLeft), float64(topRight), float64(bottomRight), float64(bottomLeft)) {
+				inside++
+			}
+		}
+	}
+	if inside == 0 {
+		return
+	}
+	if inside == 16 {
+		c.FillRect(px, py, 1, 1, col)
+		return
+	}
+	coverage := color.RGBA{R: col.R, G: col.G, B: col.B, A: uint8(uint32(col.A) * uint32(inside) / 16)}
+	c.blendPixel(px, py, coverage)
+}
+
+// roundRectContains reports whether the point lies inside a per-corner rounded
+// rectangle. The point is relative to the rectangle's top-left corner.
+func roundRectContains(px, py, w, h, topLeft, topRight, bottomRight, bottomLeft float64) bool {
+	if px < 0 || py < 0 || px >= w || py >= h {
+		return false
+	}
+	var centreX, centreY, radius float64
+	switch {
+	case px < topLeft && py < topLeft:
+		centreX, centreY, radius = topLeft, topLeft, topLeft
+	case px >= w-topRight && py < topRight:
+		centreX, centreY, radius = w-topRight, topRight, topRight
+	case px >= w-bottomRight && py >= h-bottomRight:
+		centreX, centreY, radius = w-bottomRight, h-bottomRight, bottomRight
+	case px < bottomLeft && py >= h-bottomLeft:
+		centreX, centreY, radius = bottomLeft, h-bottomLeft, bottomLeft
+	default:
+		return true
+	}
+	if radius <= 0 {
+		return true
+	}
+	dx, dy := px-centreX, py-centreY
+	return dx*dx+dy*dy <= radius*radius
 }
 
 func clampRadius(radius, limit int32) int32 {

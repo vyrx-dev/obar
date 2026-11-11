@@ -174,6 +174,36 @@ func TestProgressFromXClamps(t *testing.T) {
 	}
 }
 
+func TestTrackCornerButtonIsTheOnlyExtraHit(t *testing.T) {
+	item := Item{
+		ID:         "media:title",
+		Track:      true,
+		Label:      "track",
+		CornerID:   "media:players",
+		CornerIcon: '\U000F02CB',
+		Height:     theme.MediaTrackRow,
+	}
+	m := mediaTestMenu([]Item{item})
+	left, size := cornerButton(theme.MediaMenuWidth)
+
+	got, ok := m.itemAtLocked(left+size/2, size/2)
+	if !ok || got.ID != "media:players" || !got.Corner || !got.KeepOpen {
+		t.Fatalf("corner hit = %+v (ok=%v)", got, ok)
+	}
+	if !m.cornerHoverAtLocked(left+size/2, size/2) {
+		t.Fatal("corner hover was not reported")
+	}
+	if m.cornerHoverAtLocked(left-1, size/2) {
+		t.Fatal("the corner hover leaked outside the button")
+	}
+	if _, ok := m.itemAtLocked(left+size/2, size+2); ok {
+		t.Fatal("the corner button accepted a click below its box")
+	}
+	if _, ok := m.itemAtLocked(theme.MediaMenuWidth/2, 20); ok {
+		t.Fatal("the track text accepted a click")
+	}
+}
+
 func TestCenteredLeftSettlesInTheMiddle(t *testing.T) {
 	if got := centeredLeft(1920, theme.MediaMenuWidth); got != 730 {
 		t.Fatalf("centeredLeft(1920, 460) = %d, want 730", got)

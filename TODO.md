@@ -26,6 +26,9 @@
     - [x] cover art from `mpris:artUrl` through `internal/artwork` (local file/data only; remote http(s) deferred for its 4.9 MB binary cost)
     - [x] seek on click/drag/release with `SetPosition` and a relative `Seek` fallback; clamp to `mpris:length`
     - [x] one popup, Escape/outside/second-click close, close on player exit or stop, no empty card and no closed-card timer
+    - [x] top-right headphones button opens a player page with every showable player, status and the current check; paused players included; Back returns to the card
+    - [x] manual selection wins over automatic selection, falls back when that player leaves and returns when it reappears; no playback call on selection
+    - [x] `settings.mediaPlayer` in `layout.json`, read at startup and written on a settled choice through a temp file plus rename, preserving unknown keys
   - [ ] 10.4b Shared menu design-system pass: apply one radius/padding/row/hover/motion token set to Wi-Fi, audio, battery, tray and media; screenshot every menu; no per-menu one-offs
   - [ ] 10.4b Shared menu design-system pass (design: `docs/decisions/0011-bar-surface-and-transparency.md`, research: `docs/research/bar-colors.md`): apply one radius/padding/row/hover/motion token set to Wi-Fi, audio, battery, tray and media; screenshot every menu; no per-menu one-offs
     - Media/Tide aesthetic everywhere: the 10.4 media card is the reference, so every existing menu is brought to the same hierarchy, spacing rhythm, radius and motion, and where Tide has no equivalent the language is adapted rather than replaced; UI/UX only, so no button, action, row, label, value, order or functionality changes
