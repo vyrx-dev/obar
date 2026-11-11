@@ -219,6 +219,21 @@ func New(
 	return menu
 }
 
+// ResetScroll returns the card to the top of its list. A page change uses it
+// so a submenu never opens at the previous page's offset.
+func (m *Menu) ResetScroll() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.destroyed {
+		return
+	}
+	m.scroll = 0
+	m.publishDrawStateLocked()
+	if m.popup != nil {
+		m.popup.Invalidate()
+	}
+}
+
 // SetWidth changes the card width. It is meant to be called once, before the
 // first Open.
 func (m *Menu) SetWidth(width int32) {

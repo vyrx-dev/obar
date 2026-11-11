@@ -90,8 +90,12 @@ another object path is ignored (covered by
 - **Vesktop** exposed a flat menu: `Open`, `About`, `Repair Vencord`,
   `Reset Vesktop`, a separator, `Restart`, `Quit`. It has no icons.
 - `AboutToShow(0)` returned `false` for both and did not change the layout, but
-  it is called anyway because lazy providers depend on it. It is also called
-  for a submenu just before that page is drawn.
+  it is called anyway because lazy providers depend on it. A submenu open calls
+  `AboutToShow(id)`; a `true` reply refetches that parent, and a parent with no
+  cached visible children is fetched even when the reply is `false`. The card
+  shows Back plus a disabled `loading…` row until the fetched rows arrive, so a
+  stale parent page is never shown as the submenu. A page whose parent vanished
+  on an update falls back to the root.
 - KDE Connect labels arrive with a trailing mnemonic underscore (`CMF `), so
   the decoder must strip it or the card would reserve a phantom character.
 - Icons are real and available (`icon-name` and inline `icon-data`), but the

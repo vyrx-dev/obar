@@ -148,7 +148,9 @@ func openMenuSession(target Target, report func(error)) (*MenuSession, error) {
 // return false from AboutToShow without changing the tree, but lazy providers
 // use it to populate the layout, so it is always called.
 func (s *MenuSession) load() error {
-	_ = s.aboutToShow(dbusMenuDefaultRoot)
+	// The root read below returns everything, so the needUpdate reply only
+	// matters for a lazy provider that fills the tree from AboutToShow.
+	_, _ = s.aboutToShow(dbusMenuDefaultRoot)
 	revision, tree, err := s.getLayout(dbusMenuDefaultRoot)
 	if err != nil {
 		return fmt.Errorf("dbusmenu GetLayout: %w", err)
@@ -232,13 +234,44 @@ func (s *MenuSession) Updates() <-chan struct{} { return s.updates }
 // stop without a timer.
 func (s *MenuSession) Finished() <-chan struct{} { return s.done }
 
-// AboutToShow lets a lazy provider populate a submenu before it is drawn. The
-// call runs on the watch goroutine, so a slow provider cannot block input.
-func (s *MenuSession) AboutToShow(id int32) {
+// ShowSubmenu prepares id as a submenu page. It reports whether the cached
+// tree already has visible children for it; the caller shows a loading row
+// when it does not. Either way the watch goroutine calls AboutToShow and, when
+// the reply asks for an update or no children are cached, refetches that
+// parent's layout and fires Updates. A slow provider therefore never blocks
+// the Wayland loop and the parent page is never presented as the submenu.
+func (s *MenuSession) ShowSubmenu(id int32) bool {
+	s.mu.Lock()
+	cached := len(s.itemsLocked(id)) > 0
+	s.mu.Unlock()
 	select {
 	case s.shows <- id:
 	default:
 	}
+	return cached
+}
+
+// Page returns the visible children of the page at path, where an empty path is
+// the root page. It reports false when the current parent no longer exists, so
+// the caller can fall back to the root.
+func (s *MenuSession) Page(path []int32) ([]MenuItem, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	parent := s.rootIDLocked()
+	if len(path) > 0 {
+		parent = path[len(path)-1]
+		if s.tree == nil || s.tree.nodes[parent] == nil {
+			return nil, false
+		}
+	}
+	return s.itemsLocked(parent), true
+}
+
+func (s *MenuSession) rootIDLocked() int32 {
+	if s.tree == nil {
+		return dbusMenuDefaultRoot
+	}
+	return s.tree.root
 }
 
 // Click sends one Event("clicked") for the node and then closes the session.
@@ -271,9 +304,7 @@ func (s *MenuSession) watch() {
 			}
 			s.handleSignal(signal)
 		case id := <-s.shows:
-			if err := s.aboutToShow(id); err != nil {
-				s.reportError(err)
-			}
+			s.prepareSubmenu(id)
 		case id := <-s.clicks:
 			if err := s.sendEvent(id); err != nil {
 				s.reportError(err)
@@ -401,11 +432,50 @@ func (s *MenuSession) reportError(err error) {
 	}
 }
 
-func (s *MenuSession) aboutToShow(id int32) error {
+func (s *MenuSession) aboutToShow(id int32) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
-	reply := s.conn.Object(s.service, s.path).CallWithContext(ctx, dbusMenuInterface+".AboutToShow", 0, id)
-	return reply.Err
+	var needUpdate bool
+	reply := s.conn.Object(s.service, s.path).CallWithContext(ctx,
+		dbusMenuInterface+".AboutToShow", 0, id)
+	if reply.Err != nil {
+		return false, reply.Err
+	}
+	if len(reply.Body) > 0 {
+		needUpdate, _ = reply.Body[0].(bool)
+	}
+	return needUpdate, nil
+}
+
+// prepareSubmenu is the lazy path: AboutToShow decides whether the provider
+// changed the tree, and a parent with no cached children is always read once.
+// It runs on the watch goroutine; the update is delivered through Updates.
+func (s *MenuSession) prepareSubmenu(id int32) {
+	needUpdate, err := s.aboutToShow(id)
+	if err != nil {
+		s.reportError(fmt.Errorf("dbusmenu AboutToShow: %w", err))
+		s.notify()
+		return
+	}
+	s.mu.Lock()
+	cached := len(s.itemsLocked(id)) > 0
+	s.mu.Unlock()
+	if !needUpdate && cached {
+		return
+	}
+	revision, subtree, err := s.getLayout(id)
+	if err != nil {
+		s.reportError(fmt.Errorf("dbusmenu submenu: %w", err))
+		s.notify()
+		return
+	}
+	s.mu.Lock()
+	replaced := s.tree != nil && s.tree.replaceChildren(id, subtree)
+	if replaced {
+		s.revision = revision
+	}
+	s.mu.Unlock()
+	s.notify()
 }
 
 func (s *MenuSession) getLayout(parent int32) (uint32, *menuTree, error) {

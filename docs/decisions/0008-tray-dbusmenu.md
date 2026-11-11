@@ -27,6 +27,13 @@ morph and behaviour as the Wi-Fi and battery cards.
   invalidated properties with `GetGroupProperties`. All reads happen on the
   session's watch goroutine, never on the Wayland dispatch path, with 2 s
   per-call timeouts.
+- **Lazy submenus load before the page is presented.** Opening a submenu calls
+  `AboutToShow(id)`; when its `needUpdate` reply is true, or the parent has no
+  cached visible children, the watch goroutine fetches that parent's layout and
+  splices it in before firing an update. The card shows the inline Back row plus
+  a disabled `loading…` row until then, so the parent rows are never presented
+  as the submenu. A page whose parent disappears on an update falls back to the
+  root; a card with no rows at all closes.
 - **Submenus stay in one card.** The generic menu gains separator rows, check
   and radio glyphs, a submenu chevron and a Back row; `main` keeps a stack of
   node IDs and calls `SetItems` for a child page. The card height changes in

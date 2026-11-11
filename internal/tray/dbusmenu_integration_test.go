@@ -78,12 +78,24 @@ type fakeMenu struct {
 	failLayout int
 	aboutShows int
 	groupCalls int
+	lazy       map[int32][]*fakeMenuNode
 	events     []menuEvent
 }
 
 func (m *fakeMenu) setRoot(node *fakeMenuNode) {
 	m.mu.Lock()
 	m.root = node
+	m.mu.Unlock()
+}
+
+// setLazy makes AboutToShow(id) populate children and report needUpdate, the
+// way a provider that builds a submenu on demand behaves.
+func (m *fakeMenu) setLazy(id int32, children []*fakeMenuNode) {
+	m.mu.Lock()
+	if m.lazy == nil {
+		m.lazy = make(map[int32][]*fakeMenuNode)
+	}
+	m.lazy[id] = children
 	m.mu.Unlock()
 }
 
@@ -148,8 +160,15 @@ func (m *fakeMenu) emitPropertiesUpdated(changed []wireMenuProperty, invalidated
 func (m *fakeMenu) AboutToShow(id int32) (bool, *dbus.Error) {
 	m.mu.Lock()
 	m.aboutShows++
+	children, lazy := m.lazy[id]
+	if lazy {
+		delete(m.lazy, id)
+		if node := m.root.find(id); node != nil {
+			node.children = children
+		}
+	}
 	m.mu.Unlock()
-	return false, nil
+	return lazy, nil
 }
 
 func (m *fakeMenu) GetLayout(parent int32, depth int32, names []string) (uint32, wireMenuNode, *dbus.Error) {
@@ -195,7 +214,7 @@ func (m *fakeMenu) Event(id int32, event string, data dbus.Variant, timestamp ui
 func startFakeItemWithMenu(t *testing.T, name string) (*fakeItem, *fakeMenu) {
 	t.Helper()
 	item := startFakeItem(t, name, testItemPath)
-	menu := &fakeMenu{conn: item.conn, root: &fakeMenuNode{id: 0}}
+	menu := &fakeMenu{conn: item.conn, root: &fakeMenuNode{id: 0}, lazy: make(map[int32][]*fakeMenuNode)}
 	if err := item.conn.Export(menu, testMenuPath, dbusMenuInterface); err != nil {
 		t.Fatalf("export fake menu: %v", err)
 	}
@@ -510,5 +529,98 @@ func TestDBusMenuScopedSignalsIgnoreOtherSenders(t *testing.T) {
 	case <-session.Updates():
 		t.Fatal("unrelated sender changed the menu")
 	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+func TestDBusMenuLazySubmenuRefetchesAfterAboutToShow(t *testing.T) {
+	startPrivateSessionBus(t)
+	client := New()
+	t.Cleanup(client.Close)
+	waitFor(t, "watcher role", func() bool { return client.currentRole() == roleWatcher })
+
+	item, menu := startFakeItemWithMenu(t, "org.kde.StatusNotifierItem-lazy")
+	menu.setRoot(&fakeMenuNode{id: 0, children: []*fakeMenuNode{
+		{id: 20, props: map[string]dbus.Variant{
+			"label":            dbus.MakeVariant("CMF"),
+			"children-display": dbus.MakeVariant("submenu"),
+		}},
+	}})
+	menu.setLazy(20, []*fakeMenuNode{{id: 21, props: menuLabel("built on demand")}})
+	item.register(t)
+	waitFor(t, "one item", func() bool { return len(client.Entries(1)) == 1 })
+
+	session := client.OpenMenu(client.Entries(1)[0].Target, 0, 0, nil)
+	if session == nil {
+		t.Fatal("OpenMenu returned nil")
+	}
+	t.Cleanup(session.Close)
+	if got := len(session.Items(20)); got != 0 {
+		t.Fatalf("lazy submenu had %d cached rows", got)
+	}
+
+	// No cached children: the caller must show a loading row, then the fetched
+	// children arrive through Updates.
+	if cached := session.ShowSubmenu(20); cached {
+		t.Fatal("ShowSubmenu reported cached children for an empty parent")
+	}
+	waitSessionUpdate(t, session)
+	children := session.Items(20)
+	if len(children) != 1 || children[0].Label != "built on demand" {
+		t.Fatalf("lazy children = %+v", children)
+	}
+
+	// Cached children plus needUpdate=true must refresh in place.
+	menu.setLazy(20, []*fakeMenuNode{{id: 21, props: menuLabel("rebuilt")}})
+	if cached := session.ShowSubmenu(20); !cached {
+		t.Fatal("ShowSubmenu did not report the cached children")
+	}
+	waitSessionUpdate(t, session)
+	children = session.Items(20)
+	if len(children) != 1 || children[0].Label != "rebuilt" {
+		t.Fatalf("refreshed children = %+v", children)
+	}
+	if got := menu.aboutToShowCount(); got != 3 {
+		t.Fatalf("AboutToShow called %d times, want root + two submenu prepares", got)
+	}
+}
+
+func TestDBusMenuPageReportsAVanishedParent(t *testing.T) {
+	startPrivateSessionBus(t)
+	client := New()
+	t.Cleanup(client.Close)
+	waitFor(t, "watcher role", func() bool { return client.currentRole() == roleWatcher })
+
+	item, menu := startFakeItemWithMenu(t, "org.kde.StatusNotifierItem-page")
+	menu.setRoot(&fakeMenuNode{id: 0, children: []*fakeMenuNode{
+		{id: 20, props: map[string]dbus.Variant{
+			"label":            dbus.MakeVariant("CMF"),
+			"children-display": dbus.MakeVariant("submenu"),
+		}, children: []*fakeMenuNode{{id: 21, props: menuLabel("child")}}},
+	}})
+	item.register(t)
+	waitFor(t, "one item", func() bool { return len(client.Entries(1)) == 1 })
+
+	session := client.OpenMenu(client.Entries(1)[0].Target, 0, 0, nil)
+	if session == nil {
+		t.Fatal("OpenMenu returned nil")
+	}
+	t.Cleanup(session.Close)
+	if children, ok := session.Page([]int32{20}); !ok || len(children) != 1 {
+		t.Fatalf("Page(20) = (%+v, %v)", children, ok)
+	}
+
+	// The app removes the submenu: a page still pointing at it must report a
+	// vanished parent so the caller can fall back to the root.
+	menu.setRoot(&fakeMenuNode{id: 0, children: []*fakeMenuNode{
+		{id: 15, props: menuLabel("Open app")},
+	}})
+	menu.setRevision(2)
+	menu.emitLayoutUpdated(2, 0)
+	waitSessionUpdate(t, session)
+	if children, ok := session.Page([]int32{20}); ok || children != nil {
+		t.Fatalf("Page(20) after removal = (%+v, %v)", children, ok)
+	}
+	if children, ok := session.Page(nil); !ok || len(children) != 1 || children[0].Label != "Open app" {
+		t.Fatalf("root page after removal = (%+v, %v)", children, ok)
 	}
 }
