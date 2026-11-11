@@ -158,7 +158,9 @@ const trayMenuBackID = "menu:back"
 
 // onlyDismissedCard reports whether an empty-background press only closed an
 // open card. Such a press is consumed so it cannot also arm a bar drag.
-func onlyDismissedCard(battery, wifi, tray bool) bool { return battery || wifi || tray }
+func onlyDismissedCard(battery, wifi, tray, volume bool) bool {
+	return battery || wifi || tray || volume
+}
 
 // trayMenuRows maps one dbusmenu level onto generic rows. nested adds the
 // inline Back row at the top of a submenu page. loading draws a disabled wait
@@ -276,6 +278,7 @@ func main() {
 	batteryMenus := make(map[*bar.Bar]*menu.Menu)
 	wifiMenus := make(map[*bar.Bar]*menu.Menu)
 	trayMenus := make(map[*bar.Bar]*menu.Menu)
+	volumeMenus := make(map[*bar.Bar]*menu.Menu)
 
 	type clickTarget int
 	const (
@@ -390,6 +393,12 @@ func main() {
 	var trayMenuLoading bool
 	var trayOpenGeneration uint64
 
+	var volumeMenu *menu.Menu
+	var volumeMenuBar *bar.Bar
+	var volumePage volumePage
+	volume := volumeCard{audio: audioClient}
+	volumeChoices := make(chan volumeAction, 4)
+
 	stopWiFiSession := func() {
 		wifiGeneration++
 		if wifiSession != nil {
@@ -424,11 +433,27 @@ func main() {
 			session.Close()
 		}
 	}
+	closeVolumeMenu := func() {
+		m := volumeMenu
+		volumeMenu, volumeMenuBar = nil, nil
+		volumePage = volumeMainPage
+		audioClient.WatchCard(false)
+		if m != nil {
+			m.Close()
+		}
+	}
 	closeMenus := func() {
 		menuEpoch.Add(1)
+		// A card opened while a power-profile read is in flight cancels that
+		// read, so a late result cannot open a second battery card.
+		if batteryPending != nil {
+			batteryPending = nil
+			batteryRequest++
+		}
 		closeBatteryMenu()
 		closeWiFiMenu()
 		closeTrayMenu()
+		closeVolumeMenu()
 	}
 	startWiFiSession := func() {
 		stopWiFiSession()
@@ -502,6 +527,7 @@ func main() {
 		if bars[b.Output()] != b {
 			return
 		}
+		closeMenus()
 		menuEpoch.Add(1)
 		m := wifiMenus[b]
 		if m == nil {
@@ -539,6 +565,78 @@ func main() {
 		}
 		closeMenus()
 		openWiFiMenu(b)
+	}
+	openVolumeMenu := func(b *bar.Bar) {
+		if bars[b.Output()] != b {
+			return
+		}
+		// One popup only; this is the guard even if a caller forgot.
+		closeMenus()
+		m := volumeMenus[b]
+		if m == nil {
+			card := volume
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+				func(item menu.Item) {
+					action := card.resolve(item)
+					switch action.kind {
+					case volumeActionMuteOutput:
+						audioClient.ToggleMute()
+					case volumeActionMuteInput:
+						audioClient.ToggleSourceMute()
+					case volumeActionStreamMute:
+						audioClient.SetStreamMute(action.stream, action.streamMuted)
+					case volumeActionPage, volumeActionDevice:
+						select {
+						case volumeChoices <- action:
+						default:
+						}
+					}
+				},
+				func() {
+					// The card closed itself; the main loop drops its
+					// reference and stops device watching on the next
+					// iteration.
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.VolumeMenuWidth)
+			m.SetIconColumn(theme.VolumeIconColumn)
+			m.SetQuietHover(true)
+			m.SetMaxHeight(theme.VolumeMenuMaxHeight)
+			m.SetLevelHandler(func(id string, percent int) { card.setLevel(id, percent) })
+			m.SetLevelStepHandler(func(id string, notches int) { card.stepLevel(id, notches) })
+			volumeMenus[b] = m
+		}
+		volumePage = volumeMainPage
+		m.ResetScroll()
+		header, items := volume.build(volumePage, b.Scale(), b.Faces())
+		left, width := b.VolumePopupAnchor()
+		if err := m.Open(left, width, header, items); err != nil {
+			log.Printf("obar: volume menu: %v", err)
+			m.Close()
+			return
+		}
+		volumeMenu, volumeMenuBar = m, b
+		// One device read on open, then structural pactl events while it is
+		// visible. Closing stops both.
+		audioClient.WatchCard(true)
+	}
+	refreshVolumeMenu := func() {
+		if volumeMenu == nil || !volumeMenu.IsOpen() || volumeMenuBar == nil {
+			return
+		}
+		header, items := volume.build(volumePage, volumeMenuBar.Scale(), volumeMenuBar.Faces())
+		volumeMenu.SetItems(header, items)
+	}
+	handleVolumeClick := func(b *bar.Bar) {
+		if volumeMenu != nil && volumeMenuBar == b && volumeMenu.IsOpen() {
+			closeVolumeMenu()
+			return
+		}
+		closeMenus()
+		openVolumeMenu(b)
 	}
 	buildTrayPage := func(session *tray.MenuSession, path []int32, loading bool) ([]menu.Item, bool) {
 		nodes, ok := session.Page(path)
@@ -657,10 +755,23 @@ func main() {
 			m.Destroy()
 		}
 	}
+	destroyBarVolumeMenu := func(b *bar.Bar) {
+		m := volumeMenus[b]
+		delete(volumeMenus, b)
+		if volumeMenu == m {
+			volumeMenu, volumeMenuBar = nil, nil
+			volumePage = volumeMainPage
+			audioClient.WatchCard(false)
+		}
+		if m != nil {
+			m.Destroy()
+		}
+	}
 	openBatteryMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
 			return
 		}
+		closeMenus()
 		menuEpoch.Add(1)
 		m := batteryMenus[b]
 		if m == nil {
@@ -707,17 +818,13 @@ func main() {
 		}()
 	}
 	handleBatteryClick := func(b *bar.Bar) {
-		closeTrayMenu()
-		menuEpoch.Add(1)
-		closeWiFiMenu()
 		if batteryMenu != nil && batteryMenuBar == b && batteryMenu.IsOpen() {
 			// Same battery clicked again: toggle the open menu shut.
 			closeBatteryMenu()
 			return
 		}
-		if batteryMenu != nil && batteryMenuBar != b {
-			closeBatteryMenu()
-		}
+		// One popup only: opening the battery closes volume, Wi-Fi and tray.
+		closeMenus()
 		if batteryPending == b {
 			// A second click while the first read is in flight cancels it.
 			batteryPending = nil
@@ -895,6 +1002,7 @@ func main() {
 		destroyBarMenu(b)
 		destroyBarWiFiMenu(b)
 		destroyBarTrayMenu(b)
+		destroyBarVolumeMenu(b)
 		if pointer != nil {
 			pointer.Forget(b.LayerSurface().Surface())
 		}
@@ -960,6 +1068,7 @@ func main() {
 			invalidateAll()
 		case <-audioClient.Updates():
 			invalidateAll()
+			refreshVolumeMenu()
 		case <-nixClient.Updates():
 			invalidateAll()
 		case <-systemClient.Updates():
@@ -1004,6 +1113,11 @@ func main() {
 			// subscription, so stop it unless that card is still open.
 			if wifiMenu == nil || !wifiMenu.IsOpen() {
 				stopWiFiSession()
+			}
+			if volumeMenu != nil && !volumeMenu.IsOpen() {
+				volumeMenu, volumeMenuBar = nil, nil
+				volumePage = volumeMainPage
+				audioClient.WatchCard(false)
 			}
 			if trayMenu != nil && !trayMenu.IsOpen() {
 				session := trayMenuSession
@@ -1102,6 +1216,18 @@ func main() {
 			if card != nil {
 				card.Close()
 			}
+		case action := <-volumeChoices:
+			if volumeMenu == nil || !volumeMenu.IsOpen() || volumeMenuBar == nil {
+				continue
+			}
+			if action.kind == volumeActionDevice {
+				audioClient.SetDefaultDevice(action.name, action.deviceKind)
+				volumePage = volumeMainPage
+			} else {
+				volumePage = action.page
+			}
+			header, items := volume.build(volumePage, volumeMenuBar.Scale(), volumeMenuBar.Faces())
+			volumeMenu.SetPage(header, items, volumeWidth(volumePage))
 		case event := <-pointerEvents:
 			switch event.kind {
 			case pointerPress:
@@ -1156,6 +1282,9 @@ func main() {
 						closeMenus()
 						audioClient.ToggleMute()
 					}
+					if event.button == wl.BtnLeft {
+						handleVolumeClick(event.bar)
+					}
 				case targetWiFi:
 					if event.button == wl.BtnLeft {
 						handleWiFiClick(event.bar)
@@ -1167,7 +1296,8 @@ func main() {
 						menuWasOpen := onlyDismissedCard(
 							batteryMenu != nil && batteryMenu.IsOpen(),
 							wifiMenu != nil && wifiMenu.IsOpen(),
-							trayMenu != nil && trayMenu.IsOpen())
+							trayMenu != nil && trayMenu.IsOpen(),
+							volumeMenu != nil && volumeMenu.IsOpen())
 						closeMenus()
 						if !menuWasOpen && event.bar.DragAllowed(event.x, event.y) {
 							drag.Press(event.bar, event.x, event.y, event.pressID)
@@ -1196,6 +1326,7 @@ func main() {
 						destroyBarMenu(other)
 						destroyBarWiFiMenu(other)
 						destroyBarTrayMenu(other)
+						destroyBarVolumeMenu(other)
 						other.SetPlacement(barPlacement)
 					}
 				}

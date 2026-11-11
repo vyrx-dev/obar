@@ -385,6 +385,12 @@ func (b *Bar) WiFiPopupAnchor() (left, width int32) {
 	return b.popupAnchorBox(b.wifiBox.Load())
 }
 
+// VolumePopupAnchor is the volume module's logical hit box; the slider card
+// aligns to it and morphs out of it.
+func (b *Bar) VolumePopupAnchor() (left, width int32) {
+	return b.popupAnchorBox(b.volumeBox.Load())
+}
+
 func (b *Bar) popupAnchorBox(packed int64) (left, width int32) {
 	boxLeft, boxRight := unpackBox(packed)
 	if boxRight <= boxLeft {
