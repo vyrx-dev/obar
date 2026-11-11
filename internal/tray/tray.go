@@ -62,7 +62,8 @@ type Client struct {
 	role    role
 	watcher *watcherObject
 
-	icons iconCache
+	icons       iconCache
+	showPassive bool
 
 	logMu     sync.Mutex
 	lastError string
@@ -70,14 +71,17 @@ type Client struct {
 
 // New starts following the watcher and its items. If the watcher name is free
 // this process also becomes the watcher and host. A missing session bus leaves
-// the tray empty with one log line; there is no reconnect timer.
-func New() *Client {
+// the tray empty with one log line; there is no reconnect timer. Passive items
+// are tracked but not drawn unless showPassive is set, matching Waybar's
+// show-passive-items default.
+func New(showPassive bool) *Client {
 	client := &Client{
 		items:         make(map[string]*item),
 		update:        make(chan struct{}, 1),
 		registrations: make(chan string, 128),
 		done:          make(chan struct{}),
 		icons:         newIconCache(),
+		showPassive:   showPassive,
 	}
 	if err := client.connect(); err != nil {
 		client.logFailure(err)
@@ -615,6 +619,12 @@ func (c *Client) flush(pendingAdds, pendingRefresh map[string]struct{}) {
 	}
 }
 
+// itemVisibleLocked applies the Passive rule. An empty or unknown status stays
+// visible; only the explicit SNI Passive state is hidden by default.
+func (c *Client) itemVisibleLocked(cached *item) bool {
+	return c.showPassive || cached.status != "Passive"
+}
+
 // publish signals the bar only when a drawn field changed. It is called after
 // each batch, not per signal.
 func (c *Client) publish() {
@@ -622,7 +632,9 @@ func (c *Client) publish() {
 	var builder strings.Builder
 	for _, key := range c.order {
 		cached := c.items[key]
-		if cached == nil {
+		// A hidden passive item only affects the signature when it becomes
+		// visible or invisible; its other property changes must not repaint.
+		if cached == nil || !c.itemVisibleLocked(cached) {
 			continue
 		}
 		builder.WriteString(key)
@@ -664,9 +676,11 @@ func (c *Client) Entries(scale int32) []Entry {
 	c.mu.Lock()
 	items := make([]item, 0, len(c.order))
 	for _, key := range c.order {
-		if cached := c.items[key]; cached != nil {
-			items = append(items, *cached)
+		cached := c.items[key]
+		if cached == nil || !c.itemVisibleLocked(cached) {
+			continue
 		}
+		items = append(items, *cached)
 	}
 	c.mu.Unlock()
 

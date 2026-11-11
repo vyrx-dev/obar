@@ -52,3 +52,26 @@ func TestTrayPopupAnchorFollowsTheIcon(t *testing.T) {
 		t.Fatalf("scaled anchor = (%d, %d)", left, width)
 	}
 }
+
+func TestTrayHitBoxesClearWhenNoEntryIsDrawn(t *testing.T) {
+	b := &Bar{scale: 1}
+	hits := []tray.Hit{{
+		Left: 1888, Right: 1900,
+		Target: tray.Target{Service: ":1.2266", Path: "/org/ayatana/NotificationItem/spotify_client"},
+	}}
+	b.trayHits.Store(&hits)
+	if !b.TrayContains(1894, 14) {
+		t.Fatal("visible item has no hit box")
+	}
+
+	// A hidden Passive item is filtered out of Entries, and DrawTray then
+	// returns no hits for it; the next draw replaces the whole list.
+	empty := []tray.Hit{}
+	b.trayHits.Store(&empty)
+	if b.TrayContains(1894, 14) {
+		t.Fatal("stale hit box after the item was hidden")
+	}
+	if _, ok := b.TrayItemAt(1894, 14); ok {
+		t.Fatal("stale tray target after the item was hidden")
+	}
+}
