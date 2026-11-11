@@ -87,6 +87,7 @@ Measured from `docs/reference/waybar.png` (1949x45 crop of the real screen). The
 | Module box | margin `2px 2px 0 0`, padding `2px 6px`, so text edges sit ~14px apart |
 | Tray | padding `0 4px`, 12px icons, 4px gap between icons; the last icon ends ~4px from the screen edge and the clock sits 8px left of the tray container (its right limit). Left click `Activate`; right click opens the app's `com.canonical.dbusmenu` in the in-bar card, `ItemIsMenu=true` left does the same; middle `SecondaryActivate` (unbound for both live items), scroll ignored. Submenus replace the card list with the child plus an inline `‹ Back` row; a lazy submenu shows a disabled `loading…` row until `AboutToShow`/`GetLayout` fills it, then the children replace that row. Separators, check/radio glyphs, a submenu chevron and dim disabled rows render, text-only (no dbusmenu icons). No `Menu` or an unreadable/empty layout calls `ContextMenu` once with the click coordinates; never while a card is open. Escape/outside click closes; no timer. Items with `Status=Passive` are tracked but hidden by default (`-tray-show-passive` shows them, matching Waybar's `show-passive-items=false`); `NewStatus`/`PropertiesChanged` Status transitions add or remove the icon and hit box. Icons: pixmap, then PNG, then SVG, then a dim 8px placeholder |
 | Menu card (live) | card `#181818`, 1 px divider/border `#2a2a2a`, selected/hover `#333333`, primary text `#d0d0d0`, secondary `#8a8a8a`, critical `#6b3a3a`; flat and dark neutral, no blue tint, no Material elevation, ripple or tonal surfaces. This row is the single source for the menu palette; it replaces `internal/theme` `MenuBackground #202125` when the Phase 10.0 foundation lands. |
+| Bar and card surface (10.4b design, not implemented) | The bar still draws `#121212` and the card `#181818`; no part of this row is live. Design and reason live in `docs/decisions/0011-bar-surface-and-transparency.md`, measurements in `docs/research/bar-colors.md`: Graphite plate and card `#1A1B1E` (one value, separated by a 1 px `#33373C` border), secondary `#9DA0A4`, hover `#26292D`, selected `#333333`, critical `#B37070`, opaque text/icons/borders, plus an in-memory 0.8/1.0 surface alpha toggled by a double left-click on empty bar background and owner-side niri `layer-rule` blur. |
 | Labels | lowercase, plain text, no icons except the nix glyph |
 
 Text as shown: `❄  8d`, `cpu 11%`, `mem 5.6gb`, `disk 55%`, `wifi <ssid>`, `vol 70%`, `bat 80%`, `21:27`, media as `artist • title`. The Phase 8 live bar shows the centred paused label `kensuke ushio • in the pool`; its right side reads `❄  8d  cpu N%  mem 5.9gb  disk 64%  wifi Airtel_vish_0449  vol 85%  bat 79%  HH:MM`, in that order with 14 px text gaps.
@@ -102,10 +103,15 @@ Phase 10 menu cards use the Menu card row above: in-bar only, never a TUI or ext
 Every menu and card is one product, not a collection of independently styled widgets.
 
 - Take radius, border, padding, row height, icon column, hover/selected state, motion and typography from the shared tokens in `internal/theme` and `internal/menu`. No per-menu one-off radius, padding, hover style or colour.
+- The media card (10.4) is the reference: every menu matches its Tide-inspired aesthetic — the same hierarchy, spacing rhythm, radius, typography, motion language and the bar's own surface token. A menu that predates the media card is brought in line with it, never the other way round.
+- UI/UX only. A visual pass never changes a button, action, row, label, key, value, order or behaviour; it changes how the menu looks, not what it can do.
+- Where Tide has no equivalent menu (Wi-Fi, audio, battery, tray, calendar), adapt the same spacing, hierarchy, radius and motion rather than inventing a different style.
+- One background: the bar and every menu base use the same surface token (Graphite `#1A1B1E` when 10.4b lands), separated only by the 1 px border, with the bar-side edge square and attached. There is no separate `#181818` card tone.
+- Planned for 10.4b: menus slide out of the bar rather than growing. The card is full size and translates in from behind the bar (a top bar slides the other way) and close reverses it; no scale-up, no pill growth. Frame-synced, no idle timer. See `docs/decisions/0011-bar-surface-and-transparency.md`.
 - A layout that needs a different structure (boxed panes, cover art, a calendar grid) still uses the same outer shell, spacing rhythm, palette and interaction states.
 - Obar palette only: no Tide or Material colours.
 - Check any visual change on every affected menu with screenshots before commit; it must look intentional and consistent.
-- No shadows, blur or excess animation. Consistency is the premium signal.
+- No shadows, and no blur or excess animation drawn by obar itself; the planned 0.8 surface alpha relies on the compositor's own blur (`docs/decisions/0011-bar-surface-and-transparency.md`). Consistency is the premium signal.
 
 ### Behaviour facts
 
