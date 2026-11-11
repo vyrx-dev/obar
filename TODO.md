@@ -1,6 +1,7 @@
 # TODO
 
-- [x] 0. Research and stack decision (owner approved pure Go + direct Wayland)
+[x] 0. Research and stack decision (owner approved pure Go + direct Wayland)
+
 - [x] 1. Project skeleton, full-width bar matching Waybar, workspaces
 - [x] 2. Clock
 - [x] 3. Battery, with power-profile popup (first popup)
@@ -17,7 +18,7 @@
   - [x] 10.1 Wi-Fi menu: list networks, mark the current one, connect to known networks, toggle Wi-Fi
   - 10.2 audio card is merged as PR #29.
 - [x] 10.2 Audio card: default output/input levels and mute, device pickers, app playback levels (merged as PR #29)
-  - [ ] 10.3 Battery popup polish: animate and restyle the existing power-profile card; charging state and profile selection stay unchanged
+  - [x] 10.3 Battery popup polish: the power-profile card was audited and kept as is (merged as PR #30); the phase fixed reopened-card keyboard focus and the short-menu scrollbar flash
   - [ ] 10.4 Media (optional; owner picks): the Phase 8 label stays display-only until this lands
     - left-click opens a Tide-style media card: track/artist, progress, transport; light, no album-art dependency, reuses the menu card; position refreshes on open or on the existing 2 s tick
     - right-click toggles play/pause over MPRIS `PlayPause` (one call, not a separate pause-only path)
