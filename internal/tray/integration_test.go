@@ -22,7 +22,7 @@ func TestWatcherRoleFollowsItemsOnPrivateBus(t *testing.T) {
 	writeTestPNG(t, filepath.Join(icons, "hicolor", "48x48", "apps", "tray-png.png"), color.NRGBA{R: 200, G: 100, A: 255})
 	writeTestSVG(t, filepath.Join(icons, "hicolor", "scalable", "apps", "tray-svg.svg"))
 
-	client := New()
+	client := New(false)
 	t.Cleanup(client.Close)
 	waitFor(t, "watcher role", func() bool { return client.currentRole() == roleWatcher })
 
@@ -105,11 +105,11 @@ func TestWatcherRoleFollowsItemsOnPrivateBus(t *testing.T) {
 func TestHostRegistersWithExistingWatcherAndTakesOver(t *testing.T) {
 	startPrivateSessionBus(t)
 
-	watcher := New()
+	watcher := New(false)
 	t.Cleanup(watcher.Close)
 	waitFor(t, "first watcher role", func() bool { return watcher.currentRole() == roleWatcher })
 
-	host := New()
+	host := New(false)
 	t.Cleanup(host.Close)
 	waitFor(t, "host role", func() bool { return host.currentRole() == roleHost })
 	waitFor(t, "host registration", func() bool {
@@ -140,7 +140,7 @@ func TestHostRegistersWithExistingWatcherAndTakesOver(t *testing.T) {
 func TestItemIsMenuUsesContextMenuForLeftClick(t *testing.T) {
 	startPrivateSessionBus(t)
 
-	client := New()
+	client := New(false)
 	t.Cleanup(client.Close)
 	waitFor(t, "watcher role", func() bool { return client.currentRole() == roleWatcher })
 
@@ -335,6 +335,24 @@ func (f *fakeItem) callCount(method string) int {
 		}
 	}
 	return count
+}
+
+func (f *fakeItem) setStatusSilently(status string) {
+	f.mu.Lock()
+	f.status = status
+	f.mu.Unlock()
+}
+
+// setStatus changes the cached status and emits the SNI NewStatus signal.
+func (f *fakeItem) setStatus(status string) {
+	f.setStatusSilently(status)
+	_ = f.conn.Emit(testItemPath, itemInterface+".NewStatus", status)
+}
+
+// setStatusProperty changes the status through PropertiesChanged instead.
+func (f *fakeItem) setStatusProperty(status string) {
+	f.setStatusSilently(status)
+	f.emitProperties(map[string]dbus.Variant{"Status": dbus.MakeVariant(status)}, nil)
 }
 
 func (f *fakeItem) setTitle(title string) {

@@ -246,7 +246,7 @@ func waitSessionUpdate(t *testing.T, session *MenuSession) {
 
 func TestDBusMenuRendersNestedTreeWithoutEventOnOpen(t *testing.T) {
 	startPrivateSessionBus(t)
-	client := New()
+	client := New(false)
 	t.Cleanup(client.Close)
 	waitFor(t, "watcher role", func() bool { return client.currentRole() == roleWatcher })
 
@@ -316,7 +316,7 @@ func TestDBusMenuRendersNestedTreeWithoutEventOnOpen(t *testing.T) {
 
 func TestDBusMenuFallsBackWhenMenuIsMissing(t *testing.T) {
 	startPrivateSessionBus(t)
-	client := New()
+	client := New(false)
 	t.Cleanup(client.Close)
 	waitFor(t, "watcher role", func() bool { return client.currentRole() == roleWatcher })
 
@@ -337,7 +337,7 @@ func TestDBusMenuFallsBackWhenMenuIsMissing(t *testing.T) {
 
 func TestDBusMenuFallsBackWhenLayoutFailsOrIsEmpty(t *testing.T) {
 	startPrivateSessionBus(t)
-	client := New()
+	client := New(false)
 	t.Cleanup(client.Close)
 	waitFor(t, "watcher role", func() bool { return client.currentRole() == roleWatcher })
 
@@ -376,7 +376,7 @@ func TestDBusMenuFallsBackWhenLayoutFailsOrIsEmpty(t *testing.T) {
 
 func TestDBusMenuRefetchesOnLayoutUpdated(t *testing.T) {
 	startPrivateSessionBus(t)
-	client := New()
+	client := New(false)
 	t.Cleanup(client.Close)
 	waitFor(t, "watcher role", func() bool { return client.currentRole() == roleWatcher })
 
@@ -407,7 +407,7 @@ func TestDBusMenuRefetchesOnLayoutUpdated(t *testing.T) {
 
 func TestDBusMenuPatchesPropertiesUpdated(t *testing.T) {
 	startPrivateSessionBus(t)
-	client := New()
+	client := New(false)
 	t.Cleanup(client.Close)
 	waitFor(t, "watcher role", func() bool { return client.currentRole() == roleWatcher })
 
@@ -453,7 +453,7 @@ func TestDBusMenuPatchesPropertiesUpdated(t *testing.T) {
 
 func TestDBusMenuClickSendsOneEventAndCloses(t *testing.T) {
 	startPrivateSessionBus(t)
-	client := New()
+	client := New(false)
 	t.Cleanup(client.Close)
 	waitFor(t, "watcher role", func() bool { return client.currentRole() == roleWatcher })
 
@@ -498,7 +498,7 @@ func TestDBusMenuClickSendsOneEventAndCloses(t *testing.T) {
 
 func TestDBusMenuScopedSignalsIgnoreOtherSenders(t *testing.T) {
 	startPrivateSessionBus(t)
-	client := New()
+	client := New(false)
 	t.Cleanup(client.Close)
 	waitFor(t, "watcher role", func() bool { return client.currentRole() == roleWatcher })
 
@@ -534,7 +534,7 @@ func TestDBusMenuScopedSignalsIgnoreOtherSenders(t *testing.T) {
 
 func TestDBusMenuLazySubmenuRefetchesAfterAboutToShow(t *testing.T) {
 	startPrivateSessionBus(t)
-	client := New()
+	client := New(false)
 	t.Cleanup(client.Close)
 	waitFor(t, "watcher role", func() bool { return client.currentRole() == roleWatcher })
 
@@ -586,7 +586,7 @@ func TestDBusMenuLazySubmenuRefetchesAfterAboutToShow(t *testing.T) {
 
 func TestDBusMenuPageReportsAVanishedParent(t *testing.T) {
 	startPrivateSessionBus(t)
-	client := New()
+	client := New(false)
 	t.Cleanup(client.Close)
 	waitFor(t, "watcher role", func() bool { return client.currentRole() == roleWatcher })
 
