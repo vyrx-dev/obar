@@ -56,6 +56,7 @@ type item struct {
 type Target struct {
 	Service    string
 	Path       dbus.ObjectPath
+	Owner      string
 	ItemIsMenu bool
 	Menu       dbus.ObjectPath
 }
@@ -227,6 +228,7 @@ func (it *item) target() Target {
 	return Target{
 		Service:    it.service,
 		Path:       it.path,
+		Owner:      it.owner,
 		ItemIsMenu: it.itemIsMenu,
 		Menu:       it.menuPath,
 	}

@@ -342,6 +342,21 @@ func (b *Bar) TrayItemAt(x, y int32) (tray.Target, bool) {
 	return tray.Target{}, false
 }
 
+// TrayPopupAnchor is a tray icon's logical hit box. A card opened from that
+// icon aligns to it and morphs out of it.
+func (b *Bar) TrayPopupAnchor(target tray.Target) (left, width int32) {
+	hits := b.trayHits.Load()
+	if hits == nil {
+		return 0, 0
+	}
+	for _, hit := range *hits {
+		if hit.Target.Service == target.Service && hit.Target.Path == target.Path {
+			return hit.Left / b.scale, (hit.Right - hit.Left) / b.scale
+		}
+	}
+	return 0, 0
+}
+
 // TrayContains reports whether a logical surface coordinate is inside a tray
 // icon's click box.
 func (b *Bar) TrayContains(x, y int32) bool {

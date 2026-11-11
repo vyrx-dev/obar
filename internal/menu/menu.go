@@ -60,6 +60,16 @@ type Item struct {
 	KeepOpen bool
 	// Prompt is the inline password field inserted under its network row.
 	Prompt bool
+	// Separator draws a divider row; it is never hovered or clicked.
+	Separator bool
+	// Submenu draws a chevron in the trailing column.
+	Submenu bool
+	// Check and Radio draw a toggle glyph in the leading icon column.
+	// ToggleOn fills it; Indeterminate draws the mixed state.
+	Check         bool
+	Radio         bool
+	ToggleOn      bool
+	Indeterminate bool
 }
 
 type drawState struct {
@@ -1042,6 +1052,11 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		if item.Spacer {
 			return
 		}
+		if item.Separator {
+			lineY := top + rowHeight/2
+			canvas.FillRect(contentX, lineY, contentW, theme.MenuBorderWidth*scale, withAlpha(theme.MenuDivider))
+			return
+		}
 		if item.Prompt {
 			m.drawPromptRow(canvas, state.prompt, top, rowHeight, contentX, contentW, rightEdge, scale, ascent, descent, withAlpha)
 			return
@@ -1071,6 +1086,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 
 		labelX := contentX
+		toggle := itemToggleGlyph(item)
 		if item.Icon != 0 {
 			iconColour := theme.MenuSecondaryForeground
 			if item.Current {
@@ -1079,11 +1095,26 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			iconBaseline := top + (rowHeight+int32(ascent)-int32(descent))/2
 			canvas.DrawString(m.faces, contentX, iconBaseline, string(item.Icon), withAlpha(iconColour))
 			labelX = contentX + (theme.MenuIconColumn+theme.MenuIconGap)*scale
+		} else if item.Check || item.Radio {
+			// An unchecked checkmark draws nothing but still reserves the
+			// column, so every row in a toggle group aligns.
+			if toggle != 0 {
+				iconColour := theme.MenuSecondaryForeground
+				if item.ToggleOn || item.Indeterminate {
+					iconColour = labelColour
+				}
+				iconBaseline := top + (rowHeight+int32(ascent)-int32(descent))/2
+				canvas.DrawString(m.faces, contentX, iconBaseline, string(toggle), withAlpha(iconColour))
+			}
+			labelX = contentX + (theme.MenuIconColumn+theme.MenuIconGap)*scale
 		}
 
 		trailingColumn := int32(0)
 		if item.Trailing != "" || item.TrailingDetail != "" {
 			trailingColumn = (theme.MenuTrailingWidth + theme.MenuTrailingGap) * scale
+		}
+		if item.Submenu {
+			trailingColumn += (theme.MenuIconGap + theme.MenuIconColumn) * scale
 		}
 		if item.Inset && item.ActionID != "" {
 			trailingColumn = (28 + 8) * scale
@@ -1113,6 +1144,12 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				lockX := rightEdge - trailingWidth - 8*scale - lockWidth
 				canvas.DrawStringBold(m.faces, lockX, labelBaseline, lock, withAlpha(theme.MenuSecondaryForeground))
 			}
+		}
+		if item.Submenu {
+			chevron := "\uf054"
+			chevronWidth := int32(m.faces.MeasureString(chevron))
+			canvas.DrawString(m.faces, rightEdge-chevronWidth, labelBaseline, chevron,
+				withAlpha(theme.MenuSecondaryForeground))
 		}
 		detailBaseline := top + labelArea + (rowHeight-labelArea+int32(ascent)-int32(descent))/2
 		if item.Detail != "" {
@@ -1463,7 +1500,7 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 		return Item{ID: promptItemID, Static: true}, true
 	}
 	check := func(item Item) (Item, bool) {
-		if item.Section || item.Spacer {
+		if item.Section || item.Spacer || item.Separator {
 			return Item{}, false
 		}
 		if item.Inset && item.ActionID != "" {
@@ -1529,7 +1566,7 @@ func (m *Menu) hoverIndexAtLocked(x, y int32) int32 {
 	items := m.displayItemsLocked()
 	prefix := pinnedCount(items)
 	consider := func(item Item, index int32) (int32, bool) {
-		if item.Spacer || item.Section || item.Inset {
+		if item.Spacer || item.Section || item.Inset || item.Separator {
 			return -1, false
 		}
 		return index, true
@@ -1680,9 +1717,12 @@ func (m *Menu) promptContainsLocked(x, y int32) bool {
 func (m *Menu) handleKey(event wl.KeyEvent) {
 	m.mu.Lock()
 	if m.prompt == nil {
-		// Without the prompt the card has no keyboard focus, so there is
-		// nothing to handle.
+		// The card takes keyboard focus so Escape can dismiss it, even
+		// without the password prompt.
 		m.mu.Unlock()
+		if event.Key == wl.KeyEscape {
+			m.Close()
+		}
 		return
 	}
 	var submit func(string)
@@ -1765,10 +1805,31 @@ func itemHeight(item Item) int32 {
 	if item.Height > 0 {
 		return item.Height
 	}
+	if item.Separator {
+		return theme.MenuSeparatorHeight
+	}
 	if item.Detail != "" {
 		return theme.MenuDetailRowHeight
 	}
 	return theme.MenuRowHeight
+}
+
+// itemToggleGlyph is the check, radio or mixed-state marker drawn in the
+// leading icon column. An unchecked checkmark draws nothing, like a native
+// menu.
+func itemToggleGlyph(item Item) rune {
+	switch {
+	case item.Indeterminate:
+		return '\uf068'
+	case item.Check && item.ToggleOn:
+		return '\uf00c'
+	case item.Radio && item.ToggleOn:
+		return '\uf111'
+	case item.Radio:
+		return '\uf10c'
+	default:
+		return 0
+	}
 }
 
 func cardHeight(header Header, items []Item) int32 {

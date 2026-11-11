@@ -15,14 +15,14 @@
 - [ ] 10. Tide Island-style menus and animations, one menu at a time (explicit brief requirement)
   - [x] 10.0 Shared animation, timing and menu foundation: one duration/easing table, reusable row-list card, open/close on outside click and Escape
   - [x] 10.1 Wi-Fi menu: list networks, mark the current one, connect to known networks, toggle Wi-Fi
-  - Next: 10.5 tray/dbusmenu before 10.2 (owner order).
+  - Next: 10.2 volume, per the owner order after 10.5.
 - [ ] 10.2 Volume menu: default-sink slider or step controls, mute, current percentage
   - [ ] 10.3 Battery popup polish: animate and restyle the existing power-profile card; charging state and profile selection stay unchanged
   - [ ] 10.4 Media (optional; owner picks): the Phase 8 label stays display-only until this lands
     - left-click opens a Tide-style media card: track/artist, progress, transport; light, no album-art dependency, reuses the menu card; position refreshes on open or on the existing 2 s tick
     - right-click toggles play/pause over MPRIS `PlayPause` (one call, not a separate pause-only path)
     - the media hit box never starts the top/bottom bar drag
-  - [ ] 10.5 Tray and dbusmenu: render app menus in the bar, not only the app's own popup
+  - [x] 10.5 Tray and dbusmenu: render app menus in the bar, not only the app's own popup; nested pages in one card with an inline Back row, text-only, `ContextMenu` fallback
   - [ ] 10.6 CPU menu: overall percentage, per-core bars, load average; reads the existing 2 s sample, no new timer
   - [ ] 10.7 Memory menu: used/total GiB, usage bar, available and cached; existing 2 s sample, no new timer
   - [ ] 10.8 Disk menu: `/` used/total and a usage bar, optional per-mount rows from the existing 30 s sample
