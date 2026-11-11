@@ -324,6 +324,12 @@ func (b *Bar) WiFiContains(x, y int32) bool {
 	return containsBox(b.wifiBox.Load(), x, y, b.scale)
 }
 
+// MediaContains reports whether a logical surface coordinate is inside the
+// centred media label's hit box.
+func (b *Bar) MediaContains(x, y int32) bool {
+	return containsBox(b.mediaBox.Load(), x, y, b.scale)
+}
+
 // TrayItemAt returns the tray icon under a logical surface coordinate.
 func (b *Bar) TrayItemAt(x, y int32) (tray.Target, bool) {
 	hits := b.trayHits.Load()
@@ -389,6 +395,12 @@ func (b *Bar) WiFiPopupAnchor() (left, width int32) {
 // aligns to it and morphs out of it.
 func (b *Bar) VolumePopupAnchor() (left, width int32) {
 	return b.popupAnchorBox(b.volumeBox.Load())
+}
+
+// MediaPopupAnchor is the media label's logical hit box; the media card aligns
+// to it and morphs out of it.
+func (b *Bar) MediaPopupAnchor() (left, width int32) {
+	return b.popupAnchorBox(b.mediaBox.Load())
 }
 
 func (b *Bar) popupAnchorBox(packed int64) (left, width int32) {

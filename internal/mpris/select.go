@@ -34,6 +34,10 @@ type player struct {
 	status     playbackStatus
 	artists    []string
 	title      string
+	album      string
+	artURL     string
+	trackID    string
+	length     time.Duration
 	kdeConnect bool
 
 	lastActivity time.Time

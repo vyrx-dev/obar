@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"image"
 	"log"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/vyrx-dev/obar/internal/artwork"
 	"github.com/vyrx-dev/obar/internal/audio"
 	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/battery"
@@ -158,8 +160,8 @@ const trayMenuBackID = "menu:back"
 
 // onlyDismissedCard reports whether an empty-background press only closed an
 // open card. Such a press is consumed so it cannot also arm a bar drag.
-func onlyDismissedCard(battery, wifi, tray, volume bool) bool {
-	return battery || wifi || tray || volume
+func onlyDismissedCard(battery, wifi, tray, volume, media bool) bool {
+	return battery || wifi || tray || volume || media
 }
 
 // trayMenuRows maps one dbusmenu level onto generic rows. nested adds the
@@ -280,6 +282,7 @@ func main() {
 	wifiMenus := make(map[*bar.Bar]*menu.Menu)
 	trayMenus := make(map[*bar.Bar]*menu.Menu)
 	volumeMenus := make(map[*bar.Bar]*menu.Menu)
+	mediaMenus := make(map[*bar.Bar]*menu.Menu)
 
 	type clickTarget int
 	const (
@@ -289,6 +292,7 @@ func main() {
 		targetWiFi
 		targetRecording
 		targetTray
+		targetMedia
 	)
 	type pointerKind int
 	const (
@@ -333,6 +337,25 @@ func main() {
 	}
 	wifiUpdates := make(chan wifiUpdate, 4)
 	menuCloses := make(chan struct{}, 4)
+	mediaCommands := make(chan mediaCommand, 4)
+	mediaSeeks := make(chan int, 4)
+	type mediaPositionResult struct {
+		generation uint64
+		position   time.Duration
+		ok         bool
+	}
+	mediaPositions := make(chan mediaPositionResult, 4)
+	type mediaArtResult struct {
+		url   string
+		cover *image.NRGBA
+	}
+	mediaArts := make(chan mediaArtResult, 4)
+	type mediaSeekResult struct {
+		trackID string
+		target  time.Duration
+		err     error
+	}
+	mediaSeekResults := make(chan mediaSeekResult, 4)
 	type promptSubmit struct {
 		menu     *menu.Menu
 		token    uint64
@@ -400,6 +423,17 @@ func main() {
 	volume := volumeCard{audio: audioClient}
 	volumeChoices := make(chan volumeAction, 4)
 
+	var mediaMenu *menu.Menu
+	var mediaMenuBar *bar.Bar
+	media := mediaCard{media: mediaClient}
+	var mediaTrack mpris.NowPlaying
+	var mediaPositionState mediaPosition
+	var mediaPositionGeneration uint64
+	var mediaArt *image.NRGBA
+	var mediaArtURL string
+	artLoader := artwork.NewLoader()
+	mediaActionResults := make(chan error, 4)
+
 	stopWiFiSession := func() {
 		wifiGeneration++
 		if wifiSession != nil {
@@ -443,6 +477,19 @@ func main() {
 			m.Close()
 		}
 	}
+	closeMediaMenu := func() {
+		m := mediaMenu
+		mediaMenu, mediaMenuBar = nil, nil
+		// A position read still in flight belongs to the closed card.
+		mediaPositionGeneration++
+		mediaPositionState = mediaPosition{}
+		mediaTrack = mpris.NowPlaying{}
+		mediaArt, mediaArtURL = nil, ""
+		artLoader.Release()
+		if m != nil {
+			m.Close()
+		}
+	}
 	closeMenus := func() {
 		menuEpoch.Add(1)
 		// A card opened while a power-profile read is in flight cancels that
@@ -455,6 +502,7 @@ func main() {
 		closeWiFiMenu()
 		closeTrayMenu()
 		closeVolumeMenu()
+		closeMediaMenu()
 	}
 	startWiFiSession := func() {
 		stopWiFiSession()
@@ -642,6 +690,142 @@ func main() {
 		closeMenus()
 		openVolumeMenu(b)
 	}
+	// requestMediaPosition reads the selected player's Position off the
+	// dispatch path. Only an open card asks for it, so a closed card sends no
+	// D-Bus call at all.
+	requestMediaPosition := func() {
+		if mediaMenu == nil || !mediaMenu.IsOpen() || mediaMenuBar == nil {
+			return
+		}
+		mediaPositionGeneration++
+		generation := mediaPositionGeneration
+		go func() {
+			position, ok := mediaClient.Position()
+			select {
+			case mediaPositions <- mediaPositionResult{generation: generation, position: position, ok: ok}:
+			default:
+			}
+		}()
+	}
+	// requestMediaArt loads the current cover once per URL, off the dispatch
+	// path. A failed or missing cover leaves the placeholder and is not retried
+	// until the track or the card changes.
+	requestMediaArt := func(track mpris.NowPlaying, scale int32) {
+		if track.ArtURL == mediaArtURL {
+			return
+		}
+		mediaArt, mediaArtURL = nil, track.ArtURL
+		artLoader.Release()
+		if track.ArtURL == "" {
+			return
+		}
+		url := track.ArtURL
+		size := int(theme.MediaArtSize * scale)
+		go func() {
+			cover, _ := artLoader.Load(url, size)
+			select {
+			case mediaArts <- mediaArtResult{url: url, cover: cover}:
+			default:
+			}
+		}()
+	}
+	refreshMediaMenu := func() {
+		if mediaMenu == nil || !mediaMenu.IsOpen() || mediaMenuBar == nil {
+			return
+		}
+		track, ok := mediaClient.NowPlaying()
+		if !ok {
+			// The player stopped or exited while the card was open.
+			closeMediaMenu()
+			return
+		}
+		previous := mediaTrack
+		mediaTrack = track
+		if previous.Title != track.Title || previous.Length != track.Length ||
+			previous.ArtURL != track.ArtURL || previous.TrackID != track.TrackID ||
+			previous.Album != track.Album || len(previous.Artists) != len(track.Artists) {
+			// A new track makes the old sample meaningless; the position read
+			// that follows this refresh fills the bar in.
+			mediaPositionState = mediaPosition{length: track.Length, playing: track.Playing}
+		} else {
+			if !mediaPositionState.playing && track.Playing {
+				// Time spent paused must not be added to the first playing
+				// sample after a resume.
+				mediaPositionState.sampledAt = time.Now()
+			}
+			mediaPositionState.playing = track.Playing
+			mediaPositionState.length = track.Length
+		}
+		requestMediaArt(track, mediaMenuBar.Scale())
+		header, items := media.build(mediaPositionState, mediaArt, time.Now())
+		mediaMenu.SetItems(header, items)
+	}
+	handleMediaSelect := func(item menu.Item) {
+		command, ok := mediaCommandForID(item.ID)
+		if !ok {
+			return
+		}
+		select {
+		case mediaCommands <- command:
+		default:
+		}
+	}
+	handleMediaSeek := func(_ string, percent int) {
+		select {
+		case mediaSeeks <- percent:
+		default:
+		}
+	}
+	openMediaMenu := func(b *bar.Bar) {
+		if bars[b.Output()] != b {
+			return
+		}
+		track, ok := mediaClient.NowPlaying()
+		if !ok {
+			// No player or a stopped one: a click does nothing rather than
+			// opening an empty card.
+			return
+		}
+		closeMenus()
+		menuEpoch.Add(1)
+		m := mediaMenus[b]
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+				handleMediaSelect,
+				func() {
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.MediaMenuWidth)
+			m.SetCentered(true)
+			m.SetCornerRadius(theme.MediaCornerRadius)
+			m.SetBackground(theme.BarBackground)
+			m.SetSeekHandler(handleMediaSeek)
+			mediaMenus[b] = m
+		}
+		mediaTrack = track
+		mediaPositionState = mediaPosition{length: track.Length, playing: track.Playing}
+		requestMediaArt(track, b.Scale())
+		header, items := media.build(mediaPositionState, mediaArt, time.Now())
+		left, width := b.MediaPopupAnchor()
+		if err := m.Open(left, width, header, items); err != nil {
+			log.Printf("obar: media menu: %v", err)
+			m.Close()
+			return
+		}
+		mediaMenu, mediaMenuBar = m, b
+		requestMediaPosition()
+	}
+	handleMediaClick := func(b *bar.Bar) {
+		if mediaMenu != nil && mediaMenuBar == b && mediaMenu.IsOpen() {
+			closeMediaMenu()
+			return
+		}
+		closeMenus()
+		openMediaMenu(b)
+	}
 	buildTrayPage := func(session *tray.MenuSession, path []int32, loading bool) ([]menu.Item, bool) {
 		nodes, ok := session.Page(path)
 		if !ok {
@@ -771,6 +955,21 @@ func main() {
 			m.Destroy()
 		}
 	}
+	destroyBarMediaMenu := func(b *bar.Bar) {
+		m := mediaMenus[b]
+		delete(mediaMenus, b)
+		if mediaMenu == m {
+			mediaMenu, mediaMenuBar = nil, nil
+			mediaPositionGeneration++
+			mediaPositionState = mediaPosition{}
+			mediaTrack = mpris.NowPlaying{}
+			mediaArt, mediaArtURL = nil, ""
+			artLoader.Release()
+		}
+		if m != nil {
+			m.Destroy()
+		}
+	}
 	openBatteryMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
 			return
@@ -891,6 +1090,24 @@ func main() {
 				faces.Large = large
 			}
 		}
+		// The media card sets its track text apart from the bar: a 13 px title,
+		// an 11 px album line and 10 px times. A failed load leaves the field
+		// nil and the card falls back to the 12 px face.
+		if title, err := render.LoadFace(theme.ModuleFontPattern, float64(13*scale)); err == nil {
+			faces.Title = title
+		} else {
+			log.Printf("obar: media title font: %v (using 12 px)", err)
+		}
+		if small, err := render.LoadFace(theme.WorkspaceFontPattern, float64(11*scale)); err == nil {
+			faces.Small = small
+		} else {
+			log.Printf("obar: media album font: %v (using 12 px)", err)
+		}
+		if tiny, err := render.LoadFace(theme.WorkspaceFontPattern, float64(10*scale)); err == nil {
+			faces.Tiny = tiny
+		} else {
+			log.Printf("obar: media time font: %v (using 12 px)", err)
+		}
 		facesByScale[scale] = faces
 		return faces, nil
 	}
@@ -942,6 +1159,8 @@ func main() {
 						target = targetVolume
 					case b.WiFiContains(x, y):
 						target = targetWiFi
+					case b.MediaContains(x, y):
+						target = targetMedia
 					}
 					pointerEvents <- pointerEvent{
 						kind: pointerPress, bar: b, x: x, y: y,
@@ -1007,6 +1226,7 @@ func main() {
 		destroyBarWiFiMenu(b)
 		destroyBarTrayMenu(b)
 		destroyBarVolumeMenu(b)
+		destroyBarMediaMenu(b)
 		if pointer != nil {
 			pointer.Forget(b.LayerSurface().Surface())
 		}
@@ -1082,10 +1302,19 @@ func main() {
 			invalidateAll()
 		case <-systemClient.Updates():
 			invalidateAll()
+			// An open media card follows the existing 2 s tick; a closed one
+			// owns no read and no timer.
+			if mediaMenu != nil {
+				requestMediaPosition()
+			}
 		case <-networkClient.Updates():
 			invalidateAll()
 		case <-mediaClient.Updates():
 			invalidateAll()
+			if mediaMenu != nil {
+				refreshMediaMenu()
+				requestMediaPosition()
+			}
 		case <-trayClient.Updates():
 			invalidateAll()
 		case submit := <-promptSubmits:
@@ -1127,6 +1356,9 @@ func main() {
 				volumeMenu, volumeMenuBar = nil, nil
 				volumePage = volumeMainPage
 				audioClient.WatchCard(false)
+			}
+			if mediaMenu != nil && !mediaMenu.IsOpen() {
+				closeMediaMenu()
 			}
 			if trayMenu != nil && !trayMenu.IsOpen() {
 				session := trayMenuSession
@@ -1237,6 +1469,55 @@ func main() {
 			}
 			header, items := volume.build(volumePage, volumeMenuBar.Scale(), volumeMenuBar.Faces())
 			volumeMenu.SetPage(header, items, volumeWidth(volumePage))
+		case result := <-mediaPositions:
+			if result.generation != mediaPositionGeneration || mediaMenu == nil || !mediaMenu.IsOpen() {
+				continue
+			}
+			mediaPositionState = sampleMediaPosition(result.position, result.ok, mediaTrack, time.Now())
+			refreshMediaMenu()
+		case result := <-mediaArts:
+			if result.url != mediaArtURL || mediaMenu == nil || !mediaMenu.IsOpen() {
+				continue
+			}
+			mediaArt = result.cover
+			refreshMediaMenu()
+		case percent := <-mediaSeeks:
+			if mediaMenu == nil || !mediaMenu.IsOpen() || mediaTrack.Length <= 0 {
+				continue
+			}
+			track := mediaTrack
+			current := mediaPositionState.elapsed(time.Now())
+			go func(track mpris.NowPlaying, percent int, current time.Duration) {
+				target, err := seekMedia(media.media, track, current, percent)
+				mediaSeekResults <- mediaSeekResult{trackID: track.TrackID, target: target, err: err}
+			}(track, percent, current)
+		case result := <-mediaSeekResults:
+			if result.err != nil {
+				if !errors.Is(result.err, mpris.ErrNoPlayer) {
+					log.Printf("obar: media seek: %v", result.err)
+				}
+				continue
+			}
+			if mediaMenu == nil || !mediaMenu.IsOpen() || result.trackID != mediaTrack.TrackID {
+				continue
+			}
+			mediaPositionState.position = result.target
+			mediaPositionState.sampledAt = time.Now()
+			mediaPositionState.known = true
+			refreshMediaMenu()
+			requestMediaPosition()
+		case command := <-mediaCommands:
+			go func(command mediaCommand) {
+				mediaActionResults <- runMediaCommand(media.media, command)
+			}(command)
+		case err := <-mediaActionResults:
+			if err != nil && !errors.Is(err, mpris.ErrNoPlayer) {
+				log.Printf("obar: media: %v", err)
+			}
+			if mediaMenu != nil && mediaMenu.IsOpen() {
+				refreshMediaMenu()
+				requestMediaPosition()
+			}
 		case event := <-pointerEvents:
 			switch event.kind {
 			case pointerPress:
@@ -1298,6 +1579,19 @@ func main() {
 					if event.button == wl.BtnLeft {
 						handleWiFiClick(event.bar)
 					}
+				case targetMedia:
+					switch event.button {
+					case wl.BtnLeft:
+						handleMediaClick(event.bar)
+					case wl.BtnRight:
+						// One-shot play/pause on the label, no card.
+						if _, ok := mediaClient.NowPlaying(); ok {
+							select {
+							case mediaCommands <- mediaCommandPlayPause:
+							default:
+							}
+						}
+					}
 				default:
 					if event.button == wl.BtnLeft {
 						// A press that closes an open menu is consumed: the
@@ -1306,7 +1600,8 @@ func main() {
 							batteryMenu != nil && batteryMenu.IsOpen(),
 							wifiMenu != nil && wifiMenu.IsOpen(),
 							trayMenu != nil && trayMenu.IsOpen(),
-							volumeMenu != nil && volumeMenu.IsOpen())
+							volumeMenu != nil && volumeMenu.IsOpen(),
+							mediaMenu != nil && mediaMenu.IsOpen())
 						closeMenus()
 						if !menuWasOpen && event.bar.DragAllowed(event.x, event.y) {
 							drag.Press(event.bar, event.x, event.y, event.pressID)
@@ -1336,6 +1631,7 @@ func main() {
 						destroyBarWiFiMenu(other)
 						destroyBarTrayMenu(other)
 						destroyBarVolumeMenu(other)
+						destroyBarMediaMenu(other)
 						other.SetPlacement(barPlacement)
 					}
 				}

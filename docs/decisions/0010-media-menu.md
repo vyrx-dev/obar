@@ -1,0 +1,164 @@
+# 0010 - Media card
+
+Status: implemented on the `phase-10.4-media-menu` branch, pending review and
+merge.
+
+## Context
+
+Phase 8 made the centred media label display-only on purpose. The optional Phase
+10.4 menu turns that label into the last missing Phase 10 module interaction:
+left-click opens a card and right-click is a one-shot play/pause. The owner
+asked for a Tide-like card in Obar's palette, including cover art, a working
+seek slider and a transport row, while the rest of the bar keeps its flat square
+menus.
+
+## Decision
+
+### Attachment and shape
+
+The media card is a 460 px, 200 px card that settles horizontally centred on
+the output (`(outputWidth - cardWidth) / 2`) and attaches to the bar's inner
+edge with no gap. The module-origin morph still starts at the media
+label and ends at the centred position, so it reads as the label growing into
+a panel.
+
+The card is the one deliberate rounded surface in Obar, at an 18 px radius.
+Its background is the bar's `#121212`, not the other cards' `#181818`, so the
+attached side is visually continuous with the bar. The 1 px `#2a2a2a` border is
+drawn on the screen-facing edges only. The owner approved leading this colour
+change here as a temporary lead; the separate 10.4b design
+(`docs/decisions/0011-bar-surface-and-transparency.md`) will revisit the shared
+card surface and may replace it.
+Other menus keep `MenuCornerRadius = 0`. The owner approved this single
+exception to the "one shell, no one-off radius" design-consistency rule.
+
+The bar side is square and carries no divider or outer border line:
+
+- bottom bar: top corners rounded, bottom corners square, the bottom border is
+  painted over with the card background so the card merges into the bar;
+- top bar: bottom corners rounded, top corners square, same border treatment.
+
+This uses `render.Canvas.FillRoundRectCorners`, a per-corner extension of the
+existing `FillRoundRect`, plus `Menu.SetBackground` for the `#121212` fill, so no
+connector tab, shadow or notch is needed. The card's cover sits 15-16 px inside
+the rounded edge and is therefore fully inside the kept area.
+
+### Layout
+
+Measured size is 460x200 px:
+
+- 15 px top spacer (16 including the border), 96 px square cover top-left
+  aligned, 16 px gap, text column vertically centred against the cover:
+  13 px semibold title (`#d0d0d0`), 12 px artist (`#8a8a8a`), optional 11 px
+  album in the same secondary colour;
+- 12 px below the cover block: elapsed and total times in 10 px
+  (`#8a8a8a`) at the card's text edges and a 6 px square track
+  (`#2a2a2a`) filled with `#d0d0d0`; no thumb and no rounding;
+- 12 px below the progress: a centred transport cluster of three 32 px boxes
+  with 22 px gaps, 16 px Nerd Font glyphs, previous/next in `#8a8a8a`,
+  play/pause in `#d0d0d0`; hover fills the box with `#333333` and brightens
+  the glyph to `#f0f0f0`, a press dims it to `#a0a0a0` and fires on release;
+- 6 px bottom spacer plus the shared 5 px menu padding, about 11 px below the
+  transport boxes.
+
+No album-art dependency, visualizer, heart, shuffle/repeat, source menu,
+visualizer, blur, shadow, gradient or Material surface is added. Long title,
+artist and album lines ellipsise to the text column; nothing shrinks below the
+11 px album size.
+
+Missing or undecodable art draws a 96 px `#242424` block with a centred 24 px
+music glyph (`U+F001`) in `#505050`; the text column never moves.
+
+### Cover art
+
+`internal/artwork` loads one cover per URL and thumbnail size and caches it in
+memory; the cache is released when the card closes or the track changes.
+
+- `file://` and `data:` URIs decode with the Go standard library.
+- `http(s)` is deferred in v1. Linking `net/http` plus the TLS stack measured
+  4,925,968 B of extra binary (16,121,360 B with HTTP against 11,195,328 B
+  without) and left idle RSS about 3.5 MB higher, which is not "cheap" for the
+  bar's performance contract. Remote art therefore falls back to the neutral
+  placeholder; no request is made and nothing is logged. The two live players
+  on this host publish a local `file://` temp file, so cover art still works.
+- A source is centre-cropped to a square and scaled with `x/image/draw`
+  (`CatmullRom`) to 96 logical px times the output scale.
+- Nothing logs the URL or the image data.
+- A failure is reported as "no art" to the card and is not retried until the
+  track or card changes.
+
+The media card asks for art only while it is open, on open and on a track
+change, off the Wayland dispatch path. A closed card performs no read and no
+fetch.
+
+### Position and seeking
+
+The card reads `Position` on open and on the existing 2 s system tick while it
+is open; there is no new timer. A paused or stopped player's position is frozen
+because nothing advances it locally: `mediaPosition.elapsed` only adds elapsed
+time while `Playing`.
+
+Clicking or dragging the track previews the fill immediately. Release makes one
+MPRIS call:
+
+- `SetPosition(trackId, targetMicroseconds)` when `mpris:trackid` exists;
+- `Seek(target - currentMicroseconds)` otherwise.
+
+The target is clamped to `[0, mpris:length]`; a missing length disables the seek
+target and draws elapsed time only. The card keeps the released fill until the
+next item refresh, so it cannot snap back while the player seeks.
+
+The transport row runs `Previous`, `PlayPause` and `Next` on release. The bar's
+right-click on the media label runs a single `PlayPause` without opening the
+card. Every D-Bus call runs on a worker goroutine; the pointer callback only
+posts a command.
+
+### Interactions
+
+- Clicking the label opens the card; a second click on the label, outside click
+  or Escape closes it.
+- Opening any card closes the others; the media card participates in the shared
+  one-popup guard.
+- The media hit box stays in `Bar.DragAllowed`, so it never starts the bar drag.
+- A player that exits or stops while the card is open closes it; clicks with no
+  player do nothing and open no empty card.
+
+## Consequences
+
+- The media card is the first Obar surface with a rounded outline. The shared
+  square policy is unchanged for every other menu, and the radius lives in
+  `theme.MediaCornerRadius` rather than being a magic number in the card.
+- Cover art needs no network, no credentials and no new Go dependency. Remote
+  http(s) art is the one deferred part; enabling it later must weigh the
+  measured 4.9 MB TLS/HTTP binary cost, or use a one-shot optional helper.
+- Seeking needs a track id for an absolute position. Players without one get a
+  relative `Seek`, which is still correct but depends on the last read position.
+- The owner's live playback is not disturbed by tests: transport and seek
+  arguments are proven on a private `dbus-daemon` fake player.
+
+## Tests
+
+- `internal/artwork/artwork_test.go`: file and data decode, empty/broken/missing
+  art, the pixel and byte caps, deferred http(s) art, cache hit and release,
+  centre crop.
+- `internal/mpris/integration_test.go`: album, art URL and track id parsing,
+  `NowPlaying`, `Position`, paused position reads, `PlayPause`, `Previous`,
+  `Next`, `SetPosition` and `Seek` on a private bus, and `ErrNoPlayer`.
+- `internal/menu/media_test.go`: transport 32 px boxes and gaps, progress
+  press/drag/release preview and single seek call, lengthless rows, centring.
+- `internal/render/draw_test.go`: per-corner radius, square bar-side corners for
+  both bar edges.
+- `internal/bar/media_test.go`: media hit box, popup anchor and no drag.
+- `cmd/obar/media_test.go`: card rows, no calls on open, play/pause glyph,
+  duration/progress formatting, paused no-advance, absolute and relative seek,
+  clamping and `errNoMediaLength`.
+
+## Evidence
+
+- `docs/reference/phase10.4-media-bottom.png`: bottom bar, card 460x200 at
+  x=730..1189, bottom row y=1051 against the bar at y=1052, square bottom
+  corners, `#121212` fill and no bottom border.
+- `docs/reference/phase10.4-media-top.png`: top bar with `-margin 30`, card
+  y=58..257 below the bar at y=57, square top corners and no top border.
+- `docs/reference/phase10.4-media-junction.png`: close-up of the bottom
+  junction, no border line or notch.

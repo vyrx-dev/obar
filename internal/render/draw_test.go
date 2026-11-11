@@ -95,6 +95,44 @@ func TestFillRoundRectFallsBackToPlainRect(t *testing.T) {
 	}
 }
 
+func TestFillRoundRectCornersKeepTheBarSideSquare(t *testing.T) {
+	canvas := &Canvas{Pix: make([]byte, 100*100*4), W: 100, H: 100, Stride: 400}
+	fill := color.RGBA{R: 0x18, G: 0x18, B: 0x18, A: 0xff}
+	// A bottom bar: the screen-facing top corners round, the bar side square.
+	canvas.FillRoundRectCorners(0, 0, 100, 100, 18, 18, 0, 0, fill)
+
+	alphaAt := func(x, y int32) byte { return canvas.Pix[y*canvas.Stride+x*4+3] }
+	for _, corner := range [][2]int32{{0, 0}, {99, 0}} {
+		if got := alphaAt(corner[0], corner[1]); got != 0 {
+			t.Errorf("top corner (%d, %d) alpha = %d, want 0", corner[0], corner[1], got)
+		}
+	}
+	for _, corner := range [][2]int32{{0, 99}, {99, 99}, {0, 50}, {99, 50}} {
+		if got := alphaAt(corner[0], corner[1]); got != 0xff {
+			t.Errorf("bar-side (%d, %d) alpha = %d, want 255", corner[0], corner[1], got)
+		}
+	}
+}
+
+func TestFillRoundRectCornersCanSquareTheTop(t *testing.T) {
+	canvas := &Canvas{Pix: make([]byte, 100*100*4), W: 100, H: 100, Stride: 400}
+	fill := color.RGBA{R: 0x18, G: 0x18, B: 0x18, A: 0xff}
+	// A top bar: the bar side is the top edge, so the bottom corners round.
+	canvas.FillRoundRectCorners(0, 0, 100, 100, 0, 0, 18, 18, fill)
+
+	alphaAt := func(x, y int32) byte { return canvas.Pix[y*canvas.Stride+x*4+3] }
+	for _, corner := range [][2]int32{{0, 0}, {99, 0}} {
+		if got := alphaAt(corner[0], corner[1]); got != 0xff {
+			t.Errorf("bar-side (%d, %d) alpha = %d, want 255", corner[0], corner[1], got)
+		}
+	}
+	for _, corner := range [][2]int32{{0, 99}, {99, 99}} {
+		if got := alphaAt(corner[0], corner[1]); got != 0 {
+			t.Errorf("screen corner (%d, %d) alpha = %d, want 0", corner[0], corner[1], got)
+		}
+	}
+}
+
 func TestGlyphCompositesPausedMediaColour(t *testing.T) {
 	const barBackground = 0x12
 

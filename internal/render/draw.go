@@ -125,32 +125,59 @@ func (c *Canvas) FillRect(x, y, w, h int32, col color.RGBA) {
 // Corners are anti-aliased only by the integer row inset, which is enough for
 // the 4 px menu radius and stays cheap to redraw during a fade.
 func (c *Canvas) FillRoundRect(x, y, w, h, radius int32, col color.RGBA) {
+	c.FillRoundRectCorners(x, y, w, h, radius, radius, radius, radius, col)
+}
+
+// FillRoundRectCorners paints a rectangle whose four corners may differ. The
+// media card uses it to keep the bar-side corners square so the card meets the
+// bar with no see-through notch.
+func (c *Canvas) FillRoundRectCorners(x, y, w, h, topLeft, topRight, bottomRight, bottomLeft int32, col color.RGBA) {
 	if w <= 0 || h <= 0 {
 		return
 	}
-	if radius <= 0 || radius*2 > w || radius*2 > h {
+	limit := w / 2
+	if h/2 < limit {
+		limit = h / 2
+	}
+	topLeft = clampRadius(topLeft, limit)
+	topRight = clampRadius(topRight, limit)
+	bottomRight = clampRadius(bottomRight, limit)
+	bottomLeft = clampRadius(bottomLeft, limit)
+	if topLeft == 0 && topRight == 0 && bottomRight == 0 && bottomLeft == 0 {
 		c.FillRect(x, y, w, h, col)
 		return
 	}
 	for row := int32(0); row < h; row++ {
-		inset := roundRectInset(row, h, radius)
-		c.FillRect(x+inset, y+row, w-2*inset, 1, col)
+		left := cornerInset(row, h, topLeft, bottomLeft)
+		right := cornerInset(row, h, topRight, bottomRight)
+		c.FillRect(x+left, y+row, w-left-right, 1, col)
 	}
 }
 
-// roundRectInset is the horizontal cut on one row of a rounded rectangle. It
-// follows the circle whose centre sits radius pixels from the corner.
-func roundRectInset(row, height, radius int32) int32 {
-	centreY := float64(row) + 0.5
-	var distance float64
-	switch {
-	case centreY < float64(radius):
-		distance = float64(radius) - centreY
-	case centreY > float64(height-radius):
-		distance = centreY - float64(height-radius)
-	default:
+func clampRadius(radius, limit int32) int32 {
+	if radius < 0 {
 		return 0
 	}
+	if radius > limit {
+		return limit
+	}
+	return radius
+}
+
+// cornerInset is the horizontal cut on one row from one side, using the top
+// radius above the middle and the bottom radius below it.
+func cornerInset(row, height, topRadius, bottomRadius int32) int32 {
+	centre := float64(row) + 0.5
+	if topRadius > 0 && centre < float64(topRadius) {
+		return circleInset(topRadius, float64(topRadius)-centre)
+	}
+	if bottomRadius > 0 && centre > float64(height-bottomRadius) {
+		return circleInset(bottomRadius, centre-float64(height-bottomRadius))
+	}
+	return 0
+}
+
+func circleInset(radius int32, distance float64) int32 {
 	if distance <= 0 {
 		return 0
 	}

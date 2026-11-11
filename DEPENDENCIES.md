@@ -11,7 +11,7 @@ Grouped by what obar needs them for. `[optional]` means the bar still starts and
 
 The repo's `flake.nix` provides all of these: build and test inside `nix develop`. On another distribution install the development packages for the same libraries (`freetype`, `fontconfig`, `wayland`, `wayland-protocols`, `wlr-protocols`, `pkg-config`, `gcc`).
 
-`x/image/webp` and `x/image/bmp` are Go modules used by the planned Phase 12 wallpaper thumbnails, not runtime services: they are compiled into the binary and need no package, daemon or external tool at run time. The same is true of `x/image/draw`.
+`x/image/webp` and `x/image/bmp` are Go modules used by the planned Phase 12 wallpaper thumbnails, not runtime services: they are compiled into the binary and need no package, daemon or external tool at run time. `x/image/draw` is used now by the media card's cover thumbnails and by the Phase 12 wallpaper previews.
 
 `github.com/srwiley/oksvg` and `github.com/srwiley/rasterx` (both MIT) are bundled Go modules for the Phase 9 tray's SVG icons. They are compiled into the binary and pull `golang.org/x/net` and `golang.org/x/text` in indirectly. No external SVG rasteriser (`rsvg-convert`, `resvg`, `gdk-pixbuf`) is needed or used: KDE Connect ships an SVG-only icon, and oksvg handles that subset. A tray item that supplies a pixmap or a PNG never touches this path.
 
@@ -36,7 +36,7 @@ Nix packages: `upower`, `networkmanager`, `pipewire`, `wireplumber`, `power-prof
 Loaded through fontconfig:
 
 - Inter, weights 400 and 600.
-- CaskaydiaCove Nerd Font, for `❄` (`U+F2DC`, nix update), `󰻂` (`U+F0EC2`, recording) and the planned Phase 14 module glyphs (cpu `U+F061A`, memory `U+F035B`, disk `U+F1C0`, wifi `U+F1EB`, volume `U+F057E` / mute `U+F075F`, battery `U+F244` / charging `U+F0E7`).
+- CaskaydiaCove Nerd Font, for `❄` (`U+F2DC`, nix update), `󰻂` (`U+F0EC2`, recording), the media card's transport glyphs (`U+F048` previous, `U+F04B` play, `U+F04C` pause, `U+F051` next) and its missing-cover glyph `U+F001`, and the planned Phase 14 module glyphs (cpu `U+F061A`, memory `U+F035B`, disk `U+F1C0`, wifi `U+F1EB`, volume `U+F057E` / mute `U+F075F`, battery `U+F244` / charging `U+F0E7`).
 
 Nix packages: `inter`, `nerd-fonts.caskaydia-cove`. `[optional]` the Nerd Font fallback is needed only for those glyphs; without it they render blank and the rest of the bar is unchanged. The Phase 14 codepoints must be checked against the installed font before implementation.
 
@@ -49,7 +49,8 @@ Nix packages: `inter`, `nerd-fonts.caskaydia-cove`. `[optional]` the Nerd Font f
 - `[optional]` `xdg-user-dirs`, only for its `xdg-user-dir PICTURES` helper. The Phase 12 wallpaper scan does **not** require it: it resolves `$XDG_PICTURES_DIR/Wallpapers` from the environment variable, then uses the helper when it exists, then parses `~/.config/user-dirs.dirs`, then falls back to `~/Pictures`. Without the package the bar and picker work unchanged.
 - `[optional]` `ai-usagebar`, the Rust CLI behind the installed Noctalia plugin, for the Phase 11 AI usage bar. obar only shells out to `ai-usagebar usage --json` and `ai-usagebar vendors --json`; it does not read the CLI's config or provider credentials, and it makes no HTTP/OAuth calls itself. Without the CLI the module shows `ai --`. Fresh numbers need the user's existing provider credentials and network access; obar never reads credentials. The CLI's 60 s cache TTL and the 300 s vendor poll floor set the refresh guardrails.
 - `[optional]` An MPRIS player for the centred media label: `mpd` + `mpd-mpris`, a browser while a tab is actually playing, Spotify, or `mpv` + `mpv-mpris`. Without one the label is hidden.
-  - obar does not launch or control players; it only reads MPRIS metadata from the session bus.
+  - The media label reads metadata only; left-click opens the media card and right-click sends one `PlayPause`. The card sends `Previous`, `PlayPause`, `Next`, `SetPosition` or a relative `Seek` only when the owner clicks it, and it reads `Position` only while it is open.
+  - The card's cover comes from `mpris:artUrl`: `file://` and `data:` images are read locally (2 MB and 16 MP caps) only while the card is open. Remote `http(s)` art is deferred in v1; it draws the neutral placeholder instead, because linking the TLS/HTTP stack measured +4.9 MB of binary for no gain on this host, where players publish local temp files. No URL or image data is logged.
   - mpv without `mpv-mpris` is invisible to the bar. Nix package: `pkgs.mpvScripts.mpris`. With an overridden mpv: `(pkgs.mpv.override { scripts = [ pkgs.mpvScripts.mpris ]; })`. Home Manager's `programs.mpv` is a different option and is not part of that package expression.
 - `[optional]` A readable `/sys/class/backlight` device with `actual_brightness` and `max_brightness`, for the planned Phase 10.12 brightness OSD. Without it the brightness OSD never appears and the volume OSD and the rest of the bar are unchanged.
 - `[optional]` `brightnessctl` and `ddcutil`, only for the owner's own brightness keybinds. Obar never invokes either tool: the OSD reads the kernel backlight class directly, and external DDC/CI brightness is out of scope for v1. Without them the bar, the volume OSD and the internal-panel brightness OSD are unchanged.
