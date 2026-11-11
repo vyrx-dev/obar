@@ -113,6 +113,10 @@ type drawState struct {
 	actionHover bool
 	closing     bool
 	prompt      *promptDraw
+	// cardHeight is the settled card height the list was measured against.
+	// The scroll indicator uses it instead of the animated card rect, so a
+	// card still growing never reports a list that overflows.
+	cardHeight int32
 }
 
 type prompt struct {
@@ -489,9 +493,6 @@ func (m *Menu) Open(moduleLeft, moduleWidth int32, header Header, items []Item) 
 	// must never leak into the new card.
 	m.prompt = nil
 	m.promptProgress.Store(1000)
-	if m.popup != nil {
-		m.popup.SetKeyboardInteractivity(wl.KeyboardNone)
-	}
 	m.header, m.items = header, items
 	m.scroll = 0
 	m.actionHover = false
@@ -534,6 +535,13 @@ func (m *Menu) Open(moduleLeft, moduleWidth int32, header Header, items []Item) 
 	}
 	m.catcher.Show()
 	m.popup.Show()
+	// The close released keyboard focus, so a reopened card must take it back
+	// or Escape stops dismissing it. This has to happen after Show: the unmap
+	// discarded the popup's layer state, and a commit on the hidden surface is
+	// a protocol error.
+	if m.popup != nil {
+		m.popup.SetKeyboardInteractivity(wl.KeyboardExclusive)
+	}
 	contentDelay := time.Duration(0)
 	if fromProgress <= 0 && m.contentValue() <= 0 {
 		contentDelay = theme.MenuContentDelay
@@ -1119,6 +1127,7 @@ func (m *Menu) publishDrawStateLocked() {
 		actionHover: m.actionHover,
 		closing:     !m.open,
 		prompt:      prompt,
+		cardHeight:  m.currentHeightLocked(),
 	})
 }
 
@@ -1513,17 +1522,17 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	}
 
 	// A subtle scroll indicator, only when the body list is longer than the
-	// card. The pinned current block and section label do not scroll.
-	visible := bodyVisibleCount(header, items, int32(card.h)/scale)
+	// settled card. The pinned current block and section label do not scroll.
+	visible := bodyVisibleCount(header, items, state.cardHeight)
 	maxScroll := body - visible
-	if maxScroll > 0 {
+	if scrollIndicatorVisible(header, items, state.cardHeight, progress >= 1, state.prompt != nil) {
 		trackX := card.x + card.w - 4*scale
 		thumbWidth := 2 * scale
 		trackTop := listTop
 		trackBottom := card.y + card.h - theme.MenuPadding*scale
 		trackHeight := trackBottom - trackTop
 		if trackHeight > 0 {
-			canvas.FillRect(trackX, trackTop, thumbWidth, trackHeight, withAlpha(theme.MenuDivider))
+			canvas.FillRect(trackX, trackTop, thumbWidth, trackHeight, withContent(theme.MenuDivider))
 			thumbHeight := trackHeight * visible / body
 			if thumbHeight < 20*scale {
 				thumbHeight = 20 * scale
@@ -1536,7 +1545,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			if maxScroll > 0 {
 				thumbY += travel * scroll / maxScroll
 			}
-			canvas.FillRect(trackX, thumbY, thumbWidth, thumbHeight, withAlpha(theme.MenuScrollThumb))
+			canvas.FillRect(trackX, thumbY, thumbWidth, thumbHeight, withContent(theme.MenuScrollThumb))
 		}
 	}
 	if state.prompt != nil {
@@ -2424,6 +2433,18 @@ func pinnedCount(items []Item) int32 {
 		count++
 	}
 	return count
+}
+
+// scrollIndicatorVisible reports whether the body list really overflows the
+// settled card. A card that is still morphing open, or that is showing the
+// password prompt over a hidden list, never draws it, so a short menu cannot
+// flash a scrollbar for the few frames it spends growing.
+func scrollIndicatorVisible(header Header, items []Item, cardHeight int32, settled, prompt bool) bool {
+	if !settled || prompt || cardHeight <= 0 {
+		return false
+	}
+	body := int32(len(items)) - pinnedCount(items)
+	return body > bodyVisibleCount(header, items, cardHeight)
 }
 
 // bodyVisibleCount is how many scrollable rows fit after the pinned prefix.
