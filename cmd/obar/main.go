@@ -611,6 +611,9 @@ func main() {
 			volumeMenus[b] = m
 		}
 		volumePage = volumeMainPage
+		// A previous picker page may have left the menu at its 370 px width;
+		// restore the page's width on every open before it positions itself.
+		prepareVolumeOpen(m, volumePage)
 		m.ResetScroll()
 		header, items := volume.build(volumePage, b.Scale(), b.Faces())
 		left, width := b.VolumePopupAnchor()

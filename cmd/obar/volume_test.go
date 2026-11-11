@@ -110,7 +110,7 @@ func TestVolumeCardBuildRunsNoCommand(t *testing.T) {
 	if sink.deviceReads != 1 {
 		t.Fatalf("device reads on open = %d, want 1", sink.deviceReads)
 	}
-	if header.Title != "" || header.State != "" {
+	if header.Title != "" {
 		t.Fatalf("header = %+v, want no title", header)
 	}
 	if len(items) != 17 {
@@ -264,7 +264,7 @@ func TestVolumeMainPageMutedAndMissing(t *testing.T) {
 func TestVolumeOutputPicker(t *testing.T) {
 	card, _ := testCard()
 	header, items := card.build(volumeOutputPage, 1, nil)
-	if header.Title != "" || header.State != "" {
+	if header.Title != "" {
 		t.Fatalf("picker header = %+v, want no heading", header)
 	}
 	if len(items) != 7 {
@@ -413,6 +413,24 @@ func TestStreamIconNamesResolveSpotify(t *testing.T) {
 	}
 	if got := normalizeAppIconName(".spotify-wrapped"); got != "spotify" {
 		t.Fatalf("normalize = %q", got)
+	}
+}
+
+type fakeWidthSetter struct {
+	width int32
+}
+
+func (f *fakeWidthSetter) SetWidth(width int32) { f.width = width }
+
+func TestPrepareVolumeOpenRestoresWidth(t *testing.T) {
+	setter := &fakeWidthSetter{width: theme.VolumePickerWidth}
+	prepareVolumeOpen(setter, volumeMainPage)
+	if setter.width != theme.VolumeMenuWidth {
+		t.Fatalf("main width = %d, want %d", setter.width, theme.VolumeMenuWidth)
+	}
+	prepareVolumeOpen(setter, volumeOutputPage)
+	if setter.width != theme.VolumePickerWidth {
+		t.Fatalf("picker width = %d, want %d", setter.width, theme.VolumePickerWidth)
 	}
 }
 

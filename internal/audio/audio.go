@@ -421,6 +421,7 @@ func (c *Client) worker() {
 			c.pendingRefresh = false
 			c.pendingMu.Unlock()
 
+			hadSourceAction := sourceSet || sourceSteps != 0 || sourceToggles > 0
 			busy := refresh
 			if defaultName != "" {
 				c.run("set default", "pactl", defaultCommand(defaultKind), defaultName)
@@ -474,7 +475,7 @@ func (c *Client) worker() {
 				c.listStreams()
 			}
 			if busy {
-				c.fetch(watched || sourceSet || sourceSteps != 0 || sourceToggles > 0)
+				c.fetch(watched || hadSourceAction)
 			}
 
 			c.pendingMu.Lock()
@@ -620,6 +621,26 @@ func isLevelChange(line string) bool {
 		target == "sink" || target == "source"
 }
 
+// isSourceLevelChange reports a change to a source node. The bar label only
+// needs the sink, so these events are ignored while the card is closed.
+func isSourceLevelChange(line string) bool {
+	const prefix = "Event 'change' on "
+	if !strings.HasPrefix(line, prefix) {
+		return false
+	}
+	target := strings.TrimPrefix(line, prefix)
+	return target == "source" || strings.HasPrefix(target, "source #")
+}
+
+// shouldRefreshLevel filters source-level events while the card is closed. The
+// sink label still follows every sink/server event.
+func shouldRefreshLevel(line string, watching bool) bool {
+	if !isLevelChange(line) {
+		return false
+	}
+	return watching || !isSourceLevelChange(line)
+}
+
 // isDeviceChange is the structural subset: a node appeared, disappeared, a card
 // changed or the server's default changed. Plain volume changes are excluded so
 // dragging a slider does not re-read the whole device list.
@@ -709,7 +730,7 @@ func (c *Client) subscribe() error {
 	scanner := bufio.NewScanner(stdout)
 	for scanner.Scan() {
 		line := scanner.Text()
-		if isLevelChange(line) {
+		if shouldRefreshLevel(line, c.watchingDevices()) {
 			c.requestRefresh()
 		}
 		if c.watchingDevices() {

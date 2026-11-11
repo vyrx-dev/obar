@@ -18,12 +18,10 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
-// Header is the card's top row. State is right-aligned and read-only unless
-// ActionID is set, in which case it is drawn as a labelled pill.
+// Header is the card's top row. ActionID makes the switch or pill actionable.
 type Header struct {
 	Title          string
 	Icon           rune
-	State          string
 	ActionID       string
 	ActionDisabled bool
 	Switch         bool
@@ -1225,10 +1223,6 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			titleX += int32(m.faces.MeasureString(string(header.Icon))) + 10*scale
 		}
 		canvas.DrawStringBold(m.faces, titleX, titleBaseline, header.Title, withAlpha(theme.MenuForeground))
-		if header.State != "" && !header.Switch {
-			stateWidth := int32(m.faces.MeasureStringBold(header.State))
-			canvas.DrawStringBold(m.faces, rightEdge-stateWidth, titleBaseline, header.State, withAlpha(theme.MenuForeground))
-		}
 		if header.Switch {
 			switchWidth, switchHeight := 36*scale, 20*scale
 			switchX := card.x + card.w - theme.MenuTextIndent*scale - switchWidth

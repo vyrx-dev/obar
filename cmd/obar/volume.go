@@ -111,6 +111,16 @@ func (l volumeLevel) label() string {
 	}
 }
 
+type widthSetter interface {
+	SetWidth(width int32)
+}
+
+// prepareVolumeOpen restores the page width before Open. A picker page leaves
+// the menu at its narrower width, so every reopen must set the main width again.
+func prepareVolumeOpen(m widthSetter, page volumePage) {
+	m.SetWidth(volumeWidth(page))
+}
+
 func volumeWidth(page volumePage) int32 {
 	if page == volumeMainPage {
 		return theme.VolumeMenuWidth

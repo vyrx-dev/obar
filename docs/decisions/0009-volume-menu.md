@@ -1,9 +1,7 @@
 # 0009 - Audio card
 
-Status: implemented on `phase-10.2-volume-menu`. The UI is under the owner's
-review; the pull request stays open and is not merged. `AGENTS.md` and
-`PIPELINE.md` keep their older volume wording until the owner approves the
-visual result.
+Status: implemented and merged as PR #29. `AGENTS.md`, `PIPELINE.md` and
+`TODO.md` now describe the shipped card.
 
 ## Context
 
@@ -22,6 +20,8 @@ dividers `#2a2a2a`, primary `#d0d0d0`, secondary `#8a8a8a`, quiet hover text
 `#f0f0f0`. No title header, no tabs, no radius, no blur, no Material.
 
 - Width 440 px, maximum height 640 px; the app list scrolls inside the card.
+  The width is re-applied on every open and restored to 440 px whenever the
+  page resets, so a 370 px picker width cannot leak into a reopened main page.
 - Content padding 17 px on the left and right. An 8 px gap above the first pane,
   8 px between panes and 8 px below the last pane.
 - Three TUI panes, each a 1 px `#2a2a2a` border inset 8 px from the card's
@@ -104,7 +104,9 @@ dividers `#2a2a2a`, primary `#d0d0d0`, secondary `#8a8a8a`, quiet hover text
   and source levels still use `wpctl set-volume`/`set-mute` on
   `@DEFAULT_AUDIO_SINK@` and `@DEFAULT_AUDIO_SOURCE@`. Slider drags queue only
   the last value per target; the worker drains the queue into one command.
-- The existing `pactl subscribe` stream is reused. While the card is open,
+- The existing `pactl subscribe` stream is reused. Source-level `pactl` events
+  are ignored while the card is closed, because the bar label only needs the
+  sink; while the card is open,
   `sink`, `source`, `card`, `server` and `sink-input` events trigger a
   coalesced refresh; a plain volume change only re-queries levels. Closing the
   card stops the structural work, so a closed card runs no command and owns no
@@ -120,6 +122,9 @@ dividers `#2a2a2a`, primary `#d0d0d0`, secondary `#8a8a8a`, quiet hover text
   A leading dot and a `-wrapped` suffix are stripped, and a small alias map
   covers Spotify/Brave/Chromium/VS Code. An unresolved name logs once and falls
   back to the generic speaker glyph. Lookups are capped at 16 px and cached.
+  They run on the main loop before the card opens, not on the Wayland dispatch
+  thread; the cache bounds them, but the first open may spend a few milliseconds
+  decoding 16 px icons.
 - One popup at a time: every open path calls the shared `closeMenus` guard
   (battery, Wi-Fi, tray, volume), and opening any card cancels a pending
   power-profile read so a late result cannot open a second card.

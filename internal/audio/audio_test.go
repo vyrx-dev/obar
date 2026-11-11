@@ -173,6 +173,27 @@ func TestIsLevelChange(t *testing.T) {
 	}
 }
 
+func TestShouldRefreshLevel(t *testing.T) {
+	tests := []struct {
+		line     string
+		watching bool
+		want     bool
+	}{
+		{"Event 'change' on sink #60", false, true},
+		{"Event 'change' on server #4294967295", false, true},
+		{"Event 'change' on source #60", false, false},
+		{"Event 'change' on source #60", true, true},
+		{"Event 'change' on source-output #60", false, false},
+		{"Event 'new' on sink #60", false, false},
+		{"", false, false},
+	}
+	for _, test := range tests {
+		if got := shouldRefreshLevel(test.line, test.watching); got != test.want {
+			t.Errorf("shouldRefreshLevel(%q, %v) = %v, want %v", test.line, test.watching, got, test.want)
+		}
+	}
+}
+
 func TestIsStreamChange(t *testing.T) {
 	tests := []struct {
 		line string

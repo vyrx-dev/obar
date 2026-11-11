@@ -189,6 +189,11 @@ func TestSetPageSwapsContentAndStartsAFade(t *testing.T) {
 	if m.cardWidth != theme.VolumePickerWidth {
 		t.Fatalf("page width = %d, want %d", m.cardWidth, theme.VolumePickerWidth)
 	}
+	// Reopening resets the page and must restore the main width.
+	m.SetWidth(theme.VolumeMenuWidth)
+	if m.cardWidth != theme.VolumeMenuWidth {
+		t.Fatalf("reopened width = %d, want %d", m.cardWidth, theme.VolumeMenuWidth)
+	}
 }
 
 func TestClearHoverAndInteraction(t *testing.T) {
