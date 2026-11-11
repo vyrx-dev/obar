@@ -61,11 +61,31 @@ const (
 	// 260 px keeps the longest live row on one line.
 	TrayMenuWidth     int32 = 260
 	TrayMenuMaxHeight int32 = 420
+	// The audio card is a roomy two-level list: output, input and apps on the
+	// main page, then a device picker. 440 px gives names, detail, sliders and
+	// percentages room without a screen-wide panel.
+	VolumeMenuWidth         int32 = 440
+	VolumeMenuMaxHeight     int32 = 640
+	VolumeNameRowHeight     int32 = 28
+	VolumeLevelRowHeight    int32 = 26
+	VolumePickerWidth       int32 = 370
+	VolumeIconColumn        int32 = 20
+	VolumePickerRowHeight   int32 = 36
+	VolumeBackRowHeight     int32 = 42
+	VolumeAppNameRowHeight  int32 = 28
+	VolumeAppLevelRowHeight int32 = 24
+	VolumeSectionGap        int32 = 8
+	VolumeInnerGap          int32 = 8
 	// A dbusmenu separator is a thin divider row, not a full menu row.
 	MenuSeparatorHeight int32 = 9
+	// A TUI pane is inset 8 px from the card edge and padded 6 px vertically.
+	MenuBoxInset   int32 = 8
+	MenuBoxPadding int32 = 6
 
 	// One motion table for every Phase 10 card. The card morphs from a short
 	// sliver at the clicked module (MenuMorphStartHeight) to its final size.
+	// The slider track is 6 px so it stays readable in the 440 px card.
+	MenuSliderTrackHeight   int32 = 6
 	MenuMorphStartHeight    int32 = 4
 	MenuPromptRowHeight     int32 = 48
 	MenuPromptCompactHeight int32 = 160
@@ -74,6 +94,9 @@ const (
 	// Content starts after the card has begun growing, then settles inside it.
 	MenuContentDelay    = 50 * time.Millisecond
 	MenuContentDuration = 140 * time.Millisecond
+	// A page swap inside the open card fades the new content in; it never
+	// replays the module-origin morph.
+	MenuPageDuration = 140 * time.Millisecond
 
 	// Tray: a 12 px icon with 4 px padding on both sides of the container, so
 	// the last icon ends 4 px from the screen edge. Adjacent icons keep a 4 px
@@ -109,6 +132,9 @@ var (
 	MenuCriticalForeground  = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
 	MenuScrollThumb         = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
 	MenuHoverBackground     = color.RGBA{R: 0x24, G: 0x24, B: 0x24, A: 0xff}
+	// Quiet hover brightens the text of an interactive audio row instead of
+	// filling it.
+	MenuHoverForeground = color.RGBA{R: 0xf0, G: 0xf0, B: 0xf0, A: 0xff}
 
 	MediaForeground = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	// Paused media is the playing colour at the owner's 0.4 CSS opacity, not a

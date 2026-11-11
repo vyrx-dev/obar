@@ -206,13 +206,16 @@ type FaceSet struct {
 	Primary  *Face
 	Fallback *Face
 	Bold     *Face
-	// Large is the same family at 16 px, used for the Wi-Fi disconnect icon.
+	// Large is the same family at 16 px, used for the Wi-Fi disconnect icon and
+	// the audio card's device and mute glyphs.
 	Large *Face
 }
 
 func (s *FaceSet) Lookup(r rune) *glyph {
-	if g := s.Primary.lookup(r); g != nil && g.ok {
-		return g
+	if s.Primary != nil {
+		if g := s.Primary.lookup(r); g != nil && g.ok {
+			return g
+		}
 	}
 	if s.Fallback != nil {
 		if g := s.Fallback.lookup(r); g != nil && g.ok {
@@ -259,6 +262,13 @@ func (s *FaceSet) LookupBold(r rune) *glyph {
 
 func (s *FaceSet) MeasureString(str string) int {
 	return measureString(s.Lookup, str)
+}
+
+// HasRune reports whether the font set has a real glyph for r, so a caller can
+// fall back to text instead of drawing a blank cell.
+func (s *FaceSet) HasRune(r rune) bool {
+	g := s.Lookup(r)
+	return g != nil && g.ok
 }
 
 func (s *FaceSet) MeasureStringBold(str string) int {

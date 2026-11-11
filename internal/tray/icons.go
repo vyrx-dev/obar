@@ -42,6 +42,30 @@ func newIconCache() iconCache {
 	}
 }
 
+func (c *iconCache) named(name string, size int32) (*image.NRGBA, bool) {
+	key := "name:" + name + "@" + fmt.Sprint(size)
+	c.mu.Lock()
+	if sprite, ok := c.sprites[key]; ok {
+		c.mu.Unlock()
+		return sprite, false
+	}
+	if _, missing := c.missing[key]; missing {
+		c.mu.Unlock()
+		return nil, true
+	}
+	c.mu.Unlock()
+
+	sprite := c.search.loadNamed(name, int(size))
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if sprite == nil {
+		c.missing[key] = struct{}{}
+		return nil, true
+	}
+	c.sprites[key] = sprite
+	return sprite, false
+}
+
 func (c *iconCache) icon(it *item, size int32) (*image.NRGBA, bool) {
 	key := it.iconKey + "@" + fmt.Sprint(size)
 	c.mu.Lock()
@@ -107,7 +131,15 @@ func newIconSearch() iconSearch {
 	if home != "" {
 		addBase(filepath.Join(home, ".local", "share", "icons"))
 		addBase(filepath.Join(home, ".icons"))
+		// Flatpak exports merge the app's icons into a normal theme tree; the
+		// per-app data dir covers apps that keep their own icon theme.
+		addBase(filepath.Join(home, ".local", "share", "flatpak", "exports", "share", "icons"))
+		appIcons, _ := filepath.Glob(filepath.Join(home, ".var", "app", "*", "data", "icons"))
+		for _, dir := range appIcons {
+			addBase(dir)
+		}
 	}
+	addBase("/var/lib/flatpak/exports/share/icons")
 	addPixmap("/usr/share/pixmaps")
 
 	search.bases = dedupePaths(search.bases)
@@ -126,6 +158,41 @@ func dedupePaths(paths []string) []string {
 		out = append(out, path)
 	}
 	return out
+}
+
+// NamedIcon resolves a freedesktop icon name at size pixels through the same
+// theme paths as tray icons, with a shared cache. It is used by the audio card
+// for application icons; an unknown name is remembered so a draw does not
+// retry the filesystem every frame.
+var namedIcons struct {
+	once  sync.Once
+	cache iconCache
+}
+
+func NamedIcon(name string, size int32) (*image.NRGBA, bool) {
+	if name == "" {
+		return nil, false
+	}
+	namedIcons.once.Do(func() { namedIcons.cache = newIconCache() })
+	return namedIcons.cache.named(name, size)
+}
+
+func (s iconSearch) loadNamed(name string, size int) *image.NRGBA {
+	if name == "" {
+		return nil
+	}
+	for _, ext := range []string{".png", ".svg"} {
+		for _, path := range s.candidates(name, "", ext) {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			if sprite := decodeIcon(data, filepath.Ext(path), size); sprite != nil {
+				return sprite
+			}
+		}
+	}
+	return nil
 }
 
 func (s iconSearch) load(it *item, size int) *image.NRGBA {

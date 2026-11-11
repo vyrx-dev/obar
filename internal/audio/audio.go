@@ -18,6 +18,7 @@ import (
 )
 
 const defaultSink = "@DEFAULT_AUDIO_SINK@"
+const defaultSource = "@DEFAULT_AUDIO_SOURCE@"
 
 const (
 	// commandTimeout bounds one wpctl call so a wedged PipeWire cannot hold
@@ -35,16 +36,23 @@ const (
 	percentPerNotch = 5
 )
 
-// Client caches the default sink's volume and mute state and signals Updates
-// when either actually changes. One worker goroutine runs every wpctl call, so
-// actions and queries cannot race and a burst of scroll notches becomes a
-// single set-volume call. While pactl subscribe is connected there is no timer,
-// so an idle bar stays idle.
+// Client caches the default sink and source levels and the device list, and
+// signals Updates when any of them changes. One worker goroutine runs every
+// wpctl and pactl call, so actions and queries cannot race and a burst of
+// scroll notches becomes a single set-volume call. While pactl subscribe is
+// connected there is no timer, so an idle bar stays idle.
 type Client struct {
-	mu     sync.Mutex
-	volume int
-	muted  bool
-	ok     bool
+	mu           sync.Mutex
+	volume       int
+	muted        bool
+	ok           bool
+	sourceVolume int
+	sourceMuted  bool
+	sourceOK     bool
+	devices      Devices
+	streams      []Stream
+	streamsOK    bool
+	streamsRead  bool
 
 	updates chan struct{}
 
@@ -55,11 +63,23 @@ type Client struct {
 	// pendingMu guards the work the worker consumes. The pointer handler and
 	// the subscription reader only touch these fields, so neither can block on
 	// a subprocess.
-	pendingMu      sync.Mutex
-	pendingSteps   int
-	pendingToggles int
-	pendingRefresh bool
-	wake           chan struct{}
+	pendingMu            sync.Mutex
+	pendingSteps         int
+	pendingToggles       int
+	pendingVolume        int
+	pendingSet           bool
+	pendingSourceSteps   int
+	pendingSourceToggles int
+	pendingSourceVolume  int
+	pendingSourceSet     bool
+	pendingDefault       string
+	pendingDefaultKind   DeviceKind
+	pendingList          bool
+	pendingStreamList    bool
+	pendingStreams       map[int]pendingStreamAction
+	pendingRefresh       bool
+	devicesWatched       bool
+	wake                 chan struct{}
 
 	cmdMu sync.Mutex
 	cmd   *exec.Cmd
@@ -68,6 +88,8 @@ type Client struct {
 	lastSubscribe string
 	lastQuery     string
 	lastAction    string
+	lastDevices   string
+	lastStreams   string
 }
 
 // New starts the worker, the initial query and the subscription watcher. The
@@ -91,12 +113,152 @@ func New() *Client {
 // Updates fires when the cached volume or mute state changed.
 func (c *Client) Updates() <-chan struct{} { return c.updates }
 
-// Snapshot returns the volume percentage, the muted flag and whether a reading
-// is available.
+// Snapshot returns the default sink's volume percentage, muted flag and whether
+// a reading is available.
 func (c *Client) Snapshot() (int, bool, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.volume, c.muted, c.ok
+}
+
+// SourceSnapshot is Snapshot for the default source.
+func (c *Client) SourceSnapshot() (int, bool, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sourceVolume, c.sourceMuted, c.sourceOK
+}
+
+// DeviceSnapshot returns the last pactl device list.
+func (c *Client) StreamSnapshot() StreamList {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return StreamList{
+		Streams:   append([]Stream(nil), c.streams...),
+		OK:        c.streamsOK,
+		Attempted: c.streamsRead,
+	}
+}
+
+func (c *Client) DeviceSnapshot() Devices {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	devices := c.devices
+	devices.Outputs = append([]Device(nil), c.devices.Outputs...)
+	devices.Inputs = append([]Device(nil), c.devices.Inputs...)
+	return devices
+}
+
+// RequestDevices asks the worker for one pactl device read. The card calls it
+// when it opens and when a structural event arrives while it is open.
+func (c *Client) RequestDevices() {
+	c.pendingMu.Lock()
+	c.pendingList = true
+	c.pendingMu.Unlock()
+	c.signalWorker()
+}
+
+// WatchCard turns the structural part of the pactl stream on while the card is
+// open. Turning it on reads the device and stream lists once; turning it off
+// stops that work so a closed card costs nothing.
+func (c *Client) WatchCard(watch bool) {
+	c.pendingMu.Lock()
+	changed := c.devicesWatched != watch
+	c.devicesWatched = watch
+	c.pendingMu.Unlock()
+	if watch && changed {
+		c.RequestDevices()
+		c.RequestStreams()
+	}
+}
+
+// RequestStreams asks the worker for one pactl sink-input read.
+func (c *Client) RequestStreams() {
+	c.pendingMu.Lock()
+	c.pendingStreamList = true
+	c.pendingMu.Unlock()
+	c.signalWorker()
+}
+
+// SetStreamVolume queues an absolute per-application level. Bursts collapse to
+// one pactl call per stream index.
+func (c *Client) SetStreamVolume(index, percent int) {
+	c.pendingMu.Lock()
+	if c.pendingStreams == nil {
+		c.pendingStreams = make(map[int]pendingStreamAction)
+	}
+	action := c.pendingStreams[index]
+	action.volume, action.set = clampPercent(percent), true
+	c.pendingStreams[index] = action
+	c.pendingMu.Unlock()
+	c.signalWorker()
+}
+
+// StepStreamVolume applies a wheel step to the cached per-stream level.
+func (c *Client) StepStreamVolume(index, notches int) {
+	if notches == 0 {
+		return
+	}
+	base, ok := c.cachedStreamVolume(index)
+	if !ok {
+		return
+	}
+	c.pendingMu.Lock()
+	if c.pendingStreams == nil {
+		c.pendingStreams = make(map[int]pendingStreamAction)
+	}
+	action := c.pendingStreams[index]
+	target := base
+	if action.set {
+		target = action.volume
+	}
+	action.volume = clampPercent(target + notches*percentPerNotch)
+	action.set = true
+	c.pendingStreams[index] = action
+	c.pendingMu.Unlock()
+	c.signalWorker()
+}
+
+// SetStreamMute sets one application stream's mute state explicitly, because a
+// toggle against a stale snapshot could invert the wrong way.
+func (c *Client) SetStreamMute(index int, muted bool) {
+	c.pendingMu.Lock()
+	if c.pendingStreams == nil {
+		c.pendingStreams = make(map[int]pendingStreamAction)
+	}
+	action := c.pendingStreams[index]
+	action.muted, action.muteSet = muted, true
+	c.pendingStreams[index] = action
+	c.pendingMu.Unlock()
+	c.signalWorker()
+}
+
+func (c *Client) cachedStreamVolume(index int) (int, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, stream := range c.streams {
+		if stream.Index == index {
+			return stream.Volume, true
+		}
+	}
+	return 0, false
+}
+
+func (c *Client) watchingDevices() bool {
+	c.pendingMu.Lock()
+	defer c.pendingMu.Unlock()
+	return c.devicesWatched
+}
+
+// SetDefaultDevice selects the default sink or source by its stable node name.
+func (c *Client) SetDefaultDevice(name string, kind DeviceKind) {
+	if name == "" {
+		return
+	}
+	c.pendingMu.Lock()
+	c.pendingDefault = name
+	c.pendingDefaultKind = kind
+	c.pendingMu.Unlock()
+	c.signalWorker()
 }
 
 // StepVolume queues n wheel notches, 5% each, positive being louder. The
@@ -106,15 +268,84 @@ func (c *Client) StepVolume(notches int) {
 		return
 	}
 	c.pendingMu.Lock()
-	c.pendingSteps += notches
-	if c.pendingSteps > maxPendingNotches {
-		c.pendingSteps = maxPendingNotches
-	}
-	if c.pendingSteps < -maxPendingNotches {
-		c.pendingSteps = -maxPendingNotches
+	if c.pendingSet {
+		// A wheel notch over an in-flight slider target adjusts that target
+		// instead of overtaking it with a relative step.
+		c.pendingVolume = clampPercent(c.pendingVolume + notches*percentPerNotch)
+	} else {
+		c.pendingSteps = clampNotches(c.pendingSteps + notches)
 	}
 	c.pendingMu.Unlock()
 	c.signalWorker()
+}
+
+// SetVolume queues an absolute level in 0-100, as the volume slider reports it.
+// A drag sends a value per motion event, but the worker drains the queue into a
+// single wpctl call with the last value, so a drag never runs one process per
+// pixel. A later absolute level replaces queued steps, and a later step adjusts
+// the queued level, so commands keep their arrival order.
+func (c *Client) SetVolume(percent int) {
+	percent = clampPercent(percent)
+	c.pendingMu.Lock()
+	c.pendingVolume = percent
+	c.pendingSet = true
+	c.pendingSteps = 0
+	c.pendingMu.Unlock()
+	c.signalWorker()
+}
+
+func clampPercent(percent int) int {
+	if percent < 0 {
+		return 0
+	}
+	if percent > 100 {
+		return 100
+	}
+	return percent
+}
+
+// SetSourceVolume is SetVolume for the default source.
+func (c *Client) SetSourceVolume(percent int) {
+	percent = clampPercent(percent)
+	c.pendingMu.Lock()
+	c.pendingSourceVolume = percent
+	c.pendingSourceSet = true
+	c.pendingSourceSteps = 0
+	c.pendingMu.Unlock()
+	c.signalWorker()
+}
+
+// StepSourceVolume is StepVolume for the default source.
+func (c *Client) StepSourceVolume(notches int) {
+	if notches == 0 {
+		return
+	}
+	c.pendingMu.Lock()
+	if c.pendingSourceSet {
+		c.pendingSourceVolume = clampPercent(c.pendingSourceVolume + notches*percentPerNotch)
+	} else {
+		c.pendingSourceSteps = clampNotches(c.pendingSourceSteps + notches)
+	}
+	c.pendingMu.Unlock()
+	c.signalWorker()
+}
+
+// ToggleSourceMute queues a mute toggle for the default source.
+func (c *Client) ToggleSourceMute() {
+	c.pendingMu.Lock()
+	c.pendingSourceToggles++
+	c.pendingMu.Unlock()
+	c.signalWorker()
+}
+
+func clampNotches(notches int) int {
+	if notches > maxPendingNotches {
+		return maxPendingNotches
+	}
+	if notches < -maxPendingNotches {
+		return -maxPendingNotches
+	}
+	return notches
 }
 
 // ToggleMute queues a mute toggle.
@@ -174,25 +405,84 @@ func (c *Client) worker() {
 		for {
 			c.pendingMu.Lock()
 			steps, toggles := c.pendingSteps, c.pendingToggles
+			volume, set := c.pendingVolume, c.pendingSet
+			sourceSteps, sourceToggles := c.pendingSourceSteps, c.pendingSourceToggles
+			sourceVolume, sourceSet := c.pendingSourceVolume, c.pendingSourceSet
+			defaultName, defaultKind := c.pendingDefault, c.pendingDefaultKind
+			list := c.pendingList
+			streamList := c.pendingStreamList
+			streamActions := c.pendingStreams
 			refresh := c.pendingRefresh
-			c.pendingSteps, c.pendingToggles, c.pendingRefresh = 0, 0, false
+			watched := c.devicesWatched
+			c.pendingSteps, c.pendingToggles, c.pendingSet = 0, 0, false
+			c.pendingSourceSteps, c.pendingSourceToggles, c.pendingSourceSet = 0, 0, false
+			c.pendingDefault, c.pendingDefaultKind = "", SinkDevice
+			c.pendingList, c.pendingStreamList, c.pendingStreams = false, false, nil
+			c.pendingRefresh = false
 			c.pendingMu.Unlock()
 
+			hadSourceAction := sourceSet || sourceSteps != 0 || sourceToggles > 0
 			busy := refresh
+			if defaultName != "" {
+				c.run("set default", "pactl", defaultCommand(defaultKind), defaultName)
+				busy = true
+				// The list carries the current marker, so read it again.
+				list = true
+			}
+			if list {
+				c.listDevices()
+				busy = true
+			}
 			for ; toggles > 0; toggles-- {
 				c.run("toggle mute", "wpctl", "set-mute", defaultSink, "toggle")
 				busy = true
 			}
-			if steps != 0 {
+			if set {
+				c.run("set volume", "wpctl", "set-volume", defaultSink, fmt.Sprintf("%d%%", volume))
+				busy = true
+			} else if steps != 0 {
 				c.run("set volume", "wpctl", "set-volume", defaultSink, volumeStepArgument(steps))
 				busy = true
 			}
+			for ; sourceToggles > 0; sourceToggles-- {
+				c.run("toggle source mute", "wpctl", "set-mute", defaultSource, "toggle")
+				busy = true
+			}
+			if sourceSet {
+				c.run("set source volume", "wpctl", "set-volume", defaultSource, fmt.Sprintf("%d%%", sourceVolume))
+				busy = true
+			} else if sourceSteps != 0 {
+				c.run("set source volume", "wpctl", "set-volume", defaultSource, volumeStepArgument(sourceSteps))
+				busy = true
+			}
+			streamBusy := streamList
+			for index, action := range streamActions {
+				if action.set {
+					c.run("set stream volume", "pactl", "set-sink-input-volume",
+						strconv.Itoa(index), fmt.Sprintf("%d%%", action.volume))
+					streamBusy = true
+				}
+				if action.muteSet {
+					muted := "0"
+					if action.muted {
+						muted = "1"
+					}
+					c.run("set stream mute", "pactl", "set-sink-input-mute", strconv.Itoa(index), muted)
+					streamBusy = true
+				}
+			}
+			if streamBusy {
+				c.listStreams()
+			}
 			if busy {
-				c.fetch()
+				c.fetch(watched || hadSourceAction)
 			}
 
 			c.pendingMu.Lock()
-			more := c.pendingSteps != 0 || c.pendingToggles != 0 || c.pendingRefresh
+			more := c.pendingSteps != 0 || c.pendingToggles != 0 || c.pendingSet ||
+				c.pendingSourceSteps != 0 || c.pendingSourceToggles != 0 || c.pendingSourceSet ||
+				c.pendingDefault != "" || c.pendingList || c.pendingStreamList ||
+				len(c.pendingStreams) != 0 || c.pendingRefresh
 			c.pendingMu.Unlock()
 			if !more {
 				break
@@ -209,10 +499,24 @@ func volumeStepArgument(notches int) string {
 	return fmt.Sprintf("%d%%+", percent)
 }
 
-// fetch queries the default sink and signals only on a real change of the
-// displayed state. Only the worker calls it, so the last query always wins.
-func (c *Client) fetch() {
-	volume, muted, err := c.query()
+func defaultCommand(kind DeviceKind) string {
+	if kind == SourceDevice {
+		return "set-default-source"
+	}
+	return "set-default-sink"
+}
+
+// fetch queries the default sink, and the source too while the card is open or
+// a source action just ran. Only the worker calls it, so the last query wins.
+func (c *Client) fetch(withSource bool) {
+	c.fetchSink()
+	if withSource {
+		c.fetchSource()
+	}
+}
+
+func (c *Client) fetchSink() {
+	volume, muted, err := c.query(defaultSink)
 	if err != nil {
 		if c.closed() {
 			return
@@ -237,6 +541,32 @@ func (c *Client) fetch() {
 	}
 }
 
+func (c *Client) fetchSource() {
+	volume, muted, err := c.query(defaultSource)
+	if err != nil {
+		if c.closed() {
+			return
+		}
+		c.logQuery(err)
+		c.mu.Lock()
+		wasOK := c.sourceOK
+		c.sourceOK = false
+		c.mu.Unlock()
+		if wasOK {
+			c.signal()
+		}
+		return
+	}
+	c.clearQueryLog()
+	c.mu.Lock()
+	changed := !c.sourceOK || c.sourceVolume != volume || c.sourceMuted != muted
+	c.sourceVolume, c.sourceMuted, c.sourceOK = volume, muted, true
+	c.mu.Unlock()
+	if changed {
+		c.signal()
+	}
+}
+
 func (c *Client) signal() {
 	select {
 	case c.updates <- struct{}{}:
@@ -244,10 +574,10 @@ func (c *Client) signal() {
 	}
 }
 
-func (c *Client) query() (int, bool, error) {
+func (c *Client) query(target string) (int, bool, error) {
 	ctx, cancel := context.WithTimeout(c.ctx, commandTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "wpctl", "get-volume", defaultSink).Output()
+	out, err := exec.CommandContext(ctx, "wpctl", "get-volume", target).Output()
 	if err != nil {
 		return 0, false, fmt.Errorf("wpctl get-volume: %w", err)
 	}
@@ -276,10 +606,10 @@ func parseWpctlOutput(out string) (int, bool, error) {
 	return int(math.Round(fraction * 100)), muted, nil
 }
 
-// isSinkChange reports whether a pactl subscribe line warrants a fresh query.
-// Only the default sink's own changes and server-level changes (default sink
-// switches) can alter the label.
-func isSinkChange(line string) bool {
+// isLevelChange reports whether a pactl subscribe line warrants a fresh level
+// query. Sink and source volume, mute and default changes all qualify; server
+// changes cover a default switch.
+func isLevelChange(line string) bool {
 	const prefix = "Event 'change' on "
 	if !strings.HasPrefix(line, prefix) {
 		return false
@@ -287,7 +617,53 @@ func isSinkChange(line string) bool {
 	target := strings.TrimPrefix(line, prefix)
 	return strings.HasPrefix(target, "server") ||
 		strings.HasPrefix(target, "sink #") ||
-		target == "sink"
+		strings.HasPrefix(target, "source #") ||
+		target == "sink" || target == "source"
+}
+
+// isSourceLevelChange reports a change to a source node. The bar label only
+// needs the sink, so these events are ignored while the card is closed.
+func isSourceLevelChange(line string) bool {
+	const prefix = "Event 'change' on "
+	if !strings.HasPrefix(line, prefix) {
+		return false
+	}
+	target := strings.TrimPrefix(line, prefix)
+	return target == "source" || strings.HasPrefix(target, "source #")
+}
+
+// shouldRefreshLevel filters source-level events while the card is closed. The
+// sink label still follows every sink/server event.
+func shouldRefreshLevel(line string, watching bool) bool {
+	if !isLevelChange(line) {
+		return false
+	}
+	return watching || !isSourceLevelChange(line)
+}
+
+// isDeviceChange is the structural subset: a node appeared, disappeared, a card
+// changed or the server's default changed. Plain volume changes are excluded so
+// dragging a slider does not re-read the whole device list.
+func isDeviceChange(line string) bool {
+	const prefix = "Event '"
+	if !strings.HasPrefix(line, prefix) {
+		return false
+	}
+	rest := strings.TrimPrefix(line, prefix)
+	quote := strings.Index(rest, "' on ")
+	if quote < 0 {
+		return false
+	}
+	kind, target := rest[:quote], rest[quote+len("' on "):]
+	switch kind {
+	case "new", "remove":
+		return target == "sink" || strings.HasPrefix(target, "sink #") ||
+			target == "source" || strings.HasPrefix(target, "source #") ||
+			strings.HasPrefix(target, "card")
+	case "change":
+		return strings.HasPrefix(target, "server") || strings.HasPrefix(target, "card")
+	}
+	return false
 }
 
 // watch keeps pactl subscribe alive, backing off from 1 s to 30 s when it
@@ -353,8 +729,17 @@ func (c *Client) subscribe() error {
 
 	scanner := bufio.NewScanner(stdout)
 	for scanner.Scan() {
-		if isSinkChange(scanner.Text()) {
+		line := scanner.Text()
+		if shouldRefreshLevel(line, c.watchingDevices()) {
 			c.requestRefresh()
+		}
+		if c.watchingDevices() {
+			if isStreamChange(line) {
+				c.RequestStreams()
+			}
+			if isDeviceChange(line) {
+				c.RequestDevices()
+			}
 		}
 	}
 	if err := cmd.Wait(); err != nil {
@@ -413,4 +798,36 @@ func (c *Client) logAction(action string, err error) {
 	}
 	c.lastAction = message
 	log.Printf("obar: audio: %v", message)
+}
+
+func (c *Client) logDevices(err error) {
+	c.logMu.Lock()
+	defer c.logMu.Unlock()
+	if err == nil || c.lastDevices == err.Error() {
+		return
+	}
+	c.lastDevices = err.Error()
+	log.Printf("obar: audio: %v", err)
+}
+
+func (c *Client) clearDevicesLog() {
+	c.logMu.Lock()
+	c.lastDevices = ""
+	c.logMu.Unlock()
+}
+
+func (c *Client) logStreams(err error) {
+	c.logMu.Lock()
+	defer c.logMu.Unlock()
+	if err == nil || c.lastStreams == err.Error() {
+		return
+	}
+	c.lastStreams = err.Error()
+	log.Printf("obar: audio: %v", err)
+}
+
+func (c *Client) clearStreamsLog() {
+	c.logMu.Lock()
+	c.lastStreams = ""
+	c.logMu.Unlock()
 }

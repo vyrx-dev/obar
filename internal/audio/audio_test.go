@@ -1,6 +1,12 @@
 package audio
 
-import "testing"
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestParseWpctlOutput(t *testing.T) {
 	tests := []struct {
@@ -40,7 +46,109 @@ func TestParseWpctlOutput(t *testing.T) {
 	}
 }
 
-func TestIsSinkChange(t *testing.T) {
+func TestSetVolumeClampsAndKeepsOrder(t *testing.T) {
+	c := &Client{wake: make(chan struct{}, 1)}
+
+	c.SetVolume(140)
+	if volume, set, steps := pendingVolume(c); !set || volume != 100 || steps != 0 {
+		t.Fatalf("set(140) = %d/%v/%d, want 100/true/0", volume, set, steps)
+	}
+
+	c.StepVolume(2)
+	if volume, _, _ := pendingVolume(c); volume != 100 {
+		t.Fatalf("step over a pending target = %d, want the clamped target 100", volume)
+	}
+
+	c.StepVolume(-30)
+	if volume, set, _ := pendingVolume(c); !set || volume != 0 {
+		t.Fatalf("step down = %d/%v, want 0/true", volume, set)
+	}
+
+	c.SetVolume(-5)
+	if volume, set, steps := pendingVolume(c); !set || volume != 0 || steps != 0 {
+		t.Fatalf("set(-5) = %d/%v/%d, want 0/true/0", volume, set, steps)
+	}
+
+	// A relative step without a queued target stays a relative step, so the
+	// existing wheel behaviour is unchanged.
+	c.pendingMu.Lock()
+	c.pendingSet = false
+	c.pendingMu.Unlock()
+	c.StepVolume(3)
+	if volume, set, steps := pendingVolume(c); set || volume != 0 || steps != 3 {
+		t.Fatalf("plain step = %d/%v/%d, want 0/false/3", volume, set, steps)
+	}
+}
+
+func pendingVolume(c *Client) (volume int, set bool, steps int) {
+	c.pendingMu.Lock()
+	defer c.pendingMu.Unlock()
+	return c.pendingVolume, c.pendingSet, c.pendingSteps
+}
+
+// TestWorkerCoalescesSliderBurst drives a fake wpctl and checks that a burst of
+// drag positions becomes a handful of absolute set-volume calls, ending on the
+// last value, rather than one process per position.
+func TestWorkerCoalescesSliderBurst(t *testing.T) {
+	dir := t.TempDir()
+	logPath := dir + "/calls.log"
+	script := "#!/bin/sh\n" +
+		"case \"$1\" in\n" +
+		"  get-volume) printf 'Volume: 0.85\\n' ;;\n" +
+		"  set-volume) printf '%s\\n' \"$*\" >> " + logPath + " ;;\n" +
+		"esac\n"
+	if err := os.WriteFile(dir+"/wpctl", []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := &Client{
+		updates: make(chan struct{}, 1),
+		wake:    make(chan struct{}, 1),
+		ctx:     ctx,
+		cancel:  cancel,
+	}
+	go c.worker()
+
+	for percent := 0; percent <= 200; percent++ {
+		c.SetVolume(percent % 101)
+	}
+	c.SetVolume(85)
+
+	deadline := time.Now().Add(3 * time.Second)
+	var calls []string
+	for {
+		data, err := os.ReadFile(logPath)
+		if err == nil {
+			calls = strings.Split(strings.TrimSpace(string(data)), "\n")
+			if len(calls) > 0 && strings.Contains(calls[len(calls)-1], " 85%") {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("final set-volume never ran; calls = %v", calls)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	c.Close()
+
+	if len(calls) > 20 {
+		t.Fatalf("a 200-position drag ran %d set-volume processes, want coalescing", len(calls))
+	}
+	for _, call := range calls {
+		if !strings.HasPrefix(call, "set-volume "+defaultSink+" ") || !strings.HasSuffix(call, "%") {
+			t.Fatalf("unexpected command %q", call)
+		}
+	}
+	if last := calls[len(calls)-1]; last != "set-volume "+defaultSink+" 85%" {
+		t.Fatalf("last command = %q, want the final slider value", last)
+	}
+}
+
+func TestIsLevelChange(t *testing.T) {
 	tests := []struct {
 		line string
 		want bool
@@ -48,18 +156,87 @@ func TestIsSinkChange(t *testing.T) {
 		{"Event 'change' on sink #60", true},
 		{"Event 'change' on server #4294967295", true},
 		{"Event 'change' on sink", true},
+		{"Event 'change' on source #60", true},
+		{"Event 'change' on source", true},
 		{"Event 'new' on sink #60", false},
 		{"Event 'remove' on sink #60", false},
 		{"Event 'change' on sink-input #1276", false},
-		{"Event 'change' on source #60", false},
 		{"Event 'change' on client #1274", false},
 		{"Event 'change' on card #52", false},
 		{"", false},
 		{"some other output", false},
 	}
 	for _, test := range tests {
-		if got := isSinkChange(test.line); got != test.want {
-			t.Errorf("isSinkChange(%q) = %v, want %v", test.line, got, test.want)
+		if got := isLevelChange(test.line); got != test.want {
+			t.Errorf("isLevelChange(%q) = %v, want %v", test.line, got, test.want)
+		}
+	}
+}
+
+func TestShouldRefreshLevel(t *testing.T) {
+	tests := []struct {
+		line     string
+		watching bool
+		want     bool
+	}{
+		{"Event 'change' on sink #60", false, true},
+		{"Event 'change' on server #4294967295", false, true},
+		{"Event 'change' on source #60", false, false},
+		{"Event 'change' on source #60", true, true},
+		{"Event 'change' on source-output #60", false, false},
+		{"Event 'new' on sink #60", false, false},
+		{"", false, false},
+	}
+	for _, test := range tests {
+		if got := shouldRefreshLevel(test.line, test.watching); got != test.want {
+			t.Errorf("shouldRefreshLevel(%q, %v) = %v, want %v", test.line, test.watching, got, test.want)
+		}
+	}
+}
+
+func TestIsStreamChange(t *testing.T) {
+	tests := []struct {
+		line string
+		want bool
+	}{
+		{"Event 'new' on sink-input #1276", true},
+		{"Event 'remove' on sink-input #1276", true},
+		{"Event 'change' on sink-input #1276", true},
+		{"Event 'new' on sink #60", false},
+		{"Event 'change' on source-output #1277", false},
+		{"", false},
+	}
+	for _, test := range tests {
+		if got := isStreamChange(test.line); got != test.want {
+			t.Errorf("isStreamChange(%q) = %v, want %v", test.line, got, test.want)
+		}
+	}
+}
+
+func TestIsDeviceChange(t *testing.T) {
+	tests := []struct {
+		line string
+		want bool
+	}{
+		{"Event 'new' on sink #60", true},
+		{"Event 'remove' on sink #60", true},
+		{"Event 'new' on source #61", true},
+		{"Event 'remove' on source #61", true},
+		{"Event 'new' on card #52", true},
+		{"Event 'change' on card #52", true},
+		{"Event 'change' on server #4294967295", true},
+		// Streams have their own list; a stream event must not re-read devices.
+		{"Event 'new' on sink-input #1276", false},
+		{"Event 'remove' on source-output #1277", false},
+		{"Event 'change' on sink #60", false},
+		{"Event 'change' on source #61", false},
+		{"Event 'change' on client #1274", false},
+		{"Event 'new' on client #1274", false},
+		{"", false},
+	}
+	for _, test := range tests {
+		if got := isDeviceChange(test.line); got != test.want {
+			t.Errorf("isDeviceChange(%q) = %v, want %v", test.line, got, test.want)
 		}
 	}
 }
