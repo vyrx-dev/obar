@@ -97,6 +97,16 @@ The Phase 3 power-profile popup is intentionally raw: plain rows on a flat card 
 
 Phase 10 menu cards use the Menu card row above: in-bar only, never a TUI or external launcher, display and actions only, and dark neutral so they sit against the `#121212` bar and echo the `#333333` active workspace. CPU, memory and disk cards read the existing samples when they open, or the existing 2 s tick while open; a closed menu adds no timer. Calendar is a month grid, not a Material date picker.
 
+### Design consistency
+
+Every menu and card is one product, not a collection of independently styled widgets.
+
+- Take radius, border, padding, row height, icon column, hover/selected state, motion and typography from the shared tokens in `internal/theme` and `internal/menu`. No per-menu one-off radius, padding, hover style or colour.
+- A layout that needs a different structure (boxed panes, cover art, a calendar grid) still uses the same outer shell, spacing rhythm, palette and interaction states.
+- Obar palette only: no Tide or Material colours.
+- Check any visual change on every affected menu with screenshots before commit; it must look intentional and consistent.
+- No shadows, blur or excess animation. Consistency is the premium signal.
+
 ### Behaviour facts
 
 The Waybar config is the source for every row except the bar drag, which the owner requested after the port started.

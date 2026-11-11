@@ -23,6 +23,7 @@
     - left-click opens a Tide-style media card: track/artist, progress, transport; light, no album-art dependency, reuses the menu card; position refreshes on open or on the existing 2 s tick
     - right-click toggles play/pause over MPRIS `PlayPause` (one call, not a separate pause-only path)
     - the media hit box never starts the top/bottom bar drag
+  - [ ] 10.4b Shared menu design-system pass: apply one radius/padding/row/hover/motion token set to Wi-Fi, audio, battery, tray and media; screenshot every menu; no per-menu one-offs
   - [x] 10.5 Tray and dbusmenu: render app menus in the bar, not only the app's own popup; nested pages in one card with an inline Back row, text-only, `ContextMenu` fallback
   - [ ] 10.6 CPU menu: overall percentage, per-core bars, load average; reads the existing 2 s sample, no new timer
   - [ ] 10.7 Memory menu: used/total GiB, usage bar, available and cached; existing 2 s sample, no new timer
