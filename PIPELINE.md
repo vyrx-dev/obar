@@ -109,7 +109,7 @@ Centred in the bar, `artist • title`. Discover players on D-Bus (`org.mpris.Me
 
 Implement the StatusNotifierItem host and watcher (or the minimum the stack needs). Show icons at the right edge, `4px` from the screen edge. Left click activates, right click asks the application to show its own menu. Rendering dbusmenu menus ourselves is Phase 10 material, so do not build it here. Verify with at least three real tray apps, including one that exits and restarts. Common gate.
 
-Completed: PR #18 (merge `3e0c1e3`, code commit `ac05ce5`). `internal/tray` is the SNI host and, when the watcher name is free, the watcher too; icons draw at the right edge with 4 px padding, left click activates, right click delegates `ContextMenu`, and dbusmenu is not implemented. Numbers and caveats are in `PROGRESS.md`. The next phase is 10.
+Completed: PR #18 (merge `3e0c1e3`, code commit `ac05ce5`). `internal/tray` is the SNI host and, when the watcher name is free, the watcher too; icons draw at the right edge with 4 px padding, left click activates, and right click delegates `ContextMenu`. dbusmenu rendering landed later in Phase 10.5 (`internal/tray/dbusmenu.go`), with `ContextMenu` kept only as the fallback. Numbers and caveats are in `PROGRESS.md`. The next phase is 10.
 
 ## Phase 10: Interactive menus and animations
 
@@ -119,11 +119,13 @@ layout editor, even though the later features are the owner's requested extras.
 
 10.0 and 10.1 are complete: the shared card palette, module-origin morph and Wi-Fi card are live.  `@researcher` re-reads `docs/research/tide-island.md` and proposes the menu list, one line each; the owner confirms or reorders. Put animation durations and easing in one place so every menu feels the same, and reuse the existing row-list card.
 2. **10.1 Wi-Fi.** List networks, mark the current one, connect to known networks, toggle Wi-Fi.
-Next: **10.5 tray/dbusmenu** before 10.2 volume, per the owner.
+10.5 tray/dbusmenu is complete (branch `phase-10.5-tray-dbusmenu`, PR #27, not merged). Next: **10.2 volume**.
+
+Completed: `internal/tray/dbusmenu.go` reads an item's `com.canonical.dbusmenu` over a short-lived, sender-scoped connection, decodes a bounded tree and patches it from `LayoutUpdated`/`ItemsPropertiesUpdated`; the shared card renders separators, toggles, a chevron and an inline `‹ Back` row, and a missing/failed/empty menu falls back to one `ContextMenu`. Docs: `docs/decisions/0008-tray-dbusmenu.md` and `docs/research/dbusmenu.md`. Numbers and caveats are in `PROGRESS.md`.
 3. **10.2 Volume.** Default-sink level, mute, current percentage.
 4. **10.3 Battery/power popup polish.** Animate and restyle the existing power-profile card without changing profile selection.
 5. **10.4 Media (optional, owner picks).** Left-click opens a Tide-style media card (track/artist, progress, transport; light, no album-art dependency, reuses the menu card; position refreshes on open or on the existing 2 s tick), and right-click toggles play/pause over MPRIS `PlayPause`, one call rather than a separate pause-only path. The media hit box never starts the bar drag. The Phase 8 label stays display-only until this lands.
-6. **10.5 Tray/dbusmenu.** Render app menus in the bar, not only the app's own popup.
+6. **10.5 Tray/dbusmenu.** Done: app menus render in the bar, with nested pages and the fallback described above.
 7. **10.6 CPU, 10.7 memory, 10.8 disk, 10.9 clock calendar.** In-bar cards opened from the module: CPU overall percentage, per-core bars and load average; memory used/total GiB, a usage bar, available and cached; disk `/` used/total and a bar, with optional per-mount rows; clock month grid with a weekday header, a today block and previous/next month. The first three read the existing 2 s CPU/memory sample and the existing 30 s disk sample, refreshed on open or on the existing 2 s tick while open, so they add no timer. Tide has no CPU/memory/disk menu, so use a modified Noctalia/system-panel layout, not Material. The calendar follows Tide's month grid without notes or per-day editing. All cards use the bar-harmonised palette in `AGENTS.md` ("Menu card"): dark neutral, no blue tint, no Material elevation or ripple. Reference: `docs/research/phase-10-menu-references.md`.
 8. **10.10 Remaining owner picks.** Nix update detail, Wi-Fi detail beyond 10.1, clock/timezone, or anything else the owner names.
 9. **10.11 Workspace active-highlight polish.** Follow `docs/decisions/0006-workspace-highlight-motion.md`. The default is option 3: on a workspace switch only, animate the active label's opacity from 0.6 to 1.0 over 120 ms `EaseOutCubic` with a 1 px horizontal settle, so the 16 px cell width and the media centre do not move. Do not animate on every niri burst and never while idle. If the performance ledger must not move, fall back to option 1: a static 16→20 px active block with no animation. Measure after the change and add a ledger row.

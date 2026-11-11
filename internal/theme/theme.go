@@ -57,6 +57,12 @@ const (
 	// card, sized to its list and not to the screen.
 	WifiMenuWidth     int32 = 460
 	WifiMenuMaxHeight int32 = 372
+	// An application menu carries its own labels, including "Repair Vencord";
+	// 260 px keeps the longest live row on one line.
+	TrayMenuWidth     int32 = 260
+	TrayMenuMaxHeight int32 = 420
+	// A dbusmenu separator is a thin divider row, not a full menu row.
+	MenuSeparatorHeight int32 = 9
 
 	// One motion table for every Phase 10 card. The card morphs from a short
 	// sliver at the clicked module (MenuMorphStartHeight) to its final size.

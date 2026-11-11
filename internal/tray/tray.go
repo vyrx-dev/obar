@@ -690,7 +690,8 @@ func (c *Client) Entries(scale int32) []Entry {
 func (c *Client) Updates() <-chan struct{} { return c.update }
 
 // Activate asks the item to activate. Items that set ItemIsMenu want a menu
-// request even for a left click.
+// request even for a left click; the bar opens their dbusmenu itself, so the
+// ContextMenu branch here is only the fallback path.
 func (c *Client) Activate(target Target, x, y int32) {
 	if target.ItemIsMenu {
 		c.ContextMenu(target, x, y)
@@ -699,8 +700,9 @@ func (c *Client) Activate(target Target, x, y int32) {
 	c.callAsync(target, "Activate", x, y)
 }
 
-// ContextMenu asks the application to show its own menu. Rendering dbusmenu
-// inside the bar is later work.
+// ContextMenu asks the application to show its own menu. The bar renders an
+// item's dbusmenu itself; this is the fallback when the item has no usable
+// menu.
 func (c *Client) ContextMenu(target Target, x, y int32) {
 	c.callAsync(target, "ContextMenu", x, y)
 }

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -153,6 +154,61 @@ func powerProfileIcon(name string) rune {
 	}
 }
 
+const trayMenuBackID = "menu:back"
+
+// onlyDismissedCard reports whether an empty-background press only closed an
+// open card. Such a press is consumed so it cannot also arm a bar drag.
+func onlyDismissedCard(battery, wifi, tray bool) bool { return battery || wifi || tray }
+
+// trayMenuRows maps one dbusmenu level onto generic rows. nested adds the
+// inline Back row at the top of a submenu page. loading draws a disabled wait
+// row while a lazy provider fills the submenu, and an empty nested page says so
+// instead of silently presenting the parent. Every actionable row keeps the
+// card open until the main loop has queued its Event on the still-connected
+// session; the main loop then closes the card.
+func trayMenuRows(nodes []tray.MenuItem, nested, loading bool) []menu.Item {
+	items := make([]menu.Item, 0, len(nodes)+1)
+	if nested {
+		items = append(items, menu.Item{ID: trayMenuBackID, Label: "‹ Back", KeepOpen: true})
+	}
+	if nested && len(nodes) == 0 {
+		switch {
+		case loading:
+			items = append(items, menu.Item{ID: "menu:loading", Label: "loading…", Disabled: true})
+		default:
+			items = append(items, menu.Item{ID: "menu:empty", Label: "no items", Disabled: true})
+		}
+		return items
+	}
+	for _, node := range nodes {
+		if node.Separator {
+			items = append(items, menu.Item{ID: tray.MenuRowID(node.ID), Separator: true})
+			continue
+		}
+		item := menu.Item{
+			ID:       tray.MenuRowID(node.ID),
+			Label:    node.Label,
+			Disabled: !node.Enabled,
+			KeepOpen: true,
+		}
+		if node.Submenu {
+			item.Submenu = true
+		}
+		switch node.ToggleType {
+		case "checkmark":
+			item.Check = true
+			item.ToggleOn = node.ToggleState == 1
+			item.Indeterminate = node.ToggleState == 2
+		case "radio":
+			item.Radio = true
+			item.ToggleOn = node.ToggleState == 1
+			item.Indeterminate = node.ToggleState == 2
+		}
+		items = append(items, item)
+	}
+	return items
+}
+
 func main() {
 	startedAt := time.Now()
 
@@ -219,6 +275,7 @@ func main() {
 	bars := make(map[*wl.Output]*bar.Bar)
 	batteryMenus := make(map[*bar.Bar]*menu.Menu)
 	wifiMenus := make(map[*bar.Bar]*menu.Menu)
+	trayMenus := make(map[*bar.Bar]*menu.Menu)
 
 	type clickTarget int
 	const (
@@ -285,6 +342,24 @@ func main() {
 	}
 	promptSubmits := make(chan promptSubmit, 4)
 	promptResults := make(chan promptResult, 4)
+	type trayMenuOpen struct {
+		generation uint64
+		epoch      uint64
+		bar        *bar.Bar
+		target     tray.Target
+		x, y       int32
+		session    *tray.MenuSession
+	}
+	trayMenuOpens := make(chan trayMenuOpen, 4)
+	trayMenuUpdates := make(chan *tray.MenuSession, 4)
+	type trayMenuChoice struct {
+		back bool
+		id   int32
+	}
+	trayMenuChoices := make(chan trayMenuChoice, 8)
+	// menuEpoch invalidates a tray menu read whose fallback would otherwise
+	// cover a card the owner opened while that read was in flight.
+	var menuEpoch atomic.Uint64
 
 	drag := bar.NewDrag(func(seq uint64) {
 		select {
@@ -306,6 +381,14 @@ func main() {
 	var wifiSession *network.WiFiSession
 	var wifiSnapshot network.WiFiSnapshot
 	var wifiGeneration uint64
+
+	var trayMenu *menu.Menu
+	var trayMenuBar *bar.Bar
+	var trayMenuTarget tray.Target
+	var trayMenuSession *tray.MenuSession
+	var trayMenuPath []int32
+	var trayMenuLoading bool
+	var trayOpenGeneration uint64
 
 	stopWiFiSession := func() {
 		wifiGeneration++
@@ -329,9 +412,23 @@ func main() {
 		}
 		stopWiFiSession()
 	}
+	closeTrayMenu := func() {
+		card, session := trayMenu, trayMenuSession
+		trayMenu, trayMenuBar, trayMenuSession, trayMenuPath = nil, nil, nil, nil
+		trayMenuTarget = tray.Target{}
+		trayMenuLoading = false
+		if card != nil {
+			card.Close()
+		}
+		if session != nil {
+			session.Close()
+		}
+	}
 	closeMenus := func() {
+		menuEpoch.Add(1)
 		closeBatteryMenu()
 		closeWiFiMenu()
+		closeTrayMenu()
 	}
 	startWiFiSession := func() {
 		stopWiFiSession()
@@ -405,6 +502,7 @@ func main() {
 		if bars[b.Output()] != b {
 			return
 		}
+		menuEpoch.Add(1)
 		m := wifiMenus[b]
 		if m == nil {
 			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
@@ -442,6 +540,83 @@ func main() {
 		closeMenus()
 		openWiFiMenu(b)
 	}
+	buildTrayPage := func(session *tray.MenuSession, path []int32, loading bool) ([]menu.Item, bool) {
+		nodes, ok := session.Page(path)
+		if !ok {
+			return nil, false
+		}
+		return trayMenuRows(nodes, len(path) > 0, loading), true
+	}
+	// showTrayPage draws the current path. navigation resets the list to the
+	// top because a new page must not inherit the previous page's offset; an
+	// update keeps the scroll position. A missing parent (removed by an app
+	// update) falls back to the root, and a card with no rows at all closes.
+	showTrayPage := func(navigation bool) {
+		if trayMenu == nil || trayMenuSession == nil {
+			return
+		}
+		items, ok := buildTrayPage(trayMenuSession, trayMenuPath, trayMenuLoading)
+		if !ok {
+			trayMenuPath, trayMenuLoading = nil, false
+			items, _ = buildTrayPage(trayMenuSession, nil, false)
+			navigation = true
+		}
+		if len(items) == 0 {
+			closeTrayMenu()
+			return
+		}
+		if navigation {
+			trayMenu.ResetScroll()
+		}
+		trayMenu.SetItems(menu.Header{}, items)
+	}
+	handleTraySelect := func(item menu.Item) {
+		choice := trayMenuChoice{back: item.ID == trayMenuBackID}
+		if !choice.back {
+			id, ok := tray.ParseMenuRowID(item.ID)
+			if !ok {
+				return
+			}
+			choice.id = id
+		}
+		select {
+		case trayMenuChoices <- choice:
+		default:
+		}
+	}
+	forwardTrayUpdates := func(session *tray.MenuSession) {
+		for {
+			select {
+			case <-session.Updates():
+				select {
+				case trayMenuUpdates <- session:
+				default:
+				}
+			case <-session.Finished():
+				return
+			}
+		}
+	}
+	requestTrayMenu := func(b *bar.Bar, target tray.Target, x, y int32) {
+		menuEpoch.Add(1)
+		epoch := menuEpoch.Load()
+		trayOpenGeneration++
+		generation := trayOpenGeneration
+		go func() {
+			session := trayClient.OpenMenu(target, x, y, func() bool {
+				return menuEpoch.Load() == epoch
+			})
+			trayMenuOpens <- trayMenuOpen{
+				generation: generation,
+				epoch:      epoch,
+				bar:        b,
+				target:     target,
+				x:          x,
+				y:          y,
+				session:    session,
+			}
+		}()
+	}
 	destroyBarMenu := func(b *bar.Bar) {
 		m := batteryMenus[b]
 		delete(batteryMenus, b)
@@ -467,10 +642,26 @@ func main() {
 			m.Destroy()
 		}
 	}
+	destroyBarTrayMenu := func(b *bar.Bar) {
+		m := trayMenus[b]
+		delete(trayMenus, b)
+		if trayMenu == m {
+			session := trayMenuSession
+			trayMenu, trayMenuBar, trayMenuSession, trayMenuPath = nil, nil, nil, nil
+			trayMenuTarget = tray.Target{}
+			if session != nil {
+				session.Close()
+			}
+		}
+		if m != nil {
+			m.Destroy()
+		}
+	}
 	openBatteryMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
 			return
 		}
+		menuEpoch.Add(1)
 		m := batteryMenus[b]
 		if m == nil {
 			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
@@ -516,6 +707,8 @@ func main() {
 		}()
 	}
 	handleBatteryClick := func(b *bar.Bar) {
+		closeTrayMenu()
+		menuEpoch.Add(1)
 		closeWiFiMenu()
 		if batteryMenu != nil && batteryMenuBar == b && batteryMenu.IsOpen() {
 			// Same battery clicked again: toggle the open menu shut.
@@ -701,6 +894,7 @@ func main() {
 		}
 		destroyBarMenu(b)
 		destroyBarWiFiMenu(b)
+		destroyBarTrayMenu(b)
 		if pointer != nil {
 			pointer.Forget(b.LayerSurface().Surface())
 		}
@@ -811,6 +1005,103 @@ func main() {
 			if wifiMenu == nil || !wifiMenu.IsOpen() {
 				stopWiFiSession()
 			}
+			if trayMenu != nil && !trayMenu.IsOpen() {
+				session := trayMenuSession
+				trayMenu, trayMenuBar, trayMenuSession, trayMenuPath = nil, nil, nil, nil
+				trayMenuTarget = tray.Target{}
+				if session != nil {
+					session.Close()
+				}
+			}
+		case result := <-trayMenuOpens:
+			if result.session == nil {
+				continue
+			}
+			if result.generation != trayOpenGeneration ||
+				result.epoch != menuEpoch.Load() ||
+				bars[result.bar.Output()] != result.bar {
+				result.session.Close()
+				continue
+			}
+			items, _ := buildTrayPage(result.session, nil, false)
+			if len(items) == 0 {
+				result.session.Close()
+				// A provider whose root became empty after load: one fallback.
+				trayClient.ContextMenu(result.target, result.x, result.y)
+				continue
+			}
+			closeMenus()
+			cancelBatteryPending()
+			m := trayMenus[result.bar]
+			if m == nil {
+				m = menu.New(client, result.bar.Output(), result.bar.Scale(), result.bar.Placement(),
+					result.bar.Faces(), pointer, keyboard, handleTraySelect,
+					func() {
+						select {
+						case menuCloses <- struct{}{}:
+						default:
+						}
+					})
+				m.SetWidth(theme.TrayMenuWidth)
+				m.SetMaxHeight(theme.TrayMenuMaxHeight)
+				trayMenus[result.bar] = m
+			}
+			left, width := result.bar.TrayPopupAnchor(result.target)
+			if err := m.Open(left, width, menu.Header{}, items); err != nil {
+				log.Printf("obar: tray menu: %v", err)
+				m.Close()
+				result.session.Close()
+				continue
+			}
+			trayMenu, trayMenuBar, trayMenuTarget = m, result.bar, result.target
+			trayMenuSession, trayMenuPath = result.session, nil
+			trayMenuLoading = false
+			go forwardTrayUpdates(result.session)
+		case session := <-trayMenuUpdates:
+			if session != trayMenuSession || trayMenu == nil || !trayMenu.IsOpen() {
+				continue
+			}
+			trayMenuLoading = false
+			showTrayPage(false)
+		case choice := <-trayMenuChoices:
+			if trayMenuSession == nil || trayMenu == nil {
+				continue
+			}
+			if choice.back {
+				if len(trayMenuPath) > 0 {
+					trayMenuPath = trayMenuPath[:len(trayMenuPath)-1]
+				}
+				trayMenuLoading = false
+				showTrayPage(true)
+				continue
+			}
+			node, ok := trayMenuSession.Item(choice.id)
+			if !ok || node.Separator {
+				continue
+			}
+			if node.Submenu {
+				if node.Enabled {
+					trayMenuPath = append(trayMenuPath, node.ID)
+					trayMenuLoading = !trayMenuSession.ShowSubmenu(node.ID)
+					showTrayPage(true)
+				}
+				continue
+			}
+			if !node.Enabled {
+				continue
+			}
+			// Hand the session to its watch goroutine for the Event call and
+			// the close, so the card's own close callback cannot drop the
+			// connection first.
+			session := trayMenuSession
+			card := trayMenu
+			trayMenu, trayMenuBar, trayMenuSession, trayMenuPath = nil, nil, nil, nil
+			trayMenuTarget = tray.Target{}
+			trayMenuLoading = false
+			session.Click(node.ID)
+			if card != nil {
+				card.Close()
+			}
 		case event := <-pointerEvents:
 			switch event.kind {
 			case pointerPress:
@@ -828,16 +1119,26 @@ func main() {
 				}
 				switch event.target {
 				case targetTray:
-					closeMenus()
 					target, ok := event.bar.TrayItemAt(event.x, event.y)
+					sameMenu := ok && trayMenu != nil && trayMenuBar == event.bar && trayMenu.IsOpen() &&
+						trayMenuTarget.Service == target.Service && trayMenuTarget.Path == target.Path
+					closeMenus()
 					if !ok {
 						break
 					}
 					switch event.button {
 					case wl.BtnLeft:
-						trayClient.Activate(target, event.x, event.y)
+						if target.ItemIsMenu {
+							if !sameMenu {
+								requestTrayMenu(event.bar, target, event.x, event.y)
+							}
+						} else {
+							trayClient.Activate(target, event.x, event.y)
+						}
 					case wl.BtnRight:
-						trayClient.ContextMenu(target, event.x, event.y)
+						if !sameMenu {
+							requestTrayMenu(event.bar, target, event.x, event.y)
+						}
 					case wl.BtnMiddle:
 						trayClient.SecondaryActivate(target, event.x, event.y)
 					}
@@ -863,8 +1164,10 @@ func main() {
 					if event.button == wl.BtnLeft {
 						// A press that closes an open menu is consumed: the
 						// next press-hold can start a drag.
-						menuWasOpen := (batteryMenu != nil && batteryMenu.IsOpen()) ||
-							(wifiMenu != nil && wifiMenu.IsOpen())
+						menuWasOpen := onlyDismissedCard(
+							batteryMenu != nil && batteryMenu.IsOpen(),
+							wifiMenu != nil && wifiMenu.IsOpen(),
+							trayMenu != nil && trayMenu.IsOpen())
 						closeMenus()
 						if !menuWasOpen && event.bar.DragAllowed(event.x, event.y) {
 							drag.Press(event.bar, event.x, event.y, event.pressID)
@@ -892,6 +1195,7 @@ func main() {
 					for _, other := range bars {
 						destroyBarMenu(other)
 						destroyBarWiFiMenu(other)
+						destroyBarTrayMenu(other)
 						other.SetPlacement(barPlacement)
 					}
 				}

@@ -322,14 +322,19 @@ func (f *fakeItem) record(method string) {
 }
 
 func (f *fakeItem) hasCall(method string) bool {
+	return f.callCount(method) > 0
+}
+
+func (f *fakeItem) callCount(method string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	count := 0
 	for _, call := range f.calls {
 		if call == method {
-			return true
+			count++
 		}
 	}
-	return false
+	return count
 }
 
 func (f *fakeItem) setTitle(title string) {
@@ -354,6 +359,12 @@ func (f *fakeItem) setPixmap(pixmap Pixmap) {
 func (f *fakeItem) setItemIsMenu(value bool) {
 	f.mu.Lock()
 	f.itemIsMenu = value
+	f.mu.Unlock()
+}
+
+func (f *fakeItem) setMenu(path dbus.ObjectPath) {
+	f.mu.Lock()
+	f.menu = path
 	f.mu.Unlock()
 }
 
