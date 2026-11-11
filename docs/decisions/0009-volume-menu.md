@@ -70,7 +70,10 @@ dividers `#2a2a2a`, primary `#d0d0d0`, secondary `#8a8a8a`, quiet hover text
   secondary `#8a8a8a` becomes `#d0d0d0`.
 - Interactive for hover: the output/input device rows, the picker device rows
   and the `‹  output`/`‹  input` header. App name rows and sliders are not
-  hovered; a slider shows `#333333` only while dragging.
+  hovered. A slider has no hover, focus ring or active fill at all; its
+  track/fill only reflect the level, including when the wheel over the bar
+  changes it. The hover and drag state are cleared when the bar scrolls or a
+  sink update repaints the card, so a stale pointer state cannot highlight it.
 - Other menus keep their existing `#242424` hover fill.
 
 ## Data and actions

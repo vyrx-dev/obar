@@ -1067,6 +1067,11 @@ func main() {
 		case <-batteryClient.Updates():
 			invalidateAll()
 		case <-audioClient.Updates():
+			if volumeMenu != nil {
+				// A sink change triggered by the wheel over the bar must not
+				// leave an old hover or slider state on the card.
+				volumeMenu.ClearHover()
+			}
 			invalidateAll()
 			refreshVolumeMenu()
 		case <-nixClient.Updates():
@@ -1348,6 +1353,9 @@ func main() {
 		case scroll := <-barScrolls:
 			if bars[scroll.bar.Output()] != scroll.bar {
 				continue
+			}
+			if volumeMenu != nil {
+				volumeMenu.ClearInteraction()
 			}
 			// Axis notches are positive towards the end of the bar (down);
 			// scrolling up turns the volume up.

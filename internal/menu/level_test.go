@@ -191,6 +191,29 @@ func TestSetPageSwapsContentAndStartsAFade(t *testing.T) {
 	}
 }
 
+func TestClearHoverAndInteraction(t *testing.T) {
+	m := sliderTestMenu(sliderTestRows())
+	m.hover = 1
+	m.actionHover = true
+	m.levelDrag = true
+	m.levelRow = 0
+	m.ClearHover()
+	if m.hover != -1 || m.actionHover {
+		t.Fatalf("hover after ClearHover = %d/%v", m.hover, m.actionHover)
+	}
+	if !m.levelDrag {
+		t.Fatal("ClearHover must not end an active drag")
+	}
+
+	m.hover = 1
+	m.actionHover = true
+	m.levelDrag = true
+	m.ClearInteraction()
+	if m.hover != -1 || m.actionHover || m.levelDrag {
+		t.Fatalf("after ClearInteraction = %d/%v/%v", m.hover, m.actionHover, m.levelDrag)
+	}
+}
+
 func TestMiddleEllipsisKeepsBothEnds(t *testing.T) {
 	measure := func(text string) int { return len([]rune(text)) }
 	short := "USB Mic"

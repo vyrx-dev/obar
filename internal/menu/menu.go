@@ -113,8 +113,6 @@ type drawState struct {
 	popupX      int32
 	hover       int32
 	actionHover bool
-	levelRow    int32
-	levelDrag   bool
 	closing     bool
 	prompt      *promptDraw
 }
@@ -301,6 +299,39 @@ func (m *Menu) ResetScroll() {
 	if m.popup != nil {
 		m.popup.Invalidate()
 	}
+}
+
+// ClearHover drops the pointer hover state. A bar scroll or a sink update can
+// repaint the card after the pointer left the popup; clearing here prevents a
+// stale row from staying brightened or active.
+func (m *Menu) ClearHover() {
+	m.mu.Lock()
+	if m.hover == -1 && !m.actionHover {
+		m.mu.Unlock()
+		return
+	}
+	m.hover, m.actionHover = -1, false
+	m.publishDrawStateLocked()
+	if m.popup != nil {
+		m.popup.Invalidate()
+	}
+	m.mu.Unlock()
+}
+
+// ClearInteraction also ends a slider drag whose release was lost, so a later
+// volume refresh cannot keep the slider frozen at the dragged value.
+func (m *Menu) ClearInteraction() {
+	m.mu.Lock()
+	if m.hover == -1 && !m.actionHover && !m.levelDrag {
+		m.mu.Unlock()
+		return
+	}
+	m.hover, m.actionHover, m.levelDrag = -1, false, false
+	m.publishDrawStateLocked()
+	if m.popup != nil {
+		m.popup.Invalidate()
+	}
+	m.mu.Unlock()
 }
 
 // SetQuietHover swaps the row fill for a text brighten on hover. The audio
@@ -1088,8 +1119,6 @@ func (m *Menu) publishDrawStateLocked() {
 		startWide:   m.startWide,
 		hover:       m.hover,
 		actionHover: m.actionHover,
-		levelRow:    m.levelRow,
-		levelDrag:   m.levelDrag,
 		closing:     !m.open,
 		prompt:      prompt,
 	})
@@ -1243,9 +1272,6 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			innerW := boxW - 2*border
 			if index == state.hover && !item.Disabled && !item.Static && !item.Slider && !m.quietHover {
 				canvas.FillRect(innerX, top, innerW, rowHeight, withContent(theme.MenuHoverBackground))
-			}
-			if item.Slider && state.levelDrag && state.levelRow == index {
-				canvas.FillRect(innerX, top, innerW, rowHeight, withContent(theme.MenuSelectedBackground))
 			}
 			canvas.FillRect(boxX, top, border, rowHeight, withContent(theme.MenuDivider))
 			canvas.FillRect(boxX+boxW-border, top, border, rowHeight, withContent(theme.MenuDivider))
