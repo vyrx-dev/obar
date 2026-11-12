@@ -1,9 +1,12 @@
 # 0011 - Bar surface and transparency
 
-Status: designed for Phase 10.4b, not implemented. The bar still draws
-`#121212` and the Phase 10.0 menu palette, and nothing here is in
-`internal/theme` yet. `AGENTS.md` points at this record without claiming it is
-live.
+Status: implemented in Phase 10.4b. `internal/theme` carries the Graphite
+tokens, `internal/menu` draws every card on that surface and slides it out of
+the bar, and `internal/bar` holds the one 0.8/1.0 plate alpha with its
+double-click. `AGENTS.md` describes the live values. Two deliberate departures
+from the design text below are recorded at the end ("What shipped"): the outer
+radius is 14 px for every card (18 px for media) with square inner elements, and
+the prompt's compact card is content-height rather than a fixed panel.
 
 ## Context
 
@@ -271,3 +274,58 @@ an opacity slider, accent-keyed themes, `settings.surfaceAlpha` before Phase 13,
 and any change to module hit boxes, module press order, rows, actions or the drag
 gesture. The motion timings stay as they are; only the open/close geometry
 changes, in Decision 4.
+
+## What shipped
+
+- **Palette.** `BarBackground` and `MenuBackground` are both `#1A1B1E`; the old
+  `#181818`, `#2A2A2A`, `#242424`, `#8A8A8A` and `#6B3A3A` are gone.
+  `MenuElevatedSurface #222428` is live as the password field and the missing
+  cover well. `MenuScrollThumb` stayed `#505050`: on the new plate it reads as a
+  thumb without competing with the border.
+- **Corners.** Outer cards are 14 px on the screen-facing corners (media 18 px),
+  square and borderless on the bar side. Inner elements are square by owner
+  direction: rows, hover/selected fills, panes, the password field, sliders and
+  the cover art carry 0 radius and at most a 1 px `#33373C` border. That keeps
+  the antialiasing work on the outer card, which now draws its edge with
+  analytic 8x8 coverage and a one-pixel sampled band; the corner ink area is
+  within 1 % of the analytic rounded rectangle and the corner tests reject a
+  hard 0→255 step.
+- **Motion.** The module-origin grow is gone. The card is its final size and
+  translates by its own height along the bar-normal axis; the surface edge at
+  the bar clips it, so a bottom bar's card rises into place and a top bar's card
+  drops in. 240 ms `EaseOutQuint` open, 160 ms `EaseInOutQuad` close, frame
+  callbacks only. The content fade was dropped for the slide; a page swap still
+  fades its content in over 140 ms.
+- **Alpha.** One premultiplied alpha per surface, written once by
+  `render.Canvas.FillSurface*`; a row fill replaces the card pixel instead of
+  blending over it, so a selected row cannot stack to a near-opaque patch. The
+  double-click is `bar.SurfaceClick`: plain releases only, 300 ms and 6 px
+  (Manhattan) per bar, expiry at the next click, no timer, cancelled by a drag,
+  a module press, an edge change and Escape. It starts at 1.0 and is not
+  persisted. At 0.8 without the niri rules the wallpaper shows through
+  unblurred, as documented above.
+- **Layout.** Every card uses 12 px top and bottom padding, a 12 px content
+  indent, a 10 px section gap, 32 px rows (46 px detail, 44 px header, 36 px
+  picker/back, 34 px battery) and a 20 px icon column. `menu.CardHeight` is
+  `2*MenuPadding + rows`, and a test asserts that for every card builder, so no
+  card can ship with a blank band at one edge.
+- **Nested pages.** Every picker and submenu starts with an icon-only
+  `U+F060` back chevron in a transparent 36 px row; the tray's `‹ Back` text
+  row and the audio pickers' `‹ output`/`‹ input` labels were removed. The
+  focused password prompt has `cancel` instead of a back control.
+- **Wi-Fi prompt.** The focused prompt is a compact sub-card at the seam, 158 px
+  without an error line and 182 px with it, drawn instead of the list rather
+  than over it: 14 px inset, the network name, a square 1 px bordered field with
+  lock, masked text and a 24 px eye button, then `cancel`/`connect` text actions
+  and the inline error. Behaviour is unchanged: keyboard focus, Enter/Escape,
+  reveal, connecting state and error text.
+- **Wi-Fi saved profiles (regression fix).** `savedWiFiProfiles` read the
+  profile settings with `Settings.Connection.GetAll`, which only returns
+  `Unsaved`/`Flags`/`Filename`/`VersionId`, so no profile was ever recognized
+  and every secured network prompted. It now calls
+  `Settings.Connection.GetSettings`, keeps every profile per SSID and picks the
+  one whose key management matches the access point. A saved profile or an open
+  network activates directly; a click on the connected network is a no-op; a
+  secret failure reopens the compact prompt with its error, and any other
+  failure shows `could not connect`.
+

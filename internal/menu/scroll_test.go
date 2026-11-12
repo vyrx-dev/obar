@@ -72,13 +72,13 @@ func TestScrollIndicatorShownWhenContentOverflows(t *testing.T) {
 
 func TestScrollIndicatorWaitsForTheSettledCard(t *testing.T) {
 	items := wifiItems(6)
-	// A card that is still morphing open is measured at its sliver height and
-	// must not draw the indicator.
-	if scrollIndicatorVisible(Header{Title: "wifi"}, items, theme.MenuMorphStartHeight, false, false) {
+	// A card that is still sliding in is measured at a partial height and must
+	// not draw the indicator.
+	if scrollIndicatorVisible(Header{Title: "wifi"}, items, theme.MenuRowHeight, false, false) {
 		t.Fatal("indicator drawn during the open motion")
 	}
 	if scrollIndicatorVisible(Header{Title: "wifi"}, items, theme.WifiMenuMaxHeight, false, false) {
-		t.Fatal("indicator drawn mid-morph with the settled height")
+		t.Fatal("indicator drawn mid-slide with the settled height")
 	}
 	// The password prompt covers the list; no indicator behind it.
 	if scrollIndicatorVisible(Header{Title: "wifi"}, items, theme.WifiMenuMaxHeight, true, true) {

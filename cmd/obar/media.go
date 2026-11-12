@@ -152,8 +152,9 @@ func (c mediaCard) build(position mediaPosition, art *image.NRGBA, now time.Time
 		title = artists
 		artists = ""
 	}
+	// The card's own padding closes the top and the bottom; the first row is
+	// the track, so there is no extra band above it.
 	items := []menu.Item{
-		{ID: "media:gap:top", Spacer: true, Height: theme.MediaMenuTopPadding},
 		{
 			ID:         mediaTitleID,
 			Track:      true,
@@ -194,7 +195,8 @@ func (c mediaCard) build(position mediaPosition, art *image.NRGBA, now time.Time
 		NextID:        mediaNextID,
 		Height:        theme.MediaMenuTransportRow,
 	})
-	items = append(items, menu.Item{ID: "media:gap:bottom", Spacer: true, Height: theme.MediaMenuBottomPadding})
+	// The card's bottom padding is the shared MenuPadding, so the transport
+	// row is the last item.
 	return menu.Header{}, items
 }
 
@@ -210,10 +212,9 @@ func mediaTrackChanged(previous, current mpris.NowPlaying) bool {
 // row per displayable player, with the player the bar currently shows marked.
 // Paused players are included; selecting a row only changes what is displayed.
 func mediaPlayerRows(players []mpris.Player) []menu.Item {
-	// The back chevron is icon-only; the whole 36 px row is the hit box. The
-	// 10.4b pass will bring this pattern to the audio device pickers.
+	// The back chevron is icon-only; the whole 36 px row is the hit box.
 	items := []menu.Item{
-		{ID: mediaBackID, Icon: mediaBackIcon, LargeIcon: true, Height: theme.VolumePickerRowHeight, KeepOpen: true},
+		{ID: mediaBackID, Icon: mediaBackIcon, LargeIcon: true, Height: theme.MenuBackRowHeight, KeepOpen: true, NoFill: true},
 	}
 	if len(players) == 0 {
 		return append(items, menu.Item{

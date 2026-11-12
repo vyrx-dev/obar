@@ -426,9 +426,9 @@ func readWiFi(conn *dbus.Conn) (WiFiSnapshot, error) {
 			Frequency: uint32Property(properties, "Frequency"),
 			APPath:    path,
 		}
-		if profile, ok := saved[name]; ok && compatibleSavedProfile(profile.keyMgmt, network.Security) {
+		if profilePath, ok := savedProfileFor(saved[name], network.Security); ok {
 			network.Known = true
-			network.SavedPath = profile.path
+			network.SavedPath = profilePath
 		}
 		raw = append(raw, network)
 	}
@@ -470,10 +470,24 @@ func findWirelessDevice(conn *dbus.Conn) (dbus.ObjectPath, error) {
 	return "", errNoWirelessDevice
 }
 
-// savedWiFiProfiles maps an SSID to its connection profile path.
+// savedProfile is one stored connection profile: the path to activate and the
+// key management its security setting declares.
 type savedProfile struct {
 	path    dbus.ObjectPath
 	keyMgmt string
+}
+
+// savedProfileFor picks the profile whose key management matches the access
+// point's security. Several profiles can share an SSID (for example a WPA2 and
+// an enterprise one), so an incompatible profile must never make a row look
+// saved.
+func savedProfileFor(profiles []savedProfile, apSecurity string) (dbus.ObjectPath, bool) {
+	for _, profile := range profiles {
+		if compatibleSavedProfile(profile.keyMgmt, apSecurity) {
+			return profile.path, true
+		}
+	}
+	return "", false
 }
 
 // compatibleSavedProfile avoids treating an enterprise profile as the saved
@@ -493,33 +507,35 @@ func compatibleSavedProfile(profileKeyMgmt, apSecurity string) bool {
 	}
 }
 
-func savedWiFiProfiles(conn *dbus.Conn) (map[string]savedProfile, error) {
+// savedWiFiProfiles maps an SSID to every stored profile for it. The settings
+// live behind Settings.Connection.GetSettings(), not the object's properties:
+// GetAll there only returns Unsaved/Flags/Filename/VersionId, which is why a
+// saved profile was never recognised before.
+func savedWiFiProfiles(conn *dbus.Conn) (map[string][]savedProfile, error) {
 	var paths []dbus.ObjectPath
 	if err := conn.Object(networkManagerService, settingsPath).
 		Call(settingsIface+".ListConnections", 0).Store(&paths); err != nil {
 		return nil, fmt.Errorf("list saved connections: %w", err)
 	}
-	saved := make(map[string]savedProfile, len(paths))
+	saved := make(map[string][]savedProfile, len(paths))
 	for _, path := range paths {
-		var properties map[string]dbus.Variant
+		var settings map[string]map[string]dbus.Variant
 		if err := conn.Object(networkManagerService, path).
-			Call(propertiesInterface+".GetAll", 0, settingsConnIface).Store(&properties); err != nil {
+			Call(settingsConnIface+".GetSettings", 0).Store(&settings); err != nil {
 			continue
 		}
-		connection, _ := variantMap(properties, "connection")
-		if stringProperty(connection, "type") != wirelessType {
+		connection, ok := settings["connection"]
+		if !ok || stringProperty(connection, "type") != wirelessType {
 			continue
 		}
-		wireless, _ := variantMap(properties, "802-11-wireless")
-		name := trimSSID(bytesProperty(wireless, "ssid"))
+		name := trimSSID(bytesProperty(settings["802-11-wireless"], "ssid"))
 		if name == "" {
 			continue
 		}
-		security, _ := variantMap(properties, "802-11-wireless-security")
-		keyMgmt := stringProperty(security, "key-mgmt")
-		if _, exists := saved[name]; !exists {
-			saved[name] = savedProfile{path: path, keyMgmt: keyMgmt}
-		}
+		saved[name] = append(saved[name], savedProfile{
+			path:    path,
+			keyMgmt: stringProperty(settings["802-11-wireless-security"], "key-mgmt"),
+		})
 	}
 	return saved, nil
 }
@@ -610,14 +626,14 @@ func activateWiFi(connect func() (*dbus.Conn, error), network WiFiNetwork) error
 	if network.SavedPath != "" {
 		if err := manager.Call(managerInterface+".ActivateConnection", 0,
 			network.SavedPath, device, network.APPath).Err; err != nil {
-			return fmt.Errorf("activate %q: %w", network.SSID, err)
+			return classifyConnectError(fmt.Errorf("activate %q: %w", network.SSID, err))
 		}
 		return nil
 	}
 	settings := openWiFiSettings(network.SSID)
 	if err := manager.Call(managerInterface+".AddAndActivateConnection", 0,
 		settings, device, network.APPath).Err; err != nil {
-		return fmt.Errorf("connect %q: %w", network.SSID, err)
+		return classifyConnectError(fmt.Errorf("connect %q: %w", network.SSID, err))
 	}
 	return nil
 }
@@ -817,11 +833,11 @@ func activationFailure(conn *dbus.Conn, active dbus.ObjectPath) error {
 	return fmt.Errorf("could not connect")
 }
 
-// wrongPasswordReason covers NO_SECRETS (5) and the supplicant failures
-// (54-57) that a bad PSK produces.
+// wrongPasswordReason covers NO_SECRETS (43) and the supplicant failures that
+// a missing or bad PSK produces.
 func wrongPasswordReason(reason uint32) bool {
 	switch reason {
-	case 7, 8, 9, 10, 11:
+	case 7, 8, 9, 10, 11, 43:
 		return true
 	default:
 		return false

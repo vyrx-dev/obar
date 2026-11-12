@@ -76,8 +76,8 @@ func TestMediaCardBuildRunsNoTransportCall(t *testing.T) {
 	if len(control.calls) != 0 {
 		t.Fatalf("building the card ran %v, want no call at all", control.calls)
 	}
-	if len(items) != 5 {
-		t.Fatalf("rows = %d, want top gap, track, progress, transport and bottom gap: %+v", len(items), items)
+	if len(items) != 3 {
+		t.Fatalf("rows = %d, want track, progress and transport: %+v", len(items), items)
 	}
 }
 
@@ -87,10 +87,7 @@ func TestMediaCardRowsCarryTrackAndControls(t *testing.T) {
 	position := mediaPosition{position: 90 * time.Second, length: 4*time.Minute + 30*time.Second, known: true}
 	_, items := mediaCard{media: control}.build(position, cover, time.Now())
 
-	if items[0].Height != theme.MediaMenuTopPadding || !items[0].Spacer {
-		t.Fatalf("top gap = %+v", items[0])
-	}
-	track := items[1]
+	track := items[0]
 	if !track.Track || track.Label != "in the pool" || track.Detail != "kensuke ushio" ||
 		track.Album != "the pool" || track.Art != cover || track.ArtSize != theme.MediaArtSize {
 		t.Fatalf("track row = %+v", track)
@@ -98,14 +95,14 @@ func TestMediaCardRowsCarryTrackAndControls(t *testing.T) {
 	if track.CornerID != mediaPlayersID || track.CornerIcon != mediaPlayerPickerIcon {
 		t.Fatalf("track picker button = %+v", track)
 	}
-	progress := items[2]
+	progress := items[1]
 	if !progress.Progress || !progress.Seekable || progress.Trailing != "1:30" || progress.ProgressTotal != "4:30" {
 		t.Fatalf("progress row = %+v", progress)
 	}
 	if progress.Level != 33 {
 		t.Fatalf("progress level = %d, want 33", progress.Level)
 	}
-	transport := items[3]
+	transport := items[2]
 	if !transport.Transport || transport.PreviousID != mediaPreviousID ||
 		transport.PlayPauseID != mediaPlayPauseID || transport.NextID != mediaNextID {
 		t.Fatalf("transport row = %+v", transport)
@@ -119,8 +116,8 @@ func TestMediaCardRowsCarryTrackAndControls(t *testing.T) {
 
 	control.track.Paused, control.track.Playing = false, true
 	_, playing := mediaCard{media: control}.build(position, cover, time.Now())
-	if playing[3].PlayPauseIcon != mediaPauseIcon {
-		t.Fatalf("playing transport glyph = %U, want pause %U", playing[3].PlayPauseIcon, mediaPauseIcon)
+	if playing[2].PlayPauseIcon != mediaPauseIcon {
+		t.Fatalf("playing transport glyph = %U, want pause %U", playing[2].PlayPauseIcon, mediaPauseIcon)
 	}
 }
 
@@ -128,7 +125,7 @@ func TestMediaCardWithoutLengthShowsElapsedAndCannotSeek(t *testing.T) {
 	control := &fakeMediaControl{track: mpris.NowPlaying{Title: "stream"}, ok: true}
 	position := mediaPosition{position: 42 * time.Second, known: true}
 	_, items := mediaCard{media: control}.build(position, nil, time.Now())
-	progress := items[2]
+	progress := items[1]
 	if !progress.Progress || progress.Seekable || progress.ProgressTotal != "" || progress.Trailing != "0:42" {
 		t.Fatalf("stream progress row = %+v", progress)
 	}

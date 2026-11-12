@@ -15,10 +15,85 @@ type Canvas struct {
 	W, H   int32
 	Stride int32
 
-	// The menu morphs a card inside a fixed surface, so every fill, image and
-	// glyph must stay inside the growing card rectangle.
+	// The menu slides a full-size card inside a fixed surface, so every fill,
+	// image and glyph must stay inside the card rectangle.
 	clip    image.Rectangle
 	hasClip bool
+
+	// surfaceAlpha is the one alpha the bar plate or card base carries, or 0
+	// for opaque. Surface fills replace the pixels beneath them at this alpha
+	// instead of stacking a second translucent layer on top.
+	surfaceAlpha uint8
+}
+
+// SetSurfaceAlpha sets the alpha shared by the bar plate and every card. Text,
+// icons and borders are drawn opaque on top, so this never fades them.
+func (c *Canvas) SetSurfaceAlpha(alpha float64) {
+	if alpha >= 1 {
+		c.surfaceAlpha = 0
+		return
+	}
+	level := int32(alpha*255 + 0.5)
+	if level < 1 {
+		level = 1
+	}
+	if level > 255 {
+		level = 255
+	}
+	c.surfaceAlpha = uint8(level)
+}
+
+// SurfaceAlpha reports the alpha surface fills are drawn at, 1 for opaque.
+func (c *Canvas) SurfaceAlpha() float64 {
+	if c.surfaceAlpha == 0 {
+		return 1
+	}
+	return float64(c.surfaceAlpha) / 255
+}
+
+func (c *Canvas) surfaceLevel() uint32 {
+	if c.surfaceAlpha == 0 {
+		return 255
+	}
+	return uint32(c.surfaceAlpha)
+}
+
+// FillSurface paints the whole canvas with col at the surface alpha.
+func (c *Canvas) FillSurface(col color.RGBA) {
+	c.FillSurfaceRect(0, 0, c.W, c.H, col)
+}
+
+// FillSurfaceRect paints a background rectangle that carries exactly one
+// surface alpha: the composited colour replaces what is beneath it, so a row
+// fill over the card never stacks to a second translucent layer.
+func (c *Canvas) FillSurfaceRect(x, y, w, h int32, col color.RGBA) {
+	x0 := clampInt32(x, 0, c.W)
+	y0 := clampInt32(y, 0, c.H)
+	x1 := clampInt32(x+w, 0, c.W)
+	y1 := clampInt32(y+h, 0, c.H)
+	x0, y0, x1, y1 = c.clipRect(x0, y0, x1, y1)
+	if x0 >= x1 || y0 >= y1 {
+		return
+	}
+	alpha := uint32(col.A) * c.surfaceLevel() / 255
+	if alpha == 0 {
+		return
+	}
+	b0 := byte(uint32(col.B) * alpha / 255)
+	b1 := byte(uint32(col.G) * alpha / 255)
+	b2 := byte(uint32(col.R) * alpha / 255)
+	b3 := byte(alpha)
+	stride := int(c.Stride)
+	for yy := int(y0); yy < int(y1); yy++ {
+		base := yy * stride
+		for xx := int(x0); xx < int(x1); xx++ {
+			off := base + xx*4
+			c.Pix[off+0] = b0
+			c.Pix[off+1] = b1
+			c.Pix[off+2] = b2
+			c.Pix[off+3] = b3
+		}
+	}
 }
 
 // SetClip restricts subsequent drawing to the given logical rectangle,
@@ -140,6 +215,23 @@ func (c *Canvas) FillRoundRectCorners(x, y, w, h, topLeft, topRight, bottomRight
 // a per-corner rounded rectangle. Rows and highlights use it so a square row
 // background can never paint over the card's rounded corner.
 func (c *Canvas) FillRoundRectSegment(x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, clipX, clipY, clipW, clipH int32, col color.RGBA) {
+	c.roundRectSegment(x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, clipX, clipY, clipW, clipH, col, false)
+}
+
+// FillSurfaceRoundRectCorners paints a background rounded rectangle at the
+// surface alpha. Every interior pixel carries that alpha exactly once, so the
+// card base and a row fill over it cannot stack to a near-opaque patch.
+func (c *Canvas) FillSurfaceRoundRectCorners(x, y, w, h, topLeft, topRight, bottomRight, bottomLeft int32, col color.RGBA) {
+	c.roundRectSegment(x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, x, y, w, h, col, true)
+}
+
+// FillSurfaceRoundRectSegment clips a surface rounded rectangle to a row band,
+// so a hover or selected row stays inside the card's rounded corners.
+func (c *Canvas) FillSurfaceRoundRectSegment(x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, clipX, clipY, clipW, clipH int32, col color.RGBA) {
+	c.roundRectSegment(x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, clipX, clipY, clipW, clipH, col, true)
+}
+
+func (c *Canvas) roundRectSegment(x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, clipX, clipY, clipW, clipH int32, col color.RGBA, surface bool) {
 	if w <= 0 || h <= 0 || clipW <= 0 || clipH <= 0 {
 		return
 	}
@@ -171,67 +263,73 @@ func (c *Canvas) FillRoundRectSegment(x, y, w, h, topLeft, topRight, bottomRight
 			left := clampInt32(x, clipLeft, clipRight)
 			right := clampInt32(x+w, clipLeft, clipRight)
 			if right > left {
-				c.FillRect(left, py, right-left, 1, col)
+				if surface {
+					c.FillSurfaceRect(left, py, right-left, 1, col)
+				} else {
+					c.FillRect(left, py, right-left, 1, col)
+				}
 			}
 			continue
 		}
 
-		// The widest part of a corner row is at its bottom for a top corner and
-		// at its top for a bottom corner, so sample from the innermost edge and
-		// fill the middle solid.
+		// The solid middle starts at the first fully covered pixel of the row;
+		// every pixel before it (and after it on the right) is edge, so it is
+		// sampled. The passes never share a pixel: repainting a sampled edge
+		// pixel solid is what collapses the curve into a one-pixel staircase.
+		leftEdge, rightEdge := float64(row), float64(row+1)
+		if row < topLeft || row < topRight {
+			// A top corner is widest at the row's top edge, a bottom corner at
+			// its bottom edge; the solid middle starts after the wider cut.
+			leftEdge, rightEdge = float64(row), float64(row)
+		}
 		leftInner, rightInner := int32(0), w
 		if leftActive {
-			topInset := cornerInset(row, h, topLeft, bottomLeft)
-			bottomInset := cornerInset(row+1, h, topLeft, bottomLeft)
-			// The row spans from the widest to the narrowest inset, so the
-			// solid middle starts after the larger (narrower) inset and every
-			// pixel in the boundary band is sampled.
-			if bottomInset > topInset {
-				leftInner = bottomInset
-			} else {
-				leftInner = topInset
-			}
+			leftInner = cornerInset(leftEdge, h, topLeft, bottomLeft)
 		}
 		if rightActive {
-			topInset := cornerInset(row, h, topRight, bottomRight)
-			bottomInset := cornerInset(row+1, h, topRight, bottomRight)
-			if bottomInset > topInset {
-				rightInner = w - bottomInset
-			} else {
-				rightInner = w - topInset
-			}
+			rightInner = w - cornerInset(rightEdge, h, topRight, bottomRight)
+		}
+		if leftInner > rightInner {
+			leftInner = rightInner
 		}
 
+		if leftActive {
+			sampleLeft := clampInt32(x, clipLeft, clipRight)
+			sampleRight := clampInt32(x+leftInner, clipLeft, clipRight)
+			for px := sampleLeft; px < sampleRight; px++ {
+				c.fillCornerPixel(px, py, x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, col, surface)
+			}
+		}
 		middleLeft := clampInt32(x+leftInner, clipLeft, clipRight)
 		middleRight := clampInt32(x+rightInner, clipLeft, clipRight)
 		if middleRight > middleLeft {
-			c.FillRect(middleLeft, py, middleRight-middleLeft, 1, col)
-		}
-		if leftActive {
-			sampleLeft := clampInt32(x, clipLeft, clipRight)
-			sampleRight := clampInt32(x+leftInner+1, clipLeft, clipRight)
-			for px := sampleLeft; px < sampleRight; px++ {
-				c.fillCornerPixel(px, py, x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, col)
+			if surface {
+				c.FillSurfaceRect(middleLeft, py, middleRight-middleLeft, 1, col)
+			} else {
+				c.FillRect(middleLeft, py, middleRight-middleLeft, 1, col)
 			}
 		}
 		if rightActive {
-			sampleLeft := clampInt32(x+rightInner-1, clipLeft, clipRight)
+			sampleLeft := clampInt32(x+rightInner, clipLeft, clipRight)
 			sampleRight := clampInt32(x+w, clipLeft, clipRight)
 			for px := sampleLeft; px < sampleRight; px++ {
-				c.fillCornerPixel(px, py, x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, col)
+				c.fillCornerPixel(px, py, x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, col, surface)
 			}
 		}
 	}
 }
 
 // fillCornerPixel blends one supersampled rounded-rect edge pixel. Pixels fully
-// inside get the full colour; outside pixels are skipped.
-func (c *Canvas) fillCornerPixel(px, py, x, y, w, h, topLeft, topRight, bottomRight, bottomLeft int32, col color.RGBA) {
+// inside get the full colour; outside pixels are skipped. A surface edge keeps
+// the border beneath it, because the border is opaque and the corner's thin
+// partial-coverage arc must not punch a hole through it.
+func (c *Canvas) fillCornerPixel(px, py, x, y, w, h, topLeft, topRight, bottomRight, bottomLeft int32, col color.RGBA, surface bool) {
+	const samples = 8
 	inside := 0
-	for sy := 0; sy < 4; sy++ {
-		for sx := 0; sx < 4; sx++ {
-			fx := float64(px-x) + (float64(sx)+0.5)/4
-			fy := float64(py-y) + (float64(sy)+0.5)/4
+	for sy := 0; sy < samples; sy++ {
+		for sx := 0; sx < samples; sx++ {
+			fx := float64(px-x) + (float64(sx)+0.5)/samples
+			fy := float64(py-y) + (float64(sy)+0.5)/samples
 			if roundRectContains(fx, fy, float64(w), float64(h),
 				float64(topLeft), float64(topRight), float64(bottomRight), float64(bottomLeft)) {
 				inside++
@@ -241,11 +339,19 @@ func (c *Canvas) fillCornerPixel(px, py, x, y, w, h, topLeft, topRight, bottomRi
 	if inside == 0 {
 		return
 	}
-	if inside == 16 {
+	if inside == samples*samples {
+		if surface {
+			c.FillSurfaceRect(px, py, 1, 1, col)
+			return
+		}
 		c.FillRect(px, py, 1, 1, col)
 		return
 	}
-	coverage := color.RGBA{R: col.R, G: col.G, B: col.B, A: uint8(uint32(col.A) * uint32(inside) / 16)}
+	alpha := uint32(col.A) * uint32(inside) / (samples * samples)
+	if surface {
+		alpha = alpha * c.surfaceLevel() / 255
+	}
+	coverage := color.RGBA{R: col.R, G: col.G, B: col.B, A: uint8(alpha)}
 	c.blendPixel(px, py, coverage)
 }
 
@@ -285,17 +391,21 @@ func clampRadius(radius, limit int32) int32 {
 	return radius
 }
 
-// cornerInset is the horizontal cut on one row from one side, using the top
-// radius above the middle and the bottom radius below it.
-func cornerInset(row, height, topRadius, bottomRadius int32) int32 {
-	centre := float64(row) + 0.5
-	if topRadius > 0 && centre < float64(topRadius) {
-		return circleInset(topRadius, float64(topRadius)-centre)
+// cornerInset is the horizontal cut at one row edge, using the top radius above
+// the middle and the bottom radius below it. The caller passes the row's outer
+// edge, so the returned inset is the widest cut of that row and everything
+// narrower is an edge pixel.
+func cornerInset(edge float64, height, topRadius, bottomRadius int32) int32 {
+	inset := int32(0)
+	if topRadius > 0 && edge < float64(topRadius) {
+		inset = circleInset(topRadius, float64(topRadius)-edge)
 	}
-	if bottomRadius > 0 && centre > float64(height-bottomRadius) {
-		return circleInset(bottomRadius, centre-float64(height-bottomRadius))
+	if bottomRadius > 0 && edge > float64(height-bottomRadius) {
+		if bottom := circleInset(bottomRadius, edge-float64(height-bottomRadius)); bottom > inset {
+			inset = bottom
+		}
 	}
-	return 0
+	return inset
 }
 
 func circleInset(radius int32, distance float64) int32 {
@@ -306,7 +416,9 @@ func circleInset(radius int32, distance float64) int32 {
 	if inset < 0 {
 		return 0
 	}
-	return int32(math.Round(inset))
+	// The first fully covered pixel of the row starts here; everything before
+	// it is edge and receives analytic coverage.
+	return int32(math.Ceil(inset))
 }
 
 // FillCapsule paints a stadium: a rectangle with semicircular ends. The
@@ -326,9 +438,35 @@ func (c *Canvas) FillCapsule(x, y, w, h int32, col color.RGBA) {
 	c.FillCircle(x+w-radius, y+radius, radius, col)
 }
 
+// FillSurfaceCapsule paints a stadium at the surface alpha, so the Wi-Fi
+// toggle track sits in the card instead of on top of it.
+func (c *Canvas) FillSurfaceCapsule(x, y, w, h int32, col color.RGBA) {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	radius := h / 2
+	if radius <= 0 || w <= h {
+		c.FillSurfaceRect(x, y, w, h, col)
+		return
+	}
+	c.FillSurfaceRect(x+radius, y, w-2*radius, h, col)
+	c.FillSurfaceCircle(x+radius, y+radius, radius, col)
+	c.FillSurfaceCircle(x+w-radius, y+radius, radius, col)
+}
+
 // FillCircle paints an anti-aliased circle with 4x4 coverage sampling. The
 // toggle knob is the only caller; it must look round at 1x.
 func (c *Canvas) FillCircle(cx, cy, radius int32, col color.RGBA) {
+	c.fillCircle(cx, cy, radius, col, false)
+}
+
+// FillSurfaceCircle paints an anti-aliased circle at the surface alpha, so the
+// toggle track's round ends carry the same alpha as the card.
+func (c *Canvas) FillSurfaceCircle(cx, cy, radius int32, col color.RGBA) {
+	c.fillCircle(cx, cy, radius, col, true)
+}
+
+func (c *Canvas) fillCircle(cx, cy, radius int32, col color.RGBA, surface bool) {
 	if radius <= 0 {
 		return
 	}
@@ -339,11 +477,12 @@ func (c *Canvas) FillCircle(cx, cy, radius int32, col color.RGBA) {
 	y1 := clampInt32(cy+radius+1, 0, c.H)
 	for y := y0; y < y1; y++ {
 		for x := x0; x < x1; x++ {
+			const samples = 8
 			inside := 0
-			for sy := 0; sy < 4; sy++ {
-				for sx := 0; sx < 4; sx++ {
-					px := float64(x) + (float64(sx)+0.5)/4
-					py := float64(y) + (float64(sy)+0.5)/4
+			for sy := 0; sy < samples; sy++ {
+				for sx := 0; sx < samples; sx++ {
+					px := float64(x) + (float64(sx)+0.5)/samples
+					py := float64(y) + (float64(sy)+0.5)/samples
 					dx := px - float64(cx)
 					dy := py - float64(cy)
 					if dx*dx+dy*dy <= radiusSquared {
@@ -354,7 +493,15 @@ func (c *Canvas) FillCircle(cx, cy, radius int32, col color.RGBA) {
 			if inside == 0 {
 				continue
 			}
-			coverage := color.RGBA{R: col.R, G: col.G, B: col.B, A: uint8(uint32(col.A) * uint32(inside) / 16)}
+			if surface && inside == samples*samples {
+				c.FillSurfaceRect(x, y, 1, 1, col)
+				continue
+			}
+			alpha := uint32(col.A) * uint32(inside) / (samples * samples)
+			if surface {
+				alpha = alpha * c.surfaceLevel() / 255
+			}
+			coverage := color.RGBA{R: col.R, G: col.G, B: col.B, A: uint8(alpha)}
 			c.blendPixel(x, y, coverage)
 		}
 	}

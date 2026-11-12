@@ -138,9 +138,9 @@ func (c volumeCard) build(page volumePage, scale int32, faces *render.FaceSet) (
 	switch page {
 	case volumeOutputPage:
 		// The device list identifies the picker; only a back row sits above it.
-		return menu.Header{}, volumePickerRows(devices.Outputs, faces, "no output devices", "output")
+		return menu.Header{}, volumePickerRows(devices.Outputs, faces, "no output devices")
 	case volumeInputPage:
-		return menu.Header{}, volumePickerRows(devices.Inputs, faces, "no input devices", "input")
+		return menu.Header{}, volumePickerRows(devices.Inputs, faces, "no input devices")
 	default:
 		// No title: the speaker and microphone rows identify the card.
 		return menu.Header{}, volumeMainRows(devices, c.audio.StreamSnapshot(), scale, faces, output, input)
@@ -165,24 +165,23 @@ func volumeMainRows(devices audio.Devices, streams audio.StreamList, scale int32
 	// Three TUI panes: output, input and apps. Everything up to the apps rows
 	// is pinned, so only the app list scrolls.
 	items := []menu.Item{
-		pinned(spacer("page:top-gap", theme.VolumeInnerGap)),
 		pinned(boxStart("box:output:top")),
 		pinned(boxRow(volumeNameRow(volumePageOutputID, "output", outputDevice, faces, '\U000F04C3'))),
 		pinned(boxRow(volumeSliderRow(volumeOutputLevelID, volumeOutputMuteID, output, false))),
 		pinned(boxEnd("box:output:bottom")),
-		pinned(spacer("page:gap:input", theme.VolumeInnerGap)),
+		pinned(spacer("page:gap:input", theme.MenuSectionGap)),
 		pinned(boxStart("box:input:top")),
 		pinned(boxRow(volumeNameRow(volumePageInputID, "input", inputDevice, faces, '\U000F036C'))),
 		pinned(boxRow(volumeSliderRow(volumeInputLevelID, volumeInputMuteID, input, true))),
 		pinned(boxEnd("box:input:bottom")),
-		pinned(spacer("page:gap:apps", theme.VolumeSectionGap)),
+		pinned(spacer("page:gap:apps", theme.MenuSectionGap)),
 		pinned(boxStart("box:apps:top")),
 		pinned(boxRow(menu.Item{ID: "apps:section", Label: "apps", Section: true})),
 	}
+	// The card's own padding closes the top and the bottom; a page-level spacer
+	// would double one side and leave the panes unevenly spaced.
 	items = append(items, volumeStreamRows(streams, scale, faces)...)
-	items = append(items,
-		boxEnd("box:apps:bottom"),
-		spacer("page:bottom-gap", theme.VolumeSectionGap))
+	items = append(items, boxEnd("box:apps:bottom"))
 	return items
 }
 
@@ -460,15 +459,18 @@ func volumeSliderRow(id, muteID string, level volumeLevel, source bool) menu.Ite
 	}
 }
 
-func volumePickerRows(devices []audio.Device, faces *render.FaceSet, empty, section string) []menu.Item {
+func volumePickerRows(devices []audio.Device, faces *render.FaceSet, empty string) []menu.Item {
+	// A nested page shows only the icon-only back chevron; the icon column and
+	// the shared 36 px row are the same as the media player picker's.
 	items := []menu.Item{
 		{
-			ID:       volumeBackID,
-			Label:    "‹  " + section,
-			Height:   theme.VolumeBackRowHeight,
-			KeepOpen: true,
+			ID:        volumeBackID,
+			Icon:      '\uf060',
+			LargeIcon: true,
+			Height:    theme.MenuBackRowHeight,
+			KeepOpen:  true,
+			NoFill:    true,
 		},
-		spacer("picker:gap", theme.VolumeInnerGap),
 		boxStart("picker:box:top"),
 	}
 	if len(devices) == 0 {
@@ -487,9 +489,7 @@ func volumePickerRows(devices []audio.Device, faces *render.FaceSet, empty, sect
 			}
 		}
 	}
-	return append(items,
-		boxEnd("picker:box:bottom"),
-		spacer("picker:bottom-gap", theme.VolumeSectionGap))
+	return append(items, boxEnd("picker:box:bottom"))
 }
 
 func volumePickerRow(device audio.Device, faces *render.FaceSet) menu.Item {
