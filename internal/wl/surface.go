@@ -430,7 +430,12 @@ func (b *LayerSurface) SetMargin(top, right, bottom, left int32) error {
 
 // SetSize changes the requested logical size. The next commit applies it and
 // the compositor answers with a new configure and a buffer reallocation. The
-// menu uses it when an open card's row count changes.
+// menu uses it when an open card's row count or page size changes.
+//
+// The buffers are reallocated here, before the commit that carries the size
+// request: a commit with an old-size buffer would make the compositor show that
+// buffer anchored inside the new surface for one round trip, which reads as a
+// ghost card or a strip at the anchored edge.
 func (b *LayerSurface) SetSize(width, height int32) error {
 	b.client.WlLock()
 	defer b.client.WlUnlock()
@@ -438,7 +443,41 @@ func (b *LayerSurface) SetSize(width, height int32) error {
 		return fmt.Errorf("layer surface destroyed")
 	}
 	b.requestedWidth, b.requestedHeight = width, height
-	return b.layerSurf.SetSize(uint32(width), uint32(height))
+	if err := b.layerSurf.SetSize(uint32(width), uint32(height)); err != nil {
+		return err
+	}
+	if !b.hidden && b.configured && b.Draw != nil && width > 0 && height > 0 {
+		pixelWidth, pixelHeight := width*b.Scale, height*b.Scale
+		if pixelWidth != b.Width || pixelHeight != b.Height || b.bufA == nil {
+			b.Width, b.Height = pixelWidth, pixelHeight
+			if err := b.allocateBuffersLocked(); err != nil {
+				return err
+			}
+			b.dirty = true
+		}
+	}
+	return nil
+}
+
+// SetInputRect restricts the surface's input region to one logical rectangle.
+// A menu card drawn smaller than its surface uses it so a click outside the
+// card reaches the click catcher and closes the card instead of being swallowed
+// by a transparent strip.
+func (b *LayerSurface) SetInputRect(x, y, width, height int32) {
+	b.client.WlLock()
+	defer b.client.WlUnlock()
+	if b.layerSurf == nil {
+		return
+	}
+	region, err := b.client.Globals.Compositor.CreateRegion()
+	if err != nil {
+		return
+	}
+	defer region.Destroy()
+	if width > 0 && height > 0 {
+		_ = region.Add(x, y, width, height)
+	}
+	_ = b.wlSurface.SetInputRegion(region)
 }
 
 // Pause stops buffer commits until Resume. Invalidate still marks the surface

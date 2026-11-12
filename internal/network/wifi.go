@@ -40,6 +40,12 @@ const (
 	WiFiToggleID = "wifi:toggle"
 	// WiFiDisconnectID is the current block's disconnect action.
 	WiFiDisconnectID = "wifi:disconnect"
+	// WiFiForgetID is the current block's forget action: it deletes the saved
+	// profile after the card's inline confirmation.
+	WiFiForgetID = "wifi:forget"
+	// WiFiForgetIcon is fa-trash, verified in the installed Nerd Font. It sits
+	// left of the power glyph and is only drawn when a profile exists.
+	WiFiForgetIcon = '\uf1f8'
 )
 
 const activationTimeout = 13 * time.Second
@@ -56,6 +62,10 @@ const (
 // ErrWrongPassword marks a supplicant/secret failure, so the card can say
 // "wrong password" instead of a generic connection error.
 var ErrWrongPassword = errors.New("wrong password")
+
+// ErrNotSaved marks a forget request for a network NetworkManager has no saved
+// profile for; the card never offers the action in that case.
+var ErrNotSaved = errors.New("network has no saved profile")
 
 // WiFiNetwork is one access point as the card shows it. Several BSSIDs that
 // share an SSID are collapsed into one row.
@@ -426,9 +436,9 @@ func readWiFi(conn *dbus.Conn) (WiFiSnapshot, error) {
 			Frequency: uint32Property(properties, "Frequency"),
 			APPath:    path,
 		}
-		if profile, ok := saved[name]; ok && compatibleSavedProfile(profile.keyMgmt, network.Security) {
+		if profilePath, ok := savedProfileFor(saved[name], network.Security); ok {
 			network.Known = true
-			network.SavedPath = profile.path
+			network.SavedPath = profilePath
 		}
 		raw = append(raw, network)
 	}
@@ -470,10 +480,24 @@ func findWirelessDevice(conn *dbus.Conn) (dbus.ObjectPath, error) {
 	return "", errNoWirelessDevice
 }
 
-// savedWiFiProfiles maps an SSID to its connection profile path.
+// savedProfile is one stored connection profile: the path to activate and the
+// key management its security setting declares.
 type savedProfile struct {
 	path    dbus.ObjectPath
 	keyMgmt string
+}
+
+// savedProfileFor picks the profile whose key management matches the access
+// point's security. Several profiles can share an SSID (for example a WPA2 and
+// an enterprise one), so an incompatible profile must never make a row look
+// saved.
+func savedProfileFor(profiles []savedProfile, apSecurity string) (dbus.ObjectPath, bool) {
+	for _, profile := range profiles {
+		if compatibleSavedProfile(profile.keyMgmt, apSecurity) {
+			return profile.path, true
+		}
+	}
+	return "", false
 }
 
 // compatibleSavedProfile avoids treating an enterprise profile as the saved
@@ -493,33 +517,35 @@ func compatibleSavedProfile(profileKeyMgmt, apSecurity string) bool {
 	}
 }
 
-func savedWiFiProfiles(conn *dbus.Conn) (map[string]savedProfile, error) {
+// savedWiFiProfiles maps an SSID to every stored profile for it. The settings
+// live behind Settings.Connection.GetSettings(), not the object's properties:
+// GetAll there only returns Unsaved/Flags/Filename/VersionId, which is why a
+// saved profile was never recognised before.
+func savedWiFiProfiles(conn *dbus.Conn) (map[string][]savedProfile, error) {
 	var paths []dbus.ObjectPath
 	if err := conn.Object(networkManagerService, settingsPath).
 		Call(settingsIface+".ListConnections", 0).Store(&paths); err != nil {
 		return nil, fmt.Errorf("list saved connections: %w", err)
 	}
-	saved := make(map[string]savedProfile, len(paths))
+	saved := make(map[string][]savedProfile, len(paths))
 	for _, path := range paths {
-		var properties map[string]dbus.Variant
+		var settings map[string]map[string]dbus.Variant
 		if err := conn.Object(networkManagerService, path).
-			Call(propertiesInterface+".GetAll", 0, settingsConnIface).Store(&properties); err != nil {
+			Call(settingsConnIface+".GetSettings", 0).Store(&settings); err != nil {
 			continue
 		}
-		connection, _ := variantMap(properties, "connection")
-		if stringProperty(connection, "type") != wirelessType {
+		connection, ok := settings["connection"]
+		if !ok || stringProperty(connection, "type") != wirelessType {
 			continue
 		}
-		wireless, _ := variantMap(properties, "802-11-wireless")
-		name := trimSSID(bytesProperty(wireless, "ssid"))
+		name := trimSSID(bytesProperty(settings["802-11-wireless"], "ssid"))
 		if name == "" {
 			continue
 		}
-		security, _ := variantMap(properties, "802-11-wireless-security")
-		keyMgmt := stringProperty(security, "key-mgmt")
-		if _, exists := saved[name]; !exists {
-			saved[name] = savedProfile{path: path, keyMgmt: keyMgmt}
-		}
+		saved[name] = append(saved[name], savedProfile{
+			path:    path,
+			keyMgmt: stringProperty(settings["802-11-wireless-security"], "key-mgmt"),
+		})
 	}
 	return saved, nil
 }
@@ -610,14 +636,14 @@ func activateWiFi(connect func() (*dbus.Conn, error), network WiFiNetwork) error
 	if network.SavedPath != "" {
 		if err := manager.Call(managerInterface+".ActivateConnection", 0,
 			network.SavedPath, device, network.APPath).Err; err != nil {
-			return fmt.Errorf("activate %q: %w", network.SSID, err)
+			return classifyConnectError(fmt.Errorf("activate %q: %w", network.SSID, err))
 		}
 		return nil
 	}
 	settings := openWiFiSettings(network.SSID)
 	if err := manager.Call(managerInterface+".AddAndActivateConnection", 0,
 		settings, device, network.APPath).Err; err != nil {
-		return fmt.Errorf("connect %q: %w", network.SSID, err)
+		return classifyConnectError(fmt.Errorf("connect %q: %w", network.SSID, err))
 	}
 	return nil
 }
@@ -817,11 +843,11 @@ func activationFailure(conn *dbus.Conn, active dbus.ObjectPath) error {
 	return fmt.Errorf("could not connect")
 }
 
-// wrongPasswordReason covers NO_SECRETS (5) and the supplicant failures
-// (54-57) that a bad PSK produces.
+// wrongPasswordReason covers NO_SECRETS (43) and the supplicant failures that
+// a missing or bad PSK produces.
 func wrongPasswordReason(reason uint32) bool {
 	switch reason {
-	case 7, 8, 9, 10, 11:
+	case 7, 8, 9, 10, 11, 43:
 		return true
 	default:
 		return false
@@ -843,6 +869,46 @@ func classifyConnectError(err error) error {
 	return err
 }
 
+// ForgetWiFi deletes the saved profile for a network and disconnects it first
+// when it is the current connection. The card calls it only after its inline
+// confirmation; tests never run it against the real radio.
+func ForgetWiFi(target WiFiNetwork) error {
+	return forgetWiFi(systemBus, target)
+}
+
+func forgetWiFi(connect func() (*dbus.Conn, error), target WiFiNetwork) error {
+	conn, err := connect()
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	path := target.SavedPath
+	if path == "" {
+		saved, err := savedWiFiProfiles(conn)
+		if err != nil {
+			return err
+		}
+		if compatible, ok := savedProfileFor(saved[target.SSID], target.Security); ok {
+			path = compatible
+		}
+	}
+	if path == "" {
+		return ErrNotSaved
+	}
+	// Disconnect and forget stay separate actions: forget drops the profile too,
+	// so the live connection has to go first.
+	if target.Active {
+		if err := disconnectWiFiConn(conn); err != nil {
+			return err
+		}
+	}
+	if err := conn.Object(networkManagerService, path).
+		Call(settingsConnIface+".Delete", 0).Err; err != nil {
+		return fmt.Errorf("forget %q: %w", target.SSID, err)
+	}
+	return nil
+}
+
 // DisconnectWiFi drops the active Wi-Fi connection. The card calls it from the
 // current block's action; tests never run it against the real radio.
 func DisconnectWiFi() error {
@@ -855,6 +921,10 @@ func disconnectWiFi(connect func() (*dbus.Conn, error)) error {
 		return err
 	}
 	defer conn.Close()
+	return disconnectWiFiConn(conn)
+}
+
+func disconnectWiFiConn(conn *dbus.Conn) error {
 	var properties map[string]dbus.Variant
 	if err := conn.Object(networkManagerService, networkManagerPath).
 		Call(propertiesInterface+".GetAll", 0, managerInterface).Store(&properties); err != nil {
