@@ -236,7 +236,8 @@ func TestMediaProgressPercent(t *testing.T) {
 func TestSeekMediaUsesSetPositionWithTheTrackID(t *testing.T) {
 	control := &fakeMediaControl{}
 	track := testMediaPlayer()
-	target, err := seekMedia(control, track, 30*time.Second, 50)
+	now := time.Now()
+	target, err := seekMedia(control, track, mediaPosition{position: 30 * time.Second, known: true}, now, 50)
 	if err != nil {
 		t.Fatalf("seekMedia() = %v", err)
 	}
@@ -256,7 +257,7 @@ func TestSeekMediaFallsBackToRelativeSeekWithoutATrackID(t *testing.T) {
 	track := testMediaPlayer()
 	track.TrackID = ""
 	current := 10 * time.Second
-	target, err := seekMedia(control, track, current, 10)
+	target, err := seekMedia(control, track, mediaPosition{position: current, known: true}, time.Now(), 10)
 	if err != nil {
 		t.Fatalf("seekMedia() = %v", err)
 	}
@@ -268,20 +269,43 @@ func TestSeekMediaFallsBackToRelativeSeekWithoutATrackID(t *testing.T) {
 	}
 }
 
+func TestSeekMediaRefusesRelativeSeekWithoutAPositionSample(t *testing.T) {
+	control := &fakeMediaControl{}
+	track := testMediaPlayer()
+	track.TrackID = ""
+	if _, err := seekMedia(control, track, mediaPosition{}, time.Now(), 50); !errors.Is(err, errNoMediaPosition) {
+		t.Fatalf("relative seek without a sample = %v, want errNoMediaPosition", err)
+	}
+	if len(control.calls) != 0 {
+		t.Fatalf("a relative seek without a sample ran %v", control.calls)
+	}
+
+	// An absolute seek still works because it does not need the current time.
+	absolute := testMediaPlayer()
+	target, err := seekMedia(control, absolute, mediaPosition{}, time.Now(), 50)
+	if err != nil || target != absolute.Length/2 {
+		t.Fatalf("absolute seek without a sample = (%v, %v), want the half-length target", target, err)
+	}
+	if len(control.calls) != 1 || control.calls[0] != "SetPosition:"+absolute.TrackID {
+		t.Fatalf("calls = %v", control.calls)
+	}
+}
+
 func TestSeekMediaClampsAndRefusesWithoutLength(t *testing.T) {
 	control := &fakeMediaControl{}
 	track := testMediaPlayer()
+	known := mediaPosition{known: true}
 
-	if target, _ := seekMedia(control, track, 0, 250); target != track.Length {
+	if target, _ := seekMedia(control, track, known, time.Now(), 250); target != track.Length {
 		t.Fatalf("over-range target = %v, want %v", target, track.Length)
 	}
-	if target, _ := seekMedia(control, track, 0, -5); target != 0 {
+	if target, _ := seekMedia(control, track, known, time.Now(), -5); target != 0 {
 		t.Fatalf("under-range target = %v, want 0", target)
 	}
 	stream := track
 	stream.Length = 0
 	before := len(control.calls)
-	if _, err := seekMedia(control, stream, 10*time.Second, 50); !errors.Is(err, errNoMediaLength) {
+	if _, err := seekMedia(control, stream, mediaPosition{known: true}, time.Now(), 50); !errors.Is(err, errNoMediaLength) {
 		t.Fatalf("seek without length = %v, want errNoMediaLength", err)
 	}
 	if len(control.calls) != before {

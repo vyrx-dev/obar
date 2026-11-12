@@ -1830,7 +1830,7 @@ func (m *Menu) cardFace(face *render.Face) *render.FaceSet {
 	return &render.FaceSet{Primary: face, Fallback: m.faces.Fallback}
 }
 
-// drawTrack paints the media header: a 104 px cover top-aligned on the left and
+// drawTrack paints the media header: a 96 px cover top-aligned on the left and
 // a title / artist / optional album column centred beside it. Missing art is a
 // neutral block with a centred music glyph, so the text column never shifts.
 func (m *Menu) drawTrack(canvas *render.Canvas, item Item, card rect, top, rowHeight, contentX, scale int32, ascent, descent int, withAlpha func(color.RGBA) color.RGBA) {
@@ -1845,7 +1845,9 @@ func (m *Menu) drawTrack(canvas *render.Canvas, item Item, card rect, top, rowHe
 		canvas.FillRect(contentX, top, size, size, withAlpha(theme.MenuArtPlaceholder))
 		glyph := "\uf001"
 		face := m.faces
-		if m.faces.Large != nil {
+		if m.faces.Placeholder != nil {
+			face = m.cardFace(m.faces.Placeholder)
+		} else if m.faces.Large != nil {
 			face = m.cardFace(m.faces.Large)
 		}
 		glyphAscent, glyphDescent, _ := face.Metrics()
@@ -2674,7 +2676,7 @@ func (m *Menu) handleLevelDrag(x, _ int32, _ uint64) {
 // handleLevelRelease ends a seek or slider drag. A seek reports its final
 // percentage once, keeps the fill on screen until the next refresh, and lets the
 // main loop run SetPosition off the dispatch path.
-func (m *Menu) handleLevelRelease(x, _ int32, button uint32, _ uint64) {
+func (m *Menu) handleLevelRelease(x, y int32, button uint32, _ uint64) {
 	if button != wl.BtnLeft {
 		return
 	}
@@ -2698,7 +2700,11 @@ func (m *Menu) handleLevelRelease(x, _ int32, button uint32, _ uint64) {
 		return
 	}
 	if m.transportPress >= 0 {
+		// The action only fires when the release lands in the same box; a
+		// press dragged off the control cancels like a normal button.
+		item, inside := m.itemAtLocked(x, y)
 		id := m.transportID
+		fire := inside && item.Transport && item.ID == id
 		m.transportPress = -1
 		m.transportID = ""
 		handler := m.onSelect
@@ -2708,7 +2714,7 @@ func (m *Menu) handleLevelRelease(x, _ int32, button uint32, _ uint64) {
 		if popup != nil {
 			popup.Invalidate()
 		}
-		if handler != nil {
+		if fire && handler != nil {
 			handler(Item{ID: id, KeepOpen: true})
 		}
 		return

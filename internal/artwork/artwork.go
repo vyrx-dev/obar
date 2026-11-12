@@ -27,11 +27,14 @@ import (
 
 const (
 	// ThumbnailSize is the default logical edge of the cover in the card.
-	ThumbnailSize = 104
+	ThumbnailSize = 96
 	// A source image is capped at 2 MB and 16 megapixels, so a hostile or
 	// accidental huge file cannot exhaust memory before it is scaled.
 	maxSourceBytes  = 2 << 20
 	maxSourcePixels = 16 << 20
+	// A base64 data URI never needs more encoded bytes than this for a source
+	// under maxSourceBytes; the length is checked before decoding.
+	maxEncodedDataBytes = (maxSourceBytes+2)/3*4 + 4
 )
 
 var (
@@ -43,10 +46,15 @@ var (
 // dispatch path; Release drops the cache when the card closes or the track
 // changes.
 type Loader struct {
-	mu    sync.Mutex
-	key   string
-	image *image.NRGBA
-	ok    bool
+	mu         sync.Mutex
+	key        string
+	image      *image.NRGBA
+	ok         bool
+	generation uint64
+	// loadMu serialises decoding, so a fast-changing art URL cannot start
+	// concurrent 16 MP decodes. A queued request whose generation was
+	// superseded returns without decoding.
+	loadMu sync.Mutex
 }
 
 func NewLoader() *Loader { return &Loader{} }
@@ -69,19 +77,38 @@ func (l *Loader) Load(uri string, size int) (*image.NRGBA, bool) {
 		l.mu.Unlock()
 		return image, ok
 	}
+	l.generation++
+	generation := l.generation
+	l.mu.Unlock()
+
+	l.loadMu.Lock()
+	defer l.loadMu.Unlock()
+
+	// A newer URL or a Release may have arrived while this request waited.
+	l.mu.Lock()
+	if l.generation != generation {
+		l.mu.Unlock()
+		return nil, false
+	}
 	l.mu.Unlock()
 
 	thumbnail, ok := load(uri, size)
 
 	l.mu.Lock()
+	if l.generation != generation {
+		l.mu.Unlock()
+		return nil, false
+	}
 	l.key, l.image, l.ok = key, thumbnail, ok
 	l.mu.Unlock()
 	return thumbnail, ok
 }
 
-// Release drops the cached cover.
+// Release drops the cached cover and invalidates any load still in flight, so
+// it cannot repopulate the slot afterwards.
 func (l *Loader) Release() {
 	l.mu.Lock()
+	l.generation++
 	l.key, l.image, l.ok = "", nil, false
 	l.mu.Unlock()
 }
@@ -143,6 +170,9 @@ func readDataURI(uri string) ([]byte, error) {
 	header := uri[len("data:"):comma]
 	payload := uri[comma+1:]
 	if strings.HasSuffix(strings.ToLower(header), ";base64") {
+		if len(payload) > maxEncodedDataBytes {
+			return nil, errTooLarge
+		}
 		decoded, err := base64.StdEncoding.DecodeString(payload)
 		if err != nil {
 			decoded, err = base64.RawStdEncoding.DecodeString(payload)
@@ -154,6 +184,9 @@ func readDataURI(uri string) ([]byte, error) {
 			return nil, errTooLarge
 		}
 		return decoded, nil
+	}
+	if len(payload) > maxSourceBytes {
+		return nil, errTooLarge
 	}
 	decoded, err := url.PathUnescape(payload)
 	if err != nil {

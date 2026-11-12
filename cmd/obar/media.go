@@ -248,13 +248,19 @@ func mediaPlayerRows(players []mpris.Player) []menu.Item {
 // errNoMediaLength disables seeking when the player publishes no length.
 var errNoMediaLength = errors.New("media: track has no length")
 
+// errNoMediaPosition refuses a relative seek before any Position read has
+// succeeded: without a current time the offset would be invented from zero and
+// jump the player forward instead of to the target.
+var errNoMediaPosition = errors.New("media: no position sample yet")
+
 // seekMedia turns a 0-100 card position into one MPRIS call. An absolute
-// SetPosition needs the track id; without one the same target becomes a
-// relative Seek from the last known position. It returns the target so the card
-// can show it before the next position read.
-func seekMedia(control mediaControl, track mpris.NowPlaying, current time.Duration, percent int) (time.Duration, error) {
+// SetPosition needs the track id and works without a position sample; without a
+// track id the same target becomes a relative Seek from the last known position,
+// which must exist. It returns the target so the card can show it before the next
+// position read.
+func seekMedia(control mediaControl, track mpris.NowPlaying, position mediaPosition, now time.Time, percent int) (time.Duration, error) {
 	if track.Length <= 0 {
-		return current, errNoMediaLength
+		return 0, errNoMediaLength
 	}
 	if percent < 0 {
 		percent = 0
@@ -266,7 +272,10 @@ func seekMedia(control mediaControl, track mpris.NowPlaying, current time.Durati
 	if track.TrackID != "" {
 		return target, control.SetPosition(track.TrackID, target)
 	}
-	return target, control.Seek(target - current)
+	if !position.known {
+		return 0, errNoMediaPosition
+	}
+	return target, control.Seek(target - position.elapsed(now))
 }
 
 // mediaPlayPauseIcon shows pause while the player plays and play otherwise.

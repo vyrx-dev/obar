@@ -216,3 +216,29 @@ func TestCenteredLeftSettlesInTheMiddle(t *testing.T) {
 		t.Fatalf("settledLeft() = %d, want the centred 730", got)
 	}
 }
+
+func TestTransportFiresOnlyWhenReleasedInTheSameBox(t *testing.T) {
+	m := mediaTestMenu([]Item{mediaTransportItem()})
+	var chosen []string
+	m.onSelect = func(item Item) { chosen = append(chosen, item.ID) }
+
+	left, box, gap := transportCluster(theme.MediaMenuWidth)
+	boxY := int32(1 + 12 + 6)
+	playX := left + box + gap + box/2
+
+	m.handleClick(playX, boxY, wl.BtnLeft, 1)
+	if m.transportPress != 1 {
+		t.Fatalf("press box = %d, want the play/pause box", m.transportPress)
+	}
+	// Release in the gap between boxes: the action must not fire.
+	m.handleLevelRelease(left+box+gap/2, boxY, wl.BtnLeft, 1)
+	if len(chosen) != 0 {
+		t.Fatalf("release outside the box fired %v", chosen)
+	}
+
+	m.handleClick(playX, boxY, wl.BtnLeft, 2)
+	m.handleLevelRelease(playX, boxY, wl.BtnLeft, 2)
+	if len(chosen) != 1 || chosen[0] != "media:playpause" {
+		t.Fatalf("release inside the box fired %v", chosen)
+	}
+}

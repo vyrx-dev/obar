@@ -215,6 +215,9 @@ type FaceSet struct {
 	Title *Face
 	Small *Face
 	Tiny  *Face
+	// Placeholder is the Nerd Font face at 24 px for the media card's
+	// missing-cover glyph.
+	Placeholder *Face
 }
 
 func (s *FaceSet) Lookup(r rune) *glyph {

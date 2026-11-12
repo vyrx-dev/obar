@@ -794,6 +794,7 @@ func main() {
 			mediaTrack = track
 			mediaPositionState = mediaPosition{length: track.Length, playing: track.Playing}
 			requestMediaArt(track, mediaMenuBar.Scale())
+			requestMediaPosition()
 		}
 		header, items := media.build(mediaPositionState, mediaArt, time.Now())
 		mediaMenu.SetPage(header, items, theme.MediaMenuWidth)
@@ -1166,6 +1167,11 @@ func main() {
 			faces.Tiny = tiny
 		} else {
 			log.Printf("obar: media time font: %v (using 12 px)", err)
+		}
+		if placeholder, err := render.LoadFace(theme.NerdFontPattern, float64(24*scale)); err == nil {
+			faces.Placeholder = placeholder
+		} else {
+			log.Printf("obar: media placeholder font: %v (using 16 px)", err)
 		}
 		facesByScale[scale] = faces
 		return faces, nil
@@ -1558,14 +1564,15 @@ func main() {
 				continue
 			}
 			track := mediaTrack
-			current := mediaPositionState.elapsed(time.Now())
-			go func(track mpris.NowPlaying, percent int, current time.Duration) {
-				target, err := seekMedia(media.media, track, current, percent)
+			position := mediaPositionState
+			now := time.Now()
+			go func(track mpris.NowPlaying, percent int, position mediaPosition, now time.Time) {
+				target, err := seekMedia(media.media, track, position, now, percent)
 				mediaSeekResults <- mediaSeekResult{trackID: track.TrackID, target: target, err: err}
-			}(track, percent, current)
+			}(track, percent, position, now)
 		case result := <-mediaSeekResults:
 			if result.err != nil {
-				if !errors.Is(result.err, mpris.ErrNoPlayer) {
+				if !errors.Is(result.err, mpris.ErrNoPlayer) && !errors.Is(result.err, errNoMediaPosition) && !errors.Is(result.err, errNoMediaLength) {
 					log.Printf("obar: media seek: %v", result.err)
 				}
 				continue

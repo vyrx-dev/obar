@@ -73,22 +73,29 @@ artist and album lines ellipsise to the text column; nothing shrinks below the
 11 px album size.
 
 Missing or undecodable art draws a 96 px `#242424` block with a centred 24 px
-music glyph (`U+F001`) in `#505050`; the text column never moves.
+music glyph (`U+F001`, loaded through the Nerd Font at 24 px) in `#505050`; the
+text column never moves.
 
 ### Cover art
 
 `internal/artwork` loads one cover per URL and thumbnail size and caches it in
 memory; the cache is released when the card closes or the track changes.
 
-- `file://` and `data:` URIs decode with the Go standard library.
+- `file://` and `data:` URIs decode with the Go standard library. A base64 data
+  URI's encoded length is checked against the 2 MB source cap before any decode,
+  and a local file is read through the same capped reader.
 - `http(s)` is deferred in v1. Linking `net/http` plus the TLS stack measured
   4,925,968 B of extra binary at the time of the experiment (16,121,360 B
-  with HTTP against 11,195,328 B without; the final local build is 11,272,776 B) and left idle RSS about 3.5 MB higher, which is not "cheap" for the
+  with HTTP against 11,195,328 B without; the final local build is 11,273,880 B) and left idle RSS about 3.5 MB higher, which is not "cheap" for the
   bar's performance contract. Remote art therefore falls back to the neutral
   placeholder; no request is made and nothing is logged. The two live players
   on this host publish a local `file://` temp file, so cover art still works.
-- A source is centre-cropped to a square and scaled with `x/image/draw`
-  (`CatmullRom`) to 96 logical px times the output scale.
+- One decode runs at a time; a newer URL bumps a generation, and a queued or
+  in-flight load whose generation was superseded returns without caching.
+  `Release` bumps the generation too, so a load started before close cannot
+  repopulate the one-slot cache. A source is centre-cropped to a square and
+  scaled with `x/image/draw` (`CatmullRom`) to 96 logical px times the output
+  scale.
 - Nothing logs the URL or the image data.
 - A failure is reported as "no art" to the card and is not retried until the
   track or card changes.
@@ -108,13 +115,16 @@ Clicking or dragging the track previews the fill immediately. Release makes one
 MPRIS call:
 
 - `SetPosition(trackId, targetMicroseconds)` when `mpris:trackid` exists;
-- `Seek(target - currentMicroseconds)` otherwise.
+- `Seek(target - currentMicroseconds)` otherwise, but only after a successful
+  `Position` read; with no sample the seek is a no-op rather than an invented
+  forward jump from zero.
 
 The target is clamped to `[0, mpris:length]`; a missing length disables the seek
 target and draws elapsed time only. The card keeps the released fill until the
 next item refresh, so it cannot snap back while the player seeks.
 
-The transport row runs `Previous`, `PlayPause` and `Next` on release. The bar's
+The transport row runs `Previous`, `PlayPause` and `Next` on release inside the
+same 32 px box; a press dragged off the box cancels like a normal button. The bar's
 right-click on the media label runs a single `PlayPause` without opening the
 card. Every D-Bus call runs on a worker goroutine; the pointer callback only
 posts a command.
@@ -178,8 +188,8 @@ does not add a second config file or a config format.
 ## Tests
 
 - `internal/artwork/artwork_test.go`: file and data decode, empty/broken/missing
-  art, the pixel and byte caps, deferred http(s) art, cache hit and release,
-  centre crop.
+  art, the pixel and byte caps (including the encoded data-URI and local-file
+  caps), deferred http(s) art, cache hit and release, and centre crop.
 - `internal/mpris/integration_test.go`: album, art URL and track id parsing,
   `NowPlaying`, `Position`, paused position reads, `PlayPause`, `Previous`,
   `Next`, `SetPosition` and `Seek` on a private bus, `ErrNoPlayer`, the player
@@ -197,9 +207,10 @@ does not add a second config file or a config format.
 - `cmd/obar/media_test.go`: card rows, the picker button, player rows and status,
   the selected check and the empty picker, no calls on open, play/pause glyph,
   duration/progress formatting, paused no-advance, absolute and relative seek,
-  clamping and `errNoMediaLength`.
+  the no-sample relative-seek refusal, clamping and `errNoMediaLength`.
 - `internal/menu/media_test.go`: the top-right button's hit box and hover box,
-  plus the transport, progress and centring cases.
+  plus the transport boxes (including a release outside the pressed box), the
+  progress seek preview and centring.
 
 ## Evidence
 

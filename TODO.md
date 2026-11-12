@@ -29,7 +29,6 @@
     - [x] top-right headphones button opens a player page with every showable player, status and the current check; paused players included; Back returns to the card
     - [x] manual selection wins over automatic selection, falls back when that player leaves and returns when it reappears; no playback call on selection
     - [x] `settings.mediaPlayer` in `layout.json`, read at startup and written on a settled choice through a temp file plus rename, preserving unknown keys
-  - [ ] 10.4b Shared menu design-system pass: apply one radius/padding/row/hover/motion token set to Wi-Fi, audio, battery, tray and media; screenshot every menu; no per-menu one-offs
   - [ ] 10.4b Shared menu design-system pass (design: `docs/decisions/0011-bar-surface-and-transparency.md`, research: `docs/research/bar-colors.md`): apply one radius/padding/row/hover/motion token set to Wi-Fi, audio, battery, tray and media; screenshot every menu; no per-menu one-offs
     - Media/Tide aesthetic everywhere: the 10.4 media card is the reference, so every existing menu is brought to the same hierarchy, spacing rhythm, radius and motion, and where Tide has no equivalent the language is adapted rather than replaced; UI/UX only, so no button, action, row, label, value, order or functionality changes
     - Bar-matched background: the bar and every menu base share one surface token (`#1A1B1E` Graphite), separated only by the 1 px border, with a square, attached bar-side edge and no separate `#181818` card tone

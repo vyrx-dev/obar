@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -34,12 +35,12 @@ func TestLoadFileURI(t *testing.T) {
 	}
 
 	loader := NewLoader()
-	cover, ok := loader.Load("file://"+path, 104)
+	cover, ok := loader.Load("file://"+path, 96)
 	if !ok || cover == nil {
 		t.Fatal("file:// cover did not load")
 	}
-	if bounds := cover.Bounds(); bounds.Dx() != 104 || bounds.Dy() != 104 {
-		t.Fatalf("cover bounds = %v, want 104x104", bounds)
+	if bounds := cover.Bounds(); bounds.Dx() != 96 || bounds.Dy() != 96 {
+		t.Fatalf("cover bounds = %v, want 96x96", bounds)
 	}
 }
 
@@ -53,7 +54,7 @@ func TestLoadDataURI(t *testing.T) {
 
 func TestLoadAcceptsAnEmptyDataURIHeader(t *testing.T) {
 	payload := base64.StdEncoding.EncodeToString(encodePNG(t, 32, 32))
-	cover, ok := NewLoader().Load("data:;base64,"+payload, 104)
+	cover, ok := NewLoader().Load("data:;base64,"+payload, 96)
 	if !ok || cover == nil {
 		t.Fatal("a data URI without a MIME type did not load")
 	}
@@ -85,7 +86,7 @@ func TestBrokenArtFallsBack(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			cover, ok := loader.Load(test.uri, 104)
+			cover, ok := loader.Load(test.uri, 96)
 			if ok || cover != nil {
 				t.Fatalf("Load(%q) = %v (ok=%v), want the placeholder", test.uri, cover, ok)
 			}
@@ -100,11 +101,76 @@ func TestThumbnailCentreCrops(t *testing.T) {
 			source.SetNRGBA(x, y, color.NRGBA{R: 0xff, G: 0, B: 0, A: 0xff})
 		}
 	}
-	cover := thumbnail(source, 104)
-	if bounds := cover.Bounds(); bounds.Dx() != 104 || bounds.Dy() != 104 {
+	cover := thumbnail(source, 96)
+	if bounds := cover.Bounds(); bounds.Dx() != 96 || bounds.Dy() != 96 {
 		t.Fatalf("thumbnail bounds = %v", bounds)
 	}
 	if pixel := cover.NRGBAAt(52, 52); pixel.R != 0xff || pixel.G != 0 {
 		t.Fatalf("centre pixel = %+v, want the source red", pixel)
+	}
+}
+
+func encodeSolidPNG(t *testing.T, fill color.NRGBA) []byte {
+	t.Helper()
+	source := image.NewNRGBA(image.Rect(0, 0, 32, 32))
+	for y := 0; y < 32; y++ {
+		for x := 0; x < 32; x++ {
+			source.SetNRGBA(x, y, fill)
+		}
+	}
+	var buffer bytes.Buffer
+	if err := png.Encode(&buffer, source); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	return buffer.Bytes()
+}
+
+func TestLoaderCachesUntilRelease(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cover.png")
+	if err := os.WriteFile(path, encodeSolidPNG(t, color.NRGBA{R: 0xff, A: 0xff}), 0o600); err != nil {
+		t.Fatalf("write red cover: %v", err)
+	}
+	loader := NewLoader()
+	first, ok := loader.Load("file://"+path, 96)
+	if !ok || first == nil {
+		t.Fatal("first cover did not load")
+	}
+	if pixel := first.NRGBAAt(48, 48); pixel.R != 0xff || pixel.B != 0 {
+		t.Fatalf("first cover pixel = %+v, want red", pixel)
+	}
+
+	// The cache wins even though the file on disk changed.
+	if err := os.WriteFile(path, encodeSolidPNG(t, color.NRGBA{B: 0xff, A: 0xff}), 0o600); err != nil {
+		t.Fatalf("write blue cover: %v", err)
+	}
+	cached, ok := loader.Load("file://"+path, 96)
+	if !ok || cached != first {
+		t.Fatal("a cache hit read the file again")
+	}
+
+	loader.Release()
+	reloaded, ok := loader.Load("file://"+path, 96)
+	if !ok {
+		t.Fatal("cover after Release did not load")
+	}
+	if pixel := reloaded.NRGBAAt(48, 48); pixel.B != 0xff || pixel.R != 0 {
+		t.Fatalf("cover after Release = %+v, want the new blue file", pixel)
+	}
+}
+
+func TestLoaderRejectsAnOversizedLocalFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "huge.png")
+	if err := os.WriteFile(path, bytes.Repeat([]byte{0xff}, maxSourceBytes+1), 0o600); err != nil {
+		t.Fatalf("write huge file: %v", err)
+	}
+	if cover, ok := NewLoader().Load("file://"+path, 96); ok || cover != nil {
+		t.Fatal("an oversized local file produced a cover")
+	}
+}
+
+func TestDataURIEncodedLengthIsRejectedBeforeDecoding(t *testing.T) {
+	payload := strings.Repeat("A", maxEncodedDataBytes+1)
+	if cover, ok := NewLoader().Load("data:image/png;base64,"+payload, 96); ok || cover != nil {
+		t.Fatal("an oversized encoded data URI produced a cover")
 	}
 }
