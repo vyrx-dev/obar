@@ -280,6 +280,16 @@ func (s *FaceSet) HasRune(r rune) bool {
 	return g != nil && g.ok
 }
 
+// GlyphBounds returns r's ink rectangle relative to the pen origin, using the
+// same face order as DrawStringBold. A blank or absent glyph reports false.
+func (s *FaceSet) GlyphBounds(r rune) (image.Rectangle, bool) {
+	g := s.LookupBold(r)
+	if g == nil || !g.ok || g.mask == nil {
+		return image.Rectangle{}, false
+	}
+	return g.bounds, true
+}
+
 func (s *FaceSet) MeasureStringBold(str string) int {
 	return measureString(s.LookupBold, str)
 }

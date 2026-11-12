@@ -29,14 +29,16 @@ exists for it yet.
 ## Superseding change, 2026-11-12
 
 The owner made the icon labels the default: cpu, memory and disk now draw their
-glyph plus their value, and wifi, volume and battery draw only their glyph.
-`internal/modules` is the implementation. Text is no longer the default; it is
-the per-module fallback and the Phase 14 toggle state. The state key becomes
-`settings.textModules`, default `[]` = icons, listing the modules that show
-their text label. Everything else in this record (the six modules, the glyphs,
+glyph plus their value, and wifi, volume and battery draw only a state glyph
+with no number. `internal/modules` is the implementation. Text is no longer the
+default; it is the per-module fallback and the Phase 14 toggle state. The state
+key becomes `settings.textModules`, default `[]` = icons, listing the modules
+that show their text label. Everything else in this record (the six modules,
 middle-click on press, the separate hit boxes, no change to left-click,
 right-click, wheel or the bar drag, and the failure rules) still applies with
-"text" and "icon" swapped.
+"text" and "icon" swapped. The Wi-Fi/volume/battery codepoint families are
+recorded in `AGENTS.md` and `PROGRESS.md`; the earlier fixed-glyph list in this
+record is superseded.
 
 ## Decision
 

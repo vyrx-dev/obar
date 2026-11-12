@@ -11,21 +11,32 @@ import (
 
 // Module glyphs come from the CaskaydiaCove Nerd Font fallback at the bar's
 // 12 px size, the same face the Nix logo uses. CPU, memory and disk keep their
-// value; Wi-Fi, volume and battery are icon-only.
+// value; Wi-Fi, volume and battery change the glyph with their state and show
+// no number.
 const (
-	cpuIcon             rune = '\U000F061A'
-	memoryIcon          rune = '\U000F035B'
-	diskIcon            rune = '\U0000F1C0'
-	wifiIcon            rune = '\U0000F1EB'
-	volumeIcon          rune = '\U000F057E'
-	volumeMutedIcon     rune = '\U000F075F'
-	batteryIcon         rune = '\U0000F244'
-	batteryChargingIcon rune = '\U0000F0E7'
+	cpuIcon                 rune = '\U000F061A'
+	memoryIcon              rune = '\U000F035B'
+	diskIcon                rune = '\U0000F1C0'
+	wifiIcon                rune = '\U0000F1EB'
+	wifiPortalIcon          rune = '\U000F16B5'
+	wifiOffIcon             rune = '\U000F05AA'
+	volumeLowIcon           rune = '\U0000F027'
+	volumeHighIcon          rune = '\U0000F028'
+	volumeMuteIcon          rune = '\U0000F026'
+	batteryLowIcon          rune = '\U000F12A1'
+	batteryMediumIcon       rune = '\U000F12A2'
+	batteryHighIcon         rune = '\U000F12A3'
+	batteryChargingLowIcon  rune = '\U000F12A4'
+	batteryChargingMedIcon  rune = '\U000F12A5'
+	batteryChargingHighIcon rune = '\U000F12A6'
 
 	// iconFieldWidth is the icon's column: the 12 px glyph cell, followed by a
-	// 4 px gap and the value.
+	// 4 px gap and the value. Modules with no value stop after the field. The
+	// Wi-Fi module widens its field for the three-bar strength meter.
 	iconFieldWidth int32 = 12
 	iconValueGap   int32 = 4
+	// wifiMeterWidth is three 1 px bars with 1 px gaps.
+	wifiMeterWidth int32 = 5
 )
 
 // missingIconOnce keeps a missing glyph to one log line per codepoint.
@@ -82,7 +93,18 @@ func drawRightAlignedIconModule(canvas *render.Canvas, faces *render.FaceSet, sc
 	if faces == nil {
 		return 0, 0
 	}
-	fieldWidth := iconFieldWidth * scale
+	return drawRightAlignedIconValue(canvas, faces, scale, nextLeft, iconFieldWidth*scale, func(x, baseline int32) {
+		canvas.DrawStringBold(faces, x, baseline, string(icon), foreground)
+	}, value, foreground)
+}
+
+// drawRightAlignedIconValue right-aligns a custom icon field and its optional
+// value, with the 4 px value gap and the module gap. A vertical battery uses it
+// with a wider field when the charging bolt is shown.
+func drawRightAlignedIconValue(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft, fieldWidth int32, drawIcon func(x, baseline int32), value string, foreground color.RGBA) (int32, int32) {
+	if faces == nil {
+		return 0, 0
+	}
 	width := fieldWidth
 	if value != "" {
 		width += iconValueGap*scale + int32(faces.MeasureStringBold(value))
@@ -93,7 +115,7 @@ func drawRightAlignedIconModule(canvas *render.Canvas, faces *render.FaceSet, sc
 		x = 0
 	}
 	baseline := textBaseline(canvas, faces, "0", scale)
-	canvas.DrawStringBold(faces, x, baseline, string(icon), foreground)
+	drawIcon(x, baseline)
 	if value != "" {
 		canvas.DrawStringBold(faces, x+fieldWidth+iconValueGap*scale, baseline, value, foreground)
 	}

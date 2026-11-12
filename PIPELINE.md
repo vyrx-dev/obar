@@ -360,10 +360,13 @@ background keeps its Phase 12 wallpaper trigger. Add six separate per-module hit
 boxes so the trigger cannot leak into the rest of the right chain.
 
 The glyphs are live through the existing CaskaydiaCove Nerd Font fallback at
-12 px: cpu `U+F061A`, memory `U+F035B`, disk `U+F1C0`, wifi `U+F1EB`, volume
-`U+F057E` (mute `U+F075F`), battery `U+F244` (charging `U+F0E7`). All eight
-codepoints are verified in the installed font. The icon field, 4 px value gap,
-14 px module gap and shared baseline are already pinned by tests.
+12 px: cpu `U+F061A` + value, memory `U+F035B` + value, disk `U+F1C0` + value;
+wifi keeps the FA arc `U+F1EB` with a drawn 1/2/3-bar strength meter, portal
+`U+F16B5` and off `U+F05AA`; volume uses FA `U+F026` mute/0 %, `U+F027` low,
+`U+F028` high; battery uses MDI vertical `U+F12A1`/`A2`/`A3` and charging
+`U+F12A4`/`A5`/`A6`, red at <= 10 %. Wi-Fi, volume and battery draw no number.
+Every codepoint is verified in the installed font. The icon field, 4 px value
+gap, 14 px module gap and shared baseline are already pinned by tests.
 
 Persist the text state as `settings.textModules` in the same `layout.json`,
 default `[]` = icons, and preserve `settings.aiProvider`. Do not add a second

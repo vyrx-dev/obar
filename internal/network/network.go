@@ -47,11 +47,14 @@ const (
 	ownerArrived
 )
 
-// State is the label source: the connection kind and its SSID or interface
-// name.
+// State is the label source: the connection kind, its SSID or interface
+// name, and the access point's live signal strength when it is readable.
 type State struct {
-	Kind Kind
-	Name string
+	Kind         Kind
+	Name         string
+	Signal       uint8
+	HasSignal    bool
+	Connectivity uint32
 }
 
 // Label renders the owner's Waybar format strings: wifi {essid}, eth {ifname},
@@ -89,9 +92,11 @@ func (s State) Disconnected() bool {
 // Client caches the network state and signals Updates when the label actually
 // changes. One goroutine reads NetworkManager's signals; there is no timer.
 type Client struct {
-	mu     sync.Mutex
-	state  State
-	update chan struct{}
+	mu      sync.Mutex
+	state   State
+	apPath  dbus.ObjectPath
+	apMatch dbus.ObjectPath
+	update  chan struct{}
 
 	conn      *dbus.Conn
 	signals   chan *dbus.Signal
@@ -133,6 +138,10 @@ func (c *Client) connect() error {
 		conn.Close()
 		return fmt.Errorf("match PropertiesChanged: %w", err)
 	}
+	// The active access point reports a new Strength on scans and on real
+	// signal changes. Its match rule is added after the first read, scoped to
+	// that one object path, so the other access points in a scan never wake
+	// the bar.
 	if err := conn.AddMatchSignal(
 		dbus.WithMatchSender(networkManagerService),
 		dbus.WithMatchObjectPath(networkManagerPath),
@@ -177,20 +186,20 @@ func (c *Client) handle(signal *dbus.Signal) {
 	if signal.Name == "org.freedesktop.DBus.NameOwnerChanged" {
 		switch ownerChange(signal.Body) {
 		case ownerGone:
-			c.setState(State{Kind: KindDisconnected})
+			c.setState(State{Kind: KindDisconnected}, "")
 		case ownerArrived:
 			c.refresh()
 		}
 		return
 	}
-	if warrantsRefresh(signal) {
+	if warrantsRefresh(signal, c.currentAPPath()) {
 		c.refresh()
 	}
 }
 
 // refresh re-reads the connection and signals only when the label changed.
 func (c *Client) refresh() {
-	state, err := c.read()
+	state, apPath, err := c.read()
 	if err != nil {
 		// A call that failed because Close closed the connection is not a
 		// failure worth a line at shutdown.
@@ -201,33 +210,41 @@ func (c *Client) refresh() {
 		return
 	}
 	c.clearLog()
-	c.setState(state)
+	c.setState(state, apPath)
 }
 
-func (c *Client) read() (State, error) {
+func (c *Client) read() (State, dbus.ObjectPath, error) {
 	manager := c.conn.Object(networkManagerService, networkManagerPath)
 	var managerProperties map[string]dbus.Variant
 	if err := manager.Call(propertiesInterface+".GetAll", 0, managerInterface).Store(&managerProperties); err != nil {
-		return State{}, fmt.Errorf("read manager properties: %w", err)
+		return State{}, "", fmt.Errorf("read manager properties: %w", err)
 	}
 	kind, primary := primaryConnection(managerProperties)
 	if kind == KindDisconnected {
-		return State{Kind: KindDisconnected}, nil
+		return State{Kind: KindDisconnected}, "", nil
 	}
 
 	connection := c.conn.Object(networkManagerService, primary)
 	var properties map[string]dbus.Variant
 	if err := connection.Call(propertiesInterface+".GetAll", 0, activeInterface).Store(&properties); err != nil {
-		return State{}, fmt.Errorf("read active connection %s: %w", primary, err)
+		return State{}, "", fmt.Errorf("read active connection %s: %w", primary, err)
 	}
 
 	switch kind {
 	case KindWiFi:
-		return State{Kind: KindWiFi, Name: c.wifiName(properties)}, nil
+		path := objectPath(properties, "SpecificObject")
+		name, signal, hasSignal := c.wifiDetails(properties, path)
+		return State{
+			Kind:         KindWiFi,
+			Name:         name,
+			Signal:       signal,
+			HasSignal:    hasSignal,
+			Connectivity: uint32Property(managerProperties, "Connectivity"),
+		}, path, nil
 	case KindEthernet:
-		return State{Kind: KindEthernet, Name: c.ethernetName(properties)}, nil
+		return State{Kind: KindEthernet, Name: c.ethernetName(properties)}, "", nil
 	}
-	return State{Kind: KindDisconnected}, nil
+	return State{Kind: KindDisconnected}, "", nil
 }
 
 // primaryConnection takes both manager properties from one GetAll result, so a
@@ -241,20 +258,36 @@ func primaryConnection(properties map[string]dbus.Variant) (Kind, dbus.ObjectPat
 	return kind, primary
 }
 
-// wifiName prefers the access point's raw SSID, as Waybar does, and falls back
-// to the connection's profile name when the access point is not readable (a
-// hidden network still has a profile).
-func (c *Client) wifiName(properties map[string]dbus.Variant) string {
-	if path := objectPath(properties, "SpecificObject"); path != "" && path != "/" {
+// wifiDetails prefers the access point's raw SSID and live Strength, as Waybar
+// does, and falls back to the connection's profile name when the access point
+// is not readable (a hidden network still has a profile). One GetAll supplies
+// both, so the label and its percentage cannot come from different reads.
+func (c *Client) wifiDetails(properties map[string]dbus.Variant, path dbus.ObjectPath) (name string, signal uint8, hasSignal bool) {
+	if path != "" && path != "/" {
 		accessPoint := c.conn.Object(networkManagerService, path)
-		var ssid []byte
-		if err := accessPoint.Call(propertiesInterface+".Get", 0, accessPointInterface, "Ssid").Store(&ssid); err != nil {
+		var apProperties map[string]dbus.Variant
+		if err := accessPoint.Call(propertiesInterface+".GetAll", 0, accessPointInterface).Store(&apProperties); err != nil {
 			c.logFailure(fmt.Errorf("read access point %s: %w", path, err))
-		} else if name := trimSSID(ssid); name != "" {
-			return name
+		} else {
+			name, signal, hasSignal = accessPointSample(apProperties)
+			if name == "" {
+				name = stringProperty(properties, "Id")
+			}
+			return name, signal, hasSignal
 		}
 	}
-	return stringProperty(properties, "Id")
+	return stringProperty(properties, "Id"), 0, false
+}
+
+// accessPointSample reads the two access point properties the bar needs. A
+// missing Strength leaves the bar's `--` placeholder rather than reporting
+// zero.
+func accessPointSample(properties map[string]dbus.Variant) (name string, signal uint8, hasSignal bool) {
+	name = trimSSID(bytesProperty(properties, "Ssid"))
+	if _, ok := properties["Strength"]; !ok {
+		return name, 0, false
+	}
+	return name, uint8Property(properties, "Strength"), true
 }
 
 func (c *Client) ethernetName(properties map[string]dbus.Variant) string {
@@ -338,12 +371,31 @@ func ownerChange(body []any) ownerEvent {
 	return ownerArrived
 }
 
-// warrantsRefresh reports whether a signal can change the label. Connectivity
-// checks and unrelated properties are ignored so a stable connection never
-// costs a read.
-func warrantsRefresh(signal *dbus.Signal) bool {
+// warrantsRefresh reports whether a signal can change the label. Unrelated
+// properties and other access points in a scan are ignored so a stable
+// connection never costs a read. Connectivity is included because the bar now
+// has a portal/limited glyph.
+func warrantsRefresh(signal *dbus.Signal, apPath dbus.ObjectPath) bool {
 	switch signal.Name {
 	case propertiesInterface + ".PropertiesChanged":
+		if signal.Path == apPath && apPath != "" {
+			if len(signal.Body) < 2 {
+				return false
+			}
+			if iface, ok := signal.Body[0].(string); !ok || iface != accessPointInterface {
+				return false
+			}
+			changed, ok := signal.Body[1].(map[string]dbus.Variant)
+			if !ok {
+				return false
+			}
+			for _, name := range []string{"Strength", "Frequency", "Ssid"} {
+				if _, ok := changed[name]; ok {
+					return true
+				}
+			}
+			return false
+		}
 		if signal.Path != networkManagerPath || len(signal.Body) < 2 {
 			return false
 		}
@@ -354,7 +406,7 @@ func warrantsRefresh(signal *dbus.Signal) bool {
 		if !ok {
 			return false
 		}
-		for _, name := range []string{"PrimaryConnection", "PrimaryConnectionType", "WirelessEnabled", "State"} {
+		for _, name := range []string{"PrimaryConnection", "PrimaryConnectionType", "WirelessEnabled", "State", "Connectivity"} {
 			if _, ok := changed[name]; ok {
 				return true
 			}
@@ -374,11 +426,16 @@ func (c *Client) Snapshot() State {
 	return c.state
 }
 
-func (c *Client) setState(state State) {
+func (c *Client) setState(state State, apPath dbus.ObjectPath) {
 	c.mu.Lock()
 	changed := c.state != state
+	pathChanged := c.apPath != apPath
 	c.state = state
+	c.apPath = apPath
 	c.mu.Unlock()
+	if pathChanged {
+		c.watchAccessPoint(apPath)
+	}
 	if !changed {
 		return
 	}
@@ -386,6 +443,44 @@ func (c *Client) setState(state State) {
 	case c.update <- struct{}{}:
 	default:
 	}
+}
+
+// watchAccessPoint scopes the AP signal match to the active access point. It is
+// called from the signal goroutine (and once at startup), so the match rule and
+// the cached path cannot race. A failed update logs once and leaves the last
+// readable strength in place; the next connection change retries.
+func (c *Client) watchAccessPoint(path dbus.ObjectPath) {
+	if c.conn == nil {
+		return
+	}
+	if c.apMatch != "" {
+		_ = c.conn.RemoveMatchSignal(
+			dbus.WithMatchSender(networkManagerService),
+			dbus.WithMatchObjectPath(c.apMatch),
+			dbus.WithMatchInterface(accessPointInterface),
+			dbus.WithMatchMember("PropertiesChanged"),
+		)
+		c.apMatch = ""
+	}
+	if path == "" || path == "/" {
+		return
+	}
+	if err := c.conn.AddMatchSignal(
+		dbus.WithMatchSender(networkManagerService),
+		dbus.WithMatchObjectPath(path),
+		dbus.WithMatchInterface(accessPointInterface),
+		dbus.WithMatchMember("PropertiesChanged"),
+	); err != nil {
+		c.logFailure(fmt.Errorf("match access point %s: %w", path, err))
+		return
+	}
+	c.apMatch = path
+}
+
+func (c *Client) currentAPPath() dbus.ObjectPath {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.apPath
 }
 
 // Updates fires when the label changed.
