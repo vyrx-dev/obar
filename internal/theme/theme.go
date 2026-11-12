@@ -77,20 +77,21 @@ const (
 	VolumeAppLevelRowHeight int32 = 24
 	VolumeSectionGap        int32 = 8
 	VolumeInnerGap          int32 = 8
-	// The audio card keeps the same content inset on both bar edges: the
+	// The audio card insets its content more vertically than sideways: the
 	// device boxes start 12 px below the card top and the app box leaves 10 px
-	// above the screen-facing bottom. The card stays attached to the bar; only
-	// its content is inset, not the card itself.
+	// above the screen-facing bottom, while the boxes sit 8 px from the left and
+	// right edges. The vertical inset is the same on both bar edges, so the
+	// attached card keeps one rhythm either way; only its content is inset, not
+	// the card itself.
 	VolumeTopPadding int32 = 12
 	VolumeBottomGap  int32 = 10
 	// The audio card groups its rows in soft square boxes: #202020 on the
-	// #121212 card, a 12 px inset from the card edge so the boxes sit as far
-	// from the sides as from the screen-facing top, no corner radius and no
+	// #121212 card, an 8 px inset from the card edge, no corner radius and no
 	// 1 px frame. A 10 px gap separates the two device boxes and the app box,
 	// and the boxes use the normal text indent as their content line.
 	MenuPanelGap         int32 = 10
 	MenuPanelPadY        int32 = 12
-	MenuPanelInset       int32 = 12
+	MenuPanelInset       int32 = 8
 	MenuSplitLabelHeight int32 = 18
 	MenuSplitNameHeight  int32 = 28
 	MenuSplitLevelHeight int32 = 26

@@ -57,10 +57,19 @@ func splitLevelY() int32 {
 	return theme.MenuBorderWidth + theme.MenuPanelPadY + theme.MenuSplitLabelHeight + theme.MenuSplitNameHeight + 4
 }
 
-func TestPanelInsetMatchesTheCardTopPadding(t *testing.T) {
-	if theme.MenuPanelInset != theme.VolumeTopPadding {
-		t.Fatalf("box side inset = %d, top padding = %d, want the same",
-			theme.MenuPanelInset, theme.VolumeTopPadding)
+func TestPanelSitsAtTheEightPixelSideInset(t *testing.T) {
+	// The boxes hug the card sides at 8 px while the content starts 12 px below
+	// the card top and leaves 10 px at the bottom: the vertical inset is
+	// deliberately larger than the side inset, the inverse of a matched ratio.
+	if theme.MenuPanelInset != 8 {
+		t.Fatalf("box side inset = %d, want 8", theme.MenuPanelInset)
+	}
+	if theme.VolumeTopPadding <= theme.MenuPanelInset {
+		t.Fatalf("top padding = %d, side inset = %d, want the vertical inset larger",
+			theme.VolumeTopPadding, theme.MenuPanelInset)
+	}
+	if theme.VolumeBottomGap != 10 {
+		t.Fatalf("bottom gap = %d, want 10", theme.VolumeBottomGap)
 	}
 	cardWidth := theme.VolumeMenuWidth
 	left := int32(theme.MenuPanelInset)
@@ -74,8 +83,8 @@ func TestSplitColumnsAreEqualAndMapTheirZones(t *testing.T) {
 	m := sliderTestMenu([]Item{splitTestItem()})
 
 	width := splitColumnWidth(m.cardWidth)
-	if width != 193 {
-		t.Fatalf("column width = %d, want 193", width)
+	if width != 189 {
+		t.Fatalf("column width = %d, want 189", width)
 	}
 	left := splitColumnX(m.cardWidth, 0)
 	right := splitColumnX(m.cardWidth, 1)

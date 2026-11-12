@@ -173,10 +173,11 @@ func TestVolumeMainPageGroupsTheDeviceAndAppBoxes(t *testing.T) {
 }
 
 func TestVolumeContentInsetIsTheSameOnBothBarEdges(t *testing.T) {
-	// The card is built once for either edge, so its content inset cannot
-	// depend on the placement: 12 px above the device boxes, 10 px below the
-	// app box. The bar side is attached, so a top-bar card shows the same
-	// 12 px at the top as a bottom-bar card does.
+	// The card is built once for either edge, so its vertical content inset
+	// cannot depend on the placement: 12 px above the device boxes and 10 px
+	// below the app box, while the boxes sit 8 px from the left and right
+	// edges. The bar side is attached, so a top-bar card shows the same 12 px
+	// at the top as a bottom-bar card does.
 	card, _ := testCard()
 	_, items := card.build(volumeMainPage, 1, nil)
 
