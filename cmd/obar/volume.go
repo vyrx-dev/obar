@@ -254,12 +254,14 @@ func volumeStreamNameRow(stream audio.Stream, scale int32) menu.Item {
 		Secondary: secondary,
 		Icon:      '\U000F04C3',
 		LargeIcon: true,
-		Dot:       !stream.Muted,
 		Height:    theme.VolumeAppNameRowHeight,
 		Static:    true,
 	}
 	if icon := streamIcon(stream, scale); icon != nil {
 		row.Image = icon
+	} else {
+		// The dot replaces the icon well, never doubles it.
+		row.Dot = !stream.Muted
 	}
 	return row
 }

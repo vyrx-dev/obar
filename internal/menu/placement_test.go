@@ -153,14 +153,13 @@ func TestVisibleItemCount(t *testing.T) {
 	for i := range items {
 		items[i] = Item{Label: "row", Detail: "detail"}
 	}
-	// 372 px card with a header: 372 - 12 padding - 45 header = 315, so 6
-	// rows of 46 fit.
-	if got := bodyVisibleCount(Header{Title: "wifi"}, items, theme.WifiMenuMaxHeight); got != 6 {
-		t.Fatalf("bodyVisibleCount = %d, want 6", got)
+	// 404 px card with a 48 px header: 404 - 24 - 49 = 331, so 5 rows of 64 fit.
+	if got := bodyVisibleCount(Header{Title: "wifi"}, items, theme.WifiMenuMaxHeight); got != 5 {
+		t.Fatalf("bodyVisibleCount = %d, want 5", got)
 	}
-	// No header: 360 / 46 = 7 rows.
-	if got := bodyVisibleCount(Header{}, items, theme.WifiMenuMaxHeight); got != 7 {
-		t.Fatalf("bodyVisibleCount without header = %d, want 7", got)
+	// No header: 380 / 64 = 5 rows.
+	if got := bodyVisibleCount(Header{}, items, theme.WifiMenuMaxHeight); got != 5 {
+		t.Fatalf("bodyVisibleCount without header = %d, want 5", got)
 	}
 	if got := bodyVisibleCount(Header{}, items, 2*theme.MenuPadding+theme.MenuRowHeight); got != 1 {
 		t.Fatalf("visibleItemCount tiny = %d, want 1", got)

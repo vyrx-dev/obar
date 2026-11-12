@@ -116,11 +116,6 @@ type Item struct {
 	NextID        string
 	// MiddleEllipsis keeps both ends of a long label, for device names.
 	MiddleEllipsis bool
-	// Box draws the row inside a 1 px #2a2a2a TUI pane inset 8 px from the
-	// card edges. BoxStart and BoxEnd close the pane's top and bottom border.
-	Box      bool
-	BoxStart bool
-	BoxEnd   bool
 	// EndMark is a right-aligned text glyph, such as the picker's current
 	// marker. It reserves only its own width.
 	EndMark string
@@ -1742,35 +1737,8 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 
 		drawItem := func(item Item, top int32, index int32) {
-			// A boxed pane insets its own text so the pane border and the text keep
-			// the same 12 px rhythm as the rest of the card.
-			rowX, rowRight := contentX, rightEdge
-			rowW := contentW
-			if item.Box {
-				rowX += theme.MenuBoxTextInset * scale
-				rowRight -= theme.MenuBoxTextInset * scale
-				rowW -= 2 * theme.MenuBoxTextInset * scale
-			}
+			rowX, rowRight, rowW := contentX, rightEdge, contentW
 			rowHeight := itemHeight(item) * scale
-			if item.Box {
-				inset := theme.MenuBoxInset * scale
-				border := theme.MenuBorderWidth * scale
-				boxX := card.x + inset
-				boxW := card.w - 2*inset
-				innerX := boxX + border
-				innerW := boxW - 2*border
-				if index == state.hover && !item.Disabled && !item.Static && !item.Slider && !m.quietHover {
-					canvas.FillSurfaceRect(innerX, top, innerW, rowHeight, theme.MenuHoverBackground)
-				}
-				canvas.FillRect(boxX, top, border, rowHeight, theme.MenuDivider)
-				canvas.FillRect(boxX+boxW-border, top, border, rowHeight, theme.MenuDivider)
-				if item.BoxStart {
-					canvas.FillRect(boxX, top, boxW, border, theme.MenuDivider)
-				}
-				if item.BoxEnd {
-					canvas.FillRect(boxX, top+rowHeight-border, boxW, border, theme.MenuDivider)
-				}
-			}
 			if item.Spacer {
 				return
 			}
@@ -1820,11 +1788,19 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			}
 
 			if item.Inset || item.Current || (state.prompt != nil && item.ID == state.prompt.rowID) {
-				// The current block is a selected band at the card's own
-				// padding, marked by its fill and the caller's inline check
-				// rather than by a second accent bar.
-				fillRow(top, rowHeight, theme.MenuSelectedBackground)
-			} else if index == state.hover && !item.Disabled && !item.Static && !item.Box && !item.NoFill && !m.quietHover {
+				// The current block is a rounded tile inset 6 px on the
+				// elevated plate: #222428 for a functional tile, #333333 for
+				// the selected battery profile.
+				tileColour := theme.MenuElevatedSurface
+				tileRadius := theme.MenuTileRadius * scale
+				if item.Current {
+					tileColour = theme.MenuSelectedBackground
+					tileRadius = 8 * scale
+				}
+				inset := theme.MenuTileInset * scale
+				canvas.FillSurfaceRoundRectCorners(card.x+inset, top, card.w-2*inset, rowHeight,
+					tileRadius, tileRadius, tileRadius, tileRadius, tileColour)
+			} else if index == state.hover && !item.Disabled && !item.Static && !item.NoFill && !m.quietHover {
 				fillRow(top, rowHeight, theme.MenuHoverBackground)
 			}
 
@@ -2096,12 +2072,15 @@ func (m *Menu) drawSlider(canvas *render.Canvas, item Item, card rect, top, rowH
 	trackY := top + (rowHeight-trackHeight)/2
 	trackColour := theme.MenuDivider
 	canvas.FillSurfaceRect(card.x+trackX*scale, trackY, trackWidth*scale, trackHeight, trackColour)
+	thumbRadius := int32(7) * scale
 	if level > 0 {
 		fillWidth := int32(math.Round(float64(trackWidth*scale) * float64(level) / 100))
 		if fillWidth < scale {
 			fillWidth = scale
 		}
 		canvas.FillRect(card.x+trackX*scale, trackY, fillWidth, trackHeight,
+			withContent(theme.MenuForeground))
+		canvas.FillCircle(card.x+trackX*scale+fillWidth, trackY+trackHeight/2, thumbRadius,
 			withContent(theme.MenuForeground))
 	}
 	if item.Trailing != "" {
@@ -2176,9 +2155,9 @@ func (m *Menu) drawTrack(canvas *render.Canvas, item Item, card rect, top, rowHe
 	titleBaseline := textTop + int32(titleAscent)
 	canvas.DrawString(titleFace, textX, titleBaseline,
 		fitText(titleFace, item.Label, textW), withContent(theme.MenuForeground))
-	artistBaseline := textTop + titleHeight + lineGap + int32(ascent)
-	canvas.DrawString(m.faces, textX, artistBaseline,
-		fitText(m.faces, item.Detail, textW), withContent(theme.MenuSecondaryForeground))
+	artistBaseline := textTop + titleHeight + lineGap + int32(smallAscent)
+	canvas.DrawString(smallFace, textX, artistBaseline,
+		fitText(smallFace, item.Detail, textW), withContent(theme.MenuSecondaryForeground))
 	if album {
 		albumBaseline := artistBaseline + int32(descent) + lineGap + int32(smallAscent)
 		canvas.DrawString(smallFace, textX, albumBaseline,
@@ -2253,12 +2232,15 @@ func (m *Menu) drawProgress(canvas *render.Canvas, item Item, card rect, top, co
 	trackHeight := theme.MediaProgressTrackHeight * scale
 	trackY := baseline + int32(timeDescent) + 3*scale
 	canvas.FillSurfaceRect(contentX, trackY, contentW, trackHeight, theme.MenuDivider)
+	seekThumb := int32(5) * scale
 	if level > 0 {
 		fillWidth := int32(math.Round(float64(contentW) * float64(level) / 100))
 		if fillWidth < scale {
 			fillWidth = scale
 		}
 		canvas.FillRect(contentX, trackY, fillWidth, trackHeight, withContent(theme.MenuForeground))
+		canvas.FillCircle(contentX+fillWidth, trackY+trackHeight/2, seekThumb,
+			withContent(theme.MenuForeground))
 	}
 }
 
@@ -2328,11 +2310,11 @@ func transportCluster(cardWidth int32) (left, box, gap int32) {
 // never painted behind it.
 const (
 	promptPadding    int32 = 14
-	promptNameRow    int32 = 32
-	promptFieldRow   int32 = 44
-	promptActionRow  int32 = 32
+	promptNameRow    int32 = 28
+	promptFieldRow   int32 = 40
+	promptActionRow  int32 = 28
 	promptErrorRow   int32 = 18
-	promptGap        int32 = 10
+	promptGap        int32 = 8
 	promptActionGap  int32 = 12
 	promptErrorGap   int32 = 6
 	promptFieldInset int32 = 12
@@ -2359,9 +2341,9 @@ func promptLayout(hasError bool) (fieldTop, errorTop, actionTop, height int32) {
 	fieldTop = promptPadding + promptNameRow + promptGap
 	if hasError {
 		errorTop = fieldTop + promptFieldRow + promptErrorGap
-		actionTop = errorTop + promptErrorRow + promptActionGap
+		actionTop = errorTop + promptErrorRow + promptGap
 	} else {
-		actionTop = fieldTop + promptFieldRow + promptActionGap
+		actionTop = fieldTop + promptFieldRow + promptGap
 	}
 	height = actionTop + promptActionRow + promptPadding
 	return fieldTop, errorTop, actionTop, height
@@ -3388,6 +3370,9 @@ func itemHeight(item Item) int32 {
 	if item.Separator {
 		return theme.MenuSeparatorHeight
 	}
+	if item.Section {
+		return theme.MenuSectionHeight
+	}
 	if item.Detail != "" {
 		return theme.MenuDetailRowHeight
 	}
@@ -3653,9 +3638,6 @@ func sliderTrackX(cardWidth, percentWidth, iconColumn, indent int32) (muteX, tra
 // sliderIndent is a slider row's content inset from the card edge: the shared
 // card padding, plus the pane's own padding when the row is boxed.
 func sliderIndent(item Item) int32 {
-	if item.Box {
-		return theme.MenuTextIndent + theme.MenuBoxTextInset
-	}
 	return theme.MenuTextIndent
 }
 

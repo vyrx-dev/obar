@@ -128,8 +128,8 @@ func TestVolumeMainPageIsFlat(t *testing.T) {
 	_, items := card.build(volumeMainPage, 1, nil)
 
 	for _, item := range items {
-		if item.Box || item.BoxStart || item.BoxEnd {
-			t.Fatalf("row %q still draws a pane", item.ID)
+		if item.Spacer && item.Height == 6 {
+			t.Fatalf("row %q still draws a box shim", item.ID)
 		}
 	}
 	if items[2].Height != theme.MenuSectionGap || items[5].Height != theme.MenuSectionGap {
@@ -177,7 +177,7 @@ func TestVolumeAppRows(t *testing.T) {
 
 	name := items[7]
 	if name.ID != streamNamePrefix+"3177" || name.Label != "Brave" ||
-		name.Secondary != "· Playback" || !name.Dot || !name.Static ||
+		name.Secondary != "· Playback" || name.Dot || !name.Static || name.Image == nil ||
 		name.Height != theme.VolumeAppNameRowHeight || name.Icon != '\U000F04C3' || !name.LargeIcon {
 		t.Fatalf("app name row = %+v", name)
 	}
@@ -192,7 +192,7 @@ func TestVolumeAppRows(t *testing.T) {
 	sink.streams.Streams[0].Volume = 40
 	_, items = card.build(volumeMainPage, 1, nil)
 	if items[7].Dot {
-		t.Fatal("a muted app must not draw the playing dot")
+		t.Fatal("an app with an icon must not also draw the playing dot")
 	}
 	if items[8].Trailing != "muted" || items[8].ActionID != streamMutePrefix+"3177:0" ||
 		items[8].ActionIcon != '\U000F075F' || items[8].Level != 40 {
@@ -421,8 +421,8 @@ func TestVolumePageWidths(t *testing.T) {
 			t.Fatalf("picker width = %d", got)
 		}
 	}
-	if theme.VolumePickerWidth < 360 || theme.VolumePickerWidth > 380 {
-		t.Fatalf("picker width %d outside the reviewed range", theme.VolumePickerWidth)
+	if theme.VolumePickerWidth != 420 {
+		t.Fatalf("picker width %d, want the shared 420", theme.VolumePickerWidth)
 	}
 }
 

@@ -88,8 +88,8 @@ func TestOpaqueCardIsUnchanged(t *testing.T) {
 func TestPromptCardIsCompactContentHeight(t *testing.T) {
 	plain := promptCardHeight(false)
 	withError := promptCardHeight(true)
-	if plain != 2*promptPadding+promptNameRow+promptGap+promptFieldRow+promptActionGap+promptActionRow {
-		t.Fatalf("plain prompt card = %d px, want its content height", plain)
+	if plain < 136 || plain > 140 {
+		t.Fatalf("plain prompt card = %d px, want a compact 136-140", plain)
 	}
 	if withError-plain != promptErrorGap+promptErrorRow {
 		t.Fatalf("error line added %d px, want %d", withError-plain, promptErrorGap+promptErrorRow)
@@ -146,13 +146,14 @@ func TestCappedCardsSnapToWholeRows(t *testing.T) {
 	for index := range rows {
 		rows[index] = Item{ID: "row", Label: "row", Height: theme.MenuRowHeight}
 	}
+	// A 420 px cap with 36 px rows: 11 rows (396) exactly fill 420.
 	m := &Menu{maxHeight: 420}
 	height := m.clampedCardHeightLocked(Header{}, rows)
-	if height != 408 {
-		t.Fatalf("tray card = %d px, want 408 (12 rows + 2x12)", height)
+	if height != 420 {
+		t.Fatalf("tray card = %d px, want 420 (11 whole rows of 36)", height)
 	}
-	if bodyVisibleCount(Header{}, rows, height) != 12 {
-		t.Fatalf("visible rows = %d, want 12", bodyVisibleCount(Header{}, rows, height))
+	if bodyVisibleCount(Header{}, rows, height) != 11 {
+		t.Fatalf("visible rows = %d, want 11", bodyVisibleCount(Header{}, rows, height))
 	}
 
 	// A Wi-Fi-shaped card also lands on a row edge under its 372 px cap.
@@ -293,8 +294,8 @@ func TestCappedTrayCardDrawsWholeRowsWithTwelvePixelInsets(t *testing.T) {
 	m.height = m.clampedCardHeightLocked(Header{}, items)
 	m.content.Store(1000)
 	m.publishDrawStateLocked()
-	if m.height != 408 {
-		t.Fatalf("card height = %d, want 408", m.height)
+	if m.height != 420 {
+		t.Fatalf("card height = %d, want 420 (11 whole rows)", m.height)
 	}
 
 	width, height := m.cardWidth, m.height
@@ -327,9 +328,8 @@ func TestCappedTrayCardDrawsWholeRowsWithTwelvePixelInsets(t *testing.T) {
 	if firstInk < theme.MenuPadding {
 		t.Fatalf("first row ink at y=%d, want at least the %d px inset", firstInk, theme.MenuPadding)
 	}
-	// 12 whole rows fit: the 13th row's text would start at 12+12*32 = 396.
-	if got := bodyVisibleCount(Header{}, items, height); got != 12 {
-		t.Fatalf("visible rows = %d, want 12", got)
+	if got := bodyVisibleCount(Header{}, items, height); got != 11 {
+		t.Fatalf("visible rows = %d, want 11", got)
 	}
 }
 

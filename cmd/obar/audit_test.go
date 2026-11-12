@@ -77,12 +77,14 @@ func TestEveryCardHasSymmetricPadding(t *testing.T) {
 			}
 			t.Logf("%-14s top=%d bottom=%d first-row-gap=0 last-row-gap=0 height=%d",
 				name, theme.MenuPadding, theme.MenuPadding, height)
-			if first := card.items[0]; first.Spacer && !first.Box {
-				t.Fatalf("first row is a blank spacer: %+v", first)
+			// A leading/trailing spacer is the card's extra inset (the media
+			// card's 20 px sides); a blank band larger than the padding is not.
+			if first := card.items[0]; first.Spacer && first.Height > theme.MenuPadding {
+				t.Fatalf("first row is a blank band: %+v", first)
 			}
 			last := card.items[len(card.items)-1]
-			if last.Spacer && !last.Box {
-				t.Fatalf("last row is a blank spacer: %+v", last)
+			if last.Spacer && last.Height > theme.MenuPadding {
+				t.Fatalf("last row is a blank band: %+v", last)
 			}
 		})
 	}
@@ -94,9 +96,12 @@ func TestEveryCardHasSymmetricPadding(t *testing.T) {
 func TestSectionGapsAreTheSharedTen(t *testing.T) {
 	for name, card := range cardCases() {
 		t.Run(name, func(t *testing.T) {
-			for _, item := range card.items {
-				if !item.Spacer || item.Box {
+			for index, item := range card.items {
+				if !item.Spacer {
 					continue
+				}
+				if index == 0 || index == len(card.items)-1 {
+					continue // the card's own extra inset
 				}
 				if item.Height != theme.MenuSectionGap {
 					t.Fatalf("spacer %q = %d px, want %d", item.ID, item.Height, theme.MenuSectionGap)
@@ -113,6 +118,9 @@ func rowHeight(item menu.Item) int32 {
 	}
 	if item.Separator {
 		return theme.MenuSeparatorHeight
+	}
+	if item.Section {
+		return theme.MenuSectionHeight
 	}
 	if item.Detail != "" {
 		return theme.MenuDetailRowHeight

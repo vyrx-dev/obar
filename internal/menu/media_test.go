@@ -205,14 +205,14 @@ func TestTrackCornerButtonIsTheOnlyExtraHit(t *testing.T) {
 }
 
 func TestCenteredLeftSettlesInTheMiddle(t *testing.T) {
-	if got := centeredLeft(1920, theme.MediaMenuWidth); got != 730 {
-		t.Fatalf("centeredLeft(1920, 460) = %d, want 730", got)
+	if got := centeredLeft(1920, theme.MediaMenuWidth); got != 740 {
+		t.Fatalf("centeredLeft(1920, %d) = %d, want 740", theme.MediaMenuWidth, got)
 	}
 	if got := centeredLeft(400, theme.MediaMenuWidth); got != 0 {
 		t.Fatalf("narrow output = %d, want a 0 clamp", got)
 	}
 	m := &Menu{cardWidth: theme.MediaMenuWidth, centered: true}
-	if got := m.settledLeft(800, 200, 1920); got != 730 {
+	if got := m.settledLeft(800, 200, 1920); got != 740 {
 		t.Fatalf("settledLeft() = %d, want the centred 730", got)
 	}
 }

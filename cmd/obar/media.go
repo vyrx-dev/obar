@@ -152,9 +152,10 @@ func (c mediaCard) build(position mediaPosition, art *image.NRGBA, now time.Time
 		title = artists
 		artists = ""
 	}
-	// The card's own padding closes the top and the bottom; the first row is
-	// the track, so there is no extra band above it.
+	// The media card keeps a 20 px inset on both sides: the shared 12 px plus
+	// one 8 px spacer at each end.
 	items := []menu.Item{
+		{ID: "media:gap:top", Spacer: true, Height: 8},
 		{
 			ID:         mediaTitleID,
 			Track:      true,
@@ -195,8 +196,7 @@ func (c mediaCard) build(position mediaPosition, art *image.NRGBA, now time.Time
 		NextID:        mediaNextID,
 		Height:        theme.MediaMenuTransportRow,
 	})
-	// The card's bottom padding is the shared MenuPadding, so the transport
-	// row is the last item.
+	items = append(items, menu.Item{ID: "media:gap:bottom", Spacer: true, Height: 8})
 	return menu.Header{}, items
 }
 

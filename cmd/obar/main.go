@@ -173,7 +173,7 @@ func batteryProfileRows(profiles []string, current string) []menu.Item {
 			ID:      name,
 			Label:   name,
 			Icon:    powerProfileIcon(name),
-			Height:  34,
+			Height:  theme.MenuRowHeight,
 			Current: name == current,
 		}
 	}
@@ -1275,20 +1275,20 @@ func main() {
 				faces.Large = large
 			}
 		}
-		// The media card sets its track text apart from the bar: a 13 px title,
-		// an 11 px album line and 10 px times. A failed load leaves the field
-		// nil and the card falls back to the 12 px face.
-		if title, err := render.LoadFace(theme.ModuleFontPattern, float64(13*scale)); err == nil {
+		// The media card sets its track text apart from the bar: a 16 px title,
+		// a 14 px artist/album line and 11 px times. A failed load leaves the
+		// field nil and the card falls back to the 12 px face.
+		if title, err := render.LoadFace(theme.ModuleFontPattern, float64(16*scale)); err == nil {
 			faces.Title = title
 		} else {
 			log.Printf("obar: media title font: %v (using 12 px)", err)
 		}
-		if small, err := render.LoadFace(theme.WorkspaceFontPattern, float64(11*scale)); err == nil {
+		if small, err := render.LoadFace(theme.WorkspaceFontPattern, float64(14*scale)); err == nil {
 			faces.Small = small
 		} else {
-			log.Printf("obar: media album font: %v (using 12 px)", err)
+			log.Printf("obar: media artist font: %v (using 12 px)", err)
 		}
-		if tiny, err := render.LoadFace(theme.WorkspaceFontPattern, float64(10*scale)); err == nil {
+		if tiny, err := render.LoadFace(theme.WorkspaceFontPattern, float64(11*scale)); err == nil {
 			faces.Tiny = tiny
 		} else {
 			log.Printf("obar: media time font: %v (using 12 px)", err)

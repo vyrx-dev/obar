@@ -39,22 +39,22 @@ func TestSurfacePalette(t *testing.T) {
 // TestSurfaceTokens pins one radius, padding and row rhythm for every card, so
 // a per-menu one-off is a test failure instead of a style.
 func TestSurfaceTokens(t *testing.T) {
-	if MenuCornerRadius != 14 || MediaCornerRadius != 18 {
-		t.Fatalf("radii = %d/%d, want 14/18", MenuCornerRadius, MediaCornerRadius)
+	if MenuCornerRadius != 18 || MediaCornerRadius != 20 {
+		t.Fatalf("radii = %d/%d, want 18/20", MenuCornerRadius, MediaCornerRadius)
 	}
 	if MenuPadding != 12 || MenuTextIndent != 12 || MenuSectionGap != 10 {
 		t.Fatalf("padding = %d/%d/%d, want 12/12/10", MenuPadding, MenuTextIndent, MenuSectionGap)
 	}
-	if MenuRowHeight != 32 || MenuDetailRowHeight != 46 || MenuTitleHeight != 44 ||
-		VolumePickerRowHeight != 36 {
-		t.Fatalf("rows = %d/%d/%d/%d, want 32/46/44/36",
+	if MenuRowHeight != 36 || MenuDetailRowHeight != 64 || MenuTitleHeight != 48 ||
+		VolumePickerRowHeight != 40 {
+		t.Fatalf("rows = %d/%d/%d/%d, want 36/64/48/40",
 			MenuRowHeight, MenuDetailRowHeight, MenuTitleHeight, VolumePickerRowHeight)
 	}
 	if MenuIconColumn != 20 || MenuIconGap != 10 {
 		t.Fatalf("icon column = %d/%d, want 20/10", MenuIconColumn, MenuIconGap)
 	}
-	if MenuBoxInset != MenuTextIndent || MenuBoxTextInset != 8 {
-		t.Fatalf("pane inset = %d/%d, want 12/8", MenuBoxInset, MenuBoxTextInset)
+	if MenuBackRowHeight != 32 || MenuSectionHeight != 24 {
+		t.Fatalf("back/section = %d/%d, want 32/24", MenuBackRowHeight, MenuSectionHeight)
 	}
 }
 
