@@ -206,9 +206,9 @@ func volumeMainRows(devices audio.Devices, streams audio.StreamList, scale int32
 // carries the panel height so the background is drawn once.
 func volumeAppPanelRows(streams audio.StreamList, scale int32, faces *render.FaceSet) []menu.Item {
 	rows := volumeStreamRows(streams, scale, faces)
-	pad := menu.Item{ID: "apps:panel:top", Spacer: true, Height: theme.MenuPanelPadding, Panel: "apps", StartsPanel: true}
+	pad := menu.Item{ID: "apps:panel:top", Spacer: true, Height: theme.MenuPanelPadY, Panel: "apps", StartsPanel: true}
 	label := menu.Item{ID: "apps:section", Label: "apps", Section: true, Height: theme.MenuSplitLabelHeight, Panel: "apps"}
-	bottom := menu.Item{ID: "apps:panel:bottom", Spacer: true, Height: theme.MenuPanelPadding, Panel: "apps"}
+	bottom := menu.Item{ID: "apps:panel:bottom", Spacer: true, Height: theme.MenuPanelPadY, Panel: "apps"}
 	height := pad.Height + label.Height + bottom.Height
 	for _, row := range rows {
 		height += row.Height

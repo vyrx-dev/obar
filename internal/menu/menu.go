@@ -1632,6 +1632,13 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	drawItem := func(item Item, top int32, index int32) {
 		top += rowRise
 		rowHeight := itemHeight(item) * scale
+		contentX, contentW, rightEdge := contentX, contentW, rightEdge
+		if item.Panel != "" {
+			inset := (theme.MenuPanelPadX - theme.MenuTextIndent) * scale
+			contentX += inset
+			contentW -= 2 * inset
+			rightEdge -= inset
+		}
 		if item.Split {
 			hoverSide := int32(-1)
 			if state.hover == index {
@@ -2033,7 +2040,8 @@ func (m *Menu) splitAtLocked(x, y int32) (splitHit, bool) {
 	card := m.cardRectLocked()
 	relative := y - card.y
 	scale := m.scale
-	pad := theme.MenuPanelPadding * scale
+	padX := theme.MenuPanelPadX * scale
+	padY := theme.MenuPanelPadY * scale
 	gap := theme.MenuPanelGap * scale
 	labelH := theme.MenuSplitLabelHeight * scale
 	nameH := theme.MenuSplitNameHeight * scale
@@ -2041,7 +2049,7 @@ func (m *Menu) splitAtLocked(x, y int32) (splitHit, bool) {
 	contentW := card.w - 2*theme.MenuTextIndent*scale
 	panelW := (contentW - gap) / 2
 	inner := relative - top
-	if inner < pad || inner >= pad+labelH+nameH+levelH {
+	if inner < padY || inner >= padY+labelH+nameH+levelH {
 		return splitHit{}, false
 	}
 	x0 := card.x + theme.MenuTextIndent*scale
@@ -2054,13 +2062,13 @@ func (m *Menu) splitAtLocked(x, y int32) (splitHit, bool) {
 	if side == 1 {
 		column = item.Right
 	}
-	innerX := x0 + pad
-	innerW := panelW - 2*pad
+	innerX := x0 + padX
+	innerW := panelW - 2*padX
 	if x < innerX || x >= innerX+innerW {
 		return splitHit{}, false
 	}
 	hit := splitHit{index: index, side: side, column: column}
-	row := inner - pad
+	row := inner - padY
 	switch {
 	case row < labelH:
 		hit.zone = splitZoneLabel
@@ -2110,7 +2118,8 @@ func (m *Menu) drawSplit(canvas *render.Canvas, item Item, card rect, top, index
 	height := itemHeight(item) * scale
 	radius := theme.MenuPanelRadius * scale
 	gap := theme.MenuPanelGap * scale
-	pad := theme.MenuPanelPadding * scale
+	padX := theme.MenuPanelPadX * scale
+	padY := theme.MenuPanelPadY * scale
 	contentW := card.w - 2*theme.MenuTextIndent*scale
 	panelW := (contentW - gap) / 2
 	labelH := theme.MenuSplitLabelHeight * scale
@@ -2128,12 +2137,12 @@ func (m *Menu) drawSplit(canvas *render.Canvas, item Item, card rect, top, index
 		}
 		canvas.FillRoundRectCorners(x, top, panelW, height, radius, radius, radius, radius,
 			theme.MenuPanelBackground)
-		innerX := x + pad
-		innerW := panelW - 2*pad
-		labelBase := top + pad + int32(smallAscent)
+		innerX := x + padX
+		innerW := panelW - 2*padX
+		labelBase := top + padY + int32(smallAscent)
 		canvas.DrawString(small, innerX, labelBase, column.Label, withContent(theme.MenuSecondaryForeground))
 
-		nameTop := top + pad + labelH
+		nameTop := top + padY + labelH
 		nameBase := nameTop + (nameH+int32(ascent)-int32(descent))/2
 		hovered := index >= 0 && hoverSide == side
 		if hovered {
@@ -3289,7 +3298,7 @@ func (m *Menu) splitPercentAtLocked(index int32, side int, x int32) int {
 	}
 	card := m.cardRectLocked()
 	scale := m.scale
-	pad := theme.MenuPanelPadding * scale
+	padX := theme.MenuPanelPadX * scale
 	gap := theme.MenuPanelGap * scale
 	contentW := card.w - 2*theme.MenuTextIndent*scale
 	panelW := (contentW - gap) / 2
@@ -3297,8 +3306,8 @@ func (m *Menu) splitPercentAtLocked(index int32, side int, x int32) int {
 	if side == 1 {
 		x0 += panelW + gap
 	}
-	innerX := x0 + pad
-	innerW := panelW - 2*pad
+	innerX := x0 + padX
+	innerW := panelW - 2*padX
 	column := m.items[index].Left
 	if side == 1 {
 		column = m.items[index].Right
@@ -3477,7 +3486,7 @@ func itemHeight(item Item) int32 {
 		return item.Height
 	}
 	if item.Split {
-		return 2*theme.MenuPanelPadding + theme.MenuSplitLabelHeight + theme.MenuSplitNameHeight + theme.MenuSplitLevelHeight
+		return 2*theme.MenuPanelPadY + theme.MenuSplitLabelHeight + theme.MenuSplitNameHeight + theme.MenuSplitLevelHeight
 	}
 	if item.Separator {
 		return theme.MenuSeparatorHeight

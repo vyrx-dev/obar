@@ -82,7 +82,8 @@ const (
 	// #121212 card, an 8 px inner radius and no 1 px frame.
 	MenuPanelRadius      int32 = 8
 	MenuPanelGap         int32 = 10
-	MenuPanelPadding     int32 = 10
+	MenuPanelPadX        int32 = 14
+	MenuPanelPadY        int32 = 12
 	MenuPanelInset       int32 = 8
 	MenuSplitLabelHeight int32 = 18
 	MenuSplitNameHeight  int32 = 28
