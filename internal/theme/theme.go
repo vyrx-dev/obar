@@ -34,107 +34,100 @@ const (
 	// The battery card carries only power-profile names; 160 px fits
 	// power-saver plus both margins without the old empty right side.
 	BatteryMenuWidth int32 = 180
-	// Shared menu-design tokens (Phase 10.4b). Every card takes its padding,
-	// row heights, icon column, radius and motion from these values, so a
-	// per-menu number is a bug unless it is documented.
-	MenuPadding         int32 = 12
-	MenuRowHeight       int32 = 36
-	MenuTextIndent      int32 = 12
-	MenuSectionGap      int32 = 10
-	MenuDetailRowHeight int32 = 64
-	MenuTitleHeight     int32 = 48
+	MenuRowHeight    int32 = 28
+	MenuPadding      int32 = 5
+	MenuTextIndent   int32 = 17
+	// A row with a Detail line carries the label above and the detail below.
+	MenuDetailRowHeight int32 = 42
+	MenuTitleHeight     int32 = 40
 	MenuHeaderGap       int32 = 0
 	// The fixed right column keeps signal, lock and connected markers aligned,
 	// with a clear gap from the SSID column.
 	MenuTrailingWidth int32 = 104
 	MenuTrailingGap   int32 = 16
-	// Glyph rows put a 16 px Nerd Font glyph in a 20 px column.
-	MenuIconColumn int32 = 20
+	// Battery rows put a Nerd Font glyph in this column.
+	MenuIconColumn int32 = 22
 	MenuIconGap    int32 = 10
-	// Every card shares the bar's screen-facing 14 px radius; the media card
-	// keeps its taller 18 px one. All cards stay square on the bar side.
+	// One outer radius for every menu card, media included: 18 px on the
+	// screen-facing corners and square on the bar side. Inner elements stay
+	// square.
 	MenuCornerRadius int32 = 18
-	// The password field is the one rounded inner element: a 36 px Tide-like
-	// well inside its 44 px hit row, no border.
-	MenuFieldRadius int32 = 12
-	MenuFieldHeight int32 = 36
-	MenuBorderWidth int32 = 1
-	// Functional tiles sit inset 6 px on the elevated plate with a 12 px
-	// radius: the current network, the selected battery profile.
-	MenuTileInset  int32 = 6
-	MenuTileRadius int32 = 12
+	MenuBorderWidth  int32 = 1
+	// Two icon buttons in the current block sit 6 px apart.
+	MenuActionGap int32 = 6
 	// A card taller than this scrolls instead of filling the screen.
 	MenuMaxCardHeight int32 = 560
 	// The Wi-Fi card follows Tide's expanded detail proportions: a wide side
 	// card, sized to its list and not to the screen.
-	WifiMenuWidth     int32 = 420
-	WifiMenuMaxHeight int32 = 404
+	WifiMenuWidth     int32 = 460
+	WifiMenuMaxHeight int32 = 372
 	// An application menu carries its own labels, including "Repair Vencord";
-	// 260 px keeps the longest live row on one line. It has no height cap: it
-	// sizes to the application's own menu up to the output height.
-	TrayMenuWidth int32 = 260
+	// 260 px keeps the longest live row on one line.
+	TrayMenuWidth     int32 = 260
+	TrayMenuMaxHeight int32 = 420
 	// The audio card is a roomy two-level list: output, input and apps on the
 	// main page, then a device picker. 440 px gives names, detail, sliders and
 	// percentages room without a screen-wide panel.
-	VolumeMenuWidth         int32 = 420
+	VolumeMenuWidth         int32 = 440
 	VolumeMenuMaxHeight     int32 = 640
-	VolumeNameRowHeight     int32 = 36
-	VolumeLevelRowHeight    int32 = 28
-	VolumePickerWidth       int32 = 420
+	VolumeNameRowHeight     int32 = 28
+	VolumeLevelRowHeight    int32 = 26
+	VolumePickerWidth       int32 = 370
 	VolumeIconColumn        int32 = 20
-	VolumePickerRowHeight   int32 = 40
-	VolumeAppNameRowHeight  int32 = 36
-	VolumeAppLevelRowHeight int32 = 28
-	VolumeSectionGap        int32 = MenuSectionGap
+	VolumePickerRowHeight   int32 = 36
+	VolumeBackRowHeight     int32 = 42
+	VolumeAppNameRowHeight  int32 = 28
+	VolumeAppLevelRowHeight int32 = 24
+	VolumeSectionGap        int32 = 8
 	VolumeInnerGap          int32 = 8
+	// The audio card groups its sections in soft panels: #202020 on the
+	// #121212 card, an 8 px inner radius and no 1 px frame.
+	MenuPanelRadius      int32 = 8
+	MenuPanelGap         int32 = 10
+	MenuPanelPadX        int32 = 14
+	MenuPanelPadY        int32 = 12
+	MenuPanelInset       int32 = 8
+	MenuSplitLabelHeight int32 = 18
+	MenuSplitNameHeight  int32 = 28
+	MenuSplitLevelHeight int32 = 26
 	// The media card is 460x200: a 96 px cover with the title, artist and
 	// optional album beside it, the seekable progress line and one centred
 	// transport cluster.
-	MediaMenuWidth           int32 = 440
+	MediaMenuWidth           int32 = 460
+	MediaMenuTopPadding      int32 = 15
+	MediaMenuBottomPadding   int32 = 6
 	MediaTrackRow            int32 = 96
 	MediaArtSize             int32 = 96
 	MediaArtGap              int32 = 16
 	MediaPickerBox           int32 = 28
 	MediaMenuProgressRow     int32 = 34
-	MediaMenuTransportRow    int32 = 40
-	MediaProgressTrackHeight int32 = 8
-	MediaTransportBox        int32 = 40
+	MediaMenuTransportRow    int32 = 44
+	MediaProgressTrackHeight int32 = 6
+	MediaTransportBox        int32 = 32
 	MediaTransportGap        int32 = 22
 	MediaTransportClusterCap int32 = 240
-	// The media card is the tallest rounded surface: an 18 px radius on the
-	// screen-facing corners, square on the bar side.
-	MediaCornerRadius int32 = 20
-	// A nested page's back control is one compact icon-only 24 px row at the
-	// top-left; the 16 px chevron is centred in it.
-	MenuBackRowHeight int32 = 32
-	// A section label is one 24 px line.
-	MenuSectionHeight int32 = 24
-	// A row's primary action is a 28 px icon button at the right edge; a second
-	// action sits one 6 px gap to its left.
-	MenuActionGap int32 = 6
 	// A dbusmenu separator is a thin divider row, not a full menu row.
 	MenuSeparatorHeight int32 = 9
-	// One motion table for every Phase 10 card. The card is always its final
-	// size and slides out from behind the bar; it never grows or scales.
+	// A TUI pane is inset 8 px from the card edge and padded 6 px vertically.
+	MenuBoxInset   int32 = 8
+	MenuBoxPadding int32 = 6
+
+	// One motion table for every Phase 10 card. A card is full size from its
+	// first frame and slides out from behind the bar (a top bar slides the
+	// other way); only a page swap tweens the card rectangle.
 	// The slider track is 6 px so it stays readable in the 440 px card.
-	MenuSliderTrackHeight int32 = 10
-	MenuPromptRowHeight   int32 = 48
-	// The focused password prompt is a compact sub-card: one name row, one
-	// field, one action row and a reserved error line on the shared rhythm.
-	MenuPromptCompactHeight int32 = 138
+	MenuSliderTrackHeight   int32 = 6
+	MenuPromptRowHeight     int32 = 48
+	MenuPromptCompactHeight int32 = 126
+	MenuPromptErrorExtra    int32 = 18
 	MenuOpenDuration              = 240 * time.Millisecond
 	MenuCloseDuration             = 160 * time.Millisecond
-	// A page swap inside the open card fades the new content in; it never
-	// replays the slide.
+	// Content starts after the card has begun sliding, then settles inside it.
+	MenuContentDelay    = 50 * time.Millisecond
+	MenuContentDuration = 140 * time.Millisecond
+	// A page swap inside the open card tweens the card rectangle and fades the
+	// new content in; it never replays the slide.
 	MenuPageDuration = 140 * time.Millisecond
-	// A plain double left-click on empty bar background within this long and
-	// this many (Manhattan) pixels toggles the surface alpha.
-	SurfaceDoubleClickWindow       = 300 * time.Millisecond
-	SurfaceDoubleClickSlop   int32 = 6
-	// The surface alpha applies to the bar and every card together. Text,
-	// icons and borders stay opaque.
-	SurfaceAlphaOpaque = 1.0
-	SurfaceAlphaSoft   = 0.8
 
 	// Tray: a 12 px icon with 4 px padding on both sides of the container, so
 	// the last icon ends 4 px from the screen edge. Adjacent icons keep a 4 px
@@ -145,9 +138,7 @@ const (
 )
 
 var (
-	// Graphite: one surface for the bar plate and every menu card, so the two
-	// read as one piece separated only by the 1 px border.
-	BarBackground                 = color.RGBA{R: 0x1a, G: 0x1b, B: 0x1e, A: 0xff}
+	BarBackground                 = color.RGBA{R: 0x12, G: 0x12, B: 0x12, A: 0xff}
 	WorkspaceActiveBackground     = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
 	WorkspaceActiveForeground     = color.RGBA{R: 0xa0, G: 0xa0, B: 0xa0, A: 0xff}
 	WorkspaceInactiveForeground   = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
@@ -156,28 +147,35 @@ var (
 	BatteryChargingForeground     = color.RGBA{R: 0x8f, G: 0xa3, B: 0xad, A: 0xff}
 	VolumeForeground              = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	ModuleForeground              = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
-	NetworkDisconnectedForeground = color.RGBA{R: 0xb3, G: 0x70, B: 0x70, A: 0xff}
-	CPUCriticalForeground         = color.RGBA{R: 0xb3, G: 0x70, B: 0x70, A: 0xff}
-	RecordingForeground           = color.RGBA{R: 0xb3, G: 0x70, B: 0x70, A: 0xff}
+	NetworkDisconnectedForeground = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
+	CPUCriticalForeground         = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
+	RecordingForeground           = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
 	NixUpdateForeground           = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	NixUpdateWarningForeground    = color.RGBA{R: 0x7a, G: 0x8b, B: 0x6e, A: 0xff}
-	NixUpdateCriticalForeground   = color.RGBA{R: 0xb3, G: 0x70, B: 0x70, A: 0xff}
-	// Shared menu palette. The card is the bar's own surface; no second tone.
-	MenuBackground          = BarBackground
-	MenuElevatedSurface     = color.RGBA{R: 0x22, G: 0x24, B: 0x28, A: 0xff}
-	MenuDivider             = color.RGBA{R: 0x33, G: 0x37, B: 0x3c, A: 0xff}
+	NixUpdateCriticalForeground   = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
+	// Phase 10 menu card palette. Flat dark neutral. The card base is the bar's
+	// own surface so an open menu reads as one native surface with the bar;
+	// #181818 is gone rather than leaving a tone seam at the junction.
+	MenuBackground = color.RGBA{R: 0x12, G: 0x12, B: 0x12, A: 0xff}
+	// The focused password prompt is a compact sub-card; a slightly raised
+	// tone keeps it readable as its own card while every list stays on the
+	// bar surface.
+	MenuPromptBackground = color.RGBA{R: 0x18, G: 0x18, B: 0x18, A: 0xff}
+	// Soft section panels on the audio card: a raised tone with no frame.
+	MenuPanelBackground     = color.RGBA{R: 0x20, G: 0x20, B: 0x20, A: 0xff}
+	MenuDivider             = color.RGBA{R: 0x2a, G: 0x2a, B: 0x2a, A: 0xff}
 	MenuSelectedBackground  = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
 	MenuForeground          = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
-	MenuSecondaryForeground = color.RGBA{R: 0x9d, G: 0xa0, B: 0xa4, A: 0xff}
-	MenuCriticalForeground  = color.RGBA{R: 0xb3, G: 0x70, B: 0x70, A: 0xff}
+	MenuSecondaryForeground = color.RGBA{R: 0x8a, G: 0x8a, B: 0x8a, A: 0xff}
+	MenuCriticalForeground  = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
 	MenuScrollThumb         = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
-	MenuHoverBackground     = color.RGBA{R: 0x26, G: 0x29, B: 0x2d, A: 0xff}
+	MenuHoverBackground     = color.RGBA{R: 0x24, G: 0x24, B: 0x24, A: 0xff}
 	// Quiet hover brightens the text of an interactive audio row instead of
 	// filling it.
 	MenuHoverForeground = color.RGBA{R: 0xf0, G: 0xf0, B: 0xf0, A: 0xff}
-	// The media cover placeholder is a neutral elevated block, never a coloured
+	// The media cover placeholder is a neutral dark block, never a coloured
 	// random square.
-	MenuArtPlaceholder = MenuElevatedSurface
+	MenuArtPlaceholder = color.RGBA{R: 0x24, G: 0x24, B: 0x24, A: 0xff}
 	MenuArtGlyph       = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
 	// A pressed transport glyph reads #a0a0a0, matching the active workspace
 	// label's tone without reusing that token.
@@ -185,7 +183,7 @@ var (
 
 	MediaForeground = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	// Paused media is the playing colour at the owner's 0.4 CSS opacity, not a
-	// separate solid token. Over the bar it composites to a dim grey.
+	// separate solid token. Over #121212 it composites to #5e5e5e.
 	MediaPausedForeground = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0x66}
 
 	// A tray item with no usable image gets a dim block instead of an empty

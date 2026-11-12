@@ -61,7 +61,7 @@ func TestCardHeight(t *testing.T) {
 	}
 }
 
-func TestSlideRectRevealsTheCardFromTheSeam(t *testing.T) {
+func TestSlideRectKeepsTheCardSizeAndMovesIt(t *testing.T) {
 	tests := []struct {
 		name     string
 		progress float64
@@ -69,13 +69,13 @@ func TestSlideRectRevealsTheCardFromTheSeam(t *testing.T) {
 		want     rect
 	}{
 		{
-			name:     "bottom starts hidden behind the bar",
+			name:     "bottom starts behind the bar",
 			progress: 0,
 			position: theme.BarBottom,
 			want:     rect{x: 0, y: 299, w: 400, h: 300},
 		},
 		{
-			name:     "top starts hidden behind the bar",
+			name:     "top starts behind the bar",
 			progress: 0,
 			position: theme.BarTop,
 			want:     rect{x: 0, y: -299, w: 400, h: 300},
@@ -107,23 +107,38 @@ func TestSlideRectRevealsTheCardFromTheSeam(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := slideRect(test.progress, test.position, 400, 300); got != test.want {
+			got := slideRect(test.progress, test.position, 400, 300)
+			if got != test.want {
 				t.Fatalf("slideRect() = %+v, want %+v", got, test.want)
 			}
 		})
 	}
 }
 
-func TestSlideAlwaysLeavesOneVisibleRow(t *testing.T) {
-	// A fully transparent first frame can be culled and never call back, so a
-	// non-zero progress must keep one row of the card inside the surface.
-	bottom := slideRect(0.001, theme.BarBottom, 400, 300)
-	if bottom.y+1 != 300 {
-		t.Fatalf("bottom start y = %d, want the last row of the surface", bottom.y)
+func TestCardRectKeepsTheSurfaceAnchoring(t *testing.T) {
+	// A settled card in its own surface.
+	m := &Menu{
+		cardWidth: 120,
+		height:    100,
+		surfaceW:  120,
+		surfaceH:  100,
+		placement: theme.BarPlacement{Position: theme.BarBottom},
+		destroyed: false,
 	}
-	top := slideRect(0.001, theme.BarTop, 400, 300)
-	if top.y != -299 {
-		t.Fatalf("top start y = %d, want the first row of the surface", top.y)
+	m.progress.Store(1000)
+	if got := m.cardRectLocked(); got != (rect{x: 0, y: 0, w: 120, h: 100}) {
+		t.Fatalf("settled card = %+v", got)
+	}
+
+	// After a page swap the surface is larger than the card: the card stays at
+	// the right edge (or the surface centre) and at the bar-side edge.
+	m.surfaceW, m.surfaceH = 170, 300
+	if got := m.cardRectLocked(); got != (rect{x: 50, y: 200, w: 120, h: 100}) {
+		t.Fatalf("padded card = %+v, want x=50 y=200", got)
+	}
+	m.centered = true
+	if got := m.cardRectLocked(); got != (rect{x: 25, y: 200, w: 120, h: 100}) {
+		t.Fatalf("centered padded card = %+v, want x=25 y=200", got)
 	}
 }
 
@@ -153,15 +168,15 @@ func TestVisibleItemCount(t *testing.T) {
 	for i := range items {
 		items[i] = Item{Label: "row", Detail: "detail"}
 	}
-	// 404 px card with a 48 px header: 404 - 24 - 49 = 331, so 5 rows of 64 fit.
-	if got := bodyVisibleCount(Header{Title: "wifi"}, items, theme.WifiMenuMaxHeight); got != 5 {
-		t.Fatalf("bodyVisibleCount = %d, want 5", got)
+	// 372 px card with a header: 372 - 5 - 41 = 326, so 7 rows of 42 fit.
+	if got := bodyVisibleCount(Header{Title: "wifi"}, items, theme.WifiMenuMaxHeight); got != 7 {
+		t.Fatalf("bodyVisibleCount = %d, want 7", got)
 	}
-	// No header: 380 / 64 = 5 rows.
-	if got := bodyVisibleCount(Header{}, items, theme.WifiMenuMaxHeight); got != 5 {
-		t.Fatalf("bodyVisibleCount without header = %d, want 5", got)
+	// No header: 367 / 42 = 8 rows.
+	if got := bodyVisibleCount(Header{}, items, theme.WifiMenuMaxHeight); got != 8 {
+		t.Fatalf("bodyVisibleCount without header = %d, want 8", got)
 	}
-	if got := bodyVisibleCount(Header{}, items, 2*theme.MenuPadding+theme.MenuRowHeight); got != 1 {
+	if got := bodyVisibleCount(Header{}, items, 20); got != 1 {
 		t.Fatalf("visibleItemCount tiny = %d, want 1", got)
 	}
 }
@@ -183,14 +198,14 @@ func TestItemAtSkipsHeaderAndSlide(t *testing.T) {
 
 	// A settled card fills its surface, so rows start after the padding, the
 	// header and the header gap.
-	firstTop := theme.MenuBorderWidth + theme.MenuPadding + theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
+	firstTop := theme.MenuBorderWidth + theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
 	tests := []struct {
 		name   string
 		y      int32
 		wantID string
 		wantOK bool
 	}{
-		{"padding", theme.MenuPadding + 4, "", false},
+		{"header", theme.MenuPadding + 4, "", false},
 		{"above the card", -1, "", false},
 		{"first row", firstTop, "one", true},
 		{"first row bottom", firstTop + theme.MenuRowHeight - 1, "one", true},
@@ -226,7 +241,7 @@ func TestItemAtHonoursScroll(t *testing.T) {
 		scroll:    1,
 	}
 	m.progress.Store(1000)
-	got, ok := m.itemAtLocked(10, theme.MenuPadding+1)
+	got, ok := m.itemAtLocked(10, theme.MenuPadding)
 	if !ok || got.ID != "b" {
 		t.Fatalf("scrolled itemAt = (%q, %v), want b", got.ID, ok)
 	}
@@ -234,19 +249,19 @@ func TestItemAtHonoursScroll(t *testing.T) {
 
 func TestPinnedPrefixAndBodyCount(t *testing.T) {
 	items := []Item{
-		{Label: "current", Height: theme.MenuDetailRowHeight, Inset: true, Pinned: true},
-		{Spacer: true, Height: theme.MenuSectionGap, Pinned: true},
+		{Label: "current", Height: 54, Inset: true, Pinned: true},
+		{Spacer: true, Height: 8, Pinned: true},
 	}
 	for i := 0; i < 20; i++ {
-		items = append(items, Item{Label: "net", Height: theme.MenuRowHeight})
+		items = append(items, Item{Label: "net", Height: 42})
 	}
 	if got := pinnedCount(items); got != 2 {
 		t.Fatalf("pinnedCount = %d, want 2", got)
 	}
-	// 372 card: 372 - 2*12 padding - 45 header - 46 block - 10 spacer = 247,
-	// so 7 rows of 32 fit.
-	if got := bodyVisibleCount(Header{Title: "wifi"}, items, theme.WifiMenuMaxHeight); got != 7 {
-		t.Fatalf("bodyVisibleCount = %d, want 7", got)
+	// 372 card: 372 - 5 bottom padding - 41 header - 54 block - 8 spacer = 264,
+	// so 6 rows of 42 fit.
+	if got := bodyVisibleCount(Header{Title: "wifi"}, items, theme.WifiMenuMaxHeight); got != 6 {
+		t.Fatalf("bodyVisibleCount = %d, want 6", got)
 	}
 }
 

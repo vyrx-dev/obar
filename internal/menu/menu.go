@@ -1,7 +1,7 @@
 // Package menu implements the reusable Obar popup: a row list next to the bar.
-// Every menu shares one palette, one radius, one padding and row rhythm and one
-// motion, so the cards read as one product; the card is its final size and
-// slides out from behind the bar instead of growing out of the module.
+// Phase 10 adds the shared card palette and one slide motion: a full-size card
+// translates out from behind the bar, so every menu uses the same items and
+// motion table and feels the same.
 package menu
 
 import (
@@ -43,8 +43,8 @@ type Item struct {
 	ActionID       string
 	ActionLabel    string
 	ActionIcon     rune
-	// ActionID2 and ActionIcon2 add a second 28 px icon button to the left of
-	// the primary action, for the current block's forget button.
+	// ActionID2/ActionIcon2 add a second icon button left of the first, used
+	// for the Wi-Fi forget action when a saved profile exists.
 	ActionID2      string
 	ActionIcon2    rune
 	TrailingLock   bool
@@ -60,9 +60,6 @@ type Item struct {
 	Disabled       bool
 	// Static rows keep the normal text colour but ignore clicks.
 	Static bool
-	// NoFill keeps a row interactive but never paints a hover fill, for the
-	// icon-only back row of a nested page.
-	NoFill bool
 	// KeepOpen invokes the selection without closing the card (password flow).
 	KeepOpen bool
 	// Prompt is the inline password field inserted under its network row.
@@ -116,6 +113,11 @@ type Item struct {
 	NextID        string
 	// MiddleEllipsis keeps both ends of a long label, for device names.
 	MiddleEllipsis bool
+	// Box draws the row inside a 1 px #2a2a2a TUI pane inset 8 px from the
+	// card edges. BoxStart and BoxEnd close the pane's top and bottom border.
+	Box      bool
+	BoxStart bool
+	BoxEnd   bool
 	// EndMark is a right-aligned text glyph, such as the picker's current
 	// marker. It reserves only its own width.
 	EndMark string
@@ -130,6 +132,37 @@ type Item struct {
 	Dot bool
 	// Image draws a raster icon in the icon column instead of Icon.
 	Image *image.NRGBA
+	// Panel is the id of the soft panel this row belongs to; adjacent rows with
+	// the same id share one rounded #202020 section panel. StartsPanel marks the
+	// first row, whose PanelHeight covers the whole group.
+	Panel       string
+	StartsPanel bool
+	// PanelHeader draws the panel behind the card header as well, so a list
+	// panel includes its glyph/toggle row.
+	PanelHeader bool
+	// TitleRow draws a list-panel title: an icon and a label with a capsule
+	// switch on the right. ActionID is the switch action.
+	TitleRow    bool
+	PanelHeight int32
+	// Split draws two soft panels side by side: output on the left and input on
+	// the right, each with a label, a device row and one slider row.
+	Split bool
+	Left  PanelContent
+	Right PanelContent
+}
+
+// PanelContent is one device column inside a Split row.
+type PanelContent struct {
+	Label    string
+	Name     string
+	Detail   string
+	PickerID string
+	LevelID  string
+	Level    int
+	Percent  string
+	MuteID   string
+	MuteIcon rune
+	Disabled bool
 }
 
 type drawState struct {
@@ -142,20 +175,24 @@ type drawState struct {
 	actionHover bool
 	closing     bool
 	prompt      *promptDraw
+	confirm     *confirmDraw
 	// transportHover and transportPress are the media transport box the pointer
 	// is over or pressing, or -1. They are plain row indices into the cluster
 	// (0 previous, 1 play/pause, 2 next).
 	transportHover int32
 	transportPress int32
 	cornerHover    bool
-	cornerRadius   int32
 	background     color.RGBA
-	surfaceAlpha   uint8
-	confirm        *confirmDraw
-	// cardHeight is the settled card height the list was measured against.
-	// The scroll indicator uses it instead of the animated card rect, so a
-	// card still sliding never reports a list that overflows.
+	// cardWidth and cardHeight are the settled card size the list was measured
+	// against. The slide draws the card at this size and only its offset along
+	// the bar-normal axis changes; the scroll indicator also uses these
+	// instead of the animated plate, so a card still sliding never reports a
+	// list that overflows.
+	cardWidth  int32
 	cardHeight int32
+	// centered places the card in the middle of its surface, which is the
+	// output's centre for a settled card.
+	centered bool
 }
 
 type prompt struct {
@@ -169,8 +206,6 @@ type prompt struct {
 	onSubmit    func(string)
 }
 
-// confirm is the compact confirmation sub-card: one question line and a
-// cancel/confirm pair. It replaces the card body like the password prompt.
 type confirm struct {
 	question string
 	label    string
@@ -215,30 +250,28 @@ type Menu struct {
 	pointer   *wl.PointerRouter
 	keyboard  *wl.KeyboardRouter
 
-	header       Header
-	items        []Item
-	scroll       int32
-	popupX       int32
-	hover        int32
-	actionHover  bool
-	promptToken  uint64
-	prompt       *prompt
-	confirm      *confirm
-	cardWidth    int32
-	iconColumn   int32
-	maxHeight    int32
-	height       int32
-	background   color.RGBA
-	cornerRadius int32
-	surfaceAlpha uint8
-	centered     bool
-	quietHover   bool
-	moduleRight  int32
-	onSelect     func(Item)
-	onLevel      func(id string, percent int)
-	onLevelStep  func(id string, notches int)
-	onSeek       func(id string, percent int)
-	onClose      func()
+	header      Header
+	items       []Item
+	scroll      int32
+	popupX      int32
+	hover       int32
+	actionHover bool
+	promptToken uint64
+	prompt      *prompt
+	confirm     *confirm
+	cardWidth   int32
+	iconColumn  int32
+	maxHeight   int32
+	height      int32
+	background  color.RGBA
+	centered    bool
+	quietHover  bool
+	moduleRight int32
+	onSelect    func(Item)
+	onLevel     func(id string, percent int)
+	onLevelStep func(id string, notches int)
+	onSeek      func(id string, percent int)
+	onClose     func()
 
 	// levelDrag is true from a press inside a Slider row until the release.
 	// levelRow and levelID identify the slider being dragged. levelOverride
@@ -265,6 +298,13 @@ type Menu struct {
 	transportID    string
 	transportHover int32
 	cornerHover    bool
+	// splitHover is the side of a Split row (-1, 0 left, 1 right); splitDrag
+	// tracks a slider drag inside one of its two columns.
+	splitHover   int
+	splitDrag    bool
+	splitRow     int32
+	splitSide    int
+	splitLevelID string
 
 	open      bool
 	destroyed bool
@@ -276,12 +316,26 @@ type Menu struct {
 	// while waiting for that same Wayland lock.
 	drawState atomic.Pointer[drawState]
 
-	// progress is the animation position in thousandths: 0 is the card fully
-	// behind the bar, 1000 is the settled card.
+	// progress is the animation position in thousandths: 0 is a sliver at the
+	// clicked module, 1000 is the settled card. content is the row fade/rise
+	// inside the card.
 	progress atomic.Int64
 	content  atomic.Int64
 	// seekDraw is the preview a seek drag paints instead of the item's Level.
 	seekDraw atomic.Pointer[seekDrawState]
+
+	// surfaceW/surfaceH are the popup surface's logical size and padX/padY the
+	// transparent padding between it and the card. A page swap grows the
+	// surface once to the largest page size and never resizes it again while
+	// the card is open, so no page commit shows an old buffer at a new size.
+	// pageW/pageH are the logical card size being drawn during the page tween;
+	// zero means the card is settled.
+	surfaceW int32
+	surfaceH int32
+	padX     atomic.Int32
+	padY     atomic.Int32
+	pageW    atomic.Int64
+	pageH    atomic.Int64
 
 	animMu         sync.Mutex
 	animGeneration uint64
@@ -291,30 +345,8 @@ type Menu struct {
 	lastFrame      time.Time
 	watchdog       *time.Timer
 	promptProgress atomic.Int64
-
-	// A page swap with a size change tweens the drawn card between the two
-	// sizes while the surface stays at the largest size any page has needed.
-	// pageW/pageH are the logical size being drawn (0 when settled); surfaceW/
-	// surfaceH are the popup surface's logical size and padX/padY the
-	// transparent padding between the surface edge and the card, so pointer
-	// coordinates map back to the card.
-	pageW    atomic.Int64
-	pageH    atomic.Int64
-	padX     atomic.Int32
-	padY     atomic.Int32
-	surfaceW int32
-	surfaceH int32
 }
 
-type promptAnimation struct {
-	active               bool
-	start                time.Time
-	from, to             float64
-	fromHeight, toHeight int32
-	duration             time.Duration
-}
-
-// pageAnimation tweens a card's rectangle between two page sizes.
 type pageAnimation struct {
 	active   bool
 	start    time.Time
@@ -323,6 +355,14 @@ type pageAnimation struct {
 	toW      int32
 	toH      int32
 	duration time.Duration
+}
+
+type promptAnimation struct {
+	active               bool
+	start                time.Time
+	from, to             float64
+	fromHeight, toHeight int32
+	duration             time.Duration
 }
 
 // animation is advanced once per compositor frame, so a dropped frame does not
@@ -335,6 +375,7 @@ type animation struct {
 	ease            func(float64) float64
 	contentFrom     float64
 	contentTo       float64
+	contentDelay    time.Duration
 	contentDuration time.Duration
 	done            func(uint64)
 	generation      uint64
@@ -355,23 +396,22 @@ func New(
 	onClose func(),
 ) *Menu {
 	menu := &Menu{
-		client:       client,
-		output:       output,
-		scale:        scale,
-		placement:    placement,
-		faces:        faces,
-		pointer:      pointer,
-		keyboard:     keyboard,
-		cardWidth:    theme.MenuWidth,
-		iconColumn:   theme.MenuIconColumn,
-		maxHeight:    theme.MenuMaxCardHeight,
-		background:   theme.MenuBackground,
-		cornerRadius: theme.MenuCornerRadius,
-		surfaceAlpha: 255,
-		onSelect:     onSelect,
-		onClose:      onClose,
+		client:     client,
+		output:     output,
+		scale:      scale,
+		placement:  placement,
+		faces:      faces,
+		pointer:    pointer,
+		keyboard:   keyboard,
+		cardWidth:  theme.MenuWidth,
+		iconColumn: theme.MenuIconColumn,
+		maxHeight:  theme.MenuMaxCardHeight,
+		background: theme.MenuBackground,
+		onSelect:   onSelect,
+		onClose:    onClose,
 	}
 	menu.promptProgress.Store(1000)
+	menu.splitHover = -1
 	return menu
 }
 
@@ -403,52 +443,16 @@ func (m *Menu) SetSeekHandler(handler func(id string, percent int)) {
 	m.onSeek = handler
 }
 
-// SetSurfaceAlpha applies the shared 0.8/1.0 surface tone to this card. Text,
-// icons and borders stay opaque, and a card opened later inherits whatever the
-// bar is using at that moment.
-func (m *Menu) SetSurfaceAlpha(alpha float64) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if alpha >= 1 {
-		m.surfaceAlpha = 255
-	} else {
-		level := int32(alpha*255 + 0.5)
-		if level < 1 {
-			level = 1
-		}
-		if level > 255 {
-			level = 255
-		}
-		m.surfaceAlpha = uint8(level)
-	}
-	if m.drawState.Load() != nil {
-		m.publishDrawStateLocked()
-	}
-	if m.popup != nil {
-		m.popup.Invalidate()
-	}
-}
-
-// SetBackground overrides the card's inner colour. Every card now shares the
-// bar's surface, so this exists only for a card that must prove otherwise.
+// SetBackground overrides the card's inner colour. The media card uses the bar
+// background so it merges into the bar; every other card keeps MenuBackground.
 func (m *Menu) SetBackground(background color.RGBA) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.background = background
 }
 
-// SetCornerRadius rounds this card's screen-facing corners. Every card shares
-// the menu radius; the media card sets its taller one.
-func (m *Menu) SetCornerRadius(radius int32) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if radius >= 0 {
-		m.cornerRadius = radius
-	}
-}
-
 // SetCentered settles the card at the output centre instead of aligning its
-// right edge with the module. The morph still starts at the module.
+// right edge with the module. The slide still comes from behind the bar.
 func (m *Menu) SetCentered(centered bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -540,16 +544,6 @@ func (m *Menu) SetMaxHeight(height int32) {
 	}
 }
 
-// ClearMaxHeight removes a card's own height cap, so it sizes to its content up
-// to the output height left between the bar and the screen edge. The tray menu
-// uses it: an application menu is as tall as the application made it, and only
-// a menu that genuinely exceeds the screen scrolls.
-func (m *Menu) ClearMaxHeight() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.maxHeight = 0
-}
-
 // ShowPrompt replaces the card body with the Wi-Fi password prompt and takes
 // keyboard focus for it. The list height is restored when the prompt closes.
 func (m *Menu) ShowPrompt(rowID, ssid string, onSubmit func(string)) {
@@ -563,7 +557,6 @@ func (m *Menu) ShowPrompt(rowID, ssid string, onSubmit func(string)) {
 	m.hover = -1
 	m.actionHover = false
 	m.promptProgress.Store(0)
-	m.fitPromptLocked()
 	m.publishDrawStateLocked()
 	if m.popup != nil {
 		m.popup.SetKeyboardInteractivity(wl.KeyboardExclusive)
@@ -572,9 +565,17 @@ func (m *Menu) ShowPrompt(rowID, ssid string, onSubmit func(string)) {
 	m.startPromptAnimationLocked(0, 1)
 }
 
+// PromptToken identifies the current prompt, so a late activation result for
+// an older network cannot be applied to a new prompt in the same menu.
+func (m *Menu) PromptToken() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.promptToken
+}
+
 // ShowConfirm replaces the card body with a compact confirmation: one question
-// line and a cancel/confirm pair. Escape cancels and Enter confirms; nothing
-// happens until the confirm action runs.
+// line and a cancel/confirm pair. Nothing happens until the confirm action runs;
+// Escape cancels and Enter confirms.
 func (m *Menu) ShowConfirm(question, label string, onYes func()) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -585,7 +586,6 @@ func (m *Menu) ShowConfirm(question, label string, onYes func()) {
 	m.hover = -1
 	m.actionHover = false
 	m.promptProgress.Store(0)
-	m.fitPromptLocked()
 	m.publishDrawStateLocked()
 	if m.popup != nil {
 		m.popup.SetKeyboardInteractivity(wl.KeyboardExclusive)
@@ -615,15 +615,29 @@ func (m *Menu) ConfirmActive() bool {
 	return m.confirm != nil
 }
 
-// PromptToken identifies the current prompt, so a late activation result for
-// an older network cannot be applied to a new prompt in the same menu.
-func (m *Menu) PromptToken() uint64 {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.promptToken
+const (
+	confirmPadding     int32 = 14
+	confirmQuestionRow int32 = 32
+	confirmGap         int32 = 12
+	confirmActionRow   int32 = 32
+)
+
+func confirmCardHeight() int32 {
+	return 2*confirmPadding + confirmQuestionRow + confirmGap + confirmActionRow
+}
+
+// promptCardHeight is the compact password prompt: padding, name, gap, field,
+// gap, actions, padding, plus one error line when the prompt reports a failure.
+func promptCardHeight(hasError bool) int32 {
+	height := theme.MenuPromptCompactHeight
+	if hasError {
+		height += theme.MenuPromptErrorExtra
+	}
+	return height
 }
 
 // CancelPrompt closes the password prompt without closing the card.
+
 func (m *Menu) CancelPrompt() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -660,14 +674,12 @@ func (m *Menu) finishPromptCollapse() {
 	defer m.mu.Unlock()
 	if m.confirm != nil {
 		m.confirm = nil
-		m.hover = -1
-		m.actionHover = false
 		m.promptProgress.Store(0)
-		m.fitPromptLocked()
 		m.publishDrawStateLocked()
 		if m.popup != nil {
 			m.popup.Invalidate()
 		}
+		return
 	}
 	if m.prompt == nil {
 		return
@@ -679,34 +691,9 @@ func (m *Menu) finishPromptCollapse() {
 	m.promptProgress.Store(0)
 	m.scroll = scroll
 	m.clampScrollLocked()
-	// The prompt may have grown the card; the list's own height returns.
-	m.fitPromptLocked()
 	m.publishDrawStateLocked()
 	if m.popup != nil {
 		m.popup.Invalidate()
-	}
-}
-
-// fitPromptLocked grows a short card to the prompt's content height, so a
-// one-network list can never clip the prompt, and shrinks it back afterwards.
-func (m *Menu) fitPromptLocked() {
-	wanted := m.clampedCardHeightLocked(m.header, m.displayItemsLocked())
-	if m.prompt != nil {
-		if promptHeight := promptCardHeight(m.prompt.error != ""); promptHeight > wanted {
-			wanted = promptHeight
-		}
-	}
-	if m.confirm != nil {
-		if confirmHeight := confirmCardHeight(); confirmHeight > wanted {
-			wanted = confirmHeight
-		}
-	}
-	if wanted == m.height {
-		return
-	}
-	m.height = wanted
-	if m.popup != nil {
-		_ = m.popup.SetSize(m.cardWidth, m.height)
 	}
 }
 
@@ -726,7 +713,6 @@ func (m *Menu) PromptError(text string) {
 	}
 	m.prompt.error = text
 	m.prompt.connecting = false
-	m.fitPromptLocked()
 	m.publishDrawStateLocked()
 	if m.popup != nil {
 		m.popup.Invalidate()
@@ -766,6 +752,8 @@ func (m *Menu) Open(moduleLeft, moduleWidth int32, header Header, items []Item) 
 	m.transportID = ""
 	m.transportHover = -1
 	m.cornerHover = false
+	m.splitHover = -1
+	m.splitDrag = false
 
 	screenWidth := int32(0)
 	if info := m.output.Snapshot(); info.Width > 0 {
@@ -794,7 +782,7 @@ func (m *Menu) Open(moduleLeft, moduleWidth int32, header Header, items []Item) 
 	m.open = true
 	if fromProgress <= 0 {
 		// A fully transparent first frame can be culled by the compositor and
-		// never get a frame callback; one visible pixel row at the bar keeps
+		// never get a frame callback; one visible pixel row at the seam keeps
 		// the slide frame-synced.
 		fromProgress = 0.001
 	}
@@ -802,6 +790,9 @@ func (m *Menu) Open(moduleLeft, moduleWidth int32, header Header, items []Item) 
 	m.surfaceW, m.surfaceH = m.cardWidth, m.height
 	m.padX.Store(0)
 	m.padY.Store(0)
+	if m.popup != nil {
+		m.popup.SetInputRect(0, 0, m.cardWidth, m.height)
+	}
 	m.catcher.Show()
 	m.popup.Show()
 	// The close released keyboard focus, so a reopened card must take it back
@@ -811,8 +802,10 @@ func (m *Menu) Open(moduleLeft, moduleWidth int32, header Header, items []Item) 
 	if m.popup != nil {
 		m.popup.SetKeyboardInteractivity(wl.KeyboardExclusive)
 	}
+	// The card is fully composed from its first visible row; the slide reveals
+	// it instead of fading it in, so text, icons and borders stay opaque.
 	m.startAnimationLocked(m.popup, fromProgress, 1, theme.MenuOpenDuration, render.EaseOutQuint,
-		1, 1, 0, nil)
+		1, 1, 0, 0, nil)
 	return nil
 }
 
@@ -935,7 +928,7 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 			m.surfaceW, m.surfaceH = surfaceW, surfaceH
 		}
 		// Only the card is interactive while it is smaller than the surface.
-		popup.SetInputRect(padX, padY, newW, newH)
+		popup.SetInputRect(m.inputRectLocked())
 	}
 
 	m.animMu.Lock()
@@ -952,38 +945,45 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 	m.pageW.Store(int64(oldW))
 	m.pageH.Store(int64(oldH))
 	m.startAnimationLocked(popup, 1, 1, theme.MenuPageDuration, render.EaseOutCubic,
-		0, 1, theme.MenuPageDuration, nil)
+		0, 1, 0, theme.MenuPageDuration, nil)
 	m.mu.Unlock()
 	if popup != nil {
 		popup.Invalidate()
 	}
 }
 
-// settlePage lands a finished page tween: the surface takes the final size at
-// the card's own position and the transparent padding goes away.
+// inputRectLocked is the surface-local input rectangle of the card. The surface
+// can be larger than the card after a page swap; the card stays anchored at its
+// right edge and at the bar side, so on a top bar the padding is below it.
+func (m *Menu) inputRectLocked() (x, y, width, height int32) {
+	x = m.surfaceW - m.cardWidth
+	if x < 0 {
+		x = 0
+	}
+	if m.centered {
+		x /= 2
+	}
+	y = 0
+	if m.placement.Position == theme.BarBottom {
+		y = m.surfaceH - m.height
+		if y < 0 {
+			y = 0
+		}
+	}
+	return x, y, m.cardWidth, m.height
+}
+
+// settlePage lands a finished page tween: the surface keeps the largest size
+// any page needed, so a settled page is never a resize, and only the card's
+// own rectangle takes input.
 func (m *Menu) settlePage() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.destroyed || m.popup == nil {
 		return
 	}
-	// The surface keeps the largest size any page needed, so a settled page is
-	// never a resize; the card sits at its right and bar-side edges and only
-	// its own rectangle takes input.
-	m.popup.SetInputRect(m.padX.Load(), m.padY.Load(), m.cardWidth, m.height)
+	m.popup.SetInputRect(m.inputRectLocked())
 	m.popup.Invalidate()
-}
-
-// pageSizeAt interpolates the card size for a page tween. Both dimensions use
-// the same eased progress, so the swap never jumps one axis ahead of the other.
-func pageSizeAt(anim pageAnimation, elapsed time.Duration) (width, height int32, finished bool) {
-	if elapsed >= anim.duration {
-		return anim.toW, anim.toH, true
-	}
-	t := render.EaseOutCubic(float64(elapsed) / float64(anim.duration))
-	width = anim.fromW + int32(math.Round(float64(anim.toW-anim.fromW)*t))
-	height = anim.fromH + int32(math.Round(float64(anim.toH-anim.fromH)*t))
-	return width, height, false
 }
 
 // barOffsets returns the strips the bar occupies from the top and bottom screen
@@ -1105,18 +1105,14 @@ func (m *Menu) catcherPress(x, y int32, button uint32) bool {
 	}
 	info := m.output.Snapshot()
 	screenHeight := info.Height / m.scale
-	if m.prompt != nil || m.confirm != nil {
-		cardHeight := confirmCardHeight()
-		if m.prompt != nil {
-			cardHeight = promptCardHeight(m.prompt.error != "")
-		}
+	if m.prompt != nil {
 		cardTop := int32(theme.BarHeight)
 		if m.placement.Position == theme.BarBottom {
-			cardTop = screenHeight - theme.BarHeight - cardHeight
+			cardTop = screenHeight - theme.BarHeight - promptCardHeight(m.prompt != nil && m.prompt.error != "")
 		}
 		localX := x - m.popupX
 		localY := y - cardTop
-		inside := localX >= 0 && localX < m.cardWidth && localY >= 0 && localY < cardHeight
+		inside := localX >= 0 && localX < m.cardWidth && localY >= 0 && localY < promptCardHeight(m.prompt != nil && m.prompt.error != "")
 		if inside {
 			if button == wl.BtnLeft {
 				m.mu.Unlock()
@@ -1251,9 +1247,9 @@ func (m *Menu) hideLocked() {
 	m.progress.Store(0)
 }
 
-// startAnimationLocked starts one slide. A frame callback advances it, so the
+// startAnimationLocked starts one morph. A frame callback advances it, so the
 // first step is not taken synchronously while the caller holds m.mu.
-func (m *Menu) startAnimationLocked(popup *wl.LayerSurface, from, to float64, duration time.Duration, ease func(float64) float64, contentFrom, contentTo float64, contentDuration time.Duration, done func(uint64)) {
+func (m *Menu) startAnimationLocked(popup *wl.LayerSurface, from, to float64, duration time.Duration, ease func(float64) float64, contentFrom, contentTo float64, contentDelay, contentDuration time.Duration, done func(uint64)) {
 	m.animMu.Lock()
 	m.animGeneration++
 	generation := m.animGeneration
@@ -1266,6 +1262,7 @@ func (m *Menu) startAnimationLocked(popup *wl.LayerSurface, from, to float64, du
 		ease:            ease,
 		contentFrom:     contentFrom,
 		contentTo:       contentTo,
+		contentDelay:    contentDelay,
 		contentDuration: contentDuration,
 		done:            done,
 		generation:      generation,
@@ -1284,7 +1281,7 @@ func (m *Menu) startAnimationLocked(popup *wl.LayerSurface, from, to float64, du
 	m.kickWatchdog()
 }
 
-// frameStep advances the morph by elapsed monotonic time after a frame
+// frameStep advances the slide by elapsed monotonic time after a frame
 // callback, then asks for exactly one more frame. It is not a timer: there is
 // no wakeup while the card is still.
 func (m *Menu) frameStep() {
@@ -1317,28 +1314,17 @@ func (m *Menu) frameStep() {
 			m.anim = current
 		}
 		content = current.contentTo
-		if !menuFinished && current.contentDuration > 0 {
-			ct := float64(elapsed) / float64(current.contentDuration)
-			if ct >= 1 {
-				content = current.contentTo
+		if !menuFinished {
+			if elapsed < current.contentDelay {
+				content = current.contentFrom
 			} else {
-				content = current.contentFrom + (current.contentTo-current.contentFrom)*render.EaseOutCubic(ct)
+				ct := float64(elapsed-current.contentDelay) / float64(current.contentDuration)
+				if ct >= 1 {
+					content = current.contentTo
+				} else {
+					content = current.contentFrom + (current.contentTo-current.contentFrom)*render.EaseOutCubic(ct)
+				}
 			}
-		}
-	}
-	pageFinished := false
-	pageActive := pageAnim.active
-	pageWidth, pageHeight := int32(0), int32(0)
-	if pageActive {
-		elapsed := time.Since(pageAnim.start)
-		pageFinished = elapsed >= pageAnim.duration
-		if pageFinished {
-			pageAnim.active = false
-			m.pageAnim = pageAnim
-		} else {
-			t := render.EaseOutCubic(float64(elapsed) / float64(pageAnim.duration))
-			pageWidth = pageAnim.fromW + int32(math.Round(float64(pageAnim.toW-pageAnim.fromW)*t))
-			pageHeight = pageAnim.fromH + int32(math.Round(float64(pageAnim.toH-pageAnim.fromH)*t))
 		}
 	}
 	promptFinished := false
@@ -1353,6 +1339,21 @@ func (m *Menu) frameStep() {
 		} else {
 			promptAnim.active = false
 			m.promptAnim = promptAnim
+		}
+	}
+	pageActive := pageAnim.active
+	pageFinished := false
+	pageWidth, pageHeight := int32(0), int32(0)
+	if pageActive {
+		elapsed := time.Since(pageAnim.start)
+		pageFinished = elapsed >= pageAnim.duration
+		if pageFinished {
+			pageAnim.active = false
+			m.pageAnim = pageAnim
+		} else {
+			t := render.EaseOutCubic(float64(elapsed) / float64(pageAnim.duration))
+			pageWidth = pageAnim.fromW + int32(math.Round(float64(pageAnim.toW-pageAnim.fromW)*t))
+			pageHeight = pageAnim.fromH + int32(math.Round(float64(pageAnim.toH-pageAnim.fromH)*t))
 		}
 	}
 	m.animMu.Unlock()
@@ -1425,7 +1426,8 @@ func (m *Menu) watchdogStep() {
 	m.animMu.Lock()
 	current := m.anim
 	promptAnim := m.promptAnim
-	stale := (current.active || promptAnim.active) && time.Since(m.lastFrame) > 25*time.Millisecond
+	pageAnim := m.pageAnim
+	stale := (current.active || promptAnim.active || pageAnim.active) && time.Since(m.lastFrame) > 25*time.Millisecond
 	m.watchdog = nil
 	m.animMu.Unlock()
 	if stale {
@@ -1440,7 +1442,7 @@ func (m *Menu) startCloseAnimationLocked() {
 		return
 	}
 	m.startAnimationLocked(m.popup, from, 0, theme.MenuCloseDuration, render.EaseInOutQuad,
-		m.contentValue(), m.contentValue(), 0, func(generation uint64) {
+		m.contentValue(), m.contentValue(), 0, 0, func(generation uint64) {
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			if m.destroyed || m.open || !m.animationCurrent(generation) {
@@ -1461,6 +1463,9 @@ func (m *Menu) stopAnimationLocked() {
 	m.animGeneration++
 	m.anim.active = false
 	m.promptAnim.active = false
+	m.pageAnim.active = false
+	m.pageW.Store(0)
+	m.pageH.Store(0)
 	m.lastFrame = time.Time{}
 	if m.watchdog != nil {
 		m.watchdog.Stop()
@@ -1525,14 +1530,14 @@ func (m *Menu) publishDrawStateLocked() {
 		actionHover:    m.actionHover,
 		closing:        !m.open,
 		prompt:         prompt,
+		confirm:        confirmation,
 		transportHover: m.transportHover,
 		transportPress: m.transportPress,
 		cornerHover:    m.cornerHover,
-		cornerRadius:   m.cornerRadius,
 		background:     m.background,
-		surfaceAlpha:   m.surfaceAlpha,
-		confirm:        confirmation,
+		cardWidth:      m.cardWidth,
 		cardHeight:     m.currentHeightLocked(),
+		centered:       m.centered,
 	})
 }
 
@@ -1560,40 +1565,44 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		return
 	}
 	header, items, position, scroll := state.header, state.items, state.position, state.scroll
-	contentValue := m.contentValue()
 
-	// The surface can be larger than the card: a page swap keeps the largest
-	// size any page needed, so the card rect always comes from the card's own
-	// size, anchored at its right and bar-side edges.
-	contentWidth, contentHeight := m.cardWidth*scale, m.height*scale
+	contentWidth, contentHeight := state.cardWidth*scale, state.cardHeight*scale
+	if contentWidth <= 0 || contentHeight <= 0 {
+		return
+	}
+	// The card is always its final size; only its offset along the bar-normal
+	// axis changes. The surface can be larger than the card after a page swap,
+	// so the card stays anchored at its right and bar-side edges.
 	card := rect{x: width - contentWidth, w: contentWidth, h: contentHeight}
-	if m.centered {
+	if state.centered {
 		card.x = (width - contentWidth) / 2
 	}
 	if position == theme.BarBottom {
 		card.y = height - contentHeight
 	}
 	card.y += slideDelta(progress, position, height)
-	if card.w <= 0 || card.h <= 0 {
-		return
-	}
+
 	promptRatio := 0.0
-	if state.prompt != nil {
-		// The password prompt is a compact sub-card at the seam. It is exactly
-		// its content height from the first frame, so a list-height panel can
-		// never appear behind it; only its own content fades in over the shared
-		// prompt duration. The card still rides the menu slide.
+	if state.prompt != nil || state.confirm != nil {
+		// The focused prompt and the confirmation are compact sub-cards at the
+		// seam. They ride the same slide, so a list-height card never appears
+		// behind them.
 		promptRatio = m.promptProgressValue()
-		card = rect{x: card.x, y: 0, w: contentWidth, h: promptCardHeight(state.prompt.error != "") * scale}
-		if position == theme.BarBottom {
-			card.y = height - card.h
+		promptHeight := promptCardHeight(state.prompt != nil && state.prompt.error != "") * scale
+		if state.confirm != nil {
+			promptHeight = confirmCardHeight() * scale
 		}
-		card.y += slideDelta(progress, position, height)
-	}
-	if state.confirm != nil {
-		card = rect{x: card.x, y: 0, w: contentWidth, h: confirmCardHeight() * scale}
+		h := promptHeight
+		if !state.closing {
+			h = int32(math.Round(float64(contentHeight)*(1-promptRatio) + float64(promptHeight)*promptRatio))
+			if h < 1 {
+				h = 1
+			}
+		}
+		card.h = h
+		card.y = 0
 		if position == theme.BarBottom {
-			card.y = height - card.h
+			card.y = height - h
 		}
 		card.y += slideDelta(progress, position, height)
 	}
@@ -1607,7 +1616,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if pageW := int32(m.pageW.Load()); pageW > 0 {
 		pageH := int32(m.pageH.Load())
 		plate = rect{x: width - pageW*scale, w: pageW * scale, h: pageH * scale}
-		if m.centered {
+		if state.centered {
 			plate.x = (width - plate.w) / 2
 		}
 		if position == theme.BarBottom {
@@ -1618,20 +1627,14 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if plate.w <= 0 || plate.h <= 0 {
 		return
 	}
-	surfaceTone := 1.0
-	if state.surfaceAlpha > 0 {
-		surfaceTone = float64(state.surfaceAlpha) / 255
-	}
-	canvas.SetSurfaceAlpha(surfaceTone)
 	canvas.SetClip(plate.x, plate.y, plate.w, plate.h)
 
 	// The card is fully composed from the first visible row: the slide reveals
 	// it instead of fading it, so text, icons and borders stay opaque. Only a
 	// page swap fades content in, and the list is never painted behind the
 	// focused prompt.
-	content := contentValue
-	showList := state.prompt == nil && state.confirm == nil
-	if !showList {
+	content := m.contentValue()
+	if state.prompt != nil || state.confirm != nil {
 		content = 0
 	}
 	withContent := func(col color.RGBA) color.RGBA {
@@ -1640,412 +1643,745 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	}
 
 	border := theme.MenuBorderWidth * scale
-	radius := state.cornerRadius * scale
-	if radius > plate.w/2 {
-		radius = plate.w / 2
+	cardBackground := state.background
+	if state.prompt != nil || state.confirm != nil {
+		// The focused password prompt is a compact sub-card with its own
+		// opaque surface, drawn by the same card path as the list.
+		cardBackground = theme.MenuPromptBackground
 	}
-	if radius > plate.h/2 {
-		radius = plate.h / 2
+	// Every card takes the same 18 px outer radius on its screen-facing
+	// corners and stays square on the bar side; the bar-side edge carries no
+	// divider line, so the card and the bar read as one surface.
+	radius := theme.MenuCornerRadius * scale
+	if radius > card.w/2 {
+		radius = card.w / 2
+	}
+	if radius > card.h/2 {
+		radius = card.h / 2
 	}
 	topLeft, topRight, bottomLeft, bottomRight := radius, radius, radius, radius
 	innerTopLeft, innerTopRight, innerBottomLeft, innerBottomRight := radius-border, radius-border, radius-border, radius-border
-	if state.position == theme.BarBottom {
+	if position == theme.BarBottom {
 		bottomLeft, bottomRight = 0, 0
 		innerBottomLeft, innerBottomRight = 0, 0
 	} else {
 		topLeft, topRight = 0, 0
 		innerTopLeft, innerTopRight = 0, 0
 	}
-	if radius > 0 {
-		// The border is opaque and the screen-facing corners are rounded so the
-		// card separates from the wallpaper; the bar-side corners stay square
-		// so the card meets the bar with no see-through notch.
-		canvas.FillRoundRectCorners(plate.x, plate.y, plate.w, plate.h,
-			topLeft, topRight, bottomRight, bottomLeft, theme.MenuDivider)
-		if plate.w > 2*border && plate.h > 2*border {
-			canvas.FillSurfaceRoundRectCorners(plate.x+border, plate.y+border, plate.w-2*border, plate.h-2*border,
-				innerTopLeft, innerTopRight, innerBottomRight, innerBottomLeft, state.background)
-		}
-		// The bar-side edge carries no divider: the card merges into the bar
+	canvas.FillRoundRectCorners(card.x, card.y, card.w, card.h,
+		topLeft, topRight, bottomRight, bottomLeft, theme.MenuDivider)
+	if card.w > 2*border && card.h > 2*border {
+		canvas.FillRoundRectCorners(card.x+border, card.y+border, card.w-2*border, card.h-2*border,
+			innerTopLeft, innerTopRight, innerBottomRight, innerBottomLeft, cardBackground)
+	}
+	if border > 0 {
+		// The bar-side edge has no divider: the card merges into the bar
 		// instead of showing a line between two touching surfaces.
-		if state.position == theme.BarBottom {
-			canvas.FillSurfaceRect(plate.x, plate.y+plate.h-border, plate.w, border, state.background)
+		if position == theme.BarBottom {
+			canvas.FillRect(card.x, card.y+card.h-border, card.w, border, cardBackground)
 		} else {
-			canvas.FillSurfaceRect(plate.x, plate.y, plate.w, border, state.background)
-		}
-	} else {
-		canvas.FillRect(plate.x, plate.y, plate.w, plate.h, theme.MenuDivider)
-		if plate.w > 2*border && plate.h > 2*border {
-			canvas.FillSurfaceRect(plate.x+border, plate.y+border, plate.w-2*border, plate.h-2*border, state.background)
+			canvas.FillRect(card.x, card.y, card.w, border, cardBackground)
 		}
 	}
-	// Row backgrounds are clipped to the rounded card so a hover or selected
-	// row can never paint square pixels into a corner.
+	// Row backgrounds are clipped to the rounded card.
 	fillRow := func(top, height int32, col color.RGBA) {
-		if radius > 0 {
-			canvas.FillSurfaceRoundRectSegment(card.x+border, card.y+border, card.w-2*border, card.h-2*border,
-				innerTopLeft, innerTopRight, innerBottomRight, innerBottomLeft,
-				card.x+border, top, card.w-2*border, height, col)
-			return
-		}
-		canvas.FillSurfaceRect(card.x+border, top, card.w-2*border, height, col)
+		canvas.FillRoundRectSegment(card.x+border, card.y+border, card.w-2*border, card.h-2*border,
+			innerTopLeft, innerTopRight, innerBottomRight, innerBottomLeft,
+			card.x+border, top, card.w-2*border, height, col)
 	}
 	ascent, descent, _ := m.faces.Metrics()
 	contentX := card.x + theme.MenuTextIndent*scale
 	contentW := card.w - 2*theme.MenuTextIndent*scale
 	rightEdge := card.x + card.w - theme.MenuTextIndent*scale
-	// The card carries the same inset at the top and the bottom, so content
-	// never sits closer to one edge than the other.
-	top := card.y + border + theme.MenuPadding*scale
+	top := card.y + border
 
-	if showList {
-		if header.Title != "" {
-			titleBaseline := top + (theme.MenuTitleHeight*scale+int32(ascent)-int32(descent))/2
-			titleX := contentX
-			if header.Icon != 0 {
-				canvas.DrawString(m.faces, contentX, titleBaseline, string(header.Icon), withContent(theme.MenuForeground))
-				titleX += int32(m.faces.MeasureString(string(header.Icon))) + 10*scale
+	if header.Title != "" {
+		titleBaseline := top + (theme.MenuTitleHeight*scale+int32(ascent)-int32(descent))/2
+		titleX := contentX
+		if header.Icon != 0 {
+			canvas.DrawString(m.faces, contentX, titleBaseline, string(header.Icon), withContent(theme.MenuForeground))
+			titleX += int32(m.faces.MeasureString(string(header.Icon))) + 10*scale
+		}
+		canvas.DrawStringBold(m.faces, titleX, titleBaseline, header.Title, withContent(theme.MenuForeground))
+		if header.Switch {
+			switchWidth, switchHeight := 36*scale, 20*scale
+			switchX := card.x + card.w - theme.MenuTextIndent*scale - switchWidth
+			switchY := top + (theme.MenuTitleHeight*scale-switchHeight)/2
+			trackColour := theme.MenuDivider
+			knobColour := theme.MenuSecondaryForeground
+			if header.SwitchOn {
+				trackColour = theme.MenuSelectedBackground
+				knobColour = theme.MenuForeground
 			}
-			canvas.DrawStringBold(m.faces, titleX, titleBaseline, header.Title, withContent(theme.MenuForeground))
-			if header.Switch {
+			canvas.FillCapsule(switchX, switchY, switchWidth, switchHeight, withContent(trackColour))
+			knobDiameter := 14 * scale
+			knobY := switchY + (switchHeight-knobDiameter)/2
+			knobX := switchX + 3*scale
+			if header.SwitchOn {
+				knobX = switchX + switchWidth - 3*scale - knobDiameter
+			}
+			canvas.FillCircle(knobX+knobDiameter/2, knobY+knobDiameter/2, knobDiameter/2, withContent(knobColour))
+		}
+		dividerY := top + theme.MenuTitleHeight*scale
+		canvas.FillRect(card.x+border, dividerY, card.w-2*border, border, withContent(theme.MenuDivider))
+		top = dividerY + border + theme.MenuHeaderGap*scale
+	}
+
+	drawRight := func(text string, baseline int32, colour color.RGBA, fade func(color.RGBA) color.RGBA) {
+		textWidth := int32(m.faces.MeasureStringBold(text))
+		canvas.DrawStringBold(m.faces, rightEdge-textWidth, baseline, text, fade(colour))
+	}
+
+	rowRise := int32((1 - content) * 6 * float64(scale))
+	drawItem := func(item Item, top int32, index int32) {
+		top += rowRise
+		rowHeight := itemHeight(item) * scale
+		contentX, contentW, rightEdge := contentX, contentW, rightEdge
+		if item.Panel != "" {
+			inset := (theme.MenuPanelPadX - theme.MenuTextIndent) * scale
+			contentX += inset
+			contentW -= 2 * inset
+			rightEdge -= inset
+		}
+		if item.TitleRow {
+			baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
+			labelX := contentX
+			if item.Icon != 0 {
+				canvas.DrawString(m.faces, contentX, baseline, string(item.Icon), withContent(theme.MenuSecondaryForeground))
+				labelX += int32(m.faces.MeasureString(string(item.Icon))) + 8*scale
+			}
+			canvas.DrawStringBold(m.faces, labelX, baseline, item.Label, withContent(theme.MenuForeground))
+			if item.ActionID != "" {
 				switchWidth, switchHeight := 36*scale, 20*scale
 				switchX := card.x + card.w - theme.MenuTextIndent*scale - switchWidth
-				switchY := top + (theme.MenuTitleHeight*scale-switchHeight)/2
-				trackColour := theme.MenuDivider
-				knobColour := theme.MenuSecondaryForeground
-				if header.SwitchOn {
-					trackColour = theme.MenuSelectedBackground
-					knobColour = theme.MenuForeground
+				switchY := top + (rowHeight-switchHeight)/2
+				track := theme.MenuDivider
+				knob := theme.MenuSecondaryForeground
+				if item.ToggleOn {
+					track = theme.MenuSelectedBackground
+					knob = theme.MenuForeground
 				}
-				canvas.FillSurfaceCapsule(switchX, switchY, switchWidth, switchHeight, trackColour)
-				knobDiameter := 14 * scale
-				knobY := switchY + (switchHeight-knobDiameter)/2
+				canvas.FillCapsule(switchX, switchY, switchWidth, switchHeight, track)
+				knobSize := 14 * scale
 				knobX := switchX + 3*scale
-				if header.SwitchOn {
-					knobX = switchX + switchWidth - 3*scale - knobDiameter
+				if item.ToggleOn {
+					knobX = switchX + switchWidth - 3*scale - knobSize
 				}
-				canvas.FillCircle(knobX+knobDiameter/2, knobY+knobDiameter/2, knobDiameter/2, withContent(knobColour))
+				canvas.FillCircle(knobX+knobSize/2, switchY+(switchHeight-knobSize)/2+knobSize/2, knobSize/2, knob)
 			}
-			dividerY := top + theme.MenuTitleHeight*scale
-			canvas.FillRect(card.x+border, dividerY, card.w-2*border, border, theme.MenuDivider)
-			top = dividerY + border + theme.MenuHeaderGap*scale
+			return
+		}
+		if item.Split {
+			hoverSide := int32(-1)
+			if state.hover == index {
+				hoverSide = int32(m.splitHover)
+			}
+			m.drawSplit(canvas, item, card, top, index, scale, ascent, descent, hoverSide, withContent)
+			return
+		}
+		if item.StartsPanel {
+			inset := theme.MenuTextIndent * scale
+			radius := theme.MenuPanelRadius * scale
+			canvas.FillRoundRectCorners(card.x+inset, top, card.w-2*inset, item.PanelHeight*scale,
+				radius, radius, radius, radius, theme.MenuPanelBackground)
+		}
+		if item.Box {
+			inset := theme.MenuBoxInset * scale
+			border := theme.MenuBorderWidth * scale
+			boxX := card.x + inset
+			boxW := card.w - 2*inset
+			innerX := boxX + border
+			innerW := boxW - 2*border
+			if index == state.hover && !item.Disabled && !item.Static && !item.Slider && !m.quietHover {
+				canvas.FillRect(innerX, top, innerW, rowHeight, withContent(theme.MenuHoverBackground))
+			}
+			canvas.FillRect(boxX, top, border, rowHeight, withContent(theme.MenuDivider))
+			canvas.FillRect(boxX+boxW-border, top, border, rowHeight, withContent(theme.MenuDivider))
+			if item.BoxStart {
+				canvas.FillRect(boxX, top, boxW, border, withContent(theme.MenuDivider))
+			}
+			if item.BoxEnd {
+				canvas.FillRect(boxX, top+rowHeight-border, boxW, border, withContent(theme.MenuDivider))
+			}
+		}
+		if item.Spacer {
+			return
+		}
+		if item.Separator {
+			lineY := top + rowHeight/2
+			canvas.FillRect(contentX, lineY, contentW, theme.MenuBorderWidth*scale, withContent(theme.MenuDivider))
+			return
+		}
+		if item.Prompt {
+			m.drawPromptRow(canvas, state.prompt, top, rowHeight, contentX, contentW, rightEdge, scale, ascent, descent, withContent)
+			return
+		}
+		if item.Section {
+			baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
+			canvas.DrawStringBold(m.faces, contentX, baseline, item.Label, withContent(theme.MenuSecondaryForeground))
+			return
+		}
+		if item.Slider {
+			m.drawSlider(canvas, item, card, top, rowHeight, rightEdge, scale, ascent, descent, withContent)
+			return
+		}
+		if item.Track {
+			m.drawTrack(canvas, item, card, top, rowHeight, contentX, scale, ascent, descent, withContent)
+			return
+		}
+		if item.Progress {
+			m.drawProgress(canvas, item, card, top, contentX, contentW, rightEdge, scale, withContent)
+			return
+		}
+		if item.Transport {
+			m.drawTransport(canvas, item, card, top, scale, withContent)
+			return
 		}
 
-		drawRight := func(text string, right, baseline int32, colour color.RGBA, fade func(color.RGBA) color.RGBA) {
-			textWidth := int32(m.faces.MeasureStringBold(text))
-			canvas.DrawStringBold(m.faces, right-textWidth, baseline, text, fade(colour))
+		hovered := index == state.hover && !item.Disabled && !item.Static
+		labelColour := theme.MenuForeground
+		detailColour := theme.MenuSecondaryForeground
+		if item.DetailCritical {
+			detailColour = theme.MenuCriticalForeground
+		}
+		if item.Disabled {
+			labelColour = theme.MenuSecondaryForeground
+		}
+		if m.quietHover && hovered {
+			labelColour = theme.MenuHoverForeground
+			detailColour = theme.MenuForeground
 		}
 
-		drawItem := func(item Item, top int32, index int32) {
-			rowX, rowRight, rowW := contentX, rightEdge, contentW
-			rowHeight := itemHeight(item) * scale
-			if item.Spacer {
-				return
+		if item.Inset || item.Current || (state.prompt != nil && item.ID == state.prompt.rowID) {
+			fillRow(top, rowHeight, withContent(theme.MenuSelectedBackground))
+			if item.Inset {
+				canvas.FillRect(card.x+border, top, 2*scale, rowHeight, withContent(theme.MenuForeground))
 			}
-			if item.Separator {
-				lineY := top + rowHeight/2
-				canvas.FillRect(rowX, lineY, rowW, theme.MenuBorderWidth*scale, theme.MenuDivider)
-				return
+		} else if index == state.hover && !item.Disabled && !item.Static && !item.Box && !m.quietHover {
+			if item.Panel != "" {
+				inset := theme.MenuTextIndent * scale
+				canvas.FillRect(card.x+inset, top, card.w-2*inset, rowHeight,
+					withContent(theme.MenuHoverBackground))
+			} else {
+				fillRow(top, rowHeight, withContent(theme.MenuHoverBackground))
 			}
-			if item.Prompt {
-				m.drawPromptRow(canvas, state.prompt, top, rowHeight, rowX, rowW, rowRight, scale, ascent, descent, withContent)
-				return
-			}
-			if item.Section {
-				baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
-				canvas.DrawStringBold(m.faces, rowX, baseline, item.Label, withContent(theme.MenuSecondaryForeground))
-				return
-			}
-			if item.Slider {
-				m.drawSlider(canvas, item, card, top, rowHeight, rowRight, scale, ascent, descent, withContent)
-				return
-			}
-			if item.Track {
-				m.drawTrack(canvas, item, card, top, rowHeight, rowX, scale, ascent, descent, withContent)
-				return
-			}
-			if item.Progress {
-				m.drawProgress(canvas, item, card, top, rowX, rowW, rowRight, scale, withContent)
-				return
-			}
-			if item.Transport {
-				m.drawTransport(canvas, item, card, top, scale, withContent)
-				return
-			}
+		}
 
-			hovered := index == state.hover && !item.Disabled && !item.Static
-			labelColour := theme.MenuForeground
-			detailColour := theme.MenuSecondaryForeground
-			if item.DetailCritical {
-				detailColour = theme.MenuCriticalForeground
-			}
-			if item.Disabled {
-				labelColour = theme.MenuSecondaryForeground
+		labelX := contentX
+		toggle := itemToggleGlyph(item)
+		column := m.iconColumn * scale
+		if item.Image != nil {
+			bounds := item.Image.Bounds()
+			imageWidth, imageHeight := int32(bounds.Dx()), int32(bounds.Dy())
+			canvas.DrawImage(item.Image,
+				contentX+(column-imageWidth)/2,
+				top+(rowHeight-imageHeight)/2)
+			labelX = contentX + (m.iconColumn+theme.MenuIconGap)*scale
+		} else if item.Icon != 0 {
+			iconColour := theme.MenuSecondaryForeground
+			if item.Current && !item.LargeIcon {
+				iconColour = labelColour
 			}
 			if m.quietHover && hovered {
-				labelColour = theme.MenuHoverForeground
-				detailColour = theme.MenuForeground
+				iconColour = theme.MenuForeground
 			}
-
-			if item.Inset || item.Current || (state.prompt != nil && item.ID == state.prompt.rowID) {
-				// The current block is a rounded tile inset 6 px on the
-				// elevated plate: #222428 for a functional tile, #333333 for
-				// the selected battery profile.
-				tileColour := theme.MenuElevatedSurface
-				tileRadius := theme.MenuTileRadius * scale
-				if item.Current {
-					tileColour = theme.MenuSelectedBackground
-					tileRadius = 8 * scale
-				}
-				inset := theme.MenuTileInset * scale
-				canvas.FillSurfaceRoundRectCorners(card.x+inset, top, card.w-2*inset, rowHeight,
-					tileRadius, tileRadius, tileRadius, tileRadius, tileColour)
-			} else if index == state.hover && !item.Disabled && !item.Static && !item.NoFill && !m.quietHover {
-				fillRow(top, rowHeight, theme.MenuHoverBackground)
+			iconFace := m.faces
+			iconBaseline := top + (rowHeight+int32(ascent)-int32(descent))/2
+			if item.LargeIcon && m.faces.Large != nil {
+				iconFace = &render.FaceSet{Primary: m.faces.Large}
+				iconAscent, iconDescent, _ := iconFace.Metrics()
+				iconBaseline = top + (rowHeight+int32(iconAscent)-int32(iconDescent))/2
 			}
-
-			labelX := rowX
-			toggle := itemToggleGlyph(item)
-			column := m.iconColumn * scale
-			if item.Image != nil {
-				bounds := item.Image.Bounds()
-				imageWidth, imageHeight := int32(bounds.Dx()), int32(bounds.Dy())
-				canvas.DrawImage(item.Image,
-					rowX+(column-imageWidth)/2,
-					top+(rowHeight-imageHeight)/2)
-				labelX = rowX + (m.iconColumn+theme.MenuIconGap)*scale
-			} else if item.Icon != 0 {
+			glyph := string(item.Icon)
+			iconX := contentX
+			if item.LargeIcon {
+				iconX += (column - int32(iconFace.MeasureString(glyph))) / 2
+			}
+			canvas.DrawString(iconFace, iconX, iconBaseline, glyph, withContent(iconColour))
+			labelX = contentX + (m.iconColumn+theme.MenuIconGap)*scale
+		} else if item.Check || item.Radio {
+			// An unchecked checkmark draws nothing but still reserves the
+			// column, so every row in a toggle group aligns.
+			if toggle != 0 {
 				iconColour := theme.MenuSecondaryForeground
-				if item.Current && !item.LargeIcon {
+				if item.ToggleOn || item.Indeterminate {
 					iconColour = labelColour
 				}
-				if m.quietHover && hovered {
-					iconColour = theme.MenuForeground
-				}
-				iconFace := m.faces
 				iconBaseline := top + (rowHeight+int32(ascent)-int32(descent))/2
-				if item.LargeIcon && m.faces.Large != nil {
-					iconFace = &render.FaceSet{Primary: m.faces.Large}
-					iconAscent, iconDescent, _ := iconFace.Metrics()
-					iconBaseline = top + (rowHeight+int32(iconAscent)-int32(iconDescent))/2
-				}
-				glyph := string(item.Icon)
-				iconX := rowX
-				if item.LargeIcon {
-					iconX += (column - int32(iconFace.MeasureString(glyph))) / 2
-				}
-				canvas.DrawString(iconFace, iconX, iconBaseline, glyph, withContent(iconColour))
-				labelX = rowX + (m.iconColumn+theme.MenuIconGap)*scale
-			} else if item.Check || item.Radio {
-				// An unchecked checkmark draws nothing but still reserves the
-				// column, so every row in a toggle group aligns.
-				if toggle != 0 {
-					iconColour := theme.MenuSecondaryForeground
-					if item.ToggleOn || item.Indeterminate {
-						iconColour = labelColour
-					}
-					iconBaseline := top + (rowHeight+int32(ascent)-int32(descent))/2
-					canvas.DrawString(m.faces, rowX, iconBaseline, string(toggle), withContent(iconColour))
-				}
-				labelX = rowX + (m.iconColumn+theme.MenuIconGap)*scale
+				canvas.DrawString(m.faces, contentX, iconBaseline, string(toggle), withContent(iconColour))
 			}
-			if item.Dot {
-				canvas.FillCircle(labelX+2*scale, top+rowHeight/2, 2*scale,
-					withContent(theme.MenuSecondaryForeground))
-				labelX += 8 * scale
-			}
+			labelX = contentX + (m.iconColumn+theme.MenuIconGap)*scale
+		}
+		if item.Dot {
+			canvas.FillCircle(labelX+2*scale, top+rowHeight/2, 2*scale,
+				withContent(theme.MenuSecondaryForeground))
+			labelX += 8 * scale
+		}
 
-			trailingColumn := int32(0)
-			if item.Trailing != "" || item.TrailingDetail != "" {
-				trailingColumn = (theme.MenuTrailingWidth + theme.MenuTrailingGap) * scale
+		trailingColumn := int32(0)
+		if item.Trailing != "" || item.TrailingDetail != "" {
+			trailingColumn = (theme.MenuTrailingWidth + theme.MenuTrailingGap) * scale
+		}
+		if item.Submenu {
+			trailingColumn += (theme.MenuIconGap + theme.MenuIconColumn) * scale
+		}
+		if item.Inset && item.ActionID != "" {
+			trailingColumn = (28 + 8) * scale
+		}
+		textWidth := contentW - trailingColumn - (labelX - contentX)
+		if textWidth < 0 {
+			textWidth = 0
+		}
+		labelArea := rowHeight
+		if item.Detail != "" || item.Inset {
+			labelArea = 26 * scale
+		}
+		labelBaseline := top + (labelArea+int32(ascent)-int32(descent))/2
+		labelWidth := textWidth
+		secondaryGap := int32(0)
+		if item.Secondary != "" {
+			reserve := int32(m.faces.MeasureStringBold(item.Secondary))
+			if reserve > textWidth/2 {
+				reserve = textWidth / 2
 			}
-			if item.Submenu {
-				trailingColumn += (theme.MenuIconGap + theme.MenuIconColumn) * scale
+			labelWidth = textWidth - reserve - 8*scale
+			if labelWidth < 0 {
+				labelWidth = 0
 			}
-			if item.Inset && item.ActionID != "" {
-				trailingColumn = (28 + 8) * scale
-				if item.ActionID2 != "" {
-					trailingColumn += (28 + theme.MenuActionGap) * scale
-				}
+			secondaryGap = 8 * scale
+		}
+		fitted := fitText(m.faces, item.Label, labelWidth)
+		if item.MiddleEllipsis {
+			fitted = fitTextMiddle(m.faces, item.Label, labelWidth)
+		}
+		canvas.DrawStringBold(m.faces, labelX, labelBaseline, fitted, withContent(labelColour))
+		textEnd := labelX + int32(m.faces.MeasureStringBold(fitted))
+		secondaryColour := theme.MenuSecondaryForeground
+		if m.quietHover && hovered {
+			secondaryColour = theme.MenuForeground
+		}
+		if item.Secondary != "" {
+			remaining := textWidth - int32(m.faces.MeasureStringBold(fitted)) - secondaryGap
+			if remaining > 0 {
+				secondary := fitText(m.faces, item.Secondary, remaining)
+				secondaryX := textEnd + secondaryGap
+				canvas.DrawStringBold(m.faces, secondaryX, labelBaseline, secondary,
+					withContent(secondaryColour))
+				textEnd = secondaryX + int32(m.faces.MeasureStringBold(secondary))
 			}
-			textWidth := rowW - trailingColumn - (labelX - rowX)
-			if textWidth < 0 {
-				textWidth = 0
+		}
+		if item.Suffix != "" {
+			canvas.DrawString(m.faces, textEnd+6*scale, labelBaseline,
+				item.Suffix, withContent(secondaryColour))
+		}
+
+		if item.Trailing != "" {
+			trailingWidth := int32(m.faces.MeasureStringBold(item.Trailing))
+			drawRight(item.Trailing, labelBaseline, theme.MenuForeground, withContent)
+			if item.TrailingLock {
+				lock := "\uf023"
+				lockWidth := int32(m.faces.MeasureStringBold(lock))
+				lockX := rightEdge - trailingWidth - 8*scale - lockWidth
+				canvas.DrawStringBold(m.faces, lockX, labelBaseline, lock, withContent(theme.MenuSecondaryForeground))
 			}
-			labelArea := rowHeight
-			if item.Detail != "" || item.Inset {
-				labelArea = 26 * scale
-			}
-			labelBaseline := top + (labelArea+int32(ascent)-int32(descent))/2
-			labelWidth := textWidth
-			secondaryGap := int32(0)
-			if item.Secondary != "" {
-				reserve := int32(m.faces.MeasureStringBold(item.Secondary))
-				if reserve > textWidth/2 {
-					reserve = textWidth / 2
-				}
-				labelWidth = textWidth - reserve - 8*scale
-				if labelWidth < 0 {
-					labelWidth = 0
-				}
-				secondaryGap = 8 * scale
-			}
-			fitted := fitText(m.faces, item.Label, labelWidth)
-			if item.MiddleEllipsis {
-				fitted = fitTextMiddle(m.faces, item.Label, labelWidth)
-			}
-			canvas.DrawStringBold(m.faces, labelX, labelBaseline, fitted, withContent(labelColour))
-			textEnd := labelX + int32(m.faces.MeasureStringBold(fitted))
-			secondaryColour := theme.MenuSecondaryForeground
+		}
+		if item.EndMark != "" {
+			markColour := theme.MenuForeground
 			if m.quietHover && hovered {
-				secondaryColour = theme.MenuForeground
+				markColour = theme.MenuHoverForeground
 			}
-			if item.Secondary != "" {
-				remaining := textWidth - int32(m.faces.MeasureStringBold(fitted)) - secondaryGap
-				if remaining > 0 {
-					secondary := fitText(m.faces, item.Secondary, remaining)
-					secondaryX := textEnd + secondaryGap
-					canvas.DrawStringBold(m.faces, secondaryX, labelBaseline, secondary,
-						withContent(secondaryColour))
-					textEnd = secondaryX + int32(m.faces.MeasureStringBold(secondary))
-				}
+			markWidth := int32(m.faces.MeasureStringBold(item.EndMark))
+			canvas.DrawStringBold(m.faces, rightEdge-markWidth, labelBaseline, item.EndMark,
+				withContent(markColour))
+		}
+		if item.Submenu {
+			chevron := "\uf054"
+			chevronColour := theme.MenuSecondaryForeground
+			if m.quietHover && hovered {
+				chevronColour = theme.MenuForeground
 			}
-			if item.Suffix != "" {
-				canvas.DrawString(m.faces, textEnd+6*scale, labelBaseline,
-					item.Suffix, withContent(secondaryColour))
-			}
-
-			if item.Trailing != "" {
-				trailingWidth := int32(m.faces.MeasureStringBold(item.Trailing))
-				drawRight(item.Trailing, rowRight, labelBaseline, theme.MenuForeground, withContent)
-				if item.TrailingLock {
-					lock := "\uf023"
-					lockWidth := int32(m.faces.MeasureStringBold(lock))
-					lockX := rowRight - trailingWidth - 8*scale - lockWidth
-					canvas.DrawStringBold(m.faces, lockX, labelBaseline, lock, withContent(theme.MenuSecondaryForeground))
-				}
-			}
-			if item.EndMark != "" {
-				markColour := theme.MenuForeground
-				if m.quietHover && hovered {
-					markColour = theme.MenuHoverForeground
-				}
-				markWidth := int32(m.faces.MeasureStringBold(item.EndMark))
-				canvas.DrawStringBold(m.faces, rowRight-markWidth, labelBaseline, item.EndMark,
-					withContent(markColour))
-			}
-			if item.Submenu {
-				chevron := "\uf054"
-				chevronColour := theme.MenuSecondaryForeground
-				if m.quietHover && hovered {
-					chevronColour = theme.MenuForeground
-				}
-				chevronWidth := int32(m.faces.MeasureString(chevron))
-				canvas.DrawString(m.faces, rowRight-chevronWidth, labelBaseline, chevron,
-					withContent(chevronColour))
-			}
-			detailBaseline := top + labelArea + (rowHeight-labelArea+int32(ascent)-int32(descent))/2
-			if item.Detail != "" {
-				canvas.DrawStringBold(m.faces, labelX, detailBaseline, fitText(m.faces, item.Detail, textWidth), withContent(detailColour))
-				if item.TrailingDetail != "" {
-					drawRight(item.TrailingDetail, rowRight, detailBaseline, theme.MenuSecondaryForeground, withContent)
-				}
-			}
-			if item.Inset && item.ActionID != "" {
-				actionColour := theme.MenuSecondaryForeground
-				if state.actionHover {
-					actionColour = theme.MenuForeground
-				}
-				buttonSize := 28 * scale
-				buttonX := card.x + card.w - theme.MenuTextIndent*scale - buttonSize
-				buttonY := top + (rowHeight-buttonSize)/2
-				m.drawActionIcon(canvas, item.ActionIcon, buttonX, buttonY, buttonSize, scale, actionColour, withContent)
-				if item.ActionID2 != "" && item.ActionIcon2 != 0 {
-					secondX := buttonX - buttonSize - theme.MenuActionGap*scale
-					m.drawActionIcon(canvas, item.ActionIcon2, secondX, buttonY, buttonSize, scale, actionColour, withContent)
-				}
-				if item.ActionID2 == "" && item.ActionIcon == 0 && item.ActionLabel != "" {
-					actionWidth := int32(m.faces.MeasureStringBold(item.ActionLabel))
-					canvas.DrawStringBold(m.faces, rowRight-actionWidth, detailBaseline, item.ActionLabel, withContent(theme.MenuCriticalForeground))
-				}
+			chevronWidth := int32(m.faces.MeasureString(chevron))
+			canvas.DrawString(m.faces, rightEdge-chevronWidth, labelBaseline, chevron,
+				withContent(chevronColour))
+		}
+		detailBaseline := top + labelArea + (rowHeight-labelArea+int32(ascent)-int32(descent))/2
+		if item.Detail != "" {
+			canvas.DrawStringBold(m.faces, labelX, detailBaseline, fitText(m.faces, item.Detail, textWidth), withContent(detailColour))
+			if item.TrailingDetail != "" {
+				drawRight(item.TrailingDetail, detailBaseline, theme.MenuSecondaryForeground, withContent)
 			}
 		}
-
-		prefix := pinnedCount(items)
-		for index, item := range items[:prefix] {
-			drawItem(item, top, int32(index))
-			top += itemHeight(item) * scale
-		}
-		listTop := top
-
-		if scroll < 0 {
-			scroll = 0
-		}
-		body := int32(len(items)) - prefix
-		if scroll > body {
-			scroll = body
-		}
-		for offset, item := range items[prefix+scroll:] {
-			drawItem(item, top, prefix+scroll+int32(offset))
-			top += itemHeight(item) * scale
-		}
-
-		// A subtle scroll indicator, only when the body list is longer than the
-		// settled card. The pinned current block and section label do not scroll.
-		visible := bodyVisibleCount(header, items, state.cardHeight)
-		maxScroll := body - visible
-		if scrollIndicatorVisible(header, items, state.cardHeight, progress >= 1, state.prompt != nil) {
-			trackX := card.x + card.w - 4*scale
-			thumbWidth := 2 * scale
-			trackTop := listTop
-			trackBottom := card.y + card.h - theme.MenuPadding*scale
-			trackHeight := trackBottom - trackTop
-			if trackHeight > 0 {
-				canvas.FillRect(trackX, trackTop, thumbWidth, trackHeight, theme.MenuDivider)
-				thumbHeight := trackHeight * visible / body
-				if thumbHeight < 20*scale {
-					thumbHeight = 20 * scale
+		if item.Inset && item.ActionID != "" {
+			actionColour := theme.MenuSecondaryForeground
+			if state.actionHover {
+				actionColour = theme.MenuForeground
+			}
+			buttonSize := 28 * scale
+			buttonX := card.x + card.w - theme.MenuTextIndent*scale - buttonSize
+			buttonY := top + (rowHeight-buttonSize)/2
+			if item.ActionIcon2 != 0 {
+				secondX := buttonX - buttonSize - theme.MenuActionGap*scale
+				iconSize := 16 * scale
+				iconX := secondX + (buttonSize-iconSize)/2
+				iconY := buttonY + (buttonSize-iconSize)/2
+				iconBase := iconY + iconSize - 3*scale
+				if m.faces.Large != nil {
+					large := &render.FaceSet{Primary: m.faces.Large}
+					iconWidth := int32(large.MeasureString(string(item.ActionIcon2)))
+					canvas.DrawString(large, iconX+(iconSize-iconWidth)/2, iconBase, string(item.ActionIcon2), withContent(actionColour))
+				} else {
+					iconWidth := int32(m.faces.MeasureString(string(item.ActionIcon2)))
+					canvas.DrawString(m.faces, iconX+(iconSize-iconWidth)/2, iconBase, string(item.ActionIcon2), withContent(actionColour))
 				}
-				if thumbHeight > trackHeight {
-					thumbHeight = trackHeight
+			}
+			if item.ActionIcon != 0 {
+				iconSize := 16 * scale
+				iconX := buttonX + (buttonSize-iconSize)/2
+				iconY := buttonY + (buttonSize-iconSize)/2
+				iconBase := iconY + iconSize - 3*scale
+				if m.faces.Large != nil {
+					large := &render.FaceSet{Primary: m.faces.Large}
+					iconWidth := int32(large.MeasureString(string(item.ActionIcon)))
+					canvas.DrawString(large, iconX+(iconSize-iconWidth)/2, iconBase, string(item.ActionIcon), withContent(actionColour))
+				} else {
+					iconWidth := int32(m.faces.MeasureString(string(item.ActionIcon)))
+					canvas.DrawString(m.faces, iconX+(iconSize-iconWidth)/2, iconBase, string(item.ActionIcon), withContent(actionColour))
 				}
-				travel := trackHeight - thumbHeight
-				thumbY := trackTop
-				if maxScroll > 0 {
-					thumbY += travel * scroll / maxScroll
-				}
-				canvas.FillRect(trackX, thumbY, thumbWidth, thumbHeight, theme.MenuScrollThumb)
+			} else if item.ActionLabel != "" {
+				actionWidth := int32(m.faces.MeasureStringBold(item.ActionLabel))
+				canvas.DrawStringBold(m.faces, rightEdge-actionWidth, detailBaseline, item.ActionLabel, withContent(theme.MenuCriticalForeground))
 			}
 		}
 	}
 
-	if state.confirm != nil {
-		confirmRatio := m.promptProgressValue()
-		withConfirm := func(col color.RGBA) color.RGBA {
-			col.A = uint8(float64(col.A)*confirmRatio*contentValue + 0.5)
-			return col
+	prefix := pinnedCount(items)
+	for index, item := range items[:prefix] {
+		drawItem(item, top, int32(index))
+		top += itemHeight(item) * scale
+	}
+	listTop := top
+
+	if scroll < 0 {
+		scroll = 0
+	}
+	body := int32(len(items)) - prefix
+	if scroll > body {
+		scroll = body
+	}
+	for offset, item := range items[prefix+scroll:] {
+		drawItem(item, top, prefix+scroll+int32(offset))
+		top += itemHeight(item) * scale
+	}
+
+	// A subtle scroll indicator, only when the body list is longer than the
+	// settled card. The pinned current block and section label do not scroll.
+	visible := bodyVisibleCount(header, items, state.cardHeight)
+	maxScroll := body - visible
+	if scrollIndicatorVisible(header, items, state.cardHeight, progress >= 1, state.prompt != nil) {
+		trackX := card.x + card.w - 4*scale
+		thumbWidth := 2 * scale
+		trackTop := listTop
+		trackBottom := card.y + card.h - theme.MenuPadding*scale
+		trackHeight := trackBottom - trackTop
+		if trackHeight > 0 {
+			canvas.FillRect(trackX, trackTop, thumbWidth, trackHeight, withContent(theme.MenuDivider))
+			thumbHeight := trackHeight * visible / body
+			if thumbHeight < 20*scale {
+				thumbHeight = 20 * scale
+			}
+			if thumbHeight > trackHeight {
+				thumbHeight = trackHeight
+			}
+			travel := trackHeight - thumbHeight
+			thumbY := trackTop
+			if maxScroll > 0 {
+				thumbY += travel * scroll / maxScroll
+			}
+			canvas.FillRect(trackX, thumbY, thumbWidth, thumbHeight, withContent(theme.MenuScrollThumb))
 		}
-		m.drawConfirm(canvas, state.confirm, card, contentX, contentW, rightEdge,
-			card.y+border, scale, withConfirm)
 	}
 	if state.prompt != nil {
-		// The prompt's own content fades in and out over the shared prompt
-		// duration; the card itself is already the compact size.
+		fade := promptRatio
+		if state.closing {
+			fade = 1
+		}
 		withPrompt := func(col color.RGBA) color.RGBA {
-			col.A = uint8(float64(col.A)*promptRatio*contentValue + 0.5)
+			col.A = uint8(float64(col.A)*fade + 0.5)
 			return col
 		}
-		m.drawPrompt(canvas, state.prompt, card, contentX, contentW, rightEdge,
-			card.y+border, scale, ascent, descent, withPrompt)
+		promptTop := card.y + border
+		m.drawPrompt(canvas, state.prompt, card, contentX, contentW, rightEdge, promptTop, scale, ascent, descent, withPrompt)
+	}
+	if state.confirm != nil {
+		fade := promptRatio
+		if state.closing {
+			fade = 1
+		}
+		withConfirm := func(col color.RGBA) color.RGBA {
+			col.A = uint8(float64(col.A)*fade + 0.5)
+			return col
+		}
+		confirmTop := card.y + border
+		m.drawConfirm(canvas, state.confirm, contentX, contentW, rightEdge, confirmTop, scale, withConfirm)
 	}
 }
 
 // drawSlider paints a compact level row: mute glyph in the icon column, a 4 px
 // track and the trailing value. The fill is the primary text colour so the
 // level reads at a glance without a knob or a gradient.
+// rowPositionLocked maps a surface-local y to a row index and its top edge,
+// including the pinned prefix and the scroll offset.
+func (m *Menu) rowPositionLocked(y int32) (int32, int32, bool) {
+	card := m.cardRectLocked()
+	if y < card.y || y >= card.y+card.h {
+		return 0, 0, false
+	}
+	relative := y - card.y
+	top := theme.MenuBorderWidth
+	if m.header.Title != "" {
+		top += theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
+	}
+	items := m.displayItemsLocked()
+	prefix := pinnedCount(items)
+	for index := int32(0); index < prefix; index++ {
+		height := itemHeight(items[index])
+		if relative < top+height {
+			return index, top, true
+		}
+		top += height
+	}
+	start := prefix + m.scroll
+	if start > int32(len(items)) {
+		start = int32(len(items))
+	}
+	if start < prefix {
+		start = prefix
+	}
+	for index := start; index < int32(len(items)); index++ {
+		height := itemHeight(items[index])
+		if relative < top+height {
+			return index, top, true
+		}
+		top += height
+	}
+	return 0, 0, false
+}
+
+const (
+	splitZoneLabel = iota
+	splitZoneName
+	splitZoneMute
+	splitZoneTrack
+)
+
+type splitHit struct {
+	index   int32
+	side    int
+	zone    int
+	percent int
+	column  PanelContent
+}
+
+// splitAtLocked maps a point to one column and zone of a Split row.
+func (m *Menu) splitAtLocked(x, y int32) (splitHit, bool) {
+	index, top, ok := m.rowPositionLocked(y)
+	if !ok {
+		return splitHit{}, false
+	}
+	items := m.displayItemsLocked()
+	if int(index) >= len(items) || !items[index].Split {
+		return splitHit{}, false
+	}
+	item := items[index]
+	card := m.cardRectLocked()
+	relative := y - card.y
+	scale := m.scale
+	padX := theme.MenuPanelPadX * scale
+	padY := theme.MenuPanelPadY * scale
+	gap := theme.MenuPanelGap * scale
+	labelH := theme.MenuSplitLabelHeight * scale
+	nameH := theme.MenuSplitNameHeight * scale
+	levelH := theme.MenuSplitLevelHeight * scale
+	contentW := card.w - 2*theme.MenuTextIndent*scale
+	panelW := (contentW - gap) / 2
+	inner := relative - top
+	if inner < padY || inner >= padY+labelH+nameH+levelH {
+		return splitHit{}, false
+	}
+	x0 := card.x + theme.MenuTextIndent*scale
+	side := 0
+	if x >= x0+panelW+gap {
+		side = 1
+		x0 += panelW + gap
+	}
+	column := item.Left
+	if side == 1 {
+		column = item.Right
+	}
+	innerX := x0 + padX
+	innerW := panelW - 2*padX
+	if x < innerX || x >= innerX+innerW {
+		return splitHit{}, false
+	}
+	hit := splitHit{index: index, side: side, column: column}
+	row := inner - padY
+	switch {
+	case row < labelH:
+		hit.zone = splitZoneLabel
+	case row < labelH+nameH:
+		hit.zone = splitZoneName
+	default:
+		glyphBox := theme.MenuIconColumn * scale
+		percentW := int32(0)
+		if column.Percent != "" {
+			percentW = int32(m.faces.MeasureStringBold(column.Percent))
+		}
+		trackX := innerX + glyphBox + theme.MenuIconGap*scale
+		trackW := innerX + innerW - percentW - theme.MenuIconGap*scale - trackX
+		if trackW < scale {
+			trackW = scale
+		}
+		hit.percent = levelFromX(x, trackX, trackW)
+		if x < innerX+glyphBox {
+			hit.zone = splitZoneMute
+		} else {
+			hit.zone = splitZoneTrack
+		}
+	}
+	return hit, true
+}
+
+// setSplitLevelLocked shows a locally chosen level in one Split column at once.
+func (m *Menu) setSplitLevelLocked(index int32, side, percent int) {
+	if index < 0 || int(index) >= len(m.items) {
+		return
+	}
+	column := &m.items[index].Left
+	if side == 1 {
+		column = &m.items[index].Right
+	}
+	column.Level = percent
+	column.Percent = fmt.Sprintf("%d%%", percent)
+	m.publishDrawStateLocked()
+	if m.popup != nil {
+		m.popup.Invalidate()
+	}
+}
+
+// device row with a picker chevron and one slider row each. Inner elements stay
+// square; only the panel takes the 8 px section radius.
+func (m *Menu) drawSplit(canvas *render.Canvas, item Item, card rect, top, index, scale int32, ascent, descent int, hoverSide int32, withContent func(color.RGBA) color.RGBA) {
+	height := itemHeight(item) * scale
+	radius := theme.MenuPanelRadius * scale
+	gap := theme.MenuPanelGap * scale
+	padX := theme.MenuPanelPadX * scale
+	padY := theme.MenuPanelPadY * scale
+	contentW := card.w - 2*theme.MenuTextIndent*scale
+	panelW := (contentW - gap) / 2
+	labelH := theme.MenuSplitLabelHeight * scale
+	nameH := theme.MenuSplitNameHeight * scale
+	levelH := theme.MenuSplitLevelHeight * scale
+	small := m.cardFace(m.faces.Small)
+	smallAscent, _, _ := small.Metrics()
+
+	for side := int32(0); side < 2; side++ {
+		column := item.Left
+		x := card.x + theme.MenuTextIndent*scale
+		if side == 1 {
+			column = item.Right
+			x += panelW + gap
+		}
+		canvas.FillRoundRectCorners(x, top, panelW, height, radius, radius, radius, radius,
+			theme.MenuPanelBackground)
+		innerX := x + padX
+		innerW := panelW - 2*padX
+		labelBase := top + padY + int32(smallAscent)
+		canvas.DrawString(small, innerX, labelBase, column.Label, withContent(theme.MenuSecondaryForeground))
+
+		nameTop := top + padY + labelH
+		nameBase := nameTop + (nameH+int32(ascent)-int32(descent))/2
+		hovered := index >= 0 && hoverSide == side
+		if hovered {
+			canvas.FillRect(innerX, nameTop, innerW, nameH, withContent(theme.MenuHoverBackground))
+		}
+		chevron := "\uf054"
+		chevronW := int32(m.faces.MeasureString(chevron))
+		detailW := int32(0)
+		if column.Detail != "" {
+			detailW = int32(m.faces.MeasureString(column.Detail)) + theme.MenuIconGap*scale
+		}
+		nameW := innerW - chevronW - theme.MenuIconGap*scale - detailW
+		name := fitText(m.faces, column.Name, nameW)
+		nameColour := theme.MenuForeground
+		if column.Disabled {
+			nameColour = theme.MenuSecondaryForeground
+		}
+		canvas.DrawStringBold(m.faces, innerX, nameBase, name, withContent(nameColour))
+		if column.Detail != "" {
+			measured := int32(m.faces.MeasureStringBold(name))
+			canvas.DrawString(m.faces, innerX+measured+theme.MenuIconGap*scale, nameBase,
+				fitText(m.faces, column.Detail, innerW-measured-theme.MenuIconGap*scale-chevronW), withContent(theme.MenuSecondaryForeground))
+		}
+		canvas.DrawString(m.faces, innerX+innerW-chevronW, nameBase, chevron, withContent(theme.MenuSecondaryForeground))
+
+		levelTop := nameTop + nameH
+		levelBase := levelTop + (levelH+int32(ascent)-int32(descent))/2
+		levelY := levelTop + (levelH-theme.MenuSliderTrackHeight*scale)/2
+		percentW := int32(0)
+		if column.Percent != "" {
+			percentW = int32(m.faces.MeasureStringBold(column.Percent))
+		}
+		glyphBox := theme.MenuIconColumn * scale
+		trackX := innerX + glyphBox + theme.MenuIconGap*scale
+		trackW := innerX + innerW - percentW - theme.MenuIconGap*scale - trackX
+		if trackW < scale {
+			trackW = scale
+		}
+		if column.MuteIcon != 0 {
+			iconFace := m.faces
+			iconBase := levelBase
+			if m.faces.Large != nil {
+				iconFace = &render.FaceSet{Primary: m.faces.Large}
+				iconAscent, iconDescent, _ := iconFace.Metrics()
+				iconBase = levelTop + (levelH+int32(iconAscent)-int32(iconDescent))/2
+			}
+			glyphWidth := int32(iconFace.MeasureString(string(column.MuteIcon)))
+			canvas.DrawString(iconFace, innerX+(glyphBox-glyphWidth)/2, iconBase,
+				string(column.MuteIcon), withContent(theme.MenuSecondaryForeground))
+		}
+		level := column.Level
+		if level < 0 {
+			level = 0
+		}
+		if level > 100 {
+			level = 100
+		}
+		canvas.FillRect(trackX, levelY, trackW, theme.MenuSliderTrackHeight*scale,
+			withContent(theme.MenuSelectedBackground))
+		if level > 0 {
+			fill := int32(math.Round(float64(trackW) * float64(level) / 100))
+			if fill < scale {
+				fill = scale
+			}
+			canvas.FillRect(trackX, levelY, fill, theme.MenuSliderTrackHeight*scale,
+				withContent(theme.MenuForeground))
+		}
+		if column.Percent != "" {
+			canvas.DrawStringBold(m.faces, innerX+innerW-percentW, levelBase, column.Percent,
+				withContent(theme.MenuForeground))
+		}
+	}
+}
+
 func (m *Menu) drawSlider(canvas *render.Canvas, item Item, card rect, top, rowHeight, rightEdge, scale int32, ascent, descent int, withContent func(color.RGBA) color.RGBA) {
 	percentWidth := m.trailingWidth(item)
-	muteX, trackX, trackWidth := sliderTrackX(m.cardWidth, percentWidth, m.iconColumn, sliderIndent(item))
+	muteX, trackX, trackWidth := sliderTrackX(m.cardWidth, percentWidth, m.iconColumn)
+	if item.Panel != "" {
+		inset := (theme.MenuPanelPadX - theme.MenuTextIndent) * scale
+		muteX += inset
+		trackX += inset
+		trackWidth -= inset
+	}
 	baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
 	if item.ActionIcon != 0 {
 		glyph := string(item.ActionIcon)
@@ -2070,18 +2406,23 @@ func (m *Menu) drawSlider(canvas *render.Canvas, item Item, card rect, top, rowH
 	}
 	trackHeight := theme.MenuSliderTrackHeight * scale
 	trackY := top + (rowHeight-trackHeight)/2
-	trackColour := theme.MenuDivider
-	canvas.FillSurfaceRect(card.x+trackX*scale, trackY, trackWidth*scale, trackHeight, trackColour)
-	thumbRadius := int32(7) * scale
+	trackColour := theme.MenuSelectedBackground
+	if item.Box {
+		trackColour = theme.MenuDivider
+	}
+	radius := 2 * scale
+	if radius > trackHeight/2 {
+		radius = trackHeight / 2
+	}
+	canvas.FillRoundRectCorners(card.x+trackX*scale, trackY, trackWidth*scale, trackHeight,
+		radius, radius, radius, radius, withContent(trackColour))
 	if level > 0 {
 		fillWidth := int32(math.Round(float64(trackWidth*scale) * float64(level) / 100))
 		if fillWidth < scale {
 			fillWidth = scale
 		}
-		canvas.FillRect(card.x+trackX*scale, trackY, fillWidth, trackHeight,
-			withContent(theme.MenuForeground))
-		canvas.FillCircle(card.x+trackX*scale+fillWidth, trackY+trackHeight/2, thumbRadius,
-			withContent(theme.MenuForeground))
+		canvas.FillRoundRectCorners(card.x+trackX*scale, trackY, fillWidth, trackHeight,
+			radius, radius, radius, radius, withContent(theme.MenuForeground))
 	}
 	if item.Trailing != "" {
 		width := int32(m.faces.MeasureStringBold(item.Trailing))
@@ -2111,7 +2452,7 @@ func (m *Menu) drawTrack(canvas *render.Canvas, item Item, card rect, top, rowHe
 	if item.Art != nil {
 		canvas.DrawImage(item.Art, contentX, top)
 	} else {
-		canvas.FillSurfaceRect(contentX, top, size, size, theme.MenuArtPlaceholder)
+		canvas.FillRect(contentX, top, size, size, withContent(theme.MenuArtPlaceholder))
 		glyph := "\uf001"
 		face := m.faces
 		if m.faces.Placeholder != nil {
@@ -2155,9 +2496,9 @@ func (m *Menu) drawTrack(canvas *render.Canvas, item Item, card rect, top, rowHe
 	titleBaseline := textTop + int32(titleAscent)
 	canvas.DrawString(titleFace, textX, titleBaseline,
 		fitText(titleFace, item.Label, textW), withContent(theme.MenuForeground))
-	artistBaseline := textTop + titleHeight + lineGap + int32(smallAscent)
-	canvas.DrawString(smallFace, textX, artistBaseline,
-		fitText(smallFace, item.Detail, textW), withContent(theme.MenuSecondaryForeground))
+	artistBaseline := textTop + titleHeight + lineGap + int32(ascent)
+	canvas.DrawString(m.faces, textX, artistBaseline,
+		fitText(m.faces, item.Detail, textW), withContent(theme.MenuSecondaryForeground))
 	if album {
 		albumBaseline := artistBaseline + int32(descent) + lineGap + int32(smallAscent)
 		canvas.DrawString(smallFace, textX, albumBaseline,
@@ -2172,7 +2513,7 @@ func (m *Menu) drawTrack(canvas *render.Canvas, item Item, card rect, top, rowHe
 			hovered = state.cornerHover
 		}
 		if hovered {
-			canvas.FillSurfaceRect(boxX, top, size, size, theme.MenuSelectedBackground)
+			canvas.FillRect(boxX, top, size, size, withContent(theme.MenuSelectedBackground))
 		}
 		face := m.faces
 		if m.faces.Large != nil {
@@ -2215,7 +2556,7 @@ func (m *Menu) drawProgress(canvas *render.Canvas, item Item, card rect, top, co
 
 	timeFace := m.cardFace(m.faces.Tiny)
 	timeAscent, timeDescent, _ := timeFace.Metrics()
-	captionTop := top + 8*scale
+	captionTop := top + 12*scale
 	baseline := captionTop + int32(timeAscent)
 	if item.Trailing != "" {
 		canvas.DrawString(timeFace, contentX, baseline, item.Trailing,
@@ -2231,16 +2572,13 @@ func (m *Menu) drawProgress(canvas *render.Canvas, item Item, card rect, top, co
 	}
 	trackHeight := theme.MediaProgressTrackHeight * scale
 	trackY := baseline + int32(timeDescent) + 3*scale
-	canvas.FillSurfaceRect(contentX, trackY, contentW, trackHeight, theme.MenuDivider)
-	seekThumb := int32(5) * scale
+	canvas.FillRect(contentX, trackY, contentW, trackHeight, withContent(theme.MenuDivider))
 	if level > 0 {
 		fillWidth := int32(math.Round(float64(contentW) * float64(level) / 100))
 		if fillWidth < scale {
 			fillWidth = scale
 		}
 		canvas.FillRect(contentX, trackY, fillWidth, trackHeight, withContent(theme.MenuForeground))
-		canvas.FillCircle(contentX+fillWidth, trackY+trackHeight/2, seekThumb,
-			withContent(theme.MenuForeground))
 	}
 }
 
@@ -2256,10 +2594,7 @@ func (m *Menu) drawTransport(canvas *render.Canvas, item Item, card rect, top, s
 	glyphs := []rune{item.PreviousIcon, item.PlayPauseIcon, item.NextIcon}
 	left, box, gap := transportCluster(m.cardWidth)
 	boxSize := box * scale
-	boxTop := top + (itemHeight(item)*scale-boxSize)/2
-	if boxTop < top {
-		boxTop = top
-	}
+	boxTop := top + 12*scale
 	face := m.faces
 	if m.faces.Large != nil {
 		face = m.cardFace(m.faces.Large)
@@ -2271,7 +2606,7 @@ func (m *Menu) drawTransport(canvas *render.Canvas, item Item, card rect, top, s
 		}
 		boxX := card.x + (left+int32(index)*(box+gap))*scale
 		if int32(index) == hover {
-			canvas.FillSurfaceRect(boxX, boxTop, boxSize, boxSize, theme.MenuSelectedBackground)
+			canvas.FillRect(boxX, boxTop, boxSize, boxSize, withContent(theme.MenuSelectedBackground))
 		}
 		colour := theme.MenuSecondaryForeground
 		if index == 1 {
@@ -2304,160 +2639,102 @@ func transportCluster(cardWidth int32) (left, box, gap int32) {
 	return (cardWidth - total) / 2, box, gap
 }
 
-// The focused password prompt is a compact sub-card at the seam: one name row,
-// one field, one action row and a reserved error line, laid out on the shared
-// padding and gap rhythm. Its content height is the whole point, so the list is
-// never painted behind it.
-const (
-	promptPadding    int32 = 14
-	promptNameRow    int32 = 28
-	promptFieldRow   int32 = 40
-	promptActionRow  int32 = 28
-	promptErrorRow   int32 = 18
-	promptGap        int32 = 8
-	promptActionGap  int32 = 12
-	promptErrorGap   int32 = 6
-	promptFieldInset int32 = 12
-	promptEyeBox     int32 = 24
-)
-
-// A confirmation is one question row and one action row on the shared inset.
-const (
-	confirmPadding     int32 = 14
-	confirmQuestionRow int32 = 32
-	confirmGap         int32 = 12
-	confirmActionRow   int32 = 32
-)
-
-func confirmCardHeight() int32 {
-	return 2*confirmPadding + confirmQuestionRow + confirmGap + confirmActionRow
-}
-
-// promptLayout is the focused prompt's vertical rhythm: padding, the network
-// name, the field, an optional error line and the action row. Drawing and hit
-// testing share it, and the card is exactly this tall, so no blank area ever
-// sits under the actions.
-func promptLayout(hasError bool) (fieldTop, errorTop, actionTop, height int32) {
-	fieldTop = promptPadding + promptNameRow + promptGap
-	if hasError {
-		errorTop = fieldTop + promptFieldRow + promptErrorGap
-		actionTop = errorTop + promptErrorRow + promptGap
-	} else {
-		actionTop = fieldTop + promptFieldRow + promptGap
-	}
-	height = actionTop + promptActionRow + promptPadding
-	return fieldTop, errorTop, actionTop, height
-}
-
-// promptCardHeight is the compact card the focused prompt lives in: its content
-// height, with the error line only when there is one.
-func promptCardHeight(hasError bool) int32 {
-	_, _, _, height := promptLayout(hasError)
-	return height
-}
-
-// drawPrompt paints the focused password prompt: the network name, the lock
-// field with its reveal button, the actions and an inline error. It is the only
-// thing drawn inside the compact card.
+// drawPrompt paints the focused password prompt: network name, lock, masked
+// field and actions. The list is not drawn while it is open.
 func (m *Menu) drawPrompt(canvas *render.Canvas, prompt *promptDraw, card rect, contentX, contentW, rightEdge, top, scale int32, ascent, descent int, withContent func(color.RGBA) color.RGBA) {
 	if prompt == nil {
 		return
 	}
-	fieldOffset, _, actionOffset, _ := promptLayout(prompt.error != "")
-
-	nameTop := top + promptPadding*scale
-	nameBaseline := nameTop + (promptNameRow*scale+int32(ascent)-int32(descent))/2
-	canvas.DrawStringBold(m.faces, contentX, nameBaseline,
-		fitText(m.faces, prompt.ssid, contentW), withContent(theme.MenuForeground))
-
-	// The 44 px hit row holds a 36 px flat rounded well: the one deliberate
-	// Tide-like exception to the square inner panes, with no border.
-	rowTop := top + fieldOffset*scale
-	fieldHeight := theme.MenuFieldHeight * scale
-	fieldTop := rowTop + (promptFieldRow*scale-fieldHeight)/2
-	radius := theme.MenuFieldRadius * scale
-	if radius > fieldHeight/2 {
-		radius = fieldHeight / 2
-	}
-	if radius > contentW/2 {
-		radius = contentW / 2
-	}
-	canvas.FillSurfaceRoundRectCorners(contentX, fieldTop, contentW, fieldHeight,
-		radius, radius, radius, radius, theme.MenuElevatedSurface)
-
+	canvas.DrawStringBold(m.faces, contentX, top+14*scale+int32(ascent), fitText(m.faces, prompt.ssid, contentW), withContent(theme.MenuForeground))
+	fieldTop := top + 44*scale
+	fieldHeight := 36 * scale
+	canvas.FillRect(contentX, fieldTop, contentW, fieldHeight, withContent(theme.MenuDivider))
+	canvas.FillRect(contentX+scale, fieldTop+scale, contentW-2*scale, fieldHeight-2*scale, withContent(theme.BarBackground))
+	lockX := contentX + 10*scale
 	fieldBaseline := fieldTop + (fieldHeight+int32(ascent)-int32(descent))/2
-	lock := "\uf023"
-	lockX := contentX + promptFieldInset*scale
-	canvas.DrawString(m.faces, lockX, fieldBaseline, lock,
-		withContent(theme.MenuSecondaryForeground))
-	textX := lockX + int32(m.faces.MeasureString(lock)) + 10*scale
-	textWidth := contentW - (textX - contentX) - (promptEyeBox+2*promptFieldInset+8)*scale
-	if textWidth < 20*scale {
-		textWidth = 20 * scale
-	}
+	canvas.DrawString(m.faces, lockX, fieldBaseline, "\uf023", withContent(theme.MenuSecondaryForeground))
+	bulletX := lockX + int32(m.faces.MeasureString("\uf023")) + 8*scale
 	fieldText := prompt.masked
 	if prompt.revealed {
 		fieldText = prompt.plain
 	}
-	fitted := fitText(m.faces, fieldText, textWidth)
-	canvas.DrawStringBold(m.faces, textX, fieldBaseline, fitted,
-		withContent(theme.MenuForeground))
-	cursorX := textX + int32(m.faces.MeasureStringBold(fitted)) + scale
-	canvas.FillRect(cursorX, fieldBaseline-10*scale, scale, 15*scale,
-		withContent(theme.MenuForeground))
-
+	textWidth := contentW - 64*scale
+	if textWidth < 20*scale {
+		textWidth = 20 * scale
+	}
+	canvas.DrawStringBold(m.faces, bulletX, fieldBaseline, fitText(m.faces, fieldText, textWidth), withContent(theme.MenuForeground))
+	cursorX := bulletX + int32(m.faces.MeasureStringBold(fitText(m.faces, fieldText, textWidth))) + scale
+	canvas.FillRect(cursorX, fieldBaseline-10*scale, scale, 14*scale, withContent(theme.MenuForeground))
 	eye := "\uf06e"
 	if prompt.revealed {
 		eye = "\uf070"
 	}
-	eyeSize := promptEyeBox * scale
-	eyeX := contentX + contentW - promptFieldInset*scale - eyeSize
+	eyeSize := 16 * scale
+	eyeX := contentX + contentW - 24*scale
 	eyeY := fieldTop + (fieldHeight-eyeSize)/2
-	face := m.faces
+	eyeBase := eyeY + eyeSize - 3*scale
 	if m.faces.Large != nil {
-		face = &render.FaceSet{Primary: m.faces.Large}
+		large := &render.FaceSet{Primary: m.faces.Large}
+		eyeWidth := int32(large.MeasureString(eye))
+		canvas.DrawString(large, eyeX+(24*scale-eyeWidth)/2, eyeBase, eye, withContent(theme.MenuSecondaryForeground))
+	} else {
+		canvas.DrawString(m.faces, eyeX, eyeBase, eye, withContent(theme.MenuSecondaryForeground))
 	}
-	glyphAscent, glyphDescent, _ := face.Metrics()
-	glyph := string(eye)
-	canvas.DrawString(face, eyeX+(eyeSize-int32(face.MeasureString(glyph)))/2,
-		eyeY+(eyeSize+int32(glyphAscent)-int32(glyphDescent))/2, glyph,
-		withContent(theme.MenuSecondaryForeground))
-
-	actionTop := top + actionOffset*scale
-	actionBaseline := actionTop + (promptActionRow*scale+int32(ascent)-int32(descent))/2
+	if prompt.error != "" {
+		canvas.DrawStringBold(m.faces, contentX, fieldTop+fieldHeight+12*scale+int32(ascent), fitText(m.faces, prompt.error, contentW), withContent(theme.MenuCriticalForeground))
+	}
 	if prompt.connecting {
 		label := "connecting…"
 		width := int32(m.faces.MeasureStringBold(label))
-		canvas.DrawStringBold(m.faces, rightEdge-width, actionBaseline, label,
-			withContent(theme.MenuSecondaryForeground))
-	} else {
-		connect := "connect"
-		connectWidth := int32(m.faces.MeasureStringBold(connect))
-		connectX := rightEdge - connectWidth
-		canvas.DrawStringBold(m.faces, connectX, actionBaseline, connect,
-			withContent(theme.MenuForeground))
-		cancel := "cancel"
-		cancelWidth := int32(m.faces.MeasureStringBold(cancel))
-		canvas.DrawStringBold(m.faces, connectX-promptActionGap*scale-cancelWidth,
-			actionBaseline, cancel, withContent(theme.MenuSecondaryForeground))
+		canvas.DrawStringBold(m.faces, rightEdge-width, fieldTop+fieldHeight+18*scale, label, withContent(theme.MenuSecondaryForeground))
+		return
 	}
+	actionBaseline := fieldTop + fieldHeight + 12*scale + int32(ascent)
 	if prompt.error != "" {
-		errorBaseline := top + (fieldOffset+promptFieldRow+promptErrorGap)*scale +
-			(promptErrorRow*scale+int32(ascent)-int32(descent))/2
-		canvas.DrawStringBold(m.faces, contentX, errorBaseline,
-			fitText(m.faces, prompt.error, contentW),
-			withContent(theme.MenuCriticalForeground))
+		actionBaseline += theme.MenuPromptErrorExtra * scale
 	}
+	connect := "connect"
+	connectWidth := int32(m.faces.MeasureStringBold(connect))
+	connectX := rightEdge - connectWidth
+	canvas.DrawStringBold(m.faces, connectX, actionBaseline, connect, withContent(theme.MenuForeground))
+	cancel := "cancel"
+	cancelWidth := int32(m.faces.MeasureStringBold(cancel))
+	cancelX := connectX - 20*scale - cancelWidth
+	canvas.DrawStringBold(m.faces, cancelX, actionBaseline, cancel, withContent(theme.MenuSecondaryForeground))
+}
+
+// drawConfirm paints the compact confirmation: one question line and a
+// cancel/confirm pair, right-aligned like the prompt actions.
+func (m *Menu) drawConfirm(canvas *render.Canvas, confirmation *confirmDraw, contentX, contentW, rightEdge, top, scale int32, withConfirm func(color.RGBA) color.RGBA) {
+	if confirmation == nil {
+		return
+	}
+	ascent, descent, _ := m.faces.Metrics()
+	questionTop := top + confirmPadding*scale
+	questionBaseline := questionTop + (confirmQuestionRow*scale+int32(ascent)-int32(descent))/2
+	canvas.DrawStringBold(m.faces, contentX, questionBaseline,
+		fitText(m.faces, confirmation.question, contentW), withConfirm(theme.MenuForeground))
+	actionTop := questionTop + (confirmQuestionRow+confirmGap)*scale
+	actionBaseline := actionTop + (confirmActionRow*scale+int32(ascent)-int32(descent))/2
+	label := confirmation.label
+	labelWidth := int32(m.faces.MeasureStringBold(label))
+	canvas.DrawStringBold(m.faces, rightEdge-labelWidth, actionBaseline, label,
+		withConfirm(theme.MenuForeground))
+	cancel := "cancel"
+	cancelWidth := int32(m.faces.MeasureStringBold(cancel))
+	canvas.DrawStringBold(m.faces, rightEdge-labelWidth-theme.MenuActionGap*3*scale-cancelWidth,
+		actionBaseline, cancel, withConfirm(theme.MenuSecondaryForeground))
 }
 
 // drawPromptRow paints the inline password field directly under its network
+
 // row. The rest of the list stays visible.
 func (m *Menu) drawPromptRow(canvas *render.Canvas, prompt *promptDraw, top, rowHeight, contentX, contentW, rightEdge, scale int32, ascent, descent int, withContent func(color.RGBA) color.RGBA) {
 	if prompt == nil {
 		return
 	}
 	indent := 18 * scale
-	canvas.FillRect(contentX, top, 2*scale, rowHeight, theme.MenuDivider)
+	canvas.FillRect(contentX, top, 2*scale, rowHeight, withContent(theme.MenuDivider))
 	if rowHeight < 16*scale {
 		return
 	}
@@ -2479,8 +2756,8 @@ func (m *Menu) drawPromptRow(canvas *render.Canvas, prompt *promptDraw, top, row
 	if fieldWidth < 40*scale {
 		fieldWidth = 40 * scale
 	}
-	canvas.FillRect(fieldX, fieldTop, fieldWidth, fieldHeight, theme.MenuDivider)
-	canvas.FillSurfaceRect(fieldX+scale, fieldTop+scale, fieldWidth-2*scale, fieldHeight-2*scale, theme.MenuElevatedSurface)
+	canvas.FillRect(fieldX, fieldTop, fieldWidth, fieldHeight, withContent(theme.MenuDivider))
+	canvas.FillRect(fieldX+scale, fieldTop+scale, fieldWidth-2*scale, fieldHeight-2*scale, withContent(theme.BarBackground))
 
 	fieldBaseline := fieldTop + (fieldHeight+int32(ascent)-int32(descent))/2
 	bulletX := fieldX + 10*scale
@@ -2550,7 +2827,6 @@ func fitTextMiddleBy(measure func(string) int, text string, maxWidth int32) stri
 }
 
 func (m *Menu) handleClick(x, y int32, button uint32, _ uint64) {
-	x, y = m.cardPoint(x, y)
 	m.mu.Lock()
 	if m.open && m.prompt != nil && !m.promptContainsLocked(x, y) {
 		m.mu.Unlock()
@@ -2579,23 +2855,6 @@ func (m *Menu) handleClick(x, y int32, button uint32, _ uint64) {
 	m.seekHold = false
 	m.transportPress = -1
 	m.transportID = ""
-	if m.confirm != nil {
-		action := m.confirmActionAtLocked(x, y)
-		onYes := m.confirm.onYes
-		switch action {
-		case "confirm:cancel":
-			m.cancelConfirmLocked()
-		case "confirm:yes":
-			m.cancelConfirmLocked()
-			if onYes != nil {
-				m.mu.Unlock()
-				onYes()
-				return
-			}
-		}
-		m.mu.Unlock()
-		return
-	}
 	if m.prompt != nil {
 		action := m.promptActionAtLocked(x, y)
 		var submit func(string)
@@ -2616,6 +2875,53 @@ func (m *Menu) handleClick(x, y int32, button uint32, _ uint64) {
 		if submit != nil {
 			submit(submitValue)
 		}
+		return
+	}
+	if m.confirm != nil {
+		action := m.confirmActionAtLocked(x, y)
+		var onYes func()
+		switch action {
+		case "confirm:cancel":
+			m.cancelConfirmLocked()
+		case "confirm:yes":
+			onYes = m.confirm.onYes
+			m.cancelConfirmLocked()
+		}
+		m.mu.Unlock()
+		if onYes != nil {
+			onYes()
+		}
+		return
+	}
+	if hit, ok := m.splitAtLocked(x, y); ok {
+		switch hit.zone {
+		case splitZoneName, splitZoneMute:
+			id := hit.column.PickerID
+			if hit.zone == splitZoneMute {
+				id = hit.column.MuteID
+			}
+			handler := m.onSelect
+			m.mu.Unlock()
+			if handler != nil && id != "" {
+				handler(Item{ID: id, KeepOpen: true})
+			}
+			return
+		case splitZoneTrack:
+			percent := hit.percent
+			m.setSplitLevelLocked(hit.index, hit.side, percent)
+			m.levelDrag = true
+			m.splitDrag = true
+			m.splitRow = hit.index
+			m.splitSide = hit.side
+			m.splitLevelID = hit.column.LevelID
+			id, handler := hit.column.LevelID, m.onLevel
+			m.mu.Unlock()
+			if handler != nil {
+				handler(id, percent)
+			}
+			return
+		}
+		m.mu.Unlock()
 		return
 	}
 	item, ok := m.itemAtLocked(x, y)
@@ -2703,13 +3009,13 @@ func (m *Menu) handleClick(x, y int32, button uint32, _ uint64) {
 // itemAtLocked maps a surface-local logical point to a row, skipping the header
 // and any part of the surface outside the morphing card.
 func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
-	card := slideRect(m.progressValue(), m.placement.Position, m.cardWidth, m.height)
+	card := m.cardRectLocked()
 	if y < card.y || y >= card.y+card.h {
 		return Item{}, false
 	}
 	cardY := y
 	y -= card.y
-	top := theme.MenuBorderWidth + theme.MenuPadding
+	top := theme.MenuBorderWidth
 	if m.header.Title != "" {
 		if m.header.Switch && m.header.ActionID != "" {
 			switchWidth, switchHeight := int32(36), int32(20)
@@ -2791,7 +3097,7 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 		}
 		if item.Slider {
 			percentWidth := m.trailingWidth(item)
-			muteX, trackX, trackWidth := sliderTrackX(m.cardWidth, percentWidth, m.iconColumn, sliderIndent(item))
+			muteX, trackX, trackWidth := sliderTrackX(m.cardWidth, percentWidth, m.iconColumn)
 			if x >= card.x+muteX && x < card.x+muteX+m.iconColumn && item.ActionID != "" {
 				return Item{ID: item.ActionID, KeepOpen: true, Disabled: item.Disabled}, true
 			}
@@ -2805,17 +3111,35 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 			}
 			return Item{}, false
 		}
+		if item.TitleRow && item.ActionID != "" {
+			switchWidth, switchHeight := int32(36), int32(20)
+			switchX := m.cardWidth - theme.MenuTextIndent - switchWidth
+			switchY := top + (itemHeight(item)-switchHeight)/2
+			if x >= card.x+switchX && x < card.x+switchX+switchWidth && cardY >= card.y+switchY && cardY < card.y+switchY+switchHeight {
+				return Item{ID: item.ActionID, KeepOpen: true}, true
+			}
+			return Item{}, false
+		}
+		if item.TitleRow && item.ActionID != "" {
+			switchWidth, switchHeight := int32(36), int32(20)
+			switchX := m.cardWidth - theme.MenuTextIndent - switchWidth
+			switchY := top + (itemHeight(item)-switchHeight)/2
+			if x >= card.x+switchX && x < card.x+switchX+switchWidth && cardY >= card.y+switchY && cardY < card.y+switchY+switchHeight {
+				return Item{ID: item.ActionID, KeepOpen: true}, true
+			}
+			return Item{}, false
+		}
 		if item.Inset && item.ActionID != "" {
 			buttonSize := int32(28)
-			primaryX := m.cardWidth - theme.MenuTextIndent - buttonSize
-			secondX := primaryX - buttonSize - theme.MenuActionGap
-			buttonTop := top + (itemHeight(item)-buttonSize)/2
-			if cardY >= card.y+buttonTop && cardY < card.y+buttonTop+buttonSize {
-				if item.ActionID2 != "" && x >= card.x+secondX && x < card.x+secondX+buttonSize {
+			buttonX := m.cardWidth - theme.MenuTextIndent - buttonSize
+			buttonY := top + (itemHeight(item)-buttonSize)/2
+			if x >= card.x+buttonX && x < card.x+buttonX+buttonSize && cardY >= card.y+buttonY && cardY < card.y+buttonY+buttonSize {
+				return Item{ID: item.ActionID, Label: item.ActionLabel}, true
+			}
+			if item.ActionID2 != "" {
+				secondX := buttonX - buttonSize - theme.MenuActionGap
+				if x >= card.x+secondX && x < card.x+secondX+buttonSize && cardY >= card.y+buttonY && cardY < card.y+buttonY+buttonSize {
 					return Item{ID: item.ActionID2}, true
-				}
-				if x >= card.x+primaryX && x < card.x+primaryX+buttonSize {
-					return Item{ID: item.ActionID}, true
 				}
 			}
 		}
@@ -2850,12 +3174,12 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 
 // hoverIndexAtLocked is the row under the pointer, or -1 for a non-row area.
 func (m *Menu) hoverIndexAtLocked(x, y int32) int32 {
-	card := slideRect(m.progressValue(), m.placement.Position, m.cardWidth, m.height)
+	card := m.cardRectLocked()
 	if y < card.y || y >= card.y+card.h {
 		return -1
 	}
 	y -= card.y
-	top := theme.MenuBorderWidth + theme.MenuPadding
+	top := theme.MenuBorderWidth
 	if m.header.Title != "" {
 		if m.header.Switch {
 			top += theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
@@ -2907,7 +3231,6 @@ func (m *Menu) hoverIndexAtLocked(x, y int32) int32 {
 }
 
 func (m *Menu) handleHover(x, y int32, inside bool) {
-	x, y = m.cardPoint(x, y)
 	m.mu.Lock()
 	if !m.open || m.prompt != nil {
 		m.mu.Unlock()
@@ -2917,12 +3240,19 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 	index := int32(-1)
 	transportHover := int32(-1)
 	cornerHover := false
+	splitHover := -1
 	if inside && !action {
 		index = m.hoverIndexAtLocked(x, y)
 		transportHover = m.transportHoverAtLocked(x, y)
 		cornerHover = m.cornerHoverAtLocked(x, y)
+		if hit, ok := m.splitAtLocked(x, y); ok {
+			index = hit.index
+			if hit.zone == splitZoneName {
+				splitHover = hit.side
+			}
+		}
 	}
-	if index == m.hover && action == m.actionHover && transportHover == m.transportHover && cornerHover == m.cornerHover {
+	if index == m.hover && action == m.actionHover && transportHover == m.transportHover && cornerHover == m.cornerHover && splitHover == m.splitHover {
 		m.mu.Unlock()
 		return
 	}
@@ -2930,6 +3260,7 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 	m.actionHover = action
 	m.transportHover = transportHover
 	m.cornerHover = cornerHover
+	m.splitHover = splitHover
 	m.publishDrawStateLocked()
 	if m.popup != nil {
 		m.popup.Invalidate()
@@ -2956,12 +3287,12 @@ func (m *Menu) cornerHoverAtLocked(x, y int32) bool {
 // actionHoverAtLocked reports whether the pointer is over the current block's
 // 28x28 disconnect button.
 func (m *Menu) actionHoverAtLocked(x, y int32) bool {
-	card := slideRect(m.progressValue(), m.placement.Position, m.cardWidth, m.height)
+	card := m.cardRectLocked()
 	if y < card.y || y >= card.y+card.h {
 		return false
 	}
 	relativeY := y - card.y
-	top := theme.MenuBorderWidth + theme.MenuPadding
+	top := theme.MenuBorderWidth
 	if m.header.Title != "" {
 		top += theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
 	}
@@ -2971,14 +3302,16 @@ func (m *Menu) actionHoverAtLocked(x, y int32) bool {
 		if item.Inset && item.ActionID != "" {
 			buttonSize := int32(28)
 			buttonX := m.cardWidth - theme.MenuTextIndent - buttonSize
-			secondX := buttonX - buttonSize - theme.MenuActionGap
 			buttonY := top + (height-buttonSize)/2
 			if relativeY >= buttonY && relativeY < buttonY+buttonSize {
 				if x >= card.x+buttonX && x < card.x+buttonX+buttonSize {
 					return true
 				}
-				if item.ActionID2 != "" && x >= card.x+secondX && x < card.x+secondX+buttonSize {
-					return true
+				if item.ActionID2 != "" {
+					secondX := buttonX - buttonSize - theme.MenuActionGap
+					if x >= card.x+secondX && x < card.x+secondX+buttonSize {
+						return true
+					}
 				}
 			}
 		}
@@ -2987,35 +3320,34 @@ func (m *Menu) actionHoverAtLocked(x, y int32) bool {
 	return false
 }
 
-// promptActionAtLocked maps a click to the compact prompt's actions: the
-// reveal button inside the field, and the cancel/connect pair. The gap between
-// the two actions still picks the nearer one instead of doing nothing.
+// promptActionAtLocked maps a click to the compact prompt's actions. The
+// whole action row is split in half, so a click in the visual gap still picks
+// the nearer action instead of doing nothing.
 func (m *Menu) promptActionAtLocked(x, y int32) string {
 	if m.prompt == nil || m.prompt.connecting {
 		return ""
 	}
-	cardHeight := promptCardHeight(m.prompt.error != "")
 	promptTop := int32(0)
 	if m.placement.Position == theme.BarBottom {
-		promptTop = m.height - cardHeight
+		promptTop = m.height - promptCardHeight(m.prompt != nil && m.prompt.error != "")
 	}
-	fieldOffset, _, actionOffset, _ := promptLayout(m.prompt.error != "")
-	fieldTop := promptTop + theme.MenuBorderWidth + fieldOffset
-	if y >= fieldTop && y < fieldTop+promptFieldRow {
-		eyeLeft := m.cardWidth - theme.MenuTextIndent - promptFieldInset - promptEyeBox
-		if x >= eyeLeft && x < eyeLeft+promptEyeBox {
-			return "prompt:reveal"
-		}
+	fieldTop := promptTop + 44
+	fieldHeight := int32(36)
+	if x >= m.cardWidth-theme.MenuTextIndent-24 && x <= m.cardWidth-theme.MenuTextIndent && y >= fieldTop && y < fieldTop+fieldHeight {
+		return "prompt:reveal"
 	}
-	actionTop := promptTop + theme.MenuBorderWidth + actionOffset
-	if y < actionTop || y >= actionTop+promptActionRow {
+	actionTop := promptTop + 44 + 36 + 12
+	if m.prompt.error != "" {
+		actionTop += theme.MenuPromptErrorExtra
+	}
+	if y < actionTop-4 || y >= actionTop+24 {
 		return ""
 	}
 	connectWidth := int32(m.faces.MeasureStringBold("connect")) / m.scale
 	connectRight := m.cardWidth - theme.MenuTextIndent + 8
 	connectLeft := connectRight - connectWidth
 	cancelWidth := int32(m.faces.MeasureStringBold("cancel")) / m.scale
-	cancelRight := connectLeft - promptActionGap
+	cancelRight := connectLeft - 20
 	cancelLeft := cancelRight - cancelWidth
 	midpoint := (cancelRight + connectLeft) / 2
 	if x >= cancelLeft-10 && x < midpoint {
@@ -3031,7 +3363,6 @@ func (m *Menu) promptActionAtLocked(x, y int32) string {
 // pointer grab keeps delivering motion outside the card, so the level clamps at
 // 0 and 100 instead of stopping at the card edge.
 func (m *Menu) handleLevelDrag(x, _ int32, _ uint64) {
-	x, _ = m.cardPoint(x, 0)
 	m.mu.Lock()
 	if !m.open {
 		m.mu.Unlock()
@@ -3049,6 +3380,29 @@ func (m *Menu) handleLevelDrag(x, _ int32, _ uint64) {
 		m.mu.Unlock()
 		if popup != nil {
 			popup.Invalidate()
+		}
+		return
+	}
+	if m.splitDrag {
+		if m.splitRow < 0 || int(m.splitRow) >= len(m.items) {
+			m.splitDrag = false
+			m.mu.Unlock()
+			return
+		}
+		percent := m.splitPercentAtLocked(m.splitRow, m.splitSide, x)
+		column := m.items[m.splitRow].Left
+		if m.splitSide == 1 {
+			column = m.items[m.splitRow].Right
+		}
+		if column.Level == percent {
+			m.mu.Unlock()
+			return
+		}
+		m.setSplitLevelLocked(m.splitRow, m.splitSide, percent)
+		id, handler := m.splitLevelID, m.onLevel
+		m.mu.Unlock()
+		if handler != nil {
+			handler(id, percent)
 		}
 		return
 	}
@@ -3077,7 +3431,6 @@ func (m *Menu) handleLevelRelease(x, y int32, button uint32, _ uint64) {
 	if button != wl.BtnLeft {
 		return
 	}
-	x, y = m.cardPoint(x, y)
 	m.mu.Lock()
 	if !m.open {
 		m.mu.Unlock()
@@ -3117,6 +3470,12 @@ func (m *Menu) handleLevelRelease(x, y int32, button uint32, _ uint64) {
 		}
 		return
 	}
+	if m.splitDrag {
+		m.splitDrag = false
+		m.levelDrag = false
+		m.mu.Unlock()
+		return
+	}
 	if !m.levelDrag || m.levelRow < 0 || int(m.levelRow) >= len(m.items) {
 		m.mu.Unlock()
 		return
@@ -3139,6 +3498,7 @@ func (m *Menu) handleLevelRelease(x, y int32, button uint32, _ uint64) {
 func (m *Menu) handleLevelCancel(uint64) {
 	m.mu.Lock()
 	m.levelDrag = false
+	m.splitDrag = false
 	m.seekDrag = false
 	m.seekHold = false
 	m.seekDraw.Store(nil)
@@ -3171,13 +3531,45 @@ func (m *Menu) levelAtRowLocked(row int32, x int32) int {
 		return 0
 	}
 	percentWidth := m.trailingWidth(m.items[row])
-	_, trackX, trackWidth := sliderTrackX(m.cardWidth, percentWidth, m.iconColumn, sliderIndent(m.items[row]))
-	card := slideRect(m.progressValue(), m.placement.Position, m.cardWidth, m.height)
+	_, trackX, trackWidth := sliderTrackX(m.cardWidth, percentWidth, m.iconColumn)
+	card := m.cardRectLocked()
 	return levelFromX(x, card.x+trackX, trackWidth)
 }
 
+// splitPercentAtLocked maps an x to a percentage inside one Split column.
+func (m *Menu) splitPercentAtLocked(index int32, side int, x int32) int {
+	if index < 0 || int(index) >= len(m.items) {
+		return 0
+	}
+	card := m.cardRectLocked()
+	scale := m.scale
+	padX := theme.MenuPanelPadX * scale
+	gap := theme.MenuPanelGap * scale
+	contentW := card.w - 2*theme.MenuTextIndent*scale
+	panelW := (contentW - gap) / 2
+	x0 := card.x + theme.MenuTextIndent*scale
+	if side == 1 {
+		x0 += panelW + gap
+	}
+	innerX := x0 + padX
+	innerW := panelW - 2*padX
+	column := m.items[index].Left
+	if side == 1 {
+		column = m.items[index].Right
+	}
+	percentW := int32(0)
+	if column.Percent != "" {
+		percentW = int32(m.faces.MeasureStringBold(column.Percent))
+	}
+	trackX := innerX + theme.MenuIconColumn*scale + theme.MenuIconGap*scale
+	trackW := innerX + innerW - percentW - theme.MenuIconGap*scale - trackX
+	if trackW < scale {
+		trackW = scale
+	}
+	return levelFromX(x, trackX, trackW)
+}
+
 func (m *Menu) handleScroll(x, y int32, notches int) {
-	x, y = m.cardPoint(x, y)
 	m.mu.Lock()
 	if !m.open || notches == 0 {
 		m.mu.Unlock()
@@ -3201,12 +3593,12 @@ func (m *Menu) handleScroll(x, y int32, notches int) {
 // rowAtLocked is the row under a surface-local y, ignoring x. Slider rows use it
 // so a wheel notch anywhere on the row steps that device instead of scrolling.
 func (m *Menu) rowAtLocked(y int32) (Item, bool) {
-	card := slideRect(m.progressValue(), m.placement.Position, m.cardWidth, m.height)
+	card := m.cardRectLocked()
 	if y < card.y || y >= card.y+card.h {
 		return Item{}, false
 	}
 	y -= card.y
-	top := theme.MenuBorderWidth + theme.MenuPadding
+	top := theme.MenuBorderWidth
 	if m.header.Title != "" {
 		top += theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
 	}
@@ -3248,34 +3640,62 @@ func (m *Menu) confirmContainsLocked(x, y int32) bool {
 	return x >= 0 && x < m.cardWidth && y >= top && y < top+height
 }
 
+// confirmActionAtLocked maps a click to the confirmation's two actions.
+func (m *Menu) confirmActionAtLocked(x, y int32) string {
+	if m.confirm == nil {
+		return ""
+	}
+	cardHeight := confirmCardHeight()
+	top := int32(0)
+	if m.placement.Position == theme.BarBottom {
+		top = m.height - cardHeight
+	}
+	actionTop := top + theme.MenuBorderWidth + confirmPadding + confirmQuestionRow + confirmGap
+	if y < actionTop || y >= actionTop+confirmActionRow {
+		return ""
+	}
+	labelWidth := int32(m.faces.MeasureStringBold(m.confirm.label)) / m.scale
+	labelRight := m.cardWidth - theme.MenuTextIndent + 8
+	labelLeft := labelRight - labelWidth
+	cancelWidth := int32(m.faces.MeasureStringBold("cancel")) / m.scale
+	cancelRight := labelLeft - theme.MenuActionGap*3
+	cancelLeft := cancelRight - cancelWidth
+	midpoint := (cancelRight + labelLeft) / 2
+	if x >= cancelLeft-10 && x < midpoint {
+		return "confirm:cancel"
+	}
+	if x >= midpoint && x <= labelRight {
+		return "confirm:yes"
+	}
+	return ""
+}
+
 func (m *Menu) promptContainsLocked(x, y int32) bool {
 	if m.prompt == nil {
 		return false
 	}
-	height := promptCardHeight(m.prompt.error != "")
 	top := int32(0)
 	if m.placement.Position == theme.BarBottom {
-		top = m.height - height
+		top = m.height - promptCardHeight(m.prompt != nil && m.prompt.error != "")
 	}
-	return x >= 0 && x < m.cardWidth && y >= top && y < top+height
+	return x >= 0 && x < m.cardWidth && y >= top && y < top+promptCardHeight(m.prompt != nil && m.prompt.error != "")
 }
 
 func (m *Menu) handleKey(event wl.KeyEvent) {
 	m.mu.Lock()
 	if m.confirm != nil {
-		onYes := m.confirm.onYes
+		var onYes func()
 		switch event.Key {
 		case wl.KeyEscape:
 			m.cancelConfirmLocked()
 		case wl.KeyEnter:
+			onYes = m.confirm.onYes
 			m.cancelConfirmLocked()
-			if onYes != nil {
-				m.mu.Unlock()
-				onYes()
-				return
-			}
 		}
 		m.mu.Unlock()
+		if onYes != nil {
+			onYes()
+		}
 		return
 	}
 	if m.prompt == nil {
@@ -3367,11 +3787,11 @@ func itemHeight(item Item) int32 {
 	if item.Height > 0 {
 		return item.Height
 	}
+	if item.Split {
+		return 2*theme.MenuPanelPadY + theme.MenuSplitLabelHeight + theme.MenuSplitNameHeight + theme.MenuSplitLevelHeight
+	}
 	if item.Separator {
 		return theme.MenuSeparatorHeight
-	}
-	if item.Section {
-		return theme.MenuSectionHeight
 	}
 	if item.Detail != "" {
 		return theme.MenuDetailRowHeight
@@ -3397,11 +3817,6 @@ func itemToggleGlyph(item Item) rune {
 	}
 }
 
-// CardHeight reports the settled height of a card from its header and rows.
-// Every card is two 12 px insets plus its rows, so a builder can be tested for
-// symmetric padding without a surface.
-func CardHeight(header Header, items []Item) int32 { return cardHeight(header, items) }
-
 func cardHeight(header Header, items []Item) int32 {
 	height := 2 * theme.MenuPadding
 	if header.Title != "" {
@@ -3414,15 +3829,10 @@ func cardHeight(header Header, items []Item) int32 {
 }
 
 // clampedCardHeight keeps a long list on screen and caps it at the menu's own
-// maximum; body rows past the cap scroll. A capped card snaps to a whole number
-// of rows, so the bottom inset stays 12 px instead of ending mid-row.
+// maximum; body rows past the cap scroll.
 func (m *Menu) clampedCardHeightLocked(header Header, items []Item) int32 {
 	height := cardHeight(header, items)
 	limit := m.maxHeight
-	if limit <= 0 {
-		// No design cap: the output height decides.
-		limit = height
-	}
 	if m.output != nil {
 		if info := m.output.Snapshot(); info.Height > 0 && m.scale > 0 {
 			if available := info.Height/m.scale - m.placement.Offset() - 8; available > 0 && available < limit {
@@ -3430,29 +3840,10 @@ func (m *Menu) clampedCardHeightLocked(header Header, items []Item) int32 {
 			}
 		}
 	}
-	if height <= limit {
-		return height
-	}
-	headerHeight := int32(0)
-	if header.Title != "" {
-		headerHeight = theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
-	}
-	space := limit - 2*theme.MenuPadding - headerHeight
-	if space <= 0 {
+	if height > limit {
 		return limit
 	}
-	used := int32(0)
-	for _, item := range items {
-		row := itemHeight(item)
-		if used+row > space {
-			break
-		}
-		used += row
-	}
-	if used == 0 {
-		return limit
-	}
-	return 2*theme.MenuPadding + headerHeight + used
+	return height
 }
 
 // pinnedCount is how many leading items stay fixed. The first Section label
@@ -3461,7 +3852,7 @@ func (m *Menu) clampedCardHeightLocked(header Header, items []Item) int32 {
 func pinnedCount(items []Item) int32 {
 	var count int32
 	for _, item := range items {
-		if !item.Pinned && !item.Section {
+		if !item.Pinned {
 			break
 		}
 		count++
@@ -3483,7 +3874,7 @@ func scrollIndicatorVisible(header Header, items []Item, cardHeight int32, settl
 
 // bodyVisibleCount is how many scrollable rows fit after the pinned prefix.
 func bodyVisibleCount(header Header, items []Item, height int32) int32 {
-	space := height - 2*theme.MenuPadding
+	space := height - theme.MenuPadding
 	if header.Title != "" {
 		space -= theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
 	}
@@ -3529,19 +3920,9 @@ type rect struct {
 	x, y, w, h int32
 }
 
-// cardPoint maps a popup-surface point to the card's own frame. During a page
-// tween the surface is the larger of the two page sizes and the card sits at
-// its right and bar-side edges, so the transparent padding is removed here.
-func (m *Menu) cardPoint(x, y int32) (int32, int32) {
-	return x - m.padX.Load(), y - m.padY.Load()
-}
-
-// slideDelta is how far the card is still behind the bar at progress: one card
-// height at the start of the slide, zero when it has settled. The direction is
-// positive for a bottom bar (the card sits lower and rises) and negative for a
-// top bar (it sits higher and drops). A non-zero progress always leaves at least
-// one visible pixel row, so the compositor cannot cull a fully transparent
-// buffer and stall the frame callbacks.
+// slideDelta is the card's bar-normal offset at progress: the full surface
+// height at 0 (fully behind the bar) and 0 at 1 (settled). It is clamped so a
+// first frame still shows one row and keeps the animation frame-synced.
 func slideDelta(progress float64, position theme.BarPosition, height int32) int32 {
 	progress = math.Max(0, math.Min(1, progress))
 	if progress >= 1 || height <= 0 {
@@ -3565,6 +3946,30 @@ func slideDelta(progress float64, position theme.BarPosition, height int32) int3
 // own edge reveals it from the seam outward.
 func slideRect(progress float64, position theme.BarPosition, width, height int32) rect {
 	return rect{x: 0, y: slideDelta(progress, position, height), w: width, h: height}
+}
+
+// cardRectLocked is the card's rectangle in surface-local logical pixels at the
+// current slide progress. The card is always its final size and keeps the
+// surface's right and bar-side anchoring, which can be larger than the card
+// after a page swap.
+func (m *Menu) cardRectLocked() rect {
+	surfaceHeight := m.surfaceH
+	if surfaceHeight < m.height {
+		surfaceHeight = m.height
+	}
+	card := rect{w: m.cardWidth, h: m.height}
+	if pad := m.surfaceW - m.cardWidth; pad > 0 {
+		if m.centered {
+			card.x = pad / 2
+		} else {
+			card.x = pad
+		}
+	}
+	if m.placement.Position == theme.BarBottom {
+		card.y = surfaceHeight - m.height
+	}
+	card.y += slideDelta(m.progressValue(), m.placement.Position, surfaceHeight)
+	return card
 }
 
 // popupLeft aligns the card's right edge with the module's right edge, clamped
@@ -3621,10 +4026,10 @@ func sameItems(a, b []Item) bool {
 // sliderTrackX returns the mute box's left edge and the track's left edge and
 // width for a Slider row, relative to the card's left edge. The drawing and hit
 // testing share it so the glyph, track and percent always agree.
-func sliderTrackX(cardWidth, percentWidth, iconColumn, indent int32) (muteX, trackX, trackWidth int32) {
-	muteX = indent
+func sliderTrackX(cardWidth, percentWidth, iconColumn int32) (muteX, trackX, trackWidth int32) {
+	muteX = theme.MenuTextIndent
 	trackX = muteX + iconColumn + theme.MenuIconGap
-	right := cardWidth - indent - percentWidth
+	right := cardWidth - theme.MenuTextIndent - percentWidth
 	if percentWidth > 0 {
 		right -= theme.MenuIconGap
 	}
@@ -3633,12 +4038,6 @@ func sliderTrackX(cardWidth, percentWidth, iconColumn, indent int32) (muteX, tra
 		trackWidth = 1
 	}
 	return muteX, trackX, trackWidth
-}
-
-// sliderIndent is a slider row's content inset from the card edge: the shared
-// card padding, plus the pane's own padding when the row is boxed.
-func sliderIndent(item Item) int32 {
-	return theme.MenuTextIndent
 }
 
 // progressTrack is the seek track's logical rect: the card's text column, from
@@ -3711,79 +4110,4 @@ func levelFromX(x, left, width int32) int {
 		return 100
 	}
 	return percent
-}
-
-// drawActionIcon paints one 28 px action box's 16 px glyph. The box itself has
-// no fill: hover brightens only the glyph.
-func (m *Menu) drawActionIcon(canvas *render.Canvas, glyph rune, boxX, boxY, boxSize, scale int32, colour color.RGBA, withContent func(color.RGBA) color.RGBA) {
-	if glyph == 0 {
-		return
-	}
-	iconSize := 16 * scale
-	iconX := boxX + (boxSize-iconSize)/2
-	iconY := boxY + (boxSize-iconSize)/2
-	iconBase := iconY + iconSize - 3*scale
-	if m.faces.Large != nil {
-		large := &render.FaceSet{Primary: m.faces.Large}
-		iconWidth := int32(large.MeasureString(string(glyph)))
-		canvas.DrawString(large, iconX+(iconSize-iconWidth)/2, iconBase, string(glyph), withContent(colour))
-		return
-	}
-	iconWidth := int32(m.faces.MeasureString(string(glyph)))
-	canvas.DrawString(m.faces, iconX+(iconSize-iconWidth)/2, iconBase, string(glyph), withContent(colour))
-}
-
-// drawConfirm paints the compact confirmation: one question line and a
-// cancel/confirm pair, right-aligned like the prompt's actions.
-func (m *Menu) drawConfirm(canvas *render.Canvas, confirmation *confirmDraw, card rect, contentX, contentW, rightEdge, top, scale int32, withContent func(color.RGBA) color.RGBA) {
-	if confirmation == nil {
-		return
-	}
-	ascent, descent, _ := m.faces.Metrics()
-	questionTop := top + confirmPadding*scale
-	questionBaseline := questionTop + (confirmQuestionRow*scale+int32(ascent)-int32(descent))/2
-	canvas.DrawStringBold(m.faces, contentX, questionBaseline,
-		fitText(m.faces, confirmation.question, contentW), withContent(theme.MenuForeground))
-
-	actionTop := questionTop + (confirmQuestionRow+confirmGap)*scale
-	actionBaseline := actionTop + (confirmActionRow*scale+int32(ascent)-int32(descent))/2
-	label := confirmation.label
-	labelWidth := int32(m.faces.MeasureStringBold(label))
-	canvas.DrawStringBold(m.faces, rightEdge-labelWidth, actionBaseline, label,
-		withContent(theme.MenuForeground))
-	cancel := "cancel"
-	cancelWidth := int32(m.faces.MeasureStringBold(cancel))
-	canvas.DrawStringBold(m.faces, rightEdge-labelWidth-promptActionGap*scale-cancelWidth,
-		actionBaseline, cancel, withContent(theme.MenuSecondaryForeground))
-}
-
-// confirmActionAtLocked maps a click to the confirmation's two actions: the
-// row is split at the midpoint between them.
-func (m *Menu) confirmActionAtLocked(x, y int32) string {
-	if m.confirm == nil {
-		return ""
-	}
-	cardHeight := confirmCardHeight()
-	promptTop := int32(0)
-	if m.placement.Position == theme.BarBottom {
-		promptTop = m.height - cardHeight
-	}
-	actionTop := promptTop + theme.MenuBorderWidth + confirmPadding + confirmQuestionRow + confirmGap
-	if y < actionTop || y >= actionTop+confirmActionRow {
-		return ""
-	}
-	labelWidth := int32(m.faces.MeasureStringBold(m.confirm.label)) / m.scale
-	labelRight := m.cardWidth - theme.MenuTextIndent + 8
-	labelLeft := labelRight - labelWidth
-	cancelWidth := int32(m.faces.MeasureStringBold("cancel")) / m.scale
-	cancelRight := labelLeft - promptActionGap
-	cancelLeft := cancelRight - cancelWidth
-	midpoint := (cancelRight + labelLeft) / 2
-	if x >= cancelLeft-10 && x < midpoint {
-		return "confirm:cancel"
-	}
-	if x >= midpoint && x <= labelRight {
-		return "confirm:yes"
-	}
-	return ""
 }

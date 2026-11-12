@@ -1,107 +1,61 @@
 package main
 
 import (
-	"errors"
 	"testing"
 
-	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/network"
 )
 
-// TestWiFiRowsKeepSavedNetworksPromptless: a saved profile activates on click,
-// so its row must not keep the card open for a password. Only a locked network
-// with no compatible profile opens the prompt.
-func TestWiFiRowsKeepSavedNetworksPromptless(t *testing.T) {
+func TestWiFiMenuKeepsTheSingleCardLayout(t *testing.T) {
 	snapshot := network.WiFiSnapshot{
 		Ready:   true,
 		Enabled: true,
 		Networks: []network.WiFiNetwork{
-			{SSID: "home", Security: "wpa2", APPath: "/ap/1", Strength: 80, Known: true, SavedPath: "/settings/1"},
-			{SSID: "other", Security: "wpa2", APPath: "/ap/2", Strength: 60},
-			{SSID: "cafe", Security: "open", APPath: "/ap/3", Strength: 40},
-		},
-	}
-	_, items := wifiMenuItems(snapshot)
-	byID := make(map[string]menu.Item, len(items))
-	for _, item := range items {
-		byID[item.ID] = item
-	}
-	if row, ok := byID["/ap/1"]; !ok || row.KeepOpen {
-		t.Fatalf("saved network row = %+v, want KeepOpen false", row)
-	}
-	if row := byID["/ap/2"]; !row.KeepOpen {
-		t.Fatal("an unsaved locked network must keep the card open for the prompt")
-	}
-	if row := byID["/ap/3"]; row.KeepOpen {
-		t.Fatal("an open network must activate without the prompt")
-	}
-}
-
-// TestWiFiCurrentBlockIsPinnedNotListed: the connected network is the pinned
-// block and never repeats in the list, so a click on it can only be a no-op.
-func TestWiFiCurrentBlockIsPinnedNotListed(t *testing.T) {
-	snapshot := network.WiFiSnapshot{
-		Ready:   true,
-		Enabled: true,
-		Current: "home",
-		Networks: []network.WiFiNetwork{
-			{SSID: "home", Security: "wpa2", APPath: "/ap/1", Strength: 80, Known: true, Active: true, IP: "192.168.1.8"},
-			{SSID: "other", Security: "wpa2", APPath: "/ap/2", Strength: 60},
+			{SSID: "Home", Active: true, IP: "192.168.1.8", Frequency: 5180, Strength: 75, SavedPath: "/profile/home", APPath: "/ap/home"},
+			{SSID: "Saved", Known: true, SavedPath: "/profile/saved", Frequency: 2412, Strength: 60, APPath: "/ap/saved"},
+			{SSID: "Open", Frequency: 2412, Strength: 50, APPath: "/ap/open"},
 		},
 	}
 	header, items := wifiMenuItems(snapshot)
-	if header.Title != "wifi" || !header.Switch {
-		t.Fatalf("header = %+v, want the wifi title and toggle", header)
+	if header.Title != "wifi" || !header.Switch || !header.SwitchOn || header.Icon != '\uf1eb' {
+		t.Fatalf("header = %+v", header)
 	}
-	if !items[0].Pinned || !items[0].Current || items[0].ID != "/ap/1" {
-		t.Fatalf("first row = %+v, want the pinned current block", items[0])
+	current := items[0]
+	if !current.Inset || !current.Current || !current.Pinned || current.Height != 54 {
+		t.Fatalf("current row = %+v", current)
 	}
-	activeRows := 0
-	for _, item := range items {
-		if item.ID == "/ap/1" && !item.Pinned {
-			activeRows++
+	if current.Label != "Home" || current.Detail != "192.168.1.8 · 5 GHz · 75%" {
+		t.Fatalf("current detail = %q", current.Detail)
+	}
+	if current.ActionID != network.WiFiDisconnectID || current.ActionID2 != network.WiFiForgetID {
+		t.Fatalf("current actions = %+v", current)
+	}
+	if !items[1].Spacer || items[1].Height != 8 {
+		t.Fatalf("current gap = %+v", items[1])
+	}
+	// The current row is not repeated; rows follow directly after the gap.
+	for _, item := range items[2:] {
+		if item.Panel != "" || item.Section || item.StartsPanel {
+			t.Fatalf("list row still uses soft-panel layout: %+v", item)
+		}
+		if item.ID == "/ap/home" {
+			t.Fatal("the current network was repeated in the list")
 		}
 	}
-	if activeRows != 0 {
-		t.Fatal("the current network must not repeat in the list")
+	if len(items) != 4 {
+		t.Fatalf("rows = %d: %+v", len(items), items)
 	}
 }
 
-func TestWiFiActivationMessage(t *testing.T) {
-	if got := wifiActivationMessage(network.ErrWrongPassword); got != "wrong password" {
-		t.Fatalf("secret failure message = %q", got)
+func TestWiFiForgetOnlyForSavedProfile(t *testing.T) {
+	snapshot := network.WiFiSnapshot{
+		Ready: true,
+		Networks: []network.WiFiNetwork{
+			{SSID: "Open", Active: true, APPath: "/ap/open"},
+		},
 	}
-	if got := wifiActivationMessage(errors.New("device gone")); got != "could not connect" {
-		t.Fatalf("generic failure message = %q", got)
-	}
-}
-
-// TestWiFiCurrentBlockOffersForgetOnlyWhenSaved: the current block always has
-// the power action and gains the trash action only with a stored profile.
-func TestWiFiCurrentBlockOffersForgetOnlyWhenSaved(t *testing.T) {
-	saved := network.WiFiSnapshot{
-		Ready: true, Enabled: true,
-		Networks: []network.WiFiNetwork{{
-			SSID: "home", Security: "wpa2", APPath: "/ap/1", Strength: 80,
-			Known: true, Active: true, SavedPath: "/settings/1",
-		}},
-	}
-	_, items := wifiMenuItems(saved)
-	if items[0].ActionID != network.WiFiDisconnectID || items[0].ActionIcon != '\uf011' {
-		t.Fatalf("disconnect action = %+v", items[0])
-	}
-	if items[0].ActionID2 != network.WiFiForgetID || items[0].ActionIcon2 != network.WiFiForgetIcon {
-		t.Fatalf("forget action = %+v, want the trash icon", items[0])
-	}
-
-	unsaved := network.WiFiSnapshot{
-		Ready: true, Enabled: true,
-		Networks: []network.WiFiNetwork{{
-			SSID: "home", Security: "wpa2", APPath: "/ap/1", Strength: 80, Active: true,
-		}},
-	}
-	_, items = wifiMenuItems(unsaved)
-	if items[0].ActionID2 != "" || items[0].ActionIcon2 != 0 {
-		t.Fatalf("forget offered without a saved profile: %+v", items[0])
+	_, items := wifiMenuItems(snapshot)
+	if items[0].ActionID2 != "" {
+		t.Fatal("an unsaved current network must not offer forget")
 	}
 }

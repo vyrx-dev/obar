@@ -87,6 +87,9 @@ func TestMediaCardRowsCarryTrackAndControls(t *testing.T) {
 	position := mediaPosition{position: 90 * time.Second, length: 4*time.Minute + 30*time.Second, known: true}
 	_, items := mediaCard{media: control}.build(position, cover, time.Now())
 
+	if items[0].Height != theme.MediaMenuTopPadding || !items[0].Spacer {
+		t.Fatalf("top gap = %+v", items[0])
+	}
 	track := items[1]
 	if !track.Track || track.Label != "in the pool" || track.Detail != "kensuke ushio" ||
 		track.Album != "the pool" || track.Art != cover || track.ArtSize != theme.MediaArtSize {

@@ -152,10 +152,8 @@ func (c mediaCard) build(position mediaPosition, art *image.NRGBA, now time.Time
 		title = artists
 		artists = ""
 	}
-	// The media card keeps a 20 px inset on both sides: the shared 12 px plus
-	// one 8 px spacer at each end.
 	items := []menu.Item{
-		{ID: "media:gap:top", Spacer: true, Height: 8},
+		{ID: "media:gap:top", Spacer: true, Height: theme.MediaMenuTopPadding},
 		{
 			ID:         mediaTitleID,
 			Track:      true,
@@ -196,7 +194,7 @@ func (c mediaCard) build(position mediaPosition, art *image.NRGBA, now time.Time
 		NextID:        mediaNextID,
 		Height:        theme.MediaMenuTransportRow,
 	})
-	items = append(items, menu.Item{ID: "media:gap:bottom", Spacer: true, Height: 8})
+	items = append(items, menu.Item{ID: "media:gap:bottom", Spacer: true, Height: theme.MediaMenuBottomPadding})
 	return menu.Header{}, items
 }
 
@@ -212,9 +210,10 @@ func mediaTrackChanged(previous, current mpris.NowPlaying) bool {
 // row per displayable player, with the player the bar currently shows marked.
 // Paused players are included; selecting a row only changes what is displayed.
 func mediaPlayerRows(players []mpris.Player) []menu.Item {
-	// The back chevron is icon-only; the whole 36 px row is the hit box.
+	// The back chevron is icon-only; the whole 36 px row is the hit box. The
+	// 10.4b pass will bring this pattern to the audio device pickers.
 	items := []menu.Item{
-		{ID: mediaBackID, Icon: mediaBackIcon, LargeIcon: true, Height: theme.MenuBackRowHeight, KeepOpen: true, NoFill: true},
+		{ID: mediaBackID, Icon: mediaBackIcon, LargeIcon: true, Height: theme.VolumePickerRowHeight, KeepOpen: true},
 	}
 	if len(players) == 0 {
 		return append(items, menu.Item{

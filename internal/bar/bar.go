@@ -65,10 +65,6 @@ type Bar struct {
 	moduleBox    atomic.Int64
 	trayHits     atomic.Pointer[[]tray.Hit]
 
-	// surfaceAlpha is the shared 0.8/1.0 plate tone. It is atomic because a
-	// repaint can run on the dispatch goroutine while the main loop toggles it.
-	surfaceAlpha atomic.Uint32
-
 	// Drag previews are created on the first drag and reused. They are 28 px
 	// layer-top strips with an empty input region, so the bar keeps the pointer
 	// grab and the compositor places them with the bar's own exclusive zones.
@@ -143,37 +139,6 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 
 // Invalidate requests a repaint of this bar.
 func (b *Bar) Invalidate() { b.surface.Invalidate() }
-
-// SetSurfaceAlpha sets the plate tone shared with every menu card. Text, icons
-// and the workspace block stay opaque; 1.0 is the opaque default.
-func (b *Bar) SetSurfaceAlpha(alpha float64) {
-	if alpha >= 1 {
-		b.surfaceAlpha.Store(0)
-	} else {
-		level := int32(alpha*255 + 0.5)
-		if level < 1 {
-			level = 1
-		}
-		if level > 255 {
-			level = 255
-		}
-		b.surfaceAlpha.Store(uint32(level))
-	}
-	if b.surface != nil {
-		b.surface.Invalidate()
-	}
-	for _, preview := range b.dragPreviews {
-		preview.Invalidate()
-	}
-}
-
-func (b *Bar) drawSurfaceAlpha() float64 {
-	alpha := uint8(b.surfaceAlpha.Load())
-	if alpha == 0 {
-		return 1
-	}
-	return float64(alpha) / 255
-}
 
 // Destroy tears the bar down.
 func (b *Bar) Destroy() {
@@ -280,13 +245,12 @@ func (b *Bar) ensureDragPreview(edge theme.BarPosition) *wl.LayerSurface {
 	}
 	preview.Draw = func(pixels []byte, width, height, stride int32, scale int32) {
 		canvas := &render.Canvas{Pix: pixels, W: width, H: height, Stride: stride}
-		canvas.SetSurfaceAlpha(b.drawSurfaceAlpha())
-		canvas.FillSurface(theme.BarBackground)
+		canvas.Fill(theme.BarBackground)
 		lineY := int32(0)
 		if edge == theme.BarTop {
 			lineY = height - scale
 		}
-		canvas.FillSurfaceRect(0, lineY, width, scale, theme.WorkspaceActiveBackground)
+		canvas.FillRect(0, lineY, width, scale, theme.WorkspaceActiveBackground)
 	}
 	if err := preview.Realize(); err != nil {
 		preview.Destroy()
@@ -449,8 +413,7 @@ func (b *Bar) popupAnchorBox(packed int64) (left, width int32) {
 
 func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	canvas := &render.Canvas{Pix: pixels, W: width, H: height, Stride: stride}
-	canvas.SetSurfaceAlpha(b.drawSurfaceAlpha())
-	canvas.FillSurface(theme.BarBackground)
+	canvas.Fill(theme.BarBackground)
 
 	var workspaces []niri.Workspace
 	if b.outputName == "" {
