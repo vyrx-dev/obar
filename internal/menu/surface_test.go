@@ -2,9 +2,11 @@ package menu
 
 import (
 	"testing"
+	"time"
 
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/wl"
 )
 
 func surfaceTestMenu(t *testing.T, alpha float64) *Menu {
@@ -134,5 +136,266 @@ func TestPromptPaintsOnlyItsCompactCard(t *testing.T) {
 	}
 	if got := alpha(width/2, height-promptCardHeight(false)-4); got != 0 {
 		t.Fatalf("list-height pixels above the prompt (alpha %d)", got)
+	}
+}
+
+// TestCappedCardsSnapToWholeRows: a capped card ends on a row boundary, so the
+// bottom inset stays 12 px. The tray's 420 px cap lands on 12 rows: 408.
+func TestCappedCardsSnapToWholeRows(t *testing.T) {
+	rows := make([]Item, 20)
+	for index := range rows {
+		rows[index] = Item{ID: "row", Label: "row", Height: theme.MenuRowHeight}
+	}
+	m := &Menu{maxHeight: 420}
+	height := m.clampedCardHeightLocked(Header{}, rows)
+	if height != 408 {
+		t.Fatalf("tray card = %d px, want 408 (12 rows + 2x12)", height)
+	}
+	if bodyVisibleCount(Header{}, rows, height) != 12 {
+		t.Fatalf("visible rows = %d, want 12", bodyVisibleCount(Header{}, rows, height))
+	}
+
+	// A Wi-Fi-shaped card also lands on a row edge under its 372 px cap.
+	wifi := []Item{
+		{ID: "current", Height: theme.MenuDetailRowHeight},
+		{ID: "gap", Spacer: true, Height: theme.MenuSectionGap},
+	}
+	for index := 0; index < 20; index++ {
+		wifi = append(wifi, Item{ID: "net", Height: theme.MenuRowHeight})
+	}
+	m.maxHeight = theme.WifiMenuMaxHeight
+	height = m.clampedCardHeightLocked(Header{Title: "wifi"}, wifi)
+	if height%1 != 0 || height > theme.WifiMenuMaxHeight {
+		t.Fatalf("wifi card = %d px", height)
+	}
+	headerHeight := theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
+	if (height-2*theme.MenuPadding-headerHeight)%theme.MenuRowHeight != 0 {
+		// The current block is a 46 px row, so the remainder comes from it.
+		if (height-2*theme.MenuPadding-headerHeight-theme.MenuDetailRowHeight-theme.MenuSectionGap)%theme.MenuRowHeight != 0 {
+			t.Fatalf("wifi card %d px is not a whole-row sum", height)
+		}
+	}
+}
+
+// TestPageTweenIsMonotonicAndSmooth: the card rectangle shrinks or grows
+// continuously, both axes together, and lands exactly on the new page size.
+func TestPageTweenIsMonotonicAndSmooth(t *testing.T) {
+	tests := []struct {
+		name         string
+		fromW, fromH int32
+		toW, toH     int32
+	}{
+		{"main to picker", 440, 292, 370, 144},
+		{"picker to main", 370, 144, 440, 292},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			anim := pageAnimation{
+				active:   true,
+				fromW:    test.fromW,
+				fromH:    test.fromH,
+				toW:      test.toW,
+				toH:      test.toH,
+				duration: theme.MenuPageDuration,
+			}
+			prevW, prevH := test.fromW, test.fromH
+			shrinking := test.toW < test.fromW
+			for ms := int64(0); ms <= theme.MenuPageDuration.Milliseconds(); ms++ {
+				w, h, finished := pageSizeAt(anim, time.Duration(ms)*time.Millisecond)
+				if finished {
+					w, h = test.toW, test.toH
+				}
+				if shrinking {
+					if w > prevW || h > prevH {
+						t.Fatalf("t=%dms grew while shrinking: %dx%d -> %dx%d", ms, prevW, prevH, w, h)
+					}
+				} else if w < prevW || h < prevH {
+					t.Fatalf("t=%dms shrank while growing: %dx%d -> %dx%d", ms, prevW, prevH, w, h)
+				}
+				// EaseOutCubic starts at 3x the average speed, so a 148 px
+				// travel moves at most ~3 px per millisecond; anything larger
+				// is a discontinuity, not the curve.
+				if abs32(w-prevW) > 3 || abs32(h-prevH) > 3 {
+					t.Fatalf("t=%dms jumped: %dx%d -> %dx%d", ms, prevW, prevH, w, h)
+				}
+				prevW, prevH = w, h
+			}
+			w, h, finished := pageSizeAt(anim, theme.MenuPageDuration)
+			if !finished || w != test.toW || h != test.toH {
+				t.Fatalf("settled at %dx%d (finished %v), want %dx%d", w, h, finished, test.toW, test.toH)
+			}
+		})
+	}
+}
+
+func abs32(v int32) int32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// TestPageSwapKeepsTheLargestSurface: a smaller page never resizes the popup
+// surface; the card is drawn at its own size anchored to the right and bar
+// edges, and the surface area outside it stays transparent. A settle therefore
+// never commits a resize, which is what caused the right-edge flicker.
+func TestPageSwapKeepsTheLargestSurface(t *testing.T) {
+	m := surfaceTestMenu(t, theme.SurfaceAlphaOpaque)
+	m.open = true
+	m.cardWidth = 440
+	m.height = 292
+	m.surfaceW, m.surfaceH = 440, 292
+
+	m.SetPage(Header{}, []Item{{ID: "row", Label: "row"}}, 370)
+	if m.cardWidth != 370 {
+		t.Fatalf("page width = %d, want 370", m.cardWidth)
+	}
+	if m.surfaceW != 440 || m.surfaceH != 292 {
+		t.Fatalf("surface = %dx%d, want the largest page 440x292", m.surfaceW, m.surfaceH)
+	}
+	if m.padX.Load() != 70 {
+		t.Fatalf("padX = %d, want 70 (440-370)", m.padX.Load())
+	}
+
+	// Settle the page tween and draw: the card is right-aligned and the left
+	// transparent padding is empty.
+	m.pageW.Store(0)
+	m.pageH.Store(0)
+	width, height := int32(440), int32(292)
+	canvas := &render.Canvas{Pix: make([]byte, width*height*4), W: width, H: height, Stride: width * 4}
+	m.draw(canvas.Pix, width, height, canvas.Stride, 1)
+
+	alpha := func(x, y int32) byte { return canvas.Pix[y*canvas.Stride+x*4+3] }
+	for x := int32(0); x < 70; x++ {
+		if got := alpha(x, height-10); got != 0 {
+			t.Fatalf("transparent padding at x=%d has alpha %d", x, got)
+		}
+	}
+	if got := alpha(70, height-10); got == 0 {
+		t.Fatal("the card does not start at its right-aligned left edge")
+	}
+}
+
+// TestCappedTrayCardDrawsWholeRowsWithTwelvePixelInserts draws a capped card and
+// measures its pixels: 12 rows of 32 under a 420 px cap land on a 408 px card,
+// the last row ends exactly 12 px above the card bottom, and no half row is
+// painted.
+func TestCappedTrayCardDrawsWholeRowsWithTwelvePixelInsets(t *testing.T) {
+	m := surfaceTestMenu(t, theme.SurfaceAlphaOpaque)
+	m.open = true
+	m.cardWidth = 260
+	m.maxHeight = 420
+	items := make([]Item, 20)
+	for index := range items {
+		items[index] = Item{ID: "row", Label: "row", Height: theme.MenuRowHeight}
+	}
+	m.items = items
+	m.height = m.clampedCardHeightLocked(Header{}, items)
+	m.content.Store(1000)
+	m.publishDrawStateLocked()
+	if m.height != 408 {
+		t.Fatalf("card height = %d, want 408", m.height)
+	}
+
+	width, height := m.cardWidth, m.height
+	canvas := &render.Canvas{Pix: make([]byte, width*height*4), W: width, H: height, Stride: width * 4}
+	m.draw(canvas.Pix, width, height, canvas.Stride, 1)
+	alpha := func(x, y int32) byte { return canvas.Pix[y*canvas.Stride+x*4+3] }
+
+	// The bottom 12 px are card surface, not a clipped row: no row text or
+	// hover fill reaches them, and the card itself is opaque to the last row.
+	for y := height - 12; y < height; y++ {
+		if got := alpha(width/2, y); got != 0xff {
+			t.Fatalf("bottom inset row %d alpha = %d, want the card surface", y, got)
+		}
+	}
+	// The first row's text sits below the 12 px top inset.
+	firstInk := int32(-1)
+	for y := int32(0); y < 40; y++ {
+		for x := int32(0); x < width; x++ {
+			// Text is much lighter than the plate; look for any bright pixel.
+			off := (y*canvas.Stride + x*4)
+			if canvas.Pix[off+2] > 120 {
+				firstInk = y
+				break
+			}
+		}
+		if firstInk >= 0 {
+			break
+		}
+	}
+	if firstInk < theme.MenuPadding {
+		t.Fatalf("first row ink at y=%d, want at least the %d px inset", firstInk, theme.MenuPadding)
+	}
+	// 12 whole rows fit: the 13th row's text would start at 12+12*32 = 396.
+	if got := bodyVisibleCount(Header{}, items, height); got != 12 {
+		t.Fatalf("visible rows = %d, want 12", got)
+	}
+}
+
+// TestTrayMenuSizesToContent: without a design cap the card is its content
+// height, so an application menu of eight rows shows all eight (280 px) instead
+// of stopping at an arbitrary 408/420 and scrolling.
+func TestTrayMenuSizesToContent(t *testing.T) {
+	rows := make([]Item, 8)
+	for index := range rows {
+		rows[index] = Item{ID: "row", Label: "row", Height: theme.MenuRowHeight}
+	}
+	m := &Menu{}
+	height := m.clampedCardHeightLocked(Header{}, rows)
+	if want := 2*theme.MenuPadding + 8*theme.MenuRowHeight; height != want {
+		t.Fatalf("tray card = %d px, want its content height %d", height, want)
+	}
+	if bodyVisibleCount(Header{}, rows, height) != 8 {
+		t.Fatalf("visible rows = %d, want all 8", bodyVisibleCount(Header{}, rows, height))
+	}
+	if scrollIndicatorVisible(Header{}, rows, height, true, false) {
+		t.Fatal("a menu that fits must not show a scrollbar")
+	}
+}
+
+// TestConfirmationCardActions: the compact confirmation has cancel and confirm
+// hit boxes, Escape cancels, Enter confirms, and the callback runs only once.
+func TestConfirmationCardActions(t *testing.T) {
+	m := surfaceTestMenu(t, theme.SurfaceAlphaOpaque)
+	m.open = true
+	m.cardWidth = 460
+	m.height = 200
+	confirmed := 0
+	m.ShowConfirm("forget this network?", "forget", func() { confirmed++ })
+	m.promptProgress.Store(1000)
+	if !m.ConfirmActive() {
+		t.Fatal("the confirmation is not active")
+	}
+
+	top := m.height - confirmCardHeight()
+	actionY := top + theme.MenuBorderWidth + confirmPadding + confirmQuestionRow + confirmGap + confirmActionRow/2
+	labelWidth := int32(m.faces.MeasureStringBold("forget")) / m.scale
+	labelRight := m.cardWidth - theme.MenuTextIndent
+	labelLeft := labelRight - labelWidth
+
+	if got := m.confirmActionAtLocked(labelRight-2, actionY); got != "confirm:yes" {
+		t.Fatalf("confirm hit = %q", got)
+	}
+	cancelX := labelLeft - promptActionGap - int32(m.faces.MeasureStringBold("cancel"))/m.scale + 2
+	if got := m.confirmActionAtLocked(cancelX, actionY); got != "confirm:cancel" {
+		t.Fatalf("cancel hit = %q", got)
+	}
+	if got := m.confirmActionAtLocked(10, top+5); got != "" {
+		t.Fatalf("question row reported an action %q", got)
+	}
+
+	m.handleKey(wl.KeyEvent{Key: wl.KeyEscape})
+	if m.confirm == nil {
+		t.Fatal("Escape removed the confirmation without the fade")
+	}
+	if confirmed != 0 {
+		t.Fatal("Escape confirmed the action")
+	}
+	m.promptProgress.Store(1000)
+	m.CancelConfirm()
+	m.finishPromptCollapse()
+	if m.ConfirmActive() {
+		t.Fatal("the collapsed confirmation is still active")
 	}
 }

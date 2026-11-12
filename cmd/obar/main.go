@@ -102,7 +102,7 @@ func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
 			details = append(details, band)
 		}
 		details = append(details, fmt.Sprintf("%d%%", current.Strength))
-		items = append(items, menu.Item{
+		row := menu.Item{
 			ID:         string(current.APPath),
 			Label:      current.SSID,
 			Detail:     strings.Join(details, " · "),
@@ -113,7 +113,14 @@ func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
 			Inset:      true,
 			Current:    true,
 			Pinned:     true,
-		})
+		}
+		if current.SavedPath != "" {
+			// Forget is offered only for a stored profile, and only the icon
+			// button; disconnect stays the separate power action.
+			row.ActionID2 = network.WiFiForgetID
+			row.ActionIcon2 = network.WiFiForgetIcon
+		}
+		items = append(items, row)
 		items = append(items, menu.Item{ID: "gap", Spacer: true, Pinned: true, Height: theme.MenuSectionGap})
 	}
 
@@ -377,6 +384,12 @@ func main() {
 	barScrolls := make(chan barScroll, 8)
 	profilesResults := make(chan profilesResult, 4)
 	profileSet := make(chan string, 4)
+	type wifiForget struct {
+		bar     *bar.Bar
+		network network.WiFiNetwork
+	}
+	wifiForgets := make(chan wifiForget, 4)
+	wifiForgetResults := make(chan error, 4)
 	type wifiUpdate struct {
 		generation uint64
 		snapshot   network.WiFiSnapshot
@@ -680,6 +693,27 @@ func main() {
 					log.Printf("obar: wifi disconnect: %v", err)
 				}
 			}()
+			return
+		}
+		if item.ID == network.WiFiForgetID {
+			for _, candidate := range wifiSnapshot.Networks {
+				if !candidate.Active || candidate.SavedPath == "" {
+					continue
+				}
+				target := candidate
+				card := wifiMenu
+				cardBar := wifiMenuBar
+				if card == nil {
+					return
+				}
+				card.ShowConfirm("forget this network?", "forget", func() {
+					select {
+					case wifiForgets <- wifiForget{bar: cardBar, network: target}:
+					default:
+					}
+				})
+				return
+			}
 			return
 		}
 		if item.ID == network.WiFiToggleID {
@@ -1567,7 +1601,9 @@ func main() {
 						}
 					})
 				m.SetWidth(theme.TrayMenuWidth)
-				m.SetMaxHeight(theme.TrayMenuMaxHeight)
+				// An application menu sizes to its content up to the screen:
+				// only a menu that genuinely exceeds the output scrolls.
+				m.ClearMaxHeight()
 				applySurfaceAlpha(m)
 				trayMenus[result.bar] = m
 			}
@@ -1884,6 +1920,21 @@ func main() {
 			}
 			showWiFiPrompt(result.bar, result.network, message)
 			log.Printf("obar: wifi connect: %v", result.err)
+		case request := <-wifiForgets:
+			go func(request wifiForget) {
+				wifiForgetResults <- network.ForgetWiFi(request.network)
+			}(request)
+		case err := <-wifiForgetResults:
+			if err != nil {
+				log.Printf("obar: wifi forget: %v", err)
+				continue
+			}
+			// A fresh session snapshot re-reads the saved profiles, so the
+			// network drops back to an available row without a re-slide.
+			if wifiMenu != nil && wifiMenu.IsOpen() {
+				stopWiFiSession()
+				startWiFiSession()
+			}
 		case result := <-profilesResults:
 			if result.request != 0 {
 				if result.request != batteryRequest || batteryPending == nil {

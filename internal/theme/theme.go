@@ -54,7 +54,11 @@ const (
 	// Every card shares the bar's screen-facing 14 px radius; the media card
 	// keeps its taller 18 px one. All cards stay square on the bar side.
 	MenuCornerRadius int32 = 14
-	MenuBorderWidth  int32 = 1
+	// The password field is the one rounded inner element: a 36 px Tide-like
+	// well inside its 44 px hit row, no border.
+	MenuFieldRadius int32 = 10
+	MenuFieldHeight int32 = 36
+	MenuBorderWidth int32 = 1
 	// A card taller than this scrolls instead of filling the screen.
 	MenuMaxCardHeight int32 = 560
 	// The Wi-Fi card follows Tide's expanded detail proportions: a wide side
@@ -62,9 +66,9 @@ const (
 	WifiMenuWidth     int32 = 460
 	WifiMenuMaxHeight int32 = 372
 	// An application menu carries its own labels, including "Repair Vencord";
-	// 260 px keeps the longest live row on one line.
-	TrayMenuWidth     int32 = 260
-	TrayMenuMaxHeight int32 = 420
+	// 260 px keeps the longest live row on one line. It has no height cap: it
+	// sizes to the application's own menu up to the output height.
+	TrayMenuWidth int32 = 260
 	// The audio card is a roomy two-level list: output, input and apps on the
 	// main page, then a device picker. 440 px gives names, detail, sliders and
 	// percentages room without a screen-wide panel.
@@ -87,8 +91,8 @@ const (
 	MediaArtSize             int32 = 96
 	MediaArtGap              int32 = 16
 	MediaPickerBox           int32 = 28
-	MediaMenuProgressRow     int32 = 34
-	MediaMenuTransportRow    int32 = 44
+	MediaMenuProgressRow     int32 = 32
+	MediaMenuTransportRow    int32 = 36
 	MediaProgressTrackHeight int32 = 6
 	MediaTransportBox        int32 = 32
 	MediaTransportGap        int32 = 22
@@ -96,8 +100,12 @@ const (
 	// The media card is the tallest rounded surface: an 18 px radius on the
 	// screen-facing corners, square on the bar side.
 	MediaCornerRadius int32 = 18
-	// A nested page's back control is one icon-only 36 px row at the top-left.
-	MenuBackRowHeight int32 = 36
+	// A nested page's back control is one compact icon-only 24 px row at the
+	// top-left; the 16 px chevron is centred in it.
+	MenuBackRowHeight int32 = 24
+	// A row's primary action is a 28 px icon button at the right edge; a second
+	// action sits one 6 px gap to its left.
+	MenuActionGap int32 = 6
 	// A dbusmenu separator is a thin divider row, not a full menu row.
 	MenuSeparatorHeight int32 = 9
 	// A TUI pane sits on the card's content padding and pads its rows by 8 px,

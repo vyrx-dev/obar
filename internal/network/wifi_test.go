@@ -468,6 +468,10 @@ type fakeNetworkManager struct {
 	homeAP  *prop.Properties
 	active  *prop.Properties
 	manager *fakeManagerMethods
+	// settings is the exported Settings object and connections the per-profile
+	// objects, so Delete can drop the profile from ListConnections.
+	settings    *fakeSettings
+	connections map[dbus.ObjectPath]*fakeSettingsConnection
 }
 
 func (f *fakeNetworkManager) activations() []string {
@@ -595,13 +599,15 @@ func startFakeNetworkManager(t *testing.T) *fakeNetworkManager {
 	}
 	fake.active = active
 
-	if err := conn.Export(&fakeSettings{paths: []dbus.ObjectPath{settings1}}, settingsPath, settingsIface); err != nil {
+	fake.settings = &fakeSettings{paths: []dbus.ObjectPath{settings1}}
+	fake.connections = make(map[dbus.ObjectPath]*fakeSettingsConnection)
+	if err := conn.Export(fake.settings, settingsPath, settingsIface); err != nil {
 		t.Fatalf("export settings: %v", err)
 	}
 	// NetworkManager exposes a profile's settings through GetSettings(), not
 	// through object properties; the fake must do the same or a broken lookup
 	// would still pass.
-	if err := conn.Export(&fakeSettingsConnection{settings: map[string]map[string]dbus.Variant{
+	homeConnection := &fakeSettingsConnection{path: settings1, settings: map[string]map[string]dbus.Variant{
 		"connection": {
 			"id":   dbus.MakeVariant("home"),
 			"type": dbus.MakeVariant(wirelessType),
@@ -613,7 +619,10 @@ func startFakeNetworkManager(t *testing.T) *fakeNetworkManager {
 		"802-11-wireless-security": {
 			"key-mgmt": dbus.MakeVariant("wpa-psk"),
 		},
-	}}, settings1, settingsConnIface); err != nil {
+	}}
+	homeConnection.onDelete = func() { fake.settings.remove(settings1) }
+	fake.connections[settings1] = homeConnection
+	if err := conn.Export(homeConnection, settings1, settingsConnIface); err != nil {
 		t.Fatalf("export saved connection: %v", err)
 	}
 
@@ -683,18 +692,46 @@ func (f *fakeWirelessDevice) RequestScan(options map[string]dbus.Variant) *dbus.
 }
 
 type fakeSettings struct {
+	mu    sync.Mutex
 	paths []dbus.ObjectPath
 }
 
-func (f *fakeSettings) ListConnections() ([]dbus.ObjectPath, *dbus.Error) { return f.paths, nil }
+func (f *fakeSettings) ListConnections() ([]dbus.ObjectPath, *dbus.Error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]dbus.ObjectPath(nil), f.paths...), nil
+}
+
+func (f *fakeSettings) remove(path dbus.ObjectPath) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	kept := f.paths[:0]
+	for _, existing := range f.paths {
+		if existing != path {
+			kept = append(kept, existing)
+		}
+	}
+	f.paths = kept
+}
 
 // fakeSettingsConnection serves one profile's settings the way NM does.
 type fakeSettingsConnection struct {
+	path     dbus.ObjectPath
 	settings map[string]map[string]dbus.Variant
+	onDelete func()
 }
 
 func (f *fakeSettingsConnection) GetSettings() (map[string]map[string]dbus.Variant, *dbus.Error) {
 	return f.settings, nil
+}
+
+// Delete mirrors Settings.Connection.Delete: NetworkManager forgets the
+// profile, so ListConnections no longer lists it.
+func (f *fakeSettingsConnection) Delete() *dbus.Error {
+	if f.onDelete != nil {
+		f.onDelete()
+	}
+	return nil
 }
 
 func waitForSnapshot(t *testing.T, session *WiFiSession, ready func(WiFiSnapshot) bool) WiFiSnapshot {
@@ -709,5 +746,56 @@ func waitForSnapshot(t *testing.T, session *WiFiSession, ready func(WiFiSnapshot
 		case <-deadline:
 			t.Fatal("timed out waiting for a Wi-Fi snapshot")
 		}
+	}
+}
+
+// TestForgetWiFiOnPrivateBus covers the forget action end to end: the profile
+// is deleted once after the card's confirmation, the live connection is
+// disconnected first, a network without a profile is refused, and the deleted
+// profile is gone from saved detection.
+func TestForgetWiFiOnPrivateBus(t *testing.T) {
+	startPrivateBus(t)
+	fake := startFakeNetworkManager(t)
+	saved := WiFiNetwork{
+		SSID: "home", Security: "wpa2", SavedPath: "/org/freedesktop/NetworkManager/Settings/1",
+		APPath: "/org/freedesktop/NetworkManager/AccessPoint/1", Active: true,
+	}
+	if err := forgetWiFi(testBus, saved); err != nil {
+		t.Fatalf("forget: %v", err)
+	}
+	calls := fake.activations()
+	if len(calls) != 1 || calls[0] != "deactivate:/org/freedesktop/NetworkManager/ActiveConnection/2" {
+		t.Fatalf("forget calls = %v, want one disconnect first", calls)
+	}
+	if _, listed := fake.connections[saved.SavedPath]; !listed {
+		t.Fatal("the fake lost its connection object")
+	}
+	if paths, _ := fake.settings.ListConnections(); len(paths) != 0 {
+		t.Fatalf("saved profiles after forget = %v, want none", paths)
+	}
+
+	// The SSID is no longer known, so it becomes an available network.
+	conn, err := testBus()
+	if err != nil {
+		t.Fatalf("bus after forget: %v", err)
+	}
+	defer conn.Close()
+	snapshot, err := readWiFi(conn)
+	if err != nil {
+		t.Fatalf("read after forget: %v", err)
+	}
+	for _, network := range snapshot.Networks {
+		if network.SSID == "home" && network.SavedPath != "" {
+			t.Fatalf("forgotten network still saved: %+v", network)
+		}
+	}
+
+	// A network with no profile is refused and deletes nothing.
+	before := fake.activations()
+	if err := forgetWiFi(testBus, WiFiNetwork{SSID: "nowhere", Security: "wpa2"}); !errors.Is(err, ErrNotSaved) {
+		t.Fatalf("forget without a profile = %v, want ErrNotSaved", err)
+	}
+	if len(fake.activations()) != len(before) {
+		t.Fatal("a refused forget still talked to the manager")
 	}
 }

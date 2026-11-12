@@ -40,6 +40,12 @@ const (
 	WiFiToggleID = "wifi:toggle"
 	// WiFiDisconnectID is the current block's disconnect action.
 	WiFiDisconnectID = "wifi:disconnect"
+	// WiFiForgetID is the current block's forget action: it deletes the saved
+	// profile after the card's inline confirmation.
+	WiFiForgetID = "wifi:forget"
+	// WiFiForgetIcon is fa-trash, verified in the installed Nerd Font. It sits
+	// left of the power glyph and is only drawn when a profile exists.
+	WiFiForgetIcon = '\uf1f8'
 )
 
 const activationTimeout = 13 * time.Second
@@ -56,6 +62,10 @@ const (
 // ErrWrongPassword marks a supplicant/secret failure, so the card can say
 // "wrong password" instead of a generic connection error.
 var ErrWrongPassword = errors.New("wrong password")
+
+// ErrNotSaved marks a forget request for a network NetworkManager has no saved
+// profile for; the card never offers the action in that case.
+var ErrNotSaved = errors.New("network has no saved profile")
 
 // WiFiNetwork is one access point as the card shows it. Several BSSIDs that
 // share an SSID are collapsed into one row.
@@ -859,6 +869,46 @@ func classifyConnectError(err error) error {
 	return err
 }
 
+// ForgetWiFi deletes the saved profile for a network and disconnects it first
+// when it is the current connection. The card calls it only after its inline
+// confirmation; tests never run it against the real radio.
+func ForgetWiFi(target WiFiNetwork) error {
+	return forgetWiFi(systemBus, target)
+}
+
+func forgetWiFi(connect func() (*dbus.Conn, error), target WiFiNetwork) error {
+	conn, err := connect()
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	path := target.SavedPath
+	if path == "" {
+		saved, err := savedWiFiProfiles(conn)
+		if err != nil {
+			return err
+		}
+		if compatible, ok := savedProfileFor(saved[target.SSID], target.Security); ok {
+			path = compatible
+		}
+	}
+	if path == "" {
+		return ErrNotSaved
+	}
+	// Disconnect and forget stay separate actions: forget drops the profile too,
+	// so the live connection has to go first.
+	if target.Active {
+		if err := disconnectWiFiConn(conn); err != nil {
+			return err
+		}
+	}
+	if err := conn.Object(networkManagerService, path).
+		Call(settingsConnIface+".Delete", 0).Err; err != nil {
+		return fmt.Errorf("forget %q: %w", target.SSID, err)
+	}
+	return nil
+}
+
 // DisconnectWiFi drops the active Wi-Fi connection. The card calls it from the
 // current block's action; tests never run it against the real radio.
 func DisconnectWiFi() error {
@@ -871,6 +921,10 @@ func disconnectWiFi(connect func() (*dbus.Conn, error)) error {
 		return err
 	}
 	defer conn.Close()
+	return disconnectWiFiConn(conn)
+}
+
+func disconnectWiFiConn(conn *dbus.Conn) error {
 	var properties map[string]dbus.Variant
 	if err := conn.Object(networkManagerService, networkManagerPath).
 		Call(propertiesInterface+".GetAll", 0, managerInterface).Store(&properties); err != nil {

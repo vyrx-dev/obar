@@ -75,3 +75,33 @@ func TestWiFiActivationMessage(t *testing.T) {
 		t.Fatalf("generic failure message = %q", got)
 	}
 }
+
+// TestWiFiCurrentBlockOffersForgetOnlyWhenSaved: the current block always has
+// the power action and gains the trash action only with a stored profile.
+func TestWiFiCurrentBlockOffersForgetOnlyWhenSaved(t *testing.T) {
+	saved := network.WiFiSnapshot{
+		Ready: true, Enabled: true,
+		Networks: []network.WiFiNetwork{{
+			SSID: "home", Security: "wpa2", APPath: "/ap/1", Strength: 80,
+			Known: true, Active: true, SavedPath: "/settings/1",
+		}},
+	}
+	_, items := wifiMenuItems(saved)
+	if items[0].ActionID != network.WiFiDisconnectID || items[0].ActionIcon != '\uf011' {
+		t.Fatalf("disconnect action = %+v", items[0])
+	}
+	if items[0].ActionID2 != network.WiFiForgetID || items[0].ActionIcon2 != network.WiFiForgetIcon {
+		t.Fatalf("forget action = %+v, want the trash icon", items[0])
+	}
+
+	unsaved := network.WiFiSnapshot{
+		Ready: true, Enabled: true,
+		Networks: []network.WiFiNetwork{{
+			SSID: "home", Security: "wpa2", APPath: "/ap/1", Strength: 80, Active: true,
+		}},
+	}
+	_, items = wifiMenuItems(unsaved)
+	if items[0].ActionID2 != "" || items[0].ActionIcon2 != 0 {
+		t.Fatalf("forget offered without a saved profile: %+v", items[0])
+	}
+}

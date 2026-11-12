@@ -42,6 +42,7 @@
     - [x] Wi-Fi password prompt redesigned as a compact content-height sub-card (158 px, 182 px with an error line) with name, square bordered field, lock, eye, cancel/connect and inline error; no list-height panel and no dead space
     - [x] Wi-Fi saved-profile regression fixed: profiles are read with `Settings.Connection.GetSettings` and matched by SSID + key-mgmt, so a saved network activates without a prompt; secret failures reopen the prompt, other failures show `could not connect`
     - [x] Screenshots of every menu at 1.0 and 0.8 and on both edges, corner zooms, and the idle measurement against the 10.3 row
+    - [x] Owner follow-ups: compact 24 px back rows, media rows 32/36 (card 188), a flat audio card (256), a 36 px rounded password well, content-sized tray menus with no arbitrary cap, a 190 ms page-size tween with no right-edge ghost, and a confirm-gated `forget this network?` action in the Wi-Fi current block (`Settings.Connection.Delete`, disconnect first when live)
   - [x] 10.5 Tray and dbusmenu: render app menus in the bar, not only the app's own popup; nested pages in one card with an inline Back row, text-only, `ContextMenu` fallback
   - [ ] 10.6 CPU menu: overall percentage, per-core bars, load average; reads the existing 2 s sample, no new timer
   - [ ] 10.7 Memory menu: used/total GiB, usage bar, available and cached; existing 2 s sample, no new timer
