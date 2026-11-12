@@ -72,17 +72,17 @@ func runRecordingScript() {
 // connection block, an "available" section label and the scrollable list.
 // The connected network is never repeated in the list.
 func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
-	header := menu.Header{}
-	title := menu.Item{
-		ID: "wifi:title", Label: "wifi", Icon: '\uf1eb',
-		TitleRow: true, ToggleOn: snapshot.Enabled,
+	header := menu.Header{
+		Title:    "wifi",
+		Icon:     '\uf1eb',
 		ActionID: network.WiFiToggleID,
-		Height:   28, Panel: "wifi-list",
-		Disabled: !snapshot.Ready ||
-			snapshot.Problem == network.WiFiProblemNoManager ||
-			snapshot.Problem == network.WiFiProblemNoDevice ||
-			snapshot.Problem == network.WiFiProblemScan,
+		Switch:   true,
+		SwitchOn: snapshot.Enabled,
 	}
+	header.ActionDisabled = !snapshot.Ready ||
+		snapshot.Problem == network.WiFiProblemNoManager ||
+		snapshot.Problem == network.WiFiProblemNoDevice ||
+		snapshot.Problem == network.WiFiProblemScan
 
 	var current *network.WiFiNetwork
 	for i := range snapshot.Networks {
@@ -92,9 +92,7 @@ func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
 		}
 	}
 
-	pad := menu.Item{Height: 10, Spacer: true}
 	var items []menu.Item
-	// Current connection panel.
 	if current != nil {
 		details := make([]string, 0, 3)
 		if current.IP != "" {
@@ -111,78 +109,41 @@ func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
 			Suffix:     "\uf00c",
 			ActionID:   network.WiFiDisconnectID,
 			ActionIcon: '\uf011',
-			Height:     56,
+			Height:     54,
 			Inset:      true,
 			Current:    true,
 			Pinned:     true,
-			Panel:      "wifi-current",
 		}
 		if current.SavedPath != "" {
 			row.ActionID2 = network.WiFiForgetID
 			row.ActionIcon2 = network.WiFiForgetIcon
 		}
-		top := pad
-		top.ID, top.Panel, top.StartsPanel = "wifi:panel:current:top", "wifi-current", true
-		top.Pinned = true
-		top.PanelHeight = 2*pad.Height + row.Height
-		bottom := pad
-		bottom.ID, bottom.Panel, bottom.Pinned = "wifi:panel:current:bottom", "wifi-current", true
-		items = append(items, top, row, bottom)
-		gap := menu.Item{ID: "wifi:panel:gap", Spacer: true, Height: 8, Pinned: true}
-		items = append(items, gap)
+		items = append(items, row)
+		items = append(items, menu.Item{ID: "gap", Spacer: true, Pinned: true, Height: 8})
 	}
 
-	// Wi-Fi list panel: header + saved/available sections + rows.
-	_ = title
-	var saved, available []menu.Item
-	seen := 0
+	added := 0
 	for _, candidate := range snapshot.Networks {
 		if candidate.Active {
 			continue
 		}
-		row := menu.Item{
+		items = append(items, menu.Item{
 			ID:           string(candidate.APPath),
 			Label:        candidate.SSID,
 			Trailing:     candidate.Signal(),
 			TrailingLock: candidate.Secured(),
 			Height:       42,
 			KeepOpen:     !candidate.CanActivate(),
-			Panel:        "wifi-list",
-		}
-		if candidate.SavedPath != "" {
-			saved = append(saved, row)
-		} else {
-			available = append(available, row)
-		}
-		seen++
+		})
+		added++
 	}
-	section := func(id, label string) menu.Item {
-		return menu.Item{ID: id, Label: label, Section: true, Height: theme.MenuSplitLabelHeight, Panel: "wifi-list"}
-	}
-	listRows := []menu.Item{section("wifi:section:saved", "saved")}
-	listRows = append(listRows, saved...)
-	listRows = append(listRows, section("wifi:section:available", "available"))
 	if snapshot.Problem != "" {
-		listRows = append(listRows, menu.Item{ID: "problem", Label: snapshot.Problem, Height: 42, Disabled: true, Panel: "wifi-list"})
+		items = append(items, menu.Item{ID: "problem", Label: snapshot.Problem, Height: 42, Disabled: true})
 	} else if !snapshot.Ready {
-		listRows = append(listRows, menu.Item{ID: "scanning", Label: "scanning…", Height: 42, Disabled: true, Panel: "wifi-list"})
-	} else if seen == 0 {
-		listRows = append(listRows, menu.Item{ID: "empty", Label: "no other networks", Height: 42, Disabled: true, Panel: "wifi-list"})
+		items = append(items, menu.Item{ID: "scanning", Label: "scanning…", Height: 42, Disabled: true})
+	} else if added == 0 {
+		items = append(items, menu.Item{ID: "empty", Label: "no other networks", Height: 42, Disabled: true})
 	}
-	listRows = append(listRows, available...)
-	listTop := pad
-	listTop.ID, listTop.Panel, listTop.StartsPanel = "wifi:panel:list:top", "wifi-list", true
-	height := listTop.Height + title.Height
-	for _, row := range listRows {
-		height += row.Height
-	}
-	height += pad.Height
-	listTop.PanelHeight = height
-	listBottom := pad
-	listBottom.ID, listBottom.Panel = "wifi:panel:list:bottom", "wifi-list"
-	items = append(items, listTop, title)
-	items = append(items, listRows...)
-	items = append(items, listBottom)
 	return header, items
 }
 
