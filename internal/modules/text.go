@@ -9,46 +9,36 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// Module glyphs come from the CaskaydiaCove Nerd Font fallback at the bar's
-// 12 px size, the same face the Nix logo uses. CPU, memory and disk keep their
-// value; Wi-Fi, volume and battery change the glyph with their state and show
-// no number.
+// Module glyphs come from the CaskaydiaCove Nerd Font icon face at 13 px in a
+// 14 px box, so all six modules share one optical size. CPU, memory and disk
+// keep their 12 px value; Wi-Fi, volume and battery change the glyph with their
+// state and show no number.
 const (
-	cpuIcon                 rune = '\U000F061A'
-	memoryIcon              rune = '\U000F035B'
-	diskIcon                rune = '\U0000F1C0'
-	wifiIcon                rune = '\U0000F1EB'
-	wifiPortalIcon          rune = '\U000F16B5'
-	wifiOffIcon             rune = '\U000F05AA'
-	volumeLowIcon           rune = '\U0000F027'
-	volumeHighIcon          rune = '\U0000F028'
-	volumeMuteIcon          rune = '\U0000F026'
-	batteryLowIcon          rune = '\U000F12A1'
-	batteryMediumIcon       rune = '\U000F12A2'
-	batteryHighIcon         rune = '\U000F12A3'
-	batteryChargingLowIcon  rune = '\U000F12A4'
-	batteryChargingMedIcon  rune = '\U000F12A5'
-	batteryChargingHighIcon rune = '\U000F12A6'
+	cpuIcon        rune = '\U000F061A'
+	memoryIcon     rune = '\U000F035B'
+	diskIcon       rune = '\U0000F1C0'
+	wifiIcon       rune = '\U0000F1EB'
+	wifiOffIcon    rune = '\U000F05AA'
+	volumeLowIcon  rune = '\U0000F027'
+	volumeHighIcon rune = '\U0000F028'
+	volumeMuteIcon rune = '\U0000F026'
 
-	// iconFieldWidth is the icon's column: the 12 px glyph cell, followed by a
-	// 4 px gap and the value. Modules with no value stop after the field. The
-	// Wi-Fi module widens its field for the three-bar strength meter.
-	iconFieldWidth int32 = 12
+	// iconFieldWidth is the 14 px icon box, followed by a 4 px gap and the
+	// value. Modules with no value stop after the box.
+	iconFieldWidth int32 = theme.ModuleIconBox
 	iconValueGap   int32 = 4
-	// wifiMeterWidth is three 1 px bars with 1 px gaps.
-	wifiMeterWidth int32 = 5
 )
 
 // missingIconOnce keeps a missing glyph to one log line per codepoint.
 var missingIconOnce sync.Map
 
-// hasModuleIcon reports whether faces can draw icon. A missing glyph logs once
-// and sends the module back to its text label.
+// hasModuleIcon reports whether the icon face can draw icon. A missing glyph
+// logs once and sends the module back to its text placeholder.
 func hasModuleIcon(faces *render.FaceSet, icon rune) bool {
 	if faces == nil {
 		return false
 	}
-	if faces.HasRune(icon) {
+	if faces.HasIcon(icon) {
 		return true
 	}
 	once, _ := missingIconOnce.LoadOrStore(icon, &sync.Once{})
@@ -85,22 +75,26 @@ func drawRightAlignedModule(canvas *render.Canvas, faces *render.FaceSet, scale,
 	return x, x + width
 }
 
-// drawRightAlignedIconModule draws a module's glyph in a 12 px icon field and,
-// when value is not empty, its 4 px gap and the value. Icon and value share the
-// text baseline so the glyph lines up with the clock and the neighbouring
-// digits.
+// drawRightAlignedIconModule draws a module's glyph in the 14 px icon box and,
+// when value is not empty, its 4 px gap and the 12 px value. Icon and value
+// share the text baseline; the icon ink is centred in its box so every state
+// glyph has the same optical column.
 func drawRightAlignedIconModule(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32, icon rune, value string, foreground color.RGBA) (int32, int32) {
 	if faces == nil {
 		return 0, 0
 	}
-	return drawRightAlignedIconValue(canvas, faces, scale, nextLeft, iconFieldWidth*scale, func(x, baseline int32) {
-		canvas.DrawStringBold(faces, x, baseline, string(icon), foreground)
+	box := iconFieldWidth * scale
+	return drawRightAlignedIconValue(canvas, faces, scale, nextLeft, box, func(x, baseline int32) {
+		penX := x
+		if bounds, ok := faces.IconBounds(icon); ok {
+			penX = x + (box-int32(bounds.Dx()))/2 - int32(bounds.Min.X)
+		}
+		canvas.DrawStringIcon(faces, penX, baseline, string(icon), foreground)
 	}, value, foreground)
 }
 
-// drawRightAlignedIconValue right-aligns a custom icon field and its optional
-// value, with the 4 px value gap and the module gap. A vertical battery uses it
-// with a wider field when the charging bolt is shown.
+// drawRightAlignedIconValue right-aligns a custom icon box and its optional
+// value, with the 4 px value gap and the module gap.
 func drawRightAlignedIconValue(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft, fieldWidth int32, drawIcon func(x, baseline int32), value string, foreground color.RGBA) (int32, int32) {
 	if faces == nil {
 		return 0, 0

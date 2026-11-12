@@ -12,7 +12,8 @@ import (
 )
 
 // iconFaces loads the same faces the bar uses at scale 1: Inter regular and
-// semibold plus the CaskaydiaCove fallback at 12 px.
+// semibold at 12 px, the Nerd fallback at 12 px for the nix glyph, and the
+// 13 px icon face for the six module glyphs.
 func iconFaces(t *testing.T) *render.FaceSet {
 	t.Helper()
 	primary, err := render.LoadFace(theme.WorkspaceFontPattern, float64(theme.FontSize))
@@ -27,8 +28,12 @@ func iconFaces(t *testing.T) *render.FaceSet {
 	if err != nil {
 		t.Skipf("icon font unavailable: %v", err)
 	}
-	faces := &render.FaceSet{Primary: primary, Bold: bold, Fallback: fallback}
-	if !faces.HasRune(cpuIcon) {
+	icon, err := render.LoadFace(theme.NerdFontPattern, float64(theme.ModuleIconSize))
+	if err != nil {
+		t.Skipf("icon font unavailable: %v", err)
+	}
+	faces := &render.FaceSet{Primary: primary, Bold: bold, Fallback: fallback, Icon: icon}
+	if !faces.HasIcon(cpuIcon) {
 		t.Skipf("icon font %q has no cpu glyph", theme.NerdFontPattern)
 	}
 	return faces
@@ -91,49 +96,18 @@ func hasInkColor(canvas *render.Canvas, x0, x1 int32, want color.RGBA) bool {
 	return false
 }
 
-// inkTint classifies any drawn pixel by its blend. The bar background and both
-// module foregrounds are neutral, and the danger colour keeps G == B while R
-// rises, so a thin antialiased glyph still reports its state.
-func inkTint(canvas *render.Canvas, x0, x1 int32) (gray, red bool) {
-	background := theme.BarBackground
-	if x0 < 0 {
-		x0 = 0
-	}
-	if x1 > canvas.W {
-		x1 = canvas.W
-	}
-	for y := int32(0); y < canvas.H; y++ {
-		for x := x0; x < x1; x++ {
-			offset := int(y)*int(canvas.Stride) + int(x)*4
-			b, g, r, a := canvas.Pix[offset], canvas.Pix[offset+1], canvas.Pix[offset+2], canvas.Pix[offset+3]
-			if b == background.B && g == background.G && r == background.R && a == background.A {
-				continue
-			}
-			if r == g && g == b {
-				gray = true
-			}
-			if r > g && g == b {
-				red = true
-			}
-		}
-	}
-	return gray, red
-}
-
 func TestModuleIconGlyphsExist(t *testing.T) {
 	faces := iconFaces(t)
 	for _, icon := range []rune{
 		cpuIcon, memoryIcon, diskIcon,
-		wifiIcon, wifiPortalIcon, wifiOffIcon,
+		wifiIcon, wifiOffIcon,
 		volumeLowIcon, volumeHighIcon, volumeMuteIcon,
-		batteryLowIcon, batteryMediumIcon, batteryHighIcon,
-		batteryChargingLowIcon, batteryChargingMedIcon, batteryChargingHighIcon,
 	} {
-		if !faces.HasRune(icon) {
-			t.Errorf("glyph %U is missing from %q", icon, theme.NerdFontPattern)
+		if !faces.HasIcon(icon) {
+			t.Errorf("glyph %U is missing from the 13 px icon face", icon)
 		}
-		if advance := faces.MeasureStringBold(string(icon)); advance <= 0 {
-			t.Errorf("glyph %U has a zero advance", icon)
+		if _, ok := faces.IconBounds(icon); !ok {
+			t.Errorf("glyph %U has no ink bounds", icon)
 		}
 	}
 }
@@ -161,7 +135,7 @@ func TestIconModulesKeepTheirValues(t *testing.T) {
 func TestIconModuleWidthAndGap(t *testing.T) {
 	faces := iconFaces(t)
 	nextLeft := int32(1900)
-	iconWidth := iconFieldWidth
+	iconWidth := theme.ModuleIconBox
 
 	assertBox := func(t *testing.T, name string, left, right, wantWidth int32) {
 		t.Helper()
@@ -180,14 +154,10 @@ func TestIconModuleWidthAndGap(t *testing.T) {
 		assertBox(t, "cpu", left, right, wantWidth)
 	})
 
-	t.Run("wifi arc and meter", func(t *testing.T) {
-		bounds, ok := faces.GlyphBounds(wifiIcon)
-		if !ok {
-			t.Skip("wifi glyph unavailable")
-		}
+	t.Run("wifi icon only", func(t *testing.T) {
 		canvas := newIconCanvas()
-		left, right := DrawWiFi(canvas, faces, 1, nextLeft, "wifi home", 76, true, false, true, 4)
-		assertBox(t, "wifi", left, right, int32(bounds.Dx())+1+wifiMeterWidth)
+		left, right := DrawWiFi(canvas, faces, 1, nextLeft, "wifi home", 76, true, false, true)
+		assertBox(t, "wifi", left, right, iconWidth)
 	})
 
 	t.Run("volume icon only", func(t *testing.T) {
@@ -201,19 +171,13 @@ func TestIconModuleWidthAndGap(t *testing.T) {
 		left, right := DrawBattery(canvas, faces, 1, nextLeft, 79, true, false)
 		assertBox(t, "battery", left, right, iconWidth)
 	})
-
-	t.Run("charging battery keeps the field", func(t *testing.T) {
-		canvas := newIconCanvas()
-		left, right := DrawBattery(canvas, faces, 1, nextLeft, 79, true, true)
-		assertBox(t, "charging battery", left, right, iconWidth)
-	})
 }
 
 func TestIconAndValueShareABaseline(t *testing.T) {
 	faces := iconFaces(t)
 	canvas := newIconCanvas()
 	left, _ := DrawCPU(canvas, faces, 1, 1900, 12, true)
-	iconWidth := iconFieldWidth
+	iconWidth := theme.ModuleIconBox
 
 	iconMinX, iconMinY, iconMaxX, iconMaxY, ok := inkBounds(canvas, left, left+iconWidth)
 	if !ok {
@@ -225,8 +189,6 @@ func TestIconAndValueShareABaseline(t *testing.T) {
 	}
 	t.Logf("icon ink x=%d..%d y=%d..%d, value ink x=%d..%d y=%d..%d",
 		iconMinX, iconMaxX, iconMinY, iconMaxY, valueMinX, valueMaxX, valueMinY, valueMaxY)
-	// Sharing a baseline means the two ink bands overlap rather than sitting
-	// one above the other.
 	if iconMinY > valueMaxY || valueMinY > iconMaxY {
 		t.Fatalf("icon ink rows %d..%d and value ink rows %d..%d do not overlap", iconMinY, iconMaxY, valueMinY, valueMaxY)
 	}
@@ -235,77 +197,36 @@ func TestIconAndValueShareABaseline(t *testing.T) {
 	}
 }
 
-func TestWiFiStrengthMeter(t *testing.T) {
-	faces := iconFaces(t)
-	bounds, ok := faces.GlyphBounds(wifiIcon)
-	if !ok {
-		t.Skip("wifi glyph unavailable")
-	}
-	tests := []struct {
-		name     string
-		strength uint8
-		wantBars int
-	}{
-		{"weak", 0, 1},
-		{"weak at 39", 39, 1},
-		{"medium at 40", 40, 2},
-		{"medium at 59", 59, 2},
-		{"strong at 60", 60, 3},
-		{"strong", 100, 3},
-	}
-	for _, tt := range tests {
-		if got := wifiStrengthBars(tt.strength); got != tt.wantBars {
-			t.Errorf("%s: wifiStrengthBars() = %d, want %d", tt.name, got, tt.wantBars)
-		}
-		canvas := newIconCanvas()
-		left, _ := DrawWiFi(canvas, faces, 1, 1900, "wifi home", tt.strength, true, false, true, 4)
-		meterX := left + int32(bounds.Dx()) + 1
-		bars := 0
-		for i := 0; i < 3; i++ {
-			if _, _, _, _, ok := inkBounds(canvas, meterX+int32(i*2), meterX+int32(i*2)+1); ok {
-				bars++
-			}
-		}
-		if bars != tt.wantBars {
-			t.Fatalf("%s: drew %d meter bars, want %d", tt.name, bars, tt.wantBars)
-		}
-		if gray, red := inkTint(canvas, left, left+int32(bounds.Dx())+1+wifiMeterWidth); !gray || red {
-			t.Fatalf("%s: wifi did not use the normal grey (gray=%v red=%v)", tt.name, gray, red)
-		}
-	}
-}
-
-func TestWiFiSpecialStates(t *testing.T) {
-	faces := iconFaces(t)
+func TestWiFiOpacityStates(t *testing.T) {
 	tests := []struct {
 		name         string
 		strength     uint8
 		hasStrength  bool
 		disconnected bool
-		connectivity uint32
-		wantRed      bool
+		want         color.RGBA
 	}{
-		{"portal", 80, true, false, 2, false},
-		{"limited", 80, true, false, 3, false},
-		{"unknown strength", 0, false, false, 4, false},
-		{"disconnected", 0, false, true, 0, true},
+		{"strong", 80, true, false, theme.ModuleForeground},
+		{"strong at 50", 50, true, false, theme.ModuleForeground},
+		{"weak at 49", 49, true, false, theme.ModuleDimForeground},
+		{"weak", 20, true, false, theme.ModuleDimForeground},
+		{"unknown", 0, false, false, theme.ModuleForeground},
+		{"disconnected", 80, true, true, theme.NetworkDisconnectedForeground},
 	}
 	for _, tt := range tests {
+		if got := wifiForeground(tt.disconnected, tt.strength, tt.hasStrength); got != tt.want {
+			t.Errorf("%s: wifiForeground() = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+
+	faces := iconFaces(t)
+	for _, tt := range tests {
 		canvas := newIconCanvas()
-		left, right := DrawWiFi(canvas, faces, 1, 1900, "wifi home", tt.strength, tt.hasStrength,
-			tt.disconnected, true, tt.connectivity)
-		if width := right - left; width != iconFieldWidth {
-			t.Fatalf("%s: wifi width = %d, want %d", tt.name, width, iconFieldWidth)
+		left, right := DrawWiFi(canvas, faces, 1, 1900, "wifi home", tt.strength, tt.hasStrength, tt.disconnected, true)
+		if width := right - left; width != theme.ModuleIconBox {
+			t.Fatalf("%s: wifi width = %d, want %d", tt.name, width, theme.ModuleIconBox)
 		}
-		if _, _, _, _, ok := inkBounds(canvas, left, right); !ok {
-			t.Fatalf("%s: wifi drew no glyph", tt.name)
-		}
-		gray, red := inkTint(canvas, left, right)
-		if tt.wantRed && !red {
-			t.Fatalf("%s: wifi did not use the danger colour", tt.name)
-		}
-		if !tt.wantRed && (!gray || red) {
-			t.Fatalf("%s: wifi did not use the normal grey (gray=%v red=%v)", tt.name, gray, red)
+		if !hasInkColor(canvas, left, right, tt.want) {
+			t.Fatalf("%s: wifi did not use %v", tt.name, tt.want)
 		}
 	}
 }
@@ -340,8 +261,8 @@ func TestVolumeStateGlyphs(t *testing.T) {
 		}
 		canvas := newIconCanvas()
 		left, right := DrawVolume(canvas, faces, 1, 1900, tt.percentage, tt.muted, true)
-		if width := right - left; width != iconFieldWidth {
-			t.Fatalf("%s: volume width = %d, want %d", tt.name, width, iconFieldWidth)
+		if width := right - left; width != theme.ModuleIconBox {
+			t.Fatalf("%s: volume width = %d, want %d", tt.name, width, theme.ModuleIconBox)
 		}
 		if !hasInkColor(canvas, left, right, theme.VolumeForeground) {
 			t.Fatalf("%s: volume did not use the normal colour", tt.name)
@@ -360,38 +281,44 @@ func TestVolumeStateGlyphs(t *testing.T) {
 	}
 }
 
-func TestBatteryLevelGlyphs(t *testing.T) {
-	tests := []struct {
-		name       string
-		percentage int
-		charging   bool
-		want       rune
-	}{
-		{"low at 0", 0, false, batteryLowIcon},
-		{"low at 30", 30, false, batteryLowIcon},
-		{"medium at 31", 31, false, batteryMediumIcon},
-		{"medium at 70", 70, false, batteryMediumIcon},
-		{"high at 71", 71, false, batteryHighIcon},
-		{"high at 100", 100, false, batteryHighIcon},
-		{"charging low", 0, true, batteryChargingLowIcon},
-		{"charging medium", 31, true, batteryChargingMedIcon},
-		{"charging high", 71, true, batteryChargingHighIcon},
-	}
-	for _, tt := range tests {
-		if got := batteryIconFor(tt.percentage, tt.charging); got != tt.want {
-			t.Errorf("%s: batteryIconFor() = %U, want %U", tt.name, got, tt.want)
+// countBatteryFill counts the foreground pixels inside the drawn body's
+// interior.
+func countBatteryFill(canvas *render.Canvas, iconLeft int32, foreground color.RGBA) int32 {
+	bodyX := iconLeft + (theme.ModuleIconBox-batteryBodyWidth)/2
+	bodyY := (canvas.H-(batteryBodyHeight+batteryCapHeight))/2 + batteryCapHeight
+	var count int32
+	for y := bodyY + 1; y < bodyY+batteryBodyHeight-1; y++ {
+		for x := bodyX + 1; x < bodyX+batteryBodyWidth-1; x++ {
+			offset := int(y)*int(canvas.Stride) + int(x)*4
+			if canvas.Pix[offset] == foreground.B && canvas.Pix[offset+1] == foreground.G &&
+				canvas.Pix[offset+2] == foreground.R && canvas.Pix[offset+3] == foreground.A {
+				count++
+			}
 		}
 	}
+	return count
+}
 
+func TestVerticalBatteryFill(t *testing.T) {
 	faces := iconFaces(t)
-	for _, tt := range tests {
+	levels := []struct {
+		percentage int
+		fillRows   int32
+	}{
+		{11, 1},
+		{50, 5},
+		{79, 8},
+		{100, 10},
+	}
+	for _, level := range levels {
 		canvas := newIconCanvas()
-		left, right := DrawBattery(canvas, faces, 1, 1900, tt.percentage, true, tt.charging)
-		if width := right - left; width != iconFieldWidth {
-			t.Fatalf("%s: battery width = %d, want %d", tt.name, width, iconFieldWidth)
+		left, right := DrawBattery(canvas, faces, 1, 1900, level.percentage, true, false)
+		if width := right - left; width != theme.ModuleIconBox {
+			t.Fatalf("%d%% battery width = %d, want %d", level.percentage, width, theme.ModuleIconBox)
 		}
-		if _, _, _, _, ok := inkBounds(canvas, left, right); !ok {
-			t.Fatalf("%s: battery drew no glyph", tt.name)
+		fill := countBatteryFill(canvas, left, theme.BatteryForeground)
+		if want := level.fillRows * (batteryBodyWidth - 2); fill != want {
+			t.Fatalf("%d%% fill = %d pixels, want %d", level.percentage, fill, want)
 		}
 	}
 
@@ -400,8 +327,11 @@ func TestBatteryLevelGlyphs(t *testing.T) {
 	if !hasInkColor(alert, alertLeft, alertRight, theme.BatteryCriticalForeground) {
 		t.Fatal("battery at the alert threshold did not use the danger colour")
 	}
-	if hasInkColor(alert, alertLeft, alertRight, theme.BatteryForeground) {
-		t.Fatal("battery at the alert threshold also used the normal colour")
+
+	empty := newIconCanvas()
+	emptyLeft, _ := DrawBattery(empty, faces, 1, 1900, 0, true, false)
+	if fill := countBatteryFill(empty, emptyLeft, theme.BatteryCriticalForeground); fill == 0 {
+		t.Fatal("0% battery drew an empty outline")
 	}
 
 	above := newIconCanvas()
@@ -409,14 +339,25 @@ func TestBatteryLevelGlyphs(t *testing.T) {
 	if !hasInkColor(above, aboveLeft, aboveRight, theme.BatteryForeground) {
 		t.Fatal("battery above the alert threshold did not use the normal colour")
 	}
+}
 
-	alertCharging := newIconCanvas()
-	chargingLeft, chargingRight := DrawBattery(alertCharging, faces, 1, 1900, batteryAlertPercent, true, true)
-	if !hasInkColor(alertCharging, chargingLeft, chargingRight, theme.BatteryCriticalForeground) {
-		t.Fatal("alert battery did not keep the danger colour while charging")
+func TestBatteryChargingBolt(t *testing.T) {
+	faces := iconFaces(t)
+	canvas := newIconCanvas()
+	left, right := DrawBattery(canvas, faces, 1, 1900, 79, true, true)
+	if width := right - left; width != theme.ModuleIconBox {
+		t.Fatalf("charging battery width = %d, want %d", width, theme.ModuleIconBox)
 	}
-	if hasInkColor(alertCharging, chargingLeft, chargingRight, theme.BatteryChargingForeground) {
-		t.Fatal("alert battery also used the charging colour")
+	if !hasInkColor(canvas, left, right, theme.BatteryChargingForeground) {
+		t.Fatal("charging battery did not use the charging colour")
+	}
+	bodyX := left + (theme.ModuleIconBox-batteryBodyWidth)/2
+	bodyRight := bodyX + batteryBodyWidth
+	if !hasInkColor(canvas, bodyX, bodyRight, theme.ModuleForeground) {
+		t.Fatal("charging battery drew no light bolt inside the body")
+	}
+	if _, _, _, _, ok := inkBounds(canvas, bodyX, bodyRight); !ok {
+		t.Fatal("charging battery body has no ink")
 	}
 }
 
@@ -446,7 +387,7 @@ func TestIconModuleForegrounds(t *testing.T) {
 	}
 
 	disconnected := newIconCanvas()
-	DrawWiFi(disconnected, faces, 1, 1900, "wifi --", 0, false, true, true, 0)
+	DrawWiFi(disconnected, faces, 1, 1900, "wifi --", 0, false, true, true)
 	if !hasInkColor(disconnected, 0, disconnected.W, theme.NetworkDisconnectedForeground) {
 		t.Error("disconnected Wi-Fi did not draw in the disconnected colour")
 	}
@@ -461,7 +402,7 @@ func TestIconModuleForegrounds(t *testing.T) {
 func TestEthernetKeepsItsTextLabel(t *testing.T) {
 	faces := iconFaces(t)
 	canvas := newIconCanvas()
-	left, right := DrawWiFi(canvas, faces, 1, 1900, "eth enp5s0", 0, false, false, false, 0)
+	left, right := DrawWiFi(canvas, faces, 1, 1900, "eth enp5s0", 0, false, false, false)
 	wantWidth := int32(faces.MeasureStringBold("eth enp5s0"))
 	if width := right - left; width != wantWidth {
 		t.Fatalf("ethernet width = %d, want text width %d", width, wantWidth)
@@ -480,13 +421,10 @@ func TestMissingIconFallsBackToText(t *testing.T) {
 			return DrawCPU(c, textFaces, 1, 1900, 12, true)
 		}},
 		{"wifi", "wifi home", func(c *render.Canvas) (int32, int32) {
-			return DrawWiFi(c, textFaces, 1, 1900, "wifi home", 76, true, false, true, 4)
+			return DrawWiFi(c, textFaces, 1, 1900, "wifi home", 76, true, false, true)
 		}},
 		{"volume", "vol --", func(c *render.Canvas) (int32, int32) {
 			return DrawVolume(c, textFaces, 1, 1900, 85, false, true)
-		}},
-		{"battery", "bat --", func(c *render.Canvas) (int32, int32) {
-			return DrawBattery(c, textFaces, 1, 1900, 79, true, false)
 		}},
 	}
 	for _, tt := range tests {
@@ -546,7 +484,7 @@ func TestRightChainDoesNotOverlap(t *testing.T) {
 		return DrawVolume(c, f, s, n, 85, false, true)
 	})
 	draw("wifi", func(c *render.Canvas, f *render.FaceSet, s, n int32) (int32, int32) {
-		return DrawWiFi(c, f, s, n, "wifi home", 76, true, false, true, 4)
+		return DrawWiFi(c, f, s, n, "wifi home", 76, true, false, true)
 	})
 	draw("disk", func(c *render.Canvas, f *render.FaceSet, s, n int32) (int32, int32) {
 		return DrawDisk(c, f, s, n, 67, true)

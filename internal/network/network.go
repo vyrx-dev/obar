@@ -50,11 +50,10 @@ const (
 // State is the label source: the connection kind, its SSID or interface
 // name, and the access point's live signal strength when it is readable.
 type State struct {
-	Kind         Kind
-	Name         string
-	Signal       uint8
-	HasSignal    bool
-	Connectivity uint32
+	Kind      Kind
+	Name      string
+	Signal    uint8
+	HasSignal bool
 }
 
 // Label renders the owner's Waybar format strings: wifi {essid}, eth {ifname},
@@ -235,11 +234,10 @@ func (c *Client) read() (State, dbus.ObjectPath, error) {
 		path := objectPath(properties, "SpecificObject")
 		name, signal, hasSignal := c.wifiDetails(properties, path)
 		return State{
-			Kind:         KindWiFi,
-			Name:         name,
-			Signal:       signal,
-			HasSignal:    hasSignal,
-			Connectivity: uint32Property(managerProperties, "Connectivity"),
+			Kind:      KindWiFi,
+			Name:      name,
+			Signal:    signal,
+			HasSignal: hasSignal,
 		}, path, nil
 	case KindEthernet:
 		return State{Kind: KindEthernet, Name: c.ethernetName(properties)}, "", nil
@@ -373,8 +371,7 @@ func ownerChange(body []any) ownerEvent {
 
 // warrantsRefresh reports whether a signal can change the label. Unrelated
 // properties and other access points in a scan are ignored so a stable
-// connection never costs a read. Connectivity is included because the bar now
-// has a portal/limited glyph.
+// connection never costs a read.
 func warrantsRefresh(signal *dbus.Signal, apPath dbus.ObjectPath) bool {
 	switch signal.Name {
 	case propertiesInterface + ".PropertiesChanged":
@@ -406,7 +403,7 @@ func warrantsRefresh(signal *dbus.Signal, apPath dbus.ObjectPath) bool {
 		if !ok {
 			return false
 		}
-		for _, name := range []string{"PrimaryConnection", "PrimaryConnectionType", "WirelessEnabled", "State", "Connectivity"} {
+		for _, name := range []string{"PrimaryConnection", "PrimaryConnectionType", "WirelessEnabled", "State"} {
 			if _, ok := changed[name]; ok {
 				return true
 			}
