@@ -115,6 +115,25 @@ func TestSlideRectKeepsTheCardSizeAndMovesIt(t *testing.T) {
 	}
 }
 
+func TestSlideTravelIsTheSameOnBothEdges(t *testing.T) {
+	// The card is the same size on both edges now, and the slide moves it by
+	// the surface height at any progress: same distance, same duration, no
+	// extra per-edge offset.
+	for _, progress := range []float64{0, 0.25, 0.5, 0.75} {
+		bottom := slideRect(progress, theme.BarBottom, 400, 300)
+		top := slideRect(progress, theme.BarTop, 400, 300)
+		if top.y != -bottom.y {
+			t.Fatalf("progress %v: top y = %d, bottom y = %d, want equal travel", progress, top.y, bottom.y)
+		}
+		if bottom.h != top.h || bottom.w != top.w {
+			t.Fatalf("progress %v: card size changed between edges: %+v / %+v", progress, top, bottom)
+		}
+	}
+	if got := slideDelta(1, theme.BarTop, 300); got != slideDelta(1, theme.BarBottom, 300) {
+		t.Fatalf("settled offsets differ: %d", got)
+	}
+}
+
 func TestCardRectKeepsTheSurfaceAnchoring(t *testing.T) {
 	// A settled card in its own surface.
 	m := &Menu{

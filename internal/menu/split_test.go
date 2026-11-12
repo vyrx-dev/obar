@@ -57,6 +57,19 @@ func splitLevelY() int32 {
 	return theme.MenuBorderWidth + theme.MenuPanelPadY + theme.MenuSplitLabelHeight + theme.MenuSplitNameHeight + 4
 }
 
+func TestPanelInsetMatchesTheCardTopPadding(t *testing.T) {
+	if theme.MenuPanelInset != theme.VolumeTopPadding {
+		t.Fatalf("box side inset = %d, top padding = %d, want the same",
+			theme.MenuPanelInset, theme.VolumeTopPadding)
+	}
+	cardWidth := theme.VolumeMenuWidth
+	left := int32(theme.MenuPanelInset)
+	right := cardWidth - (theme.MenuPanelInset + 2*splitPanelWidth(cardWidth) + theme.MenuPanelGap)
+	if right != left {
+		t.Fatalf("box insets = %d/%d, want %d on both sides", left, right, theme.MenuPanelInset)
+	}
+}
+
 func TestSplitColumnsAreEqualAndMapTheirZones(t *testing.T) {
 	m := sliderTestMenu([]Item{splitTestItem()})
 

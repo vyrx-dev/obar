@@ -77,10 +77,10 @@ const (
 	VolumeAppLevelRowHeight int32 = 24
 	VolumeSectionGap        int32 = 8
 	VolumeInnerGap          int32 = 8
-	// On a bottom bar the audio card opens above the bar, so it starts 12 px
-	// below the screen-facing card top; on a top bar the boxes stay flush
-	// against the bar. The card leaves 10 px below the app box; the media
-	// transport has the same deliberate bottom exception.
+	// The audio card keeps the same content inset on both bar edges: the
+	// device boxes start 12 px below the card top and the app box leaves 10 px
+	// above the screen-facing bottom. The card stays attached to the bar; only
+	// its content is inset, not the card itself.
 	VolumeTopPadding int32 = 12
 	VolumeBottomGap  int32 = 10
 	// The audio card groups its rows in soft square boxes: #202020 on the

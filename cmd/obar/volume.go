@@ -162,13 +162,10 @@ func volumeMainRows(devices audio.Devices, streams audio.StreamList, scale int32
 	outputDevice := currentDevice(devices.Outputs)
 	inputDevice := currentDevice(devices.Inputs)
 	// Two square device boxes side by side, the app box full width under them
-	// with a 10 px gap, then 10 px of card below. A bottom bar opens the card
-	// above itself, so the boxes start 12 px below the screen-facing top edge;
-	// a top bar keeps them flush against the bar. Only the app rows scroll.
-	items := []menu.Item{}
-	if position == theme.BarBottom {
-		items = append(items, pinned(spacer("page:gap:top", theme.VolumeTopPadding)))
-	}
+	// with a 10 px gap, then 10 px of card below. The content inset does not
+	// depend on the bar edge: the boxes start 12 px below the card top on both
+	// placements. Only the app rows scroll.
+	items := []menu.Item{pinned(spacer("page:gap:top", theme.VolumeTopPadding))}
 	items = append(items,
 		pinned(menu.Item{
 			ID:    "audio:devices",
