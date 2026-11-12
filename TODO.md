@@ -19,10 +19,16 @@
   - 10.2 audio card is merged as PR #29.
 - [x] 10.2 Audio card: default output/input levels and mute, device pickers, app playback levels (merged as PR #29)
   - [x] 10.3 Battery popup polish: the power-profile card was audited and kept as is (merged as PR #30); the phase fixed reopened-card keyboard focus and the short-menu scrollbar flash
-  - [ ] 10.4 Media (optional; owner picks): the Phase 8 label stays display-only until this lands
-    - left-click opens a Tide-style media card: track/artist, progress, transport; light, no album-art dependency, reuses the menu card; position refreshes on open or on the existing 2 s tick
-    - right-click toggles play/pause over MPRIS `PlayPause` (one call, not a separate pause-only path)
-    - the media hit box never starts the top/bottom bar drag
+  - [x] 10.4 Media (optional; owner picks): done on `phase-10.4-media-menu`, PR pending review; a 460x200 `#121212` media card with local cover art, title/artist/album, seek, transport, square bar-side attachment and screen-facing rounded corners
+    - [x] left-click opens the card: cover, title/artist/album, 6 px seek track and three-box transport; position reads on open and on the existing 2 s tick
+    - [x] right-click runs one MPRIS `PlayPause` and opens no card
+    - [x] the media hit box never starts the top/bottom bar drag
+    - [x] cover art from `mpris:artUrl` through `internal/artwork` (local file/data only; remote http(s) deferred for its 4.9 MB binary cost)
+    - [x] seek on click/drag/release with `SetPosition` and a relative `Seek` fallback; clamp to `mpris:length`
+    - [x] one popup, Escape/outside/second-click close, close on player exit or stop, no empty card and no closed-card timer
+    - [x] top-right headphones button opens a player page with every showable player, status and the current check; paused players included; Back returns to the card
+    - [x] manual selection wins over automatic selection, falls back when that player leaves and returns when it reappears; no playback call on selection
+    - [x] `settings.mediaPlayer` in `layout.json`, read at startup and written on a settled choice through a temp file plus rename, preserving unknown keys
   - [ ] 10.4b Shared menu design-system pass (design: `docs/decisions/0011-bar-surface-and-transparency.md`, research: `docs/research/bar-colors.md`): apply one radius/padding/row/hover/motion token set to Wi-Fi, audio, battery, tray and media; screenshot every menu; no per-menu one-offs
     - Media/Tide aesthetic everywhere: the 10.4 media card is the reference, so every existing menu is brought to the same hierarchy, spacing rhythm, radius and motion, and where Tide has no equivalent the language is adapted rather than replaced; UI/UX only, so no button, action, row, label, value, order or functionality changes
     - Bar-matched background: the bar and every menu base share one surface token (`#1A1B1E` Graphite), separated only by the 1 px border, with a square, attached bar-side edge and no separate `#181818` card tone

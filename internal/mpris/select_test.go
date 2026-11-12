@@ -33,7 +33,7 @@ func TestChoosePlayerPrefersPlayingByTransition(t *testing.T) {
 	early := playingPlayer("b", 1*time.Minute, 5*time.Minute)
 	late := playingPlayer("c", 2*time.Minute, 3*time.Minute)
 
-	got, ok := choosePlayer([]player{paused, early, late})
+	got, ok := choosePlayer([]player{paused, early, late}, "")
 	if !ok || got.busName != "c" {
 		t.Fatalf("choosePlayer() = (%q, %v), want the most recent Playing transition c", got.busName, ok)
 	}
@@ -43,14 +43,14 @@ func TestChoosePlayerFallsBackToRecentActivity(t *testing.T) {
 	older := pausedPlayer("a", 1*time.Minute)
 	newer := pausedPlayer("b", 2*time.Minute)
 
-	got, ok := choosePlayer([]player{older, newer})
+	got, ok := choosePlayer([]player{older, newer}, "")
 	if !ok || got.busName != "b" {
 		t.Fatalf("choosePlayer() = (%q, %v), want the most recently active b", got.busName, ok)
 	}
 }
 
 func TestChoosePlayerNeverShowsStopped(t *testing.T) {
-	if _, ok := choosePlayer([]player{selectionPlayer("a", statusStopped, time.Minute, 0)}); ok {
+	if _, ok := choosePlayer([]player{selectionPlayer("a", statusStopped, time.Minute, 0)}, ""); ok {
 		t.Fatal("choosePlayer() showed a stopped player")
 	}
 }
@@ -64,7 +64,7 @@ func TestChoosePlayerRequiresArtistOrTitle(t *testing.T) {
 	}
 	withTrack := pausedPlayer("mpd", 0)
 
-	got, ok := choosePlayer([]player{noTrack, withTrack})
+	got, ok := choosePlayer([]player{noTrack, withTrack}, "")
 	if !ok || got.busName != "mpd" {
 		t.Fatalf("choosePlayer() = (%q, %v), want the player with usable metadata", got.busName, ok)
 	}
@@ -75,7 +75,7 @@ func TestChoosePlayerSkipsKDEConnectWhileAnotherPlayerExists(t *testing.T) {
 	kde.kdeConnect = true
 	mpd := pausedPlayer("org.mpris.MediaPlayer2.mpd", time.Minute)
 
-	got, ok := choosePlayer([]player{kde, mpd})
+	got, ok := choosePlayer([]player{kde, mpd}, "")
 	if !ok || got.busName != mpd.busName {
 		t.Fatalf("choosePlayer() = (%q, %v), want the real player over a KDE Connect notification", got.busName, ok)
 	}
@@ -85,7 +85,7 @@ func TestChoosePlayerFallsBackToKDEConnectAlone(t *testing.T) {
 	kde := selectionPlayer("org.mpris.MediaPlayer2.kdeconnect.phone", statusPaused, time.Minute, 0)
 	kde.kdeConnect = true
 
-	got, ok := choosePlayer([]player{kde})
+	got, ok := choosePlayer([]player{kde}, "")
 	if !ok || got.busName != kde.busName {
 		t.Fatalf("choosePlayer() = (%q, %v), want KDE Connect when it is the only player", got.busName, ok)
 	}
@@ -95,7 +95,7 @@ func TestChoosePlayerBreaksTiesByName(t *testing.T) {
 	a := pausedPlayer("a", time.Minute)
 	b := pausedPlayer("b", time.Minute)
 
-	got, ok := choosePlayer([]player{b, a})
+	got, ok := choosePlayer([]player{b, a}, "")
 	if !ok || got.busName != "a" {
 		t.Fatalf("choosePlayer() = (%q, %v), want the deterministic tie-break a", got.busName, ok)
 	}
@@ -174,5 +174,24 @@ func TestRemovePlayerHidesTheLabel(t *testing.T) {
 	}
 	if _, ok := c.owners[":1.2"]; ok {
 		t.Fatal("owner mapping survived player exit")
+	}
+}
+
+func TestChoosePlayerPrefersTheManualChoice(t *testing.T) {
+	playing := selectionPlayer("a", statusPlaying, time.Minute, 0)
+	paused := selectionPlayer("b", statusPaused, 0, 0)
+
+	got, ok := choosePlayer([]player{playing, paused}, "b")
+	if !ok || got.busName != "b" {
+		t.Fatalf("manual choice = (%q, %v), want b", got.busName, ok)
+	}
+	got, ok = choosePlayer([]player{playing, paused}, "gone")
+	if !ok || got.busName != "a" {
+		t.Fatalf("missing manual choice = (%q, %v), want automatic a", got.busName, ok)
+	}
+	stopped := selectionPlayer("b", statusStopped, 0, 0)
+	got, ok = choosePlayer([]player{playing, stopped}, "b")
+	if !ok || got.busName != "a" {
+		t.Fatalf("stopped manual choice = (%q, %v), want automatic a", got.busName, ok)
 	}
 }

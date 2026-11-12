@@ -78,6 +78,35 @@ type Item struct {
 	Slider        bool
 	SliderPercent bool
 	Level         int
+	// Progress draws the playback bar: elapsed and total times at the edges and
+	// a square filled track between them. Level is the filled percentage,
+	// Trailing the elapsed text and ProgressTotal the total. Seekable makes the
+	// track a working seek target; a row without a length disables it.
+	Progress      bool
+	ProgressTotal string
+	Seekable      bool
+	// Track draws the media card's header: a square cover image (or a neutral
+	// placeholder), the title (Label), the artist (Detail) and an optional
+	// album, with the text column centred beside the art. CornerID and
+	// CornerIcon add a small top-right button, used to open the player picker.
+	Track      bool
+	Album      string
+	Art        *image.NRGBA
+	ArtSize    int32
+	CornerID   string
+	CornerIcon rune
+	// Corner marks the item a Track row's top-right button reports.
+	Corner bool
+	// Transport draws a centred previous / play-pause / next cluster. The glyphs
+	// come from the three icon fields and each 32 px box reports its own ID, so
+	// the caller routes the three controls.
+	Transport     bool
+	PreviousIcon  rune
+	PlayPauseIcon rune
+	NextIcon      rune
+	PreviousID    string
+	PlayPauseID   string
+	NextID        string
 	// MiddleEllipsis keeps both ends of a long label, for device names.
 	MiddleEllipsis bool
 	// Box draws the row inside a 1 px #2a2a2a TUI pane inset 8 px from the
@@ -113,6 +142,14 @@ type drawState struct {
 	actionHover bool
 	closing     bool
 	prompt      *promptDraw
+	// transportHover and transportPress are the media transport box the pointer
+	// is over or pressing, or -1. They are plain row indices into the cluster
+	// (0 previous, 1 play/pause, 2 next).
+	transportHover int32
+	transportPress int32
+	cornerHover    bool
+	cornerRadius   int32
+	background     color.RGBA
 	// cardHeight is the settled card height the list was measured against.
 	// The scroll indicator uses it instead of the animated card rect, so a
 	// card still growing never reports a list that overflows.
@@ -141,6 +178,13 @@ type promptDraw struct {
 	revealed   bool
 }
 
+// seekDrawState is the seek preview painted by draw while the pointer drags the
+// progress row.
+type seekDrawState struct {
+	id      string
+	percent int
+}
+
 // Menu is one reusable popup. It owns a full-screen click catcher on the top
 // layer and a card on the overlay layer. Closing hides both instead of
 // destroying them: a destroyed surface under the pointer can still receive a
@@ -156,26 +200,30 @@ type Menu struct {
 	pointer   *wl.PointerRouter
 	keyboard  *wl.KeyboardRouter
 
-	header      Header
-	items       []Item
-	scroll      int32
-	popupX      int32
-	hover       int32
-	actionHover bool
-	promptToken uint64
-	prompt      *prompt
-	cardWidth   int32
-	iconColumn  int32
-	maxHeight   int32
-	height      int32
-	startX      int32
-	startWide   int32
-	quietHover  bool
-	moduleRight int32
-	onSelect    func(Item)
-	onLevel     func(id string, percent int)
-	onLevelStep func(id string, notches int)
-	onClose     func()
+	header       Header
+	items        []Item
+	scroll       int32
+	popupX       int32
+	hover        int32
+	actionHover  bool
+	promptToken  uint64
+	prompt       *prompt
+	cardWidth    int32
+	iconColumn   int32
+	maxHeight    int32
+	height       int32
+	background   color.RGBA
+	cornerRadius int32
+	centered     bool
+	startX       int32
+	startWide    int32
+	quietHover   bool
+	moduleRight  int32
+	onSelect     func(Item)
+	onLevel      func(id string, percent int)
+	onLevelStep  func(id string, notches int)
+	onSeek       func(id string, percent int)
+	onClose      func()
 
 	// levelDrag is true from a press inside a Slider row until the release.
 	// levelRow and levelID identify the slider being dragged. levelOverride
@@ -187,6 +235,21 @@ type Menu struct {
 	levelID       string
 	levelOverride int32
 	levelSet      bool
+
+	// seekDrag is true from a press inside a Seekable Progress row until the
+	// release that performs the seek. seekHold keeps the released value on
+	// screen until the next item refresh reports the player's real position.
+	seekDrag    bool
+	seekID      string
+	seekPercent int
+	seekHold    bool
+
+	// transportPress is the box whose press has not been released yet; the
+	// action fires on release so the press colour is visible.
+	transportPress int32
+	transportID    string
+	transportHover int32
+	cornerHover    bool
 
 	open      bool
 	destroyed bool
@@ -203,6 +266,8 @@ type Menu struct {
 	// inside the card.
 	progress atomic.Int64
 	content  atomic.Int64
+	// seekDraw is the preview a seek drag paints instead of the item's Level.
+	seekDraw atomic.Pointer[seekDrawState]
 
 	animMu         sync.Mutex
 	animGeneration uint64
@@ -262,6 +327,7 @@ func New(
 		cardWidth:  theme.MenuWidth,
 		iconColumn: theme.MenuIconColumn,
 		maxHeight:  theme.MenuMaxCardHeight,
+		background: theme.MenuBackground,
 		onSelect:   onSelect,
 		onClose:    onClose,
 	}
@@ -288,6 +354,41 @@ func (m *Menu) SetLevelStepHandler(handler func(id string, notches int)) {
 	m.onLevelStep = handler
 }
 
+// SetSeekHandler installs the callback a Seekable Progress row reports its
+// percentage to on release. The card keeps the dragged fill on screen until the
+// next item refresh, so the bar never snaps back while the player seeks.
+func (m *Menu) SetSeekHandler(handler func(id string, percent int)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onSeek = handler
+}
+
+// SetBackground overrides the card's inner colour. The media card uses the bar
+// background so it merges into the bar; every other card keeps MenuBackground.
+func (m *Menu) SetBackground(background color.RGBA) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.background = background
+}
+
+// SetCornerRadius rounds this card's outer corners. Other cards keep the bar's
+// square corners; the media card uses a small Tide-like radius.
+func (m *Menu) SetCornerRadius(radius int32) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if radius >= 0 {
+		m.cornerRadius = radius
+	}
+}
+
+// SetCentered settles the card at the output centre instead of aligning its
+// right edge with the module. The morph still starts at the module.
+func (m *Menu) SetCentered(centered bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.centered = centered
+}
+
 // ResetScroll returns the card to the top of its list. A page change uses it
 // so a submenu never opens at the previous page's offset.
 func (m *Menu) ResetScroll() {
@@ -308,11 +409,11 @@ func (m *Menu) ResetScroll() {
 // stale row from staying brightened or active.
 func (m *Menu) ClearHover() {
 	m.mu.Lock()
-	if m.hover == -1 && !m.actionHover {
+	if m.hover == -1 && !m.actionHover && m.transportHover == -1 && !m.cornerHover {
 		m.mu.Unlock()
 		return
 	}
-	m.hover, m.actionHover = -1, false
+	m.hover, m.actionHover, m.transportHover, m.cornerHover = -1, false, -1, false
 	m.publishDrawStateLocked()
 	if m.popup != nil {
 		m.popup.Invalidate()
@@ -500,12 +601,20 @@ func (m *Menu) Open(moduleLeft, moduleWidth int32, header Header, items []Item) 
 	m.levelRow = -1
 	m.levelID = ""
 	m.levelSet = false
+	m.seekDrag = false
+	m.seekID = ""
+	m.seekHold = false
+	m.seekDraw.Store(nil)
+	m.transportPress = -1
+	m.transportID = ""
+	m.transportHover = -1
+	m.cornerHover = false
 
 	screenWidth := int32(0)
 	if info := m.output.Snapshot(); info.Width > 0 {
 		screenWidth = info.Width / m.scale
 	}
-	x := popupLeft(moduleLeft+moduleWidth, screenWidth, m.cardWidth)
+	x := m.settledLeft(moduleLeft, moduleWidth, screenWidth)
 	m.popupX = x
 	m.moduleRight = moduleLeft + moduleWidth
 	m.startX, m.startWide = morphStart(x, moduleLeft, moduleWidth, m.cardWidth)
@@ -559,6 +668,22 @@ func (m *Menu) SetItems(header Header, items []Item) {
 	defer m.mu.Unlock()
 	if m.destroyed || !m.open || len(items) == 0 {
 		return
+	}
+	if m.seekDrag {
+		// The pointer owns the progress value until it is released.
+		if header != m.header {
+			m.header = header
+			m.publishDrawStateLocked()
+			if m.popup != nil {
+				m.popup.Invalidate()
+			}
+		}
+		return
+	}
+	if m.seekHold {
+		m.seekHold = false
+		m.seekID = ""
+		m.seekDraw.Store(nil)
 	}
 	if m.levelDrag {
 		// The pointer owns the slider value until it is released; the header
@@ -614,7 +739,11 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 				screenWidth = info.Width / m.scale
 			}
 		}
-		m.popupX = popupLeft(m.moduleRight, screenWidth, width)
+		if m.centered {
+			m.popupX = centeredLeft(screenWidth, width)
+		} else {
+			m.popupX = popupLeft(m.moduleRight, screenWidth, width)
+		}
 		if m.popup != nil {
 			top, bottom := m.popupOffsets()
 			_ = m.popup.SetMargin(top, 0, bottom, m.popupX)
@@ -807,6 +936,13 @@ func (m *Menu) Close() {
 	}
 	m.open = false
 	m.levelDrag = false
+	m.seekDrag = false
+	m.seekHold = false
+	m.seekDraw.Store(nil)
+	m.transportPress = -1
+	m.transportID = ""
+	m.transportHover = -1
+	m.cornerHover = false
 	if m.prompt != nil && m.popup != nil {
 		m.popup.SetKeyboardInteractivity(wl.KeyboardNone)
 	}
@@ -881,6 +1017,13 @@ func (m *Menu) hideLocked() {
 	m.open = false
 	m.levelDrag = false
 	m.levelSet = false
+	m.seekDrag = false
+	m.seekHold = false
+	m.seekDraw.Store(nil)
+	m.transportPress = -1
+	m.transportID = ""
+	m.transportHover = -1
+	m.cornerHover = false
 	m.progress.Store(0)
 }
 
@@ -1117,17 +1260,22 @@ func (m *Menu) publishDrawStateLocked() {
 		}
 	}
 	m.drawState.Store(&drawState{
-		header:      m.header,
-		items:       items,
-		position:    m.placement.Position,
-		scroll:      m.scroll,
-		startX:      m.startX,
-		startWide:   m.startWide,
-		hover:       m.hover,
-		actionHover: m.actionHover,
-		closing:     !m.open,
-		prompt:      prompt,
-		cardHeight:  m.currentHeightLocked(),
+		header:         m.header,
+		items:          items,
+		position:       m.placement.Position,
+		scroll:         m.scroll,
+		startX:         m.startX,
+		startWide:      m.startWide,
+		hover:          m.hover,
+		actionHover:    m.actionHover,
+		closing:        !m.open,
+		prompt:         prompt,
+		transportHover: m.transportHover,
+		transportPress: m.transportPress,
+		cornerHover:    m.cornerHover,
+		cornerRadius:   m.cornerRadius,
+		background:     m.background,
+		cardHeight:     m.currentHeightLocked(),
 	})
 }
 
@@ -1213,11 +1361,56 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	}
 
 	border := theme.MenuBorderWidth * scale
-	canvas.FillRect(card.x, card.y, card.w, card.h, withAlpha(theme.MenuDivider))
-	if card.w > 2*border && card.h > 2*border {
-		canvas.FillRect(card.x+border, card.y+border, card.w-2*border, card.h-2*border, withAlpha(theme.MenuBackground))
+	radius := state.cornerRadius * scale
+	if radius > card.w/2 {
+		radius = card.w / 2
 	}
-
+	if radius > card.h/2 {
+		radius = card.h / 2
+	}
+	topLeft, topRight, bottomLeft, bottomRight := radius, radius, radius, radius
+	innerTopLeft, innerTopRight, innerBottomLeft, innerBottomRight := radius-border, radius-border, radius-border, radius-border
+	if state.position == theme.BarBottom {
+		bottomLeft, bottomRight = 0, 0
+		innerBottomLeft, innerBottomRight = 0, 0
+	} else {
+		topLeft, topRight = 0, 0
+		innerTopLeft, innerTopRight = 0, 0
+	}
+	if radius > 0 {
+		// The bar-side corners stay square so the card meets the bar with no
+		// see-through notch; the inner corners follow the outer radius.
+		canvas.FillRoundRectCorners(card.x, card.y, card.w, card.h,
+			topLeft, topRight, bottomRight, bottomLeft, withAlpha(theme.MenuDivider))
+		if card.w > 2*border && card.h > 2*border {
+			canvas.FillRoundRectCorners(card.x+border, card.y+border, card.w-2*border, card.h-2*border,
+				innerTopLeft, innerTopRight, innerBottomRight, innerBottomLeft,
+				withAlpha(state.background))
+		}
+		// The bar-side edge carries no divider: the card merges into the bar
+		// instead of showing a line between two touching surfaces.
+		if state.position == theme.BarBottom {
+			canvas.FillRect(card.x, card.y+card.h-border, card.w, border, withAlpha(state.background))
+		} else {
+			canvas.FillRect(card.x, card.y, card.w, border, withAlpha(state.background))
+		}
+	} else {
+		canvas.FillRect(card.x, card.y, card.w, card.h, withAlpha(theme.MenuDivider))
+		if card.w > 2*border && card.h > 2*border {
+			canvas.FillRect(card.x+border, card.y+border, card.w-2*border, card.h-2*border, withAlpha(state.background))
+		}
+	}
+	// Row backgrounds are clipped to the rounded card so a hover or selected
+	// row can never paint square pixels into a corner.
+	fillRow := func(top, height int32, col color.RGBA) {
+		if radius > 0 {
+			canvas.FillRoundRectSegment(card.x+border, card.y+border, card.w-2*border, card.h-2*border,
+				innerTopLeft, innerTopRight, innerBottomRight, innerBottomLeft,
+				card.x+border, top, card.w-2*border, height, col)
+			return
+		}
+		canvas.FillRect(card.x+border, top, card.w-2*border, height, col)
+	}
 	ascent, descent, _ := m.faces.Metrics()
 	contentX := card.x + theme.MenuTextIndent*scale
 	contentW := card.w - 2*theme.MenuTextIndent*scale
@@ -1306,6 +1499,18 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			m.drawSlider(canvas, item, card, top, rowHeight, rightEdge, scale, ascent, descent, withAlpha)
 			return
 		}
+		if item.Track {
+			m.drawTrack(canvas, item, card, top, rowHeight, contentX, scale, ascent, descent, withAlpha)
+			return
+		}
+		if item.Progress {
+			m.drawProgress(canvas, item, card, top, contentX, contentW, rightEdge, scale, withAlpha)
+			return
+		}
+		if item.Transport {
+			m.drawTransport(canvas, item, card, top, scale, withAlpha)
+			return
+		}
 
 		hovered := index == state.hover && !item.Disabled && !item.Static
 		labelColour := theme.MenuForeground
@@ -1322,12 +1527,12 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 
 		if item.Inset || item.Current || (state.prompt != nil && item.ID == state.prompt.rowID) {
-			canvas.FillRect(card.x+border, top, card.w-2*border, rowHeight, withAlpha(theme.MenuSelectedBackground))
+			fillRow(top, rowHeight, withAlpha(theme.MenuSelectedBackground))
 			if item.Inset {
 				canvas.FillRect(card.x+border, top, 2*scale, rowHeight, withAlpha(theme.MenuForeground))
 			}
 		} else if index == state.hover && !item.Disabled && !item.Static && !item.Box && !m.quietHover {
-			canvas.FillRect(card.x+border, top, card.w-2*border, rowHeight, withAlpha(theme.MenuHoverBackground))
+			fillRow(top, rowHeight, withAlpha(theme.MenuHoverBackground))
 		}
 
 		labelX := contentX
@@ -1616,6 +1821,214 @@ func (m *Menu) drawSlider(canvas *render.Canvas, item Item, card rect, top, rowH
 	}
 }
 
+// cardFace returns a one-face set for a card-specific size, falling back to the
+// primary face when that size was not loaded.
+func (m *Menu) cardFace(face *render.Face) *render.FaceSet {
+	if face == nil {
+		return m.faces
+	}
+	return &render.FaceSet{Primary: face, Fallback: m.faces.Fallback}
+}
+
+// drawTrack paints the media header: a 96 px cover top-aligned on the left and
+// a title / artist / optional album column centred beside it. Missing art is a
+// neutral block with a centred music glyph, so the text column never shifts.
+func (m *Menu) drawTrack(canvas *render.Canvas, item Item, card rect, top, rowHeight, contentX, scale int32, ascent, descent int, withAlpha func(color.RGBA) color.RGBA) {
+	artSize := item.ArtSize
+	if artSize <= 0 {
+		artSize = theme.MediaArtSize
+	}
+	size := artSize * scale
+	if item.Art != nil {
+		canvas.DrawImage(item.Art, contentX, top)
+	} else {
+		canvas.FillRect(contentX, top, size, size, withAlpha(theme.MenuArtPlaceholder))
+		glyph := "\uf001"
+		face := m.faces
+		if m.faces.Placeholder != nil {
+			face = m.cardFace(m.faces.Placeholder)
+		} else if m.faces.Large != nil {
+			face = m.cardFace(m.faces.Large)
+		}
+		glyphAscent, glyphDescent, _ := face.Metrics()
+		glyphWidth := int32(face.MeasureString(glyph))
+		canvas.DrawString(face,
+			contentX+(size-glyphWidth)/2,
+			top+(size+int32(glyphAscent)-int32(glyphDescent))/2,
+			glyph, withAlpha(theme.MenuArtGlyph))
+	}
+
+	textX := contentX + size + theme.MediaArtGap*scale
+	textW := card.x + card.w - theme.MenuTextIndent*scale - textX
+	if item.CornerID != "" {
+		textW -= (theme.MediaPickerBox + 8) * scale
+	}
+	if textW <= 0 {
+		return
+	}
+	titleFace := m.cardFace(m.faces.Title)
+	smallFace := m.cardFace(m.faces.Small)
+	titleAscent, titleDescent, _ := titleFace.Metrics()
+	smallAscent, smallDescent, _ := smallFace.Metrics()
+	lineGap := 4 * scale
+	titleHeight := int32(titleAscent + titleDescent)
+	smallHeight := int32(smallAscent + smallDescent)
+
+	block := titleHeight + lineGap + int32(ascent+descent)
+	album := item.Album != ""
+	if album {
+		block += lineGap + smallHeight
+	}
+	textTop := top + (size-block)/2
+	if textTop < top {
+		textTop = top
+	}
+	titleBaseline := textTop + int32(titleAscent)
+	canvas.DrawString(titleFace, textX, titleBaseline,
+		fitText(titleFace, item.Label, textW), withAlpha(theme.MenuForeground))
+	artistBaseline := textTop + titleHeight + lineGap + int32(ascent)
+	canvas.DrawString(m.faces, textX, artistBaseline,
+		fitText(m.faces, item.Detail, textW), withAlpha(theme.MenuSecondaryForeground))
+	if album {
+		albumBaseline := artistBaseline + int32(descent) + lineGap + int32(smallAscent)
+		canvas.DrawString(smallFace, textX, albumBaseline,
+			fitText(smallFace, item.Album, textW), withAlpha(theme.MenuSecondaryForeground))
+	}
+	if item.CornerID != "" && item.CornerIcon != 0 {
+		size := theme.MediaPickerBox * scale
+		left, _ := cornerButton(m.cardWidth)
+		boxX := card.x + left*scale
+		hovered := false
+		if state := m.drawState.Load(); state != nil {
+			hovered = state.cornerHover
+		}
+		if hovered {
+			canvas.FillRect(boxX, top, size, size, withAlpha(theme.MenuSelectedBackground))
+		}
+		face := m.faces
+		if m.faces.Large != nil {
+			face = m.cardFace(m.faces.Large)
+		}
+		glyph := string(item.CornerIcon)
+		glyphAscent, glyphDescent, _ := face.Metrics()
+		glyphWidth := int32(face.MeasureString(glyph))
+		colour := theme.MenuSecondaryForeground
+		if hovered {
+			colour = theme.MenuHoverForeground
+		}
+		canvas.DrawString(face,
+			boxX+(size-glyphWidth)/2,
+			top+(size+int32(glyphAscent)-int32(glyphDescent))/2,
+			glyph, withAlpha(colour))
+	}
+}
+
+// cornerButton is the top-right button's logical box inside a Track row.
+func cornerButton(cardWidth int32) (left, size int32) {
+	size = theme.MediaPickerBox
+	return cardWidth - theme.MenuTextIndent - size, size
+}
+
+// drawProgress paints the seek row: 10 px elapsed and total times at the edges
+// and a 6 px square track. A drag preview replaces the item's level, and a row
+// without a length draws only the elapsed time and takes no clicks.
+func (m *Menu) drawProgress(canvas *render.Canvas, item Item, card rect, top, contentX, contentW, rightEdge, scale int32, withAlpha func(color.RGBA) color.RGBA) {
+	level := item.Level
+	if preview := m.seekDraw.Load(); preview != nil && preview.id == item.ID {
+		level = preview.percent
+	}
+	if level < 0 {
+		level = 0
+	}
+	if level > 100 {
+		level = 100
+	}
+
+	timeFace := m.cardFace(m.faces.Tiny)
+	timeAscent, timeDescent, _ := timeFace.Metrics()
+	captionTop := top + 12*scale
+	baseline := captionTop + int32(timeAscent)
+	if item.Trailing != "" {
+		canvas.DrawString(timeFace, contentX, baseline, item.Trailing,
+			withAlpha(theme.MenuSecondaryForeground))
+	}
+	if item.ProgressTotal != "" {
+		width := int32(timeFace.MeasureString(item.ProgressTotal))
+		canvas.DrawString(timeFace, rightEdge-width, baseline, item.ProgressTotal,
+			withAlpha(theme.MenuSecondaryForeground))
+	}
+	if !item.Seekable {
+		return
+	}
+	trackHeight := theme.MediaProgressTrackHeight * scale
+	trackY := baseline + int32(timeDescent) + 3*scale
+	canvas.FillRect(contentX, trackY, contentW, trackHeight, withAlpha(theme.MenuDivider))
+	if level > 0 {
+		fillWidth := int32(math.Round(float64(contentW) * float64(level) / 100))
+		if fillWidth < scale {
+			fillWidth = scale
+		}
+		canvas.FillRect(contentX, trackY, fillWidth, trackHeight, withAlpha(theme.MenuForeground))
+	}
+}
+
+// drawTransport paints the centred cluster: three 32 px boxes, previous and
+// next in the secondary colour and play/pause in the primary one. Hover fills
+// the box with #333333 and brightens the glyph; press only dims the glyph.
+func (m *Menu) drawTransport(canvas *render.Canvas, item Item, card rect, top, scale int32, withAlpha func(color.RGBA) color.RGBA) {
+	state := m.drawState.Load()
+	hover, press := int32(-1), int32(-1)
+	if state != nil {
+		hover, press = state.transportHover, state.transportPress
+	}
+	glyphs := []rune{item.PreviousIcon, item.PlayPauseIcon, item.NextIcon}
+	left, box, gap := transportCluster(m.cardWidth)
+	boxSize := box * scale
+	boxTop := top + 12*scale
+	face := m.faces
+	if m.faces.Large != nil {
+		face = m.cardFace(m.faces.Large)
+	}
+	glyphAscent, glyphDescent, _ := face.Metrics()
+	for index, glyph := range glyphs {
+		if glyph == 0 {
+			continue
+		}
+		boxX := card.x + (left+int32(index)*(box+gap))*scale
+		if int32(index) == hover {
+			canvas.FillRect(boxX, boxTop, boxSize, boxSize, withAlpha(theme.MenuSelectedBackground))
+		}
+		colour := theme.MenuSecondaryForeground
+		if index == 1 {
+			colour = theme.MenuForeground
+		}
+		switch {
+		case int32(index) == press:
+			colour = theme.MenuPressForeground
+		case int32(index) == hover:
+			colour = theme.MenuHoverForeground
+		}
+		text := string(glyph)
+		width := int32(face.MeasureString(text))
+		canvas.DrawString(face,
+			boxX+(boxSize-width)/2,
+			boxTop+(boxSize+int32(glyphAscent)-int32(glyphDescent))/2,
+			text, withAlpha(colour))
+	}
+}
+
+// transportCluster is the centred three-box cluster: 32 px boxes with 22 px
+// gaps, never wider than the card.
+func transportCluster(cardWidth int32) (left, box, gap int32) {
+	box, gap = theme.MediaTransportBox, theme.MediaTransportGap
+	total := 3*box + 2*gap
+	if total > theme.MediaTransportClusterCap {
+		gap = (theme.MediaTransportClusterCap - 3*box) / 2
+		total = 3*box + 2*gap
+	}
+	return (cardWidth - total) / 2, box, gap
+}
+
 // drawPrompt paints the focused password prompt: network name, lock, masked
 // field and actions. The list is not drawn while it is open.
 func (m *Menu) drawPrompt(canvas *render.Canvas, prompt *promptDraw, card rect, contentX, contentW, rightEdge, top, scale int32, ascent, descent int, withAlpha func(color.RGBA) color.RGBA) {
@@ -1795,6 +2208,11 @@ func (m *Menu) handleClick(x, y int32, button uint32, _ uint64) {
 	// A fresh press means any previous drag ended, even if its release was
 	// swallowed by a surface the pointer left.
 	m.levelDrag = false
+	m.seekDrag = false
+	m.seekDraw.Store(nil)
+	m.seekHold = false
+	m.transportPress = -1
+	m.transportID = ""
 	if m.prompt != nil {
 		action := m.promptActionAtLocked(x, y)
 		var submit func(string)
@@ -1835,6 +2253,37 @@ func (m *Menu) handleClick(x, y int32, button uint32, _ uint64) {
 	}
 	m.mu.Unlock()
 	if !ok || item.Disabled || item.Static {
+		return
+	}
+	if item.Transport {
+		// The action fires on release so the press colour is visible and a
+		// drag off the box can still cancel.
+		m.mu.Lock()
+		m.transportPress = int32(item.Level)
+		m.transportID = item.ID
+		m.publishDrawStateLocked()
+		if m.popup != nil {
+			m.popup.Invalidate()
+		}
+		m.mu.Unlock()
+		return
+	}
+	if item.Progress {
+		m.mu.Lock()
+		row := progressRowIndexByID(m.items, item.ID)
+		if row < 0 {
+			m.mu.Unlock()
+			return
+		}
+		m.seekDrag = true
+		m.seekID = item.ID
+		m.seekPercent = item.Level
+		m.seekDraw.Store(&seekDrawState{id: item.ID, percent: item.Level})
+		m.publishDrawStateLocked()
+		if m.popup != nil {
+			m.popup.Invalidate()
+		}
+		m.mu.Unlock()
 		return
 	}
 	if item.Slider {
@@ -1913,8 +2362,48 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 		}
 		return Item{ID: promptItemID, Static: true}, true
 	}
-	check := func(item Item) (Item, bool) {
+	check := func(item Item, top int32) (Item, bool) {
+		if item.Track {
+			if item.CornerID != "" {
+				left, size := cornerButton(m.cardWidth)
+				boxX := card.x + left
+				if x >= boxX && x < boxX+size && y >= top && y < top+size {
+					return Item{ID: item.CornerID, Corner: true, KeepOpen: true}, true
+				}
+			}
+			return Item{}, false
+		}
 		if item.Section || item.Spacer || item.Separator {
+			return Item{}, false
+		}
+		if item.Transport {
+			boxTop := top + 12
+			if y < boxTop || y >= boxTop+theme.MediaTransportBox {
+				return Item{}, false
+			}
+			left, box, gap := transportCluster(m.cardWidth)
+			for index := int32(0); index < 3; index++ {
+				boxLeft := card.x + left + index*(box+gap)
+				if x >= boxLeft && x < boxLeft+box {
+					ids := [3]string{item.PreviousID, item.PlayPauseID, item.NextID}
+					return Item{ID: ids[index], Transport: true, KeepOpen: true, Level: int(index)}, true
+				}
+			}
+			return Item{}, false
+		}
+		if item.Progress {
+			if !item.Seekable {
+				return Item{}, false
+			}
+			left, width := progressTrack(m.cardWidth)
+			if x >= card.x+left && x < card.x+left+width {
+				return Item{
+					ID:       item.ID,
+					Progress: true,
+					Seekable: true,
+					Level:    progressFromX(x-card.x, m.cardWidth),
+				}, true
+			}
 			return Item{}, false
 		}
 		if item.Slider {
@@ -1954,7 +2443,7 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 			if item.Prompt {
 				return promptRow(item, x, y, top)
 			}
-			return check(item)
+			return check(item, top)
 		}
 		top += height
 	}
@@ -1968,7 +2457,7 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 			if item.Prompt {
 				return promptRow(item, x, y, top)
 			}
-			return check(item)
+			return check(item, top)
 		}
 		top += height
 	}
@@ -1996,7 +2485,8 @@ func (m *Menu) hoverIndexAtLocked(x, y int32) int32 {
 	items := m.displayItemsLocked()
 	prefix := pinnedCount(items)
 	consider := func(item Item, index int32) (int32, bool) {
-		if item.Spacer || item.Section || item.Inset || item.Separator || item.Slider {
+		if item.Spacer || item.Section || item.Inset || item.Separator || item.Slider ||
+			item.Progress || item.Transport || item.Track {
 			return -1, false
 		}
 		return index, true
@@ -2040,20 +2530,42 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 	}
 	action := inside && m.actionHoverAtLocked(x, y)
 	index := int32(-1)
+	transportHover := int32(-1)
+	cornerHover := false
 	if inside && !action {
 		index = m.hoverIndexAtLocked(x, y)
+		transportHover = m.transportHoverAtLocked(x, y)
+		cornerHover = m.cornerHoverAtLocked(x, y)
 	}
-	if index == m.hover && action == m.actionHover {
+	if index == m.hover && action == m.actionHover && transportHover == m.transportHover && cornerHover == m.cornerHover {
 		m.mu.Unlock()
 		return
 	}
 	m.hover = index
 	m.actionHover = action
+	m.transportHover = transportHover
+	m.cornerHover = cornerHover
 	m.publishDrawStateLocked()
 	if m.popup != nil {
 		m.popup.Invalidate()
 	}
 	m.mu.Unlock()
+}
+
+// transportHoverAtLocked is the transport box under the pointer, or -1.
+func (m *Menu) transportHoverAtLocked(x, y int32) int32 {
+	item, ok := m.itemAtLocked(x, y)
+	if !ok || !item.Transport {
+		return -1
+	}
+	return int32(item.Level)
+}
+
+// cornerHoverAtLocked reports whether the pointer is over a Track row's
+// top-right button.
+func (m *Menu) cornerHoverAtLocked(x, y int32) bool {
+	item, ok := m.itemAtLocked(x, y)
+	return ok && item.Corner
 }
 
 // actionHoverAtLocked reports whether the pointer is over the current block's
@@ -2124,7 +2636,26 @@ func (m *Menu) promptActionAtLocked(x, y int32) string {
 // 0 and 100 instead of stopping at the card edge.
 func (m *Menu) handleLevelDrag(x, _ int32, _ uint64) {
 	m.mu.Lock()
-	if !m.open || !m.levelDrag || m.levelRow < 0 || int(m.levelRow) >= len(m.items) {
+	if !m.open {
+		m.mu.Unlock()
+		return
+	}
+	if m.seekDrag {
+		percent := progressFromX(x, m.cardWidth)
+		if percent == m.seekPercent {
+			m.mu.Unlock()
+			return
+		}
+		m.seekPercent = percent
+		m.seekDraw.Store(&seekDrawState{id: m.seekID, percent: percent})
+		popup := m.popup
+		m.mu.Unlock()
+		if popup != nil {
+			popup.Invalidate()
+		}
+		return
+	}
+	if !m.levelDrag || m.levelRow < 0 || int(m.levelRow) >= len(m.items) {
 		m.mu.Unlock()
 		return
 	}
@@ -2142,15 +2673,53 @@ func (m *Menu) handleLevelDrag(x, _ int32, _ uint64) {
 	}
 }
 
-// handleLevelRelease ends a slider drag. It only reports a value the last
-// motion did not already send, because the audio worker coalesces the drag and
-// a duplicated final command would be pure noise.
-func (m *Menu) handleLevelRelease(x, _ int32, button uint32, _ uint64) {
+// handleLevelRelease ends a seek or slider drag. A seek reports its final
+// percentage once, keeps the fill on screen until the next refresh, and lets the
+// main loop run SetPosition off the dispatch path.
+func (m *Menu) handleLevelRelease(x, y int32, button uint32, _ uint64) {
 	if button != wl.BtnLeft {
 		return
 	}
 	m.mu.Lock()
-	if !m.open || !m.levelDrag || m.levelRow < 0 || int(m.levelRow) >= len(m.items) {
+	if !m.open {
+		m.mu.Unlock()
+		return
+	}
+	if m.seekDrag {
+		percent := progressFromX(x, m.cardWidth)
+		id := m.seekID
+		m.seekDrag = false
+		m.seekHold = true
+		m.seekPercent = percent
+		m.seekDraw.Store(&seekDrawState{id: id, percent: percent})
+		handler := m.onSeek
+		m.mu.Unlock()
+		if handler != nil {
+			handler(id, percent)
+		}
+		return
+	}
+	if m.transportPress >= 0 {
+		// The action only fires when the release lands in the same box; a
+		// press dragged off the control cancels like a normal button.
+		item, inside := m.itemAtLocked(x, y)
+		id := m.transportID
+		fire := inside && item.Transport && item.ID == id
+		m.transportPress = -1
+		m.transportID = ""
+		handler := m.onSelect
+		m.publishDrawStateLocked()
+		popup := m.popup
+		m.mu.Unlock()
+		if popup != nil {
+			popup.Invalidate()
+		}
+		if fire && handler != nil {
+			handler(Item{ID: id, KeepOpen: true})
+		}
+		return
+	}
+	if !m.levelDrag || m.levelRow < 0 || int(m.levelRow) >= len(m.items) {
 		m.mu.Unlock()
 		return
 	}
@@ -2172,6 +2741,11 @@ func (m *Menu) handleLevelRelease(x, _ int32, button uint32, _ uint64) {
 func (m *Menu) handleLevelCancel(uint64) {
 	m.mu.Lock()
 	m.levelDrag = false
+	m.seekDrag = false
+	m.seekHold = false
+	m.seekDraw.Store(nil)
+	m.transportPress = -1
+	m.transportID = ""
 	m.publishDrawStateLocked()
 	m.mu.Unlock()
 }
@@ -2547,6 +3121,30 @@ func popupLeft(moduleRight, screenWidth, cardWidth int32) int32 {
 	return x
 }
 
+// settledLeft is the card's final left edge. A centred card sits exactly in the
+// middle of the output and is clamped only when the output is narrower than the
+// card; every other card keeps the module-right alignment.
+func (m *Menu) settledLeft(moduleLeft, moduleWidth, screenWidth int32) int32 {
+	if m.centered && screenWidth > 0 {
+		return centeredLeft(screenWidth, m.cardWidth)
+	}
+	return popupLeft(moduleLeft+moduleWidth, screenWidth, m.cardWidth)
+}
+
+func centeredLeft(screenWidth, cardWidth int32) int32 {
+	x := (screenWidth - cardWidth) / 2
+	if x < 0 {
+		x = 0
+	}
+	if x+cardWidth > screenWidth {
+		x = screenWidth - cardWidth
+		if x < 0 {
+			x = 0
+		}
+	}
+	return x
+}
+
 // morphStart is the card's start x and width inside its surface: near the
 // clicked module's width, clamped inside the final card bounds.
 func morphStart(finalX, moduleLeft, moduleWidth, cardWidth int32) (startX, startWidth int32) {
@@ -2596,6 +3194,30 @@ func sliderTrackX(cardWidth, percentWidth, iconColumn int32) (muteX, trackX, tra
 	return muteX, trackX, trackWidth
 }
 
+// progressTrack is the seek track's logical rect: the card's text column, from
+// the 17 px content indent to the matching right inset.
+func progressTrack(cardWidth int32) (left, width int32) {
+	left = theme.MenuTextIndent
+	width = cardWidth - 2*theme.MenuTextIndent
+	if width < 1 {
+		width = 1
+	}
+	return left, width
+}
+
+// progressFromX maps a logical x inside the card to 0-100.
+func progressFromX(x, cardWidth int32) int {
+	left, width := progressTrack(cardWidth)
+	percent := int(math.Round(float64(x-left) / float64(width) * 100))
+	if percent < 0 {
+		return 0
+	}
+	if percent > 100 {
+		return 100
+	}
+	return percent
+}
+
 // trailingWidth measures a right-aligned value in logical pixels. A nil face
 // set is only possible in tests that do not draw.
 func (m *Menu) trailingWidth(item Item) int32 {
@@ -2613,6 +3235,15 @@ func (m *Menu) trailingWidth(item Item) int32 {
 func levelRowIndexByID(items []Item, id string) int32 {
 	for index := range items {
 		if items[index].Slider && items[index].ID == id {
+			return int32(index)
+		}
+	}
+	return -1
+}
+
+func progressRowIndexByID(items []Item, id string) int32 {
+	for index := range items {
+		if items[index].Progress && items[index].ID == id {
 			return int32(index)
 		}
 	}

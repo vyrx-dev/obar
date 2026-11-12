@@ -6,6 +6,7 @@ package mpris
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -31,6 +32,14 @@ const (
 	callTimeout = 2 * time.Second
 )
 
+// ErrNoPlayer is returned by a transport call when no player is selected, so a
+// click while nothing plays is a no-op instead of a bus error.
+var ErrNoPlayer = errors.New("mpris: no selected player")
+
+// rootInterface names the player's application interface, which carries the
+// human-readable Identity used by the picker.
+const rootInterface = "org.mpris.MediaPlayer2"
+
 // State is the displayed media label.
 type State struct {
 	Text    string
@@ -38,13 +47,51 @@ type State struct {
 	Visible bool
 }
 
+// Player is one entry in the media card's player picker. Key is stable across
+// bus-name instance suffixes, so a browser or player that restarts comes back
+// under the same stored choice.
+type Player struct {
+	Key      string
+	BusName  string
+	Identity string
+	Playing  bool
+	Paused   bool
+	Selected bool
+}
+
+// NowPlaying is the selected player's card data: the same track the label shows
+// plus the album, cover-art URL, track id and length only the media card needs.
+// It is a cached snapshot; reading it never touches the bus.
+type NowPlaying struct {
+	Title   string
+	Artists []string
+	Album   string
+	ArtURL  string
+	TrackID string
+	Length  time.Duration
+	Playing bool
+	Paused  bool
+}
+
 // Client caches every MPRIS player and signals Updates when the selected label
 // actually changes. One goroutine owns the session-bus connection, the player
 // cache and all D-Bus reads.
 type Client struct {
-	mu     sync.Mutex
-	state  State
-	update chan struct{}
+	mu      sync.Mutex
+	state   State
+	track   NowPlaying
+	hasCard bool
+	// selected is the bus name the label came from. Position and the transport
+	// calls read it under mu; the player cache itself stays on the watch
+	// goroutine.
+	selected string
+	// preferred is the owner's manual player choice (a key or a bus name). It
+	// outlives that player disappearing, so the choice returns with the player.
+	preferred  string
+	playersUI  []Player
+	update     chan struct{}
+	reselect   chan struct{}
+	reselected chan struct{}
 
 	conn      *dbus.Conn
 	signals   chan *dbus.Signal
@@ -65,10 +112,12 @@ type Client struct {
 // with one log line; there is no reconnect timer.
 func New() *Client {
 	c := &Client{
-		update:  make(chan struct{}, 1),
-		done:    make(chan struct{}),
-		players: make(map[string]*player),
-		owners:  make(map[string]string),
+		update:     make(chan struct{}, 1),
+		reselect:   make(chan struct{}, 1),
+		reselected: make(chan struct{}, 1),
+		done:       make(chan struct{}),
+		players:    make(map[string]*player),
+		owners:     make(map[string]string),
 	}
 	if err := c.connect(); err != nil {
 		c.logFailure(err)
@@ -159,6 +208,12 @@ func (c *Client) watch() {
 		select {
 		case <-c.done:
 			return
+		case <-c.reselect:
+			c.publish()
+			select {
+			case c.reselected <- struct{}{}:
+			default:
+			}
 		case signal, ok := <-c.signals:
 			if !ok {
 				c.flush(pending)
@@ -291,7 +346,7 @@ func (c *Client) refreshPlayerAt(name string, now time.Time) {
 		c.removePlayer(name, "")
 		return
 	}
-	properties, err := c.playerProperties(name)
+	properties, err := c.playerProperties(name, playerInterface)
 	if err != nil {
 		if c.closed() {
 			return
@@ -301,7 +356,10 @@ func (c *Client) refreshPlayerAt(name string, now time.Time) {
 		c.logFailure(fmt.Errorf("properties of %s: %w", name, err))
 		return
 	}
-	replacement := c.playerFrom(name, owner, properties, now)
+	// Identity names the player in the picker. A player that does not expose
+	// the root interface still works and falls back to its bus-name key.
+	identityProperties, _ := c.playerProperties(name, rootInterface)
+	replacement := c.playerFrom(name, owner, properties, stringProperty(identityProperties, "Identity"), now)
 	c.players[name] = replacement
 	c.owners[owner] = name
 	c.clearLog()
@@ -321,27 +379,33 @@ func (c *Client) nameOwner(name string) (string, error) {
 	return owner, nil
 }
 
-func (c *Client) playerProperties(name string) (map[string]dbus.Variant, error) {
+func (c *Client) playerProperties(name, iface string) (map[string]dbus.Variant, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 	var properties map[string]dbus.Variant
 	object := c.conn.Object(name, mprisPath)
-	if err := object.CallWithContext(ctx, propertiesInterface+".GetAll", 0, playerInterface).Store(&properties); err != nil {
+	if err := object.CallWithContext(ctx, propertiesInterface+".GetAll", 0, iface).Store(&properties); err != nil {
 		return nil, err
 	}
 	return properties, nil
 }
 
-func (c *Client) playerFrom(name, owner string, properties map[string]dbus.Variant, now time.Time) *player {
+func (c *Client) playerFrom(name, owner string, properties map[string]dbus.Variant, identity string, now time.Time) *player {
 	status := parsePlaybackStatus(stringProperty(properties, "PlaybackStatus"))
-	artists, title := parseMetadata(properties)
+	metadata := parseMetadata(properties)
 
 	replacement := &player{
 		busName:      name,
+		key:          playerKey(name),
+		identity:     identity,
 		owner:        owner,
 		status:       status,
-		artists:      artists,
-		title:        title,
+		artists:      metadata.artists,
+		title:        metadata.title,
+		album:        metadata.album,
+		artURL:       metadata.artURL,
+		trackID:      metadata.trackID,
+		length:       metadata.length,
 		kdeConnect:   strings.HasPrefix(name, kdeConnectPrefix),
 		lastActivity: now,
 	}
@@ -372,15 +436,21 @@ func (c *Client) removePlayer(name, owner string) {
 	}
 }
 
-// publish recomputes the selected label and signals only a visible change.
+// publish recomputes the selected label and card and signals only a visible
+// change.
 func (c *Client) publish() {
 	players := make([]player, 0, len(c.players))
 	for _, cached := range c.players {
 		players = append(players, *cached)
 	}
 
+	preferred := c.Preferred()
+
 	var next State
-	if selected, ok := choosePlayer(players); ok {
+	var card NowPlaying
+	selectedName := ""
+	hasCard := false
+	if selected, ok := choosePlayer(players, preferred); ok {
 		if text, ok := Format(selected.artists, selected.title); ok {
 			next = State{
 				Text:    capRunes(text, maxMediaRunes),
@@ -388,11 +458,48 @@ func (c *Client) publish() {
 				Visible: true,
 			}
 		}
+		card = NowPlaying{
+			Title:   selected.title,
+			Artists: selected.artists,
+			Album:   selected.album,
+			ArtURL:  selected.artURL,
+			TrackID: selected.trackID,
+			Length:  selected.length,
+			Playing: selected.status == statusPlaying,
+			Paused:  selected.status == statusPaused,
+		}
+		selectedName = selected.busName
+		hasCard = true
 	}
+
+	// The picker lists every player the bar can actually show: paused players
+	// are included, stopped and track-less stubs are not.
+	list := make([]Player, 0, len(players))
+	for _, candidate := range players {
+		if !candidate.hasTrack() || candidate.status == statusStopped || candidate.status == statusUnknown {
+			continue
+		}
+		list = append(list, Player{
+			Key:      candidate.key,
+			BusName:  candidate.busName,
+			Identity: candidate.identity,
+			Playing:  candidate.status == statusPlaying,
+			Paused:   candidate.status == statusPaused,
+			Selected: candidate.busName == selectedName,
+		})
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].Identity != list[j].Identity {
+			return list[i].Identity < list[j].Identity
+		}
+		return list[i].Key < list[j].Key
+	})
 
 	c.mu.Lock()
 	changed := c.state != next
 	c.state = next
+	c.track, c.hasCard, c.selected = card, hasCard, selectedName
+	c.playersUI = list
 	c.mu.Unlock()
 	if !changed {
 		return
@@ -408,6 +515,142 @@ func (c *Client) Snapshot() State {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.state
+}
+
+// NowPlaying returns the selected player's card data. It reports false when no
+// player is shown, which is the same condition that hides the label.
+func (c *Client) NowPlaying() (NowPlaying, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.track, c.hasCard && c.state.Visible
+}
+
+// Select sets the owner's manual player choice. key is a stable player key or a
+// full bus name. It never changes playback; the watch goroutine republishes the
+// label and card and signals Reselections. An empty key returns to automatic
+// selection.
+func (c *Client) Select(key string) {
+	key = strings.TrimSpace(key)
+	c.mu.Lock()
+	c.preferred = key
+	c.mu.Unlock()
+	select {
+	case c.reselect <- struct{}{}:
+	default:
+	}
+}
+
+// Preferred returns the stored manual choice, if any.
+func (c *Client) Preferred() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.preferred
+}
+
+// Reselections fires after Select has been applied to the cached label, even
+// when the label text did not change, so an open card can rebuild.
+func (c *Client) Reselections() <-chan struct{} { return c.reselected }
+
+// Players returns the displayable players for the picker, sorted by identity.
+func (c *Client) Players() []Player {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]Player(nil), c.playersUI...)
+}
+
+// playerKey strips the per-process instance suffix so a restarted browser or
+// player matches the stored manual choice.
+func playerKey(busName string) string {
+	key := strings.TrimPrefix(busName, mediaPlayerPrefix)
+	if index := strings.Index(key, ".instance"); index > 0 {
+		key = key[:index]
+	}
+	return key
+}
+
+// Position reads the selected player's Position. It is a D-Bus call, so callers
+// keep it off the Wayland dispatch path. A paused or stopped player's position
+// does not change, and nothing here advances it locally.
+func (c *Client) Position() (time.Duration, bool) {
+	c.mu.Lock()
+	name := c.selected
+	c.mu.Unlock()
+	if name == "" || c.conn == nil {
+		return 0, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	var value dbus.Variant
+	object := c.conn.Object(name, mprisPath)
+	if err := object.CallWithContext(ctx, propertiesInterface+".Get", 0, playerInterface, "Position").Store(&value); err != nil {
+		return 0, false
+	}
+	microseconds, ok := positionMicroseconds(value.Value())
+	if !ok {
+		return 0, false
+	}
+	return time.Duration(microseconds) * time.Microsecond, true
+}
+
+func positionMicroseconds(value any) (int64, bool) {
+	switch position := value.(type) {
+	case int64:
+		return position, true
+	case uint64:
+		return int64(position), true
+	case int32:
+		return int64(position), true
+	case float64:
+		return int64(position), true
+	default:
+		return 0, false
+	}
+}
+
+// PlayPause toggles the selected player in one MPRIS call. It is the right-click
+// action on the bar and the card's middle control.
+func (c *Client) PlayPause() error { return c.callPlayer("PlayPause") }
+
+// Previous asks the selected player for the previous track.
+func (c *Client) Previous() error { return c.callPlayer("Previous") }
+
+// Next asks the selected player for the next track.
+func (c *Client) Next() error { return c.callPlayer("Next") }
+
+// SetPosition moves the playhead to position on the track named by trackID.
+// MPRIS types the id as an object path, and a player without one cannot take an
+// absolute seek, so the caller uses Seek instead.
+func (c *Client) SetPosition(trackID string, position time.Duration) error {
+	if trackID == "" {
+		return ErrNoPlayer
+	}
+	return c.callPlayerArgs("SetPosition", dbus.ObjectPath(trackID), position.Microseconds())
+}
+
+// Seek moves the playhead by a relative offset, the fallback when the player
+// publishes no track id.
+func (c *Client) Seek(offset time.Duration) error {
+	return c.callPlayerArgs("Seek", offset.Microseconds())
+}
+
+// callPlayer runs one transport method against the selected player. The player
+// reports the resulting PlaybackStatus through PropertiesChanged, so no state
+// is written here.
+func (c *Client) callPlayer(method string) error {
+	return c.callPlayerArgs(method)
+}
+
+func (c *Client) callPlayerArgs(method string, args ...any) error {
+	c.mu.Lock()
+	name := c.selected
+	c.mu.Unlock()
+	if name == "" || c.conn == nil {
+		return ErrNoPlayer
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
+	defer cancel()
+	object := c.conn.Object(name, mprisPath)
+	return object.CallWithContext(ctx, playerInterface+"."+method, 0, args...).Err
 }
 
 // Updates fires when the label text, visibility or paused state changed.
@@ -446,16 +689,56 @@ func stringProperty(properties map[string]dbus.Variant, key string) string {
 	return text
 }
 
-func parseMetadata(properties map[string]dbus.Variant) ([]string, string) {
+// trackMetadata is the part of an MPRIS Metadata dictionary the bar draws.
+type trackMetadata struct {
+	artists []string
+	title   string
+	album   string
+	artURL  string
+	trackID string
+	length  time.Duration
+}
+
+func parseMetadata(properties map[string]dbus.Variant) trackMetadata {
 	value, ok := properties["Metadata"]
 	if !ok {
-		return nil, ""
+		return trackMetadata{}
 	}
 	metadata, ok := value.Value().(map[string]dbus.Variant)
 	if !ok {
-		return nil, ""
+		return trackMetadata{}
 	}
-	return parseArtists(metadata["xesam:artist"]), stringProperty(metadata, "xesam:title")
+	return trackMetadata{
+		artists: parseArtists(metadata["xesam:artist"]),
+		title:   stringProperty(metadata, "xesam:title"),
+		album:   stringProperty(metadata, "xesam:album"),
+		artURL:  stringProperty(metadata, "mpris:artUrl"),
+		trackID: trackID(metadata["mpris:trackid"]),
+		length:  parseLength(metadata["mpris:length"]),
+	}
+}
+
+// trackID reads mpris:trackid, which the spec types as an object path. Some
+// players send a plain string; both are accepted as the id SetPosition needs.
+func trackID(value dbus.Variant) string {
+	switch id := value.Value().(type) {
+	case dbus.ObjectPath:
+		return string(id)
+	case string:
+		return id
+	default:
+		return ""
+	}
+}
+
+// parseLength converts the microseconds in mpris:length. Players type it as
+// int64, but some send uint64 or a floating value, and streams omit it.
+func parseLength(value dbus.Variant) time.Duration {
+	microseconds, ok := positionMicroseconds(value.Value())
+	if !ok || microseconds <= 0 {
+		return 0
+	}
+	return time.Duration(microseconds) * time.Microsecond
 }
 
 func parseArtists(value dbus.Variant) []string {

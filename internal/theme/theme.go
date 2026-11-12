@@ -76,6 +76,26 @@ const (
 	VolumeAppLevelRowHeight int32 = 24
 	VolumeSectionGap        int32 = 8
 	VolumeInnerGap          int32 = 8
+	// The media card is 460x200: a 96 px cover with the title, artist and
+	// optional album beside it, the seekable progress line and one centred
+	// transport cluster.
+	MediaMenuWidth           int32 = 460
+	MediaMenuTopPadding      int32 = 15
+	MediaMenuBottomPadding   int32 = 6
+	MediaTrackRow            int32 = 96
+	MediaArtSize             int32 = 96
+	MediaArtGap              int32 = 16
+	MediaPickerBox           int32 = 28
+	MediaMenuProgressRow     int32 = 34
+	MediaMenuTransportRow    int32 = 44
+	MediaProgressTrackHeight int32 = 6
+	MediaTransportBox        int32 = 32
+	MediaTransportGap        int32 = 22
+	MediaTransportClusterCap int32 = 240
+	// The media card is the one rounded surface: an 18 px radius on the
+	// screen-facing corners, square on the bar side, while every other menu
+	// keeps the bar's square corners.
+	MediaCornerRadius int32 = 18
 	// A dbusmenu separator is a thin divider row, not a full menu row.
 	MenuSeparatorHeight int32 = 9
 	// A TUI pane is inset 8 px from the card edge and padded 6 px vertically.
@@ -135,6 +155,13 @@ var (
 	// Quiet hover brightens the text of an interactive audio row instead of
 	// filling it.
 	MenuHoverForeground = color.RGBA{R: 0xf0, G: 0xf0, B: 0xf0, A: 0xff}
+	// The media cover placeholder is a neutral dark block, never a coloured
+	// random square.
+	MenuArtPlaceholder = color.RGBA{R: 0x24, G: 0x24, B: 0x24, A: 0xff}
+	MenuArtGlyph       = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
+	// A pressed transport glyph reads #a0a0a0, matching the active workspace
+	// label's tone without reusing that token.
+	MenuPressForeground = color.RGBA{R: 0xa0, G: 0xa0, B: 0xa0, A: 0xff}
 
 	MediaForeground = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	// Paused media is the playing colour at the owner's 0.4 CSS opacity, not a

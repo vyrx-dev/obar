@@ -3,8 +3,10 @@ package mpris
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -130,11 +132,18 @@ func startPrivateSessionBus(t *testing.T) {
 }
 
 type fakePlayer struct {
-	mu      sync.Mutex
-	status  string
-	artists []string
-	title   string
-	conn    *dbus.Conn
+	mu             sync.Mutex
+	status         string
+	artists        []string
+	title          string
+	album          string
+	identity       string
+	artURL         string
+	trackID        string
+	lengthMicros   int64
+	positionMicros int64
+	calls          []string
+	conn           *dbus.Conn
 }
 
 func startFakePlayer(t *testing.T, name, status string, artists []string, title string) *fakePlayer {
@@ -149,6 +158,17 @@ func startFakePlayer(t *testing.T, name, status string, artists []string, title 
 	if err := conn.Export(fake, mprisPath, propertiesInterface); err != nil {
 		t.Fatalf("export fake player: %v", err)
 	}
+	// A method table keeps the MPRIS Seek name while the helper stays a plain
+	// function, so go vet does not read it as an io.Seeker implementation.
+	if err := conn.ExportMethodTable(map[string]interface{}{
+		"PlayPause":   fake.PlayPause,
+		"Previous":    fake.Previous,
+		"Next":        fake.Next,
+		"SetPosition": fake.SetPosition,
+		"Seek":        func(offset int64) *dbus.Error { return fake.seekOffset(offset) },
+	}, mprisPath, playerInterface); err != nil {
+		t.Fatalf("export fake player interface: %v", err)
+	}
 	reply, err := conn.RequestName(name, dbus.NameFlagDoNotQueue)
 	if err != nil {
 		t.Fatalf("request %s: %v", name, err)
@@ -162,6 +182,9 @@ func startFakePlayer(t *testing.T, name, status string, artists []string, title 
 func (f *fakePlayer) GetAll(interfaceName string) (map[string]dbus.Variant, *dbus.Error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if interfaceName == rootInterface {
+		return map[string]dbus.Variant{"Identity": dbus.MakeVariant(f.identity)}, nil
+	}
 	if interfaceName != playerInterface {
 		return map[string]dbus.Variant{}, nil
 	}
@@ -171,15 +194,94 @@ func (f *fakePlayer) GetAll(interfaceName string) (map[string]dbus.Variant, *dbu
 	}, nil
 }
 
+func (f *fakePlayer) Get(interfaceName, propertyName string) (dbus.Variant, *dbus.Error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if interfaceName != playerInterface {
+		return dbus.MakeVariant(""), dbus.NewError("org.freedesktop.DBus.Error.UnknownProperty", nil)
+	}
+	switch propertyName {
+	case "Position":
+		return dbus.MakeVariant(f.positionMicros), nil
+	case "PlaybackStatus":
+		return dbus.MakeVariant(f.status), nil
+	default:
+		return dbus.MakeVariant(""), dbus.NewError("org.freedesktop.DBus.Error.UnknownProperty", nil)
+	}
+}
+
+// PlayPause behaves like a real player: it flips the status and announces it.
+func (f *fakePlayer) PlayPause() *dbus.Error {
+	f.mu.Lock()
+	f.calls = append(f.calls, "PlayPause")
+	if f.status == "Playing" {
+		f.status = "Paused"
+	} else {
+		f.status = "Playing"
+	}
+	f.mu.Unlock()
+	f.emitChanged()
+	return nil
+}
+
+func (f *fakePlayer) Previous() *dbus.Error {
+	f.mu.Lock()
+	f.calls = append(f.calls, "Previous")
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakePlayer) Next() *dbus.Error {
+	f.mu.Lock()
+	f.calls = append(f.calls, "Next")
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakePlayer) SetPosition(trackID dbus.ObjectPath, position int64) *dbus.Error {
+	f.mu.Lock()
+	f.calls = append(f.calls, "SetPosition:"+string(trackID))
+	f.positionMicros = position
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakePlayer) seekOffset(offset int64) *dbus.Error {
+	f.mu.Lock()
+	f.calls = append(f.calls, "Seek")
+	f.positionMicros += offset
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakePlayer) called() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
 func (f *fakePlayer) metadataLocked() map[string]dbus.Variant {
 	artists := f.artists
 	if artists == nil {
 		artists = []string{}
 	}
-	return map[string]dbus.Variant{
+	metadata := map[string]dbus.Variant{
 		"xesam:artist": dbus.MakeVariant(artists),
 		"xesam:title":  dbus.MakeVariant(f.title),
 	}
+	if f.album != "" {
+		metadata["xesam:album"] = dbus.MakeVariant(f.album)
+	}
+	if f.lengthMicros > 0 {
+		metadata["mpris:length"] = dbus.MakeVariant(f.lengthMicros)
+	}
+	if f.artURL != "" {
+		metadata["mpris:artUrl"] = dbus.MakeVariant(f.artURL)
+	}
+	if f.trackID != "" {
+		metadata["mpris:trackid"] = dbus.MakeVariant(dbus.ObjectPath(f.trackID))
+	}
+	return metadata
 }
 
 func (f *fakePlayer) set(status string, artists []string, title string) {
@@ -217,4 +319,151 @@ func waitForState(t *testing.T, client *Client, want State) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("state = %+v, want %+v", client.Snapshot(), want)
+}
+
+func TestNowPlayingPositionAndControlsOnPrivateBus(t *testing.T) {
+	startPrivateSessionBus(t)
+
+	fake := startFakePlayer(t, "org.mpris.MediaPlayer2.mpd", "Paused", []string{"kensuke ushio"}, "in the pool")
+	fake.mu.Lock()
+	fake.album = "the pool"
+	fake.artURL = "file:///music/pool.jpg"
+	fake.trackID = "/org/mpd/Track/7"
+	fake.lengthMicros = int64((4*time.Minute + 30*time.Second) / time.Microsecond)
+	fake.positionMicros = int64((90 * time.Second) / time.Microsecond)
+	fake.mu.Unlock()
+
+	client := New()
+	t.Cleanup(client.Close)
+
+	waitForState(t, client, State{Text: "kensuke ushio • in the pool", Paused: true, Visible: true})
+
+	track, ok := client.NowPlaying()
+	if !ok {
+		t.Fatal("NowPlaying() reported no card while the label is visible")
+	}
+	if track.Title != "in the pool" || track.Album != "the pool" ||
+		track.ArtURL != "file:///music/pool.jpg" || track.TrackID != "/org/mpd/Track/7" ||
+		len(track.Artists) != 1 || track.Artists[0] != "kensuke ushio" ||
+		track.Length != 4*time.Minute+30*time.Second || !track.Paused || track.Playing {
+		t.Fatalf("NowPlaying() = %+v", track)
+	}
+
+	position, ok := client.Position()
+	if !ok || position != 90*time.Second {
+		t.Fatalf("Position() = %v (ok=%v), want 1m30s", position, ok)
+	}
+	// A paused player's position is frozen; reading it again cannot advance it.
+	fake.mu.Lock()
+	fake.positionMicros = int64((120 * time.Second) / time.Microsecond)
+	fake.mu.Unlock()
+	paused, ok := client.Position()
+	if !ok || paused != 120*time.Second {
+		t.Fatalf("Position() after a seek = %v (ok=%v), want the player's 2m", paused, ok)
+	}
+
+	if err := client.PlayPause(); err != nil {
+		t.Fatalf("PlayPause() = %v", err)
+	}
+	waitForState(t, client, State{Text: "kensuke ushio • in the pool", Visible: true})
+	if err := client.Previous(); err != nil {
+		t.Fatalf("Previous() = %v", err)
+	}
+	if err := client.Next(); err != nil {
+		t.Fatalf("Next() = %v", err)
+	}
+	if err := client.SetPosition(track.TrackID, 2*time.Minute); err != nil {
+		t.Fatalf("SetPosition() = %v", err)
+	}
+	if err := client.Seek(30 * time.Second); err != nil {
+		t.Fatalf("Seek() = %v", err)
+	}
+	if position, ok := client.Position(); !ok || position != 2*time.Minute+30*time.Second {
+		t.Fatalf("Position() after seek = %v (ok=%v), want 2m30s", position, ok)
+	}
+	want := []string{"PlayPause", "Previous", "Next", "SetPosition:/org/mpd/Track/7", "Seek"}
+	if got := fake.called(); !slices.Equal(got, want) {
+		t.Fatalf("player calls = %v, want %v", got, want)
+	}
+}
+
+func TestManualPlayerSelectionOnPrivateBus(t *testing.T) {
+	startPrivateSessionBus(t)
+
+	brave := startFakePlayer(t, "org.mpris.MediaPlayer2.brave.instance3048", "Playing", []string{"Studio Gek"}, "anime amvs")
+	brave.mu.Lock()
+	brave.identity = "Brave"
+	brave.mu.Unlock()
+	mpd := startFakePlayer(t, "org.mpris.MediaPlayer2.mpd", "Paused", []string{"kensuke ushio"}, "Bomb")
+	mpd.mu.Lock()
+	mpd.identity = "mpd"
+	mpd.mu.Unlock()
+
+	client := New()
+	t.Cleanup(client.Close)
+	waitForState(t, client, State{Text: "Studio Gek • anime amvs", Visible: true})
+
+	players := client.Players()
+	if len(players) != 2 {
+		t.Fatalf("Players() = %+v, want Brave and mpd", players)
+	}
+	if players[0].Identity != "Brave" || !players[0].Playing || !players[0].Selected {
+		t.Fatalf("brave row = %+v", players[0])
+	}
+	if players[1].Key != "mpd" || !players[1].Paused || players[1].Selected {
+		t.Fatalf("mpd row = %+v", players[1])
+	}
+
+	// Selecting a paused player shows it without touching playback.
+	client.Select("mpd")
+	waitForState(t, client, State{Text: "kensuke ushio • Bomb", Paused: true, Visible: true})
+	select {
+	case <-client.Reselections():
+	case <-time.After(2 * time.Second):
+		t.Fatal("Select did not signal a reselection")
+	}
+	if calls := append(brave.called(), mpd.called()...); len(calls) != 0 {
+		t.Fatalf("selecting a player called %v, want no playback call", calls)
+	}
+	for _, player := range client.Players() {
+		if player.Key == "mpd" && !player.Selected {
+			t.Fatalf("mpd row is not selected: %+v", player)
+		}
+		if player.Key == "brave" && player.Selected {
+			t.Fatalf("brave row stayed selected: %+v", player)
+		}
+	}
+
+	// The manual player disappears: the automatic rule takes over, but the
+	// stored key survives.
+	mpd.conn.Close()
+	waitForState(t, client, State{Text: "Studio Gek • anime amvs", Visible: true})
+	if client.Preferred() != "mpd" {
+		t.Fatalf("Preferred() = %q after the player left, want mpd", client.Preferred())
+	}
+
+	// The same player returns under a new bus name with the same key, and the
+	// manual choice wins again.
+	restarted := startFakePlayer(t, "org.mpris.MediaPlayer2.mpd", "Playing", []string{"kensuke ushio"}, "Bomb")
+	restarted.mu.Lock()
+	restarted.identity = "mpd"
+	restarted.mu.Unlock()
+	waitForState(t, client, State{Text: "kensuke ushio • Bomb", Visible: true})
+}
+
+func TestControlsWithoutPlayerReturnErrNoPlayer(t *testing.T) {
+	startPrivateSessionBus(t)
+
+	client := New()
+	t.Cleanup(client.Close)
+
+	if err := client.PlayPause(); !errors.Is(err, ErrNoPlayer) {
+		t.Fatalf("PlayPause() without a player = %v, want ErrNoPlayer", err)
+	}
+	if _, ok := client.NowPlaying(); ok {
+		t.Fatal("NowPlaying() reported a card without a player")
+	}
+	if _, ok := client.Position(); ok {
+		t.Fatal("Position() reported a value without a player")
+	}
 }

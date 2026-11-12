@@ -206,9 +206,18 @@ type FaceSet struct {
 	Primary  *Face
 	Fallback *Face
 	Bold     *Face
-	// Large is the same family at 16 px, used for the Wi-Fi disconnect icon and
-	// the audio card's device and mute glyphs.
+	// Large is the same family at 16 px, used for the Wi-Fi disconnect icon,
+	// the audio card's device and mute glyphs and the media transport.
 	Large *Face
+	// Title is Inter semibold at 13 px, the media card's track title. Small is
+	// Inter regular at 11 px (album) and Tiny is Inter regular at 10 px (the
+	// card's elapsed and total times).
+	Title *Face
+	Small *Face
+	Tiny  *Face
+	// Placeholder is the Nerd Font face at 24 px for the media card's
+	// missing-cover glyph.
+	Placeholder *Face
 }
 
 func (s *FaceSet) Lookup(r rune) *glyph {
