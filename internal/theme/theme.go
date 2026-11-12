@@ -48,11 +48,9 @@ const (
 	// Battery rows put a Nerd Font glyph in this column.
 	MenuIconColumn int32 = 22
 	MenuIconGap    int32 = 10
-	// One outer radius for every menu card, media included: 18 px on the
-	// screen-facing corners and square on the bar side. Inner elements stay
-	// square.
-	MenuCornerRadius int32 = 18
-	MenuBorderWidth  int32 = 1
+	// Every card is square on the outside. Inner elements keep their own
+	// radii: section panels and the slider track are drawn separately.
+	MenuBorderWidth int32 = 1
 	// Two icon buttons in the current block sit 6 px apart.
 	MenuActionGap int32 = 6
 	// A card taller than this scrolls instead of filling the screen.

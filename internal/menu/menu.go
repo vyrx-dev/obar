@@ -1649,30 +1649,13 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		// opaque surface, drawn by the same card path as the list.
 		cardBackground = theme.MenuPromptBackground
 	}
-	// Every card takes the same 18 px outer radius on its screen-facing
-	// corners and stays square on the bar side; the bar-side edge carries no
-	// divider line, so the card and the bar read as one surface.
-	radius := theme.MenuCornerRadius * scale
-	if radius > card.w/2 {
-		radius = card.w / 2
-	}
-	if radius > card.h/2 {
-		radius = card.h / 2
-	}
-	topLeft, topRight, bottomLeft, bottomRight := radius, radius, radius, radius
-	innerTopLeft, innerTopRight, innerBottomLeft, innerBottomRight := radius-border, radius-border, radius-border, radius-border
-	if position == theme.BarBottom {
-		bottomLeft, bottomRight = 0, 0
-		innerBottomLeft, innerBottomRight = 0, 0
-	} else {
-		topLeft, topRight = 0, 0
-		innerTopLeft, innerTopRight = 0, 0
-	}
-	canvas.FillRoundRectCorners(card.x, card.y, card.w, card.h,
-		topLeft, topRight, bottomRight, bottomLeft, theme.MenuDivider)
+	// The outer card is square: no corner radius on any edge. The
+	// screen-facing edges keep the 1 px divider and the bar-side edge carries
+	// none, so the card and the bar read as one surface. Inner elements keep
+	// their own radii.
+	canvas.FillRect(card.x, card.y, card.w, card.h, theme.MenuDivider)
 	if card.w > 2*border && card.h > 2*border {
-		canvas.FillRoundRectCorners(card.x+border, card.y+border, card.w-2*border, card.h-2*border,
-			innerTopLeft, innerTopRight, innerBottomRight, innerBottomLeft, cardBackground)
+		canvas.FillRect(card.x+border, card.y+border, card.w-2*border, card.h-2*border, cardBackground)
 	}
 	if border > 0 {
 		// The bar-side edge has no divider: the card merges into the bar
@@ -1683,11 +1666,9 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			canvas.FillRect(card.x, card.y, card.w, border, cardBackground)
 		}
 	}
-	// Row backgrounds are clipped to the rounded card.
+	// Row backgrounds stay inside the border.
 	fillRow := func(top, height int32, col color.RGBA) {
-		canvas.FillRoundRectSegment(card.x+border, card.y+border, card.w-2*border, card.h-2*border,
-			innerTopLeft, innerTopRight, innerBottomRight, innerBottomLeft,
-			card.x+border, top, card.w-2*border, height, col)
+		canvas.FillRect(card.x+border, top, card.w-2*border, height, col)
 	}
 	ascent, descent, _ := m.faces.Metrics()
 	contentX := card.x + theme.MenuTextIndent*scale
