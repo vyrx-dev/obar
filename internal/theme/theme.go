@@ -162,12 +162,9 @@ var (
 	// A battery at or below 10 % takes the same danger red as the CPU. The
 	// alert wins over the charging colour so a very low battery still reads as
 	// critical while plugged in.
-	BatteryCriticalForeground = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
-	VolumeForeground          = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
-	ModuleForeground          = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
-	// A weak Wi-Fi signal keeps the FA arc but dims it; strong uses the normal
-	// module colour. Red stays reserved for disconnected/off.
-	ModuleDimForeground           = color.RGBA{R: 0x8a, G: 0x8a, B: 0x8a, A: 0xff}
+	BatteryCriticalForeground     = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
+	VolumeForeground              = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	ModuleForeground              = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	NetworkDisconnectedForeground = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
 	CPUCriticalForeground         = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
 	RecordingForeground           = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}

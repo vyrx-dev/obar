@@ -14,14 +14,20 @@ import (
 // keep their 12 px value; Wi-Fi, volume and battery change the glyph with their
 // state and show no number.
 const (
-	cpuIcon        rune = '\U000F061A'
-	memoryIcon     rune = '\U000F035B'
-	diskIcon       rune = '\U0000F1C0'
-	wifiIcon       rune = '\U0000F1EB'
-	wifiOffIcon    rune = '\U000F05AA'
-	volumeLowIcon  rune = '\U0000F027'
-	volumeHighIcon rune = '\U0000F028'
-	volumeMuteIcon rune = '\U0000F026'
+	cpuIcon          rune = '\U000F061A'
+	memoryIcon       rune = '\U000F035B'
+	diskIcon         rune = '\U0000F1C0'
+	wifiStrength0    rune = '\U000F092F'
+	wifiStrength1    rune = '\U000F091F'
+	wifiStrength2    rune = '\U000F0922'
+	wifiStrength3    rune = '\U000F0925'
+	wifiStrength4    rune = '\U000F0928'
+	wifiRestricted   rune = '\U000F0929'
+	wifiOffIcon      rune = '\U000F092E'
+	volumeLowIcon    rune = '\U0000F026'
+	volumeMediumIcon rune = '\U0000F027'
+	volumeHighIcon   rune = '\U0000F028'
+	volumeMuteIcon   rune = '\U000F075F'
 
 	// iconFieldWidth is the 14 px icon box, followed by a 4 px gap and the
 	// value. Modules with no value stop after the box.

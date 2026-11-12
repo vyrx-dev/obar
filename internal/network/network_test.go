@@ -260,6 +260,11 @@ func TestWarrantsRefresh(t *testing.T) {
 			true,
 		},
 		{
+			"connectivity changed",
+			propertiesChanged(networkManagerPath, managerInterface, "Connectivity"),
+			true,
+		},
+		{
 			"device properties ignored",
 			propertiesChanged("/org/freedesktop/NetworkManager/Devices/2", deviceInterface, "State"),
 			false,

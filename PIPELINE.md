@@ -361,12 +361,14 @@ boxes so the trigger cannot leak into the rest of the right chain.
 
 The glyphs are live through the existing CaskaydiaCove Nerd Font icon face at
 13 px in a 14 px box: cpu `U+F061A` + value, memory `U+F035B` + value, disk
-`U+F1C0` + value; wifi keeps the FA arc `U+F1EB`, dimmed below 50 % and red
-`U+F05AA` when off; volume uses FA `U+F026` mute/0 %, `U+F027` low, `U+F028`
-high; battery is a drawn compact 8x12 vertical body with a proportional fill
-and an inset charging bolt, red at <= 10 %. Wi-Fi, volume and battery draw no
-number. Every codepoint is verified in the installed font. The 4 px value gap,
-14 px module gap and shared 12 px value baseline are already pinned by tests.
+`U+F1C0` + value; wifi uses Omarchy's MDI five-step
+`U+F092F`/`U+F091F`/`U+F0922`/`U+F0925`/`U+F0928` at 60/50/40/15, restricted
+`U+F0929` and off `U+F092E`; volume uses FA `U+F026`/`U+F027`/`U+F028` at
+0-32/33-65/66-100 with mute `U+F075F`; battery uses Omarchy's ten-step
+`U+F007A`-`U+F0082`/`U+F0079` and charging array, with `floor(percentage/10)`
+and full `U+F0085`. Wi-Fi, volume and battery draw no number. Every codepoint
+is verified in the installed font. The 4 px value gap, 14 px module gap and
+shared 12 px value baseline are already pinned by tests.
 
 Persist the text state as `settings.textModules` in the same `layout.json`,
 default `[]` = icons, and preserve `settings.aiProvider`. Do not add a second

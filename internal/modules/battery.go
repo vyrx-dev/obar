@@ -1,36 +1,41 @@
 package modules
 
 import (
-	"image/color"
-
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// batteryAlertPercent is the owner's red threshold.
-const batteryAlertPercent = 10
-
-// The battery is drawn from the canvas because the MDI family reads badly at
-// this size. The body is 8x12 logical pixels with a 3x2 cap, a 1 px outline and
-// a bottom-up fill; the charging bolt is a 4x7 vector inside the body. It sits
-// in the same 14 px optical box as the glyph modules.
-const (
-	batteryBodyWidth  int32 = 8
-	batteryBodyHeight int32 = 12
-	batteryCapWidth   int32 = 3
-	batteryCapHeight  int32 = 2
+// Omarchy's waybar battery arrays (config/waybar/config.jsonc at c0e099fed,
+// lines 101-105) and its shell's batteryIcon index (panels/power/Model.js,
+// lines 66-77). The ten steps run 0-90 %, with F0079 for a full battery and
+// F0085 for the charging/full state.
+var (
+	batteryIcons = [10]rune{
+		0xF007A, 0xF007B, 0xF007C, 0xF007D, 0xF007E,
+		0xF007F, 0xF0080, 0xF0081, 0xF0082, 0xF0079,
+	}
+	batteryChargingIcons = [10]rune{
+		0xF089C, 0xF0086, 0xF0087, 0xF0088, 0xF089D,
+		0xF0089, 0xF089E, 0xF008A, 0xF008B, 0xF0085,
+	}
 )
 
-// DrawBattery draws the compact vertical battery to the left of the clock and
-// returns the text's left and right edges. The fill is proportional to UPower's
-// percentage, charging adds the bolt, and the danger colour takes over at or
-// below 10 %. No number is drawn.
-func DrawBattery(canvas *render.Canvas, faces *render.FaceSet, scale, clockX int32, percentage int, ok, charging bool) (int32, int32) {
-	if faces == nil {
-		return 0, 0
-	}
+// UPower device states used by the icon choice.
+const (
+	upowerCharging     uint32 = 1
+	upowerFullyCharged uint32 = 4
+)
+
+// batteryAlertPercent keeps the owner's danger threshold.
+const batteryAlertPercent = 10
+
+// DrawBattery draws Omarchy's vertical battery glyph to the left of the clock
+// and returns the text's left and right edges. The ten-step array follows
+// floor(percentage/10), charging swaps in the matching charging array, and a
+// fully charged battery uses F0085. No number is drawn.
+func DrawBattery(canvas *render.Canvas, faces *render.FaceSet, scale, clockX int32, percentage int, state uint32, ok bool) (int32, int32) {
 	foreground := theme.BatteryForeground
-	if charging {
+	if state == upowerCharging {
 		foreground = theme.BatteryChargingForeground
 	}
 	if ok && percentage <= batteryAlertPercent {
@@ -39,63 +44,30 @@ func DrawBattery(canvas *render.Canvas, faces *render.FaceSet, scale, clockX int
 	if !ok {
 		return drawRightAlignedModule(canvas, faces, scale, clockX, "bat --", foreground)
 	}
-
-	box := theme.ModuleIconBox * scale
-	return drawRightAlignedIconValue(canvas, faces, scale, clockX, box, func(x, _ int32) {
-		bodyWidth := batteryBodyWidth * scale
-		bodyX := x + (box-bodyWidth)/2
-		bodyY := (canvas.H-(batteryBodyHeight+batteryCapHeight)*scale)/2 + batteryCapHeight*scale
-		capX := bodyX + (batteryBodyWidth-batteryCapWidth)*scale/2
-		canvas.FillRect(capX, bodyY-batteryCapHeight*scale, batteryCapWidth*scale, batteryCapHeight*scale, foreground)
-		drawVerticalBattery(canvas, bodyX, bodyY, scale, percentage, foreground)
-		if charging {
-			drawChargingBolt(canvas, bodyX, bodyY, scale)
-		}
-	}, "", foreground)
+	icon := batteryIconFor(percentage, state)
+	if hasModuleIcon(faces, icon) {
+		return drawRightAlignedIconModule(canvas, faces, scale, clockX, icon, "", foreground)
+	}
+	return drawRightAlignedModule(canvas, faces, scale, clockX, "bat --", foreground)
 }
 
-// drawVerticalBattery paints the outline and the proportional fill. The
-// interior stays the bar background; only the outline, cap and fill are drawn.
-func drawVerticalBattery(canvas *render.Canvas, x, y, scale int32, percentage int, foreground color.RGBA) {
-	width := batteryBodyWidth * scale
-	height := batteryBodyHeight * scale
-	border := scale
-	canvas.FillRect(x, y, width, border, foreground)
-	canvas.FillRect(x, y+height-border, width, border, foreground)
-	canvas.FillRect(x, y+border, border, height-2*border, foreground)
-	canvas.FillRect(x+width-border, y+border, border, height-2*border, foreground)
-	if percentage < 0 {
-		percentage = 0
+// batteryIconFor copies Omarchy's index: floor(percentage * 10) over a 0-1
+// fraction, clamped to the ten-step array. A fully charged device always uses
+// the charging-full glyph; otherwise the charging array is used while UPower
+// reports Charging.
+func batteryIconFor(percentage int, state uint32) rune {
+	if state == upowerFullyCharged {
+		return batteryChargingIcons[9]
 	}
-	interiorHeight := height - 2*border
-	fillHeight := (int32(percentage)*interiorHeight + 50) / 100
-	if fillHeight < border {
-		fillHeight = border
+	index := percentage / 10
+	if index < 0 {
+		index = 0
 	}
-	if fillHeight > interiorHeight {
-		fillHeight = interiorHeight
+	if index > 9 {
+		index = 9
 	}
-	canvas.FillRect(x+border, y+height-border-fillHeight, width-2*border, fillHeight, foreground)
-}
-
-// drawChargingBolt paints a 4x7 vector bolt inside the battery body. It uses the
-// normal module colour so it stays visible over the charging fill at any level.
-func drawChargingBolt(canvas *render.Canvas, bodyX, bodyY, scale int32) {
-	boltX := bodyX + 2*scale
-	boltY := bodyY + 2*scale
-	rows := []struct {
-		offset int32
-		width  int32
-	}{
-		{2, 2},
-		{1, 2},
-		{1, 2},
-		{0, 4},
-		{1, 2},
-		{1, 2},
-		{0, 2},
+	if state == upowerCharging {
+		return batteryChargingIcons[index]
 	}
-	for i, row := range rows {
-		canvas.FillRect(boltX+row.offset*scale, boltY+int32(i)*scale, row.width*scale, scale, theme.ModuleForeground)
-	}
+	return batteryIcons[index]
 }

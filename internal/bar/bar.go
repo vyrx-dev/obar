@@ -424,12 +424,11 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	b.workspaceBox.Store(packBox(0, workspaceRight))
 
 	batteryPercentage := 0
+	batteryState := uint32(0)
 	batteryOK := false
-	charging := false
 	if b.battery != nil {
 		if percentage, state, ok := b.battery.Snapshot(); ok {
-			batteryPercentage, batteryOK = percentage, true
-			charging = state == 1
+			batteryPercentage, batteryState, batteryOK = percentage, state, true
 		}
 	}
 	var trayEntries []tray.Entry
@@ -440,7 +439,7 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	b.trayHits.Store(&trayBoxes)
 
 	clockX := modules.DrawClock(canvas, b.faces, scale, trayLeft)
-	batteryLeft, batteryRight := modules.DrawBattery(canvas, b.faces, scale, clockX, batteryPercentage, batteryOK, charging)
+	batteryLeft, batteryRight := modules.DrawBattery(canvas, b.faces, scale, clockX, batteryPercentage, batteryState, batteryOK)
 	b.batteryBox.Store(packBox(batteryLeft-6*scale, batteryRight+8*scale))
 
 	volumePercentage := 0
@@ -460,7 +459,7 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if b.wifi != nil {
 		networkState = b.wifi.Snapshot()
 	}
-	wifiLeft, wifiRight := modules.DrawWiFi(canvas, b.faces, scale, volumeLeft, networkState.Label(), networkState.Signal, networkState.HasSignal, networkState.Disconnected(), networkState.Kind != network.KindEthernet)
+	wifiLeft, wifiRight := modules.DrawWiFi(canvas, b.faces, scale, volumeLeft, networkState.Label(), networkState.Signal, networkState.HasSignal, networkState.Disconnected(), networkState.Kind != network.KindEthernet, networkState.Connectivity)
 	b.wifiBox.Store(packBox(wifiLeft-6*scale, wifiRight+8*scale))
 	diskLeft, _ := modules.DrawDisk(canvas, b.faces, scale, wifiLeft, snapshot.DiskPercent, snapshot.DiskOK)
 	memoryLeft, _ := modules.DrawMemory(canvas, b.faces, scale, diskLeft, snapshot.MemoryGiB, snapshot.MemoryOK)
