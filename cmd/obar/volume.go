@@ -53,7 +53,6 @@ const (
 	volumePageOutputID  = "page:output"
 	volumePageInputID   = "page:input"
 	volumeBackID        = "page:back"
-	volumeDividerID     = "page:divider"
 
 	deviceSinkPrefix   = "device:sink:"
 	deviceSourcePrefix = "device:source:"
@@ -162,20 +161,27 @@ func volumeMainRows(devices audio.Devices, streams audio.StreamList, scale int32
 	}
 	outputDevice := currentDevice(devices.Outputs)
 	inputDevice := currentDevice(devices.Inputs)
-	// Clean flat sections, no panes: output, input, then the app list. Only the
-	// app rows scroll.
-	items := []menu.Item{
-		pinned(section("section:output", "output")),
-		pinned(volumeNameRow(volumePageOutputID, "output", outputDevice)),
-		pinned(volumeSliderRow(volumeOutputLevelID, volumeOutputMuteID, output, false)),
-		pinned(spacer("page:gap:input", theme.VolumeSectionGap)),
-		pinned(section("section:input", "input")),
-		pinned(volumeNameRow(volumePageInputID, "input", inputDevice)),
-		pinned(volumeSliderRow(volumeInputLevelID, volumeInputMuteID, input, true)),
-		pinned(spacer("page:gap:apps", theme.VolumeSectionGap)),
-		pinned(section("section:apps", "apps")),
+	// Two square device boxes side by side, the app box full width under them
+	// with a 10 px gap, then 10 px of card below. A bottom bar opens the card
+	// above itself, so the boxes start 12 px below the screen-facing top edge;
+	// a top bar keeps them flush against the bar. Only the app rows scroll.
+	items := []menu.Item{}
+	if position == theme.BarBottom {
+		items = append(items, pinned(spacer("page:gap:top", theme.VolumeTopPadding)))
 	}
-	items = append(items, volumeStreamRows(streams, scale, faces)...)
+	items = append(items,
+		pinned(menu.Item{
+			ID:    "audio:devices",
+			Split: true,
+			Left: volumePanel("output", outputDevice, output,
+				volumePageOutputID, volumeOutputLevelID, volumeOutputMuteID, false),
+			Right: volumePanel("input", inputDevice, input,
+				volumePageInputID, volumeInputLevelID, volumeInputMuteID, true),
+		}),
+		pinned(spacer("page:gap:apps", theme.MenuPanelGap)),
+	)
+	items = append(items, volumeAppPanelRows(streams, scale, faces)...)
+	items = append(items, spacer("page:gap:bottom", theme.VolumeBottomGap))
 	return items
 }
 
@@ -184,12 +190,47 @@ func pinned(item menu.Item) menu.Item {
 	return item
 }
 
-func section(id, label string) menu.Item {
-	return menu.Item{ID: id, Label: label, Section: true}
-}
-
 func spacer(id string, height int32) menu.Item {
 	return menu.Item{ID: id, Spacer: true, Height: height}
+}
+
+// volumePanel builds one side of the top row. The slider row owns the single
+// device glyph, so the name stays plain and is ellipsised to the column width.
+func volumePanel(label string, device *audio.Device, level volumeLevel, pageID, levelID, muteID string, source bool) menu.PanelContent {
+	column := menu.PanelContent{
+		Label:         label,
+		LevelID:       levelID,
+		Level:         level.percent,
+		Percent:       level.label(),
+		MuteID:        muteID,
+		MuteIcon:      deviceMuteGlyph(level, source),
+		LevelDisabled: !level.ok,
+	}
+	if device == nil {
+		column.Name = "no " + label + " devices"
+		column.Disabled = true
+		column.LevelDisabled = true
+		return column
+	}
+	column.Name = device.Label
+	column.PickerID = pageID
+	return column
+}
+
+// deviceMuteGlyph is the one speaker/mic glyph on a device level row.
+func deviceMuteGlyph(level volumeLevel, source bool) rune {
+	glyph := '\U000F057E'
+	if source {
+		glyph = '\U000F036C'
+	}
+	if level.muted {
+		if source {
+			glyph = '\U000F036D'
+		} else {
+			glyph = '\U000F075F'
+		}
+	}
+	return glyph
 }
 
 // volumeStreamRows lists the application playback streams under the apps
@@ -212,6 +253,27 @@ func volumeStreamRows(streams audio.StreamList, scale int32, faces *render.FaceS
 	return items
 }
 
+// volumeAppPanelRows wraps the app list in one full-width square box: 12 px of
+// top padding, the apps label and the app rows share the panel id, and the
+// first row carries the box height so the background is drawn once. The box
+// ends on its last row; the card's 10 px bottom gap follows it.
+func volumeAppPanelRows(streams audio.StreamList, scale int32, faces *render.FaceSet) []menu.Item {
+	rows := volumeStreamRows(streams, scale, faces)
+	top := menu.Item{ID: "apps:panel:top", Spacer: true, Height: theme.MenuPanelPadY, Panel: "apps", StartsPanel: true}
+	label := menu.Item{ID: "apps:section", Label: "apps", Section: true, Height: theme.MenuSplitLabelHeight, Panel: "apps"}
+	height := top.Height + label.Height
+	for _, row := range rows {
+		height += row.Height
+	}
+	top.PanelHeight = height
+	items := []menu.Item{top, label}
+	for _, row := range rows {
+		row.Panel = "apps"
+		items = append(items, row)
+	}
+	return items
+}
+
 // currentDevice prefers the default and falls back to the first available node,
 // so a missing default still gives the name row something to show.
 func currentDevice(devices []audio.Device) *audio.Device {
@@ -224,28 +286,6 @@ func currentDevice(devices []audio.Device) *audio.Device {
 		return &devices[0]
 	}
 	return nil
-}
-
-func volumeNameRow(pageID, section string, device *audio.Device) menu.Item {
-	row := menu.Item{
-		ID:             pageID,
-		Height:         theme.VolumeNameRowHeight,
-		KeepOpen:       true,
-		MiddleEllipsis: true,
-	}
-	if device == nil {
-		row.Label = "no " + section + " devices"
-		row.Disabled = true
-		return row
-	}
-	// The slider row carries the one device glyph (speaker or mic); a second
-	// glyph here would duplicate it.
-	row.Label = device.Label
-	if device.Detail != "" {
-		row.Secondary = "· " + device.Detail
-	}
-	row.Submenu = true
-	return row
 }
 
 func volumeStreamNameRow(stream audio.Stream, scale int32) menu.Item {
@@ -408,35 +448,6 @@ func parseStreamMuteID(id string) (index int, muted bool, ok bool) {
 		return index, false, true
 	}
 	return 0, false, false
-}
-
-func volumeSliderRow(id, muteID string, level volumeLevel, source bool) menu.Item {
-	glyph := '\U000F057E'
-	if source {
-		glyph = '\U000F036C'
-	}
-	if level.muted {
-		if source {
-			glyph = '\U000F036D'
-		} else {
-			glyph = '\U000F075F'
-		}
-	}
-	sliderLevel := level.percent
-	if !level.ok {
-		sliderLevel = 0
-	}
-	return menu.Item{
-		ID:            id,
-		Slider:        true,
-		SliderPercent: true,
-		Level:         sliderLevel,
-		ActionID:      muteID,
-		ActionIcon:    glyph,
-		Trailing:      level.label(),
-		Height:        theme.VolumeLevelRowHeight,
-		Disabled:      !level.ok,
-	}
 }
 
 func volumePickerRows(devices []audio.Device, faces *render.FaceSet, empty, section string) []menu.Item {

@@ -132,9 +132,9 @@ type Item struct {
 	Dot bool
 	// Image draws a raster icon in the icon column instead of Icon.
 	Image *image.NRGBA
-	// Panel is the id of the soft panel this row belongs to; adjacent rows with
-	// the same id share one rounded #202020 section panel. StartsPanel marks the
-	// first row, whose PanelHeight covers the whole group.
+	// Panel is the id of the soft box this row belongs to; adjacent rows with
+	// the same id share one square #202020 surface inset 12 px from the card.
+	// StartsPanel marks the first row, whose PanelHeight covers the group.
 	Panel       string
 	StartsPanel bool
 	// PanelHeader draws the panel behind the card header as well, so a list
@@ -144,25 +144,29 @@ type Item struct {
 	// switch on the right. ActionID is the switch action.
 	TitleRow    bool
 	PanelHeight int32
-	// Split draws two soft panels side by side: output on the left and input on
-	// the right, each with a label, a device row and one slider row.
+	// Split draws two equal square #202020 device boxes side by side, output on
+	// the left and input on the right, each with a small label, a device row
+	// with its picker chevron and one level row.
 	Split bool
 	Left  PanelContent
 	Right PanelContent
 }
 
-// PanelContent is one device column inside a Split row.
+// PanelContent is one device column inside a Split row. Disabled dims the
+// name and drops its picker; LevelDisabled keeps the name usable while the
+// level row shows no value and ignores clicks and wheel steps.
 type PanelContent struct {
-	Label    string
-	Name     string
-	Detail   string
-	PickerID string
-	LevelID  string
-	Level    int
-	Percent  string
-	MuteID   string
-	MuteIcon rune
-	Disabled bool
+	Label         string
+	Name          string
+	Detail        string
+	PickerID      string
+	LevelID       string
+	Level         int
+	Percent       string
+	MuteID        string
+	MuteIcon      rune
+	Disabled      bool
+	LevelDisabled bool
 }
 
 type drawState struct {
@@ -1719,13 +1723,6 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	drawItem := func(item Item, top int32, index int32) {
 		top += rowRise
 		rowHeight := itemHeight(item) * scale
-		contentX, contentW, rightEdge := contentX, contentW, rightEdge
-		if item.Panel != "" {
-			inset := (theme.MenuPanelPadX - theme.MenuTextIndent) * scale
-			contentX += inset
-			contentW -= 2 * inset
-			rightEdge -= inset
-		}
 		if item.TitleRow {
 			baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
 			labelX := contentX
@@ -1763,10 +1760,9 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			return
 		}
 		if item.StartsPanel {
-			inset := theme.MenuTextIndent * scale
-			radius := theme.MenuPanelRadius * scale
-			canvas.FillRoundRectCorners(card.x+inset, top, card.w-2*inset, item.PanelHeight*scale,
-				radius, radius, radius, radius, theme.MenuPanelBackground)
+			inset := theme.MenuPanelInset * scale
+			canvas.FillRect(card.x+inset, top, card.w-2*inset, item.PanelHeight*scale,
+				theme.MenuPanelBackground)
 		}
 		if item.Box {
 			inset := theme.MenuBoxInset * scale
@@ -2171,6 +2167,73 @@ type splitHit struct {
 	column  PanelContent
 }
 
+// splitPanelWidth is the logical width of one of the two equal device boxes:
+// the card width less the 12 px inset on both sides and the 10 px gap between
+// them. Drawing and hit testing share it so the boxes always agree.
+func splitPanelWidth(cardWidth int32) int32 {
+	width := (cardWidth - 2*theme.MenuPanelInset - theme.MenuPanelGap) / 2
+	if width < 1 {
+		width = 1
+	}
+	return width
+}
+
+// splitColumnWidth is the text line inside one device box. The box is inset
+// from the card edge, so its content starts on the card's normal text indent.
+func splitColumnWidth(cardWidth int32) int32 {
+	width := splitPanelWidth(cardWidth) - 2*(theme.MenuTextIndent-theme.MenuPanelInset)
+	if width < 1 {
+		width = 1
+	}
+	return width
+}
+
+// splitColumnX is one device box's content left edge in logical pixels
+// relative to the card's left edge.
+func splitColumnX(cardWidth int32, side int) int32 {
+	x := theme.MenuTextIndent
+	if side == 1 {
+		x += splitPanelWidth(cardWidth) + theme.MenuPanelGap
+	}
+	return x
+}
+
+// splitPercentWidth is a Split column's right-aligned percentage width in
+// logical pixels. A nil face set is only possible in tests that do not draw.
+func (m *Menu) splitPercentWidth(text string) int32 {
+	if text == "" || m.faces == nil {
+		return 0
+	}
+	width := int32(m.faces.MeasureStringBold(text))
+	if m.scale > 1 {
+		width /= m.scale
+	}
+	return width
+}
+
+// splitTrackX returns one column's track left edge and width in logical
+// pixels, relative to the card's left edge.
+func (m *Menu) splitTrackX(cardWidth int32, side int, percent string) (trackX, trackWidth int32) {
+	columnX := splitColumnX(cardWidth, side)
+	trackX = columnX + m.iconColumn + theme.MenuIconGap
+	right := columnX + splitColumnWidth(cardWidth) - m.splitPercentWidth(percent)
+	if percent != "" {
+		right -= theme.MenuIconGap
+	}
+	trackWidth = right - trackX
+	if trackWidth < 1 {
+		trackWidth = 1
+	}
+	return trackX, trackWidth
+}
+
+// splitRowHeight is the device box's full row height: 12 px of box padding,
+// the small label, the device row and the level row, then 12 px again.
+func splitRowHeight() int32 {
+	return 2*theme.MenuPanelPadY + theme.MenuSplitLabelHeight +
+		theme.MenuSplitNameHeight + theme.MenuSplitLevelHeight
+}
+
 // splitAtLocked maps a point to one column and zone of a Split row.
 func (m *Menu) splitAtLocked(x, y int32) (splitHit, bool) {
 	index, top, ok := m.rowPositionLocked(y)
@@ -2184,54 +2247,39 @@ func (m *Menu) splitAtLocked(x, y int32) (splitHit, bool) {
 	item := items[index]
 	card := m.cardRectLocked()
 	relative := y - card.y
-	scale := m.scale
-	padX := theme.MenuPanelPadX * scale
-	padY := theme.MenuPanelPadY * scale
-	gap := theme.MenuPanelGap * scale
-	labelH := theme.MenuSplitLabelHeight * scale
-	nameH := theme.MenuSplitNameHeight * scale
-	levelH := theme.MenuSplitLevelHeight * scale
-	contentW := card.w - 2*theme.MenuTextIndent*scale
-	panelW := (contentW - gap) / 2
-	inner := relative - top
-	if inner < padY || inner >= padY+labelH+nameH+levelH {
+	width := splitColumnWidth(card.w)
+	row := relative - top - theme.MenuPanelPadY
+	labelH := theme.MenuSplitLabelHeight
+	nameH := theme.MenuSplitNameHeight
+	levelH := theme.MenuSplitLevelHeight
+	if row < 0 || row >= labelH+nameH+levelH {
 		return splitHit{}, false
 	}
-	x0 := card.x + theme.MenuTextIndent*scale
+	left := card.x + splitColumnX(card.w, 0)
+	right := card.x + splitColumnX(card.w, 1)
+	x0 := left
 	side := 0
-	if x >= x0+panelW+gap {
+	if x >= right {
 		side = 1
-		x0 += panelW + gap
+		x0 = right
+	}
+	if x < x0 || x >= x0+width {
+		return splitHit{}, false
 	}
 	column := item.Left
 	if side == 1 {
 		column = item.Right
 	}
-	innerX := x0 + padX
-	innerW := panelW - 2*padX
-	if x < innerX || x >= innerX+innerW {
-		return splitHit{}, false
-	}
 	hit := splitHit{index: index, side: side, column: column}
-	row := inner - padY
 	switch {
 	case row < labelH:
 		hit.zone = splitZoneLabel
 	case row < labelH+nameH:
 		hit.zone = splitZoneName
 	default:
-		glyphBox := theme.MenuIconColumn * scale
-		percentW := int32(0)
-		if column.Percent != "" {
-			percentW = int32(m.faces.MeasureStringBold(column.Percent))
-		}
-		trackX := innerX + glyphBox + theme.MenuIconGap*scale
-		trackW := innerX + innerW - percentW - theme.MenuIconGap*scale - trackX
-		if trackW < scale {
-			trackW = scale
-		}
-		hit.percent = levelFromX(x, trackX, trackW)
-		if x < innerX+glyphBox {
+		trackX, trackWidth := m.splitTrackX(card.w, side, column.Percent)
+		hit.percent = levelFromX(x, card.x+trackX, trackWidth)
+		if x < x0+m.iconColumn {
 			hit.zone = splitZoneMute
 		} else {
 			hit.zone = splitZoneTrack
@@ -2257,72 +2305,80 @@ func (m *Menu) setSplitLevelLocked(index int32, side, percent int) {
 	}
 }
 
-// device row with a picker chevron and one slider row each. Inner elements stay
-// square; only the panel takes the 8 px section radius.
+// drawSplit paints the two device boxes: one square #202020 surface per side,
+// inset 12 px from the card edge and 10 px apart, each with a small label, a
+// device name with its picker chevron and one level row with a single device
+// glyph, a rounded track and the percentage.
 func (m *Menu) drawSplit(canvas *render.Canvas, item Item, card rect, top, index, scale int32, ascent, descent int, hoverSide int32, withContent func(color.RGBA) color.RGBA) {
-	height := itemHeight(item) * scale
-	radius := theme.MenuPanelRadius * scale
+	boxInset := theme.MenuPanelInset * scale
+	boxHeight := itemHeight(item) * scale
+	panelWidth := splitPanelWidth(m.cardWidth) * scale
 	gap := theme.MenuPanelGap * scale
-	padX := theme.MenuPanelPadX * scale
+	canvas.FillRect(card.x+boxInset, top, panelWidth, boxHeight, theme.MenuPanelBackground)
+	canvas.FillRect(card.x+boxInset+panelWidth+gap, top, panelWidth, boxHeight, theme.MenuPanelBackground)
 	padY := theme.MenuPanelPadY * scale
-	contentW := card.w - 2*theme.MenuTextIndent*scale
-	panelW := (contentW - gap) / 2
+	columnW := splitColumnWidth(m.cardWidth) * scale
 	labelH := theme.MenuSplitLabelHeight * scale
 	nameH := theme.MenuSplitNameHeight * scale
 	levelH := theme.MenuSplitLevelHeight * scale
-	small := m.cardFace(m.faces.Small)
-	smallAscent, _, _ := small.Metrics()
+	trackHeight := theme.MenuSliderTrackHeight * scale
+	trackRadius := 2 * scale
+	if trackRadius > trackHeight/2 {
+		trackRadius = trackHeight / 2
+	}
 
 	for side := int32(0); side < 2; side++ {
 		column := item.Left
-		x := card.x + theme.MenuTextIndent*scale
+		x := card.x + splitColumnX(m.cardWidth, int(side))*scale
 		if side == 1 {
 			column = item.Right
-			x += panelW + gap
 		}
-		canvas.FillRoundRectCorners(x, top, panelW, height, radius, radius, radius, radius,
-			theme.MenuPanelBackground)
-		innerX := x + padX
-		innerW := panelW - 2*padX
-		labelBase := top + padY + int32(smallAscent)
-		canvas.DrawString(small, innerX, labelBase, column.Label, withContent(theme.MenuSecondaryForeground))
+
+		labelBase := top + padY + (labelH+int32(ascent)-int32(descent))/2
+		canvas.DrawStringBold(m.faces, x, labelBase, column.Label,
+			withContent(theme.MenuSecondaryForeground))
 
 		nameTop := top + padY + labelH
 		nameBase := nameTop + (nameH+int32(ascent)-int32(descent))/2
 		hovered := index >= 0 && hoverSide == side
-		if hovered {
-			canvas.FillRect(innerX, nameTop, innerW, nameH, withContent(theme.MenuHoverBackground))
+		if hovered && !m.quietHover && !column.Disabled {
+			canvas.FillRect(x, nameTop, columnW, nameH, withContent(theme.MenuHoverBackground))
 		}
-		chevron := "\uf054"
-		chevronW := int32(m.faces.MeasureString(chevron))
-		detailW := int32(0)
-		if column.Detail != "" {
-			detailW = int32(m.faces.MeasureString(column.Detail)) + theme.MenuIconGap*scale
-		}
-		nameW := innerW - chevronW - theme.MenuIconGap*scale - detailW
-		name := fitText(m.faces, column.Name, nameW)
 		nameColour := theme.MenuForeground
 		if column.Disabled {
 			nameColour = theme.MenuSecondaryForeground
+		} else if hovered && m.quietHover {
+			nameColour = theme.MenuHoverForeground
 		}
-		canvas.DrawStringBold(m.faces, innerX, nameBase, name, withContent(nameColour))
-		if column.Detail != "" {
-			measured := int32(m.faces.MeasureStringBold(name))
-			canvas.DrawString(m.faces, innerX+measured+theme.MenuIconGap*scale, nameBase,
-				fitText(m.faces, column.Detail, innerW-measured-theme.MenuIconGap*scale-chevronW), withContent(theme.MenuSecondaryForeground))
+		chevronW := int32(0)
+		if column.PickerID != "" {
+			chevronW = int32(m.faces.MeasureString("\uf054"))
 		}
-		canvas.DrawString(m.faces, innerX+innerW-chevronW, nameBase, chevron, withContent(theme.MenuSecondaryForeground))
+		nameW := columnW - chevronW
+		if column.PickerID != "" {
+			nameW -= theme.MenuIconGap * scale
+		}
+		canvas.DrawStringBold(m.faces, x, nameBase, fitTextMiddle(m.faces, column.Name, nameW),
+			withContent(nameColour))
+		if chevronW > 0 {
+			chevronColour := theme.MenuSecondaryForeground
+			if hovered && m.quietHover {
+				chevronColour = theme.MenuForeground
+			}
+			canvas.DrawString(m.faces, x+columnW-chevronW, nameBase, "\uf054",
+				withContent(chevronColour))
+		}
 
 		levelTop := nameTop + nameH
 		levelBase := levelTop + (levelH+int32(ascent)-int32(descent))/2
-		levelY := levelTop + (levelH-theme.MenuSliderTrackHeight*scale)/2
+		levelY := levelTop + (levelH-trackHeight)/2
+		glyphBox := m.iconColumn * scale
 		percentW := int32(0)
 		if column.Percent != "" {
 			percentW = int32(m.faces.MeasureStringBold(column.Percent))
 		}
-		glyphBox := theme.MenuIconColumn * scale
-		trackX := innerX + glyphBox + theme.MenuIconGap*scale
-		trackW := innerX + innerW - percentW - theme.MenuIconGap*scale - trackX
+		trackX := x + glyphBox + theme.MenuIconGap*scale
+		trackW := x + columnW - percentW - theme.MenuIconGap*scale - trackX
 		if trackW < scale {
 			trackW = scale
 		}
@@ -2335,8 +2391,12 @@ func (m *Menu) drawSplit(canvas *render.Canvas, item Item, card rect, top, index
 				iconBase = levelTop + (levelH+int32(iconAscent)-int32(iconDescent))/2
 			}
 			glyphWidth := int32(iconFace.MeasureString(string(column.MuteIcon)))
-			canvas.DrawString(iconFace, innerX+(glyphBox-glyphWidth)/2, iconBase,
-				string(column.MuteIcon), withContent(theme.MenuSecondaryForeground))
+			glyphColour := theme.MenuSecondaryForeground
+			if hovered && m.quietHover {
+				glyphColour = theme.MenuForeground
+			}
+			canvas.DrawString(iconFace, x+(glyphBox-glyphWidth)/2, iconBase,
+				string(column.MuteIcon), withContent(glyphColour))
 		}
 		level := column.Level
 		if level < 0 {
@@ -2345,18 +2405,20 @@ func (m *Menu) drawSplit(canvas *render.Canvas, item Item, card rect, top, index
 		if level > 100 {
 			level = 100
 		}
-		canvas.FillRect(trackX, levelY, trackW, theme.MenuSliderTrackHeight*scale,
+		canvas.FillRoundRectCorners(trackX, levelY, trackW, trackHeight,
+			trackRadius, trackRadius, trackRadius, trackRadius,
 			withContent(theme.MenuSelectedBackground))
-		if level > 0 {
+		if level > 0 && !column.LevelDisabled {
 			fill := int32(math.Round(float64(trackW) * float64(level) / 100))
 			if fill < scale {
 				fill = scale
 			}
-			canvas.FillRect(trackX, levelY, fill, theme.MenuSliderTrackHeight*scale,
+			canvas.FillRoundRectCorners(trackX, levelY, fill, trackHeight,
+				trackRadius, trackRadius, trackRadius, trackRadius,
 				withContent(theme.MenuForeground))
 		}
 		if column.Percent != "" {
-			canvas.DrawStringBold(m.faces, innerX+innerW-percentW, levelBase, column.Percent,
+			canvas.DrawStringBold(m.faces, x+columnW-percentW, levelBase, column.Percent,
 				withContent(theme.MenuForeground))
 		}
 	}
@@ -2365,12 +2427,6 @@ func (m *Menu) drawSplit(canvas *render.Canvas, item Item, card rect, top, index
 func (m *Menu) drawSlider(canvas *render.Canvas, item Item, card rect, top, rowHeight, rightEdge, scale int32, ascent, descent int, withContent func(color.RGBA) color.RGBA) {
 	percentWidth := m.trailingWidth(item)
 	muteX, trackX, trackWidth := sliderTrackX(m.cardWidth, percentWidth, m.iconColumn)
-	if item.Panel != "" {
-		inset := (theme.MenuPanelPadX - theme.MenuTextIndent) * scale
-		muteX += inset
-		trackX += inset
-		trackWidth -= inset
-	}
 	baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
 	if item.ActionIcon != 0 {
 		glyph := string(item.ActionIcon)
@@ -2887,7 +2943,14 @@ func (m *Menu) handleClick(x, y int32, button uint32, _ uint64) {
 		case splitZoneName, splitZoneMute:
 			id := hit.column.PickerID
 			if hit.zone == splitZoneMute {
+				if hit.column.LevelDisabled {
+					m.mu.Unlock()
+					return
+				}
 				id = hit.column.MuteID
+			} else if hit.column.Disabled {
+				m.mu.Unlock()
+				return
 			}
 			handler := m.onSelect
 			m.mu.Unlock()
@@ -2896,6 +2959,10 @@ func (m *Menu) handleClick(x, y int32, button uint32, _ uint64) {
 			}
 			return
 		case splitZoneTrack:
+			if hit.column.LevelDisabled {
+				m.mu.Unlock()
+				return
+			}
 			percent := hit.percent
 			m.setSplitLevelLocked(hit.index, hit.side, percent)
 			m.levelDrag = true
@@ -3051,7 +3118,7 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 			}
 			return Item{}, false
 		}
-		if item.Section || item.Spacer || item.Separator {
+		if item.Section || item.Spacer || item.Separator || item.Split {
 			return Item{}, false
 		}
 		if item.Transport {
@@ -3531,31 +3598,12 @@ func (m *Menu) splitPercentAtLocked(index int32, side int, x int32) int {
 		return 0
 	}
 	card := m.cardRectLocked()
-	scale := m.scale
-	padX := theme.MenuPanelPadX * scale
-	gap := theme.MenuPanelGap * scale
-	contentW := card.w - 2*theme.MenuTextIndent*scale
-	panelW := (contentW - gap) / 2
-	x0 := card.x + theme.MenuTextIndent*scale
-	if side == 1 {
-		x0 += panelW + gap
-	}
-	innerX := x0 + padX
-	innerW := panelW - 2*padX
 	column := m.items[index].Left
 	if side == 1 {
 		column = m.items[index].Right
 	}
-	percentW := int32(0)
-	if column.Percent != "" {
-		percentW = int32(m.faces.MeasureStringBold(column.Percent))
-	}
-	trackX := innerX + theme.MenuIconColumn*scale + theme.MenuIconGap*scale
-	trackW := innerX + innerW - percentW - theme.MenuIconGap*scale - trackX
-	if trackW < scale {
-		trackW = scale
-	}
-	return levelFromX(x, trackX, trackW)
+	trackX, trackW := m.splitTrackX(card.w, side, column.Percent)
+	return levelFromX(x, card.x+trackX, trackW)
 }
 
 func (m *Menu) handleScroll(x, y int32, notches int) {
@@ -3566,6 +3614,14 @@ func (m *Menu) handleScroll(x, y int32, notches int) {
 	}
 	if item, ok := m.rowAtLocked(y); ok && item.Slider && !item.Disabled && m.onLevelStep != nil {
 		handler, id := m.onLevelStep, item.ID
+		m.mu.Unlock()
+		handler(id, notches)
+		return
+	}
+	if hit, ok := m.splitAtLocked(x, y); ok &&
+		(hit.zone == splitZoneMute || hit.zone == splitZoneTrack) &&
+		!hit.column.LevelDisabled && m.onLevelStep != nil {
+		handler, id := m.onLevelStep, hit.column.LevelID
 		m.mu.Unlock()
 		handler(id, notches)
 		return
@@ -3777,7 +3833,7 @@ func itemHeight(item Item) int32 {
 		return item.Height
 	}
 	if item.Split {
-		return 2*theme.MenuPanelPadY + theme.MenuSplitLabelHeight + theme.MenuSplitNameHeight + theme.MenuSplitLevelHeight
+		return splitRowHeight()
 	}
 	if item.Separator {
 		return theme.MenuSeparatorHeight

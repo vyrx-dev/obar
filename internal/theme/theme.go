@@ -62,9 +62,9 @@ const (
 	// 260 px keeps the longest live row on one line.
 	TrayMenuWidth     int32 = 260
 	TrayMenuMaxHeight int32 = 420
-	// The audio card is a roomy two-level list: output, input and apps on the
-	// main page, then a device picker. 440 px gives names, detail, sliders and
-	// percentages room without a screen-wide panel.
+	// The audio card is a roomy two-level list: output and input side by side,
+	// the app list full width below, then a device picker. 440 px gives each
+	// column's name, slider and percentage room without a screen-wide panel.
 	VolumeMenuWidth         int32 = 440
 	VolumeMenuMaxHeight     int32 = 640
 	VolumeNameRowHeight     int32 = 28
@@ -77,13 +77,20 @@ const (
 	VolumeAppLevelRowHeight int32 = 24
 	VolumeSectionGap        int32 = 8
 	VolumeInnerGap          int32 = 8
-	// The audio card groups its sections in soft panels: #202020 on the
-	// #121212 card, an 8 px inner radius and no 1 px frame.
-	MenuPanelRadius      int32 = 8
+	// On a bottom bar the audio card opens above the bar, so it starts 12 px
+	// below the screen-facing card top; on a top bar the boxes stay flush
+	// against the bar. The card leaves 10 px below the app box; the media
+	// transport has the same deliberate bottom exception.
+	VolumeTopPadding int32 = 12
+	VolumeBottomGap  int32 = 10
+	// The audio card groups its rows in soft square boxes: #202020 on the
+	// #121212 card, a 12 px inset from the card edge so the boxes sit as far
+	// from the sides as from the screen-facing top, no corner radius and no
+	// 1 px frame. A 10 px gap separates the two device boxes and the app box,
+	// and the boxes use the normal text indent as their content line.
 	MenuPanelGap         int32 = 10
-	MenuPanelPadX        int32 = 14
 	MenuPanelPadY        int32 = 12
-	MenuPanelInset       int32 = 8
+	MenuPanelInset       int32 = 12
 	MenuSplitLabelHeight int32 = 18
 	MenuSplitNameHeight  int32 = 28
 	MenuSplitLevelHeight int32 = 26

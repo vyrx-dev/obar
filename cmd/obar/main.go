@@ -226,6 +226,7 @@ func main() {
 	position := flag.String("position", "bottom", "screen edge for the bar: bottom or top")
 	margin := flag.Int("margin", 0, "gap in logical pixels another bar leaves between obar and its screen edge")
 	trayShowPassive := flag.Bool("tray-show-passive", false, "show tray items whose StatusNotifierItem status is Passive")
+	devVolume := flag.String("dev-volume", "", "open the volume card on this output on start (development only)")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("obar", version)
@@ -710,7 +711,7 @@ func main() {
 		// restore the page's width on every open before it positions itself.
 		prepareVolumeOpen(m, volumePage)
 		m.ResetScroll()
-		header, items := volume.build(volumePage, b.Scale(), b.Faces())
+		header, items := volume.build(volumePage, b.Placement().Position, b.Scale(), b.Faces())
 		left, width := b.VolumePopupAnchor()
 		if err := m.Open(left, width, header, items); err != nil {
 			log.Printf("obar: volume menu: %v", err)
@@ -726,7 +727,7 @@ func main() {
 		if volumeMenu == nil || !volumeMenu.IsOpen() || volumeMenuBar == nil {
 			return
 		}
-		header, items := volume.build(volumePage, volumeMenuBar.Scale(), volumeMenuBar.Faces())
+		header, items := volume.build(volumePage, volumeMenuBar.Placement().Position, volumeMenuBar.Scale(), volumeMenuBar.Faces())
 		volumeMenu.SetItems(header, items)
 	}
 	handleVolumeClick := func(b *bar.Bar) {
@@ -1379,8 +1380,20 @@ func main() {
 
 	refreshProfiles()
 
+	var devVolumeTimer <-chan time.Time
+	if *devVolume != "" {
+		devVolumeTimer = time.After(1200 * time.Millisecond)
+	}
 	for {
 		select {
+		case <-devVolumeTimer:
+			devVolumeTimer = nil
+			for _, b := range bars {
+				if b.Output().Snapshot().DisplayName == *devVolume {
+					openVolumeMenu(b)
+					break
+				}
+			}
 		case <-niriClient.Updates():
 			invalidateAll()
 		case <-clockClient.Updates():
@@ -1607,7 +1620,7 @@ func main() {
 			} else {
 				volumePage = action.page
 			}
-			header, items := volume.build(volumePage, volumeMenuBar.Scale(), volumeMenuBar.Faces())
+			header, items := volume.build(volumePage, volumeMenuBar.Placement().Position, volumeMenuBar.Scale(), volumeMenuBar.Faces())
 			volumeMenu.SetPage(header, items, volumeWidth(volumePage))
 		case result := <-mediaPositions:
 			if result.generation != mediaPositionGeneration || mediaMenu == nil || !mediaMenu.IsOpen() {
