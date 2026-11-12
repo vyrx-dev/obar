@@ -226,7 +226,6 @@ func main() {
 	position := flag.String("position", "bottom", "screen edge for the bar: bottom or top")
 	margin := flag.Int("margin", 0, "gap in logical pixels another bar leaves between obar and its screen edge")
 	trayShowPassive := flag.Bool("tray-show-passive", false, "show tray items whose StatusNotifierItem status is Passive")
-	devVolume := flag.String("dev-volume", "", "open the volume card on this output on start (development only)")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("obar", version)
@@ -1380,20 +1379,8 @@ func main() {
 
 	refreshProfiles()
 
-	var devVolumeTimer <-chan time.Time
-	if *devVolume != "" {
-		devVolumeTimer = time.After(1200 * time.Millisecond)
-	}
 	for {
 		select {
-		case <-devVolumeTimer:
-			devVolumeTimer = nil
-			for _, b := range bars {
-				if b.Output().Snapshot().DisplayName == *devVolume {
-					openVolumeMenu(b)
-					break
-				}
-			}
 		case <-niriClient.Updates():
 			invalidateAll()
 		case <-clockClient.Updates():
