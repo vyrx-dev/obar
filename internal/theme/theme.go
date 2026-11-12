@@ -51,9 +51,10 @@ const (
 	// Glyph rows put a 16 px Nerd Font glyph in a 20 px column.
 	MenuIconColumn int32 = 20
 	MenuIconGap    int32 = 10
-	// Every card shares the bar's screen-facing 14 px radius; the media card
-	// keeps its taller 18 px one. All cards stay square on the bar side.
-	MenuCornerRadius int32 = 18
+	// Every card uses one small 4 px screen-facing radius; the media card keeps
+	// the same value. All cards stay square on the bar side, and every inner
+	// element is square.
+	MenuCornerRadius int32 = 4
 	// The password field is the one rounded inner element: a 36 px Tide-like
 	// well inside its 44 px hit row, no border.
 	MenuFieldRadius int32 = 12
@@ -101,9 +102,9 @@ const (
 	MediaTransportBox        int32 = 40
 	MediaTransportGap        int32 = 22
 	MediaTransportClusterCap int32 = 240
-	// The media card is the tallest rounded surface: an 18 px radius on the
-	// screen-facing corners, square on the bar side.
-	MediaCornerRadius int32 = 20
+	// The media card shares the 4 px screen-facing radius; it stays square on the
+	// bar side like every other card.
+	MediaCornerRadius int32 = 4
 	// A nested page's back control is one compact icon-only 24 px row at the
 	// top-left; the 16 px chevron is centred in it.
 	MenuBackRowHeight int32 = 32
@@ -116,6 +117,25 @@ const (
 	MenuSeparatorHeight int32 = 9
 	// One motion table for every Phase 10 card. The card is always its final
 	// size and slides out from behind the bar; it never grows or scales.
+	// The CPU card's hero row: a 36 px header line holding the 13 px semibold
+	// label and the 22 px value on one baseline, then a 56 px area graph with one
+	// line and a fill that fades from 0.18 under the line to nothing at the
+	// baseline. No grid, axis, legend or markers.
+	MenuChartLineHeight  int32 = 36
+	MenuChartGraphGap    int32 = 6
+	MenuChartGraphHeight int32 = 56
+	MenuChartCaptionGap  int32 = 10
+	MenuGraphAreaAlpha   uint8 = 0x2e
+	// A note is one quiet 22 px line; with a caption it becomes a two-line 36 px
+	// row holding the value line and the small caption under it.
+	MenuNoteRowHeight        int32 = 22
+	MenuNoteCaptionRowHeight int32 = 36
+	// The CPU card is a hero figure and graph plus one detail row; 460 px is the
+	// widest shared card and gives the graph room to breathe.
+	CPUMenuWidth int32 = 460
+	// The card turns the CPU value critical above this many degrees; the bar's
+	// CPU label stays temperature-free.
+	CPUTemperatureHigh = 90
 	// The slider track is 6 px so it stays readable in the 440 px card.
 	MenuSliderTrackHeight int32 = 10
 	MenuPromptRowHeight   int32 = 48

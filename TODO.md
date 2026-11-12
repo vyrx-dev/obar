@@ -44,9 +44,13 @@
     - [x] Screenshots of every menu at 1.0 and 0.8 and on both edges, corner zooms, and the idle measurement against the 10.3 row
     - [x] Owner follow-ups: compact 24 px back rows, media rows 32/36 (card 188), a flat audio card (256), a 36 px rounded password well, content-sized tray menus with no arbitrary cap, a 190 ms page-size tween with no right-edge ghost, and a confirm-gated `forget this network?` action in the Wi-Fi current block (`Settings.Connection.Delete`, disconnect first when live)
   - [x] 10.5 Tray and dbusmenu: render app menus in the bar, not only the app's own popup; nested pages in one card with an inline Back row, text-only, `ContextMenu` fallback
-  - [ ] 10.6 CPU menu: overall percentage, per-core bars, load average; reads the existing 2 s sample, no new timer
-  - [ ] 10.7 Memory menu: used/total GiB, usage bar, available and cached; existing 2 s sample, no new timer
-  - [ ] 10.8 Disk menu: `/` used/total and a usage bar, optional per-mount rows from the existing 30 s sample
+  - [x] 10.6 CPU menu: a 460 px big card opened by the cpu module only, not a shared system card: a 44 px header with `cpu` and a 24 px percentage on one baseline, a 56 px one-minute graph, and one detail row `load 0.42/0.51/0.60` with `12 threads` and the temperature on a second line
+    - [x] hero graph: 30 samples at the shared 2 s tick (one minute) kept in a fixed ring in `internal/system`, seeded from startup, drawn as a 1 px line with a fill that fades from 0.18 to 0, no grid, axis, marker, legend or scrollbar
+    - [x] one detail row: the three load averages slash-separated with no spaces, the logical thread count and the package temperature as a small caption
+    - [x] `48°C` from the live hwmon sensor (coretemp, then k10temp, then zenpower `temp1_input`, then the `x86_pkg_temp` thermal zone); hidden with one log line when the machine has none; the caption turns critical at 90 °C; the bar label stays temperature-free
+    - [x] no per-core bars, heat strip, labelled core list or top-process row; per-core detail would be a later optional expanded page, never the main card
+  - [ ] 10.7 Memory menu (separate card, not part of the CPU one): used/total GiB, usage bar, available and cached; existing 2 s sample, no new timer
+  - [ ] 10.8 Disk menu (separate card): `/` used/total and a usage bar, optional per-mount rows from the existing 30 s sample
   - [ ] 10.9 Clock calendar popup: month grid, weekday header, today block, previous/next month; no Material look, no notes
   - [ ] 10.10 Remaining owner picks: nix update detail (if wanted), Wi-Fi detail beyond 10.1, clock/timezone; nothing else until the owner names it
   - [ ] 10.11 Workspace active-highlight polish: option 3, label opacity 0.6→1.0 over 120 ms `EaseOutCubic` plus a 1 px horizontal settle on a switch only, with no layout shift and no idle animation; fallback option 1, a static 16→20 px active block if the performance ledger must not move

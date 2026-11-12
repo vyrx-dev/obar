@@ -2,8 +2,14 @@
 // the owner's Waybar uses: CPU from the aggregate /proc/stat line over a delta,
 // memory as Waybar's rounded GiB of MemTotal minus MemAvailable, and disk as the
 // floored used-block percentage of "/". One 2 s ticker drives all three; disk is
-// sampled every fifteenth tick, so no second timer exists. The same tick scans
-// /proc for gpu-screen-recorder to drive the recording dot.
+// sampled every fifteenth tick, so no second timer exists.
+//
+// The same tick also feeds the CPU card: the cpuN lines are counted from the
+// same /proc/stat read for the card's thread caption, and the aggregate
+// percentage is appended to a fixed 30-sample ring for its graph. The card's remaining figures
+// are read on demand only while it is open (the load average and the CPU package
+// temperature), so no sensor is touched while every card is closed. The same tick scans /proc for
+// gpu-screen-recorder to drive the recording dot.
 package system
 
 import (
@@ -25,6 +31,7 @@ import (
 
 const (
 	procStatPath  = "/proc/stat"
+	procLoadPath  = "/proc/loadavg"
 	procMemPath   = "/proc/meminfo"
 	procRootPath  = "/proc"
 	diskMountPath = "/"
@@ -47,13 +54,24 @@ const (
 // source has produced a readable value; a later read failure keeps the last
 // good value rather than blanking the label.
 type Snapshot struct {
-	CPUPercent  int
-	CPUOK       bool
+	CPUPercent int
+	CPUOK      bool
+	// CPUThreads is the logical CPU count from the same /proc/stat read, for the
+	// card's "12 threads" caption.
+	CPUThreads  int
 	MemoryGiB   float64
 	MemoryOK    bool
 	DiskPercent int
 	DiskOK      bool
 	Recording   bool
+}
+
+// LoadAverage is the kernel's 1, 5 and 15 minute run-queue average from
+// /proc/loadavg.
+type LoadAverage struct {
+	One     float64
+	Five    float64
+	Fifteen float64
 }
 
 // Client keeps the last snapshot and signals Updates after every tick.
@@ -65,14 +83,15 @@ type Client struct {
 
 	mu       sync.Mutex
 	snapshot Snapshot
+	// history is the CPU card's sparkline ring, appended by the ticker under mu.
+	history sampleRing
 
 	logMu     sync.Mutex
 	lastError string
 
 	// CPU delta state is only touched by New before the run goroutine starts,
 	// then by that goroutine alone.
-	previousIdle  uint64
-	previousTotal uint64
+	previous      cpuSample
 	previousValid bool
 }
 
@@ -84,6 +103,7 @@ func New() *Client {
 		updates: make(chan struct{}, 1),
 		stop:    make(chan struct{}),
 		done:    make(chan struct{}),
+		history: newSampleRing(CPUHistorySamples),
 	}
 	c.refreshMemory()
 	c.refreshDisk()
@@ -117,7 +137,10 @@ func (c *Client) run() {
 		timer := time.NewTimer(cpuWarmup)
 		select {
 		case <-timer.C:
-			c.refreshCPU()
+			// The warm-up sample covers only 100 ms, so it is published for the
+			// label but not recorded: a 100 ms noise spike would ride the graph
+			// for a full minute.
+			c.refreshCPU(false)
 			c.publish()
 		case <-c.stop:
 			timer.Stop()
@@ -132,7 +155,7 @@ func (c *Client) run() {
 		select {
 		case <-ticker.C:
 			ticks++
-			c.refreshCPU()
+			c.refreshCPU(true)
 			c.refreshMemory()
 			c.refreshRecording()
 			if ticks%diskTicks == 0 {
@@ -155,17 +178,17 @@ func (c *Client) publish() {
 // baselineCPU records the first /proc/stat read. The first usage needs a second
 // read, which run takes after the warmup delay.
 func (c *Client) baselineCPU() {
-	idle, total, err := readCPUStat(procStatPath)
+	sample, err := readCPUStat(procStatPath)
 	if err != nil {
 		c.logOnce(fmt.Errorf("cpu baseline: %w", err))
 		return
 	}
-	c.previousIdle, c.previousTotal, c.previousValid = idle, total, true
+	c.previous, c.previousValid = sample, true
 	c.clearLogError()
 }
 
-func (c *Client) refreshCPU() {
-	idle, total, err := readCPUStat(procStatPath)
+func (c *Client) refreshCPU(record bool) {
+	sample, err := readCPUStat(procStatPath)
 	if err != nil {
 		// A one-off failure keeps the last good reading on screen; the label
 		// only shows "cpu --" while no read has ever succeeded.
@@ -173,15 +196,31 @@ func (c *Client) refreshCPU() {
 		return
 	}
 	c.clearLogError()
-	previousIdle, previousTotal := c.previousIdle, c.previousTotal
+	previous := c.previous
 	hadPrevious := c.previousValid
-	c.previousIdle, c.previousTotal, c.previousValid = idle, total, true
+	c.previous, c.previousValid = sample, true
 	if !hadPrevious {
 		return
 	}
-	usage, ok := cpuUsage(previousIdle, previousTotal, idle, total)
+	usage, ok := cpuUsage(previous.aggregate.idle, previous.aggregate.total,
+		sample.aggregate.idle, sample.aggregate.total)
 	if ok {
 		c.setCPU(usage, true)
+	}
+	// The per-core lines came from the same read, so the card's grid costs no
+	// extra syscall and no extra tick.
+	// The logical CPU count comes from the same read for the card's caption.
+	if sample.threads > 0 {
+		c.mu.Lock()
+		c.snapshot.CPUThreads = sample.threads
+		c.mu.Unlock()
+	}
+	// Record the same tick for the card's graph. A closed card reads nothing,
+	// but the history is already there when it opens.
+	if ok && record {
+		c.mu.Lock()
+		c.history.push(usage)
+		c.mu.Unlock()
 	}
 }
 
@@ -319,45 +358,72 @@ func (c *Client) clearLogError() {
 	c.logMu.Unlock()
 }
 
-func readCPUStat(path string) (idle, total uint64, err error) {
+// cpuTimes holds the two counters cpuUsage needs from the aggregate
+// /proc/stat line.
+type cpuTimes struct {
+	idle  uint64
+	total uint64
+}
+
+// cpuSample is one /proc/stat read: the aggregate "cpu" line and the number of
+// logical CPUs. The per-core lines are counted, not parsed, because the card
+// shows one aggregate graph and a thread count.
+type cpuSample struct {
+	aggregate cpuTimes
+	threads   int
+}
+
+func readCPUStat(path string) (cpuSample, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return 0, 0, err
+		return cpuSample{}, err
 	}
 	defer file.Close()
 	return parseCPUStat(file)
 }
 
-// parseCPUStat reads the aggregate "cpu" line and returns idle+iowait and the
-// sum of every field, exactly as Waybar's Linux CPU module does. guest and
-// guest_nice are included because Waybar sums the whole line.
-func parseCPUStat(r io.Reader) (idle, total uint64, err error) {
+// parseCPUStat reads the aggregate "cpu" line and counts the cpuN lines,
+// returning idle+iowait and the sum of every field, exactly as Waybar's Linux
+// CPU module does. guest and guest_nice are included because Waybar sums the
+// whole line. The scan stops at the first line that is not a CPU line.
+func parseCPUStat(r io.Reader) (cpuSample, error) {
+	var sample cpuSample
+	var found bool
 	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
 		line := scanner.Text()
-		if !strings.HasPrefix(line, "cpu ") {
+		if !strings.HasPrefix(line, "cpu") {
+			break
+		}
+		label, _, _ := strings.Cut(line, " ")
+		if label != "cpu" {
+			sample.threads++
 			continue
 		}
-		fields := strings.Fields(line)[1:]
-		if len(fields) < 5 {
-			return 0, 0, fmt.Errorf("aggregate cpu line has %d fields", len(fields))
+		fields := strings.Fields(line)
+		if len(fields) < 6 {
+			return cpuSample{}, fmt.Errorf("cpu line has %d fields", len(fields)-1)
 		}
-		values := make([]uint64, len(fields))
-		for i, field := range fields {
+		values := make([]uint64, len(fields)-1)
+		var total uint64
+		for i, field := range fields[1:] {
 			value, err := strconv.ParseUint(field, 10, 64)
 			if err != nil {
-				return 0, 0, fmt.Errorf("cpu field %d: %w", i, err)
+				return cpuSample{}, fmt.Errorf("cpu field %d: %w", i, err)
 			}
 			values[i] = value
 			total += value
 		}
-		// idle is field 3, iowait field 4 after the "cpu" label.
-		return values[3] + values[4], total, nil
+		// idle is field 3, iowait field 4 after the label.
+		sample.aggregate, found = cpuTimes{idle: values[3] + values[4], total: total}, true
 	}
 	if err := scanner.Err(); err != nil {
-		return 0, 0, err
+		return cpuSample{}, err
 	}
-	return 0, 0, errors.New("no aggregate cpu line")
+	if !found {
+		return cpuSample{}, errors.New("no aggregate cpu line")
+	}
+	return sample, nil
 }
 
 // cpuUsage is 100 * (1 - Δ(idle+iowait)/Δtotal), floored to an integer and

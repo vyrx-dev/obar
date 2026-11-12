@@ -35,6 +35,9 @@ func cardCases() map[string]struct {
 	media := mediaCard{media: &fakeMediaControl{track: testMediaPlayer(), ok: true}}
 	_, mediaItems := media.build(mediaPosition{known: true}, nil, time.Now())
 
+	cpu := testCPUCard(&fakeCPUSource{snapshot: testCPUSnapshot(), trend: testCPUTrend()})
+	cpuHeader, cpuItems := cpu.build()
+
 	trayRoot := trayMenuRows([]tray.MenuItem{
 		{ID: 1, Label: "Open app", Enabled: true},
 		{ID: 2, Label: "Quit", Enabled: true},
@@ -55,6 +58,7 @@ func cardCases() map[string]struct {
 		"tray root":     {menu.Header{}, trayRoot},
 		"tray submenu":  {menu.Header{}, trayNested},
 		"battery":       {menu.Header{}, batteryProfileRows([]string{"performance", "balanced", "power-saver"}, "balanced")},
+		"cpu":           {cpuHeader, cpuItems},
 	}
 }
 
@@ -113,6 +117,13 @@ func TestSectionGapsAreTheSharedTen(t *testing.T) {
 
 // rowHeight mirrors menu.itemHeight for the audit.
 func rowHeight(item menu.Item) int32 {
+	if item.Chart {
+		height := theme.MenuChartLineHeight
+		if item.GraphHeight > 0 {
+			height += theme.MenuChartGraphGap + item.GraphHeight
+		}
+		return height
+	}
 	if item.Height > 0 {
 		return item.Height
 	}

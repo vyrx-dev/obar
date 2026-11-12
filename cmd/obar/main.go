@@ -193,8 +193,8 @@ func wifiActivationMessage(err error) string {
 
 // onlyDismissedCard reports whether an empty-background press only closed an
 // open card. Such a press is consumed so it cannot also arm a bar drag.
-func onlyDismissedCard(battery, wifi, tray, volume, media bool) bool {
-	return battery || wifi || tray || volume || media
+func onlyDismissedCard(battery, wifi, tray, volume, media, cpu bool) bool {
+	return battery || wifi || tray || volume || media || cpu
 }
 
 // trayMenuRows maps one dbusmenu level onto generic rows. nested adds the
@@ -330,6 +330,7 @@ func main() {
 	trayMenus := make(map[*bar.Bar]*menu.Menu)
 	volumeMenus := make(map[*bar.Bar]*menu.Menu)
 	mediaMenus := make(map[*bar.Bar]*menu.Menu)
+	cpuMenus := make(map[*bar.Bar]*menu.Menu)
 
 	// The surface tone starts opaque on every launch: a machine without the
 	// niri blur rules (or with a bright wallpaper) looks worse at 0.8, and the
@@ -346,6 +347,7 @@ func main() {
 		targetRecording
 		targetTray
 		targetMedia
+		targetCPU
 	)
 	type pointerKind int
 	const (
@@ -506,6 +508,14 @@ func main() {
 	artLoader := artwork.NewLoader()
 	mediaActionResults := make(chan error, 4)
 
+	var cpuMenu *menu.Menu
+	var cpuMenuBar *bar.Bar
+	cpuCardMenu := cpuCard{
+		system:      systemClient,
+		loadAverage: system.ReadLoadAverage,
+		temperature: system.CPUTemperature,
+	}
+
 	stopWiFiSession := func() {
 		wifiGeneration++
 		if wifiSession != nil {
@@ -563,6 +573,13 @@ func main() {
 			m.Close()
 		}
 	}
+	closeCPUCard := func() {
+		m := cpuMenu
+		cpuMenu, cpuMenuBar = nil, nil
+		if m != nil {
+			m.Close()
+		}
+	}
 	closeMenus := func() {
 		menuEpoch.Add(1)
 		// A card opened while a power-profile read is in flight cancels that
@@ -576,6 +593,7 @@ func main() {
 		closeTrayMenu()
 		closeVolumeMenu()
 		closeMediaMenu()
+		closeCPUCard()
 	}
 	// The bar plate and every card share one in-memory tone. A toggle repaints
 	// every bar and every card that already exists, so a later card inherits it
@@ -598,6 +616,9 @@ func main() {
 			m.SetSurfaceAlpha(alpha)
 		}
 		for _, m := range mediaMenus {
+			m.SetSurfaceAlpha(alpha)
+		}
+		for _, m := range cpuMenus {
 			m.SetSurfaceAlpha(alpha)
 		}
 	}
@@ -1019,6 +1040,53 @@ func main() {
 		closeMenus()
 		openMediaMenu(b)
 	}
+	// The CPU card is display only: it reads the last published sample and the
+	// recorded ring plus two on-demand sources, so opening it starts no ticker
+	// and no worker.
+	refreshCPUCard := func() {
+		if cpuMenu == nil || !cpuMenu.IsOpen() || cpuMenuBar == nil {
+			return
+		}
+		header, items := cpuCardMenu.build()
+		cpuMenu.SetItems(header, items)
+	}
+	openCPUCard := func(b *bar.Bar) {
+		if bars[b.Output()] != b {
+			return
+		}
+		closeMenus()
+		menuEpoch.Add(1)
+		m := cpuMenus[b]
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+				nil,
+				func() {
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.CPUMenuWidth)
+			applySurfaceAlpha(m)
+			cpuMenus[b] = m
+		}
+		header, items := cpuCardMenu.build()
+		left, width := b.CPUPopupAnchor()
+		if err := m.Open(left, width, header, items); err != nil {
+			log.Printf("obar: cpu menu: %v", err)
+			m.Close()
+			return
+		}
+		cpuMenu, cpuMenuBar = m, b
+	}
+	handleCPUClick := func(b *bar.Bar) {
+		if cpuMenu != nil && cpuMenuBar == b && cpuMenu.IsOpen() {
+			closeCPUCard()
+			return
+		}
+		closeMenus()
+		openCPUCard(b)
+	}
 	buildTrayPage := func(session *tray.MenuSession, path []int32, loading bool) ([]menu.Item, bool) {
 		nodes, ok := session.Page(path)
 		if !ok {
@@ -1163,6 +1231,16 @@ func main() {
 			m.Destroy()
 		}
 	}
+	destroyBarCPUMenu := func(b *bar.Bar) {
+		m := cpuMenus[b]
+		delete(cpuMenus, b)
+		if cpuMenu == m {
+			cpuMenu, cpuMenuBar = nil, nil
+		}
+		if m != nil {
+			m.Destroy()
+		}
+	}
 	openBatteryMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
 			return
@@ -1298,6 +1376,18 @@ func main() {
 		} else {
 			log.Printf("obar: media placeholder font: %v (using 16 px)", err)
 		}
+		// The CPU card's hero percentage. A failed load leaves the field nil and
+		// the card falls back to the title face.
+		if display, err := render.LoadFace(theme.ModuleFontPattern, float64(22*scale)); err == nil {
+			faces.Display = display
+		} else {
+			log.Printf("obar: cpu display font: %v (using 16 px)", err)
+		}
+		if label, err := render.LoadFace(theme.ModuleFontPattern, float64(13*scale)); err == nil {
+			faces.Label = label
+		} else {
+			log.Printf("obar: cpu label font: %v (using 12 px)", err)
+		}
 		facesByScale[scale] = faces
 		return faces, nil
 	}
@@ -1349,6 +1439,8 @@ func main() {
 						target = targetVolume
 					case b.WiFiContains(x, y):
 						target = targetWiFi
+					case b.CPUContains(x, y):
+						target = targetCPU
 					case b.MediaContains(x, y):
 						target = targetMedia
 					}
@@ -1417,6 +1509,7 @@ func main() {
 		destroyBarTrayMenu(b)
 		destroyBarVolumeMenu(b)
 		destroyBarMediaMenu(b)
+		destroyBarCPUMenu(b)
 		if pointer != nil {
 			pointer.Forget(b.LayerSurface().Surface())
 		}
@@ -1497,6 +1590,9 @@ func main() {
 			if mediaMenu != nil {
 				requestMediaPosition()
 			}
+			// The CPU card redraws from the same tick; its load average and
+			// temperature are read only while it is open.
+			refreshCPUCard()
 		case <-networkClient.Updates():
 			invalidateAll()
 		case <-mediaClient.Updates():
@@ -1562,6 +1658,9 @@ func main() {
 			}
 			if mediaMenu != nil && !mediaMenu.IsOpen() {
 				closeMediaMenu()
+			}
+			if cpuMenu != nil && !cpuMenu.IsOpen() {
+				cpuMenu, cpuMenuBar = nil, nil
 			}
 			if trayMenu != nil && !trayMenu.IsOpen() {
 				session := trayMenuSession
@@ -1806,6 +1905,10 @@ func main() {
 					if event.button == wl.BtnLeft {
 						handleWiFiClick(event.bar)
 					}
+				case targetCPU:
+					if event.button == wl.BtnLeft {
+						handleCPUClick(event.bar)
+					}
 				case targetMedia:
 					switch event.button {
 					case wl.BtnLeft:
@@ -1828,7 +1931,8 @@ func main() {
 							wifiMenu != nil && wifiMenu.IsOpen(),
 							trayMenu != nil && trayMenu.IsOpen(),
 							volumeMenu != nil && volumeMenu.IsOpen(),
-							mediaMenu != nil && mediaMenu.IsOpen())
+							mediaMenu != nil && mediaMenu.IsOpen(),
+							cpuMenu != nil && cpuMenu.IsOpen())
 						if menuWasOpen {
 							surfaceClick.Cancel()
 						}
@@ -1874,6 +1978,7 @@ func main() {
 						destroyBarTrayMenu(other)
 						destroyBarVolumeMenu(other)
 						destroyBarMediaMenu(other)
+						destroyBarCPUMenu(other)
 						other.SetPlacement(barPlacement)
 					}
 				}

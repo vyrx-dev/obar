@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -92,6 +93,28 @@ type Item struct {
 	Progress      bool
 	ProgressTotal string
 	Seekable      bool
+	// Chart draws the card's hero figure: Label at the left of the header line,
+	// the pre-formatted Trailing value in the display face at the right and an
+	// optional Caption as a small trailing note beside it, then an area sparkline
+	// of Samples on a fixed axis of SampleAxis samples (oldest first). Critical
+	// paints the value and the graph in the critical colour; CaptionCritical does
+	// the same for the caption. A chart takes no click and never hovers.
+	Chart           bool
+	Samples         []int
+	SampleAxis      int
+	GraphHeight     int32
+	Caption         string
+	CaptionCritical bool
+	Critical        bool
+	// Note draws one quiet line: the Label in the secondary colour and the
+	// Trailing value right-aligned in the primary one, with ValueCritical for a
+	// value that has its own threshold and Muted for a value that stays quiet.
+	// Caption adds a small second line under the label, coloured by
+	// CaptionCritical. A note is never clicked or hovered.
+	Note          bool
+	ValueCritical bool
+	Muted         bool
+	CaptionValue  string
 	// Track draws the media card's header: a square cover image (or a neutral
 	// placeholder), the title (Label), the artist (Detail) and an optional
 	// album, with the text column centred beside the art. CornerID and
@@ -1760,6 +1783,14 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				m.drawSlider(canvas, item, card, top, rowHeight, rowRight, scale, ascent, descent, withContent)
 				return
 			}
+			if item.Chart {
+				m.drawChart(canvas, item, top, rowX, rowW, rowRight, scale, ascent, descent, withContent)
+				return
+			}
+			if item.Note {
+				m.drawNote(canvas, item, top, rowHeight, rowX, rowRight, scale, ascent, descent, withContent)
+				return
+			}
 			if item.Track {
 				m.drawTrack(canvas, item, card, top, rowHeight, rowX, scale, ascent, descent, withContent)
 				return
@@ -2088,6 +2119,196 @@ func (m *Menu) drawSlider(canvas *render.Canvas, item Item, card rect, top, rowH
 		canvas.DrawStringBold(m.faces, rightEdge-width, baseline, item.Trailing,
 			withContent(theme.MenuForeground))
 	}
+}
+
+// drawChart paints the card's hero figure: the small label at the left, the big
+// value and its caption at the right of a 48 px line, then a 56 px area graph
+// with one line and a subtle fill. The value and the graph share the row's
+// critical state so one hot figure cannot be misread as normal.
+func (m *Menu) drawChart(canvas *render.Canvas, item Item, top, contentX, contentW, rightEdge, scale int32, ascent, descent int, withContent func(color.RGBA) color.RGBA) {
+	lineHeight := theme.MenuChartLineHeight * scale
+	value := m.faces.Display
+	if value == nil {
+		value = m.faces.Title
+	}
+	if value == nil {
+		value = m.faces.Primary
+	}
+	valueSet := m.cardFace(value)
+	valueAscent, valueDescent, _ := valueSet.Metrics()
+	valueBaseline := top + (lineHeight+int32(valueAscent)-int32(valueDescent))/2
+	// The label sits on the value's baseline in its own semibold 13 px face, so
+	// the row reads as one label-and-value line rather than a caption plus a
+	// billboard.
+	labelFace := m.faces
+	if m.faces.Label != nil {
+		labelFace = m.cardFace(m.faces.Label)
+	}
+	canvas.DrawString(labelFace, contentX, valueBaseline, item.Label,
+		withContent(theme.MenuForeground))
+	captionWidth := int32(0)
+	if item.Caption != "" {
+		captionWidth = int32(m.faces.MeasureStringBold(item.Caption))
+	}
+	if item.Trailing != "" {
+		// The value box is the width of "100%", so a one- or two-digit reading
+		// never shifts the layout; the number is right-aligned inside it.
+		pinned := int32(valueSet.MeasureString("100%"))
+		valueWidth := int32(valueSet.MeasureString(item.Trailing))
+		valueX := rightEdge - pinned + (pinned - valueWidth)
+		if captionWidth > 0 {
+			valueX -= captionWidth + theme.MenuChartCaptionGap*scale
+		}
+		canvas.DrawString(valueSet, valueX, valueBaseline, item.Trailing,
+			withContent(trendColour(item.Critical)))
+		if captionWidth > 0 {
+			captionColour := theme.MenuSecondaryForeground
+			if item.CaptionCritical {
+				captionColour = theme.MenuCriticalForeground
+			}
+			canvas.DrawStringBold(m.faces, rightEdge-captionWidth, valueBaseline, item.Caption,
+				withContent(captionColour))
+		}
+	}
+	y := top + lineHeight
+	if item.GraphHeight > 0 {
+		y += theme.MenuChartGraphGap * scale
+		m.drawSparkline(canvas, item.Samples, item.SampleAxis, contentX, y,
+			contentW, item.GraphHeight*scale, scale, item.Critical, withContent)
+	}
+}
+
+// chartHeight is one chart's settled height: the hero line plus its graph, so
+// CardHeight stays two 12 px insets plus the rows.
+func chartHeight(item Item) int32 {
+	height := theme.MenuChartLineHeight
+	if item.GraphHeight > 0 {
+		height += theme.MenuChartGraphGap + item.GraphHeight
+	}
+	return height
+}
+
+// drawSparkline paints a read-only area chart: one column per sample, oldest at
+// the left of a fixed axis of capacity samples, a 1 px line along the top edge
+// and a subtle fill under it. There is no grid, axis, marker or label; the card
+// surface is the only frame. Coordinates are physical pixels.
+func (m *Menu) drawSparkline(canvas *render.Canvas, samples []int, capacity int, left, top, width, height, scale int32, critical bool, withContent func(color.RGBA) color.RGBA) {
+	if width <= 0 || height <= scale || capacity < 1 {
+		return
+	}
+	axis := int32(capacity)
+	if axis < 2 {
+		axis = 2
+	}
+	column := width / axis
+	if column < 1 {
+		column = 1
+	}
+	if len(samples) == 0 {
+		return
+	}
+	// The columns are spread across the whole width: the first sample starts at
+	// the left edge and the last ends at the right one, so no dead strip is left
+	// where the integer column width did not divide evenly.
+	span := width - column
+	baselineY := top + height - scale
+	plot := height - scale
+	line := trendColour(critical)
+	start := len(samples) - capacity
+	if start < 0 {
+		start = 0
+	}
+	for index := start; index < len(samples); index++ {
+		level := graphPercent(samples[index])
+		position := int32(capacity - (len(samples) - index))
+		columnX := left + span*position/(axis-1)
+		if level <= 0 {
+			// A zero sample keeps a 1 px line on the baseline, so an idle minute
+			// reads as data rather than as a gap.
+			canvas.FillRect(columnX, baselineY, column, scale, withContent(line))
+			continue
+		}
+		barHeight := int32(math.Round(float64(plot) * float64(level) / 100))
+		if barHeight < 1 {
+			barHeight = 1
+		}
+		// The fill fades from the graph's alpha just under the line to nothing
+		// at the baseline, so the area never becomes a flat block.
+		for row := int32(0); row < barHeight; row++ {
+			alpha := uint8(math.Round(float64(theme.MenuGraphAreaAlpha) *
+				float64(barHeight-row) / float64(barHeight)))
+			if alpha == 0 {
+				continue
+			}
+			fill := line
+			fill.A = alpha
+			canvas.FillRect(columnX, baselineY-barHeight+row, column, 1, withContent(fill))
+		}
+		canvas.FillRect(columnX, baselineY-barHeight, column, scale, withContent(line))
+	}
+}
+
+// drawNote paints one quiet line: a secondary label and a primary value, with
+// the value in the critical colour when it has crossed its own threshold.
+func (m *Menu) drawNote(canvas *render.Canvas, item Item, top, rowHeight, contentX, rightEdge, scale int32, ascent, descent int, withContent func(color.RGBA) color.RGBA) {
+	// A note with a caption splits its row into the value line and a small
+	// second line under it; a plain note centres its single line.
+	lineHeight := rowHeight
+	if item.Caption != "" {
+		lineHeight = rowHeight / 2
+	}
+	baseline := top + (lineHeight+int32(ascent)-int32(descent))/2
+	if item.Label != "" {
+		canvas.DrawStringBold(m.faces, contentX, baseline, item.Label, withContent(theme.MenuSecondaryForeground))
+	}
+	if item.Trailing != "" {
+		colour := theme.MenuForeground
+		if item.ValueCritical {
+			colour = theme.MenuCriticalForeground
+		}
+		if item.Muted {
+			colour = theme.MenuSecondaryForeground
+		}
+		width := int32(m.faces.MeasureStringBold(item.Trailing))
+		canvas.DrawStringBold(m.faces, rightEdge-width, baseline, item.Trailing, withContent(colour))
+	}
+	if item.Caption == "" && item.CaptionValue == "" {
+		return
+	}
+	// The caption is regular 12 px, not the 11 px media time face, so the thread
+	// count and the temperature read at the same size as the load line.
+	captionAscent, captionDescent, _ := m.faces.Metrics()
+	captionBaseline := top + lineHeight + (lineHeight+int32(captionAscent)-int32(captionDescent))/2
+	if item.Caption != "" {
+		canvas.DrawString(m.faces, contentX, captionBaseline, item.Caption,
+			withContent(theme.MenuSecondaryForeground))
+	}
+	if item.CaptionValue != "" {
+		colour := theme.MenuSecondaryForeground
+		if item.CaptionCritical {
+			colour = theme.MenuCriticalForeground
+		}
+		width := int32(m.faces.MeasureString(item.CaptionValue))
+		canvas.DrawString(m.faces, rightEdge-width, captionBaseline, item.CaptionValue,
+			withContent(colour))
+	}
+}
+
+func trendColour(critical bool) color.RGBA {
+	if critical {
+		return theme.MenuCriticalForeground
+	}
+	return theme.MenuForeground
+}
+
+func graphPercent(percent int) int {
+	if percent < 0 {
+		return 0
+	}
+	if percent > 100 {
+		return 100
+	}
+	return percent
 }
 
 // cardFace returns a one-face set for a card-specific size, falling back to the
@@ -2759,6 +2980,11 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 		if item.Section || item.Spacer || item.Separator {
 			return Item{}, false
 		}
+		// A chart or a note is display only: it is never a row, a slider or an
+		// action.
+		if item.Chart || item.Note {
+			return Item{}, false
+		}
 		if item.Transport {
 			boxTop := top + 12
 			if y < boxTop || y >= boxTop+theme.MediaTransportBox {
@@ -2870,7 +3096,7 @@ func (m *Menu) hoverIndexAtLocked(x, y int32) int32 {
 	prefix := pinnedCount(items)
 	consider := func(item Item, index int32) (int32, bool) {
 		if item.Spacer || item.Section || item.Inset || item.Separator || item.Slider ||
-			item.Progress || item.Transport || item.Track {
+			item.Progress || item.Transport || item.Track || item.Chart || item.Note {
 			return -1, false
 		}
 		return index, true
@@ -3364,6 +3590,9 @@ func (m *Menu) scrollBy(rows int32) {
 }
 
 func itemHeight(item Item) int32 {
+	if item.Chart {
+		return chartHeight(item)
+	}
 	if item.Height > 0 {
 		return item.Height
 	}
@@ -3611,11 +3840,18 @@ func sameItems(a, b []Item) bool {
 		return false
 	}
 	for i := range a {
-		if a[i] != b[i] {
+		if !sameItem(a[i], b[i]) {
 			return false
 		}
 	}
 	return true
+}
+
+// sameItem compares two rows. A row can carry sample and cell slices, which
+// makes the struct itself non-comparable, so the comparison is reflective; it
+// only runs when a card replaces its rows, never per frame.
+func sameItem(a, b Item) bool {
+	return reflect.DeepEqual(a, b)
 }
 
 // sliderTrackX returns the mute box's left edge and the track's left edge and

@@ -39,8 +39,8 @@ func TestSurfacePalette(t *testing.T) {
 // TestSurfaceTokens pins one radius, padding and row rhythm for every card, so
 // a per-menu one-off is a test failure instead of a style.
 func TestSurfaceTokens(t *testing.T) {
-	if MenuCornerRadius != 18 || MediaCornerRadius != 20 {
-		t.Fatalf("radii = %d/%d, want 18/20", MenuCornerRadius, MediaCornerRadius)
+	if MenuCornerRadius != 4 || MediaCornerRadius != 4 {
+		t.Fatalf("radii = %d/%d, want 4/4", MenuCornerRadius, MediaCornerRadius)
 	}
 	if MenuPadding != 12 || MenuTextIndent != 12 || MenuSectionGap != 10 {
 		t.Fatalf("padding = %d/%d/%d, want 12/12/10", MenuPadding, MenuTextIndent, MenuSectionGap)

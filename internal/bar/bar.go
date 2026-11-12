@@ -59,6 +59,7 @@ type Bar struct {
 	batteryBox   atomic.Int64
 	volumeBox    atomic.Int64
 	wifiBox      atomic.Int64
+	cpuBox       atomic.Int64
 	recordingBox atomic.Int64
 	mediaBox     atomic.Int64
 	workspaceBox atomic.Int64
@@ -194,7 +195,7 @@ func (b *Bar) DragAllowed(x, y int32) bool {
 		return false
 	}
 	return !b.BatteryContains(x, y) && !b.VolumeContains(x, y) &&
-		!b.RecordingContains(x, y) && !b.TrayContains(x, y)
+		!b.CPUContains(x, y) && !b.RecordingContains(x, y) && !b.TrayContains(x, y)
 }
 
 // BeginDrag freezes the bar so no repaint can make the compositor re-pick the
@@ -360,6 +361,12 @@ func (b *Bar) WiFiContains(x, y int32) bool {
 	return containsBox(b.wifiBox.Load(), x, y, b.scale)
 }
 
+// CPUContains reports whether a logical surface coordinate is inside the CPU
+// module box.
+func (b *Bar) CPUContains(x, y int32) bool {
+	return containsBox(b.cpuBox.Load(), x, y, b.scale)
+}
+
 // MediaContains reports whether a logical surface coordinate is inside the
 // centred media label's hit box.
 func (b *Bar) MediaContains(x, y int32) bool {
@@ -425,6 +432,12 @@ func (b *Bar) BatteryPopupAnchor() (left, width int32) {
 // WiFiPopupAnchor is the Wi-Fi module's logical hit box.
 func (b *Bar) WiFiPopupAnchor() (left, width int32) {
 	return b.popupAnchorBox(b.wifiBox.Load())
+}
+
+// CPUPopupAnchor is the CPU module's logical hit box; the CPU card aligns to it
+// and slides out from behind it.
+func (b *Bar) CPUPopupAnchor() (left, width int32) {
+	return b.popupAnchorBox(b.cpuBox.Load())
 }
 
 // VolumePopupAnchor is the volume module's logical hit box; the slider card
@@ -504,7 +517,8 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	b.wifiBox.Store(packBox(wifiLeft-6*scale, wifiRight+8*scale))
 	diskLeft, _ := modules.DrawDisk(canvas, b.faces, scale, wifiLeft, snapshot.DiskPercent, snapshot.DiskOK)
 	memoryLeft, _ := modules.DrawMemory(canvas, b.faces, scale, diskLeft, snapshot.MemoryGiB, snapshot.MemoryOK)
-	cpuLeft, _ := modules.DrawCPU(canvas, b.faces, scale, memoryLeft, snapshot.CPUPercent, snapshot.CPUOK)
+	cpuLeft, cpuRight := modules.DrawCPU(canvas, b.faces, scale, memoryLeft, snapshot.CPUPercent, snapshot.CPUOK)
+	b.cpuBox.Store(packBox(cpuLeft-6*scale, cpuRight+8*scale))
 
 	nixStatus := nixupdate.Status{Missing: true}
 	if b.nix != nil {
