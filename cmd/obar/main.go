@@ -710,7 +710,7 @@ func main() {
 		// restore the page's width on every open before it positions itself.
 		prepareVolumeOpen(m, volumePage)
 		m.ResetScroll()
-		header, items := volume.build(volumePage, b.Scale(), b.Faces())
+		header, items := volume.build(volumePage, b.Placement().Position, b.Scale(), b.Faces())
 		left, width := b.VolumePopupAnchor()
 		if err := m.Open(left, width, header, items); err != nil {
 			log.Printf("obar: volume menu: %v", err)
@@ -726,7 +726,7 @@ func main() {
 		if volumeMenu == nil || !volumeMenu.IsOpen() || volumeMenuBar == nil {
 			return
 		}
-		header, items := volume.build(volumePage, volumeMenuBar.Scale(), volumeMenuBar.Faces())
+		header, items := volume.build(volumePage, volumeMenuBar.Placement().Position, volumeMenuBar.Scale(), volumeMenuBar.Faces())
 		volumeMenu.SetItems(header, items)
 	}
 	handleVolumeClick := func(b *bar.Bar) {
@@ -1607,7 +1607,7 @@ func main() {
 			} else {
 				volumePage = action.page
 			}
-			header, items := volume.build(volumePage, volumeMenuBar.Scale(), volumeMenuBar.Faces())
+			header, items := volume.build(volumePage, volumeMenuBar.Placement().Position, volumeMenuBar.Scale(), volumeMenuBar.Faces())
 			volumeMenu.SetPage(header, items, volumeWidth(volumePage))
 		case result := <-mediaPositions:
 			if result.generation != mediaPositionGeneration || mediaMenu == nil || !mediaMenu.IsOpen() {

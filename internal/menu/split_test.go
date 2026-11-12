@@ -57,10 +57,23 @@ func splitLevelY() int32 {
 	return theme.MenuBorderWidth + theme.MenuPanelPadY + theme.MenuSplitLabelHeight + theme.MenuSplitNameHeight + 4
 }
 
-func TestPanelInsetMatchesTheCardTopPadding(t *testing.T) {
-	if theme.MenuPanelInset != theme.VolumeTopPadding {
-		t.Fatalf("box side inset = %d, top padding = %d, want the same",
-			theme.MenuPanelInset, theme.VolumeTopPadding)
+func TestBoxInsetAndGapsFollowTheBarSideRule(t *testing.T) {
+	// The boxes sit 8 px from the other three sides, are 8 px apart and pad
+	// their content 8 px; only the bar-attached side takes a slightly larger
+	// 10 px.
+	if theme.MenuPanelInset != theme.VolumeScreenSideInset {
+		t.Fatalf("box outer inset = %d, screen inset = %d, want the same",
+			theme.MenuPanelInset, theme.VolumeScreenSideInset)
+	}
+	if theme.VolumeScreenSideInset != 8 || theme.VolumeBarSideInset != 10 {
+		t.Fatalf("insets = %d elsewhere / %d bar side, want 8/10",
+			theme.VolumeScreenSideInset, theme.VolumeBarSideInset)
+	}
+	if theme.MenuPanelGap != 8 {
+		t.Fatalf("box gap = %d, want 8", theme.MenuPanelGap)
+	}
+	if theme.MenuPanelPadY != 8 {
+		t.Fatalf("box padding = %d, want 8", theme.MenuPanelPadY)
 	}
 	cardWidth := theme.VolumeMenuWidth
 	left := int32(theme.MenuPanelInset)
@@ -68,14 +81,19 @@ func TestPanelInsetMatchesTheCardTopPadding(t *testing.T) {
 	if right != left {
 		t.Fatalf("box insets = %d/%d, want %d on both sides", left, right, theme.MenuPanelInset)
 	}
+	// The box's own 8 px padding lands its text on the card's shared text line.
+	if content := splitColumnX(cardWidth, 0); content != theme.MenuTextIndent {
+		t.Fatalf("boxed content x = %d, card text indent = %d, want the same",
+			content, theme.MenuTextIndent)
+	}
 }
 
 func TestSplitColumnsAreEqualAndMapTheirZones(t *testing.T) {
 	m := sliderTestMenu([]Item{splitTestItem()})
 
 	width := splitColumnWidth(m.cardWidth)
-	if width != 193 {
-		t.Fatalf("column width = %d, want 193", width)
+	if width != 192 {
+		t.Fatalf("column width = %d, want 192", width)
 	}
 	left := splitColumnX(m.cardWidth, 0)
 	right := splitColumnX(m.cardWidth, 1)

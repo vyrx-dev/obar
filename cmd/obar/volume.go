@@ -127,7 +127,7 @@ func volumeWidth(page volumePage) int32 {
 	return theme.VolumePickerWidth
 }
 
-func (c volumeCard) build(page volumePage, scale int32, faces *render.FaceSet) (menu.Header, []menu.Item) {
+func (c volumeCard) build(page volumePage, position theme.BarPosition, scale int32, faces *render.FaceSet) (menu.Header, []menu.Item) {
 	percent, muted, ok := c.audio.Snapshot()
 	sourcePercent, sourceMuted, sourceOK := c.audio.SourceSnapshot()
 	devices := c.audio.DeviceSnapshot()
@@ -142,11 +142,11 @@ func (c volumeCard) build(page volumePage, scale int32, faces *render.FaceSet) (
 		return menu.Header{}, volumePickerRows(devices.Inputs, faces, "no input devices", "input")
 	default:
 		// No title: the speaker and microphone rows identify the card.
-		return menu.Header{}, volumeMainRows(devices, c.audio.StreamSnapshot(), scale, faces, output, input)
+		return menu.Header{}, volumeMainRows(devices, c.audio.StreamSnapshot(), position, scale, faces, output, input)
 	}
 }
 
-func volumeMainRows(devices audio.Devices, streams audio.StreamList, scale int32, faces *render.FaceSet, output, input volumeLevel) []menu.Item {
+func volumeMainRows(devices audio.Devices, streams audio.StreamList, position theme.BarPosition, scale int32, faces *render.FaceSet, output, input volumeLevel) []menu.Item {
 	if !devices.OK {
 		label := "audio unavailable"
 		if !devices.Attempted {
@@ -162,10 +162,11 @@ func volumeMainRows(devices audio.Devices, streams audio.StreamList, scale int32
 	outputDevice := currentDevice(devices.Outputs)
 	inputDevice := currentDevice(devices.Inputs)
 	// Two square device boxes side by side, the app box full width under them
-	// with a 10 px gap, then 10 px of card below. The content inset does not
-	// depend on the bar edge: the boxes start 12 px below the card top on both
-	// placements. Only the app rows scroll.
-	items := []menu.Item{pinned(spacer("page:gap:top", theme.VolumeTopPadding))}
+	// with an 8 px gap. The bar-attached side takes 10 px and the other three
+	// 8 px: a bottom bar keeps 8 px above the boxes and 10 px below the app
+	// box, a top bar mirrors that. Only the app rows scroll.
+	topInset, bottomGap := volumeInsets(position)
+	items := []menu.Item{pinned(spacer("page:gap:top", topInset))}
 	items = append(items,
 		pinned(menu.Item{
 			ID:    "audio:devices",
@@ -178,8 +179,22 @@ func volumeMainRows(devices audio.Devices, streams audio.StreamList, scale int32
 		pinned(spacer("page:gap:apps", theme.MenuPanelGap)),
 	)
 	items = append(items, volumeAppPanelRows(streams, scale, faces)...)
-	items = append(items, spacer("page:gap:bottom", theme.VolumeBottomGap))
+	items = append(items, spacer("page:gap:bottom", bottomGap))
 	return items
+}
+
+// volumeInsets returns the top spacer and bottom gap for one bar edge. Only
+// the first item can lose a pixel to the card's 1 px border: a screen-facing
+// top keeps 7 px after the border and a bar-attached top loses an erased
+// border from its 10 px. The bottom edge already includes its border in the
+// gap, so it keeps the full value. All three small sides therefore sit 8 px
+// from the card's outer edge and the attached side keeps 10 px in both
+// placements.
+func volumeInsets(position theme.BarPosition) (top, bottom int32) {
+	if position == theme.BarTop {
+		return theme.VolumeBarSideInset - theme.MenuBorderWidth, theme.VolumeScreenSideInset
+	}
+	return theme.VolumeScreenSideInset - theme.MenuBorderWidth, theme.VolumeBarSideInset
 }
 
 func pinned(item menu.Item) menu.Item {
@@ -253,7 +268,7 @@ func volumeStreamRows(streams audio.StreamList, scale int32, faces *render.FaceS
 // volumeAppPanelRows wraps the app list in one full-width square box: 12 px of
 // top padding, the apps label and the app rows share the panel id, and the
 // first row carries the box height so the background is drawn once. The box
-// ends on its last row; the card's 10 px bottom gap follows it.
+// ends on its last row; the card's bar-side inset follows it.
 func volumeAppPanelRows(streams audio.StreamList, scale int32, faces *render.FaceSet) []menu.Item {
 	rows := volumeStreamRows(streams, scale, faces)
 	top := menu.Item{ID: "apps:panel:top", Spacer: true, Height: theme.MenuPanelPadY, Panel: "apps", StartsPanel: true}

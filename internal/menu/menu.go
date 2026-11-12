@@ -133,7 +133,7 @@ type Item struct {
 	// Image draws a raster icon in the icon column instead of Icon.
 	Image *image.NRGBA
 	// Panel is the id of the soft box this row belongs to; adjacent rows with
-	// the same id share one square #202020 surface inset 12 px from the card.
+	// the same id share one square #202020 surface inset 8 px from the card.
 	// StartsPanel marks the first row, whose PanelHeight covers the group.
 	Panel       string
 	StartsPanel bool
@@ -2168,7 +2168,7 @@ type splitHit struct {
 }
 
 // splitPanelWidth is the logical width of one of the two equal device boxes:
-// the card width less the 12 px inset on both sides and the 10 px gap between
+// the card width less the 8 px inset on both sides and the 8 px gap between
 // them. Drawing and hit testing share it so the boxes always agree.
 func splitPanelWidth(cardWidth int32) int32 {
 	width := (cardWidth - 2*theme.MenuPanelInset - theme.MenuPanelGap) / 2
@@ -2306,7 +2306,7 @@ func (m *Menu) setSplitLevelLocked(index int32, side, percent int) {
 }
 
 // drawSplit paints the two device boxes: one square #202020 surface per side,
-// inset 12 px from the card edge and 10 px apart, each with a small label, a
+// inset 8 px from the card edge and 8 px apart, each with a small label, a
 // device name with its picker chevron and one level row with a single device
 // glyph, a rounded track and the percentage.
 func (m *Menu) drawSplit(canvas *render.Canvas, item Item, card rect, top, index, scale int32, ascent, descent int, hoverSide int32, withContent func(color.RGBA) color.RGBA) {

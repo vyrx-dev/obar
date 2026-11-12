@@ -37,12 +37,12 @@ func sliderTestRows() []Item {
 
 func TestSliderTrackGeometry(t *testing.T) {
 	muteX, trackX, trackWidth := sliderTrackX(340, 0, 20)
-	if muteX != 17 || trackX != 47 || trackWidth != 276 {
-		t.Fatalf("geometry = %d/%d/%d, want 17/47/276", muteX, trackX, trackWidth)
+	if muteX != 16 || trackX != 46 || trackWidth != 278 {
+		t.Fatalf("geometry = %d/%d/%d, want 16/46/278", muteX, trackX, trackWidth)
 	}
 	_, _, narrow := sliderTrackX(340, 26, 20)
-	if narrow != 240 {
-		t.Fatalf("track with a 26 px percent = %d, want 240", narrow)
+	if narrow != 242 {
+		t.Fatalf("track with a 26 px percent = %d, want 242", narrow)
 	}
 }
 

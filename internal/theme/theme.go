@@ -35,7 +35,9 @@ const (
 	// power-saver plus both margins without the old empty right side.
 	BatteryMenuWidth int32 = 180
 	MenuRowHeight    int32 = 28
-	MenuTextIndent   int32 = 17
+	// The card's text line. A box is inset 8 px and pads its content 8 px, so
+	// a boxed row and a plain row share this 16 px indent.
+	MenuTextIndent int32 = 16
 	// A row with a Detail line carries the label above and the detail below.
 	MenuDetailRowHeight int32 = 42
 	MenuTitleHeight     int32 = 40
@@ -77,20 +79,21 @@ const (
 	VolumeAppLevelRowHeight int32 = 24
 	VolumeSectionGap        int32 = 8
 	VolumeInnerGap          int32 = 8
-	// The audio card keeps the same content inset on both bar edges: the
-	// device boxes start 12 px below the card top and the app box leaves 10 px
-	// above the screen-facing bottom. The card stays attached to the bar; only
-	// its content is inset, not the card itself.
-	VolumeTopPadding int32 = 12
-	VolumeBottomGap  int32 = 10
+	// The audio card keeps 10 px of clear surface on the bar-attached side and
+	// 8 px on the other three: left, right and the screen-facing edge. That
+	// 8 px includes the screen-facing 1 px divider, so the content spacer is
+	// one pixel smaller there. A bottom bar puts the 10 px below the app box
+	// and the 8 px above the device boxes; a top bar mirrors that. Only the
+	// content is inset, not the card itself, which stays attached to the bar.
+	VolumeBarSideInset    int32 = 10
+	VolumeScreenSideInset int32 = 8
 	// The audio card groups its rows in soft square boxes: #202020 on the
-	// #121212 card, a 12 px inset from the card edge so the boxes sit as far
-	// from the sides as from the screen-facing top, no corner radius and no
-	// 1 px frame. A 10 px gap separates the two device boxes and the app box,
-	// and the boxes use the normal text indent as their content line.
-	MenuPanelGap         int32 = 10
-	MenuPanelPadY        int32 = 12
-	MenuPanelInset       int32 = 12
+	// #121212 card, an 8 px inset from the card's left and right edges, an 8 px
+	// gap between the boxes and 8 px of padding inside them. No corner radius
+	// and no 1 px frame; the padding keeps the content on the card text line.
+	MenuPanelGap         int32 = 8
+	MenuPanelPadY        int32 = 8
+	MenuPanelInset       int32 = 8
 	MenuSplitLabelHeight int32 = 18
 	MenuSplitNameHeight  int32 = 28
 	MenuSplitLevelHeight int32 = 26

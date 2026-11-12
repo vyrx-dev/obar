@@ -103,7 +103,7 @@ func testCard() (*volumeCard, *fakeVolumeSink) {
 
 func TestVolumeCardBuildRunsNoCommand(t *testing.T) {
 	card, sink := testCard()
-	header, items := card.build(volumeMainPage, 1, nil)
+	header, items := card.build(volumeMainPage, theme.BarBottom, 1, nil)
 	if len(sink.commands) != 0 {
 		t.Fatalf("opening the card ran %v, want no state-changing command", sink.commands)
 	}
@@ -123,7 +123,7 @@ func TestVolumeCardBuildRunsNoCommand(t *testing.T) {
 
 func TestVolumeMainPageGroupsTheDeviceAndAppBoxes(t *testing.T) {
 	card, _ := testCard()
-	_, items := card.build(volumeMainPage, 1, nil)
+	_, items := card.build(volumeMainPage, theme.BarBottom, 1, nil)
 
 	for _, item := range items {
 		if item.Box || item.BoxStart || item.BoxEnd {
@@ -164,49 +164,71 @@ func TestVolumeMainPageGroupsTheDeviceAndAppBoxes(t *testing.T) {
 		t.Fatalf("app box should end on its last row: %+v", items[len(items)-2])
 	}
 	bottom := items[len(items)-1]
-	if !bottom.Spacer || bottom.Height != theme.VolumeBottomGap || bottom.Pinned || bottom.Panel != "" {
-		t.Fatalf("bottom gap = %+v, want a %d px unpinned card gap", bottom, theme.VolumeBottomGap)
+	if !bottom.Spacer || bottom.Height != theme.VolumeBarSideInset || bottom.Pinned || bottom.Panel != "" {
+		t.Fatalf("bottom gap = %+v, want a %d px unpinned card gap", bottom, theme.VolumeBarSideInset)
 	}
 	if len(items) != 8 {
 		t.Fatalf("main rows = %d: %+v", len(items), items)
 	}
 }
 
-func TestVolumeContentInsetIsTheSameOnBothBarEdges(t *testing.T) {
-	// The card is built once for either edge, so its content inset cannot
-	// depend on the placement: 12 px above the device boxes, 10 px below the
-	// app box. The bar side is attached, so a top-bar card shows the same
-	// 12 px at the top as a bottom-bar card does.
+func TestVolumeContentInsetFollowsTheBarSide(t *testing.T) {
+	// The bar-attached side takes 10 px and the other three 8 px: a bottom bar
+	// starts the device boxes 8 px below the screen-facing top and leaves 10 px
+	// under the app box; a top bar mirrors that. The sides keep the same 8 px
+	// either way. Only the first item can lose a pixel to the 1 px border: a
+	// screen-facing top keeps 7 px after it, and a bar-attached top loses an
+	// erased border from its 10 px. The bottom edge already includes its border
+	// in the gap.
 	card, _ := testCard()
-	_, items := card.build(volumeMainPage, 1, nil)
-
-	pad := items[0]
-	if !pad.Spacer || !pad.Pinned || pad.Height != theme.VolumeTopPadding {
-		t.Fatalf("top content inset = %+v, want a %d px pinned spacer", pad, theme.VolumeTopPadding)
-	}
-	if !items[1].Split || !items[1].Pinned {
-		t.Fatalf("device boxes after the top inset = %+v", items[1])
-	}
-	bottom := items[len(items)-1]
-	if !bottom.Spacer || bottom.Pinned || bottom.Height != theme.VolumeBottomGap {
-		t.Fatalf("bottom content inset = %+v, want a %d px card gap", bottom, theme.VolumeBottomGap)
-	}
-	for _, item := range items {
-		if item.Spacer && item.ID == "page:gap:top" && item.Height != theme.VolumeTopPadding {
-			t.Fatalf("only one top inset is allowed: %+v", items)
+	border := theme.MenuBorderWidth
+	screen := theme.VolumeScreenSideInset - border
+	for _, test := range []struct {
+		name     string
+		position theme.BarPosition
+		top      int32
+		bottom   int32
+		outerTop int32
+		outerBot int32
+	}{
+		{"bottom bar", theme.BarBottom, screen, theme.VolumeBarSideInset, screen + border, theme.VolumeBarSideInset},
+		{"top bar", theme.BarTop, theme.VolumeBarSideInset - border, theme.VolumeScreenSideInset, theme.VolumeBarSideInset, theme.VolumeScreenSideInset},
+	} {
+		_, items := card.build(volumeMainPage, test.position, 1, nil)
+		pad := items[0]
+		if !pad.Spacer || !pad.Pinned || pad.Height != test.top {
+			t.Fatalf("%s top content inset = %+v, want a %d px pinned spacer", test.name, pad, test.top)
+		}
+		if !items[1].Split || !items[1].Pinned {
+			t.Fatalf("%s device boxes after the top inset = %+v", test.name, items[1])
+		}
+		bottom := items[len(items)-1]
+		if !bottom.Spacer || bottom.Pinned || bottom.Height != test.bottom {
+			t.Fatalf("%s bottom content inset = %+v, want a %d px card gap", test.name, bottom, test.bottom)
+		}
+		if got := test.top + border; got != test.outerTop {
+			t.Fatalf("%s outer top inset = %d, want %d", test.name, got, test.outerTop)
+		}
+		if test.bottom != test.outerBot {
+			t.Fatalf("%s outer bottom inset = %d, want %d", test.name, test.bottom, test.outerBot)
+		}
+		for _, item := range items {
+			if item.Spacer && item.ID == "page:gap:top" && item.Height != test.top {
+				t.Fatalf("%s only one top inset is allowed: %+v", test.name, items)
+			}
 		}
 	}
 }
 
 func TestVolumeAppRows(t *testing.T) {
 	card, sink := testCard()
-	_, items := card.build(volumeMainPage, 1, nil)
+	_, items := card.build(volumeMainPage, theme.BarBottom, 1, nil)
 	if items[5].Label != "Brave" || items[6].Level != 100 {
 		t.Fatalf("app rows = %+v / %+v", items[5], items[6])
 	}
 	sink.streams.Streams[0].Muted = true
 	sink.streams.Streams[0].Volume = 40
-	_, items = card.build(volumeMainPage, 1, nil)
+	_, items = card.build(volumeMainPage, theme.BarBottom, 1, nil)
 	if items[6].Trailing != "muted" || items[6].ActionIcon != '\U000F075F' {
 		t.Fatalf("muted app slider = %+v", items[6])
 	}
@@ -215,20 +237,20 @@ func TestVolumeAppRows(t *testing.T) {
 func TestVolumeAppEmptyAndUnavailable(t *testing.T) {
 	card, sink := testCard()
 	sink.streams = audio.StreamList{OK: true, Attempted: true}
-	_, items := card.build(volumeMainPage, 1, nil)
+	_, items := card.build(volumeMainPage, theme.BarBottom, 1, nil)
 	if items[5].Label != "no apps playing" || !items[5].Disabled || items[5].Panel != "apps" {
 		t.Fatalf("empty apps row = %+v", items[5])
 	}
-	if items[len(items)-1].Height != theme.VolumeBottomGap {
+	if items[len(items)-1].Height != theme.VolumeBarSideInset {
 		t.Fatalf("empty app list lost its bottom gap: %+v", items)
 	}
 	sink.streams = audio.StreamList{Attempted: true}
-	_, items = card.build(volumeMainPage, 1, nil)
+	_, items = card.build(volumeMainPage, theme.BarBottom, 1, nil)
 	if items[5].Label != "apps unavailable" {
 		t.Fatalf("unavailable apps row = %+v", items[5])
 	}
 	sink.streams = audio.StreamList{}
-	_, items = card.build(volumeMainPage, 1, nil)
+	_, items = card.build(volumeMainPage, theme.BarBottom, 1, nil)
 	if items[5].Label != "loading…" {
 		t.Fatalf("loading apps row = %+v", items[5])
 	}
@@ -238,7 +260,7 @@ func TestVolumeMainPageMutedAndMissing(t *testing.T) {
 	card, sink := testCard()
 	sink.muted = true
 	sink.sourceMuted = true
-	_, items := card.build(volumeMainPage, 1, nil)
+	_, items := card.build(volumeMainPage, theme.BarBottom, 1, nil)
 	if items[1].Left.MuteIcon != '\U000F075F' || items[1].Left.Percent != "muted" {
 		t.Fatalf("muted output column = %+v", items[1].Left)
 	}
@@ -247,12 +269,12 @@ func TestVolumeMainPageMutedAndMissing(t *testing.T) {
 	}
 	sink.ok = false
 	sink.devices = audio.Devices{Attempted: true}
-	_, items = card.build(volumeMainPage, 1, nil)
+	_, items = card.build(volumeMainPage, theme.BarBottom, 1, nil)
 	if len(items) != 1 || items[0].Label != "audio unavailable" {
 		t.Fatalf("unavailable rows = %+v", items)
 	}
 	sink.devices = audio.Devices{}
-	if _, loading := card.build(volumeMainPage, 1, nil); len(loading) != 1 || loading[0].Label != "loading…" {
+	if _, loading := card.build(volumeMainPage, theme.BarBottom, 1, nil); len(loading) != 1 || loading[0].Label != "loading…" {
 		t.Fatalf("loading rows = %+v", loading)
 	}
 }
@@ -260,7 +282,7 @@ func TestVolumeMainPageMutedAndMissing(t *testing.T) {
 func TestVolumePanelsWithoutDevices(t *testing.T) {
 	card, sink := testCard()
 	sink.devices = audio.Devices{OK: true, Attempted: true}
-	_, items := card.build(volumeMainPage, 1, nil)
+	_, items := card.build(volumeMainPage, theme.BarBottom, 1, nil)
 	left, right := items[1].Left, items[1].Right
 	if left.Name != "no output devices" || left.PickerID != "" || !left.Disabled || !left.LevelDisabled {
 		t.Fatalf("missing output column = %+v", left)
@@ -272,7 +294,7 @@ func TestVolumePanelsWithoutDevices(t *testing.T) {
 
 func TestVolumeOutputPicker(t *testing.T) {
 	card, _ := testCard()
-	header, items := card.build(volumeOutputPage, 1, nil)
+	header, items := card.build(volumeOutputPage, theme.BarBottom, 1, nil)
 	if header.Title != "" {
 		t.Fatalf("picker header = %+v, want no heading", header)
 	}
@@ -308,7 +330,7 @@ func TestVolumeOutputPicker(t *testing.T) {
 
 func TestVolumeInputPickerAndEmpty(t *testing.T) {
 	card, sink := testCard()
-	header, items := card.build(volumeInputPage, 1, nil)
+	header, items := card.build(volumeInputPage, theme.BarBottom, 1, nil)
 	if header.Title != "" || len(items) != 4 {
 		t.Fatalf("input picker = %+v / %+v", header, items)
 	}
@@ -322,7 +344,7 @@ func TestVolumeInputPickerAndEmpty(t *testing.T) {
 	}
 
 	sink.devices = audio.Devices{OK: true, Attempted: true}
-	_, items = card.build(volumeInputPage, 1, nil)
+	_, items = card.build(volumeInputPage, theme.BarBottom, 1, nil)
 	if len(items) != 3 || items[2].Label != "no input devices" || !items[2].Disabled {
 		t.Fatalf("empty picker rows = %+v", items)
 	}
