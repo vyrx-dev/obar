@@ -18,7 +18,7 @@
   - [x] 10.1 Wi-Fi menu: list networks, mark the current one, connect to known networks, toggle Wi-Fi
   - 10.2 audio card is merged as PR #29.
 - [x] 10.2 Audio card: default output/input levels and mute, device pickers, app playback levels (merged as PR #29)
-  - [x] 10.2 follow-up: output/input side by side in two equal square boxes, a separate full-width app box below with a 10 px bar-side inset after it (PR #38)
+  - [x] 10.2 follow-up: output/input side by side in two equal square boxes, a separate full-width app box below with a 10 px bar-side inset after it, and the same 10 px bar-side band on every card (PR #38)
   - [x] 10.3 Battery popup polish: the power-profile card was audited and kept as is (merged as PR #30); the phase fixed reopened-card keyboard focus and the short-menu scrollbar flash
   - [x] 10.4 Media (optional; owner picks): merged as PR #32; a 460x200 `#121212` media card with local cover art, title/artist/album, seek, transport, square bar-side attachment and screen-facing rounded corners. The 10.4b shared menu design pass was tried and reverted; menus keep the 10.4-era layout and palette (`docs/decisions/0012-menu-revert.md`)
     - [x] left-click opens the card: cover, title/artist/album, 6 px seek track and three-box transport; position reads on open and on the existing 2 s tick
