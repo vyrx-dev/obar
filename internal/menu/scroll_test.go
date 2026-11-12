@@ -20,11 +20,11 @@ func shortBatteryItems() []Item {
 // block and a section label before the scrollable list.
 func wifiItems(rows int) []Item {
 	items := []Item{
-		{ID: "current", Label: "Airtel_vish_0449", Height: theme.MenuDetailRowHeight, Inset: true, Pinned: true},
+		{ID: "current", Label: "Airtel_vish_0449", Height: 54, Inset: true, Pinned: true},
 		{ID: "networks", Label: "networks", Section: true},
 	}
 	for index := 0; index < rows; index++ {
-		items = append(items, Item{ID: "row", Label: "network", Height: theme.MenuRowHeight})
+		items = append(items, Item{ID: "row", Label: "network", Height: 42})
 	}
 	return items
 }
@@ -57,10 +57,10 @@ func TestScrollIndicatorShownWhenContentOverflows(t *testing.T) {
 		t.Fatal("one row past the card did not report an overflow")
 	}
 
-	// The Wi-Fi-shaped card overflows seven 36 px rows at its 404 px cap.
-	wifi := wifiItems(7)
+	// The Wi-Fi-shaped card overflows six 42 px rows at its 372 px cap.
+	wifi := wifiItems(6)
 	if !scrollIndicatorVisible(Header{Title: "wifi"}, wifi, theme.WifiMenuMaxHeight, true, false) {
-		t.Fatal("seven Wi-Fi rows at the 404 px cap did not report an overflow")
+		t.Fatal("six Wi-Fi rows at the 372 px cap did not report an overflow")
 	}
 	// A short Wi-Fi list fits, so the same card shows nothing.
 	short := wifiItems(3)
@@ -72,13 +72,13 @@ func TestScrollIndicatorShownWhenContentOverflows(t *testing.T) {
 
 func TestScrollIndicatorWaitsForTheSettledCard(t *testing.T) {
 	items := wifiItems(6)
-	// A card that is still sliding in is measured at a partial height and must
-	// not draw the indicator.
-	if scrollIndicatorVisible(Header{Title: "wifi"}, items, theme.MenuRowHeight, false, false) {
-		t.Fatal("indicator drawn during the open motion")
+	// A card still sliding in is measured shorter than its settled size and
+	// must not draw the indicator.
+	if scrollIndicatorVisible(Header{Title: "wifi"}, items, 40, false, false) {
+		t.Fatal("indicator drawn during the open slide")
 	}
 	if scrollIndicatorVisible(Header{Title: "wifi"}, items, theme.WifiMenuMaxHeight, false, false) {
-		t.Fatal("indicator drawn mid-slide with the settled height")
+		t.Fatal("indicator drawn mid-morph with the settled height")
 	}
 	// The password prompt covers the list; no indicator behind it.
 	if scrollIndicatorVisible(Header{Title: "wifi"}, items, theme.WifiMenuMaxHeight, true, true) {

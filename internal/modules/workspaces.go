@@ -22,9 +22,7 @@ func DrawWorkspaces(canvas *render.Canvas, faces *render.FaceSet, workspaces []n
 	for _, workspace := range workspaces {
 		active := workspace.IsActive || workspace.IsFocused
 		if active {
-			// The active block belongs to the plate, so it carries the same
-			// surface alpha instead of reading as an opaque patch.
-			canvas.FillSurfaceRect(x, 0, cellWidth, canvas.H, theme.WorkspaceActiveBackground)
+			canvas.FillRect(x, 0, cellWidth, canvas.H, theme.WorkspaceActiveBackground)
 		}
 
 		label := workspace.Label()

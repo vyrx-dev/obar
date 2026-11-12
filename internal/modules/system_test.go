@@ -27,7 +27,7 @@ func TestCPULabel(t *testing.T) {
 
 func TestCPUForeground(t *testing.T) {
 	normal := color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
-	danger := color.RGBA{R: 0xb3, G: 0x70, B: 0x70, A: 0xff}
+	danger := color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
 	tests := []struct {
 		name  string
 		usage int

@@ -54,7 +54,7 @@ const mediaTransportIDTest = "media:transport"
 func TestTransportClusterBoxesAreTheOnlyHits(t *testing.T) {
 	m := mediaTestMenu([]Item{mediaTransportItem()})
 	left, box, gap := transportCluster(theme.MediaMenuWidth)
-	boxTop := theme.MenuBorderWidth + theme.MenuPadding + 12
+	boxTop := int32(1 + 12)
 
 	tests := []struct {
 		name string
@@ -79,19 +79,19 @@ func TestTransportClusterBoxesAreTheOnlyHits(t *testing.T) {
 			t.Fatalf("gap at x=%d accepted a click", x)
 		}
 	}
-	if _, ok := m.itemAtLocked(left+6, theme.MenuPadding+1); ok {
+	if _, ok := m.itemAtLocked(left+6, 1); ok {
 		t.Fatal("the 12 px space above the cluster accepted a click")
 	}
 }
 
 func TestTransportRowHasNoHoverFill(t *testing.T) {
 	m := mediaTestMenu([]Item{mediaTransportItem()})
-	if index := m.hoverIndexAtLocked(theme.MediaMenuWidth/2, theme.MenuPadding+20); index != -1 {
+	if index := m.hoverIndexAtLocked(theme.MediaMenuWidth/2, 20); index != -1 {
 		t.Fatalf("transport hover index = %d, want no row fill", index)
 	}
 	// The box itself still reports its own hover.
 	left, box, _ := transportCluster(theme.MediaMenuWidth)
-	if got := m.transportHoverAtLocked(left+box/2, theme.MenuPadding+20); got != 0 {
+	if got := m.transportHoverAtLocked(left+box/2, 20); got != 0 {
 		t.Fatalf("transport hover box = %d, want 0", got)
 	}
 }
@@ -146,7 +146,7 @@ func TestProgressRowWithoutLengthIsNotClickable(t *testing.T) {
 	item.Seekable = false
 	item.ProgressTotal = ""
 	m := mediaTestMenu([]Item{item})
-	if _, ok := m.itemAtLocked(theme.MediaMenuWidth/2, theme.MenuPadding+20); ok {
+	if _, ok := m.itemAtLocked(theme.MediaMenuWidth/2, 20); ok {
 		t.Fatal("a lengthless progress row accepted a click")
 	}
 }
@@ -186,7 +186,7 @@ func TestTrackCornerButtonIsTheOnlyExtraHit(t *testing.T) {
 	m := mediaTestMenu([]Item{item})
 	left, size := cornerButton(theme.MediaMenuWidth)
 
-	got, ok := m.itemAtLocked(left+size/2, theme.MenuPadding+size/2)
+	got, ok := m.itemAtLocked(left+size/2, size/2)
 	if !ok || got.ID != "media:players" || !got.Corner || !got.KeepOpen {
 		t.Fatalf("corner hit = %+v (ok=%v)", got, ok)
 	}
@@ -196,23 +196,23 @@ func TestTrackCornerButtonIsTheOnlyExtraHit(t *testing.T) {
 	if m.cornerHoverAtLocked(left-1, size/2) {
 		t.Fatal("the corner hover leaked outside the button")
 	}
-	if _, ok := m.itemAtLocked(left+size/2, theme.MenuPadding+size+2); ok {
+	if _, ok := m.itemAtLocked(left+size/2, size+2); ok {
 		t.Fatal("the corner button accepted a click below its box")
 	}
-	if _, ok := m.itemAtLocked(theme.MediaMenuWidth/2, theme.MenuPadding+20); ok {
+	if _, ok := m.itemAtLocked(theme.MediaMenuWidth/2, 20); ok {
 		t.Fatal("the track text accepted a click")
 	}
 }
 
 func TestCenteredLeftSettlesInTheMiddle(t *testing.T) {
-	if got := centeredLeft(1920, theme.MediaMenuWidth); got != 740 {
-		t.Fatalf("centeredLeft(1920, %d) = %d, want 740", theme.MediaMenuWidth, got)
+	if got := centeredLeft(1920, theme.MediaMenuWidth); got != 730 {
+		t.Fatalf("centeredLeft(1920, 460) = %d, want 730", got)
 	}
 	if got := centeredLeft(400, theme.MediaMenuWidth); got != 0 {
 		t.Fatalf("narrow output = %d, want a 0 clamp", got)
 	}
 	m := &Menu{cardWidth: theme.MediaMenuWidth, centered: true}
-	if got := m.settledLeft(800, 200, 1920); got != 740 {
+	if got := m.settledLeft(800, 200, 1920); got != 730 {
 		t.Fatalf("settledLeft() = %d, want the centred 730", got)
 	}
 }
@@ -223,7 +223,7 @@ func TestTransportFiresOnlyWhenReleasedInTheSameBox(t *testing.T) {
 	m.onSelect = func(item Item) { chosen = append(chosen, item.ID) }
 
 	left, box, gap := transportCluster(theme.MediaMenuWidth)
-	boxY := theme.MenuBorderWidth + theme.MenuPadding + 12 + 6
+	boxY := int32(1 + 12 + 6)
 	playX := left + box + gap + box/2
 
 	m.handleClick(playX, boxY, wl.BtnLeft, 1)

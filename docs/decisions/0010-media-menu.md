@@ -176,7 +176,7 @@ does not add a second config file or a config format.
 
 - The media card is the first Obar surface with a rounded outline. The shared
   square policy is unchanged for every other menu, and the radius lives in
-  `theme.MediaCornerRadius` rather than being a magic number in the card.
+  the shared `theme.MenuCornerRadius` (18 px, every card) rather than a magic number in the card.
 - Cover art needs no network, no credentials and no new Go dependency. Remote
   http(s) art is the one deferred part; enabling it later must weigh the
   measured 4.9 MB TLS/HTTP binary cost, or use a one-shot optional helper.

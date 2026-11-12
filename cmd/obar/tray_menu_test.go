@@ -3,8 +3,6 @@ package main
 import (
 	"testing"
 
-	"github.com/vyrx-dev/obar/internal/theme"
-
 	"github.com/vyrx-dev/obar/internal/tray"
 )
 
@@ -22,9 +20,8 @@ func TestTrayMenuRowsMapProtocolState(t *testing.T) {
 	if len(rows) != len(nodes)+1 {
 		t.Fatalf("rows = %d, want %d", len(rows), len(nodes)+1)
 	}
-	if rows[0].ID != trayMenuBackID || !rows[0].KeepOpen || rows[0].Label != "" ||
-		rows[0].Icon != '\uf060' || !rows[0].LargeIcon || rows[0].Height != theme.MenuBackRowHeight {
-		t.Fatalf("back row = %+v, want an icon-only chevron", rows[0])
+	if rows[0].ID != trayMenuBackID || !rows[0].KeepOpen || rows[0].Label != "‹ Back" {
+		t.Fatalf("back row = %+v", rows[0])
 	}
 	open, submenu, check, separator, radio, disabled := rows[1], rows[2], rows[3], rows[4], rows[5], rows[6]
 	if open.ID != "15" || open.Label != "Open app" || !open.KeepOpen || open.Submenu {

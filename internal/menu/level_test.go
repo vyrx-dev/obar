@@ -36,32 +36,32 @@ func sliderTestRows() []Item {
 }
 
 func TestSliderTrackGeometry(t *testing.T) {
-	muteX, trackX, trackWidth := sliderTrackX(340, 0, 20, theme.MenuTextIndent)
-	if muteX != 12 || trackX != 42 || trackWidth != 286 {
-		t.Fatalf("geometry = %d/%d/%d, want 12/42/286", muteX, trackX, trackWidth)
+	muteX, trackX, trackWidth := sliderTrackX(340, 0, 20)
+	if muteX != 17 || trackX != 47 || trackWidth != 276 {
+		t.Fatalf("geometry = %d/%d/%d, want 17/47/276", muteX, trackX, trackWidth)
 	}
-	_, _, narrow := sliderTrackX(340, 26, 20, theme.MenuTextIndent)
-	if narrow != 250 {
-		t.Fatalf("track with a 26 px percent = %d, want 250", narrow)
+	_, _, narrow := sliderTrackX(340, 26, 20)
+	if narrow != 240 {
+		t.Fatalf("track with a 26 px percent = %d, want 240", narrow)
 	}
 }
 
 func TestSliderRowsMapTheirZones(t *testing.T) {
 	m := sliderTestMenu(sliderTestRows())
-	_, trackX, trackWidth := sliderTrackX(m.cardWidth, 0, m.iconColumn, theme.MenuTextIndent)
+	_, trackX, trackWidth := sliderTrackX(m.cardWidth, 0, m.iconColumn)
 
-	item, ok := m.itemAtLocked(trackX+trackWidth/2, theme.MenuPadding+6)
+	item, ok := m.itemAtLocked(trackX+trackWidth/2, 10)
 	if !ok || !item.Slider || item.ID != "level:output" || item.Level != 50 {
 		t.Fatalf("track middle = %+v (ok=%v), want level:output at 50", item, ok)
 	}
-	item, ok = m.itemAtLocked(12+10, theme.MenuPadding+6)
+	item, ok = m.itemAtLocked(17+10, 10)
 	if !ok || item.ID != "mute:output" || !item.KeepOpen {
 		t.Fatalf("mute glyph = %+v (ok=%v)", item, ok)
 	}
-	if _, ok := m.itemAtLocked(m.cardWidth-5, theme.MenuPadding+6); ok {
+	if _, ok := m.itemAtLocked(m.cardWidth-5, 10); ok {
 		t.Fatal("the percent area must not act as a slider")
 	}
-	item, ok = m.itemAtLocked(trackX+trackWidth/2, theme.MenuPadding+theme.VolumeLevelRowHeight+6)
+	item, ok = m.itemAtLocked(trackX+trackWidth/2, 40)
 	if !ok || item.ID != "level:input" {
 		t.Fatalf("second slider = %+v (ok=%v), want level:input", item, ok)
 	}
@@ -73,17 +73,17 @@ func TestSliderClickDragAndReleaseSendClampedLevels(t *testing.T) {
 	m.SetLevelHandler(func(id string, percent int) {
 		events = append(events, id+":"+strconv.Itoa(percent))
 	})
-	_, trackX, trackWidth := sliderTrackX(m.cardWidth, 0, m.iconColumn, theme.MenuTextIndent)
+	_, trackX, trackWidth := sliderTrackX(m.cardWidth, 0, m.iconColumn)
 
-	m.handleClick(trackX+trackWidth/2, theme.MenuPadding+6, wl.BtnLeft, 1)
+	m.handleClick(trackX+trackWidth/2, 10, wl.BtnLeft, 1)
 	if !m.levelDrag || len(events) != 1 || events[0] != "level:output:50" {
 		t.Fatalf("click = %v drag=%v", events, m.levelDrag)
 	}
-	m.handleLevelDrag(-500, theme.MenuPadding+6, 1)
+	m.handleLevelDrag(-500, 10, 1)
 	if m.items[0].Trailing != "0%" {
 		t.Fatalf("dragged trailing = %q, want 0%%", m.items[0].Trailing)
 	}
-	m.handleLevelDrag(5000, theme.MenuPadding+6, 1)
+	m.handleLevelDrag(5000, 10, 1)
 	if m.items[0].Trailing != "100%" {
 		t.Fatalf("dragged trailing = %q, want 100%%", m.items[0].Trailing)
 	}
@@ -93,7 +93,7 @@ func TestSliderClickDragAndReleaseSendClampedLevels(t *testing.T) {
 			t.Fatalf("drag events = %v", events)
 		}
 	}
-	m.handleLevelRelease(trackX+trackWidth/2, theme.MenuPadding+6, wl.BtnLeft, 1)
+	m.handleLevelRelease(trackX+trackWidth/2, 10, wl.BtnLeft, 1)
 	if m.levelDrag || events[len(events)-1] != "level:output:50" {
 		t.Fatalf("release = %v drag=%v", events, m.levelDrag)
 	}
@@ -103,12 +103,12 @@ func TestSliderCancelStopsWithoutAnotherCommand(t *testing.T) {
 	var events []string
 	m := sliderTestMenu(sliderTestRows())
 	m.SetLevelHandler(func(id string, percent int) { events = append(events, id) })
-	_, trackX, trackWidth := sliderTrackX(m.cardWidth, 0, m.iconColumn, theme.MenuTextIndent)
+	_, trackX, trackWidth := sliderTrackX(m.cardWidth, 0, m.iconColumn)
 
-	m.handleClick(trackX+trackWidth/2, theme.MenuPadding+6, wl.BtnLeft, 1)
+	m.handleClick(trackX+trackWidth/2, 10, wl.BtnLeft, 1)
 	m.handleLevelCancel(1)
 	sent := len(events)
-	m.handleLevelDrag(5000, theme.MenuPadding+6, 1)
+	m.handleLevelDrag(5000, 10, 1)
 	if len(events) != sent {
 		t.Fatalf("a cancelled drag still sent %v", events[sent:])
 	}
@@ -116,10 +116,10 @@ func TestSliderCancelStopsWithoutAnotherCommand(t *testing.T) {
 
 func TestSliderOverrideTargetsTheDraggedRow(t *testing.T) {
 	m := sliderTestMenu(sliderTestRows())
-	_, trackX, trackWidth := sliderTrackX(m.cardWidth, 0, m.iconColumn, theme.MenuTextIndent)
+	_, trackX, trackWidth := sliderTrackX(m.cardWidth, 0, m.iconColumn)
 
-	m.handleClick(trackX+trackWidth-1, theme.MenuPadding+6, wl.BtnLeft, 1)
-	m.handleLevelRelease(trackX+trackWidth-1, theme.MenuPadding+6, wl.BtnLeft, 1)
+	m.handleClick(trackX+trackWidth-1, 10, wl.BtnLeft, 1)
+	m.handleLevelRelease(trackX+trackWidth-1, 10, wl.BtnLeft, 1)
 
 	stale := sliderTestRows()
 	stale[0].Level = 10
@@ -148,16 +148,16 @@ func TestWheelOverSliderStepsInsteadOfScrolling(t *testing.T) {
 	m.SetLevelStepHandler(func(id string, notches int) {
 		steps = append(steps, id+":"+strconv.Itoa(notches))
 	})
-	_, trackX, trackWidth := sliderTrackX(m.cardWidth, 0, m.iconColumn, theme.MenuTextIndent)
+	_, trackX, trackWidth := sliderTrackX(m.cardWidth, 0, m.iconColumn)
 
-	m.handleScroll(trackX+trackWidth/2, theme.MenuPadding+6, -1)
+	m.handleScroll(trackX+trackWidth/2, 10, -1)
 	if len(steps) != 1 || steps[0] != "level:output:-1" {
 		t.Fatalf("wheel on the slider = %v", steps)
 	}
 	if m.scroll != 0 {
 		t.Fatalf("wheel on the slider scrolled the list to %d", m.scroll)
 	}
-	m.handleScroll(10, theme.MenuPadding+100, 1)
+	m.handleScroll(10, 100, 1)
 	if len(steps) != 1 {
 		t.Fatalf("wheel over a normal row stepped: %v", steps)
 	}
