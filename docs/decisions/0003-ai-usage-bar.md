@@ -216,7 +216,7 @@ Rules:
   empty or default module list as appropriate. Phase 13 reads the same file and
   preserves `settings.aiProvider` on every write.
 - Phase 13 owns `modules` and preserves unknown `settings` keys, including
-  `settings.aiProvider` and the Phase 14 `settings.iconModules`; the phases do not
+  `settings.aiProvider` and the Phase 14 `settings.textModules`; the phases do not
   overwrite each other's fields.
 - Missing file: use the `-ai-provider` flag if given, otherwise the in-memory
   default for the session; no file is required.

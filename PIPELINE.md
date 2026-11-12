@@ -341,30 +341,35 @@ background opens the checkbox and three-column layout panel; drag rows between
 `left`, `center` and `right`; persist to
 `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`. This is no longer the final
 feature. Preserve both the Phase 11 `settings.aiProvider` field and the Phase 14
-`settings.iconModules` field, and include the AI usage module in the panel and the
+`settings.aiProvider` field and the Phase 14
+`settings.textModules` field, and include the AI usage module in the panel and the
 default right chain. Do not change the existing press-only module actions or the
 bar drag. Common gate.
 
-## Phase 14: Icon/text toggle (last feature)
+## Phase 14: Text toggle (last feature)
 
-Follow `docs/decisions/0005-icon-text-toggle.md`. Middle-click only inside the
-cpu, memory, disk, wifi, volume and battery module boxes toggles that module
-between its current text and a Nerd Font glyph; a second middle-click returns it
-to text. No other module gains middle-click, and the empty background keeps its
-Phase 12 wallpaper trigger. Add six separate per-module hit boxes so the trigger
-cannot leak into the rest of the right chain.
+Icons are already the default: `internal/modules` draws the six glyphs and the
+three values, with the existing text label as the missing-glyph fallback. Follow
+`docs/decisions/0005-icon-text-toggle.md` for the hit boxes and failure rules;
+that record's text default is superseded.
 
-Draw the glyphs through the existing CaskaydiaCove Nerd Font fallback at 12 px:
-cpu `U+F061A`, memory `U+F035B`, disk `U+F1C0`, wifi `U+F1EB`, volume `U+F057E`
-(mute `U+F075F`), battery `U+F244` (charging `U+F0E7`). Verify each codepoint
-exists in the installed font before implementation. Centre each glyph by measure
-and recompute the 14 px gap so the right chain does not jump.
+Middle-click only inside the cpu, memory, disk, wifi, volume and battery module
+boxes returns that module to its existing text label; a second middle-click
+returns it to the icon. No other module gains middle-click, and the empty
+background keeps its Phase 12 wallpaper trigger. Add six separate per-module hit
+boxes so the trigger cannot leak into the rest of the right chain.
 
-Persist the icon state as `settings.iconModules` in the same `layout.json`,
-default `[]` = text, and preserve `settings.aiProvider`. Do not add a second
+The glyphs are live through the existing CaskaydiaCove Nerd Font fallback at
+12 px: cpu `U+F061A`, memory `U+F035B`, disk `U+F1C0`, wifi `U+F1EB`, volume
+`U+F057E` (mute `U+F075F`), battery `U+F244` (charging `U+F0E7`). All eight
+codepoints are verified in the installed font. The icon field, 4 px value gap,
+14 px module gap and shared baseline are already pinned by tests.
+
+Persist the text state as `settings.textModules` in the same `layout.json`,
+default `[]` = icons, and preserve `settings.aiProvider`. Do not add a second
 config file. Left-click, right-click, wheel, the volume 5 % step and the bar drag
 keep their existing behaviour. Tests cover the six boxes, six-module isolation,
-glyph presence, width/gap, persistence and reload. Common gate.
+icon and text widths, persistence and reload. Common gate.
 
 ## Phase 15: Publish prep (only if the owner asks)
 

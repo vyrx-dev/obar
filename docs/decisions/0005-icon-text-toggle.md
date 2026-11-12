@@ -2,17 +2,18 @@
 
 | | |
 |---|---|
-| Status | Planned, Phase 14, last feature |
+| Status | Superseded in part, 2026-11-12: icons are the default; Phase 14 is now the text toggle |
 | Date | 2026-11-09 |
 | Phase | 14, after the module layout editor in Phase 13; the final feature |
 | Inputs | Owner request (2026-11-09), `docs/research/phase-12-14-references.md`, `AGENTS.md` Layout and Conventions, `docs/decisions/0002-module-layout-editor.md`, `docs/decisions/0004-wallpaper-picker.md` |
 
 ## Context
 
-The right-side chain is text: `cpu 11%`, `mem 5.6gb`, `disk 55%`, `wifi <ssid>`,
-`vol 70%`, `bat 80%`. The owner wants a compact mode in which those six modules
-show an icon instead of their text, without losing the text mode and without
-touching any other module.
+At the time of this record the right-side chain was text: `cpu 11%`, `mem 5.6gb`,
+`disk 55%`, `wifi <ssid>`, `vol 70%`, `bat 80%`. The owner wants a compact mode
+in which those six modules show an icon instead of their text, without losing
+the text mode and without touching any other module. The superseding change
+above makes the icon the default and text the toggle state.
 
 The owner made the scope explicit:
 
@@ -25,12 +26,25 @@ The feature is designed only. This decision records the six modules, the glyphs,
 the trigger, the persistence and the interactions that must not change. No code
 exists for it yet.
 
+## Superseding change, 2026-11-12
+
+The owner made the icon labels the default: cpu, memory and disk now draw their
+glyph plus their value, and wifi, volume and battery draw only their glyph.
+`internal/modules` is the implementation. Text is no longer the default; it is
+the per-module fallback and the Phase 14 toggle state. The state key becomes
+`settings.textModules`, default `[]` = icons, listing the modules that show
+their text label. Everything else in this record (the six modules, the glyphs,
+middle-click on press, the separate hit boxes, no change to left-click,
+right-click, wheel or the bar drag, and the failure rules) still applies with
+"text" and "icon" swapped.
+
 ## Decision
 
-Add a per-module icon/text mode for exactly six modules. Middle-click on press,
-inside that module's own hit box, toggles the module. The state is stored as
-`settings.iconModules` in the same `layout.json` as the Phase 13 layout, so it
-survives a restart and a layout rewrite. Text is the default.
+Add a per-module text mode for exactly six modules whose default is the icon.
+Middle-click on press, inside that module's own hit box, swaps the module
+between its icon and its existing text label. The state is stored as
+`settings.textModules` in the same `layout.json` as the Phase 13 layout, so it
+survives a restart and a layout rewrite. Icons are the default.
 
 The mode swaps only the drawn content of that module. Section, order, colour,
 font size and module action stay the same.
@@ -106,7 +120,7 @@ There is no double-click, no keyboard shortcut and no modifier in this feature.
 
 ## Persistence
 
-Store the state as `settings.iconModules` in
+Store the text state as `settings.textModules` in
 `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`:
 
 ```json
@@ -114,20 +128,20 @@ Store the state as `settings.iconModules` in
   "version": 1,
   "settings": {
     "aiProvider": "opencode-go",
-    "iconModules": ["cpu", "battery"]
+    "textModules": ["cpu", "battery"]
   },
   "modules": []
 }
 ```
 
 - The value is an array of module ids, not positions, so a layout reorder does
-  not change which modules are iconic.
-- Missing, empty or absent means text mode for all six modules.
+  not change which modules show text.
+- Missing, empty or absent means icon mode for all six modules.
 - Unknown ids are ignored on read and dropped on the next write.
 - Duplicate ids collapse to one.
-- A non-array value is ignored with one log line; the bar stays in text mode.
+- A non-array value is ignored with one log line; the bar stays in icon mode.
 - The Phase 13 layout editor writes the file on a settled layout change and must
-  preserve `settings.iconModules` along with `settings.aiProvider`.
+  preserve `settings.textModules` along with `settings.aiProvider`.
 - Write the field on the toggle that changes it, using the same temp-file plus
   rename rule as the layout editor. Do not add a second config file.
 - A failed write keeps the in-memory state for the session and logs once; the
@@ -159,9 +173,9 @@ right-side chain they never start a bar drag.
 | Failure | Behaviour |
 |---|---|
 | Glyph absent from the installed font | One error row/log; that module stays in text mode. |
-| `settings.iconModules` missing | All six stay in text mode. |
+| `settings.textModules` missing | All six stay in icon mode. |
 | Unknown id | Ignored; dropped on the next write. |
-| `settings` not an object | Treated as empty with one log line; text mode. |
+| `settings` not an object | Treated as empty with one log line; icon mode. |
 | Write fails | Keep in-memory state, log once, retry on the next toggle. |
 | Module hidden by the layout editor | Its id may stay in the file; see open questions. |
 
@@ -172,7 +186,7 @@ before; only the drawn representation changes.
 ## Scope boundary
 
 In scope: six module hit boxes, a middle-click toggle, one Nerd Font glyph per
-module state, `settings.iconModules`, and preservation of the state by the layout
+module state, `settings.textModules`, and preservation of the state by the layout
 editor.
 
 Out of scope, deliberately:
@@ -192,10 +206,10 @@ Out of scope, deliberately:
   CaskaydiaCove Nerd Font. Verify with `fc-match`/FreeType before implementation;
   if one is missing, ask the owner for a replacement rather than silently
   substituting.
-- **Hidden and re-enabled modules:** if a module is iconic and the Phase 13 editor
-  hides it, should it return as iconic when re-enabled, or as text? Proposed: keep
-  the id in `settings.iconModules`, so it returns as iconic. The editor preserves
-  the key either way.
+- **Hidden and re-enabled modules:** if a module is in text mode and the Phase 13
+  editor hides it, should it return as text when re-enabled, or as an icon?
+  Proposed: keep the id in `settings.textModules`, so it returns as text. The
+  editor preserves the key either way.
 - **Mixed widths:** the right chain reflows when a module changes width, because
   the icon is not the same advance as the text. The 14 px gap stays constant.
   Should a module reserve its text width to keep the chain perfectly still? That

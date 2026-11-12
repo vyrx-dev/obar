@@ -7,15 +7,25 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// DrawDisk draws the disk label to the left of the volume module and returns
-// the text's left and right edges.
-func DrawDisk(canvas *render.Canvas, faces *render.FaceSet, scale, volumeLeft int32, percentage int, ok bool) (int32, int32) {
-	return drawRightAlignedModule(canvas, faces, scale, volumeLeft, diskLabel(percentage, ok), theme.ModuleForeground)
+// DrawDisk draws the disk glyph and percentage to the left of the Wi-Fi module
+// and returns the text's left and right edges.
+func DrawDisk(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32, percentage int, ok bool) (int32, int32) {
+	if hasModuleIcon(faces, diskIcon) {
+		return drawRightAlignedIconModule(canvas, faces, scale, nextLeft, diskIcon, diskValue(percentage, ok), theme.ModuleForeground)
+	}
+	return drawRightAlignedModule(canvas, faces, scale, nextLeft, diskLabel(percentage, ok), theme.ModuleForeground)
+}
+
+func diskValue(percentage int, ok bool) string {
+	if !ok {
+		return "--"
+	}
+	return fmt.Sprintf("%d%%", percentage)
 }
 
 func diskLabel(percentage int, ok bool) string {
 	if !ok {
 		return "disk --"
 	}
-	return fmt.Sprintf("disk %d%%", percentage)
+	return "disk " + diskValue(percentage, ok)
 }

@@ -8,17 +8,28 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// DrawCPU draws the CPU label to the left of the memory module and returns the
-// text's left and right edges.
+// DrawCPU draws the CPU glyph and percentage to the left of the memory module
+// and returns the text's left and right edges.
 func DrawCPU(canvas *render.Canvas, faces *render.FaceSet, scale, memoryLeft int32, usage int, ok bool) (int32, int32) {
-	return drawRightAlignedModule(canvas, faces, scale, memoryLeft, cpuLabel(usage, ok), cpuForeground(usage, ok))
+	foreground := cpuForeground(usage, ok)
+	if hasModuleIcon(faces, cpuIcon) {
+		return drawRightAlignedIconModule(canvas, faces, scale, memoryLeft, cpuIcon, cpuValue(usage, ok), foreground)
+	}
+	return drawRightAlignedModule(canvas, faces, scale, memoryLeft, cpuLabel(usage, ok), foreground)
+}
+
+func cpuValue(usage int, ok bool) string {
+	if !ok {
+		return "--"
+	}
+	return fmt.Sprintf("%d%%", usage)
 }
 
 func cpuLabel(usage int, ok bool) string {
 	if !ok {
 		return "cpu --"
 	}
-	return fmt.Sprintf("cpu %d%%", usage)
+	return "cpu " + cpuValue(usage, ok)
 }
 
 // cpuForeground keeps the text unchanged at the critical threshold, matching

@@ -444,15 +444,17 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	b.batteryBox.Store(packBox(batteryLeft-6*scale, batteryRight+8*scale))
 
 	volumeLabel := "vol --"
+	volumeMuted := false
 	if b.audio != nil {
 		if percentage, muted, ok := b.audio.Snapshot(); ok {
 			volumeLabel = fmt.Sprintf("vol %d%%", percentage)
 			if muted {
 				volumeLabel = "vol muted"
 			}
+			volumeMuted = muted
 		}
 	}
-	volumeLeft, volumeRight := modules.DrawVolume(canvas, b.faces, scale, batteryLeft, volumeLabel)
+	volumeLeft, volumeRight := modules.DrawVolume(canvas, b.faces, scale, batteryLeft, volumeLabel, volumeMuted)
 	b.volumeBox.Store(packBox(volumeLeft-6*scale, volumeRight+8*scale))
 
 	snapshot := system.Snapshot{}
@@ -463,7 +465,7 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if b.wifi != nil {
 		networkState = b.wifi.Snapshot()
 	}
-	wifiLeft, wifiRight := modules.DrawWiFi(canvas, b.faces, scale, volumeLeft, networkState.Label(), networkState.Disconnected())
+	wifiLeft, wifiRight := modules.DrawWiFi(canvas, b.faces, scale, volumeLeft, networkState.Label(), networkState.Disconnected(), networkState.Kind != network.KindEthernet)
 	b.wifiBox.Store(packBox(wifiLeft-6*scale, wifiRight+8*scale))
 	diskLeft, _ := modules.DrawDisk(canvas, b.faces, scale, wifiLeft, snapshot.DiskPercent, snapshot.DiskOK)
 	memoryLeft, _ := modules.DrawMemory(canvas, b.faces, scale, diskLeft, snapshot.MemoryGiB, snapshot.MemoryOK)
