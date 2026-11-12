@@ -29,11 +29,11 @@ type Header struct {
 }
 
 // Item is one row in a menu card. Height overrides the default height. Section
-// draws a small label; Inset draws a distinct block (the Wi-Fi current
-// connection). Icon renders a Nerd Font glyph in a fixed left column. Trailing
-// and TrailingDetail are right-aligned values such as a signal percentage and
-// the connected marker. ActionLabel is a small right-aligned action inside an
-// inset block.
+// draws a small label; Inset reserves the action-button column and the
+// two-line layout of the Wi-Fi current connection. Icon renders a Nerd Font
+// glyph in a fixed left column. Trailing and TrailingDetail are right-aligned
+// values such as a signal percentage and the connected marker. ActionLabel is
+// a small right-aligned action inside an inset block.
 type Item struct {
 	ID             string
 	Label          string
@@ -148,7 +148,6 @@ type drawState struct {
 	transportHover int32
 	transportPress int32
 	cornerHover    bool
-	cornerRadius   int32
 	background     color.RGBA
 	surfaceAlpha   uint8
 	confirm        *confirmDraw
@@ -229,10 +228,8 @@ type Menu struct {
 	maxHeight    int32
 	height       int32
 	background   color.RGBA
-	cornerRadius int32
 	surfaceAlpha uint8
 	centered     bool
-	quietHover   bool
 	moduleRight  int32
 	onSelect     func(Item)
 	onLevel      func(id string, percent int)
@@ -366,7 +363,6 @@ func New(
 		iconColumn:   theme.MenuIconColumn,
 		maxHeight:    theme.MenuMaxCardHeight,
 		background:   theme.MenuBackground,
-		cornerRadius: theme.MenuCornerRadius,
 		surfaceAlpha: 255,
 		onSelect:     onSelect,
 		onClose:      onClose,
@@ -437,16 +433,6 @@ func (m *Menu) SetBackground(background color.RGBA) {
 	m.background = background
 }
 
-// SetCornerRadius rounds this card's screen-facing corners. Every card shares
-// the menu radius; the media card sets its taller one.
-func (m *Menu) SetCornerRadius(radius int32) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if radius >= 0 {
-		m.cornerRadius = radius
-	}
-}
-
 // SetCentered settles the card at the output centre instead of aligning its
 // right edge with the module. The morph still starts at the module.
 func (m *Menu) SetCentered(centered bool) {
@@ -501,14 +487,6 @@ func (m *Menu) ClearInteraction() {
 		m.popup.Invalidate()
 	}
 	m.mu.Unlock()
-}
-
-// SetQuietHover swaps the row fill for a text brighten on hover. The audio
-// card uses it so a hovered row does not compete with the pane borders.
-func (m *Menu) SetQuietHover(quiet bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.quietHover = quiet
 }
 
 // SetIconColumn changes the leading icon column width. It is meant to be called
@@ -1528,7 +1506,6 @@ func (m *Menu) publishDrawStateLocked() {
 		transportHover: m.transportHover,
 		transportPress: m.transportPress,
 		cornerHover:    m.cornerHover,
-		cornerRadius:   m.cornerRadius,
 		background:     m.background,
 		surfaceAlpha:   m.surfaceAlpha,
 		confirm:        confirmation,
@@ -1640,7 +1617,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	}
 
 	border := theme.MenuBorderWidth * scale
-	radius := state.cornerRadius * scale
+	radius := theme.MenuCornerRadius * scale
 	if radius > plate.w/2 {
 		radius = plate.w / 2
 	}
@@ -1666,21 +1643,22 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			canvas.FillSurfaceRoundRectCorners(plate.x+border, plate.y+border, plate.w-2*border, plate.h-2*border,
 				innerTopLeft, innerTopRight, innerBottomRight, innerBottomLeft, state.background)
 		}
-		// The bar-side edge carries no divider: the card merges into the bar
-		// instead of showing a line between two touching surfaces.
-		if state.position == theme.BarBottom {
-			canvas.FillSurfaceRect(plate.x, plate.y+plate.h-border, plate.w, border, state.background)
-		} else {
-			canvas.FillSurfaceRect(plate.x, plate.y, plate.w, border, state.background)
-		}
 	} else {
 		canvas.FillRect(plate.x, plate.y, plate.w, plate.h, theme.MenuDivider)
 		if plate.w > 2*border && plate.h > 2*border {
 			canvas.FillSurfaceRect(plate.x+border, plate.y+border, plate.w-2*border, plate.h-2*border, state.background)
 		}
 	}
-	// Row backgrounds are clipped to the rounded card so a hover or selected
-	// row can never paint square pixels into a corner.
+	// The bar-side edge carries no divider on any card, square or rounded: it
+	// merges into the bar instead of showing a line between two touching
+	// surfaces.
+	if state.position == theme.BarBottom {
+		canvas.FillSurfaceRect(plate.x, plate.y+plate.h-border, plate.w, border, state.background)
+	} else {
+		canvas.FillSurfaceRect(plate.x, plate.y, plate.w, border, state.background)
+	}
+	// Row backgrounds are clipped to the card so a hover or selected row can
+	// never paint square pixels into a rounded corner.
 	fillRow := func(top, height int32, col color.RGBA) {
 		if radius > 0 {
 			canvas.FillSurfaceRoundRectSegment(card.x+border, card.y+border, card.w-2*border, card.h-2*border,
@@ -1773,7 +1751,6 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				return
 			}
 
-			hovered := index == state.hover && !item.Disabled && !item.Static
 			labelColour := theme.MenuForeground
 			detailColour := theme.MenuSecondaryForeground
 			if item.DetailCritical {
@@ -1782,25 +1759,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			if item.Disabled {
 				labelColour = theme.MenuSecondaryForeground
 			}
-			if m.quietHover && hovered {
-				labelColour = theme.MenuHoverForeground
-				detailColour = theme.MenuForeground
-			}
-
-			if item.Inset || item.Current || (state.prompt != nil && item.ID == state.prompt.rowID) {
-				// The current block is a rounded tile inset 6 px on the
-				// elevated plate: #222428 for a functional tile, #333333 for
-				// the selected battery profile.
-				tileColour := theme.MenuElevatedSurface
-				tileRadius := theme.MenuTileRadius * scale
-				if item.Current {
-					tileColour = theme.MenuSelectedBackground
-					tileRadius = 8 * scale
-				}
-				inset := theme.MenuTileInset * scale
-				canvas.FillSurfaceRoundRectCorners(card.x+inset, top, card.w-2*inset, rowHeight,
-					tileRadius, tileRadius, tileRadius, tileRadius, tileColour)
-			} else if index == state.hover && !item.Disabled && !item.Static && !item.NoFill && !m.quietHover {
+			if index == state.hover && !item.Disabled && !item.Static && !item.NoFill {
 				fillRow(top, rowHeight, theme.MenuHoverBackground)
 			}
 
@@ -1818,9 +1777,6 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				iconColour := theme.MenuSecondaryForeground
 				if item.Current && !item.LargeIcon {
 					iconColour = labelColour
-				}
-				if m.quietHover && hovered {
-					iconColour = theme.MenuForeground
 				}
 				iconFace := m.faces
 				iconBaseline := top + (rowHeight+int32(ascent)-int32(descent))/2
@@ -1878,6 +1834,16 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			}
 			labelBaseline := top + (labelArea+int32(ascent)-int32(descent))/2
 			labelWidth := textWidth
+			if item.Suffix != "" {
+				// The inline check sits after the label, so reserve its width
+				// and gap; a long SSID must not push it into the action column.
+				reserve := int32(m.faces.MeasureString(item.Suffix)) + 6*scale
+				if reserve < labelWidth {
+					labelWidth -= reserve
+				} else {
+					labelWidth = 0
+				}
+			}
 			secondaryGap := int32(0)
 			if item.Secondary != "" {
 				reserve := int32(m.faces.MeasureStringBold(item.Secondary))
@@ -1897,9 +1863,6 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			canvas.DrawStringBold(m.faces, labelX, labelBaseline, fitted, withContent(labelColour))
 			textEnd := labelX + int32(m.faces.MeasureStringBold(fitted))
 			secondaryColour := theme.MenuSecondaryForeground
-			if m.quietHover && hovered {
-				secondaryColour = theme.MenuForeground
-			}
 			if item.Secondary != "" {
 				remaining := textWidth - int32(m.faces.MeasureStringBold(fitted)) - secondaryGap
 				if remaining > 0 {
@@ -1927,9 +1890,6 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			}
 			if item.EndMark != "" {
 				markColour := theme.MenuForeground
-				if m.quietHover && hovered {
-					markColour = theme.MenuHoverForeground
-				}
 				markWidth := int32(m.faces.MeasureStringBold(item.EndMark))
 				canvas.DrawStringBold(m.faces, rowRight-markWidth, labelBaseline, item.EndMark,
 					withContent(markColour))
@@ -1937,9 +1897,6 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			if item.Submenu {
 				chevron := "\uf054"
 				chevronColour := theme.MenuSecondaryForeground
-				if m.quietHover && hovered {
-					chevronColour = theme.MenuForeground
-				}
 				chevronWidth := int32(m.faces.MeasureString(chevron))
 				canvas.DrawString(m.faces, rowRight-chevronWidth, labelBaseline, chevron,
 					withContent(chevronColour))
@@ -2040,9 +1997,9 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	}
 }
 
-// drawSlider paints a compact level row: mute glyph in the icon column, a 4 px
-// track and the trailing value. The fill is the primary text colour so the
-// level reads at a glance without a knob or a gradient.
+// drawSlider paints a compact level row: mute glyph in the icon column, a
+// simple 6 px track and fill and the trailing value. There is no thumb or
+// gradient, so the level reads at a glance.
 func (m *Menu) drawSlider(canvas *render.Canvas, item Item, card rect, top, rowHeight, rightEdge, scale int32, ascent, descent int, withContent func(color.RGBA) color.RGBA) {
 	percentWidth := m.trailingWidth(item)
 	muteX, trackX, trackWidth := sliderTrackX(m.cardWidth, percentWidth, m.iconColumn, sliderIndent(item))
@@ -2072,15 +2029,12 @@ func (m *Menu) drawSlider(canvas *render.Canvas, item Item, card rect, top, rowH
 	trackY := top + (rowHeight-trackHeight)/2
 	trackColour := theme.MenuDivider
 	canvas.FillSurfaceRect(card.x+trackX*scale, trackY, trackWidth*scale, trackHeight, trackColour)
-	thumbRadius := int32(7) * scale
 	if level > 0 {
 		fillWidth := int32(math.Round(float64(trackWidth*scale) * float64(level) / 100))
 		if fillWidth < scale {
 			fillWidth = scale
 		}
 		canvas.FillRect(card.x+trackX*scale, trackY, fillWidth, trackHeight,
-			withContent(theme.MenuForeground))
-		canvas.FillCircle(card.x+trackX*scale+fillWidth, trackY+trackHeight/2, thumbRadius,
 			withContent(theme.MenuForeground))
 	}
 	if item.Trailing != "" {
@@ -2370,20 +2324,16 @@ func (m *Menu) drawPrompt(canvas *render.Canvas, prompt *promptDraw, card rect, 
 	canvas.DrawStringBold(m.faces, contentX, nameBaseline,
 		fitText(m.faces, prompt.ssid, contentW), withContent(theme.MenuForeground))
 
-	// The 44 px hit row holds a 36 px flat rounded well: the one deliberate
-	// Tide-like exception to the square inner panes, with no border.
+	// The 40 px hit row holds a 36 px square 1 px bordered well: inner
+	// elements are square, like the card and the bar.
 	rowTop := top + fieldOffset*scale
 	fieldHeight := theme.MenuFieldHeight * scale
 	fieldTop := rowTop + (promptFieldRow*scale-fieldHeight)/2
-	radius := theme.MenuFieldRadius * scale
-	if radius > fieldHeight/2 {
-		radius = fieldHeight / 2
+	canvas.FillRect(contentX, fieldTop, contentW, fieldHeight, theme.MenuDivider)
+	if contentW > 2*scale && fieldHeight > 2*scale {
+		canvas.FillSurfaceRect(contentX+scale, fieldTop+scale,
+			contentW-2*scale, fieldHeight-2*scale, theme.MenuElevatedSurface)
 	}
-	if radius > contentW/2 {
-		radius = contentW / 2
-	}
-	canvas.FillSurfaceRoundRectCorners(contentX, fieldTop, contentW, fieldHeight,
-		radius, radius, radius, radius, theme.MenuElevatedSurface)
 
 	fieldBaseline := fieldTop + (fieldHeight+int32(ascent)-int32(descent))/2
 	lock := "\uf023"

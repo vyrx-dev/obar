@@ -53,8 +53,8 @@ func TestWiFiCurrentBlockIsPinnedNotListed(t *testing.T) {
 	if header.Title != "wifi" || !header.Switch {
 		t.Fatalf("header = %+v, want the wifi title and toggle", header)
 	}
-	if !items[0].Pinned || !items[0].Current || items[0].ID != "/ap/1" {
-		t.Fatalf("first row = %+v, want the pinned current block", items[0])
+	if !items[0].Pinned || !items[0].Current || items[0].ID != "/ap/1" || items[0].Suffix != "\uf00c" {
+		t.Fatalf("first row = %+v, want the pinned current block with the shared check", items[0])
 	}
 	activeRows := 0
 	for _, item := range items {

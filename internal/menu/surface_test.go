@@ -31,7 +31,6 @@ func surfaceTestMenu(t *testing.T, alpha float64) *Menu {
 		open:       true,
 		background: theme.MenuBackground,
 	}
-	m.SetCornerRadius(theme.MenuCornerRadius)
 	m.SetSurfaceAlpha(alpha)
 	m.height = m.clampedCardHeightLocked(Header{}, items)
 	m.progress.Store(1000)
@@ -58,7 +57,11 @@ func TestCardSurfaceAlphaAndOpaqueBorder(t *testing.T) {
 		t.Fatalf("top border alpha = %d, want 255 opaque", got)
 	}
 	if got := alphaAt(0, 0); got != 0 {
-		t.Fatalf("rounded corner alpha = %d, want 0", got)
+		t.Fatalf("small-radius corner alpha = %d, want 0", got)
+	}
+	// A 4 px radius covers only the first rows: by y=4 the border is full.
+	if got := alphaAt(0, theme.MenuCornerRadius); got != 0xff {
+		t.Fatalf("corner ink at the shared radius = %d, want the 4 px edge", got)
 	}
 	// The bar-side edge is square and carries the card surface, never a border.
 	if got := alphaAt(0, m.height-1); got != 204 {
@@ -79,6 +82,24 @@ func TestOpaqueCardIsUnchanged(t *testing.T) {
 	}
 	if got := alphaAt(0, 0); got != 0 {
 		t.Fatalf("opaque card corner alpha = %d, want 0", got)
+	}
+}
+
+// TestCardsShareTheSmallOuterRadius: every card uses the one 4 px radius on the
+// screen-facing corners and stays square and attached at the bar. A 14/18 px
+// radius would leave the pixel at (0, 4) transparent.
+func TestCardsShareTheSmallOuterRadius(t *testing.T) {
+	m := surfaceTestMenu(t, theme.SurfaceAlphaOpaque)
+	canvas := drawTestCard(m)
+	alpha := func(x, y int32) byte { return canvas.Pix[y*canvas.Stride+x*4+3] }
+	if got := alpha(0, 0); got != 0 {
+		t.Fatalf("outer corner alpha = %d, want a rounded 4 px edge", got)
+	}
+	if got := alpha(0, theme.MenuCornerRadius); got != 0xff {
+		t.Fatalf("corner ink at y=%d alpha = %d, want the small 4 px radius", theme.MenuCornerRadius, got)
+	}
+	if got := alpha(m.cardWidth-1, m.height-1); got != 0xff {
+		t.Fatalf("bar-side corner alpha = %d, want 255 (flush and square)", got)
 	}
 }
 

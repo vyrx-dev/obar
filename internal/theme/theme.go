@@ -36,7 +36,8 @@ const (
 	BatteryMenuWidth int32 = 180
 	// Shared menu-design tokens (Phase 10.4b). Every card takes its padding,
 	// row heights, icon column, radius and motion from these values, so a
-	// per-menu number is a bug unless it is documented.
+	// per-menu number is a bug unless it is documented. One 4 px radius on
+	// the screen-facing corners, square and flush at the bar.
 	MenuPadding         int32 = 12
 	MenuRowHeight       int32 = 36
 	MenuTextIndent      int32 = 12
@@ -51,18 +52,14 @@ const (
 	// Glyph rows put a 16 px Nerd Font glyph in a 20 px column.
 	MenuIconColumn int32 = 20
 	MenuIconGap    int32 = 10
-	// Every card shares the bar's screen-facing 14 px radius; the media card
-	// keeps its taller 18 px one. All cards stay square on the bar side.
-	MenuCornerRadius int32 = 18
-	// The password field is the one rounded inner element: a 36 px Tide-like
-	// well inside its 44 px hit row, no border.
-	MenuFieldRadius int32 = 12
+	// One small screen-facing radius for every card, media included, so a
+	// card never looks sharp against the wallpaper; the bar-side edge stays
+	// square and flush and every inner element is square.
+	MenuCornerRadius int32 = 4
+	// The password field is a 36 px square 1 px bordered well inside its
+	// 40 px hit row.
 	MenuFieldHeight int32 = 36
 	MenuBorderWidth int32 = 1
-	// Functional tiles sit inset 6 px on the elevated plate with a 12 px
-	// radius: the current network, the selected battery profile.
-	MenuTileInset  int32 = 6
-	MenuTileRadius int32 = 12
 	// A card taller than this scrolls instead of filling the screen.
 	MenuMaxCardHeight int32 = 560
 	// The Wi-Fi card follows Tide's expanded detail proportions: a wide side
@@ -74,7 +71,7 @@ const (
 	// sizes to the application's own menu up to the output height.
 	TrayMenuWidth int32 = 260
 	// The audio card is a roomy two-level list: output, input and apps on the
-	// main page, then a device picker. 440 px gives names, detail, sliders and
+	// main page, then a device picker. 420 px gives names, detail, sliders and
 	// percentages room without a screen-wide panel.
 	VolumeMenuWidth         int32 = 420
 	VolumeMenuMaxHeight     int32 = 640
@@ -87,24 +84,21 @@ const (
 	VolumeAppLevelRowHeight int32 = 28
 	VolumeSectionGap        int32 = MenuSectionGap
 	VolumeInnerGap          int32 = 8
-	// The media card is 460x200: a 96 px cover with the title, artist and
-	// optional album beside it, the seekable progress line and one centred
-	// transport cluster.
-	MediaMenuWidth           int32 = 440
+	// The media card keeps its Phase 10.4 geometry: 460 px wide, a 96 px
+	// cover and the shared 12 px padding, with the 44 px transport row and
+	// 6 px seek track. It shares the same small outer radius as every card.
+	MediaMenuWidth           int32 = 460
 	MediaTrackRow            int32 = 96
 	MediaArtSize             int32 = 96
 	MediaArtGap              int32 = 16
 	MediaPickerBox           int32 = 28
 	MediaMenuProgressRow     int32 = 34
-	MediaMenuTransportRow    int32 = 40
-	MediaProgressTrackHeight int32 = 8
-	MediaTransportBox        int32 = 40
+	MediaMenuTransportRow    int32 = 44
+	MediaProgressTrackHeight int32 = 6
+	MediaTransportBox        int32 = 32
 	MediaTransportGap        int32 = 22
 	MediaTransportClusterCap int32 = 240
-	// The media card is the tallest rounded surface: an 18 px radius on the
-	// screen-facing corners, square on the bar side.
-	MediaCornerRadius int32 = 20
-	// A nested page's back control is one compact icon-only 24 px row at the
+	// A nested page's back control is one compact icon-only 32 px row at the
 	// top-left; the 16 px chevron is centred in it.
 	MenuBackRowHeight int32 = 32
 	// A section label is one 24 px line.
@@ -116,8 +110,8 @@ const (
 	MenuSeparatorHeight int32 = 9
 	// One motion table for every Phase 10 card. The card is always its final
 	// size and slides out from behind the bar; it never grows or scales.
-	// The slider track is 6 px so it stays readable in the 440 px card.
-	MenuSliderTrackHeight int32 = 10
+	// The slider is a simple 6 px track and fill: no thumb, no gradient.
+	MenuSliderTrackHeight int32 = 6
 	MenuPromptRowHeight   int32 = 48
 	// The focused password prompt is a compact sub-card: one name row, one
 	// field, one action row and a reserved error line on the shared rhythm.
@@ -172,8 +166,8 @@ var (
 	MenuCriticalForeground  = color.RGBA{R: 0xb3, G: 0x70, B: 0x70, A: 0xff}
 	MenuScrollThumb         = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
 	MenuHoverBackground     = color.RGBA{R: 0x26, G: 0x29, B: 0x2d, A: 0xff}
-	// Quiet hover brightens the text of an interactive audio row instead of
-	// filling it.
+	// Hovered media controls brighten their glyph; list rows use the hover
+	// fill instead.
 	MenuHoverForeground = color.RGBA{R: 0xf0, G: 0xf0, B: 0xf0, A: 0xff}
 	// The media cover placeholder is a neutral elevated block, never a coloured
 	// random square.

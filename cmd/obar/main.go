@@ -176,6 +176,11 @@ func batteryProfileRows(profiles []string, current string) []menu.Item {
 			Height:  theme.MenuRowHeight,
 			Current: name == current,
 		}
+		if name == current {
+			// The current profile carries the shared check, the same selected
+			// marker as the Wi-Fi current row; there is no persistent band.
+			items[index].Suffix = "\uf00c"
+		}
 	}
 	return items
 }
@@ -796,7 +801,6 @@ func main() {
 				})
 			m.SetWidth(theme.VolumeMenuWidth)
 			m.SetIconColumn(theme.VolumeIconColumn)
-			m.SetQuietHover(true)
 			m.SetMaxHeight(theme.VolumeMenuMaxHeight)
 			applySurfaceAlpha(m)
 			m.SetLevelHandler(func(id string, percent int) { card.setLevel(id, percent) })
@@ -992,7 +996,6 @@ func main() {
 				})
 			m.SetWidth(theme.MediaMenuWidth)
 			m.SetCentered(true)
-			m.SetCornerRadius(theme.MediaCornerRadius)
 			applySurfaceAlpha(m)
 			m.SetSeekHandler(handleMediaSeek)
 			mediaMenus[b] = m
@@ -1275,20 +1278,20 @@ func main() {
 				faces.Large = large
 			}
 		}
-		// The media card sets its track text apart from the bar: a 16 px title,
-		// a 14 px artist/album line and 11 px times. A failed load leaves the
+		// The media card sets its track text apart from the bar: a 13 px title,
+		// a 12 px artist/album line and 10 px times. A failed load leaves the
 		// field nil and the card falls back to the 12 px face.
-		if title, err := render.LoadFace(theme.ModuleFontPattern, float64(16*scale)); err == nil {
+		if title, err := render.LoadFace(theme.ModuleFontPattern, float64(13*scale)); err == nil {
 			faces.Title = title
 		} else {
 			log.Printf("obar: media title font: %v (using 12 px)", err)
 		}
-		if small, err := render.LoadFace(theme.WorkspaceFontPattern, float64(14*scale)); err == nil {
+		if small, err := render.LoadFace(theme.WorkspaceFontPattern, float64(12*scale)); err == nil {
 			faces.Small = small
 		} else {
 			log.Printf("obar: media artist font: %v (using 12 px)", err)
 		}
-		if tiny, err := render.LoadFace(theme.WorkspaceFontPattern, float64(11*scale)); err == nil {
+		if tiny, err := render.LoadFace(theme.WorkspaceFontPattern, float64(10*scale)); err == nil {
 			faces.Tiny = tiny
 		} else {
 			log.Printf("obar: media time font: %v (using 12 px)", err)

@@ -4,9 +4,10 @@ Status: implemented in Phase 10.4b. `internal/theme` carries the Graphite
 tokens, `internal/menu` draws every card on that surface and slides it out of
 the bar, and `internal/bar` holds the one 0.8/1.0 plate alpha with its
 double-click. `AGENTS.md` describes the live values. Two deliberate departures
-from the design text below are recorded at the end ("What shipped"): the outer
-radius is 14 px for every card (18 px for media) with square inner elements, and
-the prompt's compact card is content-height rather than a fixed panel.
+from the design text below are recorded at the end ("What shipped"): every card
+keeps one 4 px outer radius (media included) with a square bar side and square
+inner elements, and the prompt's compact card is content-height rather than a
+fixed panel.
 
 ## Context
 
@@ -282,14 +283,19 @@ changes, in Decision 4.
   `MenuElevatedSurface #222428` is live as the password field and the missing
   cover well. `MenuScrollThumb` stayed `#505050`: on the new plate it reads as a
   thumb without competing with the border.
-- **Corners.** Outer cards are 14 px on the screen-facing corners (media 18 px),
-  square and borderless on the bar side. Inner elements are square by owner
-  direction: rows, hover/selected fills, panes, the password field, sliders and
-  the cover art carry 0 radius and at most a 1 px `#33373C` border. That keeps
-  the antialiasing work on the outer card, which now draws its edge with
-  analytic 8x8 coverage and a one-pixel sampled band; the corner ink area is
-  within 1 % of the analytic rounded rectangle and the corner tests reject a
-  hard 0→255 step.
+- **Corners.** Every card, media included, uses one small 4 px radius on the
+  screen-facing corners and stays square and borderless on the bar side. Inner
+  elements are square by owner direction: rows, panes, the password field and
+  the cover art carry 0 radius and at most a 1 px `#33373C` border. The outer
+  card draws its edge with analytic 8x8 coverage and a one-pixel sampled band;
+  the corner ink area is within 1 % of the analytic rounded rectangle and the
+  corner tests reject a hard 0→255 step.
+- **Highlights.** One rule for every menu: a row fills only on hover. The
+  selected/current row is marked by the shared check/tick, never by a
+  persistent band; the Wi-Fi current connection therefore keeps its inline
+  check, details and power/trash actions on the card surface, and the battery
+  current profile carries the same inline check. The audio level is the simple
+  6 px track and fill with no thumb.
 - **Motion.** The module-origin grow is gone. The card is its final size and
   translates by its own height along the bar-normal axis; the surface edge at
   the bar clips it, so a bottom bar's card rises into place and a top bar's card
@@ -310,15 +316,15 @@ changes, in Decision 4.
   `2*MenuPadding + rows`, and a test asserts that for every card builder, so no
   card can ship with a blank band at one edge.
 - **Nested pages.** Every picker and submenu starts with an icon-only
-  `U+F060` back chevron in a transparent 36 px row; the tray's `‹ Back` text
+  `U+F060` back chevron in a transparent 32 px row; the tray's `‹ Back` text
   row and the audio pickers' `‹ output`/`‹ input` labels were removed. The
   focused password prompt has `cancel` instead of a back control.
-- **Wi-Fi prompt.** The focused prompt is a compact sub-card at the seam, 158 px
-  without an error line and 182 px with it, drawn instead of the list rather
-  than over it: 14 px inset, the network name, a square 1 px bordered field with
-  lock, masked text and a 24 px eye button, then `cancel`/`connect` text actions
-  and the inline error. Behaviour is unchanged: keyboard focus, Enter/Escape,
-  reveal, connecting state and error text.
+- **Wi-Fi prompt.** The focused prompt is a compact sub-card at the seam, 140 px
+  without an error line and 164 px with it, drawn instead of the list rather
+  than over it: 14 px inset, the network name, a 36 px square 1 px bordered field
+  with lock, masked text and a 24 px eye button, then `cancel`/`connect` text
+  actions and the inline error. Behaviour is unchanged: keyboard focus,
+  Enter/Escape, reveal, connecting state and error text.
 - **Wi-Fi saved profiles (regression fix).** `savedWiFiProfiles` read the
   profile settings with `Settings.Connection.GetAll`, which only returns
   `Unsaved`/`Flags`/`Filename`/`VersionId`, so no profile was ever recognized
