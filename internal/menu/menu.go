@@ -623,11 +623,13 @@ const (
 )
 
 func confirmCardHeight() int32 {
-	return 2*confirmPadding + confirmQuestionRow + confirmGap + confirmActionRow
+	// Border + top padding + question + gap + action row. No bottom padding:
+	// the action row ends at the screen-facing edge.
+	return theme.MenuBorderWidth + confirmPadding + confirmQuestionRow + confirmGap + confirmActionRow
 }
 
-// promptCardHeight is the compact password prompt: padding, name, gap, field,
-// gap, actions, padding, plus one error line when the prompt reports a failure.
+// promptCardHeight is the compact password prompt: border, name, gap, field,
+// gap and the action row. It has no bottom padding.
 func promptCardHeight(hasError bool) int32 {
 	height := theme.MenuPromptCompactHeight
 	if hasError {
@@ -2062,7 +2064,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		trackX := card.x + card.w - 4*scale
 		thumbWidth := 2 * scale
 		trackTop := listTop
-		trackBottom := card.y + card.h - theme.MenuPadding*scale
+		trackBottom := card.y + card.h - border
 		trackHeight := trackBottom - trackTop
 		if trackHeight > 0 {
 			canvas.FillRect(trackX, trackTop, thumbWidth, trackHeight, withContent(theme.MenuDivider))
@@ -2080,6 +2082,12 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			}
 			canvas.FillRect(trackX, thumbY, thumbWidth, thumbHeight, withContent(theme.MenuScrollThumb))
 		}
+	}
+	// The last row reaches the screen-facing edge. On a top bar its selected
+	// background must not paint over the 1 px border, so put the border back
+	// after the rows.
+	if border > 0 && position == theme.BarTop {
+		canvas.FillRect(card.x, card.y+card.h-border, card.w, border, theme.MenuDivider)
 	}
 	if state.prompt != nil {
 		fade := promptRatio
@@ -3799,7 +3807,7 @@ func itemToggleGlyph(item Item) rune {
 }
 
 func cardHeight(header Header, items []Item) int32 {
-	height := 2 * theme.MenuPadding
+	height := theme.MenuBorderWidth
 	if header.Title != "" {
 		height += theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
 	}
@@ -3809,8 +3817,36 @@ func cardHeight(header Header, items []Item) int32 {
 	return height
 }
 
+// scrollCardHeight returns the tallest card that ends on a full row and fits
+// the limit. A scrollable card has no dead band below its last visible row.
+func scrollCardHeight(header Header, items []Item, limit int32) int32 {
+	height := theme.MenuBorderWidth
+	if header.Title != "" {
+		height += theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
+	}
+	prefix := pinnedCount(items)
+	for _, item := range items[:prefix] {
+		height += itemHeight(item)
+	}
+	bodyRows := int32(0)
+	for _, item := range items[prefix:] {
+		row := itemHeight(item)
+		if height+row > limit {
+			break
+		}
+		height += row
+		bodyRows++
+	}
+	if bodyRows == 0 && int32(len(items)) > prefix {
+		// Keep at least one body row clickable even on a tiny cap.
+		height += itemHeight(items[prefix])
+	}
+	return height
+}
+
 // clampedCardHeight keeps a long list on screen and caps it at the menu's own
-// maximum; body rows past the cap scroll.
+// maximum; body rows past the cap scroll. A clamped card is sized to its last
+// fully visible row instead of to the arbitrary cap.
 func (m *Menu) clampedCardHeightLocked(header Header, items []Item) int32 {
 	height := cardHeight(header, items)
 	limit := m.maxHeight
@@ -3822,7 +3858,7 @@ func (m *Menu) clampedCardHeightLocked(header Header, items []Item) int32 {
 		}
 	}
 	if height > limit {
-		return limit
+		return scrollCardHeight(header, items, limit)
 	}
 	return height
 }
@@ -3855,7 +3891,7 @@ func scrollIndicatorVisible(header Header, items []Item, cardHeight int32, settl
 
 // bodyVisibleCount is how many scrollable rows fit after the pinned prefix.
 func bodyVisibleCount(header Header, items []Item, height int32) int32 {
-	space := height - theme.MenuPadding
+	space := height - theme.MenuBorderWidth
 	if header.Title != "" {
 		space -= theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
 	}

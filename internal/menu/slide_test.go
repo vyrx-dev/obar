@@ -148,6 +148,44 @@ func TestPromptCardIsOpaqueAndAttached(t *testing.T) {
 	}
 }
 
+// TestLastRowReachesTheScreenFacingEdge: the card is sized to its rows, so a
+// selected last row touches the top or bottom edge. On a top bar the 1 px
+// screen-facing border sits at that edge; on a bottom bar the row is flush.
+func TestLastRowReachesTheScreenFacingEdge(t *testing.T) {
+	items := []Item{{ID: "one", Label: "one", Height: 34, Current: true}}
+	for _, position := range []theme.BarPosition{theme.BarBottom, theme.BarTop} {
+		name := "bottom"
+		if position == theme.BarTop {
+			name = "top"
+		}
+		t.Run(name, func(t *testing.T) {
+			height := cardHeight(Header{}, items)
+			m := slideTestMenu(t, position, 200, height)
+			m.items = items
+			m.hover = -1
+			m.height = height
+			m.publishDrawStateLocked()
+			canvas := drawSlideTest(m, 200, height)
+
+			lastRowEdge := height - 1
+			if position == theme.BarTop {
+				if got := redAt(canvas, 100, lastRowEdge); got != theme.MenuDivider.R {
+					t.Fatalf("screen-facing border = %#x, want the divider", got)
+				}
+				lastRowEdge--
+			}
+			if got := redAt(canvas, 100, lastRowEdge); got != theme.MenuSelectedBackground.R {
+				t.Fatalf("last row edge = %#x, want the selected background", got)
+			}
+			if position == theme.BarBottom {
+				if got := redAt(canvas, 100, 0); got != theme.MenuDivider.R {
+					t.Fatalf("screen-facing top border = %#x, want the divider", got)
+				}
+			}
+		})
+	}
+}
+
 func TestPagePlateTweensWithoutMovingTheContent(t *testing.T) {
 	m := slideTestMenu(t, theme.BarBottom, 200, 120)
 	m.pageW.Store(100)

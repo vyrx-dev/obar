@@ -194,6 +194,8 @@ func (c mediaCard) build(position mediaPosition, art *image.NRGBA, now time.Time
 		NextID:        mediaNextID,
 		Height:        theme.MediaMenuTransportRow,
 	})
+	// The media card is the one card with a small gap after its last control;
+	// a row flush against the screen edge would crowd the transport.
 	items = append(items, menu.Item{ID: "media:gap:bottom", Spacer: true, Height: theme.MediaMenuBottomPadding})
 	return menu.Header{}, items
 }

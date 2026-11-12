@@ -35,7 +35,6 @@ const (
 	// power-saver plus both margins without the old empty right side.
 	BatteryMenuWidth int32 = 180
 	MenuRowHeight    int32 = 28
-	MenuPadding      int32 = 5
 	MenuTextIndent   int32 = 17
 	// A row with a Detail line carries the label above and the detail below.
 	MenuDetailRowHeight int32 = 42
@@ -88,12 +87,11 @@ const (
 	MenuSplitLabelHeight int32 = 18
 	MenuSplitNameHeight  int32 = 28
 	MenuSplitLevelHeight int32 = 26
-	// The media card is 460x200: a 96 px cover with the title, artist and
-	// optional album beside it, the seekable progress line and one centred
-	// transport cluster.
+	// The media card is 460x200: one border, 15 px top padding, the track,
+	// progress and transport rows, and a 10 px bottom gap after transport.
 	MediaMenuWidth           int32 = 460
 	MediaMenuTopPadding      int32 = 15
-	MediaMenuBottomPadding   int32 = 6
+	MediaMenuBottomPadding   int32 = 10
 	MediaTrackRow            int32 = 96
 	MediaArtSize             int32 = 96
 	MediaArtGap              int32 = 16
@@ -114,9 +112,11 @@ const (
 	// first frame and slides out from behind the bar (a top bar slides the
 	// other way); only a page swap tweens the card rectangle.
 	// The slider track is 6 px so it stays readable in the 440 px card.
-	MenuSliderTrackHeight   int32 = 6
-	MenuPromptRowHeight     int32 = 48
-	MenuPromptCompactHeight int32 = 126
+	MenuSliderTrackHeight int32 = 6
+	MenuPromptRowHeight   int32 = 48
+	// Border + name + field + action row; the action row ends at the
+	// screen-facing edge with no bottom padding.
+	MenuPromptCompactHeight int32 = 117
 	MenuPromptErrorExtra    int32 = 18
 	MenuOpenDuration              = 240 * time.Millisecond
 	MenuCloseDuration             = 160 * time.Millisecond

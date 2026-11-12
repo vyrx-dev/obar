@@ -116,6 +116,9 @@ func TestMediaCardRowsCarryTrackAndControls(t *testing.T) {
 	if transport.Height != theme.MediaMenuTransportRow {
 		t.Fatalf("transport height = %d", transport.Height)
 	}
+	if gap := items[4]; !gap.Spacer || gap.Height != theme.MediaMenuBottomPadding {
+		t.Fatalf("media bottom gap = %+v, want %d px", gap, theme.MediaMenuBottomPadding)
+	}
 
 	control.track.Paused, control.track.Playing = false, true
 	_, playing := mediaCard{media: control}.build(position, cover, time.Now())
