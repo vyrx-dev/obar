@@ -16,7 +16,7 @@ import (
 const (
 	cpuIcon          rune = '\U000F061A'
 	memoryIcon       rune = '\U000F035B'
-	diskIcon         rune = '\U0000F1C0'
+	diskIcon         rune = '\U000F01BC'
 	wifiStrength0    rune = '\U000F092F'
 	wifiStrength1    rune = '\U000F091F'
 	wifiStrength2    rune = '\U000F0922'
@@ -29,10 +29,9 @@ const (
 	volumeHighIcon   rune = '\U0000F028'
 	volumeMuteIcon   rune = '\U000F075F'
 
-	// iconFieldWidth is the 14 px icon box, followed by a 4 px gap and the
-	// value. Modules with no value stop after the box.
-	iconFieldWidth int32 = theme.ModuleIconBox
-	iconValueGap   int32 = 4
+	// iconValueGap is measured from the icon's ink edge, not from a fixed box,
+	// so every glyph keeps the same visible gap to its value.
+	iconValueGap int32 = 4
 )
 
 // missingIconOnce keeps a missing glyph to one log line per codepoint.
@@ -81,31 +80,21 @@ func drawRightAlignedModule(canvas *render.Canvas, faces *render.FaceSet, scale,
 	return x, x + width
 }
 
-// drawRightAlignedIconModule draws a module's glyph in the 14 px icon box and,
-// when value is not empty, its 4 px gap and the 12 px value. Icon and value
-// share the text baseline; the icon ink is centred in its box so every state
-// glyph has the same optical column.
+// drawRightAlignedIconModule draws a module's 13 px icon and, when value is not
+// empty, a 4 px gap and the 12 px value. The value gap and the 14 px module gap
+// are measured from the icon's ink, not from a fixed box, so glyphs with
+// different advances keep the same visible spacing. The icon ink is centred
+// against the value's ink band, or in the bar for an icon-only module.
 func drawRightAlignedIconModule(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32, icon rune, value string, foreground color.RGBA) (int32, int32) {
 	if faces == nil {
 		return 0, 0
 	}
-	box := iconFieldWidth * scale
-	return drawRightAlignedIconValue(canvas, faces, scale, nextLeft, box, func(x, baseline int32) {
-		penX := x
-		if bounds, ok := faces.IconBounds(icon); ok {
-			penX = x + (box-int32(bounds.Dx()))/2 - int32(bounds.Min.X)
-		}
-		canvas.DrawStringIcon(faces, penX, baseline, string(icon), foreground)
-	}, value, foreground)
-}
-
-// drawRightAlignedIconValue right-aligns a custom icon box and its optional
-// value, with the 4 px value gap and the module gap.
-func drawRightAlignedIconValue(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft, fieldWidth int32, drawIcon func(x, baseline int32), value string, foreground color.RGBA) (int32, int32) {
-	if faces == nil {
+	bounds, ok := faces.IconBounds(icon)
+	if !ok {
 		return 0, 0
 	}
-	width := fieldWidth
+	inkWidth := int32(bounds.Dx())
+	width := inkWidth
 	if value != "" {
 		width += iconValueGap*scale + int32(faces.MeasureStringBold(value))
 	}
@@ -115,9 +104,16 @@ func drawRightAlignedIconValue(canvas *render.Canvas, faces *render.FaceSet, sca
 		x = 0
 	}
 	baseline := textBaseline(canvas, faces, "0", scale)
-	drawIcon(x, baseline)
+	center := canvas.H / 2
 	if value != "" {
-		canvas.DrawStringBold(faces, x+fieldWidth+iconValueGap*scale, baseline, value, foreground)
+		if minY, maxY, ok := faces.InkExtent("0"); ok {
+			center = baseline + int32(minY+maxY)/2
+		}
+	}
+	iconBaseline := center - int32(bounds.Min.Y+bounds.Max.Y)/2
+	canvas.DrawStringIcon(faces, x-int32(bounds.Min.X), iconBaseline, string(icon), foreground)
+	if value != "" {
+		canvas.DrawStringBold(faces, x+inkWidth+iconValueGap*scale, baseline, value, foreground)
 	}
 	return x, x + width
 }

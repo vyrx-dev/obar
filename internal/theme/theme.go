@@ -13,10 +13,8 @@ const (
 	// One pixel over the reference Waybar's 11 px: an owner-requested
 	// readability bump, still inside the same 28 px bar.
 	FontSize = 12
-	// Module glyphs use a 13 px icon face in a 14 px box so cpu, memory, disk,
-	// wifi, volume and battery share one optical size. Values stay 12 px.
-	ModuleIconSize       = 13
-	ModuleIconBox  int32 = 14
+	// Module glyphs use one 13 px icon face. Values stay 12 px.
+	ModuleIconSize = 13
 
 	// CSS weight 400 for workspaces; 600 for the right-side modules.
 	WorkspaceFontPattern = "Inter:weight=regular"

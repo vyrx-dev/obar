@@ -360,8 +360,8 @@ background keeps its Phase 12 wallpaper trigger. Add six separate per-module hit
 boxes so the trigger cannot leak into the rest of the right chain.
 
 The glyphs are live through the existing CaskaydiaCove Nerd Font icon face at
-13 px in a 14 px box: cpu `U+F061A` + value, memory `U+F035B` + value, disk
-`U+F1C0` + value; wifi uses Omarchy's MDI five-step
+13 px with ink-based gaps: cpu `U+F061A` + value, memory `U+F035B` + value,
+disk `U+F01BC` + value; wifi uses Omarchy's MDI five-step
 `U+F092F`/`U+F091F`/`U+F0922`/`U+F0925`/`U+F0928` at 60/50/40/15, restricted
 `U+F0929` and off `U+F092E`; volume uses FA `U+F026`/`U+F027`/`U+F028` at
 0-32/33-65/66-100 with mute `U+F075F`; battery uses Omarchy's ten-step

@@ -95,6 +95,15 @@ func hasInkColor(canvas *render.Canvas, x0, x1 int32, want color.RGBA) bool {
 	return false
 }
 
+func iconInkWidth(t *testing.T, faces *render.FaceSet, icon rune) int32 {
+	t.Helper()
+	bounds, ok := faces.IconBounds(icon)
+	if !ok {
+		t.Fatalf("no ink bounds for %U", icon)
+	}
+	return int32(bounds.Dx())
+}
+
 func allOmarchyIcons() []rune {
 	icons := []rune{
 		cpuIcon, memoryIcon, diskIcon,
@@ -145,7 +154,6 @@ func TestIconModulesKeepTheirValues(t *testing.T) {
 func TestIconModuleWidthAndGap(t *testing.T) {
 	faces := iconFaces(t)
 	nextLeft := int32(1900)
-	iconWidth := theme.ModuleIconBox
 
 	assertBox := func(t *testing.T, name string, left, right, wantWidth int32) {
 		t.Helper()
@@ -160,26 +168,26 @@ func TestIconModuleWidthAndGap(t *testing.T) {
 	t.Run("cpu icon and value", func(t *testing.T) {
 		canvas := newIconCanvas()
 		left, right := DrawCPU(canvas, faces, 1, nextLeft, 12, true)
-		wantWidth := iconWidth + iconValueGap + int32(faces.MeasureStringBold("12%"))
+		wantWidth := iconInkWidth(t, faces, cpuIcon) + iconValueGap + int32(faces.MeasureStringBold("12%"))
 		assertBox(t, "cpu", left, right, wantWidth)
 	})
 
 	t.Run("wifi icon only", func(t *testing.T) {
 		canvas := newIconCanvas()
 		left, right := DrawWiFi(canvas, faces, 1, nextLeft, "wifi home", 76, true, false, true, 4)
-		assertBox(t, "wifi", left, right, iconWidth)
+		assertBox(t, "wifi", left, right, iconInkWidth(t, faces, wifiStrength4))
 	})
 
 	t.Run("volume icon only", func(t *testing.T) {
 		canvas := newIconCanvas()
 		left, right := DrawVolume(canvas, faces, 1, nextLeft, 85, false, true)
-		assertBox(t, "volume", left, right, iconWidth)
+		assertBox(t, "volume", left, right, iconInkWidth(t, faces, volumeHighIcon))
 	})
 
 	t.Run("battery icon only", func(t *testing.T) {
 		canvas := newIconCanvas()
 		left, right := DrawBattery(canvas, faces, 1, nextLeft, 79, 2, true)
-		assertBox(t, "battery", left, right, iconWidth)
+		assertBox(t, "battery", left, right, iconInkWidth(t, faces, batteryIconFor(79, 2)))
 	})
 }
 
@@ -187,7 +195,7 @@ func TestIconAndValueShareABaseline(t *testing.T) {
 	faces := iconFaces(t)
 	canvas := newIconCanvas()
 	left, _ := DrawCPU(canvas, faces, 1, 1900, 12, true)
-	iconWidth := theme.ModuleIconBox
+	iconWidth := iconInkWidth(t, faces, cpuIcon)
 
 	iconMinX, iconMinY, iconMaxX, iconMaxY, ok := inkBounds(canvas, left, left+iconWidth)
 	if !ok {
@@ -201,6 +209,11 @@ func TestIconAndValueShareABaseline(t *testing.T) {
 		iconMinX, iconMaxX, iconMinY, iconMaxY, valueMinX, valueMaxX, valueMinY, valueMaxY)
 	if iconMinY > valueMaxY || valueMinY > iconMaxY {
 		t.Fatalf("icon ink rows %d..%d and value ink rows %d..%d do not overlap", iconMinY, iconMaxY, valueMinY, valueMaxY)
+	}
+	iconCenter := iconMinY + (iconMaxY-iconMinY)/2
+	valueCenter := valueMinY + (valueMaxY-valueMinY)/2
+	if diff := iconCenter - valueCenter; diff < -1 || diff > 1 {
+		t.Fatalf("icon ink centre %d and value ink centre %d differ by more than 1 px", iconCenter, valueCenter)
 	}
 	if gap := valueMinX - iconMaxX - 1; gap < iconValueGap {
 		t.Fatalf("ink gap between icon and value = %d, want at least %d px", gap, iconValueGap)
@@ -242,8 +255,9 @@ func TestWiFiStateGlyphs(t *testing.T) {
 		canvas := newIconCanvas()
 		left, right := DrawWiFi(canvas, faces, 1, 1900, "wifi home", tt.strength, tt.hasStrength,
 			tt.disconnected, true, tt.connectivity)
-		if width := right - left; width != theme.ModuleIconBox {
-			t.Fatalf("%s: wifi width = %d, want %d", tt.name, width, theme.ModuleIconBox)
+		wantWidth := iconInkWidth(t, faces, tt.want)
+		if width := right - left; width != wantWidth {
+			t.Fatalf("%s: wifi width = %d, want %d", tt.name, width, wantWidth)
 		}
 		if _, _, _, _, ok := inkBounds(canvas, left, right); !ok {
 			t.Fatalf("%s: wifi drew no glyph", tt.name)
@@ -289,8 +303,9 @@ func TestVolumeStateGlyphs(t *testing.T) {
 		}
 		canvas := newIconCanvas()
 		left, right := DrawVolume(canvas, faces, 1, 1900, tt.percentage, tt.muted, true)
-		if width := right - left; width != theme.ModuleIconBox {
-			t.Fatalf("%s: volume width = %d, want %d", tt.name, width, theme.ModuleIconBox)
+		wantWidth := iconInkWidth(t, faces, tt.want)
+		if width := right - left; width != wantWidth {
+			t.Fatalf("%s: volume width = %d, want %d", tt.name, width, wantWidth)
 		}
 		if !hasInkColor(canvas, left, right, theme.VolumeForeground) {
 			t.Fatalf("%s: volume did not use the normal colour", tt.name)
@@ -339,8 +354,9 @@ func TestBatteryIconMapping(t *testing.T) {
 	for _, tt := range tests[:len(tests)-1] {
 		canvas := newIconCanvas()
 		left, right := DrawBattery(canvas, faces, 1, 1900, tt.percentage, tt.state, true)
-		if width := right - left; width != theme.ModuleIconBox {
-			t.Fatalf("%s: battery width = %d, want %d", tt.name, width, theme.ModuleIconBox)
+		wantWidth := iconInkWidth(t, faces, tt.want)
+		if width := right - left; width != wantWidth {
+			t.Fatalf("%s: battery width = %d, want %d", tt.name, width, wantWidth)
 		}
 		if _, _, _, _, ok := inkBounds(canvas, left, right); !ok {
 			t.Fatalf("%s: battery drew no glyph", tt.name)
@@ -486,6 +502,41 @@ func TestMissingIconLogsOnce(t *testing.T) {
 	lines := strings.Count(output.String(), "missing from the icon font")
 	if lines != 1 {
 		t.Fatalf("logged %d lines for one missing glyph, want 1: %q", lines, output.String())
+	}
+}
+
+func TestValueGapsAreConsistent(t *testing.T) {
+	faces := iconFaces(t)
+	tests := []struct {
+		name string
+		icon rune
+		draw func(*render.Canvas) (int32, int32)
+	}{
+		{"cpu", cpuIcon, func(c *render.Canvas) (int32, int32) { return DrawCPU(c, faces, 1, 1900, 12, true) }},
+		{"memory", memoryIcon, func(c *render.Canvas) (int32, int32) { return DrawMemory(c, faces, 1, 1900, 5.8, true) }},
+		{"disk", diskIcon, func(c *render.Canvas) (int32, int32) { return DrawDisk(c, faces, 1, 1900, 68, true) }},
+	}
+	for _, tt := range tests {
+		canvas := newIconCanvas()
+		left, _ := tt.draw(canvas)
+		inkWidth := iconInkWidth(t, faces, tt.icon)
+		_, iconMinY, iconMaxX, iconMaxY, ok := inkBounds(canvas, left, left+inkWidth)
+		if !ok {
+			t.Fatalf("%s: no icon ink", tt.name)
+		}
+		valueMinX, valueMinY, _, valueMaxY, ok := inkBounds(canvas, left+inkWidth+iconValueGap, left+inkWidth+iconValueGap+80)
+		if !ok {
+			t.Fatalf("%s: no value ink", tt.name)
+		}
+		gap := valueMinX - iconMaxX - 1
+		if gap < 3 || gap > 5 {
+			t.Fatalf("%s: value ink gap = %d px, want 3-5", tt.name, gap)
+		}
+		iconCenter := iconMinY + (iconMaxY-iconMinY)/2
+		valueCenter := valueMinY + (valueMaxY-valueMinY)/2
+		if diff := iconCenter - valueCenter; diff < -1 || diff > 1 {
+			t.Fatalf("%s: icon ink centre %d and value ink centre %d differ by more than 1 px", tt.name, iconCenter, valueCenter)
+		}
 	}
 }
 
