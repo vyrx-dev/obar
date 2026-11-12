@@ -192,9 +192,9 @@ func volumeMainRows(devices audio.Devices, streams audio.StreamList, position th
 // placements.
 func volumeInsets(position theme.BarPosition) (top, bottom int32) {
 	if position == theme.BarTop {
-		return theme.VolumeBarSideInset - theme.MenuBorderWidth, theme.VolumeScreenSideInset
+		return theme.MenuBarSideInset - theme.MenuBorderWidth, theme.MenuScreenSideInset
 	}
-	return theme.VolumeScreenSideInset - theme.MenuBorderWidth, theme.VolumeBarSideInset
+	return theme.MenuScreenSideInset - theme.MenuBorderWidth, theme.MenuBarSideInset
 }
 
 func pinned(item menu.Item) menu.Item {
@@ -265,10 +265,10 @@ func volumeStreamRows(streams audio.StreamList, scale int32, faces *render.FaceS
 	return items
 }
 
-// volumeAppPanelRows wraps the app list in one full-width square box: 12 px of
+// volumeAppPanelRows wraps the app list in one full-width square box: 8 px of
 // top padding, the apps label and the app rows share the panel id, and the
 // first row carries the box height so the background is drawn once. The box
-// ends on its last row; the card's bar-side inset follows it.
+// ends on its last row; the card's bar-side gap follows it.
 func volumeAppPanelRows(streams audio.StreamList, scale int32, faces *render.FaceSet) []menu.Item {
 	rows := volumeStreamRows(streams, scale, faces)
 	top := menu.Item{ID: "apps:panel:top", Spacer: true, Height: theme.MenuPanelPadY, Panel: "apps", StartsPanel: true}

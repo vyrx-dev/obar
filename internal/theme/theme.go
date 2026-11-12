@@ -79,19 +79,21 @@ const (
 	VolumeAppLevelRowHeight int32 = 24
 	VolumeSectionGap        int32 = 8
 	VolumeInnerGap          int32 = 8
-	// The audio card keeps 10 px of clear surface on the bar-attached side and
-	// 8 px on the other three: left, right and the screen-facing edge. That
-	// 8 px includes the screen-facing 1 px divider, so the content spacer is
-	// one pixel smaller there. A bottom bar puts the 10 px below the app box
-	// and the 8 px above the device boxes; a top bar mirrors that. Only the
-	// content is inset, not the card itself, which stays attached to the bar.
-	VolumeBarSideInset    int32 = 10
-	VolumeScreenSideInset int32 = 8
+	// Every card keeps a clear 10 px band on its bar-attached side and 8 px on
+	// the other three: left, right and the screen-facing edge. The audio card's
+	// boxes use the 8 px side inset directly and the bar-side band as their
+	// content offset; the list cards use the audio card's band as a plain
+	// spacer at the seam. The screen-facing 1 px divider counts inside the
+	// 8 px, so a spacer on that side is one pixel smaller. Only the content is
+	// inset, never the card itself, which stays attached to the bar.
+	MenuBarSideInset    int32 = 10
+	MenuScreenSideInset int32 = 8
 	// The audio card groups its rows in soft square boxes: #202020 on the
 	// #121212 card, an 8 px inset from the card's left and right edges, an 8 px
 	// gap between the boxes and 8 px of padding inside them. No corner radius
 	// and no 1 px frame; the padding keeps the content on the card text line.
 	MenuPanelGap         int32 = 8
+	MenuPanelPadX        int32 = 8
 	MenuPanelPadY        int32 = 8
 	MenuPanelInset       int32 = 8
 	MenuSplitLabelHeight int32 = 18

@@ -259,7 +259,7 @@ func TestConfirmIsOpaqueAndReportsItsActions(t *testing.T) {
 	m.publishDrawStateLocked()
 	canvas := drawSlideTest(m, 200, 300)
 
-	top := int32(300 - confirmCardHeight())
+	top := int32(300 - m.confirmCardHeight())
 	if got := alphaAt(canvas, 5, top+40); got != 0xff {
 		t.Fatalf("confirmation surface alpha = %d, want opaque", got)
 	}

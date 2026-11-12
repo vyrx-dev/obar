@@ -61,19 +61,19 @@ func TestBoxInsetAndGapsFollowTheBarSideRule(t *testing.T) {
 	// The boxes sit 8 px from the other three sides, are 8 px apart and pad
 	// their content 8 px; only the bar-attached side takes a slightly larger
 	// 10 px.
-	if theme.MenuPanelInset != theme.VolumeScreenSideInset {
+	if theme.MenuPanelInset != theme.MenuScreenSideInset {
 		t.Fatalf("box outer inset = %d, screen inset = %d, want the same",
-			theme.MenuPanelInset, theme.VolumeScreenSideInset)
+			theme.MenuPanelInset, theme.MenuScreenSideInset)
 	}
-	if theme.VolumeScreenSideInset != 8 || theme.VolumeBarSideInset != 10 {
+	if theme.MenuScreenSideInset != 8 || theme.MenuBarSideInset != 10 {
 		t.Fatalf("insets = %d elsewhere / %d bar side, want 8/10",
-			theme.VolumeScreenSideInset, theme.VolumeBarSideInset)
+			theme.MenuScreenSideInset, theme.MenuBarSideInset)
 	}
 	if theme.MenuPanelGap != 8 {
 		t.Fatalf("box gap = %d, want 8", theme.MenuPanelGap)
 	}
-	if theme.MenuPanelPadY != 8 {
-		t.Fatalf("box padding = %d, want 8", theme.MenuPanelPadY)
+	if theme.MenuPanelPadY != 8 || theme.MenuPanelPadX != 8 {
+		t.Fatalf("box padding = %d/%d, want 8/8", theme.MenuPanelPadY, theme.MenuPanelPadX)
 	}
 	cardWidth := theme.VolumeMenuWidth
 	left := int32(theme.MenuPanelInset)
@@ -85,6 +85,9 @@ func TestBoxInsetAndGapsFollowTheBarSideRule(t *testing.T) {
 	if content := splitColumnX(cardWidth, 0); content != theme.MenuTextIndent {
 		t.Fatalf("boxed content x = %d, card text indent = %d, want the same",
 			content, theme.MenuTextIndent)
+	}
+	if width := splitColumnWidth(cardWidth); width != splitPanelWidth(cardWidth)-2*8 {
+		t.Fatalf("boxed content width = %d, want the panel less 8 px each side", width)
 	}
 }
 

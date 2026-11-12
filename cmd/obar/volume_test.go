@@ -164,8 +164,8 @@ func TestVolumeMainPageGroupsTheDeviceAndAppBoxes(t *testing.T) {
 		t.Fatalf("app box should end on its last row: %+v", items[len(items)-2])
 	}
 	bottom := items[len(items)-1]
-	if !bottom.Spacer || bottom.Height != theme.VolumeBarSideInset || bottom.Pinned || bottom.Panel != "" {
-		t.Fatalf("bottom gap = %+v, want a %d px unpinned card gap", bottom, theme.VolumeBarSideInset)
+	if !bottom.Spacer || bottom.Height != theme.MenuBarSideInset || bottom.Pinned || bottom.Panel != "" {
+		t.Fatalf("bottom gap = %+v, want a %d px unpinned card gap", bottom, theme.MenuBarSideInset)
 	}
 	if len(items) != 8 {
 		t.Fatalf("main rows = %d: %+v", len(items), items)
@@ -182,7 +182,7 @@ func TestVolumeContentInsetFollowsTheBarSide(t *testing.T) {
 	// in the gap.
 	card, _ := testCard()
 	border := theme.MenuBorderWidth
-	screen := theme.VolumeScreenSideInset - border
+	screen := theme.MenuScreenSideInset - border
 	for _, test := range []struct {
 		name     string
 		position theme.BarPosition
@@ -191,8 +191,8 @@ func TestVolumeContentInsetFollowsTheBarSide(t *testing.T) {
 		outerTop int32
 		outerBot int32
 	}{
-		{"bottom bar", theme.BarBottom, screen, theme.VolumeBarSideInset, screen + border, theme.VolumeBarSideInset},
-		{"top bar", theme.BarTop, theme.VolumeBarSideInset - border, theme.VolumeScreenSideInset, theme.VolumeBarSideInset, theme.VolumeScreenSideInset},
+		{"bottom bar", theme.BarBottom, screen, theme.MenuBarSideInset, screen + border, theme.MenuBarSideInset},
+		{"top bar", theme.BarTop, theme.MenuBarSideInset - border, theme.MenuScreenSideInset, theme.MenuBarSideInset, theme.MenuScreenSideInset},
 	} {
 		_, items := card.build(volumeMainPage, test.position, 1, nil)
 		pad := items[0]
@@ -241,7 +241,7 @@ func TestVolumeAppEmptyAndUnavailable(t *testing.T) {
 	if items[5].Label != "no apps playing" || !items[5].Disabled || items[5].Panel != "apps" {
 		t.Fatalf("empty apps row = %+v", items[5])
 	}
-	if items[len(items)-1].Height != theme.VolumeBarSideInset {
+	if items[len(items)-1].Height != theme.MenuBarSideInset {
 		t.Fatalf("empty app list lost its bottom gap: %+v", items)
 	}
 	sink.streams = audio.StreamList{Attempted: true}

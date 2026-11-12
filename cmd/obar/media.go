@@ -135,7 +135,7 @@ type mediaCard struct {
 	media mediaControl
 }
 
-func (c mediaCard) build(position mediaPosition, art *image.NRGBA, now time.Time) (menu.Header, []menu.Item) {
+func (c mediaCard) build(position mediaPosition, barSide theme.BarPosition, art *image.NRGBA, now time.Time) (menu.Header, []menu.Item) {
 	track, ok := c.media.NowPlaying()
 	if !ok {
 		return menu.Header{}, []menu.Item{{
@@ -152,8 +152,17 @@ func (c mediaCard) build(position mediaPosition, art *image.NRGBA, now time.Time
 		title = artists
 		artists = ""
 	}
+	// The 15 px top padding belongs to the screen-facing edge; on a top bar the
+	// card hangs below the bar, so its bar-side edge takes the same 10 px band
+	// as every other card. The 10 px gap after the transport row stays on the
+	// bar-attached side of a bottom bar and on the screen-facing side of a top
+	// bar, the media card's documented exception.
+	topGap := theme.MediaMenuTopPadding
+	if barSide == theme.BarTop {
+		topGap = theme.MenuBarSideInset - theme.MenuBorderWidth
+	}
 	items := []menu.Item{
-		{ID: "media:gap:top", Spacer: true, Height: theme.MediaMenuTopPadding},
+		{ID: "media:gap:top", Spacer: true, Height: topGap},
 		{
 			ID:         mediaTitleID,
 			Track:      true,
