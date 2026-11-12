@@ -626,6 +626,16 @@ func confirmCardHeight() int32 {
 	return 2*confirmPadding + confirmQuestionRow + confirmGap + confirmActionRow
 }
 
+// promptCardHeight is the compact password prompt: padding, name, gap, field,
+// gap, actions, padding, plus one error line when the prompt reports a failure.
+func promptCardHeight(hasError bool) int32 {
+	height := theme.MenuPromptCompactHeight
+	if hasError {
+		height += theme.MenuPromptErrorExtra
+	}
+	return height
+}
+
 // CancelPrompt closes the password prompt without closing the card.
 
 func (m *Menu) CancelPrompt() {
@@ -1098,11 +1108,11 @@ func (m *Menu) catcherPress(x, y int32, button uint32) bool {
 	if m.prompt != nil {
 		cardTop := int32(theme.BarHeight)
 		if m.placement.Position == theme.BarBottom {
-			cardTop = screenHeight - theme.BarHeight - theme.MenuPromptCompactHeight
+			cardTop = screenHeight - theme.BarHeight - promptCardHeight(m.prompt != nil && m.prompt.error != "")
 		}
 		localX := x - m.popupX
 		localY := y - cardTop
-		inside := localX >= 0 && localX < m.cardWidth && localY >= 0 && localY < theme.MenuPromptCompactHeight
+		inside := localX >= 0 && localX < m.cardWidth && localY >= 0 && localY < promptCardHeight(m.prompt != nil && m.prompt.error != "")
 		if inside {
 			if button == wl.BtnLeft {
 				m.mu.Unlock()
@@ -1578,7 +1588,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		// seam. They ride the same slide, so a list-height card never appears
 		// behind them.
 		promptRatio = m.promptProgressValue()
-		promptHeight := theme.MenuPromptCompactHeight * scale
+		promptHeight := promptCardHeight(state.prompt != nil && state.prompt.error != "") * scale
 		if state.confirm != nil {
 			promptHeight = confirmCardHeight() * scale
 		}
@@ -2100,9 +2110,6 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			return col
 		}
 		promptTop := card.y + border
-		if header.Title != "" {
-			promptTop += theme.MenuTitleHeight*scale + border + theme.MenuHeaderGap*scale
-		}
 		m.drawPrompt(canvas, state.prompt, card, contentX, contentW, rightEdge, promptTop, scale, ascent, descent, withPrompt)
 	}
 	if state.confirm != nil {
@@ -2403,15 +2410,19 @@ func (m *Menu) drawSlider(canvas *render.Canvas, item Item, card rect, top, rowH
 	if item.Box {
 		trackColour = theme.MenuDivider
 	}
-	canvas.FillRect(card.x+trackX*scale, trackY, trackWidth*scale, trackHeight,
-		withContent(trackColour))
+	radius := 2 * scale
+	if radius > trackHeight/2 {
+		radius = trackHeight / 2
+	}
+	canvas.FillRoundRectCorners(card.x+trackX*scale, trackY, trackWidth*scale, trackHeight,
+		radius, radius, radius, radius, withContent(trackColour))
 	if level > 0 {
 		fillWidth := int32(math.Round(float64(trackWidth*scale) * float64(level) / 100))
 		if fillWidth < scale {
 			fillWidth = scale
 		}
-		canvas.FillRect(card.x+trackX*scale, trackY, fillWidth, trackHeight,
-			withContent(theme.MenuForeground))
+		canvas.FillRoundRectCorners(card.x+trackX*scale, trackY, fillWidth, trackHeight,
+			radius, radius, radius, radius, withContent(theme.MenuForeground))
 	}
 	if item.Trailing != "" {
 		width := int32(m.faces.MeasureStringBold(item.Trailing))
@@ -2634,9 +2645,9 @@ func (m *Menu) drawPrompt(canvas *render.Canvas, prompt *promptDraw, card rect, 
 	if prompt == nil {
 		return
 	}
-	canvas.DrawStringBold(m.faces, contentX, top+18*scale, fitText(m.faces, prompt.ssid, contentW), withContent(theme.MenuForeground))
-	fieldTop := top + 32*scale
-	fieldHeight := 32 * scale
+	canvas.DrawStringBold(m.faces, contentX, top+14*scale+int32(ascent), fitText(m.faces, prompt.ssid, contentW), withContent(theme.MenuForeground))
+	fieldTop := top + 44*scale
+	fieldHeight := 36 * scale
 	canvas.FillRect(contentX, fieldTop, contentW, fieldHeight, withContent(theme.MenuDivider))
 	canvas.FillRect(contentX+scale, fieldTop+scale, contentW-2*scale, fieldHeight-2*scale, withContent(theme.BarBackground))
 	lockX := contentX + 10*scale
@@ -2670,7 +2681,7 @@ func (m *Menu) drawPrompt(canvas *render.Canvas, prompt *promptDraw, card rect, 
 		canvas.DrawString(m.faces, eyeX, eyeBase, eye, withContent(theme.MenuSecondaryForeground))
 	}
 	if prompt.error != "" {
-		canvas.DrawStringBold(m.faces, contentX, fieldTop+fieldHeight+14*scale, fitText(m.faces, prompt.error, contentW), withContent(theme.MenuCriticalForeground))
+		canvas.DrawStringBold(m.faces, contentX, fieldTop+fieldHeight+12*scale+int32(ascent), fitText(m.faces, prompt.error, contentW), withContent(theme.MenuCriticalForeground))
 	}
 	if prompt.connecting {
 		label := "connecting…"
@@ -2678,7 +2689,10 @@ func (m *Menu) drawPrompt(canvas *render.Canvas, prompt *promptDraw, card rect, 
 		canvas.DrawStringBold(m.faces, rightEdge-width, fieldTop+fieldHeight+18*scale, label, withContent(theme.MenuSecondaryForeground))
 		return
 	}
-	actionBaseline := fieldTop + fieldHeight + 18*scale
+	actionBaseline := fieldTop + fieldHeight + 12*scale + int32(ascent)
+	if prompt.error != "" {
+		actionBaseline += theme.MenuPromptErrorExtra * scale
+	}
 	connect := "connect"
 	connectWidth := int32(m.faces.MeasureStringBold(connect))
 	connectX := rightEdge - connectWidth
@@ -3315,14 +3329,18 @@ func (m *Menu) promptActionAtLocked(x, y int32) string {
 	}
 	promptTop := int32(0)
 	if m.placement.Position == theme.BarBottom {
-		promptTop = m.height - theme.MenuPromptCompactHeight
+		promptTop = m.height - promptCardHeight(m.prompt != nil && m.prompt.error != "")
 	}
-	fieldTop := promptTop + 41 + 32
-	fieldHeight := int32(32)
+	fieldTop := promptTop + 44
+	fieldHeight := int32(36)
 	if x >= m.cardWidth-theme.MenuTextIndent-24 && x <= m.cardWidth-theme.MenuTextIndent && y >= fieldTop && y < fieldTop+fieldHeight {
 		return "prompt:reveal"
 	}
-	if y < promptTop+80 || y > promptTop+180 {
+	actionTop := promptTop + 44 + 36 + 12
+	if m.prompt.error != "" {
+		actionTop += theme.MenuPromptErrorExtra
+	}
+	if y < actionTop-4 || y >= actionTop+24 {
 		return ""
 	}
 	connectWidth := int32(m.faces.MeasureStringBold("connect")) / m.scale
@@ -3658,9 +3676,9 @@ func (m *Menu) promptContainsLocked(x, y int32) bool {
 	}
 	top := int32(0)
 	if m.placement.Position == theme.BarBottom {
-		top = m.height - theme.MenuPromptCompactHeight
+		top = m.height - promptCardHeight(m.prompt != nil && m.prompt.error != "")
 	}
-	return x >= 0 && x < m.cardWidth && y >= top && y < top+theme.MenuPromptCompactHeight
+	return x >= 0 && x < m.cardWidth && y >= top && y < top+promptCardHeight(m.prompt != nil && m.prompt.error != "")
 }
 
 func (m *Menu) handleKey(event wl.KeyEvent) {

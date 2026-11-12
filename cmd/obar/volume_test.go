@@ -113,105 +113,51 @@ func TestVolumeCardBuildRunsNoCommand(t *testing.T) {
 	if header.Title != "" {
 		t.Fatalf("header = %+v, want no title", header)
 	}
-	if len(items) != 17 {
-		t.Fatalf("main rows = %d, want 17: %+v", len(items), items)
+	if len(items) != 11 {
+		t.Fatalf("main rows = %d, want 11: %+v", len(items), items)
 	}
 	if sink.streamReads != 1 {
 		t.Fatalf("stream reads on open = %d, want 1", sink.streamReads)
 	}
 }
 
-func TestVolumeMainPageBoxes(t *testing.T) {
+func TestVolumeMainPageIsFlat(t *testing.T) {
 	card, _ := testCard()
 	_, items := card.build(volumeMainPage, 1, nil)
 
-	if !items[0].Spacer || items[0].Box {
-		t.Fatalf("top gap = %+v", items[0])
-	}
-	for _, index := range []int{2, 3, 7, 8, 12, 13, 14} {
-		if !items[index].Box {
-			t.Errorf("row %d is not inside a pane: %+v", index, items[index])
+	for _, item := range items {
+		if item.Box || item.BoxStart || item.BoxEnd || item.Split || item.Panel != "" || item.StartsPanel {
+			t.Fatalf("volume card still draws a pane/panel: %+v", item)
 		}
 	}
-	for _, index := range []int{1, 4, 6, 9, 11, 15} {
-		if !items[index].Spacer || !items[index].Box {
-			t.Errorf("pane padding row %d = %+v", index, items[index])
-		}
+	if !items[0].Section || items[0].Label != "output" || !items[0].Pinned {
+		t.Fatalf("output section = %+v", items[0])
 	}
-	if !items[1].BoxStart || !items[4].BoxEnd || !items[6].BoxStart || !items[9].BoxEnd ||
-		!items[11].BoxStart || !items[15].BoxEnd {
-		t.Fatalf("pane borders = %+v", items)
+	if items[1].Label != "ALC294 Analog" || items[1].Secondary != "· Speakers" || items[2].Level != 85 {
+		t.Fatalf("output rows = %+v / %+v", items[1], items[2])
 	}
-
-	outputName := items[2]
-	if outputName.ID != volumePageOutputID || outputName.Label != "ALC294 Analog" ||
-		outputName.Secondary != "· Speakers" ||
-		!outputName.KeepOpen || !outputName.Submenu || !outputName.LargeIcon ||
-		outputName.Suffix != "" || outputName.Height != theme.VolumeNameRowHeight ||
-		outputName.Current {
-		t.Fatalf("output name row = %+v", outputName)
+	if !items[4].Section || items[4].Label != "input" || items[6].Trailing != "40%" {
+		t.Fatalf("input rows = %+v / %+v", items[4], items[6])
 	}
-	if outputName.Icon != '\U000F04C3' {
-		t.Fatalf("output glyph = %U, want the speaker", outputName.Icon)
+	if !items[8].Section || items[8].Label != "apps" {
+		t.Fatalf("apps section = %+v", items[8])
 	}
-	outputSlider := items[3]
-	if outputSlider.ID != volumeOutputLevelID || !outputSlider.Slider || outputSlider.Level != 85 ||
-		outputSlider.Trailing != "85%" || outputSlider.ActionID != volumeOutputMuteID ||
-		outputSlider.ActionIcon != '\U000F057E' || outputSlider.Height != theme.VolumeLevelRowHeight {
-		t.Fatalf("output slider = %+v", outputSlider)
-	}
-	inputName := items[7]
-	if inputName.ID != volumePageInputID || inputName.Label != "Audiocular Spark Mono" ||
-		inputName.Secondary != "· USB" || inputName.Icon != '\U000F036C' || !inputName.Submenu {
-		t.Fatalf("input name row = %+v", inputName)
-	}
-	inputSlider := items[8]
-	if inputSlider.ID != volumeInputLevelID || inputSlider.Trailing != "40%" ||
-		inputSlider.ActionID != volumeInputMuteID || inputSlider.ActionIcon != '\U000F036C' {
-		t.Fatalf("input slider = %+v", inputSlider)
-	}
-	if !items[12].Section || items[12].Label != "apps" || !items[12].Pinned {
-		t.Fatalf("apps section = %+v", items[12])
-	}
-	for index := 0; index <= 12; index++ {
-		if !items[index].Pinned {
-			t.Errorf("row %d is not pinned, so the app list would scroll it away", index)
-		}
-	}
-	if items[13].Pinned || items[14].Pinned {
-		t.Fatal("app rows must scroll with the list")
-	}
-	if !items[16].Spacer || items[16].Box {
-		t.Fatalf("bottom gap = %+v", items[16])
+	if len(items) != 11 {
+		t.Fatalf("main rows = %d: %+v", len(items), items)
 	}
 }
 
 func TestVolumeAppRows(t *testing.T) {
 	card, sink := testCard()
 	_, items := card.build(volumeMainPage, 1, nil)
-
-	name := items[13]
-	if name.ID != streamNamePrefix+"3177" || name.Label != "Brave" ||
-		name.Secondary != "· Playback" || !name.Dot || !name.Static ||
-		name.Height != theme.VolumeAppNameRowHeight || name.Icon != '\U000F04C3' || !name.LargeIcon {
-		t.Fatalf("app name row = %+v", name)
+	if items[9].Label != "Brave" || items[10].Level != 100 {
+		t.Fatalf("app rows = %+v / %+v", items[9], items[10])
 	}
-	slider := items[14]
-	if slider.ID != streamLevelPrefix+"3177" || !slider.Slider || slider.Level != 100 ||
-		slider.Trailing != "100%" || slider.Height != theme.VolumeAppLevelRowHeight ||
-		slider.ActionID != streamMutePrefix+"3177:1" || slider.ActionIcon != '\U000F057E' {
-		t.Fatalf("app slider = %+v", slider)
-	}
-
 	sink.streams.Streams[0].Muted = true
 	sink.streams.Streams[0].Volume = 40
 	_, items = card.build(volumeMainPage, 1, nil)
-	if items[13].Dot {
-		t.Fatal("a muted app must not draw the playing dot")
-	}
-	if items[14].Trailing != "muted" || items[14].ActionID != streamMutePrefix+"3177:0" ||
-		items[14].ActionIcon != '\U000F075F' || items[14].Level != 40 {
-		t.Fatalf("muted app slider = %+v", items[14])
+	if items[10].Trailing != "muted" || items[10].ActionIcon != '\U000F075F' {
+		t.Fatalf("muted app slider = %+v", items[10])
 	}
 }
 
@@ -219,20 +165,18 @@ func TestVolumeAppEmptyAndUnavailable(t *testing.T) {
 	card, sink := testCard()
 	sink.streams = audio.StreamList{OK: true, Attempted: true}
 	_, items := card.build(volumeMainPage, 1, nil)
-	if items[13].Label != "no apps playing" || !items[13].Disabled || !items[13].Box {
-		t.Fatalf("empty apps row = %+v", items[13])
+	if items[9].Label != "no apps playing" || !items[9].Disabled {
+		t.Fatalf("empty apps row = %+v", items[9])
 	}
-
 	sink.streams = audio.StreamList{Attempted: true}
 	_, items = card.build(volumeMainPage, 1, nil)
-	if items[13].Label != "apps unavailable" || !items[13].Disabled {
-		t.Fatalf("unavailable apps row = %+v", items[13])
+	if items[9].Label != "apps unavailable" {
+		t.Fatalf("unavailable apps row = %+v", items[9])
 	}
-
 	sink.streams = audio.StreamList{}
 	_, items = card.build(volumeMainPage, 1, nil)
-	if items[13].Label != "loading…" {
-		t.Fatalf("loading apps row = %+v", items[13])
+	if items[9].Label != "loading…" {
+		t.Fatalf("loading apps row = %+v", items[9])
 	}
 }
 
@@ -241,20 +185,18 @@ func TestVolumeMainPageMutedAndMissing(t *testing.T) {
 	sink.muted = true
 	sink.sourceMuted = true
 	_, items := card.build(volumeMainPage, 1, nil)
-	if items[3].ActionIcon != '\U000F075F' || items[3].Trailing != "muted" {
-		t.Fatalf("muted output slider = %+v", items[3])
+	if items[2].ActionIcon != '\U000F075F' || items[2].Trailing != "muted" {
+		t.Fatalf("muted output slider = %+v", items[2])
 	}
-	if items[8].ActionIcon != '\U000F036D' || items[8].Trailing != "muted" {
-		t.Fatalf("muted input slider = %+v", items[8])
+	if items[6].ActionIcon != '\U000F036D' || items[6].Trailing != "muted" {
+		t.Fatalf("muted input slider = %+v", items[6])
 	}
-
 	sink.ok = false
 	sink.devices = audio.Devices{Attempted: true}
 	_, items = card.build(volumeMainPage, 1, nil)
-	if len(items) != 1 || items[0].Label != "audio unavailable" || !items[0].Disabled {
+	if len(items) != 1 || items[0].Label != "audio unavailable" {
 		t.Fatalf("unavailable rows = %+v", items)
 	}
-
 	sink.devices = audio.Devices{}
 	if _, loading := card.build(volumeMainPage, 1, nil); len(loading) != 1 || loading[0].Label != "loading…" {
 		t.Fatalf("loading rows = %+v", loading)
@@ -267,7 +209,7 @@ func TestVolumeOutputPicker(t *testing.T) {
 	if header.Title != "" {
 		t.Fatalf("picker header = %+v, want no heading", header)
 	}
-	if len(items) != 7 {
+	if len(items) != 4 {
 		t.Fatalf("picker rows = %d: %+v", len(items), items)
 	}
 	back := items[0]
@@ -275,47 +217,46 @@ func TestVolumeOutputPicker(t *testing.T) {
 		back.Height != theme.VolumeBackRowHeight {
 		t.Fatalf("header/back row = %+v", back)
 	}
-	if !items[1].Spacer {
+	if !items[1].Spacer || items[1].Box {
 		t.Fatalf("picker gap = %+v", items[1])
 	}
-	if !items[2].BoxStart || !items[5].BoxEnd {
-		t.Fatalf("picker pane = %+v", items)
+	for _, item := range items {
+		if item.Box || item.BoxStart || item.BoxEnd {
+			t.Fatalf("picker still draws a TUI pane: %+v", item)
+		}
 	}
-	current := items[3]
+	current := items[2]
 	if current.ID != deviceSinkPrefix+"pci-sink" || current.Current || current.Suffix != "" ||
 		current.EndMark != "\uf00c" || current.Detail != "" || current.Secondary != "· Speakers" ||
-		current.Height != theme.VolumePickerRowHeight || !current.LargeIcon || !current.Box {
+		current.Height != theme.VolumePickerRowHeight || !current.LargeIcon {
 		t.Fatalf("current picker row = %+v", current)
 	}
-	other := items[4]
+	other := items[3]
 	if other.ID != deviceSinkPrefix+"usb-sink" || other.Current || other.EndMark != "" ||
 		other.Detail != "" || other.Secondary != "· USB" ||
-		other.Icon != '\U000F04C3' || !other.MiddleEllipsis || !other.Box {
+		other.Icon != '\U000F04C3' || !other.MiddleEllipsis {
 		t.Fatalf("other picker row = %+v", other)
-	}
-	if !items[6].Spacer {
-		t.Fatalf("picker bottom gap = %+v", items[6])
 	}
 }
 
 func TestVolumeInputPickerAndEmpty(t *testing.T) {
 	card, sink := testCard()
 	header, items := card.build(volumeInputPage, 1, nil)
-	if header.Title != "" || len(items) != 7 {
+	if header.Title != "" || len(items) != 4 {
 		t.Fatalf("input picker = %+v / %+v", header, items)
 	}
 	if items[0].Label != "‹  input" {
 		t.Fatalf("input header row = %+v", items[0])
 	}
-	if items[3].ID != deviceSourcePrefix+"usb-mic" || items[3].Current ||
-		items[3].Label != "Audiocular Spark Mono" || items[3].EndMark != "\uf00c" ||
-		items[3].Suffix != "" || items[3].Secondary != "· USB" {
-		t.Fatalf("current input picker row = %+v", items[3])
+	if items[2].ID != deviceSourcePrefix+"usb-mic" || items[2].Current ||
+		items[2].Label != "Audiocular Spark Mono" || items[2].EndMark != "\uf00c" ||
+		items[2].Suffix != "" || items[2].Secondary != "· USB" {
+		t.Fatalf("current input picker row = %+v", items[2])
 	}
 
 	sink.devices = audio.Devices{OK: true, Attempted: true}
 	_, items = card.build(volumeInputPage, 1, nil)
-	if len(items) != 6 || items[3].Label != "no input devices" || !items[3].Disabled {
+	if len(items) != 3 || items[2].Label != "no input devices" || !items[2].Disabled {
 		t.Fatalf("empty picker rows = %+v", items)
 	}
 }

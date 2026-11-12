@@ -162,27 +162,20 @@ func volumeMainRows(devices audio.Devices, streams audio.StreamList, scale int32
 	}
 	outputDevice := currentDevice(devices.Outputs)
 	inputDevice := currentDevice(devices.Inputs)
-	// Three TUI panes: output, input and apps. Everything up to the apps rows
-	// is pinned, so only the app list scrolls.
+	// Clean flat sections, no panes: output, input, then the app list. Only the
+	// app rows scroll.
 	items := []menu.Item{
-		pinned(spacer("page:top-gap", theme.VolumeInnerGap)),
-		pinned(boxStart("box:output:top")),
-		pinned(boxRow(volumeNameRow(volumePageOutputID, "output", outputDevice, faces, '\U000F04C3'))),
-		pinned(boxRow(volumeSliderRow(volumeOutputLevelID, volumeOutputMuteID, output, false))),
-		pinned(boxEnd("box:output:bottom")),
-		pinned(spacer("page:gap:input", theme.VolumeInnerGap)),
-		pinned(boxStart("box:input:top")),
-		pinned(boxRow(volumeNameRow(volumePageInputID, "input", inputDevice, faces, '\U000F036C'))),
-		pinned(boxRow(volumeSliderRow(volumeInputLevelID, volumeInputMuteID, input, true))),
-		pinned(boxEnd("box:input:bottom")),
+		pinned(section("section:output", "output")),
+		pinned(volumeNameRow(volumePageOutputID, "output", outputDevice)),
+		pinned(volumeSliderRow(volumeOutputLevelID, volumeOutputMuteID, output, false)),
+		pinned(spacer("page:gap:input", theme.VolumeSectionGap)),
+		pinned(section("section:input", "input")),
+		pinned(volumeNameRow(volumePageInputID, "input", inputDevice)),
+		pinned(volumeSliderRow(volumeInputLevelID, volumeInputMuteID, input, true)),
 		pinned(spacer("page:gap:apps", theme.VolumeSectionGap)),
-		pinned(boxStart("box:apps:top")),
-		pinned(boxRow(menu.Item{ID: "apps:section", Label: "apps", Section: true})),
+		pinned(section("section:apps", "apps")),
 	}
 	items = append(items, volumeStreamRows(streams, scale, faces)...)
-	items = append(items,
-		boxEnd("box:apps:bottom"),
-		spacer("page:bottom-gap", theme.VolumeSectionGap))
 	return items
 }
 
@@ -191,39 +184,30 @@ func pinned(item menu.Item) menu.Item {
 	return item
 }
 
-func boxRow(item menu.Item) menu.Item {
-	item.Box = true
-	return item
-}
-
-func boxStart(id string) menu.Item {
-	return menu.Item{ID: id, Spacer: true, Box: true, BoxStart: true, Height: theme.MenuBoxPadding}
-}
-
-func boxEnd(id string) menu.Item {
-	return menu.Item{ID: id, Spacer: true, Box: true, BoxEnd: true, Height: theme.MenuBoxPadding}
+func section(id, label string) menu.Item {
+	return menu.Item{ID: id, Label: label, Section: true}
 }
 
 func spacer(id string, height int32) menu.Item {
 	return menu.Item{ID: id, Spacer: true, Height: height}
 }
 
-// volumeStreamRows lists the application playback streams inside the apps
-// pane. Each app owns one name/media line and one level row.
+// volumeStreamRows lists the application playback streams under the apps
+// label. Each app owns one name/media line and one level row.
 func volumeStreamRows(streams audio.StreamList, scale int32, faces *render.FaceSet) []menu.Item {
 	if !streams.OK {
 		label := "apps unavailable"
 		if !streams.Attempted {
 			label = "loading…"
 		}
-		return []menu.Item{boxRow(menu.Item{ID: "apps:unavailable", Label: label, Height: 34, Disabled: true})}
+		return []menu.Item{{ID: "apps:unavailable", Label: label, Height: 34, Disabled: true}}
 	}
 	if len(streams.Streams) == 0 {
-		return []menu.Item{boxRow(menu.Item{ID: "apps:empty", Label: "no apps playing", Height: 34, Disabled: true})}
+		return []menu.Item{{ID: "apps:empty", Label: "no apps playing", Height: 34, Disabled: true}}
 	}
 	var items []menu.Item
 	for _, stream := range streams.Streams {
-		items = append(items, boxRow(volumeStreamNameRow(stream, scale)), boxRow(volumeStreamSliderRow(stream)))
+		items = append(items, volumeStreamNameRow(stream, scale), volumeStreamSliderRow(stream))
 	}
 	return items
 }
@@ -242,26 +226,21 @@ func currentDevice(devices []audio.Device) *audio.Device {
 	return nil
 }
 
-func volumeNameRow(pageID, section string, device *audio.Device, faces *render.FaceSet, fallbackGlyph rune) menu.Item {
+func volumeNameRow(pageID, section string, device *audio.Device) menu.Item {
 	row := menu.Item{
 		ID:             pageID,
 		Height:         theme.VolumeNameRowHeight,
 		KeepOpen:       true,
 		MiddleEllipsis: true,
-		LargeIcon:      true,
 	}
 	if device == nil {
 		row.Label = "no " + section + " devices"
-		row.Icon = fallbackGlyph
 		row.Disabled = true
 		return row
 	}
-	glyph, fallback := deviceGlyph(*device, faces)
+	// The slider row carries the one device glyph (speaker or mic); a second
+	// glyph here would duplicate it.
 	row.Label = device.Label
-	if glyph == 0 && fallback != "" {
-		row.Label = fallback + " " + row.Label
-	}
-	row.Icon = glyph
 	if device.Detail != "" {
 		row.Secondary = "· " + device.Detail
 	}
@@ -469,27 +448,24 @@ func volumePickerRows(devices []audio.Device, faces *render.FaceSet, empty, sect
 			KeepOpen: true,
 		},
 		spacer("picker:gap", theme.VolumeInnerGap),
-		boxStart("picker:box:top"),
 	}
 	if len(devices) == 0 {
-		items = append(items, boxRow(menu.Item{ID: "picker:empty", Label: empty, Height: 34, Disabled: true}))
+		items = append(items, menu.Item{ID: "picker:empty", Label: empty, Height: 34, Disabled: true})
 	} else {
 		// The current default comes first; it is marked only by a right-aligned
 		// tick, never by a persistent row highlight.
 		for _, device := range devices {
 			if device.Default {
-				items = append(items, boxRow(volumePickerRow(device, faces)))
+				items = append(items, volumePickerRow(device, faces))
 			}
 		}
 		for _, device := range devices {
 			if !device.Default {
-				items = append(items, boxRow(volumePickerRow(device, faces)))
+				items = append(items, volumePickerRow(device, faces))
 			}
 		}
 	}
-	return append(items,
-		boxEnd("picker:box:bottom"),
-		spacer("picker:bottom-gap", theme.VolumeSectionGap))
+	return items
 }
 
 func volumePickerRow(device audio.Device, faces *render.FaceSet) menu.Item {

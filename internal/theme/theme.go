@@ -118,7 +118,8 @@ const (
 	// The slider track is 6 px so it stays readable in the 440 px card.
 	MenuSliderTrackHeight   int32 = 6
 	MenuPromptRowHeight     int32 = 48
-	MenuPromptCompactHeight int32 = 160
+	MenuPromptCompactHeight int32 = 126
+	MenuPromptErrorExtra    int32 = 18
 	MenuOpenDuration              = 240 * time.Millisecond
 	MenuCloseDuration             = 160 * time.Millisecond
 	// Content starts after the card has begun sliding, then settles inside it.
