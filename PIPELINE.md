@@ -119,7 +119,7 @@ layout editor, even though the later features are the owner's requested extras.
 
 10.0 and 10.1 are complete: the shared card palette, module-origin morph and Wi-Fi card are live.  `@researcher` re-reads `docs/research/tide-island.md` and proposes the menu list, one line each; the owner confirms or reorders. Put animation durations and easing in one place so every menu feels the same, and reuse the existing row-list card.
 2. **10.1 Wi-Fi.** List networks, mark the current one, connect to known networks, toggle Wi-Fi.
-10.5 tray/dbusmenu is complete and merged as PR #27 (merge `6e580f7`); 10.2 audio card is complete and merged as PR #29; 10.3 battery polish is complete and merged as PR #30; 10.4 media is merged as PR #32 (merge `e59f115`). The 10.4b shared menu design pass (PR #33) was reverted on 2026-11-12, and CPU, memory and disk menus are not planned. Next: **10.9 clock calendar**.
+10.5 tray/dbusmenu is complete and merged as PR #27 (merge `6e580f7`); 10.2 audio card is complete and merged as PR #29; 10.3 battery polish is complete and merged as PR #30; 10.4 media is merged as PR #32 (merge `e59f115`). The 10.4b shared menu design pass (PR #33) was reverted on 2026-11-12, and CPU, memory and disk menus are not planned. Next: **10.9 clock calendar**, then **10.13 Bluetooth** once the `bar-icon-labels` branch is merged.
 
 Completed: `internal/tray/dbusmenu.go` reads an item's `com.canonical.dbusmenu` over a short-lived, sender-scoped connection, decodes a bounded tree and patches it from `LayoutUpdated`/`ItemsPropertiesUpdated`; the shared card renders separators, toggles, a chevron and an inline `‹ Back` row, and a missing/failed/empty menu falls back to one `ContextMenu`. Docs: `docs/decisions/0008-tray-dbusmenu.md` and `docs/research/dbusmenu.md`. Numbers and caveats are in `PROGRESS.md`.
 3. **10.2 Audio card.** Done: a 440 px main page with boxed output/input/apps panes, output/input device pickers, per-app playback levels and mute, one popup at a time and no timer. See `docs/decisions/0009-volume-menu.md`.
@@ -132,6 +132,84 @@ Completed: `internal/tray/dbusmenu.go` reads an item's `com.canonical.dbusmenu` 
 9. **10.11 Workspace active-highlight polish.** Follow `docs/decisions/0006-workspace-highlight-motion.md`. The default is option 3: on a workspace switch only, animate the active label's opacity from 0.6 to 1.0 over 120 ms `EaseOutCubic` with a 1 px horizontal settle, so the 16 px cell width and the media centre do not move. Do not animate on every niri burst and never while idle. If the performance ledger must not move, fall back to option 1: a static 16→20 px active block with no animation. Measure after the change and add a ledger row.
 10. For each menu: implement, then measure CPU while it animates against the spike baseline, then the common gate.
 11. Keep the idle cost unchanged. An open menu is allowed to cost CPU, a closed one is not.
+
+## Phase 10.13: Bluetooth
+
+Read `docs/research/bluetooth.md` and `docs/decisions/0013-bluetooth.md` first.
+This phase starts only after the `bar-icon-labels` branch is merged; it shares
+module drawing and the right-chain gaps with it. It runs after 10.9 and does not
+change the order of 10.10-10.12. Nothing here is implemented yet.
+
+Facts to build against (verified read-only on this machine on 2026-11-13):
+
+- BlueZ 5.87 is running with one adapter `hci0` `50:5A:65:C8:AE:80` (`nixos-btw`):
+  powered, pairable, discoverable no, discovering no. `rfkill` lists `hci0` and
+  `asus-bluetooth`, both unblocked.
+- The OnePlus Buds 4 (`88:92:CC:F3:C4:EA`) is paired, trusted, connected and
+  exposes `org.bluez.Battery1.Percentage = 30`; PipeWire already made it the
+  default A2DP sink. An unpaired Xbox gamepad is also in the object tree, so
+  "paired" must mean `Paired || Bonded`, not presence.
+- Noctalia runs as BlueZ's default agent (`RegisterAgent` +
+  `RequestDefaultAgent`, `bluetooth_agent.cpp:228-232`). Do not call
+  `RequestDefaultAgent`, do not unregister its agent, and do not take pairing
+  from it.
+- `org.freedesktop.DBus.ObjectManager` is at `/`; `/org/bluez/hci0` has
+  `Adapter1`; devices have `Device1`, optional `Battery1` and `MediaControl1`.
+  `AgentManager1` is at `/org/bluez`.
+- `Discovering` is adapter-global: track whether obar started the scan and never
+  stop a scan it does not own.
+
+Build:
+
+1. `internal/bluetooth`: a godbus client with one system-bus connection, one
+   `GetManagedObjects` at start, `InterfacesAdded`/`InterfacesRemoved`,
+   `PropertiesChanged` scoped to `/org/bluez` and `NameOwnerChanged` for
+   `org.bluez`. Coalesced updates, no timer. Adapter state (present, powered,
+   discovering, discoverable, pairable, name, address) and devices (path,
+   address, alias/name, icon, class, paired, bonded, trusted, connected, rssi,
+   battery, local operation). Actions with context deadlines: 30 s pair/connect,
+   10 s disconnect/remove, 5 s property writes; one operation per device; one log
+   line per distinct failure.
+2. Bar glyph in `internal/modules/bluetooth.go`: `U+F00B2` off `#505050`,
+   `U+F00AF` on `#d0d0d0`, `U+F00B1` connected `#d0d0d0`, 13 px CaskaydiaCove;
+   hidden when no adapter; own hit box in the no-drag set. Place it immediately
+   before `wifi`.
+3. Card in `cmd/obar/bluetooth.go` on the shared menu: 460 px, capped 372 px,
+   header `bluetooth` + `U+F00AF` with the Wi-Fi-style switch, a scan row
+   (`scan for devices` / `scanning for devices…`), sections `connected` /
+   `paired` / `available`, 42 px rows with the kind glyph, battery and state, a
+   trailing tick on connected rows, and `U+F1F8` forget with
+   `forget this device?`. Row click disconnects, connects or pairs. No pinned
+   block: a connected device is already the first row.
+4. Pairing agent: export `org.bluez.Agent1` at `/org/obar/BluetoothAgent`
+   (capability `KeyboardDisplay`), `RegisterAgent` on card open,
+   `UnregisterAgent` on close, never `RequestDefaultAgent`. Map
+   `RequestConfirmation`/`RequestAuthorization` to `pair with <name>?` with the
+   code, PIN/passkey to the unmasked numeric prompt, `DisplayPinCode`/
+   `DisplayPasskey` to a code line, `AuthorizeService` to
+   `allow <service>?` with a small audio/HID name map, and `Release`/`Cancel` to
+   clearing the request. Reject any pending request with
+   `org.bluez.Error.Canceled` on close, call `CancelPairing`, and stop discovery
+   only when obar owns it.
+5. Failures and scope: no BlueZ or no adapter hides the module and logs once; a
+   failed action shows one critical row and logs once; a device with no
+   `Battery1` omits the percentage. No OBEX, tethering, codec/profile UI,
+   rename, auto-connect pass, notifications, discoverable toggle, UPower battery
+   fallback, audio-sink switch or rfkill persistence; no `layout.json` field.
+6. Tests: fixture maps for the decoder and section/action mapping; a fake
+   `org.bluez` on a private `dbus-daemon` for pair, forget, scan ownership and
+   the agent request/reply paths; glyph-state and card-mapping tests. Live check
+   read-only: the three icon states from the real adapter and Buds, the open
+   card, the connected row and `30%`. Do not pair, forget, scan or toggle the
+   radio on the owner's adapter without explicit consent.
+7. Docs after the gate: update `AGENTS.md` (glyph states, card, layout slot,
+   agent rule), `PROGRESS.md` (status, decision log, ledger row, known issues),
+   `DEPENDENCIES.md` (BlueZ optional) and the research/decision files.
+
+Guardrails: one popup at a time through `closeMenus`; every output draws the same
+glyph; the card opens on the clicked output; the agent exists only while the
+card is open; no new dependency and no `bluetoothctl`; never claim a pairing or
+a scan that was not observed live. Common gate.
 
 ## Phase 11: AI usage bar
 
