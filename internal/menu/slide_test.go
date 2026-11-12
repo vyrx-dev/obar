@@ -179,3 +179,64 @@ func TestPageInputRectStaysOnTheCard(t *testing.T) {
 		}
 	}
 }
+
+// TestCurrentBlockHasTwoIconActions: the forget button sits left of the power
+// button and reports its own ID.
+func TestCurrentBlockHasTwoIconActions(t *testing.T) {
+	m := slideTestMenu(t, theme.BarBottom, 440, 120)
+	m.header = Header{}
+	m.items = []Item{{
+		ID: "current", Label: "Home", Height: 54, Inset: true, Current: true,
+		ActionID: "disconnect", ActionIcon: '\uf011',
+		ActionID2: "forget", ActionIcon2: '\uf1f8',
+	}}
+	m.height = 120
+	m.progress.Store(1000)
+	m.publishDrawStateLocked()
+
+	item, ok := m.itemAtLocked(370, 25)
+	if !ok || item.ID != "forget" {
+		t.Fatalf("second button = %+v ok=%v, want forget", item, ok)
+	}
+	item, ok = m.itemAtLocked(410, 25)
+	if !ok || item.ID != "disconnect" {
+		t.Fatalf("power button = %+v ok=%v, want disconnect", item, ok)
+	}
+}
+
+// TestConfirmIsOpaqueAndReportsItsActions: the confirmation is a real sub-card
+// with an opaque surface and hit-testable cancel/forget actions.
+func TestConfirmIsOpaqueAndReportsItsActions(t *testing.T) {
+	m := slideTestMenu(t, theme.BarBottom, 200, 300)
+	m.open = true
+	called := false
+	m.ShowConfirm("forget this network?", "forget", func() { called = true })
+	m.promptProgress.Store(1000)
+	m.publishDrawStateLocked()
+	canvas := drawSlideTest(m, 200, 300)
+
+	top := int32(300 - confirmCardHeight())
+	if got := alphaAt(canvas, 5, top+40); got != 0xff {
+		t.Fatalf("confirmation surface alpha = %d, want opaque", got)
+	}
+	if got := redAt(canvas, 5, top+40); got != theme.MenuPromptBackground.R {
+		t.Fatalf("confirmation surface = %#x, want #181818", got)
+	}
+	if got := alphaAt(canvas, 100, top-4); got != 0 {
+		t.Fatalf("pixel above the confirmation alpha = %d, want 0", got)
+	}
+	actionY := top + 1 + 14 + 32 + 12 + 10
+	if got := m.confirmActionAtLocked(190, actionY); got != "confirm:yes" {
+		t.Fatalf("confirm action = %q", got)
+	}
+	if got := m.confirmActionAtLocked(130, actionY); got != "confirm:cancel" {
+		t.Fatalf("cancel action = %q", got)
+	}
+	if !m.ConfirmActive() {
+		t.Fatal("confirmation was not active")
+	}
+	m.CancelConfirm()
+	if m.confirm.onYes == nil || called {
+		t.Fatal("cancel must not run the action")
+	}
+}

@@ -72,17 +72,17 @@ func runRecordingScript() {
 // connection block, an "available" section label and the scrollable list.
 // The connected network is never repeated in the list.
 func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
-	header := menu.Header{
-		Title:    "wifi",
-		Icon:     '\uf1eb',
+	header := menu.Header{}
+	title := menu.Item{
+		ID: "wifi:title", Label: "wifi", Icon: '\uf1eb',
+		TitleRow: true, ToggleOn: snapshot.Enabled,
 		ActionID: network.WiFiToggleID,
-		Switch:   true,
-		SwitchOn: snapshot.Enabled,
+		Height:   28, Panel: "wifi-list",
+		Disabled: !snapshot.Ready ||
+			snapshot.Problem == network.WiFiProblemNoManager ||
+			snapshot.Problem == network.WiFiProblemNoDevice ||
+			snapshot.Problem == network.WiFiProblemScan,
 	}
-	header.ActionDisabled = !snapshot.Ready ||
-		snapshot.Problem == network.WiFiProblemNoManager ||
-		snapshot.Problem == network.WiFiProblemNoDevice ||
-		snapshot.Problem == network.WiFiProblemScan
 
 	var current *network.WiFiNetwork
 	for i := range snapshot.Networks {
@@ -92,7 +92,9 @@ func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
 		}
 	}
 
+	pad := menu.Item{Height: 10, Spacer: true}
 	var items []menu.Item
+	// Current connection panel.
 	if current != nil {
 		details := make([]string, 0, 3)
 		if current.IP != "" {
@@ -102,43 +104,85 @@ func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
 			details = append(details, band)
 		}
 		details = append(details, fmt.Sprintf("%d%%", current.Strength))
-		items = append(items, menu.Item{
+		row := menu.Item{
 			ID:         string(current.APPath),
 			Label:      current.SSID,
 			Detail:     strings.Join(details, " · "),
 			Suffix:     "\uf00c",
 			ActionID:   network.WiFiDisconnectID,
 			ActionIcon: '\uf011',
-			Height:     54,
+			Height:     56,
 			Inset:      true,
 			Current:    true,
 			Pinned:     true,
-		})
-		items = append(items, menu.Item{ID: "gap", Spacer: true, Pinned: true, Height: 8})
+			Panel:      "wifi-current",
+		}
+		if current.SavedPath != "" {
+			row.ActionID2 = network.WiFiForgetID
+			row.ActionIcon2 = network.WiFiForgetIcon
+		}
+		top := pad
+		top.ID, top.Panel, top.StartsPanel = "wifi:panel:current:top", "wifi-current", true
+		top.Pinned = true
+		top.PanelHeight = 2*pad.Height + row.Height
+		bottom := pad
+		bottom.ID, bottom.Panel, bottom.Pinned = "wifi:panel:current:bottom", "wifi-current", true
+		items = append(items, top, row, bottom)
+		gap := menu.Item{ID: "wifi:panel:gap", Spacer: true, Height: 8, Pinned: true}
+		items = append(items, gap)
 	}
 
-	added := 0
+	// Wi-Fi list panel: header + saved/available sections + rows.
+	_ = title
+	var saved, available []menu.Item
+	seen := 0
 	for _, candidate := range snapshot.Networks {
 		if candidate.Active {
 			continue
 		}
-		items = append(items, menu.Item{
+		row := menu.Item{
 			ID:           string(candidate.APPath),
 			Label:        candidate.SSID,
 			Trailing:     candidate.Signal(),
 			TrailingLock: candidate.Secured(),
 			Height:       42,
 			KeepOpen:     !candidate.CanActivate(),
-		})
-		added++
+			Panel:        "wifi-list",
+		}
+		if candidate.SavedPath != "" {
+			saved = append(saved, row)
+		} else {
+			available = append(available, row)
+		}
+		seen++
 	}
+	section := func(id, label string) menu.Item {
+		return menu.Item{ID: id, Label: label, Section: true, Height: theme.MenuSplitLabelHeight, Panel: "wifi-list"}
+	}
+	listRows := []menu.Item{section("wifi:section:saved", "saved")}
+	listRows = append(listRows, saved...)
+	listRows = append(listRows, section("wifi:section:available", "available"))
 	if snapshot.Problem != "" {
-		items = append(items, menu.Item{ID: "problem", Label: snapshot.Problem, Height: 42, Disabled: true})
+		listRows = append(listRows, menu.Item{ID: "problem", Label: snapshot.Problem, Height: 42, Disabled: true, Panel: "wifi-list"})
 	} else if !snapshot.Ready {
-		items = append(items, menu.Item{ID: "scanning", Label: "scanning…", Height: 42, Disabled: true})
-	} else if added == 0 {
-		items = append(items, menu.Item{ID: "empty", Label: "no other networks", Height: 42, Disabled: true})
+		listRows = append(listRows, menu.Item{ID: "scanning", Label: "scanning…", Height: 42, Disabled: true, Panel: "wifi-list"})
+	} else if seen == 0 {
+		listRows = append(listRows, menu.Item{ID: "empty", Label: "no other networks", Height: 42, Disabled: true, Panel: "wifi-list"})
 	}
+	listRows = append(listRows, available...)
+	listTop := pad
+	listTop.ID, listTop.Panel, listTop.StartsPanel = "wifi:panel:list:top", "wifi-list", true
+	height := listTop.Height + title.Height
+	for _, row := range listRows {
+		height += row.Height
+	}
+	height += pad.Height
+	listTop.PanelHeight = height
+	listBottom := pad
+	listBottom.ID, listBottom.Panel = "wifi:panel:list:bottom", "wifi-list"
+	items = append(items, listTop, title)
+	items = append(items, listRows...)
+	items = append(items, listBottom)
 	return header, items
 }
 
@@ -342,6 +386,16 @@ func main() {
 		snapshot   network.WiFiSnapshot
 	}
 	wifiUpdates := make(chan wifiUpdate, 4)
+	type wifiForget struct {
+		network network.WiFiNetwork
+	}
+	wifiForgets := make(chan wifiForget, 4)
+	wifiForgetResults := make(chan error, 4)
+	type wifiActivation struct {
+		network network.WiFiNetwork
+		err     error
+	}
+	wifiActivations := make(chan wifiActivation, 4)
 	menuCloses := make(chan struct{}, 4)
 	mediaCommands := make(chan mediaCommand, 4)
 	mediaSeeks := make(chan int, 4)
@@ -548,6 +602,24 @@ func main() {
 			}()
 			return
 		}
+		if item.ID == network.WiFiForgetID {
+			for _, candidate := range wifiSnapshot.Networks {
+				if !candidate.Active || candidate.SavedPath == "" {
+					continue
+				}
+				target := candidate
+				if wifiMenu != nil {
+					wifiMenu.ShowConfirm("forget this network?", "forget", func() {
+						select {
+						case wifiForgets <- wifiForget{network: target}:
+						default:
+						}
+					})
+				}
+				return
+			}
+			return
+		}
 		if item.ID == network.WiFiToggleID {
 			enabled := !wifiSnapshot.Enabled
 			go func() {
@@ -576,11 +648,13 @@ func main() {
 				}
 				return
 			}
-			go func(target network.WiFiNetwork) {
-				if err := network.ActivateWiFi(target); err != nil {
-					log.Printf("obar: wifi connect: %v", err)
+			target := candidate
+			go func() {
+				select {
+				case wifiActivations <- wifiActivation{network: target, err: network.ActivateWiFi(target)}:
+				default:
 				}
-			}(candidate)
+			}()
 			return
 		}
 	}
@@ -1413,6 +1487,34 @@ func main() {
 				} else {
 					result.menu.CancelPrompt()
 				}
+			}
+		case activation := <-wifiActivations:
+			if activation.err == nil {
+				continue
+			}
+			log.Printf("obar: wifi connect: %v", activation.err)
+			if errors.Is(activation.err, network.ErrWrongPassword) && wifiMenu != nil && wifiMenu.IsOpen() {
+				target := activation.network
+				wifiMenu.ShowPrompt(string(target.APPath), target.SSID, func(password string) {
+					select {
+					case promptSubmits <- promptSubmit{menu: wifiMenu, token: wifiMenu.PromptToken(), target: target, password: password}:
+					default:
+					}
+				})
+				wifiMenu.PromptError("wrong password")
+			}
+		case forget := <-wifiForgets:
+			go func(target network.WiFiNetwork) {
+				wifiForgetResults <- network.ForgetWiFi(target)
+			}(forget.network)
+		case err := <-wifiForgetResults:
+			if err != nil {
+				log.Printf("obar: wifi forget: %v", err)
+				continue
+			}
+			if wifiMenu != nil && wifiMenu.IsOpen() {
+				stopWiFiSession()
+				startWiFiSession()
 			}
 		case update := <-wifiUpdates:
 			if update.generation != wifiGeneration {

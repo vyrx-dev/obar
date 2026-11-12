@@ -53,6 +53,8 @@ const (
 	// square.
 	MenuCornerRadius int32 = 18
 	MenuBorderWidth  int32 = 1
+	// Two icon buttons in the current block sit 6 px apart.
+	MenuActionGap int32 = 6
 	// A card taller than this scrolls instead of filling the screen.
 	MenuMaxCardHeight int32 = 560
 	// The Wi-Fi card follows Tide's expanded detail proportions: a wide side
