@@ -197,15 +197,6 @@ func volumeInsets(position theme.BarPosition) (top, bottom int32) {
 	return theme.MenuScreenSideInset - theme.MenuBorderWidth, theme.MenuBarSideInset
 }
 
-func pinned(item menu.Item) menu.Item {
-	item.Pinned = true
-	return item
-}
-
-func spacer(id string, height int32) menu.Item {
-	return menu.Item{ID: id, Spacer: true, Height: height}
-}
-
 // volumePanel builds one side of the top row. The slider row owns the single
 // device glyph, so the name stays plain and is ellipsised to the column width.
 func volumePanel(label string, device *audio.Device, level volumeLevel, pageID, levelID, muteID string, source bool) menu.PanelContent {

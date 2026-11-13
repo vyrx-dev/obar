@@ -224,13 +224,14 @@ func TestPageInputRectStaysOnTheCard(t *testing.T) {
 	}
 }
 
-// TestCurrentBlockHasTwoIconActions: the forget button sits left of the power
-// button and reports its own ID.
+// TestCurrentBlockHasTwoIconActions: a square current-connection box keeps the
+// forget button left of the power button and reports its own ID without the
+// old inset highlight.
 func TestCurrentBlockHasTwoIconActions(t *testing.T) {
 	m := slideTestMenu(t, theme.BarBottom, 440, 120)
 	m.header = Header{}
 	m.items = []Item{{
-		ID: "current", Label: "Home", Height: 54, Inset: true, Current: true,
+		ID: "current", Label: "Home", Height: 56, Panel: "wifi-current",
 		ActionID: "disconnect", ActionIcon: '\uf011',
 		ActionID2: "forget", ActionIcon2: '\uf1f8',
 	}}
@@ -239,11 +240,11 @@ func TestCurrentBlockHasTwoIconActions(t *testing.T) {
 	m.publishDrawStateLocked()
 
 	item, ok := m.itemAtLocked(370, 25)
-	if !ok || item.ID != "forget" {
-		t.Fatalf("second button = %+v ok=%v, want forget", item, ok)
+	if !ok || item.ID != "forget" || !item.KeepOpen {
+		t.Fatalf("second button = %+v ok=%v, want an open forget", item, ok)
 	}
 	item, ok = m.itemAtLocked(410, 25)
-	if !ok || item.ID != "disconnect" {
+	if !ok || item.ID != "disconnect" || item.KeepOpen {
 		t.Fatalf("power button = %+v ok=%v, want disconnect", item, ok)
 	}
 }

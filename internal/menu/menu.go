@@ -1810,13 +1810,13 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 					track = theme.MenuSelectedBackground
 					knob = theme.MenuForeground
 				}
-				canvas.FillCapsule(switchX, switchY, switchWidth, switchHeight, track)
+				canvas.FillCapsule(switchX, switchY, switchWidth, switchHeight, withContent(track))
 				knobSize := 14 * scale
 				knobX := switchX + 3*scale
 				if item.ToggleOn {
 					knobX = switchX + switchWidth - 3*scale - knobSize
 				}
-				canvas.FillCircle(knobX+knobSize/2, switchY+(switchHeight-knobSize)/2+knobSize/2, knobSize/2, knob)
+				canvas.FillCircle(knobX+knobSize/2, switchY+(switchHeight-knobSize)/2+knobSize/2, knobSize/2, withContent(knob))
 			}
 			return
 		}
@@ -1830,8 +1830,16 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 		if item.StartsPanel {
 			inset := theme.MenuPanelInset * scale
-			canvas.FillRect(card.x+inset, top, card.w-2*inset, item.PanelHeight*scale,
-				theme.MenuPanelBackground)
+			panelHeight := item.PanelHeight * scale
+			// A list that overflows the capped card must not paint its box over
+			// the clear band on the bar-attached edge.
+			if available := card.y + card.h - bottomPad - top; panelHeight > available {
+				panelHeight = available
+			}
+			if panelHeight > 0 {
+				canvas.FillRect(card.x+inset, top, card.w-2*inset, panelHeight,
+					theme.MenuPanelBackground)
+			}
 		}
 		if item.Box {
 			inset := theme.MenuBoxInset * scale
@@ -1973,8 +1981,11 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		if item.Submenu {
 			trailingColumn += (theme.MenuIconGap + theme.MenuIconColumn) * scale
 		}
-		if item.Inset && item.ActionID != "" {
+		if hasActionButtons(item) {
 			trailingColumn = (28 + 8) * scale
+			if item.ActionIcon2 != 0 {
+				trailingColumn = (2*28 + theme.MenuActionGap + 8) * scale
+			}
 		}
 		textWidth := contentW - trailingColumn - (labelX - contentX)
 		if textWidth < 0 {
@@ -2059,7 +2070,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				drawRight(item.TrailingDetail, detailBaseline, theme.MenuSecondaryForeground, withContent)
 			}
 		}
-		if item.Inset && item.ActionID != "" {
+		if hasActionButtons(item) {
 			actionColour := theme.MenuSecondaryForeground
 			if state.actionHover {
 				actionColour = theme.MenuForeground
@@ -3241,21 +3252,12 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 			switchWidth, switchHeight := int32(36), int32(20)
 			switchX := m.cardWidth - theme.MenuTextIndent - switchWidth
 			switchY := top + (itemHeight(item)-switchHeight)/2
-			if x >= card.x+switchX && x < card.x+switchX+switchWidth && cardY >= card.y+switchY && cardY < card.y+switchY+switchHeight {
+			if !item.Disabled && x >= card.x+switchX && x < card.x+switchX+switchWidth && cardY >= card.y+switchY && cardY < card.y+switchY+switchHeight {
 				return Item{ID: item.ActionID, KeepOpen: true}, true
 			}
 			return Item{}, false
 		}
-		if item.TitleRow && item.ActionID != "" {
-			switchWidth, switchHeight := int32(36), int32(20)
-			switchX := m.cardWidth - theme.MenuTextIndent - switchWidth
-			switchY := top + (itemHeight(item)-switchHeight)/2
-			if x >= card.x+switchX && x < card.x+switchX+switchWidth && cardY >= card.y+switchY && cardY < card.y+switchY+switchHeight {
-				return Item{ID: item.ActionID, KeepOpen: true}, true
-			}
-			return Item{}, false
-		}
-		if item.Inset && item.ActionID != "" {
+		if hasActionButtons(item) {
 			buttonSize := int32(28)
 			buttonX := m.cardWidth - theme.MenuTextIndent - buttonSize
 			buttonY := top + (itemHeight(item)-buttonSize)/2
@@ -3265,7 +3267,9 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 			if item.ActionID2 != "" {
 				secondX := buttonX - buttonSize - theme.MenuActionGap
 				if x >= card.x+secondX && x < card.x+secondX+buttonSize && cardY >= card.y+buttonY && cardY < card.y+buttonY+buttonSize {
-					return Item{ID: item.ActionID2}, true
+					// Forget must keep the card open so its confirmation can
+					// replace the body before the action runs.
+					return Item{ID: item.ActionID2, KeepOpen: true}, true
 				}
 			}
 		}
@@ -3410,8 +3414,8 @@ func (m *Menu) cornerHoverAtLocked(x, y int32) bool {
 	return ok && item.Corner
 }
 
-// actionHoverAtLocked reports whether the pointer is over the current block's
-// 28x28 disconnect button.
+// actionHoverAtLocked reports whether the pointer is over a row's icon
+// buttons, such as the current connection's disconnect and forget actions.
 func (m *Menu) actionHoverAtLocked(x, y int32) bool {
 	card := m.cardRectLocked()
 	if y < card.y || y >= card.y+card.h {
@@ -3422,26 +3426,43 @@ func (m *Menu) actionHoverAtLocked(x, y int32) bool {
 	if m.header.Title != "" {
 		top += theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
 	}
-	prefix := pinnedCount(m.items)
-	for _, item := range m.items[:prefix] {
-		height := itemHeight(item)
-		if item.Inset && item.ActionID != "" {
-			buttonSize := int32(28)
-			buttonX := m.cardWidth - theme.MenuTextIndent - buttonSize
-			buttonY := top + (height-buttonSize)/2
-			if relativeY >= buttonY && relativeY < buttonY+buttonSize {
-				if x >= card.x+buttonX && x < card.x+buttonX+buttonSize {
-					return true
-				}
-				if item.ActionID2 != "" {
-					secondX := buttonX - buttonSize - theme.MenuActionGap
-					if x >= card.x+secondX && x < card.x+secondX+buttonSize {
-						return true
-					}
-				}
+	over := func(item Item, top int32) bool {
+		if !hasActionButtons(item) {
+			return false
+		}
+		buttonSize := int32(28)
+		buttonX := m.cardWidth - theme.MenuTextIndent - buttonSize
+		buttonY := top + (itemHeight(item)-buttonSize)/2
+		if relativeY < buttonY || relativeY >= buttonY+buttonSize {
+			return false
+		}
+		if x >= card.x+buttonX && x < card.x+buttonX+buttonSize {
+			return true
+		}
+		if item.ActionID2 != "" {
+			secondX := buttonX - buttonSize - theme.MenuActionGap
+			if x >= card.x+secondX && x < card.x+secondX+buttonSize {
+				return true
 			}
 		}
-		top += height
+		return false
+	}
+	prefix := pinnedCount(m.items)
+	for _, item := range m.items[:prefix] {
+		if over(item, top) {
+			return true
+		}
+		top += itemHeight(item)
+	}
+	start := prefix + m.scroll
+	if start > int32(len(m.items)) {
+		start = int32(len(m.items))
+	}
+	for _, item := range m.items[start:] {
+		if over(item, top) {
+			return true
+		}
+		top += itemHeight(item)
 	}
 	return false
 }
@@ -3912,6 +3933,14 @@ func itemHeight(item Item) int32 {
 		return theme.MenuDetailRowHeight
 	}
 	return theme.MenuRowHeight
+}
+
+// hasActionButtons reports whether a row draws one or two icon buttons at its
+// right edge. The Wi-Fi current row uses them inside its square box without
+// the old inset highlight.
+func hasActionButtons(item Item) bool {
+	return item.ActionID != "" &&
+		(item.ActionIcon != 0 || item.ActionIcon2 != 0 || item.ActionLabel != "")
 }
 
 // itemToggleGlyph is the check, radio or mixed-state marker drawn in the

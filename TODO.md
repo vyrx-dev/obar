@@ -16,6 +16,7 @@
 - [ ] 10. Tide Island-style menus and animations, one menu at a time (explicit brief requirement)
   - [x] 10.0 Shared animation, timing and menu foundation: one duration/easing table, reusable row-list card, open/close on outside click and Escape
   - [x] 10.1 Wi-Fi menu: list networks, mark the current one, connect to known networks, toggle Wi-Fi
+    - [x] 10.1 follow-up: the current connection and the list are two square `#202020` boxes an 8 px gap apart, both inset 8 px and padded 8 px with the shared 10 px bar-side band; the current box carries only a check, the list box owns the glyph/toggle title and the `saved`/`available` sections, and a capped list keeps the bar-side band. Saved/open activation, prompt rules, forget confirmation, current no-op, one popup and no timer are unchanged (2026-11-13)
   - 10.2 audio card is merged as PR #29.
 - [x] 10.2 Audio card: default output/input levels and mute, device pickers, app playback levels (merged as PR #29)
   - [x] 10.2 follow-up: output/input side by side in two equal square boxes, a separate full-width app box below with a 10 px bar-side inset after it, and the same 10 px bar-side band on every card (PR #38)
