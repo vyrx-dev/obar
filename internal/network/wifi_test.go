@@ -214,6 +214,27 @@ func TestWiFiSnapshotOnPrivateBus(t *testing.T) {
 	}
 }
 
+// TestWiFiScanIndicatorOnPrivateBus: a successful RequestScan marks the
+// snapshot as scanning, and LastScan advancing clears it without any timer.
+func TestWiFiScanIndicatorOnPrivateBus(t *testing.T) {
+	startPrivateBus(t)
+	fake := startFakeNetworkManager(t)
+
+	session := openWiFi(testBus)
+	t.Cleanup(session.Close)
+
+	first := waitForSnapshot(t, session, func(s WiFiSnapshot) bool { return len(s.Networks) == 2 })
+	if !first.Scanning {
+		t.Fatal("an open card did not report its scan in flight")
+	}
+
+	fake.setLastScan(t, 900)
+	updated := waitForSnapshot(t, session, func(s WiFiSnapshot) bool { return !s.Scanning })
+	if len(updated.Networks) != 2 {
+		t.Fatalf("networks after scan = %d, want 2", len(updated.Networks))
+	}
+}
+
 func TestWiFiActivationOnPrivateBus(t *testing.T) {
 	startPrivateBus(t)
 	fake := startFakeNetworkManager(t)
@@ -467,6 +488,7 @@ type fakeNetworkManager struct {
 	enabled *prop.Properties
 	homeAP  *prop.Properties
 	active  *prop.Properties
+	device  *prop.Properties
 	manager *fakeManagerMethods
 	// settings is the exported Settings object and connections the per-profile
 	// objects, so Delete can drop the profile from ListConnections.
@@ -495,6 +517,13 @@ func (f *fakeNetworkManager) setStrength(t *testing.T, strength uint8) {
 	t.Helper()
 	if err := f.homeAP.Set(accessPointInterface, "Strength", dbus.MakeVariant(strength)); err != nil {
 		t.Fatalf("set strength: %v", err)
+	}
+}
+
+func (f *fakeNetworkManager) setLastScan(t *testing.T, value int64) {
+	t.Helper()
+	if err := f.device.Set(wirelessIface, "LastScan", dbus.MakeVariant(value)); err != nil {
+		t.Fatalf("set LastScan: %v", err)
 	}
 }
 
@@ -537,7 +566,7 @@ func startFakeNetworkManager(t *testing.T) *fakeNetworkManager {
 	}
 	fake.manager = manager
 
-	if _, err := prop.Export(conn, devicePath, prop.Map{
+	deviceProps, err := prop.Export(conn, devicePath, prop.Map{
 		deviceInterface: {
 			"DeviceType": {Value: wifiDeviceType, Writable: false},
 			"Interface":  {Value: "wlan0", Writable: false},
@@ -546,10 +575,13 @@ func startFakeNetworkManager(t *testing.T) *fakeNetworkManager {
 		},
 		wirelessIface: {
 			"ActiveAccessPoint": {Value: dbus.ObjectPath(homePath), Writable: false},
+			"LastScan":          {Value: int64(500), Writable: true, Emit: prop.EmitTrue},
 		},
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("export device properties: %v", err)
 	}
+	fake.device = deviceProps
 	if err := conn.Export(&fakeWirelessDevice{accessPoints: []dbus.ObjectPath{homePath, cafePath}}, devicePath, wirelessIface); err != nil {
 		t.Fatalf("export wireless device: %v", err)
 	}

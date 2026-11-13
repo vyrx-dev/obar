@@ -124,3 +124,58 @@ func TestTitleRowSwitchRoutesTheToggle(t *testing.T) {
 		t.Fatal("a disabled title switch still routed a press")
 	}
 }
+
+// TestFixedTrailingColumn pins the Wi-Fi value column: the column width is
+// fixed, its value is right-aligned and the lock is placed on the column's left
+// edge, so neither moves with the label or the number of digits.
+func TestFixedTrailingColumn(t *testing.T) {
+	short := Item{Trailing: "8%", TrailingLock: true, TrailingColumn: 56}
+	long := Item{Trailing: "100%", TrailingLock: true, TrailingColumn: 56}
+	if got, want := trailingColumnWidth(short), int32(56); got != want {
+		t.Fatalf("short column = %d, want %d", got, want)
+	}
+	if got, want := trailingColumnWidth(long), int32(56); got != want {
+		t.Fatalf("long column = %d, want %d", got, want)
+	}
+	if left, right := trailingLockPosition(short, 444, 1), trailingLockPosition(long, 444, 1); left != right || left != 388 {
+		t.Fatalf("lock columns moved: %d vs %d", left, right)
+	}
+	if got := trailingLockPosition(short, 444, 2); got != 444-2*56 {
+		t.Fatalf("scaled lock column = %d, want %d", got, 444-2*56)
+	}
+	if got := trailingColumnWidth(Item{Trailing: "55%"}); got != theme.MenuTrailingWidth {
+		t.Fatalf("default column = %d, want %d", got, theme.MenuTrailingWidth)
+	}
+}
+
+// TestTopBarListKeepsItsBottomGap: a capped list box on a top bar stops 10 px
+// above the card's bottom edge instead of painting into it.
+func TestTopBarListKeepsItsBottomGap(t *testing.T) {
+	items := []Item{
+		{ID: "list:top", Spacer: true, Height: theme.MenuPanelPadY, Panel: "wifi-list",
+			StartsPanel: true, PanelHeight: 1000, Pinned: true},
+	}
+	for index := 0; index < 10; index++ {
+		items = append(items, Item{ID: "net", Label: "network", Height: 42, Panel: "wifi-list"})
+	}
+	items = append(items, Item{ID: "list:bottom", Spacer: true, Height: theme.MenuPanelPadY, Panel: "wifi-list"})
+
+	m := slideTestMenu(t, theme.BarTop, 460, 400)
+	m.header = Header{}
+	m.items = items
+	m.maxHeight = 200
+	m.SetBarInset(theme.MenuBarSideInset)
+	m.SetBottomGap(theme.MenuBarSideInset)
+	m.height = m.clampedCardHeightLocked(Header{}, items)
+	m.progress.Store(1000)
+	m.publishDrawStateLocked()
+	canvas := drawSlideTest(m, 460, 400)
+
+	card := m.cardRectLocked()
+	// The bottom 1 px is the card's screen-facing divider, which stays.
+	for y := card.y + card.h - theme.MenuBarSideInset; y < card.y+card.h-theme.MenuBorderWidth; y++ {
+		if got := redAt(canvas, 200, y); got != theme.MenuBackground.R {
+			t.Fatalf("panel painted the bottom gap at y=%d: %#x", y, got)
+		}
+	}
+}

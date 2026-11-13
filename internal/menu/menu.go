@@ -45,9 +45,14 @@ type Item struct {
 	ActionIcon     rune
 	// ActionID2/ActionIcon2 add a second icon button left of the first, used
 	// for the Wi-Fi forget action when a saved profile exists.
-	ActionID2      string
-	ActionIcon2    rune
-	TrailingLock   bool
+	ActionID2    string
+	ActionIcon2  rune
+	TrailingLock bool
+	// TrailingColumn is the fixed width of the right-aligned value column in
+	// logical pixels. A zero keeps the default theme width. When set, the lock
+	// glyph sits on the column's left edge and the value on its right edge, so
+	// neither moves with the label or the value's digit count.
+	TrailingColumn int32
 	Suffix         string
 	Icon           rune
 	Height         int32
@@ -198,6 +203,8 @@ type drawState struct {
 	// pixels, split across the card's top and bottom edges.
 	barTopPad    int32
 	barBottomPad int32
+	// bottomGap is the clear band below the last content on a top bar.
+	bottomGap int32
 	// centered places the card in the middle of its surface, which is the
 	// output's centre for a settled card.
 	centered bool
@@ -274,7 +281,12 @@ type Menu struct {
 	// barInset is the clear band kept between the bar-attached card edge and
 	// the card's content. The audio and media cards carry their own spacers,
 	// so they leave it at zero.
-	barInset    int32
+	barInset int32
+	// bottomGap is a clear band below the card's last content, used when the
+	// screen-facing edge is the bottom (a top bar). It is separate from the
+	// bar-side inset so a card can keep both a 10 px bar band and a 10 px gap
+	// under its last box.
+	bottomGap   int32
 	background  color.RGBA
 	centered    bool
 	quietHover  bool
@@ -560,6 +572,19 @@ func (m *Menu) SetBarInset(inset int32) {
 	m.barInset = inset
 }
 
+// SetBottomGap keeps a clear band below the card's last content when the
+// screen-facing edge is the bottom, so a boxed list never touches the card
+// bottom. A bottom bar already gets its band from the bar side and leaves this
+// at zero.
+func (m *Menu) SetBottomGap(gap int32) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if gap < 0 {
+		gap = 0
+	}
+	m.bottomGap = gap
+}
+
 // barInsetPads splits the bar-side band into the content offset at the card's
 // top and a gap before its bottom edge. Only the attached side is padded: a
 // top bar hangs the card below the bar and pads the top, a bottom bar stands it
@@ -583,8 +608,15 @@ func (m *Menu) contentTopLocked() int32 {
 	return theme.MenuBorderWidth + top
 }
 
-// contentPadsLocked is how much of the card's height the bar-side band takes.
+// contentPadsLocked is how much of the card's height the bands take: the
+// bar-side band plus any screen-facing bottom gap.
 func (m *Menu) contentPadsLocked() int32 {
+	return m.barPadsLocked() + m.bottomGap
+}
+
+// barPadsLocked is the bar-attached band alone. The compact prompt and the
+// confirmation use it so a list's bottom gap never makes them taller.
+func (m *Menu) barPadsLocked() int32 {
 	top, bottom := m.barInsetPads()
 	return top + bottom
 }
@@ -697,11 +729,11 @@ func promptCardBaseHeight(hasError bool) int32 {
 // confirmCardHeight and promptCardHeight add the card's bar-side band, so the
 // prompt and the confirmation keep the same 10 px clear edge as every list.
 func (m *Menu) confirmCardHeight() int32 {
-	return confirmCardBaseHeight() + m.contentPadsLocked()
+	return confirmCardBaseHeight() + m.barPadsLocked()
 }
 
 func (m *Menu) promptCardHeight(hasError bool) int32 {
-	return promptCardBaseHeight(hasError) + m.contentPadsLocked()
+	return promptCardBaseHeight(hasError) + m.barPadsLocked()
 }
 
 // CancelPrompt closes the password prompt without closing the card.
@@ -1608,6 +1640,7 @@ func (m *Menu) publishDrawStateLocked() {
 		cardHeight:     m.currentHeightLocked(),
 		barTopPad:      topPad,
 		barBottomPad:   bottomPad,
+		bottomGap:      m.bottomGap,
 		centered:       m.centered,
 	})
 }
@@ -1715,9 +1748,9 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	}
 
 	border := theme.MenuBorderWidth * scale
-	contentPads := state.barTopPad + state.barBottomPad
+	contentPads := state.barTopPad + state.barBottomPad + state.bottomGap
 	topPad := state.barTopPad * scale
-	bottomPad := state.barBottomPad * scale
+	bottomPad := (state.barBottomPad + state.bottomGap) * scale
 	cardBackground := state.background
 	if state.prompt != nil || state.confirm != nil {
 		// The focused password prompt is a compact sub-card with its own
@@ -1799,7 +1832,15 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				canvas.DrawString(m.faces, contentX, baseline, string(item.Icon), withContent(theme.MenuSecondaryForeground))
 				labelX += int32(m.faces.MeasureString(string(item.Icon))) + 8*scale
 			}
-			canvas.DrawStringBold(m.faces, labelX, baseline, item.Label, withContent(theme.MenuForeground))
+			labelWidth := card.w - 2*theme.MenuTextIndent*scale - (labelX - contentX)
+			if item.ActionID != "" {
+				labelWidth -= 36*scale + 12*scale
+			}
+			if labelWidth < 0 {
+				labelWidth = 0
+			}
+			fitted := fitText(m.faces, item.Label, labelWidth)
+			canvas.DrawStringBold(m.faces, labelX, baseline, fitted, withContent(theme.MenuForeground))
 			if item.ActionID != "" {
 				switchWidth, switchHeight := 36*scale, 20*scale
 				switchX := card.x + card.w - theme.MenuTextIndent*scale - switchWidth
@@ -1976,7 +2017,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 
 		trailingColumn := int32(0)
 		if item.Trailing != "" || item.TrailingDetail != "" {
-			trailingColumn = (theme.MenuTrailingWidth + theme.MenuTrailingGap) * scale
+			trailingColumn = (trailingColumnWidth(item) + theme.MenuTrailingGap) * scale
 		}
 		if item.Submenu {
 			trailingColumn += (theme.MenuIconGap + theme.MenuIconColumn) * scale
@@ -2041,6 +2082,9 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				lock := "\uf023"
 				lockWidth := int32(m.faces.MeasureStringBold(lock))
 				lockX := rightEdge - trailingWidth - 8*scale - lockWidth
+				if item.TrailingColumn > 0 {
+					lockX = trailingLockPosition(item, rightEdge, scale)
+				}
 				canvas.DrawStringBold(m.faces, lockX, labelBaseline, lock, withContent(theme.MenuSecondaryForeground))
 			}
 		}
@@ -4014,7 +4058,7 @@ func (m *Menu) clampedCardHeightLocked(header Header, items []Item) int32 {
 	}
 	if height > limit {
 		top, bottom := m.barInsetPads()
-		return scrollCardHeight(header, items, limit, top, bottom)
+		return scrollCardHeight(header, items, limit, top, bottom+m.bottomGap)
 	}
 	return height
 }
@@ -4248,6 +4292,25 @@ func (m *Menu) trailingWidth(item Item) int32 {
 		width /= m.scale
 	}
 	return width
+}
+
+// trailingColumnWidth is the logical width reserved for a row's right-aligned
+// value. A row can pin it so a lock and a percentage never move with the label
+// or the digit count.
+func trailingColumnWidth(item Item) int32 {
+	if item.TrailingColumn > 0 {
+		return item.TrailingColumn
+	}
+	return theme.MenuTrailingWidth
+}
+
+// trailingLockPosition is the x of a lock glyph in a fixed column: the
+// column's left edge, with the value right-aligned on the other side.
+func trailingLockPosition(item Item, rightEdge, scale int32) int32 {
+	if item.TrailingColumn <= 0 {
+		return 0
+	}
+	return rightEdge - item.TrailingColumn*scale
 }
 
 // levelRowIndexByID is the Slider row with this ID, or -1.

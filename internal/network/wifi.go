@@ -154,6 +154,7 @@ type WiFiSnapshot struct {
 	Ready    bool
 	Enabled  bool
 	Device   bool
+	Scanning bool
 	Current  string
 	Networks []WiFiNetwork
 	Problem  string
@@ -172,6 +173,12 @@ type WiFiSession struct {
 
 	logMu     sync.Mutex
 	lastError string
+
+	// scanning is true between a successful RequestScan and the LastScan
+	// property advancing, so the card can show a static scanning row without a
+	// timer of its own. scanBaseline is the value read just before the request.
+	scanning     bool
+	scanBaseline int64
 }
 
 // OpenWiFi starts a session on the system bus.
@@ -230,8 +237,12 @@ func (s *WiFiSession) run() {
 	// Ask for a fresh scan so the card lists nearby networks, not only the
 	// access point NM still had cached. The LastScan property change arrives
 	// through the subscription above and triggers the first full rescan.
+	baseline, scanKnown := lastScan(conn)
 	if err := requestScan(conn); err != nil {
 		s.logFailure(err)
+	} else if scanKnown {
+		s.scanning = true
+		s.scanBaseline = baseline
 	}
 	s.scanAndPublish(conn)
 
@@ -324,13 +335,45 @@ func requestScan(conn *dbus.Conn) error {
 	return nil
 }
 
+// lastScan reads Device.Wireless.LastScan, the monotonic time NetworkManager
+// records when a scan finishes. A changed value means the requested scan is
+// done, which is how the card clears its scanning row without a timer.
+func lastScan(conn *dbus.Conn) (int64, bool) {
+	device, err := findWirelessDevice(conn)
+	if err != nil {
+		return 0, false
+	}
+	var properties map[string]dbus.Variant
+	if err := conn.Object(networkManagerService, device).
+		Call(propertiesInterface+".GetAll", 0, wirelessIface).Store(&properties); err != nil {
+		return 0, false
+	}
+	value, ok := properties["LastScan"]
+	if !ok {
+		return 0, false
+	}
+	last, ok := value.Value().(int64)
+	return last, ok
+}
+
 func (s *WiFiSession) scanAndPublish(conn *dbus.Conn) {
 	snapshot, err := readWiFi(conn)
 	if err != nil {
 		s.logFailure(err)
+		// A failed read is a failed scan as far as the card can tell; stop the
+		// indicator and show the problem row instead.
+		s.scanning = false
 		snapshot.Ready = true
 		snapshot.Problem = WiFiProblemScan
 	}
+	if s.scanning {
+		if last, ok := lastScan(conn); ok && last != s.scanBaseline {
+			s.scanning = false
+		} else if !snapshot.Enabled || !snapshot.Device {
+			s.scanning = false
+		}
+	}
+	snapshot.Scanning = s.scanning
 	s.publish(snapshot)
 }
 

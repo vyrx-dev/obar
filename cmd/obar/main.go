@@ -71,13 +71,18 @@ func runRecordingScript() {
 const (
 	wifiCurrentPanel = "wifi-current"
 	wifiListPanel    = "wifi-list"
+	// wifiTrailingColumn is the fixed right column that holds the lock and the
+	// signal percentage on every network row. The label ellipsizes before it,
+	// so the pair never moves with the name or the digit count.
+	wifiTrailingColumn int32 = 48
 )
 
-// wifiMenuItems maps one scan onto two grouped square boxes: the pinned
-// current connection in its own box, then an 8 px gap and the list box with
-// the glyph/toggle title, saved and available sections and scrollable rows.
-// The connected network is never repeated in the list, and the current row
-// carries only a check as its marker, never a persistent highlight.
+// wifiMenuItems maps one scan onto two grouped square boxes: the current
+// connection in its own box with the radio switch at its top-right, then an
+// 8 px gap and one list box with the saved and available sections. The
+// connected network is never repeated in the list. When the radio is off the
+// list box is omitted and the current box says so, because there is nothing to
+// list.
 func wifiMenuItems(snapshot network.WiFiSnapshot, position theme.BarPosition) (menu.Header, []menu.Item) {
 	var current *network.WiFiNetwork
 	for i := range snapshot.Networks {
@@ -98,6 +103,45 @@ func wifiMenuItems(snapshot network.WiFiSnapshot, position theme.BarPosition) (m
 		items = append(items, pinned(spacer("wifi:gap:top", topInset)))
 	}
 
+	// The current box always exists and owns the radio switch, so the toggle
+	// stays in one place whether the radio is on, off or still being read.
+	titleLabel := "wifi"
+	titleDetail := ""
+	switch {
+	case !snapshot.Ready:
+		titleLabel = "wifi"
+	case !snapshot.Enabled:
+		titleLabel = "wifi off"
+	case current == nil:
+		titleLabel = "not connected"
+	default:
+		titleLabel = current.SSID
+	}
+	if current == nil &&
+		(snapshot.Problem == network.WiFiProblemNoManager || snapshot.Problem == network.WiFiProblemNoDevice) {
+		titleDetail = snapshot.Problem
+	}
+	title := pinned(menu.Item{
+		ID: "wifi:current:title", Label: titleLabel, Icon: '\uf1eb',
+		TitleRow: true, ToggleOn: snapshot.Enabled,
+		ActionID: network.WiFiToggleID,
+		Height:   28, Panel: wifiCurrentPanel,
+		Disabled: !snapshot.Ready ||
+			snapshot.Problem == network.WiFiProblemNoManager ||
+			snapshot.Problem == network.WiFiProblemNoDevice,
+	})
+	currentTop := pinned(menu.Item{
+		ID: "wifi:current:top", Spacer: true, Height: theme.MenuPanelPadY,
+		Panel: wifiCurrentPanel, StartsPanel: true,
+	})
+	currentBottom := pinned(menu.Item{
+		ID: "wifi:current:bottom", Spacer: true, Height: theme.MenuPanelPadY,
+		Panel: wifiCurrentPanel,
+	})
+
+	boxHeight := title.Height + 2*theme.MenuPanelPadY
+	var detailRow menu.Item
+	hasDetail := false
 	if current != nil {
 		details := make([]string, 0, 3)
 		if current.IP != "" {
@@ -107,46 +151,58 @@ func wifiMenuItems(snapshot network.WiFiSnapshot, position theme.BarPosition) (m
 			details = append(details, band)
 		}
 		details = append(details, fmt.Sprintf("%d%%", current.Strength))
-		row := menu.Item{
+		detailRow = menu.Item{
 			ID:         string(current.APPath),
-			Label:      current.SSID,
 			Detail:     strings.Join(details, " · "),
-			Suffix:     "\uf00c",
 			ActionID:   network.WiFiDisconnectID,
 			ActionIcon: '\uf011',
-			Height:     56,
-			Pinned:     true,
+			Height:     28,
 			Panel:      wifiCurrentPanel,
 		}
 		if current.SavedPath != "" {
-			row.ActionID2 = network.WiFiForgetID
-			row.ActionIcon2 = network.WiFiForgetIcon
+			detailRow.ActionID2 = network.WiFiForgetID
+			detailRow.ActionIcon2 = network.WiFiForgetIcon
 		}
-		top := pinned(menu.Item{
-			ID: "wifi:current:top", Spacer: true, Height: theme.MenuPanelPadY,
-			Panel: wifiCurrentPanel, StartsPanel: true,
-		})
-		top.PanelHeight = 2*theme.MenuPanelPadY + row.Height
-		bottom := pinned(menu.Item{
-			ID: "wifi:current:bottom", Spacer: true, Height: theme.MenuPanelPadY,
-			Panel: wifiCurrentPanel,
-		})
-		items = append(items, top, row, bottom,
-			pinned(spacer("wifi:current:gap", theme.MenuPanelGap)))
+		hasDetail = true
+	} else if titleDetail != "" {
+		detailRow = menu.Item{
+			ID: "wifi:current:detail", Detail: titleDetail, Height: 28, Panel: wifiCurrentPanel,
+		}
+		hasDetail = true
+	}
+	if hasDetail {
+		boxHeight += detailRow.Height
+	}
+	currentTop.PanelHeight = boxHeight
+	items = append(items, currentTop, title)
+	if hasDetail {
+		items = append(items, detailRow)
+	}
+	items = append(items, currentBottom,
+		pinned(spacer("wifi:current:gap", theme.MenuPanelGap)))
+
+	if !snapshot.Ready || (snapshot.Enabled && snapshot.Device) {
+		items = append(items, wifiListBox(snapshot)...)
 	}
 
-	// The list box owns the glyph/toggle title and both sections. Only the
-	// current box above stays pinned; saved and available rows scroll.
-	title := pinned(menu.Item{
-		ID: "wifi:title", Label: "wifi", Icon: '\uf1eb',
-		TitleRow: true, ToggleOn: snapshot.Enabled,
-		ActionID: network.WiFiToggleID,
-		Height:   28, Panel: wifiListPanel,
-		Disabled: !snapshot.Ready ||
-			snapshot.Problem == network.WiFiProblemNoManager ||
-			snapshot.Problem == network.WiFiProblemNoDevice ||
-			snapshot.Problem == network.WiFiProblemScan,
-	})
+	return menu.Header{}, items
+}
+
+// wifiListBox builds the single list box. Saved and available keep one scroll
+// surface because the list is long; the scanning row sits at its top until
+// NetworkManager reports a result.
+func wifiListBox(snapshot network.WiFiSnapshot) []menu.Item {
+	listTop := menu.Item{
+		ID: "wifi:list:top", Spacer: true, Height: theme.MenuPanelPadY,
+		Panel: wifiListPanel, StartsPanel: true, Pinned: true,
+	}
+	var listRows []menu.Item
+	if !snapshot.Ready || snapshot.Scanning {
+		listRows = append(listRows, menu.Item{
+			ID: "wifi:scanning", Label: "scanning…", Icon: '\uf021',
+			Height: 28, Disabled: true, Panel: wifiListPanel,
+		})
+	}
 
 	var saved, available []menu.Item
 	for _, candidate := range snapshot.Networks {
@@ -154,13 +210,14 @@ func wifiMenuItems(snapshot network.WiFiSnapshot, position theme.BarPosition) (m
 			continue
 		}
 		row := menu.Item{
-			ID:           string(candidate.APPath),
-			Label:        candidate.SSID,
-			Trailing:     candidate.Signal(),
-			TrailingLock: candidate.Secured(),
-			Height:       42,
-			KeepOpen:     !candidate.CanActivate(),
-			Panel:        wifiListPanel,
+			ID:             string(candidate.APPath),
+			Label:          candidate.SSID,
+			Trailing:       candidate.Signal(),
+			TrailingLock:   candidate.Secured(),
+			TrailingColumn: wifiTrailingColumn,
+			Height:         42,
+			KeepOpen:       !candidate.CanActivate(),
+			Panel:          wifiListPanel,
 		}
 		if candidate.SavedPath != "" {
 			saved = append(saved, row)
@@ -169,7 +226,6 @@ func wifiMenuItems(snapshot network.WiFiSnapshot, position theme.BarPosition) (m
 		}
 	}
 
-	listRows := make([]menu.Item, 0, len(saved)+len(available)+4)
 	if len(saved) > 0 {
 		listRows = append(listRows, wifiSection("wifi:section:saved", "saved"))
 		listRows = append(listRows, saved...)
@@ -184,34 +240,23 @@ func wifiMenuItems(snapshot network.WiFiSnapshot, position theme.BarPosition) (m
 			ID: "problem", Label: snapshot.Problem, Height: 42, Disabled: true, Panel: wifiListPanel,
 		})
 	case !snapshot.Ready:
-		listRows = append(listRows, menu.Item{
-			ID: "scanning", Label: "scanning…", Height: 42, Disabled: true, Panel: wifiListPanel,
-		})
+		// The scanning row above already says why the list is empty.
 	case len(saved) == 0 && len(available) == 0:
 		listRows = append(listRows, wifiSection("wifi:section:available", "available"),
 			menu.Item{ID: "empty", Label: "no other networks", Height: 42, Disabled: true, Panel: wifiListPanel})
 	}
 
-	listTop := pinned(menu.Item{
-		ID: "wifi:list:top", Spacer: true, Height: theme.MenuPanelPadY,
-		Panel: wifiListPanel, StartsPanel: true,
-	})
-	listTop.PanelHeight = listTop.Height + title.Height + theme.MenuPanelPadY
+	listTop.PanelHeight = listTop.Height + theme.MenuPanelPadY
 	for _, row := range listRows {
 		listTop.PanelHeight += row.Height
 	}
-	listBottom := menu.Item{
+	items := []menu.Item{listTop}
+	items = append(items, listRows...)
+	items = append(items, menu.Item{
 		ID: "wifi:list:bottom", Spacer: true, Height: theme.MenuPanelPadY,
 		Panel: wifiListPanel,
-	}
-	items = append(items, listTop, title)
-	items = append(items, listRows...)
-	items = append(items, listBottom)
-	if position == theme.BarTop {
-		items = append(items, spacer("wifi:gap:bottom", theme.MenuScreenSideInset))
-	}
-
-	return menu.Header{}, items
+	})
+	return items
 }
 
 func wifiSection(id, label string) menu.Item {
@@ -713,6 +758,13 @@ func main() {
 			m.SetMaxHeight(theme.WifiMenuMaxHeight)
 			m.SetBarInset(theme.MenuBarSideInset)
 			wifiMenus[b] = m
+		}
+		if b.Placement().Position == theme.BarTop {
+			// The list box keeps a clear 10 px band below it even when
+			// capped, so it never paints over the card's bottom edge.
+			m.SetBottomGap(theme.MenuBarSideInset)
+		} else {
+			m.SetBottomGap(0)
 		}
 		header, items := wifiMenuItems(wifiSnapshot, b.Placement().Position)
 		left, width := b.WiFiPopupAnchor()
