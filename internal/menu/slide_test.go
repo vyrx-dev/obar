@@ -52,9 +52,9 @@ func alphaAt(canvas *render.Canvas, x, y int32) byte {
 	return canvas.Pix[y*canvas.Stride+x*4+3]
 }
 
-// TestEveryCardIsSquareAndHasNoBarSideBorder pins the one junction rule: the
-// card is square on every corner and the edge that meets the bar carries no
-// divider line, while the screen-facing edges keep the 1 px border.
+// TestEveryCardIsSquareAndHasNoBarSideBorder pins the junction rule: the outer
+// card has sharp corners and the edge that meets the bar carries no divider
+// line, while the screen-facing edges keep the 1 px border.
 func TestEveryCardIsSquareAndHasNoBarSideBorder(t *testing.T) {
 	for _, position := range []theme.BarPosition{theme.BarBottom, theme.BarTop} {
 		name := "bottom"
@@ -73,8 +73,11 @@ func TestEveryCardIsSquareAndHasNoBarSideBorder(t *testing.T) {
 				screenEdge, barSide = 119, 0
 				screenCornerY, barCornerY = 119, 0
 			}
-			if got := alphaAt(canvas, screenCornerX, screenCornerY); got != 0 {
-				t.Fatalf("screen-facing corner alpha = %d, want the 18 px rounding", got)
+			if got := redAt(canvas, screenCornerX, screenCornerY); got != theme.MenuDivider.R {
+				t.Fatalf("screen-facing corner = %#x, want the square divider edge", got)
+			}
+			if got := alphaAt(canvas, screenCornerX, screenCornerY); got != 0xff {
+				t.Fatalf("screen-facing corner alpha = %d, want opaque", got)
 			}
 			if got := redAt(canvas, 100, screenEdge); got != theme.MenuDivider.R {
 				t.Fatalf("screen-facing edge = %#x, want the divider", got)
@@ -114,7 +117,7 @@ func TestSlideKeepsTheCardOpaqueAndFullSize(t *testing.T) {
 }
 
 // TestPromptCardIsOpaqueAndAttached: the focused prompt is a real card with
-// its own opaque surface, compact height, screen-facing rounding and a square,
+// its own opaque surface, compact height, sharp outer corners and a square,
 // borderless bar-side edge; its text never sits on the wallpaper.
 func TestPromptCardIsOpaqueAndAttached(t *testing.T) {
 	m := slideTestMenu(t, theme.BarBottom, 200, 300)
@@ -134,11 +137,52 @@ func TestPromptCardIsOpaqueAndAttached(t *testing.T) {
 	if got := alphaAt(canvas, 100, promptTop-4); got != 0 {
 		t.Fatalf("pixel above the prompt alpha = %d, want 0", got)
 	}
-	if got := alphaAt(canvas, 0, promptTop); got != 0 {
-		t.Fatalf("screen-facing prompt corner alpha = %d, want rounding", got)
+	if got := redAt(canvas, 0, promptTop); got != theme.MenuDivider.R {
+		t.Fatalf("screen-facing prompt corner = %#x, want the square divider edge", got)
+	}
+	if got := alphaAt(canvas, 0, promptTop); got != 0xff {
+		t.Fatalf("screen-facing prompt corner alpha = %d, want opaque", got)
 	}
 	if got := alphaAt(canvas, 0, 299); got != 0xff {
 		t.Fatalf("bar-side prompt corner alpha = %d, want square and opaque", got)
+	}
+}
+
+// TestLastRowReachesTheScreenFacingEdge: the card is sized to its rows, so a
+// selected last row touches the top or bottom edge. On a top bar the 1 px
+// screen-facing border sits at that edge; on a bottom bar the row is flush.
+func TestLastRowReachesTheScreenFacingEdge(t *testing.T) {
+	items := []Item{{ID: "one", Label: "one", Height: 34, Current: true}}
+	for _, position := range []theme.BarPosition{theme.BarBottom, theme.BarTop} {
+		name := "bottom"
+		if position == theme.BarTop {
+			name = "top"
+		}
+		t.Run(name, func(t *testing.T) {
+			height := cardHeight(Header{}, items)
+			m := slideTestMenu(t, position, 200, height)
+			m.items = items
+			m.hover = -1
+			m.height = height
+			m.publishDrawStateLocked()
+			canvas := drawSlideTest(m, 200, height)
+
+			lastRowEdge := height - 1
+			if position == theme.BarTop {
+				if got := redAt(canvas, 100, lastRowEdge); got != theme.MenuDivider.R {
+					t.Fatalf("screen-facing border = %#x, want the divider", got)
+				}
+				lastRowEdge--
+			}
+			if got := redAt(canvas, 100, lastRowEdge); got != theme.MenuSelectedBackground.R {
+				t.Fatalf("last row edge = %#x, want the selected background", got)
+			}
+			if position == theme.BarBottom {
+				if got := redAt(canvas, 100, 0); got != theme.MenuDivider.R {
+					t.Fatalf("screen-facing top border = %#x, want the divider", got)
+				}
+			}
+		})
 	}
 }
 
@@ -215,7 +259,7 @@ func TestConfirmIsOpaqueAndReportsItsActions(t *testing.T) {
 	m.publishDrawStateLocked()
 	canvas := drawSlideTest(m, 200, 300)
 
-	top := int32(300 - confirmCardHeight())
+	top := int32(300 - m.confirmCardHeight())
 	if got := alphaAt(canvas, 5, top+40); got != 0xff {
 		t.Fatalf("confirmation surface alpha = %d, want opaque", got)
 	}

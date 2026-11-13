@@ -43,13 +43,13 @@ func TestCardHeight(t *testing.T) {
 		{
 			name:  "three plain rows",
 			items: []Item{{Label: "a"}, {Label: "b"}, {Label: "c"}},
-			want:  2*theme.MenuPadding + 3*theme.MenuRowHeight,
+			want:  theme.MenuBorderWidth + 3*theme.MenuRowHeight,
 		},
 		{
 			name:   "wifi header and detail row",
 			header: Header{Title: "wifi"},
 			items:  []Item{{Label: "net", Detail: "wpa2 · saved"}},
-			want:   2*theme.MenuPadding + theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap + theme.MenuDetailRowHeight,
+			want:   theme.MenuBorderWidth + theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap + theme.MenuDetailRowHeight,
 		},
 	}
 	for _, test := range tests {
@@ -112,6 +112,25 @@ func TestSlideRectKeepsTheCardSizeAndMovesIt(t *testing.T) {
 				t.Fatalf("slideRect() = %+v, want %+v", got, test.want)
 			}
 		})
+	}
+}
+
+func TestSlideTravelIsTheSameOnBothEdges(t *testing.T) {
+	// The card is the same size on both edges now, and the slide moves it by
+	// the surface height at any progress: same distance, same duration, no
+	// extra per-edge offset.
+	for _, progress := range []float64{0, 0.25, 0.5, 0.75} {
+		bottom := slideRect(progress, theme.BarBottom, 400, 300)
+		top := slideRect(progress, theme.BarTop, 400, 300)
+		if top.y != -bottom.y {
+			t.Fatalf("progress %v: top y = %d, bottom y = %d, want equal travel", progress, top.y, bottom.y)
+		}
+		if bottom.h != top.h || bottom.w != top.w {
+			t.Fatalf("progress %v: card size changed between edges: %+v / %+v", progress, top, bottom)
+		}
+	}
+	if got := slideDelta(1, theme.BarTop, 300); got != slideDelta(1, theme.BarBottom, 300) {
+		t.Fatalf("settled offsets differ: %d", got)
 	}
 }
 
@@ -196,7 +215,7 @@ func TestItemAtSkipsHeaderAndSlide(t *testing.T) {
 	}
 	m.progress.Store(1000)
 
-	// A settled card fills its surface, so rows start after the padding, the
+	// A settled card fills its surface, so rows start after the border, the
 	// header and the header gap.
 	firstTop := theme.MenuBorderWidth + theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
 	tests := []struct {
@@ -205,7 +224,7 @@ func TestItemAtSkipsHeaderAndSlide(t *testing.T) {
 		wantID string
 		wantOK bool
 	}{
-		{"header", theme.MenuPadding + 4, "", false},
+		{"header", theme.MenuBorderWidth + 4, "", false},
 		{"above the card", -1, "", false},
 		{"first row", firstTop, "one", true},
 		{"first row bottom", firstTop + theme.MenuRowHeight - 1, "one", true},
@@ -241,7 +260,7 @@ func TestItemAtHonoursScroll(t *testing.T) {
 		scroll:    1,
 	}
 	m.progress.Store(1000)
-	got, ok := m.itemAtLocked(10, theme.MenuPadding)
+	got, ok := m.itemAtLocked(10, theme.MenuBorderWidth)
 	if !ok || got.ID != "b" {
 		t.Fatalf("scrolled itemAt = (%q, %v), want b", got.ID, ok)
 	}

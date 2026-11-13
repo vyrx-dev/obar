@@ -69,7 +69,7 @@ func TestMediaCardBuildRunsNoTransportCall(t *testing.T) {
 	control := &fakeMediaControl{track: testMediaPlayer(), ok: true}
 	card := mediaCard{media: control}
 
-	header, items := card.build(mediaPosition{known: true}, nil, time.Now())
+	header, items := card.build(mediaPosition{known: true}, theme.BarBottom, nil, time.Now())
 	if header.Title != "" {
 		t.Fatalf("header = %+v, want no title", header)
 	}
@@ -85,7 +85,7 @@ func TestMediaCardRowsCarryTrackAndControls(t *testing.T) {
 	control := &fakeMediaControl{track: testMediaPlayer(), ok: true}
 	cover := image.NewNRGBA(image.Rect(0, 0, 104, 104))
 	position := mediaPosition{position: 90 * time.Second, length: 4*time.Minute + 30*time.Second, known: true}
-	_, items := mediaCard{media: control}.build(position, cover, time.Now())
+	_, items := mediaCard{media: control}.build(position, theme.BarBottom, cover, time.Now())
 
 	if items[0].Height != theme.MediaMenuTopPadding || !items[0].Spacer {
 		t.Fatalf("top gap = %+v", items[0])
@@ -116,9 +116,12 @@ func TestMediaCardRowsCarryTrackAndControls(t *testing.T) {
 	if transport.Height != theme.MediaMenuTransportRow {
 		t.Fatalf("transport height = %d", transport.Height)
 	}
+	if gap := items[4]; !gap.Spacer || gap.Height != theme.MediaMenuBottomPadding {
+		t.Fatalf("media bottom gap = %+v, want %d px", gap, theme.MediaMenuBottomPadding)
+	}
 
 	control.track.Paused, control.track.Playing = false, true
-	_, playing := mediaCard{media: control}.build(position, cover, time.Now())
+	_, playing := mediaCard{media: control}.build(position, theme.BarBottom, cover, time.Now())
 	if playing[3].PlayPauseIcon != mediaPauseIcon {
 		t.Fatalf("playing transport glyph = %U, want pause %U", playing[3].PlayPauseIcon, mediaPauseIcon)
 	}
@@ -127,7 +130,7 @@ func TestMediaCardRowsCarryTrackAndControls(t *testing.T) {
 func TestMediaCardWithoutLengthShowsElapsedAndCannotSeek(t *testing.T) {
 	control := &fakeMediaControl{track: mpris.NowPlaying{Title: "stream"}, ok: true}
 	position := mediaPosition{position: 42 * time.Second, known: true}
-	_, items := mediaCard{media: control}.build(position, nil, time.Now())
+	_, items := mediaCard{media: control}.build(position, theme.BarBottom, nil, time.Now())
 	progress := items[2]
 	if !progress.Progress || progress.Seekable || progress.ProgressTotal != "" || progress.Trailing != "0:42" {
 		t.Fatalf("stream progress row = %+v", progress)
@@ -136,7 +139,7 @@ func TestMediaCardWithoutLengthShowsElapsedAndCannotSeek(t *testing.T) {
 
 func TestMediaCardWithoutPlayerSaysSo(t *testing.T) {
 	control := &fakeMediaControl{}
-	_, items := mediaCard{media: control}.build(mediaPosition{}, nil, time.Now())
+	_, items := mediaCard{media: control}.build(mediaPosition{}, theme.BarBottom, nil, time.Now())
 	if len(items) != 1 || items[0].Label != "no media" || !items[0].Disabled {
 		t.Fatalf("rows = %+v, want one disabled no media row", items)
 	}

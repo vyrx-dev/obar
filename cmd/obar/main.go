@@ -640,6 +640,7 @@ func main() {
 				})
 			m.SetWidth(theme.WifiMenuWidth)
 			m.SetMaxHeight(theme.WifiMenuMaxHeight)
+			m.SetBarInset(theme.MenuBarSideInset)
 			wifiMenus[b] = m
 		}
 		header, items := wifiMenuItems(wifiSnapshot)
@@ -710,7 +711,7 @@ func main() {
 		// restore the page's width on every open before it positions itself.
 		prepareVolumeOpen(m, volumePage)
 		m.ResetScroll()
-		header, items := volume.build(volumePage, b.Scale(), b.Faces())
+		header, items := volume.build(volumePage, b.Placement().Position, b.Scale(), b.Faces())
 		left, width := b.VolumePopupAnchor()
 		if err := m.Open(left, width, header, items); err != nil {
 			log.Printf("obar: volume menu: %v", err)
@@ -726,7 +727,7 @@ func main() {
 		if volumeMenu == nil || !volumeMenu.IsOpen() || volumeMenuBar == nil {
 			return
 		}
-		header, items := volume.build(volumePage, volumeMenuBar.Scale(), volumeMenuBar.Faces())
+		header, items := volume.build(volumePage, volumeMenuBar.Placement().Position, volumeMenuBar.Scale(), volumeMenuBar.Faces())
 		volumeMenu.SetItems(header, items)
 	}
 	handleVolumeClick := func(b *bar.Bar) {
@@ -807,7 +808,7 @@ func main() {
 			mediaPositionState.length = track.Length
 		}
 		requestMediaArt(track, mediaMenuBar.Scale())
-		header, items := media.build(mediaPositionState, mediaArt, time.Now())
+		header, items := media.build(mediaPositionState, mediaMenuBar.Placement().Position, mediaArt, time.Now())
 		mediaMenu.SetItems(header, items)
 	}
 	showMediaPage := func(page mediaPage) {
@@ -831,7 +832,7 @@ func main() {
 			requestMediaArt(track, mediaMenuBar.Scale())
 			requestMediaPosition()
 		}
-		header, items := media.build(mediaPositionState, mediaArt, time.Now())
+		header, items := media.build(mediaPositionState, mediaMenuBar.Placement().Position, mediaArt, time.Now())
 		mediaMenu.SetPage(header, items, theme.MediaMenuWidth)
 	}
 	handleMediaSelect := func(item menu.Item) {
@@ -902,7 +903,7 @@ func main() {
 		mediaTrack = track
 		mediaPositionState = mediaPosition{length: track.Length, playing: track.Playing}
 		requestMediaArt(track, b.Scale())
-		header, items := media.build(mediaPositionState, mediaArt, time.Now())
+		header, items := media.build(mediaPositionState, b.Placement().Position, mediaArt, time.Now())
 		left, width := b.MediaPopupAnchor()
 		if err := m.Open(left, width, header, items); err != nil {
 			log.Printf("obar: media menu: %v", err)
@@ -1084,6 +1085,7 @@ func main() {
 					}()
 				}, nil)
 			m.SetWidth(theme.BatteryMenuWidth)
+			m.SetBarInset(theme.MenuBarSideInset)
 			batteryMenus[b] = m
 		}
 		items := make([]menu.Item, len(profilesCache))
@@ -1539,6 +1541,7 @@ func main() {
 					})
 				m.SetWidth(theme.TrayMenuWidth)
 				m.SetMaxHeight(theme.TrayMenuMaxHeight)
+				m.SetBarInset(theme.MenuBarSideInset)
 				trayMenus[result.bar] = m
 			}
 			left, width := result.bar.TrayPopupAnchor(result.target)
@@ -1607,7 +1610,7 @@ func main() {
 			} else {
 				volumePage = action.page
 			}
-			header, items := volume.build(volumePage, volumeMenuBar.Scale(), volumeMenuBar.Faces())
+			header, items := volume.build(volumePage, volumeMenuBar.Placement().Position, volumeMenuBar.Scale(), volumeMenuBar.Faces())
 			volumeMenu.SetPage(header, items, volumeWidth(volumePage))
 		case result := <-mediaPositions:
 			if result.generation != mediaPositionGeneration || mediaMenu == nil || !mediaMenu.IsOpen() {

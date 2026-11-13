@@ -35,8 +35,9 @@ const (
 	// power-saver plus both margins without the old empty right side.
 	BatteryMenuWidth int32 = 180
 	MenuRowHeight    int32 = 28
-	MenuPadding      int32 = 5
-	MenuTextIndent   int32 = 17
+	// The card's text line. A box is inset 8 px and pads its content 8 px, so
+	// a boxed row and a plain row share this 16 px indent.
+	MenuTextIndent int32 = 16
 	// A row with a Detail line carries the label above and the detail below.
 	MenuDetailRowHeight int32 = 42
 	MenuTitleHeight     int32 = 40
@@ -48,11 +49,9 @@ const (
 	// Battery rows put a Nerd Font glyph in this column.
 	MenuIconColumn int32 = 22
 	MenuIconGap    int32 = 10
-	// One outer radius for every menu card, media included: 18 px on the
-	// screen-facing corners and square on the bar side. Inner elements stay
-	// square.
-	MenuCornerRadius int32 = 18
-	MenuBorderWidth  int32 = 1
+	// Every card is square on the outside. Inner elements keep their own
+	// radii: section panels and the slider track are drawn separately.
+	MenuBorderWidth int32 = 1
 	// Two icon buttons in the current block sit 6 px apart.
 	MenuActionGap int32 = 6
 	// A card taller than this scrolls instead of filling the screen.
@@ -65,9 +64,9 @@ const (
 	// 260 px keeps the longest live row on one line.
 	TrayMenuWidth     int32 = 260
 	TrayMenuMaxHeight int32 = 420
-	// The audio card is a roomy two-level list: output, input and apps on the
-	// main page, then a device picker. 440 px gives names, detail, sliders and
-	// percentages room without a screen-wide panel.
+	// The audio card is a roomy two-level list: output and input side by side,
+	// the app list full width below, then a device picker. 440 px gives each
+	// column's name, slider and percentage room without a screen-wide panel.
 	VolumeMenuWidth         int32 = 440
 	VolumeMenuMaxHeight     int32 = 640
 	VolumeNameRowHeight     int32 = 28
@@ -80,22 +79,31 @@ const (
 	VolumeAppLevelRowHeight int32 = 24
 	VolumeSectionGap        int32 = 8
 	VolumeInnerGap          int32 = 8
-	// The audio card groups its sections in soft panels: #202020 on the
-	// #121212 card, an 8 px inner radius and no 1 px frame.
-	MenuPanelRadius      int32 = 8
-	MenuPanelGap         int32 = 10
-	MenuPanelPadX        int32 = 14
-	MenuPanelPadY        int32 = 12
+	// Every card keeps a clear 10 px band on its bar-attached side and 8 px on
+	// the other three: left, right and the screen-facing edge. The audio card's
+	// boxes use the 8 px side inset directly and the bar-side band as their
+	// content offset; the list cards use the audio card's band as a plain
+	// spacer at the seam. The screen-facing 1 px divider counts inside the
+	// 8 px, so a spacer on that side is one pixel smaller. Only the content is
+	// inset, never the card itself, which stays attached to the bar.
+	MenuBarSideInset    int32 = 10
+	MenuScreenSideInset int32 = 8
+	// The audio card groups its rows in soft square boxes: #202020 on the
+	// #121212 card, an 8 px inset from the card's left and right edges, an 8 px
+	// gap between the boxes and 8 px of padding inside them. No corner radius
+	// and no 1 px frame; the padding keeps the content on the card text line.
+	MenuPanelGap         int32 = 8
+	MenuPanelPadX        int32 = 8
+	MenuPanelPadY        int32 = 8
 	MenuPanelInset       int32 = 8
 	MenuSplitLabelHeight int32 = 18
 	MenuSplitNameHeight  int32 = 28
 	MenuSplitLevelHeight int32 = 26
-	// The media card is 460x200: a 96 px cover with the title, artist and
-	// optional album beside it, the seekable progress line and one centred
-	// transport cluster.
+	// The media card is 460x200: one border, 15 px top padding, the track,
+	// progress and transport rows, and a 10 px bottom gap after transport.
 	MediaMenuWidth           int32 = 460
 	MediaMenuTopPadding      int32 = 15
-	MediaMenuBottomPadding   int32 = 6
+	MediaMenuBottomPadding   int32 = 10
 	MediaTrackRow            int32 = 96
 	MediaArtSize             int32 = 96
 	MediaArtGap              int32 = 16
@@ -116,9 +124,11 @@ const (
 	// first frame and slides out from behind the bar (a top bar slides the
 	// other way); only a page swap tweens the card rectangle.
 	// The slider track is 6 px so it stays readable in the 440 px card.
-	MenuSliderTrackHeight   int32 = 6
-	MenuPromptRowHeight     int32 = 48
-	MenuPromptCompactHeight int32 = 126
+	MenuSliderTrackHeight int32 = 6
+	MenuPromptRowHeight   int32 = 48
+	// Border + name + field + action row; the action row ends at the
+	// screen-facing edge with no bottom padding.
+	MenuPromptCompactHeight int32 = 117
 	MenuPromptErrorExtra    int32 = 18
 	MenuOpenDuration              = 240 * time.Millisecond
 	MenuCloseDuration             = 160 * time.Millisecond

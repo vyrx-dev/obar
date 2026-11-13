@@ -85,3 +85,29 @@ func TestScrollIndicatorWaitsForTheSettledCard(t *testing.T) {
 		t.Fatal("indicator drawn under the password prompt")
 	}
 }
+
+// TestScrollableCardEndsAtItsLastFullRow: a capped card shrinks to a whole
+// number of rows, so the last fully visible row is flush with the bottom and
+// no dead band is left for the scroll indicator to hide in.
+func TestScrollableCardEndsAtItsLastFullRow(t *testing.T) {
+	header := Header{Title: "wifi"}
+	items := wifiItems(20)
+	m := &Menu{maxHeight: theme.WifiMenuMaxHeight}
+	height := m.clampedCardHeightLocked(header, items)
+	if height > theme.WifiMenuMaxHeight {
+		t.Fatalf("height = %d, want <= %d", height, theme.WifiMenuMaxHeight)
+	}
+	prefix := int(pinnedCount(items))
+	visible := bodyVisibleCount(header, items, height)
+	if visible <= 0 || prefix+int(visible) >= len(items) {
+		t.Fatalf("visible body rows = %d, want a non-empty clipped list", visible)
+	}
+	want := cardHeight(header, items[:prefix+int(visible)])
+	if height != want {
+		t.Fatalf("height = %d, want the last full row at %d", height, want)
+	}
+	next := itemHeight(items[prefix+int(visible)])
+	if height+next <= theme.WifiMenuMaxHeight {
+		t.Fatalf("height = %d leaves room for another %d px row", height, next)
+	}
+}
