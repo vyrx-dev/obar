@@ -101,3 +101,30 @@ func TestCompactCardsKeepTheBarSideBand(t *testing.T) {
 		}
 	}
 }
+
+// TestHeaderSwitchFollowsTheBarSideBand proves the header's hit box moves with
+// the content when the card hangs below a top bar.
+func TestHeaderSwitchFollowsTheBarSideBand(t *testing.T) {
+	for _, position := range []theme.BarPosition{theme.BarBottom, theme.BarTop} {
+		name := "bottom bar"
+		if position == theme.BarTop {
+			name = "top bar"
+		}
+		m := slideTestMenu(t, position, theme.WifiMenuWidth, 160)
+		m.header = Header{Title: "wifi", Switch: true, SwitchOn: true, ActionID: "wifi:toggle"}
+		m.SetBarInset(theme.MenuBarSideInset)
+		m.height = m.clampedCardHeightLocked(m.header, m.items)
+		m.publishDrawStateLocked()
+		card := m.cardRectLocked()
+		switchX := m.cardWidth - theme.MenuTextIndent - 36
+		top := card.y + m.contentTopLocked()
+		switchY := top + (theme.MenuTitleHeight-20)/2
+		item, ok := m.itemAtLocked(card.x+switchX+18, switchY+10)
+		if !ok || item.ID != "wifi:toggle" {
+			t.Fatalf("%s switch hit = %+v (ok=%v)", name, item, ok)
+		}
+		if _, ok := m.itemAtLocked(card.x+switchX+18, switchY-6); ok {
+			t.Fatalf("%s switch hit above the header", name)
+		}
+	}
+}

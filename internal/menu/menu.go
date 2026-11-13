@@ -3146,8 +3146,8 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 		if m.header.Switch && m.header.ActionID != "" {
 			switchWidth, switchHeight := int32(36), int32(20)
 			switchX := m.cardWidth - theme.MenuTextIndent - switchWidth
-			switchY := (theme.MenuTitleHeight - switchHeight) / 2
-			if x >= card.x+switchX && x < card.x+switchX+switchWidth && cardY >= card.y+switchY && cardY < card.y+switchY+switchHeight {
+			switchY := m.contentTopLocked() + (theme.MenuTitleHeight-switchHeight)/2
+			if x >= card.x+switchX && x < card.x+switchX+switchWidth && y >= switchY && y < switchY+switchHeight {
 				return Item{ID: m.header.ActionID, Disabled: m.header.ActionDisabled}, true
 			}
 		}
