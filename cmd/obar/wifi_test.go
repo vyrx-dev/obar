@@ -171,6 +171,15 @@ func TestWiFiScanningRowClearsWithResults(t *testing.T) {
 	if wifiItemIndex(items, "wifi:scanning") >= 0 {
 		t.Fatal("the scanning row survived a finished scan")
 	}
+
+	emptyScan := network.WiFiSnapshot{Ready: true, Enabled: true, Device: true, Scanning: true}
+	_, items = wifiMenuItems(emptyScan, theme.BarBottom)
+	if wifiItemIndex(items, "wifi:scanning") < 0 {
+		t.Fatal("an empty scan lost its scanning row")
+	}
+	if wifiItemIndex(items, "empty") >= 0 {
+		t.Fatal("a scan in flight also claimed there are no other networks")
+	}
 }
 
 func TestWiFiContentInsetFollowsTheBarSide(t *testing.T) {

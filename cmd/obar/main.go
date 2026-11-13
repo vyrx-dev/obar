@@ -241,6 +241,9 @@ func wifiListBox(snapshot network.WiFiSnapshot) []menu.Item {
 		})
 	case !snapshot.Ready:
 		// The scanning row above already says why the list is empty.
+	case snapshot.Scanning:
+		// Cached rows may already show; do not claim there is nothing else
+		// while the radio is still looking.
 	case len(saved) == 0 && len(available) == 0:
 		listRows = append(listRows, wifiSection("wifi:section:available", "available"),
 			menu.Item{ID: "empty", Label: "no other networks", Height: 42, Disabled: true, Panel: wifiListPanel})
