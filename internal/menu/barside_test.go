@@ -96,7 +96,7 @@ func TestCompactCardsKeepTheBarSideBand(t *testing.T) {
 		if got, want := m.promptCardHeight(false), promptCardBaseHeight(false)+pad; got != want {
 			t.Fatalf("%s prompt height = %d, want %d", name, got, want)
 		}
-		if got, want := m.confirmCardHeight(), confirmCardBaseHeight()+pad; got != want {
+		if got, want := m.confirmCardHeight(), confirmCardBaseHeight(false)+pad; got != want {
 			t.Fatalf("%s confirmation height = %d, want %d", name, got, want)
 		}
 	}

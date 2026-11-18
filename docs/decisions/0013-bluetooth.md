@@ -1,7 +1,15 @@
 # 0013 - Bluetooth module
 
-Status: designed 2026-11-13, not implemented. Phase 10.13 in `TODO.md`; research
-and live facts in `docs/research/bluetooth.md`.
+Status: implemented 2026-11-18 on `phase-10.13-bluetooth`, with the PR opened
+after the gate. Phase 10.13 in `TODO.md`; research and live facts in
+`docs/research/bluetooth.md`; numbers in `PROGRESS.md`. The card in section 3 is
+the owner-revised final layout; the 2026-11-13 draft is recorded in the revision
+note below it.
+
+Revision 2026-11-18: after the first live card the owner asked for a cleaner,
+names-first layout and a header refresh action, so section 3 replaces the
+sectioned card with kind glyphs, state words and a scan row that this record
+first proposed. Sections 1, 2, 4 and 5 stand as built.
 
 ## Context
 
@@ -72,52 +80,64 @@ except `❄`", consistent with the icon-label branch this phase follows.
 ### 3. One in-bar card
 
 Reuse the shared menu card and palette exactly as the Wi-Fi card draws them:
-460 px wide, capped at 372 px, with the card's own radius, border and
-bar-side attachment rules rather than a Bluetooth exception. 40 px header,
-42 px rows, the existing section-label and scroll rules. Page content:
+460 px wide, capped at 372 px, square, borderless on the bar side and 10 px
+inset on its content at that edge. Flat 42 px one-line rows, no section labels.
 
-- header: `bluetooth` + `U+F00AF`, and the Wi-Fi-style switch action bound to
-  `Adapter1.Powered`;
-- a scan row: `scan for devices` while idle, `scanning for devices…` while
-  `Discovering`; clicking starts or stops discovery. It is static (no stop
-  action) when another client owns the scan;
-- sections `connected`, `paired`, `available` (the last only while discovering);
-- rows: kind glyph in the icon column, alias, second line `battery NN%` when
-  exposed plus `connected` or `paired`, or for an available row `available` and
-  its `signal NN%` when BlueZ reports RSSI; a trailing tick on connected rows,
-  and the Wi-Fi forget icon `U+F1F8` as `ActionID2` on paired rows, gated by
-  `forget this device?` in the compact confirmation;
+- header: `bluetooth` + `U+F00AF`, a 28 px refresh button 6 px to the right of
+  the title, and the 36x20 power switch bound to `Adapter1.Powered`. The switch
+  keeps the card open (`Header.SwitchKeepOpen`), and the refresh button is a
+  KeepOpen action too; Wi-Fi's header switch is unchanged;
+- refresh button: starts or stops discovery and does not close the card. It spins
+  only while BlueZ reports `Discovering`, with no fake minimum: a smooth 270° arc
+  (7.5 px radius, 1.8 px stroke, anti-aliased, one turn per 850 ms) drawn per
+  frame while the card is open and discovering, and the static `U+F0450` glyph
+  otherwise. There is no frame loop and no timer while the card is closed;
+- rows: one line, the device name only, with the kind glyph in the icon column
+  (headphones `U+F02CB`, headset `U+F02CE`, earbuds `U+F184F`, speaker
+  `U+F04C3`, keyboard `U+F030C`, mouse `U+F037D`, gamepad `U+F0297`, phone
+  `U+F011C`, computer `U+F0322`, fallback `U+F00AF`). Connected devices come
+  first with a trailing tick `U+F00C`; battery is a compact right-aligned `NN%`
+  where `Battery1` exists, never a `--`; the forget icon `U+F1F8` appears on
+  known rows only, behind `forget this device?`. No second line, no state word,
+  and no address for a named device;
 - row click is the single action: disconnect when connected, connect when
-  paired, pair when available. A pending operation shows `pairing…`,
-  `connecting…` or `disconnecting…` in place of the state and blocks only that
-  row.
+  `Paired || Bonded`, pair when available. A pending operation is the row's
+  trailing text (`pairing…`, `connecting…`, `disconnecting…`) and disables only
+  that row; the card stays open through every action;
+- nameless nearby devices collapse behind one `show N unnamed devices` row with
+  a chevron. Expanding it replaces that row with `hide unnamed devices` plus the
+  address rows, so an unnamed device stays reachable and pairable; hiding them
+  outright would make them unpairable.
 
-Kind glyphs (all verified present): headphones `U+F02CB`, headset `U+F02CE`,
-earbuds `U+F184F`, speaker `U+F04C3`, keyboard `U+F030C`, mouse `U+F037D`,
-gamepad `U+F0297`, phone `U+F011C`, computer `U+F0322`, fallback `U+F00AF`.
-Signal is shown only when BlueZ reports RSSI for an available device, using the
-documented `-100..-40 dBm → 0..100 %` linear map; a connected classic device
-usually has no RSSI and shows only its state. Battery is omitted when the device
-has no `Battery1` (the Xbox pad), never a `--`.
+A device is named only when BlueZ's resolved name is not its address (ignoring
+`:` versus `-`); the merge prefers a non-address `Alias`, else a non-empty
+`Name`, else the address. Connected or paired address-only devices still appear.
+Battery is shown only where BlueZ exposes `Battery1`; RSSI and signal percent
+were dropped from the card with the sectioned layout.
 
 States: adapter missing → the module and card do not exist; powered off → one
 static `bluetooth is off` row and a live switch; discovering with no devices →
-one `no devices found` row; a failed action → one critical row plus one log
-line. No dialog, toast, TUI or external launcher.
+one static `no devices found` row; a failed action → one critical row plus one
+log line. No dialog, toast, TUI or external launcher.
 
 Forget disconnects first when the device is connected, then `RemoveDevice`,
 matching the Wi-Fi card's forget and Omarchy. After a successful pair, set
 `Trusted = true` then `Connect`, matching all three references; trust is not a
-separate UI toggle in v1.
+separate UI toggle in v1. Live evidence: card x=1323 y=28, 460x93 with one
+connected row; 460x129 collapsed and 460x301 expanded for the unnamed devices;
+screenshots `docs/reference/phase10.13-bluetooth-*.png`.
 
 ### 4. Pairing is card-scoped
 
 Obar exports `org.bluez.Agent1` at `/org/obar/BluetoothAgent` with capability
 `KeyboardDisplay` and calls `AgentManager1.RegisterAgent` when the card opens.
-It **never calls `RequestDefaultAgent`**, unregisters on close, and rejects a
-pending request with `org.bluez.Error.Canceled` when the card closes. Closing
-the card also calls `CancelPairing` on the device and stops discovery if obar
-started it.
+The agent runs on its own bus connection, so a hung pairing call cannot stall the
+shared BlueZ client; `RegisterAgent` and `UnregisterAgent` use a 5 s
+`CallWithContext`, and one pending request is held at a time with accept/reject
+channels. It **never calls `RequestDefaultAgent`**, unregisters on close, and
+rejects a pending request with `org.bluez.Error.Canceled` when the card closes
+(or on `Cancel`); closing also calls `CancelPairing` on the device and stops
+discovery if obar started it.
 
 The agent maps BlueZ's requests onto the two existing compact sub-cards:
 
@@ -148,11 +168,11 @@ without a default agent until it re-registers.
 ### 5. Scan ownership
 
 `Discovering` is adapter-global. Obar records whether it started the scan. On
-open, an already-running scan is shown as `scanning…` but not owned, and closing
-the card leaves it alone. A scan obar started is stopped on close and when
-`Discovering` turns false. No auto-stop timer is added: the card lifetime bounds
-it, and the row can be clicked to stop sooner. If a one-shot timeout is wanted
-later, it runs only while the card is open.
+open, an already-running scan shows on the spinning refresh arc but is not owned,
+and closing the card leaves it alone. A scan obar started is stopped on close and
+when `Discovering` turns false. No auto-stop timer is added: the card lifetime
+bounds it, and the refresh button stops it sooner. If a one-shot timeout is
+wanted later, it runs only while the card is open.
 
 ### 6. Failure, performance and scope
 
@@ -195,22 +215,25 @@ later, it runs only while the card is open.
 
 ## Consequences and open questions
 
-- New package `internal/bluetooth`, `internal/modules/bluetooth.go`,
-  `cmd/obar/bluetooth.go` (wiring and card mapping) and tests; no new Go
-  dependency. `bluez` becomes an optional runtime dependency
-  (`DEPENDENCIES.md`), and the module is hidden when it is absent.
-- `AGENTS.md` gains the glyph state, the card layout, the right-chain slot and
-  the agent rule; `PROGRESS.md` records the design as not implemented.
-- The phase is gated on the `bar-icon-labels` branch merging, because both touch
-  module drawing and the right-chain gaps. It runs after 10.9 clock calendar;
-  10.10-10.12 keep their place in the list.
-- Open: which agent Noctalia/BlueZ routes the confirmation to on this host;
-  whether a 30 s operation deadline without a timeout timer reads correctly;
-  whether the owner expects "off" to survive a reboot (rfkill); whether a
-  discoverable toggle is wanted later; whether signal percent is useful on a
-  connected device (BlueZ usually has no RSSI there).
-- Live tests must stay read-only: read the three icon states from the real
-  adapter and Buds, open the card, read battery 30 % and the connected row.
-  Do not pair, forget, toggle the radio or scan the owner's adapter without
-  explicit consent; cover pair/forget/scan with a fake `org.bluez` on a private
-  bus instead.
+- Implemented as `internal/bluetooth` (client and `agent.go`),
+  `internal/modules/bluetooth.go`, `cmd/obar/bluetooth.go` plus their tests;
+  no new Go dependency, and BlueZ stays an optional runtime dependency
+  (`DEPENDENCIES.md`). A missing BlueZ or adapter hides the module, and
+  `NameOwnerChanged` recovers it when BlueZ returns.
+- `AGENTS.md` records the glyph states, the final card, the right-chain slot and
+  the agent rule; `PROGRESS.md` records the decision log, the ledger row and the
+  known issues. Ledger: 23.33 MB, 0.18 % idle CPU, 11 ticks, 2,614 context
+  switches, 15 threads, an 11.62 MB binary and a 162.835 ms first frame; ten
+  open/close cycles grew VmRSS by 344 kB and flattened from cycle 6.
+- Live checks on 2026-11-18: the three glyph states on the real adapter and
+  Buds, the card, scan start/stop (`Discovering: no` within about 2 s of close),
+  the unnamed expand/collapse, and Escape after each. Pairing, forgetting,
+  connecting and the power toggle were **not** exercised on the owner's adapter;
+  the private-bus fake `org.bluez` covers those paths.
+- Open: BlueZ routes a confirmation to Noctalia's default agent on this host, so
+  a pair obar starts may show no prompt in obar; obar will not take the default.
+  Also open whether "off" should survive a reboot (an rfkill path), whether a
+  discoverable toggle is wanted, and whether the available list's churn needs a
+  stable sort. There is no `layout.json` field and no persisted selection.
+- The phase's ordering note is superseded: it ran after the merged icon labels
+  (PR #37) and before 10.9 clock calendar, not after 10.9.

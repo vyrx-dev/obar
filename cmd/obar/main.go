@@ -16,10 +16,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/godbus/dbus/v5"
+
 	"github.com/vyrx-dev/obar/internal/artwork"
 	"github.com/vyrx-dev/obar/internal/audio"
 	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/battery"
+	"github.com/vyrx-dev/obar/internal/bluetooth"
 	"github.com/vyrx-dev/obar/internal/clock"
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/mpris"
@@ -164,10 +167,46 @@ func powerProfileIcon(name string) rune {
 
 const trayMenuBackID = "menu:back"
 
+// bluetoothFailures keeps each distinct Bluetooth failure to one log line.
+var bluetoothFailures sync.Map
+
+// logBluetoothOnce logs one line per distinct Bluetooth error. A bus that is
+// missing for the whole session must not log on every card open.
+func logBluetoothOnce(err error) {
+	if err == nil {
+		return
+	}
+	if _, seen := bluetoothFailures.LoadOrStore(err.Error(), struct{}{}); seen {
+		return
+	}
+	log.Printf("obar: bluetooth: %v", err)
+}
+
+// bluetoothFailureMessage is the one critical line a failed card action leaves
+// behind, chosen by the action's verb.
+func bluetoothFailureMessage(verb string) string {
+	switch verb {
+	case "radio":
+		return "could not switch the radio"
+	case "scan":
+		return "could not scan"
+	case "pair":
+		return "pairing failed"
+	case "connect":
+		return "connection failed"
+	case "disconnect":
+		return "could not disconnect"
+	case "forget":
+		return "could not forget the device"
+	default:
+		return "bluetooth action failed"
+	}
+}
+
 // onlyDismissedCard reports whether an empty-background press only closed an
 // open card. Such a press is consumed so it cannot also arm a bar drag.
-func onlyDismissedCard(battery, wifi, tray, volume, media bool) bool {
-	return battery || wifi || tray || volume || media
+func onlyDismissedCard(battery, wifi, tray, volume, media, bluetooth bool) bool {
+	return battery || wifi || tray || volume || media || bluetooth
 }
 
 // trayMenuRows maps one dbusmenu level onto generic rows. nested adds the
@@ -267,6 +306,8 @@ func main() {
 	defer systemClient.Close()
 	networkClient := network.New()
 	defer networkClient.Close()
+	bluetoothClient := bluetooth.New()
+	defer bluetoothClient.Close()
 	mediaClient := mpris.New()
 	defer mediaClient.Close()
 	if values, err := settings.Load(); err != nil {
@@ -291,6 +332,7 @@ func main() {
 	bars := make(map[*wl.Output]*bar.Bar)
 	batteryMenus := make(map[*bar.Bar]*menu.Menu)
 	wifiMenus := make(map[*bar.Bar]*menu.Menu)
+	bluetoothMenus := make(map[*bar.Bar]*menu.Menu)
 	trayMenus := make(map[*bar.Bar]*menu.Menu)
 	volumeMenus := make(map[*bar.Bar]*menu.Menu)
 	mediaMenus := make(map[*bar.Bar]*menu.Menu)
@@ -300,6 +342,7 @@ func main() {
 		targetElsewhere clickTarget = iota
 		targetBattery
 		targetVolume
+		targetBluetooth
 		targetWiFi
 		targetRecording
 		targetTray
@@ -357,6 +400,23 @@ func main() {
 		err     error
 	}
 	wifiActivations := make(chan wifiActivation, 4)
+	type bluetoothResult struct {
+		path dbus.ObjectPath
+		verb string
+		err  error
+	}
+	bluetoothResults := make(chan bluetoothResult, 4)
+	bluetoothAgentRequests := make(chan bluetooth.Request, 4)
+	type bluetoothAgentOpen struct {
+		menu  *menu.Menu
+		bar   *bar.Bar
+		agent *bluetooth.Agent
+		err   error
+		epoch uint64
+	}
+	bluetoothAgentOpens := make(chan bluetoothAgentOpen, 4)
+	bluetoothNotices := make(chan bluetooth.Notice, 4)
+	bluetoothPending := make(map[dbus.ObjectPath]string)
 	menuCloses := make(chan struct{}, 4)
 	mediaCommands := make(chan mediaCommand, 4)
 	mediaSeeks := make(chan int, 4)
@@ -431,6 +491,14 @@ func main() {
 	var wifiSession *network.WiFiSession
 	var wifiSnapshot network.WiFiSnapshot
 	var wifiGeneration uint64
+
+	var bluetoothMenu *menu.Menu
+	var bluetoothMenuBar *bar.Bar
+	var bluetoothAgent *bluetooth.Agent
+	var bluetoothAgentDone chan struct{}
+	var bluetoothSnapshot bluetooth.Snapshot
+	var bluetoothError string
+	var bluetoothShowUnnamed bool
 
 	var trayMenu *menu.Menu
 	var trayMenuBar *bar.Bar
@@ -517,6 +585,94 @@ func main() {
 			m.Close()
 		}
 	}
+	// stopBluetoothAgent unregisters the card-scoped agent and stops the two
+	// forwarding goroutines. A nil agent or channel is a no-op.
+	stopBluetoothAgent := func() {
+		if bluetoothAgent != nil {
+			bluetoothAgent.Close()
+			bluetoothAgent = nil
+		}
+		if bluetoothAgentDone != nil {
+			close(bluetoothAgentDone)
+			bluetoothAgentDone = nil
+		}
+	}
+	// startBluetoothAgentForwarders moves the agent's requests and notices onto
+	// the main select, so no D-Bus work runs in the pointer callback.
+	startBluetoothAgentForwarders := func(agent *bluetooth.Agent) {
+		done := make(chan struct{})
+		bluetoothAgentDone = done
+		go func() {
+			for {
+				select {
+				case request := <-agent.Requests():
+					select {
+					case bluetoothAgentRequests <- request:
+					case <-done:
+						return
+					}
+				case <-done:
+					return
+				}
+			}
+		}()
+		go func() {
+			for {
+				select {
+				case notice := <-agent.Notices():
+					select {
+					case bluetoothNotices <- notice:
+					case <-done:
+						return
+					}
+				case <-done:
+					return
+				}
+			}
+		}()
+	}
+	// stopBluetoothScan stops a scan obar started. StopDiscovery leaves a scan
+	// another client started alone, so a card close never disturbs it. A client
+	// already closed by shutdown owns no scan and has nothing to report.
+	stopBluetoothScan := func() {
+		go func() {
+			if err := bluetoothClient.StopDiscovery(); err != nil && !errors.Is(err, bluetooth.ErrUnavailable) {
+				logBluetoothOnce(err)
+			}
+		}()
+	}
+	// cancelBluetoothPairings aborts the pairings still waiting for an agent
+	// reply. Only the pairing entries count; a radio, scan, connect or forget
+	// action owns its own outcome.
+	cancelBluetoothPairings := func() {
+		var pairing []dbus.ObjectPath
+		for path, busyText := range bluetoothPending {
+			if busyText == "pairing…" {
+				pairing = append(pairing, path)
+			}
+		}
+		if len(pairing) == 0 {
+			return
+		}
+		go func() {
+			for _, path := range pairing {
+				bluetoothClient.CancelPairing(path)
+			}
+		}()
+	}
+	closeBluetoothMenu := func() {
+		m := bluetoothMenu
+		bluetoothMenu, bluetoothMenuBar = nil, nil
+		bluetoothError = ""
+		cancelBluetoothPairings()
+		bluetoothPending = make(map[dbus.ObjectPath]string)
+		bluetoothShowUnnamed = false
+		stopBluetoothAgent()
+		stopBluetoothScan()
+		if m != nil {
+			m.Close()
+		}
+	}
 	closeMenus := func() {
 		menuEpoch.Add(1)
 		// A card opened while a power-profile read is in flight cancels that
@@ -527,6 +683,7 @@ func main() {
 		}
 		closeBatteryMenu()
 		closeWiFiMenu()
+		closeBluetoothMenu()
 		closeTrayMenu()
 		closeVolumeMenu()
 		closeMediaMenu()
@@ -662,6 +819,163 @@ func main() {
 		}
 		closeMenus()
 		openWiFiMenu(b)
+	}
+	refreshBluetoothMenu := func() {
+		if bluetoothMenu == nil || !bluetoothMenu.IsOpen() {
+			return
+		}
+		header, items := bluetoothMenuItems(bluetoothSnapshot, bluetoothPending, bluetoothError, bluetoothShowUnnamed)
+		bluetoothMenu.SetItems(header, items)
+	}
+	runBluetoothAction := func(path dbus.ObjectPath, busyText, verb string, action func() error) {
+		bluetoothPending[path] = busyText
+		bluetoothError = ""
+		refreshBluetoothMenu()
+		go func() {
+			err := action()
+			select {
+			case bluetoothResults <- bluetoothResult{path: path, verb: verb, err: err}:
+			default:
+			}
+		}()
+	}
+	handleBluetoothSelect := func(item menu.Item) {
+		switch {
+		case item.ID == bluetoothToggleID:
+			powered := !bluetoothSnapshot.Powered
+			runBluetoothAction(bluetoothClient.AdapterPath(), "switching…", "radio", func() error {
+				return bluetoothClient.SetPowered(powered)
+			})
+		case item.ID == bluetoothRefreshID:
+			// Refresh discovery from the header button. No pending row: the
+			// spinner already reports the scan, and another client's scan is
+			// left alone.
+			if bluetoothSnapshot.Discovering && !bluetoothSnapshot.ScanOwned {
+				return
+			}
+			stop := bluetoothSnapshot.Discovering
+			bluetoothError = ""
+			refreshBluetoothMenu()
+			go func() {
+				action := bluetoothClient.StartDiscovery
+				if stop {
+					action = bluetoothClient.StopDiscovery
+				}
+				err := action()
+				select {
+				case bluetoothResults <- bluetoothResult{verb: "scan", err: err}:
+				default:
+				}
+			}()
+		case item.ID == bluetoothUnnamedID:
+			// Expanding or collapsing only changes which available rows are
+			// drawn; no device lookup and no D-Bus work. KeepOpen keeps the
+			// card up for the new list.
+			bluetoothShowUnnamed = !bluetoothShowUnnamed
+			refreshBluetoothMenu()
+		case strings.HasPrefix(item.ID, bluetoothForgetPrefix):
+			path := dbus.ObjectPath(strings.TrimPrefix(item.ID, bluetoothForgetPrefix))
+			for _, device := range bluetoothSnapshot.Devices {
+				if device.Path != path {
+					continue
+				}
+				if !device.Known() {
+					return
+				}
+				if bluetoothMenu != nil {
+					bluetoothMenu.ShowConfirm("forget this device?", "forget", func() {
+						runBluetoothAction(path, "forgetting…", "forget", func() error {
+							return bluetoothClient.Forget(path)
+						})
+					})
+				}
+				return
+			}
+		default:
+			device, ok := bluetoothClient.Device(dbus.ObjectPath(item.ID))
+			if !ok {
+				return
+			}
+			path := device.Path
+			switch {
+			case device.Connected:
+				runBluetoothAction(path, "disconnecting…", "disconnect", func() error {
+					return bluetoothClient.Disconnect(path)
+				})
+			case device.Known():
+				runBluetoothAction(path, "connecting…", "connect", func() error {
+					return bluetoothClient.Connect(path)
+				})
+			default:
+				runBluetoothAction(path, "pairing…", "pair", func() error {
+					if err := bluetoothClient.Pair(path); err != nil {
+						return err
+					}
+					// Trusting a freshly paired device is what keeps the
+					// device usable later; a failure there is not fatal.
+					if err := bluetoothClient.SetTrusted(path, true); err != nil {
+						logBluetoothOnce(err)
+					}
+					return bluetoothClient.Connect(path)
+				})
+			}
+		}
+	}
+	openBluetoothMenu := func(b *bar.Bar) {
+		if bars[b.Output()] != b {
+			return
+		}
+		closeMenus()
+		menuEpoch.Add(1)
+		m := bluetoothMenus[b]
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+				handleBluetoothSelect,
+				func() {
+					// The card closed itself; tear the agent down on the
+					// main loop so no D-Bus work runs in the pointer
+					// callback.
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.BluetoothMenuWidth)
+			m.SetMaxHeight(theme.BluetoothMenuMaxHeight)
+			m.SetBarInset(theme.MenuBarSideInset)
+			bluetoothMenus[b] = m
+		}
+		bluetoothSnapshot = bluetoothClient.Snapshot()
+		bluetoothShowUnnamed = false
+		header, items := bluetoothMenuItems(bluetoothSnapshot, bluetoothPending, bluetoothError, bluetoothShowUnnamed)
+		left, width := b.BluetoothPopupAnchor()
+		if err := m.Open(left, width, header, items); err != nil {
+			log.Printf("obar: bluetooth menu: %v", err)
+			m.Close()
+			return
+		}
+		bluetoothMenu, bluetoothMenuBar = m, b
+		// Registering the agent connects to the system bus and calls BlueZ,
+		// so it runs off the dispatch; the result lands in the main select.
+		epoch := menuEpoch.Load()
+		go func() {
+			agent, err := bluetooth.OpenAgent()
+			select {
+			case bluetoothAgentOpens <- bluetoothAgentOpen{menu: m, bar: b, agent: agent, err: err, epoch: epoch}:
+			default:
+				if agent != nil {
+					agent.Close()
+				}
+			}
+		}()
+	}
+	handleBluetoothClick := func(b *bar.Bar) {
+		if bluetoothMenu != nil && bluetoothMenuBar == b && bluetoothMenu.IsOpen() {
+			closeBluetoothMenu()
+			return
+		}
+		closeMenus()
+		openBluetoothMenu(b)
 	}
 	openVolumeMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
@@ -1023,6 +1337,22 @@ func main() {
 			m.Destroy()
 		}
 	}
+	destroyBarBluetoothMenu := func(b *bar.Bar) {
+		m := bluetoothMenus[b]
+		delete(bluetoothMenus, b)
+		if bluetoothMenu == m {
+			bluetoothMenu, bluetoothMenuBar = nil, nil
+			bluetoothError = ""
+			cancelBluetoothPairings()
+			bluetoothPending = make(map[dbus.ObjectPath]string)
+			bluetoothShowUnnamed = false
+			stopBluetoothAgent()
+			stopBluetoothScan()
+		}
+		if m != nil {
+			m.Destroy()
+		}
+	}
 	destroyBarTrayMenu := func(b *bar.Bar) {
 		m := trayMenus[b]
 		delete(trayMenus, b)
@@ -1239,14 +1569,15 @@ func main() {
 			})
 		}
 		b, err := bar.New(client, output, info, barPlacement, faces, bar.Clients{
-			Niri:    niriClient,
-			Battery: batteryClient,
-			Audio:   audioClient,
-			Nix:     nixClient,
-			System:  systemClient,
-			Network: networkClient,
-			Media:   mediaClient,
-			Tray:    trayClient,
+			Niri:      niriClient,
+			Battery:   batteryClient,
+			Audio:     audioClient,
+			Nix:       nixClient,
+			System:    systemClient,
+			Network:   networkClient,
+			Bluetooth: bluetoothClient,
+			Media:     mediaClient,
+			Tray:      trayClient,
 		}, onFirstFrame)
 		if err != nil {
 			return fmt.Errorf("bar for output %q: %w", info.DisplayName, err)
@@ -1265,6 +1596,8 @@ func main() {
 						target = targetBattery
 					case b.VolumeContains(x, y):
 						target = targetVolume
+					case b.BluetoothContains(x, y):
+						target = targetBluetooth
 					case b.WiFiContains(x, y):
 						target = targetWiFi
 					case b.MediaContains(x, y):
@@ -1332,6 +1665,7 @@ func main() {
 		}
 		destroyBarMenu(b)
 		destroyBarWiFiMenu(b)
+		destroyBarBluetoothMenu(b)
 		destroyBarTrayMenu(b)
 		destroyBarVolumeMenu(b)
 		destroyBarMediaMenu(b)
@@ -1355,6 +1689,7 @@ func main() {
 		nixClient.Close()
 		systemClient.Close()
 		networkClient.Close()
+		bluetoothClient.Close()
 		mediaClient.Close()
 		trayClient.Close()
 	}
@@ -1416,6 +1751,10 @@ func main() {
 				requestMediaPosition()
 			}
 		case <-networkClient.Updates():
+			invalidateAll()
+		case <-bluetoothClient.Updates():
+			bluetoothSnapshot = bluetoothClient.Snapshot()
+			refreshBluetoothMenu()
 			invalidateAll()
 		case <-mediaClient.Updates():
 			invalidateAll()
@@ -1495,6 +1834,82 @@ func main() {
 				header, items := wifiMenuItems(wifiSnapshot)
 				wifiMenu.SetItems(header, items)
 			}
+		case result := <-bluetoothResults:
+			delete(bluetoothPending, result.path)
+			if result.err != nil {
+				bluetoothError = bluetoothFailureMessage(result.verb)
+				logBluetoothOnce(result.err)
+			} else {
+				bluetoothError = ""
+			}
+			refreshBluetoothMenu()
+		case result := <-bluetoothAgentOpens:
+			if result.err != nil || result.agent == nil {
+				if result.agent != nil {
+					result.agent.Close()
+				}
+				// Pairing still works through the client; only the agent's
+				// confirmation prompts are missing.
+				if result.err != nil {
+					logBluetoothOnce(result.err)
+				}
+				continue
+			}
+			// The card may have closed or been replaced while the agent was
+			// registering; a stale agent is dropped instead of adopted.
+			if bluetoothMenu == nil || bluetoothMenu != result.menu ||
+				!bluetoothMenu.IsOpen() || result.epoch != menuEpoch.Load() ||
+				bluetoothMenuBar != result.bar || bars[result.bar.Output()] != result.bar {
+				result.agent.Close()
+				continue
+			}
+			bluetoothAgent = result.agent
+			startBluetoothAgentForwarders(result.agent)
+		case request := <-bluetoothAgentRequests:
+			if bluetoothMenu == nil || !bluetoothMenu.IsOpen() {
+				request.Reject()
+				continue
+			}
+			// A request never overwrites a confirmation or prompt that is
+			// still waiting for the owner: the first BlueZ call would be
+			// orphaned.
+			if bluetoothMenu.ConfirmActive() || bluetoothMenu.PromptActive() {
+				request.Reject()
+				continue
+			}
+			card := bluetoothMenu
+			name := bluetoothDeviceName(bluetoothSnapshot, request.Device)
+			accept := func() { request.Accept("") }
+			reject := func() { request.Reject() }
+			switch request.Kind {
+			case bluetooth.RequestConfirmation:
+				card.ShowConfirmDetail("pair with "+name+"?", "code "+request.Code, "pair", accept, reject)
+			case bluetooth.RequestAuthorization:
+				card.ShowConfirmDetail("pair with "+name+"?", "", "pair", accept, reject)
+			case bluetooth.RequestPinCode:
+				card.ShowPinPrompt("pair with "+name+"?", 16,
+					func(secret string) { request.Accept(secret) }, reject)
+			case bluetooth.RequestPasskey:
+				card.ShowPinPrompt("pair with "+name+"?", 6,
+					func(secret string) { request.Accept(secret) }, reject)
+			case bluetooth.AuthorizeService:
+				card.ShowConfirmDetail("allow "+bluetoothServiceName(request.Service)+"?", "", "allow", accept, reject)
+			default:
+				request.Reject()
+			}
+		case notice := <-bluetoothNotices:
+			if bluetoothMenu == nil || !bluetoothMenu.IsOpen() {
+				continue
+			}
+			// A notice never covers a request that still needs an answer.
+			if bluetoothMenu.ConfirmActive() || bluetoothMenu.PromptActive() {
+				continue
+			}
+			detail := "code " + notice.Code
+			if notice.Entered > 0 {
+				detail += fmt.Sprintf(" · %d of 6", notice.Entered)
+			}
+			bluetoothMenu.ShowNotice("pair with "+bluetoothDeviceName(bluetoothSnapshot, notice.Device)+"?", detail)
 		case <-menuCloses:
 			// A card closed itself. Only the Wi-Fi card holds a bus
 			// subscription, so stop it unless that card is still open.
@@ -1508,6 +1923,9 @@ func main() {
 			}
 			if mediaMenu != nil && !mediaMenu.IsOpen() {
 				closeMediaMenu()
+			}
+			if bluetoothMenu != nil && !bluetoothMenu.IsOpen() {
+				closeBluetoothMenu()
 			}
 			if trayMenu != nil && !trayMenu.IsOpen() {
 				session := trayMenuSession
@@ -1739,6 +2157,10 @@ func main() {
 					if event.button == wl.BtnLeft {
 						handleVolumeClick(event.bar)
 					}
+				case targetBluetooth:
+					if event.button == wl.BtnLeft {
+						handleBluetoothClick(event.bar)
+					}
 				case targetWiFi:
 					if event.button == wl.BtnLeft {
 						handleWiFiClick(event.bar)
@@ -1765,7 +2187,8 @@ func main() {
 							wifiMenu != nil && wifiMenu.IsOpen(),
 							trayMenu != nil && trayMenu.IsOpen(),
 							volumeMenu != nil && volumeMenu.IsOpen(),
-							mediaMenu != nil && mediaMenu.IsOpen())
+							mediaMenu != nil && mediaMenu.IsOpen(),
+							bluetoothMenu != nil && bluetoothMenu.IsOpen())
 						closeMenus()
 						if !menuWasOpen && event.bar.DragAllowed(event.x, event.y) {
 							drag.Press(event.bar, event.x, event.y, event.pressID)
@@ -1793,6 +2216,7 @@ func main() {
 					for _, other := range bars {
 						destroyBarMenu(other)
 						destroyBarWiFiMenu(other)
+						destroyBarBluetoothMenu(other)
 						destroyBarTrayMenu(other)
 						destroyBarVolumeMenu(other)
 						destroyBarMediaMenu(other)
