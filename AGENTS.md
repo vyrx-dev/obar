@@ -309,7 +309,7 @@ right-click, wheel and the bar drag do not change.
 ## Branches and commits
 
 - Code changes always use a branch and a pull request. Phase work uses `phase-N-short-name` (for example `phase-1-skeleton-workspaces`); `feature/`, `fix/` and `docs/` are fine for non-phase work. Branch, commit with a plain imperative message, push with `-u`, then `gh pr create --base main --head <branch>`.
-- Pull request titles describe the change, never the phase number: `Polish the battery popup`, not `Phase 10.3 battery popup`. Phase numbers stay in `TODO.md`, `PIPELINE.md` and branch names. The tag/release title stays `0.1.0` with no phase number.
+- Pull request titles describe the change, never the phase number: `Polish the battery popup`, not `Phase 10.3 battery popup`. Phase numbers stay in `TODO.md`, `PIPELINE.md` and branch names. The tag/release title is the version (`0.2.0`) with no phase number.
 - Merge with `gh pr merge <number> --merge --delete-branch`, then `git switch main` and `git pull --ff-only`.
 - Docs-only Markdown changes may be committed directly to `main` and pushed without a PR. Do not mix code into a docs-only commit; if a change touches code, use the branch and PR workflow.
 - Commit as the owner's configured identity. No generated-by trailers, no assistant/Claude attribution, no co-author lines, no fixup commits in the merged branch.
