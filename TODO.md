@@ -34,7 +34,8 @@
   - [x] 10.5 Tray and dbusmenu: render app menus in the bar, not only the app's own popup; nested pages in one card with an inline Back row, text-only, `ContextMenu` fallback
   - CPU, memory and disk menus: not planned. The bar values are enough; there is no in-bar card for these three modules and no owner request for one.
   - [ ] 10.9 Clock calendar popup (next): month grid, weekday header, today block, previous/next month; no Material look, no notes
-  - [ ] 10.10 Remaining owner picks: nix update detail (if wanted), Wi-Fi detail beyond 10.1, clock/timezone; nothing else until the owner names it
+  - [ ] 10.10 Remaining owner picks: nix update detail (if wanted), clock/timezone; nothing else until the owner names it
+    - [x] 10.10.1 Wi-Fi flat card and header refresh: the pinned current block, spacer and second line are gone; flat 42 px rows with the current network first (tick, lock, right-aligned `NN%`, power + trash) and the header refresh that spins on NetworkManager's real `LastScan`; the switch keeps the card open. On `feature/wifi-flat-card-refresh`
   - [ ] 10.11 Workspace active-highlight polish: option 3, label opacity 0.6→1.0 over 120 ms `EaseOutCubic` plus a 1 px horizontal settle on a switch only, with no layout shift and no idle animation; fallback option 1, a static 16→20 px active block if the performance ledger must not move
   - [ ] 10.12 OSD overlay (brightness + volume): Tide-like dark capsule with one thin bar, no text, icon, divider or border; lazy overlay surfaces with an empty input region and no exclusive zone; 1300 ms auto-hide; brightness from a `poll(2)` watch on the internal backlight's `actual_brightness`, volume from the existing `internal/audio` events; focused output first with an all-outputs fallback; no Caps/Num Lock, no external DDC brightness and no new runtime dependency
   - [x] 10.13 Bluetooth (done): stateful glyph module before `wifi` plus one in-bar device card, implemented on `phase-10.13-bluetooth` with its PR after the gate; the flat card supersedes the original sectioned design. Runs before 10.9; 10.10-10.12 keep their place in the list
@@ -81,5 +82,5 @@ settings file; publish prep moves to Phase 15.
 ## Known issues
 
 - Menu memory gate: the first card open pays a one-time retained buffer floor. The 2026-11-09 check (baseline VmRSS 23,608 kB, 22,288 kB after 10 Wi-Fi + battery open/close cycles, RssAnon +24 kB, RssShmem 2,192 → 848 kB) found no leak. Any menu change must re-measure it and must leave no timer, connection or buffer while the card is closed.
-- eDP is disabled on the owner's machine, so live bar checks and screenshots are HDMI-A-1 only.
+- eDP is live again (eDP-1 1920x1080, checked with the 2026-11-18 Wi-Fi card); the older icon-label and Bluetooth screenshots are HDMI-A-1 only because eDP was disabled then.
 - Current test bar: top edge, `./obar -position top -margin 30` from `main`, volume 85 % unmuted; Waybar is not running.

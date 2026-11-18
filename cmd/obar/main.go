@@ -71,9 +71,17 @@ func runRecordingScript() {
 	})
 }
 
-// wifiMenuItems maps one scan onto the Tide-shaped card: a pinned current
-// connection block, an "available" section label and the scrollable list.
-// The connected network is never repeated in the list.
+// wifiRefreshID is the header's scan button. Network ids are access point
+// object paths, so this cannot collide with one.
+const (
+	wifiRefreshID   = "wifi:refresh"
+	wifiRefreshIcon = '\U000F0450'
+)
+
+// wifiMenuItems maps one scan onto one flat card: the header with the radio
+// switch and the scan button, then one 42 px row per network, the current one
+// first. The connected network is never repeated in the list and no row carries
+// a second line; the tick and the trailing signal say what the row is.
 func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
 	header := menu.Header{
 		Title:    "wifi",
@@ -81,48 +89,41 @@ func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
 		ActionID: network.WiFiToggleID,
 		Switch:   true,
 		SwitchOn: snapshot.Enabled,
+		// The switch reports its progress in the card, so it keeps it open.
+		SwitchKeepOpen:      true,
+		ExtraActionID:       wifiRefreshID,
+		ExtraActionIcon:     wifiRefreshIcon,
+		ExtraActionSpin:     snapshot.Scanning,
+		ExtraActionDisabled: !snapshot.Ready || !snapshot.Device || !snapshot.Enabled || snapshot.Scanning,
 	}
 	header.ActionDisabled = !snapshot.Ready ||
 		snapshot.Problem == network.WiFiProblemNoManager ||
 		snapshot.Problem == network.WiFiProblemNoDevice ||
 		snapshot.Problem == network.WiFiProblemScan
 
-	var current *network.WiFiNetwork
-	for i := range snapshot.Networks {
-		if snapshot.Networks[i].Active {
-			current = &snapshot.Networks[i]
-			break
-		}
-	}
-
 	var items []menu.Item
-	if current != nil {
-		details := make([]string, 0, 3)
-		if current.IP != "" {
-			details = append(details, current.IP)
+	for _, current := range snapshot.Networks {
+		if !current.Active {
+			continue
 		}
-		if band := current.Band(); band != "" {
-			details = append(details, band)
-		}
-		details = append(details, fmt.Sprintf("%d%%", current.Strength))
 		row := menu.Item{
-			ID:         string(current.APPath),
-			Label:      current.SSID,
-			Detail:     strings.Join(details, " · "),
-			Suffix:     "\uf00c",
-			ActionID:   network.WiFiDisconnectID,
-			ActionIcon: '\uf011',
-			Height:     54,
-			Inset:      true,
-			Current:    true,
-			Pinned:     true,
+			ID:           string(current.APPath),
+			Label:        current.SSID,
+			Trailing:     current.Signal(),
+			TrailingLock: current.Secured(),
+			Suffix:       "\uf00c",
+			ActionID:     network.WiFiDisconnectID,
+			ActionIcon:   '\uf011',
+			Height:       42,
+			// A tap on the current network is a no-op, so it must not
+			// dismiss the card.
+			KeepOpen: true,
 		}
 		if current.SavedPath != "" {
 			row.ActionID2 = network.WiFiForgetID
 			row.ActionIcon2 = network.WiFiForgetIcon
 		}
 		items = append(items, row)
-		items = append(items, menu.Item{ID: "gap", Spacer: true, Pinned: true, Height: 8})
 	}
 
 	added := 0
@@ -712,6 +713,12 @@ func main() {
 		}()
 	}
 	handleWiFiSelect := func(item menu.Item) {
+		if item.ID == wifiRefreshID {
+			if wifiSession != nil {
+				wifiSession.Refresh()
+			}
+			return
+		}
 		if item.ID == network.WiFiDisconnectID {
 			go func() {
 				if err := network.DisconnectWiFi(); err != nil {

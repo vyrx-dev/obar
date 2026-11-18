@@ -591,6 +591,11 @@ func (b *LayerSurface) Hide() {
 	if b.painted {
 		b.needsConfigure = true
 		b.painted = false
+		// The compositor discards the old configure with the role, so no
+		// buffer may be attached until the fresh configure is acknowledged.
+		// A snapshot that arrives between Show and that configure must find
+		// the surface unconfigured and skip painting.
+		b.configured = false
 	}
 	// Park an unmapped surface on the background layer so it is not arranged
 	// with visible layers; Show moves it back before the remap commit.
