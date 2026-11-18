@@ -41,44 +41,6 @@ func TestSecurityFor(t *testing.T) {
 	}
 }
 
-func TestWiFiNetworkDetail(t *testing.T) {
-	tests := []struct {
-		name    string
-		network WiFiNetwork
-		want    string
-	}{
-		{"open", WiFiNetwork{Strength: 44, Security: "open"}, "open network"},
-		{"saved", WiFiNetwork{Strength: 80, Security: "wpa2", Known: true}, "wpa2 · saved"},
-		{"connected", WiFiNetwork{Strength: 90, Security: "wpa3", Known: true, Active: true}, "wpa3"},
-		{"password needed", WiFiNetwork{Strength: 12, Security: "wpa2"}, "wpa2 · password needed"},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if got := test.network.Detail(); got != test.want {
-				t.Fatalf("Detail() = %q, want %q", got, test.want)
-			}
-		})
-	}
-}
-
-func TestBand(t *testing.T) {
-	tests := []struct {
-		frequency uint32
-		want      string
-	}{
-		{0, ""},
-		{2412, "2.4 GHz"},
-		{5180, "5 GHz"},
-		{6135, "6 GHz"},
-	}
-	for _, test := range tests {
-		network := WiFiNetwork{Frequency: test.frequency}
-		if got := network.Band(); got != test.want {
-			t.Errorf("Band(%d) = %q, want %q", test.frequency, got, test.want)
-		}
-	}
-}
-
 func TestSignalAndSecured(t *testing.T) {
 	secured := WiFiNetwork{Strength: 80, Security: "wpa2"}
 	if got := secured.Signal(); got != "80%" || !secured.Secured() {
@@ -194,9 +156,6 @@ func TestWiFiSnapshotOnPrivateBus(t *testing.T) {
 	if got := snapshot.Networks[0].IP; got != "192.168.1.42" {
 		t.Fatalf("current IP = %q, want 192.168.1.42", got)
 	}
-	if got := snapshot.Networks[0].Band(); got != "5 GHz" {
-		t.Fatalf("current band = %q, want 5 GHz", got)
-	}
 	if snapshot.Networks[0].SSID != "home" || !snapshot.Networks[0].Active || !snapshot.Networks[0].Known {
 		t.Fatalf("active row = %+v, want the saved active home network", snapshot.Networks[0])
 	}
@@ -209,8 +168,112 @@ func TestWiFiSnapshotOnPrivateBus(t *testing.T) {
 	updated := waitForSnapshot(t, session, func(s WiFiSnapshot) bool {
 		return len(s.Networks) == 2 && s.Networks[0].Strength == 91
 	})
-	if updated.Networks[0].Detail() != "wpa2" || updated.Networks[0].Signal() != "91%" {
-		t.Fatalf("row = %q / %q", updated.Networks[0].Detail(), updated.Networks[0].Signal())
+	if updated.Networks[0].Signal() != "91%" {
+		t.Fatalf("row signal = %q", updated.Networks[0].Signal())
+	}
+}
+
+// TestWiFiOpenOffDoesNotScan covers a card opened with the radio off: the first
+// snapshot must be published without Scanning, and neither the open nor a
+// refresh may ask NetworkManager for a scan it cannot run.
+func TestWiFiOpenOffDoesNotScan(t *testing.T) {
+	startPrivateBus(t)
+	fake := startFakeNetworkManager(t)
+	if err := fake.enabled.Set(managerInterface, "WirelessEnabled", dbus.MakeVariant(false)); err != nil {
+		t.Fatalf("disable wi-fi: %v", err)
+	}
+
+	session := openWiFi(testBus)
+	t.Cleanup(session.Close)
+
+	snapshot := waitForSnapshot(t, session, func(s WiFiSnapshot) bool { return s.Ready })
+	if snapshot.Problem != WiFiProblemOff || snapshot.Scanning || !snapshot.Device || snapshot.Enabled {
+		t.Fatalf("off snapshot = %+v", snapshot)
+	}
+
+	session.Refresh()
+	time.Sleep(200 * time.Millisecond)
+	if got := fake.scanCount(); got != 0 {
+		t.Fatalf("scans with the radio off = %d, want none", got)
+	}
+}
+
+// TestWiFiRefreshOnPrivateBus covers the header refresh: one real scan per
+// request, a real scanning state while it runs, completion when NetworkManager
+// advances LastScan, and no second scan for a refresh sent mid-scan.
+func TestWiFiRefreshOnPrivateBus(t *testing.T) {
+	startPrivateBus(t)
+	fake := startFakeNetworkManager(t)
+
+	session := openWiFi(testBus)
+	t.Cleanup(session.Close)
+
+	// Opening the card requests one scan and reports it as scanning; only the
+	// LastScan change ends it, so there is no fake minimum.
+	fake.waitForScan(t, 1)
+	opening := waitForSnapshot(t, session, func(s WiFiSnapshot) bool {
+		return len(s.Networks) == 2 && s.Scanning
+	})
+	if opening.Current != "home" {
+		t.Fatalf("scanning snapshot Current = %q, want home", opening.Current)
+	}
+	fake.finishScan(t)
+	waitForSnapshot(t, session, func(s WiFiSnapshot) bool {
+		return len(s.Networks) == 2 && !s.Scanning
+	})
+
+	// One refresh is exactly one new scan, and the current list is republished
+	// with Scanning set while that scan runs.
+	session.Refresh()
+	fake.waitForScan(t, 2)
+	refreshed := waitForSnapshot(t, session, func(s WiFiSnapshot) bool {
+		return len(s.Networks) == 2 && s.Scanning
+	})
+	if refreshed.Current != "home" {
+		t.Fatalf("refreshed snapshot Current = %q, want home", refreshed.Current)
+	}
+
+	// A second refresh while the scan is running must not queue another scan.
+	session.Refresh()
+	time.Sleep(100 * time.Millisecond)
+	if got := fake.scanCount(); got != 2 {
+		t.Fatalf("scans after a refresh during a scan = %d, want 2", got)
+	}
+
+	fake.finishScan(t)
+	settled := waitForSnapshot(t, session, func(s WiFiSnapshot) bool {
+		return len(s.Networks) == 2 && !s.Scanning
+	})
+	if settled.Current != "home" {
+		t.Fatalf("settled snapshot Current = %q, want home", settled.Current)
+	}
+}
+
+// TestWiFiScanSafetyTimeout covers the fallback: when NetworkManager never
+// advances LastScan, the safety timer still ends the scan instead of leaving
+// the header spinning.
+func TestWiFiScanSafetyTimeout(t *testing.T) {
+	startPrivateBus(t)
+	fake := startFakeNetworkManager(t)
+	previousTimeout := scanSafetyTimeout
+	scanSafetyTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { scanSafetyTimeout = previousTimeout })
+
+	session := openWiFi(testBus)
+	t.Cleanup(session.Close)
+
+	fake.waitForScan(t, 1)
+	waitForSnapshot(t, session, func(s WiFiSnapshot) bool {
+		return len(s.Networks) == 2 && !s.Scanning
+	})
+
+	session.Refresh()
+	fake.waitForScan(t, 2)
+	settled := waitForSnapshot(t, session, func(s WiFiSnapshot) bool {
+		return len(s.Networks) == 2 && !s.Scanning
+	})
+	if settled.Scanning {
+		t.Fatal("the safety timer left the scan running")
 	}
 }
 
@@ -472,6 +535,13 @@ type fakeNetworkManager struct {
 	// objects, so Delete can drop the profile from ListConnections.
 	settings    *fakeSettings
 	connections map[dbus.ObjectPath]*fakeSettingsConnection
+
+	// lastScan is the Wi-Fi device's LastScan property. The fake advances it only
+	// when a test says the scan finished, so a test can watch the scanning state.
+	lastScan      *prop.Properties
+	scanMu        sync.Mutex
+	scans         int
+	lastScanValue uint64
 }
 
 func (f *fakeNetworkManager) activations() []string {
@@ -484,6 +554,38 @@ func (f *fakeNetworkManager) record(call string) {
 	f.mu.Lock()
 	f.calls = append(f.calls, call)
 	f.mu.Unlock()
+}
+
+func (f *fakeNetworkManager) scanCount() int {
+	f.scanMu.Lock()
+	defer f.scanMu.Unlock()
+	return f.scans
+}
+
+// waitForScan waits until NetworkManager has been asked for want scans.
+func (f *fakeNetworkManager) waitForScan(t *testing.T, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if f.scanCount() >= want {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for scan %d, have %d", want, f.scanCount())
+}
+
+// finishScan advances LastScan, which is how NetworkManager reports that the
+// requested scan really completed.
+func (f *fakeNetworkManager) finishScan(t *testing.T) {
+	t.Helper()
+	f.scanMu.Lock()
+	f.lastScanValue++
+	value := f.lastScanValue
+	f.scanMu.Unlock()
+	if err := f.lastScan.Set(wirelessIface, "LastScan", dbus.MakeVariant(value)); err != nil {
+		t.Fatalf("advance LastScan: %v", err)
+	}
 }
 
 func (f *fakeNetworkManager) wirelessEnabled() bool {
@@ -537,7 +639,7 @@ func startFakeNetworkManager(t *testing.T) *fakeNetworkManager {
 	}
 	fake.manager = manager
 
-	if _, err := prop.Export(conn, devicePath, prop.Map{
+	deviceProperties, err := prop.Export(conn, devicePath, prop.Map{
 		deviceInterface: {
 			"DeviceType": {Value: wifiDeviceType, Writable: false},
 			"Interface":  {Value: "wlan0", Writable: false},
@@ -546,11 +648,22 @@ func startFakeNetworkManager(t *testing.T) *fakeNetworkManager {
 		},
 		wirelessIface: {
 			"ActiveAccessPoint": {Value: dbus.ObjectPath(homePath), Writable: false},
+			"LastScan":          {Value: uint64(0), Writable: true, Emit: prop.EmitTrue},
 		},
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("export device properties: %v", err)
 	}
-	if err := conn.Export(&fakeWirelessDevice{accessPoints: []dbus.ObjectPath{homePath, cafePath}}, devicePath, wirelessIface); err != nil {
+	fake.lastScan = deviceProperties
+	wireless := &fakeWirelessDevice{
+		accessPoints: []dbus.ObjectPath{homePath, cafePath},
+		onScan: func() {
+			fake.scanMu.Lock()
+			fake.scans++
+			fake.scanMu.Unlock()
+		},
+	}
+	if err := conn.Export(wireless, devicePath, wirelessIface); err != nil {
 		t.Fatalf("export wireless device: %v", err)
 	}
 	if _, err := prop.Export(conn, "/org/freedesktop/NetworkManager/IP4Config/1", prop.Map{
@@ -681,6 +794,7 @@ func (f *fakeManagerMethods) AddAndActivateConnection(settings map[string]map[st
 
 type fakeWirelessDevice struct {
 	accessPoints []dbus.ObjectPath
+	onScan       func()
 }
 
 func (f *fakeWirelessDevice) GetAccessPoints() ([]dbus.ObjectPath, *dbus.Error) {
@@ -688,6 +802,9 @@ func (f *fakeWirelessDevice) GetAccessPoints() ([]dbus.ObjectPath, *dbus.Error) 
 }
 
 func (f *fakeWirelessDevice) RequestScan(options map[string]dbus.Variant) *dbus.Error {
+	if f.onScan != nil {
+		f.onScan()
+	}
 	return nil
 }
 

@@ -53,8 +53,8 @@ type Item struct {
 	ActionID       string
 	ActionLabel    string
 	ActionIcon     rune
-	// ActionID2/ActionIcon2 add a second icon button left of the first, used
-	// for the Wi-Fi forget action when a saved profile exists.
+	// ActionID2/ActionIcon2 add a second icon button left of the first; on its
+	// own it is a plain row's only button, rightmost.
 	ActionID2      string
 	ActionIcon2    rune
 	TrailingLock   bool
@@ -1995,9 +1995,9 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		top = dividerY + border + theme.MenuHeaderGap*scale
 	}
 
-	drawRight := func(text string, baseline int32, colour color.RGBA, fade func(color.RGBA) color.RGBA) {
+	drawRight := func(text string, baseline, right int32, colour color.RGBA, fade func(color.RGBA) color.RGBA) {
 		textWidth := int32(m.faces.MeasureStringBold(text))
-		canvas.DrawStringBold(m.faces, rightEdge-textWidth, baseline, text, fade(colour))
+		canvas.DrawStringBold(m.faces, right-textWidth, baseline, text, fade(colour))
 	}
 
 	rowRise := int32((1 - content) * 6 * float64(scale))
@@ -2178,11 +2178,13 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			labelX += 8 * scale
 		}
 
+		// A plain row ends with up to two icon buttons: the primary action
+		// rightmost, the second action to its left. Trailing text is measured
+		// against the whole column so it never sits under a button.
+		actions := plainRowActions(item)
 		actionColumn := int32(0)
-		if !item.Inset && item.ActionID2 != "" && item.ActionIcon2 != 0 {
-			// A plain row's trailing icon is the second action, used for the
-			// Bluetooth card's forget button.
-			actionColumn = (28 + 8) * scale
+		if !item.Inset {
+			actionColumn = rowActionColumn(len(actions)) * scale
 		}
 		trailingColumn := int32(0)
 		if item.Trailing != "" || item.TrailingDetail != "" {
@@ -2249,12 +2251,11 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				item.Suffix, withContent(secondaryColour))
 		}
 
+		// Every trailing value ends left of the action buttons, so a
+		// percentage, lock or detail marker never sits under one.
+		trailingRight := rowTrailingRight(rightEdge, actionColumn, scale)
 		if item.Trailing != "" {
 			trailingWidth := int32(m.faces.MeasureStringBold(item.Trailing))
-			trailingRight := rightEdge
-			if actionColumn > 0 {
-				trailingRight -= actionColumn + theme.MenuIconGap*scale
-			}
 			canvas.DrawStringBold(m.faces, trailingRight-trailingWidth, labelBaseline,
 				item.Trailing, withContent(theme.MenuForeground))
 			if item.TrailingLock {
@@ -2287,7 +2288,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		if item.Detail != "" {
 			canvas.DrawStringBold(m.faces, labelX, detailBaseline, fitText(m.faces, item.Detail, textWidth), withContent(detailColour))
 			if item.TrailingDetail != "" {
-				drawRight(item.TrailingDetail, detailBaseline, theme.MenuSecondaryForeground, withContent)
+				drawRight(item.TrailingDetail, detailBaseline, trailingRight, theme.MenuSecondaryForeground, withContent)
 			}
 		}
 		if item.Inset && item.ActionID != "" {
@@ -2330,27 +2331,28 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				actionWidth := int32(m.faces.MeasureStringBold(item.ActionLabel))
 				canvas.DrawStringBold(m.faces, rightEdge-actionWidth, detailBaseline, item.ActionLabel, withContent(theme.MenuCriticalForeground))
 			}
-		} else if item.ActionID2 != "" && item.ActionIcon2 != 0 {
-			// A plain row's trailing icon is its second action, used for the
-			// Bluetooth card's forget button.
+		} else if len(actions) > 0 {
 			actionColour := theme.MenuSecondaryForeground
 			if state.actionHover {
 				actionColour = theme.MenuForeground
 			}
-			buttonSize := 28 * scale
-			buttonX := card.x + card.w - theme.MenuTextIndent*scale - buttonSize
+			buttonSize := rowActionButton * scale
 			buttonY := top + (rowHeight-buttonSize)/2
 			iconSize := 16 * scale
-			iconX := buttonX + (buttonSize-iconSize)/2
-			iconY := buttonY + (buttonSize-iconSize)/2
-			iconBase := iconY + iconSize - 3*scale
-			if m.faces.Large != nil {
-				large := &render.FaceSet{Primary: m.faces.Large, Fallback: m.faces.Fallback}
-				iconWidth := int32(large.MeasureString(string(item.ActionIcon2)))
-				canvas.DrawString(large, iconX+(iconSize-iconWidth)/2, iconBase, string(item.ActionIcon2), withContent(actionColour))
-			} else {
-				iconWidth := int32(m.faces.MeasureString(string(item.ActionIcon2)))
-				canvas.DrawString(m.faces, iconX+(iconSize-iconWidth)/2, iconBase, string(item.ActionIcon2), withContent(actionColour))
+			for index, action := range actions {
+				buttonX := card.x + rowActionLeft(m.cardWidth, int32(index))*scale
+				iconX := buttonX + (buttonSize-iconSize)/2
+				iconY := buttonY + (buttonSize-iconSize)/2
+				iconBase := iconY + iconSize - 3*scale
+				glyph := string(action.icon)
+				if m.faces.Large != nil {
+					large := &render.FaceSet{Primary: m.faces.Large, Fallback: m.faces.Fallback}
+					iconWidth := int32(large.MeasureString(glyph))
+					canvas.DrawString(large, iconX+(iconSize-iconWidth)/2, iconBase, glyph, withContent(actionColour))
+				} else {
+					iconWidth := int32(m.faces.MeasureString(glyph))
+					canvas.DrawString(m.faces, iconX+(iconSize-iconWidth)/2, iconBase, glyph, withContent(actionColour))
+				}
 			}
 		}
 	}
@@ -3559,12 +3561,18 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 				}
 			}
 		}
-		if !item.Inset && item.ActionID2 != "" && item.ActionIcon2 != 0 {
-			buttonSize := int32(28)
-			buttonX := m.cardWidth - theme.MenuTextIndent - buttonSize
-			buttonY := top + (itemHeight(item)-buttonSize)/2
-			if x >= card.x+buttonX && x < card.x+buttonX+buttonSize && cardY >= card.y+buttonY && cardY < card.y+buttonY+buttonSize {
-				return Item{ID: item.ActionID2, KeepOpen: true}, true
+		if !item.Inset {
+			if actions := plainRowActions(item); len(actions) > 0 {
+				buttonSize := rowActionButton
+				buttonY := top + (itemHeight(item)-buttonSize)/2
+				if cardY >= card.y+buttonY && cardY < card.y+buttonY+buttonSize {
+					for index, action := range actions {
+						buttonX := card.x + rowActionLeft(m.cardWidth, int32(index))
+						if x >= buttonX && x < buttonX+buttonSize {
+							return Item{ID: action.id, KeepOpen: true, Disabled: item.Disabled}, true
+						}
+					}
+				}
 			}
 		}
 		return item, true
@@ -4255,6 +4263,58 @@ func itemToggleGlyph(item Item) rune {
 	default:
 		return 0
 	}
+}
+
+const (
+	rowActionButton int32 = 28
+	rowActionMargin int32 = 8
+)
+
+// rowAction is one trailing icon button on a row.
+type rowAction struct {
+	id   string
+	icon rune
+}
+
+// plainRowActions lists a row's trailing icon buttons from right to left, so
+// the primary action is rightmost and a row carrying only the second action,
+// the Bluetooth forget button, keeps its position. An action without an ID or
+// a glyph draws nothing and cannot be hit.
+func plainRowActions(item Item) []rowAction {
+	var actions []rowAction
+	if item.ActionID != "" && item.ActionIcon != 0 {
+		actions = append(actions, rowAction{id: item.ActionID, icon: item.ActionIcon})
+	}
+	if item.ActionID2 != "" && item.ActionIcon2 != 0 {
+		actions = append(actions, rowAction{id: item.ActionID2, icon: item.ActionIcon2})
+	}
+	return actions
+}
+
+// rowActionColumn is the trailing width the buttons reserve in logical pixels:
+// up to two 28 px buttons whose right edge sits on the 16 px text indent, 6 px
+// apart, plus the 8 px margin and 10 px clear space that keep trailing text off
+// them.
+func rowActionColumn(count int) int32 {
+	if count <= 0 {
+		return 0
+	}
+	return int32(count)*rowActionButton + int32(count-1)*theme.MenuActionGap + rowActionMargin
+}
+
+// rowTrailingRight is the right limit of a row's trailing column in scaled
+// pixels: the content edge, or one gap left of the action buttons.
+func rowTrailingRight(rightEdge, actionColumn, scale int32) int32 {
+	if actionColumn > 0 {
+		return rightEdge - actionColumn - theme.MenuIconGap*scale
+	}
+	return rightEdge
+}
+
+// rowActionLeft is the left edge of the index-th button from the right, in
+// card-local logical pixels.
+func rowActionLeft(cardWidth, index int32) int32 {
+	return cardWidth - theme.MenuTextIndent - rowActionButton - index*(rowActionButton+theme.MenuActionGap)
 }
 
 func cardHeight(header Header, items []Item) int32 {

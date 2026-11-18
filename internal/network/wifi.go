@@ -81,39 +81,6 @@ type WiFiNetwork struct {
 	SavedPath dbus.ObjectPath
 }
 
-// Band is the compact band label for the current-connection details.
-func (n WiFiNetwork) Band() string {
-	switch {
-	case n.Frequency == 0:
-		return ""
-	case n.Frequency < 3000:
-		return "2.4 GHz"
-	case n.Frequency < 5925:
-		return "5 GHz"
-	default:
-		return "6 GHz"
-	}
-}
-
-// Detail is the row's second line: security and saved/connected state. The
-// signal lives in the fixed right column.
-func (n WiFiNetwork) Detail() string {
-	security := n.Security
-	if security == "open" {
-		security = "open network"
-	}
-	switch {
-	case n.Active:
-		return security
-	case n.Known:
-		return security + " · saved"
-	case !n.CanActivate():
-		return security + " · password needed"
-	default:
-		return security
-	}
-}
-
 // Signal is the right column's percentage.
 func (n WiFiNetwork) Signal() string {
 	return fmt.Sprintf("%d%%", n.Strength)
@@ -154,10 +121,16 @@ type WiFiSnapshot struct {
 	Ready    bool
 	Enabled  bool
 	Device   bool
+	Scanning bool
 	Current  string
 	Networks []WiFiNetwork
 	Problem  string
 }
+
+// scanSafetyTimeout bounds how long a scan may report Scanning when
+// NetworkManager never advances LastScan. It is a variable so tests can shorten
+// it; it only exists while a scan is running.
+var scanSafetyTimeout = 5 * time.Second
 
 // WiFiSession follows one Wi-Fi card's lifetime: it connects, scans once,
 // subscribes to NetworkManager while the card is open and closes the bus
@@ -166,6 +139,7 @@ type WiFiSession struct {
 	connect func() (*dbus.Conn, error)
 
 	updates   chan WiFiSnapshot
+	refresh   chan struct{}
 	done      chan struct{}
 	finished  chan struct{}
 	closeOnce sync.Once
@@ -188,11 +162,22 @@ func openWiFi(connect func() (*dbus.Conn, error)) *WiFiSession {
 	s := &WiFiSession{
 		connect:  connect,
 		updates:  make(chan WiFiSnapshot, 1),
+		refresh:  make(chan struct{}, 1),
 		done:     make(chan struct{}),
 		finished: make(chan struct{}),
 	}
 	go s.run()
 	return s
+}
+
+// Refresh asks for a fresh scan without blocking the caller. A request while a
+// scan is already running is dropped, so a held-down refresh button cannot
+// queue scans. It is safe to call once the session has finished.
+func (s *WiFiSession) Refresh() {
+	select {
+	case s.refresh <- struct{}{}:
+	default:
+	}
 }
 
 // Updates carries the latest scan. It replaces an unread snapshot instead of
@@ -228,12 +213,75 @@ func (s *WiFiSession) run() {
 	}
 
 	// Ask for a fresh scan so the card lists nearby networks, not only the
-	// access point NM still had cached. The LastScan property change arrives
-	// through the subscription above and triggers the first full rescan.
-	if err := requestScan(conn); err != nil {
-		s.logFailure(err)
+	// access point NM still had cached. This is the only request at open, and it
+	// sets Scanning so the card's header follows a real scan; a LastScan change,
+	// or the safety timer, ends it.
+	//
+	// published is the last snapshot handed to the card. Only this goroutine
+	// touches it, so a refresh can republish the current list with Scanning set
+	// while the new results are still on their way.
+	var (
+		published  WiFiSnapshot
+		scanning   bool
+		scanDevice dbus.ObjectPath
+		scanStart  uint64
+		safety     *time.Timer
+		safetyC    <-chan time.Time
+	)
+
+	stopSafety := func() {
+		if safety == nil {
+			return
+		}
+		if !safety.Stop() {
+			select {
+			case <-safety.C:
+			default:
+			}
+		}
+		safetyC = nil
 	}
-	s.scanAndPublish(conn)
+	defer stopSafety()
+
+	beginScan := func() {
+		scanDevice, _ = findWirelessDevice(conn)
+		// LastScan advances at 1 s resolution, so a second scan inside the same
+		// second never moves it and falls through to the safety timeout.
+		scanStart = wirelessLastScan(conn, scanDevice)
+		scanning = true
+		published.Scanning = true
+		s.publish(published)
+		if err := requestScan(conn); err != nil {
+			s.logFailure(err)
+		}
+		if safety == nil {
+			safety = time.NewTimer(scanSafetyTimeout)
+		} else {
+			safety.Reset(scanSafetyTimeout)
+		}
+		safetyC = safety.C
+	}
+
+	completeScan := func() {
+		scanning = false
+		stopSafety()
+		// A refresh that arrived while this scan was running is dropped rather
+		// than replayed as a second scan.
+		select {
+		case <-s.refresh:
+		default:
+		}
+		published = s.scanAndPublish(conn, false)
+	}
+
+	// The first snapshot is published before any scan, so a card opened while
+	// the radio is off or no device exists shows that state instead of spinning
+	// a refresh button whose scan could only fail.
+	published = s.scanAndPublish(conn, false)
+	if scanAllowed(published) {
+		beginScan()
+		published = s.scanAndPublish(conn, true)
+	}
 
 	// Strength and access-point changes arrive in bursts. Coalesce them so a
 	// busy radio costs one scan per burst, not one per signal.
@@ -248,8 +296,29 @@ func (s *WiFiSession) run() {
 		select {
 		case <-s.done:
 			return
-		case signal := <-signals:
+		case <-s.refresh:
+			// A radio that is off or absent cannot answer a scan, so the request
+			// is dropped rather than failing in the log and spinning the button.
+			if scanning || !scanAllowed(published) {
+				continue
+			}
+			beginScan()
+		case <-safetyC:
+			completeScan()
+		case signal, ok := <-signals:
+			if !ok {
+				// A closed channel means the bus connection died; there is
+				// nothing left to follow, so the card falls back through
+				// Finished instead of spinning on nil signals.
+				return
+			}
 			if !wiFiSignalRelevant(signal) {
+				continue
+			}
+			// LastScan advancing is NetworkManager telling us the scan really
+			// finished; signals that arrive before that keep the header spinning.
+			if scanning && wirelessLastScan(conn, scanDevice) > scanStart {
+				completeScan()
 				continue
 			}
 			if !pending {
@@ -260,7 +329,7 @@ func (s *WiFiSession) run() {
 			}
 		case <-debounce.C:
 			pending = false
-			s.scanAndPublish(conn)
+			published = s.scanAndPublish(conn, scanning)
 		}
 	}
 }
@@ -311,6 +380,13 @@ func wiFiSignalRelevant(signal *dbus.Signal) bool {
 	}
 }
 
+// scanAllowed reports whether NetworkManager can answer a scan at all: a request
+// while the radio is off, has no device or failed to read only produces an error
+// and a spinning refresh button.
+func scanAllowed(snapshot WiFiSnapshot) bool {
+	return snapshot.Ready && snapshot.Enabled && snapshot.Device && snapshot.Problem == ""
+}
+
 func requestScan(conn *dbus.Conn) error {
 	device, err := findWirelessDevice(conn)
 	if err != nil {
@@ -324,14 +400,31 @@ func requestScan(conn *dbus.Conn) error {
 	return nil
 }
 
-func (s *WiFiSession) scanAndPublish(conn *dbus.Conn) {
+func (s *WiFiSession) scanAndPublish(conn *dbus.Conn, scanning bool) WiFiSnapshot {
 	snapshot, err := readWiFi(conn)
 	if err != nil {
 		s.logFailure(err)
 		snapshot.Ready = true
 		snapshot.Problem = WiFiProblemScan
 	}
+	snapshot.Scanning = scanning
 	s.publish(snapshot)
+	return snapshot
+}
+
+// wirelessLastScan reads the device's LastScan property, the monotonic
+// timestamp NetworkManager advances when a scan completes. It is read rather
+// than guessed, so the header reflects a real scan, never a fake minimum.
+func wirelessLastScan(conn *dbus.Conn, device dbus.ObjectPath) uint64 {
+	if device == "" {
+		return 0
+	}
+	var properties map[string]dbus.Variant
+	if err := conn.Object(networkManagerService, device).
+		Call(propertiesInterface+".GetAll", 0, wirelessIface).Store(&properties); err != nil {
+		return 0
+	}
+	return uint64Property(properties, "LastScan")
 }
 
 func (s *WiFiSession) publish(snapshot WiFiSnapshot) {
@@ -350,14 +443,20 @@ func (s *WiFiSession) publish(snapshot WiFiSnapshot) {
 	}
 }
 
+// logFailure prints a card failure once per distinct message. The same D-Bus
+// error repeats on every signal burst, so only a new message is worth a line.
 func (s *WiFiSession) logFailure(err error) {
-	s.logMu.Lock()
-	defer s.logMu.Unlock()
-	if s.lastError == err.Error() {
+	if err == nil {
 		return
 	}
-	s.lastError = err.Error()
-	log.Printf("obar: wifi menu: %v", err)
+	message := err.Error()
+	s.logMu.Lock()
+	defer s.logMu.Unlock()
+	if s.lastError == message {
+		return
+	}
+	s.lastError = message
+	log.Printf("obar: wifi menu: %s", message)
 }
 
 // readWiFi is one atomic read of the manager, the Wi-Fi device and its access
@@ -798,7 +897,10 @@ func waitWiFiActivation(connect func() (*dbus.Conn, error), active dbus.ObjectPa
 	defer timer.Stop()
 	for {
 		select {
-		case signal := <-signals:
+		case signal, ok := <-signals:
+			if !ok {
+				return fmt.Errorf("connection closed")
+			}
 			if signal.Path != active || len(signal.Body) < 2 {
 				continue
 			}
@@ -967,6 +1069,15 @@ func uint8Property(properties map[string]dbus.Variant, key string) uint8 {
 		return 0
 	}
 	number, _ := value.Value().(uint8)
+	return number
+}
+
+func uint64Property(properties map[string]dbus.Variant, key string) uint64 {
+	value, ok := properties[key]
+	if !ok {
+		return 0
+	}
+	number, _ := value.Value().(uint64)
 	return number
 }
 
