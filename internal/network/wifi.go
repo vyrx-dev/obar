@@ -46,6 +46,12 @@ const (
 	// WiFiForgetIcon is fa-trash, verified in the installed Nerd Font. It sits
 	// left of the power glyph and is only drawn when a profile exists.
 	WiFiForgetIcon = '\uf1f8'
+
+	// The row menu a right-click opens lives in the same Wi-Fi card. Each row
+	// reports one of these ids through the card's normal selection path.
+	WiFiActionConnectID    = "wifi:action:connect"
+	WiFiActionForgetID     = "wifi:action:forget"
+	WiFiActionDisconnectID = "wifi:action:disconnect"
 )
 
 const activationTimeout = 13 * time.Second
@@ -657,38 +663,55 @@ func securityFor(flags, wpaFlags, rsnFlags uint32) string {
 
 // ActivateWiFi connects a network the card says can be activated without a
 // secret. It runs on its own short-lived system-bus connection so closing the
-// card cannot cancel a pending activation.
+// card cannot cancel a pending activation. A saved profile is followed to the
+// end, so a stored secret NetworkManager cannot use comes back as
+// ErrWrongPassword and the card can ask for it again.
 func ActivateWiFi(network WiFiNetwork) error {
-	return activateWiFi(systemBus, network)
+	return activateWiFiAndWait(systemBus, network)
 }
 
-func activateWiFi(connect func() (*dbus.Conn, error), network WiFiNetwork) error {
+func activateWiFiAndWait(connect func() (*dbus.Conn, error), network WiFiNetwork) error {
+	active, err := activateWiFi(connect, network)
+	if err != nil {
+		return err
+	}
+	if network.SavedPath == "" {
+		// An open network has no secret to repair, so one accepted request is
+		// the whole job.
+		return nil
+	}
+	return waitWiFiActivation(connect, active)
+}
+
+func activateWiFi(connect func() (*dbus.Conn, error), network WiFiNetwork) (dbus.ObjectPath, error) {
 	if !network.CanActivate() {
-		return fmt.Errorf("network %q needs a password; the card only activates saved or open networks", network.SSID)
+		return "", fmt.Errorf("network %q needs a password; the card only activates saved or open networks", network.SSID)
 	}
 	conn, err := connect()
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer conn.Close()
 	device, err := findWirelessDevice(conn)
 	if err != nil {
-		return err
+		return "", err
 	}
 	manager := conn.Object(networkManagerService, networkManagerPath)
 	if network.SavedPath != "" {
+		var active dbus.ObjectPath
 		if err := manager.Call(managerInterface+".ActivateConnection", 0,
-			network.SavedPath, device, network.APPath).Err; err != nil {
-			return classifyConnectError(fmt.Errorf("activate %q: %w", network.SSID, err))
+			network.SavedPath, device, network.APPath).Store(&active); err != nil {
+			return "", classifyConnectError(fmt.Errorf("activate %q: %w", network.SSID, err))
 		}
-		return nil
+		return active, nil
 	}
 	settings := openWiFiSettings(network.SSID)
+	var connectionPath, activePath dbus.ObjectPath
 	if err := manager.Call(managerInterface+".AddAndActivateConnection", 0,
-		settings, device, network.APPath).Err; err != nil {
-		return classifyConnectError(fmt.Errorf("connect %q: %w", network.SSID, err))
+		settings, device, network.APPath).Store(&connectionPath, &activePath); err != nil {
+		return "", classifyConnectError(fmt.Errorf("connect %q: %w", network.SSID, err))
 	}
-	return nil
+	return activePath, nil
 }
 
 // openWiFiSettings is the minimal profile NetworkManager needs for an open

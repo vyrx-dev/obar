@@ -73,6 +73,15 @@ type Item struct {
 	Separator bool
 	// Submenu draws a chevron in the trailing column.
 	Submenu bool
+	// Expanded keeps a row highlighted while its inline actions are showing, so
+	// the owner of the actions stays visible in a scrolling list.
+	Expanded bool
+	// RowActions draws the inline expansion under a row: one inset strip,
+	// divided from the list on its top and bottom edges. ActionID/ActionLabel
+	// fill the left half and ActionID2/ActionLabel2 the right; when the second
+	// action is empty the first owns the whole strip.
+	RowActions   bool
+	ActionLabel2 string
 	// Check and Radio draw a toggle glyph in the leading icon column.
 	// ToggleOn fills it; Indeterminate draws the mixed state.
 	Check         bool
@@ -182,9 +191,12 @@ type drawState struct {
 	popupX      int32
 	hover       int32
 	actionHover bool
-	closing     bool
-	prompt      *promptDraw
-	confirm     *confirmDraw
+	// rowActionHover is the half of an inline action strip under the pointer
+	// (-1 none, 0 left, 1 right).
+	rowActionHover int32
+	closing        bool
+	prompt         *promptDraw
+	confirm        *confirmDraw
 	// transportHover and transportPress are the media transport box the pointer
 	// is over or pressing, or -1. They are plain row indices into the cluster
 	// (0 previous, 1 play/pause, 2 next).
@@ -292,6 +304,9 @@ type Menu struct {
 	quietHover  bool
 	moduleRight int32
 	onSelect    func(Item)
+	onSecondary func(Item)
+	onIdle      func()
+	onEscape    func() bool
 	onLevel     func(id string, percent int)
 	onLevelStep func(id string, notches int)
 	onSeek      func(id string, percent int)
@@ -329,6 +344,9 @@ type Menu struct {
 	splitRow     int32
 	splitSide    int
 	splitLevelID string
+	// rowActionHover is the half of an inline action strip under the pointer
+	// (-1 none, 0 left, 1 right).
+	rowActionHover int
 
 	open      bool
 	destroyed bool
@@ -436,6 +454,7 @@ func New(
 	}
 	menu.promptProgress.Store(1000)
 	menu.splitHover = -1
+	menu.rowActionHover = -1
 	return menu
 }
 
@@ -465,6 +484,33 @@ func (m *Menu) SetSeekHandler(handler func(id string, percent int)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.onSeek = handler
+}
+
+// SetSecondaryHandler installs the callback a right-click on a row reports.
+// The card stays open and the caller decides what the row offers, so a row menu
+// stays an inline page of the same surface instead of a second popup.
+func (m *Menu) SetSecondaryHandler(handler func(Item)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onSecondary = handler
+}
+
+// SetIdleHandler installs the callback for a press that lands on no action: an
+// empty band, a section label or a static row. It lets a card close an inline
+// row menu on any click elsewhere without closing the card itself.
+func (m *Menu) SetIdleHandler(handler func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onIdle = handler
+}
+
+// SetEscapeHandler installs a first-chance Escape callback. Returning true
+// keeps the card open, which lets an expanded row collapse before the card
+// dismisses. A nil handler restores the normal one-press close.
+func (m *Menu) SetEscapeHandler(handler func() bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onEscape = handler
 }
 
 // SetBackground overrides the card's inner colour. The media card uses the bar
@@ -717,19 +763,23 @@ const (
 	promptActionGap int32 = 8
 )
 
-// A TitleRow's capsule switch sits right of its label, so a header reads as
-// one line: glyph, label, switch. It is smaller than the card header's switch
-// and is never a full-width row of its own.
+// A TitleRow's capsule switch is parked on the right edge of the header, so the
+// row reads as glyph, label, then the switch. It is smaller than the card
+// header's switch and is never a full-width row of its own.
 const (
 	titleSwitchWidth  int32 = 28
 	titleSwitchHeight int32 = 16
 	titleSwitchGap    int32 = 8
 	titleSwitchKnob   int32 = 10
 	titleSwitchInset  int32 = 3
+	// The Nerd Font glyph's advance leaves its ink almost on the label, so the
+	// header gives the glyph a wider gap than the label-to-switch spacing.
+	titleIconGap int32 = 15
 )
 
 // titleRowLayout returns the label's card-local x, the fitted label and the
-// inline switch's card-local x. Drawing and hit testing share one geometry.
+// right-aligned switch's card-local x. Drawing and hit testing share one
+// geometry.
 func (m *Menu) titleRowLayout(item Item, cardWidth int32) (labelX int32, label string, switchX int32) {
 	scale := m.scale
 	if scale < 1 {
@@ -737,23 +787,17 @@ func (m *Menu) titleRowLayout(item Item, cardWidth int32) (labelX int32, label s
 	}
 	labelX = theme.MenuTextIndent
 	if item.Icon != 0 {
-		labelX += int32(math.Round(float64(m.faces.MeasureString(string(item.Icon)))/float64(scale))) + titleSwitchGap
+		labelX += int32(math.Round(float64(m.faces.MeasureString(string(item.Icon)))/float64(scale))) + titleIconGap
 	}
 	available := cardWidth - labelX - theme.MenuTextIndent
 	if item.ActionID != "" {
+		switchX = cardWidth - theme.MenuTextIndent - titleSwitchWidth
 		available -= titleSwitchWidth + titleSwitchGap
 	}
 	if available < 0 {
 		available = 0
 	}
 	label = fitText(m.faces, item.Label, available*scale)
-	if item.ActionID == "" {
-		return
-	}
-	switchX = labelX + int32(math.Round(float64(m.faces.MeasureStringBold(label))/float64(scale))) + titleSwitchGap
-	if limit := cardWidth - theme.MenuTextIndent - titleSwitchWidth; switchX > limit {
-		switchX = limit
-	}
 	return
 }
 
@@ -903,6 +947,7 @@ func (m *Menu) Open(moduleLeft, moduleWidth int32, header Header, items []Item) 
 	m.cornerHover = false
 	m.splitHover = -1
 	m.splitDrag = false
+	m.rowActionHover = -1
 
 	screenWidth := int32(0)
 	if info := m.output.Snapshot(); info.Width > 0 {
@@ -1678,6 +1723,7 @@ func (m *Menu) publishDrawStateLocked() {
 		scroll:         m.scroll,
 		hover:          m.hover,
 		actionHover:    m.actionHover,
+		rowActionHover: int32(m.rowActionHover),
 		closing:        !m.open,
 		prompt:         prompt,
 		confirm:        confirmation,
@@ -1948,6 +1994,14 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		if item.Spacer {
 			return
 		}
+		if item.RowActions {
+			hovered := int(-1)
+			if state.hover == index {
+				hovered = int(state.rowActionHover)
+			}
+			m.drawRowActions(canvas, item, top, rowHeight, card.x, card.w, scale, hovered, ascent, descent, withContent)
+			return
+		}
 		if item.Separator {
 			lineY := top + rowHeight/2
 			canvas.FillRect(contentX, lineY, contentW, theme.MenuBorderWidth*scale, withContent(theme.MenuDivider))
@@ -1997,6 +2051,16 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			fillRow(top, rowHeight, withContent(theme.MenuSelectedBackground))
 			if item.Inset {
 				canvas.FillRect(card.x+border, top, 2*scale, rowHeight, withContent(theme.MenuForeground))
+			}
+		} else if item.Expanded {
+			// The row that owns an inline action group stays highlighted while
+			// the group is open, even as the list scrolls around it.
+			if item.Panel != "" {
+				inset := theme.MenuTextIndent * scale
+				canvas.FillRect(card.x+inset, top, card.w-2*inset, rowHeight,
+					withContent(theme.MenuSelectedBackground))
+			} else {
+				fillRow(top, rowHeight, withContent(theme.MenuSelectedBackground))
 			}
 		} else if index == state.hover && !item.Disabled && !item.Static && !item.Box && !m.quietHover {
 			if item.Panel != "" {
@@ -2476,6 +2540,54 @@ func (m *Menu) setSplitLevelLocked(index int32, side, percent int) {
 	m.publishDrawStateLocked()
 	if m.popup != nil {
 		m.popup.Invalidate()
+	}
+}
+
+// drawRowActions paints a row's inline expansion: one darker #181818 strip,
+// inset to the width of the row hover band, closed by a 1 px divider on its top
+// and bottom edges and split into two equal halves. Each half is a whole-row
+// hit box with red text, so the strip reads as part of the row above it rather
+// than a second surface.
+func (m *Menu) drawRowActions(canvas *render.Canvas, item Item, top, rowHeight, cardX, cardW, scale int32, hovered int, ascent, descent int, withContent func(color.RGBA) color.RGBA) {
+	inset := theme.MenuTextIndent * scale
+	x := cardX + inset
+	width := cardW - 2*inset
+	if width <= 0 {
+		return
+	}
+	border := theme.MenuBorderWidth * scale
+	canvas.FillRect(x, top, width, rowHeight, withContent(theme.MenuRowActionBackground))
+	canvas.FillRect(x, top, width, border, withContent(theme.MenuDivider))
+	canvas.FillRect(x, top+rowHeight-border, width, border, withContent(theme.MenuDivider))
+	baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
+	if item.ActionLabel2 == "" {
+		// A row with one action makes the whole strip that action's box.
+		if hovered == 0 {
+			canvas.FillRect(x, top+border, width, rowHeight-2*border,
+				withContent(theme.MenuSelectedBackground))
+		}
+		textWidth := int32(m.faces.MeasureStringBold(item.ActionLabel))
+		canvas.DrawStringBold(m.faces, x+(width-textWidth)/2, baseline, item.ActionLabel,
+			withContent(theme.MenuRowActionForeground))
+		return
+	}
+	half := width / 2
+	for side, label := range [2]string{item.ActionLabel, item.ActionLabel2} {
+		if label == "" {
+			continue
+		}
+		left := x + int32(side)*half
+		sideWidth := half
+		if side == 1 {
+			sideWidth = x + width - left
+		}
+		if side == hovered {
+			canvas.FillRect(left, top+border, sideWidth, rowHeight-2*border,
+				withContent(theme.MenuSelectedBackground))
+		}
+		textWidth := int32(m.faces.MeasureStringBold(label))
+		canvas.DrawStringBold(m.faces, left+(sideWidth-textWidth)/2, baseline, label,
+			withContent(theme.MenuRowActionForeground))
 	}
 }
 
@@ -3070,6 +3182,9 @@ func (m *Menu) handleClick(x, y int32, button uint32, _ uint64) {
 	}
 	m.mu.Unlock()
 	if button != wl.BtnLeft {
+		if button == wl.BtnRight {
+			m.secondaryPress(x, y)
+		}
 		return
 	}
 	m.mu.Lock()
@@ -3166,6 +3281,7 @@ func (m *Menu) handleClick(x, y int32, button uint32, _ uint64) {
 		return
 	}
 	item, ok := m.itemAtLocked(x, y)
+	idle := m.onIdle
 	if ok && (item.ID == "prompt:connect" || item.ID == "prompt:cancel") {
 		var submit func(string)
 		var submitValue string
@@ -3183,6 +3299,9 @@ func (m *Menu) handleClick(x, y int32, button uint32, _ uint64) {
 	}
 	m.mu.Unlock()
 	if !ok || item.Disabled || item.Static {
+		if idle != nil {
+			idle()
+		}
 		return
 	}
 	if item.Transport {
@@ -3247,6 +3366,33 @@ func (m *Menu) handleClick(x, y int32, button uint32, _ uint64) {
 	}
 }
 
+// secondaryPress reports the row a right-click landed on. The card stays open,
+// so the caller can expand that row's actions in place. A right-click on a
+// label, a section or empty card space reports the idle press instead, which
+// collapses an open group without closing the card.
+func (m *Menu) secondaryPress(x, y int32) {
+	m.mu.Lock()
+	if !m.open || m.prompt != nil || m.confirm != nil {
+		m.mu.Unlock()
+		return
+	}
+	// The whole row counts, not its sub-buttons: a right-click over the row's
+	// power or trash icon opens the same row menu as the name area.
+	item, ok := m.rowAtLocked(y)
+	handler := m.onSecondary
+	idle := m.onIdle
+	m.mu.Unlock()
+	actionable := ok && handler != nil && item.ID != "" && !item.Disabled &&
+		!item.Static && !item.Separator && !item.Spacer && !item.Section && !item.RowActions
+	if actionable {
+		handler(item)
+		return
+	}
+	if idle != nil {
+		idle()
+	}
+}
+
 // itemAtLocked maps a surface-local logical point to a row, skipping the header
 // and any part of the surface outside the morphing card.
 func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
@@ -3302,6 +3448,24 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 				}
 			}
 			return Item{}, false
+		}
+		if item.RowActions {
+			// The strip is split down the middle, so a press on either half
+			// fires that action and a press in the gap still picks the nearer
+			// one. The whole row height belongs to the hit box.
+			inset := theme.MenuTextIndent
+			left := card.x + inset
+			right := card.x + m.cardWidth - inset
+			if x < left || x >= right {
+				return Item{}, false
+			}
+			if item.ActionLabel2 == "" || item.ActionID2 == "" {
+				return Item{ID: item.ActionID, KeepOpen: true}, true
+			}
+			if x < left+(right-left)/2 {
+				return Item{ID: item.ActionID, KeepOpen: true}, true
+			}
+			return Item{ID: item.ActionID2, KeepOpen: true}, true
 		}
 		if item.Section || item.Spacer || item.Separator || item.Split {
 			return Item{}, false
@@ -3474,10 +3638,12 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 	transportHover := int32(-1)
 	cornerHover := false
 	splitHover := -1
+	rowActionHover := -1
 	if inside && !action {
 		index = m.hoverIndexAtLocked(x, y)
 		transportHover = m.transportHoverAtLocked(x, y)
 		cornerHover = m.cornerHoverAtLocked(x, y)
+		rowActionHover = m.rowActionHoverAtLocked(x, y)
 		if hit, ok := m.splitAtLocked(x, y); ok {
 			index = hit.index
 			if hit.zone == splitZoneName {
@@ -3485,7 +3651,7 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 			}
 		}
 	}
-	if index == m.hover && action == m.actionHover && transportHover == m.transportHover && cornerHover == m.cornerHover && splitHover == m.splitHover {
+	if index == m.hover && action == m.actionHover && transportHover == m.transportHover && cornerHover == m.cornerHover && splitHover == m.splitHover && rowActionHover == m.rowActionHover {
 		m.mu.Unlock()
 		return
 	}
@@ -3494,6 +3660,7 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 	m.transportHover = transportHover
 	m.cornerHover = cornerHover
 	m.splitHover = splitHover
+	m.rowActionHover = rowActionHover
 	m.publishDrawStateLocked()
 	if m.popup != nil {
 		m.popup.Invalidate()
@@ -3515,6 +3682,30 @@ func (m *Menu) transportHoverAtLocked(x, y int32) int32 {
 func (m *Menu) cornerHoverAtLocked(x, y int32) bool {
 	item, ok := m.itemAtLocked(x, y)
 	return ok && item.Corner
+}
+
+// rowActionHoverAtLocked reports the half of an inline action strip under the
+// pointer (-1 when the pointer is over no strip). Drawing and hit testing share
+// the same midpoint.
+func (m *Menu) rowActionHoverAtLocked(x, y int32) int {
+	item, ok := m.rowAtLocked(y)
+	if !ok || !item.RowActions {
+		return -1
+	}
+	card := m.cardRectLocked()
+	inset := theme.MenuTextIndent
+	left := card.x + inset
+	right := card.x + m.cardWidth - inset
+	if x < left || x >= right {
+		return -1
+	}
+	if item.ActionLabel2 == "" || item.ActionID2 == "" {
+		return 0
+	}
+	if x < left+(right-left)/2 {
+		return 0
+	}
+	return 1
 }
 
 // actionHoverAtLocked reports whether the pointer is over a row's icon
@@ -3941,9 +4132,14 @@ func (m *Menu) handleKey(event wl.KeyEvent) {
 	}
 	if m.prompt == nil {
 		// The card takes keyboard focus so Escape can dismiss it, even
-		// without the password prompt.
+		// without the password prompt. A card with an expanded row gets a
+		// first chance to collapse that row and stay open.
+		handler := m.onEscape
 		m.mu.Unlock()
 		if event.Key == wl.KeyEscape {
+			if handler != nil && handler() {
+				return
+			}
 			m.Close()
 		}
 		return
@@ -4024,6 +4220,45 @@ func (m *Menu) scrollBy(rows int32) {
 	}
 }
 
+// RevealRow scrolls the body just enough to put the named row back inside the
+// visible list. Pinned rows ignore it because they never scroll. An inline
+// action group calls it after it grows, so opening a row near the bottom is
+// visible immediately instead of needing a wheel step.
+func (m *Menu) RevealRow(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.open || id == "" {
+		return
+	}
+	items := m.displayItemsLocked()
+	prefix := pinnedCount(items)
+	body := int32(-1)
+	for index := int(prefix); index < len(items); index++ {
+		if items[index].ID == id {
+			body = int32(index) - prefix
+			break
+		}
+	}
+	if body < 0 {
+		return
+	}
+	visible := bodyVisibleCount(m.header, items, m.currentHeightLocked()-m.contentPadsLocked())
+	if visible <= 0 {
+		return
+	}
+	if body < m.scroll {
+		m.scroll = body
+	}
+	if body >= m.scroll+visible {
+		m.scroll = body - visible + 1
+	}
+	m.clampScrollLocked()
+	m.publishDrawStateLocked()
+	if m.popup != nil {
+		m.popup.Invalidate()
+	}
+}
+
 func itemHeight(item Item) int32 {
 	if item.Height > 0 {
 		return item.Height
@@ -4044,7 +4279,9 @@ func itemHeight(item Item) int32 {
 // right edge. The Wi-Fi current row uses them inside its square box without
 // the old inset highlight.
 func hasActionButtons(item Item) bool {
-	return item.ActionID != "" &&
+	// An inline action strip owns its own two halves, so it is never a pair of
+	// icon buttons in the trailing column.
+	return item.ActionID != "" && !item.RowActions &&
 		(item.ActionIcon != 0 || item.ActionIcon2 != 0 || item.ActionLabel != "")
 }
 

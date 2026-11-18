@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/vyrx-dev/obar/internal/menu"
@@ -41,7 +43,7 @@ func wifiSectionLabels(items []menu.Item) []string {
 }
 
 func TestWiFiMenuUsesTwoSquareBoxes(t *testing.T) {
-	header, items := wifiMenuItems(wifiSnapshotFixture(), theme.BarBottom)
+	header, items := wifiMenuItems(wifiSnapshotFixture(), theme.BarBottom, "")
 	if header.Title != "" || header.Switch {
 		t.Fatalf("header = %+v, want no card header", header)
 	}
@@ -68,6 +70,9 @@ func TestWiFiMenuUsesTwoSquareBoxes(t *testing.T) {
 	if ssid.Label != "Home" || ssid.Suffix != "\uf00c" || ssid.Panel != wifiCurrentPanel ||
 		ssid.Pinned || ssid.ActionID != "" || ssid.Height != 28 {
 		t.Fatalf("current SSID row = %+v", ssid)
+	}
+	if ssid.ID != "/ap/home" {
+		t.Fatalf("current SSID id = %q, want the access point for right-click actions", ssid.ID)
 	}
 	detail := items[4]
 	if detail.Panel != wifiCurrentPanel || detail.Pinned || detail.Label != "" ||
@@ -142,7 +147,7 @@ func TestWiFiOffKeepsTheSwitchInTheCurrentBox(t *testing.T) {
 	snapshot := network.WiFiSnapshot{
 		Ready: true, Device: true, Problem: network.WiFiProblemOff,
 	}
-	_, items := wifiMenuItems(snapshot, theme.BarBottom)
+	_, items := wifiMenuItems(snapshot, theme.BarBottom, "")
 	if wifiItemIndex(items, "wifi:list:top") >= 0 {
 		t.Fatal("the list box must be omitted while the radio is off")
 	}
@@ -164,7 +169,7 @@ func TestWiFiOffKeepsTheSwitchInTheCurrentBox(t *testing.T) {
 }
 
 func TestWiFiCurrentBoxKeepsTheConnectionCompact(t *testing.T) {
-	_, items := wifiMenuItems(wifiSnapshotFixture(), theme.BarBottom)
+	_, items := wifiMenuItems(wifiSnapshotFixture(), theme.BarBottom, "")
 	if status := wifiItemIndex(items, "wifi:current:status"); status >= 0 {
 		t.Fatal("a connected card drew an extra status row")
 	}
@@ -173,7 +178,7 @@ func TestWiFiCurrentBoxKeepsTheConnectionCompact(t *testing.T) {
 	}
 
 	notConnected := network.WiFiSnapshot{Ready: true, Enabled: true, Device: true}
-	_, items = wifiMenuItems(notConnected, theme.BarBottom)
+	_, items = wifiMenuItems(notConnected, theme.BarBottom, "")
 	status := wifiItemIndex(items, "wifi:current:status")
 	if status < 0 || items[status].Detail != "not connected" {
 		t.Fatalf("enabled with no AP status = %+v", items[status])
@@ -193,7 +198,7 @@ func wifiCurrentPanelBox(items []menu.Item) int32 {
 func TestWiFiScanningRowClearsWithResults(t *testing.T) {
 	snapshot := wifiSnapshotFixture()
 	snapshot.Scanning = true
-	_, items := wifiMenuItems(snapshot, theme.BarBottom)
+	_, items := wifiMenuItems(snapshot, theme.BarBottom, "")
 	index := wifiItemIndex(items, "wifi:scanning")
 	if index < 0 {
 		t.Fatal("an active scan has no scanning row")
@@ -207,13 +212,13 @@ func TestWiFiScanningRowClearsWithResults(t *testing.T) {
 	}
 
 	snapshot.Scanning = false
-	_, items = wifiMenuItems(snapshot, theme.BarBottom)
+	_, items = wifiMenuItems(snapshot, theme.BarBottom, "")
 	if wifiItemIndex(items, "wifi:scanning") >= 0 {
 		t.Fatal("the scanning row survived a finished scan")
 	}
 
 	emptyScan := network.WiFiSnapshot{Ready: true, Enabled: true, Device: true, Scanning: true}
-	_, items = wifiMenuItems(emptyScan, theme.BarBottom)
+	_, items = wifiMenuItems(emptyScan, theme.BarBottom, "")
 	if wifiItemIndex(items, "wifi:scanning") < 0 {
 		t.Fatal("an empty scan lost its scanning row")
 	}
@@ -229,7 +234,7 @@ func TestWiFiContentInsetFollowsTheBarSide(t *testing.T) {
 	// bar's 10 px gap below the list comes from SetBottomGap, not an item.
 	screen := theme.MenuScreenSideInset - theme.MenuBorderWidth
 
-	_, bottomItems := wifiMenuItems(wifiSnapshotFixture(), theme.BarBottom)
+	_, bottomItems := wifiMenuItems(wifiSnapshotFixture(), theme.BarBottom, "")
 	if top := bottomItems[0]; !top.Spacer || !top.Pinned || top.Height != screen || top.Panel != "" {
 		t.Fatalf("bottom bar screen inset = %+v, want %d px", top, screen)
 	}
@@ -237,7 +242,7 @@ func TestWiFiContentInsetFollowsTheBarSide(t *testing.T) {
 		t.Fatalf("bottom bar gained a second bar-side spacer: %+v", last)
 	}
 
-	_, topItems := wifiMenuItems(wifiSnapshotFixture(), theme.BarTop)
+	_, topItems := wifiMenuItems(wifiSnapshotFixture(), theme.BarTop, "")
 	if first := topItems[0]; first.ID != "wifi:current:top" {
 		t.Fatalf("top bar gained a second bar-side spacer: %+v", first)
 	}
@@ -264,7 +269,7 @@ func TestWiFiSectionLabelsFollowTheRows(t *testing.T) {
 			{SSID: "Saved", SavedPath: "/profile/saved", APPath: "/ap/saved"},
 		},
 	}
-	_, items := wifiMenuItems(savedOnly, theme.BarBottom)
+	_, items := wifiMenuItems(savedOnly, theme.BarBottom, "")
 	if labels := wifiSectionLabels(items); len(labels) != 1 || labels[0] != "saved" {
 		t.Fatalf("saved-only sections = %v, want just saved", labels)
 	}
@@ -273,7 +278,7 @@ func TestWiFiSectionLabelsFollowTheRows(t *testing.T) {
 	}
 
 	empty := network.WiFiSnapshot{Ready: true, Enabled: true, Device: true}
-	_, items = wifiMenuItems(empty, theme.BarBottom)
+	_, items = wifiMenuItems(empty, theme.BarBottom, "")
 	if labels := wifiSectionLabels(items); len(labels) != 1 || labels[0] != "available" {
 		t.Fatalf("empty sections = %v, want just available", labels)
 	}
@@ -289,10 +294,205 @@ func TestWiFiForgetOnlyForSavedProfile(t *testing.T) {
 			{SSID: "Open", Active: true, APPath: "/ap/open"},
 		},
 	}
-	_, items := wifiMenuItems(snapshot, theme.BarBottom)
+	_, items := wifiMenuItems(snapshot, theme.BarBottom, "")
 	detail := items[wifiItemIndex(items, "/ap/open")]
 	if detail.ActionID2 != "" {
 		t.Fatal("an unsaved current network must not offer forget")
 	}
 }
 
+func wifiActionIDString(actions []wifiAction) string {
+	ids := make([]string, 0, len(actions))
+	for _, action := range actions {
+		ids = append(ids, action.ID)
+	}
+	return strings.Join(ids, ",")
+}
+
+func TestWiFiInlineActionsOfferConnectAndForget(t *testing.T) {
+	actions := wifiActions(network.WiFiNetwork{
+		SSID: "Saved", Security: "wpa2", SavedPath: "/profile/saved", APPath: "/ap/saved",
+	})
+	want := network.WiFiActionConnectID + "," + network.WiFiActionForgetID
+	if got := wifiActionIDString(actions); got != want {
+		t.Fatalf("saved actions = %s, want %s", got, want)
+	}
+	if len(actions) != 2 || actions[0].Label != "connect" || actions[1].Label != "forget" {
+		t.Fatalf("saved actions = %+v, want a connect / forget pair", actions)
+	}
+	// connect uses the stored profile, so it must not be a prompt action.
+	if !(network.WiFiNetwork{SavedPath: "/profile/saved", Security: "wpa2"}).CanActivate() {
+		t.Fatal("a saved profile must connect without a password")
+	}
+}
+
+// TestWiFiInlineActionsFollowTheRowState: an unsaved row only offers connect
+// (the prompt handles a lock), while the connected row swaps it for disconnect
+// and keeps forget only when a profile exists.
+func TestWiFiInlineActionsFollowTheRowState(t *testing.T) {
+	locked := wifiActions(network.WiFiNetwork{SSID: "Locked", Security: "wpa2", APPath: "/ap/locked"})
+	if got, want := wifiActionIDString(locked), network.WiFiActionConnectID; got != want {
+		t.Fatalf("locked unsaved actions = %s, want %s", got, want)
+	}
+	open := wifiActions(network.WiFiNetwork{SSID: "Open", Security: "open", APPath: "/ap/open"})
+	if got, want := wifiActionIDString(open), network.WiFiActionConnectID; got != want {
+		t.Fatalf("open actions = %s, want %s", got, want)
+	}
+	currentSaved := wifiActions(network.WiFiNetwork{
+		SSID: "Home", Security: "wpa2", Active: true, SavedPath: "/profile/home", APPath: "/ap/home",
+	})
+	want := network.WiFiActionDisconnectID + "," + network.WiFiActionForgetID
+	if got := wifiActionIDString(currentSaved); got != want {
+		t.Fatalf("current saved actions = %s, want %s", got, want)
+	}
+	currentOpen := wifiActions(network.WiFiNetwork{SSID: "Home", Security: "open", Active: true, APPath: "/ap/home"})
+	if got, want := wifiActionIDString(currentOpen), network.WiFiActionDisconnectID; got != want {
+		t.Fatalf("current unsaved actions = %s, want %s", got, want)
+	}
+}
+
+func wifiListPanelBox(items []menu.Item) int32 {
+	for _, item := range items {
+		if item.StartsPanel && item.Panel == wifiListPanel {
+			return item.PanelHeight
+		}
+	}
+	return 0
+}
+
+// TestWiFiInlineActionsSitUnderTheSavedRow: a right-click expands one strip
+// directly under the saved row inside the same list. The row keeps its name,
+// lock and signal column; the list, the sections and the scrolling card are
+// untouched.
+func TestWiFiInlineActionsSitUnderTheSavedRow(t *testing.T) {
+	target := wifiSnapshotFixture().Networks[1]
+	_, collapsed := wifiMenuItems(wifiSnapshotFixture(), theme.BarBottom, "")
+	_, items := wifiMenuItems(wifiSnapshotFixture(), theme.BarBottom, string(target.APPath))
+
+	index := wifiItemIndex(items, string(target.APPath))
+	if index < 0 {
+		t.Fatal("the expanded saved row disappeared")
+	}
+	row := items[index]
+	if !row.Expanded || row.Trailing != "60%" || row.TrailingColumn != wifiTrailingColumn ||
+		!row.TrailingLock || row.Height != 42 {
+		t.Fatalf("expanded saved row = %+v", row)
+	}
+	if section := items[index-1]; !section.Section || section.Label != "saved" {
+		t.Fatalf("expanded row lost its section: %+v", section)
+	}
+
+	strip := items[index+1]
+	if !strip.RowActions || strip.Height != wifiActionRowHeight ||
+		strip.Panel != wifiListPanel || !strip.KeepOpen || strip.ID != wifiActionsRowID {
+		t.Fatalf("inline strip = %+v", strip)
+	}
+	if strip.ActionID != network.WiFiActionConnectID || strip.ActionLabel != "connect" ||
+		strip.ActionID2 != network.WiFiActionForgetID || strip.ActionLabel2 != "forget" {
+		t.Fatalf("strip halves = %+v, want connect / forget", strip)
+	}
+	if strip.Label != "" || strip.Detail != "" || strip.Trailing != "" {
+		t.Fatalf("strip drew row text of its own: %+v", strip)
+	}
+	if next := items[index+2]; !next.Section || next.Label != "available" {
+		t.Fatalf("the rest of the list moved away: %+v", next)
+	}
+	if open := wifiItemIndex(items, "/ap/open"); open <= index+1 {
+		t.Fatalf("the available rows moved above the strip: open at %d", open)
+	}
+	if want := wifiActionRowHeight; wifiListPanelBox(items)-wifiListPanelBox(collapsed) != want {
+		t.Fatalf("list panel grew by %d px, want %d",
+			wifiListPanelBox(items)-wifiListPanelBox(collapsed), want)
+	}
+	for _, id := range []string{network.WiFiActionConnectID, network.WiFiActionForgetID, wifiActionsRowID} {
+		if wifiItemIndex(collapsed, id) >= 0 {
+			t.Fatalf("collapsed list still contains %s", id)
+		}
+	}
+	if wifiForgetQuestion != "forget this network?" {
+		t.Fatalf("forget question = %q", wifiForgetQuestion)
+	}
+}
+
+// TestWiFiUnsavedRowOffersConnectInline: a locked or open row expands one
+// whole-width connect half and never offers forget.
+func TestWiFiUnsavedRowOffersConnectInline(t *testing.T) {
+	_, items := wifiMenuItems(wifiSnapshotFixture(), theme.BarBottom, "/ap/open")
+	index := wifiItemIndex(items, "/ap/open")
+	if index < 0 || !items[index].Expanded {
+		t.Fatalf("open row = %+v, want it expanded", items[index])
+	}
+	strip := items[index+1]
+	if !strip.RowActions || strip.ActionID != network.WiFiActionConnectID ||
+		strip.ActionLabel != "connect" || strip.ActionID2 != "" || strip.ActionLabel2 != "" {
+		t.Fatalf("unsaved strip = %+v, want one connect half", strip)
+	}
+	if next := items[index+2]; next.ID != "wifi:list:bottom" || !next.Spacer {
+		t.Fatalf("the list after the strip = %+v, want the list bottom", next)
+	}
+}
+
+// TestWiFiCurrentRowExpandsItsActions: the connected network keeps its power
+// and trash icon buttons in the current box and also expands disconnect and
+// forget inline under its detail row.
+func TestWiFiCurrentRowExpandsItsActions(t *testing.T) {
+	target := wifiSnapshotFixture().Networks[0]
+	_, items := wifiMenuItems(wifiSnapshotFixture(), theme.BarBottom, string(target.APPath))
+	index := wifiItemIndex(items, string(target.APPath))
+	if index < 0 || !items[index].Expanded || items[index].Suffix != "\uf00c" {
+		t.Fatalf("current SSID row = %+v, want it expanded with its check", items[index])
+	}
+	detail := items[index+1]
+	if detail.ActionID != network.WiFiDisconnectID || detail.ActionID2 != network.WiFiForgetID {
+		t.Fatalf("current detail actions = %+v", detail)
+	}
+	strip := items[index+2]
+	if !strip.RowActions || strip.ActionID != network.WiFiActionDisconnectID ||
+		strip.ActionLabel != "disconnect" || strip.ActionID2 != network.WiFiActionForgetID ||
+		strip.ActionLabel2 != "forget" {
+		t.Fatalf("current strip = %+v, want disconnect / forget halves", strip)
+	}
+}
+
+func TestWiFiRightClickTogglesTheSameRow(t *testing.T) {
+	if got := nextWiFiExpandedPath("", "/ap/saved"); got != "/ap/saved" {
+		t.Fatalf("first right-click = %q, want the row", got)
+	}
+	if got := nextWiFiExpandedPath("/ap/saved", "/ap/saved"); got != "" {
+		t.Fatalf("second right-click = %q, want collapse", got)
+	}
+	if got := nextWiFiExpandedPath("/ap/saved", "/ap/open"); got != "/ap/open" {
+		t.Fatalf("right-click another row = %q, want the new row", got)
+	}
+	if got := nextWiFiExpandedPath("/ap/saved", ""); got != "/ap/saved" {
+		t.Fatalf("empty click state = %q, want unchanged", got)
+	}
+}
+
+func TestWiFiSavedRowWaitsForItsSecrets(t *testing.T) {
+	_, items := wifiMenuItems(wifiSnapshotFixture(), theme.BarBottom, "")
+	saved := items[wifiItemIndex(items, "/ap/saved")]
+	if !saved.KeepOpen || saved.Disabled {
+		t.Fatalf("saved row = %+v, want a usable row that keeps the card for a secret repair", saved)
+	}
+	open := items[wifiItemIndex(items, "/ap/open")]
+	if open.KeepOpen {
+		t.Fatalf("open row = %+v, want the card to close on a direct connect", open)
+	}
+}
+
+func TestWiFiActivationAsksForPasswordOnlyForFixableSecrets(t *testing.T) {
+	locked := network.WiFiNetwork{SSID: "Home", Security: "wpa2"}
+	if !wifiActivationNeedsPassword(locked, network.ErrWrongPassword) {
+		t.Fatal("a rejected stored PSK must reopen the prompt")
+	}
+	if wifiActivationNeedsPassword(network.WiFiNetwork{Security: "open"}, network.ErrWrongPassword) {
+		t.Fatal("an open network has no password to re-enter")
+	}
+	if wifiActivationNeedsPassword(network.WiFiNetwork{Security: "enterprise"}, network.ErrWrongPassword) {
+		t.Fatal("the prompt cannot build an enterprise profile")
+	}
+	if wifiActivationNeedsPassword(locked, errors.New("could not connect")) {
+		t.Fatal("a generic failure must not ask for a password")
+	}
+}

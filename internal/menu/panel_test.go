@@ -1,6 +1,7 @@
 package menu
 
 import (
+	"math"
 	"testing"
 
 	"github.com/vyrx-dev/obar/internal/theme"
@@ -126,6 +127,38 @@ func TestTitleRowSwitchRoutesTheToggle(t *testing.T) {
 	m.publishDrawStateLocked()
 	if _, ok := m.itemAtLocked(card.x+switchX+titleSwitchWidth/2, card.y+switchY+titleSwitchHeight/2); ok {
 		t.Fatal("a disabled title switch still routed a press")
+	}
+}
+
+// TestTitleRowSwitchSitsOnTheRightEdge: the header keeps the glyph and the
+// label on the left, parks the capsule on the right edge and leaves the wider
+// gap after the glyph. The label is fitted to the room that is left.
+func TestTitleRowSwitchSitsOnTheRightEdge(t *testing.T) {
+	items := []Item{
+		{ID: "list:top", Spacer: true, Height: theme.MenuPanelPadY, Panel: "wifi-list", StartsPanel: true,
+			PanelHeight: theme.MenuPanelPadY + 28 + theme.MenuPanelPadY},
+		{ID: "title", Label: "wifi", Icon: '\uf1eb', TitleRow: true, ToggleOn: true,
+			ActionID: "wifi:toggle", Height: 28, Panel: "wifi-list"},
+		{ID: "list:bottom", Spacer: true, Height: theme.MenuPanelPadY, Panel: "wifi-list"},
+	}
+	height := cardHeight(Header{}, items)
+	m := slideTestMenu(t, theme.BarBottom, 460, height)
+	m.header = Header{}
+	m.items = items
+	m.height = height
+	m.publishDrawStateLocked()
+
+	title := items[1]
+	labelX, _, switchX := m.titleRowLayout(title, m.cardWidth)
+	if want := m.cardWidth - theme.MenuTextIndent - titleSwitchWidth; switchX != want {
+		t.Fatalf("switch x = %d, want the right edge at %d", switchX, want)
+	}
+	iconWidth := int32(math.Round(float64(m.faces.MeasureString(string(title.Icon))) / float64(m.scale)))
+	if want := theme.MenuTextIndent + iconWidth + titleIconGap; labelX != want {
+		t.Fatalf("label x = %d, want %d (glyph gap %d)", labelX, want, titleIconGap)
+	}
+	if titleIconGap <= titleSwitchGap {
+		t.Fatalf("glyph gap = %d, want more than the %d px label gap", titleIconGap, titleSwitchGap)
 	}
 }
 

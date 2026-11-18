@@ -243,7 +243,7 @@ func TestWiFiActivationOnPrivateBus(t *testing.T) {
 		SSID: "home", Security: "wpa2", SavedPath: "/org/freedesktop/NetworkManager/Settings/1",
 		APPath: "/org/freedesktop/NetworkManager/AccessPoint/1",
 	}
-	if err := activateWiFi(testBus, saved); err != nil {
+	if _, err := activateWiFi(testBus, saved); err != nil {
 		t.Fatalf("activate saved: %v", err)
 	}
 	if got := fake.activations(); len(got) != 1 || got[0] != "activate:/org/freedesktop/NetworkManager/Settings/1" {
@@ -254,7 +254,7 @@ func TestWiFiActivationOnPrivateBus(t *testing.T) {
 		SSID: "cafe", Security: "open",
 		APPath: "/org/freedesktop/NetworkManager/AccessPoint/2",
 	}
-	if err := activateWiFi(testBus, open); err != nil {
+	if _, err := activateWiFi(testBus, open); err != nil {
 		t.Fatalf("activate open: %v", err)
 	}
 	if got := fake.activations(); len(got) != 2 || got[1] != "add:cafe" {
@@ -262,7 +262,7 @@ func TestWiFiActivationOnPrivateBus(t *testing.T) {
 	}
 
 	secured := WiFiNetwork{SSID: "other", Security: "wpa2"}
-	if err := activateWiFi(testBus, secured); err == nil {
+	if _, err := activateWiFi(testBus, secured); err == nil {
 		t.Fatal("an unsaved secured network must not be activated")
 	}
 
@@ -285,16 +285,46 @@ func TestSavedActivationSecretFailureIsClassified(t *testing.T) {
 		APPath: "/org/freedesktop/NetworkManager/AccessPoint/1",
 	}
 	fake.manager.failActivation(dbus.NewError("org.freedesktop.NetworkManager.Error.NoSecrets", nil))
-	if err := activateWiFi(testBus, saved); !errors.Is(err, ErrWrongPassword) {
+	if _, err := activateWiFi(testBus, saved); !errors.Is(err, ErrWrongPassword) {
 		t.Fatalf("NoSecrets error = %v, want ErrWrongPassword", err)
 	}
 	fake.manager.failActivation(dbus.NewError("org.freedesktop.NetworkManager.Error.UnknownDevice", nil))
-	if err := activateWiFi(testBus, saved); err == nil || errors.Is(err, ErrWrongPassword) {
+	if _, err := activateWiFi(testBus, saved); err == nil || errors.Is(err, ErrWrongPassword) {
 		t.Fatalf("generic activation error = %v, want a plain failure", err)
 	}
 	fake.manager.failActivation(nil)
-	if err := activateWiFi(testBus, saved); err != nil {
+	if _, err := activateWiFi(testBus, saved); err != nil {
 		t.Fatalf("activation after recovery: %v", err)
+	}
+}
+
+// TestSavedActivationWatchesStoredSecrets: a saved profile is followed to its
+// ActiveConnection, so a secret the supplicant rejects comes back as
+// ErrWrongPassword instead of a silent success. An activated path stays nil.
+func TestSavedActivationWatchesStoredSecrets(t *testing.T) {
+	startPrivateBus(t)
+	fake := startFakeNetworkManager(t)
+	saved := WiFiNetwork{
+		SSID: "home", Security: "wpa2",
+		SavedPath: "/org/freedesktop/NetworkManager/Settings/1",
+		APPath:    "/org/freedesktop/NetworkManager/AccessPoint/1",
+	}
+	if err := activateWiFiAndWait(testBus, saved); err != nil {
+		t.Fatalf("activated saved profile: %v", err)
+	}
+
+	// Hand back the shared ActiveConnection and deactivate it with NO_SECRETS
+	// while the watcher is listening.
+	fake.manager.activateThrough("/org/freedesktop/NetworkManager/ActiveConnection/2")
+	if err := fake.device.Set(deviceInterface, "StateReason", dbus.MakeVariant(uint32(43))); err != nil {
+		t.Fatalf("set state reason: %v", err)
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		_ = fake.active.Set(activeConnectionIface, "State", dbus.MakeVariant(activeStateDeactivated))
+	}()
+	if err := activateWiFiAndWait(testBus, saved); !errors.Is(err, ErrWrongPassword) {
+		t.Fatalf("deactivated saved profile = %v, want ErrWrongPassword", err)
 	}
 }
 
@@ -568,10 +598,11 @@ func startFakeNetworkManager(t *testing.T) *fakeNetworkManager {
 
 	deviceProps, err := prop.Export(conn, devicePath, prop.Map{
 		deviceInterface: {
-			"DeviceType": {Value: wifiDeviceType, Writable: false},
-			"Interface":  {Value: "wlan0", Writable: false},
-			"State":      {Value: uint32(100), Writable: false},
-			"Ip4Config":  {Value: dbus.ObjectPath("/org/freedesktop/NetworkManager/IP4Config/1"), Writable: false},
+			"DeviceType":  {Value: wifiDeviceType, Writable: false},
+			"Interface":   {Value: "wlan0", Writable: false},
+			"State":       {Value: uint32(100), Writable: false},
+			"StateReason": {Value: uint32(0), Writable: true},
+			"Ip4Config":   {Value: dbus.ObjectPath("/org/freedesktop/NetworkManager/IP4Config/1"), Writable: false},
 		},
 		wirelessIface: {
 			"ActiveAccessPoint": {Value: dbus.ObjectPath(homePath), Writable: false},
@@ -623,13 +654,25 @@ func startFakeNetworkManager(t *testing.T) *fakeNetworkManager {
 
 	active, err := prop.Export(conn, "/org/freedesktop/NetworkManager/ActiveConnection/2", prop.Map{
 		activeConnectionIface: {
-			"State": {Value: uint32(1), Writable: true, Emit: prop.EmitTrue},
+			"State":   {Value: uint32(1), Writable: true, Emit: prop.EmitTrue},
+			"Devices": {Value: []dbus.ObjectPath{devicePath}, Writable: false},
 		},
 	})
 	if err != nil {
 		t.Fatalf("export active connection: %v", err)
 	}
 	fake.active = active
+
+	// NetworkManager carries the activation result on the ActiveConnection it
+	// returns, so a saved profile must be watched through this path. It starts
+	// activated; the secret-failure test moves the shared one to deactivated.
+	if _, err := prop.Export(conn, "/org/freedesktop/NetworkManager/ActiveConnection/3", prop.Map{
+		activeConnectionIface: {
+			"State": {Value: uint32(2), Writable: false},
+		},
+	}); err != nil {
+		t.Fatalf("export activated connection: %v", err)
+	}
 
 	fake.settings = &fakeSettings{paths: []dbus.ObjectPath{settings1}}
 	fake.connections = make(map[dbus.ObjectPath]*fakeSettingsConnection)
@@ -669,10 +712,11 @@ func startFakeNetworkManager(t *testing.T) *fakeNetworkManager {
 }
 
 type fakeManagerMethods struct {
-	mu          sync.Mutex
-	devices     []dbus.ObjectPath
-	activate    func(settings, device, ap dbus.ObjectPath)
-	activateErr *dbus.Error
+	mu           sync.Mutex
+	devices      []dbus.ObjectPath
+	activate     func(settings, device, ap dbus.ObjectPath)
+	activateErr  *dbus.Error
+	activatePath dbus.ObjectPath
 }
 
 func (f *fakeManagerMethods) failActivation(err *dbus.Error) {
@@ -681,17 +725,29 @@ func (f *fakeManagerMethods) failActivation(err *dbus.Error) {
 	f.mu.Unlock()
 }
 
+// activateThrough makes the next ActivateConnection return this path, so a
+// test can watch a deactivated ActiveConnection instead of the healthy one.
+func (f *fakeManagerMethods) activateThrough(path dbus.ObjectPath) {
+	f.mu.Lock()
+	f.activatePath = path
+	f.mu.Unlock()
+}
+
 func (f *fakeManagerMethods) GetDevices() ([]dbus.ObjectPath, *dbus.Error) { return f.devices, nil }
 
-func (f *fakeManagerMethods) ActivateConnection(settings, device, ap dbus.ObjectPath) *dbus.Error {
+func (f *fakeManagerMethods) ActivateConnection(settings, device, ap dbus.ObjectPath) (dbus.ObjectPath, *dbus.Error) {
 	f.mu.Lock()
 	failure := f.activateErr
+	path := f.activatePath
 	f.mu.Unlock()
 	if failure != nil {
-		return failure
+		return "", failure
 	}
 	f.activate(dbus.ObjectPath("activate:"+string(settings)), device, ap)
-	return nil
+	if path == "" {
+		path = "/org/freedesktop/NetworkManager/ActiveConnection/3"
+	}
+	return path, nil
 }
 
 func (f *fakeManagerMethods) DeactivateConnection(connection dbus.ObjectPath) *dbus.Error {

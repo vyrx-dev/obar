@@ -70,6 +70,33 @@ func TestScrollIndicatorShownWhenContentOverflows(t *testing.T) {
 	}
 }
 
+// TestRevealRowBringsAnInlineStripBackIntoTheList: opening a row near the
+// bottom scrolls the body just enough to show the strip, without moving a row
+// that already fits.
+func TestRevealRowBringsAnInlineStripBackIntoTheList(t *testing.T) {
+	items := make([]Item, 0, 9)
+	for index := 0; index < 8; index++ {
+		items = append(items, Item{ID: "row", Height: 42})
+	}
+	items = append(items, Item{ID: "actions", Height: 32, RowActions: true})
+	m := &Menu{open: true, maxHeight: 150, scale: 1, items: items}
+	m.height = m.clampedCardHeightLocked(Header{}, items)
+
+	m.RevealRow("actions")
+	visible := bodyVisibleCount(Header{}, items, m.height)
+	body := int32(len(items) - 1)
+	if want := body - visible + 1; m.scroll != want {
+		t.Fatalf("scroll = %d, want %d", m.scroll, want)
+	}
+
+	// Already visible: a second call must not move the list.
+	before := m.scroll
+	m.RevealRow("actions")
+	if m.scroll != before {
+		t.Fatalf("a visible row scrolled the list from %d to %d", before, m.scroll)
+	}
+}
+
 func TestScrollIndicatorWaitsForTheSettledCard(t *testing.T) {
 	items := wifiItems(6)
 	// A card still sliding in is measured shorter than its settled size and

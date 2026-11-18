@@ -172,6 +172,14 @@ var (
 	// tone keeps it readable as its own card while every list stays on the
 	// bar surface.
 	MenuPromptBackground = color.RGBA{R: 0x18, G: 0x18, B: 0x18, A: 0xff}
+	// An inline row expansion is the same raised tone as the prompt sub-card,
+	// which reads darker than the list panel and marks the strip as its own
+	// block without a second surface.
+	MenuRowActionBackground = color.RGBA{R: 0x18, G: 0x18, B: 0x18, A: 0xff}
+	// The critical red is a fill for the bar and the CPU dot; at 12 px on
+	// #181818 it is too dark to read, so inline action text uses this lighter
+	// red instead. Contrast against #181818 is about 4.4:1.
+	MenuRowActionForeground = color.RGBA{R: 0xb3, G: 0x70, B: 0x70, A: 0xff}
 	// Soft section panels on the audio card: a raised tone with no frame.
 	MenuPanelBackground     = color.RGBA{R: 0x20, G: 0x20, B: 0x20, A: 0xff}
 	MenuDivider             = color.RGBA{R: 0x2a, G: 0x2a, B: 0x2a, A: 0xff}

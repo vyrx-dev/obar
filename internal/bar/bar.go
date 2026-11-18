@@ -159,7 +159,7 @@ func (b *Bar) DragAllowed(x, y int32) bool {
 		return false
 	}
 	return !b.BatteryContains(x, y) && !b.VolumeContains(x, y) &&
-		!b.RecordingContains(x, y) && !b.TrayContains(x, y)
+		!b.RecordingContains(x, y) && !b.WiFiContains(x, y) && !b.TrayContains(x, y)
 }
 
 // BeginDrag freezes the bar so no repaint can make the compositor re-pick the

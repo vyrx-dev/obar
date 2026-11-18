@@ -22,6 +22,14 @@ func TestWiFiBoxAndPopupAnchor(t *testing.T) {
 	}
 }
 
+func TestWiFiBoxNeverStartsADrag(t *testing.T) {
+	b := &Bar{scale: 1}
+	b.wifiBox.Store(packBox(1400, 1490))
+	if b.DragAllowed(1450, 10) {
+		t.Fatal("the Wi-Fi hit box armed a bar drag")
+	}
+}
+
 func TestDragAllowedOnlyOnEmptyBackground(t *testing.T) {
 	b := &Bar{scale: 1}
 	b.workspaceBox.Store(packBox(0, 50))

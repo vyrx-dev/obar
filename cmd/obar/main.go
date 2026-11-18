@@ -82,8 +82,9 @@ const (
 // then an 8 px gap and one list box with the saved and available sections. The
 // connected network is never repeated in the list. When the radio is off the
 // list box is omitted and the current box says so, because there is nothing to
-// list.
-func wifiMenuItems(snapshot network.WiFiSnapshot, position theme.BarPosition) (menu.Header, []menu.Item) {
+// list. expandedPath names the row whose actions are open inline; the actions
+// sit directly under that row and scroll with the list.
+func wifiMenuItems(snapshot network.WiFiSnapshot, position theme.BarPosition, expandedPath string) (menu.Header, []menu.Item) {
 	var current *network.WiFiNetwork
 	for i := range snapshot.Networks {
 		if snapshot.Networks[i].Active {
@@ -103,8 +104,9 @@ func wifiMenuItems(snapshot network.WiFiSnapshot, position theme.BarPosition) (m
 		items = append(items, pinned(spacer("wifi:gap:top", topInset)))
 	}
 
-	// The current box header stays one compact line: the Wi-Fi glyph, `wifi`
-	// and the small capsule switch. The connection sits below it.
+	// The current box header stays one compact line: the Wi-Fi glyph and
+	// `wifi` on the left, the small capsule switch on the right edge. The
+	// connection sits below it.
 	header := pinned(menu.Item{
 		ID: "wifi:current:header", Label: "wifi", Icon: '\uf1eb',
 		TitleRow: true, ToggleOn: snapshot.Enabled,
@@ -126,10 +128,14 @@ func wifiMenuItems(snapshot network.WiFiSnapshot, position theme.BarPosition) (m
 	boxRows := []menu.Item{header}
 	switch {
 	case current != nil:
-		boxRows = append(boxRows, menu.Item{
-			ID: "wifi:current:ssid", Label: current.SSID, Suffix: "\uf00c",
+		ssidRow := menu.Item{
+			// The SSID row carries the access point path too, so a
+			// right-click anywhere on the current connection reaches the same
+			// inline actions as its detail row. A left click stays a no-op.
+			ID: string(current.APPath), Label: current.SSID, Suffix: "\uf00c",
 			Height: 28, Panel: wifiCurrentPanel,
-		})
+			Expanded: expandedPath != "" && expandedPath == string(current.APPath),
+		}
 		details := make([]string, 0, 3)
 		if current.IP != "" {
 			details = append(details, current.IP)
@@ -150,7 +156,10 @@ func wifiMenuItems(snapshot network.WiFiSnapshot, position theme.BarPosition) (m
 			detailRow.ActionID2 = network.WiFiForgetID
 			detailRow.ActionIcon2 = network.WiFiForgetIcon
 		}
-		boxRows = append(boxRows, detailRow)
+		boxRows = append(boxRows, ssidRow, detailRow)
+		if ssidRow.Expanded {
+			boxRows = append(boxRows, wifiInlineActionItems(*current, wifiCurrentPanel)...)
+		}
 	default:
 		detail := "not connected"
 		if !snapshot.Ready {
@@ -180,7 +189,7 @@ func wifiMenuItems(snapshot network.WiFiSnapshot, position theme.BarPosition) (m
 		pinned(spacer("wifi:current:gap", theme.MenuPanelGap)))
 
 	if !snapshot.Ready || (snapshot.Enabled && snapshot.Device) {
-		items = append(items, wifiListBox(snapshot)...)
+		items = append(items, wifiListBox(snapshot, expandedPath)...)
 	}
 
 	return menu.Header{}, items
@@ -188,8 +197,10 @@ func wifiMenuItems(snapshot network.WiFiSnapshot, position theme.BarPosition) (m
 
 // wifiListBox builds the single list box. Saved and available keep one scroll
 // surface because the list is long; the scanning row sits at its top until
-// NetworkManager reports a result.
-func wifiListBox(snapshot network.WiFiSnapshot) []menu.Item {
+// NetworkManager reports a result. An expanded row keeps its place in that
+// same list, with its compact action rows inserted underneath it and its fixed
+// right column untouched.
+func wifiListBox(snapshot network.WiFiSnapshot, expandedPath string) []menu.Item {
 	listTop := menu.Item{
 		ID: "wifi:list:top", Spacer: true, Height: theme.MenuPanelPadY,
 		Panel: wifiListPanel, StartsPanel: true, Pinned: true,
@@ -214,13 +225,24 @@ func wifiListBox(snapshot network.WiFiSnapshot) []menu.Item {
 			TrailingLock:   candidate.Secured(),
 			TrailingColumn: wifiTrailingColumn,
 			Height:         42,
-			KeepOpen:       !candidate.CanActivate(),
-			Panel:          wifiListPanel,
+			// A saved profile keeps the card open while its stored secrets are
+			// tried, so a missing or wrong one can ask for the password in
+			// place. A locked unsaved row opens the prompt; an open network
+			// closes the card and connects directly.
+			KeepOpen: candidate.SavedPath != "" || !candidate.CanActivate(),
+			Panel:    wifiListPanel,
+			Expanded: expandedPath != "" && expandedPath == string(candidate.APPath),
+		}
+		actions := []menu.Item(nil)
+		if row.Expanded {
+			actions = wifiInlineActionItems(candidate, wifiListPanel)
 		}
 		if candidate.SavedPath != "" {
 			saved = append(saved, row)
+			saved = append(saved, actions...)
 		} else {
 			available = append(available, row)
+			available = append(available, actions...)
 		}
 	}
 
@@ -262,6 +284,96 @@ func wifiListBox(snapshot network.WiFiSnapshot) []menu.Item {
 
 func wifiSection(id, label string) menu.Item {
 	return menu.Item{ID: id, Label: label, Section: true, Height: theme.MenuSplitLabelHeight, Panel: wifiListPanel}
+}
+
+const wifiForgetQuestion = "forget this network?"
+
+// wifiAction is one half of an inline row expansion.
+type wifiAction struct {
+	ID    string
+	Label string
+}
+
+// wifiActionRowHeight is the expansion's height. It is shorter than a 42 px
+// network row so the strip reads as a compact aside under the row, and the whole
+// strip is the hit box.
+const wifiActionRowHeight int32 = 32
+
+// wifiActionsRowID names the strip in the list, so opening a row near the
+// bottom can scroll it back into view.
+const wifiActionsRowID = "wifi:actions"
+
+// wifiActions returns what a network row expands in place. A saved profile
+// offers connect with its stored secrets and forget; an unsaved one only offers
+// connect, which asks for a password when the access point is locked. The
+// connected row swaps connect for disconnect and keeps forget only with a saved
+// profile. The strip has one half per action.
+func wifiActions(target network.WiFiNetwork) []wifiAction {
+	actions := make([]wifiAction, 0, 2)
+	if target.Active {
+		actions = append(actions, wifiAction{ID: network.WiFiActionDisconnectID, Label: "disconnect"})
+	} else {
+		actions = append(actions, wifiAction{ID: network.WiFiActionConnectID, Label: "connect"})
+	}
+	if target.SavedPath != "" {
+		actions = append(actions, wifiAction{ID: network.WiFiActionForgetID, Label: "forget"})
+	}
+	return actions
+}
+
+// wifiInlineActionItems renders the expansion directly under its network row:
+// one strip that joins the list panel, so the panel, its right column and the
+// scroll stay exactly where they are. A row with one action uses the whole
+// strip; a row with two splits it into equal halves.
+func wifiInlineActionItems(target network.WiFiNetwork, panel string) []menu.Item {
+	actions := wifiActions(target)
+	if len(actions) == 0 {
+		return nil
+	}
+	strip := menu.Item{
+		ID: wifiActionsRowID, RowActions: true, Height: wifiActionRowHeight,
+		Panel: panel, KeepOpen: true,
+		ActionID: actions[0].ID, ActionLabel: actions[0].Label,
+	}
+	if len(actions) > 1 {
+		strip.ActionID2 = actions[1].ID
+		strip.ActionLabel2 = actions[1].Label
+	}
+	return []menu.Item{strip}
+}
+
+// nextWiFiExpandedPath is the rule a right-click on a row follows: the same
+// row closes its group, a different row moves the group to that row, and no row
+// leaves the current state alone.
+func nextWiFiExpandedPath(current, clicked string) string {
+	if clicked == "" {
+		return current
+	}
+	if clicked == current {
+		return ""
+	}
+	return clicked
+}
+
+// wifiNetworkByID finds the row a right-click matched. Only network rows and
+// the current block's detail row use the access point path as their id.
+func wifiNetworkByID(snapshot network.WiFiSnapshot, id string) (network.WiFiNetwork, bool) {
+	if id == "" {
+		return network.WiFiNetwork{}, false
+	}
+	for _, candidate := range snapshot.Networks {
+		if string(candidate.APPath) == id {
+			return candidate, true
+		}
+	}
+	return network.WiFiNetwork{}, false
+}
+
+// wifiActivationNeedsPassword reports whether a failed activation should ask
+// for the password again instead of only logging. A missing or rejected secret
+// is fixable only for the security types the prompt can build a profile for.
+func wifiActivationNeedsPassword(target network.WiFiNetwork, err error) bool {
+	return errors.Is(err, network.ErrWrongPassword) && target.Secured() && target.PromptSupported()
 }
 
 // powerProfileIcon follows Noctalia's semantic mapping, drawn from the
@@ -474,6 +586,13 @@ func main() {
 		err     error
 	}
 	wifiActivations := make(chan wifiActivation, 4)
+	// A card click runs on the dispatch goroutine. It only posts the row here,
+	// so the main goroutine owns the Wi-Fi snapshot and the expanded row and no
+	// two goroutines read or write them at once.
+	wifiChoices := make(chan menu.Item, 8)
+	wifiSecondaries := make(chan menu.Item, 4)
+	wifiIdles := make(chan struct{}, 4)
+	wifiEscapes := make(chan struct{}, 4)
 	menuCloses := make(chan struct{}, 4)
 	mediaCommands := make(chan mediaCommand, 4)
 	mediaSeeks := make(chan int, 4)
@@ -548,6 +667,11 @@ func main() {
 	var wifiSession *network.WiFiSession
 	var wifiSnapshot network.WiFiSnapshot
 	var wifiGeneration uint64
+	// wifiExpandedPath is the access point whose inline actions are open under
+	// its list row, or empty when every row is collapsed. The rows live in the
+	// same list, so a scan result rebuilds them in place instead of swapping
+	// the card for a separate page.
+	var wifiExpandedPath string
 
 	var trayMenu *menu.Menu
 	var trayMenuBar *bar.Bar
@@ -594,7 +718,9 @@ func main() {
 	closeWiFiMenu := func() {
 		m := wifiMenu
 		wifiMenu, wifiMenuBar = nil, nil
+		wifiExpandedPath = ""
 		if m != nil {
+			m.SetEscapeHandler(nil)
 			m.Close()
 		}
 		stopWiFiSession()
@@ -671,7 +797,167 @@ func main() {
 			}
 		}()
 	}
+	wiFiPosition := func() theme.BarPosition {
+		if wifiMenuBar != nil {
+			return wifiMenuBar.Placement().Position
+		}
+		return theme.BarBottom
+	}
+	showWiFiItems := func() {
+		if wifiMenu == nil || !wifiMenu.IsOpen() {
+			return
+		}
+		header, items := wifiMenuItems(wifiSnapshot, wiFiPosition(), wifiExpandedPath)
+		wifiMenu.SetItems(header, items)
+	}
+	// collapseWiFiActions closes the inline group but leaves the list, its
+	// scroll position and the card exactly where they are.
+	collapseWiFiActions := func() {
+		if wifiExpandedPath == "" {
+			return
+		}
+		wifiExpandedPath = ""
+		if wifiMenu != nil {
+			wifiMenu.SetEscapeHandler(nil)
+		}
+		showWiFiItems()
+	}
+	// showWiFiActions expands one row in place. The card keeps its single list
+	// and surface; only that row's two-half strip is added under it.
+	showWiFiActions := func(path string) {
+		if wifiMenu == nil || !wifiMenu.IsOpen() {
+			return
+		}
+		wifiExpandedPath = path
+		wifiMenu.SetEscapeHandler(func() bool {
+			select {
+			case wifiEscapes <- struct{}{}:
+			default:
+			}
+			return true
+		})
+		showWiFiItems()
+		// A row near the bottom of the capped list scrolls just enough to show
+		// its strip, so the expansion is never opened off-screen.
+		wifiMenu.RevealRow(wifiActionsRowID)
+	}
+	showWiFiPrompt := func(target network.WiFiNetwork) {
+		m := wifiMenu
+		if m == nil || !m.IsOpen() {
+			return
+		}
+		m.ShowPrompt(string(target.APPath), target.SSID, func(password string) {
+			select {
+			case promptSubmits <- promptSubmit{menu: m, token: m.PromptToken(), target: target, password: password}:
+			default:
+			}
+		})
+	}
+	startWiFiActivation := func(target network.WiFiNetwork) {
+		go func(target network.WiFiNetwork) {
+			select {
+			case wifiActivations <- wifiActivation{network: target, err: network.ActivateWiFi(target)}:
+			default:
+			}
+		}(target)
+	}
+	// connectWiFi is the one path a row click and the inline connect share: a
+	// saved or open network activates directly, a locked unsaved one asks for
+	// its password in the card.
+	connectWiFi := func(target network.WiFiNetwork) {
+		if !target.CanActivate() {
+			showWiFiPrompt(target)
+			return
+		}
+		startWiFiActivation(target)
+	}
+	// The menu callbacks run on the dispatch goroutine and only post what they
+	// saw. Everything below runs on the main goroutine.
+	handleWiFiSecondary := func(item menu.Item) {
+		select {
+		case wifiSecondaries <- item:
+		default:
+		}
+	}
 	handleWiFiSelect := func(item menu.Item) {
+		select {
+		case wifiChoices <- item:
+		default:
+		}
+	}
+	handleWiFiIdle := func() {
+		select {
+		case wifiIdles <- struct{}{}:
+		default:
+		}
+	}
+	// openWiFiAction toggles the inline strip: the row that owns it collapses
+	// it, another saved row moves it, and a right-click that lands anywhere
+	// else on the card closes it without closing the card.
+	openWiFiAction := func(item menu.Item) {
+		target, ok := wifiNetworkByID(wifiSnapshot, item.ID)
+		if !ok || wifiMenu == nil || !wifiMenu.IsOpen() || len(wifiActions(target)) == 0 {
+			collapseWiFiActions()
+			return
+		}
+		path := nextWiFiExpandedPath(wifiExpandedPath, string(target.APPath))
+		if path == "" {
+			collapseWiFiActions()
+			return
+		}
+		showWiFiActions(path)
+	}
+	wifiActionTarget := func() (network.WiFiNetwork, bool) {
+		if wifiExpandedPath == "" {
+			return network.WiFiNetwork{}, false
+		}
+		return wifiNetworkByID(wifiSnapshot, wifiExpandedPath)
+	}
+	handleWiFiChoice := func(item menu.Item) {
+		// The expanded target is read before the strip collapses; selecting a
+		// half needs the row it belonged to even though the list is about to be
+		// rebuilt without it. Both halves collapse the strip.
+		expandedTarget, hadExpanded := wifiActionTarget()
+		m := wifiMenu
+		if wifiExpandedPath != "" {
+			if m != nil {
+				m.SetEscapeHandler(nil)
+			}
+			wifiExpandedPath = ""
+		}
+		switch item.ID {
+		case network.WiFiActionConnectID:
+			if !hadExpanded {
+				showWiFiItems()
+				return
+			}
+			if expandedTarget.CanActivate() && expandedTarget.SavedPath == "" {
+				// An open network has nothing to prompt for, so the card
+				// closes as it does for a direct row click.
+				closeWiFiMenu()
+			} else {
+				showWiFiItems()
+			}
+			connectWiFi(expandedTarget)
+			return
+		case network.WiFiActionForgetID:
+			if !hadExpanded || m == nil || !m.IsOpen() {
+				showWiFiItems()
+				return
+			}
+			showWiFiItems()
+			m.ShowConfirm(wifiForgetQuestion, "forget", func() {
+				select {
+				case wifiForgets <- wifiForget{network: expandedTarget}:
+				default:
+				}
+			})
+			return
+		}
+		// A direct row click also collapses an open strip before it acts.
+		if hadExpanded {
+			showWiFiItems()
+		}
 		if item.ID == network.WiFiDisconnectID {
 			go func() {
 				if err := network.DisconnectWiFi(); err != nil {
@@ -687,7 +973,7 @@ func main() {
 				}
 				target := candidate
 				if wifiMenu != nil {
-					wifiMenu.ShowConfirm("forget this network?", "forget", func() {
+					wifiMenu.ShowConfirm(wifiForgetQuestion, "forget", func() {
 						select {
 						case wifiForgets <- wifiForget{network: target}:
 						default:
@@ -707,34 +993,11 @@ func main() {
 			}()
 			return
 		}
-		for _, candidate := range wifiSnapshot.Networks {
-			if string(candidate.APPath) != item.ID {
-				continue
-			}
-			if candidate.Active {
-				return
-			}
-			if !candidate.CanActivate() {
-				if wifiMenu != nil {
-					target := candidate
-					wifiMenu.ShowPrompt(string(target.APPath), target.SSID, func(password string) {
-						select {
-						case promptSubmits <- promptSubmit{menu: wifiMenu, token: wifiMenu.PromptToken(), target: target, password: password}:
-						default:
-						}
-					})
-				}
-				return
-			}
-			target := candidate
-			go func() {
-				select {
-				case wifiActivations <- wifiActivation{network: target, err: network.ActivateWiFi(target)}:
-				default:
-				}
-			}()
+		target, ok := wifiNetworkByID(wifiSnapshot, item.ID)
+		if !ok || target.Active {
 			return
 		}
+		connectWiFi(target)
 	}
 	openWiFiMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
@@ -758,8 +1021,12 @@ func main() {
 			m.SetWidth(theme.WifiMenuWidth)
 			m.SetMaxHeight(theme.WifiMenuMaxHeight)
 			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetSecondaryHandler(handleWiFiSecondary)
+			m.SetIdleHandler(handleWiFiIdle)
 			wifiMenus[b] = m
 		}
+		wifiExpandedPath = ""
+		m.SetEscapeHandler(nil)
 		if b.Placement().Position == theme.BarTop {
 			// The list box keeps a clear 10 px band below it even when
 			// capped, so it never paints over the card's bottom edge.
@@ -767,7 +1034,7 @@ func main() {
 		} else {
 			m.SetBottomGap(0)
 		}
-		header, items := wifiMenuItems(wifiSnapshot, b.Placement().Position)
+		header, items := wifiMenuItems(wifiSnapshot, b.Placement().Position, "")
 		left, width := b.WiFiPopupAnchor()
 		if err := m.Open(left, width, header, items); err != nil {
 			log.Printf("obar: wifi menu: %v", err)
@@ -1575,28 +1842,49 @@ func main() {
 					result.menu.CancelPrompt()
 				}
 			}
+		case item := <-wifiSecondaries:
+			openWiFiAction(item)
+		case item := <-wifiChoices:
+			handleWiFiChoice(item)
+		case <-wifiIdles:
+			collapseWiFiActions()
+		case <-wifiEscapes:
+			collapseWiFiActions()
 		case activation := <-wifiActivations:
 			if activation.err == nil {
+				// A saved profile keeps the card open while its stored
+				// secrets are tried; a successful connect then closes it,
+				// exactly like a direct row click.
+				if activation.network.SavedPath != "" {
+					closeWiFiMenu()
+				}
 				continue
 			}
 			log.Printf("obar: wifi connect: %v", activation.err)
-			if errors.Is(activation.err, network.ErrWrongPassword) && wifiMenu != nil && wifiMenu.IsOpen() {
-				target := activation.network
-				wifiMenu.ShowPrompt(string(target.APPath), target.SSID, func(password string) {
-					select {
-					case promptSubmits <- promptSubmit{menu: wifiMenu, token: wifiMenu.PromptToken(), target: target, password: password}:
-					default:
-					}
-				})
+			if wifiActivationNeedsPassword(activation.network, activation.err) &&
+				wifiMenu != nil && wifiMenu.IsOpen() {
+				collapseWiFiActions()
+				showWiFiPrompt(activation.network)
 				wifiMenu.PromptError("wrong password")
+				continue
+			}
+			// A saved profile kept the card open only while its stored secret
+			// was checked; a failure the prompt cannot repair leaves nothing
+			// to show, so the card closes like it did before the retry.
+			if activation.network.SavedPath != "" {
+				closeWiFiMenu()
 			}
 		case forget := <-wifiForgets:
+			// The expanded row ends with the confirmed choice; the forget
+			// result or the next snapshot repaints the list.
+			collapseWiFiActions()
 			go func(target network.WiFiNetwork) {
 				wifiForgetResults <- network.ForgetWiFi(target)
 			}(forget.network)
 		case err := <-wifiForgetResults:
 			if err != nil {
 				log.Printf("obar: wifi forget: %v", err)
+				showWiFiItems()
 				continue
 			}
 			if wifiMenu != nil && wifiMenu.IsOpen() {
@@ -1608,18 +1896,29 @@ func main() {
 				continue
 			}
 			wifiSnapshot = update.snapshot
-			if wifiMenu != nil && wifiMenu.IsOpen() {
-				position := theme.BarBottom
-				if wifiMenuBar != nil {
-					position = wifiMenuBar.Placement().Position
+			if wifiExpandedPath != "" {
+				// A scan result may remove the expanded row. Keep the group
+				// open while the network exists, otherwise fall back to the
+				// collapsed list.
+				if _, ok := wifiNetworkByID(wifiSnapshot, wifiExpandedPath); !ok {
+					wifiExpandedPath = ""
+					if wifiMenu != nil {
+						wifiMenu.SetEscapeHandler(nil)
+					}
 				}
-				header, items := wifiMenuItems(wifiSnapshot, position)
+			}
+			if wifiMenu != nil && wifiMenu.IsOpen() {
+				header, items := wifiMenuItems(wifiSnapshot, wiFiPosition(), wifiExpandedPath)
 				wifiMenu.SetItems(header, items)
 			}
 		case <-menuCloses:
 			// A card closed itself. Only the Wi-Fi card holds a bus
 			// subscription, so stop it unless that card is still open.
 			if wifiMenu == nil || !wifiMenu.IsOpen() {
+				wifiExpandedPath = ""
+				if wifiMenu != nil {
+					wifiMenu.SetEscapeHandler(nil)
+				}
 				stopWiFiSession()
 			}
 			if volumeMenu != nil && !volumeMenu.IsOpen() {
