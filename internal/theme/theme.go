@@ -126,9 +126,10 @@ const (
 	// The slider track is 6 px so it stays readable in the 440 px card.
 	MenuSliderTrackHeight int32 = 6
 	MenuPromptRowHeight   int32 = 48
-	// Border + name + field + action row; the action row ends at the
-	// screen-facing edge with no bottom padding.
-	MenuPromptCompactHeight int32 = 117
+	// Border + top padding + name + field + action gap + action row; the
+	// action row ends at the screen-facing edge with no bottom padding. The
+	// field is a plain row with a 1 px underline, not a boxed panel.
+	MenuPromptCompactHeight int32 = 107
 	MenuPromptErrorExtra    int32 = 18
 	MenuOpenDuration              = 240 * time.Millisecond
 	MenuCloseDuration             = 160 * time.Millisecond

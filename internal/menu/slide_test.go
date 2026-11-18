@@ -117,8 +117,8 @@ func TestSlideKeepsTheCardOpaqueAndFullSize(t *testing.T) {
 }
 
 // TestPromptCardIsOpaqueAndAttached: the focused prompt is a real card with
-// its own opaque surface, compact height, sharp outer corners and a square,
-// borderless bar-side edge; its text never sits on the wallpaper.
+// compact height, sharp outer corners and a square, borderless bar-side edge;
+// its text never sits on the wallpaper.
 func TestPromptCardIsOpaqueAndAttached(t *testing.T) {
 	m := slideTestMenu(t, theme.BarBottom, 200, 300)
 	m.open = true
@@ -131,8 +131,8 @@ func TestPromptCardIsOpaqueAndAttached(t *testing.T) {
 	if got := alphaAt(canvas, 100, promptTop); got != 0xff {
 		t.Fatalf("prompt card top alpha = %d, want opaque", got)
 	}
-	if got := redAt(canvas, 5, promptTop+80); got != theme.MenuPromptBackground.R {
-		t.Fatalf("prompt surface = %#x, want #181818", got)
+	if got := redAt(canvas, 5, promptTop+80); got != theme.MenuBackground.R {
+		t.Fatalf("prompt surface = %#x, want the plain card surface", got)
 	}
 	if got := alphaAt(canvas, 100, promptTop-4); got != 0 {
 		t.Fatalf("pixel above the prompt alpha = %d, want 0", got)
@@ -145,6 +145,44 @@ func TestPromptCardIsOpaqueAndAttached(t *testing.T) {
 	}
 	if got := alphaAt(canvas, 0, 299); got != 0xff {
 		t.Fatalf("bar-side prompt corner alpha = %d, want square and opaque", got)
+	}
+
+	// The field is a plain row with one underline, not a boxed panel.
+	contentTop := promptTop + theme.MenuBorderWidth
+	fieldTop := contentTop + promptTopPad + promptNameRow
+	if got := redAt(canvas, 20, fieldTop+promptFieldRow/2); got != theme.MenuBackground.R {
+		t.Fatalf("field interior = %#x, want no boxed background", got)
+	}
+	if got := redAt(canvas, 20, fieldTop+promptFieldRow-theme.MenuBorderWidth); got != theme.MenuDivider.R {
+		t.Fatalf("field underline = %#x, want the 1 px divider", got)
+	}
+}
+
+// TestPromptReportsThePlainActions: the compact prompt's eye, cancel and
+// connect hit boxes follow the plain row layout.
+func TestPromptReportsThePlainActions(t *testing.T) {
+	m := slideTestMenu(t, theme.BarBottom, 200, 300)
+	m.open = true
+	m.ShowPrompt("one", "JioFiber-906-5G", nil)
+	m.promptProgress.Store(1000)
+	m.publishDrawStateLocked()
+
+	promptTop := int32(300 - theme.MenuPromptCompactHeight)
+	contentTop := promptTop + theme.MenuBorderWidth
+	fieldTop := contentTop + promptTopPad + promptNameRow
+	if got := m.promptActionAtLocked(m.cardWidth-theme.MenuTextIndent-8,
+		fieldTop+promptFieldRow/2); got != "prompt:reveal" {
+		t.Fatalf("eye action = %q", got)
+	}
+	actionTop := fieldTop + promptFieldRow + promptActionGap
+	connectWidth := int32(m.faces.MeasureStringBold("connect")) / m.scale
+	connectRight := m.cardWidth - theme.MenuTextIndent
+	connectLeft := connectRight - connectWidth
+	if got := m.promptActionAtLocked(connectRight-2, actionTop+promptNameRow/2); got != "prompt:connect" {
+		t.Fatalf("connect action = %q", got)
+	}
+	if got := m.promptActionAtLocked(connectLeft-30, actionTop+promptNameRow/2); got != "prompt:cancel" {
+		t.Fatalf("cancel action = %q", got)
 	}
 }
 

@@ -77,9 +77,9 @@ const (
 	wifiTrailingColumn int32 = 48
 )
 
-// wifiMenuItems maps one scan onto two grouped square boxes: the current
-// connection in its own box with the radio switch at its top-right, then an
-// 8 px gap and one list box with the saved and available sections. The
+// wifiMenuItems maps one scan onto two grouped square boxes: a compact current
+// box with the radio switch beside its `wifi` header and the connection below,
+// then an 8 px gap and one list box with the saved and available sections. The
 // connected network is never repeated in the list. When the radio is off the
 // list box is omitted and the current box says so, because there is nothing to
 // list.
@@ -103,26 +103,10 @@ func wifiMenuItems(snapshot network.WiFiSnapshot, position theme.BarPosition) (m
 		items = append(items, pinned(spacer("wifi:gap:top", topInset)))
 	}
 
-	// The current box always exists and owns the radio switch, so the toggle
-	// stays in one place whether the radio is on, off or still being read.
-	titleLabel := "wifi"
-	titleDetail := ""
-	switch {
-	case !snapshot.Ready:
-		titleLabel = "wifi"
-	case !snapshot.Enabled:
-		titleLabel = "wifi off"
-	case current == nil:
-		titleLabel = "not connected"
-	default:
-		titleLabel = current.SSID
-	}
-	if current == nil &&
-		(snapshot.Problem == network.WiFiProblemNoManager || snapshot.Problem == network.WiFiProblemNoDevice) {
-		titleDetail = snapshot.Problem
-	}
-	title := pinned(menu.Item{
-		ID: "wifi:current:title", Label: titleLabel, Icon: '\uf1eb',
+	// The current box header stays one compact line: the Wi-Fi glyph, `wifi`
+	// and the small capsule switch. The connection sits below it.
+	header := pinned(menu.Item{
+		ID: "wifi:current:header", Label: "wifi", Icon: '\uf1eb',
 		TitleRow: true, ToggleOn: snapshot.Enabled,
 		ActionID: network.WiFiToggleID,
 		Height:   28, Panel: wifiCurrentPanel,
@@ -139,10 +123,13 @@ func wifiMenuItems(snapshot network.WiFiSnapshot, position theme.BarPosition) (m
 		Panel: wifiCurrentPanel,
 	})
 
-	boxHeight := title.Height + 2*theme.MenuPanelPadY
-	var detailRow menu.Item
-	hasDetail := false
-	if current != nil {
+	boxRows := []menu.Item{header}
+	switch {
+	case current != nil:
+		boxRows = append(boxRows, menu.Item{
+			ID: "wifi:current:ssid", Label: current.SSID, Suffix: "\uf00c",
+			Height: 28, Panel: wifiCurrentPanel,
+		})
 		details := make([]string, 0, 3)
 		if current.IP != "" {
 			details = append(details, current.IP)
@@ -151,7 +138,7 @@ func wifiMenuItems(snapshot network.WiFiSnapshot, position theme.BarPosition) (m
 			details = append(details, band)
 		}
 		details = append(details, fmt.Sprintf("%d%%", current.Strength))
-		detailRow = menu.Item{
+		detailRow := menu.Item{
 			ID:         string(current.APPath),
 			Detail:     strings.Join(details, " · "),
 			ActionID:   network.WiFiDisconnectID,
@@ -163,21 +150,32 @@ func wifiMenuItems(snapshot network.WiFiSnapshot, position theme.BarPosition) (m
 			detailRow.ActionID2 = network.WiFiForgetID
 			detailRow.ActionIcon2 = network.WiFiForgetIcon
 		}
-		hasDetail = true
-	} else if titleDetail != "" {
-		detailRow = menu.Item{
-			ID: "wifi:current:detail", Detail: titleDetail, Height: 28, Panel: wifiCurrentPanel,
+		boxRows = append(boxRows, detailRow)
+	default:
+		detail := "not connected"
+		if !snapshot.Ready {
+			detail = snapshot.Problem
+			if detail == "" {
+				detail = "wi-fi unavailable"
+			}
+		} else if !snapshot.Enabled {
+			detail = snapshot.Problem
+			if detail == "" {
+				detail = network.WiFiProblemOff
+			}
 		}
-		hasDetail = true
+		boxRows = append(boxRows, menu.Item{
+			ID: "wifi:current:status", Detail: detail, Height: 28, Panel: wifiCurrentPanel,
+		})
 	}
-	if hasDetail {
-		boxHeight += detailRow.Height
+
+	boxHeight := int32(2 * theme.MenuPanelPadY)
+	for _, row := range boxRows {
+		boxHeight += row.Height
 	}
 	currentTop.PanelHeight = boxHeight
-	items = append(items, currentTop, title)
-	if hasDetail {
-		items = append(items, detailRow)
-	}
+	items = append(items, currentTop)
+	items = append(items, boxRows...)
 	items = append(items, currentBottom,
 		pinned(spacer("wifi:current:gap", theme.MenuPanelGap)))
 

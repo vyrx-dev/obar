@@ -111,16 +111,20 @@ func TestTitleRowSwitchRoutesTheToggle(t *testing.T) {
 	m.height = height
 	m.publishDrawStateLocked()
 
-	switchX := m.cardWidth - theme.MenuTextIndent - 36
-	switchY := theme.MenuBorderWidth + theme.MenuPanelPadY + (28-20)/2
-	item, ok := m.itemAtLocked(switchX+18, switchY+10)
+	switchX := func() int32 {
+		_, _, x := m.titleRowLayout(items[1], m.cardWidth)
+		return x
+	}()
+	card := m.cardRectLocked()
+	switchY := m.contentTopLocked() + theme.MenuPanelPadY + (28-titleSwitchHeight)/2
+	item, ok := m.itemAtLocked(card.x+switchX+titleSwitchWidth/2, card.y+switchY+titleSwitchHeight/2)
 	if !ok || item.ID != "wifi:toggle" || !item.KeepOpen {
 		t.Fatalf("title switch = %+v ok=%v, want the toggle", item, ok)
 	}
 
 	m.items[1].Disabled = true
 	m.publishDrawStateLocked()
-	if _, ok := m.itemAtLocked(switchX+18, switchY+10); ok {
+	if _, ok := m.itemAtLocked(card.x+switchX+titleSwitchWidth/2, card.y+switchY+titleSwitchHeight/2); ok {
 		t.Fatal("a disabled title switch still routed a press")
 	}
 }

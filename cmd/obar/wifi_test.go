@@ -56,14 +56,20 @@ func TestWiFiMenuUsesTwoSquareBoxes(t *testing.T) {
 		!currentTop.Spacer || !currentTop.Pinned || currentTop.Height != theme.MenuPanelPadY {
 		t.Fatalf("current box top = %+v", currentTop)
 	}
-	// The radio switch lives in the current box's title row, not the list.
-	title := items[2]
-	if !title.TitleRow || title.Label != "Home" || title.Icon != '\uf1eb' ||
-		title.ActionID != network.WiFiToggleID || !title.ToggleOn ||
-		title.Panel != wifiCurrentPanel || !title.Pinned {
-		t.Fatalf("current title row = %+v", title)
+	// The current box header is one compact line: glyph, `wifi` and the small
+	// inline switch. The connection sits on the lines below it.
+	boxHeader := items[2]
+	if !boxHeader.TitleRow || boxHeader.Label != "wifi" || boxHeader.Icon != '\uf1eb' ||
+		boxHeader.ActionID != network.WiFiToggleID || !boxHeader.ToggleOn ||
+		boxHeader.Panel != wifiCurrentPanel || !boxHeader.Pinned {
+		t.Fatalf("current box header = %+v", boxHeader)
 	}
-	detail := items[3]
+	ssid := items[3]
+	if ssid.Label != "Home" || ssid.Suffix != "\uf00c" || ssid.Panel != wifiCurrentPanel ||
+		ssid.Pinned || ssid.ActionID != "" || ssid.Height != 28 {
+		t.Fatalf("current SSID row = %+v", ssid)
+	}
+	detail := items[4]
 	if detail.Panel != wifiCurrentPanel || detail.Pinned || detail.Label != "" ||
 		detail.Detail != "192.168.1.8 · 5 GHz · 75%" {
 		t.Fatalf("current detail row = %+v", detail)
@@ -72,17 +78,17 @@ func TestWiFiMenuUsesTwoSquareBoxes(t *testing.T) {
 		detail.ActionID2 != network.WiFiForgetID || detail.ActionIcon2 != network.WiFiForgetIcon {
 		t.Fatalf("current actions = %+v", detail)
 	}
-	if want := title.Height + detail.Height + 2*theme.MenuPanelPadY; currentTop.PanelHeight != want {
+	if want := boxHeader.Height + ssid.Height + detail.Height + 2*theme.MenuPanelPadY; currentTop.PanelHeight != want {
 		t.Fatalf("current box height = %d, want %d", currentTop.PanelHeight, want)
 	}
-	if bottom := items[4]; bottom.Panel != wifiCurrentPanel || !bottom.Pinned || bottom.Height != theme.MenuPanelPadY {
+	if bottom := items[5]; bottom.Panel != wifiCurrentPanel || !bottom.Pinned || bottom.Height != theme.MenuPanelPadY {
 		t.Fatalf("current box bottom = %+v", bottom)
 	}
-	if gap := items[5]; !gap.Spacer || !gap.Pinned || gap.Height != theme.MenuPanelGap || gap.Panel != "" {
+	if gap := items[6]; !gap.Spacer || !gap.Pinned || gap.Height != theme.MenuPanelGap || gap.Panel != "" {
 		t.Fatalf("box gap = %+v, want a %d px gap", gap, theme.MenuPanelGap)
 	}
 
-	listTop := items[6]
+	listTop := items[7]
 	if !listTop.StartsPanel || listTop.Panel != wifiListPanel || !listTop.Pinned || listTop.Height != theme.MenuPanelPadY {
 		t.Fatalf("list box top = %+v", listTop)
 	}
@@ -97,7 +103,7 @@ func TestWiFiMenuUsesTwoSquareBoxes(t *testing.T) {
 	if savedIndex < 0 || availableIndex < 0 || savedIndex > availableIndex {
 		t.Fatalf("saved row %d and available row %d are out of order", savedIndex, availableIndex)
 	}
-	if wifiItemIndex(items[6:], "/ap/home") >= 0 {
+	if wifiItemIndex(items[7:], "/ap/home") >= 0 {
 		t.Fatal("the current network was repeated in the list")
 	}
 	for _, index := range []int{savedIndex, availableIndex} {
@@ -121,7 +127,7 @@ func TestWiFiMenuUsesTwoSquareBoxes(t *testing.T) {
 		t.Fatal("the list box has no bottom padding")
 	}
 	var panelHeight int32
-	for _, item := range items[6 : listBottom+1] {
+	for _, item := range items[7 : listBottom+1] {
 		panelHeight += item.Height
 	}
 	if listTop.PanelHeight != panelHeight {
@@ -140,14 +146,48 @@ func TestWiFiOffKeepsTheSwitchInTheCurrentBox(t *testing.T) {
 	if wifiItemIndex(items, "wifi:list:top") >= 0 {
 		t.Fatal("the list box must be omitted while the radio is off")
 	}
-	title := items[2]
-	if title.Label != "wifi off" || !title.TitleRow || title.ToggleOn ||
-		title.ActionID != network.WiFiToggleID || title.Disabled {
-		t.Fatalf("off title = %+v, want a working switch and wifi off", title)
+	boxHeader := items[2]
+	if boxHeader.Label != "wifi" || !boxHeader.TitleRow || boxHeader.ToggleOn ||
+		boxHeader.ActionID != network.WiFiToggleID || boxHeader.Disabled {
+		t.Fatalf("off header = %+v, want a working switch and the wifi header", boxHeader)
 	}
-	if current := items[1]; current.PanelHeight != title.Height+2*theme.MenuPanelPadY {
-		t.Fatalf("off box height = %d, want one row", current.PanelHeight)
+	status := items[3]
+	if status.Detail != network.WiFiProblemOff || status.Height != 28 || status.Panel != wifiCurrentPanel {
+		t.Fatalf("off status = %+v, want wi-fi is off", status)
 	}
+	if current := items[1]; current.PanelHeight != boxHeader.Height+status.Height+2*theme.MenuPanelPadY {
+		t.Fatalf("off box height = %d, want a header and one status row", current.PanelHeight)
+	}
+	if len(items) != 6 {
+		t.Fatalf("off current box = %d items, want the box only", len(items))
+	}
+}
+
+func TestWiFiCurrentBoxKeepsTheConnectionCompact(t *testing.T) {
+	_, items := wifiMenuItems(wifiSnapshotFixture(), theme.BarBottom)
+	if status := wifiItemIndex(items, "wifi:current:status"); status >= 0 {
+		t.Fatal("a connected card drew an extra status row")
+	}
+	if wifiCurrentPanelBox(items) > 100 {
+		t.Fatalf("current box = %d px, want a compact header plus two rows", wifiCurrentPanelBox(items))
+	}
+
+	notConnected := network.WiFiSnapshot{Ready: true, Enabled: true, Device: true}
+	_, items = wifiMenuItems(notConnected, theme.BarBottom)
+	status := wifiItemIndex(items, "wifi:current:status")
+	if status < 0 || items[status].Detail != "not connected" {
+		t.Fatalf("enabled with no AP status = %+v", items[status])
+	}
+}
+
+// wifiCurrentPanelBox is the painted height of the current connection box.
+func wifiCurrentPanelBox(items []menu.Item) int32 {
+	for _, item := range items {
+		if item.StartsPanel && item.Panel == wifiCurrentPanel {
+			return item.PanelHeight
+		}
+	}
+	return 0
 }
 
 func TestWiFiScanningRowClearsWithResults(t *testing.T) {
@@ -250,7 +290,9 @@ func TestWiFiForgetOnlyForSavedProfile(t *testing.T) {
 		},
 	}
 	_, items := wifiMenuItems(snapshot, theme.BarBottom)
-	if items[3].ActionID2 != "" {
+	detail := items[wifiItemIndex(items, "/ap/open")]
+	if detail.ActionID2 != "" {
 		t.Fatal("an unsaved current network must not offer forget")
 	}
 }
+
