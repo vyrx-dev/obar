@@ -62,6 +62,10 @@ const (
 	// card, sized to its list and not to the screen.
 	WifiMenuWidth     int32 = 460
 	WifiMenuMaxHeight int32 = 372
+	// The Bluetooth card is a device list, so it keeps the Wi-Fi card's width
+	// and cap; the two sit in the same right-chain slot.
+	BluetoothMenuWidth     int32 = 460
+	BluetoothMenuMaxHeight int32 = 372
 	// An application menu carries its own labels, including "Repair Vencord";
 	// 260 px keeps the longest live row on one line.
 	TrayMenuWidth     int32 = 260
@@ -160,8 +164,10 @@ var (
 	// A battery at or below 10 % takes the same danger red as the CPU. The
 	// alert wins over the charging colour so a very low battery still reads as
 	// critical while plugged in.
-	BatteryCriticalForeground     = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
-	VolumeForeground              = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	BatteryCriticalForeground = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
+	VolumeForeground          = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	// A powered-off Bluetooth adapter keeps a dim glyph, never the danger red.
+	BluetoothOffForeground        = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
 	ModuleForeground              = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	NetworkDisconnectedForeground = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
 	CPUCriticalForeground         = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}

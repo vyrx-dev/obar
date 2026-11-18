@@ -33,16 +33,16 @@
     - [x] `settings.mediaPlayer` in `layout.json`, read at startup and written on a settled choice through a temp file plus rename, preserving unknown keys
   - [x] 10.5 Tray and dbusmenu: render app menus in the bar, not only the app's own popup; nested pages in one card with an inline Back row, text-only, `ContextMenu` fallback
   - CPU, memory and disk menus: not planned. The bar values are enough; there is no in-bar card for these three modules and no owner request for one.
-  - [ ] 10.9 Clock calendar popup (after 10.13): month grid, weekday header, today block, previous/next month; no Material look, no notes
+  - [ ] 10.9 Clock calendar popup (next): month grid, weekday header, today block, previous/next month; no Material look, no notes
   - [ ] 10.10 Remaining owner picks: nix update detail (if wanted), Wi-Fi detail beyond 10.1, clock/timezone; nothing else until the owner names it
   - [ ] 10.11 Workspace active-highlight polish: option 3, label opacity 0.6→1.0 over 120 ms `EaseOutCubic` plus a 1 px horizontal settle on a switch only, with no layout shift and no idle animation; fallback option 1, a static 16→20 px active block if the performance ledger must not move
   - [ ] 10.12 OSD overlay (brightness + volume): Tide-like dark capsule with one thin bar, no text, icon, divider or border; lazy overlay surfaces with an empty input region and no exclusive zone; 1300 ms auto-hide; brightness from a `poll(2)` watch on the internal backlight's `actual_brightness`, volume from the existing `internal/audio` events; focused output first with an all-outputs fallback; no Caps/Num Lock, no external DDC brightness and no new runtime dependency
-  - [ ] 10.13 Bluetooth (next after the merged icons): stateful glyph module before `wifi` plus one in-bar device card. Runs after PR #37 and before 10.9; 10.10-10.12 keep their place in the list
-    - [ ] 10.13.1 `internal/bluetooth`: BlueZ over the existing `godbus`, one `GetManagedObjects` snapshot, `InterfacesAdded`/`Removed` + `PropertiesChanged` + `NameOwnerChanged`, adapter/device/battery state, connect/disconnect/pair/forget actions with a context deadline; no polling, no new dependency
-    - [ ] 10.13.2 Bar glyph: `U+F00B2` off at `#505050`, `U+F00AF` on, `U+F00B1` connected, 13 px CaskaydiaCove; hidden when no adapter; own hit box in the no-drag set; no right-click, wheel or text form
-    - [ ] 10.13.3 Card: 460 px, capped 372 px, header switch, scan row, `connected`/`paired`/`available` sections, kind glyphs, battery, RSSI where exposed, row click connect/disconnect/pair, `U+F1F8` forget with `forget this device?`
-    - [ ] 10.13.4 Pairing: `org.bluez.Agent1` registered only while the card is open, never `RequestDefaultAgent`, code/PIN confirmation in the compact prompt/confirm, cancel on close
-    - [ ] 10.13.5 Tests and docs: fixture decoder/reducer, fake `org.bluez` on a private bus for pair/forget/scan, read-only live check of the three glyph states and the Buds battery; `docs/research/bluetooth.md` and `docs/decisions/0013-bluetooth.md`
+  - [x] 10.13 Bluetooth (done): stateful glyph module before `wifi` plus one in-bar device card, implemented on `phase-10.13-bluetooth` with its PR after the gate; the flat card supersedes the original sectioned design. Runs before 10.9; 10.10-10.12 keep their place in the list
+    - [x] 10.13.1 `internal/bluetooth`: BlueZ over the existing `godbus`, one `GetManagedObjects` snapshot, `InterfacesAdded`/`Removed` + `PropertiesChanged` + `NameOwnerChanged`, adapter/device/battery state, connect/disconnect/pair/forget actions with a context deadline; no polling, no new dependency
+    - [x] 10.13.2 Bar glyph: `U+F00B2` off at `#505050`, `U+F00AF` on, `U+F00B1` connected, 13 px CaskaydiaCove; hidden when no adapter; own hit box in the no-drag set; no right-click, wheel or text toggle
+    - [x] 10.13.3 Card: 460 px, capped 372 px, header `bluetooth` + glyph with the refresh arc and the power switch, flat names-only 42 px rows, connected first with a tick, right-aligned battery, both forget and connect/disconnect/pair on the row, and the unnamed-device collapse
+    - [x] 10.13.4 Pairing: `org.bluez.Agent1` on a separate connection, registered only while the card is open, never `RequestDefaultAgent`, code/PIN confirmation in the compact prompt/confirm, cancel on close
+    - [x] 10.13.5 Tests and docs: fixture decoder/reducer, fake `org.bluez` on a private bus for pair/forget/scan/agent, read-only live check of the three glyph states and the Buds battery; `docs/research/bluetooth.md` and `docs/decisions/0013-bluetooth.md` updated
   - Reference: `docs/research/phase-10-menu-references.md` for the Tide calendar findings behind 10.9, `docs/research/bluetooth.md` and `docs/decisions/0013-bluetooth.md` for 10.13, `docs/research/phase-12-14-references.md` for the workspace-motion facts behind 10.11, and `docs/research/osd.md` plus `docs/decisions/0007-osd.md` for 10.12
 - [ ] 11. AI usage bar: in-bar label and a click card with usage and providers tabs
   - [ ] 11.1 Client/JSON: `internal/aiusage` shells out to `ai-usagebar usage --json` and `ai-usagebar vendors --json`; ~30 s timeout, placeholders, no new Go dependency, no HTTP/OAuth
@@ -71,8 +71,8 @@
 
 Phase 10 stays before the AI usage bar, wallpaper picker and layout editor because
 the Tide-style menus are an explicit brief requirement. Inside Phase 10, 10.13
-Bluetooth is next (the owner wants it after the merged icon labels), then 10.9
-clock calendar; 10.10-10.12 stay available in any order the owner prefers. AI usage (11)
+Bluetooth is implemented and 10.9 clock calendar is next; 10.10-10.12 stay
+available in any order the owner prefers. AI usage (11)
 comes before the wallpaper picker (12) and the layout editor (13) so the editor
 can include the new module and preserve the provider setting. The text toggle
 (14) is the very last feature because it changes six module hit boxes and the

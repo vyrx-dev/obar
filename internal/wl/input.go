@@ -386,6 +386,17 @@ func (r *KeyboardRouter) On(surface *client.Surface, handler KeyHandler) {
 	r.handlers[surface] = handler
 }
 
+// Focused reports whether the surface currently owns keyboard focus, so a
+// caller can skip re-requesting it and never drop a keystroke mid-typing.
+func (r *KeyboardRouter) Focused(surface *client.Surface) bool {
+	if r == nil || surface == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.focused == surface
+}
+
 func (r *KeyboardRouter) Forget(surface *client.Surface) {
 	if r == nil {
 		return

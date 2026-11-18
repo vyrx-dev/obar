@@ -78,7 +78,7 @@ func TestTrayMenuRowsMakeLazyStateExplicit(t *testing.T) {
 }
 
 func TestOnlyDismissedCardIncludesTheTrayCard(t *testing.T) {
-	if onlyDismissedCard(false, false, false, false, false) {
+	if onlyDismissedCard(false, false, false, false, false, false) {
 		t.Fatal("no open card must arm the drag")
 	}
 	for _, test := range []struct {
@@ -91,7 +91,7 @@ func TestOnlyDismissedCardIncludesTheTrayCard(t *testing.T) {
 		{false, false, false, false, true},
 		{true, true, true, true, true},
 	} {
-		if !onlyDismissedCard(test.battery, test.wifi, test.tray, test.volume, test.media) {
+		if !onlyDismissedCard(test.battery, test.wifi, test.tray, test.volume, test.media, false) {
 			t.Fatalf("open card not consumed: %+v", test)
 		}
 	}

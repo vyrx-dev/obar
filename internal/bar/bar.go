@@ -8,6 +8,7 @@ import (
 
 	"github.com/vyrx-dev/obar/internal/audio"
 	"github.com/vyrx-dev/obar/internal/battery"
+	"github.com/vyrx-dev/obar/internal/bluetooth"
 	"github.com/vyrx-dev/obar/internal/modules"
 	"github.com/vyrx-dev/obar/internal/mpris"
 	"github.com/vyrx-dev/obar/internal/network"
@@ -23,14 +24,15 @@ import (
 // Clients groups the event sources a bar draws from so New's signature stays
 // readable as modules are added.
 type Clients struct {
-	Niri    *niri.Client
-	Battery *battery.Client
-	Audio   *audio.Client
-	Nix     *nixupdate.Client
-	System  *system.Client
-	Network *network.Client
-	Media   *mpris.Client
-	Tray    *tray.Client
+	Niri      *niri.Client
+	Battery   *battery.Client
+	Audio     *audio.Client
+	Nix       *nixupdate.Client
+	System    *system.Client
+	Network   *network.Client
+	Bluetooth *bluetooth.Client
+	Media     *mpris.Client
+	Tray      *tray.Client
 }
 
 // Bar is one output's bar surface plus the state needed to draw it.
@@ -48,6 +50,7 @@ type Bar struct {
 	nix        *nixupdate.Client
 	system     *system.Client
 	wifi       *network.Client
+	bluetooth  *bluetooth.Client
 	media      *mpris.Client
 	tray       *tray.Client
 
@@ -58,6 +61,7 @@ type Bar struct {
 	batteryBox   atomic.Int64
 	volumeBox    atomic.Int64
 	wifiBox      atomic.Int64
+	bluetoothBox atomic.Int64
 	recordingBox atomic.Int64
 	mediaBox     atomic.Int64
 	workspaceBox atomic.Int64
@@ -123,6 +127,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 		nix:        clients.Nix,
 		system:     clients.System,
 		wifi:       clients.Network,
+		bluetooth:  clients.Bluetooth,
 		media:      clients.Media,
 		tray:       clients.Tray,
 	}
@@ -323,6 +328,12 @@ func (b *Bar) WiFiContains(x, y int32) bool {
 	return containsBox(b.wifiBox.Load(), x, y, b.scale)
 }
 
+// BluetoothContains reports whether a logical surface coordinate is inside the
+// Bluetooth module box. The box is empty while no adapter is present.
+func (b *Bar) BluetoothContains(x, y int32) bool {
+	return containsBox(b.bluetoothBox.Load(), x, y, b.scale)
+}
+
 // MediaContains reports whether a logical surface coordinate is inside the
 // centred media label's hit box.
 func (b *Bar) MediaContains(x, y int32) bool {
@@ -388,6 +399,11 @@ func (b *Bar) BatteryPopupAnchor() (left, width int32) {
 // WiFiPopupAnchor is the Wi-Fi module's logical hit box.
 func (b *Bar) WiFiPopupAnchor() (left, width int32) {
 	return b.popupAnchorBox(b.wifiBox.Load())
+}
+
+// BluetoothPopupAnchor is the Bluetooth module's logical hit box.
+func (b *Bar) BluetoothPopupAnchor() (left, width int32) {
+	return b.popupAnchorBox(b.bluetoothBox.Load())
 }
 
 // VolumePopupAnchor is the volume module's logical hit box; the slider card
@@ -461,7 +477,18 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	}
 	wifiLeft, wifiRight := modules.DrawWiFi(canvas, b.faces, scale, volumeLeft, networkState.Label(), networkState.Signal, networkState.HasSignal, networkState.Disconnected(), networkState.Kind != network.KindEthernet, networkState.Connectivity)
 	b.wifiBox.Store(packBox(wifiLeft-6*scale, wifiRight+8*scale))
-	diskLeft, _ := modules.DrawDisk(canvas, b.faces, scale, wifiLeft, snapshot.DiskPercent, snapshot.DiskOK)
+	bluetoothState := bluetooth.Snapshot{}
+	if b.bluetooth != nil {
+		bluetoothState = b.bluetooth.Snapshot()
+	}
+	bluetoothLeft, bluetoothRight := modules.DrawBluetooth(canvas, b.faces, scale, wifiLeft,
+		bluetoothState.Present, bluetoothState.Powered, bluetoothState.ConnectedDevice())
+	if bluetoothRight > bluetoothLeft {
+		b.bluetoothBox.Store(packBox(bluetoothLeft-6*scale, bluetoothRight+8*scale))
+	} else {
+		b.bluetoothBox.Store(0)
+	}
+	diskLeft, _ := modules.DrawDisk(canvas, b.faces, scale, bluetoothLeft, snapshot.DiskPercent, snapshot.DiskOK)
 	memoryLeft, _ := modules.DrawMemory(canvas, b.faces, scale, diskLeft, snapshot.MemoryGiB, snapshot.MemoryOK)
 	cpuLeft, _ := modules.DrawCPU(canvas, b.faces, scale, memoryLeft, snapshot.CPUPercent, snapshot.CPUOK)
 
