@@ -16,6 +16,7 @@
 - [ ] 10. Tide Island-style menus and animations, one menu at a time (explicit brief requirement)
   - [x] 10.0 Shared animation, timing and menu foundation: one duration/easing table, reusable row-list card, open/close on outside click and Escape
   - [x] 10.1 Wi-Fi menu: list networks, mark the current one, connect to known networks, toggle Wi-Fi
+  - Wi-Fi PR #39 (inline toggle and simplified prompt) is abandoned and closed unmerged; `main` keeps the last-merged Wi-Fi card from 10.1 and the archived head is tag `archive/wifi-pr39`. Do not merge it.
   - 10.2 audio card is merged as PR #29.
 - [x] 10.2 Audio card: default output/input levels and mute, device pickers, app playback levels (merged as PR #29)
   - [x] 10.2 follow-up: output/input side by side in two equal square boxes, a separate full-width app box below with a 10 px bar-side inset after it, and the same 10 px bar-side band on every card (PR #38)
@@ -32,11 +33,11 @@
     - [x] `settings.mediaPlayer` in `layout.json`, read at startup and written on a settled choice through a temp file plus rename, preserving unknown keys
   - [x] 10.5 Tray and dbusmenu: render app menus in the bar, not only the app's own popup; nested pages in one card with an inline Back row, text-only, `ContextMenu` fallback
   - CPU, memory and disk menus: not planned. The bar values are enough; there is no in-bar card for these three modules and no owner request for one.
-  - [ ] 10.9 Clock calendar popup: month grid, weekday header, today block, previous/next month; no Material look, no notes
+  - [ ] 10.9 Clock calendar popup (after 10.13): month grid, weekday header, today block, previous/next month; no Material look, no notes
   - [ ] 10.10 Remaining owner picks: nix update detail (if wanted), Wi-Fi detail beyond 10.1, clock/timezone; nothing else until the owner names it
   - [ ] 10.11 Workspace active-highlight polish: option 3, label opacity 0.6→1.0 over 120 ms `EaseOutCubic` plus a 1 px horizontal settle on a switch only, with no layout shift and no idle animation; fallback option 1, a static 16→20 px active block if the performance ledger must not move
   - [ ] 10.12 OSD overlay (brightness + volume): Tide-like dark capsule with one thin bar, no text, icon, divider or border; lazy overlay surfaces with an empty input region and no exclusive zone; 1300 ms auto-hide; brightness from a `poll(2)` watch on the internal backlight's `actual_brightness`, volume from the existing `internal/audio` events; focused output first with an all-outputs fallback; no Caps/Num Lock, no external DDC brightness and no new runtime dependency
-  - [ ] 10.13 Bluetooth: stateful glyph module before `wifi` plus one in-bar device card. Runs after 10.9 and after the `bar-icon-labels` branch merges (both touch module drawing and the right-chain gaps); 10.10-10.12 keep their place in the list
+  - [ ] 10.13 Bluetooth (next after the merged icons): stateful glyph module before `wifi` plus one in-bar device card. Runs after PR #37 and before 10.9; 10.10-10.12 keep their place in the list
     - [ ] 10.13.1 `internal/bluetooth`: BlueZ over the existing `godbus`, one `GetManagedObjects` snapshot, `InterfacesAdded`/`Removed` + `PropertiesChanged` + `NameOwnerChanged`, adapter/device/battery state, connect/disconnect/pair/forget actions with a context deadline; no polling, no new dependency
     - [ ] 10.13.2 Bar glyph: `U+F00B2` off at `#505050`, `U+F00AF` on, `U+F00B1` connected, 13 px CaskaydiaCove; hidden when no adapter; own hit box in the no-drag set; no right-click, wheel or text form
     - [ ] 10.13.3 Card: 460 px, capped 372 px, header switch, scan row, `connected`/`paired`/`available` sections, kind glyphs, battery, RSSI where exposed, row click connect/disconnect/pair, `U+F1F8` forget with `forget this device?`
@@ -58,20 +59,27 @@
   - [ ] 12.5 Multi-output: one swaybg process per connector; the picker records the connector it opened on; the all-outputs row restarts every output
   - [ ] 12.6 Noctalia conflict: verify live whether Noctalia's `noctalia-wallpaper` layer hides or fights swaybg, then stop/disable that layer or document the required Noctalia setting; do not claim it works before the check
   - [ ] 12.7 Tests: temp-directory scan and cache tests with generated images, extension and 50 MP rejection, symlink skip, cache key and eviction; fake `swaybg` on a PATH shim for arguments and per-output restarts; no real wallpaper applied in tests and no automatic cache eviction in v1
-- [ ] 13. Module layout editor: right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user; preserves `settings.aiProvider` and `settings.iconModules`
-- [ ] 14. Icon/text toggle (very last feature): middle-click only on cpu, memory, disk, wifi, volume and battery toggles those modules between their existing text and a Nerd Font glyph; middle-click again returns to text; persisted as `settings.iconModules` in `layout.json`
+- [ ] 13. Module layout editor: right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user; preserves `settings.aiProvider` and `settings.textModules`
+- [ ] 14. Text toggle (very last feature): icons are the default (PR #37); middle-click only on cpu, memory, disk, wifi, volume and battery returns that module to its existing text label; a second middle-click returns it to the icon; persisted as `settings.textModules` in `layout.json`, default `[]` = icons
+  - [x] 14.0 Icon labels: merged as PR #37; the six modules draw a 13 px glyph (cpu/memory/disk with their value) or a state array, with the text label as the missing-glyph fallback
   - [ ] 14.1 Six hit boxes: add separate per-module boxes for cpu, memory, disk, wifi, volume and battery without changing any existing click, wheel, right-click or drag behaviour
-  - [ ] 14.2 Glyphs: cpu `U+F061A`, memory `U+F035B`, disk `U+F1C0`, wifi `U+F1EB`, volume `U+F057E` / mute `U+F075F`, battery `U+F244` / charging `U+F0E7`; draw through the CaskaydiaCove Nerd Font fallback at 12 px, centre by measure and recompute the 14 px gap; verify every codepoint exists in the installed font first
+  - [ ] 14.2 Glyphs: already drawn through the CaskaydiaCove icon face at 13 px: cpu `U+F061A`, memory `U+F035B`, disk `U+F01BC`; wifi `U+F092F`/`U+F091F`/`U+F0922`/`U+F0925`/`U+F0928`, restricted `U+F0929`, off `U+F092E`; volume `U+F026`/`U+F027`/`U+F028`, mute `U+F075F`; battery ten-step `U+F007A`-`U+F0082`/`U+F0079` plus charging array. Verify every codepoint before changing the draw path.
   - [ ] 14.3 Trigger: middle-click on press only, inside those six module boxes only, and nowhere else; do not add middle-click to workspaces, media, recording, nix, clock, tray or AI usage
-  - [ ] 14.4 Persistence: `settings.iconModules` in the same `layout.json`, default `[]` = text; the layout editor preserves both settings keys; no second config file
+  - [ ] 14.4 Persistence: `settings.textModules` in the same `layout.json`, default `[]` = icons; the layout editor preserves both settings keys; no second config file
   - [ ] 14.5 Tests: hit boxes, six-module isolation, glyph presence, text/icon width and gap, persistence and reload, and no change to left-click, right-click, wheel or bar drag
 - [ ] 15. Publish prep (only if the owner asks)
 
 Phase 10 stays before the AI usage bar, wallpaper picker and layout editor because
-the Tide-style menus are an explicit brief requirement. Inside Phase 10, 10.9
-clock calendar is next, then 10.13 Bluetooth once the `bar-icon-labels` branch is
-merged; 10.10-10.12 stay available in any order the owner prefers. AI usage (11)
+the Tide-style menus are an explicit brief requirement. Inside Phase 10, 10.13
+Bluetooth is next (the owner wants it after the merged icon labels), then 10.9
+clock calendar; 10.10-10.12 stay available in any order the owner prefers. AI usage (11)
 comes before the wallpaper picker (12) and the layout editor (13) so the editor
-can include the new module and preserve the provider setting. The icon/text
-toggle (14) is the very last feature because it changes six module hit boxes and
-the settings file; publish prep moves to Phase 15.
+can include the new module and preserve the provider setting. The text toggle
+(14) is the very last feature because it changes six module hit boxes and the
+settings file; publish prep moves to Phase 15.
+
+## Known issues
+
+- Menu memory gate: the first card open pays a one-time retained buffer floor. The 2026-11-09 check (baseline VmRSS 23,608 kB, 22,288 kB after 10 Wi-Fi + battery open/close cycles, RssAnon +24 kB, RssShmem 2,192 → 848 kB) found no leak. Any menu change must re-measure it and must leave no timer, connection or buffer while the card is closed.
+- eDP is disabled on the owner's machine, so live bar checks and screenshots are HDMI-A-1 only.
+- Current test bar: top edge, `./obar -position top -margin 30` from `main`, volume 85 % unmuted; Waybar is not running.

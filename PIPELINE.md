@@ -119,7 +119,7 @@ layout editor, even though the later features are the owner's requested extras.
 
 10.0 and 10.1 are complete: the shared card palette, module-origin morph and Wi-Fi card are live.  `@researcher` re-reads `docs/research/tide-island.md` and proposes the menu list, one line each; the owner confirms or reorders. Put animation durations and easing in one place so every menu feels the same, and reuse the existing row-list card.
 2. **10.1 Wi-Fi.** List networks, mark the current one, connect to known networks, toggle Wi-Fi.
-10.5 tray/dbusmenu is complete and merged as PR #27 (merge `6e580f7`); 10.2 audio card is complete and merged as PR #29; 10.3 battery polish is complete and merged as PR #30; 10.4 media is merged as PR #32 (merge `e59f115`). The 10.4b shared menu design pass (PR #33) was reverted on 2026-11-12, and CPU, memory and disk menus are not planned. Next: **10.9 clock calendar**, then **10.13 Bluetooth** once the `bar-icon-labels` branch is merged.
+10.5 tray/dbusmenu is complete and merged as PR #27 (merge `6e580f7`); 10.2 audio card is complete and merged as PR #29; 10.3 battery polish is complete and merged as PR #30; 10.4 media is merged as PR #32 (merge `e59f115`). The 10.4b shared menu design pass (PR #33) was reverted on 2026-11-12, and CPU, memory and disk menus are not planned. The icon labels are merged as PR #37; Wi-Fi PR #39 was closed unmerged, so main keeps the last-merged Wi-Fi card. Next: **10.13 Bluetooth**, then **10.9 clock calendar**.
 
 Completed: `internal/tray/dbusmenu.go` reads an item's `com.canonical.dbusmenu` over a short-lived, sender-scoped connection, decodes a bounded tree and patches it from `LayoutUpdated`/`ItemsPropertiesUpdated`; the shared card renders separators, toggles, a chevron and an inline `‹ Back` row, and a missing/failed/empty menu falls back to one `ContextMenu`. Docs: `docs/decisions/0008-tray-dbusmenu.md` and `docs/research/dbusmenu.md`. Numbers and caveats are in `PROGRESS.md`.
 3. **10.2 Audio card.** Done: a 440 px main page with two equal square output/input device boxes side by side, the separate full-width square app box below with a 10 px bar-side inset after it, output/input device pickers, per-app playback levels and mute, one popup at a time and no timer. The same 10 px bar-side band now applies to every card; the shared rule is in AGENTS.md. See `docs/decisions/0009-volume-menu.md`.
@@ -127,18 +127,20 @@ Completed: `internal/tray/dbusmenu.go` reads an item's `com.canonical.dbusmenu` 
 5. **10.4 Media.** Done and merged as PR #32: a 460x200 media card with local cover art (96 px), title/artist/optional album, a working 6 px seek track with `SetPosition`/relative `Seek`, and a centred three-box transport; `#121212`, 18 px screen-facing corners, square and borderless on the bar side, centred on the output and flush with the bar. Right-click runs one `PlayPause`. One popup, no drag, no closed-card timer, HTTP art deferred. A top-right headphones button opens a player page; a manual choice is stored as `settings.mediaPlayer` in `layout.json`, wins while that player is showable and falls back to automatic selection when it leaves. See `docs/decisions/0010-media-menu.md`.
    The 10.4b shared menu design pass (PR #33) was tried and reverted on 2026-11-12: the menus keep the 10.4-era layouts and palette, and the design work stays archived in `docs/decisions/0011-bar-surface-and-transparency.md` and the `archive/menu-design-10.4b` tag. Do not re-apply it without a new owner request.
 6. **10.5 Tray/dbusmenu.** Done: app menus render in the bar, with nested pages and the fallback described above.
-7. **10.9 Clock calendar.** An in-bar card opened from the module: a month grid with a weekday header, a today block and previous/next month. Tide has no note editing, so there are none. Use the palette in `AGENTS.md` ("Menu card"): dark neutral, no blue tint, no Material elevation or ripple. Reference: `docs/research/phase-10-menu-references.md`. CPU, memory and disk menus are not planned; the bar values are enough.
-8. **10.10 Remaining owner picks.** Nix update detail, Wi-Fi detail beyond 10.1, clock/timezone, or anything else the owner names.
-9. **10.11 Workspace active-highlight polish.** Follow `docs/decisions/0006-workspace-highlight-motion.md`. The default is option 3: on a workspace switch only, animate the active label's opacity from 0.6 to 1.0 over 120 ms `EaseOutCubic` with a 1 px horizontal settle, so the 16 px cell width and the media centre do not move. Do not animate on every niri burst and never while idle. If the performance ledger must not move, fall back to option 1: a static 16→20 px active block with no animation. Measure after the change and add a ledger row.
-10. For each menu: implement, then measure CPU while it animates against the spike baseline, then the common gate.
-11. Keep the idle cost unchanged. An open menu is allowed to cost CPU, a closed one is not.
+7. **10.13 Bluetooth.** Next after the merged icon labels; follow the Phase 10.13 section below. Do not start it before the icon-label code is on `main`.
+8. **10.9 Clock calendar.** An in-bar card opened from the module: a month grid with a weekday header, a today block and previous/next month. Tide has no note editing, so there are none. Use the palette in `AGENTS.md` ("Menu card"): dark neutral, no blue tint, no Material elevation or ripple. Reference: `docs/research/phase-10-menu-references.md`. CPU, memory and disk menus are not planned; the bar values are enough.
+9. **10.10 Remaining owner picks.** Nix update detail, Wi-Fi detail beyond 10.1, clock/timezone, or anything else the owner names.
+10. **10.11 Workspace active-highlight polish.** Follow `docs/decisions/0006-workspace-highlight-motion.md`. The default is option 3: on a workspace switch only, animate the active label's opacity from 0.6 to 1.0 over 120 ms `EaseOutCubic` with a 1 px horizontal settle, so the 16 px cell width and the media centre do not move. Do not animate on every niri burst and never while idle. If the performance ledger must not move, fall back to option 1: a static 16→20 px active block with no animation. Measure after the change and add a ledger row.
+11. For each menu: implement, then measure CPU while it animates against the spike baseline, then the common gate.
+12. Keep the idle cost unchanged. An open menu is allowed to cost CPU, a closed one is not.
 
 ## Phase 10.13: Bluetooth
 
 Read `docs/research/bluetooth.md` and `docs/decisions/0013-bluetooth.md` first.
-This phase starts only after the `bar-icon-labels` branch is merged; it shares
-module drawing and the right-chain gaps with it. It runs after 10.9 and does not
-change the order of 10.10-10.12. Nothing here is implemented yet.
+This phase starts after the icon labels are merged (PR #37); it shares module
+drawing and the right-chain gaps with them. The owner wants it next, before 10.9
+clock calendar; it does not change the order of 10.10-10.12. Nothing here is
+implemented yet.
 
 Facts to build against (verified read-only on this machine on 2026-11-13):
 
@@ -341,7 +343,6 @@ background opens the checkbox and three-column layout panel; drag rows between
 `left`, `center` and `right`; persist to
 `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`. This is no longer the final
 feature. Preserve both the Phase 11 `settings.aiProvider` field and the Phase 14
-`settings.aiProvider` field and the Phase 14
 `settings.textModules` field, and include the AI usage module in the panel and the
 default right chain. Do not change the existing press-only module actions or the
 bar drag. Common gate.
