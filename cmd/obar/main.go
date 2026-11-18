@@ -1186,8 +1186,8 @@ func main() {
 				faces.Large = large
 			}
 		}
-		// The six module glyphs share a 13 px icon face in a 14 px box; the
-		// values stay on the 12 px bold face.
+		// The six module glyphs share a 13 px icon face; the values stay on
+		// the 12 px bold face.
 		if icon, err := render.LoadFace(theme.NerdFontPattern, float64(theme.ModuleIconSize*scale)); err == nil {
 			faces.Icon = icon
 		} else {

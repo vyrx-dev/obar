@@ -9,10 +9,10 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// Module glyphs come from the CaskaydiaCove Nerd Font icon face at 13 px in a
-// 14 px box, so all six modules share one optical size. CPU, memory and disk
-// keep their 12 px value; Wi-Fi, volume and battery change the glyph with their
-// state and show no number.
+// Module glyphs come from the CaskaydiaCove Nerd Font icon face at 13 px, so
+// all six modules share one optical size. CPU, memory and disk keep their 12 px
+// value; Wi-Fi, volume and battery change the glyph with their state and show
+// no number.
 const (
 	cpuIcon          rune = '\U000F061A'
 	memoryIcon       rune = '\U000F035B'
