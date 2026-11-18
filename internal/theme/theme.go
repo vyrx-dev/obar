@@ -13,6 +13,8 @@ const (
 	// One pixel over the reference Waybar's 11 px: an owner-requested
 	// readability bump, still inside the same 28 px bar.
 	FontSize = 12
+	// Module glyphs use one 13 px icon face. Values stay 12 px.
+	ModuleIconSize = 13
 
 	// CSS weight 400 for workspaces; 600 for the right-side modules.
 	WorkspaceFontPattern = "Inter:weight=regular"
@@ -148,13 +150,17 @@ const (
 )
 
 var (
-	BarBackground                 = color.RGBA{R: 0x12, G: 0x12, B: 0x12, A: 0xff}
-	WorkspaceActiveBackground     = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
-	WorkspaceActiveForeground     = color.RGBA{R: 0xa0, G: 0xa0, B: 0xa0, A: 0xff}
-	WorkspaceInactiveForeground   = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
-	ClockForeground               = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
-	BatteryForeground             = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
-	BatteryChargingForeground     = color.RGBA{R: 0x8f, G: 0xa3, B: 0xad, A: 0xff}
+	BarBackground               = color.RGBA{R: 0x12, G: 0x12, B: 0x12, A: 0xff}
+	WorkspaceActiveBackground   = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
+	WorkspaceActiveForeground   = color.RGBA{R: 0xa0, G: 0xa0, B: 0xa0, A: 0xff}
+	WorkspaceInactiveForeground = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
+	ClockForeground             = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	BatteryForeground           = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	BatteryChargingForeground   = color.RGBA{R: 0x8f, G: 0xa3, B: 0xad, A: 0xff}
+	// A battery at or below 10 % takes the same danger red as the CPU. The
+	// alert wins over the charging colour so a very low battery still reads as
+	// critical while plugged in.
+	BatteryCriticalForeground     = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
 	VolumeForeground              = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	ModuleForeground              = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	NetworkDisconnectedForeground = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}

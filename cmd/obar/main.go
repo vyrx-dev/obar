@@ -1186,6 +1186,13 @@ func main() {
 				faces.Large = large
 			}
 		}
+		// The six module glyphs share a 13 px icon face; the values stay on
+		// the 12 px bold face.
+		if icon, err := render.LoadFace(theme.NerdFontPattern, float64(theme.ModuleIconSize*scale)); err == nil {
+			faces.Icon = icon
+		} else {
+			log.Printf("obar: module icon font: %v (using the 12 px fallback)", err)
+		}
 		// The media card sets its track text apart from the bar: a 13 px title,
 		// an 11 px album line and 10 px times. A failed load leaves the field
 		// nil and the card falls back to the 12 px face.

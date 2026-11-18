@@ -2,10 +2,56 @@ package modules
 
 import (
 	"image/color"
+	"log"
+	"sync"
 
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 )
+
+// Module glyphs come from the CaskaydiaCove Nerd Font icon face at 13 px, so
+// all six modules share one optical size. CPU, memory and disk keep their 12 px
+// value; Wi-Fi, volume and battery change the glyph with their state and show
+// no number.
+const (
+	cpuIcon          rune = '\U000F061A'
+	memoryIcon       rune = '\U000F035B'
+	diskIcon         rune = '\U000F01BC'
+	wifiStrength0    rune = '\U000F092F'
+	wifiStrength1    rune = '\U000F091F'
+	wifiStrength2    rune = '\U000F0922'
+	wifiStrength3    rune = '\U000F0925'
+	wifiStrength4    rune = '\U000F0928'
+	wifiRestricted   rune = '\U000F0929'
+	wifiOffIcon      rune = '\U000F092E'
+	volumeLowIcon    rune = '\U0000F026'
+	volumeMediumIcon rune = '\U0000F027'
+	volumeHighIcon   rune = '\U0000F028'
+	volumeMuteIcon   rune = '\U000F075F'
+
+	// iconValueGap is measured from the icon's ink edge, not from a fixed box,
+	// so every glyph keeps the same visible gap to its value.
+	iconValueGap int32 = 4
+)
+
+// missingIconOnce keeps a missing glyph to one log line per codepoint.
+var missingIconOnce sync.Map
+
+// hasModuleIcon reports whether the icon face can draw icon. A missing glyph
+// logs once and sends the module back to its text placeholder.
+func hasModuleIcon(faces *render.FaceSet, icon rune) bool {
+	if faces == nil {
+		return false
+	}
+	if faces.HasIcon(icon) {
+		return true
+	}
+	once, _ := missingIconOnce.LoadOrStore(icon, &sync.Once{})
+	once.(*sync.Once).Do(func() {
+		log.Printf("obar: glyph %U is missing from the icon font; using the text label", icon)
+	})
+	return false
+}
 
 func textBaseline(canvas *render.Canvas, faces *render.FaceSet, sample string, scale int32) int32 {
 	minY, maxY, ok := faces.InkExtent(sample)
@@ -31,5 +77,43 @@ func drawRightAlignedModule(canvas *render.Canvas, faces *render.FaceSet, scale,
 		x = 0
 	}
 	canvas.DrawStringBold(faces, x, textBaseline(canvas, faces, "0", scale), label, foreground)
+	return x, x + width
+}
+
+// drawRightAlignedIconModule draws a module's 13 px icon and, when value is not
+// empty, a 4 px gap and the 12 px value. The value gap and the 14 px module gap
+// are measured from the icon's ink, not from a fixed box, so glyphs with
+// different advances keep the same visible spacing. The icon ink is centred
+// against the value's ink band, or in the bar for an icon-only module.
+func drawRightAlignedIconModule(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32, icon rune, value string, foreground color.RGBA) (int32, int32) {
+	if faces == nil {
+		return 0, 0
+	}
+	bounds, ok := faces.IconBounds(icon)
+	if !ok {
+		return 0, 0
+	}
+	inkWidth := int32(bounds.Dx())
+	width := inkWidth
+	if value != "" {
+		width += iconValueGap*scale + int32(faces.MeasureStringBold(value))
+	}
+	right := nextLeft - theme.ModuleTextGap*scale
+	x := right - width
+	if x < 0 {
+		x = 0
+	}
+	baseline := textBaseline(canvas, faces, "0", scale)
+	center := canvas.H / 2
+	if value != "" {
+		if minY, maxY, ok := faces.InkExtent("0"); ok {
+			center = baseline + int32(minY+maxY)/2
+		}
+	}
+	iconBaseline := center - int32(bounds.Min.Y+bounds.Max.Y)/2
+	canvas.DrawStringIcon(faces, x-int32(bounds.Min.X), iconBaseline, string(icon), foreground)
+	if value != "" {
+		canvas.DrawStringBold(faces, x+inkWidth+iconValueGap*scale, baseline, value, foreground)
+	}
 	return x, x + width
 }

@@ -206,6 +206,9 @@ type FaceSet struct {
 	Primary  *Face
 	Fallback *Face
 	Bold     *Face
+	// Icon is the Nerd Font face at 13 px for the six module glyphs. Values
+	// stay on Bold at 12 px.
+	Icon *Face
 	// Large is the same family at 16 px, used for the Wi-Fi disconnect icon,
 	// the audio card's device and mute glyphs and the media transport.
 	Large *Face
@@ -280,6 +283,35 @@ func (s *FaceSet) HasRune(r rune) bool {
 	return g != nil && g.ok
 }
 
+// LookupIcon prefers the 13 px icon face and falls back to the normal
+// primary/fallback order when it is unavailable.
+func (s *FaceSet) LookupIcon(r rune) *glyph {
+	if s.Icon != nil {
+		if g := s.Icon.lookup(r); g != nil && g.ok {
+			return g
+		}
+	}
+	return s.LookupBold(r)
+}
+
+// HasIcon reports whether the icon face can draw r.
+func (s *FaceSet) HasIcon(r rune) bool {
+	g := s.LookupIcon(r)
+	return g != nil && g.ok
+}
+
+// IconBounds returns r's ink rectangle relative to the pen origin in the icon
+// face. A blank or absent glyph reports false.
+func (s *FaceSet) IconBounds(r rune) (image.Rectangle, bool) {
+	g := s.LookupIcon(r)
+	if g == nil || !g.ok || g.mask == nil {
+		return image.Rectangle{}, false
+	}
+	return g.bounds, true
+}
+
+// MeasureStringBold measures with the semibold 12 px face used for module
+// values.
 func (s *FaceSet) MeasureStringBold(str string) int {
 	return measureString(s.LookupBold, str)
 }

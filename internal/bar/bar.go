@@ -2,7 +2,6 @@
 package bar
 
 import (
-	"fmt"
 	"log"
 	"sync"
 	"sync/atomic"
@@ -424,12 +423,12 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	workspaceRight := modules.DrawWorkspaces(canvas, b.faces, workspaces, scale)
 	b.workspaceBox.Store(packBox(0, workspaceRight))
 
-	label := "bat --"
-	charging := false
+	batteryPercentage := 0
+	batteryState := uint32(0)
+	batteryOK := false
 	if b.battery != nil {
 		if percentage, state, ok := b.battery.Snapshot(); ok {
-			label = fmt.Sprintf("bat %d%%", percentage)
-			charging = state == 1
+			batteryPercentage, batteryState, batteryOK = percentage, state, true
 		}
 	}
 	var trayEntries []tray.Entry
@@ -440,19 +439,16 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	b.trayHits.Store(&trayBoxes)
 
 	clockX := modules.DrawClock(canvas, b.faces, scale, trayLeft)
-	batteryLeft, batteryRight := modules.DrawBattery(canvas, b.faces, scale, clockX, label, charging)
+	batteryLeft, batteryRight := modules.DrawBattery(canvas, b.faces, scale, clockX, batteryPercentage, batteryState, batteryOK)
 	b.batteryBox.Store(packBox(batteryLeft-6*scale, batteryRight+8*scale))
 
-	volumeLabel := "vol --"
+	volumePercentage := 0
+	volumeMuted := false
+	volumeOK := false
 	if b.audio != nil {
-		if percentage, muted, ok := b.audio.Snapshot(); ok {
-			volumeLabel = fmt.Sprintf("vol %d%%", percentage)
-			if muted {
-				volumeLabel = "vol muted"
-			}
-		}
+		volumePercentage, volumeMuted, volumeOK = b.audio.Snapshot()
 	}
-	volumeLeft, volumeRight := modules.DrawVolume(canvas, b.faces, scale, batteryLeft, volumeLabel)
+	volumeLeft, volumeRight := modules.DrawVolume(canvas, b.faces, scale, batteryLeft, volumePercentage, volumeMuted, volumeOK)
 	b.volumeBox.Store(packBox(volumeLeft-6*scale, volumeRight+8*scale))
 
 	snapshot := system.Snapshot{}
@@ -463,7 +459,7 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if b.wifi != nil {
 		networkState = b.wifi.Snapshot()
 	}
-	wifiLeft, wifiRight := modules.DrawWiFi(canvas, b.faces, scale, volumeLeft, networkState.Label(), networkState.Disconnected())
+	wifiLeft, wifiRight := modules.DrawWiFi(canvas, b.faces, scale, volumeLeft, networkState.Label(), networkState.Signal, networkState.HasSignal, networkState.Disconnected(), networkState.Kind != network.KindEthernet, networkState.Connectivity)
 	b.wifiBox.Store(packBox(wifiLeft-6*scale, wifiRight+8*scale))
 	diskLeft, _ := modules.DrawDisk(canvas, b.faces, scale, wifiLeft, snapshot.DiskPercent, snapshot.DiskOK)
 	memoryLeft, _ := modules.DrawMemory(canvas, b.faces, scale, diskLeft, snapshot.MemoryGiB, snapshot.MemoryOK)

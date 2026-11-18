@@ -89,6 +89,52 @@ func TestStateDisconnected(t *testing.T) {
 	}
 }
 
+func TestAccessPointSample(t *testing.T) {
+	tests := []struct {
+		name         string
+		properties   map[string]dbus.Variant
+		wantName     string
+		wantSignal   uint8
+		wantHasValue bool
+	}{
+		{
+			"ssid and strength",
+			map[string]dbus.Variant{
+				"Ssid":     dbus.MakeVariant([]byte("home\x00\x00")),
+				"Strength": dbus.MakeVariant(uint8(76)),
+			},
+			"home", 76, true,
+		},
+		{
+			"zero strength is a reading",
+			map[string]dbus.Variant{
+				"Ssid":     dbus.MakeVariant([]byte("home")),
+				"Strength": dbus.MakeVariant(uint8(0)),
+			},
+			"home", 0, true,
+		},
+		{
+			"missing strength",
+			map[string]dbus.Variant{
+				"Ssid": dbus.MakeVariant([]byte("home")),
+			},
+			"home", 0, false,
+		},
+		{
+			"empty properties",
+			nil,
+			"", 0, false,
+		},
+	}
+	for _, tt := range tests {
+		name, signal, hasValue := accessPointSample(tt.properties)
+		if name != tt.wantName || signal != tt.wantSignal || hasValue != tt.wantHasValue {
+			t.Errorf("%s: accessPointSample() = (%q, %d, %v), want (%q, %d, %v)",
+				tt.name, name, signal, hasValue, tt.wantName, tt.wantSignal, tt.wantHasValue)
+		}
+	}
+}
+
 func TestPrimaryConnection(t *testing.T) {
 	wirelessPath := dbus.ObjectPath("/org/freedesktop/NetworkManager/ActiveConnection/2")
 	ethernetPath := dbus.ObjectPath("/org/freedesktop/NetworkManager/ActiveConnection/7")
@@ -186,6 +232,7 @@ func TestOwnerChange(t *testing.T) {
 }
 
 func TestWarrantsRefresh(t *testing.T) {
+	apPath := dbus.ObjectPath("/org/freedesktop/NetworkManager/AccessPoint/7")
 	propertiesChanged := func(path, iface string, names ...string) *dbus.Signal {
 		changed := map[string]dbus.Variant{}
 		for _, name := range names {
@@ -213,13 +260,33 @@ func TestWarrantsRefresh(t *testing.T) {
 			true,
 		},
 		{
-			"connectivity ignored",
+			"connectivity changed",
 			propertiesChanged(networkManagerPath, managerInterface, "Connectivity"),
-			false,
+			true,
 		},
 		{
 			"device properties ignored",
 			propertiesChanged("/org/freedesktop/NetworkManager/Devices/2", deviceInterface, "State"),
+			false,
+		},
+		{
+			"active access point strength",
+			propertiesChanged(string(apPath), accessPointInterface, "Strength"),
+			true,
+		},
+		{
+			"active access point frequency",
+			propertiesChanged(string(apPath), accessPointInterface, "Frequency"),
+			true,
+		},
+		{
+			"other access point strength",
+			propertiesChanged("/org/freedesktop/NetworkManager/AccessPoint/8", accessPointInterface, "Strength"),
+			false,
+		},
+		{
+			"active access point unrelated property",
+			propertiesChanged(string(apPath), accessPointInterface, "MaxBitrate"),
 			false,
 		},
 		{
@@ -257,7 +324,7 @@ func TestWarrantsRefresh(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		if got := warrantsRefresh(tt.signal); got != tt.want {
+		if got := warrantsRefresh(tt.signal, apPath); got != tt.want {
 			t.Errorf("%s: warrantsRefresh() = %v, want %v", tt.name, got, tt.want)
 		}
 	}

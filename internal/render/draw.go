@@ -424,6 +424,12 @@ func (c *Canvas) DrawStringBold(set *FaceSet, penX, baselineY int32, s string, f
 	return c.drawString(set.LookupBold, penX, baselineY, s, fg)
 }
 
+// DrawStringIcon rasterises s with the 13 px icon face, falling back to the
+// normal face order when it is unavailable.
+func (c *Canvas) DrawStringIcon(set *FaceSet, penX, baselineY int32, s string, fg color.RGBA) int32 {
+	return c.drawString(set.LookupIcon, penX, baselineY, s, fg)
+}
+
 func (c *Canvas) drawString(lookup func(rune) *glyph, penX, baselineY int32, s string, fg color.RGBA) int32 {
 	dotX := penX
 	for _, r := range s {
