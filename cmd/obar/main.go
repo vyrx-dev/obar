@@ -206,8 +206,8 @@ func bluetoothFailureMessage(verb string) string {
 
 // onlyDismissedCard reports whether an empty-background press only closed an
 // open card. Such a press is consumed so it cannot also arm a bar drag.
-func onlyDismissedCard(battery, wifi, tray, volume, media, bluetooth bool) bool {
-	return battery || wifi || tray || volume || media || bluetooth
+func onlyDismissedCard(battery, wifi, tray, volume, media, bluetooth, calendar bool) bool {
+	return battery || wifi || tray || volume || media || bluetooth || calendar
 }
 
 // trayMenuRows maps one dbusmenu level onto generic rows. nested adds the
@@ -344,6 +344,7 @@ func main() {
 	trayMenus := make(map[*bar.Bar]*menu.Menu)
 	volumeMenus := make(map[*bar.Bar]*menu.Menu)
 	mediaMenus := make(map[*bar.Bar]*menu.Menu)
+	calendarMenus := make(map[*bar.Bar]*menu.Menu)
 
 	// The toggle updates every output immediately and persists off the dispatch
 	// path. A failed write keeps the in-memory state and logs once.
@@ -536,6 +537,9 @@ func main() {
 	artLoader := artwork.NewLoader()
 	mediaActionResults := make(chan error, 4)
 
+	var calendarMenu *menu.Menu
+	var calendarMenuBar *bar.Bar
+
 	stopWiFiSession := func() {
 		wifiGeneration++
 		if wifiSession != nil {
@@ -589,6 +593,13 @@ func main() {
 		mediaArt, mediaArtURL = nil, ""
 		mediaCurrentPage, mediaPendingMain = mediaMainPage, false
 		artLoader.Release()
+		if m != nil {
+			m.Close()
+		}
+	}
+	closeCalendarMenu := func() {
+		m := calendarMenu
+		calendarMenu, calendarMenuBar = nil, nil
 		if m != nil {
 			m.Close()
 		}
@@ -695,6 +706,7 @@ func main() {
 		closeTrayMenu()
 		closeVolumeMenu()
 		closeMediaMenu()
+		closeCalendarMenu()
 	}
 	startWiFiSession := func() {
 		stopWiFiSession()
@@ -1249,6 +1261,42 @@ func main() {
 		closeMenus()
 		openMediaMenu(b)
 	}
+	openCalendarMenu := func(b *bar.Bar) {
+		if bars[b.Output()] != b {
+			return
+		}
+		closeMenus()
+		m := calendarMenus[b]
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, nil, nil)
+			m.SetBarInset(theme.MenuBarSideInset)
+			calendarMenus[b] = m
+		}
+		now := time.Now()
+		calendarMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+		onMonth := func(delta int) {
+			if calendarMenu != m || !m.IsOpen() {
+				return
+			}
+			calendarMonth = calendarMonth.AddDate(0, delta, 0)
+			m.SetCalendarMonth(calendarMonth)
+		}
+		left, width := b.ClockPopupAnchor()
+		if err := m.OpenCalendar(left, width, calendarMonth, onMonth); err != nil {
+			log.Printf("obar: clock calendar: %v", err)
+			m.Close()
+			return
+		}
+		calendarMenu, calendarMenuBar = m, b
+	}
+	handleCalendarClick := func(b *bar.Bar) {
+		if calendarMenu != nil && calendarMenuBar == b && calendarMenu.IsOpen() {
+			closeCalendarMenu()
+			return
+		}
+		closeMenus()
+		openCalendarMenu(b)
+	}
 	buildTrayPage := func(session *tray.MenuSession, path []int32, loading bool) ([]menu.Item, bool) {
 		nodes, ok := session.Page(path)
 		if !ok {
@@ -1404,6 +1452,16 @@ func main() {
 			mediaTrack = mpris.NowPlaying{}
 			mediaArt, mediaArtURL = nil, ""
 			artLoader.Release()
+		}
+		if m != nil {
+			m.Destroy()
+		}
+	}
+	destroyBarCalendarMenu := func(b *bar.Bar) {
+		m := calendarMenus[b]
+		delete(calendarMenus, b)
+		if calendarMenu == m {
+			calendarMenu, calendarMenuBar = nil, nil
 		}
 		if m != nil {
 			m.Destroy()
@@ -1606,6 +1664,8 @@ func main() {
 					switch {
 					case b.TrayContains(x, y):
 						target = targetTray
+					case b.ClockContains(x, y):
+						target = targetClock
 					case b.RecordingContains(x, y):
 						target = targetRecording
 					case b.BatteryContains(x, y):
@@ -1693,6 +1753,7 @@ func main() {
 		destroyBarTrayMenu(b)
 		destroyBarVolumeMenu(b)
 		destroyBarMediaMenu(b)
+		destroyBarCalendarMenu(b)
 		if pointer != nil {
 			pointer.Forget(b.LayerSurface().Surface())
 		}
@@ -2206,6 +2267,10 @@ func main() {
 							}
 						}
 					}
+				case targetClock:
+					if event.button == wl.BtnLeft {
+						handleCalendarClick(event.bar)
+					}
 				default:
 					if event.button == wl.BtnLeft {
 						// A press that closes an open menu is consumed: the
@@ -2216,7 +2281,8 @@ func main() {
 							trayMenu != nil && trayMenu.IsOpen(),
 							volumeMenu != nil && volumeMenu.IsOpen(),
 							mediaMenu != nil && mediaMenu.IsOpen(),
-							bluetoothMenu != nil && bluetoothMenu.IsOpen())
+							bluetoothMenu != nil && bluetoothMenu.IsOpen(),
+							calendarMenu != nil && calendarMenu.IsOpen())
 						closeMenus()
 						if !menuWasOpen && event.bar.DragAllowed(event.x, event.y) {
 							drag.Press(event.bar, event.x, event.y, event.pressID)
@@ -2248,6 +2314,7 @@ func main() {
 						destroyBarTrayMenu(other)
 						destroyBarVolumeMenu(other)
 						destroyBarMediaMenu(other)
+						destroyBarCalendarMenu(other)
 						other.SetPlacement(barPlacement)
 					}
 				}

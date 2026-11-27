@@ -22,6 +22,32 @@ func TestWiFiBoxAndPopupAnchor(t *testing.T) {
 	}
 }
 
+func TestClockBoxAndPopupAnchor(t *testing.T) {
+	b := &Bar{scale: 1}
+	b.clockBox.Store(packBox(1640, 1694))
+	if !b.ClockContains(1640, 10) || !b.ClockContains(1693, 27) {
+		t.Fatal("clock hit box does not contain its own edges")
+	}
+	if b.ClockContains(1639, 10) || b.ClockContains(1694, 10) || b.ClockContains(1640, 28) {
+		t.Fatal("clock hit box contains a point outside it")
+	}
+	left, width := b.ClockPopupAnchor()
+	if left != 1640 || width != 54 {
+		t.Fatalf("ClockPopupAnchor() = (%d, %d), want (1640, 54)", left, width)
+	}
+	if b.DragAllowed(1650, 10) {
+		t.Fatal("the clock starts a bar drag")
+	}
+	if !b.DragAllowed(1639, 10) {
+		t.Fatal("the gap left of the clock is no longer draggable")
+	}
+
+	b.clockBox.Store(0)
+	if left, width := b.ClockPopupAnchor(); left != 0 || width != 0 {
+		t.Fatalf("empty ClockPopupAnchor() = (%d, %d), want (0, 0)", left, width)
+	}
+}
+
 func TestDragAllowedOnlyOnEmptyBackground(t *testing.T) {
 	b := &Bar{scale: 1}
 	b.workspaceBox.Store(packBox(0, 50))

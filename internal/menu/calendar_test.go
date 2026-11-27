@@ -1,0 +1,497 @@
+package menu
+
+import (
+	"testing"
+	"time"
+
+	"github.com/vyrx-dev/obar/internal/render"
+	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/wl"
+)
+
+func TestCalendarMonthGrid(t *testing.T) {
+	cases := []struct {
+		name   string
+		year   int
+		month  time.Month
+		offset int
+		days   int
+	}{
+		{"monday start", 2026, time.June, 0, 30},
+		{"tuesday start", 2026, time.September, 1, 30},
+		{"wednesday start", 2026, time.July, 2, 31},
+		{"thursday leap february", 2024, time.February, 3, 29},
+		{"friday start", 2026, time.May, 4, 31},
+		{"saturday february", 2025, time.February, 5, 28},
+		{"sunday start", 2026, time.November, 6, 30},
+	}
+	var starts [calendarGridColumns]bool
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			starts[test.offset] = true
+			cells := calendarMonthDays(time.Date(test.year, test.month, 15, 12, 0, 0, 0, time.Local))
+			for index := 0; index < test.offset; index++ {
+				if cells[index] != 0 {
+					t.Fatalf("leading cell %d = %d, want blank", index, cells[index])
+				}
+			}
+			for day := 1; day <= test.days; day++ {
+				if got := cells[test.offset+day-1]; got != day {
+					t.Fatalf("day %d sits at %d, want %d", day, got, day)
+				}
+			}
+			for index := test.offset + test.days; index < len(cells); index++ {
+				if cells[index] != 0 {
+					t.Fatalf("trailing cell %d = %d, want blank", index, cells[index])
+				}
+			}
+		})
+	}
+	for offset, seen := range starts {
+		if !seen {
+			t.Fatalf("no test month starts on Monday-first offset %d", offset)
+		}
+	}
+}
+
+func TestCalendarMonthStartAndSteps(t *testing.T) {
+	start := calendarMonthStart(time.Date(2026, time.January, 31, 23, 0, 0, 0, time.Local))
+	if !start.Equal(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.Local)) {
+		t.Fatalf("month start = %v, want January 1", start)
+	}
+	if next := start.AddDate(0, 1, 0); next.Month() != time.February || next.Day() != 1 {
+		t.Fatalf("January + 1 month = %v, want February 1", next)
+	}
+	leap := calendarMonthStart(time.Date(2024, time.February, 1, 0, 0, 0, 0, time.Local))
+	if previous := leap.AddDate(0, -1, 0); previous.Month() != time.January {
+		t.Fatalf("February - 1 month = %v, want January", previous)
+	}
+}
+
+func TestCalendarIsToday(t *testing.T) {
+	now := time.Date(2026, time.August, 17, 12, 0, 0, 0, time.Local)
+	if !calendarIsToday(time.Date(2026, time.August, 1, 0, 0, 0, 0, time.Local), 17, now) {
+		t.Fatal("today was not recognised")
+	}
+	if calendarIsToday(time.Date(2026, time.August, 1, 0, 0, 0, 0, time.Local), 16, now) {
+		t.Fatal("yesterday was drawn as today")
+	}
+	if calendarIsToday(time.Date(2026, time.July, 1, 0, 0, 0, 0, time.Local), 17, now) {
+		t.Fatal("another month was drawn as today")
+	}
+	if calendarIsToday(time.Date(2025, time.August, 1, 0, 0, 0, 0, time.Local), 17, now) {
+		t.Fatal("another year was drawn as today")
+	}
+}
+
+func TestCalendarLeapRules(t *testing.T) {
+	if got := daysInMonth(2024, time.February); got != 29 {
+		t.Fatalf("2024 February = %d days, want 29", got)
+	}
+	if got := daysInMonth(2025, time.February); got != 28 {
+		t.Fatalf("2025 February = %d days, want 28", got)
+	}
+	if got := daysInMonth(2000, time.February); got != 29 {
+		t.Fatalf("2000 February = %d days, want 29", got)
+	}
+	if got := daysInMonth(2100, time.February); got != 28 {
+		t.Fatalf("2100 February = %d days, want 28", got)
+	}
+}
+
+func calendarTestMenu(t *testing.T, position theme.BarPosition) *Menu {
+	t.Helper()
+	m := slideTestMenu(t, position, theme.CalendarMenuWidth, 320)
+	m.SetBarInset(theme.MenuBarSideInset)
+	m.calendar = &calendarState{month: time.Date(2026, time.August, 1, 0, 0, 0, 0, time.Local)}
+	m.items = nil
+	m.cardWidth = theme.CalendarMenuWidth
+	m.height = m.clampedCardHeightLocked(Header{}, nil)
+	m.publishDrawStateLocked()
+	return m
+}
+
+func TestCalendarCardGeometry(t *testing.T) {
+	if got, want := theme.CalendarMenuWidth, calendarGridColumns*theme.CalendarCellWidth+2*theme.MenuTextIndent; got != want {
+		t.Fatalf("calendar width = %d, want %d", got, want)
+	}
+	for _, test := range []struct {
+		position theme.BarPosition
+		height   int32
+	}{
+		{theme.BarBottom, theme.MenuBorderWidth + theme.MenuBarSideInset + calendarBaseHeight()},
+		{theme.BarTop, theme.MenuBorderWidth + theme.MenuBarSideInset - theme.MenuBorderWidth + calendarBaseHeight()},
+	} {
+		m := calendarTestMenu(t, test.position)
+		if m.cardWidth != theme.CalendarMenuWidth {
+			t.Fatalf("card width = %d, want %d", m.cardWidth, theme.CalendarMenuWidth)
+		}
+		if m.height != test.height {
+			t.Fatalf("%v card height = %d, want %d", test.position, m.height, test.height)
+		}
+		if m.height != m.calendarCardHeightLocked() {
+			t.Fatalf("height path disagrees with the calendar height")
+		}
+	}
+}
+
+func TestCalendarShortOutputShrinksTheDayRows(t *testing.T) {
+	m := calendarTestMenu(t, theme.BarBottom)
+	normal := m.calendarCardHeightForLimit(m.calendarHeightLimitLocked(1080))
+	if normal != theme.MenuBorderWidth+theme.MenuBarSideInset+calendarBaseHeight() {
+		t.Fatalf("1080 output height = %d, want the unchanged normal card", normal)
+	}
+	if got := calendarCellHeightFor(normal, 0, theme.MenuBarSideInset); got != theme.CalendarCellHeight {
+		t.Fatalf("normal cell height = %d, want %d", got, theme.CalendarCellHeight)
+	}
+
+	short := m.calendarCardHeightForLimit(m.calendarHeightLimitLocked(240))
+	if short >= normal {
+		t.Fatalf("short output kept the normal height %d", short)
+	}
+	cell := calendarCellHeightFor(short, 0, theme.MenuBarSideInset)
+	if cell >= theme.CalendarCellHeight || cell < theme.CalendarMinCellHeight {
+		t.Fatalf("short output cell height = %d, want between %d and %d",
+			cell, theme.CalendarMinCellHeight, theme.CalendarCellHeight-1)
+	}
+	if short < theme.MenuBorderWidth+theme.MenuBarSideInset+theme.CalendarHeaderHeight+
+		theme.CalendarWeekdayHeight+calendarGridRows*cell {
+		t.Fatal("short card cannot show all six day rows")
+	}
+
+	minimum := m.calendarMinimumHeightLocked()
+	if got := m.calendarCardHeightForLimit(1); got != minimum {
+		t.Fatalf("tiny output height = %d, want the %d px minimum", got, minimum)
+	}
+	if got := calendarCellHeightFor(minimum, 0, theme.MenuBarSideInset); got != theme.CalendarMinCellHeight {
+		t.Fatalf("minimum cell height = %d, want %d", got, theme.CalendarMinCellHeight)
+	}
+}
+
+func TestOpenCalendarPreparesTheMonthCard(t *testing.T) {
+	m := &Menu{
+		output:    &wl.Output{},
+		scale:     1,
+		maxHeight: theme.MenuMaxCardHeight,
+	}
+	m.SetBarInset(theme.MenuBarSideInset)
+
+	calls := 0
+	onMonth := func(delta int) { calls++ }
+	month := time.Date(2026, time.August, 20, 0, 0, 0, 0, time.Local)
+	err := m.OpenCalendar(100, 50, month, onMonth)
+	if err == nil || err.Error() != "menu: output has no size" {
+		t.Fatalf("OpenCalendar error = %v, want the output-size failure after accepting an empty list", err)
+	}
+	if m.cardWidth != theme.CalendarMenuWidth {
+		t.Fatalf("card width = %d, want %d", m.cardWidth, theme.CalendarMenuWidth)
+	}
+	wantHeight := theme.MenuBorderWidth + theme.MenuBarSideInset + calendarBaseHeight()
+	if m.height != wantHeight {
+		t.Fatalf("card height = %d, want %d", m.height, wantHeight)
+	}
+	if m.calendar == nil || m.calendar.onMonth == nil {
+		t.Fatal("OpenCalendar did not install the calendar state or callback")
+	}
+	if !m.calendar.month.Equal(time.Date(2026, time.August, 1, 0, 0, 0, 0, time.Local)) {
+		t.Fatalf("calendar month = %v, want August 1", m.calendar.month)
+	}
+	m.calendar.onMonth(1)
+	if calls != 1 {
+		t.Fatalf("callback calls = %d, want 1", calls)
+	}
+	state := m.drawState.Load()
+	if state == nil || state.calendar == nil {
+		t.Fatal("the prepared card has no calendar draw state")
+	}
+}
+
+func TestCalendarSetPageIsIgnored(t *testing.T) {
+	m := calendarTestMenu(t, theme.BarBottom)
+	width, height := m.cardWidth, m.height
+	month := m.drawState.Load().calendar.month
+
+	m.SetPage(Header{Title: "profile"}, []Item{{ID: "row", Label: "row"}}, 200)
+	state := m.drawState.Load()
+	if m.cardWidth != width || m.height != height {
+		t.Fatal("SetPage resized the calendar")
+	}
+	if state.header.Title != "" || len(state.items) != 0 || state.calendar == nil {
+		t.Fatalf("SetPage replaced the calendar: %+v", state)
+	}
+	if !state.calendar.month.Equal(month) {
+		t.Fatal("SetPage changed the shown month")
+	}
+}
+
+func TestCalendarChevronsStepTheMonthAndSwallowDays(t *testing.T) {
+	m := calendarTestMenu(t, theme.BarBottom)
+	var steps []int
+	m.calendar.onMonth = func(delta int) { steps = append(steps, delta) }
+	var selected int
+	m.onSelect = func(Item) { selected++ }
+
+	prevLeft, nextLeft, size, buttonTop := calendarChevronBoxes(m.cardWidth)
+	card := m.cardRectLocked()
+	contentTop := card.y + m.contentTopLocked()
+	y := contentTop + buttonTop + size/2
+
+	m.handleClick(card.x+prevLeft+size/2, y, wl.BtnLeft, 0)
+	m.handleClick(card.x+nextLeft+size/2, y, wl.BtnLeft, 0)
+	if len(steps) != 2 || steps[0] != -1 || steps[1] != 1 {
+		t.Fatalf("month steps = %v, want [-1 1]", steps)
+	}
+	if !m.IsOpen() {
+		t.Fatal("a chevron closed the calendar")
+	}
+
+	m.handleScroll(card.x+theme.MenuTextIndent, contentTop+theme.CalendarHeaderHeight+10, 3)
+	if m.scroll != 0 || m.drawState.Load().scroll != 0 {
+		t.Fatalf("open calendar scrolled to %d", m.scroll)
+	}
+
+	// A day cell is not interactive and must not run a selection or a month
+	// step, while the card stays open.
+	dayY := contentTop + theme.CalendarHeaderHeight + theme.CalendarWeekdayHeight + theme.CalendarCellHeight/2
+	m.handleClick(card.x+theme.MenuTextIndent+theme.CalendarCellWidth/2, dayY, wl.BtnLeft, 0)
+	if len(steps) != 2 || selected != 0 {
+		t.Fatalf("a day click acted: steps=%v selected=%d", steps, selected)
+	}
+	if !m.IsOpen() {
+		t.Fatal("a day click closed the calendar")
+	}
+}
+
+func TestOpenWithoutItemsStillRejects(t *testing.T) {
+	m := &Menu{}
+	if err := m.Open(0, 0, Header{}, nil); err == nil {
+		t.Fatal("a normal card opened with no items")
+	}
+}
+
+func TestCalendarIgnoresAListRefresh(t *testing.T) {
+	m := calendarTestMenu(t, theme.BarBottom)
+	m.SetItems(Header{Title: "wifi"}, []Item{{ID: "row", Label: "row"}})
+	state := m.drawState.Load()
+	if state == nil || state.calendar == nil || state.header.Title != "" || len(state.items) != 0 {
+		t.Fatalf("a list refresh replaced the calendar: %+v", state)
+	}
+}
+
+func TestCalendarMonthUpdatesInPlace(t *testing.T) {
+	m := calendarTestMenu(t, theme.BarTop)
+	beforeHeight := m.height
+	beforeProgress := m.progress.Load()
+	next := time.Date(2026, time.September, 20, 0, 0, 0, 0, time.Local)
+
+	m.SetCalendarMonth(next)
+	state := m.drawState.Load()
+	if state == nil || state.calendar == nil {
+		t.Fatal("draw state lost the calendar")
+	}
+	if !state.calendar.month.Equal(time.Date(2026, time.September, 1, 0, 0, 0, 0, time.Local)) {
+		t.Fatalf("draw state month = %v, want September 1", state.calendar.month)
+	}
+	if m.height != beforeHeight || m.progress.Load() != beforeProgress || !m.IsOpen() {
+		t.Fatal("a month change resized, re-slid or closed the card")
+	}
+	m.animMu.Lock()
+	active := m.anim.active || m.pageAnim.active || m.promptAnim.active
+	watchdog := m.watchdog
+	m.animMu.Unlock()
+	if active || watchdog != nil {
+		t.Fatal("a month change started an animation or a timer")
+	}
+}
+
+func TestCalendarClosedIgnoresUpdatesAndScroll(t *testing.T) {
+	m := calendarTestMenu(t, theme.BarBottom)
+	m.handleKey(wl.KeyEvent{Key: wl.KeyEscape})
+	if m.IsOpen() {
+		t.Fatal("Escape did not close the calendar")
+	}
+	state := m.drawState.Load()
+	oldMonth := state.calendar.month
+	m.SetCalendarMonth(time.Date(2026, time.December, 1, 0, 0, 0, 0, time.Local))
+	if got := m.drawState.Load().calendar.month; !got.Equal(oldMonth) {
+		t.Fatalf("closed card updated its month to %v", got)
+	}
+	m.handleScroll(20, 20, 1)
+	if m.scroll != 0 {
+		t.Fatalf("closed calendar scrolled to %d", m.scroll)
+	}
+	if m.watchdog != nil {
+		t.Fatal("closed calendar owns a timer")
+	}
+}
+
+func TestCalendarDrawsTheTodayBlockAndLeavesBlanksEmpty(t *testing.T) {
+	m := calendarTestMenu(t, theme.BarBottom)
+	m.SetCalendarMonth(time.Now())
+	canvas := drawSlideTest(m, m.surfaceW, m.surfaceH)
+
+	now := time.Now()
+	cells := calendarMonthDays(now)
+	todayIndex := -1
+	for index, day := range cells {
+		if day == now.Day() {
+			todayIndex = index
+			break
+		}
+	}
+	if todayIndex < 0 {
+		t.Fatal("today is not on the current month grid")
+	}
+	card := m.cardRectLocked()
+	contentTop := card.y + m.contentTopLocked()
+	gridTop := contentTop + theme.CalendarHeaderHeight + theme.CalendarWeekdayHeight
+	todayX := card.x + theme.MenuTextIndent + int32(todayIndex%calendarGridColumns)*theme.CalendarCellWidth
+	todayY := gridTop + int32(todayIndex/calendarGridColumns)*theme.CalendarCellHeight
+	if got := redAt(canvas, todayX+3, todayY+3); got != theme.MenuSelectedBackground.R {
+		t.Fatalf("today block red = %#x, want %#x", got, theme.MenuSelectedBackground.R)
+	}
+	if got := alphaAt(canvas, todayX+3, todayY+3); got != 0xff {
+		t.Fatalf("today block alpha = %d, want opaque", got)
+	}
+
+	// The final cell is always a trailing blank because the longest month uses
+	// at most 37 of the 42 cells.
+	blankX := card.x + theme.MenuTextIndent + (calendarGridColumns-1)*theme.CalendarCellWidth
+	blankY := gridTop + (calendarGridRows-1)*theme.CalendarCellHeight
+	if got := redAt(canvas, blankX+3, blankY+3); got == theme.MenuSelectedBackground.R {
+		t.Fatal("a trailing blank cell was painted as today")
+	}
+}
+
+func TestCalendarBarSideBandAndHeaderDivider(t *testing.T) {
+	for _, position := range []theme.BarPosition{theme.BarBottom, theme.BarTop} {
+		name := "bottom"
+		if position == theme.BarTop {
+			name = "top"
+		}
+		t.Run(name, func(t *testing.T) {
+			m := calendarTestMenu(t, position)
+			canvas := drawSlideTest(m, m.surfaceW, m.surfaceH)
+			card := m.cardRectLocked()
+			contentTop := card.y + m.contentTopLocked()
+
+			dividerY := contentTop + theme.CalendarHeaderHeight
+			if got := redAt(canvas, card.x+card.w-8, dividerY); got != theme.MenuDivider.R {
+				t.Fatalf("header divider red = %#x, want %#x", got, theme.MenuDivider.R)
+			}
+
+			bandY := card.y + card.h - 1
+			if position == theme.BarTop {
+				bandY = card.y + 5
+			}
+			if got := redAt(canvas, card.x+card.w/2, bandY); got != theme.MenuBackground.R {
+				t.Fatalf("bar-side band red = %#x, want %#x", got, theme.MenuBackground.R)
+			}
+			if got := alphaAt(canvas, card.x+card.w/2, bandY); got != 0xff {
+				t.Fatalf("bar-side band alpha = %d, want opaque", got)
+			}
+
+			edgeY := card.y
+			if position == theme.BarTop {
+				edgeY = card.y + card.h - 1
+			}
+			if got := redAt(canvas, card.x+card.w/2, edgeY); got != theme.MenuDivider.R {
+				t.Fatalf("screen-facing border red = %#x, want %#x", got, theme.MenuDivider.R)
+			}
+		})
+	}
+}
+
+func calendarChevronFaces(t *testing.T, large bool) *render.FaceSet {
+	t.Helper()
+	primary, err := render.LoadFace(theme.ModuleFontPattern, float64(theme.FontSize))
+	if err != nil {
+		t.Skipf("font unavailable: %v", err)
+	}
+	bold, err := render.LoadFace(theme.ModuleFontPattern, float64(theme.FontSize))
+	if err != nil {
+		t.Skipf("font unavailable: %v", err)
+	}
+	fallback, err := render.LoadFace(theme.NerdFontPattern, float64(theme.FontSize))
+	if err != nil {
+		t.Skipf("icon font unavailable: %v", err)
+	}
+	small, err := render.LoadFace(theme.WorkspaceFontPattern, 11)
+	if err != nil {
+		t.Skipf("weekday font unavailable: %v", err)
+	}
+	faces := &render.FaceSet{Primary: primary, Bold: bold, Fallback: fallback, Small: small}
+	if large {
+		faces.Large, err = render.LoadFace(theme.NerdFontPattern, 16)
+		if err != nil {
+			t.Skipf("large icon font unavailable: %v", err)
+		}
+	}
+	if !faces.HasRune('\uf054') {
+		t.Skip("the fallback font has no chevron glyph")
+	}
+	return faces
+}
+
+func TestCalendarChevronsDrawWithLargeAndFallbackFaces(t *testing.T) {
+	for _, large := range []bool{true, false} {
+		name := "large"
+		if !large {
+			name = "fallback"
+		}
+		t.Run(name, func(t *testing.T) {
+			m := calendarTestMenu(t, theme.BarBottom)
+			m.faces = calendarChevronFaces(t, large)
+			m.publishDrawStateLocked()
+			canvas := drawSlideTest(m, m.surfaceW, m.surfaceH)
+
+			card := m.cardRectLocked()
+			contentTop := card.y + m.contentTopLocked()
+			prevLeft, nextLeft, size, buttonTop := calendarChevronBoxes(m.cardWidth)
+			for _, left := range []int32{prevLeft, nextLeft} {
+				ink := 0
+				for y := contentTop + buttonTop; y < contentTop+buttonTop+size; y++ {
+					for x := card.x + left; x < card.x+left+size; x++ {
+						if redAt(canvas, x, y) != theme.MenuBackground.R {
+							ink++
+						}
+					}
+				}
+				if ink == 0 {
+					t.Fatalf("chevron at %d drew no ink", left)
+				}
+			}
+		})
+	}
+}
+
+// TestCalendarSettlesOnTheBarEdge pins the calendar's attachment: the card is
+// drawn at the surface's bar-side edge with the shared 10 px band inside it, so
+// the compositor-placed surface edge and the card edge are the same line. The
+// band moves the first content pixel, never the card.
+func TestCalendarSettlesOnTheBarEdge(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		position   theme.BarPosition
+		contentTop int32
+	}{
+		{"top bar", theme.BarTop, theme.MenuBarSideInset},
+		{"bottom bar", theme.BarBottom, theme.MenuBorderWidth},
+	} {
+		m := calendarTestMenu(t, test.position)
+		m.surfaceW, m.surfaceH = m.cardWidth, m.height
+		card := m.cardRectLocked()
+		if test.position == theme.BarTop && card.y != 0 {
+			t.Fatalf("%s card top = %d, want the bar-side surface edge 0", test.name, card.y)
+		}
+		if test.position == theme.BarBottom && card.y+card.h != m.surfaceH {
+			t.Fatalf("%s card bottom = %d, want the bar-side surface edge %d", test.name, card.y+card.h, m.surfaceH)
+		}
+		if got := m.contentTopLocked(); got != test.contentTop {
+			t.Fatalf("%s content top = %d, want %d", test.name, got, test.contentTop)
+		}
+		if got := card.h; got != m.calendarCardHeightLocked() {
+			t.Fatalf("%s card height = %d, want %d", test.name, got, m.calendarCardHeightLocked())
+		}
+	}
+}
