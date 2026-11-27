@@ -118,27 +118,28 @@ requirement, but they no longer all land before the owner's extras. Execution
 order for the remaining work, easiest and most useful first; the phase numbers
 stay as IDs, not as the order:
 
-1. 14 text toggle (next; 10.11 was explored and kept the original block, no motion)
-2. 10.9 clock calendar popup
-3. 11 AI usage bar
-4. 11.5 GitHub notifications
-5. 10.12 OSD overlay
-6. 10.10 remaining owner picks
-7. 12 wallpaper picker
-8. 13 module layout editor (must preserve both settings keys)
-9. 15 publish prep (only if the owner asks; last item)
+1. 10.9 clock calendar popup (next)
+2. 11 AI usage bar
+3. 11.5 GitHub notifications
+4. 10.12 OSD overlay
+5. 10.10 remaining owner picks
+6. 12 wallpaper picker
+7. 13 module layout editor (must preserve both settings keys)
+8. 15 publish prep (only if the owner asks; last item)
+
+Done: 14 text toggle (2026-11-27; eight modules, `settings.textModules`).
 
 AI usage (11) stays above the OSD (10.12), and GitHub notifications (11.5) sits
-directly after AI usage, before the OSD. The text toggle moved up because it is
-small and independent: the text labels already exist as the missing-glyph
-fallback, so it is six hit boxes plus one settings key. The layout editor (13)
-now lands after it and must preserve both `settings.textModules` and
+directly after AI usage, before the OSD. The text toggle landed first because it
+was small and independent: the text labels already existed as the missing-glyph
+fallback, so it was eight hit boxes plus one settings key. The layout editor (13)
+lands after it and must preserve both `settings.textModules` and
 `settings.aiProvider` from the start; GitHub notifications (11.5) adds no
 settings key.
 
 10.0 and 10.1 are complete: the shared card palette, module-origin morph and Wi-Fi card are live.  `@researcher` re-reads `docs/research/tide-island.md` and proposes the menu list, one line each; the owner confirms or reorders. Put animation durations and easing in one place so every menu feels the same, and reuse the existing row-list card.
 2. **10.1 Wi-Fi.** List networks, mark the current one, connect to known networks, toggle Wi-Fi.
-10.5 tray/dbusmenu is complete and merged as PR #27 (merge `6e580f7`); 10.2 audio card is complete and merged as PR #29; 10.3 battery polish is complete and merged as PR #30; 10.4 media is merged as PR #32 (merge `e59f115`); 10.13 Bluetooth is complete on `phase-10.13-bluetooth` with its PR opened after the gate. The 10.4b shared menu design pass (PR #33) was reverted on 2026-11-12, and CPU, memory and disk menus are not planned. The icon labels are merged as PR #37; Wi-Fi PR #39 was closed unmerged, so main keeps the last-merged Wi-Fi card. 10.11 workspace active-highlight was explored and closed as kept: the owner reviewed the fade, hairline tick, pill and stretchy travel blob renders, rejected them all (the blob smeared two numerals), and kept the original full-height 16×28 `#333333` block with no motion, so no workspace code or ledger row was added. Next: **14 text toggle**.
+10.5 tray/dbusmenu is complete and merged as PR #27 (merge `6e580f7`); 10.2 audio card is complete and merged as PR #29; 10.3 battery polish is complete and merged as PR #30; 10.4 media is merged as PR #32 (merge `e59f115`); 10.13 Bluetooth is complete on `phase-10.13-bluetooth` with its PR opened after the gate. The 10.4b shared menu design pass (PR #33) was reverted on 2026-11-12, and CPU, memory and disk menus are not planned. The icon labels are merged as PR #37; Wi-Fi PR #39 was closed unmerged, so main keeps the last-merged Wi-Fi card. 10.11 workspace active-highlight was explored and closed as kept: the owner reviewed the fade, hairline tick, pill and stretchy travel blob renders, rejected them all (the blob smeared two numerals), and kept the original full-height 16×28 `#333333` block with no motion, so no workspace code or ledger row was added. The Phase 14 text toggle is done (eight modules, 2026-11-27). Next: **10.9 clock calendar**.
 
 Completed: `internal/tray/dbusmenu.go` reads an item's `com.canonical.dbusmenu` over a short-lived, sender-scoped connection, decodes a bounded tree and patches it from `LayoutUpdated`/`ItemsPropertiesUpdated`; the shared card renders separators, toggles, a chevron and an inline `‹ Back` row, and a missing/failed/empty menu falls back to one `ContextMenu`. Docs: `docs/decisions/0008-tray-dbusmenu.md` and `docs/research/dbusmenu.md`. Numbers and caveats are in `PROGRESS.md`.
 3. **10.2 Audio card.** Done: a 440 px main page with two equal square output/input device boxes side by side, the separate full-width square app box below with a 10 px bar-side inset after it, output/input device pickers, per-app playback levels and mute, one popup at a time and no timer. The same 10 px bar-side band now applies to every card; the shared rule is in AGENTS.md. See `docs/decisions/0009-volume-menu.md`.
@@ -149,7 +150,7 @@ Completed: `internal/tray/dbusmenu.go` reads an item's `com.canonical.dbusmenu` 
 7. **10.13 Bluetooth.** Done on `phase-10.13-bluetooth`: the glyph module, the flat card, the scan ownership and the card-scoped agent are described in the Phase 10.13 section below, with the final card in `AGENTS.md` and the numbers in `PROGRESS.md`.
 8. **10.9 Clock calendar.** An in-bar card opened from the module: a month grid with a weekday header, a today block and previous/next month. Tide has no note editing, so there are none. Use the palette in `AGENTS.md` ("Menu card"): dark neutral, no blue tint, no Material elevation or ripple. Reference: `docs/research/phase-10-menu-references.md`. CPU, memory and disk menus are not planned; the bar values are enough.
 9. **10.10 Remaining owner picks.** Nix update detail, clock/timezone, or anything else the owner names. Completed 2026-11-18 on `feature/wifi-flat-card-refresh`: the Wi-Fi card is flat after the Bluetooth card (no pinned block or second line, 42 px rows, header refresh, current-row power/trash), `WiFiSnapshot.Scanning` follows NetworkManager's `LastScan` with a 5 s fallback and no closed-card timer, and `internal/wl/surface.go` `Hide` clears `configured` on unmap so a snapshot between Show and the fresh configure cannot attach a buffer early, fixing the fatal `must ack the initial configure before attaching buffer` after repeated card cycles. Wi-Fi detail is therefore done; nix detail and clock/timezone stay open.
-10. **10.11 Workspace active-highlight polish (completed, kept).** Explored against `docs/decisions/0006-workspace-highlight-motion.md`. The owner reviewed the fade, the hairline tick, the 14×18 pill and the stretchy travel blob, rejected all four, and kept the original look: a full-height 16×28 `#333333` active block with an `#a0a0a0` label and `#505050` inactive labels. The blob smeared two numerals, and the static block is the better resting look. No motion ships; no workspace code or ledger row was added. PR #44 is closed unmerged. **Next: 14 text toggle.**
+10. **10.11 Workspace active-highlight polish (completed, kept).** Explored against `docs/decisions/0006-workspace-highlight-motion.md`. The owner reviewed the fade, the hairline tick, the 14×18 pill and the stretchy travel blob, rejected all four, and kept the original look: a full-height 16×28 `#333333` active block with an `#a0a0a0` label and `#505050` inactive labels. The blob smeared two numerals, and the static block is the better resting look. No motion ships; no workspace code or ledger row was added. PR #44 is closed unmerged. **Next: 10.9 clock calendar.**
 11. For each menu: implement, then measure CPU while it animates against the spike baseline, then the common gate.
 12. Keep the idle cost unchanged. An open menu is allowed to cost CPU, a closed one is not.
 
@@ -249,7 +250,7 @@ a scan that was not observed live. Common gate.
 
 Add the optional AI usage module designed in
 `docs/decisions/0003-ai-usage-bar.md`, using the verified research in
-`docs/research/ai-usage-bar.md`. This lands after 14 and 10.9, stays above
+`docs/research/ai-usage-bar.md`. This lands after 10.9, stays above
 the OSD (10.12), and comes before the wallpaper picker and layout editor so the
 editor can include the module and preserve its setting; GitHub notifications
 (11.5) follows it directly.
@@ -448,35 +449,48 @@ GitHub notifications modules in the panel and the default right chain. GitHub
 notifications adds no settings key of its own. Do not change the existing
 press-only module actions or the bar drag. Common gate.
 
-## Phase 14: Text toggle (next, after 10.11 was kept)
+## Phase 14: Text toggle (done 2026-11-27)
 
-Icons are already the default: `internal/modules` draws the six glyphs and the
-three values, with the existing text label as the missing-glyph fallback. Follow
-`docs/decisions/0005-icon-text-toggle.md` for the hit boxes and failure rules;
-that record's text default is superseded.
+Completed on `phase-14-text-toggle` on 2026-11-27; the PR opens after the gate.
+The final scope is eight modules, wider than this prompt's original six: cpu,
+memory, disk, bluetooth, wifi, volume, battery and nix. Icons remain the default
+(the seven icon modules plus the nix `❄` glyph), and
+`docs/decisions/0005-icon-text-toggle.md` now carries a 2026-11-27 implementation
+note that records the widened scope.
 
-Middle-click only inside the cpu, memory, disk, wifi, volume and battery module
-boxes returns that module to its existing text label; a second middle-click
-returns it to the icon. No other module gains middle-click, and the empty
-background keeps its Phase 12 wallpaper trigger. Add six separate per-module hit
-boxes so the trigger cannot leak into the rest of the right chain.
+Trigger and routing: middle-click on press only inside those eight module boxes
+returns that module to its text label, and a second middle-click returns the
+icon. No other module gains middle-click; workspaces, media, recording, clock,
+tray and AI usage are unchanged, and the empty background keeps its Phase 12
+wallpaper trigger. cpu, memory, disk, bluetooth and nix gained the separate hit
+boxes they did not have; all eight sit inside the no-drag chain. Bluetooth
+left-click still opens its card, nix left and right stay actionless, and
+left-click, right-click, wheel, the volume 5 % step and the bar drag keep their
+existing behaviour. Every output shares the text state.
 
-The glyphs are live through the existing CaskaydiaCove Nerd Font icon face at
-13 px with ink-based gaps: cpu `U+F061A` + value, memory `U+F035B` + value,
-disk `U+F01BC` + value; wifi uses Omarchy's MDI five-step
-`U+F092F`/`U+F091F`/`U+F0922`/`U+F0925`/`U+F0928` at 60/50/40/15, restricted
-`U+F0929` and off `U+F092E`; volume uses FA `U+F026`/`U+F027`/`U+F028` at
-0-32/33-65/66-100 with mute `U+F075F`; battery uses Omarchy's ten-step
-`U+F007A`-`U+F0082`/`U+F0079` and charging array, with `floor(percentage/10)`
-and full `U+F0085`. Wi-Fi, volume and battery draw no number. Every codepoint
-is verified in the installed font. The 4 px value gap, 14 px module gap and
-shared 12 px value baseline are already pinned by tests.
+Labels: `cpu 11%`, `mem 5.6gb`, `disk 55%`, `wifi <ssid>` / `eth <ifname>` /
+`wifi --`, `vol 85%` / `vol muted` / `vol --`, `bat 79%` / `bat --`,
+`bt <kind>` (`bt buds`, `bt phones`, `bt speaker`, `bt pad`, `bt kb`,
+`bt mouse`, `bt phone`, `bt pc`, plain `bt` when off, none or unknown, `bt N` for multiple
+connected) and `nix 8d` / `nix ?` with the existing ok/warning/critical colours.
+Bluetooth full names and battery stay card-only. Icon mode and the missing-glyph
+fallback are unchanged.
 
-Persist the text state as `settings.textModules` in the same `layout.json`,
-default `[]` = icons, and preserve `settings.aiProvider`. Do not add a second
-config file. Left-click, right-click, wheel, the volume 5 % step and the bar drag
-keep their existing behaviour. Tests cover the six boxes, six-module isolation,
-icon and text widths, persistence and reload. Common gate.
+Persistence: `settings.textModules` in the same `layout.json` in canonical order
+(cpu, memory, disk, wifi, volume, battery, bluetooth, nix); absent or `[]` =
+icons, unknown ids dropped, and `settings.mediaPlayer` and unknown keys
+preserved. A package-level settings mutex prevents lost updates between the media
+and text writers, and writes are temp+rename off the dispatch with a sequence
+guard so a rapid double-click cannot leave an older state on disk. No second
+config file.
+
+Live: all eight modules toggled and restored, the Bluetooth card still opened and
+closed, and `layout.json` kept `mediaPlayer` and wrote the eight canonical ids;
+screenshot `docs/reference/phase14-text-all.png`. `go test ./...` and
+`go test -race ./...` pass. Idle: 23,308 → 23,744 kB (23.19 MB), 0.30 % CPU, 18
+ticks, 1,446 context switches, 15 threads, an 11,674,568 B binary and a 166.9 ms
+first frame (two earlier samples 23.1-23.4 MB, 0.33-0.42 %, 20-25 ticks on a busy
+machine). Next: **10.9 clock calendar**.
 
 ## Phase 15: Publish prep (only if the owner asks)
 

@@ -1,0 +1,85 @@
+package bar
+
+import (
+	"testing"
+
+	"github.com/vyrx-dev/obar/internal/niri"
+	"github.com/vyrx-dev/obar/internal/render"
+	"github.com/vyrx-dev/obar/internal/theme"
+)
+
+func barTestFaces(t *testing.T) *render.FaceSet {
+	t.Helper()
+	primary, err := render.LoadFace(theme.WorkspaceFontPattern, float64(theme.FontSize))
+	if err != nil {
+		t.Skipf("font unavailable: %v", err)
+	}
+	bold, err := render.LoadFace(theme.ModuleFontPattern, float64(theme.FontSize))
+	if err != nil {
+		t.Skipf("font unavailable: %v", err)
+	}
+	fallback, err := render.LoadFace(theme.NerdFontPattern, float64(theme.FontSize))
+	if err != nil {
+		t.Skipf("icon font unavailable: %v", err)
+	}
+	icon, err := render.LoadFace(theme.NerdFontPattern, float64(theme.ModuleIconSize))
+	if err != nil {
+		t.Skipf("icon font unavailable: %v", err)
+	}
+	return &render.FaceSet{Primary: primary, Bold: bold, Fallback: fallback, Icon: icon}
+}
+
+// drawModuleBoxes runs the real draw path with no clients, so every label is a
+// placeholder, and returns each module box's logical width.
+func drawModuleBoxes(t *testing.T, textIDs []string) map[string]int32 {
+	t.Helper()
+	b := &Bar{scale: 1, faces: barTestFaces(t), niri: &niri.Client{}}
+	b.SetTextModules(textIDs)
+	width := int32(1920)
+	height := int32(theme.BarHeight)
+	pixels := make([]byte, width*height*4)
+	b.draw(pixels, width, height, width*4, 1)
+
+	boxes := map[string]int64{
+		"nix":     b.nixBox.Load(),
+		"cpu":     b.cpuBox.Load(),
+		"memory":  b.memoryBox.Load(),
+		"disk":    b.diskBox.Load(),
+		"wifi":    b.wifiBox.Load(),
+		"volume":  b.volumeBox.Load(),
+		"battery": b.batteryBox.Load(),
+	}
+	widths := make(map[string]int32, len(boxes))
+	for name, packed := range boxes {
+		left, right := unpackBox(packed)
+		if right <= left {
+			t.Fatalf("%s box is empty: %d..%d", name, left, right)
+		}
+		widths[name] = right - left
+	}
+
+	// Every box is the draw return plus the shared 6 px left / 8 px right
+	// padding. Adjacent boxes touch, so the drawn labels keep the 14 px gap.
+	chain := []string{"nix", "cpu", "memory", "disk", "wifi", "volume", "battery"}
+	for i := 0; i < len(chain)-1; i++ {
+		_, right := unpackBox(boxes[chain[i]])
+		nextLeft, _ := unpackBox(boxes[chain[i+1]])
+		if right != nextLeft {
+			t.Fatalf("%s box right edge %d does not meet %s left edge %d", chain[i], right, chain[i+1], nextLeft)
+		}
+		if gap := nextLeft + 6 - (right - 8); gap != theme.ModuleTextGap {
+			t.Fatalf("%s to %s label gap = %d, want %d", chain[i], chain[i+1], gap, theme.ModuleTextGap)
+		}
+	}
+	return widths
+}
+
+func TestDrawDerivesTheModuleBoxes(t *testing.T) {
+	iconWidths := drawModuleBoxes(t, nil)
+	textWidths := drawModuleBoxes(t, []string{"cpu", "memory", "disk", "wifi", "volume", "battery", "bluetooth", "nix"})
+	for _, name := range []string{"cpu", "memory", "disk"} {
+		if textWidths[name] <= iconWidths[name] {
+			t.Fatalf("%s text width %d is not wider than its icon width %d", name, textWidths[name], iconWidths[name])
+		}
+	}
+}

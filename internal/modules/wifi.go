@@ -7,15 +7,16 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// DrawWiFi draws Omarchy's MDI Wi-Fi glyph to the left of the volume module and
-// returns the text's left and right edges. The five-step array and cut-offs
-// come from Omarchy's network panel (shell/plugins/panels/network/Model.js,
-// lines 24-28 and 68-71); the off glyph F092E is the `format-disconnected`
-// value in config/waybar/config.jsonc at c0e099fed, line 88. No SSID and no
-// number are drawn; ethernet keeps its text label.
-func DrawWiFi(canvas *render.Canvas, faces *render.FaceSet, scale, volumeLeft int32, label string, strength uint8, hasStrength, disconnected, wireless bool, connectivity uint32) (int32, int32) {
+// DrawWiFi draws Omarchy's MDI Wi-Fi glyph, or the existing text label in text
+// mode, to the left of the volume module and returns the text's left and right
+// edges. The five-step array and cut-offs come from Omarchy's network panel
+// (shell/plugins/panels/network/Model.js, lines 24-28 and 68-71); the off glyph
+// F092E is the `format-disconnected` value in config/waybar/config.jsonc at
+// c0e099fed, line 88. No SSID and no number are drawn in icon mode; ethernet
+// always keeps its text label.
+func DrawWiFi(canvas *render.Canvas, faces *render.FaceSet, scale, volumeLeft int32, label string, strength uint8, hasStrength, disconnected, wireless bool, connectivity uint32, mode Mode) (int32, int32) {
 	foreground := wifiForeground(disconnected)
-	if wireless {
+	if mode != ModeText && wireless {
 		icon := wifiIconFor(strength, hasStrength, disconnected, connectivity)
 		if hasModuleIcon(faces, icon) {
 			return drawRightAlignedIconModule(canvas, faces, scale, volumeLeft, icon, "", foreground)

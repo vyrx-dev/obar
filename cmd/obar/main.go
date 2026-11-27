@@ -311,10 +311,17 @@ func main() {
 	defer bluetoothClient.Close()
 	mediaClient := mpris.New()
 	defer mediaClient.Close()
+	textState := newTextModuleState(nil)
+	textSaves := newTextSaveSequencer(settings.SaveTextModules, func(err error) {
+		log.Printf("obar: text module setting: %v", err)
+	})
 	if values, err := settings.Load(); err != nil {
-		log.Printf("obar: media player setting: %v", err)
-	} else if values.MediaPlayer != "" {
-		mediaClient.Select(values.MediaPlayer)
+		log.Printf("obar: settings: %v", err)
+	} else {
+		if values.MediaPlayer != "" {
+			mediaClient.Select(values.MediaPlayer)
+		}
+		textState = newTextModuleState(values.TextModules)
 	}
 	trayClient := tray.New(*trayShowPassive)
 	defer trayClient.Close()
@@ -338,17 +345,17 @@ func main() {
 	volumeMenus := make(map[*bar.Bar]*menu.Menu)
 	mediaMenus := make(map[*bar.Bar]*menu.Menu)
 
-	type clickTarget int
-	const (
-		targetElsewhere clickTarget = iota
-		targetBattery
-		targetVolume
-		targetBluetooth
-		targetWiFi
-		targetRecording
-		targetTray
-		targetMedia
-	)
+	// The toggle updates every output immediately and persists off the dispatch
+	// path. A failed write keeps the in-memory state and logs once.
+	toggleTextModule := func(id string) {
+		ids := textState.toggle(id)
+		for _, b := range bars {
+			b.SetTextModules(ids)
+			b.Invalidate()
+		}
+		textSaves.persist(ids)
+	}
+
 	type pointerKind int
 	const (
 		pointerPress pointerKind = iota
@@ -1576,19 +1583,21 @@ func main() {
 			})
 		}
 		b, err := bar.New(client, output, info, barPlacement, faces, bar.Clients{
-			Niri:      niriClient,
-			Battery:   batteryClient,
-			Audio:     audioClient,
-			Nix:       nixClient,
-			System:    systemClient,
-			Network:   networkClient,
-			Bluetooth: bluetoothClient,
-			Media:     mediaClient,
-			Tray:      trayClient,
+			Niri:          niriClient,
+			Battery:       batteryClient,
+			Audio:         audioClient,
+			Nix:           nixClient,
+			System:        systemClient,
+			Network:       networkClient,
+			Bluetooth:     bluetoothClient,
+			BluetoothText: bluetoothTextLabel,
+			Media:         mediaClient,
+			Tray:          trayClient,
 		}, onFirstFrame)
 		if err != nil {
 			return fmt.Errorf("bar for output %q: %w", info.DisplayName, err)
 		}
+		b.SetTextModules(textState.list())
 		surface := b.LayerSurface().Surface()
 		if pointer != nil {
 			pointer.OnPointer(surface, wl.PointerHandlers{
@@ -1607,6 +1616,14 @@ func main() {
 						target = targetBluetooth
 					case b.WiFiContains(x, y):
 						target = targetWiFi
+					case b.NixContains(x, y):
+						target = targetNix
+					case b.CPUContains(x, y):
+						target = targetCPU
+					case b.MemoryContains(x, y):
+						target = targetMemory
+					case b.DiskContains(x, y):
+						target = targetDisk
 					case b.MediaContains(x, y):
 						target = targetMedia
 					}
@@ -2121,6 +2138,10 @@ func main() {
 						continue
 					}
 					drag.Cancel()
+				}
+				if id, ok := textToggleTarget(event.target, event.button); ok {
+					toggleTextModule(id)
+					continue
 				}
 				switch event.target {
 				case targetTray:

@@ -8,10 +8,13 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// DrawCPU draws the CPU glyph and percentage to the left of the memory module
-// and returns the text's left and right edges.
-func DrawCPU(canvas *render.Canvas, faces *render.FaceSet, scale, memoryLeft int32, usage int, ok bool) (int32, int32) {
+// DrawCPU draws the CPU glyph and percentage, or its text label in text mode,
+// to the left of the memory module and returns the text's left and right edges.
+func DrawCPU(canvas *render.Canvas, faces *render.FaceSet, scale, memoryLeft int32, usage int, ok bool, mode Mode) (int32, int32) {
 	foreground := cpuForeground(usage, ok)
+	if mode == ModeText {
+		return drawRightAlignedModule(canvas, faces, scale, memoryLeft, cpuLabel(usage, ok), foreground)
+	}
 	if hasModuleIcon(faces, cpuIcon) {
 		return drawRightAlignedIconModule(canvas, faces, scale, memoryLeft, cpuIcon, cpuValue(usage, ok), foreground)
 	}

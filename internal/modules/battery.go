@@ -1,6 +1,8 @@
 package modules
 
 import (
+	"fmt"
+
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 )
@@ -29,17 +31,21 @@ const (
 // batteryAlertPercent keeps the owner's danger threshold.
 const batteryAlertPercent = 10
 
-// DrawBattery draws Omarchy's vertical battery glyph to the left of the clock
-// and returns the text's left and right edges. The ten-step array follows
-// floor(percentage/10), charging swaps in the matching charging array, and a
-// fully charged battery uses F0085. No number is drawn.
-func DrawBattery(canvas *render.Canvas, faces *render.FaceSet, scale, clockX int32, percentage int, state uint32, ok bool) (int32, int32) {
+// DrawBattery draws Omarchy's vertical battery glyph, or the existing text
+// label in text mode, to the left of the clock and returns the text's left and
+// right edges. The ten-step array follows floor(percentage/10), charging swaps
+// in the matching charging array, and a fully charged battery uses F0085. No
+// number is drawn in icon mode.
+func DrawBattery(canvas *render.Canvas, faces *render.FaceSet, scale, clockX int32, percentage int, state uint32, ok bool, mode Mode) (int32, int32) {
 	foreground := theme.BatteryForeground
 	if state == upowerCharging {
 		foreground = theme.BatteryChargingForeground
 	}
 	if ok && percentage <= batteryAlertPercent {
 		foreground = theme.BatteryCriticalForeground
+	}
+	if mode == ModeText {
+		return drawRightAlignedModule(canvas, faces, scale, clockX, batteryLabel(percentage, ok), foreground)
 	}
 	if !ok {
 		return drawRightAlignedModule(canvas, faces, scale, clockX, "bat --", foreground)
@@ -49,6 +55,13 @@ func DrawBattery(canvas *render.Canvas, faces *render.FaceSet, scale, clockX int
 		return drawRightAlignedIconModule(canvas, faces, scale, clockX, icon, "", foreground)
 	}
 	return drawRightAlignedModule(canvas, faces, scale, clockX, "bat --", foreground)
+}
+
+func batteryLabel(percentage int, ok bool) string {
+	if !ok {
+		return "bat --"
+	}
+	return fmt.Sprintf("bat %d%%", percentage)
 }
 
 // batteryIconFor copies Omarchy's index: floor(percentage * 10) over a 0-1

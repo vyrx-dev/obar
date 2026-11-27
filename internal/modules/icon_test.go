@@ -167,26 +167,26 @@ func TestIconModuleWidthAndGap(t *testing.T) {
 
 	t.Run("cpu icon and value", func(t *testing.T) {
 		canvas := newIconCanvas()
-		left, right := DrawCPU(canvas, faces, 1, nextLeft, 12, true)
+		left, right := DrawCPU(canvas, faces, 1, nextLeft, 12, true, ModeIcon)
 		wantWidth := iconInkWidth(t, faces, cpuIcon) + iconValueGap + int32(faces.MeasureStringBold("12%"))
 		assertBox(t, "cpu", left, right, wantWidth)
 	})
 
 	t.Run("wifi icon only", func(t *testing.T) {
 		canvas := newIconCanvas()
-		left, right := DrawWiFi(canvas, faces, 1, nextLeft, "wifi home", 76, true, false, true, 4)
+		left, right := DrawWiFi(canvas, faces, 1, nextLeft, "wifi home", 76, true, false, true, 4, ModeIcon)
 		assertBox(t, "wifi", left, right, iconInkWidth(t, faces, wifiStrength4))
 	})
 
 	t.Run("volume icon only", func(t *testing.T) {
 		canvas := newIconCanvas()
-		left, right := DrawVolume(canvas, faces, 1, nextLeft, 85, false, true)
+		left, right := DrawVolume(canvas, faces, 1, nextLeft, 85, false, true, ModeIcon)
 		assertBox(t, "volume", left, right, iconInkWidth(t, faces, volumeHighIcon))
 	})
 
 	t.Run("battery icon only", func(t *testing.T) {
 		canvas := newIconCanvas()
-		left, right := DrawBattery(canvas, faces, 1, nextLeft, 79, 2, true)
+		left, right := DrawBattery(canvas, faces, 1, nextLeft, 79, 2, true, ModeIcon)
 		assertBox(t, "battery", left, right, iconInkWidth(t, faces, batteryIconFor(79, 2)))
 	})
 }
@@ -194,7 +194,7 @@ func TestIconModuleWidthAndGap(t *testing.T) {
 func TestIconAndValueShareABaseline(t *testing.T) {
 	faces := iconFaces(t)
 	canvas := newIconCanvas()
-	left, _ := DrawCPU(canvas, faces, 1, 1900, 12, true)
+	left, _ := DrawCPU(canvas, faces, 1, 1900, 12, true, ModeIcon)
 	iconWidth := iconInkWidth(t, faces, cpuIcon)
 
 	iconMinX, iconMinY, iconMaxX, iconMaxY, ok := inkBounds(canvas, left, left+iconWidth)
@@ -254,7 +254,7 @@ func TestWiFiStateGlyphs(t *testing.T) {
 	for _, tt := range tests {
 		canvas := newIconCanvas()
 		left, right := DrawWiFi(canvas, faces, 1, 1900, "wifi home", tt.strength, tt.hasStrength,
-			tt.disconnected, true, tt.connectivity)
+			tt.disconnected, true, tt.connectivity, ModeIcon)
 		wantWidth := iconInkWidth(t, faces, tt.want)
 		if width := right - left; width != wantWidth {
 			t.Fatalf("%s: wifi width = %d, want %d", tt.name, width, wantWidth)
@@ -302,7 +302,7 @@ func TestVolumeStateGlyphs(t *testing.T) {
 			continue
 		}
 		canvas := newIconCanvas()
-		left, right := DrawVolume(canvas, faces, 1, 1900, tt.percentage, tt.muted, true)
+		left, right := DrawVolume(canvas, faces, 1, 1900, tt.percentage, tt.muted, true, ModeIcon)
 		wantWidth := iconInkWidth(t, faces, tt.want)
 		if width := right - left; width != wantWidth {
 			t.Fatalf("%s: volume width = %d, want %d", tt.name, width, wantWidth)
@@ -317,7 +317,7 @@ func TestVolumeStateGlyphs(t *testing.T) {
 	}
 
 	unknown := newIconCanvas()
-	left, right := DrawVolume(unknown, faces, 1, 1900, 0, false, false)
+	left, right := DrawVolume(unknown, faces, 1, 1900, 0, false, false, ModeIcon)
 	wantWidth := int32(faces.MeasureStringBold("vol --"))
 	if width := right - left; width != wantWidth {
 		t.Fatalf("unknown volume width = %d, want text placeholder width %d", width, wantWidth)
@@ -353,7 +353,7 @@ func TestBatteryIconMapping(t *testing.T) {
 	faces := iconFaces(t)
 	for _, tt := range tests[:len(tests)-1] {
 		canvas := newIconCanvas()
-		left, right := DrawBattery(canvas, faces, 1, 1900, tt.percentage, tt.state, true)
+		left, right := DrawBattery(canvas, faces, 1, 1900, tt.percentage, tt.state, true, ModeIcon)
 		wantWidth := iconInkWidth(t, faces, tt.want)
 		if width := right - left; width != wantWidth {
 			t.Fatalf("%s: battery width = %d, want %d", tt.name, width, wantWidth)
@@ -369,7 +369,7 @@ func TestBatteryTenStepDistinctness(t *testing.T) {
 	seen := map[[32]byte]int{}
 	for i := range batteryIcons {
 		canvas := newIconCanvas()
-		DrawBattery(canvas, faces, 1, 1900, i*10, 2, true)
+		DrawBattery(canvas, faces, 1, 1900, i*10, 2, true, ModeIcon)
 		hash := sha256.Sum256(canvas.Pix)
 		seen[hash]++
 	}
@@ -383,25 +383,25 @@ func TestBatteryColours(t *testing.T) {
 	faces := iconFaces(t)
 
 	alert := newIconCanvas()
-	alertLeft, alertRight := DrawBattery(alert, faces, 1, 1900, batteryAlertPercent, 2, true)
+	alertLeft, alertRight := DrawBattery(alert, faces, 1, 1900, batteryAlertPercent, 2, true, ModeIcon)
 	if !hasInkColor(alert, alertLeft, alertRight, theme.BatteryCriticalForeground) {
 		t.Fatal("battery at the alert threshold did not use the danger colour")
 	}
 
 	above := newIconCanvas()
-	aboveLeft, aboveRight := DrawBattery(above, faces, 1, 1900, batteryAlertPercent+1, 2, true)
+	aboveLeft, aboveRight := DrawBattery(above, faces, 1, 1900, batteryAlertPercent+1, 2, true, ModeIcon)
 	if !hasInkColor(above, aboveLeft, aboveRight, theme.BatteryForeground) {
 		t.Fatal("battery above the alert threshold did not use the normal colour")
 	}
 
 	charging := newIconCanvas()
-	chargingLeft, chargingRight := DrawBattery(charging, faces, 1, 1900, 79, 1, true)
+	chargingLeft, chargingRight := DrawBattery(charging, faces, 1, 1900, 79, 1, true, ModeIcon)
 	if !hasInkColor(charging, chargingLeft, chargingRight, theme.BatteryChargingForeground) {
 		t.Fatal("charging battery did not use the charging colour")
 	}
 
 	full := newIconCanvas()
-	fullLeft, fullRight := DrawBattery(full, faces, 1, 1900, 100, 4, true)
+	fullLeft, fullRight := DrawBattery(full, faces, 1, 1900, 100, 4, true, ModeIcon)
 	if !hasInkColor(full, fullLeft, fullRight, theme.BatteryForeground) {
 		t.Fatal("fully charged battery did not use the normal colour")
 	}
@@ -410,7 +410,7 @@ func TestBatteryColours(t *testing.T) {
 func TestBatteryUnavailableUsesTheTextPlaceholder(t *testing.T) {
 	faces := iconFaces(t)
 	canvas := newIconCanvas()
-	left, right := DrawBattery(canvas, faces, 1, 1900, 0, 2, false)
+	left, right := DrawBattery(canvas, faces, 1, 1900, 0, 2, false, ModeIcon)
 	wantWidth := int32(faces.MeasureStringBold("bat --"))
 	if width := right - left; width != wantWidth {
 		t.Fatalf("unknown battery width = %d, want %d", width, wantWidth)
@@ -421,25 +421,25 @@ func TestIconModuleForegrounds(t *testing.T) {
 	faces := iconFaces(t)
 
 	critical := newIconCanvas()
-	DrawCPU(critical, faces, 1, 1900, 95, true)
+	DrawCPU(critical, faces, 1, 1900, 95, true, ModeIcon)
 	if !hasInkColor(critical, 0, critical.W, theme.CPUCriticalForeground) {
 		t.Error("critical CPU did not draw its icon and value in the critical colour")
 	}
 
 	charging := newIconCanvas()
-	DrawBattery(charging, faces, 1, 1900, 79, 1, true)
+	DrawBattery(charging, faces, 1, 1900, 79, 1, true, ModeIcon)
 	if !hasInkColor(charging, 0, charging.W, theme.BatteryChargingForeground) {
 		t.Error("charging battery did not draw in the charging colour")
 	}
 
 	disconnected := newIconCanvas()
-	DrawWiFi(disconnected, faces, 1, 1900, "wifi --", 0, false, true, true, 0)
+	DrawWiFi(disconnected, faces, 1, 1900, "wifi --", 0, false, true, true, 0, ModeIcon)
 	if !hasInkColor(disconnected, 0, disconnected.W, theme.NetworkDisconnectedForeground) {
 		t.Error("disconnected Wi-Fi did not draw in the disconnected colour")
 	}
 
 	muted := newIconCanvas()
-	DrawVolume(muted, faces, 1, 1900, 85, true, true)
+	DrawVolume(muted, faces, 1, 1900, 85, true, true, ModeIcon)
 	if !hasInkColor(muted, 0, muted.W, theme.VolumeForeground) {
 		t.Error("muted volume did not keep the normal module colour")
 	}
@@ -448,7 +448,7 @@ func TestIconModuleForegrounds(t *testing.T) {
 func TestEthernetKeepsItsTextLabel(t *testing.T) {
 	faces := iconFaces(t)
 	canvas := newIconCanvas()
-	left, right := DrawWiFi(canvas, faces, 1, 1900, "eth enp5s0", 0, false, false, false, 0)
+	left, right := DrawWiFi(canvas, faces, 1, 1900, "eth enp5s0", 0, false, false, false, 0, ModeIcon)
 	wantWidth := int32(faces.MeasureStringBold("eth enp5s0"))
 	if width := right - left; width != wantWidth {
 		t.Fatalf("ethernet width = %d, want text width %d", width, wantWidth)
@@ -464,16 +464,16 @@ func TestMissingIconFallsBackToText(t *testing.T) {
 		draw      func(*render.Canvas) (int32, int32)
 	}{
 		{"cpu", "cpu 12%", func(c *render.Canvas) (int32, int32) {
-			return DrawCPU(c, textFaces, 1, 1900, 12, true)
+			return DrawCPU(c, textFaces, 1, 1900, 12, true, ModeIcon)
 		}},
 		{"wifi", "wifi home", func(c *render.Canvas) (int32, int32) {
-			return DrawWiFi(c, textFaces, 1, 1900, "wifi home", 76, true, false, true, 4)
+			return DrawWiFi(c, textFaces, 1, 1900, "wifi home", 76, true, false, true, 4, ModeIcon)
 		}},
 		{"volume", "vol --", func(c *render.Canvas) (int32, int32) {
-			return DrawVolume(c, textFaces, 1, 1900, 85, false, true)
+			return DrawVolume(c, textFaces, 1, 1900, 85, false, true, ModeIcon)
 		}},
 		{"battery", "bat --", func(c *render.Canvas) (int32, int32) {
-			return DrawBattery(c, textFaces, 1, 1900, 79, 2, true)
+			return DrawBattery(c, textFaces, 1, 1900, 79, 2, true, ModeIcon)
 		}},
 	}
 	for _, tt := range tests {
@@ -512,9 +512,9 @@ func TestValueGapsAreConsistent(t *testing.T) {
 		icon rune
 		draw func(*render.Canvas) (int32, int32)
 	}{
-		{"cpu", cpuIcon, func(c *render.Canvas) (int32, int32) { return DrawCPU(c, faces, 1, 1900, 12, true) }},
-		{"memory", memoryIcon, func(c *render.Canvas) (int32, int32) { return DrawMemory(c, faces, 1, 1900, 5.8, true) }},
-		{"disk", diskIcon, func(c *render.Canvas) (int32, int32) { return DrawDisk(c, faces, 1, 1900, 68, true) }},
+		{"cpu", cpuIcon, func(c *render.Canvas) (int32, int32) { return DrawCPU(c, faces, 1, 1900, 12, true, ModeIcon) }},
+		{"memory", memoryIcon, func(c *render.Canvas) (int32, int32) { return DrawMemory(c, faces, 1, 1900, 5.8, true, ModeIcon) }},
+		{"disk", diskIcon, func(c *render.Canvas) (int32, int32) { return DrawDisk(c, faces, 1, 1900, 68, true, ModeIcon) }},
 	}
 	for _, tt := range tests {
 		canvas := newIconCanvas()
@@ -560,22 +560,22 @@ func TestRightChainDoesNotOverlap(t *testing.T) {
 	}
 
 	draw("battery", func(c *render.Canvas, f *render.FaceSet, s, n int32) (int32, int32) {
-		return DrawBattery(c, f, s, n, 79, 2, true)
+		return DrawBattery(c, f, s, n, 79, 2, true, ModeIcon)
 	})
 	draw("volume", func(c *render.Canvas, f *render.FaceSet, s, n int32) (int32, int32) {
-		return DrawVolume(c, f, s, n, 85, false, true)
+		return DrawVolume(c, f, s, n, 85, false, true, ModeIcon)
 	})
 	draw("wifi", func(c *render.Canvas, f *render.FaceSet, s, n int32) (int32, int32) {
-		return DrawWiFi(c, f, s, n, "wifi home", 76, true, false, true, 4)
+		return DrawWiFi(c, f, s, n, "wifi home", 76, true, false, true, 4, ModeIcon)
 	})
 	draw("disk", func(c *render.Canvas, f *render.FaceSet, s, n int32) (int32, int32) {
-		return DrawDisk(c, f, s, n, 67, true)
+		return DrawDisk(c, f, s, n, 67, true, ModeIcon)
 	})
 	draw("memory", func(c *render.Canvas, f *render.FaceSet, s, n int32) (int32, int32) {
-		return DrawMemory(c, f, s, n, 5.8, true)
+		return DrawMemory(c, f, s, n, 5.8, true, ModeIcon)
 	})
 	draw("cpu", func(c *render.Canvas, f *render.FaceSet, s, n int32) (int32, int32) {
-		return DrawCPU(c, f, s, n, 12, true)
+		return DrawCPU(c, f, s, n, 12, true, ModeIcon)
 	})
 
 	if chainWidth := 1900 - nextLeft; chainWidth > 900 {

@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| Status | Superseded in part, 2026-11-12: icons are the default; Phase 14 is now the text toggle |
+| Status | Implemented 2026-11-27: icons are the default and eight modules toggle to text |
 | Date | 2026-11-09 |
-| Phase | 14, after the module layout editor in Phase 13; the final feature |
+| Phase | 14, implemented 2026-11-27 before 10.9 and the Phase 13 layout editor |
 | Inputs | Owner request (2026-11-09), `docs/research/phase-12-14-references.md`, `AGENTS.md` Layout and Conventions, `docs/decisions/0002-module-layout-editor.md`, `docs/decisions/0004-wallpaper-picker.md` |
 
 ## Context
@@ -22,9 +22,12 @@ The owner made the scope explicit:
 - a second middle-click returns it to text;
 - the feature is the very last one, after the module layout editor.
 
-The feature is designed only. This decision records the six modules, the glyphs,
-the trigger, the persistence and the interactions that must not change. No code
-exists for it yet.
+The shipped scope widened to eight modules on 2026-11-27 and the phase now lands
+before 10.9 and the layout editor; see the implementation note below.
+
+The feature was designed only at this point. This section records the 2026-11-09
+proposal; the implementation note below and the Decision section carry the
+shipped scope.
 
 ## Superseding change, 2026-11-12
 
@@ -33,46 +36,85 @@ glyph plus their value, and wifi, volume and battery draw only a state glyph
 with no number. `internal/modules` is the implementation. Text is no longer the
 default; it is the per-module fallback and the Phase 14 toggle state. The state
 key becomes `settings.textModules`, default `[]` = icons, listing the modules
-that show their text label. Everything else in this record (the six modules,
-middle-click on press, the separate hit boxes, no change to left-click,
-right-click, wheel or the bar drag, and the failure rules) still applies with
-"text" and "icon" swapped. The Wi-Fi/volume/battery codepoint families are
+that show their text label. Everything else in this record (the original six
+modules, the intermediate six-module scope, middle-click on press, the separate
+hit boxes, no change to left-click, right-click, wheel or the bar drag, and the
+failure rules) still applies with "text" and "icon" swapped. The 2026-11-27 note
+widens the scope to eight modules. The Wi-Fi/volume/battery codepoint families are
 recorded in `AGENTS.md` and `PROGRESS.md`; the earlier fixed-glyph list in this
 record is superseded.
 
+## Implementation note, 2026-11-27
+
+Phase 14 landed on `phase-14-text-toggle`. The final scope is eight modules, not
+the six in this record: cpu, memory, disk, bluetooth, wifi, volume, battery and
+nix. Bluetooth and nix already had short text labels as their missing-glyph
+fallback, so they were included rather than left as the only two modules with a
+text form and no toggle.
+
+Labels: `cpu 11%`, `mem 5.6gb`, `disk 55%`, `wifi <ssid>` / `eth <ifname>` /
+`wifi --`, `vol 85%` / `vol muted` / `vol --`, `bat 79%` / `bat --`,
+`bt <kind>` (`bt buds`, `bt phones`, `bt speaker`, `bt pad`, `bt kb`,
+`bt mouse`, `bt phone`, `bt pc`, plain `bt` when off, none or unknown, `bt N` for multiple
+connected) and `nix 8d` / `nix ?` in the existing ok/warning/critical colours.
+Bluetooth full names and battery stay card-only. Icons remain the default for the
+seven icon modules and nix keeps its `❄` glyph; the missing-glyph fallback is
+unchanged.
+
+Persistence is `settings.textModules` in the same `layout.json`, in canonical
+order (cpu, memory, disk, wifi, volume, battery, bluetooth, nix). Absent or `[]`
+means icons, unknown ids are dropped, and `settings.mediaPlayer` and unknown keys
+are preserved. One package-level settings mutex prevents lost updates between the
+media and text writers, and writes are temp+rename off the dispatch with a
+sequence guard so a rapid double-click cannot leave an older list on disk. The
+empty list is omitted from the file; absent and `[]` read the same.
+
+Middle-click on press only, inside those eight boxes and nowhere else: workspaces,
+media, recording, clock, tray and AI usage gain no middle-click, and the empty
+background keeps the Phase 12 wallpaper trigger. Bluetooth left-click still opens
+its card and nix left/right stay actionless; left-click, right-click, wheel and
+the bar drag keep their existing behaviour. Every output shares the state.
+
+This resolves the open questions above: every codepoint was verified, a hidden
+module keeps its id, the chain reflows when a label changes width, the Wi-Fi icon
+replaces the SSID while text mode restores `wifi <ssid>`, and muted text stays
+`vol muted` with no separate colour.
+
 ## Decision
 
-Add a per-module text mode for exactly six modules whose default is the icon.
-Middle-click on press, inside that module's own hit box, swaps the module
-between its icon and its existing text label. The state is stored as
-`settings.textModules` in the same `layout.json` as the Phase 13 layout, so it
-survives a restart and a layout rewrite. Icons are the default.
+Add a per-module text mode for the toggle modules (six in the original decision,
+eight shipped: cpu, memory, disk, bluetooth, wifi, volume, battery and nix) whose
+default is the icon. Middle-click on press, inside that module's own hit box,
+swaps the module between its icon and its existing text label. The state is
+stored as `settings.textModules` in the same `layout.json` as the Phase 13
+layout, so it survives a restart and a layout rewrite. Icons are the default.
 
 The mode swaps only the drawn content of that module. Section, order, colour,
 font size and module action stay the same.
 
-## The six modules
+## The eight modules
 
 | Module | Layout id | Text today | Icon | Codepoint |
 |---|---|---|---|---|
 | CPU | `cpu` | `cpu 11%` | chip / memory chip | `U+F061A` |
 | Memory | `memory` | `mem 5.6gb` | memory | `U+F035B` |
-| Disk | `disk` | `disk 55%` | database | `U+F1C0` |
-| Wi-Fi | `wifi` | `wifi <ssid>` | wifi | `U+F1EB` |
-| Volume | `volume` | `vol 70%`, `vol muted` | volume high / mute | `U+F057E` / `U+F075F` |
-| Battery | `battery` | `bat 80%` | battery / charging | `U+F244` / `U+F0E7` |
+| Disk | `disk` | `disk 55%` | database | `U+F01BC` |
+| Wi-Fi | `wifi` | `wifi <ssid>`, `eth <ifname>`, `wifi --` | five-step strength array / restricted / off | `U+F092F` / `U+F091F` / `U+F0922` / `U+F0925` / `U+F0928` / `U+F0929` / `U+F092E` |
+| Volume | `volume` | `vol 85%`, `vol muted`, `vol --` | low / medium / high / mute | `U+F026` / `U+F027` / `U+F028` / `U+F075F` |
+| Battery | `battery` | `bat 79%`, `bat --` | ten-step vertical array / charging | `U+F007A`-`U+F0082` / `U+F0079` / `U+F0085` / charging array |
+| Bluetooth | `bluetooth` | `bt <kind>` | off / on / connected | `U+F00B2` / `U+F00AF` / `U+F00B1` |
+| Nix update | `nix` | `nix 8d`, `nix ?` | Nix logo | `U+F2DC` |
 
 These are Nerd Font private-use codepoints, chosen because the existing
 CaskaydiaCove fallback already draws `❄` and the recording glyph. Tide's
-`IslandSystemState.qml` uses the same family of glyphs: `U+F035B` for memory,
-`U+F061A` for cpu, `U+F1C0` for storage, `U+F244` for battery, `U+F0E7` for
-charging, `U+F057E` / `U+F075F` for volume and mute, and `U+F1EB` for wifi.
-Noctalia's Tabler alternatives exist, but using them would add a second icon font
-or rasterised assets; this feature adds neither.
+`IslandSystemState.qml` uses the same family of glyphs; the table above is the
+live set, and the earlier `U+F1C0`/`U+F1EB`/`U+F057E`/`U+F244` values are
+superseded. Noctalia's Tabler alternatives exist, but using them would add a
+second icon font or rasterised assets; this feature adds neither.
 
-Charging draws the flash glyph `U+F0E7`, matching Tide's charging symbol; the
-battery glyph itself stays `U+F244` whether the battery is charging or not, and
-the charging colour continues to follow the existing `#8fa3ad` rule.
+Charging uses the charging array and keeps the existing `#8fa3ad` rule; the
+ten-step vertical array covers the resting levels, so there is no separate flash
+glyph.
 
 Every codepoint must be checked in the installed CaskaydiaCove Nerd Font before
 implementation. If a glyph is missing, the phase stops and asks the owner rather
@@ -99,11 +141,11 @@ The text mode stays exactly as it is today, including `wifi <ssid>`, `vol muted`
 
 ## Trigger
 
-Middle-click on press only, inside the six module boxes. The bar already acts on
+Middle-click on press only, inside the eight module boxes. The bar already acts on
 press for the battery, volume and recording modules; the icon toggle follows that
 rule and needs no release path, no long-press threshold and no timer.
 
-- Add six separate per-module hit boxes. The current `Bar` has one combined module
+- Add eight separate per-module hit boxes. The current `Bar` has one combined module
   box plus the battery, volume, recording and media boxes, so the boxes do not
   exist yet.
 - Each box covers only its own module's text or glyph plus the existing padding.
@@ -138,7 +180,7 @@ Store the text state as `settings.textModules` in
 
 - The value is an array of module ids, not positions, so a layout reorder does
   not change which modules show text.
-- Missing, empty or absent means icon mode for all six modules.
+- Missing, empty or absent means icon mode for all eight modules.
 - Unknown ids are ignored on read and dropped on the next write.
 - Duplicate ids collapse to one.
 - A non-array value is ignored with one log line; the bar stays in icon mode.
@@ -167,7 +209,7 @@ selection is not persisted in v1, so it adds no settings key.
 | Middle-click on empty background | opens the Phase 12 wallpaper picker |
 | Middle-click on any other module | does nothing |
 
-The six icon hit boxes are not part of `Bar.DragAllowed`; like the rest of the
+The eight icon hit boxes are not part of `Bar.DragAllowed`; like the rest of the
 right-side chain they never start a bar drag.
 
 ## Failure and recovery
@@ -175,7 +217,7 @@ right-side chain they never start a bar drag.
 | Failure | Behaviour |
 |---|---|
 | Glyph absent from the installed font | One error row/log; that module stays in text mode. |
-| `settings.textModules` missing | All six stay in icon mode. |
+| `settings.textModules` missing | All eight stay in icon mode. |
 | Unknown id | Ignored; dropped on the next write. |
 | `settings` not an object | Treated as empty with one log line; icon mode. |
 | Write fails | Keep in-memory state, log once, retry on the next toggle. |
@@ -187,7 +229,7 @@ before; only the drawn representation changes.
 
 ## Scope boundary
 
-In scope: six module hit boxes, a middle-click toggle, one Nerd Font glyph per
+In scope: eight module hit boxes, a middle-click toggle, one Nerd Font glyph per
 module state, `settings.textModules`, and preservation of the state by the layout
 editor.
 

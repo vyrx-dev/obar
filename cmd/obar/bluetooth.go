@@ -181,6 +181,55 @@ func bluetoothDeviceRow(device bluetooth.Device, connected bool, pending map[dbu
 	return row
 }
 
+// bluetoothTextLabel is the short bar label for text mode: one connected
+// device shows its kind, several show only the count, and none or a powered-off
+// adapter shows plain `bt`. Full names and battery stay in the card.
+func bluetoothTextLabel(snapshot bluetooth.Snapshot) string {
+	if !snapshot.Powered {
+		return "bt"
+	}
+	connected := 0
+	kind := "bt"
+	for _, device := range snapshot.Devices {
+		if !device.Connected {
+			continue
+		}
+		connected++
+		kind = bluetoothTextKind(device)
+	}
+	switch {
+	case connected > 1:
+		return fmt.Sprintf("bt %d", connected)
+	case connected == 1:
+		return kind
+	default:
+		return "bt"
+	}
+}
+
+// bluetoothTextKind maps one connected device's BlueZ Icon onto its short word.
+func bluetoothTextKind(device bluetooth.Device) string {
+	switch strings.ToLower(device.Icon) {
+	case "audio-headset", "audio-earbuds":
+		return "bt buds"
+	case "audio-headphones":
+		return "bt phones"
+	case "audio-speaker", "audio-speakers", "audio-card":
+		return "bt speaker"
+	case "input-gaming":
+		return "bt pad"
+	case "input-keyboard":
+		return "bt kb"
+	case "input-mouse":
+		return "bt mouse"
+	case "phone":
+		return "bt phone"
+	case "computer":
+		return "bt pc"
+	}
+	return "bt"
+}
+
 // bluetoothKindIcon maps BlueZ's Icon string onto a verified Nerd Font glyph.
 func bluetoothKindIcon(device bluetooth.Device) rune {
 	switch device.Icon {

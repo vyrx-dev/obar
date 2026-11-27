@@ -16,15 +16,22 @@ const (
 	bluetoothConnectedIcon rune = '\U000F00B1'
 )
 
-// DrawBluetooth draws the Bluetooth state glyph immediately before the Wi-Fi
-// module and returns the text's left and right edges. A missing adapter draws
-// nothing and leaves the chain at nextLeft, so no gap is reserved. A missing
-// glyph falls back to the text label.
-func DrawBluetooth(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32, present, powered, connected bool) (int32, int32) {
+// DrawBluetooth draws the Bluetooth state glyph, or the short text label in
+// text mode, immediately before the Wi-Fi module and returns the text's left and
+// right edges. A missing adapter draws nothing and leaves the chain at nextLeft,
+// so no gap is reserved. label comes from the snapshot's kinds and connected
+// count; a missing glyph falls back to "bluetooth" only in icon mode.
+func DrawBluetooth(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32, present, powered, connected bool, label string, mode Mode) (int32, int32) {
 	if !present {
 		return nextLeft, nextLeft
 	}
 	icon, foreground := bluetoothIconFor(powered, connected)
+	if mode == ModeText {
+		if label == "" {
+			label = "bt"
+		}
+		return drawRightAlignedModule(canvas, faces, scale, nextLeft, label, foreground)
+	}
 	if hasModuleIcon(faces, icon) {
 		return drawRightAlignedIconModule(canvas, faces, scale, nextLeft, icon, "", foreground)
 	}

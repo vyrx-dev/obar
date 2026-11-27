@@ -3,23 +3,23 @@
 Execution order for the remaining work, easiest and most useful first. The phase
 numbers stay as IDs, not as the order:
 
-1. 14 Text toggle (next; 10.11 was explored and kept the original block, no motion)
-2. 10.9 Clock calendar popup
-3. 11 AI usage bar
-4. 11.5 GitHub notifications (new)
-5. 10.12 OSD overlay
-6. 10.10 Remaining owner picks
-7. 12 Wallpaper picker
-8. 13 Module layout editor (must preserve `settings.textModules` and
+1. 10.9 Clock calendar popup (next)
+2. 11 AI usage bar
+3. 11.5 GitHub notifications (new)
+4. 10.12 OSD overlay
+5. 10.10 Remaining owner picks
+6. 12 Wallpaper picker
+7. 13 Module layout editor (must preserve `settings.textModules` and
    `settings.aiProvider`)
-9. 15 Publish prep (only if the owner asks; now the last item)
+8. 15 Publish prep (only if the owner asks; now the last item)
+
+Done: 14 text toggle (2026-11-27; icons stay the default, eight modules gain
+middle-click, `settings.textModules` persists).
 
 AI usage (11) stays above the OSD (10.12), and GitHub notifications (11.5)
-sits directly after AI usage, before the OSD. The text toggle moved up because
-it is small and independent: the text labels already exist as the missing-glyph
-fallback, so it is only six hit boxes plus one settings key. It is next,
-after 10.11 was explored and kept the original block with no motion. The layout
-editor (13) now comes after it and preserves both
+sits directly after AI usage, before the OSD. 10.9 clock calendar is next after
+10.11 was explored and kept the original block with no motion and the text
+toggle landed. The layout editor (13) now comes after both and preserves
 `settings.textModules` and `settings.aiProvider` from the start; GitHub
 notifications (11.5) needs no settings key. Publish prep (15) is last.
 
@@ -91,28 +91,27 @@ notifications (11.5) needs no settings key. Publish prep (15) is last.
   - [ ] 12.6 Noctalia conflict: verify live whether Noctalia's `noctalia-wallpaper` layer hides or fights swaybg, then stop/disable that layer or document the required Noctalia setting; do not claim it works before the check
   - [ ] 12.7 Tests: temp-directory scan and cache tests with generated images, extension and 50 MP rejection, symlink skip, cache key and eviction; fake `swaybg` on a PATH shim for arguments and per-output restarts; no real wallpaper applied in tests and no automatic cache eviction in v1
 - [ ] 13. Module layout editor: right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user; lands after the text toggle and preserves both `settings.textModules` and `settings.aiProvider`
-- [ ] 14. Text toggle (next, after 10.11 was kept): icons are the default (PR #37); middle-click only on cpu, memory, disk, wifi, volume and battery returns that module to its existing text label; a second middle-click returns it to the icon; persisted as `settings.textModules` in `layout.json`, default `[]` = icons
-  - [x] 14.0 Icon labels: merged as PR #37; the six modules draw a 13 px glyph (cpu/memory/disk with their value) or a state array, with the text label as the missing-glyph fallback
-  - [ ] 14.1 Six hit boxes: add separate per-module boxes for cpu, memory, disk, wifi, volume and battery without changing any existing click, wheel, right-click or drag behaviour
-  - [ ] 14.2 Glyphs: already drawn through the CaskaydiaCove icon face at 13 px: cpu `U+F061A`, memory `U+F035B`, disk `U+F01BC`; wifi `U+F092F`/`U+F091F`/`U+F0922`/`U+F0925`/`U+F0928`, restricted `U+F0929`, off `U+F092E`; volume `U+F026`/`U+F027`/`U+F028`, mute `U+F075F`; battery ten-step `U+F007A`-`U+F0082`/`U+F0079` plus charging array. Verify every codepoint before changing the draw path.
-  - [ ] 14.3 Trigger: middle-click on press only, inside those six module boxes only, and nowhere else; do not add middle-click to workspaces, media, recording, nix, clock, tray or AI usage
-  - [ ] 14.4 Persistence: `settings.textModules` in the same `layout.json`, default `[]` = icons; the layout editor preserves both settings keys; no second config file
-  - [ ] 14.5 Tests: hit boxes, six-module isolation, glyph presence, text/icon width and gap, persistence and reload, and no change to left-click, right-click, wheel or bar drag
+- [x] 14. Text toggle (done 2026-11-27 on `phase-14-text-toggle`): icons remain the default (PR #37); middle-click only on cpu, memory, disk, bluetooth, wifi, volume, battery and nix returns that module to its text label, and a second middle-click returns the icon; persisted as `settings.textModules` in `layout.json`, default absent/`[]` = icons
+  - [x] 14.0 Icon labels: merged as PR #37; the seven modules draw a 13 px glyph (cpu/memory/disk with their value) or a state array, with the text label as the missing-glyph fallback
+  - [x] 14.1 Eight hit boxes: separate per-module boxes for cpu, memory, disk, bluetooth, wifi, volume, battery and nix, all inside the no-drag chain; cpu/memory/disk and bluetooth/nix gained boxes they did not have. No existing click, wheel, right-click or drag behaviour changed (2026-11-27)
+  - [x] 14.2 Glyphs: already drawn through the CaskaydiaCove icon face at 13 px: cpu `U+F061A`, memory `U+F035B`, disk `U+F01BC`; wifi `U+F092F`/`U+F091F`/`U+F0922`/`U+F0925`/`U+F0928`, restricted `U+F0929`, off `U+F092E`; volume `U+F026`/`U+F027`/`U+F028`, mute `U+F075F`; battery ten-step `U+F007A`-`U+F0082`/`U+F0079` plus charging array; Bluetooth off/on/connected; nix `U+F2DC`. Icon mode and the missing-glyph fallback are unchanged (2026-11-27)
+  - [x] 14.3 Trigger: middle-click on press only, inside those eight module boxes and nowhere else; workspaces, media, recording, clock, tray and AI usage gain no middle-click. Bluetooth left still opens the card, nix left/right stay actionless, and the empty-background middle-click keeps the Phase 12 wallpaper trigger (2026-11-27)
+  - [x] 14.4 Persistence: `settings.textModules` in the same `layout.json` in canonical order (cpu, memory, disk, wifi, volume, battery, bluetooth, nix); absent or `[]` = icons, unknown ids dropped, `settings.mediaPlayer` and unknown keys preserved; a package-level settings mutex prevents lost updates and writes are temp+rename off the dispatch with a sequence guard; the layout editor preserves both settings keys; no second config file (2026-11-27)
+  - [x] 14.5 Tests: hit boxes, eight-module isolation, glyph presence, text/icon width and gap, persistence and reload, canonical order, unknown-id dropping, `mediaPlayer` preservation and no change to left-click, right-click, wheel or bar drag; `go test ./...` and `go test -race ./...` pass. Live: all eight toggled/restored, the Bluetooth card still opened/closed, `layout.json` kept `mediaPlayer` and wrote the eight ids; screenshot `docs/reference/phase14-text-all.png` (2026-11-27)
 - [ ] 15. Publish prep (only if the owner asks)
 
 Phase 10 stays before the AI usage bar, wallpaper picker and layout editor because
 the Tide-style menus are an explicit brief requirement, but the small items no
-longer wait behind the bigger extras: 10.11 workspace polish was explored and kept the original block, so
-the text toggle (14) is next, then 10.9 clock calendar. The toggle is small and
-independent because the text labels already exist as the missing-glyph fallback,
-so it is six hit boxes and one settings key. AI usage (11) then lands above the OSD
-(10.12), and GitHub notifications (11.5) sits directly after AI usage. 10.12 OSD
-and 10.10 fill the remaining Phase 10 slots after that, because the OSD is a small
-overlay that can wait and neither blocks another module. The wallpaper picker (12)
-and the layout editor (13) follow; the editor now lands after the toggle, so it
-must preserve both `settings.textModules` and `settings.aiProvider` from the start,
-and GitHub notifications (11.5) adds no settings key. Publish prep (15) is the last
-item and only happens if the owner asks.
+longer wait behind the bigger extras: 10.11 workspace polish was explored and
+kept the original block, and the text toggle (14) is done as eight hit boxes plus
+one settings key. 10.9 clock calendar is next. AI usage (11) then lands above the
+OSD (10.12), and GitHub notifications (11.5) sits directly after AI usage. 10.12
+OSD and 10.10 fill the remaining Phase 10 slots after that, because the OSD is a
+small overlay that can wait and neither blocks another module. The wallpaper
+picker (12) and the layout editor (13) follow; the editor lands after the toggle
+and must preserve both `settings.textModules` and `settings.aiProvider` from the
+start, and GitHub notifications (11.5) adds no settings key. Publish prep (15) is
+the last item and only happens if the owner asks.
 
 ## Known issues
 
