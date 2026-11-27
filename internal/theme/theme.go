@@ -8,7 +8,14 @@ import (
 const (
 	BarHeight            int32 = 28
 	WorkspaceCellWidth   int32 = 16
-	WorkspaceLeftPadding int32 = 1
+	WorkspaceLeftPadding int32 = 8
+	// The active workspace is marked by one 10x1 accent tick under its slot,
+	// three pixels in from each 16 px side, at y 23 so it sits four pixels
+	// above a 28 px bar's bottom edge. There is no fill and no radius.
+	WorkspaceTickWidth   int32 = 10
+	WorkspaceTickHeight  int32 = 1
+	WorkspaceTickY       int32 = 23
+	WorkspaceTickSideAir int32 = 3
 
 	// One pixel over the reference Waybar's 11 px: an owner-requested
 	// readability bump, still inside the same 28 px bar.
@@ -145,6 +152,12 @@ const (
 	// new content in; it never replays the slide.
 	MenuPageDuration = 140 * time.Millisecond
 
+	// On a workspace switch the accent tick travels to the new slot; the slots
+	// themselves never move. The bar arms a short frame chain while the tick
+	// travels and stops it on settle.
+	WorkspaceTickDuration = 140 * time.Millisecond
+	WorkspaceTickFrame    = 16 * time.Millisecond
+
 	// Tray: a 12 px icon with 4 px padding on both sides of the container, so
 	// the last icon ends 4 px from the screen edge. Adjacent icons keep a 4 px
 	// gap.
@@ -156,8 +169,9 @@ const (
 var (
 	BarBackground               = color.RGBA{R: 0x12, G: 0x12, B: 0x12, A: 0xff}
 	WorkspaceActiveBackground   = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
-	WorkspaceActiveForeground   = color.RGBA{R: 0xa0, G: 0xa0, B: 0xa0, A: 0xff}
+	WorkspaceActiveForeground   = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	WorkspaceInactiveForeground = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
+	WorkspaceTickForeground     = color.RGBA{R: 0xa0, G: 0xa0, B: 0xa0, A: 0xff}
 	ClockForeground             = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	BatteryForeground           = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	BatteryChargingForeground   = color.RGBA{R: 0x8f, G: 0xa3, B: 0xad, A: 0xff}

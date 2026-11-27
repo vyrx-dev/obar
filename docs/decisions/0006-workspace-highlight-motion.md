@@ -2,10 +2,32 @@
 
 | | |
 |---|---|
-| Status | Planned, Phase 10.11 |
+| Status | Implemented (hairline tick); option 3 and the pill superseded 2026-11-27 |
 | Date | 2026-11-09 |
 | Phase | 10.11, the last item in the Phase 10 menu and animation work |
 | Inputs | Owner request (2026-11-09), `docs/research/phase-12-14-references.md`, `PROGRESS.md` performance ledger, `internal/modules/workspaces.go`, `internal/render`, `internal/theme` |
+
+> **Supersession, 2026-11-27.** Phase 10.11 shipped a different design. The owner
+> saw renders of option 3 (the 0.6→1.0 opacity fade plus a 1 px settle) and of a
+> 14×18 rounded pill and rejected both, then chose a hairline as the minimal
+> premium direction. The shipped look: the old full-height `#333333` block is gone;
+> the row is an 8 px left inset then one 16 px slot per workspace; the active
+> number is Inter 12 px semibold `#d0d0d0` ink-centred on one fixed optical
+> baseline (the reference `0`), inactive numbers are Inter 11 px regular `#505050`
+> on the same optical line; and one 10×1 px `#a0a0a0` tick at y=23 (4 px above the
+> bar bottom edge, 3 px side air inside the active slot) travels from the old slot
+> to the new one over 140 ms `EaseOutCubic` on a real switch only, retargets from
+> its current x on a mid-travel switch, and is static on startup and for the
+> unnamed-output/WorkspacesAll fallback. No fade, no layout shift, no idle timer.
+> The 8 px inset can move the workspace area and its hit boxes, and the media
+> label's free centre width, by at most 3.5 px; the media label stays centred on
+> the bar and no other module moves. Measured idle (three samples, final build):
+> 23.09-23.38 MB, 0.28-0.32 % CPU, 17-19 ticks, 2,171-3,088 context switches,
+> 16 threads, 11,644,384 B binary and 132.1-135.6 ms first frame. Tests pin the
+> hairline geometry/colours/optical line, tick travel/retarget/settle, change-only
+> gating, the unnamed static state, lifecycle stops, one timer per run and the
+> media centre/total width; the pill test was removed. The options and trigger
+> notes below stay as history.
 
 ## Context
 
@@ -27,8 +49,8 @@ The relevant precedents:
   bursts in `internal/niri/niri.go`, so a burst must not become an animation
   storm.
 
-The feature is designed only. This decision records the options, the chosen
-motion and the performance rule. No code exists for it yet.
+The feature shipped on 2026-11-27; the supersession note above records the final
+design, and the options and plan below are kept as history.
 
 ## Options
 

@@ -129,6 +129,58 @@ func (f *Face) MeasureString(s string) int {
 	return w
 }
 
+// InkExtent returns s's ink bounds relative to the baseline in this face. It
+// lets a caller centre text by its actual pixels in a face other than Primary.
+func (f *Face) InkExtent(sample string) (minY, maxY int, ok bool) {
+	if f == nil {
+		return 0, 0, false
+	}
+	for _, r := range sample {
+		g := f.lookup(r)
+		if g == nil || !g.ok || g.mask == nil {
+			continue
+		}
+		if !ok {
+			minY, maxY, ok = g.bounds.Min.Y, g.bounds.Max.Y, true
+			continue
+		}
+		if g.bounds.Min.Y < minY {
+			minY = g.bounds.Min.Y
+		}
+		if g.bounds.Max.Y > maxY {
+			maxY = g.bounds.Max.Y
+		}
+	}
+	return minY, maxY, ok
+}
+
+// InkBounds returns the union of sample's ink rectangles relative to the pen
+// origin, so a caller can centre the visible glyphs rather than the advances.
+func (f *Face) InkBounds(sample string) (image.Rectangle, bool) {
+	if f == nil {
+		return image.Rectangle{}, false
+	}
+	var bounds image.Rectangle
+	have := false
+	penX := 0
+	for _, r := range sample {
+		g := f.lookup(r)
+		if g == nil {
+			continue
+		}
+		if g.ok && g.mask != nil {
+			glyphBounds := g.bounds.Add(image.Pt(penX, 0))
+			if !have {
+				bounds, have = glyphBounds, true
+			} else {
+				bounds = bounds.Union(glyphBounds)
+			}
+		}
+		penX += g.advance.Ceil()
+	}
+	return bounds, have
+}
+
 func (f *Face) lookup(r rune) *glyph {
 	ftMu.Lock()
 	defer ftMu.Unlock()
@@ -244,23 +296,7 @@ func (s *FaceSet) Metrics() (ascent, descent, height int) {
 // InkExtent returns the vertical ink bounds across sample, relative to the
 // baseline. It lets callers centre text by its actual pixels.
 func (s *FaceSet) InkExtent(sample string) (minY, maxY int, ok bool) {
-	for _, r := range sample {
-		g := s.Primary.lookup(r)
-		if g == nil || !g.ok || g.mask == nil {
-			continue
-		}
-		if !ok {
-			minY, maxY, ok = g.bounds.Min.Y, g.bounds.Max.Y, true
-			continue
-		}
-		if g.bounds.Min.Y < minY {
-			minY = g.bounds.Min.Y
-		}
-		if g.bounds.Max.Y > maxY {
-			maxY = g.bounds.Max.Y
-		}
-	}
-	return minY, maxY, ok
+	return s.Primary.InkExtent(sample)
 }
 
 func (s *FaceSet) LookupBold(r rune) *glyph {

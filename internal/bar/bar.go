@@ -54,6 +54,13 @@ type Bar struct {
 	media      *mpris.Client
 	tray       *tray.Client
 
+	// The active workspace label fades in only on a real switch. The motion
+	// owns the short frame chain and no timer exists while the bar is idle.
+	workspaceMotion workspaceMotion
+	// workspaceRepaint is the fade frame's repaint request. Production leaves
+	// it nil so the bar invalidates its own surface; tests count frames.
+	workspaceRepaint func()
+
 	// batteryBox and volumeBox pack each hit box's physical left and right
 	// edges. Draw runs on the dispatch goroutine while clicks are handled
 	// there too, but the main loop can repaint after an output change, so
@@ -146,11 +153,14 @@ func (b *Bar) Invalidate() { b.surface.Invalidate() }
 
 // Destroy tears the bar down.
 func (b *Bar) Destroy() {
+	b.stopWorkspaceMotion()
 	for _, preview := range b.dragPreviews {
 		preview.Destroy()
 	}
 	b.dragPreviews = nil
-	b.surface.Destroy()
+	if b.surface != nil {
+		b.surface.Destroy()
+	}
 }
 
 // DragAllowed reports whether a press is on empty bar background. Workspace
@@ -170,6 +180,10 @@ func (b *Bar) DragAllowed(x, y int32) bool {
 // pointer target while the drag is in flight. Exclusive keyboard focus lets
 // Escape cancel without changing the bar's normal keyboard mode.
 func (b *Bar) BeginDrag() {
+	b.stopWorkspaceMotion()
+	if b.surface == nil {
+		return
+	}
 	b.surface.Pause()
 	b.surface.SetKeyboardInteractivity(wl.KeyboardExclusive)
 }
@@ -185,6 +199,10 @@ func (b *Bar) EndDrag() {
 // resumes painting immediately.
 func (b *Bar) SetPlacement(placement theme.BarPlacement) {
 	b.placement = placement
+	b.stopWorkspaceMotion()
+	if b.surface == nil {
+		return
+	}
 	b.surface.SetKeyboardInteractivity(wl.KeyboardNone)
 	b.surface.Reanchor(verticalAnchor(placement.Position) | wl.AnchorLeft | wl.AnchorRight)
 }
@@ -436,7 +454,8 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	} else {
 		workspaces = b.niri.WorkspacesFor(b.outputName)
 	}
-	workspaceRight := modules.DrawWorkspaces(canvas, b.faces, workspaces, scale)
+	workspaceTick := b.workspaceTickFor(workspaces, scale)
+	workspaceRight := modules.DrawWorkspaces(canvas, b.faces, workspaces, scale, workspaceTick)
 	b.workspaceBox.Store(packBox(0, workspaceRight))
 
 	batteryPercentage := 0
