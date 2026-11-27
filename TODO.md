@@ -1,5 +1,28 @@
 # TODO
 
+Execution order for the remaining work, easiest and most useful first. The phase
+numbers stay as IDs, not as the order:
+
+1. 10.11 Workspace active-highlight polish (in progress, next)
+2. 14 Text toggle
+3. 10.9 Clock calendar popup
+4. 11 AI usage bar
+5. 11.5 GitHub notifications (new)
+6. 10.12 OSD overlay
+7. 10.10 Remaining owner picks
+8. 12 Wallpaper picker
+9. 13 Module layout editor (must preserve `settings.textModules` and
+   `settings.aiProvider`)
+10. 15 Publish prep (only if the owner asks; now the last item)
+
+AI usage (11) stays above the OSD (10.12), and GitHub notifications (11.5)
+sits directly after AI usage, before the OSD. The text toggle moved up because
+it is small and independent: the text labels already exist as the missing-glyph
+fallback, so it is only six hit boxes plus one settings key. It lands second,
+after 10.11. The layout editor (13) now comes after it and preserves both
+`settings.textModules` and `settings.aiProvider` from the start; GitHub
+notifications (11.5) needs no settings key. Publish prep (15) is last.
+
 [x] 0. Research and stack decision (owner approved pure Go + direct Wayland)
 
 - [x] 1. Project skeleton, full-width bar matching Waybar, workspaces
@@ -33,10 +56,10 @@
     - [x] `settings.mediaPlayer` in `layout.json`, read at startup and written on a settled choice through a temp file plus rename, preserving unknown keys
   - [x] 10.5 Tray and dbusmenu: render app menus in the bar, not only the app's own popup; nested pages in one card with an inline Back row, text-only, `ContextMenu` fallback
   - CPU, memory and disk menus: not planned. The bar values are enough; there is no in-bar card for these three modules and no owner request for one.
-  - [ ] 10.9 Clock calendar popup (next): month grid, weekday header, today block, previous/next month; no Material look, no notes
+  - [ ] 10.9 Clock calendar popup: month grid, weekday header, today block, previous/next month; no Material look, no notes
   - [ ] 10.10 Remaining owner picks: nix update detail (if wanted), clock/timezone; nothing else until the owner names it
     - [x] 10.10.1 Wi-Fi flat card and header refresh: the pinned current block, spacer and second line are gone; flat 42 px rows with the current network first (tick, lock, right-aligned `NN%`, power + trash) and the header refresh that spins on NetworkManager's real `LastScan`; the switch keeps the card open. On `feature/wifi-flat-card-refresh`
-  - [ ] 10.11 Workspace active-highlight polish: option 3, label opacity 0.6→1.0 over 120 ms `EaseOutCubic` plus a 1 px horizontal settle on a switch only, with no layout shift and no idle animation; fallback option 1, a static 16→20 px active block if the performance ledger must not move
+  - [ ] 10.11 Workspace active-highlight polish (in progress, next): option 3, label opacity 0.6→1.0 over 120 ms `EaseOutCubic` plus a 1 px horizontal settle on a switch only, with no layout shift and no idle animation; fallback option 1, a static 16→20 px active block if the performance ledger must not move
   - [ ] 10.12 OSD overlay (brightness + volume): Tide-like dark capsule with one thin bar, no text, icon, divider or border; lazy overlay surfaces with an empty input region and no exclusive zone; 1300 ms auto-hide; brightness from a `poll(2)` watch on the internal backlight's `actual_brightness`, volume from the existing `internal/audio` events; focused output first with an all-outputs fallback; no Caps/Num Lock, no external DDC brightness and no new runtime dependency
   - [x] 10.13 Bluetooth (done): stateful glyph module before `wifi` plus one in-bar device card, implemented on `phase-10.13-bluetooth` with its PR after the gate; the flat card supersedes the original sectioned design. Runs before 10.9; 10.10-10.12 keep their place in the list
     - [x] 10.13.1 `internal/bluetooth`: BlueZ over the existing `godbus`, one `GetManagedObjects` snapshot, `InterfacesAdded`/`Removed` + `PropertiesChanged` + `NameOwnerChanged`, adapter/device/battery state, connect/disconnect/pair/forget actions with a context deadline; no polling, no new dependency
@@ -50,8 +73,15 @@
   - [ ] 11.2 Bar label and refresh: `ocg 25%` style label after disk and before wifi, fallback `ai 25%`, critical `#6b3a3a` at >= 92%, placeholder `ai --`; refresh on every 150th 2 s tick (5 min) and once on card open with a 60 s floor
   - [ ] 11.3 Two-tab card: usage rows with percent, `value`/`headline`, local reset time and countdown (countdown reuses the existing 2 s tick while the card is open); provider rows with configured/enabled/failing marks and click-to-select
   - [ ] 11.4 Provider persistence: `settings.aiProvider` in `layout.json`; in-memory and `-ai-provider` fallback when the file is absent
-  - [ ] 11.5 Tests: golden JSON fixtures, a fake `ai-usagebar` script on a PATH shim, window classification, percent/remaining, RFC3339/DST resets, countdowns, stale and missing-CLI paths; no network or credentials
-  - [ ] 11.6 Docs: finish the decision, research, progress, dependencies and AGENTS entries
+  - [ ] 11.6 Tests: golden JSON fixtures, a fake `ai-usagebar` script on a PATH shim, window classification, percent/remaining, RFC3339/DST resets, countdowns, stale and missing-CLI paths; no network or credentials
+  - [ ] 11.7 Docs: finish the decision, research, progress, dependencies and AGENTS entries
+- [ ] Phase 11.5 GitHub notifications (new): a read-only GitHub module beside Noctalia's own badge - unread count in the bar, and a card with notifications, followers and stars. Research (`docs/research/github-notifications.md`) is verified; no code exists yet
+  - [ ] 11.5.1 Client: `internal/github` shells out to `gh api` through `exec.CommandContext`, mirroring `internal/audio`'s one-shot command pattern; 30 s timeout for a poll, 15 s for follower/star reads, one in-flight poll at a time; no HTTP, OAuth or Go dependency, and the token is never read, passed or logged
+  - [ ] 11.5.2 Bar module: GitHub glyph (verify the codepoint in CaskaydiaCove 3.5.0, proposed `U+F09B`) plus the unread notification count, in the right chain after AI usage and before bluetooth; dim glyph at zero, `gh --` only before the first read, hidden when `gh` is missing or unauthenticated; left-click opens the card, no right-click or wheel, own hit box in the no-drag set, `-github` off flag
+  - [ ] 11.5.3 Card: 460 px, capped 372 px, shared card style. Sections `notifications` (repo, reason, title, relative time; click opens the strict `https://github.com/...` URL with `xdg-open`, no mutation), `followers` (recent logins plus the total) and `stars` (per-repo total and recent stargazer logins). Read-only GETs in v1: no mark-read, PATCH, DELETE or notifications from obar
+  - [ ] 11.5.4 Refresh: every 60th 2 s tick (120 s) for notifications only while the module exists, plus one read on card open with a 60 s floor; followers and stars lazily on card open and at most every 30 min; `ETag`/`Last-Modified` for notifications; no new timer and no closed-card work beyond the poll
+  - [ ] 11.5.5 Failure and conflict: keep the last snapshot, log once per distinct failure, classify `rate limit`, auth/401, 403/scope and timeout, one critical row. Noctalia already polls the same endpoint every 120 s and draws its own badge; obar runs alongside as the owner asked, adds no desktop notifications, and logs no titles, bodies, tokens or raw JSON
+  - [ ] 11.5.6 Tests: fake `gh` shell script on a PATH shim plus golden JSON, URL derivation from `subject.url`, `ETag`/304 unchanged, `per_page`/pagination, relative time, error classification, hidden/placeholder states and the card builder; no network, no credentials and no real `gh` calls. The Phase 13 editor must include the module; no `layout.json` field in 11.5
 - [ ] 12. Wallpaper picker: Tide-style in-bar carousel, applied with `swaybg` (owner choice)
   - [ ] 12.1 Scan: resolve `$XDG_PICTURES_DIR/Wallpapers` (env var, then `xdg-user-dir PICTURES` if present, then `~/.config/user-dirs.dirs`, then `~/Pictures`); when it is missing or empty fall back to `$XDG_DATA_HOME/wallpapers`, `~/.local/share/wallpapers`, `/usr/share/wallpapers`, `/usr/share/backgrounds` and the `$XDG_DATA_DIRS` entries ending in `/backgrounds` or `/wallpapers`, keeping existing directories only and deduplicating by real path; a repeatable `-wallpaper-dir` replaces the list; then an incremental, cancellable walk; jpg/jpeg/png/webp/gif/avif/tiff/bmp; regular files only, no symlinks; reject images over 50 MP; no EXIF orientation in v1
   - [ ] 12.2 Thumbnails and cache: lazy decode for the visible page only with Go stdlib plus `x/image/webp` and `x/image/bmp`, scale with `x/image/draw`, store 16:9 q80 JPEG previews under `$XDG_CACHE_HOME/obar/wallpapers/` keyed by path+mtime+size+WxH
@@ -60,8 +90,8 @@
   - [ ] 12.5 Multi-output: one swaybg process per connector; the picker records the connector it opened on; the all-outputs row restarts every output
   - [ ] 12.6 Noctalia conflict: verify live whether Noctalia's `noctalia-wallpaper` layer hides or fights swaybg, then stop/disable that layer or document the required Noctalia setting; do not claim it works before the check
   - [ ] 12.7 Tests: temp-directory scan and cache tests with generated images, extension and 50 MP rejection, symlink skip, cache key and eviction; fake `swaybg` on a PATH shim for arguments and per-output restarts; no real wallpaper applied in tests and no automatic cache eviction in v1
-- [ ] 13. Module layout editor: right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user; preserves `settings.aiProvider` and `settings.textModules`
-- [ ] 14. Text toggle (very last feature): icons are the default (PR #37); middle-click only on cpu, memory, disk, wifi, volume and battery returns that module to its existing text label; a second middle-click returns it to the icon; persisted as `settings.textModules` in `layout.json`, default `[]` = icons
+- [ ] 13. Module layout editor: right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user; lands after the text toggle and preserves both `settings.textModules` and `settings.aiProvider`
+- [ ] 14. Text toggle (second, after 10.11): icons are the default (PR #37); middle-click only on cpu, memory, disk, wifi, volume and battery returns that module to its existing text label; a second middle-click returns it to the icon; persisted as `settings.textModules` in `layout.json`, default `[]` = icons
   - [x] 14.0 Icon labels: merged as PR #37; the six modules draw a 13 px glyph (cpu/memory/disk with their value) or a state array, with the text label as the missing-glyph fallback
   - [ ] 14.1 Six hit boxes: add separate per-module boxes for cpu, memory, disk, wifi, volume and battery without changing any existing click, wheel, right-click or drag behaviour
   - [ ] 14.2 Glyphs: already drawn through the CaskaydiaCove icon face at 13 px: cpu `U+F061A`, memory `U+F035B`, disk `U+F01BC`; wifi `U+F092F`/`U+F091F`/`U+F0922`/`U+F0925`/`U+F0928`, restricted `U+F0929`, off `U+F092E`; volume `U+F026`/`U+F027`/`U+F028`, mute `U+F075F`; battery ten-step `U+F007A`-`U+F0082`/`U+F0079` plus charging array. Verify every codepoint before changing the draw path.
@@ -71,13 +101,18 @@
 - [ ] 15. Publish prep (only if the owner asks)
 
 Phase 10 stays before the AI usage bar, wallpaper picker and layout editor because
-the Tide-style menus are an explicit brief requirement. Inside Phase 10, 10.13
-Bluetooth is implemented and 10.9 clock calendar is next; 10.10-10.12 stay
-available in any order the owner prefers. AI usage (11)
-comes before the wallpaper picker (12) and the layout editor (13) so the editor
-can include the new module and preserve the provider setting. The text toggle
-(14) is the very last feature because it changes six module hit boxes and the
-settings file; publish prep moves to Phase 15.
+the Tide-style menus are an explicit brief requirement, but the small items no
+longer wait behind the bigger extras: 10.11 workspace polish is in progress and
+the text toggle (14) follows it, then 10.9 clock calendar. The toggle is small and
+independent because the text labels already exist as the missing-glyph fallback,
+so it is six hit boxes and one settings key. AI usage (11) then lands above the OSD
+(10.12), and GitHub notifications (11.5) sits directly after AI usage. 10.12 OSD
+and 10.10 fill the remaining Phase 10 slots after that, because the OSD is a small
+overlay that can wait and neither blocks another module. The wallpaper picker (12)
+and the layout editor (13) follow; the editor now lands after the toggle, so it
+must preserve both `settings.textModules` and `settings.aiProvider` from the start,
+and GitHub notifications (11.5) adds no settings key. Publish prep (15) is the last
+item and only happens if the owner asks.
 
 ## Known issues
 
