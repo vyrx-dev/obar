@@ -3,23 +3,23 @@
 Execution order for the remaining work, easiest and most useful first. The phase
 numbers stay as IDs, not as the order:
 
-1. 10.11 Workspace active-highlight polish (in progress, next)
-2. 14 Text toggle
-3. 10.9 Clock calendar popup
-4. 11 AI usage bar
-5. 11.5 GitHub notifications (new)
-6. 10.12 OSD overlay
-7. 10.10 Remaining owner picks
-8. 12 Wallpaper picker
-9. 13 Module layout editor (must preserve `settings.textModules` and
+1. 14 Text toggle (next; 10.11 was explored and kept the original block, no motion)
+2. 10.9 Clock calendar popup
+3. 11 AI usage bar
+4. 11.5 GitHub notifications (new)
+5. 10.12 OSD overlay
+6. 10.10 Remaining owner picks
+7. 12 Wallpaper picker
+8. 13 Module layout editor (must preserve `settings.textModules` and
    `settings.aiProvider`)
-10. 15 Publish prep (only if the owner asks; now the last item)
+9. 15 Publish prep (only if the owner asks; now the last item)
 
 AI usage (11) stays above the OSD (10.12), and GitHub notifications (11.5)
 sits directly after AI usage, before the OSD. The text toggle moved up because
 it is small and independent: the text labels already exist as the missing-glyph
-fallback, so it is only six hit boxes plus one settings key. It lands second,
-after 10.11. The layout editor (13) now comes after it and preserves both
+fallback, so it is only six hit boxes plus one settings key. It is next,
+after 10.11 was explored and kept the original block with no motion. The layout
+editor (13) now comes after it and preserves both
 `settings.textModules` and `settings.aiProvider` from the start; GitHub
 notifications (11.5) needs no settings key. Publish prep (15) is last.
 
@@ -59,7 +59,7 @@ notifications (11.5) needs no settings key. Publish prep (15) is last.
   - [ ] 10.9 Clock calendar popup: month grid, weekday header, today block, previous/next month; no Material look, no notes
   - [ ] 10.10 Remaining owner picks: nix update detail (if wanted), clock/timezone; nothing else until the owner names it
     - [x] 10.10.1 Wi-Fi flat card and header refresh: the pinned current block, spacer and second line are gone; flat 42 px rows with the current network first (tick, lock, right-aligned `NN%`, power + trash) and the header refresh that spins on NetworkManager's real `LastScan`; the switch keeps the card open. On `feature/wifi-flat-card-refresh`
-  - [ ] 10.11 Workspace active-highlight polish (in progress, next): option 3, label opacity 0.6→1.0 over 120 ms `EaseOutCubic` plus a 1 px horizontal settle on a switch only, with no layout shift and no idle animation; fallback option 1, a static 16→20 px active block if the performance ledger must not move
+  - [x] 10.11 Workspace active-highlight polish (done, kept): explored; the owner kept the original full-height 16×28 `#333333` block with `#a0a0a0` active and `#505050` inactive labels. The fade, hairline tick, pill and travel blob were rejected; no motion ships
   - [ ] 10.12 OSD overlay (brightness + volume): Tide-like dark capsule with one thin bar, no text, icon, divider or border; lazy overlay surfaces with an empty input region and no exclusive zone; 1300 ms auto-hide; brightness from a `poll(2)` watch on the internal backlight's `actual_brightness`, volume from the existing `internal/audio` events; focused output first with an all-outputs fallback; no Caps/Num Lock, no external DDC brightness and no new runtime dependency
   - [x] 10.13 Bluetooth (done): stateful glyph module before `wifi` plus one in-bar device card, implemented on `phase-10.13-bluetooth` with its PR after the gate; the flat card supersedes the original sectioned design. Runs before 10.9; 10.10-10.12 keep their place in the list
     - [x] 10.13.1 `internal/bluetooth`: BlueZ over the existing `godbus`, one `GetManagedObjects` snapshot, `InterfacesAdded`/`Removed` + `PropertiesChanged` + `NameOwnerChanged`, adapter/device/battery state, connect/disconnect/pair/forget actions with a context deadline; no polling, no new dependency
@@ -91,7 +91,7 @@ notifications (11.5) needs no settings key. Publish prep (15) is last.
   - [ ] 12.6 Noctalia conflict: verify live whether Noctalia's `noctalia-wallpaper` layer hides or fights swaybg, then stop/disable that layer or document the required Noctalia setting; do not claim it works before the check
   - [ ] 12.7 Tests: temp-directory scan and cache tests with generated images, extension and 50 MP rejection, symlink skip, cache key and eviction; fake `swaybg` on a PATH shim for arguments and per-output restarts; no real wallpaper applied in tests and no automatic cache eviction in v1
 - [ ] 13. Module layout editor: right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user; lands after the text toggle and preserves both `settings.textModules` and `settings.aiProvider`
-- [ ] 14. Text toggle (second, after 10.11): icons are the default (PR #37); middle-click only on cpu, memory, disk, wifi, volume and battery returns that module to its existing text label; a second middle-click returns it to the icon; persisted as `settings.textModules` in `layout.json`, default `[]` = icons
+- [ ] 14. Text toggle (next, after 10.11 was kept): icons are the default (PR #37); middle-click only on cpu, memory, disk, wifi, volume and battery returns that module to its existing text label; a second middle-click returns it to the icon; persisted as `settings.textModules` in `layout.json`, default `[]` = icons
   - [x] 14.0 Icon labels: merged as PR #37; the six modules draw a 13 px glyph (cpu/memory/disk with their value) or a state array, with the text label as the missing-glyph fallback
   - [ ] 14.1 Six hit boxes: add separate per-module boxes for cpu, memory, disk, wifi, volume and battery without changing any existing click, wheel, right-click or drag behaviour
   - [ ] 14.2 Glyphs: already drawn through the CaskaydiaCove icon face at 13 px: cpu `U+F061A`, memory `U+F035B`, disk `U+F01BC`; wifi `U+F092F`/`U+F091F`/`U+F0922`/`U+F0925`/`U+F0928`, restricted `U+F0929`, off `U+F092E`; volume `U+F026`/`U+F027`/`U+F028`, mute `U+F075F`; battery ten-step `U+F007A`-`U+F0082`/`U+F0079` plus charging array. Verify every codepoint before changing the draw path.
@@ -102,8 +102,8 @@ notifications (11.5) needs no settings key. Publish prep (15) is last.
 
 Phase 10 stays before the AI usage bar, wallpaper picker and layout editor because
 the Tide-style menus are an explicit brief requirement, but the small items no
-longer wait behind the bigger extras: 10.11 workspace polish is in progress and
-the text toggle (14) follows it, then 10.9 clock calendar. The toggle is small and
+longer wait behind the bigger extras: 10.11 workspace polish was explored and kept the original block, so
+the text toggle (14) is next, then 10.9 clock calendar. The toggle is small and
 independent because the text labels already exist as the missing-glyph fallback,
 so it is six hit boxes and one settings key. AI usage (11) then lands above the OSD
 (10.12), and GitHub notifications (11.5) sits directly after AI usage. 10.12 OSD

@@ -118,16 +118,15 @@ requirement, but they no longer all land before the owner's extras. Execution
 order for the remaining work, easiest and most useful first; the phase numbers
 stay as IDs, not as the order:
 
-1. 10.11 workspace active-highlight polish (in progress, next)
-2. 14 text toggle
-3. 10.9 clock calendar popup
-4. 11 AI usage bar
-5. 11.5 GitHub notifications
-6. 10.12 OSD overlay
-7. 10.10 remaining owner picks
-8. 12 wallpaper picker
-9. 13 module layout editor (must preserve both settings keys)
-10. 15 publish prep (only if the owner asks; last item)
+1. 14 text toggle (next; 10.11 was explored and kept the original block, no motion)
+2. 10.9 clock calendar popup
+3. 11 AI usage bar
+4. 11.5 GitHub notifications
+5. 10.12 OSD overlay
+6. 10.10 remaining owner picks
+7. 12 wallpaper picker
+8. 13 module layout editor (must preserve both settings keys)
+9. 15 publish prep (only if the owner asks; last item)
 
 AI usage (11) stays above the OSD (10.12), and GitHub notifications (11.5) sits
 directly after AI usage, before the OSD. The text toggle moved up because it is
@@ -139,8 +138,7 @@ settings key.
 
 10.0 and 10.1 are complete: the shared card palette, module-origin morph and Wi-Fi card are live.  `@researcher` re-reads `docs/research/tide-island.md` and proposes the menu list, one line each; the owner confirms or reorders. Put animation durations and easing in one place so every menu feels the same, and reuse the existing row-list card.
 2. **10.1 Wi-Fi.** List networks, mark the current one, connect to known networks, toggle Wi-Fi.
-10.5 tray/dbusmenu is complete and merged as PR #27 (merge `6e580f7`); 10.2 audio card is complete and merged as PR #29; 10.3 battery polish is complete and merged as PR #30; 10.4 media is merged as PR #32 (merge `e59f115`); 10.13 Bluetooth is complete on `phase-10.13-bluetooth` with its PR opened after the gate. The 10.4b shared menu design pass (PR #33) was reverted on 2026-11-12, and CPU, memory and disk menus are not planned. The icon labels are merged as PR #37; Wi-Fi PR #39 was closed unmerged, so main keeps the last-merged Wi-Fi card. Next: **10.11 workspace active-highlight**, then
-**14 text toggle**.
+10.5 tray/dbusmenu is complete and merged as PR #27 (merge `6e580f7`); 10.2 audio card is complete and merged as PR #29; 10.3 battery polish is complete and merged as PR #30; 10.4 media is merged as PR #32 (merge `e59f115`); 10.13 Bluetooth is complete on `phase-10.13-bluetooth` with its PR opened after the gate. The 10.4b shared menu design pass (PR #33) was reverted on 2026-11-12, and CPU, memory and disk menus are not planned. The icon labels are merged as PR #37; Wi-Fi PR #39 was closed unmerged, so main keeps the last-merged Wi-Fi card. 10.11 workspace active-highlight was explored and closed as kept: the owner reviewed the fade, hairline tick, pill and stretchy travel blob renders, rejected them all (the blob smeared two numerals), and kept the original full-height 16×28 `#333333` block with no motion, so no workspace code or ledger row was added. Next: **14 text toggle**.
 
 Completed: `internal/tray/dbusmenu.go` reads an item's `com.canonical.dbusmenu` over a short-lived, sender-scoped connection, decodes a bounded tree and patches it from `LayoutUpdated`/`ItemsPropertiesUpdated`; the shared card renders separators, toggles, a chevron and an inline `‹ Back` row, and a missing/failed/empty menu falls back to one `ContextMenu`. Docs: `docs/decisions/0008-tray-dbusmenu.md` and `docs/research/dbusmenu.md`. Numbers and caveats are in `PROGRESS.md`.
 3. **10.2 Audio card.** Done: a 440 px main page with two equal square output/input device boxes side by side, the separate full-width square app box below with a 10 px bar-side inset after it, output/input device pickers, per-app playback levels and mute, one popup at a time and no timer. The same 10 px bar-side band now applies to every card; the shared rule is in AGENTS.md. See `docs/decisions/0009-volume-menu.md`.
@@ -151,7 +149,7 @@ Completed: `internal/tray/dbusmenu.go` reads an item's `com.canonical.dbusmenu` 
 7. **10.13 Bluetooth.** Done on `phase-10.13-bluetooth`: the glyph module, the flat card, the scan ownership and the card-scoped agent are described in the Phase 10.13 section below, with the final card in `AGENTS.md` and the numbers in `PROGRESS.md`.
 8. **10.9 Clock calendar.** An in-bar card opened from the module: a month grid with a weekday header, a today block and previous/next month. Tide has no note editing, so there are none. Use the palette in `AGENTS.md` ("Menu card"): dark neutral, no blue tint, no Material elevation or ripple. Reference: `docs/research/phase-10-menu-references.md`. CPU, memory and disk menus are not planned; the bar values are enough.
 9. **10.10 Remaining owner picks.** Nix update detail, clock/timezone, or anything else the owner names. Completed 2026-11-18 on `feature/wifi-flat-card-refresh`: the Wi-Fi card is flat after the Bluetooth card (no pinned block or second line, 42 px rows, header refresh, current-row power/trash), `WiFiSnapshot.Scanning` follows NetworkManager's `LastScan` with a 5 s fallback and no closed-card timer, and `internal/wl/surface.go` `Hide` clears `configured` on unmap so a snapshot between Show and the fresh configure cannot attach a buffer early, fixing the fatal `must ack the initial configure before attaching buffer` after repeated card cycles. Wi-Fi detail is therefore done; nix detail and clock/timezone stay open.
-10. **10.11 Workspace active-highlight polish (next).** Follow `docs/decisions/0006-workspace-highlight-motion.md`. The default is option 3: on a workspace switch only, animate the active label's opacity from 0.6 to 1.0 over 120 ms `EaseOutCubic` with a 1 px horizontal settle, so the 16 px cell width and the media centre do not move. Do not animate on every niri burst and never while idle. If the performance ledger must not move, fall back to option 1: a static 16→20 px active block with no animation. Measure after the change and add a ledger row.
+10. **10.11 Workspace active-highlight polish (completed, kept).** Explored against `docs/decisions/0006-workspace-highlight-motion.md`. The owner reviewed the fade, the hairline tick, the 14×18 pill and the stretchy travel blob, rejected all four, and kept the original look: a full-height 16×28 `#333333` active block with an `#a0a0a0` label and `#505050` inactive labels. The blob smeared two numerals, and the static block is the better resting look. No motion ships; no workspace code or ledger row was added. PR #44 is closed unmerged. **Next: 14 text toggle.**
 11. For each menu: implement, then measure CPU while it animates against the spike baseline, then the common gate.
 12. Keep the idle cost unchanged. An open menu is allowed to cost CPU, a closed one is not.
 
@@ -251,7 +249,7 @@ a scan that was not observed live. Common gate.
 
 Add the optional AI usage module designed in
 `docs/decisions/0003-ai-usage-bar.md`, using the verified research in
-`docs/research/ai-usage-bar.md`. This lands after 10.11, 14 and 10.9, stays above
+`docs/research/ai-usage-bar.md`. This lands after 14 and 10.9, stays above
 the OSD (10.12), and comes before the wallpaper picker and layout editor so the
 editor can include the module and preserve its setting; GitHub notifications
 (11.5) follows it directly.
@@ -450,7 +448,7 @@ GitHub notifications modules in the panel and the default right chain. GitHub
 notifications adds no settings key of its own. Do not change the existing
 press-only module actions or the bar drag. Common gate.
 
-## Phase 14: Text toggle (second, after 10.11)
+## Phase 14: Text toggle (next, after 10.11 was kept)
 
 Icons are already the default: `internal/modules` draws the six glyphs and the
 three values, with the existing text label as the missing-glyph fallback. Follow
