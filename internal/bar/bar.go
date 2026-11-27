@@ -73,6 +73,7 @@ type Bar struct {
 	nixBox       atomic.Int64
 	recordingBox atomic.Int64
 	mediaBox     atomic.Int64
+	clockBox     atomic.Int64
 	workspaceBox atomic.Int64
 	moduleBox    atomic.Int64
 	trayHits     atomic.Pointer[[]tray.Hit]
@@ -177,7 +178,7 @@ func (b *Bar) DragAllowed(x, y int32) bool {
 		return false
 	}
 	return !b.BatteryContains(x, y) && !b.VolumeContains(x, y) &&
-		!b.RecordingContains(x, y) && !b.TrayContains(x, y)
+		!b.RecordingContains(x, y) && !b.TrayContains(x, y) && !b.ClockContains(x, y)
 }
 
 // BeginDrag freezes the bar so no repaint can make the compositor re-pick the
@@ -394,6 +395,13 @@ func (b *Bar) BluetoothContains(x, y int32) bool {
 	return containsBox(b.bluetoothBox.Load(), x, y, b.scale)
 }
 
+// ClockContains reports whether a logical surface coordinate is inside the
+// clock's hit box. The clock opens the calendar; middle and right clicks there
+// do nothing.
+func (b *Bar) ClockContains(x, y int32) bool {
+	return containsBox(b.clockBox.Load(), x, y, b.scale)
+}
+
 // MediaContains reports whether a logical surface coordinate is inside the
 // centred media label's hit box.
 func (b *Bar) MediaContains(x, y int32) bool {
@@ -478,6 +486,12 @@ func (b *Bar) MediaPopupAnchor() (left, width int32) {
 	return b.popupAnchorBox(b.mediaBox.Load())
 }
 
+// ClockPopupAnchor is the clock's logical hit box; the calendar card aligns to
+// it and morphs out of it.
+func (b *Bar) ClockPopupAnchor() (left, width int32) {
+	return b.popupAnchorBox(b.clockBox.Load())
+}
+
 func (b *Bar) popupAnchorBox(packed int64) (left, width int32) {
 	boxLeft, boxRight := unpackBox(packed)
 	if boxRight <= boxLeft {
@@ -514,8 +528,13 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	trayLeft, trayBoxes := modules.DrawTray(canvas, trayEntries, scale)
 	b.trayHits.Store(&trayBoxes)
 
-	clockX := modules.DrawClock(canvas, b.faces, scale, trayLeft)
-	batteryLeft, batteryRight := modules.DrawBattery(canvas, b.faces, scale, clockX, batteryPercentage, batteryState, batteryOK, b.textMode("battery"))
+	clockLeft, clockRight := modules.DrawClock(canvas, b.faces, scale, trayLeft)
+	if clockRight > clockLeft {
+		b.clockBox.Store(packBox(clockLeft-6*scale, clockRight+8*scale))
+	} else {
+		b.clockBox.Store(0)
+	}
+	batteryLeft, batteryRight := modules.DrawBattery(canvas, b.faces, scale, clockLeft, batteryPercentage, batteryState, batteryOK, b.textMode("battery"))
 	b.batteryBox.Store(packBox(batteryLeft-6*scale, batteryRight+8*scale))
 
 	volumePercentage := 0

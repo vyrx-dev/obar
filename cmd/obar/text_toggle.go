@@ -25,6 +25,7 @@ const (
 	targetMemory
 	targetDisk
 	targetNix
+	targetClock
 )
 
 // textToggleTarget returns the module a press toggles. Only a middle press

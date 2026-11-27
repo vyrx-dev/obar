@@ -190,6 +190,9 @@ type drawState struct {
 	closing     bool
 	prompt      *promptDraw
 	confirm     *confirmDraw
+	// calendar is the clock month page. When it is non-nil the card draws the
+	// grid instead of the item list.
+	calendar *calendarDraw
 	// transportHover and transportPress are the media transport box the pointer
 	// is over or pressing, or -1. They are plain row indices into the cluster
 	// (0 previous, 1 play/pause, 2 next).
@@ -281,8 +284,12 @@ type Menu struct {
 	pointer   *wl.PointerRouter
 	keyboard  *wl.KeyboardRouter
 
-	header      Header
-	items       []Item
+	header Header
+	items  []Item
+	// calendar makes this menu instance the clock month card. It is set by
+	// OpenCalendar and cleared by a normal Open, so the two modes never leak
+	// into each other.
+	calendar    *calendarState
 	scroll      int32
 	popupX      int32
 	hover       int32
@@ -907,6 +914,13 @@ func (m *Menu) Open(moduleLeft, moduleWidth int32, header Header, items []Item) 
 	if len(items) == 0 {
 		return fmt.Errorf("menu: no items")
 	}
+	m.calendar = nil
+	return m.openLocked(moduleLeft, moduleWidth, header, items)
+}
+
+// openLocked shows a prepared card. The caller holds m.mu and has validated the
+// mode-specific content, so the calendar may pass an empty item list.
+func (m *Menu) openLocked(moduleLeft, moduleWidth int32, header Header, items []Item) error {
 	fromProgress := m.progressValue()
 	// A menu always opens on its list view; a prompt from a previous open
 	// must never leak into the new card.
@@ -1019,6 +1033,9 @@ func (m *Menu) SetItems(header Header, items []Item) {
 	if m.destroyed || !m.open || len(items) == 0 {
 		return
 	}
+	if m.calendar != nil {
+		return
+	}
 	if m.seekDrag {
 		// The pointer owns the progress value until it is released.
 		if header != m.header {
@@ -1087,6 +1104,10 @@ func (m *Menu) setHeaderLocked(header Header) {
 func (m *Menu) SetPage(header Header, items []Item, width int32) {
 	m.mu.Lock()
 	if m.destroyed || !m.open || len(items) == 0 {
+		m.mu.Unlock()
+		return
+	}
+	if m.calendar != nil {
 		m.mu.Unlock()
 		return
 	}
@@ -1727,6 +1748,10 @@ func (m *Menu) publishDrawStateLocked() {
 			}
 		}
 	}
+	var calendar *calendarDraw
+	if m.calendar != nil {
+		calendar = &calendarDraw{month: m.calendar.month}
+	}
 	var confirmation *confirmDraw
 	if m.confirm != nil {
 		confirmation = &confirmDraw{
@@ -1775,6 +1800,7 @@ func (m *Menu) publishDrawStateLocked() {
 		closing:        !m.open,
 		prompt:         prompt,
 		confirm:        confirmation,
+		calendar:       calendar,
 		transportHover: m.transportHover,
 		transportPress: m.transportPress,
 		cornerHover:    m.cornerHover,
@@ -1993,6 +2019,17 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		dividerY := top + theme.MenuTitleHeight*scale
 		canvas.FillRect(card.x+border, dividerY, card.w-2*border, border, withContent(theme.MenuDivider))
 		top = dividerY + border + theme.MenuHeaderGap*scale
+	}
+
+	if state.calendar != nil {
+		cellHeight := calendarCellHeightFor(state.cardHeight, state.barTopPad, state.barBottomPad)
+		m.drawCalendar(canvas, state.calendar, card, top, contentX, cellHeight, scale, withContent)
+		// The grid ends on the screen-facing edge, so a top bar must put the
+		// 1 px divider back after it, exactly like the list path below.
+		if border > 0 && position == theme.BarTop {
+			canvas.FillRect(card.x, card.y+card.h-border, card.w, border, theme.MenuDivider)
+		}
+		return
 	}
 
 	drawRight := func(text string, baseline, right int32, colour color.RGBA, fade func(color.RGBA) color.RGBA) {
@@ -3288,6 +3325,15 @@ func (m *Menu) handleClick(x, y int32, button uint32, _ uint64) {
 		}
 		return
 	}
+	if m.calendar != nil {
+		delta, chevron := m.calendarActionAtLocked(x, y)
+		callback := m.calendar.onMonth
+		m.mu.Unlock()
+		if chevron && callback != nil {
+			callback(delta)
+		}
+		return
+	}
 	if hit, ok := m.splitAtLocked(x, y); ok {
 		switch hit.zone {
 		case splitZoneName, splitZoneMute:
@@ -3984,7 +4030,7 @@ func (m *Menu) splitPercentAtLocked(index int32, side int, x int32) int {
 
 func (m *Menu) handleScroll(x, y int32, notches int) {
 	m.mu.Lock()
-	if !m.open || notches == 0 {
+	if !m.open || notches == 0 || m.calendar != nil {
 		m.mu.Unlock()
 		return
 	}
@@ -4220,7 +4266,7 @@ func (m *Menu) currentHeightLocked() int32 {
 func (m *Menu) scrollBy(rows int32) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.open || rows == 0 {
+	if !m.open || rows == 0 || m.calendar != nil {
 		return
 	}
 	m.scroll += rows
@@ -4359,6 +4405,9 @@ func scrollCardHeight(header Header, items []Item, limit, topPad, bottomPad int3
 // maximum; body rows past the cap scroll. A clamped card is sized to its last
 // fully visible row instead of to the arbitrary cap.
 func (m *Menu) clampedCardHeightLocked(header Header, items []Item) int32 {
+	if m.calendar != nil {
+		return m.calendarCardHeightLocked()
+	}
 	height := cardHeight(header, items) + m.contentPadsLocked()
 	limit := m.maxHeight
 	if m.output != nil {

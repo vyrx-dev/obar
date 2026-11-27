@@ -120,6 +120,19 @@ const (
 	MediaTransportBox        int32 = 32
 	MediaTransportGap        int32 = 22
 	MediaTransportClusterCap int32 = 240
+	// The clock calendar is a fixed month page: seven 44 px cells plus the
+	// shared 16 px text inset on both sides, a 40 px title row, a 20 px
+	// weekday header and six 32 px day rows so the card never changes height.
+	CalendarMenuWidth     int32 = 340
+	CalendarHeaderHeight  int32 = 40
+	CalendarWeekdayHeight int32 = 20
+	CalendarCellWidth     int32 = 44
+	CalendarCellHeight    int32 = 32
+	// A short output shrinks the six day rows to this floor before the card
+	// stops shrinking, so every row still has room for a legible numeral.
+	CalendarMinCellHeight int32 = 20
+	CalendarChevronSize   int32 = 28
+	CalendarChevronGap    int32 = 6
 	// A dbusmenu separator is a thin divider row, not a full menu row.
 	MenuSeparatorHeight int32 = 9
 	// A TUI pane is inset 8 px from the card edge and padded 6 px vertically.

@@ -3,23 +3,23 @@
 Execution order for the remaining work, easiest and most useful first. The phase
 numbers stay as IDs, not as the order:
 
-1. 10.9 Clock calendar popup (next)
-2. 11 AI usage bar
-3. 11.5 GitHub notifications (new)
-4. 10.12 OSD overlay
-5. 10.10 Remaining owner picks
-6. 12 Wallpaper picker
-7. 13 Module layout editor (must preserve `settings.textModules` and
+1. 11 AI usage bar (next)
+2. 11.5 GitHub notifications (new)
+3. 10.12 OSD overlay
+4. 10.10 Remaining owner picks
+5. 12 Wallpaper picker
+6. 13 Module layout editor (must preserve `settings.textModules` and
    `settings.aiProvider`)
-8. 15 Publish prep (only if the owner asks; now the last item)
+7. 15 Publish prep (only if the owner asks; now the last item)
 
-Done: 14 text toggle (2026-11-27; icons stay the default, eight modules gain
+Done: 10.9 clock calendar (2026-11-27; plain read-only month grid, no events),
+14 text toggle (2026-11-27; icons stay the default, eight modules gain
 middle-click, `settings.textModules` persists).
 
 AI usage (11) stays above the OSD (10.12), and GitHub notifications (11.5)
-sits directly after AI usage, before the OSD. 10.9 clock calendar is next after
-10.11 was explored and kept the original block with no motion and the text
-toggle landed. The layout editor (13) now comes after both and preserves
+sits directly after AI usage, before the OSD. 11 AI usage is next now that 10.9
+shipped as a plain grid and 10.11 was explored and kept the original block with
+no motion. The layout editor (13) now comes after both and preserves
 `settings.textModules` and `settings.aiProvider` from the start; GitHub
 notifications (11.5) needs no settings key. Publish prep (15) is last.
 
@@ -56,12 +56,13 @@ notifications (11.5) needs no settings key. Publish prep (15) is last.
     - [x] `settings.mediaPlayer` in `layout.json`, read at startup and written on a settled choice through a temp file plus rename, preserving unknown keys
   - [x] 10.5 Tray and dbusmenu: render app menus in the bar, not only the app's own popup; nested pages in one card with an inline Back row, text-only, `ContextMenu` fallback
   - CPU, memory and disk menus: not planned. The bar values are enough; there is no in-bar card for these three modules and no owner request for one.
-  - [ ] 10.9 Clock calendar popup: month grid, weekday header, today block, previous/next month; no Material look, no notes
+  - [x] 10.9 Clock calendar popup (done 2026-11-27 on `phase-10.9-clock-calendar`): a plain read-only month grid, like Omarchy, with no events, no Google/CalDAV sync, no dots and no notifications. Clock left-click opens a 340×262 (263 on a bottom bar) square `#121212` card with the shared 10 px bar-side band, a lowercase month + year title, 28 px `U+F053`/`U+F054` prev/next chevrons 6 px apart, an 11 px mon–sun row and a Monday-first 6×7 44×32 grid; current-month numbers only, today on a full-cell `#333333` block, day clicks inert, prev/next repaints in place, short outputs clamp and shrink cells to a 20 px floor. Second clock click, Escape and outside click close it; one popup, clock's own no-drag hit box, left-click only, opens on the clicked output, no timer while closed and no config. Event dots are deferred, not scheduled, until Noctalia is removed (see 10.10). Files: `internal/menu/calendar.go`, `internal/menu/calendar_test.go`, `internal/modules/clock_test.go`, `internal/menu/menu.go`, `internal/theme/theme.go`, `internal/modules/clock.go`, `internal/bar/bar.go`, `cmd/obar/main.go`; screenshot `docs/reference/phase10.9-calendar.png`. Research: `docs/research/calendar-events.md`.
   - [ ] 10.10 Remaining owner picks: nix update detail (if wanted), clock/timezone; nothing else until the owner names it
+    - [ ] Deferred optional, only after Noctalia is removed: calendar event dots via `gcalcli`. One 5 px `#8a8a8a` dot at the cell's top-right per day with an event, fetched on card open only, no token in obar and no obar notification. Not scheduled now because Noctalia owns Google sync, up to three event dots and reminders on this machine, a second path would duplicate its notifications and add a CLI, and `gcalcli`, `khal` and `vdirsyncer` are not installed. Research: `docs/research/calendar-events.md`.
     - [x] 10.10.1 Wi-Fi flat card and header refresh: the pinned current block, spacer and second line are gone; flat 42 px rows with the current network first (tick, lock, right-aligned `NN%`, power + trash) and the header refresh that spins on NetworkManager's real `LastScan`; the switch keeps the card open. On `feature/wifi-flat-card-refresh`
   - [x] 10.11 Workspace active-highlight polish (done, kept): explored; the owner kept the original full-height 16×28 `#333333` block with `#a0a0a0` active and `#505050` inactive labels. The fade, hairline tick, pill and travel blob were rejected; no motion ships
   - [ ] 10.12 OSD overlay (brightness + volume): Tide-like dark capsule with one thin bar, no text, icon, divider or border; lazy overlay surfaces with an empty input region and no exclusive zone; 1300 ms auto-hide; brightness from a `poll(2)` watch on the internal backlight's `actual_brightness`, volume from the existing `internal/audio` events; focused output first with an all-outputs fallback; no Caps/Num Lock, no external DDC brightness and no new runtime dependency
-  - [x] 10.13 Bluetooth (done): stateful glyph module before `wifi` plus one in-bar device card, implemented on `phase-10.13-bluetooth` with its PR after the gate; the flat card supersedes the original sectioned design. Runs before 10.9; 10.10-10.12 keep their place in the list
+  - [x] 10.13 Bluetooth (done): stateful glyph module before `wifi` plus one in-bar device card, implemented on `phase-10.13-bluetooth` with its PR after the gate; the flat card supersedes the original sectioned design. It ran before 10.9; 10.10-10.12 keep their place in the list
     - [x] 10.13.1 `internal/bluetooth`: BlueZ over the existing `godbus`, one `GetManagedObjects` snapshot, `InterfacesAdded`/`Removed` + `PropertiesChanged` + `NameOwnerChanged`, adapter/device/battery state, connect/disconnect/pair/forget actions with a context deadline; no polling, no new dependency
     - [x] 10.13.2 Bar glyph: `U+F00B2` off at `#505050`, `U+F00AF` on, `U+F00B1` connected, 13 px CaskaydiaCove; hidden when no adapter; own hit box in the no-drag set; no right-click, wheel or text toggle
     - [x] 10.13.3 Card: 460 px, capped 372 px, header `bluetooth` + glyph with the refresh arc and the power switch, flat names-only 42 px rows, connected first with a tick, right-aligned battery, both forget and connect/disconnect/pair on the row, and the unnamed-device collapse
@@ -104,14 +105,16 @@ Phase 10 stays before the AI usage bar, wallpaper picker and layout editor becau
 the Tide-style menus are an explicit brief requirement, but the small items no
 longer wait behind the bigger extras: 10.11 workspace polish was explored and
 kept the original block, and the text toggle (14) is done as eight hit boxes plus
-one settings key. 10.9 clock calendar is next. AI usage (11) then lands above the
-OSD (10.12), and GitHub notifications (11.5) sits directly after AI usage. 10.12
-OSD and 10.10 fill the remaining Phase 10 slots after that, because the OSD is a
-small overlay that can wait and neither blocks another module. The wallpaper
-picker (12) and the layout editor (13) follow; the editor lands after the toggle
-and must preserve both `settings.textModules` and `settings.aiProvider` from the
-start, and GitHub notifications (11.5) adds no settings key. Publish prep (15) is
-the last item and only happens if the owner asks.
+one settings key. 10.9 clock calendar shipped as a plain read-only month grid, so
+AI usage (11) is next. AI usage then lands above the OSD (10.12), and GitHub
+notifications (11.5) sits directly after AI usage. 10.12 OSD and 10.10 fill the
+remaining Phase 10 slots after that, because the OSD is a small overlay that can
+wait and neither blocks another module; calendar event dots stay deferred under
+10.10 and are not scheduled. The wallpaper picker (12) and the layout editor (13)
+follow; the editor lands after the toggle and must preserve both
+`settings.textModules` and `settings.aiProvider` from the start, and GitHub
+notifications (11.5) adds no settings key. Publish prep (15) is the last item and
+only happens if the owner asks.
 
 ## Known issues
 
