@@ -7,10 +7,14 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// DrawMemory draws the memory glyph and value to the left of the disk module and
-// returns the text's left and right edges. usedGiB is Waybar's rounded GiB
-// value; the value prints one decimal with Waybar's literal "gb" unit.
-func DrawMemory(canvas *render.Canvas, faces *render.FaceSet, scale, diskLeft int32, usedGiB float64, ok bool) (int32, int32) {
+// DrawMemory draws the memory glyph and value, or its text label in text mode,
+// to the left of the disk module and returns the text's left and right edges.
+// usedGiB is Waybar's rounded GiB value; the value prints one decimal with
+// Waybar's literal "gb" unit.
+func DrawMemory(canvas *render.Canvas, faces *render.FaceSet, scale, diskLeft int32, usedGiB float64, ok bool, mode Mode) (int32, int32) {
+	if mode == ModeText {
+		return drawRightAlignedModule(canvas, faces, scale, diskLeft, memoryLabel(usedGiB, ok), theme.ModuleForeground)
+	}
 	if hasModuleIcon(faces, memoryIcon) {
 		return drawRightAlignedIconModule(canvas, faces, scale, diskLeft, memoryIcon, memoryValue(usedGiB, ok), theme.ModuleForeground)
 	}

@@ -9,6 +9,15 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
+// Mode selects a module's drawn label: the icon default or the Phase 14 text
+// toggle state. The text label is also the fallback when an icon is missing.
+type Mode uint8
+
+const (
+	ModeIcon Mode = iota
+	ModeText
+)
+
 // Module glyphs come from the CaskaydiaCove Nerd Font icon face at 13 px, so
 // all six modules share one optical size. CPU, memory and disk keep their 12 px
 // value; Wi-Fi, volume and battery change the glyph with their state and show

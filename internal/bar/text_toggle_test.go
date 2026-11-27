@@ -1,0 +1,88 @@
+package bar
+
+import (
+	"testing"
+
+	"github.com/vyrx-dev/obar/internal/modules"
+)
+
+func TestTextToggleModuleBoxes(t *testing.T) {
+	b := &Bar{scale: 1}
+	b.moduleBox.Store(packBox(1500, 1920))
+	b.cpuBox.Store(packBox(1600, 1626))
+	b.memoryBox.Store(packBox(1640, 1672))
+	b.diskBox.Store(packBox(1686, 1706))
+	b.nixBox.Store(packBox(1570, 1590))
+
+	boxes := []struct {
+		name     string
+		left     int32
+		right    int32
+		contains func(int32, int32) bool
+	}{
+		{"cpu", 1600, 1626, b.CPUContains},
+		{"memory", 1640, 1672, b.MemoryContains},
+		{"disk", 1686, 1706, b.DiskContains},
+		{"nix", 1570, 1590, b.NixContains},
+	}
+	for _, box := range boxes {
+		if !box.contains(box.left, 10) || !box.contains(box.right-1, 27) {
+			t.Fatalf("%s box does not cover its own span", box.name)
+		}
+		if box.contains(box.left-1, 10) || box.contains(box.right, 10) {
+			t.Fatalf("%s box covers a neighbouring module", box.name)
+		}
+		if b.DragAllowed(box.left, 10) {
+			t.Fatalf("%s box starts a bar drag", box.name)
+		}
+	}
+}
+
+func TestSetTextModulesSwitchesOnlyTheListedModules(t *testing.T) {
+	b := &Bar{scale: 1}
+	if b.textMode("cpu") != modules.ModeIcon {
+		t.Fatal("a new bar is not in icon mode")
+	}
+
+	b.SetTextModules([]string{"cpu", "battery", "bluetooth", "nix"})
+	if b.textMode("cpu") != modules.ModeText || b.textMode("battery") != modules.ModeText ||
+		b.textMode("bluetooth") != modules.ModeText || b.textMode("nix") != modules.ModeText {
+		t.Fatal("listed modules are not in text mode")
+	}
+	for _, id := range []string{"memory", "disk", "wifi", "volume"} {
+		if b.textMode(id) != modules.ModeIcon {
+			t.Fatalf("%s switched without being listed", id)
+		}
+	}
+	for _, id := range []string{"clock", "tray", "media"} {
+		if b.textMode(id) != modules.ModeIcon {
+			t.Fatalf("%s must never gain a text mode", id)
+		}
+	}
+}
+
+func TestSetTextModulesIgnoresUnknownIDsAndCopiesTheSlice(t *testing.T) {
+	b := &Bar{scale: 1}
+	ids := []string{"cpu", "ghost"}
+	b.SetTextModules(ids)
+	ids[0] = "disk"
+	if b.textMode("cpu") != modules.ModeText || b.textMode("disk") != modules.ModeIcon {
+		t.Fatal("the bar kept a mutable reference to the caller's slice")
+	}
+}
+
+// Every output is given the same list, and a later toggle updates them all.
+func TestAllBarsShareTheTextState(t *testing.T) {
+	first, second := &Bar{scale: 1}, &Bar{scale: 2}
+	first.SetTextModules([]string{"volume"})
+	second.SetTextModules([]string{"volume"})
+	if first.textMode("volume") != modules.ModeText || second.textMode("volume") != modules.ModeText {
+		t.Fatal("outputs disagree on the text state")
+	}
+
+	first.SetTextModules([]string{"volume", "wifi"})
+	second.SetTextModules([]string{"volume", "wifi"})
+	if second.textMode("wifi") != modules.ModeText {
+		t.Fatal("the second output did not follow the toggle")
+	}
+}

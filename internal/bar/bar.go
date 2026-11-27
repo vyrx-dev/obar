@@ -15,6 +15,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/nixupdate"
 	"github.com/vyrx-dev/obar/internal/render"
+	"github.com/vyrx-dev/obar/internal/settings"
 	"github.com/vyrx-dev/obar/internal/system"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/tray"
@@ -31,28 +32,32 @@ type Clients struct {
 	System    *system.Client
 	Network   *network.Client
 	Bluetooth *bluetooth.Client
-	Media     *mpris.Client
-	Tray      *tray.Client
+	// BluetoothText derives the short Bluetooth label from a snapshot, keeping
+	// the kind mapping with the card in cmd/obar/bluetooth.go.
+	BluetoothText func(bluetooth.Snapshot) string
+	Media         *mpris.Client
+	Tray          *tray.Client
 }
 
 // Bar is one output's bar surface plus the state needed to draw it.
 type Bar struct {
-	client     *wl.Client
-	outputName string
-	output     *wl.Output
-	placement  theme.BarPlacement
-	scale      int32
-	surface    *wl.LayerSurface
-	faces      *render.FaceSet
-	niri       *niri.Client
-	battery    *battery.Client
-	audio      *audio.Client
-	nix        *nixupdate.Client
-	system     *system.Client
-	wifi       *network.Client
-	bluetooth  *bluetooth.Client
-	media      *mpris.Client
-	tray       *tray.Client
+	client        *wl.Client
+	outputName    string
+	output        *wl.Output
+	placement     theme.BarPlacement
+	scale         int32
+	surface       *wl.LayerSurface
+	faces         *render.FaceSet
+	niri          *niri.Client
+	battery       *battery.Client
+	audio         *audio.Client
+	nix           *nixupdate.Client
+	system        *system.Client
+	wifi          *network.Client
+	bluetooth     *bluetooth.Client
+	bluetoothText func(bluetooth.Snapshot) string
+	media         *mpris.Client
+	tray          *tray.Client
 
 	// batteryBox and volumeBox pack each hit box's physical left and right
 	// edges. Draw runs on the dispatch goroutine while clicks are handled
@@ -62,11 +67,19 @@ type Bar struct {
 	volumeBox    atomic.Int64
 	wifiBox      atomic.Int64
 	bluetoothBox atomic.Int64
+	cpuBox       atomic.Int64
+	memoryBox    atomic.Int64
+	diskBox      atomic.Int64
+	nixBox       atomic.Int64
 	recordingBox atomic.Int64
 	mediaBox     atomic.Int64
 	workspaceBox atomic.Int64
 	moduleBox    atomic.Int64
 	trayHits     atomic.Pointer[[]tray.Hit]
+
+	// textModules is the Phase 14 icon/text state. Every bar is given the same
+	// immutable set, so all outputs draw the same labels.
+	textModules atomic.Pointer[map[string]bool]
 
 	// Drag previews are created on the first drag and reused. They are 28 px
 	// layer-top strips with an empty input region, so the bar keeps the pointer
@@ -114,22 +127,23 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 	}
 
 	b := &Bar{
-		client:     client,
-		outputName: info.DisplayName,
-		output:     output,
-		placement:  placement,
-		scale:      scale,
-		surface:    surface,
-		faces:      faces,
-		niri:       clients.Niri,
-		battery:    clients.Battery,
-		audio:      clients.Audio,
-		nix:        clients.Nix,
-		system:     clients.System,
-		wifi:       clients.Network,
-		bluetooth:  clients.Bluetooth,
-		media:      clients.Media,
-		tray:       clients.Tray,
+		client:        client,
+		outputName:    info.DisplayName,
+		output:        output,
+		placement:     placement,
+		scale:         scale,
+		surface:       surface,
+		faces:         faces,
+		niri:          clients.Niri,
+		battery:       clients.Battery,
+		audio:         clients.Audio,
+		nix:           clients.Nix,
+		system:        clients.System,
+		wifi:          clients.Network,
+		bluetooth:     clients.Bluetooth,
+		bluetoothText: clients.BluetoothText,
+		media:         clients.Media,
+		tray:          clients.Tray,
 	}
 	surface.Draw = b.draw
 	surface.OnFirstFrame = onFirstFrame
@@ -322,6 +336,52 @@ func (b *Bar) RecordingContains(x, y int32) bool {
 	return containsBox(b.recordingBox.Load(), x, y, b.scale)
 }
 
+// CPUContains reports whether a logical surface coordinate is inside the CPU
+// module box.
+func (b *Bar) CPUContains(x, y int32) bool {
+	return containsBox(b.cpuBox.Load(), x, y, b.scale)
+}
+
+// MemoryContains reports whether a logical surface coordinate is inside the
+// memory module box.
+func (b *Bar) MemoryContains(x, y int32) bool {
+	return containsBox(b.memoryBox.Load(), x, y, b.scale)
+}
+
+// DiskContains reports whether a logical surface coordinate is inside the disk
+// module box.
+func (b *Bar) DiskContains(x, y int32) bool {
+	return containsBox(b.diskBox.Load(), x, y, b.scale)
+}
+
+// NixContains reports whether a logical surface coordinate is inside the nix
+// update module box.
+func (b *Bar) NixContains(x, y int32) bool {
+	return containsBox(b.nixBox.Load(), x, y, b.scale)
+}
+
+// SetTextModules replaces this bar's icon/text state with an immutable copy of
+// ids. Unknown ids are ignored, so a stale file cannot invent a text module.
+func (b *Bar) SetTextModules(ids []string) {
+	set := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if settings.ValidTextModule(id) {
+			set[id] = true
+		}
+	}
+	b.textModules.Store(&set)
+}
+
+// textMode reports the drawn label mode for a module id; nil or a missing id
+// keeps the icon default.
+func (b *Bar) textMode(id string) modules.Mode {
+	set := b.textModules.Load()
+	if set != nil && (*set)[id] {
+		return modules.ModeText
+	}
+	return modules.ModeIcon
+}
+
 // WiFiContains reports whether a logical surface coordinate is inside the
 // Wi-Fi module box.
 func (b *Bar) WiFiContains(x, y int32) bool {
@@ -455,7 +515,7 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	b.trayHits.Store(&trayBoxes)
 
 	clockX := modules.DrawClock(canvas, b.faces, scale, trayLeft)
-	batteryLeft, batteryRight := modules.DrawBattery(canvas, b.faces, scale, clockX, batteryPercentage, batteryState, batteryOK)
+	batteryLeft, batteryRight := modules.DrawBattery(canvas, b.faces, scale, clockX, batteryPercentage, batteryState, batteryOK, b.textMode("battery"))
 	b.batteryBox.Store(packBox(batteryLeft-6*scale, batteryRight+8*scale))
 
 	volumePercentage := 0
@@ -464,7 +524,7 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if b.audio != nil {
 		volumePercentage, volumeMuted, volumeOK = b.audio.Snapshot()
 	}
-	volumeLeft, volumeRight := modules.DrawVolume(canvas, b.faces, scale, batteryLeft, volumePercentage, volumeMuted, volumeOK)
+	volumeLeft, volumeRight := modules.DrawVolume(canvas, b.faces, scale, batteryLeft, volumePercentage, volumeMuted, volumeOK, b.textMode("volume"))
 	b.volumeBox.Store(packBox(volumeLeft-6*scale, volumeRight+8*scale))
 
 	snapshot := system.Snapshot{}
@@ -475,28 +535,37 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if b.wifi != nil {
 		networkState = b.wifi.Snapshot()
 	}
-	wifiLeft, wifiRight := modules.DrawWiFi(canvas, b.faces, scale, volumeLeft, networkState.Label(), networkState.Signal, networkState.HasSignal, networkState.Disconnected(), networkState.Kind != network.KindEthernet, networkState.Connectivity)
+	wifiLeft, wifiRight := modules.DrawWiFi(canvas, b.faces, scale, volumeLeft, networkState.Label(), networkState.Signal, networkState.HasSignal, networkState.Disconnected(), networkState.Kind != network.KindEthernet, networkState.Connectivity, b.textMode("wifi"))
 	b.wifiBox.Store(packBox(wifiLeft-6*scale, wifiRight+8*scale))
 	bluetoothState := bluetooth.Snapshot{}
 	if b.bluetooth != nil {
 		bluetoothState = b.bluetooth.Snapshot()
 	}
+	bluetoothText := ""
+	if b.bluetoothText != nil {
+		bluetoothText = b.bluetoothText(bluetoothState)
+	}
 	bluetoothLeft, bluetoothRight := modules.DrawBluetooth(canvas, b.faces, scale, wifiLeft,
-		bluetoothState.Present, bluetoothState.Powered, bluetoothState.ConnectedDevice())
+		bluetoothState.Present, bluetoothState.Powered, bluetoothState.ConnectedDevice(),
+		bluetoothText, b.textMode("bluetooth"))
 	if bluetoothRight > bluetoothLeft {
 		b.bluetoothBox.Store(packBox(bluetoothLeft-6*scale, bluetoothRight+8*scale))
 	} else {
 		b.bluetoothBox.Store(0)
 	}
-	diskLeft, _ := modules.DrawDisk(canvas, b.faces, scale, bluetoothLeft, snapshot.DiskPercent, snapshot.DiskOK)
-	memoryLeft, _ := modules.DrawMemory(canvas, b.faces, scale, diskLeft, snapshot.MemoryGiB, snapshot.MemoryOK)
-	cpuLeft, _ := modules.DrawCPU(canvas, b.faces, scale, memoryLeft, snapshot.CPUPercent, snapshot.CPUOK)
+	diskLeft, diskRight := modules.DrawDisk(canvas, b.faces, scale, bluetoothLeft, snapshot.DiskPercent, snapshot.DiskOK, b.textMode("disk"))
+	b.diskBox.Store(packBox(diskLeft-6*scale, diskRight+8*scale))
+	memoryLeft, memoryRight := modules.DrawMemory(canvas, b.faces, scale, diskLeft, snapshot.MemoryGiB, snapshot.MemoryOK, b.textMode("memory"))
+	b.memoryBox.Store(packBox(memoryLeft-6*scale, memoryRight+8*scale))
+	cpuLeft, cpuRight := modules.DrawCPU(canvas, b.faces, scale, memoryLeft, snapshot.CPUPercent, snapshot.CPUOK, b.textMode("cpu"))
+	b.cpuBox.Store(packBox(cpuLeft-6*scale, cpuRight+8*scale))
 
 	nixStatus := nixupdate.Status{Missing: true}
 	if b.nix != nil {
 		nixStatus = b.nix.Snapshot()
 	}
-	nixLeft, _ := modules.DrawNixUpdate(canvas, b.faces, scale, cpuLeft, nixStatus)
+	nixLeft, nixRight := modules.DrawNixUpdate(canvas, b.faces, scale, cpuLeft, nixStatus, b.textMode("nix"))
+	b.nixBox.Store(packBox(nixLeft-6*scale, nixRight+8*scale))
 
 	recordingLeft, recordingRight := modules.DrawRecording(canvas, b.faces, scale, nixLeft, snapshot.Recording)
 	if recordingRight > recordingLeft {

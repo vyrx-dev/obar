@@ -53,7 +53,7 @@ func TestBluetoothHiddenWithoutAdapter(t *testing.T) {
 	canvas := newIconCanvas()
 	nextLeft := int32(1900)
 
-	left, right := DrawBluetooth(canvas, faces, 1, nextLeft, false, true, true)
+	left, right := DrawBluetooth(canvas, faces, 1, nextLeft, false, true, true, "bt", ModeIcon)
 	if left != nextLeft || right != nextLeft {
 		t.Fatalf("no adapter returned (%d, %d), want (%d, %d)", left, right, nextLeft, nextLeft)
 	}
@@ -79,7 +79,7 @@ func TestBluetoothStateGlyphsAndColours(t *testing.T) {
 	for _, test := range tests {
 		canvas := newIconCanvas()
 		nextLeft := int32(1900)
-		left, right := DrawBluetooth(canvas, faces, 1, nextLeft, true, test.powered, test.connected)
+		left, right := DrawBluetooth(canvas, faces, 1, nextLeft, true, test.powered, test.connected, "bt", ModeIcon)
 		if width, want := right-left, iconInkWidth(t, faces, test.want); width != want {
 			t.Fatalf("%s width = %d, want %d", test.name, width, want)
 		}
@@ -99,9 +99,55 @@ func TestBluetoothMissingGlyphFallsBackToText(t *testing.T) {
 	faces := iconFaces(t)
 	textFaces := &render.FaceSet{Primary: faces.Primary, Bold: faces.Bold}
 	canvas := newIconCanvas()
-	left, right := DrawBluetooth(canvas, textFaces, 1, 1900, true, true, false)
+	left, right := DrawBluetooth(canvas, textFaces, 1, 1900, true, true, false, "bt", ModeIcon)
 	want := int32(faces.MeasureStringBold("bluetooth"))
 	if width := right - left; width != want {
 		t.Fatalf("fallback width = %d, want %d", width, want)
+	}
+}
+
+func TestBluetoothTextModeLabels(t *testing.T) {
+	faces := iconFaces(t)
+	labels := []string{"bt", "bt buds", "bt phones", "bt speaker", "bt pad", "bt kb", "bt mouse", "bt phone", "bt pc", "bt 2"}
+	for _, label := range labels {
+		canvas := newIconCanvas()
+		left, right := DrawBluetooth(canvas, faces, 1, 1900, true, true, true, label, ModeText)
+		wantWidth := int32(faces.MeasureStringBold(label))
+		if width := right - left; width != wantWidth {
+			t.Fatalf("%q width = %d, want %d", label, width, wantWidth)
+		}
+		if right+theme.ModuleTextGap != 1900 {
+			t.Fatalf("%q right edge = %d, want %d", label, right, 1900-theme.ModuleTextGap)
+		}
+		if !hasInkColor(canvas, left, right, theme.ModuleForeground) {
+			t.Fatalf("%q did not use the normal module colour", label)
+		}
+	}
+}
+
+func TestBluetoothTextModeColours(t *testing.T) {
+	faces := iconFaces(t)
+	canvas := newIconCanvas()
+	left, right := DrawBluetooth(canvas, faces, 1, 1900, true, false, false, "bt", ModeText)
+	if !hasInkColor(canvas, left, right, theme.BluetoothOffForeground) {
+		t.Fatal("powered-off text did not use the dim Bluetooth colour")
+	}
+
+	canvas = newIconCanvas()
+	left, right = DrawBluetooth(canvas, faces, 1, 1900, true, true, true, "bt buds", ModeText)
+	if !hasInkColor(canvas, left, right, theme.ModuleForeground) {
+		t.Fatal("connected text did not use the normal module colour")
+	}
+}
+
+func TestBluetoothTextModeStaysHiddenWithoutAnAdapter(t *testing.T) {
+	faces := iconFaces(t)
+	canvas := newIconCanvas()
+	left, right := DrawBluetooth(canvas, faces, 1, 1900, false, true, false, "bt", ModeText)
+	if left != 1900 || right != 1900 {
+		t.Fatalf("no adapter returned (%d, %d), want (1900, 1900)", left, right)
+	}
+	if _, _, _, _, ok := inkBounds(canvas, 0, canvas.W); ok {
+		t.Fatal("no adapter drew a text label")
 	}
 }
