@@ -7,7 +7,7 @@ numbers stay as IDs, not as the order:
    live check and gate; must preserve `settings.mediaPlayer` and
    `settings.textModules`)
 2. 12 Wallpaper picker (implemented on `phase-12-wallpaper-picker`, pending the
-   live check and gate)
+   live check and gate; optional ImageMagick for previews, optional `swaybg` to apply)
 3. 10.12 OSD overlay
 4. 11.5 GitHub notifications
 5. Screenshot tool (`obar --screenshot`, unnumbered; second-last before 15)

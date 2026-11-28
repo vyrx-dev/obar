@@ -23,6 +23,9 @@
           inter
           nerd-fonts.caskaydia-cove
           libxkbcommon
+          # Optional runtime tools, also useful for local picker builds and tests.
+          imagemagick
+          swaybg
         ];
 
         shellHook = ''
