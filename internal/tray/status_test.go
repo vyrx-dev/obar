@@ -37,10 +37,16 @@ func TestPassiveItemsAreHiddenByDefault(t *testing.T) {
 	if entries := client.Entries(1); len(entries) != 0 {
 		t.Fatalf("passive item was drawn: %+v", entries)
 	}
+	if count := client.VisibleCount(); count != 0 {
+		t.Fatalf("VisibleCount = %d, want 0 for a hidden passive item", count)
+	}
 
 	// A NewStatus transition to Active must add the icon and repaint.
 	item.setStatus("Active")
 	waitFor(t, "active item shown", func() bool { return len(client.Entries(1)) == 1 })
+	if count := client.VisibleCount(); count != 1 {
+		t.Fatalf("VisibleCount = %d, want 1 for the active item", count)
+	}
 	if service := client.Entries(1)[0].Target.Service; service != "org.kde.StatusNotifierItem-passive" {
 		t.Fatalf("shown item = %q", service)
 	}
@@ -104,4 +110,7 @@ func TestTrayShowPassiveFlagShowsPassiveItems(t *testing.T) {
 	item.register(t)
 	waitFor(t, "passive item tracked", func() bool { return cachedCount(client) == 1 })
 	waitFor(t, "passive item shown by flag", func() bool { return len(client.Entries(1)) == 1 })
+	if count := client.VisibleCount(); count != 1 {
+		t.Fatalf("VisibleCount = %d, want 1 with -tray-show-passive", count)
+	}
 }

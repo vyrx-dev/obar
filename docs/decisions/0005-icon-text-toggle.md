@@ -73,7 +73,8 @@ sequence guard so a rapid double-click cannot leave an older list on disk. The
 empty list is omitted from the file; absent and `[]` read the same.
 
 Middle-click on press only, inside those nine boxes and nowhere else: workspaces,
-media, recording and clock gain no middle-click; the AI card still opens on
+media, recording and clock gain no middle-click; the tray group has its own
+middle-click normal/drawer mode toggle, the AI card still opens on
 left-click, and the empty background keeps the Phase 12 wallpaper trigger.
 Bluetooth left-click still opens its card and nix left/right stay actionless;
 left-click, right-click, wheel and the bar drag keep their existing behaviour.
@@ -157,7 +158,7 @@ rule and needs no release path, no long-press threshold and no timer.
 - Each box covers only its own module's text or glyph plus the existing padding.
   A middle-click between modules or on empty background must not toggle anything.
 - Middle-click on empty background is the Phase 12 wallpaper trigger. Middle-click
-  on workspaces, media, recording or clock does
+  on workspaces, media, recording, clock or the tray group's mode toggle does
   nothing to a module label; the AI module
   toggles its text label and its card still opens on left-click.
 - Left-click, right-click and wheel keep their current meanings. In particular,

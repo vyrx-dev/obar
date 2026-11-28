@@ -43,6 +43,13 @@ type Clients struct {
 	Tray    *tray.Client
 }
 
+// traySource is the part of the tray client the bar draws. Keeping it small
+// lets the bar tests provide entries without a session bus.
+type traySource interface {
+	VisibleCount() int
+	Entries(scale int32) []tray.Entry
+}
+
 // Bar is one output's bar surface plus the state needed to draw it.
 type Bar struct {
 	client        *wl.Client
@@ -62,7 +69,7 @@ type Bar struct {
 	bluetoothText func(bluetooth.Snapshot) string
 	aiUsage       func() (percent int, longPercent int, ok bool)
 	media         *mpris.Client
-	tray          *tray.Client
+	tray          traySource
 
 	// batteryBox and volumeBox pack each hit box's physical left and right
 	// edges. Draw runs on the dispatch goroutine while clicks are handled
@@ -83,6 +90,21 @@ type Bar struct {
 	workspaceBox atomic.Int64
 	moduleBox    atomic.Int64
 	trayHits     atomic.Pointer[[]tray.Hit]
+	// trayGroupBox spans the whole tray group in both modes, so a middle press
+	// in the gaps between icons still toggles the mode. TrayItemAt stays per
+	// icon.
+	trayGroupBox atomic.Int64
+
+	// The session-only tray mode and hover state. Normal is the icon row;
+	// drawer is the chevron plus the hover-expanded icon row. Hover is per bar
+	// because each output has its own pointer. HoldOpen keeps a drawer expanded
+	// while its dbusmenu card is open.
+	trayDrawer   atomic.Bool
+	trayHovered  atomic.Bool
+	trayHoldOpen atomic.Bool
+	// invalidateFn is Invalidate in production; a test bar counts hover
+	// repaints with it instead of touching a Wayland surface.
+	invalidateFn func()
 
 	// textModules is the Phase 14 icon/text state. Every bar is given the same
 	// immutable set, so all outputs draw the same labels.
@@ -154,6 +176,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 		tray:          clients.Tray,
 	}
 	surface.Draw = b.draw
+	b.invalidateFn = b.Invalidate
 	surface.OnFirstFrame = onFirstFrame
 
 	if err := surface.Realize(); err != nil {
@@ -185,7 +208,8 @@ func (b *Bar) DragAllowed(x, y int32) bool {
 		return false
 	}
 	return !b.BatteryContains(x, y) && !b.VolumeContains(x, y) &&
-		!b.RecordingContains(x, y) && !b.AIContains(x, y) && !b.TrayContains(x, y) && !b.ClockContains(x, y)
+		!b.RecordingContains(x, y) && !b.AIContains(x, y) &&
+		!b.TrayContains(x, y) && !b.ClockContains(x, y)
 }
 
 // BeginDrag freezes the bar so no repaint can make the compositor re-pick the
@@ -374,6 +398,52 @@ func (b *Bar) AIContains(x, y int32) bool {
 	return containsBox(b.aiBox.Load(), x, y, b.scale)
 }
 
+// SetTrayDrawer selects the tray mode on this bar. Every output shares the
+// mode; normal draws the icon row, drawer keeps the chevron at the right edge
+// and shows its icons instantly while the pointer is inside the group. The
+// stored hover is kept across modes, so entering drawer with the pointer
+// already in the slot opens at once instead of waiting for a motion event.
+func (b *Bar) SetTrayDrawer(drawer bool) {
+	if b.trayDrawer.Swap(drawer) == drawer {
+		return
+	}
+	b.invalidate()
+}
+
+// SetTrayHovered stores this output's pointer-inside state in both modes, so a
+// mode switch can read it without a fresh motion event. Only drawer mode
+// changes what is drawn, so normal mode records the value without repainting.
+func (b *Bar) SetTrayHovered(hovered bool) {
+	if b.trayHovered.Swap(hovered) == hovered {
+		return
+	}
+	if b.trayDrawer.Load() {
+		b.invalidate()
+	}
+}
+
+// SetTrayHoldOpen keeps a drawer expanded while its dbusmenu card is open.
+func (b *Bar) SetTrayHoldOpen(hold bool) {
+	if b.trayHoldOpen.Swap(hold) == hold {
+		return
+	}
+	b.invalidate()
+}
+
+func (b *Bar) trayExpanded() bool {
+	return b.trayDrawer.Load() && (b.trayHovered.Load() || b.trayHoldOpen.Load())
+}
+
+func (b *Bar) invalidate() {
+	if b.invalidateFn != nil {
+		b.invalidateFn()
+		return
+	}
+	if b.surface != nil {
+		b.Invalidate()
+	}
+}
+
 // SetTextModules replaces this bar's icon/text state with an immutable copy of
 // ids. Unknown ids are ignored, so a stale file cannot invent a text module.
 func (b *Bar) SetTextModules(ids []string) {
@@ -454,9 +524,16 @@ func (b *Bar) TrayPopupAnchor(target tray.Target) (left, width int32) {
 	return 0, 0
 }
 
-// TrayContains reports whether a logical surface coordinate is inside a tray
-// icon's click box.
+// TrayContains reports whether a logical surface coordinate is inside the tray
+// group, including the gaps between icons and the padding. The bar uses it to
+// route a middle press to the mode toggle and to track drawer hover; item
+// actions still go through TrayItemAt.
 func (b *Bar) TrayContains(x, y int32) bool {
+	if containsBox(b.trayGroupBox.Load(), x, y, b.scale) {
+		return true
+	}
+	// Before the first draw there is no group box yet; fall back to the
+	// per-icon boxes so a press still reaches its item.
 	_, ok := b.TrayItemAt(x, y)
 	return ok
 }
@@ -518,6 +595,28 @@ func (b *Bar) popupAnchorBox(packed int64) (left, width int32) {
 	return boxLeft / b.scale, (boxRight - boxLeft) / b.scale
 }
 
+// drawTray paints the normal icon row or the drawer chevron plus its
+// clip-revealed icons, right-aligned to rightLimit, and stores the group box
+// and per-icon hits. Icon hits are published only in drawer mode when the
+// reveal has settled at fully open.
+func (b *Bar) drawTray(canvas *render.Canvas, scale, rightLimit int32, entries []tray.Entry, present, drawer, expanded bool) (int32, bool) {
+	if !present {
+		b.trayHits.Store(&[]tray.Hit{})
+		b.trayGroupBox.Store(0)
+		return rightLimit, false
+	}
+	var left int32
+	var hits []tray.Hit
+	if drawer {
+		left, hits = modules.DrawTrayDrawer(canvas, b.faces, entries, scale, rightLimit, expanded)
+	} else {
+		left, hits = modules.DrawTray(canvas, entries, scale, rightLimit)
+	}
+	b.trayHits.Store(&hits)
+	b.trayGroupBox.Store(packBox(left, rightLimit))
+	return left, true
+}
+
 func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	canvas := &render.Canvas{Pix: pixels, W: width, H: height, Stride: stride}
 	canvas.Fill(theme.BarBackground)
@@ -539,14 +638,15 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 			batteryPercentage, batteryState, batteryOK = percentage, state, true
 		}
 	}
+	drawer := b.trayDrawer.Load()
+	trayPresent := b.tray != nil && b.tray.VisibleCount() > 0
+	trayExpanded := b.trayExpanded()
 	var trayEntries []tray.Entry
-	if b.tray != nil {
+	if trayPresent && (!drawer || trayExpanded) {
 		trayEntries = b.tray.Entries(scale)
 	}
-	trayLeft, trayBoxes := modules.DrawTray(canvas, trayEntries, scale)
-	b.trayHits.Store(&trayBoxes)
-
-	clockLeft, clockRight := modules.DrawClock(canvas, b.faces, scale, trayLeft)
+	// The clock is the rightmost module in both tray modes.
+	clockLeft, clockRight := modules.DrawClock(canvas, b.faces, scale, width)
 	if clockRight > clockLeft {
 		b.clockBox.Store(packBox(clockLeft-6*scale, clockRight+8*scale))
 	} else {
@@ -610,7 +710,17 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	nixLeft, nixRight := modules.DrawNixUpdate(canvas, b.faces, scale, cpuLeft, nixStatus, b.textMode("nix"))
 	b.nixBox.Store(packBox(nixLeft-6*scale, nixRight+8*scale))
 
-	recordingLeft, recordingRight := modules.DrawRecording(canvas, b.faces, scale, nixLeft, snapshot.Recording)
+	// The tray group is permanently immediately before nix, keeping the same
+	// module gap as every other module measured ink-to-ink. The group's own
+	// padding already supplies TrayPadding of that gap.
+	trayRightLimit := nixLeft - (theme.ModuleTextGap-theme.TrayPadding)*scale
+	trayLeft, trayDrawn := b.drawTray(canvas, scale, trayRightLimit, trayEntries, trayPresent, drawer, trayExpanded)
+
+	recordingNext := nixLeft
+	if trayDrawn {
+		recordingNext = trayLeft + theme.TrayPadding*scale
+	}
+	recordingLeft, recordingRight := modules.DrawRecording(canvas, b.faces, scale, recordingNext, snapshot.Recording)
 	if recordingRight > recordingLeft {
 		b.recordingBox.Store(packBox(recordingLeft-6*scale, recordingRight+8*scale))
 	} else {
@@ -620,6 +730,9 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	// The whole right chain is a no-drag area, including the gaps between
 	// labels: a 14 px gap is not a reliable drag target.
 	rightChainLeft := nixLeft
+	if trayDrawn {
+		rightChainLeft = trayLeft + theme.TrayPadding*scale
+	}
 	if recordingRight > recordingLeft {
 		rightChainLeft = recordingLeft
 	}

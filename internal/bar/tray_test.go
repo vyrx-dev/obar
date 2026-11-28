@@ -1,10 +1,98 @@
 package bar
 
 import (
+	"image"
 	"testing"
 
+	"github.com/vyrx-dev/obar/internal/niri"
+	"github.com/vyrx-dev/obar/internal/render"
+	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/tray"
 )
+
+type fakeTray struct {
+	entries []tray.Entry
+}
+
+func (f *fakeTray) VisibleCount() int { return len(f.entries) }
+
+func (f *fakeTray) Entries(int32) []tray.Entry { return f.entries }
+
+func trayEntries(count int) []tray.Entry {
+	entries := make([]tray.Entry, 0, count)
+	for i := 0; i < count; i++ {
+		entries = append(entries, tray.Entry{Target: tray.Target{
+			Service: "item", Path: "/StatusNotifierItem",
+		}})
+	}
+	return entries
+}
+
+// solidTrayEntries draws opaque 12 px icons, so the test can measure the real
+// ink edge of the last icon instead of its hit box.
+func solidTrayEntries(count int) []tray.Entry {
+	icon := image.NewNRGBA(image.Rect(0, 0, 12, 12))
+	for i := range icon.Pix {
+		icon.Pix[i] = 0xff
+	}
+	entries := make([]tray.Entry, 0, count)
+	for i := 0; i < count; i++ {
+		entries = append(entries, tray.Entry{
+			Icon:   icon,
+			Target: tray.Target{Service: "item", Path: "/StatusNotifierItem"},
+		})
+	}
+	return entries
+}
+
+func newTrayBar(t *testing.T, entries []tray.Entry) *Bar {
+	t.Helper()
+	return &Bar{
+		scale: 1,
+		faces: barTestFaces(t),
+		niri:  &niri.Client{},
+		tray:  &fakeTray{entries: entries},
+	}
+}
+
+func drawTrayBar(t *testing.T, b *Bar) *render.Canvas {
+	t.Helper()
+	width := int32(1920)
+	height := int32(theme.BarHeight)
+	canvas := &render.Canvas{Pix: make([]byte, width*height*4), W: width, H: height, Stride: width * 4}
+	b.draw(canvas.Pix, width, height, canvas.Stride, 1)
+	return canvas
+}
+
+func inkInRegion(canvas *render.Canvas, x0, x1 int32) bool {
+	if x0 < 0 {
+		x0 = 0
+	}
+	if x1 > canvas.W {
+		x1 = canvas.W
+	}
+	for y := int32(0); y < canvas.H; y++ {
+		for x := x0; x < x1; x++ {
+			offset := int(y)*int(canvas.Stride) + int(x)*4
+			b, g, r := canvas.Pix[offset], canvas.Pix[offset+1], canvas.Pix[offset+2]
+			if !(r == theme.BarBackground.R && g == theme.BarBackground.G && b == theme.BarBackground.B) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func nixInkLeft(b *Bar) int32 {
+	left, _ := unpackBox(b.nixBox.Load())
+	return left + 6*b.scale
+}
+
+// trayRightEdge is where the group must end so its own 4 px inner padding
+// leaves the standard ink-to-ink module gap to nix.
+func trayRightEdge(b *Bar) int32 {
+	return nixInkLeft(b) - (theme.ModuleTextGap-theme.TrayPadding)*b.scale
+}
 
 func TestTrayHitBoxesNeverStartADrag(t *testing.T) {
 	b := &Bar{scale: 1}
@@ -50,6 +138,325 @@ func TestTrayPopupAnchorFollowsTheIcon(t *testing.T) {
 	left, width = b.TrayPopupAnchor(tray.Target{Service: "first", Path: "/StatusNotifierItem"})
 	if left != 934 || width != 6 {
 		t.Fatalf("scaled anchor = (%d, %d)", left, width)
+	}
+}
+
+func TestTrayGroupCoversGapsButItemsStayPerIcon(t *testing.T) {
+	b := &Bar{scale: 1}
+	hits := []tray.Hit{
+		{Left: 1880, Right: 1892, Target: tray.Target{Service: "first", Path: "/StatusNotifierItem"}},
+		{Left: 1896, Right: 1908, Target: tray.Target{Service: "second", Path: "/StatusNotifierItem"}},
+	}
+	b.trayHits.Store(&hits)
+	b.trayGroupBox.Store(packBox(1876, 1912))
+
+	if !b.TrayContains(1893, 14) {
+		t.Fatal("the gap between icons is outside the tray group")
+	}
+	if _, ok := b.TrayItemAt(1893, 14); ok {
+		t.Fatal("the gap between icons carried an item")
+	}
+	if !b.TrayContains(1910, 14) {
+		t.Fatal("the group padding is outside the tray group")
+	}
+	if b.TrayContains(1875, 14) {
+		t.Fatal("a point left of the group was inside it")
+	}
+	if b.DragAllowed(1893, 14) {
+		t.Fatal("a tray gap starts a bar drag")
+	}
+}
+
+func TestNormalTrayDrawsIconsOnlyBeforeNix(t *testing.T) {
+	b := newTrayBar(t, trayEntries(2))
+	canvas := drawTrayBar(t, b)
+
+	left, right := unpackBox(b.trayGroupBox.Load())
+	if want := trayRightEdge(b); right != want {
+		t.Fatalf("tray group right = %d, want %d", right, want)
+	}
+	if want := right - (4*2 + 12*2 + 4); left != want {
+		t.Fatalf("tray group left = %d, want %d", left, want)
+	}
+	hits := b.trayHits.Load()
+	if hits == nil || len(*hits) != 2 {
+		t.Fatalf("normal tray hits = %v, want two icons", hits)
+	}
+	if gap := nixInkLeft(b) - (*hits)[1].Right; gap != theme.ModuleTextGap*b.scale {
+		t.Fatalf("last icon ink to nix ink = %d, want %d", gap, theme.ModuleTextGap*b.scale)
+	}
+	if _, ok := b.TrayItemAt(left+4, 14); !ok {
+		t.Fatal("the first icon has no hit box")
+	}
+	// The fake entries draw no pixels, so ink in the chevron slot would be a
+	// chevron. The nix glyph's bearing sits just past the group's right edge.
+	if inkInRegion(canvas, right-16, right-4) {
+		t.Fatal("normal mode drew a chevron")
+	}
+	clockLeft, clockRight := unpackBox(b.clockBox.Load())
+	if clockRight != 1920 || clockLeft <= right {
+		t.Fatalf("clock = %d..%d, want it rightmost of the tray", clockLeft, clockRight)
+	}
+}
+
+func inkMaxX(canvas *render.Canvas, x0, x1 int32) (int32, bool) {
+	if x0 < 0 {
+		x0 = 0
+	}
+	if x1 > canvas.W {
+		x1 = canvas.W
+	}
+	found := false
+	var maxX int32
+	for y := int32(0); y < canvas.H; y++ {
+		for x := x0; x < x1; x++ {
+			offset := int(y)*int(canvas.Stride) + int(x)*4
+			b, g, r := canvas.Pix[offset], canvas.Pix[offset+1], canvas.Pix[offset+2]
+			if r == theme.BarBackground.R && g == theme.BarBackground.G && b == theme.BarBackground.B {
+				continue
+			}
+			if !found || x > maxX {
+				maxX, found = x, true
+			}
+		}
+	}
+	return maxX, found
+}
+
+func inkMinX(canvas *render.Canvas, x0, x1 int32) (int32, bool) {
+	if x0 < 0 {
+		x0 = 0
+	}
+	if x1 > canvas.W {
+		x1 = canvas.W
+	}
+	found := false
+	var minX int32
+	for y := int32(0); y < canvas.H; y++ {
+		for x := x0; x < x1; x++ {
+			offset := int(y)*int(canvas.Stride) + int(x)*4
+			b, g, r := canvas.Pix[offset], canvas.Pix[offset+1], canvas.Pix[offset+2]
+			if r == theme.BarBackground.R && g == theme.BarBackground.G && b == theme.BarBackground.B {
+				continue
+			}
+			if !found || x < minX {
+				minX, found = x, true
+			}
+		}
+	}
+	return minX, found
+}
+
+func TestDrawerTrayCollapsedShowsOnlyTheChevron(t *testing.T) {
+	b := newTrayBar(t, solidTrayEntries(2))
+	b.SetTrayDrawer(true)
+	canvas := drawTrayBar(t, b)
+
+	left, right := unpackBox(b.trayGroupBox.Load())
+	if want := trayRightEdge(b); right != want {
+		t.Fatalf("drawer group right = %d, want %d", right, want)
+	}
+	if left != right-20 {
+		t.Fatalf("drawer group left = %d, want one 20 px slot", left)
+	}
+	if hits := b.trayHits.Load(); hits != nil && len(*hits) != 0 {
+		t.Fatalf("collapsed drawer exposed hits: %+v", *hits)
+	}
+
+	chevronInkRight, ok := inkMaxX(canvas, left, right)
+	if !ok {
+		t.Fatal("drawer drew no chevron ink")
+	}
+	drawerGap := nixInkLeft(b) - (chevronInkRight + 1)
+
+	normal := newTrayBar(t, solidTrayEntries(2))
+	normalCanvas := drawTrayBar(t, normal)
+	normalLeft, normalRight := unpackBox(normal.trayGroupBox.Load())
+	lastIconInkRight, ok := inkMaxX(normalCanvas, normalLeft, normalRight)
+	if !ok {
+		t.Fatal("normal row drew no icon ink")
+	}
+	normalGap := nixInkLeft(normal) - (lastIconInkRight + 1)
+	if drawerGap != normalGap || drawerGap != theme.ModuleTextGap*b.scale {
+		t.Fatalf("chevron ink gap = %d, last-icon ink gap = %d, want %d", drawerGap, normalGap, theme.ModuleTextGap)
+	}
+}
+
+func TestDrawerTrayHoverShowsIconsInstantly(t *testing.T) {
+	b := newTrayBar(t, solidTrayEntries(2))
+	b.SetTrayDrawer(true)
+	canvas := drawTrayBar(t, b)
+	collapsedLeft, collapsedRight := unpackBox(b.trayGroupBox.Load())
+	collapsedChevronRight, ok := inkMaxX(canvas, collapsedLeft, collapsedRight)
+	if !ok {
+		t.Fatal("collapsed drawer drew no chevron")
+	}
+
+	b.SetTrayHovered(true)
+	canvas = drawTrayBar(t, b)
+	left, right := unpackBox(b.trayGroupBox.Load())
+	if right != collapsedRight {
+		t.Fatalf("expand moved the group right edge: %d -> %d", collapsedRight, right)
+	}
+	if left >= collapsedLeft {
+		t.Fatalf("expand did not grow the group leftwards: %d -> %d", collapsedLeft, left)
+	}
+	hits := b.trayHits.Load()
+	if hits == nil || len(*hits) != 2 {
+		t.Fatalf("expanded drawer hits = %v, want two icons", hits)
+	}
+	if want := left + theme.TrayPadding*b.scale; (*hits)[0].Left != want {
+		t.Fatalf("first icon left = %d, want %d", (*hits)[0].Left, want)
+	}
+	last := (*hits)[1]
+	chevronLeft, ok := inkMinX(canvas, last.Right, right)
+	if !ok {
+		t.Fatal("expanded drawer drew no chevron")
+	}
+	if last.Right+theme.TrayIconGap*b.scale != chevronLeft {
+		t.Fatalf("last icon right = %d, chevron ink left = %d, want a %d px gap", last.Right, chevronLeft, theme.TrayIconGap)
+	}
+	chevronRight, ok := inkMaxX(canvas, last.Right, right)
+	if !ok || chevronRight != collapsedChevronRight {
+		t.Fatalf("chevron moved when expanded: %d -> %d", collapsedChevronRight, chevronRight)
+	}
+	if gap := nixInkLeft(b) - (chevronRight + 1); gap != theme.ModuleTextGap*b.scale {
+		t.Fatalf("chevron ink to nix ink = %d, want %d", gap, theme.ModuleTextGap*b.scale)
+	}
+}
+
+func TestDrawerHoldOpenShowsIcons(t *testing.T) {
+	b := newTrayBar(t, trayEntries(1))
+	b.SetTrayDrawer(true)
+	b.SetTrayHoldOpen(true)
+	drawTrayBar(t, b)
+	hits := b.trayHits.Load()
+	if hits == nil || len(*hits) != 1 {
+		t.Fatalf("holdOpen hits = %v, want one icon", hits)
+	}
+}
+
+func TestTrayHoverRepaintsOnlyOnChange(t *testing.T) {
+	b := &Bar{scale: 1}
+	repaints := 0
+	b.invalidateFn = func() { repaints++ }
+
+	// Normal mode records the pointer-inside state without repainting.
+	b.SetTrayHovered(true)
+	if repaints != 0 || !b.trayHovered.Load() {
+		t.Fatalf("normal hover = repaints %d, hovered %v", repaints, b.trayHovered.Load())
+	}
+
+	b.SetTrayDrawer(true)
+	if repaints != 1 {
+		t.Fatalf("entering drawer repaints = %d, want 1", repaints)
+	}
+	b.SetTrayHovered(false)
+	if repaints != 2 {
+		t.Fatalf("leave repaints = %d, want 2", repaints)
+	}
+	b.SetTrayHovered(true)
+	b.SetTrayHovered(true)
+	if repaints != 3 {
+		t.Fatalf("repeated hover repaints = %d, want 3", repaints)
+	}
+}
+
+func TestTrayHoverRegionCoversChevronAndIcons(t *testing.T) {
+	b := newTrayBar(t, trayEntries(2))
+	b.SetTrayDrawer(true)
+	drawTrayBar(t, b)
+	collapsedLeft, right := unpackBox(b.trayGroupBox.Load())
+	if !b.TrayContains(right-1, 14) || b.TrayContains(collapsedLeft-1, 14) {
+		t.Fatal("collapsed hover region is not the chevron slot")
+	}
+
+	b.SetTrayHovered(true)
+	drawTrayBar(t, b)
+	left, _ := unpackBox(b.trayGroupBox.Load())
+	if left >= collapsedLeft {
+		t.Fatalf("expanded hover region did not grow: %d -> %d", collapsedLeft, left)
+	}
+	if !b.TrayContains(left+1, 14) || b.TrayContains(left-1, 14) {
+		t.Fatal("expanded hover region does not cover chevron and icons")
+	}
+}
+
+func TestNormalTrayHoverIsStoredWithoutRepainting(t *testing.T) {
+	b := &Bar{scale: 1}
+	repaints := 0
+	b.invalidateFn = func() { repaints++ }
+	b.SetTrayHovered(true)
+	if !b.trayHovered.Load() || repaints != 0 {
+		t.Fatalf("normal hover = hovered %v repaints %d", b.trayHovered.Load(), repaints)
+	}
+	b.SetTrayHoldOpen(true)
+	if repaints != 1 {
+		t.Fatalf("holdOpen repaints = %d, want 1", repaints)
+	}
+}
+
+func TestModeSwitchOpensWhenPointerEnteredInNormal(t *testing.T) {
+	b := newTrayBar(t, trayEntries(2))
+	b.SetTrayHovered(true) // enter the slot while still in normal mode
+	if !b.trayHovered.Load() {
+		t.Fatal("normal mode dropped the pointer-inside state")
+	}
+	b.SetTrayDrawer(true)
+	drawTrayBar(t, b)
+	hits := b.trayHits.Load()
+	if hits == nil || len(*hits) != 2 {
+		t.Fatalf("drawer after in-slot switch hits = %v, want two icons", hits)
+	}
+	left, right := unpackBox(b.trayGroupBox.Load())
+	if left >= right-20 {
+		t.Fatalf("drawer stayed collapsed: group %d..%d", left, right)
+	}
+}
+
+func TestTrayModeStateIsPerBar(t *testing.T) {
+	first, second := &Bar{scale: 1}, &Bar{scale: 1}
+	first.invalidateFn = func() {}
+	second.invalidateFn = func() {}
+	first.SetTrayDrawer(true)
+	second.SetTrayDrawer(true)
+	first.SetTrayHovered(true)
+	if !first.trayHovered.Load() {
+		t.Fatal("first bar did not record its hover")
+	}
+	if second.trayHovered.Load() {
+		t.Fatal("hover leaked into the second bar")
+	}
+}
+
+func TestEmptyTrayLeavesNoSlotInEitherMode(t *testing.T) {
+	b := newTrayBar(t, nil)
+	for _, drawer := range []bool{false, true} {
+		b.SetTrayDrawer(drawer)
+		b.SetTrayHovered(true)
+		drawTrayBar(t, b)
+		if box := b.trayGroupBox.Load(); box != 0 {
+			t.Fatalf("drawer=%v empty tray group box = %#x, want 0", drawer, box)
+		}
+		hits := b.trayHits.Load()
+		if hits != nil && len(*hits) != 0 {
+			t.Fatalf("drawer=%v empty tray drew hits: %+v", drawer, hits)
+		}
+		if b.TrayContains(1900, 14) {
+			t.Fatalf("drawer=%v empty tray had a hit region", drawer)
+		}
+	}
+}
+
+func TestSetTrayDrawerReachesEveryBar(t *testing.T) {
+	bars := []*Bar{{scale: 1}, {scale: 2}}
+	for _, b := range bars {
+		b.SetTrayDrawer(true)
+	}
+	for i, b := range bars {
+		if !b.trayDrawer.Load() {
+			t.Fatalf("bar %d did not enter drawer mode", i)
+		}
 	}
 }
 

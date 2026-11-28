@@ -7,10 +7,10 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// DrawClock draws the current HH:MM time against rightLimit, which is the
-// screen width when the tray is empty and the tray's left edge when it is not.
-// It returns the text's logical left and right edges so the bar can keep a hit
-// box around the clock without measuring it twice.
+// DrawClock draws the current HH:MM time against rightLimit, which the bar
+// passes as the full surface width because the clock is the rightmost module in
+// both tray modes. It returns the text's logical left and right edges so the bar
+// can keep a hit box around the clock without measuring it twice.
 // The clock timer only wakes the bar at minute boundaries; the text itself is
 // sampled at paint time so a late wake always shows the current minute.
 func DrawClock(canvas *render.Canvas, faces *render.FaceSet, scale, rightLimit int32) (left, right int32) {

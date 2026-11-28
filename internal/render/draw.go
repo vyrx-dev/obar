@@ -430,6 +430,14 @@ func (c *Canvas) DrawStringIcon(set *FaceSet, penX, baselineY int32, s string, f
 	return c.drawString(set.LookupIcon, penX, baselineY, s, fg)
 }
 
+// DrawStringChevron rasterises s with the 18 px tray chevron face.
+func (c *Canvas) DrawStringChevron(set *FaceSet, penX, baselineY int32, s string, fg color.RGBA) int32 {
+	if set.Chevron == nil {
+		return penX
+	}
+	return c.drawString(set.Chevron.lookup, penX, baselineY, s, fg)
+}
+
 func (c *Canvas) drawString(lookup func(rune) *glyph, penX, baselineY int32, s string, fg color.RGBA) int32 {
 	dotX := penX
 	for _, r := range s {
