@@ -1894,6 +1894,11 @@ func (m *Menu) publishDrawStateLocked() {
 		}
 	}
 	topPad, bottomPad := m.barInsetPads()
+	if m.layout != nil {
+		// The editor mirrors the bar-side band with a wider screen-facing one,
+		// so its label row never sits on the bottom-bar card's top edge.
+		topPad, bottomPad = m.layoutBandsLocked()
+	}
 	m.drawState.Store(&drawState{
 		header:         m.header,
 		items:          items,
