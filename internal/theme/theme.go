@@ -89,6 +89,10 @@ const (
 	LayoutCheckboxHit   int32 = 22
 	LayoutCheckboxSize  int32 = 12
 	LayoutGripSize      int32 = 16
+	// The editor keeps the screen-facing edge slightly wider than the 10 px
+	// bar-side band, so the label row never sits against the card's top edge on
+	// a bottom bar. A top bar mirrors the two bands.
+	LayoutScreenEdgeInset int32 = 12
 	// An application menu carries its own labels, including "Repair Vencord";
 	// 260 px keeps the longest live row on one line.
 	TrayMenuWidth     int32 = 260

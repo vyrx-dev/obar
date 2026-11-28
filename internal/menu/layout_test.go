@@ -43,7 +43,7 @@ func layoutTestMenu(t *testing.T, position theme.BarPosition) *Menu {
 }
 
 func layoutRowsTop(m *Menu) int32 {
-	return m.cardRectLocked().y + m.contentTopLocked() + layoutRowsOffset()
+	return m.cardRectLocked().y + m.layoutContentTopLocked() + layoutRowsOffset()
 }
 
 func layoutRowCenterY(m *Menu, index int) int32 {
@@ -99,7 +99,7 @@ func TestLayoutPanelGeometryThreeEqualColumns(t *testing.T) {
 	if rows != 13 {
 		t.Fatalf("visible rows = %d, want the 13-row right lane", rows)
 	}
-	wantHeight := theme.MenuBorderWidth + theme.MenuBarSideInset + layoutRowsOffset() +
+	wantHeight := theme.LayoutScreenEdgeInset + theme.MenuBarSideInset + layoutRowsOffset() +
 		rows*theme.LayoutRowHeight
 	if m.height != wantHeight {
 		t.Fatalf("card height = %d, want %d", m.height, wantHeight)
@@ -108,7 +108,7 @@ func TestLayoutPanelGeometryThreeEqualColumns(t *testing.T) {
 		t.Fatalf("label geometry = columns %d, gap %d, divider %d, want 20/6/1",
 			theme.LayoutHeaderHeight, theme.LayoutLabelGap, theme.LayoutDividerHeight)
 	}
-	if wantHeight != theme.MenuBorderWidth+theme.MenuBarSideInset+
+	if wantHeight != theme.LayoutScreenEdgeInset+theme.MenuBarSideInset+
 		theme.LayoutHeaderHeight+theme.LayoutLabelGap+theme.LayoutDividerHeight+
 		rows*theme.LayoutRowHeight {
 		t.Fatalf("panel is not labels+gap+divider+rows only: height %d", wantHeight)
@@ -118,9 +118,47 @@ func TestLayoutPanelGeometryThreeEqualColumns(t *testing.T) {
 	if withHeader-m.height != 28 {
 		t.Fatalf("panel height = %d, want 28 px less than the header variant %d", m.height, withHeader)
 	}
-	belowRows := m.cardRectLocked().y + m.height - m.contentPadsLocked()
+	belowRows := m.cardRectLocked().y + m.height - theme.MenuBorderWidth - 4
 	if _, ok := m.layoutHitAtLocked(layoutColumnX(m, 0)+20, belowRows); ok {
 		t.Fatal("an action row survived below the rows")
+	}
+}
+
+// TestLayoutPanelBandsMirrorPlacement pins the editor's vertical bands: a bottom
+// bar keeps 12 px above the column labels and 10 px below the last row, while a
+// top bar mirrors them and keeps its label band where it has always sat.
+func TestLayoutPanelBandsMirrorPlacement(t *testing.T) {
+	const rows = 13
+	cases := []struct {
+		name       string
+		position   theme.BarPosition
+		wantTop    int32
+		wantBottom int32
+	}{
+		// The top bar's 10 px label band is unchanged.
+		{"bottom bar", theme.BarBottom, theme.LayoutScreenEdgeInset, theme.MenuBarSideInset},
+		{"top bar", theme.BarTop, theme.MenuBarSideInset, theme.LayoutScreenEdgeInset},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := layoutTestMenu(t, tc.position)
+			card := m.cardRectLocked()
+			if got := m.layoutVisibleRows(m.height); got != rows {
+				t.Fatalf("visible rows = %d, want %d", got, rows)
+			}
+			labelTop := card.y + m.layoutContentTopLocked()
+			if got := labelTop - card.y; got != tc.wantTop {
+				t.Fatalf("label-band top offset = %d, want %d", got, tc.wantTop)
+			}
+			lastRowBottom := labelTop + layoutRowsOffset() + rows*theme.LayoutRowHeight
+			if got := card.y + card.h - lastRowBottom; got != tc.wantBottom {
+				t.Fatalf("last-row bottom offset = %d, want %d", got, tc.wantBottom)
+			}
+			wantHeight := tc.wantTop + layoutRowsOffset() + rows*theme.LayoutRowHeight + tc.wantBottom
+			if card.h != wantHeight {
+				t.Fatalf("card height = %d, want %d", card.h, wantHeight)
+			}
+		})
 	}
 }
 
@@ -404,7 +442,7 @@ func TestLayoutPanelDrawsHeaderRowsAndDivider(t *testing.T) {
 		}
 		return ink
 	}
-	contentTop := m.cardRectLocked().y + m.contentTopLocked()
+	contentTop := m.cardRectLocked().y + m.layoutContentTopLocked()
 	for column := 0; column < layoutColumnCount; column++ {
 		if ink := countInk(layoutColumnX(m, column), contentTop, layoutColumnWidth(m.cardWidth), theme.LayoutHeaderHeight); ink == 0 {
 			t.Fatalf("column %d header drew no ink", column)
@@ -444,7 +482,7 @@ func TestLayoutEdgeAutoscrollMovesOneRowPerFrame(t *testing.T) {
 	for index := range entries {
 		entries[index] = LayoutEntry{ID: "module", Label: "module", Enabled: true, Section: LayoutRight}
 	}
-	m.maxHeight = theme.MenuBorderWidth + theme.MenuBarSideInset + layoutRowsOffset() +
+	m.maxHeight = theme.LayoutScreenEdgeInset + theme.MenuBarSideInset + layoutRowsOffset() +
 		6*theme.LayoutRowHeight
 	m.layout.setEntries(entries)
 	m.height = m.clampedCardHeightLocked(Header{}, nil)
@@ -488,7 +526,7 @@ func TestLayoutShortOutputClampsAndKeepsTheDropHint(t *testing.T) {
 	for index := range entries {
 		entries[index] = LayoutEntry{ID: "module", Label: "module", Enabled: true, Section: LayoutRight}
 	}
-	m.maxHeight = theme.MenuBorderWidth + theme.MenuBarSideInset + layoutRowsOffset() +
+	m.maxHeight = theme.LayoutScreenEdgeInset + theme.MenuBarSideInset + layoutRowsOffset() +
 		6*theme.LayoutRowHeight
 	m.layout.setEntries(entries)
 	m.height = m.clampedCardHeightLocked(Header{}, nil)

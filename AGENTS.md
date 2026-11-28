@@ -344,8 +344,12 @@ Right-click on empty bar background opens one editor per output, anchored at the
 click, after closing every other card; module boxes, the left-hold bar drag and
 the middle-click wallpaper trigger are untouched. The panel is a custom card page
 like the calendar (`internal/menu/layout.go`): 460 px wide, a 12 px column inset,
-three equal 140 px columns with 8 px gaps and 28 px rows. A quiet 20 px
-column-label band carries 11/400 `#8a8a8a` `left`/`center`/`right`, centred over
+three equal 140 px columns with 8 px gaps and 28 px rows, with the same
+placement-aware vertical band as every card: 12 px on the screen-facing edge and
+10 px on the bar-attached edge (12 px above the labels and 10 px below the last
+row on a bottom bar, mirrored on a top bar, so the top bar's 10 px label band is
+unchanged). A quiet 20 px column-label band carries 11/400 `#8a8a8a`
+`left`/`center`/`right`, centred over
 each column; a 6 px breath follows, then a 1 px `#2a2a2a` horizontal divider,
 and nothing else between the lanes: horizontal-only sectioning, with the lanes
 kept apart by their 8 px gaps. There is no title,

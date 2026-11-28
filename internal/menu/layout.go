@@ -256,8 +256,33 @@ func layoutRowsOffset() int32 {
 	return theme.LayoutHeaderHeight + theme.LayoutLabelGap + theme.LayoutDividerHeight
 }
 
+// layoutBandsLocked splits the editor's vertical padding the way every card
+// does: the shared 10 px bar-side band and a 12 px screen-facing band, mirrored
+// by placement. The top value sits inside the card's 1 px border, the bottom
+// one ends on the card's edge.
+func (m *Menu) layoutBandsLocked() (top, bottom int32) {
+	barTop, barBottom := m.barInsetPads()
+	if m.placement.Position == theme.BarTop {
+		return barTop, theme.LayoutScreenEdgeInset
+	}
+	return theme.LayoutScreenEdgeInset - theme.MenuBorderWidth, barBottom
+}
+
+// layoutPadsLocked is how much of the card's height the two bands take.
+func (m *Menu) layoutPadsLocked() int32 {
+	top, bottom := m.layoutBandsLocked()
+	return top + bottom
+}
+
+// layoutContentTopLocked is the editor's first content pixel inside the card:
+// the screen-facing border plus the band above the label row.
+func (m *Menu) layoutContentTopLocked() int32 {
+	top, _ := m.layoutBandsLocked()
+	return theme.MenuBorderWidth + top
+}
+
 func (m *Menu) layoutCardHeightLocked() int32 {
-	base := theme.MenuBorderWidth + m.contentPadsLocked() + layoutRowsOffset()
+	base := theme.MenuBorderWidth + m.layoutPadsLocked() + layoutRowsOffset()
 	rows := layoutRowCount(m.layout.columns)
 	height := base + rows*theme.LayoutRowHeight
 	limit := m.layoutHeightLimitLocked()
@@ -283,7 +308,7 @@ func (m *Menu) layoutHeightLimitLocked() int32 {
 			}
 		}
 	}
-	minimum := theme.MenuBorderWidth + m.contentPadsLocked() + layoutRowsOffset() +
+	minimum := theme.MenuBorderWidth + m.layoutPadsLocked() + layoutRowsOffset() +
 		theme.LayoutRowHeight
 	if limit < minimum {
 		limit = minimum
@@ -294,7 +319,7 @@ func (m *Menu) layoutHeightLimitLocked() int32 {
 // layoutVisibleRows is how many whole rows fit between the column labels and the
 // card's bar-side edge.
 func (m *Menu) layoutVisibleRows(cardHeight int32) int32 {
-	available := cardHeight - theme.MenuBorderWidth - m.contentPadsLocked() - layoutRowsOffset()
+	available := cardHeight - theme.MenuBorderWidth - m.layoutPadsLocked() - layoutRowsOffset()
 	rows := available / theme.LayoutRowHeight
 	if rows < 1 {
 		rows = 1
@@ -358,7 +383,7 @@ func (m *Menu) layoutHitAtLocked(x, y int32) (layoutHit, bool) {
 		return layoutHit{}, false
 	}
 	localX := x - card.x
-	localY := y - card.y - m.contentTopLocked()
+	localY := y - card.y - m.layoutContentTopLocked()
 	if localY < 0 {
 		return layoutHit{}, false
 	}
@@ -401,7 +426,7 @@ func (m *Menu) layoutHitAtLocked(x, y int32) (layoutHit, bool) {
 // list; moveDragged adjusts for removing it.
 func (m *Menu) layoutSlotAtLocked(section int, y int32) int {
 	card := m.cardRectLocked()
-	top := card.y + m.contentTopLocked() + layoutRowsOffset()
+	top := card.y + m.layoutContentTopLocked() + layoutRowsOffset()
 	slot := int(math.Round(float64(y-top) / float64(theme.LayoutRowHeight)))
 	slot += int(m.layout.scroll)
 	if slot < 0 {
@@ -462,7 +487,7 @@ func (m *Menu) layoutNearEdgeLocked() bool {
 	}
 	card := m.cardRectLocked()
 	rows := m.layoutVisibleRows(m.currentHeightLocked())
-	rowsTop := card.y + m.contentTopLocked() + layoutRowsOffset()
+	rowsTop := card.y + m.layoutContentTopLocked() + layoutRowsOffset()
 	rowsBottom := rowsTop + rows*theme.LayoutRowHeight
 	y := m.layout.drag.y
 	max := m.layoutMaxScrollLocked()
@@ -575,7 +600,7 @@ func (m *Menu) layoutScrollStep() {
 	}
 	card := m.cardRectLocked()
 	rows := m.layoutVisibleRows(m.currentHeightLocked())
-	rowsTop := card.y + m.contentTopLocked() + layoutRowsOffset()
+	rowsTop := card.y + m.layoutContentTopLocked() + layoutRowsOffset()
 	rowsBottom := rowsTop + rows*theme.LayoutRowHeight
 	y := m.layout.drag.y
 	old := m.layout.scroll
