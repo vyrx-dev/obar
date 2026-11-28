@@ -412,6 +412,13 @@ and gate. Follow `docs/decisions/0004-wallpaper-picker.md` and the verified
 citations in `docs/research/phase-12-14-references.md`; the shipped card is the
 owner-requested 960 px five-preview Tide carousel described below.
 
+Dependencies: optional ImageMagick 7 (`magick`, `convert` fallback) renders the
+204×115 previews out of process (the bar decodes only the small JPEG; without it
+only sources up to 8 MP decode in-process, larger files skipped), optional
+`swaybg` applies the chosen wallpaper, and `x/image/webp`, `bmp` and `tiff` are
+compiled into the binary with no external tool. Both binaries are in `flake.nix`
+for local builds and tests; the picker still runs without either.
+
 Add an in-bar wallpaper picker opened by middle-click on empty bar background.
 Use the Tide-style selector layout, reimplemented from the published behaviour
 only: Tide is GPL-3.0, so do not copy its QML. The card sits against the bar's
