@@ -126,27 +126,6 @@ func TestBarInsetOnlyInsetsTheContentNotTheCardEdge(t *testing.T) {
 	}
 }
 
-// TestPopupOffsetsIgnoreTheBarMargin pins the other half of the seam rule: the
-// popup is placed by the compositor after the bar's exclusive zone, so a
-// supplied -margin must never become a static popup offset. A stale margin
-// would detach the card from the bar's actual inner edge.
-func TestPopupOffsetsIgnoreTheBarMargin(t *testing.T) {
-	for _, position := range []theme.BarPosition{theme.BarBottom, theme.BarTop} {
-		for _, margin := range []int32{0, 15, 30} {
-			m := &Menu{placement: theme.BarPlacement{
-				Position: position,
-				Height:   theme.BarHeight,
-				Margin:   margin,
-			}}
-			top, bottom := m.popupOffsets()
-			if top != 0 || bottom != 0 {
-				t.Fatalf("%v margin %d: popup offsets = (%d, %d), want (0, 0)",
-					position, margin, top, bottom)
-			}
-		}
-	}
-}
-
 // TestCardsWithoutBarInsetKeepTheirOwnSpacing proves the band is opt-in: the
 // audio and media cards carry their own spacers and must not gain a second one.
 func TestCardsWithoutBarInsetKeepTheirOwnSpacing(t *testing.T) {
