@@ -118,11 +118,12 @@ requirement, but they no longer all land before the owner's extras. Execution
 order for the remaining work, easiest and most useful first; the phase numbers
 stay as IDs, not as the order:
 
-1. 13 module layout editor (next; must preserve `mediaPlayer` and `textModules`)
-2. 11.5 GitHub notifications
+1. 13 module layout editor (in progress; must preserve `mediaPlayer` and `textModules`)
+2. 12 wallpaper picker
 3. 10.12 OSD overlay
-4. 12 wallpaper picker
-5. 15 publish prep (only if the owner asks; last item)
+4. 11.5 GitHub notifications
+5. screenshot tool (`obar --screenshot`, unnumbered; second-last before 15)
+6. 15 publish prep (only if the owner asks; last item)
 
 Done: 10.9 clock calendar (2026-11-27; plain read-only month grid, no events),
 14 text toggle (2026-11-27; nine modules after AI, `settings.textModules`),
@@ -131,15 +132,18 @@ Done: 10.9 clock calendar (2026-11-27; plain read-only month grid, no events),
 `HH:MM` with no date or timezone flag, the nix-update absolute-date card is
 declined, and calendar event dots stay deferred until Noctalia is removed.
 
-The layout editor (13) is next because it owns the one config file and every
-module slot, so GitHub notifications (11.5) lands already placeable instead of
+The layout editor (13) is in progress because it owns the one config file and
+every module slot, so GitHub notifications (11.5) lands already placeable instead of
 needing a second editor pass; it must preserve `settings.mediaPlayer` and
 `settings.textModules` from the start, and the AI and GitHub modules add no key.
 The text toggle landed earlier because it was small and independent: the text
 labels already existed as the missing-glyph fallback, so it was nine hit boxes
 plus one settings key after AI joined. 10.9 shipped as a plain read-only month
-grid. The OSD (10.12) and the wallpaper picker (12) follow because neither
-blocks another module.
+grid. The wallpaper picker (12) and then the OSD (10.12) follow because neither
+blocks another module. GitHub notifications (11.5) comes after them, and the
+screenshot tool (`obar --screenshot`) is the second-last phase, ahead of publish
+prep: it replaces the owner's three Noctalia screenshot binds so Noctalia can
+eventually be removed (`docs/research/screenshot.md`).
 
 10.0 and 10.1 are complete: the shared card palette, module-origin morph and Wi-Fi card are live.  `@researcher` re-reads `docs/research/tide-island.md` and proposes the menu list, one line each; the owner confirms or reorders. Put animation durations and easing in one place so every menu feels the same, and reuse the existing row-list card.
 2. **10.1 Wi-Fi.** List networks, mark the current one, connect to known networks, toggle Wi-Fi.
