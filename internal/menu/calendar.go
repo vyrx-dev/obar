@@ -46,6 +46,7 @@ func (m *Menu) OpenCalendar(moduleLeft, moduleWidth int32, month time.Time, onMo
 	m.stopLayoutInteractionLocked()
 	m.layout = nil
 	m.calendar = &calendarState{month: calendarMonthStart(month), onMonth: onMonth}
+	m.wallpaper = nil
 	m.cardWidth = theme.CalendarMenuWidth
 	return m.openLocked(moduleLeft, moduleWidth, Header{}, nil)
 }

@@ -52,8 +52,7 @@ internal/artwork/         mpris:artUrl cover loading, decoding, square
 internal/aiusage/         ai-usagebar CLI client, schema-v1 usage report decode
 internal/github/          planned Phase 11.5: gh CLI client, notifications,
                           followers and stars, read-only
-internal/wallpaper/       planned Phase 12: directory scan, thumbnail cache,
-                          carousel data and swaybg apply/restart
+internal/wallpaper/       directory scan, thumbnail cache and swaybg apply/restart
 internal/modules/         one file per module: workspaces, clock, battery,
                           volume, nixupdate, cpu, memory, disk, aiusage, wifi,
                           bluetooth, recording, media, tray
@@ -149,8 +148,8 @@ The Waybar config is the source for every row except the bar drag, which the own
 | Tray | hand-written SNI host: always owns `org.kde.StatusNotifierHost-<pid>` and registers with the existing watcher; if the watcher name is free it takes it with `DoNotQueue`, exports the watcher, seeds registered items and registers itself as host, switching roles on `NameOwnerChanged` (Noctalia owns the watcher live, so obar is host only). The group sits permanently immediately before nix, at 12 px icons with 4 px padding and a 4 px gap, keeping the standard ink-to-ink module gap from nix; the clock is rightmost. Left click `Activate`; right click opens the item's dbusmenu in the in-bar card (`ItemIsMenu=true` left also opens it), with nested pages in the same card and an inline Back row. A missing, failed or empty menu asks the item for `ContextMenu` once. Middle toggles normal ↔ drawer on every output, on the chevron or an icon (no `SecondaryActivate`), and closes an open tray card first: the single MDI `U+F0141` chevron stays at the group's right edge in both states on an 18 px face, its ink the standard module gap from nix; expanded shows the icons to its left after a 4 px gap. Hover shows and hides the row instantly with one repaint and no frame loop, and a card keeps it expanded. Icon hits are active when expanded, the chevron is inert on left/right, and an empty tray draws nothing and leaves no slot; scroll ignored. `Status=Passive` items stay in the registry but are not drawn unless `-tray-show-passive` is set; a status transition repaints only when visibility changes, and no other property filters an item. Signal-driven, no timer; every output draws the same tray |
 | Event-driven | battery (UPower + udev), network (NetworkManager D-Bus), bluetooth (BlueZ ObjectManager and properties), volume (PipeWire/Pulse), nix update (inotify), niri workspaces, MPRIS (session-bus names and properties), tray (SNI registrations and per-item signals) |
 | Fixed timers | one shared 2 s ticker drives CPU and memory; disk is sampled every 15th tick (30 s); nix 1800 s. CPU/memory/disk have no click action and no TUI. The tray has no timer at all. Bluetooth adds none: the adapter and device signals drive it, and discovery/pairing live only as long as the open card. The layout editor adds no timer either: the 200 ms hold is one stopped `AfterFunc` per press, and edge autoscroll is driven by compositor frames only while a drag is held. |
-| Menus (Phase 10) | 10.5 tray/dbusmenu, 10.2 audio card, 10.3 battery polish, 10.4 media, 10.13 Bluetooth and 10.9 clock calendar are implemented; the icon labels are merged as PR #37, Bluetooth merged as PR #41, and the Wi-Fi card was reworked flat after the Bluetooth card on `feature/wifi-flat-card-refresh`, with the header refresh and the `LastScan`-driven spin, merged as PR #42. Execution order for the remaining work: 13 module layout editor (implemented on `phase-13-layout-editor`, pending the live check and gate), 12 wallpaper picker, 10.12 OSD, 11.5 GitHub notifications, the screenshot tool (`obar --screenshot`, second-last), 15 publish prep (only if asked, last); 10.10 is closed as defaults kept, and the AI usage card is live. The text toggle landed first because it is small and independent: the text labels already existed as the missing-glyph fallback, so it was nine hit boxes plus one settings key. Wi-Fi PR #39 was closed unmerged, so main kept the last-merged Wi-Fi card until this rework. in-bar cards only, never a TUI or external launcher; the menus landed Wi-Fi, volume, battery polish, media, tray/dbusmenu, Bluetooth, the clock calendar, AI usage and the layout editor; 10.11 workspace polish is closed as kept (the original block stays, no motion). The calendar (10.9) is a plain read-only month grid, like Omarchy: no events, no Google/CalDAV sync, no dots and no notifications. Event dots are deferred, not scheduled, until the owner removes Noctalia, because Noctalia owns Google sync, up to three event dots and reminders on this machine and a second path would duplicate its notifications and add a CLI (`docs/research/calendar-events.md`). The OSD (10.12) comes after the wallpaper picker and before GitHub notifications. The 10.4b shared design pass was reverted on 2026-11-12, and CPU, memory and disk menus are not planned because the bar values are enough. Palette and the no-Material rule are in the Menu card row above. The card is square on every corner, borderless and 10 px inset on its content at the bar side, and the media card settles centred on the output; its cover is drawn from `internal/artwork` and its seek row is interactive. The battery card stays as the owner wants it: 180 px, three 34 px rows with a Nerd Font glyph, the current profile on `#333333`, first row flush, opened from the module and morphed out of it; profile selection and the charging colour are unchanged. Every card takes keyboard-exclusive focus while open, so Escape dismisses it; outside click and a second click on the module close it too. The scroll indicator is measured against the settled card and drawn only when the list really overflows, never during the open motion, so a short card never flashes a scrollbar. 10.11 is closed as kept: the owner reviewed the motion variants, rejected them all, and kept the original full-height 16×28 `#333333` block with no motion. |
-| Wallpaper picker (planned Phase 12) | middle-click on empty bar background opens an in-bar Tide-style 5-card carousel against the bar's inner edge, about 600×230, 16:9 previews, filename under each card, selected border, wheel/PageUp-PageDown paging, no scrollbar and no search in v1; applies with `swaybg` (owner choice), one process per output via `swaybg -o <connector> -i <path> -m fill`, kill/restart on apply, open-output plus an "all outputs" row; incremental cancellable scan of `$XDG_PICTURES_DIR/Wallpapers` with the XDG data-dir and `/usr/share` fallbacks and a repeatable `-wallpaper-dir` override, lazy visible-page thumbnails, q80 JPEG cache at `$XDG_CACHE_HOME/obar/wallpapers/` keyed by path+mtime+size+WxH; Noctalia's wallpaper layer conflict is an open risk, never claim visibility without a live check |
+| Menus (Phase 10) | 10.5 tray/dbusmenu, 10.2 audio card, 10.3 battery polish, 10.4 media, 10.13 Bluetooth and 10.9 clock calendar are implemented; the icon labels are merged as PR #37, Bluetooth merged as PR #41, and the Wi-Fi card was reworked flat after the Bluetooth card on `feature/wifi-flat-card-refresh`, with the header refresh and the `LastScan`-driven spin, merged as PR #42. Execution order for the remaining work: 13 module layout editor (implemented on `phase-13-layout-editor`, pending the live check and gate), 12 wallpaper picker (implemented on `phase-12-wallpaper-picker`, pending the live check), 10.12 OSD, 11.5 GitHub notifications, the screenshot tool (`obar --screenshot`, second-last), 15 publish prep (only if asked, last); 10.10 is closed as defaults kept, and the AI usage card is live. The text toggle landed first because it is small and independent: the text labels already existed as the missing-glyph fallback, so it was nine hit boxes plus one settings key. Wi-Fi PR #39 was closed unmerged, so main kept the last-merged Wi-Fi card until this rework. in-bar cards only, never a TUI or external launcher; the menus landed Wi-Fi, volume, battery polish, media, tray/dbusmenu, Bluetooth, the clock calendar, AI usage and the layout editor; 10.11 workspace polish is closed as kept (the original block stays, no motion). The calendar (10.9) is a plain read-only month grid, like Omarchy: no events, no Google/CalDAV sync, no dots and no notifications. Event dots are deferred, not scheduled, until the owner removes Noctalia, because Noctalia owns Google sync, up to three event dots and reminders on this machine and a second path would duplicate its notifications and add a CLI (`docs/research/calendar-events.md`). The OSD (10.12) comes after the wallpaper picker and before GitHub notifications. The 10.4b shared design pass was reverted on 2026-11-12, and CPU, memory and disk menus are not planned because the bar values are enough. Palette and the no-Material rule are in the Menu card row above. The card is square on every corner, borderless and 10 px inset on its content at the bar side, and the media card settles centred on the output; its cover is drawn from `internal/artwork` and its seek row is interactive. The battery card stays as the owner wants it: 180 px, three 34 px rows with a Nerd Font glyph, the current profile on `#333333`, first row flush, opened from the module and morphed out of it; profile selection and the charging colour are unchanged. Every card takes keyboard-exclusive focus while open, so Escape dismisses it; outside click and a second click on the module close it too. The scroll indicator is measured against the settled card and drawn only when the list really overflows, never during the open motion, so a short card never flashes a scrollbar. 10.11 is closed as kept: the owner reviewed the motion variants, rejected them all, and kept the original full-height 16×28 `#333333` block with no motion. |
+| Wallpaper picker (live) | middle-click on empty bar background opens one in-bar Tide-style carousel horizontally centred on the clicked output like the media card (the click only selects the output), with the square bar-side edge attached and the shared slide-in motion, 960 px wide (clamped to the output width minus 24 px), square `#121212`, with the picker's own 12 px screen-facing and 10 px bar-side bands and no scrim or blur. Five previews are visible on a 187 px pitch: a 204×115 centre and four 159×90 sides at 0.78 scale and 0.65 opacity, each `#202020` with a 1 px `#2a2a2a` edge; filenames sit 4 px under each preview in a 22 px line, centre 11/600 `#d0d0d0`, sides 10/400 `#8a8a8a`, middle-elided. The centre carries a 2 px `#d0d0d0` border with a 1 px `#121212` inner gap; a side click recentres with a 200 ms `EaseOutCubic` snap on the shared frame loop, and a held arrow, wheel or Backspace repeats into one continuous motion that starts from the live offset. A borderless 34 px search row sits 8 px above the carousel: a 14 px magnifier at x≈26, a centred 11/400 `#8a8a8a` placeholder `search wallpapers...`, and a left-aligned query after the glyph once typing starts (the whole open picker auto-focuses, no click). Backspace edits, Escape clears first and closes second, typing filters file names case-insensitively, and paging/apply run on the filtered list. Wheel is 3 cards, PageUp/PageDown 3, ←/→ 1, all wrapping; Enter or a centre click applies and the picker stays open until the apply result. Empty/error states are one static row, `no wallpapers found` (also when the filter matches nothing) or `wallpaper directory missing`. Each open starts on a uniformly random file (`math/rand/v2`, injected in tests). Only the five visible previews are decoded at both sizes through one worker with a generation guard, the in-memory previews are a 12-entry LRU and the picker state/draw snapshot is cleared on close; the disk JPEG cache stays. Apply uses `swaybg` (owner choice) with one child per output, on the picker's output only (no all-outputs row); the manager is called first, the card closes only on success, and a failure keeps it open with one error row and one log. tiff is decoded through `x/image/tiff`; avif is still skipped (no Go decoder). The Noctalia `noctalia-wallpaper` layer conflict is still an open risk: never claim visibility without the live check |
 | Module icons (live) | Default for cpu, memory, disk, bluetooth, wifi, volume and battery, with AI usage also icon-first when a report exists. All eight use one 13 px icon face; cpu/mem/disk/AI usage add a 4 px ink-to-value gap and their 12 px value. Bluetooth, Wi-Fi, battery and volume use their own state arrays (Bluetooth off/on/connected, MDI five-step Wi-Fi, ten-step vertical battery, FA three-step volume) and draw no number. The value gap and the 14 px module gap are measured from icon ink, and each icon's ink is centred on the value band or the bar. Every codepoint was verified in the installed font. A missing glyph makes that module log once and draw its text placeholder instead of a blank; Bluetooth instead hides with no adapter and draws `bt` once text mode is on. Ethernet keeps `eth <ifname>` rather than a Wi-Fi glyph. Phase 14's text toggle covers all eight icon modules plus nix. |
 | Text toggle (live) | icons are the default for cpu, memory, disk, ai, bluetooth, wifi, volume and battery, and nix keeps its glyph; middle-click on press only inside those nine module boxes returns that module to its text label, and a second middle-click returns the icon. No other module gains this text toggle, so left-click, right-click, wheel and the bar drag are unchanged and the empty-background middle-click stays the Phase 12 wallpaper trigger; the tray group has its own middle-click normal/drawer mode toggle (see the Tray row), and the AI card still opens on left-click. Labels: `cpu 11%`, `mem 5.6gb`, `disk 55%`, `ai 4%` / `ai --` (only the `ai` token takes the active account's long-horizon zone: `#7a8b6e` at >= 75 % and < 92 %, `#d08a8a` at >= 92 %; the value stays `#d0d0d0`), `wifi <ssid>` / `eth <ifname>` / `wifi --`, `vol 85%` / `vol muted` / `vol --`, `bat 79%` / `bat --`, `bt <kind>` and `nix 8d` / `nix ?` in the existing ok/warning/critical colours. Persists as `settings.textModules` in `layout.json` in canonical order (cpu, memory, disk, ai, wifi, volume, battery, bluetooth, nix), absent or `[]` = icons; unknown ids are dropped, and `settings.mediaPlayer` and unknown keys are preserved. A package-level settings mutex prevents lost updates, writes are temp+rename off the dispatch with a sequence guard, and every output shares the state. |
 
@@ -164,7 +163,7 @@ Right, in this order: recording (only while recording), tray (Phase 9, live), ni
 
 Left-click a workspace cell to focus that workspace through niri's action socket; the active cell, the 1 px lead and the space after the last cell do nothing, and right or middle on a cell is inert (right does not open the layout editor).
 
-Only empty bar background outside every drawn module box is draggable: the workspace cells, the media label, the tray group and each module group (including the 14 px gaps between adjacent modules in a section) do not start a bar drag, while a gap between sections is empty background and still drags. Only there do the other empty-background gestures apply: left-hold drags the bar, right-click opens the Phase 13 layout editor, and middle-click opens the Phase 12 wallpaper picker. Middle-click inside the cpu, memory, disk, ai, bluetooth, wifi, volume, battery or nix module boxes toggles that module's icon/text state (Phase 14; icons are the default); middle-click on the tray group toggles its normal/drawer mode, and middle-click anywhere else does nothing. The Bluetooth module keeps its own hit box in the no-drag set, is hidden while no adapter is present and cannot be toggled then. The AI usage module keeps its own hit box in the no-drag set; left-click opens its card, middle-click toggles `ai 4%` / `ai --`, and nothing else is bound. The media hit box is part of `Bar.DragAllowed` and never starts a drag. Left-click on the media label opens the media card and right-click runs one MPRIS `PlayPause` without a card; neither acts when no player is shown. The clock keeps its own hit box in the no-drag set and opens the calendar on left-click only; middle and right do nothing there. The tray group always sits before nix: normal is the icon row, drawer is the chevron with hover-expanded icons, and middle-click anywhere in the group toggles the two; left and right in a gap or on the chevron act on no item, while a drawn icon keeps `Activate`/dbusmenu. The calendar has no Google/event path and posts no notifications.
+Only empty bar background outside every drawn module box is draggable: the workspace cells, the media label, the tray group and each module group (including the 14 px gaps between adjacent modules in a section) do not start a bar drag, while a gap between sections is empty background and still drags. Only there do the other empty-background gestures apply: left-hold drags the bar, right-click opens the Phase 13 layout editor, and middle-click opens the Phase 12 wallpaper picker on that output (one carousel; a side click recentres, the centre click or Enter applies, and the picker never arms a bar drag). Middle-click inside the cpu, memory, disk, ai, bluetooth, wifi, volume, battery or nix module boxes toggles that module's icon/text state (Phase 14; icons are the default); middle-click on the tray group toggles its normal/drawer mode, and middle-click anywhere else does nothing. The Bluetooth module keeps its own hit box in the no-drag set, is hidden while no adapter is present and cannot be toggled then. The AI usage module keeps its own hit box in the no-drag set; left-click opens its card, middle-click toggles `ai 4%` / `ai --`, and nothing else is bound. The media hit box is part of `Bar.DragAllowed` and never starts a drag. Left-click on the media label opens the media card and right-click runs one MPRIS `PlayPause` without a card; neither acts when no player is shown. The clock keeps its own hit box in the no-drag set and opens the calendar on left-click only; middle and right do nothing there. The tray group always sits before nix: normal is the icon row, drawer is the chevron with hover-expanded icons, and middle-click anywhere in the group toggles the two; left and right in a gap or on the chevron act on no item, while a drawn icon keeps `Activate`/dbusmenu. The calendar has no Google/event path and posts no notifications.
 
 When text mode is on, those nine modules draw their existing text label in the same right-chain slot; no other module changes, and the other modules keep their order.
 
@@ -294,19 +293,55 @@ its own. v1 is read-only: links open with `xdg-open`, nothing is marked read and
 no desktop notification is posted. `-github` turns the module off. Research:
 `docs/research/github-notifications.md` (to be written); no code exists yet.
 
-### Planned wallpaper picker
+### Wallpaper picker
 
-Phase 12, after the layout editor (13) and before the OSD (10.12), GitHub
-notifications (11.5) and the screenshot tool, adds the wallpaper picker designed
-in `docs/decisions/0004-wallpaper-picker.md`. Middle-click on empty bar
-background opens a Tide-style 5-card carousel in an in-bar card against the bar's
-inner edge, about 600×230, with 16:9 previews, the filename under each card, a
-selected border from the Phase 10 menu palette, and wheel/PageUp-PageDown paging;
-there is no scrollbar and no search in v1. The scan is incremental and
-cancellable over `$XDG_PICTURES_DIR/Wallpapers`, not a hardcoded home path:
-`XDG_PICTURES_DIR` comes from the environment variable, then `xdg-user-dir
-PICTURES` when that binary exists, then the `user-dirs.dirs` assignment, then
-`~/Pictures`. When the primary directory is missing or empty it falls back to
+Phase 12, implemented on `phase-12-wallpaper-picker` on 2026-11-28, after the
+layout editor (13) and before the OSD (10.12), GitHub notifications (11.5) and
+the screenshot tool. The design record is
+`docs/decisions/0004-wallpaper-picker.md`; the card page is
+`internal/menu/wallpaper.go` and the wiring is `cmd/obar/wallpaper.go`.
+
+Middle-click on empty bar background opens one Tide-style carousel in an in-bar
+card horizontally centred on the clicked output like the media card, closing
+every other card first; the click only selects the output. The card is 960 px
+wide (clamped to the output width minus 24 px), square `#121212`, keeps the
+square bar-side edge attached and slides out from the bar like every card, with
+its own 12 px screen-facing band and 10 px bar-side band, no scrim, blur or
+scrollbar. A borderless 34 px search row sits 8 px above the
+carousel: a 14 px magnifier at x≈26, a centred 11/400 `#8a8a8a` placeholder
+`search wallpapers...`, and a left-aligned query after the glyph once typing
+starts. The whole open picker auto-focuses, so typing goes straight into the
+query with no click; Backspace edits, Escape clears the query first and closes on
+a second press, and paging/apply run on the filtered list. The three geometry
+constants are `WallpaperSearchHeight`, `WallpaperSearchGap` and
+`WallpaperSearchIconInset`, with the row position in
+`wallpaperSearchTopLocked`/`wallpaperCarouselTopLocked`, so a later reference
+measurement is a one-place change. Five previews are visible on a 187 px pitch:
+a 204×115 centre and four 159×90 sides at 0.78 scale and 0.65 opacity, each
+`#202020` with a 1 px `#2a2a2a` edge. The filename sits 4 px under each preview
+in a 22 px line, centre 11/600 `#d0d0d0` and sides 10/400 `#8a8a8a`,
+middle-elided. The centre carries a 2 px `#d0d0d0` border with a 1 px `#121212`
+inner gap, so it reads on a bright wallpaper. A side click recentres with a
+200 ms `EaseOutCubic` snap on the shared compositor-frame loop; a held key
+repeats into the same motion, which starts from the live offset instead of a
+fixed pitch. Enter or a centre click applies and the picker stays open until the
+apply result. Wheel is 3 cards, PageUp/PageDown 3 and ←/→ 1, all wrapping.
+Escape clears the search first and closes on a second press;
+an outside click or a second middle-click on empty background also closes. Empty
+and error states are one static row, `no wallpapers found` (also when the filter
+matches nothing) or `wallpaper directory missing`.
+
+Each open starts on a uniformly random file from the current list, with the
+random source injected for tests. Only the five visible filtered previews are
+decoded, at both the centre and side sizes, by one generation-guarded worker; a
+repaint never requests the same preview twice and no frame decodes anything. The
+in-memory preview set is a 12-entry LRU (the disk JPEG cache stays), and the
+picker state plus its draw snapshot are cleared on close so an idle bar returns
+to its baseline. The scan is incremental and cancellable over
+`$XDG_PICTURES_DIR/Wallpapers`, not a hardcoded home path: `XDG_PICTURES_DIR`
+comes from the environment variable, then `xdg-user-dir PICTURES` when that
+binary exists, then the `user-dirs.dirs` assignment, then `~/Pictures`. Only when
+the primary directory is missing or holds no accepted file does it fall back to
 `$XDG_DATA_HOME/wallpapers` (default `~/.local/share/wallpapers`),
 `~/.local/share/wallpapers`, `/usr/share/wallpapers`, `/usr/share/backgrounds`
 and the `$XDG_DATA_DIRS` entries ending in `/backgrounds` or `/wallpapers`;
@@ -314,22 +349,24 @@ only existing directories are kept, deduplicated by real path, and not recursed.
 A repeatable `-wallpaper-dir <path>` replaces the whole list, and no second config
 file is added. On the owner's machine the resolved directory is
 `/home/vyrx/Pictures/Wallpapers`. Accepted files are jpg, jpeg, png, webp, gif,
-avif, tiff and bmp; the scan skips symlinks and non-regular files and rejects
-images over 50 MP. Thumbnails are decoded lazily for the visible page only with Go
-stdlib plus `x/image/webp` and `x/image/bmp`, scaled with `x/image/draw`, and
-cached as q80 JPEGs at `$XDG_CACHE_HOME/obar/wallpapers/` keyed by
-path+mtime+size+WxH. v1 does not read EXIF orientation. If no directory in the
-final list exists, the card shows one error row and logs once while the bar keeps
-running.
+avif, tiff and bmp; tiff decodes through `x/image/tiff`, avif is still skipped
+because Go has no decoder, and the scan skips symlinks and non-regular files and
+rejects images over 50 MP. Previews are cached as q80 JPEGs at
+`$XDG_CACHE_HOME/obar/wallpapers/` keyed by path+mtime+size+WxH. v1 does not
+read EXIF orientation. If no directory in the final list exists, the card shows
+one error row and logs once while the bar keeps running.
 
-Apply with `swaybg`, the owner's explicit choice over Noctalia or `swww`. swaybg
+Apply uses `swaybg`, the owner's explicit choice over Noctalia or `swww`. swaybg
 has no IPC, so obar keeps one child per output and kills/restarts
-`swaybg -o <connector> -i <path> -m fill` on apply; the picker applies to the
-output it opened on, plus an "all outputs" row. Noctalia currently draws
+`swaybg -o <connector> -i <path> -m fill` on apply. The picker applies to the
+output it opened on only (no all-outputs row, matching Tide). The manager is
+called first: the card closes only when the child starts, while a failure keeps
+it open with one error row and one log. Noctalia currently draws
 `noctalia-wallpaper` on both outputs, so swaybg may be hidden underneath or the
-two may fight. Phase 12 must verify visibility live and either stop/disable
-Noctalia's wallpaper layer or document the required Noctalia setting; it must not
-claim the wallpaper is visible before that check, and must not kill Noctalia.
+two may fight. Phase 12 must still verify visibility live and either
+stop/disable Noctalia's wallpaper layer or document the required Noctalia
+setting; it must not claim the wallpaper is visible before that check, and must
+not kill Noctalia.
 
 ### Module layout editor
 

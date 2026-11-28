@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Planned, Phase 12 |
+| Status | Implemented on `phase-12-wallpaper-picker`, 2026-11-28; live visibility check pending |
 | Date | 2026-11-09 |
 | Phase | 12, after the AI usage bar in Phase 11 and before the module layout editor in Phase 13 |
 | Inputs | Owner request (2026-11-09), `docs/research/phase-12-14-references.md`, `AGENTS.md` Layout and Conventions, `docs/decisions/0002-module-layout-editor.md` |
@@ -19,16 +19,20 @@ The owner made three choices explicit:
   not `swww`;
 - the picker opens on middle-click over empty bar background.
 
-The picker is designed only. This decision records the trigger, the card, the
-scan and cache limits, the apply path, the multi-output behaviour and the known
-Noctalia conflict. No code exists for it yet.
+The picker is implemented on `phase-12-wallpaper-picker` (2026-11-28): a 960 px
+card (clamped to the output width minus 24 px) centred on the output with five
+visible previews, a borderless search row, a uniformly random initial file, a
+bounded memory and disk preview cache, and an apply-on-result flow that closes
+only after swaybg starts. This decision records the trigger, the card, the scan
+and cache limits, the apply path, the multi-output behaviour and the known
+Noctalia conflict.
 
 ## Decision
 
 Add one in-bar wallpaper picker, opened by middle-click on empty bar background.
 It shows a Tide-style horizontal carousel of preview cards in a card against the
 bar's inner edge and applies the selected file with `swaybg` on the output where
-the picker was opened, or on every output.
+the picker was opened.
 
 Tide's selector layout is reimplemented from its published behaviour. Tide is
 GPL-3.0, so none of its QML, Python or assets are copied into obar.
@@ -54,21 +58,24 @@ toggle; everywhere else, including every other module, middle-click does nothing
 ## The card
 
 The picker is an in-bar card, never a TUI, external launcher or separate window.
-It opens against the bar's inner edge (above a bottom bar, below a top bar), the
-same placement and screen clamping as the other Phase 10 cards.
+It is horizontally centred on the output like the media card, with its square
+bar-side edge attached and the shared slide-in motion; a middle-click only
+selects the output.
 
 | Element | Value |
 |---|---|
-| Card | about 600×230 px, against the bar's inner edge |
-| Carousel | 5 preview cards in one horizontal row, Tide-style |
-| Preview | 16:9 image, filename below the card, ellipsised if needed |
-| Selected card | a border from the Phase 10 menu palette; Tide's `#60a5fa` blue is not copied, so the card stays dark neutral |
-| Paging | mouse wheel and PageUp/PageDown |
+| Card | 960 px wide, clamped to the output width minus 24 px, against the bar's inner edge; the owner matched the Tide reference on 2026-11-28 |
+| Carousel | 5 preview cards in one horizontal row on a 187 px pitch, Tide-style |
+| Preview | 204×115 centre, 159×90 sides at 0.78 scale and 0.65 opacity |
+| Filename | 4 px under each preview, 22 px line: centre 11/600 `#d0d0d0`, sides 10/400 `#8a8a8a`, middle-elided |
+| Selected card | 2 px `#d0d0d0` border with a 1 px `#121212` inner gap; Tide's `#60a5fa` blue is not copied |
+| Search | borderless 34 px row 8 px above the carousel; 14 px magnifier at x≈26, centred placeholder `search wallpapers...` at 11/400 `#8a8a8a`, left-aligned query after the glyph; whole picker auto-focuses, filename filter is case-insensitive, Backspace edits, Escape clears first |
+| Paging | wheel 3 cards, PageUp/PageDown 3, ←/→ 1, all with wrap; held repeats continue one snap from the live offset |
+| Start | a uniformly random file per open (`math/rand/v2`, injected in tests) |
 | Scrollbar | none |
-| Search | none in v1 |
-| Apply row | the open output plus an "all outputs" row |
+| Apply row | the open output only; no all-outputs row (Tide behaviour) |
 
-The card shows no scrollbar because the carousel pages in fixed steps of five.
+The card shows no scrollbar because the carousel pages in fixed steps and wraps.
 Opening the picker does not start a slideshow, a shuffle or a timer.
 
 Tide's measured layout facts are recorded in
@@ -133,19 +140,24 @@ set follows Tide's scanner. Skipped entries:
 - files that fail to decode.
 
 AVIF is in the extension list for compatibility, but Go's standard library has
-no AVIF decoder and this plan adds only `x/image/webp` and `x/image/bmp`. An AVIF
-file may therefore be skipped or reported as a decode failure until a decoder is
-chosen; it must not block the rest of the scan. See the open questions.
+no AVIF decoder, and the build registers `x/image/webp`, `x/image/bmp` and
+`x/image/tiff` only. An AVIF file is therefore skipped as a decode failure until
+a decoder is chosen; it does not block the rest of the scan. TIFF decodes through
+`x/image/tiff`. See the open questions.
 
 The scan runs off the Wayland dispatch path and is cancelled when the card
-closes. It publishes files in stable pages; the card never waits for the whole
-directory before showing its first page. There is no inotify watch and no
-background rescan while the picker is closed.
+closes. It publishes the completed list in one step so the random initial
+centre is uniform over every file; the search row is usable while it runs. There
+is no inotify watch and no background rescan while the picker is closed.
 
 ## Thumbnails and cache
 
-Thumbnails are generated lazily for the visible page only. The picker does not
-derive thumbnails for all 446 files on open.
+Thumbnails are generated lazily for the five visible previews only, at both the
+centre and side sizes. One worker decodes them in order and drops a request or a
+finished image whose generation a newer open replaced; the picker does not derive
+thumbnails for all 446 files on open. The in-memory previews are a 12-entry LRU
+and the picker clears its own state and draw snapshot on close; the disk JPEG
+cache stays.
 
 Decoding uses Go's standard image packages plus `x/image/webp` and `x/image/bmp`.
 Scaling uses `x/image/draw`. There is no rasteriser, no image daemon and no
@@ -177,12 +189,12 @@ and starts a new one:
 swaybg -o <connector> -i <path> -m fill
 ```
 
-- The picker applies to the connector of the output it was opened on.
-- The "all outputs" row applies the same file to every connected output, one
-  kill/restart per output.
+- The picker applies to the connector of the output it was opened on; there is
+  no all-outputs row in v1 (matching Tide).
 - The restart runs off the Wayland dispatch path and never blocks input.
-- A missing `swaybg`, a non-zero exit or a failed spawn shows one error row in
-  the card and logs once. It never takes the bar down or stops the picker.
+- A missing `swaybg`, a non-zero exit or a failed spawn keeps the card open with
+  one error row and logs once. The card closes only after the manager starts the
+  child; a failure never takes the bar down.
 - Children are terminated on bar shutdown. A stale child from an earlier obar
   run is not trusted to belong to this process; the phase must identify its own
   children before killing anything.
@@ -194,8 +206,7 @@ this feature. Applying a wallpaper is a one-shot action.
 
 The bar already creates one layer surface per output. The picker follows the same
 model: its card opens on the output whose bar received the middle-click, and its
-apply target defaults to that connector. The "all outputs" row iterates the
-outputs the bar currently knows.
+apply target is that connector. No all-outputs row exists in v1.
 
 If an output is unplugged while a swaybg child is running, the child is not
 re-parented or migrated; the next apply starts a child for the connected outputs.
@@ -250,12 +261,13 @@ No new font, icon set, image asset or QML/runtime is added.
 
 ## Scope boundary
 
-In scope: one scanned directory list, one in-bar carousel, apply with swaybg on
-one output or all outputs, lazy thumbnails, one cache, error rows and logs.
+In scope: one scanned directory list, one in-bar carousel, a filename search
+field, apply with swaybg on the opened output, lazy thumbnails, one cache, error
+rows and logs.
 
 Out of scope for v1:
 
-- search, tags, favourites or sorting controls;
+- tags, favourites or sorting controls;
 - a scrollbar, grid view or free arrangement;
 - a slideshow, shuffle, interval or random wallpaper;
 - EXIF orientation parsing (a rotated photo may draw sideways; the 4-byte
@@ -273,8 +285,8 @@ Out of scope for v1:
   answer this live.
 - **Default selection:** should the picker preselect the wallpaper currently on
   screen? swaybg has no IPC, so obar cannot ask it which file it is showing; a
-  remembered path would need persistence. Proposed: no preselection in v1, just
-  the first page of files.
+  remembered path would need persistence. Resolved: no preselection; each open
+  starts on a uniformly random file from the list.
 - **AVIF:** accept the extension and skip files that fail, or remove avif from the
   v1 list until a decoder is chosen? Proposed: keep the list and skip decode
   failures, without claiming AVIF support.

@@ -78,7 +78,7 @@ func TestTrayMenuRowsMakeLazyStateExplicit(t *testing.T) {
 }
 
 func TestOnlyDismissedCardIncludesTheTrayCard(t *testing.T) {
-	if onlyDismissedCard(false, false, false, false, false, false, false, false, false) {
+	if onlyDismissedCard(false, false, false, false, false, false, false, false, false, false) {
 		t.Fatal("no open card must arm the drag")
 	}
 	for _, test := range []struct {
@@ -92,14 +92,17 @@ func TestOnlyDismissedCardIncludesTheTrayCard(t *testing.T) {
 		{false, false, false, false, false, true},
 		{true, true, true, true, true, true},
 	} {
-		if !onlyDismissedCard(test.battery, test.wifi, test.tray, test.volume, test.media, false, test.calendar, false, false) {
+		if !onlyDismissedCard(test.battery, test.wifi, test.tray, test.volume, test.media, false, test.calendar, false, false, false) {
 			t.Fatalf("open card not consumed: %+v", test)
 		}
 	}
-	if !onlyDismissedCard(false, false, false, false, false, false, false, true, false) {
+	if !onlyDismissedCard(false, false, false, false, false, false, false, true, false, false) {
 		t.Fatal("the open AI card did not consume the dismissing press")
 	}
-	if !onlyDismissedCard(false, false, false, false, false, false, false, false, true) {
+	if !onlyDismissedCard(false, false, false, false, false, false, false, false, true, false) {
 		t.Fatal("the open layout editor did not consume the dismissing press")
+	}
+	if !onlyDismissedCard(false, false, false, false, false, false, false, false, false, true) {
+		t.Fatal("the open wallpaper picker did not consume the dismissing press")
 	}
 }

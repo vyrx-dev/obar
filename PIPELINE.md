@@ -394,15 +394,25 @@ not read live. Common gate.
 
 ## Phase 12: Wallpaper picker
 
-Follow `docs/decisions/0004-wallpaper-picker.md` and the verified citations in
-`docs/research/phase-12-14-references.md`.
+Implemented on `phase-12-wallpaper-picker` on 2026-11-28, pending the live check
+and gate. Follow `docs/decisions/0004-wallpaper-picker.md` and the verified
+citations in `docs/research/phase-12-14-references.md`; the shipped card is the
+owner-requested 960 px five-preview Tide carousel described below.
 
 Add an in-bar wallpaper picker opened by middle-click on empty bar background.
 Use the Tide-style selector layout, reimplemented from the published behaviour
 only: Tide is GPL-3.0, so do not copy its QML. The card sits against the bar's
-inner edge, is about 600×230, and shows a horizontal 5-card carousel with 16:9
-previews, the filename under each card, a selected border from the Phase 10 menu
-palette, and wheel/PageUp-PageDown paging. No scrollbar and no search in v1.
+inner edge, is 960 px wide (clamped to the output width minus 24 px), and shows
+five visible previews in one row on a 187 px pitch: a 204×115 centre and
+159×90 sides at 0.78 scale and 0.65 opacity, the filename 4 px under each card
+(centre 11/600, sides 10/400), a 2 px `#d0d0d0` centre border with a 1 px inner
+gap, and wheel/PageUp-PageDown=3 and ←/→=1 paging with wrap. A borderless 34 px
+search row sits 8 px above the carousel: a 14 px magnifier at x≈26, a centred
+placeholder `search wallpapers...`, auto-typed case-insensitive filename
+filtering, Backspace editing and an Escape that clears the query before it
+closes. Each open starts on a uniformly random file, held keys continue one
+snap from the live offset, and the picker stays open until the apply result. No
+scrollbar and no tags, favourites or sorting in v1.
 
 Build:
 
@@ -421,15 +431,20 @@ Build:
 2. Scan incrementally and cancellably over that list (jpg, jpeg, png, webp, gif,
    avif, tiff, bmp). Skip non-regular files and symlinks, reject images over
    50 MP, and accept that v1 does not read EXIF orientation.
-3. Decode with Go stdlib plus `x/image/webp` and `x/image/bmp`, scale with
-   `x/image/draw`, and generate thumbnails lazily for the visible page only.
-   Cache 16:9 q80 JPEGs at `$XDG_CACHE_HOME/obar/wallpapers/`, keyed by
-   path+mtime+size+WxH. Do not add a thumbnail pass for the whole directory.
+3. Decode with Go stdlib plus `x/image/webp`, `x/image/bmp` and
+   `x/image/tiff`, scale with `x/image/draw`, and generate thumbnails lazily for
+   the five visible previews at both the centre and side sizes through one
+   generation-guarded worker. Cache 16:9 q80 JPEGs at
+   `$XDG_CACHE_HOME/obar/wallpapers/`, keyed by path+mtime+size+WxH; keep the
+   in-memory set to a 12-entry LRU and clear it when the card closes. Do not add
+   a thumbnail pass for the whole directory.
 4. Apply with `swaybg`, which is the owner's explicit choice over Noctalia or
    `swww`. swaybg has no IPC: keep one child per output and, on apply, kill and
    restart `swaybg -o <connector> -i <path> -m fill`. The picker applies to the
-   output it was opened on, plus an "all outputs" row. Never block the Wayland
-   dispatch on the restart, and log one line on failure.
+   output it was opened on only, with no all-outputs row, matching Tide; call
+   the manager first, close the card only on success and keep one error row on
+   failure. Never block the Wayland dispatch on the
+   restart, and log one line on failure.
 5. Resolve the Noctalia wallpaper conflict before claiming success. Noctalia
    currently draws `noctalia-wallpaper` on both outputs, so swaybg may be hidden
    underneath or the two may fight. Verify live on the owner's session, then
@@ -441,11 +456,20 @@ Build:
    bar down. The picker adds no timer and does no work while closed.
 
 Tests: generated images in a temp directory, scan/extension/50 MP/symlink skip,
-the XDG resolution order and fallback list, the repeatable `-wallpaper-dir`
-override, cache key and hit/miss, and a fake `swaybg` on a PATH shim checking the
-per-output arguments and restart sequence. Do not apply a real wallpaper in
-tests. Then the common gate, including a live check of the open card and one
-wallpaper change on the owner's session.
+the XDG resolution order and fallback-only-when-primary-empty rule, the repeatable
+`-wallpaper-dir` override, cache key and 12-entry LRU, one-worker generation
+drops, and a fake `swaybg` on a PATH shim checking the per-output arguments and
+restart sequence. Do not apply a real wallpaper in tests. Shipped wiring:
+`internal/wallpaper` (resolve/scan/thumbnail/cache/apply),
+`internal/menu/wallpaper.go` (the five-preview carousel and borderless search
+page), `cmd/obar/wallpaper.go` (flag, scan, worker and apply result) and the
+picker hooks in `cmd/obar/main.go`. The menu tests cover five-card geometry,
+random start, search filter/Backspace/Escape-clears-first, repeat-from-live-
+offset, the filtered empty row, apply-failure row and close-time state drop. The
+remaining gate step is the live check: open the card on both bar edges, type a
+query, hold an arrow, change pages, apply one wallpaper successfully and once
+with swaybg missing, then resolve the Noctalia `noctalia-wallpaper` visibility
+conflict without killing Noctalia.
 
 ## Phase 13: Module layout editor
 

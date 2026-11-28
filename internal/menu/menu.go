@@ -224,6 +224,9 @@ type drawState struct {
 	// layout is the Phase 13 editor page. When it is non-nil the card draws the
 	// three module lanes instead of the item list.
 	layout *layoutDraw
+	// wallpaper is the Phase 12 picker page. When it is non-nil the card draws
+	// the five-preview carousel instead of the item list.
+	wallpaper *wallpaperDraw
 	// transportHover and transportPress are the media transport box the pointer
 	// is over or pressing, or -1. They are plain row indices into the cluster
 	// (0 previous, 1 play/pause, 2 next).
@@ -324,6 +327,12 @@ type Menu struct {
 	// layout makes this menu instance the Phase 13 layout editor. It is set by
 	// OpenLayoutPanel and cleared by a normal Open.
 	layout *layoutState
+	// wallpaper makes this menu instance the Phase 12 picker. It is set by
+	// OpenWallpaperPicker and cleared by a normal Open.
+	wallpaper *wallpaperState
+	// wallpaperOffset is the carousel's snap offset in physical pixels. Draw
+	// reads it without m.mu, like the other animation atomics.
+	wallpaperOffset atomic.Int32
 	// layoutScrollOn keeps the autoscroll frame loop alive while a held row is
 	// near the content edge. It is read by the frame callback, which cannot
 	// take m.mu.
@@ -431,6 +440,7 @@ type Menu struct {
 	anim           animation
 	promptAnim     promptAnimation
 	pageAnim       pageAnimation
+	wallpaperAnim  wallpaperAnimation
 	lastFrame      time.Time
 	watchdog       *time.Timer
 	promptProgress atomic.Int64
@@ -453,6 +463,18 @@ type pageAnimation struct {
 	toW      int32
 	toH      int32
 	duration time.Duration
+}
+
+// wallpaperAnimation is the carousel's 200 ms recentre snap. It is advanced
+// once per compositor frame like every other card motion, so a closed picker
+// owns no timer.
+type wallpaperAnimation struct {
+	active     bool
+	start      time.Time
+	from       float64
+	to         float64
+	duration   time.Duration
+	generation uint64
 }
 
 type promptAnimation struct {
@@ -997,6 +1019,7 @@ func (m *Menu) Open(moduleLeft, moduleWidth int32, header Header, items []Item) 
 	m.stopLayoutInteractionLocked()
 	m.layout = nil
 	m.calendar = nil
+	m.wallpaper = nil
 	return m.openLocked(moduleLeft, moduleWidth, header, items)
 }
 
@@ -1007,6 +1030,7 @@ func (m *Menu) openLocked(moduleLeft, moduleWidth int32, header Header, items []
 	// A menu always opens on its list view; a prompt from a previous open
 	// must never leak into the new card.
 	m.stopLayoutInteractionLocked()
+	m.stopWallpaperAnimationLocked()
 	m.prompt = nil
 	m.promptProgress.Store(1000)
 	m.header, m.items = header, items
@@ -1122,6 +1146,9 @@ func (m *Menu) SetItems(header Header, items []Item) {
 	if m.layout != nil {
 		return
 	}
+	if m.wallpaper != nil {
+		return
+	}
 	if m.seekDrag {
 		// The pointer owns the progress value until it is released.
 		if header != m.header {
@@ -1198,6 +1225,10 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 		return
 	}
 	if m.layout != nil {
+		m.mu.Unlock()
+		return
+	}
+	if m.wallpaper != nil {
 		m.mu.Unlock()
 		return
 	}
@@ -1482,9 +1513,12 @@ func (m *Menu) Close() {
 		m.mu.Unlock()
 		return
 	}
+	wasWallpaper := m.wallpaper != nil
 	m.open = false
 	m.stopSpinLocked()
 	m.stopLayoutInteractionLocked()
+	m.stopWallpaperAnimationLocked()
+	m.wallpaper = nil
 	m.levelDrag = false
 	m.seekDrag = false
 	m.seekHold = false
@@ -1500,10 +1534,13 @@ func (m *Menu) Close() {
 		m.catcher.Hide()
 	}
 	if m.popup == nil {
+		if wasWallpaper {
+			m.drawState.Store(nil)
+		}
 		m.mu.Unlock()
 		return
 	}
-	m.startCloseAnimationLocked()
+	m.startCloseAnimationLocked(wasWallpaper)
 	onClose := m.onClose
 	m.mu.Unlock()
 
@@ -1553,6 +1590,9 @@ func (m *Menu) Destroy() {
 func (m *Menu) hideLocked() {
 	m.stopAnimationLocked()
 	m.stopLayoutInteractionLocked()
+	m.stopWallpaperAnimationLocked()
+	m.wallpaper = nil
+	m.drawState.Store(nil)
 	if m.prompt != nil {
 		m.prompt = nil
 		if m.popup != nil {
@@ -1620,9 +1660,10 @@ func (m *Menu) frameStep() {
 	current := m.anim
 	promptAnim := m.promptAnim
 	pageAnim := m.pageAnim
+	wallpaperAnim := m.wallpaperAnim
 	spinning, spinStart := m.spinActive, m.spinStart
 	layoutScrolling := m.layoutScrollOn.Load()
-	if !current.active && !promptAnim.active && !pageAnim.active && !spinning && !layoutScrolling {
+	if !current.active && !promptAnim.active && !pageAnim.active && !wallpaperAnim.active && !spinning && !layoutScrolling {
 		m.animMu.Unlock()
 		return
 	}
@@ -1689,6 +1730,19 @@ func (m *Menu) frameStep() {
 			pageHeight = pageAnim.fromH + int32(math.Round(float64(pageAnim.toH-pageAnim.fromH)*t))
 		}
 	}
+	wallpaperActive := wallpaperAnim.active
+	wallpaperGeneration := wallpaperAnim.generation
+	wallpaperOffset := int32(0)
+	if wallpaperActive {
+		elapsed := time.Since(wallpaperAnim.start)
+		if elapsed >= wallpaperAnim.duration {
+			wallpaperAnim.active = false
+			m.wallpaperAnim = wallpaperAnim
+		} else {
+			t := render.EaseOutCubic(float64(elapsed) / float64(wallpaperAnim.duration))
+			wallpaperOffset = int32(math.Round(wallpaperAnim.from + (wallpaperAnim.to-wallpaperAnim.from)*t))
+		}
+	}
 	m.animMu.Unlock()
 
 	if menuActive {
@@ -1705,6 +1759,17 @@ func (m *Menu) frameStep() {
 		} else {
 			m.pageW.Store(int64(pageWidth))
 			m.pageH.Store(int64(pageHeight))
+		}
+	}
+	if wallpaperActive {
+		m.animMu.Lock()
+		current := m.animGeneration == wallpaperGeneration
+		m.animMu.Unlock()
+		if current {
+			m.wallpaperOffset.Store(wallpaperOffset)
+			if popup := m.popupSurface(); popup != nil {
+				popup.Invalidate()
+			}
 		}
 	}
 	if spinning {
@@ -1776,7 +1841,8 @@ func (m *Menu) watchdogStep() {
 	current := m.anim
 	promptAnim := m.promptAnim
 	pageAnim := m.pageAnim
-	stale := (current.active || promptAnim.active || pageAnim.active) && time.Since(m.lastFrame) > 25*time.Millisecond
+	wallpaperAnim := m.wallpaperAnim
+	stale := (current.active || promptAnim.active || pageAnim.active || wallpaperAnim.active) && time.Since(m.lastFrame) > 25*time.Millisecond
 	m.watchdog = nil
 	m.animMu.Unlock()
 	if stale {
@@ -1784,10 +1850,13 @@ func (m *Menu) watchdogStep() {
 	}
 }
 
-func (m *Menu) startCloseAnimationLocked() {
+func (m *Menu) startCloseAnimationLocked(releaseDraw bool) {
 	from := m.progressValue()
 	if from <= 0 {
 		m.popup.Hide()
+		if releaseDraw {
+			m.drawState.Store(nil)
+		}
 		return
 	}
 	m.startAnimationLocked(m.popup, from, 0, theme.MenuCloseDuration, render.EaseInOutQuad,
@@ -1803,6 +1872,11 @@ func (m *Menu) startCloseAnimationLocked() {
 				m.popup.SetKeyboardInteractivity(wl.KeyboardNone)
 				m.popup.Hide()
 			}
+			// Release the picker's last preview references once the card is
+			// fully hidden, so a closed picker returns its memory.
+			if releaseDraw {
+				m.drawState.Store(nil)
+			}
 		})
 }
 
@@ -1814,6 +1888,8 @@ func (m *Menu) stopAnimationLocked() {
 	m.anim.active = false
 	m.promptAnim.active = false
 	m.pageAnim.active = false
+	m.wallpaperAnim = wallpaperAnimation{}
+	m.wallpaperOffset.Store(0)
 	m.pageW.Store(0)
 	m.pageH.Store(0)
 	m.lastFrame = time.Time{}
@@ -1856,6 +1932,10 @@ func (m *Menu) publishDrawStateLocked() {
 		calendar = &calendarDraw{month: m.calendar.month}
 	}
 	layout := m.layoutDrawLocked()
+	var wallpaperPage *wallpaperDraw
+	if m.wallpaper != nil {
+		wallpaperPage = m.wallpaperDrawLocked()
+	}
 	var confirmation *confirmDraw
 	if m.confirm != nil {
 		confirmation = &confirmDraw{
@@ -1894,7 +1974,11 @@ func (m *Menu) publishDrawStateLocked() {
 		}
 	}
 	topPad, bottomPad := m.barInsetPads()
-	if m.layout != nil {
+	if m.wallpaper != nil {
+		// The picker carries its own 12/10 px bands, independent of the
+		// caller's bar inset.
+		topPad, bottomPad = m.wallpaperBandsLocked()
+	} else if m.layout != nil {
 		// The editor mirrors the bar-side band with a wider screen-facing one,
 		// so its label row never sits on the bottom-bar card's top edge.
 		topPad, bottomPad = m.layoutBandsLocked()
@@ -1911,6 +1995,7 @@ func (m *Menu) publishDrawStateLocked() {
 		confirm:        confirmation,
 		calendar:       calendar,
 		layout:         layout,
+		wallpaper:      wallpaperPage,
 		transportHover: m.transportHover,
 		transportPress: m.transportPress,
 		cornerHover:    m.cornerHover,
@@ -2144,6 +2229,14 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 
 	if state.layout != nil {
 		m.drawLayout(canvas, state.layout, card, top, scale, withContent)
+		if border > 0 && position == theme.BarTop {
+			canvas.FillRect(card.x, card.y+card.h-border, card.w, border, theme.MenuDivider)
+		}
+		return
+	}
+
+	if state.wallpaper != nil {
+		m.drawWallpaper(canvas, state.wallpaper, card, top, scale, withContent)
 		if border > 0 && position == theme.BarTop {
 			canvas.FillRect(card.x, card.y+card.h-border, card.w, border, theme.MenuDivider)
 		}
@@ -3634,6 +3727,11 @@ func (m *Menu) handleClick(x, y int32, button uint32, pressID uint64) {
 		m.Close()
 		return
 	}
+	if m.open && m.wallpaper != nil && button == wl.BtnRight {
+		m.mu.Unlock()
+		m.Close()
+		return
+	}
 	m.mu.Unlock()
 	if button != wl.BtnLeft {
 		return
@@ -3705,6 +3803,17 @@ func (m *Menu) handleClick(x, y int32, button uint32, pressID uint64) {
 		m.mu.Unlock()
 		if chevron && callback != nil {
 			callback(delta)
+		}
+		return
+	}
+	if m.wallpaper != nil {
+		apply, path, needs, visible := m.wallpaperPressLocked(x, y, button)
+		m.mu.Unlock()
+		if visible != nil && len(needs) > 0 {
+			visible(needs)
+		}
+		if apply != nil {
+			apply(path)
 		}
 		return
 	}
@@ -4457,6 +4566,14 @@ func (m *Menu) handleScroll(x, y int32, notches int) {
 		m.mu.Unlock()
 		return
 	}
+	if m.wallpaper != nil {
+		needs, visible := m.wallpaperStepLocked(notches * wallpaperPageStep)
+		m.mu.Unlock()
+		if visible != nil && len(needs) > 0 {
+			visible(needs)
+		}
+		return
+	}
 	if m.layout != nil {
 		m.layout.scroll = m.clampLayoutScrollLocked(m.layout.scroll + int32(notches))
 		m.publishDrawStateLocked()
@@ -4615,6 +4732,56 @@ func (m *Menu) handleKey(event wl.KeyEvent) {
 		m.mu.Unlock()
 		return
 	}
+	if m.wallpaper != nil {
+		var apply func(string)
+		var path string
+		var needs []WallpaperNeed
+		var visible func([]WallpaperNeed)
+		closeCard := false
+		query := m.wallpaper.query
+		switch event.Key {
+		case wl.KeyEscape:
+			if query != "" {
+				// The first Escape clears the filter; a second one dismisses.
+				needs, visible = m.wallpaperSetQueryLocked("")
+			} else {
+				closeCard = true
+			}
+		case wl.KeyEnter:
+			path, apply = m.wallpaperApplyLocked()
+		case wl.KeyBackspace:
+			if query != "" {
+				runes := []rune(query)
+				needs, visible = m.wallpaperSetQueryLocked(string(runes[:len(runes)-1]))
+			}
+		case wl.KeyLeft:
+			needs, visible = m.wallpaperStepLocked(-1)
+		case wl.KeyRight:
+			needs, visible = m.wallpaperStepLocked(1)
+		case wl.KeyPageUp:
+			needs, visible = m.wallpaperStepLocked(-wallpaperPageStep)
+		case wl.KeyPageDown:
+			needs, visible = m.wallpaperStepLocked(wallpaperPageStep)
+		default:
+			if event.Rune >= 0x20 && event.Rune != 0x7f {
+				runes := []rune(query)
+				if len(runes) < wallpaperSearchLimit {
+					needs, visible = m.wallpaperSetQueryLocked(string(append(runes, event.Rune)))
+				}
+			}
+		}
+		m.mu.Unlock()
+		if visible != nil && len(needs) > 0 {
+			visible(needs)
+		}
+		if closeCard {
+			m.Close()
+		}
+		if apply != nil {
+			apply(path)
+		}
+		return
+	}
 	if m.prompt == nil {
 		// The card takes keyboard focus so Escape can dismiss it, even
 		// without the password prompt.
@@ -4703,7 +4870,7 @@ func (m *Menu) currentHeightLocked() int32 {
 func (m *Menu) scrollBy(rows int32) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.open || rows == 0 || m.calendar != nil {
+	if !m.open || rows == 0 || m.calendar != nil || m.wallpaper != nil {
 		return
 	}
 	m.scroll += rows
@@ -4863,6 +5030,9 @@ func (m *Menu) clampedCardHeightLocked(header Header, items []Item) int32 {
 	}
 	if m.layout != nil {
 		return m.layoutCardHeightLocked()
+	}
+	if m.wallpaper != nil {
+		return m.wallpaperCardHeightLocked()
 	}
 	height := cardHeight(header, items) + m.contentPadsLocked()
 	limit := m.maxHeight

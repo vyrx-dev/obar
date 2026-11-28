@@ -93,6 +93,33 @@ const (
 	// bar-side band, so the label row never sits against the card's top edge on
 	// a bottom bar. A top bar mirrors the two bands.
 	LayoutScreenEdgeInset int32 = 12
+	// The wallpaper picker is a Tide-style carousel: one 960 px card (clamped
+	// to the output width minus 24 px) with a 204x115 centre preview and 159x90
+	// side previews on a 187 px pitch. Five previews are visible at rest; the
+	// centre keeps a 2 px selected border plus a 1 px card-coloured gap. The
+	// row pages and snaps 200 ms with the shared frame loop.
+	WallpaperMenuWidth         int32 = 960
+	WallpaperScreenMargin      int32 = 12
+	WallpaperPreviewWidth      int32 = 204
+	WallpaperPreviewHeight     int32 = 115
+	WallpaperSidePreviewWidth  int32 = 159
+	WallpaperSidePreviewHeight int32 = 90
+	WallpaperSpacing           int32 = 187
+	WallpaperLabelGap          int32 = 4
+	WallpaperLabelHeight       int32 = 22
+	// The search row is borderless: a 14 px magnifier at x=26 and either a
+	// centred placeholder or a left-aligned query after the glyph. The row is
+	// 34 px tall with an 8 px breath above the carousel; the helpers in
+	// wallpaperSearchTopLocked/wallpaperCarouselTopLocked keep a later
+	// reference measurement to these three numbers.
+	WallpaperSearchHeight    int32 = 34
+	WallpaperSearchGap       int32 = 8
+	WallpaperSearchIconInset int32 = 26
+	WallpaperSearchIconSize  int32 = 14
+	WallpaperSearchTextGap   int32 = 10
+	WallpaperSnapDuration          = 200 * time.Millisecond
+	// The in-memory preview set is bounded; the disk JPEG cache stays.
+	WallpaperThumbLimit = 12
 	// An application menu carries its own labels, including "Repair Vencord";
 	// 260 px keeps the longest live row on one line.
 	TrayMenuWidth     int32 = 260

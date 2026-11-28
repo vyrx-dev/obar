@@ -1,0 +1,227 @@
+package main
+
+import (
+	"context"
+	"image"
+	"math/rand/v2"
+	"strings"
+	"sync/atomic"
+
+	"github.com/vyrx-dev/obar/internal/bar"
+	"github.com/vyrx-dev/obar/internal/menu"
+	"github.com/vyrx-dev/obar/internal/wallpaper"
+	"github.com/vyrx-dev/obar/internal/wl"
+)
+
+// wallpaperDirs is the repeatable -wallpaper-dir flag. When it is empty the
+// picker resolves the XDG list; when it is set it replaces that list whole.
+type wallpaperDirs []string
+
+func (d *wallpaperDirs) String() string {
+	return strings.Join(*d, ",")
+}
+
+func (d *wallpaperDirs) Set(value string) error {
+	*d = append(*d, value)
+	return nil
+}
+
+// wallpaperPickerPress reports whether a press opens the picker. Only a middle
+// press on empty bar background qualifies, so module text toggles, the tray
+// mode, the right-click editor and the left-hold bar drag keep their gestures.
+func wallpaperPickerPress(button uint32, emptyBackground bool) bool {
+	return button == wl.BtnMiddle && emptyBackground
+}
+
+// wallpaperMenuCards maps a scan page onto the card rows the picker draws.
+func wallpaperMenuCards(files []wallpaper.File) []menu.WallpaperCard {
+	cards := make([]menu.WallpaperCard, len(files))
+	for i, file := range files {
+		cards[i] = menu.WallpaperCard{Path: file.Path, Name: file.Name}
+	}
+	return cards
+}
+
+// wallpaperOutputConnector is the swaybg output name of the bar that opened
+// the picker, or "" when the output has no connector.
+func wallpaperOutputConnector(b *bar.Bar) string {
+	if b == nil {
+		return ""
+	}
+	return b.Output().Snapshot().DisplayName
+}
+
+// wallpaperScanResult is one scan page crossing to the main loop, followed by
+// one final result with done set.
+type wallpaperScanResult struct {
+	generation uint64
+	files      []wallpaper.File
+	done       bool
+	err        error
+}
+
+// wallpaperThumbResult is one decoded preview crossing to the main loop.
+type wallpaperThumbResult struct {
+	generation uint64
+	need       menu.WallpaperNeed
+	image      *image.NRGBA
+	err        error
+}
+
+// randomWallpaperIndex is the uniformly random initial centre. menu takes the
+// function as a parameter so tests inject a deterministic one.
+func randomWallpaperIndex(count int) int {
+	if count <= 0 {
+		return 0
+	}
+	return rand.IntN(count)
+}
+
+// wallpaperApplyGate keeps one swaybg start in flight per output. A second
+// Enter/click while that output is starting is ignored, so the manager can
+// never be asked to replace a child it has not registered yet.
+type wallpaperApplyGate struct {
+	inFlight map[string]bool
+}
+
+func newWallpaperApplyGate() *wallpaperApplyGate {
+	return &wallpaperApplyGate{inFlight: make(map[string]bool)}
+}
+
+func (g *wallpaperApplyGate) begin(output string) bool {
+	if g.inFlight[output] {
+		return false
+	}
+	g.inFlight[output] = true
+	return true
+}
+
+func (g *wallpaperApplyGate) finish(output string) {
+	delete(g.inFlight, output)
+}
+
+// wallpaperApplyResult reports one swaybg start so the main loop can close on
+// success or show the failure row while keeping the card open.
+type wallpaperApplyResult struct {
+	generation uint64
+	output     string
+	path       string
+	err        error
+}
+
+const wallpaperScanPageSize = 24
+
+// scanWallpapers walks dirs incrementally and reports stable pages. It stops as
+// soon as emit returns false, which is how a closed or replaced picker cancels
+// the work.
+func scanWallpapers(ctx context.Context, dirs []string, generation uint64, emit func(wallpaperScanResult) bool) {
+	stopped := false
+	_, err := wallpaper.Scan(ctx, dirs, wallpaperScanPageSize, func(page []wallpaper.File) bool {
+		if emit(wallpaperScanResult{generation: generation, files: page}) {
+			return true
+		}
+		stopped = true
+		return false
+	})
+	if stopped || ctx.Err() != nil {
+		return
+	}
+	emit(wallpaperScanResult{generation: generation, done: true, err: err})
+}
+
+// wallpaperPreviewRequest is one visible preview handed to the single decode
+// worker. The worker drops a request whose generation a newer open replaced.
+type wallpaperPreviewRequest struct {
+	generation uint64
+	need       menu.WallpaperNeed
+}
+
+// wallpaperPreviewWorker decodes visible previews one at a time. A persistent
+// goroutine is cheaper and calmer than one goroutine per request, and stale
+// generations are dropped before and after the decode.
+type wallpaperPreviewWorker struct {
+	latest   atomic.Uint64
+	requests chan wallpaperPreviewRequest
+	results  chan<- wallpaperThumbResult
+	decode   func(menu.WallpaperNeed) (*image.NRGBA, error)
+}
+
+func newWallpaperPreviewWorker(decode func(menu.WallpaperNeed) (*image.NRGBA, error), results chan<- wallpaperThumbResult) *wallpaperPreviewWorker {
+	worker := &wallpaperPreviewWorker{
+		requests: make(chan wallpaperPreviewRequest, 32),
+		results:  results,
+		decode:   decode,
+	}
+	go worker.run()
+	return worker
+}
+
+// setGeneration makes gen the only generation worth decoding and drops queued
+// requests from the previous one.
+func (w *wallpaperPreviewWorker) setGeneration(generation uint64) {
+	w.latest.Store(generation)
+	for {
+		select {
+		case <-w.requests:
+		default:
+			return
+		}
+	}
+}
+
+func (w *wallpaperPreviewWorker) request(generation uint64, need menu.WallpaperNeed) {
+	if generation != w.latest.Load() {
+		return
+	}
+	select {
+	case w.requests <- wallpaperPreviewRequest{generation: generation, need: need}:
+	default:
+	}
+}
+
+func (w *wallpaperPreviewWorker) run() {
+	for request := range w.requests {
+		if request.generation != w.latest.Load() {
+			continue
+		}
+		thumb, err := w.decode(request.need)
+		if request.generation != w.latest.Load() {
+			continue
+		}
+		w.results <- wallpaperThumbResult{generation: request.generation, need: request.need, image: thumb, err: err}
+	}
+}
+
+// decodeWallpaperThumbnail decodes one preview through the shared cache and
+// converts it to the canvas pixel form.
+func decodeWallpaperThumbnail(cache *wallpaper.Cache, need menu.WallpaperNeed) (*image.NRGBA, error) {
+	thumb, err := cache.Thumbnail(need.Path, int(need.Width), int(need.Height))
+	if err != nil {
+		return nil, err
+	}
+	return wallpaperNRGBA(thumb), nil
+}
+
+// wallpaperNRGBA converts an opaque RGBA preview to the straight-alpha pixel
+// form the canvas composites. The cache's JPEG previews never carry alpha.
+func wallpaperNRGBA(source *image.RGBA) *image.NRGBA {
+	if source == nil {
+		return nil
+	}
+	bounds := source.Bounds()
+	target := image.NewNRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			offset := source.PixOffset(x, y)
+			targetOffset := target.PixOffset(x-bounds.Min.X, y-bounds.Min.Y)
+			copy(target.Pix[targetOffset:targetOffset+4], source.Pix[offset:offset+4])
+			target.Pix[targetOffset+3] = 0xff
+		}
+	}
+	return target
+}
+
+// applyWallpaper starts swaybg for one output off the dispatch path.
+func applyWallpaper(manager *wallpaper.Manager, generation uint64, output, path string, out chan<- wallpaperApplyResult) {
+	out <- wallpaperApplyResult{generation: generation, output: output, path: path, err: manager.Apply(output, path)}
+}

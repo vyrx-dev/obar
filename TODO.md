@@ -6,7 +6,8 @@ numbers stay as IDs, not as the order:
 1. 13 Module layout editor (in progress on `phase-13-layout-editor`, pending the
    live check and gate; must preserve `settings.mediaPlayer` and
    `settings.textModules`)
-2. 12 Wallpaper picker
+2. 12 Wallpaper picker (implemented on `phase-12-wallpaper-picker`, pending the
+   live check and gate)
 3. 10.12 OSD overlay
 4. 11.5 GitHub notifications
 5. Screenshot tool (`obar --screenshot`, unnumbered; second-last before 15)
@@ -14,7 +15,9 @@ numbers stay as IDs, not as the order:
 
 Done: workspace click focus (2026-11-28; separate PR from `feature/workspace-click`;
 left-click an inactive cell focuses it through niri's action socket, active cells
-are a no-op, right/middle stay inert), 10.9 clock calendar (2026-11-27; plain
+are a no-op, right/middle stay inert), 12 wallpaper picker (2026-11-28; implemented
+on `phase-12-wallpaper-picker`, pending the Noctalia visibility live check),
+10.9 clock calendar (2026-11-27; plain
 read-only month grid, no events),
 14 text toggle (2026-11-27; icons stay the default, nine modules gain
 middle-click after AI is added, `settings.textModules` persists), 11 AI usage (2026-11-28;
@@ -95,14 +98,14 @@ last and only if asked.
   - [ ] 11.5.4 Refresh: every 60th 2 s tick (120 s) for notifications only while the module exists, plus one read on card open with a 60 s floor; followers and stars lazily on card open and at most every 30 min; `ETag`/`Last-Modified` for notifications; no new timer and no closed-card work beyond the poll
   - [ ] 11.5.5 Failure and conflict: keep the last snapshot, log once per distinct failure, classify `rate limit`, auth/401, 403/scope and timeout, one critical row. Noctalia already polls the same endpoint every 120 s and draws its own badge; obar runs alongside as the owner asked, adds no desktop notifications, and logs no titles, bodies, tokens or raw JSON
   - [ ] 11.5.6 Tests: fake `gh` shell script on a PATH shim plus golden JSON, URL derivation from `subject.url`, `ETag`/304 unchanged, `per_page`/pagination, relative time, error classification, hidden/placeholder states and the card builder; no network, no credentials and no real `gh` calls. The layout editor (13) already includes the GitHub slot, so 11.5 adds no `layout.json` field
-- [ ] 12. Wallpaper picker: Tide-style in-bar carousel, applied with `swaybg` (owner choice)
-  - [ ] 12.1 Scan: resolve `$XDG_PICTURES_DIR/Wallpapers` (env var, then `xdg-user-dir PICTURES` if present, then `~/.config/user-dirs.dirs`, then `~/Pictures`); when it is missing or empty fall back to `$XDG_DATA_HOME/wallpapers`, `~/.local/share/wallpapers`, `/usr/share/wallpapers`, `/usr/share/backgrounds` and the `$XDG_DATA_DIRS` entries ending in `/backgrounds` or `/wallpapers`, keeping existing directories only and deduplicating by real path; a repeatable `-wallpaper-dir` replaces the list; then an incremental, cancellable walk; jpg/jpeg/png/webp/gif/avif/tiff/bmp; regular files only, no symlinks; reject images over 50 MP; no EXIF orientation in v1
-  - [ ] 12.2 Thumbnails and cache: lazy decode for the visible page only with Go stdlib plus `x/image/webp` and `x/image/bmp`, scale with `x/image/draw`, store 16:9 q80 JPEG previews under `$XDG_CACHE_HOME/obar/wallpapers/` keyed by path+mtime+size+WxH
-  - [ ] 12.3 Carousel: in-bar card against the bar's inner edge, about 600×230, a 5-card horizontal Tide-style layout with 16:9 previews, filename below each card, selected border, wheel/PageUp-PageDown paging, no scrollbar and no search in v1
-  - [ ] 12.4 Apply with `swaybg`: kill and restart one `swaybg -o <connector> -i <path> -m fill` process per output; apply to the output the picker was opened on, plus an "all outputs" row; one error row and one log line on failure
-  - [ ] 12.5 Multi-output: one swaybg process per connector; the picker records the connector it opened on; the all-outputs row restarts every output
+- [ ] 12. Wallpaper picker: Tide-style in-bar carousel, applied with `swaybg` (owner choice), implemented on `phase-12-wallpaper-picker` on 2026-11-28, pending the live check and gate
+  - [x] 12.1 Scan: resolve `$XDG_PICTURES_DIR/Wallpapers` (env var, then `xdg-user-dir PICTURES` if present, then `~/.config/user-dirs.dirs`, then `~/Pictures`); when it is missing or empty fall back to `$XDG_DATA_HOME/wallpapers`, `~/.local/share/wallpapers`, `/usr/share/wallpapers`, `/usr/share/backgrounds` and the `$XDG_DATA_DIRS` entries ending in `/backgrounds` or `/wallpapers`, keeping existing directories only and deduplicating by real path; a repeatable `-wallpaper-dir` replaces the list; then an incremental, cancellable walk; jpg/jpeg/png/webp/gif/avif/tiff/bmp; regular files only, no symlinks; reject images over 50 MP; no EXIF orientation in v1
+  - [x] 12.2 Thumbnails and cache: lazy decode for the five visible previews only at both the 204×115 centre and 159×90 side sizes, through one generation-guarded worker; a 12-entry in-memory LRU with the disk q80 JPEG cache retained under `$XDG_CACHE_HOME/obar/wallpapers/` keyed by path+mtime+size+WxH; the picker state and draw snapshot clear on close
+  - [x] 12.3 Carousel and search: in-bar 960 px card (clamped to output width − 24) against the bar's inner edge with its own 12/10 px bands, a five-preview Tide layout (204×115 centre, 159×90 sides at 0.65 opacity, 187 px pitch), filenames 4 px under each preview (centre 11/600, sides 10/400), a 2 px `#d0d0d0` centre border with a 1 px inner gap, wheel/PageUp-PageDown=3 and ←/→=1 with wrap, a 200 ms frame-driven recentre snap that starts from the live offset for repeats, a uniformly random initial centre, centre-click/Enter apply that waits for the result, one static empty/error row and no scrollbar; a borderless 34 px search row 8 px above the carousel with a 14 px magnifier at x≈26, centred placeholder `search wallpapers...`, auto-typed case-insensitive filename filtering, Backspace, and Escape clearing before closing
+  - [x] 12.4 Apply with `swaybg`: kill and restart one `swaybg -o <connector> -i <path> -m fill` process per output, applied to the picker's output only (no all-outputs row, matching Tide); the card closes after the child starts, off the dispatch path, and a failure logs once
+  - [x] 12.5 Multi-output: one swaybg process per connector, owned by `wallpaper.Manager`; the picker records the connector it opened on and one picker opens per output
   - [ ] 12.6 Noctalia conflict: verify live whether Noctalia's `noctalia-wallpaper` layer hides or fights swaybg, then stop/disable that layer or document the required Noctalia setting; do not claim it works before the check
-  - [ ] 12.7 Tests: temp-directory scan and cache tests with generated images, extension and 50 MP rejection, symlink skip, cache key and eviction; fake `swaybg` on a PATH shim for arguments and per-output restarts; no real wallpaper applied in tests and no automatic cache eviction in v1
+  - [x] 12.7 Tests: temp-directory scan and cache tests with generated images, extension and 50 MP rejection, symlink skip, cache key and playback; menu geometry, paging wrap, recentre snap, centre-click/Enter apply, empty/error, wheel/keys and lazy visible-three previews; wiring middle-only-on-empty-background and dismissal/no-drag; no real wallpaper applied in tests and no automatic cache eviction in v1
 - [ ] 13. Module layout editor (in progress on `phase-13-layout-editor`, pending the live check and gate): right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user; includes every existing module plus the planned GitHub slot, and preserves `settings.mediaPlayer` and `settings.textModules` (the AI and GitHub modules add no key)
   - [x] 13.0 Foundation: `internal/settings` layout model/load/save, `internal/bar` immutable `Layout`/`SetLayout`/indexed boxes and layout-driven sections, module media/tray helpers, and `cmd/obar` startup load/apply with a sequencer-guarded writer (2026-11-28)
   - [x] 13.1 Panel: `internal/menu/layout.go` custom card page, 460 px wide, 12 px column inset, three 140 px columns with 8 px gaps, 28 px rows, a quiet 11/400 column-label band with a 6 px breath and a 1 px horizontal divider only, the lanes kept apart by their 8 px gaps, 22 px checkbox hit box with a 12 px mark, 12/600 label and 16 px grip; labels and rows only, no title, action row, `reset`, `done` or footer; disabled rows dim to `#5e5e5e` and stay draggable (2026-11-28)
