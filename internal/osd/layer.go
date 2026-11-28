@@ -52,7 +52,9 @@ func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placemen
 		MarginTop:     marginTop,
 		MarginBottom:  marginBottom,
 		MarginLeft:    x,
-		ExclusiveZone: 0,
+		// Exclusive zone -1 keeps the bar's own reserved strip from pushing
+		// the capsule a second time: the margin already clears the bar.
+		ExclusiveZone: -1,
 		Layer:         wl.LayerOverlay,
 		Keyboard:      wl.KeyboardNone,
 		Scale:         scale,
