@@ -1427,7 +1427,7 @@ func (m *Menu) catcherPress(x, y int32, button uint32) bool {
 		return false
 	}
 	if m.layout != nil && button == wl.BtnRight {
-		// A right click closes the editor, including the reset confirmation.
+		// A right click closes the editor card like any other card.
 		m.mu.Unlock()
 		return false
 	}
@@ -2138,25 +2138,9 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	}
 
 	if state.layout != nil {
-		// The reset confirmation rides the normal compact sub-card over the
-		// panel, so only draw the lanes when no confirmation is up.
-		if state.prompt == nil && state.confirm == nil {
-			m.drawLayout(canvas, state.layout, card, top, scale, withContent)
-		}
+		m.drawLayout(canvas, state.layout, card, top, scale, withContent)
 		if border > 0 && position == theme.BarTop {
 			canvas.FillRect(card.x, card.y+card.h-border, card.w, border, theme.MenuDivider)
-		}
-		if state.confirm != nil {
-			fade := promptRatio
-			if state.closing {
-				fade = 1
-			}
-			withConfirm := func(col color.RGBA) color.RGBA {
-				col.A = uint8(float64(col.A)*fade + 0.5)
-				return col
-			}
-			confirmTop := card.y + border + topPad
-			m.drawConfirm(canvas, state.confirm, contentX, contentW, rightEdge, confirmTop, scale, withConfirm)
 		}
 		return
 	}
