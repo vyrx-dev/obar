@@ -31,7 +31,7 @@ var (
 
 // TextModuleIDs lists the modules whose label can switch between the icon and
 // the existing text label, in the canonical order the file stores.
-var TextModuleIDs = [...]string{"cpu", "memory", "disk", "wifi", "volume", "battery", "bluetooth", "nix"}
+var TextModuleIDs = [...]string{"cpu", "memory", "disk", "ai", "wifi", "volume", "battery", "bluetooth", "nix"}
 
 // Values is the subset of settings the bar reads.
 type Values struct {
@@ -39,7 +39,7 @@ type Values struct {
 	TextModules []string
 }
 
-// ValidTextModule reports whether id names one of the eight toggle modules.
+// ValidTextModule reports whether id names one of the nine toggle modules.
 func ValidTextModule(id string) bool {
 	for _, candidate := range TextModuleIDs {
 		if candidate == id {
@@ -97,7 +97,7 @@ func SaveMediaPlayer(player string) error {
 }
 
 // SaveTextModules updates settings.textModules and writes the file the same way
-// SaveMediaPlayer does, preserving settings.mediaPlayer and unknown keys.
+// SaveMediaPlayer does, preserving the other settings and unknown keys.
 func SaveTextModules(ids []string) error {
 	list := canonicalTextModules(ids)
 	return updateSettings(func(settings map[string]any) {

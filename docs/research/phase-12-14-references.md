@@ -141,8 +141,8 @@ Notes:
   boxes becomes the Phase 14 icon/text toggle. Everywhere else middle-click does
   nothing.
 - The one config file is `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`.
-  `settings.aiProvider` (Phase 11) and `settings.iconModules` (Phase 14) live in
-  it; no second config file is added.
+  `settings.mediaPlayer` (Phase 10.4) and `settings.textModules` (Phase 14) live
+  in it; the AI usage module adds no key. No second config file is added.
 
 ## Workspace motion
 

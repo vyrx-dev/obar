@@ -38,8 +38,8 @@ func nixLabel(status nixupdate.Status, mode Mode) string {
 	return fmt.Sprintf(nixFormat, status.Days)
 }
 
-// nixUpdateForeground maps the script's class to the Waybar colours: default
-// #d0d0d0, warning #7a8b6e, critical #6b3a3a, and a missing file is critical.
+// nixUpdateForeground maps the script's class to the bar colours: default
+// #d0d0d0, warning #7a8b6e, critical #d08a8a, and a missing file is critical.
 func nixUpdateForeground(status nixupdate.Status) color.RGBA {
 	switch status.Class() {
 	case nixupdate.ClassOK:

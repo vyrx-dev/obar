@@ -1,0 +1,493 @@
+package menu
+
+import (
+	"bytes"
+	"image/color"
+	"math"
+	"testing"
+
+	"github.com/vyrx-dev/obar/internal/render"
+	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/wl"
+)
+
+// meterTestMenu settles a card of the given items at the bottom edge so the
+// card sits at y 0 and every row starts at the 1 px border.
+func meterTestMenu(t *testing.T, items []Item, width int32) *Menu {
+	t.Helper()
+	m := slideTestMenu(t, theme.BarBottom, width, 100)
+	m.items = items
+	m.height = m.clampedCardHeightLocked(Header{}, items)
+	m.surfaceH = m.height
+	m.publishDrawStateLocked()
+	return m
+}
+
+// paintedIn reports whether any pixel in the rect differs from the card
+// background, which is how a text line is detected without pinning glyph
+// positions.
+func paintedIn(canvas *render.Canvas, fromX, toX, fromY, toY int32) bool {
+	for y := fromY; y < toY; y++ {
+		for x := fromX; x < toX; x++ {
+			offset := y*canvas.Stride + x*4
+			if canvas.Pix[offset] != theme.MenuBackground.R ||
+				canvas.Pix[offset+1] != theme.MenuBackground.G ||
+				canvas.Pix[offset+2] != theme.MenuBackground.B {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// closestInkIn picks the candidate text tone whose blend over the card
+// background best explains the pixels in the rect. Glyph edges are
+// anti-aliased, so this compares the implied coverage across all three channels
+// instead of requiring a fully covered pixel. The canvas is BGRA in memory, like
+// redAt's blue channel.
+func closestInkIn(canvas *render.Canvas, fromX, toX, fromY, toY int32, candidates []color.RGBA) color.RGBA {
+	background := theme.MenuBackground
+	bestScore := math.MaxFloat64
+	best := candidates[0]
+	for _, ink := range candidates {
+		score := 0.0
+		blueSpan := float64(ink.B) - float64(background.B)
+		if blueSpan <= 0 {
+			continue
+		}
+		for y := fromY; y < toY; y++ {
+			for x := fromX; x < toX; x++ {
+				offset := y*canvas.Stride + x*4
+				coverage := (float64(canvas.Pix[offset]) - float64(background.B)) / blueSpan
+				if coverage <= 0.02 {
+					continue
+				}
+				wantG := float64(background.G) + coverage*(float64(ink.G)-float64(background.G))
+				wantR := float64(background.R) + coverage*(float64(ink.R)-float64(background.R))
+				dg := float64(canvas.Pix[offset+1]) - wantG
+				dr := float64(canvas.Pix[offset+2]) - wantR
+				score += dg*dg + dr*dr
+			}
+		}
+		if score < bestScore {
+			best, bestScore = ink, score
+		}
+	}
+	return best
+}
+
+func TestMeterHeights(t *testing.T) {
+	if got := itemHeight(Item{Meter: true}); got != theme.MenuMeterCompactRowHeight {
+		t.Fatalf("compact meter height = %d, want %d", got, theme.MenuMeterCompactRowHeight)
+	}
+	if got := itemHeight(Item{Meter: true}); got != 34 {
+		t.Fatalf("compact meter height = %d, want 34", got)
+	}
+	if got := itemHeight(Item{Meter: true, Detail: "detail text"}); got != theme.MenuMeterRowHeight {
+		t.Fatalf("meter with detail = %d, want %d", got, theme.MenuMeterRowHeight)
+	}
+	if got := itemHeight(Item{Meter: true, Height: 70}); got != 70 {
+		t.Fatalf("an explicit height must win, got %d", got)
+	}
+}
+
+// TestMeterGeometry: one text line carries the label, the countdown and the
+// right-edge percent; the 6 px #333333 track starts 8 px below it.
+func TestMeterGeometry(t *testing.T) {
+	item := Item{
+		ID:             "usage",
+		Label:          "Rolling (5h)",
+		Meter:          true,
+		Level:          25,
+		Trailing:       "25%",
+		TrailingDetail: "3h 15m",
+		Height:         34,
+	}
+	m := meterTestMenu(t, []Item{item}, 460)
+	m.SetTextIndent(26)
+	m.faces.Small, _ = render.LoadFace(theme.WorkspaceFontPattern, 11)
+	m.faces.Title, _ = render.LoadFace(theme.ModuleFontPattern, 13)
+	canvas := drawSlideTest(m, 460, m.height)
+
+	const contentX, contentW, rightEdge = int32(26), int32(408), int32(434)
+	const rowTop, trackY = int32(1), int32(25)
+	layout := m.meterInlineLayout(item, m.cardFace(m.faces.Small), m.cardFace(m.faces.Title), contentX, contentW, rightEdge, 1)
+
+	if got := alphaAt(canvas, contentX+5, trackY+2); got != 0xff {
+		t.Fatalf("track alpha = %d, want opaque", got)
+	}
+	// 25 % of 408 px fills 102 px, so x 100 is filled and x 120 is not.
+	if got := redAt(canvas, contentX+100, trackY+2); got != theme.MenuForeground.B {
+		t.Fatalf("the fill is %#x, want the foreground %#x", got, theme.MenuForeground.B)
+	}
+	if got := redAt(canvas, contentX+120, trackY+2); got != theme.MenuSelectedBackground.B {
+		t.Fatalf("past the fill is %#x, want the #333333 track", got)
+	}
+	if got := redAt(canvas, rightEdge-10, trackY+2); got != theme.MenuSelectedBackground.B {
+		t.Fatalf("the track right end = %#x, want the track colour", got)
+	}
+	if got := redAt(canvas, rightEdge-10, trackY+theme.MeterTrackHeight+1); got != theme.MenuBackground.B {
+		t.Fatalf("below the track = %#x, want the card background", got)
+	}
+
+	if !paintedIn(canvas, rightEdge-40, rightEdge, rowTop, rowTop+16) {
+		t.Fatal("the percent was not drawn at the right edge")
+	}
+	if !paintedIn(canvas, contentX, contentX+100, rowTop, rowTop+16) {
+		t.Fatal("the label was not drawn at the left")
+	}
+	if !paintedIn(canvas, layout.detailX, layout.percentX, rowTop, rowTop+16) {
+		t.Fatal("the countdown was not drawn before the percent")
+	}
+	secondary := false
+	for y := rowTop; y < rowTop+16; y++ {
+		for x := layout.detailX; x < layout.percentX; x++ {
+			if redAt(canvas, x, y) == theme.MenuSecondaryForeground.B {
+				secondary = true
+			}
+		}
+	}
+	if !secondary {
+		t.Fatal("the countdown did not use the secondary tone")
+	}
+}
+
+// TestMeterInlineLayout pins the 8 px countdown-to-percent gap and confirms a
+// missing reset reserves no space.
+func TestMeterInlineLayout(t *testing.T) {
+	m := meterTestMenu(t, nil, 460)
+	m.faces.Small, _ = render.LoadFace(theme.WorkspaceFontPattern, 11)
+	m.faces.Title, _ = render.LoadFace(theme.ModuleFontPattern, 13)
+	smallFace := m.cardFace(m.faces.Small)
+	titleFace := m.cardFace(m.faces.Title)
+	const contentX, contentW, rightEdge, scale = int32(26), int32(408), int32(434), int32(1)
+
+	item := Item{Trailing: "25%", TrailingDetail: "3h 15m"}
+	layout := m.meterInlineLayout(item, smallFace, titleFace, contentX, contentW, rightEdge, scale)
+	percentW := int32(titleFace.MeasureString("25%"))
+	detailW := int32(smallFace.MeasureString("3h 15m"))
+	if layout.percentX != rightEdge-percentW || layout.percentWidth != percentW {
+		t.Fatalf("percent layout = %+v", layout)
+	}
+	if layout.detailX != layout.percentX-8-detailW || layout.detailWidth != detailW {
+		t.Fatalf("countdown layout = %+v", layout)
+	}
+	if layout.labelWidth != layout.detailX-8-contentX {
+		t.Fatalf("label width = %d, want the space before the countdown", layout.labelWidth)
+	}
+
+	plain := m.meterInlineLayout(Item{Trailing: "25%"}, smallFace, titleFace, contentX, contentW, rightEdge, scale)
+	if plain.detailWidth != 0 || plain.detailX != 0 {
+		t.Fatalf("empty reset reserved space: %+v", plain)
+	}
+	if plain.labelWidth != plain.percentX-8-contentX {
+		t.Fatalf("plain label width = %d", plain.labelWidth)
+	}
+}
+
+// TestMeterCriticalColours: a critical metric uses the soft critical text and
+// fill without changing the label.
+func TestPlainIconLabelOffset(t *testing.T) {
+	m := meterTestMenu(t, nil, 460)
+	m.iconColumn = theme.MenuIconColumn
+	const glyphWidth = int32(12)
+
+	if got := m.plainIconLabelOffset(Item{}, glyphWidth, 1); got != 32 {
+		t.Fatalf("default icon label offset = %d, want the 22 px column + 10 px gap", got)
+	}
+	if got := m.plainIconLabelOffset(Item{TightIcon: true}, glyphWidth, 1); got != glyphWidth+6 {
+		t.Fatalf("tight icon label offset = %d, want the advance + 6 px", got)
+	}
+	if got := m.plainIconLabelOffset(Item{TightIcon: true}, glyphWidth, 2); got != glyphWidth+12 {
+		t.Fatalf("scaled tight icon label offset = %d, want %d", got, glyphWidth+12)
+	}
+	if got := m.plainIconLabelOffset(Item{TightIcon: true, LargeIcon: true}, glyphWidth, 1); got != 32 {
+		t.Fatalf("large icon label offset = %d, want the shared column", got)
+	}
+}
+
+func TestMeterCriticalColours(t *testing.T) {
+	m := meterTestMenu(t, []Item{{
+		ID:             "usage",
+		Label:          "Monthly",
+		Meter:          true,
+		Level:          95,
+		Trailing:       "95%",
+		TrailingDetail: "1d 2h",
+		DetailCritical: true,
+		Height:         34,
+	}}, 460)
+	m.SetTextIndent(26)
+	canvas := drawSlideTest(m, 460, m.height)
+	if got := redAt(canvas, 31, 27); got != theme.MenuMeterCriticalFill.B {
+		t.Fatalf("critical track fill = %#x, want %#x", got, theme.MenuMeterCriticalFill.B)
+	}
+	if !paintedIn(canvas, 350, 434, 1, 18) {
+		t.Fatal("the critical percent was not drawn")
+	}
+	criticalInk := closestInkIn(canvas, 405, 434, 1, 18, []color.RGBA{
+		theme.MenuMeterCriticalText, theme.MenuForeground, theme.MenuMeterCriticalFill,
+	})
+	if criticalInk != theme.MenuMeterCriticalText {
+		t.Fatalf("the critical percent ink = %#v, want the critical text tone %#v", criticalInk, theme.MenuMeterCriticalText)
+	}
+}
+
+// TestMeterWarningColours: the middle zone paints the number and fill in the
+// muted warning tone, leaving the reset line quiet.
+func TestMeterWarningColours(t *testing.T) {
+	m := meterTestMenu(t, []Item{{
+		ID:             "usage",
+		Label:          "Weekly (7d)",
+		Meter:          true,
+		Level:          80,
+		Trailing:       "80%",
+		TrailingDetail: "1d 2h",
+		DetailWarning:  true,
+		Height:         34,
+	}}, 460)
+	m.SetTextIndent(26)
+	canvas := drawSlideTest(m, 460, m.height)
+	if got := redAt(canvas, 31, 27); got != theme.MenuMeterWarningFill.B {
+		t.Fatalf("warning track fill = %#x, want %#x", got, theme.MenuMeterWarningFill.B)
+	}
+	if got := redAt(canvas, 31, 27); got == theme.MenuMeterCriticalFill.B {
+		t.Fatal("the warning zone used the critical fill")
+	}
+	warningInk := closestInkIn(canvas, 405, 434, 1, 18, []color.RGBA{
+		theme.MenuMeterWarningText, theme.MenuForeground, theme.MenuSecondaryForeground,
+	})
+	if warningInk != theme.MenuMeterWarningText {
+		t.Fatalf("the warning percent ink = %#v, want the warning text tone %#v", warningInk, theme.MenuMeterWarningText)
+	}
+}
+
+// TestMeterIsPointerInert: the whole block is static, so it maps to no action,
+// takes no hover and a click neither selects nor closes the card.
+func TestMeterIsPointerInert(t *testing.T) {
+	m := meterTestMenu(t, []Item{{ID: "usage", Label: "Monthly", Meter: true, Level: 25}}, 440)
+	var selected []string
+	m.onSelect = func(item Item) { selected = append(selected, item.ID) }
+
+	if item, ok := m.itemAtLocked(100, 20); ok {
+		t.Fatalf("the meter row reported %+v", item)
+	}
+	m.handleHover(100, 20, true)
+	if m.hover != -1 {
+		t.Fatalf("hover over the meter row = %d, want none", m.hover)
+	}
+	m.handleClick(100, 20, wl.BtnLeft, 1)
+	if len(selected) != 0 {
+		t.Fatalf("a meter click selected %v", selected)
+	}
+	if !m.open {
+		t.Fatal("a meter click closed the card")
+	}
+}
+
+// TestFooterRefreshHitBox checks the footer's right action box reports its ID
+// and takes the action hover fill without making the whole row clickable.
+func TestFooterRefreshHitBox(t *testing.T) {
+	m := meterTestMenu(t, []Item{{
+		ID:         "ai:footer",
+		Footer:     true,
+		Label:      "updated just now",
+		ActionID:   "ai:refresh",
+		ActionIcon: '\U000F0450',
+		Height:     28,
+	}}, 460)
+	m.SetTextIndent(26)
+	canvas := drawSlideTest(m, 460, m.height)
+	footerInk := false
+	for y := int32(1); y < 27; y++ {
+		for x := int32(26); x < 400; x++ {
+			if redAt(canvas, x, y) == theme.MenuPressForeground.B {
+				footerInk = true
+			}
+		}
+	}
+	if !footerInk {
+		t.Fatal("the footer label is not the 12 px #a0a0a0 tone")
+	}
+
+	item, ok := m.itemAtLocked(420, 10)
+	if !ok || item.ID != "ai:refresh" || !item.KeepOpen || !item.Footer {
+		t.Fatalf("refresh box = %+v (ok=%v)", item, ok)
+	}
+	if left, size := m.footerActionBox(); left != 406 || size != 28 {
+		t.Fatalf("footer action box = (%d, %d), want (406, 28)", left, size)
+	}
+	if _, ok := m.itemAtLocked(100, 10); ok {
+		t.Fatal("the footer label became clickable")
+	}
+	m.handleHover(420, 10, true)
+	if !m.actionHover {
+		t.Fatal("the refresh glyph did not take the action hover")
+	}
+
+	var selected []Item
+	m.onSelect = func(item Item) { selected = append(selected, item) }
+	m.handleClick(420, 10, wl.BtnLeft, 1)
+	if len(selected) != 1 || selected[0].ID != "ai:refresh" || !selected[0].KeepOpen {
+		t.Fatalf("refresh click = %+v", selected)
+	}
+	if !m.open {
+		t.Fatal("the refresh click closed the card")
+	}
+}
+
+// TestFooterSpinFollowsTheInFlightState checks the footer uses the shared ring
+// only while a read is in flight and the card is open, then resets upright.
+func TestFooterSpinFollowsTheInFlightState(t *testing.T) {
+	footer := []Item{{
+		ID:         "ai:footer",
+		Footer:     true,
+		FooterSpin: true,
+		Label:      "updated now",
+		ActionID:   "ai:refresh",
+		ActionIcon: '\U000F0450',
+		Height:     28,
+	}}
+	m := meterTestMenu(t, nil, 460)
+	m.SetTextIndent(26)
+	m.SetItems(Header{}, footer)
+	if !m.spinActive || !m.spinOn.Load() {
+		t.Fatal("the footer did not start spinning while a read was in flight")
+	}
+	spinCanvas := drawSlideTest(m, 460, m.height)
+
+	idle := append([]Item(nil), footer...)
+	idle[0].FooterSpin = false
+	m.SetItems(Header{}, idle)
+	if m.spinActive || m.spinOn.Load() {
+		t.Fatal("the footer kept spinning after the read finished")
+	}
+	if math.Float64frombits(m.spinAngle.Load()) != 0 {
+		t.Fatal("the footer ring did not reset upright")
+	}
+	staticCanvas := drawSlideTest(m, 460, m.height)
+	if bytes.Equal(spinCanvas.Pix, staticCanvas.Pix) {
+		t.Fatal("the spinning and static footer drew the same pixels")
+	}
+
+	again := append([]Item(nil), footer...)
+	again[0].FooterSpin = true
+	m.SetItems(Header{}, again)
+	m.Close()
+	if m.spinActive || m.spinOn.Load() {
+		t.Fatal("the footer kept spinning after the card closed")
+	}
+}
+
+// TestCardPresentationDefaultsAndOverrides pins the per-card geometry knobs.
+func TestCardPresentationDefaultsAndOverrides(t *testing.T) {
+	m := slideTestMenu(t, theme.BarBottom, 460, 200)
+	if m.textIndentValue() != theme.MenuTextIndent || m.boxInsetValue() != theme.MenuBoxInset ||
+		m.boxFill.A != 0 {
+		t.Fatalf("menu defaults = indent %d inset %d fill %v",
+			m.textIndentValue(), m.boxInsetValue(), m.boxFill)
+	}
+	m.SetTextIndent(26)
+	m.SetBoxInset(12)
+	m.SetBoxFill(theme.MenuBoxFill)
+	if m.textIndentValue() != 26 || m.boxInsetValue() != 12 ||
+		m.boxFill != theme.MenuBoxFill {
+		t.Fatalf("menu overrides = indent %d inset %d fill %v",
+			m.textIndentValue(), m.boxInsetValue(), m.boxFill)
+	}
+}
+
+// TestAIBoxFillAndInset checks the AI card's 12 px inset, #202020 fill and
+// 26 px text indent.
+func TestAIBoxFillAndInset(t *testing.T) {
+	m := meterTestMenu(t, []Item{
+		{ID: "top", Spacer: true, Height: 14, Box: true, BoxStart: true},
+		{ID: "header", Label: "Acme", Height: 24, Static: true, Box: true},
+		{ID: "bottom", Spacer: true, Height: 12, Box: true, BoxEnd: true},
+	}, 460)
+	m.SetTextIndent(26)
+	m.SetBoxInset(12)
+	m.SetBoxFill(theme.MenuBoxFill)
+	canvas := drawSlideTest(m, 460, m.height)
+
+	if got := redAt(canvas, 12, 5); got != theme.MenuDivider.B {
+		t.Fatalf("box left border = %#x, want %#x", got, theme.MenuDivider.B)
+	}
+	if got := redAt(canvas, 30, 5); got != theme.MenuBoxFill.B {
+		t.Fatalf("box fill = %#x, want %#x", got, theme.MenuBoxFill.B)
+	}
+	textBefore := false
+	for y := int32(16); y < 38; y++ {
+		for x := int32(14); x < 26; x++ {
+			if redAt(canvas, x, y) != theme.MenuBoxFill.B {
+				textBefore = true
+			}
+		}
+	}
+	if textBefore {
+		t.Fatal("text started before the 26 px indent")
+	}
+}
+
+// TestBoxPaneKeepsTheCardBackground: the TUI box draws only its 1 px border,
+// so the shared #121212 card shows through the interior.
+func TestBoxPaneKeepsTheCardBackground(t *testing.T) {
+	m := meterTestMenu(t, []Item{
+		{ID: "header", Label: "Acme", Height: 28, Static: true, Box: true, BoxStart: true},
+		{ID: "metric", Label: "Monthly", Meter: true, Level: 50, Height: 36, Box: true, BoxEnd: true},
+	}, 440)
+	canvas := drawSlideTest(m, 440, m.height)
+
+	if got := redAt(canvas, 8, 5); got != theme.MenuDivider.B {
+		t.Fatalf("box left border = %#x, want %#x", got, theme.MenuDivider.B)
+	}
+	if got := redAt(canvas, 100, 5); got != theme.MenuBackground.B {
+		t.Fatalf("box interior = %#x, want the card background %#x", got, theme.MenuBackground.B)
+	}
+	if got := redAt(canvas, 100, 64); got != theme.MenuDivider.B {
+		t.Fatalf("box bottom border = %#x, want %#x", got, theme.MenuDivider.B)
+	}
+}
+
+// TestEndDot: the active-account dot is a 6 px green circle at the right text
+// edge, with no text or glyph beside it.
+func TestEndDot(t *testing.T) {
+	m := meterTestMenu(t, []Item{
+		{ID: "header", Label: "Acme", Height: 24, Static: true, EndDot: true},
+	}, 460)
+	m.SetTextIndent(26)
+	canvas := drawSlideTest(m, 460, m.height)
+
+	if got := redAt(canvas, 431, 13); got != theme.StatusActiveGreen.B {
+		t.Fatalf("dot centre = %#x, want %#x", got, theme.StatusActiveGreen.B)
+	}
+	if got := redAt(canvas, 427, 13); got == theme.StatusActiveGreen.B {
+		t.Fatal("the active dot is wider than 6 px")
+	}
+	if got := redAt(canvas, 435, 13); got == theme.StatusActiveGreen.B {
+		t.Fatal("the active dot crossed the right text edge")
+	}
+}
+
+// TestMeterKeepsNeighbouringRowsIntact checks the compact meter does not shift
+// the normal and inset hit boxes.
+func TestMeterKeepsNeighbouringRowsIntact(t *testing.T) {
+	items := []Item{
+		{ID: "row", Label: "row"},
+		{ID: "usage", Label: "monthly", Meter: true, Level: 40, Height: 34},
+		{ID: "current", Label: "current", Inset: true},
+	}
+	m := meterTestMenu(t, items, 440)
+
+	item, ok := m.itemAtLocked(30, 10)
+	if !ok || item.ID != "row" {
+		t.Fatalf("normal row = %+v (ok=%v)", item, ok)
+	}
+	if _, ok := m.itemAtLocked(30, 50); ok {
+		t.Fatal("the meter row became clickable")
+	}
+	item, ok = m.itemAtLocked(30, 70)
+	if !ok || item.ID != "current" || !item.Inset {
+		t.Fatalf("inset row = %+v (ok=%v)", item, ok)
+	}
+}

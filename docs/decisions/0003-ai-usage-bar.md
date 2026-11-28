@@ -2,262 +2,254 @@
 
 | | |
 |---|---|
-| Status | Planned, Phase 11 |
-| Date | 2026-11-09 |
-| Phase | 11, after the Phase 10 menus and before the wallpaper picker in Phase 12 and the module layout editor in Phase 13 |
-| Inputs | Owner request (2026-11-09), `docs/research/ai-usage-bar.md`, installed Noctalia plugin `felipeartur/ai-usagebar` v2.13.1, `ai-usagebar` CLI 1.47.0, `AGENTS.md` Menu card palette, `docs/decisions/0002-module-layout-editor.md` |
+| Status | Implemented, Phase 11 (2026-11-28) |
+| Date | 2026-11-09, rewritten 2026-11-28 |
+| Phase | 11, after the Phase 10 menus and 10.9, before the GitHub module (11.5), the OSD (10.12), the wallpaper picker (12) and the layout editor (13) |
+| Inputs | Owner request (2026-11-09), `docs/research/ai-usage-bar.md`, live `ai-usagebar` CLI 1.53.0, `AGENTS.md` Menu card palette, `docs/decisions/0002-module-layout-editor.md` |
 
 ## Context
 
-The owner wants AI provider usage in the bar and a click card with two tabs: a
-usage view and a provider picker. The installed Noctalia setup already has an
-`ai-usagebar` plugin and its CLI, so obar can show the same numbers without
-reimplementing provider authentication or vendor HTTP APIs.
+The owner wants AI provider usage in the bar and one click card. The installed
+Noctalia setup already runs the `ai-usagebar` CLI, so obar can show the same
+numbers without reimplementing provider authentication or vendor APIs.
 
-The bar itself must stay lightweight and readable: one short label in the right
-chain, one in-bar card, no TUI, no external launcher and no new timer. The
-provider choice has to survive a restart without adding a second config file.
-The only approved config file is the module layout file that Phase 13 owns; Phase
-11 creates it to store `settings.aiProvider`.
-
-This decision records the UX, the data contract, the reset and refresh rules, the
-persistence shape and the privacy boundaries. Implementation starts only after
-Phase 10 is complete. No code exists yet.
+The first design proposed a two-tab card (usage and providers), a manual
+provider picker and `settings.aiProvider` in `layout.json`. After the first live
+card the owner replaced that with a read-only, auto-selecting design: the bar
+follows the ready account whose shortest-window percentage is highest, and the card
+shows every ready account with no tabs, no provider picker and no config key.
+This document records the shipped design and keeps the earlier plan only as the
+reason it was superseded.
 
 ## Decision
 
-Add an optional AI usage module to the right chain, after `disk` and before
-`wifi`. It shells out to the existing `ai-usagebar` CLI, shows the selected
-provider's primary percentage in the bar, and opens a two-tab in-bar card on
-left-click:
+Add a read-only AI usage module to the right chain, after `disk` and before
+bluetooth (the planned GitHub module goes between AI usage and bluetooth). It
+shells out to the existing `ai-usagebar` CLI, shows the auto-active account's
+highest shortest-window percentage in the bar, and opens one in-bar card on
+left-click.
 
-- **usage**: the selected provider's metrics, their windows and local reset
-  countdowns;
-- **providers**: every vendor the CLI knows, with the configured, enabled and
-  failing state, and a click that selects and persists a provider.
+There is no manual selection and no persisted AI setting. `internal/aiusage`
+reads only `ai-usagebar usage --json`; `vendors --json` is no longer called and
+the provider list is not a UI concept.
 
-The chosen provider is stored as `settings.aiProvider` in
-`${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`, the same file the Phase 13
-layout editor owns. Phase 11 creates the field; Phase 13 preserves it.
-
-The module is optional. If the CLI is missing, the bar draws `ai --` and the card
-shows a short unavailable state. Neither the module nor its tests read provider
-credentials, call a vendor endpoint, or mutate the CLI's configuration.
+The module is optional. If the CLI is missing, the bar draws `ai --` and the
+card shows a short unavailable state. Neither the module nor its tests read
+provider credentials, call a vendor endpoint, or mutate the CLI's configuration.
 
 ## UX
 
 ### Bar label
 
-- Placement: right chain after `disk`, before `wifi`. The Phase 13 layout editor
-  can move it like any other module.
-- Text: the selected provider's lowercased `short_name` plus the primary metric
-  percent, for example `ocg 25%`. If no provider short name is available, use
-  `ai 25%`. Before the first successful read or without the CLI, draw `ai --`.
-- Colour: normal `#d0d0d0`; critical `#6b3a3a` at >= 92 %. The critical rule is
-  the same threshold the owner's CPU module uses.
-- The label is display-only until clicked. Left-click opens the card; there is
-  no scroll action and no right-click action.
-- The module's hit box never starts the top/bottom bar drag, like the other
-  right-chain modules.
+- Placement: right chain after `disk`, before bluetooth/GitHub.
+- Glyph: the Omarchy `md-robot_excited` glyph `U+F16A3` at the shared 13 px
+  CaskaydiaCove icon face, verified in the installed 3.5.0 font.
+- Text: the glyph plus the auto-active account's shortest positive-window
+  percent, for example `4%` (rolling 5 h even when monthly is 65 %; the first
+  metric when no positive `window_secs` exists). The value is 12 px and always
+  `#d0d0d0`. Only the glyph takes the account's long-horizon zone, from its
+  highest-percent metric with no positive `window_secs`: warning `#7a8b6e` at
+  >= 75 % and < 92 %, critical `#d08a8a` at >= 92 %, normal `#d0d0d0` below that
+  or when no such metric exists. The number never takes the zone tone, so the
+  colour is not read as describing the 5 h value beside it.
+- Fallback: `ai 4%` when the glyph is missing, with the same zone on the `ai`
+  token only; `ai --` before the first successful read or without the CLI
+  (plain text, no glyph).
+- No provider name, no number beyond the percent and no second value.
+- Left-click opens the card. Middle and right do nothing and the module gains no
+  text toggle. Its hit box is part of the no-drag set.
 
-The label is intentionally terse because it competes with `cpu`, `mem`, `disk`,
-`wifi`, `vol`, `bat` and the clock. A raw provider name or a long quota string
-would move the chain.
+### Auto-active account
+
+The active account is computed from the report on each read:
+
+- only entries with status `ready` and at least one metric are eligible;
+- the account's displayed percentage is its shortest positive `window_secs`
+  metric percent, clamped to 0-100; when no metric has a positive window, the
+  first metric is used;
+- the highest of those percentages wins; a tie keeps the earlier account in
+  report order;
+- the bar therefore never shows a monthly figure that is higher than the
+  account's rolling 5 h figure;
+- the bar glyph's zone comes from the account's long-horizon metric: the
+  highest-percent metric with no positive `window_secs` (the live monthly shape),
+  or no zone when every metric has a real window. This keeps the colour off the
+  number it sits beside.
+
+This follows the Omarchy reference: its agents bar widget draws one glyph with no
+percentage and lights that glyph when the fullest limit window is at or above
+90 %, so the bar state is a single long-horizon alarm rather than a recolour of
+a displayed number. obar keeps two zones (75 % warning, 92 % critical) and
+applies them to the glyph only.
+
+There is no manual selection, no tab strip, no providers page, no
+`settings.aiProvider` and no `-ai-provider` flag. The card marks the active
+account with one dot; it draws no `on bar` label and no animation.
 
 ### Card
 
 The card opens against the bar's inner edge, above a bottom bar or below a top
-bar, using the Phase 10 placement and outside-click/Escape rules. One popup is
-open at a time.
+bar, using the Phase 10 placement, slide and outside-click/Escape rules. One
+popup is open at a time.
 
-It has two tabs, switched by clicking the tab labels:
+- Width 460 px, capped at 640 px. One `#121212` surface, square, 1 px `#2a2a2a`
+  border on the screen-facing edges only, and the shared 10 px bar-side band.
+- No card header, no title and no tabs.
+- One square `#202020` box per ready account, with a 1 px `#2a2a2a` border,
+  inset 12 px from the card edges, 12 px between boxes and 14 px above the
+  footer. Inside a box: 16 px top padding, a 28 px account line, a 12 px gap,
+  34 px per metric and 14 px bottom padding, so the box is 70 + 34n px tall
+  (104 px for one metric, 138 px for two, 172 px for three), with the 12 px box inset plus its 1 px border putting text
+  13 px inside the border, 26-434 px from the card edge. The interior is `#202020`, not the card surface, and
+  there is no divider row.
+- Account line, 28 px: the resolved name at 13 px semibold `#d0d0d0`; an
+  optional plan subtitle at 11 px regular `#8a8a8a` after a 6 px gap. The plan is
+  drawn only when it adds information, using general normalised comparison (case,
+  punctuation and spacing ignored; an equal plan, a plan contained in the name,
+  a name contained in the plan, or the same words reordered are all dropped).
+  No provider-specific branch exists.
+- The auto-active account carries one 6 px `#7a8b6e` dot at the right text edge.
+- Metric rows, 34 px each: a 16 px label/countdown/percent line, an 8 px gap,
+  a 6 px meter and 4 px below.
+  - label 12 px regular `#a0a0a0`: `Rolling (5h)`, `Weekly (7d)`, `Monthly`, or
+    the provider's own label when the window does not match;
+  - percent 13 px semibold at the right: `#d0d0d0` normal, `#7a8b6e` at >= 75 %
+    and < 92 %, `#d08a8a` at >= 92 %;
+  - on the same 16 px line, immediately before the percent, the countdown text at
+    11 px regular `#8a8a8a`, with no icon or marker (`3h 15m`; `Mon 15:04` beyond a
+    day, local `15:04` once passed). No icon, dot, `resets` prefix or extra
+    burn-rate text is drawn, and an absent reset draws nothing.
 
-1. **usage** - the selected provider's report. One row per metric or window:
-   - window label (`session`, `hour`, `week`, `month`, or the provider's own
-     label when none of the known windows fit);
-   - the provider's integer percent, and a small usage bar;
-   - the provider's `value` and `headline` strings when present;
-   - the reset time in local time plus a countdown, when `reset_at` exists; the
-     countdown is recomputed on the existing 2 s tick while the card is open, so
-     it adds no timer, and a closed card stops repainting it;
-   - a stale marker and the last update time when the report is old.
-
-   The primary metric is the first row. A provider with several windows shows
-   all of them; a provider with one window shows one row. There is no invented
-   limit, no `used / limit` arithmetic beyond what the CLI supplies, and no
-   reset estimate when the report omits `reset_at`.
-
-2. **providers** - one row per vendor from `vendors --json`, joined with the
-   last usage report where an id matches:
-   - display name and id;
-   - marks for configured, enabled and failing/error state;
-   - the selected row in `#333333`;
-   - a click selects the provider, closes the card or refreshes the usage tab,
-     and persists the choice.
-
-   The tab is a picker, not an account editor: it never runs `auth`, `login` or
-   `detect`, never edits the CLI's config and never opens a browser.
-
-No album art, no provider logos, no decorative glyphs. The card is text, rules
-and simple filled bars only.
+  - a 6 px meter: track `#333333`, fill `#d0d0d0` normal, `#7a8b6e` at >= 75 %
+    and < 92 %, `#a85a5a` at >= 92 %, with 3 px rounded ends;
+  - at >= 92 % the card's percent turns `#d08a8a`; the countdown stays
+    `#8a8a8a`, and the bar glyph uses `#d08a8a` too while its value stays
+    `#d0d0d0`.
+- Footer, 28 px: 12 px regular `#a0a0a0` text `updated … · stale`,
+  middle-ellipsised; `stale` appears only when true. It also carries
+  a 14 px `U+F0450` refresh glyph in its own 28 px hover box. While an
+  `ai-usagebar` read is actually in flight the glyph is replaced by the shared
+  270° arc (7.5 px radius, 1.8 px stroke, one turn per 850 ms, frame-driven, no
+  fake minimum, no timer), resetting on the result or on close; clicking still
+  starts one in-flight read.
+- No 10 px text and no `#505050` appears in the card.
+- Empty state: `no accounts ready` with the quiet detail
+  `ai-usagebar returned no ready accounts`. Missing CLI: `ai-usagebar
+  unavailable` with `check the CLI.`
+- No graph, token count, daily series, model breakdown, projection, provider
+  logo or album art is drawn. Schema v1 carries metrics only, so inventing a
+  graph would mean deriving numbers the CLI did not report.
 
 ### Palette
 
-Use the Phase 10 menu card palette from `AGENTS.md` as the single source:
-
-| Element | Value |
-|---|---|
-| Card background | `#181818` |
-| 1 px divider / border | `#2a2a2a` |
-| Selected row / hover | `#333333` |
-| Primary text | `#d0d0d0` |
-| Secondary text | `#8a8a8a` |
-| Critical / error accent | `#6b3a3a` |
-| Usage bar track | `#2a2a2a` |
-| Usage bar fill | `#d0d0d0`; `#6b3a3a` at critical |
-
+The card uses the Phase 10 menu palette as the single source: `#121212` surface,
+`#202020` account box, `#2a2a2a` divider/border, primary `#d0d0d0`, secondary
+`#8a8a8a`, metric label `#a0a0a0`, meter track `#333333`, and the status dot
+`#7a8b6e`. Every metric row, including the long-window row, applies the same
+two zones to its own percent and meter fill: warning at >= 75 % and < 92 %
+(`#7a8b6e`), critical at >= 92 % (`#d08a8a` text, `#a85a5a` fill), with the
+countdown text staying `#8a8a8a` in every zone. The bar's
+critical glyph uses the same readable `#d08a8a` (6.86:1 on `#121212`) that
+every danger tone now shares; the old `#6b3a3a` sat at 2.04:1. The thresholds
+are the theme constants `AIUsageWarningUsage=75` and `AIUsageCriticalUsage=92`.
 Flat and dark neutral: no blue tint, no Material elevation, ripple or tonal
-surfaces. Until the Phase 10.0 foundation lands, the existing card still uses
-`internal/theme` `MenuBackground #202125`; this module lands after Phase 10 and
-uses the new palette directly.
+surfaces, no shadows.
 
 ## Data source and CLI contract
 
 obar is a client of the `ai-usagebar` CLI, not a provider implementation.
 
 - `ai-usagebar usage --json` returns the current report.
-- `ai-usagebar vendors --json` returns the provider list and its configured,
-  enabled and error state.
-- Each call gets a timeout of about 30 s, runs off the Wayland dispatch path,
-  and is never made while another call is in flight.
+- One call gets a timeout of about 30 s, runs off the Wayland dispatch path, and
+  is never made while another call is in flight.
 - The CLI reads the user's existing credentials locally and talks to the vendor
   endpoints. obar does not read credential files, does not perform OAuth and
   makes no HTTP requests of its own.
-- obar never calls `detect`, `auth` or `login`: those can mutate accounts or
-  configuration. It never writes the CLI's `[ui] primary` either; the selected
-  provider is obar's own `settings.aiProvider`.
-- The CLI is MIT-licensed, so invoking the binary is licence-clean. Copying its
-  logic or data tables would need attribution; this design does not copy it.
+- obar never calls `vendors`, `detect`, `auth` or `login`, and never writes the
+  CLI's `[ui] primary`.
 
-Report fields used by the card:
+Report fields used by the bar and card (schema version 1, CLI 1.53.0 with 36
+vendors on this machine):
 
 ```text
 schema_version
-primary
 entries[]:
-  id, display_name, short_name, status, stale, fetched_at,
+  id, display_name, name, plan, status, stale, fetched_at,
   metrics[]:
-    label, percent, percent_precise, value, headline, severity,
-    reset_at, window_secs, model_pool, reading
-  sections[]
+    label, percent, reset_at, window_secs
 ```
 
-Render only numeric and label fields. Keep the raw report out of logs and do not
-display raw CLI stderr or error text.
+Only numeric and label fields are drawn. Raw report JSON, raw CLI stderr and
+credential paths are never rendered, logged or kept.
 
-## Reset semantics
+## Reset and percent semantics
 
-The vendor supplies absolute reset times; the card converts them to local time.
-
-- `reset_at` is an absolute timestamp. Show it in the local timezone and derive
-  a countdown such as `resets in 2h 14m`. While the card is open the countdown
+- `reset_at` is an absolute timestamp; the card converts it to the local
+  timezone and draws one compact bare countdown value:
+  (`3h 15m`), `Mon 15:04` beyond 24 h, or the local time once the reset has
+  passed. An absent reset draws nothing. While the card is open the value
   refreshes on the existing 2 s tick; a closed card adds no timer.
-- `window_secs` classifies the window for its label:
-  - `<= 86400` - session or hour;
-  - `604800` - weekly;
-  - `2419200` to `2678400` - monthly;
-  - anything else - use the provider's own label, or a neutral label when there
-    is none.
-- If `reset_at` is absent, do not guess a reset time. Show the window label and
-  no countdown.
-- Percent is the provider's integer quota. Do not derive a used/limit pair or
-  invent a limit when the report carries only a percentage. Use the `value` and
-  `headline` strings for the human-readable amount.
-- `percent_precise` may be used for the bar fill, but the text uses `percent`.
-- A provider can expose several metrics (rolling, weekly, monthly). They are
-  separate rows, not one averaged number.
+- No burn-rate comparison is derived: the row carries the provider's percent, the reset value
+  and the meter only, as the Noctalia reference does.
+- `window_secs` classifies the label: `<= 86400` is rolling/session/hour,
+  `604800` is weekly, `2419200`-`2678400` is monthly; otherwise the provider's
+  own label is used, or `Usage` when it has none. The active account uses the
+  shortest positive window for its value, falling back to the first metric; the
+  long-horizon zone uses the highest-percent metric with no positive
+  `window_secs`, so a monthly metric that does carry a 30-day window stays a
+  normal card row and does not tint the bar.
+- Percent is the provider's integer quota, clamped to 0-100 for display. obar
+  does not derive a used/limit pair, invent a limit or average several windows;
+  each metric is its own row.
+- `primary`, `short_name`, `brand`, `value`, `headline`, `severity` and
+  `detail` are not decoded: the card's fixed 34 px rows keep the number, reset
+  and meter, and the CLI's own amount strings would duplicate or crowd them.
+  Keeping them out of the struct makes that guarantee structural.
 
 ## Refresh
 
-No new timer. Reuse the existing shared 2 s ticker:
+No new timer and no new watch. Reuse the existing shared 2 s ticker:
 
-- every 150th tick is 5 minutes and triggers a refresh;
-- opening the card triggers one refresh, unless the last successful refresh was
-  less than 60 s ago;
-- a failed refresh leaves the last report marked stale and retries at the normal
-  5-minute cadence, not faster;
-- the CLI's own cache TTL is 60 s and the recommended vendor poll floor is
-  300 s, so 5 minutes is the safe cadence;
-- a closed card adds no work beyond the existing tick, and the module adds no
-  goroutine that polls on its own.
+- one read at startup;
+- one read when the card opens, if the last successful read is at least 60 s
+  old; a newer failed attempt does not make a broken CLI spawn on every open,
+  the 5-minute tick owns the retry;
+- every 150th tick (5 minutes);
+- once on logind `PrepareForSleep(false)` after resume;
+- once on the footer refresh button, which intentionally bypasses the 60 s open
+  floor but not the one-in-flight guard.
 
-The refresh runs in the background. The bar shows the previous value until the
-new report arrives, so a slow or unavailable CLI cannot stall a repaint.
+The CLI's own cache TTL is 60 s and the recommended vendor poll floor is 300 s,
+so 5 minutes is the safe cadence and nothing polls faster. A failed refresh
+keeps the last report marked stale and retries at the normal cadence. The
+refresh runs in the background, so a slow or unavailable CLI cannot stall a
+repaint.
 
-## Persistence
-
-Path: `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`, the same file and
-`os.UserConfigDir()` rule as the Phase 13 layout editor.
-
-Phase 11 adds a top-level `settings` object and owns only
-`settings.aiProvider`:
-
-```json
-{
-  "version": 1,
-  "settings": { "aiProvider": "opencode-go" },
-  "modules": []
-}
-```
-
-Rules:
-
-- Phase 11 creates the file if it is absent, with the selected provider and an
-  empty or default module list as appropriate. Phase 13 reads the same file and
-  preserves `settings.aiProvider` on every write.
-- Phase 13 owns `modules` and preserves unknown `settings` keys, including
-  `settings.aiProvider` and the Phase 14 `settings.textModules`; the phases do not
-  overwrite each other's fields.
-- Missing file: use the `-ai-provider` flag if given, otherwise the in-memory
-  default for the session; no file is required.
-- Missing `settings` or `settings.aiProvider`: same fallback; do not reject the
-  whole layout file.
-- Unknown provider id: keep it in memory for the session, show `ai --` until a
-  report for it exists, and do not crash. The provider picker can replace it.
-- A write happens only on a settled provider selection, using the same temp file
-  plus rename rule as the layout editor. A failed write keeps the in-memory
-  choice and logs once.
-- Do not add a second config file or a separate state directory.
-
-## Privacy and failure behaviour
-
-Usage reports can contain plan names, organisation names and masked e-mail
-addresses. The card renders only numbers, percentages, window labels, reset
-times and the provider's own display/short name. It never renders raw report
-JSON, raw CLI stderr, raw error text or credential paths, and it never logs the
-report.
+## Failure behaviour
 
 | Failure | Behaviour |
 |---|---|
-| CLI not installed | `ai --` label, one log line, card shows the module is unavailable |
-| CLI exits non-zero | keep the last report marked stale; one log line per distinct failure |
+| CLI not installed | `ai --` in the bar, `ai-usagebar unavailable` in the card, one log line |
+| CLI exits non-zero | keep the last report marked stale and the last bar numbers; one log line per distinct failure |
 | Invalid or unexpected JSON | keep the last report marked stale; one log line; never panic |
-| Report has no entries for the selected provider | `ai --`; the picker still works |
-| Provider is stale | draw the last numbers and a stale/updated marker, never blank the label |
+| No ready entries | `ai --`; the card shows `no accounts ready` and the footer still reports counts |
+| Account stale | draw its last numbers; the footer adds `stale` |
 | Vendor rate limit or network error | keep the last report, retry at 5 minutes, no tighter loop |
-| `layout.json` write fails | keep the in-memory provider, log once, try again on the next selection |
-| `-ai-provider` names an unknown id | use it in memory, show `ai --` until a report matches |
+| Report exceeds the card cap | the shared scrollable card caps at 640 px and scrolls |
 
 Calls are read-only, but they still count against vendor rate limits. The
-5-minute cadence and 60 s open floor are the guardrails.
+5-minute cadence, the 60 s open floor and the one-in-flight guard are the
+guardrails.
 
 ## Scope boundary
 
-In scope: one optional bar label, one two-tab card, provider selection, local
-reset display and persistence of the selected provider.
+In scope: one optional read-only bar label, one auto-selected account, one
+account/metric card, local reset display and a manual footer refresh.
 
-Out of scope, deliberately:
+Out of scope, deliberately, and removed from the earlier plan:
 
+- two tabs, a providers page and any `vendors --json` read;
+- manual provider selection, `settings.aiProvider` and `-ai-provider`;
 - authentication, login, account switching or provider setup from obar;
 - `detect`, `auth` or `login`, or any mutation of the CLI's configuration;
 - reading credential files or making vendor HTTP/OAuth calls in Go;
@@ -268,53 +260,34 @@ Out of scope, deliberately:
 - polling faster than the 5-minute tick, or a timer while the card is closed;
 - adding providers that the installed CLI does not report.
 
-## Why it comes before the wallpaper picker and layout editor
+## Consequences
 
-The layout editor must know about the AI usage module: it needs a row in the
-panel, a default slot after `disk`, and it must preserve `settings.aiProvider`
-when it rewrites the file. Landing AI usage first means the editor is written
-once against the final module set and the final file shape, instead of needing a
-follow-up amendment for a module and a settings field.
-
-The wallpaper picker is Phase 12 because the owner placed it after the AI usage
-bar and before the layout editor. The editor is Phase 13 and is no longer the
-final feature; it depends on the Phase 10 foundation for its panel and palette.
-The icon/text toggle is Phase 14, the last feature, and publish prep moves to
-Phase 15 and still happens only if the owner asks.
-
-## Open questions
-
-- **Default label.** The proposal is the lowercased provider `short_name` plus
-  the primary percent (`ocg 25%` for `opencode-go`), falling back to `ai 25%`.
-  Confirm that `short_name` is stable and short enough for this host's providers;
-  otherwise use `ai 25%` for every provider and keep the name in the card.
-- **Default provider.** The proposal is the owner's current plugin choice,
-  `opencode-go`, when it has a report; otherwise the first configured or enabled
-  vendor with a usable primary metric. Confirm whether the owner wants a fixed
-  `opencode-go` default or a first-available rule on a fresh install.
-- **Flag precedence.** The proposal is `-ai-provider` > `settings.aiProvider` >
-  in-memory default. Confirm that a flag should override the saved choice for
-  the session rather than be rejected when both exist.
-- **Window labels.** Providers may use windows that do not match the
-  session/hour, weekly and monthly buckets. Confirm that the provider's own
-  `label` is preferred when the seconds are ambiguous.
-- **Provider list fields.** The exact `vendors --json` field names for
-  configured, enabled and failing state need a quick check at implementation
-  time; the research records only the id list and the join key.
-- **Stale display.** Confirm that showing the last numbers with a stale marker
-  is preferable to `ai --` after a failed refresh. The proposal keeps numbers
-  visible so a transient vendor error does not blank the bar.
-- **Disabled module.** Should the Phase 13 toggle stop the 5-minute CLI call?
-  Proposed yes, because a hidden module should not spend vendor quota or spawn a
-  process. The editor's general rule keeps data sources connected; this module
-  needs an explicit exception unless the owner prefers the opposite.
+- The layout editor (Phase 13) includes an AI usage row and preserves only
+  `settings.mediaPlayer` and `settings.textModules`; the AI module has no
+  settings key to preserve.
+- The GitHub module (11.5) sits between AI usage and bluetooth and adds no
+  conflict with this module.
+- The bar stays honest when the CLI is absent or a read fails: `ai --` before
+  the first read, stale numbers afterwards, never a blank slot.
+- The bar shows the immediate window but colours only the glyph with the
+  long-horizon state, so the number and the colour never claim the same thing;
+  the card keeps each metric's own zone for the detail.
+- Because there is no manual choice, the bar can move to another account when
+  that account's shortest-window percentage becomes the highest. This is the
+  owner's chosen behaviour: the bar follows the rolling 5 h limit rather than a
+  monthly figure that may be far higher, and the card shows every ready account
+  with the active dot.
 
 ## References
 
-- `docs/research/ai-usage-bar.md` - installed plugin, CLI, providers, schema,
-  reset semantics, refresh and privacy findings
+- `docs/research/ai-usage-bar.md` - installed plugin, CLI, schema, cache,
+  refresh and privacy findings
 - `docs/decisions/0002-module-layout-editor.md` - the layout file this module
-  adds `settings.aiProvider` to
+  does not write
 - `AGENTS.md` - visual spec, Menu card palette and layout order
 - `DEPENDENCIES.md` - the optional `ai-usagebar` CLI
-- `PROGRESS.md` - phase order and decision log
+- `PROGRESS.md` - phase order, performance ledger and decision log
+- `docs/reference/phase11-ai-usage.png` - final card screenshot (460x387,
+  2026-11-28): OpenCode Go active with 11/13/66 %, Codex `ChatGPT Plus` at 0/0 %,
+  footer `updated 1m ago`; live geometry x=1259
+  y=28 and the bar label read 4 % (rolling 5 h)

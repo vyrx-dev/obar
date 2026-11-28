@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
+	"github.com/vyrx-dev/obar/internal/aiusage"
 	"github.com/vyrx-dev/obar/internal/artwork"
 	"github.com/vyrx-dev/obar/internal/audio"
 	"github.com/vyrx-dev/obar/internal/bar"
@@ -206,8 +208,8 @@ func bluetoothFailureMessage(verb string) string {
 
 // onlyDismissedCard reports whether an empty-background press only closed an
 // open card. Such a press is consumed so it cannot also arm a bar drag.
-func onlyDismissedCard(battery, wifi, tray, volume, media, bluetooth, calendar bool) bool {
-	return battery || wifi || tray || volume || media || bluetooth || calendar
+func onlyDismissedCard(battery, wifi, tray, volume, media, bluetooth, calendar, ai bool) bool {
+	return battery || wifi || tray || volume || media || bluetooth || calendar || ai
 }
 
 // trayMenuRows maps one dbusmenu level onto generic rows. nested adds the
@@ -311,6 +313,14 @@ func main() {
 	defer bluetoothClient.Close()
 	mediaClient := mpris.New()
 	defer mediaClient.Close()
+	aiClient := aiusage.New()
+	aiAvailable := aiClient.Available()
+	if !aiAvailable {
+		log.Printf("obar: ai-usagebar unavailable; ai --")
+	}
+	ai := aiCard{unavailable: !aiAvailable}
+	var aiLabel atomic.Pointer[aiLabelValue]
+	aiLabel.Store(&aiLabelValue{LongPercent: -1})
 	textState := newTextModuleState(nil)
 	textSaves := newTextSaveSequencer(settings.SaveTextModules, func(err error) {
 		log.Printf("obar: text module setting: %v", err)
@@ -345,6 +355,7 @@ func main() {
 	volumeMenus := make(map[*bar.Bar]*menu.Menu)
 	mediaMenus := make(map[*bar.Bar]*menu.Menu)
 	calendarMenus := make(map[*bar.Bar]*menu.Menu)
+	aiMenus := make(map[*bar.Bar]*menu.Menu)
 
 	// The toggle updates every output immediately and persists off the dispatch
 	// path. A failed write keeps the in-memory state and logs once.
@@ -540,6 +551,20 @@ func main() {
 	var calendarMenu *menu.Menu
 	var calendarMenuBar *bar.Bar
 
+	var aiMenu *menu.Menu
+	var aiMenuBar *bar.Bar
+	var aiUsageInFlight bool
+	var aiLastSuccess time.Time
+	var aiLastAttempt time.Time
+	var aiPanelOrder []string
+	var systemTicks int
+	type aiUsageResult struct {
+		report aiusage.Report
+		err    error
+	}
+	aiUsageResults := make(chan aiUsageResult, 4)
+	aiRefreshes := make(chan struct{}, 1)
+
 	stopWiFiSession := func() {
 		wifiGeneration++
 		if wifiSession != nil {
@@ -600,6 +625,13 @@ func main() {
 	closeCalendarMenu := func() {
 		m := calendarMenu
 		calendarMenu, calendarMenuBar = nil, nil
+		if m != nil {
+			m.Close()
+		}
+	}
+	closeAIMenu := func() {
+		m := aiMenu
+		aiMenu, aiMenuBar = nil, nil
 		if m != nil {
 			m.Close()
 		}
@@ -707,6 +739,7 @@ func main() {
 		closeVolumeMenu()
 		closeMediaMenu()
 		closeCalendarMenu()
+		closeAIMenu()
 	}
 	startWiFiSession := func() {
 		stopWiFiSession()
@@ -1297,6 +1330,96 @@ func main() {
 		closeMenus()
 		openCalendarMenu(b)
 	}
+	// updateAILabel publishes the bar snapshot every output draws. It runs only
+	// on the main goroutine after a report change.
+	updateAILabel := func() {
+		percent, longPercent, ok := aiBarLabel(ai.report)
+		aiLabel.Store(&aiLabelValue{Percent: percent, LongPercent: longPercent, OK: ok})
+	}
+	// refreshAIMenu repaints the open card from the shared state. spinning
+	// drives the footer refresh ring while one read is in flight.
+	refreshAIMenu := func() {
+		if aiMenu == nil || !aiMenu.IsOpen() || aiMenuBar == nil {
+			return
+		}
+		header, items := aiMenuItems(ai.view(time.Now(), aiPanelOrder, aiUsageInFlight,
+			aiMenuBar.Placement().Position))
+		aiMenu.SetItems(header, items)
+	}
+	// requestAIUsage runs one usage read at a time off the dispatch path. The
+	// 5-minute tick, the card open and the footer action funnel through it.
+	requestAIUsage := func(fromOpen bool) {
+		if !aiAvailable || aiUsageInFlight {
+			return
+		}
+		now := time.Now()
+		if fromOpen && !aiShouldRefreshOnOpen(aiLastSuccess, aiLastAttempt, now) {
+			return
+		}
+		aiUsageInFlight = true
+		aiLastAttempt = now
+		refreshAIMenu()
+		go func() {
+			report, err := aiClient.Usage(context.Background())
+			aiUsageResults <- aiUsageResult{report: report, err: err}
+		}()
+	}
+	handleAISelect := func(item menu.Item) {
+		if item.ID == aiRefreshID {
+			select {
+			case aiRefreshes <- struct{}{}:
+			default:
+			}
+		}
+	}
+	openAIMenu := func(b *bar.Bar) {
+		if bars[b.Output()] != b {
+			return
+		}
+		closeMenus()
+		menuEpoch.Add(1)
+		m := aiMenus[b]
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+				handleAISelect,
+				func() {
+					// The card closed itself; the main loop drops its
+					// reference and the refresh work that follows the tick.
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.AIMenuWidth)
+			m.SetMaxHeight(theme.AIMenuMaxHeight)
+			m.SetBarInset(0)
+			m.SetTextIndent(26)
+			m.SetBoxInset(12)
+			m.SetBoxFill(theme.MenuBoxFill)
+			aiMenus[b] = m
+		}
+		// Freeze the panel order for this open: the automatic account first,
+		// then the remaining ready accounts in report order.
+		aiPanelOrder = aiInitialOrder(ai.report)
+		header, items := aiMenuItems(ai.view(time.Now(), aiPanelOrder, aiUsageInFlight,
+			b.Placement().Position))
+		left, width := b.AIPopupAnchor()
+		if err := m.Open(left, width, header, items); err != nil {
+			log.Printf("obar: ai menu: %v", err)
+			m.Close()
+			return
+		}
+		aiMenu, aiMenuBar = m, b
+		requestAIUsage(true)
+	}
+	handleAIClick := func(b *bar.Bar) {
+		if aiMenu != nil && aiMenuBar == b && aiMenu.IsOpen() {
+			closeAIMenu()
+			return
+		}
+		closeMenus()
+		openAIMenu(b)
+	}
 	buildTrayPage := func(session *tray.MenuSession, path []int32, loading bool) ([]menu.Item, bool) {
 		nodes, ok := session.Page(path)
 		if !ok {
@@ -1467,6 +1590,16 @@ func main() {
 			m.Destroy()
 		}
 	}
+	destroyBarAIMenu := func(b *bar.Bar) {
+		m := aiMenus[b]
+		delete(aiMenus, b)
+		if aiMenu == m {
+			aiMenu, aiMenuBar = nil, nil
+		}
+		if m != nil {
+			m.Destroy()
+		}
+	}
 	openBatteryMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
 			return
@@ -1555,6 +1688,13 @@ func main() {
 			b.Invalidate()
 		}
 	}
+	aiUsageLabel := func() (percent int, longPercent int, ok bool) {
+		value := aiLabel.Load()
+		if value == nil {
+			return 0, -1, false
+		}
+		return value.Percent, value.LongPercent, value.OK
+	}
 	facesByScale := make(map[int32]*render.FaceSet)
 
 	var firstFrameOnce sync.Once
@@ -1613,6 +1753,11 @@ func main() {
 		} else {
 			log.Printf("obar: media time font: %v (using 12 px)", err)
 		}
+		if action, err := render.LoadFace(theme.NerdFontPattern, float64(14*scale)); err == nil {
+			faces.Action = action
+		} else {
+			log.Printf("obar: card action font: %v (using 13 px)", err)
+		}
 		if placeholder, err := render.LoadFace(theme.NerdFontPattern, float64(24*scale)); err == nil {
 			faces.Placeholder = placeholder
 		} else {
@@ -1649,6 +1794,7 @@ func main() {
 			Network:       networkClient,
 			Bluetooth:     bluetoothClient,
 			BluetoothText: bluetoothTextLabel,
+			AIUsage:       aiUsageLabel,
 			Media:         mediaClient,
 			Tray:          trayClient,
 		}, onFirstFrame)
@@ -1674,6 +1820,8 @@ func main() {
 						target = targetVolume
 					case b.BluetoothContains(x, y):
 						target = targetBluetooth
+					case b.AIContains(x, y):
+						target = targetAI
 					case b.WiFiContains(x, y):
 						target = targetWiFi
 					case b.NixContains(x, y):
@@ -1754,6 +1902,7 @@ func main() {
 		destroyBarVolumeMenu(b)
 		destroyBarMediaMenu(b)
 		destroyBarCalendarMenu(b)
+		destroyBarAIMenu(b)
 		if pointer != nil {
 			pointer.Forget(b.LayerSurface().Surface())
 		}
@@ -1807,6 +1956,7 @@ func main() {
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 
 	refreshProfiles()
+	requestAIUsage(true)
 
 	for {
 		select {
@@ -1816,6 +1966,10 @@ func main() {
 			invalidateAll()
 		case <-resumeUpdates:
 			invalidateAll()
+			// A suspend can stretch the usage report past the 5-minute tick;
+			// refresh it once on resume through the normal one-in-flight and
+			// 60 s floor path.
+			requestAIUsage(true)
 		case <-batteryClient.Updates():
 			invalidateAll()
 		case <-audioClient.Updates():
@@ -1830,6 +1984,13 @@ func main() {
 			invalidateAll()
 		case <-systemClient.Updates():
 			invalidateAll()
+			systemTicks++
+			if aiRefreshTick(systemTicks) {
+				requestAIUsage(false)
+			}
+			// An open AI card follows the existing 2 s tick so its reset
+			// countdown stays current; SetItems skips unchanged rows.
+			refreshAIMenu()
 			// An open media card follows the existing 2 s tick; a closed one
 			// owns no read and no timer.
 			if mediaMenu != nil {
@@ -2020,6 +2181,41 @@ func main() {
 					session.Close()
 				}
 			}
+			if aiMenu != nil && !aiMenu.IsOpen() {
+				aiMenu, aiMenuBar = nil, nil
+			}
+		case result := <-aiUsageResults:
+			aiUsageInFlight = false
+			if result.err != nil {
+				ai.stale = true
+				if errors.Is(result.err, aiusage.ErrNoCLI) {
+					// A missing binary has no report to keep: the card and the
+					// bar read unavailable rather than stale numbers.
+					ai.report = aiusage.Report{}
+					ai.unavailable = true
+					ai.stale = false
+					aiPanelOrder = nil
+					updateAILabel()
+					invalidateAll()
+				}
+				logAIFailureOnce(result.err)
+			} else {
+				ai.report = result.report
+				ai.stale, ai.unavailable = false, false
+				aiLastSuccess = time.Now()
+				// The order is frozen while the card is open; only a card with
+				// no panels yet adopts the first order that arrives.
+				if len(aiPanelOrder) == 0 {
+					aiPanelOrder = aiInitialOrder(ai.report)
+				}
+				updateAILabel()
+				invalidateAll()
+			}
+			refreshAIMenu()
+		case <-aiRefreshes:
+			// The footer refresh action intentionally bypasses the 60 s
+			// card-open floor; requestAIUsage(false) still honours one-in-flight.
+			requestAIUsage(false)
 		case result := <-trayMenuOpens:
 			if result.session == nil {
 				continue
@@ -2254,6 +2450,10 @@ func main() {
 					if event.button == wl.BtnLeft {
 						handleWiFiClick(event.bar)
 					}
+				case targetAI:
+					if event.button == wl.BtnLeft {
+						handleAIClick(event.bar)
+					}
 				case targetMedia:
 					switch event.button {
 					case wl.BtnLeft:
@@ -2282,7 +2482,8 @@ func main() {
 							volumeMenu != nil && volumeMenu.IsOpen(),
 							mediaMenu != nil && mediaMenu.IsOpen(),
 							bluetoothMenu != nil && bluetoothMenu.IsOpen(),
-							calendarMenu != nil && calendarMenu.IsOpen())
+							calendarMenu != nil && calendarMenu.IsOpen(),
+							aiMenu != nil && aiMenu.IsOpen())
 						closeMenus()
 						if !menuWasOpen && event.bar.DragAllowed(event.x, event.y) {
 							drag.Press(event.bar, event.x, event.y, event.pressID)
@@ -2315,6 +2516,7 @@ func main() {
 						destroyBarVolumeMenu(other)
 						destroyBarMediaMenu(other)
 						destroyBarCalendarMenu(other)
+						destroyBarAIMenu(other)
 						other.SetPlacement(barPlacement)
 					}
 				}

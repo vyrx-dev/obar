@@ -66,8 +66,11 @@ type Item struct {
 	Pinned         bool
 	Spacer         bool
 	DetailCritical bool
-	Current        bool
-	Disabled       bool
+	// DetailWarning colours a Meter's number and fill with the warning tone
+	// between normal and critical.
+	DetailWarning bool
+	Current       bool
+	Disabled      bool
 	// Static rows keep the normal text colour but ignore clicks.
 	Static bool
 	// KeepOpen invokes the selection without closing the card (password flow).
@@ -99,6 +102,22 @@ type Item struct {
 	Progress      bool
 	ProgressTotal string
 	Seekable      bool
+	// Meter draws a read-only metric: a small secondary label, the percent
+	// (Trailing) right-aligned bold, a 5 px track under it, and an optional
+	// 10 px reset line (TrailingDetail) under the label. It never hovers,
+	// selects or starts an interaction.
+	Meter bool
+	// EndDot draws a 6 px filled status dot at the right text edge, used for
+	// the active AI account.
+	EndDot bool
+	// DetailQuiet draws Detail in the 11 px secondary line instead of the
+	// normal 12 px semibold detail.
+	DetailQuiet bool
+	// Footer draws a 28 px footer row: Label in the 12 px regular tone on the
+	// left and ActionIcon in its own 28 px hover box on the right. FooterSpin
+	// replaces the glyph with the shared rotating ring while a read runs.
+	Footer     bool
+	FooterSpin bool
 	// Track draws the media card's header: a square cover image (or a neutral
 	// placeholder), the title (Label), the artist (Detail) and an optional
 	// album, with the text column centred beside the art. CornerID and
@@ -134,9 +153,18 @@ type Item struct {
 	// LargeIcon draws the icon from the 16 px fallback face and centres it in
 	// the icon column, for device glyphs.
 	LargeIcon bool
+	// TightIcon hugs a plain row's label to its leading icon: 6 px after the
+	// glyph's advance instead of reserving the shared icon column. It is
+	// ignored with LargeIcon.
+	TightIcon bool
 	// Secondary is a dim continuation after the label on the same line, for a
 	// media title. It is fitted to the width left after the label.
 	Secondary string
+	// QuietSecondary is an 11 px secondary continuation after the label, for a
+	// panel header's plan. It keeps a 6 px gap and is fitted like Secondary.
+	QuietSecondary string
+	// TitleFace draws the row's label with the 13 px semibold title face.
+	TitleFace bool
 	// Dot draws a small secondary dot before the label, marking a stream that
 	// is playing without a row highlight.
 	Dot bool
@@ -304,8 +332,13 @@ type Menu struct {
 	// barInset is the clear band kept between the bar-attached card edge and
 	// the card's content. The audio and media cards carry their own spacers,
 	// so they leave it at zero.
-	barInset    int32
-	background  color.RGBA
+	barInset   int32
+	background color.RGBA
+	// Optional per-card presentation overrides. Zero values keep the shared
+	// defaults so every existing card is unchanged.
+	textIndent  int32
+	boxInset    int32
+	boxFill     color.RGBA
 	centered    bool
 	quietHover  bool
 	moduleRight int32
@@ -392,7 +425,7 @@ type Menu struct {
 	watchdog       *time.Timer
 	promptProgress atomic.Int64
 
-	// spinActive and spinStart drive the header refresh button's rotation and
+	// spinActive and spinStart drive the refresh button's rotation and
 	// are guarded by animMu, like the animations. spinOn and spinAngle are read
 	// by Draw, which cannot take m.mu; the angle is a float64 in bits so the
 	// draw path needs no lock.
@@ -601,6 +634,43 @@ func (m *Menu) SetBarInset(inset int32) {
 		inset = 0
 	}
 	m.barInset = inset
+}
+
+// SetTextIndent overrides the card's horizontal text inset. Zero keeps the
+// shared 16 px default.
+func (m *Menu) SetTextIndent(indent int32) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.textIndent = indent
+}
+
+// SetBoxInset overrides the TUI box's distance from the card edges. Zero keeps
+// the shared 8 px default.
+func (m *Menu) SetBoxInset(inset int32) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.boxInset = inset
+}
+
+// SetBoxFill sets the box interior. A zero alpha keeps it transparent.
+func (m *Menu) SetBoxFill(fill color.RGBA) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.boxFill = fill
+}
+
+func (m *Menu) textIndentValue() int32 {
+	if m.textIndent > 0 {
+		return m.textIndent
+	}
+	return theme.MenuTextIndent
+}
+
+func (m *Menu) boxInsetValue() int32 {
+	if m.boxInset > 0 {
+		return m.boxInset
+	}
+	return theme.MenuBoxInset
 }
 
 // barInsetPads splits the bar-side band into the content offset at the card's
@@ -1828,13 +1898,11 @@ func (m *Menu) animationCurrent(generation uint64) bool {
 }
 
 // headerExtraButton is the second header button's logical box inside the card:
-// a 28 px square immediately left of the 36x20 switch, vertically centred. The
-// header's top edge is contentTopLocked.
-func headerExtraButton(cardWidth int32) (left, top int32) {
+// immediately left of the 36x20 switch, vertically centred.
+func (m *Menu) headerExtraButton() (left, top int32) {
 	const buttonSize, switchWidth int32 = 28, 36
-	switchLeft := cardWidth - theme.MenuTextIndent - switchWidth
-	return switchLeft - theme.MenuActionGap - buttonSize,
-		(theme.MenuTitleHeight - buttonSize) / 2
+	right := m.cardWidth - m.textIndentValue() - switchWidth - theme.MenuActionGap
+	return right - buttonSize, (theme.MenuTitleHeight - buttonSize) / 2
 }
 
 func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
@@ -1957,13 +2025,15 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		canvas.FillRect(card.x+border, top, card.w-2*border, height, col)
 	}
 	ascent, descent, _ := m.faces.Metrics()
-	contentX := card.x + theme.MenuTextIndent*scale
-	contentW := card.w - 2*theme.MenuTextIndent*scale
-	rightEdge := card.x + card.w - theme.MenuTextIndent*scale
+	textIndent := m.textIndentValue()
+	contentX := card.x + textIndent*scale
+	contentW := card.w - 2*textIndent*scale
+	rightEdge := card.x + card.w - textIndent*scale
 	top := card.y + border + topPad
 
 	if header.Title != "" {
-		titleBaseline := top + (theme.MenuTitleHeight*scale+int32(ascent)-int32(descent))/2
+		titleHeight := theme.MenuTitleHeight
+		titleBaseline := top + (titleHeight*scale+int32(ascent)-int32(descent))/2
 		titleX := contentX
 		if header.Icon != 0 {
 			canvas.DrawString(m.faces, contentX, titleBaseline, string(header.Icon), withContent(theme.MenuForeground))
@@ -1973,7 +2043,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		if header.Switch {
 			switchWidth, switchHeight := 36*scale, 20*scale
 			switchX := card.x + card.w - theme.MenuTextIndent*scale - switchWidth
-			switchY := top + (theme.MenuTitleHeight*scale-switchHeight)/2
+			switchY := top + (titleHeight*scale-switchHeight)/2
 			trackColour := theme.MenuDivider
 			knobColour := theme.MenuSecondaryForeground
 			if header.SwitchOn {
@@ -1990,7 +2060,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			canvas.FillCircle(knobX+knobDiameter/2, knobY+knobDiameter/2, knobDiameter/2, withContent(knobColour))
 		}
 		if header.ExtraActionID != "" && header.ExtraActionIcon != 0 {
-			buttonLeft, buttonTop := headerExtraButton(m.cardWidth)
+			buttonLeft, buttonTop := m.headerExtraButton()
 			buttonSize := 28 * scale
 			buttonX := card.x + buttonLeft*scale
 			buttonY := top + buttonTop*scale
@@ -2016,7 +2086,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 					glyphY+glyphSize-3*scale, glyph, withContent(theme.MenuSecondaryForeground))
 			}
 		}
-		dividerY := top + theme.MenuTitleHeight*scale
+		dividerY := top + titleHeight*scale
 		canvas.FillRect(card.x+border, dividerY, card.w-2*border, border, withContent(theme.MenuDivider))
 		top = dividerY + border + theme.MenuHeaderGap*scale
 	}
@@ -2083,14 +2153,20 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				theme.MenuPanelBackground)
 		}
 		if item.Box {
-			inset := theme.MenuBoxInset * scale
+			inset := m.boxInsetValue() * scale
 			border := theme.MenuBorderWidth * scale
 			boxX := card.x + inset
 			boxW := card.w - 2*inset
 			innerX := boxX + border
 			innerW := boxW - 2*border
-			if index == state.hover && !item.Disabled && !item.Static && !item.Slider && !m.quietHover {
-				canvas.FillRect(innerX, top, innerW, rowHeight, withContent(theme.MenuHoverBackground))
+			if m.boxFill.A != 0 {
+				canvas.FillRect(innerX, top, innerW, rowHeight, withContent(m.boxFill))
+			}
+			if index == state.hover && !item.Disabled && !item.Static && !item.Slider && !item.Spacer && !m.quietHover {
+				pad := theme.MenuBoxPadding * scale
+				if pad > 0 && innerW > 2*pad {
+					canvas.FillRect(innerX+pad, top, innerW-2*pad, rowHeight, withContent(theme.MenuHoverBackground))
+				}
 			}
 			canvas.FillRect(boxX, top, border, rowHeight, withContent(theme.MenuDivider))
 			canvas.FillRect(boxX+boxW-border, top, border, rowHeight, withContent(theme.MenuDivider))
@@ -2132,6 +2208,14 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 		if item.Transport {
 			m.drawTransport(canvas, item, card, top, scale, withContent)
+			return
+		}
+		if item.Meter {
+			m.drawMeter(canvas, item, top, rowHeight, contentX, contentW, rightEdge, scale, ascent, descent, withContent)
+			return
+		}
+		if item.Footer {
+			m.drawFooter(canvas, item, top, rowHeight, contentX, rightEdge, scale, withContent)
 			return
 		}
 
@@ -2195,7 +2279,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				iconX += (column - int32(iconFace.MeasureString(glyph))) / 2
 			}
 			canvas.DrawString(iconFace, iconX, iconBaseline, glyph, withContent(iconColour))
-			labelX = contentX + (m.iconColumn+theme.MenuIconGap)*scale
+			labelX = contentX + m.plainIconLabelOffset(item, int32(iconFace.MeasureString(glyph)), scale)
 		} else if item.Check || item.Radio {
 			// An unchecked checkmark draws nothing but still reserves the
 			// column, so every row in a toggle group aligns.
@@ -2242,6 +2326,10 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			trailingColumn = actionColumn
 		}
 		textWidth := contentW - trailingColumn - (labelX - contentX)
+		endFace := m.cardFace(m.faces.Small)
+		if item.EndDot {
+			textWidth -= 10 * scale
+		}
 		if textWidth < 0 {
 			textWidth = 0
 		}
@@ -2263,18 +2351,42 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			}
 			secondaryGap = 8 * scale
 		}
-		fitted := fitText(m.faces, item.Label, labelWidth)
-		if item.MiddleEllipsis {
-			fitted = fitTextMiddle(m.faces, item.Label, labelWidth)
+		quietGap := int32(0)
+		if item.QuietSecondary != "" {
+			reserve := int32(endFace.MeasureString(item.QuietSecondary))
+			if reserve > textWidth/2 {
+				reserve = textWidth / 2
+			}
+			labelWidth -= reserve + 6*scale
+			if labelWidth < 0 {
+				labelWidth = 0
+			}
+			quietGap = 6 * scale
 		}
-		canvas.DrawStringBold(m.faces, labelX, labelBaseline, fitted, withContent(labelColour))
-		textEnd := labelX + int32(m.faces.MeasureStringBold(fitted))
+		labelFace := m.faces
+		labelMeasure := func(text string) int32 { return int32(m.faces.MeasureStringBold(text)) }
+		labelDraw := func(x, baseline int32, text string, colour color.RGBA) {
+			canvas.DrawStringBold(m.faces, x, baseline, text, withContent(colour))
+		}
+		if item.TitleFace {
+			labelFace = m.cardFace(m.faces.Title)
+			labelMeasure = func(text string) int32 { return int32(labelFace.MeasureString(text)) }
+			labelDraw = func(x, baseline int32, text string, colour color.RGBA) {
+				canvas.DrawString(labelFace, x, baseline, text, withContent(colour))
+			}
+		}
+		fitted := fitText(labelFace, item.Label, labelWidth)
+		if item.MiddleEllipsis {
+			fitted = fitTextMiddle(labelFace, item.Label, labelWidth)
+		}
+		labelDraw(labelX, labelBaseline, fitted, labelColour)
+		textEnd := labelX + labelMeasure(fitted)
 		secondaryColour := theme.MenuSecondaryForeground
 		if m.quietHover && hovered {
 			secondaryColour = theme.MenuForeground
 		}
 		if item.Secondary != "" {
-			remaining := textWidth - int32(m.faces.MeasureStringBold(fitted)) - secondaryGap
+			remaining := textWidth - labelMeasure(fitted) - secondaryGap
 			if remaining > 0 {
 				secondary := fitText(m.faces, item.Secondary, remaining)
 				secondaryX := textEnd + secondaryGap
@@ -2286,6 +2398,17 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		if item.Suffix != "" {
 			canvas.DrawString(m.faces, textEnd+6*scale, labelBaseline,
 				item.Suffix, withContent(secondaryColour))
+		}
+		if item.QuietSecondary != "" {
+			remaining := textWidth - labelMeasure(fitted) - quietGap
+			if remaining > 0 {
+				quiet := fitText(endFace, item.QuietSecondary, remaining)
+				quietAscent, quietDescent, _ := endFace.Metrics()
+				quietBaseline := top + (rowHeight+int32(quietAscent)-int32(quietDescent))/2
+				canvas.DrawString(endFace, textEnd+quietGap, quietBaseline, quiet,
+					withContent(theme.MenuSecondaryForeground))
+				textEnd += quietGap + int32(endFace.MeasureString(quiet))
+			}
 		}
 
 		// Every trailing value ends left of the action buttons, so a
@@ -2311,6 +2434,10 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			canvas.DrawStringBold(m.faces, rightEdge-markWidth, labelBaseline, item.EndMark,
 				withContent(markColour))
 		}
+		if item.EndDot {
+			canvas.FillCircle(rightEdge-3*scale, top+rowHeight/2, 3*scale,
+				withContent(theme.StatusActiveGreen))
+		}
 		if item.Submenu {
 			chevron := "\uf054"
 			chevronColour := theme.MenuSecondaryForeground
@@ -2323,7 +2450,13 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 		detailBaseline := top + labelArea + (rowHeight-labelArea+int32(ascent)-int32(descent))/2
 		if item.Detail != "" {
-			canvas.DrawStringBold(m.faces, labelX, detailBaseline, fitText(m.faces, item.Detail, textWidth), withContent(detailColour))
+			if item.DetailQuiet {
+				canvas.DrawString(endFace, labelX, detailBaseline,
+					fitText(endFace, item.Detail, textWidth), withContent(theme.MenuSecondaryForeground))
+			} else {
+				canvas.DrawStringBold(m.faces, labelX, detailBaseline,
+					fitText(m.faces, item.Detail, textWidth), withContent(detailColour))
+			}
 			if item.TrailingDetail != "" {
 				drawRight(item.TrailingDetail, detailBaseline, trailingRight, theme.MenuSecondaryForeground, withContent)
 			}
@@ -2989,6 +3122,194 @@ func (m *Menu) drawProgress(canvas *render.Canvas, item Item, card rect, top, co
 	}
 }
 
+// meterTrackGap is the clear band under a Meter row's track, and the same
+// distance between the track and its last text line is left above it by the
+// row height table.
+const meterTrackGap int32 = 4
+
+// drawMeter paints the read-only metric block: a 12 px label, the 13 px
+// semibold percent on the same line, an 11 px reset line under the label and a
+// 6 px track along the bottom. The row never takes a hover fill.
+func (m *Menu) drawMeter(canvas *render.Canvas, item Item, top, rowHeight, contentX, contentW, rightEdge, scale int32, ascent, descent int, withContent func(color.RGBA) color.RGBA) {
+	trackHeight := theme.MeterTrackHeight * scale
+	textArea := rowHeight - meterTrackGap*scale - trackHeight
+
+	numberColour := theme.MenuForeground
+	detailColour := theme.MenuSecondaryForeground
+	fillColour := theme.MenuForeground
+	if item.DetailCritical {
+		numberColour = theme.MenuMeterCriticalText
+		detailColour = theme.MenuMeterCriticalText
+		fillColour = theme.MenuMeterCriticalFill
+	} else if item.DetailWarning {
+		numberColour = theme.MenuMeterWarningText
+		fillColour = theme.MenuMeterWarningFill
+	}
+
+	smallFace := m.cardFace(m.faces.Small)
+	titleFace := m.cardFace(m.faces.Title)
+	if item.Detail == "" {
+		// The AI metric block is one Noctalia-style line: the label on the
+		// left, the bare reset countdown before the right-edge percent, then
+		// an 8 px gap and the 6 px track.
+		lineHeight := textArea - 8*scale
+		if lineHeight < 0 {
+			lineHeight = 0
+		}
+		labelBaseline := top + (lineHeight+int32(ascent)-int32(descent))/2
+		titleAscent, titleDescent, _ := titleFace.Metrics()
+		percentBaseline := top + (lineHeight+int32(titleAscent)-int32(titleDescent))/2
+		smallAscent, smallDescent, _ := smallFace.Metrics()
+		detailBaseline := top + (lineHeight+int32(smallAscent)-int32(smallDescent))/2
+
+		layout := m.meterInlineLayout(item, smallFace, titleFace, contentX, contentW, rightEdge, scale)
+		if item.Trailing != "" {
+			canvas.DrawString(titleFace, layout.percentX, percentBaseline, item.Trailing,
+				withContent(numberColour))
+		}
+		if item.TrailingDetail != "" {
+			canvas.DrawString(smallFace, layout.detailX, detailBaseline,
+				item.TrailingDetail, withContent(theme.MenuSecondaryForeground))
+		}
+		canvas.DrawString(m.faces, contentX, labelBaseline,
+			fitText(m.faces, item.Label, layout.labelWidth), withContent(theme.MenuPressForeground))
+	} else {
+		labelArea := int32(26 * scale)
+		labelBaseline := top + (labelArea+int32(ascent)-int32(descent))/2
+		percentWidth := int32(0)
+		if item.Trailing != "" {
+			percentWidth = int32(titleFace.MeasureString(item.Trailing))
+			canvas.DrawString(titleFace, rightEdge-percentWidth, labelBaseline, item.Trailing,
+				withContent(numberColour))
+		}
+		labelWidth := contentW
+		if percentWidth > 0 {
+			labelWidth = contentW - percentWidth - 8*scale
+		}
+		canvas.DrawStringBold(m.faces, contentX, labelBaseline,
+			fitText(m.faces, item.Label, labelWidth), withContent(theme.MenuForeground))
+		detailBaseline := top + labelArea + (textArea-labelArea+int32(ascent)-int32(descent))/2
+		canvas.DrawStringBold(m.faces, contentX, detailBaseline,
+			fitText(m.faces, item.Detail, contentW), withContent(detailColour))
+	}
+
+	level := item.Level
+	if level < 0 {
+		level = 0
+	}
+	if level > 100 {
+		level = 100
+	}
+	trackY := top + textArea
+	radius := trackHeight / 2
+	canvas.FillRoundRectCorners(contentX, trackY, contentW, trackHeight,
+		radius, radius, radius, radius, withContent(theme.MenuSelectedBackground))
+	if level > 0 {
+		fillWidth := int32(math.Round(float64(contentW) * float64(level) / 100))
+		if fillWidth < scale {
+			fillWidth = scale
+		}
+		canvas.FillRoundRectCorners(contentX, trackY, fillWidth, trackHeight,
+			radius, radius, radius, radius, withContent(fillColour))
+	}
+}
+
+// meterInlineLayout places the compact meter's right-hand cluster. The
+// countdown text sits 8 px left of the percent and the label takes the space
+// that remains.
+type meterInlineLayout struct {
+	percentX     int32
+	percentWidth int32
+	detailX      int32
+	detailWidth  int32
+	labelWidth   int32
+}
+
+func (m *Menu) meterInlineLayout(item Item, smallFace, titleFace *render.FaceSet, contentX, contentW, rightEdge, scale int32) meterInlineLayout {
+	var layout meterInlineLayout
+	if item.Trailing != "" {
+		layout.percentWidth = int32(titleFace.MeasureString(item.Trailing))
+		layout.percentX = rightEdge - layout.percentWidth
+	}
+	right := rightEdge
+	if layout.percentWidth > 0 {
+		right = layout.percentX - 8*scale
+	}
+	if item.TrailingDetail != "" {
+		layout.detailWidth = int32(smallFace.MeasureString(item.TrailingDetail))
+		layout.detailX = right - layout.detailWidth
+		right = layout.detailX
+	}
+	labelRight := right
+	if item.TrailingDetail != "" {
+		labelRight -= 8 * scale
+	}
+	layout.labelWidth = labelRight - contentX
+	if layout.labelWidth < 0 {
+		layout.labelWidth = 0
+	}
+	if layout.labelWidth > contentW {
+		layout.labelWidth = contentW
+	}
+	return layout
+}
+
+// drawFooter paints a 28 px footer line: a 12 px regular label on the left and
+// the action glyph in its own 28 px box on the right. While FooterSpin is set,
+// the shared rotating ring replaces the glyph.
+func (m *Menu) drawFooter(canvas *render.Canvas, item Item, top, rowHeight, contentX, _ int32, scale int32, withContent func(color.RGBA) color.RGBA) {
+	labelFace := m.faces
+	labelAscent, labelDescent, _ := labelFace.Metrics()
+	baseline := top + (rowHeight+int32(labelAscent)-int32(labelDescent))/2
+	buttonLeft, buttonSize := m.footerActionBox()
+	indent := m.textIndentValue()
+	labelWidth := buttonLeft*scale - indent*scale - 8*scale
+	canvas.DrawString(labelFace, contentX, baseline,
+		fitTextMiddle(labelFace, item.Label, labelWidth), withContent(theme.MenuPressForeground))
+
+	if item.ActionIcon == 0 {
+		return
+	}
+	buttonPixels := buttonSize * scale
+	buttonX := contentX + (buttonLeft-indent)*scale
+	if item.FooterSpin && m.spinOn.Load() {
+		drawSpinRing(canvas,
+			float64(buttonX)+float64(buttonPixels)/2,
+			float64(top)+float64(rowHeight)/2,
+			float64(scale),
+			math.Float64frombits(m.spinAngle.Load()),
+			withContent(theme.MenuSecondaryForeground))
+		return
+	}
+	hovered := false
+	if state := m.drawState.Load(); state != nil {
+		hovered = state.actionHover
+	}
+	if hovered {
+		canvas.FillRect(buttonX, top, buttonPixels, rowHeight, withContent(theme.MenuSelectedBackground))
+	}
+	iconFace := m.faces
+	if m.faces.Action != nil {
+		iconFace = &render.FaceSet{Primary: m.faces.Action, Fallback: m.faces.Fallback}
+	}
+	iconAscent, iconDescent, _ := iconFace.Metrics()
+	iconBaseline := top + (rowHeight+int32(iconAscent)-int32(iconDescent))/2
+	glyph := string(item.ActionIcon)
+	glyphWidth := int32(iconFace.MeasureString(glyph))
+	colour := theme.MenuSecondaryForeground
+	if hovered {
+		colour = theme.MenuForeground
+	}
+	canvas.DrawString(iconFace, buttonX+(buttonPixels-glyphWidth)/2, iconBaseline, glyph, withContent(colour))
+}
+
+// footerActionBox is the footer's 28 px action box relative to the card's left
+// edge, aligned to the card's text indent. Drawing and hit testing use it.
+func (m *Menu) footerActionBox() (left, size int32) {
+	size = 28
+	return m.cardWidth - m.textIndentValue() - size, size
+}
+
 // drawTransport paints the centred cluster: three 32 px boxes, previous and
 // next in the secondary colour and play/pause in the primary one. Hover fills
 // the box with #333333 and brightens the glyph; press only dims the glyph.
@@ -3470,7 +3791,7 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 	top := m.contentTopLocked()
 	if m.header.Title != "" {
 		if m.header.ExtraActionID != "" && m.header.ExtraActionIcon != 0 {
-			buttonLeft, buttonTop := headerExtraButton(m.cardWidth)
+			buttonLeft, buttonTop := m.headerExtraButton()
 			buttonSize := int32(28)
 			if x >= card.x+buttonLeft && x < card.x+buttonLeft+buttonSize &&
 				y >= top+buttonTop && y < top+buttonTop+buttonSize {
@@ -3527,6 +3848,17 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 			return Item{}, false
 		}
 		if item.Section || item.Spacer || item.Separator || item.Split {
+			return Item{}, false
+		}
+		if item.Meter {
+			return Item{}, false
+		}
+		if item.Footer {
+			left, size := m.footerActionBox()
+			buttonX := card.x + left
+			if x >= buttonX && x < buttonX+size {
+				return Item{ID: item.ActionID, Footer: true, KeepOpen: true}, true
+			}
 			return Item{}, false
 		}
 		if item.Transport {
@@ -3659,11 +3991,7 @@ func (m *Menu) hoverIndexAtLocked(x, y int32) int32 {
 	y -= card.y
 	top := m.contentTopLocked()
 	if m.header.Title != "" {
-		if m.header.Switch {
-			top += theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
-		} else {
-			top += theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
-		}
+		top += theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
 	}
 	if y < top {
 		return -1
@@ -3672,7 +4000,7 @@ func (m *Menu) hoverIndexAtLocked(x, y int32) int32 {
 	prefix := pinnedCount(items)
 	consider := func(item Item, index int32) (int32, bool) {
 		if item.Spacer || item.Section || item.Inset || item.Separator || item.Slider ||
-			item.Progress || item.Transport || item.Track {
+			item.Progress || item.Transport || item.Track || item.Meter || item.Footer {
 			return -1, false
 		}
 		return index, true
@@ -3765,6 +4093,9 @@ func (m *Menu) cornerHoverAtLocked(x, y int32) bool {
 // actionHoverAtLocked reports whether the pointer is over the current block's
 // 28x28 disconnect button.
 func (m *Menu) actionHoverAtLocked(x, y int32) bool {
+	if item, ok := m.itemAtLocked(x, y); ok && item.Footer {
+		return true
+	}
 	card := m.cardRectLocked()
 	if y < card.y || y >= card.y+card.h {
 		return false
@@ -4277,6 +4608,16 @@ func (m *Menu) scrollBy(rows int32) {
 	}
 }
 
+// plainIconLabelOffset is the label start for a plain row's leading icon.
+// TightIcon uses the glyph's own advance plus a 6 px gap; every other icon row
+// keeps the card's shared icon column and 10 px gap.
+func (m *Menu) plainIconLabelOffset(item Item, glyphWidth, scale int32) int32 {
+	if item.TightIcon && !item.LargeIcon {
+		return glyphWidth + 6*scale
+	}
+	return (m.iconColumn + theme.MenuIconGap) * scale
+}
+
 func itemHeight(item Item) int32 {
 	if item.Height > 0 {
 		return item.Height
@@ -4286,6 +4627,12 @@ func itemHeight(item Item) int32 {
 	}
 	if item.Separator {
 		return theme.MenuSeparatorHeight
+	}
+	if item.Meter {
+		if item.Detail != "" {
+			return theme.MenuMeterRowHeight
+		}
+		return theme.MenuMeterCompactRowHeight
 	}
 	if item.Detail != "" {
 		return theme.MenuDetailRowHeight

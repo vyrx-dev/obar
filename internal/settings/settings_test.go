@@ -385,9 +385,9 @@ func TestConcurrentSavesPreserveBothKeys(t *testing.T) {
 	}
 }
 
-func TestAllEightTextModulesRoundTrip(t *testing.T) {
+func TestAllNineTextModulesRoundTrip(t *testing.T) {
 	configDir(t)
-	ids := []string{"cpu", "memory", "disk", "wifi", "volume", "battery", "bluetooth", "nix"}
+	ids := []string{"cpu", "memory", "disk", "ai", "wifi", "volume", "battery", "bluetooth", "nix"}
 	if err := SaveTextModules(ids); err != nil {
 		t.Fatalf("SaveTextModules() = %v", err)
 	}
@@ -396,7 +396,7 @@ func TestAllEightTextModulesRoundTrip(t *testing.T) {
 		t.Fatalf("Load() = %v", err)
 	}
 	if len(values.TextModules) != len(ids) {
-		t.Fatalf("TextModules = %v, want all eight", values.TextModules)
+		t.Fatalf("TextModules = %v, want all nine", values.TextModules)
 	}
 	for i, id := range ids {
 		if values.TextModules[i] != id {

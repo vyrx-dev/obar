@@ -3,6 +3,9 @@
 Status: implemented and merged as PR #29. `AGENTS.md`, `PIPELINE.md` and
 `TODO.md` now describe the shipped card.
 
+Superseded (2026-11-28): the `#181818` card below is historical; current cards
+are sharp `#121212` with a 10 px bar-side band (`0011`, `0012`, `AGENTS.md`).
+
 ## Context
 
 Phase 10.2 started as a default-sink slider. The owner then asked for output and

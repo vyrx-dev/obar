@@ -4,7 +4,9 @@ Status: designed for Phase 10.4b, not implemented, and superseded by
 `0012-menu-revert.md` after the owner asked for the pre-10.4b menus back. The bar
 draws `#121212` and the Phase 10.0 menu palette; nothing here is in
 `internal/theme`, and it is kept as archived context rather than a plan.
-`AGENTS.md` does not claim it is live.
+`AGENTS.md` does not claim it is live. Every danger tone has since moved to the
+readable `#d08a8a` on 2026-11-28; the `#6B3A3A` measurements below stay as the
+historical analysis that motivated it.
 
 ## Context
 

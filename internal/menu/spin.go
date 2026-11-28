@@ -8,9 +8,9 @@ import (
 	"github.com/vyrx-dev/obar/internal/render"
 )
 
-// The header refresh ring makes one full turn per spinTurnDuration while a
-// scan runs, so the motion is smooth instead of the four fixed quarter turns
-// it used to have.
+// The refresh ring makes one full turn per spinTurnDuration while a scan or a
+// usage read runs, so the motion is smooth instead of the four fixed quarter
+// turns it used to have.
 const spinTurnDuration = 850 * time.Millisecond
 
 // The ring is a 270° arc with a 90° gap, sized to sit inside the header's
@@ -26,7 +26,14 @@ const (
 // header and open state. The caller repaints; a start while the card is open
 // also kicks one frame so the frame loop can pick the spin up.
 func (m *Menu) syncSpinLocked() {
-	want := m.open && m.header.ExtraActionSpin && m.header.ExtraActionIcon != 0
+	footerSpin := false
+	for _, item := range m.items {
+		if item.Footer && item.FooterSpin && item.ActionIcon != 0 {
+			footerSpin = true
+			break
+		}
+	}
+	want := m.open && ((m.header.ExtraActionSpin && m.header.ExtraActionIcon != 0) || footerSpin)
 	m.animMu.Lock()
 	was := m.spinActive
 	switch {
@@ -63,7 +70,7 @@ func (m *Menu) stopSpinLocked() {
 	m.spinAngle.Store(math.Float64bits(0))
 }
 
-// drawSpinRing paints the header refresh indicator: a flat 270° ring with a
+// drawSpinRing paints the refresh indicator: a flat 270° ring with a
 // 90° gap, rotated clockwise by angle. The stroke is anti-aliased with
 // subpixel samples and blended one pixel at a time, so the ring stays smooth
 // at any scale without a cached raster or a rotation buffer.
