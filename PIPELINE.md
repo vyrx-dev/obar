@@ -24,6 +24,15 @@ For anything visual, take a screenshot of the bar region (`grim -g ...`, top or 
 
 ---
 
+## Separate change: workspace click focus
+
+Workspace click focus is a small standalone change on `feature/workspace-click`,
+not a numbered phase. A left press on an inactive workspace cell sends one niri
+`FocusWorkspace` action over a short-lived `$NIRI_SOCKET` connection; the active
+cell is a no-op and right/middle on a cell stay inert. It adds no timer or
+dependency and is reviewed and merged as its own PR, so it does not move the
+phase order below.
+
 ## Phase 0: Research and stack decision
 
 Goal: a reasoned stack choice backed by numbers. No application code beyond throwaway spikes.

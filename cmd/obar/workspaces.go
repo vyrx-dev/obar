@@ -1,0 +1,78 @@
+package main
+
+import (
+	"github.com/vyrx-dev/obar/internal/niri"
+	"github.com/vyrx-dev/obar/internal/wl"
+)
+
+// pressBar is the hit-test set a press is classified against. *bar.Bar is the
+// production implementation; the interface keeps the priority order testable
+// without a Wayland surface.
+type pressBar interface {
+	TrayContains(x, y int32) bool
+	ClockContains(x, y int32) bool
+	RecordingContains(x, y int32) bool
+	BatteryContains(x, y int32) bool
+	VolumeContains(x, y int32) bool
+	BluetoothContains(x, y int32) bool
+	AIContains(x, y int32) bool
+	WiFiContains(x, y int32) bool
+	NixContains(x, y int32) bool
+	CPUContains(x, y int32) bool
+	MemoryContains(x, y int32) bool
+	DiskContains(x, y int32) bool
+	WorkspaceAt(x, y int32) (niri.Workspace, bool)
+	MediaContains(x, y int32) bool
+}
+
+// pressTargetFor picks the module a press landed in. Workspace cells are
+// checked after every right-side module and before the media label, so a cell
+// never falls through to the empty-background gestures.
+func pressTargetFor(b pressBar, x, y int32) clickTarget {
+	switch {
+	case b.TrayContains(x, y):
+		return targetTray
+	case b.ClockContains(x, y):
+		return targetClock
+	case b.RecordingContains(x, y):
+		return targetRecording
+	case b.BatteryContains(x, y):
+		return targetBattery
+	case b.VolumeContains(x, y):
+		return targetVolume
+	case b.BluetoothContains(x, y):
+		return targetBluetooth
+	case b.AIContains(x, y):
+		return targetAI
+	case b.WiFiContains(x, y):
+		return targetWiFi
+	case b.NixContains(x, y):
+		return targetNix
+	case b.CPUContains(x, y):
+		return targetCPU
+	case b.MemoryContains(x, y):
+		return targetMemory
+	case b.DiskContains(x, y):
+		return targetDisk
+	case workspacePressAt(b, x, y):
+		return targetWorkspaces
+	case b.MediaContains(x, y):
+		return targetMedia
+	}
+	return targetElsewhere
+}
+
+func workspacePressAt(b pressBar, x, y int32) bool {
+	_, ok := b.WorkspaceAt(x, y)
+	return ok
+}
+
+// workspaceFocusID returns the workspace to focus for a press. Only a left
+// press on an inactive, unfocused cell does anything; right and middle stay
+// inert, and clicking the active workspace is a no-op.
+func workspaceFocusID(button uint32, workspace niri.Workspace) (uint64, bool) {
+	if button != wl.BtnLeft || workspace.IsActive || workspace.IsFocused {
+		return 0, false
+	}
+	return workspace.ID, true
+}

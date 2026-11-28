@@ -187,6 +187,11 @@ type Bar struct {
 	trayHits     atomic.Pointer[[]tray.Hit]
 	trayGroupBox atomic.Int64
 
+	// workspaceRow is the drawn cell row and its list in draw order. A click
+	// reads one whole frame through the atomic pointer, never a half update.
+	// nil means no workspace row is drawn.
+	workspaceRow atomic.Pointer[workspaceRowState]
+
 	// layout is the Phase 13 per-section order. Main hands every output the
 	// same value and a nil pointer means the built-in default, so a bar
 	// constructed directly still draws the current bar.
@@ -212,6 +217,14 @@ type Bar struct {
 	// grab and the compositor places them with the bar's own exclusive zones.
 	dragPreviews       map[theme.BarPosition]*wl.LayerSurface
 	previewFailureOnce sync.Once
+}
+
+// workspaceRowState is one frame's workspace cell row: its physical left edge,
+// the cells in draw order and the scale they were drawn at.
+type workspaceRowState struct {
+	left       int32
+	workspaces []niri.Workspace
+	scale      int32
 }
 
 func packBox(left, right int32) int64 {
@@ -631,6 +644,35 @@ func (b *Bar) MediaContains(x, y int32) bool {
 	return containsBox(b.box(ModuleMedia).Load(), x, y, b.scale)
 }
 
+// WorkspaceAt returns the workspace whose cell covers a logical surface
+// coordinate. Only the drawn row counts: its one-pixel lead, the space after
+// the last cell and the rest of the bar are not a workspace.
+func (b *Bar) WorkspaceAt(x, y int32) (niri.Workspace, bool) {
+	row := b.workspaceRow.Load()
+	if row == nil || row.scale <= 0 || y < 0 || y >= theme.BarHeight {
+		return niri.Workspace{}, false
+	}
+	index := modules.WorkspaceCellAt(row.left, len(row.workspaces), x*row.scale, row.scale)
+	if index < 0 {
+		return niri.Workspace{}, false
+	}
+	return row.workspaces[index], true
+}
+
+// storeWorkspaceRow records the row a section just drew. The bar keeps its own
+// copy because the snapshot slice is rebuilt on the next frame.
+func (b *Bar) storeWorkspaceRow(left int32, workspaces []niri.Workspace, scale int32) {
+	if len(workspaces) == 0 || scale <= 0 {
+		b.workspaceRow.Store(nil)
+		return
+	}
+	b.workspaceRow.Store(&workspaceRowState{
+		left:       left,
+		workspaces: append([]niri.Workspace(nil), workspaces...),
+		scale:      scale,
+	})
+}
+
 // TrayItemAt returns the tray icon under a logical surface coordinate.
 func (b *Bar) TrayItemAt(x, y int32) (tray.Target, bool) {
 	hits := b.trayHits.Load()
@@ -981,6 +1023,9 @@ func (b *Bar) drawRightSection(d *moduleDraw, section []ModuleID) int32 {
 			continue
 		default:
 			left, right = d.drawAtNextLeft(d.canvas, id, nextLeft)
+			if id == ModuleWorkspaces && right > left {
+				b.storeWorkspaceRow(left, d.state.workspaces, d.scale)
+			}
 		}
 		if right <= left {
 			continue
@@ -1037,6 +1082,7 @@ func (b *Bar) drawLeftSection(d *moduleDraw, section []ModuleID, rightBound int3
 			}
 			left = cursor
 			right = modules.DrawWorkspacesAt(d.canvas, b.faces, d.state.workspaces, d.scale, cursor)
+			b.storeWorkspaceRow(cursor, d.state.workspaces, d.scale)
 			if cursor == 0 {
 				b.box(ModuleWorkspaces).Store(packBox(0, right))
 			} else {
@@ -1131,6 +1177,7 @@ func (b *Bar) drawCenterSection(d *moduleDraw, section []ModuleID, leftBound, ri
 		switch entry.id {
 		case ModuleWorkspaces:
 			right := modules.DrawWorkspacesAt(d.canvas, b.faces, d.state.workspaces, d.scale, x)
+			b.storeWorkspaceRow(x, d.state.workspaces, d.scale)
 			d.storeBox(entry.id, x, right)
 		case ModuleMedia:
 			modules.DrawMediaText(d.canvas, b.faces, d.scale, x, entry.label, d.state.mediaPaused)
@@ -1158,6 +1205,7 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	b.moduleBox.Store(0)
 	b.trayGroupBox.Store(0)
 	b.trayHits.Store(nil)
+	b.workspaceRow.Store(nil)
 
 	d := &moduleDraw{
 		bar:           b,

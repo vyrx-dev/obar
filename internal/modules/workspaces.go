@@ -23,6 +23,25 @@ func WorkspacesWidth(faces *render.FaceSet, workspaces []niri.Workspace, scale i
 	return (theme.WorkspaceLeftPadding + int32(len(workspaces))*theme.WorkspaceCellWidth) * scale
 }
 
+// WorkspaceCellAt maps a physical bar x coordinate to a workspace cell index
+// in a row drawn at rowLeft. The row starts one scaled pixel in and every cell
+// is 16 scaled pixels wide. It returns -1 for the lead pixel, the right edge
+// and anything outside the row.
+func WorkspaceCellAt(rowLeft int32, count int, x int32, scale int32) int {
+	if count <= 0 || scale <= 0 {
+		return -1
+	}
+	left := rowLeft + theme.WorkspaceLeftPadding*scale
+	if x < left {
+		return -1
+	}
+	index := (x - left) / (theme.WorkspaceCellWidth * scale)
+	if index >= int32(count) {
+		return -1
+	}
+	return int(index)
+}
+
 // DrawWorkspacesAt draws the cell row starting at left, so the Phase 13 layout
 // editor can place workspaces in the centre or the right section too. left is
 // the row's own left edge; the usual one-pixel lead is added inside it.

@@ -12,7 +12,10 @@ numbers stay as IDs, not as the order:
 5. Screenshot tool (`obar --screenshot`, unnumbered; second-last before 15)
 6. 15 Publish prep (only if the owner asks; now the last item)
 
-Done: 10.9 clock calendar (2026-11-27; plain read-only month grid, no events),
+Done: workspace click focus (2026-11-28; separate PR from `feature/workspace-click`;
+left-click an inactive cell focuses it through niri's action socket, active cells
+are a no-op, right/middle stay inert), 10.9 clock calendar (2026-11-27; plain
+read-only month grid, no events),
 14 text toggle (2026-11-27; icons stay the default, nine modules gain
 middle-click after AI is added, `settings.textModules` persists), 11 AI usage (2026-11-28;
 read-only auto-active card, no settings key), tray modes (2026-11-28, merged as PR #48;

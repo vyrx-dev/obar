@@ -24,7 +24,7 @@ func TestOnlyNineModuleBoxesToggleOnMiddlePress(t *testing.T) {
 		targetNix:       "nix",
 	}
 	others := []clickTarget{
-		targetElsewhere, targetRecording, targetTray, targetMedia, targetClock,
+		targetElsewhere, targetRecording, targetTray, targetWorkspaces, targetMedia, targetClock,
 	}
 
 	for target, want := range toggleable {
