@@ -54,17 +54,21 @@ func (s *fakeSurface) Destroy() { s.destroys++ }
 type fakeFactory struct {
 	surfaces   []*fakeSurface
 	placements []theme.BarPlacement
+	levels     []int
+	mutes      []bool
 	targets    []Target
 	err        error
 }
 
-func (f *fakeFactory) make(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement) (Surface, error) {
+func (f *fakeFactory) make(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, level int, muted bool) (Surface, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
 	surface := &fakeSurface{}
 	f.surfaces = append(f.surfaces, surface)
 	f.placements = append(f.placements, placement)
+	f.levels = append(f.levels, level)
+	f.mutes = append(f.mutes, muted)
 	f.targets = append(f.targets, Target{Output: output, Info: info})
 	return surface, nil
 }
@@ -245,7 +249,7 @@ func TestGroupShowDrawsAndHideReleases(t *testing.T) {
 	group.afterFunc = clock.afterFunc
 
 	hidden := 0
-	group.SetOnHide(func() { hidden++ })
+	group.SetOnHide(func(uint64) { hidden++ })
 	output := &wl.Output{}
 	group.Show([]Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 42, true)
 
@@ -255,6 +259,9 @@ func TestGroupShowDrawsAndHideReleases(t *testing.T) {
 	surface := factory.surfaces[0]
 	if surface.shown != 1 || surface.level != 42 || !surface.muted {
 		t.Fatalf("surface = %+v, want one muted show at 42", surface)
+	}
+	if factory.levels[0] != 42 || !factory.mutes[0] {
+		t.Fatalf("factory seed = (%d, %v), want (42, true)", factory.levels[0], factory.mutes[0])
 	}
 	if !group.Visible() {
 		t.Fatal("group is not visible after Show")
@@ -286,7 +293,7 @@ func TestGroupTimerResetsAndIgnoresTheOldCallback(t *testing.T) {
 	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
 	group.afterFunc = clock.afterFunc
 	hidden := 0
-	group.SetOnHide(func() { hidden++ })
+	group.SetOnHide(func(uint64) { hidden++ })
 
 	output := &wl.Output{}
 	target := []Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}
@@ -307,6 +314,27 @@ func TestGroupTimerResetsAndIgnoresTheOldCallback(t *testing.T) {
 	clock.last().fire()
 	if hidden != 1 {
 		t.Fatalf("the latest timer posted %d hides, want 1", hidden)
+	}
+}
+
+func TestGroupHideIfCurrentRejectsAStaleWindow(t *testing.T) {
+	clock := &fakeClock{}
+	factory := &fakeFactory{}
+	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group.afterFunc = clock.afterFunc
+
+	output := &wl.Output{}
+	target := []Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}
+	group.Show(target, 10, false)
+	stale := group.sequence.Load()
+	group.Show(target, 20, false)
+	group.HideIfCurrent(stale)
+	if !group.Visible() {
+		t.Fatal("a stale auto-hide hid the newer capsule")
+	}
+	group.HideIfCurrent(group.sequence.Load())
+	if group.Visible() {
+		t.Fatal("the current auto-hide did not hide the capsule")
 	}
 }
 
@@ -334,7 +362,7 @@ func TestGroupRemoveDestroysAndStops(t *testing.T) {
 	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
 	group.afterFunc = clock.afterFunc
 	hidden := 0
-	group.SetOnHide(func() { hidden++ })
+	group.SetOnHide(func(uint64) { hidden++ })
 
 	output := &wl.Output{}
 	group.Show([]Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 50, false)
@@ -397,7 +425,7 @@ func TestGroupPlacementKeepsAHiddenCapsuleHidden(t *testing.T) {
 	}
 }
 
-func TestGroupFactoryFailureLeavesTheGroupBad(t *testing.T) {
+func TestGroupFactoryFailureLeavesTheGroupHidden(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{err: errors.New("no buffer")}
 	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})

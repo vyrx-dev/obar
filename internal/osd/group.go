@@ -17,9 +17,10 @@ type Surface interface {
 	Destroy()
 }
 
-// Factory creates one output's capsule. The production factory is NewLayer;
-// tests inject fakes so the group's lifecycle runs without Wayland.
-type Factory func(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement) (Surface, error)
+// Factory creates one output's capsule with the level it must draw even if the
+// compositor configures the surface before Show returns. The production factory
+// is NewLayer; tests inject fakes so the group's lifecycle runs without Wayland.
+type Factory func(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, level int, muted bool) (Surface, error)
 
 // Target is the output and its snapshot at show time.
 type Target struct {
@@ -44,7 +45,7 @@ type Group struct {
 	afterFunc func(time.Duration, func()) stoppableTimer
 	timer     stoppableTimer
 	sequence  atomic.Uint64
-	onHide    func()
+	onHide    func(uint64)
 
 	lastFailure string
 }
@@ -60,8 +61,9 @@ func NewGroup(factory Factory, placement theme.BarPlacement) *Group {
 	}
 }
 
-// SetOnHide sets the callback that posts the auto-hide to the main select.
-func (g *Group) SetOnHide(callback func()) { g.onHide = callback }
+// SetOnHide sets the callback that posts one auto-hide generation to the main
+// select.
+func (g *Group) SetOnHide(callback func(uint64)) { g.onHide = callback }
 
 // Show draws the capsule on every target, hides surfaces that are no longer
 // targets, and restarts the shared 1300 ms window. No surface is created at
@@ -97,7 +99,7 @@ func (g *Group) Show(targets []Target, level int, muted bool) {
 		}
 		surface := g.surfaces[target.Output]
 		if surface == nil {
-			created, err := g.factory(target.Output, target.Info, g.placement)
+			created, err := g.factory(target.Output, target.Info, g.placement, level, muted)
 			if err != nil {
 				g.logFailure(err)
 				continue
@@ -124,6 +126,16 @@ func (g *Group) Hide() {
 		surface.Hide()
 	}
 	g.visible = false
+}
+
+// HideIfCurrent hides only when sequence is still the live auto-hide window. A
+// timer callback that raced a newer Show is ignored, so it cannot hide an OSD
+// that just replaced it.
+func (g *Group) HideIfCurrent(sequence uint64) {
+	if g.closed || g.sequence.Load() != sequence {
+		return
+	}
+	g.Hide()
 }
 
 // SetPlacement recreates the capsules at the new bar edge. A hidden OSD stays
@@ -193,7 +205,7 @@ func (g *Group) resetTimer() {
 			return
 		}
 		if g.onHide != nil {
-			g.onHide()
+			g.onHide(sequence)
 		}
 	})
 }

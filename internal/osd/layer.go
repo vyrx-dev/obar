@@ -16,10 +16,12 @@ type layer struct {
 	muted   atomic.Bool
 }
 
-// NewLayer creates one capsule surface. It is an overlay layer with an empty
-// input region and no keyboard focus, so it never takes the pointer or a key,
-// and it reserves no exclusive zone.
-func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement) (Surface, error) {
+// NewLayer creates one capsule surface seeded with the first level, so a
+// configure dispatched between Realize and the caller's next Show cannot paint
+// a 0 % frame. It is an overlay layer with an empty input region and no
+// keyboard focus, so it never takes the pointer or a key, and it reserves no
+// exclusive zone.
+func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, level int, muted bool) (Surface, error) {
 	scale := info.Scale
 	if scale < 1 {
 		scale = 1
@@ -62,6 +64,8 @@ func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placemen
 	}
 
 	capsule := &layer{surface: surface}
+	capsule.level.Store(int32(level))
+	capsule.muted.Store(muted)
 	surface.Draw = func(pixels []byte, width, height, stride, drawScale int32) {
 		Draw(pixels, width, height, stride, drawScale, int(capsule.level.Load()), capsule.muted.Load())
 	}

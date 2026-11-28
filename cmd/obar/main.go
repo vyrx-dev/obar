@@ -327,8 +327,8 @@ func main() {
 
 	// The OSD is one lazy overlay layer per output; nothing is created at
 	// startup and the group owns no timer until it shows.
-	osdGroup := osd.NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement) (osd.Surface, error) {
-		return osd.NewLayer(client, output, info, placement)
+	osdGroup := osd.NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, level int, muted bool) (osd.Surface, error) {
+		return osd.NewLayer(client, output, info, placement, level, muted)
 	}, barPlacement)
 	defer osdGroup.Close()
 
@@ -474,7 +474,7 @@ func main() {
 	dragHolds := make(chan uint64, 4)
 	escapeCancels := make(chan struct{}, 1)
 	barScrolls := make(chan barScroll, 8)
-	osdHides := make(chan struct{}, 1)
+	osdHides := make(chan uint64, 1)
 	osdVolumeReady := make(chan struct{}, 1)
 	osdBrightnessStarts := make(chan struct{}, 1)
 	brightnessUpdates := make(chan int, 8)
@@ -580,9 +580,9 @@ func main() {
 		}
 	})
 
-	osdGroup.SetOnHide(func() {
+	osdGroup.SetOnHide(func(sequence uint64) {
 		select {
-		case osdHides <- struct{}{}:
+		case osdHides <- sequence:
 		default:
 		}
 	})
@@ -2361,8 +2361,8 @@ func main() {
 			if level, changed := volumeTrigger.Apply(percent, muted, ok); changed {
 				showOSD(level.Percent, level.Muted)
 			}
-		case <-osdHides:
-			osdGroup.Hide()
+		case sequence := <-osdHides:
+			osdGroup.HideIfCurrent(sequence)
 		case <-resumeUpdates:
 			invalidateAll()
 			// A suspend can stretch the usage report past the 5-minute tick;

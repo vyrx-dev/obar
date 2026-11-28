@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func writeFile(t *testing.T, path, value string) {
@@ -162,5 +164,71 @@ func TestReadPercentEmptyFile(t *testing.T) {
 	defer file.Close()
 	if _, err := readPercent(file, 100); err == nil {
 		t.Fatal("readPercent accepted an empty attribute")
+	}
+}
+
+func TestCloseAfterRunClosedPipeDoesNotWrite(t *testing.T) {
+	var pipe [2]int
+	if err := unix.Pipe2(pipe[:], unix.O_CLOEXEC|unix.O_NONBLOCK); err != nil {
+		t.Skipf("pipe: %v", err)
+	}
+	c := &Client{
+		stopRead:  pipe[0],
+		stopWrite: pipe[1],
+		stop:      make(chan struct{}),
+		done:      make(chan struct{}),
+	}
+	oldWrite := c.stopWrite
+	// Simulate run returning on a poll error: it owns and closes the pipe
+	// before done, so the descriptors cannot be reused under a later Close.
+	c.closeStopPipe()
+	if c.stopRead != -1 || c.stopWrite != -1 {
+		t.Fatalf("pipe after close = (%d, %d), want (-1, -1)", c.stopRead, c.stopWrite)
+	}
+
+	// Reuse the two freed descriptors. The second file should take the old
+	// write end; if Close still wrote to the stale number it would grow.
+	first, err := os.CreateTemp(t.TempDir(), "fd-reuse-1")
+	if err != nil {
+		t.Fatalf("first temp: %v", err)
+	}
+	defer first.Close()
+	second, err := os.CreateTemp(t.TempDir(), "fd-reuse-2")
+	if err != nil {
+		t.Fatalf("second temp: %v", err)
+	}
+	defer second.Close()
+	c.Close()
+	if int(second.Fd()) == oldWrite {
+		info, err := second.Stat()
+		if err != nil {
+			t.Fatalf("stat reused fd: %v", err)
+		}
+		if info.Size() != 0 {
+			t.Fatalf("Close wrote %d bytes to a recycled stop fd", info.Size())
+		}
+	}
+	c.Close()
+}
+
+func TestCloseAndPipeCloseRace(t *testing.T) {
+	for i := 0; i < 64; i++ {
+		var pipe [2]int
+		if err := unix.Pipe2(pipe[:], unix.O_CLOEXEC|unix.O_NONBLOCK); err != nil {
+			t.Skipf("pipe: %v", err)
+		}
+		c := &Client{
+			stopRead:  pipe[0],
+			stopWrite: pipe[1],
+			stop:      make(chan struct{}),
+			done:      make(chan struct{}),
+		}
+		done := make(chan struct{})
+		go func() {
+			c.closeStopPipe()
+			close(done)
+		}()
+		c.Close()
+		<-done
 	}
 }

@@ -124,6 +124,10 @@ type Client struct {
 
 	stopRead  int
 	stopWrite int
+	// pipeMu makes Close and the run goroutine share one owner of the stop
+	// pipe, so a wake can never write to a descriptor run already closed (and
+	// possibly recycled by another open).
+	pipeMu    sync.Mutex
 	stop      chan struct{}
 	done      chan struct{}
 	started   bool
@@ -189,9 +193,7 @@ func (c *Client) Updates() <-chan int { return c.updates }
 // Close interrupts poll and waits for the watcher. It is safe to call twice.
 func (c *Client) Close() {
 	c.closeOnce.Do(func() {
-		if c.stopWrite >= 0 {
-			_, _ = unix.Write(c.stopWrite, []byte{0})
-		}
+		c.wakeStop()
 		close(c.stop)
 		if c.started {
 			<-c.done
@@ -199,12 +201,36 @@ func (c *Client) Close() {
 	})
 }
 
+// wakeStop writes the stop byte only while run still owns the pipe.
+func (c *Client) wakeStop() {
+	c.pipeMu.Lock()
+	defer c.pipeMu.Unlock()
+	if c.stopWrite >= 0 {
+		_, _ = unix.Write(c.stopWrite, []byte{0})
+	}
+}
+
+// closeStopPipe closes both ends exactly once and marks them gone before the
+// descriptors can be reused. run calls it before it closes done, so a Close
+// that runs concurrently either writes first or is skipped.
+func (c *Client) closeStopPipe() {
+	c.pipeMu.Lock()
+	defer c.pipeMu.Unlock()
+	if c.stopWrite >= 0 {
+		unix.Close(c.stopWrite)
+		c.stopWrite = -1
+	}
+	if c.stopRead >= 0 {
+		unix.Close(c.stopRead)
+		c.stopRead = -1
+	}
+}
+
 func (c *Client) run(file *os.File, max int64, baseline int) {
 	defer close(c.done)
 	defer close(c.updates)
 	defer file.Close()
-	defer unix.Close(c.stopRead)
-	defer unix.Close(c.stopWrite)
+	defer c.closeStopPipe()
 
 	last := baseline
 	polled := []unix.PollFd{
