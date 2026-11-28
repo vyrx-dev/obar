@@ -3,12 +3,14 @@
 Execution order for the remaining work, easiest and most useful first. The phase
 numbers stay as IDs, not as the order:
 
-1. 13 Module layout editor (in progress on `phase-13-layout-editor`; must
-   preserve `settings.mediaPlayer` and `settings.textModules`)
-2. 11.5 GitHub notifications
+1. 13 Module layout editor (in progress on `phase-13-layout-editor`, pending the
+   live check and gate; must preserve `settings.mediaPlayer` and
+   `settings.textModules`)
+2. 12 Wallpaper picker
 3. 10.12 OSD overlay
-4. 12 Wallpaper picker
-5. 15 Publish prep (only if the owner asks; now the last item)
+4. 11.5 GitHub notifications
+5. Screenshot tool (`obar --screenshot`, unnumbered; second-last before 15)
+6. 15 Publish prep (only if the owner asks; now the last item)
 
 Done: 10.9 clock calendar (2026-11-27; plain read-only month grid, no events),
 14 text toggle (2026-11-27; icons stay the default, nine modules gain
@@ -21,12 +23,14 @@ before nix, middle toggles, session-only and no settings key).
 `HH:MM` with no date or timezone flag, the nix-update absolute-date card is
 declined, and calendar event dots stay deferred until Noctalia is removed.
 
-The layout editor (13) now comes first because it owns the one config file and
-every module slot: it includes the existing modules plus the planned GitHub
-slot, and preserves `settings.mediaPlayer` and `settings.textModules`; the AI
-and GitHub modules add no settings key. GitHub notifications (11.5) follows and
-sits directly after AI usage, before the OSD (10.12), with the wallpaper picker
-(12) after it. Publish prep (15) is last and only if asked.
+The layout editor (13) is in progress and comes first because it owns the one
+config file and every module slot: it includes the existing modules plus the
+planned GitHub slot, and preserves `settings.mediaPlayer` and
+`settings.textModules`; the AI and GitHub modules add no settings key. The
+wallpaper picker (12) and the OSD (10.12) follow as self-contained extras, then
+GitHub notifications (11.5), then the new screenshot tool (`obar --screenshot`),
+which replaces the owner's three Noctalia screenshot binds. Publish prep (15) is
+last and only if asked.
 
 [x] 0. Research and stack decision (owner approved pure Go + direct Wayland)
 
@@ -81,7 +85,7 @@ sits directly after AI usage, before the OSD (10.12), with the wallpaper picker
   - [x] 11.4 Auto selection: the ready account with the highest shortest-window percent wins, ties keep report order; no manual selection, no tabs, no providers page, no `settings.aiProvider` and no `-ai-provider`; `vendors --json` is not called
   - [x] 11.6 Tests: golden JSON fixtures, a fake `ai-usagebar` on PATH, schema/decode/timeout/one-in-flight, window labels, percent clamping, reset formatting, plan dedupe, auto selection and ties, long-window detection and bar colour source, text-mode `ai` token tone, monthly warning/critical, no-window fallback, 34 px row/box geometry, countdown-before-percent, missing/past reset, brand decode and provider-glyph map/fallback, header icon without moving the dot or metric rows, frozen card order, footer/empty states, bar box and popup anchor; settings preserve `mediaPlayer`/`textModules` with no `aiProvider`; `go test ./...` and `go test -race ./...` pass
   - [x] 11.7 Docs: decision 0003 rewritten to the final design, research updated, DEPENDENCIES, AGENTS, TODO, PIPELINE and PROGRESS
-- [ ] Phase 11.5 GitHub notifications (after the layout editor): a read-only GitHub module beside Noctalia's own badge - unread count in the bar, and a card with notifications, followers and stars. Research (`docs/research/github-notifications.md`) is to be written in Phase 11.5; no code exists yet
+- [ ] Phase 11.5 GitHub notifications (after the wallpaper picker and the OSD): a read-only GitHub module beside Noctalia's own badge - unread count in the bar, and a card with notifications, followers and stars. Research (`docs/research/github-notifications.md`) is to be written in Phase 11.5; no code exists yet
   - [ ] 11.5.1 Client: `internal/github` shells out to `gh api` through `exec.CommandContext`, mirroring `internal/audio`'s one-shot command pattern; 30 s timeout for a poll, 15 s for follower/star reads, one in-flight poll at a time; no HTTP, OAuth or Go dependency, and the token is never read, passed or logged
   - [ ] 11.5.2 Bar module: GitHub glyph (verify the codepoint in CaskaydiaCove 3.5.0, proposed `U+F09B`) plus the unread notification count, in the right chain after AI usage and before bluetooth; dim glyph at zero, `gh --` only before the first read, hidden when `gh` is missing or unauthenticated; left-click opens the card, no right-click or wheel, own hit box in the no-drag set, `-github` off flag
   - [ ] 11.5.3 Card: 460 px, capped 372 px, shared card style. Sections `notifications` (repo, reason, title, relative time; click opens the strict `https://github.com/...` URL with `xdg-open`, no mutation), `followers` (recent logins plus the total) and `stars` (per-repo total and recent stargazer logins). Read-only GETs in v1: no mark-read, PATCH, DELETE or notifications from obar
@@ -96,7 +100,7 @@ sits directly after AI usage, before the OSD (10.12), with the wallpaper picker
   - [ ] 12.5 Multi-output: one swaybg process per connector; the picker records the connector it opened on; the all-outputs row restarts every output
   - [ ] 12.6 Noctalia conflict: verify live whether Noctalia's `noctalia-wallpaper` layer hides or fights swaybg, then stop/disable that layer or document the required Noctalia setting; do not claim it works before the check
   - [ ] 12.7 Tests: temp-directory scan and cache tests with generated images, extension and 50 MP rejection, symlink skip, cache key and eviction; fake `swaybg` on a PATH shim for arguments and per-output restarts; no real wallpaper applied in tests and no automatic cache eviction in v1
-- [ ] 13. Module layout editor (in progress on `phase-13-layout-editor`): right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user; includes every existing module plus the planned GitHub slot, and preserves `settings.mediaPlayer` and `settings.textModules` (the AI and GitHub modules add no key)
+- [ ] 13. Module layout editor (in progress on `phase-13-layout-editor`, pending the live check and gate): right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user; includes every existing module plus the planned GitHub slot, and preserves `settings.mediaPlayer` and `settings.textModules` (the AI and GitHub modules add no key)
   - [x] 13.0 Foundation: `internal/settings` layout model/load/save, `internal/bar` immutable `Layout`/`SetLayout`/indexed boxes and layout-driven sections, module media/tray helpers, and `cmd/obar` startup load/apply with a sequencer-guarded writer (2026-11-28)
   - [x] 13.1 Panel: `internal/menu/layout.go` custom card page, 460 px wide, 12 px column inset, three 140 px columns with 8 px gaps, 28 px rows, a quiet 11/400 column-label band with a 6 px breath and a 1 px horizontal divider only, the lanes kept apart by their 8 px gaps, 22 px checkbox hit box with a 12 px mark, 12/600 label and 16 px grip; labels and rows only, no title, action row, `reset`, `done` or footer; disabled rows dim to `#5e5e5e` and stay draggable (2026-11-28)
   - [x] 13.2 Interaction: checkbox press/release verification, 200 ms hold or 4 px drag threshold, lane highlight, nearest-slot 2 px marker, one-row-per-frame edge autoscroll with no idle timer, same-slot/no-drop/no-write, empty-lane drop row, and outside/Escape/right-click close (2026-11-28)
@@ -111,7 +115,10 @@ sits directly after AI usage, before the OSD (10.12), with the wallpaper picker
   - [x] 14.3 Trigger: middle-click on press only, inside those nine module boxes and nowhere else; workspaces, media, recording and clock gain no middle-click; the tray group gained its own normal/drawer mode toggle (2026-11-28, not a text mode); the AI card still opens on left-click. Bluetooth left still opens the card, nix left/right stay actionless, and the empty-background middle-click keeps the Phase 12 wallpaper trigger (2026-11-27; AI added 2026-11-28)
   - [x] 14.4 Persistence: `settings.textModules` in the same `layout.json` in canonical order (cpu, memory, disk, ai, wifi, volume, battery, bluetooth, nix); absent or `[]` = icons, unknown ids dropped, `settings.mediaPlayer` and unknown keys preserved; a package-level settings mutex prevents lost updates and writes are temp+rename off the dispatch with a sequence guard; the layout editor preserves both settings keys; no second config file (2026-11-27; AI added 2026-11-28)
   - [x] 14.5 Tests: hit boxes, nine-module isolation, glyph presence, text/icon width and gap, persistence and reload, canonical order, unknown-id dropping, `mediaPlayer` preservation and no change to left-click, right-click, wheel or bar drag; `go test ./...` and `go test -race ./...` pass. Live: all nine toggled/restored, the Bluetooth card still opened/closed, `layout.json` kept `mediaPlayer` and wrote the nine ids; screenshot `docs/reference/phase14-text-all.png` (2026-11-27; AI added 2026-11-28)
+- [ ] Screenshot tool (`obar --screenshot`, unnumbered, second-last before 15): a native replacement for the owner's three Noctalia screenshot binds, so Noctalia can be removed. `--screenshot [region|output|all|annotate]` runs before the bar starts. Generated `wlr-screencopy` binding, one per-output overlay layer surface, region selection with confirm, and a toolbar with move/brush/highlighter/line/arrow/rect/circle/text/numbering/blur/eraser/crop, undo, and save PNG plus clipboard. Reuses `internal/wl`'s layer-shell, keyboard-exclusive and input-catcher paths and `internal/render`'s canvas, whose rects/circles/images/text need new line, arrow and stroked-shape primitives. Ported from Noctalia's `src/capture/` (MIT, (c) 2026 noctalia-dev; adaptation noted in the README and file headers), not separable from its WaylandConnection/RenderContext/PanelManager/clipboard. The grim+slurp+satty stack is rejected: satty is GTK4 (885 MiB closure) and slower cold-start. No Qt, Quickshell, new capture daemon or new clipboard library. Research `docs/research/screenshot.md`. Owner-only decision: this must be verified live on the real session.
 - [ ] 15. Publish prep (only if the owner asks)
+  - [ ] 15.0 Licensing audit: the repo-root `LICENSE` stays obar's own MIT (`Copyright (c) 2026 vyrx-dev`); adapted code gets one `LICENSES/<project>-<license>.txt` per project with the upstream copyright text verbatim, indexed by `NOTICE`, and upstream notices are never folded into `LICENSE`. Move `internal/wl/LICENSE.wlbar` to `LICENSES/wlbar-MIT.txt` (wlbar, MIT, `(c) 2026 Daniel Vigh`) and update the `NOTICE` and the adapted-file header comment paths; add `LICENSES/noctalia-MIT.txt` (`(c) 2026 noctalia-dev`) plus the `NOTICE`/README credit if the screenshot tool adapts Noctalia code. Check every adapted repo, the generated `layer_shell.go` protocol notice and the third-party Go module licences in `go.mod`, and add a CREDITS/README licensing section
+  - [ ] 15.1 README with screenshot, install and build instructions and the dependency list; a short CONTRIBUTING; the final idle and memory comparison against the owner's Waybar; a clean-checkout build check in the dev shell
 
 Phase 10 stays before the AI usage bar, wallpaper picker and layout editor because
 the Tide-style menus are an explicit brief requirement, but the small items no
@@ -119,13 +126,16 @@ longer wait behind the bigger extras: 10.11 workspace polish was explored and
 kept the original block, and the text toggle (14) is done as nine hit boxes plus
 one settings key. 10.9 clock calendar shipped as a plain read-only month grid and
 10.10 is closed as defaults kept, so calendar event dots stay deferred and are
-not scheduled. The layout editor (13) is next because it owns the one config file
-and every module slot, so GitHub notifications (11.5) lands already placeable
-instead of needing a second editor pass; it must preserve
+not scheduled. The layout editor (13) is in progress because it owns the one
+config file and every module slot, so GitHub notifications (11.5) lands already
+placeable instead of needing a second editor pass; it must preserve
 `settings.mediaPlayer` and `settings.textModules` from the start, the AI module
-adds no key, and GitHub notifications (11.5) adds none. The OSD (10.12) and the
-wallpaper picker (12) follow, because neither blocks another module. Publish prep
-(15) is the last item and only happens if the owner asks.
+adds no key, and GitHub notifications (11.5) adds none. The wallpaper picker (12)
+and then the OSD (10.12) follow, because neither blocks another module. GitHub
+notifications (11.5) comes after them, and the screenshot tool (`obar
+--screenshot`) is the second-last phase: it replaces the owner's three Noctalia
+screenshot binds once it ships (`docs/research/screenshot.md`). Publish prep (15)
+is the last item and only happens if the owner asks.
 
 ## Known issues
 

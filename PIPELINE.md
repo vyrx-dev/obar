@@ -118,12 +118,13 @@ requirement, but they no longer all land before the owner's extras. Execution
 order for the remaining work, easiest and most useful first; the phase numbers
 stay as IDs, not as the order:
 
-1. 13 module layout editor (in progress on `phase-13-layout-editor`; must
-   preserve `mediaPlayer` and `textModules`)
-2. 11.5 GitHub notifications
+1. 13 module layout editor (in progress on `phase-13-layout-editor`, pending the
+   live check and gate; must preserve `mediaPlayer` and `textModules`)
+2. 12 wallpaper picker
 3. 10.12 OSD overlay
-4. 12 wallpaper picker
-5. 15 publish prep (only if the owner asks; last item)
+4. 11.5 GitHub notifications
+5. screenshot tool (`obar --screenshot`, unnumbered; second-last before 15)
+6. 15 publish prep (only if the owner asks; last item)
 
 Done: 10.9 clock calendar (2026-11-27; plain read-only month grid, no events),
 14 text toggle (2026-11-27; nine modules after AI, `settings.textModules`),
@@ -132,15 +133,18 @@ Done: 10.9 clock calendar (2026-11-27; plain read-only month grid, no events),
 `HH:MM` with no date or timezone flag, the nix-update absolute-date card is
 declined, and calendar event dots stay deferred until Noctalia is removed.
 
-The layout editor (13) is next because it owns the one config file and every
-module slot, so GitHub notifications (11.5) lands already placeable instead of
+The layout editor (13) is in progress because it owns the one config file and
+every module slot, so GitHub notifications (11.5) lands already placeable instead of
 needing a second editor pass; it must preserve `settings.mediaPlayer` and
 `settings.textModules` from the start, and the AI and GitHub modules add no key.
 The text toggle landed earlier because it was small and independent: the text
 labels already existed as the missing-glyph fallback, so it was nine hit boxes
 plus one settings key after AI joined. 10.9 shipped as a plain read-only month
-grid. The OSD (10.12) and the wallpaper picker (12) follow because neither
-blocks another module.
+grid. The wallpaper picker (12) and then the OSD (10.12) follow because neither
+blocks another module. GitHub notifications (11.5) comes after them, and the
+screenshot tool (`obar --screenshot`) is the second-last phase, ahead of publish
+prep: it replaces the owner's three Noctalia screenshot binds so Noctalia can
+eventually be removed (`docs/research/screenshot.md`).
 
 10.0 and 10.1 are complete: the shared card palette, module-origin morph and Wi-Fi card are live.  `@researcher` re-reads `docs/research/tide-island.md` and proposes the menu list, one line each; the owner confirms or reorders. Put animation durations and easing in one place so every menu feels the same, and reuse the existing row-list card.
 2. **10.1 Wi-Fi.** List networks, mark the current one, connect to known networks, toggle Wi-Fi.
@@ -454,7 +458,7 @@ settled toggle/drop applies the new order to every bar and writes once; opening,
 closing, cancelling and motion never write. All 15 ids are draggable; the
 workspaces renderer now draws in every section, while GitHub stays a schema-only
 row until 11.5 and visibly draws nothing (reported exception). Tests cover the
-panel, drag, reset, write and right-click gate, and `go test` plus the race run
+panel, drag, cancel, write and right-click gate, and `go test` plus the race run
 pass. The live gate measured 24,716 kB / 24.14 MB at 60 s, 0.32 % idle CPU,
 19 ticks, 2,267 context switches, 16 threads, an 11,963,976 B binary and a
 194.7 ms first frame; +0.8 MB RSS and +173 kB binary against the 0.3.0 ledger,
@@ -464,9 +468,10 @@ Follow `docs/decisions/0002-module-layout-editor.md`. Right-click on empty bar
 background opens the checkbox and three-column layout panel; drag rows between
 `left`, `center` and `right`; persist to
 `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`. This phase now runs before
-11.5 GitHub notifications, so it includes the existing modules plus a GitHub slot
-in the panel and the default right chain, so the module lands already placeable
-and needs no second editor pass. It lands after the text toggle, so it must
+the Phase 12 wallpaper picker, 10.12 OSD, 11.5 GitHub notifications and the
+screenshot tool, so it includes the existing modules plus a GitHub slot in the
+panel and the default right chain and the module lands already placeable and
+needs no second editor pass. It lands after the text toggle, so it must
 preserve the Phase 10.4 `settings.mediaPlayer` field and the Phase 14
 `settings.textModules` field from the start. The AI and GitHub modules add no
 settings key. Do not change the existing press-only module actions or the bar
@@ -522,4 +527,21 @@ machine). Next: **13 module layout editor**.
 ## Phase 15: Publish prep (only if the owner asks)
 
 README with screenshot, install and build instructions, dependency list, a short
-CONTRIBUTING, the license the owner chooses. Final idle and memory comparison against the owner's Waybar. Check the dev shell and build on a clean checkout.
+CONTRIBUTING, and the licensing section. The licence is settled: the repo-root
+`LICENSE` is obar's own MIT (`Copyright (c) 2026 vyrx-dev`).
+
+Licensing audit, done before the final measurement because it moves file paths:
+
+- Move `internal/wl/LICENSE.wlbar` to `LICENSES/wlbar-MIT.txt` (wlbar, MIT,
+  `(c) 2026 Daniel Vigh`, adapted in `internal/wl` and `internal/render`), and
+  update the `NOTICE` index and every adapted-file header comment that names the
+  old path.
+- Add `LICENSES/noctalia-MIT.txt` (`(c) 2026 noctalia-dev`) with the
+  `NOTICE`/README credit if the screenshot tool adapted Noctalia code; the same
+  rule applies to any later port.
+- Audit every adapted project, the generated
+  `internal/wl/proto/layershell/layer_shell.go` protocol notice, and the
+  third-party Go module licences in `go.mod`, then write the CREDITS/README
+  licensing section.
+
+Final idle and memory comparison against the owner's Waybar. Check the dev shell and build on a clean checkout.
