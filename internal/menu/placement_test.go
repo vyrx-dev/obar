@@ -21,6 +21,8 @@ func TestBarOffsetsFollowBarEdge(t *testing.T) {
 		{"top bar", theme.BarPlacement{Position: theme.BarTop, Height: 28}, 28, 0},
 		{"bottom bar with margin", theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 4}, 0, 32},
 		{"top bar with margin", theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 4}, 32, 0},
+		{"bottom bar with margin 30", theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 30}, 0, 58},
+		{"top bar with margin 30", theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 30}, 58, 0},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -30,6 +32,77 @@ func TestBarOffsetsFollowBarEdge(t *testing.T) {
 				t.Fatalf("barOffsets() = (%d, %d), want (%d, %d)", top, bottom, test.top, test.bottom)
 			}
 		})
+	}
+}
+
+// TestPopupOffsetsFollowTheBarMargin pins that the card's bar-side edge lands on
+// the bar's inner edge: the supplied margin plus obar's own height, on both
+// edges. A margin of 0 keeps the old 28 px offset, so nothing moves without it.
+func TestPopupOffsetsFollowTheBarMargin(t *testing.T) {
+	tests := []struct {
+		name      string
+		placement theme.BarPlacement
+		top       int32
+		bottom    int32
+	}{
+		{"bottom bar", theme.BarPlacement{Position: theme.BarBottom, Height: 28}, 0, 28},
+		{"top bar", theme.BarPlacement{Position: theme.BarTop, Height: 28}, 28, 0},
+		{"bottom bar with margin 30", theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 30}, 0, 58},
+		{"top bar with margin 30", theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 30}, 58, 0},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			m := &Menu{placement: test.placement}
+			top, bottom := m.popupOffsets()
+			if top != test.top || bottom != test.bottom {
+				t.Fatalf("popupOffsets() = (%d, %d), want (%d, %d)", top, bottom, test.top, test.bottom)
+			}
+			if catcherTop, catcherBottom := m.barOffsets(); catcherTop != top || catcherBottom != bottom {
+				t.Fatalf("catcher strips = (%d, %d), card margins = (%d, %d), want the same dead band",
+					catcherTop, catcherBottom, top, bottom)
+			}
+		})
+	}
+}
+
+// TestCardTopFollowsTheBarMargin covers the catcher's own hit test: on a top bar
+// the card starts at the bar's inner edge, and on a bottom bar it ends there.
+// The 30 px margin moves the card top by exactly 30 px, and a centred card uses
+// the same vertical edge.
+func TestCardTopFollowsTheBarMargin(t *testing.T) {
+	const (
+		screenHeight = 1080
+		cardHeight   = 200
+	)
+	for _, centered := range []bool{false, true} {
+		for _, position := range []theme.BarPosition{theme.BarTop, theme.BarBottom} {
+			base := &Menu{placement: theme.BarPlacement{Position: position, Height: 28}, centered: centered}
+			moved := &Menu{placement: theme.BarPlacement{Position: position, Height: 28, Margin: 30}, centered: centered}
+
+			baseTop := base.cardTopLocked(screenHeight, cardHeight)
+			movedTop := moved.cardTopLocked(screenHeight, cardHeight)
+			wantShift := int32(30)
+			if position == theme.BarBottom {
+				wantShift = -30
+			}
+			if movedTop-baseTop != wantShift {
+				t.Fatalf("centered %v position %v: card top moved by %d, want %d",
+					centered, position, movedTop-baseTop, wantShift)
+			}
+			if position == theme.BarTop && baseTop != 28 {
+				t.Fatalf("top bar: card top = %d, want 28", baseTop)
+			}
+			if position == theme.BarBottom && baseTop != screenHeight-28-cardHeight {
+				t.Fatalf("bottom bar: card top = %d, want %d", baseTop, screenHeight-28-cardHeight)
+			}
+			if position == theme.BarTop {
+				if got := baseTop; got != base.placement.Offset() {
+					t.Fatalf("top bar: card top = %d, want the bar's inner edge %d", got, base.placement.Offset())
+				}
+			} else if got := baseTop + cardHeight; got != screenHeight-base.placement.Offset() {
+				t.Fatalf("bottom bar: card bottom = %d, want the bar's inner edge %d", got, screenHeight-base.placement.Offset())
+			}
+		}
 	}
 }
 

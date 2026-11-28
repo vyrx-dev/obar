@@ -149,4 +149,4 @@ is the last item and only happens if the owner asks.
 
 - Menu memory gate: the first card open pays a one-time retained buffer floor. The 2026-11-09 check (baseline VmRSS 23,608 kB, 22,288 kB after 10 Wi-Fi + battery open/close cycles, RssAnon +24 kB, RssShmem 2,192 → 848 kB) found no leak. Any menu change must re-measure it and must leave no timer, connection or buffer while the card is closed.
 - eDP is live again (eDP-1 1920x1080, checked with the 2026-11-18 Wi-Fi card); the older icon-label and Bluetooth screenshots are HDMI-A-1 only because eDP was disabled then.
-- Current test bar: top edge, `./obar -position top -margin 30` from `main`, volume 85 % unmuted; Waybar is not running.
+- Current test bar: bottom edge, plain `./obar` after the margin fix, volume 85 % unmuted; Waybar is not running. A top check uses `./obar -position top -margin 30` (bar y=30..57, cards from y=58).

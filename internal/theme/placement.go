@@ -22,3 +22,13 @@ type BarPlacement struct {
 func (p BarPlacement) Offset() int32 {
 	return p.Height + p.Margin
 }
+
+// SurfaceMargins is the layer-shell margin for the bar's anchored edge. The
+// margin and exclusive zone are separate: the margin moves the bar in from the
+// screen edge, while the exclusive zone still reserves only its own height.
+func (p BarPlacement) SurfaceMargins() (top, right, bottom, left int32) {
+	if p.Position == BarTop {
+		return p.Margin, 0, 0, 0
+	}
+	return 0, 0, p.Margin, 0
+}

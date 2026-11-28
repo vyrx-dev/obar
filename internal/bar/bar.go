@@ -256,12 +256,17 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 	if scale < 1 {
 		scale = 1
 	}
+	marginTop, marginRight, marginBottom, marginLeft := placement.SurfaceMargins()
 	surface, err := wl.NewLayerSurface(client, wl.SurfaceOptions{
 		Output:        output,
 		Namespace:     "obar",
 		Anchor:        verticalAnchor(placement.Position) | wl.AnchorLeft | wl.AnchorRight,
 		Width:         0,
 		Height:        placement.Height,
+		MarginTop:     marginTop,
+		MarginRight:   marginRight,
+		MarginBottom:  marginBottom,
+		MarginLeft:    marginLeft,
 		ExclusiveZone: placement.Height,
 		Layer:         wl.LayerTop,
 		Keyboard:      wl.KeyboardNone,
@@ -347,9 +352,12 @@ func (b *Bar) EndDrag() {
 }
 
 // SetPlacement moves this bar to placement's edge with one anchor commit and
-// resumes painting immediately.
+// resumes painting immediately. The margin moves with it, so the bar keeps its
+// distance from the edge it lands on.
 func (b *Bar) SetPlacement(placement theme.BarPlacement) {
 	b.placement = placement
+	marginTop, marginRight, marginBottom, marginLeft := placement.SurfaceMargins()
+	_ = b.surface.SetMargin(marginTop, marginRight, marginBottom, marginLeft)
 	b.surface.SetKeyboardInteractivity(wl.KeyboardNone)
 	b.surface.Reanchor(verticalAnchor(placement.Position) | wl.AnchorLeft | wl.AnchorRight)
 }
@@ -392,13 +400,21 @@ func (b *Bar) ensureDragPreview(edge theme.BarPosition) *wl.LayerSurface {
 	}
 	// The preview reserves no space but does move with other exclusive zones
 	// (0, not -1), so a ghost at the top lands below Noctalia just like the
-	// re-anchored bar will instead of covering it at the raw screen edge.
+	// re-anchored bar will instead of covering it at the raw screen edge. It
+	// carries the bar's margin too, so the ghost sits exactly where the bar
+	// would land.
+	edgePlacement := theme.BarPlacement{Position: edge, Height: b.placement.Height, Margin: b.placement.Margin}
+	marginTop, marginRight, marginBottom, marginLeft := edgePlacement.SurfaceMargins()
 	preview, err := wl.NewLayerSurface(b.client, wl.SurfaceOptions{
 		Output:        b.output,
 		Namespace:     "obar-drag-preview",
 		Anchor:        verticalAnchor(edge) | wl.AnchorLeft | wl.AnchorRight,
 		Width:         0,
 		Height:        b.placement.Height,
+		MarginTop:     marginTop,
+		MarginRight:   marginRight,
+		MarginBottom:  marginBottom,
+		MarginLeft:    marginLeft,
 		ExclusiveZone: 0,
 		Layer:         wl.LayerTop,
 		Keyboard:      wl.KeyboardNone,
@@ -433,8 +449,8 @@ func (b *Bar) ensureDragPreview(edge theme.BarPosition) *wl.LayerSurface {
 }
 
 // edgeAt maps a surface-local pointer Y to the nearest screen edge. The bar
-// keeps its anchor during a drag, so the surface origin is fixed and the
-// pointer's screen Y is origin plus local Y.
+// keeps its anchor during a drag, so the surface origin is fixed; it sits
+// Margin pixels in from its edge.
 func (b *Bar) edgeAt(surfaceY int32) theme.BarPosition {
 	info := b.output.Snapshot()
 	height := info.Height / b.scale
@@ -445,9 +461,9 @@ func (b *Bar) edgeAt(surfaceY int32) theme.BarPosition {
 }
 
 func edgeFor(surfaceY int32, placement theme.BarPlacement, outputHeight int32) theme.BarPosition {
-	origin := int32(0)
+	origin := placement.Margin
 	if placement.Position == theme.BarBottom {
-		origin = outputHeight - placement.Height
+		origin = outputHeight - placement.Height - placement.Margin
 	}
 	if origin+surfaceY < outputHeight/2 {
 		return theme.BarTop

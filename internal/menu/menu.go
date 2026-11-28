@@ -1341,7 +1341,8 @@ func (m *Menu) settlePage() {
 }
 
 // barOffsets returns the strips the bar occupies from the top and bottom screen
-// edges for the catcher's input region.
+// edges for the catcher's input region. The band is the bar's full reach: the
+// margin another bar leaves plus obar's own height, never twice the margin.
 func (m *Menu) barOffsets() (top, bottom int32) {
 	offset := m.placement.Offset()
 	if m.placement.Position == theme.BarTop {
@@ -1350,12 +1351,23 @@ func (m *Menu) barOffsets() (top, bottom int32) {
 	return 0, offset
 }
 
-// popupOffsets is empty because the popup uses exclusive zone 0: the
-// compositor places it after every reserved strip on that edge, including
-// obar's own bar and Noctalia's zone. A margin here would apply a second time
-// and leave a detached gap.
+// popupOffsets is the popup's margin on its anchored edge, so its bar-side edge
+// sits exactly on the bar's inner edge: the gap another bar leaves plus obar's
+// height. The popup uses exclusive zone -1, so no other reserved strip (a
+// compositor's margin handling, Noctalia's own zone) can push it a second time;
+// the same offset is used for the catcher's dead band.
 func (m *Menu) popupOffsets() (top, bottom int32) {
-	return 0, 0
+	return m.barOffsets()
+}
+
+// cardTopLocked is the screen Y of the card's top edge, for the catcher's
+// hit test: the bar's inner edge below a top bar, the same edge less the card
+// height above a bottom bar.
+func (m *Menu) cardTopLocked(screenHeight, cardHeight int32) int32 {
+	if m.placement.Position == theme.BarBottom {
+		return screenHeight - m.placement.Offset() - cardHeight
+	}
+	return m.placement.Offset()
 }
 
 func (m *Menu) createLocked(x, height int32) error {
@@ -1405,7 +1417,7 @@ func (m *Menu) createLocked(x, height int32) error {
 		MarginTop:     top,
 		MarginBottom:  bottom,
 		MarginLeft:    x,
-		ExclusiveZone: 0,
+		ExclusiveZone: -1,
 		Layer:         wl.LayerOverlay,
 		Keyboard:      wl.KeyboardExclusive,
 		Scale:         m.scale,
@@ -1465,13 +1477,11 @@ func (m *Menu) catcherPress(x, y int32, button uint32) bool {
 	info := m.output.Snapshot()
 	screenHeight := info.Height / m.scale
 	if m.prompt != nil {
-		cardTop := int32(theme.BarHeight)
-		if m.placement.Position == theme.BarBottom {
-			cardTop = screenHeight - theme.BarHeight - m.promptCardHeight(m.prompt != nil && m.prompt.error != "")
-		}
+		promptHeight := m.promptCardHeight(m.prompt != nil && m.prompt.error != "")
+		cardTop := m.cardTopLocked(screenHeight, promptHeight)
 		localX := x - m.popupX
 		localY := y - cardTop
-		inside := localX >= 0 && localX < m.cardWidth && localY >= 0 && localY < m.promptCardHeight(m.prompt != nil && m.prompt.error != "")
+		inside := localX >= 0 && localX < m.cardWidth && localY >= 0 && localY < promptHeight
 		if inside {
 			if button == wl.BtnLeft {
 				m.mu.Unlock()
@@ -1492,10 +1502,7 @@ func (m *Menu) catcherPress(x, y int32, button uint32) bool {
 		m.mu.Unlock()
 		return false
 	}
-	top := int32(theme.BarHeight)
-	if m.placement.Position == theme.BarBottom {
-		top = screenHeight - theme.BarHeight - m.height
-	}
+	top := m.cardTopLocked(screenHeight, m.height)
 	localY := y - top
 	if localY < 0 || localY >= m.height {
 		m.mu.Unlock()

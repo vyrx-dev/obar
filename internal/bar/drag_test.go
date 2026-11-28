@@ -18,11 +18,13 @@ func TestEdgeForPicksNearestScreenEdge(t *testing.T) {
 		{"bottom bar exactly at the middle", -512, theme.BarPlacement{Position: theme.BarBottom, Height: 28}, theme.BarBottom},
 		{"top bar still on its edge", 27, theme.BarPlacement{Position: theme.BarTop, Height: 28}, theme.BarTop},
 		{"top bar just past the middle", 540, theme.BarPlacement{Position: theme.BarTop, Height: 28}, theme.BarBottom},
-		// -margin only moves popups, so it must not shift the drag midpoint.
-		{"top bar with margin just above the middle", 539, theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 28}, theme.BarTop},
-		{"top bar with margin at the middle", 540, theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 28}, theme.BarBottom},
-		{"bottom bar with margin just above the middle", -513, theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 28}, theme.BarTop},
-		{"bottom bar with margin at the middle", -512, theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 28}, theme.BarBottom},
+		// -margin moves the bar's surface origin, so the local midpoint shifts
+		// with it: a top bar with margin 28 sits at y=28 and a bottom bar's
+		// origin is at 1080-28-28.
+		{"top bar with margin just above the middle", 511, theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 28}, theme.BarTop},
+		{"top bar with margin at the middle", 512, theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 28}, theme.BarBottom},
+		{"bottom bar with margin just above the middle", -485, theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 28}, theme.BarTop},
+		{"bottom bar with margin at the middle", -484, theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 28}, theme.BarBottom},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
