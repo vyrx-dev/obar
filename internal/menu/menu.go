@@ -221,6 +221,9 @@ type drawState struct {
 	// calendar is the clock month page. When it is non-nil the card draws the
 	// grid instead of the item list.
 	calendar *calendarDraw
+	// layout is the Phase 13 editor page. When it is non-nil the card draws the
+	// three module lanes instead of the item list.
+	layout *layoutDraw
 	// transportHover and transportPress are the media transport box the pointer
 	// is over or pressing, or -1. They are plain row indices into the cluster
 	// (0 previous, 1 play/pause, 2 next).
@@ -317,18 +320,25 @@ type Menu struct {
 	// calendar makes this menu instance the clock month card. It is set by
 	// OpenCalendar and cleared by a normal Open, so the two modes never leak
 	// into each other.
-	calendar    *calendarState
-	scroll      int32
-	popupX      int32
-	hover       int32
-	actionHover bool
-	promptToken uint64
-	prompt      *prompt
-	confirm     *confirm
-	cardWidth   int32
-	iconColumn  int32
-	maxHeight   int32
-	height      int32
+	calendar *calendarState
+	// layout makes this menu instance the Phase 13 layout editor. It is set by
+	// OpenLayoutPanel and cleared by a normal Open.
+	layout *layoutState
+	// layoutScrollOn keeps the autoscroll frame loop alive while a held row is
+	// near the content edge. It is read by the frame callback, which cannot
+	// take m.mu.
+	layoutScrollOn atomic.Bool
+	scroll         int32
+	popupX         int32
+	hover          int32
+	actionHover    bool
+	promptToken    uint64
+	prompt         *prompt
+	confirm        *confirm
+	cardWidth      int32
+	iconColumn     int32
+	maxHeight      int32
+	height         int32
 	// barInset is the clear band kept between the bar-attached card edge and
 	// the card's content. The audio and media cards carry their own spacers,
 	// so they leave it at zero.
@@ -984,6 +994,8 @@ func (m *Menu) Open(moduleLeft, moduleWidth int32, header Header, items []Item) 
 	if len(items) == 0 {
 		return fmt.Errorf("menu: no items")
 	}
+	m.stopLayoutInteractionLocked()
+	m.layout = nil
 	m.calendar = nil
 	return m.openLocked(moduleLeft, moduleWidth, header, items)
 }
@@ -994,6 +1006,7 @@ func (m *Menu) openLocked(moduleLeft, moduleWidth int32, header Header, items []
 	fromProgress := m.progressValue()
 	// A menu always opens on its list view; a prompt from a previous open
 	// must never leak into the new card.
+	m.stopLayoutInteractionLocked()
 	m.prompt = nil
 	m.promptProgress.Store(1000)
 	m.header, m.items = header, items
@@ -1106,6 +1119,9 @@ func (m *Menu) SetItems(header Header, items []Item) {
 	if m.calendar != nil {
 		return
 	}
+	if m.layout != nil {
+		return
+	}
 	if m.seekDrag {
 		// The pointer owns the progress value until it is released.
 		if header != m.header {
@@ -1178,6 +1194,10 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 		return
 	}
 	if m.calendar != nil {
+		m.mu.Unlock()
+		return
+	}
+	if m.layout != nil {
 		m.mu.Unlock()
 		return
 	}
@@ -1406,6 +1426,11 @@ func (m *Menu) catcherPress(x, y int32, button uint32) bool {
 		m.mu.Unlock()
 		return false
 	}
+	if m.layout != nil && button == wl.BtnRight {
+		// A right click closes the editor, including the reset confirmation.
+		m.mu.Unlock()
+		return false
+	}
 	info := m.output.Snapshot()
 	screenHeight := info.Height / m.scale
 	if m.prompt != nil {
@@ -1459,6 +1484,7 @@ func (m *Menu) Close() {
 	}
 	m.open = false
 	m.stopSpinLocked()
+	m.stopLayoutInteractionLocked()
 	m.levelDrag = false
 	m.seekDrag = false
 	m.seekHold = false
@@ -1526,6 +1552,7 @@ func (m *Menu) Destroy() {
 
 func (m *Menu) hideLocked() {
 	m.stopAnimationLocked()
+	m.stopLayoutInteractionLocked()
 	if m.prompt != nil {
 		m.prompt = nil
 		if m.popup != nil {
@@ -1594,7 +1621,8 @@ func (m *Menu) frameStep() {
 	promptAnim := m.promptAnim
 	pageAnim := m.pageAnim
 	spinning, spinStart := m.spinActive, m.spinStart
-	if !current.active && !promptAnim.active && !pageAnim.active && !spinning {
+	layoutScrolling := m.layoutScrollOn.Load()
+	if !current.active && !promptAnim.active && !pageAnim.active && !spinning && !layoutScrolling {
 		m.animMu.Unlock()
 		return
 	}
@@ -1689,6 +1717,11 @@ func (m *Menu) frameStep() {
 		if popup := m.popupSurface(); popup != nil {
 			popup.Invalidate()
 		}
+	}
+	if layoutScrolling {
+		// One row per compositor frame while a held row sits in the top or
+		// bottom band; the frame request stops as soon as the edge is left.
+		m.layoutScrollStep()
 	}
 
 	if menuFinished {
@@ -1822,6 +1855,7 @@ func (m *Menu) publishDrawStateLocked() {
 	if m.calendar != nil {
 		calendar = &calendarDraw{month: m.calendar.month}
 	}
+	layout := m.layoutDrawLocked()
 	var confirmation *confirmDraw
 	if m.confirm != nil {
 		confirmation = &confirmDraw{
@@ -1871,6 +1905,7 @@ func (m *Menu) publishDrawStateLocked() {
 		prompt:         prompt,
 		confirm:        confirmation,
 		calendar:       calendar,
+		layout:         layout,
 		transportHover: m.transportHover,
 		transportPress: m.transportPress,
 		cornerHover:    m.cornerHover,
@@ -2098,6 +2133,30 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		// 1 px divider back after it, exactly like the list path below.
 		if border > 0 && position == theme.BarTop {
 			canvas.FillRect(card.x, card.y+card.h-border, card.w, border, theme.MenuDivider)
+		}
+		return
+	}
+
+	if state.layout != nil {
+		// The reset confirmation rides the normal compact sub-card over the
+		// panel, so only draw the lanes when no confirmation is up.
+		if state.prompt == nil && state.confirm == nil {
+			m.drawLayout(canvas, state.layout, card, top, scale, withContent)
+		}
+		if border > 0 && position == theme.BarTop {
+			canvas.FillRect(card.x, card.y+card.h-border, card.w, border, theme.MenuDivider)
+		}
+		if state.confirm != nil {
+			fade := promptRatio
+			if state.closing {
+				fade = 1
+			}
+			withConfirm := func(col color.RGBA) color.RGBA {
+				col.A = uint8(float64(col.A)*fade + 0.5)
+				return col
+			}
+			confirmTop := card.y + border + topPad
+			m.drawConfirm(canvas, state.confirm, contentX, contentW, rightEdge, confirmTop, scale, withConfirm)
 		}
 		return
 	}
@@ -3569,7 +3628,7 @@ func fitTextMiddleBy(measure func(string) int, text string, maxWidth int32) stri
 	return "…"
 }
 
-func (m *Menu) handleClick(x, y int32, button uint32, _ uint64) {
+func (m *Menu) handleClick(x, y int32, button uint32, pressID uint64) {
 	m.mu.Lock()
 	if m.open && m.prompt != nil && !m.promptContainsLocked(x, y) {
 		m.mu.Unlock()
@@ -3577,6 +3636,11 @@ func (m *Menu) handleClick(x, y int32, button uint32, _ uint64) {
 		return
 	}
 	if m.open && m.confirm != nil && !m.confirmContainsLocked(x, y) {
+		m.mu.Unlock()
+		m.Close()
+		return
+	}
+	if m.open && m.layout != nil && button == wl.BtnRight {
 		m.mu.Unlock()
 		m.Close()
 		return
@@ -3653,6 +3717,10 @@ func (m *Menu) handleClick(x, y int32, button uint32, _ uint64) {
 		if chevron && callback != nil {
 			callback(delta)
 		}
+		return
+	}
+	if m.layout != nil {
+		m.layoutPressLocked(x, y, button, pressID)
 		return
 	}
 	if hit, ok := m.splitAtLocked(x, y); ok {
@@ -4042,6 +4110,23 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 		m.mu.Unlock()
 		return
 	}
+	if m.layout != nil {
+		// The editor draws its own lane highlight; a row hover would fight the
+		// drag marker and no row is a list row.
+		if m.layout.drag != nil && m.layout.drag.active {
+			m.mu.Unlock()
+			return
+		}
+		if m.hover != -1 || m.actionHover {
+			m.hover, m.actionHover = -1, false
+			m.publishDrawStateLocked()
+			if m.popup != nil {
+				m.popup.Invalidate()
+			}
+		}
+		m.mu.Unlock()
+		return
+	}
 	action := inside && m.actionHoverAtLocked(x, y)
 	index := int32(-1)
 	transportHover := int32(-1)
@@ -4171,9 +4256,14 @@ func (m *Menu) promptActionAtLocked(x, y int32) string {
 // handleLevelDrag follows a held left press inside a Slider row. The implicit
 // pointer grab keeps delivering motion outside the card, so the level clamps at
 // 0 and 100 instead of stopping at the card edge.
-func (m *Menu) handleLevelDrag(x, _ int32, _ uint64) {
+func (m *Menu) handleLevelDrag(x, y int32, pressID uint64) {
 	m.mu.Lock()
 	if !m.open {
+		m.mu.Unlock()
+		return
+	}
+	if m.layout != nil {
+		m.layoutMotionLocked(x, y, pressID)
 		m.mu.Unlock()
 		return
 	}
@@ -4236,13 +4326,21 @@ func (m *Menu) handleLevelDrag(x, _ int32, _ uint64) {
 // handleLevelRelease ends a seek or slider drag. A seek reports its final
 // percentage once, keeps the fill on screen until the next refresh, and lets the
 // main loop run SetPosition off the dispatch path.
-func (m *Menu) handleLevelRelease(x, y int32, button uint32, _ uint64) {
+func (m *Menu) handleLevelRelease(x, y int32, button uint32, pressID uint64) {
 	if button != wl.BtnLeft {
 		return
 	}
 	m.mu.Lock()
 	if !m.open {
 		m.mu.Unlock()
+		return
+	}
+	if m.layout != nil {
+		result := m.layoutReleaseLocked(x, y, pressID)
+		m.mu.Unlock()
+		if result.changed && result.onChange != nil {
+			result.onChange(result.entries)
+		}
 		return
 	}
 	if m.seekDrag {
@@ -4304,8 +4402,13 @@ func (m *Menu) handleLevelRelease(x, y int32, button uint32, _ uint64) {
 	}
 }
 
-func (m *Menu) handleLevelCancel(uint64) {
+func (m *Menu) handleLevelCancel(pressID uint64) {
 	m.mu.Lock()
+	if m.layout != nil {
+		m.cancelLayoutLocked()
+		m.mu.Unlock()
+		return
+	}
 	m.levelDrag = false
 	m.splitDrag = false
 	m.seekDrag = false
@@ -4362,6 +4465,15 @@ func (m *Menu) splitPercentAtLocked(index int32, side int, x int32) int {
 func (m *Menu) handleScroll(x, y int32, notches int) {
 	m.mu.Lock()
 	if !m.open || notches == 0 || m.calendar != nil {
+		m.mu.Unlock()
+		return
+	}
+	if m.layout != nil {
+		m.layout.scroll = m.clampLayoutScrollLocked(m.layout.scroll + int32(notches))
+		m.publishDrawStateLocked()
+		if m.popup != nil {
+			m.popup.Invalidate()
+		}
 		m.mu.Unlock()
 		return
 	}
@@ -4462,7 +4574,7 @@ func (m *Menu) confirmActionAtLocked(x, y int32) string {
 		return ""
 	}
 	labelWidth := int32(m.faces.MeasureStringBold(m.confirm.label)) / m.scale
-	labelRight := m.cardWidth - theme.MenuTextIndent + 8
+	labelRight := m.cardWidth - m.textIndentValue() + 8
 	labelLeft := labelRight - labelWidth
 	cancelWidth := int32(m.faces.MeasureStringBold("cancel")) / m.scale
 	cancelRight := labelLeft - theme.MenuActionGap*3
@@ -4507,6 +4619,11 @@ func (m *Menu) handleKey(event wl.KeyEvent) {
 		if onYes != nil {
 			onYes()
 		}
+		return
+	}
+	if m.layout != nil && m.cancelLayoutLocked() {
+		// Escape abandons a drag with no write and leaves the panel open.
+		m.mu.Unlock()
 		return
 	}
 	if m.prompt == nil {
@@ -4754,6 +4871,9 @@ func scrollCardHeight(header Header, items []Item, limit, topPad, bottomPad int3
 func (m *Menu) clampedCardHeightLocked(header Header, items []Item) int32 {
 	if m.calendar != nil {
 		return m.calendarCardHeightLocked()
+	}
+	if m.layout != nil {
+		return m.layoutCardHeightLocked()
 	}
 	height := cardHeight(header, items) + m.contentPadsLocked()
 	limit := m.maxHeight

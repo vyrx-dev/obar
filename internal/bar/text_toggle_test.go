@@ -9,10 +9,10 @@ import (
 func TestTextToggleModuleBoxes(t *testing.T) {
 	b := &Bar{scale: 1}
 	b.moduleBox.Store(packBox(1500, 1920))
-	b.cpuBox.Store(packBox(1600, 1626))
-	b.memoryBox.Store(packBox(1640, 1672))
-	b.diskBox.Store(packBox(1686, 1706))
-	b.nixBox.Store(packBox(1570, 1590))
+	b.box(ModuleCPU).Store(packBox(1600, 1626))
+	b.box(ModuleMemory).Store(packBox(1640, 1672))
+	b.box(ModuleDisk).Store(packBox(1686, 1706))
+	b.box(ModuleNix).Store(packBox(1570, 1590))
 
 	boxes := []struct {
 		name     string

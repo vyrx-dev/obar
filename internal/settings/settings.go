@@ -2,7 +2,8 @@
 // ${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json. The media card stores the
 // owner's chosen player in settings.mediaPlayer and the text toggle stores the
 // modules that show their text label in settings.textModules; the Phase 13
-// layout editor owns the rest of the file and preserves both keys.
+// layout editor owns only the top-level modules array and preserves both
+// settings keys and any unknown keys.
 package settings
 
 import (
@@ -12,6 +13,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 )
 
@@ -27,16 +29,152 @@ var updateMu sync.Mutex
 var (
 	nonObjectSettingsOnce   sync.Once
 	nonArrayTextModulesOnce sync.Once
+	nonArrayModulesOnce     sync.Once
 )
 
 // TextModuleIDs lists the modules whose label can switch between the icon and
 // the existing text label, in the canonical order the file stores.
 var TextModuleIDs = [...]string{"cpu", "memory", "disk", "ai", "wifi", "volume", "battery", "bluetooth", "nix"}
 
+// Section names the bar's three layout columns. Order runs left to right
+// inside one section.
+type Section string
+
+const (
+	SectionLeft   Section = "left"
+	SectionCenter Section = "center"
+	SectionRight  Section = "right"
+)
+
+// ModuleIDs lists every module the layout file knows, in the order the bar
+// draws its default right chain. GitHub is in the schema before its module
+// lands; the bar draws nothing for it until then.
+var ModuleIDs = [...]string{
+	"workspaces", "media", "recording", "tray", "nix",
+	"cpu", "memory", "disk", "ai", "github",
+	"bluetooth", "wifi", "volume", "battery", "clock",
+}
+
+// Module is one row of the layout file. Disabled rows keep their section and
+// order so re-enabling a module returns it to the same slot.
+type Module struct {
+	ID      string
+	Enabled bool
+	Section Section
+	Order   int
+}
+
 // Values is the subset of settings the bar reads.
 type Values struct {
 	MediaPlayer string
 	TextModules []string
+	Modules     []Module
+}
+
+// DefaultModules is the owner's current Waybar arrangement: workspaces left,
+// media centred, and the rest of the chain right in drawing order.
+func DefaultModules() []Module {
+	modules := make([]Module, 0, len(ModuleIDs))
+	modules = append(modules,
+		Module{ID: "workspaces", Enabled: true, Section: SectionLeft, Order: 0},
+		Module{ID: "media", Enabled: true, Section: SectionCenter, Order: 0},
+	)
+	right := [...]string{
+		"recording", "tray", "nix", "cpu", "memory", "disk", "ai",
+		"github", "bluetooth", "wifi", "volume", "battery", "clock",
+	}
+	for order, id := range right {
+		modules = append(modules, Module{ID: id, Enabled: true, Section: SectionRight, Order: order})
+	}
+	return modules
+}
+
+// ValidModule reports whether id names a module this build understands.
+func ValidModule(id string) bool {
+	for _, candidate := range ModuleIDs {
+		if candidate == id {
+			return true
+		}
+	}
+	return false
+}
+
+func validSection(section Section) bool {
+	return section == SectionLeft || section == SectionCenter || section == SectionRight
+}
+
+func defaultSection(id string) Section {
+	switch id {
+	case "workspaces":
+		return SectionLeft
+	case "media":
+		return SectionCenter
+	default:
+		return SectionRight
+	}
+}
+
+func sectionIndex(section Section) int {
+	switch section {
+	case SectionLeft:
+		return 0
+	case SectionCenter:
+		return 1
+	default:
+		return 2
+	}
+}
+
+// normalizeModules applies the file's migration rules and returns the full
+// known set in section then order. Unknown ids are dropped, the first duplicate
+// wins, a bad section falls back to the module's default, and missing known ids
+// are appended enabled at the end of their default section. Every section is
+// renumbered stably, disabled rows included.
+func normalizeModules(input []Module) []Module {
+	seen := make(map[string]bool, len(ModuleIDs))
+	kept := make([]Module, 0, len(ModuleIDs))
+	maxOrder := map[Section]int{}
+
+	for _, module := range input {
+		if !ValidModule(module.ID) || seen[module.ID] {
+			continue
+		}
+		seen[module.ID] = true
+		if !validSection(module.Section) {
+			module.Section = defaultSection(module.ID)
+		}
+		kept = append(kept, module)
+		if module.Order > maxOrder[module.Section] {
+			maxOrder[module.Section] = module.Order
+		}
+	}
+
+	// Appending after the highest existing order keeps a missing module at the
+	// end of its section even when the file used sparse orders.
+	for _, id := range ModuleIDs {
+		if seen[id] {
+			continue
+		}
+		section := defaultSection(id)
+		maxOrder[section]++
+		kept = append(kept, Module{ID: id, Enabled: true, Section: section, Order: maxOrder[section]})
+	}
+
+	sort.SliceStable(kept, func(i, j int) bool {
+		left, right := kept[i], kept[j]
+		if left.Section != right.Section {
+			return sectionIndex(left.Section) < sectionIndex(right.Section)
+		}
+		return left.Order < right.Order
+	})
+	for index := range kept {
+		if index == 0 || kept[index].Section != kept[index-1].Section {
+			kept[index].Order = 0
+		} else {
+			kept[index].Order = kept[index-1].Order + 1
+		}
+	}
+	return kept
 }
 
 // ValidTextModule reports whether id names one of the nine toggle modules.
@@ -62,9 +200,9 @@ func Path() (string, error) {
 	return filepath.Join(config, layoutRelativePath), nil
 }
 
-// Load reads settings.mediaPlayer and settings.textModules. A missing file is
-// not an error and returns zero values; a malformed file returns an error and
-// the caller keeps its in-memory default.
+// Load reads settings and the module layout. A missing file returns the
+// defaults; a malformed file returns an error and the caller keeps its
+// in-memory default.
 func Load() (Values, error) {
 	path, err := Path()
 	if err != nil {
@@ -72,7 +210,7 @@ func Load() (Values, error) {
 	}
 	document, err := read(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return Values{}, nil
+		return Values{Modules: DefaultModules()}, nil
 	}
 	if err != nil {
 		return Values{}, err
@@ -80,6 +218,7 @@ func Load() (Values, error) {
 	return Values{
 		MediaPlayer: stringSetting(document, "mediaPlayer"),
 		TextModules: textModuleSetting(document),
+		Modules:     moduleSetting(document),
 	}, nil
 }
 
@@ -109,7 +248,35 @@ func SaveTextModules(ids []string) error {
 	})
 }
 
+// SaveModules updates the top-level modules array and writes the file through
+// the same lock and temp+rename path as the settings keys, so a layout change
+// preserves settings.mediaPlayer, settings.textModules and unknown keys.
+func SaveModules(modules []Module) error {
+	normalized := normalizeModules(modules)
+	return updateDocument(func(document map[string]any) {
+		document["modules"] = encodeModules(normalized)
+	})
+}
+
 func updateSettings(update func(map[string]any)) error {
+	return updateDocument(func(document map[string]any) {
+		settings, ok := document["settings"].(map[string]any)
+		if !ok {
+			if _, present := document["settings"]; present {
+				nonObjectSettingsOnce.Do(func() {
+					log.Printf("obar: settings is not an object; using defaults")
+				})
+			}
+			settings = map[string]any{}
+			document["settings"] = settings
+		}
+		update(settings)
+	})
+}
+
+// updateDocument serializes one read/modify/write of the whole file. The caller
+// may touch either the settings object or the top-level document.
+func updateDocument(update func(map[string]any)) error {
 	updateMu.Lock()
 	defer updateMu.Unlock()
 
@@ -124,17 +291,7 @@ func updateSettings(update func(map[string]any)) error {
 		return err
 	}
 
-	settings, ok := document["settings"].(map[string]any)
-	if !ok {
-		if _, present := document["settings"]; present {
-			nonObjectSettingsOnce.Do(func() {
-				log.Printf("obar: settings is not an object; using defaults")
-			})
-		}
-		settings = map[string]any{}
-		document["settings"] = settings
-	}
-	update(settings)
+	update(document)
 	if _, ok := document["version"]; !ok {
 		document["version"] = 1
 	}
@@ -255,4 +412,73 @@ func canonicalTextModules(ids []string) []string {
 		}
 	}
 	return list
+}
+
+// moduleSetting reads the top-level modules array. Missing or malformed module
+// entries fall back to the default arrangement; the file is not rewritten
+// until the user settles a change.
+func moduleSetting(document map[string]any) []Module {
+	raw, present := document["modules"]
+	if !present {
+		return DefaultModules()
+	}
+	list, ok := raw.([]any)
+	if !ok {
+		nonArrayModulesOnce.Do(func() {
+			log.Printf("obar: modules is not an array; using the default layout")
+		})
+		return DefaultModules()
+	}
+	modules := make([]Module, 0, len(list))
+	for _, entry := range list {
+		object, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		id, _ := object["id"].(string)
+		if !ValidModule(id) {
+			continue
+		}
+		modules = append(modules, Module{
+			ID:      id,
+			Enabled: boolField(object, "enabled", true),
+			Section: Section(stringField(object, "section")),
+			Order:   intField(object, "order"),
+		})
+	}
+	return normalizeModules(modules)
+}
+
+func stringField(object map[string]any, key string) string {
+	value, _ := object[key].(string)
+	return value
+}
+
+func boolField(object map[string]any, key string, fallback bool) bool {
+	value, ok := object[key].(bool)
+	if !ok {
+		return fallback
+	}
+	return value
+}
+
+func intField(object map[string]any, key string) int {
+	value, ok := object[key].(float64)
+	if !ok {
+		return 0
+	}
+	return int(value)
+}
+
+func encodeModules(modules []Module) []any {
+	encoded := make([]any, 0, len(modules))
+	for _, module := range modules {
+		encoded = append(encoded, map[string]any{
+			"id":      module.ID,
+			"enabled": module.Enabled,
+			"section": string(module.Section),
+			"order":   module.Order,
+		})
+	}
+	return encoded
 }

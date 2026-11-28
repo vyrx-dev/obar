@@ -50,6 +50,111 @@ type traySource interface {
 	Entries(scale int32) []tray.Entry
 }
 
+// ModuleID indexes one bar module. The order matches settings.ModuleIDs and
+// therefore the layout file, so a switch on the id is a plain jump table.
+type ModuleID uint8
+
+const (
+	ModuleWorkspaces ModuleID = iota
+	ModuleMedia
+	ModuleRecording
+	ModuleTray
+	ModuleNix
+	ModuleCPU
+	ModuleMemory
+	ModuleDisk
+	ModuleAI
+	ModuleGitHub
+	ModuleBluetooth
+	ModuleWiFi
+	ModuleVolume
+	ModuleBattery
+	ModuleClock
+	NumModules
+)
+
+var moduleIDs = [NumModules]string{
+	"workspaces", "media", "recording", "tray", "nix",
+	"cpu", "memory", "disk", "ai", "github",
+	"bluetooth", "wifi", "volume", "battery", "clock",
+}
+
+// String returns the layout-file id for the module.
+func (id ModuleID) String() string {
+	if id >= NumModules {
+		return ""
+	}
+	return moduleIDs[id]
+}
+
+func moduleID(name string) (ModuleID, bool) {
+	for id, candidate := range moduleIDs {
+		if candidate == name {
+			return ModuleID(id), true
+		}
+	}
+	return 0, false
+}
+
+// Layout is one immutable per-section module order. Slices are owned by the
+// layout value and copied by SetLayout, so every output can share one value.
+type Layout struct {
+	Left   []ModuleID
+	Center []ModuleID
+	Right  []ModuleID
+}
+
+// defaultLayout mirrors settings.DefaultModules for a bar built without an
+// explicit SetLayout, as the tests and a missing config file do.
+func defaultLayout() Layout {
+	layout := Layout{}
+	for _, module := range settings.DefaultModules() {
+		if !module.Enabled {
+			continue
+		}
+		id, ok := moduleID(module.ID)
+		if !ok {
+			continue
+		}
+		switch module.Section {
+		case settings.SectionLeft:
+			layout.Left = append(layout.Left, id)
+		case settings.SectionCenter:
+			layout.Center = append(layout.Center, id)
+		default:
+			layout.Right = append(layout.Right, id)
+		}
+	}
+	return layout
+}
+
+var defaultBarLayout = defaultLayout()
+
+// LayoutFromModules converts the settings rows into the bar's per-section
+// order. Disabled rows keep their slot in the file but are not drawn, so the
+// remaining modules close the gap.
+func LayoutFromModules(modules []settings.Module) Layout {
+	layout := Layout{}
+	for _, module := range modules {
+		if !module.Enabled {
+			continue
+		}
+		id, ok := moduleID(module.ID)
+		if !ok {
+			continue
+		}
+		switch module.Section {
+		case settings.SectionLeft:
+			layout.Left = append(layout.Left, id)
+		case settings.SectionCenter:
+			layout.Center = append(layout.Center, id)
+		default:
+			layout.Right = append(layout.Right, id)
+		}
+	}
+	return layout
+}
+
 // Bar is one output's bar surface plus the state needed to draw it.
 type Bar struct {
 	client        *wl.Client
@@ -71,29 +176,21 @@ type Bar struct {
 	media         *mpris.Client
 	tray          traySource
 
-	// batteryBox and volumeBox pack each hit box's physical left and right
-	// edges. Draw runs on the dispatch goroutine while clicks are handled
-	// there too, but the main loop can repaint after an output change, so
-	// keep them race-free.
-	batteryBox   atomic.Int64
-	volumeBox    atomic.Int64
-	wifiBox      atomic.Int64
-	bluetoothBox atomic.Int64
-	cpuBox       atomic.Int64
-	memoryBox    atomic.Int64
-	diskBox      atomic.Int64
-	aiBox        atomic.Int64
-	nixBox       atomic.Int64
-	recordingBox atomic.Int64
-	mediaBox     atomic.Int64
-	clockBox     atomic.Int64
-	workspaceBox atomic.Int64
+	// boxes packs each module hit box's physical left and right edges by
+	// ModuleID. Draw runs on the dispatch goroutine while clicks are handled
+	// there too, but the main loop can repaint after an output change, so keep
+	// them race-free.
+	boxes [NumModules]atomic.Int64
+	// moduleBox spans the drawn right chain for the drag gate; it is zero when
+	// that section draws nothing. trayHits and trayGroupBox cover the tray.
 	moduleBox    atomic.Int64
 	trayHits     atomic.Pointer[[]tray.Hit]
-	// trayGroupBox spans the whole tray group in both modes, so a middle press
-	// in the gaps between icons still toggles the mode. TrayItemAt stays per
-	// icon.
 	trayGroupBox atomic.Int64
+
+	// layout is the Phase 13 per-section order. Main hands every output the
+	// same value and a nil pointer means the built-in default, so a bar
+	// constructed directly still draws the current bar.
+	layout atomic.Pointer[Layout]
 
 	// The session-only tray mode and hover state. Normal is the icon row;
 	// drawer is the chevron plus the hover-expanded icon row. Hover is per bar
@@ -123,6 +220,12 @@ func packBox(left, right int32) int64 {
 
 func unpackBox(packed int64) (left, right int32) {
 	return int32(uint32(packed >> 32)), int32(uint32(packed))
+}
+
+// box returns the packed hit box slot for one module, so draws and tests share
+// one indexed store without a named field per module.
+func (b *Bar) box(id ModuleID) *atomic.Int64 {
+	return &b.boxes[id]
 }
 
 func verticalAnchor(position theme.BarPosition) uint32 {
@@ -199,17 +302,20 @@ func (b *Bar) Destroy() {
 }
 
 // DragAllowed reports whether a press is on empty bar background. Workspace
-// labels, the whole right-side module chain and the module hit boxes do not
-// start a drag.
+// labels, the media label, every drawn module box in any section and the tray
+// group do not start a drag. Modules moved to the left or centre stay inside
+// their section's boxes, so the 14 px gaps between them are part of the module
+// group, not empty background; a gap between sections still drags.
 func (b *Bar) DragAllowed(x, y int32) bool {
-	if containsBox(b.workspaceBox.Load(), x, y, b.scale) ||
-		containsBox(b.moduleBox.Load(), x, y, b.scale) ||
-		containsBox(b.mediaBox.Load(), x, y, b.scale) {
+	if containsBox(b.moduleBox.Load(), x, y, b.scale) {
 		return false
 	}
-	return !b.BatteryContains(x, y) && !b.VolumeContains(x, y) &&
-		!b.RecordingContains(x, y) && !b.AIContains(x, y) &&
-		!b.TrayContains(x, y) && !b.ClockContains(x, y)
+	for id := ModuleID(0); id < NumModules; id++ {
+		if containsBox(b.box(id).Load(), x, y, b.scale) {
+			return false
+		}
+	}
+	return !b.TrayContains(x, y)
 }
 
 // BeginDrag freezes the bar so no repaint can make the compositor re-pick the
@@ -357,45 +463,45 @@ func (b *Bar) Faces() *render.FaceSet { return b.faces }
 // VolumeContains reports whether a logical surface coordinate is inside the
 // volume module box.
 func (b *Bar) VolumeContains(x, y int32) bool {
-	return containsBox(b.volumeBox.Load(), x, y, b.scale)
+	return containsBox(b.box(ModuleVolume).Load(), x, y, b.scale)
 }
 
 func (b *Bar) BatteryContains(x, y int32) bool {
-	return containsBox(b.batteryBox.Load(), x, y, b.scale)
+	return containsBox(b.box(ModuleBattery).Load(), x, y, b.scale)
 }
 
 func (b *Bar) RecordingContains(x, y int32) bool {
-	return containsBox(b.recordingBox.Load(), x, y, b.scale)
+	return containsBox(b.box(ModuleRecording).Load(), x, y, b.scale)
 }
 
 // CPUContains reports whether a logical surface coordinate is inside the CPU
 // module box.
 func (b *Bar) CPUContains(x, y int32) bool {
-	return containsBox(b.cpuBox.Load(), x, y, b.scale)
+	return containsBox(b.box(ModuleCPU).Load(), x, y, b.scale)
 }
 
 // MemoryContains reports whether a logical surface coordinate is inside the
 // memory module box.
 func (b *Bar) MemoryContains(x, y int32) bool {
-	return containsBox(b.memoryBox.Load(), x, y, b.scale)
+	return containsBox(b.box(ModuleMemory).Load(), x, y, b.scale)
 }
 
 // DiskContains reports whether a logical surface coordinate is inside the disk
 // module box.
 func (b *Bar) DiskContains(x, y int32) bool {
-	return containsBox(b.diskBox.Load(), x, y, b.scale)
+	return containsBox(b.box(ModuleDisk).Load(), x, y, b.scale)
 }
 
 // NixContains reports whether a logical surface coordinate is inside the nix
 // update module box.
 func (b *Bar) NixContains(x, y int32) bool {
-	return containsBox(b.nixBox.Load(), x, y, b.scale)
+	return containsBox(b.box(ModuleNix).Load(), x, y, b.scale)
 }
 
 // AIContains reports whether a logical surface coordinate is inside the AI
 // usage module box.
 func (b *Bar) AIContains(x, y int32) bool {
-	return containsBox(b.aiBox.Load(), x, y, b.scale)
+	return containsBox(b.box(ModuleAI).Load(), x, y, b.scale)
 }
 
 // SetTrayDrawer selects the tray mode on this bar. Every output shares the
@@ -444,6 +550,40 @@ func (b *Bar) invalidate() {
 	}
 }
 
+// SetLayout replaces this bar's module order. The slices are copied and unknown
+// ids dropped, so the caller can keep one shared Layout value for every output.
+func (b *Bar) SetLayout(layout Layout) {
+	copied := Layout{
+		Left:   copyModules(layout.Left),
+		Center: copyModules(layout.Center),
+		Right:  copyModules(layout.Right),
+	}
+	b.layout.Store(&copied)
+}
+
+func copyModules(ids []ModuleID) []ModuleID {
+	if len(ids) == 0 {
+		return nil
+	}
+	copied := make([]ModuleID, 0, len(ids))
+	seen := make(map[ModuleID]bool, len(ids))
+	for _, id := range ids {
+		if id >= NumModules || seen[id] {
+			continue
+		}
+		seen[id] = true
+		copied = append(copied, id)
+	}
+	return copied
+}
+
+func (b *Bar) currentLayout() Layout {
+	if layout := b.layout.Load(); layout != nil {
+		return *layout
+	}
+	return defaultBarLayout
+}
+
 // SetTextModules replaces this bar's icon/text state with an immutable copy of
 // ids. Unknown ids are ignored, so a stale file cannot invent a text module.
 func (b *Bar) SetTextModules(ids []string) {
@@ -469,26 +609,26 @@ func (b *Bar) textMode(id string) modules.Mode {
 // WiFiContains reports whether a logical surface coordinate is inside the
 // Wi-Fi module box.
 func (b *Bar) WiFiContains(x, y int32) bool {
-	return containsBox(b.wifiBox.Load(), x, y, b.scale)
+	return containsBox(b.box(ModuleWiFi).Load(), x, y, b.scale)
 }
 
 // BluetoothContains reports whether a logical surface coordinate is inside the
 // Bluetooth module box. The box is empty while no adapter is present.
 func (b *Bar) BluetoothContains(x, y int32) bool {
-	return containsBox(b.bluetoothBox.Load(), x, y, b.scale)
+	return containsBox(b.box(ModuleBluetooth).Load(), x, y, b.scale)
 }
 
 // ClockContains reports whether a logical surface coordinate is inside the
 // clock's hit box. The clock opens the calendar; middle and right clicks there
 // do nothing.
 func (b *Bar) ClockContains(x, y int32) bool {
-	return containsBox(b.clockBox.Load(), x, y, b.scale)
+	return containsBox(b.box(ModuleClock).Load(), x, y, b.scale)
 }
 
 // MediaContains reports whether a logical surface coordinate is inside the
 // centred media label's hit box.
 func (b *Bar) MediaContains(x, y int32) bool {
-	return containsBox(b.mediaBox.Load(), x, y, b.scale)
+	return containsBox(b.box(ModuleMedia).Load(), x, y, b.scale)
 }
 
 // TrayItemAt returns the tray icon under a logical surface coordinate.
@@ -551,40 +691,40 @@ func containsBox(packed int64, x, y, scale int32) bool {
 // BatteryPopupAnchor is the battery module's logical hit box; the menu uses it
 // both to align the card and as the rect it morphs out of.
 func (b *Bar) BatteryPopupAnchor() (left, width int32) {
-	return b.popupAnchorBox(b.batteryBox.Load())
+	return b.popupAnchorBox(b.box(ModuleBattery).Load())
 }
 
 // WiFiPopupAnchor is the Wi-Fi module's logical hit box.
 func (b *Bar) WiFiPopupAnchor() (left, width int32) {
-	return b.popupAnchorBox(b.wifiBox.Load())
+	return b.popupAnchorBox(b.box(ModuleWiFi).Load())
 }
 
 // BluetoothPopupAnchor is the Bluetooth module's logical hit box.
 func (b *Bar) BluetoothPopupAnchor() (left, width int32) {
-	return b.popupAnchorBox(b.bluetoothBox.Load())
+	return b.popupAnchorBox(b.box(ModuleBluetooth).Load())
 }
 
 // AIPopupAnchor is the AI usage module's logical hit box.
 func (b *Bar) AIPopupAnchor() (left, width int32) {
-	return b.popupAnchorBox(b.aiBox.Load())
+	return b.popupAnchorBox(b.box(ModuleAI).Load())
 }
 
 // VolumePopupAnchor is the volume module's logical hit box; the slider card
 // aligns to it and morphs out of it.
 func (b *Bar) VolumePopupAnchor() (left, width int32) {
-	return b.popupAnchorBox(b.volumeBox.Load())
+	return b.popupAnchorBox(b.box(ModuleVolume).Load())
 }
 
 // MediaPopupAnchor is the media label's logical hit box; the media card aligns
 // to it and morphs out of it.
 func (b *Bar) MediaPopupAnchor() (left, width int32) {
-	return b.popupAnchorBox(b.mediaBox.Load())
+	return b.popupAnchorBox(b.box(ModuleMedia).Load())
 }
 
 // ClockPopupAnchor is the clock's logical hit box; the calendar card aligns to
 // it and morphs out of it.
 func (b *Bar) ClockPopupAnchor() (left, width int32) {
-	return b.popupAnchorBox(b.clockBox.Load())
+	return b.popupAnchorBox(b.box(ModuleClock).Load())
 }
 
 func (b *Bar) popupAnchorBox(packed int64) (left, width int32) {
@@ -617,138 +757,417 @@ func (b *Bar) drawTray(canvas *render.Canvas, scale, rightLimit int32, entries [
 	return left, true
 }
 
+// moduleSnapshot is every module's state for one frame, sampled before both
+// section drawing and measurement so the two passes see the same data.
+type moduleSnapshot struct {
+	workspaces []niri.Workspace
+
+	batteryPercentage int
+	batteryState      uint32
+	batteryOK         bool
+
+	trayEntries  []tray.Entry
+	trayPresent  bool
+	trayDrawer   bool
+	trayExpanded bool
+
+	volumePercentage int
+	volumeMuted      bool
+	volumeOK         bool
+
+	system         system.Snapshot
+	networkState   network.State
+	bluetoothState bluetooth.Snapshot
+	bluetoothLabel string
+	aiPercent      int
+	aiLongPercent  int
+	aiOK           bool
+	nixStatus      nixupdate.Status
+
+	mediaVisible bool
+	mediaText    string
+	mediaPaused  bool
+}
+
+// moduleDraw carries one frame's canvas and state through section assembly.
+// measure is a zero-width canvas: every glyph is clipped away but each module
+// still returns the exact geometry it would draw.
+type moduleDraw struct {
+	bar           *Bar
+	canvas        *render.Canvas
+	scale         int32
+	state         moduleSnapshot
+	measureCanvas render.Canvas
+}
+
+const measureAnchor int32 = 1 << 20
+
+func (b *Bar) snapshot(scale int32) moduleSnapshot {
+	state := moduleSnapshot{nixStatus: nixupdate.Status{Missing: true}}
+	if b.niri != nil {
+		if b.outputName == "" {
+			state.workspaces = b.niri.WorkspacesAll()
+		} else {
+			state.workspaces = b.niri.WorkspacesFor(b.outputName)
+		}
+	}
+	if b.battery != nil {
+		if percentage, status, ok := b.battery.Snapshot(); ok {
+			state.batteryPercentage, state.batteryState, state.batteryOK = percentage, status, true
+		}
+	}
+	state.trayDrawer = b.trayDrawer.Load()
+	state.trayPresent = b.tray != nil && b.tray.VisibleCount() > 0
+	state.trayExpanded = b.trayExpanded()
+	if state.trayPresent && (!state.trayDrawer || state.trayExpanded) {
+		state.trayEntries = b.tray.Entries(scale)
+	}
+	if b.audio != nil {
+		state.volumePercentage, state.volumeMuted, state.volumeOK = b.audio.Snapshot()
+	}
+	if b.system != nil {
+		state.system = b.system.Snapshot()
+	}
+	if b.wifi != nil {
+		state.networkState = b.wifi.Snapshot()
+	}
+	if b.bluetooth != nil {
+		state.bluetoothState = b.bluetooth.Snapshot()
+	}
+	if b.bluetoothText != nil {
+		state.bluetoothLabel = b.bluetoothText(state.bluetoothState)
+	}
+	if b.aiUsage != nil {
+		state.aiPercent, state.aiLongPercent, state.aiOK = b.aiUsage()
+	}
+	if b.nix != nil {
+		state.nixStatus = b.nix.Snapshot()
+	}
+	if b.media != nil {
+		media := b.media.Snapshot()
+		state.mediaVisible, state.mediaText, state.mediaPaused = media.Visible, media.Text, media.Paused
+	}
+	return state
+}
+
+// drawAtNextLeft draws a right-aligned module to the left of nextLeft. Titles
+// needing their own placement (workspaces, media, clock, tray) are handled by
+// the section assembly and return nothing here.
+func (d *moduleDraw) drawAtNextLeft(canvas *render.Canvas, id ModuleID, nextLeft int32) (int32, int32) {
+	state := d.state
+	faces := d.bar.faces
+	scale := d.scale
+	switch id {
+	case ModuleWorkspaces:
+		width := modules.WorkspacesWidth(faces, state.workspaces, scale)
+		if width <= 0 {
+			return 0, 0
+		}
+		right := nextLeft - theme.ModuleTextGap*scale
+		left := right - width
+		if left < 0 {
+			left = 0
+		}
+		return left, modules.DrawWorkspacesAt(canvas, faces, state.workspaces, scale, left)
+	case ModuleRecording:
+		return modules.DrawRecording(canvas, faces, scale, nextLeft, state.system.Recording)
+	case ModuleNix:
+		return modules.DrawNixUpdate(canvas, faces, scale, nextLeft, state.nixStatus, d.bar.textMode(id.String()))
+	case ModuleCPU:
+		return modules.DrawCPU(canvas, faces, scale, nextLeft, state.system.CPUPercent, state.system.CPUOK, d.bar.textMode(id.String()))
+	case ModuleMemory:
+		return modules.DrawMemory(canvas, faces, scale, nextLeft, state.system.MemoryGiB, state.system.MemoryOK, d.bar.textMode(id.String()))
+	case ModuleDisk:
+		return modules.DrawDisk(canvas, faces, scale, nextLeft, state.system.DiskPercent, state.system.DiskOK, d.bar.textMode(id.String()))
+	case ModuleAI:
+		return modules.DrawAIUsage(canvas, faces, scale, nextLeft, state.aiPercent, state.aiLongPercent, state.aiOK, d.bar.textMode(id.String()))
+	case ModuleBluetooth:
+		return modules.DrawBluetooth(canvas, faces, scale, nextLeft,
+			state.bluetoothState.Present, state.bluetoothState.Powered, state.bluetoothState.ConnectedDevice(),
+			state.bluetoothLabel, d.bar.textMode(id.String()))
+	case ModuleWiFi:
+		return modules.DrawWiFi(canvas, faces, scale, nextLeft, state.networkState.Label(), state.networkState.Signal,
+			state.networkState.HasSignal, state.networkState.Disconnected(), state.networkState.Kind != network.KindEthernet,
+			state.networkState.Connectivity, d.bar.textMode(id.String()))
+	case ModuleVolume:
+		return modules.DrawVolume(canvas, faces, scale, nextLeft, state.volumePercentage, state.volumeMuted, state.volumeOK, d.bar.textMode(id.String()))
+	case ModuleBattery:
+		return modules.DrawBattery(canvas, faces, scale, nextLeft, state.batteryPercentage, state.batteryState, state.batteryOK, d.bar.textMode(id.String()))
+	}
+	return 0, 0
+}
+
+// measure returns the ink width a module would draw, or zero when the module
+// is currently hidden.
+func (d *moduleDraw) measure(id ModuleID) int32 {
+	if id == ModuleTray {
+		return modules.TrayWidth(d.bar.faces, d.state.trayEntries, d.scale, d.state.trayDrawer, d.state.trayExpanded)
+	}
+	if id == ModuleWorkspaces {
+		return modules.WorkspacesWidth(d.bar.faces, d.state.workspaces, d.scale)
+	}
+	if id == ModuleClock {
+		left, right := modules.DrawClock(&d.measureCanvas, d.bar.faces, d.scale, measureAnchor)
+		if right <= left {
+			return 0
+		}
+		return right - left
+	}
+	left, right := d.drawAtNextLeft(&d.measureCanvas, id, measureAnchor)
+	if right <= left {
+		return 0
+	}
+	return right - left
+}
+
+// mediaLabel returns the ellipsised media text and width that fit between the
+// left and right sections, or an empty label when no player is shown.
+func (d *moduleDraw) mediaLabel(leftBound, rightBound int32) (string, int32) {
+	if !d.state.mediaVisible || d.bar.faces == nil {
+		return "", 0
+	}
+	label := modules.MediaLabel(d.bar.faces, d.canvas.W, leftBound, rightBound, d.scale, d.state.mediaText)
+	if label == "" {
+		return "", 0
+	}
+	return label, int32(d.bar.faces.MeasureStringBold(label))
+}
+
+func (d *moduleDraw) storeBox(id ModuleID, left, right int32) {
+	if right <= left {
+		return
+	}
+	d.bar.box(id).Store(packBox(left-6*d.scale, right+8*d.scale))
+}
+
+// drawRightSection draws the section from the right edge leftwards, so the
+// default chain keeps its current order and pixel positions.
+func (b *Bar) drawRightSection(d *moduleDraw, section []ModuleID) int32 {
+	nextLeft := d.canvas.W
+	leftmost := int32(0)
+	drawn := false
+
+	for index := len(section) - 1; index >= 0; index-- {
+		id := section[index]
+		var left, right int32
+		switch id {
+		case ModuleGitHub:
+			continue
+		case ModuleMedia:
+			label, width := d.mediaLabel(0, nextLeft)
+			if width <= 0 {
+				continue
+			}
+			right = nextLeft - theme.ModuleTextGap*d.scale
+			left = right - width
+			modules.DrawMediaText(d.canvas, b.faces, d.scale, left, label, d.state.mediaPaused)
+		case ModuleClock:
+			if drawn {
+				rightLimit := nextLeft - (theme.ModuleTextGap-theme.ClockRightInset)*d.scale
+				left, right = modules.DrawClock(d.canvas, b.faces, d.scale, rightLimit)
+			} else {
+				left, right = modules.DrawClock(d.canvas, b.faces, d.scale, nextLeft)
+			}
+		case ModuleTray:
+			left, right = b.drawTrayAt(d, nextLeft, false)
+			if right <= left {
+				continue
+			}
+			if !drawn || left < leftmost {
+				leftmost = left
+			}
+			drawn = true
+			nextLeft = left
+			continue
+		default:
+			left, right = d.drawAtNextLeft(d.canvas, id, nextLeft)
+		}
+		if right <= left {
+			continue
+		}
+		d.storeBox(id, left, right)
+		if !drawn || left < leftmost {
+			leftmost = left
+		}
+		drawn = true
+		nextLeft = left
+	}
+
+	if drawn {
+		b.moduleBox.Store(packBox(leftmost-6*d.scale, d.canvas.W))
+	}
+	return nextLeft
+}
+
+// drawTrayAt places the tray group against nextLeft with the standard ink gap
+// to the module on its right. It returns the group's box, or an empty box when
+// no item is visible.
+func (b *Bar) drawTrayAt(d *moduleDraw, nextLeft int32, leftAligned bool) (int32, int32) {
+	if !d.state.trayPresent {
+		return 0, 0
+	}
+	var rightLimit int32
+	if leftAligned {
+		rightLimit = nextLeft
+	} else {
+		rightLimit = nextLeft - (theme.ModuleTextGap-theme.TrayPadding)*d.scale
+	}
+	groupLeft, drawn := b.drawTray(d.canvas, d.scale, rightLimit, d.state.trayEntries, d.state.trayPresent, d.state.trayDrawer, d.state.trayExpanded)
+	if !drawn {
+		return 0, 0
+	}
+	padding := theme.TrayPadding * d.scale
+	return groupLeft + padding, rightLimit - padding
+}
+
+// drawLeftSection lays the section out left to right. A module's ink starts
+// where the previous module's ink ended plus one standard gap.
+func (b *Bar) drawLeftSection(d *moduleDraw, section []ModuleID, rightBound int32) int32 {
+	gap := theme.ModuleTextGap * d.scale
+	cursor := int32(0)
+	drawn := false
+
+	for _, id := range section {
+		var left, right int32
+		switch id {
+		case ModuleWorkspaces:
+			width := d.measure(ModuleWorkspaces)
+			if width <= 0 {
+				continue
+			}
+			left = cursor
+			right = modules.DrawWorkspacesAt(d.canvas, b.faces, d.state.workspaces, d.scale, cursor)
+			if cursor == 0 {
+				b.box(ModuleWorkspaces).Store(packBox(0, right))
+			} else {
+				d.storeBox(id, left, right)
+			}
+		case ModuleMedia:
+			label, width := d.mediaLabel(0, rightBound)
+			if width <= 0 {
+				continue
+			}
+			right = cursor + width
+			modules.DrawMediaText(d.canvas, b.faces, d.scale, cursor, label, d.state.mediaPaused)
+			left = cursor
+			b.box(ModuleMedia).Store(packBox(left-6*d.scale, right+8*d.scale))
+		case ModuleTray:
+			width := d.measure(ModuleTray)
+			if width <= 0 {
+				continue
+			}
+			left, right = b.drawTrayAt(d, cursor+width, true)
+			if right <= left {
+				continue
+			}
+		case ModuleClock:
+			width := d.measure(ModuleClock)
+			if width <= 0 {
+				continue
+			}
+			left, right = modules.DrawClock(d.canvas, b.faces, d.scale, cursor+width+theme.ClockRightInset*d.scale)
+			d.storeBox(id, left, right)
+			right = left + width
+		case ModuleGitHub:
+			continue
+		default:
+			width := d.measure(id)
+			if width <= 0 {
+				continue
+			}
+			left, right = d.drawAtNextLeft(d.canvas, id, cursor+width+gap)
+			d.storeBox(id, left, right)
+		}
+		if right <= 0 {
+			continue
+		}
+		cursor = right + gap
+		drawn = true
+	}
+	if !drawn {
+		return 0
+	}
+	return cursor - gap
+}
+
+// drawCenterSection centres one measured group between the left and right
+// sections. A lone media label keeps its exact previous width and position.
+func (b *Bar) drawCenterSection(d *moduleDraw, section []ModuleID, leftBound, rightBound int32) {
+	gap := theme.ModuleTextGap * d.scale
+	type item struct {
+		id    ModuleID
+		width int32
+		label string
+	}
+	items := make([]item, 0, len(section))
+	total := int32(0)
+	for _, id := range section {
+		switch id {
+		case ModuleGitHub:
+			continue
+		case ModuleMedia:
+			label, width := d.mediaLabel(leftBound, rightBound)
+			if width <= 0 {
+				continue
+			}
+			items = append(items, item{id: id, width: width, label: label})
+		default:
+			width := d.measure(id)
+			if width <= 0 {
+				continue
+			}
+			items = append(items, item{id: id, width: width})
+		}
+		if len(items) > 1 {
+			total += gap
+		}
+		total += items[len(items)-1].width
+	}
+	if len(items) == 0 {
+		return
+	}
+	x := (d.canvas.W - total) / 2
+	for _, entry := range items {
+		switch entry.id {
+		case ModuleWorkspaces:
+			right := modules.DrawWorkspacesAt(d.canvas, b.faces, d.state.workspaces, d.scale, x)
+			d.storeBox(entry.id, x, right)
+		case ModuleMedia:
+			modules.DrawMediaText(d.canvas, b.faces, d.scale, x, entry.label, d.state.mediaPaused)
+			b.box(ModuleMedia).Store(packBox(x-6*d.scale, x+entry.width+8*d.scale))
+		case ModuleTray:
+			_, _ = b.drawTrayAt(d, x+entry.width, true)
+		case ModuleClock:
+			left, right := modules.DrawClock(d.canvas, b.faces, d.scale, x+entry.width+theme.ClockRightInset*d.scale)
+			d.storeBox(entry.id, left, right)
+		default:
+			left, right := d.drawAtNextLeft(d.canvas, entry.id, x+entry.width+gap)
+			d.storeBox(entry.id, left, right)
+		}
+		x += entry.width + gap
+	}
+}
+
 func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	canvas := &render.Canvas{Pix: pixels, W: width, H: height, Stride: stride}
 	canvas.Fill(theme.BarBackground)
 
-	var workspaces []niri.Workspace
-	if b.outputName == "" {
-		workspaces = b.niri.WorkspacesAll()
-	} else {
-		workspaces = b.niri.WorkspacesFor(b.outputName)
+	for id := ModuleID(0); id < NumModules; id++ {
+		b.box(id).Store(0)
 	}
-	workspaceRight := modules.DrawWorkspaces(canvas, b.faces, workspaces, scale)
-	b.workspaceBox.Store(packBox(0, workspaceRight))
+	b.moduleBox.Store(0)
+	b.trayGroupBox.Store(0)
+	b.trayHits.Store(nil)
 
-	batteryPercentage := 0
-	batteryState := uint32(0)
-	batteryOK := false
-	if b.battery != nil {
-		if percentage, state, ok := b.battery.Snapshot(); ok {
-			batteryPercentage, batteryState, batteryOK = percentage, state, true
-		}
+	d := &moduleDraw{
+		bar:           b,
+		canvas:        canvas,
+		scale:         scale,
+		state:         b.snapshot(scale),
+		measureCanvas: render.Canvas{H: height},
 	}
-	drawer := b.trayDrawer.Load()
-	trayPresent := b.tray != nil && b.tray.VisibleCount() > 0
-	trayExpanded := b.trayExpanded()
-	var trayEntries []tray.Entry
-	if trayPresent && (!drawer || trayExpanded) {
-		trayEntries = b.tray.Entries(scale)
-	}
-	// The clock is the rightmost module in both tray modes.
-	clockLeft, clockRight := modules.DrawClock(canvas, b.faces, scale, width)
-	if clockRight > clockLeft {
-		b.clockBox.Store(packBox(clockLeft-6*scale, clockRight+8*scale))
-	} else {
-		b.clockBox.Store(0)
-	}
-	batteryLeft, batteryRight := modules.DrawBattery(canvas, b.faces, scale, clockLeft, batteryPercentage, batteryState, batteryOK, b.textMode("battery"))
-	b.batteryBox.Store(packBox(batteryLeft-6*scale, batteryRight+8*scale))
-
-	volumePercentage := 0
-	volumeMuted := false
-	volumeOK := false
-	if b.audio != nil {
-		volumePercentage, volumeMuted, volumeOK = b.audio.Snapshot()
-	}
-	volumeLeft, volumeRight := modules.DrawVolume(canvas, b.faces, scale, batteryLeft, volumePercentage, volumeMuted, volumeOK, b.textMode("volume"))
-	b.volumeBox.Store(packBox(volumeLeft-6*scale, volumeRight+8*scale))
-
-	snapshot := system.Snapshot{}
-	if b.system != nil {
-		snapshot = b.system.Snapshot()
-	}
-	networkState := network.State{Kind: network.KindDisconnected}
-	if b.wifi != nil {
-		networkState = b.wifi.Snapshot()
-	}
-	wifiLeft, wifiRight := modules.DrawWiFi(canvas, b.faces, scale, volumeLeft, networkState.Label(), networkState.Signal, networkState.HasSignal, networkState.Disconnected(), networkState.Kind != network.KindEthernet, networkState.Connectivity, b.textMode("wifi"))
-	b.wifiBox.Store(packBox(wifiLeft-6*scale, wifiRight+8*scale))
-	bluetoothState := bluetooth.Snapshot{}
-	if b.bluetooth != nil {
-		bluetoothState = b.bluetooth.Snapshot()
-	}
-	bluetoothText := ""
-	if b.bluetoothText != nil {
-		bluetoothText = b.bluetoothText(bluetoothState)
-	}
-	bluetoothLeft, bluetoothRight := modules.DrawBluetooth(canvas, b.faces, scale, wifiLeft,
-		bluetoothState.Present, bluetoothState.Powered, bluetoothState.ConnectedDevice(),
-		bluetoothText, b.textMode("bluetooth"))
-	if bluetoothRight > bluetoothLeft {
-		b.bluetoothBox.Store(packBox(bluetoothLeft-6*scale, bluetoothRight+8*scale))
-	} else {
-		b.bluetoothBox.Store(0)
-	}
-	aiPercent, aiLongPercent, aiOK := 0, -1, false
-	if b.aiUsage != nil {
-		aiPercent, aiLongPercent, aiOK = b.aiUsage()
-	}
-	aiLeft, aiRight := modules.DrawAIUsage(canvas, b.faces, scale, bluetoothLeft, aiPercent, aiLongPercent, aiOK, b.textMode("ai"))
-	b.aiBox.Store(packBox(aiLeft-6*scale, aiRight+8*scale))
-	diskLeft, diskRight := modules.DrawDisk(canvas, b.faces, scale, aiLeft, snapshot.DiskPercent, snapshot.DiskOK, b.textMode("disk"))
-	b.diskBox.Store(packBox(diskLeft-6*scale, diskRight+8*scale))
-	memoryLeft, memoryRight := modules.DrawMemory(canvas, b.faces, scale, diskLeft, snapshot.MemoryGiB, snapshot.MemoryOK, b.textMode("memory"))
-	b.memoryBox.Store(packBox(memoryLeft-6*scale, memoryRight+8*scale))
-	cpuLeft, cpuRight := modules.DrawCPU(canvas, b.faces, scale, memoryLeft, snapshot.CPUPercent, snapshot.CPUOK, b.textMode("cpu"))
-	b.cpuBox.Store(packBox(cpuLeft-6*scale, cpuRight+8*scale))
-
-	nixStatus := nixupdate.Status{Missing: true}
-	if b.nix != nil {
-		nixStatus = b.nix.Snapshot()
-	}
-	nixLeft, nixRight := modules.DrawNixUpdate(canvas, b.faces, scale, cpuLeft, nixStatus, b.textMode("nix"))
-	b.nixBox.Store(packBox(nixLeft-6*scale, nixRight+8*scale))
-
-	// The tray group is permanently immediately before nix, keeping the same
-	// module gap as every other module measured ink-to-ink. The group's own
-	// padding already supplies TrayPadding of that gap.
-	trayRightLimit := nixLeft - (theme.ModuleTextGap-theme.TrayPadding)*scale
-	trayLeft, trayDrawn := b.drawTray(canvas, scale, trayRightLimit, trayEntries, trayPresent, drawer, trayExpanded)
-
-	recordingNext := nixLeft
-	if trayDrawn {
-		recordingNext = trayLeft + theme.TrayPadding*scale
-	}
-	recordingLeft, recordingRight := modules.DrawRecording(canvas, b.faces, scale, recordingNext, snapshot.Recording)
-	if recordingRight > recordingLeft {
-		b.recordingBox.Store(packBox(recordingLeft-6*scale, recordingRight+8*scale))
-	} else {
-		b.recordingBox.Store(0)
-	}
-
-	// The whole right chain is a no-drag area, including the gaps between
-	// labels: a 14 px gap is not a reliable drag target.
-	rightChainLeft := nixLeft
-	if trayDrawn {
-		rightChainLeft = trayLeft + theme.TrayPadding*scale
-	}
-	if recordingRight > recordingLeft {
-		rightChainLeft = recordingLeft
-	}
-	b.moduleBox.Store(packBox(rightChainLeft-6*scale, width))
-
-	mediaState := mpris.State{}
-	if b.media != nil {
-		mediaState = b.media.Snapshot()
-	}
-	var mediaLeft, mediaRight int32
-	if mediaState.Visible {
-		mediaLeft, mediaRight = modules.DrawMedia(canvas, b.faces, scale, workspaceRight, rightChainLeft, mediaState.Text, mediaState.Paused)
-	}
-	if mediaRight > mediaLeft {
-		b.mediaBox.Store(packBox(mediaLeft-6*scale, mediaRight+8*scale))
-	} else {
-		b.mediaBox.Store(0)
-	}
+	layout := b.currentLayout()
+	rightLeft := b.drawRightSection(d, layout.Right)
+	leftRight := b.drawLeftSection(d, layout.Left, rightLeft)
+	b.drawCenterSection(d, layout.Center, leftRight, rightLeft)
 }

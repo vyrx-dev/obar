@@ -118,7 +118,8 @@ requirement, but they no longer all land before the owner's extras. Execution
 order for the remaining work, easiest and most useful first; the phase numbers
 stay as IDs, not as the order:
 
-1. 13 module layout editor (next; must preserve `mediaPlayer` and `textModules`)
+1. 13 module layout editor (in progress on `phase-13-layout-editor`; must
+   preserve `mediaPlayer` and `textModules`)
 2. 11.5 GitHub notifications
 3. 10.12 OSD overlay
 4. 12 wallpaper picker
@@ -434,6 +435,30 @@ tests. Then the common gate, including a live check of the open card and one
 wallpaper change on the owner's session.
 
 ## Phase 13: Module layout editor
+
+In progress on `phase-13-layout-editor` (2026-11-28). The foundation, panel and
+wiring are implemented: `internal/settings` owns the layout model, `internal/bar`
+draws an immutable per-section `Layout`, `internal/menu/layout.go` is the
+three-column custom card page, and `cmd/obar` loads/applies the layout and writes
+it through the existing sequencer. The panel is a right-click card anchored at
+the click: 460 px wide, 12 px column inset, three 140 px columns with 8 px gaps
+and 28 px rows, a quiet 11/400 column-label band with a 6 px breath and a 1 px horizontal
+divider only, the lanes kept apart by their 8 px gaps, a 22 px checkbox
+hit box with a 12 px mark, 12/600 labels and a 16 px grip; labels and rows only,
+with no title, action row, reset, done or footer. Press/release verifies a
+checkbox; a label or grip starts a drag after 200 ms or 4 px, highlights the
+target lane, draws a 2 px nearest-slot marker and autoscrolls one row per frame
+at the edge with no idle timer. Same-slot and cancelled drops write nothing, an
+empty lane shows `drop here`, and disabled rows keep their slot. Every
+settled toggle/drop applies the new order to every bar and writes once; opening,
+closing, cancelling and motion never write. All 15 ids are draggable; the
+workspaces renderer now draws in every section, while GitHub stays a schema-only
+row until 11.5 and visibly draws nothing (reported exception). Tests cover the
+panel, drag, reset, write and right-click gate, and `go test` plus the race run
+pass. The live gate measured 24,716 kB / 24.14 MB at 60 s, 0.32 % idle CPU,
+19 ticks, 2,267 context switches, 16 threads, an 11,963,976 B binary and a
+194.7 ms first frame; +0.8 MB RSS and +173 kB binary against the 0.3.0 ledger,
+with no timer. Screenshots and the final gate review remain.
 
 Follow `docs/decisions/0002-module-layout-editor.md`. Right-click on empty bar
 background opens the checkbox and three-column layout panel; drag rows between

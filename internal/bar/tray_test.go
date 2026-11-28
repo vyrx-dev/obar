@@ -84,7 +84,7 @@ func inkInRegion(canvas *render.Canvas, x0, x1 int32) bool {
 }
 
 func nixInkLeft(b *Bar) int32 {
-	left, _ := unpackBox(b.nixBox.Load())
+	left, _ := unpackBox(b.box(ModuleNix).Load())
 	return left + 6*b.scale
 }
 
@@ -193,7 +193,7 @@ func TestNormalTrayDrawsIconsOnlyBeforeNix(t *testing.T) {
 	if inkInRegion(canvas, right-16, right-4) {
 		t.Fatal("normal mode drew a chevron")
 	}
-	clockLeft, clockRight := unpackBox(b.clockBox.Load())
+	clockLeft, clockRight := unpackBox(b.box(ModuleClock).Load())
 	if clockRight != 1920 || clockLeft <= right {
 		t.Fatalf("clock = %d..%d, want it rightmost of the tray", clockLeft, clockRight)
 	}

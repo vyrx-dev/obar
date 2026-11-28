@@ -4,7 +4,7 @@ import "testing"
 
 func TestWiFiBoxAndPopupAnchor(t *testing.T) {
 	b := &Bar{scale: 1}
-	b.wifiBox.Store(packBox(1400, 1490))
+	b.box(ModuleWiFi).Store(packBox(1400, 1490))
 	if !b.WiFiContains(1400, 10) || !b.WiFiContains(1489, 27) {
 		t.Fatal("Wi-Fi hit box does not contain its own edges")
 	}
@@ -16,7 +16,7 @@ func TestWiFiBoxAndPopupAnchor(t *testing.T) {
 		t.Fatalf("WiFiPopupAnchor() = (%d, %d), want (1400, 90)", left, width)
 	}
 
-	b.wifiBox.Store(0)
+	b.box(ModuleWiFi).Store(0)
 	if left, width := b.WiFiPopupAnchor(); left != 0 || width != 0 {
 		t.Fatalf("empty WiFiPopupAnchor() = (%d, %d), want (0, 0)", left, width)
 	}
@@ -24,7 +24,7 @@ func TestWiFiBoxAndPopupAnchor(t *testing.T) {
 
 func TestClockBoxAndPopupAnchor(t *testing.T) {
 	b := &Bar{scale: 1}
-	b.clockBox.Store(packBox(1640, 1694))
+	b.box(ModuleClock).Store(packBox(1640, 1694))
 	if !b.ClockContains(1640, 10) || !b.ClockContains(1693, 27) {
 		t.Fatal("clock hit box does not contain its own edges")
 	}
@@ -42,7 +42,7 @@ func TestClockBoxAndPopupAnchor(t *testing.T) {
 		t.Fatal("the gap left of the clock is no longer draggable")
 	}
 
-	b.clockBox.Store(0)
+	b.box(ModuleClock).Store(0)
 	if left, width := b.ClockPopupAnchor(); left != 0 || width != 0 {
 		t.Fatalf("empty ClockPopupAnchor() = (%d, %d), want (0, 0)", left, width)
 	}
@@ -50,10 +50,10 @@ func TestClockBoxAndPopupAnchor(t *testing.T) {
 
 func TestDragAllowedOnlyOnEmptyBackground(t *testing.T) {
 	b := &Bar{scale: 1}
-	b.workspaceBox.Store(packBox(0, 50))
-	b.mediaBox.Store(packBox(700, 1000))
+	b.box(ModuleWorkspaces).Store(packBox(0, 50))
+	b.box(ModuleMedia).Store(packBox(700, 1000))
 	b.moduleBox.Store(packBox(1400, 1920))
-	b.batteryBox.Store(packBox(1814, 1869))
+	b.box(ModuleBattery).Store(packBox(1814, 1869))
 
 	tests := []struct {
 		name string

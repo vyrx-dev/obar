@@ -41,14 +41,14 @@ func drawModuleBoxes(t *testing.T, textIDs []string) map[string]int32 {
 	b.draw(pixels, width, height, width*4, 1)
 
 	boxes := map[string]int64{
-		"nix":     b.nixBox.Load(),
-		"cpu":     b.cpuBox.Load(),
-		"memory":  b.memoryBox.Load(),
-		"disk":    b.diskBox.Load(),
-		"ai":      b.aiBox.Load(),
-		"wifi":    b.wifiBox.Load(),
-		"volume":  b.volumeBox.Load(),
-		"battery": b.batteryBox.Load(),
+		"nix":     b.box(ModuleNix).Load(),
+		"cpu":     b.box(ModuleCPU).Load(),
+		"memory":  b.box(ModuleMemory).Load(),
+		"disk":    b.box(ModuleDisk).Load(),
+		"ai":      b.box(ModuleAI).Load(),
+		"wifi":    b.box(ModuleWiFi).Load(),
+		"volume":  b.box(ModuleVolume).Load(),
+		"battery": b.box(ModuleBattery).Load(),
 	}
 	widths := make(map[string]int32, len(boxes))
 	for name, packed := range boxes {

@@ -208,8 +208,8 @@ func bluetoothFailureMessage(verb string) string {
 
 // onlyDismissedCard reports whether an empty-background press only closed an
 // open card. Such a press is consumed so it cannot also arm a bar drag.
-func onlyDismissedCard(battery, wifi, tray, volume, media, bluetooth, calendar, ai bool) bool {
-	return battery || wifi || tray || volume || media || bluetooth || calendar || ai
+func onlyDismissedCard(battery, wifi, tray, volume, media, bluetooth, calendar, ai, layout bool) bool {
+	return battery || wifi || tray || volume || media || bluetooth || calendar || ai || layout
 }
 
 // trayMenuRows maps one dbusmenu level onto generic rows. nested adds the
@@ -325,6 +325,11 @@ func main() {
 	textSaves := newTextSaveSequencer(settings.SaveTextModules, func(err error) {
 		log.Printf("obar: text module setting: %v", err)
 	})
+	layoutSaves := newLayoutSaveSequencer(settings.SaveModules, func(err error) {
+		log.Printf("obar: layout setting: %v", err)
+	})
+	layoutModules := settings.DefaultModules()
+	barLayout := bar.LayoutFromModules(layoutModules)
 	if values, err := settings.Load(); err != nil {
 		log.Printf("obar: settings: %v", err)
 	} else {
@@ -332,6 +337,8 @@ func main() {
 			mediaClient.Select(values.MediaPlayer)
 		}
 		textState = newTextModuleState(values.TextModules)
+		layoutModules = values.Modules
+		barLayout = bar.LayoutFromModules(layoutModules)
 	}
 	trayClient := tray.New(*trayShowPassive)
 	defer trayClient.Close()
@@ -363,6 +370,7 @@ func main() {
 	mediaMenus := make(map[*bar.Bar]*menu.Menu)
 	calendarMenus := make(map[*bar.Bar]*menu.Menu)
 	aiMenus := make(map[*bar.Bar]*menu.Menu)
+	layoutMenus := make(map[*bar.Bar]*menu.Menu)
 
 	// The toggle updates every output immediately and persists off the dispatch
 	// path. A failed write keeps the in-memory state and logs once.
@@ -565,6 +573,8 @@ func main() {
 	var aiLastAttempt time.Time
 	var aiPanelOrder []string
 	var systemTicks int
+
+	var layoutMenu *menu.Menu
 	type aiUsageResult struct {
 		report aiusage.Report
 		err    error
@@ -643,6 +653,13 @@ func main() {
 	closeAIMenu := func() {
 		m := aiMenu
 		aiMenu, aiMenuBar = nil, nil
+		if m != nil {
+			m.Close()
+		}
+	}
+	closeLayoutMenu := func() {
+		m := layoutMenu
+		layoutMenu = nil
 		if m != nil {
 			m.Close()
 		}
@@ -751,6 +768,70 @@ func main() {
 		closeMediaMenu()
 		closeCalendarMenu()
 		closeAIMenu()
+		closeLayoutMenu()
+	}
+	// applyLayoutModules gives every output the same new order and refreshes
+	// the open editor rows. The caller writes the file once, off the dispatch.
+	applyLayoutModules := func(modules []settings.Module, entries []menu.LayoutEntry) {
+		layoutModules = modules
+		barLayout = bar.LayoutFromModules(modules)
+		targets := make([]layoutTarget, 0, len(bars))
+		for _, b := range bars {
+			targets = append(targets, b)
+		}
+		applyLayoutToTargets(barLayout, targets)
+		if layoutMenu != nil && layoutMenu.IsOpen() {
+			layoutMenu.SetLayoutEntries(entries)
+		}
+	}
+	settleLayoutNow := func(entries []menu.LayoutEntry) {
+		modules, changed := settleLayoutEntries(entries, layoutModules,
+			func(modules []settings.Module) { applyLayoutModules(modules, entries) },
+			func(modules []settings.Module) { layoutSaves.persist(modules) })
+		if changed {
+			layoutModules = modules
+		} else if layoutMenu != nil && layoutMenu.IsOpen() {
+			// A settled order identical to the current one writes nothing but
+			// still refreshes the open rows, so a coalesced pending change
+			// cannot leave the panel showing an older state.
+			layoutMenu.SetLayoutEntries(entries)
+		}
+	}
+	// The editor runs on the pointer dispatch; the settled change crosses to
+	// the main loop like every other card action so only the main goroutine
+	// touches the shared layout and bar set. The input path never blocks: one
+	// pending change is replaced by the newer settled order, and the main loop
+	// always applies and writes the last one.
+	layoutChanges := make(chan layoutChange, 1)
+	settleLayout := func(entries []menu.LayoutEntry) {
+		sendLatestLayout(layoutChanges, layoutChange{entries: entries})
+	}
+	openLayoutMenu := func(b *bar.Bar, x int32) {
+		if bars[b.Output()] != b {
+			return
+		}
+		closeMenus()
+		m := layoutMenus[b]
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, nil,
+				func() {
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.LayoutMenuWidth)
+			m.SetMaxHeight(theme.LayoutMenuMaxHeight)
+			m.SetBarInset(theme.MenuBarSideInset)
+			layoutMenus[b] = m
+		}
+		entries := layoutEntriesFromModules(layoutModules)
+		if err := m.OpenLayoutPanel(x, 0, entries, settleLayout); err != nil {
+			log.Printf("obar: layout editor: %v", err)
+			m.Close()
+			return
+		}
+		layoutMenu = m
 	}
 	startWiFiSession := func() {
 		stopWiFiSession()
@@ -1612,6 +1693,16 @@ func main() {
 			m.Destroy()
 		}
 	}
+	destroyBarLayoutMenu := func(b *bar.Bar) {
+		m := layoutMenus[b]
+		delete(layoutMenus, b)
+		if layoutMenu == m {
+			layoutMenu = nil
+		}
+		if m != nil {
+			m.Destroy()
+		}
+	}
 	openBatteryMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
 			return
@@ -1819,6 +1910,7 @@ func main() {
 			return fmt.Errorf("bar for output %q: %w", info.DisplayName, err)
 		}
 		b.SetTextModules(textState.list())
+		b.SetLayout(barLayout)
 		b.SetTrayDrawer(trayDrawer)
 		surface := b.LayerSurface().Surface()
 		if pointer != nil {
@@ -1927,6 +2019,7 @@ func main() {
 		destroyBarMediaMenu(b)
 		destroyBarCalendarMenu(b)
 		destroyBarAIMenu(b)
+		destroyBarLayoutMenu(b)
 		if pointer != nil {
 			pointer.Forget(b.LayerSurface().Surface())
 		}
@@ -2212,6 +2305,11 @@ func main() {
 			if aiMenu != nil && !aiMenu.IsOpen() {
 				aiMenu, aiMenuBar = nil, nil
 			}
+			if layoutMenu != nil && !layoutMenu.IsOpen() {
+				layoutMenu = nil
+			}
+		case change := <-layoutChanges:
+			settleLayoutNow(change.entries)
 		case result := <-aiUsageResults:
 			aiUsageInFlight = false
 			if result.err != nil {
@@ -2501,6 +2599,10 @@ func main() {
 						handleCalendarClick(event.bar)
 					}
 				default:
+					if layoutEditorPress(event.button, event.bar.DragAllowed(event.x, event.y)) {
+						openLayoutMenu(event.bar, event.x)
+						continue
+					}
 					if event.button == wl.BtnLeft {
 						// A press that closes an open menu is consumed: the
 						// next press-hold can start a drag.
@@ -2512,7 +2614,8 @@ func main() {
 							mediaMenu != nil && mediaMenu.IsOpen(),
 							bluetoothMenu != nil && bluetoothMenu.IsOpen(),
 							calendarMenu != nil && calendarMenu.IsOpen(),
-							aiMenu != nil && aiMenu.IsOpen())
+							aiMenu != nil && aiMenu.IsOpen(),
+							layoutMenu != nil && layoutMenu.IsOpen())
 						closeMenus()
 						if !menuWasOpen && event.bar.DragAllowed(event.x, event.y) {
 							drag.Press(event.bar, event.x, event.y, event.pressID)
@@ -2546,6 +2649,7 @@ func main() {
 						destroyBarMediaMenu(other)
 						destroyBarCalendarMenu(other)
 						destroyBarAIMenu(other)
+						destroyBarLayoutMenu(other)
 						other.SetPlacement(barPlacement)
 					}
 				}
