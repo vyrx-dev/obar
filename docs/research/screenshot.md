@@ -34,24 +34,32 @@ stack decision avoids.
 
 ## How Noctalia does it
 
-Source: the pinned Nix store tree for 5.6.0
-(`/nix/store/1dqphfmr12bxyavn28mvdg2dv8q3m319-source/noctalia/src/capture/`).
+Source: the latest checkout at `87c63f1cc` (`src/capture/`), 83 commits past
+the `v5.6.0` tag, which is the installed release build.
 
 - C++23, no Qt and no Quickshell. Development license MIT.
-- `src/capture/` is ~10.7k LOC (`find ... | xargs wc -l`): 10,674 lines over the
-  capture and overlay files.
-  - `screenshot_service.cpp` 2,352 lines - orchestration, targets, save/copy.
-  - `annotation_overlay.cpp` 3,626 lines - the annotate UI and tool state.
-  - `screenshot_region_overlay.cpp` 1,381 lines - region drag plus badge.
-  - `annotation_document.cpp` 476 + `annotation_raster.cpp` 810 = the document
+- `src/capture/` is ~11.8k LOC (15 `.cpp`, 17 `.h`): 11,785 `.cpp` lines,
+  13,278 with headers.
+  - `screenshot_service.cpp` 2,520 lines - orchestration, targets, save/copy.
+  - `annotation_overlay.cpp` 3,610 lines - the annotate UI and tool state.
+  - `screenshot_region_overlay.cpp` 1,326 lines - region drag plus badge.
+  - `color_picker_overlay.cpp` 883 lines - screen colour picker (IPC
+    `color-pick`, copies the hex value); optional for the port.
+  - `annotation_document.cpp` 472 + `annotation_raster.cpp` 811 = the document
     model and rasteriser (the rest is small helpers: screencopy, cursor
     capture, backdrop, image, thumbnails).
+  - `screenshot_region_gesture.cpp` 140 + `screenshot_geometry.h` 67 - drag
+    geometry and the Space move/resize modifier for a selected region.
+- Annotation tools are still the same 12: move, brush, highlighter, line,
+  arrow, rectangle, circle, text, numbering, blur, eraser, crop.
 - Capture: `zwlr_screencopy_manager_v1` (protocol XML vendored under
   `protocols/wlr-screencopy-unstable-v1.xml`) with an `ext_image_copy_capture`
   path also present in `src/shell/wayland/capture_globals.cpp`.
 - Drawing: cairo for the annotation raster and overlay geometry, Pango for text;
   optional `libwebp` and `libjxl` encoders, `stb_image_write` for PNG.
-- Copyright header: MIT, `(c) 2026 noctalia-dev`.
+- Licence: root MIT (`(c) 2026 noctalia-dev`), no per-file headers.
+- CLI flags are unchanged: `screenshot-fullscreen`, `screenshot-region`,
+  `screenshot-annotate`, and the newer `color-pick` is an extra command.
 
 **Not separable.** The capture code does not stand alone: it is wired into
 Noctalia's `WaylandConnection`, `RenderContext`, `PanelManager` and its
@@ -93,7 +101,8 @@ port is of behaviour and structure, not a lift-and-paste.
 2. One overlay layer surface per output, keyboard-exclusive, empty input region
    until the overlay is ready; frozen frame drawn as the base image.
 3. Region selection: drag a rectangle, badge with the size, confirm on release
-   or Enter, cancel on Escape or right click.
+   or Enter, cancel on Escape or right click; Space toggles move/resize on a
+   selected region (optional for v1).
 4. Toolbar and annotation primitives: move, brush, highlighter, line, arrow,
    rectangle, circle, text, numbering, blur, eraser, crop.
 5. Undo (stroke/document stack).
@@ -101,9 +110,12 @@ port is of behaviour and structure, not a lift-and-paste.
 7. `--screenshot [region|output|all|annotate]` parsed in `cmd/obar/main.go`
    before the bar starts; `region` opens the selector, `output`/`all` capture
    directly, `annotate` captures then opens the overlay.
+8. Optional: a `--color-pick` mode that samples one pixel and copies its hex,
+   matching Noctalia's `color-pick` IPC command.
 
 Rough size: **2-3k LOC**, split across the capture binding, the overlay, the
-document model and the toolbar. Most of the risk is not in the drawing.
+document model and the toolbar; the colour picker is optional and adds little.
+Most of the risk is not in the drawing.
 
 ## Risks
 
