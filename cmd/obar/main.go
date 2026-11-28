@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,6 +38,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/system"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/tray"
+	"github.com/vyrx-dev/obar/internal/wallpaper"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
@@ -208,8 +210,8 @@ func bluetoothFailureMessage(verb string) string {
 
 // onlyDismissedCard reports whether an empty-background press only closed an
 // open card. Such a press is consumed so it cannot also arm a bar drag.
-func onlyDismissedCard(battery, wifi, tray, volume, media, bluetooth, calendar, ai, layout bool) bool {
-	return battery || wifi || tray || volume || media || bluetooth || calendar || ai || layout
+func onlyDismissedCard(battery, wifi, tray, volume, media, bluetooth, calendar, ai, layout, wallpaperPicker bool) bool {
+	return battery || wifi || tray || volume || media || bluetooth || calendar || ai || layout || wallpaperPicker
 }
 
 // trayMenuRows maps one dbusmenu level onto generic rows. nested adds the
@@ -268,6 +270,8 @@ func main() {
 	position := flag.String("position", "bottom", "screen edge for the bar: bottom or top")
 	margin := flag.Int("margin", 0, "gap in logical pixels another bar leaves between obar and its screen edge")
 	trayShowPassive := flag.Bool("tray-show-passive", false, "show tray items whose StatusNotifierItem status is Passive")
+	var wallpaperDirFlags wallpaperDirs
+	flag.Var(&wallpaperDirFlags, "wallpaper-dir", "directory to scan for wallpapers (repeatable; replaces the XDG list)")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("obar", version)
@@ -342,6 +346,14 @@ func main() {
 	}
 	trayClient := tray.New(*trayShowPassive)
 	defer trayClient.Close()
+	wallpaperRoots := wallpaper.Resolve(wallpaperDirFlags)
+	wallpaperCache := wallpaper.NewCache()
+	wallpaperManager := wallpaper.NewManager()
+	defer wallpaperManager.Close()
+	previewTool := wallpaper.NewPreviewTool()
+	if previewTool == nil {
+		log.Printf("obar: wallpaper: magick/convert unavailable; only sources up to 8 MP are previewed in-process")
+	}
 
 	pointer, err := wl.NewPointer(client)
 	if err != nil {
@@ -371,6 +383,7 @@ func main() {
 	calendarMenus := make(map[*bar.Bar]*menu.Menu)
 	aiMenus := make(map[*bar.Bar]*menu.Menu)
 	layoutMenus := make(map[*bar.Bar]*menu.Menu)
+	wallpaperMenus := make(map[*bar.Bar]*menu.Menu)
 
 	// The toggle updates every output immediately and persists off the dispatch
 	// path. A failed write keeps the in-memory state and logs once.
@@ -474,6 +487,12 @@ func main() {
 		err     error
 	}
 	mediaSeekResults := make(chan mediaSeekResult, 4)
+	wallpaperScans := make(chan wallpaperScanResult, 8)
+	wallpaperThumbs := make(chan wallpaperThumbResult, 32)
+	wallpaperApplies := make(chan wallpaperApplyResult, 4)
+	wallpaperWorker := newWallpaperPreviewWorker(func(ctx context.Context, need menu.WallpaperNeed) (*image.NRGBA, error) {
+		return decodeWallpaperThumbnail(ctx, wallpaperCache, previewTool, need)
+	}, wallpaperThumbs)
 	type promptSubmit struct {
 		menu     *menu.Menu
 		token    uint64
@@ -575,6 +594,17 @@ func main() {
 	var systemTicks int
 
 	var layoutMenu *menu.Menu
+
+	var wallpaperMenu *menu.Menu
+	var wallpaperMenuBar *bar.Bar
+	var wallpaperGeneration uint64
+	var wallpaperFiles []wallpaper.File
+	var wallpaperScanCancel context.CancelFunc
+	var wallpaperScanFailureOnce sync.Once
+	var wallpaperSkipOnce sync.Once
+	var wallpaperApplyFailureOnce sync.Once
+	var wallpaperThumbFailureOnce sync.Once
+	wallpaperApplyGate := newWallpaperApplyGate()
 	type aiUsageResult struct {
 		report aiusage.Report
 		err    error
@@ -664,6 +694,120 @@ func main() {
 			m.Close()
 		}
 	}
+	// forward-declared so the picker opener and the shared close path can refer
+	// to each other without moving either above the menu maps.
+	var closeMenus func()
+	closeWallpaperMenu := func() {
+		m := wallpaperMenu
+		bar := wallpaperMenuBar
+		wallpaperMenu, wallpaperMenuBar = nil, nil
+		wallpaperGeneration++
+		wallpaperWorker.setGeneration(wallpaperGeneration)
+		if wallpaperScanCancel != nil {
+			wallpaperScanCancel()
+			wallpaperScanCancel = nil
+		}
+		wallpaperFiles = nil
+		wallpaperCache.ClearMemory()
+		if bar != nil {
+			delete(wallpaperMenus, bar)
+		}
+		if m != nil {
+			// The picker is not reused: destroying the surfaces here is what
+			// keeps a closed picker at zero buffers and zero preview memory.
+			m.Destroy()
+			// Drop results already queued for the closed generation.
+		drain:
+			for {
+				select {
+				case <-wallpaperThumbs:
+				case <-wallpaperScans:
+				default:
+					break drain
+				}
+			}
+			debug.FreeOSMemory()
+		}
+	}
+	// openWallpaperMenu opens one picker on the clicked output, resolves the
+	// scan lazily and keeps the bar up when the directory or a preview fails.
+	openWallpaperMenu := func(b *bar.Bar, x int32) {
+		if bars[b.Output()] != b {
+			return
+		}
+		closeMenus()
+		wallpaperGeneration++
+		generation := wallpaperGeneration
+		wallpaperWorker.setGeneration(generation)
+		wallpaperFiles = nil
+		m := wallpaperMenus[b]
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, nil,
+				func() {
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetMaxHeight(theme.MenuMaxCardHeight)
+			m.SetCentered(true)
+			wallpaperMenus[b] = m
+		}
+		onApply := func(path string) {
+			outputs := make([]string, 0, len(bars))
+			for _, other := range bars {
+				if name := other.Output().Snapshot().DisplayName; name != "" {
+					outputs = append(outputs, name)
+				}
+			}
+			if len(outputs) == 0 {
+				m.SetWallpaperError("could not apply wallpaper")
+				wallpaperApplyFailureOnce.Do(func() {
+					log.Printf("obar: wallpaper: no output connector to apply to")
+				})
+				return
+			}
+			if !wallpaperApplyGate.begin() {
+				return
+			}
+			go applyWallpaper(wallpaperManager, generation, outputs, path, wallpaperApplies)
+		}
+		onVisible := func(needs []menu.WallpaperNeed) {
+			for _, need := range needs {
+				wallpaperWorker.request(generation, need)
+			}
+		}
+		if len(wallpaperRoots) == 0 {
+			err := m.OpenWallpaperPicker(x, 0, nil, "wallpaper directory missing", false, randomWallpaperIndex, onApply, onVisible)
+			if err != nil {
+				log.Printf("obar: wallpaper picker: %v", err)
+				m.Close()
+				return
+			}
+			wallpaperScanFailureOnce.Do(func() {
+				log.Printf("obar: wallpaper: no directory in the scan list")
+			})
+			wallpaperMenu, wallpaperMenuBar = m, b
+			return
+		}
+		err := m.OpenWallpaperPicker(x, 0, nil, "no wallpapers found", true, randomWallpaperIndex, onApply, onVisible)
+		if err != nil {
+			log.Printf("obar: wallpaper picker: %v", err)
+			m.Close()
+			return
+		}
+		wallpaperMenu, wallpaperMenuBar = m, b
+		ctx, cancel := context.WithCancel(context.Background())
+		wallpaperScanCancel = cancel
+		go scanWallpapers(ctx, wallpaperRoots, generation, func(result wallpaperScanResult) bool {
+			select {
+			case wallpaperScans <- result:
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		})
+	}
 	// stopBluetoothAgent unregisters the card-scoped agent and stops the two
 	// forwarding goroutines. A nil agent or channel is a no-op.
 	stopBluetoothAgent := func() {
@@ -752,7 +896,7 @@ func main() {
 			m.Close()
 		}
 	}
-	closeMenus := func() {
+	closeMenus = func() {
 		menuEpoch.Add(1)
 		// A card opened while a power-profile read is in flight cancels that
 		// read, so a late result cannot open a second battery card.
@@ -769,6 +913,7 @@ func main() {
 		closeCalendarMenu()
 		closeAIMenu()
 		closeLayoutMenu()
+		closeWallpaperMenu()
 	}
 	// applyLayoutModules gives every output the same new order and refreshes
 	// the open editor rows. The caller writes the file once, off the dispatch.
@@ -1703,6 +1848,25 @@ func main() {
 			m.Destroy()
 		}
 	}
+	destroyBarWallpaperMenu := func(b *bar.Bar) {
+		m := wallpaperMenus[b]
+		delete(wallpaperMenus, b)
+		if wallpaperMenu == m {
+			wallpaperMenu, wallpaperMenuBar = nil, nil
+			wallpaperGeneration++
+			wallpaperWorker.setGeneration(wallpaperGeneration)
+			if wallpaperScanCancel != nil {
+				wallpaperScanCancel()
+				wallpaperScanCancel = nil
+			}
+			wallpaperFiles = nil
+			wallpaperCache.ClearMemory()
+		}
+		if m != nil {
+			m.Destroy()
+			debug.FreeOSMemory()
+		}
+	}
 	openBatteryMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
 			return
@@ -1851,6 +2015,11 @@ func main() {
 		} else {
 			log.Printf("obar: media album font: %v (using 12 px)", err)
 		}
+		if smallBold, err := render.LoadFace(theme.ModuleFontPattern, float64(11*scale)); err == nil {
+			faces.SmallBold = smallBold
+		} else {
+			log.Printf("obar: wallpaper filename font: %v (using 12 px)", err)
+		}
 		if tiny, err := render.LoadFace(theme.WorkspaceFontPattern, float64(10*scale)); err == nil {
 			faces.Tiny = tiny
 		} else {
@@ -1991,6 +2160,7 @@ func main() {
 		destroyBarCalendarMenu(b)
 		destroyBarAIMenu(b)
 		destroyBarLayoutMenu(b)
+		destroyBarWallpaperMenu(b)
 		if pointer != nil {
 			pointer.Forget(b.LayerSurface().Surface())
 		}
@@ -2014,6 +2184,7 @@ func main() {
 		bluetoothClient.Close()
 		mediaClient.Close()
 		trayClient.Close()
+		wallpaperManager.Close()
 	}
 	exitWithError := func(err error) {
 		log.Printf("obar: %v", err)
@@ -2279,8 +2450,66 @@ func main() {
 			if layoutMenu != nil && !layoutMenu.IsOpen() {
 				layoutMenu = nil
 			}
+			if wallpaperMenu != nil && !wallpaperMenu.IsOpen() {
+				closeWallpaperMenu()
+			}
 		case change := <-layoutChanges:
 			settleLayoutNow(change.entries)
+		case result := <-wallpaperScans:
+			if result.generation != wallpaperGeneration || wallpaperMenu == nil || !wallpaperMenu.IsOpen() {
+				continue
+			}
+			if len(result.files) > 0 {
+				wallpaperFiles = append(wallpaperFiles, result.files...)
+			}
+			if !result.done {
+				continue
+			}
+			// Publish the completed list in one step so the initial random
+			// centre is uniform over every file, not just the first page.
+			if len(wallpaperFiles) > 0 {
+				wallpaperMenu.AddWallpaperCards(wallpaperMenuCards(wallpaperFiles))
+			}
+			wallpaperScanCancel = nil
+			wallpaperMenu.SetWallpaperScanning(false)
+			if result.skipped > 0 {
+				wallpaperSkipOnce.Do(func() {
+					log.Printf("obar: wallpaper scan skipped %d files (unreadable or over 24 MP)", result.skipped)
+				})
+			}
+			if result.err != nil {
+				wallpaperScanFailureOnce.Do(func() {
+					log.Printf("obar: wallpaper scan: %v", result.err)
+				})
+				if len(wallpaperFiles) == 0 {
+					wallpaperMenu.SetWallpaperEmpty("wallpaper directory missing")
+				}
+			}
+		case result := <-wallpaperThumbs:
+			if result.generation != wallpaperGeneration || wallpaperMenu == nil || !wallpaperMenu.IsOpen() {
+				continue
+			}
+			if result.err != nil {
+				wallpaperThumbFailureOnce.Do(func() {
+					log.Printf("obar: wallpaper preview: %v", result.err)
+				})
+				continue
+			}
+			wallpaperMenu.SetWallpaperThumbnail(result.need.Path, result.need.Width, result.need.Height, result.image)
+		case result := <-wallpaperApplies:
+			wallpaperApplyGate.finish()
+			if result.err != nil {
+				if result.generation == wallpaperGeneration && wallpaperMenu != nil && wallpaperMenu.IsOpen() {
+					wallpaperMenu.SetWallpaperError("could not apply wallpaper")
+				}
+				wallpaperApplyFailureOnce.Do(func() {
+					log.Printf("obar: wallpaper %v: %v", result.outputs, result.err)
+				})
+				continue
+			}
+			if result.generation == wallpaperGeneration && wallpaperMenu != nil && wallpaperMenu.IsOpen() {
+				closeWallpaperMenu()
+			}
 		case result := <-aiUsageResults:
 			aiUsageInFlight = false
 			if result.err != nil {
@@ -2583,6 +2812,14 @@ func main() {
 						openLayoutMenu(event.bar, event.x)
 						continue
 					}
+					if wallpaperPickerPress(event.button, event.bar.DragAllowed(event.x, event.y)) {
+						if wallpaperMenu != nil && wallpaperMenuBar == event.bar && wallpaperMenu.IsOpen() {
+							closeWallpaperMenu()
+						} else {
+							openWallpaperMenu(event.bar, event.x)
+						}
+						continue
+					}
 					if event.button == wl.BtnLeft {
 						// A press that closes an open menu is consumed: the
 						// next press-hold can start a drag.
@@ -2595,7 +2832,8 @@ func main() {
 							bluetoothMenu != nil && bluetoothMenu.IsOpen(),
 							calendarMenu != nil && calendarMenu.IsOpen(),
 							aiMenu != nil && aiMenu.IsOpen(),
-							layoutMenu != nil && layoutMenu.IsOpen())
+							layoutMenu != nil && layoutMenu.IsOpen(),
+							wallpaperMenu != nil && wallpaperMenu.IsOpen())
 						closeMenus()
 						if !menuWasOpen && event.bar.DragAllowed(event.x, event.y) {
 							drag.Press(event.bar, event.x, event.y, event.pressID)
@@ -2630,6 +2868,7 @@ func main() {
 						destroyBarCalendarMenu(other)
 						destroyBarAIMenu(other)
 						destroyBarLayoutMenu(other)
+						destroyBarWallpaperMenu(other)
 						other.SetPlacement(barPlacement)
 					}
 				}

@@ -11,7 +11,7 @@ Grouped by what obar needs them for. `[optional]` means the bar still starts and
 
 The repo's `flake.nix` provides all of these: build and test inside `nix develop`. On another distribution install the development packages for the same libraries (`freetype`, `fontconfig`, `wayland`, `wayland-protocols`, `wlr-protocols`, `pkg-config`, `gcc`).
 
-`x/image/webp` and `x/image/bmp` are Go modules used by the planned Phase 12 wallpaper thumbnails, not runtime services: they are compiled into the binary and need no package, daemon or external tool at run time. `x/image/draw` is used now by the media card's cover thumbnails and by the Phase 12 wallpaper previews.
+`x/image/webp`, `x/image/bmp`, `x/image/tiff` and `x/image/draw` are Go modules used by the wallpaper previews and the media cover art, not runtime services: they are compiled into the binary and need no package, daemon or external tool at run time. The wallpaper picker's optional `magick`/`convert` child is covered under runtime dependencies.
 
 `github.com/srwiley/oksvg` and `github.com/srwiley/rasterx` (both MIT) are bundled Go modules for the Phase 9 tray's SVG icons. They are compiled into the binary and pull `golang.org/x/net` and `golang.org/x/text` in indirectly. No external SVG rasteriser (`rsvg-convert`, `resvg`, `gdk-pixbuf`) is needed or used: KDE Connect ships an SVG-only icon, and oksvg handles that subset. A tray item that supplies a pixmap or a PNG never touches this path.
 
@@ -30,6 +30,8 @@ The repo's `flake.nix` provides all of these: build and test inside `nix develop
 The planned Phase 10.12 brightness and volume OSD adds no runtime dependency to this list. It reads `/sys/class/backlight/*/actual_brightness` directly and waits on it with `poll(2)` through `golang.org/x/sys/unix`, and it takes volume from the existing `pactl`/`wpctl` path. It needs no root, udev rule, daemon, subprocess or DDC library.
 
 Nix packages: `upower`, `networkmanager`, `pipewire`, `wireplumber`, `power-profiles-daemon`.
+
+Optional: ImageMagick 7 (`magick`) or 6 (`convert`) for wallpaper previews. With either installed the full-size decode runs in that child and the bar only decodes a 204×115 JPEG; without it the picker still works for sources up to 8 MP and skips larger files. swaybg is optional and only needed to apply a wallpaper; without it the card shows an error row.
 
 ## Fonts
 

@@ -134,6 +134,7 @@ func (m *Menu) OpenLayoutPanel(moduleLeft, moduleWidth int32, entries []LayoutEn
 	m.stopLayoutInteractionLocked()
 	m.layout = state
 	m.calendar = nil
+	m.wallpaper = nil
 	m.cardWidth = theme.LayoutMenuWidth
 	return m.openLocked(moduleLeft, moduleWidth, Header{}, nil)
 }

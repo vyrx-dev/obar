@@ -18,6 +18,8 @@ const (
 	KeyBackspace uint32 = 14
 	KeyEnter     uint32 = 28
 	KeyPageUp    uint32 = 104
+	KeyLeft      uint32 = 105
+	KeyRight     uint32 = 106
 	KeyPageDown  uint32 = 109
 )
 

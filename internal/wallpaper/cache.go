@@ -1,0 +1,253 @@
+package wallpaper
+
+import (
+	"bytes"
+	"container/list"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"image"
+	"image/jpeg"
+	"log"
+	"os"
+	"path/filepath"
+	"sync"
+)
+
+// cacheCapacity bounds the decoded RGBA previews kept in memory. A picker page
+// holds five 204×115 previews; twelve leaves room while the row moves. The
+// disk JPEG cache is unbounded.
+const cacheCapacity = 12
+
+// Cache renders thumbnails once per source and size. The on-disk copy is a q80
+// JPEG keyed by path, mtime, size and requested dimensions; a cache that cannot
+// be written degrades to in-memory previews. The in-memory set is an LRU.
+type Cache struct {
+	mu          sync.Mutex
+	dir         string
+	memory      map[string]*list.Element
+	order       *list.List
+	writeFailed bool
+	logOnce     sync.Once
+	logf        func(string, ...any)
+}
+
+type cacheEntry struct {
+	key   string
+	image *image.RGBA
+}
+
+// NewCache uses $XDG_CACHE_HOME/obar/wallpapers, or the platform cache
+// directory when XDG_CACHE_HOME is unset.
+func NewCache() *Cache {
+	base := os.Getenv("XDG_CACHE_HOME")
+	if base == "" {
+		if dir, err := os.UserCacheDir(); err == nil {
+			base = dir
+		}
+	}
+	if base == "" {
+		return NewCacheAt("")
+	}
+	return NewCacheAt(filepath.Join(base, "obar", "wallpapers"))
+}
+
+// NewCacheAt is the test seam and the explicit-directory form.
+func NewCacheAt(dir string) *Cache {
+	return &Cache{
+		dir:    dir,
+		memory: make(map[string]*list.Element),
+		order:  list.New(),
+		logf:   log.Printf,
+	}
+}
+
+// ClearMemory drops every decoded preview while leaving the disk cache alone.
+// The closed picker calls it so its thumbnails return promptly.
+func (c *Cache) ClearMemory() {
+	c.mu.Lock()
+	c.memory = make(map[string]*list.Element)
+	c.order = list.New()
+	c.mu.Unlock()
+}
+
+// Thumbnail returns a cached preview, rendering it on a miss with the Go
+// in-process decoder. The picker uses Preview instead so the bar never holds a
+// full-size source image.
+func (c *Cache) Thumbnail(path string, width, height int) (*image.RGBA, error) {
+	return c.cached(path, width, height, func(abs string) (*image.RGBA, error) {
+		return Thumbnail(abs, width, height)
+	})
+}
+
+// Preview returns a cached preview, using the external tool on a miss when it
+// is available. Without a tool only sources under FallbackMaxPixels are decoded
+// in-process; larger ones return ErrSourceTooLarge.
+func (c *Cache) Preview(ctx context.Context, path string, width, height int, tool *PreviewTool) (*image.RGBA, error) {
+	return c.cached(path, width, height, func(abs string) (*image.RGBA, error) {
+		if tool != nil {
+			return tool.Render(ctx, abs, width, height)
+		}
+		file, err := os.Open(abs)
+		if err != nil {
+			return nil, err
+		}
+		config, _, err := image.DecodeConfig(file)
+		file.Close()
+		if err != nil {
+			return nil, err
+		}
+		if int64(config.Width)*int64(config.Height) > FallbackMaxPixels {
+			return nil, ErrSourceTooLarge
+		}
+		return Thumbnail(abs, width, height)
+	})
+}
+
+// cached resolves the key and the memory/disk layers around one generator.
+func (c *Cache) cached(path string, width, height int, generate func(string) (*image.RGBA, error)) (*image.RGBA, error) {
+	if width <= 0 || height <= 0 {
+		return nil, errBadSize
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return nil, err
+	}
+	key := cacheKey(abs, info.ModTime().UnixNano(), info.Size(), width, height)
+
+	c.mu.Lock()
+	if element, ok := c.memory[key]; ok {
+		c.order.MoveToFront(element)
+		cached := element.Value.(*cacheEntry).image
+		c.mu.Unlock()
+		return cached, nil
+	}
+	dir := c.dir
+	enabled := dir != "" && !c.writeFailed
+	c.mu.Unlock()
+
+	if enabled {
+		if data, err := os.ReadFile(filepath.Join(dir, key+".jpg")); err == nil {
+			if decoded, err := jpeg.Decode(bytes.NewReader(data)); err == nil {
+				rgba, ok := decoded.(*image.RGBA)
+				if !ok {
+					rgba = toRGBA(decoded)
+				}
+				c.store(key, rgba)
+				return rgba, nil
+			}
+		}
+	}
+
+	thumb, err := generate(abs)
+	if err != nil {
+		return nil, err
+	}
+	c.store(key, thumb)
+	if enabled {
+		c.write(key, thumb)
+	}
+	return thumb, nil
+}
+
+func (c *Cache) store(key string, thumb *image.RGBA) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.memory == nil {
+		c.memory = make(map[string]*list.Element)
+	}
+	if c.order == nil {
+		c.order = list.New()
+	}
+	if element, ok := c.memory[key]; ok {
+		element.Value.(*cacheEntry).image = thumb
+		c.order.MoveToFront(element)
+		return
+	}
+	element := c.order.PushFront(&cacheEntry{key: key, image: thumb})
+	c.memory[key] = element
+	for c.order.Len() > cacheCapacity {
+		oldest := c.order.Back()
+		if oldest == nil {
+			break
+		}
+		c.order.Remove(oldest)
+		delete(c.memory, oldest.Value.(*cacheEntry).key)
+	}
+}
+
+func (c *Cache) write(key string, thumb *image.RGBA) {
+	var buffer bytes.Buffer
+	if err := jpeg.Encode(&buffer, thumb, &jpeg.Options{Quality: 80}); err != nil {
+		c.fail(err)
+		return
+	}
+	c.mu.Lock()
+	dir := c.dir
+	if c.writeFailed || dir == "" {
+		c.mu.Unlock()
+		return
+	}
+	c.mu.Unlock()
+
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		c.fail(err)
+		return
+	}
+	temp, err := os.CreateTemp(dir, key+"-*.tmp")
+	if err != nil {
+		c.fail(err)
+		return
+	}
+	tempName := temp.Name()
+	if _, err := temp.Write(buffer.Bytes()); err != nil {
+		temp.Close()
+		os.Remove(tempName)
+		c.fail(err)
+		return
+	}
+	if err := temp.Close(); err != nil {
+		os.Remove(tempName)
+		c.fail(err)
+		return
+	}
+	if err := os.Rename(tempName, filepath.Join(dir, key+".jpg")); err != nil {
+		os.Remove(tempName)
+		c.fail(err)
+		return
+	}
+}
+
+func (c *Cache) fail(err error) {
+	c.mu.Lock()
+	alreadyFailed := c.writeFailed
+	c.writeFailed = true
+	c.mu.Unlock()
+	if alreadyFailed {
+		return
+	}
+	c.logOnce.Do(func() {
+		c.logf("wallpaper: cache directory unwritable, keeping previews in memory: %v", err)
+	})
+}
+
+func cacheKey(path string, modTime, size int64, width, height int) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d|%dx%d", path, modTime, size, width, height)))
+	return hex.EncodeToString(sum[:16])
+}
+
+func toRGBA(source image.Image) *image.RGBA {
+	bounds := source.Bounds()
+	target := image.NewRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			target.Set(x-bounds.Min.X, y-bounds.Min.Y, source.At(x, y))
+		}
+	}
+	return target
+}
