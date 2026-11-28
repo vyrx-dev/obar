@@ -185,27 +185,43 @@ func TestMeterInlineLayout(t *testing.T) {
 	}
 }
 
-// TestMeterCriticalColours: a critical metric uses the soft critical text and
-// fill without changing the label.
+// TestPlainIconLabelOffset: a tight icon starts the label after the glyph's ink,
+// so an overhanging mark cannot touch it; every other row keeps the shared
+// icon column.
 func TestPlainIconLabelOffset(t *testing.T) {
 	m := meterTestMenu(t, nil, 460)
 	m.iconColumn = theme.MenuIconColumn
-	const glyphWidth = int32(12)
+	primary, err := render.LoadFace(theme.WorkspaceFontPattern, float64(theme.FontSize))
+	if err != nil {
+		t.Skipf("font unavailable: %v", err)
+	}
+	fallback, err := render.LoadFace(theme.NerdFontPattern, float64(theme.FontSize))
+	if err != nil {
+		t.Skipf("icon font unavailable: %v", err)
+	}
+	faces := &render.FaceSet{Primary: primary, Fallback: fallback}
+	const glyph = 'A'
+	width := int32(faces.MeasureString(string(glyph)))
+	if ink, ok := faces.InkRight(glyph); ok && int32(ink) > width {
+		width = int32(ink)
+	}
 
-	if got := m.plainIconLabelOffset(Item{}, glyphWidth, 1); got != 32 {
+	if got := m.plainIconLabelOffset(Item{}, faces, glyph, 1); got != 32 {
 		t.Fatalf("default icon label offset = %d, want the 22 px column + 10 px gap", got)
 	}
-	if got := m.plainIconLabelOffset(Item{TightIcon: true}, glyphWidth, 1); got != glyphWidth+6 {
-		t.Fatalf("tight icon label offset = %d, want the advance + 6 px", got)
+	if got := m.plainIconLabelOffset(Item{TightIcon: true}, faces, glyph, 1); got != width+6 {
+		t.Fatalf("tight icon label offset = %d, want the ink right + 6 px", got)
 	}
-	if got := m.plainIconLabelOffset(Item{TightIcon: true}, glyphWidth, 2); got != glyphWidth+12 {
-		t.Fatalf("scaled tight icon label offset = %d, want %d", got, glyphWidth+12)
+	if got := m.plainIconLabelOffset(Item{TightIcon: true}, faces, glyph, 2); got != width+12 {
+		t.Fatalf("scaled tight icon label offset = %d, want %d", got, width+12)
 	}
-	if got := m.plainIconLabelOffset(Item{TightIcon: true, LargeIcon: true}, glyphWidth, 1); got != 32 {
+	if got := m.plainIconLabelOffset(Item{TightIcon: true, LargeIcon: true}, faces, glyph, 1); got != 32 {
 		t.Fatalf("large icon label offset = %d, want the shared column", got)
 	}
 }
 
+// TestMeterCriticalColours: a critical metric uses the soft critical text and
+// fill without changing the label.
 func TestMeterCriticalColours(t *testing.T) {
 	m := meterTestMenu(t, []Item{{
 		ID:             "usage",

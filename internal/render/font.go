@@ -306,6 +306,17 @@ func (s *FaceSet) HasIcon(r rune) bool {
 	return g != nil && g.ok
 }
 
+// InkRight returns r's right ink edge relative to the pen origin in the face
+// order DrawString uses. It can exceed the advance when a glyph's ink overhangs
+// its advance, as some Nerd Font marks do.
+func (s *FaceSet) InkRight(r rune) (int, bool) {
+	g := s.Lookup(r)
+	if g == nil || !g.ok || g.mask == nil {
+		return 0, false
+	}
+	return g.bounds.Max.X, true
+}
+
 // IconBounds returns r's ink rectangle relative to the pen origin in the icon
 // face. A blank or absent glyph reports false.
 func (s *FaceSet) IconBounds(r rune) (image.Rectangle, bool) {
