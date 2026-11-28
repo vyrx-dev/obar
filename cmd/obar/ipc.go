@@ -190,29 +190,41 @@ func ipcDialMessage(err error) error {
 	return err
 }
 
-// sendWallpaperCommand asks the running bar for the picker and waits for its
-// acknowledgement.
-func sendWallpaperCommand(path string) error {
+// sendWallpaperCommand asks the running bar for the picker and returns its
+// acknowledgement line.
+func sendWallpaperCommand(path string) (string, error) {
 	conn, err := net.DialTimeout("unix", path, ipcClientTimeout)
 	if err != nil {
-		return ipcDialMessage(err)
+		return "", ipcDialMessage(err)
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(ipcReplyTimeout))
 
 	if _, err := io.WriteString(conn, string(ipcWallpaperCommand)+"\n"); err != nil {
-		return err
+		return "", err
 	}
 	line, err := bufio.NewReader(conn).ReadString('\n')
 	if err != nil {
-		return errors.New("no answer from the bar")
+		return "", errors.New("no answer from the bar")
 	}
 	reply := strings.TrimSpace(line)
 	if strings.HasPrefix(reply, "ok ") {
-		return nil
+		return reply, nil
 	}
 	if strings.HasPrefix(reply, "error ") {
-		return errors.New(strings.TrimPrefix(reply, "error "))
+		return "", errors.New(strings.TrimPrefix(reply, "error "))
 	}
-	return fmt.Errorf("unexpected reply %q", reply)
+	return "", fmt.Errorf("unexpected reply %q", reply)
+}
+
+// runWallpaperCommand is the CLI branch: the ack goes to stdout, failures to
+// stderr, and the return value is the process exit code.
+func runWallpaperCommand(path string, stdout, stderr io.Writer) int {
+	ack, err := sendWallpaperCommand(path)
+	if err != nil {
+		fmt.Fprintf(stderr, "obar: wallpaper: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, ack)
+	return 0
 }

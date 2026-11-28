@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"flag"
 	"net"
 	"os"
@@ -50,8 +51,15 @@ func TestWallpaperCommandWritesExactLineAndAcceptsAck(t *testing.T) {
 		conn.Write([]byte("ok wayland-1\n"))
 	}()
 
-	if err := sendWallpaperCommand(path); err != nil {
-		t.Fatalf("sendWallpaperCommand: %v", err)
+	var stdout, stderr bytes.Buffer
+	if code := runWallpaperCommand(path, &stdout, &stderr); code != 0 {
+		t.Fatalf("runWallpaperCommand exit = %d, stderr = %q", code, stderr.String())
+	}
+	if got, want := stdout.String(), "ok wayland-1\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty", stderr.String())
 	}
 	select {
 	case line := <-lines:
@@ -82,8 +90,8 @@ func TestListenIPCReplacesStaleSocket(t *testing.T) {
 		t.Fatal("listenIPC reported another owner for a stale socket")
 	}
 
-	if err := sendWallpaperCommand(path); err != nil {
-		t.Fatalf("sendWallpaperCommand: %v", err)
+	if ack, err := sendWallpaperCommand(path); err != nil || ack != "ok wayland-1" {
+		t.Fatalf("sendWallpaperCommand = %q, %v; want ok wayland-1", ack, err)
 	}
 	select {
 	case command := <-commands:
@@ -119,10 +127,17 @@ func TestListenIPCSkipsNonSocketFile(t *testing.T) {
 	}
 }
 
-func TestSendWallpaperCommandReportsMissingAndRefused(t *testing.T) {
+func TestRunWallpaperCommandReportsMissingAndRefused(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "obar-missing.sock")
-	if err := sendWallpaperCommand(missing); err == nil || !strings.Contains(err.Error(), "not running") {
-		t.Errorf("missing socket error = %v, want not running", err)
+	var stdout, stderr bytes.Buffer
+	if code := runWallpaperCommand(missing, &stdout, &stderr); code != 1 {
+		t.Errorf("missing socket exit = %d, want 1", code)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("missing socket stdout = %q, want empty", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "obar: wallpaper: not running") {
+		t.Errorf("missing socket stderr = %q, want not running", stderr.String())
 	}
 
 	path := filepath.Join(t.TempDir(), "obar-refused.sock")
@@ -132,8 +147,16 @@ func TestSendWallpaperCommandReportsMissingAndRefused(t *testing.T) {
 	}
 	listener.(*net.UnixListener).SetUnlinkOnClose(false)
 	listener.Close()
-	if err := sendWallpaperCommand(path); err == nil || !strings.Contains(err.Error(), "connection refused") {
-		t.Errorf("refused socket error = %v, want connection refused", err)
+	stdout.Reset()
+	stderr.Reset()
+	if code := runWallpaperCommand(path, &stdout, &stderr); code != 1 {
+		t.Errorf("refused socket exit = %d, want 1", code)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("refused socket stdout = %q, want empty", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "obar: wallpaper: connection refused") {
+		t.Errorf("refused socket stderr = %q, want connection refused", stderr.String())
 	}
 }
 

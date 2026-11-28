@@ -284,11 +284,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "obar: wallpaper: %v\n", err)
 			os.Exit(1)
 		}
-		if err := sendWallpaperCommand(path); err != nil {
-			fmt.Fprintf(os.Stderr, "obar: wallpaper: %v\n", err)
-			os.Exit(1)
-		}
-		return
+		os.Exit(runWallpaperCommand(path, os.Stdout, os.Stderr))
 	}
 	if *margin < 0 {
 		log.Fatalf("obar: -margin must not be negative, got %d", *margin)
