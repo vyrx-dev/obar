@@ -3,25 +3,24 @@
 Execution order for the remaining work, easiest and most useful first. The phase
 numbers stay as IDs, not as the order:
 
-1. 11 AI usage bar (next)
-2. 11.5 GitHub notifications (new)
-3. 10.12 OSD overlay
-4. 10.10 Remaining owner picks
-5. 12 Wallpaper picker
-6. 13 Module layout editor (must preserve `settings.textModules` and
-   `settings.aiProvider`)
-7. 15 Publish prep (only if the owner asks; now the last item)
+1. 11.5 GitHub notifications (next)
+2. 10.12 OSD overlay
+3. 10.10 Remaining owner picks
+4. 12 Wallpaper picker
+5. 13 Module layout editor (must preserve `settings.mediaPlayer` and
+   `settings.textModules`)
+6. 15 Publish prep (only if the owner asks; now the last item)
 
 Done: 10.9 clock calendar (2026-11-27; plain read-only month grid, no events),
-14 text toggle (2026-11-27; icons stay the default, eight modules gain
-middle-click, `settings.textModules` persists).
+14 text toggle (2026-11-27; icons stay the default, nine modules gain
+middle-click after AI is added, `settings.textModules` persists), 11 AI usage (2026-11-28;
+read-only auto-active card, no settings key).
 
-AI usage (11) stays above the OSD (10.12), and GitHub notifications (11.5)
-sits directly after AI usage, before the OSD. 11 AI usage is next now that 10.9
-shipped as a plain grid and 10.11 was explored and kept the original block with
-no motion. The layout editor (13) now comes after both and preserves
-`settings.textModules` and `settings.aiProvider` from the start; GitHub
-notifications (11.5) needs no settings key. Publish prep (15) is last.
+AI usage (11) shipped above the OSD (10.12), and GitHub notifications (11.5) is
+next and sits directly after AI usage, before the OSD. The layout editor (13)
+now comes after both and preserves `settings.mediaPlayer` and
+`settings.textModules` from the start; the AI module adds no settings key and
+GitHub notifications (11.5) needs none either. Publish prep (15) is last.
 
 [x] 0. Research and stack decision (owner approved pure Go + direct Wayland)
 
@@ -64,19 +63,19 @@ notifications (11.5) needs no settings key. Publish prep (15) is last.
   - [ ] 10.12 OSD overlay (brightness + volume): Tide-like dark capsule with one thin bar, no text, icon, divider or border; lazy overlay surfaces with an empty input region and no exclusive zone; 1300 ms auto-hide; brightness from a `poll(2)` watch on the internal backlight's `actual_brightness`, volume from the existing `internal/audio` events; focused output first with an all-outputs fallback; no Caps/Num Lock, no external DDC brightness and no new runtime dependency
   - [x] 10.13 Bluetooth (done): stateful glyph module before `wifi` plus one in-bar device card, implemented on `phase-10.13-bluetooth` with its PR after the gate; the flat card supersedes the original sectioned design. It ran before 10.9; 10.10-10.12 keep their place in the list
     - [x] 10.13.1 `internal/bluetooth`: BlueZ over the existing `godbus`, one `GetManagedObjects` snapshot, `InterfacesAdded`/`Removed` + `PropertiesChanged` + `NameOwnerChanged`, adapter/device/battery state, connect/disconnect/pair/forget actions with a context deadline; no polling, no new dependency
-    - [x] 10.13.2 Bar glyph: `U+F00B2` off at `#505050`, `U+F00AF` on, `U+F00B1` connected, 13 px CaskaydiaCove; hidden when no adapter; own hit box in the no-drag set; no right-click, wheel or text toggle
+    - [x] 10.13.2 Bar glyph: `U+F00B2` off at `#505050`, `U+F00AF` on, `U+F00B1` connected, 13 px CaskaydiaCove; hidden when no adapter; own hit box in the no-drag set; no right-click or wheel; middle-click toggles the `bt <kind>` text label (Phase 14)
     - [x] 10.13.3 Card: 460 px, capped 372 px, header `bluetooth` + glyph with the refresh arc and the power switch, flat names-only 42 px rows, connected first with a tick, right-aligned battery, both forget and connect/disconnect/pair on the row, and the unnamed-device collapse
     - [x] 10.13.4 Pairing: `org.bluez.Agent1` on a separate connection, registered only while the card is open, never `RequestDefaultAgent`, code/PIN confirmation in the compact prompt/confirm, cancel on close
     - [x] 10.13.5 Tests and docs: fixture decoder/reducer, fake `org.bluez` on a private bus for pair/forget/scan/agent, read-only live check of the three glyph states and the Buds battery; `docs/research/bluetooth.md` and `docs/decisions/0013-bluetooth.md` updated
   - Reference: `docs/research/phase-10-menu-references.md` for the Tide calendar findings behind 10.9, `docs/research/bluetooth.md` and `docs/decisions/0013-bluetooth.md` for 10.13, `docs/research/phase-12-14-references.md` for the workspace-motion facts behind 10.11, and `docs/research/osd.md` plus `docs/decisions/0007-osd.md` for 10.12
-- [ ] 11. AI usage bar: in-bar label and a click card with usage and providers tabs
-  - [ ] 11.1 Client/JSON: `internal/aiusage` shells out to `ai-usagebar usage --json` and `ai-usagebar vendors --json`; ~30 s timeout, placeholders, no new Go dependency, no HTTP/OAuth
-  - [ ] 11.2 Bar label and refresh: `ocg 25%` style label after disk and before wifi, fallback `ai 25%`, critical `#6b3a3a` at >= 92%, placeholder `ai --`; refresh on every 150th 2 s tick (5 min) and once on card open with a 60 s floor
-  - [ ] 11.3 Two-tab card: usage rows with percent, `value`/`headline`, local reset time and countdown (countdown reuses the existing 2 s tick while the card is open); provider rows with configured/enabled/failing marks and click-to-select
-  - [ ] 11.4 Provider persistence: `settings.aiProvider` in `layout.json`; in-memory and `-ai-provider` fallback when the file is absent
-  - [ ] 11.6 Tests: golden JSON fixtures, a fake `ai-usagebar` script on a PATH shim, window classification, percent/remaining, RFC3339/DST resets, countdowns, stale and missing-CLI paths; no network or credentials
-  - [ ] 11.7 Docs: finish the decision, research, progress, dependencies and AGENTS entries
-- [ ] Phase 11.5 GitHub notifications (new): a read-only GitHub module beside Noctalia's own badge - unread count in the bar, and a card with notifications, followers and stars. Research (`docs/research/github-notifications.md`) is verified; no code exists yet
+- [x] 11. AI usage bar (done 2026-11-28 on `phase-11-ai-usage`; screenshot `docs/reference/phase11-ai-usage.png`): read-only module and one auto-active card, no tabs, no providers page and no settings key
+  - [x] 11.1 Client/JSON: `internal/aiusage` shells out to `ai-usagebar usage --json` only, schema v1, ~30 s timeout, one call in flight, placeholders, no new Go dependency, no HTTP/OAuth and no credential read
+  - [x] 11.2 Bar label and refresh: 13 px `md-robot_excited` `U+F16A3` plus the auto-active account's shortest positive-window percent after disk and before bluetooth (rolling 5 h beats monthly); the value is always `#d0d0d0` and only the glyph takes the long-horizon zone (highest-percent metric with no positive `window_secs`): warning `#7a8b6e` at >= 75% and < 92%, critical `#d08a8a` (readable on `#121212`) at >= 92%, none when every metric has a window; text mode `ai 4%` zones only the `ai` token, placeholder `ai --`; refresh at startup, on card open past 60 s, on every 150th 2 s tick (5 min), on logind resume and on the footer button, one in flight
+  - [x] 11.3 Card: 460 px capped at 640 px, one `#121212` surface, no header, 10 px bar-side band, one square `#202020` 1 px `#2a2a2a` box per ready account (12 px inset, 12 px apart, 14 px above the footer, 70 + 34n px tall, text at 26-434 px), 6 px `#7a8b6e` active dot, leading provider glyph at the text edge with the name 6 px after its advance (cod-openai/cod-claude/`</>`/robot fallback from `brand`, CLI `icon` ignored), informative-only plan subtitle, 34 px metric rows (16 px line: 12/400 `#a0a0a0` label, 11/400 `#8a8a8a` bare countdown, 8 px gap, 13/600 percent at 434; 8 px gap, 6 px meter, 4 px below), footer `updated … · stale` plus a refresh glyph, `no accounts ready` / `ai-usagebar unavailable`; account 13/600, plan 11/400, label 12/400 `#a0a0a0`, percent 13/600, countdown 11/400, footer 12/400; the reset is `3h 15m`, `Mon 15:04` beyond a day or local `15:04` once passed, with nothing when absent; every metric row, including the long-window row, zones by its own percent: warning `#7a8b6e` at >= 75% and < 92%, critical card text `#d08a8a` and fill `#a85a5a` at >= 92%
+  - [x] 11.4 Auto selection: the ready account with the highest shortest-window percent wins, ties keep report order; no manual selection, no tabs, no providers page, no `settings.aiProvider` and no `-ai-provider`; `vendors --json` is not called
+  - [x] 11.6 Tests: golden JSON fixtures, a fake `ai-usagebar` on PATH, schema/decode/timeout/one-in-flight, window labels, percent clamping, reset formatting, plan dedupe, auto selection and ties, long-window detection and bar colour source, text-mode `ai` token tone, monthly warning/critical, no-window fallback, 34 px row/box geometry, countdown-before-percent, missing/past reset, brand decode and provider-glyph map/fallback, header icon without moving the dot or metric rows, frozen card order, footer/empty states, bar box and popup anchor; settings preserve `mediaPlayer`/`textModules` with no `aiProvider`; `go test ./...` and `go test -race ./...` pass
+  - [x] 11.7 Docs: decision 0003 rewritten to the final design, research updated, DEPENDENCIES, AGENTS, TODO, PIPELINE and PROGRESS
+- [ ] Phase 11.5 GitHub notifications (new): a read-only GitHub module beside Noctalia's own badge - unread count in the bar, and a card with notifications, followers and stars. Research (`docs/research/github-notifications.md`) is to be written in Phase 11.5; no code exists yet
   - [ ] 11.5.1 Client: `internal/github` shells out to `gh api` through `exec.CommandContext`, mirroring `internal/audio`'s one-shot command pattern; 30 s timeout for a poll, 15 s for follower/star reads, one in-flight poll at a time; no HTTP, OAuth or Go dependency, and the token is never read, passed or logged
   - [ ] 11.5.2 Bar module: GitHub glyph (verify the codepoint in CaskaydiaCove 3.5.0, proposed `U+F09B`) plus the unread notification count, in the right chain after AI usage and before bluetooth; dim glyph at zero, `gh --` only before the first read, hidden when `gh` is missing or unauthenticated; left-click opens the card, no right-click or wheel, own hit box in the no-drag set, `-github` off flag
   - [ ] 11.5.3 Card: 460 px, capped 372 px, shared card style. Sections `notifications` (repo, reason, title, relative time; click opens the strict `https://github.com/...` URL with `xdg-open`, no mutation), `followers` (recent logins plus the total) and `stars` (per-repo total and recent stargazer logins). Read-only GETs in v1: no mark-read, PATCH, DELETE or notifications from obar
@@ -91,30 +90,30 @@ notifications (11.5) needs no settings key. Publish prep (15) is last.
   - [ ] 12.5 Multi-output: one swaybg process per connector; the picker records the connector it opened on; the all-outputs row restarts every output
   - [ ] 12.6 Noctalia conflict: verify live whether Noctalia's `noctalia-wallpaper` layer hides or fights swaybg, then stop/disable that layer or document the required Noctalia setting; do not claim it works before the check
   - [ ] 12.7 Tests: temp-directory scan and cache tests with generated images, extension and 50 MP rejection, symlink skip, cache key and eviction; fake `swaybg` on a PATH shim for arguments and per-output restarts; no real wallpaper applied in tests and no automatic cache eviction in v1
-- [ ] 13. Module layout editor: right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user; lands after the text toggle and preserves both `settings.textModules` and `settings.aiProvider`
-- [x] 14. Text toggle (done 2026-11-27 on `phase-14-text-toggle`): icons remain the default (PR #37); middle-click only on cpu, memory, disk, bluetooth, wifi, volume, battery and nix returns that module to its text label, and a second middle-click returns the icon; persisted as `settings.textModules` in `layout.json`, default absent/`[]` = icons
-  - [x] 14.0 Icon labels: merged as PR #37; the seven modules draw a 13 px glyph (cpu/memory/disk with their value) or a state array, with the text label as the missing-glyph fallback
-  - [x] 14.1 Eight hit boxes: separate per-module boxes for cpu, memory, disk, bluetooth, wifi, volume, battery and nix, all inside the no-drag chain; cpu/memory/disk and bluetooth/nix gained boxes they did not have. No existing click, wheel, right-click or drag behaviour changed (2026-11-27)
-  - [x] 14.2 Glyphs: already drawn through the CaskaydiaCove icon face at 13 px: cpu `U+F061A`, memory `U+F035B`, disk `U+F01BC`; wifi `U+F092F`/`U+F091F`/`U+F0922`/`U+F0925`/`U+F0928`, restricted `U+F0929`, off `U+F092E`; volume `U+F026`/`U+F027`/`U+F028`, mute `U+F075F`; battery ten-step `U+F007A`-`U+F0082`/`U+F0079` plus charging array; Bluetooth off/on/connected; nix `U+F2DC`. Icon mode and the missing-glyph fallback are unchanged (2026-11-27)
-  - [x] 14.3 Trigger: middle-click on press only, inside those eight module boxes and nowhere else; workspaces, media, recording, clock, tray and AI usage gain no middle-click. Bluetooth left still opens the card, nix left/right stay actionless, and the empty-background middle-click keeps the Phase 12 wallpaper trigger (2026-11-27)
-  - [x] 14.4 Persistence: `settings.textModules` in the same `layout.json` in canonical order (cpu, memory, disk, wifi, volume, battery, bluetooth, nix); absent or `[]` = icons, unknown ids dropped, `settings.mediaPlayer` and unknown keys preserved; a package-level settings mutex prevents lost updates and writes are temp+rename off the dispatch with a sequence guard; the layout editor preserves both settings keys; no second config file (2026-11-27)
-  - [x] 14.5 Tests: hit boxes, eight-module isolation, glyph presence, text/icon width and gap, persistence and reload, canonical order, unknown-id dropping, `mediaPlayer` preservation and no change to left-click, right-click, wheel or bar drag; `go test ./...` and `go test -race ./...` pass. Live: all eight toggled/restored, the Bluetooth card still opened/closed, `layout.json` kept `mediaPlayer` and wrote the eight ids; screenshot `docs/reference/phase14-text-all.png` (2026-11-27)
+- [ ] 13. Module layout editor: right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user; lands after the text toggle and preserves `settings.mediaPlayer` and `settings.textModules` (the AI usage module adds no key)
+- [x] 14. Text toggle (done 2026-11-27 on `phase-14-text-toggle`; AI added 2026-11-28): icons remain the default (PR #37); middle-click only on cpu, memory, disk, ai, bluetooth, wifi, volume, battery and nix returns that module to its text label, and a second middle-click returns the icon; persisted as `settings.textModules` in `layout.json`, default absent/`[]` = icons
+  - [x] 14.0 Icon labels: merged as PR #37; the icon modules draw a 13 px glyph (cpu/memory/disk/ai with their value) or a state array, with the text label as the missing-glyph fallback
+  - [x] 14.1 Nine hit boxes: separate per-module boxes for cpu, memory, disk, ai, bluetooth, wifi, volume, battery and nix, all inside the no-drag chain; cpu/memory/disk/ai and bluetooth/nix gained boxes they did not have. No existing click, wheel, right-click or drag behaviour changed (2026-11-27; AI added 2026-11-28)
+  - [x] 14.2 Glyphs: already drawn through the CaskaydiaCove icon face at 13 px: cpu `U+F061A`, memory `U+F035B`, disk `U+F01BC`, ai `U+F16A3`; wifi `U+F092F`/`U+F091F`/`U+F0922`/`U+F0925`/`U+F0928`, restricted `U+F0929`, off `U+F092E`; volume `U+F026`/`U+F027`/`U+F028`, mute `U+F075F`; battery ten-step `U+F007A`-`U+F0082`/`U+F0079` plus charging array; Bluetooth off/on/connected; nix `U+F2DC`. Icon mode and the missing-glyph fallback are unchanged (2026-11-27; AI added 2026-11-28)
+  - [x] 14.3 Trigger: middle-click on press only, inside those nine module boxes and nowhere else; workspaces, media, recording and clock gain no middle-click; the AI card still opens on left-click. Bluetooth left still opens the card, nix left/right stay actionless, and the empty-background middle-click keeps the Phase 12 wallpaper trigger (2026-11-27; AI added 2026-11-28)
+  - [x] 14.4 Persistence: `settings.textModules` in the same `layout.json` in canonical order (cpu, memory, disk, ai, wifi, volume, battery, bluetooth, nix); absent or `[]` = icons, unknown ids dropped, `settings.mediaPlayer` and unknown keys preserved; a package-level settings mutex prevents lost updates and writes are temp+rename off the dispatch with a sequence guard; the layout editor preserves both settings keys; no second config file (2026-11-27; AI added 2026-11-28)
+  - [x] 14.5 Tests: hit boxes, nine-module isolation, glyph presence, text/icon width and gap, persistence and reload, canonical order, unknown-id dropping, `mediaPlayer` preservation and no change to left-click, right-click, wheel or bar drag; `go test ./...` and `go test -race ./...` pass. Live: all nine toggled/restored, the Bluetooth card still opened/closed, `layout.json` kept `mediaPlayer` and wrote the nine ids; screenshot `docs/reference/phase14-text-all.png` (2026-11-27; AI added 2026-11-28)
 - [ ] 15. Publish prep (only if the owner asks)
 
 Phase 10 stays before the AI usage bar, wallpaper picker and layout editor because
 the Tide-style menus are an explicit brief requirement, but the small items no
 longer wait behind the bigger extras: 10.11 workspace polish was explored and
-kept the original block, and the text toggle (14) is done as eight hit boxes plus
+kept the original block, and the text toggle (14) is done as nine hit boxes plus
 one settings key. 10.9 clock calendar shipped as a plain read-only month grid, so
-AI usage (11) is next. AI usage then lands above the OSD (10.12), and GitHub
-notifications (11.5) sits directly after AI usage. 10.12 OSD and 10.10 fill the
-remaining Phase 10 slots after that, because the OSD is a small overlay that can
-wait and neither blocks another module; calendar event dots stay deferred under
-10.10 and are not scheduled. The wallpaper picker (12) and the layout editor (13)
-follow; the editor lands after the toggle and must preserve both
-`settings.textModules` and `settings.aiProvider` from the start, and GitHub
-notifications (11.5) adds no settings key. Publish prep (15) is the last item and
-only happens if the owner asks.
+AI usage (11) shipped above the OSD (10.12), and GitHub notifications (11.5) is
+next and sits directly after AI usage. 10.12 OSD and 10.10 fill the remaining
+Phase 10 slots after that, because the OSD is a small overlay that can wait and
+neither blocks another module; calendar event dots stay deferred under 10.10
+and are not scheduled. The wallpaper picker (12) and the layout editor (13)
+follow; the editor lands after the toggle and must preserve
+`settings.mediaPlayer` and `settings.textModules` from the start, the AI module
+adds no key, and GitHub notifications (11.5) adds none. Publish prep (15) is the
+last item and only happens if the owner asks.
 
 ## Known issues
 

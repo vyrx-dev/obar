@@ -24,7 +24,8 @@ Revert the three 10.4b commits on `main` so the menu tree matches `aefe801`
 behaviour:
 
 - palette back to the 10.0/10.4 values: bar `#121212`, card `#181818`, border
-  and divider `#2a2a2a`, secondary `#8a8a8a`, critical `#6b3a3a`
+  and divider `#2a2a2a`, secondary `#8a8a8a`, critical `#6b3a3a` (every danger
+  tone later moved to the readable `#d08a8a` on 2026-11-28)
 - every card square and `#181818` except the media card, which keeps its 10.4
   `#121212` surface and 18 px screen-facing radius
 - menu cards grow out of the module again (240 ms open / 160 ms close morph)
@@ -47,6 +48,7 @@ existing actions stay. No timer is added.
   the revert and are not planned: the Wi-Fi `forget` action and its confirmation,
   the `GetSettings`-based saved-profile detection fix, the 0.8/1.0 surface alpha
   toggle, the 10.4b scroll-indicator sizing rules, and the `#B37070` critical
-  replacement. The bar keeps the pre-10.4b `#6b3a3a` critical colour.
+  replacement. The bar returned to the pre-10.4b `#6b3a3a` critical colour;
+  that tone was later replaced by the readable `#d08a8a` on 2026-11-28.
 - `AGENTS.md`, `TODO.md` and `PIPELINE.md` no longer list 10.4b or the
   CPU/memory/disk menus; the next planned menu is the 10.9 clock calendar.

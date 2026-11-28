@@ -1,5 +1,12 @@
 # 0002. Module layout editor
 
+> Status (2026-11-28): historical design, not implemented. Current facts live in
+> `AGENTS.md`: 15 modules once GitHub lands, `#121212` cards that are square with
+> a 10 px bar-side band, and the Phase 14 text toggle (`settings.textModules`)
+> exists. The `MenuBackground #202125`, planned `#181818`, 22 px rows, 13 modules
+> and "before Phase 14" values below are the 2026-11-09 plan and are kept as
+> history.
+
 | | |
 |---|---|
 | Status | Planned, Phase 13 (no longer the final feature) |
@@ -190,7 +197,7 @@ Schema, version 1:
 {
   "version": 1,
   "settings": {
-    "aiProvider": "opencode-go",
+    "mediaPlayer": "mpd",
     "textModules": ["cpu", "battery"]
   },
   "modules": [
@@ -202,11 +209,13 @@ Schema, version 1:
     { "id": "memory",     "enabled": true, "section": "right",  "order": 3 },
     { "id": "disk",       "enabled": true, "section": "right",  "order": 4 },
     { "id": "aiusage",    "enabled": true, "section": "right",  "order": 5 },
-    { "id": "wifi",       "enabled": true, "section": "right",  "order": 6 },
-    { "id": "volume",     "enabled": true, "section": "right",  "order": 7 },
-    { "id": "battery",    "enabled": true, "section": "right",  "order": 8 },
-    { "id": "clock",      "enabled": true, "section": "right",  "order": 9 },
-    { "id": "tray",       "enabled": true, "section": "right",  "order": 10 }
+    { "id": "github",     "enabled": true, "section": "right",  "order": 6 },
+    { "id": "bluetooth",  "enabled": true, "section": "right",  "order": 7 },
+    { "id": "wifi",       "enabled": true, "section": "right",  "order": 8 },
+    { "id": "volume",     "enabled": true, "section": "right",  "order": 9 },
+    { "id": "battery",    "enabled": true, "section": "right",  "order": 10 },
+    { "id": "clock",      "enabled": true, "section": "right",  "order": 11 },
+    { "id": "tray",       "enabled": true, "section": "right",  "order": 12 }
   ]
 }
 ```
@@ -215,14 +224,15 @@ Schema, version 1:
 That is what preserves a hidden module's place. Sections are fixed; only the
 `section` string and `order` change.
 
-The top-level `settings` object is shared by the Phase 11 AI usage bar, which owns
-`settings.aiProvider`, and the Phase 14 icon/text toggle, which owns
-`settings.textModules`. The editor owns only `modules` and preserves the settings
-object verbatim on every write, including both keys and any key it does not
-understand. A missing `settings` object, a missing `aiProvider` or a missing
-`textModules` is not an error; the AI module falls back to its flag or in-memory
-default, the icon/text modules stay in text mode, and the editor writes no
-settings of its own.
+The top-level `settings` object is shared by the Phase 10.4 media card, which
+owns `settings.mediaPlayer`, and the Phase 14 icon/text toggle, which owns
+`settings.textModules`. The Phase 11 AI usage module is read-only and auto-selects
+its account, so it adds no settings key. The editor owns only `modules` and
+preserves the settings object verbatim on every write, including both keys and
+any key it does not understand. A missing `settings` object, a missing
+`mediaPlayer` or a missing `textModules` is not an error; the media card falls
+back to automatic selection, the icon/text modules stay in icon mode, and the
+editor writes no settings of its own.
 
 Write rules:
 
@@ -232,7 +242,7 @@ Write rules:
   crash cannot leave a half-written layout. Ignore and overwrite any stale
   `layout.json.tmp` on the next write.
 - Merge the current `settings` object into the file on every write so a layout
-  change cannot drop `settings.aiProvider` or `settings.textModules`.
+  change cannot drop `settings.mediaPlayer` or `settings.textModules`.
 - Create `obar/` on first write with mode 0755; the file is 0644.
 - No watcher on the file: the running bar owns the layout while it runs, and a
   second writer is not a supported case. The file is read once before the first
@@ -242,10 +252,10 @@ Write rules:
 
 A missing file is not an error. The in-memory default is the current hardcoded
 arrangement, and no file is written until the user toggles or drops something.
-That means a new user's first run creates nothing on disk. The AI usage phase may
-create the file first to store `settings.aiProvider`, and the icon/text toggle may
-add `settings.textModules`; the editor still treats a missing `modules` array as
-the default arrangement.
+That means a new user's first run creates nothing on disk. The media card may
+create the file first to store `settings.mediaPlayer`, and the icon/text toggle may
+add `settings.textModules`; the AI usage module adds no key. The editor still
+treats a missing `modules` array as the default arrangement.
 
 When reading:
 
@@ -335,7 +345,7 @@ the bar's normal `KeyboardNone` state.
 | Duplicate id | First entry wins. |
 | Bad section or order | Per-entry fallback, then stable renumber. |
 | `version` other than 1 | Defaults and one log line, as for a parse failure. |
-| Missing `settings`, `aiProvider` or `textModules` | Treated as empty; the editor preserves what exists, the AI module falls back to its flag or in-memory default, and those modules stay in icon mode. |
+| Missing `settings`, `mediaPlayer` or `textModules` | Treated as empty; the editor preserves what exists, the media card falls back to automatic selection, and those modules stay in icon mode. |
 | `settings` is not an object | Ignored for the editor, one log line; the editor writes only `modules` and leaves the field for a human or the AI module to repair. |
 | Write fails (read-only home, disk full) | One log line, keep the in-memory layout for the session, try again on the next change. No timer, no retry loop. |
 | `layout.json` is a directory or unreadable | Read fails, defaults are used, one log line; writes fail and log once. The path is never deleted or replaced with a directory. |
@@ -398,8 +408,9 @@ Out of scope, deliberately:
 This feature is no longer the last one. It is Phase 13; the icon/text toggle in
 Phase 14 is the final feature, and Phase 15 stays publishing prep, only if the
 owner asks. The AI usage bar is Phase 11 and the wallpaper picker is Phase 12, so
-the editor includes the AI module, preserves `settings.aiProvider` and
-`settings.textModules`, and does not disturb the wallpaper trigger.
+the editor includes the AI module, preserves `settings.mediaPlayer` and
+`settings.textModules`, and does not disturb the wallpaper trigger. The AI module
+adds no settings key and GitHub notifications (11.5) adds none either.
 
 ## Open questions
 
@@ -430,7 +441,7 @@ the editor includes the AI module, preserves `settings.aiProvider` and
 
 - `docs/brief.md` - owner priorities
 - `docs/decisions/0001-stack.md` - no-toolkit, low-cost constraints
-- `docs/decisions/0003-ai-usage-bar.md` - Phase 11 module that adds `settings.aiProvider`
+- `docs/decisions/0003-ai-usage-bar.md` - Phase 11 read-only module that adds no settings key
 - `docs/decisions/0004-wallpaper-picker.md` - Phase 12, which adds the empty-background middle-click
 - `docs/decisions/0005-icon-text-toggle.md` - Phase 14, which adds `settings.textModules`
 - `PROGRESS.md` - bar-drag decisions this feature must not disturb

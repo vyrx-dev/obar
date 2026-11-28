@@ -31,6 +31,10 @@ const (
 	// The owner's Waybar has states.critical: 92 for the cpu module. At or
 	// above this percentage the label stays the same but turns danger red.
 	CPUCriticalUsage = 92
+	// AI usage moves through three zones: normal, a muted warning while there
+	// is still room to change course, and the critical tone at the top.
+	AIUsageWarningUsage  = 75
+	AIUsageCriticalUsage = 92
 
 	MenuWidth int32 = 220
 	// The battery card carries only power-profile names; 160 px fits
@@ -66,6 +70,10 @@ const (
 	// and cap; the two sit in the same right-chain slot.
 	BluetoothMenuWidth     int32 = 460
 	BluetoothMenuMaxHeight int32 = 372
+	// The AI usage card is a flat account list in the same right-chain slot,
+	// so it keeps the volume card's width and cap.
+	AIMenuWidth     int32 = 460
+	AIMenuMaxHeight int32 = 640
 	// An application menu carries its own labels, including "Repair Vencord";
 	// 260 px keeps the longest live row on one line.
 	TrayMenuWidth     int32 = 260
@@ -133,6 +141,11 @@ const (
 	CalendarMinCellHeight int32 = 20
 	CalendarChevronSize   int32 = 28
 	CalendarChevronGap    int32 = 6
+	// A Meter row is read-only. Without a detail line it is the AI card's
+	// compact line: a label, a reset countdown and a percent, then a track.
+	MenuMeterRowHeight        int32 = 56
+	MenuMeterCompactRowHeight int32 = 34
+	MeterTrackHeight          int32 = 6
 	// A dbusmenu separator is a thin divider row, not a full menu row.
 	MenuSeparatorHeight int32 = 9
 	// A TUI pane is inset 8 px from the card edge and padded 6 px vertically.
@@ -167,6 +180,13 @@ const (
 )
 
 var (
+	// The shared semantic tones. Every danger/critical token aliases
+	// DangerForeground and every warning/active token aliases WarningForeground
+	// or ActiveGreen, so a palette change cannot make two names drift.
+	DangerForeground  = color.RGBA{R: 0xd0, G: 0x8a, B: 0x8a, A: 0xff}
+	WarningForeground = color.RGBA{R: 0x7a, G: 0x8b, B: 0x6e, A: 0xff}
+	ActiveGreen       = color.RGBA{R: 0x7a, G: 0x8b, B: 0x6e, A: 0xff}
+
 	BarBackground               = color.RGBA{R: 0x12, G: 0x12, B: 0x12, A: 0xff}
 	WorkspaceActiveBackground   = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
 	WorkspaceActiveForeground   = color.RGBA{R: 0xa0, G: 0xa0, B: 0xa0, A: 0xff}
@@ -177,17 +197,26 @@ var (
 	// A battery at or below 10 % takes the same danger red as the CPU. The
 	// alert wins over the charging colour so a very low battery still reads as
 	// critical while plugged in.
-	BatteryCriticalForeground = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
+	BatteryCriticalForeground = DangerForeground
 	VolumeForeground          = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	// A powered-off Bluetooth adapter keeps a dim glyph, never the danger red.
-	BluetoothOffForeground        = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
-	ModuleForeground              = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
-	NetworkDisconnectedForeground = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
-	CPUCriticalForeground         = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
-	RecordingForeground           = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
+	BluetoothOffForeground = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
+	ModuleForeground       = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	// Every danger tone shares the readable #d08a8a: the old #6b3a3a sat at
+	// 2.04:1 on #121212 and was almost invisible on the bar.
+	NetworkDisconnectedForeground = DangerForeground
+	CPUCriticalForeground         = DangerForeground
+	RecordingForeground           = DangerForeground
 	NixUpdateForeground           = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
-	NixUpdateWarningForeground    = color.RGBA{R: 0x7a, G: 0x8b, B: 0x6e, A: 0xff}
-	NixUpdateCriticalForeground   = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
+	NixUpdateWarningForeground    = WarningForeground
+	NixUpdateCriticalForeground   = DangerForeground
+	// The AI module reuses the nix warning tone rather than introducing a new
+	// colour, so "attention" reads the same across the bar.
+	AIUsageWarningForeground = WarningForeground
+	// The AI bar's critical red is the shared readable danger tone (#d08a8a,
+	// 6.86:1 on #121212) used across the bar and cards. Its value stays the
+	// normal #d0d0d0, so only the glyph takes this tone.
+	AIUsageCriticalForeground = DangerForeground
 	// Phase 10 menu card palette. Flat dark neutral. The card base is the bar's
 	// own surface so an open menu reads as one native surface with the bar;
 	// #181818 is gone rather than leaving a tone seam at the junction.
@@ -202,9 +231,24 @@ var (
 	MenuSelectedBackground  = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
 	MenuForeground          = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	MenuSecondaryForeground = color.RGBA{R: 0x8a, G: 0x8a, B: 0x8a, A: 0xff}
-	MenuCriticalForeground  = color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
-	MenuScrollThumb         = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
-	MenuHoverBackground     = color.RGBA{R: 0x24, G: 0x24, B: 0x24, A: 0xff}
+	// Menu error and critical rows share the bar's readable danger tone.
+	MenuCriticalForeground = DangerForeground
+	// The AI meter's critical text is that same readable tone; only the fill
+	// stays the softer #a85a5a so the 6 px track does not glare.
+	MenuMeterCriticalText = DangerForeground
+	MenuMeterCriticalFill = color.RGBA{R: 0xa8, G: 0x5a, B: 0x5a, A: 0xff}
+	// The warning zone keeps the number and fill in the same muted green as
+	// the bar, while the reset line stays quiet.
+	MenuMeterWarningText = WarningForeground
+	MenuMeterWarningFill = WarningForeground
+	// MenuBoxFill is the AI account box's inner surface, the same tone as the
+	// volume card's boxes; the default menu box stays transparent.
+	MenuBoxFill = color.RGBA{R: 0x20, G: 0x20, B: 0x20, A: 0xff}
+	// StatusActiveGreen is the quiet dot on the active AI account: the same
+	// muted green as the nix-update warning, never neon.
+	StatusActiveGreen   = ActiveGreen
+	MenuScrollThumb     = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
+	MenuHoverBackground = color.RGBA{R: 0x24, G: 0x24, B: 0x24, A: 0xff}
 	// Quiet hover brightens the text of an interactive audio row instead of
 	// filling it.
 	MenuHoverForeground = color.RGBA{R: 0xf0, G: 0xf0, B: 0xf0, A: 0xff}

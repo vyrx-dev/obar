@@ -118,28 +118,29 @@ requirement, but they no longer all land before the owner's extras. Execution
 order for the remaining work, easiest and most useful first; the phase numbers
 stay as IDs, not as the order:
 
-1. 11 AI usage bar (next)
-2. 11.5 GitHub notifications
-3. 10.12 OSD overlay
-4. 10.10 remaining owner picks
-5. 12 wallpaper picker
-6. 13 module layout editor (must preserve both settings keys)
-7. 15 publish prep (only if the owner asks; last item)
+1. 11.5 GitHub notifications (next)
+2. 10.12 OSD overlay
+3. 10.10 remaining owner picks
+4. 12 wallpaper picker
+5. 13 module layout editor (must preserve `mediaPlayer` and `textModules`)
+6. 15 publish prep (only if the owner asks; last item)
 
 Done: 10.9 clock calendar (2026-11-27; plain read-only month grid, no events),
-14 text toggle (2026-11-27; eight modules, `settings.textModules`).
+14 text toggle (2026-11-27; nine modules after AI, `settings.textModules`),
+11 AI usage (2026-11-28; read-only auto-active card, no settings key).
 
-AI usage (11) stays above the OSD (10.12), and GitHub notifications (11.5) sits
-directly after AI usage, before the OSD. The text toggle landed first because it
-was small and independent: the text labels already existed as the missing-glyph
-fallback, so it was eight hit boxes plus one settings key. 10.9 then shipped as a
-plain read-only month grid. The layout editor (13) lands after the toggle and
-must preserve both `settings.textModules` and `settings.aiProvider` from the
-start; GitHub notifications (11.5) adds no settings key.
+AI usage (11) shipped above the OSD (10.12), and GitHub notifications (11.5) is
+next and sits directly after AI usage, before the OSD. The text toggle landed
+first because it was small and independent: the text labels already existed as
+the missing-glyph fallback, so it was nine hit boxes plus one settings key after AI joined.
+10.9 then shipped as a plain read-only month grid. The layout editor (13) lands
+after the toggle and must preserve `settings.mediaPlayer` and
+`settings.textModules` from the start; the AI module adds no key and GitHub
+notifications (11.5) adds none.
 
 10.0 and 10.1 are complete: the shared card palette, module-origin morph and Wi-Fi card are live.  `@researcher` re-reads `docs/research/tide-island.md` and proposes the menu list, one line each; the owner confirms or reorders. Put animation durations and easing in one place so every menu feels the same, and reuse the existing row-list card.
 2. **10.1 Wi-Fi.** List networks, mark the current one, connect to known networks, toggle Wi-Fi.
-10.5 tray/dbusmenu is complete and merged as PR #27 (merge `6e580f7`); 10.2 audio card is complete and merged as PR #29; 10.3 battery polish is complete and merged as PR #30; 10.4 media is merged as PR #32 (merge `e59f115`); 10.13 Bluetooth is complete on `phase-10.13-bluetooth` with its PR opened after the gate. The 10.4b shared menu design pass (PR #33) was reverted on 2026-11-12, and CPU, memory and disk menus are not planned. The icon labels are merged as PR #37; Wi-Fi PR #39 was closed unmerged, so main keeps the last-merged Wi-Fi card. 10.11 workspace active-highlight was explored and closed as kept: the owner reviewed the fade, hairline tick, pill and stretchy travel blob renders, rejected them all (the blob smeared two numerals), and kept the original full-height 16×28 `#333333` block with no motion, so no workspace code or ledger row was added. The Phase 14 text toggle is done (eight modules, 2026-11-27), and 10.9 clock calendar shipped as a plain read-only month grid on 2026-11-27: 340×262 (263 on a bottom bar) square card, lowercase month + year, 28 px prev/next chevrons, 11 px mon–sun row, Monday-first 6×7 44×32 grid, current-month numbers only, today on a full-cell `#333333` block, inert day clicks, short-output cell shrink, left-click only, no timer and no config. It has no events, Google/CalDAV sync, dots or notifications; event dots are deferred until Noctalia is removed. Next: **11 AI usage**.
+10.5 tray/dbusmenu is complete and merged as PR #27 (merge `6e580f7`); 10.2 audio card is complete and merged as PR #29; 10.3 battery polish is complete and merged as PR #30; 10.4 media is merged as PR #32 (merge `e59f115`); 10.13 Bluetooth is complete on `phase-10.13-bluetooth` with its PR opened after the gate. The 10.4b shared menu design pass (PR #33) was reverted on 2026-11-12, and CPU, memory and disk menus are not planned. The icon labels are merged as PR #37; Wi-Fi PR #39 was closed unmerged, so main keeps the last-merged Wi-Fi card. 10.11 workspace active-highlight was explored and closed as kept: the owner reviewed the fade, hairline tick, pill and stretchy travel blob renders, rejected them all (the blob smeared two numerals), and kept the original full-height 16×28 `#333333` block with no motion, so no workspace code or ledger row was added. The Phase 14 text toggle is done (nine modules after AI, 2026-11-27/28), and 10.9 clock calendar shipped as a plain read-only month grid on 2026-11-27: 340×262 (263 on a bottom bar) square card, lowercase month + year, 28 px prev/next chevrons, 11 px mon–sun row, Monday-first 6×7 44×32 grid, current-month numbers only, today on a full-cell `#333333` block, inert day clicks, short-output cell shrink, left-click only, no timer and no config. It has no events, Google/CalDAV sync, dots or notifications; event dots are deferred until Noctalia is removed. AI usage shipped on 2026-11-28; next is **11.5 GitHub notifications**.
 
 Completed: `internal/tray/dbusmenu.go` reads an item's `com.canonical.dbusmenu` over a short-lived, sender-scoped connection, decodes a bounded tree and patches it from `LayoutUpdated`/`ItemsPropertiesUpdated`; the shared card renders separators, toggles, a chevron and an inline `‹ Back` row, and a missing/failed/empty menu falls back to one `ContextMenu`. Docs: `docs/decisions/0008-tray-dbusmenu.md` and `docs/research/dbusmenu.md`. Numbers and caveats are in `PROGRESS.md`.
 3. **10.2 Audio card.** Done: a 440 px main page with two equal square output/input device boxes side by side, the separate full-width square app box below with a 10 px bar-side inset after it, output/input device pickers, per-app playback levels and mute, one popup at a time and no timer. The same 10 px bar-side band now applies to every card; the shared rule is in AGENTS.md. See `docs/decisions/0009-volume-menu.md`.
@@ -150,7 +151,7 @@ Completed: `internal/tray/dbusmenu.go` reads an item's `com.canonical.dbusmenu` 
 7. **10.13 Bluetooth.** Done on `phase-10.13-bluetooth`: the glyph module, the flat card, the scan ownership and the card-scoped agent are described in the Phase 10.13 section below, with the final card in `AGENTS.md` and the numbers in `PROGRESS.md`.
 8. **10.9 Clock calendar.** Done on 2026-11-27 on `phase-10.9-clock-calendar`: an in-bar card opened from the module, a plain read-only month grid at 340×262 (263 on a bottom bar), lowercase month + year title, 28 px prev/next chevrons (`U+F053`/`U+F054`, 16 px, 6 px gap), an 11 px mon–sun row and a Monday-first 6×7 44×32 grid. Current-month numbers only, today on a full-cell `#333333` block, other days 12 px `#d0d0d0`, day clicks inert, prev/next repaints in place, a 20 px cell floor on short outputs and a 1080 px output unchanged. Clock left-click only; a second clock click, Escape or an outside click closes it; one popup, the clock's own no-drag hit box, the clicked output, no timer while closed and no config. It keeps the shared `#121212` card, 10 px bar-side band, 1 px screen-facing border and header divider; no notes, no Material look. Like Omarchy, it has no events, no Google/CalDAV sync, no dots and no notifications. Event dots are deferred, not scheduled, until Noctalia is removed: Noctalia owns Google sync, up to three event dots and reminders on this machine, a second path would duplicate its notifications and add a CLI, and `gcalcli`, `khal` and `vdirsyncer` are not installed. The optional future design is one 5 px dot per event day, fetched on card open with `gcalcli`, no token in obar and no obar notification; see `docs/research/calendar-events.md`. Reference: `docs/research/phase-10-menu-references.md`. CPU, memory and disk menus are not planned; the bar values are enough.
 9. **10.10 Remaining owner picks.** Nix update detail, clock/timezone, or anything else the owner names. Completed 2026-11-18 on `feature/wifi-flat-card-refresh`: the Wi-Fi card is flat after the Bluetooth card (no pinned block or second line, 42 px rows, header refresh, current-row power/trash), `WiFiSnapshot.Scanning` follows NetworkManager's `LastScan` with a 5 s fallback and no closed-card timer, and `internal/wl/surface.go` `Hide` clears `configured` on unmap so a snapshot between Show and the fresh configure cannot attach a buffer early, fixing the fatal `must ack the initial configure before attaching buffer` after repeated card cycles. Wi-Fi detail is therefore done; nix detail and clock/timezone stay open.
-10. **10.11 Workspace active-highlight polish (completed, kept).** Explored against `docs/decisions/0006-workspace-highlight-motion.md`. The owner reviewed the fade, the hairline tick, the 14×18 pill and the stretchy travel blob, rejected all four, and kept the original look: a full-height 16×28 `#333333` active block with an `#a0a0a0` label and `#505050` inactive labels. The blob smeared two numerals, and the static block is the better resting look. No motion ships; no workspace code or ledger row was added. PR #44 is closed unmerged. **Next: 11 AI usage.**
+10. **10.11 Workspace active-highlight polish (completed, kept).** Explored against `docs/decisions/0006-workspace-highlight-motion.md`. The owner reviewed the fade, the hairline tick, the 14×18 pill and the stretchy travel blob, rejected all four, and kept the original look: a full-height 16×28 `#333333` active block with an `#a0a0a0` label and `#505050` inactive labels. The blob smeared two numerals, and the static block is the better resting look. No motion ships; no workspace code or ledger row was added. PR #44 is closed unmerged. **Next: 11.5 GitHub notifications.**
 11. For each menu: implement, then measure CPU while it animates against the spike baseline, then the common gate.
 12. Keep the idle cost unchanged. An open menu is allowed to cost CPU, a closed one is not.
 
@@ -248,79 +249,71 @@ a scan that was not observed live. Common gate.
 
 ## Phase 11: AI usage bar
 
-Add the optional AI usage module designed in
-`docs/decisions/0003-ai-usage-bar.md`, using the verified research in
-`docs/research/ai-usage-bar.md`. This lands after the 10.9 clock calendar, stays
-above the OSD (10.12), and comes before the wallpaper picker and layout editor so
-the editor can include the module and preserve its setting; GitHub notifications
-(11.5) follows it directly.
+Complete on 2026-11-28 on `phase-11-ai-usage`; the owner's review gate and the
+commit/PR were still pending when this was written. The final card screenshot is
+`docs/reference/phase11-ai-usage.png`. The shipped design supersedes the two-tab
+prompt that preceded it and is recorded in
+`docs/decisions/0003-ai-usage-bar.md`, with the updated CLI facts in
+`docs/research/ai-usage-bar.md`.
 
-Facts to build against:
+What shipped:
 
-- The installed Noctalia plugin is `felipeartur/ai-usagebar` 2.13.1 (MIT, Luau)
-  at `~/.local/state/noctalia/plugins/materialized/community/ai-usagebar/`; its
-  bar widget uses `vendor = "opencode-go"`.
-- The `ai-usagebar` CLI is the Rust binary 1.47.0 from the `/etc/nixos/flake.nix`
-  input, not the plugin. It reads the user's credentials locally and calls the
-  vendors; the plugin only runs `ai-usagebar usage --json` and
-  `ai-usagebar vendors --json`.
-- The CLI exposes 32 provider ids and a report with `schema_version`, `primary`,
-  `entries[]` (`id`, `display_name`, `short_name`, `status`, `stale`,
-  `fetched_at`, `metrics[]`, `sections[]`) and metrics with `label`, `percent`,
-  `percent_precise`, `value`, `headline`, `severity`, `reset_at`,
-  `window_secs`, `model_pool` and `reading`.
-- `window_secs` <= 86400 is session/hour, 604800 is weekly, 2419200-2678400 is
-  monthly; otherwise use the provider's own label. Never guess a reset when
-  `reset_at` is absent. Percent is the provider's integer quota; do not invent a
-  limit, use `value`/`headline` for the readable amount.
-- Refresh reuses the existing 2 s tick: every 150th tick (5 minutes), plus one
-  refresh on card open with a 60 s floor. The CLI cache TTL is 60 s and the
-  vendor poll floor is 300 s, so do not poll faster. A failed refresh keeps the
-  last report marked stale and retries at the normal cadence.
+- `internal/aiusage` shells out to `ai-usagebar usage --json` only (schema v1,
+  CLI 1.53.0, 36 vendors), with about a 30 s timeout, one call in flight and no
+  Go HTTP/OAuth dependency, credential read or `vendors --json` call. A missing
+  CLI shows `ai --` and logs once.
+- Bar: the Omarchy `md-robot_excited` glyph `U+F16A3` at 13 px plus the
+  auto-active account's shortest-window percent after `disk` and before bluetooth;
+  the number is always `#d0d0d0` and only the glyph takes the account's
+  long-horizon zone (highest-percent metric with no positive `window_secs`),
+  warning `#7a8b6e` at >= 75 % and < 92 %, critical `#d08a8a` at >= 92 %, none
+  when every metric has a real window. Text fallback `ai 4%` zones only the `ai`
+  token; `ai --` before the first read or without the CLI. Left-click only and
+  its own hit box in the no-drag set; middle-click toggles `ai 4%` / `ai --`.
+- Auto-active: the ready account with the highest shortest positive-window
+  percent (rolling 5 h even when monthly is higher), ties keeping report order. No manual selection, no tabs, no providers page, no
+  `settings.aiProvider` and no `-ai-provider`.
+- Card: 460 px, capped at 640 px, one `#121212` surface, no header, the 10 px
+  bar-side band, one square `#202020` 1 px `#2a2a2a` box per ready account
+  (12 px inset, 12 px apart, 14 px above the footer; 70 + 34n px tall, 104/138/172
+  px, text at 26/434 px, 13 px inside the box border; 16 top/14 bottom padding), a single
+  6 px `#7a8b6e` active dot, an informative-only plan subtitle, 34 px metric rows
+  (16 px line: 12/400 label, 11/400 `#8a8a8a` bare countdown text, 8 px gap, 13/600 percent at 434; 8 px gap, 6 px meter, 4 px below),
+  where a reset is `3h 15m`, `Mon 15:04` beyond a day or local `15:04` once
+  passed. The `updated … · stale` footer at 12/400 `#a0a0a0`, middle-ellipsised (stale only
+  when true), with a
+  14 px refresh glyph in a 28 px hit box that becomes
+  the shared 270° arc while a read is in flight, and `no accounts ready` /
+  `ai-usagebar unavailable` empty states. Type: account 13/600, plan 11/400,
+  label 12/400 `#a0a0a0`, percent 13/600, countdown 11/400, footer 12/400; every
+  metric row, including the Monthly/long-window row, zones by its own percent:
+  warning `#7a8b6e` at >= 75 % and < 92 % (percent and meter fill); critical
+  card text `#d08a8a` and fill `#a85a5a` at >= 92 %, while the bar glyph keeps
+  the readable `#d08a8a` rather than `#6b3a3a`.
+- Live geometry: `docs/reference/phase11-ai-usage.png` is 460x387, at x=1259
+  y=28 with the top bar; the label read 4 % (rolling 5 h) when it was taken.
+- Refresh: startup, card open past the 60 s floor, the existing 150th 2 s tick
+  (5 min), logind resume and the footer button, with one read in flight and no
+  new timer or watch. The CLI cache TTL is 60 s and the vendor poll floor 300 s,
+  so faster polling is not used. No graph is drawn: schema v1 carries metrics
+  only.
+- Tests pass with `go test ./...` and `go test -race ./...`. The final card
+  screenshot is `docs/reference/phase11-ai-usage.png`; the latest idle sample
+  measured 22,112 → 22,664 kB (22.13 MB) / 0.32 % / 19 ticks / 1,884 switches /
+  16 threads / 11,764,016 B / 146.7 ms warm first frame; the final layout-only
+  footer change adds no timer or CLI read.
 
-Build:
-
-1. `internal/aiusage`: a client that shells out to `ai-usagebar usage --json` and
-   `ai-usagebar vendors --json` with a timeout of about 30 s, parses only the
-   fields above, and does not add a Go HTTP/OAuth dependency. The module is
-   optional: a missing CLI shows `ai --` and logs once.
-2. Bar label: right chain after `disk`, before `wifi`; the selected provider's
-   lowercased `short_name` plus the primary percent (`ocg 25%`), fallback
-   `ai 25%`, placeholder `ai --`; `#6b3a3a` at >= 92 %, otherwise `#d0d0d0`.
-   Add its hit box to the no-drag set.
-3. Two-tab in-bar card on left-click, using the Phase 10 menu card and palette
-   from `AGENTS.md` (`#181818`, `#2a2a2a`, `#333333`, `#d0d0d0`, `#8a8a8a`,
-   `#6b3a3a`). Tab 1 shows each metric/window with percent, a bar, the CLI
-   `value`/`headline`, local reset time and countdown, and a stale/updated
-   marker; the countdown reuses the existing 2 s tick while the card is open, so
-   it adds no timer. Tab 2 lists vendors joined with the last report, marks
-   configured/enabled/failing state, and selects on click. No album art, no
-   provider logos, no TUI or external launcher.
-4. Persistence: store the choice as `settings.aiProvider` in
-   `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`; create it in this phase
-   and let Phase 13 preserve it. With no file, use the `-ai-provider` flag or an
-   in-memory default. Write on a settled selection only, with a temp file plus
-   rename. Do not add a second config file.
-5. Privacy and failure: render only numeric/label fields, never raw report JSON,
-   raw CLI stderr/error text or credential paths, and never log the report. Keep
-   the last numbers on a failed refresh; show `ai --` only before the first
-   successful read or without the CLI. One log line per distinct failure.
-6. Tests: golden JSON fixtures, a fake `ai-usagebar` shell script on a PATH
-   shim, window classification, percent/remaining values, RFC3339 and DST reset
-   conversion, countdowns, stale reports, missing CLI and non-zero exit. No
-   network, no credentials and no provider calls in tests.
-
-Guardrails: never call `detect`, `auth` or `login`, never mutate the CLI's
-`[ui] primary`, never read credential files, never add a timer or a faster poll,
-and never let a slow CLI block the Wayland dispatch. Do not claim provider
-numbers you did not read from the live report. Common gate.
+Guardrails held: no `detect`, `auth`, `login` or `[ui] primary` mutation, no
+credential files, no faster poll, no CLI call on the dispatch path, and no
+provider number claimed beyond a live report.
 
 ## Phase 11.5: GitHub notifications
 
 Add an optional read-only GitHub module beside Noctalia's own GitHub badge. The
-owner asked for one module after the AI usage bar and before the OSD. Research is
-verified (Noctalia plugin, live `gh` calls, endpoints, rate limit) and lives in
-`docs/research/github-notifications.md`; no code exists yet.
+owner asked for one module after the AI usage bar and before the OSD. The live
+facts below are checked (Noctalia plugin, live `gh` calls, endpoints, rate
+limit); the research file `docs/research/github-notifications.md` is still to be
+written in Phase 11.5, and no code exists yet.
 
 Facts to build against:
 
@@ -443,32 +436,36 @@ Follow `docs/decisions/0002-module-layout-editor.md`. Right-click on empty bar
 background opens the checkbox and three-column layout panel; drag rows between
 `left`, `center` and `right`; persist to
 `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`. It lands after the text
-toggle, so it must preserve both the Phase 11 `settings.aiProvider` field and the
+toggle, so it must preserve the Phase 10.4 `settings.mediaPlayer` field and the
 Phase 14 `settings.textModules` field from the start, and include the AI usage and
-GitHub notifications modules in the panel and the default right chain. GitHub
-notifications adds no settings key of its own. Do not change the existing
+GitHub notifications modules in the panel and the default right chain. The AI
+module adds no settings key, and GitHub notifications adds none of its own. Do not change the existing
 press-only module actions or the bar drag. Common gate.
 
 ## Phase 14: Text toggle (done 2026-11-27)
 
-Completed on `phase-14-text-toggle` on 2026-11-27; the PR opens after the gate.
-The final scope is eight modules, wider than this prompt's original six: cpu,
-memory, disk, bluetooth, wifi, volume, battery and nix. Icons remain the default
-(the seven icon modules plus the nix `❄` glyph), and
-`docs/decisions/0005-icon-text-toggle.md` now carries a 2026-11-27 implementation
-note that records the widened scope.
+Completed on `phase-14-text-toggle` on 2026-11-27; AI became the ninth module on
+2026-11-28. The final scope is nine modules, wider than this prompt's original
+six: cpu, memory, disk, ai, bluetooth, wifi, volume, battery and nix. Icons
+remain the default (the eight icon modules plus the nix `❄` glyph), and
+`docs/decisions/0005-icon-text-toggle.md` carries the implementation notes that
+record the widened scope.
 
-Trigger and routing: middle-click on press only inside those eight module boxes
+Trigger and routing: middle-click on press only inside those nine module boxes
 returns that module to its text label, and a second middle-click returns the
-icon. No other module gains middle-click; workspaces, media, recording, clock,
-tray and AI usage are unchanged, and the empty background keeps its Phase 12
-wallpaper trigger. cpu, memory, disk, bluetooth and nix gained the separate hit
-boxes they did not have; all eight sit inside the no-drag chain. Bluetooth
-left-click still opens its card, nix left and right stay actionless, and
-left-click, right-click, wheel, the volume 5 % step and the bar drag keep their
-existing behaviour. Every output shares the text state.
+icon. No other module gains middle-click; workspaces, media, recording, clock
+and tray are unchanged, the AI card still opens on left-click, and the empty
+background keeps its Phase 12 wallpaper trigger. cpu, memory, disk, ai,
+bluetooth and nix gained the separate hit boxes they did not have; all nine sit
+inside the no-drag chain. Bluetooth left-click still opens its card, nix left
+and right stay actionless, and left-click, right-click, wheel, the volume 5 %
+step and the bar drag keep their existing behaviour. Every output shares the
+text state.
 
-Labels: `cpu 11%`, `mem 5.6gb`, `disk 55%`, `wifi <ssid>` / `eth <ifname>` /
+Labels: `cpu 11%`, `mem 5.6gb`, `disk 55%`, `ai 4%` / `ai --` (only the `ai`
+token takes the active account's long-horizon zone: warning
+`#7a8b6e` at >= 75 % and < 92 %, critical `#d08a8a` at >= 92 %; the value stays
+`#d0d0d0`), `wifi <ssid>` / `eth <ifname>` /
 `wifi --`, `vol 85%` / `vol muted` / `vol --`, `bat 79%` / `bat --`,
 `bt <kind>` (`bt buds`, `bt phones`, `bt speaker`, `bt pad`, `bt kb`,
 `bt mouse`, `bt phone`, `bt pc`, plain `bt` when off, none or unknown, `bt N` for multiple
@@ -477,20 +474,20 @@ Bluetooth full names and battery stay card-only. Icon mode and the missing-glyph
 fallback are unchanged.
 
 Persistence: `settings.textModules` in the same `layout.json` in canonical order
-(cpu, memory, disk, wifi, volume, battery, bluetooth, nix); absent or `[]` =
+(cpu, memory, disk, ai, wifi, volume, battery, bluetooth, nix); absent or `[]` =
 icons, unknown ids dropped, and `settings.mediaPlayer` and unknown keys
 preserved. A package-level settings mutex prevents lost updates between the media
 and text writers, and writes are temp+rename off the dispatch with a sequence
 guard so a rapid double-click cannot leave an older state on disk. No second
 config file.
 
-Live: all eight modules toggled and restored, the Bluetooth card still opened and
-closed, and `layout.json` kept `mediaPlayer` and wrote the eight canonical ids;
+Live: all nine modules toggled and restored, the Bluetooth card still opened and
+closed, and `layout.json` kept `mediaPlayer` and wrote the nine canonical ids;
 screenshot `docs/reference/phase14-text-all.png`. `go test ./...` and
 `go test -race ./...` pass. Idle: 23,308 → 23,744 kB (23.19 MB), 0.30 % CPU, 18
 ticks, 1,446 context switches, 15 threads, an 11,674,568 B binary and a 166.9 ms
 first frame (two earlier samples 23.1-23.4 MB, 0.33-0.42 %, 20-25 ticks on a busy
-machine). Next: **11 AI usage**.
+machine). Next: **11.5 GitHub notifications**.
 
 ## Phase 15: Publish prep (only if the owner asks)
 

@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "id": "alpha",
+      "display_name": "Alpha",
+      "name": "alpha",
+      "plan": "pro",
+      "status": "ready",
+      "stale": false,
+      "fetched_at": "2026-11-27T10:15:30.123456789Z",
+      "icon": "ignored",
+      "error": null,
+      "reset_credits": null,
+      "sections": [
+        {
+          "id": "ignored",
+          "title": "Ignored"
+        }
+      ],
+      "metrics": [
+        {
+          "label": "session",
+          "percent": 12,
+          "percent_precise": 12.4,
+          "reset_at": "2026-11-27T13:00:00+02:00",
+          "window_secs": 18000,
+          "model_pool": "ignored",
+          "reading": "ignored"
+        },
+        {
+          "label": "weekly",
+          "percent": 45,
+          "reset_at": null,
+          "window_secs": 604800
+        }
+      ]
+    },
+    {
+      "id": "beta",
+      "display_name": "Beta",
+      "name": "beta",
+      "plan": null,
+      "status": "ready",
+      "stale": true,
+      "fetched_at": "2026-11-26T08:00:00.5+05:30",
+      "icon": "ignored",
+      "metrics": [
+        {
+          "label": "monthly",
+          "percent": 88,
+          "reset_at": "2026-12-01T00:00:00.000Z",
+          "window_secs": 2592000
+        }
+      ]
+    },
+    {
+      "id": "gamma",
+      "display_name": "Gamma",
+      "name": "gamma",
+      "plan": null,
+      "status": "error",
+      "stale": false,
+      "fetched_at": null,
+      "error": "io error at /home/example/.config/gamma/credentials.json: missing",
+      "metrics": []
+    }
+  ]
+}

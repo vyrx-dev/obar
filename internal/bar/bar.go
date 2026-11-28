@@ -35,8 +35,12 @@ type Clients struct {
 	// BluetoothText derives the short Bluetooth label from a snapshot, keeping
 	// the kind mapping with the card in cmd/obar/bluetooth.go.
 	BluetoothText func(bluetooth.Snapshot) string
-	Media         *mpris.Client
-	Tray          *tray.Client
+	// AIUsage reads the shared AI usage label state, so every output draws the
+	// auto-active account's shortest-window percentage and its long-horizon
+	// zone.
+	AIUsage func() (percent int, longPercent int, ok bool)
+	Media   *mpris.Client
+	Tray    *tray.Client
 }
 
 // Bar is one output's bar surface plus the state needed to draw it.
@@ -56,6 +60,7 @@ type Bar struct {
 	wifi          *network.Client
 	bluetooth     *bluetooth.Client
 	bluetoothText func(bluetooth.Snapshot) string
+	aiUsage       func() (percent int, longPercent int, ok bool)
 	media         *mpris.Client
 	tray          *tray.Client
 
@@ -70,6 +75,7 @@ type Bar struct {
 	cpuBox       atomic.Int64
 	memoryBox    atomic.Int64
 	diskBox      atomic.Int64
+	aiBox        atomic.Int64
 	nixBox       atomic.Int64
 	recordingBox atomic.Int64
 	mediaBox     atomic.Int64
@@ -143,6 +149,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 		wifi:          clients.Network,
 		bluetooth:     clients.Bluetooth,
 		bluetoothText: clients.BluetoothText,
+		aiUsage:       clients.AIUsage,
 		media:         clients.Media,
 		tray:          clients.Tray,
 	}
@@ -178,7 +185,7 @@ func (b *Bar) DragAllowed(x, y int32) bool {
 		return false
 	}
 	return !b.BatteryContains(x, y) && !b.VolumeContains(x, y) &&
-		!b.RecordingContains(x, y) && !b.TrayContains(x, y) && !b.ClockContains(x, y)
+		!b.RecordingContains(x, y) && !b.AIContains(x, y) && !b.TrayContains(x, y) && !b.ClockContains(x, y)
 }
 
 // BeginDrag freezes the bar so no repaint can make the compositor re-pick the
@@ -361,6 +368,12 @@ func (b *Bar) NixContains(x, y int32) bool {
 	return containsBox(b.nixBox.Load(), x, y, b.scale)
 }
 
+// AIContains reports whether a logical surface coordinate is inside the AI
+// usage module box.
+func (b *Bar) AIContains(x, y int32) bool {
+	return containsBox(b.aiBox.Load(), x, y, b.scale)
+}
+
 // SetTextModules replaces this bar's icon/text state with an immutable copy of
 // ids. Unknown ids are ignored, so a stale file cannot invent a text module.
 func (b *Bar) SetTextModules(ids []string) {
@@ -474,6 +487,11 @@ func (b *Bar) BluetoothPopupAnchor() (left, width int32) {
 	return b.popupAnchorBox(b.bluetoothBox.Load())
 }
 
+// AIPopupAnchor is the AI usage module's logical hit box.
+func (b *Bar) AIPopupAnchor() (left, width int32) {
+	return b.popupAnchorBox(b.aiBox.Load())
+}
+
 // VolumePopupAnchor is the volume module's logical hit box; the slider card
 // aligns to it and morphs out of it.
 func (b *Bar) VolumePopupAnchor() (left, width int32) {
@@ -572,7 +590,13 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	} else {
 		b.bluetoothBox.Store(0)
 	}
-	diskLeft, diskRight := modules.DrawDisk(canvas, b.faces, scale, bluetoothLeft, snapshot.DiskPercent, snapshot.DiskOK, b.textMode("disk"))
+	aiPercent, aiLongPercent, aiOK := 0, -1, false
+	if b.aiUsage != nil {
+		aiPercent, aiLongPercent, aiOK = b.aiUsage()
+	}
+	aiLeft, aiRight := modules.DrawAIUsage(canvas, b.faces, scale, bluetoothLeft, aiPercent, aiLongPercent, aiOK, b.textMode("ai"))
+	b.aiBox.Store(packBox(aiLeft-6*scale, aiRight+8*scale))
+	diskLeft, diskRight := modules.DrawDisk(canvas, b.faces, scale, aiLeft, snapshot.DiskPercent, snapshot.DiskOK, b.textMode("disk"))
 	b.diskBox.Store(packBox(diskLeft-6*scale, diskRight+8*scale))
 	memoryLeft, memoryRight := modules.DrawMemory(canvas, b.faces, scale, diskLeft, snapshot.MemoryGiB, snapshot.MemoryOK, b.textMode("memory"))
 	b.memoryBox.Store(packBox(memoryLeft-6*scale, memoryRight+8*scale))

@@ -218,6 +218,8 @@ type FaceSet struct {
 	Title *Face
 	Small *Face
 	Tiny  *Face
+	// Action is the Nerd Font at 14 px for a card's footer refresh glyph.
+	Action *Face
 	// Placeholder is the Nerd Font face at 24 px for the media card's
 	// missing-cover glyph.
 	Placeholder *Face

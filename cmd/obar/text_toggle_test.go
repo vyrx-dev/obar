@@ -11,11 +11,12 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
-func TestOnlyEightModuleBoxesToggleOnMiddlePress(t *testing.T) {
+func TestOnlyNineModuleBoxesToggleOnMiddlePress(t *testing.T) {
 	toggleable := map[clickTarget]string{
 		targetCPU:       "cpu",
 		targetMemory:    "memory",
 		targetDisk:      "disk",
+		targetAI:        "ai",
 		targetWiFi:      "wifi",
 		targetVolume:    "volume",
 		targetBattery:   "battery",
@@ -78,7 +79,7 @@ func TestTextModulesPersistAlongsideMediaPlayer(t *testing.T) {
 	}
 	state := newTextModuleState(nil)
 	list := state.toggle("wifi")
-	list = append(list, "bluetooth", "nix", "cpu", "memory", "disk", "volume", "battery")
+	list = append(list, "bluetooth", "nix", "ai", "cpu", "memory", "disk", "volume", "battery")
 	if err := settings.SaveTextModules(list); err != nil {
 		t.Fatalf("SaveTextModules() = %v", err)
 	}
@@ -90,9 +91,9 @@ func TestTextModulesPersistAlongsideMediaPlayer(t *testing.T) {
 	if values.MediaPlayer != "mpd" {
 		t.Fatalf("MediaPlayer = %q, want mpd", values.MediaPlayer)
 	}
-	want := []string{"cpu", "memory", "disk", "wifi", "volume", "battery", "bluetooth", "nix"}
+	want := []string{"cpu", "memory", "disk", "ai", "wifi", "volume", "battery", "bluetooth", "nix"}
 	if len(values.TextModules) != len(want) {
-		t.Fatalf("TextModules = %v, want all eight", values.TextModules)
+		t.Fatalf("TextModules = %v, want all nine", values.TextModules)
 	}
 	for i, id := range want {
 		if values.TextModules[i] != id {
@@ -101,7 +102,7 @@ func TestTextModulesPersistAlongsideMediaPlayer(t *testing.T) {
 	}
 	reloaded := newTextModuleState(values.TextModules)
 	if ids := reloaded.list(); len(ids) != len(want) {
-		t.Fatalf("reloaded state = %v, want all eight", ids)
+		t.Fatalf("reloaded state = %v, want all nine", ids)
 	}
 }
 

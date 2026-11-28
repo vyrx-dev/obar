@@ -132,8 +132,8 @@ hover `#39BAE6` (`noctalia/src/theme/builtin_palettes.cpp:29-43`; role list in
 Neither reference has Obar's neutral palette. The planned palette is the
 `AGENTS.md` "Menu card" row: card `#181818`, divider/border `#2a2a2a`,
 selected/hover `#333333`, primary text `#d0d0d0`, secondary `#8a8a8a`,
-critical `#6b3a3a`; flat, dark neutral, no blue tint, no Material elevation,
-ripple or tonal surfaces.
+critical `#d08a8a` (the readable danger tone adopted 2026-11-28); flat, dark
+neutral, no blue tint, no Material elevation, ripple or tonal surfaces.
 
 Note: `internal/theme/theme.go:56` still defines `MenuBackground` as `#202125`
 (the rejected Tide panel). Phase 10.0 must replace it with `#181818` when the
@@ -175,7 +175,7 @@ duration/easing table rather than repeating constants per menu.
 - Title row: module name left, prominent value right
   (`cpu 11%`, `mem 5.9gb`, `disk 64%`).
 - One 4 px usage bar: `#2a2a2a` track, fill in the normal text colour, critical
-  fill `#6b3a3a` at the module's existing threshold.
+  fill `#d08a8a` at the module's existing threshold.
 - Two or three secondary rows at `#8a8a8a`: CPU load average and core count;
   memory available/cached; disk used/total and maybe one extra mount.
 - Read the existing 2 s or 30 s sample, or refresh on open. No new timer while

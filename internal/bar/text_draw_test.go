@@ -45,6 +45,7 @@ func drawModuleBoxes(t *testing.T, textIDs []string) map[string]int32 {
 		"cpu":     b.cpuBox.Load(),
 		"memory":  b.memoryBox.Load(),
 		"disk":    b.diskBox.Load(),
+		"ai":      b.aiBox.Load(),
 		"wifi":    b.wifiBox.Load(),
 		"volume":  b.volumeBox.Load(),
 		"battery": b.batteryBox.Load(),
@@ -60,7 +61,7 @@ func drawModuleBoxes(t *testing.T, textIDs []string) map[string]int32 {
 
 	// Every box is the draw return plus the shared 6 px left / 8 px right
 	// padding. Adjacent boxes touch, so the drawn labels keep the 14 px gap.
-	chain := []string{"nix", "cpu", "memory", "disk", "wifi", "volume", "battery"}
+	chain := []string{"nix", "cpu", "memory", "disk", "ai", "wifi", "volume", "battery"}
 	for i := 0; i < len(chain)-1; i++ {
 		_, right := unpackBox(boxes[chain[i]])
 		nextLeft, _ := unpackBox(boxes[chain[i+1]])

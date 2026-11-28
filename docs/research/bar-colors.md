@@ -8,6 +8,10 @@ no screenshot was taken for this record: every ratio below is computed, not
 sampled. Applying the palette and taking the live screenshots belongs to Phase
 10.4b.
 
+Resolved 2026-11-28: every danger tone now uses the readable `#D08A8A`
+(6.86:1 on `#121212`) on the bar and in every card. The `#6B3A3A` rows and
+ratios below are the historical 2026-11-12 measurement that motivated the move.
+
 Scope is the bar plate, the menu/card surface and the tokens they share. Text
 colours, font size, module spacing and the workspace block are not being
 redesigned; only the values that make the plate, the card and their states read

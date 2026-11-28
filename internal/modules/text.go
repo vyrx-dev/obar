@@ -95,6 +95,13 @@ func drawRightAlignedModule(canvas *render.Canvas, faces *render.FaceSet, scale,
 // different advances keep the same visible spacing. The icon ink is centred
 // against the value's ink band, or in the bar for an icon-only module.
 func drawRightAlignedIconModule(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32, icon rune, value string, foreground color.RGBA) (int32, int32) {
+	return drawRightAlignedIconModuleColours(canvas, faces, scale, nextLeft, icon, value, foreground, foreground)
+}
+
+// drawRightAlignedIconModuleColours is drawRightAlignedIconModule with a
+// separate tone for the glyph, so a module can tint the icon without tinting
+// the value beside it.
+func drawRightAlignedIconModuleColours(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32, icon rune, value string, iconForeground, valueForeground color.RGBA) (int32, int32) {
 	if faces == nil {
 		return 0, 0
 	}
@@ -120,9 +127,9 @@ func drawRightAlignedIconModule(canvas *render.Canvas, faces *render.FaceSet, sc
 		}
 	}
 	iconBaseline := center - int32(bounds.Min.Y+bounds.Max.Y)/2
-	canvas.DrawStringIcon(faces, x-int32(bounds.Min.X), iconBaseline, string(icon), foreground)
+	canvas.DrawStringIcon(faces, x-int32(bounds.Min.X), iconBaseline, string(icon), iconForeground)
 	if value != "" {
-		canvas.DrawStringBold(faces, x+inkWidth+iconValueGap*scale, baseline, value, foreground)
+		canvas.DrawStringBold(faces, x+inkWidth+iconValueGap*scale, baseline, value, valueForeground)
 	}
 	return x, x + width
 }

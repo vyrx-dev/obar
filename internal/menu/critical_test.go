@@ -1,0 +1,66 @@
+package menu
+
+import (
+	"image/color"
+	"testing"
+
+	"github.com/vyrx-dev/obar/internal/render"
+	"github.com/vyrx-dev/obar/internal/theme"
+)
+
+// menuInkColor reports whether the canvas contains a pixel in exactly the
+// requested colour; glyph cores reach the solid colour before anti-aliasing.
+func menuInkColor(canvas *render.Canvas, want color.RGBA) bool {
+	for y := int32(0); y < canvas.H; y++ {
+		for x := int32(0); x < canvas.W; x++ {
+			offset := int(y)*int(canvas.Stride) + int(x)*4
+			b, g, r, a := canvas.Pix[offset], canvas.Pix[offset+1], canvas.Pix[offset+2], canvas.Pix[offset+3]
+			if b == want.B && g == want.G && r == want.R && a == want.A {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TestCriticalRowsUseTheReadableDangerTone pins the shared danger red on the
+// card: error and critical rows draw #d08a8a and never the old #6b3a3a.
+func TestCriticalRowsUseTheReadableDangerTone(t *testing.T) {
+	readable := color.RGBA{R: 0xd0, G: 0x8a, B: 0x8a, A: 0xff}
+	oldDim := color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
+
+	if theme.MenuCriticalForeground != readable {
+		t.Fatalf("MenuCriticalForeground = %#v, want %#v", theme.MenuCriticalForeground, readable)
+	}
+	if theme.MenuMeterCriticalText != readable {
+		t.Fatalf("MenuMeterCriticalText = %#v, want %#v", theme.MenuMeterCriticalText, readable)
+	}
+
+	row := meterTestMenu(t, []Item{{
+		ID:             "failed",
+		Label:          "airtel",
+		Detail:         "wrong password",
+		DetailCritical: true,
+		Height:         theme.MenuDetailRowHeight,
+	}}, 300)
+	canvas := drawSlideTest(row, 300, row.height)
+	if !menuInkColor(canvas, readable) {
+		t.Fatal("a critical row did not draw the readable danger tone")
+	}
+	if menuInkColor(canvas, oldDim) {
+		t.Fatal("a critical row kept the dim #6b3a3a tone")
+	}
+
+	promptMenu := slideTestMenu(t, theme.BarBottom, 240, 320)
+	promptMenu.ShowPrompt("wifi", "airtel", nil)
+	promptMenu.PromptError("wrong password")
+	promptMenu.promptProgress.Store(1000)
+	promptMenu.publishDrawStateLocked()
+	promptCanvas := drawSlideTest(promptMenu, 240, 320)
+	if !menuInkColor(promptCanvas, readable) {
+		t.Fatal("the prompt error did not draw the readable danger tone")
+	}
+	if menuInkColor(promptCanvas, oldDim) {
+		t.Fatal("the prompt error kept the dim #6b3a3a tone")
+	}
+}
