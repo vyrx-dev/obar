@@ -11,6 +11,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wl"
+	xdraw "golang.org/x/image/draw"
 )
 
 // The Phase 12 picker is a custom card page like the calendar and the editor:
@@ -305,6 +306,29 @@ func (m *Menu) SetWallpaperThumbnail(path string, width, height int32, thumb *im
 		return
 	}
 	key := wallpaperThumbKey{path: path, width: width, height: height}
+	m.storeWallpaperThumbLocked(key, thumb)
+
+	largeW, largeH, smallW, smallH := m.wallpaperNeedSizes()
+	if width == largeW && height == largeH && (width != smallW || height != smallH) {
+		smallKey := wallpaperThumbKey{path: path, width: smallW, height: smallH}
+		if m.wallpaper.thumbs[smallKey] == nil {
+			side := image.NewNRGBA(image.Rect(0, 0, int(smallW), int(smallH)))
+			xdraw.ApproxBiLinear.Scale(side, side.Bounds(), thumb, thumb.Bounds(), xdraw.Src, nil)
+			m.storeWallpaperThumbLocked(smallKey, side)
+		}
+	}
+
+	m.publishDrawStateLocked()
+	if m.popup != nil {
+		m.popup.Invalidate()
+	}
+}
+
+// storeWallpaperThumbLocked inserts one decoded preview and keeps the FIFO cap.
+func (m *Menu) storeWallpaperThumbLocked(key wallpaperThumbKey, thumb *image.NRGBA) {
+	if m.wallpaper == nil {
+		return
+	}
 	if _, exists := m.wallpaper.thumbs[key]; !exists {
 		m.wallpaper.thumbOrder = append(m.wallpaper.thumbOrder, key)
 	}
@@ -316,10 +340,6 @@ func (m *Menu) SetWallpaperThumbnail(path string, width, height int32, thumb *im
 		if oldest != key {
 			delete(m.wallpaper.thumbs, oldest)
 		}
-	}
-	m.publishDrawStateLocked()
-	if m.popup != nil {
-		m.popup.Invalidate()
 	}
 }
 
@@ -430,26 +450,25 @@ func (m *Menu) wallpaperNeedSizes() (largeW, largeH, smallW, smallH int32) {
 		theme.WallpaperSidePreviewHeight * m.scale
 }
 
-// wallpaperRequestLocked asks only for previews the five visible slots do not
-// already have, and marks them so a repaint cannot queue the same decode twice.
+// wallpaperRequestLocked asks only for the centre-size preview of the five
+// visible cards; the side size is scaled from it in memory. It marks each need
+// so a repaint cannot queue the same decode twice.
 func (m *Menu) wallpaperRequestLocked() []WallpaperNeed {
 	state := m.wallpaper
 	if state == nil || len(state.matches) == 0 {
 		return nil
 	}
-	largeW, largeH, smallW, smallH := m.wallpaperNeedSizes()
+	largeW, largeH, _, _ := m.wallpaperNeedSizes()
 	var needs []WallpaperNeed
 	for slot := int32(-(wallpaperVisibleCards / 2)); slot <= wallpaperVisibleCards/2; slot++ {
 		index := wallpaperWrap(state.index+int(slot), len(state.matches))
 		card := state.matches[index]
-		for _, size := range [][2]int32{{largeW, largeH}, {smallW, smallH}} {
-			key := wallpaperThumbKey{path: card.Path, width: size[0], height: size[1]}
-			if state.thumbs[key] != nil || state.requested[key] {
-				continue
-			}
-			state.requested[key] = true
-			needs = append(needs, WallpaperNeed{Path: card.Path, Width: size[0], Height: size[1]})
+		key := wallpaperThumbKey{path: card.Path, width: largeW, height: largeH}
+		if state.thumbs[key] != nil || state.requested[key] {
+			continue
 		}
+		state.requested[key] = true
+		needs = append(needs, WallpaperNeed{Path: card.Path, Width: largeW, Height: largeH})
 	}
 	return needs
 }

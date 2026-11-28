@@ -120,7 +120,7 @@ func TestLoadWallpaperThumbnailUsesTheAskedSize(t *testing.T) {
 	dir := t.TempDir()
 	path := writeTestWallpaper(t, dir, "wide.png")
 	cache := wallpaper.NewCacheAt(t.TempDir())
-	thumb, err := decodeWallpaperThumbnail(cache, menu.WallpaperNeed{Path: path, Width: 159, Height: 90})
+	thumb, err := decodeWallpaperThumbnail(context.Background(), cache, nil, menu.WallpaperNeed{Path: path, Width: 159, Height: 90})
 	if err != nil {
 		t.Fatalf("thumbnail = %v", err)
 	}
@@ -134,7 +134,7 @@ func TestLoadWallpaperThumbnailUsesTheAskedSize(t *testing.T) {
 
 func TestWallpaperPreviewWorkerDropsSupersededGenerations(t *testing.T) {
 	out := make(chan wallpaperThumbResult, 4)
-	worker := newWallpaperPreviewWorker(func(need menu.WallpaperNeed) (*image.NRGBA, error) {
+	worker := newWallpaperPreviewWorker(func(context.Context, menu.WallpaperNeed) (*image.NRGBA, error) {
 		return nil, nil
 	}, out)
 	worker.setGeneration(1)

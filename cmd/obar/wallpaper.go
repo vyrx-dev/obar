@@ -4,7 +4,10 @@ import (
 	"context"
 	"image"
 	"math/rand/v2"
+	"runtime"
+	"runtime/debug"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/vyrx-dev/obar/internal/bar"
@@ -56,6 +59,7 @@ func wallpaperOutputConnector(b *bar.Bar) string {
 type wallpaperScanResult struct {
 	generation uint64
 	files      []wallpaper.File
+	skipped    int
 	done       bool
 	err        error
 }
@@ -116,7 +120,7 @@ const wallpaperScanPageSize = 24
 // the work.
 func scanWallpapers(ctx context.Context, dirs []string, generation uint64, emit func(wallpaperScanResult) bool) {
 	stopped := false
-	_, err := wallpaper.Scan(ctx, dirs, wallpaperScanPageSize, func(page []wallpaper.File) bool {
+	stats, err := wallpaper.Scan(ctx, dirs, wallpaperScanPageSize, func(page []wallpaper.File) bool {
 		if emit(wallpaperScanResult{generation: generation, files: page}) {
 			return true
 		}
@@ -126,7 +130,7 @@ func scanWallpapers(ctx context.Context, dirs []string, generation uint64, emit 
 	if stopped || ctx.Err() != nil {
 		return
 	}
-	emit(wallpaperScanResult{generation: generation, done: true, err: err})
+	emit(wallpaperScanResult{generation: generation, skipped: stats.Skipped, done: true, err: err})
 }
 
 // wallpaperPreviewRequest is one visible preview handed to the single decode
@@ -143,10 +147,14 @@ type wallpaperPreviewWorker struct {
 	latest   atomic.Uint64
 	requests chan wallpaperPreviewRequest
 	results  chan<- wallpaperThumbResult
-	decode   func(menu.WallpaperNeed) (*image.NRGBA, error)
+	decode   func(context.Context, menu.WallpaperNeed) (*image.NRGBA, error)
+
+	cancelMu sync.Mutex
+	cancel   context.CancelFunc
+	decodes  int
 }
 
-func newWallpaperPreviewWorker(decode func(menu.WallpaperNeed) (*image.NRGBA, error), results chan<- wallpaperThumbResult) *wallpaperPreviewWorker {
+func newWallpaperPreviewWorker(decode func(context.Context, menu.WallpaperNeed) (*image.NRGBA, error), results chan<- wallpaperThumbResult) *wallpaperPreviewWorker {
 	worker := &wallpaperPreviewWorker{
 		requests: make(chan wallpaperPreviewRequest, 32),
 		results:  results,
@@ -156,10 +164,16 @@ func newWallpaperPreviewWorker(decode func(menu.WallpaperNeed) (*image.NRGBA, er
 	return worker
 }
 
-// setGeneration makes gen the only generation worth decoding and drops queued
-// requests from the previous one.
+// setGeneration makes gen the only generation worth decoding, cancels an
+// in-flight child and drops queued requests from the previous one.
 func (w *wallpaperPreviewWorker) setGeneration(generation uint64) {
 	w.latest.Store(generation)
+	w.cancelMu.Lock()
+	if w.cancel != nil {
+		w.cancel()
+		w.cancel = nil
+	}
+	w.cancelMu.Unlock()
 	for {
 		select {
 		case <-w.requests:
@@ -184,22 +198,45 @@ func (w *wallpaperPreviewWorker) run() {
 		if request.generation != w.latest.Load() {
 			continue
 		}
-		thumb, err := w.decode(request.need)
+		ctx, cancel := context.WithCancel(context.Background())
+		w.cancelMu.Lock()
+		w.cancel = cancel
+		w.cancelMu.Unlock()
+
+		thumb, err := w.decode(ctx, request.need)
+		cancel()
+
+		w.cancelMu.Lock()
+		w.cancel = nil
+		w.cancelMu.Unlock()
+		w.decodes++
+
 		if request.generation != w.latest.Load() {
+			// A closed or replaced picker must not keep a decoded image.
+			debug.FreeOSMemory()
 			continue
 		}
 		w.results <- wallpaperThumbResult{generation: request.generation, need: request.need, image: thumb, err: err}
+		if w.decodes%4 == 0 {
+			debug.FreeOSMemory()
+		}
 	}
 }
 
-// decodeWallpaperThumbnail decodes one preview through the shared cache and
-// converts it to the canvas pixel form.
-func decodeWallpaperThumbnail(cache *wallpaper.Cache, need menu.WallpaperNeed) (*image.NRGBA, error) {
-	thumb, err := cache.Thumbnail(need.Path, int(need.Width), int(need.Height))
+// decodeWallpaperThumbnail renders one preview through the shared cache. With
+// the external tool the bar only decodes the small JPEG; without it only small
+// sources are decoded in-process. The source reference is dropped and the heap
+// reclaimed before the result leaves the worker.
+func decodeWallpaperThumbnail(ctx context.Context, cache *wallpaper.Cache, tool *wallpaper.PreviewTool, need menu.WallpaperNeed) (*image.NRGBA, error) {
+	thumb, err := cache.Preview(ctx, need.Path, int(need.Width), int(need.Height), tool)
 	if err != nil {
+		runtime.GC()
 		return nil, err
 	}
-	return wallpaperNRGBA(thumb), nil
+	converted := wallpaperNRGBA(thumb)
+	thumb = nil
+	runtime.GC()
+	return converted, nil
 }
 
 // wallpaperNRGBA converts an opaque RGBA preview to the straight-alpha pixel

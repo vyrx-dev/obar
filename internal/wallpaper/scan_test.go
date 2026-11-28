@@ -130,10 +130,10 @@ func TestScanFiltersSortsAndPages(t *testing.T) {
 	}
 }
 
-func TestScanRejectsOverFiftyMegapixels(t *testing.T) {
+func TestScanRejectsOverTwentyFourMegapixels(t *testing.T) {
 	dir := t.TempDir()
 	writePNGHeader(t, filepath.Join(dir, "big.png"), 10000, 6000)
-	writePNGHeader(t, filepath.Join(dir, "allowed.png"), 8000, 6250)
+	writePNGHeader(t, filepath.Join(dir, "allowed.png"), 6000, 4000)
 	var files []File
 	stats, err := Scan(context.Background(), []string{dir}, 5, func(page []File) bool {
 		files = append(files, page...)

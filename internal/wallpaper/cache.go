@@ -3,6 +3,7 @@ package wallpaper
 import (
 	"bytes"
 	"container/list"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -71,8 +72,41 @@ func (c *Cache) ClearMemory() {
 	c.mu.Unlock()
 }
 
-// Thumbnail returns a cached preview, rendering it on a miss.
+// Thumbnail returns a cached preview, rendering it on a miss with the Go
+// in-process decoder. The picker uses Preview instead so the bar never holds a
+// full-size source image.
 func (c *Cache) Thumbnail(path string, width, height int) (*image.RGBA, error) {
+	return c.cached(path, width, height, func(abs string) (*image.RGBA, error) {
+		return Thumbnail(abs, width, height)
+	})
+}
+
+// Preview returns a cached preview, using the external tool on a miss when it
+// is available. Without a tool only sources under FallbackMaxPixels are decoded
+// in-process; larger ones return ErrSourceTooLarge.
+func (c *Cache) Preview(ctx context.Context, path string, width, height int, tool *PreviewTool) (*image.RGBA, error) {
+	return c.cached(path, width, height, func(abs string) (*image.RGBA, error) {
+		if tool != nil {
+			return tool.Render(ctx, abs, width, height)
+		}
+		file, err := os.Open(abs)
+		if err != nil {
+			return nil, err
+		}
+		config, _, err := image.DecodeConfig(file)
+		file.Close()
+		if err != nil {
+			return nil, err
+		}
+		if int64(config.Width)*int64(config.Height) > FallbackMaxPixels {
+			return nil, ErrSourceTooLarge
+		}
+		return Thumbnail(abs, width, height)
+	})
+}
+
+// cached resolves the key and the memory/disk layers around one generator.
+func (c *Cache) cached(path string, width, height int, generate func(string) (*image.RGBA, error)) (*image.RGBA, error) {
 	if width <= 0 || height <= 0 {
 		return nil, errBadSize
 	}
@@ -110,7 +144,7 @@ func (c *Cache) Thumbnail(path string, width, height int) (*image.RGBA, error) {
 		}
 	}
 
-	thumb, err := Thumbnail(abs, width, height)
+	thumb, err := generate(abs)
 	if err != nil {
 		return nil, err
 	}

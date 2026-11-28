@@ -362,8 +362,8 @@ func TestWallpaperOnlyTheVisibleFiveAskForPreviews(t *testing.T) {
 	state := newWallpaperTestMenu(t, wallpaperTestCards(7), "", false)
 	m := state.menu
 	needs := m.wallpaperRequestLocked()
-	if len(needs) != wallpaperVisibleCards*2 {
-		t.Fatalf("initial preview needs = %d, want %d", len(needs), wallpaperVisibleCards*2)
+	if len(needs) != wallpaperVisibleCards {
+		t.Fatalf("initial preview needs = %d, want one per visible card (%d)", len(needs), wallpaperVisibleCards)
 	}
 	seen := make(map[string]bool)
 	for _, need := range needs {
@@ -388,8 +388,8 @@ func TestWallpaperOnlyTheVisibleFiveAskForPreviews(t *testing.T) {
 	if visible != nil {
 		visible(entering)
 	}
-	if len(state.needs) != 2 {
-		t.Fatalf("step preview needs = %d, want 2 sizes for the entering card", len(state.needs))
+	if len(state.needs) != 1 {
+		t.Fatalf("step preview needs = %d, want the entering card's one preview", len(state.needs))
 	}
 	if state.needs[0].Path != wallpaperTestCards(7)[3].Path {
 		t.Fatalf("entering card = %q, want the fourth card", state.needs[0].Path)
@@ -641,6 +641,10 @@ func TestWallpaperCloseDropsThePickerState(t *testing.T) {
 	if m.wallpaper != nil {
 		t.Fatal("the closed picker kept its card and thumbnail state")
 	}
+	m.Destroy()
+	if m.wallpaper != nil || m.drawState.Load() != nil {
+		t.Fatal("the destroyed picker kept its state or draw snapshot")
+	}
 }
 
 func TestWallpaperShortListDrawsEachCardOnce(t *testing.T) {
@@ -711,5 +715,16 @@ func TestWallpaperThumbnailArrivesForTheAskedSize(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the centre preview did not receive its decoded thumbnail")
+	}
+	small := m.wallpaper.thumbs[wallpaperThumbKey{
+		path:   wallpaperTestCards(3)[0].Path,
+		width:  theme.WallpaperSidePreviewWidth,
+		height: theme.WallpaperSidePreviewHeight,
+	}]
+	if small == nil {
+		t.Fatal("the side preview was not scaled from the one decoded image")
+	}
+	if bounds := small.Bounds(); bounds.Dx() != int(theme.WallpaperSidePreviewWidth) || bounds.Dy() != int(theme.WallpaperSidePreviewHeight) {
+		t.Fatalf("side preview = %dx%d", bounds.Dx(), bounds.Dy())
 	}
 }

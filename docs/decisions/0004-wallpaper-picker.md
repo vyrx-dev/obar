@@ -136,7 +136,7 @@ Accepted extensions: jpg, jpeg, png, webp, gif, avif, tiff and bmp. The extensio
 set follows Tide's scanner. Skipped entries:
 
 - non-regular files and symlinks;
-- images whose header reports more than 50 MP;
+- images whose header reports more than 24 MP;
 - files that fail to decode.
 
 AVIF is in the extension list for compatibility, but Go's standard library has
@@ -152,16 +152,23 @@ is no inotify watch and no background rescan while the picker is closed.
 
 ## Thumbnails and cache
 
-Thumbnails are generated lazily for the five visible previews only, at both the
-centre and side sizes. One worker decodes them in order and drops a request or a
-finished image whose generation a newer open replaced; the picker does not derive
-thumbnails for all 446 files on open. The in-memory previews are a 12-entry LRU
-and the picker clears its own state and draw snapshot on close; the disk JPEG
-cache stays.
+Thumbnails are generated lazily for the five visible previews only. One optional
+ImageMagick child at a time (`magick`, then `convert`) renders a 204×115 q80 JPEG
+to stdout: `-limit memory 128MiB -limit map 256MiB -define jpeg:size=408x230
+<source> -auto-orient -thumbnail 204x115^ -gravity center -extent 204x115
+-quality 80 jpg:-`. The bar decodes only that small JPEG; the 159×90 side cards
+are scaled from it with `x/image/draw`, so a source image is never decoded in the
+bar. One worker runs one child/request at a time and drops a request or a
+finished image whose generation a newer open replaced; only five previews are
+requested and the picker does not derive thumbnails for all 446 files. The
+in-memory previews are a 12-entry LRU. Closing destroys the menu, surfaces and
+buffers, clears the LRU and calls `debug.FreeOSMemory()` once.
 
-Decoding uses Go's standard image packages plus `x/image/webp` and `x/image/bmp`.
-Scaling uses `x/image/draw`. There is no rasteriser, no image daemon and no
-external thumbnailer.
+Without `magick` or `convert`, only sources up to 8 MP are decoded in-process
+(Go's standard image packages plus `x/image/webp`, `x/image/bmp` and
+`x/image/tiff`); a larger source returns a skip and is logged rather than held in
+the bar. There is no rasteriser dependency of obar itself and no image daemon;
+ImageMagick is an optional external tool.
 
 Previews are cached as q80 JPEGs under
 `$XDG_CACHE_HOME/obar/wallpapers/`, or the platform config/cache equivalent when
@@ -238,7 +245,7 @@ must resolve the conflict as part of the feature:
 |---|---|
 | No resolved scan directory exists, or it is unreadable | Empty card with one error row; one log line. |
 | A file fails to decode | Skip it, continue the page, one log line per distinct failure. |
-| Image over 50 MP | Reject before decode, no preview card. |
+| Image over 24 MP | Reject before decode, no preview card; the skipped count is logged once. |
 | Cache directory unwritable | In-memory previews only, one log line. |
 | `swaybg` missing | One error row and one log line; the picker stays open. |
 | `swaybg` exits non-zero | One error row and one log line; the previous child is gone. |

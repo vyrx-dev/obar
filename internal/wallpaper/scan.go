@@ -22,7 +22,9 @@ const (
 	// The picker asks for its own larger chunks.
 	DefaultPageSize = 5
 	// MaxSourcePixels rejects a header before a full decode can allocate it.
-	MaxSourcePixels = 50 << 20
+	// The external renderer can handle larger inputs, but 24 MP skips the 32 MP
+	// outliers without ever decoding them in the bar.
+	MaxSourcePixels = 24 << 20
 )
 
 var supportedExtensions = map[string]bool{

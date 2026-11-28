@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -349,6 +350,10 @@ func main() {
 	wallpaperCache := wallpaper.NewCache()
 	wallpaperManager := wallpaper.NewManager()
 	defer wallpaperManager.Close()
+	previewTool := wallpaper.NewPreviewTool()
+	if previewTool == nil {
+		log.Printf("obar: wallpaper: magick/convert unavailable; only sources up to 8 MP are previewed in-process")
+	}
 
 	pointer, err := wl.NewPointer(client)
 	if err != nil {
@@ -485,8 +490,8 @@ func main() {
 	wallpaperScans := make(chan wallpaperScanResult, 8)
 	wallpaperThumbs := make(chan wallpaperThumbResult, 32)
 	wallpaperApplies := make(chan wallpaperApplyResult, 4)
-	wallpaperWorker := newWallpaperPreviewWorker(func(need menu.WallpaperNeed) (*image.NRGBA, error) {
-		return decodeWallpaperThumbnail(wallpaperCache, need)
+	wallpaperWorker := newWallpaperPreviewWorker(func(ctx context.Context, need menu.WallpaperNeed) (*image.NRGBA, error) {
+		return decodeWallpaperThumbnail(ctx, wallpaperCache, previewTool, need)
 	}, wallpaperThumbs)
 	type promptSubmit struct {
 		menu     *menu.Menu
@@ -596,6 +601,7 @@ func main() {
 	var wallpaperFiles []wallpaper.File
 	var wallpaperScanCancel context.CancelFunc
 	var wallpaperScanFailureOnce sync.Once
+	var wallpaperSkipOnce sync.Once
 	var wallpaperApplyFailureOnce sync.Once
 	var wallpaperThumbFailureOnce sync.Once
 	wallpaperApplyGate := newWallpaperApplyGate()
@@ -693,6 +699,7 @@ func main() {
 	var closeMenus func()
 	closeWallpaperMenu := func() {
 		m := wallpaperMenu
+		bar := wallpaperMenuBar
 		wallpaperMenu, wallpaperMenuBar = nil, nil
 		wallpaperGeneration++
 		wallpaperWorker.setGeneration(wallpaperGeneration)
@@ -702,9 +709,25 @@ func main() {
 		}
 		wallpaperFiles = nil
 		wallpaperCache.ClearMemory()
-		if m != nil {
-			m.Close()
+		if bar != nil {
+			delete(wallpaperMenus, bar)
 		}
+		if m != nil {
+			// The picker is not reused: destroying the surfaces here is what
+			// keeps a closed picker at zero buffers and zero preview memory.
+			m.Destroy()
+		}
+		// Drop results already queued for the closed generation.
+	drain:
+		for {
+			select {
+			case <-wallpaperThumbs:
+			case <-wallpaperScans:
+			default:
+				break drain
+			}
+		}
+		debug.FreeOSMemory()
 	}
 	// openWallpaperMenu opens one picker on the clicked output, resolves the
 	// scan lazily and keeps the bar up when the directory or a preview fails.
@@ -1835,6 +1858,9 @@ func main() {
 		if m != nil {
 			m.Destroy()
 		}
+		if wallpaperMenu == nil && wallpaperMenuBar == nil {
+			debug.FreeOSMemory()
+		}
 	}
 	openBatteryMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
@@ -2441,6 +2467,11 @@ func main() {
 			}
 			wallpaperScanCancel = nil
 			wallpaperMenu.SetWallpaperScanning(false)
+			if result.skipped > 0 {
+				wallpaperSkipOnce.Do(func() {
+					log.Printf("obar: wallpaper scan skipped %d files (unreadable or over 24 MP)", result.skipped)
+				})
+			}
 			if result.err != nil {
 				wallpaperScanFailureOnce.Do(func() {
 					log.Printf("obar: wallpaper scan: %v", result.err)

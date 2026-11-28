@@ -430,14 +430,16 @@ Build:
    (446 files, 1.9 GB) and no `xdg-user-dirs` package is required.
 2. Scan incrementally and cancellably over that list (jpg, jpeg, png, webp, gif,
    avif, tiff, bmp). Skip non-regular files and symlinks, reject images over
-   50 MP, and accept that v1 does not read EXIF orientation.
-3. Decode with Go stdlib plus `x/image/webp`, `x/image/bmp` and
-   `x/image/tiff`, scale with `x/image/draw`, and generate thumbnails lazily for
-   the five visible previews at both the centre and side sizes through one
-   generation-guarded worker. Cache 16:9 q80 JPEGs at
-   `$XDG_CACHE_HOME/obar/wallpapers/`, keyed by path+mtime+size+WxH; keep the
-   in-memory set to a 12-entry LRU and clear it when the card closes. Do not add
-   a thumbnail pass for the whole directory.
+   24 MP, and accept that v1 does not read EXIF orientation.
+3. Render previews with one optional ImageMagick child at a time (`magick`, then
+   `convert`) using `-define jpeg:size=408x230` before the source,
+   `-thumbnail 204x115^ -extent 204x115` and `-limit memory 128MiB -limit map
+   256MiB`; decode only the small JPEG in the bar, cache it on disk and scale the
+   159×90 side cards from it. Without the tool only sources up to 8 MP decode
+   in-process. Cache 16:9 q80 JPEGs at `$XDG_CACHE_HOME/obar/wallpapers/`, keyed
+   by path+mtime+size+WxH; keep the in-memory set to a 12-entry LRU and destroy
+   the picker menu, surface buffers and state, then call `debug.FreeOSMemory()`
+   once when the card closes. Do not add a thumbnail pass for the whole directory.
 4. Apply with `swaybg`, which is the owner's explicit choice over Noctalia or
    `swww`. swaybg has no IPC: keep one child per output and, on apply, kill and
    restart `swaybg -o <connector> -i <path> -m fill`. The picker applies to the
@@ -455,11 +457,12 @@ Build:
    cache or swaybg error shows one error row and logs once; it never takes the
    bar down. The picker adds no timer and does no work while closed.
 
-Tests: generated images in a temp directory, scan/extension/50 MP/symlink skip,
+Tests: generated images in a temp directory, scan/extension/24 MP/symlink skip,
 the XDG resolution order and fallback-only-when-primary-empty rule, the repeatable
 `-wallpaper-dir` override, cache key and 12-entry LRU, one-worker generation
-drops, and a fake `swaybg` on a PATH shim checking the per-output arguments and
-restart sequence. Do not apply a real wallpaper in tests. Shipped wiring:
+drops, the ImageMagick argument form and fake-child/cache path, the 8 MP
+in-process fallback, and a fake `swaybg` on a PATH shim checking the per-output
+arguments and restart sequence. Do not apply a real wallpaper in tests. Shipped wiring:
 `internal/wallpaper` (resolve/scan/thumbnail/cache/apply),
 `internal/menu/wallpaper.go` (the five-preview carousel and borderless search
 page), `cmd/obar/wallpaper.go` (flag, scan, worker and apply result) and the
