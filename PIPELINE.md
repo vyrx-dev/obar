@@ -430,7 +430,7 @@ Build:
    (446 files, 1.9 GB) and no `xdg-user-dirs` package is required.
 2. Scan incrementally and cancellably over that list (jpg, jpeg, png, webp, gif,
    avif, tiff, bmp). Skip non-regular files and symlinks, reject images over
-   24 MP, and accept that v1 does not read EXIF orientation.
+   24 MP; EXIF orientation is applied by ImageMagick's `-auto-orient` when the preview tool is present.
 3. Render previews with one optional ImageMagick child at a time (`magick`, then
    `convert`) using `-define jpeg:size=408x230` before the source,
    `-thumbnail 204x115^ -extent 204x115` and `-limit memory 128MiB -limit map
@@ -443,9 +443,9 @@ Build:
 4. Apply with `swaybg`, which is the owner's explicit choice over Noctalia or
    `swww`. swaybg has no IPC: keep one child per output and, on apply, kill and
    restart `swaybg -o <connector> -i <path> -m fill`. The picker applies to the
-   output it was opened on only, with no all-outputs row, matching Tide; call
-   the manager first, close the card only on success and keep one error row on
-   failure. Never block the Wayland dispatch on the
+   every output connector obar knows; call the manager first, close the card
+   only on success and keep one error row on failure. Never block the Wayland
+   dispatch on the
    restart, and log one line on failure.
 5. Resolve the Noctalia wallpaper conflict before claiming success. Noctalia
    currently draws `noctalia-wallpaper` on both outputs, so swaybg may be hidden

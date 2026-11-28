@@ -73,7 +73,7 @@ selects the output.
 | Paging | wheel 3 cards, PageUp/PageDown 3, ←/→ 1, all with wrap; held repeats continue one snap from the live offset |
 | Start | a uniformly random file per open (`math/rand/v2`, injected in tests) |
 | Scrollbar | none |
-| Apply row | the open output only; no all-outputs row (Tide behaviour) |
+| Apply row | every output connector obar knows; the card closes on success |
 
 The card shows no scrollbar because the carousel pages in fixed steps and wraps.
 Opening the picker does not start a slideshow, a shuffle or a timer.
@@ -196,8 +196,8 @@ and starts a new one:
 swaybg -o <connector> -i <path> -m fill
 ```
 
-- The picker applies to the connector of the output it was opened on; there is
-  no all-outputs row in v1 (matching Tide).
+- The picker applies to every connector the bar currently knows, one
+  kill/restart per output; there is no per-output choice in v1.
 - The restart runs off the Wayland dispatch path and never blocks input.
 - A missing `swaybg`, a non-zero exit or a failed spawn keeps the card open with
   one error row and logs once. The card closes only after the manager starts the
@@ -212,8 +212,8 @@ this feature. Applying a wallpaper is a one-shot action.
 ## Multi-output
 
 The bar already creates one layer surface per output. The picker follows the same
-model: its card opens on the output whose bar received the middle-click, and its
-apply target is that connector. No all-outputs row exists in v1.
+model: its card opens on the output whose bar received the middle-click, and one
+apply then restarts a child for every connector the bar knows.
 
 If an output is unplugged while a swaybg child is running, the child is not
 re-parented or migrated; the next apply starts a child for the connected outputs.
@@ -277,8 +277,8 @@ Out of scope for v1:
 - tags, favourites or sorting controls;
 - a scrollbar, grid view or free arrangement;
 - a slideshow, shuffle, interval or random wallpaper;
-- EXIF orientation parsing (a rotated photo may draw sideways; the 4-byte
-  orientation tag can be added later);
+- EXIF orientation is handled by ImageMagick's `-auto-orient` when the preview
+  tool is present; the in-process fallback still does not read it;
 - an AVIF decoder beyond the extension list;
 - copying, editing or deleting the user's wallpaper files;
 - a second config file, per-output wallpaper memory or a wallpaper history;
@@ -297,9 +297,9 @@ Out of scope for v1:
 - **AVIF:** accept the extension and skip files that fail, or remove avif from the
   v1 list until a decoder is chosen? Proposed: keep the list and skip decode
   failures, without claiming AVIF support.
-- **EXIF orientation:** accept sideways previews in v1, or read the 4-byte
-  orientation tag during the scan? Proposed: accept in v1 and revisit only if the
-  owner hits a rotated file.
+- **EXIF orientation:** resolved for the normal path: ImageMagick's
+  `-auto-orient` applies the tag. The 8 MP in-process fallback still does not
+  read it.
 - **Cache growth:** evict by total size, by age, or not at all in v1? Proposed:
   no automatic eviction; the cache is small JPEGs and lives under the user cache
   directory, so the owner can delete it.

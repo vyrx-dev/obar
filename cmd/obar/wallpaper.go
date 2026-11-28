@@ -2,15 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"image"
 	"math/rand/v2"
-	"runtime"
-	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
 
-	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/wallpaper"
 	"github.com/vyrx-dev/obar/internal/wl"
@@ -45,17 +43,37 @@ func wallpaperMenuCards(files []wallpaper.File) []menu.WallpaperCard {
 	return cards
 }
 
-// wallpaperOutputConnector is the swaybg output name of the bar that opened
-// the picker, or "" when the output has no connector.
-func wallpaperOutputConnector(b *bar.Bar) string {
-	if b == nil {
-		return ""
-	}
-	return b.Output().Snapshot().DisplayName
+// wallpaperApplyGate keeps one apply operation in flight. A second Enter/click
+// while any output is starting is ignored, so the manager can never be asked to
+// replace a child it has not registered yet.
+type wallpaperApplyGate struct {
+	inFlight bool
 }
 
-// wallpaperScanResult is one scan page crossing to the main loop, followed by
-// one final result with done set.
+func newWallpaperApplyGate() *wallpaperApplyGate {
+	return &wallpaperApplyGate{}
+}
+
+func (g *wallpaperApplyGate) begin() bool {
+	if g.inFlight {
+		return false
+	}
+	g.inFlight = true
+	return true
+}
+
+func (g *wallpaperApplyGate) finish() {
+	g.inFlight = false
+}
+
+// wallpaperApplyResult reports one multi-output swaybg start so the main loop
+// can close on success or show the failure row while keeping the card open.
+type wallpaperApplyResult struct {
+	generation uint64
+	outputs    []string
+	path       string
+	err        error
+}
 type wallpaperScanResult struct {
 	generation uint64
 	files      []wallpaper.File
@@ -79,38 +97,6 @@ func randomWallpaperIndex(count int) int {
 		return 0
 	}
 	return rand.IntN(count)
-}
-
-// wallpaperApplyGate keeps one swaybg start in flight per output. A second
-// Enter/click while that output is starting is ignored, so the manager can
-// never be asked to replace a child it has not registered yet.
-type wallpaperApplyGate struct {
-	inFlight map[string]bool
-}
-
-func newWallpaperApplyGate() *wallpaperApplyGate {
-	return &wallpaperApplyGate{inFlight: make(map[string]bool)}
-}
-
-func (g *wallpaperApplyGate) begin(output string) bool {
-	if g.inFlight[output] {
-		return false
-	}
-	g.inFlight[output] = true
-	return true
-}
-
-func (g *wallpaperApplyGate) finish(output string) {
-	delete(g.inFlight, output)
-}
-
-// wallpaperApplyResult reports one swaybg start so the main loop can close on
-// success or show the failure row while keeping the card open.
-type wallpaperApplyResult struct {
-	generation uint64
-	output     string
-	path       string
-	err        error
 }
 
 const wallpaperScanPageSize = 24
@@ -151,7 +137,6 @@ type wallpaperPreviewWorker struct {
 
 	cancelMu sync.Mutex
 	cancel   context.CancelFunc
-	decodes  int
 }
 
 func newWallpaperPreviewWorker(decode func(context.Context, menu.WallpaperNeed) (*image.NRGBA, error), results chan<- wallpaperThumbResult) *wallpaperPreviewWorker {
@@ -209,34 +194,23 @@ func (w *wallpaperPreviewWorker) run() {
 		w.cancelMu.Lock()
 		w.cancel = nil
 		w.cancelMu.Unlock()
-		w.decodes++
 
 		if request.generation != w.latest.Load() {
-			// A closed or replaced picker must not keep a decoded image.
-			debug.FreeOSMemory()
 			continue
 		}
 		w.results <- wallpaperThumbResult{generation: request.generation, need: request.need, image: thumb, err: err}
-		if w.decodes%4 == 0 {
-			debug.FreeOSMemory()
-		}
 	}
 }
 
 // decodeWallpaperThumbnail renders one preview through the shared cache. With
 // the external tool the bar only decodes the small JPEG; without it only small
-// sources are decoded in-process. The source reference is dropped and the heap
-// reclaimed before the result leaves the worker.
+// sources are decoded in-process. The source stays out of the bar either way.
 func decodeWallpaperThumbnail(ctx context.Context, cache *wallpaper.Cache, tool *wallpaper.PreviewTool, need menu.WallpaperNeed) (*image.NRGBA, error) {
 	thumb, err := cache.Preview(ctx, need.Path, int(need.Width), int(need.Height), tool)
 	if err != nil {
-		runtime.GC()
 		return nil, err
 	}
-	converted := wallpaperNRGBA(thumb)
-	thumb = nil
-	runtime.GC()
-	return converted, nil
+	return wallpaperNRGBA(thumb), nil
 }
 
 // wallpaperNRGBA converts an opaque RGBA preview to the straight-alpha pixel
@@ -258,7 +232,14 @@ func wallpaperNRGBA(source *image.RGBA) *image.NRGBA {
 	return target
 }
 
-// applyWallpaper starts swaybg for one output off the dispatch path.
-func applyWallpaper(manager *wallpaper.Manager, generation uint64, output, path string, out chan<- wallpaperApplyResult) {
-	out <- wallpaperApplyResult{generation: generation, output: output, path: path, err: manager.Apply(output, path)}
+// applyWallpaper starts one swaybg child per known output off the dispatch
+// path. A failure on any output is reported after the others finish.
+func applyWallpaper(manager *wallpaper.Manager, generation uint64, outputs []string, path string, out chan<- wallpaperApplyResult) {
+	var failures []error
+	for _, output := range outputs {
+		if err := manager.Apply(output, path); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	out <- wallpaperApplyResult{generation: generation, outputs: outputs, path: path, err: errors.Join(failures...)}
 }

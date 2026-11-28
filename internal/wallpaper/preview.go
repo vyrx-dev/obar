@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/jpeg"
 	"os/exec"
+	"strings"
 )
 
 // FallbackMaxPixels is the largest source the bar decodes in-process when no
@@ -66,9 +67,22 @@ func (t *PreviewTool) Render(ctx context.Context, source string, width, height i
 	if t == nil {
 		return nil, ErrPreviewToolUnavailable
 	}
-	out, err := exec.CommandContext(ctx, t.path, previewArgs(source, width, height)...).Output()
+	out, err := func() ([]byte, error) {
+		cmd := exec.CommandContext(ctx, t.path, previewArgs(source, width, height)...)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			message := strings.TrimSpace(stderr.String())
+			if message == "" {
+				return nil, fmt.Errorf("wallpaper: %s: %w", t.name, err)
+			}
+			return nil, fmt.Errorf("wallpaper: %s: %w: %s", t.name, err, message)
+		}
+		return out, nil
+	}()
 	if err != nil {
-		return nil, fmt.Errorf("wallpaper: %s: %w", t.name, err)
+		return nil, err
 	}
 	decoded, err := jpeg.Decode(bytes.NewReader(out))
 	if err != nil {

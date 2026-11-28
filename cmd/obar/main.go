@@ -716,18 +716,18 @@ func main() {
 			// The picker is not reused: destroying the surfaces here is what
 			// keeps a closed picker at zero buffers and zero preview memory.
 			m.Destroy()
-		}
-		// Drop results already queued for the closed generation.
-	drain:
-		for {
-			select {
-			case <-wallpaperThumbs:
-			case <-wallpaperScans:
-			default:
-				break drain
+			// Drop results already queued for the closed generation.
+		drain:
+			for {
+				select {
+				case <-wallpaperThumbs:
+				case <-wallpaperScans:
+				default:
+					break drain
+				}
 			}
+			debug.FreeOSMemory()
 		}
-		debug.FreeOSMemory()
 	}
 	// openWallpaperMenu opens one picker on the clicked output, resolves the
 	// scan lazily and keeps the bar up when the directory or a preview fails.
@@ -754,16 +754,23 @@ func main() {
 			wallpaperMenus[b] = m
 		}
 		onApply := func(path string) {
-			output := wallpaperOutputConnector(b)
-			if output == "" {
+			outputs := make([]string, 0, len(bars))
+			for _, other := range bars {
+				if name := other.Output().Snapshot().DisplayName; name != "" {
+					outputs = append(outputs, name)
+				}
+			}
+			if len(outputs) == 0 {
 				m.SetWallpaperError("could not apply wallpaper")
-				log.Printf("obar: wallpaper: output %d has no connector", b.Output().Name)
+				wallpaperApplyFailureOnce.Do(func() {
+					log.Printf("obar: wallpaper: no output connector to apply to")
+				})
 				return
 			}
-			if !wallpaperApplyGate.begin(output) {
+			if !wallpaperApplyGate.begin() {
 				return
 			}
-			go applyWallpaper(wallpaperManager, generation, output, path, wallpaperApplies)
+			go applyWallpaper(wallpaperManager, generation, outputs, path, wallpaperApplies)
 		}
 		onVisible := func(needs []menu.WallpaperNeed) {
 			for _, need := range needs {
@@ -1857,8 +1864,6 @@ func main() {
 		}
 		if m != nil {
 			m.Destroy()
-		}
-		if wallpaperMenu == nil && wallpaperMenuBar == nil {
 			debug.FreeOSMemory()
 		}
 	}
@@ -2492,13 +2497,13 @@ func main() {
 			}
 			wallpaperMenu.SetWallpaperThumbnail(result.need.Path, result.need.Width, result.need.Height, result.image)
 		case result := <-wallpaperApplies:
-			wallpaperApplyGate.finish(result.output)
+			wallpaperApplyGate.finish()
 			if result.err != nil {
 				if result.generation == wallpaperGeneration && wallpaperMenu != nil && wallpaperMenu.IsOpen() {
 					wallpaperMenu.SetWallpaperError("could not apply wallpaper")
 				}
 				wallpaperApplyFailureOnce.Do(func() {
-					log.Printf("obar: wallpaper %s: %v", result.output, result.err)
+					log.Printf("obar: wallpaper %v: %v", result.outputs, result.err)
 				})
 				continue
 			}

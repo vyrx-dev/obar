@@ -15,9 +15,9 @@ import (
 	"sync"
 )
 
-// cacheCapacity bounds the decoded RGBA previews kept in memory. Five visible
-// cards need ten entries (centre and side sizes); twelve leaves a little room
-// without holding a scanned directory. The disk JPEG cache is unbounded.
+// cacheCapacity bounds the decoded RGBA previews kept in memory. A picker page
+// holds five 204×115 previews; twelve leaves room while the row moves. The
+// disk JPEG cache is unbounded.
 const cacheCapacity = 12
 
 // Cache renders thumbnails once per source and size. The on-disk copy is a q80

@@ -51,8 +51,6 @@ func Thumbnail(path string, width, height int) (*image.RGBA, error) {
 	crop := centreCrop(source.Bounds())
 	target := image.NewRGBA(image.Rect(0, 0, width, height))
 	draw.ApproxBiLinear.Scale(target, target.Bounds(), source, crop, draw.Src, nil)
-	// Drop the full-size source before returning; the caller reclaims the heap.
-	source = nil
 	return target, nil
 }
 

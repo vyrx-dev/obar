@@ -6,7 +6,9 @@ import (
 	"image/color"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -163,20 +165,84 @@ func TestWallpaperPreviewWorkerDropsSupersededGenerations(t *testing.T) {
 	}
 }
 
-func TestWallpaperApplyGateSerialisesPerOutput(t *testing.T) {
+func TestWallpaperApplyGateSerialisesOneOperation(t *testing.T) {
 	gate := newWallpaperApplyGate()
-	if !gate.begin("eDP-1") {
-		t.Fatal("the first apply for an output was refused")
+	if !gate.begin() {
+		t.Fatal("the first apply was refused")
 	}
-	if gate.begin("eDP-1") {
+	if gate.begin() {
 		t.Fatal("a second apply started while the first was in flight")
 	}
-	if !gate.begin("HDMI-A-1") {
-		t.Fatal("another output was blocked by the first apply")
+	gate.finish()
+	if !gate.begin() {
+		t.Fatal("the gate stayed blocked after the apply finished")
 	}
-	gate.finish("eDP-1")
-	if !gate.begin("eDP-1") {
-		t.Fatal("the output stayed blocked after the apply finished")
+}
+
+func TestWallpaperApplyStartsEveryOutput(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "calls.log")
+	sleepPath, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$*\" >> \"$SWAYBG_LOG\"\n" +
+		"exec " + sleepPath + " 5\n"
+	if err := os.WriteFile(filepath.Join(dir, "swaybg"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	t.Setenv("SWAYBG_LOG", logPath)
+
+	manager := wallpaper.NewManager()
+	defer manager.Close()
+	out := make(chan wallpaperApplyResult, 1)
+	go applyWallpaper(manager, 7, []string{"eDP-1", "HDMI-A-1"}, "/w/a.jpg", out)
+	result := <-out
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+	if len(result.outputs) != 2 {
+		t.Fatalf("outputs = %v, want both", result.outputs)
+	}
+	var lines []string
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		data, err := os.ReadFile(logPath)
+		if err == nil {
+			lines = strings.Split(strings.TrimSpace(string(data)), "\n")
+			if len(lines) >= 2 {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(lines) != 2 {
+		t.Fatalf("swaybg calls = %q, want two", lines)
+	}
+	for _, want := range []string{"-o eDP-1 -i /w/a.jpg -m fill", "-o HDMI-A-1 -i /w/a.jpg -m fill"} {
+		found := false
+		for _, line := range lines {
+			if strings.Contains(line, want) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("swaybg calls %q missing %q", lines, want)
+		}
+	}
+}
+
+func TestWallpaperApplyReportsAMissingChild(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	manager := wallpaper.NewManager()
+	defer manager.Close()
+	out := make(chan wallpaperApplyResult, 1)
+	applyWallpaper(manager, 1, []string{"eDP-1", "HDMI-A-1"}, "/w/a.jpg", out)
+	result := <-out
+	if result.err == nil {
+		t.Fatal("missing swaybg did not report an error")
 	}
 }
 
