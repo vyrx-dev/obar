@@ -91,6 +91,19 @@ func (c *Client) WorkspacesAll() []Workspace {
 	return out
 }
 
+// FocusedOutput reports the connector of the focused workspace. A session with
+// no focused workspace, or a client with no stream, reports false.
+func (c *Client) FocusedOutput() (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, w := range c.workspaces {
+		if w.IsFocused && w.Output != "" {
+			return w.Output, true
+		}
+	}
+	return "", false
+}
+
 func (c *Client) readLoop() {
 	backoff := time.Second
 	for {

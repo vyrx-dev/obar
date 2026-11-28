@@ -33,6 +33,19 @@ cell is a no-op and right/middle on a cell stay inert. It adds no timer or
 dependency and is reviewed and merged as its own PR, so it does not move the
 phase order below.
 
+## Separate change: `obar --wall` CLI
+
+`obar --wall` (alias `--wallpaper`) asks an already-running bar to open the
+Phase 12 picker instead of starting a second bar. It lives on
+`feature/obar-wall-cli`, stacked on `phase-12-wallpaper-picker`, and is reviewed
+as its own PR. `cmd/obar/ipc.go` owns a display-keyed Unix socket
+(`$XDG_RUNTIME_DIR/obar-<WAYLAND_DISPLAY>.sock`, 0600), one line per request
+(`wallpaper`), a reply written by the connection goroutine, and a 200 ms
+startup dial that leaves a second bar legal. Closed, refused or missing
+sockets are one-line CLI failures; the picker opens on niri's focused output,
+then the last pointer-entered bar, then the first connector. No live bar, no
+merge.
+
 ## Phase 0: Research and stack decision
 
 Goal: a reasoned stack choice backed by numbers. No application code beyond throwaway spikes.
