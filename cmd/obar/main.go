@@ -377,6 +377,8 @@ func main() {
 	if previewTool == nil {
 		log.Printf("obar: wallpaper: magick/convert unavailable; only sources up to 8 MP are previewed in-process")
 	}
+	warmCtx, warmCancel := context.WithCancel(context.Background())
+	defer warmCancel()
 
 	pointer, err := wl.NewPointer(client)
 	if err != nil {
@@ -516,6 +518,7 @@ func main() {
 	wallpaperScans := make(chan wallpaperScanResult, 8)
 	wallpaperThumbs := make(chan wallpaperThumbResult, 32)
 	wallpaperApplies := make(chan wallpaperApplyResult, 4)
+	wallpaperWarmStarts := make(chan struct{}, 1)
 	wallpaperWorker := newWallpaperPreviewWorker(func(ctx context.Context, need menu.WallpaperNeed) (*image.NRGBA, error) {
 		return decodeWallpaperThumbnail(ctx, wallpaperCache, previewTool, need)
 	}, wallpaperThumbs)
@@ -626,6 +629,9 @@ func main() {
 	var wallpaperGeneration uint64
 	var wallpaperFiles []wallpaper.File
 	var wallpaperScanCancel context.CancelFunc
+	// wallpaperPickerOpen pauses the startup cache warm while a picker is up,
+	// so the picker's own child never queues behind the backfill.
+	var wallpaperPickerOpen atomic.Bool
 	var wallpaperScanFailureOnce sync.Once
 	var wallpaperSkipOnce sync.Once
 	var wallpaperApplyFailureOnce sync.Once
@@ -727,6 +733,7 @@ func main() {
 		m := wallpaperMenu
 		bar := wallpaperMenuBar
 		wallpaperMenu, wallpaperMenuBar = nil, nil
+		wallpaperPickerOpen.Store(false)
 		wallpaperGeneration++
 		wallpaperWorker.setGeneration(wallpaperGeneration)
 		if wallpaperScanCancel != nil {
@@ -814,6 +821,7 @@ func main() {
 				log.Printf("obar: wallpaper: no directory in the scan list")
 			})
 			wallpaperMenu, wallpaperMenuBar = m, b
+			wallpaperPickerOpen.Store(true)
 			return
 		}
 		err := m.OpenWallpaperPicker(x, 0, nil, "no wallpapers found", true, randomWallpaperIndex, onApply, onVisible)
@@ -823,6 +831,7 @@ func main() {
 			return
 		}
 		wallpaperMenu, wallpaperMenuBar = m, b
+		wallpaperPickerOpen.Store(true)
 		ctx, cancel := context.WithCancel(context.Background())
 		wallpaperScanCancel = cancel
 		go scanWallpapers(ctx, wallpaperRoots, generation, func(result wallpaperScanResult) bool {
@@ -1879,6 +1888,7 @@ func main() {
 		delete(wallpaperMenus, b)
 		if wallpaperMenu == m {
 			wallpaperMenu, wallpaperMenuBar = nil, nil
+			wallpaperPickerOpen.Store(false)
 			wallpaperGeneration++
 			wallpaperWorker.setGeneration(wallpaperGeneration)
 			if wallpaperScanCancel != nil {
@@ -1995,6 +2005,15 @@ func main() {
 	onFirstFrame := func() {
 		firstFrameOnce.Do(func() {
 			fmt.Printf("first-frame-us=%d\n", time.Since(startedAt).Microseconds())
+			// The preview cache is filled once, well after the first frame,
+			// so startup never competes with a burst of children. The main
+			// loop reads the live bars' scales before starting the pass.
+			time.AfterFunc(wallpaperWarmDelay, func() {
+				select {
+				case wallpaperWarmStarts <- struct{}{}:
+				default:
+				}
+			})
 		})
 	}
 
@@ -2204,6 +2223,7 @@ func main() {
 	shutdown := func() {
 		closeIPC()
 		closeMenus()
+		warmCancel()
 		for output := range bars {
 			removeBar(output)
 		}
@@ -2249,6 +2269,12 @@ func main() {
 
 	for {
 		select {
+		case <-wallpaperWarmStarts:
+			scales := make([]int32, 0, len(bars))
+			for _, b := range bars {
+				scales = append(scales, b.Scale())
+			}
+			go startWallpaperWarm(warmCtx, wallpaperCache, previewTool, wallpaperRoots, &wallpaperPickerOpen, scales)
 		case <-niriClient.Updates():
 			invalidateAll()
 		case <-clockClient.Updates():

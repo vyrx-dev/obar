@@ -8,8 +8,10 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/vyrx-dev/obar/internal/menu"
+	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wallpaper"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
@@ -100,6 +102,52 @@ func randomWallpaperIndex(count int) int {
 }
 
 const wallpaperScanPageSize = 24
+
+// wallpaperWarmDelay keeps the cache backfill off the startup path. It starts
+// once the first frame is on screen, so a cold start stays a single frame.
+const wallpaperWarmDelay = 5 * time.Second
+
+// wallpaperPreviewSizes maps the live bars' scales onto the exact physical
+// preview sizes the picker requests, de-duplicated so two outputs at the same
+// scale share one cache entry. The keys match because both sides call
+// cacheKey with the same scaled width and height.
+func wallpaperPreviewSizes(scales []int32) []wallpaper.PreviewSize {
+	sizes := make([]wallpaper.PreviewSize, 0, len(scales))
+	seen := make(map[wallpaper.PreviewSize]bool, len(scales))
+	for _, scale := range scales {
+		if scale < 1 {
+			scale = 1
+		}
+		size := wallpaper.PreviewSize{
+			Width:  int(theme.WallpaperPreviewWidth * scale),
+			Height: int(theme.WallpaperPreviewHeight * scale),
+		}
+		if seen[size] {
+			continue
+		}
+		seen[size] = true
+		sizes = append(sizes, size)
+	}
+	return sizes
+}
+
+// startWallpaperWarm fills the preview cache once, one child at a time, after
+// the first frame. It pauses while a picker is open and returns when the ctx is
+// cancelled, so a shut-down bar leaves no child behind and a warm bar owns no
+// timer. Without a preview tool it stays silent; the picker already logged it.
+func startWallpaperWarm(ctx context.Context, cache *wallpaper.Cache, tool *wallpaper.PreviewTool, dirs []string, pickerOpen *atomic.Bool, scales []int32) {
+	if tool == nil {
+		return
+	}
+	paused := func() bool { return pickerOpen != nil && pickerOpen.Load() }
+	wallpaper.Warm(ctx, wallpaper.WarmOptions{
+		Dirs:   dirs,
+		Sizes:  wallpaperPreviewSizes(scales),
+		Cache:  cache,
+		Tool:   tool,
+		Paused: paused,
+	})
+}
 
 // scanWallpapers walks dirs incrementally and reports stable pages. It stops as
 // soon as emit returns false, which is how a closed or replaced picker cancels

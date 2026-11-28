@@ -20,18 +20,32 @@ const FallbackMaxPixels = 8 << 20
 type PreviewTool struct {
 	path string
 	name string
+	nice string
+	// children is a one-slot semaphore shared by the picker and the startup
+	// warm, so one child runs at a time across both while a cancelled waiter
+	// returns without waiting for the running child.
+	children chan struct{}
 }
 
 // NewPreviewTool finds ImageMagick 7 (`magick`) or 6 (`convert`). A missing
 // tool is not an error; the cache falls back to small in-process decodes.
 func NewPreviewTool() *PreviewTool {
 	if path, err := exec.LookPath("magick"); err == nil {
-		return &PreviewTool{path: path, name: "magick"}
+		return &PreviewTool{path: path, name: "magick", nice: nicePath(), children: make(chan struct{}, 1)}
 	}
 	if path, err := exec.LookPath("convert"); err == nil {
-		return &PreviewTool{path: path, name: "convert"}
+		return &PreviewTool{path: path, name: "convert", nice: nicePath(), children: make(chan struct{}, 1)}
 	}
 	return nil
+}
+
+// nicePath is the optional `nice` binary the warm pass prefixes its children
+// with. A missing binary leaves the child at the default priority.
+func nicePath() string {
+	if path, err := exec.LookPath("nice"); err == nil {
+		return path
+	}
+	return ""
 }
 
 // Name is the detected binary name, for the startup log.
@@ -64,23 +78,7 @@ func previewArgs(source string, width, height int) []string {
 
 // Render runs the child once and decodes only its small JPEG stdout.
 func (t *PreviewTool) Render(ctx context.Context, source string, width, height int) (*image.RGBA, error) {
-	if t == nil {
-		return nil, ErrPreviewToolUnavailable
-	}
-	out, err := func() ([]byte, error) {
-		cmd := exec.CommandContext(ctx, t.path, previewArgs(source, width, height)...)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
-		if err != nil {
-			message := strings.TrimSpace(stderr.String())
-			if message == "" {
-				return nil, fmt.Errorf("wallpaper: %s: %w", t.name, err)
-			}
-			return nil, fmt.Errorf("wallpaper: %s: %w: %s", t.name, err, message)
-		}
-		return out, nil
-	}()
+	out, err := t.render(ctx, source, width, height, false)
 	if err != nil {
 		return nil, err
 	}
@@ -89,4 +87,56 @@ func (t *PreviewTool) Render(ctx context.Context, source string, width, height i
 		return nil, fmt.Errorf("wallpaper: decode %s preview: %w", t.name, err)
 	}
 	return toRGBA(decoded), nil
+}
+
+// RenderJPEG runs the child once at a lower priority and returns its JPEG
+// stdout without decoding it. The startup warm writes these bytes straight to
+// the disk cache, so a pre-warmed file never enters the bar's memory.
+func (t *PreviewTool) RenderJPEG(ctx context.Context, source string, width, height int) ([]byte, error) {
+	return t.render(ctx, source, width, height, true)
+}
+
+func (t *PreviewTool) render(ctx context.Context, source string, width, height int, lowPriority bool) ([]byte, error) {
+	if t == nil {
+		return nil, ErrPreviewToolUnavailable
+	}
+	path := t.path
+	args := previewArgs(source, width, height)
+	if lowPriority && t.nice != "" {
+		path = t.nice
+		args = append([]string{"-n", "10", t.path}, args...)
+	}
+
+	if err := t.acquire(ctx); err != nil {
+		return nil, err
+	}
+	defer t.release()
+
+	cmd := exec.CommandContext(ctx, path, args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		message := strings.TrimSpace(stderr.String())
+		if message == "" {
+			return nil, fmt.Errorf("wallpaper: %s: %w", t.name, err)
+		}
+		return nil, fmt.Errorf("wallpaper: %s: %w: %s", t.name, err, message)
+	}
+	return out, nil
+}
+
+// acquire waits for the single child slot or the caller's context, whichever
+// comes first, so a cancelled picker request never blocks on the warm child.
+func (t *PreviewTool) acquire(ctx context.Context) error {
+	select {
+	case t.children <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (t *PreviewTool) release() {
+	<-t.children
 }

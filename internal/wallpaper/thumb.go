@@ -17,6 +17,7 @@ var (
 	errBadSize                = errors.New("wallpaper: thumbnail size must be positive")
 	ErrPreviewToolUnavailable = errors.New("wallpaper: preview tool unavailable")
 	ErrSourceTooLarge         = errors.New("wallpaper: source over the in-process fallback cap")
+	ErrCacheUnavailable       = errors.New("wallpaper: disk cache unavailable")
 )
 
 // Thumbnail decodes path, centre-crops it to 16:9 and scales it to width by
