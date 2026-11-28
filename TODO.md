@@ -14,7 +14,10 @@ numbers stay as IDs, not as the order:
 Done: 10.9 clock calendar (2026-11-27; plain read-only month grid, no events),
 14 text toggle (2026-11-27; icons stay the default, nine modules gain
 middle-click after AI is added, `settings.textModules` persists), 11 AI usage (2026-11-28;
-read-only auto-active card, no settings key).
+read-only auto-active card, no settings key), tray modes (2026-11-28;
+normal icon row vs single drawer chevron at the right edge, icons to
+its left, instant hover, group fixed
+before nix, middle toggles, session-only and no settings key).
 
 AI usage (11) shipped above the OSD (10.12), and GitHub notifications (11.5) is
 next and sits directly after AI usage, before the OSD. The layout editor (13)
@@ -95,7 +98,7 @@ GitHub notifications (11.5) needs none either. Publish prep (15) is last.
   - [x] 14.0 Icon labels: merged as PR #37; the icon modules draw a 13 px glyph (cpu/memory/disk/ai with their value) or a state array, with the text label as the missing-glyph fallback
   - [x] 14.1 Nine hit boxes: separate per-module boxes for cpu, memory, disk, ai, bluetooth, wifi, volume, battery and nix, all inside the no-drag chain; cpu/memory/disk/ai and bluetooth/nix gained boxes they did not have. No existing click, wheel, right-click or drag behaviour changed (2026-11-27; AI added 2026-11-28)
   - [x] 14.2 Glyphs: already drawn through the CaskaydiaCove icon face at 13 px: cpu `U+F061A`, memory `U+F035B`, disk `U+F01BC`, ai `U+F16A3`; wifi `U+F092F`/`U+F091F`/`U+F0922`/`U+F0925`/`U+F0928`, restricted `U+F0929`, off `U+F092E`; volume `U+F026`/`U+F027`/`U+F028`, mute `U+F075F`; battery ten-step `U+F007A`-`U+F0082`/`U+F0079` plus charging array; Bluetooth off/on/connected; nix `U+F2DC`. Icon mode and the missing-glyph fallback are unchanged (2026-11-27; AI added 2026-11-28)
-  - [x] 14.3 Trigger: middle-click on press only, inside those nine module boxes and nowhere else; workspaces, media, recording and clock gain no middle-click; the AI card still opens on left-click. Bluetooth left still opens the card, nix left/right stay actionless, and the empty-background middle-click keeps the Phase 12 wallpaper trigger (2026-11-27; AI added 2026-11-28)
+  - [x] 14.3 Trigger: middle-click on press only, inside those nine module boxes and nowhere else; workspaces, media, recording and clock gain no middle-click; the tray group gained its own normal/drawer mode toggle (2026-11-28, not a text mode); the AI card still opens on left-click. Bluetooth left still opens the card, nix left/right stay actionless, and the empty-background middle-click keeps the Phase 12 wallpaper trigger (2026-11-27; AI added 2026-11-28)
   - [x] 14.4 Persistence: `settings.textModules` in the same `layout.json` in canonical order (cpu, memory, disk, ai, wifi, volume, battery, bluetooth, nix); absent or `[]` = icons, unknown ids dropped, `settings.mediaPlayer` and unknown keys preserved; a package-level settings mutex prevents lost updates and writes are temp+rename off the dispatch with a sequence guard; the layout editor preserves both settings keys; no second config file (2026-11-27; AI added 2026-11-28)
   - [x] 14.5 Tests: hit boxes, nine-module isolation, glyph presence, text/icon width and gap, persistence and reload, canonical order, unknown-id dropping, `mediaPlayer` preservation and no change to left-click, right-click, wheel or bar drag; `go test ./...` and `go test -race ./...` pass. Live: all nine toggled/restored, the Bluetooth card still opened/closed, `layout.json` kept `mediaPlayer` and wrote the nine ids; screenshot `docs/reference/phase14-text-all.png` (2026-11-27; AI added 2026-11-28)
 - [ ] 15. Publish prep (only if the owner asks)

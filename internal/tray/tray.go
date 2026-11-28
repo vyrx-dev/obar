@@ -665,6 +665,21 @@ func (c *Client) publish() {
 	}
 }
 
+// VisibleCount reports how many items the bar would draw without loading or
+// rasterising an icon. The collapsed tray uses it to decide whether its chevron
+// has a slot at all.
+func (c *Client) VisibleCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	count := 0
+	for _, key := range c.order {
+		if cached := c.items[key]; cached != nil && c.itemVisibleLocked(cached) {
+			count++
+		}
+	}
+	return count
+}
+
 // Entries returns the icons in registration order with sprites ready for this
 // output scale. Icon loading and rasterising happen here, once per icon
 // signature and scale.

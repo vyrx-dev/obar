@@ -33,7 +33,11 @@ func iconFaces(t *testing.T) *render.FaceSet {
 	if err != nil {
 		t.Skipf("icon font unavailable: %v", err)
 	}
-	faces := &render.FaceSet{Primary: primary, Bold: bold, Fallback: fallback, Icon: icon}
+	chevron, err := render.LoadFace(theme.NerdFontPattern, float64(theme.TrayChevronSize))
+	if err != nil {
+		t.Skipf("icon font unavailable: %v", err)
+	}
+	faces := &render.FaceSet{Primary: primary, Bold: bold, Fallback: fallback, Icon: icon, Chevron: chevron}
 	if !faces.HasIcon(cpuIcon) {
 		t.Skipf("icon font %q has no cpu glyph", theme.NerdFontPattern)
 	}

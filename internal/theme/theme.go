@@ -177,6 +177,9 @@ const (
 	TrayIconSize int32 = 12
 	TrayPadding  int32 = 4
 	TrayIconGap  int32 = 4
+	// The drawer chevron uses its own 18 px Nerd face, so its 5x10 ink keeps
+	// an even 2 px stroke inside the same 20 px slot.
+	TrayChevronSize int32 = 18
 )
 
 var (

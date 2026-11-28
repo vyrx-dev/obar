@@ -82,6 +82,45 @@ type PointerRouter struct {
 	scrollSource uint32
 }
 
+// enter records the focused surface and delivers the enter coordinates to the
+// registered hover handler, so a bar can react without waiting for motion.
+func (r *PointerRouter) enter(surface *client.Surface, x, y int32) {
+	r.mu.Lock()
+	r.focused = surface
+	r.lastX, r.lastY = x, y
+	hover := r.hoverers[surface]
+	r.mu.Unlock()
+	if hover != nil {
+		hover(x, y, true)
+	}
+}
+
+// leave clears focus, ends any scroll gesture and tells the hover handler that
+// the pointer is outside before a pending drag cancel runs.
+func (r *PointerRouter) leave(surface *client.Surface) {
+	r.mu.Lock()
+	if r.focused == surface {
+		r.focused = nil
+	}
+	hover := r.hoverers[surface]
+	r.scroll.reset()
+	r.scrollTarget = nil
+	var cancel CancelHandler
+	pressID := r.pressID
+	if r.leftDown && r.dragSurface == surface {
+		cancel = r.handlers[surface].Cancel
+		r.dragSurface = nil
+		r.leftDown = false
+	}
+	r.mu.Unlock()
+	if hover != nil {
+		hover(0, 0, false)
+	}
+	if cancel != nil {
+		cancel(pressID)
+	}
+}
+
 func NewPointer(c *Client) (*PointerRouter, error) {
 	if c.Globals.Seat == nil || !c.SeatHasPointer() {
 		return nil, nil
@@ -99,34 +138,10 @@ func NewPointer(c *Client) (*PointerRouter, error) {
 		hoverers:  make(map[*client.Surface]HoverHandler),
 	}
 	pointer.SetEnterHandler(func(e client.PointerEnterEvent) {
-		r.mu.Lock()
-		r.focused = e.Surface
-		r.lastX = int32(e.SurfaceX)
-		r.lastY = int32(e.SurfaceY)
-		r.mu.Unlock()
+		r.enter(e.Surface, int32(e.SurfaceX), int32(e.SurfaceY))
 	})
 	pointer.SetLeaveHandler(func(e client.PointerLeaveEvent) {
-		r.mu.Lock()
-		if r.focused == e.Surface {
-			r.focused = nil
-		}
-		hover := r.hoverers[e.Surface]
-		r.scroll.reset()
-		r.scrollTarget = nil
-		var cancel CancelHandler
-		pressID := r.pressID
-		if r.leftDown && r.dragSurface == e.Surface {
-			cancel = r.handlers[e.Surface].Cancel
-			r.dragSurface = nil
-			r.leftDown = false
-		}
-		r.mu.Unlock()
-		if hover != nil {
-			hover(0, 0, false)
-		}
-		if cancel != nil {
-			cancel(pressID)
-		}
+		r.leave(e.Surface)
 	})
 	pointer.SetMotionHandler(func(e client.PointerMotionEvent) {
 		r.mu.Lock()

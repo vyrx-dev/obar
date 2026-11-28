@@ -348,6 +348,13 @@ func main() {
 	defer keyboard.Close()
 
 	bars := make(map[*wl.Output]*bar.Bar)
+	// The tray mode is session-only and shared by every output: flip it once,
+	// then let each bar repaint from the same value.
+	applyTrayMode := func() {
+		for _, b := range bars {
+			b.SetTrayDrawer(trayDrawer)
+		}
+	}
 	batteryMenus := make(map[*bar.Bar]*menu.Menu)
 	wifiMenus := make(map[*bar.Bar]*menu.Menu)
 	bluetoothMenus := make(map[*bar.Bar]*menu.Menu)
@@ -589,6 +596,7 @@ func main() {
 	}
 	closeTrayMenu := func() {
 		card, session := trayMenu, trayMenuSession
+		bar := trayMenuBar
 		trayMenu, trayMenuBar, trayMenuSession, trayMenuPath = nil, nil, nil, nil
 		trayMenuTarget = tray.Target{}
 		trayMenuLoading = false
@@ -597,6 +605,9 @@ func main() {
 		}
 		if session != nil {
 			session.Close()
+		}
+		if bar != nil {
+			bar.SetTrayHoldOpen(false)
 		}
 	}
 	closeVolumeMenu := func() {
@@ -1545,6 +1556,7 @@ func main() {
 			session := trayMenuSession
 			trayMenu, trayMenuBar, trayMenuSession, trayMenuPath = nil, nil, nil, nil
 			trayMenuTarget = tray.Target{}
+			b.SetTrayHoldOpen(false)
 			if session != nil {
 				session.Close()
 			}
@@ -1758,6 +1770,11 @@ func main() {
 		} else {
 			log.Printf("obar: card action font: %v (using 13 px)", err)
 		}
+		if chevron, err := render.LoadFace(theme.NerdFontPattern, float64(theme.TrayChevronSize*scale)); err == nil {
+			faces.Chevron = chevron
+		} else {
+			log.Printf("obar: tray chevron font: %v (using 13 px)", err)
+		}
 		if placeholder, err := render.LoadFace(theme.NerdFontPattern, float64(24*scale)); err == nil {
 			faces.Placeholder = placeholder
 		} else {
@@ -1802,6 +1819,7 @@ func main() {
 			return fmt.Errorf("bar for output %q: %w", info.DisplayName, err)
 		}
 		b.SetTextModules(textState.list())
+		b.SetTrayDrawer(trayDrawer)
 		surface := b.LayerSurface().Surface()
 		if pointer != nil {
 			pointer.OnPointer(surface, wl.PointerHandlers{
@@ -1869,6 +1887,12 @@ func main() {
 				case barScrolls <- barScroll{bar: b, notches: notches}:
 				default:
 				}
+			})
+			// Drawer mode expands only while the pointer is inside the group.
+			// Every motion is a cheap box check; the atomic and the repaint only
+			// change when the answer flips.
+			pointer.OnHover(surface, func(x, y int32, inside bool) {
+				b.SetTrayHovered(inside && b.TrayContains(x, y))
 			})
 		}
 		if keyboard != nil {
@@ -2175,8 +2199,12 @@ func main() {
 			}
 			if trayMenu != nil && !trayMenu.IsOpen() {
 				session := trayMenuSession
+				bar := trayMenuBar
 				trayMenu, trayMenuBar, trayMenuSession, trayMenuPath = nil, nil, nil, nil
 				trayMenuTarget = tray.Target{}
+				if bar != nil {
+					bar.SetTrayHoldOpen(false)
+				}
 				if session != nil {
 					session.Close()
 				}
@@ -2260,6 +2288,7 @@ func main() {
 			trayMenu, trayMenuBar, trayMenuTarget = m, result.bar, result.target
 			trayMenuSession, trayMenuPath = result.session, nil
 			trayMenuLoading = false
+			result.bar.SetTrayHoldOpen(true)
 			go forwardTrayUpdates(result.session)
 		case session := <-trayMenuUpdates:
 			if session != trayMenuSession || trayMenu == nil || !trayMenu.IsOpen() {
@@ -2403,27 +2432,27 @@ func main() {
 				switch event.target {
 				case targetTray:
 					target, ok := event.bar.TrayItemAt(event.x, event.y)
-					sameMenu := ok && trayMenu != nil && trayMenuBar == event.bar && trayMenu.IsOpen() &&
-						trayMenuTarget.Service == target.Service && trayMenuTarget.Path == target.Path
-					closeMenus()
-					if !ok {
-						break
-					}
-					switch event.button {
-					case wl.BtnLeft:
-						if target.ItemIsMenu {
-							if !sameMenu {
-								requestTrayMenu(event.bar, target, event.x, event.y)
-							}
-						} else {
-							trayClient.Activate(target, event.x, event.y)
-						}
-					case wl.BtnRight:
+					switch trayPressActionFor(event.button, target, ok) {
+					case trayPressToggleMode:
+						closeMenus()
+						toggleTrayMode()
+						applyTrayMode()
+					case trayPressActivate:
+						closeMenus()
+						trayClient.Activate(target, event.x, event.y)
+					case trayPressMenu:
+						sameMenu := trayMenu != nil && trayMenuBar == event.bar && trayMenu.IsOpen() &&
+							trayMenuTarget.Service == target.Service && trayMenuTarget.Path == target.Path
+						closeMenus()
 						if !sameMenu {
 							requestTrayMenu(event.bar, target, event.x, event.y)
 						}
-					case wl.BtnMiddle:
-						trayClient.SecondaryActivate(target, event.x, event.y)
+					case trayPressNone:
+						// A left press on the drawer chevron or a gap closes an
+						// open card; nothing starts a drag.
+						if event.button == wl.BtnLeft {
+							closeMenus()
+						}
 					}
 				case targetRecording:
 					if event.button == wl.BtnLeft {

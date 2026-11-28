@@ -220,6 +220,8 @@ type FaceSet struct {
 	Tiny  *Face
 	// Action is the Nerd Font at 14 px for a card's footer refresh glyph.
 	Action *Face
+	// Chevron is the Nerd Font at 18 px for the tray drawer's MDI chevron.
+	Chevron *Face
 	// Placeholder is the Nerd Font face at 24 px for the media card's
 	// missing-cover glyph.
 	Placeholder *Face
@@ -306,6 +308,27 @@ func (s *FaceSet) HasIcon(r rune) bool {
 // face. A blank or absent glyph reports false.
 func (s *FaceSet) IconBounds(r rune) (image.Rectangle, bool) {
 	g := s.LookupIcon(r)
+	if g == nil || !g.ok || g.mask == nil {
+		return image.Rectangle{}, false
+	}
+	return g.bounds, true
+}
+
+// HasChevronIcon reports whether the 18 px chevron face can draw r.
+func (s *FaceSet) HasChevronIcon(r rune) bool {
+	if s.Chevron == nil {
+		return false
+	}
+	g := s.Chevron.lookup(r)
+	return g != nil && g.ok
+}
+
+// ChevronBounds returns r's ink rectangle in the 18 px chevron face.
+func (s *FaceSet) ChevronBounds(r rune) (image.Rectangle, bool) {
+	if s.Chevron == nil {
+		return image.Rectangle{}, false
+	}
+	g := s.Chevron.lookup(r)
 	if g == nil || !g.ok || g.mask == nil {
 		return image.Rectangle{}, false
 	}
