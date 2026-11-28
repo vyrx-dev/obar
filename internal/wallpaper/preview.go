@@ -8,7 +8,6 @@ import (
 	"image/jpeg"
 	"os/exec"
 	"strings"
-	"sync"
 )
 
 // FallbackMaxPixels is the largest source the bar decodes in-process when no
@@ -22,19 +21,20 @@ type PreviewTool struct {
 	path string
 	name string
 	nice string
-	// mu keeps one child alive at a time across the picker and the startup
-	// cache warm, so a browse and a warm pass can never race for CPU.
-	mu sync.Mutex
+	// children is a one-slot semaphore shared by the picker and the startup
+	// warm, so one child runs at a time across both while a cancelled waiter
+	// returns without waiting for the running child.
+	children chan struct{}
 }
 
 // NewPreviewTool finds ImageMagick 7 (`magick`) or 6 (`convert`). A missing
 // tool is not an error; the cache falls back to small in-process decodes.
 func NewPreviewTool() *PreviewTool {
 	if path, err := exec.LookPath("magick"); err == nil {
-		return &PreviewTool{path: path, name: "magick", nice: nicePath()}
+		return &PreviewTool{path: path, name: "magick", nice: nicePath(), children: make(chan struct{}, 1)}
 	}
 	if path, err := exec.LookPath("convert"); err == nil {
-		return &PreviewTool{path: path, name: "convert", nice: nicePath()}
+		return &PreviewTool{path: path, name: "convert", nice: nicePath(), children: make(chan struct{}, 1)}
 	}
 	return nil
 }
@@ -107,8 +107,10 @@ func (t *PreviewTool) render(ctx context.Context, source string, width, height i
 		args = append([]string{"-n", "10", t.path}, args...)
 	}
 
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	if err := t.acquire(ctx); err != nil {
+		return nil, err
+	}
+	defer t.release()
 
 	cmd := exec.CommandContext(ctx, path, args...)
 	var stderr bytes.Buffer
@@ -122,4 +124,19 @@ func (t *PreviewTool) render(ctx context.Context, source string, width, height i
 		return nil, fmt.Errorf("wallpaper: %s: %w: %s", t.name, err, message)
 	}
 	return out, nil
+}
+
+// acquire waits for the single child slot or the caller's context, whichever
+// comes first, so a cancelled picker request never blocks on the warm child.
+func (t *PreviewTool) acquire(ctx context.Context) error {
+	select {
+	case t.children <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (t *PreviewTool) release() {
+	<-t.children
 }

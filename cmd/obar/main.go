@@ -518,6 +518,7 @@ func main() {
 	wallpaperScans := make(chan wallpaperScanResult, 8)
 	wallpaperThumbs := make(chan wallpaperThumbResult, 32)
 	wallpaperApplies := make(chan wallpaperApplyResult, 4)
+	wallpaperWarmStarts := make(chan struct{}, 1)
 	wallpaperWorker := newWallpaperPreviewWorker(func(ctx context.Context, need menu.WallpaperNeed) (*image.NRGBA, error) {
 		return decodeWallpaperThumbnail(ctx, wallpaperCache, previewTool, need)
 	}, wallpaperThumbs)
@@ -2005,8 +2006,14 @@ func main() {
 		firstFrameOnce.Do(func() {
 			fmt.Printf("first-frame-us=%d\n", time.Since(startedAt).Microseconds())
 			// The preview cache is filled once, well after the first frame,
-			// so startup never competes with a burst of children.
-			go startWallpaperWarm(warmCtx, wallpaperWarmDelay, wallpaperCache, previewTool, wallpaperRoots, &wallpaperPickerOpen)
+			// so startup never competes with a burst of children. The main
+			// loop reads the live bars' scales before starting the pass.
+			time.AfterFunc(wallpaperWarmDelay, func() {
+				select {
+				case wallpaperWarmStarts <- struct{}{}:
+				default:
+				}
+			})
 		})
 	}
 
@@ -2262,6 +2269,12 @@ func main() {
 
 	for {
 		select {
+		case <-wallpaperWarmStarts:
+			scales := make([]int32, 0, len(bars))
+			for _, b := range bars {
+				scales = append(scales, b.Scale())
+			}
+			go startWallpaperWarm(warmCtx, wallpaperCache, previewTool, wallpaperRoots, &wallpaperPickerOpen, scales)
 		case <-niriClient.Updates():
 			invalidateAll()
 		case <-clockClient.Updates():

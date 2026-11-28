@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func writeJPEG(t *testing.T, path string, width, height int) {
@@ -126,6 +127,94 @@ func writeLargePNG(t *testing.T, path string, width, height int) {
 		t.Fatal(err)
 	}
 	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// previewShim installs a fake `magick` that runs the given body with
+// $PREVIEW_LOG, $PREVIEW_LOCK and $PREVIEW_FIXTURE set, then echoes a real
+// 204x115 JPEG so Render's decode succeeds.
+func previewShim(t *testing.T, body string) (tool *PreviewTool, logPath string) {
+	t.Helper()
+	shimDir := t.TempDir()
+	logPath = filepath.Join(t.TempDir(), "calls.log")
+	lockPath := filepath.Join(t.TempDir(), "lock")
+	fixture := filepath.Join(t.TempDir(), "fixture.jpg")
+	writeJPEG(t, fixture, 204, 115)
+	script := "#!/bin/sh\n" + body + "\ncat \"$PREVIEW_FIXTURE\"\n"
+	if err := os.WriteFile(filepath.Join(shimDir, "magick"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shimDir+":"+os.Getenv("PATH"))
+	t.Setenv("PREVIEW_LOG", logPath)
+	t.Setenv("PREVIEW_LOCK", lockPath)
+	t.Setenv("PREVIEW_FIXTURE", fixture)
+	tool = NewPreviewTool()
+	if tool == nil || tool.Name() != "magick" {
+		t.Fatalf("tool = %+v, want the fake magick", tool)
+	}
+	return tool, logPath
+}
+
+func TestPreviewToolRunsOneChildAtATime(t *testing.T) {
+	tool, logPath := previewShim(t, "if ! mkdir \"$PREVIEW_LOCK\" 2>/dev/null; then printf 'overlap\\n' >> \"$PREVIEW_LOG\"; fi\n"+
+		"printf 'call\\n' >> \"$PREVIEW_LOG\"\nsleep 0.2\nrmdir \"$PREVIEW_LOCK\"")
+	first := filepath.Join(t.TempDir(), "first.png")
+	second := filepath.Join(t.TempDir(), "second.png")
+	writeTestPNG(t, first, 320, 180, color.Black)
+	writeTestPNG(t, second, 320, 180, color.Black)
+
+	done := make(chan error, 2)
+	for _, source := range []string{first, second} {
+		go func(source string) {
+			_, err := tool.Render(context.Background(), source, 204, 115)
+			done <- err
+		}(source)
+	}
+	for i := 0; i < 2; i++ {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "overlap") {
+		t.Fatalf("two children overlapped: %q", data)
+	}
+	if calls := countCalls(t, logPath); calls != 2 {
+		t.Fatalf("child calls = %d, want two serialised runs", calls)
+	}
+}
+
+func TestPreviewToolCancelledWaitReturns(t *testing.T) {
+	tool, logPath := previewShim(t, "printf 'call\\n' >> \"$PREVIEW_LOG\"\nsleep 0.6")
+	first := filepath.Join(t.TempDir(), "first.png")
+	second := filepath.Join(t.TempDir(), "second.png")
+	writeTestPNG(t, first, 320, 180, color.Black)
+	writeTestPNG(t, second, 320, 180, color.Black)
+
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := tool.Render(context.Background(), first, 204, 115)
+		firstDone <- err
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for countCalls(t, logPath) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	started := time.Now()
+	if _, err := tool.Render(ctx, second, 204, 115); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled wait error = %v, want context.Canceled", err)
+	}
+	if elapsed := time.Since(started); elapsed > 300*time.Millisecond {
+		t.Fatalf("cancelled wait took %s, want a prompt return", elapsed)
+	}
+	if err := <-firstDone; err != nil {
 		t.Fatal(err)
 	}
 }

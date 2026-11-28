@@ -229,19 +229,86 @@ func TestWarmCountsFailuresAndSkipsOversize(t *testing.T) {
 	}
 }
 
-func TestWarmWithoutToolOrDirectoryLogsOnce(t *testing.T) {
+func TestWarmWithoutToolIsSilentAndMissingDirectoryLogsOnce(t *testing.T) {
 	var lines []string
 	logf := func(format string, args ...any) { lines = append(lines, format) }
-	stats := Warm(context.Background(), WarmOptions{Cache: NewCacheAt(t.TempDir()), Logf: logf})
-	if stats != (WarmStats{}) || len(lines) != 1 {
-		t.Fatalf("stats = %+v, lines = %v", stats, lines)
+	stats := Warm(context.Background(), WarmOptions{Dirs: []string{t.TempDir()}, Cache: NewCacheAt(t.TempDir()), Logf: logf})
+	if stats != (WarmStats{}) || len(lines) != 0 {
+		t.Fatalf("nil tool stats = %+v, lines = %v, want silence", stats, lines)
 	}
-	stats = Warm(context.Background(), WarmOptions{
-		Dirs:  []string{t.TempDir()},
-		Cache: NewCacheAt(t.TempDir()),
-		Logf:  logf,
+	shim, _ := warmShim(t, "fake-jpeg-bytes")
+	stats = Warm(context.Background(), WarmOptions{Cache: NewCacheAt(t.TempDir()), Tool: shim, Logf: logf})
+	if stats != (WarmStats{}) || len(lines) != 1 {
+		t.Fatalf("missing directory stats = %+v, lines = %v, want one log", stats, lines)
+	}
+}
+
+func TestWarmFillsEveryScaleAndSkipsCached(t *testing.T) {
+	shim, logPath := warmShim(t, "fake-jpeg-bytes")
+	dir := t.TempDir()
+	cacheDir := t.TempDir()
+	cache := NewCacheAt(cacheDir)
+	source := warmSource(t, dir, "source.png")
+	sizes := []PreviewSize{{Width: 204, Height: 115}, {Width: 408, Height: 230}}
+
+	stats := Warm(context.Background(), WarmOptions{
+		Dirs:  []string{dir},
+		Sizes: sizes,
+		Cache: cache,
+		Tool:  shim,
+		Gap:   time.Millisecond,
+		Logf:  func(string, ...any) {},
 	})
-	if stats != (WarmStats{}) || len(lines) != 2 {
-		t.Fatalf("stats = %+v, lines = %v", stats, lines)
+	if stats.Files != 1 || stats.Warmed != 2 || stats.Cached != 0 || stats.Failed != 0 {
+		t.Fatalf("stats = %+v, want one entry per scale", stats)
+	}
+	if calls := countCalls(t, logPath); calls != 2 {
+		t.Fatalf("child calls = %d, want one per scale", calls)
+	}
+	info, err := os.Stat(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range sizes {
+		key := cacheKey(source, info.ModTime().UnixNano(), info.Size(), size.Width, size.Height)
+		if _, err := os.Stat(filepath.Join(cacheDir, key+".jpg")); err != nil {
+			t.Fatalf("no cache entry for %dx%d: %v", size.Width, size.Height, err)
+		}
+	}
+
+	stats = Warm(context.Background(), WarmOptions{
+		Dirs:  []string{dir},
+		Sizes: sizes,
+		Cache: cache,
+		Tool:  shim,
+		Gap:   time.Millisecond,
+		Logf:  func(string, ...any) {},
+	})
+	if stats.Cached != 2 || stats.Warmed != 0 {
+		t.Fatalf("second pass stats = %+v, want both scales cached", stats)
+	}
+	if calls := countCalls(t, logPath); calls != 2 {
+		t.Fatalf("second pass ran %d children, want none", calls-2)
+	}
+}
+
+func TestWarmKeepsGapAfterFailedChild(t *testing.T) {
+	shim, _ := warmShim(t, "fake-jpeg-bytes")
+	dir := t.TempDir()
+	warmSource(t, dir, "bad.png")
+	warmSource(t, dir, "good.png")
+	started := time.Now()
+	stats := Warm(context.Background(), WarmOptions{
+		Dirs:  []string{dir},
+		Cache: NewCacheAt(t.TempDir()),
+		Tool:  shim,
+		Gap:   150 * time.Millisecond,
+		Logf:  func(string, ...any) {},
+	})
+	if stats.Failed != 1 || stats.Warmed != 1 {
+		t.Fatalf("stats = %+v", stats)
+	}
+	if elapsed := time.Since(started); elapsed < 120*time.Millisecond {
+		t.Fatalf("elapsed = %s, want the gap after the failed child too", elapsed)
 	}
 }

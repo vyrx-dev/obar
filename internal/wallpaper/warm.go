@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// The picker's visible preview size. The warm pass fills exactly these entries
-// so the first open is a cache hit.
+// The picker's base preview size. The warm pass scales it like the picker does
+// so every entry key matches the request on every output.
 const (
 	WarmWidth  = 204
 	WarmHeight = 115
@@ -20,13 +20,19 @@ const (
 	warmPausePoll = 100 * time.Millisecond
 )
 
-// WarmOptions describes one startup pass over the resolved wallpaper
-// directories. Paused is polled before each file and while the picker is open;
-// a nil Paused never pauses.
-type WarmOptions struct {
-	Dirs   []string
+// PreviewSize is one cache size to fill, already scaled for an output.
+type PreviewSize struct {
 	Width  int
 	Height int
+}
+
+// WarmOptions describes one startup pass over the resolved wallpaper
+// directories. Sizes are the distinct physical sizes the live bars request;
+// an empty list falls back to the scale-1 preview. Paused is polled before each
+// file and while the picker is open; a nil Paused never pauses.
+type WarmOptions struct {
+	Dirs   []string
+	Sizes  []PreviewSize
 	Cache  *Cache
 	Tool   *PreviewTool
 	Paused func() bool
@@ -34,7 +40,8 @@ type WarmOptions struct {
 	Logf   func(string, ...any)
 }
 
-// WarmStats is the one summary the pass logs when it completes.
+// WarmStats is the one summary the pass logs when it completes. Warmed and
+// Cached count cache entries; a file with two scales can add two entries.
 type WarmStats struct {
 	Files   int
 	Cached  int
@@ -44,16 +51,14 @@ type WarmStats struct {
 }
 
 // Warm fills the preview cache out of process, one child at a time, skipping
-// files that already have an entry. It never decodes a source or the small JPEG
-// in the bar: the child's bytes go straight to the disk cache. The pass runs
-// once and returns, so a warm bar owns no timer afterwards.
+// files that already have an entry for a requested size. It never decodes a
+// source or the small JPEG in the bar: the child's bytes go straight to the
+// disk cache. The pass runs once and returns, so a warm bar owns no timer
+// afterwards. A nil tool is silent; the picker already logged it once.
 func Warm(ctx context.Context, options WarmOptions) WarmStats {
-	width, height := options.Width, options.Height
-	if width <= 0 {
-		width = WarmWidth
-	}
-	if height <= 0 {
-		height = WarmHeight
+	sizes := options.Sizes
+	if len(sizes) == 0 {
+		sizes = []PreviewSize{{Width: WarmWidth, Height: WarmHeight}}
 	}
 	gap := options.Gap
 	if gap <= 0 {
@@ -64,11 +69,7 @@ func Warm(ctx context.Context, options WarmOptions) WarmStats {
 		logf = log.Printf
 	}
 	var stats WarmStats
-	if options.Tool == nil {
-		logf("wallpaper: preview cache warm skipped: magick/convert unavailable")
-		return stats
-	}
-	if options.Cache == nil {
+	if options.Tool == nil || options.Cache == nil {
 		return stats
 	}
 	if len(options.Dirs) == 0 {
@@ -83,7 +84,7 @@ func Warm(ctx context.Context, options WarmOptions) WarmStats {
 		return stats
 	}
 	stats.Files = len(candidates)
-	for index, candidate := range candidates {
+	for fileIndex, candidate := range candidates {
 		if ctx.Err() != nil {
 			return stats
 		}
@@ -94,25 +95,33 @@ func Warm(ctx context.Context, options WarmOptions) WarmStats {
 			stats.Skipped++
 			continue
 		}
-		warmed, err := options.Cache.Warm(ctx, candidate.path, width, height, options.Tool)
-		if err != nil {
+		for sizeIndex, size := range sizes {
 			if ctx.Err() != nil {
 				return stats
 			}
-			if errors.Is(err, ErrCacheUnavailable) {
-				stats.Skipped++
+			warmed, err := options.Cache.Warm(ctx, candidate.path, size.Width, size.Height, options.Tool)
+			if err != nil {
+				if ctx.Err() != nil {
+					return stats
+				}
+				if errors.Is(err, ErrCacheUnavailable) {
+					stats.Skipped++
+					break
+				}
+				stats.Failed++
+			} else if warmed {
+				stats.Warmed++
+			} else {
+				stats.Cached++
 				continue
 			}
-			stats.Failed++
-			continue
-		}
-		if !warmed {
-			stats.Cached++
-			continue
-		}
-		stats.Warmed++
-		if index < len(candidates)-1 && !sleepCtx(ctx, gap) {
-			return stats
+			// Any child that ran earns the gap, including a failed one, but
+			// the pass should not sleep after its very last entry.
+			if fileIndex < len(candidates)-1 || sizeIndex < len(sizes)-1 {
+				if !sleepCtx(ctx, gap) {
+					return stats
+				}
+			}
 		}
 	}
 	logf("wallpaper: preview cache warm: %d files, %d new, %d cached, %d skipped, %d failed in %s",
