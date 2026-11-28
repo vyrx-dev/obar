@@ -2327,7 +2327,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				iconX += (column - int32(iconFace.MeasureString(glyph))) / 2
 			}
 			canvas.DrawString(iconFace, iconX, iconBaseline, glyph, withContent(iconColour))
-			labelX = contentX + m.plainIconLabelOffset(item, int32(iconFace.MeasureString(glyph)), scale)
+			labelX = contentX + m.plainIconLabelOffset(item, iconFace, item.Icon, scale)
 		} else if item.Check || item.Radio {
 			// An unchecked checkmark draws nothing but still reserves the
 			// column, so every row in a toggle group aligns.
@@ -4715,11 +4715,17 @@ func (m *Menu) scrollBy(rows int32) {
 }
 
 // plainIconLabelOffset is the label start for a plain row's leading icon.
-// TightIcon uses the glyph's own advance plus a 6 px gap; every other icon row
-// keeps the card's shared icon column and 10 px gap.
-func (m *Menu) plainIconLabelOffset(item Item, glyphWidth, scale int32) int32 {
+// TightIcon uses the glyph's ink right edge plus a 6 px gap, so an overhanging
+// mark (some Nerd Font provider glyphs draw past their advance) never touches
+// the label; every other icon row keeps the card's shared icon column and 10 px
+// gap.
+func (m *Menu) plainIconLabelOffset(item Item, face *render.FaceSet, glyph rune, scale int32) int32 {
 	if item.TightIcon && !item.LargeIcon {
-		return glyphWidth + 6*scale
+		width := int32(face.MeasureString(string(glyph)))
+		if ink, ok := face.InkRight(glyph); ok && int32(ink) > width {
+			width = int32(ink)
+		}
+		return width + 6*scale
 	}
 	return (m.iconColumn + theme.MenuIconGap) * scale
 }
