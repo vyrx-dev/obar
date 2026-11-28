@@ -501,4 +501,21 @@ machine). Next: **13 module layout editor**.
 ## Phase 15: Publish prep (only if the owner asks)
 
 README with screenshot, install and build instructions, dependency list, a short
-CONTRIBUTING, the license the owner chooses. Final idle and memory comparison against the owner's Waybar. Check the dev shell and build on a clean checkout.
+CONTRIBUTING, and the licensing section. The licence is settled: the repo-root
+`LICENSE` is obar's own MIT (`Copyright (c) 2026 vyrx-dev`).
+
+Licensing audit, done before the final measurement because it moves file paths:
+
+- Move `internal/wl/LICENSE.wlbar` to `LICENSES/wlbar-MIT.txt` (wlbar, MIT,
+  `(c) 2026 Daniel Vigh`, adapted in `internal/wl` and `internal/render`), and
+  update the `NOTICE` index and every adapted-file header comment that names the
+  old path.
+- Add `LICENSES/noctalia-MIT.txt` (`(c) 2026 noctalia-dev`) with the
+  `NOTICE`/README credit if the screenshot tool adapted Noctalia code; the same
+  rule applies to any later port.
+- Audit every adapted project, the generated
+  `internal/wl/proto/layershell/layer_shell.go` protocol notice, and the
+  third-party Go module licences in `go.mod`, then write the CREDITS/README
+  licensing section.
+
+Final idle and memory comparison against the owner's Waybar. Check the dev shell and build on a clean checkout.

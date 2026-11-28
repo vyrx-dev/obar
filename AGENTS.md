@@ -380,9 +380,10 @@ wlr-screencopy binding, one overlay per output, region selection with confirm, a
 toolbar with move/brush/highlighter/line/arrow/rect/circle/text/numbering/blur/
 eraser/crop, undo, save PNG plus clipboard; roughly 2-3k LOC. Risks: full-buffer
 damage and memory while the overlay is open, the keyboard-focus trap, HiDPI and
-multi-output, and one live session only. If any Noctalia code is adapted, keep
-its MIT notice and say so in the README and file headers. Research:
-`docs/research/screenshot.md`.
+multi-output, and one live session only. If any Noctalia code is adapted, add
+`LICENSES/noctalia-MIT.txt` and the `NOTICE`/README credit described under
+Licensing, keeping its copyright and the adapted note in the file headers.
+Research: `docs/research/screenshot.md`.
 
 ### Text toggle
 
@@ -452,6 +453,30 @@ restored, the Bluetooth card still opened and closed, `layout.json` kept
 - New dependency: add a line to the decision log in `PROGRESS.md` saying why.
 - Scope: only what the brief asks. No extra modules, settings systems, plugin APIs or config formats. The one config exception is the module layout file in `docs/decisions/0002-module-layout-editor.md`, which also stores `settings.mediaPlayer` for the media card and `settings.textModules` for the Phase 14 text toggle; no second config file is added, and the AI usage module adds no key.
 - Commits: one per finished phase, plain imperative message. No generated-by trailers. Code changes use the branch workflow below; docs-only Markdown changes may be committed directly to `main`.
+
+## Licensing
+
+The owner's policy: obar's own code is MIT and every adapted project keeps its own
+notice beside it, never folded into obar's licence file.
+
+- The repo-root `LICENSE` is obar's own: MIT, `Copyright (c) 2026 vyrx-dev`.
+- Third-party code adapted into obar lives under `LICENSES/<project>-<license>.txt`,
+  one file per project, holding the upstream copyright and permission text
+  verbatim. `NOTICE` indexes those files and names what was adapted. Never copy an
+  upstream notice into `LICENSE`, and never drop a copyright line when rewriting
+  adapted code.
+- Current state: wlbar (MIT, `(c) 2026 Daniel Vigh`) is adapted in `internal/wl` and
+  `internal/render`. Its text still sits at `internal/wl/LICENSE.wlbar`, with that
+  path named in `NOTICE` and the adapted file headers. Phase 15 moves it to
+  `LICENSES/wlbar-MIT.txt` and updates the comment paths and `NOTICE`; do not move
+  it mid-phase.
+- Noctalia (MIT, `(c) 2026 noctalia-dev`) will be adapted for the future
+  `obar --screenshot` port. When that code lands, add `LICENSES/noctalia-MIT.txt`
+  and a `NOTICE`/README credit that keeps the copyright and says the code was
+  adapted; the same rule applies to any later port.
+- Phase 15 does the full audit: every adapted repo, the generated layer-shell
+  protocol notice, and the third-party Go module licences in `go.mod`, plus a
+  CREDITS/README licensing section.
 
 ## Branches and commits
 
