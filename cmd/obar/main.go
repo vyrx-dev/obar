@@ -1916,38 +1916,9 @@ func main() {
 		if pointer != nil {
 			pointer.OnPointer(surface, wl.PointerHandlers{
 				Press: func(x, y int32, button uint32, pressID uint64) {
-					target := targetElsewhere
-					switch {
-					case b.TrayContains(x, y):
-						target = targetTray
-					case b.ClockContains(x, y):
-						target = targetClock
-					case b.RecordingContains(x, y):
-						target = targetRecording
-					case b.BatteryContains(x, y):
-						target = targetBattery
-					case b.VolumeContains(x, y):
-						target = targetVolume
-					case b.BluetoothContains(x, y):
-						target = targetBluetooth
-					case b.AIContains(x, y):
-						target = targetAI
-					case b.WiFiContains(x, y):
-						target = targetWiFi
-					case b.NixContains(x, y):
-						target = targetNix
-					case b.CPUContains(x, y):
-						target = targetCPU
-					case b.MemoryContains(x, y):
-						target = targetMemory
-					case b.DiskContains(x, y):
-						target = targetDisk
-					case b.MediaContains(x, y):
-						target = targetMedia
-					}
 					pointerEvents <- pointerEvent{
 						kind: pointerPress, bar: b, x: x, y: y,
-						pressID: pressID, button: button, target: target,
+						pressID: pressID, button: button, target: pressTargetFor(b, x, y),
 					}
 				},
 				Motion: func(x, y int32, pressID uint64) {
@@ -2550,6 +2521,15 @@ func main() {
 						// open card; nothing starts a drag.
 						if event.button == wl.BtnLeft {
 							closeMenus()
+						}
+					}
+				case targetWorkspaces:
+					if event.button == wl.BtnLeft {
+						if workspace, ok := event.bar.WorkspaceAt(event.x, event.y); ok {
+							closeMenus()
+							if id, focus := workspaceFocusID(event.button, workspace); focus {
+								go func() { _ = niri.FocusWorkspace(id) }()
+							}
 						}
 					}
 				case targetRecording:

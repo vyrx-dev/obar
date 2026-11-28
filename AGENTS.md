@@ -31,7 +31,7 @@ cmd/obar/main.go          entry point, flags, wiring
 internal/wl/              Wayland client, layer-shell, shm, seat, event loop
 internal/wl/proto/        generated layer-shell protocol binding
 internal/render/          canvas, text, shapes, easing
-internal/niri/            niri workspace JSON event stream
+internal/niri/            niri workspace event stream and one-shot FocusWorkspace action
 internal/clock/           minute-boundary timer and logind resume watch
 internal/nixupdate/       flake.lock mtime, inotify watch, 30 min day tick
 internal/system/          one 2 s ticker for CPU and memory, disk every 30 s,
@@ -130,6 +130,7 @@ The Waybar config is the source for every row except the bar drag, which the own
 
 | Thing | Value |
 |---|---|
+| Workspaces | one 16 px cell per workspace after a 1 px lead, in whichever section the layout gives them. Left-click an inactive cell sends one niri `FocusWorkspace` action over a short-lived `$NIRI_SOCKET` connection (2 s deadline, validates `{"Ok":"Handled"}`); the active cell is a no-op, and right or middle on a cell is inert and never opens the layout editor. The frame stores the row's physical origin and draw-order list; hits use the 1 px lead + 16 px pitch and the full 28 px bar height. No timer, no poll and no new dependency; a failure logs once |
 | CPU | `100 * (1 - Δ(idle + iowait) / Δtotal)` from `/proc/stat`, 2 s interval; chip glyph `U+F061A` + `11%`, both in the normal colour; critical `#d08a8a` at >= 92% on both; no temperature; no click action |
 | Memory | `MemTotal - MemAvailable`, GiB to one decimal, displayed as `5.9gb` beside the memory glyph `U+F035B` (the value says gb but is GiB); no click action |
 | Disk | `(f_blocks - f_bfree) * 100 / f_blocks` on `/`, floor, shown beside the disk glyph `U+F01BC`; 30 s interval (every 15th 2 s tick); no click action |
@@ -160,6 +161,8 @@ Live stack: niri 26.04 with `$NIRI_SOCKET` JSON events; PipeWire 1.6.9 + WirePlu
 Left: workspaces.
 Middle: MPRIS media.
 Right, in this order: recording (only while recording), tray (Phase 9, live), nix update, cpu, mem, disk, AI usage (live), GitHub notifications (planned Phase 11.5), bluetooth (live), wifi, vol, bat, clock. The clock is rightmost in both tray modes. While idle the dot is absent, so the tray is leftmost with no gap before nix.
+
+Left-click a workspace cell to focus that workspace through niri's action socket; the active cell, the 1 px lead and the space after the last cell do nothing, and right or middle on a cell is inert (right does not open the layout editor).
 
 Only empty bar background outside every drawn module box is draggable: the workspace cells, the media label, the tray group and each module group (including the 14 px gaps between adjacent modules in a section) do not start a bar drag, while a gap between sections is empty background and still drags. Only there do the other empty-background gestures apply: left-hold drags the bar, right-click opens the Phase 13 layout editor, and middle-click opens the Phase 12 wallpaper picker. Middle-click inside the cpu, memory, disk, ai, bluetooth, wifi, volume, battery or nix module boxes toggles that module's icon/text state (Phase 14; icons are the default); middle-click on the tray group toggles its normal/drawer mode, and middle-click anywhere else does nothing. The Bluetooth module keeps its own hit box in the no-drag set, is hidden while no adapter is present and cannot be toggled then. The AI usage module keeps its own hit box in the no-drag set; left-click opens its card, middle-click toggles `ai 4%` / `ai --`, and nothing else is bound. The media hit box is part of `Bar.DragAllowed` and never starts a drag. Left-click on the media label opens the media card and right-click runs one MPRIS `PlayPause` without a card; neither acts when no player is shown. The clock keeps its own hit box in the no-drag set and opens the calendar on left-click only; middle and right do nothing there. The tray group always sits before nix: normal is the icon row, drawer is the chevron with hover-expanded icons, and middle-click anywhere in the group toggles the two; left and right in a gap or on the chevron act on no item, while a drawn icon keeps `Activate`/dbusmenu. The calendar has no Google/event path and posts no notifications.
 

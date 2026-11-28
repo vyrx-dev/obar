@@ -21,6 +21,7 @@ const (
 	targetWiFi
 	targetRecording
 	targetTray
+	targetWorkspaces
 	targetMedia
 	targetCPU
 	targetMemory
