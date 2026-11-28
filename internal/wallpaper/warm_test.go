@@ -1,0 +1,247 @@
+package wallpaper
+
+import (
+	"context"
+	"image/color"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// warmShim installs a fake `magick` that logs each call and echoes a
+// configurable payload, so a test never needs ImageMagick installed.
+func warmShim(t *testing.T, payload string) (tool *PreviewTool, logPath string) {
+	t.Helper()
+	shimDir := t.TempDir()
+	logPath = filepath.Join(t.TempDir(), "calls.log")
+	fixture := filepath.Join(t.TempDir(), "fixture.jpg")
+	if err := os.WriteFile(fixture, []byte(payload), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$*\" >> \"$PREVIEW_LOG\"\n" +
+		"case \"$*\" in *bad*) exit 1;; esac\n" +
+		"cat \"$PREVIEW_FIXTURE\"\n"
+	if err := os.WriteFile(filepath.Join(shimDir, "magick"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shimDir+":"+os.Getenv("PATH"))
+	t.Setenv("PREVIEW_LOG", logPath)
+	t.Setenv("PREVIEW_FIXTURE", fixture)
+	tool = NewPreviewTool()
+	if tool == nil || tool.Name() != "magick" {
+		t.Fatalf("tool = %+v, want the fake magick", tool)
+	}
+	return tool, logPath
+}
+
+func countCalls(t *testing.T, logPath string) int {
+	t.Helper()
+	data, err := os.ReadFile(logPath)
+	if os.IsNotExist(err) {
+		return 0
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" {
+		return 0
+	}
+	return len(strings.Split(trimmed, "\n"))
+}
+
+func warmSource(t *testing.T, dir, name string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	writeTestPNG(t, path, 320, 180, color.Black)
+	return path
+}
+
+func TestWarmSkipsCachedAndWritesNewEntries(t *testing.T) {
+	shim, logPath := warmShim(t, "fake-jpeg-bytes")
+	dir := t.TempDir()
+	cacheDir := t.TempDir()
+	cache := NewCacheAt(cacheDir)
+	cached := warmSource(t, dir, "cached.png")
+	warmSource(t, dir, "first.png")
+	warmSource(t, dir, "second.png")
+
+	info, err := os.Stat(cached)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := cacheKey(cached, info.ModTime().UnixNano(), info.Size(), WarmWidth, WarmHeight)
+	if err := os.WriteFile(filepath.Join(cacheDir, key+".jpg"), []byte("already-there"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var lines []string
+	stats := Warm(context.Background(), WarmOptions{
+		Dirs:  []string{dir},
+		Cache: cache,
+		Tool:  shim,
+		Gap:   time.Millisecond,
+		Logf:  func(format string, args ...any) { lines = append(lines, format) },
+	})
+	if stats.Files != 3 || stats.Cached != 1 || stats.Warmed != 2 || stats.Failed != 0 || stats.Skipped != 0 {
+		t.Fatalf("stats = %+v", stats)
+	}
+	if calls := countCalls(t, logPath); calls != 2 {
+		t.Fatalf("child calls = %d, want one per uncached file", calls)
+	}
+	entries := cacheEntries(t, cacheDir)
+	if len(entries) != 3 {
+		t.Fatalf("cache entries = %v, want the prefilled plus two new", entries)
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], "preview cache warm") {
+		t.Fatalf("summary lines = %v, want one summary", lines)
+	}
+}
+
+func TestWarmWritesChildBytesWithoutDecoding(t *testing.T) {
+	shim, _ := warmShim(t, "this is not a jpeg")
+	dir := t.TempDir()
+	cacheDir := t.TempDir()
+	cache := NewCacheAt(cacheDir)
+	source := warmSource(t, dir, "source.png")
+
+	stats := Warm(context.Background(), WarmOptions{
+		Dirs:  []string{dir},
+		Cache: cache,
+		Tool:  shim,
+		Gap:   time.Millisecond,
+		Logf:  func(string, ...any) {},
+	})
+	if stats.Warmed != 1 || stats.Failed != 0 {
+		t.Fatalf("stats = %+v, want one warmed file", stats)
+	}
+	info, err := os.Stat(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := cacheKey(source, info.ModTime().UnixNano(), info.Size(), WarmWidth, WarmHeight)
+	data, err := os.ReadFile(filepath.Join(cacheDir, key+".jpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "this is not a jpeg" {
+		t.Fatalf("cache bytes = %q, want the child output untouched", data)
+	}
+}
+
+func TestWarmPausesWhilePickerIsOpen(t *testing.T) {
+	shim, logPath := warmShim(t, "fake-jpeg-bytes")
+	dir := t.TempDir()
+	warmSource(t, dir, "one.png")
+
+	var paused atomic.Bool
+	paused.Store(true)
+	done := make(chan WarmStats, 1)
+	go func() {
+		done <- Warm(context.Background(), WarmOptions{
+			Dirs:   []string{dir},
+			Cache:  NewCacheAt(t.TempDir()),
+			Tool:   shim,
+			Gap:    time.Millisecond,
+			Paused: paused.Load,
+			Logf:   func(string, ...any) {},
+		})
+	}()
+
+	time.Sleep(150 * time.Millisecond)
+	if calls := countCalls(t, logPath); calls != 0 {
+		t.Fatalf("child calls while paused = %d, want none", calls)
+	}
+	paused.Store(false)
+	select {
+	case stats := <-done:
+		if stats.Warmed != 1 {
+			t.Fatalf("stats = %+v after resume", stats)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("warm did not resume after the picker closed")
+	}
+	if calls := countCalls(t, logPath); calls != 1 {
+		t.Fatalf("child calls = %d, want one after resume", calls)
+	}
+}
+
+func TestWarmStopsOnContextCancel(t *testing.T) {
+	shim, logPath := warmShim(t, "fake-jpeg-bytes")
+	dir := t.TempDir()
+	for _, name := range []string{"a.png", "b.png", "c.png", "d.png"} {
+		warmSource(t, dir, name)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan WarmStats, 1)
+	go func() {
+		done <- Warm(ctx, WarmOptions{
+			Dirs:  []string{dir},
+			Cache: NewCacheAt(t.TempDir()),
+			Tool:  shim,
+			Gap:   time.Second,
+			Logf:  func(string, ...any) {},
+		})
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for countCalls(t, logPath) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case stats := <-done:
+		if stats.Warmed >= stats.Files {
+			t.Fatalf("stats = %+v, want a partial pass on cancel", stats)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("warm ignored the cancelled context")
+	}
+}
+
+func TestWarmCountsFailuresAndSkipsOversize(t *testing.T) {
+	shim, logPath := warmShim(t, "fake-jpeg-bytes")
+	dir := t.TempDir()
+	warmSource(t, dir, "good.png")
+	warmSource(t, dir, "bad.png")
+	writeLargePNG(t, filepath.Join(dir, "huge.png"), 6000, 6000)
+
+	var summary string
+	stats := Warm(context.Background(), WarmOptions{
+		Dirs:  []string{dir},
+		Cache: NewCacheAt(t.TempDir()),
+		Tool:  shim,
+		Gap:   time.Millisecond,
+		Logf:  func(format string, args ...any) { summary = format },
+	})
+	if stats.Files != 3 || stats.Warmed != 1 || stats.Failed != 1 || stats.Skipped != 1 {
+		t.Fatalf("stats = %+v, want one warmed, one failed and one skipped", stats)
+	}
+	if calls := countCalls(t, logPath); calls != 2 {
+		t.Fatalf("child calls = %d, want only the two accepted files", calls)
+	}
+	if !strings.Contains(summary, "preview cache warm") {
+		t.Fatalf("summary = %q", summary)
+	}
+}
+
+func TestWarmWithoutToolOrDirectoryLogsOnce(t *testing.T) {
+	var lines []string
+	logf := func(format string, args ...any) { lines = append(lines, format) }
+	stats := Warm(context.Background(), WarmOptions{Cache: NewCacheAt(t.TempDir()), Logf: logf})
+	if stats != (WarmStats{}) || len(lines) != 1 {
+		t.Fatalf("stats = %+v, lines = %v", stats, lines)
+	}
+	stats = Warm(context.Background(), WarmOptions{
+		Dirs:  []string{t.TempDir()},
+		Cache: NewCacheAt(t.TempDir()),
+		Logf:  logf,
+	})
+	if stats != (WarmStats{}) || len(lines) != 2 {
+		t.Fatalf("stats = %+v, lines = %v", stats, lines)
+	}
+}

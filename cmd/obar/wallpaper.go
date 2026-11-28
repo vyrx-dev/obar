@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/wallpaper"
@@ -100,6 +101,31 @@ func randomWallpaperIndex(count int) int {
 }
 
 const wallpaperScanPageSize = 24
+
+// wallpaperWarmDelay keeps the cache backfill off the startup path. It starts
+// once the first frame is on screen, so a cold start stays a single frame.
+const wallpaperWarmDelay = 5 * time.Second
+
+// startWallpaperWarm fills the preview cache once, one child at a time, a few
+// seconds after the first frame. It pauses while a picker is open and returns
+// when the ctx is cancelled, so a shut-down bar leaves no child behind and a
+// warm bar owns no timer.
+func startWallpaperWarm(ctx context.Context, delay time.Duration, cache *wallpaper.Cache, tool *wallpaper.PreviewTool, dirs []string, pickerOpen *atomic.Bool) {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+	}
+	paused := func() bool { return pickerOpen != nil && pickerOpen.Load() }
+	wallpaper.Warm(ctx, wallpaper.WarmOptions{
+		Dirs:   dirs,
+		Cache:  cache,
+		Tool:   tool,
+		Paused: paused,
+	})
+}
 
 // scanWallpapers walks dirs incrementally and reports stable pages. It stops as
 // soon as emit returns false, which is how a closed or replaced picker cancels

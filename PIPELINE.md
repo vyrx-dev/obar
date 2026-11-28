@@ -452,7 +452,14 @@ Build:
    in-process. Cache 16:9 q80 JPEGs at `$XDG_CACHE_HOME/obar/wallpapers/`, keyed
    by path+mtime+size+WxH; keep the in-memory set to a 12-entry LRU and destroy
    the picker menu, surface buffers and state, then call `debug.FreeOSMemory()`
-   once when the card closes. Do not add a thumbnail pass for the whole directory.
+   once when the card closes. A bounded startup warm may fill the disk cache
+   once (owner request, 2026-11-29): started 5 s after the first frame, it skips
+   cached keys and sources over 24 MP, runs one child at a time behind the
+   picker's shared mutex at `nice -n 10` with a ~120 ms gap, writes the child's
+   bytes without decoding them in the bar, pauses while a picker is open and
+   stops when the pass ends, so it adds no idle timer and no startup burst. It
+   never decodes the whole directory in-process and never runs alongside a
+   visible-card render.
 4. Apply with `swaybg`, which is the owner's explicit choice over Noctalia or
    `swww`. swaybg has no IPC: keep one child per output and, on apply, kill and
    restart `swaybg -o <connector> -i <path> -m fill`. The picker applies to the
@@ -479,7 +486,11 @@ arguments and restart sequence. Do not apply a real wallpaper in tests. Shipped 
 `internal/wallpaper` (resolve/scan/thumbnail/cache/apply),
 `internal/menu/wallpaper.go` (the five-preview carousel and borderless search
 page), `cmd/obar/wallpaper.go` (flag, scan, worker and apply result) and the
-picker hooks in `cmd/obar/main.go`. The menu tests cover five-card geometry,
+picker hooks in `cmd/obar/main.go`. The warm pass is `internal/wallpaper/warm.go`
+with `Cache.Warm` and `PreviewTool.RenderJPEG`, started by
+`startWallpaperWarm` from `onFirstFrame` and cancelled in `shutdown`; its tests
+use a fake `magick` shim for cache skips, new writes, pause/resume, ctx cancel,
+failure/skip counts, the one-line summary and the no-decode write. The menu tests cover five-card geometry,
 random start, search filter/Backspace/Escape-clears-first, repeat-from-live-
 offset, the filtered empty row, apply-failure row and close-time state drop. The
 remaining gate step is the live check: open the card on both bar edges, type a

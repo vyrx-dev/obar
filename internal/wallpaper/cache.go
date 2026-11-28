@@ -105,6 +105,53 @@ func (c *Cache) Preview(ctx context.Context, path string, width, height int, too
 	})
 }
 
+// Warm fills the disk cache for one source out of process, skipping the
+// in-process decode entirely: the child's JPEG bytes go straight to the cache
+// file, so a warmed file never enters the bar's memory. It reports whether it
+// rendered anything; a memory or disk hit, or a cache that cannot be written,
+// is a no-op.
+func (c *Cache) Warm(ctx context.Context, path string, width, height int, tool *PreviewTool) (bool, error) {
+	if width <= 0 || height <= 0 {
+		return false, errBadSize
+	}
+	if tool == nil {
+		return false, ErrPreviewToolUnavailable
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return false, err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return false, err
+	}
+	key := cacheKey(abs, info.ModTime().UnixNano(), info.Size(), width, height)
+
+	c.mu.Lock()
+	_, inMemory := c.memory[key]
+	dir := c.dir
+	enabled := dir != "" && !c.writeFailed
+	c.mu.Unlock()
+	if inMemory {
+		return false, nil
+	}
+	if !enabled {
+		return false, ErrCacheUnavailable
+	}
+	if _, err := os.Stat(filepath.Join(dir, key+".jpg")); err == nil {
+		return false, nil
+	}
+
+	data, err := tool.RenderJPEG(ctx, abs, width, height)
+	if err != nil {
+		return false, err
+	}
+	if err := c.writeBytes(key, data); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // cached resolves the key and the memory/disk layers around one generator.
 func (c *Cache) cached(path string, width, height int, generate func(string) (*image.RGBA, error)) (*image.RGBA, error) {
 	if width <= 0 || height <= 0 {
@@ -187,40 +234,50 @@ func (c *Cache) write(key string, thumb *image.RGBA) {
 		c.fail(err)
 		return
 	}
+	if err := c.writeBytes(key, buffer.Bytes()); err != nil {
+		c.fail(err)
+	}
+}
+
+// writeBytes stores already-encoded JPEG bytes through the same temp+rename
+// path the decoded writes use. A failure disables the disk layer and is
+// reported so the warm pass stops rendering entries it cannot keep.
+func (c *Cache) writeBytes(key string, data []byte) error {
 	c.mu.Lock()
 	dir := c.dir
 	if c.writeFailed || dir == "" {
 		c.mu.Unlock()
-		return
+		return ErrCacheUnavailable
 	}
 	c.mu.Unlock()
 
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		c.fail(err)
-		return
+		return err
 	}
 	temp, err := os.CreateTemp(dir, key+"-*.tmp")
 	if err != nil {
 		c.fail(err)
-		return
+		return err
 	}
 	tempName := temp.Name()
-	if _, err := temp.Write(buffer.Bytes()); err != nil {
+	if _, err := temp.Write(data); err != nil {
 		temp.Close()
 		os.Remove(tempName)
 		c.fail(err)
-		return
+		return err
 	}
 	if err := temp.Close(); err != nil {
 		os.Remove(tempName)
 		c.fail(err)
-		return
+		return err
 	}
 	if err := os.Rename(tempName, filepath.Join(dir, key+".jpg")); err != nil {
 		os.Remove(tempName)
 		c.fail(err)
-		return
+		return err
 	}
+	return nil
 }
 
 func (c *Cache) fail(err error) {
