@@ -118,29 +118,32 @@ requirement, but they no longer all land before the owner's extras. Execution
 order for the remaining work, easiest and most useful first; the phase numbers
 stay as IDs, not as the order:
 
-1. 11.5 GitHub notifications (next)
-2. 10.12 OSD overlay
-3. 10.10 remaining owner picks
+1. 13 module layout editor (next; must preserve `mediaPlayer` and `textModules`)
+2. 11.5 GitHub notifications
+3. 10.12 OSD overlay
 4. 12 wallpaper picker
-5. 13 module layout editor (must preserve `mediaPlayer` and `textModules`)
-6. 15 publish prep (only if the owner asks; last item)
+5. 15 publish prep (only if the owner asks; last item)
 
 Done: 10.9 clock calendar (2026-11-27; plain read-only month grid, no events),
 14 text toggle (2026-11-27; nine modules after AI, `settings.textModules`),
 11 AI usage (2026-11-28; read-only auto-active card, no settings key).
+10.10 is closed as defaults kept (2026-11-28): the clock stays 24-hour local
+`HH:MM` with no date or timezone flag, the nix-update absolute-date card is
+declined, and calendar event dots stay deferred until Noctalia is removed.
 
-AI usage (11) shipped above the OSD (10.12), and GitHub notifications (11.5) is
-next and sits directly after AI usage, before the OSD. The text toggle landed
-first because it was small and independent: the text labels already existed as
-the missing-glyph fallback, so it was nine hit boxes plus one settings key after AI joined.
-10.9 then shipped as a plain read-only month grid. The layout editor (13) lands
-after the toggle and must preserve `settings.mediaPlayer` and
-`settings.textModules` from the start; the AI module adds no key and GitHub
-notifications (11.5) adds none.
+The layout editor (13) is next because it owns the one config file and every
+module slot, so GitHub notifications (11.5) lands already placeable instead of
+needing a second editor pass; it must preserve `settings.mediaPlayer` and
+`settings.textModules` from the start, and the AI and GitHub modules add no key.
+The text toggle landed earlier because it was small and independent: the text
+labels already existed as the missing-glyph fallback, so it was nine hit boxes
+plus one settings key after AI joined. 10.9 shipped as a plain read-only month
+grid. The OSD (10.12) and the wallpaper picker (12) follow because neither
+blocks another module.
 
 10.0 and 10.1 are complete: the shared card palette, module-origin morph and Wi-Fi card are live.  `@researcher` re-reads `docs/research/tide-island.md` and proposes the menu list, one line each; the owner confirms or reorders. Put animation durations and easing in one place so every menu feels the same, and reuse the existing row-list card.
 2. **10.1 Wi-Fi.** List networks, mark the current one, connect to known networks, toggle Wi-Fi.
-10.5 tray/dbusmenu is complete and merged as PR #27 (merge `6e580f7`); 10.2 audio card is complete and merged as PR #29; 10.3 battery polish is complete and merged as PR #30; 10.4 media is merged as PR #32 (merge `e59f115`); 10.13 Bluetooth is complete on `phase-10.13-bluetooth` with its PR opened after the gate. The 10.4b shared menu design pass (PR #33) was reverted on 2026-11-12, and CPU, memory and disk menus are not planned. The icon labels are merged as PR #37; Wi-Fi PR #39 was closed unmerged, so main keeps the last-merged Wi-Fi card. 10.11 workspace active-highlight was explored and closed as kept: the owner reviewed the fade, hairline tick, pill and stretchy travel blob renders, rejected them all (the blob smeared two numerals), and kept the original full-height 16×28 `#333333` block with no motion, so no workspace code or ledger row was added. The Phase 14 text toggle is done (nine modules after AI, 2026-11-27/28), and 10.9 clock calendar shipped as a plain read-only month grid on 2026-11-27: 340×262 (263 on a bottom bar) square card, lowercase month + year, 28 px prev/next chevrons, 11 px mon–sun row, Monday-first 6×7 44×32 grid, current-month numbers only, today on a full-cell `#333333` block, inert day clicks, short-output cell shrink, left-click only, no timer and no config. It has no events, Google/CalDAV sync, dots or notifications; event dots are deferred until Noctalia is removed. AI usage shipped on 2026-11-28; next is **11.5 GitHub notifications**.
+10.5 tray/dbusmenu is complete and merged as PR #27 (merge `6e580f7`); 10.2 audio card is complete and merged as PR #29; 10.3 battery polish is complete and merged as PR #30; 10.4 media is merged as PR #32 (merge `e59f115`); 10.13 Bluetooth is complete on `phase-10.13-bluetooth` with its PR opened after the gate. The 10.4b shared menu design pass (PR #33) was reverted on 2026-11-12, and CPU, memory and disk menus are not planned. The icon labels are merged as PR #37; Wi-Fi PR #39 was closed unmerged, so main keeps the last-merged Wi-Fi card. 10.11 workspace active-highlight was explored and closed as kept: the owner reviewed the fade, hairline tick, pill and stretchy travel blob renders, rejected them all (the blob smeared two numerals), and kept the original full-height 16×28 `#333333` block with no motion, so no workspace code or ledger row was added. The Phase 14 text toggle is done (nine modules after AI, 2026-11-27/28), and 10.9 clock calendar shipped as a plain read-only month grid on 2026-11-27: 340×262 (263 on a bottom bar) square card, lowercase month + year, 28 px prev/next chevrons, 11 px mon–sun row, Monday-first 6×7 44×32 grid, current-month numbers only, today on a full-cell `#333333` block, inert day clicks, short-output cell shrink, left-click only, no timer and no config. It has no events, Google/CalDAV sync, dots or notifications; event dots are deferred until Noctalia is removed, and 10.10 is closed as defaults kept (24-hour local clock with no date/tz flag, no nix absolute-date card). AI usage shipped on 2026-11-28; next is **13 module layout editor**.
 
 Completed: `internal/tray/dbusmenu.go` reads an item's `com.canonical.dbusmenu` over a short-lived, sender-scoped connection, decodes a bounded tree and patches it from `LayoutUpdated`/`ItemsPropertiesUpdated`; the shared card renders separators, toggles, a chevron and an inline `‹ Back` row, and a missing/failed/empty menu falls back to one `ContextMenu`. Docs: `docs/decisions/0008-tray-dbusmenu.md` and `docs/research/dbusmenu.md`. Numbers and caveats are in `PROGRESS.md`.
 3. **10.2 Audio card.** Done: a 440 px main page with two equal square output/input device boxes side by side, the separate full-width square app box below with a 10 px bar-side inset after it, output/input device pickers, per-app playback levels and mute, one popup at a time and no timer. The same 10 px bar-side band now applies to every card; the shared rule is in AGENTS.md. See `docs/decisions/0009-volume-menu.md`.
@@ -150,8 +153,8 @@ Completed: `internal/tray/dbusmenu.go` reads an item's `com.canonical.dbusmenu` 
 6. **10.5 Tray/dbusmenu.** Done: app menus render in the bar, with nested pages and the fallback described above.
 7. **10.13 Bluetooth.** Done on `phase-10.13-bluetooth`: the glyph module, the flat card, the scan ownership and the card-scoped agent are described in the Phase 10.13 section below, with the final card in `AGENTS.md` and the numbers in `PROGRESS.md`.
 8. **10.9 Clock calendar.** Done on 2026-11-27 on `phase-10.9-clock-calendar`: an in-bar card opened from the module, a plain read-only month grid at 340×262 (263 on a bottom bar), lowercase month + year title, 28 px prev/next chevrons (`U+F053`/`U+F054`, 16 px, 6 px gap), an 11 px mon–sun row and a Monday-first 6×7 44×32 grid. Current-month numbers only, today on a full-cell `#333333` block, other days 12 px `#d0d0d0`, day clicks inert, prev/next repaints in place, a 20 px cell floor on short outputs and a 1080 px output unchanged. Clock left-click only; a second clock click, Escape or an outside click closes it; one popup, the clock's own no-drag hit box, the clicked output, no timer while closed and no config. It keeps the shared `#121212` card, 10 px bar-side band, 1 px screen-facing border and header divider; no notes, no Material look. Like Omarchy, it has no events, no Google/CalDAV sync, no dots and no notifications. Event dots are deferred, not scheduled, until Noctalia is removed: Noctalia owns Google sync, up to three event dots and reminders on this machine, a second path would duplicate its notifications and add a CLI, and `gcalcli`, `khal` and `vdirsyncer` are not installed. The optional future design is one 5 px dot per event day, fetched on card open with `gcalcli`, no token in obar and no obar notification; see `docs/research/calendar-events.md`. Reference: `docs/research/phase-10-menu-references.md`. CPU, memory and disk menus are not planned; the bar values are enough.
-9. **10.10 Remaining owner picks.** Nix update detail, clock/timezone, or anything else the owner names. Completed 2026-11-18 on `feature/wifi-flat-card-refresh`: the Wi-Fi card is flat after the Bluetooth card (no pinned block or second line, 42 px rows, header refresh, current-row power/trash), `WiFiSnapshot.Scanning` follows NetworkManager's `LastScan` with a 5 s fallback and no closed-card timer, and `internal/wl/surface.go` `Hide` clears `configured` on unmap so a snapshot between Show and the fresh configure cannot attach a buffer early, fixing the fatal `must ack the initial configure before attaching buffer` after repeated card cycles. Wi-Fi detail is therefore done; nix detail and clock/timezone stay open.
-10. **10.11 Workspace active-highlight polish (completed, kept).** Explored against `docs/decisions/0006-workspace-highlight-motion.md`. The owner reviewed the fade, the hairline tick, the 14×18 pill and the stretchy travel blob, rejected all four, and kept the original look: a full-height 16×28 `#333333` active block with an `#a0a0a0` label and `#505050` inactive labels. The blob smeared two numerals, and the static block is the better resting look. No motion ships; no workspace code or ledger row was added. PR #44 is closed unmerged. **Next: 11.5 GitHub notifications.**
+9. **10.10 Remaining owner picks (closed as defaults kept on 2026-11-28).** The owner kept the clock as 24-hour local `HH:MM` with no date or timezone flag and declined the nix-update absolute-date card, because the bar already shows the relative day count and the module is actionless; calendar event dots stay deferred until Noctalia is removed. The phase still carries the completed 2026-11-18 Wi-Fi card work: the Wi-Fi card is flat after the Bluetooth card (no pinned block or second line, 42 px rows, header refresh, current-row power/trash), `WiFiSnapshot.Scanning` follows NetworkManager's `LastScan` with a 5 s fallback and no closed-card timer, and `internal/wl/surface.go` `Hide` clears `configured` on unmap so a snapshot between Show and the fresh configure cannot attach a buffer early, fixing the fatal `must ack the initial configure before attaching buffer` after repeated card cycles. Wi-Fi detail is therefore done, and the phase closed as defaults kept on 2026-11-28: the clock keeps 24-hour local `HH:MM` with no date or timezone flag, the nix-update absolute-date card is declined because the bar already shows the relative day count and the module is actionless, and calendar event dots stay deferred until Noctalia is removed.
+10. **10.11 Workspace active-highlight polish (completed, kept).** Explored against `docs/decisions/0006-workspace-highlight-motion.md`. The owner reviewed the fade, the hairline tick, the 14×18 pill and the stretchy travel blob, rejected all four, and kept the original look: a full-height 16×28 `#333333` active block with an `#a0a0a0` label and `#505050` inactive labels. The blob smeared two numerals, and the static block is the better resting look. No motion ships; no workspace code or ledger row was added. PR #44 is closed unmerged. 10.10 is closed as defaults kept, so **next: the 13 module layout editor.**
 11. For each menu: implement, then measure CPU while it animates against the spike baseline, then the common gate.
 12. Keep the idle cost unchanged. An open menu is allowed to cost CPU, a closed one is not.
 
@@ -160,7 +163,7 @@ Completed: `internal/tray/dbusmenu.go` reads an item's `com.canonical.dbusmenu` 
 Read `docs/research/bluetooth.md` and `docs/decisions/0013-bluetooth.md` first.
 This phase starts after the icon labels are merged (PR #37); it shares module
 drawing and the right-chain gaps with them. The owner wanted it before 10.9
-clock calendar; it does not change the order of 10.10-10.12.
+clock calendar; it does not change the order of 10.12 or the later phases.
 
 Completed on 2026-11-18 on `phase-10.13-bluetooth`; the PR opens after the gate.
 The shipped card supersedes this prompt where they differ: the owner asked for a
@@ -364,8 +367,8 @@ Build:
    Never log titles, bodies, tokens or raw JSON.
 6. Conflict: Noctalia already polls the same endpoint every 120 s and draws its
    own badge. obar runs alongside as the owner asked, adds no desktop
-   notification, and the `-github` flag turns the module off. Phase 13 must
-   include the module; no `layout.json` field is added in 11.5.
+   notification, and the `-github` flag turns the module off. The layout editor
+   (13) already includes the GitHub slot, so 11.5 adds no `layout.json` field.
 7. Tests: a fake `gh` shell script on a PATH shim with golden JSON, URL
    derivation from `subject.url`, `ETag`/304 unchanged, `per_page`/pagination,
    relative time, error classification, hidden/placeholder states and the card
@@ -435,12 +438,14 @@ wallpaper change on the owner's session.
 Follow `docs/decisions/0002-module-layout-editor.md`. Right-click on empty bar
 background opens the checkbox and three-column layout panel; drag rows between
 `left`, `center` and `right`; persist to
-`${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`. It lands after the text
-toggle, so it must preserve the Phase 10.4 `settings.mediaPlayer` field and the
-Phase 14 `settings.textModules` field from the start, and include the AI usage and
-GitHub notifications modules in the panel and the default right chain. The AI
-module adds no settings key, and GitHub notifications adds none of its own. Do not change the existing
-press-only module actions or the bar drag. Common gate.
+`${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`. This phase now runs before
+11.5 GitHub notifications, so it includes the existing modules plus a GitHub slot
+in the panel and the default right chain, so the module lands already placeable
+and needs no second editor pass. It lands after the text toggle, so it must
+preserve the Phase 10.4 `settings.mediaPlayer` field and the Phase 14
+`settings.textModules` field from the start. The AI and GitHub modules add no
+settings key. Do not change the existing press-only module actions or the bar
+drag. Common gate.
 
 ## Phase 14: Text toggle (done 2026-11-27)
 
@@ -487,7 +492,7 @@ screenshot `docs/reference/phase14-text-all.png`. `go test ./...` and
 `go test -race ./...` pass. Idle: 23,308 → 23,744 kB (23.19 MB), 0.30 % CPU, 18
 ticks, 1,446 context switches, 15 threads, an 11,674,568 B binary and a 166.9 ms
 first frame (two earlier samples 23.1-23.4 MB, 0.33-0.42 %, 20-25 ticks on a busy
-machine). Next: **11.5 GitHub notifications**.
+machine). Next: **13 module layout editor**.
 
 ## Phase 15: Publish prep (only if the owner asks)
 

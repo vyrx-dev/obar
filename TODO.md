@@ -3,13 +3,12 @@
 Execution order for the remaining work, easiest and most useful first. The phase
 numbers stay as IDs, not as the order:
 
-1. 11.5 GitHub notifications (next)
-2. 10.12 OSD overlay
-3. 10.10 Remaining owner picks
-4. 12 Wallpaper picker
-5. 13 Module layout editor (must preserve `settings.mediaPlayer` and
+1. 13 Module layout editor (next; must preserve `settings.mediaPlayer` and
    `settings.textModules`)
-6. 15 Publish prep (only if the owner asks; now the last item)
+2. 11.5 GitHub notifications
+3. 10.12 OSD overlay
+4. 12 Wallpaper picker
+5. 15 Publish prep (only if the owner asks; now the last item)
 
 Done: 10.9 clock calendar (2026-11-27; plain read-only month grid, no events),
 14 text toggle (2026-11-27; icons stay the default, nine modules gain
@@ -18,12 +17,16 @@ read-only auto-active card, no settings key), tray modes (2026-11-28, merged as 
 normal icon row vs single drawer chevron at the right edge, icons to
 its left, instant hover, group fixed
 before nix, middle toggles, session-only and no settings key).
+10.10 is closed as defaults kept (2026-11-28): the clock stays 24-hour local
+`HH:MM` with no date or timezone flag, the nix-update absolute-date card is
+declined, and calendar event dots stay deferred until Noctalia is removed.
 
-AI usage (11) shipped above the OSD (10.12), and GitHub notifications (11.5) is
-next and sits directly after AI usage, before the OSD. The layout editor (13)
-now comes after both and preserves `settings.mediaPlayer` and
-`settings.textModules` from the start; the AI module adds no settings key and
-GitHub notifications (11.5) needs none either. Publish prep (15) is last.
+The layout editor (13) now comes first because it owns the one config file and
+every module slot: it includes the existing modules plus the planned GitHub
+slot, and preserves `settings.mediaPlayer` and `settings.textModules`; the AI
+and GitHub modules add no settings key. GitHub notifications (11.5) follows and
+sits directly after AI usage, before the OSD (10.12), with the wallpaper picker
+(12) after it. Publish prep (15) is last and only if asked.
 
 [x] 0. Research and stack decision (owner approved pure Go + direct Wayland)
 
@@ -59,8 +62,8 @@ GitHub notifications (11.5) needs none either. Publish prep (15) is last.
   - [x] 10.5 Tray and dbusmenu: render app menus in the bar, not only the app's own popup; nested pages in one card with an inline Back row, text-only, `ContextMenu` fallback
   - CPU, memory and disk menus: not planned. The bar values are enough; there is no in-bar card for these three modules and no owner request for one.
   - [x] 10.9 Clock calendar popup (done 2026-11-27 on `phase-10.9-clock-calendar`): a plain read-only month grid, like Omarchy, with no events, no Google/CalDAV sync, no dots and no notifications. Clock left-click opens a 340×262 (263 on a bottom bar) square `#121212` card with the shared 10 px bar-side band, a lowercase month + year title, 28 px `U+F053`/`U+F054` prev/next chevrons 6 px apart, an 11 px mon–sun row and a Monday-first 6×7 44×32 grid; current-month numbers only, today on a full-cell `#333333` block, day clicks inert, prev/next repaints in place, short outputs clamp and shrink cells to a 20 px floor. Second clock click, Escape and outside click close it; one popup, clock's own no-drag hit box, left-click only, opens on the clicked output, no timer while closed and no config. Event dots are deferred, not scheduled, until Noctalia is removed (see 10.10). Files: `internal/menu/calendar.go`, `internal/menu/calendar_test.go`, `internal/modules/clock_test.go`, `internal/menu/menu.go`, `internal/theme/theme.go`, `internal/modules/clock.go`, `internal/bar/bar.go`, `cmd/obar/main.go`; screenshot `docs/reference/phase10.9-calendar.png`. Research: `docs/research/calendar-events.md`.
-  - [ ] 10.10 Remaining owner picks: nix update detail (if wanted), clock/timezone; nothing else until the owner names it
-    - [ ] Deferred optional, only after Noctalia is removed: calendar event dots via `gcalcli`. One 5 px `#8a8a8a` dot at the cell's top-right per day with an event, fetched on card open only, no token in obar and no obar notification. Not scheduled now because Noctalia owns Google sync, up to three event dots and reminders on this machine, a second path would duplicate its notifications and add a CLI, and `gcalcli`, `khal` and `vdirsyncer` are not installed. Research: `docs/research/calendar-events.md`.
+  - [x] 10.10 Closed as defaults kept (2026-11-28): no code change. The clock stays 24-hour local `HH:MM` with its minute-boundary timer and no date or timezone flag; the nix-update absolute-date card is declined because the bar already shows the relative day count and the module is actionless; calendar event dots stay deferred until Noctalia is removed.
+    - Calendar event dots stay deferred, only after Noctalia is removed: via `gcalcli`. One 5 px `#8a8a8a` dot at the cell's top-right per day with an event, fetched on card open only, no token in obar and no obar notification. Not scheduled now because Noctalia owns Google sync, up to three event dots and reminders on this machine, a second path would duplicate its notifications and add a CLI, and `gcalcli`, `khal` and `vdirsyncer` are not installed. Research: `docs/research/calendar-events.md`.
     - [x] 10.10.1 Wi-Fi flat card and header refresh: the pinned current block, spacer and second line are gone; flat 42 px rows with the current network first (tick, lock, right-aligned `NN%`, power + trash) and the header refresh that spins on NetworkManager's real `LastScan`; the switch keeps the card open. On `feature/wifi-flat-card-refresh`
   - [x] 10.11 Workspace active-highlight polish (done, kept): explored; the owner kept the original full-height 16×28 `#333333` block with `#a0a0a0` active and `#505050` inactive labels. The fade, hairline tick, pill and travel blob were rejected; no motion ships
   - [ ] 10.12 OSD overlay (brightness + volume): Tide-like dark capsule with one thin bar, no text, icon, divider or border; lazy overlay surfaces with an empty input region and no exclusive zone; 1300 ms auto-hide; brightness from a `poll(2)` watch on the internal backlight's `actual_brightness`, volume from the existing `internal/audio` events; focused output first with an all-outputs fallback; no Caps/Num Lock, no external DDC brightness and no new runtime dependency
@@ -78,13 +81,13 @@ GitHub notifications (11.5) needs none either. Publish prep (15) is last.
   - [x] 11.4 Auto selection: the ready account with the highest shortest-window percent wins, ties keep report order; no manual selection, no tabs, no providers page, no `settings.aiProvider` and no `-ai-provider`; `vendors --json` is not called
   - [x] 11.6 Tests: golden JSON fixtures, a fake `ai-usagebar` on PATH, schema/decode/timeout/one-in-flight, window labels, percent clamping, reset formatting, plan dedupe, auto selection and ties, long-window detection and bar colour source, text-mode `ai` token tone, monthly warning/critical, no-window fallback, 34 px row/box geometry, countdown-before-percent, missing/past reset, brand decode and provider-glyph map/fallback, header icon without moving the dot or metric rows, frozen card order, footer/empty states, bar box and popup anchor; settings preserve `mediaPlayer`/`textModules` with no `aiProvider`; `go test ./...` and `go test -race ./...` pass
   - [x] 11.7 Docs: decision 0003 rewritten to the final design, research updated, DEPENDENCIES, AGENTS, TODO, PIPELINE and PROGRESS
-- [ ] Phase 11.5 GitHub notifications (new): a read-only GitHub module beside Noctalia's own badge - unread count in the bar, and a card with notifications, followers and stars. Research (`docs/research/github-notifications.md`) is to be written in Phase 11.5; no code exists yet
+- [ ] Phase 11.5 GitHub notifications (after the layout editor): a read-only GitHub module beside Noctalia's own badge - unread count in the bar, and a card with notifications, followers and stars. Research (`docs/research/github-notifications.md`) is to be written in Phase 11.5; no code exists yet
   - [ ] 11.5.1 Client: `internal/github` shells out to `gh api` through `exec.CommandContext`, mirroring `internal/audio`'s one-shot command pattern; 30 s timeout for a poll, 15 s for follower/star reads, one in-flight poll at a time; no HTTP, OAuth or Go dependency, and the token is never read, passed or logged
   - [ ] 11.5.2 Bar module: GitHub glyph (verify the codepoint in CaskaydiaCove 3.5.0, proposed `U+F09B`) plus the unread notification count, in the right chain after AI usage and before bluetooth; dim glyph at zero, `gh --` only before the first read, hidden when `gh` is missing or unauthenticated; left-click opens the card, no right-click or wheel, own hit box in the no-drag set, `-github` off flag
   - [ ] 11.5.3 Card: 460 px, capped 372 px, shared card style. Sections `notifications` (repo, reason, title, relative time; click opens the strict `https://github.com/...` URL with `xdg-open`, no mutation), `followers` (recent logins plus the total) and `stars` (per-repo total and recent stargazer logins). Read-only GETs in v1: no mark-read, PATCH, DELETE or notifications from obar
   - [ ] 11.5.4 Refresh: every 60th 2 s tick (120 s) for notifications only while the module exists, plus one read on card open with a 60 s floor; followers and stars lazily on card open and at most every 30 min; `ETag`/`Last-Modified` for notifications; no new timer and no closed-card work beyond the poll
   - [ ] 11.5.5 Failure and conflict: keep the last snapshot, log once per distinct failure, classify `rate limit`, auth/401, 403/scope and timeout, one critical row. Noctalia already polls the same endpoint every 120 s and draws its own badge; obar runs alongside as the owner asked, adds no desktop notifications, and logs no titles, bodies, tokens or raw JSON
-  - [ ] 11.5.6 Tests: fake `gh` shell script on a PATH shim plus golden JSON, URL derivation from `subject.url`, `ETag`/304 unchanged, `per_page`/pagination, relative time, error classification, hidden/placeholder states and the card builder; no network, no credentials and no real `gh` calls. The Phase 13 editor must include the module; no `layout.json` field in 11.5
+  - [ ] 11.5.6 Tests: fake `gh` shell script on a PATH shim plus golden JSON, URL derivation from `subject.url`, `ETag`/304 unchanged, `per_page`/pagination, relative time, error classification, hidden/placeholder states and the card builder; no network, no credentials and no real `gh` calls. The layout editor (13) already includes the GitHub slot, so 11.5 adds no `layout.json` field
 - [ ] 12. Wallpaper picker: Tide-style in-bar carousel, applied with `swaybg` (owner choice)
   - [ ] 12.1 Scan: resolve `$XDG_PICTURES_DIR/Wallpapers` (env var, then `xdg-user-dir PICTURES` if present, then `~/.config/user-dirs.dirs`, then `~/Pictures`); when it is missing or empty fall back to `$XDG_DATA_HOME/wallpapers`, `~/.local/share/wallpapers`, `/usr/share/wallpapers`, `/usr/share/backgrounds` and the `$XDG_DATA_DIRS` entries ending in `/backgrounds` or `/wallpapers`, keeping existing directories only and deduplicating by real path; a repeatable `-wallpaper-dir` replaces the list; then an incremental, cancellable walk; jpg/jpeg/png/webp/gif/avif/tiff/bmp; regular files only, no symlinks; reject images over 50 MP; no EXIF orientation in v1
   - [ ] 12.2 Thumbnails and cache: lazy decode for the visible page only with Go stdlib plus `x/image/webp` and `x/image/bmp`, scale with `x/image/draw`, store 16:9 q80 JPEG previews under `$XDG_CACHE_HOME/obar/wallpapers/` keyed by path+mtime+size+WxH
@@ -93,7 +96,7 @@ GitHub notifications (11.5) needs none either. Publish prep (15) is last.
   - [ ] 12.5 Multi-output: one swaybg process per connector; the picker records the connector it opened on; the all-outputs row restarts every output
   - [ ] 12.6 Noctalia conflict: verify live whether Noctalia's `noctalia-wallpaper` layer hides or fights swaybg, then stop/disable that layer or document the required Noctalia setting; do not claim it works before the check
   - [ ] 12.7 Tests: temp-directory scan and cache tests with generated images, extension and 50 MP rejection, symlink skip, cache key and eviction; fake `swaybg` on a PATH shim for arguments and per-output restarts; no real wallpaper applied in tests and no automatic cache eviction in v1
-- [ ] 13. Module layout editor: right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user; lands after the text toggle and preserves `settings.mediaPlayer` and `settings.textModules` (the AI usage module adds no key)
+- [ ] 13. Module layout editor (next): right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user; includes every existing module plus the planned GitHub slot, and preserves `settings.mediaPlayer` and `settings.textModules` (the AI and GitHub modules add no key)
 - [x] 14. Text toggle (done 2026-11-27 on `phase-14-text-toggle`; AI added 2026-11-28): icons remain the default (PR #37); middle-click only on cpu, memory, disk, ai, bluetooth, wifi, volume, battery and nix returns that module to its text label, and a second middle-click returns the icon; persisted as `settings.textModules` in `layout.json`, default absent/`[]` = icons
   - [x] 14.0 Icon labels: merged as PR #37; the icon modules draw a 13 px glyph (cpu/memory/disk/ai with their value) or a state array, with the text label as the missing-glyph fallback
   - [x] 14.1 Nine hit boxes: separate per-module boxes for cpu, memory, disk, ai, bluetooth, wifi, volume, battery and nix, all inside the no-drag chain; cpu/memory/disk/ai and bluetooth/nix gained boxes they did not have. No existing click, wheel, right-click or drag behaviour changed (2026-11-27; AI added 2026-11-28)
@@ -107,16 +110,15 @@ Phase 10 stays before the AI usage bar, wallpaper picker and layout editor becau
 the Tide-style menus are an explicit brief requirement, but the small items no
 longer wait behind the bigger extras: 10.11 workspace polish was explored and
 kept the original block, and the text toggle (14) is done as nine hit boxes plus
-one settings key. 10.9 clock calendar shipped as a plain read-only month grid, so
-AI usage (11) shipped above the OSD (10.12), and GitHub notifications (11.5) is
-next and sits directly after AI usage. 10.12 OSD and 10.10 fill the remaining
-Phase 10 slots after that, because the OSD is a small overlay that can wait and
-neither blocks another module; calendar event dots stay deferred under 10.10
-and are not scheduled. The wallpaper picker (12) and the layout editor (13)
-follow; the editor lands after the toggle and must preserve
+one settings key. 10.9 clock calendar shipped as a plain read-only month grid and
+10.10 is closed as defaults kept, so calendar event dots stay deferred and are
+not scheduled. The layout editor (13) is next because it owns the one config file
+and every module slot, so GitHub notifications (11.5) lands already placeable
+instead of needing a second editor pass; it must preserve
 `settings.mediaPlayer` and `settings.textModules` from the start, the AI module
-adds no key, and GitHub notifications (11.5) adds none. Publish prep (15) is the
-last item and only happens if the owner asks.
+adds no key, and GitHub notifications (11.5) adds none. The OSD (10.12) and the
+wallpaper picker (12) follow, because neither blocks another module. Publish prep
+(15) is the last item and only happens if the owner asks.
 
 ## Known issues
 
