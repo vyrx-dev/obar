@@ -7,9 +7,9 @@ import "testing"
 func TestIconSizedModuleBoxesStillHit(t *testing.T) {
 	b := &Bar{scale: 1}
 	b.moduleBox.Store(packBox(1700, 1920))
-	b.wifiBox.Store(packBox(1830, 1844))
-	b.volumeBox.Store(packBox(1858, 1872))
-	b.batteryBox.Store(packBox(1886, 1900))
+	b.box(ModuleWiFi).Store(packBox(1830, 1844))
+	b.box(ModuleVolume).Store(packBox(1858, 1872))
+	b.box(ModuleBattery).Store(packBox(1886, 1900))
 
 	if !b.WiFiContains(1830, 10) || !b.WiFiContains(1843, 27) || b.WiFiContains(1844, 10) {
 		t.Fatal("Wi-Fi icon box does not cover exactly its 14 px span")

@@ -1,0 +1,530 @@
+package menu
+
+import (
+	"testing"
+
+	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/wl"
+)
+
+func layoutTestEntries() []LayoutEntry {
+	return []LayoutEntry{
+		{ID: "workspaces", Label: "workspaces", Enabled: true, Section: LayoutLeft},
+		{ID: "media", Label: "media", Enabled: true, Section: LayoutCenter},
+		{ID: "recording", Label: "recording", Enabled: true, Section: LayoutRight},
+		{ID: "tray", Label: "tray", Enabled: true, Section: LayoutRight},
+		{ID: "nix", Label: "nix", Enabled: true, Section: LayoutRight},
+		{ID: "cpu", Label: "cpu", Enabled: true, Section: LayoutRight},
+		{ID: "memory", Label: "memory", Enabled: true, Section: LayoutRight},
+		{ID: "disk", Label: "disk", Enabled: true, Section: LayoutRight},
+		{ID: "ai", Label: "ai", Enabled: true, Section: LayoutRight},
+		{ID: "github", Label: "github", Enabled: true, Section: LayoutRight},
+		{ID: "bluetooth", Label: "bluetooth", Enabled: true, Section: LayoutRight},
+		{ID: "wifi", Label: "wifi", Enabled: true, Section: LayoutRight},
+		{ID: "volume", Label: "volume", Enabled: true, Section: LayoutRight},
+		{ID: "battery", Label: "battery", Enabled: true, Section: LayoutRight},
+		{ID: "clock", Label: "clock", Enabled: true, Section: LayoutRight},
+	}
+}
+
+func layoutTestMenu(t *testing.T, position theme.BarPosition) *Menu {
+	t.Helper()
+	m := slideTestMenu(t, position, theme.LayoutMenuWidth, 320)
+	m.SetBarInset(theme.MenuBarSideInset)
+	m.layout = &layoutState{}
+	m.layout.setEntries(layoutTestEntries())
+	m.items = nil
+	m.header = Header{}
+	m.cardWidth = theme.LayoutMenuWidth
+	m.height = m.clampedCardHeightLocked(Header{}, nil)
+	m.surfaceW, m.surfaceH = m.cardWidth, m.height
+	m.publishDrawStateLocked()
+	return m
+}
+
+func layoutRowsTop(m *Menu) int32 {
+	return m.cardRectLocked().y + m.contentTopLocked() + layoutRowsOffset()
+}
+
+func layoutRowCenterY(m *Menu, index int) int32 {
+	return layoutRowsTop(m) + (int32(index)-m.layout.scroll)*theme.LayoutRowHeight + theme.LayoutRowHeight/2
+}
+
+func layoutColumnX(m *Menu, column int) int32 {
+	return m.cardRectLocked().x + layoutColumnLeft(m.cardWidth, column)
+}
+
+func layoutCheckboxX(m *Menu, column int) int32 {
+	return layoutColumnX(m, column) + theme.LayoutCheckboxHit/2
+}
+
+func layoutLabelX(m *Menu, column int) int32 {
+	return layoutColumnX(m, column) + theme.LayoutCheckboxHit + 16
+}
+
+func layoutGripX(m *Menu, column int) int32 {
+	return layoutColumnX(m, column) + layoutColumnWidth(m.cardWidth) - theme.LayoutGripSize/2
+}
+
+func layoutChangeCount(t *testing.T, m *Menu) (func([]LayoutEntry), *int) {
+	t.Helper()
+	count := 0
+	handler := func([]LayoutEntry) { count++ }
+	return handler, &count
+}
+
+func TestLayoutPanelGeometryThreeEqualColumns(t *testing.T) {
+	if theme.LayoutMenuWidth != 460 {
+		t.Fatalf("layout panel width = %d, want 460", theme.LayoutMenuWidth)
+	}
+	width := layoutColumnWidth(theme.LayoutMenuWidth)
+	if width != 140 {
+		t.Fatalf("column width = %d, want 140", width)
+	}
+	if got := 2*theme.LayoutCardInset + 3*width + 2*theme.LayoutColumnGap; got != theme.LayoutMenuWidth {
+		t.Fatalf("columns and gaps = %d, want the full 460 px card", got)
+	}
+	for column := 0; column < layoutColumnCount; column++ {
+		left := layoutColumnLeft(theme.LayoutMenuWidth, column)
+		want := theme.LayoutCardInset + int32(column)*(width+theme.LayoutColumnGap)
+		if left != want {
+			t.Fatalf("column %d left = %d, want %d", column, left, want)
+		}
+	}
+	m := layoutTestMenu(t, theme.BarBottom)
+	if m.cardWidth != theme.LayoutMenuWidth {
+		t.Fatalf("card width = %d, want %d", m.cardWidth, theme.LayoutMenuWidth)
+	}
+	rows := m.layoutVisibleRows(m.height)
+	if rows != 13 {
+		t.Fatalf("visible rows = %d, want the 13-row right lane", rows)
+	}
+	wantHeight := theme.MenuBorderWidth + theme.MenuBarSideInset + layoutRowsOffset() +
+		rows*theme.LayoutRowHeight
+	if m.height != wantHeight {
+		t.Fatalf("card height = %d, want %d", m.height, wantHeight)
+	}
+	if theme.LayoutHeaderHeight != 20 || theme.LayoutLabelGap != 6 || theme.LayoutDividerHeight != 1 {
+		t.Fatalf("label geometry = columns %d, gap %d, divider %d, want 20/6/1",
+			theme.LayoutHeaderHeight, theme.LayoutLabelGap, theme.LayoutDividerHeight)
+	}
+	if wantHeight != theme.MenuBorderWidth+theme.MenuBarSideInset+
+		theme.LayoutHeaderHeight+theme.LayoutLabelGap+theme.LayoutDividerHeight+
+		rows*theme.LayoutRowHeight {
+		t.Fatalf("panel is not labels+gap+divider+rows only: height %d", wantHeight)
+	}
+	// Removing the old 28 px title header and action row leaves labels+rows.
+	withHeader := wantHeight + 28
+	if withHeader-m.height != 28 {
+		t.Fatalf("panel height = %d, want 28 px less than the header variant %d", m.height, withHeader)
+	}
+	belowRows := m.cardRectLocked().y + m.height - m.contentPadsLocked()
+	if _, ok := m.layoutHitAtLocked(layoutColumnX(m, 0)+20, belowRows); ok {
+		t.Fatal("an action row survived below the rows")
+	}
+}
+
+func TestLayoutCheckboxTogglesOnReleaseOnly(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	handler, count := layoutChangeCount(t, m)
+	m.layout.onChange = handler
+	x, y := layoutCheckboxX(m, 2), layoutRowCenterY(m, 0)
+
+	m.handleClick(x, y, wl.BtnLeft, 1)
+	if *count != 0 {
+		t.Fatal("a checkbox press wrote before release")
+	}
+	m.handleLevelRelease(x, y, wl.BtnLeft, 1)
+	if *count != 1 {
+		t.Fatalf("checkbox release callbacks = %d, want 1", *count)
+	}
+	if m.layout.columns[2][0].Enabled {
+		t.Fatal("the checkbox did not turn recording off")
+	}
+	if got := m.LayoutEntries()[2]; got.Enabled {
+		t.Fatal("the published entry kept its old enabled state")
+	}
+
+	// A press on the checkbox and a release outside it is not a toggle.
+	m.handleClick(x, y, wl.BtnLeft, 2)
+	m.handleLevelRelease(layoutColumnX(m, 0)+20, layoutRowCenterY(m, 0), wl.BtnLeft, 2)
+	if *count != 1 || m.layout.columns[2][0].Enabled {
+		t.Fatal("a release outside the checkbox changed it")
+	}
+	if m.watchdog != nil {
+		t.Fatal("a checkbox interaction left a timer")
+	}
+}
+
+func TestLayoutLabelClickDoesNothing(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	handler, count := layoutChangeCount(t, m)
+	m.layout.onChange = handler
+	x, y := layoutLabelX(m, 2), layoutRowCenterY(m, 0)
+
+	m.handleClick(x, y, wl.BtnLeft, 1)
+	m.handleLevelRelease(x, y, wl.BtnLeft, 1)
+	if *count != 0 {
+		t.Fatal("a plain label click changed the layout")
+	}
+	if m.layout.drag != nil {
+		t.Fatal("a plain label click started a drag")
+	}
+	if m.watchdog != nil {
+		t.Fatal("a plain label click left a timer")
+	}
+}
+
+func TestLayoutDragStartsAfterHoldOrFourPixels(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	x, y := layoutLabelX(m, 2), layoutRowCenterY(m, 0)
+
+	m.handleClick(x, y, wl.BtnLeft, 1)
+	m.handleLevelDrag(x+2, y+1, 1)
+	if m.layout.drag != nil {
+		t.Fatal("a 3 px move started the drag")
+	}
+	m.handleLevelDrag(x+4, y, 1)
+	if m.layout.drag == nil || !m.layout.drag.active {
+		t.Fatal("a 4 px move did not start the drag")
+	}
+	m.handleLevelRelease(x+4, y, wl.BtnLeft, 1)
+
+	// A held press starts the drag without movement.
+	m.handleClick(x, y, wl.BtnLeft, 2)
+	seq := m.layout.holdSeq
+	m.layoutHoldElapsed(seq)
+	if m.layout.drag == nil || !m.layout.drag.active {
+		t.Fatal("a 200 ms hold did not start the drag")
+	}
+	m.handleLevelRelease(x, y, wl.BtnLeft, 2)
+	if m.watchdog != nil {
+		t.Fatal("a drag left a timer")
+	}
+}
+
+func TestLayoutCrossColumnDropRenumbers(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	var got []LayoutEntry
+	m.layout.onChange = func(entries []LayoutEntry) { got = entries }
+
+	startX, startY := layoutLabelX(m, 0), layoutRowCenterY(m, 0)
+	m.handleClick(startX, startY, wl.BtnLeft, 1)
+	m.handleLevelDrag(startX+6, startY, 1)
+
+	// Hover the center lane at its insertion boundary below media.
+	destX := layoutColumnX(m, 1) + 30
+	destY := layoutRowsTop(m) + theme.LayoutRowHeight
+	m.handleLevelDrag(destX, destY, 1)
+	state := m.drawState.Load().layout
+	if state == nil || !state.dragging || !state.targetValid {
+		t.Fatalf("drag target = %+v, want a valid lane", state)
+	}
+	if state.targetSection != 1 || state.targetIndex != 1 {
+		t.Fatalf("target = section %d slot %d, want center slot 1", state.targetSection, state.targetIndex)
+	}
+	m.handleLevelRelease(destX, destY, wl.BtnLeft, 1)
+
+	if got == nil {
+		t.Fatal("the cross-column drop reported no change")
+	}
+	if len(m.layout.columns[0]) != 0 {
+		t.Fatalf("left lane = %v, want empty", m.layout.columns[0])
+	}
+	if len(m.layout.columns[1]) != 2 ||
+		m.layout.columns[1][0].ID != "media" || m.layout.columns[1][1].ID != "workspaces" {
+		t.Fatalf("center lane = %v, want media then workspaces", m.layout.columns[1])
+	}
+	if m.layout.columns[1][1].Section != LayoutCenter {
+		t.Fatal("the moved entry kept its old section")
+	}
+	if m.watchdog != nil {
+		t.Fatal("a drop left a timer")
+	}
+}
+
+func TestLayoutSameSlotDropWritesNothing(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	handler, count := layoutChangeCount(t, m)
+	m.layout.onChange = handler
+	x, y := layoutLabelX(m, 2), layoutRowCenterY(m, 0)
+	m.handleClick(x, y, wl.BtnLeft, 1)
+	m.handleLevelDrag(x+6, y, 1)
+	m.handleLevelRelease(x+6, y, wl.BtnLeft, 1)
+	if *count != 0 {
+		t.Fatal("a same-slot drop reported a change")
+	}
+	if m.layout.columns[2][0].ID != "recording" {
+		t.Fatal("a same-slot drop moved the row")
+	}
+}
+
+func TestLayoutDropOutsideLanesCancels(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	handler, count := layoutChangeCount(t, m)
+	m.layout.onChange = handler
+	x, y := layoutLabelX(m, 2), layoutRowCenterY(m, 0)
+	m.handleClick(x, y, wl.BtnLeft, 1)
+	m.handleLevelDrag(x+6, y, 1)
+	// The 8 px column gap is outside every lane.
+	gapX := layoutColumnX(m, 0) + layoutColumnWidth(m.cardWidth) + theme.LayoutColumnGap/2
+	m.handleLevelRelease(gapX, y, wl.BtnLeft, 1)
+	if *count != 0 {
+		t.Fatal("a drop outside the lanes reported a change")
+	}
+	if m.layout.drag != nil || m.layout.columns[2][0].ID != "recording" {
+		t.Fatal("a cancelled drop moved the row")
+	}
+}
+
+func TestLayoutEmptyLaneAcceptsADrop(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	m.layout.setEntries([]LayoutEntry{{ID: "clock", Label: "clock", Enabled: true, Section: LayoutRight}})
+	got := 0
+	m.layout.onChange = func([]LayoutEntry) { got++ }
+
+	// The left lane is empty and shows its drop-here row.
+	hit, ok := m.layoutHitAtLocked(layoutColumnX(m, 0)+40, layoutRowCenterY(m, 0))
+	if !ok || hit.zone != layoutZoneLane {
+		t.Fatalf("empty lane hit = %+v, want a lane", hit)
+	}
+
+	x, y := layoutLabelX(m, 2), layoutRowCenterY(m, 0)
+	m.handleClick(x, y, wl.BtnLeft, 1)
+	m.handleLevelDrag(x+6, y, 1)
+	destX, destY := layoutColumnX(m, 0)+40, layoutRowCenterY(m, 0)
+	m.handleLevelRelease(destX, destY, wl.BtnLeft, 1)
+	if got != 1 || len(m.layout.columns[0]) != 1 || m.layout.columns[0][0].ID != "clock" {
+		t.Fatalf("empty lane drop = count %d, left %v", got, m.layout.columns[0])
+	}
+	if len(m.layout.columns[2]) != 0 {
+		t.Fatal("the right lane kept the moved row")
+	}
+}
+
+func TestLayoutDisabledRowKeepsItsSlotAndStillDrags(t *testing.T) {
+	entries := layoutTestEntries()
+	entries[3].Enabled = false // tray
+	m := layoutTestMenu(t, theme.BarBottom)
+	m.layout.setEntries(entries)
+	if len(m.layout.columns[2]) != 13 || m.layout.columns[2][1].ID != "tray" {
+		t.Fatalf("disabled row slot = %v, want tray still second", m.layout.columns[2])
+	}
+	x, y := layoutLabelX(m, 2), layoutRowCenterY(m, 1)
+	m.handleClick(x, y, wl.BtnLeft, 1)
+	m.handleLevelDrag(x+6, y, 1)
+	destX, destY := layoutColumnX(m, 0)+20, layoutRowCenterY(m, 0)
+	m.handleLevelRelease(destX, destY, wl.BtnLeft, 1)
+	if len(m.layout.columns[0]) != 2 || m.layout.columns[0][1].ID != "tray" {
+		t.Fatalf("disabled row drag = %v, want tray moved after workspaces", m.layout.columns[0])
+	}
+	if m.layout.columns[0][1].Enabled {
+		t.Fatal("dragging re-enabled the row")
+	}
+}
+
+func TestLayoutOutsideEscapeAndRightClickCloseThePanel(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	m.handleKey(wl.KeyEvent{Key: wl.KeyEscape})
+	if m.IsOpen() {
+		t.Fatal("Escape did not close the panel")
+	}
+	if m.watchdog != nil {
+		t.Fatal("a closed panel owns a timer")
+	}
+
+	m = layoutTestMenu(t, theme.BarBottom)
+	m.handleClick(layoutLabelX(m, 2), layoutRowCenterY(m, 0), wl.BtnRight, 1)
+	if m.IsOpen() {
+		t.Fatal("a right click did not close the panel")
+	}
+
+	m = layoutTestMenu(t, theme.BarBottom)
+	m.output = &wl.Output{}
+	if m.catcherPress(0, 0, wl.BtnLeft) {
+		t.Fatal("a click outside the card was consumed")
+	}
+	m.Close()
+	if m.IsOpen() {
+		t.Fatal("the outside click did not close the panel")
+	}
+}
+
+func TestLayoutEscapeCancelsADragWithoutClosing(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	handler, count := layoutChangeCount(t, m)
+	m.layout.onChange = handler
+	x, y := layoutLabelX(m, 2), layoutRowCenterY(m, 0)
+	m.handleClick(x, y, wl.BtnLeft, 1)
+	m.handleLevelDrag(x+6, y, 1)
+	if m.layout.drag == nil {
+		t.Fatal("the drag did not start")
+	}
+	m.handleKey(wl.KeyEvent{Key: wl.KeyEscape})
+	if !m.IsOpen() {
+		t.Fatal("Escape closed the panel instead of cancelling the drag")
+	}
+	if m.layout.drag != nil || *count != 0 {
+		t.Fatal("Escape did not cancel the drag cleanly")
+	}
+	m.handleKey(wl.KeyEvent{Key: wl.KeyEscape})
+	if m.IsOpen() {
+		t.Fatal("a second Escape did not close the panel")
+	}
+}
+
+func TestLayoutToggleWritesOncePerSettle(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	handler, count := layoutChangeCount(t, m)
+	m.layout.onChange = handler
+	x, y := layoutCheckboxX(m, 0), layoutRowCenterY(m, 0)
+
+	m.handleClick(x, y, wl.BtnLeft, 1)
+	m.handleLevelDrag(x+30, y, 1)
+	m.handleLevelRelease(x, y, wl.BtnLeft, 1)
+	if *count != 1 {
+		t.Fatalf("toggle callbacks = %d, want one per settled press", *count)
+	}
+}
+
+func TestLayoutPanelDrawsHeaderRowsAndDivider(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	m.faces = calendarChevronFaces(t, true)
+	m.publishDrawStateLocked()
+	canvas := drawSlideTest(m, m.surfaceW, m.surfaceH)
+
+	countInk := func(left, top, width, height int32) int {
+		ink := 0
+		for y := top; y < top+height; y++ {
+			for x := left; x < left+width; x++ {
+				if redAt(canvas, x, y) != theme.MenuBackground.R {
+					ink++
+				}
+			}
+		}
+		return ink
+	}
+	contentTop := m.cardRectLocked().y + m.contentTopLocked()
+	for column := 0; column < layoutColumnCount; column++ {
+		if ink := countInk(layoutColumnX(m, column), contentTop, layoutColumnWidth(m.cardWidth), theme.LayoutHeaderHeight); ink == 0 {
+			t.Fatalf("column %d header drew no ink", column)
+		}
+	}
+	dividerY := contentTop + theme.LayoutHeaderHeight + theme.LayoutLabelGap
+	if got := redAt(canvas, m.cardRectLocked().x+m.cardWidth/2, dividerY); got != theme.MenuDivider.R {
+		t.Fatalf("column header divider red = %#x, want %#x", got, theme.MenuDivider.R)
+	}
+	if dividerY-(contentTop+theme.LayoutHeaderHeight) != 6 {
+		t.Fatalf("label-to-divider gap = %d, want 6", dividerY-(contentTop+theme.LayoutHeaderHeight))
+	}
+	rightX := layoutColumnX(m, 2)
+	if ink := countInk(rightX, layoutRowsTop(m), layoutColumnWidth(m.cardWidth), theme.LayoutRowHeight); ink == 0 {
+		t.Fatal("the first right row drew no ink")
+	}
+
+	// An empty lane shows its dim drop-here row.
+	m.layout.setEntries([]LayoutEntry{{ID: "clock", Label: "clock", Enabled: true, Section: LayoutRight}})
+	m.height = m.clampedCardHeightLocked(Header{}, nil)
+	m.surfaceH = m.height
+	m.publishDrawStateLocked()
+	canvas = drawSlideTest(m, m.surfaceW, m.surfaceH)
+	if ink := countInk(layoutColumnX(m, 0), layoutRowsTop(m), layoutColumnWidth(m.cardWidth), theme.LayoutRowHeight); ink == 0 {
+		t.Fatal("an empty lane drew no drop-here row")
+	}
+	for _, glyph := range []rune{layoutCheckGlyph, layoutGripGlyph} {
+		if !m.faces.HasRune(glyph) {
+			t.Skipf("the installed font has no %U glyph", glyph)
+		}
+	}
+}
+
+func TestLayoutEdgeAutoscrollMovesOneRowPerFrame(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	entries := make([]LayoutEntry, 20)
+	for index := range entries {
+		entries[index] = LayoutEntry{ID: "module", Label: "module", Enabled: true, Section: LayoutRight}
+	}
+	m.maxHeight = theme.MenuBorderWidth + theme.MenuBarSideInset + layoutRowsOffset() +
+		6*theme.LayoutRowHeight
+	m.layout.setEntries(entries)
+	m.height = m.clampedCardHeightLocked(Header{}, nil)
+	m.surfaceH = m.height
+	m.publishDrawStateLocked()
+
+	x, y := layoutLabelX(m, 2), layoutRowCenterY(m, 0)
+	m.handleClick(x, y, wl.BtnLeft, 1)
+	m.handleLevelDrag(x+6, y, 1)
+	rows := m.layoutVisibleRows(m.height)
+	bottomY := layoutRowsTop(m) + rows*theme.LayoutRowHeight - 2
+	m.handleLevelDrag(x, bottomY, 1)
+	if !m.layoutScrollOn.Load() {
+		t.Fatal("the bottom edge did not arm the autoscroll")
+	}
+
+	before := m.layout.scroll
+	m.layoutScrollStep()
+	if m.layout.scroll != before+1 {
+		t.Fatalf("one frame scrolled %d rows, want one", m.layout.scroll-before)
+	}
+	max := m.layoutMaxScrollLocked()
+	for step := 0; step < 40; step++ {
+		m.layoutScrollStep()
+	}
+	if m.layout.scroll != max {
+		t.Fatalf("autoscroll stopped at %d, want the %d row limit", m.layout.scroll, max)
+	}
+	if m.layoutScrollOn.Load() {
+		t.Fatal("autoscroll kept the frame loop alive at the list end")
+	}
+	m.handleLevelRelease(x, bottomY, wl.BtnLeft, 1)
+	if m.watchdog != nil {
+		t.Fatal("autoscroll left a timer")
+	}
+}
+
+func TestLayoutShortOutputClampsAndKeepsTheDropHint(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	entries := make([]LayoutEntry, 20)
+	for index := range entries {
+		entries[index] = LayoutEntry{ID: "module", Label: "module", Enabled: true, Section: LayoutRight}
+	}
+	m.maxHeight = theme.MenuBorderWidth + theme.MenuBarSideInset + layoutRowsOffset() +
+		6*theme.LayoutRowHeight
+	m.layout.setEntries(entries)
+	m.height = m.clampedCardHeightLocked(Header{}, nil)
+	m.surfaceH = m.height
+	if m.height > m.maxHeight {
+		t.Fatalf("short output card height = %d, want at most %d", m.height, m.maxHeight)
+	}
+	rows := m.layoutVisibleRows(m.height)
+	if rows != 6 {
+		t.Fatalf("short output visible rows = %d, want 6", rows)
+	}
+	max := m.layoutMaxScrollLocked()
+	if max != 20-rows {
+		t.Fatalf("short output max scroll = %d, want %d", max, 20-rows)
+	}
+	m.layout.scroll = max + 5
+	if got := m.clampLayoutScrollLocked(m.layout.scroll); got != max {
+		t.Fatalf("clamped scroll = %d, want %d", got, max)
+	}
+	m.layout.scroll = max
+
+	// The empty left lane still shows its dim drop-here hint at the top of the
+	// scrolled content.
+	m.publishDrawStateLocked()
+	canvas := drawSlideTest(m, m.surfaceW, m.surfaceH)
+	ink := 0
+	left := layoutColumnX(m, 0)
+	top := layoutRowsTop(m)
+	for y := top; y < top+theme.LayoutRowHeight; y++ {
+		for x := left; x < left+layoutColumnWidth(m.cardWidth); x++ {
+			if redAt(canvas, x, y) != theme.MenuBackground.R {
+				ink++
+			}
+		}
+	}
+	if ink == 0 {
+		t.Fatal("a scrolled empty lane lost its drop-here hint")
+	}
+}

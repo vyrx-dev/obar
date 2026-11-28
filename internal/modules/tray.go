@@ -50,6 +50,26 @@ func DrawTray(canvas *render.Canvas, entries []tray.Entry, scale, rightLimit int
 	return left, hits
 }
 
+// TrayWidth is the group's drawn width in the same modes DrawTray and
+// DrawTrayDrawer use, so a section can measure the tray before placing it.
+func TrayWidth(faces *render.FaceSet, entries []tray.Entry, scale int32, drawer, expanded bool) int32 {
+	iconSize := theme.TrayIconSize * scale
+	gap := theme.TrayIconGap * scale
+	padding := theme.TrayPadding * scale
+	if drawer {
+		width := padding*2 + iconSize
+		if expanded && len(entries) > 0 {
+			iconsWidth := int32(len(entries))*iconSize + int32(len(entries)-1)*gap
+			width = padding*2 + trayChevronInkWidth(faces, scale) + gap + iconsWidth
+		}
+		return width
+	}
+	if len(entries) == 0 {
+		return 0
+	}
+	return padding*2 + int32(len(entries))*iconSize + int32(len(entries)-1)*gap
+}
+
 // DrawTrayDrawer draws drawer mode: one chevron in the 20 px slot at
 // rightLimit. Expanded keeps the chevron at that right edge and draws the icon
 // row to its left, with a 4 px gap after the chevron ink. The chevron has no

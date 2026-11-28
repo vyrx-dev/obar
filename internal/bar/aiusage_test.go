@@ -4,7 +4,7 @@ import "testing"
 
 func TestAIBoxAndPopupAnchor(t *testing.T) {
 	b := &Bar{scale: 1}
-	b.aiBox.Store(packBox(1420, 1470))
+	b.box(ModuleAI).Store(packBox(1420, 1470))
 
 	if !b.AIContains(1420, 10) || !b.AIContains(1469, 27) {
 		t.Fatal("AI usage hit box does not contain its own edges")
@@ -24,7 +24,7 @@ func TestAIBoxAndPopupAnchor(t *testing.T) {
 		t.Fatalf("AIPopupAnchor() = (%d, %d), want (1420, 50)", left, width)
 	}
 
-	b.aiBox.Store(0)
+	b.box(ModuleAI).Store(0)
 	if left, width := b.AIPopupAnchor(); left != 0 || width != 0 {
 		t.Fatalf("empty AIPopupAnchor() = (%d, %d), want (0, 0)", left, width)
 	}

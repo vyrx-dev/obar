@@ -43,6 +43,8 @@ func (m *Menu) OpenCalendar(moduleLeft, moduleWidth int32, month time.Time, onMo
 	if m.destroyed {
 		return fmt.Errorf("menu: destroyed")
 	}
+	m.stopLayoutInteractionLocked()
+	m.layout = nil
 	m.calendar = &calendarState{month: calendarMonthStart(month), onMonth: onMonth}
 	m.cardWidth = theme.CalendarMenuWidth
 	return m.openLocked(moduleLeft, moduleWidth, Header{}, nil)

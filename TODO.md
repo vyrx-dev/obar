@@ -3,8 +3,9 @@
 Execution order for the remaining work, easiest and most useful first. The phase
 numbers stay as IDs, not as the order:
 
-1. 13 Module layout editor (in progress; must preserve `settings.mediaPlayer`
-   and `settings.textModules`)
+1. 13 Module layout editor (in progress on `phase-13-layout-editor`, pending the
+   live check and gate; must preserve `settings.mediaPlayer` and
+   `settings.textModules`)
 2. 12 Wallpaper picker
 3. 10.12 OSD overlay
 4. 11.5 GitHub notifications
@@ -99,7 +100,14 @@ last and only if asked.
   - [ ] 12.5 Multi-output: one swaybg process per connector; the picker records the connector it opened on; the all-outputs row restarts every output
   - [ ] 12.6 Noctalia conflict: verify live whether Noctalia's `noctalia-wallpaper` layer hides or fights swaybg, then stop/disable that layer or document the required Noctalia setting; do not claim it works before the check
   - [ ] 12.7 Tests: temp-directory scan and cache tests with generated images, extension and 50 MP rejection, symlink skip, cache key and eviction; fake `swaybg` on a PATH shim for arguments and per-output restarts; no real wallpaper applied in tests and no automatic cache eviction in v1
-- [ ] 13. Module layout editor (in progress): right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user; includes every existing module plus the planned GitHub slot, and preserves `settings.mediaPlayer` and `settings.textModules` (the AI and GitHub modules add no key)
+- [ ] 13. Module layout editor (in progress on `phase-13-layout-editor`, pending the live check and gate): right-click toggle panel; drag modules to left/center/right with drop-zone highlights; persisted per user; includes every existing module plus the planned GitHub slot, and preserves `settings.mediaPlayer` and `settings.textModules` (the AI and GitHub modules add no key)
+  - [x] 13.0 Foundation: `internal/settings` layout model/load/save, `internal/bar` immutable `Layout`/`SetLayout`/indexed boxes and layout-driven sections, module media/tray helpers, and `cmd/obar` startup load/apply with a sequencer-guarded writer (2026-11-28)
+  - [x] 13.1 Panel: `internal/menu/layout.go` custom card page, 460 px wide, 12 px column inset, three 140 px columns with 8 px gaps, 28 px rows, a quiet 11/400 column-label band with a 6 px breath and a 1 px horizontal divider only, the lanes kept apart by their 8 px gaps, 22 px checkbox hit box with a 12 px mark, 12/600 label and 16 px grip; labels and rows only, no title, action row, `reset`, `done` or footer; disabled rows dim to `#5e5e5e` and stay draggable (2026-11-28)
+  - [x] 13.2 Interaction: checkbox press/release verification, 200 ms hold or 4 px drag threshold, lane highlight, nearest-slot 2 px marker, one-row-per-frame edge autoscroll with no idle timer, same-slot/no-drop/no-write, empty-lane drop row, and outside/Escape/right-click close (2026-11-28)
+  - [x] 13.6 Recovery: deleting the top-level `modules` array or `layout.json` restores the shipped defaults; there is no reset button (2026-11-28)
+  - [x] 13.3 Wiring: right-click on empty bar background opens one panel per output and closes other cards; each settled toggle/drop applies the layout to every bar and writes once through the existing sequencer, with no write on open/close/cancel/motion; a dismissing left press never arms the bar drag (2026-11-28)
+  - [x] 13.4 Renderer exception: workspaces now draw in the centre and right sections too; GitHub remains a schema-only row until Phase 11.5 and draws nothing (2026-11-28)
+  - [x] 13.5 Tests and docs: panel geometry/columns/rows, checkbox hit and label no-op, drag threshold, marker index, cross-column renumber, disabled slot, empty lane, Escape/cancel, one callback per settle, live re-layout, right-click entry gate, unchanged bar drag, no watchdog, missing-`modules`-key defaults; screenshots and the live panel check remain for the phase gate (2026-11-28)
 - [x] 14. Text toggle (done 2026-11-27 on `phase-14-text-toggle`; AI added 2026-11-28): icons remain the default (PR #37); middle-click only on cpu, memory, disk, ai, bluetooth, wifi, volume, battery and nix returns that module to its text label, and a second middle-click returns the icon; persisted as `settings.textModules` in `layout.json`, default absent/`[]` = icons
   - [x] 14.0 Icon labels: merged as PR #37; the icon modules draw a 13 px glyph (cpu/memory/disk/ai with their value) or a state array, with the text label as the missing-glyph fallback
   - [x] 14.1 Nine hit boxes: separate per-module boxes for cpu, memory, disk, ai, bluetooth, wifi, volume, battery and nix, all inside the no-drag chain; cpu/memory/disk/ai and bluetooth/nix gained boxes they did not have. No existing click, wheel, right-click or drag behaviour changed (2026-11-27; AI added 2026-11-28)

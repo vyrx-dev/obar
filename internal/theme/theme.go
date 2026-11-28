@@ -74,6 +74,21 @@ const (
 	// so it keeps the volume card's width and cap.
 	AIMenuWidth     int32 = 460
 	AIMenuMaxHeight int32 = 640
+	// The Phase 13 layout editor is a three-column panel: 460 px wide, a 12 px
+	// column inset and two 8 px gaps leave three equal 140 px columns. A quiet
+	// 20 px column-label band, a 6 px breath, a 1 px divider and 28 px rows.
+	// There is no title, action row or footer.
+	LayoutMenuWidth     int32 = 460
+	LayoutMenuMaxHeight int32 = 560
+	LayoutCardInset     int32 = 12
+	LayoutColumnGap     int32 = 8
+	LayoutHeaderHeight  int32 = 20
+	LayoutLabelGap      int32 = 6
+	LayoutDividerHeight int32 = 1
+	LayoutRowHeight     int32 = 28
+	LayoutCheckboxHit   int32 = 22
+	LayoutCheckboxSize  int32 = 12
+	LayoutGripSize      int32 = 16
 	// An application menu carries its own labels, including "Repair Vencord";
 	// 260 px keeps the longest live row on one line.
 	TrayMenuWidth     int32 = 260
@@ -234,6 +249,10 @@ var (
 	MenuSelectedBackground  = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
 	MenuForeground          = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	MenuSecondaryForeground = color.RGBA{R: 0x8a, G: 0x8a, B: 0x8a, A: 0xff}
+	// MenuDimForeground keeps a disabled row readable but clearly inactive.
+	MenuDimForeground = color.RGBA{R: 0x5e, G: 0x5e, B: 0x5e, A: 0xff}
+	// LayoutCheckboxBorder outlines the Phase 13 editor's 12 px checkbox mark.
+	LayoutCheckboxBorder = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
 	// Menu error and critical rows share the bar's readable danger tone.
 	MenuCriticalForeground = DangerForeground
 	// The AI meter's critical text is that same readable tone; only the fill

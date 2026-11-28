@@ -404,3 +404,320 @@ func TestAllNineTextModulesRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func moduleByID(t *testing.T, modules []Module, id string) Module {
+	t.Helper()
+	for _, module := range modules {
+		if module.ID == id {
+			return module
+		}
+	}
+	t.Fatalf("module %q missing from %v", id, modules)
+	return Module{}
+}
+
+func writeLayout(t *testing.T, contents string) string {
+	t.Helper()
+	directory := configDir(t)
+	path := filepath.Join(directory, "obar", "layout.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+		t.Fatalf("write layout: %v", err)
+	}
+	return path
+}
+
+func TestLoadMissingFileReturnsTheDefaultLayout(t *testing.T) {
+	configDir(t)
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if len(values.Modules) != len(ModuleIDs) {
+		t.Fatalf("Modules = %d rows, want %d", len(values.Modules), len(ModuleIDs))
+	}
+	if got := moduleByID(t, values.Modules, "workspaces"); got.Section != SectionLeft || got.Order != 0 || !got.Enabled {
+		t.Fatalf("workspaces = %+v", got)
+	}
+	if got := moduleByID(t, values.Modules, "media"); got.Section != SectionCenter {
+		t.Fatalf("media = %+v", got)
+	}
+	right := []string{"recording", "tray", "nix", "cpu", "memory", "disk", "ai", "github", "bluetooth", "wifi", "volume", "battery", "clock"}
+	for order, id := range right {
+		got := moduleByID(t, values.Modules, id)
+		if got.Section != SectionRight || got.Order != order || !got.Enabled {
+			t.Fatalf("%s = %+v, want right order %d", id, got, order)
+		}
+	}
+	if _, err := os.Stat(layoutPath(t)); !os.IsNotExist(err) {
+		t.Fatalf("Load created the file: %v", err)
+	}
+}
+
+func TestModulesRoundTripPreservesSettingsAndUnknownKeys(t *testing.T) {
+	path := writeLayout(t, `{
+  "version": 1,
+  "settings": {"mediaPlayer": "brave", "textModules": ["cpu"], "aiProvider": "opencode-go"},
+  "futureKey": {"kept": true}
+}`)
+	modules := DefaultModules()
+	modules[0] = Module{ID: "media", Enabled: true, Section: SectionLeft, Order: 0}
+	modules[1] = Module{ID: "workspaces", Enabled: true, Section: SectionLeft, Order: 1}
+	if err := SaveModules(modules); err != nil {
+		t.Fatalf("SaveModules() = %v", err)
+	}
+
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.MediaPlayer != "brave" {
+		t.Fatalf("mediaPlayer = %q, want brave", values.MediaPlayer)
+	}
+	if len(values.TextModules) != 1 || values.TextModules[0] != "cpu" {
+		t.Fatalf("textModules = %v, want [cpu]", values.TextModules)
+	}
+	if got := moduleByID(t, values.Modules, "media"); got.Section != SectionLeft || got.Order != 0 {
+		t.Fatalf("reordered media = %+v, want left first", got)
+	}
+	if got := moduleByID(t, values.Modules, "workspaces"); got.Section != SectionLeft || got.Order != 1 {
+		t.Fatalf("reordered workspaces = %+v, want left second", got)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read layout: %v", err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatalf("layout json: %v", err)
+	}
+	settings, _ := document["settings"].(map[string]any)
+	if settings["mediaPlayer"] != "brave" || settings["aiProvider"] != "opencode-go" {
+		t.Fatalf("settings = %#v", settings)
+	}
+	if future, _ := document["futureKey"].(map[string]any); future["kept"] != true {
+		t.Fatalf("futureKey = %#v", document["futureKey"])
+	}
+	if modules, _ := document["modules"].([]any); len(modules) != len(ModuleIDs) {
+		t.Fatalf("modules = %d rows, want %d", len(modules), len(ModuleIDs))
+	}
+}
+
+func TestModuleMigrationDropsUnknownDuplicatesAndBadSections(t *testing.T) {
+	writeLayout(t, `{
+  "version": 1,
+  "modules": [
+    {"id": "clock", "enabled": true, "section": "right", "order": 9},
+    {"id": "ghost", "enabled": true, "section": "right", "order": 0},
+    {"id": "clock", "enabled": false, "section": "left", "order": 0},
+    {"id": "cpu", "enabled": false, "section": "middle", "order": 3},
+    {"id": "media", "enabled": false, "section": "left", "order": 0},
+    {"id": "nix", "enabled": true, "section": "right", "order": -2}
+  ]
+}`)
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if len(values.Modules) != len(ModuleIDs) {
+		t.Fatalf("Modules = %d rows, want %d", len(values.Modules), len(ModuleIDs))
+	}
+	if _, found := func() (Module, bool) {
+		for _, module := range values.Modules {
+			if module.ID == "ghost" {
+				return module, true
+			}
+		}
+		return Module{}, false
+	}(); found {
+		t.Fatal("unknown id survived the load")
+	}
+	if clock := moduleByID(t, values.Modules, "clock"); !clock.Enabled || clock.Section != SectionRight {
+		t.Fatalf("duplicate clock = %+v, want first entry enabled on the right", clock)
+	}
+	if cpu := moduleByID(t, values.Modules, "cpu"); cpu.Enabled || cpu.Section != SectionRight {
+		t.Fatalf("bad section cpu = %+v, want the right default and still disabled", cpu)
+	}
+	if media := moduleByID(t, values.Modules, "media"); media.Section != SectionLeft || media.Enabled {
+		t.Fatalf("media = %+v", media)
+	}
+	if nix := moduleByID(t, values.Modules, "nix"); nix.Order != 0 {
+		t.Fatalf("negative order nix = %+v, want renumbered first", nix)
+	}
+}
+
+func TestMissingModulesAreAppendedEnabledInTheirDefaultSection(t *testing.T) {
+	writeLayout(t, `{
+  "version": 1,
+  "modules": [
+    {"id": "media", "enabled": false, "section": "center", "order": 0},
+    {"id": "clock", "enabled": true, "section": "right", "order": 0}
+  ]
+}`)
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	clock := moduleByID(t, values.Modules, "clock")
+	battery := moduleByID(t, values.Modules, "battery")
+	if clock.Order != 0 || battery.Order <= clock.Order {
+		t.Fatalf("clock=%d battery=%d, want battery appended after clock", clock.Order, battery.Order)
+	}
+	if !battery.Enabled {
+		t.Fatal("a missing module was appended disabled")
+	}
+	if media := moduleByID(t, values.Modules, "media"); media.Enabled || media.Section != SectionCenter {
+		t.Fatalf("disabled media slot = %+v, want it kept and disabled", media)
+	}
+	if workspaces := moduleByID(t, values.Modules, "workspaces"); workspaces.Section != SectionLeft || !workspaces.Enabled {
+		t.Fatalf("workspaces = %+v, want appended on the left", workspaces)
+	}
+}
+
+func TestSaveModulesDropsUnknownAndRenumbers(t *testing.T) {
+	configDir(t)
+	input := []Module{
+		{ID: "clock", Enabled: true, Section: SectionRight, Order: 12},
+		{ID: "ghost", Enabled: true, Section: SectionRight, Order: 0},
+		{ID: "clock", Enabled: false, Section: SectionLeft, Order: 0},
+		{ID: "cpu", Enabled: false, Section: SectionRight, Order: 12},
+		{ID: "workspaces", Enabled: true, Section: SectionLeft, Order: 5},
+		{ID: "media", Enabled: true, Section: SectionCenter, Order: 5},
+	}
+	if err := SaveModules(input); err != nil {
+		t.Fatalf("SaveModules() = %v", err)
+	}
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	orders := map[Section]int{}
+	for _, module := range values.Modules {
+		if module.ID == "ghost" {
+			t.Fatal("SaveModules kept an unknown id")
+		}
+		if module.Order != orders[module.Section] {
+			t.Fatalf("%s order = %d, want %d", module.ID, module.Order, orders[module.Section])
+		}
+		orders[module.Section]++
+	}
+	if clock := moduleByID(t, values.Modules, "clock"); !clock.Enabled {
+		t.Fatal("the duplicate clock replaced the first entry")
+	}
+	if cpu := moduleByID(t, values.Modules, "cpu"); cpu.Enabled {
+		t.Fatal("the disabled slot was lost")
+	}
+}
+
+func TestSaveModulesRejectsAMalformedFile(t *testing.T) {
+	path := writeLayout(t, `{ not json`)
+	if err := SaveModules(DefaultModules()); err == nil {
+		t.Fatal("SaveModules() accepted a malformed file")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read layout: %v", err)
+	}
+	if string(data) != "{ not json" {
+		t.Fatalf("malformed file was modified: %q", data)
+	}
+}
+
+func TestAllThreeSavePathsShareTheLock(t *testing.T) {
+	configDir(t)
+	updateMu.Lock()
+	done := make(chan error, 3)
+	go func() { done <- SaveMediaPlayer("mpd") }()
+	go func() { done <- SaveTextModules([]string{"cpu"}) }()
+	go func() { done <- SaveModules(DefaultModules()) }()
+	select {
+	case err := <-done:
+		updateMu.Unlock()
+		t.Fatalf("a save completed while the file lock was held: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	updateMu.Unlock()
+	for i := 0; i < 3; i++ {
+		if err := <-done; err != nil {
+			t.Fatalf("save = %v", err)
+		}
+	}
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.MediaPlayer != "mpd" || len(values.TextModules) != 1 || len(values.Modules) != len(ModuleIDs) {
+		t.Fatalf("concurrent saves lost a key: %+v", values)
+	}
+}
+
+func TestConcurrentModuleAndSettingsSavesPreserveAllKeys(t *testing.T) {
+	configDir(t)
+	var wait sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wait.Add(3)
+		go func(player string) {
+			defer wait.Done()
+			if err := SaveMediaPlayer(player); err != nil {
+				t.Errorf("SaveMediaPlayer(%q) = %v", player, err)
+			}
+		}(fmt.Sprintf("player-%d", i))
+		go func() {
+			defer wait.Done()
+			if err := SaveTextModules([]string{"cpu", "battery"}); err != nil {
+				t.Errorf("SaveTextModules() = %v", err)
+			}
+		}()
+		go func() {
+			defer wait.Done()
+			if err := SaveModules(DefaultModules()); err != nil {
+				t.Errorf("SaveModules() = %v", err)
+			}
+		}()
+	}
+	wait.Wait()
+
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.MediaPlayer == "" {
+		t.Fatal("concurrent saves dropped mediaPlayer")
+	}
+	if len(values.TextModules) != 2 {
+		t.Fatalf("concurrent saves dropped textModules: %v", values.TextModules)
+	}
+	if len(values.Modules) != len(ModuleIDs) {
+		t.Fatalf("concurrent saves dropped modules: %d rows", len(values.Modules))
+	}
+}
+
+func TestMissingModulesKeyUsesDefaults(t *testing.T) {
+	directory := configDir(t)
+	path := filepath.Join(directory, "obar", "layout.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"version":1,"settings":{"mediaPlayer":"mpd"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.MediaPlayer != "mpd" {
+		t.Fatalf("MediaPlayer = %q, want mpd", values.MediaPlayer)
+	}
+	want := DefaultModules()
+	if len(values.Modules) != len(want) {
+		t.Fatalf("modules = %d rows, want the %d shipped defaults", len(values.Modules), len(want))
+	}
+	for index := range want {
+		if values.Modules[index] != want[index] {
+			t.Fatalf("modules[%d] = %+v, want %+v", index, values.Modules[index], want[index])
+		}
+	}
+}

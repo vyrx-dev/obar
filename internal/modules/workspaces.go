@@ -11,12 +11,28 @@ import (
 // the left edge. The active workspace gets a full-height block. It returns the
 // right edge of the last cell so the bar can keep drags off the labels.
 func DrawWorkspaces(canvas *render.Canvas, faces *render.FaceSet, workspaces []niri.Workspace, scale int32) int32 {
-	if faces == nil {
+	return DrawWorkspacesAt(canvas, faces, workspaces, scale, 0)
+}
+
+// WorkspacesWidth is the ink width of the whole cell row: the one-pixel lead
+// plus one 16 px cell per workspace.
+func WorkspacesWidth(faces *render.FaceSet, workspaces []niri.Workspace, scale int32) int32 {
+	if faces == nil || len(workspaces) == 0 {
 		return 0
 	}
+	return (theme.WorkspaceLeftPadding + int32(len(workspaces))*theme.WorkspaceCellWidth) * scale
+}
+
+// DrawWorkspacesAt draws the cell row starting at left, so the Phase 13 layout
+// editor can place workspaces in the centre or the right section too. left is
+// the row's own left edge; the usual one-pixel lead is added inside it.
+func DrawWorkspacesAt(canvas *render.Canvas, faces *render.FaceSet, workspaces []niri.Workspace, scale int32, left int32) int32 {
+	if faces == nil {
+		return left
+	}
 	cellWidth := theme.WorkspaceCellWidth * scale
-	x := theme.WorkspaceLeftPadding * scale
-	right := int32(0)
+	x := left + theme.WorkspaceLeftPadding*scale
+	right := left
 	baseline := textBaseline(canvas, faces, "0", scale)
 
 	for _, workspace := range workspaces {
