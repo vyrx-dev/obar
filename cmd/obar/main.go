@@ -272,13 +272,13 @@ func main() {
 	trayShowPassive := flag.Bool("tray-show-passive", false, "show tray items whose StatusNotifierItem status is Passive")
 	var wallpaperDirFlags wallpaperDirs
 	flag.Var(&wallpaperDirFlags, "wallpaper-dir", "directory to scan for wallpapers (repeatable; replaces the XDG list)")
-	wall, wallpaperFlag := registerWallpaperFlags(flag.CommandLine)
+	wall := registerWallpaperFlags(flag.CommandLine)
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("obar", version)
 		return
 	}
-	if *wall || *wallpaperFlag {
+	if *wall {
 		path, err := wallpaperCommandPath()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "obar: wallpaper: %v\n", err)

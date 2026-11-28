@@ -304,7 +304,7 @@ the screenshot tool. The design record is
 Middle-click on empty bar background opens one Tide-style carousel in an in-bar
 card horizontally centred on the clicked output like the media card, closing
 every other card first; the click only selects the output. `obar --wall`
-(`--wallpaper`) is the same picker requested from outside: it talks to the
+is the same picker requested from outside: it talks to the
 running bar over `$XDG_RUNTIME_DIR/obar-<WAYLAND_DISPLAY>.sock`, opens on niri's
 focused output (then the last pointer-entered bar, then the first connector),
 prints `ok <display>` and exits 0; a missing or refused socket prints
@@ -603,7 +603,7 @@ There are no project-local `.opencode/agents/`; use the harness's `explore` and 
 - Run on the top edge: `nix develop --command ./obar -position top`
 - Run on the top edge below Noctalia: `nix develop --command ./obar -position top -margin 30`
 - Show Passive tray items: `nix develop --command ./obar -tray-show-passive`
-- Ask the running bar for the wallpaper picker: `nix develop --command ./obar --wall` (alias `--wallpaper`; opens on the focused output and exits, or prints `obar: wallpaper: not running` and exits 1)
+- Ask the running bar for the wallpaper picker: `nix develop --command ./obar --wall` (opens on the focused output and exits, or prints `obar: wallpaper: not running` and exits 1)
 - Restart: `pkill -x obar; nix develop --command ./obar &`
 - Kill: `pkill -x obar`
 - Tests: `nix develop --command go test ./...`

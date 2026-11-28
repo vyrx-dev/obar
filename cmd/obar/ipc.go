@@ -170,12 +170,9 @@ func selectWallpaperOutput(outputs []string, focused, lastEntered string) (strin
 	return sorted[0], true
 }
 
-// registerWallpaperFlags adds the one-shot picker verbs. Both spellings mean
-// the same request; they never start a bar.
-func registerWallpaperFlags(fs *flag.FlagSet) (wall, wallpaper *bool) {
-	wall = fs.Bool("wall", false, "ask a running bar to open the wallpaper picker, then exit")
-	wallpaper = fs.Bool("wallpaper", false, "alias for -wall")
-	return wall, wallpaper
+// registerWallpaperFlags adds the one-shot picker verb. It never starts a bar.
+func registerWallpaperFlags(fs *flag.FlagSet) (wall *bool) {
+	return fs.Bool("wall", false, "ask a running bar to open the wallpaper picker, then exit")
 }
 
 // ipcDialMessage reports the two expected failures as the owner's one-line

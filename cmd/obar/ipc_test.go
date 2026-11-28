@@ -215,14 +215,14 @@ func TestSelectWallpaperOutputOrder(t *testing.T) {
 	}
 }
 
-func TestRegisterWallpaperFlagsAcceptsBothSpellings(t *testing.T) {
-	for _, arg := range []string{"-wall", "--wall", "-wallpaper", "--wallpaper"} {
+func TestRegisterWallpaperFlagsAcceptsWall(t *testing.T) {
+	for _, arg := range []string{"-wall", "--wall"} {
 		fs := flag.NewFlagSet("obar", flag.ContinueOnError)
-		wall, wallpaper := registerWallpaperFlags(fs)
+		wall := registerWallpaperFlags(fs)
 		if err := fs.Parse([]string{arg}); err != nil {
 			t.Fatalf("%s: %v", arg, err)
 		}
-		if !*wall && !*wallpaper {
+		if !*wall {
 			t.Errorf("%s did not request the picker", arg)
 		}
 	}

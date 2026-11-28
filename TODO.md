@@ -13,7 +13,7 @@ numbers stay as IDs, not as the order:
 5. Screenshot tool (`obar --screenshot`, unnumbered; second-last before 15)
 6. 15 Publish prep (only if the owner asks; now the last item)
 
-Done: `obar --wall` / `--wallpaper` (2026-11-29; on `feature/obar-wall-cli`,
+Done: `obar --wall` (2026-11-29; on `feature/obar-wall-cli`,
 stacked on the wallpaper picker; asks the running bar over a display-keyed Unix
 socket and opens the picker on the focused output), workspace click focus (2026-11-28; separate PR from `feature/workspace-click`;
 left-click an inactive cell focuses it through niri's action socket, active cells

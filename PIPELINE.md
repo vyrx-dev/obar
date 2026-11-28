@@ -35,7 +35,7 @@ phase order below.
 
 ## Separate change: `obar --wall` CLI
 
-`obar --wall` (alias `--wallpaper`) asks an already-running bar to open the
+`obar --wall` asks an already-running bar to open the
 Phase 12 picker instead of starting a second bar. It lives on
 `feature/obar-wall-cli`, stacked on `phase-12-wallpaper-picker`, and is reviewed
 as its own PR. `cmd/obar/ipc.go` owns a display-keyed Unix socket
