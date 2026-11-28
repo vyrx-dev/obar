@@ -8,12 +8,14 @@ numbers stay as IDs, not as the order:
    `settings.textModules`)
 2. 12 Wallpaper picker (implemented on `phase-12-wallpaper-picker`, pending the
    live check and gate; optional ImageMagick for previews, optional `swaybg` to apply)
-3. 10.12 OSD overlay
+3. 10.12 OSD overlay (implemented on `phase-10.12-osd`, pending the live check
+   and gate)
 4. 11.5 GitHub notifications
 5. Screenshot tool (`obar --screenshot`, unnumbered; second-last before 15)
 6. 15 Publish prep (only if the owner asks; now the last item)
 
-Done: `obar --wall` (2026-11-29; on `feature/obar-wall-cli`,
+Done: 10.12 OSD (2026-11-29; implemented on `phase-10.12-osd`, pending the
+live check and gate), `obar --wall` (2026-11-29; on `feature/obar-wall-cli`,
 stacked on the wallpaper picker; asks the running bar over a display-keyed Unix
 socket and opens the picker on the focused output), workspace click focus (2026-11-28; separate PR from `feature/workspace-click`;
 left-click an inactive cell focuses it through niri's action socket, active cells
@@ -78,7 +80,7 @@ last and only if asked.
     - Calendar event dots stay deferred, only after Noctalia is removed: via `gcalcli`. One 5 px `#8a8a8a` dot at the cell's top-right per day with an event, fetched on card open only, no token in obar and no obar notification. Not scheduled now because Noctalia owns Google sync, up to three event dots and reminders on this machine, a second path would duplicate its notifications and add a CLI, and `gcalcli`, `khal` and `vdirsyncer` are not installed. Research: `docs/research/calendar-events.md`.
     - [x] 10.10.1 Wi-Fi flat card and header refresh: the pinned current block, spacer and second line are gone; flat 42 px rows with the current network first (tick, lock, right-aligned `NN%`, power + trash) and the header refresh that spins on NetworkManager's real `LastScan`; the switch keeps the card open. On `feature/wifi-flat-card-refresh`
   - [x] 10.11 Workspace active-highlight polish (done, kept): explored; the owner kept the original full-height 16×28 `#333333` block with `#a0a0a0` active and `#505050` inactive labels. The fade, hairline tick, pill and travel blob were rejected; no motion ships
-  - [ ] 10.12 OSD overlay (brightness + volume): Tide-like dark capsule with one thin bar, no text, icon, divider or border; lazy overlay surfaces with an empty input region and no exclusive zone; 1300 ms auto-hide; brightness from a `poll(2)` watch on the internal backlight's `actual_brightness`, volume from the existing `internal/audio` events; focused output first with an all-outputs fallback; no Caps/Num Lock, no external DDC brightness and no new runtime dependency
+  - [x] 10.12 OSD overlay (implemented on `phase-10.12-osd` on 2026-11-29, pending the live check and gate): one 300×62 near-black capsule for brightness and volume, no text/icon/divider/border/thumb/shadow, lazy overlay surfaces with an empty input region and exclusive zone 0, one shared 1300 ms auto-hide, brightness from a new `internal/brightness` `poll(2)` watch on the internal backlight's `actual_brightness`, volume from the existing `internal/audio` events, and the single focused output with no all-outputs fallback; no Caps/Num Lock, external DDC brightness or new runtime dependency. Files: `internal/brightness`, `internal/osd`, `cmd/obar/osd.go`, `cmd/obar/main.go`, `internal/theme/theme.go`, plus tests. Live screenshot, a real brightness/volume change and the idle sample remain.
   - [x] 10.13 Bluetooth (done): stateful glyph module before `wifi` plus one in-bar device card, implemented on `phase-10.13-bluetooth` with its PR after the gate; the flat card supersedes the original sectioned design. It ran before 10.9; 10.10-10.12 keep their place in the list
     - [x] 10.13.1 `internal/bluetooth`: BlueZ over the existing `godbus`, one `GetManagedObjects` snapshot, `InterfacesAdded`/`Removed` + `PropertiesChanged` + `NameOwnerChanged`, adapter/device/battery state, connect/disconnect/pair/forget actions with a context deadline; no polling, no new dependency
     - [x] 10.13.2 Bar glyph: `U+F00B2` off at `#505050`, `U+F00AF` on, `U+F00B1` connected, 13 px CaskaydiaCove; hidden when no adapter; own hit box in the no-drag set; no right-click or wheel; middle-click toggles the `bt <kind>` text label (Phase 14)

@@ -1,0 +1,83 @@
+package osd
+
+import (
+	"fmt"
+	"sync/atomic"
+
+	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/wl"
+)
+
+// layer is the production Surface: one overlay layer surface on one output,
+// created lazily and reused while hidden.
+type layer struct {
+	surface *wl.LayerSurface
+	level   atomic.Int32
+	muted   atomic.Bool
+}
+
+// NewLayer creates one capsule surface. It is an overlay layer with an empty
+// input region and no keyboard focus, so it never takes the pointer or a key,
+// and it reserves no exclusive zone.
+func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement) (Surface, error) {
+	scale := info.Scale
+	if scale < 1 {
+		scale = 1
+	}
+	logicalWidth := info.Width / scale
+	logicalHeight := info.Height / scale
+	if logicalWidth <= 0 || logicalHeight <= 0 {
+		return nil, fmt.Errorf("output %q has no geometry", info.DisplayName)
+	}
+	x, y := Origin(logicalWidth, logicalHeight, placement)
+
+	anchor := uint32(wl.AnchorLeft)
+	marginTop, marginBottom := int32(0), int32(0)
+	if placement.Position == theme.BarTop {
+		anchor |= wl.AnchorTop
+		marginTop = y
+	} else {
+		anchor |= wl.AnchorBottom
+		marginBottom = logicalHeight - y - theme.OSDHeight
+	}
+
+	surface, err := wl.NewLayerSurface(client, wl.SurfaceOptions{
+		Output:        output,
+		Namespace:     "obar-osd",
+		Anchor:        anchor,
+		Width:         theme.OSDWidth,
+		Height:        theme.OSDHeight,
+		MarginTop:     marginTop,
+		MarginBottom:  marginBottom,
+		MarginLeft:    x,
+		ExclusiveZone: 0,
+		Layer:         wl.LayerOverlay,
+		Keyboard:      wl.KeyboardNone,
+		Scale:         scale,
+		SingleBuffer:  true,
+		InputNone:     true,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	capsule := &layer{surface: surface}
+	surface.Draw = func(pixels []byte, width, height, stride, drawScale int32) {
+		Draw(pixels, width, height, stride, drawScale, int(capsule.level.Load()), capsule.muted.Load())
+	}
+	if err := surface.Realize(); err != nil {
+		surface.Destroy()
+		return nil, err
+	}
+	return capsule, nil
+}
+
+func (l *layer) Show(level int, muted bool) {
+	l.level.Store(int32(level))
+	l.muted.Store(muted)
+	l.surface.Show()
+}
+
+func (l *layer) Hide() { l.surface.Hide() }
+
+func (l *layer) Destroy() { l.surface.Destroy() }

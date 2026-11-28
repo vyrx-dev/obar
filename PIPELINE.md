@@ -143,7 +143,8 @@ stay as IDs, not as the order:
 1. 13 module layout editor (in progress on `phase-13-layout-editor`, pending the
    live check and gate; must preserve `mediaPlayer` and `textModules`)
 2. 12 wallpaper picker
-3. 10.12 OSD overlay
+3. 10.12 OSD overlay (implemented on `phase-10.12-osd`, pending the live check
+   and gate)
 4. 11.5 GitHub notifications
 5. screenshot tool (`obar --screenshot`, unnumbered; second-last before 15)
 6. 15 publish prep (only if the owner asks; last item)
@@ -163,7 +164,8 @@ The text toggle landed earlier because it was small and independent: the text
 labels already existed as the missing-glyph fallback, so it was nine hit boxes
 plus one settings key after AI joined. 10.9 shipped as a plain read-only month
 grid. The wallpaper picker (12) and then the OSD (10.12) follow because neither
-blocks another module. GitHub notifications (11.5) comes after them, and the
+blocks another module; the OSD is now implemented on `phase-10.12-osd` and
+waits for the live check. GitHub notifications (11.5) comes after them, and the
 screenshot tool (`obar --screenshot`) is the second-last phase, ahead of publish
 prep: it replaces the owner's three Noctalia screenshot binds so Noctalia can
 eventually be removed (`docs/research/screenshot.md`).
@@ -597,6 +599,47 @@ screenshot `docs/reference/phase14-text-all.png`. `go test ./...` and
 ticks, 1,446 context switches, 15 threads, an 11,674,568 B binary and a 166.9 ms
 first frame (two earlier samples 23.1-23.4 MB, 0.33-0.42 %, 20-25 ticks on a busy
 machine). Next: **13 module layout editor**.
+
+## Phase 10.12: OSD overlay (implemented 2026-11-29)
+
+Implemented on `phase-10.12-osd` on 2026-11-29; the live check, a real
+brightness/volume change and the idle sample remain for the gate. The design
+record is `docs/decisions/0007-osd.md`.
+
+Brightness and volume only, no Caps/Num Lock and no external DDC. One 300×62
+near-black capsule (`A=0xBA`) with a 220×4 `#333333` track inset 40 px and a
+`#d0d0d0` fill of width `round(220*level/100)`, square right end, 0.4-alpha
+fill at the current level when muted; no text, icon, border, divider, thumb,
+shadow or animation. It sits at the bar scale (600×124 at 2x), horizontally
+centred with a 16 px edge floor, 16 px beyond the bar's inner edge on either
+placement. One focused output only: niri `FocusedOutput`, then the last
+pointer-entered output, then the sole output; no all-outputs fallback.
+
+`internal/brightness` scans `/sys/class/backlight`, keeps the largest positive
+`max_brightness`, prefers `actual_brightness` over `brightness`, seeds and
+drains the first value, then blocks in `poll(2)` with `POLLPRI` and emits changed
+rounded percentages. It is started after the first frame, uses one goroutine and
+one poll thread, and logs once then disables brightness on a missing or dead
+device. Volume rides the existing `internal/audio` `Updates()` and `Snapshot()`,
+suppressing the first valid snapshot, `ok=false` and unchanged percent/mute and
+coalescing a burst over 40 ms. The capsule's overlay layer has exclusive zone 0,
+an empty input region, no keyboard focus and no pointer registration. One shared
+1300 ms `time.AfterFunc`, reset by every change, posts to the main select and
+hides every capsule, freeing its buffer; a hidden OSD keeps no buffer, commit or
+frame callback, and there is no startup OSD or idle timer. A bar edge change or
+output removal recreates or drops the surfaces. No new dependency, config key or
+flag.
+
+Tests: `internal/brightness/brightness_test.go` (selection, fallback, rounding,
+baseline/drain, missing and unreadable fixtures), `internal/osd/osd_test.go`
+(fill width, placement/margins, draw and mute, first/same suppression, burst
+coalesce, timer reset, hide/destroy, output removal, placement recreation) and
+`cmd/obar/osd_test.go` (focused/pointer/sole output). `go test ./...` and
+`go test -race -count=1 ./...` pass. Files: `internal/brightness/brightness.go`,
+`internal/brightness/brightness_test.go`, `internal/osd/osd.go`,
+`internal/osd/group.go`, `internal/osd/layer.go`, `internal/osd/osd_test.go`,
+`cmd/obar/osd.go`, `cmd/obar/osd_test.go`, `cmd/obar/main.go`,
+`internal/theme/theme.go`.
 
 ## Phase 15: Publish prep (only if the owner asks)
 

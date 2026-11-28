@@ -26,12 +26,14 @@ import (
 	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/battery"
 	"github.com/vyrx-dev/obar/internal/bluetooth"
+	"github.com/vyrx-dev/obar/internal/brightness"
 	"github.com/vyrx-dev/obar/internal/clock"
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/mpris"
 	"github.com/vyrx-dev/obar/internal/network"
 	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/nixupdate"
+	"github.com/vyrx-dev/obar/internal/osd"
 	"github.com/vyrx-dev/obar/internal/powerprofile"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/settings"
@@ -323,6 +325,13 @@ func main() {
 	}
 	defer client.Close()
 
+	// The OSD is one lazy overlay layer per output; nothing is created at
+	// startup and the group owns no timer until it shows.
+	osdGroup := osd.NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement) (osd.Surface, error) {
+		return osd.NewLayer(client, output, info, placement)
+	}, barPlacement)
+	defer osdGroup.Close()
+
 	niriClient := niri.NewClient()
 	clockClient := clock.New()
 	defer clockClient.Close()
@@ -330,6 +339,12 @@ func main() {
 	batteryClient := battery.New()
 	audioClient := audio.New()
 	defer audioClient.Close()
+	var brightnessClient *brightness.Client
+	defer func() {
+		if brightnessClient != nil {
+			brightnessClient.Close()
+		}
+	}()
 	nixClient := nixupdate.New(flakeLock)
 	defer nixClient.Close()
 	systemClient := system.New()
@@ -459,6 +474,10 @@ func main() {
 	dragHolds := make(chan uint64, 4)
 	escapeCancels := make(chan struct{}, 1)
 	barScrolls := make(chan barScroll, 8)
+	osdHides := make(chan struct{}, 1)
+	osdVolumeReady := make(chan struct{}, 1)
+	osdBrightnessStarts := make(chan struct{}, 1)
+	brightnessUpdates := make(chan int, 8)
 	profilesResults := make(chan profilesResult, 4)
 	profileSet := make(chan string, 4)
 	type wifiUpdate struct {
@@ -560,6 +579,16 @@ func main() {
 		default:
 		}
 	})
+
+	osdGroup.SetOnHide(func() {
+		select {
+		case osdHides <- struct{}{}:
+		default:
+		}
+	})
+	volumeTrigger := &osd.Trigger{}
+	volumeBurst := osd.NewBurst(theme.OSDCoalesceDelay)
+	defer volumeBurst.Stop()
 
 	var batteryMenu *menu.Menu
 	var batteryMenuBar *bar.Bar
@@ -2005,6 +2034,12 @@ func main() {
 	onFirstFrame := func() {
 		firstFrameOnce.Do(func() {
 			fmt.Printf("first-frame-us=%d\n", time.Since(startedAt).Microseconds())
+			// Brightness starts only after the first frame, so a cold start
+			// never waits on the sysfs scan.
+			select {
+			case osdBrightnessStarts <- struct{}{}:
+			default:
+			}
 			// The preview cache is filled once, well after the first frame,
 			// so startup never competes with a burst of children. The main
 			// loop reads the live bars' scales before starting the pass.
@@ -2199,6 +2234,7 @@ func main() {
 		if drag.Bar() == b {
 			drag.Cancel()
 		}
+		osdGroup.Remove(output)
 		destroyBarMenu(b)
 		destroyBarWiFiMenu(b)
 		destroyBarBluetoothMenu(b)
@@ -2218,6 +2254,38 @@ func main() {
 		b.Destroy()
 		delete(bars, output)
 	}
+	// startBrightness opens the sysfs watch after the first frame and forwards
+	// its rare percentage changes to the main select.
+	startBrightness := func() {
+		if brightnessClient != nil {
+			return
+		}
+		brightnessClient = brightness.New()
+		updates := brightnessClient.Updates()
+		go func() {
+			for percent := range updates {
+				select {
+				case brightnessUpdates <- percent:
+				default:
+				}
+			}
+		}()
+	}
+	// showOSD resolves the one focused output and draws the capsule there. No
+	// answer means no OSD; it is never copied to every output.
+	showOSD := func(percent int, muted bool) {
+		available := make([]osd.Target, 0, len(bars))
+		for output := range bars {
+			available = append(available, osd.Target{Output: output, Info: output.Snapshot()})
+		}
+		focused, _ := niriClient.FocusedOutput()
+		lastEntered, _ := lastPointerOutput.Load().(string)
+		targets := osdTargets(available, focused, lastEntered)
+		if len(targets) == 0 {
+			return
+		}
+		osdGroup.Show(targets, percent, muted)
+	}
 	// os.Exit skips the deferred Closes, so every fatal path runs this first:
 	// the audio child must never outlive the bar.
 	shutdown := func() {
@@ -2227,6 +2295,11 @@ func main() {
 		for output := range bars {
 			removeBar(output)
 		}
+		osdGroup.Close()
+		if brightnessClient != nil {
+			brightnessClient.Close()
+		}
+		volumeBurst.Stop()
 		audioClient.Close()
 		nixClient.Close()
 		systemClient.Close()
@@ -2279,6 +2352,17 @@ func main() {
 			invalidateAll()
 		case <-clockClient.Updates():
 			invalidateAll()
+		case <-osdBrightnessStarts:
+			startBrightness()
+		case percent := <-brightnessUpdates:
+			showOSD(percent, false)
+		case <-osdVolumeReady:
+			percent, muted, ok := audioClient.Snapshot()
+			if level, changed := volumeTrigger.Apply(percent, muted, ok); changed {
+				showOSD(level.Percent, level.Muted)
+			}
+		case <-osdHides:
+			osdGroup.Hide()
 		case <-resumeUpdates:
 			invalidateAll()
 			// A suspend can stretch the usage report past the 5-minute tick;
@@ -2295,6 +2379,12 @@ func main() {
 			}
 			invalidateAll()
 			refreshVolumeMenu()
+			volumeBurst.Schedule(func() {
+				select {
+				case osdVolumeReady <- struct{}{}:
+				default:
+				}
+			})
 		case <-nixClient.Updates():
 			invalidateAll()
 		case <-systemClient.Updates():
@@ -2914,6 +3004,9 @@ func main() {
 				}
 				if changed {
 					barPlacement.Position = edge
+					// The OSD follows the bar edge; a visible capsule is
+					// recreated at the new edge, a hidden one stays absent.
+					osdGroup.SetPlacement(barPlacement)
 					for _, other := range bars {
 						destroyBarMenu(other)
 						destroyBarWiFiMenu(other)
