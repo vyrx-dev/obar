@@ -272,9 +272,22 @@ func main() {
 	trayShowPassive := flag.Bool("tray-show-passive", false, "show tray items whose StatusNotifierItem status is Passive")
 	var wallpaperDirFlags wallpaperDirs
 	flag.Var(&wallpaperDirFlags, "wallpaper-dir", "directory to scan for wallpapers (repeatable; replaces the XDG list)")
+	wall, wallpaperFlag := registerWallpaperFlags(flag.CommandLine)
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("obar", version)
+		return
+	}
+	if *wall || *wallpaperFlag {
+		path, err := wallpaperCommandPath()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "obar: wallpaper: %v\n", err)
+			os.Exit(1)
+		}
+		if err := sendWallpaperCommand(path); err != nil {
+			fmt.Fprintf(os.Stderr, "obar: wallpaper: %v\n", err)
+			os.Exit(1)
+		}
 		return
 	}
 	if *margin < 0 {
@@ -293,6 +306,20 @@ func main() {
 		Height:   theme.BarHeight,
 		Margin:   int32(*margin),
 	}
+
+	// The CLI socket is display-scoped. A second bar on the same session logs
+	// once and runs without it, so no invocation becomes illegal.
+	ipcDisplay := filepath.Base(os.Getenv("WAYLAND_DISPLAY"))
+	var ipcCommands <-chan ipcCommand
+	closeIPC := func() {}
+	if ipcPath, err := wallpaperCommandPath(); err != nil {
+		log.Printf("obar: ipc: %v", err)
+	} else if commands, closer, err := listenIPC(ipcPath, ipcDisplay); err != nil {
+		log.Printf("obar: ipc: %v", err)
+	} else {
+		ipcCommands, closeIPC = commands, closer
+	}
+	defer closeIPC()
 
 	client, err := wl.Connect()
 	if err != nil {
@@ -367,6 +394,9 @@ func main() {
 	defer keyboard.Close()
 
 	bars := make(map[*wl.Output]*bar.Bar)
+	// The CLI falls back to the last bar the pointer entered when niri has no
+	// focused workspace; the dispatch goroutine writes it, the main loop reads.
+	var lastPointerOutput atomic.Value
 	// The tray mode is session-only and shared by every output: flip it once,
 	// then let each bar repaint from the same value.
 	applyTrayMode := func() {
@@ -2124,6 +2154,9 @@ func main() {
 			// Every motion is a cheap box check; the atomic and the repaint only
 			// change when the answer flips.
 			pointer.OnHover(surface, func(x, y int32, inside bool) {
+				if inside {
+					lastPointerOutput.Store(b.Output().Snapshot().DisplayName)
+				}
 				b.SetTrayHovered(inside && b.TrayContains(x, y))
 			})
 		}
@@ -2173,6 +2206,7 @@ func main() {
 	// os.Exit skips the deferred Closes, so every fatal path runs this first:
 	// the audio child must never outlive the bar.
 	shutdown := func() {
+		closeIPC()
 		closeMenus()
 		for output := range bars {
 			removeBar(output)
@@ -2919,6 +2953,37 @@ func main() {
 			}
 		case name := <-profileSet:
 			currentProfile = name
+		case command := <-ipcCommands:
+			if command != ipcWallpaperCommand {
+				continue
+			}
+			names := make([]string, 0, len(bars))
+			byName := make(map[string]*bar.Bar, len(bars))
+			for _, b := range bars {
+				name := b.Output().Snapshot().DisplayName
+				if name == "" {
+					continue
+				}
+				names = append(names, name)
+				byName[name] = b
+			}
+			focused, _ := niriClient.FocusedOutput()
+			lastEntered, _ := lastPointerOutput.Load().(string)
+			name, ok := selectWallpaperOutput(names, focused, lastEntered)
+			if !ok {
+				log.Printf("obar: ipc: wallpaper: no outputs")
+				continue
+			}
+			b := byName[name]
+			if wallpaperMenu != nil && wallpaperMenu.IsOpen() && wallpaperMenuBar == b {
+				continue
+			}
+			info := b.Output().Snapshot()
+			x := info.Width / 2
+			if b.Scale() > 0 {
+				x = info.Width / b.Scale() / 2
+			}
+			openWallpaperMenu(b, x)
 		case event := <-client.OutputEvents():
 			switch event.Kind {
 			case wl.OutputReady:

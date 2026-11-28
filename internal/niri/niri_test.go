@@ -46,6 +46,21 @@ func TestWorkspaceActivatedClearsSiblings(t *testing.T) {
 	}
 }
 
+func TestFocusedOutputFollowsTheFocusedWorkspace(t *testing.T) {
+	c := &Client{workspaces: make(map[uint64]Workspace), updates: make(chan struct{}, 1)}
+	if output, ok := c.FocusedOutput(); ok {
+		t.Fatalf("empty client reported %q", output)
+	}
+
+	c.replaceWorkspacesLocked([]Workspace{
+		{ID: 1, Idx: 1, Output: "eDP-1", IsActive: true},
+		{ID: 2, Idx: 1, Output: "HDMI-A-1", IsActive: true, IsFocused: true},
+	})
+	if output, ok := c.FocusedOutput(); !ok || output != "HDMI-A-1" {
+		t.Errorf("FocusedOutput() = %q, %v; want HDMI-A-1", output, ok)
+	}
+}
+
 func TestWorkspaceLabelFallsBackToIndex(t *testing.T) {
 	name := "web"
 	tests := []struct {
