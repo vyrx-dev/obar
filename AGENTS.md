@@ -29,7 +29,7 @@ The owner runs NixOS with niri 26.04. Noctalia was removed by the owner on 2026-
 ```text
 cmd/obar/main.go          entry point, flags, wiring
 internal/wl/              Wayland client, layer-shell, shm, seat, event loop
-internal/wl/proto/        generated layer-shell protocol binding
+internal/wl/proto/        generated layer-shell and wlr-screencopy bindings
 internal/render/          canvas, text, shapes, easing
 internal/niri/            niri workspace event stream and one-shot FocusWorkspace action
 internal/clock/           minute-boundary timer and logind resume watch
@@ -65,6 +65,8 @@ internal/tray/            StatusNotifierItem host and watcher, item registry,
                           dbusmenu session, decoder and fallback
 internal/settings/        the approved layout.json reader/writer,
                           settings.mediaPlayer and settings.textModules
+internal/screenshot/      one-shot capture, frame conversion, PNG encode,
+                          path/clipboard, region rect maths and overlay render
 internal/theme/           colours, font, sizes from the Waybar spec
 scripts/                  measure-idle.sh only; animation measurement in Phase 10
 docs/                     brief, decisions, research, reference
@@ -462,33 +464,62 @@ There is no reset button: deleting the top-level `modules` array from
 defaults, while `settings.mediaPlayer`, `settings.textModules` and unknown keys
 survive a rewrite.
 
-### Planned screenshot tool
+### Screenshot tool (stage 1/2 live; annotate toolbar next)
 
-The screenshot tool is the second-last phase, after GitHub notifications (11.5)
-and before publish prep (15). It is a native replacement for the owner's three
-Noctalia binds (`Mod+P` full, `Mod+Shift+P` region, `Mod+Alt+P` annotate), which
-run `noctalia msg screenshot-*`; Noctalia 5.6.0 captures and annotates in-process
-with no standalone binary and no grim/slurp. The owner chose that native
-freeze/annotate behaviour over the grim+slurp+satty stack (satty is GTK4, an
-885 MiB closure, and slower to start), delivered as `obar --screenshot [region|
-output|all|annotate]` before the bar starts, now that the owner has removed
-Noctalia. Noctalia's `src/capture/` is C++23, about 10.7k LOC (2.3k screenshot
-service, 3.6k annotation overlay, 1.4k region overlay, 1.3k document/raster), no
-Qt or Quickshell, using wlr-screencopy plus ext-image-copy-capture with
-cairo/Pango and stb_image_write/libwebp/libjxl, MIT `(c) 2026 noctalia-dev`; it
-is deeply coupled to Noctalia's WaylandConnection/RenderContext/PanelManager/
-clipboard and is not separable, so obar ports the behaviour, not the files.
-obar already has layer-shell overlay, input-catcher and keyboard-exclusive paths
-in `internal/wl` and `internal/menu`, and a canvas with rects/circles/images/text,
-but no line, arrow or stroked shapes and no clipboard code (`wl-copy` is
-installed; the wl_data_device binding is absent). niri 26.04 exposes only
-wlr-screencopy; `wayland-scanner` is already in the flake. Scope: generated
-wlr-screencopy binding, one overlay per output, region selection with confirm, a
-toolbar with move/brush/highlighter/line/arrow/rect/circle/text/numbering/blur/
-eraser/crop, undo, save PNG plus clipboard; roughly 2-3k LOC. Risks: full-buffer
-damage and memory while the overlay is open, the keyboard-focus trap, HiDPI and
-multi-output, and one live session only. If any Noctalia code is adapted, add
-`LICENSES/noctalia-MIT.txt` and the `NOTICE`/README credit described under
+`obar --screenshot [output|all|region|annotate]` runs before the bar starts,
+captures, and exits; it never maps a bar surface. `output` grabs the focused
+output (niri `FocusedOutput` one-shot, then the last pointer-entered output,
+which is none in this process, then the sole output, through the same
+`resolveOutput` the OSD and `--wall` use), `all` grabs every ready output once,
+and `region` freezes the focused output under one full-output layer overlay and
+lets the owner drag one rectangle. `annotate` is exactly `region` for now and
+prints one note that the drawing toolbar is the next stage, so the owner's
+`Mod+Alt+P` bind keeps working.
+
+Output is one PNG at `$XDG_PICTURES_DIR/Screenshots`, falling back to
+`~/Pictures/Screenshots`, named `screenshot-YYYY-MM-DD-HH-MM-SS.png`; `all`
+adds `-<connector>` before `.png` so two captures in one second never collide.
+The saved path(s) go to stdout and the process exits 0. Each image is also
+piped to one `wl-copy --type image/png` child; when `wl-copy` is missing or
+fails, one line is logged and the PNG is still written. No new Go dependency.
+
+Capture is a vendored upstream `wlr-screencopy-unstable-v1.xml` in
+`internal/wl/proto/screencopy/` with its generated Go binding;
+`internal/wl` binds `zwlr_screencopy_manager_v1` as an optional global and
+exposes `NewShmBufferFormat` so the capture uses the compositor's exact stride
+and `wl_shm` format. `internal/screenshot` holds the frame conversion (ARGB8888
+and XRGB8888, stride padding, the y-invert flag), PNG encoding, path and
+filename rules, the optional clipboard child, the region rect maths and the
+dimmed frozen-frame renderer. `cmd/obar/screenshot.go` is the CLI and
+`cmd/obar/screenshot_region.go` is the overlay. niri 26.04 exposes only
+wlr-screencopy.
+
+The region overlay is layer overlay, exclusive zone -1, keyboard exclusive,
+full output, with a fully covered input region so no click leaks to the window
+underneath. It dims the frozen frame to 42 %, keeps the live selection at full
+brightness and draws a 1-logical-px `#d0d0d0` edge. Release confirms, Enter
+confirms once a selection exists, Escape, a second mouse button or a lost grab
+cancels, and a drag under 2 logical pixels cancels. The crop maps logical
+selection coordinates onto the real captured size, so HiDPI is not assumed to
+be 1:1. The surface and both buffers are freed on close and the exclusive
+keyboard grab is dropped before the surface is destroyed. No timer, no frame
+loop and no toolbar.
+
+Live 2026-11-30, `--screenshot output` from the `feature/screenshot` worktree
+with a PATH shim recording `wl-copy` instead of running it: the saved PNG was
+`/tmp/opencode/shot-test/Screenshots/screenshot-2026-11-30-15-31-27.png`,
+1,155,848 B, 1920x1080 RGB, and the shim's stdin was byte-identical. The region
+overlay is unit-tested but was not clicked live because the owner was using the
+machine; do not claim a live region result. The next stage is the annotate
+toolbar from the original Noctalia port scope: move, brush, highlighter, line,
+arrow, rect, circle, text, numbering, blur, eraser, crop and undo, using
+`internal/render` plus new stroked shapes. Noctalia's `src/capture/` is C++23,
+about 10.7k LOC (2.3k screenshot service, 3.6k annotation overlay, 1.4k region
+overlay, 1.3k document/raster), using wlr-screencopy plus
+ext-image-copy-capture with cairo/Pango; it is coupled to Noctalia's
+WaylandConnection/RenderContext/PanelManager/clipboard and is not separable, so
+a toolbar ports the behaviour, not the files. If any Noctalia code is adapted,
+add `LICENSES/noctalia-MIT.txt` and the `NOTICE`/README credit described under
 Licensing, keeping its copyright and the adapted note in the file headers.
 Research: `docs/research/screenshot.md`.
 
@@ -687,6 +718,7 @@ There are no project-local `.opencode/agents/`; use the harness's `explore` and 
 - Run on the top edge: `nix develop --command ./obar -position top` (add `-margin N` for another reserved strip; 30 was Noctalia's height, now removed)
 - Show Passive tray items: `nix develop --command ./obar -tray-show-passive`
 - Ask the running bar for the wallpaper picker: `nix develop --command ./obar --wall` (opens on the focused output and exits, or prints `obar: wallpaper: not running` and exits 1)
+- Screenshot without starting the bar: `nix develop --command ./obar --screenshot output` (`output`, `all`, `region` or `annotate`; saves under `$XDG_PICTURES_DIR/Screenshots` and exits)
 - Restart: `pkill -x obar; nix develop --command ./obar &`
 - Kill: `pkill -x obar`
 - Tests: `nix develop --command go test ./...`

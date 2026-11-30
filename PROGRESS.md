@@ -224,9 +224,19 @@ toggle; the owner's bar was busy, so no live check was made. PR title:
   layout editor panel always opens centred and its drag highlight fills the full
   third of the panel; the click only selects the output. The old popup-anchor
   anchoring code, comments, tests and docs are to be removed.
-- **Screenshot:** a native Noctalia-style port is scheduled second-last, about
-  2-3k LOC, exposed as `obar --screenshot`; no Noctalia dependency, with an MIT
-  credit if any of its code is adapted.
+- **Screenshot:** `obar --screenshot [output|all|region|annotate]` runs before
+  the bar starts and exits. Stages 1-2 are implemented on `feature/screenshot`
+  (2026-11-30): a vendored upstream `wlr-screencopy` XML with its generated Go
+  binding, `zwlr_screencopy_manager_v1` bound as an optional global,
+  `internal/screenshot` for frame conversion (ARGB8888/XRGB8888, stride,
+  y-invert, HiDPI mapping), PNG/path/clipboard and region maths, one PNG at
+  `$XDG_PICTURES_DIR/Screenshots/screenshot-YYYY-MM-DD-HH-MM-SS.png`, one
+  optional `wl-copy --type image/png` child, and one keyboard-exclusive
+  full-output overlay with a 42 % dim, drag selection, release/Enter confirm and
+  Escape/right-click/too-small cancel. `annotate` aliases `region` and prints one
+  note. Next: the annotate toolbar. No Noctalia dependency and no adapted
+  Noctalia code yet, so no new licence file; add one if the toolbar port adapts
+  it.
 
 ### Roadmap order
 
@@ -238,7 +248,9 @@ toggle; the owner's bar was busy, so no live check was made. PR title:
    2026-11-30, including the right-click open/close toggle.
 4. 11.5 GitHub notifications.
 5. Native in-shell notifications (`org.freedesktop.Notifications`).
-6. Native screenshot tool (`obar --screenshot`).
+6. Native screenshot tool (`obar --screenshot`): capture (`output`, `all`) and
+   region selection are implemented on `feature/screenshot` (2026-11-30); the
+   annotate toolbar is next.
 7. 15 publish prep, only if the owner asks.
 
 mako is only an interim fallback if the owner wants notifications before the
@@ -295,6 +307,8 @@ native phase. Phase numbers stay as IDs, not as the order.
 4. One phase per session; stop at the phase gate and wait for the owner.
 
 ## Decision log
+
+- 2026-11-30 - The screenshot tool ships in stages before the annotate toolbar, so the owner's binds keep working as soon as capture exists. `obar --screenshot [output|all|region|annotate]` is parsed before the bar starts and exits without mapping a bar surface; `annotate` is exactly `region` plus one stderr note until the toolbar lands. `output` reuses `resolveOutput` with niri's one-shot `FocusedOutput` request (the event-stream `Client` cannot settle in time for a one-shot CLI), then no last-pointer tier, then the sole output; `all` captures every ready output once. `internal/wl` binds `zwlr_screencopy_manager_v1` as optional and exposes `NewShmBufferFormat` because wlr-screencopy requires the compositor's exact stride and shm format; `internal/screenshot` owns frame conversion (ARGB8888/XRGB8888, row padding, y-invert, physical-vs-logical mapping), PNG BestSpeed encoding, the `$XDG_PICTURES_DIR/Screenshots` path, one optional `wl-copy --type image/png` child (missing/failed logs once and still saves), and the region rect state machine. The region overlay is layer overlay, exclusive zone -1, keyboard exclusive, full output and fully click-capturing; it dims the frozen frame to 42 %, keeps the live selection bright with a 1-logical-px `#d0d0d0` edge, confirms on release or Enter, cancels on Escape/right-click/lost grab/under 2 logical px, and drops the keyboard grab before destroying the surface. The crop maps logical coordinates onto the real image size, so a 2x output is not assumed to be 1:1. Live `output` check with a `wl-copy` PATH shim: 1920x1080 PNG, 1,155,848 B at `/tmp/opencode/shot-test/Screenshots/screenshot-2026-11-30-15-31-27.png`, and the shim's stdin matched the file byte for byte. Region was not clicked live because the owner was using the machine. Reason: capture is the riskiest Wayland path and the owner's three Noctalia binds need a working target; the toolbar can land next without changing the CLI, save or clipboard contract.
 
 - 2026-11-29 - The OSD is a transient overlay, not a menu: brightness and volume only, one 240×48 opaque black capsule (`#000000`) with a 184×4 `#333333` track inset 28 px at y=22 and a `#d0d0d0` fill of width `round(184*level/100)` with a square right end, and a 0.4-alpha fill at the current level when muted; no text, icon, border, divider, thumb, shadow, animation, Caps/Num Lock or external DDC. It is centred with a 16 px edge floor and sits 16 px beyond the bar's inner edge on either placement; the layer uses exclusive zone -1 so the bar's own reserved strip cannot push it a second time (zone 0 measured a 44 px gap instead of 16). `internal/brightness` is a new package: it scans `/sys/class/backlight`, keeps the device with the largest positive `max_brightness`, prefers `actual_brightness` over `brightness`, seeds and drains the first value, then blocks in `poll(2)` with `POLLPRI` and emits only changed rounded percentages with one extra thread and no timer, root, udev or subprocess. Volume reuses `internal/audio` `Updates()` and `Snapshot()`: the first valid snapshot, `ok=false` and unchanged percent/mute are suppressed, and a burst is coalesced over 16 ms after the first change paints immediately. The single focused output is niri's `FocusedOutput`, then the last pointer-entered output, then the sole output; with several outputs and no answer it draws nothing (the 0007 all-outputs fallback is superseded). One shared 1300 ms `time.AfterFunc` is reset by every change and posts to the main select, which hides every capsule; a hidden OSD keeps no buffer, commit or frame callback, and there is no startup OSD or idle timer. Overlay layer, exclusive zone 0, empty input region, no keyboard focus and no pointer registration. Reason: the owner wanted the sample's capsule and the cheap event-driven sources from the research; a focused-only OSD keeps one screen lit and avoids the duplicate all-outputs look of Tide and Noctalia.
 - 2026-11-29 - The preview disk cache gets one bounded startup warm so the first picker open is constant instead of loading. `wallpaper.Warm(ctx, WarmOptions)` walks the same resolved directories and fills one cache entry per distinct live bar scale the picker asks for (`theme.WallpaperPreviewWidth/Height * scale`, so the path+mtime+size+WxH key matches on every output, including scale 2), skips sizes already cached and sources over 24 MP, and calls the new `Cache.Warm`; `PreviewTool.RenderJPEG` returns the child's bytes without decoding them, so the warmer never decodes a source or the small JPEG in the bar and writes them through the same temp+rename path. `cmd/obar` arms one 5 s `AfterFunc` from `onFirstFrame`, and the main loop reads the live bars' scales before starting the pass; children run one at a time through a ctx-aware single-child channel (the picker's worker shares it, so a browse and the warm pass never race and a cancelled request returns promptly instead of waiting for the running child), at `nice -n 10` when `nice` exists and with a 120 ms gap after any child that ran, failed ones included. An `atomic.Bool` set by the picker open/close pauses the pass and it resumes when the card closes, while `warmCancel` in `shutdown` kills a child on exit. It logs one summary (files/new/cached/skipped/failed/time) only when a pass completes, logs once for a missing wallpaper directory, stays silent when the preview tool is missing because the picker already logged that once, and owns no timer after the pass. Tests use a fake `magick` shim to cover cache skips, entries at scale 1 and scale 2, pause/resume, ctx cancel, the gap after a failed child, the failure/skip counts, the summary, the no-decode write (arbitrary child bytes land in the cache unchanged), two concurrent renders never overlapping and a cancelled slot wait returning promptly. Reason: the owner has 446 files / 1.9 GB and called Noctalia's lazy behaviour out; filling the disk cache once in the background makes browsing constant without adding a startup burst, memory residency or an idle timer.
