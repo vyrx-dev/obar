@@ -1,6 +1,75 @@
 package bar
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/vyrx-dev/obar/internal/modules"
+	"github.com/vyrx-dev/obar/internal/render"
+	"github.com/vyrx-dev/obar/internal/theme"
+)
+
+func TestCompactMediaBoxWidthAndDragGate(t *testing.T) {
+	faces := barTestFaces(t)
+	const full = "kensuke ushio • in the pool"
+	const title = "in the pool"
+
+	canvas := &render.Canvas{
+		Pix:    make([]byte, 1920*theme.BarHeight*4),
+		W:      1920,
+		H:      theme.BarHeight,
+		Stride: 1920 * 4,
+	}
+	b := &Bar{scale: 1, faces: faces}
+	d := &moduleDraw{
+		bar:    b,
+		canvas: canvas,
+		scale:  1,
+		state: moduleSnapshot{
+			mediaVisible: true,
+			mediaText:    full,
+			mediaTitle:   title,
+			mediaCompact: true,
+		},
+		measureCanvas: render.Canvas{H: theme.BarHeight},
+	}
+	b.drawCenterSection(d, []ModuleID{ModuleMedia}, 0, 1920)
+
+	left, right := unpackBox(b.box(ModuleMedia).Load())
+	if right <= left {
+		t.Fatalf("compact media box is empty: %d..%d", left, right)
+	}
+	// The box adds the shared 6 px left and 8 px right padding to the ink.
+	wantWidth := modules.MediaTextWidth(faces, 1, title, true) + 6 + 8
+	if width := right - left; width != wantWidth {
+		t.Fatalf("compact media box width = %d, want %d", width, wantWidth)
+	}
+
+	middle := (left + right) / 2
+	if !b.MediaContains(left, 10) || !b.MediaContains(right-1, 27) {
+		t.Fatal("compact media box does not cover its own span")
+	}
+	if b.MediaContains(left-1, 10) || b.MediaContains(right, 10) || b.MediaContains(middle, 28) {
+		t.Fatal("compact media box covers a point outside it")
+	}
+	if b.DragAllowed(middle, 10) {
+		t.Fatal("a press on the compact media label would start a bar drag")
+	}
+}
+
+func TestMediaCompactDefaultsOff(t *testing.T) {
+	b := &Bar{scale: 1}
+	if b.mediaCompact.Load() {
+		t.Fatal("a new bar starts in the compact media label")
+	}
+	b.SetMediaCompact(true)
+	if !b.mediaCompact.Load() {
+		t.Fatal("SetMediaCompact did not store the mode")
+	}
+	b.SetMediaCompact(false)
+	if b.mediaCompact.Load() {
+		t.Fatal("SetMediaCompact(false) did not return the normal label")
+	}
+}
 
 func TestMediaBoxAndPopupAnchor(t *testing.T) {
 	b := &Bar{scale: 1}

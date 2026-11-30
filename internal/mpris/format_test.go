@@ -32,6 +32,39 @@ func TestFormat(t *testing.T) {
 	}
 }
 
+func TestFormatTitle(t *testing.T) {
+	long := strings.Repeat("a", maxMediaRunes+10)
+
+	tests := []struct {
+		name    string
+		title   string
+		want    string
+		visible bool
+	}{
+		{"title", "in the pool", "in the pool", true},
+		{"whitespace trimmed", "  in the pool  ", "in the pool", true},
+		{"no title", "", "", false},
+		{"whitespace only", "   ", "", false},
+		{"capped to the owner's 55 runes", long, capRunes(long, maxMediaRunes), true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, visible := FormatTitle(test.title)
+			if got != test.want || visible != test.visible {
+				t.Fatalf("FormatTitle(%q) = (%q, %v), want (%q, %v)", test.title, got, visible, test.want, test.visible)
+			}
+		})
+	}
+
+	got, _ := FormatTitle(long)
+	if runes := []rune(got); len(runes) != maxMediaRunes {
+		t.Fatalf("FormatTitle long length = %d runes, want %d", len(runes), maxMediaRunes)
+	}
+	if !strings.HasSuffix(got, "…") {
+		t.Fatalf("FormatTitle(%q) = %q, want an ellipsis", long, got)
+	}
+}
+
 func TestCapRunes(t *testing.T) {
 	exact := strings.Repeat("a", maxMediaRunes)
 	if got := capRunes(exact, maxMediaRunes); got != exact {

@@ -87,6 +87,24 @@ sockets are one-line CLI failures; the picker opens on niri's focused output,
 then the last pointer-entered bar, then the first connector. A missing or
 refused socket is a one-line failure and exits 1.
 
+## Separate change: media compact label
+
+A small standalone change on `feature/media-compact`, based on `main` and
+independent of PR #59, not a numbered phase. Middle-click on the centred media
+label toggles `artist • title` and a compact form: the 13 px `U+F001` music note
+from the existing icon face, a 4 px ink gap and the title alone, still capped at
+55 runes and ellipsised to the free centre. Both forms keep the playing tone and
+the paused 0.4 alpha; a track without a title or a missing glyph keeps the full
+text label. The mode is session-only in `bar.Bar` as one atomic shared by every
+output, with no `layout.json` key, timer or goroutine; one middle press repaints
+each output once. Left-click, right-click, the wheel and the media card are
+unchanged. `internal/mpris.FormatTitle` supplies and caps the title-only source,
+`State.Title` carries it, and `internal/modules` owns the icon ink, gap and
+ellipsis budget. Unit tests cover the title/cap/fallback, icon ink and gap,
+ellipsis budget, paused tint, the bar box/no-drag gate and the session-only
+toggle; no live check was made because the owner's bar was in use. PR title:
+"Toggle the media label between title and compact".
+
 ## Phase 0: Research and stack decision
 
 Goal: a reasoned stack choice backed by numbers. No application code beyond throwaway spikes.

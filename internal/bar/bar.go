@@ -212,6 +212,10 @@ type Bar struct {
 	// immutable set, so all outputs draw the same labels.
 	textModules atomic.Pointer[map[string]bool]
 
+	// mediaCompact is the session-only compact media label: the music note and
+	// the title alone. Every bar is given the same value.
+	mediaCompact atomic.Bool
+
 	// Drag previews are created on the first drag and reused. They are 28 px
 	// layer-top strips with an empty input region, so the bar keeps the pointer
 	// grab and the compositor places them with the bar's own exclusive zones.
@@ -635,6 +639,12 @@ func (b *Bar) textMode(id string) modules.Mode {
 	return modules.ModeIcon
 }
 
+// SetMediaCompact selects the compact media label on this bar. The mode is
+// session-only and shared by every output; the caller repaints once.
+func (b *Bar) SetMediaCompact(compact bool) {
+	b.mediaCompact.Store(compact)
+}
+
 // WiFiContains reports whether a logical surface coordinate is inside the
 // Wi-Fi module box.
 func (b *Bar) WiFiContains(x, y int32) bool {
@@ -844,7 +854,9 @@ type moduleSnapshot struct {
 
 	mediaVisible bool
 	mediaText    string
+	mediaTitle   string
 	mediaPaused  bool
+	mediaCompact bool
 }
 
 // moduleDraw carries one frame's canvas and state through section assembly.
@@ -903,7 +915,8 @@ func (b *Bar) snapshot(scale int32) moduleSnapshot {
 	}
 	if b.media != nil {
 		media := b.media.Snapshot()
-		state.mediaVisible, state.mediaText, state.mediaPaused = media.Visible, media.Text, media.Paused
+		state.mediaVisible, state.mediaText, state.mediaTitle, state.mediaPaused = media.Visible, media.Text, media.Title, media.Paused
+		state.mediaCompact = b.mediaCompact.Load()
 	}
 	return state
 }
@@ -984,11 +997,11 @@ func (d *moduleDraw) mediaLabel(leftBound, rightBound int32) (string, int32) {
 	if !d.state.mediaVisible || d.bar.faces == nil {
 		return "", 0
 	}
-	label := modules.MediaLabel(d.bar.faces, d.canvas.W, leftBound, rightBound, d.scale, d.state.mediaText)
+	label := modules.MediaLabel(d.bar.faces, d.canvas.W, leftBound, rightBound, d.scale, d.state.mediaText, d.state.mediaTitle, d.state.mediaCompact)
 	if label == "" {
 		return "", 0
 	}
-	return label, int32(d.bar.faces.MeasureStringBold(label))
+	return label, modules.MediaTextWidth(d.bar.faces, d.scale, label, d.state.mediaCompact)
 }
 
 func (d *moduleDraw) storeBox(id ModuleID, left, right int32) {
@@ -1018,7 +1031,7 @@ func (b *Bar) drawRightSection(d *moduleDraw, section []ModuleID) int32 {
 			}
 			right = nextLeft - theme.ModuleTextGap*d.scale
 			left = right - width
-			modules.DrawMediaText(d.canvas, b.faces, d.scale, left, label, d.state.mediaPaused)
+			modules.DrawMediaText(d.canvas, b.faces, d.scale, left, label, d.state.mediaPaused, d.state.mediaCompact)
 		case ModuleClock:
 			if drawn {
 				rightLimit := nextLeft - (theme.ModuleTextGap-theme.ClockRightInset)*d.scale
@@ -1110,7 +1123,7 @@ func (b *Bar) drawLeftSection(d *moduleDraw, section []ModuleID, rightBound int3
 				continue
 			}
 			right = cursor + width
-			modules.DrawMediaText(d.canvas, b.faces, d.scale, cursor, label, d.state.mediaPaused)
+			modules.DrawMediaText(d.canvas, b.faces, d.scale, cursor, label, d.state.mediaPaused, d.state.mediaCompact)
 			left = cursor
 			b.box(ModuleMedia).Store(packBox(left-6*d.scale, right+8*d.scale))
 		case ModuleTray:
@@ -1196,7 +1209,7 @@ func (b *Bar) drawCenterSection(d *moduleDraw, section []ModuleID, leftBound, ri
 			b.storeWorkspaceRow(x, d.state.workspaces, d.scale)
 			d.storeBox(entry.id, x, right)
 		case ModuleMedia:
-			modules.DrawMediaText(d.canvas, b.faces, d.scale, x, entry.label, d.state.mediaPaused)
+			modules.DrawMediaText(d.canvas, b.faces, d.scale, x, entry.label, d.state.mediaPaused, d.state.mediaCompact)
 			b.box(ModuleMedia).Store(packBox(x-6*d.scale, x+entry.width+8*d.scale))
 		case ModuleTray:
 			_, _ = b.drawTrayAt(d, x+entry.width, true)

@@ -2182,6 +2182,7 @@ func main() {
 		b.SetTextModules(textState.list())
 		b.SetLayout(barLayout)
 		b.SetTrayDrawer(trayDrawer)
+		b.SetMediaCompact(mediaCompact)
 		surface := b.LayerSurface().Surface()
 		if pointer != nil {
 			pointer.OnPointer(surface, wl.PointerHandlers{
@@ -2972,10 +2973,10 @@ func main() {
 						handleAIClick(event.bar)
 					}
 				case targetMedia:
-					switch event.button {
-					case wl.BtnLeft:
+					switch mediaPressActionFor(event.button) {
+					case mediaPressCard:
 						handleMediaClick(event.bar)
-					case wl.BtnRight:
+					case mediaPressPlayPause:
 						// One-shot play/pause on the label, no card.
 						if _, ok := mediaClient.NowPlaying(); ok {
 							select {
@@ -2983,6 +2984,12 @@ func main() {
 							default:
 							}
 						}
+					case mediaPressToggleLabel:
+						targets := make([]mediaCompactBar, 0, len(bars))
+						for _, b := range bars {
+							targets = append(targets, b)
+						}
+						applyMediaCompactMode(targets, toggleMediaCompact())
 					}
 				case targetClock:
 					if event.button == wl.BtnLeft {
