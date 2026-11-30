@@ -2,8 +2,10 @@ package modules
 
 import (
 	"image/color"
+	"strings"
 	"testing"
 
+	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
@@ -56,6 +58,108 @@ func TestMediaHalfWidth(t *testing.T) {
 				t.Fatalf("mediaHalfWidth() = %d, want %d", got, test.want)
 			}
 		})
+	}
+}
+
+func TestCompactMediaLabelUsesTheMusicNote(t *testing.T) {
+	faces := iconFaces(t)
+	const full = "kensuke ushio • in the pool"
+	const title = "in the pool"
+
+	if got := MediaLabel(faces, 1920, 50, 1400, 1, full, title, false); got != full {
+		t.Fatalf("normal MediaLabel() = %q, want the full label", got)
+	}
+	label := MediaLabel(faces, 1920, 50, 1400, 1, full, title, true)
+	if label != title {
+		t.Fatalf("compact MediaLabel() = %q, want %q", label, title)
+	}
+
+	ink := iconInkWidth(t, faces, mediaCompactIcon)
+	want := ink + iconValueGap + int32(faces.MeasureStringBold(title))
+	if got := MediaTextWidth(faces, 1, label, true); got != want {
+		t.Fatalf("compact MediaTextWidth() = %d, want %d", got, want)
+	}
+
+	canvas := newIconCanvas()
+	const x = int32(700)
+	if got := DrawMediaText(canvas, faces, 1, x, label, false, true); got != want {
+		t.Fatalf("DrawMediaText() = %d, want %d", got, want)
+	}
+	iconMinX, _, iconMaxX, _, ok := inkBounds(canvas, x, x+ink)
+	if !ok {
+		t.Fatal("the compact label drew no music note")
+	}
+	if iconMinX != x {
+		t.Fatalf("music note ink starts at %d, want %d", iconMinX, x)
+	}
+	titleMinX, _, _, _, ok := inkBounds(canvas, x+ink+iconValueGap, x+want)
+	if !ok {
+		t.Fatal("the compact label drew no title")
+	}
+	if gap := titleMinX - iconMaxX - 1; gap < iconValueGap || gap > iconValueGap+2 {
+		t.Fatalf("music note to title ink gap = %d px, want %d", gap, iconValueGap)
+	}
+}
+
+func TestCompactMediaEllipsisReservesTheMusicNote(t *testing.T) {
+	faces := iconFaces(t)
+	title := strings.Repeat("wide ", 40)
+	const half = int32(426) // (1920/2) - (50 + 14)
+
+	label := MediaLabel(faces, 1920, 50, 1400, 1, "artist • "+title, title, true)
+	if !strings.HasSuffix(label, "…") {
+		t.Fatalf("compact MediaLabel() = %q, want an ellipsis", label)
+	}
+	if width, budget := MediaTextWidth(faces, 1, label, true), 2*half; width > budget {
+		t.Fatalf("compact label width = %d, want at most %d", width, budget)
+	}
+	if width := MediaTextWidth(faces, 1, title, true); width <= 2*half {
+		t.Fatalf("the test title (%d px) fits the %d px budget without an ellipsis", width, 2*half)
+	}
+}
+
+func TestCompactMediaKeepsThePausedTint(t *testing.T) {
+	faces := iconFaces(t)
+	// The paused tone is 0xd0 at 0.4 alpha over #121212.
+	pausedComposite := color.RGBA{R: 0x5e, G: 0x5e, B: 0x5e, A: 0xff}
+
+	paused := newIconCanvas()
+	width := DrawMediaText(paused, faces, 1, 700, "in the pool", true, true)
+	if !hasInkColor(paused, 700, 700+width, pausedComposite) {
+		t.Fatal("compact paused label did not draw the paused tone")
+	}
+
+	playing := newIconCanvas()
+	DrawMediaText(playing, faces, 1, 700, "in the pool", false, true)
+	if !hasInkColor(playing, 700, 700+width, theme.MediaForeground) {
+		t.Fatal("compact playing label did not draw the normal tone")
+	}
+}
+
+func TestCompactMediaFallsBackWithoutTheMusicNote(t *testing.T) {
+	faces := iconFaces(t)
+	textFaces := &render.FaceSet{Primary: faces.Primary, Bold: faces.Bold}
+	const full = "kensuke ushio • in the pool"
+
+	label := MediaLabel(textFaces, 1920, 50, 1400, 1, full, "in the pool", true)
+	if label != full {
+		t.Fatalf("compact MediaLabel() = %q, want the full text label", label)
+	}
+	want := int32(faces.MeasureStringBold(full))
+	if got := MediaTextWidth(textFaces, 1, label, true); got != want {
+		t.Fatalf("fallback MediaTextWidth() = %d, want %d", got, want)
+	}
+	canvas := newIconCanvas()
+	if got := DrawMediaText(canvas, textFaces, 1, 700, label, false, true); got != want {
+		t.Fatalf("fallback DrawMediaText() = %d, want %d", got, want)
+	}
+}
+
+func TestCompactMediaWithoutATitleKeepsTheFullLabel(t *testing.T) {
+	faces := iconFaces(t)
+	const full = "artist only"
+	if got := MediaLabel(faces, 1920, 50, 1400, 1, full, "", true); got != full {
+		t.Fatalf("compact MediaLabel() = %q, want %q", got, full)
 	}
 }
 

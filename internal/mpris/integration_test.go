@@ -23,25 +23,25 @@ func TestClientFollowsPlayersOnPrivateBus(t *testing.T) {
 	client := New()
 	t.Cleanup(client.Close)
 
-	waitForState(t, client, State{Text: "kensuke ushio • in the pool", Paused: true, Visible: true})
+	waitForState(t, client, State{Text: "kensuke ushio • in the pool", Title: "in the pool", Paused: true, Visible: true})
 
 	mpd.set("Playing", []string{"kensuke ushio"}, "in the pool")
-	waitForState(t, client, State{Text: "kensuke ushio • in the pool", Visible: true})
+	waitForState(t, client, State{Text: "kensuke ushio • in the pool", Title: "in the pool", Visible: true})
 
 	mpd.set("Playing", []string{"kensuke ushio"}, "the other side")
-	waitForState(t, client, State{Text: "kensuke ushio • the other side", Visible: true})
+	waitForState(t, client, State{Text: "kensuke ushio • the other side", Title: "the other side", Visible: true})
 
 	// Players sometimes send Metadata only as an invalidated key; the client
 	// must re-read it with GetAll.
 	mpd.setSilent("Playing", []string{"kensuke ushio"}, "silent update")
 	mpd.emitInvalidatedMetadata()
-	waitForState(t, client, State{Text: "kensuke ushio • silent update", Visible: true})
+	waitForState(t, client, State{Text: "kensuke ushio • silent update", Title: "silent update", Visible: true})
 
 	mpd.set("Stopped", []string{"kensuke ushio"}, "silent update")
 	waitForState(t, client, State{})
 
 	mpd.set("Playing", []string{"kensuke ushio"}, "back again")
-	waitForState(t, client, State{Text: "kensuke ushio • back again", Visible: true})
+	waitForState(t, client, State{Text: "kensuke ushio • back again", Title: "back again", Visible: true})
 
 	// Closing the connection removes the name; the label must not keep the
 	// dead player's metadata.
@@ -50,7 +50,7 @@ func TestClientFollowsPlayersOnPrivateBus(t *testing.T) {
 
 	// A player may own the same well-known name again on a new connection.
 	restarted := startFakePlayer(t, "org.mpris.MediaPlayer2.mpd", "Paused", []string{"restarted"}, "track")
-	waitForState(t, client, State{Text: "restarted • track", Paused: true, Visible: true})
+	waitForState(t, client, State{Text: "restarted • track", Title: "track", Paused: true, Visible: true})
 	restarted.conn.Close()
 	waitForState(t, client, State{})
 }
@@ -66,20 +66,20 @@ func TestClientFollowsMultiplePlayersOnPrivateBus(t *testing.T) {
 
 	// KDE Connect publishes a player for phone notifications. A real player
 	// wins even while it is only paused.
-	waitForState(t, client, State{Text: "kensuke ushio • in the pool", Paused: true, Visible: true})
+	waitForState(t, client, State{Text: "kensuke ushio • in the pool", Title: "in the pool", Paused: true, Visible: true})
 
 	mpd.set("Stopped", []string{"kensuke ushio"}, "in the pool")
-	waitForState(t, client, State{Text: "phone • notification", Visible: true})
+	waitForState(t, client, State{Text: "phone • notification", Title: "notification", Visible: true})
 
 	// The real player starts again and takes the label back even though KDE
 	// Connect reported more recent activity.
 	mpd.set("Playing", []string{"kensuke ushio"}, "in the pool")
-	waitForState(t, client, State{Text: "kensuke ushio • in the pool", Visible: true})
+	waitForState(t, client, State{Text: "kensuke ushio • in the pool", Title: "in the pool", Visible: true})
 
 	// With the real player stopped, KDE Connect is eligible again; when it
 	// exits too, the label hides instead of keeping stale metadata.
 	mpd.set("Stopped", []string{"kensuke ushio"}, "in the pool")
-	waitForState(t, client, State{Text: "phone • notification", Visible: true})
+	waitForState(t, client, State{Text: "phone • notification", Title: "notification", Visible: true})
 	phone.conn.Close()
 	waitForState(t, client, State{})
 }
@@ -336,7 +336,7 @@ func TestNowPlayingPositionAndControlsOnPrivateBus(t *testing.T) {
 	client := New()
 	t.Cleanup(client.Close)
 
-	waitForState(t, client, State{Text: "kensuke ushio • in the pool", Paused: true, Visible: true})
+	waitForState(t, client, State{Text: "kensuke ushio • in the pool", Title: "in the pool", Paused: true, Visible: true})
 
 	track, ok := client.NowPlaying()
 	if !ok {
@@ -365,7 +365,7 @@ func TestNowPlayingPositionAndControlsOnPrivateBus(t *testing.T) {
 	if err := client.PlayPause(); err != nil {
 		t.Fatalf("PlayPause() = %v", err)
 	}
-	waitForState(t, client, State{Text: "kensuke ushio • in the pool", Visible: true})
+	waitForState(t, client, State{Text: "kensuke ushio • in the pool", Title: "in the pool", Visible: true})
 	if err := client.Previous(); err != nil {
 		t.Fatalf("Previous() = %v", err)
 	}
@@ -401,7 +401,7 @@ func TestManualPlayerSelectionOnPrivateBus(t *testing.T) {
 
 	client := New()
 	t.Cleanup(client.Close)
-	waitForState(t, client, State{Text: "Studio Gek • anime amvs", Visible: true})
+	waitForState(t, client, State{Text: "Studio Gek • anime amvs", Title: "anime amvs", Visible: true})
 
 	players := client.Players()
 	if len(players) != 2 {
@@ -416,7 +416,7 @@ func TestManualPlayerSelectionOnPrivateBus(t *testing.T) {
 
 	// Selecting a paused player shows it without touching playback.
 	client.Select("mpd")
-	waitForState(t, client, State{Text: "kensuke ushio • Bomb", Paused: true, Visible: true})
+	waitForState(t, client, State{Text: "kensuke ushio • Bomb", Title: "Bomb", Paused: true, Visible: true})
 	select {
 	case <-client.Reselections():
 	case <-time.After(2 * time.Second):
@@ -437,7 +437,7 @@ func TestManualPlayerSelectionOnPrivateBus(t *testing.T) {
 	// The manual player disappears: the automatic rule takes over, but the
 	// stored key survives.
 	mpd.conn.Close()
-	waitForState(t, client, State{Text: "Studio Gek • anime amvs", Visible: true})
+	waitForState(t, client, State{Text: "Studio Gek • anime amvs", Title: "anime amvs", Visible: true})
 	if client.Preferred() != "mpd" {
 		t.Fatalf("Preferred() = %q after the player left, want mpd", client.Preferred())
 	}
@@ -448,7 +448,7 @@ func TestManualPlayerSelectionOnPrivateBus(t *testing.T) {
 	restarted.mu.Lock()
 	restarted.identity = "mpd"
 	restarted.mu.Unlock()
-	waitForState(t, client, State{Text: "kensuke ushio • Bomb", Visible: true})
+	waitForState(t, client, State{Text: "kensuke ushio • Bomb", Title: "Bomb", Visible: true})
 }
 
 func TestControlsWithoutPlayerReturnErrNoPlayer(t *testing.T) {

@@ -40,9 +40,11 @@ var ErrNoPlayer = errors.New("mpris: no selected player")
 // human-readable Identity used by the picker.
 const rootInterface = "org.mpris.MediaPlayer2"
 
-// State is the displayed media label.
+// State is the displayed media label. Text is the full `artist • title` form;
+// Title is the compact title-only form, empty when the track has no title.
 type State struct {
 	Text    string
+	Title   string
 	Paused  bool
 	Visible bool
 }
@@ -452,8 +454,10 @@ func (c *Client) publish() {
 	hasCard := false
 	if selected, ok := choosePlayer(players, preferred); ok {
 		if text, ok := Format(selected.artists, selected.title); ok {
+			title, _ := FormatTitle(selected.title)
 			next = State{
 				Text:    capRunes(text, maxMediaRunes),
+				Title:   title,
 				Paused:  selected.status == statusPaused,
 				Visible: true,
 			}

@@ -24,6 +24,17 @@ func Format(artists []string, title string) (string, bool) {
 	}
 }
 
+// FormatTitle renders the compact media label: the track title alone, capped to
+// the owner's 55 runes. A track without a title has no compact form, so the bar
+// keeps the full label instead.
+func FormatTitle(title string) (string, bool) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return "", false
+	}
+	return capRunes(title, maxMediaRunes), true
+}
+
 // capRunes limits s to max runes, replacing the last rune with an ellipsis when
 // it had to cut. It operates on runes so a multi-byte character is never split.
 func capRunes(s string, max int) string {
