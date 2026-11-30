@@ -369,13 +369,18 @@ func (m *Manager) Sweep(now time.Time) bool {
 			changed = true
 			continue
 		}
-		if !toast.Closing && !toast.Hovered && !toast.ExpiresAt.IsZero() && !now.Before(toast.ExpiresAt) {
-			m.closeLocked(toast, now, ReasonExpired)
-			changed = true
-		}
 		kept = append(kept, toast)
 	}
 	m.toasts = kept
+	// Expire oldest-first so the newest expired toast ends on top of history.
+	for index := len(m.toasts) - 1; index >= 0; index-- {
+		toast := m.toasts[index]
+		if toast.Closing || toast.Hovered || toast.ExpiresAt.IsZero() || now.Before(toast.ExpiresAt) {
+			continue
+		}
+		m.closeLocked(toast, now, ReasonExpired)
+		changed = true
+	}
 	m.scheduleLocked(now)
 	return changed
 }

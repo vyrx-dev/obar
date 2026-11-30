@@ -669,3 +669,19 @@ func TestHistoryEntriesKeepOrderAndIDs(t *testing.T) {
 		t.Fatal("restored id could be restored twice")
 	}
 }
+
+func TestSweepHistoryKeepsNewestFirst(t *testing.T) {
+	manager, clock := newTestManager()
+	first := testContent(-1)
+	first.Summary = "first"
+	second := testContent(-1)
+	second.Summary = "second"
+	manager.Add(0, first, clock.Now())
+	manager.Add(0, second, clock.Now())
+	clock.now = clock.now.Add(theme.NotifyDefaultTimeout)
+	manager.Sweep(clock.Now())
+	entries := manager.HistoryEntries()
+	if len(entries) != 2 || entries[0].Summary != "second" || entries[1].Summary != "first" {
+		t.Fatalf("history order = %+v", entries)
+	}
+}
