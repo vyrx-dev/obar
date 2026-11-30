@@ -8,6 +8,10 @@ package wl
 #cgo pkg-config: xkbcommon
 #include <stdlib.h>
 #include <xkbcommon/xkbcommon.h>
+
+static int obar_ctrl_active(struct xkb_state *state) {
+	return xkb_state_mod_name_is_active(state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_DEPRESSED);
+}
 */
 import "C"
 
@@ -24,6 +28,9 @@ import (
 type KeyEvent struct {
 	Key  uint32
 	Rune rune
+	// Ctrl reports whether a Control key is held. Shortcuts use it so a plain
+	// C or S stays inert.
+	Ctrl bool
 }
 
 type xkbState struct {
@@ -75,6 +82,18 @@ func (s *xkbState) updateModifiers(depressed, latched, locked uint32) {
 	C.xkb_state_update_mask(s.state,
 		C.xkb_mod_mask_t(depressed), C.xkb_mod_mask_t(latched), C.xkb_mod_mask_t(locked),
 		0, 0, 0)
+}
+
+// ctrlActive reports whether the layout's Control modifier is held. It is the
+// fallback for shortcuts when the compositor's keymap is unavailable and the
+// raw Control keycode tracking has not seen the press.
+func (s *xkbState) ctrlActive() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == nil {
+		return false
+	}
+	return C.obar_ctrl_active(s.state) == 1
 }
 
 // runeFor returns the UTF-8 text for one evdev keycode, or 0 for a special key.

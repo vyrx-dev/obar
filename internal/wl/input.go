@@ -17,6 +17,10 @@ const (
 	KeyEscape    uint32 = 1
 	KeyBackspace uint32 = 14
 	KeyEnter     uint32 = 28
+	KeyLeftCtrl  uint32 = 29
+	KeyS         uint32 = 31
+	KeyC         uint32 = 46
+	KeyRightCtrl uint32 = 97
 	KeyPageUp    uint32 = 104
 	KeyLeft      uint32 = 105
 	KeyRight     uint32 = 106
@@ -335,6 +339,9 @@ type KeyboardRouter struct {
 	focused  *client.Surface
 	handlers map[*client.Surface]KeyHandler
 	xkb      *xkbState
+	// ctrlDown tracks the raw Control keycodes so Ctrl+C and Ctrl+S still work
+	// when the compositor's keymap could not be loaded.
+	ctrlDown bool
 }
 
 func NewKeyboard(c *Client) (*KeyboardRouter, error) {
@@ -363,6 +370,7 @@ func NewKeyboard(c *Client) (*KeyboardRouter, error) {
 	keyboard.SetEnterHandler(func(e client.KeyboardEnterEvent) {
 		r.mu.Lock()
 		r.focused = e.Surface
+		r.ctrlDown = false
 		r.mu.Unlock()
 	})
 	keyboard.SetLeaveHandler(func(e client.KeyboardLeaveEvent) {
@@ -370,13 +378,19 @@ func NewKeyboard(c *Client) (*KeyboardRouter, error) {
 		if r.focused == e.Surface {
 			r.focused = nil
 		}
+		r.ctrlDown = false
 		r.mu.Unlock()
 	})
 	keyboard.SetKeyHandler(func(e client.KeyboardKeyEvent) {
+		r.mu.Lock()
+		if e.Key == KeyLeftCtrl || e.Key == KeyRightCtrl {
+			r.ctrlDown = e.State == 1
+		}
+		ctrl := r.ctrlDown
 		if e.State != 1 {
+			r.mu.Unlock()
 			return
 		}
-		r.mu.Lock()
 		focused := r.focused
 		var handler KeyHandler
 		if focused != nil {
@@ -384,7 +398,13 @@ func NewKeyboard(c *Client) (*KeyboardRouter, error) {
 		}
 		r.mu.Unlock()
 		if handler != nil {
-			handler(KeyEvent{Key: e.Key, Rune: r.xkb.runeFor(e.Key)})
+			var runeValue rune
+			ctrlActive := false
+			if r.xkb != nil {
+				runeValue = r.xkb.runeFor(e.Key)
+				ctrlActive = r.xkb.ctrlActive()
+			}
+			handler(KeyEvent{Key: e.Key, Rune: runeValue, Ctrl: ctrl || ctrlActive})
 		}
 	})
 	return r, nil

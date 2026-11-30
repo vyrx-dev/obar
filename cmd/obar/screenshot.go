@@ -123,7 +123,10 @@ func runScreenshotCommand(mode screenshotMode, stdout, stderr io.Writer) int {
 		if canceled {
 			return 0
 		}
-		fmt.Fprintln(stdout, path)
+		// Ctrl+C copies without writing a file, so there is no path to print.
+		if path != "" {
+			fmt.Fprintln(stdout, path)
+		}
 		return 0
 	}
 }

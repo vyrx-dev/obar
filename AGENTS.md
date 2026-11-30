@@ -531,23 +531,34 @@ dimmed frozen-frame renderer. `cmd/obar/screenshot.go` is the CLI and
 `cmd/obar/screenshot_region.go` is the overlay. niri 26.04 exposes only
 wlr-screencopy.
 
-The region overlay is layer overlay, exclusive zone -1, keyboard exclusive,
-full output, with a fully covered input region so no click leaks to the window
-underneath. It dims the frozen frame to 42 %, keeps the live selection at full
-brightness and draws a 1-logical-px `#d0d0d0` edge. Release confirms, Enter
-confirms once a selection exists, Escape, a second mouse button or a lost grab
-cancels, and a drag under 2 logical pixels cancels. The crop maps logical
-selection coordinates onto the real captured size, so HiDPI is not assumed to
-be 1:1. The surface and both buffers are freed on close and the exclusive
-keyboard grab is dropped before the surface is destroyed. No timer, no frame
-loop and no toolbar.
+The region overlay is layer overlay, exclusive zone -1, full output, with a
+fully covered input region so no click leaks to the window underneath. Its
+keyboard mode starts as none and requests exclusive only after the first frame,
+dropping to none and back on every `wl_keyboard.leave`, the same retake the
+menus use; otherwise another surface can take focus and Escape stops working.
+It dims the frozen frame to 42 %, keeps the live selection at full brightness
+and draws a 1-logical-px `#d0d0d0` edge. Release keeps a large enough
+selection, a small badge near its top-left shows `W × H` and
+`enter save/copy · ctrl+c copy · ctrl+s save · esc cancel` (or
+`drag to select · esc cancel` before a drag), Enter saves and copies, Ctrl+C
+copies only, Ctrl+S saves only, and Escape, a second mouse button, a lost grab
+or a drag under 2 logical pixels cancels. The crop maps logical selection
+coordinates onto the real captured size, so HiDPI is not assumed to be 1:1.
+The overlay and its keyboard grab are released before the save or clipboard
+child runs, and both buffers are freed on close. No timer, no frame loop and no
+toolbar.
 
 Live 2026-11-30, `--screenshot output` from the `feature/screenshot` worktree
 with a PATH shim recording `wl-copy` instead of running it: the saved PNG was
 `/tmp/opencode/shot-test/Screenshots/screenshot-2026-11-30-15-31-27.png`,
 1,155,848 B, 1920x1080 RGB, and the shim's stdin was byte-identical. The region
-overlay is unit-tested but was not clicked live because the owner was using the
-machine; do not claim a live region result. The next stage is the annotate
+overlay was opened once on HDMI-A-1 on 2026-11-30: it received keyboard enter,
+then a `wl_keyboard.leave` a couple of seconds later, after which Escape and
+Enter were dropped, matching the owner's freeze. The fix requests exclusive
+focus after the first frame and retakes it on every leave, but the corrected
+build has not been opened live because the owner is working on HDMI-A-1; do not
+claim a live region result and leave the eDP-1 check to the owner. The next
+stage is the annotate
 toolbar from the original Noctalia port scope: move, brush, highlighter, line,
 arrow, rect, circle, text, numbering, blur, eraser, crop and undo, using
 `internal/render` plus new stroked shapes. Noctalia's `src/capture/` is C++23,

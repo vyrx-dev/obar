@@ -91,14 +91,29 @@ func CropBounds(selection Rect, logicalWidth, logicalHeight int32, imageWidth, i
 type RegionState int
 
 const (
-	// RegionSelecting means the overlay is visible and waiting for a drag.
+	// RegionSelecting means the overlay is visible and waiting for a drag or a
+	// confirm key.
 	RegionSelecting RegionState = iota
-	// RegionConfirmed means a large enough selection was released or Enter was
-	// pressed.
+	// RegionConfirmed means a save/copy action ran on a large enough selection.
 	RegionConfirmed
 	// RegionCanceled means Escape, a second button, a lost grab or a too-small
 	// drag ended the selection.
 	RegionCanceled
+)
+
+// RegionAction is what the overlay should do with the selected rectangle.
+type RegionAction int
+
+const (
+	RegionActionNone RegionAction = iota
+	// RegionActionCancel closes the overlay without saving or copying.
+	RegionActionCancel
+	// RegionActionSave writes the crop to the screenshots directory.
+	RegionActionSave
+	// RegionActionCopy sends the crop to the clipboard only.
+	RegionActionCopy
+	// RegionActionSaveAndCopy writes the crop and sends it to the clipboard.
+	RegionActionSaveAndCopy
 )
 
 // RegionGesture tracks one region selection in logical coordinates.
@@ -111,6 +126,7 @@ type RegionGesture struct {
 	currentX      int32
 	currentY      int32
 	state         RegionState
+	action        RegionAction
 }
 
 // NewRegionGesture starts a selection over an output of the given logical size.
@@ -121,6 +137,9 @@ func NewRegionGesture(logicalWidth, logicalHeight int32) *RegionGesture {
 // State reports the current outcome.
 func (g *RegionGesture) State() RegionState { return g.state }
 
+// Action reports the save/copy action chosen for a confirmed selection.
+func (g *RegionGesture) Action() RegionAction { return g.action }
+
 // Dragging reports whether a button is currently held.
 func (g *RegionGesture) Dragging() bool { return g.dragging }
 
@@ -128,6 +147,10 @@ func (g *RegionGesture) Dragging() bool { return g.dragging }
 func (g *RegionGesture) Selection() Rect {
 	return NormalizeSelection(g.startX, g.startY, g.currentX, g.currentY, g.logicalWidth, g.logicalHeight)
 }
+
+// HasSelection reports whether the current rectangle is large enough to save
+// or copy.
+func (g *RegionGesture) HasSelection() bool { return !g.Selection().TooSmall() }
 
 // Press starts a drag at a logical position. Presses after a decision are
 // ignored.
@@ -148,7 +171,8 @@ func (g *RegionGesture) Motion(x, y int32) {
 	g.currentX, g.currentY = x, y
 }
 
-// Release confirms a large enough drag and cancels a smaller one.
+// Release ends a drag. A large enough rectangle stays selected so Enter,
+// Ctrl+C or Ctrl+S can act on it; a smaller one is a click and cancels.
 func (g *RegionGesture) Release(x, y int32) {
 	if !g.dragging || g.state != RegionSelecting {
 		return
@@ -157,9 +181,27 @@ func (g *RegionGesture) Release(x, y int32) {
 	g.dragging = false
 	if g.Selection().TooSmall() {
 		g.state = RegionCanceled
-		return
 	}
+}
+
+// Activate applies a key or shortcut. Cancel always ends the selection; the
+// save and copy actions need a large enough rectangle, so a stray key on the
+// empty overlay cannot save a 1x1 image.
+func (g *RegionGesture) Activate(action RegionAction) bool {
+	if g.state != RegionSelecting || action == RegionActionNone {
+		return false
+	}
+	if action == RegionActionCancel {
+		g.Cancel()
+		return true
+	}
+	if g.Selection().TooSmall() {
+		return false
+	}
+	g.dragging = false
+	g.action = action
 	g.state = RegionConfirmed
+	return true
 }
 
 // Cancel ends the selection without saving. Escape, a second mouse button and
@@ -170,17 +212,4 @@ func (g *RegionGesture) Cancel() {
 	}
 	g.dragging = false
 	g.state = RegionCanceled
-}
-
-// ConfirmByKey accepts Enter once a large enough area is selected, so a stray
-// Enter on the empty overlay cannot save a 1x1 image.
-func (g *RegionGesture) ConfirmByKey() {
-	if g.state != RegionSelecting {
-		return
-	}
-	if g.Selection().TooSmall() {
-		return
-	}
-	g.dragging = false
-	g.state = RegionConfirmed
 }

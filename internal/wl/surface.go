@@ -513,6 +513,15 @@ func (b *LayerSurface) Reanchor(anchor uint32) {
 	b.paintLocked()
 }
 
+// Presented reports whether the surface has painted at least once and is
+// currently mapped. The screenshot overlay requests exclusive keyboard focus
+// only after this is true, the same post-Show order the menus use.
+func (b *LayerSurface) Presented() bool {
+	b.client.WlLock()
+	defer b.client.WlUnlock()
+	return b.presented && b.configured && !b.hidden
+}
+
 // SetKeyboardInteractivity changes the layer-surface keyboard mode and commits
 // that state. The bar uses exclusive focus only while a drag is active, so
 // Escape can cancel, then returns to none.

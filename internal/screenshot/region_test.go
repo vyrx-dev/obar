@@ -69,7 +69,7 @@ func TestCropBoundsClampsAndRejectsEmpty(t *testing.T) {
 	}
 }
 
-func TestRegionGestureConfirmsOnRelease(t *testing.T) {
+func TestRegionGestureReleaseKeepsTheSelection(t *testing.T) {
 	gesture := NewRegionGesture(100, 100)
 	gesture.Press(10, 20)
 	gesture.Motion(30, 50)
@@ -77,11 +77,20 @@ func TestRegionGestureConfirmsOnRelease(t *testing.T) {
 		t.Fatal("not dragging after press and motion")
 	}
 	gesture.Release(40, 60)
-	if gesture.State() != RegionConfirmed {
-		t.Fatalf("state = %v, want confirmed", gesture.State())
+	if gesture.State() != RegionSelecting {
+		t.Fatalf("state = %v, want selecting after release", gesture.State())
+	}
+	if gesture.Dragging() {
+		t.Fatal("still dragging after release")
 	}
 	if got := gesture.Selection(); got != (Rect{10, 20, 30, 40}) {
 		t.Errorf("selection = %+v", got)
+	}
+	if !gesture.Activate(RegionActionSave) {
+		t.Fatal("save was not accepted after release")
+	}
+	if gesture.State() != RegionConfirmed || gesture.Action() != RegionActionSave {
+		t.Errorf("state/action = %v/%v", gesture.State(), gesture.Action())
 	}
 }
 
@@ -109,17 +118,38 @@ func TestRegionGestureEscapeCancels(t *testing.T) {
 	}
 }
 
-func TestRegionGestureEnterNeedsASelection(t *testing.T) {
+func TestRegionGestureActivateNeedsASelection(t *testing.T) {
 	gesture := NewRegionGesture(100, 100)
-	gesture.ConfirmByKey()
+	for _, action := range []RegionAction{RegionActionSave, RegionActionCopy, RegionActionSaveAndCopy} {
+		if gesture.Activate(action) {
+			t.Errorf("action %v was accepted with no selection", action)
+		}
+	}
 	if gesture.State() != RegionSelecting {
-		t.Errorf("empty Enter confirmed: %v", gesture.State())
+		t.Errorf("empty action left state = %v", gesture.State())
 	}
 	gesture.Press(5, 5)
 	gesture.Motion(40, 40)
-	gesture.ConfirmByKey()
-	if gesture.State() != RegionConfirmed {
-		t.Errorf("Enter after a drag = %v, want confirmed", gesture.State())
+	for _, action := range []RegionAction{RegionActionSave, RegionActionCopy, RegionActionSaveAndCopy} {
+		gesture.state = RegionSelecting
+		gesture.action = RegionActionNone
+		if !gesture.Activate(action) {
+			t.Errorf("action %v was rejected after a drag", action)
+			continue
+		}
+		if gesture.State() != RegionConfirmed || gesture.Action() != action {
+			t.Errorf("state/action = %v/%v, want confirmed/%v", gesture.State(), gesture.Action(), action)
+		}
+	}
+}
+
+func TestRegionGestureEscapeWorksWithNoSelection(t *testing.T) {
+	gesture := NewRegionGesture(100, 100)
+	if !gesture.Activate(RegionActionCancel) {
+		t.Fatal("cancel was rejected with no selection")
+	}
+	if gesture.State() != RegionCanceled {
+		t.Errorf("state = %v, want canceled", gesture.State())
 	}
 }
 
