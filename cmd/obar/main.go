@@ -948,20 +948,10 @@ func main() {
 			delete(wallpaperMenus, bar)
 		}
 		if m != nil {
-			// The picker is not reused: destroying the surfaces here is what
-			// keeps a closed picker at zero buffers and zero preview memory.
-			m.Destroy()
-			// Drop results already queued for the closed generation.
-		drain:
-			for {
-				select {
-				case <-wallpaperThumbs:
-				case <-wallpaperScans:
-				default:
-					break drain
-				}
-			}
-			debug.FreeOSMemory()
+			// The picker is not reused. Close runs the slide-out and its
+			// settled hook destroys the surfaces afterwards, so the card is
+			// never cut off mid-transition.
+			m.Close()
 		}
 	}
 	// openWallpaperMenu opens one picker on the clicked output, resolves the
@@ -985,6 +975,26 @@ func main() {
 					}
 				})
 			m.SetMaxHeight(theme.MenuMaxCardHeight)
+			m.SetCloseSettled(func() {
+				// The picker is not reused: destroying the surfaces once the
+				// close animation has hidden the card keeps a closed picker at
+				// zero buffers and zero preview memory.
+				m.Destroy()
+				// Drop results already queued for the closed generation. A
+				// picker open again owns live results, so leave them alone.
+				if !wallpaperPickerOpen.Load() {
+				drain:
+					for {
+						select {
+						case <-wallpaperThumbs:
+						case <-wallpaperScans:
+						default:
+							break drain
+						}
+					}
+				}
+				debug.FreeOSMemory()
+			})
 			wallpaperMenus[b] = m
 		}
 		onApply := func(path string) {
