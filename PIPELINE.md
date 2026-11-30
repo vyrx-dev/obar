@@ -62,9 +62,10 @@ Order:
 5. Native in-shell notifications: implemented on `feature/notifications`
    (2026-11-30, PR #66, decision 0015); one godbus daemon owns
    `org.freedesktop.Notifications`, waits for a free name instead of fighting,
-   and draws one lazy strip per output (three visible toasts, one deadline
-   timer, actions/icons/urgency, no history or inline reply in v1). The live
-   check remains. mako stays only as an interim fallback
+   and draws one lazy strip per output (three visible toasts, content-measured
+   width, history and DND commands, one deadline timer, actions/icons/urgency,
+   no inline reply). Live-checked 2026-11-30 with the screenshot
+   `/tmp/opencode/notify-redesign.png`; no merge yet. mako stays only as an interim fallback
    (`services.mako.enable=false`, ~20-30 MB); never swaync/fnott.
 6. Native screenshot (`obar --screenshot`): capture (`output`, `all`) and
    region selection are implemented on `feature/screenshot` (2026-11-30); the

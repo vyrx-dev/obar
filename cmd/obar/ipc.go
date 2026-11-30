@@ -31,10 +31,12 @@ const (
 	ipcKindWallpaper = "wallpaper"
 	ipcKindMenu      = "menu"
 	ipcKindBar       = "bar"
+	ipcKindNotify    = "notify"
 
 	ipcWallpaperVerb = "wallpaper"
 	ipcMenuVerb      = "menu"
 	ipcBarVerb       = "bar"
+	ipcNotifyVerb    = "notify"
 	// ipcReplyTimeout covers an open or a rejected request. A change scans the
 	// directory and restarts swaybg, so it gets the longer budget.
 	ipcReplyTimeout  = 2 * time.Second
@@ -171,6 +173,34 @@ func parseIPCRequest(line string) (ipcRequest, string) {
 			return ipcRequest{}, fmt.Sprintf("error unknown menu %q (want %s)", fields[1], strings.Join(menuNames(), ", "))
 		}
 		return ipcRequest{kind: ipcKindMenu, verb: name, reply: make(chan string, 1)}, ""
+	case ipcNotifyVerb:
+		if len(fields) < 2 {
+			return ipcRequest{}, "error notify needs dismiss-all, restore or dnd"
+		}
+		command := strings.ToLower(fields[1])
+		switch command {
+		case "dismiss-all", "restore":
+			if len(fields) > 2 {
+				return ipcRequest{}, "error too many arguments"
+			}
+			return ipcRequest{kind: ipcKindNotify, verb: command, reply: make(chan string, 1)}, ""
+		case "dnd":
+			if len(fields) > 3 {
+				return ipcRequest{}, "error too many arguments"
+			}
+			action := ""
+			if len(fields) == 3 {
+				action = strings.ToLower(fields[2])
+			}
+			switch action {
+			case "", "toggle", "on", "off":
+				return ipcRequest{kind: ipcKindNotify, verb: command, arg: action, reply: make(chan string, 1)}, ""
+			default:
+				return ipcRequest{}, fmt.Sprintf("error unknown dnd command %q (want toggle, on or off)", fields[2])
+			}
+		default:
+			return ipcRequest{}, fmt.Sprintf("error unknown notify command %q (want dismiss-all, restore or dnd)", fields[1])
+		}
 	case ipcBarVerb:
 		if len(fields) > 2 {
 			return ipcRequest{}, "error too many arguments"
@@ -419,6 +449,31 @@ func barIPCCommand(action string) string {
 		action = "toggle"
 	}
 	return ipcBarVerb + " " + action
+}
+
+// notifyIPCCommand builds the line for one notification command. A bare dnd
+// asks for the current state, which is what `--notify dnd` prints.
+func notifyIPCCommand(command, arg string) string {
+	if arg != "" {
+		return ipcNotifyVerb + " " + command + " " + arg
+	}
+	return ipcNotifyVerb + " " + command
+}
+
+// runNotifyCommand is the CLI branch for the notification commands. A bare
+// `dnd` prints only on|off; every other command prints the bar's ack line.
+func runNotifyCommand(path, command, arg string, stdout, stderr io.Writer) int {
+	ack, err := sendIPCCommand(path, notifyIPCCommand(command, arg), ipcReplyTimeout)
+	if err != nil {
+		fmt.Fprintf(stderr, "obar: notify: %v\n", err)
+		return 1
+	}
+	if command == "dnd" && arg == "" {
+		fmt.Fprintln(stdout, strings.TrimPrefix(ack, "ok "))
+		return 0
+	}
+	fmt.Fprintln(stdout, ack)
+	return 0
 }
 
 // runMenuCommand is the CLI branch for `--menu <name>`: the ack goes to

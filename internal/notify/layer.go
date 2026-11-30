@@ -23,6 +23,7 @@ type strip struct {
 
 	hoverID     atomic.Uint32
 	hoverAction atomic.Value
+	width       int32
 	height      int32
 	mapped      bool
 }
@@ -40,30 +41,24 @@ func NewStrip(client *wl.Client, pointer *wl.PointerRouter, onEvent func(Event),
 		return nil, fmt.Errorf("output %q has no geometry", info.DisplayName)
 	}
 
-	anchor := uint32(wl.AnchorRight)
-	marginTop := int32(0)
-	marginBottom := int32(0)
-	if placement.Position == theme.BarTop {
-		anchor |= wl.AnchorBottom
-		marginBottom = theme.NotifyEdgeInset - theme.NotifyTravel
-	} else {
-		anchor |= wl.AnchorTop
-		marginTop = theme.NotifyEdgeInset - theme.NotifyTravel
-	}
+	width, anchor, marginTop, marginBottom, marginRight := stripGeometry(placement.Position)
 	height := state.Height
 	if height < 1 {
 		height = 1
+	}
+	if state.Width > 0 {
+		width = state.Width
 	}
 
 	surface, err := wl.NewLayerSurface(client, wl.SurfaceOptions{
 		Output:        output,
 		Namespace:     "obar-notify",
 		Anchor:        anchor,
-		Width:         theme.NotifyWidth,
+		Width:         width,
 		Height:        height,
 		MarginTop:     marginTop,
 		MarginBottom:  marginBottom,
-		MarginRight:   theme.NotifyEdgeInset,
+		MarginRight:   marginRight,
 		ExclusiveZone: -1,
 		Layer:         wl.LayerOverlay,
 		Keyboard:      wl.KeyboardNone,
@@ -81,6 +76,7 @@ func NewStrip(client *wl.Client, pointer *wl.PointerRouter, onEvent func(Event),
 		pointer: pointer,
 		output:  output,
 		onEvent: onEvent,
+		width:   width,
 		height:  height,
 	}
 	notificationStrip.state.Store(state)
@@ -149,17 +145,17 @@ func (s *strip) Configure(state *StripState) {
 	if height < 1 {
 		height = 1
 	}
-	if height != s.height {
-		if err := s.surface.SetSize(theme.NotifyWidth, height); err != nil {
+	width := state.Width
+	if width < 1 {
+		width = s.width
+	}
+	if height != s.height || width != s.width {
+		if err := s.surface.SetSize(width, height); err != nil {
 			return
 		}
-		s.height = height
+		s.width, s.height = width, height
 	}
-	rects := make([]wl.InputRect, 0, len(state.Toasts))
-	for _, toast := range state.Toasts {
-		rects = append(rects, wl.InputRect{X: 0, Y: toast.Y, Width: theme.NotifyWidth, Height: toast.H})
-	}
-	s.surface.SetInputRects(rects)
+	s.surface.SetInputRects(settledInputRects(state))
 	if s.mapped {
 		s.surface.Invalidate()
 		return
@@ -176,14 +172,6 @@ func (s *strip) Repaint() {
 	}
 }
 
-// Hide unmaps the strip and frees its buffers.
-func (s *strip) Hide() {
-	if !s.destroyed.Load() {
-		s.surface.Hide()
-		s.mapped = false
-	}
-}
-
 // Destroy tears the strip down and forgets its pointer handlers.
 func (s *strip) Destroy() {
 	if s.destroyed.Swap(true) {
@@ -196,7 +184,7 @@ func (s *strip) Destroy() {
 }
 
 // DrawSize reports the logical surface size, used by tests.
-func (s *strip) DrawSize() (int32, int32) { return theme.NotifyWidth, s.height }
+func (s *strip) DrawSize() (int32, int32) { return s.width, s.height }
 
 // stateForTest exposes the last configured state to a same-package test.
 func (s *strip) stateForTest() *StripState { return s.state.Load() }

@@ -1,6 +1,8 @@
 package notify
 
 import (
+	"fmt"
+	"image"
 	"testing"
 	"time"
 
@@ -286,5 +288,207 @@ func TestCloseNotificationRacingExpiryEmitsOnce(t *testing.T) {
 	signals := manager.TakeSignals()
 	if len(signals) != 1 || signals[0].Reason != ReasonExpired {
 		t.Fatalf("signals = %+v", signals)
+	}
+}
+
+func TestDismissAllKeepsHistoryNewestFirst(t *testing.T) {
+	manager, clock := newTestManager()
+	for index := 1; index <= 4; index++ {
+		content := testContent(0)
+		content.Summary = fmt.Sprintf("toast %d", index)
+		manager.Add(0, content, clock.Now())
+	}
+	if got := manager.DismissAll(); got != 4 {
+		t.Fatalf("dismissed = %d", got)
+	}
+	signals := manager.TakeSignals()
+	if len(signals) != 4 {
+		t.Fatalf("signals = %+v", signals)
+	}
+	for _, signal := range signals {
+		if signal.Reason != ReasonDismissed {
+			t.Fatalf("reason = %d", signal.Reason)
+		}
+	}
+	if manager.History() != 4 {
+		t.Fatalf("history = %d", manager.History())
+	}
+	clock.now = clock.now.Add(theme.NotifyCloseDuration)
+	manager.Sweep(clock.Now())
+	if manager.Total() != 0 {
+		t.Fatalf("toasts left = %d", manager.Total())
+	}
+	id, ok := manager.Restore()
+	if !ok || id == 0 {
+		t.Fatal("restore failed")
+	}
+	visible := manager.Display()
+	if len(visible) != 1 || visible[0].Summary != "toast 4" {
+		t.Fatalf("restored = %+v", visible)
+	}
+}
+
+func TestRestoreEmptyAndHistoryOrder(t *testing.T) {
+	manager, clock := newTestManager()
+	if _, ok := manager.Restore(); ok {
+		t.Fatal("restored from empty history")
+	}
+	first := testContent(0)
+	first.Summary = "first"
+	manager.Add(0, first, clock.Now())
+	second := testContent(0)
+	second.Summary = "second"
+	manager.Add(0, second, clock.Now())
+	manager.DismissAll()
+	if _, ok := manager.Restore(); !ok {
+		t.Fatal("restore failed")
+	}
+	if summary := manager.Display()[0].Summary; summary != "second" {
+		t.Fatalf("restored %q, want second", summary)
+	}
+}
+
+func TestHistoryDedupesConsecutiveDuplicates(t *testing.T) {
+	manager, clock := newTestManager()
+	manager.Add(0, testContent(0), clock.Now())
+	manager.Add(0, testContent(0), clock.Now())
+	manager.DismissAll()
+	if manager.History() != 1 {
+		t.Fatalf("history = %d", manager.History())
+	}
+}
+
+func TestHistoryLimitIsTen(t *testing.T) {
+	manager, clock := newTestManager()
+	for index := 1; index <= 12; index++ {
+		content := testContent(0)
+		content.Summary = fmt.Sprintf("toast %d", index)
+		manager.Add(0, content, clock.Now())
+	}
+	manager.DismissAll()
+	if got := manager.History(); got != theme.NotifyHistoryLimit {
+		t.Fatalf("history = %d", got)
+	}
+	if _, ok := manager.Restore(); !ok {
+		t.Fatal("restore failed")
+	}
+	if summary := manager.Display()[0].Summary; summary != "toast 12" {
+		t.Fatalf("restored %q", summary)
+	}
+}
+
+func TestDNDSuppressesAndKeepsHistory(t *testing.T) {
+	manager, clock := newTestManager()
+	manager.SetDND(true)
+	id := manager.Add(0, testContent(0), clock.Now())
+	if id == 0 {
+		t.Fatal("suppressed notification got no id")
+	}
+	if manager.Total() != 0 || len(manager.Display()) != 0 {
+		t.Fatal("DND drew a new toast")
+	}
+	if manager.History() != 1 {
+		t.Fatalf("history = %d", manager.History())
+	}
+	signals := manager.TakeSignals()
+	if len(signals) != 1 || signals[0].Reason != ReasonUndefined {
+		t.Fatalf("signals = %+v", signals)
+	}
+	manager.SetDND(false)
+	if id, ok := manager.Restore(); !ok || id == 0 {
+		t.Fatal("restore after DND failed")
+	}
+}
+
+func TestDNDReplaceStillUpdatesVisibleToast(t *testing.T) {
+	manager, clock := newTestManager()
+	id := manager.Add(0, testContent(0), clock.Now())
+	manager.SetDND(true)
+	replacement := testContent(0)
+	replacement.Summary = "updated"
+	if got := manager.Add(id, replacement, clock.Now()); got != id {
+		t.Fatalf("replace id = %d", got)
+	}
+	if manager.Total() != 1 || manager.Display()[0].Summary != "updated" {
+		t.Fatalf("display = %+v", manager.Display())
+	}
+}
+
+func TestRestoreBypassesDND(t *testing.T) {
+	manager, clock := newTestManager()
+	manager.Add(0, testContent(0), clock.Now())
+	manager.DismissAll()
+	clock.now = clock.now.Add(theme.NotifyCloseDuration)
+	manager.Sweep(clock.Now())
+	manager.SetDND(true)
+	if _, ok := manager.Restore(); !ok {
+		t.Fatal("explicit restore was suppressed by DND")
+	}
+	visible := manager.Display()
+	if len(visible) != 1 || visible[0].Closing {
+		t.Fatal("restored toast not shown under DND")
+	}
+}
+
+func TestTransientNotInHistory(t *testing.T) {
+	manager, clock := newTestManager()
+	content := testContent(0)
+	content.Transient = true
+	id := manager.Add(0, content, clock.Now())
+	manager.Dismiss(id, ReasonDismissed)
+	if manager.History() != 0 {
+		t.Fatalf("transient entered history")
+	}
+}
+
+func TestExpiryEntersHistory(t *testing.T) {
+	manager, clock := newTestManager()
+	manager.Add(0, testContent(-1), clock.Now())
+	clock.now = clock.now.Add(theme.NotifyDefaultTimeout)
+	manager.Sweep(clock.Now())
+	if manager.History() != 1 {
+		t.Fatalf("history = %d", manager.History())
+	}
+}
+
+func TestSetImageMatchesGenerationAndReflows(t *testing.T) {
+	manager, clock := newTestManager()
+	content := testContent(0)
+	content.HasImage = true
+	id, created, shown := manager.AddWithStamp(0, content, clock.Now())
+	if !shown {
+		t.Fatal("toast not shown")
+	}
+	if manager.SetImage(id, created.Add(time.Second), nil) {
+		t.Fatal("image attached to the wrong generation")
+	}
+	image := &image.NRGBA{}
+	if !manager.SetImage(id, created, image) {
+		t.Fatal("image did not attach")
+	}
+	visible := manager.Display()[0]
+	if visible.Image == nil {
+		t.Fatalf("toast image = %+v", visible)
+	}
+	if !manager.SetImage(id, created, nil) {
+		t.Fatal("failed decode did not clear the column")
+	}
+	if manager.Display()[0].HasImage {
+		t.Fatal("failed decode kept the image column")
+	}
+}
+
+func TestNameLostClearsToastsHistoryAndSignals(t *testing.T) {
+	manager, clock := newTestManager()
+	manager.SetDND(true)
+	manager.SetDND(false)
+	manager.Add(0, testContent(0), clock.Now())
+	manager.DismissAll()
+	if manager.History() == 0 || len(manager.TakeSignals()) == 0 {
+		t.Fatal("setup did not queue history and signals")
+	}
+	manager.NameLost()
+	if manager.Total() != 0 || manager.History() != 0 || len(manager.TakeSignals()) != 0 {
+		t.Fatal("name loss kept model state")
 	}
 }

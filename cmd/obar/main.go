@@ -281,6 +281,7 @@ func main() {
 	wall := registerWallpaperFlags(flag.CommandLine)
 	menuCommand := registerMenuFlags(flag.CommandLine)
 	barCommand := registerBarFlags(flag.CommandLine)
+	notifyCommand := registerNotifyFlags(flag.CommandLine)
 	screenshotFlag := flag.String("screenshot", "", "capture a screenshot and exit: output, all, region or annotate")
 	flag.Usage = writeUsage
 	os.Args = normalizeScreenshotArgs(os.Args)
@@ -289,7 +290,7 @@ func main() {
 		fmt.Println("obar", version)
 		return
 	}
-	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set); conflict != "" {
+	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set, notifyCommand.set); conflict != "" {
 		fmt.Fprintf(os.Stderr, "obar: %s\n", conflict)
 		os.Exit(2)
 	}
@@ -331,6 +332,23 @@ func main() {
 			os.Exit(1)
 		}
 		os.Exit(runBarCommand(path, action, os.Stdout, os.Stderr))
+	}
+	if notifyCommand.set {
+		command, arg, list, err := notifyCommandFromArgs(notifyCommand, flag.Args())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "obar: notify: %v\n", err)
+			os.Exit(1)
+		}
+		if list {
+			printNotifyCommands(os.Stdout)
+			return
+		}
+		path, err := commandSocketPath()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "obar: notify: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(runNotifyCommand(path, command, arg, os.Stdout, os.Stderr))
 	}
 	if wall.set {
 		verb, arg, err := wallpaperCommandFromArgs(wall, flag.Args())
@@ -808,6 +826,7 @@ func main() {
 	var wallpaperThumbFailureOnce sync.Once
 	wallpaperApplyGate := newWallpaperApplyGate()
 	var wallpaperCommandBusy atomic.Bool
+	var notifyCommandBusy atomic.Bool
 	type aiUsageResult struct {
 		report aiusage.Report
 		err    error
@@ -2386,6 +2405,7 @@ func main() {
 		if barHidden {
 			b.SetVisible(false)
 		}
+		notifyServer.SetScale(notificationScale(bars))
 		syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 		return nil
 	}
@@ -2418,6 +2438,7 @@ func main() {
 		b.Destroy()
 		delete(bars, output)
 		notifyGroup.Remove(output)
+		notifyServer.SetScale(notificationScale(bars))
 		syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 	}
 	// startBrightness opens the sysfs watch after the first frame and forwards
@@ -3349,7 +3370,51 @@ func main() {
 			}
 		case name := <-profileSet:
 			currentProfile = name
+		case result := <-notifyServer.Images():
+			notifyManager.SetImage(result.ID, result.Created, result.Image)
+			syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 		case request := <-ipcCommands:
+			if request.kind == ipcKindNotify {
+				if !notifyCommandBusy.CompareAndSwap(false, true) {
+					request.reply <- "error busy"
+					continue
+				}
+				switch request.verb {
+				case "dismiss-all":
+					count := notifyManager.DismissAll()
+					syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+					request.reply <- fmt.Sprintf("ok dismissed %d", count)
+				case "restore":
+					id, ok := notifyManager.Restore()
+					syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+					if !ok {
+						request.reply <- "error history empty"
+					} else {
+						request.reply <- fmt.Sprintf("ok %d", id)
+					}
+				case "dnd":
+					var on bool
+					switch request.arg {
+					case "on":
+						on = true
+						notifyManager.SetDND(true)
+					case "off":
+						on = false
+						notifyManager.SetDND(false)
+					case "toggle":
+						on = notifyManager.ToggleDND()
+					default:
+						on = notifyManager.DND()
+					}
+					state := "off"
+					if on {
+						state = "on"
+					}
+					request.reply <- "ok " + state
+				}
+				notifyCommandBusy.Store(false)
+				continue
+			}
 			if request.kind == ipcKindMenu || request.kind == ipcKindBar {
 				if !interactionGate.begin() {
 					request.reply <- "error busy"

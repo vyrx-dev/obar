@@ -3,9 +3,11 @@ package notify
 import (
 	"context"
 	"fmt"
+	"image"
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -33,10 +35,15 @@ type Server struct {
 	cache   *iconCache
 	manager *Manager
 
-	conn      *dbus.Conn
-	signals   chan *dbus.Signal
-	done      chan struct{}
-	closeOnce sync.Once
+	conn        *dbus.Conn
+	signals     chan *dbus.Signal
+	images      chan ImageResult
+	imageSlot   chan struct{}
+	decodeMu    sync.Mutex
+	decodeImage func(any) *image.NRGBA
+	scale       atomic.Int32
+	done        chan struct{}
+	closeOnce   sync.Once
 
 	mu         sync.Mutex
 	uniqueName string
@@ -49,13 +56,16 @@ type Server struct {
 // NameOwnerChanged instead of queueing or fighting for the name.
 func NewServer(version string, post func(), icon IconResolver) *Server {
 	server := &Server{
-		version: version,
-		icon:    icon,
-		cache:   newIconCache(),
-		manager: NewManager(),
-		signals: make(chan *dbus.Signal, 32),
-		done:    make(chan struct{}),
+		version:   version,
+		icon:      icon,
+		cache:     newIconCache(),
+		manager:   NewManager(),
+		signals:   make(chan *dbus.Signal, 32),
+		images:    make(chan ImageResult, 8),
+		imageSlot: make(chan struct{}, 1),
+		done:      make(chan struct{}),
 	}
+	server.scale.Store(2)
 	server.manager.SetPost(post)
 	if err := server.connect(); err != nil {
 		server.logFailure(err.Error())
@@ -65,6 +75,45 @@ func NewServer(version string, post func(), icon IconResolver) *Server {
 
 // Manager exposes the model to the main loop.
 func (s *Server) Manager() *Manager { return s.manager }
+
+// Images delivers decoded images to the main loop, which attaches them to the
+// toast generation that requested them.
+func (s *Server) Images() <-chan ImageResult { return s.images }
+
+// decode runs the configured image-data decoder. Tests swap it for a slow
+// fixture to prove the Notify reply does not wait for the decode.
+func (s *Server) decode(data any) *image.NRGBA {
+	s.decodeMu.Lock()
+	decoder := s.decodeImage
+	s.decodeMu.Unlock()
+	if decoder == nil {
+		return decodeImageDataAt(data, s.sourceSize())
+	}
+	return decoder(data)
+}
+
+// SetScale records the largest live output scale so app icons and images are
+// decoded at 40*scale, not a fixed size. It is safe to call on every bar add,
+// remove or hot-plug.
+func (s *Server) SetScale(scale int32) {
+	if scale < 1 {
+		scale = 1
+	}
+	if scale > 4 {
+		scale = 4
+	}
+	s.scale.Store(scale)
+}
+
+func (s *Server) sourceSize() int {
+	return int(theme.NotifyImageBaseSize * s.scale.Load())
+}
+
+func (s *Server) setDecoder(decoder func(any) *image.NRGBA) {
+	s.decodeMu.Lock()
+	s.decodeImage = decoder
+	s.decodeMu.Unlock()
+}
 
 // Owns reports whether this process currently owns the notification name.
 func (s *Server) Owns() bool {
@@ -161,11 +210,19 @@ func (s *Server) watch() {
 			}
 			s.mu.Lock()
 			mine := newOwner == s.uniqueName
+			wasOwned := s.owned
 			if !mine {
 				s.owned = false
 			}
 			s.mu.Unlock()
 			if !mine {
+				if wasOwned {
+					// Another daemon now answers the name. Drop every toast and
+					// queued signal: emitting from a process that no longer owns
+					// the name would be noise, and restoring old toasts later
+					// would cross daemon roles.
+					s.manager.NameLost()
+				}
 				s.logFailure(fmt.Sprintf("%s was taken by %s; waiting", notificationsBus, newOwner))
 			}
 		}
@@ -249,22 +306,71 @@ func (o *notificationObject) GetServerInformation() (string, string, string, str
 func (s *Server) notify(appName string, replacesID uint32, appIcon, summary, body string,
 	actions []string, hints map[string]dbus.Variant, expireTimeout int32) uint32 {
 	values := hintsFrom(hints)
-	image := values.ImageData
-	if image == nil && values.ImagePath != "" {
-		image = imagePathImage(values.ImagePath, s.icon, s.cache)
-	}
-	if image == nil {
-		image = appIconImage(appIcon, values.DesktopEntry, s.icon, s.cache)
-	}
+	hasImage := values.ImageData != nil || values.ImagePath != "" || appIcon != "" || values.DesktopEntry != ""
 	content := Content{
 		AppName:       capText(strings.TrimSpace(prepareText(appName)), theme.NotifyTextBytes),
 		Summary:       summaryText(summary),
 		Body:          bodyLines(body),
 		Actions:       parseActions(actions),
-		Image:         image,
+		HasImage:      hasImage,
 		Urgency:       values.Urgency,
 		Resident:      values.Resident,
+		Transient:     values.Transient,
 		ExpireTimeout: expireTimeout,
 	}
-	return s.manager.Add(replacesID, content, time.Now())
+	// The reply leaves this handler before the image is decoded. The toast is
+	// already in the model with its reserved image column, so text paints on
+	// the first frame and the picture replaces the empty column later.
+	id, created, shown := s.manager.AddWithStamp(replacesID, content, time.Now())
+	if shown && hasImage {
+		s.startImageJob(imageJob{
+			ID:           id,
+			Created:      created,
+			Data:         values.ImageData,
+			Path:         values.ImagePath,
+			AppIcon:      appIcon,
+			DesktopEntry: values.DesktopEntry,
+		})
+	}
+	return id
+}
+
+// imageJob is one off-bus decode. It carries only immutable values and the
+// toast generation it belongs to.
+type imageJob struct {
+	ID           uint32
+	Created      time.Time
+	Data         any
+	Path         string
+	AppIcon      string
+	DesktopEntry string
+}
+
+// startImageJob decodes one image on a short-lived goroutine. A one-slot
+// semaphore keeps at most one decode in memory at a time; an idle bar has no
+// extra goroutine and the godbus read/dispatch path never waits.
+func (s *Server) startImageJob(job imageJob) {
+	go func() {
+		select {
+		case s.imageSlot <- struct{}{}:
+		case <-s.done:
+			return
+		}
+		defer func() { <-s.imageSlot }()
+
+		var image *image.NRGBA
+		switch {
+		case job.Data != nil:
+			image = s.decode(job.Data)
+		case job.Path != "":
+			image = imagePathImage(job.Path, s.icon, s.cache, s.sourceSize())
+		default:
+			image = appIconImage(job.AppIcon, job.DesktopEntry, s.icon, s.cache, s.sourceSize())
+		}
+		result := ImageResult{ID: job.ID, Created: job.Created, Image: image}
+		select {
+		case s.images <- result:
+		case <-s.done:
+		}
+	}()
 }

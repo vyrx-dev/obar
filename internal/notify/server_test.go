@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"image"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -264,6 +265,8 @@ func TestServerSurvivesMissingBus(t *testing.T) {
 func TestServerLosesNameAndRecovers(t *testing.T) {
 	startPrivateSessionBus(t)
 	server := newTestServer(t)
+	server.Manager().Add(0, Content{Summary: "old toast", Urgency: UrgencyNormal}, time.Now())
+	server.Manager().Dismiss(1, ReasonDismissed)
 
 	thief, err := dbus.ConnectSessionBus()
 	if err != nil {
@@ -274,10 +277,65 @@ func TestServerLosesNameAndRecovers(t *testing.T) {
 		t.Fatalf("thief RequestName = %v, %v", reply, err)
 	}
 	waitFor(t, "name stolen", func() bool { return !server.Owns() })
+	waitFor(t, "model cleared after name loss", func() bool {
+		return server.Manager().Total() == 0 && server.Manager().History() == 0 &&
+			len(server.Manager().TakeSignals()) == 0
+	})
 
 	if server.Manager().Add(0, Content{Summary: "queued"}, time.Now()) == 0 {
 		t.Fatal("model stopped after losing the name")
 	}
 	thief.Close()
 	waitFor(t, "name recovered", server.Owns)
+}
+
+type imageDataFixture struct {
+	Width      int32
+	Height     int32
+	RowStride  int32
+	HasAlpha   bool
+	BitsSample int32
+	Channels   int32
+	Data       []byte
+}
+
+func TestNotifyReplyDoesNotWaitForImageDecode(t *testing.T) {
+	startPrivateSessionBus(t)
+	server := newTestServer(t)
+	server.setDecoder(func(any) *image.NRGBA {
+		time.Sleep(250 * time.Millisecond)
+		return image.NewNRGBA(image.Rect(0, 0, 80, 80))
+	})
+
+	client, err := dbus.ConnectSessionBus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	object := client.Object(notificationsBus, dbus.ObjectPath(notificationsPath))
+	hint := dbus.MakeVariantWithSignature(imageDataFixture{
+		Width: 1, Height: 1, RowStride: 4, HasAlpha: true, BitsSample: 8, Channels: 4,
+		Data: []byte{0xff, 0x20, 0x30, 0x40},
+	}, dbus.ParseSignatureMust("(iiibiiay)"))
+
+	started := time.Now()
+	var id uint32
+	if err := object.Call(notificationsInterface+".Notify", 0, "app", uint32(0), "icon", "slow image", "body",
+		[]string{}, map[string]dbus.Variant{"image-data": hint}, int32(0)).Store(&id); err != nil {
+		t.Fatalf("Notify: %v", err)
+	}
+	if elapsed := time.Since(started); elapsed > 100*time.Millisecond {
+		t.Fatalf("Notify reply waited %v for the image decode", elapsed)
+	}
+	if id == 0 {
+		t.Fatal("no id")
+	}
+	select {
+	case result := <-server.Images():
+		if result.ID != id || result.Image == nil {
+			t.Fatalf("image result = %+v", result)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("image decode never finished")
+	}
 }

@@ -24,14 +24,14 @@ func TestDecodeImageDataChannelsFour(t *testing.T) {
 		0xff, 0x10, 0x20, 0x30,
 		0xff, 0x10, 0x20, 0x30,
 	}
-	thumb := decodeImageData(imageData(2, 2, 8, 4, true, data))
+	thumb := decodeImageDataAt(imageData(2, 2, 8, 4, true, data), 80)
 	if thumb == nil {
 		t.Fatal("decoded nil")
 	}
-	if got := thumb.Bounds().Dx(); got != int(theme.NotifyIconSize) {
+	if got := thumb.Bounds().Dx(); got != int(80) {
 		t.Fatalf("width = %d", got)
 	}
-	pixel := thumb.NRGBAAt(theme.NotifyIconSize/2, theme.NotifyIconSize/2)
+	pixel := thumb.NRGBAAt(int(80/2), int(80/2))
 	if pixel.R != 0x10 || pixel.G != 0x20 || pixel.B != 0x30 || pixel.A != 0xff {
 		t.Fatalf("pixel = %+v", pixel)
 	}
@@ -39,11 +39,11 @@ func TestDecodeImageDataChannelsFour(t *testing.T) {
 
 func TestDecodeImageDataChannelsThreeIsOpaque(t *testing.T) {
 	data := []byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
-	thumb := decodeImageData(imageData(2, 2, 6, 3, false, data))
+	thumb := decodeImageDataAt(imageData(2, 2, 6, 3, false, data), 80)
 	if thumb == nil {
 		t.Fatal("decoded nil")
 	}
-	if pixel := thumb.NRGBAAt(theme.NotifyIconSize/2, theme.NotifyIconSize/2); pixel.A != 0xff {
+	if pixel := thumb.NRGBAAt(int(80/2), int(80/2)); pixel.A != 0xff {
 		t.Fatalf("alpha = %d", pixel.A)
 	}
 }
@@ -55,11 +55,11 @@ func TestDecodeImageDataForcesOpaqueWhenHasAlphaFalse(t *testing.T) {
 		0x00, 0xaa, 0xbb, 0xcc,
 		0x00, 0xaa, 0xbb, 0xcc,
 	}
-	thumb := decodeImageData(imageData(2, 2, 8, 4, false, data))
+	thumb := decodeImageDataAt(imageData(2, 2, 8, 4, false, data), 80)
 	if thumb == nil {
 		t.Fatal("decoded nil")
 	}
-	if pixel := thumb.NRGBAAt(theme.NotifyIconSize/2, theme.NotifyIconSize/2); pixel.A != 0xff {
+	if pixel := thumb.NRGBAAt(int(80/2), int(80/2)); pixel.A != 0xff {
 		t.Fatalf("alpha = %d", pixel.A)
 	}
 }
@@ -76,11 +76,11 @@ func TestDecodeImageDataRejectsMalformed(t *testing.T) {
 		"oversized pixels": imageData(4000, 3000, 16000, 4, true, make([]byte, 4)),
 	}
 	for name, value := range cases {
-		if thumb := decodeImageData(value); thumb != nil {
+		if thumb := decodeImageDataAt(value, 80); thumb != nil {
 			t.Errorf("%s decoded a thumbnail", name)
 		}
 	}
-	if thumb := decodeImageData(valid); thumb == nil {
+	if thumb := decodeImageDataAt(valid, 80); thumb == nil {
 		t.Fatal("valid image rejected")
 	}
 }
@@ -92,10 +92,10 @@ func FuzzDecodeImageData(f *testing.F) {
 	f.Add(int32(3), int32(1), int32(9), int32(3), false, make([]byte, 9))
 	f.Add(int32(-1), int32(4), int32(8), int32(4), true, make([]byte, 16))
 	f.Fuzz(func(t *testing.T, width, height, stride, channels int32, hasAlpha bool, data []byte) {
-		thumb := decodeImageData(imageData(width, height, stride, channels, hasAlpha, data))
+		thumb := decodeImageDataAt(imageData(width, height, stride, channels, hasAlpha, data), 80)
 		if thumb != nil {
 			bounds := thumb.Bounds()
-			if bounds.Dx() != int(theme.NotifyIconSize) || bounds.Dy() != int(theme.NotifyIconSize) {
+			if bounds.Dx() != int(80) || bounds.Dy() != int(80) {
 				t.Fatalf("thumbnail = %v", bounds)
 			}
 		}
@@ -146,17 +146,17 @@ func TestImagePathLoadsLocalFile(t *testing.T) {
 	}
 	file.Close()
 
-	thumb := imagePathImage("file://"+path, nil, nil)
+	thumb := imagePathImage("file://"+path, nil, nil, 80)
 	if thumb == nil {
 		t.Fatal("file image nil")
 	}
-	if pixel := thumb.NRGBAAt(theme.NotifyIconSize/2, theme.NotifyIconSize/2); pixel.R != 0x40 {
+	if pixel := thumb.NRGBAAt(int(80/2), int(80/2)); pixel.R != 0x40 {
 		t.Fatalf("pixel = %+v", pixel)
 	}
-	if thumb := imagePathImage(path, nil, nil); thumb == nil {
+	if thumb := imagePathImage(path, nil, nil, 80); thumb == nil {
 		t.Fatal("absolute path image nil")
 	}
-	if thumb := imagePathImage("missing-relative-name", nil, nil); thumb != nil {
+	if thumb := imagePathImage("missing-relative-name", nil, nil, 80); thumb != nil {
 		t.Fatal("icon name without a resolver produced an image")
 	}
 }
@@ -184,7 +184,7 @@ func TestAppIconPrefersAppIconThenDesktopEntry(t *testing.T) {
 		}
 		return image.NewNRGBA(image.Rect(0, 0, 48, 48)), true
 	}
-	icon := appIconImage("missing", "fallback.desktop", resolver, nil)
+	icon := appIconImage("missing", "fallback.desktop", resolver, nil, 80)
 	if icon == nil {
 		t.Fatal("desktop entry fallback did not resolve")
 	}

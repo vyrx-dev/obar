@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	_ "image/gif"
@@ -34,7 +35,7 @@ type hintValues struct {
 	Transient    bool
 	ImagePath    string
 	DesktopEntry string
-	ImageData    *image.NRGBA
+	ImageData    any
 }
 
 // hintsFrom decodes the freedesktop hints obar understands. Unknown hints,
@@ -68,11 +69,11 @@ func hintsFrom(raw map[string]dbus.Variant) hintValues {
 		hints.DesktopEntry, _ = variantValue(variant).(string)
 	}
 	if variant, ok := raw["image-data"]; ok {
-		hints.ImageData = decodeImageData(variantValue(variant))
+		hints.ImageData = variantValue(variant)
 	}
 	if hints.ImageData == nil {
 		if variant, ok := raw["icon_data"]; ok {
-			hints.ImageData = decodeImageData(variantValue(variant))
+			hints.ImageData = variantValue(variant)
 		}
 	}
 	return hints
@@ -109,7 +110,7 @@ func clampUrgency(urgency Urgency) Urgency {
 // ARGB32 byte order from the specification; channels 3 are opaque RGB. A
 // malformed stride, a truncated buffer or an oversized image yields nil rather
 // than a corrupt toast.
-func decodeImageData(value any) *image.NRGBA {
+func decodeImageDataAt(value any, size int) *image.NRGBA {
 	fields, ok := value.([]any)
 	if !ok || len(fields) != 7 {
 		return nil
@@ -150,7 +151,7 @@ func decodeImageData(value any) *image.NRGBA {
 			source.SetNRGBA(x, y, color.NRGBA{R: red, G: green, B: blue, A: alpha})
 		}
 	}
-	return squareThumbnail(source)
+	return squareThumbnail(source, size)
 }
 
 func intField(value any) (int, bool) {
@@ -169,9 +170,10 @@ func intField(value any) (int, bool) {
 	return 0, false
 }
 
-// squareThumbnail centre-crops the largest square and scales it to the 48 px
-// icon budget once, so a repaint never touches the source image again.
-func squareThumbnail(source image.Image) *image.NRGBA {
+// squareThumbnail centre-crops the largest square and scales it once to the
+// 40 px-per-1x source budget (80 px for a 2x draw), so a repaint never touches
+// the source image again.
+func squareThumbnail(source image.Image, size int) *image.NRGBA {
 	bounds := source.Bounds()
 	width, height := bounds.Dx(), bounds.Dy()
 	if width <= 0 || height <= 0 {
@@ -183,7 +185,10 @@ func squareThumbnail(source image.Image) *image.NRGBA {
 	}
 	cropX := bounds.Min.X + (width-side)/2
 	cropY := bounds.Min.Y + (height-side)/2
-	target := image.NewNRGBA(image.Rect(0, 0, theme.NotifyIconSize, theme.NotifyIconSize))
+	if size <= 0 {
+		return nil
+	}
+	target := image.NewNRGBA(image.Rect(0, 0, size, size))
 	xdraw.ApproxBiLinear.Scale(target, target.Bounds(), source,
 		image.Rect(cropX, cropY, cropX+side, cropY+side), xdraw.Src, nil)
 	return target
@@ -192,7 +197,7 @@ func squareThumbnail(source image.Image) *image.NRGBA {
 // loadImageFile decodes a local image path with a pixel and byte cap. Remote
 // URLs are never fetched: image-path is a file URI, an absolute path or an icon
 // name in v1.
-func loadImageFile(path string) *image.NRGBA {
+func loadImageFile(path string, size int) *image.NRGBA {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxImageBytes {
 		return nil
@@ -215,12 +220,12 @@ func loadImageFile(path string) *image.NRGBA {
 	if err != nil {
 		return nil
 	}
-	return squareThumbnail(decoded)
+	return squareThumbnail(decoded, size)
 }
 
 // imagePathImage resolves the image-path hint: a file URI, an absolute path or
 // an icon name.
-func imagePathImage(value string, resolver IconResolver, cache *iconCache) *image.NRGBA {
+func imagePathImage(value string, resolver IconResolver, cache *iconCache, size int) *image.NRGBA {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return nil
@@ -230,19 +235,19 @@ func imagePathImage(value string, resolver IconResolver, cache *iconCache) *imag
 		if err != nil || parsed.Path == "" {
 			return nil
 		}
-		return loadImageFile(parsed.Path)
+		return loadImageFile(parsed.Path, size)
 	}
 	if strings.HasPrefix(value, "/") {
-		return loadImageFile(value)
+		return loadImageFile(value, size)
 	}
-	return cachedIcon(resolver, cache, value)
+	return cachedIcon(resolver, cache, value, size)
 }
 
 // appIconImage follows the fallback order app_icon, then the desktop-entry
 // base name. Both are icon names, never paths.
-func appIconImage(appIcon, desktopEntry string, resolver IconResolver, cache *iconCache) *image.NRGBA {
+func appIconImage(appIcon, desktopEntry string, resolver IconResolver, cache *iconCache, size int) *image.NRGBA {
 	for _, name := range []string{appIcon, desktopEntryName(desktopEntry)} {
-		if icon := cachedIcon(resolver, cache, name); icon != nil {
+		if icon := cachedIcon(resolver, cache, name, size); icon != nil {
 			return icon
 		}
 	}
@@ -255,30 +260,34 @@ func desktopEntryName(entry string) string {
 	return entry
 }
 
-func cachedIcon(resolver IconResolver, cache *iconCache, name string) *image.NRGBA {
+func cachedIcon(resolver IconResolver, cache *iconCache, name string, size int) *image.NRGBA {
 	name = strings.TrimSpace(name)
-	if name == "" || resolver == nil {
+	if name == "" || resolver == nil || size <= 0 {
 		return nil
 	}
 	if cache != nil {
-		if icon, ok := cache.get(name); ok {
+		if icon, ok := cache.get(iconCacheKey(name, size)); ok {
 			return icon
 		}
 	}
-	icon, ok := resolver(name, theme.NotifyIconSize)
+	icon, ok := resolver(name, int32(size))
 	if !ok || icon == nil {
 		return nil
 	}
-	thumb := squareThumbnail(icon)
+	thumb := squareThumbnail(icon, size)
 	if thumb != nil && cache != nil {
-		cache.put(name, thumb)
+		cache.put(iconCacheKey(name, size), thumb)
 	}
 	return thumb
 }
 
-// iconCache is a small FIFO of resolved app icons. Eight 48x48 NRGBA sprites
-// cost 72 kB, so repeated notifications from one application never re-read the
-// icon theme.
+func iconCacheKey(name string, size int) string {
+	return fmt.Sprintf("%s@%d", name, size)
+}
+
+// iconCache is a small FIFO of resolved app icons keyed by name and decoded
+// size. Eight 40 px sprites at 2x cost about 205 kB, so repeated notifications
+// from one application never re-read the icon theme.
 type iconCache struct {
 	mu      sync.Mutex
 	order   []string

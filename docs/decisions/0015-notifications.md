@@ -1,16 +1,15 @@
 # 0015: Native in-shell notifications
 
-Status: implemented on `feature/notifications` (2026-11-30, PR #66); awaiting
-the live check. No merge yet.
+Status: implemented on `feature/notifications` (2026-11-30, PR #66, live-checked);
+not merged.
 
 ## Why
 
 Noctalia owned the desktop notification daemon and was removed by the owner on
 2026-11-30, so `org.freedesktop.Notifications` is unowned. The owner wants the
 notification path inside obar rather than mako (about 20-30 MB) or swaync/fnott.
-The 2026-11-30 research estimated one godbus daemon at 1.1-1.8k lines, 0.3-0.6 MB
-hidden and 1.5-2.5 MB for a visible stack, with no idle timer. This decision
-records the shipped subset, the toast UI and the lifecycle limits.
+This decision records the shipped subset, the toast UI, the history/DND commands
+and the lifecycle limits.
 
 ## Architecture
 
@@ -23,18 +22,26 @@ records the shipped subset, the toast UI and the lifecycle limits.
   mutex-guarded model and posts one wakeup; it never touches Wayland state and
   never calls the bus from a method handler.
 - **`Manager`** (`model.go`): newest-first toast list, id allocation,
-  replacement, a 20-toast bound, hovered deadlines and exactly one
-  `time.AfterFunc` covering the earliest expiry or close-animation completion.
-  The timer only posts a wakeup; the main loop calls `Sweep(now)`.
+  replacement, a 20-toast bound, a 10-entry in-memory history, DND, hovered
+  deadlines and exactly one `time.AfterFunc` covering the earliest expiry or
+  close-animation completion. The timer only posts a wakeup; the main loop calls
+  `Sweep(now)`.
 - **`Group` + `strip`** (`group.go`, `layer.go`, `draw.go`): one lazy
   `obar-notify` overlay strip per output, created with the first visible toast
-  and destroyed with the last. Each strip owns two shm buffers (360 x stack
+  and destroyed with the last. Each strip owns two shm buffers (340 x stack
   height x scale); all strips share the same newest-first stack.
 
-Wiring is `cmd/obar/notify.go` plus four places in `cmd/obar/main.go`: the
-`notifyUpdates` wakeup, `notifyEvents` clicks/hover, a sync on bar add/remove,
-and a sync on a bar-edge change. The global opacity toggle repaints a visible
-strip.
+Images are decoded off the bus. `Notify` normalises text and records the
+generation stamp from `Manager.AddWithStamp`; the reply leaves the handler, then
+a short-lived goroutine acquires a one-slot semaphore and decodes the image. The
+toast paints immediately with its image column reserved, and the decoded picture
+attaches only if the toast generation still matches. An idle bar has two module
+goroutines (the godbus read loop and the ownership watch); a decode goroutine
+exists only while a picture is being processed.
+
+Wiring is `cmd/obar/notify.go` plus the `notifyUpdates`/`notifyEvents` channels,
+the `Images()` result channel, bar add/remove/scale updates, the bar-edge change
+and the opacity repaint in `cmd/obar/main.go`.
 
 ## Freedesktop subset
 
@@ -42,106 +49,149 @@ Methods: `Notify`, `CloseNotification`, `GetCapabilities`,
 `GetServerInformation` (`obar`, `vyrx-dev`, the binary version, `1.2`).
 Signals: `NotificationClosed` (`uu`; reasons 1 expired, 2 dismissed, 3
 `CloseNotification`, 4 undefined) and `ActionInvoked` (`us`). Emissions are
-queued in the model and sent from the main loop after the method reply, never
-inline in a handler.
+queued in the model and sent from the main loop.
 
 Capabilities are exactly `body`, `actions` and `icon-static`. Markup,
 `persistence` and `action-icons` are deliberately not advertised; `<...>` tags
-and entities are stripped anyway so a client that ignores the capabilities still
-draws readable text. Summary and body are capped at 1024 bytes, the body at three
-lines.
+and entities are stripped anyway. Summary and body are capped at 1024 bytes and
+the body at three lines.
 
 Timeouts: `-1` means the 5 s default unless urgency is critical, which is sticky;
 `0` means the client owns the lifetime; positive values are honoured; `resident`
-is sticky too. Unknown `replaces_id` creates a new toast. Replacing an id that is
-already closing is ignored and creates a new toast, so a late update never
-hijacks a bubble that is leaving.
+is sticky too. `transient` notifications never enter history. Unknown
+`replaces_id` creates a new toast. Replacing an id that is already closing is
+ignored and creates a new toast.
 
-Hints read: `urgency` (byte, uint32 or int32, normalised), `category`, `resident`,
-`transient`, `image-data`, `image-path`, `desktop-entry`. Unknown hints,
-suppressed sounds and sound names are ignored. `image-data` is ARGB32 channels 4
-or RGB channels 3, capped at 8 MP and 16 MB, rejected on a bad stride or
-truncation and downscaled once to 48x48. `image-path` is a `file://` URI, an
-absolute path or an icon name; remote URLs are never fetched. App icons use the
-injected `tray.NamedIcon` through a bounded 8-entry, 48x48 cache. The only
-surface the daemon speaks is the session bus; there is no HTTP, OAuth or token
-reading.
+Hints read: `urgency` (byte, uint32 or int32), `category`, `resident`,
+`transient`, `image-data`, `image-path`, `desktop-entry`. Unknown hints and
+sounds are ignored. `image-data` is ARGB32 channels 4 or RGB channels 3, capped
+at 8 MP and 16 MB, rejected on a bad stride or truncation and downscaled once.
+`image-path` is a `file://` URI, an absolute path or an icon name; remote URLs
+are never fetched. App icons use the injected `tray.NamedIcon` through a bounded
+8-entry cache. Images and app icons are decoded at `40 * max(output scale)` and
+drawn at 28 px logical. The only surface the daemon speaks is the session bus;
+there is no HTTP, OAuth or token reading.
 
 ## UI
 
 Toasts sit opposite the bar: top-right with the default bottom bar, bottom-right
 with `-position top`, always 16 px from the screen edge with `-margin` untouched.
-They are right-aligned, newest at the edge, older push away with a 12 px gap, at
-most three visible. A toast is 360 px wide, square, `#121212` (the shared
-`theme.WithSurfaceOpacity` base), with a 1 px `#2a2a2a` border on all four edges
-and no shadow.
+They are right-aligned, newest at the edge, older push away with a 10 px gap, at
+most three visible. Width is content-measured between 200 and 340 px, so a short
+one-line toast does not force the maximum width; right edges stay aligned inside
+the fixed-width strip.
 
-Inside: 12 px padding, a 40x40 centre-cropped image (placeholder `U+F0E0` at
-24 px in `#505050`), a text column at x=64 with the app name 10/400 `#8a8a8a`,
-the title 12/600 `#d0d0d0` on one line and the body 11/400 `#a0a0a0` on up to
-three 15 px lines, each width-ellipsised. Actions are a right-aligned 28 px row
-8 px under the body, 12/600 with 8 px padding and 6 px gaps, hover `#333333`.
-A 2 px full-height urgency accent sits at the left inner edge: low `#333333`,
-normal `#505050`, critical `#d08a8a`. The close glyph `U+F0156` at 14 px
-`#8a8a8a` sits in a 24 px box at the top right.
+A toast has 6 px rounded corners, `#121212` through the shared
+`theme.WithSurfaceOpacity`, a 1 px `#2a2a2a` border ring and no shadow. There is
+no app-name line. Text starts at the 14 px padding unless the client sent
+`image-data`, `image-path`, `app_icon` or `desktop-entry`, in which case a 28x28
+image is drawn on the left (blank while its decode is in flight, never a
+placeholder icon). The title is 13/600 `#d0d0d0` on one 15 px line; the body is
+12/400 `#a0a0a0` on up to three 14 px lines, with a 4 px gap and width ellipsis.
+Only a critical notification carries a 2 px `#d08a8a` accent at the left inner
+edge; low and normal have none.
 
-Left click invokes `default` when the client supplied it, otherwise dismisses with
-reason 2; a non-default action button invokes that action and then dismisses; the
-close glyph and right click dismiss with reason 2. Hover pauses the deadline and
-swaps the band to `#242424`; action buttons take `#333333` under the pointer.
-There is no progress bar, icon column, history view or inline reply.
+Actions are a right-aligned 28 px row 8 px under the content, 12/600 with 8 px
+padding and 6 px gaps, hover `#333333`. `default` is the body click and is never
+rendered. A toast with any non-default action shows its buttons and no X; an
+actionless toast shows a 14 px `U+F0156` X at the top right. A literal
+Dismiss/Close action is just one button, once. Left click on the body invokes
+`default` or dismisses with reason 2; a button invokes that action and then
+dismisses; the X and right click dismiss with reason 2. Hover pauses the deadline
+and swaps the band to `#242424`.
 
-Motion is frame-driven with no idle timer: a 160 ms enter and a 120 ms close with
-`EaseOutCubic` and 12 px of travel from the screen edge. The strip keeps that
-12 px band so motion never resizes a buffer, reflow is instant, and the frame
-callback stops as soon as every toast has settled. The strip is keyboard
-`KeyboardNone`, has exclusive zone -1, and its input region is only the drawn
-toast rectangles (the travel band and gaps are click-through).
+Motion is frame-driven with no idle timer: 140 ms enter and 110 ms close with
+`EaseOutCubic` and 10 px of travel from the screen edge (down from the top with
+the default bottom bar, mirrored with a top bar). Text is visible from the first
+frame, there is no fade or bounce, reflow is instant and the frame callback stops
+once every toast has settled. The strip keeps a 10 px travel band so motion never
+resizes a buffer. It is keyboard `KeyboardNone`, has exclusive zone -1, and its
+input region is the settled toast rectangles only: the travel band and gaps are
+click-through, and clicks work for the whole tween.
+
+## History, DND and CLI
+
+The manager keeps one in-memory history of the 10 most recent dismissed,
+expired or DND-suppressed notifications, newest first. Consecutive duplicates
+are collapsed, transient notifications do not enter history, and neither the
+history nor DND is persisted. `restore` pops the newest entry and shows it as a
+new toast with a new id; it bypasses DND because it is an explicit owner action.
+
+The CLI uses the same display-scoped socket as `--wall`, `--menu` and `--bar`:
+
+- `obar --notify` or `obar --notify list` prints the commands locally.
+- `obar --notify dismiss-all` closes every retained toast with reason 2 and
+  keeps each in history. It reports `ok dismissed N`.
+- `obar --notify restore` shows the newest history entry and reports `ok <id>`,
+  or `error history empty`.
+- `obar --notify dnd [toggle|on|off]` changes or reports DND; bare `dnd` prints
+  `on` or `off`. DND blocks new toasts (each is pushed to history and closed with
+  reason 4) while existing visible toasts stay and still expire normally.
+- One notify request is in flight at a time; a second gets `error busy`.
+
+The owner's suggested binds are `Mod+N` → `obar --notify dnd toggle`,
+`Mod+Shift+N` → `obar --notify restore`, and `Mod+Ctrl+N` →
+`obar --notify dismiss-all`. Obar does not set keybinds.
 
 ## Name ownership
 
 `RequestName` uses `AllowReplacement | DoNotQueue`. `PrimaryOwner` and
 `AlreadyOwner` are accepted. Any other reply logs one line and leaves the
 connection idle; `NameOwnerChanged` retries as soon as the name is free. If
-another process replaces obar, it records the loss and waits for the next free
-window. It never queues, never steals with `ReplaceExisting` and never fights a
-daemon that is starting at login. While another process owns the name, obar
-serves no notifications.
+another process replaces obar, it drops every toast, history entry and queued
+signal (DND is kept), the main loop destroys the strips, and the module waits for
+the next free window. It never queues, never steals with `ReplaceExisting` and
+never fights a daemon that is starting at login.
 
 ## Limits and safety
 
 - At most 20 toasts are retained; the oldest is dropped with reason 4 and one
-  log line for the session.
+  log line for the session. History is capped at 10.
 - Expiry, close-animation completion and no other work use the one timer. A
   closed model stops it; an idle obar owns no wakeup from this module.
 - Output removal destroys that output's strip; a scale or geometry change
   recreates it. A bar-edge change recreates every strip on the new side.
-- The strip and its buffers are destroyed when the last toast leaves. One visible
-  toast at 1x costs roughly 150 kB (two buffers); three cost about 0.9 MB while
-  visible, and zero when empty.
-- No history, persistence, sound, inline reply, per-app rules, DND switch,
-  notification centre or persisted state. No new Go dependency: `godbus` and
-  `x/image/draw` were already used.
+- The strip and its buffers are destroyed when the last toast leaves. One 340 px
+  toast at 1x costs roughly 200 kB (two buffers); three cost about 0.6 MB while
+  visible, and zero when empty. Idle module cost is the session connection and
+  two goroutines; history holds only text and at most 10 small images.
+- No sound, inline reply, per-app rules, notification centre or persisted state.
+  No new Go dependency: `godbus` and `x/image/draw` were already used.
+
+## Signal order
+
+Signals are queued by the model and emitted by the main loop. The `Notify` handler
+only queues a toast and starts the decode, so its reply is written before the
+main loop can act; that ordering is practical, not a protocol guarantee. A
+`CloseNotification` or queue-full signal is emitted after its handler returns,
+but a client must not assume it arrives before or after any other reply.
 
 ## Tests
 
 `internal/notify` covers the model and deadline rules (default, zero, positive,
-critical/resident sticky, hover pause/resume, monotonic ordering, replace,
-replace-of-closing, expiry/close/dismiss races, queue bound, signal order), text
-sanitising and fitting, image-data channels 3/4, bad stride, truncation, the
-8 MP cap and a fuzz seed corpus, icon fallback and cache bound, layout geometry,
-top/bottom placement, hit testing, the group lifecycle and strip recreation,
-pixel drawing, and a `dbus-daemon --session` end-to-end harness with
-`GetCapabilities`, `GetServerInformation`, `Notify`, `CloseNotification`, signal
-delivery, a fake name holder and takeover, a steal-and-recover case, and
-`notify-send` on the private bus. The real session bus is never used by tests.
+critical/resident sticky, hover pause/resume, replace, replace-of-closing,
+expiry/close/dismiss races, queue bound, signal order), history and DND
+(dismiss-all ordering, restore, empty restore, duplicate collapse, 10-entry cap,
+suppression, replace under DND, transient, expiry, name loss), text sanitising
+and fitting, image-data channels 3/4, bad stride, truncation, the 8 MP cap and a
+fuzz seed corpus, icon fallback and cache bound, adaptive width, image column,
+top/bottom placement, hit testing, layer geometry, settled input rects, the group
+lifecycle, pixel drawing with three stacked toasts, and a `dbus-daemon --session`
+harness with `GetCapabilities`, `GetServerInformation`, `Notify`,
+`CloseNotification`, signal delivery, a fake name holder, takeover and a
+steal-and-recover case that asserts the model is cleared. A slow decoder proves
+the `Notify` reply does not wait for the image. `notify-send` runs only on the
+private bus. `cmd/obar` covers the notify flag, IPC parse and DND state output.
+The real session bus is never used by tests.
 
-## Live check still required
+## Live check (2026-11-30)
 
-Nothing has been started on the owner's session. The remaining check is visual
-and behavioural: start a bottom bar, run `notify-send`, a browser and a volume
-OSD-free client, confirm placement opposite the bar, the enter/close motion,
-hover pause, actions, image and icon fallbacks, the close glyph and right click,
-`NotificationClosed`/`ActionInvoked` on the real bus, and that a second daemon
-starting at login is not fought. Idle RSS, thread count and `niri msg layers`
-must be measured then; the figures above are estimates, not measurements.
+Built `/tmp/opencode/obar-notify-bin2`, briefly replaced the running main bar,
+and restored the main worktree's `./obar` afterwards. Screenshot:
+`/tmp/opencode/notify-redesign.png` (three stacked toasts: action row, X,
+critical accent, rounded corners, aligned right edges). A 128x128 image and a
+1280x720 image rendered correctly. `Notify` reply wall time was 7-8 ms for
+text-only, 128x128 and 1280x720 sends (process startup included), so the decode
+does not block the reply. `--notify` list/dnd/on/off/toggle/dismiss-all/restore
+worked on the live bar; DND suppressed a toast and `restore` showed it again.
+The notification name was free after the test and the main bar was running again.

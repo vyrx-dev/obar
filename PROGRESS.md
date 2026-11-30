@@ -331,58 +331,63 @@ one-in-flight gate. No live check was made.
   Noctalia code yet, so no new licence file; add one if the toolbar port adapts
   it.
 
-### Native in-shell notifications (implemented 2026-11-30, live check pending)
+### Native in-shell notifications (live 2026-11-30)
 
-Branch `feature/notifications`, worktree `/tmp/opencode/obar-notify`, from
-`main` `13e3f53` (0.5.2). PR #66, no merge yet. The design record is
-`docs/decisions/0015-notifications.md`.
+Branch `feature/notifications`, worktree `/tmp/opencode/obar-notify`. It now
+merges `main` `aa03971` (CLI `--menu`/`--bar`) and is PR #66, no merge yet. The
+design record is `docs/decisions/0015-notifications.md`.
 
 `internal/notify` is one `godbus` session connection owning
-`org.freedesktop.Notifications` at `/org/freedesktop/Notifications`, a
-mutex-guarded newest-first model and one lazy `obar-notify` overlay strip per
-output. The D-Bus read goroutine only mutates the model and posts one wakeup to
-the existing main select; every surface, timer and signal stays on the main loop.
-A non-primary `RequestName` (AllowReplacement+DoNotQueue) logs once and waits for
-`NameOwnerChanged`, so a daemon starting at login is not fought and obar never
-queues or steals.
+`org.freedesktop.Notifications`, a mutex-guarded newest-first model, a 10-entry
+in-memory history with DND, and one lazy `obar-notify` overlay strip per output.
+The D-Bus read goroutine only mutates the model and posts one wakeup to the main
+select; every surface, timer and signal stays on the main loop. A non-primary
+`RequestName` (AllowReplacement+DoNotQueue) logs once and waits for
+`NameOwnerChanged`; taking the name away clears toasts, history and queued
+signals and destroys the strips.
 
 Shipped subset: `Notify`, `CloseNotification`, `GetCapabilities` (`body`,
 `actions`, `icon-static` only) and `GetServerInformation` (`obar`, `vyrx-dev`,
 binary version, `1.2`); `NotificationClosed` (`uu`) and `ActionInvoked` (`us`)
-emitted from the main loop after the method reply. Markup and entities are
+queued by the model and emitted from the main loop. Markup and entities are
 stripped, text caps at 1024 bytes and the body at three lines; `expire_timeout`
 -1 is 5 s unless urgency is critical (sticky), 0 never expires, positive is
-honoured, `resident` is sticky; an unknown `replaces_id` and a replace of a
-closing id make a new toast. Hints read: `urgency` (byte/uint32/int32),
-`category`, `resident`, `transient`, `image-data`, `image-path`,
-`desktop-entry`; `image-data` is ARGB/RGB capped at 8 MP and 16 MB and
-downscaled once to 48x48, `image-path` is a local file or icon name (remote URLs
-never fetched), and app icons go through the injected `tray.NamedIcon` with an
-8-entry cache.
+honoured, `resident` is sticky; `transient` stays out of history; an unknown
+`replaces_id` and a replace of a closing id make a new toast. Images decode off
+the bus after the Notify reply, at `40*max(scale)`, capped at 8 MP/16 MB and
+attached only if the toast generation still matches; `image-path` is local only.
 
-UI: toasts opposite the bar (top-right by default, bottom-right with a top bar),
-16 px from the screen edge and untouched by `-margin`, right-aligned, newest at
-the edge, 12 px gap, three visible and 20 retained (oldest dropped with reason 4
-and one log). 360 px square `#121212` toast with a 1 px `#2a2a2a` border, 12 px
-padding, 40x40 image or `U+F0E0` placeholder, 10/400 app name, 12/600 one-line
-title, up to three 11/400 body lines, right-aligned 28 px actions and a 14 px
-`U+F0156` close glyph. 2 px urgency accent `#333333`/`#505050`/`#d08a8a`;
-hover `#242424` pauses expiry and actions hover `#333333`. Left click invokes
-`default` or dismisses (reason 2), an action invokes then dismisses, close/right
-dismiss. 160 ms enter / 120 ms close, `EaseOutCubic`, 12 px travel, frame-driven
-with no idle timer; the strip is keyboard `None`, exclusive zone -1, input region
-= toast rectangles only, and its buffers are freed when the last toast leaves.
+UI: content-measured 200-340 px r6 toasts, right edges aligned, opposite the bar,
+16 px from the screen edge, 10 px gaps, three visible and 20 retained; no app
+line and no placeholder icon. 28 px image only when sent, 14 px padding, 13/600
+title, up to three 12/400 body lines with a 4 px gap, critical-only 2 px red left
+accent, action row or the X (not both), 140 ms enter / 110 ms close `EaseOutCubic`
+with 10 px travel and text from the first frame. Input region = settled toast
+rectangles from the start; the strip's buffers are freed when the last toast
+leaves.
 
-Wiring: `cmd/obar/notify.go`, plus the wakeup/event cases, bar add/remove sync,
-bar-edge re-placement, opacity repaint and shutdown in `cmd/obar/main.go`.
-Adds no Go dependency (`godbus` and `x/image/draw` were already present), no
-flag, no `layout.json` key and no module slot. Tests in `internal/notify` cover
-the model/scheduler, text, image-data (including a fuzz corpus), layout/hit
-testing, group lifecycle, pixel drawing and a `dbus-daemon --session` harness
-with a fake name holder, steal/recover and `notify-send`. `go test ./...` and
-`go test -race -count=1 ./...` pass. No live check has been run: the owner's bar
-was not touched, so the visual placement, motion, real `notify-send` and idle
-RSS/thread/layer figures remain for the parent.
+Wiring: `cmd/obar/notify.go`, the wakeup/event/image cases, bar add/remove/scale
+updates, bar-edge placement and opacity in `cmd/obar/main.go`. CLI on the same
+socket as `--wall`/`--menu`/`--bar`: `--notify`/`list`, `dismiss-all`, `restore`
+(10-entry history, DND bypass) and `dnd [toggle|on|off]` (bare prints the state),
+one request in flight. Adds no Go dependency, no `layout.json` key and no module
+slot; suggested binds are `Mod+N`, `Mod+Shift+N` and `Mod+Ctrl+N`, not set by
+obar.
+
+Gate: gofmt, vet, build, `go test ./...` and `go test -race -count=1 ./...`
+pass, including stacked-toast text-band rendering, adaptive width, layer/input
+geometry, history/DND, name loss, a slow-decode reply test and the private
+`dbus-daemon`/`notify-send` harness.
+
+Live 2026-11-30: built `/tmp/opencode/obar-notify-bin2`, briefly replaced the
+main bar and restored `/home/vyrx/testing/obar/./obar` afterwards; the
+notification name was free again. Screenshot `/tmp/opencode/notify-redesign.png`
+shows action, normal and critical toasts stacked at 16 px from the right edge
+with aligned right edges, an action row without an X, X on the actionless ones
+and the red critical edge. A 128x128 and a 1280x720 image rendered; Notify reply
+wall time (process startup included) was 7-8 ms for text, 128x128 and 1280x720.
+`--notify` list/dnd/on/off/toggle/dismiss-all/restore worked; DND suppressed a
+toast and `restore` brought it back. Idle RSS was not measured (PR not merged).
 
 ### Roadmap order
 

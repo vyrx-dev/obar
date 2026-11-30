@@ -11,7 +11,7 @@ import (
 
 // Draw paints one strip and reports whether any toast is still animating, so
 // the frame callback can request another frame. The buffer starts fully
-// transparent: a strip narrower than its toasts is the only empty area.
+// transparent: a strip wider than its toasts is the only empty area.
 func Draw(pixels []byte, width, height, stride, scale int32, state *StripState, now time.Time) bool {
 	canvas := &render.Canvas{Pix: pixels, W: width, H: height, Stride: stride}
 	canvas.Fill(color.RGBA{})
@@ -30,7 +30,9 @@ func Draw(pixels []byte, width, height, stride, scale int32, state *StripState, 
 	return animating
 }
 
-// drawToast paints one square toast and reports whether it is mid-motion.
+// drawToast paints one rounded toast and reports whether it is mid-motion.
+// Every child uses the toast's own y (plus the animation offset), not the strip
+// origin, so stacked toasts never overprint at the top.
 func drawToast(canvas *render.Canvas, faces *render.FaceSet, scale int32, toast ToastLayout, state *StripState, now time.Time) bool {
 	animating := (toast.Closing && closeProgress(toast, now) < 1) || (!toast.Closing && enterProgress(toast, now) < 1)
 	travel := int32(0)
@@ -49,60 +51,49 @@ func drawToast(canvas *render.Canvas, faces *render.FaceSet, scale int32, toast 
 	}
 	width := toast.W * scale
 	height := toast.H * scale
+	radius := theme.NotifyCornerRadius * scale
 
 	base := theme.BarBackground
 	if state.HoveredID == toast.ID {
 		base = theme.MenuHoverBackground
 	}
-	canvas.FillRect(x, y, width, height, theme.WithSurfaceOpacity(base))
-
-	accent := theme.NotifyUrgencyNormal
-	switch toast.Urgency {
-	case UrgencyLow:
-		accent = theme.NotifyUrgencyLow
-	case UrgencyCritical:
-		accent = theme.NotifyUrgencyCritical
-	}
-	canvas.FillRect(x+scale, y, theme.NotifyAccentWidth*scale, height, accent)
-
-	// The border is drawn after the accent so the 2 px stripe sits inside it.
-	border := theme.MenuDivider
-	canvas.FillRect(x, y, width, scale, border)
-	canvas.FillRect(x, y+height-scale, width, scale, border)
-	canvas.FillRect(x, y, scale, height, border)
-	canvas.FillRect(x+width-scale, y, scale, height, border)
-
-	imageX := x + theme.NotifyPadding*scale
-	imageY := y + theme.NotifyPadding*scale
-	imageSize := theme.NotifyImageSize * scale
-	if toast.Image != nil {
-		canvas.DrawImageScaled(toast.Image, imageX, imageY, imageSize, imageSize)
-	} else if faces != nil && faces.Placeholder != nil {
-		glyph := string(theme.NotifyPlaceholderRune)
-		set := &render.FaceSet{Primary: faces.Placeholder, Fallback: faces.Fallback}
-		glyphWidth := int32(faces.Placeholder.MeasureString(glyph))
-		glyphX := imageX + (imageSize-glyphWidth)/2
-		canvas.DrawString(set, glyphX, baseline(faces.Placeholder, theme.NotifyPadding, theme.NotifyImageSize, scale),
-			glyph, theme.MenuArtGlyph)
+	// The opaque border ring is drawn first and the base is inset by one
+	// logical pixel, so the ring survives the translucent base.
+	canvas.FillRoundRect(x, y, width, height, radius, theme.MenuDivider)
+	if width > 2*scale && height > 2*scale {
+		innerRadius := radius - scale
+		if innerRadius < 0 {
+			innerRadius = 0
+		}
+		canvas.FillRoundRect(x+scale, y+scale, width-2*scale, height-2*scale,
+			innerRadius, theme.WithSurfaceOpacity(base))
 	}
 
-	textX := x + theme.NotifyTextIndent*scale
-	lineTop := theme.NotifyPadding
-	if toast.AppText != "" && faces != nil && faces.Tiny != nil {
-		drawFaceText(canvas, faces.Tiny, faces.Fallback, textX, lineTop, theme.NotifyAppLine, scale,
-			toast.AppText, theme.MenuSecondaryForeground)
-		lineTop += theme.NotifyAppLine
+	if toast.Urgency == UrgencyCritical {
+		canvas.FillRect(x+scale, y+6*scale, 2*scale, height-12*scale, theme.NotifyUrgencyCritical)
 	}
-	if toast.TitleText != "" && faces != nil && faces.Bold != nil {
-		drawFaceText(canvas, faces.Bold, faces.Fallback, textX, lineTop, theme.NotifyTitleLine, scale,
-			toast.TitleText, theme.MenuForeground)
-		lineTop += theme.NotifyTitleLine
+
+	imageIndent := int32(0)
+	if toast.HasImage {
+		imageIndent = theme.NotifyImageSize + theme.NotifyImageGap
+		if toast.Image != nil {
+			canvas.DrawImageScaled(toast.Image, x+theme.NotifyPadding*scale, y+toast.ImageY*scale,
+				theme.NotifyImageSize*scale, theme.NotifyImageSize*scale)
+		}
 	}
-	if faces != nil && faces.Small != nil {
-		for _, line := range toast.BodyText {
-			drawFaceText(canvas, faces.Small, faces.Fallback, textX, lineTop, theme.NotifyBodyLine, scale,
-				line, theme.NotifyBodyForeground)
-			lineTop += theme.NotifyBodyLine
+
+	if faces != nil {
+		textX := x + (theme.NotifyPadding+imageIndent)*scale
+		if toast.TitleText != "" && faces.Title != nil {
+			drawText(canvas, faces.Title, faces.Fallback, textX, y+toast.TitleY*scale,
+				theme.NotifyTitleLine*scale, toast.TitleText, theme.MenuForeground)
+		}
+		if faces.Primary != nil {
+			for index, line := range toast.BodyText {
+				bodyTop := y + (toast.BodyY+int32(index)*theme.NotifyBodyLine)*scale
+				drawText(canvas, faces.Primary, faces.Fallback, textX, bodyTop,
+					theme.NotifyBodyLine*scale, line, theme.NotifyBodyForeground)
+			}
 		}
 	}
 
@@ -119,33 +110,32 @@ func drawToast(canvas *render.Canvas, faces *render.FaceSet, scale int32, toast 
 		}
 		labelWidth := int32(faces.Bold.MeasureString(action.Label))
 		labelX := actionX + (actionWidth-labelWidth)/2
-		canvas.DrawStringBold(faces, labelX,
-			baseline(faces.Bold, action.Y, action.H, scale),
+		drawText(canvas, faces.Bold, faces.Fallback, labelX, actionY, actionHeight,
 			action.Label, theme.MenuForeground)
 	}
 
-	if faces != nil && faces.Action != nil {
+	if toast.Close.W > 0 && faces != nil && faces.Action != nil {
 		closeSet := &render.FaceSet{Primary: faces.Action, Fallback: faces.Fallback}
 		glyph := string(theme.NotifyCloseGlyphRune)
 		glyphWidth := int32(faces.Action.MeasureString(glyph))
 		glyphX := x + toast.Close.X*scale + (toast.Close.W*scale-glyphWidth)/2
 		canvas.DrawString(closeSet, glyphX,
-			baseline(faces.Action, theme.NotifyPadding, theme.NotifyCloseBox, scale),
+			baseline(faces.Action, y+toast.Close.Y*scale, theme.NotifyCloseBox*scale),
 			glyph, theme.MenuSecondaryForeground)
 	}
 	return animating
 }
 
-// drawFaceText draws one line with a specific face while keeping the Nerd
-// fallback for a missing character.
-func drawFaceText(canvas *render.Canvas, face, fallback *render.Face, x, top, lineHeight, scale int32,
+// drawText draws one line with a specific face, keeping the Nerd fallback for a
+// missing character. top is the physical top of the line box.
+func drawText(canvas *render.Canvas, face, fallback *render.Face, x, top, lineHeight int32,
 	text string, colour color.RGBA) {
 	set := &render.FaceSet{Primary: face, Fallback: fallback}
-	canvas.DrawString(set, x, baseline(face, top, lineHeight, scale), text, colour)
+	canvas.DrawString(set, x, baseline(face, top, lineHeight), text, colour)
 }
 
-// baseline centres a face's ascent/descent band inside a logical line.
-func baseline(face *render.Face, top, lineHeight, scale int32) int32 {
+// baseline centres a face's ascent/descent band inside an already physical line.
+func baseline(face *render.Face, top, lineHeight int32) int32 {
 	ascent, descent, _ := face.Metrics()
-	return top*scale + (lineHeight*scale+int32(ascent)-int32(descent))/2
+	return top + (lineHeight+int32(ascent)-int32(descent))/2
 }

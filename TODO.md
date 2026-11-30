@@ -106,18 +106,25 @@ unscheduled (no `gcalcli`).
   `org.freedesktop.Notifications`, implemented on `feature/notifications`
   (2026-11-30, worktree `/tmp/opencode/obar-notify`, PR #66, no merge):
   `internal/notify` owns the name with AllowReplacement+DoNotQueue and waits on
-  `NameOwnerChanged` instead of queueing, models up to 20 toasts (three visible,
-  oldest dropped) with one deadline timer, and draws one lazy overlay strip per
-  output opposite the bar. Shows body/actions/icon-static only, caps text and
-  the body at three lines, honours timeout/urgency/resident/replaces rules,
-  strips markup, decodes image-data or a local image-path, and emits
-  NotificationClosed/ActionInvoked from the main loop. No history, sound,
-  inline reply, DND switch, settings key or new dependency; `-margin` does not
-  move it. Gate: gofmt, vet, build, `go test ./...` and
-  `go test -race -count=1 ./...` pass, including a private `dbus-daemon`
-  harness and a `notify-send` test. The live check (placement, motion, actions,
-  real notify-send, idle RSS/threads/`niri msg layers`, and that a daemon
-  starting at login is not fought) is the parent's step. Design:
+  `NameOwnerChanged` instead of queueing; losing the name clears toasts, history
+  and queued signals. It models up to 20 toasts (three visible, oldest dropped)
+  with one deadline timer, keeps a 10-entry in-memory history and DND, and draws
+  one lazy overlay strip per output opposite the bar. Toasts are content-measured
+  between 200 and 340 px, rounded r6, with no app-name line, a 13/600 title, up
+  to three 12/400 body lines, a 28 px image only when sent, a critical-only 2 px
+  red left accent, an action row or the X (not both), 10 px gaps and a 140/110 ms
+  10 px slide. Images decode off the bus at `40*scale`; the Notify reply no
+  longer waits. CLI on the shared socket: `--notify`/`list`, `dismiss-all`,
+  `restore` (10-entry history), `dnd [toggle|on|off]` (bare prints `on|off`);
+  one request in flight. Shows body/actions/icon-static only, caps text, strips
+  markup, honours timeout/urgency/resident/transient/replaces, and emits
+  NotificationClosed/ActionInvoked from the main loop. No sound, inline reply,
+  settings key or new dependency; `-margin` does not move it. Gate: gofmt, vet,
+  build, `go test ./...`, `go test -race -count=1 ./...`, including the private
+  `dbus-daemon` harness, slow-decode reply test and `notify-send`. Live on
+  2026-11-30: screenshot `/tmp/opencode/notify-redesign.png`, 7-8 ms Notify
+  replies for text/128x128/1280x720, and dismiss-all/restore/dnd worked; the main
+  bar was restored and the name freed. Design:
   `docs/decisions/0015-notifications.md`.
 - [ ] Native screenshot port: `obar --screenshot`, ~2-3k LOC, second-last, no
   Noctalia dependency, MIT credit if its code is adapted

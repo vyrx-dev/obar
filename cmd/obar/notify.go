@@ -25,6 +25,18 @@ func notificationTargets(bars map[*wl.Output]*bar.Bar) []notify.Target {
 	return targets
 }
 
+// notificationScale is the largest live output scale. Images and app icons are
+// decoded at 40*scale so a 2x output gets a sharp 28 px image.
+func notificationScale(bars map[*wl.Output]*bar.Bar) int32 {
+	scale := int32(1)
+	for _, b := range bars {
+		if b != nil && b.Scale() > scale {
+			scale = b.Scale()
+		}
+	}
+	return scale
+}
+
 // syncNotifications runs the one deadline sweep, emits any queued D-Bus
 // signals from the main loop and rebuilds the visible strips.
 func syncNotifications(manager *notify.Manager, server *notify.Server, group *notify.Group, bars map[*wl.Output]*bar.Bar) {

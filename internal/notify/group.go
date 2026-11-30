@@ -18,7 +18,7 @@ func (r Rect) contains(x, y int32) bool {
 	return x >= r.X && y >= r.Y && x < r.X+r.W && y < r.Y+r.H
 }
 
-// ActionBox is one clickable action button under a toast's body.
+// ActionBox is one clickable action button under a toast's text.
 type ActionBox struct {
 	Rect
 	Key   string
@@ -31,9 +31,11 @@ type ToastLayout struct {
 	Toast
 	X, Y       int32
 	W, H       int32
-	AppText    string
 	TitleText  string
 	BodyText   []string
+	TitleY     int32
+	BodyY      int32
+	ImageY     int32
 	Actions    []ActionBox
 	Close      Rect
 	EnterStart time.Time
@@ -49,6 +51,7 @@ type StripState struct {
 	Placement     theme.BarPosition
 	HoveredID     uint32
 	HoveredAction string
+	Width         int32
 	Height        int32
 }
 
@@ -60,11 +63,10 @@ type Target struct {
 }
 
 // Surface is one output's notification strip. Configure replaces the immutable
-// state, resizes when the stack height changed, and maps the strip. Hide and
-// Destroy release its buffers.
+// state, resizes when the stack height changed, and maps the strip. Destroy
+// releases its buffers.
 type Surface interface {
 	Configure(state *StripState)
-	Hide()
 	Destroy()
 	Repaint()
 }
@@ -199,7 +201,7 @@ func (g *Group) Sync(targets []Target, visible []Toast, now time.Time) {
 		if scale < 1 {
 			scale = 1
 		}
-		state := buildStripState(target.Faces, scale, g.placement.Position, visible, g.entered, now)
+		state := buildStripState(target.Faces, scale, g.placement.Position, visible, g.entered)
 		state.HoveredID = g.hoveredID
 		state.HoveredAction = g.hoveredAction
 
@@ -300,11 +302,41 @@ func (g *Group) logFailure(err error) {
 	log.Printf("obar: notifications: %v", err)
 }
 
+// stripGeometry is the pure part of the layer surface setup: a right anchored
+// strip opposite the bar, 16 px from the screen edge, keeping one travel band
+// on the screen-facing side so the enter/close motion never resizes a buffer.
+func stripGeometry(placement theme.BarPosition) (width int32, anchor uint32, marginTop, marginBottom, marginRight int32) {
+	width = theme.NotifyMaxWidth
+	anchor = wl.AnchorRight
+	marginRight = theme.NotifyEdgeInset
+	if placement == theme.BarTop {
+		anchor |= wl.AnchorBottom
+		marginBottom = theme.NotifyEdgeInset - theme.NotifyTravel
+	} else {
+		anchor |= wl.AnchorTop
+		marginTop = theme.NotifyEdgeInset - theme.NotifyTravel
+	}
+	return width, anchor, marginTop, marginBottom, marginRight
+}
+
+// settledInputRects is the strip's input region: each toast's settled rectangle
+// only. The travel band and the gaps stay click-through, and because the rects
+// are the settled positions clicks work for the whole tween.
+func settledInputRects(state *StripState) []wl.InputRect {
+	if state == nil {
+		return nil
+	}
+	rects := make([]wl.InputRect, 0, len(state.Toasts))
+	for _, toast := range state.Toasts {
+		rects = append(rects, wl.InputRect{X: toast.X, Y: toast.Y, Width: toast.W, Height: toast.H})
+	}
+	return rects
+}
+
 // buildStripState lays the stack out opposite the bar. Newest sits at the
-// screen edge and older toasts push away with a 12 px gap. The strip keeps one
-// 12 px travel band on the screen-facing side so the enter/close motion never
-// resizes a buffer.
-func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosition, visible []Toast, entered map[uint32]time.Time, now time.Time) *StripState {
+// screen edge and older toasts push away with a 10 px gap. Each toast is
+// content-measured and right-aligned inside the fixed 340 px strip.
+func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosition, visible []Toast, entered map[uint32]time.Time) *StripState {
 	if scale < 1 {
 		scale = 1
 	}
@@ -312,11 +344,13 @@ func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosit
 		Faces:     faces,
 		Scale:     scale,
 		Placement: position,
+		Width:     theme.NotifyMaxWidth,
 	}
 	layouts := make([]ToastLayout, 0, len(visible))
 	total := int32(0)
 	for _, toast := range visible {
 		layout := layoutToast(faces, scale, toast)
+		layout.X = theme.NotifyMaxWidth - layout.W
 		layout.EnterStart = entered[toast.ID]
 		layouts = append(layouts, layout)
 		total += layout.H
@@ -342,8 +376,6 @@ func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosit
 			layouts[index].Y = y
 			y += layouts[index].H + theme.NotifyGap
 		}
-	}
-	if position != theme.BarTop {
 		for index := range layouts {
 			layouts[index].Y += theme.NotifyTravel
 		}
@@ -354,111 +386,173 @@ func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosit
 	return state
 }
 
-// layoutToast computes one toast's height, fitted text and hit boxes in logical
-// pixels. Faces are loaded at the output scale, so their measurements are
-// divided back to logical units to keep hit testing independent of HiDPI.
+// layoutToast measures the content, picks a width between 200 and 340 px and
+// fits the title and body. Faces are loaded at the output scale, so their
+// measurements are divided back to logical units to keep hit testing
+// independent of HiDPI.
 func layoutToast(faces *render.FaceSet, scale int32, toast Toast) ToastLayout {
 	if scale < 1 {
 		scale = 1
 	}
-	layout := ToastLayout{
-		Toast: toast,
-		W:     theme.NotifyWidth,
-	}
-	measure := func(face *render.Face, text string, width int32) string {
-		if face == nil {
-			return text
+	layout := ToastLayout{Toast: toast}
+	measure := func(face *render.Face, text string) int32 {
+		if face == nil || text == "" {
+			return 0
 		}
-		logicalWidth := func(candidate string) int { return face.MeasureString(candidate) / int(scale) }
-		if width <= 0 {
+		return int32(face.MeasureString(text)) / scale
+	}
+	fit := func(face *render.Face, text string, width int32) string {
+		if face == nil || width <= 0 {
 			return ""
 		}
-		return fitLine(logicalWidth, text, int(width))
+		return fitLine(func(candidate string) int { return face.MeasureString(candidate) / int(scale) }, text, int(width))
 	}
-	titleWidth := theme.NotifyWidth - theme.NotifyTextIndent - theme.NotifyPadding - theme.NotifyCloseBox - 6
-	bodyWidth := theme.NotifyWidth - theme.NotifyTextIndent - theme.NotifyPadding
 
-	var tinyFace, boldFace, smallFace *render.Face
+	var titleFace, bodyFace *render.Face
 	if faces != nil {
-		tinyFace, boldFace, smallFace = faces.Tiny, faces.Bold, faces.Small
-	}
-	appLine := int32(0)
-	if toast.AppName != "" {
-		layout.AppText = measure(tinyFace, toast.AppName, titleWidth)
-		appLine = theme.NotifyAppLine
-	}
-	titleLine := int32(0)
-	if toast.Summary != "" {
-		layout.TitleText = measure(boldFace, toast.Summary, titleWidth)
-		titleLine = theme.NotifyTitleLine
-	}
-	for _, line := range toast.Body {
-		if line == "" {
-			layout.BodyText = append(layout.BodyText, "")
-			continue
-		}
-		layout.BodyText = append(layout.BodyText, measure(smallFace, line, bodyWidth))
+		titleFace, bodyFace = faces.Title, faces.Primary
 	}
 
-	textHeight := appLine + titleLine + int32(len(layout.BodyText))*theme.NotifyBodyLine
+	imageIndent := int32(0)
+	if toast.HasImage {
+		imageIndent = theme.NotifyImageSize + theme.NotifyImageGap
+	}
+	buttons := actionKeys(toast.Actions)
+	xReserve := int32(0)
+	if len(buttons) == 0 {
+		xReserve = theme.NotifyCloseBox + 6
+	}
+
+	titleNatural := measure(titleFace, toast.Summary)
+	bodyNatural := int32(0)
+	for _, line := range toast.Body {
+		if width := measure(bodyFace, line); width > bodyNatural {
+			bodyNatural = width
+		}
+	}
+	actionsNatural := measureActions(faces, scale, buttons)
+	contentWidth := titleNatural
+	if bodyNatural > contentWidth {
+		contentWidth = bodyNatural
+	}
+	if actionsNatural > contentWidth {
+		contentWidth = actionsNatural
+	}
+	contentWidth += xReserve
+
+	width := contentWidth + 2*theme.NotifyPadding + imageIndent
+	if width < theme.NotifyMinWidth {
+		width = theme.NotifyMinWidth
+	}
+	if width > theme.NotifyMaxWidth {
+		width = theme.NotifyMaxWidth
+	}
+	textWidth := width - 2*theme.NotifyPadding - imageIndent - xReserve
+
+	layout.TitleText = fit(titleFace, toast.Summary, textWidth)
+	for _, line := range toast.Body {
+		layout.BodyText = append(layout.BodyText, fit(bodyFace, line, textWidth))
+	}
+
+	textHeight := theme.NotifyTitleLine
+	if len(layout.BodyText) > 0 {
+		textHeight += theme.NotifyTitleBodyGap + int32(len(layout.BodyText))*theme.NotifyBodyLine
+	}
 	contentHeight := textHeight
-	if contentHeight < theme.NotifyImageSize {
+	if toast.HasImage && contentHeight < theme.NotifyImageSize {
 		contentHeight = theme.NotifyImageSize
 	}
 
-	buttons := actionButtons(faces, scale, toast.Actions, contentHeight)
 	actionHeight := int32(0)
 	if len(buttons) > 0 {
 		actionHeight = 8 + theme.NotifyActionHeight
 	}
-	layout.Actions = buttons
-	layout.H = theme.NotifyPadding + contentHeight + actionHeight + theme.NotifyPadding
-	layout.Close = Rect{
-		X: theme.NotifyWidth - theme.NotifyPadding - theme.NotifyCloseBox,
-		Y: theme.NotifyPadding,
-		W: theme.NotifyCloseBox,
-		H: theme.NotifyCloseBox,
+	layout.W = width
+	layout.H = 2*theme.NotifyPadding + contentHeight + actionHeight
+	layout.ImageY = theme.NotifyPadding
+	layout.TitleY = theme.NotifyPadding
+	if textHeight < contentHeight {
+		layout.TitleY = theme.NotifyPadding + (contentHeight-textHeight)/2
+	}
+	layout.BodyY = layout.TitleY + theme.NotifyTitleLine + theme.NotifyTitleBodyGap
+
+	actionY := theme.NotifyPadding + contentHeight + 8
+	layout.Actions = layoutActions(faces, scale, buttons, width, actionY)
+	if len(layout.Actions) == 0 {
+		layout.Close = Rect{
+			X: width - theme.NotifyPadding - theme.NotifyCloseBox,
+			Y: theme.NotifyPadding,
+			W: theme.NotifyCloseBox,
+			H: theme.NotifyCloseBox,
+		}
 	}
 	return layout
 }
 
-// actionButtons lays the buttons out right-aligned on one 28 px row, 8 px under
-// the body. "default" is the body click, not a button.
-func actionButtons(faces *render.FaceSet, scale int32, actions []Action, contentHeight int32) []ActionBox {
-	if len(actions) == 0 {
-		return nil
-	}
-	y := theme.NotifyPadding + contentHeight + 8
-	right := theme.NotifyWidth - theme.NotifyPadding
-	var boxes []ActionBox
-	for index := len(actions) - 1; index >= 0; index-- {
-		action := actions[index]
+// actionKeys filters the default action out; it is the body click, never a
+// rendered button.
+func actionKeys(actions []Action) []Action {
+	keys := make([]Action, 0, len(actions))
+	for _, action := range actions {
 		if action.Key == "default" {
 			continue
 		}
+		keys = append(keys, action)
+	}
+	return keys
+}
+
+func measureActions(faces *render.FaceSet, scale int32, actions []Action) int32 {
+	if len(actions) == 0 {
+		return 0
+	}
+	total := int32(0)
+	for _, action := range actions {
 		label := action.Label
 		if label == "" {
 			label = action.Key
 		}
-		width := int32(0)
+		width := 2 * theme.NotifyActionPad
 		if faces != nil && faces.Bold != nil {
-			width = int32(faces.Bold.MeasureString(label)) / scale
+			width += int32(faces.Bold.MeasureString(label)) / scale
 		}
-		width += 2 * theme.NotifyActionPad
-		x := right - width
+		total += width
+	}
+	return total + theme.NotifyActionGap*int32(len(actions)-1)
+}
+
+// layoutActions lays the buttons out right-aligned on one 28 px row, 8 px under
+// the content. A label that would overflow the card is fitted to the row.
+func layoutActions(faces *render.FaceSet, scale int32, actions []Action, width, y int32) []ActionBox {
+	if len(actions) == 0 {
+		return nil
+	}
+	right := width - theme.NotifyPadding
+	var boxes []ActionBox
+	for index := len(actions) - 1; index >= 0; index-- {
+		action := actions[index]
+		label := action.Label
+		if label == "" {
+			label = action.Key
+		}
+		buttonWidth := 2 * theme.NotifyActionPad
+		if faces != nil && faces.Bold != nil {
+			buttonWidth += int32(faces.Bold.MeasureString(label)) / scale
+		}
+		x := right - buttonWidth
 		if x < theme.NotifyPadding {
 			x = theme.NotifyPadding
-			width = right - x
+			buttonWidth = right - x
 			if faces != nil && faces.Bold != nil {
 				label = fitLine(func(candidate string) int { return faces.Bold.MeasureString(candidate) / int(scale) },
-					label, int(width-2*theme.NotifyActionPad))
+					label, int(buttonWidth-2*theme.NotifyActionPad))
 			}
 		}
-		if width <= 0 || right <= theme.NotifyPadding {
+		if buttonWidth <= 0 || right <= theme.NotifyPadding {
 			break
 		}
 		boxes = append([]ActionBox{{
-			Rect:  Rect{X: x, Y: y, W: width, H: theme.NotifyActionHeight},
+			Rect:  Rect{X: x, Y: y, W: buttonWidth, H: theme.NotifyActionHeight},
 			Key:   action.Key,
 			Label: label,
 		}}, boxes...)
@@ -475,7 +569,7 @@ func hitInteraction(toast ToastLayout, localX, localY int32) (InteractionKind, s
 	if !(Rect{0, 0, toast.W, toast.H}).contains(x, y) {
 		return InteractionDismiss, "", false
 	}
-	if toast.Close.contains(x, y) {
+	if toast.Close.W > 0 && toast.Close.contains(x, y) {
 		return InteractionDismiss, "", true
 	}
 	for _, action := range toast.Actions {
@@ -540,7 +634,7 @@ func pressTarget(state *StripState, localX, localY int32, button uint32) (Intera
 }
 
 // enterProgress is the eased 0..1 enter position of one toast. A toast that has
-// been visible for the full 160 ms sits at 1.
+// been visible for the full 140 ms sits at 1.
 func enterProgress(toast ToastLayout, now time.Time) float64 {
 	if toast.EnterStart.IsZero() {
 		return 1

@@ -6,8 +6,10 @@
 package notify
 
 import (
+	"fmt"
 	"image"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -43,23 +45,26 @@ type Action struct {
 }
 
 // Content is one normalised notification before the model assigns it an id and
-// a deadline. The D-Bus layer strips markup, caps text and decodes the image
-// before it reaches the model.
+// a deadline. The D-Bus layer strips markup, caps text and decides whether an
+// image source exists; the image itself may arrive later.
 type Content struct {
 	AppName       string
 	Summary       string
 	Body          []string
 	Actions       []Action
 	Image         *image.NRGBA
+	HasImage      bool
 	Urgency       Urgency
 	Resident      bool
+	Transient     bool
 	ExpireTimeout int32
 }
 
 // Toast is one notification in the model. Body is already split into at most
 // three display lines. ExpiresAt is zero when the toast never expires; while a
 // toast is hovered its remaining time is kept in Remaining and ExpiresAt is
-// zero, so one recompute can pause and resume a deadline.
+// zero, so one recompute can pause and resume a deadline. Created is the
+// generation token a late image result must match before it may attach.
 type Toast struct {
 	ID            uint32
 	AppName       string
@@ -67,8 +72,10 @@ type Toast struct {
 	Body          []string
 	Actions       []Action
 	Image         *image.NRGBA
+	HasImage      bool
 	Urgency       Urgency
 	Resident      bool
+	Transient     bool
 	ExpireTimeout int32
 	Created       time.Time
 	ExpiresAt     time.Time
@@ -89,6 +96,22 @@ func (t Toast) HasAction(key string) bool {
 	return false
 }
 
+// content returns the history-shaped copy of a toast.
+func (t *Toast) content() Content {
+	return Content{
+		AppName:       t.AppName,
+		Summary:       t.Summary,
+		Body:          append([]string(nil), t.Body...),
+		Actions:       append([]Action(nil), t.Actions...),
+		Image:         t.Image,
+		HasImage:      t.Image != nil,
+		Urgency:       t.Urgency,
+		Resident:      t.Resident,
+		Transient:     t.Transient,
+		ExpireTimeout: t.ExpireTimeout,
+	}
+}
+
 // Signal is one queued D-Bus emission. ActionInvoked is sent before
 // NotificationClosed when both are set, which is the order clients expect.
 type Signal struct {
@@ -96,6 +119,15 @@ type Signal struct {
 	Action    string
 	HasAction bool
 	Reason    uint8
+}
+
+// ImageResult is one decoded image ready for the main loop. Created is the
+// toast generation the decode belongs to, so a replace that happened while the
+// decoder ran cannot attach the wrong picture.
+type ImageResult struct {
+	ID      uint32
+	Created time.Time
+	Image   *image.NRGBA
 }
 
 type stoppableTimer interface {
@@ -109,8 +141,10 @@ type Manager struct {
 	mu      sync.Mutex
 	toasts  []*Toast
 	byID    map[uint32]*Toast
+	history []Content
 	nextID  uint32
 	hovered uint32
+	dnd     bool
 	pending []Signal
 	closed  bool
 
@@ -147,38 +181,63 @@ func (m *Manager) wake() {
 // toast already closing is ignored and the call creates a new id, so a late
 // replace cannot hijack a bubble that is on its way out.
 func (m *Manager) Add(replacesID uint32, content Content, now time.Time) uint32 {
+	id, _, _ := m.AddWithStamp(replacesID, content, now)
+	return id
+}
+
+// AddWithStamp is Add plus the generation stamp an image decode must carry and
+// whether the toast will actually be shown. A DND-suppressed notification gets
+// an id and a reason-4 close signal but no visible toast.
+func (m *Manager) AddWithStamp(replacesID uint32, content Content, now time.Time) (uint32, time.Time, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return 0
+		return 0, time.Time{}, false
 	}
+	return m.addLocked(replacesID, content, now, false)
+}
 
+func (m *Manager) addLocked(replacesID uint32, content Content, now time.Time, force bool) (uint32, time.Time, bool) {
 	if existing := m.byID[replacesID]; replacesID != 0 && existing != nil && !existing.Closing {
 		existing.AppName = content.AppName
 		existing.Summary = content.Summary
 		existing.Body = content.Body
 		existing.Actions = content.Actions
 		existing.Image = content.Image
+		existing.HasImage = content.Image != nil || content.HasImage
 		existing.Urgency = content.Urgency
 		existing.Resident = content.Resident
+		existing.Transient = content.Transient
 		existing.ExpireTimeout = content.ExpireTimeout
 		existing.Created = now
 		existing.Remaining = 0
 		m.setExpiryLocked(existing, now)
 		m.scheduleLocked(now)
 		m.wake()
-		return existing.ID
+		return existing.ID, now, true
+	}
+
+	id := m.nextIDLocked()
+	if m.dnd && !force {
+		historyContent := content
+		historyContent.HasImage = historyContent.Image != nil
+		m.pushHistoryLocked(historyContent)
+		m.pending = append(m.pending, Signal{ID: id, Reason: ReasonUndefined})
+		m.wake()
+		return id, time.Time{}, false
 	}
 
 	toast := &Toast{
-		ID:            m.nextIDLocked(),
+		ID:            id,
 		AppName:       content.AppName,
 		Summary:       content.Summary,
 		Body:          content.Body,
 		Actions:       content.Actions,
 		Image:         content.Image,
+		HasImage:      content.Image != nil || content.HasImage,
 		Urgency:       content.Urgency,
 		Resident:      content.Resident,
+		Transient:     content.Transient,
 		ExpireTimeout: content.ExpireTimeout,
 		Created:       now,
 	}
@@ -190,7 +249,7 @@ func (m *Manager) Add(replacesID uint32, content Content, now time.Time) uint32 
 	m.trimLocked()
 	m.scheduleLocked(now)
 	m.wake()
-	return toast.ID
+	return id, now, true
 }
 
 // Dismiss closes a toast because the user asked. It ignores an unknown or
@@ -258,6 +317,22 @@ func (m *Manager) SetHovered(id uint32) bool {
 	return true
 }
 
+// SetImage attaches a decoded image to the toast generation that requested it.
+// A nil image means decoding failed and drops the reserved image column, so the
+// text reflows to the full width.
+func (m *Manager) SetImage(id uint32, created time.Time, image *image.NRGBA) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	toast := m.byID[id]
+	if toast == nil || !toast.Created.Equal(created) {
+		return false
+	}
+	toast.Image = image
+	toast.HasImage = image != nil
+	m.wake()
+	return true
+}
+
 // Sweep performs the one deadline pass: it starts the close animation for
 // expired toasts and removes toasts whose close animation finished. It reports
 // whether the visible list changed.
@@ -302,13 +377,6 @@ func (m *Manager) Display() []Toast {
 	return visible
 }
 
-// Visible reports whether the model holds any toast, closing ones included.
-func (m *Manager) Visible() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return len(m.toasts) > 0
-}
-
 // Total reports the retained queue length, used by tests and the drop log.
 func (m *Manager) Total() int {
 	m.mu.Lock()
@@ -327,6 +395,101 @@ func (m *Manager) TakeSignals() []Signal {
 	signals := m.pending
 	m.pending = nil
 	return signals
+}
+
+// DismissAll closes every retained toast with reason 2 and reports the count.
+// Closing toasts are skipped; each closed toast enters history unless transient.
+func (m *Manager) DismissAll() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return 0
+	}
+	now := m.now()
+	count := 0
+	// Close oldest-first so the newest toast ends on top of history and is the
+	// first one `restore` brings back.
+	for index := len(m.toasts) - 1; index >= 0; index-- {
+		toast := m.toasts[index]
+		if toast.Closing {
+			continue
+		}
+		m.closeLocked(toast, now, ReasonDismissed)
+		count++
+	}
+	if count > 0 {
+		m.scheduleLocked(now)
+		m.wake()
+	}
+	return count
+}
+
+// Restore pops the newest history entry and shows it again as a new toast with
+// a new id. It bypasses DND because it is an explicit owner request. The
+// returned id is zero when history is empty.
+func (m *Manager) Restore() (uint32, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || len(m.history) == 0 {
+		return 0, false
+	}
+	content := m.history[0]
+	m.history = m.history[1:]
+	id, _, shown := m.addLocked(0, content, m.now(), true)
+	return id, shown
+}
+
+// History reports the retained history length; tests use it to pin eviction.
+func (m *Manager) History() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.history)
+}
+
+// SetDND turns do-not-disturb on or off and returns the new state. Turning it
+// off does not replay suppressed notifications; they stay in history.
+func (m *Manager) SetDND(on bool) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.dnd = on
+	return m.dnd
+}
+
+// ToggleDND flips do-not-disturb and returns the new state.
+func (m *Manager) ToggleDND() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.dnd = !m.dnd
+	return m.dnd
+}
+
+// DND reports whether do-not-disturb is on.
+func (m *Manager) DND() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.dnd
+}
+
+// NameLost drops every toast, history entry and queued signal after another
+// process takes the notification name. DND is kept as a session preference.
+func (m *Manager) NameLost() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return
+	}
+	m.toasts = nil
+	m.byID = make(map[uint32]*Toast)
+	m.history = nil
+	m.pending = nil
+	m.hovered = 0
+	m.timerSeq++
+	if m.timer != nil {
+		m.timer.Stop()
+		m.timer = nil
+	}
+	m.deadline = time.Time{}
+	m.wake()
 }
 
 // Close stops the deadline timer and marks the model closed. It is called from
@@ -385,11 +548,45 @@ func (m *Manager) closeLocked(toast *Toast, now time.Time, reason uint8) {
 	if toast.Closing {
 		return
 	}
+	if !toast.Transient {
+		m.pushHistoryLocked(toast.content())
+	}
 	toast.Closing = true
 	toast.ClosingSince = now
 	toast.Hovered = false
 	toast.ExpiresAt = time.Time{}
 	m.pending = append(m.pending, Signal{ID: toast.ID, Reason: reason})
+}
+
+func (m *Manager) pushHistoryLocked(content Content) {
+	key := historyKey(content)
+	if len(m.history) > 0 && historyKey(m.history[0]) == key {
+		return
+	}
+	m.history = append(m.history, Content{})
+	copy(m.history[1:], m.history)
+	m.history[0] = content
+	if len(m.history) > theme.NotifyHistoryLimit {
+		m.history = m.history[:theme.NotifyHistoryLimit]
+	}
+}
+
+func historyKey(content Content) string {
+	var builder strings.Builder
+	builder.WriteString(content.Summary)
+	builder.WriteByte(0)
+	builder.WriteString(strings.Join(content.Body, "\x01"))
+	builder.WriteByte(0)
+	for _, action := range content.Actions {
+		builder.WriteString(action.Key)
+		builder.WriteByte('=')
+		builder.WriteString(action.Label)
+		builder.WriteByte(0)
+	}
+	builder.WriteString(content.AppName)
+	builder.WriteByte(0)
+	builder.WriteString(fmt.Sprintf("%d:%p", content.Urgency, content.Image))
+	return builder.String()
 }
 
 func (m *Manager) trimLocked() {
