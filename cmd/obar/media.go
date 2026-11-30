@@ -51,6 +51,16 @@ type mediaControl interface {
 	Seek(offset time.Duration) error
 }
 
+// selectedMedia returns the player the card would show, or the clean error a
+// `--menu media` command reports when nothing is playing.
+func selectedMedia(control mediaControl) (mpris.NowPlaying, error) {
+	track, ok := control.NowPlaying()
+	if !ok {
+		return mpris.NowPlaying{}, errNoMediaPlayer
+	}
+	return track, nil
+}
+
 // mediaCommand is one transport action posted by a card row or the bar's
 // right-click. The D-Bus call runs on the main loop's worker, never in the
 // pointer callback.

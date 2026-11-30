@@ -1,0 +1,344 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"sync/atomic"
+)
+
+// cardAction names the opener a `--menu` entry uses. Keeping it an enum lets
+// tests prove every listed card has a dispatch branch without opening one.
+type cardAction int
+
+const (
+	cardAI cardAction = iota
+	cardBattery
+	cardBluetooth
+	cardCalendar
+	cardLayout
+	cardMedia
+	cardVolume
+	cardWallpaper
+	cardWiFi
+)
+
+func cardActionForName(name string) (cardAction, bool) {
+	switch name {
+	case "ai":
+		return cardAI, true
+	case "battery":
+		return cardBattery, true
+	case "bluetooth":
+		return cardBluetooth, true
+	case "calendar":
+		return cardCalendar, true
+	case "layout":
+		return cardLayout, true
+	case "media":
+		return cardMedia, true
+	case "volume":
+		return cardVolume, true
+	case "wallpaper":
+		return cardWallpaper, true
+	case "wifi":
+		return cardWiFi, true
+	default:
+		return 0, false
+	}
+}
+
+// cardCommand is one in-bar card the CLI can open. Aliases are accepted on the
+// command line but never listed as separate cards.
+type cardCommand struct {
+	name        string
+	aliases     []string
+	description string
+}
+
+// cardCommands is the complete set of `obar --menu` names. The tray is not a
+// card (it is per item), and a module without a card has no row here.
+var cardCommands = []cardCommand{
+	{name: "ai", description: "AI usage accounts"},
+	{name: "battery", aliases: []string{"power"}, description: "power profiles"},
+	{name: "bluetooth", description: "Bluetooth devices"},
+	{name: "calendar", aliases: []string{"clock"}, description: "month calendar"},
+	{name: "layout", description: "module layout editor"},
+	{name: "media", description: "now playing"},
+	{name: "volume", aliases: []string{"audio"}, description: "output, input and app levels"},
+	{name: "wallpaper", description: "wallpaper carousel"},
+	{name: "wifi", description: "Wi-Fi networks"},
+}
+
+// canonicalMenuName resolves a name or alias. Matching is case-insensitive so
+// a shell aliased command still works.
+func canonicalMenuName(name string) (string, bool) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	for _, command := range cardCommands {
+		if command.name == name {
+			return command.name, true
+		}
+		for _, alias := range command.aliases {
+			if alias == name {
+				return command.name, true
+			}
+		}
+	}
+	return "", false
+}
+
+func menuNames() []string {
+	names := make([]string, 0, len(cardCommands))
+	for _, command := range cardCommands {
+		names = append(names, command.name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// printMenuNames writes the sorted card list, one name and one description per
+// line. Aliases stay on the same line so the list remains one row per card.
+func printMenuNames(w io.Writer) {
+	commands := append([]cardCommand(nil), cardCommands...)
+	sort.Slice(commands, func(i, j int) bool { return commands[i].name < commands[j].name })
+	for _, command := range commands {
+		description := command.description
+		if len(command.aliases) > 0 {
+			description += " (alias: " + strings.Join(command.aliases, ", ") + ")"
+		}
+		fmt.Fprintf(w, "  %-10s %s\n", command.name, description)
+	}
+}
+
+// menuFlag is the `--menu` flag. It is a bool-flag value so a bare --menu
+// lists the cards, while --menu=wifi and --menu wifi both parse.
+type menuFlag struct {
+	set      bool
+	explicit bool
+	name     string
+}
+
+func (m *menuFlag) String() string {
+	if m == nil || !m.set {
+		return "false"
+	}
+	if m.name == "" {
+		return "list"
+	}
+	return m.name
+}
+
+func (m *menuFlag) IsBoolFlag() bool { return true }
+
+func (m *menuFlag) Set(value string) error {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "false" {
+		m.set = false
+		m.explicit = false
+		m.name = ""
+		return nil
+	}
+	m.set = true
+	if value == "" || value == "true" {
+		m.explicit = false
+		m.name = ""
+		return nil
+	}
+	m.explicit = true
+	m.name = value
+	return nil
+}
+
+func registerMenuFlags(fs *flag.FlagSet) *menuFlag {
+	menu := &menuFlag{}
+	fs.Var(menu, "menu", "open a card on the focused output; bare --menu or '--menu list' prints the names")
+	return menu
+}
+
+var menuListWords = map[string]bool{"list": true, "help": true}
+
+// menuCommandFromArgs resolves the flag value plus the word Go's flag package
+// leaves as a bare argument. An empty result with list=true is the list form.
+func menuCommandFromArgs(menu *menuFlag, args []string) (name string, list bool, err error) {
+	if menu != nil && menu.set {
+		name = menu.name
+		explicit := menu.explicit
+		if len(args) > 0 {
+			word := strings.ToLower(args[0])
+			if menuListWords[word] {
+				if explicit {
+					return "", false, fmt.Errorf("conflicting menu commands %q and %q", menu.name, word)
+				}
+				return "", true, nil
+			}
+			if explicit && menu.name != word {
+				return "", false, fmt.Errorf("conflicting menu commands %q and %q", menu.name, word)
+			}
+			name = word
+			args = args[1:]
+		}
+		if len(args) > 0 {
+			return "", false, fmt.Errorf("unexpected argument %q after menu", args[0])
+		}
+		if name == "" || menuListWords[name] {
+			return "", true, nil
+		}
+		canonical, ok := canonicalMenuName(name)
+		if !ok {
+			return "", false, fmt.Errorf("unknown menu %q (want %s)", name, strings.Join(menuNames(), ", "))
+		}
+		return canonical, false, nil
+	}
+	return "", true, nil
+}
+
+// barFlag is the `--bar` flag. A bare --bar toggles, and the three explicit
+// actions are validated after parsing so a bad word gets the same one line.
+type barFlag struct {
+	set      bool
+	explicit bool
+	action   string
+}
+
+func (b *barFlag) String() string {
+	if b == nil || !b.set {
+		return "false"
+	}
+	if b.action == "" {
+		return "toggle"
+	}
+	return b.action
+}
+
+func (b *barFlag) IsBoolFlag() bool { return true }
+
+func (b *barFlag) Set(value string) error {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "false" {
+		b.set = false
+		b.explicit = false
+		b.action = ""
+		return nil
+	}
+	b.set = true
+	if value == "" || value == "true" {
+		b.explicit = false
+		b.action = "toggle"
+		return nil
+	}
+	b.explicit = true
+	b.action = value
+	return nil
+}
+
+func registerBarFlags(fs *flag.FlagSet) *barFlag {
+	bar := &barFlag{}
+	fs.Var(bar, "bar", "show, hide or toggle the bar on every output; bare --bar toggles")
+	return bar
+}
+
+// barCommandFromArgs resolves the flag value plus the bare action word. The
+// result is one of toggle, show or hide.
+func barCommandFromArgs(bar *barFlag, args []string) (string, error) {
+	action := "toggle"
+	explicit := false
+	if bar != nil && bar.set {
+		action = bar.action
+		explicit = bar.explicit
+	}
+	if len(args) > 0 {
+		word := strings.ToLower(args[0])
+		if explicit && action != word {
+			return "", fmt.Errorf("conflicting bar commands %q and %q", action, word)
+		}
+		action = word
+		args = args[1:]
+	}
+	if len(args) > 0 {
+		return "", fmt.Errorf("unexpected argument %q after bar", args[0])
+	}
+	switch action {
+	case "toggle", "show", "hide":
+		return action, nil
+	default:
+		return "", fmt.Errorf("unknown bar command %q (want show, hide or toggle)", action)
+	}
+}
+
+// barVisibility is the part of a bar `--bar` changes. Keeping it an interface
+// lets the hide/show cascade be tested without a Wayland connection.
+type barVisibility interface {
+	SetVisible(visible bool)
+}
+
+// applyBarVisibility hides or shows every bar. Hiding first closes any card and
+// cancels a pending drag so nothing is left open behind an unmapped bar.
+func applyBarVisibility(hidden bool, bars []barVisibility, closeCards, cancelGesture func()) {
+	if hidden {
+		if closeCards != nil {
+			closeCards()
+		}
+		if cancelGesture != nil {
+			cancelGesture()
+		}
+	}
+	for _, bar := range bars {
+		bar.SetVisible(!hidden)
+	}
+}
+
+// barStateReply is the one-line answer to a bar command.
+func barStateReply(hidden bool) string {
+	if hidden {
+		return "ok hidden"
+	}
+	return "ok shown"
+}
+
+// commandGate keeps one menu or bar request in flight. The dispatch is
+// synchronous, so a second request that arrives before the first has answered
+// gets a busy reply instead of queueing behind it.
+type commandGate struct {
+	busy atomic.Bool
+}
+
+func (g *commandGate) begin() bool { return g.busy.CompareAndSwap(false, true) }
+func (g *commandGate) finish()     { g.busy.Store(false) }
+
+// commandConflict rejects combining two one-shot CLI commands in one call.
+func commandConflict(menu, bar, wallpaper bool) string {
+	switch {
+	case menu && bar:
+		return "cannot combine --menu and --bar"
+	case menu && wallpaper:
+		return "cannot combine --menu and --wall"
+	case bar && wallpaper:
+		return "cannot combine --bar and --wall"
+	default:
+		return ""
+	}
+}
+
+// writeUsage is the custom flag usage: the usual flag list plus the one-shot
+// commands the owner can bind. `--menu` stays self-documenting through the
+// card list at the bottom.
+func writeUsage() {
+	out := flag.CommandLine.Output()
+	fmt.Fprint(out, "Usage: obar [flags]\n\nFlags:\n")
+	flag.CommandLine.PrintDefaults()
+	fmt.Fprint(out, "\nCommands:\n")
+	fmt.Fprintln(out, "  obar --menu [name]                    open a card on the focused output; bare --menu or `list` prints the names")
+	fmt.Fprintln(out, "  obar --bar [toggle|show|hide]         show, hide or toggle the bar on every output; bare --bar toggles")
+	fmt.Fprintln(out, "  obar --wall [open|next|prev|random|set <index>]  open or change the wallpaper")
+	fmt.Fprintln(out, "  obar --screenshot [output|all|region|annotate]   capture a screenshot and exit")
+	fmt.Fprint(out, "\nCards:\n")
+	printMenuNames(out)
+}
+
+// menuReply is the acknowledgement for an opened card, carrying the canonical
+// name so an alias resolves visibly.
+func menuReply(name string) string {
+	return "ok " + name
+}

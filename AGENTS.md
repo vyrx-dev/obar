@@ -181,6 +181,8 @@ Only empty bar background outside every drawn module box is draggable: the works
 
 Notifications are not modules and never enter the layout editor: one strip per output sits opposite the bar (top-right with the default bottom bar, bottom-right with a top bar), 16 px from the screen edge, right-aligned and newest at the edge. `-margin` is not applied to them. A bar-edge change recreates the strips on the new side; output removal destroys that output's strip. A visible strip repaints on the global opacity toggle; a closed one owns no surface, buffer or timer.
 
+The same card openers and the bar visibility are available from outside the bar through the CLI: `obar --menu <name>` opens one card on the focused output and `obar --bar show|hide|toggle` controls every output. These are one-shot commands over the existing socket, add no keybind of their own, and are described under [Commands](#commands).
+
 When text mode is on, those nine modules draw their existing text label in the same right-chain slot; no other module changes, and the other modules keep their order.
 
 Popups open against the bar's inner edge (above a bottom bar, below a top bar): an edge change destroys the old menus and recreates them from the new `theme.BarPlacement`, so the battery card follows the bar. `-margin` moves the bar itself in from its screen edge (top bar y=margin..margin+28, bottom bar ending at screen height-margin) and every card opens exactly at that same inner edge: the popup takes an explicit margin of `margin + 28` on its anchored edge with exclusive zone -1, so a compositor that adds margins to exclusive zones, or another reserved strip, cannot push it a second time. Cards settle by their module's layout section (media is centred while it stays in the centre section, and the wallpaper picker and layout editor are always centred): left and right cards attach flush to the monitor edge and drop the 1 px border on that outer side, keep their bar-side corners square with no border on that edge, so they merge into the bar rather than floating above it. The tray card is the exception: it settles at the clicked icon's right edge, not the tray's section. With another bar at the top, `-margin` takes that bar's height (it was 30 for Noctalia, now removed); the bar then sits at y=margin..margin+28 and its cards start at y=margin+29.
@@ -763,6 +765,8 @@ There are no project-local `.opencode/agents/`; use the harness's `explore` and 
 - Show Passive tray items: `nix develop --command ./obar -tray-show-passive`
 - Ask the running bar to open the wallpaper picker: `nix develop --command ./obar --wall` (opens on the focused output and exits, or prints `obar: wallpaper: not running` and exits 1)
 - Change the wallpaper from outside: `nix develop --command ./obar --wall next` / `prev` / `random` / `set 3` (applies to every output, prints `ok <path>`, and needs the bar running)
+- Open a card from outside: `nix develop --command ./obar --menu <name>` (opens on the focused output, closes any other card, prints `ok <name>`; names are `wifi`, `bluetooth`, `volume`/`audio`, `media`, `calendar`/`clock`, `ai`, `battery`/`power`, `layout` and `wallpaper`; bare `--menu`, `--menu list` and `--menu help` print the sorted list)
+- Show or hide the bar: `nix develop --command ./obar --bar show|hide|toggle` (bare `--bar` toggles; applies to every output, prints `ok shown` or `ok hidden`, and needs the bar running)
 - Screenshot without starting the bar: `nix develop --command ./obar --screenshot output` (`output`, `all`, `region` or `annotate`; saves under `$XDG_PICTURES_DIR/Screenshots` and exits)
 - Restart: `pkill -x obar; nix develop --command ./obar &`
 - Kill: `pkill -x obar`
@@ -776,5 +780,7 @@ There are no project-local `.opencode/agents/`; use the harness's `explore` and 
 - Screenshot top HDMI bar: `grim -g "1920,0 1920x28" ...`
 - After a drag test: restart with the bottom default before screenshots or measurement; a drag leaves the bar on the dragged edge.
 - Conflicting bars: Noctalia is removed; Waybar must not be running.
+
+`--menu` and `--bar` use the same display-scoped socket as `--wall`, one line in and one line out, and never start a second bar. `--menu` resolves the focused output exactly like `--wall` (niri's focused output, then the last pointer-entered bar, then the first connector), closes any open card first and mirrors the click opener; a card whose module is disabled in `layout.json` still opens, because the layout only hides the bar slot. Media with no player answers `obar: menu: no player` instead of opening an empty card. `--bar hide` unmaps every bar, releases its buffers, empties its input region and closes any open card; `--bar show` remaps and repaints; the state is session-only, adds no `layout.json` key and no timer. The owner's planned `Mod+Shift+Space` bind to `obar --bar toggle` is a follow-up and is not set by obar.
 
 Phase 0 evidence is in `docs/research/phase-0-spikes/`.

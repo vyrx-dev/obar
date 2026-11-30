@@ -27,6 +27,15 @@ Order:
    restore after the next first frame (the swaybg children die with the bar).
    No new timer, persistence in `layout.json` or dependency; `swaybg` stays
    optional. The niri binds are owner-side and are not edited here.
+0b. Separate unnumbered change on `feature/cli-menus` from 0.5.2 (`13e3f53`), PR
+   pending: `obar --menu <name>` opens any card on the focused output (bare,
+   `list` and `help` print the sorted names) and `obar --bar show|hide|toggle`
+   controls every output over the existing socket. Hidden bars unmap, release
+   buffers, take no input and close their cards; disabled modules still open
+   their cards; media with no player errors cleanly. `--help` gains a Commands
+   section. No keybind is set; the owner's `Mod+Shift+Space` ->
+   `obar --bar toggle` bind is a follow-up. No new timer, config key or
+   dependency.
 1. Merge PR #57 (10.12 OSD) after the owner's live check. Done 2026-11-30.
 2. Global opacity: implemented on `phase-10.14-opacity` (2026-11-30, decision
    0014), no merge yet. Double click on empty bar background toggles 1.0 <-> 0.85

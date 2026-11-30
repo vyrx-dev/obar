@@ -91,6 +91,37 @@ The niri binds are owner-side and unchanged by this branch: replace the Noctalia
 next/prev/random lines with `obar --wall next`, `obar --wall prev` and
 `obar --wall random`.
 
+### Card and bar CLI (2026-11-30)
+
+On `feature/cli-menus` from 0.5.2 (`13e3f53`), not a numbered phase.
+`obar --menu <name>` opens one card on the focused output (niri's focused
+output, then the last pointer-entered bar, then the first connector) and exits
+with `ok <name>`; bare `--menu`, `--menu list` and `--menu help` print the sorted
+name list with one-line descriptions. The names are `wifi`, `bluetooth`,
+`volume` (alias `audio`), `media`, `calendar` (alias `clock`), `ai`, `battery`
+(alias `power`), `layout` and `wallpaper`; an unknown name prints
+`obar: menu: unknown menu ...` and exits 1. The dispatch maps each name to the
+same click opener, closes any open card first, and opens the card even when its
+module is disabled in `layout.json` because the layout only hides the bar slot.
+Media with no player answers `obar: menu: no player` rather than opening an
+empty card; battery reads the profile list first when startup has not filled
+the cache, so it never opens with zero rows.
+
+`obar --bar show|hide|toggle` (bare `--bar` toggles) controls every output and
+answers `ok shown` or `ok hidden`. `bar.SetVisible` unmaps the layer surface,
+releases its buffers and empties its input region; hiding also closes cards and
+cancels a pending drag, showing remaps and repaints. The state is session-only,
+inherited by hot-plugged bars, with no `layout.json` key and no timer. Both
+commands use the existing display-scoped socket (`menu <name>`, `bar <action>`),
+one line in and one line out, and dispatch on the main loop; a `commandGate`
+keeps one menu/bar request in flight. `--help` gains a Commands section and the
+self-documenting card list. No keybind is installed: the owner's planned
+`Mod+Shift+Space` -> `obar --bar toggle` bind remains a follow-up. Tests cover
+CLI parsing (bare/list/help, aliases, unknown), IPC parse/encode/replies, the
+card catalogue and dispatch coverage, the no-player media error, bar
+hide/show state, the hidden input region, card closing on hide, and the
+one-in-flight gate. No live check was made.
+
 ### `main`
 
 - 0.4.0 is released: tag `0.4.0` on `acf9fe4` (2026-11-28), and it contains the
