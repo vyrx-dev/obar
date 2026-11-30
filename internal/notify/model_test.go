@@ -624,10 +624,10 @@ func TestResidentActionKeepsToastOpen(t *testing.T) {
 	if len(signals) != 1 || !signals[0].HasAction || signals[0].Reason != 0 {
 		t.Fatalf("resident action signals = %+v", signals)
 	}
-	clock.now = clock.now.Add(theme.NotifyDefaultTimeout)
+	clock.now = clock.now.Add(24 * time.Hour)
 	manager.Sweep(clock.Now())
-	if toast := manager.byID[id]; toast == nil || !toast.Closing {
-		t.Fatal("resident toast did not get a fresh auto-clear window")
+	if toast := manager.byID[id]; toast == nil || toast.Closing {
+		t.Fatal("resident toast did not stay open after its action")
 	}
 }
 

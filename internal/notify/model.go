@@ -290,9 +290,11 @@ func (m *Manager) Activate(id uint32, action string) bool {
 	now := m.now()
 	m.pending = append(m.pending, Signal{ID: id, Action: action, HasAction: true})
 	if toast.Resident {
-		// The spec keeps a resident toast after an action. It still receives
-		// a fresh urgency deadline, so it cannot become permanent.
-		m.setExpiryLocked(toast, now)
+		// The spec's only resident behaviour: keep the toast after an action.
+		// It stays until the user dismisses it or dismiss-all runs.
+		toast.ExpiresAt = time.Time{}
+		toast.Remaining = 0
+		toast.Paused = false
 		m.scheduleLocked(now)
 		m.wake()
 		return true

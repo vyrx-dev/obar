@@ -63,8 +63,8 @@ and clamped to 100 ms-30 s. Critical with an explicit non-zero timeout uses the
 client's value. `resident` does not change the timeout by itself: KDE Connect/ping
 notifications (-1 + resident) auto-hide with the urgency default, text-share low
 toasts use 3 s, and a pairing request with `0` stays sticky with its buttons. If
-an action is invoked on a resident toast the toast stays open and receives a
-fresh urgency window. `restore` gives the toast the fresh urgency default rather
+an action is invoked on a resident toast the toast stays open until the user
+dismisses it or `--notify dismiss-all` runs. `restore` gives the toast the fresh urgency default rather
 than its original timeout. There is no countdown or progress bar. `transient` notifications never enter history. Unknown
 `replaces_id` creates a new toast. Replacing an id that is already closing is
 ignored and creates a new toast.
