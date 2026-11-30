@@ -29,7 +29,7 @@ The owner runs NixOS with niri 26.04. Noctalia was removed by the owner on 2026-
 ```text
 cmd/obar/main.go          entry point, flags, wiring
 internal/wl/              Wayland client, layer-shell, shm, seat, event loop
-internal/wl/proto/        generated layer-shell and wlr-screencopy bindings
+internal/wl/proto/        generated layer-shell protocol binding
 internal/render/          canvas, text, shapes, easing
 internal/niri/            niri workspace event stream and one-shot FocusWorkspace action
 internal/clock/           minute-boundary timer and logind resume watch
@@ -69,8 +69,6 @@ internal/tray/            StatusNotifierItem host and watcher, item registry,
                           dbusmenu session, decoder and fallback
 internal/settings/        the approved layout.json reader/writer,
                           settings.mediaPlayer and settings.textModules
-internal/screenshot/      one-shot capture, frame conversion, PNG encode,
-                          path/clipboard, region rect maths and overlay render
 internal/theme/           colours, font, sizes from the Waybar spec
 scripts/                  measure-idle.sh only; animation measurement in Phase 10
 docs/                     brief, decisions, research, reference
@@ -507,65 +505,6 @@ There is no reset button: deleting the top-level `modules` array from
 defaults, while `settings.mediaPlayer`, `settings.textModules` and unknown keys
 survive a rewrite.
 
-### Screenshot tool (stage 1/2 live; annotate toolbar next)
-
-`obar --screenshot [output|all|region|annotate]` runs before the bar starts,
-captures, and exits; it never maps a bar surface. `output` grabs the focused
-output (niri `FocusedOutput` one-shot, then the last pointer-entered output,
-which is none in this process, then the sole output, through the same
-`resolveOutput` the OSD and `--wall` use), `all` grabs every ready output once,
-and `region` freezes the focused output under one full-output layer overlay and
-lets the owner drag one rectangle. `annotate` is exactly `region` for now and
-prints one note that the drawing toolbar is the next stage, so the owner's
-`Mod+Alt+P` bind keeps working.
-
-Output is one PNG at `$XDG_PICTURES_DIR/Screenshots`, falling back to
-`~/Pictures/Screenshots`, named `screenshot-YYYY-MM-DD-HH-MM-SS.png`; `all`
-adds `-<connector>` before `.png` so two captures in one second never collide.
-The saved path(s) go to stdout and the process exits 0. Each image is also
-piped to one `wl-copy --type image/png` child; when `wl-copy` is missing or
-fails, one line is logged and the PNG is still written. No new Go dependency.
-
-Capture is a vendored upstream `wlr-screencopy-unstable-v1.xml` in
-`internal/wl/proto/screencopy/` with its generated Go binding;
-`internal/wl` binds `zwlr_screencopy_manager_v1` as an optional global and
-exposes `NewShmBufferFormat` so the capture uses the compositor's exact stride
-and `wl_shm` format. `internal/screenshot` holds the frame conversion (ARGB8888
-and XRGB8888, stride padding, the y-invert flag), PNG encoding, path and
-filename rules, the optional clipboard child, the region rect maths and the
-dimmed frozen-frame renderer. `cmd/obar/screenshot.go` is the CLI and
-`cmd/obar/screenshot_region.go` is the overlay. niri 26.04 exposes only
-wlr-screencopy.
-
-The region overlay is layer overlay, exclusive zone -1, keyboard exclusive,
-full output, with a fully covered input region so no click leaks to the window
-underneath. It dims the frozen frame to 42 %, keeps the live selection at full
-brightness and draws a 1-logical-px `#d0d0d0` edge. Release confirms, Enter
-confirms once a selection exists, Escape, a second mouse button or a lost grab
-cancels, and a drag under 2 logical pixels cancels. The crop maps logical
-selection coordinates onto the real captured size, so HiDPI is not assumed to
-be 1:1. The surface and both buffers are freed on close and the exclusive
-keyboard grab is dropped before the surface is destroyed. No timer, no frame
-loop and no toolbar.
-
-Live 2026-11-30, `--screenshot output` from the `feature/screenshot` worktree
-with a PATH shim recording `wl-copy` instead of running it: the saved PNG was
-`/tmp/opencode/shot-test/Screenshots/screenshot-2026-11-30-15-31-27.png`,
-1,155,848 B, 1920x1080 RGB, and the shim's stdin was byte-identical. The region
-overlay is unit-tested but was not clicked live because the owner was using the
-machine; do not claim a live region result. The next stage is the annotate
-toolbar from the original Noctalia port scope: move, brush, highlighter, line,
-arrow, rect, circle, text, numbering, blur, eraser, crop and undo, using
-`internal/render` plus new stroked shapes. Noctalia's `src/capture/` is C++23,
-about 10.7k LOC (2.3k screenshot service, 3.6k annotation overlay, 1.4k region
-overlay, 1.3k document/raster), using wlr-screencopy plus
-ext-image-copy-capture with cairo/Pango; it is coupled to Noctalia's
-WaylandConnection/RenderContext/PanelManager/clipboard and is not separable, so
-a toolbar ports the behaviour, not the files. If any Noctalia code is adapted,
-add `LICENSES/noctalia-MIT.txt` and the `NOTICE`/README credit described under
-Licensing, keeping its copyright and the adapted note in the file headers.
-Research: `docs/research/screenshot.md`.
-
 ### Text toggle
 
 Phase 14, implemented on `phase-14-text-toggle` on 2026-11-27; AI became the
@@ -768,7 +707,6 @@ There are no project-local `.opencode/agents/`; use the harness's `explore` and 
 - Control notifications from outside: `./obar --notify` (list), `./obar --notify dismiss-all`, `./obar --notify restore`, `./obar --notify dnd [toggle|on|off]` (bare `dnd` prints `on`/`off`); same display socket as `--wall`, no keybinds set. Suggested binds: `Mod+N` → `obar --notify dnd toggle`, `Mod+Shift+N` → `obar --notify restore`, `Mod+Ctrl+N` → `obar --notify dismiss-all`
 - Open a card from outside: `nix develop --command ./obar --menu <name>` (opens on the focused output, closes any other card, prints `ok <name>`; names are `wifi`, `bluetooth`, `volume`/`audio`, `media`, `calendar`/`clock`, `ai`, `battery`/`power`, `layout` and `wallpaper`; bare `--menu`, `--menu list` and `--menu help` print the sorted list)
 - Show or hide the bar: `nix develop --command ./obar --bar show|hide|toggle` (bare `--bar` toggles; applies to every output, prints `ok shown` or `ok hidden`, and needs the bar running)
-- Screenshot without starting the bar: `nix develop --command ./obar --screenshot output` (`output`, `all`, `region` or `annotate`; saves under `$XDG_PICTURES_DIR/Screenshots` and exits)
 - Restart: `pkill -x obar; nix develop --command ./obar &`
 - Kill: `pkill -x obar`
 - Tests: `nix develop --command go test ./...`

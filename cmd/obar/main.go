@@ -282,9 +282,7 @@ func main() {
 	menuCommand := registerMenuFlags(flag.CommandLine)
 	barCommand := registerBarFlags(flag.CommandLine)
 	notifyCommand := registerNotifyFlags(flag.CommandLine)
-	screenshotFlag := flag.String("screenshot", "", "capture a screenshot and exit: output, all, region or annotate")
 	flag.Usage = writeUsage
-	os.Args = normalizeScreenshotArgs(os.Args)
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("obar", version)
@@ -293,14 +291,6 @@ func main() {
 	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set, notifyCommand.set); conflict != "" {
 		fmt.Fprintf(os.Stderr, "obar: %s\n", conflict)
 		os.Exit(2)
-	}
-	if *screenshotFlag != "" {
-		mode, err := parseScreenshotMode(*screenshotFlag)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "obar: %v\n", err)
-			os.Exit(2)
-		}
-		os.Exit(runScreenshotCommand(mode, os.Stdout, os.Stderr))
 	}
 	if menuCommand.set {
 		name, list, err := menuCommandFromArgs(menuCommand, flag.Args())

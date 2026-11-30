@@ -67,10 +67,7 @@ Order:
    no inline reply). Live-checked 2026-11-30 with the screenshot
    `/tmp/opencode/notify-redesign.png`; no merge yet. mako stays only as an interim fallback
    (`services.mako.enable=false`, ~20-30 MB); never swaync/fnott.
-6. Native screenshot (`obar --screenshot`): capture (`output`, `all`) and
-   region selection are implemented on `feature/screenshot` (2026-11-30); the
-   annotate toolbar is the next stage (`docs/research/screenshot.md`).
-7. 15 publish prep, only if the owner asks.
+6. 15 publish prep, only if the owner asks.
 
 Keep `swaybg` for wallpapers (0 CPU, ~9 MB/output) and one repo/one binary with
 flags (no `--remove`, no split repos; extract `obar-notify` only if it outgrows
@@ -230,7 +227,7 @@ merged as PR #57 (the OSD: brightness and volume, one 240×48 capsule, live
 checked), 10.13 is merged, and 10.14 global opacity is implemented on
 `phase-10.14-opacity`. The wallpaper picker (12) and layout editor (13)
 are merged; GitHub notifications (11.5) now lands already placeable, and the
-native notifications and screenshot work follow the anchoring change.
+native notifications work follows the anchoring change.
 
 10.0 and 10.1 are complete: the shared card palette, module-origin morph and Wi-Fi card are live.  `@researcher` re-reads `docs/research/tide-island.md` and proposes the menu list, one line each; the owner confirms or reorders. Put animation durations and easing in one place so every menu feels the same, and reuse the existing row-list card.
 2. **10.1 Wi-Fi.** List networks, mark the current one, connect to known networks, toggle Wi-Fi.
