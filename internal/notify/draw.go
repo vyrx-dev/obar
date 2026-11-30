@@ -30,7 +30,7 @@ func Draw(pixels []byte, width, height, stride, scale int32, state *StripState, 
 	return animating
 }
 
-// drawToast paints one rounded toast and reports whether it is mid-motion.
+// drawToast paints one square toast and reports whether it is mid-motion.
 // Every child uses the toast's own y (plus the animation offset), not the strip
 // origin, so stacked toasts never overprint at the top.
 func drawToast(canvas *render.Canvas, faces *render.FaceSet, scale int32, toast ToastLayout, state *StripState, now time.Time) bool {
@@ -48,31 +48,23 @@ func drawToast(canvas *render.Canvas, faces *render.FaceSet, scale int32, toast 
 	y := toast.Y * scale
 	width := toast.W * scale
 	height := toast.H * scale
-	radius := theme.NotifyCornerRadius * scale
 
 	base := theme.BarBackground
 	if state.HoveredID == toast.ID {
 		base = theme.MenuHoverBackground
 	}
-	// The opaque border ring is drawn first and the base is inset by one
-	// logical pixel, so the ring survives the translucent base.
-	canvas.FillRoundRect(x, y, width, height, radius, theme.MenuDivider)
-	if width > 2*scale && height > 2*scale {
-		innerRadius := radius - scale
-		if innerRadius < 0 {
-			innerRadius = 0
-		}
-		canvas.FillRoundRect(x+scale, y+scale, width-2*scale, height-2*scale,
-			innerRadius, theme.WithSurfaceOpacity(base))
-	}
+	canvas.FillRect(x, y, width, height, theme.WithSurfaceOpacity(base))
+
+	// A square 1 px border on all four edges, matching the bar and cards.
+	border := theme.MenuDivider
+	canvas.FillRect(x, y, width, scale, border)
+	canvas.FillRect(x, y+height-scale, width, scale, border)
+	canvas.FillRect(x, y, scale, height, border)
+	canvas.FillRect(x+width-scale, y, scale, height, border)
 
 	if toast.Urgency == UrgencyCritical {
-		innerRadius := radius - scale
-		if innerRadius < 0 {
-			innerRadius = 0
-		}
-		canvas.FillRoundRectLeftEdge(x+scale, y+scale, width-2*scale, height-2*scale,
-			innerRadius, theme.NotifyAccentWidth*scale, theme.NotifyUrgencyCritical)
+		// Straight full-height accent inside the left border.
+		canvas.FillRect(x+scale, y, theme.NotifyAccentWidth*scale, height, theme.NotifyUrgencyCritical)
 	}
 
 	imageIndent := int32(0)

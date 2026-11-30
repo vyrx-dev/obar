@@ -261,7 +261,6 @@ const (
 	// Notification images and app icons are decoded once at 40 px per 1x of the
 	// largest live output scale, then drawn at 28 px logical.
 	NotifyImageBaseSize  int32 = 40
-	NotifyCornerRadius   int32 = 6
 	NotifyAccentWidth    int32 = 2
 	NotifyActionHeight   int32 = 28
 	NotifyActionPad      int32 = 8

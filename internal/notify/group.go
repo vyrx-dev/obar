@@ -482,9 +482,8 @@ func layoutToast(faces *render.FaceSet, scale int32, toast Toast) ToastLayout {
 	layout.W = width
 	layout.H = 2*theme.NotifyPadding + contentHeight + actionHeight
 
-	// The accent's nominal rect runs the toast's full settled height. Drawing
-	// clips it to the rounded inner shape, so it touches the top and bottom
-	// without poking through the r6 corners.
+	// The accent's rect runs the toast's full settled height; drawing is a
+	// plain straight 2 px bar at the left inner edge.
 	layout.Accent = Rect{X: 1, Y: 0, W: 2, H: layout.H}
 
 	actionY := theme.NotifyPadding + contentHeight + 8

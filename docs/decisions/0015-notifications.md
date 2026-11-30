@@ -81,17 +81,17 @@ most three visible. Width is content-measured between 200 and 340 px, so a short
 one-line toast does not force the maximum width; right edges stay aligned inside
 the right-flush strip.
 
-A toast has 6 px rounded corners, `#121212` through the shared
-`theme.WithSurfaceOpacity`, a 1 px `#2a2a2a` border ring and no shadow. There is
+A toast is square like the bar and cards, `#121212` through the shared
+`theme.WithSurfaceOpacity`, with a 1 px `#2a2a2a` border on all four edges and no
+shadow. There is
 no app-name line. Text starts at the 14 px padding unless the client sent
 `image-data`, `image-path` or `app_icon`, in which case a 28x28
 image is drawn on the left (blank while its decode is in flight, never a
 placeholder icon). The title is 13/600 `#d0d0d0` on one 15 px line; the body is
 12/400 `#a0a0a0` on up to three 14 px lines, with a 4 px gap and width ellipsis.
 The title starts at the 14 px padding and the body follows a 4 px gap; there is
-no close X and no header row. Only a critical notification carries a 2 px `#d08a8a` accent that runs the full
-toast height and is clipped to the rounded inner shape, so it touches the top and
-bottom without poking through the r6 corners; low and normal have none.
+no close X and no header row. Only a critical notification carries a plain straight 2 px `#d08a8a` accent at
+the left inner edge running the full toast height; low and normal have none.
 
 Actions are a right-aligned 28 px row 8 px under the content, 12/600 with 8 px
 padding and 6 px gaps, hover `#333333`. `default` is the body click and is never
@@ -192,14 +192,15 @@ The real session bus is never used by tests.
 Built `/tmp/opencode/obar-notify-bin2`, briefly replaced the running main bar,
 and restored the main worktree's `./obar` afterwards. Screenshot:
 `/tmp/opencode/notify-redesign.png` (three stacked toasts: action row, X,
-critical accent, rounded corners, aligned right edges). A 128x128 image and a
+critical accent, aligned right edges; the later owner decision made the toasts
+square, so that screenshot predates the square corners). A 128x128 image and a
 1280x720 image rendered correctly. `Notify` reply wall time was 7-8 ms for
 text-only, 128x128 and 1280x720 sends (process startup included), so the decode
 does not block the reply. `--notify` list/dnd/on/off/toggle/dismiss-all/restore
 worked on the live bar; DND suppressed a toast and `restore` showed it again.
 The notification name was free after the test and the main bar was running again.
 
-The same-day refinement pass added the full-height r6-clipped urgency accent and replaced the vertical travel with the
+The same-day refinement pass added the full-height urgency accent and replaced the vertical travel with the
 240 ms EaseOutQuint right-edge slide and 160 ms EaseInOutQuad close; the close X
 was then removed, leaving the whole body as the click-to-close target. It
 is covered by render tests (travel math, tight right-flush strip, first-frame

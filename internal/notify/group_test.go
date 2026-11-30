@@ -171,17 +171,6 @@ func pixelAtColor(pixels []byte, stride, x, y int) color.RGBA {
 	return color.RGBA{R: pixels[offset+2], G: pixels[offset+1], B: pixels[offset], A: pixels[offset+3]}
 }
 
-func countReddish(pixels []byte, stride, x0, y0, x1 int) int {
-	count := 0
-	for x := x0; x < x1; x++ {
-		pixel := pixelAtColor(pixels, stride, x, y0)
-		if pixel.A > 0 && pixel.R > pixel.G+20 && pixel.R > pixel.B+20 {
-			count++
-		}
-	}
-	return count
-}
-
 func countColour(pixels []byte, stride, x0, y0, x1 int, want color.RGBA) int {
 	count := 0
 	for x := x0; x < x1; x++ {
@@ -329,7 +318,7 @@ func TestProgressIsEasedAndBounded(t *testing.T) {
 	}
 }
 
-func TestDrawPaintsRoundedToastAndHover(t *testing.T) {
+func TestDrawPaintsSquareToastAndHover(t *testing.T) {
 	toast := sampleToast(1, "title")
 	toast.Urgency = UrgencyCritical
 	layout := layoutToast(nil, 1, toast)
@@ -352,10 +341,10 @@ func TestDrawPaintsRoundedToastAndHover(t *testing.T) {
 	if got := pixel(int(layout.X+30), int(30)); got.R != theme.BarBackground.R || got.A != 0xff {
 		t.Fatalf("base = %+v", got)
 	}
-	if got := pixel(0, 0); got.A != 0 {
-		t.Fatalf("rounded corner = %+v", got)
+	if got := pixel(int(layout.X), 0); got != theme.MenuDivider {
+		t.Fatalf("square top-left corner = %+v", got)
 	}
-	if got := pixel(int(layout.X+1), int(20)); got != theme.NotifyUrgencyCritical {
+	if got := pixel(int(layout.X+1), 20); got != theme.NotifyUrgencyCritical {
 		t.Fatalf("critical accent = %+v", got)
 	}
 
@@ -420,21 +409,18 @@ func TestCriticalAccentPixelsReachTopAndBottom(t *testing.T) {
 		stride := int(width) * 4
 		pixels := make([]byte, int(stride)*int(height))
 		Draw(pixels, width, height, int32(stride), scale, state, time.Unix(0, 0))
-		top := int((layout.Y + 1) * scale)
-		bottom := int((layout.Y+layout.H-1)*scale) - 1
+		top := int(layout.Y * scale)
+		bottom := int((layout.Y+layout.H)*scale) - 1
 		left := int(layout.X * scale)
-		if got := countReddish(pixels, int(stride), left, top, left+int(theme.NotifyCornerRadius*scale)+4); got == 0 {
-			t.Fatalf("scale %d top edge has no accent", scale)
+		wantWidth := int(theme.NotifyAccentWidth * scale)
+		for name, row := range map[string]int{"top": top, "bottom": bottom, "mid": int((layout.Y + layout.H/2) * scale)} {
+			got := countColour(pixels, int(stride), left+int(scale), row, left+int(4*scale), theme.NotifyUrgencyCritical)
+			if got != wantWidth {
+				t.Fatalf("scale %d %s accent width = %d, want %d", scale, name, got, wantWidth)
+			}
 		}
-		if got := countReddish(pixels, int(stride), left, bottom, left+int(theme.NotifyCornerRadius*scale)+4); got == 0 {
-			t.Fatalf("scale %d bottom edge has no accent", scale)
-		}
-		mid := int((layout.Y + layout.H/2) * scale)
-		if got := countColour(pixels, int(stride), left+int(scale), mid, left+int(4*scale), theme.NotifyUrgencyCritical); got != int(theme.NotifyAccentWidth*scale) {
-			t.Fatalf("scale %d mid accent width = %d", scale, got)
-		}
-		if got := pixelAtColor(pixels, int(stride), left, top); got.A != 0 {
-			t.Fatalf("scale %d accent poked outside the top-left corner: %+v", scale, got)
+		if got := pixelAtColor(pixels, int(stride), left, top); got != theme.MenuDivider {
+			t.Fatalf("scale %d square corner = %+v", scale, got)
 		}
 	}
 }
