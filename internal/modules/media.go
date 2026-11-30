@@ -7,10 +7,15 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// mediaCompactIcon is the music note that leads the compact media label. It
-// comes from the same 13 px icon face as every other module glyph, so the bar
-// needs no extra face.
-const mediaCompactIcon rune = '\uF001'
+// mediaCompactIcon is the headphones glyph that leads the compact media label.
+// It comes from the same 13 px icon face as every other module glyph, so the
+// bar needs no extra face.
+const mediaCompactIcon rune = '\uF025'
+
+// mediaCompactTitleRunes caps the compact title before the width ellipsis, so a
+// long song name never sprawls even on a wide bar. The full label keeps its
+// 55-rune cap.
+const mediaCompactTitleRunes = 32
 
 // DrawMedia draws the centred media label between the workspace cells and the
 // right-side chain and returns its text bounds. The label is limited to the
@@ -32,7 +37,8 @@ func DrawMedia(canvas *render.Canvas, faces *render.FaceSet, scale, workspaceRig
 // MediaLabel returns the ellipsised label that fits the free space around the
 // bar centre, or an empty string when no usable label remains. compact asks for
 // the title-only form; it is used only when the track has a title and the icon
-// face can draw the music note, otherwise the full label is kept.
+// face can draw the headphones, otherwise the full label is kept. The compact
+// title is capped at 32 runes before the width ellipsis.
 func MediaLabel(faces *render.FaceSet, barWidth, workspaceRight, rightChainLeft, scale int32, label, title string, compact bool) string {
 	if faces == nil || label == "" {
 		return ""
@@ -50,14 +56,14 @@ func MediaLabel(faces *render.FaceSet, barWidth, workspaceRight, rightChainLeft,
 			if budget <= 0 {
 				return ""
 			}
-			return ellipsize(measure, title, budget)
+			return ellipsize(measure, capMediaTitle(title), budget)
 		}
 	}
 	return ellipsize(measure, label, budget)
 }
 
 // MediaTextWidth returns the drawn width of an already ellipsised media label.
-// The compact form adds the music note's ink and its 4 px ink gap.
+// The compact form adds the headphones' ink and its 4 px ink gap.
 func MediaTextWidth(faces *render.FaceSet, scale int32, label string, compact bool) int32 {
 	if faces == nil || label == "" {
 		return 0
@@ -73,7 +79,7 @@ func MediaTextWidth(faces *render.FaceSet, scale int32, label string, compact bo
 
 // DrawMediaText draws an already ellipsised media label with its left ink at x
 // and returns its width. Layout assembly uses it to place the label inside a
-// measured section group without re-centring it. compact draws the music note,
+// measured section group without re-centring it. compact draws the headphones,
 // a 4 px ink gap and the title in the same tone as the text.
 func DrawMediaText(canvas *render.Canvas, faces *render.FaceSet, scale, x int32, label string, paused, compact bool) int32 {
 	if faces == nil || label == "" {
@@ -99,7 +105,7 @@ func DrawMediaText(canvas *render.Canvas, faces *render.FaceSet, scale, x int32,
 	return int32(faces.MeasureStringBold(label))
 }
 
-// mediaCompactInk returns the music note's ink width, so the label budget and
+// mediaCompactInk returns the headphones' ink width, so the label budget and
 // the drawn width both reserve exactly what the glyph covers.
 func mediaCompactInk(faces *render.FaceSet) (int32, bool) {
 	bounds, ok := faces.IconBounds(mediaCompactIcon)
@@ -129,6 +135,18 @@ func mediaForeground(paused bool) color.RGBA {
 		return theme.MediaPausedForeground
 	}
 	return theme.MediaForeground
+}
+
+// capMediaTitle limits the compact title to mediaCompactTitleRunes runes,
+// replacing the last rune with an ellipsis when it had to cut. It runs before
+// the width ellipsis so the rune cap owns the title and the free centre only
+// refines it.
+func capMediaTitle(text string) string {
+	runes := []rune(text)
+	if len(runes) <= mediaCompactTitleRunes {
+		return text
+	}
+	return string(runes[:mediaCompactTitleRunes-1]) + "…"
 }
 
 // ellipsize cuts text until it plus an ellipsis fits maxWidth. It walks runes,
