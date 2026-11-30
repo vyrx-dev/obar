@@ -84,7 +84,7 @@ the fixed-width strip.
 A toast has 6 px rounded corners, `#121212` through the shared
 `theme.WithSurfaceOpacity`, a 1 px `#2a2a2a` border ring and no shadow. There is
 no app-name line. Text starts at the 14 px padding unless the client sent
-`image-data`, `image-path`, `app_icon` or `desktop-entry`, in which case a 28x28
+`image-data`, `image-path` or `app_icon`, in which case a 28x28
 image is drawn on the left (blank while its decode is in flight, never a
 placeholder icon). The title is 13/600 `#d0d0d0` on one 15 px line; the body is
 12/400 `#a0a0a0` on up to three 14 px lines, with a 4 px gap and width ellipsis.

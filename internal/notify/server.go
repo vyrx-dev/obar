@@ -306,7 +306,7 @@ func (o *notificationObject) GetServerInformation() (string, string, string, str
 func (s *Server) notify(appName string, replacesID uint32, appIcon, summary, body string,
 	actions []string, hints map[string]dbus.Variant, expireTimeout int32) uint32 {
 	values := hintsFrom(hints)
-	hasImage := values.ImageData != nil || values.ImagePath != "" || appIcon != "" || values.DesktopEntry != ""
+	hasImage := values.ImageData != nil || values.ImagePath != "" || appIcon != ""
 	content := Content{
 		AppName:       capText(strings.TrimSpace(prepareText(appName)), theme.NotifyTextBytes),
 		Summary:       summaryText(summary),
