@@ -92,11 +92,23 @@ unscheduled (no `gcalcli`).
   PR pending, no merge). No new timer, goroutine at idle, config key or
   dependency; `swaybg` stays optional. The niri binds are owner-side and
   unchanged by this branch.
-- [ ] Native notifications: one godbus daemon owning
-  `org.freedesktop.Notifications` (~1.1-1.8k LOC, ~0.3-0.6 MB hidden, ~1.5-2.5 MB
-  per visible five-card stack, no idle timer, actions/icons/urgency; no history
-  or inline reply in v1). mako is only an interim fallback (enable in Home
-  Manager; ~20-30 MB); never swaync/fnott.
+- [x] Native notifications: one godbus daemon owning
+  `org.freedesktop.Notifications`, implemented on `feature/notifications`
+  (2026-11-30, worktree `/tmp/opencode/obar-notify`, PR #66, no merge):
+  `internal/notify` owns the name with AllowReplacement+DoNotQueue and waits on
+  `NameOwnerChanged` instead of queueing, models up to 20 toasts (three visible,
+  oldest dropped) with one deadline timer, and draws one lazy overlay strip per
+  output opposite the bar. Shows body/actions/icon-static only, caps text and
+  the body at three lines, honours timeout/urgency/resident/replaces rules,
+  strips markup, decodes image-data or a local image-path, and emits
+  NotificationClosed/ActionInvoked from the main loop. No history, sound,
+  inline reply, DND switch, settings key or new dependency; `-margin` does not
+  move it. Gate: gofmt, vet, build, `go test ./...` and
+  `go test -race -count=1 ./...` pass, including a private `dbus-daemon`
+  harness and a `notify-send` test. The live check (placement, motion, actions,
+  real notify-send, idle RSS/threads/`niri msg layers`, and that a daemon
+  starting at login is not fought) is the parent's step. Design:
+  `docs/decisions/0015-notifications.md`.
 - [ ] Native screenshot port: `obar --screenshot`, ~2-3k LOC, second-last, no
   Noctalia dependency, MIT credit if its code is adapted
   (`docs/research/screenshot.md`).

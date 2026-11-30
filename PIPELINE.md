@@ -50,10 +50,12 @@ Order:
    the tray card is the one exception and settles at the clicked icon's right
    edge, not its section, with the same x across nested pages and Back.
 4. 11.5 GitHub notifications.
-5. Native in-shell notifications: one godbus daemon owning
-   `org.freedesktop.Notifications` (~1.1-1.8k LOC, ~0.3-0.6 MB hidden,
-   ~1.5-2.5 MB per visible five-card stack, no idle timer, actions/icons/urgency,
-   no history or inline reply in v1). mako only as an interim fallback
+5. Native in-shell notifications: implemented on `feature/notifications`
+   (2026-11-30, PR #66, decision 0015); one godbus daemon owns
+   `org.freedesktop.Notifications`, waits for a free name instead of fighting,
+   and draws one lazy strip per output (three visible toasts, one deadline
+   timer, actions/icons/urgency, no history or inline reply in v1). The live
+   check remains. mako stays only as an interim fallback
    (`services.mako.enable=false`, ~20-30 MB); never swaync/fnott.
 6. Native screenshot (`obar --screenshot`): capture (`output`, `all`) and
    region selection are implemented on `feature/screenshot` (2026-11-30); the

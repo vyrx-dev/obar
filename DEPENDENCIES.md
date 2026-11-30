@@ -18,7 +18,7 @@ The repo's `flake.nix` provides all of these: build and test inside `nix develop
 ## Required at runtime
 
 - A Wayland compositor with `zwlr_layer_shell_v1` (niri, or another wlroots/smithay compositor) and `wl_shm`.
-- D-Bus: the session bus for MPRIS and the tray, the system bus for UPower, NetworkManager and logind.
+- D-Bus: the session bus for MPRIS, the tray and the native notification daemon, the system bus for UPower, NetworkManager and logind. Obar owns `org.freedesktop.Notifications` itself; a freedesktop notification client (browser, `notify-send`, a CLI) is the only peer. No `mako`, `swaync`, `fnott` or other notification daemon is required, and obar waits without queueing if one already owns the name. `notify-send` is not needed by the bar, only by tests and a manual check.
 - systemd-logind, for the `PrepareForSleep(false)` signal that refreshes the clock after resume.
 - UPower, for `bat <n>%`.
 - NetworkManager, for `wifi <ssid>` and `eth <ifname>`.
@@ -40,7 +40,7 @@ Optional: `imagemagick` (ImageMagick 7 `magick`, or 6 `convert`) for wallpaper p
 Loaded through fontconfig:
 
 - Inter, weights 400 and 600.
-- CaskaydiaCove Nerd Font, for `❄` (`U+F2DC`, nix update), `󰻂` (`U+F0EC2`, recording), the media card's transport glyphs (`U+F048` previous, `U+F04B` play, `U+F04C` pause, `U+F051` next) and its missing-cover glyph `U+F001`, and the live 13 px module glyphs: cpu `U+F061A`, memory `U+F035B`, disk `U+F01BC`; wifi `U+F092F`/`U+F091F`/`U+F0922`/`U+F0925`/`U+F0928` with restricted `U+F0929` and off `U+F092E`; volume `U+F026`/`U+F027`/`U+F028` and mute `U+F075F`; battery `U+F007A`-`U+F0082`/`U+F0079` with charging `U+F089C`/`U+F0086`/`U+F0087`/`U+F0088`/`U+F089D`/`U+F0089`/`U+F089E`/`U+F008A`/`U+F008B`/`U+F0085`. Bluetooth uses `U+F00B2` off, `U+F00AF` on, `U+F00B1` connected, the refresh `U+F0450`, the connected tick `U+F00C`, forget `U+F1F8`, and the row kind glyphs `U+F02CB` (headphones), `U+F02CE` (headset), `U+F184F` (earbuds), `U+F04C3` (speaker), `U+F030C` (keyboard), `U+F037D` (mouse), `U+F0297` (gamepad), `U+F011C` (phone), `U+F0322` (computer) with `U+F00AF` as the fallback. Every codepoint is verified in the installed 3.5.0 font.
+- CaskaydiaCove Nerd Font, for `❄` (`U+F2DC`, nix update), `󰻂` (`U+F0EC2`, recording), the media card's transport glyphs (`U+F048` previous, `U+F04B` play, `U+F04C` pause, `U+F051` next) and its missing-cover glyph `U+F001`, and the live 13 px module glyphs: cpu `U+F061A`, memory `U+F035B`, disk `U+F01BC`; wifi `U+F092F`/`U+F091F`/`U+F0922`/`U+F0925`/`U+F0928` with restricted `U+F0929` and off `U+F092E`; volume `U+F026`/`U+F027`/`U+F028` and mute `U+F075F`; battery `U+F007A`-`U+F0082`/`U+F0079` with charging `U+F089C`/`U+F0086`/`U+F0087`/`U+F0088`/`U+F089D`/`U+F0089`/`U+F089E`/`U+F008A`/`U+F008B`/`U+F0085`. Bluetooth uses `U+F00B2` off, `U+F00AF` on, `U+F00B1` connected, the refresh `U+F0450`, the connected tick `U+F00C`, forget `U+F1F8`, and the row kind glyphs `U+F02CB` (headphones), `U+F02CE` (headset), `U+F184F` (earbuds), `U+F04C3` (speaker), `U+F030C` (keyboard), `U+F037D` (mouse), `U+F0297` (gamepad), `U+F011C` (phone), `U+F0322` (computer) with `U+F00AF` as the fallback. Notifications use the close glyph `U+F0156` at 14 px and the missing-image placeholder `U+F0E0` at 24 px. Every codepoint is verified in the installed 3.5.0 font.
 
 Nix packages: `inter`, `nerd-fonts.caskaydia-cove`. `[optional]` the Nerd Font fallback is needed only for those glyphs; without it they render blank and the rest of the bar is unchanged.
 
@@ -69,6 +69,7 @@ Nix packages: `inter`, `nerd-fonts.caskaydia-cove`. `[optional]` the Nerd Font f
 - `grim`, for bar screenshots.
 - ImageMagick, for pixel and colour checks on those screenshots.
 - `dbus-daemon` and a private session bus, for the MPRIS integration tests. The tests start their own bus and never touch the real session bus.
+- `notify-send` (libnotify, optional), for the notification end-to-end test. It runs only against the test's private `DBUS_SESSION_BUS_ADDRESS` and is skipped when the binary is missing.
 
 ## Not dependencies
 

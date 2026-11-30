@@ -300,6 +300,59 @@ next/prev/random lines with `obar --wall next`, `obar --wall prev` and
   Noctalia code yet, so no new licence file; add one if the toolbar port adapts
   it.
 
+### Native in-shell notifications (implemented 2026-11-30, live check pending)
+
+Branch `feature/notifications`, worktree `/tmp/opencode/obar-notify`, from
+`main` `13e3f53` (0.5.2). PR #66, no merge yet. The design record is
+`docs/decisions/0015-notifications.md`.
+
+`internal/notify` is one `godbus` session connection owning
+`org.freedesktop.Notifications` at `/org/freedesktop/Notifications`, a
+mutex-guarded newest-first model and one lazy `obar-notify` overlay strip per
+output. The D-Bus read goroutine only mutates the model and posts one wakeup to
+the existing main select; every surface, timer and signal stays on the main loop.
+A non-primary `RequestName` (AllowReplacement+DoNotQueue) logs once and waits for
+`NameOwnerChanged`, so a daemon starting at login is not fought and obar never
+queues or steals.
+
+Shipped subset: `Notify`, `CloseNotification`, `GetCapabilities` (`body`,
+`actions`, `icon-static` only) and `GetServerInformation` (`obar`, `vyrx-dev`,
+binary version, `1.2`); `NotificationClosed` (`uu`) and `ActionInvoked` (`us`)
+emitted from the main loop after the method reply. Markup and entities are
+stripped, text caps at 1024 bytes and the body at three lines; `expire_timeout`
+-1 is 5 s unless urgency is critical (sticky), 0 never expires, positive is
+honoured, `resident` is sticky; an unknown `replaces_id` and a replace of a
+closing id make a new toast. Hints read: `urgency` (byte/uint32/int32),
+`category`, `resident`, `transient`, `image-data`, `image-path`,
+`desktop-entry`; `image-data` is ARGB/RGB capped at 8 MP and 16 MB and
+downscaled once to 48x48, `image-path` is a local file or icon name (remote URLs
+never fetched), and app icons go through the injected `tray.NamedIcon` with an
+8-entry cache.
+
+UI: toasts opposite the bar (top-right by default, bottom-right with a top bar),
+16 px from the screen edge and untouched by `-margin`, right-aligned, newest at
+the edge, 12 px gap, three visible and 20 retained (oldest dropped with reason 4
+and one log). 360 px square `#121212` toast with a 1 px `#2a2a2a` border, 12 px
+padding, 40x40 image or `U+F0E0` placeholder, 10/400 app name, 12/600 one-line
+title, up to three 11/400 body lines, right-aligned 28 px actions and a 14 px
+`U+F0156` close glyph. 2 px urgency accent `#333333`/`#505050`/`#d08a8a`;
+hover `#242424` pauses expiry and actions hover `#333333`. Left click invokes
+`default` or dismisses (reason 2), an action invokes then dismisses, close/right
+dismiss. 160 ms enter / 120 ms close, `EaseOutCubic`, 12 px travel, frame-driven
+with no idle timer; the strip is keyboard `None`, exclusive zone -1, input region
+= toast rectangles only, and its buffers are freed when the last toast leaves.
+
+Wiring: `cmd/obar/notify.go`, plus the wakeup/event cases, bar add/remove sync,
+bar-edge re-placement, opacity repaint and shutdown in `cmd/obar/main.go`.
+Adds no Go dependency (`godbus` and `x/image/draw` were already present), no
+flag, no `layout.json` key and no module slot. Tests in `internal/notify` cover
+the model/scheduler, text, image-data (including a fuzz corpus), layout/hit
+testing, group lifecycle, pixel drawing and a `dbus-daemon --session` harness
+with a fake name holder, steal/recover and `notify-send`. `go test ./...` and
+`go test -race -count=1 ./...` pass. No live check has been run: the owner's bar
+was not touched, so the visual placement, motion, real `notify-send` and idle
+RSS/thread/layer figures remain for the parent.
+
 ### Roadmap order
 
 1. Merge PR #57 (OSD) after the owner's live check. Done 2026-11-30.
@@ -309,7 +362,9 @@ next/prev/random lines with `obar --wall next`, `obar --wall prev` and
    the popup-anchor anchoring. Implemented on `phase-10.15-card-anchors` on
    2026-11-30, including the right-click open/close toggle.
 4. 11.5 GitHub notifications.
-5. Native in-shell notifications (`org.freedesktop.Notifications`).
+5. Native in-shell notifications (`org.freedesktop.Notifications`): implemented
+   on `feature/notifications` (2026-11-30, decision 0015); the live check is
+   still required.
 6. Native screenshot tool (`obar --screenshot`): capture (`output`, `all`) and
    region selection are implemented on `feature/screenshot` (2026-11-30); the
    annotate toolbar is next.

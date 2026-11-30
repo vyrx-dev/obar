@@ -243,6 +243,38 @@ const (
 	OSDHideDelay           = 1300 * time.Millisecond
 	OSDCoalesceDelay       = 16 * time.Millisecond
 
+	// Notifications are one right-aligned strip opposite the bar: a 360 px
+	// toast with 16 px to the screen edge, 12 px between stacked toasts and
+	// at most three drawn at once. They slide 12 px out from the screen edge
+	// on enter and back on close; the strip keeps that 12 px headroom so the
+	// motion never resizes a buffer.
+	NotifyWidth           int32 = 360
+	NotifyEdgeInset       int32 = 16
+	NotifyGap             int32 = 12
+	NotifyTravel          int32 = 12
+	NotifyMaxVisible      int   = 3
+	NotifyMaxTotal        int   = 20
+	NotifyPadding         int32 = 12
+	NotifyImageSize       int32 = 40
+	NotifyTextIndent      int32 = 64
+	NotifyCloseBox        int32 = 24
+	NotifyAccentWidth     int32 = 2
+	NotifyActionHeight    int32 = 28
+	NotifyActionPad       int32 = 8
+	NotifyActionGap       int32 = 6
+	NotifyAppLine         int32 = 12
+	NotifyTitleLine       int32 = 18
+	NotifyBodyLine        int32 = 15
+	NotifyBodyLines       int   = 3
+	NotifyTextBytes       int   = 1024
+	NotifyDefaultTimeout        = 5 * time.Second
+	NotifyEnterDuration         = 160 * time.Millisecond
+	NotifyCloseDuration         = 120 * time.Millisecond
+	NotifyCloseGlyphRune        = '\U000F0156'
+	NotifyPlaceholderRune       = '\uF0E0'
+	NotifyIconSize              = 48
+	NotifyIconCacheSize   int   = 8
+
 	// Global surface opacity is session-only: a double left click on empty bar
 	// background toggles the bar, every card, the wallpaper picker and the OSD
 	// between fully opaque and 0.85. Text, icons, borders, dividers and content
@@ -373,4 +405,12 @@ var (
 	OSDTrackBackground   = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
 	OSDForeground        = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	OSDForegroundMuted   = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0x66}
+
+	// A notification's 2 px urgency accent reuses the existing neutral and
+	// danger tones rather than adding a new palette. The body line sits on the
+	// same #a0a0a0 as an active workspace label.
+	NotifyUrgencyLow      = WorkspaceActiveBackground
+	NotifyUrgencyNormal   = WorkspaceInactiveForeground
+	NotifyUrgencyCritical = DangerForeground
+	NotifyBodyForeground  = WorkspaceActiveForeground
 )

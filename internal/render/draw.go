@@ -413,6 +413,79 @@ func (c *Canvas) DrawImage(img *image.NRGBA, x, y int32) {
 	}
 }
 
+// DrawImageScaled alpha-composites a straight-alpha NRGBA image into the
+// rectangle at x, y with the given width and height. Notification icons are
+// decoded once at 48 px and drawn at 40 px logical (80 px at 2x), so the
+// scaling happens here instead of allocating a resized copy per frame.
+func (c *Canvas) DrawImageScaled(img *image.NRGBA, x, y, width, height int32) {
+	if img == nil || width <= 0 || height <= 0 {
+		return
+	}
+	bounds := img.Bounds()
+	sourceWidth, sourceHeight := bounds.Dx(), bounds.Dy()
+	if sourceWidth <= 0 || sourceHeight <= 0 {
+		return
+	}
+	for dy := int32(0); dy < height; dy++ {
+		targetY := y + dy
+		if targetY < 0 || targetY >= c.H {
+			continue
+		}
+		sourceY := (float64(dy)+0.5)*float64(sourceHeight)/float64(height) - 0.5
+		y0 := int(sourceY)
+		fy := sourceY - float64(y0)
+		if y0 < 0 {
+			y0, fy = 0, 0
+		}
+		y1 := y0 + 1
+		if y1 >= sourceHeight {
+			y1 = sourceHeight - 1
+		}
+		for dx := int32(0); dx < width; dx++ {
+			targetX := x + dx
+			if targetX < 0 || targetX >= c.W || (c.hasClip && !image.Pt(int(targetX), int(targetY)).In(c.clip)) {
+				continue
+			}
+			sourceX := (float64(dx)+0.5)*float64(sourceWidth)/float64(width) - 0.5
+			x0 := int(sourceX)
+			fx := sourceX - float64(x0)
+			if x0 < 0 {
+				x0, fx = 0, 0
+			}
+			x1 := x0 + 1
+			if x1 >= sourceWidth {
+				x1 = sourceWidth - 1
+			}
+			row0 := bounds.Min.Y + y0
+			row1 := bounds.Min.Y + y1
+			col0 := bounds.Min.X + x0
+			col1 := bounds.Min.X + x1
+			p00 := img.Pix[row0*img.Stride+col0*4:]
+			p10 := img.Pix[row0*img.Stride+col1*4:]
+			p01 := img.Pix[row1*img.Stride+col0*4:]
+			p11 := img.Pix[row1*img.Stride+col1*4:]
+			red := bilinear(p00[0], p10[0], p01[0], p11[0], fx, fy)
+			green := bilinear(p00[1], p10[1], p01[1], p11[1], fx, fy)
+			blue := bilinear(p00[2], p10[2], p01[2], p11[2], fx, fy)
+			alpha := bilinear(p00[3], p10[3], p01[3], p11[3], fx, fy)
+			c.blendPixel(targetX, targetY, color.RGBA{R: red, G: green, B: blue, A: alpha})
+		}
+	}
+}
+
+func bilinear(p00, p10, p01, p11 byte, fx, fy float64) byte {
+	top := float64(p00)*(1-fx) + float64(p10)*fx
+	bottom := float64(p01)*(1-fx) + float64(p11)*fx
+	value := top*(1-fy) + bottom*fy
+	if value < 0 {
+		return 0
+	}
+	if value > 255 {
+		return 255
+	}
+	return byte(value + 0.5)
+}
+
 // DrawString rasterises s at the given baseline and returns the final pen X.
 func (c *Canvas) DrawString(set *FaceSet, penX, baselineY int32, s string, fg color.RGBA) int32 {
 	return c.drawString(set.Lookup, penX, baselineY, s, fg)

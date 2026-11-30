@@ -33,6 +33,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/network"
 	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/nixupdate"
+	"github.com/vyrx-dev/obar/internal/notify"
 	"github.com/vyrx-dev/obar/internal/osd"
 	"github.com/vyrx-dev/obar/internal/powerprofile"
 	"github.com/vyrx-dev/obar/internal/render"
@@ -602,9 +603,39 @@ func main() {
 	})
 	doubleClick := bar.NewDoubleClick()
 
-	// repaintAllSurfaces redraws every bar, every card the session has created
-	// and a visible OSD after the global surface opacity changes. Cards that
-	// are opened later read the same atomic at paint time.
+	// Native notifications own org.freedesktop.Notifications on the session
+	// bus and draw one lazy overlay strip per output. The D-Bus goroutine only
+	// mutates the model and posts one wakeup here; every surface and signal is
+	// handled on the main loop below.
+	notifyUpdates := make(chan struct{}, 1)
+	notifyEvents := make(chan notify.Event, 64)
+	postNotifyUpdate := func() {
+		select {
+		case notifyUpdates <- struct{}{}:
+		default:
+		}
+	}
+	postNotifyEvent := func(event notify.Event) {
+		if event.Kind == notify.EventPress {
+			notifyEvents <- event
+			return
+		}
+		select {
+		case notifyEvents <- event:
+		default:
+		}
+	}
+	notifyServer := notify.NewServer(version, postNotifyUpdate, tray.NamedIcon)
+	defer notifyServer.Close()
+	notifyManager := notifyServer.Manager()
+	notifyGroup := notify.NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, state *notify.StripState) (notify.Surface, error) {
+		return notify.NewStrip(client, pointer, postNotifyEvent, output, info, placement, state)
+	}, barPlacement)
+	defer notifyGroup.Close()
+
+	// repaintAllSurfaces redraws every bar, every card the session has created,
+	// a visible OSD and any visible toast after the global surface opacity
+	// changes. Cards that are opened later read the same atomic at paint time.
 	repaintAllSurfaces := func() {
 		list := make([]*bar.Bar, 0, len(bars))
 		for _, b := range bars {
@@ -623,6 +654,7 @@ func main() {
 			}
 		}
 		toggleSurfaceOpacity(list, menus, osdGroup)
+		notifyGroup.Repaint()
 	}
 
 	osdGroup.SetOnHide(func(sequence uint64) {
@@ -2283,6 +2315,7 @@ func main() {
 			})
 		}
 		bars[output] = b
+		syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 		return nil
 	}
 	removeBar := func(output *wl.Output) {
@@ -2313,6 +2346,8 @@ func main() {
 		}
 		b.Destroy()
 		delete(bars, output)
+		notifyGroup.Remove(output)
+		syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 	}
 	// startBrightness opens the sysfs watch after the first frame and forwards
 	// its rare percentage changes to the main select.
@@ -2356,6 +2391,8 @@ func main() {
 			removeBar(output)
 		}
 		osdGroup.Close()
+		notifyGroup.Close()
+		notifyServer.Close()
 		if brightnessClient != nil {
 			brightnessClient.Close()
 		}
@@ -2431,6 +2468,11 @@ func main() {
 			}
 		case sequence := <-osdHides:
 			osdGroup.HideIfCurrent(sequence)
+		case <-notifyUpdates:
+			syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+		case event := <-notifyEvents:
+			applyNotificationEvent(notifyManager, notifyGroup, event)
+			syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 		case <-resumeUpdates:
 			invalidateAll()
 			// A suspend can stretch the usage report past the 5-minute tick;
@@ -3119,6 +3161,9 @@ func main() {
 					// The OSD follows the bar edge; a visible capsule is
 					// recreated at the new edge, a hidden one stays absent.
 					osdGroup.SetPlacement(barPlacement)
+					// Toasts sit opposite the bar, so they follow the edge too.
+					notifyGroup.SetPlacement(barPlacement)
+					syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 					for _, other := range bars {
 						destroyBarMenu(other)
 						destroyBarWiFiMenu(other)
