@@ -11,22 +11,38 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 )
 
-// ipcCommand is one request from `obar --wall`. The socket carries command
-// names so a later verb can be added without a second protocol.
-type ipcCommand string
+// ipcRequest is one parsed `obar --wall` request. reply carries the one line the
+// bar sends back; it is buffered because the client may have timed out already.
+type ipcRequest struct {
+	verb  string
+	arg   string
+	reply chan string
+}
 
 const (
-	ipcWallpaperCommand ipcCommand = "wallpaper"
-	ipcReplyTimeout                = 2 * time.Second
-	ipcDialTimeout                 = 200 * time.Millisecond
-	ipcClientTimeout               = time.Second
+	ipcWallpaperVerb = "wallpaper"
+	// ipcReplyTimeout covers an open or a rejected request. A change scans the
+	// directory and restarts swaybg, so it gets the longer budget.
+	ipcReplyTimeout  = 2 * time.Second
+	ipcChangeTimeout = 30 * time.Second
+	ipcDialTimeout   = 200 * time.Millisecond
+	ipcClientTimeout = time.Second
 )
+
+var wallpaperVerbs = map[string]bool{
+	"open":   true,
+	"next":   true,
+	"prev":   true,
+	"random": true,
+	"set":    true,
+}
 
 // ipcSocketName keys the socket by Wayland display, so one bar per session
 // owns it and a second bar on the same display stays out of the way.
@@ -59,7 +75,7 @@ func wallpaperCommandPath() (string, error) {
 // listenIPC takes the display's socket for this bar. A live bar that already
 // answers keeps the socket: the second bar logs once and runs without IPC.
 // A stale inode is replaced, while any other file is left alone.
-func listenIPC(path, display string) (<-chan ipcCommand, func(), error) {
+func listenIPC(path, display string) (<-chan ipcRequest, func(), error) {
 	closeFn := func() {}
 
 	if conn, err := net.DialTimeout("unix", path, ipcDialTimeout); err == nil {
@@ -96,7 +112,7 @@ func listenIPC(path, display string) (<-chan ipcCommand, func(), error) {
 		return nil, closeFn, err
 	}
 
-	commands := make(chan ipcCommand, 8)
+	requests := make(chan ipcRequest, 8)
 	var once sync.Once
 	closeFn = func() {
 		once.Do(func() {
@@ -114,36 +130,85 @@ func listenIPC(path, display string) (<-chan ipcCommand, func(), error) {
 				}
 				continue
 			}
-			go handleIPCConn(conn, display, commands)
+			go handleIPCConn(conn, display, requests)
 		}
 	}()
 
-	return commands, closeFn, nil
+	return requests, closeFn, nil
 }
 
-// handleIPCConn reads one line, hands a known command to the main loop and
-// answers immediately. Input work never blocks the bar: a full queue is
-// reported as an error instead of waiting.
-func handleIPCConn(conn net.Conn, display string, commands chan<- ipcCommand) {
+// parseIPCRequest turns one socket line into a request. The first token stays
+// `wallpaper` so the protocol keeps one verb namespace; the second is the
+// command and the third the only argument set uses. An invalid line is answered
+// without waking the main loop.
+func parseIPCRequest(line string) (ipcRequest, string) {
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return ipcRequest{}, "error empty command"
+	}
+	if fields[0] != ipcWallpaperVerb {
+		return ipcRequest{}, fmt.Sprintf("error unknown command %q", line)
+	}
+	request := ipcRequest{verb: "open", reply: make(chan string, 1)}
+	if len(fields) >= 2 {
+		request.verb = fields[1]
+	}
+	if len(fields) >= 3 {
+		request.arg = fields[2]
+	}
+	if len(fields) > 3 {
+		return ipcRequest{}, "error too many arguments"
+	}
+	switch request.verb {
+	case "open", "next", "prev", "random":
+		if request.arg != "" {
+			return ipcRequest{}, fmt.Sprintf("error %s takes no argument", request.verb)
+		}
+	case "set":
+		if request.arg == "" {
+			return ipcRequest{}, "error set needs an index"
+		}
+		index, err := strconv.Atoi(request.arg)
+		if err != nil || index < 0 {
+			return ipcRequest{}, fmt.Sprintf("error set needs a non-negative index, got %q", request.arg)
+		}
+	default:
+		return ipcRequest{}, fmt.Sprintf("error unknown wallpaper command %q (want open, next, prev, random or set)", request.verb)
+	}
+	return request, ""
+}
+
+// handleIPCConn reads one line, hands it to the main loop and waits for the one
+// reply line. A full queue or a main loop that never answers is reported as an
+// error instead of blocking the bar.
+func handleIPCConn(conn net.Conn, display string, requests chan<- ipcRequest) {
 	defer conn.Close()
 	conn.SetReadDeadline(time.Now().Add(ipcReplyTimeout))
 	line, err := bufio.NewReader(conn).ReadString('\n')
 	if err != nil {
 		return
 	}
-	command := ipcCommand(strings.TrimSpace(line))
-	switch command {
-	case ipcWallpaperCommand:
-		select {
-		case commands <- command:
-			fmt.Fprintf(conn, "ok %s\n", display)
-		default:
-			fmt.Fprintln(conn, "error busy")
-		}
-	case "":
-		fmt.Fprintln(conn, "error empty command")
+	request, problem := parseIPCRequest(strings.TrimSpace(line))
+	if problem != "" {
+		fmt.Fprintln(conn, problem)
+		return
+	}
+	select {
+	case requests <- request:
 	default:
-		fmt.Fprintf(conn, "error unknown command %q\n", string(command))
+		fmt.Fprintln(conn, "error busy")
+		return
+	}
+	timeout := ipcReplyTimeout
+	if request.verb != "open" {
+		timeout = ipcChangeTimeout
+	}
+	select {
+	case reply := <-request.reply:
+		conn.SetWriteDeadline(time.Now().Add(ipcReplyTimeout))
+		fmt.Fprintln(conn, reply)
+	case <-time.After(timeout):
+		fmt.Fprintln(conn, "error timeout")
 	}
 }
 
@@ -154,9 +219,90 @@ func selectWallpaperOutput(outputs []string, focused, lastEntered string) (strin
 	return resolveOutput(outputs, focused, lastEntered, fallbackFirstOutput)
 }
 
-// registerWallpaperFlags adds the one-shot picker verb. It never starts a bar.
-func registerWallpaperFlags(fs *flag.FlagSet) (wall *bool) {
-	return fs.Bool("wall", false, "ask a running bar to open the wallpaper picker, then exit")
+// wallpaperFlag is the `--wall` flag. It is a bool-flag value so a bare --wall
+// still means open, while --wall=next and --wall next both parse. Validation is
+// deferred so an unknown word gets the same one-line message as a bad argument.
+type wallpaperFlag struct {
+	set      bool
+	explicit bool
+	verb     string
+}
+
+func (w *wallpaperFlag) String() string {
+	if w == nil || !w.set {
+		return "false"
+	}
+	return w.verb
+}
+
+func (w *wallpaperFlag) IsBoolFlag() bool { return true }
+
+func (w *wallpaperFlag) Set(value string) error {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "false" {
+		w.set = false
+		w.explicit = false
+		w.verb = ""
+		return nil
+	}
+	w.set = true
+	if value == "" || value == "true" {
+		w.explicit = false
+		w.verb = "open"
+		return nil
+	}
+	w.explicit = true
+	w.verb = value
+	return nil
+}
+
+// registerWallpaperFlags adds the one-shot picker and change verbs. It never
+// starts a bar.
+func registerWallpaperFlags(fs *flag.FlagSet) *wallpaperFlag {
+	wall := &wallpaperFlag{}
+	fs.Var(wall, "wall", "ask a running bar to open or change the wallpaper: open, next, prev, random or set <index>")
+	return wall
+}
+
+// wallpaperCommandFromArgs resolves the flag value plus the words Go's flag
+// package leaves as bare arguments. `--wall next` and `--wall=next` agree.
+func wallpaperCommandFromArgs(wall *wallpaperFlag, args []string) (verb, arg string, err error) {
+	verb = "open"
+	explicit := false
+	if wall != nil && wall.set {
+		verb = wall.verb
+		explicit = wall.explicit
+	}
+	if len(args) > 0 {
+		if wallpaperVerbs[args[0]] {
+			if explicit && wall.verb != args[0] {
+				return "", "", fmt.Errorf("conflicting wallpaper commands %q and %q", wall.verb, args[0])
+			}
+			verb = args[0]
+			explicit = true
+			args = args[1:]
+		} else if !explicit {
+			return "", "", fmt.Errorf("unknown wallpaper command %q (want open, next, prev, random or set)", args[0])
+		}
+	}
+	switch verb {
+	case "open", "next", "prev", "random":
+		if len(args) > 0 {
+			return "", "", fmt.Errorf("unexpected argument %q after %s", args[0], verb)
+		}
+		return verb, "", nil
+	case "set":
+		if len(args) != 1 {
+			return "", "", errors.New("set needs one index")
+		}
+		index, err := strconv.Atoi(args[0])
+		if err != nil || index < 0 {
+			return "", "", fmt.Errorf("set needs a non-negative index, got %q", args[0])
+		}
+		return "set", strconv.Itoa(index), nil
+	default:
+		return "", "", fmt.Errorf("unknown wallpaper command %q (want open, next, prev, random or set)", verb)
+	}
 }
 
 // ipcDialMessage reports the two expected failures as the owner's one-line
@@ -171,17 +317,33 @@ func ipcDialMessage(err error) error {
 	return err
 }
 
-// sendWallpaperCommand asks the running bar for the picker and returns its
+// wallpaperIPCCommand builds the line for one request. A bare `wallpaper` stays
+// the open form so an older bar keeps answering it.
+func wallpaperIPCCommand(verb, arg string) string {
+	if verb == "" || verb == "open" {
+		return ipcWallpaperVerb
+	}
+	if arg != "" {
+		return ipcWallpaperVerb + " " + verb + " " + arg
+	}
+	return ipcWallpaperVerb + " " + verb
+}
+
+// sendWallpaperCommand asks the running bar for one action and returns its
 // acknowledgement line.
-func sendWallpaperCommand(path string) (string, error) {
+func sendWallpaperCommand(path, verb, arg string) (string, error) {
 	conn, err := net.DialTimeout("unix", path, ipcClientTimeout)
 	if err != nil {
 		return "", ipcDialMessage(err)
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(ipcReplyTimeout))
+	timeout := ipcReplyTimeout
+	if verb != "" && verb != "open" {
+		timeout = ipcChangeTimeout
+	}
+	conn.SetDeadline(time.Now().Add(timeout))
 
-	if _, err := io.WriteString(conn, string(ipcWallpaperCommand)+"\n"); err != nil {
+	if _, err := io.WriteString(conn, wallpaperIPCCommand(verb, arg)+"\n"); err != nil {
 		return "", err
 	}
 	line, err := bufio.NewReader(conn).ReadString('\n')
@@ -200,8 +362,8 @@ func sendWallpaperCommand(path string) (string, error) {
 
 // runWallpaperCommand is the CLI branch: the ack goes to stdout, failures to
 // stderr, and the return value is the process exit code.
-func runWallpaperCommand(path string, stdout, stderr io.Writer) int {
-	ack, err := sendWallpaperCommand(path)
+func runWallpaperCommand(path, verb, arg string, stdout, stderr io.Writer) int {
+	ack, err := sendWallpaperCommand(path, verb, arg)
 	if err != nil {
 		fmt.Fprintf(stderr, "obar: wallpaper: %v\n", err)
 		return 1

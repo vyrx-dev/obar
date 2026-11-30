@@ -312,3 +312,40 @@ Out of scope for v1:
 - `docs/decisions/0003-ai-usage-bar.md` - Phase 11, the preceding feature
 - `AGENTS.md` - layout, gesture regions, menu palette and safety rules
 - `PROGRESS.md` - performance ledger and known issues
+
+## Addendum: commands, state and restore (2026-11-30)
+
+Next/previous/random existed only in Noctalia and vanished with it; the shell
+scripts (`~/Scripts/set-wallpaper*`) `shuf`, `pkill` and restart `swaybg` with no
+remembered state. This addendum keeps one wallpaper manager and one IPC socket
+and adds the missing verbs on top.
+
+`obar --wall` now accepts `open` (default and bare), `next`, `prev`, `random`
+and `set <index>`. The flag is a `flag.Value` with `IsBoolFlag`, so a bare
+`--wall` still works while `--wall next` and `--wall=next` both parse; unknown
+values exit 2 with one line. The socket request stays `wallpaper` for open and
+becomes `wallpaper <verb> [index]` for a change; the reply is `ok <display>` for
+open, `ok <path>` for a change and `error <text>` otherwise. The open path and
+its print are unchanged, and a bare `wallpaper` line is still accepted. One
+change is in flight at a time (`error busy` otherwise); the scan and apply run
+off the dispatch path and the client's budget is 30 s.
+
+`internal/wallpaper.List` collects the same sorted, header-checked candidates the
+picker draws. `next` and `prev` index the fresh list and wrap; an unknown or
+absent current starts at the first/last. `random` uses `math/rand/v2` and
+excludes the current path while another exists. The last successfully applied
+path is stored in `$XDG_CACHE_HOME/obar/wallpaper.json` through temp+rename;
+missing, unreadable or corrupt content is the empty state. It is a cache file,
+not a `layout.json` key and not a second config file. The picker's successful
+apply saves it too. One path is applied to every connector and remembered, so the
+state is the last wallpaper rather than per-output memory (which remains out of
+scope).
+
+After the first frame the bar re-applies that path when it still exists as a
+regular direct child of a resolved wallpaper directory. This is not optional:
+`Manager.Close` kills obar's own swaybg children on shutdown, so without restore
+a bar restart removes the wallpaper entirely. A gone file, a path outside the
+roots or a missing `swaybg` logs once and leaves the bar running, with no card,
+popup or timer. `swaybg` stays optional. No idle timer, permanent goroutine or
+new dependency is added; a change is one short-lived goroutine and a one-shot
+client request.

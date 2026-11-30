@@ -31,7 +31,85 @@ func TestIPCSocketPathUsesSanitisedDisplay(t *testing.T) {
 	}
 }
 
+func TestParseIPCRequest(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		verb string
+		arg  string
+		err  string
+	}{
+		{"", "", "", "error empty command"},
+		{"wallpaper", "open", "", ""},
+		{"wallpaper next", "next", "", ""},
+		{"wallpaper prev", "prev", "", ""},
+		{"wallpaper random", "random", "", ""},
+		{"wallpaper set 3", "set", "3", ""},
+		{"wallpaper set", "", "", "error set needs an index"},
+		{"wallpaper set -1", "", "", "error set needs a non-negative index"},
+		{"wallpaper set x", "", "", "error set needs a non-negative index"},
+		{"wallpaper next 1", "", "", "error next takes no argument"},
+		{"wallpaper bogus", "", "", "error unknown wallpaper command"},
+		{"not-a-command", "", "", "error unknown command"},
+		{"wallpaper next 1 2", "", "", "error too many arguments"},
+	} {
+		request, problem := parseIPCRequest(tc.line)
+		if tc.err != "" {
+			if !strings.HasPrefix(problem, tc.err) {
+				t.Errorf("%q error = %q, want prefix %q", tc.line, problem, tc.err)
+			}
+			continue
+		}
+		if problem != "" {
+			t.Errorf("%q error = %q, want none", tc.line, problem)
+			continue
+		}
+		if request.verb != tc.verb || request.arg != tc.arg {
+			t.Errorf("%q parsed as %q/%q, want %q/%q", tc.line, request.verb, request.arg, tc.verb, tc.arg)
+		}
+	}
+}
+
 func TestWallpaperCommandWritesExactLineAndAcceptsAck(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "obar-test.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer listener.Close()
+
+	lines := make(chan string, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		line, _ := bufio.NewReader(conn).ReadString('\n')
+		lines <- line
+		conn.Write([]byte("ok /pictures/a.png\n"))
+	}()
+
+	var stdout, stderr bytes.Buffer
+	if code := runWallpaperCommand(path, "next", "", &stdout, &stderr); code != 0 {
+		t.Fatalf("runWallpaperCommand exit = %d, stderr = %q", code, stderr.String())
+	}
+	if got, want := stdout.String(), "ok /pictures/a.png\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty", stderr.String())
+	}
+	select {
+	case line := <-lines:
+		if line != "wallpaper next\n" {
+			t.Errorf("line = %q, want %q", line, "wallpaper next\n")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the fake listener saw no line")
+	}
+}
+
+func TestWallpaperCommandOpenKeepsBareLine(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "obar-test.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil {
@@ -52,22 +130,44 @@ func TestWallpaperCommandWritesExactLineAndAcceptsAck(t *testing.T) {
 	}()
 
 	var stdout, stderr bytes.Buffer
-	if code := runWallpaperCommand(path, &stdout, &stderr); code != 0 {
+	if code := runWallpaperCommand(path, "open", "", &stdout, &stderr); code != 0 {
 		t.Fatalf("runWallpaperCommand exit = %d, stderr = %q", code, stderr.String())
 	}
 	if got, want := stdout.String(), "ok wayland-1\n"; got != want {
 		t.Errorf("stdout = %q, want %q", got, want)
 	}
-	if stderr.Len() != 0 {
-		t.Errorf("stderr = %q, want empty", stderr.String())
+	if line := <-lines; line != "wallpaper\n" {
+		t.Errorf("line = %q, want the bare wallpaper line", line)
 	}
-	select {
-	case line := <-lines:
-		if line != "wallpaper\n" {
-			t.Errorf("line = %q, want %q", line, "wallpaper\n")
+}
+
+func TestWallpaperCommandReportsErrorReply(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "obar-test.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer listener.Close()
+
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
 		}
-	case <-time.After(time.Second):
-		t.Fatal("the fake listener saw no line")
+		defer conn.Close()
+		bufio.NewReader(conn).ReadString('\n')
+		conn.Write([]byte("error no wallpapers\n"))
+	}()
+
+	var stdout, stderr bytes.Buffer
+	if code := runWallpaperCommand(path, "random", "", &stdout, &stderr); code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "obar: wallpaper: no wallpapers") {
+		t.Errorf("stderr = %q, want the bar's error", stderr.String())
 	}
 }
 
@@ -81,25 +181,37 @@ func TestListenIPCReplacesStaleSocket(t *testing.T) {
 	stale.(*net.UnixListener).SetUnlinkOnClose(false)
 	stale.Close()
 
-	commands, closeFn, err := listenIPC(path, "wayland-1")
+	requests, closeFn, err := listenIPC(path, "wayland-1")
 	if err != nil {
 		t.Fatalf("listenIPC: %v", err)
 	}
 	defer closeFn()
-	if commands == nil {
+	if requests == nil {
 		t.Fatal("listenIPC reported another owner for a stale socket")
 	}
 
-	if ack, err := sendWallpaperCommand(path); err != nil || ack != "ok wayland-1" {
-		t.Fatalf("sendWallpaperCommand = %q, %v; want ok wayland-1", ack, err)
+	type ack struct {
+		reply string
+		err   error
 	}
+	result := make(chan ack, 1)
+	go func() {
+		reply, err := sendWallpaperCommand(path, "open", "")
+		result <- ack{reply, err}
+	}()
+
 	select {
-	case command := <-commands:
-		if command != ipcWallpaperCommand {
-			t.Errorf("command = %q, want %q", command, ipcWallpaperCommand)
+	case request := <-requests:
+		if request.verb != "open" {
+			t.Errorf("verb = %q, want open", request.verb)
 		}
+		request.reply <- "ok wayland-1"
 	case <-time.After(time.Second):
-		t.Fatal("no command reached the channel")
+		t.Fatal("no request reached the channel")
+	}
+	got := <-result
+	if got.err != nil || got.reply != "ok wayland-1" {
+		t.Fatalf("sendWallpaperCommand = %q, %v; want ok wayland-1", got.reply, got.err)
 	}
 
 	closeFn()
@@ -114,12 +226,12 @@ func TestListenIPCSkipsNonSocketFile(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	commands, closeFn, err := listenIPC(path, "wayland-1")
+	requests, closeFn, err := listenIPC(path, "wayland-1")
 	if err != nil {
 		t.Fatalf("listenIPC: %v", err)
 	}
 	closeFn()
-	if commands != nil {
+	if requests != nil {
 		t.Error("listenIPC took a normal file as its socket")
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != "keep" {
@@ -130,7 +242,7 @@ func TestListenIPCSkipsNonSocketFile(t *testing.T) {
 func TestRunWallpaperCommandReportsMissingAndRefused(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "obar-missing.sock")
 	var stdout, stderr bytes.Buffer
-	if code := runWallpaperCommand(missing, &stdout, &stderr); code != 1 {
+	if code := runWallpaperCommand(missing, "open", "", &stdout, &stderr); code != 1 {
 		t.Errorf("missing socket exit = %d, want 1", code)
 	}
 	if stdout.Len() != 0 {
@@ -149,7 +261,7 @@ func TestRunWallpaperCommandReportsMissingAndRefused(t *testing.T) {
 	listener.Close()
 	stdout.Reset()
 	stderr.Reset()
-	if code := runWallpaperCommand(path, &stdout, &stderr); code != 1 {
+	if code := runWallpaperCommand(path, "open", "", &stdout, &stderr); code != 1 {
 		t.Errorf("refused socket exit = %d, want 1", code)
 	}
 	if stdout.Len() != 0 {
@@ -162,7 +274,7 @@ func TestRunWallpaperCommandReportsMissingAndRefused(t *testing.T) {
 
 func TestUnknownIPCCommandRepliesWithError(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "obar-test.sock")
-	commands, closeFn, err := listenIPC(path, "wayland-1")
+	requests, closeFn, err := listenIPC(path, "wayland-1")
 	if err != nil {
 		t.Fatalf("listenIPC: %v", err)
 	}
@@ -184,12 +296,9 @@ func TestUnknownIPCCommandRepliesWithError(t *testing.T) {
 	if !strings.HasPrefix(line, "error unknown command") {
 		t.Errorf("reply = %q, want an unknown-command error", line)
 	}
-	if commands == nil {
-		t.Error("listenIPC returned no channel")
-	}
 	select {
-	case command := <-commands:
-		t.Errorf("unknown command reached the channel: %q", command)
+	case request := <-requests:
+		t.Errorf("unknown command reached the channel: %q", request.verb)
 	default:
 	}
 }
@@ -215,15 +324,65 @@ func TestSelectWallpaperOutputOrder(t *testing.T) {
 	}
 }
 
-func TestRegisterWallpaperFlagsAcceptsWall(t *testing.T) {
-	for _, arg := range []string{"-wall", "--wall"} {
+func TestWallpaperCommandFromArgs(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		verb string
+		arg  string
+		err  string
+	}{
+		{[]string{"--wall"}, "open", "", ""},
+		{[]string{"-wall"}, "open", "", ""},
+		{[]string{"--wall", "next"}, "next", "", ""},
+		{[]string{"--wall=prev"}, "prev", "", ""},
+		{[]string{"--wall", "random"}, "random", "", ""},
+		{[]string{"--wall", "set", "3"}, "set", "3", ""},
+		{[]string{"--wall=set", "2"}, "set", "2", ""},
+		{[]string{"--wall", "set", "-1"}, "", "", "set needs a non-negative index"},
+		{[]string{"--wall", "set", "x"}, "", "", "set needs a non-negative index"},
+		{[]string{"--wall", "set"}, "", "", "set needs one index"},
+		{[]string{"--wall", "bogus"}, "", "", "unknown wallpaper command"},
+		{[]string{"--wall=open", "next"}, "", "", "conflicting wallpaper commands"},
+		{[]string{"--wall", "next", "x"}, "", "", "unexpected argument"},
+	} {
 		fs := flag.NewFlagSet("obar", flag.ContinueOnError)
 		wall := registerWallpaperFlags(fs)
-		if err := fs.Parse([]string{arg}); err != nil {
-			t.Fatalf("%s: %v", arg, err)
+		if err := fs.Parse(tc.args); err != nil {
+			t.Fatalf("%v: %v", tc.args, err)
 		}
-		if !*wall {
-			t.Errorf("%s did not request the picker", arg)
+		verb, arg, err := wallpaperCommandFromArgs(wall, fs.Args())
+		if tc.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("%v error = %v, want %q", tc.args, err, tc.err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%v: %v", tc.args, err)
+			continue
+		}
+		if verb != tc.verb || arg != tc.arg {
+			t.Errorf("%v = %q/%q, want %q/%q", tc.args, verb, arg, tc.verb, tc.arg)
+		}
+	}
+}
+
+func TestRegisterWallpaperFlagsAcceptsBareAndValue(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		verb string
+	}{
+		{[]string{"--wall"}, "open"},
+		{[]string{"--wall=next"}, "next"},
+		{[]string{"--wall", "random"}, "open"},
+	} {
+		fs := flag.NewFlagSet("obar", flag.ContinueOnError)
+		wall := registerWallpaperFlags(fs)
+		if err := fs.Parse(tc.args); err != nil {
+			t.Fatalf("%v: %v", tc.args, err)
+		}
+		if !wall.set || wall.verb != tc.verb {
+			t.Errorf("%v set=%v verb=%q, want true/%q", tc.args, wall.set, wall.verb, tc.verb)
 		}
 	}
 }
