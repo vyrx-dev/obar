@@ -290,13 +290,18 @@ func main() {
 		}
 		os.Exit(runScreenshotCommand(mode, os.Stdout, os.Stderr))
 	}
-	if *wall {
+	if wall.set {
+		verb, arg, err := wallpaperCommandFromArgs(wall, flag.Args())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "obar: wallpaper: %v\n", err)
+			os.Exit(2)
+		}
 		path, err := wallpaperCommandPath()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "obar: wallpaper: %v\n", err)
 			os.Exit(1)
 		}
-		os.Exit(runWallpaperCommand(path, os.Stdout, os.Stderr))
+		os.Exit(runWallpaperCommand(path, verb, arg, os.Stdout, os.Stderr))
 	}
 	if *margin < 0 {
 		log.Fatalf("obar: -margin must not be negative, got %d", *margin)
@@ -318,7 +323,7 @@ func main() {
 	// The CLI socket is display-scoped. A second bar on the same session logs
 	// once and runs without it, so no invocation becomes illegal.
 	ipcDisplay := filepath.Base(os.Getenv("WAYLAND_DISPLAY"))
-	var ipcCommands <-chan ipcCommand
+	var ipcCommands <-chan ipcRequest
 	closeIPC := func() {}
 	if ipcPath, err := wallpaperCommandPath(); err != nil {
 		log.Printf("obar: ipc: %v", err)
@@ -398,6 +403,10 @@ func main() {
 	wallpaperCache := wallpaper.NewCache()
 	wallpaperManager := wallpaper.NewManager()
 	defer wallpaperManager.Close()
+	wallpaperStatePath, statePathErr := wallpaper.StatePath()
+	if statePathErr != nil {
+		log.Printf("obar: wallpaper state: %v", statePathErr)
+	}
 	previewTool := wallpaper.NewPreviewTool()
 	if previewTool == nil {
 		log.Printf("obar: wallpaper: magick/convert unavailable; only sources up to 8 MP are previewed in-process")
@@ -548,6 +557,7 @@ func main() {
 	wallpaperThumbs := make(chan wallpaperThumbResult, 32)
 	wallpaperApplies := make(chan wallpaperApplyResult, 4)
 	wallpaperWarmStarts := make(chan struct{}, 1)
+	wallpaperRestoreStarts := make(chan struct{}, 1)
 	wallpaperWorker := newWallpaperPreviewWorker(func(ctx context.Context, need menu.WallpaperNeed) (*image.NRGBA, error) {
 		return decodeWallpaperThumbnail(ctx, wallpaperCache, previewTool, need)
 	}, wallpaperThumbs)
@@ -698,6 +708,7 @@ func main() {
 	var wallpaperApplyFailureOnce sync.Once
 	var wallpaperThumbFailureOnce sync.Once
 	wallpaperApplyGate := newWallpaperApplyGate()
+	var wallpaperCommandBusy atomic.Bool
 	type aiUsageResult struct {
 		report aiusage.Report
 		err    error
@@ -2081,6 +2092,12 @@ func main() {
 			case osdBrightnessStarts <- struct{}{}:
 			default:
 			}
+			// The remembered wallpaper is re-applied now, because the manager
+			// killed the previous bar's swaybg children on shutdown.
+			select {
+			case wallpaperRestoreStarts <- struct{}{}:
+			default:
+			}
 			// The preview cache is filled once, well after the first frame,
 			// so startup never competes with a burst of children. The main
 			// loop reads the live bars' scales before starting the pass.
@@ -2391,6 +2408,14 @@ func main() {
 				scales = append(scales, b.Scale())
 			}
 			go startWallpaperWarm(warmCtx, wallpaperCache, previewTool, wallpaperRoots, &wallpaperPickerOpen, scales)
+		case <-wallpaperRestoreStarts:
+			outputs := make([]string, 0, len(bars))
+			for _, b := range bars {
+				if name := b.Output().Snapshot().DisplayName; name != "" {
+					outputs = append(outputs, name)
+				}
+			}
+			go restoreWallpaper(wallpaperManager, wallpaperRoots, wallpaperStatePath, outputs, logWallpaperRestoreOnce)
 		case <-niriClient.Updates():
 			invalidateAll()
 		case <-clockClient.Updates():
@@ -2704,6 +2729,9 @@ func main() {
 				})
 				continue
 			}
+			// The wallpaper changed even if the picker was closed while the
+			// children were starting, so the remembered path follows it.
+			saveWallpaperState(wallpaperStatePath, result.path, log.Printf)
 			if result.generation == wallpaperGeneration && wallpaperMenu != nil && wallpaperMenu.IsOpen() {
 				closeWallpaperMenu()
 			}
@@ -3155,8 +3183,27 @@ func main() {
 			}
 		case name := <-profileSet:
 			currentProfile = name
-		case command := <-ipcCommands:
-			if command != ipcWallpaperCommand {
+		case request := <-ipcCommands:
+			if request.verb != "open" {
+				if !wallpaperCommandBusy.CompareAndSwap(false, true) {
+					request.reply <- "error busy"
+					continue
+				}
+				outputs := make([]string, 0, len(bars))
+				for _, b := range bars {
+					if name := b.Output().Snapshot().DisplayName; name != "" {
+						outputs = append(outputs, name)
+					}
+				}
+				go func(request ipcRequest, outputs []string) {
+					defer wallpaperCommandBusy.Store(false)
+					chosen, err := runWallpaperChange(wallpaperManager, wallpaperRoots, wallpaperStatePath, outputs, request.verb, request.arg)
+					if err != nil {
+						request.reply <- "error " + err.Error()
+						return
+					}
+					request.reply <- "ok " + chosen
+				}(request, outputs)
 				continue
 			}
 			names := make([]string, 0, len(bars))
@@ -3174,13 +3221,16 @@ func main() {
 			name, ok := selectWallpaperOutput(names, focused, lastEntered)
 			if !ok {
 				log.Printf("obar: ipc: wallpaper: no outputs")
+				request.reply <- "error no outputs"
 				continue
 			}
 			b := byName[name]
 			if wallpaperMenu != nil && wallpaperMenu.IsOpen() && wallpaperMenuBar == b {
+				request.reply <- "ok " + name
 				continue
 			}
 			openWallpaperMenu(b)
+			request.reply <- "ok " + name
 		case event := <-client.OutputEvents():
 			switch event.Kind {
 			case wl.OutputReady:

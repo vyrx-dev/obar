@@ -67,6 +67,30 @@ written with `OBAR_TRAY_ANCHOR_PREVIEW=/tmp/opencode/tray-anchor-preview.png go
 test ./internal/menu -run TestTrayAnchorPreview`. PR: "Anchor the tray card at
 the clicked icon".
 
+### Wallpaper commands and restore (2026-11-30)
+
+On `feature/wall-commands` from 0.5.1 (`484edd5`), not a numbered phase.
+`obar --wall` now accepts `open` (bare/default), `next`, `prev`, `random` and
+`set <index>`; a `flag.Value` with `IsBoolFlag` keeps the bare form while
+`--wall next` and `--wall=next` both parse, and an unknown value exits 2 with one
+line. The existing socket carries `wallpaper <verb> [index]`, answers
+`ok <path>` for a change (open still answers `ok <display>`), and rejects a
+second change with `error busy`. `next`/`prev` walk the fresh sorted
+`wallpaper.List` and wrap, unknown current starts at the first/last, `random`
+excludes the current path when another exists, and `set` is explicit. The last
+successfully applied path is saved to
+`$XDG_CACHE_HOME/obar/wallpaper.json` (temp+rename; missing/corrupt = empty; not
+`layout.json`), by both the picker and a CLI change, and is re-applied to every
+connector after the next first frame because `Manager.Close` kills the swaybg
+children on shutdown. A gone file, an outside-root path or a missing swaybg logs
+once and the bar continues, with no card, popup, timer or permanent goroutine.
+`swaybg` stays optional. Tests cover CLI parsing, IPC parse/encode/error replies,
+index wrap/unknown/empty, random exclusion, state round-trip/corrupt/missing,
+multi-output fan-out, picker save and restore (present, gone, swaybg missing).
+The niri binds are owner-side and unchanged by this branch: replace the Noctalia
+next/prev/random lines with `obar --wall next`, `obar --wall prev` and
+`obar --wall random`.
+
 ### `main`
 
 - 0.4.0 is released: tag `0.4.0` on `acf9fe4` (2026-11-28), and it contains the

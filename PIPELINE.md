@@ -21,6 +21,12 @@ prerequisite, and its notification daemon is unowned.
 
 Order:
 
+0. Separate unnumbered change on `feature/wall-commands` from 0.5.1 (`484edd5`),
+   PR pending: `obar --wall next|prev|random|set <index>` over the existing
+   socket, a remembered last path in `$XDG_CACHE_HOME/obar/wallpaper.json`, and
+   restore after the next first frame (the swaybg children die with the bar).
+   No new timer, persistence in `layout.json` or dependency; `swaybg` stays
+   optional. The niri binds are owner-side and are not edited here.
 1. Merge PR #57 (10.12 OSD) after the owner's live check. Done 2026-11-30.
 2. Global opacity: implemented on `phase-10.14-opacity` (2026-11-30, decision
    0014), no merge yet. Double click on empty bar background toggles 1.0 <-> 0.85

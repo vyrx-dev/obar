@@ -82,6 +82,16 @@ unscheduled (no `gcalcli`).
   the opener uses the per-icon `tray.Hit`, never `SectionOf`, so moving the tray
   in the editor does not move the card. Preview:
   `/tmp/opencode/tray-anchor-preview.png`.
+- [x] Wallpaper commands and restore: `obar --wall next|prev|random|set <index>`
+  over the existing socket (`ok <path>`), a sorted-list index that wraps,
+  random excluding the current file, and `$XDG_CACHE_HOME/obar/wallpaper.json`
+  holding the last applied path. The picker saves it too, and the bar
+  re-applies it after the next first frame because the swaybg children die with
+  the bar; a gone file, outside-root path or missing swaybg logs once and
+  continues. Implemented on `feature/wall-commands` from 0.5.1 (2026-11-30,
+  PR pending, no merge). No new timer, goroutine at idle, config key or
+  dependency; `swaybg` stays optional. The niri binds are owner-side and
+  unchanged by this branch.
 - [ ] Native notifications: one godbus daemon owning
   `org.freedesktop.Notifications` (~1.1-1.8k LOC, ~0.3-0.6 MB hidden, ~1.5-2.5 MB
   per visible five-card stack, no idle timer, actions/icons/urgency; no history
