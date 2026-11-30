@@ -151,9 +151,10 @@ edge belongs here.
   `go test ./...` and `go test -race -count=1 ./...` pass.
 - Live on HDMI-A-1 (1920x1080, bottom bar), measured from screenshots: a Wi-Fi
   card in the left section at x=0..460 with no left border (right border at
-  459), an AI/centre card at x=1460..1920 flush right with no right border (left
-  border at 1460), the media card centred at x=730..1190 with both side
-  borders, and the editor centred at x=730..1190 for right-clicks at local
+  459), a right-section card at x=1460..1920 flush right with no right border
+  (left border at 1460), the media card centred at x=730..1190 with both side
+  borders, the AI card in the centre section at x=730..1190, and the editor
+  centred at x=730..1190 for right-clicks at local
   x=400 and x=680. A drag into the left lane filled x=730..882 (the full 153 px
   third, card edge to edge) from the divider (y=677) to the 10 px bar-side
   band (y=1041); the drop moved nix to the left section and wrote `layout.json`

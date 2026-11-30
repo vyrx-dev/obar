@@ -1,9 +1,12 @@
 # 0002. Module layout editor
 
-> Status (2026-11-28): historical design, not implemented. Current facts live in
-> `AGENTS.md`: 15 modules once GitHub lands, `#121212` cards that are square with
-> a 10 px bar-side band, and the Phase 14 text toggle (`settings.textModules`)
-> exists. The `MenuBackground #202125`, planned `#181818`, 22 px rows, 13 modules
+> Status (2026-11-30): implemented as Phase 13 and live. The panel always opens
+> centred and right-click toggles it; the 2026-11-30 anchor work added the
+> flush monitor edge and the full-third drag highlight. Current visual facts live
+> in `AGENTS.md`: 15 modules once GitHub lands, `#121212` cards that are square
+> with a 10 px bar-side band, and the Phase 14 text toggle
+> (`settings.textModules`) exists. The `MenuBackground #202125`, planned
+> `#181818`, 22 px rows, 13 modules
 > and "before Phase 14" values below are the 2026-11-09 plan and are kept as
 > history.
 
