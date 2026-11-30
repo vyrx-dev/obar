@@ -31,7 +31,7 @@ func newTestManager() (*Manager, *testClock) {
 }
 
 func testContent(expire int32) Content {
-	return Content{AppName: "app", Summary: "summary", Body: []string{"body"}, ExpireTimeout: expire}
+	return Content{AppName: "app", Summary: "summary", Body: []string{"body"}, Urgency: UrgencyNormal, ExpireTimeout: expire}
 }
 
 func TestAddAssignsMonotonicIDsAndDisplaysNewestFirst(t *testing.T) {
@@ -98,11 +98,19 @@ func TestTimeoutRules(t *testing.T) {
 		advance time.Duration
 		closes  bool
 	}{
-		{name: "default five seconds", content: testContent(-1), advance: theme.NotifyDefaultTimeout - time.Millisecond},
-		{name: "default expires", content: testContent(-1), advance: theme.NotifyDefaultTimeout, closes: true},
-		{name: "zero never", content: testContent(0), advance: 24 * time.Hour},
-		{name: "positive honoured", content: testContent(2500), advance: 2500 * time.Millisecond, closes: true},
+		{name: "normal default just before", content: testContent(-1), advance: theme.NotifyDefaultTimeout - time.Millisecond},
+		{name: "normal default", content: testContent(-1), advance: theme.NotifyDefaultTimeout, closes: true},
+		{name: "low default just before", content: Content{Summary: "x", Urgency: UrgencyLow, ExpireTimeout: -1}, advance: theme.NotifyLowTimeout - time.Millisecond},
+		{name: "low default", content: Content{Summary: "x", Urgency: UrgencyLow, ExpireTimeout: -1}, advance: theme.NotifyLowTimeout, closes: true},
 		{name: "critical sticky", content: Content{Summary: "x", ExpireTimeout: -1, Urgency: UrgencyCritical}, advance: 24 * time.Hour},
+		{name: "zero never", content: testContent(0), advance: 24 * time.Hour},
+		{name: "positive honoured", content: testContent(2500), advance: 2499 * time.Millisecond},
+		{name: "positive honoured at deadline", content: testContent(2500), advance: 2500 * time.Millisecond, closes: true},
+		{name: "positive clamped low just before", content: testContent(1), advance: theme.NotifyMinTimeout - time.Millisecond},
+		{name: "positive clamped low", content: testContent(1), advance: theme.NotifyMinTimeout, closes: true},
+		{name: "positive clamped high just before", content: testContent(60000), advance: theme.NotifyMaxTimeout - time.Millisecond},
+		{name: "positive clamped high", content: testContent(60000), advance: theme.NotifyMaxTimeout, closes: true},
+		{name: "critical explicit timeout", content: Content{Summary: "x", ExpireTimeout: 5000, Urgency: UrgencyCritical}, advance: 5 * time.Second, closes: true},
 		{name: "resident sticky", content: Content{Summary: "x", ExpireTimeout: -1, Resident: true}, advance: 24 * time.Hour},
 	}
 	for _, test := range tests {
@@ -490,5 +498,110 @@ func TestNameLostClearsToastsHistoryAndSignals(t *testing.T) {
 	manager.NameLost()
 	if manager.Total() != 0 || manager.History() != 0 || len(manager.TakeSignals()) != 0 {
 		t.Fatal("name loss kept model state")
+	}
+}
+
+func TestCriticalReplaceStaysSticky(t *testing.T) {
+	manager, clock := newTestManager()
+	content := Content{Summary: "critical", Urgency: UrgencyCritical, ExpireTimeout: -1}
+	id := manager.Add(0, content, clock.Now())
+	clock.now = clock.now.Add(4 * time.Second)
+	replacement := content
+	replacement.Summary = "updated critical"
+	if got := manager.Add(id, replacement, clock.Now()); got != id {
+		t.Fatalf("replace id = %d", got)
+	}
+	clock.now = clock.now.Add(24 * time.Hour)
+	manager.Sweep(clock.Now())
+	if toast := manager.byID[id]; toast == nil || toast.Closing {
+		t.Fatal("replace restarted a sticky critical deadline")
+	}
+}
+
+func TestNormalReplaceRefreshesDeadline(t *testing.T) {
+	manager, clock := newTestManager()
+	id := manager.Add(0, testContent(-1), clock.Now())
+	clock.now = clock.now.Add(4900 * time.Millisecond)
+	manager.Add(id, testContent(-1), clock.Now())
+	clock.now = clock.now.Add(theme.NotifyDefaultTimeout - time.Millisecond)
+	manager.Sweep(clock.Now())
+	if toast := manager.byID[id]; toast == nil || toast.Closing {
+		t.Fatal("replacement did not refresh the normal deadline")
+	}
+	clock.now = clock.now.Add(time.Millisecond)
+	manager.Sweep(clock.Now())
+	if toast := manager.byID[id]; toast == nil || !toast.Closing {
+		t.Fatal("replacement deadline did not expire")
+	}
+}
+
+func TestRestoreRetimesByUrgency(t *testing.T) {
+	tests := []struct {
+		name    string
+		content Content
+		advance time.Duration
+		closes  bool
+	}{
+		{name: "normal fresh five seconds", content: testContent(0), advance: theme.NotifyDefaultTimeout, closes: true},
+		{name: "low fresh three seconds", content: Content{Summary: "low", Urgency: UrgencyLow, ExpireTimeout: 0}, advance: theme.NotifyLowTimeout, closes: true},
+		{name: "critical stays sticky", content: Content{Summary: "crit", Urgency: UrgencyCritical, ExpireTimeout: 0}, advance: 24 * time.Hour},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			manager, clock := newTestManager()
+			id := manager.Add(0, test.content, clock.Now())
+			manager.Dismiss(id, ReasonDismissed)
+			clock.now = clock.now.Add(theme.NotifyCloseDuration)
+			manager.Sweep(clock.Now())
+			restored, ok := manager.Restore()
+			if !ok || restored == 0 {
+				t.Fatal("restore failed")
+			}
+			clock.now = clock.now.Add(test.advance)
+			manager.Sweep(clock.Now())
+			if toast := manager.byID[restored]; toast == nil || toast.Closing != test.closes {
+				t.Fatalf("restored closing = %v, want %v", toast != nil && toast.Closing, test.closes)
+			}
+		})
+	}
+}
+
+func TestDNDSuppressedToastDoesNotExpireInHistory(t *testing.T) {
+	manager, clock := newTestManager()
+	manager.SetDND(true)
+	manager.Add(0, testContent(-1), clock.Now())
+	clock.now = clock.now.Add(24 * time.Hour)
+	manager.Sweep(clock.Now())
+	if manager.Total() != 0 || manager.History() != 1 {
+		t.Fatalf("suppressed state total=%d history=%d", manager.Total(), manager.History())
+	}
+	manager.SetDND(false)
+	restored, ok := manager.Restore()
+	if !ok {
+		t.Fatal("restore failed")
+	}
+	clock.now = clock.now.Add(theme.NotifyDefaultTimeout)
+	manager.Sweep(clock.Now())
+	if toast := manager.byID[restored]; toast == nil || !toast.Closing {
+		t.Fatal("restored DND entry did not get a fresh timeout")
+	}
+}
+
+func TestHoverPausesUrgencyDefault(t *testing.T) {
+	manager, clock := newTestManager()
+	content := Content{Summary: "low", Urgency: UrgencyLow, ExpireTimeout: -1}
+	id := manager.Add(0, content, clock.Now())
+	clock.now = clock.now.Add(theme.NotifyLowTimeout - 100*time.Millisecond)
+	manager.SetHovered(id)
+	clock.now = clock.now.Add(10 * time.Second)
+	manager.Sweep(clock.Now())
+	if toast := manager.byID[id]; toast == nil || toast.Closing {
+		t.Fatal("hovered low toast expired")
+	}
+	manager.SetHovered(0)
+	clock.now = clock.now.Add(100 * time.Millisecond)
+	manager.Sweep(clock.Now())
+	if toast := manager.byID[id]; toast == nil || !toast.Closing {
+		t.Fatal("resumed low deadline did not expire")
 	}
 }

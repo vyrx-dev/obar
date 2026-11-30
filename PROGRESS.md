@@ -338,8 +338,9 @@ Shipped subset: `Notify`, `CloseNotification`, `GetCapabilities` (`body`,
 binary version, `1.2`); `NotificationClosed` (`uu`) and `ActionInvoked` (`us`)
 queued by the model and emitted from the main loop. Markup and entities are
 stripped, text caps at 1024 bytes and the body at three lines; `expire_timeout`
--1 is 5 s unless urgency is critical (sticky), 0 never expires, positive is
-honoured, `resident` is sticky; `transient` stays out of history; an unknown
+-1/absent uses the urgency default (low 3 s, normal 5 s, critical sticky), 0
+never expires, explicit positive is honoured and clamped to 100 ms-30 s,
+`resident` is sticky, and restore re-times with the fresh urgency default; `transient` stays out of history; an unknown
 `replaces_id` and a replace of a closing id make a new toast. Images decode off
 the bus after the Notify reply, at `40*max(scale)`, capped at 8 MP/16 MB and
 attached only if the toast generation still matches; `image-path` is local only.

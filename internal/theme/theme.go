@@ -271,7 +271,10 @@ const (
 	NotifyBodyLines      int   = 3
 	NotifyTextBytes      int   = 1024
 	NotifyIconCacheSize  int   = 8
+	NotifyLowTimeout           = 3 * time.Second
 	NotifyDefaultTimeout       = 5 * time.Second
+	NotifyMinTimeout           = 100 * time.Millisecond
+	NotifyMaxTimeout           = 30 * time.Second
 	// The toast uses the repo motion table: the menus' 240 ms EaseOutQuint
 	// entrance and 160 ms close, slid horizontally from the right edge.
 	NotifyEnterDuration = MenuOpenDuration

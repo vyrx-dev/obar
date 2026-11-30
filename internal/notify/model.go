@@ -435,6 +435,9 @@ func (m *Manager) Restore() (uint32, bool) {
 	}
 	content := m.history[0]
 	m.history = m.history[1:]
+	// A restored toast is a new display, so it gets the fresh urgency default
+	// rather than the timeout the original notification arrived with.
+	content.ExpireTimeout = -1
 	id, _, shown := m.addLocked(0, content, m.now(), true)
 	return id, shown
 }
@@ -529,11 +532,21 @@ func (m *Manager) setExpiryLocked(toast *Toast, now time.Time) {
 	}
 	switch {
 	case toast.ExpireTimeout > 0:
-		toast.ExpiresAt = now.Add(time.Duration(toast.ExpireTimeout) * time.Millisecond)
+		timeout := time.Duration(toast.ExpireTimeout) * time.Millisecond
+		if timeout < theme.NotifyMinTimeout {
+			timeout = theme.NotifyMinTimeout
+		}
+		if timeout > theme.NotifyMaxTimeout {
+			timeout = theme.NotifyMaxTimeout
+		}
+		toast.ExpiresAt = now.Add(timeout)
 	case toast.ExpireTimeout == 0:
-		// An explicit zero means the client owns the lifetime.
+		// An explicit zero means the client owns the lifetime; only a click,
+		// right-click or dismiss-all closes it.
 	case toast.Urgency == UrgencyCritical:
-		// The default timeout never removes a critical toast.
+		// Critical is sticky by default and never auto-expires.
+	case toast.Urgency == UrgencyLow:
+		toast.ExpiresAt = now.Add(theme.NotifyLowTimeout)
 	default:
 		toast.ExpiresAt = now.Add(theme.NotifyDefaultTimeout)
 	}

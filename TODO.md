@@ -114,7 +114,9 @@ unscheduled (no `gcalcli`).
   longer waits. CLI on the shared socket: `--notify`/`list`, `dismiss-all`,
   `restore` (10-entry history), `dnd [toggle|on|off]` (bare prints `on|off`);
   one request in flight. Shows body/actions/icon-static only, caps text, strips
-  markup, honours timeout/urgency/resident/transient/replaces, and emits
+  markup, honours timeout/urgency/resident/transient/replaces (low 3 s, normal 5 s,
+critical sticky, explicit 0 never, explicit positive clamped 100 ms-30 s,
+restore re-times), and emits
   NotificationClosed/ActionInvoked from the main loop. No sound, inline reply,
   settings key or new dependency; `-margin` does not move it. Gate: gofmt, vet,
   build, `go test ./...`, `go test -race -count=1 ./...`, including the private

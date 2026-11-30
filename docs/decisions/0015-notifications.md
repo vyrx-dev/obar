@@ -56,9 +56,13 @@ Capabilities are exactly `body`, `actions` and `icon-static`. Markup,
 and entities are stripped anyway. Summary and body are capped at 1024 bytes and
 the body at three lines.
 
-Timeouts: `-1` means the 5 s default unless urgency is critical, which is sticky;
-`0` means the client owns the lifetime; positive values are honoured; `resident`
-is sticky too. `transient` notifications never enter history. Unknown
+Timeouts: `-1` or absent means the server default per urgency: low 3 s, normal
+5 s, critical sticky (never auto-expires). `0` means the client owns the lifetime
+until a click, right-click or `dismiss-all`; explicit positive values are honoured
+and clamped to 100 ms-30 s. Critical with an explicit non-zero timeout uses the
+client's value. `resident` is sticky too, and `restore` gives the toast the fresh
+urgency default rather than its original timeout. There is no countdown or
+progress bar. `transient` notifications never enter history. Unknown
 `replaces_id` creates a new toast. Replacing an id that is already closing is
 ignored and creates a new toast.
 
