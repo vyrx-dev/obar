@@ -131,13 +131,13 @@ func TestWallpaperCardWidthClampsToTheOutput(t *testing.T) {
 func TestWallpaperCardIsCentredOnTheOutput(t *testing.T) {
 	state := newWallpaperTestMenu(t, wallpaperTestCards(5), "", false)
 	m := state.menu
-	m.centered = true
+	m.anchor = AnchorCenter
 	m.cardWidth = wallpaperCardWidthFor(1920)
-	if got := m.settledLeft(0, 0, 1920); got != (1920-m.cardWidth)/2 {
+	if got := m.settledLeft(1920); got != (1920-m.cardWidth)/2 {
 		t.Fatalf("1920 centred left = %d, want %d", got, (1920-m.cardWidth)/2)
 	}
 	m.cardWidth = wallpaperCardWidthFor(800)
-	if got := m.settledLeft(0, 0, 800); got != (800-m.cardWidth)/2 || got != 12 {
+	if got := m.settledLeft(800); got != (800-m.cardWidth)/2 || got != 12 {
 		t.Fatalf("800 centred left = %d, want 12", got)
 	}
 }
@@ -145,7 +145,7 @@ func TestWallpaperCardIsCentredOnTheOutput(t *testing.T) {
 func TestWallpaperCardKeepsTheBarSideAttachment(t *testing.T) {
 	for _, position := range []theme.BarPosition{theme.BarBottom, theme.BarTop} {
 		m := slideTestMenu(t, position, theme.WallpaperMenuWidth, 100)
-		m.centered = true
+		m.anchor = AnchorCenter
 		m.cardWidth = theme.WallpaperMenuWidth
 		m.wallpaper = newWallpaperState(wallpaperTestCards(5), "", false,
 			func(int) int { return 0 }, nil, nil)

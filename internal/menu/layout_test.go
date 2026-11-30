@@ -42,6 +42,14 @@ func layoutTestMenu(t *testing.T, position theme.BarPosition) *Menu {
 	return m
 }
 
+func TestOpenLayoutPanelAlwaysCentres(t *testing.T) {
+	m := &Menu{output: &wl.Output{}, scale: 1, maxHeight: theme.MenuMaxCardHeight, anchor: AnchorLeft}
+	_ = m.OpenLayoutPanel(layoutTestEntries(), nil)
+	if m.anchor != AnchorCenter {
+		t.Fatalf("panel anchor = %v, want center regardless of the click", m.anchor)
+	}
+}
+
 func layoutRowsTop(m *Menu) int32 {
 	return m.cardRectLocked().y + m.layoutContentTopLocked() + layoutRowsOffset()
 }

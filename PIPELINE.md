@@ -35,7 +35,9 @@ Order:
 3. Section-based card anchoring (centre centered, left flush-left, right
    flush-right, same 8-10 px insets, vertical attachment unchanged) plus an
    always-centred layout editor panel; remove the old click-x anchoring code,
-   comments, tests and docs.
+   comments, tests and docs. Implemented on `phase-10.15-card-anchors`
+   (2026-11-30, no merge yet); the empty-background right-click toggles the
+   editor open/closed per output.
 4. 11.5 GitHub notifications.
 5. Native in-shell notifications: one godbus daemon owning
    `org.freedesktop.Notifications` (~1.1-1.8k LOC, ~0.3-0.6 MB hidden,

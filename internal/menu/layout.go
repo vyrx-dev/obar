@@ -119,10 +119,10 @@ type layoutDraw struct {
 	targetValid   bool
 }
 
-// OpenLayoutPanel opens the editor on the shared card. entries is the current
-// layout in file order; onChange runs with the settled full order after a
-// checkbox toggle or a drop.
-func (m *Menu) OpenLayoutPanel(moduleLeft, moduleWidth int32, entries []LayoutEntry, onChange func([]LayoutEntry)) error {
+// OpenLayoutPanel opens the editor on the shared card. The panel is always
+// centred on the output; entries is the current layout in file order, and
+// onChange runs with the settled full order after a checkbox toggle or a drop.
+func (m *Menu) OpenLayoutPanel(entries []LayoutEntry, onChange func([]LayoutEntry)) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -135,8 +135,9 @@ func (m *Menu) OpenLayoutPanel(moduleLeft, moduleWidth int32, entries []LayoutEn
 	m.layout = state
 	m.calendar = nil
 	m.wallpaper = nil
+	m.anchor = AnchorCenter
 	m.cardWidth = theme.LayoutMenuWidth
-	return m.openLocked(moduleLeft, moduleWidth, Header{}, nil)
+	return m.openLocked(Header{}, nil)
 }
 
 // SetLayoutEntries refreshes an open editor after the caller applied a change.

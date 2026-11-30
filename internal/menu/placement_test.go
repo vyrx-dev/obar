@@ -74,10 +74,10 @@ func TestCardTopFollowsTheBarMargin(t *testing.T) {
 		screenHeight = 1080
 		cardHeight   = 200
 	)
-	for _, centered := range []bool{false, true} {
+	for _, anchor := range []Anchor{AnchorRight, AnchorCenter, AnchorLeft} {
 		for _, position := range []theme.BarPosition{theme.BarTop, theme.BarBottom} {
-			base := &Menu{placement: theme.BarPlacement{Position: position, Height: 28}, centered: centered}
-			moved := &Menu{placement: theme.BarPlacement{Position: position, Height: 28, Margin: 30}, centered: centered}
+			base := &Menu{placement: theme.BarPlacement{Position: position, Height: 28}, anchor: anchor}
+			moved := &Menu{placement: theme.BarPlacement{Position: position, Height: 28, Margin: 30}, anchor: anchor}
 
 			baseTop := base.cardTopLocked(screenHeight, cardHeight)
 			movedTop := moved.cardTopLocked(screenHeight, cardHeight)
@@ -86,8 +86,8 @@ func TestCardTopFollowsTheBarMargin(t *testing.T) {
 				wantShift = -30
 			}
 			if movedTop-baseTop != wantShift {
-				t.Fatalf("centered %v position %v: card top moved by %d, want %d",
-					centered, position, movedTop-baseTop, wantShift)
+				t.Fatalf("anchor %v position %v: card top moved by %d, want %d",
+					anchor, position, movedTop-baseTop, wantShift)
 			}
 			if position == theme.BarTop && baseTop != 28 {
 				t.Fatalf("top bar: card top = %d, want 28", baseTop)
@@ -222,34 +222,68 @@ func TestCardRectKeepsTheSurfaceAnchoring(t *testing.T) {
 		t.Fatalf("settled card = %+v", got)
 	}
 
-	// After a page swap the surface is larger than the card: the card stays at
-	// the right edge (or the surface centre) and at the bar-side edge.
+	// After a page swap the surface is larger than the card: the card stays on
+	// its anchor and at the bar-side edge.
 	m.surfaceW, m.surfaceH = 170, 300
 	if got := m.cardRectLocked(); got != (rect{x: 50, y: 200, w: 120, h: 100}) {
-		t.Fatalf("padded card = %+v, want x=50 y=200", got)
+		t.Fatalf("padded right card = %+v, want x=50 y=200", got)
 	}
-	m.centered = true
+	m.anchor = AnchorCenter
 	if got := m.cardRectLocked(); got != (rect{x: 25, y: 200, w: 120, h: 100}) {
 		t.Fatalf("centered padded card = %+v, want x=25 y=200", got)
 	}
+	m.anchor = AnchorLeft
+	if got := m.cardRectLocked(); got != (rect{x: 0, y: 200, w: 120, h: 100}) {
+		t.Fatalf("left padded card = %+v, want x=0 y=200", got)
+	}
 }
 
-func TestPopupLeftAlignsTheCardRightEdge(t *testing.T) {
+func TestInputRectFollowsTheAnchor(t *testing.T) {
+	for _, test := range []struct {
+		anchor Anchor
+		wantX  int32
+	}{
+		{AnchorLeft, 0},
+		{AnchorCenter, 25},
+		{AnchorRight, 50},
+	} {
+		m := &Menu{
+			cardWidth: 120,
+			height:    100,
+			surfaceW:  170,
+			surfaceH:  300,
+			placement: theme.BarPlacement{Position: theme.BarBottom},
+			anchor:    test.anchor,
+		}
+		x, y, width, height := m.inputRectLocked()
+		if x != test.wantX || y != 200 || width != 120 || height != 100 {
+			t.Fatalf("anchor %v input rect = (%d, %d, %d, %d), want (%d, 200, 120, 100)",
+				test.anchor, x, y, width, height, test.wantX)
+		}
+	}
+}
+
+func TestAnchoredLeftSettlesBySection(t *testing.T) {
 	tests := []struct {
 		name        string
-		moduleRight int32
+		anchor      Anchor
 		screenWidth int32
+		cardWidth   int32
 		want        int32
 	}{
-		{"mid screen", 1700, 1920, 1300},
-		{"near the left edge", 300, 1920, 8},
-		{"near the right edge", 1912, 1920, 1512},
-		{"unknown screen width", 700, 0, 300},
+		{"right", AnchorRight, 1920, 400, 1512},
+		{"center", AnchorCenter, 1920, 400, 760},
+		{"left", AnchorLeft, 1920, 400, 8},
+		{"narrow output centres a left card", AnchorLeft, 400, 390, 5},
+		{"narrow output centres a right card", AnchorRight, 400, 390, 5},
+		{"exact fit centres with no inset", AnchorCenter, 400, 400, 0},
+		{"unknown screen width", AnchorLeft, 0, 400, 8},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := popupLeft(test.moduleRight, test.screenWidth, 400); got != test.want {
-				t.Fatalf("popupLeft() = %d, want %d", got, test.want)
+			if got := anchoredLeft(test.anchor, test.screenWidth, test.cardWidth); got != test.want {
+				t.Fatalf("anchoredLeft(%v, %d, %d) = %d, want %d",
+					test.anchor, test.screenWidth, test.cardWidth, got, test.want)
 			}
 		})
 	}

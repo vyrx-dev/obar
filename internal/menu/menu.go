@@ -18,6 +18,17 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
+// Anchor is the horizontal side a card settles by, mirroring the bar's layout
+// sections. Left and right keep an 8 px inset from the output edge; center is
+// the output centre.
+type Anchor int
+
+const (
+	AnchorRight Anchor = iota
+	AnchorCenter
+	AnchorLeft
+)
+
 // Header is the card's top row. ActionID makes the switch or pill actionable.
 // ExtraActionID and ExtraActionIcon add a second 28 px icon button immediately
 // left of the switch; ExtraActionSpin replaces its glyph with a rotating ring
@@ -212,7 +223,6 @@ type drawState struct {
 	items       []Item
 	position    theme.BarPosition
 	scroll      int32
-	popupX      int32
 	hover       int32
 	actionHover bool
 	closing     bool
@@ -245,9 +255,9 @@ type drawState struct {
 	// pixels, split across the card's top and bottom edges.
 	barTopPad    int32
 	barBottomPad int32
-	// centered places the card in the middle of its surface, which is the
-	// output's centre for a settled card.
-	centered bool
+	// anchor places the card within its surface, which is the output for a
+	// settled card.
+	anchor Anchor
 }
 
 type prompt struct {
@@ -358,9 +368,8 @@ type Menu struct {
 	textIndent  int32
 	boxInset    int32
 	boxFill     color.RGBA
-	centered    bool
+	anchor      Anchor
 	quietHover  bool
-	moduleRight int32
 	onSelect    func(Item)
 	onLevel     func(id string, percent int)
 	onLevelStep func(id string, notches int)
@@ -571,12 +580,13 @@ func (m *Menu) SetBackground(background color.RGBA) {
 	m.background = background
 }
 
-// SetCentered settles the card at the output centre instead of aligning its
-// right edge with the module. The slide still comes from behind the bar.
-func (m *Menu) SetCentered(centered bool) {
+// SetAnchor selects the layout section the card settles by. The callers set it
+// on every open, so a card opened after a layout change follows the module's
+// current section.
+func (m *Menu) SetAnchor(anchor Anchor) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.centered = centered
+	m.anchor = anchor
 }
 
 // ResetScroll returns the card to the top of its list. A page change uses it
@@ -1003,10 +1013,10 @@ func (m *Menu) PromptError(text string) {
 	}
 }
 
-// Open shows the menu against the bar's inner edge. moduleLeft and moduleWidth
-// are the clicked module's hit box in logical screen pixels; the module anchors
-// the card horizontally, and the card itself slides out from behind the bar.
-func (m *Menu) Open(moduleLeft, moduleWidth int32, header Header, items []Item) error {
+// Open shows the menu against the bar's inner edge, anchored by the layout
+// section the caller set with SetAnchor. The card slides out from behind the
+// bar.
+func (m *Menu) Open(header Header, items []Item) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -1020,12 +1030,12 @@ func (m *Menu) Open(moduleLeft, moduleWidth int32, header Header, items []Item) 
 	m.layout = nil
 	m.calendar = nil
 	m.wallpaper = nil
-	return m.openLocked(moduleLeft, moduleWidth, header, items)
+	return m.openLocked(header, items)
 }
 
 // openLocked shows a prepared card. The caller holds m.mu and has validated the
 // mode-specific content, so the calendar may pass an empty item list.
-func (m *Menu) openLocked(moduleLeft, moduleWidth int32, header Header, items []Item) error {
+func (m *Menu) openLocked(header Header, items []Item) error {
 	fromProgress := m.progressValue()
 	// A menu always opens on its list view; a prompt from a previous open
 	// must never leak into the new card.
@@ -1055,9 +1065,8 @@ func (m *Menu) openLocked(moduleLeft, moduleWidth int32, header Header, items []
 	if info := m.output.Snapshot(); info.Width > 0 {
 		screenWidth = info.Width / m.scale
 	}
-	x := m.settledLeft(moduleLeft, moduleWidth, screenWidth)
+	x := m.settledLeft(screenWidth)
 	m.popupX = x
-	m.moduleRight = moduleLeft + moduleWidth
 	m.height = m.clampedCardHeightLocked(header, items)
 	m.publishDrawStateLocked()
 
@@ -1212,8 +1221,8 @@ func (m *Menu) setHeaderLocked(header Header) {
 
 // SetPage replaces the card's content for a new page. When the page size
 // changes, the surface grows to the larger of the two sizes and the card
-// rectangle tweens between them, anchored at its right and bar-side edges, so
-// the swap never re-slides or snaps; one SetSize lands the final size.
+// rectangle tweens between them, keeping its anchor and bar-side edges, so the
+// swap never re-slides or snaps; one SetSize lands the final size.
 func (m *Menu) SetPage(header Header, items []Item, width int32) {
 	m.mu.Lock()
 	if m.destroyed || !m.open || len(items) == 0 {
@@ -1247,11 +1256,7 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 	m.scroll = 0
 	m.hover, m.actionHover = -1, false
 	m.height = m.clampedCardHeightLocked(header, m.displayItemsLocked())
-	if m.centered {
-		m.popupX = centeredLeft(screenWidth, m.cardWidth)
-	} else {
-		m.popupX = popupLeft(m.moduleRight, screenWidth, m.cardWidth)
-	}
+	m.popupX = anchoredLeft(m.anchor, screenWidth, m.cardWidth)
 	m.publishDrawStateLocked()
 
 	popup := m.popup
@@ -1270,9 +1275,12 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 		if surfaceW != m.surfaceW || surfaceH != m.surfaceH {
 			// Grow once, before the tween starts; the surface never shrinks
 			// while the card is open, so no page swap commits a resize.
-			surfaceX := m.popupX - padX
-			if m.centered {
+			surfaceX := m.popupX
+			switch m.anchor {
+			case AnchorCenter:
 				surfaceX = centeredLeft(screenWidth, surfaceW)
+			case AnchorRight:
+				surfaceX = m.popupX - padX
 			}
 			top, bottom := m.popupOffsets()
 			_ = popup.SetMargin(top, 0, bottom, surfaceX)
@@ -1307,15 +1315,22 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 }
 
 // inputRectLocked is the surface-local input rectangle of the card. The surface
-// can be larger than the card after a page swap; the card stays anchored at its
-// right edge and at the bar side, so on a top bar the padding is below it.
+// can be larger than the card after a page swap; the card keeps its anchor and
+// bar-side edge, so on a top bar the padding is below it.
 func (m *Menu) inputRectLocked() (x, y, width, height int32) {
-	x = m.surfaceW - m.cardWidth
-	if x < 0 {
-		x = 0
-	}
-	if m.centered {
-		x /= 2
+	switch m.anchor {
+	case AnchorCenter:
+		x = m.surfaceW - m.cardWidth
+		if x > 0 {
+			x /= 2
+		} else {
+			x = 0
+		}
+	case AnchorRight:
+		x = m.surfaceW - m.cardWidth
+		if x < 0 {
+			x = 0
+		}
 	}
 	y = 0
 	if m.placement.Position == theme.BarBottom {
@@ -2024,7 +2039,7 @@ func (m *Menu) publishDrawStateLocked() {
 		cardHeight:     m.currentHeightLocked(),
 		barTopPad:      topPad,
 		barBottomPad:   bottomPad,
-		centered:       m.centered,
+		anchor:         m.anchor,
 	})
 }
 
@@ -2067,10 +2082,13 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	}
 	// The card is always its final size; only its offset along the bar-normal
 	// axis changes. The surface can be larger than the card after a page swap,
-	// so the card stays anchored at its right and bar-side edges.
+	// so the card keeps its anchor and bar-side edges.
 	card := rect{x: width - contentWidth, w: contentWidth, h: contentHeight}
-	if state.centered {
+	switch state.anchor {
+	case AnchorCenter:
 		card.x = (width - contentWidth) / 2
+	case AnchorLeft:
+		card.x = 0
 	}
 	if position == theme.BarBottom {
 		card.y = height - contentHeight
@@ -2112,8 +2130,11 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if pageW := int32(m.pageW.Load()); pageW > 0 {
 		pageH := int32(m.pageH.Load())
 		plate = rect{x: width - pageW*scale, w: pageW * scale, h: pageH * scale}
-		if state.centered {
+		switch state.anchor {
+		case AnchorCenter:
 			plate.x = (width - plate.w) / 2
+		case AnchorLeft:
+			plate.x = 0
 		}
 		if position == theme.BarBottom {
 			plate.y = height - plate.h
@@ -5192,9 +5213,10 @@ func (m *Menu) cardRectLocked() rect {
 	}
 	card := rect{w: m.cardWidth, h: m.height}
 	if pad := m.surfaceW - m.cardWidth; pad > 0 {
-		if m.centered {
+		switch m.anchor {
+		case AnchorCenter:
 			card.x = pad / 2
-		} else {
+		case AnchorRight:
 			card.x = pad
 		}
 	}
@@ -5205,29 +5227,39 @@ func (m *Menu) cardRectLocked() rect {
 	return card
 }
 
-// popupLeft aligns the card's right edge with the module's right edge, clamped
-// to the screen with the usual 8 px edge gap.
-func popupLeft(moduleRight, screenWidth, cardWidth int32) int32 {
-	x := moduleRight - cardWidth
-	if x < 8 {
-		x = 8
+// anchoredLeft is the card's final left edge for a layout section: left and
+// right sit 8 px in from the output edge, center is the output centre. A card
+// that cannot keep both 8 px insets is centred instead, and every target is
+// clamped to the inset range.
+func anchoredLeft(anchor Anchor, screenWidth, cardWidth int32) int32 {
+	if screenWidth <= 0 {
+		return 8
 	}
-	if screenWidth > 0 {
-		if maxX := screenWidth - cardWidth - 8; maxX >= 8 && x > maxX {
-			x = maxX
-		}
+	if cardWidth+16 > screenWidth {
+		return centeredLeft(screenWidth, cardWidth)
+	}
+	left, right := int32(8), screenWidth-cardWidth-8
+	var x int32
+	switch anchor {
+	case AnchorCenter:
+		x = (screenWidth - cardWidth) / 2
+	case AnchorLeft:
+		x = left
+	default:
+		x = right
+	}
+	if x < left {
+		x = left
+	}
+	if x > right {
+		x = right
 	}
 	return x
 }
 
-// settledLeft is the card's final left edge. A centred card sits exactly in the
-// middle of the output and is clamped only when the output is narrower than the
-// card; every other card keeps the module-right alignment.
-func (m *Menu) settledLeft(moduleLeft, moduleWidth, screenWidth int32) int32 {
-	if m.centered && screenWidth > 0 {
-		return centeredLeft(screenWidth, m.cardWidth)
-	}
-	return popupLeft(moduleLeft+moduleWidth, screenWidth, m.cardWidth)
+// settledLeft is the card's final left edge in logical screen pixels.
+func (m *Menu) settledLeft(screenWidth int32) int32 {
+	return anchoredLeft(m.anchor, screenWidth, m.cardWidth)
 }
 
 func centeredLeft(screenWidth, cardWidth int32) int32 {

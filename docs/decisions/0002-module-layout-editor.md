@@ -92,13 +92,16 @@ Geometry is fixed, like the existing menu:
 - 22 px rows, 18 px column header, 8 px card padding top and bottom;
 - the default 13 modules put at most 11 rows in the right column: about 276 px
   tall, which fits every output the project targets;
-- the same 8 px screen clamping as the existing menu; the card is anchored to
-  the click X and clamped at the output edges.
+- the panel is always centred on the output, `(W - cardWidth) / 2`, with the
+  shared 8 px clamp on a narrow output; the click only selects the output.
 
-The card's left edge starts at the click X and is shifted left if it would cross
-the output's right margin, the same rule the existing menu uses. On a bottom bar
-it opens above the bar; on a top bar it opens below it, honouring `-margin`
-exactly as the battery card does.
+Module cards anchor by their layout section (left and right 8 px from the output
+edge, centre at the output centre), but the editor has no module and stays
+centred wherever it is opened. A right-click on empty bar background toggles the
+panel for that output: open when closed, close when open, never both in one
+event. A right-click inside the card keeps its existing close behaviour. On a
+bottom bar it opens above the bar; on a top bar it opens below it, honouring
+`-margin` exactly as the battery card does.
 
 Rows are drawn with the Phase 10 menu palette in `AGENTS.md` (visual spec,
 "Menu card"), so the editor matches every other card and adds no colours of its

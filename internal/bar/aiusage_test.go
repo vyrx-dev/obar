@@ -2,7 +2,7 @@ package bar
 
 import "testing"
 
-func TestAIBoxAndPopupAnchor(t *testing.T) {
+func TestAIBox(t *testing.T) {
 	b := &Bar{scale: 1}
 	b.box(ModuleAI).Store(packBox(1420, 1470))
 
@@ -17,15 +17,5 @@ func TestAIBoxAndPopupAnchor(t *testing.T) {
 	}
 	if !b.DragAllowed(1419, 10) {
 		t.Fatal("the gap left of the AI usage module is no longer draggable")
-	}
-
-	left, width := b.AIPopupAnchor()
-	if left != 1420 || width != 50 {
-		t.Fatalf("AIPopupAnchor() = (%d, %d), want (1420, 50)", left, width)
-	}
-
-	b.box(ModuleAI).Store(0)
-	if left, width := b.AIPopupAnchor(); left != 0 || width != 0 {
-		t.Fatalf("empty AIPopupAnchor() = (%d, %d), want (0, 0)", left, width)
 	}
 }

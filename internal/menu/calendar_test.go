@@ -179,7 +179,7 @@ func TestOpenCalendarPreparesTheMonthCard(t *testing.T) {
 	calls := 0
 	onMonth := func(delta int) { calls++ }
 	month := time.Date(2026, time.August, 20, 0, 0, 0, 0, time.Local)
-	err := m.OpenCalendar(100, 50, month, onMonth)
+	err := m.OpenCalendar(month, onMonth)
 	if err == nil || err.Error() != "menu: output has no size" {
 		t.Fatalf("OpenCalendar error = %v, want the output-size failure after accepting an empty list", err)
 	}
@@ -264,7 +264,7 @@ func TestCalendarChevronsStepTheMonthAndSwallowDays(t *testing.T) {
 
 func TestOpenWithoutItemsStillRejects(t *testing.T) {
 	m := &Menu{}
-	if err := m.Open(0, 0, Header{}, nil); err == nil {
+	if err := m.Open(Header{}, nil); err == nil {
 		t.Fatal("a normal card opened with no items")
 	}
 }
