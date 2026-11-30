@@ -88,8 +88,11 @@ no app-name line. Text starts at the 14 px padding unless the client sent
 image is drawn on the left (blank while its decode is in flight, never a
 placeholder icon). The title is 13/600 `#d0d0d0` on one 15 px line; the body is
 12/400 `#a0a0a0` on up to three 14 px lines, with a 4 px gap and width ellipsis.
-Only a critical notification carries a 2 px `#d08a8a` accent at the left inner
-edge; low and normal have none.
+The title line and the 24 px X box are centred in a 24 px header (28 px with an
+image), so the X never floats below the title and the 14 px padding stays even.
+Only a critical notification carries a 2 px `#d08a8a` accent that runs the full
+toast height and is clipped to the rounded inner shape, so it touches the top and
+bottom without poking through the r6 corners; low and normal have none.
 
 Actions are a right-aligned 28 px row 8 px under the content, 12/600 with 8 px
 padding and 6 px gaps, hover `#333333`. `default` is the body click and is never
@@ -100,14 +103,17 @@ Dismiss/Close action is just one button, once. Left click on the body invokes
 dismisses; the X and right click dismiss with reason 2. Hover pauses the deadline
 and swaps the band to `#242424`.
 
-Motion is frame-driven with no idle timer: 140 ms enter and 110 ms close with
-`EaseOutCubic` and 10 px of travel from the screen edge (down from the top with
-the default bottom bar, mirrored with a top bar). Text is visible from the first
-frame, there is no fade or bounce, reflow is instant and the frame callback stops
-once every toast has settled. The strip keeps a 10 px travel band so motion never
-resizes a buffer. It is keyboard `KeyboardNone`, has exclusive zone -1, and its
-input region is the settled toast rectangles only: the travel band and gaps are
-click-through, and clicks work for the whole tween.
+Motion is the macOS-style horizontal entrance: the toast starts fully clipped
+with its left edge at the output's right edge and slides left to its settled x
+over 240 ms with `EaseOutQuint`, the same token as the menus; closing slides it
+back out over 160 ms with `EaseInOutQuad`. Text is visible from the first frame,
+there is no fade or bounce, reflow is instant, and the frame callback stops once
+every toast has settled. The strip is anchored flush to the output's right edge
+and is `outputWidth - minSettledToastX` wide (16 px + the widest settled toast,
+356 px max at 1x), so the tween happens inside the surface and the buffer stays
+bounded; buffers are freed when the stack empties. It is keyboard `KeyboardNone`,
+has exclusive zone -1, and its input region is the settled toast rectangles from
+the first frame, so clicks and actions work for the whole tween.
 
 ## History, DND and CLI
 
@@ -195,3 +201,13 @@ text-only, 128x128 and 1280x720 sends (process startup included), so the decode
 does not block the reply. `--notify` list/dnd/on/off/toggle/dismiss-all/restore
 worked on the live bar; DND suppressed a toast and `restore` showed it again.
 The notification name was free after the test and the main bar was running again.
+
+The same-day refinement pass added the full-height r6-clipped urgency accent, the
+24 px header that centres the X with the title, and replaced the vertical travel
+with the 240 ms EaseOutQuint right-edge slide and 160 ms EaseInOutQuad close. It
+is covered by render tests (travel math, tight right-flush strip, first-frame
+clip, mid-tween partial visibility, settled input rect, close direction and
+duration, no replace re-slide, no idle frame loop, buffers freed on empty, at 1x
+and 2x). No new live screenshot was taken because the running demo bar is the
+previous binary and must not be restarted; `/tmp/opencode/notify-current.png` is
+the owner's pre-refinement capture.

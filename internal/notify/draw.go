@@ -35,20 +35,17 @@ func Draw(pixels []byte, width, height, stride, scale int32, state *StripState, 
 // origin, so stacked toasts never overprint at the top.
 func drawToast(canvas *render.Canvas, faces *render.FaceSet, scale int32, toast ToastLayout, state *StripState, now time.Time) bool {
 	animating := (toast.Closing && closeProgress(toast, now) < 1) || (!toast.Closing && enterProgress(toast, now) < 1)
-	travel := int32(0)
+	travel := float64(slideTravel(state.Width, toast.X) * scale)
+	var offset int32
 	if toast.Closing {
-		travel = int32(math.Round(float64(theme.NotifyTravel*scale) * render.EaseOutCubic(closeProgress(toast, now))))
+		// The menus' close curve: ease back out to the right-edge clip.
+		offset = int32(math.Round(travel * render.EaseInOutQuad(closeProgress(toast, now))))
 	} else {
-		travel = int32(math.Round(float64(theme.NotifyTravel*scale) * (1 - render.EaseOutCubic(enterProgress(toast, now)))))
+		offset = int32(math.Round(travel * (1 - render.EaseOutQuint(enterProgress(toast, now)))))
 	}
 
-	x := toast.X * scale
+	x := toast.X*scale + offset
 	y := toast.Y * scale
-	if state.Placement == theme.BarTop {
-		y += travel
-	} else {
-		y -= travel
-	}
 	width := toast.W * scale
 	height := toast.H * scale
 	radius := theme.NotifyCornerRadius * scale
@@ -70,7 +67,12 @@ func drawToast(canvas *render.Canvas, faces *render.FaceSet, scale int32, toast 
 	}
 
 	if toast.Urgency == UrgencyCritical {
-		canvas.FillRect(x+scale, y+6*scale, 2*scale, height-12*scale, theme.NotifyUrgencyCritical)
+		innerRadius := radius - scale
+		if innerRadius < 0 {
+			innerRadius = 0
+		}
+		canvas.FillRoundRectLeftEdge(x+scale, y+scale, width-2*scale, height-2*scale,
+			innerRadius, theme.NotifyAccentWidth*scale, theme.NotifyUrgencyCritical)
 	}
 
 	imageIndent := int32(0)

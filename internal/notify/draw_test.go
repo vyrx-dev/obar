@@ -93,12 +93,11 @@ func TestDrawTextActionsAndCloseGlyph(t *testing.T) {
 		Toasts:        []ToastLayout{layout},
 		Faces:         faces,
 		Scale:         1,
-		Placement:     theme.BarBottom,
 		HoveredID:     1,
 		HoveredAction: "reply",
-		Height:        layout.H + theme.NotifyTravel,
+		Height:        layout.H,
 	}
-	state.Toasts[0].Y = theme.NotifyTravel
+	state.Toasts[0].Y = 0
 	const width, height, stride = 400, 200, 400 * 4
 	pixels := make([]byte, stride*height)
 	if Draw(pixels, width, height, stride, 1, state, now) {
@@ -113,11 +112,11 @@ func TestDrawTextActionsAndCloseGlyph(t *testing.T) {
 
 	action := layout.Actions[0]
 	hoverX := int(layout.X + action.X + 2)
-	hoverY := int(theme.NotifyTravel + action.Y + action.H/2)
+	hoverY := int(action.Y + action.H/2)
 	if got := pixelAt(pixels, stride, hoverX, hoverY); got.R != theme.MenuSelectedBackground.R {
 		t.Fatalf("action hover band = %+v", got)
 	}
-	if got := pixelAt(pixels, stride, int(layout.X+layout.W-1), int(theme.NotifyTravel+20)); got != theme.MenuDivider {
+	if got := pixelAt(pixels, stride, int(layout.X+layout.W-1), 20); got != theme.MenuDivider {
 		t.Fatalf("right border = %+v", got)
 	}
 }

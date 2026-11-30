@@ -33,9 +33,11 @@ type ToastLayout struct {
 	W, H       int32
 	TitleText  string
 	BodyText   []string
+	Header     int32
 	TitleY     int32
 	BodyY      int32
 	ImageY     int32
+	Accent     Rect
 	Actions    []ActionBox
 	Close      Rect
 	EnterStart time.Time
@@ -48,7 +50,6 @@ type StripState struct {
 	Toasts        []ToastLayout
 	Faces         *render.FaceSet
 	Scale         int32
-	Placement     theme.BarPosition
 	HoveredID     uint32
 	HoveredAction string
 	Width         int32
@@ -135,7 +136,6 @@ type Group struct {
 type stripEntry struct {
 	surface Surface
 	info    wl.OutputInfo
-	scale   int32
 	state   *StripState
 }
 
@@ -213,7 +213,7 @@ func (g *Group) Sync(targets []Target, visible []Toast, now time.Time) {
 				continue
 			}
 			created.Configure(state)
-			g.strips[output] = &stripEntry{surface: created, info: target.Info, scale: scale, state: state}
+			g.strips[output] = &stripEntry{surface: created, info: target.Info, state: state}
 			continue
 		}
 		entry.state = state
@@ -303,20 +303,29 @@ func (g *Group) logFailure(err error) {
 }
 
 // stripGeometry is the pure part of the layer surface setup: a right anchored
-// strip opposite the bar, 16 px from the screen edge, keeping one travel band
-// on the screen-facing side so the enter/close motion never resizes a buffer.
-func stripGeometry(placement theme.BarPosition) (width int32, anchor uint32, marginTop, marginBottom, marginRight int32) {
-	width = theme.NotifyMaxWidth
+// strip flush with the output's right edge, 16 px in from the bar-opposite
+// screen edge, with one bounded toast area plus the 16 px settled inset.
+func stripGeometry(placement theme.BarPosition) (anchor uint32, marginTop, marginBottom, marginRight int32) {
 	anchor = wl.AnchorRight
-	marginRight = theme.NotifyEdgeInset
 	if placement == theme.BarTop {
 		anchor |= wl.AnchorBottom
-		marginBottom = theme.NotifyEdgeInset - theme.NotifyTravel
+		marginBottom = theme.NotifyEdgeInset
 	} else {
 		anchor |= wl.AnchorTop
-		marginTop = theme.NotifyEdgeInset - theme.NotifyTravel
+		marginTop = theme.NotifyEdgeInset
 	}
-	return width, anchor, marginTop, marginBottom, marginRight
+	return anchor, marginTop, marginBottom, marginRight
+}
+
+// slideTravel is the horizontal distance a toast covers: from its settled left
+// edge to the strip's right edge, i.e. outputWidth - settledX. The strip is
+// flush with the output, so the strip's local right edge is the output's right
+// edge.
+func slideTravel(stripWidth, settledX int32) int32 {
+	if stripWidth <= settledX {
+		return 0
+	}
+	return stripWidth - settledX
 }
 
 // settledInputRects is the strip's input region: each toast's settled rectangle
@@ -341,22 +350,31 @@ func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosit
 		scale = 1
 	}
 	state := &StripState{
-		Faces:     faces,
-		Scale:     scale,
-		Placement: position,
-		Width:     theme.NotifyMaxWidth,
+		Faces: faces,
+		Scale: scale,
 	}
 	layouts := make([]ToastLayout, 0, len(visible))
 	total := int32(0)
+	maxWidth := int32(theme.NotifyMinWidth)
 	for _, toast := range visible {
 		layout := layoutToast(faces, scale, toast)
-		layout.X = theme.NotifyMaxWidth - layout.W
 		layout.EnterStart = entered[toast.ID]
+		if layout.W > maxWidth {
+			maxWidth = layout.W
+		}
 		layouts = append(layouts, layout)
 		total += layout.H
 	}
 	if len(layouts) > 1 {
 		total += theme.NotifyGap * int32(len(layouts)-1)
+	}
+
+	// The strip is exactly the settled left edge to the output's right edge:
+	// the 16 px gap plus the widest toast. Narrower toasts are right-aligned
+	// against the 16 px edge inside it.
+	state.Width = theme.NotifyEdgeInset + maxWidth
+	for index := range layouts {
+		layouts[index].X = maxWidth - layouts[index].W
 	}
 
 	if position == theme.BarTop {
@@ -376,13 +394,10 @@ func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosit
 			layouts[index].Y = y
 			y += layouts[index].H + theme.NotifyGap
 		}
-		for index := range layouts {
-			layouts[index].Y += theme.NotifyTravel
-		}
 	}
 
 	state.Toasts = layouts
-	state.Height = total + theme.NotifyTravel
+	state.Height = total
 	return state
 }
 
@@ -454,38 +469,45 @@ func layoutToast(faces *render.FaceSet, scale int32, toast Toast) ToastLayout {
 		layout.BodyText = append(layout.BodyText, fit(bodyFace, line, textWidth))
 	}
 
-	textHeight := theme.NotifyTitleLine
+	// The header row is at least the 24 px close box, and grows to the image
+	// when one is present. The 13 px title line and the X are both centred in
+	// it, so the X never floats below the title and the top padding stays even.
+	headerHeight := theme.NotifyCloseBox
+	if toast.HasImage && theme.NotifyImageSize > headerHeight {
+		headerHeight = theme.NotifyImageSize
+	}
+	layout.Header = headerHeight
+	layout.TitleY = theme.NotifyPadding + (headerHeight-theme.NotifyTitleLine)/2
+	layout.BodyY = theme.NotifyPadding + headerHeight + theme.NotifyTitleBodyGap
+	layout.ImageY = theme.NotifyPadding
+
+	textHeight := headerHeight
 	if len(layout.BodyText) > 0 {
 		textHeight += theme.NotifyTitleBodyGap + int32(len(layout.BodyText))*theme.NotifyBodyLine
 	}
-	contentHeight := textHeight
-	if toast.HasImage && contentHeight < theme.NotifyImageSize {
-		contentHeight = theme.NotifyImageSize
-	}
-
 	actionHeight := int32(0)
 	if len(buttons) > 0 {
 		actionHeight = 8 + theme.NotifyActionHeight
 	}
 	layout.W = width
-	layout.H = 2*theme.NotifyPadding + contentHeight + actionHeight
-	layout.ImageY = theme.NotifyPadding
-	layout.TitleY = theme.NotifyPadding
-	if textHeight < contentHeight {
-		layout.TitleY = theme.NotifyPadding + (contentHeight-textHeight)/2
-	}
-	layout.BodyY = layout.TitleY + theme.NotifyTitleLine + theme.NotifyTitleBodyGap
+	layout.H = 2*theme.NotifyPadding + textHeight + actionHeight
 
-	actionY := theme.NotifyPadding + contentHeight + 8
+	// The accent's nominal rect runs the toast's full settled height. Drawing
+	// clips it to the rounded inner shape, so it touches the top and bottom
+	// without poking through the r6 corners.
+	layout.Accent = Rect{X: 1, Y: 0, W: 2, H: layout.H}
+
+	actionY := theme.NotifyPadding + textHeight + 8
 	layout.Actions = layoutActions(faces, scale, buttons, width, actionY)
 	if len(layout.Actions) == 0 {
 		layout.Close = Rect{
 			X: width - theme.NotifyPadding - theme.NotifyCloseBox,
-			Y: theme.NotifyPadding,
+			Y: theme.NotifyPadding + (headerHeight-theme.NotifyCloseBox)/2,
 			W: theme.NotifyCloseBox,
 			H: theme.NotifyCloseBox,
 		}
 	}
+
 	return layout
 }
 

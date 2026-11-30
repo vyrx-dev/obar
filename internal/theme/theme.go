@@ -252,7 +252,6 @@ const (
 	NotifyMaxWidth     int32 = 340
 	NotifyEdgeInset    int32 = 16
 	NotifyGap          int32 = 10
-	NotifyTravel       int32 = 10
 	NotifyMaxVisible   int   = 3
 	NotifyMaxTotal     int   = 20
 	NotifyHistoryLimit int   = 10
@@ -263,6 +262,7 @@ const (
 	// largest live output scale, then drawn at 28 px logical.
 	NotifyImageBaseSize  int32 = 40
 	NotifyCornerRadius   int32 = 6
+	NotifyAccentWidth    int32 = 2
 	NotifyCloseBox       int32 = 24
 	NotifyActionHeight   int32 = 28
 	NotifyActionPad      int32 = 8

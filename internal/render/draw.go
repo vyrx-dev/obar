@@ -224,6 +224,45 @@ func (c *Canvas) FillRoundRectSegment(x, y, w, h, topLeft, topRight, bottomRight
 	}
 }
 
+// FillRoundRectLeftEdge paints a thickness-wide band that hugs the rounded
+// left edge of a rounded rectangle. It follows the top and bottom corner
+// curves, so the band runs the full height without poking outside the shape.
+// The notification urgency accent uses it; a plain FillRect would either float
+// inside the straight edge or paint over the transparent corner.
+func (c *Canvas) FillRoundRectLeftEdge(x, y, w, h, radius, thickness int32, col color.RGBA) {
+	if w <= 0 || h <= 0 || thickness <= 0 {
+		return
+	}
+	limit := w / 2
+	if h/2 < limit {
+		limit = h / 2
+	}
+	radius = clampRadius(radius, limit)
+	if thickness > w {
+		thickness = w
+	}
+	for row := int32(0); row < h; row++ {
+		py := y + row
+		if py < 0 || py >= c.H {
+			continue
+		}
+		inset := cornerInset(row, h, radius, radius)
+		edge := x + inset
+		if edge < 0 || edge >= c.W {
+			continue
+		}
+		c.fillCornerPixel(edge, py, x, y, w, h, radius, radius, radius, radius, col)
+		left := edge + 1
+		right := edge + thickness
+		if right > x+w {
+			right = x + w
+		}
+		if right > left {
+			c.FillRect(left, py, right-left, 1, col)
+		}
+	}
+}
+
 // fillCornerPixel blends one supersampled rounded-rect edge pixel. Pixels fully
 // inside get the full colour; outside pixels are skipped.
 func (c *Canvas) fillCornerPixel(px, py, x, y, w, h, topLeft, topRight, bottomRight, bottomLeft int32, col color.RGBA) {

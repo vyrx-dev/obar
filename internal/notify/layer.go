@@ -41,13 +41,14 @@ func NewStrip(client *wl.Client, pointer *wl.PointerRouter, onEvent func(Event),
 		return nil, fmt.Errorf("output %q has no geometry", info.DisplayName)
 	}
 
-	width, anchor, marginTop, marginBottom, marginRight := stripGeometry(placement.Position)
+	anchor, marginTop, marginBottom, marginRight := stripGeometry(placement.Position)
+	width := state.Width
+	if width < 1 {
+		width = theme.NotifyEdgeInset + theme.NotifyMaxWidth
+	}
 	height := state.Height
 	if height < 1 {
 		height = 1
-	}
-	if state.Width > 0 {
-		width = state.Width
 	}
 
 	surface, err := wl.NewLayerSurface(client, wl.SurfaceOptions{
