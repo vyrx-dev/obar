@@ -46,8 +46,9 @@ Order:
    ~1.5-2.5 MB per visible five-card stack, no idle timer, actions/icons/urgency,
    no history or inline reply in v1). mako only as an interim fallback
    (`services.mako.enable=false`, ~20-30 MB); never swaync/fnott.
-6. Native screenshot (`obar --screenshot`, ~2-3k LOC, no Noctalia dependency,
-   MIT credit if its code is adapted; `docs/research/screenshot.md`).
+6. Native screenshot (`obar --screenshot`): capture (`output`, `all`) and
+   region selection are implemented on `feature/screenshot` (2026-11-30); the
+   annotate toolbar is the next stage (`docs/research/screenshot.md`).
 7. 15 publish prep, only if the owner asks.
 
 Keep `swaybg` for wallpapers (0 CPU, ~9 MB/output) and one repo/one binary with

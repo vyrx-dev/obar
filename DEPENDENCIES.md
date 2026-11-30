@@ -7,7 +7,7 @@ Grouped by what obar needs them for. `[optional]` means the bar still starts and
 - Go 1.27+ with cgo.
 - A C toolchain and `pkg-config`.
 - FreeType 2 and fontconfig development files.
-- Wayland development files, `wayland-scanner` and `wlr-protocols`, only to regenerate the committed layer-shell binding.
+- Wayland development files, `wayland-scanner` and `wlr-protocols`, only to regenerate the committed layer-shell and wlr-screencopy bindings. The screenshot tool itself needs only the compositor global `zwlr_screencopy_manager_v1` at run time, and the vendored XML is in the tree.
 
 The repo's `flake.nix` provides all of these: build and test inside `nix develop`. On another distribution install the development packages for the same libraries (`freetype`, `fontconfig`, `wayland`, `wayland-protocols`, `wlr-protocols`, `pkg-config`, `gcc`).
 
@@ -28,6 +28,8 @@ The repo's `flake.nix` provides all of these: build and test inside `nix develop
 - `/proc` and inotify, for CPU, memory, disk, the recording scan and the nix-update watch.
 
 The planned Phase 10.12 brightness and volume OSD adds no runtime dependency to this list. It reads `/sys/class/backlight/*/actual_brightness` directly and waits on it with `poll(2)` through `golang.org/x/sys/unix`, and it takes volume from the existing `pactl`/`wpctl` path. It needs no root, udev rule, daemon, subprocess or DDC library.
+
+`obar --screenshot output|all|region` also needs the compositor global `zwlr_screencopy_manager_v1` (niri 26.04 exposes it). Without it the command exits with one error and the bar is unaffected.
 
 Nix packages: `upower`, `networkmanager`, `pipewire`, `wireplumber`, `power-profiles-daemon`.
 
@@ -52,7 +54,7 @@ Nix packages: `inter`, `nerd-fonts.caskaydia-cove`. `[optional]` the Nerd Font f
 - `[optional]` `xdg-user-dirs`, only for its `xdg-user-dir PICTURES` helper. The Phase 12 wallpaper scan does **not** require it: it resolves `$XDG_PICTURES_DIR/Wallpapers` from the environment variable, then uses the helper when it exists, then parses `~/.config/user-dirs.dirs`, then falls back to `~/Pictures`. Without the package the bar and picker work unchanged.
 - `[optional]` `ai-usagebar`, the Rust CLI behind the installed Noctalia plugin, for the live Phase 11 AI usage bar. obar only shells out to `ai-usagebar usage --json` (schema v1, CLI 1.53.0 on this machine); it does not call `vendors --json`, read the CLI's config or provider credentials, or make HTTP/OAuth calls itself. Without the CLI the bar shows `ai --` and the card shows `ai-usagebar unavailable`. Fresh numbers need the user's existing provider credentials and network access; obar never reads credentials. The CLI's 60 s cache TTL and the 300 s vendor poll floor set the refresh guardrails: startup, card open past 60 s, the shared 5-minute tick, logind resume and the footer button, one read in flight.
 - `[optional]` `gh` (GitHub CLI), for the planned Phase 11.5 GitHub notifications module. obar shells out to the installed, already-authenticated `gh api` (notifications, user, followers, repos, stargazers) and never reads, passes or logs the token or the `~/.config/gh/hosts.yml` file; it adds no HTTP client, OAuth flow or Go dependency. Without `gh`, or when it is unauthenticated, the module is hidden and one line is logged. No package beyond `gh` is needed. Not implemented yet.
-- `[optional]` `wl-copy` from wl-clipboard, for the planned `obar --screenshot` mode's clipboard copy. obar captures with a generated `zwlr_screencopy_manager_v1` binding and draws the annotations itself; v1 may pipe the finished PNG into `wl-copy` as a one-shot process or add the `wl_data_device` binding later. Without `wl-copy` the image is still saved as a PNG and the rest of the bar is unchanged. `grim`, `slurp` and `satty` are **not** used: satty is a GTK4 885 MiB closure and the owner rejected the CLI stack. Not implemented yet; see `docs/research/screenshot.md`.
+- `[optional]` `wl-copy` from wl-clipboard, for the `obar --screenshot` clipboard copy. Capture uses a generated `zwlr_screencopy_manager_v1` binding and a `wl_shm` buffer, and the finished PNG is piped to one `wl-copy --type image/png` child. Without `wl-copy` (or when it fails) one line is logged and the PNG is still saved under `$XDG_PICTURES_DIR/Screenshots`, so the tool works with no clipboard installed; the bar and the rest of the session are unchanged. `grim`, `slurp` and `satty` are **not** used: satty is a GTK4 885 MiB closure and the owner rejected the CLI stack. Implemented on `feature/screenshot` (2026-11-30, stages 1-2); see `docs/research/screenshot.md`.
 - `[optional]` An MPRIS player for the centred media label: `mpd` + `mpd-mpris`, a browser while a tab is actually playing, Spotify, or `mpv` + `mpv-mpris`. Without one the label is hidden.
   - The media label reads metadata only; left-click opens the media card and right-click sends one `PlayPause`. The card sends `Previous`, `PlayPause`, `Next`, `SetPosition` or a relative `Seek` only when the owner clicks it, and it reads `Position` only while it is open.
   - `settings.mediaPlayer` in `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` stores the player picker choice. It is the same file the Phase 13 layout editor owns; no new config file, package or daemon is added.

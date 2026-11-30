@@ -29,7 +29,12 @@ type ShmBuffer struct {
 // NewShmBuffer allocates one ARGB8888 shm buffer. The bytes are laid out as
 // BGRA on little-endian machines, matching 0xAARRGGBB words.
 func NewShmBuffer(c *Client, width, height int32) (*ShmBuffer, error) {
-	stride := width * 4
+	return NewShmBufferFormat(c, width, height, width*4, uint32(client.ShmFormatArgb8888))
+}
+
+// NewShmBufferFormat allocates a shm buffer with the exact stride and wl_shm
+// format the compositor asked for, which is what wlr-screencopy requires.
+func NewShmBufferFormat(c *Client, width, height, stride int32, format uint32) (*ShmBuffer, error) {
 	size := stride * height
 
 	fd, err := unix.MemfdCreate("obar-shm", unix.MFD_CLOEXEC)
@@ -52,7 +57,7 @@ func NewShmBuffer(c *Client, width, height int32) (*ShmBuffer, error) {
 		_ = unix.Close(fd)
 		return nil, fmt.Errorf("create_pool: %w", err)
 	}
-	buf, err := pool.CreateBuffer(0, width, height, stride, uint32(client.ShmFormatArgb8888))
+	buf, err := pool.CreateBuffer(0, width, height, stride, format)
 	if err != nil {
 		_ = pool.Destroy()
 		_ = unix.Munmap(data)
