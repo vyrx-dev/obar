@@ -2,11 +2,9 @@ package notify
 
 import (
 	"image/color"
-	"math"
 	"testing"
 	"time"
 
-	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
@@ -17,31 +15,26 @@ func sampleToast(id uint32, summary string) Toast {
 
 func TestLayoutHeightAndTextFit(t *testing.T) {
 	layout := layoutToast(nil, 1, sampleToast(1, "title"))
-	if layout.H != 84 {
-		t.Fatalf("height = %d, want 84", layout.H)
+	if layout.H != 75 {
+		t.Fatalf("height = %d, want 75", layout.H)
 	}
 	if layout.W != theme.NotifyMinWidth {
 		t.Fatalf("width = %d, want the 200 px floor", layout.W)
 	}
-	if layout.Close.W != theme.NotifyCloseBox {
-		t.Fatalf("actionless toast lost its close box: %+v", layout.Close)
-	}
 	withActions := sampleToast(2, "title")
 	withActions.Actions = []Action{{Key: "default", Label: "Open"}, {Key: "reply", Label: "Reply"}}
 	layout = layoutToast(nil, 1, withActions)
-	if layout.H != 120 {
-		t.Fatalf("action height = %d, want 120", layout.H)
+	if layout.H != 111 {
+		t.Fatalf("action height = %d, want 111", layout.H)
 	}
 	if len(layout.Actions) != 1 || layout.Actions[0].Key != "reply" {
 		t.Fatalf("actions = %+v", layout.Actions)
 	}
-	if layout.Close.W != 0 {
-		t.Fatal("action toast drew both a button row and the X")
-	}
+
 	empty := Toast{ID: 3, Urgency: UrgencyNormal}
 	layout = layoutToast(nil, 1, empty)
-	if layout.H != 52 {
-		t.Fatalf("empty height = %d, want 52", layout.H)
+	if layout.H != 43 {
+		t.Fatalf("empty height = %d, want 43", layout.H)
 	}
 }
 
@@ -69,7 +62,7 @@ func TestLayoutImageColumn(t *testing.T) {
 	if layout.H != theme.NotifyPadding*2+theme.NotifyImageSize {
 		t.Fatalf("image height = %d", layout.H)
 	}
-	if layout.TitleY != theme.NotifyPadding+(theme.NotifyImageSize-theme.NotifyTitleLine)/2 {
+	if layout.TitleY != theme.NotifyPadding {
 		t.Fatalf("title y = %d", layout.TitleY)
 	}
 	plain := sampleToast(2, "title only")
@@ -140,18 +133,6 @@ func TestPressTargetRoutesBodyCloseActionAndRightClick(t *testing.T) {
 	}
 	if _, ok := pressTarget(state, theme.NotifyMaxWidth+10, 20, wl.BtnLeft); ok {
 		t.Fatal("outside click hit a toast")
-	}
-}
-
-func TestPressTargetCloseGlyphOnActionlessToast(t *testing.T) {
-	layout := layoutToast(nil, 1, sampleToast(1, "title"))
-	state := &StripState{Toasts: []ToastLayout{layout}}
-	state.Toasts[0].Y = 0
-	closeX := layout.X + layout.Close.X + layout.Close.W/2
-	closeY := layout.Close.Y + layout.Close.H/2
-	if interaction, ok := pressTarget(state, closeX, closeY, wl.BtnLeft); !ok ||
-		interaction.Kind != InteractionDismiss {
-		t.Fatalf("close hit = %+v, %v", interaction, ok)
 	}
 }
 
@@ -458,71 +439,6 @@ func TestCriticalAccentPixelsReachTopAndBottom(t *testing.T) {
 	}
 }
 
-func TestCloseBoxMovesWithToastYAndCentresOnTitle(t *testing.T) {
-	toast := Toast{ID: 1, Summary: "", Body: nil, Urgency: UrgencyNormal, Created: time.Unix(0, 0)}
-	layout := layoutToast(nil, 1, toast)
-	if layout.Close.W != theme.NotifyCloseBox || layout.Close.H != theme.NotifyCloseBox {
-		t.Fatalf("close size = %+v", layout.Close)
-	}
-	if layout.Close.X+layout.Close.W != layout.W-theme.NotifyPadding {
-		t.Fatalf("close right edge = %d", layout.Close.X+layout.Close.W)
-	}
-	if layout.Close.Y < theme.NotifyPadding || layout.Close.Y+layout.Close.H > layout.H-theme.NotifyPadding {
-		t.Fatalf("close box outside padding: %+v height %d", layout.Close, layout.H)
-	}
-	closeCenter := layout.Close.Y*2 + layout.Close.H
-	titleCenter := layout.TitleY*2 + theme.NotifyTitleLine
-	if diff := closeCenter - titleCenter; diff < -2 || diff > 2 {
-		t.Fatalf("close/title centre off by %d: close %+v title y %d", diff, layout.Close, layout.TitleY)
-	}
-}
-
-func TestCloseGlyphMovesWithSlide(t *testing.T) {
-	now := time.Unix(0, 0)
-	faces := drawTestFaces(t)
-	toast := Toast{ID: 1, Summary: "", Urgency: UrgencyNormal, Created: now}
-	state := buildStripState(faces, 1, theme.BarBottom, []Toast{toast}, map[uint32]time.Time{1: now})
-	layout := state.Toasts[0]
-	width := int(state.Width)
-	const height = 160
-	stride := width * 4
-
-	glyphLeft := func(enterStart time.Time) int {
-		state.Toasts[0].EnterStart = enterStart
-		pixels := make([]byte, stride*height)
-		Draw(pixels, int32(width), height, int32(stride), 1, state, now)
-		x0 := int(layout.X+layout.Close.X) - 2
-		x1 := int(state.Width)
-		y0 := int(layout.Y + layout.Close.Y)
-		y1 := int(layout.Y + layout.Close.Y + layout.Close.H)
-		for x := x0; x < x1; x++ {
-			for y := y0; y < y1; y++ {
-				pixel := pixelAtColor(pixels, stride, x, y)
-				if pixel.R > 0x70 && pixel.R < 0xc0 {
-					return x
-				}
-			}
-		}
-		return -1
-	}
-
-	settled := glyphLeft(now.Add(-theme.NotifyEnterDuration))
-	mid := glyphLeft(now.Add(-theme.NotifyEnterDuration / 2))
-	if settled < 0 || mid < 0 {
-		t.Fatalf("close glyph not found: settled=%d mid=%d", settled, mid)
-	}
-	if mid <= settled {
-		t.Fatalf("close glyph did not slide right: settled %d, mid %d", settled, mid)
-	}
-	expected := float64(slideTravel(state.Width, layout.X)) * (1 - render.EaseOutQuint(0.5))
-	if diff := mid - settled - int(math.Round(expected)); diff < -1 || diff > 1 {
-		t.Fatalf("close glyph slide = %d, want %d", mid-settled, int(math.Round(expected)))
-	}
-	if first := glyphLeft(now); first != -1 {
-		t.Fatalf("close glyph visible on the first frame at x=%d", first)
-	}
-}
-
 func TestSlideClipVisibilityAt1xAnd2x(t *testing.T) {
 	for _, scale := range []int32{1, 2} {
 		now := time.Unix(0, 0)
@@ -603,39 +519,54 @@ func TestReplaceDoesNotRestartTheSlide(t *testing.T) {
 	}
 }
 
-func TestCloseGlyphFollowsToastY(t *testing.T) {
-	now := time.Unix(0, 0)
-	faces := drawTestFaces(t)
-	toast := Toast{ID: 1, Summary: "", Urgency: UrgencyNormal, Created: now}
-	state := buildStripState(faces, 1, theme.BarBottom, []Toast{toast}, map[uint32]time.Time{1: now.Add(-theme.NotifyEnterDuration)})
-	state.Toasts[0].EnterStart = now.Add(-theme.NotifyEnterDuration)
-	width := int(state.Width)
-	const height = 300
-	stride := width * 4
+func TestActionlessBodyClickDismisses(t *testing.T) {
+	layout := layoutToast(nil, 1, sampleToast(1, "title"))
+	state := &StripState{Toasts: []ToastLayout{layout}}
+	if interaction, ok := pressTarget(state, layout.X+30, layout.Y+20, wl.BtnLeft); !ok ||
+		interaction.Kind != InteractionDismiss {
+		t.Fatalf("actionless body = %+v, %v", interaction, ok)
+	}
+}
 
-	glyphTop := func(y int32) int {
-		state.Toasts[0].Y = y
-		pixels := make([]byte, stride*height)
-		Draw(pixels, int32(width), height, int32(stride), 1, state, now)
-		x0 := int(state.Toasts[0].X + state.Toasts[0].Close.X)
-		x1 := int(state.Toasts[0].X + state.Toasts[0].Close.X + state.Toasts[0].Close.W)
-		for y := 0; y < height; y++ {
-			for x := x0; x < x1; x++ {
-				pixel := pixelAtColor(pixels, stride, x, y)
-				if pixel.R > 0x70 && pixel.R < 0xc0 {
-					return y
-				}
+func TestFormerCloseAreaIsTheBodyHitRect(t *testing.T) {
+	withDefault := sampleToast(1, "title")
+	withDefault.Actions = []Action{{Key: "default", Label: "Open"}}
+	layout := layoutToast(nil, 1, withDefault)
+	state := &StripState{Toasts: []ToastLayout{layout}}
+	x := layout.X + layout.W - theme.NotifyPadding - 10
+	y := layout.Y + theme.NotifyPadding + 10
+	if interaction, ok := pressTarget(state, x, y, wl.BtnLeft); !ok ||
+		interaction.Kind != InteractionDefault {
+		t.Fatalf("former X area with default = %+v, %v", interaction, ok)
+	}
+
+	plain := layoutToast(nil, 1, sampleToast(2, "title"))
+	state = &StripState{Toasts: []ToastLayout{plain}}
+	if interaction, ok := pressTarget(state, x, y, wl.BtnLeft); !ok ||
+		interaction.Kind != InteractionDismiss {
+		t.Fatalf("former X area without default = %+v, %v", interaction, ok)
+	}
+}
+
+func TestNoXInkOnActionlessToast(t *testing.T) {
+	now := time.Unix(0, 0)
+	toast := Toast{ID: 1, Summary: "", Urgency: UrgencyNormal, Created: now}
+	state := buildStripState(nil, 1, theme.BarBottom, []Toast{toast}, map[uint32]time.Time{1: now.Add(-theme.NotifyEnterDuration)})
+	state.Toasts[0].EnterStart = now.Add(-theme.NotifyEnterDuration)
+	width := state.Width
+	height := state.Height
+	stride := width * 4
+	pixels := make([]byte, int(stride)*int(height))
+	if Draw(pixels, width, height, stride, 1, state, now) {
+		t.Fatal("settled toast animating")
+	}
+	layout := state.Toasts[0]
+	for y := int(layout.Y + theme.NotifyPadding); y < int(layout.Y+layout.H-theme.NotifyPadding); y++ {
+		for x := int(layout.X + theme.NotifyPadding); x < int(layout.X+layout.W-theme.NotifyPadding); x++ {
+			got := pixelAtColor(pixels, int(stride), x, y)
+			if got != theme.BarBackground {
+				t.Fatalf("unexpected ink at %d,%d: %+v", x, y, got)
 			}
 		}
-		return -1
-	}
-
-	first := glyphTop(0)
-	shifted := glyphTop(50)
-	if first < 0 || shifted < 0 {
-		t.Fatalf("close glyph not found: %d %d", first, shifted)
-	}
-	if shifted-first != 50 {
-		t.Fatalf("close glyph did not follow toast.Y: %d -> %d", first, shifted)
 	}
 }

@@ -112,7 +112,7 @@ unscheduled (no `gcalcli`).
   one lazy overlay strip per output opposite the bar. Toasts are content-measured
   between 200 and 340 px, rounded r6, with no app-name line, a 13/600 title, up
   to three 12/400 body lines, a 28 px image only when sent, a critical-only 2 px
-  red left accent, an action row or the X (not both), 10 px gaps, and a 240 ms
+  red left accent, an action row (no close X), 10 px gaps, and a 240 ms
   EaseOutQuint slide from the right edge / 160 ms close, inside a right-flush
   strip of 16 px + the widest toast. Images decode off the bus at `40*scale`; the Notify reply no
   longer waits. CLI on the shared socket: `--notify`/`list`, `dismiss-all`,

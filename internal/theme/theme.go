@@ -263,7 +263,6 @@ const (
 	NotifyImageBaseSize  int32 = 40
 	NotifyCornerRadius   int32 = 6
 	NotifyAccentWidth    int32 = 2
-	NotifyCloseBox       int32 = 24
 	NotifyActionHeight   int32 = 28
 	NotifyActionPad      int32 = 8
 	NotifyActionGap      int32 = 6
@@ -274,9 +273,10 @@ const (
 	NotifyTextBytes      int   = 1024
 	NotifyIconCacheSize  int   = 8
 	NotifyDefaultTimeout       = 5 * time.Second
-	NotifyEnterDuration        = 140 * time.Millisecond
-	NotifyCloseDuration        = 110 * time.Millisecond
-	NotifyCloseGlyphRune       = '\U000F0156'
+	// The toast uses the repo motion table: the menus' 240 ms EaseOutQuint
+	// entrance and 160 ms close, slid horizontally from the right edge.
+	NotifyEnterDuration = MenuOpenDuration
+	NotifyCloseDuration = MenuCloseDuration
 
 	// Global surface opacity is session-only: a double left click on empty bar
 	// background toggles the bar, every card, the wallpaper picker and the OSD

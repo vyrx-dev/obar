@@ -79,7 +79,7 @@ with `-position top`, always 16 px from the screen edge with `-margin` untouched
 They are right-aligned, newest at the edge, older push away with a 10 px gap, at
 most three visible. Width is content-measured between 200 and 340 px, so a short
 one-line toast does not force the maximum width; right edges stay aligned inside
-the fixed-width strip.
+the right-flush strip.
 
 A toast has 6 px rounded corners, `#121212` through the shared
 `theme.WithSurfaceOpacity`, a 1 px `#2a2a2a` border ring and no shadow. There is
@@ -88,20 +88,17 @@ no app-name line. Text starts at the 14 px padding unless the client sent
 image is drawn on the left (blank while its decode is in flight, never a
 placeholder icon). The title is 13/600 `#d0d0d0` on one 15 px line; the body is
 12/400 `#a0a0a0` on up to three 14 px lines, with a 4 px gap and width ellipsis.
-The title line and the 24 px X box are centred in a 24 px header (28 px with an
-image), so the X never floats below the title and the 14 px padding stays even.
-Only a critical notification carries a 2 px `#d08a8a` accent that runs the full
+The title starts at the 14 px padding and the body follows a 4 px gap; there is
+no close X and no header row. Only a critical notification carries a 2 px `#d08a8a` accent that runs the full
 toast height and is clipped to the rounded inner shape, so it touches the top and
 bottom without poking through the r6 corners; low and normal have none.
 
 Actions are a right-aligned 28 px row 8 px under the content, 12/600 with 8 px
 padding and 6 px gaps, hover `#333333`. `default` is the body click and is never
-rendered. A toast with any non-default action shows its buttons and no X; an
-actionless toast shows a 14 px `U+F0156` X at the top right. A literal
-Dismiss/Close action is just one button, once. Left click on the body invokes
-`default` or dismisses with reason 2; a button invokes that action and then
-dismisses; the X and right click dismiss with reason 2. Hover pauses the deadline
-and swaps the band to `#242424`.
+rendered. A literal Dismiss/Close action is just one button, once. Left click
+anywhere on the body invokes `default` or dismisses with reason 2; a button
+stops propagation, invokes its action and then dismisses. Right click dismisses.
+Hover pauses the deadline and swaps the band to `#242424`.
 
 Motion is the macOS-style horizontal entrance: the toast starts fully clipped
 with its left edge at the output's right edge and slides left to its settled x
@@ -202,9 +199,9 @@ does not block the reply. `--notify` list/dnd/on/off/toggle/dismiss-all/restore
 worked on the live bar; DND suppressed a toast and `restore` showed it again.
 The notification name was free after the test and the main bar was running again.
 
-The same-day refinement pass added the full-height r6-clipped urgency accent, the
-24 px header that centres the X with the title, and replaced the vertical travel
-with the 240 ms EaseOutQuint right-edge slide and 160 ms EaseInOutQuad close. It
+The same-day refinement pass added the full-height r6-clipped urgency accent and replaced the vertical travel with the
+240 ms EaseOutQuint right-edge slide and 160 ms EaseInOutQuad close; the close X
+was then removed, leaving the whole body as the click-to-close target. It
 is covered by render tests (travel math, tight right-flush strip, first-frame
 clip, mid-tween partial visibility, settled input rect, close direction and
 duration, no replace re-slide, no idle frame loop, buffers freed on empty, at 1x

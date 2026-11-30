@@ -361,13 +361,13 @@ UI: content-measured 200-340 px r6 toasts, right edges aligned, opposite the bar
 16 px from the screen edge, 10 px gaps, three visible and 20 retained; no app
 line and no placeholder icon. 28 px image only when sent, 14 px padding, 13/600
 title, up to three 12/400 body lines with a 4 px gap, critical-only 2 px red left
-accent, an action row or the X (not both), and a 240 ms `EaseOutQuint` horizontal
+accent, an action row or no X (a body click closes), and a 240 ms `EaseOutQuint` horizontal
 slide from the right edge / 160 ms `EaseInOutQuad` close (the menu tokens), with
 text from the first frame. The strip is flush to the right edge and 16 px + the
 widest toast wide (max 356 px at 1x); input region = settled toast rectangles
 from the start, and its buffers are freed when the last toast leaves. The
-critical accent runs the full toast height clipped to the rounded inner shape,
-and the X is centred in the 24 px title header.
+critical accent runs the full toast height clipped to the rounded inner shape;
+there is no close X, and a body click invokes `default` or closes.
 
 Wiring: `cmd/obar/notify.go`, the wakeup/event/image cases, bar add/remove/scale
 updates, bar-edge placement and opacity in `cmd/obar/main.go`. CLI on the same

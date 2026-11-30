@@ -116,15 +116,6 @@ func drawToast(canvas *render.Canvas, faces *render.FaceSet, scale int32, toast 
 			action.Label, theme.MenuForeground)
 	}
 
-	if toast.Close.W > 0 && faces != nil && faces.Action != nil {
-		closeSet := &render.FaceSet{Primary: faces.Action, Fallback: faces.Fallback}
-		glyph := string(theme.NotifyCloseGlyphRune)
-		glyphWidth := int32(faces.Action.MeasureString(glyph))
-		glyphX := x + toast.Close.X*scale + (toast.Close.W*scale-glyphWidth)/2
-		canvas.DrawString(closeSet, glyphX,
-			baseline(faces.Action, y+toast.Close.Y*scale, theme.NotifyCloseBox*scale),
-			glyph, theme.MenuSecondaryForeground)
-	}
 	return animating
 }
 

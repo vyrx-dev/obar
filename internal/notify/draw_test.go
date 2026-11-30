@@ -81,7 +81,7 @@ func TestDrawTextPerToastOffsets(t *testing.T) {
 	}
 }
 
-func TestDrawTextActionsAndCloseGlyph(t *testing.T) {
+func TestDrawTextAndActions(t *testing.T) {
 	faces := drawTestFaces(t)
 	now := time.Unix(0, 0)
 	toast := sampleToast(1, "Build finished")

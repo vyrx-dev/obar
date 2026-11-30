@@ -39,7 +39,6 @@ type ToastLayout struct {
 	ImageY     int32
 	Accent     Rect
 	Actions    []ActionBox
-	Close      Rect
 	EnterStart time.Time
 }
 
@@ -433,10 +432,6 @@ func layoutToast(faces *render.FaceSet, scale int32, toast Toast) ToastLayout {
 		imageIndent = theme.NotifyImageSize + theme.NotifyImageGap
 	}
 	buttons := actionKeys(toast.Actions)
-	xReserve := int32(0)
-	if len(buttons) == 0 {
-		xReserve = theme.NotifyCloseBox + 6
-	}
 
 	titleNatural := measure(titleFace, toast.Summary)
 	bodyNatural := int32(0)
@@ -453,7 +448,6 @@ func layoutToast(faces *render.FaceSet, scale int32, toast Toast) ToastLayout {
 	if actionsNatural > contentWidth {
 		contentWidth = actionsNatural
 	}
-	contentWidth += xReserve
 
 	width := contentWidth + 2*theme.NotifyPadding + imageIndent
 	if width < theme.NotifyMinWidth {
@@ -462,51 +456,39 @@ func layoutToast(faces *render.FaceSet, scale int32, toast Toast) ToastLayout {
 	if width > theme.NotifyMaxWidth {
 		width = theme.NotifyMaxWidth
 	}
-	textWidth := width - 2*theme.NotifyPadding - imageIndent - xReserve
+	textWidth := width - 2*theme.NotifyPadding - imageIndent
 
 	layout.TitleText = fit(titleFace, toast.Summary, textWidth)
 	for _, line := range toast.Body {
 		layout.BodyText = append(layout.BodyText, fit(bodyFace, line, textWidth))
 	}
 
-	// The header row is at least the 24 px close box, and grows to the image
-	// when one is present. The 13 px title line and the X are both centred in
-	// it, so the X never floats below the title and the top padding stays even.
-	headerHeight := theme.NotifyCloseBox
-	if toast.HasImage && theme.NotifyImageSize > headerHeight {
-		headerHeight = theme.NotifyImageSize
-	}
-	layout.Header = headerHeight
-	layout.TitleY = theme.NotifyPadding + (headerHeight-theme.NotifyTitleLine)/2
-	layout.BodyY = theme.NotifyPadding + headerHeight + theme.NotifyTitleBodyGap
+	layout.TitleY = theme.NotifyPadding
+	layout.BodyY = theme.NotifyPadding + theme.NotifyTitleLine + theme.NotifyTitleBodyGap
 	layout.ImageY = theme.NotifyPadding
 
-	textHeight := headerHeight
+	textHeight := theme.NotifyTitleLine
 	if len(layout.BodyText) > 0 {
 		textHeight += theme.NotifyTitleBodyGap + int32(len(layout.BodyText))*theme.NotifyBodyLine
+	}
+	contentHeight := textHeight
+	if toast.HasImage && contentHeight < theme.NotifyImageSize {
+		contentHeight = theme.NotifyImageSize
 	}
 	actionHeight := int32(0)
 	if len(buttons) > 0 {
 		actionHeight = 8 + theme.NotifyActionHeight
 	}
 	layout.W = width
-	layout.H = 2*theme.NotifyPadding + textHeight + actionHeight
+	layout.H = 2*theme.NotifyPadding + contentHeight + actionHeight
 
 	// The accent's nominal rect runs the toast's full settled height. Drawing
 	// clips it to the rounded inner shape, so it touches the top and bottom
 	// without poking through the r6 corners.
 	layout.Accent = Rect{X: 1, Y: 0, W: 2, H: layout.H}
 
-	actionY := theme.NotifyPadding + textHeight + 8
+	actionY := theme.NotifyPadding + contentHeight + 8
 	layout.Actions = layoutActions(faces, scale, buttons, width, actionY)
-	if len(layout.Actions) == 0 {
-		layout.Close = Rect{
-			X: width - theme.NotifyPadding - theme.NotifyCloseBox,
-			Y: theme.NotifyPadding + (headerHeight-theme.NotifyCloseBox)/2,
-			W: theme.NotifyCloseBox,
-			H: theme.NotifyCloseBox,
-		}
-	}
 
 	return layout
 }
@@ -590,9 +572,6 @@ func hitInteraction(toast ToastLayout, localX, localY int32) (InteractionKind, s
 	y := localY - toast.Y
 	if !(Rect{0, 0, toast.W, toast.H}).contains(x, y) {
 		return InteractionDismiss, "", false
-	}
-	if toast.Close.W > 0 && toast.Close.contains(x, y) {
-		return InteractionDismiss, "", true
 	}
 	for _, action := range toast.Actions {
 		if action.contains(x, y) {
