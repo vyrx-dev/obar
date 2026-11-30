@@ -20,13 +20,15 @@ import (
 
 // Anchor is the horizontal side a card settles by, mirroring the bar's layout
 // sections. Left and right attach flush to the monitor edge; center is the
-// output centre.
+// output centre. AnchorAt follows a screen x instead, for a card that belongs
+// to the clicked item rather than its layout section.
 type Anchor int
 
 const (
 	AnchorRight Anchor = iota
 	AnchorCenter
 	AnchorLeft
+	AnchorAt
 )
 
 // Header is the card's top row. ActionID makes the switch or pill actionable.
@@ -258,6 +260,11 @@ type drawState struct {
 	// anchor places the card within its surface, which is the output for a
 	// settled card.
 	anchor Anchor
+	// borderLeft and borderRight keep the 1 px side divider off only when the
+	// card actually touches that monitor edge. An AnchorAt card keeps both
+	// borders wherever it rides in the bar.
+	borderLeft  bool
+	borderRight bool
 }
 
 type prompt struct {
@@ -369,6 +376,7 @@ type Menu struct {
 	boxInset    int32
 	boxFill     color.RGBA
 	anchor      Anchor
+	anchorLeft  int32
 	quietHover  bool
 	onSelect    func(Item)
 	onLevel     func(id string, percent int)
@@ -587,6 +595,16 @@ func (m *Menu) SetAnchor(anchor Anchor) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.anchor = anchor
+}
+
+// SetAnchorAt settles the card's left edge at a screen x, clamped to the
+// output. The tray card uses it so its right edge lands on the clicked icon
+// rather than the tray's layout section.
+func (m *Menu) SetAnchorAt(left int32) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.anchor = AnchorAt
+	m.anchorLeft = left
 }
 
 // ResetScroll returns the card to the top of its list. A page change uses it
@@ -1238,6 +1256,7 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 		return
 	}
 	oldW, oldH := m.cardWidth, m.height
+	oldPopupX := m.popupX
 	screenWidth := int32(0)
 	if m.output != nil {
 		if info := m.output.Snapshot(); info.Width > 0 && m.scale > 0 {
@@ -1252,7 +1271,7 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 	m.scroll = 0
 	m.hover, m.actionHover = -1, false
 	m.height = m.clampedCardHeightLocked(header, m.displayItemsLocked())
-	m.popupX = anchoredLeft(m.anchor, screenWidth, m.cardWidth)
+	m.popupX = m.settledLeft(screenWidth)
 	m.publishDrawStateLocked()
 
 	popup := m.popup
@@ -1268,7 +1287,8 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 	m.padX.Store(padX)
 	m.padY.Store(padY)
 	if popup != nil {
-		if surfaceW != m.surfaceW || surfaceH != m.surfaceH {
+		resized := surfaceW != m.surfaceW || surfaceH != m.surfaceH
+		if resized {
 			// Grow once, before the tween starts; the surface never shrinks
 			// while the card is open, so no page swap commits a resize.
 			surfaceX := m.popupX
@@ -1282,6 +1302,12 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 			_ = popup.SetMargin(top, 0, bottom, surfaceX)
 			_ = popup.SetSize(surfaceW, surfaceH)
 			m.surfaceW, m.surfaceH = surfaceW, surfaceH
+		}
+		// The tray card keeps its left edge on the icon even when a page swap
+		// changes its width without growing the surface.
+		if m.anchor == AnchorAt && m.popupX != oldPopupX && !resized {
+			top, bottom := m.popupOffsets()
+			_ = popup.SetMargin(top, 0, bottom, m.popupX)
 		}
 		// Only the card is interactive while it is smaller than the surface.
 		popup.SetInputRect(m.inputRectLocked())
@@ -1327,6 +1353,9 @@ func (m *Menu) inputRectLocked() (x, y, width, height int32) {
 		if x < 0 {
 			x = 0
 		}
+	case AnchorAt:
+		// The surface shares the card's left edge and pads on the right.
+		x = 0
 	}
 	y = 0
 	if m.placement.Position == theme.BarBottom {
@@ -2014,6 +2043,13 @@ func (m *Menu) publishDrawStateLocked() {
 		// so its label row never sits on the bottom-bar card's top edge.
 		topPad, bottomPad = m.layoutBandsLocked()
 	}
+	screenWidth := int32(0)
+	if m.output != nil {
+		if info := m.output.Snapshot(); info.Width > 0 && m.scale > 0 {
+			screenWidth = info.Width / m.scale
+		}
+	}
+	borderLeft, borderRight := sideBorders(m.anchor, m.popupX, m.cardWidth, screenWidth)
 	m.drawState.Store(&drawState{
 		header:         m.header,
 		items:          items,
@@ -2036,6 +2072,8 @@ func (m *Menu) publishDrawStateLocked() {
 		barTopPad:      topPad,
 		barBottomPad:   bottomPad,
 		anchor:         m.anchor,
+		borderLeft:     borderLeft,
+		borderRight:    borderRight,
 	})
 }
 
@@ -2083,7 +2121,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	switch state.anchor {
 	case AnchorCenter:
 		card.x = (width - contentWidth) / 2
-	case AnchorLeft:
+	case AnchorLeft, AnchorAt:
 		card.x = 0
 	}
 	if position == theme.BarBottom {
@@ -2129,7 +2167,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		switch state.anchor {
 		case AnchorCenter:
 			plate.x = (width - plate.w) / 2
-		case AnchorLeft:
+		case AnchorLeft, AnchorAt:
 			plate.x = 0
 		}
 		if position == theme.BarBottom {
@@ -2176,9 +2214,9 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		// The bar-side edge has no divider: the card merges into the bar
 		// instead of showing a line between two touching surfaces. A card flush
 		// to the monitor edge also drops the vertical divider on that side, so
-		// no hairline sits inside the screen boundary; a centred card keeps
-		// both side borders.
-		leftBorder, rightBorder := state.anchor != AnchorLeft, state.anchor != AnchorRight
+		// no hairline sits inside the screen boundary; a centred or icon-anchored
+		// card keeps both side borders.
+		leftBorder, rightBorder := state.borderLeft, state.borderRight
 		if position == theme.BarBottom {
 			canvas.FillRect(card.x, card.y, card.w, border, theme.MenuDivider)
 			if leftBorder {
@@ -5252,9 +5290,49 @@ func anchoredLeft(anchor Anchor, screenWidth, cardWidth int32) int32 {
 	}
 }
 
+// clampCardLeft clamps a requested screen x so the card stays on the output.
+// An unknown width keeps the requested x instead of guessing an edge.
+func clampCardLeft(left, screenWidth, cardWidth int32) int32 {
+	if left < 0 {
+		left = 0
+	}
+	if screenWidth <= 0 {
+		return left
+	}
+	limit := screenWidth - cardWidth
+	if limit < 0 {
+		return 0
+	}
+	if left > limit {
+		return limit
+	}
+	return left
+}
+
 // settledLeft is the card's final left edge in logical screen pixels.
 func (m *Menu) settledLeft(screenWidth int32) int32 {
+	if m.anchor == AnchorAt {
+		return clampCardLeft(m.anchorLeft, screenWidth, m.cardWidth)
+	}
 	return anchoredLeft(m.anchor, screenWidth, m.cardWidth)
+}
+
+// sideBorders reports whether the 1 px side dividers are drawn. A card flush
+// with a monitor edge drops that side; an AnchorAt card keeps both unless its
+// clamped left or right edge lands exactly on the output edge.
+func sideBorders(anchor Anchor, cardLeft, cardWidth, screenWidth int32) (left, right bool) {
+	switch anchor {
+	case AnchorLeft:
+		return false, true
+	case AnchorRight:
+		return true, false
+	case AnchorAt:
+		left = cardLeft > 0
+		right = screenWidth <= 0 || cardLeft+cardWidth < screenWidth
+		return left, right
+	default:
+		return true, true
+	}
 }
 
 func centeredLeft(screenWidth, cardWidth int32) int32 {

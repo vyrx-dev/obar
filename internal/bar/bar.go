@@ -717,22 +717,29 @@ func (b *Bar) storeWorkspaceRow(left int32, workspaces []niri.Workspace, scale i
 	})
 }
 
-// TrayItemAt returns the tray icon under a logical surface coordinate.
-func (b *Bar) TrayItemAt(x, y int32) (tray.Target, bool) {
+// TrayIconHitAt returns the drawn tray icon under a logical surface coordinate,
+// including its physical pixel box, so a click can anchor a card on the icon.
+func (b *Bar) TrayIconHitAt(x, y int32) (tray.Hit, bool) {
 	hits := b.trayHits.Load()
 	if hits == nil {
-		return tray.Target{}, false
+		return tray.Hit{}, false
 	}
 	physicalX, physicalY := x*b.scale, y*b.scale
 	if physicalY < 0 || physicalY >= theme.BarHeight*b.scale {
-		return tray.Target{}, false
+		return tray.Hit{}, false
 	}
 	for _, hit := range *hits {
 		if physicalX >= hit.Left && physicalX < hit.Right {
-			return hit.Target, true
+			return hit, true
 		}
 	}
-	return tray.Target{}, false
+	return tray.Hit{}, false
+}
+
+// TrayItemAt returns the tray item under a logical surface coordinate.
+func (b *Bar) TrayItemAt(x, y int32) (tray.Target, bool) {
+	hit, ok := b.TrayIconHitAt(x, y)
+	return hit.Target, ok
 }
 
 // TrayContains reports whether a logical surface coordinate is inside the tray

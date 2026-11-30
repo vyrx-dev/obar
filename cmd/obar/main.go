@@ -560,6 +560,7 @@ func main() {
 		bar        *bar.Bar
 		target     tray.Target
 		x, y       int32
+		iconRight  int32
 		session    *tray.MenuSession
 	}
 	trayMenuOpens := make(chan trayMenuOpen, 4)
@@ -1807,7 +1808,7 @@ func main() {
 			}
 		}
 	}
-	requestTrayMenu := func(b *bar.Bar, target tray.Target, x, y int32) {
+	requestTrayMenu := func(b *bar.Bar, target tray.Target, x, y, iconRight int32) {
 		menuEpoch.Add(1)
 		epoch := menuEpoch.Load()
 		trayOpenGeneration++
@@ -1823,6 +1824,7 @@ func main() {
 				target:     target,
 				x:          x,
 				y:          y,
+				iconRight:  iconRight,
 				session:    session,
 			}
 		}()
@@ -2761,7 +2763,7 @@ func main() {
 				m.SetBarInset(theme.MenuBarSideInset)
 				trayMenus[result.bar] = m
 			}
-			m.SetAnchor(moduleCardAnchor(result.bar, bar.ModuleTray))
+			m.SetAnchorAt(trayCardAnchorLeft(result.iconRight, result.bar.Scale()))
 			if err := m.Open(menu.Header{}, items); err != nil {
 				log.Printf("obar: tray menu: %v", err)
 				m.Close()
@@ -2931,9 +2933,13 @@ func main() {
 					case trayPressMenu:
 						sameMenu := trayMenu != nil && trayMenuBar == event.bar && trayMenu.IsOpen() &&
 							trayMenuTarget.Service == target.Service && trayMenuTarget.Path == target.Path
+						iconRight := int32(0)
+						if hit, ok := event.bar.TrayIconHitAt(event.x, event.y); ok {
+							iconRight = hit.Right
+						}
 						closeMenus()
 						if !sameMenu {
-							requestTrayMenu(event.bar, target, event.x, event.y)
+							requestTrayMenu(event.bar, target, event.x, event.y, iconRight)
 						}
 					case trayPressNone:
 						// A left press on the drawer chevron or a gap closes an

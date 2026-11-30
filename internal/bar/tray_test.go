@@ -459,3 +459,29 @@ func TestTrayHitBoxesClearWhenNoEntryIsDrawn(t *testing.T) {
 		t.Fatal("stale tray target after the item was hidden")
 	}
 }
+
+// TestTrayIconHitAtReturnsThePressedIconBox keeps the clicked icon's physical
+// right edge available to the card anchor, not just its target.
+func TestTrayIconHitAtReturnsThePressedIconBox(t *testing.T) {
+	b := &Bar{scale: 2}
+	hits := []tray.Hit{
+		{Left: 1800, Right: 1824, Target: tray.Target{Service: "first", Path: "/first"}},
+		{Left: 1832, Right: 1856, Target: tray.Target{Service: "second", Path: "/second"}},
+	}
+	b.trayHits.Store(&hits)
+
+	hit, ok := b.TrayIconHitAt(916, 10) // physical x 1832, the second icon's left edge
+	if !ok || hit.Target.Service != "second" || hit.Right != 1856 {
+		t.Fatalf("TrayIconHitAt = %+v / %v, want the second icon ending at 1856", hit, ok)
+	}
+	target, ok := b.TrayItemAt(916, 10)
+	if !ok || target.Service != "second" {
+		t.Fatalf("TrayItemAt = %+v / %v, want the same second icon", target, ok)
+	}
+	if _, ok := b.TrayIconHitAt(928, 10); ok {
+		t.Fatal("a click in the gap between icons returned a box")
+	}
+	if _, ok := b.TrayIconHitAt(916, 40); ok {
+		t.Fatal("a click below the bar returned a box")
+	}
+}

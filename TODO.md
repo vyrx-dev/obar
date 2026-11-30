@@ -69,6 +69,15 @@ unscheduled (no `gcalcli`).
   PR #59): the shared 10 px band sits at the bottom of every card in both
   placements, so a top bar no longer mirrors it and the calendar stays 263 px.
   The old popup-anchor anchoring code, comments, tests and docs are removed.
+- [x] Tray card anchor: the tray is the one exception to section anchoring.
+  Opening a dbusmenu from an icon places the card's right edge on that icon
+  (`x = clamp(iconRight - cardWidth, 0, W - cardWidth)`), extending left over
+  the group; `SetPage` keeps the x for nested pages and the inline Back row,
+  the surface pads on the right and both side borders stay unless x is 0/W.
+  Implemented on `fix/tray-card-anchor` (2026-11-30, PR pending, no merge);
+  the opener uses the per-icon `tray.Hit`, never `SectionOf`, so moving the tray
+  in the editor does not move the card. Preview:
+  `/tmp/opencode/tray-anchor-preview.png`.
 - [ ] Native notifications: one godbus daemon owning
   `org.freedesktop.Notifications` (~1.1-1.8k LOC, ~0.3-0.6 MB hidden, ~1.5-2.5 MB
   per visible five-card stack, no idle timer, actions/icons/urgency; no history
