@@ -33,15 +33,10 @@ func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placemen
 	}
 	x, y := Origin(logicalWidth, logicalHeight, placement)
 
-	anchor := uint32(wl.AnchorLeft)
-	marginTop, marginBottom := int32(0), int32(0)
-	if placement.Position == theme.BarTop {
-		anchor |= wl.AnchorTop
-		marginTop = y
-	} else {
-		anchor |= wl.AnchorBottom
-		marginBottom = logicalHeight - y - theme.OSDHeight
-	}
+	// The capsule is always anchored to the bottom edge, even with a top bar,
+	// so the anchor and margin follow Origin rather than the bar's own edge.
+	anchor := uint32(wl.AnchorLeft | wl.AnchorBottom)
+	marginBottom := logicalHeight - y - theme.OSDHeight
 
 	surface, err := wl.NewLayerSurface(client, wl.SurfaceOptions{
 		Output:       output,
@@ -49,11 +44,11 @@ func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placemen
 		Anchor:       anchor,
 		Width:        theme.OSDWidth,
 		Height:       theme.OSDHeight,
-		MarginTop:    marginTop,
 		MarginBottom: marginBottom,
 		MarginLeft:   x,
 		// Exclusive zone -1 keeps the bar's own reserved strip from pushing
-		// the capsule a second time: the margin already clears the bar.
+		// the capsule a second time: the bottom margin is already measured
+		// from the screen edge.
 		ExclusiveZone: -1,
 		Layer:         wl.LayerOverlay,
 		Keyboard:      wl.KeyboardNone,

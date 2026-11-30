@@ -31,15 +31,17 @@ func TrackFillWidth(level int) int32 {
 }
 
 // Origin is the capsule's top-left corner in output-logical pixels. It is
-// horizontally centred with a 16 px floor and clears the bar's inner edge by
-// OSDGap on whichever edge the bar occupies.
+// horizontally centred with a 16 px floor and always sits at the bottom of the
+// output. A bottom bar keeps OSDGap above its inner edge; a top bar does not
+// move the capsule to the top, and its -margin is not reserved on the bottom
+// edge, so only the OSDEdgeInset screen floor applies.
 func Origin(outputWidth, outputHeight int32, placement theme.BarPlacement) (x, y int32) {
 	x = (outputWidth - theme.OSDWidth) / 2
 	if x < theme.OSDEdgeInset {
 		x = theme.OSDEdgeInset
 	}
 	if placement.Position == theme.BarTop {
-		y = placement.Offset() + theme.OSDBarGap
+		y = outputHeight - theme.OSDEdgeInset - theme.OSDHeight
 	} else {
 		y = outputHeight - placement.Offset() - theme.OSDBarGap - theme.OSDHeight
 	}
