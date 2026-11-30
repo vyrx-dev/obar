@@ -15,19 +15,34 @@ edge belongs here.
 
 A separate small change on `feature/media-compact`, based on `main` and not a
 numbered phase. Middle-click on the centred media label toggles the full
-`artist • title` and a compact form: the 13 px `U+F001` music note from the
-existing icon face, a 4 px ink gap and the title alone, still capped at 55 runes
-and ellipsised to the free centre. Both forms keep the playing tone and the
+`artist • title` and a compact form: the 13 px `U+F025` headphones glyph from the
+existing icon face, a 4 px ink gap and the title alone, capped at 32 runes
+before the width ellipsis. Both forms keep the playing tone and the
 paused 0.4 alpha; a track without a title or a missing glyph keeps the full text
 label. The mode is session-only in `bar.Bar` as one atomic shared by every
 output, with no `layout.json` key, timer or goroutine; one middle press repaints
 each output once. Left-click, right-click, the wheel and the media card are
-unchanged. `internal/mpris.FormatTitle` supplies and caps the title-only source,
-`State.Title` carries it, and `internal/modules` owns the icon ink, gap and
-ellipsis budget. Unit tests cover the title/fallback/cap, icon ink and gap,
+unchanged. `internal/mpris.FormatTitle` supplies the title-only source,
+`State.Title` carries it, and `internal/modules` owns the 32-rune cap, icon ink,
+gap and ellipsis budget. Unit tests cover the title/fallback/cap, icon ink and gap,
 ellipsis budget, paused tint, the bar box/no-drag gate and the session-only
 toggle; the owner's bar was busy, so no live check was made. PR title:
-"Toggle the media label between title and compact".
+"Toggle the media label between title and compact". The glyph and 32-rune cap
+follow up in 0.5.1 on `feature/media-glyph`.
+
+### Media compact glyph (2026-11-30)
+
+A small follow-up on `feature/media-glyph`, based on `main` and shipping in
+0.5.1. The compact label's leading glyph moves from the `U+F001` music note to
+the Font Awesome headphones `U+F025`, which rasterises as a clean solid arc at
+13 px and matches the volume/battery icon family. The compact title now caps at
+32 runes before the width ellipsis (full label unchanged at 55), so a long song
+name never sprawls. The 13 px icon face, 4 px ink gap, playing/paused tone,
+missing-glyph fallback, session-only mode and no `layout.json` write are
+unchanged. Tests cover the new codepoint, the 32-rune cap (33+ ellipsised), the
+55-rune full label, the ink and gap, the paused tint, the fallback and the
+settings file. The media card's own headphones button and every other module
+keep their glyphs. Preview: `/tmp/opencode/media-glyph-preview.png`.
 
 ### Tray card anchor (2026-11-30)
 

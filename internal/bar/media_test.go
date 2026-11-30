@@ -1,6 +1,7 @@
 package bar
 
 import (
+	"os"
 	"testing"
 
 	"github.com/vyrx-dev/obar/internal/modules"
@@ -68,6 +69,24 @@ func TestMediaCompactDefaultsOff(t *testing.T) {
 	b.SetMediaCompact(false)
 	if b.mediaCompact.Load() {
 		t.Fatal("SetMediaCompact(false) did not return the normal label")
+	}
+}
+
+func TestCompactMediaWritesNoSettingsFile(t *testing.T) {
+	directory := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", directory)
+
+	b := &Bar{scale: 1}
+	b.SetMediaCompact(true)
+	b.SetMediaCompact(false)
+	b.SetMediaCompact(true)
+
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatalf("read config directory: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("compact media mode wrote %v, want no config file", entries)
 	}
 }
 

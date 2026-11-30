@@ -61,10 +61,17 @@ func TestMediaHalfWidth(t *testing.T) {
 	}
 }
 
-func TestCompactMediaLabelUsesTheMusicNote(t *testing.T) {
+func TestCompactMediaLabelUsesTheHeadphones(t *testing.T) {
 	faces := iconFaces(t)
 	const full = "kensuke ushio • in the pool"
 	const title = "in the pool"
+
+	if mediaCompactIcon != '\uF025' {
+		t.Fatalf("mediaCompactIcon = %U, want the headphones U+F025", mediaCompactIcon)
+	}
+	if !faces.HasIcon(mediaCompactIcon) {
+		t.Fatalf("the 13 px icon face has no %U headphones glyph", mediaCompactIcon)
+	}
 
 	if got := MediaLabel(faces, 1920, 50, 1400, 1, full, title, false); got != full {
 		t.Fatalf("normal MediaLabel() = %q, want the full label", got)
@@ -87,21 +94,51 @@ func TestCompactMediaLabelUsesTheMusicNote(t *testing.T) {
 	}
 	iconMinX, _, iconMaxX, _, ok := inkBounds(canvas, x, x+ink)
 	if !ok {
-		t.Fatal("the compact label drew no music note")
+		t.Fatal("the compact label drew no headphones")
 	}
 	if iconMinX != x {
-		t.Fatalf("music note ink starts at %d, want %d", iconMinX, x)
+		t.Fatalf("headphones ink starts at %d, want %d", iconMinX, x)
 	}
 	titleMinX, _, _, _, ok := inkBounds(canvas, x+ink+iconValueGap, x+want)
 	if !ok {
 		t.Fatal("the compact label drew no title")
 	}
 	if gap := titleMinX - iconMaxX - 1; gap < iconValueGap || gap > iconValueGap+2 {
-		t.Fatalf("music note to title ink gap = %d px, want %d", gap, iconValueGap)
+		t.Fatalf("headphones to title ink gap = %d px, want %d", gap, iconValueGap)
 	}
 }
 
-func TestCompactMediaEllipsisReservesTheMusicNote(t *testing.T) {
+func TestCompactMediaCapsTheTitleAt32Runes(t *testing.T) {
+	faces := iconFaces(t)
+	// A wide bar leaves the width ellipsis out of the way, so only the 32-rune
+	// cap can shorten the title.
+	const barWidth, workspaceRight, rightChainLeft = 4000, 50, 3900
+
+	exact := strings.Repeat("a", mediaCompactTitleRunes)
+	if got := MediaLabel(faces, barWidth, workspaceRight, rightChainLeft, 1, "artist • "+exact, exact, true); got != exact {
+		t.Fatalf("compact label at the cap = %q, want it unchanged", got)
+	}
+
+	long := strings.Repeat("b", mediaCompactTitleRunes+1)
+	got := MediaLabel(faces, barWidth, workspaceRight, rightChainLeft, 1, "artist • "+long, long, true)
+	if runes := []rune(got); len(runes) != mediaCompactTitleRunes {
+		t.Fatalf("compact label length = %d runes, want %d", len(runes), mediaCompactTitleRunes)
+	}
+	if !strings.HasSuffix(got, "…") {
+		t.Fatalf("compact label = %q, want an ellipsis", got)
+	}
+	if got != strings.Repeat("b", mediaCompactTitleRunes-1)+"…" {
+		t.Fatalf("compact label = %q, want the first 31 runes and an ellipsis", got)
+	}
+
+	// The full label keeps its own 55-rune cap and is not rune-capped here.
+	full := strings.Repeat("c", 55)
+	if got := MediaLabel(faces, barWidth, workspaceRight, rightChainLeft, 1, full, "title", false); got != full {
+		t.Fatalf("normal 55-rune label = %q, want it unchanged", got)
+	}
+}
+
+func TestCompactMediaEllipsisReservesTheHeadphones(t *testing.T) {
 	faces := iconFaces(t)
 	title := strings.Repeat("wide ", 40)
 	const half = int32(426) // (1920/2) - (50 + 14)
@@ -136,7 +173,7 @@ func TestCompactMediaKeepsThePausedTint(t *testing.T) {
 	}
 }
 
-func TestCompactMediaFallsBackWithoutTheMusicNote(t *testing.T) {
+func TestCompactMediaFallsBackWithoutTheHeadphones(t *testing.T) {
 	faces := iconFaces(t)
 	textFaces := &render.FaceSet{Primary: faces.Primary, Bold: faces.Bold}
 	const full = "kensuke ushio • in the pool"

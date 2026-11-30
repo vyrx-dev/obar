@@ -45,12 +45,14 @@ unscheduled (no `gcalcli`).
 ## Next (2026-11-30)
 
 - [x] Media middle-click compact label: swap `artist • title` for the 13 px
-  `U+F001` music note, a 4 px ink gap and the title alone; session-only, no
-  `layout.json` key, no timer, every output repainted once, left/right/wheel and
-  the media card unchanged. Implemented on `feature/media-compact` (2026-11-30,
-  independent of PR #59, no merge yet); unit tests cover the title/cap/fallback,
-  icon ink and gap, ellipsis budget, paused tint, the bar box/no-drag gate and
-  the session-only toggle. No live check: the owner's bar was in use.
+  `U+F025` headphones glyph, a 4 px ink gap and the title alone capped at 32
+  runes; session-only, no `layout.json` key, no timer, every output repainted
+  once, left/right/wheel and the media card unchanged. Implemented on
+  `feature/media-compact` (2026-11-30, independent of PR #59, no merge yet); the
+  glyph and the 32-rune compact cap ship in 0.5.1 on `feature/media-glyph`.
+  Unit tests cover the title/cap/fallback, icon ink and gap, ellipsis budget,
+  paused tint, the bar box/no-drag gate and the session-only toggle. No live
+  check: the owner's bar was in use.
 - [x] Global opacity: double-click on empty bar background toggles 1.0 <-> 0.85
   for the bar, cards, picker and OSD; text stays opaque; one base alpha, no
   stacked fills; one theme atomic; session-only. Implemented on
