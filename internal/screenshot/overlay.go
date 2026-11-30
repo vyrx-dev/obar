@@ -79,9 +79,11 @@ func RenderRegion(pixels []byte, width, height, stride, scale int32, source *ima
 				blue = uint8(int(blue) * regionDimPercent / 100)
 			}
 
-			target[targetOffset] = red
+			// The shm buffer is ARGB8888 and the little-endian word is
+			// B,G,R,A in memory; source.Pix is image.RGBA order.
+			target[targetOffset] = blue
 			target[targetOffset+1] = green
-			target[targetOffset+2] = blue
+			target[targetOffset+2] = red
 			target[targetOffset+3] = 0xff
 		}
 	}

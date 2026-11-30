@@ -536,9 +536,12 @@ fully covered input region so no click leaks to the window underneath. Its
 keyboard mode starts as none and requests exclusive only after the first frame,
 dropping to none and back on every `wl_keyboard.leave`, the same retake the
 menus use; otherwise another surface can take focus and Escape stops working.
-It dims the frozen frame to 42 %, keeps the live selection at full brightness
-and draws a 1-logical-px `#d0d0d0` edge. Release keeps a large enough
-selection, a small badge near its top-left shows `W × H` and
+The frozen frame is written straight into the ARGB8888 shm buffer in B,G,R,A
+order, so a red wallpaper stays red when dimmed (the first region pass wrote
+RGBA and turned it blue; `TestRenderRegionWritesArgb8888ByteOrder` pins the
+order). It dims the frozen frame to 42 %, keeps the live selection at full
+brightness and draws a 1-logical-px `#d0d0d0` edge. Release keeps a large
+enough selection, a small badge near its top-left shows `W × H` and
 `enter save/copy · ctrl+c copy · ctrl+s save · esc cancel` (or
 `drag to select · esc cancel` before a drag), Enter saves and copies, Ctrl+C
 copies only, Ctrl+S saves only, and Escape, a second mouse button, a lost grab
@@ -554,11 +557,12 @@ with a PATH shim recording `wl-copy` instead of running it: the saved PNG was
 1,155,848 B, 1920x1080 RGB, and the shim's stdin was byte-identical. The region
 overlay was opened once on HDMI-A-1 on 2026-11-30: it received keyboard enter,
 then a `wl_keyboard.leave` a couple of seconds later, after which Escape and
-Enter were dropped, matching the owner's freeze. The fix requests exclusive
-focus after the first frame and retakes it on every leave, but the corrected
-build has not been opened live because the owner is working on HDMI-A-1; do not
-claim a live region result and leave the eDP-1 check to the owner. The next
-stage is the annotate
+Enter were dropped, matching the owner's freeze. The fixed build was then
+opened on eDP-1 behind a fake `NIRI_SOCKET` (never HDMI-A-1): it mapped,
+rendered the badge and exposed the blue channel bug, which is fixed, but it
+received no keyboard enter while HDMI-A-1 stayed focused, so no key was sent.
+The eDP keyboard test needs eDP focused and is still owed; do not claim a live
+key result. The next stage is the annotate
 toolbar from the original Noctalia port scope: move, brush, highlighter, line,
 arrow, rect, circle, text, numbering, blur, eraser, crop and undo, using
 `internal/render` plus new stroked shapes. Noctalia's `src/capture/` is C++23,
