@@ -75,6 +75,10 @@ func applyNotificationEvent(manager *notify.Manager, group *notify.Group, event 
 	}
 }
 
+// notifyHistoryAnchor centres the history card on its output like the layout
+// editor and wallpaper picker.
+func notifyHistoryAnchor() menu.Anchor { return menu.AnchorCenter }
+
 // notifyHistoryItems builds the notification-history card page. The manager
 // keeps history newest-first and already capped at 10; the card shows the five
 // newest and one dim "… N more" row when older entries are hidden.

@@ -20,6 +20,9 @@ func (m *Menu) drawNotificationRow(canvas *render.Canvas, item Item, hovered boo
 	}
 	left := card.x + 14*scale
 	right := card.x + card.w - 14*scale
+	deleteSize := theme.NotifyHistoryDeleteSize * scale
+	deleteLeft := right - deleteSize
+	textRight := deleteLeft - 8*scale
 	if item.Static {
 		set := m.cardFace(m.faces.Small)
 		ascent, descent, _ := set.Metrics()
@@ -55,7 +58,7 @@ func (m *Menu) drawNotificationRow(canvas *render.Canvas, item Item, hovered boo
 	if timeText != "" {
 		timeWidth = int32(tiny.MeasureString(timeText))
 	}
-	titleWidth := right - left - timeWidth
+	titleWidth := textRight - left - timeWidth
 	if timeText != "" {
 		titleWidth -= 8 * scale
 	}
@@ -64,9 +67,10 @@ func (m *Menu) drawNotificationRow(canvas *render.Canvas, item Item, hovered boo
 		drawLine(title, left, lineTop, theme.NotifyTitleLine*scale,
 			fitText(title, titleText, titleWidth), theme.MenuForeground)
 		if timeText != "" {
-			drawLine(tiny, right-timeWidth, lineTop, theme.NotifyTitleLine*scale,
+			drawLine(tiny, textRight-timeWidth, lineTop, theme.NotifyTitleLine*scale,
 				timeText, theme.MenuSecondaryForeground)
 		}
+		drawNotificationTrash(canvas, m.faces, card, top, rowHeight, deleteLeft, deleteSize, hovered, withContent)
 		return
 	}
 
@@ -79,8 +83,36 @@ func (m *Menu) drawNotificationRow(canvas *render.Canvas, item Item, hovered boo
 	drawLine(title, left, titleTop, titleLine*scale,
 		fitText(title, titleText, titleWidth), theme.MenuForeground)
 	drawLine(body, left, bodyTop, bodyLine*scale,
-		fitText(body, item.Detail, right-left), theme.NotifyBodyForeground)
+		fitText(body, item.Detail, textRight-left), theme.NotifyBodyForeground)
 	if timeText != "" {
-		drawLine(tiny, right-timeWidth, titleTop, titleLine*scale, timeText, theme.MenuSecondaryForeground)
+		drawLine(tiny, textRight-timeWidth, titleTop, titleLine*scale, timeText, theme.MenuSecondaryForeground)
 	}
+	drawNotificationTrash(canvas, m.faces, card, top, rowHeight, deleteLeft, deleteSize, hovered, withContent)
+}
+
+// notificationTrashRune picks the MDI trash when the installed CaskaydiaCove
+// face has it, otherwise the card close glyph.
+func notificationTrashRune(faces *render.FaceSet) rune {
+	if faces != nil && faces.HasIcon(theme.NotifyHistoryTrashGlyph) {
+		return theme.NotifyHistoryTrashGlyph
+	}
+	return theme.NotifyHistoryTrashFallback
+}
+
+func drawNotificationTrash(canvas *render.Canvas, faces *render.FaceSet, card rect, top, rowHeight, left, size int32,
+	hovered bool, withContent func(color.RGBA) color.RGBA) {
+	if faces == nil || faces.Icon == nil {
+		return
+	}
+	colour := theme.MenuArtGlyph
+	if hovered {
+		colour = theme.NotifyUrgencyCritical
+	}
+	set := &render.FaceSet{Primary: faces.Icon, Fallback: faces.Fallback}
+	glyph := string(notificationTrashRune(faces))
+	width := int32(faces.Icon.MeasureString(glyph))
+	ascent, descent, _ := set.Metrics()
+	x := left + (size-width)/2
+	baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
+	canvas.DrawString(set, x, baseline, glyph, withContent(colour))
 }

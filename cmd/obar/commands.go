@@ -344,7 +344,7 @@ func writeUsage() {
 	fmt.Fprint(out, "\nCommands:\n")
 	fmt.Fprintln(out, "  obar --menu [name]                    open a card on the focused output; bare --menu or `list` prints the names")
 	fmt.Fprintln(out, "  obar --bar [toggle|show|hide]         show, hide or toggle the bar on every output; bare --bar toggles")
-	fmt.Fprintln(out, "  obar --notify [dismiss-all|restore|dnd [toggle|on|off]]  control the notification daemon")
+	fmt.Fprintln(out, "  obar --notify [dismiss-all|restore|history|dnd [toggle|on|off]]  control the notification daemon")
 	fmt.Fprintln(out, "  obar --wall [open|next|prev|random|set <index>]  open or change the wallpaper")
 	fmt.Fprint(out, "\nCards:\n")
 	printMenuNames(out)

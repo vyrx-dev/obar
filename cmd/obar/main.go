@@ -1924,10 +1924,18 @@ func main() {
 			m.SetWidth(theme.NotifyHistoryWidth)
 			m.SetMaxHeight(theme.NotifyHistoryMaxHeight)
 			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetNotificationDelete(func(rowID string) {
+				entryID, ok := notifyHistoryEntryID(rowID)
+				if !ok || !notifyManager.DeleteHistory(entryID) {
+					return
+				}
+				header, items := notifyHistoryItems(notifyManager.HistoryEntries(), time.Now())
+				m.SetItems(header, items)
+			})
 			notifyHistoryMenus[b] = m
 		}
 		header, items := notifyHistoryItems(notifyManager.HistoryEntries(), time.Now())
-		m.SetAnchor(menu.AnchorRight)
+		m.SetAnchor(notifyHistoryAnchor())
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: notification history: %v", err)
 			m.Close()

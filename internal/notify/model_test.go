@@ -685,3 +685,29 @@ func TestSweepHistoryKeepsNewestFirst(t *testing.T) {
 		t.Fatalf("history order = %+v", entries)
 	}
 }
+
+func TestDeleteHistoryRemovesOnlyThatEntry(t *testing.T) {
+	manager, clock := newTestManager()
+	for index := 1; index <= 2; index++ {
+		content := testContent(0)
+		content.Summary = fmt.Sprintf("toast %d", index)
+		id := manager.Add(0, content, clock.Now())
+		manager.Dismiss(id, ReasonDismissed)
+	}
+	entries := manager.HistoryEntries()
+	if !manager.DeleteHistory(entries[1].ID) {
+		t.Fatal("delete failed")
+	}
+	if manager.History() != 1 {
+		t.Fatalf("history = %d", manager.History())
+	}
+	if remaining := manager.HistoryEntries(); remaining[0].Summary != "toast 2" {
+		t.Fatalf("remaining = %+v", remaining)
+	}
+	if manager.DeleteHistory(entries[1].ID) {
+		t.Fatal("deleted entry removed twice")
+	}
+	if !manager.DeleteHistory(entries[0].ID) || manager.History() != 0 {
+		t.Fatal("history did not empty")
+	}
+}

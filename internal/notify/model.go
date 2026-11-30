@@ -489,6 +489,20 @@ func (m *Manager) restoreAtLocked(index int) (uint32, bool) {
 	return id, shown
 }
 
+// DeleteHistory removes one history entry without restoring it. It returns
+// false when the entry has already been restored or evicted.
+func (m *Manager) DeleteHistory(id uint64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for index, entry := range m.history {
+		if entry.ID == id {
+			m.history = append(m.history[:index], m.history[index+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
 // HistoryEntries returns the retained history newest first. The slice and its
 // Content values are copies; an open history card can restore by entry ID.
 func (m *Manager) HistoryEntries() []HistoryEntry {

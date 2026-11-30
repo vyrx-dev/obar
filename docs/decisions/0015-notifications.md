@@ -132,15 +132,18 @@ The CLI uses the same display-scoped socket as `--wall`, `--menu` and `--bar`:
 - `obar --notify` or `obar --notify list` prints the commands locally.
 - `obar --notify history`, or `obar --menu notifications`, opens the history card
   on the focused output; the same command closes it. It is one 460 px card,
-  capped at 372 px, with five 52 px two-line rows: title 13/600 `#d0d0d0` with
-  the 10/400 `#8a8a8a` relative time right-aligned on that line, then a 4 px gap
-  and body 12/400 `#a0a0a0`; 14 px horizontal padding, hover `#333333`, and a
-  critical 2 px full-height left accent. There is no source/app line. A bodyless
-  row centres its title alone. A 28 px dim non-interactive `… N more` row appears
+  capped at 372 px, centred on the output, with five 52 px two-line rows: title
+  13/600 `#d0d0d0` with the 10/400 `#8a8a8a` relative time right-aligned on that
+  line, then a 4 px gap and body 12/400 `#a0a0a0`; 14 px horizontal padding,
+  hover `#333333`, and a critical 2 px full-height left accent. There is no
+  source/app line. A bodyless row centres its title alone. Each row's right edge
+  carries a 20 px delete box with a 12 px trash glyph (`U+F01B4`, `#505050` at
+  rest/`#d08a8a` on hover); its click removes that history entry, keeps the card
+  open and never restores. A 28 px dim non-interactive `… N more` row appears
   when older entries are hidden, and one static `no notifications` row when
-  empty. Clicking a row restores it as a new toast with a fresh urgency timeout
-  and closes the card; Escape, an outside click or the second command closes it.
-  No timer while closed.
+  empty. Clicking the rest of a row restores it as a new toast with a fresh
+  urgency timeout and closes the card; Escape, an outside click or the second
+  command closes it. No timer while closed.
 - `obar --notify dismiss-all` closes every retained toast with reason 2 and
   keeps each in history. It reports `ok dismissed N`.
 - `obar --notify restore` shows the newest history entry and reports `ok <id>`,

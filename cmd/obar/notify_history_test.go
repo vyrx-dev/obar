@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/notify"
 	"github.com/vyrx-dev/obar/internal/theme"
 )
@@ -70,6 +71,12 @@ func TestNotificationHistoryFiveRowsAndMore(t *testing.T) {
 	more := items[5]
 	if !more.Static || more.Label != "… 3 more" || more.Height != theme.NotifyHistoryMoreHeight || more.Notification != true {
 		t.Fatalf("more row = %+v", more)
+	}
+}
+
+func TestNotificationHistoryAnchorIsCentred(t *testing.T) {
+	if got := notifyHistoryAnchor(); got != menu.AnchorCenter {
+		t.Fatalf("history anchor = %d, want centred", got)
 	}
 }
 

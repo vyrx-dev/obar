@@ -274,15 +274,18 @@ const (
 	// The notification history card reuses the row-list page: 460 px wide,
 	// 5 visible 52 px two-line rows plus a 28 px "… N more" row, capped at
 	// 372 px.
-	NotifyHistoryWidth      int32 = 460
-	NotifyHistoryMaxHeight  int32 = 372
-	NotifyHistoryRowHeight  int32 = 52
-	NotifyHistoryVisible    int   = 5
-	NotifyHistoryMoreHeight int32 = 28
-	NotifyLowTimeout              = 3 * time.Second
-	NotifyDefaultTimeout          = 5 * time.Second
-	NotifyMinTimeout              = 100 * time.Millisecond
-	NotifyMaxTimeout              = 30 * time.Second
+	NotifyHistoryWidth         int32 = 460
+	NotifyHistoryMaxHeight     int32 = 372
+	NotifyHistoryRowHeight     int32 = 52
+	NotifyHistoryVisible       int   = 5
+	NotifyHistoryMoreHeight    int32 = 28
+	NotifyHistoryDeleteSize    int32 = 20
+	NotifyHistoryTrashGlyph          = '\U000F01B4'
+	NotifyHistoryTrashFallback       = '\U000F0156'
+	NotifyLowTimeout                 = 3 * time.Second
+	NotifyDefaultTimeout             = 5 * time.Second
+	NotifyMinTimeout                 = 100 * time.Millisecond
+	NotifyMaxTimeout                 = 30 * time.Second
 	// The toast uses the repo motion table: the menus' 240 ms EaseOutQuint
 	// entrance and 160 ms close, slid horizontally from the right edge.
 	NotifyEnterDuration = MenuOpenDuration

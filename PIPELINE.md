@@ -63,7 +63,7 @@ Order:
    (2026-11-30, PR #66, decision 0015); one godbus daemon owns
    `org.freedesktop.Notifications`, waits for a free name instead of fighting,
    and draws one lazy strip per output (three visible toasts, content-measured
-   width, history card and DND commands, one deadline timer, actions/icons/urgency,
+   width, centred history card with per-row delete and DND commands, one deadline timer, actions/icons/urgency,
    no inline reply). Live-checked 2026-11-30 with the screenshot
    `/tmp/opencode/notify-redesign.png`; no merge yet. mako stays only as an interim fallback
    (`services.mako.enable=false`, ~20-30 MB); never swaync/fnott.

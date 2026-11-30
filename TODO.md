@@ -114,7 +114,7 @@ unscheduled (no `gcalcli`).
   longer waits. CLI on the shared socket: `--notify`/`list`, `dismiss-all`,
   `restore` (10-entry history), `dnd [toggle|on|off]` (bare prints `on|off`);
   one request in flight; `--notify history`/`--menu notifications` opens the
-  five-row two-line history card with click-to-restore. Shows body/actions/icon-static only, caps text, strips
+  centred five-row two-line history card with click-to-restore, a right-edge delete box and `… N more`. Shows body/actions/icon-static only, caps text, strips
   markup, honours timeout/urgency/resident/transient/replaces (low 3 s, normal 5 s,
 critical sticky, explicit 0 never, explicit positive clamped 100 ms-30 s,
 restore re-times), and emits
