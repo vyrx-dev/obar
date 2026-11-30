@@ -581,10 +581,7 @@ func main() {
 	})
 
 	osdGroup.SetOnHide(func(sequence uint64) {
-		select {
-		case osdHides <- sequence:
-		default:
-		}
+		postOSDHide(osdHides, sequence)
 	})
 	volumeTrigger := &osd.Trigger{}
 	volumeBurst := osd.NewBurst(theme.OSDCoalesceDelay)

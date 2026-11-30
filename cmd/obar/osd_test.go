@@ -2,6 +2,7 @@ package main
 
 import (
 	"testing"
+	"time"
 
 	"github.com/vyrx-dev/obar/internal/osd"
 	"github.com/vyrx-dev/obar/internal/wl"
@@ -37,6 +38,48 @@ func TestSelectOSDOutputSoleFallback(t *testing.T) {
 	}
 	if _, ok := selectOSDOutput(nil, "", ""); ok {
 		t.Fatal("empty output list resolved a target")
+	}
+}
+
+func TestResolveOutputFinalTier(t *testing.T) {
+	names := []string{"eDP-1", "HDMI-A-1"}
+	if got, ok := resolveOutput(names, "", "", fallbackSoleOutput); ok {
+		t.Fatalf("sole tier resolved %q with two outputs", got)
+	}
+	if got, ok := resolveOutput(names[:1], "", "", fallbackSoleOutput); !ok || got != "eDP-1" {
+		t.Fatalf("sole tier = (%q, %v), want (eDP-1, true)", got, ok)
+	}
+	if got, ok := resolveOutput(names, "", "", fallbackFirstOutput); !ok || got != "HDMI-A-1" {
+		t.Fatalf("first tier = (%q, %v), want (HDMI-A-1, true)", got, ok)
+	}
+	if _, ok := resolveOutput(nil, "", "", fallbackFirstOutput); ok {
+		t.Fatal("first tier resolved an empty output list")
+	}
+}
+
+func TestPostOSDHideDeliversTheCurrentGeneration(t *testing.T) {
+	hides := make(chan uint64, 1)
+	postOSDHide(hides, 1)
+	returned := make(chan struct{})
+	go func() {
+		postOSDHide(hides, 2)
+		close(returned)
+	}()
+	select {
+	case <-returned:
+		t.Fatal("a full hide slot dropped the current generation")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if got := <-hides; got != 1 {
+		t.Fatalf("first queued hide = %d, want the stale 1", got)
+	}
+	select {
+	case <-returned:
+	case <-time.After(time.Second):
+		t.Fatal("the blocked current hide was not released after the drain")
+	}
+	if got := <-hides; got != 2 {
+		t.Fatalf("current hide = %d, want 2", got)
 	}
 }
 

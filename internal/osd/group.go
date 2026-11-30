@@ -29,8 +29,8 @@ type Target struct {
 }
 
 // Group owns every capsule and the one shared auto-hide timer. All methods run
-// on the main loop; the timer callback only posts through OnHide, so no surface
-// state is touched off the main goroutine.
+// on the main loop; the timer callback only loads the atomic OnHide callback and
+// posts through it, so no surface state is touched off the main goroutine.
 type Group struct {
 	factory   Factory
 	placement theme.BarPlacement
@@ -45,7 +45,7 @@ type Group struct {
 	afterFunc func(time.Duration, func()) stoppableTimer
 	timer     stoppableTimer
 	sequence  atomic.Uint64
-	onHide    func(uint64)
+	onHide    atomic.Pointer[func(uint64)]
 
 	lastFailure string
 }
@@ -62,8 +62,9 @@ func NewGroup(factory Factory, placement theme.BarPlacement) *Group {
 }
 
 // SetOnHide sets the callback that posts one auto-hide generation to the main
-// select.
-func (g *Group) SetOnHide(callback func(uint64)) { g.onHide = callback }
+// select. It may be called before or after a Show: the pointer is atomic, so a
+// timer that fires concurrently always loads either the old or the new callback.
+func (g *Group) SetOnHide(callback func(uint64)) { g.onHide.Store(&callback) }
 
 // Show draws the capsule on every target, hides surfaces that are no longer
 // targets, and restarts the shared 1300 ms window. No surface is created at
@@ -115,6 +116,7 @@ func (g *Group) Show(targets []Target, level int, muted bool) {
 		g.stopTimer()
 		return
 	}
+	g.lastFailure = ""
 	g.visible = true
 	g.resetTimer()
 }
@@ -204,8 +206,8 @@ func (g *Group) resetTimer() {
 		if g.sequence.Load() != sequence {
 			return
 		}
-		if g.onHide != nil {
-			g.onHide(sequence)
+		if callback := g.onHide.Load(); callback != nil {
+			(*callback)(sequence)
 		}
 	})
 }
@@ -218,6 +220,8 @@ func (g *Group) stopTimer() {
 	}
 }
 
+// logFailure logs a factory error once while it keeps failing; a successful
+// show clears it, so an error that returns later is logged again.
 func (g *Group) logFailure(err error) {
 	if g.lastFailure == err.Error() {
 		return

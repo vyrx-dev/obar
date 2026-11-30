@@ -298,6 +298,97 @@ func TestBurstCoalescesToLatestSchedule(t *testing.T) {
 	}
 }
 
+func TestGroupShowsTwoTargetsTogether(t *testing.T) {
+	clock := &fakeClock{}
+	factory := &fakeFactory{}
+	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group.afterFunc = clock.afterFunc
+	hidden := 0
+	group.SetOnHide(func(uint64) { hidden++ })
+
+	first := &wl.Output{}
+	second := &wl.Output{}
+	targets := []Target{
+		{Output: first, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}},
+		{Output: second, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}},
+	}
+	group.Show(targets, 40, false)
+	if len(factory.surfaces) != 2 {
+		t.Fatalf("surfaces = %d, want both targets", len(factory.surfaces))
+	}
+	for i, surface := range factory.surfaces {
+		if surface.shown != 1 || surface.level != 40 {
+			t.Fatalf("surface %d = %+v, want one show at 40", i, surface)
+		}
+	}
+	group.Show(targets, 70, true)
+	for i, surface := range factory.surfaces {
+		if surface.shown != 2 || surface.level != 70 || !surface.muted {
+			t.Fatalf("surface %d = %+v, want two shows ending muted at 70", i, surface)
+		}
+		if surface.hides != 0 {
+			t.Fatalf("surface %d was hidden by an in-place update", i)
+		}
+	}
+	clock.last().fire()
+	if hidden != 1 {
+		t.Fatalf("auto-hide posts = %d, want 1", hidden)
+	}
+}
+
+func TestGroupRemoveUnknownOutputKeepsTheCapsule(t *testing.T) {
+	clock := &fakeClock{}
+	factory := &fakeFactory{}
+	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group.afterFunc = clock.afterFunc
+	hidden := 0
+	group.SetOnHide(func(uint64) { hidden++ })
+
+	output := &wl.Output{}
+	group.Show([]Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 30, false)
+	group.Remove(&wl.Output{})
+	if len(factory.surfaces) != 1 || factory.surfaces[0].destroys != 0 {
+		t.Fatalf("removing an unknown output touched the capsule: %+v", factory.surfaces)
+	}
+	if !group.Visible() {
+		t.Fatal("removing an unknown output hid the capsule")
+	}
+	clock.last().fire()
+	if hidden != 1 {
+		t.Fatalf("auto-hide posts = %d, want the live timer to survive", hidden)
+	}
+}
+
+func TestGroupSetOnHideAfterShow(t *testing.T) {
+	clock := &fakeClock{}
+	factory := &fakeFactory{}
+	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group.afterFunc = clock.afterFunc
+
+	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 30, false)
+	hidden := 0
+	group.SetOnHide(func(uint64) { hidden++ })
+	clock.last().fire()
+	if hidden != 1 {
+		t.Fatalf("a callback set after Show saw %d hides, want 1", hidden)
+	}
+}
+
+func TestGroupClearsTheFailureAfterASuccessfulShow(t *testing.T) {
+	factory := &fakeFactory{err: errors.New("no buffer")}
+	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	target := []Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}
+	group.Show(target, 20, false)
+	if group.lastFailure == "" {
+		t.Fatal("a failed show did not record the failure")
+	}
+	factory.err = nil
+	group.Show(target, 20, false)
+	if group.lastFailure != "" {
+		t.Fatalf("a successful show left lastFailure = %q", group.lastFailure)
+	}
+}
+
 func TestGroupShowDrawsAndHideReleases(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
