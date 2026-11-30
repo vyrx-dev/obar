@@ -29,6 +29,29 @@ ellipsis budget, paused tint, the bar box/no-drag gate and the session-only
 toggle; the owner's bar was busy, so no live check was made. PR title:
 "Toggle the media label between title and compact".
 
+### Tray card anchor (2026-11-30)
+
+A small fix on `fix/tray-card-anchor`, based on `main` and not a numbered phase.
+The tray card is now the one exception to section-based anchoring: opening a
+dbusmenu from an icon places the card at that icon, so its right edge lands on
+the clicked icon's right edge and the card extends left over the group. The
+opener reads the per-icon `tray.Hit` box from the existing hit test (the same
+box `TrayItemAt` uses) and computes
+`x = clamp(iconRight - cardWidth, 0, outputWidth - cardWidth)` through the new
+`menu.AnchorAt`/`SetAnchorAt`; `SetPage` re-anchors the same x, so nested pages
+and the inline `‹ Back` row never slide to a section edge. The popup surface
+keeps its left edge at x and pads on the right, and the card keeps both vertical
+side borders unless its clamped edge is exactly 0 or the output width. Left and
+right icon presses share the path, and moving the tray in the layout editor does
+not change the anchor: the icon still wins. Other cards keep their section
+anchors, and the editor, wallpaper picker and media centring are untouched.
+Tests pin both-edge clamping, the icon-right edge, a page swap keeping x, both
+borders at a mid-bar x, the tray opener ignoring `SectionOf`, the new per-icon
+hit box, and the unchanged section anchors; the gated offscreen preview is
+written with `OBAR_TRAY_ANCHOR_PREVIEW=/tmp/opencode/tray-anchor-preview.png go
+test ./internal/menu -run TestTrayAnchorPreview`. PR: "Anchor the tray card at
+the clicked icon".
+
 ### `main`
 
 - 0.4.0 is released: tag `0.4.0` on `acf9fe4` (2026-11-28), and it contains the

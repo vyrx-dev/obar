@@ -40,6 +40,9 @@ Order:
    empty-background right-click toggles the editor open/closed per output. The
    card bands are unified: the 10 px band stays at the bottom in both bar
    placements and a top bar does not mirror it (the calendar stays 263 px).
+   Follow-up fix on `fix/tray-card-anchor` (2026-11-30, PR pending, no merge):
+   the tray card is the one exception and settles at the clicked icon's right
+   edge, not its section, with the same x across nested pages and Back.
 4. 11.5 GitHub notifications.
 5. Native in-shell notifications: one godbus daemon owning
    `org.freedesktop.Notifications` (~1.1-1.8k LOC, ~0.3-0.6 MB hidden,
