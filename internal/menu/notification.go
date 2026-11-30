@@ -7,22 +7,25 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// drawNotificationRow paints one three-line notification-history row. The
-// source, title, body and relative time share the 42 px row; a critical row
-// keeps the same 2 px danger accent as the on-screen toast. Static rows are
-// the "… N more" and empty-state lines and use only Label.
+// drawNotificationRow paints one two-line notification-history row: a 13/600
+// title with the 10/400 relative time on the same line, and a 12/400 body.
+// There is no source/app line, matching the on-screen toast. A title with no
+// body centres alone in the 52 px row; a critical row keeps the 2 px danger
+// accent. Static rows are the "… N more"/empty line and use only Label.
 func (m *Menu) drawNotificationRow(canvas *render.Canvas, item Item, hovered bool, card rect,
-	top, rowHeight, contentX, contentW, rightEdge, scale int32,
-	withContent func(color.RGBA) color.RGBA, fillRow func(top, height int32, col color.RGBA)) {
+	top, rowHeight int32, scale int32, withContent func(color.RGBA) color.RGBA,
+	fillRow func(top, height int32, col color.RGBA)) {
 	if hovered {
 		fillRow(top, rowHeight, withContent(theme.MenuHoverBackground))
 	}
+	left := card.x + 14*scale
+	right := card.x + card.w - 14*scale
 	if item.Static {
 		set := m.cardFace(m.faces.Small)
 		ascent, descent, _ := set.Metrics()
 		baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
-		canvas.DrawString(set, contentX, baseline,
-			fitText(set, item.Label, contentW), withContent(theme.MenuSecondaryForeground))
+		canvas.DrawString(set, left, baseline,
+			fitText(set, item.Label, right-left), withContent(theme.MenuSecondaryForeground))
 		return
 	}
 	if item.Critical {
@@ -31,48 +34,53 @@ func (m *Menu) drawNotificationRow(canvas *render.Canvas, item Item, hovered boo
 			withContent(theme.NotifyUrgencyCritical))
 	}
 
-	small := m.cardFace(m.faces.Small)
-	title := m.cardFace(m.faces.Bold)
+	title := m.cardFace(m.faces.Title)
+	body := m.cardFace(m.faces.Primary)
 	tiny := m.cardFace(m.faces.Tiny)
 	if tiny == nil {
-		tiny = small
+		tiny = body
+	}
+	drawLine := func(set *render.FaceSet, x, lineTop, lineHeight int32, text string, colour color.RGBA) {
+		ascent, descent, _ := set.Metrics()
+		baseline := lineTop + (lineHeight+int32(ascent)-int32(descent))/2
+		canvas.DrawString(set, x, baseline, text, withContent(colour))
+	}
+
+	titleText := item.Label
+	if titleText == "" {
+		titleText = "notification"
 	}
 	timeText := item.Trailing
 	timeWidth := int32(0)
 	if timeText != "" {
 		timeWidth = int32(tiny.MeasureString(timeText))
 	}
-	sourceWidth := contentW - timeWidth
+	titleWidth := right - left - timeWidth
 	if timeText != "" {
-		sourceWidth -= 8 * scale
+		titleWidth -= 8 * scale
 	}
-	source := item.Source
-	if source == "" {
-		source = "notification"
-	}
-	titleText := item.Label
-	if titleText == "" {
-		titleText = "notification"
+	if item.Detail == "" {
+		lineTop := top + (rowHeight-theme.NotifyTitleLine*scale)/2
+		drawLine(title, left, lineTop, theme.NotifyTitleLine*scale,
+			fitText(title, titleText, titleWidth), theme.MenuForeground)
+		if timeText != "" {
+			drawLine(tiny, right-timeWidth, lineTop, theme.NotifyTitleLine*scale,
+				timeText, theme.MenuSecondaryForeground)
+		}
+		return
 	}
 
-	sourceTop := top + 2*scale
-	titleTop := top + 14*scale
-	bodyTop := top + 29*scale
-	sourceLine := 12 * scale
-	titleLine := 15 * scale
-	bodyLine := 13 * scale
-	drawLine := func(set *render.FaceSet, x, lineTop, lineHeight int32, text string, colour color.RGBA) {
-		ascent, descent, _ := set.Metrics()
-		baseline := lineTop + (lineHeight+int32(ascent)-int32(descent))/2
-		canvas.DrawString(set, x, baseline, text, withContent(colour))
-	}
-	drawLine(small, contentX, sourceTop, sourceLine,
-		fitText(small, source, sourceWidth), theme.MenuSecondaryForeground)
-	drawLine(title, contentX, titleTop, titleLine,
-		fitText(title, titleText, contentW), theme.MenuForeground)
-	drawLine(small, contentX, bodyTop, bodyLine,
-		fitText(small, item.Detail, contentW), theme.NotifyBodyForeground)
+	const titleLine int32 = 18
+	const bodyLine int32 = 16
+	const gap int32 = 4
+	textTop := top + (rowHeight-(titleLine+gap+bodyLine)*scale)/2
+	titleTop := textTop
+	bodyTop := titleTop + (titleLine+gap)*scale
+	drawLine(title, left, titleTop, titleLine*scale,
+		fitText(title, titleText, titleWidth), theme.MenuForeground)
+	drawLine(body, left, bodyTop, bodyLine*scale,
+		fitText(body, item.Detail, right-left), theme.NotifyBodyForeground)
 	if timeText != "" {
-		drawLine(tiny, rightEdge-timeWidth, sourceTop, sourceLine, timeText, theme.MenuSecondaryForeground)
+		drawLine(tiny, right-timeWidth, titleTop, titleLine*scale, timeText, theme.MenuSecondaryForeground)
 	}
 }

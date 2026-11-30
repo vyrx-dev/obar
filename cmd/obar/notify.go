@@ -92,10 +92,6 @@ func notifyHistoryItems(entries []notify.HistoryEntry, now time.Time) (menu.Head
 	}
 	items := make([]menu.Item, 0, visible+1)
 	for _, entry := range entries[:visible] {
-		source := entry.AppName
-		if source == "" {
-			source = "notification"
-		}
 		title := entry.Summary
 		if title == "" {
 			title = "notification"
@@ -103,7 +99,6 @@ func notifyHistoryItems(entries []notify.HistoryEntry, now time.Time) (menu.Head
 		items = append(items, menu.Item{
 			ID:           "history:" + strconv.FormatUint(entry.ID, 10),
 			Notification: true,
-			Source:       source,
 			Label:        title,
 			Detail:       notifyHistoryBody(entry.Body),
 			Trailing:     notifyHistoryTime(entry.Time, now),

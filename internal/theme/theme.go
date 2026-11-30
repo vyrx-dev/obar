@@ -272,12 +272,13 @@ const (
 	NotifyTextBytes     int   = 1024
 	NotifyIconCacheSize int   = 8
 	// The notification history card reuses the row-list page: 460 px wide,
-	// 5 visible 42 px rows plus a 20 px "… N more" row, capped at 372 px.
+	// 5 visible 52 px two-line rows plus a 28 px "… N more" row, capped at
+	// 372 px.
 	NotifyHistoryWidth      int32 = 460
 	NotifyHistoryMaxHeight  int32 = 372
-	NotifyHistoryRowHeight  int32 = 42
+	NotifyHistoryRowHeight  int32 = 52
 	NotifyHistoryVisible    int   = 5
-	NotifyHistoryMoreHeight int32 = 20
+	NotifyHistoryMoreHeight int32 = 28
 	NotifyLowTimeout              = 3 * time.Second
 	NotifyDefaultTimeout          = 5 * time.Second
 	NotifyMinTimeout              = 100 * time.Millisecond

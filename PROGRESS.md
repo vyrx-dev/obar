@@ -361,7 +361,7 @@ or closes.
 Wiring: `cmd/obar/notify.go`, the wakeup/event/image cases, bar add/remove/scale
 updates, bar-edge placement and opacity in `cmd/obar/main.go`. CLI on the same
 socket as `--wall`/`--menu`/`--bar`: `--notify`/`list`, `dismiss-all`, `restore`
-(10-entry history, DND bypass), `history` (the 460x372 five-row card, also
+(10-entry history, DND bypass), `history` (the 460x372 card with five 52 px two-line rows, also
 `--menu notifications`) and `dnd [toggle|on|off]` (bare prints the state), one
 request in flight. Adds no Go dependency, no `layout.json` key and no module
 slot; suggested binds are `Mod+N`, `Mod+Shift+N` and `Mod+Ctrl+N`, not set by

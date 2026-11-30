@@ -195,13 +195,12 @@ type Item struct {
 	// switch on the right. ActionID is the switch action.
 	TitleRow    bool
 	PanelHeight int32
-	// Notification draws a 42 px three-line history row: Source in the 11 px
-	// secondary tone, Label as the 12 px semibold title, Detail as the 11 px
-	// body and Trailing as the 10 px relative time. Critical adds the 2 px
-	// danger accent at the row's left edge. Static rows carry the "… N more"
-	// and empty-state text.
+	// Notification draws a 52 px two-line history row: Label as the 13 px
+	// semibold title with Trailing as the 10 px relative time on that line,
+	// and Detail as the 12 px body. Critical adds the 2 px danger accent at
+	// the row's left edge. Static rows carry the "… N more" and empty-state
+	// text.
 	Notification bool
-	Source       string
 	Critical     bool
 	// Split draws two equal square #202020 device boxes side by side, output on
 	// the left and input on the right, each with a small label, a device row
@@ -2501,7 +2500,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 		if item.Notification {
 			hovered := index == state.hover && !item.Static
-			m.drawNotificationRow(canvas, item, hovered, card, top, rowHeight, contentX, contentW, rightEdge, scale, withContent, fillRow)
+			m.drawNotificationRow(canvas, item, hovered, card, top, rowHeight, scale, withContent, fillRow)
 			return
 		}
 

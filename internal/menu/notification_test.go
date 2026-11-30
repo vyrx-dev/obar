@@ -19,7 +19,6 @@ func TestNotificationHistoryRowHeightAndAccent(t *testing.T) {
 		ID:           "history:1",
 		Notification: true,
 		Critical:     true,
-		Source:       "KDE Connect",
 		Label:        "Pairing request",
 		Detail:       "Accept or reject",
 		Trailing:     "2m",
@@ -42,7 +41,7 @@ func TestNotificationHistoryRowHeightAndAccent(t *testing.T) {
 	if red == 0 {
 		t.Fatal("critical history row has no left accent")
 	}
-	if !paintedIn(canvas, theme.MenuTextIndent, theme.NotifyHistoryWidth-theme.MenuTextIndent, 2, 40) {
+	if !paintedIn(canvas, 14, theme.NotifyHistoryWidth-14, 2, 50) {
 		t.Fatal("history row drew no text")
 	}
 }

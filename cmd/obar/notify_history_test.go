@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/vyrx-dev/obar/internal/notify"
+	"github.com/vyrx-dev/obar/internal/theme"
 )
 
 func historyEntry(id uint64, app, summary string, urgency notify.Urgency, at time.Time) notify.HistoryEntry {
@@ -35,15 +36,15 @@ func TestNotificationHistoryItems(t *testing.T) {
 	if len(items) != 3 {
 		t.Fatalf("items = %d", len(items))
 	}
-	if items[0].ID != "history:3" || items[0].Source != "KDE Connect" ||
-		items[0].Label != "Pairing request" || items[0].Detail != "first body line" ||
-		items[0].Trailing != "now" || !items[0].Critical {
+	if items[0].ID != "history:3" || items[0].Label != "Pairing request" ||
+		items[0].Detail != "first body line" || items[0].Trailing != "now" ||
+		!items[0].Critical {
 		t.Fatalf("critical row = %+v", items[0])
 	}
 	if items[1].Trailing != "2m" || items[1].Critical {
 		t.Fatalf("normal row = %+v", items[1])
 	}
-	if items[2].Source != "notification" || items[2].Label != "notification" || items[2].Trailing != "2d" {
+	if items[2].Label != "notification" || items[2].Trailing != "2d" {
 		t.Fatalf("fallback row = %+v", items[2])
 	}
 	if id, ok := notifyHistoryEntryID(items[0].ID); !ok || id != 3 {
@@ -67,7 +68,7 @@ func TestNotificationHistoryFiveRowsAndMore(t *testing.T) {
 		}
 	}
 	more := items[5]
-	if !more.Static || more.Label != "… 3 more" || more.Height != 20 || more.Notification != true {
+	if !more.Static || more.Label != "… 3 more" || more.Height != theme.NotifyHistoryMoreHeight || more.Notification != true {
 		t.Fatalf("more row = %+v", more)
 	}
 }
