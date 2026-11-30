@@ -161,11 +161,11 @@ func TestDrawCapsuleTrackAndFill(t *testing.T) {
 	}
 	// A 6 px radius leaves the top edge straight by x=15. A full-pill radius
 	// (24) would still be transparent there, so this pins the minimal corner.
-	if _, _, _, a := pixel(buffer, theme.OSDWidth, 15, 1); a != 0xba {
-		t.Fatalf("capsule top edge alpha at 15,1 = %d, want 0xba", a)
+	if _, _, _, a := pixel(buffer, theme.OSDWidth, 15, 1); a != 0xff {
+		t.Fatalf("capsule top edge alpha at 15,1 = %d, want 0xff", a)
 	}
-	if _, _, _, a := pixel(buffer, theme.OSDWidth, 1, 24); a != 0xba {
-		t.Fatalf("capsule body alpha = %d, want 0xba", a)
+	if b, g, r, a := pixel(buffer, theme.OSDWidth, 1, 24); b != 0 || g != 0 || r != 0 || a != 0xff {
+		t.Fatalf("capsule body = %02x%02x%02x%02x, want opaque black 000000ff", b, g, r, a)
 	}
 	if b, g, r, a := pixel(buffer, theme.OSDWidth, 150, 23); b != 0x33 || g != 0x33 || r != 0x33 || a != 0xff {
 		t.Fatalf("track = %02x%02x%02x%02x, want 333333ff", b, g, r, a)
@@ -177,8 +177,8 @@ func TestDrawCapsuleTrackAndFill(t *testing.T) {
 	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 150, 25); b != 0x33 || g != 0x33 || r != 0x33 {
 		t.Fatalf("track bottom row = %02x%02x%02x, want 333333", b, g, r)
 	}
-	if _, _, _, a := pixel(buffer, theme.OSDWidth, 150, 21); a != 0xba {
-		t.Fatalf("pixel above track alpha = %d, want capsule 0xba", a)
+	if _, _, _, a := pixel(buffer, theme.OSDWidth, 150, 21); a != 0xff {
+		t.Fatalf("pixel above track alpha = %d, want capsule 0xff", a)
 	}
 
 	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 50, false)
@@ -217,8 +217,8 @@ func TestDrawScalesBuffer(t *testing.T) {
 	}
 	// The radius scales with the output: 12 physical px at 2x, so the top
 	// edge is straight by x=30. A full-pill radius would leave it transparent.
-	if _, _, _, a := pixel(buffer, width, 30, 2); a != 0xba {
-		t.Fatalf("2x capsule top edge alpha at 30,2 = %d, want 0xba", a)
+	if _, _, _, a := pixel(buffer, width, 30, 2); a != 0xff {
+		t.Fatalf("2x capsule top edge alpha at 30,2 = %d, want 0xff", a)
 	}
 	if b, g, r, a := pixel(buffer, width, 300, 48); b != 0xd0 || g != 0xd0 || r != 0xd0 || a != 0xff {
 		t.Fatalf("2x fill = %02x%02x%02x%02x, want d0d0d0ff", b, g, r, a)
