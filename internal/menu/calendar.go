@@ -32,11 +32,11 @@ type calendarDraw struct {
 	month time.Time
 }
 
-// OpenCalendar opens the clock calendar on the shared card. moduleLeft and
-// moduleWidth are the clock's hit box; month is normalised to its first day so
-// a later step can never skip a short month. onMonth runs with -1 or 1 when a
-// chevron is pressed; the caller updates the card with SetCalendarMonth.
-func (m *Menu) OpenCalendar(moduleLeft, moduleWidth int32, month time.Time, onMonth func(delta int)) error {
+// OpenCalendar opens the clock calendar on the shared card. month is normalised
+// to its first day so a later step can never skip a short month. onMonth runs
+// with -1 or 1 when a chevron is pressed; the caller updates the card with
+// SetCalendarMonth. The caller sets the clock's section anchor first.
+func (m *Menu) OpenCalendar(month time.Time, onMonth func(delta int)) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -48,7 +48,7 @@ func (m *Menu) OpenCalendar(moduleLeft, moduleWidth int32, month time.Time, onMo
 	m.calendar = &calendarState{month: calendarMonthStart(month), onMonth: onMonth}
 	m.wallpaper = nil
 	m.cardWidth = theme.CalendarMenuWidth
-	return m.openLocked(moduleLeft, moduleWidth, Header{}, nil)
+	return m.openLocked(Header{}, nil)
 }
 
 // SetCalendarMonth replaces the shown month without closing or re-sliding the

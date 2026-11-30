@@ -115,19 +115,14 @@ func TestCalendarCardGeometry(t *testing.T) {
 	if got, want := theme.CalendarMenuWidth, calendarGridColumns*theme.CalendarCellWidth+2*theme.MenuTextIndent; got != want {
 		t.Fatalf("calendar width = %d, want %d", got, want)
 	}
-	for _, test := range []struct {
-		position theme.BarPosition
-		height   int32
-	}{
-		{theme.BarBottom, theme.MenuBorderWidth + theme.MenuBarSideInset + calendarBaseHeight()},
-		{theme.BarTop, theme.MenuBorderWidth + theme.MenuBarSideInset - theme.MenuBorderWidth + calendarBaseHeight()},
-	} {
-		m := calendarTestMenu(t, test.position)
+	wantHeight := theme.MenuBorderWidth + theme.MenuBarSideInset + calendarBaseHeight()
+	for _, position := range []theme.BarPosition{theme.BarBottom, theme.BarTop} {
+		m := calendarTestMenu(t, position)
 		if m.cardWidth != theme.CalendarMenuWidth {
 			t.Fatalf("card width = %d, want %d", m.cardWidth, theme.CalendarMenuWidth)
 		}
-		if m.height != test.height {
-			t.Fatalf("%v card height = %d, want %d", test.position, m.height, test.height)
+		if m.height != wantHeight {
+			t.Fatalf("%v card height = %d, want %d", position, m.height, wantHeight)
 		}
 		if m.height != m.calendarCardHeightLocked() {
 			t.Fatalf("height path disagrees with the calendar height")
@@ -179,7 +174,7 @@ func TestOpenCalendarPreparesTheMonthCard(t *testing.T) {
 	calls := 0
 	onMonth := func(delta int) { calls++ }
 	month := time.Date(2026, time.August, 20, 0, 0, 0, 0, time.Local)
-	err := m.OpenCalendar(100, 50, month, onMonth)
+	err := m.OpenCalendar(month, onMonth)
 	if err == nil || err.Error() != "menu: output has no size" {
 		t.Fatalf("OpenCalendar error = %v, want the output-size failure after accepting an empty list", err)
 	}
@@ -264,7 +259,7 @@ func TestCalendarChevronsStepTheMonthAndSwallowDays(t *testing.T) {
 
 func TestOpenWithoutItemsStillRejects(t *testing.T) {
 	m := &Menu{}
-	if err := m.Open(0, 0, Header{}, nil); err == nil {
+	if err := m.Open(Header{}, nil); err == nil {
 		t.Fatal("a normal card opened with no items")
 	}
 }
@@ -380,10 +375,7 @@ func TestCalendarBarSideBandAndHeaderDivider(t *testing.T) {
 				t.Fatalf("header divider red = %#x, want %#x", got, theme.MenuDivider.R)
 			}
 
-			bandY := card.y + card.h - 1
-			if position == theme.BarTop {
-				bandY = card.y + 5
-			}
+			bandY := card.y + card.h - 6
 			if got := redAt(canvas, card.x+card.w/2, bandY); got != theme.MenuBackground.R {
 				t.Fatalf("bar-side band red = %#x, want %#x", got, theme.MenuBackground.R)
 			}
@@ -466,32 +458,36 @@ func TestCalendarChevronsDrawWithLargeAndFallbackFaces(t *testing.T) {
 }
 
 // TestCalendarSettlesOnTheBarEdge pins the calendar's attachment: the card is
-// drawn at the surface's bar-side edge with the shared 10 px band inside it, so
-// the compositor-placed surface edge and the card edge are the same line. The
-// band moves the first content pixel, never the card.
+// drawn at the surface's bar-side edge with the shared 10 px band inside it at
+// the bottom in both placements. The band never moves the first content pixel,
+// so a top bar and a bottom bar share the same 263 px card and content top.
 func TestCalendarSettlesOnTheBarEdge(t *testing.T) {
-	for _, test := range []struct {
-		name       string
-		position   theme.BarPosition
-		contentTop int32
-	}{
-		{"top bar", theme.BarTop, theme.MenuBarSideInset},
-		{"bottom bar", theme.BarBottom, theme.MenuBorderWidth},
-	} {
-		m := calendarTestMenu(t, test.position)
+	wantHeight := theme.MenuBorderWidth + theme.MenuBarSideInset + calendarBaseHeight()
+	for _, position := range []theme.BarPosition{theme.BarTop, theme.BarBottom} {
+		name := "bottom bar"
+		if position == theme.BarTop {
+			name = "top bar"
+		}
+		m := calendarTestMenu(t, position)
 		m.surfaceW, m.surfaceH = m.cardWidth, m.height
 		card := m.cardRectLocked()
-		if test.position == theme.BarTop && card.y != 0 {
-			t.Fatalf("%s card top = %d, want the bar-side surface edge 0", test.name, card.y)
+		if position == theme.BarTop && card.y != 0 {
+			t.Fatalf("%s card top = %d, want the bar-side surface edge 0", name, card.y)
 		}
-		if test.position == theme.BarBottom && card.y+card.h != m.surfaceH {
-			t.Fatalf("%s card bottom = %d, want the bar-side surface edge %d", test.name, card.y+card.h, m.surfaceH)
+		if position == theme.BarBottom && card.y+card.h != m.surfaceH {
+			t.Fatalf("%s card bottom = %d, want the bar-side surface edge %d", name, card.y+card.h, m.surfaceH)
 		}
-		if got := m.contentTopLocked(); got != test.contentTop {
-			t.Fatalf("%s content top = %d, want %d", test.name, got, test.contentTop)
+		if got := m.contentTopLocked(); got != theme.MenuBorderWidth {
+			t.Fatalf("%s content top = %d, want %d", name, got, theme.MenuBorderWidth)
+		}
+		if got := m.contentPadsLocked(); got != theme.MenuBarSideInset {
+			t.Fatalf("%s content pads = %d, want the shared %d px bottom band", name, got, theme.MenuBarSideInset)
+		}
+		if got := card.h; got != wantHeight {
+			t.Fatalf("%s card height = %d, want %d", name, got, wantHeight)
 		}
 		if got := card.h; got != m.calendarCardHeightLocked() {
-			t.Fatalf("%s card height = %d, want %d", test.name, got, m.calendarCardHeightLocked())
+			t.Fatalf("%s card height = %d, want %d", name, got, m.calendarCardHeightLocked())
 		}
 	}
 }

@@ -117,6 +117,53 @@ func TestRightClickOnEmptyBackgroundOpensTheEditor(t *testing.T) {
 	}
 }
 
+func TestLayoutEditorRightClickTogglesPerOutput(t *testing.T) {
+	open := map[string]bool{"eDP-1": false, "HDMI-A-1": false}
+	press := func(output string, empty bool) layoutEditorGesture {
+		gesture := layoutEditorGestureFor(wl.BtnRight, empty, open[output])
+		switch gesture {
+		case layoutEditorOpen:
+			open[output] = true
+		case layoutEditorClose:
+			open[output] = false
+		}
+		return gesture
+	}
+
+	if gesture := press("eDP-1", true); gesture != layoutEditorOpen {
+		t.Fatalf("first right-click = %v, want open", gesture)
+	}
+	if gesture := press("eDP-1", true); gesture != layoutEditorClose {
+		t.Fatalf("second right-click = %v, want close and no reopen", gesture)
+	}
+	if open["eDP-1"] {
+		t.Fatal("the editor reopened in the same toggle")
+	}
+	if gesture := press("eDP-1", true); gesture != layoutEditorOpen {
+		t.Fatalf("third right-click = %v, want a clean reopen", gesture)
+	}
+	if open["HDMI-A-1"] {
+		t.Fatal("toggling eDP-1 changed the other output")
+	}
+
+	// A right-click inside the card is not empty background, so the toggle is
+	// inert; the panel's own catcher keeps its existing close-on-right-click.
+	if gesture := press("eDP-1", false); gesture != layoutEditorInert || !open["eDP-1"] {
+		t.Fatalf("right-click inside the card = %v, want inert with the panel still open", gesture)
+	}
+	if gesture := press("HDMI-A-1", true); gesture != layoutEditorOpen {
+		t.Fatalf("HDMI right-click = %v, want its own open", gesture)
+	}
+	if !open["eDP-1"] || !open["HDMI-A-1"] {
+		t.Fatal("per-output open state did not survive")
+	}
+	for _, button := range []uint32{wl.BtnLeft, wl.BtnMiddle} {
+		if gesture := layoutEditorGestureFor(button, true, false); gesture != layoutEditorInert {
+			t.Fatalf("button %d = %v, want inert", button, gesture)
+		}
+	}
+}
+
 func TestLayoutDropsUnknownAndDuplicateRows(t *testing.T) {
 	modules := layoutModulesFromEntries([]menu.LayoutEntry{
 		{ID: "cpu", Enabled: true, Section: menu.LayoutLeft},

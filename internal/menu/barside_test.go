@@ -7,45 +7,39 @@ import (
 )
 
 // TestBarSideInsetKeepsTheContentOffTheBar pins the shared seam rule: every
-// card keeps a clear 10 px band between its bar-attached edge and its content,
-// a top bar loses the one pixel the attached edge redraws as card background,
-// and the card grows by exactly that band.
+// card keeps a clear 10 px band at the bottom of its content, and a top bar
+// does not mirror it. The card grows by exactly that band.
 func TestBarSideInsetKeepsTheContentOffTheBar(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		position theme.BarPosition
-		top      int32
-		bottom   int32
 	}{
-		{"bottom bar", theme.BarBottom, 0, theme.MenuBarSideInset},
-		{"top bar", theme.BarTop, theme.MenuBarSideInset - theme.MenuBorderWidth, 0},
+		{"bottom bar", theme.BarBottom},
+		{"top bar", theme.BarTop},
 	} {
 		m := slideTestMenu(t, test.position, 200, 160)
 		m.SetBarInset(theme.MenuBarSideInset)
 		m.height = m.clampedCardHeightLocked(m.header, m.items)
 		m.publishDrawStateLocked()
 
-		want := cardHeight(m.header, m.items) + test.top + test.bottom
+		want := cardHeight(m.header, m.items) + theme.MenuBarSideInset
 		if m.height != want {
 			t.Fatalf("%s card height = %d, want %d", test.name, m.height, want)
 		}
-		if got := m.contentPadsLocked(); got != test.top+test.bottom {
-			t.Fatalf("%s content pads = %d, want %d", test.name, got, test.top+test.bottom)
+		if got := m.contentPadsLocked(); got != theme.MenuBarSideInset {
+			t.Fatalf("%s content pads = %d, want %d", test.name, got, theme.MenuBarSideInset)
 		}
 
 		card := m.cardRectLocked()
 		content := card.y + m.contentTopLocked()
-		last := card.y + card.h - test.bottom - 1
+		last := card.y + card.h - theme.MenuBarSideInset - 1
 		if _, ok := m.itemAtLocked(10, content); !ok {
 			t.Fatalf("%s first content pixel = %d did not hit a row", test.name, content)
-		}
-		if _, ok := m.itemAtLocked(10, content-1); ok && test.top > 0 {
-			t.Fatalf("%s bar-side band at %d hit a row", test.name, content-1)
 		}
 		if _, ok := m.itemAtLocked(10, last); !ok {
 			t.Fatalf("%s last content pixel = %d did not hit a row", test.name, last)
 		}
-		if _, ok := m.itemAtLocked(10, last+1); ok && test.bottom > 0 {
+		if _, ok := m.itemAtLocked(10, last+1); ok {
 			t.Fatalf("%s bar-side band at %d hit a row", test.name, last+1)
 		}
 
@@ -53,9 +47,6 @@ func TestBarSideInsetKeepsTheContentOffTheBar(t *testing.T) {
 		m.hover = 0
 		canvas := drawSlideTest(m, 200, 160)
 		bandY := last + 1
-		if test.top > 0 {
-			bandY = content - 1
-		}
 		if got := redAt(canvas, 20, bandY); got == theme.MenuHoverBackground.R {
 			t.Fatalf("%s bar-side band painted a hover background", test.name)
 		}
@@ -95,10 +86,7 @@ func TestBarInsetOnlyInsetsTheContentNotTheCardEdge(t *testing.T) {
 				heights[inset] = m.height
 				contents[inset] = m.contentTopLocked()
 				if inset > 0 {
-					band := m.contentTopLocked()
-					if position == theme.BarBottom {
-						band = card.y + card.h - m.contentPadsLocked()
-					}
+					band := card.y + card.h - m.contentPadsLocked()
 					canvas := drawSlideTest(m, 200, m.height)
 					if got := alphaAt(canvas, 20, band); got != 0xff {
 						t.Fatalf("inset %d: band at %d alpha = %d, want the opaque card surface", inset, band, got)
@@ -108,18 +96,11 @@ func TestBarInsetOnlyInsetsTheContentNotTheCardEdge(t *testing.T) {
 					t.Fatalf("inset 0: content pads = %d, want 0", m.contentPadsLocked())
 				}
 			}
-			wantGrowth := theme.MenuBarSideInset
-			if position == theme.BarTop {
-				wantGrowth = theme.MenuBarSideInset - theme.MenuBorderWidth
+			if got := heights[theme.MenuBarSideInset] - heights[0]; got != theme.MenuBarSideInset {
+				t.Fatalf("inset grew the surface by %d, want %d", got, theme.MenuBarSideInset)
 			}
-			if got := heights[theme.MenuBarSideInset] - heights[0]; got != wantGrowth {
-				t.Fatalf("inset grew the surface by %d, want %d", got, wantGrowth)
-			}
-			if position == theme.BarTop && contents[0] == contents[theme.MenuBarSideInset] {
-				t.Fatalf("top content offset = %d for both insets, want the band to move it", contents[0])
-			}
-			if position == theme.BarBottom && contents[0] != contents[theme.MenuBarSideInset] {
-				t.Fatalf("bottom content offset moved with the band: %d vs %d",
+			if contents[0] != contents[theme.MenuBarSideInset] {
+				t.Fatalf("content offset moved with the band: %d vs %d",
 					contents[0], contents[theme.MenuBarSideInset])
 			}
 		})
@@ -142,16 +123,15 @@ func TestCardsWithoutBarInsetKeepTheirOwnSpacing(t *testing.T) {
 }
 
 // TestCompactCardsKeepTheBarSideBand covers the password prompt and the
-// confirmation: both end flush on the bar-attached edge and the shared band
-// follows, so their heights grow with the card.
+// confirmation: both end flush on the bar-attached edge and the shared bottom
+// band follows, so their heights grow with the card on both placements.
 func TestCompactCardsKeepTheBarSideBand(t *testing.T) {
 	for _, position := range []theme.BarPosition{theme.BarBottom, theme.BarTop} {
 		name := "bottom bar"
-		pad := theme.MenuBarSideInset
 		if position == theme.BarTop {
 			name = "top bar"
-			pad = theme.MenuBarSideInset - theme.MenuBorderWidth
 		}
+		pad := theme.MenuBarSideInset
 		m := slideTestMenu(t, position, 200, 160)
 		m.SetBarInset(theme.MenuBarSideInset)
 		if got, want := m.promptCardHeight(false), promptCardBaseHeight(false)+pad; got != want {
@@ -163,8 +143,8 @@ func TestCompactCardsKeepTheBarSideBand(t *testing.T) {
 	}
 }
 
-// TestHeaderSwitchFollowsTheBarSideBand proves the header's hit box moves with
-// the content when the card hangs below a top bar.
+// TestHeaderSwitchFollowsTheBarSideBand proves the header's hit box follows
+// the content in both placements, with the shared band at the bottom.
 func TestHeaderSwitchFollowsTheBarSideBand(t *testing.T) {
 	for _, position := range []theme.BarPosition{theme.BarBottom, theme.BarTop} {
 		name := "bottom bar"

@@ -127,7 +127,7 @@ func volumeWidth(page volumePage) int32 {
 	return theme.VolumePickerWidth
 }
 
-func (c volumeCard) build(page volumePage, position theme.BarPosition, scale int32, faces *render.FaceSet) (menu.Header, []menu.Item) {
+func (c volumeCard) build(page volumePage, _ theme.BarPosition, scale int32, faces *render.FaceSet) (menu.Header, []menu.Item) {
 	percent, muted, ok := c.audio.Snapshot()
 	sourcePercent, sourceMuted, sourceOK := c.audio.SourceSnapshot()
 	devices := c.audio.DeviceSnapshot()
@@ -142,11 +142,11 @@ func (c volumeCard) build(page volumePage, position theme.BarPosition, scale int
 		return menu.Header{}, volumePickerRows(devices.Inputs, faces, "no input devices", "input")
 	default:
 		// No title: the speaker and microphone rows identify the card.
-		return menu.Header{}, volumeMainRows(devices, c.audio.StreamSnapshot(), position, scale, faces, output, input)
+		return menu.Header{}, volumeMainRows(devices, c.audio.StreamSnapshot(), scale, faces, output, input)
 	}
 }
 
-func volumeMainRows(devices audio.Devices, streams audio.StreamList, position theme.BarPosition, scale int32, faces *render.FaceSet, output, input volumeLevel) []menu.Item {
+func volumeMainRows(devices audio.Devices, streams audio.StreamList, scale int32, faces *render.FaceSet, output, input volumeLevel) []menu.Item {
 	if !devices.OK {
 		label := "audio unavailable"
 		if !devices.Attempted {
@@ -162,10 +162,10 @@ func volumeMainRows(devices audio.Devices, streams audio.StreamList, position th
 	outputDevice := currentDevice(devices.Outputs)
 	inputDevice := currentDevice(devices.Inputs)
 	// Two square device boxes side by side, the app box full width under them
-	// with an 8 px gap. The bar-attached side takes 10 px and the other three
-	// 8 px: a bottom bar keeps 8 px above the boxes and 10 px below the app
-	// box, a top bar mirrors that. Only the app rows scroll.
-	topInset, bottomGap := volumeInsets(position)
+	// with an 8 px gap. The content keeps 8 px at the top and the shared 10 px
+	// band at the bottom in both placements, so a top bar does not mirror the
+	// boxes. Only the app rows scroll.
+	topInset, bottomGap := volumeInsets()
 	items := []menu.Item{pinned(spacer("page:gap:top", topInset))}
 	items = append(items,
 		pinned(menu.Item{
@@ -183,17 +183,12 @@ func volumeMainRows(devices audio.Devices, streams audio.StreamList, position th
 	return items
 }
 
-// volumeInsets returns the top spacer and bottom gap for one bar edge. Only
-// the first item can lose a pixel to the card's 1 px border: a screen-facing
-// top keeps 7 px after the border and a bar-attached top loses an erased
-// border from its 10 px. The bottom edge already includes its border in the
-// gap, so it keeps the full value. All three small sides therefore sit 8 px
-// from the card's outer edge and the attached side keeps 10 px in both
-// placements.
-func volumeInsets(position theme.BarPosition) (top, bottom int32) {
-	if position == theme.BarTop {
-		return theme.MenuBarSideInset - theme.MenuBorderWidth, theme.MenuScreenSideInset
-	}
+// volumeInsets returns the top spacer and bottom gap shared by both bar edges.
+// The first item loses a pixel to the card's 1 px border, so an 8 px screen
+// band is a 7 px spacer, and the bottom gap already includes its edge. The card
+// keeps 8 px above the boxes and the shared 10 px band under the app box in
+// both placements, so a top bar does not mirror it.
+func volumeInsets() (top, bottom int32) {
 	return theme.MenuScreenSideInset - theme.MenuBorderWidth, theme.MenuBarSideInset
 }
 

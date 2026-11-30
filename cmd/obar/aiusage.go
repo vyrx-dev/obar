@@ -116,26 +116,23 @@ type aiCard struct {
 
 // aiCardView is the immutable input the row builders need, so the card can be
 // tested with synthetic reports and without a live CLI. order freezes the panel
-// sequence for one open; an empty order computes the initial one. barSide picks
-// which card edge carries the bar-attached band.
+// sequence for one open; an empty order computes the initial one.
 type aiCardView struct {
 	report      aiusage.Report
 	now         time.Time
 	stale       bool
 	unavailable bool
 	spinning    bool
-	barSide     theme.BarPosition
 	order       []string
 }
 
-func (c *aiCard) view(now time.Time, order []string, spinning bool, barSide theme.BarPosition) aiCardView {
+func (c *aiCard) view(now time.Time, order []string, spinning bool) aiCardView {
 	return aiCardView{
 		report:      c.report,
 		now:         now,
 		stale:       c.stale,
 		unavailable: c.unavailable,
 		spinning:    spinning,
-		barSide:     barSide,
 		order:       order,
 	}
 }
@@ -148,13 +145,10 @@ func aiMenuItems(view aiCardView) (menu.Header, []menu.Item) {
 	if len(order) == 0 {
 		order = aiInitialOrder(view.report)
 	}
-	// The bar-attached edge takes the tighter 10 px band and the screen-facing
-	// edge 12 px. A bottom bar stands the card above it, so the band sits at the
-	// card bottom; a top bar hangs it below, so the bands mirror.
+	// The card keeps the shared 10 px band at the bottom in both placements, so
+	// a top bar does not mirror it: the boxes and footer stay at the top and
+	// the band sits under the footer.
 	topGap, bottomGap := aiScreenSideBand, aiBarSideBand
-	if view.barSide == theme.BarTop {
-		topGap, bottomGap = aiBarSideBand, aiScreenSideBand
-	}
 	ready := aiOrderedEntries(view.report, order)
 	items := []menu.Item{spacer(aiTopGapID, topGap)}
 	if len(ready) == 0 {

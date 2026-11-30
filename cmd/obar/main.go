@@ -776,6 +776,18 @@ func main() {
 			m.Close()
 		}
 	}
+	// closeLayoutMenuOn closes the editor open on one output. It is the toggle's
+	// close half: the same call cancels a held drag through Menu.Close.
+	closeLayoutMenuOn := func(b *bar.Bar) {
+		m := layoutMenus[b]
+		if m == nil || !m.IsOpen() {
+			return
+		}
+		m.Close()
+		if layoutMenu == m {
+			layoutMenu = nil
+		}
+	}
 	// forward-declared so the picker opener and the shared close path can refer
 	// to each other without moving either above the menu maps.
 	var closeMenus func()
@@ -814,7 +826,7 @@ func main() {
 	}
 	// openWallpaperMenu opens one picker on the clicked output, resolves the
 	// scan lazily and keeps the bar up when the directory or a preview fails.
-	openWallpaperMenu := func(b *bar.Bar, x int32) {
+	openWallpaperMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
 			return
 		}
@@ -833,7 +845,6 @@ func main() {
 					}
 				})
 			m.SetMaxHeight(theme.MenuMaxCardHeight)
-			m.SetCentered(true)
 			wallpaperMenus[b] = m
 		}
 		onApply := func(path string) {
@@ -861,7 +872,7 @@ func main() {
 			}
 		}
 		if len(wallpaperRoots) == 0 {
-			err := m.OpenWallpaperPicker(x, 0, nil, "wallpaper directory missing", false, randomWallpaperIndex, onApply, onVisible)
+			err := m.OpenWallpaperPicker(nil, "wallpaper directory missing", false, randomWallpaperIndex, onApply, onVisible)
 			if err != nil {
 				log.Printf("obar: wallpaper picker: %v", err)
 				m.Close()
@@ -874,7 +885,7 @@ func main() {
 			wallpaperPickerOpen.Store(true)
 			return
 		}
-		err := m.OpenWallpaperPicker(x, 0, nil, "no wallpapers found", true, randomWallpaperIndex, onApply, onVisible)
+		err := m.OpenWallpaperPicker(nil, "no wallpapers found", true, randomWallpaperIndex, onApply, onVisible)
 		if err != nil {
 			log.Printf("obar: wallpaper picker: %v", err)
 			m.Close()
@@ -1036,7 +1047,7 @@ func main() {
 	settleLayout := func(entries []menu.LayoutEntry) {
 		sendLatestLayout(layoutChanges, layoutChange{entries: entries})
 	}
-	openLayoutMenu := func(b *bar.Bar, x int32) {
+	openLayoutMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
 			return
 		}
@@ -1056,7 +1067,7 @@ func main() {
 			layoutMenus[b] = m
 		}
 		entries := layoutEntriesFromModules(layoutModules)
-		if err := m.OpenLayoutPanel(x, 0, entries, settleLayout); err != nil {
+		if err := m.OpenLayoutPanel(entries, settleLayout); err != nil {
 			log.Printf("obar: layout editor: %v", err)
 			m.Close()
 			return
@@ -1182,8 +1193,8 @@ func main() {
 			wifiMenus[b] = m
 		}
 		header, items := wifiMenuItems(wifiSnapshot)
-		left, width := b.WiFiPopupAnchor()
-		if err := m.Open(left, width, header, items); err != nil {
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleWiFi))
+		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: wifi menu: %v", err)
 			m.Close()
 			return
@@ -1329,8 +1340,8 @@ func main() {
 		bluetoothSnapshot = bluetoothClient.Snapshot()
 		bluetoothShowUnnamed = false
 		header, items := bluetoothMenuItems(bluetoothSnapshot, bluetoothPending, bluetoothError, bluetoothShowUnnamed)
-		left, width := b.BluetoothPopupAnchor()
-		if err := m.Open(left, width, header, items); err != nil {
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleBluetooth))
+		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: bluetooth menu: %v", err)
 			m.Close()
 			return
@@ -1407,8 +1418,8 @@ func main() {
 		prepareVolumeOpen(m, volumePage)
 		m.ResetScroll()
 		header, items := volume.build(volumePage, b.Placement().Position, b.Scale(), b.Faces())
-		left, width := b.VolumePopupAnchor()
-		if err := m.Open(left, width, header, items); err != nil {
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleVolume))
+		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: volume menu: %v", err)
 			m.Close()
 			return
@@ -1589,7 +1600,6 @@ func main() {
 					}
 				})
 			m.SetWidth(theme.MediaMenuWidth)
-			m.SetCentered(true)
 			m.SetBackground(theme.BarBackground)
 			m.SetSeekHandler(handleMediaSeek)
 			mediaMenus[b] = m
@@ -1599,8 +1609,8 @@ func main() {
 		mediaPositionState = mediaPosition{length: track.Length, playing: track.Playing}
 		requestMediaArt(track, b.Scale())
 		header, items := media.build(mediaPositionState, b.Placement().Position, mediaArt, time.Now())
-		left, width := b.MediaPopupAnchor()
-		if err := m.Open(left, width, header, items); err != nil {
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleMedia))
+		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: media menu: %v", err)
 			m.Close()
 			return
@@ -1636,8 +1646,8 @@ func main() {
 			calendarMonth = calendarMonth.AddDate(0, delta, 0)
 			m.SetCalendarMonth(calendarMonth)
 		}
-		left, width := b.ClockPopupAnchor()
-		if err := m.OpenCalendar(left, width, calendarMonth, onMonth); err != nil {
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleClock))
+		if err := m.OpenCalendar(calendarMonth, onMonth); err != nil {
 			log.Printf("obar: clock calendar: %v", err)
 			m.Close()
 			return
@@ -1664,8 +1674,7 @@ func main() {
 		if aiMenu == nil || !aiMenu.IsOpen() || aiMenuBar == nil {
 			return
 		}
-		header, items := aiMenuItems(ai.view(time.Now(), aiPanelOrder, aiUsageInFlight,
-			aiMenuBar.Placement().Position))
+		header, items := aiMenuItems(ai.view(time.Now(), aiPanelOrder, aiUsageInFlight))
 		aiMenu.SetItems(header, items)
 	}
 	// requestAIUsage runs one usage read at a time off the dispatch path. The
@@ -1723,10 +1732,9 @@ func main() {
 		// Freeze the panel order for this open: the automatic account first,
 		// then the remaining ready accounts in report order.
 		aiPanelOrder = aiInitialOrder(ai.report)
-		header, items := aiMenuItems(ai.view(time.Now(), aiPanelOrder, aiUsageInFlight,
-			b.Placement().Position))
-		left, width := b.AIPopupAnchor()
-		if err := m.Open(left, width, header, items); err != nil {
+		header, items := aiMenuItems(ai.view(time.Now(), aiPanelOrder, aiUsageInFlight))
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleAI))
+		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: ai menu: %v", err)
 			m.Close()
 			return
@@ -1986,8 +1994,8 @@ func main() {
 				Current: name == currentProfile,
 			}
 		}
-		left, width := b.BatteryPopupAnchor()
-		if err := m.Open(left, width, menu.Header{}, items); err != nil {
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleBattery))
+		if err := m.Open(menu.Header{}, items); err != nil {
 			log.Printf("obar: power menu: %v", err)
 			m.Close()
 			return
@@ -2752,8 +2760,8 @@ func main() {
 				m.SetBarInset(theme.MenuBarSideInset)
 				trayMenus[result.bar] = m
 			}
-			left, width := result.bar.TrayPopupAnchor(result.target)
-			if err := m.Open(left, width, menu.Header{}, items); err != nil {
+			m.SetAnchor(moduleCardAnchor(result.bar, bar.ModuleTray))
+			if err := m.Open(menu.Header{}, items); err != nil {
 				log.Printf("obar: tray menu: %v", err)
 				m.Close()
 				result.session.Close()
@@ -2989,15 +2997,21 @@ func main() {
 						handleCalendarClick(event.bar)
 					}
 				default:
-					if layoutEditorPress(event.button, event.bar.DragAllowed(event.x, event.y)) {
-						openLayoutMenu(event.bar, event.x)
+					open := layoutMenus[event.bar] != nil && layoutMenus[event.bar].IsOpen()
+					switch layoutEditorGestureFor(event.button,
+						event.bar.DragAllowed(event.x, event.y), open) {
+					case layoutEditorClose:
+						closeLayoutMenuOn(event.bar)
+						continue
+					case layoutEditorOpen:
+						openLayoutMenu(event.bar)
 						continue
 					}
 					if wallpaperPickerPress(event.button, event.bar.DragAllowed(event.x, event.y)) {
 						if wallpaperMenu != nil && wallpaperMenuBar == event.bar && wallpaperMenu.IsOpen() {
 							closeWallpaperMenu()
 						} else {
-							openWallpaperMenu(event.bar, event.x)
+							openWallpaperMenu(event.bar)
 						}
 						continue
 					}
@@ -3143,12 +3157,7 @@ func main() {
 			if wallpaperMenu != nil && wallpaperMenu.IsOpen() && wallpaperMenuBar == b {
 				continue
 			}
-			info := b.Output().Snapshot()
-			x := info.Width / 2
-			if b.Scale() > 0 {
-				x = info.Width / b.Scale() / 2
-			}
-			openWallpaperMenu(b, x)
+			openWallpaperMenu(b)
 		case event := <-client.OutputEvents():
 			switch event.Kind {
 			case wl.OutputReady:

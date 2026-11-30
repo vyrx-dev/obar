@@ -71,6 +71,34 @@ func TestLayoutFromModulesSkipsDisabledRows(t *testing.T) {
 	}
 }
 
+func TestSectionOfFollowsTheCurrentLayout(t *testing.T) {
+	b := newLayoutBar(t)
+	if got := b.SectionOf(ModuleWorkspaces); got != settings.SectionLeft {
+		t.Fatalf("default workspaces section = %q, want left", got)
+	}
+	if got := b.SectionOf(ModuleMedia); got != settings.SectionCenter {
+		t.Fatalf("default media section = %q, want center", got)
+	}
+	if got := b.SectionOf(ModuleWiFi); got != settings.SectionRight {
+		t.Fatalf("default Wi-Fi section = %q, want right", got)
+	}
+
+	b.SetLayout(Layout{
+		Left:   []ModuleID{ModuleWiFi},
+		Center: []ModuleID{ModuleAI},
+		Right:  []ModuleID{ModuleClock},
+	})
+	if got := b.SectionOf(ModuleWiFi); got != settings.SectionLeft {
+		t.Fatalf("moved Wi-Fi section = %q, want left", got)
+	}
+	if got := b.SectionOf(ModuleAI); got != settings.SectionCenter {
+		t.Fatalf("moved AI section = %q, want center", got)
+	}
+	if got := b.SectionOf(ModuleBattery); got != settings.SectionRight {
+		t.Fatalf("undrawn module fallback = %q, want right", got)
+	}
+}
+
 func TestExplicitDefaultLayoutMatchesTheBuiltIn(t *testing.T) {
 	builtIn := newLayoutBar(t)
 	drawLayoutBar(t, builtIn)
