@@ -175,3 +175,10 @@ asks.
 - Menu memory gate: the first card open pays a one-time retained buffer floor. The 2026-11-09 check (baseline VmRSS 23,608 kB, 22,288 kB after 10 Wi-Fi + battery open/close cycles, RssAnon +24 kB, RssShmem 2,192 → 848 kB) found no leak. Any menu change must re-measure it and must leave no timer, connection or buffer while the card is closed.
 - eDP is live again (eDP-1 1920x1080, checked with the 2026-11-18 Wi-Fi card); the older icon-label and Bluetooth screenshots are HDMI-A-1 only because eDP was disabled then.
 - Current test bar: bottom edge, plain `./obar` after the margin fix, volume 85 % unmuted; Waybar is not running. A top check is `./obar -position top`; `-margin N` still moves the bar in by N px for any other reserved strip (it was 30 for Noctalia, which is removed).
+
+## Later / only if asked
+
+- [ ] Compositors without xray: keep 1.0; a client-side wallpaper-snapshot
+  backdrop is out of scope unless the owner asks, because it is heavy and
+  duplicates the compositor. xray is niri 26.04/Hyprland only; stock
+  Sway/labwc/river have no blur and KWin has blur but no xray.

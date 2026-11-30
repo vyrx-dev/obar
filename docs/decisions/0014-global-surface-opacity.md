@@ -114,6 +114,16 @@ fallback because those compositors cannot show only the blurred wallpaper.
 Because the default is 1.0, a machine with no rule looks exactly as before until
 someone double-clicks it.
 
+### Compatibility
+
+Wallpaper-only blur (`xray`) is available on **niri 26.04 and Hyprland only**.
+Stock **Sway, labwc and river have no blur**, and **KWin has blur but no xray**.
+obar cannot emulate xray client-side: the client only controls its own alpha, and
+the compositor decides what that alpha composites over. On those compositors the
+honest fallback is to stay at **1.0 opaque**; 0.85 would show sharp windows
+behind the bar, cards, picker and OSD. No wallpaper-snapshot or backdrop hack is
+implemented, and none is planned unless the owner asks.
+
 ## Evidence
 
 - `go test ./...` and `go test -race -count=1 ./...` pass. New tests cover the
