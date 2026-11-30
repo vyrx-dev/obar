@@ -1,9 +1,12 @@
 # 0002. Module layout editor
 
-> Status (2026-11-28): historical design, not implemented. Current facts live in
-> `AGENTS.md`: 15 modules once GitHub lands, `#121212` cards that are square with
-> a 10 px bar-side band, and the Phase 14 text toggle (`settings.textModules`)
-> exists. The `MenuBackground #202125`, planned `#181818`, 22 px rows, 13 modules
+> Status (2026-11-30): implemented as Phase 13 and live. The panel always opens
+> centred and right-click toggles it; the 2026-11-30 anchor work added the
+> flush monitor edge and the full-third drag highlight. Current visual facts live
+> in `AGENTS.md`: 15 modules once GitHub lands, `#121212` cards that are square
+> with a 10 px bar-side band, and the Phase 14 text toggle
+> (`settings.textModules`) exists. The `MenuBackground #202125`, planned
+> `#181818`, 22 px rows, 13 modules
 > and "before Phase 14" values below are the 2026-11-09 plan and are kept as
 > history.
 
@@ -68,9 +71,10 @@ the feel of the gesture.
 3. Left-click a checkbox to toggle a module. The bar repaints immediately and
    the change is written to disk.
 4. Press and hold a row's label (not its checkbox) for 200 ms, or move 4 px
-   while holding, to start a rearrange. All three columns highlight as drop
-   targets, the hovered column brightens, and a 2 px insertion marker appears
-   between the rows where the drop would land.
+   while holding, to start a rearrange. The target column fills `#333333`
+   across its full third of the panel edge-to-edge and the full list height
+   from the divider down to the bar-side band, and a 2 px insertion marker
+   appears between the rows where the drop would land.
 5. Release over a column to drop. The module takes that section and insertion
    index; both affected columns renumber. Release outside all three columns, or
    press Escape, cancels and restores the original position.
@@ -92,13 +96,16 @@ Geometry is fixed, like the existing menu:
 - 22 px rows, 18 px column header, 8 px card padding top and bottom;
 - the default 13 modules put at most 11 rows in the right column: about 276 px
   tall, which fits every output the project targets;
-- the same 8 px screen clamping as the existing menu; the card is anchored to
-  the click X and clamped at the output edges.
+- the panel is always centred on the output, `(W - cardWidth) / 2`, clamped to
+  x >= 0 on a narrow output; the click only selects the output.
 
-The card's left edge starts at the click X and is shifted left if it would cross
-the output's right margin, the same rule the existing menu uses. On a bottom bar
-it opens above the bar; on a top bar it opens below it, honouring `-margin`
-exactly as the battery card does.
+Module cards anchor by their layout section (left and right flush to the actual
+monitor edge, centre at the output centre), but the editor has no module and
+stays centred wherever it is opened. A right-click on empty bar background toggles the
+panel for that output: open when closed, close when open, never both in one
+event. A right-click inside the card keeps its existing close behaviour. On a
+bottom bar it opens above the bar; on a top bar it opens below it, honouring
+`-margin` exactly as the battery card does.
 
 Rows are drawn with the Phase 10 menu palette in `AGENTS.md` (visual spec,
 "Menu card"), so the editor matches every other card and adds no colours of its

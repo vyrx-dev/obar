@@ -617,6 +617,24 @@ func (b *Bar) currentLayout() Layout {
 	return defaultBarLayout
 }
 
+// SectionOf returns the layout section a module is drawn in, so a card opened
+// from it can anchor by that section. A module the current layout does not draw
+// falls back to the right section.
+func (b *Bar) SectionOf(id ModuleID) settings.Section {
+	layout := b.currentLayout()
+	for _, candidate := range layout.Left {
+		if candidate == id {
+			return settings.SectionLeft
+		}
+	}
+	for _, candidate := range layout.Center {
+		if candidate == id {
+			return settings.SectionCenter
+		}
+	}
+	return settings.SectionRight
+}
+
 // SetTextModules replaces this bar's icon/text state with an immutable copy of
 // ids. Unknown ids are ignored, so a stale file cannot invent a text module.
 func (b *Bar) SetTextModules(ids []string) {
@@ -717,21 +735,6 @@ func (b *Bar) TrayItemAt(x, y int32) (tray.Target, bool) {
 	return tray.Target{}, false
 }
 
-// TrayPopupAnchor is a tray icon's logical hit box. A card opened from that
-// icon aligns to it and morphs out of it.
-func (b *Bar) TrayPopupAnchor(target tray.Target) (left, width int32) {
-	hits := b.trayHits.Load()
-	if hits == nil {
-		return 0, 0
-	}
-	for _, hit := range *hits {
-		if hit.Target.Service == target.Service && hit.Target.Path == target.Path {
-			return hit.Left / b.scale, (hit.Right - hit.Left) / b.scale
-		}
-	}
-	return 0, 0
-}
-
 // TrayContains reports whether a logical surface coordinate is inside the tray
 // group, including the gaps between icons and the padding. The bar uses it to
 // route a middle press to the mode toggle and to track drawer hover; item
@@ -754,53 +757,6 @@ func containsBox(packed int64, x, y, scale int32) bool {
 	x, y = x*scale, y*scale
 	return x >= left && x < right &&
 		y >= 0 && y < theme.BarHeight*scale
-}
-
-// BatteryPopupAnchor is the battery module's logical hit box; the menu uses it
-// both to align the card and as the rect it morphs out of.
-func (b *Bar) BatteryPopupAnchor() (left, width int32) {
-	return b.popupAnchorBox(b.box(ModuleBattery).Load())
-}
-
-// WiFiPopupAnchor is the Wi-Fi module's logical hit box.
-func (b *Bar) WiFiPopupAnchor() (left, width int32) {
-	return b.popupAnchorBox(b.box(ModuleWiFi).Load())
-}
-
-// BluetoothPopupAnchor is the Bluetooth module's logical hit box.
-func (b *Bar) BluetoothPopupAnchor() (left, width int32) {
-	return b.popupAnchorBox(b.box(ModuleBluetooth).Load())
-}
-
-// AIPopupAnchor is the AI usage module's logical hit box.
-func (b *Bar) AIPopupAnchor() (left, width int32) {
-	return b.popupAnchorBox(b.box(ModuleAI).Load())
-}
-
-// VolumePopupAnchor is the volume module's logical hit box; the slider card
-// aligns to it and morphs out of it.
-func (b *Bar) VolumePopupAnchor() (left, width int32) {
-	return b.popupAnchorBox(b.box(ModuleVolume).Load())
-}
-
-// MediaPopupAnchor is the media label's logical hit box; the media card aligns
-// to it and morphs out of it.
-func (b *Bar) MediaPopupAnchor() (left, width int32) {
-	return b.popupAnchorBox(b.box(ModuleMedia).Load())
-}
-
-// ClockPopupAnchor is the clock's logical hit box; the calendar card aligns to
-// it and morphs out of it.
-func (b *Bar) ClockPopupAnchor() (left, width int32) {
-	return b.popupAnchorBox(b.box(ModuleClock).Load())
-}
-
-func (b *Bar) popupAnchorBox(packed int64) (left, width int32) {
-	boxLeft, boxRight := unpackBox(packed)
-	if boxRight <= boxLeft {
-		return 0, 0
-	}
-	return boxLeft / b.scale, (boxRight - boxLeft) / b.scale
 }
 
 // drawTray paints the normal icon row or the drawer chevron plus its

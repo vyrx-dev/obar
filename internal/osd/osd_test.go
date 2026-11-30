@@ -117,7 +117,7 @@ func TestCoalesceDelayIsOneFrame(t *testing.T) {
 	}
 }
 
-func TestOriginFollowsBarEdgeAndMargin(t *testing.T) {
+func TestOriginAlwaysUsesTheBottomEdge(t *testing.T) {
 	bottom := theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 0}
 	x, y := Origin(1920, 1080, bottom)
 	if x != 840 || y != 1080-28-16-48 {
@@ -126,8 +126,12 @@ func TestOriginFollowsBarEdgeAndMargin(t *testing.T) {
 
 	top := theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 30}
 	x, y = Origin(1920, 1080, top)
-	if x != 840 || y != 28+30+16 {
-		t.Fatalf("top origin = (%d, %d), want (840, %d)", x, y, 28+30+16)
+	if x != 840 || y != 1080-16-48 {
+		t.Fatalf("top origin = (%d, %d), want (840, %d) at the bottom", x, y, 1080-16-48)
+	}
+	noMargin := theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 0}
+	if _, y = Origin(1920, 1080, noMargin); y != 1080-16-48 {
+		t.Fatalf("top margin changed y = %d, want %d", y, 1080-16-48)
 	}
 
 	bottomMargin := theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 30}

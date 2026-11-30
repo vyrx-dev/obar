@@ -143,8 +143,10 @@ func (g *Group) HideIfCurrent(sequence uint64) {
 	g.Hide()
 }
 
-// SetPlacement recreates the capsules at the new bar edge. A hidden OSD stays
-// hidden; a visible one is redrawn at the new edge with its current value.
+// SetPlacement recreates the capsules for the new bar edge. The capsule stays at
+// the bottom of the output in both cases, but a bottom bar and a top bar place
+// it at different heights. A hidden OSD stays hidden; a visible one is redrawn
+// with its current value.
 func (g *Group) SetPlacement(placement theme.BarPlacement) {
 	if g.closed || placement == g.placement {
 		return

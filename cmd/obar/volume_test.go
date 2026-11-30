@@ -172,14 +172,12 @@ func TestVolumeMainPageGroupsTheDeviceAndAppBoxes(t *testing.T) {
 	}
 }
 
-func TestVolumeContentInsetFollowsTheBarSide(t *testing.T) {
-	// The bar-attached side takes 10 px and the other three 8 px: a bottom bar
-	// starts the device boxes 8 px below the screen-facing top and leaves 10 px
-	// under the app box; a top bar mirrors that. The sides keep the same 8 px
-	// either way. Only the first item can lose a pixel to the 1 px border: a
-	// screen-facing top keeps 7 px after it, and a bar-attached top loses an
-	// erased border from its 10 px. The bottom edge already includes its border
-	// in the gap.
+func TestVolumeContentInsetKeepsTheBottomBand(t *testing.T) {
+	// The card keeps 8 px above the device boxes and the shared 10 px band
+	// under the app box in both placements, so a top bar does not mirror it.
+	// Only the first item can lose a pixel to the 1 px border, so a 7 px spacer
+	// plus that border makes the outer 8 px; the bottom edge already includes
+	// its border in the gap.
 	card, _ := testCard()
 	border := theme.MenuBorderWidth
 	screen := theme.MenuScreenSideInset - border
@@ -192,7 +190,7 @@ func TestVolumeContentInsetFollowsTheBarSide(t *testing.T) {
 		outerBot int32
 	}{
 		{"bottom bar", theme.BarBottom, screen, theme.MenuBarSideInset, screen + border, theme.MenuBarSideInset},
-		{"top bar", theme.BarTop, theme.MenuBarSideInset - border, theme.MenuScreenSideInset, theme.MenuBarSideInset, theme.MenuScreenSideInset},
+		{"top bar", theme.BarTop, screen, theme.MenuBarSideInset, screen + border, theme.MenuBarSideInset},
 	} {
 		_, items := card.build(volumeMainPage, test.position, 1, nil)
 		pad := items[0]

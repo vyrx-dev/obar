@@ -32,10 +32,14 @@ Order:
    wallpaper shows and windows cannot bleed through. niri 26.04 and Hyprland
    work; stock Sway/labwc/river have no blur and KWin has no xray, so 1.0 stays
    the honest fallback there (SwayFX can blur).
-3. Section-based card anchoring (centre centered, left flush-left, right
-   flush-right, same 8-10 px insets, vertical attachment unchanged) plus an
-   always-centred layout editor panel; remove the old click-x anchoring code,
-   comments, tests and docs.
+3. Section-based card anchoring (centre centered, left and right flush to the
+   actual monitor edge at x=0 and x=W-cardW, vertical attachment unchanged) plus
+   an always-centred layout editor panel whose drag highlight fills the full
+   panel third; remove the old popup-anchor anchoring code, comments, tests and docs.
+   Implemented on `phase-10.15-card-anchors` (2026-11-30, PR #59); the
+   empty-background right-click toggles the editor open/closed per output. The
+   card bands are unified: the 10 px band stays at the bottom in both bar
+   placements and a top bar does not mirror it (the calendar stays 263 px).
 4. 11.5 GitHub notifications.
 5. Native in-shell notifications: one godbus daemon owning
    `org.freedesktop.Notifications` (~1.1-1.8k LOC, ~0.3-0.6 MB hidden,

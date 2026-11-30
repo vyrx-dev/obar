@@ -2,7 +2,7 @@ package bar
 
 import "testing"
 
-func TestWiFiBoxAndPopupAnchor(t *testing.T) {
+func TestWiFiBox(t *testing.T) {
 	b := &Bar{scale: 1}
 	b.box(ModuleWiFi).Store(packBox(1400, 1490))
 	if !b.WiFiContains(1400, 10) || !b.WiFiContains(1489, 27) {
@@ -11,18 +11,9 @@ func TestWiFiBoxAndPopupAnchor(t *testing.T) {
 	if b.WiFiContains(1399, 10) || b.WiFiContains(1490, 10) || b.WiFiContains(1400, 28) {
 		t.Fatal("Wi-Fi hit box contains a point outside it")
 	}
-	left, width := b.WiFiPopupAnchor()
-	if left != 1400 || width != 90 {
-		t.Fatalf("WiFiPopupAnchor() = (%d, %d), want (1400, 90)", left, width)
-	}
-
-	b.box(ModuleWiFi).Store(0)
-	if left, width := b.WiFiPopupAnchor(); left != 0 || width != 0 {
-		t.Fatalf("empty WiFiPopupAnchor() = (%d, %d), want (0, 0)", left, width)
-	}
 }
 
-func TestClockBoxAndPopupAnchor(t *testing.T) {
+func TestClockBox(t *testing.T) {
 	b := &Bar{scale: 1}
 	b.box(ModuleClock).Store(packBox(1640, 1694))
 	if !b.ClockContains(1640, 10) || !b.ClockContains(1693, 27) {
@@ -31,20 +22,11 @@ func TestClockBoxAndPopupAnchor(t *testing.T) {
 	if b.ClockContains(1639, 10) || b.ClockContains(1694, 10) || b.ClockContains(1640, 28) {
 		t.Fatal("clock hit box contains a point outside it")
 	}
-	left, width := b.ClockPopupAnchor()
-	if left != 1640 || width != 54 {
-		t.Fatalf("ClockPopupAnchor() = (%d, %d), want (1640, 54)", left, width)
-	}
 	if b.DragAllowed(1650, 10) {
 		t.Fatal("the clock starts a bar drag")
 	}
 	if !b.DragAllowed(1639, 10) {
 		t.Fatal("the gap left of the clock is no longer draggable")
-	}
-
-	b.box(ModuleClock).Store(0)
-	if left, width := b.ClockPopupAnchor(); left != 0 || width != 0 {
-		t.Fatalf("empty ClockPopupAnchor() = (%d, %d), want (0, 0)", left, width)
 	}
 }
 
