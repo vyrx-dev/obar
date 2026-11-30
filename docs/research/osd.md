@@ -256,6 +256,11 @@ so it adds no idle work. The existing niri event state is cheaper still and is
 the preferred source; the CLI query is the fallback when the state has no
 focused workspace.
 
+Shipped (2026-11-29): the OSD uses niri's focused output, then the last output
+the pointer entered, then the sole output, and draws nothing when several
+outputs have no answer. The all-outputs fallback and the one-shot
+`niri msg` query below are not implemented.
+
 ## 7. What this means for obar
 
 - The sample is a capsule with one track, not a card with text. Obar's visual

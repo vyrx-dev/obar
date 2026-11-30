@@ -21,9 +21,11 @@ edge belongs here.
   ink-gap fix (`cf8c54e`, no PR), the wallpaper picker (#53, merge `d1518be`), the
   `obar --wall` CLI (#54, merge `4e27384`), the margin fix (#56, merge `9a77086`)
   and the wallpaper startup warm (#55, merge `08121f9`).
-- `main` is `08121f9` (`git describe`: `0.4.0-22-g08121f9`); #51-#56 are all merged
-  and nothing is unmerged on `main`. The main worktree is on `phase-10.12-osd` and
-  carries untracked `.diag-*.png` files; leave them alone.
+- `main` now carries the OSD merge: PR #57 (`phase-10.12-osd`, head `131430b`) was
+  merged on 2026-11-30 at the owner's request, so the tree above `08121f9` is the
+  OSD plus this handoff. #51-#57 are all merged and nothing is unmerged on `main`;
+  the main worktree is on `main`. Untracked `.diag-*.png` files in the old worktree
+  were left alone.
 - The owner removed Noctalia and did not restart it. Do not re-add Noctalia as a
   dependency, fallback or live-check prerequisite anywhere. Its notification
   daemon is unowned now (nothing owns `org.freedesktop.Notifications`), which is
@@ -34,10 +36,10 @@ edge belongs here.
   sync, but they stay unscheduled (no `gcalcli`, and 10.10 stays closed as
   defaults kept).
 
-### `phase-10.12-osd` (PR #57, open, unmerged)
+### `phase-10.12-osd` (PR #57, merged 2026-11-30)
 
-- Branch head `131430b`, PR #57 "Add the brightness and volume OSD", open and
-  MERGEABLE. Commits: `060ee8d` add the OSD, `0211879` review nits, `88f9bf5`
+- Branch head `131430b`, PR #57 "Add the brightness and volume OSD", merged into
+  `main` on 2026-11-30. Commits: `060ee8d` add the OSD, `0211879` review nits, `88f9bf5`
   inner-edge placement, `335af30` in-place update plus r6, `8a8542b` shrink and
   immediate volume, `893fed9` opaque capsule, `131430b` auto-hide hardening and
   unified output resolution.
@@ -70,8 +72,8 @@ edge belongs here.
   `phase10.12-osd-muted.png` (older sample `osd-sample.png`). The diff audit is
   PASS after the low-severity fixes. The PR body still says 300×62 and 40 ms and
   is stale; code, docs and tests are 240×48 and 16 ms.
-- Next action is the owner's live check, then merge. A docs session must not touch
-  this branch.
+- The branch is merged and deleted; the OSD values above (240×48 opaque capsule,
+  131430b fixes) are the shipped ones.
 
 ### Decisions from the 2026-11-30 research
 
@@ -102,7 +104,7 @@ edge belongs here.
 
 ### Roadmap order
 
-1. Merge PR #57 (OSD) after the owner's live check.
+1. Merge PR #57 (OSD) after the owner's live check. Done 2026-11-30.
 2. Global opacity: double-click on empty background, 1.0 ↔ 0.85, session-only.
 3. Section-based card anchoring plus a centred layout editor panel; remove the
    click-x anchoring.
@@ -166,6 +168,7 @@ native phase. Phase numbers stay as IDs, not as the order.
 
 ## Decision log
 
+- 2026-11-29 - The OSD is a transient overlay, not a menu: brightness and volume only, one 240×48 opaque black capsule (`#000000`) with a 184×4 `#333333` track inset 28 px at y=22 and a `#d0d0d0` fill of width `round(184*level/100)` with a square right end, and a 0.4-alpha fill at the current level when muted; no text, icon, border, divider, thumb, shadow, animation, Caps/Num Lock or external DDC. It is centred with a 16 px edge floor and sits 16 px beyond the bar's inner edge on either placement; the layer uses exclusive zone -1 so the bar's own reserved strip cannot push it a second time (zone 0 measured a 44 px gap instead of 16). `internal/brightness` is a new package: it scans `/sys/class/backlight`, keeps the device with the largest positive `max_brightness`, prefers `actual_brightness` over `brightness`, seeds and drains the first value, then blocks in `poll(2)` with `POLLPRI` and emits only changed rounded percentages with one extra thread and no timer, root, udev or subprocess. Volume reuses `internal/audio` `Updates()` and `Snapshot()`: the first valid snapshot, `ok=false` and unchanged percent/mute are suppressed, and a burst is coalesced over 16 ms after the first change paints immediately. The single focused output is niri's `FocusedOutput`, then the last pointer-entered output, then the sole output; with several outputs and no answer it draws nothing (the 0007 all-outputs fallback is superseded). One shared 1300 ms `time.AfterFunc` is reset by every change and posts to the main select, which hides every capsule; a hidden OSD keeps no buffer, commit or frame callback, and there is no startup OSD or idle timer. Overlay layer, exclusive zone 0, empty input region, no keyboard focus and no pointer registration. Reason: the owner wanted the sample's capsule and the cheap event-driven sources from the research; a focused-only OSD keeps one screen lit and avoids the duplicate all-outputs look of Tide and Noctalia.
 - 2026-11-29 - The preview disk cache gets one bounded startup warm so the first picker open is constant instead of loading. `wallpaper.Warm(ctx, WarmOptions)` walks the same resolved directories and fills one cache entry per distinct live bar scale the picker asks for (`theme.WallpaperPreviewWidth/Height * scale`, so the path+mtime+size+WxH key matches on every output, including scale 2), skips sizes already cached and sources over 24 MP, and calls the new `Cache.Warm`; `PreviewTool.RenderJPEG` returns the child's bytes without decoding them, so the warmer never decodes a source or the small JPEG in the bar and writes them through the same temp+rename path. `cmd/obar` arms one 5 s `AfterFunc` from `onFirstFrame`, and the main loop reads the live bars' scales before starting the pass; children run one at a time through a ctx-aware single-child channel (the picker's worker shares it, so a browse and the warm pass never race and a cancelled request returns promptly instead of waiting for the running child), at `nice -n 10` when `nice` exists and with a 120 ms gap after any child that ran, failed ones included. An `atomic.Bool` set by the picker open/close pauses the pass and it resumes when the card closes, while `warmCancel` in `shutdown` kills a child on exit. It logs one summary (files/new/cached/skipped/failed/time) only when a pass completes, logs once for a missing wallpaper directory, stays silent when the preview tool is missing because the picker already logged that once, and owns no timer after the pass. Tests use a fake `magick` shim to cover cache skips, entries at scale 1 and scale 2, pause/resume, ctx cancel, the gap after a failed child, the failure/skip counts, the summary, the no-decode write (arbitrary child bytes land in the cache unchanged), two concurrent renders never overlapping and a cancelled slot wait returning promptly. Reason: the owner has 446 files / 1.9 GB and called Noctalia's lazy behaviour out; filling the disk cache once in the background makes browsing constant without adding a startup burst, memory residency or an idle timer.
 - 2026-11-29 - ImageMagick 7 (`magick`) or 6 (`convert`) is an optional runtime dependency for the wallpaper picker, and the previews are rendered out of process: one `magick` (fallback `convert`) child at a time runs `-define jpeg:size=408x230` before the source, `-thumbnail 204x115^ -extent 204x115 -quality 80 jpg:-`, with `-limit memory 128MiB -limit map 256MiB`, so the bar decodes only the small JPEG and never holds a full-size source. One 204×115 preview is cached per file on disk and the 159×90 side cards are scaled from it; the scan cap is 24 MP and a skipped count is logged. Without either tool only sources up to 8 MP decode in-process. The picker menu, surfaces, state and 12-entry LRU are destroyed/cleared on close, queued results are drained and `debug.FreeOSMemory()` runs once. Measured on the final build (top bar, cold cache): closed 24.9-25.0 MB, open with five previews 36.9 MB (+11.8), peak VmHWM 37.9 MB after paging 20 cards, and 24.9 MB 2 s after close; the 4K JPEG child peaked at 52 MB and the 32 MP file at 75 MB. Reason: the previous in-process 32 MP decodes peaked at 554 MB and left ~211 MB resident after close, which cannot meet obar's low-memory contract.
 - 2026-11-28 - The shipped wallpaper picker matches the Tide reference: a 960 px card (clamped to the output width minus 24 px) horizontally centred on the output like the media card, with five visible previews on a 187 px pitch, a 204×115 centre and 159×90 sides at 0.78 scale and 0.65 opacity, a 2 px `#d0d0d0` centre border with a 1 px `#121212` inner gap, filenames 4 px under each preview (centre 11/600, sides 10/400), a borderless 34 px search row (14 px magnifier at x≈26, centred `search wallpapers...`, left-aligned query) and wheel/PageUp-PageDown/→← paging with wrap (`internal/menu/wallpaper.go`). Each open starts on a uniformly random file; held keys repeat into one 200 ms `EaseOutCubic` snap that begins from the live offset. Only the five visible previews pass through one generation-guarded worker into a 12-entry LRU, and closing clears the picker state and draw snapshot. Applying restarts one `swaybg` child for every connector obar knows; the card closes only on success and a failure leaves one error row and one log. `cmd/obar/wallpaper.go` wires middle-click on empty background, the repeatable `-wallpaper-dir`, the incremental scan and the worker. Reason: the owner supplied the Tide screenshot and wanted the same five-card composition, search and held-key motion, then called out the closed-picker memory and apply-failure behaviour. The Noctalia `noctalia-wallpaper` layer still hides swaybg on this machine until the live check resolves it.
@@ -353,6 +356,7 @@ Tray drawer note (2026-11-28, not separately sampled): it adds one 18 px Nerd fa
 
 | Phase | RSS idle (MB) | CPU idle (%) | Notes |
 |---|---|---|---|
+| 10.12 (OSD) | 24.58 | 0.28 | One 60 s sample on the branch build, one bottom bar, every source, OSD hidden: RSS 24,392 kB start → 25,172 kB at 60 s (24.58 MB), 17 CPU ticks/60 s, 1,906 process-wide context switches, 18 threads, 12,903,560 B (12.904 MB) binary, 186.336 ms first frame. `main` on the same machine reads 17 threads, 25,060 kB at 8 s and 12,857,680 B, so the OSD costs +1 thread for the backlight `poll(2)` (the 0.3.0 row's 16 predates the wallpaper warm goroutine), a flat RSS and +45,880 B of binary; no idle timer, no startup OSD, and no `obar-osd` surface in `niri msg layers` while hidden. Live check: muted 54 % puts the capsule at x=810..1110, y=974..1036 (bar top 1052, 16 px gap), track 850..1069 with a 119 px fill, no text, auto-hide between 1.34 s and 1.46 s; a top bar with `-margin 30` put it at y=74..136. Zone 0 let niri's own bar zone push the capsule a second time (measured gap 44 px instead of 16), fixed by exclusive zone -1. |
 | 11 (AI usage, final) | 22.13 | 0.32 | One 60 s sample on the final build, one bar, every source, no card open: RSS 22,112 → 22,664 kB at 60 s (22.13 MB), 19 CPU ticks/60 s, 1,884 process-wide context switches, 16 threads, 11,764,016 B (11.764 MB) binary, 146.7 ms warm first frame. An earlier sample with higher RSS and CPU was discarded as session noise. The final 460 px raised-box layout and its footer-only change add no timer or CLI read. The module spawns `ai-usagebar` only at startup, on card open past the 60 s floor, on the 150th 2 s tick, on logind resume and on the footer button, one read in flight; a closed card owns no timer. |
 | 10.9 (clock calendar) | 23.25 | 0.38 | One 60 s sample on the final local build, one top bar, every source, every menu closed: RSS 23,856 kB start → 23,812 kB at 60 s (23.25 MB), 23 CPU ticks/60 s, 2,650 process-wide context switches, 16 threads, 11,717,960 B (11.718 MB) binary, 142.438 ms first frame. A second sample measured 33.4 MB / 1.18 % while the owner was using the session and was discarded as noise. The calendar adds no timer: the clock gains one hit box and the shared menu one card, and a closed card owns nothing. |
 | 14 (text toggle) | 23.19 | 0.30 | One 60 s sample on the final local build, one bar, every source, no card open: RSS 23,308 kB start → 23,744 kB at 60 s (23.19 MB), 18 CPU ticks/60 s, 1,446 process-wide context switches, 15 threads, 11,674,568 B (11.675 MB) binary, 166.9 ms first frame. Two earlier samples measured 23.1-23.4 MB, 0.33-0.42 % and 20-25 ticks on a busy machine. The toggle adds no timer: a middle-click swaps the label and repaints, the state is one shared map, and a write runs only on a toggle. |

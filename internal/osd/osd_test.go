@@ -1,0 +1,650 @@
+package osd
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/wl"
+)
+
+type fakeTimer struct {
+	duration time.Duration
+	callback func()
+	stopped  bool
+}
+
+func (t *fakeTimer) Stop() bool {
+	t.stopped = true
+	return true
+}
+
+func (t *fakeTimer) fire() { t.callback() }
+
+type fakeClock struct {
+	timers []*fakeTimer
+}
+
+func (c *fakeClock) afterFunc(duration time.Duration, callback func()) stoppableTimer {
+	timer := &fakeTimer{duration: duration, callback: callback}
+	c.timers = append(c.timers, timer)
+	return timer
+}
+
+func (c *fakeClock) last() *fakeTimer { return c.timers[len(c.timers)-1] }
+
+type fakeSurface struct {
+	shown    int
+	hides    int
+	destroys int
+	level    int
+	muted    bool
+}
+
+func (s *fakeSurface) Show(level int, muted bool) {
+	s.shown++
+	s.level, s.muted = level, muted
+}
+
+func (s *fakeSurface) Hide() { s.hides++ }
+
+func (s *fakeSurface) Destroy() { s.destroys++ }
+
+type fakeFactory struct {
+	surfaces   []*fakeSurface
+	placements []theme.BarPlacement
+	levels     []int
+	mutes      []bool
+	targets    []Target
+	err        error
+}
+
+func (f *fakeFactory) make(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, level int, muted bool) (Surface, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	surface := &fakeSurface{}
+	f.surfaces = append(f.surfaces, surface)
+	f.placements = append(f.placements, placement)
+	f.levels = append(f.levels, level)
+	f.mutes = append(f.mutes, muted)
+	f.targets = append(f.targets, Target{Output: output, Info: info})
+	return surface, nil
+}
+
+func TestTrackFillWidth(t *testing.T) {
+	cases := []struct {
+		level int
+		want  int32
+	}{
+		{-10, 0},
+		{0, 0},
+		{1, 2},
+		{7, 13},
+		{33, 61},
+		{50, 92},
+		{99, 182},
+		{100, 184},
+		{150, 184},
+	}
+	for _, tc := range cases {
+		if got := TrackFillWidth(tc.level); got != tc.want {
+			t.Errorf("TrackFillWidth(%d) = %d, want %d", tc.level, got, tc.want)
+		}
+	}
+}
+
+func TestCapsuleGeometry(t *testing.T) {
+	if theme.OSDWidth != 240 || theme.OSDHeight != 48 {
+		t.Fatalf("capsule = %dx%d, want 240x48", theme.OSDWidth, theme.OSDHeight)
+	}
+	if theme.OSDTrackWidth != 184 || theme.OSDTrackHeight != 4 || theme.OSDTrackInset != 28 {
+		t.Fatalf("track = %dx%d inset %d, want 184x4 inset 28",
+			theme.OSDTrackWidth, theme.OSDTrackHeight, theme.OSDTrackInset)
+	}
+	if theme.OSDCapsuleRadius != 6 {
+		t.Fatalf("capsule radius = %d, want 6", theme.OSDCapsuleRadius)
+	}
+}
+
+func TestCoalesceDelayIsOneFrame(t *testing.T) {
+	if theme.OSDCoalesceDelay != 16*time.Millisecond {
+		t.Fatalf("coalesce delay = %s, want 16 ms", theme.OSDCoalesceDelay)
+	}
+}
+
+func TestOriginFollowsBarEdgeAndMargin(t *testing.T) {
+	bottom := theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 0}
+	x, y := Origin(1920, 1080, bottom)
+	if x != 840 || y != 1080-28-16-48 {
+		t.Fatalf("bottom origin = (%d, %d), want (840, %d)", x, y, 1080-28-16-48)
+	}
+
+	top := theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 30}
+	x, y = Origin(1920, 1080, top)
+	if x != 840 || y != 28+30+16 {
+		t.Fatalf("top origin = (%d, %d), want (840, %d)", x, y, 28+30+16)
+	}
+
+	bottomMargin := theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 30}
+	_, y = Origin(1920, 1080, bottomMargin)
+	if want := int32(1080 - 28 - 30 - 16 - 48); y != want {
+		t.Fatalf("bottom margin y = %d, want %d", y, want)
+	}
+}
+
+func TestOriginClampsNarrowOutput(t *testing.T) {
+	top := theme.BarPlacement{Position: theme.BarTop, Height: 28}
+	if x, _ := Origin(250, 600, top); x != theme.OSDEdgeInset {
+		t.Fatalf("narrow x = %d, want %d", x, theme.OSDEdgeInset)
+	}
+	if x, _ := Origin(240, 600, top); x != theme.OSDEdgeInset {
+		t.Fatalf("exact-width x = %d, want %d", x, theme.OSDEdgeInset)
+	}
+	if x, _ := Origin(3840, 2160, top); x != 1800 {
+		t.Fatalf("wide x = %d, want 1800", x)
+	}
+}
+
+func pixel(pixels []byte, width, x, y int32) (b, g, r, a byte) {
+	offset := int(y*width+x) * 4
+	return pixels[offset], pixels[offset+1], pixels[offset+2], pixels[offset+3]
+}
+
+func TestDrawCapsuleTrackAndFill(t *testing.T) {
+	buffer := make([]byte, theme.OSDWidth*theme.OSDHeight*4)
+
+	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 0, false)
+	if _, _, _, a := pixel(buffer, theme.OSDWidth, 0, 0); a != 0 {
+		t.Fatalf("capsule corner alpha = %d, want 0", a)
+	}
+	// A 6 px radius leaves the top edge straight by x=15. A full-pill radius
+	// (24) would still be transparent there, so this pins the minimal corner.
+	if _, _, _, a := pixel(buffer, theme.OSDWidth, 15, 1); a != 0xff {
+		t.Fatalf("capsule top edge alpha at 15,1 = %d, want 0xff", a)
+	}
+	if b, g, r, a := pixel(buffer, theme.OSDWidth, 1, 24); b != 0 || g != 0 || r != 0 || a != 0xff {
+		t.Fatalf("capsule body = %02x%02x%02x%02x, want opaque black 000000ff", b, g, r, a)
+	}
+	if b, g, r, a := pixel(buffer, theme.OSDWidth, 150, 23); b != 0x33 || g != 0x33 || r != 0x33 || a != 0xff {
+		t.Fatalf("track = %02x%02x%02x%02x, want 333333ff", b, g, r, a)
+	}
+	// The track is vertically centred in the 48 px capsule: y=22..25.
+	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 150, 22); b != 0x33 || g != 0x33 || r != 0x33 {
+		t.Fatalf("track top row = %02x%02x%02x, want 333333", b, g, r)
+	}
+	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 150, 25); b != 0x33 || g != 0x33 || r != 0x33 {
+		t.Fatalf("track bottom row = %02x%02x%02x, want 333333", b, g, r)
+	}
+	if _, _, _, a := pixel(buffer, theme.OSDWidth, 150, 21); a != 0xff {
+		t.Fatalf("pixel above track alpha = %d, want capsule 0xff", a)
+	}
+
+	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 50, false)
+	if b, g, r, a := pixel(buffer, theme.OSDWidth, 119, 23); b != 0xd0 || g != 0xd0 || r != 0xd0 || a != 0xff {
+		t.Fatalf("fill right edge = %02x%02x%02x%02x, want d0d0d0ff", b, g, r, a)
+	}
+	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 120, 23); b != 0x33 || g != 0x33 || r != 0x33 {
+		t.Fatalf("pixel past 50%% fill = %02x%02x%02x, want 333333", b, g, r)
+	}
+
+	// A redraw at level 0 must clear the previous wider fill.
+	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 0, false)
+	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 119, 23); b != 0x33 || g != 0x33 || r != 0x33 {
+		t.Fatalf("stale fill at level 0 = %02x%02x%02x", b, g, r)
+	}
+}
+
+func TestDrawMutedFill(t *testing.T) {
+	buffer := make([]byte, theme.OSDWidth*theme.OSDHeight*4)
+	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 100, true)
+	_, _, r, _ := pixel(buffer, theme.OSDWidth, 150, 23)
+	if r >= 0xd0 {
+		t.Fatalf("muted fill red = %d, want dimmer than #d0", r)
+	}
+	if r <= 0x33 {
+		t.Fatalf("muted fill red = %d, want brighter than the #33 track", r)
+	}
+}
+
+func TestDrawScalesBuffer(t *testing.T) {
+	width, height := theme.OSDWidth*2, theme.OSDHeight*2
+	buffer := make([]byte, width*height*4)
+	Draw(buffer, width, height, width*4, 2, 100, false)
+	if _, _, _, a := pixel(buffer, width, 0, 0); a != 0 {
+		t.Fatalf("2x capsule corner alpha = %d, want 0", a)
+	}
+	// The radius scales with the output: 12 physical px at 2x, so the top
+	// edge is straight by x=30. A full-pill radius would leave it transparent.
+	if _, _, _, a := pixel(buffer, width, 30, 2); a != 0xff {
+		t.Fatalf("2x capsule top edge alpha at 30,2 = %d, want 0xff", a)
+	}
+	if b, g, r, a := pixel(buffer, width, 300, 48); b != 0xd0 || g != 0xd0 || r != 0xd0 || a != 0xff {
+		t.Fatalf("2x fill = %02x%02x%02x%02x, want d0d0d0ff", b, g, r, a)
+	}
+}
+
+func TestTriggerSuppressesFirstSameAndUnavailable(t *testing.T) {
+	var trigger Trigger
+	if _, show := trigger.Apply(50, false, true); show {
+		t.Fatal("first valid snapshot was shown")
+	}
+	if _, show := trigger.Apply(50, false, true); show {
+		t.Fatal("same value was shown")
+	}
+	if _, show := trigger.Apply(50, false, false); show {
+		t.Fatal("an unavailable snapshot was shown")
+	}
+	level, show := trigger.Apply(60, false, true)
+	if !show || level.Percent != 60 || level.Muted {
+		t.Fatalf("percent change = %+v, show %v; want 60, true", level, show)
+	}
+	level, show = trigger.Apply(60, true, true)
+	if !show || !level.Muted {
+		t.Fatalf("mute change = %+v, show %v; want muted, true", level, show)
+	}
+	level, show = trigger.Apply(150, true, true)
+	if !show || level.Percent != 100 {
+		t.Fatalf("clamped level = %+v, show %v; want 100, true", level, show)
+	}
+}
+
+// The main loop applies the snapshot on the Updates event before scheduling the
+// coalesced follow-up, so a real change returns the level to show on that same
+// call with no timer in between.
+func TestTriggerReturnsFirstRealChangeImmediately(t *testing.T) {
+	var trigger Trigger
+	if _, show := trigger.Apply(40, false, true); show {
+		t.Fatal("startup baseline was shown")
+	}
+	level, show := trigger.Apply(45, false, true)
+	if !show || level.Percent != 45 || level.Muted {
+		t.Fatalf("first real change = %+v, show %v; want 45 unmuted, true", level, show)
+	}
+}
+
+func TestBurstCoalescesToLatestSchedule(t *testing.T) {
+	clock := &fakeClock{}
+	burst := NewBurst(theme.OSDCoalesceDelay)
+	burst.afterFunc = clock.afterFunc
+	if burst.delay != 16*time.Millisecond {
+		t.Fatalf("coalesce delay = %s, want one frame (16 ms)", burst.delay)
+	}
+
+	calls := 0
+	burst.Schedule(func() { calls++ })
+	burst.Schedule(func() { calls++ })
+	if len(clock.timers) != 2 {
+		t.Fatalf("timers = %d, want 2", len(clock.timers))
+	}
+	if !clock.timers[0].stopped {
+		t.Fatal("first burst timer was not stopped")
+	}
+	clock.timers[0].fire()
+	if calls != 0 {
+		t.Fatalf("a superseded burst ran: %d calls", calls)
+	}
+	clock.timers[1].fire()
+	if calls != 1 {
+		t.Fatalf("latest burst calls = %d, want 1", calls)
+	}
+
+	burst.Schedule(func() { calls++ })
+	burst.Stop()
+	clock.last().fire()
+	if calls != 1 {
+		t.Fatalf("a stopped burst ran: %d calls", calls)
+	}
+}
+
+func TestGroupShowsTwoTargetsTogether(t *testing.T) {
+	clock := &fakeClock{}
+	factory := &fakeFactory{}
+	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group.afterFunc = clock.afterFunc
+	hidden := 0
+	group.SetOnHide(func(uint64) { hidden++ })
+
+	first := &wl.Output{}
+	second := &wl.Output{}
+	targets := []Target{
+		{Output: first, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}},
+		{Output: second, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}},
+	}
+	group.Show(targets, 40, false)
+	if len(factory.surfaces) != 2 {
+		t.Fatalf("surfaces = %d, want both targets", len(factory.surfaces))
+	}
+	for i, surface := range factory.surfaces {
+		if surface.shown != 1 || surface.level != 40 {
+			t.Fatalf("surface %d = %+v, want one show at 40", i, surface)
+		}
+	}
+	group.Show(targets, 70, true)
+	for i, surface := range factory.surfaces {
+		if surface.shown != 2 || surface.level != 70 || !surface.muted {
+			t.Fatalf("surface %d = %+v, want two shows ending muted at 70", i, surface)
+		}
+		if surface.hides != 0 {
+			t.Fatalf("surface %d was hidden by an in-place update", i)
+		}
+	}
+	clock.last().fire()
+	if hidden != 1 {
+		t.Fatalf("auto-hide posts = %d, want 1", hidden)
+	}
+}
+
+func TestGroupRemoveUnknownOutputKeepsTheCapsule(t *testing.T) {
+	clock := &fakeClock{}
+	factory := &fakeFactory{}
+	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group.afterFunc = clock.afterFunc
+	hidden := 0
+	group.SetOnHide(func(uint64) { hidden++ })
+
+	output := &wl.Output{}
+	group.Show([]Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 30, false)
+	group.Remove(&wl.Output{})
+	if len(factory.surfaces) != 1 || factory.surfaces[0].destroys != 0 {
+		t.Fatalf("removing an unknown output touched the capsule: %+v", factory.surfaces)
+	}
+	if !group.Visible() {
+		t.Fatal("removing an unknown output hid the capsule")
+	}
+	clock.last().fire()
+	if hidden != 1 {
+		t.Fatalf("auto-hide posts = %d, want the live timer to survive", hidden)
+	}
+}
+
+func TestGroupSetOnHideAfterShow(t *testing.T) {
+	clock := &fakeClock{}
+	factory := &fakeFactory{}
+	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group.afterFunc = clock.afterFunc
+
+	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 30, false)
+	hidden := 0
+	group.SetOnHide(func(uint64) { hidden++ })
+	clock.last().fire()
+	if hidden != 1 {
+		t.Fatalf("a callback set after Show saw %d hides, want 1", hidden)
+	}
+}
+
+func TestGroupClearsTheFailureAfterASuccessfulShow(t *testing.T) {
+	factory := &fakeFactory{err: errors.New("no buffer")}
+	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	target := []Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}
+	group.Show(target, 20, false)
+	if group.lastFailure == "" {
+		t.Fatal("a failed show did not record the failure")
+	}
+	factory.err = nil
+	group.Show(target, 20, false)
+	if group.lastFailure != "" {
+		t.Fatalf("a successful show left lastFailure = %q", group.lastFailure)
+	}
+}
+
+func TestGroupShowDrawsAndHideReleases(t *testing.T) {
+	clock := &fakeClock{}
+	factory := &fakeFactory{}
+	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group.afterFunc = clock.afterFunc
+
+	hidden := 0
+	group.SetOnHide(func(uint64) { hidden++ })
+	output := &wl.Output{}
+	group.Show([]Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 42, true)
+
+	if len(factory.surfaces) != 1 {
+		t.Fatalf("surfaces = %d, want 1", len(factory.surfaces))
+	}
+	surface := factory.surfaces[0]
+	if surface.shown != 1 || surface.level != 42 || !surface.muted {
+		t.Fatalf("surface = %+v, want one muted show at 42", surface)
+	}
+	if factory.levels[0] != 42 || !factory.mutes[0] {
+		t.Fatalf("factory seed = (%d, %v), want (42, true)", factory.levels[0], factory.mutes[0])
+	}
+	if !group.Visible() {
+		t.Fatal("group is not visible after Show")
+	}
+	if len(clock.timers) != 1 || clock.timers[0].duration != theme.OSDHideDelay {
+		t.Fatalf("timer = %+v, want one %s timer", clock.timers, theme.OSDHideDelay)
+	}
+
+	clock.last().fire()
+	if hidden != 1 {
+		t.Fatalf("auto-hide posts = %d, want 1", hidden)
+	}
+
+	group.Hide()
+	if surface.hides != 1 {
+		t.Fatalf("hide calls = %d, want 1", surface.hides)
+	}
+	if !clock.last().stopped {
+		t.Fatal("hide did not stop the timer")
+	}
+	if group.Visible() {
+		t.Fatal("group is still visible after Hide")
+	}
+}
+
+func TestGroupTimerResetsAndIgnoresTheOldCallback(t *testing.T) {
+	clock := &fakeClock{}
+	factory := &fakeFactory{}
+	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group.afterFunc = clock.afterFunc
+	hidden := 0
+	group.SetOnHide(func(uint64) { hidden++ })
+
+	output := &wl.Output{}
+	target := []Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}
+	group.Show(target, 10, false)
+	first := clock.last()
+	group.Show(target, 20, false)
+	if !first.stopped {
+		t.Fatal("the first timer was not stopped on a second change")
+	}
+	if len(factory.surfaces) != 1 || factory.surfaces[0].shown != 2 || factory.surfaces[0].level != 20 {
+		t.Fatalf("surface = %+v, want one surface shown twice at 20", factory.surfaces)
+	}
+
+	first.fire()
+	if hidden != 0 {
+		t.Fatalf("the superseded timer posted %d hides", hidden)
+	}
+	clock.last().fire()
+	if hidden != 1 {
+		t.Fatalf("the latest timer posted %d hides, want 1", hidden)
+	}
+}
+
+func TestGroupUpdatesVisibleCapsuleInPlace(t *testing.T) {
+	clock := &fakeClock{}
+	factory := &fakeFactory{}
+	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group.afterFunc = clock.afterFunc
+	hidden := 0
+	group.SetOnHide(func(uint64) { hidden++ })
+
+	output := &wl.Output{}
+	target := []Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}
+	group.Show(target, 30, false)
+	firstTimer := clock.last()
+
+	// A second volume step inside the window must redraw the same surface
+	// and restart the timer, not hide and recreate it.
+	group.Show(target, 60, false)
+	if !firstTimer.stopped {
+		t.Fatal("the first timer was not stopped by a later volume change")
+	}
+	if len(factory.surfaces) != 1 {
+		t.Fatalf("surfaces = %d, want the one capsule updated in place", len(factory.surfaces))
+	}
+	surface := factory.surfaces[0]
+	if surface.shown != 2 || surface.level != 60 || surface.muted {
+		t.Fatalf("surface = %+v, want two shows ending at 60 unmuted", surface)
+	}
+	if surface.hides != 0 || surface.destroys != 0 {
+		t.Fatalf("visible update hid or recreated the capsule: %+v", surface)
+	}
+
+	// A mute toggle at the same percent is a new value and must redraw too.
+	secondTimer := clock.last()
+	group.Show(target, 60, true)
+	if !secondTimer.stopped {
+		t.Fatal("the second timer was not stopped by the mute change")
+	}
+	if surface.shown != 3 || surface.level != 60 || !surface.muted {
+		t.Fatalf("surface = %+v, want three shows ending muted at 60", surface)
+	}
+	if surface.hides != 0 || len(factory.surfaces) != 1 {
+		t.Fatalf("mute toggle hid or recreated the capsule: %+v", surface)
+	}
+
+	clock.last().fire()
+	if hidden != 1 {
+		t.Fatalf("auto-hide posts = %d, want 1 after the last change", hidden)
+	}
+}
+
+func TestGroupHideIfCurrentRejectsAStaleWindow(t *testing.T) {
+	clock := &fakeClock{}
+	factory := &fakeFactory{}
+	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group.afterFunc = clock.afterFunc
+
+	output := &wl.Output{}
+	target := []Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}
+	group.Show(target, 10, false)
+	stale := group.sequence.Load()
+	group.Show(target, 20, false)
+	group.HideIfCurrent(stale)
+	if !group.Visible() {
+		t.Fatal("a stale auto-hide hid the newer capsule")
+	}
+	group.HideIfCurrent(group.sequence.Load())
+	if group.Visible() {
+		t.Fatal("the current auto-hide did not hide the capsule")
+	}
+}
+
+func TestGroupFocusMoveHidesTheOldOutput(t *testing.T) {
+	clock := &fakeClock{}
+	factory := &fakeFactory{}
+	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarTop, Height: 28})
+	group.afterFunc = clock.afterFunc
+
+	first := &wl.Output{}
+	second := &wl.Output{}
+	group.Show([]Target{{Output: first, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 20, false)
+	group.Show([]Target{{Output: second, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 30, false)
+	if factory.surfaces[0].hides != 1 {
+		t.Fatalf("old output hides = %d, want 1", factory.surfaces[0].hides)
+	}
+	if factory.surfaces[1].shown != 1 || factory.surfaces[1].level != 30 {
+		t.Fatalf("new surface = %+v, want one show at 30", factory.surfaces[1])
+	}
+}
+
+func TestGroupRemoveDestroysAndStops(t *testing.T) {
+	clock := &fakeClock{}
+	factory := &fakeFactory{}
+	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group.afterFunc = clock.afterFunc
+	hidden := 0
+	group.SetOnHide(func(uint64) { hidden++ })
+
+	output := &wl.Output{}
+	group.Show([]Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 50, false)
+	group.Remove(output)
+	if factory.surfaces[0].destroys != 1 {
+		t.Fatalf("destroy calls = %d, want 1", factory.surfaces[0].destroys)
+	}
+	if group.Visible() {
+		t.Fatal("group is visible after its only output was removed")
+	}
+	clock.last().fire()
+	if hidden != 0 {
+		t.Fatalf("removal left a live timer: %d hides", hidden)
+	}
+	group.Remove(output)
+	if factory.surfaces[0].destroys != 1 {
+		t.Fatalf("a second Remove destroyed twice: %d", factory.surfaces[0].destroys)
+	}
+}
+
+func TestGroupPlacementRecreatesAVisibleCapsule(t *testing.T) {
+	clock := &fakeClock{}
+	factory := &fakeFactory{}
+	bottom := theme.BarPlacement{Position: theme.BarBottom, Height: 28}
+	group := NewGroup(factory.make, bottom)
+	group.afterFunc = clock.afterFunc
+
+	output := &wl.Output{}
+	group.Show([]Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 60, false)
+	old := factory.surfaces[0]
+
+	top := theme.BarPlacement{Position: theme.BarTop, Height: 28}
+	group.SetPlacement(top)
+	if old.destroys != 1 {
+		t.Fatalf("old surface destroys = %d, want 1", old.destroys)
+	}
+	if len(factory.surfaces) != 2 || len(factory.placements) != 2 || factory.placements[1] != top {
+		t.Fatalf("factory placements = %+v, want bottom then top", factory.placements)
+	}
+	if factory.surfaces[1].shown != 1 || factory.surfaces[1].level != 60 {
+		t.Fatalf("recreated surface = %+v, want one show at 60", factory.surfaces[1])
+	}
+	if !group.Visible() {
+		t.Fatal("group is not visible after reanchoring a visible OSD")
+	}
+}
+
+func TestGroupPlacementKeepsAHiddenCapsuleHidden(t *testing.T) {
+	factory := &fakeFactory{}
+	bottom := theme.BarPlacement{Position: theme.BarBottom, Height: 28}
+	group := NewGroup(factory.make, bottom)
+	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 60, false)
+	group.Hide()
+	group.SetPlacement(theme.BarPlacement{Position: theme.BarTop, Height: 28})
+	if group.Visible() {
+		t.Fatal("an edge change showed a hidden OSD")
+	}
+	if len(factory.surfaces) != 1 {
+		t.Fatalf("factory created %d surfaces, want 1", len(factory.surfaces))
+	}
+}
+
+func TestGroupFactoryFailureLeavesTheGroupHidden(t *testing.T) {
+	clock := &fakeClock{}
+	factory := &fakeFactory{err: errors.New("no buffer")}
+	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group.afterFunc = clock.afterFunc
+	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 20, false)
+	if group.Visible() {
+		t.Fatal("a failed surface left the group visible")
+	}
+	if len(clock.timers) != 0 {
+		t.Fatalf("a failed surface started %d timers", len(clock.timers))
+	}
+}
+
+func TestGroupCloseDestroysEverySurface(t *testing.T) {
+	factory := &fakeFactory{}
+	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 20, false)
+	group.Close()
+	if factory.surfaces[0].destroys != 1 {
+		t.Fatalf("destroy calls = %d, want 1", factory.surfaces[0].destroys)
+	}
+	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 30, false)
+	if len(factory.surfaces) != 1 {
+		t.Fatal("a closed group created another surface")
+	}
+}

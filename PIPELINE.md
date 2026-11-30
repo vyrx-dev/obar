@@ -175,7 +175,8 @@ Do this one menu at a time. The Tide-style menus are an explicit brief
 requirement and 10.0-10.13 are done; the remaining order is in "Current order
 (2026-11-30)" above and in `TODO.md`. 10.9 shipped as a plain read-only month
 grid, 10.10 is closed as defaults kept, 10.11 kept the original block, 10.12 is
-PR #57, and 10.13 is merged. The wallpaper picker (12) and layout editor (13)
+merged as PR #57 (the OSD: brightness and volume, one 240×48 opaque capsule,
+live check pending), and 10.13 is merged. The wallpaper picker (12) and layout editor (13)
 are merged; GitHub notifications (11.5) now lands already placeable, and the
 native notifications and screenshot work follow the opacity and anchoring
 changes.
@@ -611,6 +612,47 @@ screenshot `docs/reference/phase14-text-all.png`. `go test ./...` and
 ticks, 1,446 context switches, 15 threads, an 11,674,568 B binary and a 166.9 ms
 first frame (two earlier samples 23.1-23.4 MB, 0.33-0.42 %, 20-25 ticks on a busy
 machine). Next: **13 module layout editor**.
+
+## Phase 10.12: OSD overlay (implemented 2026-11-29)
+
+Implemented on `phase-10.12-osd` on 2026-11-29; the live check, a real
+brightness/volume change and the idle sample remain for the gate. The design
+record is `docs/decisions/0007-osd.md`.
+
+Brightness and volume only, no Caps/Num Lock and no external DDC. One 300×62
+near-black capsule (`A=0xBA`) with a 220×4 `#333333` track inset 40 px and a
+`#d0d0d0` fill of width `round(220*level/100)`, square right end, 0.4-alpha
+fill at the current level when muted; no text, icon, border, divider, thumb,
+shadow or animation. It sits at the bar scale (600×124 at 2x), horizontally
+centred with a 16 px edge floor, 16 px beyond the bar's inner edge on either
+placement. One focused output only: niri `FocusedOutput`, then the last
+pointer-entered output, then the sole output; no all-outputs fallback.
+
+`internal/brightness` scans `/sys/class/backlight`, keeps the largest positive
+`max_brightness`, prefers `actual_brightness` over `brightness`, seeds and
+drains the first value, then blocks in `poll(2)` with `POLLPRI` and emits changed
+rounded percentages. It is started after the first frame, uses one goroutine and
+one poll thread, and logs once then disables brightness on a missing or dead
+device. Volume rides the existing `internal/audio` `Updates()` and `Snapshot()`,
+suppressing the first valid snapshot, `ok=false` and unchanged percent/mute and
+coalescing a burst over 40 ms. The capsule's overlay layer has exclusive zone 0,
+an empty input region, no keyboard focus and no pointer registration. One shared
+1300 ms `time.AfterFunc`, reset by every change, posts to the main select and
+hides every capsule, freeing its buffer; a hidden OSD keeps no buffer, commit or
+frame callback, and there is no startup OSD or idle timer. A bar edge change or
+output removal recreates or drops the surfaces. No new dependency, config key or
+flag.
+
+Tests: `internal/brightness/brightness_test.go` (selection, fallback, rounding,
+baseline/drain, missing and unreadable fixtures), `internal/osd/osd_test.go`
+(fill width, placement/margins, draw and mute, first/same suppression, burst
+coalesce, timer reset, hide/destroy, output removal, placement recreation) and
+`cmd/obar/osd_test.go` (focused/pointer/sole output). `go test ./...` and
+`go test -race -count=1 ./...` pass. Files: `internal/brightness/brightness.go`,
+`internal/brightness/brightness_test.go`, `internal/osd/osd.go`,
+`internal/osd/group.go`, `internal/osd/layer.go`, `internal/osd/osd_test.go`,
+`cmd/obar/osd.go`, `cmd/obar/osd_test.go`, `cmd/obar/main.go`,
+`internal/theme/theme.go`.
 
 ## Phase 15: Publish prep (only if the owner asks)
 

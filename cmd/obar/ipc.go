@@ -11,7 +11,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -152,22 +151,7 @@ func handleIPCConn(conn net.Conn, display string, commands chan<- ipcCommand) {
 // output first, then the last bar the pointer entered, then the first output in
 // connector order.
 func selectWallpaperOutput(outputs []string, focused, lastEntered string) (string, bool) {
-	if len(outputs) == 0 {
-		return "", false
-	}
-	for _, name := range outputs {
-		if name != "" && name == focused {
-			return name, true
-		}
-	}
-	for _, name := range outputs {
-		if name != "" && name == lastEntered {
-			return name, true
-		}
-	}
-	sorted := append([]string(nil), outputs...)
-	sort.Strings(sorted)
-	return sorted[0], true
+	return resolveOutput(outputs, focused, lastEntered, fallbackFirstOutput)
 }
 
 // registerWallpaperFlags adds the one-shot picker verb. It never starts a bar.

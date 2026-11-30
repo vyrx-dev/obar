@@ -3,14 +3,13 @@
 Execution order for the remaining work (2026-11-30). The phase numbers stay as
 IDs, not as the order:
 
-1. Merge PR #57, the 10.12 OSD, after the owner's live check
-2. Global opacity: double-click on empty bar background toggles 1.0 <-> 0.85 for
+1. Global opacity: double-click on empty bar background toggles 1.0 <-> 0.85 for
    the bar, cards, picker and OSD, text left opaque, session-only
-3. Section-based card anchoring plus a centred layout editor panel
-4. 11.5 GitHub notifications
-5. Native in-shell notifications (`org.freedesktop.Notifications`)
-6. Screenshot tool (`obar --screenshot`, unnumbered; second-last before 15)
-7. 15 Publish prep (only if the owner asks; last)
+2. Section-based card anchoring plus a centred layout editor panel
+3. 11.5 GitHub notifications
+4. Native in-shell notifications (`org.freedesktop.Notifications`)
+5. Screenshot tool (`obar --screenshot`, unnumbered; second-last before 15)
+6. 15 Publish prep (only if the owner asks; last)
 
 The full 2026-11-30 research decisions are in `## Current state (2026-11-30)` in
 `PROGRESS.md`; the short version: an in-house notification daemon is viable and
@@ -25,8 +24,8 @@ with no Noctalia dependency.
 Done: 0.4.0 released (tag `0.4.0` on `acf9fe4`, layout editor #50), then on
 `main` workspace click focus (#51), the layout panel inset fix (#52), the AI
 provider `</>` ink gap (`cf8c54e`), the wallpaper picker (#53), `obar --wall`
-(#54), the margin fix (#56) and the wallpaper startup warm (#55); `main` is
-`08121f9`. The owner removed Noctalia and did not restart it, so do not re-add
+(#54), the margin fix (#56) and the wallpaper startup warm (#55); `main` was
+`08121f9` and now carries the OSD merge (#57, head `131430b`). The owner removed Noctalia and did not restart it, so do not re-add
 it as a dependency; its notification daemon is unowned. Earlier: 12 wallpaper
 picker (2026-11-28; merged as #53, and the 12.6 Noctalia layer conflict is moot
 now, but swaybg visibility is still unverified live), 13 layout editor (merged
@@ -99,7 +98,7 @@ unscheduled (no `gcalcli`).
     - Calendar event dots stay unscheduled even though Noctalia is removed: via `gcalcli`. One 5 px `#8a8a8a` dot at the cell's top-right per day with an event, fetched on card open only, no token in obar and no obar notification. Not scheduled because it adds a CLI, `gcalcli`, `khal` and `vdirsyncer` are not installed, and the native notification and screenshot work comes first. Research: `docs/research/calendar-events.md`.
     - [x] 10.10.1 Wi-Fi flat card and header refresh: the pinned current block, spacer and second line are gone; flat 42 px rows with the current network first (tick, lock, right-aligned `NN%`, power + trash) and the header refresh that spins on NetworkManager's real `LastScan`; the switch keeps the card open. On `feature/wifi-flat-card-refresh`
   - [x] 10.11 Workspace active-highlight polish (done, kept): explored; the owner kept the original full-height 16×28 `#333333` block with `#a0a0a0` active and `#505050` inactive labels. The fade, hairline tick, pill and travel blob were rejected; no motion ships
-  - [x] 10.12 OSD overlay (brightness + volume): implemented on `phase-10.12-osd` and open as PR #57 (`131430b`), waiting for the owner's live check. One 240x48 (480x96 at 2x) opaque black `#000000` capsule, r6, 184x4 `#333333` track inset 28 px, `#d0d0d0` fill, muted at 0.4 alpha; no text, icon, border, thumb, shadow or animation; overlay layer, exclusive zone -1, empty input region, no keyboard focus, never in the pointer router; centred with a 16 px floor, 16 px beyond the bar's inner edge; 1300 ms shared auto-hide; brightness from a `poll(2)` watch on the internal backlight's `actual_brightness`, volume from the existing `internal/audio` events; 16 ms burst coalesce, in-place updates on two 46,080 B buffers; focused output, then last pointer-entered, then sole output; no Caps/Num Lock, no external DDC brightness and no new runtime dependency. Measured 24.58 MB / 0.28 % / 17 ticks / 1,906 ctx / 18 threads / 12,903,560 B / 186.3 ms and 34/38 ms main-loop latency (46-49 ms to frame); screenshots `phase10.12-osd.png` and `phase10.12-osd-muted.png`; audit PASS after low fixes. The PR body's 300x62/40 ms is stale.
+  - [x] 10.12 OSD overlay (brightness + volume): implemented on `phase-10.12-osd` merged as PR #57 (`131430b`) on 2026-11-30 after the owner's live check. One 240x48 (480x96 at 2x) opaque black `#000000` capsule, r6, 184x4 `#333333` track inset 28 px, `#d0d0d0` fill, muted at 0.4 alpha; no text, icon, border, thumb, shadow or animation; overlay layer, exclusive zone -1, empty input region, no keyboard focus, never in the pointer router; centred with a 16 px floor, 16 px beyond the bar's inner edge; 1300 ms shared auto-hide; brightness from a `poll(2)` watch on the internal backlight's `actual_brightness`, volume from the existing `internal/audio` events; 16 ms burst coalesce, in-place updates on two 46,080 B buffers; focused output, then last pointer-entered, then sole output; no Caps/Num Lock, no external DDC brightness and no new runtime dependency. Measured 24.58 MB / 0.28 % / 17 ticks / 1,906 ctx / 18 threads / 12,903,560 B / 186.3 ms and 34/38 ms main-loop latency (46-49 ms to frame); screenshots `phase10.12-osd.png` and `phase10.12-osd-muted.png`; audit PASS after low fixes. The PR body's 300x62/40 ms is stale.
   - [x] 10.13 Bluetooth (done): stateful glyph module before `wifi` plus one in-bar device card, implemented on `phase-10.13-bluetooth` with its PR after the gate; the flat card supersedes the original sectioned design. It ran before 10.9; 10.10-10.12 keep their place in the list
     - [x] 10.13.1 `internal/bluetooth`: BlueZ over the existing `godbus`, one `GetManagedObjects` snapshot, `InterfacesAdded`/`Removed` + `PropertiesChanged` + `NameOwnerChanged`, adapter/device/battery state, connect/disconnect/pair/forget actions with a context deadline; no polling, no new dependency
     - [x] 10.13.2 Bar glyph: `U+F00B2` off at `#505050`, `U+F00AF` on, `U+F00B1` connected, 13 px CaskaydiaCove; hidden when no adapter; own hit box in the no-drag set; no right-click or wheel; middle-click toggles the `bt <kind>` text label (Phase 14)
