@@ -19,7 +19,7 @@ type Level struct {
 	Muted   bool
 }
 
-// TrackFillWidth is the logical fill width for a level: round(220 * level / 100),
+// TrackFillWidth is the logical fill width for a level: round(184 * level / 100),
 // clamped to the track.
 func TrackFillWidth(level int) int32 {
 	if level < 0 {

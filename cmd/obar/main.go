@@ -2372,6 +2372,14 @@ func main() {
 		case <-batteryClient.Updates():
 			invalidateAll()
 		case <-audioClient.Updates():
+			// The snapshot is already the fetched value when Updates fires, so
+			// apply it now: the first change of a burst shows with no coalesce
+			// delay. The 16 ms burst below still folds any extra events into
+			// at most one more in-place repaint (usually a no-op).
+			percent, muted, ok := audioClient.Snapshot()
+			if level, changed := volumeTrigger.Apply(percent, muted, ok); changed {
+				showOSD(level.Percent, level.Muted)
+			}
 			if volumeMenu != nil {
 				// A sink change triggered by the wheel over the bar must not
 				// leave an old hover or slider state on the card.

@@ -81,12 +81,12 @@ func TestTrackFillWidth(t *testing.T) {
 		{-10, 0},
 		{0, 0},
 		{1, 2},
-		{7, 15},
-		{33, 73},
-		{50, 110},
-		{99, 218},
-		{100, 220},
-		{150, 220},
+		{7, 13},
+		{33, 61},
+		{50, 92},
+		{99, 182},
+		{100, 184},
+		{150, 184},
 	}
 	for _, tc := range cases {
 		if got := TrackFillWidth(tc.level); got != tc.want {
@@ -95,36 +95,55 @@ func TestTrackFillWidth(t *testing.T) {
 	}
 }
 
+func TestCapsuleGeometry(t *testing.T) {
+	if theme.OSDWidth != 240 || theme.OSDHeight != 48 {
+		t.Fatalf("capsule = %dx%d, want 240x48", theme.OSDWidth, theme.OSDHeight)
+	}
+	if theme.OSDTrackWidth != 184 || theme.OSDTrackHeight != 4 || theme.OSDTrackInset != 28 {
+		t.Fatalf("track = %dx%d inset %d, want 184x4 inset 28",
+			theme.OSDTrackWidth, theme.OSDTrackHeight, theme.OSDTrackInset)
+	}
+	if theme.OSDCapsuleRadius != 6 {
+		t.Fatalf("capsule radius = %d, want 6", theme.OSDCapsuleRadius)
+	}
+}
+
+func TestCoalesceDelayIsOneFrame(t *testing.T) {
+	if theme.OSDCoalesceDelay != 16*time.Millisecond {
+		t.Fatalf("coalesce delay = %s, want 16 ms", theme.OSDCoalesceDelay)
+	}
+}
+
 func TestOriginFollowsBarEdgeAndMargin(t *testing.T) {
 	bottom := theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 0}
 	x, y := Origin(1920, 1080, bottom)
-	if x != 810 || y != 1080-28-16-62 {
-		t.Fatalf("bottom origin = (%d, %d), want (810, %d)", x, y, 1080-28-16-62)
+	if x != 840 || y != 1080-28-16-48 {
+		t.Fatalf("bottom origin = (%d, %d), want (840, %d)", x, y, 1080-28-16-48)
 	}
 
 	top := theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 30}
 	x, y = Origin(1920, 1080, top)
-	if x != 810 || y != 28+30+16 {
-		t.Fatalf("top origin = (%d, %d), want (810, %d)", x, y, 28+30+16)
+	if x != 840 || y != 28+30+16 {
+		t.Fatalf("top origin = (%d, %d), want (840, %d)", x, y, 28+30+16)
 	}
 
 	bottomMargin := theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 30}
 	_, y = Origin(1920, 1080, bottomMargin)
-	if want := int32(1080 - 28 - 30 - 16 - 62); y != want {
+	if want := int32(1080 - 28 - 30 - 16 - 48); y != want {
 		t.Fatalf("bottom margin y = %d, want %d", y, want)
 	}
 }
 
 func TestOriginClampsNarrowOutput(t *testing.T) {
 	top := theme.BarPlacement{Position: theme.BarTop, Height: 28}
-	if x, _ := Origin(320, 600, top); x != theme.OSDEdgeInset {
+	if x, _ := Origin(250, 600, top); x != theme.OSDEdgeInset {
 		t.Fatalf("narrow x = %d, want %d", x, theme.OSDEdgeInset)
 	}
-	if x, _ := Origin(300, 600, top); x != theme.OSDEdgeInset {
+	if x, _ := Origin(240, 600, top); x != theme.OSDEdgeInset {
 		t.Fatalf("exact-width x = %d, want %d", x, theme.OSDEdgeInset)
 	}
-	if x, _ := Origin(3840, 2160, top); x != 1770 {
-		t.Fatalf("wide x = %d, want 1770", x)
+	if x, _ := Origin(3840, 2160, top); x != 1800 {
+		t.Fatalf("wide x = %d, want 1800", x)
 	}
 }
 
@@ -140,29 +159,39 @@ func TestDrawCapsuleTrackAndFill(t *testing.T) {
 	if _, _, _, a := pixel(buffer, theme.OSDWidth, 0, 0); a != 0 {
 		t.Fatalf("capsule corner alpha = %d, want 0", a)
 	}
-	// A 6 px radius leaves the top edge straight by x=15. A capsule radius
-	// (31) would still be transparent there, so this pins the minimal corner.
+	// A 6 px radius leaves the top edge straight by x=15. A full-pill radius
+	// (24) would still be transparent there, so this pins the minimal corner.
 	if _, _, _, a := pixel(buffer, theme.OSDWidth, 15, 1); a != 0xba {
 		t.Fatalf("capsule top edge alpha at 15,1 = %d, want 0xba", a)
 	}
-	if _, _, _, a := pixel(buffer, theme.OSDWidth, 1, 31); a != 0xba {
+	if _, _, _, a := pixel(buffer, theme.OSDWidth, 1, 24); a != 0xba {
 		t.Fatalf("capsule body alpha = %d, want 0xba", a)
 	}
-	if b, g, r, a := pixel(buffer, theme.OSDWidth, 150, 31); b != 0x33 || g != 0x33 || r != 0x33 || a != 0xff {
+	if b, g, r, a := pixel(buffer, theme.OSDWidth, 150, 23); b != 0x33 || g != 0x33 || r != 0x33 || a != 0xff {
 		t.Fatalf("track = %02x%02x%02x%02x, want 333333ff", b, g, r, a)
+	}
+	// The track is vertically centred in the 48 px capsule: y=22..25.
+	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 150, 22); b != 0x33 || g != 0x33 || r != 0x33 {
+		t.Fatalf("track top row = %02x%02x%02x, want 333333", b, g, r)
+	}
+	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 150, 25); b != 0x33 || g != 0x33 || r != 0x33 {
+		t.Fatalf("track bottom row = %02x%02x%02x, want 333333", b, g, r)
+	}
+	if _, _, _, a := pixel(buffer, theme.OSDWidth, 150, 21); a != 0xba {
+		t.Fatalf("pixel above track alpha = %d, want capsule 0xba", a)
 	}
 
 	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 50, false)
-	if b, g, r, a := pixel(buffer, theme.OSDWidth, 149, 31); b != 0xd0 || g != 0xd0 || r != 0xd0 || a != 0xff {
+	if b, g, r, a := pixel(buffer, theme.OSDWidth, 119, 23); b != 0xd0 || g != 0xd0 || r != 0xd0 || a != 0xff {
 		t.Fatalf("fill right edge = %02x%02x%02x%02x, want d0d0d0ff", b, g, r, a)
 	}
-	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 150, 31); b != 0x33 || g != 0x33 || r != 0x33 {
+	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 120, 23); b != 0x33 || g != 0x33 || r != 0x33 {
 		t.Fatalf("pixel past 50%% fill = %02x%02x%02x, want 333333", b, g, r)
 	}
 
 	// A redraw at level 0 must clear the previous wider fill.
 	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 0, false)
-	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 149, 31); b != 0x33 || g != 0x33 || r != 0x33 {
+	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 119, 23); b != 0x33 || g != 0x33 || r != 0x33 {
 		t.Fatalf("stale fill at level 0 = %02x%02x%02x", b, g, r)
 	}
 }
@@ -170,7 +199,7 @@ func TestDrawCapsuleTrackAndFill(t *testing.T) {
 func TestDrawMutedFill(t *testing.T) {
 	buffer := make([]byte, theme.OSDWidth*theme.OSDHeight*4)
 	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 100, true)
-	_, _, r, _ := pixel(buffer, theme.OSDWidth, 150, 31)
+	_, _, r, _ := pixel(buffer, theme.OSDWidth, 150, 23)
 	if r >= 0xd0 {
 		t.Fatalf("muted fill red = %d, want dimmer than #d0", r)
 	}
@@ -187,11 +216,11 @@ func TestDrawScalesBuffer(t *testing.T) {
 		t.Fatalf("2x capsule corner alpha = %d, want 0", a)
 	}
 	// The radius scales with the output: 12 physical px at 2x, so the top
-	// edge is straight by x=30. The old pill (62 px) would be transparent.
+	// edge is straight by x=30. A full-pill radius would leave it transparent.
 	if _, _, _, a := pixel(buffer, width, 30, 2); a != 0xba {
 		t.Fatalf("2x capsule top edge alpha at 30,2 = %d, want 0xba", a)
 	}
-	if b, g, r, a := pixel(buffer, width, 300, 62); b != 0xd0 || g != 0xd0 || r != 0xd0 || a != 0xff {
+	if b, g, r, a := pixel(buffer, width, 300, 48); b != 0xd0 || g != 0xd0 || r != 0xd0 || a != 0xff {
 		t.Fatalf("2x fill = %02x%02x%02x%02x, want d0d0d0ff", b, g, r, a)
 	}
 }
@@ -221,10 +250,27 @@ func TestTriggerSuppressesFirstSameAndUnavailable(t *testing.T) {
 	}
 }
 
+// The main loop applies the snapshot on the Updates event before scheduling the
+// coalesced follow-up, so a real change returns the level to show on that same
+// call with no timer in between.
+func TestTriggerReturnsFirstRealChangeImmediately(t *testing.T) {
+	var trigger Trigger
+	if _, show := trigger.Apply(40, false, true); show {
+		t.Fatal("startup baseline was shown")
+	}
+	level, show := trigger.Apply(45, false, true)
+	if !show || level.Percent != 45 || level.Muted {
+		t.Fatalf("first real change = %+v, show %v; want 45 unmuted, true", level, show)
+	}
+}
+
 func TestBurstCoalescesToLatestSchedule(t *testing.T) {
 	clock := &fakeClock{}
-	burst := NewBurst(40 * time.Millisecond)
+	burst := NewBurst(theme.OSDCoalesceDelay)
 	burst.afterFunc = clock.afterFunc
+	if burst.delay != 16*time.Millisecond {
+		t.Fatalf("coalesce delay = %s, want one frame (16 ms)", burst.delay)
+	}
 
 	calls := 0
 	burst.Schedule(func() { calls++ })

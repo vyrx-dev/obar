@@ -228,19 +228,19 @@ const (
 	TrayChevronSize int32 = 18
 
 	// The OSD is one transient capsule for brightness and volume, in logical
-	// pixels and scaled with the output: a 300x62 capsule, a 220x4 track inset
-	// 40 px from each end, and 16 px of clearance beyond the bar's inner edge.
+	// pixels and scaled with the output: a 240x48 capsule, a 184x4 track inset
+	// 28 px from each end, and 16 px of clearance beyond the bar's inner edge.
 	// It stays on screen with a 16 px edge floor on very narrow outputs.
-	OSDWidth         int32 = 300
-	OSDHeight        int32 = 62
+	OSDWidth         int32 = 240
+	OSDHeight        int32 = 48
 	OSDCapsuleRadius int32 = 6
-	OSDTrackWidth    int32 = 220
+	OSDTrackWidth    int32 = 184
 	OSDTrackHeight   int32 = 4
-	OSDTrackInset    int32 = 40
+	OSDTrackInset    int32 = 28
 	OSDEdgeInset     int32 = 16
 	OSDBarGap        int32 = 16
 	OSDHideDelay           = 1300 * time.Millisecond
-	OSDCoalesceDelay       = 40 * time.Millisecond
+	OSDCoalesceDelay       = 16 * time.Millisecond
 )
 
 var (
