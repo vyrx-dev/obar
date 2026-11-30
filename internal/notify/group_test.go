@@ -209,7 +209,7 @@ func TestGroupLifecycle(t *testing.T) {
 	if len(created) != 1 || created[0].state.Toasts[0].ID != 1 {
 		t.Fatalf("created = %+v", created)
 	}
-	if !group.Visible() {
+	if len(group.strips) == 0 {
 		t.Fatal("group not visible")
 	}
 	if got := created[0].state.Height; got != created[0].state.Toasts[0].H+0 {
@@ -226,7 +226,7 @@ func TestGroupLifecycle(t *testing.T) {
 	}
 
 	group.Sync([]Target{target}, nil, now.Add(time.Second))
-	if !created[0].destroyed || group.Visible() {
+	if !created[0].destroyed || len(group.strips) > 0 {
 		t.Fatal("empty sync did not destroy the strip")
 	}
 }

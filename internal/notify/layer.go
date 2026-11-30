@@ -186,6 +186,3 @@ func (s *strip) Destroy() {
 
 // DrawSize reports the logical surface size, used by tests.
 func (s *strip) DrawSize() (int32, int32) { return s.width, s.height }
-
-// stateForTest exposes the last configured state to a same-package test.
-func (s *strip) stateForTest() *StripState { return s.state.Load() }

@@ -357,7 +357,7 @@ func TestGroupRemoveUnknownOutputKeepsTheCapsule(t *testing.T) {
 	if len(factory.surfaces) != 1 || factory.surfaces[0].destroys != 0 {
 		t.Fatalf("removing an unknown output touched the capsule: %+v", factory.surfaces)
 	}
-	if !group.Visible() {
+	if !group.visible {
 		t.Fatal("removing an unknown output hid the capsule")
 	}
 	clock.last().fire()
@@ -417,7 +417,7 @@ func TestGroupShowDrawsAndHideReleases(t *testing.T) {
 	if factory.levels[0] != 42 || !factory.mutes[0] {
 		t.Fatalf("factory seed = (%d, %v), want (42, true)", factory.levels[0], factory.mutes[0])
 	}
-	if !group.Visible() {
+	if !group.visible {
 		t.Fatal("group is not visible after Show")
 	}
 	if len(clock.timers) != 1 || clock.timers[0].duration != theme.OSDHideDelay {
@@ -436,7 +436,7 @@ func TestGroupShowDrawsAndHideReleases(t *testing.T) {
 	if !clock.last().stopped {
 		t.Fatal("hide did not stop the timer")
 	}
-	if group.Visible() {
+	if group.visible {
 		t.Fatal("group is still visible after Hide")
 	}
 }
@@ -532,11 +532,11 @@ func TestGroupHideIfCurrentRejectsAStaleWindow(t *testing.T) {
 	stale := group.sequence.Load()
 	group.Show(target, 20, false)
 	group.HideIfCurrent(stale)
-	if !group.Visible() {
+	if !group.visible {
 		t.Fatal("a stale auto-hide hid the newer capsule")
 	}
 	group.HideIfCurrent(group.sequence.Load())
-	if group.Visible() {
+	if group.visible {
 		t.Fatal("the current auto-hide did not hide the capsule")
 	}
 }
@@ -573,7 +573,7 @@ func TestGroupRemoveDestroysAndStops(t *testing.T) {
 	if factory.surfaces[0].destroys != 1 {
 		t.Fatalf("destroy calls = %d, want 1", factory.surfaces[0].destroys)
 	}
-	if group.Visible() {
+	if group.visible {
 		t.Fatal("group is visible after its only output was removed")
 	}
 	clock.last().fire()
@@ -608,7 +608,7 @@ func TestGroupPlacementRecreatesAVisibleCapsule(t *testing.T) {
 	if factory.surfaces[1].shown != 1 || factory.surfaces[1].level != 60 {
 		t.Fatalf("recreated surface = %+v, want one show at 60", factory.surfaces[1])
 	}
-	if !group.Visible() {
+	if !group.visible {
 		t.Fatal("group is not visible after reanchoring a visible OSD")
 	}
 }
@@ -620,7 +620,7 @@ func TestGroupPlacementKeepsAHiddenCapsuleHidden(t *testing.T) {
 	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 60, false)
 	group.Hide()
 	group.SetPlacement(theme.BarPlacement{Position: theme.BarTop, Height: 28})
-	if group.Visible() {
+	if group.visible {
 		t.Fatal("an edge change showed a hidden OSD")
 	}
 	if len(factory.surfaces) != 1 {
@@ -634,7 +634,7 @@ func TestGroupFactoryFailureLeavesTheGroupHidden(t *testing.T) {
 	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
 	group.afterFunc = clock.afterFunc
 	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 20, false)
-	if group.Visible() {
+	if group.visible {
 		t.Fatal("a failed surface left the group visible")
 	}
 	if len(clock.timers) != 0 {

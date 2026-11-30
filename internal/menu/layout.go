@@ -37,13 +37,6 @@ const (
 	LayoutRight
 )
 
-func (s LayoutSection) title() string {
-	if s < LayoutLeft || s > LayoutRight {
-		s = LayoutRight
-	}
-	return layoutColumnTitles[s]
-}
-
 func normaliseLayoutSection(section LayoutSection) LayoutSection {
 	if section < LayoutLeft || section > LayoutRight {
 		return LayoutRight

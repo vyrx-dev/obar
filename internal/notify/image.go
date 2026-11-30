@@ -319,9 +319,3 @@ func (c *iconCache) put(name string, icon *image.NRGBA) {
 	c.order = append(c.order, name)
 	c.sprites[name] = icon
 }
-
-func (c *iconCache) len() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return len(c.order)
-}

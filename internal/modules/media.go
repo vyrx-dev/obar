@@ -17,23 +17,6 @@ const mediaCompactIcon rune = '\uF025'
 // 55-rune cap.
 const mediaCompactTitleRunes = 32
 
-// DrawMedia draws the centred media label between the workspace cells and the
-// right-side chain and returns its text bounds. The label is limited to the
-// symmetric free space around the bar centre and ellipsised with an ellipsis
-// when it does not fit, so the right chain never moves. Nothing is drawn when
-// there is no usable label. compact selects the title-only form with the music
-// note; label and title are its two sources.
-func DrawMedia(canvas *render.Canvas, faces *render.FaceSet, scale, workspaceRight, rightChainLeft int32, label, title string, paused, compact bool) (int32, int32) {
-	label = MediaLabel(faces, canvas.W, workspaceRight, rightChainLeft, scale, label, title, compact)
-	if label == "" {
-		return 0, 0
-	}
-	width := MediaTextWidth(faces, scale, label, compact)
-	x := (canvas.W - width) / 2
-	DrawMediaText(canvas, faces, scale, x, label, paused, compact)
-	return x, x + width
-}
-
 // MediaLabel returns the ellipsised label that fits the free space around the
 // bar centre, or an empty string when no usable label remains. compact asks for
 // the title-only form; it is used only when the track has a title and the icon
