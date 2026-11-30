@@ -18,16 +18,23 @@ import (
 	"time"
 )
 
-// ipcRequest is one parsed `obar --wall` request. reply carries the one line the
+// ipcRequest is one parsed command from the CLI. reply carries the one line the
 // bar sends back; it is buffered because the client may have timed out already.
 type ipcRequest struct {
+	kind  string
 	verb  string
 	arg   string
 	reply chan string
 }
 
 const (
+	ipcKindWallpaper = "wallpaper"
+	ipcKindMenu      = "menu"
+	ipcKindBar       = "bar"
+
 	ipcWallpaperVerb = "wallpaper"
+	ipcMenuVerb      = "menu"
+	ipcBarVerb       = "bar"
 	// ipcReplyTimeout covers an open or a rejected request. A change scans the
 	// directory and restarts swaybg, so it gets the longer budget.
 	ipcReplyTimeout  = 2 * time.Second
@@ -70,6 +77,12 @@ func ipcSocketPath(runtimeDir, waylandDisplay string) (string, error) {
 // wallpaperCommandPath is the CLI's view of the same path the bar listens on.
 func wallpaperCommandPath() (string, error) {
 	return ipcSocketPath(os.Getenv("XDG_RUNTIME_DIR"), os.Getenv("WAYLAND_DISPLAY"))
+}
+
+// commandSocketPath is the shared socket for every CLI command: the wallpaper
+// picker, `--menu` and `--bar` all talk to the one running bar.
+func commandSocketPath() (string, error) {
+	return wallpaperCommandPath()
 }
 
 // listenIPC takes the display's socket for this bar. A live bar that already
@@ -137,19 +150,46 @@ func listenIPC(path, display string) (<-chan ipcRequest, func(), error) {
 	return requests, closeFn, nil
 }
 
-// parseIPCRequest turns one socket line into a request. The first token stays
-// `wallpaper` so the protocol keeps one verb namespace; the second is the
-// command and the third the only argument set uses. An invalid line is answered
+// parseIPCRequest turns one socket line into a request. Every command keeps
+// one verb namespace: wallpaper, menu or bar. An invalid line is answered
 // without waking the main loop.
 func parseIPCRequest(line string) (ipcRequest, string) {
 	fields := strings.Fields(line)
 	if len(fields) == 0 {
 		return ipcRequest{}, "error empty command"
 	}
+	switch fields[0] {
+	case ipcMenuVerb:
+		if len(fields) < 2 {
+			return ipcRequest{}, fmt.Sprintf("error menu needs a name (want %s)", strings.Join(menuNames(), ", "))
+		}
+		if len(fields) > 2 {
+			return ipcRequest{}, "error too many arguments"
+		}
+		name, ok := canonicalMenuName(fields[1])
+		if !ok {
+			return ipcRequest{}, fmt.Sprintf("error unknown menu %q (want %s)", fields[1], strings.Join(menuNames(), ", "))
+		}
+		return ipcRequest{kind: ipcKindMenu, verb: name, reply: make(chan string, 1)}, ""
+	case ipcBarVerb:
+		if len(fields) > 2 {
+			return ipcRequest{}, "error too many arguments"
+		}
+		action := "toggle"
+		if len(fields) == 2 {
+			action = strings.ToLower(fields[1])
+		}
+		switch action {
+		case "toggle", "show", "hide":
+			return ipcRequest{kind: ipcKindBar, verb: action, reply: make(chan string, 1)}, ""
+		default:
+			return ipcRequest{}, fmt.Sprintf("error unknown bar command %q (want toggle, show or hide)", fields[1])
+		}
+	}
 	if fields[0] != ipcWallpaperVerb {
 		return ipcRequest{}, fmt.Sprintf("error unknown command %q", line)
 	}
-	request := ipcRequest{verb: "open", reply: make(chan string, 1)}
+	request := ipcRequest{kind: ipcKindWallpaper, verb: "open", reply: make(chan string, 1)}
 	if len(fields) >= 2 {
 		request.verb = fields[1]
 	}
@@ -200,7 +240,7 @@ func handleIPCConn(conn net.Conn, display string, requests chan<- ipcRequest) {
 		return
 	}
 	timeout := ipcReplyTimeout
-	if request.verb != "open" {
+	if request.kind == ipcKindWallpaper && request.verb != "open" {
 		timeout = ipcChangeTimeout
 	}
 	select {
@@ -329,28 +369,24 @@ func wallpaperIPCCommand(verb, arg string) string {
 	return ipcWallpaperVerb + " " + verb
 }
 
-// sendWallpaperCommand asks the running bar for one action and returns its
-// acknowledgement line.
-func sendWallpaperCommand(path, verb, arg string) (string, error) {
+// sendIPCCommand writes one line to the running bar and returns its
+// acknowledgement line. The protocol is one line in, one line out.
+func sendIPCCommand(path, line string, timeout time.Duration) (string, error) {
 	conn, err := net.DialTimeout("unix", path, ipcClientTimeout)
 	if err != nil {
 		return "", ipcDialMessage(err)
 	}
 	defer conn.Close()
-	timeout := ipcReplyTimeout
-	if verb != "" && verb != "open" {
-		timeout = ipcChangeTimeout
-	}
 	conn.SetDeadline(time.Now().Add(timeout))
 
-	if _, err := io.WriteString(conn, wallpaperIPCCommand(verb, arg)+"\n"); err != nil {
+	if _, err := io.WriteString(conn, line+"\n"); err != nil {
 		return "", err
 	}
-	line, err := bufio.NewReader(conn).ReadString('\n')
+	replyLine, err := bufio.NewReader(conn).ReadString('\n')
 	if err != nil {
 		return "", errors.New("no answer from the bar")
 	}
-	reply := strings.TrimSpace(line)
+	reply := strings.TrimSpace(replyLine)
 	if strings.HasPrefix(reply, "ok ") {
 		return reply, nil
 	}
@@ -358,6 +394,54 @@ func sendWallpaperCommand(path, verb, arg string) (string, error) {
 		return "", errors.New(strings.TrimPrefix(reply, "error "))
 	}
 	return "", fmt.Errorf("unexpected reply %q", reply)
+}
+
+// sendWallpaperCommand asks the running bar for one wallpaper action and
+// returns its acknowledgement line.
+func sendWallpaperCommand(path, verb, arg string) (string, error) {
+	timeout := ipcReplyTimeout
+	if verb != "" && verb != "open" {
+		timeout = ipcChangeTimeout
+	}
+	return sendIPCCommand(path, wallpaperIPCCommand(verb, arg), timeout)
+}
+
+// menuIPCCommand builds the line for one card open. The bar resolves the name
+// against the same catalogue the CLI lists.
+func menuIPCCommand(name string) string {
+	return ipcMenuVerb + " " + name
+}
+
+// barIPCCommand builds the line for one visibility action. The bar answers with
+// the resulting state, so toggle is sent explicitly too.
+func barIPCCommand(action string) string {
+	if action == "" {
+		action = "toggle"
+	}
+	return ipcBarVerb + " " + action
+}
+
+// runMenuCommand is the CLI branch for `--menu <name>`: the ack goes to
+// stdout, failures to stderr, and the return value is the process exit code.
+func runMenuCommand(path, name string, stdout, stderr io.Writer) int {
+	ack, err := sendIPCCommand(path, menuIPCCommand(name), ipcReplyTimeout)
+	if err != nil {
+		fmt.Fprintf(stderr, "obar: menu: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, ack)
+	return 0
+}
+
+// runBarCommand is the CLI branch for `--bar show|hide|toggle`.
+func runBarCommand(path, action string, stdout, stderr io.Writer) int {
+	ack, err := sendIPCCommand(path, barIPCCommand(action), ipcReplyTimeout)
+	if err != nil {
+		fmt.Fprintf(stderr, "obar: bar: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, ack)
+	return 0
 }
 
 // runWallpaperCommand is the CLI branch: the ack goes to stdout, failures to

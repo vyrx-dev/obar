@@ -616,13 +616,20 @@ func (b *LayerSurface) Hide() {
 	b.releaseBufferLocked(b.bufB)
 }
 
+// inputRegionEnabled reports whether the surface may take pointer input. A
+// hidden surface is unmapped and gets an empty region, and InputNone always
+// keeps it empty.
+func (b *LayerSurface) inputRegionEnabled() bool {
+	return !b.hidden && !b.inputNone
+}
+
 func (b *LayerSurface) setInputLocked(enabled bool) {
 	region, err := b.client.Globals.Compositor.CreateRegion()
 	if err != nil {
 		return
 	}
 	defer region.Destroy()
-	if enabled && !b.inputNone {
+	if enabled && b.inputRegionEnabled() {
 		// Use the requested size as well as the last configure: a click that
 		// arrives before the resize configure must still land on the card
 		// instead of falling through to the click catcher.

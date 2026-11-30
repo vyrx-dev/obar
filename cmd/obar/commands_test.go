@@ -1,0 +1,358 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"flag"
+	"fmt"
+	"net"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestMenuCommandFromArgs(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		name string
+		list bool
+		err  string
+	}{
+		{args: []string{"--menu"}, list: true},
+		{args: []string{"--menu", "list"}, list: true},
+		{args: []string{"--menu", "help"}, list: true},
+		{args: []string{"--menu=help"}, list: true},
+		{args: []string{"--menu=list"}, list: true},
+		{args: []string{"--menu", "wifi"}, name: "wifi"},
+		{args: []string{"--menu=wifi"}, name: "wifi"},
+		{args: []string{"--menu", "audio"}, name: "volume"},
+		{args: []string{"--menu=clock"}, name: "calendar"},
+		{args: []string{"--menu", "power"}, name: "battery"},
+		{args: []string{"--menu", "bogus"}, err: "unknown menu"},
+		{args: []string{"--menu", "wifi", "extra"}, err: "unexpected argument"},
+		{args: []string{"--menu=wifi", "battery"}, err: "conflicting menu commands"},
+	} {
+		fs := flag.NewFlagSet("obar", flag.ContinueOnError)
+		menu := registerMenuFlags(fs)
+		if err := fs.Parse(tc.args); err != nil {
+			t.Fatalf("%v: %v", tc.args, err)
+		}
+		name, list, err := menuCommandFromArgs(menu, fs.Args())
+		if tc.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("%v error = %v, want %q", tc.args, err, tc.err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%v: %v", tc.args, err)
+			continue
+		}
+		if name != tc.name || list != tc.list {
+			t.Errorf("%v = %q/%v, want %q/%v", tc.args, name, list, tc.name, tc.list)
+		}
+	}
+}
+
+func TestBarCommandFromArgs(t *testing.T) {
+	for _, tc := range []struct {
+		args   []string
+		action string
+		err    string
+	}{
+		{args: []string{"--bar"}, action: "toggle"},
+		{args: []string{"--bar", "toggle"}, action: "toggle"},
+		{args: []string{"--bar", "show"}, action: "show"},
+		{args: []string{"--bar=hide"}, action: "hide"},
+		{args: []string{"--bar=show"}, action: "show"},
+		{args: []string{"--bar", "bogus"}, err: "unknown bar command"},
+		{args: []string{"--bar", "show", "x"}, err: "unexpected argument"},
+		{args: []string{"--bar=show", "hide"}, err: "conflicting bar commands"},
+	} {
+		fs := flag.NewFlagSet("obar", flag.ContinueOnError)
+		bar := registerBarFlags(fs)
+		if err := fs.Parse(tc.args); err != nil {
+			t.Fatalf("%v: %v", tc.args, err)
+		}
+		action, err := barCommandFromArgs(bar, fs.Args())
+		if tc.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("%v error = %v, want %q", tc.args, err, tc.err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%v: %v", tc.args, err)
+			continue
+		}
+		if action != tc.action {
+			t.Errorf("%v = %q, want %q", tc.args, action, tc.action)
+		}
+	}
+}
+
+func TestMenuCatalogueIsSortedAndAliasesResolve(t *testing.T) {
+	names := menuNames()
+	if !sort.StringsAreSorted(names) {
+		t.Fatalf("menu names are not sorted: %v", names)
+	}
+	want := []string{"ai", "battery", "bluetooth", "calendar", "layout", "media", "volume", "wallpaper", "wifi"}
+	if strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Fatalf("menu names = %v, want %v", names, want)
+	}
+
+	for alias, canonical := range map[string]string{
+		"audio": "volume",
+		"clock": "calendar",
+		"power": "battery",
+	} {
+		got, ok := canonicalMenuName(alias)
+		if !ok || got != canonical {
+			t.Errorf("alias %q = %q/%v, want %q", alias, got, ok, canonical)
+		}
+	}
+	if _, ok := canonicalMenuName("tray"); ok {
+		t.Error("tray resolved as a card")
+	}
+	if _, ok := canonicalMenuName("cpu"); ok {
+		t.Error("cpu resolved as a card")
+	}
+}
+
+func TestEveryCardHasADispatchAction(t *testing.T) {
+	seen := make(map[cardAction]bool)
+	for _, command := range cardCommands {
+		action, ok := cardActionForName(command.name)
+		if !ok {
+			t.Errorf("%q has no dispatch action", command.name)
+			continue
+		}
+		if seen[action] {
+			t.Errorf("%q shares a dispatch action", command.name)
+		}
+		seen[action] = true
+	}
+	if len(seen) != len(cardCommands) {
+		t.Errorf("%d dispatch actions for %d cards", len(seen), len(cardCommands))
+	}
+	if _, ok := cardActionForName("tray"); ok {
+		t.Error("tray has a dispatch action")
+	}
+}
+
+func TestPrintMenuNamesListsEveryCardWithADescription(t *testing.T) {
+	var out bytes.Buffer
+	printMenuNames(&out)
+	lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
+	if len(lines) != len(cardCommands) {
+		t.Fatalf("listed %d lines, want %d", len(lines), len(cardCommands))
+	}
+	for i, command := range cardCommands {
+		if !strings.Contains(lines[i], command.name) || !strings.Contains(lines[i], command.description) {
+			t.Errorf("line %d = %q, want %q and %q", i, lines[i], command.name, command.description)
+		}
+	}
+	if !strings.Contains(out.String(), "alias: audio") {
+		t.Error("the list does not name the volume alias")
+	}
+}
+
+type fakeVisibilityBar struct {
+	visible bool
+	calls   []bool
+}
+
+func (f *fakeVisibilityBar) SetVisible(visible bool) {
+	f.visible = visible
+	f.calls = append(f.calls, visible)
+}
+
+func TestApplyBarVisibilityClosesCardsOnlyWhenHiding(t *testing.T) {
+	closeCalls, cancelCalls := 0, 0
+	closeCards := func() { closeCalls++ }
+	cancelGesture := func() { cancelCalls++ }
+
+	first, second := &fakeVisibilityBar{}, &fakeVisibilityBar{}
+	applyBarVisibility(true, []barVisibility{first, second}, closeCards, cancelGesture)
+	if closeCalls != 1 || cancelCalls != 1 {
+		t.Fatalf("hiding closed cards %d and cancelled gestures %d, want 1 and 1", closeCalls, cancelCalls)
+	}
+	for i, bar := range []*fakeVisibilityBar{first, second} {
+		if bar.visible || len(bar.calls) != 1 || bar.calls[0] {
+			t.Errorf("bar %d = visible %v calls %v, want one hide", i, bar.visible, bar.calls)
+		}
+	}
+
+	applyBarVisibility(false, []barVisibility{first, second}, closeCards, cancelGesture)
+	if closeCalls != 1 || cancelCalls != 1 {
+		t.Fatalf("showing touched cards (%d) or gestures (%d)", closeCalls, cancelCalls)
+	}
+	for i, bar := range []*fakeVisibilityBar{first, second} {
+		if !bar.visible || len(bar.calls) != 2 || !bar.calls[1] {
+			t.Errorf("bar %d = visible %v calls %v, want a show", i, bar.visible, bar.calls)
+		}
+	}
+}
+
+func TestBarStateReply(t *testing.T) {
+	if got := barStateReply(true); got != "ok hidden" {
+		t.Errorf("hidden reply = %q", got)
+	}
+	if got := barStateReply(false); got != "ok shown" {
+		t.Errorf("shown reply = %q", got)
+	}
+	if got := barIPCCommand("toggle"); got != "bar toggle" {
+		t.Errorf("toggle line = %q", got)
+	}
+	if got := menuIPCCommand("volume"); got != "menu volume" {
+		t.Errorf("menu line = %q", got)
+	}
+}
+
+func TestParseMenuAndBarRequests(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		kind string
+		verb string
+		err  string
+	}{
+		{line: "menu wifi", kind: ipcKindMenu, verb: "wifi"},
+		{line: "menu audio", kind: ipcKindMenu, verb: "volume"},
+		{line: "menu clock", kind: ipcKindMenu, verb: "calendar"},
+		{line: "menu", err: "error menu needs a name"},
+		{line: "menu bogus", err: "error unknown menu"},
+		{line: "menu wifi extra", err: "error too many arguments"},
+		{line: "bar", kind: ipcKindBar, verb: "toggle"},
+		{line: "bar show", kind: ipcKindBar, verb: "show"},
+		{line: "bar hide", kind: ipcKindBar, verb: "hide"},
+		{line: "bar bogus", err: "error unknown bar command"},
+		{line: "bar show extra", err: "error too many arguments"},
+	} {
+		request, problem := parseIPCRequest(tc.line)
+		if tc.err != "" {
+			if !strings.HasPrefix(problem, tc.err) {
+				t.Errorf("%q error = %q, want prefix %q", tc.line, problem, tc.err)
+			}
+			continue
+		}
+		if problem != "" {
+			t.Errorf("%q error = %q, want none", tc.line, problem)
+			continue
+		}
+		if request.kind != tc.kind || request.verb != tc.verb {
+			t.Errorf("%q parsed as %q/%q, want %q/%q", tc.line, request.kind, request.verb, tc.kind, tc.verb)
+		}
+	}
+}
+
+func TestCommandGateAllowsOneInFlight(t *testing.T) {
+	gate := &commandGate{}
+	if !gate.begin() {
+		t.Fatal("first request was refused")
+	}
+	if gate.begin() {
+		t.Fatal("a second request ran while the first was in flight")
+	}
+	gate.finish()
+	if !gate.begin() {
+		t.Fatal("the gate stayed busy after finish")
+	}
+	gate.finish()
+}
+
+func TestCommandConflict(t *testing.T) {
+	for _, tc := range []struct {
+		menu, bar, wall bool
+		want            string
+	}{
+		{true, false, false, ""},
+		{true, true, false, "cannot combine --menu and --bar"},
+		{true, false, true, "cannot combine --menu and --wall"},
+		{false, true, true, "cannot combine --bar and --wall"},
+	} {
+		if got := commandConflict(tc.menu, tc.bar, tc.wall); got != tc.want {
+			t.Errorf("commandConflict(%v,%v,%v) = %q, want %q", tc.menu, tc.bar, tc.wall, got, tc.want)
+		}
+	}
+}
+
+func fakeIPCListener(t *testing.T, reply string) (path string, lines <-chan string, closeFn func()) {
+	t.Helper()
+	path = filepath.Join(t.TempDir(), "obar-test.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	received := make(chan string, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		line, _ := bufio.NewReader(conn).ReadString('\n')
+		received <- line
+		fmt.Fprint(conn, reply+"\n")
+	}()
+	return path, received, func() { listener.Close() }
+}
+
+func TestRunMenuCommandSendsCanonicalName(t *testing.T) {
+	path, lines, closeFn := fakeIPCListener(t, "ok wifi")
+	defer closeFn()
+
+	var stdout, stderr bytes.Buffer
+	if code := runMenuCommand(path, "wifi", &stdout, &stderr); code != 0 {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
+	}
+	if got, want := stdout.String(), "ok wifi\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+	select {
+	case line := <-lines:
+		if line != "menu wifi\n" {
+			t.Errorf("line = %q, want %q", line, "menu wifi\n")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the fake listener saw no line")
+	}
+}
+
+func TestRunMenuCommandReportsNoPlayer(t *testing.T) {
+	path, _, closeFn := fakeIPCListener(t, "error no player")
+	defer closeFn()
+
+	var stdout, stderr bytes.Buffer
+	if code := runMenuCommand(path, "media", &stdout, &stderr); code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("stdout = %q, want empty", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "obar: menu: no player") {
+		t.Errorf("stderr = %q, want the clean no-player error", stderr.String())
+	}
+}
+
+func TestRunBarCommandSendsActionAndReportsState(t *testing.T) {
+	path, lines, closeFn := fakeIPCListener(t, "ok hidden")
+	defer closeFn()
+
+	var stdout, stderr bytes.Buffer
+	if code := runBarCommand(path, "hide", &stdout, &stderr); code != 0 {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
+	}
+	if got, want := stdout.String(), "ok hidden\n"; got != want {
+		t.Errorf("stdout = %q, want %q", got, want)
+	}
+	select {
+	case line := <-lines:
+		if line != "bar hide\n" {
+			t.Errorf("line = %q, want %q", line, "bar hide\n")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the fake listener saw no line")
+	}
+}

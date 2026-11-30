@@ -53,6 +53,9 @@ const flakeLock = "/etc/nixos/flake.lock"
 // script from logging one line per click.
 var recordingScriptFailureOnce sync.Once
 
+// errNoMediaPlayer is the clean `--menu media` failure when nothing is shown.
+var errNoMediaPlayer = errors.New("no player")
+
 // runRecordingScript toggles the owner's recorder through the script the
 // Waybar on-click used. It runs once per click off the dispatch path; the 2 s
 // system tick notices the process starting or stopping.
@@ -275,12 +278,19 @@ func main() {
 	var wallpaperDirFlags wallpaperDirs
 	flag.Var(&wallpaperDirFlags, "wallpaper-dir", "directory to scan for wallpapers (repeatable; replaces the XDG list)")
 	wall := registerWallpaperFlags(flag.CommandLine)
+	menuCommand := registerMenuFlags(flag.CommandLine)
+	barCommand := registerBarFlags(flag.CommandLine)
 	screenshotFlag := flag.String("screenshot", "", "capture a screenshot and exit: output, all, region or annotate")
+	flag.Usage = writeUsage
 	os.Args = normalizeScreenshotArgs(os.Args)
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("obar", version)
 		return
+	}
+	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set); conflict != "" {
+		fmt.Fprintf(os.Stderr, "obar: %s\n", conflict)
+		os.Exit(2)
 	}
 	if *screenshotFlag != "" {
 		mode, err := parseScreenshotMode(*screenshotFlag)
@@ -289,6 +299,37 @@ func main() {
 			os.Exit(2)
 		}
 		os.Exit(runScreenshotCommand(mode, os.Stdout, os.Stderr))
+	}
+	if menuCommand.set {
+		name, list, err := menuCommandFromArgs(menuCommand, flag.Args())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "obar: menu: %v\n", err)
+			os.Exit(1)
+		}
+		if list {
+			fmt.Println("cards:")
+			printMenuNames(os.Stdout)
+			return
+		}
+		path, err := commandSocketPath()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "obar: menu: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(runMenuCommand(path, name, os.Stdout, os.Stderr))
+	}
+	if barCommand.set {
+		action, err := barCommandFromArgs(barCommand, flag.Args())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "obar: bar: %v\n", err)
+			os.Exit(1)
+		}
+		path, err := commandSocketPath()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "obar: bar: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(runBarCommand(path, action, os.Stdout, os.Stderr))
 	}
 	if wall.set {
 		verb, arg, err := wallpaperCommandFromArgs(wall, flag.Args())
@@ -426,9 +467,35 @@ func main() {
 	defer keyboard.Close()
 
 	bars := make(map[*wl.Output]*bar.Bar)
+	// barHidden is the session-only `obar --bar hide` state; new bars inherit
+	// it on hot-plug. interactionGate keeps one menu or bar request in flight.
+	var barHidden bool
+	interactionGate := &commandGate{}
 	// The CLI falls back to the last bar the pointer entered when niri has no
 	// focused workspace; the dispatch goroutine writes it, the main loop reads.
 	var lastPointerOutput atomic.Value
+	// focusedBar resolves the bar a CLI command acts on with the same rule as
+	// `--wall` and the OSD: niri's focused output, then the last bar the
+	// pointer entered, then the first connector.
+	focusedBar := func() (*bar.Bar, string, bool) {
+		names := make([]string, 0, len(bars))
+		byName := make(map[string]*bar.Bar, len(bars))
+		for _, b := range bars {
+			name := b.Output().Snapshot().DisplayName
+			if name == "" {
+				continue
+			}
+			names = append(names, name)
+			byName[name] = b
+		}
+		focused, _ := niriClient.FocusedOutput()
+		lastEntered, _ := lastPointerOutput.Load().(string)
+		name, ok := selectWallpaperOutput(names, focused, lastEntered)
+		if !ok {
+			return nil, "", false
+		}
+		return byName[name], name, true
+	}
 	// The tray mode is session-only and shared by every output: flip it once,
 	// then let each bar repaint from the same value.
 	applyTrayMode := func() {
@@ -1599,15 +1666,15 @@ func main() {
 		default:
 		}
 	}
-	openMediaMenu := func(b *bar.Bar) {
+	openMediaMenu := func(b *bar.Bar) error {
 		if bars[b.Output()] != b {
-			return
+			return errors.New("no bar for output")
 		}
-		track, ok := mediaClient.NowPlaying()
-		if !ok {
+		track, err := selectedMedia(mediaClient)
+		if err != nil {
 			// No player or a stopped one: a click does nothing rather than
-			// opening an empty card.
-			return
+			// opening an empty card, and `--menu media` reports it.
+			return err
 		}
 		closeMenus()
 		menuEpoch.Add(1)
@@ -1635,10 +1702,11 @@ func main() {
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: media menu: %v", err)
 			m.Close()
-			return
+			return err
 		}
 		mediaMenu, mediaMenuBar = m, b
 		requestMediaPosition()
+		return nil
 	}
 	handleMediaClick := func(b *bar.Bar) {
 		if mediaMenu != nil && mediaMenuBar == b && mediaMenu.IsOpen() {
@@ -1646,7 +1714,7 @@ func main() {
 			return
 		}
 		closeMenus()
-		openMediaMenu(b)
+		_ = openMediaMenu(b)
 	}
 	openCalendarMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
@@ -2283,6 +2351,9 @@ func main() {
 			})
 		}
 		bars[output] = b
+		if barHidden {
+			b.SetVisible(false)
+		}
 		return nil
 	}
 	removeBar := func(output *wl.Output) {
@@ -2373,6 +2444,56 @@ func main() {
 		log.Printf("obar: %v", err)
 		shutdown()
 		os.Exit(1)
+	}
+	// openMenuByName maps one `--menu` name onto the same opener a click uses.
+	// A disabled module still opens its card: the layout only hides the bar
+	// slot, not the card. Battery reads the profile list first when startup has
+	// not filled the cache, so the card never opens with zero rows.
+	openMenuByName := func(name string, b *bar.Bar) error {
+		action, ok := cardActionForName(name)
+		if !ok {
+			return fmt.Errorf("unknown menu %q", name)
+		}
+		switch action {
+		case cardWiFi:
+			openWiFiMenu(b)
+		case cardBluetooth:
+			openBluetoothMenu(b)
+		case cardVolume:
+			openVolumeMenu(b)
+		case cardMedia:
+			return openMediaMenu(b)
+		case cardCalendar:
+			openCalendarMenu(b)
+		case cardAI:
+			openAIMenu(b)
+		case cardBattery:
+			closeMenus()
+			if len(profilesCache) > 0 {
+				openBatteryMenu(b)
+				return nil
+			}
+			batteryPending = b
+			batteryRequest++
+			request := batteryRequest
+			go func() {
+				profiles, current, err := powerprofile.List()
+				profilesResults <- profilesResult{request: request, profiles: profiles, current: current, err: err}
+			}()
+		case cardLayout:
+			openLayoutMenu(b)
+		case cardWallpaper:
+			if wallpaperMenu != nil && wallpaperMenu.IsOpen() && wallpaperMenuBar == b {
+				return nil
+			}
+			openWallpaperMenu(b)
+			if wallpaperMenu == nil || !wallpaperMenu.IsOpen() {
+				return errors.New("could not open wallpaper")
+			}
+		default:
+			return fmt.Errorf("unknown menu %q", name)
+		}
+		return nil
 	}
 
 	for _, output := range client.OutputsSnapshot() {
@@ -2936,7 +3057,7 @@ func main() {
 		case event := <-pointerEvents:
 			switch event.kind {
 			case pointerPress:
-				if bars[event.bar.Output()] != event.bar {
+				if bars[event.bar.Output()] != event.bar || !event.bar.Visible() {
 					continue
 				}
 				if drag.Pending() || drag.Dragging() {
@@ -3091,7 +3212,7 @@ func main() {
 					}
 				}
 			case pointerMotion:
-				if drag.Bar() != event.bar || drag.PressID() != event.pressID {
+				if !event.bar.Visible() || drag.Bar() != event.bar || drag.PressID() != event.pressID {
 					continue
 				}
 				if drag.Motion(event.x, event.y, event.pressID) {
@@ -3100,7 +3221,7 @@ func main() {
 					cancelBatteryPending()
 				}
 			case pointerRelease:
-				if drag.Bar() != event.bar || drag.PressID() != event.pressID {
+				if !event.bar.Visible() || drag.Bar() != event.bar || drag.PressID() != event.pressID {
 					continue
 				}
 				_, edge, changed, committed := drag.Release(event.x, event.y, event.pressID)
@@ -3152,7 +3273,7 @@ func main() {
 				drag.Cancel()
 			}
 		case scroll := <-barScrolls:
-			if bars[scroll.bar.Output()] != scroll.bar {
+			if bars[scroll.bar.Output()] != scroll.bar || !scroll.bar.Visible() {
 				continue
 			}
 			if volumeMenu != nil {
@@ -3184,6 +3305,53 @@ func main() {
 		case name := <-profileSet:
 			currentProfile = name
 		case request := <-ipcCommands:
+			if request.kind == ipcKindMenu || request.kind == ipcKindBar {
+				if !interactionGate.begin() {
+					request.reply <- "error busy"
+					continue
+				}
+				if request.kind == ipcKindBar {
+					nextHidden := barHidden
+					switch request.verb {
+					case "hide":
+						nextHidden = true
+					case "show":
+						nextHidden = false
+					case "toggle":
+						nextHidden = !barHidden
+					}
+					if nextHidden != barHidden {
+						barHidden = nextHidden
+						visible := make([]barVisibility, 0, len(bars))
+						for _, b := range bars {
+							visible = append(visible, b)
+						}
+						applyBarVisibility(barHidden, visible, closeMenus, func() {
+							doubleClick.Cancel()
+							if drag.Pending() || drag.Dragging() {
+								drag.Cancel()
+							}
+						})
+					}
+					request.reply <- barStateReply(barHidden)
+					interactionGate.finish()
+					continue
+				}
+				b, _, ok := focusedBar()
+				if !ok {
+					log.Printf("obar: ipc: menu: no outputs")
+					request.reply <- "error no outputs"
+					interactionGate.finish()
+					continue
+				}
+				if err := openMenuByName(request.verb, b); err != nil {
+					request.reply <- "error " + err.Error()
+				} else {
+					request.reply <- menuReply(request.verb)
+				}
+				interactionGate.finish()
+				continue
+			}
 			if request.verb != "open" {
 				if !wallpaperCommandBusy.CompareAndSwap(false, true) {
 					request.reply <- "error busy"
@@ -3206,25 +3374,12 @@ func main() {
 				}(request, outputs)
 				continue
 			}
-			names := make([]string, 0, len(bars))
-			byName := make(map[string]*bar.Bar, len(bars))
-			for _, b := range bars {
-				name := b.Output().Snapshot().DisplayName
-				if name == "" {
-					continue
-				}
-				names = append(names, name)
-				byName[name] = b
-			}
-			focused, _ := niriClient.FocusedOutput()
-			lastEntered, _ := lastPointerOutput.Load().(string)
-			name, ok := selectWallpaperOutput(names, focused, lastEntered)
+			b, name, ok := focusedBar()
 			if !ok {
 				log.Printf("obar: ipc: wallpaper: no outputs")
 				request.reply <- "error no outputs"
 				continue
 			}
-			b := byName[name]
 			if wallpaperMenu != nil && wallpaperMenu.IsOpen() && wallpaperMenuBar == b {
 				request.reply <- "ok " + name
 				continue
