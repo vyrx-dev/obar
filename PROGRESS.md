@@ -146,15 +146,27 @@ edge belongs here.
   panel stays centred both times.
 - Tests: `settledLeft`/`anchoredLeft` per anchor, narrow clamp, left padding and
   input rect, page-swap anchor, `Bar.SectionOf`, every module's section mapping,
-  the editor's forced centre, and open→close→open per output with the inside
-  click inert. `go test ./...` and `go test -race ./...` pass.
-- Live on HDMI-A-1 (1920x1080, bottom bar): a Wi-Fi card in the left section at
-  x=8, an AI card in the centre section at x=730, and a Wi-Fi card in the right
-  section at x=1452; the editor measured x=730..1190 for right-clicks at local
-  x=600 and x=1000. Screenshots: `phase10.15-anchor-left.png`,
-  `-anchor-center.png`, `-anchor-right.png`, `-editor-centered-x1.png` and
-  `-editor-centered-x2.png` in `docs/reference/`. The owner layout was restored
-  after the check.
+  the editor's forced centre, the flush-side border rule, the full-third
+  highlight rect, and open→close→open per output with the inside click inert.
+  `go test ./...` and `go test -race -count=1 ./...` pass.
+- Live on HDMI-A-1 (1920x1080, bottom bar), measured from screenshots: a Wi-Fi
+  card in the left section at x=0..460 with no left border (right border at
+  459), an AI/centre card at x=1460..1920 flush right with no right border (left
+  border at 1460), the media card centred at x=730..1190 with both side
+  borders, and the editor centred at x=730..1190 for right-clicks at local
+  x=400 and x=680. A drag into the left lane filled x=730..882 (the full 153 px
+  third, card edge to edge) from the divider (y=677) to the 10 px bar-side
+  band (y=1041); the drop moved nix to the left section and wrote `layout.json`
+  once. A top bar with `-margin 10` kept the same flush right card at y=38.
+  Screenshots: `phase10.15-anchor-left.png`, `-anchor-center.png`,
+  `-anchor-right.png`, `-editor-centered-x1.png`, `-editor-centered-x2.png` and
+  `-editor-drag-highlight.png` in `docs/reference/`. The owner layout was
+  restored after the check and one bottom bar is left running.
+- Performance (60 s): 25,740 kB (25.14 MB), 0.38 % idle CPU, 23 ticks, 3,316
+  context switches, 17 threads, a 12,910,512 B binary and a 198.414 ms first
+  frame; flat against the 10.14 ledger within noise, no timer/thread/dependency
+  added. Ten Wi-Fi open/close cycles kept RSS at 25,828→25,796 kB with 27 fds,
+  no open surface and no leftover connection.
 
 ### Decisions from the 2026-11-30 research
 
