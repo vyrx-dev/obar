@@ -8,6 +8,43 @@ Start a fresh session (`/new`) per phase. The project files carry the memory, no
 
 The `@researcher`, `@architect`, `@implementer` and `@reviewer` names in older phase prompts are roles, not project-local agents. Use the harness's `explore` and `general` subagents; if none is available, do the work or the review directly and say so.
 
+## Current order (2026-11-30)
+
+`main` is `08121f9` (`0.4.0-22`): 0.4.0 is tagged on `acf9fe4` with the layout
+editor (#50), then workspace click (#51), the layout inset fix (#52), the AI
+provider `</>` ink gap (`cf8c54e`), the wallpaper picker (#53), `obar --wall`
+(#54), the margin fix (#56) and the wallpaper startup warm (#55). The only
+unmerged code is the OSD on `phase-10.12-osd` (PR #57, `131430b`). The owner
+removed Noctalia and did not restart it: never add it back as a dependency,
+fallback or live-check prerequisite, and its notification daemon is unowned.
+
+Order:
+
+1. Merge PR #57 (10.12 OSD) after the owner's live check.
+2. Global opacity: double-click on empty bar background toggles 1.0 <-> 0.85 for
+   the bar, cards, picker and OSD; text opaque; a background pass with
+   premultiplied alpha; one theme atomic; session-only. Owner-side compositor
+   blur rules on `^obar$` (xray), `^obar-menu$`, `^obar-osd$`; never catcher or
+   drag-preview. niri 26.04 and Hyprland work; stock Sway/labwc/river/KWin do not
+   (SwayFX does).
+3. Section-based card anchoring (centre centered, left flush-left, right
+   flush-right, same 8-10 px insets, vertical attachment unchanged) plus an
+   always-centred layout editor panel; remove the old click-x anchoring code,
+   comments, tests and docs.
+4. 11.5 GitHub notifications.
+5. Native in-shell notifications: one godbus daemon owning
+   `org.freedesktop.Notifications` (~1.1-1.8k LOC, ~0.3-0.6 MB hidden,
+   ~1.5-2.5 MB per visible five-card stack, no idle timer, actions/icons/urgency,
+   no history or inline reply in v1). mako only as an interim fallback
+   (`services.mako.enable=false`, ~20-30 MB); never swaync/fnott.
+6. Native screenshot (`obar --screenshot`, ~2-3k LOC, no Noctalia dependency,
+   MIT credit if its code is adapted; `docs/research/screenshot.md`).
+7. 15 publish prep, only if the owner asks.
+
+Keep `swaybg` for wallpapers (0 CPU, ~9 MB/output) and one repo/one binary with
+flags (no `--remove`, no split repos; extract `obar-notify` only if it outgrows
+the bar). Full decisions: `## Current state (2026-11-30)` in `PROGRESS.md`.
+
 ## Common gate (every phase ends with this)
 
 1. Build. Run on the real Wayland session from a clean bottom bar; a drag test leaves the bar on the dragged edge, so restart before screenshots or measurement. Stop Waybar first if the bars overlap.
@@ -30,21 +67,20 @@ Workspace click focus is a small standalone change on `feature/workspace-click`,
 not a numbered phase. A left press on an inactive workspace cell sends one niri
 `FocusWorkspace` action over a short-lived `$NIRI_SOCKET` connection; the active
 cell is a no-op and right/middle on a cell stay inert. It adds no timer or
-dependency and is reviewed and merged as its own PR, so it does not move the
-phase order below.
+dependency and was merged as PR #51, so it did not move the phase order.
 
 ## Separate change: `obar --wall` CLI
 
 `obar --wall` asks an already-running bar to open the
 Phase 12 picker instead of starting a second bar. It lives on
-`feature/obar-wall-cli`, stacked on `phase-12-wallpaper-picker`, and is reviewed
-as its own PR. `cmd/obar/ipc.go` owns a display-keyed Unix socket
+`feature/obar-wall-cli`, stacked on `phase-12-wallpaper-picker`, and was merged
+as PR #54. `cmd/obar/ipc.go` owns a display-keyed Unix socket
 (`$XDG_RUNTIME_DIR/obar-<WAYLAND_DISPLAY>.sock`, 0600), one line per request
 (`wallpaper`), a reply written by the connection goroutine, and a 200 ms
 startup dial that leaves a second bar legal. Closed, refused or missing
 sockets are one-line CLI failures; the picker opens on niri's focused output,
-then the last pointer-entered bar, then the first connector. No live bar, no
-merge.
+then the last pointer-entered bar, then the first connector. A missing or
+refused socket is a one-line failure and exits 1.
 
 ## Phase 0: Research and stack decision
 
@@ -136,39 +172,14 @@ Completed: PR #18 (merge `3e0c1e3`, code commit `ac05ce5`). `internal/tray` is t
 ## Phase 10: Interactive menus and animations
 
 Do this one menu at a time. The Tide-style menus are an explicit brief
-requirement, but they no longer all land before the owner's extras. Execution
-order for the remaining work, easiest and most useful first; the phase numbers
-stay as IDs, not as the order:
-
-1. 13 module layout editor (in progress on `phase-13-layout-editor`, pending the
-   live check and gate; must preserve `mediaPlayer` and `textModules`)
-2. 12 wallpaper picker
-3. 10.12 OSD overlay (implemented on `phase-10.12-osd`, pending the live check
-   and gate)
-4. 11.5 GitHub notifications
-5. screenshot tool (`obar --screenshot`, unnumbered; second-last before 15)
-6. 15 publish prep (only if the owner asks; last item)
-
-Done: 10.9 clock calendar (2026-11-27; plain read-only month grid, no events),
-14 text toggle (2026-11-27; nine modules after AI, `settings.textModules`),
-11 AI usage (2026-11-28; read-only auto-active card, no settings key).
-10.10 is closed as defaults kept (2026-11-28): the clock stays 24-hour local
-`HH:MM` with no date or timezone flag, the nix-update absolute-date card is
-declined, and calendar event dots stay deferred until Noctalia is removed.
-
-The layout editor (13) is in progress because it owns the one config file and
-every module slot, so GitHub notifications (11.5) lands already placeable instead of
-needing a second editor pass; it must preserve `settings.mediaPlayer` and
-`settings.textModules` from the start, and the AI and GitHub modules add no key.
-The text toggle landed earlier because it was small and independent: the text
-labels already existed as the missing-glyph fallback, so it was nine hit boxes
-plus one settings key after AI joined. 10.9 shipped as a plain read-only month
-grid. The wallpaper picker (12) and then the OSD (10.12) follow because neither
-blocks another module; the OSD is now implemented on `phase-10.12-osd` and
-waits for the live check. GitHub notifications (11.5) comes after them, and the
-screenshot tool (`obar --screenshot`) is the second-last phase, ahead of publish
-prep: it replaces the owner's three Noctalia screenshot binds so Noctalia can
-eventually be removed (`docs/research/screenshot.md`).
+requirement and 10.0-10.13 are done; the remaining order is in "Current order
+(2026-11-30)" above and in `TODO.md`. 10.9 shipped as a plain read-only month
+grid, 10.10 is closed as defaults kept, 10.11 kept the original block, 10.12 is
+merged as PR #57 (the OSD: brightness and volume, one 240×48 opaque capsule,
+live check pending), and 10.13 is merged. The wallpaper picker (12) and layout editor (13)
+are merged; GitHub notifications (11.5) now lands already placeable, and the
+native notifications and screenshot work follow the opacity and anchoring
+changes.
 
 10.0 and 10.1 are complete: the shared card palette, module-origin morph and Wi-Fi card are live.  `@researcher` re-reads `docs/research/tide-island.md` and proposes the menu list, one line each; the owner confirms or reorders. Put animation durations and easing in one place so every menu feels the same, and reuse the existing row-list card.
 2. **10.1 Wi-Fi.** List networks, mark the current one, connect to known networks, toggle Wi-Fi.
@@ -341,11 +352,12 @@ provider number claimed beyond a live report.
 
 ## Phase 11.5: GitHub notifications
 
-Add an optional read-only GitHub module beside Noctalia's own GitHub badge. The
-owner asked for one module after the AI usage bar and before the OSD. The live
-facts below are checked (Noctalia plugin, live `gh` calls, endpoints, rate
-limit); the research file `docs/research/github-notifications.md` is still to be
-written in Phase 11.5, and no code exists yet.
+Add an optional read-only GitHub module after the AI usage bar in the right
+chain. The owner asked for it beside Noctalia's badge, but Noctalia was removed
+on 2026-11-30, so obar's module is the only badge. The live facts below are
+checked (`gh` calls, endpoints, rate limit; the Noctalia plugin facts are
+historical); the research file `docs/research/github-notifications.md` is still
+to be written in Phase 11.5, and no code exists yet.
 
 Facts to build against:
 
@@ -394,10 +406,11 @@ Build:
 5. Failure: keep the last snapshot, log once per distinct failure, classify
    `rate limit`, auth/401, 403/scope and timeout, and show one critical row.
    Never log titles, bodies, tokens or raw JSON.
-6. Conflict: Noctalia already polls the same endpoint every 120 s and draws its
-   own badge. obar runs alongside as the owner asked, adds no desktop
-   notification, and the `-github` flag turns the module off. The layout editor
-   (13) already includes the GitHub slot, so 11.5 adds no `layout.json` field.
+6. Conflict: Noctalia used to poll the same endpoint every 120 s and draw its
+   own badge, and the owner removed it on 2026-11-30, so obar's module is the
+   only badge. It still adds no desktop notification, and the `-github` flag
+   turns the module off. The layout editor (13) already includes the GitHub slot,
+   so 11.5 adds no `layout.json` field.
 7. Tests: a fake `gh` shell script on a PATH shim with golden JSON, URL
    derivation from `subject.url`, `ETag`/304 unchanged, `per_page`/pagination,
    relative time, error classification, hidden/placeholder states and the card
@@ -409,8 +422,7 @@ not read live. Common gate.
 
 ## Phase 12: Wallpaper picker
 
-Implemented on `phase-12-wallpaper-picker` on 2026-11-28, pending the live check
-and gate. Follow `docs/decisions/0004-wallpaper-picker.md` and the verified
+Implemented on `phase-12-wallpaper-picker` on 2026-11-28 and merged as PR #53. Follow `docs/decisions/0004-wallpaper-picker.md` and the verified
 citations in `docs/research/phase-12-14-references.md`; the shipped card is the
 owner-requested 960 px five-preview Tide carousel described below.
 
@@ -480,12 +492,10 @@ Build:
    only on success and keep one error row on failure. Never block the Wayland
    dispatch on the
    restart, and log one line on failure.
-5. Resolve the Noctalia wallpaper conflict before claiming success. Noctalia
-   currently draws `noctalia-wallpaper` on both outputs, so swaybg may be hidden
-   underneath or the two may fight. Verify live on the owner's session, then
-   either stop/disable Noctalia's wallpaper layer or document the exact Noctalia
-   setting the owner must change. Do not kill Noctalia and do not claim
-   visibility without the live check.
+5. The Noctalia wallpaper conflict is moot as of 2026-11-30: the owner removed
+   Noctalia, so no `noctalia-wallpaper` layer is drawn. swaybg visibility has not
+   been re-checked live since the removal; verify it live before claiming a
+   visible wallpaper.
 6. Failure: a missing primary directory, an empty final list, a scan, decode,
    cache or swaybg error shows one error row and logs once; it never takes the
    bar down. The picker adds no timer and does no work while closed.
@@ -511,17 +521,20 @@ random start, search filter/Backspace/Escape-clears-first, repeat-from-live-
 offset, the filtered empty row, apply-failure row and close-time state drop. The
 remaining gate step is the live check: open the card on both bar edges, type a
 query, hold an arrow, change pages, apply one wallpaper successfully and once
-with swaybg missing, then resolve the Noctalia `noctalia-wallpaper` visibility
-conflict without killing Noctalia.
+with swaybg missing, then confirm swaybg is actually visible now that Noctalia
+is removed.
 
 ## Phase 13: Module layout editor
 
-In progress on `phase-13-layout-editor` (2026-11-28). The foundation, panel and
+Merged as PR #50 in 0.4.0 (2026-11-28), with the screen-edge inset fix as
+PR #52. The 2026-11-30 research changes only its placement: the panel always
+opens centred and the click only selects the output. The foundation, panel and
 wiring are implemented: `internal/settings` owns the layout model, `internal/bar`
 draws an immutable per-section `Layout`, `internal/menu/layout.go` is the
 three-column custom card page, and `cmd/obar` loads/applies the layout and writes
-it through the existing sequencer. The panel is a right-click card anchored at
-the click: 460 px wide, 12 px column inset, three 140 px columns with 8 px gaps
+it through the existing sequencer. The panel is a right-click card; the
+2026-11-30 research makes it always centred with the click only selecting the
+output. It is 460 px wide, 12 px column inset, three 140 px columns with 8 px gaps
 and 28 px rows, a quiet 11/400 column-label band with a 6 px breath and a 1 px horizontal
 divider only, the lanes kept apart by their 8 px gaps, a 22 px checkbox
 hit box with a 12 px mark, 12/600 labels and a 16 px grip; labels and rows only,
