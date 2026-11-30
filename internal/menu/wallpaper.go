@@ -148,10 +148,11 @@ func (s *wallpaperState) rebuildMatches() {
 	}
 }
 
-// OpenWallpaperPicker opens the carousel on the shared card. It may open with
-// no cards while the scan runs; the caller publishes the completed list once.
+// OpenWallpaperPicker opens the carousel on the shared card. The picker is not
+// a bar module, so it always settles at the output centre. It may open with no
+// cards while the scan runs; the caller publishes the completed list once.
 // random picks the initial centre and is injected so tests are deterministic.
-func (m *Menu) OpenWallpaperPicker(moduleLeft, moduleWidth int32, cards []WallpaperCard, emptyText string, scanning bool, random func(int) int, onApply func(string), onVisible func([]WallpaperNeed)) error {
+func (m *Menu) OpenWallpaperPicker(cards []WallpaperCard, emptyText string, scanning bool, random func(int) int, onApply func(string), onVisible func([]WallpaperNeed)) error {
 	m.mu.Lock()
 	if m.destroyed {
 		m.mu.Unlock()
@@ -161,9 +162,10 @@ func (m *Menu) OpenWallpaperPicker(moduleLeft, moduleWidth int32, cards []Wallpa
 	m.layout = nil
 	m.calendar = nil
 	m.wallpaper = newWallpaperState(cards, emptyText, scanning, random, onApply, onVisible)
+	m.anchor = AnchorCenter
 	m.cardWidth = m.wallpaperCardWidthLocked()
 	m.stopWallpaperAnimationLocked()
-	err := m.openLocked(moduleLeft, moduleWidth, Header{}, nil)
+	err := m.openLocked(Header{}, nil)
 	needs := m.wallpaperRequestLocked()
 	m.mu.Unlock()
 	if err == nil && onVisible != nil && len(needs) > 0 {
@@ -403,13 +405,11 @@ func wallpaperContentHeight() int32 {
 	return theme.WallpaperPreviewHeight + theme.WallpaperLabelGap + theme.WallpaperLabelHeight
 }
 
-// wallpaperBandsLocked mirrors the editor's band split: 12 px on the
-// screen-facing edge and 10 px on the bar-attached edge. The picker carries
-// both bands itself, so it does not depend on the caller's bar inset.
+// wallpaperBandsLocked carries the picker's own bands: 12 px above the search
+// row and the shared 10 px band at the bottom of the card in both placements,
+// so a top bar does not mirror it. The picker carries both bands itself, so it
+// does not depend on the caller's bar inset.
 func (m *Menu) wallpaperBandsLocked() (top, bottom int32) {
-	if m.placement.Position == theme.BarTop {
-		return theme.MenuBarSideInset, theme.LayoutScreenEdgeInset
-	}
 	return theme.LayoutScreenEdgeInset - theme.MenuBorderWidth, theme.MenuBarSideInset
 }
 

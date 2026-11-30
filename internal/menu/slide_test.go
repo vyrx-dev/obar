@@ -95,6 +95,45 @@ func TestEveryCardIsSquareAndHasNoBarSideBorder(t *testing.T) {
 	}
 }
 
+// TestFlushCardsDropTheScreenEdgeBorder: a left card at x=0 has no left
+// hairline and keeps the right one, a right card is the mirror, and a centred
+// card keeps both.
+func TestFlushCardsDropTheScreenEdgeBorder(t *testing.T) {
+	for _, test := range []struct {
+		name              string
+		anchor            Anchor
+		wantLeft, wantRgt bool
+	}{
+		{"left flush", AnchorLeft, false, true},
+		{"right flush", AnchorRight, true, false},
+		{"centred", AnchorCenter, true, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m := slideTestMenu(t, theme.BarBottom, 200, 120)
+			m.anchor = test.anchor
+			m.publishDrawStateLocked()
+			canvas := drawSlideTest(m, 200, 120)
+
+			left := redAt(canvas, 0, 60) == theme.MenuDivider.R
+			right := redAt(canvas, 199, 60) == theme.MenuDivider.R
+			if left != test.wantLeft || right != test.wantRgt {
+				t.Fatalf("side borders left=%v right=%v, want left=%v right=%v",
+					left, right, test.wantLeft, test.wantRgt)
+			}
+			if got := redAt(canvas, 100, 0); got != theme.MenuDivider.R {
+				t.Fatalf("screen-facing top border = %#x, want the divider", got)
+			}
+			if got := redAt(canvas, 100, 119); got != theme.MenuBackground.R {
+				t.Fatalf("bar-side edge = %#x, want no line", got)
+			}
+			x, y, width, height := m.inputRectLocked()
+			if x != 0 || y != 0 || width != 200 || height != 120 {
+				t.Fatalf("input rect = (%d, %d, %d, %d), want the card unchanged", x, y, width, height)
+			}
+		})
+	}
+}
+
 // TestSlideKeepsTheCardOpaqueAndFullSize: mid-slide the card is its final size
 // and fully opaque, and only its offset moves; nothing fades or squeezes.
 func TestSlideKeepsTheCardOpaqueAndFullSize(t *testing.T) {

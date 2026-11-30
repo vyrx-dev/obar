@@ -3,7 +3,7 @@ package bar
 import "testing"
 
 // Icon-mode modules are much narrower than their text labels. Their hit boxes
-// and popup anchors must still work, and the right chain must stay no-drag.
+// must still work, and the right chain must stay no-drag.
 func TestIconSizedModuleBoxesStillHit(t *testing.T) {
 	b := &Bar{scale: 1}
 	b.moduleBox.Store(packBox(1700, 1920))
@@ -24,15 +24,5 @@ func TestIconSizedModuleBoxesStillHit(t *testing.T) {
 		if b.DragAllowed(x, 10) {
 			t.Fatalf("right chain x=%d starts a bar drag", x)
 		}
-	}
-
-	if left, width := b.WiFiPopupAnchor(); left != 1830 || width != 14 {
-		t.Fatalf("WiFiPopupAnchor() = (%d, %d), want (1830, 14)", left, width)
-	}
-	if left, width := b.VolumePopupAnchor(); left != 1858 || width != 14 {
-		t.Fatalf("VolumePopupAnchor() = (%d, %d), want (1858, 14)", left, width)
-	}
-	if left, width := b.BatteryPopupAnchor(); left != 1886 || width != 14 {
-		t.Fatalf("BatteryPopupAnchor() = (%d, %d), want (1886, 14)", left, width)
 	}
 }

@@ -42,6 +42,36 @@ func layoutTestMenu(t *testing.T, position theme.BarPosition) *Menu {
 	return m
 }
 
+func TestOpenLayoutPanelAlwaysCentres(t *testing.T) {
+	m := &Menu{output: &wl.Output{}, scale: 1, maxHeight: theme.MenuMaxCardHeight, anchor: AnchorLeft}
+	_ = m.OpenLayoutPanel(layoutTestEntries(), nil)
+	if m.anchor != AnchorCenter {
+		t.Fatalf("panel anchor = %v, want center regardless of the click", m.anchor)
+	}
+}
+
+func TestLayoutDragHighlightSpansTheFullThird(t *testing.T) {
+	card := rect{x: 730, y: 60, w: 460, h: 400}
+	for _, test := range []struct {
+		section int
+		want    rect
+	}{
+		{0, rect{x: 730, y: 120, w: 153, h: 330}},
+		{1, rect{x: 883, y: 120, w: 153, h: 330}},
+		{2, rect{x: 1036, y: 120, w: 154, h: 330}},
+	} {
+		// The list runs from the divider down to the 10 px bar-side band.
+		if got := layoutHighlightRect(card, 120, card.y+card.h-10, test.section); got != test.want {
+			t.Fatalf("section %d highlight = %+v, want %+v", test.section, got, test.want)
+		}
+	}
+	first := layoutHighlightRect(card, 120, 450, 0)
+	last := layoutHighlightRect(card, 120, 450, 2)
+	if first.x != card.x || last.x+last.w != card.x+card.w {
+		t.Fatalf("highlight leaves the card edges: first=%+v last=%+v", first, last)
+	}
+}
+
 func layoutRowsTop(m *Menu) int32 {
 	return m.cardRectLocked().y + m.layoutContentTopLocked() + layoutRowsOffset()
 }
@@ -124,10 +154,10 @@ func TestLayoutPanelGeometryThreeEqualColumns(t *testing.T) {
 	}
 }
 
-// TestLayoutPanelBandsMirrorPlacement pins the editor's vertical bands: a bottom
-// bar keeps 12 px above the column labels and 10 px below the last row, while a
-// top bar mirrors them and keeps its label band where it has always sat.
-func TestLayoutPanelBandsMirrorPlacement(t *testing.T) {
+// TestLayoutPanelBandsKeepTheBottomBand pins the editor's vertical bands: 12 px
+// above the column labels and the shared 10 px band below the last row in both
+// placements, so a top bar does not mirror them.
+func TestLayoutPanelBandsKeepTheBottomBand(t *testing.T) {
 	const rows = 13
 	cases := []struct {
 		name       string
@@ -135,9 +165,8 @@ func TestLayoutPanelBandsMirrorPlacement(t *testing.T) {
 		wantTop    int32
 		wantBottom int32
 	}{
-		// The top bar's 10 px label band is unchanged.
 		{"bottom bar", theme.BarBottom, theme.LayoutScreenEdgeInset, theme.MenuBarSideInset},
-		{"top bar", theme.BarTop, theme.MenuBarSideInset, theme.LayoutScreenEdgeInset},
+		{"top bar", theme.BarTop, theme.LayoutScreenEdgeInset, theme.MenuBarSideInset},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

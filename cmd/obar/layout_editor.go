@@ -107,6 +107,26 @@ func layoutEditorPress(button uint32, emptyBackground bool) bool {
 	return button == wl.BtnRight && emptyBackground
 }
 
+// layoutEditorGesture is what an empty-background right-click does to this
+// output's editor: close an open panel, or open a closed one.
+type layoutEditorGesture int
+
+const (
+	layoutEditorInert layoutEditorGesture = iota
+	layoutEditorOpen
+	layoutEditorClose
+)
+
+func layoutEditorGestureFor(button uint32, emptyBackground, open bool) layoutEditorGesture {
+	if !layoutEditorPress(button, emptyBackground) {
+		return layoutEditorInert
+	}
+	if open {
+		return layoutEditorClose
+	}
+	return layoutEditorOpen
+}
+
 // layoutChange is one settled editor order crossing to the main loop.
 type layoutChange struct {
 	entries []menu.LayoutEntry
