@@ -18,9 +18,9 @@ cheap (~1.1-1.8k LOC, ~0.3-0.6 MB hidden, ~1.5-2.5 MB per visible five-card
 stack, no idle timer), with mako only as an interim fallback (currently
 `services.mako.enable=false`; ~20-30 MB) and never swaync/fnott; keep `swaybg`
 for wallpapers (0 CPU, ~9 MB/output); one repo and one binary with flags, no
-`--remove` and no split repos; owner-side compositor blur rules on `^obar$`
-(xray), `^obar-menu$` and `^obar-osd$`; a native Noctalia-style screenshot port
-with no Noctalia dependency.
+`--remove` and no split repos; owner-side compositor blur rules with xray true
+on `^obar$`, `^obar-menu$` and `^obar-osd$`; a native Noctalia-style screenshot
+port with no Noctalia dependency.
 
 Done: 0.4.0 released (tag `0.4.0` on `acf9fe4`, layout editor #50), then on
 `main` workspace click focus (#51), the layout panel inset fix (#52), the AI
@@ -48,9 +48,11 @@ unscheduled (no `gcalcli`).
   `phase-10.14-opacity` (2026-11-30, no merge yet): `theme.SurfaceOpacity`,
   `bar.DoubleClick`, `Menu.Invalidate`, `osd.Group.Repaint`, decision 0014 and
   the `phase10.14-opacity-*` screenshots. The owner sets compositor blur rules
-  on `^obar$` (xray), `^obar-menu$` and `^obar-osd$`, never on the catcher or
-  drag-preview. Works on niri 26.04 and Hyprland; stock Sway/labwc/river/KWin do
-  not (SwayFX does).
+  with xray true on `^obar$`, `^obar-menu$` and `^obar-osd$`, never on the catcher
+  or drag-preview; Noctalia/Omarchy use xray false (they blur windows), obar uses
+  true so only the wallpaper shows. Works on niri 26.04 and Hyprland; stock
+  Sway/labwc/river have no blur and KWin has no xray, so 1.0 stays the honest
+  fallback there (SwayFX can blur).
 - [ ] Section-based card anchoring: centre-section cards centered, left flush
   left, right flush right, with the same 8-10 px insets and the vertical bar
   attachment unchanged. The layout editor panel always opens centred and the

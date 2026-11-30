@@ -26,9 +26,12 @@ Order:
    0014), no merge yet. Double click on empty bar background toggles 1.0 <-> 0.85
    for the bar, cards, picker and OSD; text/icons/borders stay opaque; one base
    alpha with no stacked fills; one theme atomic; session-only; no timer.
-   Owner-side compositor blur rules on `^obar$` (xray), `^obar-menu$`,
-   `^obar-osd$`; never catcher or drag-preview. niri 26.04 and Hyprland work;
-   stock Sway/labwc/river/KWin do not (SwayFX does).
+   Owner-side compositor blur rules with `xray true`/`xray 1` on all three
+   namespaces `^obar$`, `^obar-menu$` and `^obar-osd$`; never catcher or
+   drag-preview. Noctalia/Omarchy use xray false; obar uses true so only the
+   wallpaper shows and windows cannot bleed through. niri 26.04 and Hyprland
+   work; stock Sway/labwc/river have no blur and KWin has no xray, so 1.0 stays
+   the honest fallback there (SwayFX can blur).
 3. Section-based card anchoring (centre centered, left flush-left, right
    flush-right, same 8-10 px insets, vertical attachment unchanged) plus an
    always-centred layout editor panel; remove the old click-x anchoring code,
@@ -326,15 +329,22 @@ What shipped:
   unchanged. `go test ./...` and `go test -race -count=1 ./...` pass.
 - Live: HDMI-A-1 bottom bar, synthetic double click via `dotool`, screenshots
   `docs/reference/phase10.14-opacity-{bar,card,picker,osd}-{1.0,0.85}.png`.
-  Text stayed readable; the 0.85 card and picker let the terminal text behind
-  show through while their own text stayed opaque; volume was restored to 0.70.
+  Text stayed readable; the shots were taken with no compositor rule, so they
+  show the no-blur fallback and the window composites directly. Volume was
+  restored to 0.70.
 - Idle: 25,412 kB (24.82 MB), 0.35 % CPU, 21 ticks, 3,058 context switches, 18
   threads, a 12,915,024 B binary and a 196.148 ms first frame. No new timer,
   goroutine or idle redraw.
-- Owner-side blur (documented, never edited by obar): niri `layer-rule
-  background-effect` or Hyprland `layerrule = blur` on `^obar$` (xray),
-  `^obar-menu$` and `^obar-osd$`; never the catcher or drag preview. Without a
-  rule, 0.85 composites straight over the wallpaper as the documented fallback.
+- Owner-side blur (documented, never edited by obar): all three namespaces use
+  xray true. niri `layer-rule { match namespace="^obar$" background-effect {
+  blur true; xray true } }` and the same for `^obar-menu$`/`^obar-osd$`;
+  Hyprland `layerrule = blur, ^obar$`, `layerrule = xray 1, ^obar$`,
+  `layerrule = ignorealpha, 0.1, ^obar$` and the same for the other two. Never
+  the catcher or drag preview. Noctalia/Omarchy use xray false (they blur
+  windows); obar uses true so only the wallpaper shows. Without a rule, 0.85
+  composites straight over whatever is behind as the documented fallback, so
+  stock Sway/labwc/river (no blur) and KWin (no xray) keep 1.0 as the honest
+  choice.
 
 ## Phase 11: AI usage bar
 

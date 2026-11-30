@@ -72,47 +72,47 @@ panel, not on the base.
 ### Compositor blur, owner-side only
 
 Obar does not read, write or validate the compositor config. niri 26.04 and
-Hyprland can blur the surfaces; stock Sway, labwc, river and KWin cannot (SwayFX
-can). The owner's rules must match the whole namespace and never the catcher or
-the drag preview:
+Hyprland can blur the surfaces; stock Sway, labwc and river have no blur and KWin
+has no xray (SwayFX can blur). The owner's rules must match the whole namespace
+and never the catcher or the drag preview:
 
-niri (`~/.config/niri/config.kdl`):
+niri (`~/.config/niri/config.kdl`), all three with `xray true`:
 
 ```kdl
-layer-rule {
-    match namespace="^obar$"
-    background-effect { blur true; xray true }
-}
-layer-rule {
-    match namespace="^obar-menu$"
-    background-effect { blur true; xray false }
-}
-layer-rule {
-    match namespace="^obar-osd$"
-    background-effect { blur true; xray false }
-}
+layer-rule { match namespace="^obar$" background-effect { blur true; xray true } }
+layer-rule { match namespace="^obar-menu$" background-effect { blur true; xray true } }
+layer-rule { match namespace="^obar-osd$" background-effect { blur true; xray true } }
 ```
 
-Hyprland (`~/.config/hypr/hyprland.conf`):
+Hyprland (`~/.config/hypr/hyprland.conf`), the same three with `xray 1`:
 
 ```ini
 layerrule = blur, ^obar$
-layerrule = ignorealpha 0.01, ^obar$
+layerrule = xray 1, ^obar$
+layerrule = ignorealpha, 0.1, ^obar$
 layerrule = blur, ^obar-menu$
-layerrule = ignorealpha 0.01, ^obar-menu$
+layerrule = xray 1, ^obar-menu$
+layerrule = ignorealpha, 0.1, ^obar-menu$
 layerrule = blur, ^obar-osd$
-layerrule = ignorealpha 0.01, ^obar-osd$
+layerrule = xray 1, ^obar-osd$
+layerrule = ignorealpha, 0.1, ^obar-osd$
 ```
 
-`xray true` on the bar blurs the wallpaper once and reuses it; the menu and OSD
-use `xray false` so their own backdrop is blurred. Do not use the layer-rule
-`opacity` property: it fades text and icons too and stacks with the client-side
-alpha.
+`xray true`/`xray 1` on all three means obar's translucent base shows and blurs
+the wallpaper only, never the windows behind it; terminal or window text cannot
+bleed through the 0.85 surface. Noctalia and Omarchy deliberately use `xray
+false` because they want to blur windows; obar rejects that. `xray true` also
+lets the compositor blur the wallpaper once and reuse it. Do not use the
+layer-rule `opacity` property: it fades text and icons too and stacks with the
+client-side alpha.
 
-Without a rule, 0.85 composites straight over the wallpaper with no blur. That
-is the documented fallback, not a bug: readable over a dark image, a milky
-low-contrast wash over a bright one. Because the default is 1.0, a machine with
-no rule looks exactly as before until someone double-clicks it.
+Without a rule, 0.85 composites straight over whatever is behind with no blur,
+so windows show through. That is the documented no-blur fallback, not a bug:
+readable over a dark image, a milky low-contrast wash over a bright one. On
+stock Sway, labwc and river (no blur) and KWin (no xray), 1.0 remains the honest
+fallback because those compositors cannot show only the blurred wallpaper.
+Because the default is 1.0, a machine with no rule looks exactly as before until
+someone double-clicks it.
 
 ## Evidence
 
@@ -127,10 +127,13 @@ no rule looks exactly as before until someone double-clicks it.
 - Live check on HDMI-A-1 (bottom bar): a synthetic double click toggles the bar
   from `#121212` (18,18,18) to the 0.85 blend (19,19,19 over the dark terminal
   window). Screenshots: `docs/reference/phase10.14-opacity-bar-1.0.png` and
-  `...-bar-0.85.png`; the calendar card at both values (`...-card-*.png`) shows
-  the terminal text bleeding through the 0.85 base while the card text stays
-  opaque; the wallpaper picker at both values (`...-picker-*.png`); the OSD
-  capsule at both values (`...-osd-*.png`). Text stayed readable in every shot.
+  `...-bar-0.85.png`; the calendar card at both values (`...-card-*.png`); the
+  wallpaper picker at both values (`...-picker-*.png`); the OSD capsule at both
+  values (`...-osd-*.png`). The screenshots were taken with no compositor rule,
+  so they show the documented no-blur fallback where the dark window composites
+  directly; with the xray rules above the same alpha samples and blurs only the
+  wallpaper, so window text cannot appear through the base. Card text stayed
+  opaque and readable in every shot.
 - Idle 60 s sample: 25,412 kB (24.82 MB), 0.35 % CPU, 21 ticks, 3,058 context
   switches, 18 threads, a 12,915,024 B binary and a 196.148 ms first frame. The
   gesture and repaint add no goroutine, timer or idle redraw; the thread count
