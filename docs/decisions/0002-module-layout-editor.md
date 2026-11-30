@@ -68,9 +68,10 @@ the feel of the gesture.
 3. Left-click a checkbox to toggle a module. The bar repaints immediately and
    the change is written to disk.
 4. Press and hold a row's label (not its checkbox) for 200 ms, or move 4 px
-   while holding, to start a rearrange. All three columns highlight as drop
-   targets, the hovered column brightens, and a 2 px insertion marker appears
-   between the rows where the drop would land.
+   while holding, to start a rearrange. The target column fills `#333333`
+   across its full third of the panel edge-to-edge and the full list height
+   from the divider down to the bar-side band, and a 2 px insertion marker
+   appears between the rows where the drop would land.
 5. Release over a column to drop. The module takes that section and insertion
    index; both affected columns renumber. Release outside all three columns, or
    press Escape, cancels and restores the original position.
@@ -92,12 +93,12 @@ Geometry is fixed, like the existing menu:
 - 22 px rows, 18 px column header, 8 px card padding top and bottom;
 - the default 13 modules put at most 11 rows in the right column: about 276 px
   tall, which fits every output the project targets;
-- the panel is always centred on the output, `(W - cardWidth) / 2`, with the
-  shared 8 px clamp on a narrow output; the click only selects the output.
+- the panel is always centred on the output, `(W - cardWidth) / 2`, clamped to
+  x >= 0 on a narrow output; the click only selects the output.
 
-Module cards anchor by their layout section (left and right 8 px from the output
-edge, centre at the output centre), but the editor has no module and stays
-centred wherever it is opened. A right-click on empty bar background toggles the
+Module cards anchor by their layout section (left and right flush to the actual
+monitor edge, centre at the output centre), but the editor has no module and
+stays centred wherever it is opened. A right-click on empty bar background toggles the
 panel for that output: open when closed, close when open, never both in one
 event. A right-click inside the card keeps its existing close behaviour. On a
 bottom bar it opens above the bar; on a top bar it opens below it, honouring

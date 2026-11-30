@@ -271,13 +271,15 @@ func TestAnchoredLeftSettlesBySection(t *testing.T) {
 		cardWidth   int32
 		want        int32
 	}{
-		{"right", AnchorRight, 1920, 400, 1512},
+		{"right is flush", AnchorRight, 1920, 400, 1520},
 		{"center", AnchorCenter, 1920, 400, 760},
-		{"left", AnchorLeft, 1920, 400, 8},
-		{"narrow output centres a left card", AnchorLeft, 400, 390, 5},
-		{"narrow output centres a right card", AnchorRight, 400, 390, 5},
-		{"exact fit centres with no inset", AnchorCenter, 400, 400, 0},
-		{"unknown screen width", AnchorLeft, 0, 400, 8},
+		{"left is flush", AnchorLeft, 1920, 400, 0},
+		{"narrow output keeps a left card flush", AnchorLeft, 400, 390, 0},
+		{"narrow output keeps a right card flush", AnchorRight, 400, 390, 10},
+		{"exact fit", AnchorCenter, 400, 400, 0},
+		{"wider than the output clamps to zero", AnchorLeft, 400, 460, 0},
+		{"wider than the output clamps a right card", AnchorRight, 400, 460, 0},
+		{"unknown screen width", AnchorLeft, 0, 400, 0},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

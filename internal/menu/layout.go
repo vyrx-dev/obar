@@ -113,6 +113,7 @@ type layoutDraw struct {
 	columns       [layoutColumnCount][]layoutEntryDraw
 	scroll        int32
 	cardHeight    int32
+	barBottomPad  int32
 	dragging      bool
 	targetSection int
 	targetIndex   int
@@ -778,9 +779,11 @@ func (m *Menu) layoutDrawLocked() *layoutDraw {
 	if m.layout == nil {
 		return nil
 	}
+	_, listBottomPad := m.layoutBandsLocked()
 	draw := &layoutDraw{
-		scroll:     m.layout.scroll,
-		cardHeight: m.currentHeightLocked(),
+		scroll:       m.layout.scroll,
+		cardHeight:   m.currentHeightLocked(),
+		barBottomPad: listBottomPad,
 	}
 	for column := 0; column < layoutColumnCount; column++ {
 		draw.columns[column] = make([]layoutEntryDraw, len(m.layout.columns[column]))
@@ -795,6 +798,17 @@ func (m *Menu) layoutDrawLocked() *layoutDraw {
 		draw.targetValid = drag.valid
 	}
 	return draw
+}
+
+// layoutHighlightRect is the drag-target fill: one full third of the card
+// edge-to-edge horizontally, from the divider down to the band below the list.
+func layoutHighlightRect(card rect, rowsTop, listBottom int32, section int) rect {
+	if section < 0 || section >= layoutColumnCount {
+		section = 0
+	}
+	left := card.x + card.w*int32(section)/layoutColumnCount
+	right := card.x + card.w*int32(section+1)/layoutColumnCount
+	return rect{x: left, y: rowsTop, w: right - left, h: listBottom - rowsTop}
 }
 
 // drawLayout paints the quiet column labels and divider, then the three lanes
@@ -823,8 +837,9 @@ func (m *Menu) drawLayout(canvas *render.Canvas, state *layoutDraw, card rect, t
 	rowsBottom := rowsTop + rows*theme.LayoutRowHeight*scale
 
 	if state.dragging && state.targetValid {
-		columnX := card.x + layoutColumnLeft(m.cardWidth, state.targetSection)*scale
-		canvas.FillRect(columnX, rowsTop, columnWidth*scale, rowsBottom-rowsTop,
+		fill := layoutHighlightRect(card, rowsTop,
+			card.y+card.h-state.barBottomPad*scale, state.targetSection)
+		canvas.FillRect(fill.x, fill.y, fill.w, fill.h,
 			withContent(theme.MenuSelectedBackground))
 	}
 

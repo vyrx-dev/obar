@@ -19,8 +19,8 @@ import (
 )
 
 // Anchor is the horizontal side a card settles by, mirroring the bar's layout
-// sections. Left and right keep an 8 px inset from the output edge; center is
-// the output centre.
+// sections. Left and right attach flush to the monitor edge; center is the
+// output centre.
 type Anchor int
 
 const (
@@ -2178,15 +2178,27 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	canvas.FillRect(card.x, card.y, card.w, card.h, theme.WithSurfaceOpacity(cardBackground))
 	if border > 0 {
 		// The bar-side edge has no divider: the card merges into the bar
-		// instead of showing a line between two touching surfaces.
+		// instead of showing a line between two touching surfaces. A card flush
+		// to the monitor edge also drops the vertical divider on that side, so
+		// no hairline sits inside the screen boundary; a centred card keeps
+		// both side borders.
+		leftBorder, rightBorder := state.anchor != AnchorLeft, state.anchor != AnchorRight
 		if position == theme.BarBottom {
 			canvas.FillRect(card.x, card.y, card.w, border, theme.MenuDivider)
-			canvas.FillRect(card.x, card.y, border, card.h-border, theme.MenuDivider)
-			canvas.FillRect(card.x+card.w-border, card.y, border, card.h-border, theme.MenuDivider)
+			if leftBorder {
+				canvas.FillRect(card.x, card.y, border, card.h-border, theme.MenuDivider)
+			}
+			if rightBorder {
+				canvas.FillRect(card.x+card.w-border, card.y, border, card.h-border, theme.MenuDivider)
+			}
 		} else {
 			canvas.FillRect(card.x, card.y+card.h-border, card.w, border, theme.MenuDivider)
-			canvas.FillRect(card.x, card.y+border, border, card.h-border, theme.MenuDivider)
-			canvas.FillRect(card.x+card.w-border, card.y+border, border, card.h-border, theme.MenuDivider)
+			if leftBorder {
+				canvas.FillRect(card.x, card.y+border, border, card.h-border, theme.MenuDivider)
+			}
+			if rightBorder {
+				canvas.FillRect(card.x+card.w-border, card.y+border, border, card.h-border, theme.MenuDivider)
+			}
 		}
 	}
 	// Row backgrounds stay inside the border.
@@ -5227,34 +5239,21 @@ func (m *Menu) cardRectLocked() rect {
 	return card
 }
 
-// anchoredLeft is the card's final left edge for a layout section: left and
-// right sit 8 px in from the output edge, center is the output centre. A card
-// that cannot keep both 8 px insets is centred instead, and every target is
-// clamped to the inset range.
+// anchoredLeft is the card's final left edge for a layout section. Left and
+// right attach flush to the output's monitor edge, centre is the output centre,
+// and a card as wide as or wider than the output is clamped to x=0.
 func anchoredLeft(anchor Anchor, screenWidth, cardWidth int32) int32 {
-	if screenWidth <= 0 {
-		return 8
+	if screenWidth <= 0 || cardWidth >= screenWidth {
+		return 0
 	}
-	if cardWidth+16 > screenWidth {
-		return centeredLeft(screenWidth, cardWidth)
-	}
-	left, right := int32(8), screenWidth-cardWidth-8
-	var x int32
 	switch anchor {
-	case AnchorCenter:
-		x = (screenWidth - cardWidth) / 2
 	case AnchorLeft:
-		x = left
+		return 0
+	case AnchorCenter:
+		return (screenWidth - cardWidth) / 2
 	default:
-		x = right
+		return screenWidth - cardWidth
 	}
-	if x < left {
-		x = left
-	}
-	if x > right {
-		x = right
-	}
-	return x
 }
 
 // settledLeft is the card's final left edge in logical screen pixels.

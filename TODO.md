@@ -53,12 +53,13 @@ unscheduled (no `gcalcli`).
   true so only the wallpaper shows. Works on niri 26.04 and Hyprland; stock
   Sway/labwc/river have no blur and KWin has no xray, so 1.0 stays the honest
   fallback there (SwayFX can blur).
-- [x] Section-based card anchoring: centre-section cards centered, left flush
-  left, right flush right, with the same 8-10 px insets and the vertical bar
-  attachment unchanged. The layout editor panel always opens centred and the
-  click only selects the output; a right-click on empty background toggles it
+- [x] Section-based card anchoring: centre-section cards centered, left and
+  right cards flush to the actual monitor edge (x=0 and x=W-cardW), and the
+  vertical bar attachment unchanged. The layout editor panel always opens
+  centred, its drag highlight fills the full third of the panel, and the click
+  only selects the output; a right-click on empty background toggles it
   open/closed per output. Implemented on `phase-10.15-card-anchors` (2026-11-30,
-  no merge yet) and the old click-x anchoring code, comments, tests and docs are
+  no merge yet) and the old popup-anchor anchoring code, comments, tests and docs are
   removed.
 - [ ] Native notifications: one godbus daemon owning
   `org.freedesktop.Notifications` (~1.1-1.8k LOC, ~0.3-0.6 MB hidden, ~1.5-2.5 MB
