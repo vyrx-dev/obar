@@ -44,6 +44,16 @@ unscheduled (no `gcalcli`).
 
 ## Next (2026-11-30)
 
+- [x] Card and bar CLI: `obar --menu <name>` opens any card on the focused
+  output (wifi, bluetooth, volume/audio, media, calendar/clock, ai,
+  battery/power, layout, wallpaper; bare/list/help prints the sorted list), and
+  `obar --bar show|hide|toggle` controls every output. Implemented on
+  `feature/cli-menus` from 0.5.2 (2026-11-30, PR pending, no merge): one
+  display-scoped socket, a main-loop dispatch, a `commandGate` for one request
+  in flight, `bar.SetVisible` with buffer release and an empty input region, and
+  a Commands section in `--help`. Disabled modules still open their cards; media
+  with no player errors cleanly. No keybind is set: `Mod+Shift+Space` ->
+  `obar --bar toggle` is the owner's follow-up bind. No live check.
 - [x] Media middle-click compact label: swap `artist • title` for the 13 px
   `U+F025` headphones glyph, a 4 px ink gap and the title alone capped at 32
   runes; session-only, no `layout.json` key, no timer, every output repainted

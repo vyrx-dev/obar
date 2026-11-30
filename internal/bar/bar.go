@@ -208,6 +208,11 @@ type Bar struct {
 	// repaints with it instead of touching a Wayland surface.
 	invalidateFn func()
 
+	// hidden is the `obar --bar hide` state. An unmapped bar keeps its
+	// Wayland objects but has no buffer, no exclusive zone and an empty input
+	// region, and Show maps and repaints it.
+	hidden atomic.Bool
+
 	// textModules is the Phase 14 icon/text state. Every bar is given the same
 	// immutable set, so all outputs draw the same labels.
 	textModules atomic.Pointer[map[string]bool]
@@ -313,6 +318,32 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 
 // Invalidate requests a repaint of this bar.
 func (b *Bar) Invalidate() { b.surface.Invalidate() }
+
+// Visible reports whether the bar is mapped. A bar starts visible.
+func (b *Bar) Visible() bool { return !b.hidden.Load() }
+
+// SetVisible maps or unmaps this bar's layer surface. Hiding releases the
+// buffers, empties the input region and unmaps the surface, so a hidden bar
+// reserves no exclusive zone and takes no pointer input; showing re-sends the
+// layer state and repaints. The hidden state is session-only and lives on the
+// bar, not in layout.json.
+func (b *Bar) SetVisible(visible bool) {
+	if b.Visible() == visible {
+		return
+	}
+	if visible {
+		b.hidden.Store(false)
+		if b.surface != nil {
+			b.surface.Show()
+		}
+		return
+	}
+	b.hidden.Store(true)
+	b.HideDragPreview()
+	if b.surface != nil {
+		b.surface.Hide()
+	}
+}
 
 // Destroy tears the bar down.
 func (b *Bar) Destroy() {

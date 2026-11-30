@@ -65,6 +65,16 @@ func testMediaPlayer() mpris.NowPlaying {
 	}
 }
 
+func TestSelectedMediaReportsNoPlayer(t *testing.T) {
+	if _, err := selectedMedia(&fakeMediaControl{}); err != errNoMediaPlayer {
+		t.Fatalf("no player error = %v, want %v", err, errNoMediaPlayer)
+	}
+	track, err := selectedMedia(&fakeMediaControl{track: testMediaPlayer(), ok: true})
+	if err != nil || track.Title != "in the pool" {
+		t.Fatalf("selected track = %+v, %v", track, err)
+	}
+}
+
 func TestMediaCardBuildRunsNoTransportCall(t *testing.T) {
 	control := &fakeMediaControl{track: testMediaPlayer(), ok: true}
 	card := mediaCard{media: control}
