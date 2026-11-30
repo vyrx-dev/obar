@@ -111,7 +111,10 @@ func TestTimeoutRules(t *testing.T) {
 		{name: "positive clamped high just before", content: testContent(60000), advance: theme.NotifyMaxTimeout - time.Millisecond},
 		{name: "positive clamped high", content: testContent(60000), advance: theme.NotifyMaxTimeout, closes: true},
 		{name: "critical explicit timeout", content: Content{Summary: "x", ExpireTimeout: 5000, Urgency: UrgencyCritical}, advance: 5 * time.Second, closes: true},
-		{name: "resident sticky", content: Content{Summary: "x", ExpireTimeout: -1, Resident: true}, advance: 24 * time.Hour},
+		{name: "resident normal default just before", content: Content{Summary: "x", ExpireTimeout: -1, Resident: true, Urgency: UrgencyNormal}, advance: theme.NotifyDefaultTimeout - time.Millisecond},
+		{name: "resident normal default", content: Content{Summary: "x", ExpireTimeout: -1, Resident: true, Urgency: UrgencyNormal}, advance: theme.NotifyDefaultTimeout, closes: true},
+		{name: "resident low default", content: Content{Summary: "x", ExpireTimeout: -1, Resident: true, Urgency: UrgencyLow}, advance: theme.NotifyLowTimeout, closes: true},
+		{name: "resident pairing zero sticky", content: Content{Summary: "x", ExpireTimeout: 0, Resident: true}, advance: 24 * time.Hour},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -603,5 +606,66 @@ func TestHoverPausesUrgencyDefault(t *testing.T) {
 	manager.Sweep(clock.Now())
 	if toast := manager.byID[id]; toast == nil || !toast.Closing {
 		t.Fatal("resumed low deadline did not expire")
+	}
+}
+
+func TestResidentActionKeepsToastOpen(t *testing.T) {
+	manager, clock := newTestManager()
+	content := Content{Summary: "pair", ExpireTimeout: -1, Resident: true,
+		Actions: []Action{{Key: "accept", Label: "Accept"}, {Key: "reject", Label: "Reject"}}}
+	id := manager.Add(0, content, clock.Now())
+	if !manager.Activate(id, "accept") {
+		t.Fatal("resident action failed")
+	}
+	if toast := manager.byID[id]; toast == nil || toast.Closing {
+		t.Fatal("resident action closed the toast")
+	}
+	signals := manager.TakeSignals()
+	if len(signals) != 1 || !signals[0].HasAction || signals[0].Reason != 0 {
+		t.Fatalf("resident action signals = %+v", signals)
+	}
+	clock.now = clock.now.Add(theme.NotifyDefaultTimeout)
+	manager.Sweep(clock.Now())
+	if toast := manager.byID[id]; toast == nil || !toast.Closing {
+		t.Fatal("resident toast did not get a fresh auto-clear window")
+	}
+}
+
+func TestDNDTransientStaysOutOfHistory(t *testing.T) {
+	manager, clock := newTestManager()
+	manager.SetDND(true)
+	content := testContent(-1)
+	content.Transient = true
+	manager.Add(0, content, clock.Now())
+	if manager.Total() != 0 || manager.History() != 0 {
+		t.Fatalf("transient DND state total=%d history=%d", manager.Total(), manager.History())
+	}
+}
+
+func TestHistoryEntriesKeepOrderAndIDs(t *testing.T) {
+	manager, clock := newTestManager()
+	for index := 1; index <= 3; index++ {
+		content := testContent(0)
+		content.Summary = fmt.Sprintf("toast %d", index)
+		id := manager.Add(0, content, clock.Now())
+		manager.Dismiss(id, ReasonDismissed)
+	}
+	entries := manager.HistoryEntries()
+	if len(entries) != 3 || entries[0].Summary != "toast 3" || entries[2].Summary != "toast 1" {
+		t.Fatalf("history order = %+v", entries)
+	}
+	if entries[0].ID == 0 || entries[0].ID == entries[1].ID {
+		t.Fatalf("history ids = %+v", entries)
+	}
+	id := entries[2].ID
+	restored, ok := manager.RestoreID(id)
+	if !ok || restored == 0 {
+		t.Fatal("restore by id failed")
+	}
+	if manager.History() != 2 {
+		t.Fatalf("history after restore = %d", manager.History())
+	}
+	if _, ok := manager.RestoreID(id); ok {
+		t.Fatal("restored id could be restored twice")
 	}
 }

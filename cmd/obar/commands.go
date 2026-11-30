@@ -20,6 +20,7 @@ const (
 	cardCalendar
 	cardLayout
 	cardMedia
+	cardNotifications
 	cardVolume
 	cardWallpaper
 	cardWiFi
@@ -39,6 +40,8 @@ func cardActionForName(name string) (cardAction, bool) {
 		return cardLayout, true
 	case "media":
 		return cardMedia, true
+	case "notifications":
+		return cardNotifications, true
 	case "volume":
 		return cardVolume, true
 	case "wallpaper":
@@ -67,6 +70,7 @@ var cardCommands = []cardCommand{
 	{name: "calendar", aliases: []string{"clock"}, description: "month calendar"},
 	{name: "layout", description: "module layout editor"},
 	{name: "media", description: "now playing"},
+	{name: "notifications", aliases: []string{"history"}, description: "notification history"},
 	{name: "volume", aliases: []string{"audio"}, description: "output, input and app levels"},
 	{name: "wallpaper", description: "wallpaper carousel"},
 	{name: "wifi", description: "Wi-Fi networks"},
@@ -444,6 +448,11 @@ func notifyCommandFromArgs(notify *notifyFlag, args []string) (command, arg stri
 			return "", "", false, fmt.Errorf("restore takes no argument")
 		}
 		return "restore", "", false, nil
+	case "history":
+		if arg != "" {
+			return "", "", false, fmt.Errorf("history takes no argument")
+		}
+		return "history", "", false, nil
 	case "dnd":
 		switch arg {
 		case "", "toggle", "on", "off":
@@ -461,5 +470,6 @@ func printNotifyCommands(w io.Writer) {
 	fmt.Fprintln(w, "notifications:")
 	fmt.Fprintln(w, "  dismiss-all      close every toast")
 	fmt.Fprintln(w, "  restore          show the newest toast from history")
+	fmt.Fprintln(w, "  history          open the notification history card")
 	fmt.Fprintln(w, "  dnd [toggle|on|off]  do not draw new toasts; bare dnd prints on|off")
 }

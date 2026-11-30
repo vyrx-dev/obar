@@ -520,8 +520,10 @@ func main() {
 	mediaMenus := make(map[*bar.Bar]*menu.Menu)
 	calendarMenus := make(map[*bar.Bar]*menu.Menu)
 	aiMenus := make(map[*bar.Bar]*menu.Menu)
+	notifyHistoryMenus := make(map[*bar.Bar]*menu.Menu)
 	layoutMenus := make(map[*bar.Bar]*menu.Menu)
 	wallpaperMenus := make(map[*bar.Bar]*menu.Menu)
+	var notifyHistoryMenu *menu.Menu
 
 	// The toggle updates every output immediately and persists off the dispatch
 	// path. A failed write keeps the in-memory state and logs once.
@@ -719,10 +721,10 @@ func main() {
 		menus := make([]*menu.Menu, 0,
 			len(batteryMenus)+len(wifiMenus)+len(bluetoothMenus)+len(trayMenus)+
 				len(volumeMenus)+len(mediaMenus)+len(calendarMenus)+len(aiMenus)+
-				len(layoutMenus)+len(wallpaperMenus))
+				len(notifyHistoryMenus)+len(layoutMenus)+len(wallpaperMenus))
 		for _, group := range []map[*bar.Bar]*menu.Menu{
 			batteryMenus, wifiMenus, bluetoothMenus, trayMenus, volumeMenus,
-			mediaMenus, calendarMenus, aiMenus, layoutMenus, wallpaperMenus,
+			mediaMenus, calendarMenus, aiMenus, notifyHistoryMenus, layoutMenus, wallpaperMenus,
 		} {
 			for _, m := range group {
 				menus = append(menus, m)
@@ -895,6 +897,13 @@ func main() {
 	closeAIMenu := func() {
 		m := aiMenu
 		aiMenu, aiMenuBar = nil, nil
+		if m != nil {
+			m.Close()
+		}
+	}
+	closeNotifyHistoryMenu := func() {
+		m := notifyHistoryMenu
+		notifyHistoryMenu = nil
 		if m != nil {
 			m.Close()
 		}
@@ -1148,6 +1157,7 @@ func main() {
 		closeMediaMenu()
 		closeCalendarMenu()
 		closeAIMenu()
+		closeNotifyHistoryMenu()
 		closeLayoutMenu()
 		closeWallpaperMenu()
 	}
@@ -1883,6 +1893,49 @@ func main() {
 		aiMenu, aiMenuBar = m, b
 		requestAIUsage(true)
 	}
+	openNotifyHistory := func(b *bar.Bar) (bool, error) {
+		if bars[b.Output()] != b {
+			return false, errors.New("no such output")
+		}
+		m := notifyHistoryMenus[b]
+		if m != nil && m.IsOpen() {
+			m.Close()
+			notifyHistoryMenu = nil
+			return false, nil
+		}
+		closeMenus()
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+				func(item menu.Item) {
+					id, ok := notifyHistoryEntryID(item.ID)
+					if !ok {
+						return
+					}
+					if _, restored := notifyManager.RestoreID(id); restored {
+						syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+					}
+				},
+				func() {
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.NotifyHistoryWidth)
+			m.SetMaxHeight(theme.NotifyHistoryMaxHeight)
+			m.SetBarInset(theme.MenuBarSideInset)
+			notifyHistoryMenus[b] = m
+		}
+		header, items := notifyHistoryItems(notifyManager.HistoryEntries(), time.Now())
+		m.SetAnchor(menu.AnchorRight)
+		if err := m.Open(header, items); err != nil {
+			log.Printf("obar: notification history: %v", err)
+			m.Close()
+			return false, err
+		}
+		notifyHistoryMenu = m
+		return true, nil
+	}
 	handleAIClick := func(b *bar.Bar) {
 		if aiMenu != nil && aiMenuBar == b && aiMenu.IsOpen() {
 			closeAIMenu()
@@ -2068,6 +2121,16 @@ func main() {
 		delete(aiMenus, b)
 		if aiMenu == m {
 			aiMenu, aiMenuBar = nil, nil
+		}
+		if m != nil {
+			m.Destroy()
+		}
+	}
+	destroyBarNotifyMenu := func(b *bar.Bar) {
+		m := notifyHistoryMenus[b]
+		delete(notifyHistoryMenus, b)
+		if notifyHistoryMenu == m {
+			notifyHistoryMenu = nil
 		}
 		if m != nil {
 			m.Destroy()
@@ -2427,6 +2490,7 @@ func main() {
 		destroyBarMediaMenu(b)
 		destroyBarCalendarMenu(b)
 		destroyBarAIMenu(b)
+		destroyBarNotifyMenu(b)
 		destroyBarLayoutMenu(b)
 		destroyBarWallpaperMenu(b)
 		if pointer != nil {
@@ -2521,6 +2585,9 @@ func main() {
 			openVolumeMenu(b)
 		case cardMedia:
 			return openMediaMenu(b)
+		case cardNotifications:
+			_, err := openNotifyHistory(b)
+			return err
 		case cardCalendar:
 			openCalendarMenu(b)
 		case cardAI:
@@ -2611,6 +2678,9 @@ func main() {
 		case sequence := <-osdHides:
 			osdGroup.HideIfCurrent(sequence)
 		case <-notifyUpdates:
+			if !notifyServer.Owns() {
+				closeNotifyHistoryMenu()
+			}
 			syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 		case event := <-notifyEvents:
 			applyNotificationEvent(notifyManager, notifyGroup, event)
@@ -3315,6 +3385,7 @@ func main() {
 						destroyBarMediaMenu(other)
 						destroyBarCalendarMenu(other)
 						destroyBarAIMenu(other)
+						destroyBarNotifyMenu(other)
 						destroyBarLayoutMenu(other)
 						destroyBarWallpaperMenu(other)
 						other.SetPlacement(barPlacement)
@@ -3380,11 +3451,27 @@ func main() {
 					continue
 				}
 				switch request.verb {
+				case "history":
+					b, _, ok := focusedBar()
+					if !ok {
+						request.reply <- "error no outputs"
+						break
+					}
+					opened, err := openNotifyHistory(b)
+					if err != nil {
+						request.reply <- "error " + err.Error()
+					} else if opened {
+						request.reply <- "ok notifications"
+					} else {
+						request.reply <- "ok closed"
+					}
 				case "dismiss-all":
+					closeNotifyHistoryMenu()
 					count := notifyManager.DismissAll()
 					syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 					request.reply <- fmt.Sprintf("ok dismissed %d", count)
 				case "restore":
+					closeNotifyHistoryMenu()
 					id, ok := notifyManager.Restore()
 					syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 					if !ok {

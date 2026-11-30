@@ -106,14 +106,15 @@ unscheduled (no `gcalcli`).
   and queued signals. It models up to 20 toasts (three visible, oldest dropped)
   with one deadline timer, keeps a 10-entry in-memory history and DND, and draws
   one lazy overlay strip per output opposite the bar. Toasts are content-measured
-  between 200 and 340 px, rounded r6, with no app-name line, a 13/600 title, up
+  between 200 and 340 px, square, with no app-name line, a 13/600 title, up
   to three 12/400 body lines, a 28 px image only when sent, a critical-only 2 px
   red left accent, an action row (no close X), 10 px gaps, and a 240 ms
   EaseOutQuint slide from the right edge / 160 ms close, inside a right-flush
   strip of 16 px + the widest toast. Images decode off the bus at `40*scale`; the Notify reply no
   longer waits. CLI on the shared socket: `--notify`/`list`, `dismiss-all`,
   `restore` (10-entry history), `dnd [toggle|on|off]` (bare prints `on|off`);
-  one request in flight. Shows body/actions/icon-static only, caps text, strips
+  one request in flight; `--notify history`/`--menu notifications` opens the
+  five-row history card with click-to-restore. Shows body/actions/icon-static only, caps text, strips
   markup, honours timeout/urgency/resident/transient/replaces (low 3 s, normal 5 s,
 critical sticky, explicit 0 never, explicit positive clamped 100 ms-30 s,
 restore re-times), and emits
@@ -125,10 +126,6 @@ restore re-times), and emits
   replies for text/128x128/1280x720, and dismiss-all/restore/dnd worked; the main
   bar was restored and the name freed. Design:
   `docs/decisions/0015-notifications.md`.
-- [ ] Native screenshot port: `obar --screenshot`, ~2-3k LOC, second-last, no
-  Noctalia dependency, MIT credit if its code is adapted
-  (`docs/research/screenshot.md`).
-
 
 [x] 0. Research and stack decision (owner approved pure Go + direct Wayland)
 

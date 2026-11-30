@@ -64,7 +64,9 @@ func drawToast(canvas *render.Canvas, faces *render.FaceSet, scale int32, toast 
 
 	if toast.Urgency == UrgencyCritical {
 		// Straight full-height accent inside the left border.
-		canvas.FillRect(x+scale, y, theme.NotifyAccentWidth*scale, height, theme.NotifyUrgencyCritical)
+		accent := toast.Accent
+		canvas.FillRect(x+accent.X*scale, y+accent.Y*scale,
+			accent.W*scale, accent.H*scale, theme.NotifyUrgencyCritical)
 	}
 
 	imageIndent := int32(0)

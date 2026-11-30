@@ -260,21 +260,28 @@ const (
 	NotifyImageGap     int32 = 10
 	// Notification images and app icons are decoded once at 40 px per 1x of the
 	// largest live output scale, then drawn at 28 px logical.
-	NotifyImageBaseSize  int32 = 40
-	NotifyAccentWidth    int32 = 2
-	NotifyActionHeight   int32 = 28
-	NotifyActionPad      int32 = 8
-	NotifyActionGap      int32 = 6
-	NotifyTitleLine      int32 = 15
-	NotifyBodyLine       int32 = 14
-	NotifyTitleBodyGap   int32 = 4
-	NotifyBodyLines      int   = 3
-	NotifyTextBytes      int   = 1024
-	NotifyIconCacheSize  int   = 8
-	NotifyLowTimeout           = 3 * time.Second
-	NotifyDefaultTimeout       = 5 * time.Second
-	NotifyMinTimeout           = 100 * time.Millisecond
-	NotifyMaxTimeout           = 30 * time.Second
+	NotifyImageBaseSize int32 = 40
+	NotifyAccentWidth   int32 = 2
+	NotifyActionHeight  int32 = 28
+	NotifyActionPad     int32 = 8
+	NotifyActionGap     int32 = 6
+	NotifyTitleLine     int32 = 15
+	NotifyBodyLine      int32 = 14
+	NotifyTitleBodyGap  int32 = 4
+	NotifyBodyLines     int   = 3
+	NotifyTextBytes     int   = 1024
+	NotifyIconCacheSize int   = 8
+	// The notification history card reuses the row-list page: 460 px wide,
+	// 5 visible 42 px rows plus a 20 px "… N more" row, capped at 372 px.
+	NotifyHistoryWidth      int32 = 460
+	NotifyHistoryMaxHeight  int32 = 372
+	NotifyHistoryRowHeight  int32 = 42
+	NotifyHistoryVisible    int   = 5
+	NotifyHistoryMoreHeight int32 = 20
+	NotifyLowTimeout              = 3 * time.Second
+	NotifyDefaultTimeout          = 5 * time.Second
+	NotifyMinTimeout              = 100 * time.Millisecond
+	NotifyMaxTimeout              = 30 * time.Second
 	// The toast uses the repo motion table: the menus' 240 ms EaseOutQuint
 	// entrance and 160 ms close, slid horizontally from the right edge.
 	NotifyEnterDuration = MenuOpenDuration

@@ -33,7 +33,6 @@ type ToastLayout struct {
 	W, H       int32
 	TitleText  string
 	BodyText   []string
-	Header     int32
 	TitleY     int32
 	BodyY      int32
 	ImageY     int32
@@ -634,7 +633,7 @@ func pressTarget(state *StripState, localX, localY int32, button uint32) (Intera
 }
 
 // enterProgress is the eased 0..1 enter position of one toast. A toast that has
-// been visible for the full 140 ms sits at 1.
+// been visible for the full 240 ms sits at 1.
 func enterProgress(toast ToastLayout, now time.Time) float64 {
 	if toast.EnterStart.IsZero() {
 		return 1

@@ -60,9 +60,12 @@ Timeouts: `-1` or absent means the server default per urgency: low 3 s, normal
 5 s, critical sticky (never auto-expires). `0` means the client owns the lifetime
 until a click, right-click or `dismiss-all`; explicit positive values are honoured
 and clamped to 100 ms-30 s. Critical with an explicit non-zero timeout uses the
-client's value. `resident` is sticky too, and `restore` gives the toast the fresh
-urgency default rather than its original timeout. There is no countdown or
-progress bar. `transient` notifications never enter history. Unknown
+client's value. `resident` does not change the timeout by itself: KDE Connect/ping
+notifications (-1 + resident) auto-hide with the urgency default, text-share low
+toasts use 3 s, and a pairing request with `0` stays sticky with its buttons. If
+an action is invoked on a resident toast the toast stays open and receives a
+fresh urgency window. `restore` gives the toast the fresh urgency default rather
+than its original timeout. There is no countdown or progress bar. `transient` notifications never enter history. Unknown
 `replaces_id` creates a new toast. Replacing an id that is already closing is
 ignored and creates a new toast.
 
@@ -99,9 +102,9 @@ the left inner edge running the full toast height; low and normal have none.
 
 Actions are a right-aligned 28 px row 8 px under the content, 12/600 with 8 px
 padding and 6 px gaps, hover `#333333`. `default` is the body click and is never
-rendered. A literal Dismiss/Close action is just one button, once. Left click
-anywhere on the body invokes `default` or dismisses with reason 2; a button
-stops propagation, invokes its action and then dismisses. Right click dismisses.
+rendered. A literal Dismiss/Close action is just one button, once. Left, middle
+or right click anywhere on the body invokes `default` or dismisses with reason 2;
+a button stops propagation, invokes its action and then dismisses.
 Hover pauses the deadline and swaps the band to `#242424`.
 
 Motion is the macOS-style horizontal entrance: the toast starts fully clipped
@@ -127,10 +130,19 @@ new toast with a new id; it bypasses DND because it is an explicit owner action.
 The CLI uses the same display-scoped socket as `--wall`, `--menu` and `--bar`:
 
 - `obar --notify` or `obar --notify list` prints the commands locally.
+- `obar --notify history`, or `obar --menu notifications`, opens the history card
+  on the focused output; the same command closes it. It is one 460 px card,
+  capped at 372 px, with five 42 px three-line rows (source 11/400, title 12/600,
+  body 11/400, relative time 10/400 right-aligned), a critical 2 px left accent,
+  a dim non-interactive `… N more` row when older entries are hidden, and one
+  static `no notifications` row when empty. Clicking a row restores it as a new
+  toast with a fresh urgency timeout and closes the card; Escape, an outside
+  click or the second command closes it. No timer while closed.
 - `obar --notify dismiss-all` closes every retained toast with reason 2 and
   keeps each in history. It reports `ok dismissed N`.
 - `obar --notify restore` shows the newest history entry and reports `ok <id>`,
   or `error history empty`.
+- `obar --notify history` opens the history card described above.
 - `obar --notify dnd [toggle|on|off]` changes or reports DND; bare `dnd` prints
   `on` or `off`. DND blocks new toasts (each is pushed to history and closed with
   reason 4) while existing visible toasts stay and still expire normally.
@@ -176,7 +188,7 @@ but a client must not assume it arrives before or after any other reply.
 ## Tests
 
 `internal/notify` covers the model and deadline rules (default, zero, positive,
-critical/resident sticky, hover pause/resume, replace, replace-of-closing,
+critical sticky / resident not sticky, hover pause/resume, replace, replace-of-closing,
 expiry/close/dismiss races, queue bound, signal order), history and DND
 (dismiss-all ordering, restore, empty restore, duplicate collapse, 10-entry cap,
 suppression, replace under DND, transient, expiry, name loss), text sanitising

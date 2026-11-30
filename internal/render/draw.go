@@ -414,8 +414,8 @@ func (c *Canvas) DrawImage(img *image.NRGBA, x, y int32) {
 }
 
 // DrawImageScaled alpha-composites a straight-alpha NRGBA image into the
-// rectangle at x, y with the given width and height. Notification icons are
-// decoded once at 48 px and drawn at 40 px logical (80 px at 2x), so the
+// rectangle at x, y with the given width and height. Notification images are
+// decoded once at 40 px per 1x (80 px at 2x) and drawn at 28 px logical, so the
 // scaling happens here instead of allocating a resized copy per frame.
 func (c *Canvas) DrawImageScaled(img *image.NRGBA, x, y, width, height int32) {
 	if img == nil || width <= 0 || height <= 0 {

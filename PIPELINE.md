@@ -63,7 +63,7 @@ Order:
    (2026-11-30, PR #66, decision 0015); one godbus daemon owns
    `org.freedesktop.Notifications`, waits for a free name instead of fighting,
    and draws one lazy strip per output (three visible toasts, content-measured
-   width, history and DND commands, one deadline timer, actions/icons/urgency,
+   width, history card and DND commands, one deadline timer, actions/icons/urgency,
    no inline reply). Live-checked 2026-11-30 with the screenshot
    `/tmp/opencode/notify-redesign.png`; no merge yet. mako stays only as an interim fallback
    (`services.mako.enable=false`, ~20-30 MB); never swaync/fnott.
@@ -656,8 +656,8 @@ Follow `docs/decisions/0002-module-layout-editor.md`. Right-click on empty bar
 background opens the checkbox and three-column layout panel; drag rows between
 `left`, `center` and `right`; persist to
 `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json`. This phase now runs before
-the Phase 12 wallpaper picker, 10.12 OSD, 11.5 GitHub notifications and the
-screenshot tool, so it includes the existing modules plus a GitHub slot in the
+the Phase 12 wallpaper picker, 10.12 OSD and 11.5 GitHub notifications, so it
+includes the existing modules plus a GitHub slot in the
 panel and the default right chain and the module lands already placeable and
 needs no second editor pass. It lands after the text toggle, so it must
 preserve the Phase 10.4 `settings.mediaPlayer` field and the Phase 14

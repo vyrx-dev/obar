@@ -175,11 +175,11 @@ func parseIPCRequest(line string) (ipcRequest, string) {
 		return ipcRequest{kind: ipcKindMenu, verb: name, reply: make(chan string, 1)}, ""
 	case ipcNotifyVerb:
 		if len(fields) < 2 {
-			return ipcRequest{}, "error notify needs dismiss-all, restore or dnd"
+			return ipcRequest{}, "error notify needs dismiss-all, restore, history or dnd"
 		}
 		command := strings.ToLower(fields[1])
 		switch command {
-		case "dismiss-all", "restore":
+		case "dismiss-all", "restore", "history":
 			if len(fields) > 2 {
 				return ipcRequest{}, "error too many arguments"
 			}
@@ -199,7 +199,7 @@ func parseIPCRequest(line string) (ipcRequest, string) {
 				return ipcRequest{}, fmt.Sprintf("error unknown dnd command %q (want toggle, on or off)", fields[2])
 			}
 		default:
-			return ipcRequest{}, fmt.Sprintf("error unknown notify command %q (want dismiss-all, restore or dnd)", fields[1])
+			return ipcRequest{}, fmt.Sprintf("error unknown notify command %q (want dismiss-all, restore, history or dnd)", fields[1])
 		}
 	case ipcBarVerb:
 		if len(fields) > 2 {

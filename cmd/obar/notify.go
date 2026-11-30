@@ -1,10 +1,15 @@
 package main
 
 import (
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vyrx-dev/obar/internal/bar"
+	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/notify"
+	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
@@ -67,5 +72,92 @@ func applyNotificationEvent(manager *notify.Manager, group *notify.Group, event 
 		default:
 			manager.Dismiss(interaction.ID, notify.ReasonDismissed)
 		}
+	}
+}
+
+// notifyHistoryItems builds the notification-history card page. The manager
+// keeps history newest-first and already capped at 10; the card shows the five
+// newest and one dim "… N more" row when older entries are hidden.
+func notifyHistoryItems(entries []notify.HistoryEntry, now time.Time) (menu.Header, []menu.Item) {
+	if len(entries) == 0 {
+		return menu.Header{}, []menu.Item{{
+			Notification: true,
+			Static:       true,
+			Label:        "no notifications",
+		}}
+	}
+	visible := len(entries)
+	if visible > theme.NotifyHistoryVisible {
+		visible = theme.NotifyHistoryVisible
+	}
+	items := make([]menu.Item, 0, visible+1)
+	for _, entry := range entries[:visible] {
+		source := entry.AppName
+		if source == "" {
+			source = "notification"
+		}
+		title := entry.Summary
+		if title == "" {
+			title = "notification"
+		}
+		items = append(items, menu.Item{
+			ID:           "history:" + strconv.FormatUint(entry.ID, 10),
+			Notification: true,
+			Source:       source,
+			Label:        title,
+			Detail:       notifyHistoryBody(entry.Body),
+			Trailing:     notifyHistoryTime(entry.Time, now),
+			Critical:     entry.Urgency == notify.UrgencyCritical,
+		})
+	}
+	if remaining := len(entries) - visible; remaining > 0 {
+		items = append(items, menu.Item{
+			Notification: true,
+			Static:       true,
+			Height:       theme.NotifyHistoryMoreHeight,
+			Label:        fmt.Sprintf("… %d more", remaining),
+		})
+	}
+	return menu.Header{}, items
+}
+
+// notifyHistoryEntryID parses a history row ID. A static row returns false.
+func notifyHistoryEntryID(id string) (uint64, bool) {
+	value, ok := strings.CutPrefix(id, "history:")
+	if !ok {
+		return 0, false
+	}
+	parsed, err := strconv.ParseUint(value, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return parsed, true
+}
+
+// notifyHistoryBody is the first non-empty body line, kept to one row.
+func notifyHistoryBody(body []string) string {
+	for _, line := range body {
+		if line != "" {
+			return line
+		}
+	}
+	return ""
+}
+
+// notifyHistoryTime is the compact relative time on a history row.
+func notifyHistoryTime(at, now time.Time) string {
+	age := now.Sub(at)
+	if age < 0 {
+		age = 0
+	}
+	switch {
+	case age < time.Minute:
+		return "now"
+	case age < time.Hour:
+		return fmt.Sprintf("%dm", int(age/time.Minute))
+	case age < 24*time.Hour:
+		return fmt.Sprintf("%dh", int(age/time.Hour))
+	default:
+		return fmt.Sprintf("%dd", int(age/(24*time.Hour)))
 	}
 }

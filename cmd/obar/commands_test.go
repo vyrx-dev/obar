@@ -98,20 +98,25 @@ func TestMenuCatalogueIsSortedAndAliasesResolve(t *testing.T) {
 	if !sort.StringsAreSorted(names) {
 		t.Fatalf("menu names are not sorted: %v", names)
 	}
-	want := []string{"ai", "battery", "bluetooth", "calendar", "layout", "media", "volume", "wallpaper", "wifi"}
+	want := []string{"ai", "battery", "bluetooth", "calendar", "layout", "media", "notifications", "volume", "wallpaper", "wifi"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("menu names = %v, want %v", names, want)
 	}
 
 	for alias, canonical := range map[string]string{
-		"audio": "volume",
-		"clock": "calendar",
-		"power": "battery",
+		"audio":   "volume",
+		"clock":   "calendar",
+		"history": "notifications",
+		"power":   "battery",
 	} {
 		got, ok := canonicalMenuName(alias)
 		if !ok || got != canonical {
 			t.Errorf("alias %q = %q/%v, want %q", alias, got, ok, canonical)
 		}
+	}
+	action, ok := cardActionForName("notifications")
+	if !ok || action != cardNotifications {
+		t.Fatalf("notifications action = %d/%v", action, ok)
 	}
 	if _, ok := canonicalMenuName("tray"); ok {
 		t.Error("tray resolved as a card")
@@ -374,6 +379,7 @@ func TestNotifyCommandFromArgs(t *testing.T) {
 		{flag: notifyFlag{set: true, command: "list"}, list: true},
 		{flag: notifyFlag{set: true}, args: []string{"dismiss-all"}, command: "dismiss-all"},
 		{flag: notifyFlag{set: true}, args: []string{"restore"}, command: "restore"},
+		{flag: notifyFlag{set: true}, args: []string{"history"}, command: "history"},
 		{flag: notifyFlag{set: true}, args: []string{"dnd"}, command: "dnd"},
 		{flag: notifyFlag{set: true}, args: []string{"dnd", "on"}, command: "dnd", arg: "on"},
 		{flag: notifyFlag{set: true, command: "dnd"}, args: []string{"off"}, command: "dnd", arg: "off"},
@@ -408,6 +414,7 @@ func TestParseNotifyRequests(t *testing.T) {
 	}{
 		{line: "notify dismiss-all", command: "dismiss-all"},
 		{line: "notify restore", command: "restore"},
+		{line: "notify history", command: "history"},
 		{line: "notify dnd", command: "dnd"},
 		{line: "notify dnd on", command: "dnd", arg: "on"},
 		{line: "notify dnd off", command: "dnd", arg: "off"},

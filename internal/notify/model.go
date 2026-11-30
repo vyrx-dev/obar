@@ -112,6 +112,14 @@ func (t *Toast) content() Content {
 	}
 }
 
+// HistoryEntry is one retained closed notification. ID is stable for an open
+// history card even while new entries arrive; Time is when it was closed.
+type HistoryEntry struct {
+	ID uint64
+	Content
+	Time time.Time
+}
+
 // Signal is one queued D-Bus emission. ActionInvoked is sent before
 // NotificationClosed when both are set, which is the order clients expect.
 type Signal struct {
@@ -138,15 +146,16 @@ type stoppableTimer interface {
 // D-Bus goroutine; only post crosses to the main loop. One deadline timer
 // covers expiry, close-animation completion and nothing else.
 type Manager struct {
-	mu      sync.Mutex
-	toasts  []*Toast
-	byID    map[uint32]*Toast
-	history []Content
-	nextID  uint32
-	hovered uint32
-	dnd     bool
-	pending []Signal
-	closed  bool
+	mu         sync.Mutex
+	toasts     []*Toast
+	byID       map[uint32]*Toast
+	history    []HistoryEntry
+	historySeq uint64
+	nextID     uint32
+	hovered    uint32
+	dnd        bool
+	pending    []Signal
+	closed     bool
 
 	now       func() time.Time
 	afterFunc func(time.Duration, func()) stoppableTimer
@@ -221,7 +230,9 @@ func (m *Manager) addLocked(replacesID uint32, content Content, now time.Time, f
 	if m.dnd && !force {
 		historyContent := content
 		historyContent.HasImage = historyContent.Image != nil
-		m.pushHistoryLocked(historyContent)
+		if !historyContent.Transient {
+			m.pushHistoryLocked(historyContent, now)
+		}
 		m.pending = append(m.pending, Signal{ID: id, Reason: ReasonUndefined})
 		m.wake()
 		return id, time.Time{}, false
@@ -278,6 +289,14 @@ func (m *Manager) Activate(id uint32, action string) bool {
 	}
 	now := m.now()
 	m.pending = append(m.pending, Signal{ID: id, Action: action, HasAction: true})
+	if toast.Resident {
+		// The spec keeps a resident toast after an action. It still receives
+		// a fresh urgency deadline, so it cannot become permanent.
+		m.setExpiryLocked(toast, now)
+		m.scheduleLocked(now)
+		m.wake()
+		return true
+	}
 	m.closeLocked(toast, now, ReasonDismissed)
 	m.scheduleLocked(now)
 	m.wake()
@@ -433,13 +452,44 @@ func (m *Manager) Restore() (uint32, bool) {
 	if m.closed || len(m.history) == 0 {
 		return 0, false
 	}
-	content := m.history[0]
-	m.history = m.history[1:]
+	return m.restoreAtLocked(0)
+}
+
+// RestoreID restores one specific history entry by its stable id. It returns
+// false when the entry has already been restored or evicted.
+func (m *Manager) RestoreID(id uint64) (uint32, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for index, entry := range m.history {
+		if entry.ID == id {
+			return m.restoreAtLocked(index)
+		}
+	}
+	return 0, false
+}
+
+func (m *Manager) restoreAtLocked(index int) (uint32, bool) {
+	if m.closed || index < 0 || index >= len(m.history) {
+		return 0, false
+	}
+	entry := m.history[index]
+	m.history = append(m.history[:index], m.history[index+1:]...)
+	content := entry.Content
 	// A restored toast is a new display, so it gets the fresh urgency default
 	// rather than the timeout the original notification arrived with.
 	content.ExpireTimeout = -1
 	id, _, shown := m.addLocked(0, content, m.now(), true)
 	return id, shown
+}
+
+// HistoryEntries returns the retained history newest first. The slice and its
+// Content values are copies; an open history card can restore by entry ID.
+func (m *Manager) HistoryEntries() []HistoryEntry {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entries := make([]HistoryEntry, len(m.history))
+	copy(entries, m.history)
+	return entries
 }
 
 // History reports the retained history length; tests use it to pin eviction.
@@ -527,9 +577,6 @@ func (m *Manager) setExpiryLocked(toast *Toast, now time.Time) {
 	toast.ExpiresAt = time.Time{}
 	toast.Remaining = 0
 	toast.Paused = false
-	if toast.Resident {
-		return
-	}
 	switch {
 	case toast.ExpireTimeout > 0:
 		timeout := time.Duration(toast.ExpireTimeout) * time.Millisecond
@@ -562,7 +609,7 @@ func (m *Manager) closeLocked(toast *Toast, now time.Time, reason uint8) {
 		return
 	}
 	if !toast.Transient {
-		m.pushHistoryLocked(toast.content())
+		m.pushHistoryLocked(toast.content(), now)
 	}
 	toast.Closing = true
 	toast.ClosingSince = now
@@ -571,14 +618,18 @@ func (m *Manager) closeLocked(toast *Toast, now time.Time, reason uint8) {
 	m.pending = append(m.pending, Signal{ID: toast.ID, Reason: reason})
 }
 
-func (m *Manager) pushHistoryLocked(content Content) {
-	key := historyKey(content)
-	if len(m.history) > 0 && historyKey(m.history[0]) == key {
+func (m *Manager) pushHistoryLocked(content Content, at time.Time) {
+	if content.Transient {
 		return
 	}
-	m.history = append(m.history, Content{})
+	key := historyKey(content)
+	if len(m.history) > 0 && historyKey(m.history[0].Content) == key {
+		return
+	}
+	m.historySeq++
+	m.history = append(m.history, HistoryEntry{})
 	copy(m.history[1:], m.history)
-	m.history[0] = content
+	m.history[0] = HistoryEntry{ID: m.historySeq, Content: content, Time: at}
 	if len(m.history) > theme.NotifyHistoryLimit {
 		m.history = m.history[:theme.NotifyHistoryLimit]
 	}
