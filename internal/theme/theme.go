@@ -233,6 +233,7 @@ const (
 	// It stays on screen with a 16 px edge floor on very narrow outputs.
 	OSDWidth         int32 = 300
 	OSDHeight        int32 = 62
+	OSDCapsuleRadius int32 = 6
 	OSDTrackWidth    int32 = 220
 	OSDTrackHeight   int32 = 4
 	OSDTrackInset    int32 = 40

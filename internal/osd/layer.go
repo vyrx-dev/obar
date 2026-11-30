@@ -44,22 +44,26 @@ func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placemen
 	}
 
 	surface, err := wl.NewLayerSurface(client, wl.SurfaceOptions{
-		Output:        output,
-		Namespace:     "obar-osd",
-		Anchor:        anchor,
-		Width:         theme.OSDWidth,
-		Height:        theme.OSDHeight,
-		MarginTop:     marginTop,
-		MarginBottom:  marginBottom,
-		MarginLeft:    x,
+		Output:       output,
+		Namespace:    "obar-osd",
+		Anchor:       anchor,
+		Width:        theme.OSDWidth,
+		Height:       theme.OSDHeight,
+		MarginTop:    marginTop,
+		MarginBottom: marginBottom,
+		MarginLeft:   x,
 		// Exclusive zone -1 keeps the bar's own reserved strip from pushing
 		// the capsule a second time: the margin already clears the bar.
 		ExclusiveZone: -1,
 		Layer:         wl.LayerOverlay,
 		Keyboard:      wl.KeyboardNone,
 		Scale:         scale,
-		SingleBuffer:  true,
-		InputNone:     true,
+		// Two buffers, not one: a mapped capsule keeps its single shm buffer
+		// busy until the compositor releases it, so a later level would have
+		// no free buffer to draw into and would only appear after a hide and
+		// a fresh show. Alternating buffers updates the same capsule in place.
+		SingleBuffer: false,
+		InputNone:    true,
 	})
 	if err != nil {
 		return nil, err

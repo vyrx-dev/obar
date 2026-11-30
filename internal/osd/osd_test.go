@@ -140,6 +140,11 @@ func TestDrawCapsuleTrackAndFill(t *testing.T) {
 	if _, _, _, a := pixel(buffer, theme.OSDWidth, 0, 0); a != 0 {
 		t.Fatalf("capsule corner alpha = %d, want 0", a)
 	}
+	// A 6 px radius leaves the top edge straight by x=15. A capsule radius
+	// (31) would still be transparent there, so this pins the minimal corner.
+	if _, _, _, a := pixel(buffer, theme.OSDWidth, 15, 1); a != 0xba {
+		t.Fatalf("capsule top edge alpha at 15,1 = %d, want 0xba", a)
+	}
 	if _, _, _, a := pixel(buffer, theme.OSDWidth, 1, 31); a != 0xba {
 		t.Fatalf("capsule body alpha = %d, want 0xba", a)
 	}
@@ -180,6 +185,11 @@ func TestDrawScalesBuffer(t *testing.T) {
 	Draw(buffer, width, height, width*4, 2, 100, false)
 	if _, _, _, a := pixel(buffer, width, 0, 0); a != 0 {
 		t.Fatalf("2x capsule corner alpha = %d, want 0", a)
+	}
+	// The radius scales with the output: 12 physical px at 2x, so the top
+	// edge is straight by x=30. The old pill (62 px) would be transparent.
+	if _, _, _, a := pixel(buffer, width, 30, 2); a != 0xba {
+		t.Fatalf("2x capsule top edge alpha at 30,2 = %d, want 0xba", a)
 	}
 	if b, g, r, a := pixel(buffer, width, 300, 62); b != 0xd0 || g != 0xd0 || r != 0xd0 || a != 0xff {
 		t.Fatalf("2x fill = %02x%02x%02x%02x, want d0d0d0ff", b, g, r, a)
@@ -314,6 +324,55 @@ func TestGroupTimerResetsAndIgnoresTheOldCallback(t *testing.T) {
 	clock.last().fire()
 	if hidden != 1 {
 		t.Fatalf("the latest timer posted %d hides, want 1", hidden)
+	}
+}
+
+func TestGroupUpdatesVisibleCapsuleInPlace(t *testing.T) {
+	clock := &fakeClock{}
+	factory := &fakeFactory{}
+	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group.afterFunc = clock.afterFunc
+	hidden := 0
+	group.SetOnHide(func(uint64) { hidden++ })
+
+	output := &wl.Output{}
+	target := []Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}
+	group.Show(target, 30, false)
+	firstTimer := clock.last()
+
+	// A second volume step inside the window must redraw the same surface
+	// and restart the timer, not hide and recreate it.
+	group.Show(target, 60, false)
+	if !firstTimer.stopped {
+		t.Fatal("the first timer was not stopped by a later volume change")
+	}
+	if len(factory.surfaces) != 1 {
+		t.Fatalf("surfaces = %d, want the one capsule updated in place", len(factory.surfaces))
+	}
+	surface := factory.surfaces[0]
+	if surface.shown != 2 || surface.level != 60 || surface.muted {
+		t.Fatalf("surface = %+v, want two shows ending at 60 unmuted", surface)
+	}
+	if surface.hides != 0 || surface.destroys != 0 {
+		t.Fatalf("visible update hid or recreated the capsule: %+v", surface)
+	}
+
+	// A mute toggle at the same percent is a new value and must redraw too.
+	secondTimer := clock.last()
+	group.Show(target, 60, true)
+	if !secondTimer.stopped {
+		t.Fatal("the second timer was not stopped by the mute change")
+	}
+	if surface.shown != 3 || surface.level != 60 || !surface.muted {
+		t.Fatalf("surface = %+v, want three shows ending muted at 60", surface)
+	}
+	if surface.hides != 0 || len(factory.surfaces) != 1 {
+		t.Fatalf("mute toggle hid or recreated the capsule: %+v", surface)
+	}
+
+	clock.last().fire()
+	if hidden != 1 {
+		t.Fatalf("auto-hide posts = %d, want 1 after the last change", hidden)
 	}
 }
 
