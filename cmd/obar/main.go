@@ -1674,8 +1674,7 @@ func main() {
 		if aiMenu == nil || !aiMenu.IsOpen() || aiMenuBar == nil {
 			return
 		}
-		header, items := aiMenuItems(ai.view(time.Now(), aiPanelOrder, aiUsageInFlight,
-			aiMenuBar.Placement().Position))
+		header, items := aiMenuItems(ai.view(time.Now(), aiPanelOrder, aiUsageInFlight))
 		aiMenu.SetItems(header, items)
 	}
 	// requestAIUsage runs one usage read at a time off the dispatch path. The
@@ -1733,8 +1732,7 @@ func main() {
 		// Freeze the panel order for this open: the automatic account first,
 		// then the remaining ready accounts in report order.
 		aiPanelOrder = aiInitialOrder(ai.report)
-		header, items := aiMenuItems(ai.view(time.Now(), aiPanelOrder, aiUsageInFlight,
-			b.Placement().Position))
+		header, items := aiMenuItems(ai.view(time.Now(), aiPanelOrder, aiUsageInFlight))
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleAI))
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: ai menu: %v", err)

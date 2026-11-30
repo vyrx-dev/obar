@@ -154,10 +154,10 @@ func TestLayoutPanelGeometryThreeEqualColumns(t *testing.T) {
 	}
 }
 
-// TestLayoutPanelBandsMirrorPlacement pins the editor's vertical bands: a bottom
-// bar keeps 12 px above the column labels and 10 px below the last row, while a
-// top bar mirrors them and keeps its label band where it has always sat.
-func TestLayoutPanelBandsMirrorPlacement(t *testing.T) {
+// TestLayoutPanelBandsKeepTheBottomBand pins the editor's vertical bands: 12 px
+// above the column labels and the shared 10 px band below the last row in both
+// placements, so a top bar does not mirror them.
+func TestLayoutPanelBandsKeepTheBottomBand(t *testing.T) {
 	const rows = 13
 	cases := []struct {
 		name       string
@@ -165,9 +165,8 @@ func TestLayoutPanelBandsMirrorPlacement(t *testing.T) {
 		wantTop    int32
 		wantBottom int32
 	}{
-		// The top bar's 10 px label band is unchanged.
 		{"bottom bar", theme.BarBottom, theme.LayoutScreenEdgeInset, theme.MenuBarSideInset},
-		{"top bar", theme.BarTop, theme.MenuBarSideInset, theme.LayoutScreenEdgeInset},
+		{"top bar", theme.BarTop, theme.LayoutScreenEdgeInset, theme.MenuBarSideInset},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

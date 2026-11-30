@@ -45,7 +45,7 @@ func aiTestReport() aiusage.Report {
 
 func aiTestView(t *testing.T, report aiusage.Report) aiCardView {
 	t.Helper()
-	return aiCardView{report: report, now: aiTestNow(), barSide: theme.BarBottom}
+	return aiCardView{report: report, now: aiTestNow()}
 }
 
 // aiRow finds one row by ID.
@@ -305,59 +305,46 @@ func TestAIUsageFlatSections(t *testing.T) {
 	}
 }
 
-func TestAIUsageBarSideBandMirrorsPlacement(t *testing.T) {
-	cases := []struct {
-		name       string
-		barSide    theme.BarPosition
-		wantTop    int32
-		wantBottom int32
-	}{
-		{"bottom bar", theme.BarBottom, aiScreenSideBand, aiBarSideBand},
-		{"top bar", theme.BarTop, aiBarSideBand, aiScreenSideBand},
+func TestAIUsageCardKeepsTheBottomBand(t *testing.T) {
+	// The card shares its bands with every other card: 12 px above the boxes
+	// and the shared 10 px band under the footer, in both placements, so a top
+	// bar does not mirror them.
+	view := aiTestView(t, aiusage.Report{Entries: []aiusage.Entry{aiTestReport().Entries[1]}})
+	_, items := aiMenuItems(view)
+	if top := aiRow(t, items, aiTopGapID).Height; top != aiScreenSideBand {
+		t.Fatalf("top gap = %d, want %d", top, aiScreenSideBand)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			view := aiTestView(t, aiusage.Report{Entries: []aiusage.Entry{aiTestReport().Entries[1]}})
-			view.barSide = tc.barSide
-			_, items := aiMenuItems(view)
-			if top := aiRow(t, items, aiTopGapID).Height; top != tc.wantTop {
-				t.Fatalf("top gap = %d, want %d", top, tc.wantTop)
-			}
-			if bottom := aiRow(t, items, aiBottomGapID).Height; bottom != tc.wantBottom {
-				t.Fatalf("bottom gap = %d, want %d", bottom, tc.wantBottom)
-			}
-			body := int32(0)
-			for _, item := range items {
-				body += item.Height
-			}
-			if body != 168 {
-				t.Fatalf("one-account card body = %d, want 168", body)
-			}
+	if bottom := aiRow(t, items, aiBottomGapID).Height; bottom != aiBarSideBand {
+		t.Fatalf("bottom gap = %d, want %d", bottom, aiBarSideBand)
+	}
+	body := int32(0)
+	for _, item := range items {
+		body += item.Height
+	}
+	if body != 168 {
+		t.Fatalf("one-account card body = %d, want 168", body)
+	}
 
-			// The committed screenshot's two accounts (three and two metrics)
-			// keep the 387 px card height, 386 px of rows plus the border.
-			two := aiusage.Report{Entries: []aiusage.Entry{
-				{ID: "a", Status: "ready", Metrics: []aiusage.Metric{
-					{Percent: 11, WindowSecs: aiInt64(18000)},
-					{Percent: 13, WindowSecs: aiInt64(604800)},
-					{Label: "monthly", Percent: 66},
-				}},
-				{ID: "b", Status: "ready", Metrics: []aiusage.Metric{
-					{Percent: 0, WindowSecs: aiInt64(18000)},
-					{Percent: 0, WindowSecs: aiInt64(604800)},
-				}},
-			}}
-			view = aiTestView(t, two)
-			view.barSide = tc.barSide
-			_, items = aiMenuItems(view)
-			body = 0
-			for _, item := range items {
-				body += item.Height
-			}
-			if body != 386 {
-				t.Fatalf("two-account card body = %d, want 386 (387 with the border)", body)
-			}
-		})
+	// The committed screenshot's two accounts (three and two metrics) keep the
+	// 387 px card height, 386 px of rows plus the border.
+	two := aiusage.Report{Entries: []aiusage.Entry{
+		{ID: "a", Status: "ready", Metrics: []aiusage.Metric{
+			{Percent: 11, WindowSecs: aiInt64(18000)},
+			{Percent: 13, WindowSecs: aiInt64(604800)},
+			{Label: "monthly", Percent: 66},
+		}},
+		{ID: "b", Status: "ready", Metrics: []aiusage.Metric{
+			{Percent: 0, WindowSecs: aiInt64(18000)},
+			{Percent: 0, WindowSecs: aiInt64(604800)},
+		}},
+	}}
+	_, items = aiMenuItems(aiTestView(t, two))
+	body = 0
+	for _, item := range items {
+		body += item.Height
+	}
+	if body != 386 {
+		t.Fatalf("two-account card body = %d, want 386 (387 with the border)", body)
 	}
 }
 

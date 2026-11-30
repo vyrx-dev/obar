@@ -260,14 +260,12 @@ func layoutRowsOffset() int32 {
 }
 
 // layoutBandsLocked splits the editor's vertical padding the way every card
-// does: the shared 10 px bar-side band and a 12 px screen-facing band, mirrored
-// by placement. The top value sits inside the card's 1 px border, the bottom
-// one ends on the card's edge.
+// does: a 12 px band above the column labels and the shared 10 px band at the
+// bottom of the card in both placements, so a top bar does not mirror it. The
+// top value sits inside the card's 1 px border, the bottom one ends on the
+// card's edge.
 func (m *Menu) layoutBandsLocked() (top, bottom int32) {
-	barTop, barBottom := m.barInsetPads()
-	if m.placement.Position == theme.BarTop {
-		return barTop, theme.LayoutScreenEdgeInset
-	}
+	_, barBottom := m.barInsetPads()
 	return theme.LayoutScreenEdgeInset - theme.MenuBorderWidth, barBottom
 }
 

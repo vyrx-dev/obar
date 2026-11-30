@@ -163,6 +163,13 @@ edge belongs here.
   `-anchor-right.png`, `-editor-centered-x1.png`, `-editor-centered-x2.png` and
   `-editor-drag-highlight.png` in `docs/reference/`. The owner layout was
   restored after the check and one bottom bar is left running.
+- Card bands: `barInsetPads` always returns `(0, barInset)`, so the shared
+  10 px band sits at the bottom of every card in both placements and a top bar
+  no longer mirrors it. The calendar stays 263 px in both placements with its
+  content top on the border and the 10 px band at the bottom; the editor,
+  wallpaper picker, AI, volume and media keep their own top bands (12, 12, 12,
+  8 and 15 px) and the same 10 px bottom band instead of mirroring. No card
+  grows beyond its bottom-bar height.
 - Performance (60 s): 25,740 kB (25.14 MB), 0.38 % idle CPU, 23 ticks, 3,316
   context switches, 17 threads, a 12,910,512 B binary and a 198.414 ms first
   frame; flat against the 10.14 ledger within noise, no timer/thread/dependency

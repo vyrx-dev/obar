@@ -59,8 +59,9 @@ unscheduled (no `gcalcli`).
   centred, its drag highlight fills the full third of the panel, and the click
   only selects the output; a right-click on empty background toggles it
   open/closed per output. Implemented on `phase-10.15-card-anchors` (2026-11-30,
-  no merge yet) and the old popup-anchor anchoring code, comments, tests and docs are
-  removed.
+  PR #59): the shared 10 px band sits at the bottom of every card in both
+  placements, so a top bar no longer mirrors it and the calendar stays 263 px.
+  The old popup-anchor anchoring code, comments, tests and docs are removed.
 - [ ] Native notifications: one godbus daemon owning
   `org.freedesktop.Notifications` (~1.1-1.8k LOC, ~0.3-0.6 MB hidden, ~1.5-2.5 MB
   per visible five-card stack, no idle timer, actions/icons/urgency; no history

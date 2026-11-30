@@ -405,13 +405,11 @@ func wallpaperContentHeight() int32 {
 	return theme.WallpaperPreviewHeight + theme.WallpaperLabelGap + theme.WallpaperLabelHeight
 }
 
-// wallpaperBandsLocked mirrors the editor's band split: 12 px on the
-// screen-facing edge and 10 px on the bar-attached edge. The picker carries
-// both bands itself, so it does not depend on the caller's bar inset.
+// wallpaperBandsLocked carries the picker's own bands: 12 px above the search
+// row and the shared 10 px band at the bottom of the card in both placements,
+// so a top bar does not mirror it. The picker carries both bands itself, so it
+// does not depend on the caller's bar inset.
 func (m *Menu) wallpaperBandsLocked() (top, bottom int32) {
-	if m.placement.Position == theme.BarTop {
-		return theme.MenuBarSideInset, theme.LayoutScreenEdgeInset
-	}
 	return theme.LayoutScreenEdgeInset - theme.MenuBorderWidth, theme.MenuBarSideInset
 }
 

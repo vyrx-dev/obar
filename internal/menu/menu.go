@@ -716,23 +716,19 @@ func (m *Menu) boxInsetValue() int32 {
 }
 
 // barInsetPads splits the bar-side band into the content offset at the card's
-// top and a gap before its bottom edge. Only the attached side is padded: a
-// top bar hangs the card below the bar and pads the top, a bottom bar stands it
-// above the bar and pads the bottom. A top pad drops the one pixel the attached
-// edge draws as card background, so the visible band matches on both edges.
+// top and a gap before its bottom edge. The band always stays at the bottom of
+// the card: a top bar does not mirror the content, so the card looks the same
+// attached above or below the bar.
 func (m *Menu) barInsetPads() (top, bottom int32) {
 	if m.barInset <= 0 {
 		return 0, 0
-	}
-	if m.placement.Position == theme.BarTop {
-		return m.barInset - theme.MenuBorderWidth, 0
 	}
 	return 0, m.barInset
 }
 
 // contentTopLocked is the first content pixel inside the card, in card-local
-// logical pixels: the screen-facing border plus the bar-side band when the card
-// hangs below its bar.
+// logical pixels: the screen-facing border plus the top band, which is always
+// zero because the shared band sits at the bottom of the card.
 func (m *Menu) contentTopLocked() int32 {
 	top, _ := m.barInsetPads()
 	return theme.MenuBorderWidth + top
