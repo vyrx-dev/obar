@@ -9,10 +9,7 @@ IDs, not as the order:
 2. Section-based card anchoring plus a centred layout editor panel
 3. 11.5 GitHub notifications
 4. Native in-shell notifications (`org.freedesktop.Notifications`)
-5. Screenshot tool (`obar --screenshot`, unnumbered; second-last before 15):
-   capture (`output`, `all`) and region selection are implemented on
-   `feature/screenshot` (2026-11-30); the annotate toolbar is next
-6. 15 Publish prep (only if the owner asks; last)
+5. 15 Publish prep (only if the owner asks; last)
 
 The full 2026-11-30 research decisions are in `## Current state (2026-11-30)` in
 `PROGRESS.md`; the short version: an in-house notification daemon is viable and
@@ -21,8 +18,7 @@ stack, no idle timer), with mako only as an interim fallback (currently
 `services.mako.enable=false`; ~20-30 MB) and never swaync/fnott; keep `swaybg`
 for wallpapers (0 CPU, ~9 MB/output); one repo and one binary with flags, no
 `--remove` and no split repos; owner-side compositor blur rules with xray true
-on `^obar$`, `^obar-menu$` and `^obar-osd$`; a native Noctalia-style screenshot
-port with no Noctalia dependency.
+on `^obar$`, `^obar-menu$` and `^obar-osd$`.
 
 Done: 0.4.0 released (tag `0.4.0` on `acf9fe4`, layout editor #50), then on
 `main` workspace click focus (#51), the layout panel inset fix (#52), the AI
@@ -107,9 +103,6 @@ unscheduled (no `gcalcli`).
   per visible five-card stack, no idle timer, actions/icons/urgency; no history
   or inline reply in v1). mako is only an interim fallback (enable in Home
   Manager; ~20-30 MB); never swaync/fnott.
-- [ ] Native screenshot port: `obar --screenshot`, ~2-3k LOC, second-last, no
-  Noctalia dependency, MIT credit if its code is adapted
-  (`docs/research/screenshot.md`).
 
 [x] 0. Research and stack decision (owner approved pure Go + direct Wayland)
 
@@ -146,7 +139,7 @@ unscheduled (no `gcalcli`).
   - CPU, memory and disk menus: not planned. The bar values are enough; there is no in-bar card for these three modules and no owner request for one.
   - [x] 10.9 Clock calendar popup (done 2026-11-27 on `phase-10.9-clock-calendar`): a plain read-only month grid, like Omarchy, with no events, no Google/CalDAV sync, no dots and no notifications. Clock left-click opens a 340×262 (263 on a bottom bar) square `#121212` card with the shared 10 px bar-side band, a lowercase month + year title, 28 px `U+F053`/`U+F054` prev/next chevrons 6 px apart, an 11 px mon–sun row and a Monday-first 6×7 44×32 grid; current-month numbers only, today on a full-cell `#333333` block, day clicks inert, prev/next repaints in place, short outputs clamp and shrink cells to a 20 px floor. Second clock click, Escape and outside click close it; one popup, clock's own no-drag hit box, left-click only, opens on the clicked output, no timer while closed and no config. Event dots stayed deferred until Noctalia's removal; Noctalia is now removed but they remain unscheduled (see 10.10). Files: `internal/menu/calendar.go`, `internal/menu/calendar_test.go`, `internal/modules/clock_test.go`, `internal/menu/menu.go`, `internal/theme/theme.go`, `internal/modules/clock.go`, `internal/bar/bar.go`, `cmd/obar/main.go`; screenshot `docs/reference/phase10.9-calendar.png`. Research: `docs/research/calendar-events.md`.
   - [x] 10.10 Closed as defaults kept (2026-11-28): no code change. The clock stays 24-hour local `HH:MM` with its minute-boundary timer and no date or timezone flag; the nix-update absolute-date card is declined because the bar already shows the relative day count and the module is actionless; calendar event dots were deferred until Noctalia's removal, which has now happened, and they remain unscheduled.
-    - Calendar event dots stay unscheduled even though Noctalia is removed: via `gcalcli`. One 5 px `#8a8a8a` dot at the cell's top-right per day with an event, fetched on card open only, no token in obar and no obar notification. Not scheduled because it adds a CLI, `gcalcli`, `khal` and `vdirsyncer` are not installed, and the native notification and screenshot work comes first. Research: `docs/research/calendar-events.md`.
+    - Calendar event dots stay unscheduled even though Noctalia is removed: via `gcalcli`. One 5 px `#8a8a8a` dot at the cell's top-right per day with an event, fetched on card open only, no token in obar and no obar notification. Not scheduled because it adds a CLI, `gcalcli`, `khal` and `vdirsyncer` are not installed, and the native notification work comes first. Research: `docs/research/calendar-events.md`.
     - [x] 10.10.1 Wi-Fi flat card and header refresh: the pinned current block, spacer and second line are gone; flat 42 px rows with the current network first (tick, lock, right-aligned `NN%`, power + trash) and the header refresh that spins on NetworkManager's real `LastScan`; the switch keeps the card open. On `feature/wifi-flat-card-refresh`
   - [x] 10.11 Workspace active-highlight polish (done, kept): explored; the owner kept the original full-height 16×28 `#333333` block with `#a0a0a0` active and `#505050` inactive labels. The fade, hairline tick, pill and travel blob were rejected; no motion ships
   - [x] 10.12 OSD overlay (brightness + volume): implemented on `phase-10.12-osd` merged as PR #57 (`131430b`) on 2026-11-30 after the owner's live check. One 240x48 (480x96 at 2x) opaque black `#000000` capsule, r6, 184x4 `#333333` track inset 28 px, `#d0d0d0` fill, muted at 0.4 alpha; no text, icon, border, thumb, shadow or animation; overlay layer, exclusive zone -1, empty input region, no keyboard focus, never in the pointer router; centred with a 16 px floor, 16 px beyond the bar's inner edge; 1300 ms shared auto-hide; brightness from a `poll(2)` watch on the internal backlight's `actual_brightness`, volume from the existing `internal/audio` events; 16 ms burst coalesce, in-place updates on two 46,080 B buffers; focused output, then last pointer-entered, then sole output; no Caps/Num Lock, no external DDC brightness and no new runtime dependency. Measured 24.58 MB / 0.28 % / 17 ticks / 1,906 ctx / 18 threads / 12,903,560 B / 186.3 ms and 34/38 ms main-loop latency (46-49 ms to frame); screenshots `phase10.12-osd.png` and `phase10.12-osd-muted.png`; audit PASS after low fixes. The PR body's 300x62/40 ms is stale.
@@ -195,7 +188,6 @@ unscheduled (no `gcalcli`).
   - [x] 14.3 Trigger: middle-click on press only, inside those nine module boxes and nowhere else; workspaces, media, recording and clock gain no middle-click; the tray group gained its own normal/drawer mode toggle (2026-11-28, not a text mode); the AI card still opens on left-click. Bluetooth left still opens the card, nix left/right stay actionless, and the empty-background middle-click keeps the Phase 12 wallpaper trigger (2026-11-27; AI added 2026-11-28)
   - [x] 14.4 Persistence: `settings.textModules` in the same `layout.json` in canonical order (cpu, memory, disk, ai, wifi, volume, battery, bluetooth, nix); absent or `[]` = icons, unknown ids dropped, `settings.mediaPlayer` and unknown keys preserved; a package-level settings mutex prevents lost updates and writes are temp+rename off the dispatch with a sequence guard; the layout editor preserves both settings keys; no second config file (2026-11-27; AI added 2026-11-28)
   - [x] 14.5 Tests: hit boxes, nine-module isolation, glyph presence, text/icon width and gap, persistence and reload, canonical order, unknown-id dropping, `mediaPlayer` preservation and no change to left-click, right-click, wheel or bar drag; `go test ./...` and `go test -race ./...` pass. Live: all nine toggled/restored, the Bluetooth card still opened/closed, `layout.json` kept `mediaPlayer` and wrote the nine ids; screenshot `docs/reference/phase14-text-all.png` (2026-11-27; AI added 2026-11-28)
-- [ ] Screenshot tool (`obar --screenshot`, unnumbered, second-last before 15): a native replacement for the owner's three old Noctalia screenshot binds, now that Noctalia is removed; it must not depend on Noctalia. `--screenshot [output|all|region|annotate]` runs before the bar starts and exits. Stage 1 (`output`, `all`) and stage 2 (`region`, with `annotate` aliasing it plus one note) are implemented on `feature/screenshot` on 2026-11-30: the vendored `wlr-screencopy` XML and generated binding, a shm capture at the compositor's stride/format with y-invert and HiDPI mapping, PNG save to `$XDG_PICTURES_DIR/Screenshots`, optional `wl-copy`, and one keyboard-exclusive full-output overlay with a dimmed frozen frame, drag selection, release/Enter confirm, Escape/right-click/too-small cancel. Live `output` check: 1920x1080 PNG, 1,155,848 B; region is unit-tested but not clicked live. Next stage: the toolbar with move/brush/highlighter/line/arrow/rect/circle/text/numbering/blur/eraser/crop, undo, and save PNG plus clipboard, using `internal/render`'s canvas plus new line, arrow and stroked-shape primitives. Ported from Noctalia's `src/capture/` (MIT, (c) 2026 noctalia-dev; adaptation noted in the README and file headers), not separable from its WaylandConnection/RenderContext/PanelManager/clipboard. The grim+slurp+satty stack is rejected: satty is GTK4 (885 MiB closure) and slower cold-start. No Qt, Quickshell, new capture daemon or new clipboard library. Research `docs/research/screenshot.md`. Owner-only decision: the full screenshot flow must be verified live on the real session.
 - [ ] 15. Publish prep (only if the owner asks)
   - [ ] 15.0 Licensing audit: the repo-root `LICENSE` stays obar's own MIT (`Copyright (c) 2026 vyrx-dev`); adapted code gets one `LICENSES/<project>-<license>.txt` per project with the upstream copyright text verbatim, indexed by `NOTICE`, and upstream notices are never folded into `LICENSE`. Move `internal/wl/LICENSE.wlbar` to `LICENSES/wlbar-MIT.txt` (wlbar, MIT, `(c) 2026 Daniel Vigh`) and update the `NOTICE` and the adapted-file header comment paths; add `LICENSES/noctalia-MIT.txt` (`(c) 2026 noctalia-dev`) plus the `NOTICE`/README credit if the screenshot tool adapts Noctalia code. Check every adapted repo, the generated `layer_shell.go` protocol notice and the third-party Go module licences in `go.mod`, and add a CREDITS/README licensing section
   - [ ] 15.1 README with screenshot, install and build instructions and the dependency list; a short CONTRIBUTING; the final idle and memory comparison against the owner's Waybar; a clean-checkout build check in the dev shell
@@ -209,9 +201,8 @@ file and every module slot; it preserves `settings.mediaPlayer` and
 `settings.textModules`, the AI module adds no key, and GitHub notifications
 (11.5) adds none. The wallpaper picker (12, #53) and the OSD (10.12, PR #57) are
 done apart from the OSD's live check. The 2026-11-30 research then puts global
-opacity and section-based card anchoring ahead of GitHub notifications, native
-notifications and the screenshot tool (`obar --screenshot`, second-last;
-`docs/research/screenshot.md`). Publish prep (15) is last and only if the owner
+opacity and section-based card anchoring ahead of GitHub notifications and native
+notifications. Publish prep (15) is last and only if the owner
 asks.
 
 ## Known issues
