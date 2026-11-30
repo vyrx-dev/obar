@@ -243,6 +243,54 @@ const (
 	OSDHideDelay           = 1300 * time.Millisecond
 	OSDCoalesceDelay       = 16 * time.Millisecond
 
+	// Notifications are one right-aligned strip opposite the bar. Toasts are
+	// content-measured between 200 and 340 px, right edges aligned, with a
+	// 28 px image column only when the client sends one. They slide 10 px from
+	// the screen edge and keep that headroom in the strip, so motion never
+	// resizes a buffer.
+	NotifyMinWidth     int32 = 200
+	NotifyMaxWidth     int32 = 340
+	NotifyEdgeInset    int32 = 16
+	NotifyGap          int32 = 10
+	NotifyMaxVisible   int   = 3
+	NotifyMaxTotal     int   = 20
+	NotifyHistoryLimit int   = 10
+	NotifyPadding      int32 = 14
+	NotifyImageSize    int32 = 28
+	NotifyImageGap     int32 = 10
+	// Notification images and app icons are decoded once at 40 px per 1x of the
+	// largest live output scale, then drawn at 28 px logical.
+	NotifyImageBaseSize int32 = 40
+	NotifyAccentWidth   int32 = 2
+	NotifyActionHeight  int32 = 28
+	NotifyActionPad     int32 = 8
+	NotifyActionGap     int32 = 6
+	NotifyTitleLine     int32 = 15
+	NotifyBodyLine      int32 = 14
+	NotifyTitleBodyGap  int32 = 4
+	NotifyBodyLines     int   = 3
+	NotifyTextBytes     int   = 1024
+	NotifyIconCacheSize int   = 8
+	// The notification history card reuses the row-list page: 460 px wide,
+	// 5 visible 52 px two-line rows plus a 28 px "… N more" row, capped at
+	// 372 px.
+	NotifyHistoryWidth         int32 = 460
+	NotifyHistoryMaxHeight     int32 = 372
+	NotifyHistoryRowHeight     int32 = 52
+	NotifyHistoryVisible       int   = 5
+	NotifyHistoryMoreHeight    int32 = 28
+	NotifyHistoryDeleteSize    int32 = 20
+	NotifyHistoryTrashGlyph          = '\U000F01B4'
+	NotifyHistoryTrashFallback       = '\U000F0156'
+	NotifyLowTimeout                 = 3 * time.Second
+	NotifyDefaultTimeout             = 5 * time.Second
+	NotifyMinTimeout                 = 100 * time.Millisecond
+	NotifyMaxTimeout                 = 30 * time.Second
+	// The toast uses the repo motion table: the menus' 240 ms EaseOutQuint
+	// entrance and 160 ms close, slid horizontally from the right edge.
+	NotifyEnterDuration = MenuOpenDuration
+	NotifyCloseDuration = MenuCloseDuration
+
 	// Global surface opacity is session-only: a double left click on empty bar
 	// background toggles the bar, every card, the wallpaper picker and the OSD
 	// between fully opaque and 0.85. Text, icons, borders, dividers and content
@@ -373,4 +421,9 @@ var (
 	OSDTrackBackground   = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
 	OSDForeground        = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	OSDForegroundMuted   = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0x66}
+
+	// Only a critical notification gets a 2 px danger accent; low and normal
+	// have no accent. The body line uses the active-workspace tone, #a0a0a0.
+	NotifyUrgencyCritical = DangerForeground
+	NotifyBodyForeground  = WorkspaceActiveForeground
 )

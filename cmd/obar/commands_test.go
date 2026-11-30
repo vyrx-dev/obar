@@ -98,20 +98,25 @@ func TestMenuCatalogueIsSortedAndAliasesResolve(t *testing.T) {
 	if !sort.StringsAreSorted(names) {
 		t.Fatalf("menu names are not sorted: %v", names)
 	}
-	want := []string{"ai", "battery", "bluetooth", "calendar", "layout", "media", "volume", "wallpaper", "wifi"}
+	want := []string{"ai", "battery", "bluetooth", "calendar", "layout", "media", "notifications", "volume", "wallpaper", "wifi"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("menu names = %v, want %v", names, want)
 	}
 
 	for alias, canonical := range map[string]string{
-		"audio": "volume",
-		"clock": "calendar",
-		"power": "battery",
+		"audio":   "volume",
+		"clock":   "calendar",
+		"history": "notifications",
+		"power":   "battery",
 	} {
 		got, ok := canonicalMenuName(alias)
 		if !ok || got != canonical {
 			t.Errorf("alias %q = %q/%v, want %q", alias, got, ok, canonical)
 		}
+	}
+	action, ok := cardActionForName("notifications")
+	if !ok || action != cardNotifications {
+		t.Fatalf("notifications action = %d/%v", action, ok)
 	}
 	if _, ok := canonicalMenuName("tray"); ok {
 		t.Error("tray resolved as a card")
@@ -264,16 +269,20 @@ func TestCommandGateAllowsOneInFlight(t *testing.T) {
 
 func TestCommandConflict(t *testing.T) {
 	for _, tc := range []struct {
-		menu, bar, wall bool
-		want            string
+		menu, bar, wall, notify bool
+		want                    string
 	}{
-		{true, false, false, ""},
-		{true, true, false, "cannot combine --menu and --bar"},
-		{true, false, true, "cannot combine --menu and --wall"},
-		{false, true, true, "cannot combine --bar and --wall"},
+		{true, false, false, false, ""},
+		{true, true, false, false, "cannot combine --menu and --bar"},
+		{true, false, true, false, "cannot combine --menu and --wall"},
+		{false, true, true, false, "cannot combine --bar and --wall"},
+		{false, false, false, true, ""},
+		{true, false, false, true, "cannot combine --notify and --menu"},
+		{false, true, false, true, "cannot combine --notify and --bar"},
+		{false, false, true, true, "cannot combine --notify and --wall"},
 	} {
-		if got := commandConflict(tc.menu, tc.bar, tc.wall); got != tc.want {
-			t.Errorf("commandConflict(%v,%v,%v) = %q, want %q", tc.menu, tc.bar, tc.wall, got, tc.want)
+		if got := commandConflict(tc.menu, tc.bar, tc.wall, tc.notify); got != tc.want {
+			t.Errorf("commandConflict(%v,%v,%v,%v) = %q, want %q", tc.menu, tc.bar, tc.wall, tc.notify, got, tc.want)
 		}
 	}
 }
@@ -351,6 +360,102 @@ func TestRunBarCommandSendsActionAndReportsState(t *testing.T) {
 	case line := <-lines:
 		if line != "bar hide\n" {
 			t.Errorf("line = %q, want %q", line, "bar hide\n")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the fake listener saw no line")
+	}
+}
+
+func TestNotifyCommandFromArgs(t *testing.T) {
+	for _, tc := range []struct {
+		flag    notifyFlag
+		args    []string
+		command string
+		arg     string
+		list    bool
+		err     string
+	}{
+		{flag: notifyFlag{set: true}, list: true},
+		{flag: notifyFlag{set: true, command: "list"}, list: true},
+		{flag: notifyFlag{set: true}, args: []string{"dismiss-all"}, command: "dismiss-all"},
+		{flag: notifyFlag{set: true}, args: []string{"restore"}, command: "restore"},
+		{flag: notifyFlag{set: true}, args: []string{"history"}, command: "history"},
+		{flag: notifyFlag{set: true}, args: []string{"dnd"}, command: "dnd"},
+		{flag: notifyFlag{set: true}, args: []string{"dnd", "on"}, command: "dnd", arg: "on"},
+		{flag: notifyFlag{set: true, command: "dnd"}, args: []string{"off"}, command: "dnd", arg: "off"},
+		{flag: notifyFlag{set: true, command: "dismiss-all"}, command: "dismiss-all"},
+		{flag: notifyFlag{set: true}, args: []string{"dismiss-all", "extra"}, err: "dismiss-all takes no argument"},
+		{flag: notifyFlag{set: true}, args: []string{"bogus"}, err: "unknown notify command"},
+		{flag: notifyFlag{set: true}, args: []string{"dnd", "bogus"}, err: "unknown dnd command"},
+	} {
+		command, arg, list, err := notifyCommandFromArgs(&tc.flag, tc.args)
+		if tc.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("%+v error = %v, want %q", tc, err, tc.err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%+v error = %v", tc, err)
+			continue
+		}
+		if command != tc.command || arg != tc.arg || list != tc.list {
+			t.Errorf("%+v = %q %q %v, want %q %q %v", tc, command, arg, list, tc.command, tc.arg, tc.list)
+		}
+	}
+}
+
+func TestParseNotifyRequests(t *testing.T) {
+	for _, tc := range []struct {
+		line    string
+		command string
+		arg     string
+		err     string
+	}{
+		{line: "notify dismiss-all", command: "dismiss-all"},
+		{line: "notify restore", command: "restore"},
+		{line: "notify history", command: "history"},
+		{line: "notify dnd", command: "dnd"},
+		{line: "notify dnd on", command: "dnd", arg: "on"},
+		{line: "notify dnd off", command: "dnd", arg: "off"},
+		{line: "notify dnd toggle", command: "dnd", arg: "toggle"},
+		{line: "notify dnd bogus", err: "error unknown dnd command"},
+		{line: "notify bogus", err: "error unknown notify command"},
+		{line: "notify", err: "error notify needs"},
+		{line: "notify restore extra", err: "error too many arguments"},
+	} {
+		request, problem := parseIPCRequest(tc.line)
+		if tc.err != "" {
+			if !strings.HasPrefix(problem, tc.err) {
+				t.Errorf("%q error = %q, want prefix %q", tc.line, problem, tc.err)
+			}
+			continue
+		}
+		if problem != "" {
+			t.Errorf("%q error = %q", tc.line, problem)
+			continue
+		}
+		if request.kind != ipcKindNotify || request.verb != tc.command || request.arg != tc.arg {
+			t.Errorf("%q parsed %q/%q/%q", tc.line, request.kind, request.verb, request.arg)
+		}
+	}
+}
+
+func TestRunNotifyCommandPrintsDNDStateOnly(t *testing.T) {
+	path, lines, closeFn := fakeIPCListener(t, "ok on")
+	defer closeFn()
+
+	var stdout, stderr bytes.Buffer
+	if code := runNotifyCommand(path, "dnd", "", &stdout, &stderr); code != 0 {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
+	}
+	if got := stdout.String(); got != "on\n" {
+		t.Errorf("stdout = %q, want on", got)
+	}
+	select {
+	case line := <-lines:
+		if line != "notify dnd\n" {
+			t.Errorf("line = %q", line)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("the fake listener saw no line")

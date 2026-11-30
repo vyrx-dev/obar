@@ -195,6 +195,16 @@ type Item struct {
 	// switch on the right. ActionID is the switch action.
 	TitleRow    bool
 	PanelHeight int32
+	// Notification draws a 52 px two-line history row: Label as the 13 px
+	// semibold title with Trailing as the 10 px relative time on that line,
+	// and Detail as the 12 px body. Critical adds the 2 px danger accent at
+	// the row's left edge. Static rows carry the "… N more" and empty-state
+	// text.
+	Notification bool
+	Critical     bool
+	// Delete marks the notification row's 20 px trash hit box in a synthetic
+	// item from itemAtLocked; the card's delete callback removes the row.
+	Delete bool
 	// Split draws two equal square #202020 device boxes side by side, output on
 	// the left and input on the right, each with a small label, a device row
 	// with its picker chevron and one level row.
@@ -379,6 +389,7 @@ type Menu struct {
 	anchorLeft  int32
 	quietHover  bool
 	onSelect    func(Item)
+	onDelete    func(string)
 	onLevel     func(id string, percent int)
 	onLevelStep func(id string, notches int)
 	onSeek      func(id string, percent int)
@@ -607,6 +618,14 @@ func (m *Menu) SetBackground(background color.RGBA) {
 // SetAnchor selects the layout section the card settles by. The callers set it
 // on every open, so a card opened after a layout change follows the module's
 // current section.
+// SetNotificationDelete installs the callback for a history row's delete box.
+// The callback receives the row ID; the card stays open.
+func (m *Menu) SetNotificationDelete(handler func(string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onDelete = handler
+}
+
 func (m *Menu) SetAnchor(anchor Anchor) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -2491,6 +2510,11 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			m.drawFooter(canvas, item, top, rowHeight, contentX, rightEdge, scale, withContent)
 			return
 		}
+		if item.Notification {
+			hovered := index == state.hover && !item.Static
+			m.drawNotificationRow(canvas, item, hovered, card, top, rowHeight, scale, withContent, fillRow)
+			return
+		}
 
 		hovered := index == state.hover && !item.Disabled && !item.Static
 		labelColour := theme.MenuForeground
@@ -4011,8 +4035,15 @@ func (m *Menu) handleClick(x, y int32, button uint32, pressID uint64) {
 		}
 		return
 	}
+	deleteHandler := m.onDelete
 	m.mu.Unlock()
 	if !ok || item.Disabled || item.Static {
+		return
+	}
+	if item.Delete {
+		if deleteHandler != nil {
+			deleteHandler(item.ID)
+		}
 		return
 	}
 	if item.Transport {
@@ -4135,6 +4166,18 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 		return Item{ID: promptItemID, Static: true}, true
 	}
 	check := func(item Item, top int32) (Item, bool) {
+		if item.Notification {
+			if item.Static {
+				return Item{}, false
+			}
+			size := theme.NotifyHistoryDeleteSize
+			deleteX := card.x + m.cardWidth - 14 - size
+			deleteY := card.y + top + (itemHeight(item)-size)/2
+			if x >= deleteX && x < deleteX+size && cardY >= deleteY && cardY < deleteY+size {
+				return Item{ID: item.ID, Delete: true}, true
+			}
+			return Item{ID: item.ID}, true
+		}
 		if item.Track {
 			if item.CornerID != "" {
 				left, size := cornerButton(m.cardWidth)
@@ -5044,6 +5087,9 @@ func itemHeight(item Item) int32 {
 			return theme.MenuMeterRowHeight
 		}
 		return theme.MenuMeterCompactRowHeight
+	}
+	if item.Notification {
+		return theme.NotifyHistoryRowHeight
 	}
 	if item.Detail != "" {
 		return theme.MenuDetailRowHeight

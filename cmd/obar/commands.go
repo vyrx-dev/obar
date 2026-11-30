@@ -20,6 +20,7 @@ const (
 	cardCalendar
 	cardLayout
 	cardMedia
+	cardNotifications
 	cardVolume
 	cardWallpaper
 	cardWiFi
@@ -39,6 +40,8 @@ func cardActionForName(name string) (cardAction, bool) {
 		return cardLayout, true
 	case "media":
 		return cardMedia, true
+	case "notifications":
+		return cardNotifications, true
 	case "volume":
 		return cardVolume, true
 	case "wallpaper":
@@ -67,6 +70,7 @@ var cardCommands = []cardCommand{
 	{name: "calendar", aliases: []string{"clock"}, description: "month calendar"},
 	{name: "layout", description: "module layout editor"},
 	{name: "media", description: "now playing"},
+	{name: "notifications", aliases: []string{"history"}, description: "notification history"},
 	{name: "volume", aliases: []string{"audio"}, description: "output, input and app levels"},
 	{name: "wallpaper", description: "wallpaper carousel"},
 	{name: "wifi", description: "Wi-Fi networks"},
@@ -308,17 +312,26 @@ func (g *commandGate) begin() bool { return g.busy.CompareAndSwap(false, true) }
 func (g *commandGate) finish()     { g.busy.Store(false) }
 
 // commandConflict rejects combining two one-shot CLI commands in one call.
-func commandConflict(menu, bar, wallpaper bool) string {
-	switch {
-	case menu && bar:
+func commandConflict(menu, bar, wallpaper, notifications bool) string {
+	if menu && bar {
 		return "cannot combine --menu and --bar"
-	case menu && wallpaper:
-		return "cannot combine --menu and --wall"
-	case bar && wallpaper:
-		return "cannot combine --bar and --wall"
-	default:
-		return ""
 	}
+	if menu && wallpaper {
+		return "cannot combine --menu and --wall"
+	}
+	if bar && wallpaper {
+		return "cannot combine --bar and --wall"
+	}
+	if notifications && menu {
+		return "cannot combine --notify and --menu"
+	}
+	if notifications && bar {
+		return "cannot combine --notify and --bar"
+	}
+	if notifications && wallpaper {
+		return "cannot combine --notify and --wall"
+	}
+	return ""
 }
 
 // writeUsage is the custom flag usage: the usual flag list plus the one-shot
@@ -331,6 +344,7 @@ func writeUsage() {
 	fmt.Fprint(out, "\nCommands:\n")
 	fmt.Fprintln(out, "  obar --menu [name]                    open a card on the focused output; bare --menu or `list` prints the names")
 	fmt.Fprintln(out, "  obar --bar [toggle|show|hide]         show, hide or toggle the bar on every output; bare --bar toggles")
+	fmt.Fprintln(out, "  obar --notify [dismiss-all|restore|history|dnd [toggle|on|off]]  control the notification daemon")
 	fmt.Fprintln(out, "  obar --wall [open|next|prev|random|set <index>]  open or change the wallpaper")
 	fmt.Fprint(out, "\nCards:\n")
 	printMenuNames(out)
@@ -340,4 +354,122 @@ func writeUsage() {
 // name so an alias resolves visibly.
 func menuReply(name string) string {
 	return "ok " + name
+}
+
+// notifyFlag is the `--notify` flag. Bare --notify or `list` prints the
+// commands; the rest are one-shot requests to the running bar. It is a
+// bool-flag value so `--notify dnd on` and `--notify=dnd` both parse.
+type notifyFlag struct {
+	set      bool
+	explicit bool
+	command  string
+	arg      string
+}
+
+func (n *notifyFlag) String() string {
+	if n == nil || !n.set {
+		return "false"
+	}
+	if n.command == "" {
+		return "list"
+	}
+	if n.arg != "" {
+		return n.command + " " + n.arg
+	}
+	return n.command
+}
+
+func (n *notifyFlag) IsBoolFlag() bool { return true }
+
+func (n *notifyFlag) Set(value string) error {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "false" {
+		n.set = false
+		n.explicit = false
+		n.command = ""
+		n.arg = ""
+		return nil
+	}
+	n.set = true
+	if value == "" || value == "true" {
+		n.explicit = false
+		n.command = ""
+		return nil
+	}
+	n.explicit = true
+	n.command = value
+	return nil
+}
+
+func registerNotifyFlags(fs *flag.FlagSet) *notifyFlag {
+	notify := &notifyFlag{}
+	fs.Var(notify, "notify", "dismiss-all, restore or dnd [toggle|on|off] on the running bar; bare --notify prints the commands")
+	return notify
+}
+
+var notifyListWords = map[string]bool{"list": true, "help": true}
+
+// notifyCommandFromArgs resolves the flag value plus the words Go's flag
+// package leaves as bare arguments. list=true is the local command list.
+func notifyCommandFromArgs(notify *notifyFlag, args []string) (command, arg string, list bool, err error) {
+	command = ""
+	if notify != nil && notify.set {
+		command = notify.command
+	}
+	if command == "" {
+		// A bare --notify may be followed by the command word.
+		if len(args) == 0 {
+			return "", "", true, nil
+		}
+		command = strings.ToLower(args[0])
+		args = args[1:]
+	}
+	if notifyListWords[command] {
+		if len(args) > 0 {
+			return "", "", false, fmt.Errorf("unexpected argument %q after notify", args[0])
+		}
+		return "", "", true, nil
+	}
+	if len(args) > 0 {
+		arg = strings.ToLower(args[0])
+		args = args[1:]
+	}
+	if len(args) > 0 {
+		return "", "", false, fmt.Errorf("unexpected argument %q after notify", args[0])
+	}
+	switch command {
+	case "dismiss-all":
+		if arg != "" {
+			return "", "", false, fmt.Errorf("dismiss-all takes no argument")
+		}
+		return "dismiss-all", "", false, nil
+	case "restore":
+		if arg != "" {
+			return "", "", false, fmt.Errorf("restore takes no argument")
+		}
+		return "restore", "", false, nil
+	case "history":
+		if arg != "" {
+			return "", "", false, fmt.Errorf("history takes no argument")
+		}
+		return "history", "", false, nil
+	case "dnd":
+		switch arg {
+		case "", "toggle", "on", "off":
+			return "dnd", arg, false, nil
+		default:
+			return "", "", false, fmt.Errorf("unknown dnd command %q (want toggle, on or off)", arg)
+		}
+	default:
+		return "", "", false, fmt.Errorf("unknown notify command %q (want dismiss-all, restore, dnd or list)", command)
+	}
+}
+
+// printNotifyCommands writes the local `obar --notify` command list.
+func printNotifyCommands(w io.Writer) {
+	fmt.Fprintln(w, "notifications:")
+	fmt.Fprintln(w, "  dismiss-all      close every toast")
+	fmt.Fprintln(w, "  restore          show the newest toast from history")
+	fmt.Fprintln(w, "  history          open the notification history card")
+	fmt.Fprintln(w, "  dnd [toggle|on|off]  do not draw new toasts; bare dnd prints on|off")
 }

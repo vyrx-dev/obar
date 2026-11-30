@@ -104,11 +104,15 @@ type LayerSurface struct {
 	layer         uint32
 	anchor        uint32
 	exclusiveZone int32
-	keyboard      uint32
-	marginTop     int32
-	marginRight   int32
-	marginBottom  int32
-	marginLeft    int32
+	// inputRects is the caller's explicit input region in logical pixels. It
+	// is kept so a compositor configure, which resets the region to the whole
+	// surface in setInputLocked, reapplies the caller's rectangles.
+	inputRects   []InputRect
+	keyboard     uint32
+	marginTop    int32
+	marginRight  int32
+	marginBottom int32
+	marginLeft   int32
 
 	configured bool
 	presented  bool
@@ -464,20 +468,27 @@ func (b *LayerSurface) SetSize(width, height int32) error {
 // card reaches the click catcher and closes the card instead of being swallowed
 // by a transparent strip.
 func (b *LayerSurface) SetInputRect(x, y, width, height int32) {
+	b.SetInputRects([]InputRect{{X: x, Y: y, Width: width, Height: height}})
+}
+
+// InputRect is one logical rectangle in a layer surface's input region.
+type InputRect struct {
+	X, Y, Width, Height int32
+}
+
+// SetInputRects restricts the input region to the union of the given logical
+// rectangles. The notification strip uses it so only the toasts take the
+// pointer and the 12 px travel band and the gaps stay click-through. The region
+// is double-buffered by Wayland, so the caller's next Show or paint commit
+// applies it.
+func (b *LayerSurface) SetInputRects(rects []InputRect) {
 	b.client.WlLock()
 	defer b.client.WlUnlock()
-	if b.layerSurf == nil {
+	b.inputRects = append(b.inputRects[:0], rects...)
+	if b.layerSurf == nil || b.hidden {
 		return
 	}
-	region, err := b.client.Globals.Compositor.CreateRegion()
-	if err != nil {
-		return
-	}
-	defer region.Destroy()
-	if width > 0 && height > 0 {
-		_ = region.Add(x, y, width, height)
-	}
-	_ = b.wlSurface.SetInputRegion(region)
+	b.setInputLocked(true)
 }
 
 // Pause stops buffer commits until Resume. Invalidate still marks the surface
@@ -640,12 +651,20 @@ func (b *LayerSurface) setInputLocked(enabled bool) {
 		if b.requestedHeight > height {
 			height = b.requestedHeight
 		}
-		_ = region.Add(0, 0, width, height)
-		if b.inputExcludeTop > 0 && height > b.inputExcludeTop {
-			_ = region.Subtract(0, 0, width, b.inputExcludeTop)
-		}
-		if b.inputExcludeBottom > 0 && height > b.inputExcludeBottom {
-			_ = region.Subtract(0, height-b.inputExcludeBottom, width, b.inputExcludeBottom)
+		if len(b.inputRects) > 0 {
+			for _, rect := range b.inputRects {
+				if rect.Width > 0 && rect.Height > 0 {
+					_ = region.Add(rect.X, rect.Y, rect.Width, rect.Height)
+				}
+			}
+		} else {
+			_ = region.Add(0, 0, width, height)
+			if b.inputExcludeTop > 0 && height > b.inputExcludeTop {
+				_ = region.Subtract(0, 0, width, b.inputExcludeTop)
+			}
+			if b.inputExcludeBottom > 0 && height > b.inputExcludeBottom {
+				_ = region.Subtract(0, height-b.inputExcludeBottom, width, b.inputExcludeBottom)
+			}
 		}
 	}
 	_ = b.wlSurface.SetInputRegion(region)

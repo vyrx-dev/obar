@@ -318,6 +318,70 @@ one-in-flight gate. No live check was made.
   third of the panel; the click only selects the output. The old popup-anchor
   anchoring code, comments, tests and docs are to be removed.
 
+### Native in-shell notifications (live 2026-11-30)
+
+Branch `feature/notifications`, worktree `/tmp/opencode/obar-notify`. It now
+merges `main` `aa03971` (CLI `--menu`/`--bar`) and is PR #66, no merge yet. The
+design record is `docs/decisions/0015-notifications.md`.
+
+`internal/notify` is one `godbus` session connection owning
+`org.freedesktop.Notifications`, a mutex-guarded newest-first model, a 10-entry
+in-memory history with DND, and one lazy `obar-notify` overlay strip per output.
+The D-Bus read goroutine only mutates the model and posts one wakeup to the main
+select; every surface, timer and signal stays on the main loop. A non-primary
+`RequestName` (AllowReplacement+DoNotQueue) logs once and waits for
+`NameOwnerChanged`; taking the name away clears toasts, history and queued
+signals and destroys the strips.
+
+Shipped subset: `Notify`, `CloseNotification`, `GetCapabilities` (`body`,
+`actions`, `icon-static` only) and `GetServerInformation` (`obar`, `vyrx-dev`,
+binary version, `1.2`); `NotificationClosed` (`uu`) and `ActionInvoked` (`us`)
+queued by the model and emitted from the main loop. Markup and entities are
+stripped, text caps at 1024 bytes and the body at three lines; `expire_timeout`
+-1/absent uses the urgency default (low 3 s, normal 5 s, critical sticky), 0
+never expires, explicit positive is honoured and clamped to 100 ms-30 s,
+`resident` does not extend expiry (low/normal use their defaults; an action on a resident toast keeps it open with a fresh window), and restore re-times with the fresh urgency default; `transient` stays out of history; an unknown
+`replaces_id` and a replace of a closing id make a new toast. Images decode off
+the bus after the Notify reply, at `40*max(scale)`, capped at 8 MP/16 MB and
+attached only if the toast generation still matches; `image-path` is local only.
+
+UI: content-measured 200-340 px square toasts, right edges aligned, opposite the bar,
+16 px from the screen edge, 10 px gaps, three visible and 20 retained; no app
+line and no placeholder icon. 28 px image only when sent, 14 px padding, 13/600
+title, up to three 12/400 body lines with a 4 px gap, critical-only 2 px red left
+accent, an action row or no X (a body click closes), and a 240 ms `EaseOutQuint` horizontal
+slide from the right edge / 160 ms `EaseInOutQuad` close (the menu tokens), with
+text from the first frame. The strip is flush to the right edge and 16 px + the
+widest toast wide (max 356 px at 1x); input region = settled toast rectangles
+from the start, and its buffers are freed when the last toast leaves. The
+critical accent is a straight full-height 2 px bar at the left inner edge; there
+is no close X, and a body click, middle click or right click invokes `default`
+or closes.
+
+Wiring: `cmd/obar/notify.go`, the wakeup/event/image cases, bar add/remove/scale
+updates, bar-edge placement and opacity in `cmd/obar/main.go`. CLI on the same
+socket as `--wall`/`--menu`/`--bar`: `--notify`/`list`, `dismiss-all`, `restore`
+(10-entry history, DND bypass), `history` (the centred 460x372 card with five 52 px two-line rows, a
+right-edge delete box and `… N more`, also `--menu notifications`) and `dnd [toggle|on|off]` (bare prints the state), one
+request in flight. Adds no Go dependency, no `layout.json` key and no module
+slot; suggested binds are `Mod+N`, `Mod+Shift+N` and `Mod+Ctrl+N`, not set by
+obar.
+
+Gate: gofmt, vet, build, `go test ./...` and `go test -race -count=1 ./...`
+pass, including stacked-toast text-band rendering, adaptive width, layer/input
+geometry, history/DND, name loss, a slow-decode reply test and the private
+`dbus-daemon`/`notify-send` harness.
+
+Live 2026-11-30: built `/tmp/opencode/obar-notify-bin2`, briefly replaced the
+main bar and restored `/home/vyrx/testing/obar/./obar` afterwards; the
+notification name was free again. Screenshot `/tmp/opencode/notify-redesign.png`
+shows action, normal and critical toasts stacked at 16 px from the right edge
+with aligned right edges, an action row and the red critical edge (that capture
+predates the square/no-X refinement). A 128x128 and a 1280x720 image rendered; Notify reply
+wall time (process startup included) was 7-8 ms for text, 128x128 and 1280x720.
+`--notify` list/dnd/on/off/toggle/dismiss-all/restore worked; DND suppressed a
+toast and `restore` brought it back. Idle RSS was not measured (PR not merged).
+
 ### Roadmap order
 
 1. Merge PR #57 (OSD) after the owner's live check. Done 2026-11-30.
@@ -327,7 +391,9 @@ one-in-flight gate. No live check was made.
    the popup-anchor anchoring. Implemented on `phase-10.15-card-anchors` on
    2026-11-30, including the right-click open/close toggle.
 4. 11.5 GitHub notifications.
-5. Native in-shell notifications (`org.freedesktop.Notifications`).
+5. Native in-shell notifications (`org.freedesktop.Notifications`): implemented
+   on `feature/notifications` (2026-11-30, PR #66, decision 0015); the live
+   check is still required.
 6. 15 publish prep, only if the owner asks.
 
 mako is only an interim fallback if the owner wants notifications before the

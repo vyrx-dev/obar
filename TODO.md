@@ -98,11 +98,34 @@ unscheduled (no `gcalcli`).
   PR pending, no merge). No new timer, goroutine at idle, config key or
   dependency; `swaybg` stays optional. The niri binds are owner-side and
   unchanged by this branch.
-- [ ] Native notifications: one godbus daemon owning
-  `org.freedesktop.Notifications` (~1.1-1.8k LOC, ~0.3-0.6 MB hidden, ~1.5-2.5 MB
-  per visible five-card stack, no idle timer, actions/icons/urgency; no history
-  or inline reply in v1). mako is only an interim fallback (enable in Home
-  Manager; ~20-30 MB); never swaync/fnott.
+- [x] Native notifications: one godbus daemon owning
+  `org.freedesktop.Notifications`, implemented on `feature/notifications`
+  (2026-11-30, worktree `/tmp/opencode/obar-notify`, PR #66, no merge):
+  `internal/notify` owns the name with AllowReplacement+DoNotQueue and waits on
+  `NameOwnerChanged` instead of queueing; losing the name clears toasts, history
+  and queued signals. It models up to 20 toasts (three visible, oldest dropped)
+  with one deadline timer, keeps a 10-entry in-memory history and DND, and draws
+  one lazy overlay strip per output opposite the bar. Toasts are content-measured
+  between 200 and 340 px, square, with no app-name line, a 13/600 title, up
+  to three 12/400 body lines, a 28 px image only when sent, a critical-only 2 px
+  red left accent, an action row (no close X), 10 px gaps, and a 240 ms
+  EaseOutQuint slide from the right edge / 160 ms close, inside a right-flush
+  strip of 16 px + the widest toast. Images decode off the bus at `40*scale`; the Notify reply no
+  longer waits. CLI on the shared socket: `--notify`/`list`, `dismiss-all`,
+  `restore` (10-entry history), `dnd [toggle|on|off]` (bare prints `on|off`);
+  one request in flight; `--notify history`/`--menu notifications` opens the
+  centred five-row two-line history card with click-to-restore, a right-edge delete box and `… N more`. Shows body/actions/icon-static only, caps text, strips
+  markup, honours timeout/urgency/resident/transient/replaces (low 3 s, normal 5 s,
+critical sticky, explicit 0 never, explicit positive clamped 100 ms-30 s,
+restore re-times), and emits
+  NotificationClosed/ActionInvoked from the main loop. No sound, inline reply,
+  settings key or new dependency; `-margin` does not move it. Gate: gofmt, vet,
+  build, `go test ./...`, `go test -race -count=1 ./...`, including the private
+  `dbus-daemon` harness, slow-decode reply test and `notify-send`. Live on
+  2026-11-30: screenshot `/tmp/opencode/notify-redesign.png`, 7-8 ms Notify
+  replies for text/128x128/1280x720, and dismiss-all/restore/dnd worked; the main
+  bar was restored and the name freed. Design:
+  `docs/decisions/0015-notifications.md`.
 
 [x] 0. Research and stack decision (owner approved pure Go + direct Wayland)
 

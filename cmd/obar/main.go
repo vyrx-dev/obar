@@ -33,6 +33,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/network"
 	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/nixupdate"
+	"github.com/vyrx-dev/obar/internal/notify"
 	"github.com/vyrx-dev/obar/internal/osd"
 	"github.com/vyrx-dev/obar/internal/powerprofile"
 	"github.com/vyrx-dev/obar/internal/render"
@@ -280,13 +281,14 @@ func main() {
 	wall := registerWallpaperFlags(flag.CommandLine)
 	menuCommand := registerMenuFlags(flag.CommandLine)
 	barCommand := registerBarFlags(flag.CommandLine)
+	notifyCommand := registerNotifyFlags(flag.CommandLine)
 	flag.Usage = writeUsage
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("obar", version)
 		return
 	}
-	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set); conflict != "" {
+	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set, notifyCommand.set); conflict != "" {
 		fmt.Fprintf(os.Stderr, "obar: %s\n", conflict)
 		os.Exit(2)
 	}
@@ -320,6 +322,23 @@ func main() {
 			os.Exit(1)
 		}
 		os.Exit(runBarCommand(path, action, os.Stdout, os.Stderr))
+	}
+	if notifyCommand.set {
+		command, arg, list, err := notifyCommandFromArgs(notifyCommand, flag.Args())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "obar: notify: %v\n", err)
+			os.Exit(1)
+		}
+		if list {
+			printNotifyCommands(os.Stdout)
+			return
+		}
+		path, err := commandSocketPath()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "obar: notify: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(runNotifyCommand(path, command, arg, os.Stdout, os.Stderr))
 	}
 	if wall.set {
 		verb, arg, err := wallpaperCommandFromArgs(wall, flag.Args())
@@ -501,8 +520,10 @@ func main() {
 	mediaMenus := make(map[*bar.Bar]*menu.Menu)
 	calendarMenus := make(map[*bar.Bar]*menu.Menu)
 	aiMenus := make(map[*bar.Bar]*menu.Menu)
+	notifyHistoryMenus := make(map[*bar.Bar]*menu.Menu)
 	layoutMenus := make(map[*bar.Bar]*menu.Menu)
 	wallpaperMenus := make(map[*bar.Bar]*menu.Menu)
+	var notifyHistoryMenu *menu.Menu
 
 	// The toggle updates every output immediately and persists off the dispatch
 	// path. A failed write keeps the in-memory state and logs once.
@@ -659,9 +680,39 @@ func main() {
 	})
 	doubleClick := bar.NewDoubleClick()
 
-	// repaintAllSurfaces redraws every bar, every card the session has created
-	// and a visible OSD after the global surface opacity changes. Cards that
-	// are opened later read the same atomic at paint time.
+	// Native notifications own org.freedesktop.Notifications on the session
+	// bus and draw one lazy overlay strip per output. The D-Bus goroutine only
+	// mutates the model and posts one wakeup here; every surface and signal is
+	// handled on the main loop below.
+	notifyUpdates := make(chan struct{}, 1)
+	notifyEvents := make(chan notify.Event, 64)
+	postNotifyUpdate := func() {
+		select {
+		case notifyUpdates <- struct{}{}:
+		default:
+		}
+	}
+	postNotifyEvent := func(event notify.Event) {
+		if event.Kind == notify.EventPress {
+			notifyEvents <- event
+			return
+		}
+		select {
+		case notifyEvents <- event:
+		default:
+		}
+	}
+	notifyServer := notify.NewServer(version, postNotifyUpdate, tray.NamedIcon)
+	defer notifyServer.Close()
+	notifyManager := notifyServer.Manager()
+	notifyGroup := notify.NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, state *notify.StripState) (notify.Surface, error) {
+		return notify.NewStrip(client, pointer, postNotifyEvent, output, info, placement, state)
+	}, barPlacement)
+	defer notifyGroup.Close()
+
+	// repaintAllSurfaces redraws every bar, every card the session has created,
+	// a visible OSD and any visible toast after the global surface opacity
+	// changes. Cards that are opened later read the same atomic at paint time.
 	repaintAllSurfaces := func() {
 		list := make([]*bar.Bar, 0, len(bars))
 		for _, b := range bars {
@@ -670,16 +721,17 @@ func main() {
 		menus := make([]*menu.Menu, 0,
 			len(batteryMenus)+len(wifiMenus)+len(bluetoothMenus)+len(trayMenus)+
 				len(volumeMenus)+len(mediaMenus)+len(calendarMenus)+len(aiMenus)+
-				len(layoutMenus)+len(wallpaperMenus))
+				len(notifyHistoryMenus)+len(layoutMenus)+len(wallpaperMenus))
 		for _, group := range []map[*bar.Bar]*menu.Menu{
 			batteryMenus, wifiMenus, bluetoothMenus, trayMenus, volumeMenus,
-			mediaMenus, calendarMenus, aiMenus, layoutMenus, wallpaperMenus,
+			mediaMenus, calendarMenus, aiMenus, notifyHistoryMenus, layoutMenus, wallpaperMenus,
 		} {
 			for _, m := range group {
 				menus = append(menus, m)
 			}
 		}
 		toggleSurfaceOpacity(list, menus, osdGroup)
+		notifyGroup.Repaint()
 	}
 
 	osdGroup.SetOnHide(func(sequence uint64) {
@@ -766,6 +818,7 @@ func main() {
 	var wallpaperThumbFailureOnce sync.Once
 	wallpaperApplyGate := newWallpaperApplyGate()
 	var wallpaperCommandBusy atomic.Bool
+	var notifyCommandBusy atomic.Bool
 	type aiUsageResult struct {
 		report aiusage.Report
 		err    error
@@ -844,6 +897,13 @@ func main() {
 	closeAIMenu := func() {
 		m := aiMenu
 		aiMenu, aiMenuBar = nil, nil
+		if m != nil {
+			m.Close()
+		}
+	}
+	closeNotifyHistoryMenu := func() {
+		m := notifyHistoryMenu
+		notifyHistoryMenu = nil
 		if m != nil {
 			m.Close()
 		}
@@ -1097,6 +1157,7 @@ func main() {
 		closeMediaMenu()
 		closeCalendarMenu()
 		closeAIMenu()
+		closeNotifyHistoryMenu()
 		closeLayoutMenu()
 		closeWallpaperMenu()
 	}
@@ -1832,6 +1893,57 @@ func main() {
 		aiMenu, aiMenuBar = m, b
 		requestAIUsage(true)
 	}
+	openNotifyHistory := func(b *bar.Bar) (bool, error) {
+		if bars[b.Output()] != b {
+			return false, errors.New("no such output")
+		}
+		m := notifyHistoryMenus[b]
+		if m != nil && m.IsOpen() {
+			m.Close()
+			notifyHistoryMenu = nil
+			return false, nil
+		}
+		closeMenus()
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+				func(item menu.Item) {
+					id, ok := notifyHistoryEntryID(item.ID)
+					if !ok {
+						return
+					}
+					if _, restored := notifyManager.RestoreID(id); restored {
+						syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+					}
+				},
+				func() {
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.NotifyHistoryWidth)
+			m.SetMaxHeight(theme.NotifyHistoryMaxHeight)
+			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetNotificationDelete(func(rowID string) {
+				entryID, ok := notifyHistoryEntryID(rowID)
+				if !ok || !notifyManager.DeleteHistory(entryID) {
+					return
+				}
+				header, items := notifyHistoryItems(notifyManager.HistoryEntries(), time.Now())
+				m.SetItems(header, items)
+			})
+			notifyHistoryMenus[b] = m
+		}
+		header, items := notifyHistoryItems(notifyManager.HistoryEntries(), time.Now())
+		m.SetAnchor(notifyHistoryAnchor())
+		if err := m.Open(header, items); err != nil {
+			log.Printf("obar: notification history: %v", err)
+			m.Close()
+			return false, err
+		}
+		notifyHistoryMenu = m
+		return true, nil
+	}
 	handleAIClick := func(b *bar.Bar) {
 		if aiMenu != nil && aiMenuBar == b && aiMenu.IsOpen() {
 			closeAIMenu()
@@ -2017,6 +2129,16 @@ func main() {
 		delete(aiMenus, b)
 		if aiMenu == m {
 			aiMenu, aiMenuBar = nil, nil
+		}
+		if m != nil {
+			m.Destroy()
+		}
+	}
+	destroyBarNotifyMenu := func(b *bar.Bar) {
+		m := notifyHistoryMenus[b]
+		delete(notifyHistoryMenus, b)
+		if notifyHistoryMenu == m {
+			notifyHistoryMenu = nil
 		}
 		if m != nil {
 			m.Destroy()
@@ -2354,6 +2476,8 @@ func main() {
 		if barHidden {
 			b.SetVisible(false)
 		}
+		notifyServer.SetScale(notificationScale(bars))
+		syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 		return nil
 	}
 	removeBar := func(output *wl.Output) {
@@ -2374,6 +2498,7 @@ func main() {
 		destroyBarMediaMenu(b)
 		destroyBarCalendarMenu(b)
 		destroyBarAIMenu(b)
+		destroyBarNotifyMenu(b)
 		destroyBarLayoutMenu(b)
 		destroyBarWallpaperMenu(b)
 		if pointer != nil {
@@ -2384,6 +2509,9 @@ func main() {
 		}
 		b.Destroy()
 		delete(bars, output)
+		notifyGroup.Remove(output)
+		notifyServer.SetScale(notificationScale(bars))
+		syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 	}
 	// startBrightness opens the sysfs watch after the first frame and forwards
 	// its rare percentage changes to the main select.
@@ -2427,6 +2555,8 @@ func main() {
 			removeBar(output)
 		}
 		osdGroup.Close()
+		notifyGroup.Close()
+		notifyServer.Close()
 		if brightnessClient != nil {
 			brightnessClient.Close()
 		}
@@ -2463,6 +2593,9 @@ func main() {
 			openVolumeMenu(b)
 		case cardMedia:
 			return openMediaMenu(b)
+		case cardNotifications:
+			_, err := openNotifyHistory(b)
+			return err
 		case cardCalendar:
 			openCalendarMenu(b)
 		case cardAI:
@@ -2552,6 +2685,14 @@ func main() {
 			}
 		case sequence := <-osdHides:
 			osdGroup.HideIfCurrent(sequence)
+		case <-notifyUpdates:
+			if !notifyServer.Owns() {
+				closeNotifyHistoryMenu()
+			}
+			syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+		case event := <-notifyEvents:
+			applyNotificationEvent(notifyManager, notifyGroup, event)
+			syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 		case <-resumeUpdates:
 			invalidateAll()
 			// A suspend can stretch the usage report past the 5-minute tick;
@@ -3240,6 +3381,9 @@ func main() {
 					// The OSD follows the bar edge; a visible capsule is
 					// recreated at the new edge, a hidden one stays absent.
 					osdGroup.SetPlacement(barPlacement)
+					// Toasts sit opposite the bar, so they follow the edge too.
+					notifyGroup.SetPlacement(barPlacement)
+					syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 					for _, other := range bars {
 						destroyBarMenu(other)
 						destroyBarWiFiMenu(other)
@@ -3249,6 +3393,7 @@ func main() {
 						destroyBarMediaMenu(other)
 						destroyBarCalendarMenu(other)
 						destroyBarAIMenu(other)
+						destroyBarNotifyMenu(other)
 						destroyBarLayoutMenu(other)
 						destroyBarWallpaperMenu(other)
 						other.SetPlacement(barPlacement)
@@ -3304,7 +3449,67 @@ func main() {
 			}
 		case name := <-profileSet:
 			currentProfile = name
+		case result := <-notifyServer.Images():
+			notifyManager.SetImage(result.ID, result.Created, result.Image)
+			syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 		case request := <-ipcCommands:
+			if request.kind == ipcKindNotify {
+				if !notifyCommandBusy.CompareAndSwap(false, true) {
+					request.reply <- "error busy"
+					continue
+				}
+				switch request.verb {
+				case "history":
+					b, _, ok := focusedBar()
+					if !ok {
+						request.reply <- "error no outputs"
+						break
+					}
+					opened, err := openNotifyHistory(b)
+					if err != nil {
+						request.reply <- "error " + err.Error()
+					} else if opened {
+						request.reply <- "ok notifications"
+					} else {
+						request.reply <- "ok closed"
+					}
+				case "dismiss-all":
+					closeNotifyHistoryMenu()
+					count := notifyManager.DismissAll()
+					syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+					request.reply <- fmt.Sprintf("ok dismissed %d", count)
+				case "restore":
+					closeNotifyHistoryMenu()
+					id, ok := notifyManager.Restore()
+					syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+					if !ok {
+						request.reply <- "error history empty"
+					} else {
+						request.reply <- fmt.Sprintf("ok %d", id)
+					}
+				case "dnd":
+					var on bool
+					switch request.arg {
+					case "on":
+						on = true
+						notifyManager.SetDND(true)
+					case "off":
+						on = false
+						notifyManager.SetDND(false)
+					case "toggle":
+						on = notifyManager.ToggleDND()
+					default:
+						on = notifyManager.DND()
+					}
+					state := "off"
+					if on {
+						state = "on"
+					}
+					request.reply <- "ok " + state
+				}
+				notifyCommandBusy.Store(false)
+				continue
+			}
 			if request.kind == ipcKindMenu || request.kind == ipcKindBar {
 				if !interactionGate.begin() {
 					request.reply <- "error busy"
