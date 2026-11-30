@@ -383,6 +383,11 @@ type Menu struct {
 	onLevelStep func(id string, notches int)
 	onSeek      func(id string, percent int)
 	onClose     func()
+	// onCloseSettled runs once the close transition has finished and the popup
+	// is hidden. onClose fires when the close starts, so a caller that frees
+	// the card's surfaces must wait for this one. It survives a reopen and is
+	// cleared only when it runs or the menu is destroyed.
+	onCloseSettled func()
 
 	// levelDrag is true from a press inside a Slider row until the release.
 	// levelRow and levelID identify the slider being dragged. levelOverride
@@ -550,6 +555,17 @@ func New(
 	menu.promptProgress.Store(1000)
 	menu.splitHover = -1
 	return menu
+}
+
+// SetCloseSettled installs the callback that runs after the close transition
+// has hidden the popup. A close with no transition to wait for runs it before
+// Close returns. It runs at most once per registered call and is cleared when
+// the menu is destroyed, so a caller can free the card there instead of in
+// onClose.
+func (m *Menu) SetCloseSettled(settled func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onCloseSettled = settled
 }
 
 // SetLevelHandler installs the callback a Slider row reports its percentage to
@@ -1580,15 +1596,31 @@ func (m *Menu) Close() {
 	if m.catcher != nil {
 		m.catcher.Hide()
 	}
+	onClose := m.onClose
+	settled := m.onCloseSettled
 	if m.popup == nil {
+		m.onCloseSettled = nil
 		if wasWallpaper {
 			m.drawState.Store(nil)
 		}
 		m.mu.Unlock()
+		if settled != nil {
+			settled()
+		}
 		return
 	}
-	m.startCloseAnimationLocked(wasWallpaper)
-	onClose := m.onClose
+	if !m.startCloseAnimationLocked(wasWallpaper) {
+		// The card never left the bar, so there is no transition to wait for.
+		m.onCloseSettled = nil
+		m.mu.Unlock()
+		if settled != nil {
+			settled()
+		}
+		if onClose != nil {
+			onClose()
+		}
+		return
+	}
 	m.mu.Unlock()
 
 	if onClose != nil {
@@ -1652,6 +1684,7 @@ func (m *Menu) hideLocked() {
 	m.stopLayoutInteractionLocked()
 	m.stopWallpaperAnimationLocked()
 	m.wallpaper = nil
+	m.onCloseSettled = nil
 	m.drawState.Store(nil)
 	if m.prompt != nil {
 		m.prompt = nil
@@ -1910,20 +1943,20 @@ func (m *Menu) watchdogStep() {
 	}
 }
 
-func (m *Menu) startCloseAnimationLocked(releaseDraw bool) {
+func (m *Menu) startCloseAnimationLocked(releaseDraw bool) bool {
 	from := m.progressValue()
 	if from <= 0 {
 		m.popup.Hide()
 		if releaseDraw {
 			m.drawState.Store(nil)
 		}
-		return
+		return false
 	}
 	m.startAnimationLocked(m.popup, from, 0, theme.MenuCloseDuration, render.EaseInOutQuad,
 		m.contentValue(), m.contentValue(), 0, 0, func(generation uint64) {
 			m.mu.Lock()
-			defer m.mu.Unlock()
 			if m.destroyed || m.open || !m.animationCurrent(generation) {
+				m.mu.Unlock()
 				return
 			}
 			m.prompt = nil
@@ -1937,7 +1970,16 @@ func (m *Menu) startCloseAnimationLocked(releaseDraw bool) {
 			if releaseDraw {
 				m.drawState.Store(nil)
 			}
+			settled := m.onCloseSettled
+			m.onCloseSettled = nil
+			m.mu.Unlock()
+			// The surface teardown a caller does here takes m.mu, so it must
+			// not run while the frame callback holds it.
+			if settled != nil {
+				settled()
+			}
 		})
+	return true
 }
 
 func (m *Menu) stopAnimationLocked() {
