@@ -75,6 +75,51 @@ edge belongs here.
 - The branch is merged and deleted; the OSD values above (240×48 opaque capsule,
   131430b fixes) are the shipped ones.
 
+### `phase-10.14-opacity` (implemented 2026-11-30)
+
+- Branch `phase-10.14-opacity`, from `main` `939c02b`. Session-only global
+  surface opacity: `theme.SurfaceOpacity` (atomic 255 = 1.0 default, 217 = 0.85)
+  and `theme.WithSurfaceOpacity`. No `layout.json` key, no flag, no timer.
+- Trigger: double left click on empty bar background only, the region that arms
+  the drag. `bar.DoubleClick` records the first plain release and toggles on the
+  second within 350 ms and 6 px Manhattan; the window is evaluated at the second
+  click, so no timer is armed. Module, workspace, tray, media and clock presses,
+  right-click, middle-click, a press that became a drag, an edge change, a bar
+  teardown and Escape cancel the record.
+- Paint: only the base fill takes the alpha (bar plate, menu/card base shared by
+  the wallpaper picker, OSD capsule). Text, icons, the 1 px border, dividers,
+  hover/selected bands and content panels stay opaque, and the drag ghost,
+  catcher and transparent OSD surround never fade. The menu border is drawn as
+  separate opaque edge strips, not a full-card fill later overpainted with a
+  translucent base, so nothing stacks. Base-only was chosen over a whole
+  background pass because the brief keeps content opaque.
+- Repaint: `Menu.Invalidate` (new) and `osd.Group.Repaint` (new) plus every
+  bar's `Invalidate`; a card or OSD opened later inherits the atomic at paint
+  time. A hidden OSD is untouched and keeps no buffer or timer.
+- Tests: double-click state machine (toggle, slow, far, other bar, cancel),
+  click predicate (module/workspace/tray/media/clock, right, middle, non-empty),
+  atomic default/helper, bar base alpha, menu base alpha with opaque border,
+  selected band and bar-side edge, card and picker opened after the toggle, OSD
+  capsule alpha with opaque track/fill, `Group.Repaint` skipping hidden
+  surfaces, and `layout.json` byte-identical after a toggle. `go test ./...` and
+  `go test -race -count=1 ./...` pass.
+- Live: HDMI-A-1 bottom bar, synthetic double click via `dotool`; bar 18,18,18
+  opaque vs 19,19,19 dim over the dark terminal, OSD capsule shown at both
+  values, volume restored to 0.70 afterwards. The screenshots were taken with no
+  compositor rule, so they show the no-blur fallback where the window composites
+  directly; the owner's xray true rules on all three namespaces show and blur the
+  wallpaper only, so window text never appears through the base. Card text stayed
+  opaque and readable. Screenshots
+  `docs/reference/phase10.14-opacity-bar-1.0.png` / `-bar-0.85.png`,
+  `-card-1.0.png` / `-card-0.85.png`, `-picker-1.0.png` / `-picker-0.85.png`,
+  `-osd-1.0.png` / `-osd-0.85.png`.
+- Idle 60 s: 25,412 kB (24.82 MB), 0.35 % CPU, 21 ticks, 3,058 context switches,
+  18 threads, a 12,915,024 B binary and a 196.148 ms first frame; no new timer,
+  goroutine or idle redraw (the thread count matches the OSD build).
+- Decision record: `docs/decisions/0014-global-surface-opacity.md`, which
+  supersedes 0011's opacity idea only; the 0011 palette remains unapplied and
+  the current `#121212` / `#2a2a2a` / `#333333` menus stay.
+
 ### Decisions from the 2026-11-30 research
 
 - **Notifications:** an in-house daemon is viable and cheap. One `godbus`
@@ -87,12 +132,18 @@ edge belongs here.
   would add about 8.3 MB per 1080p output and a helper process would be worse.
 - **Repo:** one repo and one binary with flags. No `--remove`, no split repos;
   extract `obar-notify` only if it outgrows the bar.
-- **Blur and opacity:** the owner sets compositor rules on `^obar$` (xray),
-  `^obar-menu$` and `^obar-osd$`, never on the catcher or drag-preview surfaces.
-  In obar, a global double-click on empty bar background toggles 1.0 ↔ 0.85 for
-  the bar, cards, picker and OSD, with text left opaque, a background pass and
-  premultiplied alpha, session-only state and one theme atomic. Works on niri
-  26.04 and Hyprland; stock Sway, labwc, river and KWin do not (SwayFX does).
+- **Blur and opacity:** the owner sets compositor rules with `xray true`/`xray
+  1` on all three namespaces `^obar$`, `^obar-menu$` and `^obar-osd$`, never on
+  the catcher or drag-preview surfaces. Noctalia and Omarchy use `xray false`
+  because they blur windows; obar chooses true so its translucent base shows and
+  blurs the wallpaper only, and terminal/window text cannot bleed through. In
+  obar, a global double-click on empty bar background toggles 1.0 ↔ 0.85 for the
+  bar, cards, picker and OSD, with text left opaque, one base alpha and
+  premultiplied fills, session-only state and one theme atomic. Works on niri
+  26.04 and Hyprland; stock Sway, labwc and river have no blur and KWin has no
+  xray, so 1.0 stays the honest fallback there (SwayFX can blur). Implemented in
+  Phase 10.14; `docs/decisions/0014-global-surface-opacity.md` carries the shipped
+  gesture, the base-only alpha and the owner's xray blur rules.
 - **Menu placement:** module cards anchor by their layout section instead of the
   click x: centre centered, left flush-left, right flush-right, with the same
   8-10 px insets and the vertical bar attachment unchanged. The right-click layout
@@ -106,6 +157,7 @@ edge belongs here.
 
 1. Merge PR #57 (OSD) after the owner's live check. Done 2026-11-30.
 2. Global opacity: double-click on empty background, 1.0 ↔ 0.85, session-only.
+   Implemented on `phase-10.14-opacity` on 2026-11-30; decision 0014.
 3. Section-based card anchoring plus a centred layout editor panel; remove the
    click-x anchoring.
 4. 11.5 GitHub notifications.
@@ -227,7 +279,7 @@ native phase. Phase numbers stay as IDs, not as the order.
 - 2026-11-12 - The Wi-Fi and audio cards are back on their `aefe801` layouts: Wi-Fi is the single 460 px card (header glyph + toggle, pinned current block with power and confirm-gated forget, then the scroll list), and audio is the 440 px TUI boxed output/input/apps panes. The behavior ported onto them stays: saved-profile matching via `Settings.Connection.GetSettings`, direct activation, prompt only for missing/wrong secrets, current-network no-op, forget after confirmation, and `ActionID2`. The soft two-column/panel experiments were removed; the global shell (18 px outer radius, square borderless bar side, slide, one popup, no timer) is unchanged. Live top screenshots: `/tmp/wifi-old-top.png`, `/tmp/volume-old-top2.png`.
 - 2026-11-12 - Revert verified live on a bottom bar: the audio card draws its boxed output/input/apps panes at 440 px on `#181818` with square corners (`docs/reference/menu-revert-audio.png`), the Wi-Fi card is the square 460 px list with the pinned current block (`docs/reference/menu-revert-wifi.png`), the media card keeps its 18 px screen-facing corners at `#121212` (`docs/reference/menu-revert-media.png`), and the bar reads `❄ 11d cpu N% mem NgB disk N% wifi Airtel_vish_0449 vol 85% bat 79% HH:MM` (`docs/reference/menu-revert-edp-bar.png`). Volume stayed 85 % unmuted; Escape closed each card; no new timer is added because the bar code matches the measured 10.4 tree.
 - 2026-11-12 - Every menu is one visual system modelled on the 10.4 media card: the Tide-inspired hierarchy, spacing rhythm, radius, typography and motion language are applied to Wi-Fi, audio, battery, tray and media in 10.4b, and a menu that lacks a Tide equivalent adapts that language instead of inventing a style; it is UI/UX only, so no button, action, row, label, value, order or behaviour changes, and the bar and every menu share the `#1A1B1E` surface token with only the 1 px border between them. Menus also stop growing out of the module: the card is full size and slides out from behind the bar (a top bar slides the other way), close reverses it, frame-synced with no scale-up, no pill growth and no idle timer. Reason: the media card is the newest and most Tide-like of the cards, so it is the reference the rest converge on; one entrance and one surface make the menus read as one product, and a slide keeps the card attached to the bar instead of popping out of a module hit box. (Reverted on 2026-11-12; see the entry above.)
-- 2026-11-12 - Phase 10.4b is designed, not implemented, as one surface change: Graphite (`#1A1B1E` plate and card, `#33373C` border, `#9DA0A4` secondary, `#26292D` hover, `#333333` selected, `#B37070` critical, opaque text/icons/borders) replaces `#121212`, `#181818`, `#2a2a2a`, `#8a8a8a` and `#6b3a3a`, with a 0.8/1.0 surface alpha for the bar and every card together, toggled by a double left-click on empty bar background (300 ms / 6 px, on release, no timer, in memory) and blurred by two owner-side niri 26.04 `layer-rule`s (`^obar$` xray true, `^obar-menu$` xray false). Reason: `#121212` is an 18.7:1 edge over a bright wallpaper so the bar reads as a black slab, and the card is only 1.06:1 from the bar with hover 1.14:1, border 1.24:1 and critical 2.0:1, so the menus have no visible structure; the measurements are in `docs/research/bar-colors.md` and the design in `docs/decisions/0011-bar-surface-and-transparency.md`.
+- 2026-11-12 - Phase 10.4b is designed, not implemented, as one surface change: Graphite (`#1A1B1E` plate and card, `#33373C` border, `#9DA0A4` secondary, `#26292D` hover, `#333333` selected, `#B37070` critical, opaque text/icons/borders) replaces `#121212`, `#181818`, `#2a2a2a`, `#8a8a8a` and `#6b3a3a`, with a 0.8/1.0 surface alpha for the bar and every card together, toggled by a double left-click on empty bar background (300 ms / 6 px, on release, no timer, in memory) and blurred by two owner-side niri 26.04 `layer-rule`s (`^obar$` xray true, `^obar-menu$` xray false; Phase 10.14 later chose xray true on all three). Reason: `#121212` is an 18.7:1 edge over a bright wallpaper so the bar reads as a black slab, and the card is only 1.06:1 from the bar with hover 1.14:1, border 1.24:1 and critical 2.0:1, so the menus have no visible structure; the measurements are in `docs/research/bar-colors.md` and the design in `docs/decisions/0011-bar-surface-and-transparency.md`.
 - 2026-11-12 - The media card's top-right headphones button (`U+F02CB`, 16 px glyph in a 28 px box) opens a heading-free player page in the same card: an icon-only back chevron (`U+F060`) in a 36 px row, then one row per showable player (identity, `playing`/`paused`, a leading tick on the shown row; paused players included, `no players` when none). A manual choice is `settings.mediaPlayer` in the approved `layout.json`, read at startup and written on a settled selection through a temp file plus rename with unknown keys preserved; it only changes the display and never calls playback. A manual choice wins while that player exists with a track and is playing/paused, then the automatic rule takes over; the stored key is the bus name without its `.instanceNNNN` suffix, so it survives a browser restart. Reason: the owner wants to pick among browsers/players, not only the currently playing one, and the choice must persist without a second config file.
 - 2026-11-12 - Menus are treated as one design system, not per-menu widgets: radius, border, padding, row height, icon column, hover/selected state, motion and typography come from the shared `internal/theme`/`internal/menu` tokens, the planned 10.4b pass applies them to Wi-Fi, audio, battery, tray and media, and a visual change is checked with screenshots on every affected card. Reason: the cards were each styled as they landed, and the bar only reads as one product if every card shares the same structure and states; a per-menu style is a bug unless documented.
 - 2026-11-12 - Phase 10.4 media card: 460x200, `#121212`, 15 px top padding, 96 px cover, 16 px gap, 13 px semibold title, 12 px artist, optional 11 px album, 10 px elapsed/total, a 6 px seek track and three 32 px transport boxes with 22 px gaps. It settles horizontally centred on the output at `(outputWidth - 460) / 2`, morphs out of the media label, and attaches to the bar with square, borderless bar-side corners while the screen-facing corners keep an 18 px radius. Reason: the owner asked for Tide's layout/spacing but Obar's palette and a card that reads as rising from the full-width bar; the media card leads a temporary `#121212` card colour; the separate 10.4b design (`docs/decisions/0011-bar-surface-and-transparency.md`) will revisit the shared card surface and may replace it.

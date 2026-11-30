@@ -1563,6 +1563,19 @@ func (m *Menu) IsOpen() bool {
 	return m.open
 }
 
+// Invalidate repaints an open card so a global surface change, such as the
+// opacity toggle, reaches a card that is already on screen. A closed or
+// destroyed menu owns no surface and does nothing.
+func (m *Menu) Invalidate() {
+	m.mu.Lock()
+	popup := m.popup
+	destroyed := m.destroyed
+	m.mu.Unlock()
+	if !destroyed && popup != nil {
+		popup.Invalidate()
+	}
+}
+
 // Destroy closes the menu, removes its surfaces from the input routers and
 // destroys them. It is idempotent.
 func (m *Menu) Destroy() {
@@ -2138,18 +2151,21 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	// The outer card is square: no corner radius on any edge. The
 	// screen-facing edges keep the 1 px divider and the bar-side edge carries
 	// none, so the card and the bar read as one surface. Inner elements keep
-	// their own radii.
-	canvas.FillRect(card.x, card.y, card.w, card.h, theme.MenuDivider)
-	if card.w > 2*border && card.h > 2*border {
-		canvas.FillRect(card.x+border, card.y+border, card.w-2*border, card.h-2*border, cardBackground)
-	}
+	// their own radii. The base is the only surface fill that takes the global
+	// opacity, and the divider is drawn as separate edges after it, so a
+	// translucent base can never stack with an overpainted border.
+	canvas.FillRect(card.x, card.y, card.w, card.h, theme.WithSurfaceOpacity(cardBackground))
 	if border > 0 {
 		// The bar-side edge has no divider: the card merges into the bar
 		// instead of showing a line between two touching surfaces.
 		if position == theme.BarBottom {
-			canvas.FillRect(card.x, card.y+card.h-border, card.w, border, cardBackground)
+			canvas.FillRect(card.x, card.y, card.w, border, theme.MenuDivider)
+			canvas.FillRect(card.x, card.y, border, card.h-border, theme.MenuDivider)
+			canvas.FillRect(card.x+card.w-border, card.y, border, card.h-border, theme.MenuDivider)
 		} else {
-			canvas.FillRect(card.x, card.y, card.w, border, cardBackground)
+			canvas.FillRect(card.x, card.y+card.h-border, card.w, border, theme.MenuDivider)
+			canvas.FillRect(card.x, card.y+border, border, card.h-border, theme.MenuDivider)
+			canvas.FillRect(card.x+card.w-border, card.y+border, border, card.h-border, theme.MenuDivider)
 		}
 	}
 	// Row backgrounds stay inside the border.

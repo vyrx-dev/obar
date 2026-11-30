@@ -10,23 +10,28 @@ The `@researcher`, `@architect`, `@implementer` and `@reviewer` names in older p
 
 ## Current order (2026-11-30)
 
-`main` is `08121f9` (`0.4.0-22`): 0.4.0 is tagged on `acf9fe4` with the layout
-editor (#50), then workspace click (#51), the layout inset fix (#52), the AI
-provider `</>` ink gap (`cf8c54e`), the wallpaper picker (#53), `obar --wall`
-(#54), the margin fix (#56) and the wallpaper startup warm (#55). The only
-unmerged code is the OSD on `phase-10.12-osd` (PR #57, `131430b`). The owner
-removed Noctalia and did not restart it: never add it back as a dependency,
-fallback or live-check prerequisite, and its notification daemon is unowned.
+`main` is `939c02b` (`0.4.0-33` after the OSD merge): 0.4.0 is tagged on
+`acf9fe4` with the layout editor (#50), then workspace click (#51), the layout
+inset fix (#52), the AI provider `</>` ink gap (`cf8c54e`), the wallpaper picker
+(#53), `obar --wall` (#54), the margin fix (#56), the wallpaper startup warm
+(#55) and the OSD (PR #57). The only unmerged code is global opacity on
+`phase-10.14-opacity` (2026-11-30, decision 0014). The owner removed Noctalia and
+did not restart it: never add it back as a dependency, fallback or live-check
+prerequisite, and its notification daemon is unowned.
 
 Order:
 
-1. Merge PR #57 (10.12 OSD) after the owner's live check.
-2. Global opacity: double-click on empty bar background toggles 1.0 <-> 0.85 for
-   the bar, cards, picker and OSD; text opaque; a background pass with
-   premultiplied alpha; one theme atomic; session-only. Owner-side compositor
-   blur rules on `^obar$` (xray), `^obar-menu$`, `^obar-osd$`; never catcher or
-   drag-preview. niri 26.04 and Hyprland work; stock Sway/labwc/river/KWin do not
-   (SwayFX does).
+1. Merge PR #57 (10.12 OSD) after the owner's live check. Done 2026-11-30.
+2. Global opacity: implemented on `phase-10.14-opacity` (2026-11-30, decision
+   0014), no merge yet. Double click on empty bar background toggles 1.0 <-> 0.85
+   for the bar, cards, picker and OSD; text/icons/borders stay opaque; one base
+   alpha with no stacked fills; one theme atomic; session-only; no timer.
+   Owner-side compositor blur rules with `xray true`/`xray 1` on all three
+   namespaces `^obar$`, `^obar-menu$` and `^obar-osd$`; never catcher or
+   drag-preview. Noctalia/Omarchy use xray false; obar uses true so only the
+   wallpaper shows and windows cannot bleed through. niri 26.04 and Hyprland
+   work; stock Sway/labwc/river have no blur and KWin has no xray, so 1.0 stays
+   the honest fallback there (SwayFX can blur).
 3. Section-based card anchoring (centre centered, left flush-left, right
    flush-right, same 8-10 px insets, vertical attachment unchanged) plus an
    always-centred layout editor panel; remove the old click-x anchoring code,
@@ -175,11 +180,11 @@ Do this one menu at a time. The Tide-style menus are an explicit brief
 requirement and 10.0-10.13 are done; the remaining order is in "Current order
 (2026-11-30)" above and in `TODO.md`. 10.9 shipped as a plain read-only month
 grid, 10.10 is closed as defaults kept, 10.11 kept the original block, 10.12 is
-merged as PR #57 (the OSD: brightness and volume, one 240×48 opaque capsule,
-live check pending), and 10.13 is merged. The wallpaper picker (12) and layout editor (13)
+merged as PR #57 (the OSD: brightness and volume, one 240×48 capsule, live
+checked), 10.13 is merged, and 10.14 global opacity is implemented on
+`phase-10.14-opacity`. The wallpaper picker (12) and layout editor (13)
 are merged; GitHub notifications (11.5) now lands already placeable, and the
-native notifications and screenshot work follow the opacity and anchoring
-changes.
+native notifications and screenshot work follow the anchoring change.
 
 10.0 and 10.1 are complete: the shared card palette, module-origin morph and Wi-Fi card are live.  `@researcher` re-reads `docs/research/tide-island.md` and proposes the menu list, one line each; the owner confirms or reorders. Put animation durations and easing in one place so every menu feels the same, and reuse the existing row-list card.
 2. **10.1 Wi-Fi.** List networks, mark the current one, connect to known networks, toggle Wi-Fi.
@@ -289,6 +294,57 @@ Guardrails: one popup at a time through `closeMenus`; every output draws the sam
 glyph; the card opens on the clicked output; the agent exists only while the
 card is open; no new dependency and no `bluetoothctl`; never claim a pairing or
 a scan that was not observed live. Common gate.
+
+## Phase 10.14: Global surface opacity
+
+Implemented on `phase-10.14-opacity` on 2026-11-30, based on `main` `939c02b`.
+The design record is `docs/decisions/0014-global-surface-opacity.md`; it
+supersedes 0011's opacity idea only, not the palette.
+
+What shipped:
+
+- One session-only `theme.SurfaceOpacity` atomic (255 = 1.0 default, 217 = 0.85)
+  and `theme.WithSurfaceOpacity`. No `layout.json` key, flag or setting. Every
+  surface reads it at paint time, so a card/OSD/picker opened after a toggle
+  inherits it.
+- Trigger: a double left click on empty bar background only (the drag-armed
+  region). `bar.DoubleClick` records the first plain release and toggles on the
+  second within 350 ms and 6 px Manhattan, with no timer. Module, workspace,
+  tray, media and clock presses, right-click, middle-click, a press that became
+  a drag, an edge change, a bar teardown and Escape cancel the record.
+- Paint: only the base fill takes the alpha: the bar plate, the menu/card base
+  shared by the wallpaper picker, and the OSD capsule. Text, icons, the 1 px
+  border, dividers, hover/selected bands and content panels stay opaque; the
+  drag ghost, catcher and transparent OSD surround never fade. The menu border
+  is drawn as separate opaque edge strips, so a translucent base never stacks
+  with an overpainted border. Base-only was chosen over a whole background pass
+  because the brief keeps content opaque.
+- Repaint on toggle: every bar (`Invalidate`), every created card
+  (`Menu.Invalidate`) and a visible OSD (`Group.Repaint`). A hidden OSD stays
+  hidden and keeps no buffer, commit or frame callback.
+- Tests: double-click state machine (toggle, slow, far, other bar, cancel),
+  click predicate rejects, atomic default/helper, bar/menu/OSD base alpha at
+  1.0/0.85, opaque border/selected band/bar-side edge, card and picker opened
+  after the toggle, `Group.Repaint` skipping hidden surfaces, and `layout.json`
+  unchanged. `go test ./...` and `go test -race -count=1 ./...` pass.
+- Live: HDMI-A-1 bottom bar, synthetic double click via `dotool`, screenshots
+  `docs/reference/phase10.14-opacity-{bar,card,picker,osd}-{1.0,0.85}.png`.
+  Text stayed readable; the shots were taken with no compositor rule, so they
+  show the no-blur fallback and the window composites directly. Volume was
+  restored to 0.70.
+- Idle: 25,412 kB (24.82 MB), 0.35 % CPU, 21 ticks, 3,058 context switches, 18
+  threads, a 12,915,024 B binary and a 196.148 ms first frame. No new timer,
+  goroutine or idle redraw.
+- Owner-side blur (documented, never edited by obar): all three namespaces use
+  xray true. niri `layer-rule { match namespace="^obar$" background-effect {
+  blur true; xray true } }` and the same for `^obar-menu$`/`^obar-osd$`;
+  Hyprland `layerrule = blur, ^obar$`, `layerrule = xray 1, ^obar$`,
+  `layerrule = ignorealpha, 0.1, ^obar$` and the same for the other two. Never
+  the catcher or drag preview. Noctalia/Omarchy use xray false (they blur
+  windows); obar uses true so only the wallpaper shows. Without a rule, 0.85
+  composites straight over whatever is behind as the documented fallback, so
+  stock Sway/labwc/river (no blur) and KWin (no xray) keep 1.0 as the honest
+  choice.
 
 ## Phase 11: AI usage bar
 

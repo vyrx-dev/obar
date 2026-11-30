@@ -4,7 +4,8 @@ Execution order for the remaining work (2026-11-30). The phase numbers stay as
 IDs, not as the order:
 
 1. Global opacity: double-click on empty bar background toggles 1.0 <-> 0.85 for
-   the bar, cards, picker and OSD, text left opaque, session-only
+   the bar, cards, picker and OSD, text left opaque, session-only. Done on
+   `phase-10.14-opacity` (2026-11-30, decision 0014); no merge yet.
 2. Section-based card anchoring plus a centred layout editor panel
 3. 11.5 GitHub notifications
 4. Native in-shell notifications (`org.freedesktop.Notifications`)
@@ -17,14 +18,15 @@ cheap (~1.1-1.8k LOC, ~0.3-0.6 MB hidden, ~1.5-2.5 MB per visible five-card
 stack, no idle timer), with mako only as an interim fallback (currently
 `services.mako.enable=false`; ~20-30 MB) and never swaync/fnott; keep `swaybg`
 for wallpapers (0 CPU, ~9 MB/output); one repo and one binary with flags, no
-`--remove` and no split repos; owner-side compositor blur rules on `^obar$`
-(xray), `^obar-menu$` and `^obar-osd$`; a native Noctalia-style screenshot port
-with no Noctalia dependency.
+`--remove` and no split repos; owner-side compositor blur rules with xray true
+on `^obar$`, `^obar-menu$` and `^obar-osd$`; a native Noctalia-style screenshot
+port with no Noctalia dependency.
 
 Done: 0.4.0 released (tag `0.4.0` on `acf9fe4`, layout editor #50), then on
 `main` workspace click focus (#51), the layout panel inset fix (#52), the AI
 provider `</>` ink gap (`cf8c54e`), the wallpaper picker (#53), `obar --wall`
-(#54), the margin fix (#56) and the wallpaper startup warm (#55); `main` was
+(#54), the margin fix (#56), the wallpaper startup warm (#55) and global surface
+opacity (`phase-10.14-opacity`, no merge yet); `main` was
 `08121f9` and now carries the OSD merge (#57, head `131430b`). The owner removed Noctalia and did not restart it, so do not re-add
 it as a dependency; its notification daemon is unowned. Earlier: 12 wallpaper
 picker (2026-11-28; merged as #53, and the 12.6 Noctalia layer conflict is moot
@@ -40,12 +42,17 @@ unscheduled (no `gcalcli`).
 
 ## Next (2026-11-30)
 
-- [ ] Global opacity: double-click on empty bar background toggles 1.0 <-> 0.85
-  for the bar, cards, picker and OSD; text stays opaque; a background pass with
-  premultiplied alpha; one theme atomic; session-only. The owner sets compositor
-  blur rules on `^obar$` (xray), `^obar-menu$` and `^obar-osd$`, never on the
-  catcher or drag-preview. Works on niri 26.04 and Hyprland; stock
-  Sway/labwc/river/KWin do not (SwayFX does).
+- [x] Global opacity: double-click on empty bar background toggles 1.0 <-> 0.85
+  for the bar, cards, picker and OSD; text stays opaque; one base alpha, no
+  stacked fills; one theme atomic; session-only. Implemented on
+  `phase-10.14-opacity` (2026-11-30, no merge yet): `theme.SurfaceOpacity`,
+  `bar.DoubleClick`, `Menu.Invalidate`, `osd.Group.Repaint`, decision 0014 and
+  the `phase10.14-opacity-*` screenshots. The owner sets compositor blur rules
+  with xray true on `^obar$`, `^obar-menu$` and `^obar-osd$`, never on the catcher
+  or drag-preview; Noctalia/Omarchy use xray false (they blur windows), obar uses
+  true so only the wallpaper shows. Works on niri 26.04 and Hyprland; stock
+  Sway/labwc/river have no blur and KWin has no xray, so 1.0 stays the honest
+  fallback there (SwayFX can blur).
 - [ ] Section-based card anchoring: centre-section cards centered, left flush
   left, right flush right, with the same 8-10 px insets and the vertical bar
   attachment unchanged. The layout editor panel always opens centred and the
@@ -168,3 +175,10 @@ asks.
 - Menu memory gate: the first card open pays a one-time retained buffer floor. The 2026-11-09 check (baseline VmRSS 23,608 kB, 22,288 kB after 10 Wi-Fi + battery open/close cycles, RssAnon +24 kB, RssShmem 2,192 → 848 kB) found no leak. Any menu change must re-measure it and must leave no timer, connection or buffer while the card is closed.
 - eDP is live again (eDP-1 1920x1080, checked with the 2026-11-18 Wi-Fi card); the older icon-label and Bluetooth screenshots are HDMI-A-1 only because eDP was disabled then.
 - Current test bar: bottom edge, plain `./obar` after the margin fix, volume 85 % unmuted; Waybar is not running. A top check is `./obar -position top`; `-margin N` still moves the bar in by N px for any other reserved strip (it was 30 for Noctalia, which is removed).
+
+## Later / only if asked
+
+- [ ] Compositors without xray: keep 1.0; a client-side wallpaper-snapshot
+  backdrop is out of scope unless the owner asks, because it is heavy and
+  duplicates the compositor. xray is niri 26.04/Hyprland only; stock
+  Sway/labwc/river have no blur and KWin has blur but no xray.

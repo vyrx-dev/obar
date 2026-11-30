@@ -6,7 +6,10 @@ draws `#121212` and the Phase 10.0 menu palette; nothing here is in
 `internal/theme`, and it is kept as archived context rather than a plan.
 `AGENTS.md` does not claim it is live. Every danger tone has since moved to the
 readable `#d08a8a` on 2026-11-28; the `#6B3A3A` measurements below stay as the
-historical analysis that motivated it.
+historical analysis that motivated it. Phase 10.14 implements the opacity idea
+again in `0014-global-surface-opacity.md` and uses `xray true` for the bar, the
+menu and the OSD; the `xray false` menu choice below is archived with the rest of
+this design and is not the shipped rule.
 
 ## Context
 

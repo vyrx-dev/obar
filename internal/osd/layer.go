@@ -91,3 +91,7 @@ func (l *layer) Show(level int, muted bool) {
 func (l *layer) Hide() { l.surface.Hide() }
 
 func (l *layer) Destroy() { l.surface.Destroy() }
+
+// Repaint redraws the visible capsule from its stored level and mute state.
+// Invalidate keeps the surface mapped and leaves the group's timer alone.
+func (l *layer) Repaint() { l.surface.Invalidate() }

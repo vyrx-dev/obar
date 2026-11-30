@@ -38,6 +38,7 @@ type fakeSurface struct {
 	shown    int
 	hides    int
 	destroys int
+	repaints int
 	level    int
 	muted    bool
 }
@@ -50,6 +51,8 @@ func (s *fakeSurface) Show(level int, muted bool) {
 func (s *fakeSurface) Hide() { s.hides++ }
 
 func (s *fakeSurface) Destroy() { s.destroys++ }
+
+func (s *fakeSurface) Repaint() { s.repaints++ }
 
 type fakeFactory struct {
 	surfaces   []*fakeSurface

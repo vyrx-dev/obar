@@ -579,6 +579,30 @@ func main() {
 		default:
 		}
 	})
+	doubleClick := bar.NewDoubleClick()
+
+	// repaintAllSurfaces redraws every bar, every card the session has created
+	// and a visible OSD after the global surface opacity changes. Cards that
+	// are opened later read the same atomic at paint time.
+	repaintAllSurfaces := func() {
+		list := make([]*bar.Bar, 0, len(bars))
+		for _, b := range bars {
+			list = append(list, b)
+		}
+		menus := make([]*menu.Menu, 0,
+			len(batteryMenus)+len(wifiMenus)+len(bluetoothMenus)+len(trayMenus)+
+				len(volumeMenus)+len(mediaMenus)+len(calendarMenus)+len(aiMenus)+
+				len(layoutMenus)+len(wallpaperMenus))
+		for _, group := range []map[*bar.Bar]*menu.Menu{
+			batteryMenus, wifiMenus, bluetoothMenus, trayMenus, volumeMenus,
+			mediaMenus, calendarMenus, aiMenus, layoutMenus, wallpaperMenus,
+		} {
+			for _, m := range group {
+				menus = append(menus, m)
+			}
+		}
+		toggleSurfaceOpacity(list, menus, osdGroup)
+	}
 
 	osdGroup.SetOnHide(func(sequence uint64) {
 		postOSDHide(osdHides, sequence)
@@ -2231,6 +2255,7 @@ func main() {
 		if drag.Bar() == b {
 			drag.Cancel()
 		}
+		doubleClick.Cancel()
 		osdGroup.Remove(output)
 		destroyBarMenu(b)
 		destroyBarWiFiMenu(b)
@@ -2874,6 +2899,11 @@ func main() {
 					}
 					drag.Cancel()
 				}
+				// Only a plain left press on empty background can be half of
+				// the opacity gesture; any other press replaces the record.
+				if !opacityClickCandidate(event.button, event.target, event.bar.DragAllowed(event.x, event.y)) {
+					doubleClick.Cancel()
+				}
 				if id, ok := textToggleTarget(event.target, event.button); ok {
 					toggleTextModule(id)
 					continue
@@ -2988,6 +3018,10 @@ func main() {
 						closeMenus()
 						if !menuWasOpen && event.bar.DragAllowed(event.x, event.y) {
 							drag.Press(event.bar, event.x, event.y, event.pressID)
+						} else {
+							// A press consumed by closing a card is not a
+							// plain click and cannot pair with an earlier one.
+							doubleClick.Cancel()
 						}
 					}
 				}
@@ -2996,6 +3030,7 @@ func main() {
 					continue
 				}
 				if drag.Motion(event.x, event.y, event.pressID) {
+					doubleClick.Cancel()
 					closeMenus()
 					cancelBatteryPending()
 				}
@@ -3005,9 +3040,16 @@ func main() {
 				}
 				_, edge, changed, committed := drag.Release(event.x, event.y, event.pressID)
 				if !committed {
+					// A plain left click that never became a drag can pair
+					// with the previous one; the second release toggles.
+					if event.button == wl.BtnLeft &&
+						doubleClick.Click(event.bar, event.x, event.y, time.Now()) {
+						repaintAllSurfaces()
+					}
 					continue
 				}
 				if changed {
+					doubleClick.Cancel()
 					barPlacement.Position = edge
 					// The OSD follows the bar edge; a visible capsule is
 					// recreated at the new edge, a hidden one stays absent.
@@ -3027,6 +3069,7 @@ func main() {
 					}
 				}
 			case pointerCancel:
+				doubleClick.Cancel()
 				if drag.Bar() == event.bar && drag.PressID() == event.pressID {
 					log.Printf("obar: bar drag: pointer grab lost")
 					drag.Cancel()
@@ -3034,10 +3077,12 @@ func main() {
 			}
 		case seq := <-dragHolds:
 			if drag.Hold(seq) {
+				doubleClick.Cancel()
 				closeMenus()
 				cancelBatteryPending()
 			}
 		case <-escapeCancels:
+			doubleClick.Cancel()
 			if drag.Pending() || drag.Dragging() {
 				drag.Cancel()
 			}
