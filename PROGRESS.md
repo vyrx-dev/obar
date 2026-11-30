@@ -75,6 +75,48 @@ edge belongs here.
 - The branch is merged and deleted; the OSD values above (240×48 opaque capsule,
   131430b fixes) are the shipped ones.
 
+### `phase-10.14-opacity` (implemented 2026-11-30)
+
+- Branch `phase-10.14-opacity`, from `main` `939c02b`. Session-only global
+  surface opacity: `theme.SurfaceOpacity` (atomic 255 = 1.0 default, 217 = 0.85)
+  and `theme.WithSurfaceOpacity`. No `layout.json` key, no flag, no timer.
+- Trigger: double left click on empty bar background only, the region that arms
+  the drag. `bar.DoubleClick` records the first plain release and toggles on the
+  second within 350 ms and 6 px Manhattan; the window is evaluated at the second
+  click, so no timer is armed. Module, workspace, tray, media and clock presses,
+  right-click, middle-click, a press that became a drag, an edge change, a bar
+  teardown and Escape cancel the record.
+- Paint: only the base fill takes the alpha (bar plate, menu/card base shared by
+  the wallpaper picker, OSD capsule). Text, icons, the 1 px border, dividers,
+  hover/selected bands and content panels stay opaque, and the drag ghost,
+  catcher and transparent OSD surround never fade. The menu border is drawn as
+  separate opaque edge strips, not a full-card fill later overpainted with a
+  translucent base, so nothing stacks. Base-only was chosen over a whole
+  background pass because the brief keeps content opaque.
+- Repaint: `Menu.Invalidate` (new) and `osd.Group.Repaint` (new) plus every
+  bar's `Invalidate`; a card or OSD opened later inherits the atomic at paint
+  time. A hidden OSD is untouched and keeps no buffer or timer.
+- Tests: double-click state machine (toggle, slow, far, other bar, cancel),
+  click predicate (module/workspace/tray/media/clock, right, middle, non-empty),
+  atomic default/helper, bar base alpha, menu base alpha with opaque border,
+  selected band and bar-side edge, card and picker opened after the toggle, OSD
+  capsule alpha with opaque track/fill, `Group.Repaint` skipping hidden
+  surfaces, and `layout.json` byte-identical after a toggle. `go test ./...` and
+  `go test -race -count=1 ./...` pass.
+- Live: HDMI-A-1 bottom bar, synthetic double click via `dotool`; bar 18,18,18
+  opaque vs 19,19,19 dim over the dark terminal, calendar and picker text behind
+  the 0.85 base visible while card text stayed opaque, OSD capsule shown at both
+  values, volume restored to 0.70 afterwards. Screenshots
+  `docs/reference/phase10.14-opacity-bar-1.0.png` / `-bar-0.85.png`,
+  `-card-1.0.png` / `-card-0.85.png`, `-picker-1.0.png` / `-picker-0.85.png`,
+  `-osd-1.0.png` / `-osd-0.85.png`.
+- Idle 60 s: 25,412 kB (24.82 MB), 0.35 % CPU, 21 ticks, 3,058 context switches,
+  18 threads, a 12,915,024 B binary and a 196.148 ms first frame; no new timer,
+  goroutine or idle redraw (the thread count matches the OSD build).
+- Decision record: `docs/decisions/0014-global-surface-opacity.md`, which
+  supersedes 0011's opacity idea only; the 0011 palette remains unapplied and
+  the current `#121212` / `#2a2a2a` / `#333333` menus stay.
+
 ### Decisions from the 2026-11-30 research
 
 - **Notifications:** an in-house daemon is viable and cheap. One `godbus`
@@ -93,6 +135,8 @@ edge belongs here.
   the bar, cards, picker and OSD, with text left opaque, a background pass and
   premultiplied alpha, session-only state and one theme atomic. Works on niri
   26.04 and Hyprland; stock Sway, labwc, river and KWin do not (SwayFX does).
+  Implemented in Phase 10.14; `docs/decisions/0014-global-surface-opacity.md`
+  carries the shipped gesture, the base-only alpha and the owner's blur rules.
 - **Menu placement:** module cards anchor by their layout section instead of the
   click x: centre centered, left flush-left, right flush-right, with the same
   8-10 px insets and the vertical bar attachment unchanged. The right-click layout
@@ -106,6 +150,7 @@ edge belongs here.
 
 1. Merge PR #57 (OSD) after the owner's live check. Done 2026-11-30.
 2. Global opacity: double-click on empty background, 1.0 ↔ 0.85, session-only.
+   Implemented on `phase-10.14-opacity` on 2026-11-30; decision 0014.
 3. Section-based card anchoring plus a centred layout editor panel; remove the
    click-x anchoring.
 4. 11.5 GitHub notifications.

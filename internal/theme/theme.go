@@ -2,6 +2,7 @@ package theme
 
 import (
 	"image/color"
+	"sync/atomic"
 	"time"
 )
 
@@ -241,7 +242,34 @@ const (
 	OSDBarGap        int32 = 16
 	OSDHideDelay           = 1300 * time.Millisecond
 	OSDCoalesceDelay       = 16 * time.Millisecond
+
+	// Global surface opacity is session-only: a double left click on empty bar
+	// background toggles the bar, every card, the wallpaper picker and the OSD
+	// between fully opaque and 0.85. Text, icons, borders, dividers and content
+	// panels stay opaque, so only the base surface fades. 0.85 is the
+	// documented fallback for a compositor with no blur rule.
+	SurfaceOpacityOpaque uint8 = 255
+	SurfaceOpacityDimmed uint8 = 217
+	// The double click is recognised without a timer: the second plain click
+	// evaluates this window and Manhattan distance.
+	SurfaceOpacityClickWindow         = 350 * time.Millisecond
+	SurfaceOpacityClickDistance int32 = 6
 )
+
+// SurfaceOpacity is the current base-surface alpha, 255 = opaque. Every
+// surface reads it at paint time, so a card or OSD opened after a toggle
+// inherits the new value with no extra wiring.
+var SurfaceOpacity atomic.Uint32
+
+func init() { SurfaceOpacity.Store(uint32(SurfaceOpacityOpaque)) }
+
+// WithSurfaceOpacity scales a base fill's alpha by the global surface opacity.
+// It is applied only to the bar, card and OSD base fills, never to text,
+// icons, borders, dividers or content panels, so translucent fills never stack.
+func WithSurfaceOpacity(base color.RGBA) color.RGBA {
+	base.A = uint8(uint32(base.A) * SurfaceOpacity.Load() / 255)
+	return base
+}
 
 var (
 	// The shared semantic tones. Every danger/critical token aliases

@@ -1213,7 +1213,7 @@ func (b *Bar) drawCenterSection(d *moduleDraw, section []ModuleID, leftBound, ri
 
 func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	canvas := &render.Canvas{Pix: pixels, W: width, H: height, Stride: stride}
-	canvas.Fill(theme.BarBackground)
+	canvas.Fill(theme.WithSurfaceOpacity(theme.BarBackground))
 
 	for id := ModuleID(0); id < NumModules; id++ {
 		b.box(id).Store(0)

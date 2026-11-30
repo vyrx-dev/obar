@@ -60,7 +60,8 @@ func Draw(pixels []byte, width, height, stride, scale int32, level int, muted bo
 	capsuleHeight := theme.OSDHeight * scale
 	x := (width - capsuleWidth) / 2
 	y := (height - capsuleHeight) / 2
-	canvas.FillRoundRect(x, y, capsuleWidth, capsuleHeight, theme.OSDCapsuleRadius*scale, theme.OSDCapsuleBackground)
+	canvas.FillRoundRect(x, y, capsuleWidth, capsuleHeight, theme.OSDCapsuleRadius*scale,
+		theme.WithSurfaceOpacity(theme.OSDCapsuleBackground))
 
 	trackWidth := theme.OSDTrackWidth * scale
 	trackHeight := theme.OSDTrackHeight * scale

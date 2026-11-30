@@ -4,7 +4,8 @@ Execution order for the remaining work (2026-11-30). The phase numbers stay as
 IDs, not as the order:
 
 1. Global opacity: double-click on empty bar background toggles 1.0 <-> 0.85 for
-   the bar, cards, picker and OSD, text left opaque, session-only
+   the bar, cards, picker and OSD, text left opaque, session-only. Done on
+   `phase-10.14-opacity` (2026-11-30, decision 0014); no merge yet.
 2. Section-based card anchoring plus a centred layout editor panel
 3. 11.5 GitHub notifications
 4. Native in-shell notifications (`org.freedesktop.Notifications`)
@@ -24,7 +25,8 @@ with no Noctalia dependency.
 Done: 0.4.0 released (tag `0.4.0` on `acf9fe4`, layout editor #50), then on
 `main` workspace click focus (#51), the layout panel inset fix (#52), the AI
 provider `</>` ink gap (`cf8c54e`), the wallpaper picker (#53), `obar --wall`
-(#54), the margin fix (#56) and the wallpaper startup warm (#55); `main` was
+(#54), the margin fix (#56), the wallpaper startup warm (#55) and global surface
+opacity (`phase-10.14-opacity`, no merge yet); `main` was
 `08121f9` and now carries the OSD merge (#57, head `131430b`). The owner removed Noctalia and did not restart it, so do not re-add
 it as a dependency; its notification daemon is unowned. Earlier: 12 wallpaper
 picker (2026-11-28; merged as #53, and the 12.6 Noctalia layer conflict is moot
@@ -40,12 +42,15 @@ unscheduled (no `gcalcli`).
 
 ## Next (2026-11-30)
 
-- [ ] Global opacity: double-click on empty bar background toggles 1.0 <-> 0.85
-  for the bar, cards, picker and OSD; text stays opaque; a background pass with
-  premultiplied alpha; one theme atomic; session-only. The owner sets compositor
-  blur rules on `^obar$` (xray), `^obar-menu$` and `^obar-osd$`, never on the
-  catcher or drag-preview. Works on niri 26.04 and Hyprland; stock
-  Sway/labwc/river/KWin do not (SwayFX does).
+- [x] Global opacity: double-click on empty bar background toggles 1.0 <-> 0.85
+  for the bar, cards, picker and OSD; text stays opaque; one base alpha, no
+  stacked fills; one theme atomic; session-only. Implemented on
+  `phase-10.14-opacity` (2026-11-30, no merge yet): `theme.SurfaceOpacity`,
+  `bar.DoubleClick`, `Menu.Invalidate`, `osd.Group.Repaint`, decision 0014 and
+  the `phase10.14-opacity-*` screenshots. The owner sets compositor blur rules
+  on `^obar$` (xray), `^obar-menu$` and `^obar-osd$`, never on the catcher or
+  drag-preview. Works on niri 26.04 and Hyprland; stock Sway/labwc/river/KWin do
+  not (SwayFX does).
 - [ ] Section-based card anchoring: centre-section cards centered, left flush
   left, right flush right, with the same 8-10 px insets and the vertical bar
   attachment unchanged. The layout editor panel always opens centred and the

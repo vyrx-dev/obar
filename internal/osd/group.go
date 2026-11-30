@@ -15,6 +15,9 @@ type Surface interface {
 	Show(level int, muted bool)
 	Hide()
 	Destroy()
+	// Repaint redraws a visible capsule in place, used when the global surface
+	// opacity changes. It must not reset the auto-hide window.
+	Repaint()
 }
 
 // Factory creates one output's capsule with the level it must draw even if the
@@ -191,6 +194,17 @@ func (g *Group) Close() {
 
 // Visible reports whether a capsule is currently mapped.
 func (g *Group) Visible() bool { return g.visible }
+
+// Repaint redraws every visible capsule in place without touching the shared
+// auto-hide timer. A hidden group owns no surface and does nothing.
+func (g *Group) Repaint() {
+	if g.closed || !g.visible {
+		return
+	}
+	for _, surface := range g.surfaces {
+		surface.Repaint()
+	}
+}
 
 func (g *Group) destroySurfaces() {
 	for output, surface := range g.surfaces {
