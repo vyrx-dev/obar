@@ -241,9 +241,6 @@ func (g *Group) SetHover(id uint32, action string) bool {
 	return true
 }
 
-// Hovered returns the current hover target.
-func (g *Group) Hovered() (uint32, string) { return g.hoveredID, g.hoveredAction }
-
 // Repaint redraws every visible strip in place after the global opacity
 // changes. A hidden group owns no strip.
 func (g *Group) Repaint() {
@@ -281,9 +278,6 @@ func (g *Group) Close() {
 	g.closed = true
 	g.destroyStrips()
 }
-
-// Visible reports whether any strip is mapped.
-func (g *Group) Visible() bool { return len(g.strips) > 0 }
 
 func (g *Group) destroyStrips() {
 	for output, entry := range g.strips {

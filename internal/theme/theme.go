@@ -138,7 +138,6 @@ const (
 	VolumeBackRowHeight     int32 = 42
 	VolumeAppNameRowHeight  int32 = 28
 	VolumeAppLevelRowHeight int32 = 24
-	VolumeSectionGap        int32 = 8
 	VolumeInnerGap          int32 = 8
 	// Every card keeps a clear 10 px band on its bar-attached side and 8 px on
 	// the other three: left, right and the screen-facing edge. The audio card's
@@ -211,9 +210,6 @@ const (
 	MenuPromptErrorExtra    int32 = 18
 	MenuOpenDuration              = 240 * time.Millisecond
 	MenuCloseDuration             = 160 * time.Millisecond
-	// Content starts after the card has begun sliding, then settles inside it.
-	MenuContentDelay    = 50 * time.Millisecond
-	MenuContentDuration = 140 * time.Millisecond
 	// A page swap inside the open card tweens the card rectangle and fades the
 	// new content in; it never replays the slide.
 	MenuPageDuration = 140 * time.Millisecond
@@ -413,10 +409,9 @@ var (
 	// hole in the right chain.
 	TrayPlaceholderForeground = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
 
-	// The OSD capsule is fully opaque black for now; the future global
-	// double-click opacity control will make it adjustable. The track reuses
-	// the active workspace tone and the fill the bar's primary text tone; a
-	// muted volume keeps the level at 0.4 alpha.
+	// The OSD capsule base alpha follows the global surface opacity. The track
+	// reuses the active workspace tone and the fill the bar's primary text
+	// tone; a muted volume keeps the level at 0.4 alpha.
 	OSDCapsuleBackground = color.RGBA{A: 0xff}
 	OSDTrackBackground   = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
 	OSDForeground        = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}

@@ -7,13 +7,6 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// DrawWorkspaces draws one 16 px cell per workspace, starting one pixel from
-// the left edge. The active workspace gets a full-height block. It returns the
-// right edge of the last cell so the bar can keep drags off the labels.
-func DrawWorkspaces(canvas *render.Canvas, faces *render.FaceSet, workspaces []niri.Workspace, scale int32) int32 {
-	return DrawWorkspacesAt(canvas, faces, workspaces, scale, 0)
-}
-
 // WorkspacesWidth is the ink width of the whole cell row: the one-pixel lead
 // plus one 16 px cell per workspace.
 func WorkspacesWidth(faces *render.FaceSet, workspaces []niri.Workspace, scale int32) int32 {

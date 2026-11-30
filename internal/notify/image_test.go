@@ -167,8 +167,8 @@ func TestIconCacheIsBounded(t *testing.T) {
 		name := string(rune('a' + index))
 		cache.put(name, image.NewNRGBA(image.Rect(0, 0, 1, 1)))
 	}
-	if cache.len() != theme.NotifyIconCacheSize {
-		t.Fatalf("cache len = %d", cache.len())
+	if len(cache.order) != theme.NotifyIconCacheSize {
+		t.Fatalf("cache len = %d", len(cache.order))
 	}
 	if _, ok := cache.get("a"); ok {
 		t.Fatal("oldest icon was not evicted")

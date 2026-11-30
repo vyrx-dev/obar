@@ -766,7 +766,7 @@ Licensing audit, done before the final measurement because it moves file paths:
   update the `NOTICE` index and every adapted-file header comment that names the
   old path.
 - Add `LICENSES/noctalia-MIT.txt` (`(c) 2026 noctalia-dev`) with the
-  `NOTICE`/README credit if the screenshot tool adapted Noctalia code; the same
+  `NOTICE`/README credit if any future port adapts Noctalia code; the same
   rule applies to any later port.
 - Audit every adapted project, the generated
   `internal/wl/proto/layershell/layer_shell.go` protocol notice, and the

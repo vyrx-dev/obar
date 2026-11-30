@@ -18,12 +18,6 @@ func EaseOutQuint(t float64) float64 {
 	return 1 - remaining*remaining*remaining*remaining*remaining
 }
 
-// EaseInCubic accelerates into the end, for a quick close.
-func EaseInCubic(t float64) float64 {
-	t = clamp01(t)
-	return t * t * t
-}
-
 // EaseInOutQuad accelerates from rest and decelerates to rest:
 // 2t^2 below the midpoint, 1 - 2(1-t)^2 above it.
 func EaseInOutQuad(t float64) float64 {

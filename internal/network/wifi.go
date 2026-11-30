@@ -1098,12 +1098,3 @@ func boolProperty(properties map[string]dbus.Variant, key string) bool {
 	flag, _ := value.Value().(bool)
 	return flag
 }
-
-func variantMap(properties map[string]dbus.Variant, key string) (map[string]dbus.Variant, bool) {
-	value, ok := properties[key]
-	if !ok {
-		return nil, false
-	}
-	nested, ok := value.Value().(map[string]dbus.Variant)
-	return nested, ok
-}

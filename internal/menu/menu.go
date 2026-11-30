@@ -311,7 +311,6 @@ type confirmDraw struct {
 }
 
 type promptDraw struct {
-	ratio      float64
 	rowID      string
 	title      string
 	unmasked   bool
@@ -511,11 +510,10 @@ type wallpaperAnimation struct {
 }
 
 type promptAnimation struct {
-	active               bool
-	start                time.Time
-	from, to             float64
-	fromHeight, toHeight int32
-	duration             time.Duration
+	active   bool
+	start    time.Time
+	from, to float64
+	duration time.Duration
 }
 
 // animation is advanced once per compositor frame, so a dropped frame does not
@@ -5031,29 +5029,11 @@ func (m *Menu) submitPromptLocked() (func(string), string) {
 	return p.onSubmit, value
 }
 
-func (m *Menu) visibleRowsLocked() int32 {
-	return bodyVisibleCount(m.header, m.items, m.currentHeightLocked()-m.contentPadsLocked())
-}
-
 func (m *Menu) currentHeightLocked() int32 {
 	if m.height > 0 {
 		return m.height
 	}
 	return m.clampedCardHeightLocked(m.header, m.items)
-}
-
-func (m *Menu) scrollBy(rows int32) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if !m.open || rows == 0 || m.calendar != nil || m.wallpaper != nil {
-		return
-	}
-	m.scroll += rows
-	m.clampScrollLocked()
-	m.publishDrawStateLocked()
-	if m.popup != nil {
-		m.popup.Invalidate()
-	}
 }
 
 // plainIconLabelOffset is the label start for a plain row's leading icon.
