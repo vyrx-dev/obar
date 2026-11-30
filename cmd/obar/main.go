@@ -275,10 +275,20 @@ func main() {
 	var wallpaperDirFlags wallpaperDirs
 	flag.Var(&wallpaperDirFlags, "wallpaper-dir", "directory to scan for wallpapers (repeatable; replaces the XDG list)")
 	wall := registerWallpaperFlags(flag.CommandLine)
+	screenshotFlag := flag.String("screenshot", "", "capture a screenshot and exit: output, all, region or annotate")
+	os.Args = normalizeScreenshotArgs(os.Args)
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("obar", version)
 		return
+	}
+	if *screenshotFlag != "" {
+		mode, err := parseScreenshotMode(*screenshotFlag)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "obar: %v\n", err)
+			os.Exit(2)
+		}
+		os.Exit(runScreenshotCommand(mode, os.Stdout, os.Stderr))
 	}
 	if *wall {
 		path, err := wallpaperCommandPath()

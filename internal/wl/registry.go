@@ -11,6 +11,7 @@ import (
 	"github.com/rajveermalviya/go-wayland/wayland/client"
 
 	"github.com/vyrx-dev/obar/internal/wl/proto/layershell"
+	"github.com/vyrx-dev/obar/internal/wl/proto/screencopy"
 )
 
 type global struct {
@@ -30,6 +31,10 @@ type Globals struct {
 	// LayerShellVersion is the zwlr_layer_shell_v1 version actually bound;
 	// set_layer only exists from version 2.
 	LayerShellVersion uint32
+	// Screencopy is optional: only the one-shot screenshot mode uses it, and
+	// a compositor without wlr-screencopy leaves it nil.
+	Screencopy        *screencopy.ZwlrScreencopyManagerV1
+	ScreencopyVersion uint32
 	Outputs           []*Output
 }
 
@@ -163,6 +168,17 @@ func (c *Client) resolveGlobals() error {
 			}
 			c.Globals.LayerShell = p
 			c.Globals.LayerShellVersion = version
+		case "zwlr_screencopy_manager_v1":
+			// Optional for the bar; a bind failure only costs the screenshot
+			// CLI its capture path.
+			p := screencopy.NewZwlrScreencopyManagerV1(c.ctx)
+			version := min32(g.version, 3)
+			if err := bind(c.ctx, c.registry, g.name, g.iface, version, p); err != nil {
+				fmt.Fprintf(os.Stderr, "obar: bind wlr-screencopy: %v\n", err)
+			} else {
+				c.Globals.Screencopy = p
+				c.Globals.ScreencopyVersion = version
+			}
 		}
 	}
 	c.pending = nil
