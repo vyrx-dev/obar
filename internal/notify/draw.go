@@ -7,6 +7,7 @@ import (
 
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/wl"
 )
 
 // Draw paints one strip and reports whether any toast is still animating, so
@@ -30,21 +31,60 @@ func Draw(pixels []byte, width, height, stride, scale int32, state *StripState, 
 	return animating
 }
 
+// toastSlideOffset is a toast's horizontal travel in physical pixels at now:
+// entering from the right edge, or leaving back out through it. Draw and the
+// strip's blur region share it so the frost moves with the toast.
+func toastSlideOffset(state *StripState, toast ToastLayout, scale int32, now time.Time) int32 {
+	travel := float64(slideTravel(state.Width, toast.X) * scale)
+	if toast.Closing {
+		// The menus' close curve: ease back out to the right-edge clip.
+		return int32(math.Round(travel * render.EaseInOutQuad(closeProgress(toast, now))))
+	}
+	return int32(math.Round(travel * (1 - render.EaseOutQuint(enterProgress(toast, now)))))
+}
+
+// toastBlurRects is the strip's blur region: one rectangle per visible toast at
+// its current slide offset, clipped to the surface. A right-flushed stack of
+// narrower toasts therefore leaves the transparent left band out of the frost.
+func toastBlurRects(state *StripState, now time.Time, scale, width, height int32) []wl.InputRect {
+	if state == nil {
+		return nil
+	}
+	if scale < 1 {
+		scale = 1
+	}
+	rects := make([]wl.InputRect, 0, len(state.Toasts))
+	for _, toast := range state.Toasts {
+		x0 := toast.X*scale + toastSlideOffset(state, toast, scale, now)
+		y0 := toast.Y * scale
+		x1, y1 := x0+toast.W*scale, y0+toast.H*scale
+		if x0 < 0 {
+			x0 = 0
+		}
+		if y0 < 0 {
+			y0 = 0
+		}
+		if x1 > width {
+			x1 = width
+		}
+		if y1 > height {
+			y1 = height
+		}
+		if x1 <= x0 || y1 <= y0 {
+			continue
+		}
+		rects = append(rects, wl.InputRect{X: x0, Y: y0, Width: x1 - x0, Height: y1 - y0})
+	}
+	return rects
+}
+
 // drawToast paints one square toast and reports whether it is mid-motion.
 // Every child uses the toast's own y (plus the animation offset), not the strip
 // origin, so stacked toasts never overprint at the top.
 func drawToast(canvas *render.Canvas, faces *render.FaceSet, scale int32, toast ToastLayout, state *StripState, now time.Time) bool {
 	animating := (toast.Closing && closeProgress(toast, now) < 1) || (!toast.Closing && enterProgress(toast, now) < 1)
-	travel := float64(slideTravel(state.Width, toast.X) * scale)
-	var offset int32
-	if toast.Closing {
-		// The menus' close curve: ease back out to the right-edge clip.
-		offset = int32(math.Round(travel * render.EaseInOutQuad(closeProgress(toast, now))))
-	} else {
-		offset = int32(math.Round(travel * (1 - render.EaseOutQuint(enterProgress(toast, now)))))
-	}
 
-	x := toast.X*scale + offset
+	x := toast.X*scale + toastSlideOffset(state, toast, scale, now)
 	y := toast.Y * scale
 	width := toast.W * scale
 	height := toast.H * scale

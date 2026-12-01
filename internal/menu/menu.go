@@ -1501,6 +1501,7 @@ func (m *Menu) createLocked(x, height int32) error {
 		return err
 	}
 	popup.Draw = m.draw
+	popup.BlurRegion = m.blurRegion
 	popup.OnFrame = m.frameStep
 
 	m.catcher, m.popup = catcher, popup
@@ -1932,6 +1933,14 @@ func (m *Menu) frameStep() {
 	}
 }
 
+// animationActiveLocked reports whether any frame-driven motion still needs
+// another step. Callers hold animMu. The watchdog uses it to decide whether a
+// stalled animation has to keep its fallback timer armed.
+func (m *Menu) animationActiveLocked() bool {
+	return m.anim.active || m.promptAnim.active || m.pageAnim.active ||
+		m.wallpaperAnim.active || m.spinActive || m.layoutScrollOn.Load()
+}
+
 // kickWatchdog is a fallback only: frame callbacks drive the animation, but a
 // fully transparent first frame can be culled and never call back. The
 // watchdog checks for a stale animation and advances it once, without
@@ -1948,15 +1957,24 @@ func (m *Menu) kickWatchdog() {
 
 func (m *Menu) watchdogStep() {
 	m.animMu.Lock()
-	current := m.anim
-	promptAnim := m.promptAnim
-	pageAnim := m.pageAnim
-	wallpaperAnim := m.wallpaperAnim
-	stale := (current.active || promptAnim.active || pageAnim.active || wallpaperAnim.active) && time.Since(m.lastFrame) > 25*time.Millisecond
+	stale := m.animationActiveLocked() && time.Since(m.lastFrame) > 25*time.Millisecond
 	m.watchdog = nil
 	m.animMu.Unlock()
-	if stale {
-		m.frameStep()
+	if !stale {
+		return
+	}
+	m.frameStep()
+	// A frame callback that never arrives would otherwise stall the morph after
+	// this single advance, leaving a closing surface mapped at its last frame
+	// (the ghost card). Keep the fallback armed while the slide/close tween
+	// remains; a healthy callback stops the timer again at the top of
+	// frameStep. Prompt and page motions live inside an open card, so their
+	// surfaces are still mapped and the next real frame resumes them.
+	m.animMu.Lock()
+	closing := m.anim.active
+	m.animMu.Unlock()
+	if closing {
+		m.kickWatchdog()
 	}
 }
 
@@ -2169,72 +2187,8 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	}
 	header, items, position, scroll := state.header, state.items, state.position, state.scroll
 
-	contentWidth, contentHeight := state.cardWidth*scale, state.cardHeight*scale
-	if contentWidth <= 0 || contentHeight <= 0 {
-		return
-	}
-	// The card is always its final size; only its offset along the bar-normal
-	// axis changes. The surface can be larger than the card after a page swap,
-	// so the card keeps its anchor and bar-side edges.
-	card := rect{x: width - contentWidth, w: contentWidth, h: contentHeight}
-	switch state.anchor {
-	case AnchorCenter:
-		card.x = (width - contentWidth) / 2
-	case AnchorLeft, AnchorAt:
-		card.x = 0
-	}
-	if position == theme.BarBottom {
-		card.y = height - contentHeight
-	}
-	card.y += slideDelta(progress, position, height)
-
-	promptRatio := 0.0
-	if state.prompt != nil || state.confirm != nil {
-		// The focused prompt and the confirmation are compact sub-cards at the
-		// seam. They ride the same slide, so a list-height card never appears
-		// behind them.
-		promptRatio = m.promptProgressValue()
-		promptBase := promptCardBaseHeight(state.prompt != nil && state.prompt.error != "")
-		if state.confirm != nil {
-			promptBase = confirmCardBaseHeight(state.confirm.detail != "")
-		}
-		promptHeight := (promptBase + state.barTopPad + state.barBottomPad) * scale
-		h := promptHeight
-		if !state.closing {
-			h = int32(math.Round(float64(contentHeight)*(1-promptRatio) + float64(promptHeight)*promptRatio))
-			if h < 1 {
-				h = 1
-			}
-		}
-		card.h = h
-		card.y = 0
-		if position == theme.BarBottom {
-			card.y = height - h
-		}
-		card.y += slideDelta(progress, position, height)
-	}
-	if card.w <= 0 || card.h <= 0 {
-		return
-	}
-	// A page swap with a size change draws the plate at the interpolated size
-	// while the content keeps its final frame; both are anchored at the card's
-	// right and bar-side edges, and the plate is the clip.
-	plate := card
-	if pageW := int32(m.pageW.Load()); pageW > 0 {
-		pageH := int32(m.pageH.Load())
-		plate = rect{x: width - pageW*scale, w: pageW * scale, h: pageH * scale}
-		switch state.anchor {
-		case AnchorCenter:
-			plate.x = (width - plate.w) / 2
-		case AnchorLeft, AnchorAt:
-			plate.x = 0
-		}
-		if position == theme.BarBottom {
-			plate.y = height - plate.h
-		}
-		plate.y += slideDelta(progress, position, height)
-	}
-	if plate.w <= 0 || plate.h <= 0 {
+	card, plate, ok := m.cardRects(state, width, height, scale, progress)
+	if !ok {
 		return
 	}
 	canvas.SetClip(plate.x, plate.y, plate.w, plate.h)
@@ -2874,6 +2828,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if border > 0 && position == theme.BarTop {
 		canvas.FillRect(card.x, card.y+card.h-border, card.w, border, theme.MenuDivider)
 	}
+	promptRatio := m.promptProgressValue()
 	if state.prompt != nil {
 		fade := promptRatio
 		if state.closing {
@@ -5314,6 +5269,98 @@ func slideDelta(progress float64, position theme.BarPosition, height int32) int3
 // own edge reveals it from the seam outward.
 func slideRect(progress float64, position theme.BarPosition, width, height int32) rect {
 	return rect{x: 0, y: slideDelta(progress, position, height), w: width, h: height}
+}
+
+// cardRects resolves the painted card and its clip plate in physical pixels for
+// one draw state. draw paints through it and the blur region reuses it, so the
+// frost can never drift from the card it belongs to.
+func (m *Menu) cardRects(state *drawState, width, height, scale int32, progress float64) (rect, rect, bool) {
+	contentWidth, contentHeight := state.cardWidth*scale, state.cardHeight*scale
+	if contentWidth <= 0 || contentHeight <= 0 {
+		return rect{}, rect{}, false
+	}
+	// The card is always its final size; only its offset along the bar-normal
+	// axis changes. The surface can be larger than the card after a page swap,
+	// so the card keeps its anchor and bar-side edges.
+	card := rect{x: width - contentWidth, w: contentWidth, h: contentHeight}
+	switch state.anchor {
+	case AnchorCenter:
+		card.x = (width - contentWidth) / 2
+	case AnchorLeft, AnchorAt:
+		card.x = 0
+	}
+	if state.position == theme.BarBottom {
+		card.y = height - contentHeight
+	}
+	card.y += slideDelta(progress, state.position, height)
+
+	if state.prompt != nil || state.confirm != nil {
+		// The focused prompt and the confirmation are compact sub-cards at the
+		// seam. They ride the same slide, so a list-height card never appears
+		// behind them.
+		promptRatio := m.promptProgressValue()
+		promptBase := promptCardBaseHeight(state.prompt != nil && state.prompt.error != "")
+		if state.confirm != nil {
+			promptBase = confirmCardBaseHeight(state.confirm.detail != "")
+		}
+		promptHeight := (promptBase + state.barTopPad + state.barBottomPad) * scale
+		h := promptHeight
+		if !state.closing {
+			h = int32(math.Round(float64(contentHeight)*(1-promptRatio) + float64(promptHeight)*promptRatio))
+			if h < 1 {
+				h = 1
+			}
+		}
+		card.h = h
+		card.y = 0
+		if state.position == theme.BarBottom {
+			card.y = height - h
+		}
+		card.y += slideDelta(progress, state.position, height)
+	}
+	if card.w <= 0 || card.h <= 0 {
+		return rect{}, rect{}, false
+	}
+	// A page swap with a size change draws the plate at the interpolated size
+	// while the content keeps its final frame; both are anchored at the card's
+	// right and bar-side edges, and the plate is the clip.
+	plate := card
+	if pageW := int32(m.pageW.Load()); pageW > 0 {
+		pageH := int32(m.pageH.Load())
+		plate = rect{x: width - pageW*scale, w: pageW * scale, h: pageH * scale}
+		switch state.anchor {
+		case AnchorCenter:
+			plate.x = (width - plate.w) / 2
+		case AnchorLeft, AnchorAt:
+			plate.x = 0
+		}
+		if state.position == theme.BarBottom {
+			plate.y = height - plate.h
+		}
+		plate.y += slideDelta(progress, state.position, height)
+	}
+	if plate.w <= 0 || plate.h <= 0 {
+		return rect{}, rect{}, false
+	}
+	return card, plate, true
+}
+
+// blurRegion is the popup's blur region for one commit: the animated card plate
+// at the current slide and prompt progress, in physical pixels. The compositor
+// clips it to the surface, so the transparent part of a card-sized surface is
+// never blurred. A closed or still-hidden card returns nothing, which the
+// surface turns into an empty region and a vanished effect.
+func (m *Menu) blurRegion(width, height, scale int32) []wl.InputRect {
+	state := m.drawState.Load()
+	progress := m.progressValue()
+	if state == nil || progress <= 0 {
+		return nil
+	}
+	_, plate, ok := m.cardRects(state, width, height, scale, progress)
+	if !ok {
+		return nil
+	}
+	return []wl.InputRect{{X: plate.x, Y: plate.y, Width: plate.w, Height: plate.h}}
 }
 
 // cardRectLocked is the card's rectangle in surface-local logical pixels at the

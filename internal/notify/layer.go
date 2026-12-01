@@ -88,6 +88,11 @@ func NewStrip(client *wl.Client, pointer *wl.PointerRouter, onEvent func(Event),
 		animating := Draw(pixels, width, height, stride, drawScale, current, time.Now())
 		notificationStrip.animating.Store(animating)
 	}
+	// The frost follows the toasts, not the strip rectangle: the strip is
+	// right-flushed and its transparent left band must never be blurred.
+	surface.BlurRegion = func(width, height, drawScale int32) []wl.InputRect {
+		return toastBlurRects(notificationStrip.state.Load(), time.Now(), drawScale, width, height)
+	}
 	surface.OnFrame = func() {
 		if notificationStrip.animating.Load() && !notificationStrip.destroyed.Load() {
 			surface.Invalidate()
