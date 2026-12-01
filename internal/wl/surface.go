@@ -104,6 +104,10 @@ type LayerSurface struct {
 	layer         uint32
 	anchor        uint32
 	exclusiveZone int32
+	// committedExclusiveZone is the zone last sent to the compositor. It is
+	// -1 while the surface is hidden so an unmapped bar reserves no space, and
+	// goes back to exclusiveZone when Show maps it again.
+	committedExclusiveZone int32
 	// inputRects is the caller's explicit input region in logical pixels. It
 	// is kept so a compositor configure, which resets the region to the whole
 	// surface in setInputLocked, reapplies the caller's rectangles.
@@ -151,28 +155,30 @@ func NewLayerSurface(c *Client, opts SurfaceOptions) (*LayerSurface, error) {
 		return nil, fmt.Errorf("get_layer_surface: %w", err)
 	}
 
+	// A surface starts mapped, so the zone it sends is the requested one.
 	b := &LayerSurface{
-		client:             c,
-		wlSurface:          wl,
-		layerSurf:          layer,
-		output:             opts.Output,
-		Scale:              scale,
-		requestedWidth:     opts.Width,
-		requestedHeight:    opts.Height,
-		logicalW:           opts.Width,
-		logicalH:           opts.Height,
-		layer:              opts.Layer,
-		anchor:             opts.Anchor,
-		exclusiveZone:      opts.ExclusiveZone,
-		keyboard:           opts.Keyboard,
-		marginTop:          opts.MarginTop,
-		marginRight:        opts.MarginRight,
-		marginBottom:       opts.MarginBottom,
-		marginLeft:         opts.MarginLeft,
-		single:             opts.SingleBuffer,
-		inputExcludeTop:    opts.InputExcludeTop,
-		inputExcludeBottom: opts.InputExcludeBottom,
-		inputNone:          opts.InputNone,
+		client:                 c,
+		wlSurface:              wl,
+		layerSurf:              layer,
+		output:                 opts.Output,
+		Scale:                  scale,
+		requestedWidth:         opts.Width,
+		requestedHeight:        opts.Height,
+		logicalW:               opts.Width,
+		logicalH:               opts.Height,
+		layer:                  opts.Layer,
+		anchor:                 opts.Anchor,
+		exclusiveZone:          opts.ExclusiveZone,
+		committedExclusiveZone: opts.ExclusiveZone,
+		keyboard:               opts.Keyboard,
+		marginTop:              opts.MarginTop,
+		marginRight:            opts.MarginRight,
+		marginBottom:           opts.MarginBottom,
+		marginLeft:             opts.MarginLeft,
+		single:                 opts.SingleBuffer,
+		inputExcludeTop:        opts.InputExcludeTop,
+		inputExcludeBottom:     opts.InputExcludeBottom,
+		inputNone:              opts.InputNone,
 	}
 
 	if err := wl.SetBufferScale(scale); err != nil {
@@ -560,13 +566,45 @@ func (b *LayerSurface) Show() {
 	b.hidden = false
 	b.dirty = true
 	b.setInputLocked(true)
-	if b.needsConfigure || !b.configured || b.layerParked {
+	if b.needsConfigure || !b.configured {
+		// No configure is known for this map, so re-send the layer state and
+		// wait for the compositor's configure before attaching a buffer.
 		b.layerParked = false
 		b.resendLayerStateLocked()
 		_ = b.wlSurface.Commit()
 		return
 	}
+	// The compositor already answered this map with a configure while the
+	// surface was hidden. Its size is still valid, so restore the layer state
+	// and attach the buffer in the same commit. Waiting for another configure
+	// here is what left the bar mapped, reserving its zone but blank: niri
+	// does not re-send one for state it already arranged.
+	if b.layerParked {
+		b.layerParked = false
+		b.resendLayerStateLocked()
+	} else {
+		b.setExclusiveZoneLocked(b.exclusiveZone)
+	}
 	b.resizeLocked()
+}
+
+// committedExclusiveZoneFor maps a surface's requested zone to what it commits.
+// A hidden surface commits -1: wlr-layer-shell reads zone 0 as "reserve my own
+// height", so a hidden 28 px bar parked at 0 still leaves its gap on screen.
+func committedExclusiveZoneFor(requested int32, visible bool) int32 {
+	if visible {
+		return requested
+	}
+	return -1
+}
+
+// setExclusiveZoneLocked records and sends one exclusive zone. The commit that
+// applies it is the caller's.
+func (b *LayerSurface) setExclusiveZoneLocked(zone int32) {
+	b.committedExclusiveZone = zone
+	if b.layerSurf != nil {
+		_ = b.layerSurf.SetExclusiveZone(zone)
+	}
 }
 
 // resendLayerStateLocked restores the double-buffered layer-shell state the
@@ -579,7 +617,7 @@ func (b *LayerSurface) resendLayerStateLocked() {
 	}
 	b.layerSurf.SetAnchor(b.anchor)
 	b.layerSurf.SetSize(uint32(b.requestedWidth), uint32(b.requestedHeight))
-	b.layerSurf.SetExclusiveZone(b.exclusiveZone)
+	b.setExclusiveZoneLocked(b.exclusiveZone)
 	b.layerSurf.SetKeyboardInteractivity(b.keyboard)
 	b.layerSurf.SetMargin(b.marginTop, b.marginRight, b.marginBottom, b.marginLeft)
 }
@@ -619,6 +657,10 @@ func (b *LayerSurface) Hide() {
 		b.frameCB = nil
 	}
 	b.setInputLocked(false)
+	// A hidden surface must reserve nothing. The compositor keeps arranging a
+	// layer surface it can no longer map, so leaving the bar's 28 px zone in
+	// place left a gap at the edge while the bar was invisible.
+	b.setExclusiveZoneLocked(committedExclusiveZoneFor(b.exclusiveZone, false))
 	_ = b.wlSurface.Attach(nil, 0, 0)
 	_ = b.wlSurface.Commit()
 	// Buffers that the compositor has already released can go now; busy ones

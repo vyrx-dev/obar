@@ -3510,36 +3510,31 @@ func main() {
 				notifyCommandBusy.Store(false)
 				continue
 			}
-			if request.kind == ipcKindMenu || request.kind == ipcKindBar {
+			if request.kind == ipcKindBar {
+				// Bar visibility is idempotent and must never be dropped: the
+				// dispatch runs on the main loop, so applying each request in
+				// order already serializes it. Gating it would answer "busy"
+				// for a rapid toggle press and let the parity drift.
+				nextHidden := barHiddenAfter(request.verb, barHidden)
+				if nextHidden != barHidden {
+					barHidden = nextHidden
+					visible := make([]barVisibility, 0, len(bars))
+					for _, b := range bars {
+						visible = append(visible, b)
+					}
+					applyBarVisibility(barHidden, visible, closeMenus, func() {
+						doubleClick.Cancel()
+						if drag.Pending() || drag.Dragging() {
+							drag.Cancel()
+						}
+					})
+				}
+				request.reply <- barStateReply(barHidden)
+				continue
+			}
+			if request.kind == ipcKindMenu {
 				if !interactionGate.begin() {
 					request.reply <- "error busy"
-					continue
-				}
-				if request.kind == ipcKindBar {
-					nextHidden := barHidden
-					switch request.verb {
-					case "hide":
-						nextHidden = true
-					case "show":
-						nextHidden = false
-					case "toggle":
-						nextHidden = !barHidden
-					}
-					if nextHidden != barHidden {
-						barHidden = nextHidden
-						visible := make([]barVisibility, 0, len(bars))
-						for _, b := range bars {
-							visible = append(visible, b)
-						}
-						applyBarVisibility(barHidden, visible, closeMenus, func() {
-							doubleClick.Cancel()
-							if drag.Pending() || drag.Dragging() {
-								drag.Cancel()
-							}
-						})
-					}
-					request.reply <- barStateReply(barHidden)
-					interactionGate.finish()
 					continue
 				}
 				b, _, ok := focusedBar()

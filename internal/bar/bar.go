@@ -224,8 +224,18 @@ type Bar struct {
 	// Drag previews are created on the first drag and reused. They are 28 px
 	// layer-top strips with an empty input region, so the bar keeps the pointer
 	// grab and the compositor places them with the bar's own exclusive zones.
-	dragPreviews       map[theme.BarPosition]*wl.LayerSurface
+	// Hiding the bar destroys them, so a parked strip cannot keep a zone or a
+	// surface around while the bar is gone.
+	dragPreviews       map[theme.BarPosition]previewSurface
 	previewFailureOnce sync.Once
+}
+
+// previewSurface is the part of a drag preview the bar drives. It keeps the
+// previews replaceable with a fake in tests.
+type previewSurface interface {
+	Show()
+	Hide()
+	Destroy()
 }
 
 // workspaceRowState is one frame's workspace cell row: its physical left edge,
@@ -322,11 +332,11 @@ func (b *Bar) Invalidate() { b.surface.Invalidate() }
 // Visible reports whether the bar is mapped. A bar starts visible.
 func (b *Bar) Visible() bool { return !b.hidden.Load() }
 
-// SetVisible maps or unmaps this bar's layer surface. Hiding releases the
-// buffers, empties the input region and unmaps the surface, so a hidden bar
-// reserves no exclusive zone and takes no pointer input; showing re-sends the
-// layer state and repaints. The hidden state is session-only and lives on the
-// bar, not in layout.json.
+// SetVisible maps or unmaps this bar's layer surface. Hiding frees the buffer,
+// empties the input region, lowers the exclusive zone to -1 and destroys the
+// drag previews, so a hidden bar reserves no space and takes no pointer input;
+// showing restores the bar's 28 px zone and repaints. The hidden state is
+// session-only and lives on the bar, not in layout.json.
 func (b *Bar) SetVisible(visible bool) {
 	if b.Visible() == visible {
 		return
@@ -339,18 +349,24 @@ func (b *Bar) SetVisible(visible bool) {
 		return
 	}
 	b.hidden.Store(true)
-	b.HideDragPreview()
+	b.destroyDragPreviews()
 	if b.surface != nil {
 		b.surface.Hide()
 	}
 }
 
-// Destroy tears the bar down.
-func (b *Bar) Destroy() {
+// destroyDragPreviews frees both ghost strips. A hidden bar owns no preview
+// surface, so nothing is left parked on the compositor's layer list.
+func (b *Bar) destroyDragPreviews() {
 	for _, preview := range b.dragPreviews {
 		preview.Destroy()
 	}
 	b.dragPreviews = nil
+}
+
+// Destroy tears the bar down.
+func (b *Bar) Destroy() {
+	b.destroyDragPreviews()
 	b.surface.Destroy()
 }
 
@@ -426,9 +442,9 @@ func (b *Bar) HideDragPreview() {
 	}
 }
 
-func (b *Bar) ensureDragPreview(edge theme.BarPosition) *wl.LayerSurface {
+func (b *Bar) ensureDragPreview(edge theme.BarPosition) previewSurface {
 	if b.dragPreviews == nil {
-		b.dragPreviews = make(map[theme.BarPosition]*wl.LayerSurface)
+		b.dragPreviews = make(map[theme.BarPosition]previewSurface)
 	}
 	if preview := b.dragPreviews[edge]; preview != nil {
 		return preview
