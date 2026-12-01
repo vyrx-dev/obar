@@ -70,6 +70,9 @@ func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placemen
 	surface.Draw = func(pixels []byte, width, height, stride, drawScale int32) {
 		Draw(pixels, width, height, stride, drawScale, int(capsule.level.Load()), capsule.muted.Load())
 	}
+	// The surface is exactly the capsule, so its blur region is the whole
+	// surface. Hide clears it in the unmapping commit.
+	surface.SetBlurRegion(BlurRects())
 	if err := surface.Realize(); err != nil {
 		surface.Destroy()
 		return nil, err

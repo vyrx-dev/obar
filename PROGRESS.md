@@ -318,6 +318,50 @@ one-in-flight gate. No live check was made.
   third of the panel; the click only selects the output. The old popup-anchor
   anchoring code, comments, tests and docs are to be removed.
 
+### Shaped background-effect blur regions (2026-12-01)
+
+Branch `feature/blur-region`, worktree `/tmp/opencode/obar-blur-region`, based on
+`main` `2ab29d7`. niri 26.04 advertises `ext_background_effect_manager_v1` v1
+and applies `set_blur_region` as the surface-local rectangles it blurs; an empty
+region applies no effect, while a NULL region falls back to the full-geometry
+layer rule. The layer rule has no alpha test, so a card-sized menu surface was
+frosted over its whole rectangle, including the transparent part during the
+slide. The vendored XML and generated binding live in
+`internal/wl/proto/backgroundeffect/`; `internal/wl` binds the global
+optionally, and a surface without it keeps the rule-only fallback.
+
+`LayerSurface.BlurRegion` is evaluated on every paint, after `Draw` and before
+the commit, and `SetBlurRegion` handles a fixed logical region (the OSD). An
+empty list sends an empty `wl_region`, never NULL; `Hide` sends an empty region
+in the unmapping commit, and `Destroy` releases the effect. Menus use the
+animated card plate from the same helper `draw` uses (`cardRects`), so prompt
+and confirmation sub-cards are covered and page-swap plates match the clip.
+Notification strips use the union of the visible toast rectangles at their
+current slide offset, so the right-flushed strip's transparent left band is not
+blurred. The OSD uses its whole 240x48 surface.
+
+The close watchdog now re-arms while the slide/close tween remains active, so a
+frame callback that never arrives advances the close to its end (which unmaps
+the surface) instead of stopping halfway. Prompt and page motions still get one
+fallback advance and resume on the next real frame.
+
+Tests: `internal/wl/blur_test.go` (physical→logical clipping, empty vs absent
+region, protocol-absent no-op), `internal/menu/blur_test.go` (slide on both
+edges, settled card, prompt sub-card, scale 2, hidden), `internal/notify/blur_test.go`
+(narrow toast in a wide strip, slide/clip, closed), `internal/osd/blur_test.go`
+and `internal/menu/watchdog_test.go` (stalled close completes and disarms).
+Gate: gofmt, vet, build, `go test ./...`, `go test -race -count=1 ./...`.
+
+Live A/B on HDMI at 0.85 opacity with a temporary build that omitted the client
+region: rule-only left a frosted wallpaper band over the card's old rectangle
+during the close (`docs/reference/blur-region-rule-only.png`), while the region
+build showed the window there and the frost only on the sliding card
+(`docs/reference/blur-region-shaped.png`). The settled card is
+`docs/reference/blur-region-card-085.png`; the picker's close showed the same
+clean top edge, and no ~1 s rectangle remained. The test taps used virtual
+pointers, and no window or workspace was moved; obar was stopped and the
+owner's desktop returned to no bar and no swaybg, as found.
+
 ### Native in-shell notifications (live 2026-11-30)
 
 Branch `feature/notifications`, worktree `/tmp/opencode/obar-notify`. It now

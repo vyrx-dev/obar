@@ -11,7 +11,15 @@ import (
 
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/wl"
 )
+
+// BlurRects is the capsule's background-effect region in surface-local logical
+// pixels. The surface is exactly the capsule, so the region is the whole
+// surface; Hide clears it in the unmapping commit.
+func BlurRects() []wl.InputRect {
+	return []wl.InputRect{{X: 0, Y: 0, Width: theme.OSDWidth, Height: theme.OSDHeight}}
+}
 
 // Level is the value one capsule shows.
 type Level struct {

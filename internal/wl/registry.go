@@ -10,6 +10,7 @@ import (
 
 	"github.com/rajveermalviya/go-wayland/wayland/client"
 
+	"github.com/vyrx-dev/obar/internal/wl/proto/backgroundeffect"
 	"github.com/vyrx-dev/obar/internal/wl/proto/layershell"
 )
 
@@ -30,7 +31,11 @@ type Globals struct {
 	// LayerShellVersion is the zwlr_layer_shell_v1 version actually bound;
 	// set_layer only exists from version 2.
 	LayerShellVersion uint32
-	Outputs           []*Output
+	// BackgroundEffect is optional: a compositor without
+	// ext_background_effect_v1 leaves it nil and a surface's blur region
+	// becomes a no-op, so the layer-rule blur remains the only effect.
+	BackgroundEffect *backgroundeffect.ExtBackgroundEffectManagerV1
+	Outputs          []*Output
 }
 
 type OutputEventKind int
@@ -163,6 +168,15 @@ func (c *Client) resolveGlobals() error {
 			}
 			c.Globals.LayerShell = p
 			c.Globals.LayerShellVersion = version
+		case "ext_background_effect_manager_v1":
+			p := backgroundeffect.NewExtBackgroundEffectManagerV1(c.ctx)
+			if err := bind(c.ctx, c.registry, g.name, g.iface, min32(g.version, 1), p); err != nil {
+				// The protocol is an enhancement, not a requirement: keep the
+				// bar running with the layer-rule fallback.
+				fmt.Fprintf(os.Stderr, "obar: bind ext_background_effect_manager_v1: %v\n", err)
+				continue
+			}
+			c.Globals.BackgroundEffect = p
 		}
 	}
 	c.pending = nil

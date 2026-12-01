@@ -29,9 +29,11 @@
         ];
 
         shellHook = ''
-          # The generated layer-shell binding is committed; the XML and
-          # scanner are in the shell only to regenerate it.
+          # The generated layer-shell and background-effect bindings are
+          # committed; the XML files and scanners are in the shell only to
+          # regenerate them.
           export OBAR_WLR_PROTOCOLS="${pkgs.wlr-protocols}/share/wlr-protocols"
+          export OBAR_WAYLAND_PROTOCOLS="${pkgs.wayland-protocols}/share/wayland-protocols"
         '';
       };
     };

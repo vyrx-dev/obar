@@ -9,6 +9,7 @@ import (
 
 	"github.com/rajveermalviya/go-wayland/wayland/client"
 
+	"github.com/vyrx-dev/obar/internal/wl/proto/backgroundeffect"
 	"github.com/vyrx-dev/obar/internal/wl/proto/layershell"
 )
 
@@ -82,6 +83,22 @@ type LayerSurface struct {
 	// OnFrame fires after each committed frame callback, outside the Wayland
 	// lock. An animated menu uses it to advance one step per compositor frame.
 	OnFrame func()
+
+	// BlurRegion, when set, returns the rectangles to blur behind this commit
+	// in physical pixels, before clipping to the surface. It is evaluated on
+	// every paint so the effect can follow an animated card, and returning no
+	// rectangles sends an empty region, not a NULL one, which keeps the
+	// compositor from falling back to the full-geometry layer rule. The
+	// surface exposes SetBlurRegion for a fixed region instead.
+	BlurRegion func(width, height, scale int32) []InputRect
+
+	// blurRectangles is the static logical region SetBlurRegion installed and
+	// blurStatic records that a region was requested at all: an empty static
+	// region still wants the effect object so the layer-rule blur is replaced
+	// by "nothing" rather than restored.
+	blurRectangles []InputRect
+	blurStatic     bool
+	blurEffect     *backgroundeffect.ExtBackgroundEffectSurfaceV1
 
 	bufA, bufB *ShmBuffer
 	single     bool
@@ -376,6 +393,8 @@ func (b *LayerSurface) paint() {
 	}
 	b.Draw(buf.Data, buf.Width, buf.Height, buf.Stride, b.Scale)
 
+	b.applyBlurLocked(buf.Width, buf.Height)
+
 	if err := b.wlSurface.Attach(buf.Buffer, 0, 0); err != nil {
 		fmt.Fprintf(os.Stderr, "obar: attach: %v\n", err)
 		return
@@ -495,6 +514,115 @@ func (b *LayerSurface) SetInputRects(rects []InputRect) {
 		return
 	}
 	b.setInputLocked(true)
+}
+
+// SetBlurRegion sets a fixed blur region in surface-local logical pixels. The
+// region applies on the next commit; a visible surface sends it at once and
+// commits with its next frame. An empty list still sends an empty wl_region,
+// because a NULL region would hand the surface back to the full-geometry layer
+// rule. A compositor without ext_background_effect_v1 ignores this and keeps
+// that rule as its only fallback.
+func (b *LayerSurface) SetBlurRegion(rects []InputRect) {
+	b.client.WlLock()
+	defer b.client.WlUnlock()
+	b.blurRectangles = append(b.blurRectangles[:0], rects...)
+	b.blurStatic = true
+	b.BlurRegion = nil
+	if b.wlSurface == nil || b.hidden {
+		return
+	}
+	b.applyBlurLocked(b.Width, b.Height)
+}
+
+// applyBlurLocked sends the blur region that belongs to the commit being
+// prepared and reports whether a blur object exists to carry it. It runs under
+// the Wayland lock, after Draw, so an animated surface can derive its region
+// from the same frame it just painted. With no manager (an older compositor)
+// or no region request at all, it does nothing.
+func (b *LayerSurface) applyBlurLocked(width, height int32) bool {
+	manager := b.client.Globals.BackgroundEffect
+	if manager == nil || b.wlSurface == nil {
+		return false
+	}
+	var rects []InputRect
+	if b.BlurRegion != nil {
+		rects = logicalBlurRects(b.BlurRegion(width, height, b.Scale), width, height, b.Scale)
+	} else if b.blurStatic {
+		rects = b.blurRectangles
+	} else {
+		return false
+	}
+	if b.blurEffect == nil {
+		effect, err := manager.GetBackgroundEffect(b.wlSurface)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "obar: get_background_effect: %v\n", err)
+			b.BlurRegion = nil
+			b.blurStatic = false
+			return false
+		}
+		b.blurEffect = effect
+	}
+	region, err := b.client.Globals.Compositor.CreateRegion()
+	if err != nil {
+		return false
+	}
+	defer region.Destroy()
+	for _, rect := range rects {
+		if rect.Width > 0 && rect.Height > 0 {
+			_ = region.Add(rect.X, rect.Y, rect.Width, rect.Height)
+		}
+	}
+	_ = b.blurEffect.SetBlurRegion(region)
+	return true
+}
+
+// clearBlurLocked replaces the pending blur region with an empty one. It is not
+// the same as NULL: the compositor then applies no effect instead of restoring
+// the layer-rule blur over the whole surface.
+func (b *LayerSurface) clearBlurLocked() {
+	if b.blurEffect == nil {
+		return
+	}
+	region, err := b.client.Globals.Compositor.CreateRegion()
+	if err != nil {
+		return
+	}
+	defer region.Destroy()
+	_ = b.blurEffect.SetBlurRegion(region)
+}
+
+// logicalBlurRects converts physical rectangles to surface-local logical ones
+// and clips them to the surface: a card sliding out of its surface contributes
+// only the visible part. The result is non-nil even when nothing survives, so
+// the caller sends an empty region rather than skipping the request.
+func logicalBlurRects(rects []InputRect, width, height, scale int32) []InputRect {
+	if scale < 1 {
+		scale = 1
+	}
+	out := make([]InputRect, 0, len(rects))
+	for _, rect := range rects {
+		x0, y0 := rect.X, rect.Y
+		x1, y1 := rect.X+rect.Width, rect.Y+rect.Height
+		if x0 < 0 {
+			x0 = 0
+		}
+		if y0 < 0 {
+			y0 = 0
+		}
+		if x1 > width {
+			x1 = width
+		}
+		if y1 > height {
+			y1 = height
+		}
+		if x1 <= x0 || y1 <= y0 {
+			continue
+		}
+		left, top := x0/scale, y0/scale
+		right, bottom := (x1+scale-1)/scale, (y1+scale-1)/scale
+		out = append(out, InputRect{X: left, Y: top, Width: right - left, Height: bottom - top})
+	}
+	return out
 }
 
 // Pause stops buffer commits until Resume. Invalidate still marks the surface
@@ -661,6 +789,10 @@ func (b *LayerSurface) Hide() {
 	// layer surface it can no longer map, so leaving the bar's 28 px zone in
 	// place left a gap at the edge while the bar was invisible.
 	b.setExclusiveZoneLocked(committedExclusiveZoneFor(b.exclusiveZone, false))
+	// The hidden commit clears the effect region: a close that stalled on a
+	// missing frame callback must not leave the layer rule frosting the whole
+	// surface rectangle.
+	b.clearBlurLocked()
 	_ = b.wlSurface.Attach(nil, 0, 0)
 	_ = b.wlSurface.Commit()
 	// Buffers that the compositor has already released can go now; busy ones
@@ -727,6 +859,10 @@ func (b *LayerSurface) Destroy() {
 	if b.layerSurf != nil {
 		_ = b.layerSurf.Destroy()
 		b.layerSurf = nil
+	}
+	if b.blurEffect != nil {
+		_ = b.blurEffect.Destroy()
+		b.blurEffect = nil
 	}
 	if b.wlSurface != nil {
 		_ = b.wlSurface.Destroy()
