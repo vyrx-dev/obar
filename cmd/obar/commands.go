@@ -301,6 +301,20 @@ func barStateReply(hidden bool) string {
 	return "ok shown"
 }
 
+// barHiddenAfter returns the hidden state a verb asks for. hide and show are
+// idempotent, and every toggle flips once, so ten toggles from either state
+// land back where they started instead of drifting on a dropped request.
+func barHiddenAfter(verb string, hidden bool) bool {
+	switch verb {
+	case "hide":
+		return true
+	case "show":
+		return false
+	default:
+		return !hidden
+	}
+}
+
 // commandGate keeps one menu or bar request in flight. The dispatch is
 // synchronous, so a second request that arrives before the first has answered
 // gets a busy reply instead of queueing behind it.

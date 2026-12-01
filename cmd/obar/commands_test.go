@@ -216,6 +216,36 @@ func TestBarStateReply(t *testing.T) {
 	}
 }
 
+func TestBarHiddenAfterConverges(t *testing.T) {
+	hidden := false
+	for i := 0; i < 10; i++ {
+		hidden = barHiddenAfter("toggle", hidden)
+	}
+	if hidden {
+		t.Fatal("ten toggles left the bar hidden, want visible")
+	}
+	for i := 0; i < 10; i++ {
+		hidden = barHiddenAfter("toggle", hidden)
+	}
+	if hidden {
+		t.Fatal("twenty toggles left the bar hidden, want visible")
+	}
+
+	hidden = barHiddenAfter("toggle", hidden)
+	if !hidden {
+		t.Fatal("one toggle did not hide the bar")
+	}
+	if !barHiddenAfter("hide", hidden) {
+		t.Fatal("repeated hide must stay hidden")
+	}
+	if barHiddenAfter("show", true) {
+		t.Fatal("show must clear the hidden state")
+	}
+	if barHiddenAfter("show", false) {
+		t.Fatal("repeated show must stay visible")
+	}
+}
+
 func TestParseMenuAndBarRequests(t *testing.T) {
 	for _, tc := range []struct {
 		line string
