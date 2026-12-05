@@ -1,6 +1,9 @@
 # 0014 - Global surface opacity
 
-Status: implemented on `phase-10.14-opacity` (2026-11-30). It supersedes the
+Status: implemented on `phase-10.14-opacity` (2026-11-30), then made persistent
+on `feature/persist-bar-state` (2026-12-05) as `settings.surfaceOpacity`
+(`"opaque"` default, `"dim"` = 0.85): the settled double click writes it once and
+startup restores it. It supersedes the
 opacity idea in `0011-bar-surface-and-transparency.md` but not that document's
 palette discussion, which was never applied. The shipped bar and card palette
 stays the current `#121212` / `#2a2a2a` / `#333333` set from the 10.4-era menus;
@@ -11,8 +14,9 @@ this decision changes only the base-surface alpha and how it is toggled.
 The bar and every card were fully opaque. The owner wants one gesture that makes
 the whole product feel part of the desktop without fading any text: a double
 left click on empty bar background toggles the base surface between 1.0 and 0.85
-for the bar, every card, the wallpaper picker and the OSD. It is session-only
-and works whether or not the compositor blurs the surfaces.
+for the bar, every card, the wallpaper picker and the OSD. It works whether or
+not the compositor blurs the surfaces. The choice is persisted as
+`settings.surfaceOpacity` and restored on the next start.
 
 The hard rule is no stacked translucency. If the bar plate and a selected row
 were each drawn at 0.85 over the wallpaper, the row would composite near 0.98
@@ -25,8 +29,8 @@ borders, dividers, hover/selected bands and content panels stay opaque.
 
 `theme.SurfaceOpacity` is one package-level `atomic.Uint32` holding 0-255; the
 allowed values are `SurfaceOpacityOpaque` 255 and `SurfaceOpacityDimmed` 217
-(0.85). It starts at 255 on every launch and has no `layout.json` key, no flag
-and no setting. `theme.WithSurfaceOpacity` scales a fill's alpha by it. Every
+(0.85). `cmd/obar` applies the stored `settings.surfaceOpacity` at startup and
+the settled double click writes it once; there is no flag. `theme.WithSurfaceOpacity` scales a fill's alpha by it. Every
 surface calls that helper in its paint path, so a card, OSD or picker opened
 after a toggle inherits the current value with no extra wiring.
 
@@ -132,8 +136,10 @@ implemented, and none is planned unless the owner asks.
   atomic default and helper, the bar base alpha at 1.0/0.85, the menu base alpha
   with opaque border/selected band/bar-side edge, a card and wallpaper picker
   opened after the toggle, the OSD capsule alpha with opaque track/fill,
-  `Group.Repaint` skipping hidden surfaces, and `layout.json` staying
-  byte-identical after a toggle.
+  `Group.Repaint` skipping hidden surfaces, and (at the time) `layout.json`
+  staying byte-identical after a toggle. The 2026-12-05 persistence change
+  supersedes that last point: the settled double click now writes
+  `settings.surfaceOpacity` once and startup restores it.
 - Live check on HDMI-A-1 (bottom bar): a synthetic double click toggles the bar
   from `#121212` (18,18,18) to the 0.85 blend (19,19,19 over the dark terminal
   window). Screenshots: `docs/reference/phase10.14-opacity-bar-1.0.png` and
