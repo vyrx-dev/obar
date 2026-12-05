@@ -223,6 +223,8 @@ type FaceSet struct {
 	Tiny         *Face
 	// Action is the Nerd Font at 14 px for a card's footer refresh glyph.
 	Action *Face
+	// EventIcon is the Nerd Font at 12 px for small activity glyphs.
+	EventIcon *Face
 	// Chevron is the Nerd Font at 18 px for the tray drawer's MDI chevron.
 	Chevron *Face
 	// Placeholder is the Nerd Font face at 24 px for the media card's

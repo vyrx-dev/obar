@@ -309,7 +309,7 @@ func TestFollowersAndStars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Followers() = %v", err)
 	}
-	if followers.Total != 42 || strings.Join(followers.Recent, ",") != "alice,bob,carol" {
+	if followers.Total != 42 || strings.Join(followers.Logins, ",") != "alice,bob,carol" {
 		t.Fatalf("followers = %+v", followers)
 	}
 
@@ -321,7 +321,8 @@ func TestFollowersAndStars(t *testing.T) {
 		t.Fatalf("stars = %d, want the top 3", len(stars))
 	}
 	if stars[0].Repo != "vyrx-dev/tarang" || stars[0].Total != 31 ||
-		strings.Join(stars[0].Recent, ",") != "dave,erin" {
+		len(stars[0].Recent) != 2 ||
+		stars[0].Recent[0].Login != "erin" || stars[0].Recent[1].Login != "dave" {
 		t.Fatalf("top star = %+v", stars[0])
 	}
 	if stars[1].Repo != "vyrx-dev/obar" || stars[2].Repo != "vyrx-dev/aaa" {
@@ -516,7 +517,7 @@ func TestLiveReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("live Followers() = %v (kind %d)", err, KindOf(err))
 	}
-	t.Logf("followers: total=%d recent=%d", followers.Total, len(followers.Recent))
+	t.Logf("followers: total=%d recent=%d", followers.Total, len(followers.Logins))
 
 	stars, err := client.Stars(ctx)
 	if err != nil {
@@ -639,8 +640,8 @@ func TestFollowersKeepsTheTotalWhenRecentsFail(t *testing.T) {
 	if err == nil {
 		t.Fatal("Followers() hid the recent-list failure")
 	}
-	if followers.Total != 42 || len(followers.Recent) != 0 {
-		t.Fatalf("followers = %+v, want the total without recents", followers)
+	if followers.Total != 42 || len(followers.Logins) != 0 {
+		t.Fatalf("followers = %+v, want the total without logins", followers)
 	}
 }
 
@@ -665,5 +666,73 @@ printf 'HTTP/2.0 205 Reset Content\r\n\r\n'
 	}
 	if got := string(data); got != "argv=api -i --method PUT notifications\n" {
 		t.Fatalf("calls = %q", got)
+	}
+}
+
+func TestFollowersKeepAPIReturnedOrderAcrossPages(t *testing.T) {
+	var calls []string
+	client := newWithRunner(func(_ context.Context, args ...string) ([]byte, error) {
+		endpoint := args[len(args)-1]
+		calls = append(calls, endpoint)
+		switch {
+		case endpoint == "user":
+			return response(200, nil, []byte(`{"followers":102}`)), nil
+		case strings.Contains(endpoint, "&page=1"):
+			users := make([]string, 100)
+			for index := range users {
+				users[index] = fmt.Sprintf(`{"login":"user%03d"}`, index)
+			}
+			return response(200, nil, []byte("["+strings.Join(users, ",")+"]")), nil
+		case strings.Contains(endpoint, "&page=2"):
+			return response(200, nil, []byte(`[{"login":"last1"},{"login":"last2"}]`)), nil
+		default:
+			t.Fatalf("unexpected endpoint %q", endpoint)
+			return nil, nil
+		}
+	})
+	followers, err := client.Followers(context.Background())
+	if err != nil {
+		t.Fatalf("Followers() = %v", err)
+	}
+	if len(followers.Logins) != 102 || followers.Logins[0] != "user000" ||
+		followers.Logins[99] != "user099" || followers.Logins[100] != "last1" {
+		t.Fatalf("logins = %d, first %q, 100th %q", len(followers.Logins),
+			followers.Logins[0], followers.Logins[99])
+	}
+	if len(calls) != 3 {
+		t.Fatalf("calls = %v, want user + two follower pages", calls)
+	}
+}
+
+func TestStarsRequestStarMediaTypeAndSortByStarredAt(t *testing.T) {
+	var stargazerArgs []string
+	client := newWithRunner(func(_ context.Context, args ...string) ([]byte, error) {
+		endpoint := args[len(args)-1]
+		switch {
+		case strings.HasPrefix(endpoint, "user/repos"):
+			return response(200, nil, fixture(t, "repos.json")), nil
+		case strings.Contains(endpoint, "/stargazers"):
+			stargazerArgs = args
+			return response(200, nil, fixture(t, "stargazers.json")), nil
+		default:
+			t.Fatalf("unexpected endpoint %q", endpoint)
+			return nil, nil
+		}
+	})
+	stars, err := client.Stars(context.Background())
+	if err != nil {
+		t.Fatalf("Stars() = %v", err)
+	}
+	if !containsArg(stargazerArgs, "Accept: application/vnd.github.star+json") {
+		t.Fatalf("stargazer args = %v, want the star media type", stargazerArgs)
+	}
+	if !strings.Contains(stargazerArgs[len(stargazerArgs)-1], "per_page=20") {
+		t.Fatalf("stargazer endpoint = %q", stargazerArgs[len(stargazerArgs)-1])
+	}
+	if len(stars) != 3 || len(stars[0].Recent) != 2 {
+		t.Fatalf("stars = %+v", stars)
+	}
+	if stars[0].Recent[0].Login != "erin" || !stars[0].Recent[0].StarredAt.After(stars[0].Recent[1].StarredAt) {
+		t.Fatalf("recent order = %+v", stars[0].Recent)
 	}
 }

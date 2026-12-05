@@ -32,7 +32,7 @@ func (m *Menu) syncSpinLocked() {
 			inlineSpin = true
 			break
 		}
-		if len(item.Tabs) > 0 && item.ActionSpin && item.ActionIcon != 0 {
+		if (len(item.Tabs) > 0 || item.ActionRow) && item.ActionSpin && item.ActionIcon != 0 {
 			inlineSpin = true
 			break
 		}

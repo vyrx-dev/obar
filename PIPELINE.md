@@ -63,7 +63,7 @@ Order:
    (2026-12-05, worktree `/tmp/opencode/obar-github`, PR #74, no merge).
    Read-only `gh api` reads plus one explicit mark-all-read PUT, bar module
    after AI usage and before bluetooth (tenth text toggle), a 460x372 card with
-   pinned 44 px Notifications/Activity tabs, 60 px one-event rows and toasts, manual refresh
+   pinned 38 px segmented Notifications/Activity control, 60 px one-event rows and toasts, manual refresh
    and rate-limit backoff, `-github=false` and `--menu github`. Gate:
    gofmt/vet/build/`go test ./...`/`go test -race -count=1 ./...` pass; the
    gated live client read succeeded. The owner's bar was running, so no second

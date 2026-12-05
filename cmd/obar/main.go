@@ -2637,6 +2637,11 @@ func main() {
 		} else {
 			log.Printf("obar: card action font: %v (using 13 px)", err)
 		}
+		if event, err := render.LoadFace(theme.NerdFontPattern, float64(12*scale)); err == nil {
+			faces.EventIcon = event
+		} else {
+			log.Printf("obar: event icon font: %v (using 13 px)", err)
+		}
 		if chevron, err := render.LoadFace(theme.NerdFontPattern, float64(theme.TrayChevronSize*scale)); err == nil {
 			faces.Chevron = chevron
 		} else {

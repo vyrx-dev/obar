@@ -24,12 +24,20 @@ func TestGitHubTabsPreview(t *testing.T) {
 	}
 
 	tabs := func(active int) Item {
+		return Item{
+			ID:        "github:tabs",
+			Pinned:    true,
+			Height:    theme.GitHubTabHeight,
+			Tabs:      []Tab{{Label: "Notifications", ID: "n"}, {Label: "Activity", ID: "a"}},
+			ActiveTab: active,
+		}
+	}
+	actions := func(active int) Item {
 		item := Item{
-			ID:         "github:tabs",
+			ID:         "github:actions",
 			Pinned:     true,
-			Height:     theme.GitHubTabHeight,
-			Tabs:       []Tab{{Label: "Notifications", ID: "n"}, {Label: "Activity", ID: "a"}},
-			ActiveTab:  active,
+			Height:     theme.MenuRowHeight,
+			ActionRow:  true,
 			ActionID:   "refresh",
 			ActionIcon: '\U000F0450',
 		}
@@ -40,7 +48,7 @@ func TestGitHubTabsPreview(t *testing.T) {
 		return item
 	}
 	notifications := []Item{
-		tabs(0),
+		tabs(0), actions(0),
 		{Feed: true, FeedSource: "vyrx-dev/obar", FeedReason: "review requested", Label: "Add the GitHub tabs",
 			FeedUnread: true, Trailing: "2m", Height: theme.GitHubFeedRowHeight, KeepOpen: true},
 		{Feed: true, FeedSource: "jackyzha0/quartz", FeedReason: "subscribed", Label: "Quartz 5.4.2",
@@ -53,21 +61,31 @@ func TestGitHubTabsPreview(t *testing.T) {
 			FeedRead: true, Trailing: "2d", Height: theme.GitHubFeedRowHeight, KeepOpen: true},
 	}
 	activity := []Item{
-		tabs(1),
-		{AvatarRow: true, AvatarInitial: "A", Label: "@alice", AvatarAction: "started following you",
-			Trailing: "now", Height: theme.GitHubFeedRowHeight, KeepOpen: true},
-		{AvatarRow: true, AvatarInitial: "D", Label: "@dave", AvatarAction: "starred vyrx-dev/obar",
-			Trailing: "12m", Height: theme.GitHubFeedRowHeight, KeepOpen: true},
-		{AvatarRow: true, AvatarInitial: "M", Label: "@mira", AvatarAction: "started following you",
-			Trailing: "2h", Height: theme.GitHubFeedRowHeight, KeepOpen: true},
-		{AvatarRow: true, AvatarInitial: "R", Label: "@rin", AvatarAction: "starred vyrx-dev/tarang",
-			Trailing: "1d", Height: theme.GitHubFeedRowHeight, KeepOpen: true},
+		tabs(1), actions(1),
+		{AvatarRow: true, AvatarInitial: "A", AvatarGlyph: theme.GitHubFollowGlyph, Label: "@alice",
+			AvatarAction: "started following you", Trailing: "now",
+			Height: theme.GitHubFeedRowHeight, KeepOpen: true},
+		{AvatarRow: true, AvatarInitial: "D", AvatarGlyph: theme.GitHubStarGlyph, Label: "@dave",
+			AvatarAction: "starred vyrx-dev/obar", Trailing: "12m",
+			Height: theme.GitHubFeedRowHeight, KeepOpen: true},
+		{AvatarRow: true, AvatarInitial: "M", AvatarGlyph: theme.GitHubFollowGlyph, Label: "@mira",
+			AvatarAction: "started following you", Trailing: "2h",
+			Height: theme.GitHubFeedRowHeight, KeepOpen: true},
+		{AvatarRow: true, AvatarInitial: "R", AvatarGlyph: theme.GitHubStarGlyph, Label: "@rin",
+			AvatarAction: "starred vyrx-dev/tarang", Trailing: "1d",
+			Height: theme.GitHubFeedRowHeight, KeepOpen: true},
 		{ID: "gap", Spacer: true, Height: theme.MenuPanelGap},
 		{Label: "160 followers", Height: theme.MenuRowHeight, Static: true, Disabled: true},
 	}
 
 	draw := func(items []Item) *render.Canvas {
 		m := slideTestMenu(t, theme.BarBottom, theme.GitHubMenuWidth, theme.GitHubMenuMaxHeight)
+		m.faces.Title, _ = render.LoadFace(theme.ModuleFontPattern, 13)
+		m.faces.TitleRegular, _ = render.LoadFace(theme.WorkspaceFontPattern, 13)
+		m.faces.Tiny, _ = render.LoadFace(theme.WorkspaceFontPattern, 10)
+		m.faces.Small, _ = render.LoadFace(theme.WorkspaceFontPattern, 11)
+		m.faces.Action, _ = render.LoadFace(theme.NerdFontPattern, 14)
+		m.faces.EventIcon, _ = render.LoadFace(theme.NerdFontPattern, 12)
 		m.SetBarInset(theme.MenuBarSideInset)
 		m.SetMaxHeight(theme.GitHubMenuMaxHeight)
 		m.SetItems(Header{}, items)

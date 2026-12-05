@@ -114,8 +114,20 @@ func (m *Menu) drawAvatarRow(canvas *render.Canvas, item Item, card rect, top, r
 	}
 	drawLine(login, textLeft, loginTop, 18*scale,
 		fitText(login, item.Label, right-textLeft), theme.MenuForeground)
-	drawLine(action, textLeft, top+34*scale, 14*scale,
-		fitText(action, item.AvatarAction, right-textLeft), theme.MenuSecondaryForeground)
+	actionLeft := textLeft
+	if item.AvatarGlyph != 0 {
+		glyphFace := m.cardFace(m.faces.EventIcon)
+		if m.faces.EventIcon == nil {
+			glyphFace = m.cardFace(m.faces.Primary)
+		}
+		glyph := string(item.AvatarGlyph)
+		glyphWidth := int32(glyphFace.MeasureString(glyph))
+		drawLine(glyphFace, actionLeft, top+34*scale, 14*scale, glyph,
+			theme.MenuSecondaryForeground)
+		actionLeft += glyphWidth + 6*scale
+	}
+	drawLine(action, actionLeft, top+34*scale, 14*scale,
+		fitText(action, item.AvatarAction, right-actionLeft), theme.MenuSecondaryForeground)
 }
 
 // avatarInitial is the uppercase first rune of a login, or "?".

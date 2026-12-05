@@ -80,7 +80,7 @@ const (
 	GitHubMenuWidth     int32 = 460
 	GitHubMenuMaxHeight int32 = 372
 	// The GitHub card's pinned tab header and premium feed rows.
-	GitHubTabHeight             int32 = 44
+	GitHubTabHeight             int32 = 38
 	GitHubFeedRowHeight         int32 = 60
 	GitHubAvatarSize            int32 = 28
 	GitHubNotificationRowHeight int32 = 60
@@ -348,7 +348,11 @@ var (
 	BluetoothOffForeground = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
 	// A GitHub count of zero dims the glyph and value without hiding the slot.
 	GitHubZeroForeground = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
-	ModuleForeground     = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	// GitHubFollowGlyph and GitHubStarGlyph are Font Awesome's user-plus and
+	// star, verified in CaskaydiaCove 3.5.0 for the activity rows.
+	GitHubFollowGlyph rune = '\U0000F234'
+	GitHubStarGlyph   rune = '\U0000F005'
+	ModuleForeground       = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	// Every danger tone shares the readable #d08a8a: the old #6b3a3a sat at
 	// 2.04:1 on #121212 and was almost invisible on the bar.
 	NetworkDisconnectedForeground = DangerForeground

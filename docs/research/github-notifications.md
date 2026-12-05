@@ -26,9 +26,9 @@ are GETs; the only write is the explicit mark-all-read `PUT notifications`.
 |---|---|---|
 | notifications | `notifications?all=true&per_page=100` | `id`, `unread`, `reason`, `updated_at`, `subject.title`, `subject.url`, `repository.full_name`, `repository.html_url` |
 | followers total | `user` | `followers` |
-| recent followers | `user/followers?per_page=5` | `login` |
+| followers | `user/followers?per_page=100&page=N` (five pages) | `login`, server order kept |
 | repos | `user/repos?per_page=100&sort=pushed` | `full_name`, `stargazers_count` |
-| recent stargazers | `repos/<owner>/<repo>/stargazers?per_page=5` for the top three | `login` |
+| stargazers | `repos/<owner>/<repo>/stargazers?per_page=20` for the top three with `Accept: application/vnd.github.star+json` | `user.login`, `starred_at` (sorted descending) |
 | mark all read | `PUT notifications` | none (205 No Content) |
 
 `all=true` keeps read threads on the card as quieter rows; the bar counts only
@@ -48,6 +48,19 @@ A `Link` value is followed only when it is an `https://api.github.com/...`
 URL, so a malformed or hostile header cannot send gh somewhere else. The
 client stops after five pages. In tests, page 1 carries a `rel="next"` link and
 the fake `gh` returns page 2 from that absolute URL.
+
+## Follower order finding (2026-12-05)
+
+The public REST followers endpoint has no follow timestamp and its returned
+order is not the web "recent followers" order. Live comparison for `vyrx-dev`
+(160 followers, five pages capped at 500): REST returned `stefanomainardi`,
+`baxtr`, `osde8info` first, while the web recent list starts `Atnatewoss`,
+`devilcheng`, `k3rn3lbr3ach3r`. Those web names sit at REST positions 103, 6
+and 121, so reversing the list does not match either. The client therefore
+fetches up to 5x100 logins only as a deterministic identity set: it never calls
+them recent and hides baseline followers from the Activity feed. New followers
+observed after the baseline are the only follower rows, with the local
+observation time; stars use the real `starred_at`.
 
 ## URL derivation from `subject.url`
 
@@ -121,6 +134,6 @@ starred repos. No title, login or token was printed. The owner's bar was
 running throughout, so the new binary replaced it with `setsid` and no second
 bar was left. The live Notifications card was captured at
 `/tmp/opencode/github-live-card.png` and the both-tab mockup at
-`/tmp/opencode/github-tabs-v2.png`; PR #74 is still pending and the idle numbers
+`/tmp/opencode/github-tabs-v3.png`; PR #74 is still pending and the idle numbers
 are not claimed. The fake-`gh` tests cover the PUT, the tabs, the 60 px rows,
 new-activity detection and the rate-limit backoff.
