@@ -22,11 +22,11 @@ func TestSegmentedTabGeometryAndHitTesting(t *testing.T) {
 		t.Fatalf("tab height = %d", itemHeight(item))
 	}
 	left, width := tabRects(card, int32(len(item.Tabs)))
-	if left != 14 || width != 216 {
-		t.Fatalf("tab rects = %d/%d, want 14/216", left, width)
+	if left != 0 || width != 230 {
+		t.Fatalf("tab rects = %d/%d, want 0/230", left, width)
 	}
-	if got := int32(len(item.Tabs)) * width; got != card.w-28 {
-		t.Fatalf("tabs span %d, want %d", got, card.w-28)
+	if got := int32(len(item.Tabs)) * width; got != card.w {
+		t.Fatalf("tabs span %d, want full width %d", got, card.w)
 	}
 
 	hit, ok := m.tabsHit(item, card, 0, 15, 20)
@@ -37,8 +37,9 @@ func TestSegmentedTabGeometryAndHitTesting(t *testing.T) {
 	if !ok || hit.ID != "tab:two" {
 		t.Fatalf("second half hit = %+v/%v", hit, ok)
 	}
-	if _, ok := m.tabsHit(item, card, 0, 5, 20); ok {
-		t.Fatal("a press in the 14 px side inset hit a tab")
+	hit, ok = m.tabsHit(item, card, 0, 5, 20)
+	if !ok || hit.ID != "tab:one" {
+		t.Fatal("a press at the card edge did not hit the first tab")
 	}
 	if _, ok := m.tabsHit(item, card, 0, 15, 40); ok {
 		t.Fatal("a press below the tab control hit a tab")

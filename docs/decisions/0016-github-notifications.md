@@ -2,7 +2,7 @@
 
 Date: 2026-12-05. Status: implemented on `feature/github-notifications`, merged
 with `main` at `481b17b`, PR #74 pending, no merge. Visuals:
-`/tmp/opencode/github-tabs-v3.png` and `/tmp/opencode/github-live-card.png`.
+`/tmp/opencode/github-tabs-v5.png` and `/tmp/opencode/github-live-card-v5.png`.
 
 ## Decision
 
@@ -32,24 +32,27 @@ per-thread mark-read, PATCH, DELETE, subscription, follow or star call.
   box. Left-click opens the card; middle-click toggles the tenth text label
   (`gh 6` / `gh 0` dim / `gh --`); right and wheel do nothing.
 - Card: 460 px wide, capped at 372 px, square, `#121212`, the shared 10 px
-  bar-side band and screen-facing border, no title. A pinned 38 px symmetric
-  segmented control has two equal halves inside a 14 px side inset: the active
-  half is filled `#333333` with a 13/600 `#d0d0d0` label, the inactive half
-  stays on the card with a 13/400 `#8a8a8a` label; square, no underline. A
-  pinned 28 px action row right-aligns the 28 px refresh button (shared 270°
-  arc only in flight) and, on Notifications, the 28 px mark-all-read tick.
+  bar-side band and screen-facing border, no title. A pinned 38 px full-bleed
+  segmented control has two equal halves spanning the card edge to edge: the
+  active half is filled `#333333` with a left-aligned 14 px 13/600 `#d0d0d0`
+  label, the inactive `#121212` half has a left-aligned 14 px 13/400 `#8a8a8a`
+  label; square, no outer inset, with a 1 px `#2a2a2a` divider below. A pinned
+  28 px action row right-aligns the 28 px refresh button (shared 270° arc only
+  in flight) and the global clear-all tick.
 - Notifications: one 60 px row per event with 14 px padding, an unread 6 px
   dot, a 10/400 source line and relative time, a one-line ellipsised 13/600
   title (12/400 `#a0a0a0` read) and an 11/400 reason; click opens the strict
-  github.com page. A successful mark-all-read clears the rows and shows
-  `no notifications` with the bar at zero.
-- Activity: one chronological feed of new followers observed after the silent
-  baseline and stars sorted by real `starred_at`; one 60 px row each with a
-  28 px circular initial, a 12 px person-plus/star glyph, `@login` 13/600,
-  action text 11/400 and relative time; click opens the profile/repo. The
-  follower total is a quiet footer line, not a row. Public REST has no follow
-  timestamp and its order is not the web recent list, so baseline followers are
-  hidden and no follower row is called recent. Empty states are
+  github.com page.
+- Clear-all is available on both tabs: one PUT marks all notifications read,
+  empties Notifications, clears Activity, resets the follower/star baseline to
+  the current state, zeroes the bar and leaves both tabs empty until genuinely
+  new events arrive.
+- Activity: at most three recent GraphQL followers and three recent REST stars
+  sorted by `starred_at`; one 60 px row each with a 28 px circular initial, a
+  12 px person-plus/star glyph, `@login` 13/600, action text 11/400 and, for
+  stars, relative time; click opens the profile/repo. The follower total is a
+  quiet footer line. GraphQL follower order matches the web recent list; REST
+  has no follow timestamp, so follower rows have no time. Empty states are
   `no notifications` and `no recent activity`.
 - New activity: the first profile read is a silent baseline; later unseen
   followers/stars post one in-shell `GitHub` toast each (title

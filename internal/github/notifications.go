@@ -39,14 +39,14 @@ type NotificationResult struct {
 	NotModified  bool
 }
 
-// Notifications reads the notification inbox, follows Link pagination and
-// honours ETag/Last-Modified. all=true keeps read threads on the card as
-// quieter rows; the bar counts only the unread ones.
+// Notifications reads the unread notification inbox, follows Link pagination
+// and honours ETag/Last-Modified. Read threads stay out of the card so the
+// global clear-all can leave an honest empty state until new notifications.
 func (c *Client) Notifications(ctx context.Context, condition Condition) (NotificationResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, notificationsTimeout)
 	defer cancel()
 
-	args := getArgs("notifications?all=true&per_page=100")
+	args := getArgs("notifications?per_page=100")
 	switch {
 	case condition.ETag != "":
 		args = append(args, "-H", "If-None-Match: "+condition.ETag)
@@ -119,6 +119,9 @@ func decodeThreads(data []byte) ([]Thread, error) {
 
 	threads := make([]Thread, 0, len(wire))
 	for _, source := range wire {
+		if !source.Unread {
+			continue
+		}
 		updatedAt, err := time.Parse(time.RFC3339, source.UpdatedAt)
 		if err != nil {
 			return nil, Failure{Kind: KindDecode}

@@ -64,14 +64,14 @@ func TestNotificationsParsesUnreadAndDerivesWebURLs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Notifications() = %v", err)
 	}
-	if len(seen) != 1 || strings.Join(seen[0], " ") != "api -i --method GET notifications?all=true&per_page=100" {
+	if len(seen) != 1 || strings.Join(seen[0], " ") != "api -i --method GET notifications?per_page=100" {
 		t.Fatalf("args = %v", seen)
 	}
 	if result.NotModified || result.ETag != `W/"abc"` || result.LastModified == "" {
 		t.Fatalf("result = %+v", result)
 	}
-	if len(result.Threads) != 5 {
-		t.Fatalf("threads = %d, want 5 (4 unread + 1 read)", len(result.Threads))
+	if len(result.Threads) != 4 {
+		t.Fatalf("threads = %d, want 4 unread", len(result.Threads))
 	}
 	want := []struct {
 		id, url string
@@ -144,11 +144,11 @@ func TestNotificationsFollowsPagination(t *testing.T) {
 	if seen[1][len(seen[1])-1] != "https://api.github.com/notifications?per_page=100&page=2" {
 		t.Fatalf("page 2 args = %v", seen[1])
 	}
-	if len(result.Threads) != 6 {
-		t.Fatalf("threads = %d, want 5 + 1", len(result.Threads))
+	if len(result.Threads) != 5 {
+		t.Fatalf("threads = %d, want 4 + 1", len(result.Threads))
 	}
-	if result.Threads[5].URL != "https://github.com/vyrx-dev/obar/discussions/17" {
-		t.Fatalf("last thread = %+v", result.Threads[5])
+	if result.Threads[4].URL != "https://github.com/vyrx-dev/obar/discussions/17" {
+		t.Fatalf("last thread = %+v", result.Threads[4])
 	}
 }
 
@@ -291,10 +291,8 @@ func TestFollowersAndStars(t *testing.T) {
 	client := newWithRunner(func(_ context.Context, args ...string) ([]byte, error) {
 		endpoint := args[len(args)-1]
 		switch {
-		case endpoint == "user":
-			return response(200, nil, fixture(t, "user.json")), nil
-		case strings.HasPrefix(endpoint, "user/followers"):
-			return response(200, nil, fixture(t, "followers.json")), nil
+		case strings.HasPrefix(endpoint, "query="):
+			return response(200, nil, fixture(t, "followers_graphql.json")), nil
 		case strings.HasPrefix(endpoint, "user/repos"):
 			return response(200, nil, fixture(t, "repos.json")), nil
 		case strings.Contains(endpoint, "/stargazers"):
@@ -309,7 +307,7 @@ func TestFollowersAndStars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Followers() = %v", err)
 	}
-	if followers.Total != 42 || strings.Join(followers.Logins, ",") != "alice,bob,carol" {
+	if followers.Total != 160 || strings.Join(followers.Logins[:3], ",") != "Atnatewoss,devilcheng,k3rn3lbr3ach3r" {
 		t.Fatalf("followers = %+v", followers)
 	}
 
@@ -394,7 +392,7 @@ printf 'HTTP/2.0 200 OK\r\nEtag: W/"shim"\r\n\r\n[]'
 	if err != nil {
 		t.Fatalf("read call log: %v", err)
 	}
-	if got := string(data); got != "argv=api -i --method GET notifications?all=true&per_page=100\n" {
+	if got := string(data); got != "argv=api -i --method GET notifications?per_page=100\n" {
 		t.Fatalf("calls = %q", got)
 	}
 	if strings.Contains(string(data), "secret-sentinel") || strings.Contains(string(data), "token") {
@@ -430,8 +428,8 @@ func TestDefaultTimeouts(t *testing.T) {
 					return nil, fmt.Errorf("deadline %v outside %v..%v", remaining, test.least, test.most)
 				}
 				body := []byte("[]")
-				if args[len(args)-1] == "user" {
-					body = []byte(`{"followers":0}`)
+				if strings.HasPrefix(args[len(args)-1], "query=") {
+					body = fixture(t, "followers_graphql.json")
 				}
 				return response(200, nil, body), nil
 			})
@@ -566,10 +564,8 @@ func TestOnlyMarkAllReadIsAWrite(t *testing.T) {
 		switch {
 		case strings.HasPrefix(endpoint, "notifications"):
 			return response(200, nil, []byte("[]")), nil
-		case endpoint == "user":
-			return response(200, nil, []byte(`{"followers":0}`)), nil
-		case strings.HasPrefix(endpoint, "user/followers"):
-			return response(200, nil, []byte("[]")), nil
+		case strings.HasPrefix(endpoint, "query="):
+			return response(200, nil, fixture(t, "followers_graphql.json")), nil
 		case strings.HasPrefix(endpoint, "user/repos"):
 			return response(200, nil, []byte("[]")), nil
 		default:
@@ -596,6 +592,11 @@ func TestOnlyMarkAllReadIsAWrite(t *testing.T) {
 		for index, arg := range args {
 			if arg == "--method" && index+1 < len(args) {
 				method = args[index+1]
+			}
+			if arg == "graphql" {
+				// The GraphQL follower query is a read even though gh sends
+				// it as its standard POST request.
+				method = "GET"
 			}
 		}
 		switch method {
@@ -629,19 +630,16 @@ func TestRateLimitResetIsParsed(t *testing.T) {
 	}
 }
 
-func TestFollowersKeepsTheTotalWhenRecentsFail(t *testing.T) {
-	client := newWithRunner(func(_ context.Context, args ...string) ([]byte, error) {
-		if args[len(args)-1] == "user" {
-			return response(200, nil, []byte(`{"followers":42}`)), nil
-		}
-		return response(403, map[string]string{"X-RateLimit-Remaining": "42"}, nil), errors.New("exit status 1")
+func TestFollowersGraphQLErrorIsClassified(t *testing.T) {
+	client := newWithRunner(func(_ context.Context, _ ...string) ([]byte, error) {
+		return response(200, nil, []byte(`{"errors":[{"message":"Resource not accessible by integration"}]}`)), nil
 	})
 	followers, err := client.Followers(context.Background())
-	if err == nil {
-		t.Fatal("Followers() hid the recent-list failure")
+	if err == nil || KindOf(err) != KindOther {
+		t.Fatalf("Followers() = %+v, %v", followers, err)
 	}
-	if followers.Total != 42 || len(followers.Logins) != 0 {
-		t.Fatalf("followers = %+v, want the total without logins", followers)
+	if followers.Total != 0 || len(followers.Logins) != 0 {
+		t.Fatalf("error invented followers: %+v", followers)
 	}
 }
 
@@ -669,26 +667,20 @@ printf 'HTTP/2.0 205 Reset Content\r\n\r\n'
 	}
 }
 
-func TestFollowersKeepAPIReturnedOrderAcrossPages(t *testing.T) {
+func TestFollowersKeepGraphQLOrderAcrossPages(t *testing.T) {
 	var calls []string
 	client := newWithRunner(func(_ context.Context, args ...string) ([]byte, error) {
-		endpoint := args[len(args)-1]
-		calls = append(calls, endpoint)
-		switch {
-		case endpoint == "user":
-			return response(200, nil, []byte(`{"followers":102}`)), nil
-		case strings.Contains(endpoint, "&page=1"):
-			users := make([]string, 100)
-			for index := range users {
-				users[index] = fmt.Sprintf(`{"login":"user%03d"}`, index)
-			}
-			return response(200, nil, []byte("["+strings.Join(users, ",")+"]")), nil
-		case strings.Contains(endpoint, "&page=2"):
-			return response(200, nil, []byte(`[{"login":"last1"},{"login":"last2"}]`)), nil
-		default:
-			t.Fatalf("unexpected endpoint %q", endpoint)
-			return nil, nil
+		joined := strings.Join(args, " ")
+		calls = append(calls, joined)
+		if strings.Contains(joined, "cursor=c1") {
+			return response(200, nil, []byte(`{"data":{"viewer":{"followers":{"totalCount":102,"nodes":[{"login":"last1"},{"login":"last2"}],"pageInfo":{"hasNextPage":false,"endCursor":""}}}}}`)), nil
 		}
+		users := make([]string, 100)
+		for index := range users {
+			users[index] = fmt.Sprintf(`{"login":"user%03d"}`, index)
+		}
+		return response(200, nil, []byte(`{"data":{"viewer":{"followers":{"totalCount":102,"nodes":[`+
+			strings.Join(users, ",")+`],"pageInfo":{"hasNextPage":true,"endCursor":"c1"}}}}}`)), nil
 	})
 	followers, err := client.Followers(context.Background())
 	if err != nil {
@@ -699,8 +691,8 @@ func TestFollowersKeepAPIReturnedOrderAcrossPages(t *testing.T) {
 		t.Fatalf("logins = %d, first %q, 100th %q", len(followers.Logins),
 			followers.Logins[0], followers.Logins[99])
 	}
-	if len(calls) != 3 {
-		t.Fatalf("calls = %v, want user + two follower pages", calls)
+	if len(calls) != 2 || !strings.Contains(calls[1], "cursor=c1") {
+		t.Fatalf("calls = %v, want two GraphQL pages", calls)
 	}
 }
 

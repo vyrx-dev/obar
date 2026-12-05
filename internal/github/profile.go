@@ -42,48 +42,86 @@ const (
 	starPageSize = 20
 )
 
-// Followers reads the follower total and up to five pages of logins in the
-// server's returned order. It does not reverse the list: the live REST order
-// does not match the web recent-followers order, so the card never claims it
-// is recency.
+// followersQuery asks the GraphQL viewer connection, whose node order is the
+// same newest-first order as the web recent-followers page. The public REST
+// followers endpoint has no follow timestamp and a different order.
+const followersQuery = `query($cursor: String) {
+  viewer {
+    followers(first: 100, after: $cursor) {
+      totalCount
+      nodes { login }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`
+
+type followersPayload struct {
+	Data struct {
+		Viewer struct {
+			Followers struct {
+				TotalCount int `json:"totalCount"`
+				Nodes      []struct {
+					Login string `json:"login"`
+				} `json:"nodes"`
+				PageInfo struct {
+					HasNextPage bool   `json:"hasNextPage"`
+					EndCursor   string `json:"endCursor"`
+				} `json:"pageInfo"`
+			} `json:"followers"`
+		} `json:"viewer"`
+	} `json:"data"`
+	Errors []json.RawMessage `json:"errors"`
+}
+
+// Followers reads the follower total and up to five 100-item pages through
+// GraphQL. The node order matches the web recent list, so unlike the REST
+// endpoint these logins are genuinely recent; GitHub still exposes no exact
+// follow timestamp.
 func (c *Client) Followers(ctx context.Context) (Followers, error) {
 	ctx, cancel := context.WithTimeout(ctx, profileTimeout)
 	defer cancel()
 
-	response, err := c.call(ctx, profileTimeout, getArgs("user")...)
-	if err != nil {
-		return Followers{}, err
-	}
-	var user struct {
-		Followers int `json:"followers"`
-	}
-	if err := json.Unmarshal(response.Body, &user); err != nil {
-		return Followers{}, Failure{Kind: KindDecode}
-	}
-
-	followers := Followers{Total: user.Followers}
-	for page := 1; page <= maxFollowerPages; page++ {
-		response, err = c.call(ctx, profileTimeout,
-			getArgs(fmt.Sprintf("user/followers?per_page=100&page=%d", page))...)
+	followers := Followers{}
+	cursor := ""
+	for page := 0; page < maxFollowerPages; page++ {
+		args := []string{"api", "-i", "graphql", "-f", "query=" + followersQuery}
+		if cursor != "" {
+			args = append(args, "-f", "cursor="+cursor)
+		}
+		response, err := c.call(ctx, profileTimeout, args...)
 		if err != nil {
 			return followers, err
 		}
-		var users []struct {
-			Login string `json:"login"`
+		payload, err := decodeFollowers(response.Body)
+		if err != nil {
+			return followers, err
 		}
-		if err := json.Unmarshal(response.Body, &users); err != nil {
-			return followers, Failure{Kind: KindDecode}
+		if page == 0 {
+			followers.Total = payload.Data.Viewer.Followers.TotalCount
 		}
-		for _, entry := range users {
-			if entry.Login != "" {
-				followers.Logins = append(followers.Logins, entry.Login)
+		for _, node := range payload.Data.Viewer.Followers.Nodes {
+			if node.Login != "" {
+				followers.Logins = append(followers.Logins, node.Login)
 			}
 		}
-		if len(users) < 100 {
+		if !payload.Data.Viewer.Followers.PageInfo.HasNextPage ||
+			payload.Data.Viewer.Followers.PageInfo.EndCursor == "" {
 			break
 		}
+		cursor = payload.Data.Viewer.Followers.PageInfo.EndCursor
 	}
 	return followers, nil
+}
+
+func decodeFollowers(body []byte) (followersPayload, error) {
+	var payload followersPayload
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return followersPayload{}, Failure{Kind: KindDecode}
+	}
+	if len(payload.Errors) > 0 {
+		return followersPayload{}, Failure{Kind: KindOther}
+	}
+	return payload, nil
 }
 
 // Stars reads the user's repositories, keeps the three with the most stars and

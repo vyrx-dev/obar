@@ -216,12 +216,10 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 		ActionSpin:     view.spinning,
 		ActionDisabled: view.spinning || githubRateLimited(view.rateLimitedUntil, view.now),
 	}
-	if tab == githubTabNotifications {
-		actions.ActionID2 = githubMarkReadID
-		actions.ActionIcon2 = githubMarkReadIcon
-		actions.ActionDisabled2 = view.markingRead || unreadCount(view.threads) == 0 ||
-			githubRateLimited(view.rateLimitedUntil, view.now)
-	}
+	actions.ActionID2 = githubMarkReadID
+	actions.ActionIcon2 = githubMarkReadIcon
+	actions.ActionDisabled2 = view.markingRead ||
+		githubRateLimited(view.rateLimitedUntil, view.now)
 
 	items := []menu.Item{tabs, actions}
 	if githubRateLimited(view.rateLimitedUntil, view.now) {
@@ -297,10 +295,11 @@ func githubNotificationRows(view githubCardView) []menu.Item {
 	return rows
 }
 
-// githubActivityRows builds one chronological feed of follower and star events
-// plus a quiet follower-total footer. No summary rows.
+// githubActivityRows builds two quiet groups: recent followers in GraphQL
+// order and recent stars by starred_at. Followers have no follow timestamp, so
+// they show no relative time; stars do.
 func githubActivityRows(view githubCardView) []menu.Item {
-	rows := make([]menu.Item, 0, len(view.activity)+2)
+	rows := make([]menu.Item, 0, len(view.activity)+4)
 	if view.activityErr != nil {
 		rows = append(rows, githubFailureRow(view.activityErr))
 	}
@@ -313,28 +312,28 @@ func githubActivityRows(view githubCardView) []menu.Item {
 	if len(view.activity) == 0 {
 		return append(rows, menu.Item{Label: "no recent activity", Height: theme.MenuRowHeight, Static: true})
 	}
-	for _, event := range view.activity {
-		trailing := ""
-		if !event.SeenAt.IsZero() {
-			trailing = github.RelativeTime(event.SeenAt, view.now)
+
+	followers, stars := splitActivity(view.activity)
+	if len(followers) > 0 {
+		if len(stars) > 0 {
+			rows = append(rows, menu.Item{Label: "recent followers", Section: true, Height: theme.MenuSplitLabelHeight})
 		}
-		row := menu.Item{
-			ID:            "github:activity:" + event.ID,
-			AvatarRow:     true,
-			AvatarInitial: githubInitial(event.Login),
-			AvatarGlyph:   githubActivityGlyph(event),
-			Label:         "@" + event.Login,
-			AvatarAction:  githubActivityAction(event),
-			Trailing:      trailing,
-			Height:        theme.GitHubFeedRowHeight,
-			Static:        event.URL == "",
-			KeepOpen:      event.URL != "",
+		for _, event := range followers {
+			rows = append(rows, githubActivityRow(event, view.now))
 		}
-		rows = append(rows, row)
+	}
+	if len(stars) > 0 {
+		if len(followers) > 0 {
+			rows = append(rows, menu.Item{ID: "github:activity:gap", Spacer: true, Height: theme.MenuPanelGap})
+			rows = append(rows, menu.Item{Label: "recent stars", Section: true, Height: theme.MenuSplitLabelHeight})
+		}
+		for _, event := range stars {
+			rows = append(rows, githubActivityRow(event, view.now))
+		}
 	}
 	if view.followers.Total > 0 {
 		rows = append(rows,
-			menu.Item{ID: "github:activity:gap", Spacer: true, Height: theme.MenuPanelGap},
+			menu.Item{ID: "github:activity:footer-gap", Spacer: true, Height: theme.MenuPanelGap},
 			menu.Item{
 				Label:    fmt.Sprintf("%d followers", view.followers.Total),
 				Height:   theme.MenuRowHeight,
@@ -343,6 +342,37 @@ func githubActivityRows(view githubCardView) []menu.Item {
 			})
 	}
 	return rows
+}
+
+func splitActivity(events []githubActivity) (followers, stars []githubActivity) {
+	for _, event := range events {
+		switch event.Kind {
+		case githubActivityFollower:
+			followers = append(followers, event)
+		case githubActivityStar:
+			stars = append(stars, event)
+		}
+	}
+	return followers, stars
+}
+
+func githubActivityRow(event githubActivity, now time.Time) menu.Item {
+	trailing := ""
+	if !event.SeenAt.IsZero() {
+		trailing = github.RelativeTime(event.SeenAt, now)
+	}
+	return menu.Item{
+		ID:            "github:activity:" + event.ID,
+		AvatarRow:     true,
+		AvatarInitial: githubInitial(event.Login),
+		AvatarGlyph:   githubActivityGlyph(event),
+		Label:         "@" + event.Login,
+		AvatarAction:  githubActivityAction(event),
+		Trailing:      trailing,
+		Height:        theme.GitHubFeedRowHeight,
+		Static:        event.URL == "",
+		KeepOpen:      event.URL != "",
+	}
 }
 
 func githubThreadLabel(thread github.Thread) string {
@@ -458,8 +488,8 @@ func githubTabForID(id string) (int, bool) {
 	}
 }
 
-// githubActivityEvents flattens the follower and stargazer lists in their
-// returned order. The APIs have no timestamps; SeenAt is stamped by the merge.
+// githubActivityEvents flattens the GraphQL recent-follower order and the
+// starred_at-sorted stargazers. Followers carry no time; stars do.
 func githubActivityEvents(followers github.Followers, stars []github.Star) []githubActivity {
 	events := make([]githubActivity, 0, len(followers.Logins))
 	for _, login := range followers.Logins {
@@ -470,9 +500,10 @@ func githubActivityEvents(followers github.Followers, stars []github.Star) []git
 			URL:   github.ProfileURL(login),
 		})
 	}
+	starEvents := make([]githubActivity, 0)
 	for _, star := range stars {
 		for _, recent := range star.Recent {
-			events = append(events, githubActivity{
+			starEvents = append(starEvents, githubActivity{
 				ID:     "star:" + star.Repo + ":" + recent.Login,
 				Kind:   githubActivityStar,
 				Login:  recent.Login,
@@ -482,32 +513,22 @@ func githubActivityEvents(followers github.Followers, stars []github.Star) []git
 			})
 		}
 	}
-	return events
+	sort.SliceStable(starEvents, func(i, j int) bool {
+		return starEvents[i].SeenAt.After(starEvents[j].SeenAt)
+	})
+	return append(events, starEvents...)
 }
 
 // applyGitHubActivity establishes a silent first baseline and afterwards
-// returns only unseen events. The feed stays newest first and bounded.
+// returns only unseen events. The visible feed keeps the GraphQL follower order
+// and the starred_at star order; it is not a cross-type timestamp claim.
 func applyGitHubActivity(card *githubCard, followers github.Followers, stars []github.Star, now time.Time) []githubActivity {
 	events := githubActivityEvents(followers, stars)
-	if !card.activityBaseline {
+	wasBaseline := card.activityBaseline
+	if !wasBaseline {
 		card.activityBaseline = true
 		card.activitySeen = make(map[string]bool, len(events))
-		card.activity = nil
-		for _, event := range events {
-			card.activitySeen[event.ID] = true
-			// Followers have no follow timestamp in public REST. Keep the
-			// baseline silent for them instead of inventing a "now" time.
-			// Stars carry starred_at, so they are real recent events.
-			if event.Kind == githubActivityStar {
-				card.activity = append(card.activity, event)
-			}
-		}
-		sort.SliceStable(card.activity, func(i, j int) bool {
-			return card.activity[i].SeenAt.After(card.activity[j].SeenAt)
-		})
-		return nil
-	}
-	if card.activitySeen == nil {
+	} else if card.activitySeen == nil {
 		card.activitySeen = make(map[string]bool)
 	}
 	newEvents := make([]githubActivity, 0)
@@ -515,22 +536,30 @@ func applyGitHubActivity(card *githubCard, followers github.Followers, stars []g
 		if card.activitySeen[event.ID] {
 			continue
 		}
-		if event.Kind == githubActivityFollower {
-			// The local observation time is the only timestamp a follower
-			// event ever gets; it is labelled as activity, not GitHub recency.
-			event.SeenAt = now
-		}
 		card.activitySeen[event.ID] = true
-		card.activity = append(card.activity, event)
-		newEvents = append(newEvents, event)
+		if wasBaseline {
+			newEvents = append(newEvents, event)
+		}
 	}
-	sort.SliceStable(card.activity, func(i, j int) bool {
-		return card.activity[i].SeenAt.After(card.activity[j].SeenAt)
-	})
-	if len(card.activity) > githubActivityLimit {
-		card.activity = card.activity[:githubActivityLimit]
+	if !wasBaseline {
+		card.activity = buildActivityFeed(events)
+	} else {
+		card.activity = buildActivityFeed(append(newEvents, card.activity...))
 	}
 	return newEvents
+}
+
+// buildActivityFeed shows up to eight recent followers and twenty recent
+// stars. The groups keep their own order; the card labels them when both exist.
+func buildActivityFeed(events []githubActivity) []githubActivity {
+	followers, stars := splitActivity(events)
+	if len(followers) > 3 {
+		followers = followers[:3]
+	}
+	if len(stars) > 3 {
+		stars = stars[:3]
+	}
+	return append(followers, stars...)
 }
 
 // githubToastContent turns one activity event into the in-shell toast text and
@@ -692,4 +721,10 @@ func applyGitHubMarkedRead(card *githubCard) {
 	card.markReadErr = nil
 	card.etag = ""
 	card.lastModified = ""
+	card.activity = nil
+	card.activityBaseline = true
+	card.activitySeen = make(map[string]bool)
+	for _, event := range githubActivityEvents(card.followers, card.stars) {
+		card.activitySeen[event.ID] = true
+	}
 }

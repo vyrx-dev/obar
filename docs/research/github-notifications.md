@@ -24,17 +24,17 @@ are GETs; the only write is the explicit mark-all-read `PUT notifications`.
 
 | Section | Endpoint | Fields |
 |---|---|---|
-| notifications | `notifications?all=true&per_page=100` | `id`, `unread`, `reason`, `updated_at`, `subject.title`, `subject.url`, `repository.full_name`, `repository.html_url` |
+| notifications | `notifications?per_page=100` (unread) | `id`, `unread`, `reason`, `updated_at`, `subject.title`, `subject.url`, `repository.full_name`, `repository.html_url` |
 | followers total | `user` | `followers` |
-| followers | `user/followers?per_page=100&page=N` (five pages) | `login`, server order kept |
+| followers | GraphQL `viewer.followers(first:100, after:$cursor)` (five pages) | `totalCount`, `nodes { login }`, `pageInfo` (web recent order, no follow time) |
 | repos | `user/repos?per_page=100&sort=pushed` | `full_name`, `stargazers_count` |
 | stargazers | `repos/<owner>/<repo>/stargazers?per_page=20` for the top three with `Accept: application/vnd.github.star+json` | `user.login`, `starred_at` (sorted descending) |
 | mark all read | `PUT notifications` | none (205 No Content) |
 
-`all=true` keeps read threads on the card as quieter rows; the bar counts only
-unread. The card is one feed of individual events with a pinned 44 px tab
-header; Activity is a chronological follower/star feed, and mark-all-read is
-the only write.
+Read threads stay out of the card so the global clear-all can show an honest
+empty state. The card is one feed of individual events with a pinned 38 px
+full-bleed segmented control; Activity is a recent follower/star feed, and
+clear-all is the only write.
 
 ## Validators and pagination
 
@@ -51,16 +51,24 @@ the fake `gh` returns page 2 from that absolute URL.
 
 ## Follower order finding (2026-12-05)
 
-The public REST followers endpoint has no follow timestamp and its returned
-order is not the web "recent followers" order. Live comparison for `vyrx-dev`
-(160 followers, five pages capped at 500): REST returned `stefanomainardi`,
-`baxtr`, `osde8info` first, while the web recent list starts `Atnatewoss`,
-`devilcheng`, `k3rn3lbr3ach3r`. Those web names sit at REST positions 103, 6
-and 121, so reversing the list does not match either. The client therefore
-fetches up to 5x100 logins only as a deterministic identity set: it never calls
-them recent and hides baseline followers from the Activity feed. New followers
-observed after the baseline are the only follower rows, with the local
-observation time; stars use the real `starred_at`.
+GraphQL matches the web page. Live
+`gh api graphql -f query='{ user(login:"vyrx-dev") { followers(first: 10) { nodes { login } } } }'`
+returned `Atnatewoss`, `devilcheng`, `k3rn3lbr3ach3r`, `DN-Chandan`,
+`victorpreston`, `dhaniyaacoded`, `skullofthemartyr`, `usaggii`,
+`proziyan2008-stack`, `gurvindersingh-web`, exactly the web recent order.
+
+The public REST endpoint
+`users/vyrx-dev/followers?per_page=100` returned `stefanomainardi`, `baxtr`,
+`osde8info` first; the web top names sat at REST positions 103, 6 and 121, so
+the REST order is neither newest-first nor oldest-first for the web list, and
+reversing it does not help.
+
+GraphQL `UserConnection` has `edges { cursor, node }`, `nodes`, `pageInfo` and
+`totalCount`; it does not expose a follow timestamp. The GraphQL node order is
+therefore the true recent order without an exact time. The client uses the
+viewer followers connection for the Activity feed, paginating up to five
+100-item pages. Followers show no relative time; stars keep REST
+`Accept: application/vnd.github.star+json` and sort by `starred_at`.
 
 ## URL derivation from `subject.url`
 
@@ -114,7 +122,8 @@ line; the bar keeps the last unread count.
   for the tick so a broken scope is not spawned on every click.
 - Followers and stars: on Activity and every 900th shared tick (30 min); a
   failed pass waits for the next 30-minute window. The first pass is a silent
-  activity baseline; later unseen followers/stars post one in-shell toast.
+  activity baseline; later unseen followers/stars post one in-shell toast. The
+  Activity feed shows at most three recent followers and three recent stars.
 - One notifications read and one profile read in flight; the client serializes
   all `gh` commands.
 - Timeouts: 30 s for notifications (including pages), 15 s for followers and
@@ -133,7 +142,7 @@ On 2026-12-05, `gh auth status` reported an authenticated account. A gated
 starred repos. No title, login or token was printed. The owner's bar was
 running throughout, so the new binary replaced it with `setsid` and no second
 bar was left. The live Notifications card was captured at
-`/tmp/opencode/github-live-card.png` and the both-tab mockup at
-`/tmp/opencode/github-tabs-v3.png`; PR #74 is still pending and the idle numbers
+`/tmp/opencode/github-live-card-v5.png` and the both-tab mockup at
+`/tmp/opencode/github-tabs-v5.png`; PR #74 is still pending and the idle numbers
 are not claimed. The fake-`gh` tests cover the PUT, the tabs, the 60 px rows,
 new-activity detection and the rate-limit backoff.

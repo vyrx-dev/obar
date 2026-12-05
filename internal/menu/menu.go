@@ -3131,15 +3131,15 @@ func (m *Menu) tabLabelRects(item Item, card rect, scale int32) (lefts, widths [
 	return lefts, widths
 }
 
-// tabRects returns the two equal tab halves inside a 14 px side inset.
+// tabRects returns the full-bleed equal tab halves.
 func tabRects(card rect, count int32) (left, width int32) {
-	width = (card.w - 28) / count
-	return card.x + 14, width
+	width = card.w / count
+	return card.x, width
 }
 
-// drawTabs paints a symmetric segmented control: two equal halves at 38 px,
-// the active half filled #333333 with a 13/600 label, the inactive half on the
-// card with a 13/400 label. There is no underline, pill or band.
+// drawTabs paints a full-bleed segmented control: two equal halves at 38 px,
+// the active half filled #333333 with a left-aligned 13/600 label, the inactive
+// half on the card with a left-aligned 13/400 label, and a 1 px divider below.
 func (m *Menu) drawTabs(canvas *render.Canvas, item Item, card rect, top, rowHeight, scale int32,
 	withContent func(color.RGBA) color.RGBA) {
 	left, width := tabRects(card, int32(len(item.Tabs)))
@@ -3156,9 +3156,10 @@ func (m *Menu) drawTabs(canvas *render.Canvas, item Item, card rect, top, rowHei
 		}
 		ascent, descent, _ := face.Metrics()
 		baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
-		labelWidth := int32(face.MeasureString(tab.Label))
-		canvas.DrawString(face, x+(width-labelWidth)/2, baseline, tab.Label, withContent(colour))
+		canvas.DrawString(face, x+14*scale, baseline, tab.Label, withContent(colour))
 	}
+	canvas.FillRect(card.x, top+rowHeight-scale, card.w, scale,
+		withContent(theme.MenuDivider))
 }
 
 // drawActionRow paints the slim 28 px action line under the tabs.

@@ -2129,7 +2129,7 @@ func main() {
 		if !ghEnabledFlag || !ghAvailable || !ghAuthenticated || githubMarkReadInFlight {
 			return
 		}
-		if len(gh.threads) == 0 || githubRateLimited(githubRateLimitedUntil, time.Now()) {
+		if githubRateLimited(githubRateLimitedUntil, time.Now()) {
 			return
 		}
 		githubMarkReadInFlight = true

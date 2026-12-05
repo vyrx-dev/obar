@@ -47,7 +47,7 @@ func githubTestView() githubCardView {
 		followersOK: true,
 		activity: []githubActivity{
 			{ID: "follower:alice", Kind: githubActivityFollower, Login: "alice",
-				URL: "https://github.com/alice", SeenAt: now},
+				URL: "https://github.com/alice"},
 			{ID: "star:vyrx-dev/tarang:dave", Kind: githubActivityStar, Login: "dave",
 				Repo: "vyrx-dev/tarang", URL: "https://github.com/vyrx-dev/tarang", SeenAt: now},
 		},
@@ -140,7 +140,7 @@ func TestGitHubActivityTabShowsOneEventPerRow(t *testing.T) {
 	}
 	alice := githubItemByID(t, items, "github:activity:follower:alice")
 	if !alice.AvatarRow || alice.AvatarInitial != "A" || alice.Label != "@alice" ||
-		alice.AvatarAction != "started following you" || alice.Trailing != "now" ||
+		alice.AvatarAction != "started following you" || alice.Trailing != "" ||
 		alice.AvatarGlyph != theme.GitHubFollowGlyph ||
 		alice.Height != theme.GitHubFeedRowHeight {
 		t.Fatalf("follower row = %+v", alice)
@@ -244,16 +244,16 @@ func TestGitHubRefreshSpinnerAndMarkReadGating(t *testing.T) {
 	view.threads = nil
 	_, items = githubMenuItems(view)
 	actions = githubItemByID(t, items, "github:actions")
-	if !actions.ActionDisabled2 {
-		t.Fatal("mark read is enabled with no unread threads")
+	if actions.ActionDisabled2 {
+		t.Fatal("global clear-all is disabled with no unread threads")
 	}
 
 	view = githubTestView()
 	view.tab = githubTabActivity
 	_, items = githubMenuItems(view)
 	actions = githubItemByID(t, items, "github:actions")
-	if actions.ActionID2 != "" {
-		t.Fatal("Activity tab kept the mark-read action")
+	if actions.ActionID2 != githubMarkReadID {
+		t.Fatal("Activity tab lost the global clear-all")
 	}
 }
 
@@ -430,7 +430,8 @@ func TestGitHubFollowerTotalSurvivesPartialFailure(t *testing.T) {
 func TestGitHubMarkReadClearsTheRows(t *testing.T) {
 	card := githubTestCard()
 	applyGitHubMarkedRead(&card)
-	if len(card.threads) != 0 || !card.threadsOK || card.markReadErr != nil {
+	if len(card.threads) != 0 || !card.threadsOK || card.markReadErr != nil ||
+		len(card.activity) != 0 || !card.activityBaseline {
 		t.Fatalf("card after mark read = %+v", card)
 	}
 	if count, ok := githubBarLabel(card); count != 0 || !ok {
@@ -536,11 +537,14 @@ func TestGitHubActivityBaselineAndNewEvents(t *testing.T) {
 		[]github.Star{{Repo: "vyrx-dev/obar", Recent: []github.StarEvent{
 			{Login: "dave", StarredAt: now.Add(-time.Hour)},
 		}}}, now)
-	if len(baseline) != 0 || !card.activityBaseline || len(card.activity) != 1 {
+	if len(baseline) != 0 || !card.activityBaseline || len(card.activity) != 3 {
 		t.Fatalf("baseline = %v, card = %+v", baseline, card)
 	}
-	if card.activity[0].Login != "dave" || card.activity[0].Repo != "vyrx-dev/obar" ||
-		card.activity[0].URL != "https://github.com/vyrx-dev/obar" {
+	if card.activity[0].Login != "alice" || card.activity[1].Login != "bob" {
+		t.Fatalf("follower order = %+v", card.activity)
+	}
+	if card.activity[2].Login != "dave" || card.activity[2].Repo != "vyrx-dev/obar" ||
+		card.activity[2].URL != "https://github.com/vyrx-dev/obar" {
 		t.Fatalf("activity = %+v", card.activity)
 	}
 	for _, login := range []string{"alice", "bob"} {
@@ -559,8 +563,8 @@ func TestGitHubActivityBaselineAndNewEvents(t *testing.T) {
 	if len(newEvents) != 2 || newEvents[0].Login != "carol" || newEvents[1].Login != "erin" {
 		t.Fatalf("new events = %+v", newEvents)
 	}
-	if !newEvents[0].SeenAt.Equal(later) {
-		t.Fatalf("follower observed at = %v, want %v", newEvents[0].SeenAt, later)
+	if !newEvents[0].SeenAt.IsZero() {
+		t.Fatalf("a follower row invented a follow time: %v", newEvents[0].SeenAt)
 	}
 	if !newEvents[1].SeenAt.Equal(later.Add(-30 * time.Minute)) {
 		t.Fatalf("star time = %v, want the starred_at value", newEvents[1].SeenAt)
@@ -628,5 +632,52 @@ func TestGitHubMarkReadShowsTheEmptyState(t *testing.T) {
 	}
 	if count, _ := githubBarLabel(card); count != 0 {
 		t.Fatalf("post-tick bar count = %d", count)
+	}
+}
+
+func TestGitHubActivityFeedKeepsThreeRecentEach(t *testing.T) {
+	card := githubCard{}
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	stars := []github.Star{{Repo: "vyrx-dev/obar", Recent: []github.StarEvent{
+		{Login: "s1", StarredAt: now.Add(-time.Hour)},
+		{Login: "s2", StarredAt: now.Add(-2 * time.Hour)},
+		{Login: "s3", StarredAt: now.Add(-3 * time.Hour)},
+		{Login: "s4", StarredAt: now.Add(-4 * time.Hour)},
+	}}}
+	applyGitHubActivity(&card, github.Followers{Total: 5, Logins: []string{"f1", "f2", "f3", "f4", "f5"}}, stars, now)
+	if len(card.activity) != 6 {
+		t.Fatalf("feed = %d rows, want 3 followers + 3 stars", len(card.activity))
+	}
+	if card.activity[0].Login != "f1" || card.activity[2].Login != "f3" ||
+		card.activity[3].Login != "s1" || card.activity[5].Login != "s3" {
+		t.Fatalf("feed order = %+v", card.activity)
+	}
+}
+
+func TestGitHubClearAllResetsTheActivityBaseline(t *testing.T) {
+	card := githubCard{}
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	followers := github.Followers{Total: 2, Logins: []string{"alice", "bob"}}
+	stars := []github.Star{{Repo: "vyrx-dev/obar", Recent: []github.StarEvent{
+		{Login: "dave", StarredAt: now.Add(-time.Hour)},
+	}}}
+	card.followers, card.stars = followers, stars
+	applyGitHubActivity(&card, followers, stars, now)
+	if len(card.activity) != 3 {
+		t.Fatalf("baseline = %+v", card.activity)
+	}
+	applyGitHubMarkedRead(&card)
+	if len(card.activity) != 0 || !card.activityBaseline {
+		t.Fatalf("cleared card = %+v", card)
+	}
+
+	newEvents := applyGitHubActivity(&card,
+		github.Followers{Total: 3, Logins: []string{"carol", "alice", "bob"}},
+		stars, now.Add(time.Minute))
+	if len(newEvents) != 1 || newEvents[0].Login != "carol" {
+		t.Fatalf("new after clear = %+v", newEvents)
+	}
+	if len(card.activity) != 1 || card.activity[0].Login != "carol" {
+		t.Fatalf("feed after clear = %+v", card.activity)
 	}
 }

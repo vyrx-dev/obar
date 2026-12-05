@@ -25,20 +25,21 @@ hidden when `gh` is missing or `gh auth status` fails (one log line) and
 opens the card, middle-click toggles the tenth text label (`gh 6` / `gh 0` dim /
 `gh --`), right and wheel do nothing.
 
-The 460x372-capped card has no title: a pinned 38 px symmetric segmented control
-(two equal halves inside a 14 px side inset; active half `#333333` with 13/600
-`#d0d0d0`, inactive on the card with 13/400 `#8a8a8a`; square, no underline)
-sits above a pinned 28 px action row with the 28 px refresh and, on
-Notifications, the 28 px mark-all-read tick. Notifications shows one 60 px event row per notification:
+The 460x372-capped card has no title: a pinned 38 px full-bleed segmented control
+(two equal halves spanning the card edge to edge; active half `#333333` with a
+left-aligned 14 px 13/600 `#d0d0d0` label, inactive `#121212` with a 14 px
+13/400 `#8a8a8a` label; square, 1 px `#2a2a2a` divider below) sits above a
+pinned 28 px action row with the refresh and global clear-all tick. Notifications shows one 60 px event row per notification:
 unread dot, 10/400 repo with relative time, a one-line ellipsised 13/600 title
-(12/400 read) and 11/400 reason; a click opens the strict URL. A successful tick
-clears the rows and shows `no notifications` with the bar at 0. Activity is one
-chronological feed of new followers observed after the silent baseline and
-stars sorted by real `starred_at`, one 60 px row each with a 28 px initial, a
-12 px person-plus/star glyph, `@login`, action and relative time; the follower
-total is a quiet `NNN followers` footer. Public REST has no follow timestamp and
-its order is not the web recent list, so baseline followers are hidden and no
-follower row is called recent. Later new events post one in-shell `GitHub` toast
+(12/400 read) and 11/400 reason; a click opens the strict URL. The clear-all tick is on both tabs:
+it empties Notifications, clears Activity, resets the follower/star baseline to
+the current state and zeroes the bar. Activity shows at most three recent
+GraphQL followers and three recent stars sorted by real `starred_at`, one 60 px
+row each with a 28 px initial, a 12 px person-plus/star glyph, `@login`,
+action and, for stars, relative time; the follower total is a quiet
+`NNN followers` footer. GraphQL follower order matches the web recent list
+(Atnatewoss, devilcheng, k3rn3lbr3ach3r); REST has no follow timestamp, so
+follower rows have no time. Later new events post one in-shell `GitHub` toast
 each. A failing section adds one critical row and keeps its cache; a rate-limit
 reset adds one `rate limited, resets in …` row.
 
@@ -68,8 +69,8 @@ notifications, an ETag, 160 followers and 3 starred repos on 2026-12-05 without
 printing titles, logins or tokens. The owner's bar was running, so no second
 bar was started and no live RSS/CPU or screenshot is claimed; the tabs, 52 px
 rows, mark-read, rate-limit backoff and tenth text toggle are covered by tests
-but not claimed live. The redesign preview is `/tmp/opencode/github-tabs-v3.png`
-(both tabs) and the live Notifications card is `/tmp/opencode/github-live-card.png`.
+but not claimed live. The redesign preview is `/tmp/opencode/github-tabs-v5.png`
+(both tabs) and the live Notifications card is `/tmp/opencode/github-live-card-v5.png`.
 PR #74; no merge, the owner reviews.
 
 ### Media compact label (2026-11-30)
