@@ -16,7 +16,7 @@ const githubIcon rune = '\U0000F09B'
 // account is not authenticated; ok is false before the first successful read,
 // which draws `--` rather than an invented zero.
 func DrawGitHub(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32,
-	count int, ok, visible bool) (int32, int32) {
+	count int, ok, visible bool, mode Mode) (int32, int32) {
 	if !visible {
 		return nextLeft, nextLeft
 	}
@@ -28,8 +28,8 @@ func DrawGitHub(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft in
 	if count == 0 {
 		foreground = theme.GitHubZeroForeground
 	}
-	if hasModuleIcon(faces, githubIcon) {
-		return drawRightAlignedIconModuleColours(canvas, faces, scale, nextLeft, githubIcon, value, foreground, foreground)
+	if mode == ModeText || !hasModuleIcon(faces, githubIcon) {
+		return drawRightAlignedModule(canvas, faces, scale, nextLeft, "gh "+value, foreground)
 	}
-	return drawRightAlignedModule(canvas, faces, scale, nextLeft, "gh "+value, foreground)
+	return drawRightAlignedIconModuleColours(canvas, faces, scale, nextLeft, githubIcon, value, foreground, foreground)
 }

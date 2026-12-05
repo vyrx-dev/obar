@@ -1,15 +1,15 @@
-# 0016: Read-only GitHub notifications
+# 0016: GitHub notifications
 
 Date: 2026-12-05. Status: implemented on `feature/github-notifications` from
-`main` (`4958556`), no merge yet.
+`main` (`4958556`), PR #74 pending, no merge.
 
 ## Decision
 
-The GitHub module is a read-only view of the account `gh` is already signed
-into. It uses the external `gh` CLI through `exec.CommandContext` and `gh api`,
-makes GET requests only, and adds no HTTP client, OAuth flow, token read or Go
-dependency. Notifications are the only recurring read; followers and stars are
-lazy card-open reads.
+The GitHub module reads the account `gh` is already signed into. It uses the
+external `gh` CLI through `exec.CommandContext` and `gh api`, adds no HTTP
+client, OAuth flow, token read or Go dependency, and makes read-only GETs plus
+one explicit, user-triggered `PUT notifications` (mark all read). There is no
+per-thread mark-read, PATCH, DELETE, subscription, follow or star call.
 
 ## Why the CLI
 
@@ -18,39 +18,52 @@ lazy card-open reads.
 - A direct HTTP client would need token discovery, refresh and a TLS/HTTP stack
   the bar does not otherwise use. The AI usage module set the same precedent
   with `ai-usagebar`.
-- `gh api -i` exposes the status line, `ETag`, `Last-Modified` and `Link`
-  headers the module needs. The client parses those and drops the body, stderr
-  and token from every failure.
+- `gh api -i` exposes the status line, `ETag`, `Last-Modified`, `Link` and
+  `X-RateLimit-Reset` headers the module needs. The client parses those and
+  drops the body, stderr and token from every failure.
 
 ## Surface
 
 - Bar: the 13 px `U+F09B` mark plus the unread count. Zero dims both to
-  `#505050`; before the first read the text placeholder is `gh --`. The module is hidden when `gh` is missing or unauthenticated,
-  and `-github` turns it off. It sits after AI usage and before bluetooth, with
-  its own no-drag hit box. Left-click opens the card; right, middle and wheel do
-  nothing.
+  `#505050`; before the first read the text placeholder is `gh --`. The module
+  is hidden when `gh` is missing or unauthenticated, and `-github` turns it
+  off. It sits after AI usage and before bluetooth, with its own no-drag hit
+  box. Left-click opens the card; middle-click toggles the tenth text label
+  (`gh 6` / `gh 0` dim / `gh --`); right and wheel do nothing.
 - Card: 460 px wide, capped at 372 px, square, `#121212`, the shared 10 px
-  bar-side band and screen-facing border. Header `github` + glyph, then
-  `notifications` (up to eight 42 px rows with title, `repo · reason`, relative
-  time; click opens the strict github.com page with `xdg-open` and keeps the
-  card open), `followers` (recent logins and total) and `stars` (the three
-  most-starred repos with totals and recent stargazers). A failing section adds
-  one critical row and keeps cached rows; empty states are explicit.
-- No mutation: no mark-read, PATCH, DELETE, subscription, follow or star calls.
-  No desktop notification. No new `layout.json` key; the layout editor's
-  existing `github` slot now draws.
+  bar-side band and screen-facing border, no title. A pinned 36 px tab bar
+  carries `Notifications` (default) and `Activity` with 14 px padding, 12/600
+  active and 12/400 inactive labels on a 2 px `#333333` underline, a 28 px
+  refresh button (shared 270° arc while a read runs) and, on Notifications, a
+  28 px mark-all-read tick.
+- Notifications: up to eight roomy 52 px rows with title, `repo · reason`,
+  relative time and `… N more`; click opens the strict github.com page with
+  `xdg-open` and keeps the card open.
+- Activity: followers (recent logins and total) and stars (three most-starred
+  repos with totals and recent stargazers) on one calmly spaced page.
+- A failing section adds one critical row and keeps cached rows; a rate-limit
+  reset adds one `rate limited, resets in …` row.
+- No new `layout.json` key; the layout editor's existing `github` slot draws.
 
 ## Refresh and guards
 
-- Notifications: startup, every 60th 2 s tick (120 s), and one card-open read
-  with a 60 s floor. A failed attempt waits for the tick.
-- Followers/stars: card open only, at most every 30 min; a failed pass waits for
-  the next 30-minute window.
+- Notifications: startup, every 60th 2 s tick (120 s), one card-open read with a
+  60 s floor and one manual refresh with a 60 s floor. A failed attempt waits
+  for the tick.
+- Followers/stars: Activity tab only, at most every 30 min; a failed pass waits
+  for the next 30-minute window. The manual button refreshes the current tab.
 - One notifications read and one profile read in flight; all `gh` commands are
   serialized in the client. Timeouts: 30 s notifications, 15 s followers, 15 s
   stars.
-- `ETag`/`Last-Modified` with 304 keep the cache. `Link` pagination is followed
-  up to five pages and only to `https://api.github.com/...`.
+- `ETag`/`Last-Modified` with 304 keep the cache; a 304 does not start the
+  manual floor. `Link` pagination is followed up to five pages and only to
+  `https://api.github.com/notifications...`.
+- A 403/429 with `X-RateLimit-Remaining: 0`/`X-RateLimit-Reset` stores
+  `rateLimitedUntil`; reads are skipped until the reset and the existing 2 s
+  tick resumes them, with no new timer. The card shows the reset time only.
+- Mark-all-read is one `PUT notifications`; success clears the unread cache and
+  triggers one confirming GET, failure keeps the cache and adds one critical
+  row.
 
 ## URL and failure rules
 
@@ -58,7 +71,7 @@ Only a strict `https://github.com/...` page is allowed to reach `xdg-open`.
 API subject URLs are mapped per subject type; a release opens the repo's
 release list, a null subject opens the repo, and anything unrecognised is a
 static row. Credentials, response bodies, stderr, titles and logins are never
-logged.
+logged; the rate-limit reset time is the only header value retained.
 
 Failure classes: unavailable, auth/401, scope/403, rate limit/403 with no
 remaining or 429, timeout, decode and other. Each class maps to one card line.
@@ -72,4 +85,4 @@ remaining or 429, timeout, decode and other. Each class maps to one card line.
 - A direct HTTP client: token reading and a TLS stack contradict the brief.
 - A separate `obar-github` binary: the module is a card and a bar slot, and the
   one-binary rule stays.
-- Marking notifications read: out of scope and a mutation.
+- Per-thread mark-read: only the explicit mark-all-read write ships in v1.

@@ -524,3 +524,146 @@ func TestLiveReadOnly(t *testing.T) {
 	}
 	t.Logf("stars: repos=%d", len(stars))
 }
+
+func TestNotificationsSendsIfModifiedSince(t *testing.T) {
+	var seen []string
+	client := newWithRunner(func(_ context.Context, args ...string) ([]byte, error) {
+		seen = append(seen, args...)
+		return response(304, nil, nil), errors.New("exit status 1")
+	})
+	result, err := client.Notifications(context.Background(), Condition{LastModified: "Fri, 05 Dec 2026 10:00:00 GMT"})
+	if err != nil {
+		t.Fatalf("Notifications() = %v", err)
+	}
+	if !result.NotModified {
+		t.Fatal("304 did not report NotModified")
+	}
+	if !containsArg(seen, "If-Modified-Since: Fri, 05 Dec 2026 10:00:00 GMT") {
+		t.Fatalf("args = %v, want If-Modified-Since", seen)
+	}
+}
+
+func TestMarkAllReadSendsOnePut(t *testing.T) {
+	var seen []string
+	client := newWithRunner(func(_ context.Context, args ...string) ([]byte, error) {
+		seen = append(seen, args...)
+		return response(205, nil, nil), nil
+	})
+	if err := client.MarkAllRead(context.Background()); err != nil {
+		t.Fatalf("MarkAllRead() = %v", err)
+	}
+	if got := strings.Join(seen, " "); got != "api -i --method PUT notifications" {
+		t.Fatalf("args = %q", got)
+	}
+}
+
+func TestOnlyMarkAllReadIsAWrite(t *testing.T) {
+	var calls [][]string
+	client := newWithRunner(func(_ context.Context, args ...string) ([]byte, error) {
+		calls = append(calls, args)
+		endpoint := args[len(args)-1]
+		switch {
+		case strings.HasPrefix(endpoint, "notifications"):
+			return response(200, nil, []byte("[]")), nil
+		case endpoint == "user":
+			return response(200, nil, []byte(`{"followers":0}`)), nil
+		case strings.HasPrefix(endpoint, "user/followers"):
+			return response(200, nil, []byte("[]")), nil
+		case strings.HasPrefix(endpoint, "user/repos"):
+			return response(200, nil, []byte("[]")), nil
+		default:
+			return response(205, nil, nil), nil
+		}
+	})
+
+	if _, err := client.Notifications(context.Background(), Condition{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Followers(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Stars(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.MarkAllRead(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	puts := 0
+	for _, args := range calls {
+		method := ""
+		for index, arg := range args {
+			if arg == "--method" && index+1 < len(args) {
+				method = args[index+1]
+			}
+		}
+		switch method {
+		case "GET":
+		case "PUT":
+			puts++
+			if args[len(args)-1] != "notifications" {
+				t.Fatalf("PUT endpoint = %q, want notifications", args[len(args)-1])
+			}
+		default:
+			t.Fatalf("unexpected method in %v", args)
+		}
+	}
+	if puts != 1 {
+		t.Fatalf("PUT calls = %d, want exactly the mark-all-read", puts)
+	}
+}
+
+func TestRateLimitResetIsParsed(t *testing.T) {
+	reset := time.Now().Add(2 * time.Minute).Truncate(time.Second)
+	client := newWithRunner(func(_ context.Context, _ ...string) ([]byte, error) {
+		return response(403, map[string]string{
+			"X-RateLimit-Remaining": "0",
+			"X-RateLimit-Reset":     fmt.Sprintf("%d", reset.Unix()),
+		}, nil), errors.New("exit status 1")
+	})
+	_, err := client.Notifications(context.Background(), Condition{})
+	var failure Failure
+	if !errors.As(err, &failure) || failure.Kind != KindRateLimit || !failure.Reset.Equal(reset) {
+		t.Fatalf("failure = %#v, want reset %v", err, reset)
+	}
+}
+
+func TestFollowersKeepsTheTotalWhenRecentsFail(t *testing.T) {
+	client := newWithRunner(func(_ context.Context, args ...string) ([]byte, error) {
+		if args[len(args)-1] == "user" {
+			return response(200, nil, []byte(`{"followers":42}`)), nil
+		}
+		return response(403, map[string]string{"X-RateLimit-Remaining": "42"}, nil), errors.New("exit status 1")
+	})
+	followers, err := client.Followers(context.Background())
+	if err == nil {
+		t.Fatal("Followers() hid the recent-list failure")
+	}
+	if followers.Total != 42 || len(followers.Recent) != 0 {
+		t.Fatalf("followers = %+v, want the total without recents", followers)
+	}
+}
+
+func TestMarkAllReadThroughThePathShim(t *testing.T) {
+	directory := t.TempDir()
+	logPath := filepath.Join(directory, "calls.log")
+	t.Setenv("PATH", directory)
+	t.Setenv("OBAR_GH_TEST_LOG", logPath)
+	script := `#!/bin/sh
+printf 'argv=%s\n' "$*" >> "$OBAR_GH_TEST_LOG"
+printf 'HTTP/2.0 205 Reset Content\r\n\r\n'
+`
+	if err := os.WriteFile(filepath.Join(directory, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatalf("write shim: %v", err)
+	}
+	if err := New().MarkAllRead(context.Background()); err != nil {
+		t.Fatalf("MarkAllRead() = %v", err)
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(data); got != "argv=api -i --method PUT notifications\n" {
+		t.Fatalf("calls = %q", got)
+	}
+}

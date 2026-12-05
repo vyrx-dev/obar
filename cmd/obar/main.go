@@ -747,18 +747,9 @@ func main() {
 		for _, b := range bars {
 			list = append(list, b)
 		}
-		menus := make([]*menu.Menu, 0,
-			len(batteryMenus)+len(wifiMenus)+len(bluetoothMenus)+len(trayMenus)+
-				len(volumeMenus)+len(mediaMenus)+len(calendarMenus)+len(aiMenus)+
-				len(notifyHistoryMenus)+len(layoutMenus)+len(wallpaperMenus))
-		for _, group := range []map[*bar.Bar]*menu.Menu{
-			batteryMenus, wifiMenus, bluetoothMenus, trayMenus, volumeMenus,
-			mediaMenus, calendarMenus, aiMenus, notifyHistoryMenus, layoutMenus, wallpaperMenus,
-		} {
-			for _, m := range group {
-				menus = append(menus, m)
-			}
-		}
+		menus := opacityMenuList(batteryMenus, wifiMenus, bluetoothMenus, trayMenus,
+			volumeMenus, mediaMenus, calendarMenus, aiMenus, githubMenus,
+			notifyHistoryMenus, layoutMenus, wallpaperMenus)
 		toggleSurfaceOpacity(list, menus, osdGroup)
 		notifyGroup.Repaint()
 	}
@@ -839,6 +830,10 @@ func main() {
 	var githubProfileInFlight bool
 	var githubProfileAttempt time.Time
 	var githubProfileSuccess time.Time
+	var githubTab = githubTabNotifications
+	var githubMarkReadInFlight bool
+	var githubLastManual time.Time
+	var githubRateLimitedUntil time.Time
 
 	var layoutMenu *menu.Menu
 
@@ -867,6 +862,7 @@ func main() {
 	type githubNotificationsResult struct {
 		result github.NotificationResult
 		err    error
+		manual bool
 	}
 	githubNotifications := make(chan githubNotificationsResult, 4)
 	type githubProfileResult struct {
@@ -874,8 +870,10 @@ func main() {
 		followersErr error
 		stars        []github.Star
 		starsErr     error
+		manual       bool
 	}
 	githubProfiles := make(chan githubProfileResult, 4)
+	githubMarkReads := make(chan error, 4)
 
 	stopWiFiSession := func() {
 		wifiGeneration++
@@ -2021,60 +2019,109 @@ func main() {
 			Visible: ghEnabledFlag && ghAvailable && ghAuthenticated,
 		})
 	}
+	githubView := func() githubCardView {
+		view := gh.view(time.Now(), ghEnabledFlag, ghAvailable, ghAuthenticated)
+		view.tab = githubTab
+		if githubTab == githubTabActivity {
+			view.spinning = githubProfileInFlight
+		} else {
+			view.spinning = githubInFlight
+		}
+		view.markingRead = githubMarkReadInFlight
+		view.rateLimitedUntil = githubRateLimitedUntil
+		return view
+	}
 	refreshGitHubMenu := func() {
 		if githubMenu == nil || !githubMenu.IsOpen() {
 			return
 		}
-		header, items := githubMenuItems(gh.view(time.Now(), ghEnabledFlag, ghAvailable, ghAuthenticated))
+		header, items := githubMenuItems(githubView())
 		githubMenu.SetItems(header, items)
 	}
-	// requestGitHubNotifications runs one poll at a time. The 120 s tick, the
-	// card open and startup all funnel through the same guard.
-	requestGitHubNotifications := func(fromOpen bool) {
-		if !ghEnabledFlag || !ghAvailable || !ghAuthenticated || githubInFlight {
+	// requestGitHubNotifications runs one notifications read at a time. The
+	// 120 s tick, the card open and the manual refresh all funnel through it.
+	requestGitHubNotifications := func(fromOpen, manual bool) {
+		if !ghEnabledFlag || !ghAvailable || !ghAuthenticated {
 			return
 		}
 		now := time.Now()
+		if !githubReadGate(githubInFlight, githubRateLimitedUntil, githubLastManual, now, manual) {
+			return
+		}
 		if fromOpen && !githubOpenRefreshDue(githubLastSuccess, githubLastAttempt, now, 60*time.Second) {
 			return
 		}
 		githubInFlight = true
 		githubLastAttempt = now
 		condition := github.Condition{ETag: gh.etag, LastModified: gh.lastModified}
+		refreshGitHubMenu()
 		go func() {
 			result, err := ghClient.Notifications(context.Background(), condition)
-			githubNotifications <- githubNotificationsResult{result: result, err: err}
+			githubNotifications <- githubNotificationsResult{result: result, err: err, manual: manual}
 		}()
 	}
-	// requestGitHubProfile reads followers and stars lazily on a card open, at
-	// most once every 30 minutes. A failed pass waits for the next 30-minute
-	// window instead of retrying on every click.
-	requestGitHubProfile := func(fromOpen bool) {
-		if !ghEnabledFlag || !ghAvailable || !ghAuthenticated || githubProfileInFlight {
+	// requestGitHubProfile reads followers and stars lazily on the Activity
+	// tab, at most once every 30 minutes unless the manual button asks.
+	requestGitHubProfile := func(fromOpen, manual bool) {
+		if !ghEnabledFlag || !ghAvailable || !ghAuthenticated {
 			return
 		}
 		now := time.Now()
-		if fromOpen {
-			if githubProfileAttempt.After(githubProfileSuccess) &&
-				now.Sub(githubProfileAttempt) < 30*time.Minute {
-				return
-			}
-			if !githubProfileSuccess.IsZero() && now.Sub(githubProfileSuccess) < 30*time.Minute {
-				return
-			}
+		if !githubReadGate(githubProfileInFlight, githubRateLimitedUntil, githubLastManual, now, manual) {
+			return
+		}
+		if fromOpen && !githubProfileDue(githubProfileAttempt, githubProfileSuccess, now) {
+			return
 		}
 		githubProfileInFlight = true
 		githubProfileAttempt = now
+		refreshGitHubMenu()
 		go func() {
 			var result githubProfileResult
 			result.followers, result.followersErr = ghClient.Followers(context.Background())
 			result.stars, result.starsErr = ghClient.Stars(context.Background())
+			result.manual = manual
 			githubProfiles <- result
 		}()
 	}
+	startGitHubMarkRead := func() {
+		if !ghEnabledFlag || !ghAvailable || !ghAuthenticated || githubMarkReadInFlight {
+			return
+		}
+		if len(gh.threads) == 0 || githubRateLimited(githubRateLimitedUntil, time.Now()) {
+			return
+		}
+		githubMarkReadInFlight = true
+		gh.markReadErr = nil
+		refreshGitHubMenu()
+		go func() {
+			githubMarkReads <- ghClient.MarkAllRead(context.Background())
+		}()
+	}
 	handleGitHubSelect := func(item menu.Item) {
-		if page, ok := githubThreadURL(gh.threads, item.ID); ok {
-			openGitHubPage(page)
+		if tab, ok := githubTabForID(item.ID); ok {
+			githubTab = tab
+			refreshGitHubMenu()
+			if tab == githubTabActivity {
+				requestGitHubProfile(true, false)
+			} else {
+				requestGitHubNotifications(true, false)
+			}
+			return
+		}
+		switch item.ID {
+		case githubRefreshID:
+			if githubTab == githubTabActivity {
+				requestGitHubProfile(false, true)
+			} else {
+				requestGitHubNotifications(false, true)
+			}
+		case githubMarkReadID:
+			startGitHubMarkRead()
+		default:
+			if page, ok := githubThreadURL(gh.threads, item.ID); ok {
+				openGitHubPage(page)
+			}
 		}
 	}
 	openGitHubMenu := func(b *bar.Bar) {
@@ -2083,6 +2130,7 @@ func main() {
 		}
 		closeMenus()
 		menuEpoch.Add(1)
+		githubTab = githubTabNotifications
 		m := githubMenus[b]
 		if m == nil {
 			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
@@ -2098,7 +2146,7 @@ func main() {
 			m.SetBarInset(theme.MenuBarSideInset)
 			githubMenus[b] = m
 		}
-		header, items := githubMenuItems(gh.view(time.Now(), ghEnabledFlag, ghAvailable, ghAuthenticated))
+		header, items := githubMenuItems(githubView())
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleGitHub))
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: github menu: %v", err)
@@ -2106,8 +2154,7 @@ func main() {
 			return
 		}
 		githubMenu, githubMenuBar = m, b
-		requestGitHubNotifications(true)
-		requestGitHubProfile(true)
+		requestGitHubNotifications(true, false)
 	}
 	handleGitHubClick := func(b *bar.Bar) {
 		if githubMenu != nil && githubMenuBar == b && githubMenu.IsOpen() {
@@ -2918,7 +2965,7 @@ func main() {
 				requestAIUsage(false)
 			}
 			if githubRefreshTick(systemTicks) {
-				requestGitHubNotifications(false)
+				requestGitHubNotifications(false, false)
 			}
 			// An open AI card follows the existing 2 s tick so its reset
 			// countdown stays current; SetItems skips unchanged rows.
@@ -3197,12 +3244,19 @@ func main() {
 			updateGitHubLabel()
 			invalidateAll()
 			if authenticated {
-				requestGitHubNotifications(true)
+				requestGitHubNotifications(true, false)
 			}
 		case result := <-githubNotifications:
 			githubInFlight = false
+			now := time.Now()
 			if result.err != nil {
-				gh.threadsErr = result.err
+				if github.KindOf(result.err) == github.KindRateLimit {
+					githubRateLimitedUntil = githubRateLimitUntil(result.err, now)
+					// The card-level reset row replaces a second critical row.
+					gh.threadsErr = nil
+				} else {
+					gh.threadsErr = result.err
+				}
 				switch github.KindOf(result.err) {
 				case github.KindAuth:
 					ghAuthenticated = false
@@ -3215,35 +3269,44 @@ func main() {
 			} else {
 				gh.threadsErr = nil
 				gh.threadsOK = true
+				githubRateLimitedUntil = time.Time{}
 				if !result.result.NotModified {
 					gh.threads = result.result.Threads
 				}
+				githubLastManual = githubManualStamp(githubLastManual, result.result, result.manual, now)
 				if result.result.ETag != "" {
 					gh.etag = result.result.ETag
 				}
 				if result.result.LastModified != "" {
 					gh.lastModified = result.result.LastModified
 				}
-				githubLastSuccess = time.Now()
+				githubLastSuccess = now
 				updateGitHubLabel()
 				invalidateAll()
 			}
 			refreshGitHubMenu()
 		case result := <-githubProfiles:
 			githubProfileInFlight = false
+			now := time.Now()
 			succeeded := false
+			rateLimited := false
+			applyFollowers(&gh, result.followers, result.followersErr)
 			if result.followersErr != nil {
-				gh.followersErr = result.followersErr
 				logGitHubOnce(result.followersErr)
+				if github.KindOf(result.followersErr) == github.KindRateLimit {
+					githubRateLimitedUntil = githubRateLimitUntil(result.followersErr, now)
+					rateLimited = true
+				}
 			} else {
-				gh.followers = result.followers
-				gh.followersOK = true
-				gh.followersErr = nil
 				succeeded = true
 			}
 			if result.starsErr != nil {
 				gh.starsErr = result.starsErr
 				logGitHubOnce(result.starsErr)
+				if github.KindOf(result.starsErr) == github.KindRateLimit {
+					githubRateLimitedUntil = githubRateLimitUntil(result.starsErr, now)
+					rateLimited = true
+				}
 			} else {
 				gh.stars = result.stars
 				gh.starsOK = true
@@ -3251,7 +3314,31 @@ func main() {
 				succeeded = true
 			}
 			if succeeded {
-				githubProfileSuccess = time.Now()
+				githubProfileSuccess = now
+				if !rateLimited {
+					githubRateLimitedUntil = time.Time{}
+					if result.manual {
+						githubLastManual = now
+					}
+				}
+			}
+			refreshGitHubMenu()
+		case err := <-githubMarkReads:
+			githubMarkReadInFlight = false
+			now := time.Now()
+			if err != nil {
+				gh.markReadErr = err
+				if github.KindOf(err) == github.KindRateLimit {
+					githubRateLimitedUntil = githubRateLimitUntil(err, now)
+				}
+				logGitHubOnce(err)
+			} else {
+				applyGitHubMarkedRead(&gh)
+				githubLastSuccess = now
+				githubRateLimitedUntil = time.Time{}
+				updateGitHubLabel()
+				invalidateAll()
+				requestGitHubNotifications(false, false)
 			}
 			refreshGitHubMenu()
 		case result := <-aiUsageResults:

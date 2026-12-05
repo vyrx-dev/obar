@@ -34,7 +34,7 @@ var (
 
 // TextModuleIDs lists the modules whose label can switch between the icon and
 // the existing text label, in the canonical order the file stores.
-var TextModuleIDs = [...]string{"cpu", "memory", "disk", "ai", "wifi", "volume", "battery", "bluetooth", "nix"}
+var TextModuleIDs = [...]string{"cpu", "memory", "disk", "ai", "github", "wifi", "volume", "battery", "bluetooth", "nix"}
 
 // Section names the bar's three layout columns. Order runs left to right
 // inside one section.
@@ -177,7 +177,7 @@ func normalizeModules(input []Module) []Module {
 	return kept
 }
 
-// ValidTextModule reports whether id names one of the nine toggle modules.
+// ValidTextModule reports whether id names one of the ten toggle modules.
 func ValidTextModule(id string) bool {
 	for _, candidate := range TextModuleIDs {
 		if candidate == id {

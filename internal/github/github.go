@@ -1,7 +1,7 @@
-// Package github is a read-only client for the optional GitHub CLI. It runs
-// `gh api` through exec.CommandContext, parses only the fields the bar draws
-// and never reads, passes or logs a token. The token stays inside gh's own
-// credential store.
+// Package github is a client for the optional GitHub CLI. It runs `gh api`
+// through exec.CommandContext, parses only the fields the bar draws and never
+// reads, passes or logs a token. All reads are GETs; the only write is the
+// explicit MarkAllRead PUT. The token stays inside gh's own credential store.
 package github
 
 import (
@@ -98,7 +98,11 @@ func (c *Client) call(ctx context.Context, timeout time.Duration, args ...string
 		if response.Status >= 200 && response.Status < 300 {
 			return response, nil
 		}
-		return response, Failure{Kind: classifyStatus(response), Status: response.Status}
+		failure := Failure{Kind: classifyStatus(response), Status: response.Status}
+		if failure.Kind == KindRateLimit {
+			failure.Reset = parseRateLimitReset(response.Header)
+		}
+		return response, failure
 	}
 
 	if callCtx.Err() != nil {
@@ -170,6 +174,21 @@ func parseResponse(data []byte) (apiResponse, error) {
 	return apiResponse{Status: status, Header: header, Body: data[bodyStart:]}, nil
 }
 
+// parseRateLimitReset reads X-RateLimit-Reset as the Unix seconds GitHub
+// sends. A missing or malformed value is zero and the caller falls back to a
+// short local backoff.
+func parseRateLimitReset(header http.Header) time.Time {
+	raw := strings.TrimSpace(header.Get("X-RateLimit-Reset"))
+	if raw == "" {
+		return time.Time{}
+	}
+	seconds, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || seconds <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(seconds, 0)
+}
+
 func parseStatusLine(line string) (int, bool) {
 	fields := strings.Fields(line)
 	if len(fields) < 2 || !strings.HasPrefix(fields[0], "HTTP/") {
@@ -201,7 +220,17 @@ func nextLink(header http.Header) string {
 	return ""
 }
 
-// getArgs builds the read-only request form used everywhere in this package.
+// getArgs builds the GET request form used by every read in this package.
 func getArgs(endpoint string) []string {
 	return []string{"api", "-i", "--method", "GET", endpoint}
+}
+
+// MarkAllRead marks every notification read with one PUT. It is the only
+// write this package performs and runs only from the card's explicit tick
+// button.
+func (c *Client) MarkAllRead(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, notificationsTimeout)
+	defer cancel()
+	_, err := c.call(ctx, notificationsTimeout, "api", "-i", "--method", "PUT", "notifications")
+	return err
 }

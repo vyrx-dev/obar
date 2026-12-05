@@ -18,6 +18,22 @@ func opacityClickCandidate(button uint32, target clickTarget, dragAllowed bool) 
 
 // toggleSurfaceOpacity flips the session-only base alpha and repaints every
 // surface that is on screen now. It writes no file and arms no timer.
+// opacityMenuList flattens every card map the opacity toggle must repaint.
+// GitHub is included here so an open GitHub card follows the global alpha.
+func opacityMenuList(groups ...map[*bar.Bar]*menu.Menu) []*menu.Menu {
+	total := 0
+	for _, group := range groups {
+		total += len(group)
+	}
+	menus := make([]*menu.Menu, 0, total)
+	for _, group := range groups {
+		for _, m := range group {
+			menus = append(menus, m)
+		}
+	}
+	return menus
+}
+
 func toggleSurfaceOpacity(bars []*bar.Bar, menus []*menu.Menu, osdGroup *osd.Group) {
 	if theme.SurfaceOpacity.Load() == uint32(theme.SurfaceOpacityOpaque) {
 		theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))

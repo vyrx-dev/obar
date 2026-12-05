@@ -34,6 +34,7 @@ func barTestFaces(t *testing.T) *render.FaceSet {
 func drawModuleBoxes(t *testing.T, textIDs []string) map[string]int32 {
 	t.Helper()
 	b := &Bar{scale: 1, faces: barTestFaces(t), niri: &niri.Client{}}
+	b.githubUnread = func() (int, bool, bool) { return 3, true, true }
 	b.SetTextModules(textIDs)
 	width := int32(1920)
 	height := int32(theme.BarHeight)
@@ -46,6 +47,7 @@ func drawModuleBoxes(t *testing.T, textIDs []string) map[string]int32 {
 		"memory":  b.box(ModuleMemory).Load(),
 		"disk":    b.box(ModuleDisk).Load(),
 		"ai":      b.box(ModuleAI).Load(),
+		"github":  b.box(ModuleGitHub).Load(),
 		"wifi":    b.box(ModuleWiFi).Load(),
 		"volume":  b.box(ModuleVolume).Load(),
 		"battery": b.box(ModuleBattery).Load(),
@@ -61,7 +63,7 @@ func drawModuleBoxes(t *testing.T, textIDs []string) map[string]int32 {
 
 	// Every box is the draw return plus the shared 6 px left / 8 px right
 	// padding. Adjacent boxes touch, so the drawn labels keep the 14 px gap.
-	chain := []string{"nix", "cpu", "memory", "disk", "ai", "wifi", "volume", "battery"}
+	chain := []string{"nix", "cpu", "memory", "disk", "ai", "github", "wifi", "volume", "battery"}
 	for i := 0; i < len(chain)-1; i++ {
 		_, right := unpackBox(boxes[chain[i]])
 		nextLeft, _ := unpackBox(boxes[chain[i+1]])
@@ -77,8 +79,8 @@ func drawModuleBoxes(t *testing.T, textIDs []string) map[string]int32 {
 
 func TestDrawDerivesTheModuleBoxes(t *testing.T) {
 	iconWidths := drawModuleBoxes(t, nil)
-	textWidths := drawModuleBoxes(t, []string{"cpu", "memory", "disk", "wifi", "volume", "battery", "bluetooth", "nix"})
-	for _, name := range []string{"cpu", "memory", "disk"} {
+	textWidths := drawModuleBoxes(t, []string{"cpu", "memory", "disk", "github", "wifi", "volume", "battery", "bluetooth", "nix"})
+	for _, name := range []string{"cpu", "memory", "disk", "github"} {
 		if textWidths[name] <= iconWidths[name] {
 			t.Fatalf("%s text width %d is not wider than its icon width %d", name, textWidths[name], iconWidths[name])
 		}

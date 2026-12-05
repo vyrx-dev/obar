@@ -61,11 +61,13 @@ Order:
    edge, not its section, with the same x across nested pages and Back.
 4. 11.5 GitHub notifications: implemented on `feature/github-notifications`
    (2026-12-05, worktree `/tmp/opencode/obar-github`, PR #74, no merge).
-   Read-only `gh api` client, bar module after AI usage and before bluetooth, a
-   460x372 card for notifications/followers/stars, `-github=false` and
-   `--menu github`. Gate: gofmt/vet/build/`go test ./...`/`go test -race
-   -count=1 ./...` pass; the gated live client read succeeded. The owner's bar
-   was running, so no second bar, screenshot or RSS measurement was made.
+   Read-only `gh api` reads plus one explicit mark-all-read PUT, bar module
+   after AI usage and before bluetooth (tenth text toggle), a 460x372 card with
+   pinned Notifications/Activity tabs, 52 px notification rows, manual refresh
+   and rate-limit backoff, `-github=false` and `--menu github`. Gate:
+   gofmt/vet/build/`go test ./...`/`go test -race -count=1 ./...` pass; the
+   gated live client read succeeded. The owner's bar was running, so no second
+   bar, screenshot or RSS measurement was made.
 5. Native in-shell notifications: implemented on `feature/notifications`
    (2026-11-30, PR #66, decision 0015); one godbus daemon owns
    `org.freedesktop.Notifications`, waits for a free name instead of fighting,
@@ -458,7 +460,7 @@ provider number claimed beyond a live report.
 
 ## Phase 11.5: GitHub notifications
 
-Add an optional read-only GitHub module after the AI usage bar in the right
+Add an optional GitHub module (read-only reads plus explicit mark-all-read) after the AI usage bar in the right
 chain. The owner asked for it beside Noctalia's badge, but Noctalia was removed
 on 2026-11-30, so obar's module is the only badge. The live facts below are
 checked (`gh` calls, endpoints, rate limit; the Noctalia plugin facts are
@@ -502,7 +504,7 @@ Build:
    10 px bar-side band. Sections `notifications` (repo, reason, title, relative
    time; click opens the strict `https://github.com/...` URL with `xdg-open`, no
    mutation), `followers` (recent logins plus the total) and `stars` (per-repo
-   total and recent stargazer logins). Read-only GETs in v1: no mark-read, PATCH,
+   total and recent stargazer logins). Read-only reads plus one explicit mark-all-read PUT; no per-thread mark-read, PATCH,
    DELETE or notifications from obar.
 4. Refresh: reuse the shared 2 s tick every 60th tick (120 s) for notifications
    only while the module exists, plus one read on card open with a 60 s floor.
@@ -522,7 +524,7 @@ Build:
    relative time, error classification, hidden/placeholder states and the card
    builder. No network, no credentials and no real `gh` calls.
 
-Guardrails: read-only GETs only, one command at a time, no new timer and no
+Guardrails: read-only GETs plus one explicit mark-all-read PUT, one command at a time, no new timer and no
 faster poll than 120 s, and never claim a count, follower or stargazer that was
 not read live. Common gate.
 

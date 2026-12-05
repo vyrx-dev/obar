@@ -980,7 +980,7 @@ func (d *moduleDraw) drawAtNextLeft(canvas *render.Canvas, id ModuleID, nextLeft
 	case ModuleAI:
 		return modules.DrawAIUsage(canvas, faces, scale, nextLeft, state.aiPercent, state.aiLongPercent, state.aiOK, d.bar.textMode(id.String()))
 	case ModuleGitHub:
-		return modules.DrawGitHub(canvas, faces, scale, nextLeft, state.githubCount, state.githubOK, state.githubVisible)
+		return modules.DrawGitHub(canvas, faces, scale, nextLeft, state.githubCount, state.githubOK, state.githubVisible, d.bar.textMode(id.String()))
 	case ModuleBluetooth:
 		return modules.DrawBluetooth(canvas, faces, scale, nextLeft,
 			state.bluetoothState.Present, state.bluetoothState.Powered, state.bluetoothState.ConnectedDevice(),

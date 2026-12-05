@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os/exec"
@@ -15,11 +16,25 @@ import (
 )
 
 const (
-	githubIcon     rune   = '\U0000F09B'
-	githubThreadID string = "github:thread:"
-	// githubNotificationRows caps the card's notification list; the full
+	githubIcon rune = '\U0000F09B'
+
+	githubTabNotificationsID = "github:tab:notifications"
+	githubTabActivityID      = "github:tab:activity"
+	githubRefreshID          = "github:refresh"
+	githubMarkReadID         = "github:markread"
+	githubThreadID           = "github:thread:"
+
+	githubRefreshIcon  rune = '\U000F0450'
+	githubMarkReadIcon rune = '\U0000F00C'
+
+	// githubNotificationLimit caps the card's notification list; the full
 	// unread count stays in the bar and the overflow row says how many more.
 	githubNotificationLimit = 8
+)
+
+const (
+	githubTabNotifications = iota
+	githubTabActivity
 )
 
 // githubFailureLog keeps one log line per distinct failure class. The client
@@ -43,8 +58,8 @@ type githubLabelValue struct {
 	Visible bool
 }
 
-// githubCard is the session's read-only GitHub state. The main goroutine owns
-// it; bars only see the atomic label snapshot.
+// githubCard is the session's GitHub state. The main goroutine owns it; bars
+// only see the atomic label snapshot.
 type githubCard struct {
 	threads      []github.Thread
 	threadsOK    bool
@@ -59,24 +74,32 @@ type githubCard struct {
 	stars    []github.Star
 	starsOK  bool
 	starsErr error
+
+	markReadErr error
 }
 
 // githubCardView is the immutable input the row builder needs, so the card can
 // be tested with synthetic data and without a live CLI.
 type githubCardView struct {
-	threads       []github.Thread
-	threadsOK     bool
-	threadsErr    error
-	followers     github.Followers
-	followersOK   bool
-	followersErr  error
-	stars         []github.Star
-	starsOK       bool
-	starsErr      error
-	now           time.Time
-	enabled       bool
-	available     bool
-	authenticated bool
+	threads      []github.Thread
+	threadsOK    bool
+	threadsErr   error
+	followers    github.Followers
+	followersOK  bool
+	followersErr error
+	stars        []github.Star
+	starsOK      bool
+	starsErr     error
+	markReadErr  error
+
+	now              time.Time
+	tab              int
+	spinning         bool
+	markingRead      bool
+	rateLimitedUntil time.Time
+	enabled          bool
+	available        bool
+	authenticated    bool
 }
 
 func (c *githubCard) view(now time.Time, enabled, available, authenticated bool) githubCardView {
@@ -90,6 +113,7 @@ func (c *githubCard) view(now time.Time, enabled, available, authenticated bool)
 		stars:         c.stars,
 		starsOK:       c.starsOK,
 		starsErr:      c.starsErr,
+		markReadErr:   c.markReadErr,
 		now:           now,
 		enabled:       enabled,
 		available:     available,
@@ -104,13 +128,12 @@ func githubBarLabel(card githubCard) (count int, ok bool) {
 	return len(card.threads), card.threadsOK
 }
 
-// githubMenuItems builds the read-only card: one section each for
-// notifications, followers and stars. A failure keeps any cached rows and adds
-// one critical line to that section; no action mutates GitHub state.
+// githubMenuItems builds the card's tab page. The pinned tab bar is the only
+// header; Notifications carries the unread list and the mark-all-read tick,
+// Activity carries followers and stars on one calm page.
 func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
-	header := menu.Header{Title: "github", Icon: githubIcon}
 	if !view.enabled {
-		return header, []menu.Item{{
+		return menu.Header{Title: "github", Icon: githubIcon}, []menu.Item{{
 			Label:  "github disabled",
 			Detail: "start obar without -github=false.",
 			Height: theme.MenuDetailRowHeight,
@@ -118,7 +141,7 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 		}}
 	}
 	if !view.available {
-		return header, []menu.Item{{
+		return menu.Header{Title: "github", Icon: githubIcon}, []menu.Item{{
 			Label:  "gh unavailable",
 			Detail: "install the GitHub CLI.",
 			Height: theme.MenuDetailRowHeight,
@@ -126,7 +149,7 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 		}}
 	}
 	if !view.authenticated {
-		return header, []menu.Item{{
+		return menu.Header{Title: "github", Icon: githubIcon}, []menu.Item{{
 			Label:  "not signed in",
 			Detail: "run gh auth login.",
 			Height: theme.MenuDetailRowHeight,
@@ -134,26 +157,51 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 		}}
 	}
 
-	items := []menu.Item{githubSection("notifications")}
-	items = append(items, githubNotificationRows(view)...)
-	items = append(items, githubSection("followers"))
-	items = append(items, githubFollowerRows(view)...)
-	items = append(items, githubSection("stars"))
-	items = append(items, githubStarRows(view)...)
-	return header, items
-}
-
-func githubSection(label string) menu.Item {
-	return menu.Item{
-		ID:      "github:section:" + label,
-		Label:   label,
-		Section: true,
-		Height:  theme.MenuSplitLabelHeight,
+	tab := view.tab
+	if tab != githubTabActivity {
+		tab = githubTabNotifications
 	}
+	tabs := menu.Item{
+		ID:         "github:tabs",
+		Pinned:     true,
+		Height:     theme.GitHubTabHeight,
+		Tabs:       []menu.Tab{{Label: "Notifications", ID: githubTabNotificationsID}, {Label: "Activity", ID: githubTabActivityID}},
+		ActiveTab:  tab,
+		ActionID:   githubRefreshID,
+		ActionIcon: githubRefreshIcon,
+		ActionSpin: view.spinning,
+	}
+	if view.spinning || githubRateLimited(view.rateLimitedUntil, view.now) {
+		tabs.ActionDisabled = true
+	}
+	if tab == githubTabNotifications {
+		tabs.ActionID2 = githubMarkReadID
+		tabs.ActionIcon2 = githubMarkReadIcon
+		tabs.ActionDisabled2 = view.markingRead || len(view.threads) == 0 ||
+			githubRateLimited(view.rateLimitedUntil, view.now)
+	}
+
+	items := []menu.Item{tabs}
+	if githubRateLimited(view.rateLimitedUntil, view.now) {
+		items = append(items, menu.Item{
+			Label:  githubRateLimitText(view.rateLimitedUntil, view.now),
+			Height: theme.MenuDetailRowHeight,
+			Static: true,
+		})
+	}
+	if tab == githubTabActivity {
+		items = append(items, githubActivityRows(view)...)
+	} else {
+		items = append(items, githubNotificationRows(view)...)
+	}
+	return menu.Header{}, items
 }
 
 func githubNotificationRows(view githubCardView) []menu.Item {
-	rows := make([]menu.Item, 0, githubNotificationLimit+2)
+	rows := make([]menu.Item, 0, githubNotificationLimit+3)
+	if view.markReadErr != nil {
+		rows = append(rows, githubFailureRow(view.markReadErr))
+	}
 	if view.threadsErr != nil {
 		rows = append(rows, githubFailureRow(view.threadsErr))
 	}
@@ -166,7 +214,6 @@ func githubNotificationRows(view githubCardView) []menu.Item {
 			label = "no unread notifications"
 		}
 		rows = append(rows, menu.Item{
-			ID:     "github:notifications:empty",
 			Label:  label,
 			Height: theme.MenuRowHeight,
 			Static: true,
@@ -186,7 +233,7 @@ func githubNotificationRows(view githubCardView) []menu.Item {
 			Label:    githubThreadLabel(thread),
 			Detail:   githubThreadDetail(thread),
 			Trailing: github.RelativeTime(thread.UpdatedAt, view.now),
-			Height:   theme.MenuDetailRowHeight,
+			Height:   theme.GitHubNotificationRowHeight,
 			Static:   thread.URL == "",
 			KeepOpen: thread.URL != "",
 		}
@@ -194,7 +241,6 @@ func githubNotificationRows(view githubCardView) []menu.Item {
 	}
 	if overflow > 0 {
 		rows = append(rows, menu.Item{
-			ID:     "github:notifications:more",
 			Label:  fmt.Sprintf("… %d more", overflow),
 			Height: theme.MenuRowHeight,
 			Static: true,
@@ -203,63 +249,50 @@ func githubNotificationRows(view githubCardView) []menu.Item {
 	return rows
 }
 
-func githubFollowerRows(view githubCardView) []menu.Item {
-	rows := make([]menu.Item, 0, 2)
+// githubActivityRows keeps followers and stars on one page: one quiet section
+// label, the follower row, a small breath and the starred repositories.
+func githubActivityRows(view githubCardView) []menu.Item {
+	rows := []menu.Item{{
+		Label:   "activity",
+		Section: true,
+		Height:  theme.MenuSplitLabelHeight,
+	}}
 	if view.followersErr != nil {
 		rows = append(rows, githubFailureRow(view.followersErr))
 	}
 	if !view.followersOK {
-		if view.followersErr != nil {
-			return rows
+		if view.followersErr == nil {
+			rows = append(rows, menu.Item{Label: "loading…", Height: theme.MenuRowHeight, Static: true})
 		}
-		return append(rows, menu.Item{
-			ID:     "github:followers:empty",
-			Label:  "loading…",
-			Height: theme.MenuRowHeight,
-			Static: true,
+	} else {
+		label := "no followers yet"
+		if len(view.followers.Recent) > 0 {
+			label = "@" + strings.Join(view.followers.Recent, ", @")
+		} else if view.followers.Total > 0 {
+			label = "no recent followers"
+		}
+		rows = append(rows, menu.Item{
+			ID:       "github:followers",
+			Label:    label,
+			Detail:   "recent followers",
+			Trailing: fmt.Sprintf("%d", view.followers.Total),
+			Height:   theme.MenuDetailRowHeight,
+			Static:   true,
 		})
 	}
-	label := "no followers yet"
-	detail := "recent followers"
-	if len(view.followers.Recent) > 0 {
-		label = "@" + strings.Join(view.followers.Recent, ", @")
-	} else if view.followers.Total > 0 {
-		label = "no recent followers"
-	}
-	rows = append(rows, menu.Item{
-		ID:       "github:followers",
-		Label:    label,
-		Detail:   detail,
-		Trailing: fmt.Sprintf("%d", view.followers.Total),
-		Height:   theme.MenuDetailRowHeight,
-		Static:   true,
-	})
-	return rows
-}
 
-func githubStarRows(view githubCardView) []menu.Item {
-	rows := make([]menu.Item, 0, len(view.stars)+2)
+	rows = append(rows, menu.Item{ID: "github:activity:gap", Spacer: true, Height: theme.MenuPanelGap})
 	if view.starsErr != nil {
 		rows = append(rows, githubFailureRow(view.starsErr))
 	}
 	if !view.starsOK {
-		if view.starsErr != nil {
-			return rows
+		if view.starsErr == nil {
+			rows = append(rows, menu.Item{Label: "loading…", Height: theme.MenuRowHeight, Static: true})
 		}
-		return append(rows, menu.Item{
-			ID:     "github:stars:empty",
-			Label:  "loading…",
-			Height: theme.MenuRowHeight,
-			Static: true,
-		})
+		return rows
 	}
 	if len(view.stars) == 0 {
-		return append(rows, menu.Item{
-			ID:     "github:stars:none",
-			Label:  "no starred repositories",
-			Height: theme.MenuRowHeight,
-			Static: true,
-		})
+		return append(rows, menu.Item{Label: "no starred repositories", Height: theme.MenuRowHeight, Static: true})
 	}
 	for index, star := range view.stars {
 		detail := "no recent stargazers"
@@ -303,8 +336,7 @@ func githubThreadDetail(thread github.Thread) string {
 }
 
 // githubFailureRow is the one critical line a failing section adds. It is
-// static: a retry happens on the tick or the next card open, never from a row
-// click.
+// static: a retry happens on the tick, the manual button or the next card open.
 func githubFailureRow(err error) menu.Item {
 	label, detail := githubFailureText(err)
 	return menu.Item{
@@ -350,6 +382,17 @@ func githubThreadURL(threads []github.Thread, id string) (string, bool) {
 	return "", false
 }
 
+func githubTabForID(id string) (int, bool) {
+	switch id {
+	case githubTabNotificationsID:
+		return githubTabNotifications, true
+	case githubTabActivityID:
+		return githubTabActivity, true
+	default:
+		return 0, false
+	}
+}
+
 // openGitHubPage opens one already-validated github.com page with xdg-open.
 // The child is one-shot and bounded; failures log once per class.
 func openGitHubPage(page string) {
@@ -379,4 +422,101 @@ func githubOpenRefreshDue(lastSuccess, lastAttempt, now time.Time, floor time.Du
 		return false
 	}
 	return now.Sub(lastSuccess) >= floor
+}
+
+// githubManualDue is the 60 s manual-refresh floor. A 304 does not count as a
+// new read, so the caller only advances the stamp on a 200.
+func githubManualDue(lastSuccess, now time.Time) bool {
+	return lastSuccess.IsZero() || now.Sub(lastSuccess) >= 60*time.Second
+}
+
+// githubManualStamp advances the manual floor only for a 200 read. A 304
+// leaves the previous stamp untouched.
+func githubManualStamp(previous time.Time, result github.NotificationResult, manual bool, now time.Time) time.Time {
+	if manual && !result.NotModified {
+		return now
+	}
+	return previous
+}
+
+// githubProfileDue is the 30-minute lazy Activity floor. A failed pass waits
+// for the next 30-minute window instead of retrying on every click.
+func githubProfileDue(lastAttempt, lastSuccess, now time.Time) bool {
+	if lastAttempt.After(lastSuccess) && now.Sub(lastAttempt) < 30*time.Minute {
+		return false
+	}
+	if !lastSuccess.IsZero() && now.Sub(lastSuccess) < 30*time.Minute {
+		return false
+	}
+	return true
+}
+
+// githubReadGate is the shared one-in-flight, rate-limit and manual-floor
+// gate for a notification or profile read.
+func githubReadGate(inFlight bool, rateLimitedUntil, lastManual, now time.Time, manual bool) bool {
+	if inFlight || githubRateLimited(rateLimitedUntil, now) {
+		return false
+	}
+	return !manual || githubManualDue(lastManual, now)
+}
+
+// githubRateLimited reports whether a stored reset is still in the future.
+func githubRateLimited(until, now time.Time) bool {
+	return !until.IsZero() && now.Before(until)
+}
+
+// githubRateLimitText is the single clear row shown while the reset is
+// pending. It includes only the reset time, never a header dump.
+func githubRateLimitText(until, now time.Time) string {
+	remaining := until.Sub(now)
+	if remaining <= 0 {
+		return "rate limited"
+	}
+	if remaining < time.Minute {
+		return "rate limited, resets in <1m"
+	}
+	if remaining < time.Hour {
+		minutes := int((remaining + time.Minute - 1) / time.Minute)
+		return fmt.Sprintf("rate limited, resets in %dm", minutes)
+	}
+	return "rate limited, resets at " + until.In(now.Location()).Format("15:04")
+}
+
+// githubRateLimitUntil reads the reset from a rate-limit failure and falls back
+// to a short local floor when GitHub supplied none.
+func githubRateLimitUntil(err error, now time.Time) time.Time {
+	var failure github.Failure
+	if !errors.As(err, &failure) || failure.Kind != github.KindRateLimit {
+		return time.Time{}
+	}
+	if failure.Reset.After(now) {
+		return failure.Reset
+	}
+	return now.Add(60 * time.Second)
+}
+
+// applyFollowers keeps the follower total when the recent-list call failed.
+func applyFollowers(card *githubCard, result github.Followers, err error) {
+	if err == nil {
+		card.followers = result
+		card.followersOK = true
+		card.followersErr = nil
+		return
+	}
+	card.followersErr = err
+	if result.Total > 0 {
+		card.followers.Total = result.Total
+		card.followersOK = true
+	}
+}
+
+// applyGitHubMarkedRead drops the unread cache after a successful mark-all-read
+// so the bar and card show zero before the confirming GET returns.
+func applyGitHubMarkedRead(card *githubCard) {
+	card.threads = nil
+	card.threadsOK = true
+	card.threadsErr = nil
+	card.markReadErr = nil
+	card.etag = ""
+	card.lastModified = ""
 }

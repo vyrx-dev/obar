@@ -79,6 +79,9 @@ const (
 	// it keeps the Wi-Fi/Bluetooth width and cap.
 	GitHubMenuWidth     int32 = 460
 	GitHubMenuMaxHeight int32 = 372
+	// The GitHub card's pinned tab bar and roomier notification rows.
+	GitHubTabHeight             int32 = 36
+	GitHubNotificationRowHeight int32 = 52
 	// The Phase 13 layout editor is a three-column panel: 460 px wide, a 12 px
 	// column inset and two 8 px gaps leave three equal 140 px columns. A quiet
 	// 20 px column-label band, a 6 px breath, a 1 px divider and 28 px rows.
