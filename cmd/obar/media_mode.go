@@ -2,9 +2,9 @@ package main
 
 import "github.com/vyrx-dev/obar/internal/wl"
 
-// mediaCompact selects the session-only compact media label: a music note and
-// the title alone. Normal shows the full `artist • title`. Neither mode
-// persists or runs a timer.
+// mediaCompact selects the compact media label: the headphones glyph and the
+// title alone. Normal shows the full `artist • title`. The mode is persisted as
+// settings.mediaCompact and runs no timer.
 var mediaCompact bool
 
 // toggleMediaCompact flips the shared mode and returns the new value.

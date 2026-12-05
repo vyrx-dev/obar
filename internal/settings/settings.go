@@ -1,9 +1,11 @@
 // Package settings reads and writes the one approved Obar config file,
 // ${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json. The media card stores the
-// owner's chosen player in settings.mediaPlayer and the text toggle stores the
-// modules that show their text label in settings.textModules; the Phase 13
-// layout editor owns only the top-level modules array and preserves both
-// settings keys and any unknown keys.
+// owner's chosen player in settings.mediaPlayer, the text toggle stores the
+// modules that show their text label in settings.textModules, and the bar keeps
+// its last edge in settings.barPosition, the tray mode in settings.trayMode,
+// the base surface opacity in settings.surfaceOpacity and the media label form
+// in settings.mediaCompact. The Phase 13 layout editor owns only the top-level
+// modules array and preserves every settings key and any unknown keys.
 package settings
 
 import (
@@ -35,6 +37,18 @@ var (
 // TextModuleIDs lists the modules whose label can switch between the icon and
 // the existing text label, in the canonical order the file stores.
 var TextModuleIDs = [...]string{"cpu", "memory", "disk", "ai", "wifi", "volume", "battery", "bluetooth", "nix"}
+
+// Persisted strings for the bar edge, the tray mode and the surface opacity.
+// An absent or unknown value falls back to the bottom edge, the normal icon
+// row and the opaque surface.
+const (
+	BarPositionTop       = "top"
+	BarPositionBottom    = "bottom"
+	TrayModeNormal       = "normal"
+	TrayModeDrawer       = "drawer"
+	SurfaceOpacityOpaque = "opaque"
+	SurfaceOpacityDimmed = "dim"
+)
 
 // Section names the bar's three layout columns. Order runs left to right
 // inside one section.
@@ -68,7 +82,16 @@ type Module struct {
 type Values struct {
 	MediaPlayer string
 	TextModules []string
-	Modules     []Module
+	// BarPosition is "top", "bottom" or "" when the file has no valid value.
+	BarPosition string
+	// TrayMode is "normal", "drawer" or "" when the file has no valid value.
+	TrayMode string
+	// SurfaceOpacity is "opaque", "dim" or "" when the file has no valid
+	// value; the default is opaque.
+	SurfaceOpacity string
+	// MediaCompact is the media label form; the default is the full label.
+	MediaCompact bool
+	Modules      []Module
 }
 
 // DefaultModules is the owner's current Waybar arrangement: workspaces left,
@@ -216,9 +239,13 @@ func Load() (Values, error) {
 		return Values{}, err
 	}
 	return Values{
-		MediaPlayer: stringSetting(document, "mediaPlayer"),
-		TextModules: textModuleSetting(document),
-		Modules:     moduleSetting(document),
+		MediaPlayer:    stringSetting(document, "mediaPlayer"),
+		TextModules:    textModuleSetting(document),
+		BarPosition:    barPositionSetting(document),
+		TrayMode:       trayModeSetting(document),
+		SurfaceOpacity: surfaceOpacitySetting(document),
+		MediaCompact:   boolSetting(document, "mediaCompact"),
+		Modules:        moduleSetting(document),
 	}, nil
 }
 
@@ -248,9 +275,33 @@ func SaveTextModules(ids []string) error {
 	})
 }
 
+// SaveViewState stores the bar edge, tray mode, surface opacity and media label
+// form in one write, preserving every other setting and unknown key. Every
+// value is validated so a typo cannot leave the file with a value the bar would
+// reject on the next start.
+func SaveViewState(position, mode, opacity string, mediaCompact bool) error {
+	if position != BarPositionTop && position != BarPositionBottom {
+		return fmt.Errorf("settings: bar position %q is not top or bottom", position)
+	}
+	if mode != TrayModeNormal && mode != TrayModeDrawer {
+		return fmt.Errorf("settings: tray mode %q is not normal or drawer", mode)
+	}
+	if opacity != SurfaceOpacityOpaque && opacity != SurfaceOpacityDimmed {
+		return fmt.Errorf("settings: surface opacity %q is not opaque or dim", opacity)
+	}
+	return updateSettings(func(settings map[string]any) {
+		settings["barPosition"] = position
+		settings["trayMode"] = mode
+		settings["surfaceOpacity"] = opacity
+		settings["mediaCompact"] = mediaCompact
+	})
+}
+
 // SaveModules updates the top-level modules array and writes the file through
 // the same lock and temp+rename path as the settings keys, so a layout change
-// preserves settings.mediaPlayer, settings.textModules and unknown keys.
+// preserves settings.mediaPlayer, settings.textModules, settings.barPosition,
+// settings.trayMode, settings.surfaceOpacity, settings.mediaCompact and
+// unknown keys.
 func SaveModules(modules []Module) error {
 	normalized := normalizeModules(modules)
 	return updateDocument(func(document map[string]any) {
@@ -412,6 +463,44 @@ func canonicalTextModules(ids []string) []string {
 		}
 	}
 	return list
+}
+
+// barPositionSetting reads settings.barPosition. A missing or unknown value
+// returns "" so the caller keeps its current default (the bottom edge).
+func barPositionSetting(document map[string]any) string {
+	value := stringSetting(document, "barPosition")
+	if value == BarPositionTop || value == BarPositionBottom {
+		return value
+	}
+	return ""
+}
+
+// trayModeSetting reads settings.trayMode. A missing or unknown value returns
+// "" so the caller keeps its current default (the normal icon row).
+func trayModeSetting(document map[string]any) string {
+	value := stringSetting(document, "trayMode")
+	if value == TrayModeNormal || value == TrayModeDrawer {
+		return value
+	}
+	return ""
+}
+
+// surfaceOpacitySetting reads settings.surfaceOpacity. A missing or unknown
+// value returns "" so the caller keeps the opaque default.
+func surfaceOpacitySetting(document map[string]any) string {
+	value := stringSetting(document, "surfaceOpacity")
+	if value == SurfaceOpacityOpaque || value == SurfaceOpacityDimmed {
+		return value
+	}
+	return ""
+}
+
+// boolSetting reads one boolean setting and treats a missing or non-boolean
+// value as false.
+func boolSetting(document map[string]any, key string) bool {
+	settings := settingsObject(document)
+	value, _ := settings[key].(bool)
+	return value
 }
 
 // moduleSetting reads the top-level modules array. Missing or malformed module

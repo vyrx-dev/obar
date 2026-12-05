@@ -5,7 +5,9 @@
 > flush monitor edge and the full-third drag highlight. Current visual facts live
 > in `AGENTS.md`: 15 modules once GitHub lands, `#121212` cards that are square
 > with a 10 px bar-side band, and the Phase 14 text toggle
-> (`settings.textModules`) exists. The `MenuBackground #202125`, planned
+> (`settings.textModules`) exists. The bar edge and tray mode later joined the
+> same `settings` object as `settings.barPosition` and `settings.trayMode`; an
+> explicit `-position` still wins for that session. The `MenuBackground #202125`, planned
 > `#181818`, 22 px rows, 13 modules
 > and "before Phase 14" values below are the 2026-11-09 plan and are kept as
 > history.
@@ -205,7 +207,11 @@ Schema, version 1:
   "version": 1,
   "settings": {
     "mediaPlayer": "mpd",
-    "textModules": ["cpu", "battery"]
+    "textModules": ["cpu", "battery"],
+    "barPosition": "top",
+    "trayMode": "drawer",
+    "surfaceOpacity": "dim",
+    "mediaCompact": true
   },
   "modules": [
     { "id": "workspaces", "enabled": true, "section": "left",   "order": 0 },
@@ -232,14 +238,26 @@ That is what preserves a hidden module's place. Sections are fixed; only the
 `section` string and `order` change.
 
 The top-level `settings` object is shared by the Phase 10.4 media card, which
-owns `settings.mediaPlayer`, and the Phase 14 icon/text toggle, which owns
-`settings.textModules`. The Phase 11 AI usage module is read-only and auto-selects
-its account, so it adds no settings key. The editor owns only `modules` and
-preserves the settings object verbatim on every write, including both keys and
-any key it does not understand. A missing `settings` object, a missing
-`mediaPlayer` or a missing `textModules` is not an error; the media card falls
-back to automatic selection, the icon/text modules stay in icon mode, and the
-editor writes no settings of its own.
+owns `settings.mediaPlayer`, the Phase 14 icon/text toggle, which owns
+`settings.textModules`, the bar edge, which owns `settings.barPosition`
+(`"top"` or `"bottom"`), the tray mode, which owns `settings.trayMode`
+(`"normal"` or `"drawer"`), the global surface opacity, which owns
+`settings.surfaceOpacity` (`"opaque"` or `"dim"`), and the media label form,
+which owns `settings.mediaCompact` (boolean). The Phase 11 AI usage module is
+read-only and auto-selects its account, so it adds no settings key. The editor
+owns only `modules` and preserves the settings object verbatim on every write,
+including those keys and any key it does not understand. A missing `settings`
+object, a missing `mediaPlayer`, `textModules`, `barPosition`, `trayMode`,
+`surfaceOpacity` or `mediaCompact` is not an error; the media card falls back to
+automatic selection, the icon/text modules stay in icon mode, the bar starts at
+the bottom with the normal tray row, the surface stays opaque and the media label
+stays full. The editor writes no settings of its own. An explicit
+`-position top|bottom` flag overrides the stored edge for that session and is not
+written back; a settled drag writes the new edge once, a settled tray middle
+press writes the new mode once, a settled opacity double click writes the new
+alpha once and a settled media middle press writes the new label form once. The
+`--bar hide|show` visibility is deliberately not persisted: a hidden bar at
+login would be a footgun.
 
 Write rules:
 
@@ -249,7 +267,9 @@ Write rules:
   crash cannot leave a half-written layout. Ignore and overwrite any stale
   `layout.json.tmp` on the next write.
 - Merge the current `settings` object into the file on every write so a layout
-  change cannot drop `settings.mediaPlayer` or `settings.textModules`.
+  change cannot drop `settings.mediaPlayer`, `settings.textModules`,
+  `settings.barPosition`, `settings.trayMode`, `settings.surfaceOpacity` or
+  `settings.mediaCompact`.
 - Create `obar/` on first write with mode 0755; the file is 0644.
 - No watcher on the file: the running bar owns the layout while it runs, and a
   second writer is not a supported case. The file is read once before the first
@@ -260,9 +280,12 @@ Write rules:
 A missing file is not an error. The in-memory default is the current hardcoded
 arrangement, and no file is written until the user toggles or drops something.
 That means a new user's first run creates nothing on disk. The media card may
-create the file first to store `settings.mediaPlayer`, and the icon/text toggle may
-add `settings.textModules`; the AI usage module adds no key. The editor still
-treats a missing `modules` array as the default arrangement.
+create the file first to store `settings.mediaPlayer`, the icon/text toggle may
+add `settings.textModules`, a settled drag or tray press may add
+`settings.barPosition`/`settings.trayMode`, and a settled opacity or media press
+may add `settings.surfaceOpacity`/`settings.mediaCompact`; the AI usage module
+adds no key. The editor still treats a missing `modules` array as the default
+arrangement.
 
 When reading:
 
@@ -309,9 +332,9 @@ Three concrete constraints keep them apart:
   re-pick the pointer target while the button is down. A drag over the live bar
   would need to commit the bar to draw section highlights, reintroducing the
   hazard the bar drag was designed around.
-- **Different persistence rules.** The bar edge intentionally resets to
-  `-position` on restart. The layout persists. Two gestures on the same surface
-  with opposite persistence rules would surprise the user.
+- **Different persistence rules.** Both now persist: the bar edge writes
+  `settings.barPosition` on a settled drag, while the layout writes `modules`.
+  They still stay separate so one gesture cannot mean two things.
 
 Keeping the editor in a catcher-covered panel also means the panel can own
 exclusive keyboard focus for Escape and the keyboard fallback without touching
@@ -352,7 +375,7 @@ the bar's normal `KeyboardNone` state.
 | Duplicate id | First entry wins. |
 | Bad section or order | Per-entry fallback, then stable renumber. |
 | `version` other than 1 | Defaults and one log line, as for a parse failure. |
-| Missing `settings`, `mediaPlayer` or `textModules` | Treated as empty; the editor preserves what exists, the media card falls back to automatic selection, and those modules stay in icon mode. |
+| Missing `settings`, `mediaPlayer`, `textModules`, `barPosition`, `trayMode`, `surfaceOpacity` or `mediaCompact` | Treated as empty; the editor preserves what exists, the media card falls back to automatic selection, those modules stay in icon mode, and the bar starts at the bottom with the normal tray row, opaque surface and full media label. |
 | `settings` is not an object | Ignored for the editor, one log line; the editor writes only `modules` and leaves the field for a human or the AI module to repair. |
 | Write fails (read-only home, disk full) | One log line, keep the in-memory layout for the session, try again on the next change. No timer, no retry loop. |
 | `layout.json` is a directory or unreadable | Read fails, defaults are used, one log line; writes fail and log once. The path is never deleted or replaced with a directory. |
@@ -408,7 +431,6 @@ Out of scope, deliberately:
 - module-specific settings (volume step, CPU threshold, media length, tray icon
   size) - those stay constants in `internal/theme` and the module files;
 - drag-reordering live modules on the bar;
-- persist the bar's top/bottom edge (still in memory by decision);
 - animations, morphing or Tide-style transitions in the editor;
 - a config file for anything other than this layout.
 
