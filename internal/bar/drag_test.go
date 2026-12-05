@@ -35,6 +35,31 @@ func TestEdgeForPicksNearestScreenEdge(t *testing.T) {
 	}
 }
 
+// TestEdgeForOnARotatedOutput pins the drag edge against the 1920 px logical
+// height a 1080x1920 monitor reports at transform 90.
+func TestEdgeForOnARotatedOutput(t *testing.T) {
+	bottom := theme.BarPlacement{Position: theme.BarBottom, Height: 28}
+	top := theme.BarPlacement{Position: theme.BarTop, Height: 28}
+	tests := []struct {
+		name      string
+		surfaceY  int32
+		placement theme.BarPlacement
+		want      theme.BarPosition
+	}{
+		{"bottom bar at home", 0, bottom, theme.BarBottom},
+		{"bottom bar well above the middle", -1000, bottom, theme.BarTop},
+		{"top bar at home", 0, top, theme.BarTop},
+		{"top bar well below the middle", 1000, top, theme.BarBottom},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := edgeFor(test.surfaceY, test.placement, 1920); got != test.want {
+				t.Fatalf("edgeFor(%d, %+v, 1920) = %v, want %v", test.surfaceY, test.placement, got, test.want)
+			}
+		})
+	}
+}
+
 func TestReleaseWithoutThresholdIsAClick(t *testing.T) {
 	drag := NewDrag(nil)
 	bar := &Bar{}
