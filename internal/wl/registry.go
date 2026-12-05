@@ -64,34 +64,56 @@ type Output struct {
 	scale       int32
 	width       int32
 	height      int32
+	transform   client.OutputTransform
 	ready       bool
 
 	// Last values already announced to the main loop, so a repeated wl_output
 	// done does not recreate the bar unless something visible changed.
-	emittedScale int32
-	emittedName  string
+	emittedScale     int32
+	emittedName      string
+	emittedWidth     int32
+	emittedHeight    int32
+	emittedTransform client.OutputTransform
 }
 
-// OutputInfo is a consistent copy of an output's mutable properties.
+// OutputInfo is a consistent copy of an output's mutable properties. Width and
+// Height are the logical size after the output transform, so a rotated monitor
+// reports 1080x1920 rather than its 1920x1080 mode.
 type OutputInfo struct {
 	DisplayName string
 	Description string
 	Scale       int32
 	Width       int32
 	Height      int32
+	Transform   client.OutputTransform
 	Ready       bool
 }
 
 func (o *Output) Snapshot() OutputInfo {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	width, height := logicalOutputSize(o.width, o.height, o.transform)
 	return OutputInfo{
 		DisplayName: o.displayName,
 		Description: o.description,
 		Scale:       o.scale,
-		Width:       o.width,
-		Height:      o.height,
+		Width:       width,
+		Height:      height,
+		Transform:   o.transform,
 		Ready:       o.ready,
+	}
+}
+
+// logicalOutputSize applies the wl_output transform to the mode size. A
+// 90/270-degree rotation swaps the axes; 180 and the flipped variants keep the
+// mode dimensions.
+func logicalOutputSize(width, height int32, transform client.OutputTransform) (int32, int32) {
+	switch transform {
+	case client.OutputTransform90, client.OutputTransform270,
+		client.OutputTransformFlipped90, client.OutputTransformFlipped270:
+		return height, width
+	default:
+		return width, height
 	}
 }
 
@@ -218,6 +240,11 @@ func (c *Client) bindOutputLocked(g global) (*Output, error) {
 		out.scale = e.Factor
 		out.mu.Unlock()
 	})
+	p.SetGeometryHandler(func(e client.OutputGeometryEvent) {
+		out.mu.Lock()
+		out.transform = client.OutputTransform(e.Transform)
+		out.mu.Unlock()
+	})
 	p.SetModeHandler(func(e client.OutputModeEvent) {
 		out.mu.Lock()
 		out.width = e.Width
@@ -225,24 +252,40 @@ func (c *Client) bindOutputLocked(g global) (*Output, error) {
 		out.mu.Unlock()
 	})
 	p.SetDoneHandler(func(client.OutputDoneEvent) {
-		out.mu.Lock()
-		wasReady := out.ready
-		out.ready = true
-		visibleChange := wasReady &&
-			(out.scale != out.emittedScale || out.displayName != out.emittedName)
-		out.emittedScale = out.scale
-		out.emittedName = out.displayName
-		out.mu.Unlock()
-		if !c.live {
-			return
-		}
-		if !wasReady {
-			c.emitOutputEvent(OutputEvent{Kind: OutputReady, Output: out})
-		} else if visibleChange {
-			c.emitOutputEvent(OutputEvent{Kind: OutputChanged, Output: out})
-		}
+		c.outputDone(out)
 	})
 	return out, nil
+}
+
+// outputDone stores a completed wl_output update and tells the main loop when
+// anything the bar lays out against changed, including a live rotation.
+func (c *Client) outputDone(out *Output) {
+	out.mu.Lock()
+	wasReady := out.ready
+	out.ready = true
+	visibleChange := wasReady && !out.matchesEmittedLocked()
+	out.emittedScale = out.scale
+	out.emittedName = out.displayName
+	out.emittedWidth = out.width
+	out.emittedHeight = out.height
+	out.emittedTransform = out.transform
+	out.mu.Unlock()
+	if !c.live {
+		return
+	}
+	if !wasReady {
+		c.emitOutputEvent(OutputEvent{Kind: OutputReady, Output: out})
+	} else if visibleChange {
+		c.emitOutputEvent(OutputEvent{Kind: OutputChanged, Output: out})
+	}
+}
+
+func (o *Output) matchesEmittedLocked() bool {
+	return o.scale == o.emittedScale &&
+		o.displayName == o.emittedName &&
+		o.width == o.emittedWidth &&
+		o.height == o.emittedHeight &&
+		o.transform == o.emittedTransform
 }
 
 func (c *Client) findOutputByName(name uint32) *Output {
