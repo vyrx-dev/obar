@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os/exec"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -27,9 +28,9 @@ const (
 	githubRefreshIcon  rune = '\U000F0450'
 	githubMarkReadIcon rune = '\U0000F00C'
 
-	// githubNotificationLimit caps the card's notification list; the full
-	// unread count stays in the bar and the overflow row says how many more.
-	githubNotificationLimit = 8
+	githubNotificationLimit = 100
+	githubActivityLimit     = 40
+	githubToastBurst        = 3
 )
 
 const (
@@ -58,6 +59,26 @@ type githubLabelValue struct {
 	Visible bool
 }
 
+// githubActivityKind names one activity-feed event.
+type githubActivityKind uint8
+
+const (
+	githubActivityFollower githubActivityKind = iota
+	githubActivityStar
+)
+
+// githubActivity is one new follower or new stargazer observed by the profile
+// read. The GitHub APIs carry no timestamps, so SeenAt is the first local
+// observation time; the returned order stays newest-first.
+type githubActivity struct {
+	ID     string
+	Kind   githubActivityKind
+	Login  string
+	Repo   string
+	URL    string
+	SeenAt time.Time
+}
+
 // githubCard is the session's GitHub state. The main goroutine owns it; bars
 // only see the atomic label snapshot.
 type githubCard struct {
@@ -75,6 +96,11 @@ type githubCard struct {
 	starsOK  bool
 	starsErr error
 
+	activity         []githubActivity
+	activitySeen     map[string]bool
+	activityBaseline bool
+	activityErr      error
+
 	markReadErr error
 }
 
@@ -90,6 +116,9 @@ type githubCardView struct {
 	stars        []github.Star
 	starsOK      bool
 	starsErr     error
+	activity     []githubActivity
+	activityOK   bool
+	activityErr  error
 	markReadErr  error
 
 	now              time.Time
@@ -113,6 +142,9 @@ func (c *githubCard) view(now time.Time, enabled, available, authenticated bool)
 		stars:         c.stars,
 		starsOK:       c.starsOK,
 		starsErr:      c.starsErr,
+		activity:      c.activity,
+		activityOK:    c.activityBaseline,
+		activityErr:   c.activityErr,
 		markReadErr:   c.markReadErr,
 		now:           now,
 		enabled:       enabled,
@@ -125,12 +157,18 @@ func (c *githubCard) view(now time.Time, enabled, available, authenticated bool)
 // landed. A zero count still has ok=true so the bar can dim instead of
 // pretending it has no data.
 func githubBarLabel(card githubCard) (count int, ok bool) {
-	return len(card.threads), card.threadsOK
+	unread := 0
+	for _, thread := range card.threads {
+		if thread.Unread {
+			unread++
+		}
+	}
+	return unread, card.threadsOK
 }
 
-// githubMenuItems builds the card's tab page. The pinned tab bar is the only
-// header; Notifications carries the unread list and the mark-all-read tick,
-// Activity carries followers and stars on one calm page.
+// githubMenuItems builds the card's tab page. The pinned tab header is the only
+// header; Notifications carries the event feed and mark-all-read, Activity the
+// follower/star event feed.
 func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 	if !view.enabled {
 		return menu.Header{Title: "github", Icon: githubIcon}, []menu.Item{{
@@ -177,7 +215,7 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 	if tab == githubTabNotifications {
 		tabs.ActionID2 = githubMarkReadID
 		tabs.ActionIcon2 = githubMarkReadIcon
-		tabs.ActionDisabled2 = view.markingRead || len(view.threads) == 0 ||
+		tabs.ActionDisabled2 = view.markingRead || unreadCount(view.threads) == 0 ||
 			githubRateLimited(view.rateLimitedUntil, view.now)
 	}
 
@@ -185,7 +223,7 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 	if githubRateLimited(view.rateLimitedUntil, view.now) {
 		items = append(items, menu.Item{
 			Label:  githubRateLimitText(view.rateLimitedUntil, view.now),
-			Height: theme.MenuDetailRowHeight,
+			Height: theme.MenuRowHeight,
 			Static: true,
 		})
 	}
@@ -197,8 +235,18 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 	return menu.Header{}, items
 }
 
+func unreadCount(threads []github.Thread) int {
+	count := 0
+	for _, thread := range threads {
+		if thread.Unread {
+			count++
+		}
+	}
+	return count
+}
+
 func githubNotificationRows(view githubCardView) []menu.Item {
-	rows := make([]menu.Item, 0, githubNotificationLimit+3)
+	rows := make([]menu.Item, 0, len(view.threads)+2)
 	if view.markReadErr != nil {
 		rows = append(rows, githubFailureRow(view.markReadErr))
 	}
@@ -211,7 +259,7 @@ func githubNotificationRows(view githubCardView) []menu.Item {
 		case view.threadsErr != nil:
 			label = "no cached notifications"
 		case view.threadsOK:
-			label = "no unread notifications"
+			label = "no notifications"
 		}
 		rows = append(rows, menu.Item{
 			Label:  label,
@@ -222,91 +270,68 @@ func githubNotificationRows(view githubCardView) []menu.Item {
 	}
 
 	shown := view.threads
-	overflow := 0
 	if len(shown) > githubNotificationLimit {
-		overflow = len(shown) - githubNotificationLimit
 		shown = shown[:githubNotificationLimit]
 	}
 	for _, thread := range shown {
 		row := menu.Item{
-			ID:       githubThreadID + thread.ID,
-			Label:    githubThreadLabel(thread),
-			Detail:   githubThreadDetail(thread),
-			Trailing: github.RelativeTime(thread.UpdatedAt, view.now),
-			Height:   theme.GitHubNotificationRowHeight,
-			Static:   thread.URL == "",
-			KeepOpen: thread.URL != "",
+			ID:             githubThreadID + thread.ID,
+			Feed:           true,
+			Label:          githubThreadLabel(thread),
+			FeedSource:     thread.Repo,
+			FeedReason:     githubReason(thread.Reason),
+			FeedUnread:     thread.Unread,
+			FeedRead:       !thread.Unread,
+			Trailing:       github.RelativeTime(thread.UpdatedAt, view.now),
+			Height:         theme.GitHubFeedRowHeight,
+			Static:         thread.URL == "",
+			KeepOpen:       thread.URL != "",
+			MiddleEllipsis: false,
 		}
 		rows = append(rows, row)
-	}
-	if overflow > 0 {
-		rows = append(rows, menu.Item{
-			Label:  fmt.Sprintf("… %d more", overflow),
-			Height: theme.MenuRowHeight,
-			Static: true,
-		})
 	}
 	return rows
 }
 
-// githubActivityRows keeps followers and stars on one page: one quiet section
-// label, the follower row, a small breath and the starred repositories.
+// githubActivityRows builds one chronological feed of follower and star events
+// plus a quiet follower-total footer. No summary rows.
 func githubActivityRows(view githubCardView) []menu.Item {
-	rows := []menu.Item{{
-		Label:   "activity",
-		Section: true,
-		Height:  theme.MenuSplitLabelHeight,
-	}}
-	if view.followersErr != nil {
-		rows = append(rows, githubFailureRow(view.followersErr))
+	rows := make([]menu.Item, 0, len(view.activity)+2)
+	if view.activityErr != nil {
+		rows = append(rows, githubFailureRow(view.activityErr))
 	}
-	if !view.followersOK {
-		if view.followersErr == nil {
-			rows = append(rows, menu.Item{Label: "loading…", Height: theme.MenuRowHeight, Static: true})
-		}
-	} else {
-		label := "no followers yet"
-		if len(view.followers.Recent) > 0 {
-			label = "@" + strings.Join(view.followers.Recent, ", @")
-		} else if view.followers.Total > 0 {
-			label = "no recent followers"
-		}
-		rows = append(rows, menu.Item{
-			ID:       "github:followers",
-			Label:    label,
-			Detail:   "recent followers",
-			Trailing: fmt.Sprintf("%d", view.followers.Total),
-			Height:   theme.MenuDetailRowHeight,
-			Static:   true,
-		})
-	}
-
-	rows = append(rows, menu.Item{ID: "github:activity:gap", Spacer: true, Height: theme.MenuPanelGap})
-	if view.starsErr != nil {
-		rows = append(rows, githubFailureRow(view.starsErr))
-	}
-	if !view.starsOK {
-		if view.starsErr == nil {
+	if !view.activityOK {
+		if view.activityErr == nil {
 			rows = append(rows, menu.Item{Label: "loading…", Height: theme.MenuRowHeight, Static: true})
 		}
 		return rows
 	}
-	if len(view.stars) == 0 {
-		return append(rows, menu.Item{Label: "no starred repositories", Height: theme.MenuRowHeight, Static: true})
+	if len(view.activity) == 0 {
+		return append(rows, menu.Item{Label: "no recent activity", Height: theme.MenuRowHeight, Static: true})
 	}
-	for index, star := range view.stars {
-		detail := "no recent stargazers"
-		if len(star.Recent) > 0 {
-			detail = "recent: @" + strings.Join(star.Recent, ", @")
+	for _, event := range view.activity {
+		row := menu.Item{
+			ID:            "github:activity:" + event.ID,
+			AvatarRow:     true,
+			AvatarInitial: githubInitial(event.Login),
+			Label:         "@" + event.Login,
+			AvatarAction:  githubActivityAction(event),
+			Trailing:      github.RelativeTime(event.SeenAt, view.now),
+			Height:        theme.GitHubFeedRowHeight,
+			Static:        event.URL == "",
+			KeepOpen:      event.URL != "",
 		}
-		rows = append(rows, menu.Item{
-			ID:       fmt.Sprintf("github:star:%d", index),
-			Label:    star.Repo,
-			Detail:   detail,
-			Trailing: fmt.Sprintf("%d", star.Total),
-			Height:   theme.MenuDetailRowHeight,
-			Static:   true,
-		})
+		rows = append(rows, row)
+	}
+	if view.followers.Total > 0 {
+		rows = append(rows,
+			menu.Item{ID: "github:activity:gap", Spacer: true, Height: theme.MenuPanelGap},
+			menu.Item{
+				Label:    fmt.Sprintf("%d followers", view.followers.Total),
+				Height:   theme.MenuRowHeight,
+				Static:   true,
+				Disabled: true,
+			})
 	}
 	return rows
 }
@@ -321,17 +346,21 @@ func githubThreadLabel(thread github.Thread) string {
 	return "notification"
 }
 
-func githubThreadDetail(thread github.Thread) string {
-	reason := strings.ReplaceAll(strings.TrimSpace(thread.Reason), "_", " ")
-	switch {
-	case thread.Repo != "" && reason != "":
-		return thread.Repo + " · " + reason
-	case thread.Repo != "":
-		return thread.Repo
-	case reason != "":
-		return reason
+func githubReason(reason string) string {
+	return strings.ReplaceAll(strings.TrimSpace(reason), "_", " ")
+}
+
+func githubActivityAction(event githubActivity) string {
+	switch event.Kind {
+	case githubActivityFollower:
+		return "started following you"
+	case githubActivityStar:
+		if event.Repo != "" {
+			return "starred " + event.Repo
+		}
+		return "starred a repository"
 	default:
-		return "github"
+		return ""
 	}
 }
 
@@ -382,6 +411,22 @@ func githubThreadURL(threads []github.Thread, id string) (string, bool) {
 	return "", false
 }
 
+// githubActivityURL finds the strict profile or repository page for an
+// activity row id in the current feed.
+func githubActivityURL(activity []githubActivity, id string) (string, bool) {
+	const prefix = "github:activity:"
+	if !strings.HasPrefix(id, prefix) {
+		return "", false
+	}
+	eventID := strings.TrimPrefix(id, prefix)
+	for _, event := range activity {
+		if event.ID == eventID && event.URL != "" {
+			return event.URL, true
+		}
+	}
+	return "", false
+}
+
 func githubTabForID(id string) (int, bool) {
 	switch id {
 	case githubTabNotificationsID:
@@ -391,6 +436,98 @@ func githubTabForID(id string) (int, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// githubActivityEvents flattens the follower and stargazer lists in their
+// returned order. The APIs have no timestamps; SeenAt is stamped by the merge.
+func githubActivityEvents(followers github.Followers, stars []github.Star) []githubActivity {
+	events := make([]githubActivity, 0, len(followers.Recent))
+	for _, login := range followers.Recent {
+		events = append(events, githubActivity{
+			ID:    "follower:" + login,
+			Kind:  githubActivityFollower,
+			Login: login,
+			URL:   github.ProfileURL(login),
+		})
+	}
+	for _, star := range stars {
+		for _, login := range star.Recent {
+			events = append(events, githubActivity{
+				ID:    "star:" + star.Repo + ":" + login,
+				Kind:  githubActivityStar,
+				Login: login,
+				Repo:  star.Repo,
+				URL:   github.RepoPageURL(star.Repo),
+			})
+		}
+	}
+	return events
+}
+
+// applyGitHubActivity establishes a silent first baseline and afterwards
+// returns only unseen events. The feed stays newest first and bounded.
+func applyGitHubActivity(card *githubCard, followers github.Followers, stars []github.Star, now time.Time) []githubActivity {
+	events := githubActivityEvents(followers, stars)
+	if !card.activityBaseline {
+		card.activityBaseline = true
+		card.activitySeen = make(map[string]bool, len(events))
+		card.activity = nil
+		for _, event := range events {
+			event.SeenAt = now
+			card.activity = append(card.activity, event)
+			card.activitySeen[event.ID] = true
+		}
+		sort.SliceStable(card.activity, func(i, j int) bool {
+			return card.activity[i].SeenAt.After(card.activity[j].SeenAt)
+		})
+		return nil
+	}
+	if card.activitySeen == nil {
+		card.activitySeen = make(map[string]bool)
+	}
+	newEvents := make([]githubActivity, 0)
+	for _, event := range events {
+		if card.activitySeen[event.ID] {
+			continue
+		}
+		event.SeenAt = now
+		card.activitySeen[event.ID] = true
+		card.activity = append(card.activity, event)
+		newEvents = append(newEvents, event)
+	}
+	sort.SliceStable(card.activity, func(i, j int) bool {
+		return card.activity[i].SeenAt.After(card.activity[j].SeenAt)
+	})
+	if len(card.activity) > githubActivityLimit {
+		card.activity = card.activity[:githubActivityLimit]
+	}
+	return newEvents
+}
+
+// githubToastContent turns one activity event into the in-shell toast text and
+// the page its default action opens.
+func githubToastContent(event githubActivity) (title, body, page string) {
+	switch event.Kind {
+	case githubActivityFollower:
+		return "New follower", "@" + event.Login, event.URL
+	case githubActivityStar:
+		return "New star", fmt.Sprintf("@%s starred %s", event.Login, event.Repo), event.URL
+	default:
+		return "", "", ""
+	}
+}
+
+func githubInitial(login string) string {
+	for _, r := range login {
+		if r == ' ' || r == '\t' || r == '\n' {
+			continue
+		}
+		if r >= 'a' && r <= 'z' {
+			r -= 'a' - 'A'
+		}
+		return string(r)
+	}
+	return "?"
 }
 
 // openGitHubPage opens one already-validated github.com page with xdg-open.
@@ -410,6 +547,13 @@ func openGitHubPage(page string) {
 func githubRefreshTick(tick int) bool {
 	const notificationsTicks = 60
 	return tick > 0 && tick%notificationsTicks == 0
+}
+
+// githubProfileTick reports whether a shared 2 s tick is the 30-minute profile
+// poll that seeds the new-activity toasts.
+func githubProfileTick(tick int) bool {
+	const profileTicks = 900
+	return tick > 0 && tick%profileTicks == 0
 }
 
 // githubOpenRefreshDue applies the card-open floor. A failed attempt is left to
@@ -510,13 +654,13 @@ func applyFollowers(card *githubCard, result github.Followers, err error) {
 	}
 }
 
-// applyGitHubMarkedRead drops the unread cache after a successful mark-all-read
-// so the bar and card show zero before the confirming GET returns.
+// applyGitHubMarkedRead drops the unread state after a successful
+// mark-all-read so the bar and card update before the confirming GET returns.
 func applyGitHubMarkedRead(card *githubCard) {
-	card.threads = nil
+	for index := range card.threads {
+		card.threads[index].Unread = false
+	}
 	card.threadsOK = true
 	card.threadsErr = nil
 	card.markReadErr = nil
-	card.etag = ""
-	card.lastModified = ""
 }

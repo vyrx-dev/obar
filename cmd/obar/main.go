@@ -834,6 +834,8 @@ func main() {
 	var githubMarkReadInFlight bool
 	var githubLastManual time.Time
 	var githubRateLimitedUntil time.Time
+	githubToastURLs := make(map[uint32]string)
+	var githubToastOrder []uint32
 
 	var layoutMenu *menu.Menu
 
@@ -2062,7 +2064,7 @@ func main() {
 	}
 	// requestGitHubProfile reads followers and stars lazily on the Activity
 	// tab, at most once every 30 minutes unless the manual button asks.
-	requestGitHubProfile := func(fromOpen, manual bool) {
+	requestGitHubProfile := func(manual bool) {
 		if !ghEnabledFlag || !ghAvailable || !ghAuthenticated {
 			return
 		}
@@ -2070,7 +2072,7 @@ func main() {
 		if !githubReadGate(githubProfileInFlight, githubRateLimitedUntil, githubLastManual, now, manual) {
 			return
 		}
-		if fromOpen && !githubProfileDue(githubProfileAttempt, githubProfileSuccess, now) {
+		if !manual && !githubProfileDue(githubProfileAttempt, githubProfileSuccess, now) {
 			return
 		}
 		githubProfileInFlight = true
@@ -2083,6 +2085,45 @@ func main() {
 			result.manual = manual
 			githubProfiles <- result
 		}()
+	}
+	// postGitHubActivityToasts shows at most one short toast per new follower or
+	// star. The first profile read is a silent baseline, so no toast is posted
+	// while the feed is seeded.
+	postGitHubActivityToasts := func(events []githubActivity, now time.Time) {
+		if !ghEnabledFlag || !ghAvailable || !ghAuthenticated || len(events) == 0 {
+			return
+		}
+		if len(events) > githubToastBurst {
+			events = events[:githubToastBurst]
+		}
+		posted := false
+		for _, event := range events {
+			title, body, page := githubToastContent(event)
+			if title == "" || page == "" {
+				continue
+			}
+			id := notifyManager.Add(0, notify.Content{
+				AppName: "GitHub",
+				Summary: title,
+				Body:    []string{body},
+				Actions: []notify.Action{{Key: "default"}},
+				Urgency: notify.UrgencyNormal,
+			}, now)
+			if id == 0 {
+				continue
+			}
+			githubToastURLs[id] = page
+			githubToastOrder = append(githubToastOrder, id)
+			posted = true
+		}
+		for len(githubToastOrder) > 64 {
+			oldest := githubToastOrder[0]
+			githubToastOrder = githubToastOrder[1:]
+			delete(githubToastURLs, oldest)
+		}
+		if posted {
+			syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+		}
 	}
 	startGitHubMarkRead := func() {
 		if !ghEnabledFlag || !ghAvailable || !ghAuthenticated || githubMarkReadInFlight {
@@ -2103,7 +2144,7 @@ func main() {
 			githubTab = tab
 			refreshGitHubMenu()
 			if tab == githubTabActivity {
-				requestGitHubProfile(true, false)
+				requestGitHubProfile(false)
 			} else {
 				requestGitHubNotifications(true, false)
 			}
@@ -2112,7 +2153,7 @@ func main() {
 		switch item.ID {
 		case githubRefreshID:
 			if githubTab == githubTabActivity {
-				requestGitHubProfile(false, true)
+				requestGitHubProfile(true)
 			} else {
 				requestGitHubNotifications(false, true)
 			}
@@ -2120,6 +2161,10 @@ func main() {
 			startGitHubMarkRead()
 		default:
 			if page, ok := githubThreadURL(gh.threads, item.ID); ok {
+				openGitHubPage(page)
+				return
+			}
+			if page, ok := githubActivityURL(gh.activity, item.ID); ok {
 				openGitHubPage(page)
 			}
 		}
@@ -2567,6 +2612,11 @@ func main() {
 		} else {
 			log.Printf("obar: media title font: %v (using 12 px)", err)
 		}
+		if title, err := render.LoadFace(theme.WorkspaceFontPattern, float64(13*scale)); err == nil {
+			faces.TitleRegular = title
+		} else {
+			log.Printf("obar: 13 px regular font: %v (using 12 px)", err)
+		}
 		if small, err := render.LoadFace(theme.WorkspaceFontPattern, float64(11*scale)); err == nil {
 			faces.Small = small
 		} else {
@@ -2924,7 +2974,12 @@ func main() {
 			}
 			syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 		case event := <-notifyEvents:
-			applyNotificationEvent(notifyManager, notifyGroup, event)
+			applyNotificationEvent(notifyManager, notifyGroup, event, func(id uint32) {
+				if page, ok := githubToastURLs[id]; ok {
+					delete(githubToastURLs, id)
+					openGitHubPage(page)
+				}
+			})
 			syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 		case <-resumeUpdates:
 			invalidateAll()
@@ -2966,6 +3021,9 @@ func main() {
 			}
 			if githubRefreshTick(systemTicks) {
 				requestGitHubNotifications(false, false)
+			}
+			if githubProfileTick(systemTicks) {
+				requestGitHubProfile(false)
 			}
 			// An open AI card follows the existing 2 s tick so its reset
 			// countdown stays current; SetItems skips unchanged rows.
@@ -3245,6 +3303,7 @@ func main() {
 			invalidateAll()
 			if authenticated {
 				requestGitHubNotifications(true, false)
+				requestGitHubProfile(false)
 			}
 		case result := <-githubNotifications:
 			githubInFlight = false
@@ -3312,6 +3371,15 @@ func main() {
 				gh.starsOK = true
 				gh.starsErr = nil
 				succeeded = true
+			}
+			if result.followersErr == nil && result.starsErr == nil {
+				gh.activityErr = nil
+				newEvents := applyGitHubActivity(&gh, result.followers, result.stars, now)
+				postGitHubActivityToasts(newEvents, now)
+			} else if result.followersErr != nil {
+				gh.activityErr = result.followersErr
+			} else {
+				gh.activityErr = result.starsErr
 			}
 			if succeeded {
 				githubProfileSuccess = now

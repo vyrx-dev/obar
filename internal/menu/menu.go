@@ -201,10 +201,22 @@ type Item struct {
 	// StartsPanel marks the first row, whose PanelHeight covers the group.
 	Panel       string
 	StartsPanel bool
-	// Tabs draws a 36 px tab bar. ActiveTab names the selected tab; a click on
-	// a tab reports that tab's ID and keeps the card open.
+	// Tabs draws the card's tab header. ActiveTab names the selected tab; a
+	// click on a tab reports that tab's ID and keeps the card open.
 	Tabs      []Tab
 	ActiveTab int
+	// Feed draws a three-line notification row: a source line with a
+	// right-aligned relative time, a title and a reason. FeedUnread adds the
+	// 6 px dot and FeedRead makes the title quieter.
+	Feed       bool
+	FeedSource string
+	FeedReason string
+	FeedUnread bool
+	FeedRead   bool
+	// AvatarRow draws a two-line activity row with a circular initial.
+	AvatarRow     bool
+	AvatarInitial string
+	AvatarAction  string
 	// PanelHeader draws the panel behind the card header as well, so a list
 	// panel includes its glyph/toggle row.
 	PanelHeader bool
@@ -2454,6 +2466,16 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			m.drawTabs(canvas, item, card, top, rowHeight, scale, withContent)
 			return
 		}
+		if item.Feed {
+			m.drawFeedRow(canvas, item, card, top, rowHeight, scale, index == state.hover,
+				withContent, fillRow)
+			return
+		}
+		if item.AvatarRow {
+			m.drawAvatarRow(canvas, item, card, top, rowHeight, scale, index == state.hover,
+				withContent, fillRow)
+			return
+		}
 		if item.Section {
 			baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
 			canvas.DrawStringBold(m.faces, contentX, baseline, item.Label, withContent(theme.MenuSecondaryForeground))
@@ -3075,48 +3097,58 @@ func (m *Menu) setSplitLevelLocked(index int32, side, percent int) {
 // inset 8 px from the card edge and 8 px apart, each with a small label, a
 // device name with its picker chevron and one level row with a single device
 // glyph, a rounded track and the percentage.
-// drawTabs paints the pinned tab bar: evenly split labels with a 2 px active
-// underline and up to two 28 px action buttons at the right edge.
+// tabFace returns the 13 px semibold active face or the 13 px regular
+// inactive face, falling back to the menu's 12 px pair.
+func (m *Menu) tabFace(active bool) *render.FaceSet {
+	if active {
+		return m.cardFace(m.faces.Title)
+	}
+	if m.faces.TitleRegular != nil {
+		return m.cardFace(m.faces.TitleRegular)
+	}
+	return m.cardFace(m.faces.Primary)
+}
+
+// tabLabelRects returns each tab label's left edge and measured width. Labels
+// start 14 px in and sit 24 px apart; the action buttons take the right.
+func (m *Menu) tabLabelRects(item Item, card rect, scale int32) (lefts, widths []int32) {
+	left := card.x + 14*scale
+	for _, tab := range item.Tabs {
+		face := m.tabFace(false)
+		width := int32(face.MeasureString(tab.Label))
+		lefts = append(lefts, left)
+		widths = append(widths, width)
+		left += width + 24*scale
+	}
+	return lefts, widths
+}
+
+// drawTabs paints the GitHub-style tab header: 44 px tall, 13 px labels 24 px
+// apart, a 2 px active underline and a full-width 1 px divider. There are no
+// boxes, pills or bands behind the labels.
 func (m *Menu) drawTabs(canvas *render.Canvas, item Item, card rect, top, rowHeight, scale int32,
 	withContent func(color.RGBA) color.RGBA) {
 	inset := 14 * scale
 	buttonSize := 28 * scale
 	gap := 6 * scale
-	actions := int32(1)
-	if item.ActionID2 != "" {
-		actions = 2
-	}
-	actionsWidth := actions*buttonSize + (actions-1)*gap + inset
-	tabsWidth := card.w - inset - actionsWidth
-	if len(item.Tabs) == 0 || tabsWidth <= 0 {
-		return
-	}
-	tabWidth := tabsWidth / int32(len(item.Tabs))
-	if tabWidth <= 0 {
-		return
-	}
-
+	lefts, widths := m.tabLabelRects(item, card, scale)
 	for index, tab := range item.Tabs {
-		x := card.x + inset + int32(index)*tabWidth
 		active := index == item.ActiveTab
-		face := &render.FaceSet{Primary: m.faces.Primary, Fallback: m.faces.Fallback}
-		if m.faces.Primary == nil {
-			face = m.faces
-		}
+		face := m.tabFace(active)
 		colour := theme.MenuSecondaryForeground
 		if active {
-			face = m.faces
 			colour = theme.MenuForeground
 		}
 		ascent, descent, _ := face.Metrics()
 		baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
-		canvas.DrawString(face, x, baseline, fitText(face, tab.Label, tabWidth-8*scale),
-			withContent(colour))
-		if active {
-			canvas.FillRect(x, top+rowHeight-2*scale, tabWidth, 2*scale,
-				withContent(theme.MenuSelectedBackground))
+		canvas.DrawString(face, lefts[index], baseline, tab.Label, withContent(colour))
+		if active && widths[index] > 0 {
+			canvas.FillRect(lefts[index], top+rowHeight-3*scale, widths[index], 2*scale,
+				withContent(theme.MenuForeground))
 		}
 	}
+	canvas.FillRect(card.x, top+rowHeight-scale, card.w, scale,
+		withContent(theme.MenuDivider))
 
 	drawAction := func(id string, icon rune, spin, disabled bool, left int32) {
 		if id == "" || icon == 0 {
@@ -3156,18 +3188,12 @@ func (m *Menu) drawTabs(canvas *render.Canvas, item Item, card rect, top, rowHei
 	}
 }
 
-// tabsHit maps a press inside a tab bar to its tab or action button.
-func tabsHit(item Item, card rect, top, x, y int32) (Item, bool) {
+// tabsHit maps a press inside the tab header to a label or action button.
+func (m *Menu) tabsHit(item Item, card rect, top, x, y int32) (Item, bool) {
 	if len(item.Tabs) == 0 || y < top || y >= top+itemHeight(item) {
 		return Item{}, false
 	}
 	const inset, buttonSize, gap = int32(14), int32(28), int32(6)
-	actions := int32(1)
-	if item.ActionID2 != "" {
-		actions = 2
-	}
-	actionsWidth := actions*buttonSize + (actions-1)*gap + inset
-	tabsWidth := card.w - inset - actionsWidth
 	buttonY := top + (itemHeight(item)-buttonSize)/2
 	right := card.w - inset
 	if item.ActionID != "" {
@@ -3182,18 +3208,13 @@ func tabsHit(item Item, card rect, top, x, y int32) (Item, bool) {
 			return Item{ID: item.ActionID2, KeepOpen: true, Disabled: item.ActionDisabled2}, true
 		}
 	}
-	if tabsWidth <= 0 || x < card.x+inset || x >= card.x+inset+tabsWidth {
-		return Item{}, false
+	lefts, widths := m.tabLabelRects(item, card, 1)
+	for index := range item.Tabs {
+		if x >= lefts[index] && x < lefts[index]+widths[index] {
+			return Item{ID: item.Tabs[index].ID, KeepOpen: true}, true
+		}
 	}
-	tabWidth := tabsWidth / int32(len(item.Tabs))
-	if tabWidth <= 0 {
-		return Item{}, false
-	}
-	index := int((x - (card.x + inset)) / tabWidth)
-	if index >= len(item.Tabs) {
-		index = len(item.Tabs) - 1
-	}
-	return Item{ID: item.Tabs[index].ID, KeepOpen: true}, true
+	return Item{}, false
 }
 
 func (m *Menu) drawSplit(canvas *render.Canvas, item Item, card rect, top, index, scale int32, ascent, descent int, hoverSide int32, withContent func(color.RGBA) color.RGBA) {
@@ -4284,7 +4305,7 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 			return Item{}, false
 		}
 		if len(item.Tabs) > 0 {
-			return tabsHit(item, card, top, x, y)
+			return m.tabsHit(item, card, top, x, y)
 		}
 		if item.Section || item.Spacer || item.Separator || item.Split {
 			return Item{}, false
@@ -5158,6 +5179,9 @@ func itemHeight(item Item) int32 {
 	}
 	if len(item.Tabs) > 0 {
 		return theme.GitHubTabHeight
+	}
+	if item.Feed || item.AvatarRow {
+		return theme.GitHubFeedRowHeight
 	}
 	if item.Split {
 		return splitRowHeight()

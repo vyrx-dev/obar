@@ -64,14 +64,14 @@ func TestNotificationsParsesUnreadAndDerivesWebURLs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Notifications() = %v", err)
 	}
-	if len(seen) != 1 || strings.Join(seen[0], " ") != "api -i --method GET notifications?per_page=100" {
+	if len(seen) != 1 || strings.Join(seen[0], " ") != "api -i --method GET notifications?all=true&per_page=100" {
 		t.Fatalf("args = %v", seen)
 	}
 	if result.NotModified || result.ETag != `W/"abc"` || result.LastModified == "" {
 		t.Fatalf("result = %+v", result)
 	}
-	if len(result.Threads) != 4 {
-		t.Fatalf("threads = %d, want 4 unread", len(result.Threads))
+	if len(result.Threads) != 5 {
+		t.Fatalf("threads = %d, want 5 (4 unread + 1 read)", len(result.Threads))
 	}
 	want := []struct {
 		id, url string
@@ -144,11 +144,11 @@ func TestNotificationsFollowsPagination(t *testing.T) {
 	if seen[1][len(seen[1])-1] != "https://api.github.com/notifications?per_page=100&page=2" {
 		t.Fatalf("page 2 args = %v", seen[1])
 	}
-	if len(result.Threads) != 5 {
-		t.Fatalf("threads = %d, want 4 + 1", len(result.Threads))
+	if len(result.Threads) != 6 {
+		t.Fatalf("threads = %d, want 5 + 1", len(result.Threads))
 	}
-	if result.Threads[4].URL != "https://github.com/vyrx-dev/obar/discussions/17" {
-		t.Fatalf("last thread = %+v", result.Threads[4])
+	if result.Threads[5].URL != "https://github.com/vyrx-dev/obar/discussions/17" {
+		t.Fatalf("last thread = %+v", result.Threads[5])
 	}
 }
 
@@ -393,7 +393,7 @@ printf 'HTTP/2.0 200 OK\r\nEtag: W/"shim"\r\n\r\n[]'
 	if err != nil {
 		t.Fatalf("read call log: %v", err)
 	}
-	if got := string(data); got != "argv=api -i --method GET notifications?per_page=100\n" {
+	if got := string(data); got != "argv=api -i --method GET notifications?all=true&per_page=100\n" {
 		t.Fatalf("calls = %q", got)
 	}
 	if strings.Contains(string(data), "secret-sentinel") || strings.Contains(string(data), "token") {

@@ -79,9 +79,11 @@ const (
 	// it keeps the Wi-Fi/Bluetooth width and cap.
 	GitHubMenuWidth     int32 = 460
 	GitHubMenuMaxHeight int32 = 372
-	// The GitHub card's pinned tab bar and roomier notification rows.
-	GitHubTabHeight             int32 = 36
-	GitHubNotificationRowHeight int32 = 52
+	// The GitHub card's pinned tab header and premium feed rows.
+	GitHubTabHeight             int32 = 44
+	GitHubFeedRowHeight         int32 = 60
+	GitHubAvatarSize            int32 = 28
+	GitHubNotificationRowHeight int32 = 60
 	// The Phase 13 layout editor is a three-column panel: 460 px wide, a 12 px
 	// column inset and two 8 px gaps leave three equal 140 px columns. A quiet
 	// 20 px column-label band, a 6 px breath, a 1 px divider and 28 px rows.
@@ -376,6 +378,9 @@ var (
 	MenuSelectedBackground  = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
 	MenuForeground          = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	MenuSecondaryForeground = color.RGBA{R: 0x8a, G: 0x8a, B: 0x8a, A: 0xff}
+	// MenuReadForeground is a read feed title: quieter than unread but still
+	// legible on #121212.
+	MenuReadForeground = color.RGBA{R: 0xa0, G: 0xa0, B: 0xa0, A: 0xff}
 	// MenuDimForeground keeps a disabled row readable but clearly inactive.
 	MenuDimForeground = color.RGBA{R: 0x5e, G: 0x5e, B: 0x5e, A: 0xff}
 	// LayoutCheckboxBorder outlines the Phase 13 editor's 12 px checkbox mark.

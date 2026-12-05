@@ -25,16 +25,18 @@ hidden when `gh` is missing or `gh auth status` fails (one log line) and
 opens the card, middle-click toggles the tenth text label (`gh 6` / `gh 0` dim /
 `gh --`), right and wheel do nothing.
 
-The 460x372-capped card has no title: a pinned 36 px `Notifications`/`Activity`
-tab bar (14 px padding, 12/600 active, 12/400 inactive, 2 px `#333333`
-underline) carries a 28 px refresh button and, on Notifications, a 28 px
-mark-all-read tick. Notifications uses up to eight 52 px rows (title 13/600,
-`repo · reason`, relative time; a click opens the strict `https://github.com/...`
-page with `xdg-open` and keeps the card open) and `… N more`. Activity puts
-followers (recent logins and total) and stars (three most-starred repos with
-totals and recent stargazers) on one calmly spaced page. A failing section adds
-one critical row and keeps its cache; a rate-limit reset adds one
-`rate limited, resets in …` row.
+The 460x372-capped card has no title: a pinned 44 px `Notifications`/`Activity`
+tab header (14 px padding, 24 px between labels, 13/600 active `#d0d0d0`,
+13/400 inactive `#8a8a8a`, 2 px `#d0d0d0` underline on a 1 px `#2a2a2a`
+divider) carries a 28 px refresh button and, on Notifications, a 28 px
+mark-all-read tick. Notifications shows one 60 px event row per notification:
+unread dot, 10/400 repo with relative time, 13/600 title (12/400 read) and
+11/400 reason; a click opens the strict URL and keeps the card open. Activity is
+one chronological 60 px feed of new followers/stars (28 px initial, `@login`,
+action, relative time) with a quiet `NNN followers` footer. The first profile
+read is a silent baseline; later new events post one in-shell `GitHub` toast
+each. A failing section adds one critical row and keeps its cache; a rate-limit
+reset adds one `rate limited, resets in …` row.
 
 Refresh: notifications at startup, every 60th 2 s tick (120 s), on card open
 with a 60 s floor and via the manual header button with its own 60 s floor
@@ -62,7 +64,9 @@ notifications, an ETag, 160 followers and 3 starred repos on 2026-12-05 without
 printing titles, logins or tokens. The owner's bar was running, so no second
 bar was started and no live RSS/CPU or screenshot is claimed; the tabs, 52 px
 rows, mark-read, rate-limit backoff and tenth text toggle are covered by tests
-but not claimed live. PR #74; no merge, the owner reviews.
+but not claimed live. The redesign preview is `/tmp/opencode/github-tabs-v2.png`
+(both tabs) and the live Notifications card is `/tmp/opencode/github-live-card.png`.
+PR #74; no merge, the owner reviews.
 
 ### Media compact label (2026-11-30)
 

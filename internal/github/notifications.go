@@ -20,6 +20,7 @@ type Thread struct {
 	Title     string
 	UpdatedAt time.Time
 	URL       string
+	Unread    bool
 }
 
 // Condition carries the validators from the last successful notifications
@@ -38,15 +39,14 @@ type NotificationResult struct {
 	NotModified  bool
 }
 
-// Notifications reads the unread notifications, follows Link pagination and
-// honours ETag/Last-Modified. The endpoint excludes read threads by default;
-// the client filters again so a server change cannot put a read item on the
-// card.
+// Notifications reads the notification inbox, follows Link pagination and
+// honours ETag/Last-Modified. all=true keeps read threads on the card as
+// quieter rows; the bar counts only the unread ones.
 func (c *Client) Notifications(ctx context.Context, condition Condition) (NotificationResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, notificationsTimeout)
 	defer cancel()
 
-	args := getArgs("notifications?per_page=100")
+	args := getArgs("notifications?all=true&per_page=100")
 	switch {
 	case condition.ETag != "":
 		args = append(args, "-H", "If-None-Match: "+condition.ETag)
@@ -119,9 +119,6 @@ func decodeThreads(data []byte) ([]Thread, error) {
 
 	threads := make([]Thread, 0, len(wire))
 	for _, source := range wire {
-		if !source.Unread {
-			continue
-		}
 		updatedAt, err := time.Parse(time.RFC3339, source.UpdatedAt)
 		if err != nil {
 			return nil, Failure{Kind: KindDecode}
@@ -133,6 +130,7 @@ func decodeThreads(data []byte) ([]Thread, error) {
 			Title:     source.Subject.Title,
 			UpdatedAt: updatedAt,
 			URL:       threadWebURL(source.Subject.URL, source.Repository.FullName, source.Repository.HTMLURL),
+			Unread:    source.Unread,
 		})
 	}
 	sort.SliceStable(threads, func(i, j int) bool {
@@ -187,6 +185,23 @@ func threadWebURL(subjectURL, fullName, htmlURL string) string {
 		return page
 	}
 	return ""
+}
+
+// ProfileURL returns the strict github.com profile page for a login, or an
+// empty string when the login is not safe to put in a URL.
+func ProfileURL(login string) string {
+	if !safeSegment(login) {
+		return ""
+	}
+	return "https://github.com/" + login
+}
+
+// RepoPageURL returns the strict github.com page for a repository.
+func RepoPageURL(fullName string) string {
+	if !validRepoName(fullName) {
+		return ""
+	}
+	return "https://github.com/" + fullName
 }
 
 func validRepoName(name string) bool {

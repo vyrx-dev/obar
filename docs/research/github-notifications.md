@@ -24,18 +24,17 @@ are GETs; the only write is the explicit mark-all-read `PUT notifications`.
 
 | Section | Endpoint | Fields |
 |---|---|---|
-| notifications | `notifications?per_page=100` | `id`, `unread`, `reason`, `updated_at`, `subject.title`, `subject.url`, `repository.full_name`, `repository.html_url` |
+| notifications | `notifications?all=true&per_page=100` | `id`, `unread`, `reason`, `updated_at`, `subject.title`, `subject.url`, `repository.full_name`, `repository.html_url` |
 | followers total | `user` | `followers` |
 | recent followers | `user/followers?per_page=5` | `login` |
 | repos | `user/repos?per_page=100&sort=pushed` | `full_name`, `stargazers_count` |
 | recent stargazers | `repos/<owner>/<repo>/stargazers?per_page=5` for the top three | `login` |
 | mark all read | `PUT notifications` | none (205 No Content) |
 
-`notifications` excludes read threads by default; the client still filters
-`unread` so a server change cannot put a read item on the card. The card keeps
-eight notification rows and an `… N more` row; the bar count is the full
-unread length. The Notifications tab and Activity (followers + stars) are one
-card with a pinned 36 px tab bar; mark-all-read is the only write.
+`all=true` keeps read threads on the card as quieter rows; the bar counts only
+unread. The card is one feed of individual events with a pinned 44 px tab
+header; Activity is a chronological follower/star feed, and mark-all-read is
+the only write.
 
 ## Validators and pagination
 
@@ -100,14 +99,16 @@ line; the bar keeps the last unread count.
 - Notifications: startup, every 60th shared 2 s tick (120 s), and one read on
   card open when the last success is at least 60 s old. A failed attempt waits
   for the tick so a broken scope is not spawned on every click.
-- Followers and stars: only on card open, at most once every 30 min; a failed
-  pass waits for the next 30-minute window.
+- Followers and stars: on Activity and every 900th shared tick (30 min); a
+  failed pass waits for the next 30-minute window. The first pass is a silent
+  activity baseline; later unseen followers/stars post one in-shell toast.
 - One notifications read and one profile read in flight; the client serializes
   all `gh` commands.
 - Timeouts: 30 s for notifications (including pages), 15 s for followers and
   15 s for stars. The live check (notifications + followers + stars, four
   `gh` processes) took 4.66 s.
-- No timer is added; the existing 2 s ticker supplies the 60-tick boundary.
+- No timer is added; the existing 2 s ticker supplies the 60-tick and 900-tick
+  boundaries.
 - A manual refresh has its own 60 s floor and refreshes the current tab. A 304
   keeps the cache and does not start that floor.
 
@@ -117,7 +118,9 @@ On 2026-12-05, `gh auth status` reported an authenticated account. A gated
 `TestLiveReadOnly` (`OBAR_GH_LIVE=1`) read the real API through the new client:
 6 unread notifications, an ETag, 160 followers, 5 recent logins and 3
 starred repos. No title, login or token was printed. The owner's bar was
-running throughout, so no second bar was started and no screenshot of the live
-module or card was taken; PR #74 is pending and the visual, tabs, mark-read and
-idle numbers are not claimed as live. The fake-`gh` tests cover the PUT, the
-tabs, the 52 px rows and the rate-limit backoff.
+running throughout, so the new binary replaced it with `setsid` and no second
+bar was left. The live Notifications card was captured at
+`/tmp/opencode/github-live-card.png` and the both-tab mockup at
+`/tmp/opencode/github-tabs-v2.png`; PR #74 is still pending and the idle numbers
+are not claimed. The fake-`gh` tests cover the PUT, the tabs, the 60 px rows,
+new-activity detection and the rate-limit backoff.

@@ -1,7 +1,8 @@
 # 0016: GitHub notifications
 
-Date: 2026-12-05. Status: implemented on `feature/github-notifications` from
-`main` (`4958556`), PR #74 pending, no merge.
+Date: 2026-12-05. Status: implemented on `feature/github-notifications`, merged
+with `main` at `481b17b`, PR #74 pending, no merge. Visuals:
+`/tmp/opencode/github-tabs-v2.png` and `/tmp/opencode/github-live-card.png`.
 
 ## Decision
 
@@ -31,16 +32,26 @@ per-thread mark-read, PATCH, DELETE, subscription, follow or star call.
   box. Left-click opens the card; middle-click toggles the tenth text label
   (`gh 6` / `gh 0` dim / `gh --`); right and wheel do nothing.
 - Card: 460 px wide, capped at 372 px, square, `#121212`, the shared 10 px
-  bar-side band and screen-facing border, no title. A pinned 36 px tab bar
-  carries `Notifications` (default) and `Activity` with 14 px padding, 12/600
-  active and 12/400 inactive labels on a 2 px `#333333` underline, a 28 px
-  refresh button (shared 270° arc while a read runs) and, on Notifications, a
-  28 px mark-all-read tick.
-- Notifications: up to eight roomy 52 px rows with title, `repo · reason`,
-  relative time and `… N more`; click opens the strict github.com page with
-  `xdg-open` and keeps the card open.
-- Activity: followers (recent logins and total) and stars (three most-starred
-  repos with totals and recent stargazers) on one calmly spaced page.
+  bar-side band and screen-facing border, no title. A pinned 44 px tab header
+  carries `Notifications` (default) and `Activity` with 14 px side padding and
+  24 px between labels, 13/600 active `#d0d0d0`, 13/400 inactive `#8a8a8a`, a
+  2 px `#d0d0d0` active underline over a full-width 1 px `#2a2a2a` divider. A
+  28 px refresh button (shared 270° arc while a read runs) and, on
+  Notifications, a 28 px mark-all-read tick sit at the right.
+- Notifications: one 60 px row per event with 14 px padding, an unread 6 px
+  dot, a 10/400 source line and relative time, a 13/600 title (12/400 `#a0a0a0`
+  read) and an 11/400 reason; click opens the strict github.com page with
+  `xdg-open` and keeps the card open. Read threads stay as quieter rows.
+- Activity: one chronological 60 px feed of new followers and stars, one row
+  each with a 28 px circular initial, `@login` 13/600, action text 11/400 and
+  relative time; click opens the profile/repo. The follower total is a quiet
+  footer line, not a row. Empty states are `no notifications` and
+  `no recent activity`.
+- New activity: the first profile read is a silent baseline; later unseen
+  followers/stars post one in-shell `GitHub` toast each (title
+  `New follower`/`New star`, body `@login`/`@login starred repo`, default opens
+  the profile/repo, deduped, burst capped, no timer, no toast while
+  `-github=false`).
 - A failing section adds one critical row and keeps cached rows; a rate-limit
   reset adds one `rate limited, resets in …` row.
 - No new `layout.json` key; the layout editor's existing `github` slot draws.
@@ -50,8 +61,9 @@ per-thread mark-read, PATCH, DELETE, subscription, follow or star call.
 - Notifications: startup, every 60th 2 s tick (120 s), one card-open read with a
   60 s floor and one manual refresh with a 60 s floor. A failed attempt waits
   for the tick.
-- Followers/stars: Activity tab only, at most every 30 min; a failed pass waits
-  for the next 30-minute window. The manual button refreshes the current tab.
+- Followers/stars: Activity and every 900th tick (30 min); a failed pass waits
+  for the next window. The manual button refreshes the current tab. The first
+  read seeds the activity baseline and posts no toast.
 - One notifications read and one profile read in flight; all `gh` commands are
   serialized in the client. Timeouts: 30 s notifications, 15 s followers, 15 s
   stars.

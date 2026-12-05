@@ -53,7 +53,8 @@ func syncNotifications(manager *notify.Manager, server *notify.Server, group *no
 
 // applyNotificationEvent turns one hover or click into model work. The hover
 // state pauses deadlines; a click invokes the action and closes the toast.
-func applyNotificationEvent(manager *notify.Manager, group *notify.Group, event notify.Event) {
+func applyNotificationEvent(manager *notify.Manager, group *notify.Group, event notify.Event,
+	onDefault func(id uint32)) {
 	switch event.Kind {
 	case notify.EventHover:
 		if group.SetHover(event.HoverID, event.HoverAction) {
@@ -66,6 +67,9 @@ func applyNotificationEvent(manager *notify.Manager, group *notify.Group, event 
 		interaction := event.Interaction
 		switch interaction.Kind {
 		case notify.InteractionDefault:
+			if onDefault != nil {
+				onDefault(interaction.ID)
+			}
 			manager.Activate(interaction.ID, "default")
 		case notify.InteractionAction:
 			manager.Activate(interaction.ID, interaction.Action)
