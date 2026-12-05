@@ -60,7 +60,7 @@ Order:
    the tray card is the one exception and settles at the clicked icon's right
    edge, not its section, with the same x across nested pages and Back.
 4. 11.5 GitHub notifications: implemented on `feature/github-notifications`
-   (2026-12-05, worktree `/tmp/opencode/obar-github`, PR pending, no merge).
+   (2026-12-05, worktree `/tmp/opencode/obar-github`, PR #74, no merge).
    Read-only `gh api` client, bar module after AI usage and before bluetooth, a
    460x372 card for notifications/followers/stars, `-github=false` and
    `--menu github`. Gate: gofmt/vet/build/`go test ./...`/`go test -race

@@ -54,8 +54,8 @@ pass. The gated live client test (`OBAR_GH_LIVE=1`) read 6 unread
 notifications, an ETag, 160 followers and 3 starred repos on 2026-12-05 without
 printing titles, logins or tokens. The owner's bar was running, so no second
 bar was started and no live RSS/CPU or screenshot is claimed; `gh auth status`
-was read-only and the client live read was read-only too. No merge; the owner
-reviews the PR.
+was read-only and the client live read was read-only too. PR #74; no merge, the
+owner reviews.
 
 ### Media compact label (2026-11-30)
 

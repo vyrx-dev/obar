@@ -7,7 +7,7 @@ IDs, not as the order:
    the bar, cards, picker and OSD, text left opaque, session-only. Done on
    `phase-10.14-opacity` (2026-11-30, decision 0014); no merge yet.
 2. Section-based card anchoring plus a centred layout editor panel
-3. 11.5 GitHub notifications (done 2026-12-05 on `feature/github-notifications`; PR pending, owner reviews)
+3. 11.5 GitHub notifications (done 2026-12-05 on `feature/github-notifications`; PR #74, owner reviews)
 4. Native in-shell notifications (`org.freedesktop.Notifications`)
 5. 15 Publish prep (only if the owner asks; last)
 
@@ -127,7 +127,7 @@ restore re-times), and emits
   bar was restored and the name freed. Design:
   `docs/decisions/0015-notifications.md`.
 
-- [x] GitHub notifications: read-only `gh api` module after AI usage and before bluetooth, with a 460x372 card for notifications, followers and stars; hidden without an authenticated `gh`, `-github=false` to disable, `--menu github` to open. Implemented on `feature/github-notifications` (2026-12-05, PR pending, no merge); gated live client read returned 6 unread notifications, 160 followers and 3 starred repos, no bar screenshot because the owner's bar was running.
+- [x] GitHub notifications: read-only `gh api` module after AI usage and before bluetooth, with a 460x372 card for notifications, followers and stars; hidden without an authenticated `gh`, `-github=false` to disable, `--menu github` to open. Implemented on `feature/github-notifications` (2026-12-05, PR #74, no merge); gated live client read returned 6 unread notifications, 160 followers and 3 starred repos, no bar screenshot because the owner's bar was running.
 
 [x] 0. Research and stack decision (owner approved pure Go + direct Wayland)
 
@@ -182,7 +182,7 @@ restore re-times), and emits
   - [x] 11.4 Auto selection: the ready account with the highest shortest-window percent wins, ties keep report order; no manual selection, no tabs, no providers page, no `settings.aiProvider` and no `-ai-provider`; `vendors --json` is not called
   - [x] 11.6 Tests: golden JSON fixtures, a fake `ai-usagebar` on PATH, schema/decode/timeout/one-in-flight, window labels, percent clamping, reset formatting, plan dedupe, auto selection and ties, long-window detection and bar colour source, text-mode `ai` token tone, monthly warning/critical, no-window fallback, 34 px row/box geometry, countdown-before-percent, missing/past reset, brand decode and provider-glyph map/fallback, header icon without moving the dot or metric rows, frozen card order, footer/empty states, bar box and popup anchor; settings preserve `mediaPlayer`/`textModules` with no `aiProvider`; `go test ./...` and `go test -race ./...` pass
   - [x] 11.7 Docs: decision 0003 rewritten to the final design, research updated, DEPENDENCIES, AGENTS, TODO, PIPELINE and PROGRESS
-- [x] Phase 11.5 GitHub notifications: a read-only GitHub module - unread count in the bar, and a card with notifications, followers and stars. Noctalia is removed, so there is no badge to sit beside; obar still adds no desktop notification. Implemented on `feature/github-notifications` (2026-12-05, worktree `/tmp/opencode/obar-github`, PR pending, no merge); research `docs/research/github-notifications.md`, decision 0016. The owner's bar was live, so only the gated read-only client check ran, not a bar screenshot or RSS measurement
+- [x] Phase 11.5 GitHub notifications: a read-only GitHub module - unread count in the bar, and a card with notifications, followers and stars. Noctalia is removed, so there is no badge to sit beside; obar still adds no desktop notification. Implemented on `feature/github-notifications` (2026-12-05, worktree `/tmp/opencode/obar-github`, PR #74, no merge); research `docs/research/github-notifications.md`, decision 0016. The owner's bar was live, so only the gated read-only client check ran, not a bar screenshot or RSS measurement
   - [x] 11.5.1 Client: `internal/github` shells out to `gh api` through `exec.CommandContext`, mirroring `internal/audio`'s one-shot command pattern; 30 s timeout for a poll, 15 s for follower/star reads, one in-flight poll at a time; no HTTP, OAuth or Go dependency, and the token is never read, passed or logged
   - [x] 11.5.2 Bar module: GitHub glyph (verify the codepoint in CaskaydiaCove 3.5.0, proposed `U+F09B`) plus the unread notification count, in the right chain after AI usage and before bluetooth; dim glyph at zero, `gh --` only before the first read, hidden when `gh` is missing or unauthenticated; left-click opens the card, no right-click or wheel, own hit box in the no-drag set, `-github` off flag
   - [x] 11.5.3 Card: 460 px, capped 372 px, shared card style. Sections `notifications` (repo, reason, title, relative time; click opens the strict `https://github.com/...` URL with `xdg-open`, no mutation), `followers` (recent logins plus the total) and `stars` (per-repo total and recent stargazer logins). Read-only GETs in v1: no mark-read, PATCH, DELETE or notifications from obar
