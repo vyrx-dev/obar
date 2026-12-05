@@ -75,6 +75,10 @@ const (
 	// so it keeps the volume card's width and cap.
 	AIMenuWidth     int32 = 460
 	AIMenuMaxHeight int32 = 640
+	// The GitHub card is a three-section list in the same right-chain slot, so
+	// it keeps the Wi-Fi/Bluetooth width and cap.
+	GitHubMenuWidth     int32 = 460
+	GitHubMenuMaxHeight int32 = 372
 	// The Phase 13 layout editor is a three-column panel: 460 px wide, a 12 px
 	// column inset and two 8 px gaps leave three equal 140 px columns. A quiet
 	// 20 px column-label band, a 6 px breath, a 1 px divider and 28 px rows.
@@ -337,7 +341,9 @@ var (
 	VolumeForeground          = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	// A powered-off Bluetooth adapter keeps a dim glyph, never the danger red.
 	BluetoothOffForeground = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
-	ModuleForeground       = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	// A GitHub count of zero dims the glyph and value without hiding the slot.
+	GitHubZeroForeground = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
+	ModuleForeground     = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	// Every danger tone shares the readable #d08a8a: the old #6b3a3a sat at
 	// 2.04:1 on #121212 and was almost invisible on the bar.
 	NetworkDisconnectedForeground = DangerForeground

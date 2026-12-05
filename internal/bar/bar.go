@@ -39,8 +39,11 @@ type Clients struct {
 	// auto-active account's shortest-window percentage and its long-horizon
 	// zone.
 	AIUsage func() (percent int, longPercent int, ok bool)
-	Media   *mpris.Client
-	Tray    *tray.Client
+	// GitHubUnread reads the shared GitHub module state: the unread count, a
+	// first-read flag and whether the module is shown at all.
+	GitHubUnread func() (count int, ok bool, visible bool)
+	Media        *mpris.Client
+	Tray         *tray.Client
 }
 
 // traySource is the part of the tray client the bar draws. Keeping it small
@@ -173,6 +176,7 @@ type Bar struct {
 	bluetooth     *bluetooth.Client
 	bluetoothText func(bluetooth.Snapshot) string
 	aiUsage       func() (percent int, longPercent int, ok bool)
+	githubUnread  func() (count int, ok bool, visible bool)
 	media         *mpris.Client
 	tray          traySource
 
@@ -312,6 +316,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 		bluetooth:     clients.Bluetooth,
 		bluetoothText: clients.BluetoothText,
 		aiUsage:       clients.AIUsage,
+		githubUnread:  clients.GitHubUnread,
 		media:         clients.Media,
 		tray:          clients.Tray,
 	}
@@ -582,6 +587,12 @@ func (b *Bar) NixContains(x, y int32) bool {
 // usage module box.
 func (b *Bar) AIContains(x, y int32) bool {
 	return containsBox(b.box(ModuleAI).Load(), x, y, b.scale)
+}
+
+// GitHubContains reports whether a logical surface coordinate is inside the
+// GitHub module box. The box is empty while the module is hidden.
+func (b *Bar) GitHubContains(x, y int32) bool {
+	return containsBox(b.box(ModuleGitHub).Load(), x, y, b.scale)
 }
 
 // SetTrayDrawer selects the tray mode on this bar. Every output shares the
@@ -860,6 +871,9 @@ type moduleSnapshot struct {
 	aiPercent      int
 	aiLongPercent  int
 	aiOK           bool
+	githubCount    int
+	githubOK       bool
+	githubVisible  bool
 	nixStatus      nixupdate.Status
 
 	mediaVisible bool
@@ -920,6 +934,9 @@ func (b *Bar) snapshot(scale int32) moduleSnapshot {
 	if b.aiUsage != nil {
 		state.aiPercent, state.aiLongPercent, state.aiOK = b.aiUsage()
 	}
+	if b.githubUnread != nil {
+		state.githubCount, state.githubOK, state.githubVisible = b.githubUnread()
+	}
 	if b.nix != nil {
 		state.nixStatus = b.nix.Snapshot()
 	}
@@ -962,6 +979,8 @@ func (d *moduleDraw) drawAtNextLeft(canvas *render.Canvas, id ModuleID, nextLeft
 		return modules.DrawDisk(canvas, faces, scale, nextLeft, state.system.DiskPercent, state.system.DiskOK, d.bar.textMode(id.String()))
 	case ModuleAI:
 		return modules.DrawAIUsage(canvas, faces, scale, nextLeft, state.aiPercent, state.aiLongPercent, state.aiOK, d.bar.textMode(id.String()))
+	case ModuleGitHub:
+		return modules.DrawGitHub(canvas, faces, scale, nextLeft, state.githubCount, state.githubOK, state.githubVisible)
 	case ModuleBluetooth:
 		return modules.DrawBluetooth(canvas, faces, scale, nextLeft,
 			state.bluetoothState.Present, state.bluetoothState.Powered, state.bluetoothState.ConnectedDevice(),
@@ -1032,8 +1051,6 @@ func (b *Bar) drawRightSection(d *moduleDraw, section []ModuleID) int32 {
 		id := section[index]
 		var left, right int32
 		switch id {
-		case ModuleGitHub:
-			continue
 		case ModuleMedia:
 			label, width := d.mediaLabel(0, nextLeft)
 			if width <= 0 {
@@ -1153,8 +1170,6 @@ func (b *Bar) drawLeftSection(d *moduleDraw, section []ModuleID, rightBound int3
 			left, right = modules.DrawClock(d.canvas, b.faces, d.scale, cursor+width+theme.ClockRightInset*d.scale)
 			d.storeBox(id, left, right)
 			right = left + width
-		case ModuleGitHub:
-			continue
 		default:
 			width := d.measure(id)
 			if width <= 0 {
@@ -1188,8 +1203,6 @@ func (b *Bar) drawCenterSection(d *moduleDraw, section []ModuleID, leftBound, ri
 	total := int32(0)
 	for _, id := range section {
 		switch id {
-		case ModuleGitHub:
-			continue
 		case ModuleMedia:
 			label, width := d.mediaLabel(leftBound, rightBound)
 			if width <= 0 {

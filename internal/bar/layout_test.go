@@ -351,6 +351,7 @@ func TestEveryContainsMatchesItsModuleBox(t *testing.T) {
 		ModuleMemory:    b.MemoryContains,
 		ModuleDisk:      b.DiskContains,
 		ModuleAI:        b.AIContains,
+		ModuleGitHub:    b.GitHubContains,
 		ModuleNix:       b.NixContains,
 		ModuleRecording: b.RecordingContains,
 		ModuleClock:     b.ClockContains,

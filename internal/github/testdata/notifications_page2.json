@@ -1,0 +1,14 @@
+[
+  {
+    "id": "106",
+    "unread": true,
+    "reason": "comment",
+    "updated_at": "2026-11-28T08:00:00Z",
+    "subject": {
+      "title": "Discuss the tray anchor",
+      "url": "https://api.github.com/repos/vyrx-dev/obar/discussions/17",
+      "type": "Discussion"
+    },
+    "repository": {"full_name": "vyrx-dev/obar", "html_url": "https://github.com/vyrx-dev/obar"}
+  }
+]

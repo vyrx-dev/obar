@@ -1,0 +1,118 @@
+# GitHub notifications research (Phase 11.5)
+
+Read on 2026-12-05 against `gh` 2.105.0 on the owner's machine. Everything here
+is a GET; no endpoint below is allowed to mutate GitHub state.
+
+## CLI and auth
+
+- `gh auth status` is local and exits 0 only with a usable account. Its output
+  can contain a token prefix on older versions, so obar reads only the exit
+  code and never captures or logs stdout/stderr.
+- `gh api -i --method GET <endpoint>` prints the status line, headers and body.
+  The CLI exits non-zero for 304 and for HTTP errors but still prints the
+  response, so the client parses stdout before it looks at the exit status.
+- A 304 response looks like a successful parse with `Status=304`; the cached
+  threads stay and the response is not an error.
+- `gh` reads its own credential store. obar never opens `hosts.yml`, never sets
+  an `Authorization` header itself and never puts a token in argv, the
+  environment or a log line.
+- `gh api --paginate --slurp` works, but combining it with `-i` makes the
+  header/body framing per page awkward. The client follows the `Link:
+  <...>; rel="next"` header itself and caps the chain at five pages.
+
+## Endpoints and fields drawn
+
+| Section | Endpoint | Fields |
+|---|---|---|
+| notifications | `notifications?per_page=100` | `id`, `unread`, `reason`, `updated_at`, `subject.title`, `subject.url`, `repository.full_name`, `repository.html_url` |
+| followers total | `user` | `followers` |
+| recent followers | `user/followers?per_page=5` | `login` |
+| repos | `user/repos?per_page=100&sort=pushed` | `full_name`, `stargazers_count` |
+| recent stargazers | `repos/<owner>/<repo>/stargazers?per_page=5` for the top three | `login` |
+
+`notifications` excludes read threads by default; the client still filters
+`unread` so a server change cannot put a read item on the card. The card keeps
+eight notification rows and an `… N more` row; the bar count is the full
+unread length.
+
+## Validators and pagination
+
+The first notifications response supplies `ETag` and `Last-Modified`. The next
+poll sends `If-None-Match`, or `If-Modified-Since` when no ETag was supplied.
+A 304 keeps the cached threads. Only the first page's validators are stored,
+which is the same trade-off gh makes: the full unread list is represented by
+the first page's validator.
+
+A `Link` value is followed only when it is an `https://api.github.com/...`
+URL, so a malformed or hostile header cannot send gh somewhere else. The
+client stops after five pages. In tests, page 1 carries a `rel="next"` link and
+the fake `gh` returns page 2 from that absolute URL.
+
+## URL derivation from `subject.url`
+
+`subject.url` is an API URL such as
+`https://api.github.com/repos/owner/repo/pulls/12`. The card must open a
+`github.com` page, never the API URL. The client maps:
+
+| API path | Web page |
+|---|---|
+| `/repos/o/r/pulls/N` | `https://github.com/o/r/pull/N` |
+| `/repos/o/r/issues/N` | `https://github.com/o/r/issues/N` |
+| `/repos/o/r/discussions/N` | `https://github.com/o/r/discussions/N` |
+| `/repos/o/r/commits/<sha>` | `https://github.com/o/r/commit/<sha>` |
+| `/repos/o/r/releases/<id>` | `https://github.com/o/r/releases` |
+| `/repos/o/r/check-suites/...` | `https://github.com/o/r` |
+
+A null `subject.url` (CI activity) falls back to the repository. The final URL
+must parse as `https`, host exactly `github.com`, no userinfo, no port, and a
+path starting with a single `/`; otherwise the row is static. Repository names
+must match `owner/repo` with letters, digits, `-`, `_` and `.` only. This keeps
+`xdg-open` from receiving an API, `javascript:` or foreign URL.
+
+## Relative time
+
+The card's trailing column uses `now`, `5m`, `3h`, `2d`, `3w` and then
+`Jan 2` for older items. A future timestamp clamps to `now`; a missing one
+draws nothing.
+
+## Failure classes
+
+The client keeps only the class and HTTP status:
+
+| Class | Trigger | Card line |
+|---|---|---|
+| unavailable | `gh` not on PATH | `gh unavailable` / `install the GitHub CLI` |
+| auth | 401 or `gh auth status` false | `not signed in` / `run gh auth login` |
+| scope | 403 with rate-limit remaining | `notifications scope missing` |
+| rate limit | 403 with `X-RateLimit-Remaining: 0`, or 429 | `rate limit reached` |
+| timeout | the context deadline | `request timed out` |
+| decode | non-JSON or an unsupported body | `unreadable response` |
+| other | any other non-2xx | `github request failed` |
+
+Response bodies, stderr, titles, logins and token material never reach a log
+line or the card. A failing section keeps its cached rows and adds one critical
+line; the bar keeps the last unread count.
+
+## Refresh and cost
+
+- Notifications: startup, every 60th shared 2 s tick (120 s), and one read on
+  card open when the last success is at least 60 s old. A failed attempt waits
+  for the tick so a broken scope is not spawned on every click.
+- Followers and stars: only on card open, at most once every 30 min; a failed
+  pass waits for the next 30-minute window.
+- One notifications read and one profile read in flight; the client serializes
+  all `gh` commands.
+- Timeouts: 30 s for notifications (including pages), 15 s for followers and
+  15 s for stars. The live check (notifications + followers + stars, four
+  `gh` processes) took 4.66 s.
+- No timer is added; the existing 2 s ticker supplies the 60-tick boundary.
+
+## Live check (read-only)
+
+On 2026-12-05, `gh auth status` reported an authenticated account. A gated
+`TestLiveReadOnly` (`OBAR_GH_LIVE=1`) read the real API through the new client:
+6 unread notifications, an ETag, 160 followers, 5 recent logins and 3
+starred repos. No title, login or token was printed. The owner's bar was
+running throughout, so no second bar was started and no screenshot of the live
+module or card was taken; the visual and idle numbers come from the unit tests
+and are not claimed as live.

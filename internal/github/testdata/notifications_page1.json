@@ -1,0 +1,62 @@
+[
+  {
+    "id": "101",
+    "unread": true,
+    "reason": "review_requested",
+    "updated_at": "2026-12-05T10:00:00Z",
+    "subject": {
+      "title": "Add the GitHub card",
+      "url": "https://api.github.com/repos/vyrx-dev/obar/pulls/88",
+      "type": "PullRequest"
+    },
+    "repository": {"full_name": "vyrx-dev/obar", "html_url": "https://github.com/vyrx-dev/obar"}
+  },
+  {
+    "id": "102",
+    "unread": true,
+    "reason": "mention",
+    "updated_at": "2026-12-04T09:00:00Z",
+    "subject": {
+      "title": "Layer rule blur",
+      "url": "https://api.github.com/repos/vyrx-dev/obar/issues/72",
+      "type": "Issue"
+    },
+    "repository": {"full_name": "vyrx-dev/obar", "html_url": "https://github.com/vyrx-dev/obar"}
+  },
+  {
+    "id": "103",
+    "unread": true,
+    "reason": "subscribed",
+    "updated_at": "2026-12-01T01:09:04Z",
+    "subject": {
+      "title": "Quartz 5.4.2",
+      "url": "https://api.github.com/repos/jackyzha0/quartz/releases/464143067",
+      "type": "Release"
+    },
+    "repository": {"full_name": "jackyzha0/quartz", "html_url": "https://github.com/jackyzha0/quartz"}
+  },
+  {
+    "id": "104",
+    "unread": true,
+    "reason": "ci_activity",
+    "updated_at": "2026-11-30T21:52:24Z",
+    "subject": {
+      "title": "CI workflow run failed",
+      "url": null,
+      "type": "CheckSuite"
+    },
+    "repository": {"full_name": "vyrx-dev/tarang", "html_url": "https://github.com/vyrx-dev/tarang"}
+  },
+  {
+    "id": "105",
+    "unread": false,
+    "reason": "subscribed",
+    "updated_at": "2026-11-29T21:52:24Z",
+    "subject": {
+      "title": "Already read",
+      "url": "https://api.github.com/repos/vyrx-dev/obar/issues/50",
+      "type": "Issue"
+    },
+    "repository": {"full_name": "vyrx-dev/obar", "html_url": "https://github.com/vyrx-dev/obar"}
+  }
+]

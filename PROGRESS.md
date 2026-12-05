@@ -11,6 +11,52 @@ Durable handoff for a fresh session. This section supersedes the Status paragrap
 above and the older bullets under "Earlier handoffs" below; no live PID, RSS or
 edge belongs here.
 
+### GitHub notifications (2026-12-05)
+
+Phase 11.5 on `feature/github-notifications`, worktree
+`/tmp/opencode/obar-github`, based on `main` at `4958556` (the blur-region
+merge). It is read-only: `internal/github` runs `gh api -i --method GET`
+through `exec.CommandContext` and never reads, passes or logs a token; there is
+no HTTP client, OAuth flow or new Go dependency. The bar module is the 13 px
+`U+F09B` GitHub mark plus the unread count after AI usage and before bluetooth,
+dim `#505050` at zero and `gh --` before the first read; it is hidden when `gh`
+is missing or `gh auth status` fails (one log line) and `-github=false` turns it
+off. Its own hit box is in the no-drag set; left-click opens the card, right,
+middle and wheel do nothing.
+
+The 460x372-capped card has a `github` header and three sections:
+`notifications` (up to eight 42 px rows, title 13/600, `repo · reason`, relative
+time; a click opens the strict `https://github.com/...` page with `xdg-open`
+and keeps the card open), `followers` (recent logins and total) and `stars`
+(three most-starred repos with totals and recent stargazers). A failing section
+adds one critical row and keeps its cache; empty states are explicit. The URL
+derivation maps `subject.url` per type, opens the release list for a release,
+falls back to the repository for a null subject, and rejects anything that is
+not a plain `https://github.com/...` page.
+
+Refresh: notifications at startup, every 60th 2 s tick (120 s) and on card open
+with a 60 s floor; followers/stars lazily on card open at most every 30 min; one
+notifications and one profile read in flight, with the client serializing all
+`gh` commands. Timeouts are 30 s, 15 s and 15 s. `ETag`/`Last-Modified` with a
+304 keeps the cache and `Link` pagination is followed up to five pages. Failures
+classify as unavailable, auth, scope, rate limit, timeout or decode, with no
+body, stderr or token in the text.
+
+Files: `internal/github` (client, notifications, profile, errors, fixtures),
+`internal/modules/github.go`, `internal/bar/bar.go` wiring,
+`cmd/obar/github.go` + `github_test.go`, `cmd/obar/main.go`,
+`cmd/obar/commands.go` (`--menu github`), `internal/theme` (card size and zero
+tone), `internal/bar`/`internal/modules` tests, `docs/research/github-notifications.md`
+and `docs/decisions/0016-github-notifications.md`.
+
+Gate: gofmt, vet, build, `go test ./...` and `go test -race -count=1 ./...`
+pass. The gated live client test (`OBAR_GH_LIVE=1`) read 6 unread
+notifications, an ETag, 160 followers and 3 starred repos on 2026-12-05 without
+printing titles, logins or tokens. The owner's bar was running, so no second
+bar was started and no live RSS/CPU or screenshot is claimed; `gh auth status`
+was read-only and the client live read was read-only too. No merge; the owner
+reviews the PR.
+
 ### Media compact label (2026-11-30)
 
 A separate small change on `feature/media-compact`, based on `main` and not a

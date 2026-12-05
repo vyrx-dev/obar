@@ -28,6 +28,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/bluetooth"
 	"github.com/vyrx-dev/obar/internal/brightness"
 	"github.com/vyrx-dev/obar/internal/clock"
+	"github.com/vyrx-dev/obar/internal/github"
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/mpris"
 	"github.com/vyrx-dev/obar/internal/network"
@@ -216,8 +217,16 @@ func bluetoothFailureMessage(verb string) string {
 
 // onlyDismissedCard reports whether an empty-background press only closed an
 // open card. Such a press is consumed so it cannot also arm a bar drag.
-func onlyDismissedCard(battery, wifi, tray, volume, media, bluetooth, calendar, ai, layout, wallpaperPicker bool) bool {
-	return battery || wifi || tray || volume || media || bluetooth || calendar || ai || layout || wallpaperPicker
+func onlyDismissedCard(battery, wifi, tray, volume, media, bluetooth, calendar, ai, layout, wallpaperPicker bool, extra ...bool) bool {
+	if battery || wifi || tray || volume || media || bluetooth || calendar || ai || layout || wallpaperPicker {
+		return true
+	}
+	for _, open := range extra {
+		if open {
+			return true
+		}
+	}
+	return false
 }
 
 // trayMenuRows maps one dbusmenu level onto generic rows. nested adds the
@@ -276,6 +285,7 @@ func main() {
 	position := flag.String("position", "bottom", "screen edge for the bar: bottom or top")
 	margin := flag.Int("margin", 0, "gap in logical pixels another bar leaves between obar and its screen edge")
 	trayShowPassive := flag.Bool("tray-show-passive", false, "show tray items whose StatusNotifierItem status is Passive")
+	githubEnabled := flag.Bool("github", true, "show the read-only GitHub notifications module when gh is available")
 	var wallpaperDirFlags wallpaperDirs
 	flag.Var(&wallpaperDirFlags, "wallpaper-dir", "directory to scan for wallpapers (repeatable; replaces the XDG list)")
 	wall := registerWallpaperFlags(flag.CommandLine)
@@ -428,6 +438,24 @@ func main() {
 	ai := aiCard{unavailable: !aiAvailable}
 	var aiLabel atomic.Pointer[aiLabelValue]
 	aiLabel.Store(&aiLabelValue{LongPercent: -1})
+	// GitHub is read-only and fully optional. gh is checked once for PATH and
+	// once for an authenticated account; the module stays hidden otherwise.
+	ghClient := github.New()
+	gh := githubCard{}
+	ghEnabledFlag := *githubEnabled
+	ghAvailable := ghEnabledFlag && ghClient.Available()
+	if ghEnabledFlag && !ghAvailable {
+		log.Printf("obar: github: gh unavailable; module hidden")
+	}
+	ghAuthenticated := false
+	githubAuthResults := make(chan bool, 1)
+	if ghAvailable {
+		go func() {
+			githubAuthResults <- ghClient.Authenticated(context.Background())
+		}()
+	}
+	var ghLabel atomic.Pointer[githubLabelValue]
+	ghLabel.Store(&githubLabelValue{})
 	textState := newTextModuleState(nil)
 	textSaves := newTextSaveSequencer(settings.SaveTextModules, func(err error) {
 		log.Printf("obar: text module setting: %v", err)
@@ -520,6 +548,7 @@ func main() {
 	mediaMenus := make(map[*bar.Bar]*menu.Menu)
 	calendarMenus := make(map[*bar.Bar]*menu.Menu)
 	aiMenus := make(map[*bar.Bar]*menu.Menu)
+	githubMenus := make(map[*bar.Bar]*menu.Menu)
 	notifyHistoryMenus := make(map[*bar.Bar]*menu.Menu)
 	layoutMenus := make(map[*bar.Bar]*menu.Menu)
 	wallpaperMenus := make(map[*bar.Bar]*menu.Menu)
@@ -802,6 +831,15 @@ func main() {
 	var aiPanelOrder []string
 	var systemTicks int
 
+	var githubMenu *menu.Menu
+	var githubMenuBar *bar.Bar
+	var githubInFlight bool
+	var githubLastSuccess time.Time
+	var githubLastAttempt time.Time
+	var githubProfileInFlight bool
+	var githubProfileAttempt time.Time
+	var githubProfileSuccess time.Time
+
 	var layoutMenu *menu.Menu
 
 	var wallpaperMenu *menu.Menu
@@ -825,6 +863,19 @@ func main() {
 	}
 	aiUsageResults := make(chan aiUsageResult, 4)
 	aiRefreshes := make(chan struct{}, 1)
+
+	type githubNotificationsResult struct {
+		result github.NotificationResult
+		err    error
+	}
+	githubNotifications := make(chan githubNotificationsResult, 4)
+	type githubProfileResult struct {
+		followers    github.Followers
+		followersErr error
+		stars        []github.Star
+		starsErr     error
+	}
+	githubProfiles := make(chan githubProfileResult, 4)
 
 	stopWiFiSession := func() {
 		wifiGeneration++
@@ -897,6 +948,13 @@ func main() {
 	closeAIMenu := func() {
 		m := aiMenu
 		aiMenu, aiMenuBar = nil, nil
+		if m != nil {
+			m.Close()
+		}
+	}
+	closeGitHubMenu := func() {
+		m := githubMenu
+		githubMenu, githubMenuBar = nil, nil
 		if m != nil {
 			m.Close()
 		}
@@ -1157,6 +1215,7 @@ func main() {
 		closeMediaMenu()
 		closeCalendarMenu()
 		closeAIMenu()
+		closeGitHubMenu()
 		closeNotifyHistoryMenu()
 		closeLayoutMenu()
 		closeWallpaperMenu()
@@ -1952,6 +2011,112 @@ func main() {
 		closeMenus()
 		openAIMenu(b)
 	}
+	// updateGitHubLabel publishes the bar snapshot every output draws. It runs
+	// only on the main goroutine after an auth or notifications change.
+	updateGitHubLabel := func() {
+		count, ok := githubBarLabel(gh)
+		ghLabel.Store(&githubLabelValue{
+			Count:   count,
+			OK:      ok,
+			Visible: ghEnabledFlag && ghAvailable && ghAuthenticated,
+		})
+	}
+	refreshGitHubMenu := func() {
+		if githubMenu == nil || !githubMenu.IsOpen() {
+			return
+		}
+		header, items := githubMenuItems(gh.view(time.Now(), ghEnabledFlag, ghAvailable, ghAuthenticated))
+		githubMenu.SetItems(header, items)
+	}
+	// requestGitHubNotifications runs one poll at a time. The 120 s tick, the
+	// card open and startup all funnel through the same guard.
+	requestGitHubNotifications := func(fromOpen bool) {
+		if !ghEnabledFlag || !ghAvailable || !ghAuthenticated || githubInFlight {
+			return
+		}
+		now := time.Now()
+		if fromOpen && !githubOpenRefreshDue(githubLastSuccess, githubLastAttempt, now, 60*time.Second) {
+			return
+		}
+		githubInFlight = true
+		githubLastAttempt = now
+		condition := github.Condition{ETag: gh.etag, LastModified: gh.lastModified}
+		go func() {
+			result, err := ghClient.Notifications(context.Background(), condition)
+			githubNotifications <- githubNotificationsResult{result: result, err: err}
+		}()
+	}
+	// requestGitHubProfile reads followers and stars lazily on a card open, at
+	// most once every 30 minutes. A failed pass waits for the next 30-minute
+	// window instead of retrying on every click.
+	requestGitHubProfile := func(fromOpen bool) {
+		if !ghEnabledFlag || !ghAvailable || !ghAuthenticated || githubProfileInFlight {
+			return
+		}
+		now := time.Now()
+		if fromOpen {
+			if githubProfileAttempt.After(githubProfileSuccess) &&
+				now.Sub(githubProfileAttempt) < 30*time.Minute {
+				return
+			}
+			if !githubProfileSuccess.IsZero() && now.Sub(githubProfileSuccess) < 30*time.Minute {
+				return
+			}
+		}
+		githubProfileInFlight = true
+		githubProfileAttempt = now
+		go func() {
+			var result githubProfileResult
+			result.followers, result.followersErr = ghClient.Followers(context.Background())
+			result.stars, result.starsErr = ghClient.Stars(context.Background())
+			githubProfiles <- result
+		}()
+	}
+	handleGitHubSelect := func(item menu.Item) {
+		if page, ok := githubThreadURL(gh.threads, item.ID); ok {
+			openGitHubPage(page)
+		}
+	}
+	openGitHubMenu := func(b *bar.Bar) {
+		if bars[b.Output()] != b {
+			return
+		}
+		closeMenus()
+		menuEpoch.Add(1)
+		m := githubMenus[b]
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+				handleGitHubSelect,
+				func() {
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.GitHubMenuWidth)
+			m.SetMaxHeight(theme.GitHubMenuMaxHeight)
+			m.SetBarInset(theme.MenuBarSideInset)
+			githubMenus[b] = m
+		}
+		header, items := githubMenuItems(gh.view(time.Now(), ghEnabledFlag, ghAvailable, ghAuthenticated))
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleGitHub))
+		if err := m.Open(header, items); err != nil {
+			log.Printf("obar: github menu: %v", err)
+			m.Close()
+			return
+		}
+		githubMenu, githubMenuBar = m, b
+		requestGitHubNotifications(true)
+		requestGitHubProfile(true)
+	}
+	handleGitHubClick := func(b *bar.Bar) {
+		if githubMenu != nil && githubMenuBar == b && githubMenu.IsOpen() {
+			closeGitHubMenu()
+			return
+		}
+		closeMenus()
+		openGitHubMenu(b)
+	}
 	buildTrayPage := func(session *tray.MenuSession, path []int32, loading bool) ([]menu.Item, bool) {
 		nodes, ok := session.Page(path)
 		if !ok {
@@ -2134,6 +2299,16 @@ func main() {
 			m.Destroy()
 		}
 	}
+	destroyBarGitHubMenu := func(b *bar.Bar) {
+		m := githubMenus[b]
+		delete(githubMenus, b)
+		if githubMenu == m {
+			githubMenu, githubMenuBar = nil, nil
+		}
+		if m != nil {
+			m.Destroy()
+		}
+	}
 	destroyBarNotifyMenu := func(b *bar.Bar) {
 		m := notifyHistoryMenus[b]
 		delete(notifyHistoryMenus, b)
@@ -2269,6 +2444,13 @@ func main() {
 		}
 		return value.Percent, value.LongPercent, value.OK
 	}
+	githubUnreadLabel := func() (count int, ok bool, visible bool) {
+		value := ghLabel.Load()
+		if value == nil {
+			return 0, false, false
+		}
+		return value.Count, value.OK, value.Visible
+	}
 	facesByScale := make(map[int32]*render.FaceSet)
 
 	var firstFrameOnce sync.Once
@@ -2400,6 +2582,7 @@ func main() {
 			Bluetooth:     bluetoothClient,
 			BluetoothText: bluetoothTextLabel,
 			AIUsage:       aiUsageLabel,
+			GitHubUnread:  githubUnreadLabel,
 			Media:         mediaClient,
 			Tray:          trayClient,
 		}, onFirstFrame)
@@ -2498,6 +2681,7 @@ func main() {
 		destroyBarMediaMenu(b)
 		destroyBarCalendarMenu(b)
 		destroyBarAIMenu(b)
+		destroyBarGitHubMenu(b)
 		destroyBarNotifyMenu(b)
 		destroyBarLayoutMenu(b)
 		destroyBarWallpaperMenu(b)
@@ -2600,6 +2784,8 @@ func main() {
 			openCalendarMenu(b)
 		case cardAI:
 			openAIMenu(b)
+		case cardGitHub:
+			openGitHubMenu(b)
 		case cardBattery:
 			closeMenus()
 			if len(profilesCache) > 0 {
@@ -2730,6 +2916,9 @@ func main() {
 			systemTicks++
 			if aiRefreshTick(systemTicks) {
 				requestAIUsage(false)
+			}
+			if githubRefreshTick(systemTicks) {
+				requestGitHubNotifications(false)
 			}
 			// An open AI card follows the existing 2 s tick so its reset
 			// countdown stays current; SetItems skips unchanged rows.
@@ -2931,6 +3120,9 @@ func main() {
 			if aiMenu != nil && !aiMenu.IsOpen() {
 				aiMenu, aiMenuBar = nil, nil
 			}
+			if githubMenu != nil && !githubMenu.IsOpen() {
+				githubMenu, githubMenuBar = nil, nil
+			}
 			if layoutMenu != nil && !layoutMenu.IsOpen() {
 				layoutMenu = nil
 			}
@@ -2997,6 +3189,71 @@ func main() {
 			if result.generation == wallpaperGeneration && wallpaperMenu != nil && wallpaperMenu.IsOpen() {
 				closeWallpaperMenu()
 			}
+		case authenticated := <-githubAuthResults:
+			ghAuthenticated = authenticated
+			if !authenticated {
+				log.Printf("obar: github: gh is not authenticated; module hidden")
+			}
+			updateGitHubLabel()
+			invalidateAll()
+			if authenticated {
+				requestGitHubNotifications(true)
+			}
+		case result := <-githubNotifications:
+			githubInFlight = false
+			if result.err != nil {
+				gh.threadsErr = result.err
+				switch github.KindOf(result.err) {
+				case github.KindAuth:
+					ghAuthenticated = false
+				case github.KindUnavailable:
+					ghAvailable = false
+				}
+				updateGitHubLabel()
+				invalidateAll()
+				logGitHubOnce(result.err)
+			} else {
+				gh.threadsErr = nil
+				gh.threadsOK = true
+				if !result.result.NotModified {
+					gh.threads = result.result.Threads
+				}
+				if result.result.ETag != "" {
+					gh.etag = result.result.ETag
+				}
+				if result.result.LastModified != "" {
+					gh.lastModified = result.result.LastModified
+				}
+				githubLastSuccess = time.Now()
+				updateGitHubLabel()
+				invalidateAll()
+			}
+			refreshGitHubMenu()
+		case result := <-githubProfiles:
+			githubProfileInFlight = false
+			succeeded := false
+			if result.followersErr != nil {
+				gh.followersErr = result.followersErr
+				logGitHubOnce(result.followersErr)
+			} else {
+				gh.followers = result.followers
+				gh.followersOK = true
+				gh.followersErr = nil
+				succeeded = true
+			}
+			if result.starsErr != nil {
+				gh.starsErr = result.starsErr
+				logGitHubOnce(result.starsErr)
+			} else {
+				gh.stars = result.stars
+				gh.starsOK = true
+				gh.starsErr = nil
+				succeeded = true
+			}
+			if succeeded {
+				githubProfileSuccess = time.Now()
+			}
+			refreshGitHubMenu()
 		case result := <-aiUsageResults:
 			aiUsageInFlight = false
 			if result.err != nil {
@@ -3286,6 +3543,10 @@ func main() {
 					if event.button == wl.BtnLeft {
 						handleAIClick(event.bar)
 					}
+				case targetGitHub:
+					if event.button == wl.BtnLeft {
+						handleGitHubClick(event.bar)
+					}
 				case targetMedia:
 					switch mediaPressActionFor(event.button) {
 					case mediaPressCard:
@@ -3341,7 +3602,8 @@ func main() {
 							calendarMenu != nil && calendarMenu.IsOpen(),
 							aiMenu != nil && aiMenu.IsOpen(),
 							layoutMenu != nil && layoutMenu.IsOpen(),
-							wallpaperMenu != nil && wallpaperMenu.IsOpen())
+							wallpaperMenu != nil && wallpaperMenu.IsOpen(),
+							githubMenu != nil && githubMenu.IsOpen())
 						closeMenus()
 						if !menuWasOpen && event.bar.DragAllowed(event.x, event.y) {
 							drag.Press(event.bar, event.x, event.y, event.pressID)
@@ -3393,6 +3655,7 @@ func main() {
 						destroyBarMediaMenu(other)
 						destroyBarCalendarMenu(other)
 						destroyBarAIMenu(other)
+						destroyBarGitHubMenu(other)
 						destroyBarNotifyMenu(other)
 						destroyBarLayoutMenu(other)
 						destroyBarWallpaperMenu(other)

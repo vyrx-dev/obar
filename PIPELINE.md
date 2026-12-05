@@ -10,12 +10,13 @@ The `@researcher`, `@architect`, `@implementer` and `@reviewer` names in older p
 
 ## Current order (2026-11-30)
 
-`main` is `939c02b` (`0.4.0-33` after the OSD merge): 0.4.0 is tagged on
-`acf9fe4` with the layout editor (#50), then workspace click (#51), the layout
-inset fix (#52), the AI provider `</>` ink gap (`cf8c54e`), the wallpaper picker
-(#53), `obar --wall` (#54), the margin fix (#56), the wallpaper startup warm
-(#55) and the OSD (PR #57). The only unmerged code is global opacity on
-`phase-10.14-opacity` (2026-11-30, decision 0014). The owner removed Noctalia and
+`main` is `4958556` (the blur-region merge): 0.4.0 is tagged on `acf9fe4` with
+the layout editor (#50), then workspace click (#51), the layout inset fix (#52),
+the AI provider `</>` ink gap (`cf8c54e`), the wallpaper picker (#53),
+`obar --wall` (#54), the margin fix (#56), the wallpaper startup warm (#55), the
+OSD (PR #57), global opacity, section-based card anchoring, the tray anchor fix
+and the blur-region follow-up. The only unmerged code is the GitHub module on
+`feature/github-notifications` (2026-12-05, decision 0016). The owner removed Noctalia and
 did not restart it: never add it back as a dependency, fallback or live-check
 prerequisite, and its notification daemon is unowned.
 
@@ -58,7 +59,13 @@ Order:
    Follow-up fix on `fix/tray-card-anchor` (2026-11-30, PR pending, no merge):
    the tray card is the one exception and settles at the clicked icon's right
    edge, not its section, with the same x across nested pages and Back.
-4. 11.5 GitHub notifications.
+4. 11.5 GitHub notifications: implemented on `feature/github-notifications`
+   (2026-12-05, worktree `/tmp/opencode/obar-github`, PR pending, no merge).
+   Read-only `gh api` client, bar module after AI usage and before bluetooth, a
+   460x372 card for notifications/followers/stars, `-github=false` and
+   `--menu github`. Gate: gofmt/vet/build/`go test ./...`/`go test -race
+   -count=1 ./...` pass; the gated live client read succeeded. The owner's bar
+   was running, so no second bar, screenshot or RSS measurement was made.
 5. Native in-shell notifications: implemented on `feature/notifications`
    (2026-11-30, PR #66, decision 0015); one godbus daemon owns
    `org.freedesktop.Notifications`, waits for a free name instead of fighting,

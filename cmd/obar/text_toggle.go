@@ -18,6 +18,7 @@ const (
 	targetVolume
 	targetBluetooth
 	targetAI
+	targetGitHub
 	targetWiFi
 	targetRecording
 	targetTray
