@@ -112,7 +112,11 @@ popup is open at a time.
 - Metric rows, 34 px each: a 16 px label/countdown/percent line, an 8 px gap,
   a 6 px meter and 4 px below.
   - label 12 px regular `#a0a0a0`: `Rolling (5h)`, `Weekly (7d)`, `Monthly`, or
-    the provider's own label when the window does not match;
+    the provider's own label when the window does not match. A label that names
+    a model pool (Antigravity's `Gemini` and `Claude & GPT OSS`) is kept as a
+    context prefix, so two metrics with the same window stay distinct:
+    `Gemini · Rolling (5h)`; a label that already is the window phrase or a
+    generic session/week/month word is not repeated;
   - percent 13 px semibold at the right: `#d0d0d0` normal, `#7a8b6e` at >= 75 %
     and < 92 %, `#d08a8a` at >= 92 %;
   - on the same 16 px line, immediately before the percent, the countdown text at
