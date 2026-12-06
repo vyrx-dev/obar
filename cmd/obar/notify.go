@@ -105,7 +105,6 @@ func notifyCenterItems(entries []notify.CenterEntry, dnd bool, now time.Time) (m
 	header := menu.Header{
 		Title:             "notifications",
 		Subtitle:          subtitle,
-		Icon:              icon,
 		ExtraActionID:     notifyCenterDNDID,
 		ExtraActionIcon:   icon,
 		ExtraActionActive: dnd,

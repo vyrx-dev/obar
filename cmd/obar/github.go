@@ -25,6 +25,7 @@ const (
 	githubRefreshID          = "github:refresh"
 	githubMarkReadID         = "github:markread"
 	githubThreadID           = "github:thread:"
+	githubMarkThreadID       = "github:markthread:"
 
 	githubRefreshIcon  rune = '\U000F0450'
 	githubMarkReadIcon rune = '\U0000F00C'
@@ -200,11 +201,21 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 	if tab != githubTabActivity {
 		tab = githubTabNotifications
 	}
+	unread := 0
+	for _, thread := range view.threads {
+		if thread.Unread {
+			unread++
+		}
+	}
+	notificationsLabel := "Notifications"
+	if unread > 0 {
+		notificationsLabel = fmt.Sprintf("Notifications %d", unread)
+	}
 	tabs := menu.Item{
 		ID:              "github:tabs",
 		Pinned:          true,
 		Height:          theme.GitHubTabHeight,
-		Tabs:            []menu.Tab{{Label: "Notifications", ID: githubTabNotificationsID}, {Label: "Activity", ID: githubTabActivityID}},
+		Tabs:            []menu.Tab{{Label: notificationsLabel, ID: githubTabNotificationsID}, {Label: "Activity", ID: githubTabActivityID}},
 		ActiveTab:       tab,
 		ActionID:        githubRefreshID,
 		ActionIcon:      githubRefreshIcon,
@@ -212,7 +223,14 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 		ActionDisabled:  view.spinning || githubRateLimited(view.rateLimitedUntil, view.now),
 		ActionID2:       githubMarkReadID,
 		ActionIcon2:     githubMarkReadIcon,
-		ActionDisabled2: view.markingRead || githubRateLimited(view.rateLimitedUntil, view.now),
+		ActionDisabled2: unread == 0 || view.markingRead || githubRateLimited(view.rateLimitedUntil, view.now),
+	}
+	// Mark-all-read only applies to notifications, so hide it on the Activity
+	// tab where there is nothing to clear.
+	if tab != githubTabNotifications {
+		tabs.ActionID2 = ""
+		tabs.ActionIcon2 = 0
+		tabs.ActionDisabled2 = false
 	}
 
 	items := []menu.Item{tabs}
@@ -223,6 +241,7 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 			Static: true,
 		})
 	}
+	items = append(items, menu.Item{ID: "github:top-gap", Spacer: true, Height: 6})
 	if tab == githubTabActivity {
 		items = append(items, githubActivityRows(view)...)
 	} else {
@@ -245,12 +264,13 @@ func githubNotificationRows(view githubCardView) []menu.Item {
 		case view.threadsErr != nil:
 			label = "no cached notifications"
 		case view.threadsOK:
-			label = "no notifications"
+			label = "all caught up"
 		}
 		rows = append(rows, menu.Item{
-			Label:  label,
-			Height: theme.MenuRowHeight,
+			Feed:   true,
 			Static: true,
+			Label:  label,
+			Height: theme.GitHubFeedRowHeight,
 		})
 		return rows
 	}
@@ -261,22 +281,47 @@ func githubNotificationRows(view githubCardView) []menu.Item {
 	}
 	for _, thread := range shown {
 		row := menu.Item{
-			ID:         githubThreadID + thread.ID,
-			Feed:       true,
-			Label:      githubThreadLabel(thread),
-			FeedSource: thread.Repo,
-			FeedReason: githubReason(thread.Reason),
-			FeedUnread: thread.Unread,
-			FeedRead:   !thread.Unread,
-			Trailing:   github.RelativeTime(thread.UpdatedAt, view.now),
-			Height:     theme.GitHubFeedRowHeight,
-			Static:     thread.URL == "",
-			KeepOpen:   thread.URL != "",
-			NoHover:    true,
+			ID:           githubThreadID + thread.ID,
+			Feed:         true,
+			FeedTypeIcon: githubSubjectGlyph(thread.SubjectType),
+			Label:        githubThreadLabel(thread),
+			FeedSource:   thread.Repo,
+			FeedReason:   githubReason(thread.Reason),
+			FeedUnread:   thread.Unread,
+			FeedRead:     !thread.Unread,
+			Trailing:     github.RelativeTime(thread.UpdatedAt, view.now),
+			Height:       theme.GitHubFeedRowHeight,
+			KeepOpen:     thread.URL != "",
+		}
+		if thread.Unread && thread.ID != "" {
+			row.ActionID = githubMarkThreadID + thread.ID
+			row.ActionIcon = githubMarkReadIcon
 		}
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+// githubSubjectGlyph maps a GitHub subject.type to its Octicon.
+func githubSubjectGlyph(subjectType string) rune {
+	switch subjectType {
+	case "PullRequest":
+		return theme.GitHubPRGlyph
+	case "Issue":
+		return theme.GitHubIssueGlyph
+	case "Release":
+		return theme.GitHubReleaseGlyph
+	case "Discussion":
+		return theme.GitHubDiscussionGlyph
+	case "Commit":
+		return theme.GitHubCommitGlyph
+	case "CheckSuite", "CheckRun":
+		return theme.GitHubWorkflowGlyph
+	case "RepositoryVulnerabilityAlert", "RepositoryAdvisory":
+		return theme.GitHubSecurityGlyph
+	default:
+		return githubIcon
+	}
 }
 
 // githubActivityRows builds one list: GraphQL followers first (no time), then
@@ -288,12 +333,22 @@ func githubActivityRows(view githubCardView) []menu.Item {
 	}
 	if !view.activityOK {
 		if view.activityErr == nil {
-			rows = append(rows, menu.Item{Label: "loading…", Height: theme.MenuRowHeight, Static: true})
+			rows = append(rows, menu.Item{
+				AvatarRow: true,
+				Static:    true,
+				Label:     "loading…",
+				Height:    theme.GitHubActivityRowHeight,
+			})
 		}
 		return rows
 	}
 	if len(view.activity) == 0 {
-		return append(rows, menu.Item{Label: "no recent activity", Height: theme.MenuRowHeight, Static: true})
+		return append(rows, menu.Item{
+			AvatarRow: true,
+			Static:    true,
+			Label:     "no recent activity",
+			Height:    theme.GitHubActivityRowHeight,
+		})
 	}
 	for _, event := range view.activity {
 		rows = append(rows, githubActivityRow(event, view.now))
@@ -336,10 +391,8 @@ func githubActivityRow(event githubActivity, now time.Time) menu.Item {
 		Label:         "@" + event.Login,
 		AvatarAction:  githubActivityAction(event),
 		Trailing:      trailing,
-		Height:        theme.GitHubFeedRowHeight,
-		Static:        event.URL == "",
+		Height:        theme.GitHubActivityRowHeight,
 		KeepOpen:      event.URL != "",
-		NoHover:       true,
 	}
 }
 
@@ -354,7 +407,32 @@ func githubThreadLabel(thread github.Thread) string {
 }
 
 func githubReason(reason string) string {
-	return strings.ReplaceAll(strings.TrimSpace(reason), "_", " ")
+	switch reason {
+	case "review_requested":
+		return "review requested"
+	case "mention":
+		return "mentioned"
+	case "team_mention":
+		return "team mentioned"
+	case "assign":
+		return "assigned"
+	case "author":
+		return "author"
+	case "comment":
+		return "commented"
+	case "ci_activity":
+		return "CI"
+	case "state_change":
+		return "state changed"
+	case "subscribed":
+		return "subscribed"
+	case "security_alert":
+		return "security alert"
+	case "approval_requested":
+		return "approval requested"
+	default:
+		return strings.ReplaceAll(strings.TrimSpace(reason), "_", " ")
+	}
 }
 
 func githubActivityAction(event githubActivity) string {
@@ -427,6 +505,57 @@ func githubThreadURL(threads []github.Thread, id string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// githubMarkThreadTarget extracts the thread id encoded in a per-card
+// mark-read action id.
+func githubMarkThreadTarget(id string) (string, bool) {
+	if !strings.HasPrefix(id, githubMarkThreadID) {
+		return "", false
+	}
+	threadID := strings.TrimPrefix(id, githubMarkThreadID)
+	if threadID == "" {
+		return "", false
+	}
+	return threadID, true
+}
+
+// githubThreadTarget finds the thread id and strict page URL for a notification
+// row id in the current snapshot, so a click opens the page and clears the row.
+func githubThreadTarget(threads []github.Thread, id string) (threadID, page string, ok bool) {
+	if !strings.HasPrefix(id, githubThreadID) {
+		return "", "", false
+	}
+	threadID = strings.TrimPrefix(id, githubThreadID)
+	for _, thread := range threads {
+		if thread.ID == threadID && thread.URL != "" {
+			return threadID, thread.URL, true
+		}
+	}
+	return "", "", false
+}
+
+// applyGitHubThreadRead drops one optimistically marked thread and invalidates
+// the notification validators so the next poll cannot return a stale 304 with
+// the read row still cached.
+func applyGitHubThreadRead(card *githubCard, threadID string) bool {
+	kept := make([]github.Thread, 0, len(card.threads))
+	removed := false
+	for _, thread := range card.threads {
+		if thread.ID == threadID {
+			removed = true
+			continue
+		}
+		kept = append(kept, thread)
+	}
+	if !removed {
+		return false
+	}
+	card.threads = kept
+	card.etag = ""
+	card.lastModified = ""
+	card.markReadErr = nil
+	return true
 }
 
 // githubActivityURL finds the strict profile or repository page for an

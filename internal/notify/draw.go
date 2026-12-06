@@ -46,7 +46,7 @@ func drawOverflowPill(canvas *render.Canvas, faces *render.FaceSet, scale int32,
 		base = theme.MenuHoverBackground
 		foreground = theme.MenuHoverForeground
 	}
-	radius := theme.NotifyCornerRadius * scale
+	radius := theme.NotifyCornerRadiusValue() * scale
 	canvas.FillAndStrokeRoundRect(x, y, width, height, radius, radius, radius, radius,
 		scale, theme.WithSurfaceOpacity(base), theme.MenuDivider)
 
@@ -90,7 +90,7 @@ func toastBlurRects(state *StripState, now time.Time, scale, width, height int32
 		scale = 1
 	}
 	rects := make([]wl.InputRect, 0, len(state.Toasts)*4)
-	radius := theme.NotifyCornerRadius
+	radius := theme.NotifyCornerRadiusValue()
 	for _, toast := range state.Toasts {
 		physX0 := toast.X*scale + toastSlideOffset(state, toast, scale, now)
 		physY0 := toast.Y * scale
@@ -140,7 +140,7 @@ func drawToast(canvas *render.Canvas, faces *render.FaceSet, scale int32, toast 
 	if state.HoveredID == toast.ID {
 		base = theme.MenuHoverBackground
 	}
-	radius := theme.NotifyCornerRadius * scale
+	radius := theme.NotifyCornerRadiusValue() * scale
 	canvas.FillAndStrokeRoundRect(x, y, width, height, radius, radius, radius, radius,
 		scale, theme.WithSurfaceOpacity(base), theme.MenuDivider)
 

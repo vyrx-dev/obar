@@ -3,6 +3,7 @@ package settings
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1000,4 +1001,105 @@ func TestSavePreservesExistingMode(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBorderRadiusSettingValidation(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want *int
+	}{
+		{name: "absent", body: `{"version": 1, "settings": {}}`, want: nil},
+		{name: "zero", body: `{"version": 1, "settings": {"borderRadius": 0}}`, want: intPointer(0)},
+		{name: "eight", body: `{"version": 1, "settings": {"borderRadius": 8}}`, want: intPointer(8)},
+		{name: "clamped", body: `{"version": 1, "settings": {"borderRadius": 99}}`, want: intPointer(BorderRadiusMax)},
+		{name: "negative", body: `{"version": 1, "settings": {"borderRadius": -4}}`, want: nil},
+		{name: "fractional", body: `{"version": 1, "settings": {"borderRadius": 4.5}}`, want: nil},
+		{name: "string", body: `{"version": 1, "settings": {"borderRadius": "8"}}`, want: nil},
+		{name: "bool", body: `{"version": 1, "settings": {"borderRadius": true}}`, want: nil},
+		{name: "object", body: `{"version": 1, "settings": {"borderRadius": {"v": 8}}}`, want: nil},
+		{name: "array", body: `{"version": 1, "settings": {"borderRadius": [8]}}`, want: nil},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			writeLayout(t, test.body)
+			values, err := Load()
+			if err != nil {
+				t.Fatalf("Load() = %v", err)
+			}
+			switch {
+			case test.want == nil && values.BorderRadius != nil:
+				t.Fatalf("BorderRadius = %d, want nil", *values.BorderRadius)
+			case test.want != nil && values.BorderRadius == nil:
+				t.Fatalf("BorderRadius = nil, want %d", *test.want)
+			case test.want != nil && *values.BorderRadius != *test.want:
+				t.Fatalf("BorderRadius = %d, want %d", *values.BorderRadius, *test.want)
+			}
+		})
+	}
+}
+
+func TestBorderRadiusSurvivesViewStateAndModuleSaves(t *testing.T) {
+	writeLayout(t, `{
+  "version": 1,
+  "settings": {"borderRadius": 8, "mediaPlayer": "mpd"},
+  "modules": [{"id": "clock", "enabled": true, "section": "right", "order": 0}]
+}`)
+	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true); err != nil {
+		t.Fatalf("SaveViewState() = %v", err)
+	}
+	if got := layoutBorderRadius(t); got != 8 {
+		t.Fatalf("borderRadius after SaveViewState = %v, want 8", got)
+	}
+	if err := SaveMediaPlayer("brave"); err != nil {
+		t.Fatalf("SaveMediaPlayer() = %v", err)
+	}
+	if got := layoutBorderRadius(t); got != 8 {
+		t.Fatalf("borderRadius after SaveMediaPlayer = %v, want 8", got)
+	}
+	if err := SaveTextModules([]string{"cpu"}); err != nil {
+		t.Fatalf("SaveTextModules() = %v", err)
+	}
+	if got := layoutBorderRadius(t); got != 8 {
+		t.Fatalf("borderRadius after SaveTextModules = %v, want 8", got)
+	}
+	if err := SaveModules([]Module{{ID: "clock", Enabled: true, Section: SectionRight, Order: 0}}); err != nil {
+		t.Fatalf("SaveModules() = %v", err)
+	}
+	if got := layoutBorderRadius(t); got != 8 {
+		t.Fatalf("borderRadius after SaveModules = %v, want 8", got)
+	}
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.BorderRadius == nil || *values.BorderRadius != 8 {
+		t.Fatalf("reloaded BorderRadius = %v, want 8", values.BorderRadius)
+	}
+}
+
+func intPointer(value int) *int { return &value }
+
+func TestBorderRadiusSettingRejectsNonFinite(t *testing.T) {
+	for _, value := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		document := map[string]any{"settings": map[string]any{"borderRadius": value}}
+		if got := borderRadiusSetting(document); got != nil {
+			t.Fatalf("borderRadiusSetting(%v) = %d, want nil", value, *got)
+		}
+	}
+}
+
+func layoutBorderRadius(t *testing.T) float64 {
+	t.Helper()
+	data, err := os.ReadFile(layoutPath(t))
+	if err != nil {
+		t.Fatalf("read layout: %v", err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatalf("layout json: %v", err)
+	}
+	settings, _ := document["settings"].(map[string]any)
+	value, _ := settings["borderRadius"].(float64)
+	return value
 }

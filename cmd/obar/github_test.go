@@ -16,30 +16,33 @@ func githubTestView() githubCardView {
 	return githubCardView{
 		threads: []github.Thread{
 			{
-				ID:        "1",
-				Repo:      "vyrx-dev/obar",
-				Reason:    "review_requested",
-				Title:     "Add the GitHub card",
-				UpdatedAt: time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC),
-				URL:       "https://github.com/vyrx-dev/obar/pull/88",
-				Unread:    true,
+				ID:          "1",
+				Repo:        "vyrx-dev/obar",
+				Reason:      "review_requested",
+				Title:       "Add the GitHub card",
+				SubjectType: "PullRequest",
+				UpdatedAt:   time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC),
+				URL:         "https://github.com/vyrx-dev/obar/pull/88",
+				Unread:      true,
 			},
 			{
-				ID:        "2",
-				Repo:      "vyrx-dev/tarang",
-				Reason:    "ci_activity",
-				Title:     "CI failed",
-				UpdatedAt: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
-				Unread:    true,
+				ID:          "2",
+				Repo:        "vyrx-dev/tarang",
+				Reason:      "ci_activity",
+				Title:       "CI failed",
+				SubjectType: "CheckSuite",
+				UpdatedAt:   time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
+				Unread:      true,
 			},
 			{
-				ID:        "3",
-				Repo:      "vyrx-dev/obar",
-				Reason:    "mention",
-				Title:     "Older read item",
-				UpdatedAt: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
-				URL:       "https://github.com/vyrx-dev/obar/issues/3",
-				Unread:    false,
+				ID:          "3",
+				Repo:        "vyrx-dev/obar",
+				Reason:      "mention",
+				Title:       "Older read item",
+				SubjectType: "Issue",
+				UpdatedAt:   time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
+				URL:         "https://github.com/vyrx-dev/obar/issues/3",
+				Unread:      false,
 			},
 		},
 		threadsOK:   true,
@@ -90,29 +93,41 @@ func TestGitHubTabsAndNotificationRows(t *testing.T) {
 		tabs.Height != theme.GitHubTabHeight {
 		t.Fatalf("tabs = %+v", tabs)
 	}
+	if tabs.Tabs[0].Label != "Notifications 2" {
+		t.Fatalf("notifications tab label = %q, want the unread count", tabs.Tabs[0].Label)
+	}
 	if tabs.Tabs[0].ID != githubTabNotificationsID || tabs.Tabs[1].ID != githubTabActivityID {
 		t.Fatalf("tab ids = %+v", tabs.Tabs)
 	}
 	if tabs.ActionID != githubRefreshID || tabs.ActionID2 != githubMarkReadID || !tabs.Pinned {
 		t.Fatalf("tab actions = %+v", tabs)
 	}
+	if tabs.ActionDisabled2 {
+		t.Fatal("global clear-all is disabled while unread notifications exist")
+	}
 
 	thread := githubItemByID(t, items, githubThreadID+"1")
 	if thread.Label != "Add the GitHub card" ||
 		thread.FeedSource != "vyrx-dev/obar" ||
 		thread.FeedReason != "review requested" ||
+		thread.FeedTypeIcon != theme.GitHubPRGlyph ||
 		!thread.FeedUnread || thread.FeedRead ||
-		thread.Trailing != "2h" || !thread.KeepOpen || thread.Static ||
+		thread.Trailing != "2h" || !thread.KeepOpen || thread.Static || thread.NoHover ||
+		thread.ActionID != githubMarkThreadID+"1" || thread.ActionIcon != githubMarkReadIcon ||
 		thread.Height != theme.GitHubFeedRowHeight || !thread.Feed {
 		t.Fatalf("notification row = %+v", thread)
 	}
 	static := githubItemByID(t, items, githubThreadID+"2")
-	if !static.Static || static.KeepOpen {
-		t.Fatalf("a thread without a URL must be static: %+v", static)
+	if static.Static || static.KeepOpen || static.ActionID != githubMarkThreadID+"2" {
+		t.Fatalf("a thread without a URL must stay a card with a mark-read action: %+v", static)
 	}
 	read := githubItemByID(t, items, githubThreadID+"3")
-	if read.FeedUnread || !read.FeedRead {
+	if read.FeedUnread || !read.FeedRead || read.ActionID != "" {
 		t.Fatalf("read row = %+v", read)
+	}
+
+	if gap := githubItemByID(t, items, "github:top-gap"); !gap.Spacer || gap.Height != 6 {
+		t.Fatalf("top spacer = %+v", gap)
 	}
 
 	tab, ok := githubTabForID(githubTabActivityID)
@@ -126,7 +141,7 @@ func TestGitHubActivityTabShowsOneEventPerRow(t *testing.T) {
 	view.tab = githubTabActivity
 	_, items := githubMenuItems(view)
 	tabs := githubItemByID(t, items, "github:tabs")
-	if tabs.ActiveTab != githubTabActivity || tabs.ActionID2 != githubMarkReadID {
+	if tabs.ActiveTab != githubTabActivity || tabs.ActionID2 != "" || tabs.ActionIcon2 != 0 {
 		t.Fatalf("active activity tabs = %+v", tabs)
 	}
 	for _, id := range []string{"github:thread:1", "github:thread:3"} {
@@ -139,8 +154,8 @@ func TestGitHubActivityTabShowsOneEventPerRow(t *testing.T) {
 	alice := githubItemByID(t, items, "github:activity:follower:alice")
 	if !alice.AvatarRow || alice.AvatarInitial != "A" || alice.Label != "@alice" ||
 		alice.AvatarAction != "started following you" || alice.Trailing != "" ||
-		alice.AvatarGlyph != theme.GitHubFollowGlyph ||
-		alice.Height != theme.GitHubFeedRowHeight {
+		alice.AvatarGlyph != theme.GitHubFollowGlyph || alice.NoHover ||
+		alice.Height != theme.GitHubActivityRowHeight {
 		t.Fatalf("follower row = %+v", alice)
 	}
 	dave := githubItemByID(t, items, "github:activity:star:vyrx-dev/tarang:dave")
@@ -157,8 +172,15 @@ func TestGitHubEmptyAndLoadingStates(t *testing.T) {
 	view := githubTestView()
 	view.threads = nil
 	_, items := githubMenuItems(view)
-	if !githubHasLabel(items, "no notifications") {
+	if !githubHasLabel(items, "all caught up") {
 		t.Fatalf("notifications empty = %+v", items)
+	}
+	for _, item := range items {
+		if item.Feed && item.Static && item.Label == "all caught up" {
+			if item.Height != theme.GitHubFeedRowHeight {
+				t.Fatalf("notification empty row height = %d", item.Height)
+			}
+		}
 	}
 
 	view = githubTestView()
@@ -167,6 +189,13 @@ func TestGitHubEmptyAndLoadingStates(t *testing.T) {
 	_, items = githubMenuItems(view)
 	if !githubHasLabel(items, "no recent activity") {
 		t.Fatalf("activity empty = %+v", items)
+	}
+	for _, item := range items {
+		if item.AvatarRow && item.Static && item.Label == "no recent activity" {
+			if item.Height != theme.GitHubActivityRowHeight {
+				t.Fatalf("activity empty row height = %d", item.Height)
+			}
+		}
 	}
 
 	loading := githubCardView{enabled: true, available: true, authenticated: true}
@@ -242,16 +271,16 @@ func TestGitHubRefreshSpinnerAndMarkReadGating(t *testing.T) {
 	view.threads = nil
 	_, items = githubMenuItems(view)
 	tabs = githubItemByID(t, items, "github:tabs")
-	if tabs.ActionDisabled2 {
-		t.Fatal("global clear-all is disabled with no unread threads")
+	if !tabs.ActionDisabled2 {
+		t.Fatal("global clear-all is enabled with no unread threads")
 	}
 
 	view = githubTestView()
 	view.tab = githubTabActivity
 	_, items = githubMenuItems(view)
 	tabs = githubItemByID(t, items, "github:tabs")
-	if tabs.ActionID2 != githubMarkReadID {
-		t.Fatal("Activity tab lost the global clear-all")
+	if tabs.ActionID2 != "" || tabs.ActionIcon2 != 0 || tabs.ActionDisabled2 {
+		t.Fatalf("Activity tab kept the global clear-all: %+v", tabs)
 	}
 }
 
@@ -625,7 +654,7 @@ func TestGitHubMarkReadShowsTheEmptyState(t *testing.T) {
 	applyGitHubMarkedRead(&card)
 	view := card.view(time.Now(), true, true, true)
 	_, items := githubMenuItems(view)
-	if !githubHasLabel(items, "no notifications") {
+	if !githubHasLabel(items, "all caught up") {
 		t.Fatalf("post-tick card = %+v", items)
 	}
 	if count, _ := githubBarLabel(card); count != 0 {
@@ -763,11 +792,102 @@ func TestGitHubClearResultKeepsRowsOnFailureAndInvalidatesOnSuccess(t *testing.T
 	}
 }
 
-func TestGitHubRowsDisableHover(t *testing.T) {
+func TestGitHubRowsAllowHover(t *testing.T) {
 	_, items := githubMenuItems(githubTestView())
 	for _, item := range items {
-		if (item.Feed || item.AvatarRow) && !item.NoHover {
-			t.Fatalf("row keeps a hover band: %+v", item)
+		if (item.Feed || item.AvatarRow) && item.NoHover {
+			t.Fatalf("row keeps NoHover: %+v", item)
 		}
+	}
+}
+
+func TestGitHubSubjectGlyphs(t *testing.T) {
+	tests := map[string]rune{
+		"PullRequest":                  theme.GitHubPRGlyph,
+		"Issue":                        theme.GitHubIssueGlyph,
+		"Release":                      theme.GitHubReleaseGlyph,
+		"Discussion":                   theme.GitHubDiscussionGlyph,
+		"Commit":                       theme.GitHubCommitGlyph,
+		"CheckSuite":                   theme.GitHubWorkflowGlyph,
+		"CheckRun":                     theme.GitHubWorkflowGlyph,
+		"RepositoryVulnerabilityAlert": theme.GitHubSecurityGlyph,
+		"RepositoryAdvisory":           theme.GitHubSecurityGlyph,
+		"Unknown":                      githubIcon,
+		"":                             githubIcon,
+	}
+	for subjectType, want := range tests {
+		if got := githubSubjectGlyph(subjectType); got != want {
+			t.Fatalf("githubSubjectGlyph(%q) = %U, want %U", subjectType, got, want)
+		}
+	}
+}
+
+func TestGitHubReasonLabels(t *testing.T) {
+	tests := map[string]string{
+		"review_requested":   "review requested",
+		"mention":            "mentioned",
+		"team_mention":       "team mentioned",
+		"assign":             "assigned",
+		"author":             "author",
+		"comment":            "commented",
+		"ci_activity":        "CI",
+		"state_change":       "state changed",
+		"subscribed":         "subscribed",
+		"security_alert":     "security alert",
+		"approval_requested": "approval requested",
+		"custom_reason":      "custom reason",
+	}
+	for reason, want := range tests {
+		if got := githubReason(reason); got != want {
+			t.Fatalf("githubReason(%q) = %q, want %q", reason, got, want)
+		}
+	}
+}
+
+func TestGitHubMarkThreadTarget(t *testing.T) {
+	if id, ok := githubMarkThreadTarget(githubMarkThreadID + "12345"); !ok || id != "12345" {
+		t.Fatalf("mark target = %q/%v", id, ok)
+	}
+	if _, ok := githubMarkThreadTarget(githubThreadID + "12345"); ok {
+		t.Fatal("a plain thread id resolved as a mark-read action")
+	}
+	if _, ok := githubMarkThreadTarget(githubMarkThreadID); ok {
+		t.Fatal("an empty mark-read id resolved")
+	}
+}
+
+func TestGitHubThreadTarget(t *testing.T) {
+	threads := githubTestView().threads
+	threadID, page, ok := githubThreadTarget(threads, githubThreadID+"1")
+	if !ok || threadID != "1" || page != "https://github.com/vyrx-dev/obar/pull/88" {
+		t.Fatalf("thread target = %q/%q/%v", threadID, page, ok)
+	}
+	if _, _, ok := githubThreadTarget(threads, githubThreadID+"2"); ok {
+		t.Fatal("a thread without a URL resolved")
+	}
+	if _, _, ok := githubThreadTarget(threads, "other:1"); ok {
+		t.Fatal("a foreign row id resolved")
+	}
+}
+
+func TestApplyGitHubThreadReadClearsOneThread(t *testing.T) {
+	card := githubTestCard()
+	card.threads = []github.Thread{{ID: "1", Unread: true}, {ID: "2", Unread: true}}
+	card.etag = `W/"x"`
+	card.lastModified = "now"
+	if !applyGitHubThreadRead(&card, "1") {
+		t.Fatal("applyGitHubThreadRead did not remove a present thread")
+	}
+	if len(card.threads) != 1 || card.threads[0].ID != "2" {
+		t.Fatalf("threads after read = %+v", card.threads)
+	}
+	if card.etag != "" || card.lastModified != "" || card.markReadErr != nil {
+		t.Fatalf("card validators were not invalidated: %+v", card)
+	}
+	if count, _ := githubBarLabel(card); count != 1 {
+		t.Fatalf("unread count after one read = %d, want 1", count)
+	}
+	if applyGitHubThreadRead(&card, "9") {
+		t.Fatal("applyGitHubThreadRead reported a missing thread as removed")
 	}
 }

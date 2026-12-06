@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -26,6 +27,10 @@ const layoutRelativePath = "obar/layout.json"
 // maxLayoutFileBytes bounds one settings read, so a corrupted or hostile file
 // cannot make the bar allocate without limit.
 const maxLayoutFileBytes = 1 << 20
+
+// BorderRadiusMax is the largest settings.borderRadius the menu chrome accepts;
+// a larger integer is clamped rather than rejected.
+const BorderRadiusMax = 16
 
 // updateMu serializes the read/modify/write of the whole file. mediaPlayer is
 // saved on the main loop while textModules is saved off it, so without one lock
@@ -107,7 +112,10 @@ type Values struct {
 	// OSDPosition is "auto", "top", "bottom" or "" when the file has no valid
 	// value; the default is opposite the bar.
 	OSDPosition string
-	Modules     []Module
+	// BorderRadius is the optional menu corner radius, 0-16. It is nil when
+	// the file has no valid value, so menus stay at their sharp defaults.
+	BorderRadius *int
+	Modules      []Module
 }
 
 // DefaultModules is the owner's current Waybar arrangement: workspaces left,
@@ -263,6 +271,7 @@ func Load() (Values, error) {
 		MediaCompact:   boolSetting(document, "mediaCompact"),
 		NotifyPosition: overlayPositionSetting(document, "notifyPosition"),
 		OSDPosition:    overlayPositionSetting(document, "osdPosition"),
+		BorderRadius:   borderRadiusSetting(document),
 		Modules:        moduleSetting(document),
 	}, nil
 }
@@ -564,6 +573,33 @@ func overlayPositionSetting(document map[string]any, key string) string {
 		return value
 	}
 	return ""
+}
+
+// borderRadiusSetting reads settings.borderRadius. It accepts only a finite,
+// non-negative integer and clamps it to BorderRadiusMax. A missing, negative,
+// fractional, non-numeric or non-finite value returns nil so the caller keeps
+// the sharp 0 px menu default.
+func borderRadiusSetting(document map[string]any) *int {
+	settings := settingsObject(document)
+	raw, present := settings["borderRadius"]
+	if !present {
+		return nil
+	}
+	value, ok := raw.(float64)
+	if !ok {
+		return nil
+	}
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return nil
+	}
+	if value < 0 || math.Trunc(value) != value {
+		return nil
+	}
+	radius := int(value)
+	if radius > BorderRadiusMax {
+		radius = BorderRadiusMax
+	}
+	return &radius
 }
 
 // boolSetting reads one boolean setting and treats a missing or non-boolean

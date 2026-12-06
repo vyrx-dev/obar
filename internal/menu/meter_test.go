@@ -429,19 +429,46 @@ func TestAIBoxFillAndInset(t *testing.T) {
 	if got := redAt(canvas, 12, 10); got != theme.MenuDivider.R {
 		t.Fatalf("box left border = %#x, want %#x", got, theme.MenuDivider.R)
 	}
-	if got := redAt(canvas, 30, 5); got != theme.MenuBoxFill.R {
-		t.Fatalf("box fill = %#x, want %#x", got, theme.MenuBoxFill.R)
+	boxFill := glassOver(theme.MenuBoxFill, theme.MenuBackground)
+	if got := redAt(canvas, 30, 5); got != boxFill.R {
+		t.Fatalf("box fill = %#x, want the composited glass %#x", got, boxFill.R)
 	}
 	textBefore := false
 	for y := int32(16); y < 38; y++ {
 		for x := int32(14); x < 26; x++ {
-			if redAt(canvas, x, y) != theme.MenuBoxFill.R {
+			if redAt(canvas, x, y) != boxFill.R {
 				textBefore = true
 			}
 		}
 	}
 	if textBefore {
 		t.Fatal("text started before the 26 px indent")
+	}
+}
+
+// TestInnerGlassStaysTranslucentWhenDimmed: at 0.85 the card base fades and
+// the inner frosted-glass wash must stay translucent (< 230), never snap to an
+// opaque slab that would hide the compositor's wallpaper blur.
+func TestInnerGlassStaysTranslucentWhenDimmed(t *testing.T) {
+	previous := theme.SurfaceOpacity.Load()
+	t.Cleanup(func() { theme.SurfaceOpacity.Store(previous) })
+
+	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
+	m := meterTestMenu(t, []Item{
+		{ID: "top", Spacer: true, Height: 14, Box: true, BoxStart: true},
+		{ID: "header", Label: "Acme", Height: 24, Static: true, Box: true},
+		{ID: "bottom", Spacer: true, Height: 12, Box: true, BoxEnd: true},
+	}, 460)
+	m.SetBoxInset(12)
+	m.SetBoxFill(theme.MenuBoxFill)
+	canvas := drawSlideTest(m, 460, m.height)
+	got := alphaAt(canvas, 30, 5)
+	if got >= 230 || got == 0xff {
+		t.Fatalf("dimmed inner glass alpha = %d, want a translucent wash below 230", got)
+	}
+	if got <= theme.SurfaceOpacityDimmed {
+		t.Fatalf("dimmed inner glass alpha = %d, want the wash above the %d base",
+			got, theme.SurfaceOpacityDimmed)
 	}
 }
 

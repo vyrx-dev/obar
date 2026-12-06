@@ -26,8 +26,8 @@ func BlurRects() []wl.InputRect {
 		return []wl.InputRect{}
 	}
 	return wl.RoundedBlurRects(0, 0, theme.OSDWidth, theme.OSDHeight,
-		theme.OSDCapsuleRadius, theme.OSDCapsuleRadius,
-		theme.OSDCapsuleRadius, theme.OSDCapsuleRadius)
+		theme.OSDCapsuleRadiusValue(), theme.OSDCapsuleRadiusValue(),
+		theme.OSDCapsuleRadiusValue(), theme.OSDCapsuleRadiusValue())
 }
 
 // BlurRectsForSize returns the capsule's blur region in physical surface pixels
@@ -46,8 +46,8 @@ func BlurRectsForSize(width, height, scale int32) []wl.InputRect {
 		return []wl.InputRect{}
 	}
 	rects := wl.RoundedBlurRects(logical.X, logical.Y, logical.Width, logical.Height,
-		theme.OSDCapsuleRadius, theme.OSDCapsuleRadius,
-		theme.OSDCapsuleRadius, theme.OSDCapsuleRadius)
+		theme.OSDCapsuleRadiusValue(), theme.OSDCapsuleRadiusValue(),
+		theme.OSDCapsuleRadiusValue(), theme.OSDCapsuleRadiusValue())
 	wl.ScaleInputRectsInPlace(rects, scale)
 	return wl.ClipInputRects(rects, 0, 0, width, height)
 }
@@ -139,7 +139,7 @@ func Draw(pixels []byte, width, height, stride, scale int32, level int, muted bo
 	}
 
 	x, y, capsuleWidth, capsuleHeight := capsuleRect(width, height, scale)
-	radius := theme.OSDCapsuleRadius * scale
+	radius := theme.OSDCapsuleRadiusValue() * scale
 	// Resolve fill and 1 px hairline border in a single supersampled pass so
 	// outer corner pixels never accumulate double coverage.
 	canvas.FillAndStrokeRoundRect(x, y, capsuleWidth, capsuleHeight,

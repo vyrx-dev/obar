@@ -133,11 +133,13 @@ All user state persists in a single JSON file:
 ${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json
 ```
 
-It stores module ordering/visibility (`modules`) and view preferences (`settings.barPosition`, `settings.trayMode`, `settings.surfaceOpacity`, `settings.mediaCompact`, `settings.mediaPlayer`, `settings.textModules`). Deleting `layout.json` (or its `modules` key) restores the defaults.
+It stores module ordering/visibility (`modules`) and view preferences (`settings.barPosition`, `settings.trayMode`, `settings.surfaceOpacity`, `settings.mediaCompact`, `settings.mediaPlayer`, `settings.textModules`) plus the optional `settings.borderRadius`. Deleting `layout.json` (or its `modules` key) restores the defaults.
 
 Notification popups and OSDs also support independent placement overrides under `settings` via `notifyPosition` and `osdPosition` (`"auto"`, `"top"`, or `"bottom"`). Both default to `"auto"` (opposite the bar edge); setting `"top"` or `"bottom"` pins either overlay independently and clears the bar automatically when sharing an edge.
 
-OBAR intentionally has **no theme file or configuration DSL**. Colors, radii, typography, and geometry tokens are compiled-in constants in [`internal/theme/theme.go`](internal/theme/theme.go).
+`settings.borderRadius` is an optional integer from `0` to `16` (values above `16` are clamped). When omitted, menus, panels and Notification Center cards stay crisp sharp at `0 px` while floating notification popups and OSDs stay softly rounded at `8 px`. Set it to round every menu surface; for example `4` gives `4 px` outer cards with `2 px` inner panels, and `8` gives `8 px` cards with `6 px` inner panels.
+
+OBAR intentionally has **no theme file or configuration DSL**. Colors, typography, and geometry tokens are compiled-in constants in [`internal/theme/theme.go`](internal/theme/theme.go); only the optional `settings.borderRadius` overrides menu radii at runtime.
 
 ## Compositor Compatibility & Blur
 
@@ -193,7 +195,7 @@ Compositors without layer blur or `xray` stay crisp in the default `1.0` opaque 
 cmd/obar/             entry point, CLI flags, IPC server, card/module wiring
 internal/wl/          Wayland client, layer-shell, wl_shm, seat input, blur regions
 internal/render/      ARGB8888 software canvas, FreeType text, supersampled shapes, easing
-internal/theme/       cool-charcoal palette, radii, spacing, motion, and opacity tokens
+internal/theme/       neutral obsidian palette, radii, spacing, motion, and opacity tokens
 internal/bar/         per-output bar surface, 3-section layout, hit boxes, drag/double-click
 internal/modules/     one renderer file per bar module
 internal/menu/        popup surface, reusable row-list cards, calendar, layout editor, wallpaper carousel

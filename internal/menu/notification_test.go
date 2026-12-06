@@ -9,6 +9,19 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
+// glassOver composites a translucent wash over an opaque base with the same
+// integer blend the software canvas uses, so pixel assertions match the
+// rendered frosted glass instead of the wash's raw RGB.
+func glassOver(wash, base color.RGBA) color.RGBA {
+	inv := uint32(255 - wash.A)
+	return color.RGBA{
+		R: byte((uint32(wash.R)*uint32(wash.A) + uint32(base.R)*inv) / 255),
+		G: byte((uint32(wash.G)*uint32(wash.A) + uint32(base.G)*inv) / 255),
+		B: byte((uint32(wash.B)*uint32(wash.A) + uint32(base.B)*inv) / 255),
+		A: byte(uint32(wash.A) + uint32(base.A)*inv/255),
+	}
+}
+
 func TestNotificationHistoryRowHeightAndAccent(t *testing.T) {
 	if got := itemHeight(Item{Notification: true}); got != theme.NotifyHistoryRowHeight {
 		t.Fatalf("notification row height = %d", got)
@@ -63,8 +76,9 @@ func TestNotificationInsetCardAndStaticCentre(t *testing.T) {
 	}
 	boxX := card.x + theme.MenuBoxInset
 	boxY := top + 3
-	if got := redAt(canvas, boxX+4, boxY+4); got != theme.MenuBoxFill.R {
-		t.Fatalf("inset card red = %#x, want the box fill %#x", got, theme.MenuBoxFill.R)
+	boxFill := glassOver(theme.MenuBoxFill, theme.MenuBackground)
+	if got := redAt(canvas, boxX+4, boxY+4); got != boxFill.R {
+		t.Fatalf("inset card red = %#x, want the composited glass fill %#x", got, boxFill.R)
 	}
 
 	m.SetItems(Header{}, []Item{{Notification: true, Static: true, Label: "no notifications"}})
@@ -73,7 +87,7 @@ func TestNotificationInsetCardAndStaticCentre(t *testing.T) {
 	m.publishDrawStateLocked()
 	canvas = drawSlideTest(m, theme.NotifyHistoryWidth, m.height)
 	top = m.cardRectLocked().y + m.contentTopLocked()
-	if got := redAt(canvas, boxX+4, top+3+4); got == theme.MenuBoxFill.R {
+	if got := redAt(canvas, boxX+4, top+3+4); got == boxFill.R {
 		t.Fatal("the static empty state drew an inset card")
 	}
 	set := m.cardFace(m.faces.Small)

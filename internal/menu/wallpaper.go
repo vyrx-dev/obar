@@ -712,7 +712,9 @@ func (m *Menu) drawWallpaper(canvas *render.Canvas, state *wallpaperDraw, card r
 			continue
 		}
 
-		canvas.FillRect(left, previewTop, width, height, theme.MenuPanelBackground)
+		// An unloaded preview is an image slot, not a glass panel, so it takes
+		// the opaque media placeholder rather than the translucent panel wash.
+		canvas.FillRect(left, previewTop, width, height, theme.MenuArtPlaceholder)
 		canvas.FillRect(left, previewTop, width, border, theme.MenuDivider)
 		canvas.FillRect(left, previewTop+height-border, width, border, theme.MenuDivider)
 		canvas.FillRect(left, previewTop, border, height, theme.MenuDivider)

@@ -276,7 +276,7 @@ func (m *Menu) drawCalendar(canvas *render.Canvas, state *calendarDraw, card rec
 		cellY := gridTop + int32(row)*cellHeight
 		if calendarIsToday(month, day, now) {
 			canvas.FillRoundRect(cellX, cellY, cellWidth, cellHeight,
-				theme.MenuPanelRadius*scale, withContent(theme.MenuSelectedBackground))
+				theme.MenuPanelRadiusValue()*scale, withContent(theme.MenuSelectedBackground))
 		}
 		text := strconv.Itoa(day)
 		textWidth := int32(face.MeasureString(text))

@@ -14,13 +14,14 @@ import (
 // draws. URL is always a strict https://github.com/... page or empty when no
 // safe page can be derived, so the card never hands xdg-open an API URL.
 type Thread struct {
-	ID        string
-	Repo      string
-	Reason    string
-	Title     string
-	UpdatedAt time.Time
-	URL       string
-	Unread    bool
+	ID          string
+	Repo        string
+	Reason      string
+	Title       string
+	SubjectType string
+	UpdatedAt   time.Time
+	URL         string
+	Unread      bool
 }
 
 // Condition carries the validators from the last successful notifications
@@ -127,13 +128,14 @@ func decodeThreads(data []byte) ([]Thread, error) {
 			return nil, Failure{Kind: KindDecode}
 		}
 		threads = append(threads, Thread{
-			ID:        source.ID,
-			Repo:      source.Repository.FullName,
-			Reason:    source.Reason,
-			Title:     source.Subject.Title,
-			UpdatedAt: updatedAt,
-			URL:       threadWebURL(source.Subject.URL, source.Repository.FullName, source.Repository.HTMLURL),
-			Unread:    source.Unread,
+			ID:          source.ID,
+			Repo:        source.Repository.FullName,
+			Reason:      source.Reason,
+			Title:       source.Subject.Title,
+			SubjectType: source.Subject.Type,
+			UpdatedAt:   updatedAt,
+			URL:         threadWebURL(source.Subject.URL, source.Repository.FullName, source.Repository.HTMLURL),
+			Unread:      source.Unread,
 		})
 	}
 	sort.SliceStable(threads, func(i, j int) bool {

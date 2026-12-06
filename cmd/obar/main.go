@@ -638,6 +638,9 @@ func main() {
 	barState, effectivePosition := initialBarState(loadedSettings, positionFlagged, flagPosition)
 	osdOverlayPos := overlayPosition(loadedSettings.OSDPosition)
 	notifyOverlayPos := overlayPosition(loadedSettings.NotifyPosition)
+	if loadedSettings.BorderRadius != nil {
+		theme.SetBorderRadius(int32(*loadedSettings.BorderRadius))
+	}
 	trayDrawer = barState.Drawer
 	mediaCompact = barState.Compact
 	if barState.Opacity == settings.SurfaceOpacityDimmed {
@@ -1183,6 +1186,11 @@ func main() {
 	}
 	githubProfiles := make(chan githubProfileResult, 4)
 	githubMarkReads := make(chan error, 4)
+	type githubThreadReadResult struct {
+		threadID string
+		err      error
+	}
+	githubThreadReads := make(chan githubThreadReadResult, 16)
 
 	stopWiFiSession := func() {
 		wifiGeneration++
@@ -2465,6 +2473,29 @@ func main() {
 			githubMarkReads <- ghClient.MarkAllRead(context.Background())
 		}()
 	}
+	// startGitHubMarkThreadRead clears one notification locally first so the
+	// card and bar update immediately, then confirms it with a PATCH when the
+	// client is available and not rate limited.
+	startGitHubMarkThreadRead := func(threadID string) {
+		if threadID == "" {
+			return
+		}
+		applyGitHubThreadRead(&gh, threadID)
+		updateGitHubLabel()
+		refreshGitHubMenu()
+		if !ghEnabledFlag || !ghAvailable || !ghAuthenticated {
+			return
+		}
+		if githubRateLimited(githubRateLimitedUntil, time.Now()) {
+			return
+		}
+		go func() {
+			githubThreadReads <- githubThreadReadResult{
+				threadID: threadID,
+				err:      ghClient.MarkThreadRead(context.Background(), threadID),
+			}
+		}()
+	}
 	handleGitHubSelect := func(item menu.Item) {
 		if tab, ok := githubTabForID(item.ID); ok {
 			githubTab = tab
@@ -2489,8 +2520,13 @@ func main() {
 		case githubMarkReadID:
 			startGitHubMarkRead()
 		default:
-			if page, ok := githubThreadURL(gh.threads, item.ID); ok {
+			if threadID, ok := githubMarkThreadTarget(item.ID); ok {
+				startGitHubMarkThreadRead(threadID)
+				return
+			}
+			if threadID, page, ok := githubThreadTarget(gh.threads, item.ID); ok {
 				openGitHubPage(page)
+				startGitHubMarkThreadRead(threadID)
 				return
 			}
 			if page, ok := githubActivityURL(gh.activity, item.ID); ok {
@@ -3775,6 +3811,15 @@ func main() {
 				requestGitHubNotifications(false, false)
 			}
 			refreshGitHubMenu()
+		case res := <-githubThreadReads:
+			if res.err != nil {
+				logGitHubOnce(res.err)
+				if github.KindOf(res.err) == github.KindRateLimit {
+					githubRateLimitedUntil = githubRateLimitUntil(res.err, time.Now())
+				}
+				gh.markReadErr = res.err
+				refreshGitHubMenu()
+			}
 		case result := <-aiUsageResults:
 			aiUsageInFlight = false
 			if result.err != nil {

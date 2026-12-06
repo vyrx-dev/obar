@@ -814,7 +814,7 @@ func (m *Menu) drawLayout(canvas *render.Canvas, state *layoutDraw, card rect, t
 	columnWidth := layoutColumnWidth(m.cardWidth)
 	panelTop := top
 	panelBottom := card.y + card.h - state.barBottomPad*scale
-	radius := theme.MenuPanelRadius * scale
+	radius := theme.MenuPanelRadiusValue() * scale
 	border := theme.MenuBorderWidth * scale
 	dividerY := panelTop + (theme.LayoutHeaderHeight+theme.LayoutLabelGap)*scale
 	rows := m.layoutVisibleRows(state.cardHeight)
@@ -827,8 +827,11 @@ func (m *Menu) drawLayout(canvas *render.Canvas, state *layoutDraw, card rect, t
 	for column := 0; column < layoutColumnCount; column++ {
 		lane := layoutLaneRect(card, scale, panelTop, panelBottom, column)
 		target := state.dragging && state.targetValid && state.targetSection == column
-		canvas.FillRoundRect(lane.x, lane.y, lane.w, lane.h, radius,
-			withContent(theme.MenuPanelBackground))
+		// One pass paints the translucent glass lane and its hairline so the
+		// two never double-blend along a curved edge.
+		canvas.FillAndStrokeRoundRect(lane.x, lane.y, lane.w, lane.h,
+			radius, radius, radius, radius, border,
+			withContent(theme.MenuPanelBackground), withContent(theme.MenuDivider))
 		if target {
 			canvas.FillRoundRectSegment(lane.x, lane.y, lane.w, lane.h,
 				radius, radius, radius, radius,
@@ -837,8 +840,6 @@ func (m *Menu) drawLayout(canvas *render.Canvas, state *layoutDraw, card rect, t
 		}
 		canvas.FillRect(lane.x+8*scale, dividerY, lane.w-16*scale,
 			theme.LayoutDividerHeight*scale, withContent(theme.MenuDivider))
-		canvas.StrokeRoundRectCorners(lane.x, lane.y, lane.w, lane.h,
-			radius, radius, radius, radius, border, withContent(theme.MenuDivider))
 		title := layoutColumnTitles[column]
 		titleWidth := int32(headerFace.MeasureString(title))
 		titleColour := theme.MenuSecondaryForeground

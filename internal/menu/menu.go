@@ -224,16 +224,20 @@ type Item struct {
 	// click on a tab reports that tab's ID and keeps the card open.
 	Tabs      []Tab
 	ActiveTab int
-	// Feed draws a three-line notification row: a source line with a
-	// right-aligned relative time, a title and a reason. FeedUnread adds the
-	// 6 px dot and FeedRead makes the title quieter.
+	// Feed draws one inset frosted-glass notification card: a metadata line
+	// with an optional subject-type glyph, the source and a right-aligned
+	// relative time, a title and a reason. FeedUnread adds a 2 px accent bar and
+	// FeedRead makes the title quieter.
 	Feed       bool
 	FeedSource string
 	FeedReason string
 	FeedUnread bool
 	FeedRead   bool
-	// AvatarRow draws a two-line activity row with a circular initial and an
-	// optional small event glyph before the action text.
+	// FeedTypeIcon is the subject-type Nerd Font glyph drawn before FeedSource
+	// on the metadata line.
+	FeedTypeIcon rune
+	// AvatarRow draws an inset activity card: a two-line row with a circular
+	// initial and an optional small event glyph before the action text.
 	AvatarRow     bool
 	AvatarInitial string
 	AvatarAction  string
@@ -259,6 +263,9 @@ type Item struct {
 	// Delete marks the notification row's 20 px trash hit box in a synthetic
 	// item from itemAtLocked; the card's delete callback removes the row.
 	Delete bool
+	// FeedAction marks a synthetic item from itemAtLocked when the pointer hits
+	// a Feed row's per-card mark-read button.
+	FeedAction bool
 	// Split draws two equal panel-toned device boxes side by side, output on
 	// the left and input on the right, each with a small label, a device row
 	// with its picker chevron and one level row.
@@ -2276,9 +2283,9 @@ func (m *Menu) drawHeaderIconButton(canvas *render.Canvas, icon rune, buttonX, b
 			fill = theme.MenuHoverBackground
 			glyph = theme.MenuHoverForeground
 		}
-		canvas.FillRoundRect(buttonX, buttonY, buttonSize, buttonSize, 4*scale, withContent(fill))
+		canvas.FillRoundRect(buttonX, buttonY, buttonSize, buttonSize, theme.MenuButtonRadiusValue()*scale, withContent(fill))
 	case hovered:
-		canvas.FillRoundRect(buttonX, buttonY, buttonSize, buttonSize, 4*scale,
+		canvas.FillRoundRect(buttonX, buttonY, buttonSize, buttonSize, theme.MenuButtonRadiusValue()*scale,
 			withContent(theme.MenuHoverBackground))
 		glyph = theme.MenuHoverForeground
 	}
@@ -2491,12 +2498,10 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			panelX := card.x + inset
 			panelW := card.w - 2*inset
 			panelH := item.PanelHeight * scale
-			radius := theme.MenuPanelRadius * scale
-			canvas.FillRoundRect(panelX, top, panelW, panelH, radius,
-				theme.MenuPanelBackground)
-			canvas.StrokeRoundRectCorners(panelX, top, panelW, panelH,
+			radius := theme.MenuPanelRadiusValue() * scale
+			canvas.FillAndStrokeRoundRect(panelX, top, panelW, panelH,
 				radius, radius, radius, radius, theme.MenuBorderWidth*scale,
-				theme.MenuDivider)
+				withContent(theme.MenuPanelBackground), withContent(theme.MenuDivider))
 		}
 		if item.Box {
 			inset := m.boxInsetValue() * scale
@@ -2528,13 +2533,14 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			return
 		}
 		if item.Feed {
-			m.drawFeedRow(canvas, item, card, top, rowHeight, scale,
-				index == state.hover && !item.NoHover, withContent, fillRow)
+			hovered := index == state.hover && !item.Static && !item.NoHover
+			actionHovered := hovered && state.actionHover
+			m.drawFeedRow(canvas, item, hovered, actionHovered, card, top, rowHeight, scale, withContent, fillRow)
 			return
 		}
 		if item.AvatarRow {
-			m.drawAvatarRow(canvas, item, card, top, rowHeight, scale,
-				index == state.hover && !item.NoHover, withContent, fillRow)
+			hovered := index == state.hover && !item.Static && !item.NoHover
+			m.drawAvatarRow(canvas, item, hovered, card, top, rowHeight, scale, withContent, fillRow)
 			return
 		}
 		if item.ActionRow {
@@ -3645,7 +3651,7 @@ func (m *Menu) drawTrack(canvas *render.Canvas, item Item, card rect, top, rowHe
 	if item.Art != nil {
 		canvas.DrawImage(item.Art, contentX, top)
 	} else {
-		radius := theme.MenuPanelRadius * scale
+		radius := theme.MenuPanelRadiusValue() * scale
 		canvas.FillRoundRect(contentX, top, size, size, radius,
 			withContent(theme.MenuArtPlaceholder))
 		canvas.StrokeRoundRectCorners(contentX, top, size, size,
@@ -4544,6 +4550,20 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 			}
 			return Item{ID: item.ID}, true
 		}
+		if item.Feed {
+			if item.Static {
+				return Item{}, false
+			}
+			if item.ActionID != "" {
+				actionLeft, actionTop, actionSize := feedActionBox(m.cardWidth, itemHeight(item))
+				actionX := card.x + actionLeft
+				actionY := card.y + top + actionTop
+				if x >= actionX && x < actionX+actionSize && cardY >= actionY && cardY < actionY+actionSize {
+					return Item{ID: item.ActionID, FeedAction: true, KeepOpen: true}, true
+				}
+			}
+			return item, true
+		}
 		if item.Track {
 			if item.CornerID != "" {
 				left, size := cornerButton(m.cardWidth)
@@ -4832,7 +4852,7 @@ func (m *Menu) cornerHoverAtLocked(x, y int32) bool {
 // actionHoverAtLocked reports whether the pointer is over a block's 28x28
 // action button or a notification's dismiss button.
 func (m *Menu) actionHoverAtLocked(x, y int32) bool {
-	if item, ok := m.itemAtLocked(x, y); ok && (item.Footer || item.Delete) {
+	if item, ok := m.itemAtLocked(x, y); ok && (item.Footer || item.Delete || item.FeedAction) {
 		return true
 	}
 	card := m.cardRectLocked()
@@ -5878,7 +5898,7 @@ func (m *Menu) blurRegion(width, height, scale int32) []wl.InputRect {
 // flush to the screen boundary stay square, so the card meets both with no
 // see-through notch.
 func cardCornerRadii(position theme.BarPosition, borderLeft, borderRight bool, scale int32) (tl, tr, br, bl int32) {
-	r := theme.MenuCardRadius * scale
+	r := theme.MenuCardRadiusValue() * scale
 	if position == theme.BarBottom {
 		if borderLeft {
 			tl = r
@@ -5942,7 +5962,7 @@ func drawMenuBoxPanel(canvas *render.Canvas, x, top, height, width int32, fill c
 	if width <= 0 || height <= 0 {
 		return
 	}
-	radius := theme.MenuPanelRadius * scale
+	radius := theme.MenuPanelRadiusValue() * scale
 	tl, tr, br, bl := radius, radius, radius, radius
 	if !roundTop {
 		tl, tr = 0, 0
@@ -5951,7 +5971,11 @@ func drawMenuBoxPanel(canvas *render.Canvas, x, top, height, width int32, fill c
 		br, bl = 0, 0
 	}
 	if fill.A != 0 {
-		canvas.FillRoundRectCorners(x, top, width, height, tl, tr, br, bl, withContent(fill))
+		// A translucent glass fill and its hairline resolve in one pass so the
+		// curved edge never accumulates double coverage.
+		canvas.FillAndStrokeRoundRect(x, top, width, height, tl, tr, br, bl,
+			theme.MenuBorderWidth*scale, withContent(fill), withContent(theme.MenuDivider))
+		return
 	}
 	canvas.StrokeRoundRectCorners(x, top, width, height, tl, tr, br, bl,
 		theme.MenuBorderWidth*scale, withContent(theme.MenuDivider))

@@ -54,10 +54,14 @@ func alphaAt(canvas *render.Canvas, x, y int32) byte {
 	return canvas.Pix[y*canvas.Stride+x*4+3]
 }
 
-// TestFreeCornersRoundAndBarSideStaysSquare pins the junction rule: only the
-// free screen-facing corners round, the bar-side edge carries no divider, and
-// the screen-facing edges keep the 1 px hairline.
-func TestFreeCornersRoundAndBarSideStaysSquare(t *testing.T) {
+// TestCrispCornersAndBarSideStaysSquare pins the junction rule: a bar-attached
+// menu is a crisp architectural rectangle (MenuCardRadius == 0), so the free
+// screen-facing corner is a square hairline right angle, the screen-facing
+// edges keep the 1 px hairline, and the bar-side edge carries no divider.
+func TestCrispCornersAndBarSideStaysSquare(t *testing.T) {
+	if theme.MenuCardRadius != 0 {
+		t.Fatalf("menu card radius = %d, want crisp sharp architectural corners", theme.MenuCardRadius)
+	}
 	for _, position := range []theme.BarPosition{theme.BarBottom, theme.BarTop} {
 		name := "bottom"
 		if position == theme.BarTop {
@@ -75,15 +79,13 @@ func TestFreeCornersRoundAndBarSideStaysSquare(t *testing.T) {
 				screenEdge, barSide = 119, 0
 				freeCornerY, barCornerY = 119, 0
 			}
-			if got := alphaAt(canvas, freeCornerX, freeCornerY); got != 0 {
-				t.Fatalf("free corner alpha = %d, want the rounded corner cut away", got)
+			// The free screen-facing corner is a sharp right angle: the hairline
+			// fills it and the pixel stays fully opaque. No curve is cut away.
+			if got := alphaAt(canvas, freeCornerX, freeCornerY); got != 0xff {
+				t.Fatalf("free corner alpha = %d, want a crisp opaque right angle", got)
 			}
-			inwardY := int32(1)
-			if position == theme.BarTop {
-				inwardY = -1
-			}
-			if got := alphaAt(canvas, freeCornerX+theme.MenuCardRadius, freeCornerY+inwardY*theme.MenuCardRadius); got != 0xff {
-				t.Fatalf("inside the free corner alpha = %d, want opaque", got)
+			if got := redAt(canvas, freeCornerX, freeCornerY); got != theme.MenuDivider.R {
+				t.Fatalf("free corner = %#x, want the hairline divider", got)
 			}
 			if got := redAt(canvas, 100, screenEdge); got != theme.MenuDivider.R {
 				t.Fatalf("screen-facing edge = %#x, want the divider", got)
@@ -135,21 +137,13 @@ func TestFlushCardsDropTheScreenEdgeBorder(t *testing.T) {
 			if got := redAt(canvas, 100, 119); got != theme.MenuBackground.R {
 				t.Fatalf("bar-side edge = %#x, want no line", got)
 			}
-			// A flush monitor edge keeps its corner square; a centred card
-			// rounds both free corners.
-			if test.wantLeft {
-				if alpha := alphaAt(canvas, 0, 0); alpha != 0 {
-					t.Fatalf("centred left corner alpha = %d, want the rounded corner cut away", alpha)
+			// Bar-attached menus keep crisp sharp corners on every anchor, so
+			// both free corners stay square and opaque whether flush or centred.
+			for _, corner := range [][2]int32{{0, 0}, {199, 0}} {
+				if alpha := alphaAt(canvas, corner[0], corner[1]); alpha != 0xff {
+					t.Fatalf("%s corner (%d,%d) alpha = %d, want a square opaque corner",
+						test.name, corner[0], corner[1], alpha)
 				}
-			} else if alpha := alphaAt(canvas, 0, 0); alpha != 0xff {
-				t.Fatalf("flush left corner alpha = %d, want a square opaque corner", alpha)
-			}
-			if test.wantRgt {
-				if alpha := alphaAt(canvas, 199, 0); alpha != 0 {
-					t.Fatalf("centred right corner alpha = %d, want the rounded corner cut away", alpha)
-				}
-			} else if alpha := alphaAt(canvas, 199, 0); alpha != 0xff {
-				t.Fatalf("flush right corner alpha = %d, want a square opaque corner", alpha)
 			}
 			x, y, width, height := m.inputRectLocked()
 			if x != 0 || y != 0 || width != 200 || height != 120 {
@@ -204,8 +198,8 @@ func TestPromptCardIsOpaqueAndAttached(t *testing.T) {
 	if got := redAt(canvas, 100, promptTop); got != theme.MenuDivider.R {
 		t.Fatalf("screen-facing prompt border = %#x, want the divider", got)
 	}
-	if got := alphaAt(canvas, 0, promptTop); got != 0 {
-		t.Fatalf("screen-facing prompt corner alpha = %d, want the rounded corner cut away", got)
+	if got := alphaAt(canvas, 0, promptTop); got != 0xff {
+		t.Fatalf("screen-facing prompt corner alpha = %d, want a crisp opaque right angle", got)
 	}
 	if got := alphaAt(canvas, 0, 299); got != 0xff {
 		t.Fatalf("bar-side prompt corner alpha = %d, want square and opaque", got)

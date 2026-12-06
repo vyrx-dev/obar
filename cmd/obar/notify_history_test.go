@@ -44,7 +44,7 @@ func TestNotifyCenterItemsHeaderAndRows(t *testing.T) {
 		centerHistoryEntry(1, "", notify.UrgencyLow, now.Add(-49*time.Hour)),
 	}
 	header, items := notifyCenterItems(entries, false, now)
-	if header.Title != "notifications" || header.Subtitle != "3" || header.Icon != notifyIconBell {
+	if header.Title != "notifications" || header.Subtitle != "3" || header.Icon != 0 {
 		t.Fatalf("header = %+v", header)
 	}
 	if header.ExtraActionID != notifyCenterDNDID || header.ExtraActionIcon != notifyIconBell || header.ExtraActionActive {
@@ -81,7 +81,7 @@ func TestNotifyCenterDNDHeader(t *testing.T) {
 	header, _ := notifyCenterItems([]notify.CenterEntry{
 		centerHistoryEntry(1, "old", notify.UrgencyNormal, time.Unix(0, 0)),
 	}, true, time.Unix(0, 0))
-	if header.Icon != notifyIconBellSlash || header.ExtraActionIcon != notifyIconBellSlash || !header.ExtraActionActive {
+	if header.Icon != 0 || header.ExtraActionIcon != notifyIconBellSlash || !header.ExtraActionActive {
 		t.Fatalf("DND header = %+v", header)
 	}
 	if header.ActionDisabled {
@@ -127,7 +127,7 @@ func TestNotifyCenterEmptyStates(t *testing.T) {
 	}
 
 	header, items = notifyCenterItems(nil, true, now)
-	if header.Icon != notifyIconBellSlash || !header.ExtraActionActive {
+	if header.Icon != 0 || header.ExtraActionIcon != notifyIconBellSlash || !header.ExtraActionActive {
 		t.Fatalf("empty DND header = %+v", header)
 	}
 	if len(items) != 2 || items[1].Label != "do not disturb is on" {

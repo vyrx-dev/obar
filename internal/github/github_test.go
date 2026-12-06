@@ -587,8 +587,11 @@ func TestOnlyMarkAllReadIsAWrite(t *testing.T) {
 	if err := client.MarkAllRead(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	if err := client.MarkThreadRead(context.Background(), "12345"); err != nil {
+		t.Fatal(err)
+	}
 
-	puts := 0
+	puts, patches := 0, 0
 	for _, args := range calls {
 		method := ""
 		for index, arg := range args {
@@ -608,12 +611,52 @@ func TestOnlyMarkAllReadIsAWrite(t *testing.T) {
 			if args[len(args)-1] != "notifications" {
 				t.Fatalf("PUT endpoint = %q, want notifications", args[len(args)-1])
 			}
+		case "PATCH":
+			patches++
+			if args[len(args)-1] != "notifications/threads/12345" {
+				t.Fatalf("PATCH endpoint = %q, want notifications/threads/12345", args[len(args)-1])
+			}
 		default:
 			t.Fatalf("unexpected method in %v", args)
 		}
 	}
 	if puts != 1 {
 		t.Fatalf("PUT calls = %d, want exactly the mark-all-read", puts)
+	}
+	if patches != 1 {
+		t.Fatalf("PATCH calls = %d, want exactly the per-thread read", patches)
+	}
+}
+
+func TestMarkThreadReadSendsOnePatch(t *testing.T) {
+	var seen []string
+	client := newWithRunner(func(_ context.Context, args ...string) ([]byte, error) {
+		seen = append(seen, args...)
+		return response(205, nil, nil), nil
+	})
+	if err := client.MarkThreadRead(context.Background(), "12345"); err != nil {
+		t.Fatalf("MarkThreadRead() = %v", err)
+	}
+	if got := strings.Join(seen, " "); got != "api -i --method PATCH notifications/threads/12345" {
+		t.Fatalf("args = %q", got)
+	}
+}
+
+func TestMarkThreadReadRejectsInvalidID(t *testing.T) {
+	called := false
+	client := newWithRunner(func(_ context.Context, _ ...string) ([]byte, error) {
+		called = true
+		return response(205, nil, nil), nil
+	})
+	for _, id := range []string{"", "abc", "../notifications", "12/34"} {
+		err := client.MarkThreadRead(context.Background(), id)
+		var failure Failure
+		if !errors.As(err, &failure) || failure.Kind != KindDecode {
+			t.Fatalf("MarkThreadRead(%q) = %#v, want KindDecode", id, err)
+		}
+	}
+	if called {
+		t.Fatal("an invalid thread id reached the gh runner")
 	}
 }
 
@@ -731,5 +774,11 @@ func TestNotificationsDropReadThreads(t *testing.T) {
 		if thread.ID == "105" || !thread.Unread {
 			t.Fatalf("read thread leaked into the card: %+v", thread)
 		}
+		if thread.SubjectType == "" {
+			t.Fatalf("thread %s has no subject type", thread.ID)
+		}
+	}
+	if threads[0].SubjectType != "PullRequest" {
+		t.Fatalf("first subject type = %q, want PullRequest", threads[0].SubjectType)
 	}
 }

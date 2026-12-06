@@ -1,7 +1,8 @@
 // Package github is a client for the optional GitHub CLI. It runs `gh api`
 // through exec.CommandContext, parses only the fields the bar draws and never
-// reads, passes or logs a token. All reads are GETs; the only write is the
-// explicit MarkAllRead PUT. The token stays inside gh's own credential store.
+// reads, passes or logs a token. All reads are GETs; the only writes are the
+// explicit MarkAllRead PUT and the per-thread MarkThreadRead PATCH. The token
+// stays inside gh's own credential store.
 package github
 
 import (
@@ -266,12 +267,24 @@ func getArgs(endpoint string) []string {
 	return []string{"api", "-i", "--method", "GET", endpoint}
 }
 
-// MarkAllRead marks every notification read with one PUT. It is the only
-// write this package performs and runs only from the card's explicit tick
-// button.
+// MarkAllRead marks every notification read with one PUT. It runs only from the
+// card's explicit tick button.
 func (c *Client) MarkAllRead(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, notificationsTimeout)
 	defer cancel()
 	_, err := c.call(ctx, notificationsTimeout, "api", "-i", "--method", "PUT", "notifications")
+	return err
+}
+
+// MarkThreadRead marks one notification thread read with a PATCH. The thread id
+// is validated as a numeric segment before any gh call, so a crafted row id can
+// never steer the request to another endpoint.
+func (c *Client) MarkThreadRead(ctx context.Context, threadID string) error {
+	if !numericSegment(threadID) {
+		return Failure{Kind: KindDecode}
+	}
+	ctx, cancel := context.WithTimeout(ctx, notificationsTimeout)
+	defer cancel()
+	_, err := c.call(ctx, notificationsTimeout, "api", "-i", "--method", "PATCH", "notifications/threads/"+threadID)
 	return err
 }

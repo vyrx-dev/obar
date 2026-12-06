@@ -415,11 +415,11 @@ func TestWallpaperDrawsSelectionBorderAndDimsSides(t *testing.T) {
 	sideLeft := card.x + wallpaperSlotLeft(m.cardWidth, -1)
 	sideTop := contentTop + wallpaperSlotTop(-1)
 	sideRed := redAt(canvas, sideLeft+20, sideTop+20)
-	if sideRed >= theme.MenuPanelBackground.R {
-		t.Fatalf("side preview red = %#x, want a dimmed placeholder below %#x", sideRed, theme.MenuPanelBackground.R)
+	if sideRed >= theme.MenuArtPlaceholder.R {
+		t.Fatalf("side preview red = %#x, want a dimmed placeholder below %#x", sideRed, theme.MenuArtPlaceholder.R)
 	}
-	if got := redAt(canvas, centreLeft+20, contentTop+20); got != theme.MenuPanelBackground.R {
-		t.Fatalf("centre placeholder red = %#x, want %#x", got, theme.MenuPanelBackground.R)
+	if got := redAt(canvas, centreLeft+20, contentTop+20); got != theme.MenuArtPlaceholder.R {
+		t.Fatalf("centre placeholder red = %#x, want the opaque media placeholder %#x", got, theme.MenuArtPlaceholder.R)
 	}
 	// The bar-attached edge keeps the 10 px band with no border line.
 	if got := redAt(canvas, card.x+card.w/2, card.y+card.h-1); got != theme.MenuBackground.R {

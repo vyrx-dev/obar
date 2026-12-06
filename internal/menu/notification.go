@@ -41,10 +41,10 @@ func (m *Menu) drawNotificationRow(canvas *render.Canvas, item Item, hovered, de
 	boxY := top + boxGapY
 	boxW := card.w - 2*boxInset
 	boxH := rowHeight - 2*boxGapY
-	radius := theme.MenuPanelRadius * scale
+	radius := theme.NotifyHistoryCardRadiusValue() * scale
 	background := theme.MenuBoxFill
 	if hovered {
-		background = theme.MenuHoverBackground
+		background = theme.MenuBoxHoverFill
 	}
 	canvas.FillAndStrokeRoundRect(boxX, boxY, boxW, boxH,
 		radius, radius, radius, radius, theme.MenuBorderWidth*scale,
@@ -142,7 +142,7 @@ func drawNotificationClose(canvas *render.Canvas, faces *render.FaceSet, left, t
 	colour := theme.MenuDimForeground
 	switch {
 	case hovered:
-		canvas.FillRoundRect(left, top, size, size, 4*scale,
+		canvas.FillRoundRect(left, top, size, size, theme.MenuButtonRadiusValue()*scale,
 			withContent(theme.MenuSelectedBackground))
 		colour = theme.NotifyUrgencyCritical
 	case cardHovered:

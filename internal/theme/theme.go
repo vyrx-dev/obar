@@ -46,11 +46,17 @@ const (
 	// profile list.
 	BatteryMenuWidth int32 = 248
 	MenuRowHeight    int32 = 28
-	// Subtle intentional rounding: only the card's free screen-facing corners
-	// round (the bar-side edge stays square and attached). Inner panels, boxes
-	// and the cover art take a smaller radius so a card reads as one surface.
-	MenuCardRadius  int32 = 8
-	MenuPanelRadius int32 = 6
+	// Bar-attached menus are crisp architectural rectangles: the card, its inner
+	// frosted-glass panels and the notification center's history cards all keep
+	// sharp 0 px corners by default so they read as hard architectural planes
+	// under the bar. Floating notification popups and the OSD keep their own 8 px
+	// rounded radii. An explicit settings.borderRadius in layout.json overrides
+	// every menu radius through the *Value getters below.
+	MenuCardRadius  int32 = 0
+	MenuPanelRadius int32 = 0
+	// BorderRadiusMax clamps settings.borderRadius so a menu can never round
+	// past a soft 16 px pill.
+	BorderRadiusMax int32 = 16
 	// Every 6 px track (volume, media seek, AI meter) uses a full-pill end.
 	MenuTrackRadius int32 = 3
 	// The header and title-row switch: a 36x20 capsule with a 14 px knob inset
@@ -94,14 +100,30 @@ const (
 	AIMenuWidth     int32 = 460
 	AIMenuMaxHeight int32 = 640
 	// The GitHub card is a three-section list in the same right-chain slot, so
-	// it keeps the Wi-Fi/Bluetooth width and cap.
+	// it keeps the Wi-Fi/Bluetooth width. 396 px fits the 38 px tab header, a
+	// 6 px top spacer, five 68 px notification cards and the 10 px bar inset
+	// without clipping the fifth card (1 + 38 + 6 + 5*68 + 10 = 395).
 	GitHubMenuWidth     int32 = 460
-	GitHubMenuMaxHeight int32 = 372
-	// The GitHub card's pinned tab header and premium feed rows.
+	GitHubMenuMaxHeight int32 = 396
+	// The GitHub card's pinned tab header and premium feed rows. The 68 px
+	// notification row holds a 62 px frosted card with a 3 px top/bottom breath
+	// and three clean text lines; the 60 px activity row holds a 54 px card for
+	// its two lines.
 	GitHubTabHeight             int32 = 38
-	GitHubFeedRowHeight         int32 = 60
+	GitHubFeedRowHeight         int32 = 68
+	GitHubActivityRowHeight     int32 = 60
 	GitHubAvatarSize            int32 = 28
+	GitHubActionSize            int32 = 22
 	GitHubNotificationRowHeight int32 = 60
+	// Verified CaskaydiaCove Nerd Font Octicons for the notification subject
+	// type drawn on each feed card's metadata line.
+	GitHubPRGlyph         rune = '\U0000F407'
+	GitHubIssueGlyph      rune = '\U0000F41B'
+	GitHubReleaseGlyph    rune = '\U0000F412'
+	GitHubDiscussionGlyph rune = '\U0000F442'
+	GitHubCommitGlyph     rune = '\U0000F417'
+	GitHubWorkflowGlyph   rune = '\U0000F427'
+	GitHubSecurityGlyph   rune = '\U0000F49C'
 	// The Phase 13 layout editor is a three-column panel: 460 px wide, a 12 px
 	// column inset and two 8 px gaps leave three equal 140 px columns. A quiet
 	// 20 px column-label band, a 6 px breath, a 1 px divider and 28 px rows.
@@ -271,19 +293,23 @@ const (
 	// 28 px image column only when the client sends one. They slide 10 px from
 	// the screen edge and keep that headroom in the strip, so motion never
 	// resizes a buffer.
-	NotifyMinWidth       int32 = 200
-	NotifyMaxWidth       int32 = 340
-	NotifyCornerRadius   int32 = 8
-	NotifyEdgeInset      int32 = 16
-	NotifyGap            int32 = 10
-	NotifyMaxVisible     int   = 4
-	NotifyMaxTotal       int   = 20
-	NotifyHistoryLimit   int   = 30
-	NotifyOverflowHeight int32 = 28
-	NotifyOverflowGap    int32 = 6
-	NotifyPadding        int32 = 14
-	NotifyImageSize      int32 = 28
-	NotifyImageGap       int32 = 10
+	NotifyMinWidth int32 = 200
+	NotifyMaxWidth int32 = 340
+	// Floating notification popups keep soft 8 px rounded corners by default;
+	// the Notification Center's inset history cards stay crisp 0 px like the
+	// menus. settings.borderRadius overrides both through the *Value getters.
+	NotifyCornerRadius      int32 = 8
+	NotifyHistoryCardRadius int32 = 0
+	NotifyEdgeInset         int32 = 16
+	NotifyGap               int32 = 10
+	NotifyMaxVisible        int   = 4
+	NotifyMaxTotal          int   = 20
+	NotifyHistoryLimit      int   = 30
+	NotifyOverflowHeight    int32 = 28
+	NotifyOverflowGap       int32 = 6
+	NotifyPadding           int32 = 14
+	NotifyImageSize         int32 = 28
+	NotifyImageGap          int32 = 10
 	// Notification images and app icons are decoded once at 40 px per 1x of the
 	// largest live output scale, then drawn at 28 px logical.
 	NotifyImageBaseSize int32 = 40
@@ -336,7 +362,97 @@ const (
 // inherits the new value with no extra wiring.
 var SurfaceOpacity atomic.Uint32
 
-func init() { SurfaceOpacity.Store(uint32(SurfaceOpacityOpaque)) }
+// borderRadiusOverride is the runtime settings.borderRadius value; -1 means
+// "use the defaults" (0 px for menus, panels and history cards, 8 px for
+// floating notification popups and the OSD).
+var borderRadiusOverride atomic.Int32
+
+func init() {
+	SurfaceOpacity.Store(uint32(SurfaceOpacityOpaque))
+	borderRadiusOverride.Store(-1)
+}
+
+// SetBorderRadius stores the runtime settings.borderRadius override. A negative
+// value resets to the defaults; a value above BorderRadiusMax is clamped.
+func SetBorderRadius(radius int32) {
+	if radius < 0 {
+		borderRadiusOverride.Store(-1)
+		return
+	}
+	if radius > BorderRadiusMax {
+		radius = BorderRadiusMax
+	}
+	borderRadiusOverride.Store(radius)
+}
+
+// BorderRadiusOverride reports the active override and whether one is set.
+func BorderRadiusOverride() (int32, bool) {
+	value := borderRadiusOverride.Load()
+	if value >= 0 {
+		return value, true
+	}
+	return 0, false
+}
+
+// MenuCardRadiusValue is the outer menu card radius at paint time.
+func MenuCardRadiusValue() int32 {
+	if value := borderRadiusOverride.Load(); value >= 0 {
+		return value
+	}
+	return MenuCardRadius
+}
+
+// MenuPanelRadiusValue is the inner panel and card radius at paint time. An
+// explicit radius keeps the outer card one step rounder than the cards and
+// panels inside it, so borderRadius: 8 yields 8 px cards with 6 px inner
+// panels, borderRadius: 4 yields 4 px / 2 px and 0 stays sharp everywhere.
+func MenuPanelRadiusValue() int32 {
+	value := borderRadiusOverride.Load()
+	if value < 0 {
+		return MenuPanelRadius
+	}
+	switch {
+	case value == 0:
+		return 0
+	case value <= 2:
+		return value
+	default:
+		return value - 2
+	}
+}
+
+// NotifyHistoryCardRadiusValue is the Notification Center card radius: it
+// follows the inner menu panel radius.
+func NotifyHistoryCardRadiusValue() int32 {
+	return MenuPanelRadiusValue()
+}
+
+// NotifyCornerRadiusValue is the floating notification popup radius at paint
+// time.
+func NotifyCornerRadiusValue() int32 {
+	if value := borderRadiusOverride.Load(); value >= 0 {
+		return value
+	}
+	return NotifyCornerRadius
+}
+
+// OSDCapsuleRadiusValue is the OSD capsule radius at paint time.
+func OSDCapsuleRadiusValue() int32 {
+	if value := borderRadiusOverride.Load(); value >= 0 {
+		return value
+	}
+	return OSDCapsuleRadius
+}
+
+// MenuButtonRadiusValue is the small hover and active pill radius inside a
+// menu: sharp by default, softly rounded up to 4 px when borderRadius is set.
+func MenuButtonRadiusValue() int32 {
+	value := MenuPanelRadiusValue()
+	if value > 4 {
+		return 4
+	}
+	return value
+}
 
 // WithSurfaceOpacity scales a base fill's alpha by the global surface opacity.
 // It is applied only to the bar, card and OSD base fills, never to text,
@@ -354,7 +470,10 @@ var (
 	WarningForeground = color.RGBA{R: 0xcc, G: 0xa8, B: 0x6e, A: 0xff}
 	ActiveGreen       = color.RGBA{R: 0x7d, G: 0xa6, B: 0x80, A: 0xff}
 
-	BarBackground             = color.RGBA{R: 0x14, G: 0x15, B: 0x18, A: 0xff}
+	// The bar surface and every neutral token are pure neutral obsidian / graphite:
+	// R, G and B stay equal so no cool-blue cast leaks into the chrome. The
+	// workspace states below keep their own cool-tinted semantic tones.
+	BarBackground             = color.RGBA{R: 0x14, G: 0x14, B: 0x14, A: 0xff}
 	WorkspaceActiveBackground = color.RGBA{R: 0x2e, G: 0x32, B: 0x3d, A: 0xff}
 	WorkspaceActiveForeground = color.RGBA{R: 0xe8, G: 0xea, B: 0xf0, A: 0xff}
 	// An active workspace on an unfocused monitor stays visible as a quieter
@@ -363,28 +482,28 @@ var (
 	WorkspaceUnfocusedForeground = color.RGBA{R: 0xa6, G: 0xac, B: 0xba, A: 0xff}
 	WorkspaceInactiveForeground  = color.RGBA{R: 0x60, G: 0x65, B: 0x73, A: 0xff}
 	WorkspaceUrgentForeground    = DangerForeground
-	ClockForeground              = color.RGBA{R: 0xe0, G: 0xe2, B: 0xe8, A: 0xff}
-	BatteryForeground            = color.RGBA{R: 0xe0, G: 0xe2, B: 0xe8, A: 0xff}
-	BatteryChargingForeground    = color.RGBA{R: 0x89, G: 0xab, B: 0xc2, A: 0xff}
+	ClockForeground              = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
+	BatteryForeground            = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
+	BatteryChargingForeground    = ActiveGreen
 	// A battery at or below 10 % takes the same danger red as the CPU. The
 	// alert wins over the charging colour so a very low battery still reads as
 	// critical while plugged in.
 	BatteryCriticalForeground = DangerForeground
-	VolumeForeground          = color.RGBA{R: 0xe0, G: 0xe2, B: 0xe8, A: 0xff}
+	VolumeForeground          = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
 	// A powered-off Bluetooth adapter keeps a dim glyph, never the danger red.
-	BluetoothOffForeground = color.RGBA{R: 0x60, G: 0x65, B: 0x73, A: 0xff}
+	BluetoothOffForeground = color.RGBA{R: 0x66, G: 0x66, B: 0x66, A: 0xff}
 	// A GitHub count of zero dims the glyph and value without hiding the slot.
-	GitHubZeroForeground = color.RGBA{R: 0x60, G: 0x65, B: 0x73, A: 0xff}
+	GitHubZeroForeground = color.RGBA{R: 0x66, G: 0x66, B: 0x66, A: 0xff}
 	// GitHubFollowGlyph and GitHubStarGlyph are Font Awesome's user-plus and
 	// star, verified in CaskaydiaCove 3.5.0 for the activity rows.
 	GitHubFollowGlyph rune = '\U0000F234'
 	GitHubStarGlyph   rune = '\U0000F005'
-	ModuleForeground       = color.RGBA{R: 0xe0, G: 0xe2, B: 0xe8, A: 0xff}
+	ModuleForeground       = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
 	// Every danger tone shares the readable danger red.
 	NetworkDisconnectedForeground = DangerForeground
 	CPUCriticalForeground         = DangerForeground
 	RecordingForeground           = DangerForeground
-	NixUpdateForeground           = color.RGBA{R: 0xe0, G: 0xe2, B: 0xe8, A: 0xff}
+	NixUpdateForeground           = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
 	NixUpdateWarningForeground    = WarningForeground
 	NixUpdateCriticalForeground   = DangerForeground
 	// The AI module reuses the nix warning tone rather than introducing a new
@@ -393,28 +512,31 @@ var (
 	// The AI bar's critical red is the shared readable danger tone. Its value
 	// stays the normal foreground, so only the glyph takes this tone.
 	AIUsageCriticalForeground = DangerForeground
-	// Phase 10 menu card palette. A cohesive cool-charcoal family. The card
-	// base is the bar's own surface so an open menu reads as one native
-	// surface with the bar.
-	MenuBackground = color.RGBA{R: 0x14, G: 0x15, B: 0x18, A: 0xff}
+	// Phase 10 menu card palette. A pure neutral obsidian / graphite family:
+	// every token keeps R == G == B so the chrome never picks up a blue cast.
+	// The card base is the bar's own surface so an open menu reads as one
+	// native plane with the bar.
+	MenuBackground = color.RGBA{R: 0x14, G: 0x14, B: 0x14, A: 0xff}
 	// The focused password prompt is a compact sub-card; a slightly raised
 	// tone keeps it readable as its own card while every list stays on the
 	// bar surface.
-	MenuPromptBackground = color.RGBA{R: 0x19, G: 0x1b, B: 0x20, A: 0xff}
-	// Inner panels, boxes and the AI account surface: a raised tone with a
-	// hairline frame.
-	MenuPanelBackground     = color.RGBA{R: 0x1c, G: 0x1e, B: 0x24, A: 0xff}
-	MenuDivider             = color.RGBA{R: 0x2a, G: 0x2d, B: 0x36, A: 0xff}
-	MenuSelectedBackground  = color.RGBA{R: 0x2e, G: 0x32, B: 0x3d, A: 0xff}
-	MenuForeground          = color.RGBA{R: 0xe0, G: 0xe2, B: 0xe8, A: 0xff}
-	MenuSecondaryForeground = color.RGBA{R: 0x8e, G: 0x93, B: 0xa0, A: 0xff}
+	MenuPromptBackground = color.RGBA{R: 0x1a, G: 0x1a, B: 0x1a, A: 0xff}
+	// Inner panels and boxes are a translucent frosted-glass white wash, not
+	// dead opaque slabs: the compositor's wallpaper blur stays visible through
+	// them in 0.85 translucent mode, and they still lift a step to #1e1e1e
+	// over the opaque card surface. The 1 px hairline frames them.
+	MenuPanelBackground     = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0b}
+	MenuDivider             = color.RGBA{R: 0x2a, G: 0x2a, B: 0x2a, A: 0xff}
+	MenuSelectedBackground  = color.RGBA{R: 0x2b, G: 0x2b, B: 0x2b, A: 0xff}
+	MenuForeground          = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
+	MenuSecondaryForeground = color.RGBA{R: 0x94, G: 0x94, B: 0x94, A: 0xff}
 	// MenuReadForeground is a read feed title: quieter than unread but still
 	// legible on the card surface.
-	MenuReadForeground = color.RGBA{R: 0xa3, G: 0xa8, B: 0xb5, A: 0xff}
+	MenuReadForeground = color.RGBA{R: 0xa8, G: 0xa8, B: 0xa8, A: 0xff}
 	// MenuDimForeground keeps a disabled row readable but clearly inactive.
-	MenuDimForeground = color.RGBA{R: 0x60, G: 0x65, B: 0x73, A: 0xff}
+	MenuDimForeground = color.RGBA{R: 0x66, G: 0x66, B: 0x66, A: 0xff}
 	// LayoutCheckboxBorder outlines the Phase 13 editor's 12 px checkbox mark.
-	LayoutCheckboxBorder = color.RGBA{R: 0x55, G: 0x5a, B: 0x66, A: 0xff}
+	LayoutCheckboxBorder = color.RGBA{R: 0x59, G: 0x59, B: 0x59, A: 0xff}
 	// Menu error and critical rows share the bar's readable danger tone.
 	MenuCriticalForeground = DangerForeground
 	// The AI meter's critical text is that same readable tone; only the fill
@@ -425,40 +547,43 @@ var (
 	// while the reset line stays quiet.
 	MenuMeterWarningText = WarningForeground
 	MenuMeterWarningFill = WarningForeground
-	// MenuBoxFill is the AI account box's inner surface, the same tone as the
-	// volume card's boxes; the default menu box stays transparent.
-	MenuBoxFill = color.RGBA{R: 0x1c, G: 0x1e, B: 0x24, A: 0xff}
+	// MenuBoxFill is the AI account box's inner surface, the same translucent
+	// frosted-glass wash as the volume card's boxes; the default menu box stays
+	// transparent. MenuBoxHoverFill is its slightly brighter hovered wash, used
+	// by the inset notification cards so a hovered card stays frosted glass too.
+	MenuBoxFill      = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0b}
+	MenuBoxHoverFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x16}
 	// StatusActiveGreen is the quiet sage-green dot on the active AI account.
 	StatusActiveGreen   = ActiveGreen
-	MenuScrollThumb     = color.RGBA{R: 0x55, G: 0x5a, B: 0x66, A: 0xff}
-	MenuHoverBackground = color.RGBA{R: 0x24, G: 0x27, B: 0x30, A: 0xff}
+	MenuScrollThumb     = color.RGBA{R: 0x59, G: 0x59, B: 0x59, A: 0xff}
+	MenuHoverBackground = color.RGBA{R: 0x22, G: 0x22, B: 0x22, A: 0xff}
 	// Quiet hover brightens the text of an interactive audio row instead of
 	// filling it.
-	MenuHoverForeground = color.RGBA{R: 0xf2, G: 0xf4, B: 0xf8, A: 0xff}
+	MenuHoverForeground = color.RGBA{R: 0xf5, G: 0xf5, B: 0xf5, A: 0xff}
 	// The media cover placeholder is a neutral dark block, never a coloured
 	// random square.
-	MenuArtPlaceholder = color.RGBA{R: 0x22, G: 0x25, B: 0x2d, A: 0xff}
-	MenuArtGlyph       = color.RGBA{R: 0x55, G: 0x5a, B: 0x66, A: 0xff}
+	MenuArtPlaceholder = color.RGBA{R: 0x20, G: 0x20, B: 0x20, A: 0xff}
+	MenuArtGlyph       = color.RGBA{R: 0x59, G: 0x59, B: 0x59, A: 0xff}
 	// A pressed transport glyph reads a step dimmer than the primary text
 	// without reusing that token.
-	MenuPressForeground = color.RGBA{R: 0xa3, G: 0xa8, B: 0xb5, A: 0xff}
+	MenuPressForeground = color.RGBA{R: 0xa8, G: 0xa8, B: 0xa8, A: 0xff}
 
-	MediaForeground = color.RGBA{R: 0xe0, G: 0xe2, B: 0xe8, A: 0xff}
+	MediaForeground = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
 	// Paused media is the playing colour at the owner's 0.4 CSS opacity, not a
 	// separate solid token. Over the card surface it composites to a dim gray.
-	MediaPausedForeground = color.RGBA{R: 0xe0, G: 0xe2, B: 0xe8, A: 0x66}
+	MediaPausedForeground = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0x66}
 
 	// A tray item with no usable image gets a dim block instead of an empty
 	// hole in the right chain.
-	TrayPlaceholderForeground = color.RGBA{R: 0x55, G: 0x5a, B: 0x66, A: 0xff}
+	TrayPlaceholderForeground = color.RGBA{R: 0x59, G: 0x59, B: 0x59, A: 0xff}
 
 	// The OSD capsule base alpha follows the global surface opacity. The track
 	// reuses the selected-row tone and the fill the bar's primary text tone; a
 	// muted volume keeps the level at 0.4 alpha.
-	OSDCapsuleBackground = color.RGBA{R: 0x14, G: 0x15, B: 0x18, A: 0xff}
-	OSDTrackBackground   = color.RGBA{R: 0x2e, G: 0x32, B: 0x3d, A: 0xff}
-	OSDForeground        = color.RGBA{R: 0xe0, G: 0xe2, B: 0xe8, A: 0xff}
-	OSDForegroundMuted   = color.RGBA{R: 0xe0, G: 0xe2, B: 0xe8, A: 0x66}
+	OSDCapsuleBackground = color.RGBA{R: 0x14, G: 0x14, B: 0x14, A: 0xff}
+	OSDTrackBackground   = color.RGBA{R: 0x2b, G: 0x2b, B: 0x2b, A: 0xff}
+	OSDForeground        = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
+	OSDForegroundMuted   = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0x66}
 
 	// Only a critical notification gets a 2 px danger accent; low and normal
 	// have no accent. The body line uses the read-tone gray.
@@ -467,5 +592,5 @@ var (
 
 	// WallpaperDimOverlay fades a side preview towards the card surface without
 	// copying the image, so the carousel keeps its 0.65 opacity rhythm.
-	WallpaperDimOverlay = color.RGBA{R: 0x14, G: 0x15, B: 0x18, A: 0x73}
+	WallpaperDimOverlay = color.RGBA{R: 0x14, G: 0x14, B: 0x14, A: 0x73}
 )
