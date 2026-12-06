@@ -3,10 +3,14 @@ package system
 import (
 	"bufio"
 	"io"
+	"io/fs"
 	"math/bits"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -376,4 +380,174 @@ func unescapeMountPath(path string) string {
 		i += 3
 	}
 	return builder.String()
+}
+
+// DiskFolder is one of the owner's home folders and the disk space its tree
+// actually occupies. A folder scan is slow by nature, so the disk card caches
+// these rows and never walks while it is closed.
+type DiskFolder struct {
+	Name  string
+	Path  string
+	Bytes uint64
+}
+
+// diskHomeFolderNames is the fixed set the card asks about. Downloads leads
+// the candidate list because it is usually the largest; the result order comes
+// from the measured sizes, not from this list.
+var diskHomeFolderNames = []string{
+	"Downloads",
+	"Desktop",
+	"Music",
+	"Pictures",
+	"Videos",
+	"Documents",
+}
+
+// diskFolderEntryBudget bounds one whole readHomeFolders call, so a
+// pathological tree can never keep the probe spinning.
+const diskFolderEntryBudget = 200000
+
+// ReadHomeFolders measures the largest home folders, largest first. The walk
+// stays on the root filesystem and bails out at timeout, so a mounted network
+// share or a runaway tree can never hang the bar. A missing or empty folder is
+// omitted rather than drawn as a zero row.
+func ReadHomeFolders(home string, limit int, timeout time.Duration) []DiskFolder {
+	return readHomeFolders(home, limit, timeout, diskFolderEntryBudget)
+}
+
+// readHomeFolders is the testable core: budget is the remaining entry count.
+func readHomeFolders(home string, limit int, timeout time.Duration, budget int) []DiskFolder {
+	if home == "" || budget <= 0 {
+		return nil
+	}
+	var deadline time.Time
+	if timeout > 0 {
+		deadline = time.Now().Add(timeout)
+	}
+	folders := make([]DiskFolder, 0, len(diskHomeFolderNames))
+	for _, name := range diskHomeFolderNames {
+		if diskScanExpired(deadline) || budget <= 0 {
+			break
+		}
+		path := filepath.Join(home, name)
+		// Lstat keeps a symlinked root out of the scan: following it could
+		// leave the home filesystem or loop, and the card is only a summary.
+		info, err := os.Lstat(path)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			continue
+		}
+		bytes := diskFolderBytes(path, uint64(stat.Dev), deadline, &budget)
+		if bytes == 0 {
+			continue
+		}
+		folders = append(folders, DiskFolder{Name: name, Path: path, Bytes: bytes})
+	}
+	sortDiskFolders(folders)
+	if limit > 0 && len(folders) > limit {
+		folders = folders[:limit]
+	}
+	if len(folders) == 0 {
+		return nil
+	}
+	return folders
+}
+
+// diskFileKey identifies one inode so a hardlinked file is counted once.
+type diskFileKey struct {
+	dev uint64
+	ino uint64
+}
+
+// diskFolderBytes sums the allocated blocks of one folder tree. It never
+// crosses to another device, never follows a symlink, and stops at the shared
+// deadline or entry budget.
+func diskFolderBytes(root string, dev uint64, deadline time.Time, budget *int) uint64 {
+	var total uint64
+	var seen map[diskFileKey]struct{}
+	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if diskScanExpired(deadline) || *budget <= 0 {
+			return fs.SkipAll
+		}
+		*budget--
+		if walkErr != nil {
+			if entry != nil && entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return nil
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return nil
+		}
+		if uint64(stat.Dev) != dev {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		if stat.Nlink > 1 {
+			key := diskFileKey{dev: uint64(stat.Dev), ino: uint64(stat.Ino)}
+			if seen == nil {
+				seen = make(map[diskFileKey]struct{})
+			}
+			if _, duplicate := seen[key]; duplicate {
+				return nil
+			}
+			seen[key] = struct{}{}
+		}
+		var bytes uint64
+		if stat.Blocks > 0 {
+			value, ok := diskByteCount(uint64(stat.Blocks), 512)
+			if !ok {
+				return nil
+			}
+			bytes = value
+		} else if info.Size() > 0 {
+			bytes = uint64(info.Size())
+		}
+		total = diskSaturatingAdd(total, bytes)
+		return nil
+	})
+	return total
+}
+
+// diskScanExpired reports whether the shared scan deadline has passed. A zero
+// deadline means the caller asked for no limit.
+func diskScanExpired(deadline time.Time) bool {
+	return !deadline.IsZero() && !time.Now().Before(deadline)
+}
+
+// diskSaturatingAdd never wraps: an absurd total pins at the uint64 maximum
+// instead of looking small.
+func diskSaturatingAdd(total, add uint64) uint64 {
+	sum, carry := bits.Add64(total, add, 0)
+	if carry != 0 {
+		return ^uint64(0)
+	}
+	return sum
+}
+
+// sortDiskFolders orders by measured size, largest first, with the folder name
+// breaking ties.
+func sortDiskFolders(folders []DiskFolder) {
+	sort.Slice(folders, func(i, j int) bool {
+		if folders[i].Bytes != folders[j].Bytes {
+			return folders[i].Bytes > folders[j].Bytes
+		}
+		return folders[i].Name < folders[j].Name
+	})
 }

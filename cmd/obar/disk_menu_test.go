@@ -1,193 +1,214 @@
 package main
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/system"
-	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-func diskMeterRows(items []menu.Item) []menu.Item {
-	rows := make([]menu.Item, 0, len(items))
+func diskTestRoot() system.DiskMount {
+	return system.DiskMount{
+		Mount:      "/",
+		TotalBytes: 459 << 30,
+		UsedBytes:  279 << 30,
+		AvailBytes: 176 << 30,
+		Percent:    60,
+	}
+}
+
+func diskRowByLabel(t *testing.T, items []menu.Item, label string) menu.Item {
+	t.Helper()
 	for _, item := range items {
-		if item.Meter {
-			rows = append(rows, item)
+		if item.Label == label {
+			return item
 		}
 	}
-	return rows
+	t.Fatalf("no row labelled %q in %+v", label, items)
+	return menu.Item{}
 }
 
-func TestDiskMenuHeaderAndEmptyState(t *testing.T) {
-	header, items := diskMenuItems(nil)
-	if header.Title != "disk" || header.Icon != diskMenuIcon {
-		t.Fatalf("header = %+v, want the disk title and glyph", header)
-	}
-	if len(items) != 1 {
-		t.Fatalf("empty items = %+v, want one quiet row", items)
-	}
-	row := items[0]
-	if row.Label != "no storage mounts" || !row.Static || !row.Disabled || row.Height != 28 {
-		t.Fatalf("empty row = %+v, want a quiet 28 px status line", row)
-	}
-	if row.Meter || row.Box {
-		t.Fatalf("empty row = %+v, want no meter or box chrome", row)
+func assertNoDiskBoxesOrMeters(t *testing.T, items []menu.Item) {
+	t.Helper()
+	for _, item := range items {
+		if item.Box || item.BoxStart || item.BoxEnd {
+			t.Fatalf("row %+v still draws box chrome", item)
+		}
+		if item.Meter {
+			t.Fatalf("row %+v still draws a meter", item)
+		}
 	}
 }
 
-func TestDiskMenuLoadingState(t *testing.T) {
-	header, items := diskMenuLoadingItems()
-	if header.Title != "disk" || header.Icon != diskMenuIcon {
-		t.Fatalf("header = %+v, want the disk title and glyph", header)
-	}
-	if len(items) != 1 {
-		t.Fatalf("loading items = %+v, want one quiet row", items)
-	}
-	row := items[0]
-	if row.Label != "reading disks…" || !row.Static || !row.Disabled || row.Height != 28 {
-		t.Fatalf("loading row = %+v, want a quiet 28 px status line", row)
-	}
-}
-
-func TestDiskMenuMeterRows(t *testing.T) {
+func TestDiskMenuRootSummaryIsCalmAndUnboxed(t *testing.T) {
 	mounts := []system.DiskMount{
-		{
-			Mount:      "/",
-			TotalBytes: 465 << 30,
-			UsedBytes:  204 << 30,
-			AvailBytes: 261 << 30,
-			Percent:    50,
-		},
-		{
-			Mount:      "/boot",
-			TotalBytes: 512 << 20,
-			UsedBytes:  400 << 20,
-			AvailBytes: 112 << 20,
-			Percent:    80,
-			Warning:    true,
-		},
-		{
-			Mount:      "/run/media/vyrx/Ext SSD",
-			TotalBytes: 2 << 40,
-			UsedBytes:  3 << 39,
-			AvailBytes: 1 << 40,
-			Percent:    75,
-			Critical:   true,
-		},
+		diskTestRoot(),
+		{Mount: "/boot", AvailBytes: 900 << 20, Percent: 4},
 	}
-	header, items := diskMenuItems(mounts)
-	if header.Title != "disk" || header.Icon != diskMenuIcon {
-		t.Fatalf("header = %+v, want the disk title and glyph", header)
+	header, items := diskMenuItems(mounts, nil, false)
+	if header.Title != "" || header.Icon != 0 {
+		t.Fatalf("header = %+v, want the calm empty battery-style header", header)
 	}
-	rows := diskMeterRows(items)
-	if len(rows) != len(mounts) {
-		t.Fatalf("meter rows = %+v, want %d", rows, len(mounts))
-	}
+	assertNoDiskBoxesOrMeters(t, items)
 
-	root := rows[0]
-	if root.Label != "/" {
-		t.Errorf("root label = %q, want /", root.Label)
+	root := diskRowByLabel(t, items, "279G / 459G")
+	if !root.Static || !root.TightIcon || root.Height != 42 {
+		t.Fatalf("root row = %+v, want a 42 px static tight-icon summary", root)
 	}
-	if want := "204G / 465G · 261G free"; root.Detail != want {
-		t.Errorf("root detail = %q, want %q", root.Detail, want)
+	if root.Icon != diskMenuIcon {
+		t.Errorf("root icon = %q, want the disk glyph", root.Icon)
 	}
-	if root.Trailing != "50%" {
-		t.Errorf("root trailing = %q, want 50%%", root.Trailing)
+	if root.Detail != "176G free" {
+		t.Errorf("root detail = %q, want the free space", root.Detail)
 	}
-	if root.Level != 50 {
-		t.Errorf("root level = %d, want 50", root.Level)
-	}
-	if !root.Meter || !root.Static || !root.Box || !root.BoxStart || !root.BoxEnd {
-		t.Errorf("root row = %+v, want a static read-only boxed meter", root)
-	}
-	if root.Height != 50 {
-		t.Errorf("root height = %d, want 50", root.Height)
+	if root.Trailing != "60%" {
+		t.Errorf("root trailing = %q, want 60%%", root.Trailing)
 	}
 	if root.DetailWarning || root.DetailCritical {
 		t.Errorf("root flags = warning %v critical %v, want clean", root.DetailWarning, root.DetailCritical)
 	}
-
-	boot := rows[1]
-	if boot.Label != "/boot" {
-		t.Errorf("boot label = %q, want /boot", boot.Label)
-	}
-	if want := "400M / 512M · 112M free"; boot.Detail != want {
-		t.Errorf("boot detail = %q, want %q", boot.Detail, want)
-	}
-	if !boot.DetailWarning || boot.DetailCritical {
-		t.Errorf("boot flags = warning %v critical %v, want warning only", boot.DetailWarning, boot.DetailCritical)
-	}
-
-	removable := rows[2]
-	if removable.Label != "Ext SSD" {
-		t.Errorf("removable label = %q, want its basename", removable.Label)
-	}
-	if !removable.DetailCritical || removable.DetailWarning {
-		t.Errorf("removable flags = warning %v critical %v, want critical only",
-			removable.DetailWarning, removable.DetailCritical)
-	}
-	if want := "1.5T / 2T · 1T free"; removable.Detail != want {
-		t.Errorf("removable detail = %q, want %q", removable.Detail, want)
-	}
 }
 
-func TestDiskMenuSeparatesBoxesAndKeepsCardWithinCap(t *testing.T) {
-	mounts := make([]system.DiskMount, 0, diskMenuLimit)
-	for index := 0; index < diskMenuLimit; index++ {
-		mounts = append(mounts, system.DiskMount{
-			Mount:   "/",
-			Percent: index,
+func TestDiskMenuRootWarningsTintTheSummary(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		mount    system.DiskMount
+		label    string
+		warning  bool
+		critical bool
+	}{
+		{"warning", system.DiskMount{Mount: "/", TotalBytes: 100 << 30, UsedBytes: 88 << 30, AvailBytes: 12 << 30, Percent: 88, Warning: true}, "88G / 100G", true, false},
+		{"critical", system.DiskMount{Mount: "/", TotalBytes: 100 << 30, UsedBytes: 95 << 30, AvailBytes: 5 << 30, Percent: 95, Critical: true}, "95G / 100G", false, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, items := diskMenuItems([]system.DiskMount{test.mount}, nil, false)
+			row := diskRowByLabel(t, items, test.label)
+			if row.DetailWarning != test.warning || row.DetailCritical != test.critical {
+				t.Fatalf("flags = warning %v critical %v, want warning %v critical %v",
+					row.DetailWarning, row.DetailCritical, test.warning, test.critical)
+			}
 		})
 	}
-	_, items := diskMenuItems(mounts)
-	height := theme.MenuTitleHeight
+}
+
+func TestDiskMenuShowsBootOnlyWhenLow(t *testing.T) {
+	healthy := []system.DiskMount{
+		diskTestRoot(),
+		{Mount: "/boot", AvailBytes: 900 << 20, Percent: 4},
+	}
+	_, items := diskMenuItems(healthy, nil, false)
+	if hasDiskLabel(items, "/boot low") {
+		t.Fatalf("healthy /boot still has a warning row: %+v", items)
+	}
+
+	warning := []system.DiskMount{
+		diskTestRoot(),
+		{Mount: "/boot", AvailBytes: 120 << 20, Percent: 70, Warning: true},
+	}
+	_, items = diskMenuItems(warning, nil, false)
+	row := diskRowByLabel(t, items, "/boot low")
+	if row.Trailing != "120M free" || !row.DetailWarning || row.DetailCritical {
+		t.Fatalf("warning row = %+v, want an amber 120M free line", row)
+	}
+
+	critical := []system.DiskMount{
+		diskTestRoot(),
+		{Mount: "/boot", AvailBytes: 60 << 20, Percent: 90, Critical: true},
+	}
+	_, items = diskMenuItems(critical, nil, false)
+	row = diskRowByLabel(t, items, "/boot low")
+	if row.Trailing != "60M free" || !row.DetailCritical {
+		t.Fatalf("critical row = %+v, want a red 60M free line", row)
+	}
+}
+
+func hasDiskLabel(items []menu.Item, label string) bool {
 	for _, item := range items {
-		height += item.Height
-	}
-	if height > theme.DiskMenuMaxHeight {
-		t.Fatalf("card content %d px exceeds the %d px cap", height, theme.DiskMenuMaxHeight)
-	}
-	rows := diskMeterRows(items)
-	for index := 1; index < len(rows); index++ {
-		// Every box closes before the next one opens, so the gap spacer sits
-		// between two separate panes instead of inside one.
-		previous := indexOfMeter(items, rows[index-1])
-		current := indexOfMeter(items, rows[index])
-		if current-previous != 2 {
-			t.Fatalf("boxes %d and %d are %d rows apart, want one gap spacer",
-				index-1, index, current-previous)
+		if item.Label == label {
+			return true
 		}
-		if !items[current-1].Spacer || items[current-1].Box {
-			t.Fatalf("row between boxes = %+v, want an unboxed spacer", items[current-1])
+	}
+	return false
+}
+
+func TestDiskMenuFolderRows(t *testing.T) {
+	folders := []system.DiskFolder{
+		{Name: "Downloads", Bytes: 63 << 30},
+		{Name: "Desktop", Bytes: 29 << 30},
+		{Name: "Music", Bytes: 13 << 30},
+		{Name: "Pictures", Bytes: 2 << 30},
+		{Name: "Videos", Bytes: 617 << 20},
+	}
+	_, items := diskMenuItems([]system.DiskMount{diskTestRoot()}, folders, false)
+	assertNoDiskBoxesOrMeters(t, items)
+	if !hasDiskLabel(items, "folders") {
+		t.Fatalf("missing folders heading: %+v", items)
+	}
+	want := []string{"Downloads", "Desktop", "Music", "Pictures", "Videos"}
+	last := -1
+	for _, name := range want {
+		index := -1
+		for i, item := range items {
+			if item.Label == name {
+				index = i
+				break
+			}
 		}
+		if index < 0 {
+			t.Fatalf("missing folder row %q in %+v", name, items)
+		}
+		if index <= last {
+			t.Fatalf("folder %q is not below the previous row: %+v", name, items)
+		}
+		last = index
+	}
+	downloads := diskRowByLabel(t, items, "Downloads")
+	if downloads.Trailing != "63G" || downloads.Height != diskRowHeight || !downloads.Static {
+		t.Fatalf("Downloads row = %+v, want a clean 63G line", downloads)
 	}
 }
 
-func indexOfMeter(items []menu.Item, target menu.Item) int {
-	for index, item := range items {
-		if item.Meter && item.Label == target.Label && item.Level == target.Level {
-			return index
-		}
+func TestDiskMenuScanningState(t *testing.T) {
+	_, items := diskMenuItems([]system.DiskMount{diskTestRoot()}, nil, true)
+	assertNoDiskBoxesOrMeters(t, items)
+	if !hasDiskLabel(items, "folders") {
+		t.Fatalf("missing folders heading: %+v", items)
 	}
-	return -1
+	row := diskRowByLabel(t, items, "scanning…")
+	if !row.Static || !row.Disabled || row.Height != diskRowHeight {
+		t.Fatalf("scanning row = %+v, want a quiet 24 px line", row)
+	}
 }
 
-func TestDiskMountLabel(t *testing.T) {
-	tests := map[string]string{
-		"/":                       "/",
-		"/boot":                   "/boot",
-		"/run/media/vyrx/Ext SSD": "Ext SSD",
-		"/mnt/backup":             "backup",
-		"/mnt/backup/nested":      "nested",
-		"/var/lib/libvirt/images": "/var/lib/libvirt/images",
-		"/home":                   "/home",
+func TestDiskMenuHidesFolderSectionWhenEmpty(t *testing.T) {
+	_, items := diskMenuItems([]system.DiskMount{diskTestRoot()}, nil, false)
+	if hasDiskLabel(items, "folders") || hasDiskLabel(items, "scanning…") {
+		t.Fatalf("empty loaded folders still draw a section: %+v", items)
 	}
-	for mount, want := range tests {
-		if got := diskMountLabel(mount); got != want {
-			t.Errorf("diskMountLabel(%q) = %q, want %q", mount, got, want)
-		}
+}
+
+func TestDiskMenuEmptyState(t *testing.T) {
+	header, items := diskMenuItems(nil, nil, true)
+	if header.Title != "" || header.Icon != 0 {
+		t.Fatalf("header = %+v, want no title bar", header)
 	}
+	row := diskRowByLabel(t, items, "no storage mounts")
+	if !row.Static || !row.Disabled || row.Height != 28 {
+		t.Fatalf("empty row = %+v, want a quiet 28 px status line", row)
+	}
+	assertNoDiskBoxesOrMeters(t, items)
+}
+
+func TestDiskMenuLoadingState(t *testing.T) {
+	header, items := diskMenuLoadingItems()
+	if header.Title != "" || header.Icon != 0 {
+		t.Fatalf("header = %+v, want no title bar", header)
+	}
+	row := diskRowByLabel(t, items, "reading disks…")
+	if !row.Static || !row.Disabled || row.Height != 28 {
+		t.Fatalf("loading row = %+v, want a quiet 28 px status line", row)
+	}
+	assertNoDiskBoxesOrMeters(t, items)
 }
 
 func TestFormatDiskBytes(t *testing.T) {
@@ -207,8 +228,5 @@ func TestFormatDiskBytes(t *testing.T) {
 		if got := formatDiskBytes(bytes); got != want {
 			t.Errorf("formatDiskBytes(%d) = %q, want %q", bytes, got, want)
 		}
-	}
-	if got := formatDiskBytes(1 << 30); strings.HasSuffix(got, ".0G") {
-		t.Errorf("formatDiskBytes(1 GiB) = %q, want no trailing .0", got)
 	}
 }

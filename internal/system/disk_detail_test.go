@@ -3,8 +3,12 @@ package system
 import (
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -385,5 +389,156 @@ func TestDiskPercentLargeCounts(t *testing.T) {
 	}
 	if _, ok := diskPercent(0, 0); ok {
 		t.Error("diskPercent(0, 0) reported a percentage")
+	}
+}
+
+func writeDiskTestFile(t *testing.T, path string, size int) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", filepath.Dir(path), err)
+	}
+	if err := os.WriteFile(path, make([]byte, size), 0o644); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+// allocatedTestBytes mirrors the scanner's per-file accounting so a folder
+// total can be compared with the one file it contains.
+func allocatedTestBytes(t *testing.T, path string) uint64 {
+	t.Helper()
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatalf("lstat %s: %v", path, err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatalf("no syscall stat for %s", path)
+	}
+	if stat.Blocks > 0 {
+		return uint64(stat.Blocks) * 512
+	}
+	return uint64(info.Size())
+}
+
+func TestReadHomeFoldersSkipsMissingAndEmpty(t *testing.T) {
+	home := t.TempDir()
+	writeDiskTestFile(t, filepath.Join(home, "Downloads", "big.bin"), 2<<20)
+	writeDiskTestFile(t, filepath.Join(home, "Documents", "doc.bin"), 1<<20)
+	if err := os.MkdirAll(filepath.Join(home, "Music"), 0o755); err != nil {
+		t.Fatalf("mkdir Music: %v", err)
+	}
+	folders := ReadHomeFolders(home, 5, 5*time.Second)
+	if len(folders) != 2 {
+		t.Fatalf("folders = %+v, want only the two non-empty ones", folders)
+	}
+	if folders[0].Name != "Downloads" || folders[1].Name != "Documents" {
+		t.Fatalf("folders = %+v, want largest first", folders)
+	}
+	if want := allocatedTestBytes(t, filepath.Join(home, "Downloads", "big.bin")); folders[0].Bytes != want {
+		t.Errorf("Downloads = %d bytes, want %d", folders[0].Bytes, want)
+	}
+	if want := allocatedTestBytes(t, filepath.Join(home, "Documents", "doc.bin")); folders[1].Bytes != want {
+		t.Errorf("Documents = %d bytes, want %d", folders[1].Bytes, want)
+	}
+}
+
+func TestReadHomeFoldersLimitsLargestFirst(t *testing.T) {
+	home := t.TempDir()
+	writeDiskTestFile(t, filepath.Join(home, "Downloads", "big.bin"), 3<<20)
+	writeDiskTestFile(t, filepath.Join(home, "Desktop", "mid.bin"), 2<<20)
+	writeDiskTestFile(t, filepath.Join(home, "Documents", "small.bin"), 1<<20)
+	folders := ReadHomeFolders(home, 2, 5*time.Second)
+	if len(folders) != 2 {
+		t.Fatalf("folders = %+v, want the two largest", folders)
+	}
+	if folders[0].Name != "Downloads" || folders[1].Name != "Desktop" {
+		t.Fatalf("folders = %+v, want Downloads then Desktop", folders)
+	}
+}
+
+func TestDiskFolderBytesDeduplicatesHardlinks(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "Videos")
+	file := filepath.Join(dir, "clip.bin")
+	writeDiskTestFile(t, file, 256<<10)
+	if err := os.Link(file, filepath.Join(dir, "clip-link.bin")); err != nil {
+		t.Fatalf("hardlink: %v", err)
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatalf("lstat dir: %v", err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("no syscall stat for the folder root")
+	}
+	budget := 100
+	got := diskFolderBytes(dir, uint64(stat.Dev), time.Time{}, &budget)
+	if want := allocatedTestBytes(t, file); got != want {
+		t.Fatalf("folder bytes = %d, want %d (hardlink counted once)", got, want)
+	}
+}
+
+func TestReadHomeFoldersTimeoutStopsTheWalk(t *testing.T) {
+	home := t.TempDir()
+	writeDiskTestFile(t, filepath.Join(home, "Downloads", "big.bin"), 1<<20)
+	if folders := ReadHomeFolders(home, 5, time.Nanosecond); len(folders) != 0 {
+		t.Fatalf("folders = %+v, want the expired deadline to stop the scan", folders)
+	}
+	dir := filepath.Join(home, "Downloads")
+	info, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatalf("lstat %s: %v", dir, err)
+	}
+	stat := info.Sys().(*syscall.Stat_t)
+	budget := 100
+	if got := diskFolderBytes(dir, uint64(stat.Dev), time.Now().Add(-time.Second), &budget); got != 0 {
+		t.Fatalf("folder bytes = %d, want 0 after the deadline", got)
+	}
+}
+
+func TestReadHomeFoldersEntryBudgetStopsTheWalk(t *testing.T) {
+	home := t.TempDir()
+	writeDiskTestFile(t, filepath.Join(home, "Downloads", "big.bin"), 1<<20)
+	if folders := readHomeFolders(home, 5, time.Minute, 1); len(folders) != 0 {
+		t.Fatalf("folders = %+v, want the entry budget to stop the scan", folders)
+	}
+	if folders := readHomeFolders(home, 5, time.Minute, 0); folders != nil {
+		t.Fatalf("folders = %+v, want nil for a zero budget", folders)
+	}
+}
+
+func TestReadHomeFoldersSkipsSymlinkedRoot(t *testing.T) {
+	home := t.TempDir()
+	target := filepath.Join(home, "real-downloads")
+	writeDiskTestFile(t, filepath.Join(target, "big.bin"), 1<<20)
+	if err := os.Symlink(target, filepath.Join(home, "Downloads")); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	if folders := ReadHomeFolders(home, 5, 5*time.Second); len(folders) != 0 {
+		t.Fatalf("folders = %+v, want the symlinked root skipped", folders)
+	}
+}
+
+func TestReadHomeFoldersEmptyHome(t *testing.T) {
+	if folders := ReadHomeFolders("", 5, time.Second); folders != nil {
+		t.Fatalf("folders = %+v, want nil without a home directory", folders)
+	}
+	if folders := ReadHomeFolders(filepath.Join(t.TempDir(), "missing"), 5, time.Second); folders != nil {
+		t.Fatalf("folders = %+v, want nil when home does not exist", folders)
+	}
+}
+
+func TestSortDiskFoldersBreaksSizeTiesByName(t *testing.T) {
+	folders := []DiskFolder{
+		{Name: "b", Bytes: 10},
+		{Name: "c", Bytes: 20},
+		{Name: "a", Bytes: 10},
+	}
+	sortDiskFolders(folders)
+	want := []string{"c", "a", "b"}
+	for index, name := range want {
+		if folders[index].Name != name {
+			t.Fatalf("folders = %+v, want %v", folders, want)
+		}
 	}
 }

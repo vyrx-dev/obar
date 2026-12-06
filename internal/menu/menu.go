@@ -114,8 +114,9 @@ type Item struct {
 	Pinned          bool
 	Spacer          bool
 	DetailCritical  bool
-	// DetailWarning colours a Meter's number and fill with the warning tone
-	// between normal and critical.
+	// DetailWarning colours a plain row's detail and trailing value, and a
+	// Meter's number and fill, with the warning tone between normal and
+	// critical.
 	DetailWarning bool
 	Current       bool
 	Disabled      bool
@@ -2732,14 +2733,19 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		hovered := index == state.hover && !item.Disabled && !item.Static
 		labelColour := theme.MenuForeground
 		detailColour := theme.MenuSecondaryForeground
+		trailingColour := theme.MenuForeground
 		if item.DetailCritical {
 			detailColour = theme.MenuCriticalForeground
+			trailingColour = theme.MenuCriticalForeground
 			// A one-line critical row carries its message in Label (the
 			// Bluetooth action error); with no Detail it would otherwise stay
 			// in the normal foreground.
 			if item.Detail == "" {
 				labelColour = theme.MenuCriticalForeground
 			}
+		} else if item.DetailWarning {
+			detailColour = theme.WarningForeground
+			trailingColour = theme.WarningForeground
 		}
 		if item.Disabled {
 			labelColour = theme.MenuDimForeground
@@ -2948,7 +2954,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		if item.Trailing != "" {
 			trailingWidth := int32(m.faces.MeasureStringBold(item.Trailing))
 			canvas.DrawStringBold(m.faces, trailingRight-trailingWidth, labelBaseline,
-				item.Trailing, withContent(theme.MenuForeground))
+				item.Trailing, withContent(trailingColour))
 			if item.TrailingLock {
 				lock := "\uf023"
 				lockWidth := int32(m.faces.MeasureStringBold(lock))

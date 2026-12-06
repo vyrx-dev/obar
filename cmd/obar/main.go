@@ -1255,13 +1255,18 @@ func main() {
 	bluetoothPending := make(map[dbus.ObjectPath]string)
 	menuCloses := make(chan struct{}, 4)
 	type diskProbeResult struct {
-		epoch  uint64
-		mounts []system.DiskMount
+		epoch      uint64
+		mounts     []system.DiskMount
+		hasMounts  bool
+		folders    []system.DiskFolder
+		hasFolders bool
+		done       bool
 	}
 	// One disk probe is in flight at a time, so a burst of opens never starts
-	// a second /proc/mounts read. The buffered reply keeps the worker from
-	// blocking, and the main loop drops replies from an older card generation.
-	diskMountResults := make(chan diskProbeResult, 1)
+	// a second /proc/mounts read or folder walk. The mounts stage is sent
+	// before the (slower) folder stage; the buffered reply never blocks the
+	// worker, and the main loop drops replies from an older card generation.
+	diskMountResults := make(chan diskProbeResult, 2)
 	type notifyCenterAction struct {
 		id     string
 		delete bool
@@ -1439,14 +1444,19 @@ func main() {
 
 	var diskMenu *menu.Menu
 	var diskMenuBar *bar.Bar
-	// diskMounts is the last completed probe, kept so reopening the card shows
-	// real numbers while the new read runs. The probe values belong to the main
-	// goroutine; the worker only sends them over diskMountResults.
+	// diskMounts and diskFolders are the last completed probe, kept so
+	// reopening the card shows real numbers while a new read runs. The probe
+	// values belong to the main goroutine; the worker only sends them over
+	// diskMountResults. Folders change slowly, so they get a cache floor.
 	var diskMounts []system.DiskMount
 	var diskMountsLoaded bool
+	var diskFolders []system.DiskFolder
+	var diskFoldersLoaded bool
+	var diskFoldersCachedAt time.Time
 	var diskMenuEpoch uint64
 	var diskRefreshInFlight bool
 	var diskRefreshQueued bool
+	diskHome, _ := os.UserHomeDir()
 
 	var trayMenu *menu.Menu
 	var trayMenuBar *bar.Bar
@@ -2278,13 +2288,32 @@ func main() {
 		closeMenus()
 		openBluetoothMenu(b)
 	}
-	// startDiskProbe reads /proc/mounts and statfs off the main loop. Only one
-	// read is in flight, so repeated opens never stack work.
+	// startDiskProbe reads /proc/mounts and statfs off the main loop, then
+	// walks the home folders unless the cached scan is still fresh. Only one
+	// probe is in flight, so repeated opens never stack work.
 	startDiskProbe := func() {
 		diskRefreshInFlight = true
 		epoch := diskMenuEpoch
+		scanFolders := !diskFoldersLoaded || time.Since(diskFoldersCachedAt) >= diskFolderCacheTTL
+		home := diskHome
 		go func() {
-			diskMountResults <- diskProbeResult{epoch: epoch, mounts: system.ReadDiskMounts(diskMenuLimit)}
+			mounts := system.ReadDiskMounts(diskMenuLimit)
+			diskMountResults <- diskProbeResult{
+				epoch:     epoch,
+				mounts:    mounts,
+				hasMounts: true,
+				done:      !scanFolders,
+			}
+			if !scanFolders {
+				return
+			}
+			folders := system.ReadHomeFolders(home, diskFolderLimit, diskFolderScanTimeout)
+			diskMountResults <- diskProbeResult{
+				epoch:      epoch,
+				folders:    folders,
+				hasFolders: true,
+				done:       true,
+			}
 		}()
 	}
 	requestDiskProbe := func() {
@@ -2322,7 +2351,7 @@ func main() {
 		}
 		header, items := diskMenuLoadingItems()
 		if diskMountsLoaded {
-			header, items = diskMenuItems(diskMounts)
+			header, items = diskMenuItems(diskMounts, diskFolders, !diskFoldersLoaded)
 		}
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleDisk))
 		if err := m.Open(header, items); err != nil {
@@ -4114,18 +4143,26 @@ func main() {
 				closeDiskMenu()
 			}
 		case result := <-diskMountResults:
-			diskRefreshInFlight = false
 			if result.epoch == diskMenuEpoch {
-				diskMounts, diskMountsLoaded = result.mounts, true
+				if result.hasMounts {
+					diskMounts, diskMountsLoaded = result.mounts, true
+				}
+				if result.hasFolders {
+					diskFolders, diskFoldersLoaded = result.folders, true
+					diskFoldersCachedAt = time.Now()
+				}
 				if diskMenu != nil && diskMenu.IsOpen() && diskMenuBar != nil &&
 					bars[diskMenuBar.Output()] == diskMenuBar {
-					header, items := diskMenuItems(diskMounts)
+					header, items := diskMenuItems(diskMounts, diskFolders, !diskFoldersLoaded)
 					diskMenu.SetItems(header, items)
 				}
 			}
-			if diskRefreshQueued {
-				diskRefreshQueued = false
-				startDiskProbe()
+			if result.done {
+				diskRefreshInFlight = false
+				if diskRefreshQueued {
+					diskRefreshQueued = false
+					startDiskProbe()
+				}
 			}
 		case change := <-layoutChanges:
 			settleLayoutNow(change.entries)
