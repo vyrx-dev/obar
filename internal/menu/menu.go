@@ -3366,8 +3366,10 @@ func (m *Menu) drawSplit(canvas *render.Canvas, item Item, card rect, top, index
 	boxHeight := itemHeight(item) * scale
 	panelWidth := splitPanelWidth(m.cardWidth) * scale
 	gap := theme.MenuPanelGap * scale
-	canvas.FillRect(card.x+boxInset, top, panelWidth, boxHeight, theme.MenuPanelBackground)
-	canvas.FillRect(card.x+boxInset+panelWidth+gap, top, panelWidth, boxHeight, theme.MenuPanelBackground)
+	drawMenuBoxPanel(canvas, card.x+boxInset, top, boxHeight, panelWidth,
+		theme.MenuPanelBackground, scale, true, true, withContent)
+	drawMenuBoxPanel(canvas, card.x+boxInset+panelWidth+gap, top, boxHeight, panelWidth,
+		theme.MenuPanelBackground, scale, true, true, withContent)
 	padY := theme.MenuPanelPadY * scale
 	columnW := splitColumnWidth(m.cardWidth) * scale
 	labelH := theme.MenuSplitLabelHeight * scale
