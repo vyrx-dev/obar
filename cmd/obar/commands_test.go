@@ -319,7 +319,7 @@ func TestCommandConflict(t *testing.T) {
 
 func fakeIPCListener(t *testing.T, reply string) (path string, lines <-chan string, closeFn func()) {
 	t.Helper()
-	path = filepath.Join(t.TempDir(), "obar-test.sock")
+	path = filepath.Join(shortTempDir(t), "obar-test.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatalf("listen: %v", err)

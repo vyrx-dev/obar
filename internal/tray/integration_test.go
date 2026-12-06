@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"image/color"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -157,12 +158,24 @@ func TestItemIsMenuUsesContextMenuForLeftClick(t *testing.T) {
 	}
 }
 
+// shortTempDir keeps socket paths well under Linux's 108-byte sun_path limit
+// even when TMPDIR itself is long; /tmp is the shortest reliable parent.
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "obar-test-")
+	if err != nil {
+		return t.TempDir()
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
 func startPrivateSessionBus(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("dbus-daemon"); err != nil {
 		t.Skip("dbus-daemon is not installed")
 	}
-	socket := filepath.Join(t.TempDir(), "bus")
+	socket := filepath.Join(shortTempDir(t), "bus")
 	command := exec.Command("dbus-daemon", "--session", "--print-address=1", "--nofork", "--nopidfile", "--address=unix:path="+socket)
 	output, err := command.StdoutPipe()
 	if err != nil {

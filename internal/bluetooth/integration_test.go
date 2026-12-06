@@ -3,6 +3,7 @@ package bluetooth
 import (
 	"bufio"
 	"bytes"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,18 @@ import (
 	"github.com/godbus/dbus/v5/prop"
 )
 
+// shortTempDir keeps socket paths well under Linux's 108-byte sun_path limit
+// even when TMPDIR itself is long; /tmp is the shortest reliable parent.
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "obar-test-")
+	if err != nil {
+		return t.TempDir()
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
 // startPrivateBus runs its own dbus-daemon and points both the session and the
 // system bus at it, so the client's system-bus connect and the fake org.bluez
 // never touch the owner's real buses.
@@ -23,7 +36,7 @@ func startPrivateBus(t *testing.T) {
 	if _, err := exec.LookPath("dbus-daemon"); err != nil {
 		t.Skip("dbus-daemon is not installed")
 	}
-	socket := filepath.Join(t.TempDir(), "bus")
+	socket := filepath.Join(shortTempDir(t), "bus")
 	command := exec.Command("dbus-daemon", "--session", "--print-address=1", "--nofork", "--nopidfile", "--address=unix:path="+socket)
 	output, err := command.StdoutPipe()
 	if err != nil {
