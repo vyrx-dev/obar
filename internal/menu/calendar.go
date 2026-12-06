@@ -30,6 +30,8 @@ type calendarState struct {
 // replaced with the rest of the draw state under the menu lock.
 type calendarDraw struct {
 	month time.Time
+	// hover is the chevron under the pointer (-1 none, 0 prev, 1 next).
+	hover int
 }
 
 // OpenCalendar opens the clock calendar on the shared card. month is normalised
@@ -97,18 +99,6 @@ func daysInMonth(year int, month time.Month) int {
 func calendarIsToday(month time.Time, day int, now time.Time) bool {
 	start := calendarMonthStart(month)
 	return start.Year() == now.Year() && start.Month() == now.Month() && day == now.Day()
-}
-
-// calendarBaseHeight is the fixed page below the card border: title, weekday
-// header and six day rows. It never depends on the month.
-func calendarBaseHeight() int32 {
-	return theme.CalendarHeaderHeight + theme.CalendarWeekdayHeight + calendarGridRows*theme.CalendarCellHeight
-}
-
-// calendarMinimumHeight is the smallest calendar card that still shows every
-// fixed row plus six minimum-height day rows.
-func (m *Menu) calendarMinimumHeightLocked() int32 {
-	return m.calendarHeightForCellLocked(theme.CalendarMinCellHeight)
 }
 
 // calendarHeightForCellLocked is the exact card height for one day-cell height:
@@ -190,14 +180,20 @@ func (m *Menu) calendarActionAtLocked(x, y int32) (delta int, ok bool) {
 	prevLeft, nextLeft, size, buttonTop := calendarChevronBoxes(m.cardWidth)
 	localX := x - card.x
 	localY := y - (card.y + m.contentTopLocked())
-	if localY < buttonTop || localY >= buttonTop+size {
+	if localY < 0 || localY >= theme.CalendarHeaderHeight {
 		return 0, false
 	}
-	switch {
-	case localX >= prevLeft && localX < prevLeft+size:
-		return -1, true
-	case localX >= nextLeft && localX < nextLeft+size:
-		return 1, true
+	if localY >= buttonTop && localY < buttonTop+size {
+		switch {
+		case localX >= prevLeft && localX < prevLeft+size:
+			return -1, true
+		case localX >= nextLeft && localX < nextLeft+size:
+			return 1, true
+		}
+	}
+	if localX >= theme.MenuTextIndent && localX < prevLeft-theme.CalendarChevronGap {
+		// Clicking the month title jumps back to today.
+		return 0, true
 	}
 	return 0, false
 }
@@ -217,23 +213,36 @@ func (m *Menu) drawCalendar(canvas *render.Canvas, state *calendarDraw, card rec
 	ascent, descent, _ := face.Metrics()
 
 	titleBaseline := top + (theme.CalendarHeaderHeight*scale+int32(ascent)-int32(descent))/2
+	titleColour := theme.MenuForeground
+	if state.hover == 2 {
+		titleColour = theme.MenuHoverForeground
+	}
 	canvas.DrawStringBold(face, contentX, titleBaseline,
-		strings.ToLower(month.Format("January 2006")), withContent(theme.MenuForeground))
+		strings.ToLower(month.Format("January 2006")), withContent(titleColour))
 
 	prevLeft, nextLeft, size, buttonTop := calendarChevronBoxes(m.cardWidth)
 	chevronFace := m.calendarFaceSet(face.Large)
 	chevronAscent, chevronDescent, _ := chevronFace.Metrics()
 	chevronSize := size * scale
 	chevronTop := top + buttonTop*scale
-	drawChevron := func(left int32, glyph rune) {
+	drawChevron := func(index int, left int32, glyph rune) {
 		buttonX := card.x + left*scale
+		hovered := state.hover == index
+		if hovered {
+			canvas.FillRoundRect(buttonX, chevronTop, chevronSize, chevronSize, 4*scale,
+				withContent(theme.MenuHoverBackground))
+		}
+		colour := theme.MenuSecondaryForeground
+		if hovered {
+			colour = theme.MenuHoverForeground
+		}
 		glyphWidth := int32(chevronFace.MeasureString(string(glyph)))
 		baseline := chevronTop + (chevronSize+int32(chevronAscent)-int32(chevronDescent))/2
 		canvas.DrawString(chevronFace, buttonX+(chevronSize-glyphWidth)/2, baseline,
-			string(glyph), withContent(theme.MenuSecondaryForeground))
+			string(glyph), withContent(colour))
 	}
-	drawChevron(prevLeft, '\uf053')
-	drawChevron(nextLeft, '\uf054')
+	drawChevron(0, prevLeft, '\uf053')
+	drawChevron(1, nextLeft, '\uf054')
 
 	// Every titled card closes its 40 px header with this divider. It sits on
 	// the title boundary rather than taking an extra row, so the six day cells
@@ -266,8 +275,8 @@ func (m *Menu) drawCalendar(canvas *render.Canvas, state *calendarDraw, card rec
 		cellX := contentX + int32(column)*cellWidth
 		cellY := gridTop + int32(row)*cellHeight
 		if calendarIsToday(month, day, now) {
-			canvas.FillRect(cellX, cellY, cellWidth, cellHeight,
-				withContent(theme.MenuSelectedBackground))
+			canvas.FillRoundRect(cellX, cellY, cellWidth, cellHeight,
+				theme.MenuPanelRadiusValue()*scale, withContent(theme.MenuSelectedBackground))
 		}
 		text := strconv.Itoa(day)
 		textWidth := int32(face.MeasureString(text))

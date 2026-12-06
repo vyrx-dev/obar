@@ -70,6 +70,36 @@ func workspacePressAt(b pressBar, x, y int32) bool {
 	return ok
 }
 
+// workspaceStepID picks the target workspace ID for a scroll wheel step
+// (positive notches move forward, negative move backward) on one output's
+// workspace list, clamped to the ends.
+func workspaceStepID(workspaces []niri.Workspace, notches int) (uint64, bool) {
+	if notches == 0 || len(workspaces) == 0 {
+		return 0, false
+	}
+	active := -1
+	for i, ws := range workspaces {
+		if ws.IsActive {
+			active = i
+			break
+		}
+	}
+	if active < 0 {
+		return 0, false
+	}
+	next := active + notches
+	if next < 0 {
+		next = 0
+	}
+	if next >= len(workspaces) {
+		next = len(workspaces) - 1
+	}
+	if next == active {
+		return 0, false
+	}
+	return workspaces[next].ID, true
+}
+
 // workspaceFocusID returns the workspace to focus for a press. Only a left
 // press on an inactive, unfocused cell does anything; right and middle stay
 // inert, and clicking the active workspace is a no-op.

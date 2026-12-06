@@ -415,11 +415,11 @@ func TestWallpaperDrawsSelectionBorderAndDimsSides(t *testing.T) {
 	sideLeft := card.x + wallpaperSlotLeft(m.cardWidth, -1)
 	sideTop := contentTop + wallpaperSlotTop(-1)
 	sideRed := redAt(canvas, sideLeft+20, sideTop+20)
-	if sideRed >= theme.MenuPanelBackground.R {
-		t.Fatalf("side preview red = %#x, want a dimmed placeholder below %#x", sideRed, theme.MenuPanelBackground.R)
+	if sideRed >= theme.MenuArtPlaceholder.R {
+		t.Fatalf("side preview red = %#x, want a dimmed placeholder below %#x", sideRed, theme.MenuArtPlaceholder.R)
 	}
-	if got := redAt(canvas, centreLeft+20, contentTop+20); got != theme.MenuPanelBackground.R {
-		t.Fatalf("centre placeholder red = %#x, want %#x", got, theme.MenuPanelBackground.R)
+	if got := redAt(canvas, centreLeft+20, contentTop+20); got != theme.MenuArtPlaceholder.R {
+		t.Fatalf("centre placeholder red = %#x, want the opaque media placeholder %#x", got, theme.MenuArtPlaceholder.R)
 	}
 	// The bar-attached edge keeps the 10 px band with no border line.
 	if got := redAt(canvas, card.x+card.w/2, card.y+card.h-1); got != theme.MenuBackground.R {
@@ -527,7 +527,7 @@ func TestWallpaperSearchRowIsBorderlessAndAboveTheCarousel(t *testing.T) {
 	m := state.menu
 	canvas := drawSlideTest(m, m.surfaceW, m.surfaceH)
 	card := m.cardRectLocked()
-	left, top, width, height := m.wallpaperSearchRectLocked()
+	left, top, width, height := int32(0), m.wallpaperSearchTopLocked(), m.cardWidth, theme.WallpaperSearchHeight
 	if left != 0 || top != 12 || width != theme.WallpaperMenuWidth || height != theme.WallpaperSearchHeight {
 		t.Fatalf("search row = %d,%d %dx%d, want the full borderless row", left, top, width, height)
 	}

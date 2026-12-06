@@ -1,0 +1,142 @@
+{
+  "data": {
+    "viewer": {
+      "login": "vyrx-dev",
+      "followers": {
+        "totalCount": 160,
+        "nodes": [
+          {"login": "Atnatewoss"},
+          {"login": "devilcheng"},
+          {"login": "k3rn3lbr3ach3r"}
+        ]
+      },
+      "starredRepos": {
+        "nodes": [
+          {
+            "nameWithOwner": "vyrx-dev/tarang",
+            "stargazerCount": 53,
+            "stargazers": {
+              "edges": [
+                {"starredAt": "2026-12-06T03:34:02Z", "node": {"login": "MJPCLAVE-DEV"}},
+                {"starredAt": "2026-12-05T22:48:38Z", "node": {"login": "THATMOZZIE"}}
+              ]
+            }
+          },
+          {
+            "nameWithOwner": "vyrx-dev/empty",
+            "stargazerCount": 0,
+            "stargazers": {"edges": []}
+          }
+        ]
+      },
+      "recentRepos": {
+        "nodes": [
+          {
+            "nameWithOwner": "vyrx-dev/obar",
+            "pullRequests": {
+              "nodes": [
+                {
+                  "number": 81,
+                  "title": "Fix pagination",
+                  "state": "OPEN",
+                  "isDraft": false,
+                  "updatedAt": "2026-12-06T08:00:00Z",
+                  "url": "https://github.com/vyrx-dev/obar/pull/81",
+                  "author": {"login": "alice"}
+                },
+                {
+                  "number": 77,
+                  "title": "Ship the old thing",
+                  "state": "MERGED",
+                  "isDraft": false,
+                  "updatedAt": "2026-12-05T08:00:00Z",
+                  "url": "https://github.com/vyrx-dev/obar/pull/77",
+                  "author": {"login": "bob"}
+                }
+              ]
+            },
+            "issues": {
+              "nodes": [
+                {
+                  "number": 40,
+                  "title": "Crash on startup",
+                  "state": "OPEN",
+                  "updatedAt": "2026-12-06T07:00:00Z",
+                  "url": "https://github.com/vyrx-dev/obar/issues/40",
+                  "author": {"login": "carol"}
+                }
+              ]
+            }
+          },
+          {
+            "nameWithOwner": "vyrx-dev/tarang",
+            "pullRequests": {"nodes": []},
+            "issues": {
+              "nodes": [
+                {
+                  "number": 9,
+                  "title": "Unsafe URL",
+                  "state": "OPEN",
+                  "updatedAt": "2026-12-06T09:30:00Z",
+                  "url": "https://evil.example/vyrx-dev/tarang/issues/9",
+                  "author": {"login": "mallory"}
+                }
+              ]
+            }
+          },
+          {
+            "nameWithOwner": "bad repo/name",
+            "pullRequests": {
+              "nodes": [
+                {
+                  "number": 5,
+                  "title": "Bad repo",
+                  "state": "OPEN",
+                  "updatedAt": "2026-12-06T09:45:00Z",
+                  "url": "https://github.com/bad/repo/pull/5",
+                  "author": {"login": "mallory"}
+                }
+              ]
+            },
+            "issues": {"nodes": []}
+          }
+        ]
+      }
+    },
+    "involved": {
+      "nodes": [
+        {
+          "__typename": "PullRequest",
+          "number": 81,
+          "title": "Fix pagination",
+          "state": "MERGED",
+          "isDraft": false,
+          "updatedAt": "2026-12-06T09:00:00Z",
+          "url": "https://github.com/vyrx-dev/obar/pull/81",
+          "author": {"login": "alice"},
+          "repository": {"nameWithOwner": "vyrx-dev/obar"}
+        },
+        {
+          "__typename": "Issue",
+          "number": 12,
+          "title": "Involved issue",
+          "state": "OPEN",
+          "updatedAt": "2026-12-06T06:00:00Z",
+          "url": "https://github.com/vyrx-dev/obar/issues/12",
+          "author": {"login": "dave"},
+          "repository": {"nameWithOwner": "vyrx-dev/obar"}
+        },
+        {
+          "__typename": "Issue",
+          "number": 13,
+          "title": "Invalid URL",
+          "state": "OPEN",
+          "updatedAt": "2026-12-06T09:55:00Z",
+          "url": "http://github.com/vyrx-dev/obar/issues/13",
+          "author": {"login": "dave"},
+          "repository": {"nameWithOwner": "vyrx-dev/obar"}
+        }
+      ]
+    }
+  }
+}

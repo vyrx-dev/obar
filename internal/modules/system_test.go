@@ -26,7 +26,7 @@ func TestCPULabel(t *testing.T) {
 }
 
 func TestCPUForeground(t *testing.T) {
-	normal := color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	normal := theme.ModuleForeground
 	danger := theme.CPUCriticalForeground
 	if danger == (color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}) {
 		t.Fatal("CPU danger still uses the unreadable #6b3a3a tone")

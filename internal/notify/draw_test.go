@@ -60,7 +60,7 @@ func TestDrawTextPerToastOffsets(t *testing.T) {
 		{ID: 3, Summary: "gamma", Actions: []Action{{Key: "dismiss", Label: "Dismiss"}}, Urgency: UrgencyNormal, Created: now},
 	}
 	entered := map[uint32]time.Time{1: now.Add(-time.Second), 2: now.Add(-time.Second), 3: now.Add(-time.Second)}
-	state := buildStripState(faces, 1, theme.BarBottom, visible, entered)
+	state := buildStripState(faces, 1, theme.BarTop, visible, 0, entered)
 	const width, height, stride = 400, 400, 400 * 4
 	pixels := make([]byte, stride*height)
 	if Draw(pixels, width, height, stride, 1, state, now) {

@@ -30,9 +30,9 @@ func paintedIn(canvas *render.Canvas, fromX, toX, fromY, toY int32) bool {
 	for y := fromY; y < toY; y++ {
 		for x := fromX; x < toX; x++ {
 			offset := y*canvas.Stride + x*4
-			if canvas.Pix[offset] != theme.MenuBackground.R ||
+			if canvas.Pix[offset] != theme.MenuBackground.B ||
 				canvas.Pix[offset+1] != theme.MenuBackground.G ||
-				canvas.Pix[offset+2] != theme.MenuBackground.B {
+				canvas.Pix[offset+2] != theme.MenuBackground.R {
 				return true
 			}
 		}
@@ -43,8 +43,8 @@ func paintedIn(canvas *render.Canvas, fromX, toX, fromY, toY int32) bool {
 // closestInkIn picks the candidate text tone whose blend over the card
 // background best explains the pixels in the rect. Glyph edges are
 // anti-aliased, so this compares the implied coverage across all three channels
-// instead of requiring a fully covered pixel. The canvas is BGRA in memory, like
-// redAt's blue channel.
+// instead of requiring a fully covered pixel. The canvas is BGRA in memory, so
+// this reads the blue channel for coverage and checks green/red against it.
 func closestInkIn(canvas *render.Canvas, fromX, toX, fromY, toY int32, candidates []color.RGBA) color.RGBA {
 	background := theme.MenuBackground
 	bestScore := math.MaxFloat64
@@ -117,16 +117,16 @@ func TestMeterGeometry(t *testing.T) {
 		t.Fatalf("track alpha = %d, want opaque", got)
 	}
 	// 25 % of 408 px fills 102 px, so x 100 is filled and x 120 is not.
-	if got := redAt(canvas, contentX+100, trackY+2); got != theme.MenuForeground.B {
-		t.Fatalf("the fill is %#x, want the foreground %#x", got, theme.MenuForeground.B)
+	if got := redAt(canvas, contentX+100, trackY+2); got != theme.MenuForeground.R {
+		t.Fatalf("the fill is %#x, want the foreground %#x", got, theme.MenuForeground.R)
 	}
-	if got := redAt(canvas, contentX+120, trackY+2); got != theme.MenuSelectedBackground.B {
+	if got := redAt(canvas, contentX+120, trackY+2); got != theme.MenuSelectedBackground.R {
 		t.Fatalf("past the fill is %#x, want the #333333 track", got)
 	}
-	if got := redAt(canvas, rightEdge-10, trackY+2); got != theme.MenuSelectedBackground.B {
+	if got := redAt(canvas, rightEdge-10, trackY+2); got != theme.MenuSelectedBackground.R {
 		t.Fatalf("the track right end = %#x, want the track colour", got)
 	}
-	if got := redAt(canvas, rightEdge-10, trackY+theme.MeterTrackHeight+1); got != theme.MenuBackground.B {
+	if got := redAt(canvas, rightEdge-10, trackY+theme.MeterTrackHeight+1); got != theme.MenuBackground.R {
 		t.Fatalf("below the track = %#x, want the card background", got)
 	}
 
@@ -142,7 +142,7 @@ func TestMeterGeometry(t *testing.T) {
 	secondary := false
 	for y := rowTop; y < rowTop+16; y++ {
 		for x := layout.detailX; x < layout.percentX; x++ {
-			if redAt(canvas, x, y) == theme.MenuSecondaryForeground.B {
+			if redAt(canvas, x, y) == theme.MenuSecondaryForeground.R {
 				secondary = true
 			}
 		}
@@ -235,8 +235,8 @@ func TestMeterCriticalColours(t *testing.T) {
 	}}, 460)
 	m.SetTextIndent(26)
 	canvas := drawSlideTest(m, 460, m.height)
-	if got := redAt(canvas, 31, 27); got != theme.MenuMeterCriticalFill.B {
-		t.Fatalf("critical track fill = %#x, want %#x", got, theme.MenuMeterCriticalFill.B)
+	if got := redAt(canvas, 31, 27); got != theme.MenuMeterCriticalFill.R {
+		t.Fatalf("critical track fill = %#x, want %#x", got, theme.MenuMeterCriticalFill.R)
 	}
 	if !paintedIn(canvas, 350, 434, 1, 18) {
 		t.Fatal("the critical percent was not drawn")
@@ -264,10 +264,10 @@ func TestMeterWarningColours(t *testing.T) {
 	}}, 460)
 	m.SetTextIndent(26)
 	canvas := drawSlideTest(m, 460, m.height)
-	if got := redAt(canvas, 31, 27); got != theme.MenuMeterWarningFill.B {
-		t.Fatalf("warning track fill = %#x, want %#x", got, theme.MenuMeterWarningFill.B)
+	if got := redAt(canvas, 31, 27); got != theme.MenuMeterWarningFill.R {
+		t.Fatalf("warning track fill = %#x, want %#x", got, theme.MenuMeterWarningFill.R)
 	}
-	if got := redAt(canvas, 31, 27); got == theme.MenuMeterCriticalFill.B {
+	if got := redAt(canvas, 31, 27); got == theme.MenuMeterCriticalFill.R {
 		t.Fatal("the warning zone used the critical fill")
 	}
 	warningInk := closestInkIn(canvas, 405, 434, 1, 18, []color.RGBA{
@@ -317,7 +317,7 @@ func TestFooterRefreshHitBox(t *testing.T) {
 	footerInk := false
 	for y := int32(1); y < 27; y++ {
 		for x := int32(26); x < 400; x++ {
-			if redAt(canvas, x, y) == theme.MenuPressForeground.B {
+			if redAt(canvas, x, y) == theme.MenuPressForeground.R {
 				footerInk = true
 			}
 		}
@@ -426,22 +426,49 @@ func TestAIBoxFillAndInset(t *testing.T) {
 	m.SetBoxFill(theme.MenuBoxFill)
 	canvas := drawSlideTest(m, 460, m.height)
 
-	if got := redAt(canvas, 12, 5); got != theme.MenuDivider.B {
-		t.Fatalf("box left border = %#x, want %#x", got, theme.MenuDivider.B)
+	if got := redAt(canvas, 12, 10); got != theme.MenuDivider.R {
+		t.Fatalf("box left border = %#x, want %#x", got, theme.MenuDivider.R)
 	}
-	if got := redAt(canvas, 30, 5); got != theme.MenuBoxFill.B {
-		t.Fatalf("box fill = %#x, want %#x", got, theme.MenuBoxFill.B)
+	boxFill := glassOver(theme.MenuBoxFill, theme.MenuBackground)
+	if got := redAt(canvas, 30, 5); got != boxFill.R {
+		t.Fatalf("box fill = %#x, want the composited glass %#x", got, boxFill.R)
 	}
 	textBefore := false
 	for y := int32(16); y < 38; y++ {
 		for x := int32(14); x < 26; x++ {
-			if redAt(canvas, x, y) != theme.MenuBoxFill.B {
+			if redAt(canvas, x, y) != boxFill.R {
 				textBefore = true
 			}
 		}
 	}
 	if textBefore {
 		t.Fatal("text started before the 26 px indent")
+	}
+}
+
+// TestInnerGlassStaysTranslucentWhenDimmed: at 0.85 the card base fades and
+// the inner frosted-glass wash must stay translucent (< 230), never snap to an
+// opaque slab that would hide the compositor's wallpaper blur.
+func TestInnerGlassStaysTranslucentWhenDimmed(t *testing.T) {
+	previous := theme.SurfaceOpacity.Load()
+	t.Cleanup(func() { theme.SurfaceOpacity.Store(previous) })
+
+	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
+	m := meterTestMenu(t, []Item{
+		{ID: "top", Spacer: true, Height: 14, Box: true, BoxStart: true},
+		{ID: "header", Label: "Acme", Height: 24, Static: true, Box: true},
+		{ID: "bottom", Spacer: true, Height: 12, Box: true, BoxEnd: true},
+	}, 460)
+	m.SetBoxInset(12)
+	m.SetBoxFill(theme.MenuBoxFill)
+	canvas := drawSlideTest(m, 460, m.height)
+	got := alphaAt(canvas, 30, 5)
+	if got >= 230 || got == 0xff {
+		t.Fatalf("dimmed inner glass alpha = %d, want a translucent wash below 230", got)
+	}
+	if got <= theme.SurfaceOpacityDimmed {
+		t.Fatalf("dimmed inner glass alpha = %d, want the wash above the %d base",
+			got, theme.SurfaceOpacityDimmed)
 	}
 }
 
@@ -454,14 +481,14 @@ func TestBoxPaneKeepsTheCardBackground(t *testing.T) {
 	}, 440)
 	canvas := drawSlideTest(m, 440, m.height)
 
-	if got := redAt(canvas, 8, 5); got != theme.MenuDivider.B {
-		t.Fatalf("box left border = %#x, want %#x", got, theme.MenuDivider.B)
+	if got := redAt(canvas, 8, 10); got != theme.MenuDivider.R {
+		t.Fatalf("box left border = %#x, want %#x", got, theme.MenuDivider.R)
 	}
-	if got := redAt(canvas, 100, 5); got != theme.MenuBackground.B {
-		t.Fatalf("box interior = %#x, want the card background %#x", got, theme.MenuBackground.B)
+	if got := redAt(canvas, 100, 5); got != theme.MenuBackground.R {
+		t.Fatalf("box interior = %#x, want the card background %#x", got, theme.MenuBackground.R)
 	}
-	if got := redAt(canvas, 100, 64); got != theme.MenuDivider.B {
-		t.Fatalf("box bottom border = %#x, want %#x", got, theme.MenuDivider.B)
+	if got := redAt(canvas, 100, 64); got != theme.MenuDivider.R {
+		t.Fatalf("box bottom border = %#x, want %#x", got, theme.MenuDivider.R)
 	}
 }
 
@@ -474,13 +501,13 @@ func TestEndDot(t *testing.T) {
 	m.SetTextIndent(26)
 	canvas := drawSlideTest(m, 460, m.height)
 
-	if got := redAt(canvas, 431, 13); got != theme.StatusActiveGreen.B {
-		t.Fatalf("dot centre = %#x, want %#x", got, theme.StatusActiveGreen.B)
+	if got := redAt(canvas, 431, 13); got != theme.StatusActiveGreen.R {
+		t.Fatalf("dot centre = %#x, want %#x", got, theme.StatusActiveGreen.R)
 	}
-	if got := redAt(canvas, 427, 13); got == theme.StatusActiveGreen.B {
+	if got := redAt(canvas, 427, 13); got == theme.StatusActiveGreen.R {
 		t.Fatal("the active dot is wider than 6 px")
 	}
-	if got := redAt(canvas, 435, 13); got == theme.StatusActiveGreen.B {
+	if got := redAt(canvas, 435, 13); got == theme.StatusActiveGreen.R {
 		t.Fatal("the active dot crossed the right text edge")
 	}
 }

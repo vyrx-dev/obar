@@ -34,6 +34,7 @@ const (
 	bluetoothIconRefresh    rune = '\U000F0450'
 	bluetoothIconForget     rune = '\U0000F1F8'
 	bluetoothIconConnected  rune = '\U0000F00C'
+	bluetoothIconDisconnect rune = '\uf011'
 )
 
 // bluetoothMenuItems builds the card for one snapshot. pending keeps a
@@ -69,29 +70,45 @@ func bluetoothMenuItems(snapshot bluetooth.Snapshot, pending map[dbus.ObjectPath
 	}
 
 	connected, paired, available := bluetoothSections(snapshot)
-	for _, device := range connected {
-		items = append(items, bluetoothDeviceRow(device, true, pending))
-	}
-	for _, device := range paired {
-		items = append(items, bluetoothDeviceRow(device, false, pending))
-	}
 	named, unnamed := splitUnnamedDevices(available)
-	for _, device := range named {
-		items = append(items, bluetoothDeviceRow(device, false, pending))
+
+	if len(connected) > 0 {
+		items = append(items, menu.Item{Spacer: true, Height: 8, Pinned: true})
+		for _, device := range connected {
+			items = append(items, bluetoothHeroItems(device, pending)...)
+		}
 	}
-	if len(unnamed) > 0 {
-		if showUnnamed {
-			items = append(items, menu.Item{ID: bluetoothUnnamedID, Label: "hide unnamed devices", Height: 42, KeepOpen: true})
-			for _, device := range unnamed {
-				items = append(items, bluetoothDeviceRow(device, false, pending))
+	if len(paired) > 0 {
+		if len(connected) == 0 {
+			items = append(items, menu.Item{Spacer: true, Height: 6})
+		}
+		items = append(items, menu.Item{Heading: true, Label: "paired", Height: 22, Static: true})
+		for _, device := range paired {
+			items = append(items, bluetoothDeviceRow(device, false, pending))
+		}
+	}
+	if len(named) > 0 || len(unnamed) > 0 {
+		if len(connected) > 0 || len(paired) > 0 {
+			items = append(items, menu.Item{Spacer: true, Height: 6})
+		}
+		items = append(items, menu.Item{Heading: true, Label: "available", Height: 22, Static: true})
+		for _, device := range named {
+			items = append(items, bluetoothDeviceRow(device, false, pending))
+		}
+		if len(unnamed) > 0 {
+			if showUnnamed {
+				items = append(items, menu.Item{ID: bluetoothUnnamedID, Label: "hide unnamed devices", Height: 36, KeepOpen: true})
+				for _, device := range unnamed {
+					items = append(items, bluetoothDeviceRow(device, false, pending))
+				}
+			} else {
+				plural := ""
+				if len(unnamed) != 1 {
+					plural = "s"
+				}
+				label := fmt.Sprintf("show %d unnamed device%s", len(unnamed), plural)
+				items = append(items, menu.Item{ID: bluetoothUnnamedID, Label: label, Height: 36, KeepOpen: true, Submenu: true})
 			}
-		} else {
-			plural := ""
-			if len(unnamed) != 1 {
-				plural = "s"
-			}
-			label := fmt.Sprintf("show %d unnamed device%s", len(unnamed), plural)
-			items = append(items, menu.Item{ID: bluetoothUnnamedID, Label: label, Height: 42, KeepOpen: true, Submenu: true})
 		}
 	}
 	if len(connected) == 0 && len(paired) == 0 && len(available) == 0 {
@@ -151,12 +168,73 @@ func sortDevices(devices []bluetooth.Device) {
 	})
 }
 
+// bluetoothConnectedMeta is the quiet status line under a connected device's
+// hero title: the pending operation, its battery, or plain "connected".
+func bluetoothConnectedMeta(device bluetooth.Device, pending map[dbus.ObjectPath]string) string {
+	if operation, busy := pending[device.Path]; busy {
+		return operation
+	}
+	if device.HasBattery {
+		return fmt.Sprintf("connected · %d%%", device.Battery)
+	}
+	return "connected"
+}
+
+// bluetoothHeroItems is one connected device's rounded box: a title row with
+// the status dot and a quiet metadata row carrying disconnect and forget.
+func bluetoothHeroItems(device bluetooth.Device, pending map[dbus.ObjectPath]string) []menu.Item {
+	_, busy := pending[device.Path]
+	title := menu.Item{
+		ID:        string(device.Path),
+		Icon:      bluetoothKindIcon(device),
+		TightIcon: true,
+		Label:     device.Name,
+		TitleFace: true,
+		Height:    28,
+		Box:       true,
+		Pinned:    true,
+		KeepOpen:  true,
+		NoHover:   true,
+	}
+	if busy {
+		title.Disabled = true
+	}
+	meta := menu.Item{
+		ID:         string(device.Path),
+		Label:      bluetoothConnectedMeta(device, pending),
+		QuietLabel: true,
+		Height:     30,
+		Box:        true,
+		Pinned:     true,
+		KeepOpen:   true,
+		NoHover:    true,
+	}
+	if busy {
+		meta.Disabled = true
+	} else {
+		meta.ActionID = string(device.Path)
+		meta.ActionIcon = bluetoothIconDisconnect
+		if device.Known() {
+			meta.ActionID2 = bluetoothForgetPrefix + string(device.Path)
+			meta.ActionIcon2 = bluetoothIconForget
+		}
+	}
+	return []menu.Item{
+		{Spacer: true, Height: 6, Box: true, BoxStart: true, BoxAccent: true, Pinned: true},
+		title,
+		meta,
+		{Spacer: true, Height: 6, Box: true, BoxEnd: true, Pinned: true},
+		{Spacer: true, Height: 6, Pinned: true},
+	}
+}
+
 func bluetoothDeviceRow(device bluetooth.Device, connected bool, pending map[dbus.ObjectPath]string) menu.Item {
 	row := menu.Item{
-		ID:     string(device.Path),
-		Icon:   bluetoothKindIcon(device),
-		Label:  device.Name,
-		Height: 42,
+		ID:        string(device.Path),
+		Icon:      bluetoothKindIcon(device),
+		TightIcon: true,
+		Label:     device.Name,
+		Height:    40,
 		// A row action reports its progress and any error in the card, so the
 		// card has to stay up while it runs.
 		KeepOpen: true,

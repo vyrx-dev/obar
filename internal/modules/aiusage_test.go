@@ -41,7 +41,7 @@ func TestAIUsageIconAndPercent(t *testing.T) {
 }
 
 func TestAIUsageCriticalToneIsTheReadableRed(t *testing.T) {
-	want := color.RGBA{R: 0xd0, G: 0x8a, B: 0x8a, A: 0xff}
+	want := theme.DangerForeground
 	if theme.AIUsageCriticalForeground != want {
 		t.Fatalf("AI critical tone = %#v, want %#v", theme.AIUsageCriticalForeground, want)
 	}

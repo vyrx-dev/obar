@@ -20,6 +20,17 @@ type Client struct {
 	hasPercentage bool
 	hasState      bool
 	ok            bool
+	// Charge threshold properties from UPower. NativePath drives the sysfs
+	// lookup; the three Charge* fields let an unsupported desktop report
+	// Supported: false without touching a file.
+	nativePath         string
+	thresholdSupported bool
+	thresholdEnabled   bool
+	chargeEndThreshold int
+	// propertyGeneration increments for every PropertiesChanged signal. A
+	// GetAll reply only applies if no newer signal landed while it was in
+	// flight.
+	propertyGeneration uint64
 
 	updates chan struct{}
 	conn    *dbus.Conn
@@ -77,64 +88,169 @@ func (c *Client) connect() error {
 }
 
 func (c *Client) read() error {
-	obj := c.conn.Object("org.freedesktop.UPower", c.path)
-	var props map[string]dbus.Variant
-	if err := obj.Call("org.freedesktop.DBus.Properties.GetAll", 0, "org.freedesktop.UPower.Device").Store(&props); err != nil {
-		return fmt.Errorf("get properties: %w", err)
+	_, err := c.readAll()
+	return err
+}
+
+// readAll re-fetches every UPower property and reports whether the cached
+// snapshot changed. It is used at connect, after an explicit control call and
+// when UPower invalidates a property name.
+func (c *Client) readAll() (bool, error) {
+	for attempt := 0; attempt < 3; attempt++ {
+		c.mu.Lock()
+		generation := c.propertyGeneration
+		conn := c.conn
+		path := c.path
+		c.mu.Unlock()
+		if conn == nil || path == "" {
+			return false, fmt.Errorf("upower is not connected")
+		}
+		obj := conn.Object("org.freedesktop.UPower", path)
+		var props map[string]dbus.Variant
+		if err := obj.Call("org.freedesktop.DBus.Properties.GetAll", 0, "org.freedesktop.UPower.Device").Store(&props); err != nil {
+			return false, fmt.Errorf("get properties: %w", err)
+		}
+		changed, applied := c.applyFullProperties(generation, props)
+		if applied {
+			return changed, nil
+		}
 	}
+	// A stream of signals constantly superseded the reply. Their state is newer
+	// than anything GetAll can provide, so skipping this stale reply is safe.
+	return false, nil
+}
+
+// applyFullProperties applies a GetAll reply only if no PropertiesChanged
+// signal has landed since the read began.
+func (c *Client) applyFullProperties(generation uint64, props map[string]dbus.Variant) (changed, applied bool) {
 	c.mu.Lock()
-	if v, ok := props["Percentage"].Value().(float64); ok {
-		c.percentage = int(math.Round(v))
-		c.hasPercentage = true
+	defer c.mu.Unlock()
+	if c.propertyGeneration != generation {
+		return false, false
 	}
-	if v, ok := props["State"].Value().(uint32); ok {
-		c.state = v
-		c.hasState = true
+	return c.applyPropertiesLocked(props), true
+}
+
+// applyPropertiesLocked applies a full or partial PropertiesChanged map and
+// reports whether any value the caller cares about changed. The caller holds
+// c.mu. Every property is only overwritten by a value of its real D-Bus type,
+// so a malformed signal never zeroes a good reading.
+func (c *Client) applyPropertiesLocked(props map[string]dbus.Variant) bool {
+	changed := false
+	if v, ok := props["Percentage"]; ok {
+		if f, ok := v.Value().(float64); ok {
+			percentage := int(math.Round(f))
+			changed = changed || !c.hasPercentage || percentage != c.percentage
+			c.percentage = percentage
+			c.hasPercentage = true
+		}
+	}
+	if v, ok := props["State"]; ok {
+		if s, ok := v.Value().(uint32); ok {
+			changed = changed || !c.hasState || s != c.state
+			c.state = s
+			c.hasState = true
+		}
+	}
+	if v, ok := props["NativePath"]; ok {
+		if s, ok := v.Value().(string); ok {
+			changed = changed || s != c.nativePath
+			c.nativePath = s
+		}
+	}
+	if v, ok := props["ChargeThresholdSupported"]; ok {
+		if supported, ok := v.Value().(bool); ok {
+			changed = changed || supported != c.thresholdSupported
+			c.thresholdSupported = supported
+		}
+	}
+	if v, ok := props["ChargeThresholdEnabled"]; ok {
+		if enabled, ok := v.Value().(bool); ok {
+			changed = changed || enabled != c.thresholdEnabled
+			c.thresholdEnabled = enabled
+		}
+	}
+	if v, ok := props["ChargeEndThreshold"]; ok {
+		if end, ok := v.Value().(uint32); ok {
+			changed = changed || int(end) != c.chargeEndThreshold
+			c.chargeEndThreshold = int(end)
+		}
 	}
 	c.ok = c.hasPercentage && c.hasState
-	c.mu.Unlock()
-	return nil
+	return changed
 }
 
 func (c *Client) watch() {
 	for signal := range c.signals {
-		if signal.Name != "org.freedesktop.DBus.Properties.PropertiesChanged" || len(signal.Body) < 2 {
+		if signal.Name != "org.freedesktop.DBus.Properties.PropertiesChanged" {
 			continue
 		}
-		iface, ok := signal.Body[0].(string)
-		if !ok || iface != "org.freedesktop.UPower.Device" {
-			continue
-		}
-		changed, ok := signal.Body[1].(map[string]dbus.Variant)
+		changed, invalidated, ok := parsePropertiesChanged(signal.Body)
 		if !ok {
 			continue
 		}
 		c.mu.Lock()
-		changedState := false
-		if v, ok := changed["Percentage"]; ok {
-			if f, ok := v.Value().(float64); ok {
-				percentage := int(math.Round(f))
-				changedState = changedState || percentage != c.percentage
-				c.percentage = percentage
-				c.hasPercentage = true
-			}
-		}
-		if v, ok := changed["State"]; ok {
-			if s, ok := v.Value().(uint32); ok {
-				changedState = changedState || s != c.state
-				c.state = s
-				c.hasState = true
-			}
-		}
-		c.ok = c.hasPercentage && c.hasState
+		c.propertyGeneration++
+		changedState := c.applyPropertiesLocked(changed)
 		c.mu.Unlock()
+		if invalidatedNeedsRefresh(invalidated) {
+			refreshed, err := c.readAll()
+			if err == nil {
+				changedState = changedState || refreshed
+			}
+		}
 		if !changedState {
 			continue
 		}
-		select {
-		case c.updates <- struct{}{}:
-		default:
+		c.notifyUpdate()
+	}
+}
+
+// parsePropertiesChanged validates one PropertiesChanged body and extracts the
+// changed map and the invalidated property-name list. Traditional signals have
+// two body elements; a third []string lists names whose value must be re-read.
+func parsePropertiesChanged(body []interface{}) (map[string]dbus.Variant, []string, bool) {
+	if len(body) < 2 {
+		return nil, nil, false
+	}
+	iface, ok := body[0].(string)
+	if !ok || iface != "org.freedesktop.UPower.Device" {
+		return nil, nil, false
+	}
+	changed, ok := body[1].(map[string]dbus.Variant)
+	if !ok {
+		return nil, nil, false
+	}
+	var invalidated []string
+	if len(body) >= 3 {
+		invalidated, _ = body[2].([]string)
+	}
+	return changed, invalidated, true
+}
+
+// invalidatedNeedsRefresh reports whether a PropertiesChanged invalidated list
+// names any value the battery card or charge controls depend on.
+func invalidatedNeedsRefresh(names []string) bool {
+	for _, name := range names {
+		switch name {
+		case "Percentage", "State", "IsPresent", "NativePath",
+			"ChargeThresholdSupported", "ChargeThresholdEnabled",
+			"ChargeStartThreshold", "ChargeEndThreshold", "ChargeThresholdSettingsSupported":
+			return true
 		}
+	}
+	return false
+}
+
+// notifyUpdate posts one pending update without ever blocking an event
+// handler. A closed client (nil channel) is a no-op.
+func (c *Client) notifyUpdate() {
+	if c.updates == nil {
+		return
+	}
+	select {
+	case c.updates <- struct{}{}:
+	default:
 	}
 }
 

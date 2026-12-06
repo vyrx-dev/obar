@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modules · OBAR</title>
+<meta name="description" content="All fifteen OBAR bar modules and the wallpaper picker: data sources, visual states, thresholds, click and scroll actions, and interactive cards. Includes a live preview stage.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+<script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
+    <div class="topbar-actions">
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
+        <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
+        <svg class="i moon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
+      </button>
+      <button class="icon-btn menu-toggle" type="button" data-drawer-toggle aria-expanded="false" aria-controls="wiki-sidebar" aria-label="Open documentation menu">
+        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#menu"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<div class="shell">
+  <aside class="sidebar" id="wiki-sidebar">
+    <div class="side-inner">
+      <div class="side-head">
+        <span class="mono">documentation</span>
+        <button class="icon-btn" type="button" data-drawer-close aria-label="Close documentation menu">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg>
+        </button>
+      </div>
+      <nav class="side-nav" aria-label="Wiki">
+        <p class="side-label">Start</p>
+        <a href="index.html"><span>Overview</span><span class="num">01</span></a>
+        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
+        <a href="installation.html"><span>Installation</span><span class="num">03</span></a>
+        <p class="side-label">Customize</p>
+        <a href="configuration.html"><span>Configuration</span><span class="num">04</span></a>
+        <a href="modules.html" aria-current="page"><span>Modules</span><span class="num">05</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">06</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
+        <p class="side-label">Develop</p>
+        <a href="extending.html"><span>Extending OBAR</span><span class="num">09</span></a>
+        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">10</span></a>
+        <a href="contributing.html"><span>Contributing</span><span class="num">11</span></a>
+      </nav>
+    </div>
+  </aside>
+  <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
+
+  <main class="content" id="main">
+    <header class="page-head">
+      <p class="eyebrow">05 · modules</p>
+      <h1>Modules</h1>
+      <p class="lead">Fifteen modules are compiled into the bar, arranged across <code>left</code>, <code>center</code> and <code>right</code>. Each has a data source, a small set of visual states, and often a card. The wallpaper picker is a built-in surface rather than a module, and it is documented at the end.</p>
+      <div class="page-meta">
+        <span class="chip">15 modules</span>
+        <span class="chip">3 sections</span>
+        <span class="chip">middle-click text mode</span>
+      </div>
+    </header>
+
+    <h2 id="workbench">Live preview</h2>
+    <p>Hover or focus a menu to see its card. The preview is a static rendering of the real layout language: obsidian surfaces, sage accents, frosted inner boxes, not a screenshot.</p>
+
+    <div class="workbench">
+      <div class="module-list" aria-label="Menu index">
+        <a class="module-row is-active" href="#module-wifi" data-preview="wifi" data-preview-default data-title="Wi-Fi" data-note="NetworkManager strength glyph, a connected hero card with band and IP, and an inline password prompt.">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg>
+          <span class="mid"><strong>wifi</strong><span>NetworkManager</span></span>
+          <span class="tag">right</span>
+        </a>
+        <a class="module-row" href="#module-bluetooth" data-preview="bluetooth" data-title="Bluetooth" data-note="BlueZ adapter state, connected hero cards, pairing, and a card-scoped agent.">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#bluetooth"/></svg>
+          <span class="mid"><strong>bluetooth</strong><span>BlueZ devices</span></span>
+          <span class="tag">right</span>
+        </a>
+        <a class="module-row" href="#module-volume" data-preview="volume" data-title="Volume" data-note="PipeWire level and mute state, with output, input and per-app boxes in one card.">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#volume"/></svg>
+          <span class="mid"><strong>volume</strong><span>PipeWire level</span></span>
+          <span class="tag">right</span>
+        </a>
+        <a class="module-row" href="#module-battery" data-preview="battery" data-title="Battery" data-note="A 260 px card: live charge meter, profile strip, and 60/80/100 charge-limit segments.">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#battery"/></svg>
+          <span class="mid"><strong>battery</strong><span>UPower &amp; power profiles</span></span>
+          <span class="tag">right</span>
+        </a>
+        <a class="module-row" href="#module-github" data-preview="github" data-title="GitHub" data-note="Unread notifications plus a chronological activity feed of PRs, issues, stars and followers.">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#github"/></svg>
+          <span class="mid"><strong>github</strong><span>gh notifications</span></span>
+          <span class="tag">right</span>
+        </a>
+        <a class="module-row" href="#module-media" data-preview="media" data-title="Media" data-note="MPRIS now playing. Left-click opens the card; right-click toggles playback.">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#media"/></svg>
+          <span class="mid"><strong>media</strong><span>MPRIS now playing</span></span>
+          <span class="tag">center</span>
+        </a>
+        <a class="module-row" href="#module-ai" data-preview="ai" data-title="AI usage" data-note="Read-only account meters from ai-usagebar, with model-pool headings.">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#spark"/></svg>
+          <span class="mid"><strong>ai</strong><span>ai-usagebar meters</span></span>
+          <span class="tag">right</span>
+        </a>
+        <a class="module-row" href="#module-clock" data-preview="calendar" data-title="Clock" data-note="Minute-boundary HH:MM. Left-click opens the Monday-first calendar; right-click opens notifications.">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#clock"/></svg>
+          <span class="mid"><strong>clock</strong><span>time &amp; calendar</span></span>
+          <span class="tag">right</span>
+        </a>
+        <a class="module-row" href="notifications-osd.html#center" data-preview="notifications" data-title="Notification Center" data-note="Newest-first cards, five visible, with DND, clear-all, and individual dismiss. Also on right-click clock.">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#bell"/></svg>
+          <span class="mid"><strong>notifications</strong><span>center &amp; DND</span></span>
+          <span class="tag">surface</span>
+        </a>
+        <a class="module-row" href="configuration.html#layout-editor" data-preview="layout" data-title="Layout editor" data-note="Right-click empty bar to arrange all modules across three lanes. Only settled drops are saved.">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#layout"/></svg>
+          <span class="mid"><strong>layout editor</strong><span>three-lane drag &amp; drop</span></span>
+          <span class="tag">surface</span>
+        </a>
+        <a class="module-row" href="#module-wallpaper" data-preview="wallpaper" data-title="Wallpaper picker" data-note="Five-preview carousel, filename search, cached thumbnails, per-output apply through swaybg.">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#image"/></svg>
+          <span class="mid"><strong>wallpaper</strong><span>picker &amp; swaybg</span></span>
+          <span class="tag">surface</span>
+        </a>
+      </div>
+
+      <aside class="stage" data-stage aria-label="Interactive menu preview">
+        <div class="stage-frame">
+          <p class="stage-hint">hover a menu <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arr"/></svg></p>
+          <div class="stage-body">
+            <div class="stage-card" data-preview-card="wifi">
+              <div class="mc-head">
+                <div class="mc-title"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg>wifi</div>
+                <div class="mc-actions"><span class="mc-switch on"></span><svg class="i" aria-hidden="true"><use href="assets/icons.svg#refresh"/></svg></div>
+              </div>
+              <div class="mc-body">
+                <div class="mc-box mc-box-accent">
+                  <div class="mc-row" style="border-bottom:0">
+                    <span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg><strong>Home-5G</strong></span>
+                    <span class="right">82%</span>
+                  </div>
+                  <div class="mc-row" style="border-bottom:0;padding-top:0">
+                    <span class="quiet" style="font-size:9.5px">5 GHz · 192.168.1.42 · 82%</span>
+                    <span class="right" style="display:flex;gap:6px"><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#power"/></svg><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#trash"/></svg></span>
+                  </div>
+                </div>
+                <p class="mc-heading">available</p>
+                <div class="mc-row"><span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg><strong>Studio</strong> <span class="mc-pill">saved</span></span><span class="right">64%</span></div>
+                <div class="mc-row"><span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg>Neighbour</span><span class="right">41%</span></div>
+              </div>
+            </div>
+            <div class="stage-card" data-preview-card="bluetooth" hidden>
+              <div class="mc-head">
+                <div class="mc-title"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#bluetooth"/></svg>bluetooth</div>
+                <div class="mc-actions"><span class="mc-switch on"></span><svg class="i" aria-hidden="true"><use href="assets/icons.svg#refresh"/></svg></div>
+              </div>
+              <div class="mc-body">
+                <div class="mc-box mc-box-accent">
+                  <div class="mc-row" style="border-bottom:0">
+                    <span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#headphones"/></svg><strong>WH-1000XM5</strong></span>
+                    <span class="mc-pill">connected</span>
+                  </div>
+                  <div class="mc-row" style="border-bottom:0;padding-top:0">
+                    <span class="quiet" style="font-size:9.5px">connected · 72%</span>
+                    <span class="right" style="display:flex;gap:6px"><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#power"/></svg><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#trash"/></svg></span>
+                  </div>
+                </div>
+                <p class="mc-heading">paired</p>
+                <div class="mc-row"><span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#cpu"/></svg>Keyboard</span><span class="right">›</span></div>
+                <p class="mc-heading">available</p>
+                <div class="mc-row"><span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#headphones"/></svg>Speaker</span><span class="right">pair</span></div>
+              </div>
+            </div>
+            <div class="stage-card" data-preview-card="volume" hidden>
+              <div class="mc-head">
+                <div class="mc-title"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#volume"/></svg>volume</div>
+                <div class="mc-actions"><span class="quiet" style="font-size:9px">42%</span></div>
+              </div>
+              <div class="mc-body">
+                <div style="display:flex;gap:6px">
+                  <div class="mc-box" style="flex:1;margin:0">
+                    <div class="mc-meter-row"><span>output</span><svg class="i" style="width:11px;height:11px" aria-hidden="true"><use href="assets/icons.svg#volume"/></svg></div>
+                    <div class="mc-meter"><i style="width:42%"></i></div>
+                    <div class="mc-row" style="border-bottom:0;padding:6px 0 0"><span class="quiet" style="font-size:9px">Speakers</span><span class="right">42%</span></div>
+                  </div>
+                  <div class="mc-box" style="flex:1;margin:0">
+                    <div class="mc-meter-row"><span>input</span><svg class="i" style="width:11px;height:11px" aria-hidden="true"><use href="assets/icons.svg#volume-mute"/></svg></div>
+                    <div class="mc-meter"><i style="width:68%"></i></div>
+                    <div class="mc-row" style="border-bottom:0;padding:6px 0 0"><span class="quiet" style="font-size:9px">Microphone</span><span class="right">68%</span></div>
+                  </div>
+                </div>
+                <div class="mc-box">
+                  <p class="mc-heading" style="margin-top:0">apps</p>
+                  <div class="mc-row"><span class="left"><strong>Spotify</strong></span><span class="right">55%</span></div>
+                  <div class="mc-meter" style="height:3px"><i style="width:55%"></i></div>
+                  <div class="mc-row" style="margin-top:5px"><span class="left"><strong>Firefox</strong></span><span class="right">18%</span></div>
+                  <div class="mc-meter" style="height:3px"><i style="width:18%"></i></div>
+                </div>
+              </div>
+            </div>
+            <div class="stage-card battery-card" data-preview-card="battery" hidden>
+              <div class="mc-head">
+                <div class="mc-title"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#battery"/></svg>battery</div>
+                <div class="mc-actions"><span class="quiet" style="font-size:9px">UPower</span></div>
+              </div>
+              <div class="mc-body">
+                <div class="mc-box">
+                  <div class="mc-meter-row"><span><svg class="i" style="width:11px;height:11px;vertical-align:-1px" aria-hidden="true"><use href="assets/icons.svg#battery"/></svg> pending charge</span><strong>79%</strong></div>
+                  <div class="mc-meter" style="height:5px;margin-top:8px"><i class="warn" style="width:79%"></i></div>
+                </div>
+                <div class="mc-heading-row"><span>power profile</span></div>
+                <div class="mc-seg" role="group" aria-label="Power profile">
+                  <button type="button" aria-pressed="false" aria-label="Power saver"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#leaf"/></svg></button>
+                  <button type="button" class="on" aria-pressed="true" aria-label="Balanced"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#scale"/></svg></button>
+                  <button type="button" aria-pressed="false" aria-label="Performance"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#gauge"/></svg></button>
+                </div>
+                <div class="mc-heading-row"><span>charge limit</span></div>
+                <div class="mc-seg" role="group" aria-label="Charge limit">
+                  <button type="button" aria-pressed="false">60%</button>
+                  <button type="button" class="on" aria-pressed="true">80%</button>
+                  <button type="button" aria-pressed="false">100%</button>
+                </div>
+              </div>
+            </div>
+            <div class="stage-card" data-preview-card="github" hidden>
+              <div class="mc-head">
+                <div class="mc-title"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#github"/></svg>github</div>
+                <div class="mc-actions"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#check"/></svg></div>
+              </div>
+              <div data-tabs>
+                <div class="mc-tabs" role="tablist" aria-label="GitHub card pages">
+                  <button type="button" role="tab" id="gh-tab-notifications" aria-controls="gh-notifications" aria-selected="true">Notifications 2</button>
+                  <button type="button" role="tab" id="gh-tab-activity" aria-controls="gh-activity" aria-selected="false">Activity</button>
+                </div>
+                <div id="gh-notifications" role="tabpanel" aria-labelledby="gh-tab-notifications">
+                  <div class="mc-body" style="padding-top:6px">
+                    <div class="mc-box">
+                      <div class="mc-row" style="border-bottom:0"><span class="left"><span class="mc-pill">issue</span><strong>vyrx-dev/obar</strong></span><span class="right">2m</span></div>
+                      <div class="mc-row" style="border-bottom:0;padding-top:0"><span style="color:#e4e4e4">Layout editor: keep disabled rows in place</span><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#check"/></svg></div>
+                    </div>
+                    <div class="mc-box">
+                      <div class="mc-row" style="border-bottom:0"><span class="left"><span class="mc-pill">pr</span><strong>vyrx-dev/obar</strong></span><span class="right">18m</span></div>
+                      <div class="mc-row" style="border-bottom:0;padding-top:0"><span style="color:#e4e4e4">notify: cap the toast strip at four</span><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#check"/></svg></div>
+                    </div>
+                  </div>
+                </div>
+                <div id="gh-activity" role="tabpanel" aria-labelledby="gh-tab-activity" hidden>
+                  <div class="mc-body" style="padding-top:6px">
+                    <p class="mc-heading">pull requests &amp; issues</p>
+                    <div class="mc-row"><span class="left"><span class="mc-pill">pr</span><strong>vyrx-dev/obar</strong></span><span class="right">2m</span></div>
+                    <div class="mc-row" style="border-bottom:0;padding-top:0"><span style="color:#e4e4e4">settings: keep disabled rows in place</span></div>
+                    <div class="mc-row"><span class="left"><span class="mc-pill">issue</span><strong>vyrx-dev/obar</strong></span><span class="right">18m</span></div>
+                    <div class="mc-row" style="border-bottom:0;padding-top:0"><span style="color:#e4e4e4">notify: replace power and wallpaper toasts</span></div>
+                    <p class="mc-heading">stars &amp; followers</p>
+                    <div class="mc-row"><span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#spark"/></svg>starred obar</span><span class="right">1h</span></div>
+                    <div class="mc-row"><span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#github"/></svg>new follower</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="stage-card" data-preview-card="media" hidden>
+              <div class="mc-head">
+                <div class="mc-title"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#media"/></svg>now playing</div>
+                <div class="mc-actions"><span class="quiet" style="font-size:9px">mpv</span></div>
+              </div>
+              <div class="mc-body" style="display:flex;gap:10px">
+                <div style="flex:none;width:66px;height:66px;border:1px solid #2a2a2a;background:linear-gradient(135deg,#2d2d2d,#0b0b0b);display:grid;place-items:center;color:#666">
+                  <svg class="i" style="width:18px;height:18px" aria-hidden="true"><use href="assets/icons.svg#media"/></svg>
+                </div>
+                <div style="min-width:0;flex:1">
+                  <div style="color:#e4e4e4;font-size:12px">Says</div>
+                  <div style="color:#949494;font-size:10px">Nils Frahm</div>
+                  <div class="mc-meter" style="margin-top:12px"><i style="width:38%"></i></div>
+                  <div style="display:flex;justify-content:space-between;color:#666;font:400 8px var(--mono);margin-top:4px"><span>1:42</span><span>4:31</span></div>
+                </div>
+              </div>
+              <div class="mc-body" style="padding-top:0;display:flex;justify-content:center;gap:18px;color:#a8a8a8">
+                <svg class="i" style="width:12px;height:12px" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg>
+                <svg class="i" style="width:13px;height:13px" aria-hidden="true"><use href="assets/icons.svg#media"/></svg>
+                <svg class="i" style="width:12px;height:12px" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg>
+              </div>
+            </div>
+            <div class="stage-card" data-preview-card="ai" hidden>
+              <div class="mc-head">
+                <div class="mc-title"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#spark"/></svg>ai usage</div>
+                <div class="mc-actions"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#refresh"/></svg></div>
+              </div>
+              <div class="mc-body">
+                <div class="mc-box">
+                  <div class="mc-row" style="border-bottom:0"><span class="left"><span class="dot" style="width:5px;height:5px;border-radius:50%;background:#7da680"></span><strong>personal</strong></span><span class="mc-pill">auto</span></div>
+                  <p class="mc-heading" style="margin-top:2px">sonnet · 5h</p>
+                  <div class="mc-meter"><i style="width:31%"></i></div>
+                  <div class="mc-row" style="border-bottom:0;padding-top:4px"><span class="quiet" style="font-size:9px">31% used · resets 18:00</span><span class="right">31%</span></div>
+                </div>
+                <div class="mc-box">
+                  <div class="mc-row" style="border-bottom:0"><span class="left"><span class="dot" style="width:5px;height:5px;border-radius:50%;background:#666"></span><strong>work</strong></span><span class="right">--</span></div>
+                  <p class="mc-heading" style="margin-top:2px">opus · 7d</p>
+                  <div class="mc-meter"><i class="danger" style="width:92%"></i></div>
+                  <div class="mc-row" style="border-bottom:0;padding-top:4px"><span class="quiet" style="font-size:9px">92% used · resets Monday</span><span class="right" style="color:#d88484">92%</span></div>
+                </div>
+              </div>
+            </div>
+            <div class="stage-card" data-preview-card="calendar" hidden>
+              <div class="mc-head">
+                <div class="mc-title"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#calendar"/></svg>december 2026</div>
+                <div class="mc-actions"><span>‹</span><span>›</span></div>
+              </div>
+              <div class="mc-body">
+                <div class="mc-calendar">
+                  <span>mon</span><span>tue</span><span>wed</span><span>thu</span><span>fri</span><span>sat</span><span>sun</span>
+                  <span>30</span><span class="day">1</span><span class="day">2</span><span class="day">3</span><span class="day">4</span><span class="day">5</span><span class="day today">6</span>
+                  <span class="day">7</span><span class="day">8</span><span class="day">9</span><span class="day">10</span><span class="day">11</span><span class="day">12</span><span class="day">13</span>
+                  <span class="day">14</span><span class="day">15</span><span class="day">16</span><span class="day">17</span><span class="day">18</span><span class="day">19</span><span class="day">20</span>
+                  <span class="day">21</span><span class="day">22</span><span class="day">23</span><span class="day">24</span><span class="day">25</span><span class="day">26</span><span class="day">27</span>
+                  <span class="day">28</span><span class="day">29</span><span class="day">30</span><span class="day">31</span><span>1</span><span>2</span><span>3</span>
+                </div>
+              </div>
+            </div>
+            <div class="stage-card" data-preview-card="notifications" hidden>
+              <div class="mc-head">
+                <div class="mc-title"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#bell"/></svg>notifications <span class="quiet">4</span></div>
+                <div class="mc-actions" style="color:#cca86e"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#bell-off"/></svg></div>
+                <div class="mc-actions"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#check"/></svg></div>
+              </div>
+              <div class="mc-body" style="padding-top:6px">
+                <div class="mc-box" style="border-left:2px solid #d88484">
+                  <div class="mc-row" style="border-bottom:0"><strong>Battery low</strong><span class="right">now</span></div>
+                  <div class="quiet" style="font-size:9.5px">10% remaining. Connect a charger.</div>
+                </div>
+                <div class="mc-box" style="border-left:2px solid #d88484">
+                  <div class="mc-row" style="border-bottom:0"><strong>Deploy finished</strong><span class="right">2m</span></div>
+                  <div class="quiet" style="font-size:9.5px">production · build 8412</div>
+                </div>
+                <div class="mc-box">
+                  <div class="mc-row" style="border-bottom:0"><strong>New message</strong><span class="right">9m</span></div>
+                  <div class="quiet" style="font-size:9.5px">Ada · “the layout works now”</div>
+                </div>
+                <div class="mc-box">
+                  <div class="mc-row" style="border-bottom:0"><strong>Calendar</strong><span class="right">1h</span></div>
+                  <div class="quiet" style="font-size:9.5px">standup in 15 minutes</div>
+                </div>
+              </div>
+            </div>
+            <div class="stage-card" data-preview-card="layout" hidden>
+              <div class="mc-head">
+                <div class="mc-title"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#layout"/></svg>layout</div>
+                <div class="mc-actions"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></div>
+              </div>
+              <div class="mc-body">
+                <div class="mc-lanes">
+                  <div class="mc-lane"><b>left</b><span>☰ workspaces</span></div>
+                  <div class="mc-lane"><b>center</b><span>☰ media</span></div>
+                  <div class="mc-lane"><b>right</b><span>☰ tray</span><span>☰ nix</span><span>☰ cpu</span><span>☰ wifi</span><span>☰ clock</span></div>
+                </div>
+                <p class="quiet" style="margin:7px 0 0;font-size:9px">drag between lanes · checkbox hides · settled drop saves</p>
+              </div>
+            </div>
+            <div class="stage-card" data-preview-card="wallpaper" hidden>
+              <div class="mc-head">
+                <div class="mc-title"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#image"/></svg>wallpaper</div>
+                <div class="mc-actions"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#search"/></svg></div>
+              </div>
+              <div class="mc-body">
+                <div class="mc-row" style="border:1px solid #2a2a2a;padding:5px 7px;color:#666"><span>search wallpapers…</span></div>
+                <div class="mc-wall">
+                  <i></i><i class="big"></i><i></i>
+                </div>
+                <div class="mc-row" style="border-bottom:0;justify-content:center"><strong>mountains.jpg</strong></div>
+                <div class="mc-row" style="border-bottom:0;justify-content:center"><span class="quiet" style="font-size:9px">enter to apply · middle-click empty bar to open</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <div class="note">
+      <span class="note-label">Text mode</span>
+      <p>Ten modules (<code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code> and <code>nix</code>) switch between glyph and text with a middle-click. The choice is stored in <code>settings.textModules</code>. The glyph is always the fallback when the Nerd Font lacks a codepoint.</p>
+    </div>
+
+    <svg class="rule" aria-hidden="true"><use href="assets/icons.svg#rule1"/></svg>
+
+    <section aria-labelledby="reference">
+      <div class="section-head">
+        <h2 id="reference">Module reference</h2>
+        <span class="kicker">15 modules · 1 picker</span>
+      </div>
+
+      <article class="module-doc" id="module-workspaces">
+        <h3><code>workspaces</code> <span class="slot">left · default</span></h3>
+        <div class="facts">
+          <div><b>source</b><span>Niri <code>$NIRI_SOCKET</code> event stream</span></div>
+          <div><b>states</b><span>focused · active elsewhere · urgent · inactive</span></div>
+          <div><b>actions</b><span>left-click focus · scroll to step</span></div>
+        </div>
+        <p>Full-height sixteen-pixel cells sit flush against the left edge with no animation: the compositor changes focus, and the bar snaps to match. The focused workspace is a cool-tinted block with a semibold numeral; an active workspace on an unfocused monitor is a quieter recessed block; an urgent workspace gets a two-pixel danger bar at the bottom; inactive numerals stay dim.</p>
+        <p>Left-click switches to a cell. Scrolling over the row steps to the previous or next workspace on that output. If <code>$NIRI_SOCKET</code> is unset, the row is absent and the rest of the bar is unchanged. Other compositor backends are not implemented yet.</p>
+      </article>
+
+      <article class="module-doc" id="module-media">
+        <h3><code>media</code> <span class="slot">center · default</span></h3>
+        <div class="facts">
+          <div><b>source</b><span>MPRIS over the session bus</span></div>
+          <div><b>label</b><span><code>artist • title</code>, 55-rune cap</span></div>
+          <div><b>actions</b><span>left card · right play/pause · middle compact</span></div>
+        </div>
+        <p>The centred label follows the selected MPRIS player. Playing text is primary; paused text drops to the same tone at 40% alpha. With no player, the module is hidden. The compact form is a headphones glyph plus a 32-rune title, toggled by middle-click and persisted as <code>settings.mediaCompact</code>.</p>
+        <p>Left-click opens the media card: local cover art, a seek bar, previous/play-pause/next, and a player picker. The card only reads <code>Position</code> while it is open. Cover art is accepted from <code>file://</code> and <code>data:</code> sources with a 2 MB and 16 MP cap; remote art draws the neutral placeholder instead of adding an HTTP stack. The chosen player is stored in <code>settings.mediaPlayer</code>.</p>
+      </article>
+
+      <article class="module-doc" id="module-recording">
+        <h3><code>recording</code> <span class="slot">right · default</span></h3>
+        <div class="facts">
+          <div><b>source</b><span><code>/proc</code> scan for gpu-screen-recorder</span></div>
+          <div><b>state</b><span>red dot while recording · hidden otherwise</span></div>
+          <div><b>action</b><span>left-click runs <code>~/Scripts/screenrecord</code></span></div>
+        </div>
+        <p>The dot appears only while a <code>gpu-screen-recorder</code> process is running. Clicking it runs the owner's toggle script at <code>~/Scripts/screenrecord</code>; if the script is missing or not executable, one line is logged and the bar keeps running. The module never starts the recorder itself and never polls with a dedicated timer.</p>
+      </article>
+
+      <article class="module-doc" id="module-tray">
+        <h3><code>tray</code> <span class="slot">right · default</span></h3>
+        <div class="facts">
+          <div><b>source</b><span>StatusNotifierItem + <code>com.canonical.dbusmenu</code></span></div>
+          <div><b>modes</b><span>normal icon row · hover drawer</span></div>
+          <div><b>actions</b><span>left item menu · middle toggle mode</span></div>
+        </div>
+        <p>OBAR is both a StatusNotifierItem host and a watcher. If no watcher owns the name, it acquires it; if another watcher is running, it registers with that one and acts only as host. Icons are cached and SVG items are rasterised in-process, so no <code>rsvg-convert</code> or <code>gdk-pixbuf</code> is required. A missing icon draws a dim placeholder block rather than a hole.</p>
+        <p>Each icon has its own hit box. Left-click opens the item's <code>dbusmenu</code> card, including nested submenus, anchored to the clicked icon. Middle-click toggles the row between normal and hover-drawer mode, stored as <code>settings.trayMode</code>. Passive items stay hidden unless the bar was started with <code>-tray-show-passive</code>.</p>
+      </article>
+
+      <article class="module-doc" id="module-nix">
+        <h3><code>nix</code> <span class="slot">right · default</span></h3>
+        <div class="facts">
+          <div><b>source</b><span><code>/etc/nixos/flake.lock</code> mtime + inotify</span></div>
+          <div><b>thresholds</b><span>ok &lt;7d · warning 7–13d · critical ≥14d</span></div>
+          <div><b>text mode</b><span>yes · <code>nix 8d</code></span></div>
+        </div>
+        <p>The glyph and day count show how long the flake lock has gone unchanged. A warning is muted amber; fourteen days or more is danger red. A missing file draws the red <code>❄ ?</code> instead of a fabricated count. Inotify handles edits, and a thirty-minute day rollover keeps the number honest without polling the file.</p>
+      </article>
+
+      <article class="module-doc" id="module-cpu">
+        <h3><code>cpu</code> <span class="slot">right · default</span></h3>
+        <div class="facts">
+          <div><b>source</b><span><code>/proc/stat</code> on the shared 2 s tick</span></div>
+          <div><b>threshold</b><span>danger at ≥92%</span></div>
+          <div><b>text mode</b><span>yes · <code>cpu 14%</code></span></div>
+        </div>
+        <p>The percentage is sampled on the same two-second tick the memory and disk modules ride; there is no per-module polling loop. At 92% or above the value takes the shared danger red. Middle-click switches between the CPU glyph with its percentage and the text label, and the bar repaints only when the displayed state changes.</p>
+      </article>
+
+      <article class="module-doc" id="module-memory">
+        <h3><code>memory</code> <span class="slot">right · default</span></h3>
+        <div class="facts">
+          <div><b>source</b><span><code>MemTotal − MemAvailable</code></span></div>
+          <div><b>format</b><span>one decimal, <code>gb</code> suffix</span></div>
+          <div><b>text mode</b><span>yes · <code>mem 6.1gb</code></span></div>
+        </div>
+        <p>Used memory is derived from <code>/proc/meminfo</code> on the shared tick and rounded to one decimal GiB. There is no color threshold; the module is meant to be read, not alarmed. Middle-click toggles the glyph and text forms.</p>
+      </article>
+
+      <article class="module-doc" id="module-disk">
+        <h3><code>disk</code> <span class="slot">right · default</span></h3>
+        <div class="facts">
+          <div><b>source</b><span>root filesystem <code>/</code> usage</span></div>
+          <div><b>cadence</b><span>sampled every 30 s on the shared tick</span></div>
+          <div><b>text mode</b><span>yes · <code>disk 48%</code></span></div>
+        </div>
+        <p>The root filesystem percentage is refreshed every thirty seconds, not every two. Like memory, it has no automatic danger color; a full disk is visible because the number moves, not because the bar starts shouting.</p>
+      </article>
+
+      <article class="module-doc" id="module-ai">
+        <h3><code>ai</code> <span class="slot">right · default</span></h3>
+        <div class="facts">
+          <div><b>source</b><span><code>ai-usagebar usage --json</code>, schema v1</span></div>
+          <div><b>thresholds</b><span>warning ≥75% · critical ≥92%</span></div>
+          <div><b>actions</b><span>left card · middle text mode</span></div>
+        </div>
+        <p>The bar shows the automatic account's shortest positive window as a percentage. The glyph, not the number, is tinted by the account's long-horizon metric, so a monthly limit at 92% reads as critical even when the five-hour window is low. Text mode draws the label without the glyph.</p>
+        <p>Left-click opens the multi-account card: one frosted box per account, model-pool headings, meters with reset lines, and a footer refresh. OBAR only runs the CLI; it does not read provider credentials, call OAuth, or make HTTP requests. One read is in flight at a time. Refresh happens at startup, when the card has been open past sixty seconds, on the shared five-minute tick, after logind resume, and from the footer button. Without the CLI the bar shows <code>ai --</code>.</p>
+      </article>
+
+      <article class="module-doc" id="module-github">
+        <h3><code>github</code> <span class="slot">right · default</span></h3>
+        <div class="facts">
+          <div><b>source</b><span>authenticated <code>gh api</code></span></div>
+          <div><b>views</b><span>Notifications · Activity</span></div>
+          <div><b>actions</b><span>left card · middle text mode</span></div>
+        </div>
+        <p>The module shows the unread notification count. Zero dims the glyph and number without hiding the slot; a missing CLI, a failed <code>gh auth status</code>, or <code>-github=false</code> hides the module. One <code>gh api</code> command runs at a time: thirty seconds for notifications, fifteen for followers and stars. A rate-limit response backs off instead of retrying in a loop.</p>
+        <p>The card has two tabs. <strong>Notifications</strong> lists threads with per-thread mark-read checks and a mark-all-read button. <strong>Activity</strong> groups <code>pull requests &amp; issues</code> first and <code>stars &amp; followers</code> second; there is no follower-count footer. Both groups come from one GraphQL <code>Activity</code> query with a 15-second timeout (<code>internal/github/activity.go</code>). The header checkmark sends PUT/PATCH requests to mark notification threads read on GitHub. On Activity it clears the visible feed locally until new events or newer PR/issue updates arrive. Clicking a notification row passes one client-validated <code>https://github.com/...</code> URL to <code>xdg-open</code> with a ten-second timeout. OBAR never reads, passes or logs the token.</p>
+      </article>
+
+      <article class="module-doc" id="module-bluetooth">
+        <h3><code>bluetooth</code> <span class="slot">right · default</span></h3>
+        <div class="facts">
+          <div><b>source</b><span>BlueZ over the system D-Bus</span></div>
+          <div><b>states</b><span>off · powered · connected</span></div>
+          <div><b>actions</b><span>left card · middle text mode</span></div>
+        </div>
+        <p>The glyph has three states: a dim off icon, a powered icon, and a connected icon. With no adapter the module is hidden entirely and returns when BlueZ appears through <code>NameOwnerChanged</code>. Left-click opens the card: a power switch, a rescan button, connected hero cards with battery level, then <code>paired</code> and <code>available</code> sections. Unnamed nearby devices sit behind a single expandable row rather than disappearing.</p>
+        <p>Pairing uses an <code>org.bluez.Agent1</code> on its own connection that exists only while the card is open. It never calls <code>RequestDefaultAgent</code>, so it does not steal Noctalia's or another desktop's default pairing prompts. Forgetting a device is available from the row; there is no rfkill or discoverable switch.</p>
+      </article>
+
+      <article class="module-doc" id="module-wifi">
+        <h3><code>wifi</code> <span class="slot">right · default</span></h3>
+        <div class="facts">
+          <div><b>source</b><span>NetworkManager over D-Bus</span></div>
+          <div><b>states</b><span>five signal steps · restricted · off · ethernet</span></div>
+          <div><b>actions</b><span>left card · middle text mode</span></div>
+        </div>
+        <p>Wireless strength uses five glyph steps: full at 60% and above, then 50, 40 and 15. A portal or limited connection uses the restricted glyph; disconnected or radio-off uses the off glyph. Ethernet always keeps a text label, <code>eth &lt;ifname&gt;</code>, because a signal glyph would be meaningless.</p>
+        <p>Left-click opens the network card. The header carries the radio switch and a rescan button, with the scan spinner while a scan is running. A connected network gets a pinned hero box showing band, IP and signal, with disconnect and, for a saved profile, forget. Available networks show a saved badge and their signal; choosing a secured network opens the inline password prompt, which uses libxkbcommon to turn compositor keycodes into text. The card never changes radio state on open.</p>
+      </article>
+
+      <article class="module-doc" id="module-volume">
+        <h3><code>volume</code> <span class="slot">right · default</span></h3>
+        <div class="facts">
+          <div><b>source</b><span>PipeWire / WirePlumber via <code>wpctl</code> and <code>pactl</code></span></div>
+          <div><b>states</b><span>0–32 · 33–65 · 66–100 · mute</span></div>
+          <div><b>actions</b><span>left card · right mute · scroll level</span></div>
+        </div>
+        <p>The default glyph follows three equal steps, with a dedicated mute glyph. Text mode shows <code>vol 42%</code>. Scrolling over the module steps the output level and raises the volume OSD; right-click toggles mute.</p>
+        <p>The card is one output box and one input box side by side, each with a level, mute control, device name and a picker page. A full-width app box below lists active playback streams with per-app level and mute. Only the app rows scroll. The card reads cached snapshots, so opening it never runs a state-changing command.</p>
+      </article>
+
+      <article class="module-doc" id="module-battery">
+        <h3><code>battery</code> <span class="slot">right · default</span></h3>
+        <div class="facts">
+          <div><b>source</b><span>UPower D-Bus properties and signals</span></div>
+          <div><b>states</b><span>charging · discharging · full · critical ≤10%</span></div>
+          <div><b>card</b><span>meter · profile strip · charge-limit segments</span></div>
+        </div>
+        <p>The glyph uses a ten-step array, swapped for the charging array while charging and a full glyph at 100%. Charging takes the sage green; a battery at or below 10% takes the danger red even while plugged in, because the alert wins. Text mode shows <code>bat 76%</code>.</p>
+        <p>The compact 260 px card puts everything on one surface. A live charge meter sits above a <code>power profile</code> heading with a horizontal segmented icon strip (leaf, scale, gauge) and a <code>charge limit</code> heading with segmented buttons. OBAR prefers a writable sysfs threshold, which offers <code>60%</code>, <code>80%</code> and <code>100%</code>; the heading adds the value read back from the hardware only when no segment already shows the selected percentage. When sysfs is not writable, UPower is the fallback: its reported <code>&lt;N&gt;%</code> and <code>100%</code>, or <code>limit</code> / <code>full</code> with an <code>on</code> / <code>off</code> heading when no percentage is reported. Read-only hardware shows heading-only status. Threshold support, PolicyKit and the udev rule are covered in <a href="battery-power.html">Battery &amp; power</a>.</p>
+        <p>Switching the profile posts a native OBAR notification; repeated switches replace the existing toast in place instead of stacking another.</p>
+      </article>
+
+      <article class="module-doc" id="module-clock">
+        <h3><code>clock</code> <span class="slot">right · default</span></h3>
+        <div class="facts">
+          <div><b>source</b><span>local time at the minute boundary</span></div>
+          <div><b>left-click</b><span>Monday-first month calendar</span></div>
+          <div><b>right / middle</b><span>Notification Center / DND</span></div>
+        </div>
+        <p>The clock wakes at minute boundaries and after <code>systemd-logind</code> reports a resume, so a late timer still paints the current minute. It is the rightmost module in both tray modes.</p>
+        <p>Left-click opens the calendar: a Monday-first six-row grid with month chevrons. Clicking the month or year title jumps back to today. Right-click opens the Notification Center; middle-click toggles Do Not Disturb. The calendar and notification center are the same card surface, so only one is open at a time.</p>
+      </article>
+
+      <article class="module-doc" id="module-wallpaper">
+        <h3><code>wallpaper</code> <span class="slot">built-in picker · not a bar module</span></h3>
+        <div class="facts">
+          <div><b>open</b><span><code>obar --wall</code> or middle-click empty bar</span></div>
+          <div><b>source</b><span>XDG picture directories, or <code>-wallpaper-dir</code></span></div>
+          <div><b>apply</b><span><code>swaybg -o &lt;connector&gt; -i &lt;path&gt; -m fill</code></span></div>
+        </div>
+        <p>The picker is a five-preview carousel with one large centred image and four dim side previews. Typing filters by file name immediately; the search field is part of the card, not a separate dialog. Only the centred image applies. Applying a wallpaper posts a native OBAR notification; repeated changes replace the same toast. The last applied path is cached in <code>$XDG_CACHE_HOME/obar/wallpaper.json</code> and re-applied after the next first frame, because the <code>swaybg</code> children die with the bar.</p>
+        <p>Large sources are rendered through one generation-guarded ImageMagick child at a time into a 204×115 JPEG, cached on disk; without ImageMagick, sources up to 8 MP decode in-process and larger files are skipped. The scan caps at 24 MP. Without <code>swaybg</code>, the picker still opens but applying shows one error row. Direct commands are <code>--wall open</code>, <code>next</code>, <code>prev</code>, <code>random</code> and <code>set &lt;index&gt;</code>.</p>
+      </article>
+    </section>
+
+    <div class="note">
+      <span class="note-label">Adding a module</span>
+      <p>Every module is compiled in and wired through four packages. There is no runtime plugin API, by design. The step-by-step path is in <a href="extending.html">Extending OBAR</a>.</p>
+    </div>
+
+    <nav class="pager" aria-label="Previous and next">
+      <a class="prev" href="configuration.html">
+        <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
+        <span class="pager-title">Configuration, layout &amp; appearance</span>
+      </a>
+      <a class="next" href="blur.html">
+        <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
+        <span class="pager-title">Blur &amp; transparency</span>
+      </a>
+    </nav>
+  </main>
+
+  <aside class="toc" aria-label="On this page">
+    <p class="toc-label">On this page</p>
+    <nav>
+      <a href="#workbench">Live preview</a>
+      <a href="#reference">Module reference</a>
+      <a class="sub" href="#module-workspaces">workspaces</a>
+      <a class="sub" href="#module-media">media</a>
+      <a class="sub" href="#module-recording">recording</a>
+      <a class="sub" href="#module-tray">tray</a>
+      <a class="sub" href="#module-nix">nix</a>
+      <a class="sub" href="#module-cpu">cpu</a>
+      <a class="sub" href="#module-memory">memory</a>
+      <a class="sub" href="#module-disk">disk</a>
+      <a class="sub" href="#module-ai">ai</a>
+      <a class="sub" href="#module-github">github</a>
+      <a class="sub" href="#module-bluetooth">bluetooth</a>
+      <a class="sub" href="#module-wifi">wifi</a>
+      <a class="sub" href="#module-volume">volume</a>
+      <a class="sub" href="#module-battery">battery</a>
+      <a class="sub" href="#module-clock">clock</a>
+      <a class="sub" href="#module-wallpaper">wallpaper</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <span>Built by <a href="https://heyamit.dev">Amit</a></span>
+    <span><a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">MIT License</a></span>
+  </div>
+</footer>
+
+<script src="assets/site.js"></script>
+</body>
+</html>

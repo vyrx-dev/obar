@@ -8,11 +8,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/vyrx-dev/obar/internal/testutil"
 )
 
 func startPrivateSessionBus(t *testing.T) string {
@@ -20,7 +22,7 @@ func startPrivateSessionBus(t *testing.T) string {
 	if _, err := exec.LookPath("dbus-daemon"); err != nil {
 		t.Skip("dbus-daemon is not installed")
 	}
-	socket := filepath.Join(t.TempDir(), "bus")
+	socket := filepath.Join(testutil.ShortTempDir(t), "bus")
 	command := exec.Command("dbus-daemon", "--session", "--print-address=1", "--nofork", "--nopidfile", "--address=unix:path="+socket)
 	output, err := command.StdoutPipe()
 	if err != nil {
@@ -299,6 +301,60 @@ type imageDataFixture struct {
 	Data       []byte
 }
 
+func TestImageJobsAreBoundedAndDropWhenBusy(t *testing.T) {
+	var active, peak atomic.Int32
+	release := make(chan struct{})
+	server := &Server{
+		images:    make(chan ImageResult, 8),
+		imageSlot: make(chan struct{}, 1),
+		done:      make(chan struct{}),
+	}
+	server.setDecoder(func(any) *image.NRGBA {
+		now := active.Add(1)
+		for {
+			seen := peak.Load()
+			if now <= seen || peak.CompareAndSwap(seen, now) {
+				break
+			}
+		}
+		<-release
+		active.Add(-1)
+		return image.NewNRGBA(image.Rect(0, 0, 10, 10))
+	})
+
+	// Every job is submitted while the first decode still holds the only slot,
+	// so they all take the drop path instead of queueing goroutines.
+	for id := 0; id < 100; id++ {
+		server.startImageJob(imageJob{ID: uint32(id + 1), Created: time.Now(), Data: struct{}{}})
+	}
+	close(release)
+
+	select {
+	case result := <-server.Images():
+		if result.ID == 0 || result.Image == nil {
+			t.Fatalf("result = %+v", result)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the first image job never finished")
+	}
+	if got := peak.Load(); got != 1 {
+		t.Fatalf("concurrent decodes = %d, want at most one", got)
+	}
+	deadline := time.Now().Add(time.Second)
+	for len(server.imageSlot) != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if len(server.imageSlot) != 0 {
+		t.Fatal("the decode slot was not released")
+	}
+	select {
+	case result := <-server.Images():
+		t.Fatalf("a dropped job still produced %+v", result)
+	default:
+	}
+	close(server.done)
+}
+
 func TestNotifyReplyDoesNotWaitForImageDecode(t *testing.T) {
 	startPrivateSessionBus(t)
 	server := newTestServer(t)
@@ -338,4 +394,31 @@ func TestNotifyReplyDoesNotWaitForImageDecode(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("image decode never finished")
 	}
+}
+
+func TestNotifyClearsImageColumnWhenSlotBusy(t *testing.T) {
+	manager, _ := newTestManager()
+	server := &Server{
+		manager:   manager,
+		images:    make(chan ImageResult, 8),
+		imageSlot: make(chan struct{}, 1),
+		done:      make(chan struct{}),
+	}
+	server.scale.Store(2)
+	// Occupy the only decode slot so the image job is dropped.
+	server.imageSlot <- struct{}{}
+
+	id := server.notify("app", 0, "icon", "summary", "body", []string{}, nil, int32(0))
+	if id == 0 {
+		t.Fatal("Notify returned no id")
+	}
+	visible := server.manager.Display()
+	if len(visible) != 1 {
+		t.Fatalf("toasts = %d", len(visible))
+	}
+	if visible[0].HasImage {
+		t.Fatalf("busy slot left a reserved image column: %+v", visible[0])
+	}
+	<-server.imageSlot
+	close(server.done)
 }

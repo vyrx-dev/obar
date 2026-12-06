@@ -47,7 +47,7 @@ func TestAddAssignsMonotonicIDsAndDisplaysNewestFirst(t *testing.T) {
 	}
 }
 
-func TestDisplayCapsAtThreeVisible(t *testing.T) {
+func TestDisplayCapsAtMaxVisible(t *testing.T) {
 	manager, clock := newTestManager()
 	for index := 0; index < 5; index++ {
 		manager.Add(0, testContent(0), clock.Now())
@@ -254,6 +254,26 @@ func TestQueueLimitDropsOldest(t *testing.T) {
 	}
 }
 
+func TestPendingSignalsStayBounded(t *testing.T) {
+	manager, clock := newTestManager()
+	manager.SetDND(true)
+	// Each DND-suppressed notification queues one close signal.
+	for index := 0; index < maxPendingSignals+50; index++ {
+		manager.Add(0, testContent(0), clock.Now())
+	}
+	signals := manager.TakeSignals()
+	if len(signals) != maxPendingSignals {
+		t.Fatalf("pending signals = %d, want %d", len(signals), maxPendingSignals)
+	}
+	// The oldest signals were dropped; the newest survive.
+	if signals[0].ID == 1 {
+		t.Fatal("oldest signal was not dropped")
+	}
+	if last := signals[len(signals)-1].ID; last != uint32(maxPendingSignals+50) {
+		t.Fatalf("newest signal id = %d, want %d", last, maxPendingSignals+50)
+	}
+}
+
 func TestCloseNotificationReason(t *testing.T) {
 	manager, clock := newTestManager()
 	id := manager.Add(0, testContent(0), clock.Now())
@@ -369,21 +389,25 @@ func TestHistoryDedupesConsecutiveDuplicates(t *testing.T) {
 	}
 }
 
-func TestHistoryLimitIsTen(t *testing.T) {
+func TestHistoryLimitIsBounded(t *testing.T) {
 	manager, clock := newTestManager()
-	for index := 1; index <= 12; index++ {
-		content := testContent(0)
-		content.Summary = fmt.Sprintf("toast %d", index)
-		manager.Add(0, content, clock.Now())
+	for round := 0; round < 2; round++ {
+		for index := 1; index <= theme.NotifyMaxTotal; index++ {
+			content := testContent(0)
+			content.Summary = fmt.Sprintf("toast %d-%d", round, index)
+			manager.Add(0, content, clock.Now())
+		}
+		manager.DismissAll()
+		clock.now = clock.now.Add(theme.NotifyCloseDuration)
+		manager.Sweep(clock.Now())
 	}
-	manager.DismissAll()
 	if got := manager.History(); got != theme.NotifyHistoryLimit {
-		t.Fatalf("history = %d", got)
+		t.Fatalf("history = %d, want %d", got, theme.NotifyHistoryLimit)
 	}
 	if _, ok := manager.Restore(); !ok {
 		t.Fatal("restore failed")
 	}
-	if summary := manager.Display()[0].Summary; summary != "toast 12" {
+	if summary := manager.Display()[0].Summary; summary != fmt.Sprintf("toast 1-%d", theme.NotifyMaxTotal) {
 		t.Fatalf("restored %q", summary)
 	}
 }
@@ -411,17 +435,23 @@ func TestDNDSuppressesAndKeepsHistory(t *testing.T) {
 	}
 }
 
-func TestDNDReplaceStillUpdatesVisibleToast(t *testing.T) {
+func TestDNDReplaceSuppressesVisibleToast(t *testing.T) {
 	manager, clock := newTestManager()
 	id := manager.Add(0, testContent(0), clock.Now())
 	manager.SetDND(true)
 	replacement := testContent(0)
 	replacement.Summary = "updated"
-	if got := manager.Add(id, replacement, clock.Now()); got != id {
-		t.Fatalf("replace id = %d", got)
+	if got := manager.Add(id, replacement, clock.Now()); got == id {
+		t.Fatal("a DND replacement reused the visible toast id")
 	}
-	if manager.Total() != 1 || manager.Display()[0].Summary != "updated" {
-		t.Fatalf("display = %+v", manager.Display())
+	if old := manager.byID[id]; old == nil || !old.Closing {
+		t.Fatalf("old toast = %+v, want it closing", old)
+	}
+	if old := manager.byID[id]; old.Summary == "updated" {
+		t.Fatal("visible toast was refreshed under DND")
+	}
+	if entries := manager.HistoryEntries(); len(entries) != 1 || entries[0].Content.Summary != "updated" {
+		t.Fatalf("history = %+v, want the suppressed replacement", entries)
 	}
 }
 
@@ -709,5 +739,138 @@ func TestDeleteHistoryRemovesOnlyThatEntry(t *testing.T) {
 	}
 	if !manager.DeleteHistory(entries[0].ID) || manager.History() != 0 {
 		t.Fatal("history did not empty")
+	}
+}
+
+func TestHiddenCountExcludesClosingToasts(t *testing.T) {
+	manager, clock := newTestManager()
+	for index := 0; index < theme.NotifyMaxVisible+2; index++ {
+		manager.Add(0, testContent(0), clock.Now())
+	}
+	if got := manager.HiddenCount(); got != 2 {
+		t.Fatalf("hidden = %d, want 2", got)
+	}
+	// The oldest toast sits past the visible window; closing it must drop it
+	// from the count so the pill does not promise a toast that is leaving.
+	if !manager.DismissActiveWithoutHistory(1) {
+		t.Fatal("dismiss oldest failed")
+	}
+	if got := manager.HiddenCount(); got != 1 {
+		t.Fatalf("hidden after dismiss = %d, want 1", got)
+	}
+	manager.DismissActiveWithoutHistory(2)
+	if got := manager.HiddenCount(); got != 0 {
+		t.Fatalf("hidden after both dismissed = %d, want 0", got)
+	}
+}
+
+func TestCenterEntriesOrderAndSliceIsolation(t *testing.T) {
+	manager, clock := newTestManager()
+	one := testContent(0)
+	one.Summary = "one"
+	one.Body = []string{"body one"}
+	one.Actions = []Action{{Key: "open", Label: "Open"}}
+	oneID := manager.Add(0, one, clock.Now())
+	clock.now = clock.now.Add(time.Second)
+	two := testContent(0)
+	two.Summary = "two"
+	manager.Add(0, two, clock.Now())
+	manager.Dismiss(oneID, ReasonDismissed)
+	clock.now = clock.now.Add(time.Second)
+	three := testContent(0)
+	three.Summary = "three"
+	manager.Add(0, three, clock.Now())
+
+	entries := manager.CenterEntries()
+	if len(entries) != 3 {
+		t.Fatalf("entries = %+v", entries)
+	}
+	if entries[0].Summary != "three" || !entries[0].Active || entries[0].ToastID == 0 {
+		t.Fatalf("newest active = %+v", entries[0])
+	}
+	if entries[1].Summary != "two" || !entries[1].Active {
+		t.Fatalf("second active = %+v", entries[1])
+	}
+	if entries[2].Summary != "one" || entries[2].Active || entries[2].HistoryID == 0 {
+		t.Fatalf("history entry = %+v", entries[2])
+	}
+	if !entries[0].Time.After(entries[1].Time) {
+		t.Fatal("active entries are not newest-first")
+	}
+
+	// Callers may hold their copy while the model mutates underneath.
+	entries[2].Body[0] = "mutated"
+	entries[2].Actions[0].Label = "mutated"
+	fresh := manager.CenterEntries()
+	if fresh[2].Body[0] != "body one" || fresh[2].Actions[0].Label != "Open" {
+		t.Fatalf("history copy leaked into the model: %+v", fresh[2])
+	}
+
+	// Retained history stays newest-first behind the active toasts.
+	four := testContent(0)
+	four.Summary = "four"
+	fourID := manager.Add(0, four, clock.Now())
+	manager.Dismiss(fourID, ReasonDismissed)
+	ordered := manager.CenterEntries()
+	if len(ordered) != 4 || ordered[2].Summary != "four" || ordered[3].Summary != "one" {
+		t.Fatalf("history order = %+v", ordered)
+	}
+	if ordered[2].Active || ordered[3].Active {
+		t.Fatal("history entries reported as active")
+	}
+}
+
+func TestDismissActiveWithoutHistoryClosesButRetainsNothing(t *testing.T) {
+	manager, clock := newTestManager()
+	id := manager.Add(0, testContent(0), clock.Now())
+	if !manager.DismissActiveWithoutHistory(id) {
+		t.Fatal("dismiss failed")
+	}
+	if toast := manager.byID[id]; toast == nil || !toast.Closing {
+		t.Fatalf("toast = %+v, want it closing", toast)
+	}
+	if manager.History() != 0 {
+		t.Fatalf("history = %d, want none", manager.History())
+	}
+	signals := manager.TakeSignals()
+	if len(signals) != 1 || signals[0].ID != id || signals[0].Reason != ReasonDismissed {
+		t.Fatalf("signals = %+v", signals)
+	}
+	if manager.DismissActiveWithoutHistory(id) {
+		t.Fatal("dismissed an already closing toast twice")
+	}
+}
+
+func TestClearAllDropsActiveToastsAndHistory(t *testing.T) {
+	manager, clock := newTestManager()
+	first := manager.Add(0, testContent(0), clock.Now())
+	manager.Add(0, testContent(0), clock.Now())
+	manager.Dismiss(first, ReasonDismissed)
+	if manager.History() != 1 {
+		t.Fatalf("history = %d", manager.History())
+	}
+
+	if got := manager.ClearAll(); got != 2 {
+		t.Fatalf("cleared = %d, want one active plus one history entry", got)
+	}
+	if manager.History() != 0 {
+		t.Fatalf("history = %d, want empty", manager.History())
+	}
+	if len(manager.CenterEntries()) != 0 {
+		t.Fatalf("entries = %+v, want empty", manager.CenterEntries())
+	}
+	signals := manager.TakeSignals()
+	last := signals[len(signals)-1]
+	if last.Reason != ReasonDismissed || last.ID != 2 {
+		t.Fatalf("clear signal = %+v", last)
+	}
+
+	clock.now = clock.now.Add(theme.NotifyCloseDuration)
+	manager.Sweep(clock.Now())
+	if manager.Total() != 0 {
+		t.Fatalf("toasts = %d, want none after the close animation", manager.Total())
+	}
+	if manager.ClearAll() != 0 {
+		t.Fatal("cleared an already empty model")
 	}
 }

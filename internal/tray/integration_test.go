@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/vyrx-dev/obar/internal/testutil"
 )
 
 func TestWatcherRoleFollowsItemsOnPrivateBus(t *testing.T) {
@@ -31,6 +32,15 @@ func TestWatcherRoleFollowsItemsOnPrivateBus(t *testing.T) {
 	pngItem.register(t)
 
 	waitFor(t, "one item", func() bool { return len(client.Entries(1)) == 1 })
+	// The disk icon loads off the paint path: the first paint returns a
+	// placeholder and the sprite arrives on a later pass.
+	waitFor(t, "png icon loaded", func() bool {
+		if len(client.Entries(1)) != 1 {
+			return false
+		}
+		entry := client.Entries(1)[0]
+		return entry.Icon != nil && !entry.Placeholder
+	})
 	entry := client.Entries(1)[0]
 	if entry.ID != pngItem.id || entry.Icon == nil || entry.Placeholder {
 		t.Fatalf("entry = %+v", entry)
@@ -162,7 +172,7 @@ func startPrivateSessionBus(t *testing.T) {
 	if _, err := exec.LookPath("dbus-daemon"); err != nil {
 		t.Skip("dbus-daemon is not installed")
 	}
-	socket := filepath.Join(t.TempDir(), "bus")
+	socket := filepath.Join(testutil.ShortTempDir(t), "bus")
 	command := exec.Command("dbus-daemon", "--session", "--print-address=1", "--nofork", "--nopidfile", "--address=unix:path="+socket)
 	output, err := command.StdoutPipe()
 	if err != nil {

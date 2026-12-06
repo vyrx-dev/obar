@@ -702,7 +702,7 @@ func (c *Client) Entries(scale int32) []Entry {
 	entries := make([]Entry, 0, len(items))
 	for index := range items {
 		cached := &items[index]
-		icon, placeholder := c.icons.icon(cached, size)
+		icon, placeholder := c.icons.icon(cached, size, c.signalUpdate)
 		entries = append(entries, Entry{
 			ID:          cached.id,
 			Title:       cached.title,
@@ -713,6 +713,16 @@ func (c *Client) Entries(scale int32) []Entry {
 		})
 	}
 	return entries
+}
+
+// signalUpdate wakes the bar when an asynchronously loaded icon becomes ready,
+// without blocking the loader goroutine. It is passed to iconCache.icon as the
+// onReady callback so a disk miss loads off the paint path and repaints once.
+func (c *Client) signalUpdate() {
+	select {
+	case c.update <- struct{}{}:
+	default:
+	}
 }
 
 // Updates fires when an item was added, removed or changed a drawn property.

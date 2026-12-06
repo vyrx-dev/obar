@@ -2,30 +2,52 @@
 
 ## Current state (2026-12-06)
 
-All planned implementation phases are complete and merged. `main` is `b2473d5`
-and the bar is version `0.6.0`. No implementation PR is open. Only optional
-Phase 15 publish prep remains, and only if the owner asks.
+All planned implementation phases are complete and merged (`0.6.0` on `main`), and
+the `release/final-cleanup-polish` branch completes pre-release hardening, visual
+polish, licensing alignment, and public documentation.
 
-Current release line: 0.5.3 (notifications, CLI menus, opacity/blur), 0.5.4
-(persisted view state), 0.5.5 (AI model-pool labels), 0.6.0 (GitHub module).
-After 0.6.0, PR #78/#79 added the AI pool section headings and PR #80 added the
-official Antigravity mark; neither is a new release tag yet.
+Shipped on `release/final-cleanup-polish`:
+- **Visual neutral obsidian refresh**: pure neutral `#141414` graphite palette
+  (`R == G == B`) with semantic `#d88484` danger, `#cca86e` warning, and `#7da680`
+  active-green tokens in `internal/theme/theme.go`; crisp sharp `0 px` bar-attached
+  menus with translucent frosted-glass inner panels (`rgba(255,255,255,0.04)`, `r=0`)
+  so the `0.85` blur mode flows through, 6 px pill tracks (`r=3`), and rounded `r=8`
+  hairline-bordered floating notification popups and OSD capsule. An optional
+  `settings.borderRadius` (`0`–`16`) rounds every menu surface while leaving those
+  floating overlays at their own defaults when omitted.
+- **GitHub Notifications redesign**: inset frosted-glass notification cards with a
+  subject-type Octicon, humanized reason, unread accent, right-aligned relative time,
+  per-card `✓` mark-read, a `6 px` top spacer, unread count in the tab label, and
+  hidden/disabled Mark-All-Read outside the Notifications tab.
+- **Compositor-agnostic rounded blur (`ext_background_effect_v1`)**: `wl.RoundedBlurRects`
+  shapes translucent (`0.85`) blur regions for `obar`, `obar-menu`, `obar-osd`, and
+  `obar-notify` in logical coordinates and clears them completely when opaque (`1.0`).
+- **Instant full-height workspace states**: full `28 px` flush workspace cells with
+  focused (`#2e323d` / semibold `#e8eaf0`), unfocused-monitor-active (`#1c1e24` /
+  `#a6acba`), urgent (`#d88484` + `2 px` bottom bar), and inactive (`#606573`) states.
+- **Security, durability, and idle perf hardening**: bounded IPC lines (4 KiB) and
+  concurrency (16 handlers) with write deadlines, 1 MiB settings read cap with fsync +
+  parent-dir sync, bounded tray caches (128 entries), notification decode slot gating,
+  unchanged system-tick repaint gating, and consolidated menu teardown.
+- **Notification Center, 4-toast overflow popups, & overlay positioning**: up to 4
+  simultaneous rounded toasts with a clickable `+N more` pill revealing the Notification
+  Center, preserving auto-dismissal and timeout behaviour; redesigned Notification Center
+  with header DND toggle, checkmark (`✓`) clear-all button, quiet per-card dismiss (`×`),
+  5 visible cards with smooth scrolling (no static `+N more` footer), newest-first
+  ordering, and live refresh while open; independent `settings.notifyPosition` and
+  `settings.osdPosition` (`auto`, `top`, `bottom`) in `layout.json`.
+- **Menu redesigns & power-user gestures**: pinned connected hero cards in Wi-Fi (band,
+  IP, signal, forget/disconnect, tiered signal icons, `saved` badges) and Bluetooth
+  (`paired`/`available` sections), compact `248 px` Battery power popover with live
+  charge meter, three rounded-lane Layout Editor cards, click-to-today on the Calendar
+  month header, right-click Clock → Notification Center, middle-click Clock → toggle DND,
+  and scroll over Workspaces → step prev/next workspace.
+- **Licensing & documentation**: consolidated third-party license and protocol notices
+  under `LICENSES/` (keeping OBAR's own `LICENSE` at repo root), aligned `NOTICE`, added
+  public `README.md`, `.github/PULL_REQUEST_TEMPLATE.md`, and refactored `AGENTS.md` with
+  four focused skills under `agents/skills/`.
 
-Implemented and live: the bar and all modules, every in-bar card, the OSD, the
-wallpaper picker and its commands, the layout editor, native notifications, the
-GitHub module, AI usage with pool headings and the Antigravity mark, and all
-view persistence (`settings.barPosition`, `settings.trayMode`,
-`settings.surfaceOpacity`, `settings.mediaCompact`). `obar --bar hide|show`
-remains deliberately session-only. Noctalia is removed and must not be
-restarted; its notification daemon is unowned. The owner-side compositor blur
-rules use `xray true` on `^obar$`, `^obar-menu$` and `^obar-osd$`; stock
-Sway/labwc/river have no blur and KWin has no xray, so 1.0 stays the honest
-opacity fallback there.
-
-The full 2026-11-30 research decisions remain in `PROGRESS.md`; the shipped
-choices are: an in-house notification daemon (mako only as an unused fallback,
-never swaync/fnott), `swaybg` for wallpapers (0 CPU, ~9 MB/output), one repo and
-one binary with flags (no `--remove`, no split repos), and owner-side blur.
+Only final release tagging and GitHub release publication remain.
 
 ## Implemented follow-ups
 
@@ -126,7 +148,7 @@ restore re-times), and emits
   bar was restored and the name freed. Design:
   `docs/decisions/0015-notifications.md`.
 
-- [x] GitHub notifications: read-only `gh api` module after AI usage and before bluetooth, with a 460x372 card for notifications, followers and stars; hidden without an authenticated `gh`, `-github=false` to disable, `--menu github` to open. Implemented on `feature/github-notifications`, merged as PR #74 and released in 0.6.0; the gated live client read returned 6 unread notifications, 160 followers and 3 starred repos, and the clear-all PUT was verified live against GitHub.
+- [x] GitHub notifications: read-only `gh api` module after AI usage and before bluetooth, with a 460x396 card for notifications, followers and stars; hidden without an authenticated `gh`, `-github=false` to disable, `--menu github` to open. Implemented on `feature/github-notifications`, merged as PR #74 and released in 0.6.0; the gated live client read returned 6 unread notifications, 160 followers and 3 starred repos, and the clear-all PUT was verified live against GitHub.
 
 [x] 0. Research and stack decision (owner approved pure Go + direct Wayland)
 
@@ -183,13 +205,13 @@ restore re-times), and emits
   - [x] 11.7 Docs: decision 0003 rewritten to the final design, research updated, DEPENDENCIES, AGENTS, TODO, PIPELINE and PROGRESS
   - [x] 11.8 Model-pool headings (2026-12-06): Antigravity's `Gemini` and `Claude & GPT OSS` pools each get one quiet 20 px heading (11/400 `#8a8a8a`) at the box text edge, in first-appearance order, with the normal window rows under it and no per-row pool prefix; a label used once per window (Codex) and single-pool/generic accounts are unchanged, the box is 70 + 34n + 20h px, the 640 px card scrolls, and the bar glyph/value/auto-active choice do not change. Tests cover the four-metric fixture, Codex's one-per-window labels, no-heading accounts, heading/box height, the cap and the bar
   - [x] 11.9 Antigravity provider mark (2026-12-06): the official flat Antigravity IDE SVG is embedded under `internal/theme`, recoloured `#d0d0d0` and rasterised once per scale through the shared `internal/svgicon` helper (moved from `internal/tray`). The Antigravity header draws it at the text edge with the name 6 px after its advance; other brands keep their runes and a failed rasterisation falls back to the robot with one log. The bar glyph/value and pool geometry are unchanged; © Google LLC, see `NOTICE`
-- [x] Phase 11.5 GitHub notifications: read-only reads plus an explicit mark-all-read write, unread count in the bar, and a tabbed card for notifications, followers and stars. Noctalia is removed, so there is no badge to sit beside; obar still adds no desktop notification. Implemented on `feature/github-notifications`, merged as PR #74 and released in 0.6.0; research `docs/research/github-notifications.md`, decision 0016. The gated read-only client check passed; the review pass added the attached compact tab header, 60 px event rows, the tenth text toggle, manual refresh, rate-limit backoff, the repaint fix and new-activity toasts. Previews: `/tmp/opencode/github-tabs-v8.png` and `/tmp/opencode/github-live-card-v8.png`
+- [x] Phase 11.5 GitHub notifications: GET reads plus explicit mark-all-read and per-thread mark-read writes, unread count in the bar, and a tabbed card for notifications, followers and stars. Noctalia is removed, so there is no badge to sit beside; obar still adds no desktop notification. Implemented on `feature/github-notifications`, merged as PR #74 and released in 0.6.0; research `docs/research/github-notifications.md`, decision 0016. The gated read-only client check passed; the review pass added the attached compact tab header, 68 px frosted notification cards and 60 px activity cards, the tenth text toggle, manual refresh, rate-limit backoff, the repaint fix and new-activity toasts. Previews: `/tmp/opencode/github-tabs-v8.png` and `/tmp/opencode/github-live-card-v8.png`
   - [x] 11.5.1 Client: `internal/github` shells out to `gh api` through `exec.CommandContext`, mirroring `internal/audio`'s one-shot command pattern; 30 s timeout for a poll, 15 s for follower/star reads, one in-flight poll at a time; no HTTP, OAuth or Go dependency, and the token is never read, passed or logged
   - [x] 11.5.2 Bar module: GitHub glyph (verify the codepoint in CaskaydiaCove 3.5.0, proposed `U+F09B`) plus the unread notification count, in the right chain after AI usage and before bluetooth; dim glyph at zero, `gh --` only before the first read, hidden when `gh` is missing or unauthenticated; left-click opens the card, no right-click or wheel, own hit box in the no-drag set, `-github` off flag
-  - [x] 11.5.3 Card: 460 px, capped 372 px, shared card style, pinned 38 px attached Notifications/Activity tab strip with compact left-aligned chips and the refresh + clear-all on the same row, 60 px one-event notification rows (unread dot, repo/reason/title, relative time; click opens the strict `https://github.com/...` URL with `xdg-open`), Activity as one icon-tagged list of three recent followers then six newest stars with a quiet follower-total footer, plus in-shell new-activity toasts after a silent baseline. Read-only reads plus one explicit mark-all-read `PUT notifications`; no per-thread mark-read, PATCH, DELETE or desktop notification
+  - [x] 11.5.3 Card: 460 px, capped 396 px, shared card style, pinned 38 px attached Notifications/Activity tab strip with compact left-aligned chips and the refresh + clear-all on the same row (clear-all only on Notifications), 68 px frosted one-event notification cards (unread accent, subject glyph, repo/reason/title, right-aligned relative time; click opens the strict `https://github.com/...` URL with `xdg-open`), Activity as one icon-tagged list of three recent followers then six newest stars with a quiet follower-total footer, plus in-shell new-activity toasts after a silent baseline. Reads are GETs plus explicit `PUT notifications` mark-all-read and per-thread `PATCH notifications/threads/:id` mark-read; no DELETE or desktop notification
   - [x] 11.5.4 Refresh: every 60th 2 s tick (120 s), card open with a 60 s floor, and a manual header refresh of the current tab with its own 60 s floor and spinner; followers/stars lazily on Activity at most every 30 min; `ETag`/`Last-Modified` (a 304 does not start the manual floor) and `X-RateLimit-Reset` backoff resumed by the same tick; no new timer
   - [x] 11.5.5 Failure and conflict: keep the last snapshot, log once per distinct failure, classify `rate limit`, auth/401, 403/scope and timeout, one critical row. Noctalia used to poll the same endpoint and draw its own badge and is now removed, so obar's module is the only badge; it still adds no desktop notification and logs no titles, bodies, tokens or raw JSON
-  - [x] 11.5.6 Tests: fake `gh` shell script on a PATH shim plus golden JSON, URL derivation from `subject.url`, `ETag`/`If-Modified-Since`/304 unchanged, `per_page`/pagination, relative time, error classification, hidden/placeholder states, attached compact tabs/60 px rows, mark-all-read as the only write, rate-limit backoff, follower partial total, opacity repaint inclusion and the card builder; no network, no credentials and no real `gh` calls. The layout editor (13) already includes the GitHub slot, so 11.5 adds no `layout.json` field
+  - [x] 11.5.6 Tests: fake `gh` shell script on a PATH shim plus golden JSON, URL derivation from `subject.url`, `ETag`/`If-Modified-Since`/304 unchanged, `per_page`/pagination, relative time, error classification, hidden/placeholder states, attached compact tabs / 68 px notification cards, mark-all-read and per-thread PATCH writes, rate-limit backoff, follower partial total, opacity repaint inclusion and the card builder; no network, no credentials and no real `gh` calls. The layout editor (13) already includes the GitHub slot, so 11.5 adds no `layout.json` field
 - [x] 12. Wallpaper picker: Tide-style in-bar carousel, applied with `swaybg` (owner choice), implemented on `phase-12-wallpaper-picker` on 2026-11-28 and merged as PR #53
   - [x] 12.1 Scan: resolve `$XDG_PICTURES_DIR/Wallpapers` (env var, then `xdg-user-dir PICTURES` if present, then `~/.config/user-dirs.dirs`, then `~/Pictures`); when it is missing or empty fall back to `$XDG_DATA_HOME/wallpapers`, `~/.local/share/wallpapers`, `/usr/share/wallpapers`, `/usr/share/backgrounds` and the `$XDG_DATA_DIRS` entries ending in `/backgrounds` or `/wallpapers`, keeping existing directories only and deduplicating by real path; a repeatable `-wallpaper-dir` replaces the list; then an incremental, cancellable walk; jpg/jpeg/png/webp/gif/avif/tiff/bmp; regular files only, no symlinks; reject images over 24 MP (skipped count logged); EXIF orientation is applied by ImageMagick's `-auto-orient` when the preview tool exists
   - [x] 12.2 Thumbnails and cache: one optional generation-guarded ImageMagick child at a time renders a 204×115 JPEG (limited memory/map, DCT-scaled); the bar decodes only that JPEG, scales the 159×90 sides from it, caches q80 JPEGs on disk and keeps a 12-entry memory LRU; without the tool only sources up to 8 MP decode in-process; closing destroys the picker menu/surfaces/state and calls `debug.FreeOSMemory()` once
@@ -214,32 +236,24 @@ restore re-times), and emits
   - [x] 14.3 Trigger: middle-click on press only, inside those ten module boxes and nowhere else; workspaces, media, recording and clock gain no middle-click; the tray group gained its own normal/drawer mode toggle (2026-11-28, not a text mode); the AI card still opens on left-click. Bluetooth left still opens the card, nix left/right stay actionless, and the empty-background middle-click keeps the Phase 12 wallpaper trigger (2026-11-27; AI added 2026-11-28)
   - [x] 14.4 Persistence: `settings.textModules` in the same `layout.json` in canonical order (cpu, memory, disk, ai, github, wifi, volume, battery, bluetooth, nix); absent or `[]` = icons, unknown ids dropped, `settings.mediaPlayer` and unknown keys preserved; a package-level settings mutex prevents lost updates and writes are temp+rename off the dispatch with a sequence guard; the layout editor preserves both settings keys; no second config file (2026-11-27; AI added 2026-11-28)
   - [x] 14.5 Tests: hit boxes, ten-module isolation, glyph presence, text/icon width and gap, persistence and reload, canonical order, unknown-id dropping, `mediaPlayer` preservation and no change to left-click, right-click, wheel or bar drag; `go test ./...` and `go test -race ./...` pass. Live: all nine toggled/restored, the Bluetooth card still opened/closed, `layout.json` kept `mediaPlayer` and wrote the nine ids; the GitHub tenth is merged and test-covered; screenshot `docs/reference/phase14-text-all.png` (2026-11-27; AI added 2026-11-28, GitHub added 2026-12-05)
-- [ ] 15. Publish prep (only if the owner asks)
-  - [ ] 15.0 Licensing audit: the repo-root `LICENSE` stays obar's own MIT (`Copyright (c) 2026 vyrx-dev`); adapted code gets one `LICENSES/<project>-<license>.txt` per project with the upstream copyright text verbatim, indexed by `NOTICE`, and upstream notices are never folded into `LICENSE`. Move `internal/wl/LICENSE.wlbar` to `LICENSES/wlbar-MIT.txt` (wlbar, MIT, `(c) 2026 Daniel Vigh`) and update the `NOTICE` and the adapted-file header comment paths; add `LICENSES/noctalia-MIT.txt` (`(c) 2026 noctalia-dev`) plus the `NOTICE`/README credit if any future port adapts Noctalia code. Check every adapted repo, the generated `layer_shell.go` protocol notice and the third-party Go module licences in `go.mod`, and add a CREDITS/README licensing section
-  - [ ] 15.1 README with screenshot, install and build instructions and the dependency list; a short CONTRIBUTING; the final idle and memory comparison against the owner's Waybar; a clean-checkout build check in the dev shell
-
-Phase 10 stays before the AI usage bar, wallpaper picker and layout editor because
-the Tide-style menus are an explicit brief requirement. 10.11 workspace polish
-kept the original block, 10.9 shipped as a plain read-only month grid, and 10.10
-is closed as defaults kept, so calendar event dots stay unscheduled even though
-Noctalia is gone. The layout editor (13) is merged (#50) and owns the one config
-file and every module slot; it preserves `settings.mediaPlayer` and
-`settings.textModules`, the AI module adds no key, and GitHub notifications
-(11.5) adds none. The wallpaper picker (12, #53) and the OSD (10.12, PR #57) are
-done apart from the OSD's live check. The 2026-11-30 research then puts global
-opacity and section-based card anchoring ahead of GitHub notifications and native
-notifications. Publish prep (15) is last and only if the owner
-asks.
+- [ ] 15. Publish prep
+  - [x] 15.0 Licensing audit: moved wlbar's license to `LICENSES/wlbar-MIT.txt` and updated adapted file headers in `internal/wl` and `internal/render`; aligned `NOTICE` with `LICENSE` (`Copyright (c) 2026 vyrx-dev`); verified protocol notices (`layer_shell.go`, `background_effect.go`), `antigravity_mark.svg` exclusion, and added the Licensing & Attribution section to `README.md`.
+  - [x] 15.1 Public documentation & contributor setup: created `README.md` (modules, build/install, flags/IPC, controls, compositor blur rules, architecture, licensing), `.github/PULL_REQUEST_TEMPLATE.md`, and refactored `AGENTS.md` into a concise entrypoint with four scoped skills under `agents/skills/`.
+  - [ ] 15.2 Tag and publish the GitHub release (optional: attach a fresh screenshot and final idle benchmark from a clean checkout in `nix develop`).
 
 ## Known issues
 
 - Menu memory gate: the first card open pays a one-time retained buffer floor. The 2026-11-09 check (baseline VmRSS 23,608 kB, 22,288 kB after 10 Wi-Fi + battery open/close cycles, RssAnon +24 kB, RssShmem 2,192 → 848 kB) found no leak. Any menu change must re-measure it and must leave no timer, connection or buffer while the card is closed.
 - eDP is live again (eDP-1 1920x1080, checked with the 2026-11-18 Wi-Fi card); the older icon-label and Bluetooth screenshots are HDMI-A-1 only because eDP was disabled then.
-- Current test bar: bottom edge, plain `./obar` after the margin fix, volume 85 % unmuted; Waybar is not running. A top check is `./obar -position top`; `-margin N` still moves the bar in by N px for any other reserved strip (it was 30 for Noctalia, which is removed).
+- Current test bar: bottom edge, plain `./obar` after the margin fix, volume 85 % unmuted; Waybar is not running. A top check is `./obar -position top`; `-margin N` still moves the bar in by N px for any other reserved strip.
 
-## Later / only if asked
+## Later / Post-release roadmap
 
+- [ ] **Multi-compositor workspace backend support**: Replace the Niri-only workspace client (`internal/niri`) with a pluggable compositor backend interface (producing normalized workspace snapshots with focused, unfocused-monitor-active, urgent, and inactive states plus a `FocusWorkspace` action) supporting:
+  - Standard Wayland `ext_workspace_v1` (`ext-workspace-v1`) as the compositor-agnostic default
+  - Compositor-specific IPC backends where richer metadata or activation is needed: Niri (`$NIRI_SOCKET`), Hyprland (`$HYPRLAND_INSTANCE_SIGNATURE`), Sway/i3 IPC (`$SWAYSOCK`), River (`zriver_status_manager_v1`), and dwl/MangoWC
+  - Useful protocol-handling references: Noctalia (`noctalia/src/compositors/`, MIT) and Tide (`CompositorBackend.cpp` — architectural reference only, GPL-3.0, never copy code).
 - [ ] Compositors without xray: keep 1.0; a client-side wallpaper-snapshot
-  backdrop is out of scope unless the owner asks, because it is heavy and
+  backdrop is out of scope unless asked, because it is heavy and
   duplicates the compositor. xray is niri 26.04/Hyprland only; stock
   Sway/labwc/river have no blur and KWin has blur but no xray.

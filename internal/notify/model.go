@@ -25,6 +25,9 @@ const (
 	notificationsBus             = "org.freedesktop.Notifications"
 	notificationsPath            = "/org/freedesktop/Notifications"
 	notificationsInterface       = "org.freedesktop.Notifications"
+	// maxPendingSignals bounds the queued D-Bus emissions so a flood of
+	// suppressed notifications cannot grow the pending slice without limit.
+	maxPendingSignals = 256
 )
 
 // Urgency is the freedesktop urgency hint. Clients send it as a byte, a
@@ -120,6 +123,16 @@ type HistoryEntry struct {
 	Time time.Time
 }
 
+// CenterEntry is one notification shown in the Notification Center,
+// unifying active/queued toasts and retained history newest-first.
+type CenterEntry struct {
+	Active    bool
+	ToastID   uint32
+	HistoryID uint64
+	Content
+	Time time.Time
+}
+
 // Signal is one queued D-Bus emission. ActionInvoked is sent before
 // NotificationClosed when both are set, which is the order clients expect.
 type Signal struct {
@@ -186,6 +199,15 @@ func (m *Manager) wake() {
 	}
 }
 
+// pushPendingLocked appends one queued D-Bus emission, dropping the oldest
+// entry first when the queue is full. The caller holds m.mu.
+func (m *Manager) pushPendingLocked(s Signal) {
+	if len(m.pending) >= maxPendingSignals {
+		m.pending = m.pending[1:]
+	}
+	m.pending = append(m.pending, s)
+}
+
 // Add inserts a new toast or replaces one in place. A replaces_id that names a
 // toast already closing is ignored and the call creates a new id, so a late
 // replace cannot hijack a bubble that is on its way out.
@@ -207,33 +229,49 @@ func (m *Manager) AddWithStamp(replacesID uint32, content Content, now time.Time
 }
 
 func (m *Manager) addLocked(replacesID uint32, content Content, now time.Time, force bool) (uint32, time.Time, bool) {
-	if existing := m.byID[replacesID]; replacesID != 0 && existing != nil && !existing.Closing {
-		existing.AppName = content.AppName
-		existing.Summary = content.Summary
-		existing.Body = content.Body
-		existing.Actions = content.Actions
-		existing.Image = content.Image
-		existing.HasImage = content.Image != nil || content.HasImage
-		existing.Urgency = content.Urgency
-		existing.Resident = content.Resident
-		existing.Transient = content.Transient
-		existing.ExpireTimeout = content.ExpireTimeout
-		existing.Created = now
-		existing.Remaining = 0
-		m.setExpiryLocked(existing, now)
-		m.scheduleLocked(now)
-		m.wake()
-		return existing.ID, now, true
+	if !m.dnd || force {
+		if existing := m.byID[replacesID]; replacesID != 0 && existing != nil && !existing.Closing {
+			existing.AppName = content.AppName
+			existing.Summary = content.Summary
+			existing.Body = content.Body
+			existing.Actions = content.Actions
+			existing.Image = content.Image
+			existing.HasImage = content.Image != nil || content.HasImage
+			existing.Urgency = content.Urgency
+			existing.Resident = content.Resident
+			existing.Transient = content.Transient
+			existing.ExpireTimeout = content.ExpireTimeout
+			existing.Created = now
+			existing.Remaining = 0
+			m.setExpiryLocked(existing, now)
+			m.scheduleLocked(now)
+			m.wake()
+			return existing.ID, now, true
+		}
 	}
 
 	id := m.nextIDLocked()
 	if m.dnd && !force {
+		// DND suppresses the replacement before it can refresh or re-show the
+		// visible toast. The old bubble closes without a duplicate history copy;
+		// only the suppressed new content is retained.
+		if existing := m.byID[replacesID]; replacesID != 0 && existing != nil && !existing.Closing {
+			existing.Closing = true
+			existing.ClosingSince = now
+			existing.Hovered = false
+			existing.ExpiresAt = time.Time{}
+			if m.hovered == existing.ID {
+				m.hovered = 0
+			}
+			m.pushPendingLocked(Signal{ID: existing.ID, Reason: ReasonUndefined})
+		}
 		historyContent := content
 		historyContent.HasImage = historyContent.Image != nil
 		if !historyContent.Transient {
 			m.pushHistoryLocked(historyContent, now)
 		}
-		m.pending = append(m.pending, Signal{ID: id, Reason: ReasonUndefined})
+		m.pushPendingLocked(Signal{ID: id, Reason: ReasonUndefined})
+		m.scheduleLocked(now)
 		m.wake()
 		return id, time.Time{}, false
 	}
@@ -278,6 +316,30 @@ func (m *Manager) Dismiss(id uint32, reason uint8) bool {
 	return true
 }
 
+// DismissActiveWithoutHistory closes one active toast without retaining it in
+// history. Dismissing an active item from the Notification Center therefore
+// removes it cleanly instead of leaving a copy in the retained list.
+func (m *Manager) DismissActiveWithoutHistory(id uint32) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	toast := m.byID[id]
+	if toast == nil || toast.Closing {
+		return false
+	}
+	now := m.now()
+	toast.Closing = true
+	toast.ClosingSince = now
+	toast.Hovered = false
+	toast.ExpiresAt = time.Time{}
+	if m.hovered == id {
+		m.hovered = 0
+	}
+	m.pushPendingLocked(Signal{ID: toast.ID, Reason: ReasonDismissed})
+	m.scheduleLocked(now)
+	m.wake()
+	return true
+}
+
 // Activate invokes one action and then closes the toast, matching the
 // specification's default behaviour for non-resident notifications.
 func (m *Manager) Activate(id uint32, action string) bool {
@@ -288,7 +350,7 @@ func (m *Manager) Activate(id uint32, action string) bool {
 		return false
 	}
 	now := m.now()
-	m.pending = append(m.pending, Signal{ID: id, Action: action, HasAction: true})
+	m.pushPendingLocked(Signal{ID: id, Action: action, HasAction: true})
 	if toast.Resident {
 		// The spec's only resident behaviour: keep the toast after an action.
 		// It stays until the user dismisses it or dismiss-all runs.
@@ -410,6 +472,23 @@ func (m *Manager) Total() int {
 	return len(m.toasts)
 }
 
+// HiddenCount reports how many queued toasts are neither visible nor already
+// closing. It is the number the strip's "+N more" pill shows.
+func (m *Manager) HiddenCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.toasts) <= theme.NotifyMaxVisible {
+		return 0
+	}
+	hidden := 0
+	for _, toast := range m.toasts[theme.NotifyMaxVisible:] {
+		if !toast.Closing {
+			hidden++
+		}
+	}
+	return hidden
+}
+
 // TakeSignals drains the queued D-Bus emissions. The main loop calls it and
 // emits them, never the D-Bus goroutine that produced them.
 func (m *Manager) TakeSignals() []Signal {
@@ -448,6 +527,39 @@ func (m *Manager) DismissAll() int {
 		m.wake()
 	}
 	return count
+}
+
+// ClearAll closes every active toast without retaining it and empties history.
+// It is the Notification Center's clear button: nothing survives to restore.
+func (m *Manager) ClearAll() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return 0
+	}
+	now := m.now()
+	active := 0
+	for _, toast := range m.toasts {
+		if toast.Closing {
+			continue
+		}
+		toast.Closing = true
+		toast.ClosingSince = now
+		toast.Hovered = false
+		toast.ExpiresAt = time.Time{}
+		if m.hovered == toast.ID {
+			m.hovered = 0
+		}
+		m.pushPendingLocked(Signal{ID: toast.ID, Reason: ReasonDismissed})
+		active++
+	}
+	cleared := len(m.history)
+	m.history = nil
+	if active+cleared > 0 {
+		m.scheduleLocked(now)
+		m.wake()
+	}
+	return active + cleared
 }
 
 // Restore pops the newest history entry and shows it again as a new toast with
@@ -518,6 +630,37 @@ func (m *Manager) History() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.history)
+}
+
+// CenterEntries returns every notification for the Notification Center, newest
+// first: active and queued toasts followed by retained history. Content slices
+// are copied so a caller can hold the result without racing the model.
+func (m *Manager) CenterEntries() []CenterEntry {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entries := make([]CenterEntry, 0, len(m.toasts)+len(m.history))
+	for _, toast := range m.toasts {
+		if toast.Closing {
+			continue
+		}
+		entries = append(entries, CenterEntry{
+			Active:  true,
+			ToastID: toast.ID,
+			Content: toast.content(),
+			Time:    toast.Created,
+		})
+	}
+	for _, entry := range m.history {
+		content := entry.Content
+		content.Body = append([]string(nil), content.Body...)
+		content.Actions = append([]Action(nil), content.Actions...)
+		entries = append(entries, CenterEntry{
+			HistoryID: entry.ID,
+			Content:   content,
+			Time:      entry.Time,
+		})
+	}
+	return entries
 }
 
 // SetDND turns do-not-disturb on or off and returns the new state. Turning it
@@ -636,7 +779,7 @@ func (m *Manager) closeLocked(toast *Toast, now time.Time, reason uint8) {
 	toast.ClosingSince = now
 	toast.Hovered = false
 	toast.ExpiresAt = time.Time{}
-	m.pending = append(m.pending, Signal{ID: toast.ID, Reason: reason})
+	m.pushPendingLocked(Signal{ID: toast.ID, Reason: reason})
 }
 
 func (m *Manager) pushHistoryLocked(content Content, at time.Time) {
@@ -681,7 +824,7 @@ func (m *Manager) trimLocked() {
 		m.toasts = m.toasts[:last]
 		delete(m.byID, dropped.ID)
 		if !dropped.Closing {
-			m.pending = append(m.pending, Signal{ID: dropped.ID, Reason: ReasonUndefined})
+			m.pushPendingLocked(Signal{ID: dropped.ID, Reason: ReasonUndefined})
 		}
 		m.dropOnce.Do(func() {
 			// One line for the whole session: a client that floods the daemon

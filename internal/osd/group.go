@@ -23,7 +23,7 @@ type Surface interface {
 // Factory creates one output's capsule with the level it must draw even if the
 // compositor configures the surface before Show returns. The production factory
 // is NewLayer; tests inject fakes so the group's lifecycle runs without Wayland.
-type Factory func(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, level int, muted bool) (Surface, error)
+type Factory func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, level int, muted bool) (Surface, error)
 
 // Target is the output and its snapshot at show time.
 type Target struct {
@@ -36,7 +36,7 @@ type Target struct {
 // posts through it, so no surface state is touched off the main goroutine.
 type Group struct {
 	factory   Factory
-	placement theme.BarPlacement
+	placement theme.OverlayPlacement
 	surfaces  map[*wl.Output]Surface
 	targets   []Target
 	visible   bool
@@ -54,7 +54,7 @@ type Group struct {
 }
 
 // NewGroup returns an empty group; nothing is created until the first Show.
-func NewGroup(factory Factory, placement theme.BarPlacement) *Group {
+func NewGroup(factory Factory, placement theme.OverlayPlacement) *Group {
 	return &Group{
 		factory:   factory,
 		placement: placement,
@@ -143,11 +143,9 @@ func (g *Group) HideIfCurrent(sequence uint64) {
 	g.Hide()
 }
 
-// SetPlacement recreates the capsules for the new bar edge. The capsule stays at
-// the bottom of the output in both cases, but a bottom bar and a top bar place
-// it at different heights. A hidden OSD stays hidden; a visible one is redrawn
-// with its current value.
-func (g *Group) SetPlacement(placement theme.BarPlacement) {
+// SetPlacement recreates the capsules for the new overlay placement. A hidden
+// OSD stays hidden; a visible one is redrawn with its current value.
+func (g *Group) SetPlacement(placement theme.OverlayPlacement) {
 	if g.closed || placement == g.placement {
 		return
 	}

@@ -179,6 +179,15 @@ func (c *Client) handle(line []byte) {
 			changed = true
 		}
 	}
+	if raw, ok := ev["WorkspaceUrgencyChanged"]; ok {
+		var p struct {
+			ID     uint64 `json:"id"`
+			Urgent bool   `json:"urgent"`
+		}
+		if json.Unmarshal(raw, &p) == nil && c.setUrgentLocked(p.ID, p.Urgent) {
+			changed = true
+		}
+	}
 	c.mu.Unlock()
 
 	if changed {
@@ -214,4 +223,14 @@ func (c *Client) activateLocked(id uint64, focused bool) {
 		}
 		c.workspaces[wid] = w
 	}
+}
+
+func (c *Client) setUrgentLocked(id uint64, urgent bool) bool {
+	w, ok := c.workspaces[id]
+	if !ok || w.IsUrgent == urgent {
+		return false
+	}
+	w.IsUrgent = urgent
+	c.workspaces[id] = w
+	return true
 }

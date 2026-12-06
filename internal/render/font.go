@@ -1,7 +1,7 @@
 package render
 
 // Adapted from wlbar (MIT, Copyright (c) 2026 Daniel Vigh).
-// See ../wl/LICENSE.wlbar.
+// See ../../LICENSES/wlbar-MIT.txt.
 
 /*
 #cgo pkg-config: freetype2
@@ -283,6 +283,18 @@ func (s *FaceSet) LookupBold(r rune) *glyph {
 
 func (s *FaceSet) MeasureString(str string) int {
 	return measureString(s.Lookup, str)
+}
+
+// InkBounds returns r's ink rectangle relative to the pen origin in the primary
+// face order. A blank or absent glyph reports false. It lets a caller centre a
+// glyph by its actual pixels instead of its advance, so swapping between two
+// glyphs with different bearings never shifts the visible mark.
+func (s *FaceSet) InkBounds(r rune) (image.Rectangle, bool) {
+	g := s.Lookup(r)
+	if g == nil || !g.ok || g.mask == nil {
+		return image.Rectangle{}, false
+	}
+	return g.bounds, true
 }
 
 // HasRune reports whether the font set has a real glyph for r, so a caller can

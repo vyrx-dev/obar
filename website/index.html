@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OBAR · a native Wayland status bar in Go</title>
+<meta name="description" content="OBAR is a lightweight native Wayland status bar written in Go. wl_shm, FreeType and zwlr_layer_shell_v1. Install it, configure the layout, and read the module reference.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+<script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
+    <div class="topbar-actions">
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
+        <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
+        <svg class="i moon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
+      </button>
+      <button class="icon-btn menu-toggle" type="button" data-drawer-toggle aria-expanded="false" aria-controls="wiki-sidebar" aria-label="Open documentation menu">
+        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#menu"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<div class="shell">
+  <aside class="sidebar" id="wiki-sidebar">
+    <div class="side-inner">
+      <div class="side-head">
+        <span class="mono">documentation</span>
+        <button class="icon-btn" type="button" data-drawer-close aria-label="Close documentation menu">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg>
+        </button>
+      </div>
+      <nav class="side-nav" aria-label="Wiki">
+        <p class="side-label">Start</p>
+        <a href="index.html" aria-current="page"><span>Overview</span><span class="num">01</span></a>
+        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
+        <a href="installation.html"><span>Installation</span><span class="num">03</span></a>
+        <p class="side-label">Customize</p>
+        <a href="configuration.html"><span>Configuration</span><span class="num">04</span></a>
+        <a href="modules.html"><span>Modules</span><span class="num">05</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">06</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
+        <p class="side-label">Develop</p>
+        <a href="extending.html"><span>Extending OBAR</span><span class="num">09</span></a>
+        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">10</span></a>
+        <a href="contributing.html"><span>Contributing</span><span class="num">11</span></a>
+      </nav>
+    </div>
+  </aside>
+  <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
+
+  <main class="content" id="main">
+    <section class="zed-hero" aria-labelledby="hero-title">
+      <div class="hero-grid" aria-hidden="true"></div>
+      <h1 id="hero-title">A quiet bar for a <span class="thin">sharp desktop.</span></h1>
+      <p class="hero-desc">A lightweight Wayland bar in Go, ~25 MB RAM, no browser, GTK, or QML.</p>
+      <div class="btn-row">
+        <a class="btn primary" href="installation.html">Install <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></a>
+        <a class="btn" href="demo.html">Demo <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></a>
+      </div>
+    </section>
+
+
+    <section class="video-stage-section" id="demo" aria-label="Demo video">
+      <div class="video-stage">
+        <div class="video-placeholder">
+          <strong>Demo video coming soon</strong>
+        </div>
+
+        <!-- YOUTUBE_EMBED
+             Replace the placeholder block above with a YouTube embed:
+
+             <iframe width="100%" height="100%"
+               src="https://www.youtube-nocookie.com/embed/VIDEO_ID"
+               title="OBAR walkthrough" frameborder="0"
+               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+               referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+        -->
+      </div>
+    </section>
+
+    <section class="glance" id="why-obar" aria-labelledby="why-title">
+      <div class="stage-heading">
+        <h2 id="why-title">Why Obar</h2>
+      </div>
+      <ul class="glance-list">
+        <li>
+          <span class="glance-num">01</span>
+          <div><strong>~25 MB RAM for everything.</strong><p>The bar, OSD, notification daemon, and popup cards combined. No browser, GTK, or QML runtime.</p></div>
+        </li>
+        <li>
+          <span class="glance-num">02</span>
+          <div><strong>Fast and responsive.</strong><p>Direct Go and FreeType rendering into <code>wl_shm</code> <code>ARGB8888</code> buffers. Quiet at idle, repainting only on real state changes.</p></div>
+        </li>
+        <li>
+          <span class="glance-num">03</span>
+          <div><strong>Compositor-agnostic Wayland bar.</strong><p>Built on <code>zwlr_layer_shell_v1</code> with a plain <code>layout.json</code> config and drag-and-drop layout editor in <a href="configuration.html">Configuration</a>.</p></div>
+        </li>
+      </ul>
+    </section>
+
+    <section class="supporters-section" id="supporters" aria-labelledby="supporters-title">
+      <div class="supporters-head">
+        <h2 id="supporters-title">Supporters</h2>
+        <p>Support Obar and, as a thank-you, your avatar or project will appear here.</p>
+      </div>
+      <div class="supporters-grid">
+        <div class="supporter-slot">
+          <span class="supporter-avatar" aria-hidden="true"></span>
+          <span class="supporter-slot-copy"><strong>Open slot</strong><span>Avatar, name and link</span></span>
+        </div>
+        <div class="supporter-slot">
+          <span class="supporter-avatar" aria-hidden="true"></span>
+          <span class="supporter-slot-copy"><strong>Open slot</strong><span>Avatar, name and link</span></span>
+        </div>
+      </div>
+
+      <!-- SUPPORTER_SLOT TEMPLATE
+           Replace a .supporter-slot with a real supporter:
+
+           <a class="supporter-slot supporter-filled" href="https://example.com"
+              target="_blank" rel="noopener noreferrer">
+             <img class="supporter-avatar" src="assets/screenshots/supporter.png"
+                  alt="" width="36" height="36">
+             <span class="supporter-slot-copy"><strong>Name</strong><span>Tagline</span></span>
+           </a>
+      -->
+    </section>
+
+    <nav class="pager" aria-label="Next page">
+      <a class="next" href="installation.html">
+        <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
+        <span class="pager-title">Installation &amp; getting started</span>
+      </a>
+    </nav>
+  </main>
+
+  <aside class="toc" aria-label="On this page">
+    <p class="toc-label">On this page</p>
+    <nav>
+      <a href="#demo">Demo video</a>
+      <a href="#why-obar">Why Obar</a>
+      <a href="#supporters">Supporters</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <span>Built by <a href="https://heyamit.dev">Amit</a></span>
+    <span><a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">MIT License</a></span>
+  </div>
+</footer>
+
+<script src="assets/site.js"></script>
+</body>
+</html>

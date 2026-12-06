@@ -9,7 +9,7 @@ import (
 )
 
 // antigravityMarkSVG is the official Antigravity IDE flat mark (112x112, one
-// cubic path), recoloured from #202124 to the card foreground #d0d0d0. Source:
+// cubic path), recoloured from #202124 to the card foreground #e4e4e4. Source:
 // antigravity-ide/resources/app/out/media/jetski-logo-black.svg. The mark is
 // Copyright Google LLC, used only to identify the provider, and is not covered
 // by Obar's MIT licence; see NOTICE.

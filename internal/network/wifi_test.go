@@ -15,6 +15,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/prop"
+
+	"github.com/vyrx-dev/obar/internal/testutil"
 )
 
 func TestSecurityFor(t *testing.T) {
@@ -484,7 +486,7 @@ func startPrivateBus(t *testing.T) {
 	if _, err := exec.LookPath("dbus-daemon"); err != nil {
 		t.Skip("dbus-daemon is not installed")
 	}
-	socket := filepath.Join(t.TempDir(), "bus")
+	socket := filepath.Join(testutil.ShortTempDir(t), "bus")
 	command := exec.Command("dbus-daemon", "--session", "--print-address=1", "--nofork", "--nopidfile", "--address=unix:path="+socket)
 	output, err := command.StdoutPipe()
 	if err != nil {

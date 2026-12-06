@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -14,13 +16,14 @@ import (
 // draws. URL is always a strict https://github.com/... page or empty when no
 // safe page can be derived, so the card never hands xdg-open an API URL.
 type Thread struct {
-	ID        string
-	Repo      string
-	Reason    string
-	Title     string
-	UpdatedAt time.Time
-	URL       string
-	Unread    bool
+	ID          string
+	Repo        string
+	Reason      string
+	Title       string
+	SubjectType string
+	UpdatedAt   time.Time
+	URL         string
+	Unread      bool
 }
 
 // Condition carries the validators from the last successful notifications
@@ -31,11 +34,13 @@ type Condition struct {
 }
 
 // NotificationResult is one poll. NotModified means the cached threads are
-// still current and Threads is nil.
+// still current and Threads is nil. PollInterval is GitHub's
+// X-Poll-Interval minimum, zero when the server did not send one.
 type NotificationResult struct {
 	Threads      []Thread
 	ETag         string
 	LastModified string
+	PollInterval time.Duration
 	NotModified  bool
 }
 
@@ -59,12 +64,16 @@ func (c *Client) Notifications(ctx context.Context, condition Condition) (Notifi
 		return NotificationResult{}, err
 	}
 	if response.Status == 304 {
-		return NotificationResult{NotModified: true}, nil
+		return NotificationResult{
+			NotModified:  true,
+			PollInterval: parsePollInterval(response.Header),
+		}, nil
 	}
 
 	result := NotificationResult{
 		ETag:         response.Header.Get("ETag"),
 		LastModified: response.Header.Get("Last-Modified"),
+		PollInterval: parsePollInterval(response.Header),
 	}
 	threads, err := decodeThreads(response.Body)
 	if err != nil {
@@ -91,8 +100,45 @@ func (c *Client) Notifications(ctx context.Context, condition Condition) (Notifi
 		next = nextLink(response.Header)
 	}
 
-	result.Threads = threads
+	result.Threads = mergeThreads(threads)
 	return result, nil
+}
+
+// mergeThreads deduplicates the pages by thread ID, keeping the newest
+// UpdatedAt for a thread that moved between pages, then sorts the whole inbox
+// newest first. Per-page order alone is not enough: pagination can shift a
+// thread onto two pages while the read is in flight.
+func mergeThreads(threads []Thread) []Thread {
+	indexByID := make(map[string]int, len(threads))
+	merged := make([]Thread, 0, len(threads))
+	for _, thread := range threads {
+		if index, found := indexByID[thread.ID]; found {
+			if thread.UpdatedAt.After(merged[index].UpdatedAt) {
+				merged[index] = thread
+			}
+			continue
+		}
+		indexByID[thread.ID] = len(merged)
+		merged = append(merged, thread)
+	}
+	sort.SliceStable(merged, func(i, j int) bool {
+		return merged[i].UpdatedAt.After(merged[j].UpdatedAt)
+	})
+	return merged
+}
+
+// parsePollInterval reads X-Poll-Interval as the positive whole seconds
+// GitHub asks clients to wait between polls. Any other value is ignored.
+func parsePollInterval(header http.Header) time.Duration {
+	raw := strings.TrimSpace(header.Get("X-Poll-Interval"))
+	if raw == "" {
+		return 0
+	}
+	seconds, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || seconds <= 0 {
+		return 0
+	}
+	return time.Duration(seconds) * time.Second
 }
 
 type wireThread struct {
@@ -127,13 +173,14 @@ func decodeThreads(data []byte) ([]Thread, error) {
 			return nil, Failure{Kind: KindDecode}
 		}
 		threads = append(threads, Thread{
-			ID:        source.ID,
-			Repo:      source.Repository.FullName,
-			Reason:    source.Reason,
-			Title:     source.Subject.Title,
-			UpdatedAt: updatedAt,
-			URL:       threadWebURL(source.Subject.URL, source.Repository.FullName, source.Repository.HTMLURL),
-			Unread:    source.Unread,
+			ID:          source.ID,
+			Repo:        source.Repository.FullName,
+			Reason:      source.Reason,
+			Title:       source.Subject.Title,
+			SubjectType: source.Subject.Type,
+			UpdatedAt:   updatedAt,
+			URL:         threadWebURL(source.Subject.URL, source.Repository.FullName, source.Repository.HTMLURL),
+			Unread:      source.Unread,
 		})
 	}
 	sort.SliceStable(threads, func(i, j int) bool {

@@ -4,10 +4,12 @@
 package wallpaper
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // environment holds the small set of host facts the resolver needs. It exists
@@ -36,7 +38,11 @@ func systemEnvironment() environment {
 		home:     home,
 		lookPath: exec.LookPath,
 		run: func(name string, args ...string) ([]byte, error) {
-			return exec.Command(name, args...).Output()
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, name, args...)
+			cmd.WaitDelay = 500 * time.Millisecond
+			return cmd.Output()
 		},
 		readFile:     os.ReadFile,
 		stat:         os.Stat,

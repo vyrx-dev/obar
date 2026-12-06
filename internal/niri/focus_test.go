@@ -8,13 +8,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vyrx-dev/obar/internal/testutil"
 )
 
 // serveAction starts a Unix socket that reads one action line, reports it and
 // answers with reply.
 func serveAction(t *testing.T, reply string) (socket string, lines <-chan string) {
 	t.Helper()
-	socket = filepath.Join(t.TempDir(), "niri.sock")
+	socket = filepath.Join(testutil.ShortTempDir(t), "niri.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatalf("listen: %v", err)

@@ -24,14 +24,23 @@ const (
 	githubTabActivityID      = "github:tab:activity"
 	githubRefreshID          = "github:refresh"
 	githubMarkReadID         = "github:markread"
+	githubClearActivityID    = "github:activity:clear"
 	githubThreadID           = "github:thread:"
+	githubMarkThreadID       = "github:markthread:"
 
 	githubRefreshIcon  rune = '\U000F0450'
 	githubMarkReadIcon rune = '\U0000F00C'
 
-	githubNotificationLimit = 100
-	githubActivityLimit     = 40
-	githubToastBurst        = 3
+	githubNotificationLimit    = 100
+	githubActivityEventLimit   = 12
+	githubFollowerLimit        = 3
+	githubActivityUpdateLimit  = 256
+	githubActivityDismissLimit = 256
+	githubToastBurst           = 3
+
+	// githubMinPollInterval is the fastest notifications cadence the bar will
+	// run, even when GitHub asks for a shorter X-Poll-Interval.
+	githubMinPollInterval = 120 * time.Second
 )
 
 const (
@@ -66,18 +75,24 @@ type githubActivityKind uint8
 const (
 	githubActivityFollower githubActivityKind = iota
 	githubActivityStar
+	githubActivityPR
+	githubActivityIssue
 )
 
-// githubActivity is one new follower or new stargazer observed by the profile
-// read. The GitHub APIs carry no timestamps, so SeenAt is the first local
-// observation time; the returned order stays newest-first.
+// githubActivity is one event in the Activity feed. Followers carry no GitHub
+// timestamp; stars and PR/issue updates use their server timestamps, and the
+// feed always sorts those newest-first.
 type githubActivity struct {
-	ID     string
-	Kind   githubActivityKind
-	Login  string
-	Repo   string
-	URL    string
-	SeenAt time.Time
+	ID      string
+	Kind    githubActivityKind
+	Login   string
+	Repo    string
+	Number  int
+	Title   string
+	State   string
+	IsDraft bool
+	URL     string
+	SeenAt  time.Time
 }
 
 // githubCard is the session's GitHub state. The main goroutine owns it; bars
@@ -93,14 +108,17 @@ type githubCard struct {
 	followersOK  bool
 	followersErr error
 
-	stars    []github.Star
-	starsOK  bool
-	starsErr error
+	stars     []github.Star
+	starsOK   bool
+	starsErr  error
+	workItems []github.WorkItem
 
-	activity         []githubActivity
-	activitySeen     map[string]bool
-	activityBaseline bool
-	activityErr      error
+	activity          []githubActivity
+	activitySeen      map[string]bool
+	activityUpdated   map[string]time.Time
+	activityDismissed map[string]time.Time
+	activityBaseline  bool
+	activityErr       error
 
 	markReadErr error
 }
@@ -117,6 +135,7 @@ type githubCardView struct {
 	stars        []github.Star
 	starsOK      bool
 	starsErr     error
+	workItems    []github.WorkItem
 	activity     []githubActivity
 	activityOK   bool
 	activityErr  error
@@ -143,6 +162,7 @@ func (c *githubCard) view(now time.Time, enabled, available, authenticated bool)
 		stars:         c.stars,
 		starsOK:       c.starsOK,
 		starsErr:      c.starsErr,
+		workItems:     c.workItems,
 		activity:      c.activity,
 		activityOK:    c.activityBaseline,
 		activityErr:   c.activityErr,
@@ -200,11 +220,21 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 	if tab != githubTabActivity {
 		tab = githubTabNotifications
 	}
+	unread := 0
+	for _, thread := range view.threads {
+		if thread.Unread {
+			unread++
+		}
+	}
+	notificationsLabel := "Notifications"
+	if unread > 0 {
+		notificationsLabel = fmt.Sprintf("Notifications %d", unread)
+	}
 	tabs := menu.Item{
 		ID:              "github:tabs",
 		Pinned:          true,
 		Height:          theme.GitHubTabHeight,
-		Tabs:            []menu.Tab{{Label: "Notifications", ID: githubTabNotificationsID}, {Label: "Activity", ID: githubTabActivityID}},
+		Tabs:            []menu.Tab{{Label: notificationsLabel, ID: githubTabNotificationsID}, {Label: "Activity", ID: githubTabActivityID}},
 		ActiveTab:       tab,
 		ActionID:        githubRefreshID,
 		ActionIcon:      githubRefreshIcon,
@@ -212,7 +242,14 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 		ActionDisabled:  view.spinning || githubRateLimited(view.rateLimitedUntil, view.now),
 		ActionID2:       githubMarkReadID,
 		ActionIcon2:     githubMarkReadIcon,
-		ActionDisabled2: view.markingRead || githubRateLimited(view.rateLimitedUntil, view.now),
+		ActionDisabled2: unread == 0 || view.markingRead || githubRateLimited(view.rateLimitedUntil, view.now),
+	}
+	// The Activity tab clears its local feed; Notifications keeps the global
+	// mark-all-read action.
+	if tab == githubTabActivity {
+		tabs.ActionID2 = githubClearActivityID
+		tabs.ActionIcon2 = githubMarkReadIcon
+		tabs.ActionDisabled2 = len(view.activity) == 0
 	}
 
 	items := []menu.Item{tabs}
@@ -221,24 +258,16 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 			Label:  githubRateLimitText(view.rateLimitedUntil, view.now),
 			Height: theme.MenuRowHeight,
 			Static: true,
+			Pinned: true,
 		})
 	}
+	items = append(items, menu.Item{ID: "github:top-gap", Spacer: true, Height: 6, Pinned: true})
 	if tab == githubTabActivity {
 		items = append(items, githubActivityRows(view)...)
 	} else {
 		items = append(items, githubNotificationRows(view)...)
 	}
 	return menu.Header{}, items
-}
-
-func unreadCount(threads []github.Thread) int {
-	count := 0
-	for _, thread := range threads {
-		if thread.Unread {
-			count++
-		}
-	}
-	return count
 }
 
 func githubNotificationRows(view githubCardView) []menu.Item {
@@ -255,12 +284,13 @@ func githubNotificationRows(view githubCardView) []menu.Item {
 		case view.threadsErr != nil:
 			label = "no cached notifications"
 		case view.threadsOK:
-			label = "no notifications"
+			label = "all caught up"
 		}
 		rows = append(rows, menu.Item{
-			Label:  label,
-			Height: theme.MenuRowHeight,
+			Feed:   true,
 			Static: true,
+			Label:  label,
+			Height: theme.GitHubFeedRowHeight,
 		})
 		return rows
 	}
@@ -271,66 +301,124 @@ func githubNotificationRows(view githubCardView) []menu.Item {
 	}
 	for _, thread := range shown {
 		row := menu.Item{
-			ID:         githubThreadID + thread.ID,
-			Feed:       true,
-			Label:      githubThreadLabel(thread),
-			FeedSource: thread.Repo,
-			FeedReason: githubReason(thread.Reason),
-			FeedUnread: thread.Unread,
-			FeedRead:   !thread.Unread,
-			Trailing:   github.RelativeTime(thread.UpdatedAt, view.now),
-			Height:     theme.GitHubFeedRowHeight,
-			Static:     thread.URL == "",
-			KeepOpen:   thread.URL != "",
-			NoHover:    true,
+			ID:           githubThreadID + thread.ID,
+			Feed:         true,
+			FeedTypeIcon: githubSubjectGlyph(thread.SubjectType),
+			Label:        githubThreadLabel(thread),
+			FeedSource:   thread.Repo,
+			FeedReason:   githubReason(thread.Reason),
+			FeedUnread:   thread.Unread,
+			FeedRead:     !thread.Unread,
+			Trailing:     github.RelativeTime(thread.UpdatedAt, view.now),
+			Height:       theme.GitHubFeedRowHeight,
+			KeepOpen:     thread.URL != "",
+		}
+		if thread.Unread && thread.ID != "" {
+			row.ActionID = githubMarkThreadID + thread.ID
+			row.ActionIcon = githubMarkReadIcon
 		}
 		rows = append(rows, row)
 	}
 	return rows
 }
 
-// githubActivityRows builds one list: GraphQL followers first (no time), then
-// stars by starredAt desc (with time). There are no section headings.
+// githubSubjectGlyph maps a GitHub subject.type to its Octicon.
+func githubSubjectGlyph(subjectType string) rune {
+	switch subjectType {
+	case "PullRequest":
+		return theme.GitHubPRGlyph
+	case "Issue":
+		return theme.GitHubIssueGlyph
+	case "Release":
+		return theme.GitHubReleaseGlyph
+	case "Discussion":
+		return theme.GitHubDiscussionGlyph
+	case "Commit":
+		return theme.GitHubCommitGlyph
+	case "CheckSuite", "CheckRun":
+		return theme.GitHubWorkflowGlyph
+	case "RepositoryVulnerabilityAlert", "RepositoryAdvisory":
+		return theme.GitHubSecurityGlyph
+	default:
+		return githubIcon
+	}
+}
+
+// githubActivityRows builds two quiet groups: pull requests and issues first,
+// then stars followed by the timeless recent followers. Empty groups omit
+// their header entirely.
 func githubActivityRows(view githubCardView) []menu.Item {
-	rows := make([]menu.Item, 0, len(view.activity)+3)
+	rows := make([]menu.Item, 0, len(view.activity)+4)
 	if view.activityErr != nil {
 		rows = append(rows, githubFailureRow(view.activityErr))
 	}
 	if !view.activityOK {
 		if view.activityErr == nil {
-			rows = append(rows, menu.Item{Label: "loading…", Height: theme.MenuRowHeight, Static: true})
+			rows = append(rows, menu.Item{
+				AvatarRow: true,
+				Static:    true,
+				Label:     "loading…",
+				Height:    theme.GitHubActivityRowHeight,
+			})
 		}
 		return rows
 	}
 	if len(view.activity) == 0 {
-		return append(rows, menu.Item{Label: "no recent activity", Height: theme.MenuRowHeight, Static: true})
+		label := "no recent activity"
+		if view.activityOK {
+			label = "all caught up"
+		}
+		return append(rows, menu.Item{
+			AvatarRow: true,
+			Static:    true,
+			Label:     label,
+			Height:    theme.GitHubActivityRowHeight,
+		})
 	}
-	for _, event := range view.activity {
-		rows = append(rows, githubActivityRow(event, view.now))
-	}
-	if view.followers.Total > 0 {
-		rows = append(rows,
-			menu.Item{ID: "github:activity:footer-gap", Spacer: true, Height: theme.MenuPanelGap},
-			menu.Item{
-				Label:    fmt.Sprintf("%d followers", view.followers.Total),
-				Height:   theme.MenuRowHeight,
-				Static:   true,
-				Disabled: true,
+
+	work, social := githubActivityGroups(view.activity)
+	sections := 0
+	appendGroup := func(label string, events []githubActivity) {
+		if len(events) == 0 {
+			return
+		}
+		if sections > 0 {
+			rows = append(rows, menu.Item{
+				ID: "github:activity:group-gap", Spacer: true, Height: 6,
 			})
+		}
+		rows = append(rows, menu.Item{
+			Label:   label,
+			Section: true,
+			Static:  true,
+			Height:  22,
+		})
+		for _, event := range events {
+			rows = append(rows, githubActivityRow(event, view.now))
+		}
+		sections++
 	}
+	appendGroup("pull requests & issues", work)
+	appendGroup("stars & followers", social)
 	return rows
 }
 
-func splitActivity(events []githubActivity) (followers, stars []githubActivity) {
+func githubActivityGroups(events []githubActivity) (work, social []githubActivity) {
 	for _, event := range events {
 		switch event.Kind {
-		case githubActivityFollower:
-			followers = append(followers, event)
-		case githubActivityStar:
-			stars = append(stars, event)
+		case githubActivityPR, githubActivityIssue:
+			work = append(work, event)
+		case githubActivityStar, githubActivityFollower:
+			social = append(social, event)
 		}
 	}
-	return followers, stars
+	sort.SliceStable(work, func(i, j int) bool {
+		return work[i].SeenAt.After(work[j].SeenAt)
+	})
+	sort.SliceStable(social, func(i, j int) bool {
+		return social[i].SeenAt.After(social[j].SeenAt)
+	})
+	return work, social
 }
 
 func githubActivityRow(event githubActivity, now time.Time) menu.Item {
@@ -343,13 +431,28 @@ func githubActivityRow(event githubActivity, now time.Time) menu.Item {
 		AvatarRow:     true,
 		AvatarInitial: githubInitial(event.Login),
 		AvatarGlyph:   githubActivityGlyph(event),
-		Label:         "@" + event.Login,
+		Label:         githubActivityLabel(event),
 		AvatarAction:  githubActivityAction(event),
 		Trailing:      trailing,
-		Height:        theme.GitHubFeedRowHeight,
-		Static:        event.URL == "",
+		Height:        theme.GitHubActivityRowHeight,
 		KeepOpen:      event.URL != "",
-		NoHover:       true,
+	}
+}
+
+// githubActivityLabel is the row's title line: repo#number for a pull request
+// or issue, and @login for a follower or stargazer.
+func githubActivityLabel(event githubActivity) string {
+	switch event.Kind {
+	case githubActivityPR, githubActivityIssue:
+		if event.Repo != "" {
+			return fmt.Sprintf("%s#%d", event.Repo, event.Number)
+		}
+		if event.Number > 0 {
+			return fmt.Sprintf("#%d", event.Number)
+		}
+		return "@" + event.Login
+	default:
+		return "@" + event.Login
 	}
 }
 
@@ -364,7 +467,32 @@ func githubThreadLabel(thread github.Thread) string {
 }
 
 func githubReason(reason string) string {
-	return strings.ReplaceAll(strings.TrimSpace(reason), "_", " ")
+	switch reason {
+	case "review_requested":
+		return "review requested"
+	case "mention":
+		return "mentioned"
+	case "team_mention":
+		return "team mentioned"
+	case "assign":
+		return "assigned"
+	case "author":
+		return "author"
+	case "comment":
+		return "commented"
+	case "ci_activity":
+		return "CI"
+	case "state_change":
+		return "state changed"
+	case "subscribed":
+		return "subscribed"
+	case "security_alert":
+		return "security alert"
+	case "approval_requested":
+		return "approval requested"
+	default:
+		return strings.ReplaceAll(strings.TrimSpace(reason), "_", " ")
+	}
 }
 
 func githubActivityAction(event githubActivity) string {
@@ -376,9 +504,42 @@ func githubActivityAction(event githubActivity) string {
 			return "starred " + event.Repo
 		}
 		return "starred a repository"
+	case githubActivityPR:
+		return githubActionText(githubPRVerb(event), event.Title)
+	case githubActivityIssue:
+		return githubActionText(githubIssueVerb(event), event.Title)
 	default:
 		return ""
 	}
+}
+
+func githubPRVerb(event githubActivity) string {
+	if event.IsDraft {
+		return "draft PR"
+	}
+	switch event.State {
+	case "MERGED":
+		return "merged PR"
+	case "CLOSED":
+		return "closed PR"
+	default:
+		return "open PR"
+	}
+}
+
+func githubIssueVerb(event githubActivity) string {
+	if event.State == "CLOSED" {
+		return "closed issue"
+	}
+	return "open issue"
+}
+
+func githubActionText(verb, title string) string {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return verb
+	}
+	return verb + " · " + title
 }
 
 func githubActivityGlyph(event githubActivity) rune {
@@ -387,6 +548,10 @@ func githubActivityGlyph(event githubActivity) rune {
 		return theme.GitHubFollowGlyph
 	case githubActivityStar:
 		return theme.GitHubStarGlyph
+	case githubActivityPR:
+		return theme.GitHubPRGlyph
+	case githubActivityIssue:
+		return theme.GitHubIssueGlyph
 	default:
 		return 0
 	}
@@ -439,6 +604,57 @@ func githubThreadURL(threads []github.Thread, id string) (string, bool) {
 	return "", false
 }
 
+// githubMarkThreadTarget extracts the thread id encoded in a per-card
+// mark-read action id.
+func githubMarkThreadTarget(id string) (string, bool) {
+	if !strings.HasPrefix(id, githubMarkThreadID) {
+		return "", false
+	}
+	threadID := strings.TrimPrefix(id, githubMarkThreadID)
+	if threadID == "" {
+		return "", false
+	}
+	return threadID, true
+}
+
+// githubThreadTarget finds the thread id and strict page URL for a notification
+// row id in the current snapshot, so a click opens the page and clears the row.
+func githubThreadTarget(threads []github.Thread, id string) (threadID, page string, ok bool) {
+	if !strings.HasPrefix(id, githubThreadID) {
+		return "", "", false
+	}
+	threadID = strings.TrimPrefix(id, githubThreadID)
+	for _, thread := range threads {
+		if thread.ID == threadID && thread.URL != "" {
+			return threadID, thread.URL, true
+		}
+	}
+	return "", "", false
+}
+
+// applyGitHubThreadRead drops one optimistically marked thread and invalidates
+// the notification validators so the next poll cannot return a stale 304 with
+// the read row still cached.
+func applyGitHubThreadRead(card *githubCard, threadID string) bool {
+	kept := make([]github.Thread, 0, len(card.threads))
+	removed := false
+	for _, thread := range card.threads {
+		if thread.ID == threadID {
+			removed = true
+			continue
+		}
+		kept = append(kept, thread)
+	}
+	if !removed {
+		return false
+	}
+	card.threads = kept
+	card.etag = ""
+	card.lastModified = ""
+	card.markReadErr = nil
+	return true
+}
+
 // githubActivityURL finds the strict profile or repository page for an
 // activity row id in the current feed.
 func githubActivityURL(activity []githubActivity, id string) (string, bool) {
@@ -471,37 +687,139 @@ func githubTabForID(id string) (int, bool) {
 func githubActivityEvents(followers github.Followers, stars []github.Star) []githubActivity {
 	events := make([]githubActivity, 0, len(followers.Logins))
 	for _, login := range followers.Logins {
+		page := github.ProfileURL(login)
+		if page == "" {
+			continue
+		}
 		events = append(events, githubActivity{
 			ID:    "follower:" + login,
 			Kind:  githubActivityFollower,
 			Login: login,
-			URL:   github.ProfileURL(login),
+			URL:   page,
 		})
 	}
-	starEvents := make([]githubActivity, 0)
+	starStart := len(events)
 	for _, star := range stars {
 		for _, recent := range star.Recent {
-			starEvents = append(starEvents, githubActivity{
+			page := github.ProfileURL(recent.Login)
+			if page == "" {
+				continue
+			}
+			events = append(events, githubActivity{
 				ID:     "star:" + star.Repo + ":" + recent.Login,
 				Kind:   githubActivityStar,
 				Login:  recent.Login,
 				Repo:   star.Repo,
-				URL:    github.ProfileURL(recent.Login),
+				URL:    page,
 				SeenAt: recent.StarredAt,
 			})
 		}
 	}
-	sort.SliceStable(starEvents, func(i, j int) bool {
-		return starEvents[i].SeenAt.After(starEvents[j].SeenAt)
+	sort.SliceStable(events[starStart:], func(i, j int) bool {
+		return events[starStart+i].SeenAt.After(events[starStart+j].SeenAt)
 	})
-	return append(events, starEvents...)
+	return events
 }
 
-// applyGitHubActivity establishes a silent first baseline and afterwards
-// returns only unseen events. The visible feed keeps the GraphQL follower order
-// and the starred_at star order; it is not a cross-type timestamp claim.
-func applyGitHubActivity(card *githubCard, followers github.Followers, stars []github.Star, now time.Time) []githubActivity {
+func githubSnapshotHasFollowers(snapshot github.ActivitySnapshot) bool {
+	return snapshot.HasFollowers || snapshot.Followers.Logins != nil || snapshot.Followers.Total > 0
+}
+
+func githubSnapshotHasStars(snapshot github.ActivitySnapshot) bool {
+	return snapshot.HasStars || snapshot.Stars != nil
+}
+
+func githubSnapshotHasWorkItems(snapshot github.ActivitySnapshot) bool {
+	return snapshot.HasWorkItems || snapshot.WorkItems != nil
+}
+
+func githubSnapshotUsable(snapshot github.ActivitySnapshot) bool {
+	return snapshot.Login != "" &&
+		(githubSnapshotHasFollowers(snapshot) || githubSnapshotHasStars(snapshot) ||
+			githubSnapshotHasWorkItems(snapshot))
+}
+
+func githubActivityEventsFromSnapshot(snapshot github.ActivitySnapshot) []githubActivity {
+	var followers github.Followers
+	if githubSnapshotHasFollowers(snapshot) {
+		followers = snapshot.Followers
+	}
+	var stars []github.Star
+	if githubSnapshotHasStars(snapshot) {
+		stars = snapshot.Stars
+	}
 	events := githubActivityEvents(followers, stars)
+	if githubSnapshotHasWorkItems(snapshot) {
+		for _, item := range snapshot.WorkItems {
+			event := githubWorkItemActivity(item)
+			if event.ID != "" {
+				events = append(events, event)
+			}
+		}
+	}
+	return events
+}
+
+func githubWorkItemActivity(item github.WorkItem) githubActivity {
+	kind := githubActivityPR
+	prefix := "pr:"
+	switch item.Kind {
+	case "PullRequest":
+	case "Issue":
+		kind = githubActivityIssue
+		prefix = "issue:"
+	default:
+		return githubActivity{}
+	}
+	return githubActivity{
+		ID:      prefix + item.Repo + "#" + fmt.Sprintf("%d", item.Number),
+		Kind:    kind,
+		Login:   item.Author,
+		Repo:    item.Repo,
+		Number:  item.Number,
+		Title:   item.Title,
+		State:   item.State,
+		IsDraft: item.IsDraft,
+		URL:     item.URL,
+		SeenAt:  item.UpdatedAt,
+	}
+}
+
+// applyGitHubActivity keeps the legacy followers+stars path compiling for
+// cmd/obar/main.go until it is wired to Activity(). It uses the same baseline,
+// deduplication and chronological merge as the snapshot path.
+func applyGitHubActivity(card *githubCard, followers github.Followers, stars []github.Star, now time.Time) []githubActivity {
+	return applyGitHubActivityEvents(card, githubActivityEvents(followers, stars), "", now)
+}
+
+// applyGitHubActivitySnapshot applies one combined Activity snapshot. A
+// partial response only overwrites the sections it actually returned, so a
+// missing section never wipes cached followers, stars or work items.
+func applyGitHubActivitySnapshot(card *githubCard, snapshot github.ActivitySnapshot, now time.Time) []githubActivity {
+	hasFollowers := githubSnapshotHasFollowers(snapshot)
+	hasStars := githubSnapshotHasStars(snapshot)
+	hasWorkItems := githubSnapshotHasWorkItems(snapshot)
+	if hasFollowers {
+		card.followers = snapshot.Followers
+		card.followersOK = true
+		card.followersErr = nil
+	}
+	if hasStars {
+		card.stars = snapshot.Stars
+		card.starsOK = true
+		card.starsErr = nil
+	}
+	if hasWorkItems {
+		card.workItems = snapshot.WorkItems
+	}
+	if !githubSnapshotUsable(snapshot) {
+		return nil
+	}
+	card.activityErr = snapshot.PartialErr
+	return applyGitHubActivityEvents(card, githubActivityEventsFromSnapshot(snapshot), snapshot.Login, now)
+}
+
+func applyGitHubActivityEvents(card *githubCard, events []githubActivity, viewerLogin string, now time.Time) []githubActivity {
 	wasBaseline := card.activityBaseline
 	if !wasBaseline {
 		card.activityBaseline = true
@@ -509,35 +827,202 @@ func applyGitHubActivity(card *githubCard, followers github.Followers, stars []g
 	} else if card.activitySeen == nil {
 		card.activitySeen = make(map[string]bool)
 	}
-	newEvents := make([]githubActivity, 0)
+
+	previous := make(map[string]githubActivity, len(card.activity))
+	for _, event := range card.activity {
+		previous[event.ID] = event
+	}
+
+	visible := make([]githubActivity, 0, len(events))
 	for _, event := range events {
+		if event.ID == "" {
+			continue
+		}
+		if dismissedAt, dismissed := card.activityDismissed[event.ID]; dismissed {
+			updatedWork := (event.Kind == githubActivityPR || event.Kind == githubActivityIssue) &&
+				event.SeenAt.After(dismissedAt)
+			if !updatedWork {
+				continue
+			}
+			delete(card.activityDismissed, event.ID)
+		}
+		visible = append(visible, event)
+	}
+
+	newEvents := make([]githubActivity, 0)
+	for _, event := range visible {
 		if card.activitySeen[event.ID] {
+			// A seen PR or issue that moved to a newer UpdatedAt is worth
+			// another toast, but the user's own edits are not. The bounded
+			// activityUpdated cache outlives the 12 visible rows, so an item
+			// that scrolled away still reports a later update.
+			if githubTimestamped(event.Kind) {
+				prior, found := card.activityUpdated[event.ID]
+				if !found {
+					if visible, ok := previous[event.ID]; ok {
+						prior, found = visible.SeenAt, true
+					}
+				}
+				ownEdit := githubOwnedByViewer(event, viewerLogin)
+				if wasBaseline && !ownEdit && found && event.SeenAt.After(prior) {
+					newEvents = append(newEvents, event)
+				}
+				githubRememberActivityUpdate(card, event.ID, event.SeenAt)
+			}
 			continue
 		}
 		card.activitySeen[event.ID] = true
-		if wasBaseline {
-			newEvents = append(newEvents, event)
+		if githubTimestamped(event.Kind) {
+			githubRememberActivityUpdate(card, event.ID, event.SeenAt)
 		}
+		if !wasBaseline {
+			continue
+		}
+		if githubTimestamped(event.Kind) && githubOwnedByViewer(event, viewerLogin) {
+			continue
+		}
+		newEvents = append(newEvents, event)
 	}
+
 	if !wasBaseline {
-		card.activity = buildActivityFeed(events)
+		card.activity = buildActivityFeed(visible)
 	} else {
-		card.activity = buildActivityFeed(append(newEvents, card.activity...))
+		combined := make([]githubActivity, 0, len(visible)+len(card.activity))
+		combined = append(combined, visible...)
+		combined = append(combined, card.activity...)
+		card.activity = buildActivityFeed(combined)
 	}
-	return newEvents
+	return buildActivityFeed(newEvents)
 }
 
-// buildActivityFeed shows up to eight recent followers and twenty recent
-// stars. The groups keep their own order; the card labels them when both exist.
+func githubTimestamped(kind githubActivityKind) bool {
+	switch kind {
+	case githubActivityStar, githubActivityPR, githubActivityIssue:
+		return true
+	default:
+		return false
+	}
+}
+
+func githubOwnedByViewer(event githubActivity, viewerLogin string) bool {
+	return viewerLogin != "" && event.Login != "" &&
+		strings.EqualFold(event.Login, viewerLogin)
+}
+
+// githubRememberActivityUpdate keeps the newest timestamp per timestamped
+// event independently of the capped visible feed, pruning the oldest entries
+// once the cache grows past its bound.
+func githubRememberActivityUpdate(card *githubCard, id string, seenAt time.Time) {
+	if card == nil || id == "" || seenAt.IsZero() {
+		return
+	}
+	if card.activityUpdated == nil {
+		card.activityUpdated = make(map[string]time.Time)
+	}
+	if prior, found := card.activityUpdated[id]; found && !seenAt.After(prior) {
+		return
+	}
+	card.activityUpdated[id] = seenAt
+	githubPruneActivityStamps(card.activityUpdated, githubActivityUpdateLimit)
+}
+
+func githubPruneActivityStamps(stamps map[string]time.Time, limit int) {
+	if len(stamps) <= limit {
+		return
+	}
+	type stamp struct {
+		id   string
+		seen time.Time
+	}
+	entries := make([]stamp, 0, len(stamps))
+	for eventID, seen := range stamps {
+		entries = append(entries, stamp{id: eventID, seen: seen})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].seen.Equal(entries[j].seen) {
+			return entries[i].id < entries[j].id
+		}
+		return entries[i].seen.Before(entries[j].seen)
+	})
+	for len(entries) > limit {
+		delete(stamps, entries[0].id)
+		entries = entries[1:]
+	}
+}
+
+// applyGitHubActivityCleared dismisses the current visible feed. The IDs stay
+// hidden across identical snapshots; a PR or issue with a newer UpdatedAt
+// removes its dismissal and reappears.
+func applyGitHubActivityCleared(card *githubCard, now time.Time) bool {
+	if card == nil || len(card.activity) == 0 {
+		return false
+	}
+	if card.activitySeen == nil {
+		card.activitySeen = make(map[string]bool)
+	}
+	if card.activityUpdated == nil {
+		card.activityUpdated = make(map[string]time.Time)
+	}
+	if card.activityDismissed == nil {
+		card.activityDismissed = make(map[string]time.Time)
+	}
+	for _, event := range card.activity {
+		if event.ID == "" {
+			continue
+		}
+		stamp := event.SeenAt
+		if stamp.IsZero() {
+			stamp = now
+		}
+		card.activitySeen[event.ID] = true
+		card.activityUpdated[event.ID] = stamp
+		card.activityDismissed[event.ID] = stamp
+	}
+	githubPruneActivityStamps(card.activityDismissed, githubActivityDismissLimit)
+	githubPruneActivityStamps(card.activityUpdated, githubActivityUpdateLimit)
+	card.activity = nil
+	return true
+}
+
+// buildActivityFeed deduplicates by ID and sorts every timestamped event
+// newest-first. Followers carry no GitHub time, so they follow the timely rows
+// and stay capped at three.
 func buildActivityFeed(events []githubActivity) []githubActivity {
-	followers, stars := splitActivity(events)
-	if len(followers) > 3 {
-		followers = followers[:3]
+	indexByID := make(map[string]int, len(events))
+	merged := make([]githubActivity, 0, len(events))
+	for _, event := range events {
+		if event.ID == "" {
+			continue
+		}
+		if index, found := indexByID[event.ID]; found {
+			if event.SeenAt.After(merged[index].SeenAt) {
+				merged[index] = event
+			}
+			continue
+		}
+		indexByID[event.ID] = len(merged)
+		merged = append(merged, event)
 	}
-	if len(stars) > 6 {
-		stars = stars[:6]
+
+	followers := make([]githubActivity, 0, githubFollowerLimit)
+	timestamped := make([]githubActivity, 0, len(merged))
+	for _, event := range merged {
+		if event.Kind == githubActivityFollower {
+			followers = append(followers, event)
+			continue
+		}
+		timestamped = append(timestamped, event)
 	}
-	return append(followers, stars...)
+	sort.SliceStable(timestamped, func(i, j int) bool {
+		return timestamped[i].SeenAt.After(timestamped[j].SeenAt)
+	})
+	if len(timestamped) > githubActivityEventLimit {
+		timestamped = timestamped[:githubActivityEventLimit]
+	}
+	if len(followers) > githubFollowerLimit {
+		followers = followers[:githubFollowerLimit]
+	}
+	return append(timestamped, followers...)
 }
 
 // githubToastContent turns one activity event into the in-shell toast text and
@@ -548,9 +1033,39 @@ func githubToastContent(event githubActivity) (title, body, page string) {
 		return "New follower", "@" + event.Login, event.URL
 	case githubActivityStar:
 		return "New star", fmt.Sprintf("@%s starred %s", event.Login, event.Repo), event.URL
+	case githubActivityPR:
+		return githubPRToastTitle(event), githubWorkItemToastBody(event), event.URL
+	case githubActivityIssue:
+		title := "Issue update"
+		if event.State == "CLOSED" {
+			title = "Issue closed"
+		}
+		return title, githubWorkItemToastBody(event), event.URL
 	default:
 		return "", "", ""
 	}
+}
+
+func githubPRToastTitle(event githubActivity) string {
+	if event.IsDraft {
+		return "Draft pull request"
+	}
+	switch event.State {
+	case "MERGED":
+		return "Pull request merged"
+	case "CLOSED":
+		return "Pull request closed"
+	default:
+		return "Pull request update"
+	}
+}
+
+func githubWorkItemToastBody(event githubActivity) string {
+	label := fmt.Sprintf("%s#%d", event.Repo, event.Number)
+	if title := strings.TrimSpace(event.Title); title != "" {
+		return label + " · " + title
+	}
+	return label
 }
 
 // githubToastExpireTimeout uses the notification daemon's normal 5 s default
@@ -600,11 +1115,45 @@ func openGitHubPage(page string) {
 	}()
 }
 
-// githubRefreshTick reports whether a shared 2 s tick is the 120 s
-// notifications poll.
+// githubRefreshTick reports whether a shared 2 s tick is the fixed 120 s
+// notifications poll. The event loop uses githubNotificationsDue instead so a
+// larger X-Poll-Interval can stretch the cadence.
 func githubRefreshTick(tick int) bool {
 	const notificationsTicks = 60
 	return tick > 0 && tick%notificationsTicks == 0
+}
+
+// githubPollIntervalFloor keeps notifications at least two minutes apart even
+// when GitHub asks for a faster poll.
+func githubPollIntervalFloor(interval time.Duration) time.Duration {
+	if interval < githubMinPollInterval {
+		return githubMinPollInterval
+	}
+	return interval
+}
+
+// githubPollIntervalNext keeps the current cadence when GitHub sent no
+// interval and otherwise adopts the advertised value with the 120 s floor.
+func githubPollIntervalNext(current, advertised time.Duration) time.Duration {
+	if advertised <= 0 {
+		return current
+	}
+	return githubPollIntervalFloor(advertised)
+}
+
+// githubNotificationsDue reports whether the shared tick may start another
+// notifications read. It measures from the newest attempt or success, so a
+// failed read waits for the whole interval instead of retrying every tick.
+func githubNotificationsDue(lastAttempt, lastSuccess, now time.Time, interval time.Duration) bool {
+	interval = githubPollIntervalFloor(interval)
+	last := lastAttempt
+	if lastSuccess.After(last) {
+		last = lastSuccess
+	}
+	if last.IsZero() {
+		return true
+	}
+	return now.Sub(last) >= interval
 }
 
 // githubProfileTick reports whether a shared 2 s tick is the 30-minute profile
@@ -612,6 +1161,17 @@ func githubRefreshTick(tick int) bool {
 func githubProfileTick(tick int) bool {
 	const profileTicks = 900
 	return tick > 0 && tick%profileTicks == 0
+}
+
+// githubOpenFloor is the card-open floor: never less than 60 s, and at least
+// GitHub's advertised poll interval so reopening the card cannot bypass a
+// longer X-Poll-Interval.
+func githubOpenFloor(pollInterval time.Duration) time.Duration {
+	const minOpenFloor = 60 * time.Second
+	if pollInterval < minOpenFloor {
+		return minOpenFloor
+	}
+	return pollInterval
 }
 
 // githubOpenRefreshDue applies the card-open floor. A failed attempt is left to
@@ -665,6 +1225,30 @@ func githubReadGate(inFlight bool, rateLimitedUntil, lastManual, now time.Time, 
 // githubRateLimited reports whether a stored reset is still in the future.
 func githubRateLimited(until, now time.Time) bool {
 	return !until.IsZero() && now.Before(until)
+}
+
+// githubMergeRateLimit keeps an already-active deadline when a later response
+// reports a shorter one. Expired deadlines are dropped.
+func githubMergeRateLimit(current, next, now time.Time) time.Time {
+	if !current.After(now) {
+		current = time.Time{}
+	}
+	if !next.After(now) {
+		next = time.Time{}
+	}
+	if current.After(next) {
+		return current
+	}
+	return next
+}
+
+// githubClearRateLimitIfExpired clears only a zero or already-expired
+// deadline, so an unrelated endpoint's success cannot shorten an active one.
+func githubClearRateLimitIfExpired(current, now time.Time) time.Time {
+	if current.IsZero() || !now.Before(current) {
+		return time.Time{}
+	}
+	return current
 }
 
 // githubRateLimitText is the single clear row shown while the reset is
@@ -724,8 +1308,8 @@ func applyGitHubMarkReadResult(card *githubCard, err error) bool {
 	return true
 }
 
-// applyGitHubMarkedRead drops the unread state after a successful
-// mark-all-read so the bar and card update before the confirming GET returns.
+// applyGitHubMarkedRead drops the unread notification state after a successful
+// mark-all-read. Activity is a separate feed and must survive the clear.
 func applyGitHubMarkedRead(card *githubCard) {
 	card.threads = nil
 	card.threadsOK = true
@@ -733,10 +1317,4 @@ func applyGitHubMarkedRead(card *githubCard) {
 	card.markReadErr = nil
 	card.etag = ""
 	card.lastModified = ""
-	card.activity = nil
-	card.activityBaseline = true
-	card.activitySeen = make(map[string]bool)
-	for _, event := range githubActivityEvents(card.followers, card.stars) {
-		card.activitySeen[event.ID] = true
-	}
 }

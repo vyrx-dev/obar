@@ -85,6 +85,49 @@ func TestDecodeImageDataRejectsMalformed(t *testing.T) {
 	}
 }
 
+func TestIntFieldAcceptsOnlyInt32(t *testing.T) {
+	for name, value := range map[string]any{
+		"int64":  int64(2),
+		"uint64": uint64(2),
+		"uint32": uint32(2),
+		"int":    2,
+	} {
+		if _, ok := intField(value); ok {
+			t.Errorf("%s accepted by intField", name)
+		}
+	}
+	if width, ok := intField(int32(2)); !ok || width != 2 {
+		t.Fatalf("int32 rejected: %d %v", width, ok)
+	}
+}
+
+func TestDecodeImageDataRejectsNonInt32Fields(t *testing.T) {
+	makeFields := func(w, h, stride, bits, channels any) []any {
+		return []any{w, h, stride, true, bits, channels, make([]byte, 16)}
+	}
+	cases := map[string]any{
+		"int64 width":    makeFields(int64(2), int32(2), int32(8), int32(8), int32(4)),
+		"uint64 width":   makeFields(uint64(2), int32(2), int32(8), int32(8), int32(4)),
+		"int width":      makeFields(2, int32(2), int32(8), int32(8), int32(4)),
+		"uint32 bits":    makeFields(int32(2), int32(2), int32(8), uint32(8), int32(4)),
+		"int64 channels": makeFields(int32(2), int32(2), int32(8), int32(8), int64(4)),
+	}
+	for name, value := range cases {
+		if thumb := decodeImageDataAt(value, 80); thumb != nil {
+			t.Errorf("%s decoded a thumbnail", name)
+		}
+	}
+}
+
+func TestDecodeImageDataRejectsOverflowDimensions(t *testing.T) {
+	// width*height would overflow int32; the division-first guard must reject it
+	// without ever forming the product.
+	fields := []any{int32(100000), int32(100000), int32(400000), true, int32(8), int32(4), make([]byte, 16)}
+	if thumb := decodeImageDataAt(fields, 80); thumb != nil {
+		t.Fatal("overflow dimensions decoded a thumbnail")
+	}
+}
+
 // FuzzDecodeImageData keeps the bounds checks honest: no input may panic and a
 // returned image is always the fixed thumbnail size.
 func FuzzDecodeImageData(f *testing.F) {

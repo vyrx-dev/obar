@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blur &amp; transparency · OBAR</title>
+<meta name="description" content="How OBAR's 0.85 translucent mode, frosted-glass inner panels, and ext_background_effect_v1 per-shape blur regions work. Verified Niri and Hyprland layer rules.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+<script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
+    <div class="topbar-actions">
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
+        <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
+        <svg class="i moon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
+      </button>
+      <button class="icon-btn menu-toggle" type="button" data-drawer-toggle aria-expanded="false" aria-controls="wiki-sidebar" aria-label="Open documentation menu">
+        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#menu"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<div class="shell">
+  <aside class="sidebar" id="wiki-sidebar">
+    <div class="side-inner">
+      <div class="side-head">
+        <span class="mono">documentation</span>
+        <button class="icon-btn" type="button" data-drawer-close aria-label="Close documentation menu">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg>
+        </button>
+      </div>
+      <nav class="side-nav" aria-label="Wiki">
+        <p class="side-label">Start</p>
+        <a href="index.html"><span>Overview</span><span class="num">01</span></a>
+        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
+        <a href="installation.html"><span>Installation</span><span class="num">03</span></a>
+        <p class="side-label">Customize</p>
+        <a href="configuration.html"><span>Configuration</span><span class="num">04</span></a>
+        <a href="modules.html"><span>Modules</span><span class="num">05</span></a>
+        <a href="blur.html" aria-current="page"><span>Blur &amp; transparency</span><span class="num">06</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
+        <p class="side-label">Develop</p>
+        <a href="extending.html"><span>Extending OBAR</span><span class="num">09</span></a>
+        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">10</span></a>
+        <a href="contributing.html"><span>Contributing</span><span class="num">11</span></a>
+      </nav>
+    </div>
+  </aside>
+  <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
+
+  <main class="content" id="main">
+    <header class="page-head">
+      <p class="eyebrow">06 · transparency</p>
+      <h1>Blur &amp; transparency</h1>
+      <p class="lead">OBAR is opaque by default. Toggling translucent mode drops the base surface to 0.85 and advertises blur regions that match the exact shapes of the bar, cards, OSD and toasts. The compositor decides whether to honour them. The bar itself never pays for a blur it cannot see.</p>
+      <div class="page-meta">
+        <span class="chip">surfaceOpacity</span>
+        <span class="chip">ext_background_effect_v1</span>
+        <span class="chip">4 blur namespaces</span>
+      </div>
+    </header>
+
+    <h2 id="dim-mode">Translucent mode</h2>
+    <p>Double-click an empty part of the bar. The base surface alpha switches between <code>1.0</code> and <code>0.85</code> (stored as <code>217</code> out of <code>255</code>). The same choice can be written directly:</p>
+
+    <div class="code">
+      <div class="code-head"><span>json · layout.json</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-json">{
+  "settings": {
+    "surfaceOpacity": "dim"
+  }
+}</code></pre>
+    </div>
+
+    <p>The alpha applies only to the base fill of the bar, menu cards, the OSD capsule, and notification toasts. Text, icons, borders, dividers and inner panels remain fully opaque. That distinction matters: fading the whole surface would make the clock harder to read and the 1 px hairlines disappear. OBAR lowers the plane, not the ink.</p>
+
+    <h3>Frosted-glass inner boxes</h3>
+    <p>Inside cards, the raised boxes in the volume, AI, Wi-Fi and Bluetooth views use a single translucent white wash, <code>rgba(255,255,255,0.043)</code>, over the card fill. It is painted once, not stacked from several translucent layers. Over the opaque <code>#141414</code> card it reads as a quiet step up to roughly <code>#1e1e1e</code>; with blur enabled behind the card, the wash lets the wallpaper show through without double-blending its edges.</p>
+
+    <h2 id="regions">Per-shape blur regions</h2>
+    <p>OBAR binds <code>ext_background_effect_v1</code> when the compositor advertises it. When translucent mode is active it submits a region made of rounded rectangles computed from the same geometry the renderer paints:</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Surface</th><th>Region</th></tr></thead>
+        <tbody>
+          <tr><td><code>obar</code></td><td>The full bar strip while dimmed; no region while opaque.</td></tr>
+          <tr><td><code>obar-menu</code></td><td>The animated card or prompt plate, clipped to the card rect and its per-corner radii.</td></tr>
+          <tr><td><code>obar-osd</code></td><td>The capsule shape, not its bounding box.</td></tr>
+          <tr><td><code>obar-notify</code></td><td>One rounded region per toast, clipped square at the sliding right edge so empty strip padding is never frosted.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Two details keep the result clean:</p>
+    <ul>
+      <li><strong>Empty, never <code>NULL</code>.</strong> In opaque mode or while hidden, OBAR submits an explicit empty region. A <code>NULL</code> region can make a compositor fall back to blurring the whole surface, which frosts the transparent corner triangles and creates a visible halo.</li>
+      <li><strong>Inward rounding.</strong> On HiDPI and during animation, physical bounds are rounded inward to logical coordinates before the rounded rects are computed, then scaled back and clipped. Fractional offsets cannot round outward into the corners.</li>
+    </ul>
+
+    <div class="note">
+      <span class="note-label">Zero cost when opaque</span>
+      <p>With translucency off, the bar sends an empty blur region. A compositor that honours the protocol has nothing to blur, so idle blur cost is zero and there is no corner halo. Compositors without layer blur simply keep the crisp <code>1.0</code> surface.</p>
+    </div>
+
+    <h2 id="namespaces">The four namespaces, and the two you must not blur</h2>
+    <p>Layer namespaces are the contract between the client and the compositor's rules. Blur only these four:</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Namespace</th><th>Layer</th><th>Role</th></tr></thead>
+        <tbody>
+          <tr><td><code>obar</code></td><td><code>LayerTop</code>, exclusive zone 28</td><td>The bar strip.</td></tr>
+          <tr><td><code>obar-menu</code></td><td><code>LayerTop</code></td><td>Popup cards, the layout editor, calendar, wallpaper carousel.</td></tr>
+          <tr><td><code>obar-osd</code></td><td><code>LayerOverlay</code>, input-none</td><td>The brightness and volume capsule.</td></tr>
+          <tr><td><code>obar-notify</code></td><td><code>LayerOverlay</code>, input only on toasts</td><td>The notification strip.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Never blur</th><th>Why</th></tr></thead>
+        <tbody>
+          <tr><td><code>obar-menu-catcher</code></td><td>A transparent full-screen layer whose only job is to catch outside clicks and dismiss the card. Blurring it frosts the whole screen.</td></tr>
+          <tr><td><code>obar-drag-preview</code></td><td>A small <code>InputNone</code> drag ghost. It is a temporary prop, not a surface that should carry the compositor's blur.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>A broad rule such as <code>match namespace="^obar"</code> will match the catcher and the drag preview too. Anchor the expression with <code>$</code>, or list the four exact names, as below.</p>
+
+    <h2 id="niri">Niri 26.04+</h2>
+    <p>This rule is verified against Niri 26.04 and later. It matches each full namespace exactly and enables background blur with <code>xray</code>:</p>
+
+    <div class="code">
+      <div class="code-head"><span>kdl · ~/.config/niri/config.kdl</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-kdl">layer-rule {
+    match namespace="^obar$"
+    match namespace="^obar-menu$"
+    match namespace="^obar-osd$"
+    match namespace="^obar-notify$"
+    background-effect {
+        blur true
+        xray true
+    }
+}</code></pre>
+    </div>
+
+    <p>Restart or reload Niri after editing the config, then double-click the bar to enter translucent mode. The bar strip, open cards and visible toasts should pick up the wallpaper behind them.</p>
+
+    <h2 id="hyprland">Hyprland</h2>
+    <p>Documented for compositors with layer blur rules. This snippet is not locally tested by the project; adjust it to your Hyprland version if the syntax has moved.</p>
+
+    <div class="code">
+      <div class="code-head"><span>ini · hyprland.conf</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-ini">layerrule = blur, ^obar$
+layerrule = xray 1, ^obar$
+layerrule = ignorealpha 0.1, ^obar$
+
+layerrule = blur, ^obar-menu$
+layerrule = xray 1, ^obar-menu$
+layerrule = ignorealpha 0.1, ^obar-menu$
+
+layerrule = blur, ^obar-osd$
+layerrule = xray 1, ^obar-osd$
+layerrule = ignorealpha 0.1, ^obar-osd$
+
+layerrule = blur, ^obar-notify$
+layerrule = xray 1, ^obar-notify$
+layerrule = ignorealpha 0.1, ^obar-notify$</code></pre>
+    </div>
+
+    <h2 id="opacity-warning">Do not set compositor opacity</h2>
+    <p>A rule that fades the whole layer, for example <code>opacity 0.85</code> on <code>obar</code>, fades the text, icons, borders and frosted panels along with the background. It also ignores OBAR's per-shape regions and can reintroduce the corner halo the empty-region handling exists to avoid. Use <code>settings.surfaceOpacity</code> or the double-click gesture for the surface, and let the compositor blur the background behind it.</p>
+
+    <div class="note warn">
+      <span class="note-label">Seeing a halo or a blurry menu?</span>
+      <p>Check the namespace expression first. A broad <code>^obar</code> rule matches <code>obar-menu-catcher</code> and <code>obar-drag-preview</code>; anchor it with <code>$</code>. The full diagnostic list is in <a href="troubleshooting.html#blur-halo">Troubleshooting</a>.</p>
+    </div>
+
+    <h2 id="checklist">A short checklist</h2>
+    <ol class="steps">
+      <li>
+        <h3>Switch to translucent mode</h3>
+        <p>Double-click empty bar space, or set <code>settings.surfaceOpacity</code> to <code>"dim"</code>. The base surface becomes 0.85; text stays opaque.</p>
+      </li>
+      <li>
+        <h3>Add exact layer rules</h3>
+        <p>Blur <code>obar</code>, <code>obar-menu</code>, <code>obar-osd</code> and <code>obar-notify</code>. Do not blur the catcher or the drag preview.</p>
+      </li>
+      <li>
+        <h3>Leave compositor opacity alone</h3>
+        <p>Do not fade the layer. OBAR already controls its own base alpha and submits matching rounded regions.</p>
+      </li>
+      <li>
+        <h3>Go back to opaque whenever you like</h3>
+        <p>Another double-click returns to 1.0 and submits an empty region, so the compositor pays no blur cost and draws no corner halo.</p>
+      </li>
+    </ol>
+
+    <nav class="pager" aria-label="Previous and next">
+      <a class="prev" href="modules.html">
+        <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
+        <span class="pager-title">Modules</span>
+      </a>
+      <a class="next" href="notifications-osd.html">
+        <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
+        <span class="pager-title">Notifications &amp; OSD</span>
+      </a>
+    </nav>
+  </main>
+
+  <aside class="toc" aria-label="On this page">
+    <p class="toc-label">On this page</p>
+    <nav>
+      <a href="#dim-mode">Translucent mode</a>
+      <a href="#regions">Per-shape blur regions</a>
+      <a href="#namespaces">Namespaces</a>
+      <a href="#niri">Niri 26.04+</a>
+      <a href="#hyprland">Hyprland</a>
+      <a href="#opacity-warning">Compositor opacity</a>
+      <a href="#checklist">Checklist</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <span>Built by <a href="https://heyamit.dev">Amit</a></span>
+    <span><a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">MIT License</a></span>
+  </div>
+</footer>
+
+<script src="assets/site.js"></script>
+</body>
+</html>

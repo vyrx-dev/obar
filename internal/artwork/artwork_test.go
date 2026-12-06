@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func encodePNG(t *testing.T, width, height int) []byte {
@@ -172,5 +174,94 @@ func TestDataURIEncodedLengthIsRejectedBeforeDecoding(t *testing.T) {
 	payload := strings.Repeat("A", maxEncodedDataBytes+1)
 	if cover, ok := NewLoader().Load("data:image/png;base64,"+payload, 96); ok || cover != nil {
 		t.Fatal("an oversized encoded data URI produced a cover")
+	}
+}
+
+func TestLoadRejectsFIFOQuickly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pipe")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	started := time.Now()
+	cover, ok := NewLoader().Load("file://"+path, 96)
+	if ok || cover != nil {
+		t.Fatal("a FIFO produced a cover")
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("FIFO load took %s, want a prompt rejection", elapsed)
+	}
+}
+
+func writeCover(t *testing.T, dir, name string, fill color.NRGBA) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, encodeSolidPNG(t, fill), 0o600); err != nil {
+		t.Fatalf("write cover: %v", err)
+	}
+	return "file://" + path
+}
+
+func TestLoaderRequestCoalescesRapidCalls(t *testing.T) {
+	dir := t.TempDir()
+	uriA := writeCover(t, dir, "a.png", color.NRGBA{R: 0xff, A: 0xff})
+	uriB := writeCover(t, dir, "b.png", color.NRGBA{G: 0xff, A: 0xff})
+	uriC := writeCover(t, dir, "c.png", color.NRGBA{B: 0xff, A: 0xff})
+
+	loader := NewLoader()
+	delivered := make(chan string, 4)
+	onDone := func(uri string, cover *image.NRGBA, ok bool) {
+		if ok && cover != nil {
+			delivered <- uri
+		}
+	}
+
+	// A burst: the first spawns the worker, the second and third overwrite the
+	// single pending slot, so B is dropped and only A then C are delivered.
+	loader.Request(uriA, 96, onDone)
+	loader.Request(uriB, 96, onDone)
+	loader.Request(uriC, 96, onDone)
+
+	var got []string
+	deadline := time.After(2 * time.Second)
+	for len(got) < 2 {
+		select {
+		case uri := <-delivered:
+			got = append(got, uri)
+		case <-deadline:
+			t.Fatalf("delivered = %v, want [%s %s]", got, uriA, uriC)
+		}
+	}
+	if got[0] != uriA || got[1] != uriC {
+		t.Fatalf("delivered = %v, want [%s %s] (the pending slot must keep only the last call)", got, uriA, uriC)
+	}
+}
+
+func TestLoaderRequestDeliversCachedResult(t *testing.T) {
+	dir := t.TempDir()
+	uri := writeCover(t, dir, "a.png", color.NRGBA{R: 0xff, A: 0xff})
+
+	loader := NewLoader()
+	done := make(chan *image.NRGBA, 2)
+	loader.Request(uri, 96, func(_ string, cover *image.NRGBA, ok bool) { done <- cover })
+
+	select {
+	case cover := <-done:
+		if cover == nil {
+			t.Fatal("first request returned no cover")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("first request never completed")
+	}
+
+	// A second Request for the same key hits the cache and returns synchronously.
+	sync := false
+	loader.Request(uri, 96, func(_ string, cover *image.NRGBA, ok bool) {
+		if !ok || cover == nil {
+			t.Fatal("cached request returned no cover")
+		}
+		sync = true
+	})
+	if !sync {
+		t.Fatal("a cached Request did not call back synchronously")
 	}
 }

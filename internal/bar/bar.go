@@ -271,6 +271,17 @@ func verticalAnchor(position theme.BarPosition) uint32 {
 	return wl.AnchorBottom
 }
 
+// barBlurRegion is the bar's blur region: the whole strip only while the base
+// surface is translucent, so any compositor with ext_background_effect_v1 frosts
+// the see-through bar. Opaque returns nil, which the surface turns into an
+// empty wl_region and no compositor blur cost.
+func barBlurRegion(width, height, scale int32) []wl.InputRect {
+	if theme.SurfaceOpacity.Load() >= uint32(theme.SurfaceOpacityOpaque) {
+		return nil
+	}
+	return []wl.InputRect{{X: 0, Y: 0, Width: width, Height: height}}
+}
+
 // New creates and realizes the bar for one output. An empty connector name
 // means the compositor did not advertise wl_output v4; the bar then shows every
 // workspace rather than silently showing none.
@@ -321,6 +332,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 		tray:          clients.Tray,
 	}
 	surface.Draw = b.draw
+	surface.BlurRegion = barBlurRegion
 	b.invalidateFn = b.Invalidate
 	surface.OnFirstFrame = onFirstFrame
 
@@ -759,6 +771,15 @@ func (b *Bar) WorkspaceAt(x, y int32) (niri.Workspace, bool) {
 		return niri.Workspace{}, false
 	}
 	return row.workspaces[index], true
+}
+
+// Workspaces returns a copy of the workspaces currently displayed on this bar.
+func (b *Bar) Workspaces() []niri.Workspace {
+	row := b.workspaceRow.Load()
+	if row == nil || len(row.workspaces) == 0 {
+		return nil
+	}
+	return append([]niri.Workspace(nil), row.workspaces...)
 }
 
 // storeWorkspaceRow records the row a section just drew. The bar keeps its own

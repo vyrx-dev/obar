@@ -3,8 +3,10 @@ package settings
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -786,6 +788,101 @@ func TestLoadViewStateDefaultsForAbsentOrInvalidValues(t *testing.T) {
 	}
 }
 
+func TestLoadOverlayPositionsDefaultsForAbsentOrInvalidValues(t *testing.T) {
+	for name, contents := range map[string]string{
+		"absent":     `{"version": 1, "settings": {}}`,
+		"invalid":    `{"version": 1, "settings": {"notifyPosition": "middle", "osdPosition": 3}}`,
+		"non-string": `{"version": 1, "settings": {"notifyPosition": true, "osdPosition": ["top"]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeLayout(t, contents)
+			values, err := Load()
+			if err != nil {
+				t.Fatalf("Load() = %v", err)
+			}
+			if values.NotifyPosition != "" || values.OSDPosition != "" {
+				t.Fatalf("positions = %q/%q, want empty defaults", values.NotifyPosition, values.OSDPosition)
+			}
+		})
+	}
+}
+
+func TestLoadOverlayPositionsAreIndependent(t *testing.T) {
+	for _, position := range []string{OverlayPositionAuto, OverlayPositionTop, OverlayPositionBottom} {
+		t.Run(position, func(t *testing.T) {
+			writeLayout(t, `{"version": 1, "settings": {"notifyPosition": "`+position+`", "osdPosition": "`+position+`"}}`)
+			values, err := Load()
+			if err != nil {
+				t.Fatalf("Load() = %v", err)
+			}
+			if values.NotifyPosition != position || values.OSDPosition != position {
+				t.Fatalf("positions = %q/%q, want %q for both", values.NotifyPosition, values.OSDPosition, position)
+			}
+		})
+	}
+
+	writeLayout(t, `{"version": 1, "settings": {"notifyPosition": "top", "osdPosition": "bottom"}}`)
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.NotifyPosition != OverlayPositionTop || values.OSDPosition != OverlayPositionBottom {
+		t.Fatalf("positions = %q/%q, want top/bottom independently", values.NotifyPosition, values.OSDPosition)
+	}
+}
+
+func TestSaveViewStatePreservesOverlayPositions(t *testing.T) {
+	path := writeLayout(t, `{
+  "version": 1,
+  "settings": {"notifyPosition": "top", "osdPosition": "bottom"}
+}`)
+	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true); err != nil {
+		t.Fatalf("SaveViewState() = %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read layout: %v", err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatalf("layout json: %v", err)
+	}
+	settings, _ := document["settings"].(map[string]any)
+	if settings["notifyPosition"] != OverlayPositionTop || settings["osdPosition"] != OverlayPositionBottom {
+		t.Fatalf("overlay positions = %#v, want top/bottom preserved", settings)
+	}
+
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.NotifyPosition != OverlayPositionTop || values.OSDPosition != OverlayPositionBottom {
+		t.Fatalf("loaded positions = %q/%q, want top/bottom preserved", values.NotifyPosition, values.OSDPosition)
+	}
+}
+
+func TestSaveModulesPreservesOverlayPositions(t *testing.T) {
+	path := writeLayout(t, `{
+  "version": 1,
+  "settings": {"notifyPosition": "bottom", "osdPosition": "top"}
+}`)
+	if err := SaveModules(DefaultModules()); err != nil {
+		t.Fatalf("SaveModules() = %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read layout: %v", err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatalf("layout json: %v", err)
+	}
+	settings, _ := document["settings"].(map[string]any)
+	if settings["notifyPosition"] != OverlayPositionBottom || settings["osdPosition"] != OverlayPositionTop {
+		t.Fatalf("overlay positions = %#v, want bottom/top preserved", settings)
+	}
+}
+
 func TestSaveViewStatePreservesSettingsAndUnknownKeys(t *testing.T) {
 	path := writeLayout(t, `{
   "version": 1,
@@ -839,6 +936,21 @@ func TestSaveViewStateRejectsAMalformedFile(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsAnOversizedFile(t *testing.T) {
+	directory := configDir(t)
+	path := filepath.Join(directory, "obar", "layout.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"version": 1, "settings": {"mediaPlayer": "mpd"}}` + strings.Repeat(" ", maxLayoutFileBytes)
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("Load() = %v, want a too-large error", err)
+	}
+}
+
 func TestSaveViewStateRejectsInvalidValues(t *testing.T) {
 	configDir(t)
 	if err := SaveViewState("middle", TrayModeNormal, SurfaceOpacityOpaque, false); err == nil {
@@ -850,4 +962,144 @@ func TestSaveViewStateRejectsInvalidValues(t *testing.T) {
 	if err := SaveViewState(BarPositionTop, TrayModeNormal, "hazy", false); err == nil {
 		t.Fatal("SaveViewState accepted an invalid surface opacity")
 	}
+}
+
+func TestNewFileDefaultsTo0600(t *testing.T) {
+	configDir(t)
+	if err := SaveMediaPlayer("mpd"); err != nil {
+		t.Fatalf("SaveMediaPlayer() = %v", err)
+	}
+	info, err := os.Stat(layoutPath(t))
+	if err != nil {
+		t.Fatalf("stat layout: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("new file mode = %o, want 0600", got)
+	}
+}
+
+func TestSavePreservesExistingMode(t *testing.T) {
+	for _, mode := range []os.FileMode{0o600, 0o640} {
+		t.Run(fmt.Sprintf("%o", mode), func(t *testing.T) {
+			directory := configDir(t)
+			path := filepath.Join(directory, "obar", "layout.json")
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatalf("mkdir: %v", err)
+			}
+			if err := os.WriteFile(path, []byte(`{"version": 1}`), mode); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+			if err := SaveMediaPlayer("mpd"); err != nil {
+				t.Fatalf("SaveMediaPlayer() = %v", err)
+			}
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatalf("stat: %v", err)
+			}
+			if got := info.Mode().Perm(); got != mode {
+				t.Fatalf("mode after save = %o, want %o preserved", got, mode)
+			}
+		})
+	}
+}
+
+func TestBorderRadiusSettingValidation(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want *int
+	}{
+		{name: "absent", body: `{"version": 1, "settings": {}}`, want: nil},
+		{name: "zero", body: `{"version": 1, "settings": {"borderRadius": 0}}`, want: intPointer(0)},
+		{name: "eight", body: `{"version": 1, "settings": {"borderRadius": 8}}`, want: intPointer(8)},
+		{name: "clamped", body: `{"version": 1, "settings": {"borderRadius": 99}}`, want: intPointer(BorderRadiusMax)},
+		{name: "negative", body: `{"version": 1, "settings": {"borderRadius": -4}}`, want: nil},
+		{name: "fractional", body: `{"version": 1, "settings": {"borderRadius": 4.5}}`, want: nil},
+		{name: "string", body: `{"version": 1, "settings": {"borderRadius": "8"}}`, want: nil},
+		{name: "bool", body: `{"version": 1, "settings": {"borderRadius": true}}`, want: nil},
+		{name: "object", body: `{"version": 1, "settings": {"borderRadius": {"v": 8}}}`, want: nil},
+		{name: "array", body: `{"version": 1, "settings": {"borderRadius": [8]}}`, want: nil},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			writeLayout(t, test.body)
+			values, err := Load()
+			if err != nil {
+				t.Fatalf("Load() = %v", err)
+			}
+			switch {
+			case test.want == nil && values.BorderRadius != nil:
+				t.Fatalf("BorderRadius = %d, want nil", *values.BorderRadius)
+			case test.want != nil && values.BorderRadius == nil:
+				t.Fatalf("BorderRadius = nil, want %d", *test.want)
+			case test.want != nil && *values.BorderRadius != *test.want:
+				t.Fatalf("BorderRadius = %d, want %d", *values.BorderRadius, *test.want)
+			}
+		})
+	}
+}
+
+func TestBorderRadiusSurvivesViewStateAndModuleSaves(t *testing.T) {
+	writeLayout(t, `{
+  "version": 1,
+  "settings": {"borderRadius": 8, "mediaPlayer": "mpd"},
+  "modules": [{"id": "clock", "enabled": true, "section": "right", "order": 0}]
+}`)
+	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true); err != nil {
+		t.Fatalf("SaveViewState() = %v", err)
+	}
+	if got := layoutBorderRadius(t); got != 8 {
+		t.Fatalf("borderRadius after SaveViewState = %v, want 8", got)
+	}
+	if err := SaveMediaPlayer("brave"); err != nil {
+		t.Fatalf("SaveMediaPlayer() = %v", err)
+	}
+	if got := layoutBorderRadius(t); got != 8 {
+		t.Fatalf("borderRadius after SaveMediaPlayer = %v, want 8", got)
+	}
+	if err := SaveTextModules([]string{"cpu"}); err != nil {
+		t.Fatalf("SaveTextModules() = %v", err)
+	}
+	if got := layoutBorderRadius(t); got != 8 {
+		t.Fatalf("borderRadius after SaveTextModules = %v, want 8", got)
+	}
+	if err := SaveModules([]Module{{ID: "clock", Enabled: true, Section: SectionRight, Order: 0}}); err != nil {
+		t.Fatalf("SaveModules() = %v", err)
+	}
+	if got := layoutBorderRadius(t); got != 8 {
+		t.Fatalf("borderRadius after SaveModules = %v, want 8", got)
+	}
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.BorderRadius == nil || *values.BorderRadius != 8 {
+		t.Fatalf("reloaded BorderRadius = %v, want 8", values.BorderRadius)
+	}
+}
+
+func intPointer(value int) *int { return &value }
+
+func TestBorderRadiusSettingRejectsNonFinite(t *testing.T) {
+	for _, value := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		document := map[string]any{"settings": map[string]any{"borderRadius": value}}
+		if got := borderRadiusSetting(document); got != nil {
+			t.Fatalf("borderRadiusSetting(%v) = %d, want nil", value, *got)
+		}
+	}
+}
+
+func layoutBorderRadius(t *testing.T) float64 {
+	t.Helper()
+	data, err := os.ReadFile(layoutPath(t))
+	if err != nil {
+		t.Fatalf("read layout: %v", err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatalf("layout json: %v", err)
+	}
+	settings, _ := document["settings"].(map[string]any)
+	value, _ := settings["borderRadius"].(float64)
+	return value
 }

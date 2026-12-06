@@ -13,6 +13,15 @@ func sampleToast(id uint32, summary string) Toast {
 	return Toast{ID: id, AppName: "app", Summary: summary, Body: []string{"line one", "line two"}, Urgency: UrgencyNormal, Created: time.Unix(0, 0)}
 }
 
+// notifyOverlay builds the automatic notification placement opposite a bar on
+// the given edge, which every lifecycle test used before independent placement.
+func notifyOverlay(position theme.BarPosition) theme.OverlayPlacement {
+	return theme.OverlayPlacement{
+		Bar:      theme.BarPlacement{Position: position, Height: theme.BarHeight},
+		Position: theme.OverlayAuto,
+	}
+}
+
 func TestLayoutHeightAndTextFit(t *testing.T) {
 	layout := layoutToast(nil, 1, sampleToast(1, "title"))
 	if layout.H != 75 {
@@ -54,6 +63,24 @@ func TestLayoutAdaptiveWidth(t *testing.T) {
 	}
 }
 
+func TestCeilLogicalRoundsUpOnHiDPI(t *testing.T) {
+	for _, scale := range []int32{2, 3} {
+		// A single physical pixel still occupies one logical pixel at 2x/3x.
+		if got := ceilLogical(1, scale); got != 1 {
+			t.Fatalf("scale %d: 1 physical pixel -> %d logical, want 1", scale, got)
+		}
+		exact := int(scale)
+		if got := ceilLogical(exact, scale); got != 1 {
+			t.Fatalf("scale %d: %d physical -> %d logical, want 1", scale, exact, got)
+		}
+		// One past an exact multiple rounds up; floor division would give 1.
+		odd := int(scale) + 1
+		if got := ceilLogical(odd, scale); got != 2 {
+			t.Fatalf("scale %d: %d physical -> %d logical, want 2", scale, odd, got)
+		}
+	}
+}
+
 func TestLayoutImageColumn(t *testing.T) {
 	toast := sampleToast(1, "title only")
 	toast.Body = nil
@@ -73,39 +100,39 @@ func TestLayoutImageColumn(t *testing.T) {
 	}
 }
 
-func TestLayoutPositionsOppositeTheBar(t *testing.T) {
+func TestLayoutStacksFromTheStripEdge(t *testing.T) {
 	entered := map[uint32]time.Time{1: time.Unix(0, 0), 2: time.Unix(0, 0)}
 	two := []Toast{sampleToast(1, "one"), sampleToast(2, "two")}
 
-	bottom := buildStripState(nil, 1, theme.BarBottom, two, entered)
-	if bottom.Toasts[0].Y != 0 {
-		t.Fatalf("bottom newest y = %d", bottom.Toasts[0].Y)
+	top := buildStripState(nil, 1, theme.BarTop, two, 0, entered)
+	if top.Toasts[0].Y != 0 {
+		t.Fatalf("top newest y = %d", top.Toasts[0].Y)
 	}
-	if bottom.Toasts[1].Y != bottom.Toasts[0].H+theme.NotifyGap {
-		t.Fatalf("bottom second y = %d", bottom.Toasts[1].Y)
+	if top.Toasts[1].Y != top.Toasts[0].H+theme.NotifyGap {
+		t.Fatalf("top second y = %d", top.Toasts[1].Y)
 	}
-	wantHeight := bottom.Toasts[0].H + bottom.Toasts[1].H + theme.NotifyGap
-	if bottom.Height != wantHeight {
-		t.Fatalf("height = %d, want %d", bottom.Height, wantHeight)
+	wantHeight := top.Toasts[0].H + top.Toasts[1].H + theme.NotifyGap
+	if top.Height != wantHeight {
+		t.Fatalf("height = %d, want %d", top.Height, wantHeight)
 	}
 	maxWidth := int32(0)
-	for _, toast := range bottom.Toasts {
+	for _, toast := range top.Toasts {
 		if toast.W > maxWidth {
 			maxWidth = toast.W
 		}
 	}
-	for _, toast := range bottom.Toasts {
+	for _, toast := range top.Toasts {
 		if toast.X+toast.W != maxWidth {
 			t.Fatalf("toast right edge = %d, want %d", toast.X+toast.W, maxWidth)
 		}
 	}
 
-	top := buildStripState(nil, 1, theme.BarTop, two, entered)
-	if top.Toasts[1].Y != 0 {
-		t.Fatalf("top oldest y = %d", top.Toasts[1].Y)
+	bottom := buildStripState(nil, 1, theme.BarBottom, two, 0, entered)
+	if bottom.Toasts[1].Y != 0 {
+		t.Fatalf("bottom oldest y = %d", bottom.Toasts[1].Y)
 	}
-	if top.Toasts[0].Y != top.Toasts[1].H+theme.NotifyGap {
-		t.Fatalf("top newest y = %d", top.Toasts[0].Y)
+	if bottom.Toasts[0].Y != bottom.Toasts[1].H+theme.NotifyGap {
+		t.Fatalf("bottom newest y = %d", bottom.Toasts[0].Y)
 	}
 }
 
@@ -143,14 +170,14 @@ func TestHoverTargetReportsToastAndAction(t *testing.T) {
 	state := &StripState{Toasts: []ToastLayout{layout}}
 	state.Toasts[0].Y = 0
 
-	if id, action := hoverTarget(state, layout.X+30, 20); id != 7 || action != "" {
+	if id, action, _ := hoverTarget(state, layout.X+30, 20); id != 7 || action != "" {
 		t.Fatalf("body hover = %d %q", id, action)
 	}
 	box := layout.Actions[0]
-	if id, action := hoverTarget(state, layout.X+box.X+box.W/2, box.Y+box.H/2); id != 7 || action != "reply" {
+	if id, action, _ := hoverTarget(state, layout.X+box.X+box.W/2, box.Y+box.H/2); id != 7 || action != "reply" {
 		t.Fatalf("action hover = %d %q", id, action)
 	}
-	if id, _ := hoverTarget(state, theme.NotifyMaxWidth+10, 400); id != 0 {
+	if id, _, _ := hoverTarget(state, theme.NotifyMaxWidth+10, 400); id != 0 {
 		t.Fatalf("outside hover id = %d", id)
 	}
 }
@@ -198,11 +225,11 @@ func TestGroupLifecycle(t *testing.T) {
 	output := &wl.Output{}
 	now := time.Unix(0, 0)
 	var created []*fakeSurface
-	group := NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, state *StripState) (Surface, error) {
+	group := NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, state *StripState) (Surface, error) {
 		surface := &fakeSurface{state: state}
 		created = append(created, surface)
 		return surface, nil
-	}, theme.BarPlacement{Position: theme.BarBottom})
+	}, notifyOverlay(theme.BarBottom))
 	target := Target{Output: output, Info: wl.OutputInfo{Scale: 1, Width: 1920, Height: 1080}}
 
 	group.Sync([]Target{target}, []Toast{sampleToast(1, "one")}, now)
@@ -235,11 +262,11 @@ func TestGroupRecreatesOnScaleChange(t *testing.T) {
 	output := &wl.Output{}
 	now := time.Unix(0, 0)
 	var created []*fakeSurface
-	group := NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, state *StripState) (Surface, error) {
+	group := NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, state *StripState) (Surface, error) {
 		surface := &fakeSurface{state: state}
 		created = append(created, surface)
 		return surface, nil
-	}, theme.BarPlacement{Position: theme.BarBottom})
+	}, notifyOverlay(theme.BarBottom))
 	group.Sync([]Target{{Output: output, Info: wl.OutputInfo{Scale: 1, Width: 1920, Height: 1080}}}, []Toast{sampleToast(1, "one")}, now)
 	group.Sync([]Target{{Output: output, Info: wl.OutputInfo{Scale: 2, Width: 1920, Height: 1080}}}, []Toast{sampleToast(1, "one")}, now)
 	if len(created) != 2 || !created[0].destroyed {
@@ -247,14 +274,62 @@ func TestGroupRecreatesOnScaleChange(t *testing.T) {
 	}
 }
 
-func TestStripGeometryAnchorsOppositeTheBar(t *testing.T) {
-	anchor, top, bottom, right := stripGeometry(theme.BarBottom)
-	if anchor != wl.AnchorRight|wl.AnchorTop || top != theme.NotifyEdgeInset || bottom != 0 || right != 0 {
-		t.Fatalf("bottom geometry = %d %d %d %d", anchor, top, bottom, right)
+func TestStripGeometryCoversEveryOverlayChoice(t *testing.T) {
+	sameEdgeInset := theme.NotifyEdgeInset + theme.BarHeight
+	tests := []struct {
+		name     string
+		bar      theme.BarPosition
+		position theme.OverlayPosition
+		anchor   uint32
+		top      int32
+		bottom   int32
+	}{
+		{"top bar auto", theme.BarTop, theme.OverlayAuto, wl.AnchorRight | wl.AnchorBottom, 0, theme.NotifyEdgeInset},
+		{"top bar top", theme.BarTop, theme.OverlayTop, wl.AnchorRight | wl.AnchorTop, sameEdgeInset, 0},
+		{"top bar bottom", theme.BarTop, theme.OverlayBottom, wl.AnchorRight | wl.AnchorBottom, 0, theme.NotifyEdgeInset},
+		{"bottom bar auto", theme.BarBottom, theme.OverlayAuto, wl.AnchorRight | wl.AnchorTop, theme.NotifyEdgeInset, 0},
+		{"bottom bar top", theme.BarBottom, theme.OverlayTop, wl.AnchorRight | wl.AnchorTop, theme.NotifyEdgeInset, 0},
+		{"bottom bar bottom", theme.BarBottom, theme.OverlayBottom, wl.AnchorRight | wl.AnchorBottom, 0, sameEdgeInset},
 	}
-	anchor, top, bottom, right = stripGeometry(theme.BarTop)
-	if anchor != wl.AnchorRight|wl.AnchorBottom || bottom != theme.NotifyEdgeInset || top != 0 || right != 0 {
-		t.Fatalf("top geometry = %d %d %d %d", anchor, top, bottom, right)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			placement := theme.OverlayPlacement{
+				Bar:      theme.BarPlacement{Position: test.bar, Height: theme.BarHeight},
+				Position: test.position,
+			}
+			anchor, top, bottom, right := stripGeometry(placement)
+			if anchor != test.anchor || top != test.top || bottom != test.bottom || right != 0 {
+				t.Fatalf("geometry = %d %d %d %d, want %d %d %d 0",
+					anchor, top, bottom, right, test.anchor, test.top, test.bottom)
+			}
+		})
+	}
+}
+
+// TestStripSameEdgeClearsTheBarMargin pins the clearance arithmetic: a strip
+// sharing the bar's edge adds the bar's height and its 30 px margin to the
+// 16 px screen floor, counting the margin once.
+func TestStripSameEdgeClearsTheBarMargin(t *testing.T) {
+	want := theme.NotifyEdgeInset + theme.BarHeight + 30
+	for _, test := range []struct {
+		bar      theme.BarPosition
+		position theme.OverlayPosition
+	}{
+		{theme.BarTop, theme.OverlayTop},
+		{theme.BarBottom, theme.OverlayBottom},
+	} {
+		placement := theme.OverlayPlacement{
+			Bar:      theme.BarPlacement{Position: test.bar, Height: theme.BarHeight, Margin: 30},
+			Position: test.position,
+		}
+		anchor, top, bottom, _ := stripGeometry(placement)
+		if test.bar == theme.BarTop {
+			if anchor != wl.AnchorRight|wl.AnchorTop || top != want || bottom != 0 {
+				t.Fatalf("top same-edge = %d %d %d, want %d %d 0", anchor, top, bottom, wl.AnchorRight|wl.AnchorTop, want)
+			}
+		} else if anchor != wl.AnchorRight|wl.AnchorBottom || bottom != want || top != 0 {
+			t.Fatalf("bottom same-edge = %d %d %d, want %d 0 %d", anchor, top, bottom, wl.AnchorRight|wl.AnchorBottom, want)
+		}
 	}
 }
 
@@ -262,7 +337,7 @@ func TestStripWidthAndTravelReachTheRightEdge(t *testing.T) {
 	now := time.Unix(0, 0)
 	entered := map[uint32]time.Time{1: now, 2: now}
 	visible := []Toast{sampleToast(1, "one"), sampleToast(2, "two")}
-	state := buildStripState(nil, 1, theme.BarBottom, visible, entered)
+	state := buildStripState(nil, 1, theme.BarBottom, visible, 0, entered)
 	maxWidth := int32(0)
 	for _, toast := range state.Toasts {
 		if toast.W > maxWidth {
@@ -288,7 +363,7 @@ func TestStripWidthAndTravelReachTheRightEdge(t *testing.T) {
 }
 
 func TestSettledInputRectsMatchTheToast(t *testing.T) {
-	state := buildStripState(nil, 1, theme.BarBottom, []Toast{sampleToast(1, "one")}, map[uint32]time.Time{1: time.Unix(0, 0)})
+	state := buildStripState(nil, 1, theme.BarBottom, []Toast{sampleToast(1, "one")}, 0, map[uint32]time.Time{1: time.Unix(0, 0)})
 	rects := settledInputRects(state)
 	if len(rects) != 1 {
 		t.Fatalf("rects = %+v", rects)
@@ -318,7 +393,9 @@ func TestProgressIsEasedAndBounded(t *testing.T) {
 	}
 }
 
-func TestDrawPaintsSquareToastAndHover(t *testing.T) {
+func TestDrawPaintsRoundedToastAndHover(t *testing.T) {
+	theme.SetBorderRadius(8)
+	t.Cleanup(func() { theme.SetBorderRadius(-1) })
 	toast := sampleToast(1, "title")
 	toast.Urgency = UrgencyCritical
 	layout := layoutToast(nil, 1, toast)
@@ -341,8 +418,8 @@ func TestDrawPaintsSquareToastAndHover(t *testing.T) {
 	if got := pixel(int(layout.X+30), int(30)); got.R != theme.BarBackground.R || got.A != 0xff {
 		t.Fatalf("base = %+v", got)
 	}
-	if got := pixel(int(layout.X), 0); got != theme.MenuDivider {
-		t.Fatalf("square top-left corner = %+v", got)
+	if got := pixel(int(layout.X), 0); got.A != 0 {
+		t.Fatalf("rounded top-left corner = %+v, want it cut away", got)
 	}
 	if got := pixel(int(layout.X+1), 20); got != theme.NotifyUrgencyCritical {
 		t.Fatalf("critical accent = %+v", got)
@@ -397,12 +474,14 @@ func TestAccentRectSpansFullToastHeight(t *testing.T) {
 	}
 }
 
-func TestCriticalAccentPixelsReachTopAndBottom(t *testing.T) {
+func TestCriticalAccentIsClippedToTheRoundedToast(t *testing.T) {
+	theme.SetBorderRadius(8)
+	t.Cleanup(func() { theme.SetBorderRadius(-1) })
 	for _, scale := range []int32{1, 2} {
 		toast := Toast{ID: 1, Summary: "critical", Urgency: UrgencyCritical, Created: time.Unix(0, 0)}
 		layout := layoutToast(nil, scale, toast)
 		settled := time.Unix(0, 0).Add(-theme.NotifyEnterDuration)
-		state := buildStripState(nil, scale, theme.BarBottom, []Toast{toast}, map[uint32]time.Time{1: settled})
+		state := buildStripState(nil, scale, theme.BarBottom, []Toast{toast}, 0, map[uint32]time.Time{1: settled})
 		layout = state.Toasts[0]
 		const width int32 = 720
 		height := int32(200)
@@ -413,14 +492,26 @@ func TestCriticalAccentPixelsReachTopAndBottom(t *testing.T) {
 		bottom := int((layout.Y+layout.H)*scale) - 1
 		left := int(layout.X * scale)
 		wantWidth := int(theme.NotifyAccentWidth * scale)
-		for name, row := range map[string]int{"top": top, "bottom": bottom, "mid": int((layout.Y + layout.H/2) * scale)} {
+		radius := int(theme.NotifyCornerRadiusValue() * scale)
+		for name, row := range map[string]int{
+			"mid":          int((layout.Y + layout.H/2) * scale),
+			"below-corner": top + radius,
+			"above-corner": bottom - radius,
+		} {
 			got := countColour(pixels, int(stride), left+int(scale), row, left+int(4*scale), theme.NotifyUrgencyCritical)
 			if got != wantWidth {
 				t.Fatalf("scale %d %s accent width = %d, want %d", scale, name, got, wantWidth)
 			}
 		}
-		if got := pixelAtColor(pixels, int(stride), left, top); got != theme.MenuDivider {
-			t.Fatalf("scale %d square corner = %+v", scale, got)
+		// The very top and bottom rows sit inside the rounded corner cut, so the
+		// accent cannot reach them without poking outside the toast.
+		for name, row := range map[string]int{"top": top, "bottom": bottom} {
+			if got := countColour(pixels, int(stride), left, row, left+int(4*scale), theme.NotifyUrgencyCritical); got != 0 {
+				t.Fatalf("scale %d %s row accent width = %d, want the rounded corner to clip it", scale, name, got)
+			}
+		}
+		if got := pixelAtColor(pixels, int(stride), left, top); got.A != 0 {
+			t.Fatalf("scale %d rounded corner = %+v, want it cut away", scale, got)
 		}
 	}
 }
@@ -429,7 +520,7 @@ func TestSlideClipVisibilityAt1xAnd2x(t *testing.T) {
 	for _, scale := range []int32{1, 2} {
 		now := time.Unix(0, 0)
 		toast := Toast{ID: 1, Summary: "critical", Urgency: UrgencyCritical, Created: now}
-		state := buildStripState(nil, scale, theme.BarBottom, []Toast{toast}, map[uint32]time.Time{1: now})
+		state := buildStripState(nil, scale, theme.BarBottom, []Toast{toast}, 0, map[uint32]time.Time{1: now})
 		width := int32(state.Width * scale)
 		height := state.Height * scale
 		stride := width * 4
@@ -481,11 +572,11 @@ func TestReplaceDoesNotRestartTheSlide(t *testing.T) {
 	output := &wl.Output{}
 	now := time.Unix(0, 0)
 	var created []*fakeSurface
-	group := NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, state *StripState) (Surface, error) {
+	group := NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, state *StripState) (Surface, error) {
 		surface := &fakeSurface{state: state}
 		created = append(created, surface)
 		return surface, nil
-	}, theme.BarPlacement{Position: theme.BarBottom})
+	}, notifyOverlay(theme.BarBottom))
 	target := Target{Output: output, Info: wl.OutputInfo{Scale: 1, Width: 1920, Height: 1080}}
 	first := sampleToast(1, "original")
 	group.Sync([]Target{target}, []Toast{first}, now)
@@ -537,7 +628,7 @@ func TestFormerCloseAreaIsTheBodyHitRect(t *testing.T) {
 func TestNoXInkOnActionlessToast(t *testing.T) {
 	now := time.Unix(0, 0)
 	toast := Toast{ID: 1, Summary: "", Urgency: UrgencyNormal, Created: now}
-	state := buildStripState(nil, 1, theme.BarBottom, []Toast{toast}, map[uint32]time.Time{1: now.Add(-theme.NotifyEnterDuration)})
+	state := buildStripState(nil, 1, theme.BarBottom, []Toast{toast}, 0, map[uint32]time.Time{1: now.Add(-theme.NotifyEnterDuration)})
 	state.Toasts[0].EnterStart = now.Add(-theme.NotifyEnterDuration)
 	width := state.Width
 	height := state.Height
@@ -554,5 +645,224 @@ func TestNoXInkOnActionlessToast(t *testing.T) {
 				t.Fatalf("unexpected ink at %d,%d: %+v", x, y, got)
 			}
 		}
+	}
+}
+
+func TestBuildStripStateOverflowLayout(t *testing.T) {
+	now := time.Unix(0, 0)
+	visible := []Toast{sampleToast(1, "one"), sampleToast(2, "two")}
+	entered := map[uint32]time.Time{1: now.Add(-time.Hour), 2: now.Add(-time.Hour)}
+
+	for _, edge := range []theme.BarPosition{theme.BarTop, theme.BarBottom} {
+		state := buildStripState(nil, 1, edge, visible, 3, entered)
+		if state.OverflowCount != 3 || state.OverflowText != "+3 more" {
+			t.Fatalf("%v overflow = %d %q", edge, state.OverflowCount, state.OverflowText)
+		}
+		if state.OverflowRect.H != theme.NotifyOverflowHeight {
+			t.Fatalf("%v overflow height = %d", edge, state.OverflowRect.H)
+		}
+		if state.OverflowRect.W < 76 || state.OverflowRect.W > theme.NotifyMaxWidth {
+			t.Fatalf("%v overflow width = %d", edge, state.OverflowRect.W)
+		}
+		maxWidth := int32(0)
+		for _, toast := range state.Toasts {
+			if toast.W > maxWidth {
+				maxWidth = toast.W
+			}
+		}
+		if state.OverflowRect.X+state.OverflowRect.W != maxWidth {
+			t.Fatalf("%v overflow right edge = %d, want %d", edge, state.OverflowRect.X+state.OverflowRect.W, maxWidth)
+		}
+		wantHeight := state.Toasts[0].H + state.Toasts[1].H + theme.NotifyGap +
+			theme.NotifyOverflowGap + theme.NotifyOverflowHeight
+		if state.Height != wantHeight {
+			t.Fatalf("%v height = %d, want %d", edge, state.Height, wantHeight)
+		}
+
+		oldest := state.Toasts[1]
+		if edge == theme.BarBottom {
+			if state.OverflowRect.Y != 0 {
+				t.Fatalf("bottom pill y = %d, want 0", state.OverflowRect.Y)
+			}
+			if oldest.Y != theme.NotifyOverflowHeight+theme.NotifyOverflowGap {
+				t.Fatalf("bottom oldest y = %d, want %d", oldest.Y, theme.NotifyOverflowHeight+theme.NotifyOverflowGap)
+			}
+		} else if state.OverflowRect.Y != oldest.Y+oldest.H+theme.NotifyOverflowGap {
+			t.Fatalf("top pill y = %d, want %d", state.OverflowRect.Y, oldest.Y+oldest.H+theme.NotifyOverflowGap)
+		}
+	}
+
+	plain := buildStripState(nil, 1, theme.BarBottom, visible, 0, entered)
+	if plain.OverflowCount != 0 || plain.OverflowText != "" || plain.OverflowRect != (Rect{}) {
+		t.Fatalf("hidden zero still built a pill: %+v", plain)
+	}
+	if plain.Height != plain.Toasts[0].H+plain.Toasts[1].H+theme.NotifyGap {
+		t.Fatalf("plain height = %d", plain.Height)
+	}
+}
+
+func TestOverflowInputHoverAndPress(t *testing.T) {
+	now := time.Unix(0, 0)
+	visible := []Toast{sampleToast(1, "one"), sampleToast(2, "two")}
+	entered := map[uint32]time.Time{1: now.Add(-time.Hour), 2: now.Add(-time.Hour)}
+	state := buildStripState(nil, 1, theme.BarBottom, visible, 2, entered)
+
+	rects := settledInputRects(state)
+	if len(rects) != len(state.Toasts)+1 {
+		t.Fatalf("input rects = %+v", rects)
+	}
+	pill := state.OverflowRect
+	if rects[len(rects)-1] != (wl.InputRect{X: pill.X, Y: pill.Y, Width: pill.W, Height: pill.H}) {
+		t.Fatalf("overflow input rect = %+v", rects[len(rects)-1])
+	}
+
+	x := pill.X + pill.W/2
+	y := pill.Y + pill.H/2
+	if id, action, overflow := hoverTarget(state, x, y); id != 0 || action != "" || !overflow {
+		t.Fatalf("overflow hover = %d %q %v", id, action, overflow)
+	}
+	if interaction, ok := pressTarget(state, x, y, wl.BtnLeft); !ok || interaction.Kind != InteractionOverflow {
+		t.Fatalf("left click = %+v, %v", interaction, ok)
+	}
+	if _, ok := pressTarget(state, x, y, wl.BtnRight); ok {
+		t.Fatal("right click on the pill produced an interaction")
+	}
+
+	state.OverflowCount = 0
+	if _, _, overflow := hoverTarget(state, x, y); overflow {
+		t.Fatal("hovered a pill that is not drawn")
+	}
+}
+
+func TestOverflowBlurRegionCoversThePill(t *testing.T) {
+	translucentSurface(t)
+	theme.SetBorderRadius(8)
+	t.Cleanup(func() { theme.SetBorderRadius(-1) })
+	now := time.Unix(0, 0)
+	visible := []Toast{sampleToast(1, "one")}
+	entered := map[uint32]time.Time{1: now.Add(-time.Hour)}
+	state := buildStripState(nil, 1, theme.BarBottom, visible, 4, entered)
+
+	rects := toastBlurRects(state, now, 1, state.Width, state.Height)
+	pill := state.OverflowRect
+	if !blurCovers(rects, pill.X+pill.W/2, pill.Y+pill.H/2) {
+		t.Fatalf("rects = %v, want the overflow pill covered", rects)
+	}
+	if !blurCovers(rects, pill.X+theme.NotifyCornerRadiusValue(), pill.Y+pill.H-1) {
+		t.Fatalf("rects = %v, want the pill's straight lower edge covered", rects)
+	}
+	if blurCovers(rects, pill.X, pill.Y) {
+		t.Fatalf("rects = %v, want the rounded corner excluded", rects)
+	}
+}
+
+func TestDrawOverflowPillAt1xAnd2x(t *testing.T) {
+	faces := drawTestFaces(t)
+	now := time.Unix(0, 0)
+	visible := []Toast{sampleToast(1, "one")}
+	entered := map[uint32]time.Time{1: now.Add(-time.Hour)}
+
+	for _, scale := range []int32{1, 2} {
+		state := buildStripState(faces, scale, theme.BarBottom, visible, 2, entered)
+		width := state.Width * scale
+		height := state.Height * scale
+		stride := width * 4
+		pixels := make([]byte, int(stride)*int(height))
+		if Draw(pixels, width, height, stride, scale, state, now) {
+			t.Fatalf("scale %d: settled strip reported animating", scale)
+		}
+		pill := state.OverflowRect
+		baseX := int((pill.X + 4) * scale)
+		baseY := int((pill.Y + pill.H/2) * scale)
+		if got := pixelAtColor(pixels, int(stride), baseX, baseY); got != theme.BarBackground {
+			t.Fatalf("scale %d pill base = %+v", scale, got)
+		}
+
+		ink := 0
+		for y := int((pill.Y + 4) * scale); y < int((pill.Y+pill.H-4)*scale); y++ {
+			for x := int((pill.X + 4) * scale); x < int((pill.X+pill.W-4)*scale); x++ {
+				got := pixelAtColor(pixels, int(stride), x, y)
+				if got != theme.BarBackground && got.A != 0 {
+					ink++
+				}
+			}
+		}
+		if ink == 0 {
+			t.Fatalf("scale %d: painted no %q text", scale, state.OverflowText)
+		}
+
+		state.HoveredOverflow = true
+		pixels = make([]byte, int(stride)*int(height))
+		Draw(pixels, width, height, stride, scale, state, now)
+		if got := pixelAtColor(pixels, int(stride), baseX, baseY); got != theme.MenuHoverBackground {
+			t.Fatalf("scale %d hovered pill base = %+v", scale, got)
+		}
+	}
+}
+
+func TestRemoveHoveredStripClearsHover(t *testing.T) {
+	var created []*fakeSurface
+	group := NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, state *StripState) (Surface, error) {
+		surface := &fakeSurface{state: state}
+		created = append(created, surface)
+		return surface, nil
+	}, notifyOverlay(theme.BarBottom))
+	removed := 0
+	group.SetHoverResetHandler(func() { removed++ })
+
+	output := &wl.Output{}
+	other := &wl.Output{}
+	targets := []Target{
+		{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}},
+		{Output: other, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}},
+	}
+	group.Sync(targets, []Toast{sampleToast(1, "one")}, time.Now())
+	if !group.SetHoverStateAt(output, 1, "", false) {
+		t.Fatal("hover was not recorded")
+	}
+
+	// Removing a different strip must not clear the hovered strip's pause.
+	group.Remove(other)
+	if removed != 0 || group.hoveredID != 1 || group.hoveredOutput != output {
+		t.Fatalf("removing a non-owner changed hover: removed=%d id=%d owner=%p", removed, group.hoveredID, group.hoveredOutput)
+	}
+
+	group.Remove(output)
+	if removed != 1 {
+		t.Fatalf("hover reset callbacks = %d, want 1", removed)
+	}
+	if group.hoveredID != 0 || group.hoveredOutput != nil {
+		t.Fatalf("hover after owner removal = %d/%p, want cleared", group.hoveredID, group.hoveredOutput)
+	}
+	if len(created) != 2 || !created[0].destroyed {
+		t.Fatalf("created/destroyed strips = %d/%v", len(created), created[0].destroyed)
+	}
+}
+
+func TestHoveredStripRecreationClearsHover(t *testing.T) {
+	var created []*fakeSurface
+	group := NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, state *StripState) (Surface, error) {
+		surface := &fakeSurface{state: state}
+		created = append(created, surface)
+		return surface, nil
+	}, notifyOverlay(theme.BarBottom))
+	removed := 0
+	group.SetHoverResetHandler(func() { removed++ })
+
+	output := &wl.Output{}
+	target := []Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}
+	group.Sync(target, []Toast{sampleToast(1, "one")}, time.Now())
+	group.SetHoverStateAt(output, 1, "", false)
+
+	target[0].Info.Scale = 2
+	group.Sync(target, []Toast{sampleToast(1, "one")}, time.Now())
+	if removed != 1 {
+		t.Fatalf("strip recreation reset callbacks = %d, want 1", removed)
+	}
+	if group.hoveredID != 0 || group.hoveredOutput != nil {
+		t.Fatalf("hover after recreation = %d/%p, want cleared", group.hoveredID, group.hoveredOutput)
+	}
+	if len(created) != 2 || !created[0].destroyed {
+		t.Fatalf("created/destroyed strips = %d/%v, want a recreated strip", len(created), created[0].destroyed)
 	}
 }

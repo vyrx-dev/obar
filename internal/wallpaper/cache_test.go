@@ -1,6 +1,8 @@
 package wallpaper
 
 import (
+	"bytes"
+	"context"
 	"image/color"
 	"image/jpeg"
 	"os"
@@ -16,7 +18,7 @@ func TestCacheWritesReadsAndInvalidates(t *testing.T) {
 	writeTestPNG(t, source, 200, 100, color.Black)
 	cache := NewCacheAt(cacheDir)
 	cache.logf = t.Logf
-	thumb, err := cache.Thumbnail(source, 160, 90)
+	thumb, err := cache.Preview(context.Background(), source, 160, 90, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +42,7 @@ func TestCacheWritesReadsAndInvalidates(t *testing.T) {
 		t.Fatalf("cached JPEG bounds = %v", decoded.Bounds())
 	}
 
-	if _, err := cache.Thumbnail(source, 160, 90); err != nil {
+	if _, err := cache.Preview(context.Background(), source, 160, 90, nil); err != nil {
 		t.Fatal(err)
 	}
 	if entries := cacheEntries(t, cacheDir); len(entries) != 1 {
@@ -51,7 +53,7 @@ func TestCacheWritesReadsAndInvalidates(t *testing.T) {
 	if err := os.Chtimes(source, future, future); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cache.Thumbnail(source, 160, 90); err != nil {
+	if _, err := cache.Preview(context.Background(), source, 160, 90, nil); err != nil {
 		t.Fatal(err)
 	}
 	if entries := cacheEntries(t, cacheDir); len(entries) != 2 {
@@ -70,7 +72,7 @@ func TestCacheUnwritableFallsBackToMemory(t *testing.T) {
 	logged := 0
 	cache.logf = func(string, ...any) { logged++ }
 	for i := 0; i < 2; i++ {
-		if _, err := cache.Thumbnail(source, 80, 45); err != nil {
+		if _, err := cache.Preview(context.Background(), source, 80, 45, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -84,7 +86,7 @@ func TestCacheClearMemoryKeepsDisk(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "source.png")
 	writeTestPNG(t, source, 40, 30, color.Black)
 	cache := NewCacheAt(cacheDir)
-	if _, err := cache.Thumbnail(source, 20, 15); err != nil {
+	if _, err := cache.Preview(context.Background(), source, 20, 15, nil); err != nil {
 		t.Fatal(err)
 	}
 	cache.ClearMemory()
@@ -104,7 +106,7 @@ func TestCacheMemoryIsBoundedLRU(t *testing.T) {
 	writeTestPNG(t, source, 80, 45, color.Black)
 	cache := NewCacheAt(t.TempDir())
 	for width := 10; width < 10+cacheCapacity+4; width++ {
-		if _, err := cache.Thumbnail(source, width, 45); err != nil {
+		if _, err := cache.Preview(context.Background(), source, width, 45, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -118,7 +120,7 @@ func TestCacheMemoryIsBoundedLRU(t *testing.T) {
 	cache.mu.Lock()
 	front := cache.order.Front().Value.(*cacheEntry).key
 	cache.mu.Unlock()
-	if _, err := cache.Thumbnail(source, 20, 45); err != nil {
+	if _, err := cache.Preview(context.Background(), source, 20, 45, nil); err != nil {
 		t.Fatal(err)
 	}
 	cache.mu.Lock()
@@ -144,4 +146,90 @@ func cacheEntries(t *testing.T, dir string) []string {
 		names = append(names, entry.Name())
 	}
 	return names
+}
+
+func TestCacheRejectsDimensionMismatch(t *testing.T) {
+	cacheDir := t.TempDir()
+	source := filepath.Join(t.TempDir(), "source.png")
+	writeTestPNG(t, source, 200, 100, color.Black)
+	cache := NewCacheAt(cacheDir)
+
+	info, err := os.Stat(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := cacheKey(source, info.ModTime().UnixNano(), info.Size(), 160, 90)
+	// A stale cache file with the wrong dimensions must be regenerated, not
+	// trusted.
+	writeJPEG(t, filepath.Join(cacheDir, key+".jpg"), 40, 20)
+
+	thumb, err := cache.Preview(context.Background(), source, 160, 90, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if thumb.Bounds().Dx() != 160 || thumb.Bounds().Dy() != 90 {
+		t.Fatalf("preview bounds = %v, want 160x90", thumb.Bounds())
+	}
+	data, err := os.ReadFile(filepath.Join(cacheDir, key+".jpg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Width != 160 || cfg.Height != 90 {
+		t.Fatalf("cached file after regenerate = %dx%d, want 160x90", cfg.Width, cfg.Height)
+	}
+}
+
+func TestCachePruneDropsUnkeptFiles(t *testing.T) {
+	cacheDir := t.TempDir()
+	cache := NewCacheAt(cacheDir)
+	for _, name := range []string{"aaa", "bbb", "ccc"} {
+		if err := os.WriteFile(filepath.Join(cacheDir, name+".jpg"), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A non-.jpg file must be left alone.
+	if err := os.WriteFile(filepath.Join(cacheDir, "keep.tmp"), []byte("tmp"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cache.Prune(map[string]struct{}{"ccc": {}}, maxDiskCacheBytes)
+
+	entries := cacheEntries(t, cacheDir)
+	if len(entries) != 2 {
+		t.Fatalf("entries after prune = %v, want ccc.jpg and keep.tmp", entries)
+	}
+	for _, entry := range entries {
+		if entry != "ccc.jpg" && entry != "keep.tmp" {
+			t.Fatalf("unexpected entry %q after prune", entry)
+		}
+	}
+}
+
+func TestCachePruneDeletesOldestUntilUnderBudget(t *testing.T) {
+	cacheDir := t.TempDir()
+	cache := NewCacheAt(cacheDir)
+	now := time.Now()
+	// aaa is oldest, ccc newest; each is 4 bytes.
+	for i, name := range []string{"aaa", "bbb", "ccc"} {
+		path := filepath.Join(cacheDir, name+".jpg")
+		if err := os.WriteFile(path, []byte("1234"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mt := now.Add(time.Duration(i) * time.Minute)
+		if err := os.Chtimes(path, mt, mt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Budget of 8 bytes keeps only the two newest files.
+	cache.Prune(nil, 8)
+
+	entries := cacheEntries(t, cacheDir)
+	if len(entries) != 2 || entries[0] != "bbb.jpg" || entries[1] != "ccc.jpg" {
+		t.Fatalf("entries after size prune = %v, want [bbb.jpg ccc.jpg]", entries)
+	}
 }

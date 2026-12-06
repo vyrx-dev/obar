@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contributing &amp; development · OBAR</title>
+<meta name="description" content="The OBAR architecture map, engineering invariants, scoped agent skills, verification gates, testing rules, and licensing conventions.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+<script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
+    <div class="topbar-actions">
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
+        <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
+        <svg class="i moon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
+      </button>
+      <button class="icon-btn menu-toggle" type="button" data-drawer-toggle aria-expanded="false" aria-controls="wiki-sidebar" aria-label="Open documentation menu">
+        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#menu"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<div class="shell">
+  <aside class="sidebar" id="wiki-sidebar">
+    <div class="side-inner">
+      <div class="side-head">
+        <span class="mono">documentation</span>
+        <button class="icon-btn" type="button" data-drawer-close aria-label="Close documentation menu">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg>
+        </button>
+      </div>
+      <nav class="side-nav" aria-label="Wiki">
+        <p class="side-label">Start</p>
+        <a href="index.html"><span>Overview</span><span class="num">01</span></a>
+        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
+        <a href="installation.html"><span>Installation</span><span class="num">03</span></a>
+        <p class="side-label">Customize</p>
+        <a href="configuration.html"><span>Configuration</span><span class="num">04</span></a>
+        <a href="modules.html"><span>Modules</span><span class="num">05</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">06</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
+        <p class="side-label">Develop</p>
+        <a href="extending.html"><span>Extending OBAR</span><span class="num">09</span></a>
+        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">10</span></a>
+        <a href="contributing.html" aria-current="page"><span>Contributing</span><span class="num">11</span></a>
+      </nav>
+    </div>
+  </aside>
+  <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
+
+  <main class="content" id="main">
+    <header class="page-head">
+      <p class="eyebrow">11 · contributing</p>
+      <h1>Contributing &amp; development</h1>
+      <p class="lead">OBAR is a small, event-driven Go program. The contribution rules are mostly consequences of that: no idle timers, no UI toolkit, no theme parser, and no unbounded work on the render path. This page maps the repository, states the invariants, and lists the gates a change must pass.</p>
+      <div class="page-meta">
+        <span class="chip">Go 1.27+</span>
+        <span class="chip">MIT</span>
+        <span class="chip">-race</span>
+        <span class="chip">measure idle</span>
+      </div>
+    </header>
+
+    <h2 id="architecture">Architecture map</h2>
+    <p>Rendering is software: an ARGB8888 canvas committed to a <code>wl_shm</code> buffer, text through FreeType, rounded shapes through a small supersampled rasteriser. There is no EGL, GPU pipeline, web view or UI toolkit in the process.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Path</th><th>Responsibility</th></tr></thead>
+        <tbody>
+          <tr><td><code>cmd/obar/</code></td><td>Entry point, CLI flags, IPC server, event loop, module and card wiring.</td></tr>
+          <tr><td><code>internal/wl/</code></td><td>Wayland client, <code>wl_shm</code> buffers, <code>LayerSurface</code>, seat and pointer routing, <code>RoundedBlurRects</code>.</td></tr>
+          <tr><td><code>internal/wl/proto/</code></td><td>Committed generated bindings for <code>zwlr_layer_shell_v1</code> and <code>ext_background_effect_v1</code>.</td></tr>
+          <tr><td><code>internal/render/</code></td><td>Canvas, FreeType and fontconfig text, supersampled rounded rects and strokes, easing, ellipsis.</td></tr>
+          <tr><td><code>internal/theme/</code></td><td>Palette, radii, spacing, motion, surface opacity, and the Antigravity provider mark.</td></tr>
+          <tr><td><code>internal/bar/</code></td><td>Per-output bar surface, three-section layout, atomic hit boxes, drag and double-click gestures.</td></tr>
+          <tr><td><code>internal/modules/</code></td><td>One renderer file per bar module.</td></tr>
+          <tr><td><code>internal/menu/</code></td><td>Popup surface, row-list cards, calendar, layout editor, wallpaper carousel.</td></tr>
+          <tr><td><code>internal/osd/</code></td><td>Lazy brightness and volume capsule: burst coalescing, auto-hide, blurred regions.</td></tr>
+          <tr><td><code>internal/notify/</code></td><td><code>org.freedesktop.Notifications</code> daemon, bounded toast model, per-output strips.</td></tr>
+          <tr><td><code>internal/settings/</code></td><td>Atomic, size-bounded reader/writer for <code>layout.json</code>.</td></tr>
+          <tr><td><code>internal/niri/</code></td><td>Niri <code>$NIRI_SOCKET</code> event stream and one-shot workspace focus.</td></tr>
+          <tr><td><code>internal/clock/</code></td><td>Minute-boundary timer and logind resume watch.</td></tr>
+          <tr><td><code>internal/system/</code></td><td>Shared two-second tick for <code>/proc/stat</code>, memory, thirty-second disk, and the recording scan.</td></tr>
+          <tr><td><code>internal/nixupdate/</code></td><td><code>flake.lock</code> inotify watch and day rollover.</td></tr>
+          <tr><td><code>internal/network/</code></td><td>NetworkManager D-Bus connection, Wi-Fi scan, connect and forget.</td></tr>
+          <tr><td><code>internal/bluetooth/</code></td><td>BlueZ adapter/device state and a card-scoped <code>org.bluez.Agent1</code>.</td></tr>
+          <tr><td><code>internal/brightness/</code></td><td><code>/sys/class/backlight</code> <code>poll(2)</code> watch, no timer or subprocess.</td></tr>
+          <tr><td><code>internal/battery/</code></td><td>UPower snapshot, property signals, charge-threshold read/write.</td></tr>
+          <tr><td><code>internal/audio/</code></td><td>PipeWire/WirePlumber control through <code>wpctl</code>/<code>pactl</code>, and <code>pactl subscribe</code> events.</td></tr>
+          <tr><td><code>internal/powerprofile/</code></td><td><code>powerprofilesctl</code> list/get/set wrapper.</td></tr>
+          <tr><td><code>internal/mpris/</code></td><td>Session-bus MPRIS discovery, metadata, player selection.</td></tr>
+          <tr><td><code>internal/artwork/</code></td><td>Local <code>file://</code> and <code>data:</code> cover decoding with 2 MB / 16 MP caps.</td></tr>
+          <tr><td><code>internal/aiusage/</code></td><td><code>ai-usagebar usage --json</code> client, schema v1, one call in flight.</td></tr>
+          <tr><td><code>internal/github/</code></td><td><code>gh api</code> client with ETag and rate-limit backoff.</td></tr>
+          <tr><td><code>internal/tray/</code></td><td>StatusNotifierItem watcher/host, dbusmenu sessions, bounded icon cache.</td></tr>
+          <tr><td><code>internal/wallpaper/</code></td><td>XDG scan, ImageMagick thumbnail cache, startup warm, <code>swaybg</code> manager.</td></tr>
+          <tr><td><code>internal/svgicon/</code></td><td>Shared <code>oksvg</code>/<code>rasterx</code> helper for tray SVGs and the Antigravity mark.</td></tr>
+          <tr><td><code>scripts/measure-idle.sh</code></td><td>Idle RSS, CPU ticks, context switches, threads, and first-frame latency.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="invariants">Engineering invariants</h2>
+
+    <h3 id="theme-invariant">The theme is the only visual source</h3>
+    <p>Never hardcode colors, radii, paddings or durations in renderers, cards or modules. Tokens live in <code>internal/theme/theme.go</code>. The only runtime visual override is <code>settings.borderRadius</code>. There is no theme file and no configuration DSL, and adding one would be a design change, not a feature patch.</p>
+
+    <h3 id="event-invariant">Event-driven idle</h3>
+    <p>Use D-Bus signals, inotify, <code>poll(2)</code> or compositor events. Never add a per-module polling loop or an idle timer. If periodic sampling is unavoidable, ride the shared two-second tick in <code>internal/system</code>. Closed cards, hidden OSDs and empty notification strips must hold zero timers and zero buffers. An unchanged snapshot must skip the Wayland commit entirely.</p>
+
+    <h3 id="wayland-invariant">Wayland thread safety</h3>
+    <p><code>go-wayland</code>'s client context is not goroutine-safe. Hold <code>Client.WlLock()</code> around every request, proxy lookup and buffer-state mutation. Keep <code>ReadMsg()</code> outside the lock so a blocking socket read cannot deadlock a handler or the main loop. FreeType calls serialize on <code>ftMu</code>.</p>
+
+    <h3 id="resilience-invariant">Fail quietly, once</h3>
+    <p>A missing optional service hides the module or draws a placeholder (<code>--</code>, <code>?</code>) and logs once through <code>sync.Once</code> or <code>sync.Map</code>. A failing backend must never crash the bar. A service that returns later should be picked up through its normal event, for example BlueZ through <code>NameOwnerChanged</code>.</p>
+
+    <h3 id="bounds-invariant">Bounds and subprocesses</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Surface</th><th>Bound</th></tr></thead>
+        <tbody>
+          <tr><td>IPC socket</td><td>4096-byte line cap, at most 16 concurrent handlers, read and write deadlines.</td></tr>
+          <tr><td><code>layout.json</code></td><td>1 MiB read/write cap, temp file + <code>fsync</code> + rename + parent-dir sync, serialized by <code>updateMu</code>.</td></tr>
+          <tr><td>Subprocesses</td><td>Always <code>exec.CommandContext</code> with a timeout or deadline; never poll through a shell.</td></tr>
+          <tr><td>External URLs</td><td>Only validated <code>https://github.com/...</code> URLs reach <code>xdg-open</code>.</td></tr>
+          <tr><td>Image tools</td><td>Absolute paths to ImageMagick, bounded concurrent decodes, tray icon cache capped at 128.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="skills">Scoped skills</h2>
+    <p>Four focused guides live under <code>agents/skills/</code>. Load the matching one before editing that area; each contains the exact file list, helpers and tests for its slice.</p>
+
+    <div class="grid two">
+      <article class="card">
+        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#layout"/></svg>
+        <h3>adding-modules</h3>
+        <p>Renderer contract, settings schema, bar enum and hit boxes, card registration, text mode, and test expectations. See also <a href="extending.html">Extending OBAR</a>.</p>
+        <a class="card-foot" href="https://github.com/vyrx-dev/obar/blob/main/agents/skills/adding-modules/SKILL.md">read the skill <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
+      </article>
+      <article class="card">
+        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#image"/></svg>
+        <h3>wayland-rendering-blur</h3>
+        <p>Wayland locking, <code>wl_shm</code> lifecycle, layer namespaces, per-shape blur regions, canvas and FreeType rules. See also <a href="blur.html">Blur &amp; transparency</a>.</p>
+        <a class="card-foot" href="https://github.com/vyrx-dev/obar/blob/main/agents/skills/wayland-rendering-blur/SKILL.md">read the skill <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
+      </article>
+      <article class="card">
+        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>
+        <h3>ui-cards-theme</h3>
+        <p>Palette tokens, radii, spacing rhythm, motion curves, card anchoring, workspace states, OSD and toast styling. See also <a href="configuration.html#theming">Configuration</a>.</p>
+        <a class="card-foot" href="https://github.com/vyrx-dev/obar/blob/main/agents/skills/ui-cards-theme/SKILL.md">read the skill <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
+      </article>
+      <article class="card">
+        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#gauge"/></svg>
+        <h3>testing-and-performance</h3>
+        <p>Hermetic tests, private D-Bus, fake CLI shims, deterministic rendering, idle benchmarks, and safe live Wayland checks.</p>
+        <a class="card-foot" href="https://github.com/vyrx-dev/obar/blob/main/agents/skills/testing-and-performance/SKILL.md">read the skill <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
+      </article>
+    </div>
+
+    <h2 id="verification">Verification gates</h2>
+    <p>Run all four before finishing any code change. The <code>nix develop</code> prefix uses the repository's pinned toolchain and libraries.</p>
+
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">gofmt -l cmd internal
+nix develop --command go vet ./...
+nix develop --command go build ./...
+nix develop --command go test -race -count=1 ./...</code></pre>
+    </div>
+
+    <p>When the change touches rendering, ticks, buffers, surfaces or background goroutines, also measure idle behavior on a quiet machine with an isolated config and cache:</p>
+
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">tmp=$(mktemp -d)
+nix develop --command go build -o "$tmp/obar" ./cmd/obar
+pkill -x obar || true
+XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
+  nix develop --command env -C "$tmp" "$PWD/scripts/measure-idle.sh"</code></pre>
+    </div>
+
+    <p>The script waits four seconds to settle, then measures a sixty-second idle window. It reports first-frame latency, RSS at start and end, process-wide CPU ticks and percent, context switches, thread count, and binary size. It refuses to run if another <code>obar</code> is live.</p>
+
+    <p>What to verify on a change: idle ticks must not repaint when the displayed state is unchanged, including disabled system modules; opening and closing a card ten times must leave RSS flat after the one-time buffer floor, with no leaked fds and no lingering layer surfaces; a hidden OSD and an empty notification strip must hold zero buffers and zero timers.</p>
+
+    <h2 id="testing">Testing rules</h2>
+    <ul>
+      <li><strong>No host side effects.</strong> Tests never talk to the real session or system bus, the real <code>gh</code>, the real <code>ai-usagebar</code>, <code>~/Scripts/screenrecord</code>, or apply real wallpapers through <code>swaybg</code>.</li>
+      <li><strong>Private D-Bus.</strong> The <code>internal/mpris</code>, <code>internal/bluetooth</code>, <code>internal/tray</code> and <code>internal/notify</code> packages spin up an isolated <code>dbus-daemon</code> per test and set <code>DBUS_SESSION_BUS_ADDRESS</code>. Reuse that pattern.</li>
+      <li><strong>Fake CLI shims.</strong> For <code>internal/github</code>, <code>internal/aiusage</code> and <code>internal/wallpaper</code>, write an executable shell script into <code>t.TempDir()</code>, prepend it to <code>PATH</code>, and feed golden JSON or image fixtures.</li>
+      <li><strong>Short socket paths.</strong> Linux <code>sun_path</code> is capped at 108 bytes. Use <code>testutil.ShortTempDir(t)</code> from <code>internal/testutil</code> for IPC, <code>$NIRI_SOCKET</code> and private D-Bus sockets.</li>
+      <li><strong>Deterministic rendering.</strong> Test the canvas, <code>wl.RoundedBlurRects</code>, OSD, notifications and menu directly on in-memory <code>[]byte</code> buffers. Assert both opaque (empty region) and dimmed (rounded region, no corner leak) at scale 1 and 2.</li>
+      <li><strong>Race safety.</strong> Tests run under <code>-race</code>. Guard shared fake state with atomics or a mutex, and stop every timer and goroutine in <code>t.Cleanup</code>.</li>
+    </ul>
+
+    <div class="note">
+      <span class="note-label">Live visual checks</span>
+      <p>Use the live session only. Never launch a nested compositor or a second Niri instance. Do not overwrite the running binary or the user's <code>layout.json</code>; use a temporary <code>XDG_CONFIG_HOME</code>. Capture crops into <code>/tmp</code>, not the repository. Restore the original bar process in a trap if you stopped it.</p>
+    </div>
+
+    <h2 id="licensing">Licensing &amp; attribution</h2>
+    <p>OBAR is MIT licensed. The root <code>LICENSE</code> carries OBAR's own notice: <code>Copyright (c) 2026 vyrx-dev</code>.</p>
+
+    <ul>
+      <li>Adapted third-party code keeps its own verbatim license under <code>LICENSES/</code> and is indexed in <code>NOTICE</code>. Never fold an upstream notice into the root <code>LICENSE</code>.</li>
+      <li>The low-level Wayland plumbing (<code>internal/wl</code>) and canvas/FreeType plumbing (<code>internal/render</code>) are adapted from <strong>wlbar</strong> v1.5.1, MIT, Copyright (c) 2026 Daniel Vigh: <code>LICENSES/wlbar-MIT.txt</code>.</li>
+      <li>The generated layer-shell binding retains the <code>wlr-layer-shell-unstable-v1</code> permission notice: <code>LICENSES/wlr-layer-shell-unstable-v1.txt</code>.</li>
+      <li>The generated background-effect binding retains the <code>ext-background-effect-v1</code> MIT notice: <code>LICENSES/ext-background-effect-v1-MIT.txt</code>.</li>
+      <li><code>internal/theme/antigravity_mark.svg</code> is the official Antigravity IDE flat mark, Copyright Google LLC. It is used only to identify that provider and is explicitly excluded from OBAR's MIT license.</li>
+      <li>Third-party Go modules are listed in <code>go.mod</code>; their own licenses apply to their packages.</li>
+      <li>Never copy GPL-3.0 code into the repository. Tide and similar projects may be read as architectural references only.</li>
+    </ul>
+
+    <p>If a change adds a runtime tool or a Go module, update <code>DEPENDENCIES.md</code> as well. If it adapts code, add the license text and a <code>NOTICE</code> entry in the same change.</p>
+
+    <h2 id="workflow">Workflow</h2>
+    <ol class="steps">
+      <li><h3>Read the scoped skill</h3><p>Use the table above. For a module, read <code>adding-modules</code>; for rendering or blur, read <code>wayland-rendering-blur</code>; for visuals, read <code>ui-cards-theme</code>; for tests or benchmarks, read <code>testing-and-performance</code>.</p></li>
+      <li><h3>Work on a feature or fix branch</h3><p>Keep the change focused. Use plain imperative commit messages; do not add generated-by or co-author trailers.</p></li>
+      <li><h3>Update the record</h3><p>Keep <code>DEPENDENCIES.md</code> current. Add or update tests next to the code. If behavior visible to users changes, update the README or this wiki.</p></li>
+      <li><h3>Run the gates</h3><p><code>gofmt</code>, <code>go vet</code>, <code>go build</code>, <code>go test -race -count=1</code>. Then measure idle if the change can wake the process.</p></li>
+      <li><h3>Open a pull request</h3><p>Describe the user-visible behavior and the invariant it respects. Link the issue if there is one. Reviewers will look for hidden timers, unbounded work and theme drift before style.</p></li>
+    </ol>
+
+    <div class="note">
+      <span class="note-label">Good first contributions</span>
+      <p>Documentation corrections, hermetic tests for existing backends, a missing glyph fallback, and small card accessibility fixes are all welcome. New modules are welcome too, but read <a href="extending.html">Extending OBAR</a> first; the four-package wiring is the review surface.</p>
+    </div>
+
+    <nav class="pager" aria-label="Previous and next">
+      <a class="prev" href="troubleshooting.html">
+        <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
+        <span class="pager-title">Troubleshooting</span>
+      </a>
+      <a class="next" href="index.html">
+        <span class="pager-label">Back to <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
+        <span class="pager-title">Overview</span>
+      </a>
+    </nav>
+  </main>
+
+  <aside class="toc" aria-label="On this page">
+    <p class="toc-label">On this page</p>
+    <nav>
+      <a href="#architecture">Architecture map</a>
+      <a href="#invariants">Engineering invariants</a>
+      <a class="sub" href="#theme-invariant">Theme source</a>
+      <a class="sub" href="#event-invariant">Event-driven idle</a>
+      <a class="sub" href="#wayland-invariant">Wayland locking</a>
+      <a class="sub" href="#resilience-invariant">Resilience</a>
+      <a class="sub" href="#bounds-invariant">Bounds</a>
+      <a href="#skills">Scoped skills</a>
+      <a href="#verification">Verification gates</a>
+      <a href="#testing">Testing rules</a>
+      <a href="#licensing">Licensing</a>
+      <a href="#workflow">Workflow</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <span>Built by <a href="https://heyamit.dev">Amit</a></span>
+    <span><a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">MIT License</a></span>
+  </div>
+</footer>
+
+<script src="assets/site.js"></script>
+</body>
+</html>

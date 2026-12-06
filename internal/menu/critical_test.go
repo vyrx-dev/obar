@@ -26,7 +26,7 @@ func menuInkColor(canvas *render.Canvas, want color.RGBA) bool {
 // TestCriticalRowsUseTheReadableDangerTone pins the shared danger red on the
 // card: error and critical rows draw #d08a8a and never the old #6b3a3a.
 func TestCriticalRowsUseTheReadableDangerTone(t *testing.T) {
-	readable := color.RGBA{R: 0xd0, G: 0x8a, B: 0x8a, A: 0xff}
+	readable := theme.DangerForeground
 	oldDim := color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
 
 	if theme.MenuCriticalForeground != readable {
@@ -62,5 +62,22 @@ func TestCriticalRowsUseTheReadableDangerTone(t *testing.T) {
 	}
 	if menuInkColor(promptCanvas, oldDim) {
 		t.Fatal("the prompt error kept the dim #6b3a3a tone")
+	}
+}
+
+// TestCriticalLabelOnlyRowUsesTheDangerTone covers a one-line static error row
+// like the Bluetooth card's failed action: the message is the label, and it
+// must still draw the readable danger red rather than the normal foreground.
+func TestCriticalLabelOnlyRowUsesTheDangerTone(t *testing.T) {
+	readable := theme.DangerForeground
+	row := meterTestMenu(t, []Item{{
+		Label:          "connection failed",
+		DetailCritical: true,
+		Static:         true,
+		Height:         theme.MenuRowHeight,
+	}}, 300)
+	canvas := drawSlideTest(row, 300, row.height)
+	if !menuInkColor(canvas, readable) {
+		t.Fatal("a critical row without a detail line did not draw the danger tone on its label")
 	}
 }

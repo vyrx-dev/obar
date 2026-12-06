@@ -34,6 +34,16 @@ func (c *fakeClock) afterFunc(duration time.Duration, callback func()) stoppable
 
 func (c *fakeClock) last() *fakeTimer { return c.timers[len(c.timers)-1] }
 
+// overlayPlacement builds the automatic overlay placement opposite a bar on
+// the given edge, which is what every lifecycle test used before independent
+// placement existed.
+func overlayPlacement(position theme.BarPosition, margin int32) theme.OverlayPlacement {
+	return theme.OverlayPlacement{
+		Bar:      theme.BarPlacement{Position: position, Height: theme.BarHeight, Margin: margin},
+		Position: theme.OverlayAuto,
+	}
+}
+
 type fakeSurface struct {
 	shown    int
 	hides    int
@@ -56,14 +66,14 @@ func (s *fakeSurface) Repaint() { s.repaints++ }
 
 type fakeFactory struct {
 	surfaces   []*fakeSurface
-	placements []theme.BarPlacement
+	placements []theme.OverlayPlacement
 	levels     []int
 	mutes      []bool
 	targets    []Target
 	err        error
 }
 
-func (f *fakeFactory) make(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, level int, muted bool) (Surface, error) {
+func (f *fakeFactory) make(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, level int, muted bool) (Surface, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -84,12 +94,12 @@ func TestTrackFillWidth(t *testing.T) {
 		{-10, 0},
 		{0, 0},
 		{1, 2},
-		{7, 13},
-		{33, 61},
-		{50, 92},
-		{99, 182},
-		{100, 184},
-		{150, 184},
+		{7, 11},
+		{33, 51},
+		{50, 78},
+		{99, 154},
+		{100, 156},
+		{150, 156},
 	}
 	for _, tc := range cases {
 		if got := TrackFillWidth(tc.level); got != tc.want {
@@ -99,15 +109,15 @@ func TestTrackFillWidth(t *testing.T) {
 }
 
 func TestCapsuleGeometry(t *testing.T) {
-	if theme.OSDWidth != 240 || theme.OSDHeight != 48 {
-		t.Fatalf("capsule = %dx%d, want 240x48", theme.OSDWidth, theme.OSDHeight)
+	if theme.OSDWidth != 200 || theme.OSDHeight != 54 {
+		t.Fatalf("capsule = %dx%d, want 200x54", theme.OSDWidth, theme.OSDHeight)
 	}
-	if theme.OSDTrackWidth != 184 || theme.OSDTrackHeight != 4 || theme.OSDTrackInset != 28 {
-		t.Fatalf("track = %dx%d inset %d, want 184x4 inset 28",
+	if theme.OSDTrackWidth != 156 || theme.OSDTrackHeight != 6 || theme.OSDTrackInset != 22 {
+		t.Fatalf("track = %dx%d inset %d, want 156x6 inset 22",
 			theme.OSDTrackWidth, theme.OSDTrackHeight, theme.OSDTrackInset)
 	}
-	if theme.OSDCapsuleRadius != 6 {
-		t.Fatalf("capsule radius = %d, want 6", theme.OSDCapsuleRadius)
+	if theme.OSDCapsuleRadius != 0 {
+		t.Fatalf("capsule radius = %d, want the sharp 0 px default", theme.OSDCapsuleRadius)
 	}
 }
 
@@ -117,40 +127,86 @@ func TestCoalesceDelayIsOneFrame(t *testing.T) {
 	}
 }
 
-func TestOriginAlwaysUsesTheBottomEdge(t *testing.T) {
-	bottom := theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 0}
-	x, y := Origin(1920, 1080, bottom)
-	if x != 840 || y != 1080-28-16-48 {
-		t.Fatalf("bottom origin = (%d, %d), want (840, %d)", x, y, 1080-28-16-48)
+func TestLayerGeometryCoversEveryOverlayChoice(t *testing.T) {
+	const width, height = 1920, 1080
+	const centred = (width - theme.OSDWidth) / 2
+	sameTopInset := theme.BarHeight + theme.OSDBarGap
+	sameBottomY := int32(height - sameTopInset - theme.OSDHeight)
+	oppositeBottomY := int32(height - theme.OSDEdgeInset - theme.OSDHeight)
+
+	tests := []struct {
+		name                    string
+		bar                     theme.BarPosition
+		position                theme.OverlayPosition
+		anchor                  uint32
+		marginTop, marginBottom int32
+		y                       int32
+	}{
+		{"top bar auto", theme.BarTop, theme.OverlayAuto, uint32(wl.AnchorLeft | wl.AnchorBottom), 0, theme.OSDEdgeInset, oppositeBottomY},
+		{"top bar top", theme.BarTop, theme.OverlayTop, uint32(wl.AnchorLeft | wl.AnchorTop), sameTopInset, 0, sameTopInset},
+		{"top bar bottom", theme.BarTop, theme.OverlayBottom, uint32(wl.AnchorLeft | wl.AnchorBottom), 0, theme.OSDEdgeInset, oppositeBottomY},
+		{"bottom bar auto", theme.BarBottom, theme.OverlayAuto, uint32(wl.AnchorLeft | wl.AnchorTop), theme.OSDEdgeInset, 0, theme.OSDEdgeInset},
+		{"bottom bar top", theme.BarBottom, theme.OverlayTop, uint32(wl.AnchorLeft | wl.AnchorTop), theme.OSDEdgeInset, 0, theme.OSDEdgeInset},
+		{"bottom bar bottom", theme.BarBottom, theme.OverlayBottom, uint32(wl.AnchorLeft | wl.AnchorBottom), 0, sameTopInset, sameBottomY},
 	}
 
-	top := theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 30}
-	x, y = Origin(1920, 1080, top)
-	if x != 840 || y != 1080-16-48 {
-		t.Fatalf("top origin = (%d, %d), want (840, %d) at the bottom", x, y, 1080-16-48)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			placement := theme.OverlayPlacement{
+				Bar:      theme.BarPlacement{Position: test.bar, Height: theme.BarHeight},
+				Position: test.position,
+			}
+			anchor, marginLeft, marginTop, marginBottom := layerGeometry(width, height, placement)
+			if anchor != test.anchor || marginLeft != centred {
+				t.Fatalf("geometry = anchor %d left %d, want anchor %d left %d", anchor, marginLeft, test.anchor, centred)
+			}
+			if marginTop != test.marginTop || marginBottom != test.marginBottom {
+				t.Fatalf("margins = top %d bottom %d, want top %d bottom %d",
+					marginTop, marginBottom, test.marginTop, test.marginBottom)
+			}
+			x, y := Origin(width, height, placement)
+			if x != centred || y != test.y {
+				t.Fatalf("Origin() = (%d, %d), want (%d, %d)", x, y, centred, test.y)
+			}
+		})
 	}
-	noMargin := theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 0}
-	if _, y = Origin(1920, 1080, noMargin); y != 1080-16-48 {
-		t.Fatalf("top margin changed y = %d, want %d", y, 1080-16-48)
-	}
+}
 
-	bottomMargin := theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 30}
-	_, y = Origin(1920, 1080, bottomMargin)
-	if want := int32(1080 - 28 - 30 - 16 - 48); y != want {
-		t.Fatalf("bottom margin y = %d, want %d", y, want)
+// TestSameEdgeOverlayClearsTheBarMargin pins the clearance arithmetic: an
+// overlay sharing the bar's edge starts at the bar's height plus its margin,
+// with the OSD bar gap on top, so a 30 px margin is counted once.
+func TestSameEdgeOverlayClearsTheBarMargin(t *testing.T) {
+	for _, edge := range []theme.BarPosition{theme.BarTop, theme.BarBottom} {
+		placement := theme.OverlayPlacement{
+			Bar:      theme.BarPlacement{Position: edge, Height: theme.BarHeight, Margin: 30},
+			Position: theme.OverlayAuto,
+		}
+		placement.Position = theme.OverlayTop
+		if edge == theme.BarBottom {
+			placement.Position = theme.OverlayBottom
+		}
+		want := theme.BarHeight + 30 + theme.OSDBarGap
+		anchor, _, marginTop, marginBottom := layerGeometry(1920, 1080, placement)
+		if edge == theme.BarTop {
+			if anchor != uint32(wl.AnchorLeft|wl.AnchorTop) || marginTop != want {
+				t.Fatalf("top same-edge anchor/margin = %d/%d, want top/%d", anchor, marginTop, want)
+			}
+		} else if anchor != uint32(wl.AnchorLeft|wl.AnchorBottom) || marginBottom != want {
+			t.Fatalf("bottom same-edge anchor/margin = %d/%d, want bottom/%d", anchor, marginBottom, want)
+		}
 	}
 }
 
 func TestOriginClampsNarrowOutput(t *testing.T) {
-	top := theme.BarPlacement{Position: theme.BarTop, Height: 28}
-	if x, _ := Origin(250, 600, top); x != theme.OSDEdgeInset {
+	top := overlayPlacement(theme.BarTop, 0)
+	if x, _ := Origin(200, 600, top); x != theme.OSDEdgeInset {
 		t.Fatalf("narrow x = %d, want %d", x, theme.OSDEdgeInset)
 	}
-	if x, _ := Origin(240, 600, top); x != theme.OSDEdgeInset {
+	if x, _ := Origin(190, 600, top); x != theme.OSDEdgeInset {
 		t.Fatalf("exact-width x = %d, want %d", x, theme.OSDEdgeInset)
 	}
-	if x, _ := Origin(3840, 2160, top); x != 1800 {
-		t.Fatalf("wide x = %d, want 1800", x)
+	if x, _ := Origin(3840, 2160, top); x != 1820 {
+		t.Fatalf("wide x = %d, want 1820", x)
 	}
 }
 
@@ -161,74 +217,122 @@ func pixel(pixels []byte, width, x, y int32) (b, g, r, a byte) {
 
 func TestDrawCapsuleTrackAndFill(t *testing.T) {
 	buffer := make([]byte, theme.OSDWidth*theme.OSDHeight*4)
+	width, height, stride := theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4
 
-	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 0, false)
-	if _, _, _, a := pixel(buffer, theme.OSDWidth, 0, 0); a != 0 {
-		t.Fatalf("capsule corner alpha = %d, want 0", a)
+	Draw(buffer, width, height, stride, 1, 0, false)
+	// The default capsule is a sharp 0 px block: its corner is the opaque
+	// hairline, not a cut-away curve.
+	if b, g, r, a := pixel(buffer, width, 0, 0); a != 0xff || b != theme.MenuDivider.B || g != theme.MenuDivider.G || r != theme.MenuDivider.R {
+		t.Fatalf("capsule corner = %02x%02x%02x%02x, want the sharp hairline corner", b, g, r, a)
 	}
-	// A 6 px radius leaves the top edge straight by x=15. A full-pill radius
-	// (24) would still be transparent there, so this pins the minimal corner.
-	if _, _, _, a := pixel(buffer, theme.OSDWidth, 15, 1); a != 0xff {
+	if _, _, _, a := pixel(buffer, width, 15, 1); a != 0xff {
 		t.Fatalf("capsule top edge alpha at 15,1 = %d, want 0xff", a)
 	}
-	if b, g, r, a := pixel(buffer, theme.OSDWidth, 1, 24); b != 0 || g != 0 || r != 0 || a != 0xff {
-		t.Fatalf("capsule body = %02x%02x%02x%02x, want opaque black 000000ff", b, g, r, a)
+	if b, g, r, a := pixel(buffer, width, 2, 27); b != theme.OSDCapsuleBackground.B || g != theme.OSDCapsuleBackground.G || r != theme.OSDCapsuleBackground.R || a != 0xff {
+		t.Fatalf("capsule body = %02x%02x%02x%02x, want the capsule background %02x%02x%02x%02x", b, g, r, a, theme.OSDCapsuleBackground.B, theme.OSDCapsuleBackground.G, theme.OSDCapsuleBackground.R, theme.OSDCapsuleBackground.A)
 	}
-	if b, g, r, a := pixel(buffer, theme.OSDWidth, 150, 23); b != 0x33 || g != 0x33 || r != 0x33 || a != 0xff {
-		t.Fatalf("track = %02x%02x%02x%02x, want 333333ff", b, g, r, a)
+	if b, g, r, a := pixel(buffer, width, 150, 27); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R || a != 0xff {
+		t.Fatalf("track = %02x%02x%02x%02x, want the track background", b, g, r, a)
 	}
-	// The track is vertically centred in the 48 px capsule: y=22..25.
-	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 150, 22); b != 0x33 || g != 0x33 || r != 0x33 {
-		t.Fatalf("track top row = %02x%02x%02x, want 333333", b, g, r)
+	// The 6 px track is vertically centred in the 54 px capsule: y=24..29.
+	if b, g, r, _ := pixel(buffer, width, 150, 24); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
+		t.Fatalf("track top row = %02x%02x%02x, want the track background", b, g, r)
 	}
-	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 150, 25); b != 0x33 || g != 0x33 || r != 0x33 {
-		t.Fatalf("track bottom row = %02x%02x%02x, want 333333", b, g, r)
+	if b, g, r, _ := pixel(buffer, width, 150, 29); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
+		t.Fatalf("track bottom row = %02x%02x%02x, want the track background", b, g, r)
 	}
-	if _, _, _, a := pixel(buffer, theme.OSDWidth, 150, 21); a != 0xff {
+	if _, _, _, a := pixel(buffer, width, 150, 23); a != 0xff {
 		t.Fatalf("pixel above track alpha = %d, want capsule 0xff", a)
 	}
 
-	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 50, false)
-	if b, g, r, a := pixel(buffer, theme.OSDWidth, 119, 23); b != 0xd0 || g != 0xd0 || r != 0xd0 || a != 0xff {
-		t.Fatalf("fill right edge = %02x%02x%02x%02x, want d0d0d0ff", b, g, r, a)
+	// 50 % of the 156 px track is 78 px: x=22..99, and x=100 is still track.
+	Draw(buffer, width, height, stride, 1, 50, false)
+	if b, g, r, a := pixel(buffer, width, 99, 27); b != theme.OSDForeground.B || g != theme.OSDForeground.G || r != theme.OSDForeground.R || a != 0xff {
+		t.Fatalf("fill right edge = %02x%02x%02x%02x, want the OSD foreground", b, g, r, a)
 	}
-	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 120, 23); b != 0x33 || g != 0x33 || r != 0x33 {
-		t.Fatalf("pixel past 50%% fill = %02x%02x%02x, want 333333", b, g, r)
+	if b, g, r, _ := pixel(buffer, width, 100, 27); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
+		t.Fatalf("pixel past 50%% fill = %02x%02x%02x, want the track background", b, g, r)
 	}
 
 	// A redraw at level 0 must clear the previous wider fill.
-	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 0, false)
-	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 119, 23); b != 0x33 || g != 0x33 || r != 0x33 {
+	Draw(buffer, width, height, stride, 1, 0, false)
+	if b, g, r, _ := pixel(buffer, width, 99, 27); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
 		t.Fatalf("stale fill at level 0 = %02x%02x%02x", b, g, r)
+	}
+}
+
+func TestCapsuleHairlineMatchesTheCardBorderLanguage(t *testing.T) {
+	theme.SetBorderRadius(-1)
+	t.Cleanup(func() { theme.SetBorderRadius(-1) })
+
+	buffer := make([]byte, theme.OSDWidth*theme.OSDHeight*4)
+	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 50, false)
+
+	if b, g, r, a := pixel(buffer, theme.OSDWidth, theme.OSDWidth/2, 0); b != theme.MenuDivider.B || g != theme.MenuDivider.G || r != theme.MenuDivider.R || a != 0xff {
+		t.Fatalf("capsule top hairline = %02x%02x%02x%02x, want the card divider", b, g, r, a)
+	}
+	// Default: sharp corners, so the corner is the hairline and the blur is the
+	// full rectangle.
+	if _, _, _, a := pixel(buffer, theme.OSDWidth, 0, 0); a != 0xff {
+		t.Fatalf("capsule corner alpha = %d, want the sharp opaque corner", a)
+	}
+	withSurfaceOpacity(t, theme.SurfaceOpacityDimmed)
+	rects := BlurRects()
+	if !coversRect(rects, 0, 0) {
+		t.Fatalf("rects = %+v, want the sharp corner covered", rects)
+	}
+
+	// An explicit borderRadius still rounds draw and blur together.
+	theme.SetBorderRadius(8)
+	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
+	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 50, false)
+	if _, _, _, a := pixel(buffer, theme.OSDWidth, 0, 0); a != 0 {
+		t.Fatalf("rounded capsule corner alpha = %d, want the corner cut away", a)
+	}
+	if _, _, _, a := pixel(buffer, theme.OSDWidth, 8, 8); a != 0xff {
+		t.Fatalf("inside the rounded capsule alpha = %d, want opaque", a)
+	}
+	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
+	rects = BlurRects()
+	if coversRect(rects, 0, 0) {
+		t.Fatalf("rects = %+v, want the rounded corner excluded", rects)
+	}
+	if !coversRect(rects, 8, 0) {
+		t.Fatalf("rects = %+v, want the straight top edge covered", rects)
 	}
 }
 
 func TestDrawMutedFill(t *testing.T) {
 	buffer := make([]byte, theme.OSDWidth*theme.OSDHeight*4)
 	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 100, true)
-	_, _, r, _ := pixel(buffer, theme.OSDWidth, 150, 23)
-	if r >= 0xd0 {
-		t.Fatalf("muted fill red = %d, want dimmer than #d0", r)
+	_, _, r, _ := pixel(buffer, theme.OSDWidth, 150, 27)
+	if r >= theme.OSDForeground.R {
+		t.Fatalf("muted fill red = %d, want dimmer than the foreground", r)
 	}
-	if r <= 0x33 {
-		t.Fatalf("muted fill red = %d, want brighter than the #33 track", r)
+	if r <= theme.OSDTrackBackground.R {
+		t.Fatalf("muted fill red = %d, want brighter than the track", r)
 	}
 }
 
 func TestDrawScalesBuffer(t *testing.T) {
+	// An explicit borderRadius exercises the scaled corner path; the default
+	// capsule is sharp.
+	theme.SetBorderRadius(8)
+	t.Cleanup(func() { theme.SetBorderRadius(-1) })
+
 	width, height := theme.OSDWidth*2, theme.OSDHeight*2
 	buffer := make([]byte, width*height*4)
 	Draw(buffer, width, height, width*4, 2, 100, false)
 	if _, _, _, a := pixel(buffer, width, 0, 0); a != 0 {
 		t.Fatalf("2x capsule corner alpha = %d, want 0", a)
 	}
-	// The radius scales with the output: 12 physical px at 2x, so the top
-	// edge is straight by x=30. A full-pill radius would leave it transparent.
+	// The radius scales with the output: 16 physical px at 2x, so the top edge
+	// is straight by x=30.
 	if _, _, _, a := pixel(buffer, width, 30, 2); a != 0xff {
 		t.Fatalf("2x capsule top edge alpha at 30,2 = %d, want 0xff", a)
 	}
-	if b, g, r, a := pixel(buffer, width, 300, 48); b != 0xd0 || g != 0xd0 || r != 0xd0 || a != 0xff {
-		t.Fatalf("2x fill = %02x%02x%02x%02x, want d0d0d0ff", b, g, r, a)
+	if b, g, r, a := pixel(buffer, width, 300, 54); b != theme.OSDForeground.B || g != theme.OSDForeground.G || r != theme.OSDForeground.R || a != 0xff {
+		t.Fatalf("2x fill = %02x%02x%02x%02x, want the OSD foreground", b, g, r, a)
 	}
 }
 
@@ -308,7 +412,7 @@ func TestBurstCoalescesToLatestSchedule(t *testing.T) {
 func TestGroupShowsTwoTargetsTogether(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 	hidden := 0
 	group.SetOnHide(func(uint64) { hidden++ })
@@ -346,7 +450,7 @@ func TestGroupShowsTwoTargetsTogether(t *testing.T) {
 func TestGroupRemoveUnknownOutputKeepsTheCapsule(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 	hidden := 0
 	group.SetOnHide(func(uint64) { hidden++ })
@@ -369,7 +473,7 @@ func TestGroupRemoveUnknownOutputKeepsTheCapsule(t *testing.T) {
 func TestGroupSetOnHideAfterShow(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 
 	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 30, false)
@@ -383,7 +487,7 @@ func TestGroupSetOnHideAfterShow(t *testing.T) {
 
 func TestGroupClearsTheFailureAfterASuccessfulShow(t *testing.T) {
 	factory := &fakeFactory{err: errors.New("no buffer")}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	target := []Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}
 	group.Show(target, 20, false)
 	if group.lastFailure == "" {
@@ -399,7 +503,7 @@ func TestGroupClearsTheFailureAfterASuccessfulShow(t *testing.T) {
 func TestGroupShowDrawsAndHideReleases(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 
 	hidden := 0
@@ -444,7 +548,7 @@ func TestGroupShowDrawsAndHideReleases(t *testing.T) {
 func TestGroupTimerResetsAndIgnoresTheOldCallback(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 	hidden := 0
 	group.SetOnHide(func(uint64) { hidden++ })
@@ -474,7 +578,7 @@ func TestGroupTimerResetsAndIgnoresTheOldCallback(t *testing.T) {
 func TestGroupUpdatesVisibleCapsuleInPlace(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 	hidden := 0
 	group.SetOnHide(func(uint64) { hidden++ })
@@ -523,7 +627,7 @@ func TestGroupUpdatesVisibleCapsuleInPlace(t *testing.T) {
 func TestGroupHideIfCurrentRejectsAStaleWindow(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 
 	output := &wl.Output{}
@@ -544,7 +648,7 @@ func TestGroupHideIfCurrentRejectsAStaleWindow(t *testing.T) {
 func TestGroupFocusMoveHidesTheOldOutput(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarTop, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarTop, 0))
 	group.afterFunc = clock.afterFunc
 
 	first := &wl.Output{}
@@ -562,7 +666,7 @@ func TestGroupFocusMoveHidesTheOldOutput(t *testing.T) {
 func TestGroupRemoveDestroysAndStops(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 	hidden := 0
 	group.SetOnHide(func(uint64) { hidden++ })
@@ -589,7 +693,7 @@ func TestGroupRemoveDestroysAndStops(t *testing.T) {
 func TestGroupPlacementRecreatesAVisibleCapsule(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	bottom := theme.BarPlacement{Position: theme.BarBottom, Height: 28}
+	bottom := overlayPlacement(theme.BarBottom, 0)
 	group := NewGroup(factory.make, bottom)
 	group.afterFunc = clock.afterFunc
 
@@ -597,7 +701,7 @@ func TestGroupPlacementRecreatesAVisibleCapsule(t *testing.T) {
 	group.Show([]Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 60, false)
 	old := factory.surfaces[0]
 
-	top := theme.BarPlacement{Position: theme.BarTop, Height: 28}
+	top := overlayPlacement(theme.BarTop, 0)
 	group.SetPlacement(top)
 	if old.destroys != 1 {
 		t.Fatalf("old surface destroys = %d, want 1", old.destroys)
@@ -615,11 +719,11 @@ func TestGroupPlacementRecreatesAVisibleCapsule(t *testing.T) {
 
 func TestGroupPlacementKeepsAHiddenCapsuleHidden(t *testing.T) {
 	factory := &fakeFactory{}
-	bottom := theme.BarPlacement{Position: theme.BarBottom, Height: 28}
+	bottom := overlayPlacement(theme.BarBottom, 0)
 	group := NewGroup(factory.make, bottom)
 	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 60, false)
 	group.Hide()
-	group.SetPlacement(theme.BarPlacement{Position: theme.BarTop, Height: 28})
+	group.SetPlacement(overlayPlacement(theme.BarTop, 0))
 	if group.visible {
 		t.Fatal("an edge change showed a hidden OSD")
 	}
@@ -631,7 +735,7 @@ func TestGroupPlacementKeepsAHiddenCapsuleHidden(t *testing.T) {
 func TestGroupFactoryFailureLeavesTheGroupHidden(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{err: errors.New("no buffer")}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 20, false)
 	if group.visible {
@@ -644,7 +748,7 @@ func TestGroupFactoryFailureLeavesTheGroupHidden(t *testing.T) {
 
 func TestGroupCloseDestroysEverySurface(t *testing.T) {
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 20, false)
 	group.Close()
 	if factory.surfaces[0].destroys != 1 {

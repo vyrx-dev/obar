@@ -1,7 +1,7 @@
 package wl
 
 // Adapted from wlbar (MIT, Copyright (c) 2026 Daniel Vigh).
-// See LICENSE.wlbar.
+// See ../../LICENSES/wlbar-MIT.txt.
 
 // go-wayland (rajveermalviya/go-wayland @ 2023-01-30) has a wire-format bug
 // in its PutString helper: it writes the padded length as the string length

@@ -1,5 +1,5 @@
 Obar
-Copyright (c) 2026 the Obar authors
+Copyright (c) 2026 vyrx-dev
 
 The Wayland client, shared-memory buffer and layer-surface plumbing under
 internal/wl, and the canvas/font rendering under internal/render, are adapted
@@ -7,10 +7,11 @@ from wlbar v1.5.1 (module zip, published 2026-06-19):
 
   https://codeberg.org/vighd/wlbar
   Copyright (c) 2026 Daniel Vigh
-  MIT License (see internal/wl/LICENSE.wlbar)
+  MIT License (see LICENSES/wlbar-MIT.txt)
 
 internal/wl/proto/layershell/layer_shell.go is generated from
-wlr-layer-shell-unstable-v1.xml and retains the protocol's permission notice.
+wlr-layer-shell-unstable-v1.xml and retains the protocol's permission notice
+(see LICENSES/wlr-layer-shell-unstable-v1.txt).
 
 internal/theme/antigravity_mark.svg is the official Antigravity IDE flat mark
 (jetski-logo-black.svg), Copyright Google LLC, used only to identify the
@@ -18,7 +19,8 @@ provider; it is not covered by Obar's MIT licence.
 
 internal/wl/proto/backgroundeffect/background_effect.go is generated from the
 vendored ext-background-effect-v1.xml (wayland-protocols 1.50), and both files
-retain that protocol's permission notice.
+retain that protocol's permission notice (see
+LICENSES/ext-background-effect-v1-MIT.txt).
 
 Third-party Go modules are listed in go.mod; their licenses apply to their
 respective packages.

@@ -1,0 +1,94 @@
+# OBAR
+
+OBAR is a lightweight, native Wayland status bar written in Go. It renders directly to `wl_shm` ARGB8888 surfaces using FreeType and `zwlr_layer_shell_v1` with no GTK, Qt, QML, EGL, or web runtime.
+
+It ships as a single binary providing an edge-to-edge bar, interactive in-bar cards, a built-in `org.freedesktop.Notifications` toast daemon and Notification Center, a wallpaper picker carousel, a drag-and-drop layout editor, and a brightness/volume OSD.
+
+## Documentation
+
+Full guides and references are published at [vyrx-dev.github.io/obar](https://vyrx-dev.github.io/obar/) and live in [`website/`](website/index.html) (preview locally with `python3 -m http.server -d website 8080`):
+
+- [Overview](website/index.html)
+- [Installation & Dependencies](website/installation.html) (and [`DEPENDENCIES.md`](DEPENDENCIES.md))
+- [Configuration, Flags & IPC](website/configuration.html)
+- [Modules & Cards Reference](website/modules.html)
+- [Notifications & OSD](website/notifications-osd.html)
+- [Battery, Power Profiles & Charge Limit](website/battery-power.html)
+- [Translucent Mode & Compositor Blur](website/blur.html)
+- [Extending OBAR (Compiled Go Modules)](website/extending.html)
+- [Troubleshooting](website/troubleshooting.html)
+- [Architecture & Contributing](website/contributing.html)
+
+## Highlights
+
+- **15 built-in modules**: `workspaces` (Niri IPC + scroll-step), `media` (MPRIS), `recording`, `tray` (StatusNotifierItem + dbusmenu), `nix`, `cpu`, `memory`, `disk`, `ai`, `github`, `bluetooth`, `wifi`, `volume` (PipeWire/WirePlumber), `battery`, and `clock`.
+- **Interactive cards**: Frosted-glass obsidian surfaces with sharp `0 px` corners by default (configurable via `settings.borderRadius`), including Wi-Fi and Bluetooth cards with left-rail active accents, a GitHub card with grouped PR/issue and star/follower Activity plus one-click clear, and a compact Battery card with power-profile icons and native UPower/sysfs `60% | 80% | 100%` charge-limit controls.
+- **Notifications & OSD**: Native `org.freedesktop.Notifications` daemon (up to 4 simultaneous sharp toasts + `+N more` overflow pill, plus native feedback toasts on power-profile and wallpaper changes), Notification Center with amber-only DND toggle, and a `200×54` transient brightness/volume OSD. Independent `notifyPosition` and `osdPosition` settings (`auto`, `top`, `bottom`).
+- **Wallpaper picker & layout editor**: Built-in 5-preview `swaybg` wallpaper carousel with filename search, plus a 3-lane drag-and-drop module editor.
+- **Compositor-agnostic blur**: Double-click empty bar space to toggle `1.0` opaque ↔ `0.85` translucent mode with `ext_background_effect_v1` blur regions.
+
+## Quick Start
+
+### Go
+
+Requires **Go 1.27+** with cgo enabled, `pkg-config`, a C compiler, and development headers for `freetype2`, `fontconfig`, and `libxkbcommon`. Recommended fonts: **Inter** (400/600) and **CaskaydiaCove Nerd Font**.
+
+```bash
+CGO_ENABLED=1 go build -o obar ./cmd/obar
+./obar
+```
+
+### Nix
+
+```bash
+nix develop --command go build -o obar ./cmd/obar
+./obar
+```
+
+### AUR (planned)
+
+```bash
+yay -S obar # planned, not yet released
+```
+
+See [`DEPENDENCIES.md`](DEPENDENCIES.md) and [Installation](website/installation.html) for runtime services and optional tools.
+
+## Common Flags & IPC
+
+```bash
+obar [-position bottom|top] [-margin N] [-github=false] [-tray-show-passive] [-wallpaper-dir DIR]
+
+# Control a running instance over $XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock
+obar --menu <wifi|bluetooth|volume|media|calendar|ai|github|battery|notifications|layout|wallpaper>
+obar --bar [toggle|show|hide]
+obar --notify <dismiss-all|restore|history|dnd [toggle|on|off]>
+obar --wall [open|next|prev|random|set <index>]
+```
+
+Key bar gestures: right-click empty bar for the layout editor, middle-click empty bar for wallpapers, hold-drag empty bar to move between top/bottom edges, double-click empty bar to toggle translucency, scroll over workspaces to step, right-click clock for Notification Center, and middle-click clock for Do Not Disturb.
+
+## Configuration
+
+All user state persists in `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` (module placement/visibility plus `settings.barPosition`, `settings.notifyPosition`, `settings.osdPosition`, `settings.borderRadius`, `settings.surfaceOpacity`, `settings.trayMode`, `settings.mediaCompact`, `settings.mediaPlayer`, and `settings.textModules`). Deleting `layout.json` restores defaults.
+
+OBAR intentionally has no theme file or configuration DSL — colors and geometry tokens live in [`internal/theme/theme.go`](internal/theme/theme.go). Core surfaces run on any `zwlr_layer_shell_v1` compositor; workspaces currently connect to Niri's `$NIRI_SOCKET` (multi-compositor workspace backends are tracked in [`TODO.md`](TODO.md)).
+
+## Development
+
+OBAR has no runtime plugin API; new modules are compiled Go packages wired through `internal/modules`, `internal/bar`, `internal/settings`, and `cmd/obar`. See [`AGENTS.md`](AGENTS.md) and [`agents/skills/`](agents/skills/) for invariants and guides.
+
+```bash
+gofmt -l cmd internal
+nix develop --command go vet ./...
+nix develop --command go test -race -count=1 ./...
+nix develop --command scripts/measure-idle.sh
+```
+
+## Licensing & Attribution
+
+- OBAR is licensed under the **MIT License** — see [`LICENSE`](LICENSE) (`Copyright (c) 2026 vyrx-dev`).
+- All third-party license and permission notices live under [`LICENSES/`](LICENSES/) and are indexed in [`NOTICE`](NOTICE):
+  - Low-level Wayland (`internal/wl`) and canvas/FreeType (`internal/render`) plumbing adapted from **wlbar** (MIT, Copyright (c) 2026 Daniel Vigh) — [`LICENSES/wlbar-MIT.txt`](LICENSES/wlbar-MIT.txt).
+  - `wlr-layer-shell-unstable-v1` protocol notice — [`LICENSES/wlr-layer-shell-unstable-v1.txt`](LICENSES/wlr-layer-shell-unstable-v1.txt).
+  - `ext-background-effect-v1` protocol notice — [`LICENSES/ext-background-effect-v1-MIT.txt`](LICENSES/ext-background-effect-v1-MIT.txt).
+- [`internal/theme/antigravity_mark.svg`](internal/theme/antigravity_mark.svg) is the official Antigravity IDE flat mark (Copyright Google LLC), used solely to identify that provider in the AI usage card and explicitly excluded from OBAR's MIT license (see [`NOTICE`](NOTICE)).

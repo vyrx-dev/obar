@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"fmt"
 	"log"
 	"time"
 
@@ -52,6 +53,11 @@ type StripState struct {
 	HoveredAction string
 	Width         int32
 	Height        int32
+
+	OverflowRect    Rect
+	OverflowText    string
+	OverflowCount   int
+	HoveredOverflow bool
 }
 
 // Target is one output the strips are drawn on.
@@ -72,7 +78,7 @@ type Surface interface {
 
 // Factory creates one output's strip. Production is NewStrip; tests inject
 // fakes so the group's lifecycle runs without Wayland.
-type Factory func(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, state *StripState) (Surface, error)
+type Factory func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, state *StripState) (Surface, error)
 
 // EventKind is a pointer event forwarded from a strip to the main loop.
 type EventKind int
@@ -94,6 +100,8 @@ const (
 	InteractionDefault
 	// InteractionAction invokes the named action button.
 	InteractionAction
+	// InteractionOverflow opens the Notification Center to reveal hidden notifications.
+	InteractionOverflow
 )
 
 // Interaction is one settled click, ready for the main loop to apply.
@@ -112,6 +120,7 @@ type Event struct {
 	Output         *wl.Output
 	HoverID        uint32
 	HoverAction    string
+	HoverOverflow  bool
 	Interaction    Interaction
 	HasInteraction bool
 }
@@ -120,11 +129,16 @@ type Event struct {
 // runs on the main loop except for Draw and the pointer hit tests, which read
 // only the atomic strip state.
 type Group struct {
-	factory       Factory
-	placement     theme.BarPlacement
-	strips        map[*wl.Output]*stripEntry
-	hoveredID     uint32
-	hoveredAction string
+	factory         Factory
+	placement       theme.OverlayPlacement
+	strips          map[*wl.Output]*stripEntry
+	hoveredID       uint32
+	hoveredAction   string
+	hoveredOverflow bool
+	// hoveredOutput names the strip that owns the hover, so destroying that
+	// strip can clear the paused toast deadline instead of leaving it frozen.
+	hoveredOutput *wl.Output
+	onHoverReset  func()
 	entered       map[uint32]time.Time
 	closed        bool
 
@@ -138,7 +152,7 @@ type stripEntry struct {
 }
 
 // NewGroup returns an empty group; no surface is created until the first toast.
-func NewGroup(factory Factory, placement theme.BarPlacement) *Group {
+func NewGroup(factory Factory, placement theme.OverlayPlacement) *Group {
 	return &Group{
 		factory:   factory,
 		placement: placement,
@@ -147,12 +161,22 @@ func NewGroup(factory Factory, placement theme.BarPlacement) *Group {
 	}
 }
 
-// Sync rebuilds every output's strip from the visible toasts. It destroys
-// strips whose output disappeared or whose strip has no toast left, and
-// recreates a strip when its output's scale or geometry changed.
+// Sync rebuilds every output's strip from the visible toasts with no hidden
+// overflow.
 func (g *Group) Sync(targets []Target, visible []Toast, now time.Time) {
+	g.SyncWithOverflow(targets, visible, 0, now)
+}
+
+// SyncWithOverflow rebuilds every output's strip from the visible toasts and
+// the number hidden behind the "+N more" pill. It destroys strips whose output
+// disappeared or whose strip has no toast left, and recreates a strip when its
+// output's scale or geometry changed.
+func (g *Group) SyncWithOverflow(targets []Target, visible []Toast, hidden int, now time.Time) {
 	if g.closed {
 		return
+	}
+	if hidden < 0 {
+		hidden = 0
 	}
 	if len(targets) == 0 {
 		g.destroyStrips()
@@ -169,6 +193,7 @@ func (g *Group) Sync(targets []Target, visible []Toast, now time.Time) {
 		target, present := wanted[output]
 		if !present || target.Info.Scale != entry.info.Scale ||
 			target.Info.Width != entry.info.Width || target.Info.Height != entry.info.Height {
+			g.clearHoverFor(output)
 			entry.surface.Destroy()
 			delete(g.strips, output)
 		}
@@ -177,6 +202,7 @@ func (g *Group) Sync(targets []Target, visible []Toast, now time.Time) {
 	if len(visible) == 0 {
 		g.destroyStrips()
 		g.entered = make(map[uint32]time.Time)
+		g.hoveredOverflow = false
 		return
 	}
 
@@ -199,9 +225,10 @@ func (g *Group) Sync(targets []Target, visible []Toast, now time.Time) {
 		if scale < 1 {
 			scale = 1
 		}
-		state := buildStripState(target.Faces, scale, g.placement.Position, visible, g.entered)
+		state := buildStripState(target.Faces, scale, g.placement.Edge(), visible, hidden, g.entered)
 		state.HoveredID = g.hoveredID
 		state.HoveredAction = g.hoveredAction
+		state.HoveredOverflow = g.hoveredOverflow
 
 		entry := g.strips[output]
 		if entry == nil {
@@ -217,15 +244,40 @@ func (g *Group) Sync(targets []Target, visible []Toast, now time.Time) {
 		entry.state = state
 		entry.surface.Configure(state)
 	}
+	if hidden == 0 {
+		g.hoveredOverflow = false
+	}
 }
 
 // SetHover records the toast and action under the pointer and repaints every
 // strip, so the hover band and the paused deadline agree on every output.
 func (g *Group) SetHover(id uint32, action string) bool {
-	if g.hoveredID == id && g.hoveredAction == action {
+	return g.SetHoverState(id, action, false)
+}
+
+// SetHoverState records the toast and overflow pill under the pointer without
+// a strip owner. Production hover events use SetHoverStateAt so destroying the
+// owning strip can clear the paused deadline.
+func (g *Group) SetHoverState(id uint32, action string, overflow bool) bool {
+	return g.setHover(nil, id, action, overflow)
+}
+
+// SetHoverStateAt records the toast, action and overflow pill under the pointer
+// and names the strip that owns the hover. It repaints every strip so the hover
+// band and the paused deadline agree on every output.
+func (g *Group) SetHoverStateAt(output *wl.Output, id uint32, action string, overflow bool) bool {
+	return g.setHover(output, id, action, overflow)
+}
+
+func (g *Group) setHover(output *wl.Output, id uint32, action string, overflow bool) bool {
+	if id == 0 {
+		output = nil
+	}
+	if g.hoveredID == id && g.hoveredAction == action && g.hoveredOverflow == overflow && g.hoveredOutput == output {
 		return false
 	}
-	g.hoveredID, g.hoveredAction = id, action
+	g.hoveredID, g.hoveredAction, g.hoveredOverflow = id, action, overflow
+	g.hoveredOutput = output
 	for _, entry := range g.strips {
 		if entry.state == nil {
 			continue
@@ -235,8 +287,28 @@ func (g *Group) SetHover(id uint32, action string) bool {
 		next := *entry.state
 		next.HoveredID = id
 		next.HoveredAction = action
+		next.HoveredOverflow = overflow
 		entry.state = &next
 		entry.surface.Configure(&next)
+	}
+	return true
+}
+
+// SetHoverResetHandler installs the main-loop callback that clears the model's
+// paused deadline when the owning strip disappears.
+func (g *Group) SetHoverResetHandler(handler func()) {
+	g.onHoverReset = handler
+}
+
+// clearHoverFor drops the global hover before its owning strip is destroyed.
+func (g *Group) clearHoverFor(output *wl.Output) bool {
+	if g.hoveredOutput != output || g.hoveredID == 0 {
+		return false
+	}
+	g.hoveredID, g.hoveredAction, g.hoveredOverflow = 0, "", false
+	g.hoveredOutput = nil
+	if g.onHoverReset != nil {
+		g.onHoverReset()
 	}
 	return true
 }
@@ -252,8 +324,9 @@ func (g *Group) Repaint() {
 	}
 }
 
-// SetPlacement recreates every strip on the new bar edge on the next Sync.
-func (g *Group) SetPlacement(placement theme.BarPlacement) {
+// SetPlacement recreates every strip on the new overlay placement on the next
+// Sync.
+func (g *Group) SetPlacement(placement theme.OverlayPlacement) {
 	if g.closed || placement == g.placement {
 		return
 	}
@@ -265,6 +338,7 @@ func (g *Group) SetPlacement(placement theme.BarPlacement) {
 // a notification.
 func (g *Group) Remove(output *wl.Output) {
 	if entry := g.strips[output]; entry != nil {
+		g.clearHoverFor(output)
 		entry.surface.Destroy()
 		delete(g.strips, output)
 	}
@@ -280,6 +354,9 @@ func (g *Group) Close() {
 }
 
 func (g *Group) destroyStrips() {
+	if g.hoveredOutput != nil {
+		g.clearHoverFor(g.hoveredOutput)
+	}
 	for output, entry := range g.strips {
 		entry.surface.Destroy()
 		delete(g.strips, output)
@@ -295,16 +372,22 @@ func (g *Group) logFailure(err error) {
 }
 
 // stripGeometry is the pure part of the layer surface setup: a right anchored
-// strip flush with the output's right edge, 16 px in from the bar-opposite
-// screen edge, with one bounded toast area plus the 16 px settled inset.
-func stripGeometry(placement theme.BarPosition) (anchor uint32, marginTop, marginBottom, marginRight int32) {
+// strip flush with the output's right edge, 16 px in from the strip's own
+// resolved screen edge, with one bounded toast area plus the 16 px settled
+// inset. A strip that shares the bar's edge also clears the bar's offset.
+func stripGeometry(placement theme.OverlayPlacement) (anchor uint32, marginTop, marginBottom, marginRight int32) {
 	anchor = wl.AnchorRight
-	if placement == theme.BarTop {
+	edge := placement.Edge()
+	inset := theme.NotifyEdgeInset
+	if placement.SameEdgeAsBar() {
+		inset += placement.Bar.Offset()
+	}
+	if edge == theme.BarBottom {
 		anchor |= wl.AnchorBottom
-		marginBottom = theme.NotifyEdgeInset
+		marginBottom = inset
 	} else {
 		anchor |= wl.AnchorTop
-		marginTop = theme.NotifyEdgeInset
+		marginTop = inset
 	}
 	return anchor, marginTop, marginBottom, marginRight
 }
@@ -327,19 +410,32 @@ func settledInputRects(state *StripState) []wl.InputRect {
 	if state == nil {
 		return nil
 	}
-	rects := make([]wl.InputRect, 0, len(state.Toasts))
+	rects := make([]wl.InputRect, 0, len(state.Toasts)+1)
 	for _, toast := range state.Toasts {
 		rects = append(rects, wl.InputRect{X: toast.X, Y: toast.Y, Width: toast.W, Height: toast.H})
+	}
+	if state.OverflowCount > 0 && state.OverflowRect.W > 0 && state.OverflowRect.H > 0 {
+		rects = append(rects, wl.InputRect{
+			X:      state.OverflowRect.X,
+			Y:      state.OverflowRect.Y,
+			Width:  state.OverflowRect.W,
+			Height: state.OverflowRect.H,
+		})
 	}
 	return rects
 }
 
-// buildStripState lays the stack out opposite the bar. Newest sits at the
-// screen edge and older toasts push away with a 10 px gap. Each toast is
-// content-measured and right-aligned inside the fixed 340 px strip.
-func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosition, visible []Toast, entered map[uint32]time.Time) *StripState {
+// buildStripState lays the stack out from the strip's own resolved screen
+// edge: newest sits at that edge and older toasts push away with a 10 px gap.
+// Each toast is content-measured and right-aligned inside the fixed 340 px
+// strip. When toasts are hidden, a "+N more" pill takes the far end of the
+// stack.
+func buildStripState(faces *render.FaceSet, scale int32, edge theme.BarPosition, visible []Toast, hidden int, entered map[uint32]time.Time) *StripState {
 	if scale < 1 {
 		scale = 1
+	}
+	if hidden < 0 {
+		hidden = 0
 	}
 	state := &StripState{
 		Faces: faces,
@@ -361,6 +457,31 @@ func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosit
 		total += theme.NotifyGap * int32(len(layouts)-1)
 	}
 
+	var overflowText string
+	overflowW := int32(0)
+	if hidden > 0 && len(layouts) > 0 {
+		overflowText = fmt.Sprintf("+%d more", hidden)
+		var overflowFace *render.Face
+		if faces != nil {
+			overflowFace = faces.Bold
+			if overflowFace == nil {
+				overflowFace = faces.Primary
+			}
+		}
+		labelW := int32(0)
+		if overflowFace != nil {
+			labelW = ceilLogical(overflowFace.MeasureString(overflowText), scale)
+		}
+		overflowW = labelW + 24
+		if overflowW < 76 {
+			overflowW = 76
+		}
+		if overflowW > maxWidth {
+			overflowW = maxWidth
+		}
+		total += theme.NotifyOverflowGap + theme.NotifyOverflowHeight
+	}
+
 	// The strip is exactly the settled left edge to the output's right edge:
 	// the 16 px gap plus the widest toast. Narrower toasts are right-aligned
 	// against the 16 px edge inside it.
@@ -369,9 +490,9 @@ func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosit
 		layouts[index].X = maxWidth - layouts[index].W
 	}
 
-	if position == theme.BarTop {
-		// Opposite a top bar the stack is anchored to the bottom, newest at
-		// the bottom edge. Fill y from the bottom upwards.
+	if edge == theme.BarBottom {
+		// A bottom-anchored strip grows upwards: newest at the bottom edge,
+		// oldest at the top, with the overflow pill above the whole stack.
 		y := total
 		for index := range layouts {
 			y -= layouts[index].H
@@ -380,16 +501,31 @@ func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosit
 				y -= theme.NotifyGap
 			}
 		}
+		if overflowW > 0 {
+			state.OverflowRect = Rect{X: maxWidth - overflowW, Y: 0, W: overflowW, H: theme.NotifyOverflowHeight}
+		}
 	} else {
+		// A top-anchored strip grows downwards: newest at the top edge and the
+		// overflow pill below the oldest visible toast.
 		y := int32(0)
 		for index := range layouts {
 			layouts[index].Y = y
 			y += layouts[index].H + theme.NotifyGap
 		}
+		if overflowW > 0 {
+			state.OverflowRect = Rect{
+				X: maxWidth - overflowW,
+				Y: total - theme.NotifyOverflowHeight,
+				W: overflowW,
+				H: theme.NotifyOverflowHeight,
+			}
+		}
 	}
 
 	state.Toasts = layouts
 	state.Height = total
+	state.OverflowText = overflowText
+	state.OverflowCount = hidden
 	return state
 }
 
@@ -406,13 +542,15 @@ func layoutToast(faces *render.FaceSet, scale int32, toast Toast) ToastLayout {
 		if face == nil || text == "" {
 			return 0
 		}
-		return int32(face.MeasureString(text)) / scale
+		return ceilLogical(face.MeasureString(text), scale)
 	}
 	fit := func(face *render.Face, text string, width int32) string {
 		if face == nil || width <= 0 {
 			return ""
 		}
-		return fitLine(func(candidate string) int { return face.MeasureString(candidate) / int(scale) }, text, int(width))
+		// Pass the physical advances and the physical budget straight through so
+		// per-rune advance is never divided (and truncated) by scale.
+		return fitLine(func(candidate string) int { return face.MeasureString(candidate) }, text, int(width*scale))
 	}
 
 	var titleFace, bodyFace *render.Face
@@ -498,6 +636,16 @@ func actionKeys(actions []Action) []Action {
 	return keys
 }
 
+// ceilLogical converts a physical-pixel FreeType measurement back to logical
+// pixels, rounding up so a natural width on HiDPI never underestimates by one
+// pixel when per-rune advances are not multiples of the scale.
+func ceilLogical(physical int, scale int32) int32 {
+	if scale < 1 {
+		scale = 1
+	}
+	return int32((physical + int(scale) - 1) / int(scale))
+}
+
 func measureActions(faces *render.FaceSet, scale int32, actions []Action) int32 {
 	if len(actions) == 0 {
 		return 0
@@ -510,7 +658,7 @@ func measureActions(faces *render.FaceSet, scale int32, actions []Action) int32 
 		}
 		width := 2 * theme.NotifyActionPad
 		if faces != nil && faces.Bold != nil {
-			width += int32(faces.Bold.MeasureString(label)) / scale
+			width += ceilLogical(faces.Bold.MeasureString(label), scale)
 		}
 		total += width
 	}
@@ -533,15 +681,15 @@ func layoutActions(faces *render.FaceSet, scale int32, actions []Action, width, 
 		}
 		buttonWidth := 2 * theme.NotifyActionPad
 		if faces != nil && faces.Bold != nil {
-			buttonWidth += int32(faces.Bold.MeasureString(label)) / scale
+			buttonWidth += ceilLogical(faces.Bold.MeasureString(label), scale)
 		}
 		x := right - buttonWidth
 		if x < theme.NotifyPadding {
 			x = theme.NotifyPadding
 			buttonWidth = right - x
 			if faces != nil && faces.Bold != nil {
-				label = fitLine(func(candidate string) int { return faces.Bold.MeasureString(candidate) / int(scale) },
-					label, int(buttonWidth-2*theme.NotifyActionPad))
+				label = fitLine(func(candidate string) int { return faces.Bold.MeasureString(candidate) },
+					label, int((buttonWidth-2*theme.NotifyActionPad)*scale))
 			}
 		}
 		if buttonWidth <= 0 || right <= theme.NotifyPadding {
@@ -576,10 +724,14 @@ func hitInteraction(toast ToastLayout, localX, localY int32) (InteractionKind, s
 	return InteractionDismiss, "", true
 }
 
-// hoverTarget returns the toast and action under a strip-local point.
-func hoverTarget(state *StripState, localX, localY int32) (uint32, string) {
+// hoverTarget returns the toast, action and overflow pill under a strip-local
+// point.
+func hoverTarget(state *StripState, localX, localY int32) (uint32, string, bool) {
 	if state == nil {
-		return 0, ""
+		return 0, "", false
+	}
+	if state.OverflowCount > 0 && state.OverflowRect.contains(localX, localY) {
+		return 0, "", true
 	}
 	for _, toast := range state.Toasts {
 		if toast.Closing {
@@ -592,17 +744,23 @@ func hoverTarget(state *StripState, localX, localY int32) (uint32, string) {
 		}
 		for _, action := range toast.Actions {
 			if action.contains(x, y) {
-				return toast.ID, action.Key
+				return toast.ID, action.Key, false
 			}
 		}
-		return toast.ID, ""
+		return toast.ID, "", false
 	}
-	return 0, ""
+	return 0, "", false
 }
 
 // pressTarget returns the interaction under a strip-local point.
 func pressTarget(state *StripState, localX, localY int32, button uint32) (Interaction, bool) {
 	if state == nil {
+		return Interaction{}, false
+	}
+	if state.OverflowCount > 0 && state.OverflowRect.contains(localX, localY) {
+		if button == wl.BtnLeft {
+			return Interaction{Kind: InteractionOverflow}, true
+		}
 		return Interaction{}, false
 	}
 	for _, toast := range state.Toasts {

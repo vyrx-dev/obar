@@ -322,15 +322,18 @@ func (s *Server) notify(appName string, replacesID uint32, appIcon, summary, bod
 	// already in the model with its reserved image column, so text paints on
 	// the first frame and the picture replaces the empty column later.
 	id, created, shown := s.manager.AddWithStamp(replacesID, content, time.Now())
-	if shown && hasImage {
-		s.startImageJob(imageJob{
-			ID:           id,
-			Created:      created,
-			Data:         values.ImageData,
-			Path:         values.ImagePath,
-			AppIcon:      appIcon,
-			DesktopEntry: values.DesktopEntry,
-		})
+	if shown && hasImage && !s.startImageJob(imageJob{
+		ID:           id,
+		Created:      created,
+		Data:         values.ImageData,
+		Path:         values.ImagePath,
+		AppIcon:      appIcon,
+		DesktopEntry: values.DesktopEntry,
+	}) {
+		// The decode slot was busy, so the image will never arrive: collapse the
+		// reserved image column immediately instead of leaving a permanent empty
+		// column that never reflows.
+		s.manager.SetImage(id, created, nil)
 	}
 	return id
 }
@@ -346,16 +349,19 @@ type imageJob struct {
 	DesktopEntry string
 }
 
-// startImageJob decodes one image on a short-lived goroutine. A one-slot
-// semaphore keeps at most one decode in memory at a time; an idle bar has no
-// extra goroutine and the godbus read/dispatch path never waits.
-func (s *Server) startImageJob(job imageJob) {
+// startImageJob decodes one image on a short-lived goroutine. The single slot
+// is taken before the goroutine starts, so a burst of notifications cannot
+// spawn an unbounded number of waiters: while one decode is in flight, extra
+// image jobs are dropped. It reports whether the slot was acquired so the
+// caller can collapse the reserved image column of a dropped job. An idle bar
+// has no extra goroutine and the godbus read/dispatch path never waits.
+func (s *Server) startImageJob(job imageJob) bool {
+	select {
+	case s.imageSlot <- struct{}{}:
+	default:
+		return false
+	}
 	go func() {
-		select {
-		case s.imageSlot <- struct{}{}:
-		case <-s.done:
-			return
-		}
 		defer func() { <-s.imageSlot }()
 
 		var image *image.NRGBA
@@ -373,4 +379,5 @@ func (s *Server) startImageJob(job imageJob) {
 		case <-s.done:
 		}
 	}()
+	return true
 }

@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -84,5 +85,56 @@ func TestFitLineEllipsisesAtRuneBoundary(t *testing.T) {
 	}
 	if got := fitLine(measure, "abc", 0); got != "" {
 		t.Fatalf("zero width = %q", got)
+	}
+}
+
+func TestParseActionsCapsCountAndKeys(t *testing.T) {
+	raw := make([]string, 0, (maxNotificationActions+4)*2)
+	for index := 0; index < maxNotificationActions+4; index++ {
+		raw = append(raw, fmt.Sprintf("key-%d", index), fmt.Sprintf("Label %d", index))
+	}
+	actions := parseActions(raw)
+	if len(actions) != maxNotificationActions {
+		t.Fatalf("actions = %d, want %d", len(actions), maxNotificationActions)
+	}
+	if actions[0].Key != "key-0" || actions[len(actions)-1].Key != fmt.Sprintf("key-%d", maxNotificationActions-1) {
+		t.Fatalf("action keys trimmed to %q..%q", actions[0].Key, actions[len(actions)-1].Key)
+	}
+	// A key longer than the cap is truncated on a rune boundary.
+	longKey := strings.Repeat("k", theme.NotifyTextBytes+16)
+	actions = parseActions([]string{longKey, "L"})
+	if len(actions) != 1 {
+		t.Fatalf("actions = %+v", actions)
+	}
+	if len(actions[0].Key) > theme.NotifyTextBytes {
+		t.Fatalf("key len = %d, want <= %d", len(actions[0].Key), theme.NotifyTextBytes)
+	}
+}
+
+func TestStripEntitiesBoundedScanAndCorrectness(t *testing.T) {
+	cases := map[string]string{
+		"a &amp; b":       "a & b",
+		"&lt;tag&gt;":     "<tag>",
+		"&quot;&apos;":    "\"'",
+		"&#65;&#x42;":     "AB",
+		"unknown &bogus;": "unknown &bogus;",
+		"no entity":       "no entity",
+		"ampersands &&&":  "ampersands &&&",
+	}
+	for input, want := range cases {
+		if got := stripEntities(input); got != want {
+			t.Errorf("stripEntities(%q) = %q, want %q", input, got, want)
+		}
+	}
+	// An '&' whose ';' lies beyond maxEntitySpan is left literal, never decoded.
+	overLong := "&" + strings.Repeat("a", maxEntitySpan+20) + ";"
+	if got := stripEntities(overLong); got != overLong {
+		t.Fatalf("over-long entity changed: %q", got)
+	}
+	// A dense run of '&' with no ';' stays intact: the bounded window keeps the
+	// pass O(n) instead of rescanning the whole tail per ampersand.
+	dense := strings.Repeat("&", 4096)
+	if got := stripEntities(dense); got != dense {
+		t.Fatalf("dense ampersands changed")
 	}
 }

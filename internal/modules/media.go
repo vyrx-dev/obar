@@ -132,34 +132,16 @@ func capMediaTitle(text string) string {
 	return string(runes[:mediaCompactTitleRunes-1]) + "…"
 }
 
-// ellipsize cuts text until it plus an ellipsis fits maxWidth. It walks runes,
-// so multi-byte characters are never split, and hides the label entirely when
-// even one glyph and the ellipsis do not fit.
+// ellipsize cuts text until it plus an ellipsis fits maxWidth. It keeps the
+// module's rule that a label with no room for even one glyph is hidden, while
+// render.Ellipsize handles the single-pass rune walk.
 func ellipsize(measure func(string) int, text string, maxWidth int) string {
 	if text == "" || maxWidth <= 0 {
 		return ""
 	}
-	if measure(text) <= maxWidth {
-		return text
-	}
-	const ellipsis = "…"
-	ellipsisWidth := measure(ellipsis)
-	if maxWidth <= ellipsisWidth {
+	fitted := render.Ellipsize(func(r rune) int32 { return int32(measure(string(r))) }, text, int32(maxWidth))
+	if fitted == "…" {
 		return ""
 	}
-
-	cut := 0
-	width := 0
-	for index, r := range text {
-		runeWidth := measure(string(r))
-		if width+runeWidth+ellipsisWidth > maxWidth {
-			break
-		}
-		width += runeWidth
-		cut = index + len(string(r))
-	}
-	if cut == 0 {
-		return ""
-	}
-	return text[:cut] + ellipsis
+	return fitted
 }

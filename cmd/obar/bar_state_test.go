@@ -241,3 +241,21 @@ func TestBarStateRestartRoundTrip(t *testing.T) {
 		t.Fatalf("restart state = %+v effective=%v, want bottom + normal + opaque + full media", state, effective)
 	}
 }
+
+func TestOverlayPositionParsing(t *testing.T) {
+	tests := []struct {
+		raw  string
+		want theme.OverlayPosition
+	}{
+		{"", theme.OverlayAuto},
+		{settings.OverlayPositionAuto, theme.OverlayAuto},
+		{settings.OverlayPositionTop, theme.OverlayTop},
+		{settings.OverlayPositionBottom, theme.OverlayBottom},
+		{"middle", theme.OverlayAuto},
+	}
+	for _, test := range tests {
+		if got := overlayPosition(test.raw); got != test.want {
+			t.Fatalf("overlayPosition(%q) = %v, want %v", test.raw, got, test.want)
+		}
+	}
+}

@@ -12,7 +12,10 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
+	"time"
 )
 
 // cacheCapacity bounds the decoded RGBA previews kept in memory. A picker page
@@ -72,13 +75,59 @@ func (c *Cache) ClearMemory() {
 	c.mu.Unlock()
 }
 
-// Thumbnail returns a cached preview, rendering it on a miss with the Go
-// in-process decoder. The picker uses Preview instead so the bar never holds a
-// full-size source image.
-func (c *Cache) Thumbnail(path string, width, height int) (*image.RGBA, error) {
-	return c.cached(path, width, height, func(abs string) (*image.RGBA, error) {
-		return Thumbnail(abs, width, height)
-	})
+// Prune removes cached .jpg files that are not in keep (when keep is non-nil)
+// and, if the remaining total still exceeds maxBytes, deletes the oldest .jpg
+// files until it is under budget. Keys are the cache keys without the ".jpg"
+// extension. A cache with no directory is a no-op.
+func (c *Cache) Prune(keep map[string]struct{}, maxBytes int64) {
+	c.mu.Lock()
+	dir := c.dir
+	c.mu.Unlock()
+	if dir == "" {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type cachedFile struct {
+		name    string
+		size    int64
+		modTime time.Time
+	}
+	var files []cachedFile
+	var total int64
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jpg") {
+			continue
+		}
+		name := entry.Name()
+		key := strings.TrimSuffix(name, ".jpg")
+		if keep != nil {
+			if _, ok := keep[key]; !ok {
+				_ = os.Remove(filepath.Join(dir, name))
+				continue
+			}
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		files = append(files, cachedFile{name: name, size: info.Size(), modTime: info.ModTime()})
+		total += info.Size()
+	}
+	if total <= maxBytes {
+		return
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].modTime.Before(files[j].modTime) })
+	for _, file := range files {
+		if total <= maxBytes {
+			break
+		}
+		if os.Remove(filepath.Join(dir, file.name)) == nil {
+			total -= file.size
+		}
+	}
 }
 
 // Preview returns a cached preview, using the external tool on a miss when it
@@ -180,13 +229,18 @@ func (c *Cache) cached(path string, width, height int, generate func(string) (*i
 
 	if enabled {
 		if data, err := os.ReadFile(filepath.Join(dir, key+".jpg")); err == nil {
-			if decoded, err := jpeg.Decode(bytes.NewReader(data)); err == nil {
-				rgba, ok := decoded.(*image.RGBA)
-				if !ok {
-					rgba = toRGBA(decoded)
+			if len(data) <= maxPreviewJPEGBytes {
+				if config, cfgErr := jpeg.DecodeConfig(bytes.NewReader(data)); cfgErr == nil &&
+					config.Width == width && config.Height == height {
+					if decoded, err := jpeg.Decode(bytes.NewReader(data)); err == nil {
+						rgba, ok := decoded.(*image.RGBA)
+						if !ok {
+							rgba = toRGBA(decoded)
+						}
+						c.store(key, rgba)
+						return rgba, nil
+					}
 				}
-				c.store(key, rgba)
-				return rgba, nil
 			}
 		}
 	}

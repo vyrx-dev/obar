@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -16,30 +17,33 @@ func githubTestView() githubCardView {
 	return githubCardView{
 		threads: []github.Thread{
 			{
-				ID:        "1",
-				Repo:      "vyrx-dev/obar",
-				Reason:    "review_requested",
-				Title:     "Add the GitHub card",
-				UpdatedAt: time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC),
-				URL:       "https://github.com/vyrx-dev/obar/pull/88",
-				Unread:    true,
+				ID:          "1",
+				Repo:        "vyrx-dev/obar",
+				Reason:      "review_requested",
+				Title:       "Add the GitHub card",
+				SubjectType: "PullRequest",
+				UpdatedAt:   time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC),
+				URL:         "https://github.com/vyrx-dev/obar/pull/88",
+				Unread:      true,
 			},
 			{
-				ID:        "2",
-				Repo:      "vyrx-dev/tarang",
-				Reason:    "ci_activity",
-				Title:     "CI failed",
-				UpdatedAt: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
-				Unread:    true,
+				ID:          "2",
+				Repo:        "vyrx-dev/tarang",
+				Reason:      "ci_activity",
+				Title:       "CI failed",
+				SubjectType: "CheckSuite",
+				UpdatedAt:   time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC),
+				Unread:      true,
 			},
 			{
-				ID:        "3",
-				Repo:      "vyrx-dev/obar",
-				Reason:    "mention",
-				Title:     "Older read item",
-				UpdatedAt: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
-				URL:       "https://github.com/vyrx-dev/obar/issues/3",
-				Unread:    false,
+				ID:          "3",
+				Repo:        "vyrx-dev/obar",
+				Reason:      "mention",
+				Title:       "Older read item",
+				SubjectType: "Issue",
+				UpdatedAt:   time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
+				URL:         "https://github.com/vyrx-dev/obar/issues/3",
+				Unread:      false,
 			},
 		},
 		threadsOK:   true,
@@ -90,29 +94,41 @@ func TestGitHubTabsAndNotificationRows(t *testing.T) {
 		tabs.Height != theme.GitHubTabHeight {
 		t.Fatalf("tabs = %+v", tabs)
 	}
+	if tabs.Tabs[0].Label != "Notifications 2" {
+		t.Fatalf("notifications tab label = %q, want the unread count", tabs.Tabs[0].Label)
+	}
 	if tabs.Tabs[0].ID != githubTabNotificationsID || tabs.Tabs[1].ID != githubTabActivityID {
 		t.Fatalf("tab ids = %+v", tabs.Tabs)
 	}
 	if tabs.ActionID != githubRefreshID || tabs.ActionID2 != githubMarkReadID || !tabs.Pinned {
 		t.Fatalf("tab actions = %+v", tabs)
 	}
+	if tabs.ActionDisabled2 {
+		t.Fatal("global clear-all is disabled while unread notifications exist")
+	}
 
 	thread := githubItemByID(t, items, githubThreadID+"1")
 	if thread.Label != "Add the GitHub card" ||
 		thread.FeedSource != "vyrx-dev/obar" ||
 		thread.FeedReason != "review requested" ||
+		thread.FeedTypeIcon != theme.GitHubPRGlyph ||
 		!thread.FeedUnread || thread.FeedRead ||
-		thread.Trailing != "2h" || !thread.KeepOpen || thread.Static ||
+		thread.Trailing != "2h" || !thread.KeepOpen || thread.Static || thread.NoHover ||
+		thread.ActionID != githubMarkThreadID+"1" || thread.ActionIcon != githubMarkReadIcon ||
 		thread.Height != theme.GitHubFeedRowHeight || !thread.Feed {
 		t.Fatalf("notification row = %+v", thread)
 	}
 	static := githubItemByID(t, items, githubThreadID+"2")
-	if !static.Static || static.KeepOpen {
-		t.Fatalf("a thread without a URL must be static: %+v", static)
+	if static.Static || static.KeepOpen || static.ActionID != githubMarkThreadID+"2" {
+		t.Fatalf("a thread without a URL must stay a card with a mark-read action: %+v", static)
 	}
 	read := githubItemByID(t, items, githubThreadID+"3")
-	if read.FeedUnread || !read.FeedRead {
+	if read.FeedUnread || !read.FeedRead || read.ActionID != "" {
 		t.Fatalf("read row = %+v", read)
+	}
+
+	if gap := githubItemByID(t, items, "github:top-gap"); !gap.Spacer || gap.Height != 6 || !gap.Pinned {
+		t.Fatalf("top spacer = %+v, want a pinned 6 px spacer", gap)
 	}
 
 	tab, ok := githubTabForID(githubTabActivityID)
@@ -126,7 +142,8 @@ func TestGitHubActivityTabShowsOneEventPerRow(t *testing.T) {
 	view.tab = githubTabActivity
 	_, items := githubMenuItems(view)
 	tabs := githubItemByID(t, items, "github:tabs")
-	if tabs.ActiveTab != githubTabActivity || tabs.ActionID2 != githubMarkReadID {
+	if tabs.ActiveTab != githubTabActivity || tabs.ActionID2 != githubClearActivityID ||
+		tabs.ActionIcon2 != githubMarkReadIcon || tabs.ActionDisabled2 {
 		t.Fatalf("active activity tabs = %+v", tabs)
 	}
 	for _, id := range []string{"github:thread:1", "github:thread:3"} {
@@ -139,8 +156,8 @@ func TestGitHubActivityTabShowsOneEventPerRow(t *testing.T) {
 	alice := githubItemByID(t, items, "github:activity:follower:alice")
 	if !alice.AvatarRow || alice.AvatarInitial != "A" || alice.Label != "@alice" ||
 		alice.AvatarAction != "started following you" || alice.Trailing != "" ||
-		alice.AvatarGlyph != theme.GitHubFollowGlyph ||
-		alice.Height != theme.GitHubFeedRowHeight {
+		alice.AvatarGlyph != theme.GitHubFollowGlyph || alice.NoHover ||
+		alice.Height != theme.GitHubActivityRowHeight {
 		t.Fatalf("follower row = %+v", alice)
 	}
 	dave := githubItemByID(t, items, "github:activity:star:vyrx-dev/tarang:dave")
@@ -148,8 +165,13 @@ func TestGitHubActivityTabShowsOneEventPerRow(t *testing.T) {
 		dave.Label != "@dave" || dave.AvatarGlyph != theme.GitHubStarGlyph {
 		t.Fatalf("star row = %+v", dave)
 	}
-	if !githubHasLabel(items, "42 followers") {
-		t.Fatalf("follower footer missing in %+v", items)
+	if githubHasLabel(items, "42 followers") {
+		t.Fatalf("activity tab still renders the follower total footer: %+v", items)
+	}
+	for _, item := range items {
+		if item.ID == "github:activity:footer-gap" {
+			t.Fatalf("activity tab still renders the footer spacer: %+v", item)
+		}
 	}
 }
 
@@ -157,16 +179,35 @@ func TestGitHubEmptyAndLoadingStates(t *testing.T) {
 	view := githubTestView()
 	view.threads = nil
 	_, items := githubMenuItems(view)
-	if !githubHasLabel(items, "no notifications") {
+	if !githubHasLabel(items, "all caught up") {
 		t.Fatalf("notifications empty = %+v", items)
+	}
+	for _, item := range items {
+		if item.Feed && item.Static && item.Label == "all caught up" {
+			if item.Height != theme.GitHubFeedRowHeight {
+				t.Fatalf("notification empty row height = %d", item.Height)
+			}
+		}
 	}
 
 	view = githubTestView()
 	view.tab = githubTabActivity
 	view.activity = nil
 	_, items = githubMenuItems(view)
-	if !githubHasLabel(items, "no recent activity") {
+	if !githubHasLabel(items, "all caught up") {
 		t.Fatalf("activity empty = %+v", items)
+	}
+	for _, item := range items {
+		if item.AvatarRow && item.Static && item.Label == "all caught up" {
+			if item.Height != theme.GitHubActivityRowHeight {
+				t.Fatalf("activity empty row height = %d", item.Height)
+			}
+		}
+	}
+	tabs := githubItemByID(t, items, "github:tabs")
+	if tabs.ActionID2 != githubClearActivityID || tabs.ActionIcon2 != githubMarkReadIcon ||
+		!tabs.ActionDisabled2 {
+		t.Fatalf("empty Activity clear button = %+v", tabs)
 	}
 
 	loading := githubCardView{enabled: true, available: true, authenticated: true}
@@ -203,7 +244,16 @@ func TestGitHubRateLimitRowKeepsCachedRows(t *testing.T) {
 	view := githubTestView()
 	view.rateLimitedUntil = view.now.Add(2 * time.Minute)
 	_, items := githubMenuItems(view)
-	if !githubHasLabel(items, "rate limited, resets in 2m") {
+	found := false
+	for _, item := range items {
+		if item.Label == "rate limited, resets in 2m" {
+			found = true
+			if !item.Pinned {
+				t.Fatalf("rate-limit row is not pinned: %+v", item)
+			}
+		}
+	}
+	if !found {
 		t.Fatalf("no rate-limit row in %+v", items)
 	}
 	if githubItemByID(t, items, githubThreadID+"1").Label != "Add the GitHub card" {
@@ -242,16 +292,17 @@ func TestGitHubRefreshSpinnerAndMarkReadGating(t *testing.T) {
 	view.threads = nil
 	_, items = githubMenuItems(view)
 	tabs = githubItemByID(t, items, "github:tabs")
-	if tabs.ActionDisabled2 {
-		t.Fatal("global clear-all is disabled with no unread threads")
+	if !tabs.ActionDisabled2 {
+		t.Fatal("global clear-all is enabled with no unread threads")
 	}
 
 	view = githubTestView()
 	view.tab = githubTabActivity
 	_, items = githubMenuItems(view)
 	tabs = githubItemByID(t, items, "github:tabs")
-	if tabs.ActionID2 != githubMarkReadID {
-		t.Fatal("Activity tab lost the global clear-all")
+	if tabs.ActionID2 != githubClearActivityID || tabs.ActionIcon2 != githubMarkReadIcon ||
+		tabs.ActionDisabled2 {
+		t.Fatalf("Activity tab clear button = %+v", tabs)
 	}
 }
 
@@ -348,6 +399,73 @@ func TestGitHubRefreshSchedule(t *testing.T) {
 	}
 }
 
+func TestGitHubPollIntervalFloor(t *testing.T) {
+	tests := map[time.Duration]time.Duration{
+		0:                 githubMinPollInterval,
+		time.Second:       githubMinPollInterval,
+		119 * time.Second: githubMinPollInterval,
+		120 * time.Second: githubMinPollInterval,
+		180 * time.Second: 180 * time.Second,
+		300 * time.Second: 300 * time.Second,
+		10 * time.Minute:  10 * time.Minute,
+	}
+	for interval, want := range tests {
+		if got := githubPollIntervalFloor(interval); got != want {
+			t.Fatalf("githubPollIntervalFloor(%v) = %v, want %v", interval, got, want)
+		}
+	}
+}
+
+func TestGitHubPollIntervalNext(t *testing.T) {
+	tests := []struct {
+		current, advertised, want time.Duration
+	}{
+		{githubMinPollInterval, 0, githubMinPollInterval},
+		{180 * time.Second, 0, 180 * time.Second},
+		{120 * time.Second, 300 * time.Second, 300 * time.Second},
+		{300 * time.Second, 60 * time.Second, githubMinPollInterval},
+		{120 * time.Second, 180 * time.Second, 180 * time.Second},
+	}
+	for _, test := range tests {
+		if got := githubPollIntervalNext(test.current, test.advertised); got != test.want {
+			t.Fatalf("githubPollIntervalNext(%v, %v) = %v, want %v",
+				test.current, test.advertised, got, test.want)
+		}
+	}
+}
+
+func TestGitHubNotificationsDue(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+
+	if !githubNotificationsDue(time.Time{}, time.Time{}, now, githubMinPollInterval) {
+		t.Fatal("the first poll was blocked")
+	}
+	if githubNotificationsDue(now.Add(-119*time.Second), time.Time{}, now, 0) {
+		t.Fatal("a 119 s old attempt bypassed the 120 s floor")
+	}
+	if !githubNotificationsDue(now.Add(-120*time.Second), time.Time{}, now, 0) {
+		t.Fatal("a 120 s old attempt was blocked")
+	}
+	if githubNotificationsDue(time.Time{}, now.Add(-179*time.Second), now, 180*time.Second) {
+		t.Fatal("a 179 s old success ignored the 180 s interval")
+	}
+	if !githubNotificationsDue(time.Time{}, now.Add(-180*time.Second), now, 180*time.Second) {
+		t.Fatal("a 180 s old success was blocked")
+	}
+	if githubNotificationsDue(time.Time{}, now.Add(-299*time.Second), now, 300*time.Second) {
+		t.Fatal("a 299 s old success ignored the 300 s interval")
+	}
+	if !githubNotificationsDue(time.Time{}, now.Add(-300*time.Second), now, 300*time.Second) {
+		t.Fatal("a 300 s old success was blocked")
+	}
+	if githubNotificationsDue(now.Add(-10*time.Second), now.Add(-100*time.Second), now, 120*time.Second) {
+		t.Fatal("a newer attempt did not govern the next poll")
+	}
+	if githubNotificationsDue(now.Add(-100*time.Second), now.Add(-10*time.Second), now, 120*time.Second) {
+		t.Fatal("a newer success did not govern the next poll")
+	}
+}
+
 func TestGitHubFloors(t *testing.T) {
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	if !githubManualDue(time.Time{}, now) {
@@ -384,6 +502,361 @@ func TestGitHubFloors(t *testing.T) {
 	}
 	if githubProfileDue(now, time.Time{}, now) {
 		t.Fatal("a failed profile pass retried immediately")
+	}
+}
+
+func TestGitHubOpenFloorHonorsAdvertisedPollInterval(t *testing.T) {
+	if got := githubOpenFloor(0); got != time.Minute {
+		t.Fatalf("githubOpenFloor(0) = %v, want 60s", got)
+	}
+	if got := githubOpenFloor(30 * time.Second); got != time.Minute {
+		t.Fatalf("githubOpenFloor(30s) = %v, want 60s", got)
+	}
+	if got := githubOpenFloor(120 * time.Second); got != 120*time.Second {
+		t.Fatalf("githubOpenFloor(120s) = %v, want 120s", got)
+	}
+
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	floor := githubOpenFloor(10 * time.Minute)
+	for _, name := range []string{"200", "304"} {
+		t.Run(name, func(t *testing.T) {
+			// Both a 200 and a 304 advance lastSuccess, so reopening 61 s
+			// after either must not bypass the advertised 600 s interval.
+			if githubOpenRefreshDue(now.Add(-61*time.Second), now.Add(-2*time.Minute), now, floor) {
+				t.Fatal("a 61 s old open bypassed the 600 s advertised interval")
+			}
+			if !githubOpenRefreshDue(now.Add(-10*time.Minute), now.Add(-11*time.Minute), now, floor) {
+				t.Fatal("an open past the advertised interval was blocked")
+			}
+		})
+	}
+}
+
+func TestGitHubMergeRateLimit(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	active := now.Add(5 * time.Minute)
+	shorter := now.Add(2 * time.Minute)
+	later := now.Add(10 * time.Minute)
+	expired := now.Add(-time.Minute)
+	tests := []struct {
+		name          string
+		current, next time.Time
+		want          time.Time
+	}{
+		{"zero to active", time.Time{}, active, active},
+		{"active to zero", active, time.Time{}, active},
+		{"active to shorter", active, shorter, active},
+		{"shorter to later", shorter, later, later},
+		{"expired to active", expired, active, active},
+		{"both expired", expired, expired.Add(-time.Minute), time.Time{}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := githubMergeRateLimit(test.current, test.next, now); !got.Equal(test.want) {
+				t.Fatalf("githubMergeRateLimit() = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestGitHubClearRateLimitIfExpired(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	if got := githubClearRateLimitIfExpired(time.Time{}, now); !got.IsZero() {
+		t.Fatalf("zero deadline = %v, want zero", got)
+	}
+	if got := githubClearRateLimitIfExpired(now.Add(-time.Second), now); !got.IsZero() {
+		t.Fatalf("expired deadline = %v, want zero", got)
+	}
+	if got := githubClearRateLimitIfExpired(now, now); !got.IsZero() {
+		t.Fatalf("deadline at now = %v, want zero", got)
+	}
+	active := now.Add(5 * time.Minute)
+	if got := githubClearRateLimitIfExpired(active, now); !got.Equal(active) {
+		t.Fatalf("active deadline = %v, want %v", got, active)
+	}
+}
+
+func TestGitHubActivitySnapshotPreservesMissingSections(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	oldStar := githubActivity{ID: "star:vyrx-dev/obar:old", Kind: githubActivityStar,
+		Login: "old", Repo: "vyrx-dev/obar", SeenAt: now.Add(-time.Hour),
+		URL: "https://github.com/old"}
+	oldPR := githubActivity{ID: "pr:vyrx-dev/obar#1", Kind: githubActivityPR,
+		Login: "alice", Repo: "vyrx-dev/obar", Number: 1,
+		SeenAt: now.Add(-2 * time.Hour), URL: "https://github.com/vyrx-dev/obar/pull/1"}
+	card := githubCard{
+		followers:        github.Followers{Total: 40, Logins: []string{"old"}},
+		followersOK:      true,
+		stars:            []github.Star{{Repo: "vyrx-dev/obar", Total: 5}},
+		starsOK:          true,
+		workItems:        []github.WorkItem{{Kind: "PullRequest", Repo: "vyrx-dev/obar", Number: 1}},
+		activity:         []githubActivity{oldStar, oldPR},
+		activityBaseline: true,
+	}
+	partial := github.Failure{Kind: github.KindOther}
+	snapshot := github.ActivitySnapshot{
+		Login:        "vyrx-dev",
+		Followers:    github.Followers{Total: 43, Logins: []string{"new"}},
+		HasFollowers: true,
+		PartialErr:   partial,
+	}
+	applyGitHubActivitySnapshot(&card, snapshot, now)
+
+	if card.followers.Total != 43 || len(card.followers.Logins) != 1 ||
+		card.followers.Logins[0] != "new" {
+		t.Fatalf("followers = %+v, want the returned section", card.followers)
+	}
+	if card.starsOK != true || len(card.stars) != 1 || card.stars[0].Total != 5 {
+		t.Fatalf("missing stars wiped the cache: %+v", card.stars)
+	}
+	if len(card.workItems) != 1 || card.workItems[0].Number != 1 {
+		t.Fatalf("missing work items wiped the cache: %+v", card.workItems)
+	}
+	if card.activityErr != partial {
+		t.Fatalf("activityErr = %v, want the partial error", card.activityErr)
+	}
+	foundStar, foundPR := false, false
+	for _, event := range card.activity {
+		if event.ID == oldStar.ID {
+			foundStar = true
+		}
+		if event.ID == oldPR.ID {
+			foundPR = true
+		}
+	}
+	if !foundStar || !foundPR {
+		t.Fatalf("partial snapshot wiped feed history: %+v", card.activity)
+	}
+
+	empty := githubCard{}
+	if events := applyGitHubActivitySnapshot(&empty, github.ActivitySnapshot{}, now); len(events) != 0 {
+		t.Fatalf("invalid snapshot returned events: %+v", events)
+	}
+	if empty.activityBaseline {
+		t.Fatal("invalid snapshot seeded the activity baseline")
+	}
+}
+
+func githubTestWorkItem(number int, updated time.Time) github.WorkItem {
+	return github.WorkItem{
+		Kind: "PullRequest", Repo: "vyrx-dev/obar", Number: number,
+		Title: fmt.Sprintf("PR %d", number), State: "OPEN", Author: "alice",
+		UpdatedAt: updated,
+		URL:       fmt.Sprintf("https://github.com/vyrx-dev/obar/pull/%d", number),
+	}
+}
+
+func TestGitHubActivityUpdateCacheOutlivesVisibleRows(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	card := githubCard{}
+	applyGitHubActivitySnapshot(&card, github.ActivitySnapshot{
+		Login: "vyrx-dev", HasWorkItems: true,
+		WorkItems: []github.WorkItem{githubTestWorkItem(1, now.Add(-100*time.Hour))},
+	}, now)
+
+	items := []github.WorkItem{githubTestWorkItem(1, now.Add(-100*time.Hour))}
+	for number := 2; number <= 14; number++ {
+		items = append(items, githubTestWorkItem(number, now.Add(-time.Duration(number)*time.Hour)))
+	}
+	applyGitHubActivitySnapshot(&card, github.ActivitySnapshot{
+		Login: "vyrx-dev", HasWorkItems: true, WorkItems: items,
+	}, now)
+
+	pr1ID := "pr:vyrx-dev/obar#1"
+	for _, event := range card.activity {
+		if event.ID == pr1ID {
+			t.Fatalf("PR 1 stayed in the 12-row feed: %+v", card.activity)
+		}
+	}
+
+	updated := []github.WorkItem{githubTestWorkItem(1, now.Add(-time.Minute))}
+	for number := 2; number <= 14; number++ {
+		updated = append(updated, githubTestWorkItem(number, now.Add(-time.Duration(number)*time.Hour)))
+	}
+	newEvents := applyGitHubActivitySnapshot(&card, github.ActivitySnapshot{
+		Login: "vyrx-dev", HasWorkItems: true, WorkItems: updated,
+	}, now)
+	found := false
+	for _, event := range newEvents {
+		if event.ID == pr1ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("scrolled-off PR update was not toasted: %+v", newEvents)
+	}
+	if len(card.activity) == 0 || card.activity[0].ID != pr1ID {
+		t.Fatalf("updated PR not first in the feed: %+v", card.activity)
+	}
+}
+
+func TestGitHubActivityUpdateCacheIsBounded(t *testing.T) {
+	card := githubCard{}
+	base := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	total := githubActivityUpdateLimit + 10
+	for index := 0; index < total; index++ {
+		githubRememberActivityUpdate(&card, fmt.Sprintf("pr:%d", index),
+			base.Add(time.Duration(index)*time.Second))
+	}
+	if len(card.activityUpdated) != githubActivityUpdateLimit {
+		t.Fatalf("cache = %d entries, want %d", len(card.activityUpdated), githubActivityUpdateLimit)
+	}
+	if _, found := card.activityUpdated["pr:0"]; found {
+		t.Fatal("oldest entry was not pruned")
+	}
+	if _, found := card.activityUpdated[fmt.Sprintf("pr:%d", total-1)]; !found {
+		t.Fatal("newest entry was pruned")
+	}
+}
+
+func TestGitHubApplyActivityClearedHidesAndRestores(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	pr := githubActivity{ID: "pr:vyrx-dev/obar#1", Kind: githubActivityPR,
+		Login: "alice", Repo: "vyrx-dev/obar", Number: 1, Title: "Fix",
+		State: "OPEN", SeenAt: now.Add(-2 * time.Hour),
+		URL: "https://github.com/vyrx-dev/obar/pull/1"}
+	star := githubActivity{ID: "star:vyrx-dev/obar:dave", Kind: githubActivityStar,
+		Login: "dave", Repo: "vyrx-dev/obar", SeenAt: now.Add(-3 * time.Hour),
+		URL: "https://github.com/dave"}
+	follower := githubActivity{ID: "follower:alice", Kind: githubActivityFollower,
+		Login: "alice", URL: "https://github.com/alice"}
+	card := githubCard{
+		activity:         []githubActivity{pr, star, follower},
+		activityBaseline: true,
+	}
+	if !applyGitHubActivityCleared(&card, now) {
+		t.Fatal("clear returned false with visible activity")
+	}
+	if card.activity != nil {
+		t.Fatalf("clear kept visible rows: %+v", card.activity)
+	}
+	if len(card.activityDismissed) != 3 ||
+		!card.activityDismissed[pr.ID].Equal(pr.SeenAt) ||
+		!card.activityDismissed[star.ID].Equal(star.SeenAt) ||
+		!card.activityDismissed[follower.ID].Equal(now) {
+		t.Fatalf("dismissed = %+v", card.activityDismissed)
+	}
+	for _, event := range []githubActivity{pr, star, follower} {
+		if !card.activitySeen[event.ID] {
+			t.Fatalf("%s missing from activitySeen", event.ID)
+		}
+		if _, found := card.activityUpdated[event.ID]; !found {
+			t.Fatalf("%s missing from activityUpdated", event.ID)
+		}
+	}
+	if applyGitHubActivityCleared(&card, now) {
+		t.Fatal("clear returned true with no visible activity")
+	}
+
+	identical := github.ActivitySnapshot{
+		Login:        "vyrx-dev",
+		HasFollowers: true,
+		Followers:    github.Followers{Total: 1, Logins: []string{"alice"}},
+		HasStars:     true,
+		Stars: []github.Star{{Repo: "vyrx-dev/obar", Total: 1,
+			Recent: []github.StarEvent{{Login: "dave", StarredAt: star.SeenAt}}}},
+		HasWorkItems: true,
+		WorkItems:    []github.WorkItem{githubTestWorkItem(1, pr.SeenAt)},
+	}
+	if newEvents := applyGitHubActivitySnapshot(&card, identical, now); len(newEvents) != 0 {
+		t.Fatalf("cleared items toasted again: %+v", newEvents)
+	}
+	if len(card.activity) != 0 {
+		t.Fatalf("cleared items reappeared: %+v", card.activity)
+	}
+
+	fresh := github.ActivitySnapshot{
+		Login:        "vyrx-dev",
+		HasFollowers: true,
+		Followers:    github.Followers{Total: 2, Logins: []string{"bob", "alice"}},
+		HasStars:     true,
+		Stars: []github.Star{{Repo: "vyrx-dev/obar", Total: 2,
+			Recent: []github.StarEvent{
+				{Login: "erin", StarredAt: now.Add(-10 * time.Minute)},
+				{Login: "dave", StarredAt: star.SeenAt},
+			}}},
+		HasWorkItems: true,
+		WorkItems: []github.WorkItem{
+			githubTestWorkItem(1, pr.SeenAt),
+			githubTestWorkItem(2, now.Add(-5*time.Minute)),
+		},
+	}
+	newEvents := applyGitHubActivitySnapshot(&card, fresh, now)
+	gotNew := make(map[string]bool, len(newEvents))
+	for _, event := range newEvents {
+		gotNew[event.ID] = true
+	}
+	if len(gotNew) != 3 || !gotNew["follower:bob"] ||
+		!gotNew["star:vyrx-dev/obar:erin"] || !gotNew["pr:vyrx-dev/obar#2"] {
+		t.Fatalf("new after clear = %+v, want follower/star/PR only", newEvents)
+	}
+	for _, event := range card.activity {
+		switch event.ID {
+		case pr.ID, star.ID, follower.ID:
+			t.Fatalf("cleared item %s reappeared: %+v", event.ID, card.activity)
+		}
+	}
+
+	updated := github.ActivitySnapshot{
+		Login:        "vyrx-dev",
+		HasFollowers: true,
+		Followers:    fresh.Followers,
+		HasStars:     true,
+		Stars: []github.Star{{Repo: "vyrx-dev/obar", Total: 2,
+			Recent: []github.StarEvent{
+				{Login: "dave", StarredAt: now},
+				{Login: "erin", StarredAt: now.Add(-10 * time.Minute)},
+			}}},
+		HasWorkItems: true,
+		WorkItems: []github.WorkItem{
+			githubTestWorkItem(1, now.Add(-time.Minute)),
+			githubTestWorkItem(2, now.Add(-5*time.Minute)),
+		},
+	}
+	newEvents = applyGitHubActivitySnapshot(&card, updated, now)
+	foundPR := false
+	for _, event := range newEvents {
+		if event.ID == pr.ID {
+			foundPR = true
+			if !event.SeenAt.Equal(now.Add(-time.Minute)) {
+				t.Fatalf("updated PR kept the old time: %+v", event)
+			}
+		}
+	}
+	if !foundPR {
+		t.Fatalf("updated cleared PR did not return: %+v", newEvents)
+	}
+	if _, dismissed := card.activityDismissed[pr.ID]; dismissed {
+		t.Fatal("updated PR kept its stale dismissal")
+	}
+	for _, event := range card.activity {
+		if event.ID == star.ID {
+			t.Fatalf("dismissed star returned without being a PR/issue update: %+v", card.activity)
+		}
+	}
+}
+
+func TestGitHubActivityDismissalsAreBounded(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	card := githubCard{activityDismissed: make(map[string]time.Time)}
+	for index := 0; index < githubActivityDismissLimit; index++ {
+		card.activityDismissed[fmt.Sprintf("old:%d", index)] =
+			now.Add(-time.Duration(index+1) * time.Minute)
+	}
+	card.activity = []githubActivity{{ID: "follower:new", Kind: githubActivityFollower,
+		Login: "new", URL: "https://github.com/new"}}
+	if !applyGitHubActivityCleared(&card, now) {
+		t.Fatal("clear returned false")
+	}
+	if len(card.activityDismissed) != githubActivityDismissLimit {
+		t.Fatalf("dismissed cache = %d, want %d",
+			len(card.activityDismissed), githubActivityDismissLimit)
+	}
+	if _, found := card.activityDismissed[fmt.Sprintf("old:%d", githubActivityDismissLimit-1)]; found {
+		t.Fatal("oldest dismissal was not pruned")
+	}
+	if _, found := card.activityDismissed["follower:new"]; !found {
+		t.Fatal("new dismissal was pruned")
 	}
 }
 
@@ -425,12 +898,16 @@ func TestGitHubFollowerTotalSurvivesPartialFailure(t *testing.T) {
 	}
 }
 
-func TestGitHubMarkReadClearsTheRows(t *testing.T) {
+func TestGitHubMarkReadClearsOnlyTheRows(t *testing.T) {
 	card := githubTestCard()
+	card.activity = []githubActivity{{ID: "follower:alice", Kind: githubActivityFollower, Login: "alice"}}
 	applyGitHubMarkedRead(&card)
 	if len(card.threads) != 0 || !card.threadsOK || card.markReadErr != nil ||
-		len(card.activity) != 0 || !card.activityBaseline {
+		card.etag != "" || card.lastModified != "" {
 		t.Fatalf("card after mark read = %+v", card)
+	}
+	if len(card.activity) != 1 || card.activity[0].ID != "follower:alice" {
+		t.Fatalf("mark read wiped the activity feed: %+v", card.activity)
 	}
 	if count, ok := githubBarLabel(card); count != 0 || !ok {
 		t.Fatalf("label after mark read = %d/%v", count, ok)
@@ -527,6 +1004,204 @@ func TestGitHubReadGate(t *testing.T) {
 	}
 }
 
+func TestGitHubActivitySnapshotChronologicalDedupeAndCaps(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	snapshot := github.ActivitySnapshot{
+		Login: "vyrx-dev",
+		Followers: github.Followers{
+			Total: 42, Logins: []string{"f1", "f2", "f3", "f4"},
+		},
+		Stars: []github.Star{{Repo: "vyrx-dev/obar", Recent: []github.StarEvent{
+			{Login: "star-old", StarredAt: now.Add(-5 * time.Hour)},
+			{Login: "star-mid", StarredAt: now.Add(-time.Hour)},
+		}}},
+		WorkItems: []github.WorkItem{
+			{Kind: "PullRequest", Repo: "vyrx-dev/obar", Number: 81, Title: "Fix pagination",
+				State: "OPEN", Author: "alice", UpdatedAt: now.Add(-10 * time.Minute),
+				URL: "https://github.com/vyrx-dev/obar/pull/81"},
+			{Kind: "Issue", Repo: "vyrx-dev/obar", Number: 40, Title: "Crash on startup",
+				State: "OPEN", Author: "bob", UpdatedAt: now.Add(-2 * time.Hour),
+				URL: "https://github.com/vyrx-dev/obar/issues/40"},
+		},
+	}
+
+	card := githubCard{}
+	if newEvents := applyGitHubActivitySnapshot(&card, snapshot, now); len(newEvents) != 0 {
+		t.Fatalf("silent baseline returned events: %+v", newEvents)
+	}
+	wantIDs := []string{
+		"pr:vyrx-dev/obar#81",
+		"star:vyrx-dev/obar:star-mid",
+		"issue:vyrx-dev/obar#40",
+		"star:vyrx-dev/obar:star-old",
+		"follower:f1", "follower:f2", "follower:f3",
+	}
+	if len(card.activity) != len(wantIDs) {
+		t.Fatalf("feed = %+v, want %d rows", card.activity, len(wantIDs))
+	}
+	for index, want := range wantIDs {
+		if card.activity[index].ID != want {
+			t.Fatalf("feed[%d] = %q, want %q in %+v", index, card.activity[index].ID, want, card.activity)
+		}
+	}
+	if len(card.workItems) != 2 || card.followers.Total != 42 || !card.followersOK {
+		t.Fatalf("snapshot state = %+v", card)
+	}
+
+	later := now.Add(30 * time.Minute)
+	updated := github.ActivitySnapshot{
+		Login: "vyrx-dev",
+		Followers: github.Followers{
+			Total: 43, Logins: []string{"f0", "f1", "f2", "f3"},
+		},
+		Stars: []github.Star{{Repo: "vyrx-dev/obar", Recent: []github.StarEvent{
+			{Login: "star-new", StarredAt: later.Add(-2 * time.Minute)},
+			{Login: "star-mid", StarredAt: now.Add(-time.Hour)},
+			{Login: "star-old", StarredAt: now.Add(-5 * time.Hour)},
+		}}},
+		WorkItems: []github.WorkItem{
+			{Kind: "PullRequest", Repo: "vyrx-dev/obar", Number: 81, Title: "Fix pagination",
+				State: "OPEN", Author: "alice", UpdatedAt: later.Add(-5 * time.Minute),
+				URL: "https://github.com/vyrx-dev/obar/pull/81"},
+			{Kind: "Issue", Repo: "vyrx-dev/obar", Number: 40, Title: "Crash on startup",
+				State: "OPEN", Author: "bob", UpdatedAt: now.Add(-2 * time.Hour),
+				URL: "https://github.com/vyrx-dev/obar/issues/40"},
+			{Kind: "PullRequest", Repo: "vyrx-dev/obar", Number: 82, Title: "Self WIP",
+				State: "OPEN", Author: "vyrx-dev", UpdatedAt: later.Add(-time.Minute),
+				URL: "https://github.com/vyrx-dev/obar/pull/82"},
+		},
+	}
+	newEvents := applyGitHubActivitySnapshot(&card, updated, later)
+	gotNew := make(map[string]bool, len(newEvents))
+	for _, event := range newEvents {
+		gotNew[event.ID] = true
+	}
+	if len(gotNew) != 3 || !gotNew["follower:f0"] ||
+		!gotNew["star:vyrx-dev/obar:star-new"] ||
+		!gotNew["pr:vyrx-dev/obar#81"] {
+		t.Fatalf("new events = %+v, want carol/star/PR update only", newEvents)
+	}
+	if gotNew["pr:vyrx-dev/obar#82"] {
+		t.Fatal("a self-authored PR produced a toast")
+	}
+	if gotNew["issue:vyrx-dev/obar#40"] {
+		t.Fatal("an unchanged issue produced a toast")
+	}
+
+	if len(card.activity) < 3 || card.activity[0].ID != "pr:vyrx-dev/obar#82" ||
+		card.activity[1].ID != "star:vyrx-dev/obar:star-new" ||
+		card.activity[2].ID != "pr:vyrx-dev/obar#81" {
+		t.Fatalf("feed order = %+v", card.activity)
+	}
+	pr81 := 0
+	lastTimestamped := -1
+	for index, event := range card.activity {
+		if event.ID == "pr:vyrx-dev/obar#81" {
+			pr81++
+			if !event.SeenAt.Equal(later.Add(-5 * time.Minute)) {
+				t.Fatalf("deduped PR kept the old time: %+v", event)
+			}
+		}
+		if event.Kind != githubActivityFollower {
+			lastTimestamped = index
+		}
+	}
+	if pr81 != 1 {
+		t.Fatalf("PR 81 appeared %d times in %+v", pr81, card.activity)
+	}
+	for index, event := range card.activity {
+		if event.Kind == githubActivityFollower && index < lastTimestamped {
+			t.Fatalf("follower row %q buried above timestamped activity", event.ID)
+		}
+	}
+	if card.followers.Total != 43 || len(card.workItems) != 3 {
+		t.Fatalf("updated state = %+v", card)
+	}
+}
+
+func TestGitHubActivityFeedCapsTimestampedAndFollowerRows(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	events := make([]githubActivity, 0, 20)
+	for index := 0; index < 15; index++ {
+		events = append(events, githubActivity{
+			ID:     fmt.Sprintf("pr:%d", index),
+			Kind:   githubActivityPR,
+			SeenAt: now.Add(-time.Duration(index) * time.Minute),
+		})
+	}
+	for index := 0; index < 5; index++ {
+		events = append(events, githubActivity{
+			ID:   fmt.Sprintf("follower:%d", index),
+			Kind: githubActivityFollower,
+		})
+	}
+	feed := buildActivityFeed(events)
+	if len(feed) != githubActivityEventLimit+githubFollowerLimit {
+		t.Fatalf("feed = %d rows, want %d + %d",
+			len(feed), githubActivityEventLimit, githubFollowerLimit)
+	}
+	for index := 0; index < githubActivityEventLimit; index++ {
+		if feed[index].Kind != githubActivityPR ||
+			!feed[index].SeenAt.After(feed[index+1].SeenAt) {
+			t.Fatalf("timestamped rows not newest-first at %d: %+v", index, feed[index:index+2])
+		}
+	}
+	for index := githubActivityEventLimit; index < len(feed); index++ {
+		if feed[index].Kind != githubActivityFollower {
+			t.Fatalf("follower rows not last: %+v", feed)
+		}
+	}
+}
+
+func TestGitHubActivityPRAndIssueRows(t *testing.T) {
+	view := githubTestView()
+	view.tab = githubTabActivity
+	view.activity = []githubActivity{
+		{ID: "pr:vyrx-dev/obar#81", Kind: githubActivityPR, Login: "alice",
+			Repo: "vyrx-dev/obar", Number: 81, Title: "Fix pagination", State: "OPEN",
+			SeenAt: view.now.Add(-5 * time.Minute),
+			URL:    "https://github.com/vyrx-dev/obar/pull/81"},
+		{ID: "issue:vyrx-dev/obar#40", Kind: githubActivityIssue, Login: "bob",
+			Repo: "vyrx-dev/obar", Number: 40, Title: "Crash on startup", State: "OPEN",
+			SeenAt: view.now.Add(-2 * time.Hour),
+			URL:    "https://github.com/vyrx-dev/obar/issues/40"},
+		{ID: "pr:vyrx-dev/obar#82", Kind: githubActivityPR, Login: "carol",
+			Repo: "vyrx-dev/obar", Number: 82, Title: "WIP", State: "OPEN", IsDraft: true,
+			SeenAt: view.now.Add(-time.Hour),
+			URL:    "https://github.com/vyrx-dev/obar/pull/82"},
+		{ID: "pr:vyrx-dev/obar#77", Kind: githubActivityPR, Login: "dave",
+			Repo: "vyrx-dev/obar", Number: 77, Title: "Ship it", State: "MERGED",
+			SeenAt: view.now.Add(-25 * time.Hour),
+			URL:    "https://github.com/vyrx-dev/obar/pull/77"},
+	}
+	_, items := githubMenuItems(view)
+
+	pr := githubItemByID(t, items, "github:activity:pr:vyrx-dev/obar#81")
+	if !pr.AvatarRow || pr.AvatarGlyph != theme.GitHubPRGlyph ||
+		pr.AvatarInitial != "A" || pr.Label != "vyrx-dev/obar#81" ||
+		pr.AvatarAction != "open PR · Fix pagination" || pr.Trailing != "5m" ||
+		!pr.KeepOpen || pr.Height != theme.GitHubActivityRowHeight {
+		t.Fatalf("PR row = %+v", pr)
+	}
+	issue := githubItemByID(t, items, "github:activity:issue:vyrx-dev/obar#40")
+	if issue.AvatarGlyph != theme.GitHubIssueGlyph ||
+		issue.AvatarAction != "open issue · Crash on startup" || issue.Trailing != "2h" {
+		t.Fatalf("issue row = %+v", issue)
+	}
+	draft := githubItemByID(t, items, "github:activity:pr:vyrx-dev/obar#82")
+	if draft.AvatarAction != "draft PR · WIP" {
+		t.Fatalf("draft row = %+v", draft)
+	}
+	merged := githubItemByID(t, items, "github:activity:pr:vyrx-dev/obar#77")
+	if merged.AvatarAction != "merged PR · Ship it" || merged.Trailing != "1d" {
+		t.Fatalf("merged row = %+v", merged)
+	}
+	if got, ok := githubActivityURL(view.activity, pr.ID); !ok ||
+		got != "https://github.com/vyrx-dev/obar/pull/81" {
+		t.Fatalf("PR URL = %q/%v", got, ok)
+	}
+}
+
 func TestGitHubActivityBaselineAndNewEvents(t *testing.T) {
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	card := githubCard{}
@@ -538,12 +1213,13 @@ func TestGitHubActivityBaselineAndNewEvents(t *testing.T) {
 	if len(baseline) != 0 || !card.activityBaseline || len(card.activity) != 3 {
 		t.Fatalf("baseline = %v, card = %+v", baseline, card)
 	}
-	if card.activity[0].Login != "alice" || card.activity[1].Login != "bob" {
-		t.Fatalf("follower order = %+v", card.activity)
+	// Timestamped stars come first; followers carry no GitHub time.
+	if card.activity[0].Login != "dave" || card.activity[0].Repo != "vyrx-dev/obar" ||
+		card.activity[0].URL != "https://github.com/dave" {
+		t.Fatalf("star order = %+v", card.activity)
 	}
-	if card.activity[2].Login != "dave" || card.activity[2].Repo != "vyrx-dev/obar" ||
-		card.activity[2].URL != "https://github.com/dave" {
-		t.Fatalf("activity = %+v", card.activity)
+	if card.activity[1].Login != "alice" || card.activity[2].Login != "bob" {
+		t.Fatalf("follower order = %+v", card.activity)
 	}
 	for _, login := range []string{"alice", "bob"} {
 		if !card.activitySeen["follower:"+login] {
@@ -558,14 +1234,14 @@ func TestGitHubActivityBaselineAndNewEvents(t *testing.T) {
 			{Login: "erin", StarredAt: later.Add(-30 * time.Minute)},
 			{Login: "dave", StarredAt: now.Add(-time.Hour)},
 		}}}, later)
-	if len(newEvents) != 2 || newEvents[0].Login != "carol" || newEvents[1].Login != "erin" {
+	if len(newEvents) != 2 || newEvents[1].Login != "carol" || newEvents[0].Login != "erin" {
 		t.Fatalf("new events = %+v", newEvents)
 	}
-	if !newEvents[0].SeenAt.IsZero() {
-		t.Fatalf("a follower row invented a follow time: %v", newEvents[0].SeenAt)
+	if !newEvents[1].SeenAt.IsZero() {
+		t.Fatalf("a follower row invented a follow time: %v", newEvents[1].SeenAt)
 	}
-	if !newEvents[1].SeenAt.Equal(later.Add(-30 * time.Minute)) {
-		t.Fatalf("star time = %v, want the starred_at value", newEvents[1].SeenAt)
+	if !newEvents[0].SeenAt.Equal(later.Add(-30 * time.Minute)) {
+		t.Fatalf("star time = %v, want the starred_at value", newEvents[0].SeenAt)
 	}
 	again := applyGitHubActivity(&card,
 		github.Followers{Total: 3, Logins: []string{"carol", "alice", "bob"}},
@@ -588,6 +1264,22 @@ func TestGitHubToastContent(t *testing.T) {
 	title, body, page = githubToastContent(star)
 	if title != "New star" || body != "@dave starred vyrx-dev/obar" || page != "https://github.com/dave" {
 		t.Fatalf("star toast = %q/%q/%q", title, body, page)
+	}
+	pr := githubActivity{Kind: githubActivityPR, Repo: "vyrx-dev/obar", Number: 81,
+		Title: "Fix pagination", State: "MERGED",
+		URL: "https://github.com/vyrx-dev/obar/pull/81"}
+	title, body, page = githubToastContent(pr)
+	if title != "Pull request merged" || body != "vyrx-dev/obar#81 · Fix pagination" ||
+		page != "https://github.com/vyrx-dev/obar/pull/81" {
+		t.Fatalf("PR toast = %q/%q/%q", title, body, page)
+	}
+	issue := githubActivity{Kind: githubActivityIssue, Repo: "vyrx-dev/obar", Number: 40,
+		Title: "Crash on startup", State: "OPEN",
+		URL: "https://github.com/vyrx-dev/obar/issues/40"}
+	title, body, page = githubToastContent(issue)
+	if title != "Issue update" || body != "vyrx-dev/obar#40 · Crash on startup" ||
+		page != "https://github.com/vyrx-dev/obar/issues/40" {
+		t.Fatalf("issue toast = %q/%q/%q", title, body, page)
 	}
 	if initial := githubInitial("dave"); initial != "D" {
 		t.Fatalf("initial = %q", initial)
@@ -625,7 +1317,7 @@ func TestGitHubMarkReadShowsTheEmptyState(t *testing.T) {
 	applyGitHubMarkedRead(&card)
 	view := card.view(time.Now(), true, true, true)
 	_, items := githubMenuItems(view)
-	if !githubHasLabel(items, "no notifications") {
+	if !githubHasLabel(items, "all caught up") {
 		t.Fatalf("post-tick card = %+v", items)
 	}
 	if count, _ := githubBarLabel(card); count != 0 {
@@ -644,15 +1336,15 @@ func TestGitHubActivityFeedKeepsThreeFollowersAndNewestStars(t *testing.T) {
 	}}}
 	applyGitHubActivity(&card, github.Followers{Total: 5, Logins: []string{"f1", "f2", "f3", "f4", "f5"}}, stars, now)
 	if len(card.activity) != 7 {
-		t.Fatalf("feed = %d rows, want 3 followers + 4 stars", len(card.activity))
+		t.Fatalf("feed = %d rows, want 4 stars + 3 followers", len(card.activity))
 	}
-	if card.activity[0].Login != "f1" || card.activity[2].Login != "f3" ||
-		card.activity[3].Login != "s1" || card.activity[6].Login != "s4" {
+	if card.activity[0].Login != "s1" || card.activity[3].Login != "s4" ||
+		card.activity[4].Login != "f1" || card.activity[6].Login != "f3" {
 		t.Fatalf("feed order = %+v", card.activity)
 	}
 }
 
-func TestGitHubClearAllResetsTheActivityBaseline(t *testing.T) {
+func TestGitHubClearAllPreservesTheActivityFeed(t *testing.T) {
 	card := githubCard{}
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	followers := github.Followers{Total: 2, Logins: []string{"alice", "bob"}}
@@ -665,8 +1357,8 @@ func TestGitHubClearAllResetsTheActivityBaseline(t *testing.T) {
 		t.Fatalf("baseline = %+v", card.activity)
 	}
 	applyGitHubMarkedRead(&card)
-	if len(card.activity) != 0 || !card.activityBaseline {
-		t.Fatalf("cleared card = %+v", card)
+	if len(card.activity) != 3 || !card.activityBaseline {
+		t.Fatalf("mark read wiped the activity feed: %+v", card)
 	}
 
 	newEvents := applyGitHubActivity(&card,
@@ -675,7 +1367,8 @@ func TestGitHubClearAllResetsTheActivityBaseline(t *testing.T) {
 	if len(newEvents) != 1 || newEvents[0].Login != "carol" {
 		t.Fatalf("new after clear = %+v", newEvents)
 	}
-	if len(card.activity) != 1 || card.activity[0].Login != "carol" {
+	if len(card.activity) != 4 || card.activity[0].Login != "dave" ||
+		card.activity[1].Login != "carol" || card.activity[3].Login != "bob" {
 		t.Fatalf("feed after clear = %+v", card.activity)
 	}
 }
@@ -698,12 +1391,12 @@ func TestGitHubActivityDropsOldPageOneStar(t *testing.T) {
 		}},
 	}
 	applyGitHubActivity(&card, github.Followers{Total: 160, Logins: []string{"Atnatewoss", "devilcheng", "k3rn3lbr3ach3r"}}, stars, now)
-	if len(card.activity) != 9 {
-		t.Fatalf("feed = %d rows, want 3 followers + six stars", len(card.activity))
+	if len(card.activity) != 11 {
+		t.Fatalf("feed = %d rows, want 3 followers + eight timestamped stars", len(card.activity))
 	}
-	for _, event := range card.activity {
-		if event.Login == "Wilnux" {
-			t.Fatalf("old REST page-1 star leaked into the feed: %+v", card.activity)
+	for index, event := range card.activity {
+		if event.Login == "Wilnux" && index != 7 {
+			t.Fatalf("old star was not sorted last among the timestamped rows: %+v", card.activity)
 		}
 		if event.Kind == githubActivityStar && event.URL != "https://github.com/"+event.Login {
 			t.Fatalf("star URL = %q, want the actor profile", event.URL)
@@ -724,17 +1417,132 @@ func TestGitHubToastUsesActorProfileAndExpires(t *testing.T) {
 	}
 }
 
-func TestGitHubActivityRowsHaveNoSectionHeadings(t *testing.T) {
-	view := githubTestView()
-	view.tab = githubTabActivity
-	_, items := githubMenuItems(view)
-	for _, item := range items {
-		if item.Section {
-			t.Fatalf("activity tab has a section heading: %+v", item)
+func githubItemIndex(t *testing.T, items []menu.Item, id string) int {
+	t.Helper()
+	for index, item := range items {
+		if item.ID == id {
+			return index
 		}
 	}
-	if githubItemByID(t, items, "github:activity:star:vyrx-dev/tarang:dave").AvatarGlyph != theme.GitHubStarGlyph {
-		t.Fatal("star row lost its glyph")
+	t.Fatalf("no item with id %q in %+v", id, items)
+	return -1
+}
+
+func githubSectionIndex(t *testing.T, items []menu.Item, label string) int {
+	t.Helper()
+	for index, item := range items {
+		if item.Section && item.Label == label {
+			return index
+		}
+	}
+	t.Fatalf("no section %q in %+v", label, items)
+	return -1
+}
+
+func TestGitHubActivityGroupsPullRequestsBeforeStars(t *testing.T) {
+	view := githubTestView()
+	view.tab = githubTabActivity
+	view.activity = []githubActivity{
+		{ID: "follower:alice", Kind: githubActivityFollower, Login: "alice",
+			URL: "https://github.com/alice"},
+		{ID: "star:old", Kind: githubActivityStar, Login: "old",
+			Repo: "vyrx-dev/obar", URL: "https://github.com/old",
+			SeenAt: view.now.Add(-3 * time.Hour)},
+		{ID: "issue:1", Kind: githubActivityIssue, Login: "bob",
+			Repo: "vyrx-dev/obar", Number: 40, Title: "Crash", State: "OPEN",
+			URL:    "https://github.com/vyrx-dev/obar/issues/40",
+			SeenAt: view.now.Add(-2 * time.Hour)},
+		{ID: "star:new", Kind: githubActivityStar, Login: "new",
+			Repo: "vyrx-dev/obar", URL: "https://github.com/new",
+			SeenAt: view.now.Add(-time.Hour)},
+		{ID: "pr:1", Kind: githubActivityPR, Login: "carol",
+			Repo: "vyrx-dev/obar", Number: 81, Title: "Fix", State: "OPEN",
+			URL:    "https://github.com/vyrx-dev/obar/pull/81",
+			SeenAt: view.now.Add(-30 * time.Minute)},
+	}
+	_, items := githubMenuItems(view)
+
+	work := githubSectionIndex(t, items, "pull requests & issues")
+	social := githubSectionIndex(t, items, "stars & followers")
+	workSection, socialSection := items[work], items[social]
+	if !workSection.Static || workSection.Height != 22 || workSection.Pinned ||
+		!socialSection.Static || socialSection.Height != 22 || socialSection.Pinned {
+		t.Fatalf("section styling = work %+v social %+v", workSection, socialSection)
+	}
+	if work >= social {
+		t.Fatalf("work group %d should precede social group %d", work, social)
+	}
+
+	pr := githubItemIndex(t, items, "github:activity:pr:1")
+	issue := githubItemIndex(t, items, "github:activity:issue:1")
+	starNew := githubItemIndex(t, items, "github:activity:star:new")
+	starOld := githubItemIndex(t, items, "github:activity:star:old")
+	follower := githubItemIndex(t, items, "github:activity:follower:alice")
+	if !(work < pr && pr < issue && issue < social) {
+		t.Fatalf("work order = section %d pr %d issue %d social %d", work, pr, issue, social)
+	}
+	if !(social < starNew && starNew < starOld && starOld < follower) {
+		t.Fatalf("social order = section %d new %d old %d follower %d",
+			social, starNew, starOld, follower)
+	}
+	if githubItemIndex(t, items, "github:activity:group-gap") != social-1 {
+		t.Fatal("missing 6 px spacer between the two groups")
+	}
+	if gap := githubItemByID(t, items, "github:activity:group-gap"); !gap.Spacer || gap.Height != 6 {
+		t.Fatalf("group spacer = %+v", gap)
+	}
+	for _, item := range items {
+		if item.Section && item.Pinned {
+			t.Fatalf("a section header pinned itself: %+v", item)
+		}
+	}
+}
+
+func TestGitHubActivityGroupsOmitEmptySections(t *testing.T) {
+	tests := []struct {
+		name         string
+		activity     []githubActivity
+		wantWork     bool
+		wantSocial   bool
+		wantGroupGap bool
+	}{
+		{
+			name: "work only",
+			activity: []githubActivity{{ID: "pr:1", Kind: githubActivityPR,
+				SeenAt: time.Date(2026, 12, 5, 11, 0, 0, 0, time.UTC)}},
+			wantWork: true,
+		},
+		{
+			name: "social only",
+			activity: []githubActivity{{ID: "follower:alice", Kind: githubActivityFollower,
+				Login: "alice"}},
+			wantSocial: true,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			view := githubTestView()
+			view.tab = githubTabActivity
+			view.activity = test.activity
+			_, items := githubMenuItems(view)
+			hasWork, hasSocial, hasGap := false, false, false
+			for _, item := range items {
+				if item.Section && item.Label == "pull requests & issues" {
+					hasWork = true
+				}
+				if item.Section && item.Label == "stars & followers" {
+					hasSocial = true
+				}
+				if item.ID == "github:activity:group-gap" {
+					hasGap = true
+				}
+			}
+			if hasWork != test.wantWork || hasSocial != test.wantSocial ||
+				hasGap != test.wantGroupGap {
+				t.Fatalf("sections work=%v social=%v gap=%v, want %v/%v/%v",
+					hasWork, hasSocial, hasGap, test.wantWork, test.wantSocial, test.wantGroupGap)
+			}
+		})
 	}
 }
 
@@ -754,7 +1562,7 @@ func TestGitHubClearResultKeepsRowsOnFailureAndInvalidatesOnSuccess(t *testing.T
 	if !applyGitHubMarkReadResult(&card, nil) {
 		t.Fatal("a successful clear reported failure")
 	}
-	if len(card.threads) != 0 || len(card.activity) != 0 ||
+	if len(card.threads) != 0 || len(card.activity) != 1 ||
 		card.etag != "" || card.lastModified != "" || card.markReadErr != nil {
 		t.Fatalf("successful clear kept stale state: %+v", card)
 	}
@@ -763,11 +1571,102 @@ func TestGitHubClearResultKeepsRowsOnFailureAndInvalidatesOnSuccess(t *testing.T
 	}
 }
 
-func TestGitHubRowsDisableHover(t *testing.T) {
+func TestGitHubRowsAllowHover(t *testing.T) {
 	_, items := githubMenuItems(githubTestView())
 	for _, item := range items {
-		if (item.Feed || item.AvatarRow) && !item.NoHover {
-			t.Fatalf("row keeps a hover band: %+v", item)
+		if (item.Feed || item.AvatarRow) && item.NoHover {
+			t.Fatalf("row keeps NoHover: %+v", item)
 		}
+	}
+}
+
+func TestGitHubSubjectGlyphs(t *testing.T) {
+	tests := map[string]rune{
+		"PullRequest":                  theme.GitHubPRGlyph,
+		"Issue":                        theme.GitHubIssueGlyph,
+		"Release":                      theme.GitHubReleaseGlyph,
+		"Discussion":                   theme.GitHubDiscussionGlyph,
+		"Commit":                       theme.GitHubCommitGlyph,
+		"CheckSuite":                   theme.GitHubWorkflowGlyph,
+		"CheckRun":                     theme.GitHubWorkflowGlyph,
+		"RepositoryVulnerabilityAlert": theme.GitHubSecurityGlyph,
+		"RepositoryAdvisory":           theme.GitHubSecurityGlyph,
+		"Unknown":                      githubIcon,
+		"":                             githubIcon,
+	}
+	for subjectType, want := range tests {
+		if got := githubSubjectGlyph(subjectType); got != want {
+			t.Fatalf("githubSubjectGlyph(%q) = %U, want %U", subjectType, got, want)
+		}
+	}
+}
+
+func TestGitHubReasonLabels(t *testing.T) {
+	tests := map[string]string{
+		"review_requested":   "review requested",
+		"mention":            "mentioned",
+		"team_mention":       "team mentioned",
+		"assign":             "assigned",
+		"author":             "author",
+		"comment":            "commented",
+		"ci_activity":        "CI",
+		"state_change":       "state changed",
+		"subscribed":         "subscribed",
+		"security_alert":     "security alert",
+		"approval_requested": "approval requested",
+		"custom_reason":      "custom reason",
+	}
+	for reason, want := range tests {
+		if got := githubReason(reason); got != want {
+			t.Fatalf("githubReason(%q) = %q, want %q", reason, got, want)
+		}
+	}
+}
+
+func TestGitHubMarkThreadTarget(t *testing.T) {
+	if id, ok := githubMarkThreadTarget(githubMarkThreadID + "12345"); !ok || id != "12345" {
+		t.Fatalf("mark target = %q/%v", id, ok)
+	}
+	if _, ok := githubMarkThreadTarget(githubThreadID + "12345"); ok {
+		t.Fatal("a plain thread id resolved as a mark-read action")
+	}
+	if _, ok := githubMarkThreadTarget(githubMarkThreadID); ok {
+		t.Fatal("an empty mark-read id resolved")
+	}
+}
+
+func TestGitHubThreadTarget(t *testing.T) {
+	threads := githubTestView().threads
+	threadID, page, ok := githubThreadTarget(threads, githubThreadID+"1")
+	if !ok || threadID != "1" || page != "https://github.com/vyrx-dev/obar/pull/88" {
+		t.Fatalf("thread target = %q/%q/%v", threadID, page, ok)
+	}
+	if _, _, ok := githubThreadTarget(threads, githubThreadID+"2"); ok {
+		t.Fatal("a thread without a URL resolved")
+	}
+	if _, _, ok := githubThreadTarget(threads, "other:1"); ok {
+		t.Fatal("a foreign row id resolved")
+	}
+}
+
+func TestApplyGitHubThreadReadClearsOneThread(t *testing.T) {
+	card := githubTestCard()
+	card.threads = []github.Thread{{ID: "1", Unread: true}, {ID: "2", Unread: true}}
+	card.etag = `W/"x"`
+	card.lastModified = "now"
+	if !applyGitHubThreadRead(&card, "1") {
+		t.Fatal("applyGitHubThreadRead did not remove a present thread")
+	}
+	if len(card.threads) != 1 || card.threads[0].ID != "2" {
+		t.Fatalf("threads after read = %+v", card.threads)
+	}
+	if card.etag != "" || card.lastModified != "" || card.markReadErr != nil {
+		t.Fatalf("card validators were not invalidated: %+v", card)
+	}
+	if count, _ := githubBarLabel(card); count != 1 {
+		t.Fatalf("unread count after one read = %d, want 1", count)
+	}
+	if applyGitHubThreadRead(&card, "9") {
+		t.Fatal("applyGitHubThreadRead reported a missing thread as removed")
 	}
 }

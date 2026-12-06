@@ -16,9 +16,11 @@ import (
 // moves the row between lanes or reorders it, and only a settled drop or toggle
 // reports a change to the caller.
 const (
-	layoutColumnCount = 3
-	layoutHoldDelay   = 200 * time.Millisecond
-	layoutMoveSlop    = 4
+	layoutColumnCount    = 3
+	layoutHoldDelay      = 200 * time.Millisecond
+	layoutMoveSlop       = 4
+	layoutCheckboxPad    = 2
+	layoutGripRightInset = 6
 )
 
 var (
@@ -406,9 +408,9 @@ func (m *Menu) layoutHitAtLocked(x, y int32) (layoutHit, bool) {
 	}
 	offset := localX - layoutColumnLeft(m.cardWidth, column)
 	switch {
-	case offset < theme.LayoutCheckboxHit:
+	case offset < theme.LayoutCheckboxHit+layoutCheckboxPad:
 		return layoutHit{section: column, index: index, zone: layoutZoneCheckbox}, true
-	case offset >= layoutColumnWidth(m.cardWidth)-theme.LayoutGripSize:
+	case offset >= layoutColumnWidth(m.cardWidth)-theme.LayoutGripSize-layoutGripRightInset:
 		return layoutHit{section: column, index: index, zone: layoutZoneGrip}, true
 	default:
 		return layoutHit{section: column, index: index, zone: layoutZoneRow}, true
@@ -791,54 +793,69 @@ func (m *Menu) layoutDrawLocked() *layoutDraw {
 	return draw
 }
 
-// layoutHighlightRect is the drag-target fill: one full third of the card
-// edge-to-edge horizontally, from the divider down to the band below the list.
-func layoutHighlightRect(card rect, rowsTop, listBottom int32, section int) rect {
+// layoutLaneRect is one lane's rounded panel inside the card, in physical
+// pixels. It runs from the label band down to the bar-side content edge.
+func layoutLaneRect(card rect, scale, panelTop, panelBottom int32, section int) rect {
 	if section < 0 || section >= layoutColumnCount {
 		section = 0
 	}
-	left := card.x + card.w*int32(section)/layoutColumnCount
-	right := card.x + card.w*int32(section+1)/layoutColumnCount
-	return rect{x: left, y: rowsTop, w: right - left, h: listBottom - rowsTop}
+	cardWidth := card.w / scale
+	width := layoutColumnWidth(cardWidth)
+	left := card.x + layoutColumnLeft(cardWidth, section)*scale
+	return rect{x: left, y: panelTop, w: width * scale, h: panelBottom - panelTop}
 }
 
-// drawLayout paints the quiet column labels and divider, then the three lanes
-// with their checkbox marks, labels, grips, drag highlight and insertion marker.
+// drawLayout paints three rounded inset lane panels with their labels, then
+// the module rows with rounded checkboxes, grips, the drag target fill and the
+// insertion marker.
 func (m *Menu) drawLayout(canvas *render.Canvas, state *layoutDraw, card rect, top, scale int32, withContent func(color.RGBA) color.RGBA) {
 	labelFace := m.faces
 	labelAscent, labelDescent, _ := labelFace.Metrics()
 	columnWidth := layoutColumnWidth(m.cardWidth)
-	bandTop := top
-	headerFace := m.cardFace(m.faces.Small)
-	headerAscent, headerDescent, _ := headerFace.Metrics()
-	headerBaseline := bandTop + (theme.LayoutHeaderHeight*scale+int32(headerAscent)-int32(headerDescent))/2
-	for column := 0; column < layoutColumnCount; column++ {
-		columnX := card.x + layoutColumnLeft(m.cardWidth, column)*scale
-		title := layoutColumnTitles[column]
-		titleWidth := int32(headerFace.MeasureString(title))
-		canvas.DrawString(headerFace, columnX+(columnWidth*scale-titleWidth)/2, headerBaseline,
-			title, withContent(theme.MenuSecondaryForeground))
-	}
+	panelTop := top
+	panelBottom := card.y + card.h - state.barBottomPad*scale
+	radius := theme.MenuPanelRadiusValue() * scale
 	border := theme.MenuBorderWidth * scale
-	dividerY := bandTop + (theme.LayoutHeaderHeight+theme.LayoutLabelGap)*scale
-	canvas.FillRect(card.x+border, dividerY, card.w-2*border, theme.LayoutDividerHeight*scale,
-		withContent(theme.MenuDivider))
+	dividerY := panelTop + (theme.LayoutHeaderHeight+theme.LayoutLabelGap)*scale
 	rows := m.layoutVisibleRows(state.cardHeight)
-	rowsTop := top + layoutRowsOffset()*scale
+	rowsTop := panelTop + layoutRowsOffset()*scale
 	rowsBottom := rowsTop + rows*theme.LayoutRowHeight*scale
 
-	if state.dragging && state.targetValid {
-		fill := layoutHighlightRect(card, rowsTop,
-			card.y+card.h-state.barBottomPad*scale, state.targetSection)
-		canvas.FillRect(fill.x, fill.y, fill.w, fill.h,
-			withContent(theme.MenuSelectedBackground))
+	headerFace := m.cardFace(m.faces.Small)
+	headerAscent, headerDescent, _ := headerFace.Metrics()
+	headerBaseline := panelTop + (theme.LayoutHeaderHeight*scale+int32(headerAscent)-int32(headerDescent))/2
+	for column := 0; column < layoutColumnCount; column++ {
+		lane := layoutLaneRect(card, scale, panelTop, panelBottom, column)
+		target := state.dragging && state.targetValid && state.targetSection == column
+		// One pass paints the translucent glass lane and its hairline so the
+		// two never double-blend along a curved edge.
+		canvas.FillAndStrokeRoundRect(lane.x, lane.y, lane.w, lane.h,
+			radius, radius, radius, radius, border,
+			withContent(theme.MenuPanelBackground), withContent(theme.MenuDivider))
+		if target {
+			canvas.FillRoundRectSegment(lane.x, lane.y, lane.w, lane.h,
+				radius, radius, radius, radius,
+				lane.x+border, rowsTop, lane.w-2*border, panelBottom-rowsTop-border,
+				withContent(theme.MenuSelectedBackground))
+		}
+		canvas.FillRect(lane.x+8*scale, dividerY, lane.w-16*scale,
+			theme.LayoutDividerHeight*scale, withContent(theme.MenuDivider))
+		title := layoutColumnTitles[column]
+		titleWidth := int32(headerFace.MeasureString(title))
+		titleColour := theme.MenuSecondaryForeground
+		if target {
+			titleColour = theme.MenuForeground
+		}
+		canvas.DrawString(headerFace, lane.x+(lane.w-titleWidth)/2, headerBaseline,
+			title, withContent(titleColour))
 	}
 
 	gripFace := m.cardFace(m.faces.Large)
 	gripAscent, gripDescent, _ := gripFace.Metrics()
 	rowHeight := theme.LayoutRowHeight * scale
 	checkboxSize := theme.LayoutCheckboxSize * scale
-	checkboxLeft := (theme.LayoutCheckboxHit - theme.LayoutCheckboxSize) / 2
+	checkboxLeft := (theme.LayoutCheckboxHit-theme.LayoutCheckboxSize)/2 + layoutCheckboxPad
+	checkboxRadius := 3 * scale
 	gripSize := theme.LayoutGripSize * scale
 
 	for column := 0; column < layoutColumnCount; column++ {
@@ -850,7 +867,7 @@ func (m *Menu) drawLayout(canvas *render.Canvas, state *layoutDraw, card rect, t
 			if index >= len(entries) {
 				if len(entries) == 0 && row == 0 {
 					baseline := rowTop + (rowHeight+int32(labelAscent)-int32(labelDescent))/2
-					labelX := columnX + (theme.LayoutCheckboxHit+6)*scale
+					labelX := columnX + (theme.LayoutCheckboxHit+layoutCheckboxPad+4)*scale
 					canvas.DrawString(labelFace, labelX, baseline, "drop here",
 						withContent(theme.MenuDimForeground))
 				}
@@ -860,17 +877,20 @@ func (m *Menu) drawLayout(canvas *render.Canvas, state *layoutDraw, card rect, t
 
 			boxX := columnX + checkboxLeft*scale
 			boxY := rowTop + (rowHeight-checkboxSize)/2
-			borderColour := theme.LayoutCheckboxBorder
-			canvas.FillRect(boxX, boxY, checkboxSize, scale, withContent(borderColour))
-			canvas.FillRect(boxX, boxY+checkboxSize-scale, checkboxSize, scale, withContent(borderColour))
-			canvas.FillRect(boxX, boxY, scale, checkboxSize, withContent(borderColour))
-			canvas.FillRect(boxX+checkboxSize-scale, boxY, scale, checkboxSize, withContent(borderColour))
 			if entry.Enabled {
+				canvas.FillAndStrokeRoundRect(boxX, boxY, checkboxSize, checkboxSize,
+					checkboxRadius, checkboxRadius, checkboxRadius, checkboxRadius, scale,
+					withContent(theme.MenuSelectedBackground),
+					withContent(theme.MenuSecondaryForeground))
 				glyph := string(layoutCheckGlyph)
 				glyphWidth := int32(labelFace.MeasureStringBold(glyph))
 				canvas.DrawStringBold(labelFace, boxX+(checkboxSize-glyphWidth)/2,
 					boxY+(checkboxSize+int32(labelAscent)-int32(labelDescent))/2,
 					glyph, withContent(theme.MenuForeground))
+			} else {
+				canvas.StrokeRoundRectCorners(boxX, boxY, checkboxSize, checkboxSize,
+					checkboxRadius, checkboxRadius, checkboxRadius, checkboxRadius, scale,
+					withContent(theme.LayoutCheckboxBorder))
 			}
 
 			colour := theme.MenuForeground
@@ -879,9 +899,9 @@ func (m *Menu) drawLayout(canvas *render.Canvas, state *layoutDraw, card rect, t
 				colour = theme.MenuDimForeground
 				gripColour = theme.MenuDimForeground
 			}
-			labelX := columnX + (theme.LayoutCheckboxHit+6)*scale
-			gripX := columnX + (columnWidth-theme.LayoutGripSize)*scale
-			labelWidth := gripX - 6*scale - labelX
+			labelX := columnX + (theme.LayoutCheckboxHit+layoutCheckboxPad+4)*scale
+			gripX := columnX + (columnWidth-theme.LayoutGripSize-layoutGripRightInset)*scale
+			labelWidth := gripX - 4*scale - labelX
 			if labelWidth < 0 {
 				labelWidth = 0
 			}
@@ -909,6 +929,7 @@ func (m *Menu) drawLayout(canvas *render.Canvas, state *layoutDraw, card rect, t
 			markerY = rowsBottom - 2*scale
 		}
 		columnX := card.x + layoutColumnLeft(m.cardWidth, state.targetSection)*scale
-		canvas.FillRect(columnX, markerY, columnWidth*scale, 2*scale, withContent(theme.MenuForeground))
+		canvas.FillRect(columnX+6*scale, markerY, (columnWidth-12)*scale, 2*scale,
+			withContent(theme.MenuForeground))
 	}
 }

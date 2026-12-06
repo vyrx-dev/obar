@@ -15,10 +15,52 @@ import (
 )
 
 // BlurRects is the capsule's background-effect region in surface-local logical
-// pixels. The surface is exactly the capsule, so the region is the whole
-// surface; Hide clears it in the unmapping commit.
+// pixels for a capsule-sized surface. An opaque capsule sends an empty region,
+// because the surface is then a solid 200x54 block and any blur would only show
+// through the transparent corner triangles (none while the radius is sharp). A
+// dimmed capsule blurs the capsule itself, never its bounding box beyond its
+// corners. Both results are non-nil so the compositor clears the region instead
+// of falling back to its whole-surface layer rule.
 func BlurRects() []wl.InputRect {
-	return []wl.InputRect{{X: 0, Y: 0, Width: theme.OSDWidth, Height: theme.OSDHeight}}
+	if theme.SurfaceOpacity.Load() >= uint32(theme.SurfaceOpacityOpaque) {
+		return []wl.InputRect{}
+	}
+	return wl.RoundedBlurRects(0, 0, theme.OSDWidth, theme.OSDHeight,
+		theme.OSDCapsuleRadiusValue(), theme.OSDCapsuleRadiusValue(),
+		theme.OSDCapsuleRadiusValue(), theme.OSDCapsuleRadiusValue())
+}
+
+// BlurRectsForSize returns the capsule's blur region in physical surface pixels
+// for the configured surface dimensions, matching the centered rectangle Draw
+// paints.
+func BlurRectsForSize(width, height, scale int32) []wl.InputRect {
+	if theme.SurfaceOpacity.Load() >= uint32(theme.SurfaceOpacityOpaque) {
+		return []wl.InputRect{}
+	}
+	if scale < 1 {
+		scale = 1
+	}
+	x, y, w, h := capsuleRect(width, height, scale)
+	logical, ok := wl.InwardLogicalRect(x, y, w, h, scale)
+	if !ok {
+		return []wl.InputRect{}
+	}
+	rects := wl.RoundedBlurRects(logical.X, logical.Y, logical.Width, logical.Height,
+		theme.OSDCapsuleRadiusValue(), theme.OSDCapsuleRadiusValue(),
+		theme.OSDCapsuleRadiusValue(), theme.OSDCapsuleRadiusValue())
+	wl.ScaleInputRectsInPlace(rects, scale)
+	return wl.ClipInputRects(rects, 0, 0, width, height)
+}
+
+func capsuleRect(width, height, scale int32) (x, y, w, h int32) {
+	if scale < 1 {
+		scale = 1
+	}
+	w = theme.OSDWidth * scale
+	h = theme.OSDHeight * scale
+	x = (width - w) / 2
+	y = (height - h) / 2
+	return x, y, w, h
 }
 
 // Level is the value one capsule shows.
@@ -27,7 +69,7 @@ type Level struct {
 	Muted   bool
 }
 
-// TrackFillWidth is the logical fill width for a level: round(184 * level / 100),
+// TrackFillWidth is the logical fill width for a level: round(156 * level / 100),
 // clamped to the track.
 func TrackFillWidth(level int) int32 {
 	if level < 0 {
@@ -39,21 +81,51 @@ func TrackFillWidth(level int) int32 {
 }
 
 // Origin is the capsule's top-left corner in output-logical pixels. It is
-// horizontally centred with a 16 px floor and always sits at the bottom of the
-// output. A bottom bar keeps OSDGap above its inner edge; a top bar does not
-// move the capsule to the top, and its -margin is not reserved on the bottom
-// edge, so only the OSDEdgeInset screen floor applies.
-func Origin(outputWidth, outputHeight int32, placement theme.BarPlacement) (x, y int32) {
+// horizontally centred with a 16 px floor and sits on the overlay's own
+// resolved edge: opposite the bar by default, or on an explicitly chosen top or
+// bottom edge. When it shares the bar's edge it clears the bar's height and
+// margin with the OSDGap breath.
+func Origin(outputWidth, outputHeight int32, placement theme.OverlayPlacement) (x, y int32) {
 	x = (outputWidth - theme.OSDWidth) / 2
 	if x < theme.OSDEdgeInset {
 		x = theme.OSDEdgeInset
 	}
-	if placement.Position == theme.BarTop {
-		y = outputHeight - theme.OSDEdgeInset - theme.OSDHeight
+	edge, inset := overlayInset(placement)
+	if edge == theme.BarTop {
+		y = inset
 	} else {
-		y = outputHeight - placement.Offset() - theme.OSDBarGap - theme.OSDHeight
+		y = outputHeight - inset - theme.OSDHeight
 	}
 	return x, y
+}
+
+// overlayInset resolves the capsule's edge and its distance from that screen
+// edge. Auto (and any invalid value) lands opposite the bar; sharing the bar's
+// edge adds the bar's own inner-edge offset to the 16 px screen floor.
+func overlayInset(placement theme.OverlayPlacement) (theme.BarPosition, int32) {
+	edge := placement.Edge()
+	inset := theme.OSDEdgeInset
+	if placement.SameEdgeAsBar() {
+		inset = placement.Bar.Offset() + theme.OSDBarGap
+	}
+	return edge, inset
+}
+
+// layerGeometry is the pure part of the layer-shell setup: the anchor for the
+// capsule's edge, the left margin that centres it, and the top or bottom margin
+// Origin measured.
+func layerGeometry(outputWidth, outputHeight int32, placement theme.OverlayPlacement) (anchor uint32, marginLeft, marginTop, marginBottom int32) {
+	x, _ := Origin(outputWidth, outputHeight, placement)
+	marginLeft = x
+	edge, inset := overlayInset(placement)
+	if edge == theme.BarTop {
+		anchor = uint32(wl.AnchorLeft | wl.AnchorTop)
+		marginTop = inset
+	} else {
+		anchor = uint32(wl.AnchorLeft | wl.AnchorBottom)
+		marginBottom = inset
+	}
+	return anchor, marginLeft, marginTop, marginBottom
 }
 
 // Draw paints one capsule into an ARGB8888 buffer. Every pixel outside the
@@ -66,12 +138,13 @@ func Draw(pixels []byte, width, height, stride, scale int32, level int, muted bo
 		scale = 1
 	}
 
-	capsuleWidth := theme.OSDWidth * scale
-	capsuleHeight := theme.OSDHeight * scale
-	x := (width - capsuleWidth) / 2
-	y := (height - capsuleHeight) / 2
-	canvas.FillRoundRect(x, y, capsuleWidth, capsuleHeight, theme.OSDCapsuleRadius*scale,
-		theme.WithSurfaceOpacity(theme.OSDCapsuleBackground))
+	x, y, capsuleWidth, capsuleHeight := capsuleRect(width, height, scale)
+	radius := theme.OSDCapsuleRadiusValue() * scale
+	// Resolve fill and 1 px hairline border in a single supersampled pass so
+	// outer corner pixels never accumulate double coverage.
+	canvas.FillAndStrokeRoundRect(x, y, capsuleWidth, capsuleHeight,
+		radius, radius, radius, radius, scale,
+		theme.WithSurfaceOpacity(theme.OSDCapsuleBackground), theme.MenuDivider)
 
 	trackWidth := theme.OSDTrackWidth * scale
 	trackHeight := theme.OSDTrackHeight * scale

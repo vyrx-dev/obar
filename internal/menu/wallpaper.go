@@ -435,13 +435,6 @@ func (m *Menu) wallpaperCardHeightLocked() int32 {
 		theme.WallpaperSearchHeight + theme.WallpaperSearchGap + wallpaperContentHeight()
 }
 
-// wallpaperSearchRectLocked is the borderless search row in card-local logical
-// pixels. The magnifier sits at WallpaperSearchIconInset and the text follows
-// it; the row itself has no fill or border.
-func (m *Menu) wallpaperSearchRectLocked() (left, top, width, height int32) {
-	return 0, m.wallpaperSearchTopLocked(), m.cardWidth, theme.WallpaperSearchHeight
-}
-
 // wallpaperNeedSizes is the centre and side preview size in physical pixels.
 func (m *Menu) wallpaperNeedSizes() (largeW, largeH, smallW, smallH int32) {
 	return theme.WallpaperPreviewWidth * m.scale,
@@ -708,7 +701,7 @@ func (m *Menu) drawWallpaper(canvas *render.Canvas, state *wallpaperDraw, card r
 
 	offset := m.wallpaperOffset.Load()
 	border := theme.MenuBorderWidth * scale
-	sideDim := color.RGBA{R: 0x12, G: 0x12, B: 0x12, A: 0x59}
+	sideDim := theme.WallpaperDimOverlay
 	for _, entry := range state.cards {
 		slot := entry.slot
 		width := wallpaperSlotWidth(slot) * scale
@@ -719,7 +712,9 @@ func (m *Menu) drawWallpaper(canvas *render.Canvas, state *wallpaperDraw, card r
 			continue
 		}
 
-		canvas.FillRect(left, previewTop, width, height, theme.MenuPanelBackground)
+		// An unloaded preview is an image slot, not a glass panel, so it takes
+		// the opaque media placeholder rather than the translucent panel wash.
+		canvas.FillRect(left, previewTop, width, height, theme.MenuArtPlaceholder)
 		canvas.FillRect(left, previewTop, width, border, theme.MenuDivider)
 		canvas.FillRect(left, previewTop+height-border, width, border, theme.MenuDivider)
 		canvas.FillRect(left, previewTop, border, height, theme.MenuDivider)

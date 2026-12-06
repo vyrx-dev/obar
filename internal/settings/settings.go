@@ -12,7 +12,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -21,6 +23,14 @@ import (
 
 // layoutRelativePath is the file's location under the XDG config directory.
 const layoutRelativePath = "obar/layout.json"
+
+// maxLayoutFileBytes bounds one settings read, so a corrupted or hostile file
+// cannot make the bar allocate without limit.
+const maxLayoutFileBytes = 1 << 20
+
+// BorderRadiusMax is the largest settings.borderRadius the menu chrome accepts;
+// a larger integer is clamped rather than rejected.
+const BorderRadiusMax = 16
 
 // updateMu serializes the read/modify/write of the whole file. mediaPlayer is
 // saved on the main loop while textModules is saved off it, so without one lock
@@ -48,6 +58,11 @@ const (
 	TrayModeDrawer       = "drawer"
 	SurfaceOpacityOpaque = "opaque"
 	SurfaceOpacityDimmed = "dim"
+	// Overlay positions apply to the OSD and notification popups
+	// independently. "auto" sits opposite the bar.
+	OverlayPositionAuto   = "auto"
+	OverlayPositionTop    = "top"
+	OverlayPositionBottom = "bottom"
 )
 
 // Section names the bar's three layout columns. Order runs left to right
@@ -91,6 +106,15 @@ type Values struct {
 	SurfaceOpacity string
 	// MediaCompact is the media label form; the default is the full label.
 	MediaCompact bool
+	// NotifyPosition is "auto", "top", "bottom" or "" when the file has no
+	// valid value; the default is opposite the bar.
+	NotifyPosition string
+	// OSDPosition is "auto", "top", "bottom" or "" when the file has no valid
+	// value; the default is opposite the bar.
+	OSDPosition string
+	// BorderRadius is the optional menu corner radius, 0-16. It is nil when
+	// the file has no valid value, so menus stay at their sharp defaults.
+	BorderRadius *int
 	Modules      []Module
 }
 
@@ -245,6 +269,9 @@ func Load() (Values, error) {
 		TrayMode:       trayModeSetting(document),
 		SurfaceOpacity: surfaceOpacitySetting(document),
 		MediaCompact:   boolSetting(document, "mediaCompact"),
+		NotifyPosition: overlayPositionSetting(document, "notifyPosition"),
+		OSDPosition:    overlayPositionSetting(document, "osdPosition"),
+		BorderRadius:   borderRadiusSetting(document),
 		Modules:        moduleSetting(document),
 	}, nil
 }
@@ -352,11 +379,31 @@ func updateDocument(update func(map[string]any)) error {
 		return fmt.Errorf("settings: encode layout: %w", err)
 	}
 	data = append(data, '\n')
+	if len(data) > maxLayoutFileBytes {
+		compact, err := json.Marshal(document)
+		if err != nil {
+			return fmt.Errorf("settings: encode layout: %w", err)
+		}
+		data = append(compact, '\n')
+		if len(data) > maxLayoutFileBytes {
+			return fmt.Errorf("settings: layout file is too large")
+		}
+	}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("settings: create config directory: %w", err)
 	}
-	temp, err := os.CreateTemp(filepath.Dir(path), ".layout-*.json")
+	// A new file keeps os.CreateTemp's private 0o600; an existing regular file
+	// keeps its own permission bits, so a save never widens or tightens the
+	// owner's chosen mode.
+	var preserveMode bool
+	var mode os.FileMode
+	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+		preserveMode = true
+		mode = info.Mode().Perm()
+	}
+	temp, err := os.CreateTemp(dir, ".layout-*.json")
 	if err != nil {
 		return fmt.Errorf("settings: create temporary file: %w", err)
 	}
@@ -369,9 +416,15 @@ func updateDocument(update func(map[string]any)) error {
 		cleanup()
 		return fmt.Errorf("settings: write layout: %w", err)
 	}
-	if err := temp.Chmod(0o644); err != nil {
+	if preserveMode {
+		if err := temp.Chmod(mode); err != nil {
+			cleanup()
+			return fmt.Errorf("settings: chmod temporary file: %w", err)
+		}
+	}
+	if err := temp.Sync(); err != nil {
 		cleanup()
-		return err
+		return fmt.Errorf("settings: flush layout: %w", err)
 	}
 	if err := temp.Close(); err != nil {
 		_ = os.Remove(tempName)
@@ -381,13 +434,29 @@ func updateDocument(update func(map[string]any)) error {
 		_ = os.Remove(tempName)
 		return fmt.Errorf("settings: replace layout: %w", err)
 	}
-	return nil
+	parent, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("settings: layout replaced, but sync directory: %w", err)
+	}
+	if err := parent.Sync(); err != nil {
+		_ = parent.Close()
+		return fmt.Errorf("settings: layout replaced, but sync directory: %w", err)
+	}
+	return parent.Close()
 }
 
 func read(path string) (map[string]any, error) {
-	data, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxLayoutFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxLayoutFileBytes {
+		return nil, fmt.Errorf("settings: layout file is too large")
 	}
 	var document map[string]any
 	if err := json.Unmarshal(data, &document); err != nil {
@@ -493,6 +562,44 @@ func surfaceOpacitySetting(document map[string]any) string {
 		return value
 	}
 	return ""
+}
+
+// overlayPositionSetting reads one overlay position setting. A missing or
+// unknown value returns "" so the caller keeps the automatic opposite-the-bar
+// default.
+func overlayPositionSetting(document map[string]any, key string) string {
+	value := stringSetting(document, key)
+	if value == OverlayPositionAuto || value == OverlayPositionTop || value == OverlayPositionBottom {
+		return value
+	}
+	return ""
+}
+
+// borderRadiusSetting reads settings.borderRadius. It accepts only a finite,
+// non-negative integer and clamps it to BorderRadiusMax. A missing, negative,
+// fractional, non-numeric or non-finite value returns nil so the caller keeps
+// the sharp 0 px menu default.
+func borderRadiusSetting(document map[string]any) *int {
+	settings := settingsObject(document)
+	raw, present := settings["borderRadius"]
+	if !present {
+		return nil
+	}
+	value, ok := raw.(float64)
+	if !ok {
+		return nil
+	}
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return nil
+	}
+	if value < 0 || math.Trunc(value) != value {
+		return nil
+	}
+	radius := int(value)
+	if radius > BorderRadiusMax {
+		radius = BorderRadiusMax
+	}
+	return &radius
 }
 
 // boolSetting reads one boolean setting and treats a missing or non-boolean

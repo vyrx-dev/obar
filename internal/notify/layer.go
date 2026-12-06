@@ -21,18 +21,24 @@ type strip struct {
 	animating atomic.Bool
 	destroyed atomic.Bool
 
-	hoverID     atomic.Uint32
-	hoverAction atomic.Value
-	width       int32
-	height      int32
-	mapped      bool
+	// drawState and drawTime record the exact state and time the last Draw used,
+	// so BlurRegion describes the same frame the toast slide was drawn at.
+	drawState *StripState
+	drawTime  time.Time
+
+	hoverID       atomic.Uint32
+	hoverAction   atomic.Value
+	hoverOverflow atomic.Bool
+	width         int32
+	height        int32
+	mapped        bool
 }
 
 // NewStrip creates one output's notification strip. It is an overlay layer,
 // anchored opposite the bar, with no keyboard focus, an exclusive zone of -1
 // and an input region that covers only the drawn toasts.
 func NewStrip(client *wl.Client, pointer *wl.PointerRouter, onEvent func(Event),
-	output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, state *StripState) (Surface, error) {
+	output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, state *StripState) (Surface, error) {
 	scale := info.Scale
 	if scale < 1 {
 		scale = 1
@@ -41,7 +47,7 @@ func NewStrip(client *wl.Client, pointer *wl.PointerRouter, onEvent func(Event),
 		return nil, fmt.Errorf("output %q has no geometry", info.DisplayName)
 	}
 
-	anchor, marginTop, marginBottom, marginRight := stripGeometry(placement.Position)
+	anchor, marginTop, marginBottom, marginRight := stripGeometry(placement)
 	width := state.Width
 	if width < 1 {
 		width = theme.NotifyEdgeInset + theme.NotifyMaxWidth
@@ -84,14 +90,25 @@ func NewStrip(client *wl.Client, pointer *wl.PointerRouter, onEvent func(Event),
 	notificationStrip.hoverAction.Store("")
 
 	surface.Draw = func(pixels []byte, width, height, stride, drawScale int32) {
+		now := time.Now()
 		current := notificationStrip.state.Load()
-		animating := Draw(pixels, width, height, stride, drawScale, current, time.Now())
+		notificationStrip.drawState = current
+		notificationStrip.drawTime = now
+		animating := Draw(pixels, width, height, stride, drawScale, current, now)
 		notificationStrip.animating.Store(animating)
 	}
 	// The frost follows the toasts, not the strip rectangle: the strip is
-	// right-flushed and its transparent left band must never be blurred.
+	// right-flushed and its transparent left band must never be blurred. It
+	// reuses the state and time the last Draw captured so the blur region and
+	// the toast slide describe the exact same frame.
 	surface.BlurRegion = func(width, height, drawScale int32) []wl.InputRect {
-		return toastBlurRects(notificationStrip.state.Load(), time.Now(), drawScale, width, height)
+		current := notificationStrip.drawState
+		at := notificationStrip.drawTime
+		if current == nil {
+			current = notificationStrip.state.Load()
+			at = time.Now()
+		}
+		return toastBlurRects(current, at, drawScale, width, height)
 	}
 	surface.OnFrame = func() {
 		if notificationStrip.animating.Load() && !notificationStrip.destroyed.Load() {
@@ -116,20 +133,26 @@ func NewStrip(client *wl.Client, pointer *wl.PointerRouter, onEvent func(Event),
 			},
 		})
 		pointer.OnHover(surface.Surface(), func(x, y int32, inside bool) {
-			id, action := uint32(0), ""
+			id, action, overflow := uint32(0), "", false
 			if inside {
-				id, action = hoverTarget(notificationStrip.state.Load(), x, y)
+				id, action, overflow = hoverTarget(notificationStrip.state.Load(), x, y)
 			}
-			if id == notificationStrip.hoverID.Load() {
-				previous, _ := notificationStrip.hoverAction.Load().(string)
-				if action == previous {
-					return
-				}
+			previous, _ := notificationStrip.hoverAction.Load().(string)
+			if id == notificationStrip.hoverID.Load() && action == previous &&
+				overflow == notificationStrip.hoverOverflow.Load() {
+				return
 			}
 			notificationStrip.hoverID.Store(id)
 			notificationStrip.hoverAction.Store(action)
+			notificationStrip.hoverOverflow.Store(overflow)
 			if notificationStrip.onEvent != nil {
-				notificationStrip.onEvent(Event{Kind: EventHover, Output: output, HoverID: id, HoverAction: action})
+				notificationStrip.onEvent(Event{
+					Kind:          EventHover,
+					Output:        output,
+					HoverID:       id,
+					HoverAction:   action,
+					HoverOverflow: overflow,
+				})
 			}
 		})
 	}

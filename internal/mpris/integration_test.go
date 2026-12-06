@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/vyrx-dev/obar/internal/testutil"
 )
 
 func TestClientFollowsPlayersOnPrivateBus(t *testing.T) {
@@ -84,14 +86,17 @@ func TestClientFollowsMultiplePlayersOnPrivateBus(t *testing.T) {
 	waitForState(t, client, State{})
 }
 
+// startPrivateSessionBus runs its own dbus-daemon and points
+// DBUS_SESSION_BUS_ADDRESS at it, so no fake service ever reaches the owner's
+// real bus.
 func startPrivateSessionBus(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("dbus-daemon"); err != nil {
 		t.Skip("dbus-daemon is not installed")
 	}
-	// Keep the socket in the test's own temporary directory, so a run cannot
-	// leave a /tmp/dbus-* file behind, and let SIGTERM unlink it normally.
-	socket := filepath.Join(t.TempDir(), "bus")
+	// Keep the socket in a short path, so a run cannot leave a /tmp/dbus-* file
+	// behind and a long TMPDIR cannot exceed the sun_path limit.
+	socket := filepath.Join(testutil.ShortTempDir(t), "bus")
 	command := exec.Command("dbus-daemon", "--session", "--print-address=1", "--nofork", "--nopidfile", "--address=unix:path="+socket)
 	output, err := command.StdoutPipe()
 	if err != nil {

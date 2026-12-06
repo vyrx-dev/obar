@@ -257,6 +257,56 @@ func TestCalendarChevronsStepTheMonthAndSwallowDays(t *testing.T) {
 	}
 }
 
+func TestCalendarTitleClicksBackToToday(t *testing.T) {
+	m := calendarTestMenu(t, theme.BarBottom)
+	var steps []int
+	m.calendar.onMonth = func(delta int) { steps = append(steps, delta) }
+	card := m.cardRectLocked()
+	contentTop := card.y + m.contentTopLocked()
+	titleX := card.x + theme.MenuTextIndent + 10
+	titleY := contentTop + theme.CalendarHeaderHeight/2
+
+	delta, ok := m.calendarActionAtLocked(titleX, titleY)
+	if !ok || delta != 0 {
+		t.Fatalf("title action = %d, %v, want today (0, true)", delta, ok)
+	}
+	if got := m.calendarHoverAtLocked(titleX, titleY); got != 2 {
+		t.Fatalf("title hover = %d, want 2", got)
+	}
+	m.handleClick(titleX, titleY, wl.BtnLeft, 0)
+	if len(steps) != 1 || steps[0] != 0 {
+		t.Fatalf("title click steps = %v, want [0]", steps)
+	}
+	if !m.IsOpen() {
+		t.Fatal("a title click closed the calendar")
+	}
+}
+
+func TestCalendarTitleBrightensOnHover(t *testing.T) {
+	m := calendarTestMenu(t, theme.BarBottom)
+	m.calendarHover = 2
+	m.publishDrawStateLocked()
+	canvas := drawSlideTest(m, m.surfaceW, m.surfaceH)
+
+	card := m.cardRectLocked()
+	contentTop := card.y + m.contentTopLocked()
+	found := false
+	for y := contentTop; y < contentTop+theme.CalendarHeaderHeight; y++ {
+		for x := card.x + theme.MenuTextIndent; x < card.x+card.w/2; x++ {
+			if redAt(canvas, x, y) == theme.MenuHoverForeground.R {
+				found = true
+				break
+			}
+		}
+		if found {
+			break
+		}
+	}
+	if !found {
+		t.Fatal("the hovered month title did not brighten")
+	}
+}
+
 func TestOpenWithoutItemsStillRejects(t *testing.T) {
 	m := &Menu{}
 	if err := m.Open(Header{}, nil); err == nil {
@@ -488,6 +538,39 @@ func TestCalendarSettlesOnTheBarEdge(t *testing.T) {
 		}
 		if got := card.h; got != m.calendarCardHeightLocked() {
 			t.Fatalf("%s card height = %d, want %d", name, got, m.calendarCardHeightLocked())
+		}
+	}
+}
+
+func calendarBaseHeight() int32 {
+	return theme.CalendarHeaderHeight + theme.CalendarWeekdayHeight + calendarGridRows*theme.CalendarCellHeight
+}
+
+func (m *Menu) calendarMinimumHeightLocked() int32 {
+	return m.calendarHeightForCellLocked(theme.CalendarMinCellHeight)
+}
+
+func TestHoverHitboxesStayLogicalAtHiDPI(t *testing.T) {
+	for _, scale := range []int32{1, 2, 3} {
+		m := calendarTestMenu(t, theme.BarTop)
+		m.scale = scale
+		m.surfaceW, m.surfaceH = m.cardWidth, m.height
+		card := m.cardRectLocked()
+		prevLeft, nextLeft, size, buttonTop := calendarChevronBoxes(m.cardWidth)
+		midY := card.y + m.contentTopLocked() + buttonTop + size/2
+		if got := m.calendarHoverAtLocked(card.x+prevLeft+size/2, midY); got != 0 {
+			t.Fatalf("scale %d prev chevron hover = %d, want 0", scale, got)
+		}
+		if got := m.calendarHoverAtLocked(card.x+nextLeft+size/2, midY); got != 1 {
+			t.Fatalf("scale %d next chevron hover = %d, want 1", scale, got)
+		}
+
+		// Header extra button hover matches logical click coordinates at 2x/3x.
+		m.calendar = nil
+		m.header = Header{Title: "Wi-Fi", ExtraActionID: "refresh", ExtraActionIcon: '\uf021'}
+		left, top := m.headerExtraButton()
+		if got := m.headerHoverAtLocked(card.x+left+14, card.y+m.contentTopLocked()+top+14); got != 1 {
+			t.Fatalf("scale %d header extra hover = %d at button centre, want 1", scale, got)
 		}
 	}
 }

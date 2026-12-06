@@ -9,8 +9,15 @@ import (
 	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/notify"
-	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wl"
+)
+
+const (
+	notifyCenterDNDID   = "notify:dnd"
+	notifyCenterClearID = "notify:clear"
+	notifyIconBell      = '\uf0f3'
+	notifyIconBellSlash = '\uf1f6'
+	notifyIconClearAll  = '\uf00c'
 )
 
 // notificationTargets lists every output's strip target. Every output shows
@@ -48,16 +55,16 @@ func syncNotifications(manager *notify.Manager, server *notify.Server, group *no
 	now := time.Now()
 	manager.Sweep(now)
 	server.EmitSignals(manager.TakeSignals())
-	group.Sync(notificationTargets(bars), manager.Display(), now)
+	group.SyncWithOverflow(notificationTargets(bars), manager.Display(), manager.HiddenCount(), now)
 }
 
 // applyNotificationEvent turns one hover or click into model work. The hover
 // state pauses deadlines; a click invokes the action and closes the toast.
 func applyNotificationEvent(manager *notify.Manager, group *notify.Group, event notify.Event,
-	onDefault func(id uint32)) {
+	onDefault func(id uint32), onOverflow func(output *wl.Output)) {
 	switch event.Kind {
 	case notify.EventHover:
-		if group.SetHover(event.HoverID, event.HoverAction) {
+		if group.SetHoverStateAt(event.Output, event.HoverID, event.HoverAction, event.HoverOverflow) {
 			manager.SetHovered(event.HoverID)
 		}
 	case notify.EventPress:
@@ -73,39 +80,60 @@ func applyNotificationEvent(manager *notify.Manager, group *notify.Group, event 
 			manager.Activate(interaction.ID, "default")
 		case notify.InteractionAction:
 			manager.Activate(interaction.ID, interaction.Action)
+		case notify.InteractionOverflow:
+			if onOverflow != nil {
+				onOverflow(interaction.Output)
+			}
 		default:
 			manager.Dismiss(interaction.ID, notify.ReasonDismissed)
 		}
 	}
 }
 
-// notifyHistoryAnchor centres the history card on its output like the layout
-// editor and wallpaper picker.
-func notifyHistoryAnchor() menu.Anchor { return menu.AnchorCenter }
+// notifyCenterItems builds the Notification Center card. Every active toast and
+// retained history entry is listed newest-first with no truncation, so the card
+// is the complete inbox; the header carries the DND toggle and clear-all button.
+func notifyCenterItems(entries []notify.CenterEntry, dnd bool, now time.Time) (menu.Header, []menu.Item) {
+	icon := notifyIconBell
+	if dnd {
+		icon = notifyIconBellSlash
+	}
+	subtitle := ""
+	if len(entries) > 0 {
+		subtitle = strconv.Itoa(len(entries))
+	}
+	header := menu.Header{
+		Title:             "notifications",
+		Subtitle:          subtitle,
+		ExtraActionID:     notifyCenterDNDID,
+		ExtraActionIcon:   icon,
+		ExtraActionActive: dnd,
+		ActionID:          notifyCenterClearID,
+		ActionIcon:        notifyIconClearAll,
+		ActionDisabled:    len(entries) == 0,
+		ActionKeepOpen:    true,
+	}
 
-// notifyHistoryItems builds the notification-history card page. The manager
-// keeps history newest-first and already capped at 10; the card shows the five
-// newest and one dim "… N more" row when older entries are hidden.
-func notifyHistoryItems(entries []notify.HistoryEntry, now time.Time) (menu.Header, []menu.Item) {
+	items := []menu.Item{{Spacer: true, Height: 6, Pinned: true}}
 	if len(entries) == 0 {
-		return menu.Header{}, []menu.Item{{
-			Notification: true,
-			Static:       true,
-			Label:        "no notifications",
-		}}
+		label := "no notifications"
+		if dnd {
+			label = "do not disturb is on"
+		}
+		items = append(items, menu.Item{Notification: true, Static: true, Height: 96, Label: label})
+		return header, items
 	}
-	visible := len(entries)
-	if visible > theme.NotifyHistoryVisible {
-		visible = theme.NotifyHistoryVisible
-	}
-	items := make([]menu.Item, 0, visible+1)
-	for _, entry := range entries[:visible] {
+	for _, entry := range entries {
+		id := "history:" + strconv.FormatUint(entry.HistoryID, 10)
+		if entry.Active {
+			id = "active:" + strconv.FormatUint(uint64(entry.ToastID), 10)
+		}
 		title := entry.Summary
 		if title == "" {
 			title = "notification"
 		}
 		items = append(items, menu.Item{
-			ID:           "history:" + strconv.FormatUint(entry.ID, 10),
+			ID:           id,
 			Notification: true,
 			Label:        title,
 			Detail:       notifyHistoryBody(entry.Body),
@@ -113,15 +141,21 @@ func notifyHistoryItems(entries []notify.HistoryEntry, now time.Time) (menu.Head
 			Critical:     entry.Urgency == notify.UrgencyCritical,
 		})
 	}
-	if remaining := len(entries) - visible; remaining > 0 {
-		items = append(items, menu.Item{
-			Notification: true,
-			Static:       true,
-			Height:       theme.NotifyHistoryMoreHeight,
-			Label:        fmt.Sprintf("… %d more", remaining),
-		})
+	return header, items
+}
+
+// notifyCenterActiveID parses an active toast row ID. History and static rows
+// return false.
+func notifyCenterActiveID(id string) (uint32, bool) {
+	value, ok := strings.CutPrefix(id, "active:")
+	if !ok {
+		return 0, false
 	}
-	return menu.Header{}, items
+	parsed, err := strconv.ParseUint(value, 10, 32)
+	if err != nil {
+		return 0, false
+	}
+	return uint32(parsed), true
 }
 
 // notifyHistoryEntryID parses a history row ID. A static row returns false.

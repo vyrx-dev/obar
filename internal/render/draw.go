@@ -1,7 +1,7 @@
 package render
 
 // Adapted from wlbar (MIT, Copyright (c) 2026 Daniel Vigh).
-// See ../wl/LICENSE.wlbar.
+// See ../../LICENSES/wlbar-MIT.txt.
 
 import (
 	"image"
@@ -77,10 +77,13 @@ func (c *Canvas) Fill(col color.RGBA) {
 // FillRect paints a rectangular region, clipped to the canvas. Opaque colours
 // overwrite; translucent ones are alpha-composited over what is there.
 func (c *Canvas) FillRect(x, y, w, h int32, col color.RGBA) {
+	if w <= 0 || h <= 0 {
+		return
+	}
 	x0 := clampInt32(x, 0, c.W)
 	y0 := clampInt32(y, 0, c.H)
-	x1 := clampInt32(x+w, 0, c.W)
-	y1 := clampInt32(y+h, 0, c.H)
+	x1 := clampInt64ToInt32(int64(x)+int64(w), 0, c.W)
+	y1 := clampInt64ToInt32(int64(y)+int64(h), 0, c.H)
 	x0, y0, x1, y1 = c.clipRect(x0, y0, x1, y1)
 	if x0 >= x1 || y0 >= y1 {
 		return
@@ -105,25 +108,24 @@ func (c *Canvas) FillRect(x, y, w, h int32, col color.RGBA) {
 		}
 		return
 	}
-	sb := uint32(col.B) * sa / 255
-	sg := uint32(col.G) * sa / 255
-	sr := uint32(col.R) * sa / 255
 	inv := 255 - sa
 	for yy := int(y0); yy < int(y1); yy++ {
 		base := yy * stride
 		for xx := int(x0); xx < int(x1); xx++ {
 			off := base + xx*4
-			c.Pix[off+0] = byte(sb + uint32(c.Pix[off+0])*inv/255)
-			c.Pix[off+1] = byte(sg + uint32(c.Pix[off+1])*inv/255)
-			c.Pix[off+2] = byte(sr + uint32(c.Pix[off+2])*inv/255)
+			// Combine the source and destination terms before dividing, like
+			// blendPixel and blitGlyph: flooring each term separately loses the
+			// carry and drifts the colour by a step.
+			c.Pix[off+0] = byte((uint32(col.B)*sa + uint32(c.Pix[off+0])*inv) / 255)
+			c.Pix[off+1] = byte((uint32(col.G)*sa + uint32(c.Pix[off+1])*inv) / 255)
+			c.Pix[off+2] = byte((uint32(col.R)*sa + uint32(c.Pix[off+2])*inv) / 255)
 			c.Pix[off+3] = byte(sa + uint32(c.Pix[off+3])*inv/255)
 		}
 	}
 }
 
-// FillRoundRect paints a rectangle with rounded corners, clipped to the canvas.
-// Corners are anti-aliased only by the integer row inset, which is enough for
-// the 4 px menu radius and stays cheap to redraw during a fade.
+// FillRoundRect paints a rectangle with 4x4 supersampled rounded corners,
+// clipped to the canvas.
 func (c *Canvas) FillRoundRect(x, y, w, h, radius int32, col color.RGBA) {
 	c.FillRoundRectCorners(x, y, w, h, radius, radius, radius, radius, col)
 }
@@ -153,23 +155,28 @@ func (c *Canvas) FillRoundRectSegment(x, y, w, h, topLeft, topRight, bottomRight
 	bottomLeft = clampRadius(bottomLeft, limit)
 
 	clipLeft := clampInt32(clipX, 0, c.W)
-	clipRight := clampInt32(clipX+clipW, 0, c.W)
+	clipRight := clampInt64ToInt32(int64(clipX)+int64(clipW), 0, c.W)
 	clipTop := clampInt32(clipY, 0, c.H)
-	clipBottom := clampInt32(clipY+clipH, 0, c.H)
+	clipBottom := clampInt64ToInt32(int64(clipY)+int64(clipH), 0, c.H)
+	clipLeft, clipTop, clipRight, clipBottom = c.clipRect(clipLeft, clipTop, clipRight, clipBottom)
 	if clipLeft >= clipRight || clipTop >= clipBottom {
 		return
 	}
 
-	for row := int32(0); row < h; row++ {
+	rowStart := clampInt64ToInt32(int64(clipTop)-int64(y), 0, h)
+	rowEnd := clampInt64ToInt32(int64(clipBottom)-int64(y), 0, h)
+	if rowStart >= rowEnd {
+		return
+	}
+
+	xRight := int64(x) + int64(w)
+	for row := rowStart; row < rowEnd; row++ {
 		py := y + row
-		if py < clipTop || py >= clipBottom {
-			continue
-		}
 		leftActive := (topLeft > 0 && row < topLeft) || (bottomLeft > 0 && row >= h-bottomLeft)
 		rightActive := (topRight > 0 && row < topRight) || (bottomRight > 0 && row >= h-bottomRight)
 		if !leftActive && !rightActive {
-			left := clampInt32(x, clipLeft, clipRight)
-			right := clampInt32(x+w, clipLeft, clipRight)
+			left := clampInt64ToInt32(int64(x), clipLeft, clipRight)
+			right := clampInt64ToInt32(xRight, clipLeft, clipRight)
 			if right > left {
 				c.FillRect(left, py, right-left, 1, col)
 			}
@@ -177,49 +184,37 @@ func (c *Canvas) FillRoundRectSegment(x, y, w, h, topLeft, topRight, bottomRight
 		}
 
 		// The widest part of a corner row is at its bottom for a top corner and
-		// at its top for a bottom corner, so sample from the innermost edge and
-		// fill the middle solid.
-		leftInner, rightInner := int32(0), w
+		// at its top for a bottom corner, so the solid middle starts past the
+		// larger (narrower) inset. One more pixel is sampled so the curved
+		// boundary band is never painted twice: the middle, the left band and
+		// the right band stay disjoint even when a row has two corners.
+		leftSplit, rightSplit := int32(0), w
 		if leftActive {
-			topInset := cornerInset(row, h, topLeft, bottomLeft)
-			bottomInset := cornerInset(row+1, h, topLeft, bottomLeft)
-			// The row spans from the widest to the narrowest inset, so the
-			// solid middle starts after the larger (narrower) inset and every
-			// pixel in the boundary band is sampled.
-			if bottomInset > topInset {
-				leftInner = bottomInset
-			} else {
-				leftInner = topInset
-			}
+			_, largest := rowInsetRange(row, h, topLeft, bottomLeft)
+			leftSplit = clampInt32(int32(math.Ceil(largest)), 0, w)
 		}
 		if rightActive {
-			topInset := cornerInset(row, h, topRight, bottomRight)
-			bottomInset := cornerInset(row+1, h, topRight, bottomRight)
-			if bottomInset > topInset {
-				rightInner = w - bottomInset
-			} else {
-				rightInner = w - topInset
-			}
+			_, largest := rowInsetRange(row, h, topRight, bottomRight)
+			rightSplit = clampInt32(w-int32(math.Ceil(largest)), 0, w)
+		}
+		if rightSplit < leftSplit {
+			rightSplit = leftSplit
 		}
 
-		middleLeft := clampInt32(x+leftInner, clipLeft, clipRight)
-		middleRight := clampInt32(x+rightInner, clipLeft, clipRight)
+		middleLeft := clampInt64ToInt32(int64(x)+int64(leftSplit), clipLeft, clipRight)
+		middleRight := clampInt64ToInt32(int64(x)+int64(rightSplit), clipLeft, clipRight)
 		if middleRight > middleLeft {
 			c.FillRect(middleLeft, py, middleRight-middleLeft, 1, col)
 		}
-		if leftActive {
-			sampleLeft := clampInt32(x, clipLeft, clipRight)
-			sampleRight := clampInt32(x+leftInner+1, clipLeft, clipRight)
-			for px := sampleLeft; px < sampleRight; px++ {
-				c.fillCornerPixel(px, py, x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, col)
-			}
+		sampleLeft := clampInt64ToInt32(int64(x), clipLeft, clipRight)
+		sampleRight := clampInt64ToInt32(int64(x)+int64(leftSplit), clipLeft, clipRight)
+		for px := sampleLeft; px < sampleRight; px++ {
+			c.fillCornerPixel(px, py, x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, col)
 		}
-		if rightActive {
-			sampleLeft := clampInt32(x+rightInner-1, clipLeft, clipRight)
-			sampleRight := clampInt32(x+w, clipLeft, clipRight)
-			for px := sampleLeft; px < sampleRight; px++ {
-				c.fillCornerPixel(px, py, x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, col)
-			}
+		sampleLeft = clampInt64ToInt32(int64(x)+int64(rightSplit), clipLeft, clipRight)
+		sampleRight = clampInt64ToInt32(xRight, clipLeft, clipRight)
+		for px := sampleLeft; px < sampleRight; px++ {
+			c.fillCornerPixel(px, py, x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, col)
 		}
 	}
 }
@@ -285,33 +280,11 @@ func clampRadius(radius, limit int32) int32 {
 	return radius
 }
 
-// cornerInset is the horizontal cut on one row from one side, using the top
-// radius above the middle and the bottom radius below it.
-func cornerInset(row, height, topRadius, bottomRadius int32) int32 {
-	centre := float64(row) + 0.5
-	if topRadius > 0 && centre < float64(topRadius) {
-		return circleInset(topRadius, float64(topRadius)-centre)
-	}
-	if bottomRadius > 0 && centre > float64(height-bottomRadius) {
-		return circleInset(bottomRadius, centre-float64(height-bottomRadius))
-	}
-	return 0
-}
-
-func circleInset(radius int32, distance float64) int32 {
-	if distance <= 0 {
-		return 0
-	}
-	inset := float64(radius) - math.Sqrt(float64(radius*radius)-distance*distance)
-	if inset < 0 {
-		return 0
-	}
-	return int32(math.Round(inset))
-}
-
 // FillCapsule paints a stadium: a rectangle with semicircular ends. The
 // toggle track uses it so the ends are true circles, not a low-segment
-// rounded rectangle.
+// rounded rectangle. A radius of h/2 rounds all four corners concentrically,
+// so two quarter arcs meet into one semicircle and a translucent colour is
+// never blended twice where the arcs meet the middle.
 func (c *Canvas) FillCapsule(x, y, w, h int32, col color.RGBA) {
 	if w <= 0 || h <= 0 {
 		return
@@ -321,9 +294,401 @@ func (c *Canvas) FillCapsule(x, y, w, h int32, col color.RGBA) {
 		c.FillRect(x, y, w, h, col)
 		return
 	}
-	c.FillRect(x+radius, y, w-2*radius, h, col)
-	c.FillCircle(x+radius, y+radius, radius, col)
-	c.FillCircle(x+w-radius, y+radius, radius, col)
+	c.FillRoundRect(x, y, w, h, radius, col)
+}
+
+// roundedRect is one per-corner rounded rectangle in canvas coordinates.
+type roundedRect struct {
+	x, y, w, h                                 int32
+	topLeft, topRight, bottomRight, bottomLeft int32
+}
+
+// contains reports whether a canvas-space point lies inside the shape.
+func (r roundedRect) contains(fx, fy float64) bool {
+	return roundRectContains(fx-float64(r.x), fy-float64(r.y), float64(r.w), float64(r.h),
+		float64(r.topLeft), float64(r.topRight), float64(r.bottomRight), float64(r.bottomLeft))
+}
+
+// premulColor stores premultiplied 8-bit BGRA channels matching Canvas.Pix.
+type premulColor struct {
+	b, g, r, a uint32
+}
+
+func toPremul(col color.RGBA) premulColor {
+	a := uint32(col.A)
+	return premulColor{
+		b: uint32(col.B) * a / 255,
+		g: uint32(col.G) * a / 255,
+		r: uint32(col.R) * a / 255,
+		a: a,
+	}
+}
+
+func premulOver(dst, src premulColor) premulColor {
+	inv := 255 - src.a
+	return premulColor{
+		b: src.b + dst.b*inv/255,
+		g: src.g + dst.g*inv/255,
+		r: src.r + dst.r*inv/255,
+		a: src.a + dst.a*inv/255,
+	}
+}
+
+// FillAndStrokeRoundRect paints a rounded rectangle and its inner border in a
+// single pass so curved outer-edge pixels are supersampled once instead of
+// accumulating coverage from separate fill and stroke passes.
+func (c *Canvas) FillAndStrokeRoundRect(x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, strokeWidth int32, fill, stroke color.RGBA) {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	if strokeWidth <= 0 || stroke.A == 0 {
+		c.FillRoundRectCorners(x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, fill)
+		return
+	}
+	limit := w / 2
+	if h/2 < limit {
+		limit = h / 2
+	}
+	outer := roundedRect{
+		x: x, y: y, w: w, h: h,
+		topLeft:     clampRadius(topLeft, limit),
+		topRight:    clampRadius(topRight, limit),
+		bottomRight: clampRadius(bottomRight, limit),
+		bottomLeft:  clampRadius(bottomLeft, limit),
+	}
+	fillPre := toPremul(fill)
+	borderPre := premulOver(fillPre, toPremul(stroke))
+	if int64(strokeWidth)*2 >= int64(w) || int64(strokeWidth)*2 >= int64(h) {
+		c.fillRoundRectPremul(outer, borderPre)
+		return
+	}
+	innerW, innerH := w-2*strokeWidth, h-2*strokeWidth
+	innerLimit := innerW / 2
+	if innerH/2 < innerLimit {
+		innerLimit = innerH / 2
+	}
+	inner := roundedRect{
+		x: x + strokeWidth, y: y + strokeWidth, w: innerW, h: innerH,
+		topLeft:     clampRadius(outer.topLeft-strokeWidth, innerLimit),
+		topRight:    clampRadius(outer.topRight-strokeWidth, innerLimit),
+		bottomRight: clampRadius(outer.bottomRight-strokeWidth, innerLimit),
+		bottomLeft:  clampRadius(outer.bottomLeft-strokeWidth, innerLimit),
+	}
+
+	visLeft, visTop, visRight, visBottom := c.clipRect(0, 0, c.W, c.H)
+	if visLeft >= visRight || visTop >= visBottom {
+		return
+	}
+	rowStart := clampInt64ToInt32(int64(visTop)-int64(y), 0, h)
+	rowEnd := clampInt64ToInt32(int64(visBottom)-int64(y), 0, h)
+	for row := rowStart; row < rowEnd; row++ {
+		py := y + row
+		outerLeftStart, outerLeftEnd := leftSpan(x, row, h, outer.topLeft, outer.bottomLeft)
+		outerRightStart, outerRightEnd := rightSpan(x, w, row, h, outer.topRight, outer.bottomRight)
+
+		if row < strokeWidth || row >= h-strokeWidth {
+			c.fillAndStrokeSpan(outerLeftStart, outerLeftEnd, py, visLeft, visRight, outer, inner, fillPre, borderPre)
+			rightStart := max(outerRightStart, outerLeftEnd)
+			if rightStart > outerLeftEnd {
+				c.fillPremulSpan(outerLeftEnd, rightStart, py, visLeft, visRight, borderPre)
+			}
+			c.fillAndStrokeSpan(rightStart, outerRightEnd, py, visLeft, visRight, outer, inner, fillPre, borderPre)
+			continue
+		}
+
+		innerRow := row - strokeWidth
+		innerLeftStart, innerLeftEnd := leftSpan(inner.x, innerRow, innerH, inner.topLeft, inner.bottomLeft)
+		innerRightStart, innerRightEnd := rightSpan(inner.x, innerW, innerRow, innerH, inner.topRight, inner.bottomRight)
+
+		c.fillAndStrokeSpan(outerLeftStart, outerLeftEnd, py, visLeft, visRight, outer, inner, fillPre, borderPre)
+		cursor := outerLeftEnd
+		if innerLeftStart > cursor {
+			c.fillPremulSpan(cursor, innerLeftStart, py, visLeft, visRight, borderPre)
+			cursor = innerLeftStart
+		}
+		if innerLeftEnd > cursor {
+			c.fillAndStrokeSpan(cursor, innerLeftEnd, py, visLeft, visRight, outer, inner, fillPre, borderPre)
+			cursor = innerLeftEnd
+		}
+		if innerRightStart > cursor {
+			c.fillPremulSpan(cursor, innerRightStart, py, visLeft, visRight, fillPre)
+			cursor = innerRightStart
+		}
+		if innerRightEnd > cursor {
+			c.fillAndStrokeSpan(cursor, innerRightEnd, py, visLeft, visRight, outer, inner, fillPre, borderPre)
+			cursor = innerRightEnd
+		}
+		if outerRightStart > cursor {
+			c.fillPremulSpan(cursor, outerRightStart, py, visLeft, visRight, borderPre)
+			cursor = outerRightStart
+		}
+		if outerRightEnd > cursor {
+			c.fillAndStrokeSpan(cursor, outerRightEnd, py, visLeft, visRight, outer, inner, fillPre, borderPre)
+		}
+	}
+}
+
+func (c *Canvas) fillRoundRectPremul(outer roundedRect, col premulColor) {
+	visLeft, visTop, visRight, visBottom := c.clipRect(0, 0, c.W, c.H)
+	if visLeft >= visRight || visTop >= visBottom {
+		return
+	}
+	empty := roundedRect{}
+	rowStart := clampInt64ToInt32(int64(visTop)-int64(outer.y), 0, outer.h)
+	rowEnd := clampInt64ToInt32(int64(visBottom)-int64(outer.y), 0, outer.h)
+	for row := rowStart; row < rowEnd; row++ {
+		py := outer.y + row
+		outerLeftStart, outerLeftEnd := leftSpan(outer.x, row, outer.h, outer.topLeft, outer.bottomLeft)
+		outerRightStart, outerRightEnd := rightSpan(outer.x, outer.w, row, outer.h, outer.topRight, outer.bottomRight)
+		c.fillAndStrokeSpan(outerLeftStart, outerLeftEnd, py, visLeft, visRight, outer, empty, premulColor{}, col)
+		rightStart := max(outerRightStart, outerLeftEnd)
+		if rightStart > outerLeftEnd {
+			c.fillPremulSpan(outerLeftEnd, rightStart, py, visLeft, visRight, col)
+		}
+		c.fillAndStrokeSpan(rightStart, outerRightEnd, py, visLeft, visRight, outer, empty, premulColor{}, col)
+	}
+}
+
+func (c *Canvas) fillPremulSpan(first, last, py, visLeft, visRight int32, col premulColor) {
+	if col.a == 0 {
+		return
+	}
+	start := clampInt32(first, visLeft, visRight)
+	end := clampInt32(last, visLeft, visRight)
+	if start >= end {
+		return
+	}
+	base := int(py) * int(c.Stride)
+	if col.a == 255 {
+		b0, b1, b2 := byte(col.b), byte(col.g), byte(col.r)
+		for px := int(start); px < int(end); px++ {
+			off := base + px*4
+			c.Pix[off+0] = b0
+			c.Pix[off+1] = b1
+			c.Pix[off+2] = b2
+			c.Pix[off+3] = 255
+		}
+		return
+	}
+	inv := 255 - col.a
+	for px := int(start); px < int(end); px++ {
+		off := base + px*4
+		c.Pix[off+0] = byte(col.b + uint32(c.Pix[off+0])*inv/255)
+		c.Pix[off+1] = byte(col.g + uint32(c.Pix[off+1])*inv/255)
+		c.Pix[off+2] = byte(col.r + uint32(c.Pix[off+2])*inv/255)
+		c.Pix[off+3] = byte(col.a + uint32(c.Pix[off+3])*inv/255)
+	}
+}
+
+func (c *Canvas) fillAndStrokeSpan(first, last, py, visLeft, visRight int32, outer, inner roundedRect, fillPre, borderPre premulColor) {
+	start := clampInt32(first, visLeft, visRight)
+	end := clampInt32(last, visLeft, visRight)
+	for px := start; px < end; px++ {
+		fillCount := uint32(0)
+		strokeCount := uint32(0)
+		for sy := 0; sy < 4; sy++ {
+			fy := float64(py) + (float64(sy)+0.5)/4
+			for sx := 0; sx < 4; sx++ {
+				fx := float64(px) + (float64(sx)+0.5)/4
+				if !outer.contains(fx, fy) {
+					continue
+				}
+				if inner.w > 0 && inner.h > 0 && inner.contains(fx, fy) {
+					fillCount++
+				} else {
+					strokeCount++
+				}
+			}
+		}
+		if fillCount == 0 && strokeCount == 0 {
+			continue
+		}
+		col := premulColor{
+			b: (fillCount*fillPre.b + strokeCount*borderPre.b) / 16,
+			g: (fillCount*fillPre.g + strokeCount*borderPre.g) / 16,
+			r: (fillCount*fillPre.r + strokeCount*borderPre.r) / 16,
+			a: (fillCount*fillPre.a + strokeCount*borderPre.a) / 16,
+		}
+		c.fillPremulSpan(px, px+1, py, visLeft, visRight, col)
+	}
+}
+
+// StrokeRoundRectCorners paints an inner border strokeWidth pixels thick just
+// inside the per-corner rounded rectangle: the pixels inside the outer shape
+// and outside the inner shape (x+strokeWidth, y+strokeWidth) with the radii
+// reduced by strokeWidth. Straight edges stay crisp and only the corner curves
+// are 4x4 supersampled. The row spans are disjoint, so a translucent colour is
+// blended exactly once per pixel even where a curve meets an edge.
+func (c *Canvas) StrokeRoundRectCorners(x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, strokeWidth int32, col color.RGBA) {
+	if w <= 0 || h <= 0 || strokeWidth <= 0 {
+		return
+	}
+	limit := w / 2
+	if h/2 < limit {
+		limit = h / 2
+	}
+	outer := roundedRect{
+		x: x, y: y, w: w, h: h,
+		topLeft:     clampRadius(topLeft, limit),
+		topRight:    clampRadius(topRight, limit),
+		bottomRight: clampRadius(bottomRight, limit),
+		bottomLeft:  clampRadius(bottomLeft, limit),
+	}
+	if int64(strokeWidth)*2 >= int64(w) || int64(strokeWidth)*2 >= int64(h) {
+		c.FillRoundRectCorners(x, y, w, h, outer.topLeft, outer.topRight, outer.bottomRight, outer.bottomLeft, col)
+		return
+	}
+	innerW, innerH := w-2*strokeWidth, h-2*strokeWidth
+	innerLimit := innerW / 2
+	if innerH/2 < innerLimit {
+		innerLimit = innerH / 2
+	}
+	inner := roundedRect{
+		x: x + strokeWidth, y: y + strokeWidth, w: innerW, h: innerH,
+		topLeft:     clampRadius(outer.topLeft-strokeWidth, innerLimit),
+		topRight:    clampRadius(outer.topRight-strokeWidth, innerLimit),
+		bottomRight: clampRadius(outer.bottomRight-strokeWidth, innerLimit),
+		bottomLeft:  clampRadius(outer.bottomLeft-strokeWidth, innerLimit),
+	}
+
+	visLeft, visTop, visRight, visBottom := c.clipRect(0, 0, c.W, c.H)
+	if visLeft >= visRight || visTop >= visBottom {
+		return
+	}
+	rowStart := clampInt64ToInt32(int64(visTop)-int64(y), 0, h)
+	rowEnd := clampInt64ToInt32(int64(visBottom)-int64(y), 0, h)
+
+	for row := rowStart; row < rowEnd; row++ {
+		py := y + row
+		outerLeftStart, outerLeftEnd := leftSpan(x, row, h, outer.topLeft, outer.bottomLeft)
+		outerRightStart, outerRightEnd := rightSpan(x, w, row, h, outer.topRight, outer.bottomRight)
+
+		if row < strokeWidth || row >= h-strokeWidth {
+			// The row is above or below the inner rectangle, so the whole span
+			// between the corner curves is border.
+			c.strokeSpan(outerLeftStart, outerLeftEnd, py, visLeft, visRight, outer, inner, col)
+			rightStart := outerRightStart
+			if rightStart < outerLeftEnd {
+				rightStart = outerLeftEnd
+			}
+			if rightStart > outerLeftEnd {
+				c.FillRect(outerLeftEnd, py, rightStart-outerLeftEnd, 1, col)
+			}
+			c.strokeSpan(rightStart, outerRightEnd, py, visLeft, visRight, outer, inner, col)
+			continue
+		}
+
+		innerRow := row - strokeWidth
+		innerLeftStart, innerLeftEnd := leftSpan(inner.x, innerRow, innerH, inner.topLeft, inner.bottomLeft)
+		innerRightStart, innerRightEnd := rightSpan(inner.x, innerW, innerRow, innerH, inner.topRight, inner.bottomRight)
+
+		// Advance one monotonic cursor across the row so overlapping outer and
+		// inner curve spans (for example strokeWidth=1 on a curved corner) are
+		// never supersampled twice.
+		c.strokeSpan(outerLeftStart, outerLeftEnd, py, visLeft, visRight, outer, inner, col)
+		cursor := outerLeftEnd
+		if innerLeftStart > cursor {
+			c.FillRect(cursor, py, innerLeftStart-cursor, 1, col)
+			cursor = innerLeftStart
+		}
+		if innerLeftEnd > cursor {
+			c.strokeSpan(cursor, innerLeftEnd, py, visLeft, visRight, outer, inner, col)
+			cursor = innerLeftEnd
+		}
+		if innerRightStart > cursor {
+			cursor = innerRightStart
+		}
+		if innerRightEnd > cursor {
+			c.strokeSpan(cursor, innerRightEnd, py, visLeft, visRight, outer, inner, col)
+			cursor = innerRightEnd
+		}
+		if outerRightStart > cursor {
+			c.FillRect(cursor, py, outerRightStart-cursor, 1, col)
+			cursor = outerRightStart
+		}
+		if outerRightEnd > cursor {
+			c.strokeSpan(cursor, outerRightEnd, py, visLeft, visRight, outer, inner, col)
+		}
+	}
+}
+
+// leftSpan returns the pixel columns a left corner curve can touch on one row,
+// from the leftmost outer boundary to the rightmost inner one. A zero radius
+// collapses the span to the edge itself.
+func leftSpan(originX, row, height, topRadius, bottomRadius int32) (start, end int32) {
+	smallest, largest := rowInsetRange(row, height, topRadius, bottomRadius)
+	return originX + int32(math.Floor(smallest)), originX + int32(math.Ceil(largest))
+}
+
+// rightSpan is leftSpan mirrored to the right edge of a rectangle of width.
+func rightSpan(originX, width, row, height, topRadius, bottomRadius int32) (start, end int32) {
+	smallest, largest := rowInsetRange(row, height, topRadius, bottomRadius)
+	return originX + width - int32(math.Ceil(largest)), originX + width - int32(math.Floor(smallest))
+}
+
+// rowInsetRange is the smallest and largest horizontal cut one corner takes
+// from a side across a pixel row. A top corner's inset shrinks downwards and a
+// bottom corner's grows, so the row's two edges bound every boundary position.
+func rowInsetRange(row, height, topRadius, bottomRadius int32) (smallest, largest float64) {
+	if topRadius > 0 && row < topRadius {
+		smallest = circleRowInset(topRadius, float64(topRadius-row-1))
+		largest = circleRowInset(topRadius, float64(topRadius-row))
+		return smallest, largest
+	}
+	if bottomRadius > 0 && row >= height-bottomRadius {
+		smallest = circleRowInset(bottomRadius, float64(row-(height-bottomRadius)))
+		largest = circleRowInset(bottomRadius, float64(row+1-(height-bottomRadius)))
+		return smallest, largest
+	}
+	return 0, 0
+}
+
+// circleRowInset is the horizontal cut at a distance from a corner circle's
+// centre: zero on the centre line and the radius at the edge.
+func circleRowInset(radius int32, distance float64) float64 {
+	if distance <= 0 {
+		return 0
+	}
+	r := float64(radius)
+	if distance >= r {
+		return r
+	}
+	return r - math.Sqrt(r*r-distance*distance)
+}
+
+// strokeSpan supersamples the border pixels in [first, last) on one row.
+func (c *Canvas) strokeSpan(first, last, py, visLeft, visRight int32, outer, inner roundedRect, col color.RGBA) {
+	start := clampInt32(first, visLeft, visRight)
+	end := clampInt32(last, visLeft, visRight)
+	for px := start; px < end; px++ {
+		c.strokePixel(px, py, outer, inner, col)
+	}
+}
+
+// strokePixel blends the part of one pixel inside the outer shape and outside
+// the inner shape. Full coverage is filled solid, so straight edges stay crisp.
+func (c *Canvas) strokePixel(px, py int32, outer, inner roundedRect, col color.RGBA) {
+	inside := 0
+	for sy := 0; sy < 4; sy++ {
+		for sx := 0; sx < 4; sx++ {
+			fx := float64(px) + (float64(sx)+0.5)/4
+			fy := float64(py) + (float64(sy)+0.5)/4
+			if outer.contains(fx, fy) && !inner.contains(fx, fy) {
+				inside++
+			}
+		}
+	}
+	if inside == 0 {
+		return
+	}
+	if inside == 16 {
+		c.FillRect(px, py, 1, 1, col)
+		return
+	}
+	c.blendPixel(px, py, color.RGBA{
+		R: col.R, G: col.G, B: col.B,
+		A: uint8(uint32(col.A) * uint32(inside) / 16),
+	})
 }
 
 // FillCircle paints an anti-aliased circle with 4x4 coverage sampling. The
@@ -332,7 +697,7 @@ func (c *Canvas) FillCircle(cx, cy, radius int32, col color.RGBA) {
 	if radius <= 0 {
 		return
 	}
-	radiusSquared := float64(radius * radius)
+	radiusSquared := float64(radius) * float64(radius)
 	x0 := clampInt32(cx-radius, 0, c.W)
 	x1 := clampInt32(cx+radius+1, 0, c.W)
 	y0 := clampInt32(cy-radius, 0, c.H)
@@ -595,4 +960,14 @@ func clampInt32(v, lo, hi int32) int32 {
 		return hi
 	}
 	return v
+}
+
+func clampInt64ToInt32(v int64, lo, hi int32) int32 {
+	if v < int64(lo) {
+		return lo
+	}
+	if v > int64(hi) {
+		return hi
+	}
+	return int32(v)
 }

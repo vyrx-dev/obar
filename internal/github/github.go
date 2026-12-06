@@ -1,7 +1,8 @@
 // Package github is a client for the optional GitHub CLI. It runs `gh api`
 // through exec.CommandContext, parses only the fields the bar draws and never
-// reads, passes or logs a token. All reads are GETs; the only write is the
-// explicit MarkAllRead PUT. The token stays inside gh's own credential store.
+// reads, passes or logs a token. All reads are GETs; the only writes are the
+// explicit MarkAllRead PUT and the per-thread MarkThreadRead PATCH. The token
+// stays inside gh's own credential store.
 package github
 
 import (
@@ -31,6 +32,15 @@ const (
 	authTimeout = 5 * time.Second
 	// maxPages keeps a runaway Link chain from spawning children forever.
 	maxPages = 5
+	// maxCommandOutputBytes bounds one gh api reply, so a runaway response
+	// cannot exhaust memory.
+	maxCommandOutputBytes = 4 << 20
+	// maxCommandStderrBytes bounds diagnostics; gh's errors are classified by
+	// exit code and status, never by their text.
+	maxCommandStderrBytes = 64 << 10
+	// commandWaitDelay bounds how long gh may linger after its pipes close
+	// before Wait kills it, so an inherited pipe cannot hang the bar.
+	commandWaitDelay = 2 * time.Second
 )
 
 type runnerFunc func(ctx context.Context, args ...string) ([]byte, error)
@@ -50,8 +60,40 @@ func newWithRunner(runner runnerFunc) *Client {
 	return &Client{runner: runner}
 }
 
+// commandBuffer is a bounded write sink. Once full it keeps draining without
+// growing, and records overflow so the caller can fail instead of reading a
+// truncated reply as a real one.
+type commandBuffer struct {
+	limit    int
+	buf      bytes.Buffer
+	overflow bool
+}
+
+func (b *commandBuffer) Write(p []byte) (int, error) {
+	if b.overflow {
+		return len(p), nil
+	}
+	if b.buf.Len()+len(p) > b.limit {
+		b.overflow = true
+		return len(p), nil
+	}
+	return b.buf.Write(p)
+}
+
+func (b *commandBuffer) Bytes() []byte { return b.buf.Bytes() }
+
 func runCommand(ctx context.Context, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, "gh", args...).Output()
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.WaitDelay = commandWaitDelay
+	stdout := &commandBuffer{limit: maxCommandOutputBytes}
+	stderr := &commandBuffer{limit: maxCommandStderrBytes}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	err := cmd.Run()
+	if stdout.overflow {
+		return nil, errors.New("gh api output over the size cap")
+	}
+	return stdout.Bytes(), err
 }
 
 // Available reports whether gh is on PATH.
@@ -118,7 +160,8 @@ func (c *Client) call(ctx context.Context, timeout time.Duration, args ...string
 }
 
 // classifyStatus maps an HTTP error status to the card's failure classes. A
-// 403 with the rate limit exhausted is a rate limit, not a missing scope.
+// 403 carrying a valid Retry-After (secondary rate limit) or an exhausted
+// X-RateLimit-Remaining is a rate limit, not a missing scope.
 func classifyStatus(response apiResponse) FailureKind {
 	switch response.Status {
 	case http.StatusUnauthorized:
@@ -126,6 +169,9 @@ func classifyStatus(response apiResponse) FailureKind {
 	case http.StatusTooManyRequests:
 		return KindRateLimit
 	case http.StatusForbidden:
+		if _, ok := parseRetryAfter(response.Header, time.Now()); ok {
+			return KindRateLimit
+		}
 		if strings.TrimSpace(response.Header.Get("X-RateLimit-Remaining")) == "0" {
 			return KindRateLimit
 		}
@@ -174,10 +220,15 @@ func parseResponse(data []byte) (apiResponse, error) {
 	return apiResponse{Status: status, Header: header, Body: data[bodyStart:]}, nil
 }
 
-// parseRateLimitReset reads X-RateLimit-Reset as the Unix seconds GitHub
-// sends. A missing or malformed value is zero and the caller falls back to a
-// short local backoff.
+// parseRateLimitReset derives the next allowed request time. A secondary rate
+// limit's Retry-After header wins over the primary X-RateLimit-Reset value; a
+// missing or malformed value is zero and the caller falls back to a short
+// local backoff.
 func parseRateLimitReset(header http.Header) time.Time {
+	now := time.Now()
+	if reset, ok := parseRetryAfter(header, now); ok {
+		return reset
+	}
 	raw := strings.TrimSpace(header.Get("X-RateLimit-Reset"))
 	if raw == "" {
 		return time.Time{}
@@ -187,6 +238,27 @@ func parseRateLimitReset(header http.Header) time.Time {
 		return time.Time{}
 	}
 	return time.Unix(seconds, 0)
+}
+
+// parseRetryAfter reads the secondary rate-limit hint as either integer delay
+// seconds or an RFC1123 HTTP-date. A syntactically valid header is reported
+// even when the date has already passed, so the caller can still classify the
+// response as a rate limit.
+func parseRetryAfter(header http.Header, now time.Time) (time.Time, bool) {
+	raw := strings.TrimSpace(header.Get("Retry-After"))
+	if raw == "" {
+		return time.Time{}, false
+	}
+	if seconds, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		if seconds < 0 {
+			return time.Time{}, false
+		}
+		return now.Add(time.Duration(seconds) * time.Second), true
+	}
+	if when, err := http.ParseTime(raw); err == nil {
+		return when, true
+	}
+	return time.Time{}, false
 }
 
 func parseStatusLine(line string) (int, bool) {
@@ -225,12 +297,24 @@ func getArgs(endpoint string) []string {
 	return []string{"api", "-i", "--method", "GET", endpoint}
 }
 
-// MarkAllRead marks every notification read with one PUT. It is the only
-// write this package performs and runs only from the card's explicit tick
-// button.
+// MarkAllRead marks every notification read with one PUT. It runs only from the
+// card's explicit tick button.
 func (c *Client) MarkAllRead(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, notificationsTimeout)
 	defer cancel()
 	_, err := c.call(ctx, notificationsTimeout, "api", "-i", "--method", "PUT", "notifications")
+	return err
+}
+
+// MarkThreadRead marks one notification thread read with a PATCH. The thread id
+// is validated as a numeric segment before any gh call, so a crafted row id can
+// never steer the request to another endpoint.
+func (c *Client) MarkThreadRead(ctx context.Context, threadID string) error {
+	if !numericSegment(threadID) {
+		return Failure{Kind: KindDecode}
+	}
+	ctx, cancel := context.WithTimeout(ctx, notificationsTimeout)
+	defer cancel()
+	_, err := c.call(ctx, notificationsTimeout, "api", "-i", "--method", "PATCH", "notifications/threads/"+threadID)
 	return err
 }

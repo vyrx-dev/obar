@@ -42,6 +42,3 @@ func (d *DoubleClick) Cancel() {
 	d.have = false
 	d.bar = nil
 }
-
-// Pending reports whether a first click is waiting for a second.
-func (d *DoubleClick) Pending() bool { return d.have }

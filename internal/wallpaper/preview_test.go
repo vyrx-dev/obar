@@ -48,6 +48,30 @@ func TestPreviewToolArgs(t *testing.T) {
 	}
 }
 
+func TestPreviewArgsMakesTheSourceAbsolute(t *testing.T) {
+	abs, err := safePreviewSource("-danger:name.png")
+	if err != nil {
+		t.Fatalf("safePreviewSource() = %v", err)
+	}
+	got := previewArgs(abs, 204, 115)
+	source := got[8]
+	if !filepath.IsAbs(source) {
+		t.Fatalf("source = %q, want an absolute path", source)
+	}
+	if strings.HasPrefix(source, "-") {
+		t.Fatalf("source = %q, still looks like an option", source)
+	}
+}
+
+func TestSafePreviewSourceFailsClosed(t *testing.T) {
+	if _, err := safePreviewSource(""); err == nil {
+		t.Fatal("safePreviewSource(\"\") accepted an empty source")
+	}
+	if _, err := safePreviewSource("   "); err == nil {
+		t.Fatal("safePreviewSource accepted a blank source")
+	}
+}
+
 func TestPreviewToolChildCachesOnDisk(t *testing.T) {
 	shimDir := t.TempDir()
 	logPath := filepath.Join(t.TempDir(), "calls.log")
@@ -64,7 +88,7 @@ func TestPreviewToolChildCachesOnDisk(t *testing.T) {
 	t.Setenv("PREVIEW_FIXTURE", fixture)
 
 	tool := NewPreviewTool()
-	if tool == nil || tool.Name() != "magick" {
+	if tool == nil || tool.name != "magick" {
 		t.Fatalf("tool = %+v, want magick", tool)
 	}
 	source := filepath.Join(t.TempDir(), "source.png")
@@ -150,7 +174,7 @@ func previewShim(t *testing.T, body string) (tool *PreviewTool, logPath string) 
 	t.Setenv("PREVIEW_LOCK", lockPath)
 	t.Setenv("PREVIEW_FIXTURE", fixture)
 	tool = NewPreviewTool()
-	if tool == nil || tool.Name() != "magick" {
+	if tool == nil || tool.name != "magick" {
 		t.Fatalf("tool = %+v, want the fake magick", tool)
 	}
 	return tool, logPath

@@ -28,7 +28,40 @@ func Draw(pixels []byte, width, height, stride, scale int32, state *StripState, 
 			animating = true
 		}
 	}
+	if state.OverflowCount > 0 && state.OverflowRect.W > 0 && state.OverflowRect.H > 0 {
+		drawOverflowPill(canvas, state.Faces, scale, state)
+	}
 	return animating
+}
+
+// drawOverflowPill paints the "+N more" affordance at the far end of the
+// stack, right-aligned with the toasts and highlighted while hovered.
+func drawOverflowPill(canvas *render.Canvas, faces *render.FaceSet, scale int32, state *StripState) {
+	rect := state.OverflowRect
+	x, y := rect.X*scale, rect.Y*scale
+	width, height := rect.W*scale, rect.H*scale
+	base := theme.BarBackground
+	foreground := theme.MenuSecondaryForeground
+	if state.HoveredOverflow {
+		base = theme.MenuHoverBackground
+		foreground = theme.MenuHoverForeground
+	}
+	radius := theme.NotifyCornerRadiusValue() * scale
+	canvas.FillAndStrokeRoundRect(x, y, width, height, radius, radius, radius, radius,
+		scale, theme.WithSurfaceOpacity(base), theme.MenuDivider)
+
+	var face *render.Face
+	if faces != nil {
+		face = faces.Bold
+		if face == nil {
+			face = faces.Primary
+		}
+	}
+	if face == nil || state.OverflowText == "" {
+		return
+	}
+	textX := x + (width-int32(face.MeasureString(state.OverflowText)))/2
+	drawText(canvas, face, faces.Fallback, textX, y, height, state.OverflowText, foreground)
 }
 
 // toastSlideOffset is a toast's horizontal travel in physical pixels at now:
@@ -47,38 +80,52 @@ func toastSlideOffset(state *StripState, toast ToastLayout, scale int32, now tim
 // its current slide offset, clipped to the surface. A right-flushed stack of
 // narrower toasts therefore leaves the transparent left band out of the frost.
 func toastBlurRects(state *StripState, now time.Time, scale, width, height int32) []wl.InputRect {
+	if theme.SurfaceOpacity.Load() >= uint32(theme.SurfaceOpacityOpaque) {
+		return nil
+	}
 	if state == nil {
 		return nil
 	}
 	if scale < 1 {
 		scale = 1
 	}
-	rects := make([]wl.InputRect, 0, len(state.Toasts))
+	rects := make([]wl.InputRect, 0, len(state.Toasts)*4)
+	radius := theme.NotifyCornerRadiusValue()
 	for _, toast := range state.Toasts {
-		x0 := toast.X*scale + toastSlideOffset(state, toast, scale, now)
-		y0 := toast.Y * scale
-		x1, y1 := x0+toast.W*scale, y0+toast.H*scale
-		if x0 < 0 {
-			x0 = 0
-		}
-		if y0 < 0 {
-			y0 = 0
-		}
-		if x1 > width {
-			x1 = width
-		}
-		if y1 > height {
-			y1 = height
-		}
-		if x1 <= x0 || y1 <= y0 {
+		physX0 := toast.X*scale + toastSlideOffset(state, toast, scale, now)
+		physY0 := toast.Y * scale
+		physW := toast.W * scale
+		physH := toast.H * scale
+		// Round every edge inward so the logical rectangle never reaches past the
+		// painted pixels on HiDPI outputs.
+		logical, ok := wl.InwardLogicalRect(physX0, physY0, physW, physH, scale)
+		if !ok {
 			continue
 		}
-		rects = append(rects, wl.InputRect{X: x0, Y: y0, Width: x1 - x0, Height: y1 - y0})
+		// Compute the rounded strips in logical coordinates first, then scale and
+		// clip to the strip surface. That keeps a sliding toast's clipped edge
+		// square (no false corner notch) and keeps HiDPI coordinates aligned to
+		// scale multiples.
+		rounded := wl.RoundedBlurRects(logical.X, logical.Y, logical.Width, logical.Height,
+			radius, radius, radius, radius)
+		rounded = wl.ScaleInputRectsInPlace(rounded, scale)
+		rounded = wl.ClipInputRects(rounded, 0, 0, width, height)
+		rects = append(rects, rounded...)
+	}
+	if state.OverflowCount > 0 && state.OverflowRect.W > 0 && state.OverflowRect.H > 0 {
+		rect := state.OverflowRect
+		logical, ok := wl.InwardLogicalRect(rect.X*scale, rect.Y*scale, rect.W*scale, rect.H*scale, scale)
+		if ok {
+			rounded := wl.RoundedBlurRects(logical.X, logical.Y, logical.Width, logical.Height,
+				radius, radius, radius, radius)
+			rounded = wl.ScaleInputRectsInPlace(rounded, scale)
+			rects = append(rects, wl.ClipInputRects(rounded, 0, 0, width, height)...)
+		}
 	}
 	return rects
 }
 
-// drawToast paints one square toast and reports whether it is mid-motion.
+// drawToast paints one rounded toast and reports whether it is mid-motion.
 // Every child uses the toast's own y (plus the animation offset), not the strip
 // origin, so stacked toasts never overprint at the top.
 func drawToast(canvas *render.Canvas, faces *render.FaceSet, scale int32, toast ToastLayout, state *StripState, now time.Time) bool {
@@ -93,20 +140,17 @@ func drawToast(canvas *render.Canvas, faces *render.FaceSet, scale int32, toast 
 	if state.HoveredID == toast.ID {
 		base = theme.MenuHoverBackground
 	}
-	canvas.FillRect(x, y, width, height, theme.WithSurfaceOpacity(base))
-
-	// A square 1 px border on all four edges, matching the bar and cards.
-	border := theme.MenuDivider
-	canvas.FillRect(x, y, width, scale, border)
-	canvas.FillRect(x, y+height-scale, width, scale, border)
-	canvas.FillRect(x, y, scale, height, border)
-	canvas.FillRect(x+width-scale, y, scale, height, border)
+	radius := theme.NotifyCornerRadiusValue() * scale
+	canvas.FillAndStrokeRoundRect(x, y, width, height, radius, radius, radius, radius,
+		scale, theme.WithSurfaceOpacity(base), theme.MenuDivider)
 
 	if toast.Urgency == UrgencyCritical {
-		// Straight full-height accent inside the left border.
+		// The accent is clipped to the rounded toast so it never pokes outside
+		// the left corners.
 		accent := toast.Accent
-		canvas.FillRect(x+accent.X*scale, y+accent.Y*scale,
-			accent.W*scale, accent.H*scale, theme.NotifyUrgencyCritical)
+		canvas.FillRoundRectSegment(x, y, width, height, radius, radius, radius, radius,
+			x+accent.X*scale, y+accent.Y*scale, accent.W*scale, accent.H*scale,
+			theme.NotifyUrgencyCritical)
 	}
 
 	imageIndent := int32(0)
@@ -139,7 +183,8 @@ func drawToast(canvas *render.Canvas, faces *render.FaceSet, scale int32, toast 
 		actionWidth := action.W * scale
 		actionHeight := action.H * scale
 		if state.HoveredID == toast.ID && state.HoveredAction == action.Key {
-			canvas.FillRect(actionX, actionY, actionWidth, actionHeight, theme.MenuSelectedBackground)
+			canvas.FillRoundRect(actionX, actionY, actionWidth, actionHeight,
+				4*scale, theme.MenuSelectedBackground)
 		}
 		if faces == nil || faces.Bold == nil {
 			continue
