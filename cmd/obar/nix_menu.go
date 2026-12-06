@@ -22,19 +22,21 @@ const (
 	nixInputsHeadID  = "nix:inputs:heading"
 )
 
-// nixMenuItems builds the compact Nix card: a frosted status box, one
-// generation line and the flake inputs, oldest first. detail is read on demand
-// when the card opens.
+// nixMenuItems builds the compact Nix card: a frosted status box, a hairline,
+// one generation line and the flake inputs, oldest first. detail is read on
+// demand when the card opens.
 func nixMenuItems(detail nixupdate.Detail, now time.Time) (menu.Header, []menu.Item) {
-	header := menu.Header{Title: "nix", Icon: nixMenuIcon}
-	items := nixStatusRows(detail)
+	items := []menu.Item{{Spacer: true, Height: 6}}
+	items = append(items, nixStatusRows(detail)...)
+	items = append(items, menu.Item{Separator: true, Height: 9})
 	if detail.GenerationCount > 0 {
 		items = append(items, nixGenerationRow(detail))
 	}
 	if len(detail.Inputs) > 0 {
 		items = append(items, nixInputRows(detail, now)...)
 	}
-	return header, items
+	items = append(items, menu.Item{Spacer: true, Height: 6})
+	return menu.Header{}, items
 }
 
 // nixStatusRows draws the hero box. The accent rail marks a current system
@@ -56,6 +58,8 @@ func nixStatusRows(detail nixupdate.Detail) []menu.Item {
 		ID:        nixHeroReleaseID,
 		Label:     release,
 		Trailing:  generation,
+		Icon:      nixMenuIcon,
+		TightIcon: true,
 		Height:    24,
 		Static:    true,
 		Box:       true,
@@ -140,9 +144,6 @@ func nixInputRows(detail nixupdate.Detail, now time.Time) []menu.Item {
 		Label:   "flake inputs",
 		Height:  20,
 		Static:  true,
-		Section: true,
-		// Heading renders the right-aligned total; a Section alone keeps the
-		// row out of the pointer hit-test and reads as a section band.
 		Heading: true,
 	}
 	if detail.TotalInputs > 4 {
@@ -159,7 +160,7 @@ func nixInputRows(detail nixupdate.Detail, now time.Time) []menu.Item {
 			ID:       "nix:input:" + input.Name,
 			Label:    input.Name,
 			Trailing: nixInputAge(input, now),
-			Height:   22,
+			Height:   24,
 			Static:   true,
 		})
 	}

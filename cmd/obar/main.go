@@ -2711,9 +2711,9 @@ func main() {
 		header, items := nixMenuItems(nixClient.Detail(now), now)
 		nixMenu.SetItems(header, items)
 	}
-	openNixMenu := func(b *bar.Bar) {
+	openNixMenu := func(b *bar.Bar) error {
 		if bars[b.Output()] != b {
-			return
+			return errors.New("no such output")
 		}
 		closeMenus()
 		menuEpoch.Add(1)
@@ -2741,9 +2741,10 @@ func main() {
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: nix menu: %v", err)
 			m.Close()
-			return
+			return err
 		}
 		nixMenu, nixMenuBar = m, b
+		return nil
 	}
 	handleNixClick := func(b *bar.Bar) {
 		if nixMenu != nil && nixMenuBar == b && nixMenu.IsOpen() {
@@ -3676,7 +3677,7 @@ func main() {
 		case cardAI:
 			openAIMenu(b)
 		case cardNix:
-			openNixMenu(b)
+			return openNixMenu(b)
 		case cardGitHub:
 			openGitHubMenu(b)
 		case cardBattery:

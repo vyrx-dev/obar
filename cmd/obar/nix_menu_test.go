@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -46,8 +47,14 @@ func nixRow(t *testing.T, items []menu.Item, id string) menu.Item {
 
 func TestNixMenuHero(t *testing.T) {
 	header, items := nixMenuItems(nixTestDetail(), nixTestNow())
-	if header.Title != "nix" || header.Icon != '\uf2dc' {
-		t.Fatalf("header = %+v, want title nix and the Nix glyph", header)
+	if header != (menu.Header{}) {
+		t.Fatalf("header = %+v, want the battery-style empty header", header)
+	}
+	if len(items) < 2 || !items[0].Spacer || items[0].Height != 6 {
+		t.Fatalf("items do not start with the 6 px breath: %+v", items)
+	}
+	if last := items[len(items)-1]; !last.Spacer || last.Height != 6 {
+		t.Fatalf("items do not end with the 6 px breath: %+v", last)
 	}
 
 	release := nixRow(t, items, nixHeroReleaseID)
@@ -56,6 +63,9 @@ func TestNixMenuHero(t *testing.T) {
 	}
 	if release.Height != 24 || !release.Static || !release.Box || !release.BoxStart {
 		t.Fatalf("release row geometry = %+v", release)
+	}
+	if release.Icon != nixMenuIcon || !release.TightIcon {
+		t.Fatalf("release row icon = %U tight:%v, want the snowflake beside the label", release.Icon, release.TightIcon)
 	}
 	if !release.BoxAccent {
 		t.Fatal("a current OK system lost its accent rail")
@@ -70,6 +80,15 @@ func TestNixMenuHero(t *testing.T) {
 	}
 	if days.DetailWarning || days.DetailCritical {
 		t.Fatalf("today row carries %+v", days)
+	}
+	separator := false
+	for _, item := range items {
+		if item.Separator && item.Height == 9 {
+			separator = true
+		}
+	}
+	if !separator {
+		t.Fatal("the hero box is not followed by the 9 px hairline")
 	}
 }
 
@@ -158,17 +177,15 @@ func TestNixMenuInputsOldestFirstCapped(t *testing.T) {
 	if heading.Label != "flake inputs" || heading.Trailing != "6 total" {
 		t.Fatalf("heading = %+v", heading)
 	}
-	if !heading.Section || !heading.Heading || !heading.Static || heading.Height != 20 {
+	if heading.Section || !heading.Heading || !heading.Static || heading.Height != 20 {
 		t.Fatalf("heading geometry = %+v", heading)
 	}
 
 	var names []string
 	for _, item := range items {
-		if item.ID == nixInputsHeadID || item.ID == nixHeroReleaseID ||
-			item.ID == nixHeroDaysID || item.ID == nixGenerationID {
-			continue
+		if strings.HasPrefix(item.ID, "nix:input:") {
+			names = append(names, item.Label)
 		}
-		names = append(names, item.Label)
 	}
 	want := []string{"home-manager", "disko", "sops-nix", "nix-index-database"}
 	if len(names) != len(want) {
@@ -181,7 +198,7 @@ func TestNixMenuInputsOldestFirstCapped(t *testing.T) {
 	}
 
 	// nixInputAge uses the timestamp: the two-day input reads "2d".
-	if got := nixRow(t, items, "nix:input:home-manager"); got.Trailing != "2d" || got.Height != 22 {
+	if got := nixRow(t, items, "nix:input:home-manager"); got.Trailing != "2d" || got.Height != 24 {
 		t.Fatalf("home-manager row = %+v", got)
 	}
 
@@ -208,6 +225,9 @@ func TestNixMenuInputsOldestFirstCapped(t *testing.T) {
 func TestNixMenuIsReadOnly(t *testing.T) {
 	_, items := nixMenuItems(nixTestDetail(), nixTestNow())
 	for _, item := range items {
+		if item.Spacer || item.Separator {
+			continue
+		}
 		if !item.Static {
 			t.Fatalf("row %q is not static", item.ID)
 		}
@@ -223,8 +243,8 @@ func TestNixMenuIsReadOnly(t *testing.T) {
 func TestNixMenuMissingHasNoGenerationOrInputs(t *testing.T) {
 	detail := nixupdate.Detail{Status: nixupdate.Status{Missing: true}}
 	header, items := nixMenuItems(detail, nixTestNow())
-	if header.Title != "nix" {
-		t.Fatalf("header = %+v", header)
+	if header != (menu.Header{}) {
+		t.Fatalf("header = %+v, want the battery-style empty header", header)
 	}
 	release := nixRow(t, items, nixHeroReleaseID)
 	if release.Label != "NixOS" || release.Trailing != "" || release.BoxAccent {
@@ -234,7 +254,19 @@ func TestNixMenuMissingHasNoGenerationOrInputs(t *testing.T) {
 	if days.Label != "flake.lock" || days.Trailing != "missing" || !days.DetailCritical {
 		t.Fatalf("missing days row = %+v", days)
 	}
-	if len(items) != 2 {
-		t.Fatalf("items = %+v, want only the two hero rows", items)
+	for _, item := range items {
+		if item.ID == nixGenerationID || item.ID == nixInputsHeadID {
+			t.Fatalf("missing system drew %+v", item)
+		}
+	}
+	// Only the two hero rows carry content; the rest is breathing room.
+	content := 0
+	for _, item := range items {
+		if !item.Spacer && !item.Separator {
+			content++
+		}
+	}
+	if content != 2 {
+		t.Fatalf("content rows = %d, want only the two hero rows", content)
 	}
 }
