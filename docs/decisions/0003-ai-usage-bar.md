@@ -108,6 +108,13 @@ popup is open at a time.
   punctuation and spacing ignored; an equal plan, a plan contained in the name,
   a name contained in the plan, or the same words reordered are all dropped).
   No provider-specific branch exists.
+- A leading provider mark sits at the text edge with the name 6 px after its
+  advance. Antigravity uses its official flat IDE mark, embedded as an SVG,
+  recoloured to `#d0d0d0` and rasterised once per output scale at the 13 px icon
+  size; every other brand keeps the rune glyph (`U+EC81`, `U+EC82`, `U+F121`,
+  robot `U+F16A3`). A failed rasterisation falls back to the robot and logs
+  once. The mark is © Google LLC, used only to identify the provider and not
+  covered by Obar's MIT licence (see `NOTICE`).
 - The auto-active account carries one 6 px `#7a8b6e` dot at the right text edge.
 - Metric rows, 34 px each: a 16 px label/countdown/percent line, an 8 px gap,
   a 6 px meter and 4 px below.

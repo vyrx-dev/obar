@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"image"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func aiTestReport() aiusage.Report {
 
 func aiTestView(t *testing.T, report aiusage.Report) aiCardView {
 	t.Helper()
-	return aiCardView{report: report, now: aiTestNow()}
+	return aiCardView{report: report, now: aiTestNow(), scale: 1}
 }
 
 // aiRow finds one row by ID.
@@ -107,6 +108,52 @@ func TestAIUsageProviderGlyph(t *testing.T) {
 				t.Fatalf("glyph = %U, want %U", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestAIUsageAntigravityMark(t *testing.T) {
+	report := aiAntigravityReport()
+	report.Entries[0].Brand = "antigravity"
+	view := aiTestView(t, report)
+	view.scale = 2
+	_, items := aiMenuItems(view)
+	header := aiRow(t, items, "ai:account:0:header")
+	if header.Image == nil {
+		t.Fatal("Antigravity did not use its provider mark")
+	}
+	if header.Icon != 0 || !header.TightIcon {
+		t.Fatalf("Antigravity header = %+v, want an image with a tight gap", header)
+	}
+	if bounds := header.Image.Bounds(); bounds.Dx() != int(theme.ModuleIconSize*2) || bounds.Dy() != int(theme.ModuleIconSize*2) {
+		t.Fatalf("mark size = %dx%d, want %d", bounds.Dx(), bounds.Dy(), theme.ModuleIconSize*2)
+	}
+
+	// The id fallback resolves the brand when the report omits it.
+	idOnly := aiusage.Entry{ID: "antigravity@team"}
+	if icon, mark := aiProviderHeader(idOnly, 1); icon != 0 || mark == nil {
+		t.Fatalf("id-only Antigravity header = glyph %U image %v, want the mark", icon, mark != nil)
+	}
+
+	// Other accounts keep their rune, and known brands keep their glyph.
+	other := aiTestReport()
+	other.Entries[1].Brand = "opencode-go"
+	_, otherItems := aiMenuItems(aiTestView(t, other))
+	if got := aiRow(t, otherItems, "ai:account:0:header"); got.Image != nil || got.Icon != aiProviderCodeGlyph {
+		t.Fatalf("OpenCode Go header = %+v, want the rune", got)
+	}
+	if got := aiRow(t, otherItems, "ai:account:1:header"); got.Image != nil || got.Icon != aiProviderRobotGlyph {
+		t.Fatalf("Codex header = %+v, want the robot rune", got)
+	}
+}
+
+func TestAIUsageAntigravityMarkFallsBack(t *testing.T) {
+	previous := aiMarkLoader
+	aiMarkLoader = func(int) *image.NRGBA { return nil }
+	defer func() { aiMarkLoader = previous }()
+
+	icon, mark := aiProviderHeader(aiusage.Entry{ID: "antigravity", Brand: "antigravity"}, 1)
+	if mark != nil || icon != aiProviderRobotGlyph {
+		t.Fatalf("failed mark = glyph %U image %v, want the robot rune", icon, mark != nil)
 	}
 }
 
