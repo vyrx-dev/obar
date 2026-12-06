@@ -222,8 +222,9 @@ func mediaTrackChanged(previous, current mpris.NowPlaying) bool {
 }
 
 // mediaPlayerRows is the picker page: a back row, a "players" label and one
-// row per displayable player, with the player the bar currently shows marked.
-// Paused players are included; selecting a row only changes what is displayed.
+// row per displayable player, with the player the bar currently shows marked by
+// the active accent block. Paused players are included; selecting a row only
+// changes what is displayed.
 func mediaPlayerRows(players []mpris.Player) []menu.Item {
 	// The back chevron is icon-only; the whole 36 px row is the hit box. The
 	// 10.4b pass will bring this pattern to the audio device pickers.
@@ -247,15 +248,20 @@ func mediaPlayerRows(players []mpris.Player) []menu.Item {
 		if player.Playing {
 			status = "playing"
 		}
-		items = append(items, menu.Item{
+		row := menu.Item{
 			ID:       mediaPlayerIDPrefix + player.Key,
 			Label:    label,
 			Trailing: status,
-			Check:    true,
-			ToggleOn: player.Selected,
 			Height:   theme.VolumePickerRowHeight,
 			KeepOpen: true,
-		})
+		}
+		if player.Selected {
+			row.Box = true
+			row.BoxStart = true
+			row.BoxEnd = true
+			row.BoxAccent = true
+		}
+		items = append(items, row)
 	}
 	return items
 }
