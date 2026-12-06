@@ -114,8 +114,8 @@ type Item struct {
 	Pinned          bool
 	Spacer          bool
 	DetailCritical  bool
-	// DetailWarning colours a Meter's number and fill with the warning tone
-	// between normal and critical.
+	// DetailWarning colours a Meter's number and fill, or a plain label-only
+	// row, with the warning tone between normal and critical.
 	DetailWarning bool
 	Current       bool
 	Disabled      bool
@@ -2740,6 +2740,10 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			if item.Detail == "" {
 				labelColour = theme.MenuCriticalForeground
 			}
+		} else if item.DetailWarning && item.Detail == "" {
+			// A label-only warning row, like the battery card's percentage,
+			// uses the muted warning tone instead of the normal foreground.
+			labelColour = theme.MenuMeterWarningText
 		}
 		if item.Disabled {
 			labelColour = theme.MenuDimForeground
@@ -6242,7 +6246,7 @@ func itemHeight(item Item) int32 {
 // richer row shapes, so its label should read in the secondary tone.
 func quietStaticRow(item Item) bool {
 	return item.Static && !item.Disabled && !item.DetailCritical &&
-		!item.Box && !item.Feed && !item.Meter && !item.Slider &&
+		!item.DetailWarning && !item.Box && !item.Feed && !item.Meter && !item.Slider &&
 		!item.ActionRow && !item.Notification && !item.AvatarRow &&
 		len(item.Tabs) == 0 && item.Detail == "" && item.Trailing == "" &&
 		item.TrailingDetail == ""

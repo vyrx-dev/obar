@@ -332,21 +332,20 @@ func powerProfileIcon(name string) rune {
 	}
 }
 
-// batteryStateLabel is UPower's Device.State as the card's status word.
+// batteryStateLabel is UPower's Device.State as the card's status word, in
+// plain human language rather than the daemon's transitional names.
 func batteryStateLabel(state uint32) string {
 	switch state {
 	case 1:
 		return "charging"
-	case 2:
-		return "discharging"
+	case 2, 6:
+		return "on battery"
 	case 3:
 		return "empty"
 	case 4:
 		return "full"
 	case 5:
-		return "pending charge"
-	case 6:
-		return "pending discharge"
+		return "paused"
 	default:
 		return "battery"
 	}
@@ -552,11 +551,13 @@ func batteryThresholdSegments(threshold battery.ChargeThreshold) []menu.Segment 
 	return nil
 }
 
-// batteryMenuItems is the compact single card: the live charge hero, a direct
-// power-profile segmented control, a direct charge-limit segmented control
-// (only when the hardware supports it), and at most one critical error line.
+// batteryMenuItems is the compact single card: a calm read-only charge row, a
+// direct power-profile segmented control, a direct charge-limit segmented
+// control (only when the hardware supports it), and at most one critical error
+// line.
 func batteryMenuItems(profiles []string, current string, percent int, state uint32, hasBattery bool, threshold battery.ChargeThreshold, errorText string) []menu.Item {
 	var items []menu.Item
+	controls := len(profiles) > 0 || threshold.Supported || errorText != ""
 	if hasBattery {
 		if percent < 0 {
 			percent = 0
@@ -567,30 +568,30 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 		charging := state == 1 || state == 5
 		items = append(items,
 			menu.Item{Spacer: true, Height: 6},
-			menu.Item{Spacer: true, Height: 4, Box: true, BoxStart: true},
 			menu.Item{
-				Meter:          true,
-				Box:            true,
-				Height:         32,
-				Label:          string(batteryStatusIcon(percent, state)) + "  " + batteryStateLabel(state),
-				Level:          percent,
-				Trailing:       fmt.Sprintf("%d%%", percent),
+				Static:         true,
+				Height:         30,
+				TightIcon:      true,
+				Icon:           batteryStatusIcon(percent, state),
+				Label:          fmt.Sprintf("%d%%", percent),
+				Trailing:       batteryStateLabel(state),
 				DetailCritical: percent <= 10,
 				DetailWarning:  !charging && percent > 10 && percent <= 25,
 			},
-			menu.Item{Spacer: true, Height: 4, Box: true, BoxEnd: true},
-			menu.Item{Spacer: true, Height: 6},
 		)
-	} else if len(profiles) > 0 || threshold.Supported || errorText != "" {
+		if controls {
+			items = append(items, menu.Item{Separator: true, Height: 9})
+		}
+	} else if controls {
 		items = append(items, menu.Item{Spacer: true, Height: 6})
 	}
 	if len(profiles) > 0 {
 		items = append(items,
-			menu.Item{Heading: true, Label: "power profile", Height: 18, Static: true},
+			menu.Item{Heading: true, Label: "power profile", Height: 20, Static: true},
 			menu.Item{Segments: batteryProfileSegments(profiles, current), Height: 30},
 		)
 		if threshold.Supported || errorText != "" {
-			items = append(items, menu.Item{Spacer: true, Height: 6})
+			items = append(items, menu.Item{Spacer: true, Height: 8})
 		}
 	}
 	if threshold.Supported {
@@ -599,7 +600,7 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 			trailing = batteryThresholdTrailing(threshold)
 		}
 		items = append(items,
-			menu.Item{Heading: true, Label: "charge limit", Trailing: trailing, Height: 18, Static: true},
+			menu.Item{Heading: true, Label: "charge limit", Trailing: trailing, Height: 20, Static: true},
 		)
 		if threshold.WritableSysfs || threshold.UPowerMethod {
 			if segments := batteryThresholdSegments(threshold); len(segments) > 0 {

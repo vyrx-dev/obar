@@ -65,6 +65,27 @@ func TestCriticalRowsUseTheReadableDangerTone(t *testing.T) {
 	}
 }
 
+// TestWarningLabelOnlyRowUsesTheWarningTone covers a plain static status row
+// whose number carries the warning tone, like the battery card's percentage.
+func TestWarningLabelOnlyRowUsesTheWarningTone(t *testing.T) {
+	row := meterTestMenu(t, []Item{{
+		Label:         "20%",
+		Trailing:      "on battery",
+		Icon:          '\uf244',
+		TightIcon:     true,
+		DetailWarning: true,
+		Static:        true,
+		Height:        30,
+	}}, 300)
+	canvas := drawSlideTest(row, 300, row.height)
+	if !menuInkColor(canvas, theme.MenuMeterWarningText) {
+		t.Fatal("a warning row did not draw the warning tone on its label")
+	}
+	if menuInkColor(canvas, theme.MenuCriticalForeground) {
+		t.Fatal("a warning row used the critical tone")
+	}
+}
+
 // TestCriticalLabelOnlyRowUsesTheDangerTone covers a one-line static error row
 // like the Bluetooth card's failed action: the message is the label, and it
 // must still draw the readable danger red rather than the normal foreground.
