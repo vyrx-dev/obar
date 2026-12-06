@@ -42,6 +42,10 @@ const (
 	AIUsageCriticalUsage = 92
 
 	MenuWidth int32 = 220
+	// The CPU card is a compact read-only readout: one usage meter, one load
+	// and temperature line, and at most three process rows.
+	CPUMenuWidth     int32 = 280
+	CPUMenuMaxHeight int32 = 360
 	// The battery popover pairs a compact status/level box with power-profile
 	// and charge-limit segmented controls. 252 px keeps the three percentages
 	// balanced and matches the other compact cards.
