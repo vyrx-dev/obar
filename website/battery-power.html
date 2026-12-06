@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Battery &amp; power management — OBAR</title>
+<meta name="description" content="Event-driven UPower battery monitoring, power profiles, and charge-limit control in OBAR: UPower EnableChargeThreshold, writable sysfs presets, udev rules, and graceful degradation.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+<script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html" aria-label="OBAR wiki home">
+      <svg class="brand-mark" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>
+      <span class="brand-name">obar</span>
+      <span class="brand-tag">wiki</span>
+    </a>
+    <nav class="topnav" aria-label="Primary">
+      <a href="index.html">Overview</a>
+      <a href="modules.html">Modules</a>
+      <a href="installation.html">Install</a>
+      <a class="gh" href="https://github.com/vyrx-dev/obar">GitHub <svg class="i" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
+    </nav>
+    <div class="topbar-actions">
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
+        <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
+        <svg class="i moon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
+      </button>
+      <button class="icon-btn menu-toggle" type="button" data-drawer-toggle aria-expanded="false" aria-controls="wiki-sidebar" aria-label="Open documentation menu">
+        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#menu"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<div class="shell">
+  <aside class="sidebar" id="wiki-sidebar">
+    <div class="side-inner">
+      <div class="side-head">
+        <span class="mono">documentation</span>
+        <button class="icon-btn" type="button" data-drawer-close aria-label="Close documentation menu">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg>
+        </button>
+      </div>
+      <nav class="side-nav" aria-label="Wiki">
+        <p class="side-label">Start</p>
+        <a href="index.html"><span>Overview</span><span class="num">01</span></a>
+        <a href="installation.html"><span>Installation</span><span class="num">02</span></a>
+        <p class="side-label">Customize</p>
+        <a href="configuration.html"><span>Configuration</span><span class="num">03</span></a>
+        <a href="modules.html"><span>Modules</span><span class="num">04</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">05</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">06</span></a>
+        <a href="battery-power.html" aria-current="page"><span>Battery &amp; power</span><span class="num">07</span></a>
+        <p class="side-label">Develop</p>
+        <a href="extending.html"><span>Extending OBAR</span><span class="num">08</span></a>
+        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">09</span></a>
+        <a href="contributing.html"><span>Contributing</span><span class="num">10</span></a>
+      </nav>
+      <div class="side-foot">
+        <a href="https://github.com/vyrx-dev/obar">github.com/vyrx-dev/obar</a><br>
+        MIT · Copyright (c) 2026 vyrx-dev
+      </div>
+    </div>
+  </aside>
+  <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
+
+  <main class="content" id="main">
+    <header class="page-head">
+      <p class="eyebrow">07 · power</p>
+      <h1>Battery &amp; power management</h1>
+      <p class="lead">The battery module is a thin, event-driven view over UPower. Left-click opens a compact power popover with a live charge meter, the system power profile, and — when the hardware and permissions allow it — a charge limit.</p>
+      <div class="page-meta">
+        <span class="chip">UPower</span>
+        <span class="chip">power-profiles-daemon</span>
+        <span class="chip">charge threshold</span>
+      </div>
+    </header>
+
+    <h2 id="monitoring">Event-driven monitoring</h2>
+    <p>OBAR subscribes to <code>PropertiesChanged</code> on the UPower battery device and re-reads only the values it displays: <code>Percentage</code>, <code>State</code>, <code>NativePath</code>, and the three charge-threshold properties. There is no polling loop and no timer. A desktop with no battery simply has no reading; nothing wakes up to discover that.</p>
+
+    <p>The glyph uses a ten-step array from 0–90%, with a dedicated full glyph and a charging array. Charging takes the sage green. At or below 10% the danger red wins, even while plugged in. Text mode shows <code>bat 76%</code>.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>UPower state</th><th>Bar treatment</th></tr></thead>
+        <tbody>
+          <tr><td>Charging / pending charge</td><td>Charging icon, sage <code>#7da680</code>.</td></tr>
+          <tr><td>Discharging</td><td>Normal foreground, matching the charge step.</td></tr>
+          <tr><td>Full</td><td>Full charger glyph.</td></tr>
+          <tr><td>Empty</td><td>Normal foreground until the ≤10% alert applies.</td></tr>
+          <tr><td>No battery / no UPower</td><td>No usable reading; the charge-limit control is hidden.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="popover">The power popover</h2>
+    <p>Left-click the battery module. The card is a compact 260 px surface with three stacked pieces, no subpages:</p>
+    <ul>
+      <li><strong>Charge hero box.</strong> One row with the live state — <code>charging</code>, <code>discharging</code>, <code>pending charge</code> or <code>fully charged</code> — a bold percentage, and a 5 px track. The meter is critical at ≤10% and warning at 11–25% while discharging.</li>
+      <li><strong><code>power profile</code>.</strong> A heading with the active profile name right-aligned, then a horizontal segmented icon strip: <code>power-saver</code> leaf, <code>balanced</code> scale, <code>performance</code> gauge. One click sets the profile.</li>
+      <li><strong><code>charge limit</code>.</strong> A heading with the current state right-aligned, then a horizontal segmented strip. A user-writable sysfs threshold gives <code>60%</code>, <code>80%</code>, <code>100%</code>. A UPower-backed limit gives two segments: the reported end threshold (for example <code>80%</code>) and <code>100%</code> when UPower exposes a known percentage, or <code>limit</code> / <code>full</code> with an <code>on</code> / <code>off</code> heading when it only exposes the on/off method. Read-only hardware shows quiet status such as <code>80% · read-only</code> with no buttons; unsupported hardware hides the section.</li>
+      <li><strong>One error line.</strong> A failed action leaves a single critical row rather than a growing log inside the card.</li>
+    </ul>
+
+    <h2 id="profiles">Power profiles</h2>
+    <p>Profiles come from <code>power-profiles-daemon</code> through <code>powerprofilesctl list</code>, with the active one from <code>powerprofilesctl get</code>. The three canonical names are <code>performance</code>, <code>balanced</code> and <code>power-saver</code>; a machine that exposes fewer shows only the segments it has. Selecting a segment calls <code>powerprofilesctl set</code>. The active segment is marked and the heading carries its name on the right.</p>
+
+    <div class="code">
+      <div class="code-head"><span>bash · check the daemon</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">powerprofilesctl get
+powerprofilesctl list</code></pre>
+    </div>
+
+    <p>OBAR does not store the profile in <code>layout.json</code>; it asks the daemon each time the card opens. Without the daemon, the profile section is absent and the rest of the battery card still works.</p>
+
+    <h2 id="threshold">Battery charge threshold</h2>
+    <p>A charge limit is a hardware or firmware feature: it stops charging at a chosen percentage to reduce time spent at 100%. OBAR exposes it only when it can actually change it. There are two paths, tried in this order.</p>
+
+    <h3 id="upower">Out of the box: UPower ≥ 1.90.5</h3>
+    <p>Newer UPower exposes the charge-threshold properties and the method:</p>
+    <div class="code">
+      <div class="code-head"><span>dbus · org.freedesktop.UPower.Device</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-plain">ChargeThresholdSupported  →  bool
+ChargeThresholdEnabled    →  bool
+ChargeEndThreshold        →  uint32
+EnableChargeThreshold(bool) → method</code></pre>
+    </div>
+    <p>When <code>ChargeThresholdSupported</code> is true, OBAR calls <code>EnableChargeThreshold(false)</code> for a full charge and <code>EnableChargeThreshold(true)</code> to enable the limit. This goes over the system bus and is subject to the active-session PolicyKit policy. On a normal desktop session there is nothing to configure: no root shell, no udev rule, no custom script. If UPower reports a known <code>ChargeEndThreshold</code> — say <code>80</code> — the two segments are labelled <code>80%</code> and <code>100%</code>. If it reports no explicit percentage, OBAR does not invent one: the heading reads <code>on</code> or <code>off</code>, the controls read <code>limit</code> and <code>full</code>, and both still toggle the same boolean.</p>
+
+    <div class="note">
+      <span class="note-label">Why two segments, not three presets</span>
+      <p>UPower's method is an on/off switch. The hardware owns the actual cap. When a known end threshold is available, OBAR can label the enabled segment with that percentage and the other <code>100%</code>; without one, it uses neutral <code>limit</code> / <code>full</code> labels so it never promises an <code>80%</code> cap the hardware did not report.</p>
+    </div>
+
+    <h3 id="sysfs">Custom presets: writable sysfs</h3>
+    <p>Many laptops expose <code>/sys/class/power_supply/BAT*/charge_control_end_threshold</code>. When that file exists and your user can write to it, OBAR prefers it, because it accepts an arbitrary value between 20 and 100. The charge-limit strip then has three segments:</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Preset</th><th>Label</th><th>Use</th></tr></thead>
+        <tbody>
+          <tr><td><code>60%</code></td><td>max lifespan</td><td>Most time off the charger; the calmest cell chemistry.</td></tr>
+          <tr><td><code>80%</code></td><td>balanced</td><td>The usual daily compromise between capacity and longevity.</td></tr>
+          <tr><td><code>100%</code></td><td>full charge</td><td>Disables the limit for travel or a full day away.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>This is the path used by ThinkPad <code>thinkpad_acpi</code>, ASUS <code>asus-nb-wmi</code>, Framework's <code>cros_charge-control</code>, and many Dell and MSI models. If the hardware holds a custom cap that is not 60 or 80 — say 75% — the card shows it as quiet read-only <code>hardware limit: 75%</code> status rather than mislabelling a preset as active.</p>
+
+    <p>Detection is deliberate: OBAR stats the file, reads a single integer, and tests writability with <code>access(2)</code>. It does not open the attribute until you choose a preset. The read happens only when the card is open or an action is running; there is no background charge-limit polling.</p>
+
+    <h3 id="udev">Granting write access with udev</h3>
+    <p>On a stock system the threshold file is usually owned by <code>root</code> with mode <code>0644</code>. If UPower's method is absent or your UPower is older than 1.90.5, grant the <code>wheel</code> group write access with a udev rule. Replace <code>wheel</code> with whichever group your user belongs to.</p>
+
+    <div class="code">
+      <div class="code-head"><span>udev · /etc/udev/rules.d/99-battery-threshold.rules</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-udev"># Allow the wheel group to write the battery charge limit.
+SUBSYSTEM=="power_supply", KERNEL=="BAT*", ACTION=="add|change", \
+  ATTR{charge_control_end_threshold}=="*", \
+  RUN+="/bin/chgrp wheel /sys/class/power_supply/%k/charge_control_end_threshold", \
+  RUN+="/bin/chmod g+w /sys/class/power_supply/%k/charge_control_end_threshold"</code></pre>
+    </div>
+
+    <p>Reload the rules and trigger an add event for the battery. A bare <code>udevadm trigger</code> sends <code>change</code> events, which an add-only rule would miss; the explicit action below also works with the <code>add|change</code> matcher above.</p>
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">sudo udevadm control --reload-rules
+sudo udevadm trigger --action=add --subsystem-match=power_supply --sysname-match='BAT*'
+sudo udevadm settle
+ls -l /sys/class/power_supply/BAT0/charge_control_end_threshold</code></pre>
+    </div>
+
+    <p>On NixOS, the same rule belongs in <code>services.udev.extraRules</code>. Use the store path to coreutils rather than <code>/bin/chgrp</code>, which does not exist on NixOS:</p>
+
+    <div class="code">
+      <div class="code-head"><span>nix · configuration.nix</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-nix">services.udev.extraRules = ''
+  SUBSYSTEM=="power_supply", KERNEL=="BAT*", ACTION=="add|change", \
+    ATTR{charge_control_end_threshold}=="*", \
+    RUN+="${pkgs.coreutils}/bin/chgrp wheel /sys/class/power_supply/%k/charge_control_end_threshold", \
+    RUN+="${pkgs.coreutils}/bin/chmod g+w /sys/class/power_supply/%k/charge_control_end_threshold"
+'';</code></pre>
+    </div>
+
+    <p>Make sure your user is in the group:</p>
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">groups
+id -nG | tr ' ' '\n' | grep -x wheel</code></pre>
+    </div>
+
+    <h3 id="persistence">Boot persistence</h3>
+    <p>The udev rule above changes permissions only. The limit value itself is applied by OBAR when you select it, and most embedded controllers retain it across a normal reboot. If your firmware resets the value after a full power loss and you want a fixed cap at every boot, add an attribute write to the same rule:</p>
+
+    <div class="code">
+      <div class="code-head"><span>udev · optional fixed boot limit</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-udev"># Re-apply 80% at every boot. Remove if you prefer the last chosen value.
+SUBSYSTEM=="power_supply", KERNEL=="BAT*", ACTION=="add", \
+  ATTR{charge_control_end_threshold}=="*", \
+  ATTR{charge_control_end_threshold}="80"</code></pre>
+    </div>
+
+    <p class="small dim">This rule overrides whatever was stored. Keep it separate and clearly commented, or skip it and let the firmware/EC retain the last limit.</p>
+
+    <h2 id="degradation">Graceful degradation</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Situation</th><th>What the card shows</th></tr></thead>
+        <tbody>
+          <tr><td>Desktop, no battery</td><td>No charge hero. Power profiles still appear if the daemon is present. The charge limit is hidden because <code>Supported</code> is false.</td></tr>
+          <tr><td>Laptop without threshold support</td><td>The charge-limit section is hidden; profiles and the meter remain.</td></tr>
+          <tr><td>Readable but not writable sysfs, no UPower method</td><td>A quiet <code>read-only</code> heading with the active limit and no segmented buttons.</td></tr>
+          <tr><td>UPower-only control</td><td>The strip shows the configured limit and <code>100%</code>; the method is called with a boolean.</td></tr>
+          <tr><td>PolicyKit denies the change</td><td>One critical row: <code>charge limit needs permission</code>.</td></tr>
+          <tr><td>No UPower at all</td><td>The battery module has no reading; the rest of the bar is unchanged.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="verify">Verifying on your machine</h2>
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">upower --version
+upower -d | grep -E 'percentage|state|native-path|charge'
+
+cat /sys/class/power_supply/BAT0/charge_control_end_threshold
+ls -l /sys/class/power_supply/BAT0/charge_control_end_threshold
+
+busctl introspect org.freedesktop.UPower \
+  /org/freedesktop/UPower/devices/battery_BAT0 \
+  org.freedesktop.UPower.Device | grep -i charge</code></pre>
+    </div>
+
+    <p>If <code>upower --version</code> is below 1.90.5, expect the sysfs path or a read-only status. If the file exists but <code>ls -l</code> shows no group write permission, apply the udev rule and trigger the device again.</p>
+
+    <div class="note warn">
+      <span class="note-label">Safety</span>
+      <p>OBAR accepts limits only between 20% and 100%. It prefers a writable sysfs attribute because it can express an arbitrary value; otherwise it uses UPower's boolean method. It never writes a threshold from a background loop, and a failed action leaves the last known state untouched.</p>
+    </div>
+
+    <nav class="pager" aria-label="Previous and next">
+      <a class="prev" href="notifications-osd.html">
+        <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
+        <span class="pager-title">Notifications &amp; OSD</span>
+      </a>
+      <a class="next" href="extending.html">
+        <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
+        <span class="pager-title">Extending OBAR</span>
+      </a>
+    </nav>
+  </main>
+
+  <aside class="toc" aria-label="On this page">
+    <p class="toc-label">On this page</p>
+    <nav>
+      <a href="#monitoring">Event-driven monitoring</a>
+      <a href="#popover">The power popover</a>
+      <a href="#profiles">Power profiles</a>
+      <a href="#threshold">Battery charge threshold</a>
+      <a class="sub" href="#upower">UPower ≥ 1.90.5</a>
+      <a class="sub" href="#sysfs">Writable sysfs presets</a>
+      <a class="sub" href="#udev">The udev rule</a>
+      <a class="sub" href="#persistence">Boot persistence</a>
+      <a href="#degradation">Graceful degradation</a>
+      <a href="#verify">Verifying</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <span>OBAR · MIT · Copyright (c) 2026 vyrx-dev</span>
+    <span class="footer-note"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>Built as plain HTML, CSS, and a little vanilla JS.</span>
+    <span><a href="https://github.com/vyrx-dev/obar">Source</a> · <a href="contributing.html">Contributing</a> · <a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">License</a></span>
+  </div>
+</footer>
+
+<script src="assets/site.js"></script>
+</body>
+</html>

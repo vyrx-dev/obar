@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notifications &amp; OSD — OBAR</title>
+<meta name="description" content="OBAR's built-in org.freedesktop.Notifications daemon, the Notification Center, and the brightness and volume OSD, with placement rules and IPC commands.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+<script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html" aria-label="OBAR wiki home">
+      <svg class="brand-mark" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>
+      <span class="brand-name">obar</span>
+      <span class="brand-tag">wiki</span>
+    </a>
+    <nav class="topnav" aria-label="Primary">
+      <a href="index.html">Overview</a>
+      <a href="modules.html">Modules</a>
+      <a href="installation.html">Install</a>
+      <a class="gh" href="https://github.com/vyrx-dev/obar">GitHub <svg class="i" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
+    </nav>
+    <div class="topbar-actions">
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
+        <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
+        <svg class="i moon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
+      </button>
+      <button class="icon-btn menu-toggle" type="button" data-drawer-toggle aria-expanded="false" aria-controls="wiki-sidebar" aria-label="Open documentation menu">
+        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#menu"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<div class="shell">
+  <aside class="sidebar" id="wiki-sidebar">
+    <div class="side-inner">
+      <div class="side-head">
+        <span class="mono">documentation</span>
+        <button class="icon-btn" type="button" data-drawer-close aria-label="Close documentation menu">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg>
+        </button>
+      </div>
+      <nav class="side-nav" aria-label="Wiki">
+        <p class="side-label">Start</p>
+        <a href="index.html"><span>Overview</span><span class="num">01</span></a>
+        <a href="installation.html"><span>Installation</span><span class="num">02</span></a>
+        <p class="side-label">Customize</p>
+        <a href="configuration.html"><span>Configuration</span><span class="num">03</span></a>
+        <a href="modules.html"><span>Modules</span><span class="num">04</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">05</span></a>
+        <a href="notifications-osd.html" aria-current="page"><span>Notifications &amp; OSD</span><span class="num">06</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">07</span></a>
+        <p class="side-label">Develop</p>
+        <a href="extending.html"><span>Extending OBAR</span><span class="num">08</span></a>
+        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">09</span></a>
+        <a href="contributing.html"><span>Contributing</span><span class="num">10</span></a>
+      </nav>
+      <div class="side-foot">
+        <a href="https://github.com/vyrx-dev/obar">github.com/vyrx-dev/obar</a><br>
+        MIT · Copyright (c) 2026 vyrx-dev
+      </div>
+    </div>
+  </aside>
+  <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
+
+  <main class="content" id="main">
+    <header class="page-head">
+      <p class="eyebrow">06 · notifications</p>
+      <h1>Notifications &amp; OSD</h1>
+      <p class="lead">OBAR owns <code>org.freedesktop.Notifications</code> itself. Toasts appear as a right-aligned strip, the Notification Center keeps the inbox, and brightness or volume changes raise a small transient capsule. All three are lazy: hidden surfaces hold no buffers and no timers.</p>
+      <div class="page-meta">
+        <span class="chip">4 visible toasts</span>
+        <span class="chip">5 center rows</span>
+        <span class="chip">200 × 54 OSD</span>
+      </div>
+    </header>
+
+    <h2 id="daemon">The notification daemon</h2>
+    <p>OBAR implements the freedesktop notification server in-process. There is no separate daemon to install or supervise, and no <code>notify-send</code> dependency. Any client — a browser, a script, a CLI — talks to the same session bus name.</p>
+
+    <div class="note">
+      <span class="note-label">One owner at a time</span>
+      <p>If <code>dunst</code>, <code>mako</code>, <code>swaync</code> or another server already owns <code>org.freedesktop.Notifications</code>, OBAR waits without queueing notifications rather than taking the name by force. Stop the other daemon to hand ownership to OBAR.</p>
+    </div>
+
+    <h3>Toast behavior</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Behavior</th><th>Detail</th></tr></thead>
+        <tbody>
+          <tr><td>Simultaneous toasts</td><td>At most four. Further arrivals are counted behind a clickable <code>+N more</code> pill; clicking it opens the Notification Center to reveal the rest.</td></tr>
+          <tr><td>Width</td><td>Content-measured between 200 and 340 px, right-aligned. A 28 px image column appears only when the client sends an image.</td></tr>
+          <tr><td>Timeout</td><td>Low urgency is dismissed after 3 s; the default is 5 s. Client timeouts are clamped to 100 ms–30 s. A toast with no expiry stays until dismissed.</td></tr>
+          <tr><td>Hover</td><td>Hovering a toast pauses its deadline; leaving resumes the remaining time. Hover also highlights action buttons.</td></tr>
+          <tr><td>Actions</td><td>Action buttons are drawn when the client provides them, with a per-action hit box and a hover band.</td></tr>
+          <tr><td>Critical</td><td>A critical toast carries a 2 px danger-red accent strip on its left edge. Low and normal urgencies have no accent.</td></tr>
+          <tr><td>Motion</td><td>Toasts slide in from the right over 240 ms and close over 160 ms, matching the card motion table. Only the visible strip is buffered.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="center">The Notification Center</h2>
+    <p>Open it by right-clicking the clock, running <code>obar --menu notifications</code>, or running <code>obar --notify history</code>. The center is a card, not a second notification list: only one card is open at a time.</p>
+
+    <ul>
+      <li><strong>Newest first.</strong> Every active toast and retained history entry is listed with no truncation. Up to thirty entries are retained; five rows are visible at once, and the rest scroll smoothly.</li>
+      <li><strong>Do Not Disturb.</strong> The right-side bell toggles DND. While DND is on the bell becomes a slash and takes the warm amber tone; new toasts are suppressed but still recorded.</li>
+      <li><strong>Clear all.</strong> The header checkmark dismisses every entry. It is disabled when the inbox is empty.</li>
+      <li><strong>Dismiss one.</strong> Each row has its own quiet <code>×</code> control; clicking the row itself leaves it in place.</li>
+      <li><strong>Critical rows.</strong> A critical entry keeps its red accent inside the center so urgency is not lost when the toast is gone.</li>
+    </ul>
+
+    <p>When the center is empty and DND is off it says <code>no notifications</code>; with DND on it says <code>do not disturb is on</code>. Closing the card releases its surface and leaves no timer behind.</p>
+
+    <h2 id="osd">Brightness &amp; volume OSD</h2>
+    <p>The OSD is a separate overlay surface, not a menu. It appears only when the value it shows changes, and it disappears on its own.</p>
+
+    <div class="grid two">
+      <div class="card">
+        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
+        <h3>200 × 54 capsule</h3>
+        <p>A compact transient overlay with a 156 × 6 px track inset from each end. It is scaled with the output and centred on the active monitor.</p>
+      </div>
+      <div class="card">
+        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#volume"/></svg>
+        <h3>Zero idle cost</h3>
+        <p>While hidden, the OSD holds no shm buffer and no timer. Brightness events are coalesced over a short window so a held key produces one animation, not a queue.</p>
+      </div>
+    </div>
+
+    <h3>Where the values come from</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Surface</th><th>Source</th></tr></thead>
+        <tbody>
+          <tr><td>Brightness</td><td><code>/sys/class/backlight/*/actual_brightness</code>, watched with <code>poll(2)</code> through <code>golang.org/x/sys/unix</code>. No root, udev rule, subprocess or DDC library.</td></tr>
+          <tr><td>Volume</td><td>The existing PipeWire/WirePlumber path — <code>pactl subscribe</code> events and <code>wpctl</code>/<code>pactl</code> values. The OSD does not add a second audio client.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>With no readable backlight device, the brightness OSD never appears and the volume OSD is unaffected. The capsule follows the same surface opacity and blur rules as the rest of the bar; in opaque mode it is a solid <code>#141414</code> plate.</p>
+
+    <h2 id="placement">Placement</h2>
+    <p>Notifications and the OSD are positioned independently. Both default to <code>auto</code>, which places them opposite the bar edge. A pinned edge that would collide with the bar clears the bar automatically so the overlay is never hidden behind it.</p>
+
+    <div class="code">
+      <div class="code-head"><span>json · layout.json</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-json">{
+  "settings": {
+    "notifyPosition": "auto",
+    "osdPosition": "top",
+    "borderRadius": 8
+  }
+}</code></pre>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Key</th><th>Values</th><th>Default</th></tr></thead>
+        <tbody>
+          <tr><td><code>notifyPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code> — opposite the bar</td></tr>
+          <tr><td><code>osdPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code> — opposite the bar</td></tr>
+          <tr><td><code>borderRadius</code></td><td>integer 0–16</td><td><em>omitted</em> — menus, popups, and OSD stay sharp at 0 px; the bar stays square</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>When <code>borderRadius</code> is set, it overrides the OSD capsule, floating toast and Notification Center radii together. The bar itself stays square. <code>0</code> keeps those surfaces sharp — the default; <code>8</code> rounds cards to 8 px and inner panels to 6 px. See <a href="configuration.html#reference">Configuration</a> for the full key table.</p>
+
+    <h2 id="ipc">IPC commands</h2>
+    <p>The running bar answers on <code>$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock</code>. <code>--notify</code> is one of four mutually exclusive command families.</p>
+
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">obar --notify                  # print the available commands
+obar --notify dismiss-all      # dismiss the current toasts
+obar --notify restore          # restore history to the toast strip
+obar --notify history          # open the Notification Center
+obar --notify dnd              # print on or off
+obar --notify dnd toggle
+obar --notify dnd on
+obar --notify dnd off</code></pre>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Command</th><th>Effect</th></tr></thead>
+        <tbody>
+          <tr><td><code>obar --notify</code></td><td>Print the local command list.</td></tr>
+          <tr><td><code>obar --notify dismiss-all</code></td><td>Close every active toast.</td></tr>
+          <tr><td><code>obar --notify restore</code></td><td>Bring retained history back into the toast strip.</td></tr>
+          <tr><td><code>obar --notify history</code></td><td>Open the Notification Center on the focused output.</td></tr>
+          <tr><td><code>obar --notify dnd</code></td><td>Print <code>on</code> or <code>off</code>.</td></tr>
+          <tr><td><code>obar --notify dnd toggle|on|off</code></td><td>Toggle or set Do Not Disturb.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="note">
+      <span class="note-label">Binding it</span>
+      <p><code>obar --menu notifications</code> and <code>obar --notify history</code> open the same center. Middle-clicking the clock is the pointer shortcut for DND; right-click is the center. Both are safe to bind in your compositor.</p>
+    </div>
+
+    <nav class="pager" aria-label="Previous and next">
+      <a class="prev" href="blur.html">
+        <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
+        <span class="pager-title">Blur &amp; transparency</span>
+      </a>
+      <a class="next" href="battery-power.html">
+        <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
+        <span class="pager-title">Battery &amp; power management</span>
+      </a>
+    </nav>
+  </main>
+
+  <aside class="toc" aria-label="On this page">
+    <p class="toc-label">On this page</p>
+    <nav>
+      <a href="#daemon">The notification daemon</a>
+      <a href="#center">The Notification Center</a>
+      <a href="#osd">Brightness &amp; volume OSD</a>
+      <a href="#placement">Placement</a>
+      <a href="#ipc">IPC commands</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <span>OBAR · MIT · Copyright (c) 2026 vyrx-dev</span>
+    <span class="footer-note"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>Built as plain HTML, CSS, and a little vanilla JS.</span>
+    <span><a href="https://github.com/vyrx-dev/obar">Source</a> · <a href="contributing.html">Contributing</a> · <a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">License</a></span>
+  </div>
+</footer>
+
+<script src="assets/site.js"></script>
+</body>
+</html>
