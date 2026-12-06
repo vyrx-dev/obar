@@ -1,6 +1,7 @@
 package menu
 
 import (
+	"image/color"
 	"testing"
 
 	"github.com/vyrx-dev/obar/internal/render"
@@ -57,18 +58,37 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 	geometry := segmentTestGeometry(m, len(segments), 36)
 	canvas := drawSlideTest(m, 260, 200)
 
+	// Every cell starts as the frosted container wash over the card surface.
+	idle := glassOver(theme.MenuBoxFill, theme.MenuBackground)
+	active := glassOver(theme.MenuSegmentActiveFill, idle)
+
 	pixelY := geometry.innerY + 3
 	activeX := (geometry.lefts[0] + geometry.rights[0]) / 2
 	idleX := (geometry.lefts[1] + geometry.rights[1]) / 2
-	if got := redAt(canvas, activeX, pixelY); got != theme.MenuSelectedBackground.R {
-		t.Fatalf("active segment red = %#x, want %#x", got, theme.MenuSelectedBackground.R)
+	if got := canvasPixel(canvas, activeX, pixelY); got != active {
+		t.Fatalf("active segment pixel = %v, want the lifted sage wash %v", got, active)
 	}
-	idle := glassOver(theme.MenuBoxFill, theme.MenuBackground)
+	if active == (color.RGBA{R: theme.MenuSelectedBackground.R, G: theme.MenuSelectedBackground.G, B: theme.MenuSelectedBackground.B, A: 0xff}) {
+		t.Fatal("active segment must not reuse the opaque dark selection fill")
+	}
 	if got := redAt(canvas, idleX, pixelY); got != idle.R {
 		t.Fatalf("idle segment red = %#x, want the frosted box fill %#x", got, idle.R)
 	}
 	if got := redAt(canvas, geometry.rights[0], pixelY); got != theme.MenuDivider.R {
 		t.Fatalf("segment divider red = %#x, want the 1 px divider", got)
+	}
+
+	// The active cell carries a crisp 2 px sage accent along its bottom edge,
+	// and the inactive cell stays free of it.
+	accentY := geometry.innerY + geometry.innerH - 1
+	if got := canvasPixel(canvas, activeX, accentY); got != theme.MenuSegmentActiveAccent {
+		t.Fatalf("active accent pixel = %v, want %v", got, theme.MenuSegmentActiveAccent)
+	}
+	if got := redAt(canvas, activeX, accentY-theme.MenuSegmentActiveAccentHeight); got == theme.MenuSegmentActiveAccent.R {
+		t.Fatal("the active accent bar is taller than 2 px")
+	}
+	if got := canvasPixel(canvas, idleX, accentY); got != idle {
+		t.Fatalf("inactive segment bottom = %v, want no accent bar", got)
 	}
 
 	// The row is not a normal hover/selection row; only the segment cell reacts.
@@ -80,8 +100,12 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 		t.Fatalf("segment hover = row %d cell %d, want row 1 cell 2", m.segmentHoverRow, m.segmentHover)
 	}
 	canvas = drawSlideTest(m, 260, 200)
-	if got := redAt(canvas, idleX, pixelY); got != theme.MenuHoverBackground.R {
-		t.Fatalf("hovered segment red = %#x, want the hover fill %#x", got, theme.MenuHoverBackground.R)
+	hover := glassOver(theme.MenuSegmentHoverFill, idle)
+	if got := canvasPixel(canvas, idleX, pixelY); got != hover {
+		t.Fatalf("hovered segment pixel = %v, want the frosted lift %v", got, hover)
+	}
+	if hover.R <= idle.R {
+		t.Fatalf("hover lift red = %#x, want it brighter than the base %#x", hover.R, idle.R)
 	}
 
 	m.handleHover(idleX, 199, false)
@@ -131,7 +155,7 @@ func TestSegmentsCentersIconInk(t *testing.T) {
 			for x := geometry.lefts[0] + borderGuard; x < geometry.rights[0]-borderGuard; x++ {
 				offset := y*canvas.Stride + x*4
 				r, g, b := canvas.Pix[offset+2], canvas.Pix[offset+1], canvas.Pix[offset]
-				if r != theme.MenuForeground.R || g != theme.MenuForeground.G || b != theme.MenuForeground.B {
+				if r != theme.MenuHoverForeground.R || g != theme.MenuHoverForeground.G || b != theme.MenuHoverForeground.B {
 					continue
 				}
 				if minX == -1 || x < minX {
@@ -272,9 +296,9 @@ func TestSegmentsIconLabelCluster(t *testing.T) {
 	for y := geometry.innerY; y < geometry.innerY+geometry.innerH; y++ {
 		for x := geometry.lefts[0]; x < geometry.rights[0]; x++ {
 			offset := y*canvas.Stride + x*4
-			if canvas.Pix[offset+2] == theme.MenuForeground.R &&
-				canvas.Pix[offset+1] == theme.MenuForeground.G &&
-				canvas.Pix[offset] == theme.MenuForeground.B {
+			if canvas.Pix[offset+2] == theme.MenuHoverForeground.R &&
+				canvas.Pix[offset+1] == theme.MenuHoverForeground.G &&
+				canvas.Pix[offset] == theme.MenuHoverForeground.B {
 				if x < (geometry.lefts[0]+geometry.rights[0])/2 {
 					foundIcon = true
 				} else {

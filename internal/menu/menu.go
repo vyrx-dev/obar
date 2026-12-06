@@ -3579,7 +3579,9 @@ func (m *Menu) drawSegmentContent(canvas *render.Canvas, segment Segment, left, 
 
 // drawSegments paints one framed horizontal control: a frosted bar inset like
 // the battery hero box, equal-width cells, one hairline between neighbours, and
-// a colour-only active treatment (no accent bar and no extra dot).
+// a lifted active treatment: a translucent sage wash, a crisp 2 px bottom
+// accent, and the brightest foreground so the selection reads over any blurred
+// wallpaper.
 func (m *Menu) drawSegments(canvas *render.Canvas, item Item, card rect, top, rowHeight, index, scale int32,
 	state *drawState, withContent func(color.RGBA) color.RGBA) {
 	count := len(item.Segments)
@@ -3630,10 +3632,10 @@ func (m *Menu) drawSegments(canvas *render.Canvas, item Item, card rect, top, ro
 		fill := color.RGBA{}
 		switch {
 		case segment.Active:
-			fill = theme.MenuSelectedBackground
-			colour = theme.MenuForeground
+			fill = theme.MenuSegmentActiveFill
+			colour = theme.MenuHoverForeground
 		case i == hoverIndex || i == pressIndex:
-			fill = theme.MenuHoverBackground
+			fill = theme.MenuSegmentHoverFill
 			colour = theme.MenuForeground
 		}
 		if fill.A != 0 {
@@ -3648,9 +3650,23 @@ func (m *Menu) drawSegments(canvas *render.Canvas, item Item, card rect, top, ro
 			}
 			canvas.FillRoundRectSegment(innerX, innerY, innerW, innerH, tl, tr, br, bl,
 				left, innerY, cellWidth, innerH, withContent(fill))
+			if segment.Active {
+				accentH := theme.MenuSegmentActiveAccentHeight * scale
+				if accentH > innerH {
+					accentH = innerH
+				}
+				if accentH > 0 {
+					canvas.FillRoundRectSegment(innerX, innerY, innerW, innerH, tl, tr, br, bl,
+						left, innerY+innerH-accentH, cellWidth, accentH,
+						withContent(theme.MenuSegmentActiveAccent))
+				}
+			}
 		}
 		m.drawSegmentContent(canvas, segment, left, right, top, rowHeight, scale, colour, withContent)
 	}
+	// Dividers paint after the fills so neighbouring cells always share one
+	// crisp hairline; the active cell's accent is clipped to its own span and
+	// only loses the 1 px column the divider owns.
 	for i := 1; i < count; i++ {
 		x, _ := segmentCellSpan(innerX, innerW, i, count)
 		canvas.FillRect(x, innerY, border, innerH, withContent(theme.MenuDivider))
