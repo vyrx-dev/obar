@@ -45,6 +45,20 @@ func initialBarState(values settings.Values, positionFlagged bool, flagPosition 
 	return state, effective
 }
 
+// overlayPosition maps the persisted notifyPosition/osdPosition string to the
+// theme overlay choice. Absent, automatic and unknown values all resolve to
+// OverlayAuto, which sits opposite the bar.
+func overlayPosition(raw string) theme.OverlayPosition {
+	switch raw {
+	case settings.OverlayPositionTop:
+		return theme.OverlayTop
+	case settings.OverlayPositionBottom:
+		return theme.OverlayBottom
+	default:
+		return theme.OverlayAuto
+	}
+}
+
 func (s barStateValue) positionName() string {
 	if s.Position == theme.BarTop {
 		return settings.BarPositionTop

@@ -21,7 +21,7 @@ type layer struct {
 // a 0 % frame. It is an overlay layer with an empty input region and no
 // keyboard focus, so it never takes the pointer or a key, and it reserves no
 // exclusive zone.
-func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, level int, muted bool) (Surface, error) {
+func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, level int, muted bool) (Surface, error) {
 	scale := info.Scale
 	if scale < 1 {
 		scale = 1
@@ -31,12 +31,7 @@ func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placemen
 	if logicalWidth <= 0 || logicalHeight <= 0 {
 		return nil, fmt.Errorf("output %q has no geometry", info.DisplayName)
 	}
-	x, y := Origin(logicalWidth, logicalHeight, placement)
-
-	// The capsule is always anchored to the bottom edge, even with a top bar,
-	// so the anchor and margin follow Origin rather than the bar's own edge.
-	anchor := uint32(wl.AnchorLeft | wl.AnchorBottom)
-	marginBottom := logicalHeight - y - theme.OSDHeight
+	anchor, marginLeft, marginTop, marginBottom := layerGeometry(logicalWidth, logicalHeight, placement)
 
 	surface, err := wl.NewLayerSurface(client, wl.SurfaceOptions{
 		Output:       output,
@@ -44,8 +39,9 @@ func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placemen
 		Anchor:       anchor,
 		Width:        theme.OSDWidth,
 		Height:       theme.OSDHeight,
+		MarginTop:    marginTop,
 		MarginBottom: marginBottom,
-		MarginLeft:   x,
+		MarginLeft:   marginLeft,
 		// Exclusive zone -1 keeps the bar's own reserved strip from pushing
 		// the capsule a second time: the bottom margin is already measured
 		// from the screen edge.

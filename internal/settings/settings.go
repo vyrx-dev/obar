@@ -53,6 +53,11 @@ const (
 	TrayModeDrawer       = "drawer"
 	SurfaceOpacityOpaque = "opaque"
 	SurfaceOpacityDimmed = "dim"
+	// Overlay positions apply to the OSD and notification popups
+	// independently. "auto" sits opposite the bar.
+	OverlayPositionAuto   = "auto"
+	OverlayPositionTop    = "top"
+	OverlayPositionBottom = "bottom"
 )
 
 // Section names the bar's three layout columns. Order runs left to right
@@ -96,7 +101,13 @@ type Values struct {
 	SurfaceOpacity string
 	// MediaCompact is the media label form; the default is the full label.
 	MediaCompact bool
-	Modules      []Module
+	// NotifyPosition is "auto", "top", "bottom" or "" when the file has no
+	// valid value; the default is opposite the bar.
+	NotifyPosition string
+	// OSDPosition is "auto", "top", "bottom" or "" when the file has no valid
+	// value; the default is opposite the bar.
+	OSDPosition string
+	Modules     []Module
 }
 
 // DefaultModules is the owner's current Waybar arrangement: workspaces left,
@@ -250,6 +261,8 @@ func Load() (Values, error) {
 		TrayMode:       trayModeSetting(document),
 		SurfaceOpacity: surfaceOpacitySetting(document),
 		MediaCompact:   boolSetting(document, "mediaCompact"),
+		NotifyPosition: overlayPositionSetting(document, "notifyPosition"),
+		OSDPosition:    overlayPositionSetting(document, "osdPosition"),
 		Modules:        moduleSetting(document),
 	}, nil
 }
@@ -537,6 +550,17 @@ func trayModeSetting(document map[string]any) string {
 func surfaceOpacitySetting(document map[string]any) string {
 	value := stringSetting(document, "surfaceOpacity")
 	if value == SurfaceOpacityOpaque || value == SurfaceOpacityDimmed {
+		return value
+	}
+	return ""
+}
+
+// overlayPositionSetting reads one overlay position setting. A missing or
+// unknown value returns "" so the caller keeps the automatic opposite-the-bar
+// default.
+func overlayPositionSetting(document map[string]any, key string) string {
+	value := stringSetting(document, key)
+	if value == OverlayPositionAuto || value == OverlayPositionTop || value == OverlayPositionBottom {
 		return value
 	}
 	return ""

@@ -38,7 +38,7 @@ type strip struct {
 // anchored opposite the bar, with no keyboard focus, an exclusive zone of -1
 // and an input region that covers only the drawn toasts.
 func NewStrip(client *wl.Client, pointer *wl.PointerRouter, onEvent func(Event),
-	output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, state *StripState) (Surface, error) {
+	output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, state *StripState) (Surface, error) {
 	scale := info.Scale
 	if scale < 1 {
 		scale = 1
@@ -47,7 +47,7 @@ func NewStrip(client *wl.Client, pointer *wl.PointerRouter, onEvent func(Event),
 		return nil, fmt.Errorf("output %q has no geometry", info.DisplayName)
 	}
 
-	anchor, marginTop, marginBottom, marginRight := stripGeometry(placement.Position)
+	anchor, marginTop, marginBottom, marginRight := stripGeometry(placement)
 	width := state.Width
 	if width < 1 {
 		width = theme.NotifyEdgeInset + theme.NotifyMaxWidth

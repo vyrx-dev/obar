@@ -156,7 +156,7 @@ func TestNotifyCenterIDParsing(t *testing.T) {
 
 func TestApplyNotificationEventOverflowAndHover(t *testing.T) {
 	manager := notify.NewManager()
-	group := notify.NewGroup(nil, theme.BarPlacement{})
+	group := notify.NewGroup(nil, theme.OverlayPlacement{})
 
 	var overflowOutput *wl.Output
 	overflowed := false

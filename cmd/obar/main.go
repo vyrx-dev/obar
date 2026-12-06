@@ -636,6 +636,8 @@ func main() {
 		log.Printf("obar: settings: %v", settingsErr)
 	}
 	barState, effectivePosition := initialBarState(loadedSettings, positionFlagged, flagPosition)
+	osdOverlayPos := overlayPosition(loadedSettings.OSDPosition)
+	notifyOverlayPos := overlayPosition(loadedSettings.NotifyPosition)
 	trayDrawer = barState.Drawer
 	mediaCompact = barState.Compact
 	if barState.Opacity == settings.SurfaceOpacityDimmed {
@@ -676,9 +678,9 @@ func main() {
 
 	// The OSD is one lazy overlay layer per output; nothing is created at
 	// startup and the group owns no timer until it shows.
-	osdGroup := osd.NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, level int, muted bool) (osd.Surface, error) {
+	osdGroup := osd.NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, level int, muted bool) (osd.Surface, error) {
 		return osd.NewLayer(client, output, info, placement, level, muted)
-	}, barPlacement)
+	}, theme.OverlayPlacement{Bar: barPlacement, Position: osdOverlayPos})
 	defer osdGroup.Close()
 
 	niriClient := niri.NewClient()
@@ -1023,9 +1025,9 @@ func main() {
 	notifyServer := notify.NewServer(version, postNotifyUpdate, notifyNamedIcon)
 	defer notifyServer.Close()
 	notifyManager := notifyServer.Manager()
-	notifyGroup := notify.NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, state *notify.StripState) (notify.Surface, error) {
+	notifyGroup := notify.NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, state *notify.StripState) (notify.Surface, error) {
 		return notify.NewStrip(client, pointer, postNotifyEvent, output, info, placement, state)
-	}, barPlacement)
+	}, theme.OverlayPlacement{Bar: barPlacement, Position: notifyOverlayPos})
 	defer notifyGroup.Close()
 	// refreshNotifyCenter rebuilds the open Notification Center in place. Any
 	// model change funnels through syncAllNotifications, so the card, the strip
@@ -4175,11 +4177,11 @@ func main() {
 					doubleClick.Cancel()
 					settleBarEdge(&barState, edge, barStateSaves)
 					barPlacement.Position = edge
-					// The OSD follows the bar edge; a visible capsule is
-					// recreated at the new edge, a hidden one stays absent.
-					osdGroup.SetPlacement(barPlacement)
-					// Toasts sit opposite the bar, so they follow the edge too.
-					notifyGroup.SetPlacement(barPlacement)
+					// The OSD and toasts follow the bar edge while keeping
+					// their own auto or explicit overlay position; a visible
+					// capsule or strip is recreated, a hidden one stays absent.
+					osdGroup.SetPlacement(theme.OverlayPlacement{Bar: barPlacement, Position: osdOverlayPos})
+					notifyGroup.SetPlacement(theme.OverlayPlacement{Bar: barPlacement, Position: notifyOverlayPos})
 					syncAllNotifications()
 					for _, other := range bars {
 						destroyBarMenus(other)

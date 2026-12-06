@@ -135,6 +135,8 @@ ${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json
 
 It stores module ordering/visibility (`modules`) and view preferences (`settings.barPosition`, `settings.trayMode`, `settings.surfaceOpacity`, `settings.mediaCompact`, `settings.mediaPlayer`, `settings.textModules`). Deleting `layout.json` (or its `modules` key) restores the defaults.
 
+Notification popups and OSDs also support independent placement overrides under `settings` via `notifyPosition` and `osdPosition` (`"auto"`, `"top"`, or `"bottom"`). Both default to `"auto"` (opposite the bar edge); setting `"top"` or `"bottom"` pins either overlay independently and clears the bar automatically when sharing an edge.
+
 OBAR intentionally has **no theme file or configuration DSL**. Colors, radii, typography, and geometry tokens are compiled-in constants in [`internal/theme/theme.go`](internal/theme/theme.go).
 
 ## Compositor Compatibility & Blur
@@ -218,6 +220,8 @@ nix develop --command scripts/measure-idle.sh   # idle RSS, CPU ticks, context s
 ## Licensing & Attribution
 
 - OBAR is licensed under the **MIT License** — see [`LICENSE`](LICENSE) (`Copyright (c) 2026 vyrx-dev`).
-- Low-level Wayland (`internal/wl`) and canvas/FreeType (`internal/render`) plumbing is adapted from **wlbar** (MIT, Copyright (c) 2026 Daniel Vigh); its verbatim license is preserved in [`LICENSES/wlbar-MIT.txt`](LICENSES/wlbar-MIT.txt).
-- Protocol notices (`wlr-layer-shell-unstable-v1`, `ext-background-effect-v1`) and third-party notices are indexed in [`NOTICE`](NOTICE).
+- All third-party license and permission notices live under [`LICENSES/`](LICENSES/) and are indexed in [`NOTICE`](NOTICE):
+  - Low-level Wayland (`internal/wl`) and canvas/FreeType (`internal/render`) plumbing adapted from **wlbar** (MIT, Copyright (c) 2026 Daniel Vigh) — [`LICENSES/wlbar-MIT.txt`](LICENSES/wlbar-MIT.txt).
+  - `wlr-layer-shell-unstable-v1` protocol notice — [`LICENSES/wlr-layer-shell-unstable-v1.txt`](LICENSES/wlr-layer-shell-unstable-v1.txt).
+  - `ext-background-effect-v1` protocol notice — [`LICENSES/ext-background-effect-v1-MIT.txt`](LICENSES/ext-background-effect-v1-MIT.txt).
 - [`internal/theme/antigravity_mark.svg`](internal/theme/antigravity_mark.svg) is the official Antigravity IDE flat mark (Copyright Google LLC), used solely to identify that provider in the AI usage card and explicitly excluded from OBAR's MIT license (see [`NOTICE`](NOTICE)).

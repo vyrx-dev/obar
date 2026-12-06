@@ -78,7 +78,7 @@ type Surface interface {
 
 // Factory creates one output's strip. Production is NewStrip; tests inject
 // fakes so the group's lifecycle runs without Wayland.
-type Factory func(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, state *StripState) (Surface, error)
+type Factory func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, state *StripState) (Surface, error)
 
 // EventKind is a pointer event forwarded from a strip to the main loop.
 type EventKind int
@@ -130,7 +130,7 @@ type Event struct {
 // only the atomic strip state.
 type Group struct {
 	factory         Factory
-	placement       theme.BarPlacement
+	placement       theme.OverlayPlacement
 	strips          map[*wl.Output]*stripEntry
 	hoveredID       uint32
 	hoveredAction   string
@@ -148,7 +148,7 @@ type stripEntry struct {
 }
 
 // NewGroup returns an empty group; no surface is created until the first toast.
-func NewGroup(factory Factory, placement theme.BarPlacement) *Group {
+func NewGroup(factory Factory, placement theme.OverlayPlacement) *Group {
 	return &Group{
 		factory:   factory,
 		placement: placement,
@@ -220,7 +220,7 @@ func (g *Group) SyncWithOverflow(targets []Target, visible []Toast, hidden int, 
 		if scale < 1 {
 			scale = 1
 		}
-		state := buildStripState(target.Faces, scale, g.placement.Position, visible, hidden, g.entered)
+		state := buildStripState(target.Faces, scale, g.placement.Edge(), visible, hidden, g.entered)
 		state.HoveredID = g.hoveredID
 		state.HoveredAction = g.hoveredAction
 		state.HoveredOverflow = g.hoveredOverflow
@@ -285,8 +285,9 @@ func (g *Group) Repaint() {
 	}
 }
 
-// SetPlacement recreates every strip on the new bar edge on the next Sync.
-func (g *Group) SetPlacement(placement theme.BarPlacement) {
+// SetPlacement recreates every strip on the new overlay placement on the next
+// Sync.
+func (g *Group) SetPlacement(placement theme.OverlayPlacement) {
 	if g.closed || placement == g.placement {
 		return
 	}
@@ -328,16 +329,22 @@ func (g *Group) logFailure(err error) {
 }
 
 // stripGeometry is the pure part of the layer surface setup: a right anchored
-// strip flush with the output's right edge, 16 px in from the bar-opposite
-// screen edge, with one bounded toast area plus the 16 px settled inset.
-func stripGeometry(placement theme.BarPosition) (anchor uint32, marginTop, marginBottom, marginRight int32) {
+// strip flush with the output's right edge, 16 px in from the strip's own
+// resolved screen edge, with one bounded toast area plus the 16 px settled
+// inset. A strip that shares the bar's edge also clears the bar's offset.
+func stripGeometry(placement theme.OverlayPlacement) (anchor uint32, marginTop, marginBottom, marginRight int32) {
 	anchor = wl.AnchorRight
-	if placement == theme.BarTop {
+	edge := placement.Edge()
+	inset := theme.NotifyEdgeInset
+	if placement.SameEdgeAsBar() {
+		inset += placement.Bar.Offset()
+	}
+	if edge == theme.BarBottom {
 		anchor |= wl.AnchorBottom
-		marginBottom = theme.NotifyEdgeInset
+		marginBottom = inset
 	} else {
 		anchor |= wl.AnchorTop
-		marginTop = theme.NotifyEdgeInset
+		marginTop = inset
 	}
 	return anchor, marginTop, marginBottom, marginRight
 }
@@ -375,11 +382,12 @@ func settledInputRects(state *StripState) []wl.InputRect {
 	return rects
 }
 
-// buildStripState lays the stack out opposite the bar. Newest sits at the
-// screen edge and older toasts push away with a 10 px gap. Each toast is
-// content-measured and right-aligned inside the fixed 340 px strip. When
-// toasts are hidden, a "+N more" pill takes the far end of the stack.
-func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosition, visible []Toast, hidden int, entered map[uint32]time.Time) *StripState {
+// buildStripState lays the stack out from the strip's own resolved screen
+// edge: newest sits at that edge and older toasts push away with a 10 px gap.
+// Each toast is content-measured and right-aligned inside the fixed 340 px
+// strip. When toasts are hidden, a "+N more" pill takes the far end of the
+// stack.
+func buildStripState(faces *render.FaceSet, scale int32, edge theme.BarPosition, visible []Toast, hidden int, entered map[uint32]time.Time) *StripState {
 	if scale < 1 {
 		scale = 1
 	}
@@ -439,10 +447,9 @@ func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosit
 		layouts[index].X = maxWidth - layouts[index].W
 	}
 
-	if position == theme.BarTop {
-		// Opposite a top bar the stack is anchored to the bottom, newest at
-		// the bottom edge. Fill y from the bottom upwards, so the overflow pill
-		// ends up on top above the oldest visible toast.
+	if edge == theme.BarBottom {
+		// A bottom-anchored strip grows upwards: newest at the bottom edge,
+		// oldest at the top, with the overflow pill above the whole stack.
 		y := total
 		for index := range layouts {
 			y -= layouts[index].H
@@ -455,6 +462,8 @@ func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosit
 			state.OverflowRect = Rect{X: maxWidth - overflowW, Y: 0, W: overflowW, H: theme.NotifyOverflowHeight}
 		}
 	} else {
+		// A top-anchored strip grows downwards: newest at the top edge and the
+		// overflow pill below the oldest visible toast.
 		y := int32(0)
 		for index := range layouts {
 			layouts[index].Y = y

@@ -34,6 +34,16 @@ func (c *fakeClock) afterFunc(duration time.Duration, callback func()) stoppable
 
 func (c *fakeClock) last() *fakeTimer { return c.timers[len(c.timers)-1] }
 
+// overlayPlacement builds the automatic overlay placement opposite a bar on
+// the given edge, which is what every lifecycle test used before independent
+// placement existed.
+func overlayPlacement(position theme.BarPosition, margin int32) theme.OverlayPlacement {
+	return theme.OverlayPlacement{
+		Bar:      theme.BarPlacement{Position: position, Height: theme.BarHeight, Margin: margin},
+		Position: theme.OverlayAuto,
+	}
+}
+
 type fakeSurface struct {
 	shown    int
 	hides    int
@@ -56,14 +66,14 @@ func (s *fakeSurface) Repaint() { s.repaints++ }
 
 type fakeFactory struct {
 	surfaces   []*fakeSurface
-	placements []theme.BarPlacement
+	placements []theme.OverlayPlacement
 	levels     []int
 	mutes      []bool
 	targets    []Target
 	err        error
 }
 
-func (f *fakeFactory) make(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, level int, muted bool) (Surface, error) {
+func (f *fakeFactory) make(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, level int, muted bool) (Surface, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -117,32 +127,78 @@ func TestCoalesceDelayIsOneFrame(t *testing.T) {
 	}
 }
 
-func TestOriginAlwaysUsesTheBottomEdge(t *testing.T) {
-	bottom := theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 0}
-	x, y := Origin(1920, 1080, bottom)
-	if x != 840 || y != 1080-28-16-48 {
-		t.Fatalf("bottom origin = (%d, %d), want (840, %d)", x, y, 1080-28-16-48)
+func TestLayerGeometryCoversEveryOverlayChoice(t *testing.T) {
+	const width, height = 1920, 1080
+	const centred = (width - theme.OSDWidth) / 2
+	sameTopInset := theme.BarHeight + theme.OSDBarGap
+	sameBottomY := int32(height - sameTopInset - theme.OSDHeight)
+	oppositeBottomY := int32(height - theme.OSDEdgeInset - theme.OSDHeight)
+
+	tests := []struct {
+		name                    string
+		bar                     theme.BarPosition
+		position                theme.OverlayPosition
+		anchor                  uint32
+		marginTop, marginBottom int32
+		y                       int32
+	}{
+		{"top bar auto", theme.BarTop, theme.OverlayAuto, uint32(wl.AnchorLeft | wl.AnchorBottom), 0, theme.OSDEdgeInset, oppositeBottomY},
+		{"top bar top", theme.BarTop, theme.OverlayTop, uint32(wl.AnchorLeft | wl.AnchorTop), sameTopInset, 0, sameTopInset},
+		{"top bar bottom", theme.BarTop, theme.OverlayBottom, uint32(wl.AnchorLeft | wl.AnchorBottom), 0, theme.OSDEdgeInset, oppositeBottomY},
+		{"bottom bar auto", theme.BarBottom, theme.OverlayAuto, uint32(wl.AnchorLeft | wl.AnchorTop), theme.OSDEdgeInset, 0, theme.OSDEdgeInset},
+		{"bottom bar top", theme.BarBottom, theme.OverlayTop, uint32(wl.AnchorLeft | wl.AnchorTop), theme.OSDEdgeInset, 0, theme.OSDEdgeInset},
+		{"bottom bar bottom", theme.BarBottom, theme.OverlayBottom, uint32(wl.AnchorLeft | wl.AnchorBottom), 0, sameTopInset, sameBottomY},
 	}
 
-	top := theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 30}
-	x, y = Origin(1920, 1080, top)
-	if x != 840 || y != 1080-16-48 {
-		t.Fatalf("top origin = (%d, %d), want (840, %d) at the bottom", x, y, 1080-16-48)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			placement := theme.OverlayPlacement{
+				Bar:      theme.BarPlacement{Position: test.bar, Height: theme.BarHeight},
+				Position: test.position,
+			}
+			anchor, marginLeft, marginTop, marginBottom := layerGeometry(width, height, placement)
+			if anchor != test.anchor || marginLeft != centred {
+				t.Fatalf("geometry = anchor %d left %d, want anchor %d left %d", anchor, marginLeft, test.anchor, centred)
+			}
+			if marginTop != test.marginTop || marginBottom != test.marginBottom {
+				t.Fatalf("margins = top %d bottom %d, want top %d bottom %d",
+					marginTop, marginBottom, test.marginTop, test.marginBottom)
+			}
+			x, y := Origin(width, height, placement)
+			if x != centred || y != test.y {
+				t.Fatalf("Origin() = (%d, %d), want (%d, %d)", x, y, centred, test.y)
+			}
+		})
 	}
-	noMargin := theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 0}
-	if _, y = Origin(1920, 1080, noMargin); y != 1080-16-48 {
-		t.Fatalf("top margin changed y = %d, want %d", y, 1080-16-48)
-	}
+}
 
-	bottomMargin := theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 30}
-	_, y = Origin(1920, 1080, bottomMargin)
-	if want := int32(1080 - 28 - 30 - 16 - 48); y != want {
-		t.Fatalf("bottom margin y = %d, want %d", y, want)
+// TestSameEdgeOverlayClearsTheBarMargin pins the clearance arithmetic: an
+// overlay sharing the bar's edge starts at the bar's height plus its margin,
+// with the OSD bar gap on top, so a 30 px margin is counted once.
+func TestSameEdgeOverlayClearsTheBarMargin(t *testing.T) {
+	for _, edge := range []theme.BarPosition{theme.BarTop, theme.BarBottom} {
+		placement := theme.OverlayPlacement{
+			Bar:      theme.BarPlacement{Position: edge, Height: theme.BarHeight, Margin: 30},
+			Position: theme.OverlayAuto,
+		}
+		placement.Position = theme.OverlayTop
+		if edge == theme.BarBottom {
+			placement.Position = theme.OverlayBottom
+		}
+		want := theme.BarHeight + 30 + theme.OSDBarGap
+		anchor, _, marginTop, marginBottom := layerGeometry(1920, 1080, placement)
+		if edge == theme.BarTop {
+			if anchor != uint32(wl.AnchorLeft|wl.AnchorTop) || marginTop != want {
+				t.Fatalf("top same-edge anchor/margin = %d/%d, want top/%d", anchor, marginTop, want)
+			}
+		} else if anchor != uint32(wl.AnchorLeft|wl.AnchorBottom) || marginBottom != want {
+			t.Fatalf("bottom same-edge anchor/margin = %d/%d, want bottom/%d", anchor, marginBottom, want)
+		}
 	}
 }
 
 func TestOriginClampsNarrowOutput(t *testing.T) {
-	top := theme.BarPlacement{Position: theme.BarTop, Height: 28}
+	top := overlayPlacement(theme.BarTop, 0)
 	if x, _ := Origin(250, 600, top); x != theme.OSDEdgeInset {
 		t.Fatalf("narrow x = %d, want %d", x, theme.OSDEdgeInset)
 	}
@@ -334,7 +390,7 @@ func TestBurstCoalescesToLatestSchedule(t *testing.T) {
 func TestGroupShowsTwoTargetsTogether(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 	hidden := 0
 	group.SetOnHide(func(uint64) { hidden++ })
@@ -372,7 +428,7 @@ func TestGroupShowsTwoTargetsTogether(t *testing.T) {
 func TestGroupRemoveUnknownOutputKeepsTheCapsule(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 	hidden := 0
 	group.SetOnHide(func(uint64) { hidden++ })
@@ -395,7 +451,7 @@ func TestGroupRemoveUnknownOutputKeepsTheCapsule(t *testing.T) {
 func TestGroupSetOnHideAfterShow(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 
 	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 30, false)
@@ -409,7 +465,7 @@ func TestGroupSetOnHideAfterShow(t *testing.T) {
 
 func TestGroupClearsTheFailureAfterASuccessfulShow(t *testing.T) {
 	factory := &fakeFactory{err: errors.New("no buffer")}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	target := []Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}
 	group.Show(target, 20, false)
 	if group.lastFailure == "" {
@@ -425,7 +481,7 @@ func TestGroupClearsTheFailureAfterASuccessfulShow(t *testing.T) {
 func TestGroupShowDrawsAndHideReleases(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 
 	hidden := 0
@@ -470,7 +526,7 @@ func TestGroupShowDrawsAndHideReleases(t *testing.T) {
 func TestGroupTimerResetsAndIgnoresTheOldCallback(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 	hidden := 0
 	group.SetOnHide(func(uint64) { hidden++ })
@@ -500,7 +556,7 @@ func TestGroupTimerResetsAndIgnoresTheOldCallback(t *testing.T) {
 func TestGroupUpdatesVisibleCapsuleInPlace(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 	hidden := 0
 	group.SetOnHide(func(uint64) { hidden++ })
@@ -549,7 +605,7 @@ func TestGroupUpdatesVisibleCapsuleInPlace(t *testing.T) {
 func TestGroupHideIfCurrentRejectsAStaleWindow(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 
 	output := &wl.Output{}
@@ -570,7 +626,7 @@ func TestGroupHideIfCurrentRejectsAStaleWindow(t *testing.T) {
 func TestGroupFocusMoveHidesTheOldOutput(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarTop, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarTop, 0))
 	group.afterFunc = clock.afterFunc
 
 	first := &wl.Output{}
@@ -588,7 +644,7 @@ func TestGroupFocusMoveHidesTheOldOutput(t *testing.T) {
 func TestGroupRemoveDestroysAndStops(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 	hidden := 0
 	group.SetOnHide(func(uint64) { hidden++ })
@@ -615,7 +671,7 @@ func TestGroupRemoveDestroysAndStops(t *testing.T) {
 func TestGroupPlacementRecreatesAVisibleCapsule(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{}
-	bottom := theme.BarPlacement{Position: theme.BarBottom, Height: 28}
+	bottom := overlayPlacement(theme.BarBottom, 0)
 	group := NewGroup(factory.make, bottom)
 	group.afterFunc = clock.afterFunc
 
@@ -623,7 +679,7 @@ func TestGroupPlacementRecreatesAVisibleCapsule(t *testing.T) {
 	group.Show([]Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 60, false)
 	old := factory.surfaces[0]
 
-	top := theme.BarPlacement{Position: theme.BarTop, Height: 28}
+	top := overlayPlacement(theme.BarTop, 0)
 	group.SetPlacement(top)
 	if old.destroys != 1 {
 		t.Fatalf("old surface destroys = %d, want 1", old.destroys)
@@ -641,11 +697,11 @@ func TestGroupPlacementRecreatesAVisibleCapsule(t *testing.T) {
 
 func TestGroupPlacementKeepsAHiddenCapsuleHidden(t *testing.T) {
 	factory := &fakeFactory{}
-	bottom := theme.BarPlacement{Position: theme.BarBottom, Height: 28}
+	bottom := overlayPlacement(theme.BarBottom, 0)
 	group := NewGroup(factory.make, bottom)
 	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 60, false)
 	group.Hide()
-	group.SetPlacement(theme.BarPlacement{Position: theme.BarTop, Height: 28})
+	group.SetPlacement(overlayPlacement(theme.BarTop, 0))
 	if group.visible {
 		t.Fatal("an edge change showed a hidden OSD")
 	}
@@ -657,7 +713,7 @@ func TestGroupPlacementKeepsAHiddenCapsuleHidden(t *testing.T) {
 func TestGroupFactoryFailureLeavesTheGroupHidden(t *testing.T) {
 	clock := &fakeClock{}
 	factory := &fakeFactory{err: errors.New("no buffer")}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 20, false)
 	if group.visible {
@@ -670,7 +726,7 @@ func TestGroupFactoryFailureLeavesTheGroupHidden(t *testing.T) {
 
 func TestGroupCloseDestroysEverySurface(t *testing.T) {
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: 28})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 20, false)
 	group.Close()
 	if factory.surfaces[0].destroys != 1 {

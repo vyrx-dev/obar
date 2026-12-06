@@ -787,6 +787,101 @@ func TestLoadViewStateDefaultsForAbsentOrInvalidValues(t *testing.T) {
 	}
 }
 
+func TestLoadOverlayPositionsDefaultsForAbsentOrInvalidValues(t *testing.T) {
+	for name, contents := range map[string]string{
+		"absent":     `{"version": 1, "settings": {}}`,
+		"invalid":    `{"version": 1, "settings": {"notifyPosition": "middle", "osdPosition": 3}}`,
+		"non-string": `{"version": 1, "settings": {"notifyPosition": true, "osdPosition": ["top"]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeLayout(t, contents)
+			values, err := Load()
+			if err != nil {
+				t.Fatalf("Load() = %v", err)
+			}
+			if values.NotifyPosition != "" || values.OSDPosition != "" {
+				t.Fatalf("positions = %q/%q, want empty defaults", values.NotifyPosition, values.OSDPosition)
+			}
+		})
+	}
+}
+
+func TestLoadOverlayPositionsAreIndependent(t *testing.T) {
+	for _, position := range []string{OverlayPositionAuto, OverlayPositionTop, OverlayPositionBottom} {
+		t.Run(position, func(t *testing.T) {
+			writeLayout(t, `{"version": 1, "settings": {"notifyPosition": "`+position+`", "osdPosition": "`+position+`"}}`)
+			values, err := Load()
+			if err != nil {
+				t.Fatalf("Load() = %v", err)
+			}
+			if values.NotifyPosition != position || values.OSDPosition != position {
+				t.Fatalf("positions = %q/%q, want %q for both", values.NotifyPosition, values.OSDPosition, position)
+			}
+		})
+	}
+
+	writeLayout(t, `{"version": 1, "settings": {"notifyPosition": "top", "osdPosition": "bottom"}}`)
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.NotifyPosition != OverlayPositionTop || values.OSDPosition != OverlayPositionBottom {
+		t.Fatalf("positions = %q/%q, want top/bottom independently", values.NotifyPosition, values.OSDPosition)
+	}
+}
+
+func TestSaveViewStatePreservesOverlayPositions(t *testing.T) {
+	path := writeLayout(t, `{
+  "version": 1,
+  "settings": {"notifyPosition": "top", "osdPosition": "bottom"}
+}`)
+	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true); err != nil {
+		t.Fatalf("SaveViewState() = %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read layout: %v", err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatalf("layout json: %v", err)
+	}
+	settings, _ := document["settings"].(map[string]any)
+	if settings["notifyPosition"] != OverlayPositionTop || settings["osdPosition"] != OverlayPositionBottom {
+		t.Fatalf("overlay positions = %#v, want top/bottom preserved", settings)
+	}
+
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.NotifyPosition != OverlayPositionTop || values.OSDPosition != OverlayPositionBottom {
+		t.Fatalf("loaded positions = %q/%q, want top/bottom preserved", values.NotifyPosition, values.OSDPosition)
+	}
+}
+
+func TestSaveModulesPreservesOverlayPositions(t *testing.T) {
+	path := writeLayout(t, `{
+  "version": 1,
+  "settings": {"notifyPosition": "bottom", "osdPosition": "top"}
+}`)
+	if err := SaveModules(DefaultModules()); err != nil {
+		t.Fatalf("SaveModules() = %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read layout: %v", err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatalf("layout json: %v", err)
+	}
+	settings, _ := document["settings"].(map[string]any)
+	if settings["notifyPosition"] != OverlayPositionBottom || settings["osdPosition"] != OverlayPositionTop {
+		t.Fatalf("overlay positions = %#v, want bottom/top preserved", settings)
+	}
+}
+
 func TestSaveViewStatePreservesSettingsAndUnknownKeys(t *testing.T) {
 	path := writeLayout(t, `{
   "version": 1,

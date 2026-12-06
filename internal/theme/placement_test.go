@@ -28,6 +28,52 @@ func TestSurfaceMarginsFollowTheAnchoredEdge(t *testing.T) {
 	}
 }
 
+// TestOverlayEdgeAndSameEdgeCoversEveryCombination pins the independent overlay
+// choice: auto resolves opposite the bar, while top and bottom follow the
+// explicit choice and only then report sharing the bar's edge.
+func TestOverlayEdgeAndSameEdgeCoversEveryCombination(t *testing.T) {
+	bar := func(position BarPosition) BarPlacement {
+		return BarPlacement{Position: position, Height: 28}
+	}
+	tests := []struct {
+		name     string
+		bar      BarPosition
+		position OverlayPosition
+		edge     BarPosition
+		same     bool
+	}{
+		{"top bar auto", BarTop, OverlayAuto, BarBottom, false},
+		{"top bar top", BarTop, OverlayTop, BarTop, true},
+		{"top bar bottom", BarTop, OverlayBottom, BarBottom, false},
+		{"bottom bar auto", BarBottom, OverlayAuto, BarTop, false},
+		{"bottom bar top", BarBottom, OverlayTop, BarTop, false},
+		{"bottom bar bottom", BarBottom, OverlayBottom, BarBottom, true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			placement := OverlayPlacement{Bar: bar(test.bar), Position: test.position}
+			if got := placement.Edge(); got != test.edge {
+				t.Fatalf("Edge() = %v, want %v", got, test.edge)
+			}
+			if got := placement.SameEdgeAsBar(); got != test.same {
+				t.Fatalf("SameEdgeAsBar() = %v, want %v", got, test.same)
+			}
+		})
+	}
+}
+
+// TestOverlayResolveTreatsUnknownValuesAsAuto guards the persisted-value seam:
+// a value outside the three constants still resolves opposite the bar.
+func TestOverlayResolveTreatsUnknownValuesAsAuto(t *testing.T) {
+	unknown := OverlayPosition(99)
+	if got := unknown.Resolve(BarTop); got != BarBottom {
+		t.Fatalf("unknown with top bar = %v, want bottom", got)
+	}
+	if got := unknown.Resolve(BarBottom); got != BarTop {
+		t.Fatalf("unknown with bottom bar = %v, want top", got)
+	}
+}
+
 // TestOffsetCountsTheMarginOnce pins the card side of the same arithmetic: the
 // bar's inner edge is its height plus one margin, so a 30 px margin moves every
 // card by 30 px rather than 60.

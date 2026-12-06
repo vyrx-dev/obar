@@ -79,7 +79,7 @@ func TestDimmedCapsuleNeverExceedsItsAlpha(t *testing.T) {
 
 func TestGroupRepaintSkipsHiddenSurfaces(t *testing.T) {
 	factory := &fakeFactory{}
-	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: theme.BarHeight})
+	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	output := &wl.Output{}
 	target := []Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}
 

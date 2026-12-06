@@ -81,21 +81,51 @@ func TrackFillWidth(level int) int32 {
 }
 
 // Origin is the capsule's top-left corner in output-logical pixels. It is
-// horizontally centred with a 16 px floor and always sits at the bottom of the
-// output. A bottom bar keeps OSDGap above its inner edge; a top bar does not
-// move the capsule to the top, and its -margin is not reserved on the bottom
-// edge, so only the OSDEdgeInset screen floor applies.
-func Origin(outputWidth, outputHeight int32, placement theme.BarPlacement) (x, y int32) {
+// horizontally centred with a 16 px floor and sits on the overlay's own
+// resolved edge: opposite the bar by default, or on an explicitly chosen top or
+// bottom edge. When it shares the bar's edge it clears the bar's height and
+// margin with the OSDGap breath.
+func Origin(outputWidth, outputHeight int32, placement theme.OverlayPlacement) (x, y int32) {
 	x = (outputWidth - theme.OSDWidth) / 2
 	if x < theme.OSDEdgeInset {
 		x = theme.OSDEdgeInset
 	}
-	if placement.Position == theme.BarTop {
-		y = outputHeight - theme.OSDEdgeInset - theme.OSDHeight
+	edge, inset := overlayInset(placement)
+	if edge == theme.BarTop {
+		y = inset
 	} else {
-		y = outputHeight - placement.Offset() - theme.OSDBarGap - theme.OSDHeight
+		y = outputHeight - inset - theme.OSDHeight
 	}
 	return x, y
+}
+
+// overlayInset resolves the capsule's edge and its distance from that screen
+// edge. Auto (and any invalid value) lands opposite the bar; sharing the bar's
+// edge adds the bar's own inner-edge offset to the 16 px screen floor.
+func overlayInset(placement theme.OverlayPlacement) (theme.BarPosition, int32) {
+	edge := placement.Edge()
+	inset := theme.OSDEdgeInset
+	if placement.SameEdgeAsBar() {
+		inset = placement.Bar.Offset() + theme.OSDBarGap
+	}
+	return edge, inset
+}
+
+// layerGeometry is the pure part of the layer-shell setup: the anchor for the
+// capsule's edge, the left margin that centres it, and the top or bottom margin
+// Origin measured.
+func layerGeometry(outputWidth, outputHeight int32, placement theme.OverlayPlacement) (anchor uint32, marginLeft, marginTop, marginBottom int32) {
+	x, _ := Origin(outputWidth, outputHeight, placement)
+	marginLeft = x
+	edge, inset := overlayInset(placement)
+	if edge == theme.BarTop {
+		anchor = uint32(wl.AnchorLeft | wl.AnchorTop)
+		marginTop = inset
+	} else {
+		anchor = uint32(wl.AnchorLeft | wl.AnchorBottom)
+		marginBottom = inset
+	}
+	return anchor, marginLeft, marginTop, marginBottom
 }
 
 // Draw paints one capsule into an ARGB8888 buffer. Every pixel outside the
