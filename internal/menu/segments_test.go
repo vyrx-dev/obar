@@ -136,6 +136,88 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 	}
 }
 
+// TestSegmentsAccentCoversTwoRowsAndPreservesDivider checks the sage accent is
+// exactly 2*scale rows tall at both scales and never paints over the 1 px
+// divider column between cells.
+func TestSegmentsAccentCoversTwoRowsAndPreservesDivider(t *testing.T) {
+	theme.SetBorderRadius(-1)
+	t.Cleanup(func() { theme.SetBorderRadius(-1) })
+	if theme.MenuSegmentActiveAccentHeight != 2 {
+		t.Fatalf("accent height = %d, want 2 logical px", theme.MenuSegmentActiveAccentHeight)
+	}
+	for _, test := range []struct {
+		name  string
+		scale int32
+	}{
+		{"scale1", 1},
+		{"scale2", 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m := slideTestMenu(t, theme.BarBottom, 260, 200)
+			m.scale = test.scale
+			m.items = []Item{{
+				Segments: []Segment{
+					{ID: "active", Label: "active", Active: true},
+					{ID: "idle", Label: "idle"},
+				},
+				Height: 36,
+			}}
+			m.hover = -1
+			m.height = 200
+			m.surfaceH = 200
+			m.publishDrawStateLocked()
+			width, height := int32(260)*test.scale, int32(200)*test.scale
+			canvas := &render.Canvas{Pix: make([]byte, width*height*4), W: width, H: height, Stride: width * 4}
+			m.draw(canvas.Pix, width, height, canvas.Stride, test.scale)
+
+			card := m.cardRectLocked()
+			top := card.y + m.contentTopLocked()
+			physical := rect{x: card.x * test.scale, y: card.y * test.scale, w: card.w * test.scale, h: card.h * test.scale}
+			innerX, innerY, innerW, innerH := segmentInnerRect(physical, top*test.scale, 36*test.scale,
+				m.boxInsetValue()*test.scale, theme.MenuBorderWidth*test.scale, 2)
+			left, right := segmentCellSpan(innerX, innerW, 0, 2)
+			midX := (left + right) / 2
+			accentH := theme.MenuSegmentActiveAccentHeight * test.scale
+			lastY := innerY + innerH - 1
+
+			for row := int32(0); row < accentH; row++ {
+				if got := redAt(canvas, midX, lastY-row); got != theme.MenuSegmentActiveAccent.R {
+					t.Fatalf("accent row %d red = %#x, want %#x", row, got, theme.MenuSegmentActiveAccent.R)
+				}
+				for column := int32(0); column < theme.MenuBorderWidth*test.scale; column++ {
+					if got := redAt(canvas, right+column, lastY-row); got != theme.MenuDivider.R {
+						t.Fatalf("divider column %d red at accent row %d = %#x, want %#x", column, row, got, theme.MenuDivider.R)
+					}
+				}
+			}
+			if got := redAt(canvas, midX, lastY-accentH); got == theme.MenuSegmentActiveAccent.R {
+				t.Fatalf("accent is taller than %d px", accentH)
+			}
+		})
+	}
+}
+
+// TestSegmentsAccentClipsRoundedBottomCorners: the active accent follows the
+// cell's rounded shape, so it never fills a clipped corner.
+func TestSegmentsAccentClipsRoundedBottomCorners(t *testing.T) {
+	theme.SetBorderRadius(8)
+	t.Cleanup(func() { theme.SetBorderRadius(-1) })
+	m := segmentTestMenu(t, []Segment{{ID: "only", Label: "only", Active: true}}, 36)
+	geometry := segmentTestGeometry(m, 1, 36)
+	canvas := drawSlideTest(m, 260, 200)
+
+	bottom := geometry.innerY + geometry.innerH - 1
+	midX := (geometry.lefts[0] + geometry.rights[0]) / 2
+	if got := redAt(canvas, midX, bottom); got != theme.MenuSegmentActiveAccent.R {
+		t.Fatalf("centre accent red = %#x, want %#x", got, theme.MenuSegmentActiveAccent.R)
+	}
+	for _, x := range []int32{geometry.innerX, geometry.innerX + geometry.innerW - 1} {
+		if got := redAt(canvas, x, bottom); got == theme.MenuSegmentActiveAccent.R {
+			t.Fatalf("accent bled into the rounded bottom corner at x=%d", x)
+		}
+	}
+}
+
 func TestSegmentsDefaultSharpAndRoundedOverride(t *testing.T) {
 	theme.SetBorderRadius(-1)
 	t.Cleanup(func() { theme.SetBorderRadius(-1) })

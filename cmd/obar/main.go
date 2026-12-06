@@ -338,7 +338,7 @@ func batteryStateLabel(state uint32) string {
 	switch state {
 	case 1:
 		return "charging"
-	case 2, 6:
+	case 2:
 		return "on battery"
 	case 3:
 		return "empty"
@@ -346,6 +346,10 @@ func batteryStateLabel(state uint32) string {
 		return "full"
 	case 5:
 		return "paused"
+	case 6:
+		// UPower's pending-discharge state: a rare dual-battery wait that
+		// reads as plain "waiting" on the card.
+		return "waiting"
 	default:
 		return "battery"
 	}
@@ -590,7 +594,7 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 			menu.Item{Heading: true, Label: "power profile", Height: 20, Static: true},
 			menu.Item{Segments: batteryProfileSegments(profiles, current), Height: 30},
 		)
-		if threshold.Supported || errorText != "" {
+		if threshold.Supported {
 			items = append(items, menu.Item{Spacer: true, Height: 8})
 		}
 	}

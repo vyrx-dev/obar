@@ -65,24 +65,47 @@ func TestCriticalRowsUseTheReadableDangerTone(t *testing.T) {
 	}
 }
 
-// TestWarningLabelOnlyRowUsesTheWarningTone covers a plain static status row
-// whose number carries the warning tone, like the battery card's percentage.
+// TestWarningLabelOnlyRowUsesTheWarningTone covers both plain static warning
+// shapes: the battery card's percentage with a trailing state and a label-only
+// row. quietStaticRow must not dim either one back to the secondary tone.
 func TestWarningLabelOnlyRowUsesTheWarningTone(t *testing.T) {
-	row := meterTestMenu(t, []Item{{
-		Label:         "20%",
-		Trailing:      "on battery",
-		Icon:          '\uf244',
-		TightIcon:     true,
-		DetailWarning: true,
-		Static:        true,
-		Height:        30,
-	}}, 300)
-	canvas := drawSlideTest(row, 300, row.height)
-	if !menuInkColor(canvas, theme.MenuMeterWarningText) {
-		t.Fatal("a warning row did not draw the warning tone on its label")
+	cases := []struct {
+		name string
+		item Item
+	}{
+		{
+			name: "battery status",
+			item: Item{
+				Label:         "20%",
+				Trailing:      "on battery",
+				Icon:          '\uf244',
+				TightIcon:     true,
+				DetailWarning: true,
+				Static:        true,
+				Height:        30,
+			},
+		},
+		{
+			name: "label only",
+			item: Item{
+				Label:         "20%",
+				DetailWarning: true,
+				Static:        true,
+				Height:        30,
+			},
+		},
 	}
-	if menuInkColor(canvas, theme.MenuCriticalForeground) {
-		t.Fatal("a warning row used the critical tone")
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			row := meterTestMenu(t, []Item{test.item}, 300)
+			canvas := drawSlideTest(row, 300, row.height)
+			if !menuInkColor(canvas, theme.MenuMeterWarningText) {
+				t.Fatal("a warning row did not draw the warning tone on its label")
+			}
+			if menuInkColor(canvas, theme.MenuCriticalForeground) {
+				t.Fatal("a warning row used the critical tone")
+			}
+		})
 	}
 }
 

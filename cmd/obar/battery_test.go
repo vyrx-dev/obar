@@ -90,7 +90,7 @@ func TestBatteryStateLabel(t *testing.T) {
 		3: "empty",
 		4: "full",
 		5: "paused",
-		6: "on battery",
+		6: "waiting",
 		7: "battery",
 	}
 	for state, want := range tests {
@@ -391,6 +391,27 @@ func TestBatteryMenuErrorRow(t *testing.T) {
 	last := items[len(items)-1]
 	if last.Label != "charge limit needs permission" || !last.Static || !last.DetailCritical {
 		t.Fatalf("error row = %+v", last)
+	}
+}
+
+// TestBatteryMenuProfileErrorUsesSingleSpacer: without charge-limit controls
+// the profile section must not add its own 8 px gap, so the error block's 4 px
+// spacer is the only separation.
+func TestBatteryMenuProfileErrorUsesSingleSpacer(t *testing.T) {
+	items := batteryMenuItems([]string{"balanced"}, "balanced", 80, 2, true, battery.ChargeThreshold{}, "failed")
+	if len(items) != 7 {
+		t.Fatalf("card length = %d, want 7: %+v", len(items), items)
+	}
+	if gap := items[5]; !gap.Spacer || gap.Height != 4 {
+		t.Fatalf("error gap = %+v, want the single 4 px spacer", gap)
+	}
+	if errorRow := items[6]; errorRow.Label != "failed" || !errorRow.DetailCritical || !errorRow.Static {
+		t.Fatalf("error row = %+v", errorRow)
+	}
+	for _, item := range items {
+		if item.Spacer && item.Height == 8 {
+			t.Fatalf("a profile error kept the 8 px control gap: %+v", items)
+		}
 	}
 }
 
