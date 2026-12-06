@@ -88,7 +88,7 @@ func TestWiFiCardHeroAndAvailable(t *testing.T) {
 	if title.ID != "/ap/home" || title.Label != "Home" || title.Icon != '\U000F0928' || !title.TightIcon {
 		t.Fatalf("hero title = %+v", title)
 	}
-	if !title.TitleFace || !title.EndDot || !title.Box || !title.Pinned || !title.KeepOpen || !title.NoHover {
+	if !title.TitleFace || title.EndDot || !title.Box || !title.Pinned || !title.KeepOpen || !title.NoHover {
 		t.Fatalf("hero title shape = %+v", title)
 	}
 	if title.Height != 28 {

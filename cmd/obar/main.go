@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -264,7 +265,6 @@ func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
 				TightIcon: true,
 				Label:     current.SSID,
 				TitleFace: true,
-				EndDot:    true,
 				Height:    28,
 				Box:       true,
 				Pinned:    true,
@@ -373,9 +373,158 @@ func batteryStatusIcon(percent int, state uint32) rune {
 	}
 }
 
-// batteryMenuItems is the battery card: a meter hero for the running reading
-// and a heading-led list of power profiles, with the active one marked.
-func batteryMenuItems(profiles []string, current string, percent int, state uint32, hasBattery bool) []menu.Item {
+const (
+	batteryThresholdPrefix         = "battery:threshold:"
+	batteryThresholdEnableID       = batteryThresholdPrefix + "enable"
+	batteryThresholdDisableID      = batteryThresholdPrefix + "disable"
+	batteryThresholdIcon      rune = '\uf132'
+	batteryLimitOffIcon       rune = '\uf0e7'
+)
+
+// batteryActionKind is what a battery card segment asks the main loop to do.
+// The pointer callback only resolves the cell; external commands run on the
+// main loop, like Volume's device picker.
+type batteryActionKind int
+
+const (
+	batteryActionNone batteryActionKind = iota
+	batteryActionProfile
+	batteryActionThreshold
+	batteryActionThresholdEnabled
+)
+
+type batteryAction struct {
+	kind    batteryActionKind
+	profile string
+	percent int
+	enabled bool
+}
+
+// resolveBatteryAction maps a clicked segment to the work the main loop
+// performs. Every battery segment that is not a charge-limit choice is a power
+// profile, so an unknown profile name from power-profiles-daemon still works.
+func resolveBatteryAction(item menu.Item) batteryAction {
+	if item.ID == "" {
+		return batteryAction{}
+	}
+	switch item.ID {
+	case batteryThresholdEnableID:
+		return batteryAction{kind: batteryActionThresholdEnabled, enabled: true}
+	case batteryThresholdDisableID:
+		return batteryAction{kind: batteryActionThresholdEnabled, enabled: false}
+	}
+	if percent, ok := batteryThresholdChoice(item.ID); ok {
+		return batteryAction{kind: batteryActionThreshold, percent: percent}
+	}
+	return batteryAction{kind: batteryActionProfile, profile: item.ID}
+}
+
+// batteryThresholdChoice parses a threshold option row ID ("battery:threshold:80").
+func batteryThresholdChoice(id string) (int, bool) {
+	if !strings.HasPrefix(id, batteryThresholdPrefix) {
+		return 0, false
+	}
+	percent, err := strconv.Atoi(strings.TrimPrefix(id, batteryThresholdPrefix))
+	if err != nil || percent < 20 || percent > 100 {
+		return 0, false
+	}
+	return percent, true
+}
+
+// batteryProfileOrder lists the known profiles from lowest to highest power.
+var batteryProfileOrder = []string{"power-saver", "balanced", "performance"}
+
+// orderedBatteryProfiles returns the known profiles in power order, then any
+// extra names in the order the daemon reported them.
+func orderedBatteryProfiles(profiles []string) []string {
+	present := make(map[string]bool, len(profiles))
+	for _, name := range profiles {
+		present[name] = true
+	}
+	ordered := make([]string, 0, len(profiles))
+	seen := make(map[string]bool, len(profiles))
+	for _, name := range batteryProfileOrder {
+		if present[name] && !seen[name] {
+			ordered = append(ordered, name)
+			seen[name] = true
+		}
+	}
+	for _, name := range profiles {
+		if !seen[name] {
+			ordered = append(ordered, name)
+			seen[name] = true
+		}
+	}
+	return ordered
+}
+
+// batteryProfileSegments builds the icon-only profile control. A name the Nerd
+// font has no glyph for falls back to its text label instead of an empty cell.
+func batteryProfileSegments(profiles []string, current string) []menu.Segment {
+	ordered := orderedBatteryProfiles(profiles)
+	segments := make([]menu.Segment, 0, len(ordered))
+	for _, name := range ordered {
+		segment := menu.Segment{ID: name, Active: name == current}
+		if icon := powerProfileIcon(name); icon != 0 {
+			segment.Icon = icon
+		} else {
+			segment.Label = name
+		}
+		segments = append(segments, segment)
+	}
+	return segments
+}
+
+// batteryThresholdTrailing is the heading's right-aligned value. A read-only
+// sysfs cap is still shown truthfully, with no fake interactive control.
+func batteryThresholdTrailing(threshold battery.ChargeThreshold) string {
+	value := "off"
+	if threshold.Enabled {
+		if threshold.End > 0 && threshold.End < 100 {
+			value = fmt.Sprintf("%d%%", threshold.End)
+		} else {
+			// UPower can expose the limiter without a usable end percentage.
+			value = "on"
+		}
+	}
+	if !threshold.WritableSysfs && !threshold.UPowerMethod {
+		return value + " · read-only"
+	}
+	return value
+}
+
+// batteryThresholdSegments builds the direct one-click charge-limit control.
+// A writable sysfs attribute gets the three presets; a UPower-only system gets
+// its actual on/off switch.
+func batteryThresholdSegments(threshold battery.ChargeThreshold) []menu.Segment {
+	if threshold.WritableSysfs {
+		return []menu.Segment{
+			{ID: batteryThresholdPrefix + "60", Label: "60%", Active: threshold.Enabled && threshold.End == 60},
+			{ID: batteryThresholdPrefix + "80", Label: "80%", Active: threshold.Enabled && threshold.End == 80},
+			{ID: batteryThresholdPrefix + "100", Label: "100%", Active: !threshold.Enabled || threshold.End >= 100},
+		}
+	}
+	if threshold.UPowerMethod {
+		if threshold.UPowerEnd > 0 && threshold.UPowerEnd < 100 {
+			return []menu.Segment{
+				{ID: batteryThresholdEnableID, Icon: batteryThresholdIcon, Label: fmt.Sprintf("%d%%", threshold.UPowerEnd), Active: threshold.Enabled},
+				{ID: batteryThresholdDisableID, Icon: batteryLimitOffIcon, Label: "100%", Active: !threshold.Enabled},
+			}
+		}
+		// The end percentage is unknown: boolean labels are truthful, where a
+		// fabricated "80%" would not be.
+		return []menu.Segment{
+			{ID: batteryThresholdEnableID, Icon: batteryThresholdIcon, Label: "limit", Active: threshold.Enabled},
+			{ID: batteryThresholdDisableID, Icon: batteryLimitOffIcon, Label: "full", Active: !threshold.Enabled},
+		}
+	}
+	return nil
+}
+
+// batteryMenuItems is the compact single card: the live charge hero, a direct
+// power-profile segmented control, a direct charge-limit segmented control
+// (only when the hardware supports it), and at most one critical error line.
+func batteryMenuItems(profiles []string, current string, percent int, state uint32, hasBattery bool, threshold battery.ChargeThreshold, errorText string) []menu.Item {
 	var items []menu.Item
 	if hasBattery {
 		if percent < 0 {
@@ -401,28 +550,52 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 			menu.Item{Spacer: true, Height: 6, Box: true, BoxEnd: true},
 			menu.Item{Spacer: true, Height: 6},
 		)
+	} else if len(profiles) > 0 || threshold.Supported || errorText != "" {
+		items = append(items, menu.Item{Spacer: true, Height: 6})
 	}
 	if len(profiles) > 0 {
-		if !hasBattery {
+		items = append(items,
+			menu.Item{Heading: true, Label: "power profile", Trailing: current, Height: 20, Static: true},
+			menu.Item{Segments: batteryProfileSegments(profiles, current), Height: 36},
+		)
+		if threshold.Supported || errorText != "" {
 			items = append(items, menu.Item{Spacer: true, Height: 6})
 		}
-		items = append(items, menu.Item{Heading: true, Label: "power profile", Height: 22, Static: true})
-		for _, name := range profiles {
-			row := menu.Item{
-				ID:        name,
-				Label:     name,
-				Icon:      powerProfileIcon(name),
-				TightIcon: true,
-				Height:    34,
-			}
-			if name == current {
-				row.TitleFace = true
-				row.EndDot = true
-			}
-			items = append(items, row)
+	}
+	if threshold.Supported {
+		items = append(items,
+			menu.Item{Heading: true, Label: "charge limit", Trailing: batteryThresholdTrailing(threshold), Height: 20, Static: true},
+		)
+		if segments := batteryThresholdSegments(threshold); len(segments) > 0 {
+			items = append(items, menu.Item{Segments: segments, Height: 34})
 		}
 	}
+	if errorText != "" {
+		if len(items) > 0 {
+			items = append(items, menu.Item{Spacer: true, Height: 6})
+		}
+		items = append(items, menu.Item{Label: errorText, DetailCritical: true, Static: true, Height: 36})
+	}
 	return items
+}
+
+// batteryThresholdFailure turns a charge-limit error into the card's one
+// concise critical line, keeping a permission failure distinct from a generic
+// write failure.
+func batteryThresholdFailure(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, battery.ErrThresholdUnsupported) {
+		return "charge limit not supported"
+	}
+	text := strings.ToLower(err.Error())
+	for _, marker := range []string{"not authorized", "not permitted", "permission", "access denied", "polkit", "authentication"} {
+		if strings.Contains(text, marker) {
+			return "charge limit needs permission"
+		}
+	}
+	return "could not set charge limit"
 }
 
 const trayMenuBackID = "menu:back"
@@ -874,10 +1047,10 @@ func main() {
 		notches int
 	}
 	type profilesResult struct {
-		request  uint64
-		profiles []string
-		current  string
-		err      error
+		generation uint64
+		profiles   []string
+		current    string
+		err        error
 	}
 	// The pointer handler runs on the dispatch goroutine; it only posts events
 	// here so a powerprofilesctl call, a wpctl call or a terminal spawn can
@@ -894,7 +1067,17 @@ func main() {
 	osdBrightnessStarts := make(chan struct{}, 1)
 	brightnessUpdates := make(chan int, 8)
 	profilesResults := make(chan profilesResult, 4)
-	profileSet := make(chan string, 4)
+	type profileSetResult struct {
+		name     string
+		previous string
+		err      error
+	}
+	profileSet := make(chan profileSetResult, 4)
+	type batteryThresholdResult struct {
+		err error
+	}
+	batteryThresholdResults := make(chan batteryThresholdResult, 4)
+	batteryActions := make(chan batteryAction, 8)
 	type wifiUpdate struct {
 		generation uint64
 		snapshot   network.WiFiSnapshot
@@ -1032,6 +1215,9 @@ func main() {
 		return notify.NewStrip(client, pointer, postNotifyEvent, output, info, placement, state)
 	}, theme.OverlayPlacement{Bar: barPlacement, Position: notifyOverlayPos})
 	defer notifyGroup.Close()
+	notifyGroup.SetHoverResetHandler(func() {
+		notifyManager.SetHovered(0)
+	})
 	// refreshNotifyCenter rebuilds the open Notification Center in place. Any
 	// model change funnels through syncAllNotifications, so the card, the strip
 	// and the queued D-Bus signals never disagree.
@@ -1071,11 +1257,15 @@ func main() {
 
 	var batteryMenu *menu.Menu
 	var batteryMenuBar *bar.Bar
-	var batteryPending *bar.Bar
-	var batteryRequest uint64
 	var profilesCache []string
 	var currentProfile string
 	var refreshInFlight bool
+	var profileListGen uint64
+	var profileListInFlightGen uint64
+	var batteryThreshold battery.ChargeThreshold
+	var batteryError string
+	var batteryProfileBusy bool
+	var batteryThresholdBusy bool
 
 	var wifiMenu *menu.Menu
 	var wifiMenuBar *bar.Bar
@@ -1202,6 +1392,7 @@ func main() {
 	closeBatteryMenu := func() {
 		m := batteryMenu
 		batteryMenu, batteryMenuBar = nil, nil
+		batteryError = ""
 		if m != nil {
 			m.Close()
 		}
@@ -1534,12 +1725,6 @@ func main() {
 	}
 	closeMenus = func() {
 		menuEpoch.Add(1)
-		// A card opened while a power-profile read is in flight cancels that
-		// read, so a late result cannot open a second battery card.
-		if batteryPending != nil {
-			batteryPending = nil
-			batteryRequest++
-		}
 		closeBatteryMenu()
 		closeWiFiMenu()
 		closeBluetoothMenu()
@@ -2664,10 +2849,6 @@ func main() {
 		if batteryMenu == batteryCard {
 			batteryMenu, batteryMenuBar = nil, nil
 		}
-		if batteryPending == b {
-			batteryPending = nil
-			batteryRequest++
-		}
 		destroy(batteryCard)
 
 		wifiCard := wifiMenus[b]
@@ -2788,6 +2969,60 @@ func main() {
 			destroy(closing)
 		}
 	}
+	refreshBatteryMenu := func() {
+		if batteryMenu == nil || !batteryMenu.IsOpen() {
+			return
+		}
+		batteryThreshold = batteryClient.Threshold()
+		pct, state, ok := batteryClient.Snapshot()
+		items := batteryMenuItems(profilesCache, currentProfile, pct, state, ok, batteryThreshold, batteryError)
+		batteryMenu.SetItems(menu.Header{}, items)
+	}
+	handleBatteryAction := func(action batteryAction) {
+		switch action.kind {
+		case batteryActionThreshold:
+			if batteryThresholdBusy {
+				return
+			}
+			batteryThresholdBusy = true
+			batteryError = ""
+			go func(percent int) {
+				batteryThresholdResults <- batteryThresholdResult{err: batteryClient.SetChargeThreshold(percent)}
+			}(action.percent)
+		case batteryActionThresholdEnabled:
+			if batteryThresholdBusy {
+				return
+			}
+			batteryThresholdBusy = true
+			batteryError = ""
+			go func(enabled bool) {
+				batteryThresholdResults <- batteryThresholdResult{err: batteryClient.SetChargeThresholdEnabled(enabled)}
+			}(action.enabled)
+		case batteryActionProfile:
+			if batteryProfileBusy {
+				return
+			}
+			batteryProfileBusy = true
+			batteryError = ""
+			// Any list read started before this switch is stale: its selected
+			// profile can no longer describe the daemon's state.
+			profileListGen++
+			profileListInFlightGen = 0
+			refreshInFlight = false
+			previous := currentProfile
+			currentProfile = action.profile
+			refreshBatteryMenu()
+			name := action.profile
+			go func() {
+				if err := powerprofile.Set(name); err != nil {
+					log.Printf("obar: %v", err)
+					profileSet <- profileSetResult{name: name, previous: previous, err: err}
+					return
+				}
+				profileSet <- profileSetResult{name: name, previous: previous}
+			}()
+		}
+	}
 	openBatteryMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
 			return
@@ -2798,22 +3033,24 @@ func main() {
 		if m == nil {
 			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
 				func(item menu.Item) {
-					name := item.ID
-					go func() {
-						if err := powerprofile.Set(name); err != nil {
-							log.Printf("obar: %v", err)
-							return
-						}
-						profileSet <- name
-					}()
+					action := resolveBatteryAction(item)
+					if action.kind == batteryActionNone {
+						return
+					}
+					select {
+					case batteryActions <- action:
+					default:
+					}
 				}, nil)
 			m.SetWidth(theme.BatteryMenuWidth)
 			m.SetBarInset(theme.MenuBarSideInset)
 			m.SetBoxFill(theme.MenuBoxFill)
 			batteryMenus[b] = m
 		}
+		batteryError = ""
+		batteryThreshold = batteryClient.Threshold()
 		pct, state, ok := batteryClient.Snapshot()
-		items := batteryMenuItems(profilesCache, currentProfile, pct, state, ok)
+		items := batteryMenuItems(profilesCache, currentProfile, pct, state, ok, batteryThreshold, batteryError)
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleBattery))
 		if err := m.Open(menu.Header{}, items); err != nil {
 			log.Printf("obar: power menu: %v", err)
@@ -2822,21 +3059,16 @@ func main() {
 		}
 		batteryMenu, batteryMenuBar = m, b
 	}
-	refreshBatteryMenu := func() {
-		if batteryMenu == nil || !batteryMenu.IsOpen() {
-			return
-		}
-		pct, state, ok := batteryClient.Snapshot()
-		batteryMenu.SetItems(menu.Header{}, batteryMenuItems(profilesCache, currentProfile, pct, state, ok))
-	}
 	refreshProfiles := func() {
 		if refreshInFlight {
 			return
 		}
 		refreshInFlight = true
+		generation := profileListGen
+		profileListInFlightGen = generation
 		go func() {
 			profiles, current, err := powerprofile.List()
-			profilesResults <- profilesResult{profiles: profiles, current: current, err: err}
+			profilesResults <- profilesResult{generation: generation, profiles: profiles, current: current, err: err}
 		}()
 	}
 	handleBatteryClick := func(b *bar.Bar) {
@@ -2845,31 +3077,10 @@ func main() {
 			closeBatteryMenu()
 			return
 		}
-		// One popup only: opening the battery closes volume, Wi-Fi and tray.
-		closeMenus()
-		if batteryPending == b {
-			// A second click while the first read is in flight cancels it.
-			batteryPending = nil
-			batteryRequest++
-			return
-		}
-		if len(profilesCache) > 0 {
-			// Open at once from the cache and refresh it in the background.
-			openBatteryMenu(b)
-			refreshProfiles()
-			return
-		}
-		batteryPending = b
-		batteryRequest++
-		request := batteryRequest
-		go func() {
-			profiles, current, err := powerprofile.List()
-			profilesResults <- profilesResult{request: request, profiles: profiles, current: current, err: err}
-		}()
-	}
-	cancelBatteryPending := func() {
-		batteryPending = nil
-		batteryRequest++
+		// Open immediately with the battery and threshold data already in hand;
+		// a missing powerprofilesctl must never hide the charge controls.
+		openBatteryMenu(b)
+		refreshProfiles()
 	}
 	invalidateAll := func() {
 		for _, b := range bars {
@@ -3231,18 +3442,8 @@ func main() {
 		case cardGitHub:
 			openGitHubMenu(b)
 		case cardBattery:
-			closeMenus()
-			if len(profilesCache) > 0 {
-				openBatteryMenu(b)
-				return nil
-			}
-			batteryPending = b
-			batteryRequest++
-			request := batteryRequest
-			go func() {
-				profiles, current, err := powerprofile.List()
-				profilesResults <- profilesResult{request: request, profiles: profiles, current: current, err: err}
-			}()
+			openBatteryMenu(b)
+			refreshProfiles()
 		case cardLayout:
 			openLayoutMenu(b)
 		case cardWallpaper:
@@ -3870,7 +4071,6 @@ func main() {
 				continue
 			}
 			closeMenus()
-			cancelBatteryPending()
 			m := trayMenus[result.bar]
 			if m == nil {
 				m = menu.New(client, result.bar.Output(), result.bar.Scale(), result.bar.Placement(),
@@ -4197,7 +4397,6 @@ func main() {
 				if drag.Motion(event.x, event.y, event.pressID) {
 					doubleClick.Cancel()
 					closeMenus()
-					cancelBatteryPending()
 				}
 			case pointerRelease:
 				if !event.bar.Visible() || drag.Bar() != event.bar || drag.PressID() != event.pressID {
@@ -4244,7 +4443,6 @@ func main() {
 			if drag.Hold(seq) {
 				doubleClick.Cancel()
 				closeMenus()
-				cancelBatteryPending()
 			}
 		case <-escapeCancels:
 			doubleClick.Cancel()
@@ -4268,29 +4466,45 @@ func main() {
 				// scrolling up turns the volume up.
 				audioClient.StepVolume(-scroll.notches)
 			}
+		case action := <-batteryActions:
+			handleBatteryAction(action)
 		case result := <-profilesResults:
-			if result.request != 0 {
-				if result.request != batteryRequest || batteryPending == nil {
-					continue
+			if result.generation != profileListGen {
+				if refreshInFlight && result.generation == profileListInFlightGen {
+					refreshInFlight = false
 				}
-				b := batteryPending
-				batteryPending = nil
-				if result.err != nil {
-					log.Printf("obar: power profiles: %v", result.err)
-					continue
-				}
-				profilesCache, currentProfile = result.profiles, result.current
-				openBatteryMenu(b)
-				refreshProfiles()
 				continue
 			}
 			refreshInFlight = false
-			if result.err == nil {
-				profilesCache, currentProfile = result.profiles, result.current
+			if result.err != nil {
+				log.Printf("obar: power profiles: %v", result.err)
+				refreshBatteryMenu()
+				continue
 			}
-		case name := <-profileSet:
-			currentProfile = name
+			profilesCache, currentProfile = result.profiles, result.current
 			refreshBatteryMenu()
+		case result := <-profileSet:
+			batteryProfileBusy = false
+			if result.err != nil {
+				currentProfile = result.previous
+				batteryError = "could not change profile"
+			} else {
+				currentProfile = result.name
+				batteryError = ""
+			}
+			refreshBatteryMenu()
+			invalidateAll()
+		case result := <-batteryThresholdResults:
+			batteryThresholdBusy = false
+			batteryThreshold = batteryClient.Threshold()
+			if result.err != nil {
+				log.Printf("obar: charge threshold: %v", result.err)
+				batteryError = batteryThresholdFailure(result.err)
+			} else {
+				batteryError = ""
+			}
+			refreshBatteryMenu()
+			invalidateAll()
 		case result := <-notifyServer.Images():
 			notifyManager.SetImage(result.ID, result.Created, result.Image)
 			syncAllNotifications()

@@ -23,11 +23,11 @@ func TestBorderRadiusDefaults(t *testing.T) {
 	if got := NotifyHistoryCardRadiusValue(); got != 0 {
 		t.Fatalf("NotifyHistoryCardRadiusValue() = %d, want 0", got)
 	}
-	if got := NotifyCornerRadiusValue(); got != 8 {
-		t.Fatalf("NotifyCornerRadiusValue() = %d, want 8", got)
+	if got := NotifyCornerRadiusValue(); got != 0 {
+		t.Fatalf("NotifyCornerRadiusValue() = %d, want 0", got)
 	}
-	if got := OSDCapsuleRadiusValue(); got != 8 {
-		t.Fatalf("OSDCapsuleRadiusValue() = %d, want 8", got)
+	if got := OSDCapsuleRadiusValue(); got != 0 {
+		t.Fatalf("OSDCapsuleRadiusValue() = %d, want 0", got)
 	}
 	if got := MenuButtonRadiusValue(); got != 0 {
 		t.Fatalf("MenuButtonRadiusValue() = %d, want 0", got)
@@ -118,10 +118,10 @@ func TestBorderRadiusClampsAndResets(t *testing.T) {
 	if got := MenuCardRadiusValue(); got != 0 {
 		t.Fatalf("reset card = %d, want the sharp default", got)
 	}
-	if got := NotifyCornerRadiusValue(); got != 8 {
-		t.Fatalf("reset notify = %d, want the 8 px default", got)
+	if got := NotifyCornerRadiusValue(); got != 0 {
+		t.Fatalf("reset notify = %d, want the sharp 0 px default", got)
 	}
-	if got := OSDCapsuleRadiusValue(); got != 8 {
-		t.Fatalf("reset osd = %d, want the 8 px default", got)
+	if got := OSDCapsuleRadiusValue(); got != 0 {
+		t.Fatalf("reset osd = %d, want the sharp 0 px default", got)
 	}
 }

@@ -16,11 +16,11 @@ import (
 
 // BlurRects is the capsule's background-effect region in surface-local logical
 // pixels for a capsule-sized surface. An opaque capsule sends an empty region,
-// because the surface is then a solid 240x48 pill and any blur would only show
-// through the four transparent corner triangles. A dimmed capsule blurs the
-// rounded pill itself, never its bounding box. Both results are non-nil so the
-// compositor clears the region instead of falling back to its whole-surface
-// layer rule.
+// because the surface is then a solid 200x54 block and any blur would only show
+// through the transparent corner triangles (none while the radius is sharp). A
+// dimmed capsule blurs the capsule itself, never its bounding box beyond its
+// corners. Both results are non-nil so the compositor clears the region instead
+// of falling back to its whole-surface layer rule.
 func BlurRects() []wl.InputRect {
 	if theme.SurfaceOpacity.Load() >= uint32(theme.SurfaceOpacityOpaque) {
 		return []wl.InputRect{}
@@ -69,7 +69,7 @@ type Level struct {
 	Muted   bool
 }
 
-// TrackFillWidth is the logical fill width for a level: round(184 * level / 100),
+// TrackFillWidth is the logical fill width for a level: round(156 * level / 100),
 // clamped to the track.
 func TrackFillWidth(level int) int32 {
 	if level < 0 {

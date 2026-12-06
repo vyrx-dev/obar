@@ -394,6 +394,8 @@ func TestProgressIsEasedAndBounded(t *testing.T) {
 }
 
 func TestDrawPaintsRoundedToastAndHover(t *testing.T) {
+	theme.SetBorderRadius(8)
+	t.Cleanup(func() { theme.SetBorderRadius(-1) })
 	toast := sampleToast(1, "title")
 	toast.Urgency = UrgencyCritical
 	layout := layoutToast(nil, 1, toast)
@@ -473,6 +475,8 @@ func TestAccentRectSpansFullToastHeight(t *testing.T) {
 }
 
 func TestCriticalAccentIsClippedToTheRoundedToast(t *testing.T) {
+	theme.SetBorderRadius(8)
+	t.Cleanup(func() { theme.SetBorderRadius(-1) })
 	for _, scale := range []int32{1, 2} {
 		toast := Toast{ID: 1, Summary: "critical", Urgency: UrgencyCritical, Created: time.Unix(0, 0)}
 		layout := layoutToast(nil, scale, toast)
@@ -488,7 +492,7 @@ func TestCriticalAccentIsClippedToTheRoundedToast(t *testing.T) {
 		bottom := int((layout.Y+layout.H)*scale) - 1
 		left := int(layout.X * scale)
 		wantWidth := int(theme.NotifyAccentWidth * scale)
-		radius := int(theme.NotifyCornerRadius * scale)
+		radius := int(theme.NotifyCornerRadiusValue() * scale)
 		for name, row := range map[string]int{
 			"mid":          int((layout.Y + layout.H/2) * scale),
 			"below-corner": top + radius,
@@ -732,6 +736,8 @@ func TestOverflowInputHoverAndPress(t *testing.T) {
 
 func TestOverflowBlurRegionCoversThePill(t *testing.T) {
 	translucentSurface(t)
+	theme.SetBorderRadius(8)
+	t.Cleanup(func() { theme.SetBorderRadius(-1) })
 	now := time.Unix(0, 0)
 	visible := []Toast{sampleToast(1, "one")}
 	entered := map[uint32]time.Time{1: now.Add(-time.Hour)}
@@ -742,7 +748,7 @@ func TestOverflowBlurRegionCoversThePill(t *testing.T) {
 	if !blurCovers(rects, pill.X+pill.W/2, pill.Y+pill.H/2) {
 		t.Fatalf("rects = %v, want the overflow pill covered", rects)
 	}
-	if !blurCovers(rects, pill.X+theme.NotifyCornerRadius, pill.Y+pill.H-1) {
+	if !blurCovers(rects, pill.X+theme.NotifyCornerRadiusValue(), pill.Y+pill.H-1) {
 		t.Fatalf("rects = %v, want the pill's straight lower edge covered", rects)
 	}
 	if blurCovers(rects, pill.X, pill.Y) {
@@ -791,5 +797,72 @@ func TestDrawOverflowPillAt1xAnd2x(t *testing.T) {
 		if got := pixelAtColor(pixels, int(stride), baseX, baseY); got != theme.MenuHoverBackground {
 			t.Fatalf("scale %d hovered pill base = %+v", scale, got)
 		}
+	}
+}
+
+func TestRemoveHoveredStripClearsHover(t *testing.T) {
+	var created []*fakeSurface
+	group := NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, state *StripState) (Surface, error) {
+		surface := &fakeSurface{state: state}
+		created = append(created, surface)
+		return surface, nil
+	}, notifyOverlay(theme.BarBottom))
+	removed := 0
+	group.SetHoverResetHandler(func() { removed++ })
+
+	output := &wl.Output{}
+	other := &wl.Output{}
+	targets := []Target{
+		{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}},
+		{Output: other, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}},
+	}
+	group.Sync(targets, []Toast{sampleToast(1, "one")}, time.Now())
+	if !group.SetHoverStateAt(output, 1, "", false) {
+		t.Fatal("hover was not recorded")
+	}
+
+	// Removing a different strip must not clear the hovered strip's pause.
+	group.Remove(other)
+	if removed != 0 || group.hoveredID != 1 || group.hoveredOutput != output {
+		t.Fatalf("removing a non-owner changed hover: removed=%d id=%d owner=%p", removed, group.hoveredID, group.hoveredOutput)
+	}
+
+	group.Remove(output)
+	if removed != 1 {
+		t.Fatalf("hover reset callbacks = %d, want 1", removed)
+	}
+	if group.hoveredID != 0 || group.hoveredOutput != nil {
+		t.Fatalf("hover after owner removal = %d/%p, want cleared", group.hoveredID, group.hoveredOutput)
+	}
+	if len(created) != 2 || !created[0].destroyed {
+		t.Fatalf("created/destroyed strips = %d/%v", len(created), created[0].destroyed)
+	}
+}
+
+func TestHoveredStripRecreationClearsHover(t *testing.T) {
+	var created []*fakeSurface
+	group := NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, state *StripState) (Surface, error) {
+		surface := &fakeSurface{state: state}
+		created = append(created, surface)
+		return surface, nil
+	}, notifyOverlay(theme.BarBottom))
+	removed := 0
+	group.SetHoverResetHandler(func() { removed++ })
+
+	output := &wl.Output{}
+	target := []Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}
+	group.Sync(target, []Toast{sampleToast(1, "one")}, time.Now())
+	group.SetHoverStateAt(output, 1, "", false)
+
+	target[0].Info.Scale = 2
+	group.Sync(target, []Toast{sampleToast(1, "one")}, time.Now())
+	if removed != 1 {
+		t.Fatalf("strip recreation reset callbacks = %d, want 1", removed)
+	}
+	if group.hoveredID != 0 || group.hoveredOutput != nil {
+		t.Fatalf("hover after recreation = %d/%p, want cleared", group.hoveredID, group.hoveredOutput)
+	}
+	if len(created) != 2 || !created[0].destroyed {
+		t.Fatalf("created/destroyed strips = %d/%v, want a recreated strip", len(created), created[0].destroyed)
 	}
 }

@@ -70,6 +70,15 @@ type Tab struct {
 	ID    string
 }
 
+// Segment is one cell of a horizontal segmented control. ID is the action
+// reported by a click; Icon and Label may be used alone or together.
+type Segment struct {
+	ID     string
+	Icon   rune
+	Label  string
+	Active bool
+}
+
 // Item is one row in a menu card. Height overrides the default height. Section
 // draws a small label; Inset draws a distinct block (the Wi-Fi current
 // connection). Icon renders a Nerd Font glyph in a fixed left column. Trailing
@@ -224,6 +233,10 @@ type Item struct {
 	// click on a tab reports that tab's ID and keeps the card open.
 	Tabs      []Tab
 	ActiveTab int
+	// Segments draws one horizontal frosted-glass segmented control. Each cell
+	// reports its ID with KeepOpen, so a battery profile or charge limit is one
+	// click without closing the card.
+	Segments []Segment
 	// Feed draws one inset frosted-glass notification card: a metadata line
 	// with an optional subject-type glyph, the source and a right-aligned
 	// relative time, a title and a reason. FeedUnread adds a 2 px accent bar and
@@ -315,9 +328,17 @@ type drawState struct {
 	// (0 previous, 1 play/pause, 2 next).
 	transportHover int32
 	transportPress int32
-	cornerHover    bool
-	headerHover    int
-	background     color.RGBA
+	// segmentHover and segmentPress are one-based (0 means none): the row index
+	// plus one and the segment index plus one. Keeping 0 as "none" lets a zero
+	// value draw state mean no hover, so tests and transient menus never light
+	// the first cell by accident.
+	segmentHover    int32
+	segmentHoverRow int32
+	segmentPress    int32
+	segmentPressRow int32
+	cornerHover     bool
+	headerHover     int
+	background      color.RGBA
 	// cardWidth and cardHeight are the settled card size the list was measured
 	// against. The slide draws the card at this size and only its offset along
 	// the bar-normal axis changes; the scroll indicator also uses these
@@ -485,7 +506,15 @@ type Menu struct {
 	transportPress int32
 	transportID    string
 	transportHover int32
-	cornerHover    bool
+	// segmentPress is the one-based row and segment whose press has not been
+	// released yet. The action fires on release only when the pointer is still
+	// on the same cell, so a drag off cancels like a normal button.
+	segmentPress    int32
+	segmentPressRow int32
+	segmentPressID  string
+	segmentHover    int32
+	segmentHoverRow int32
+	cornerHover     bool
 	// headerHover is the header button under the pointer (0 none, 1 extra,
 	// 2 primary icon) and calendarHover is the clock card's hovered box
 	// (-1 none, 0 prev, 1 next, 2 month title). Both are plain snapshot fields
@@ -730,12 +759,13 @@ func (m *Menu) ResetScroll() {
 func (m *Menu) ClearHover() {
 	m.mu.Lock()
 	if m.hover == -1 && !m.actionHover && m.transportHover == -1 && !m.cornerHover &&
-		m.headerHover == 0 && m.calendarHover == -1 {
+		m.headerHover == 0 && m.calendarHover == -1 && m.segmentHoverRow == 0 && m.segmentHover == 0 {
 		m.mu.Unlock()
 		return
 	}
 	m.hover, m.actionHover, m.transportHover, m.cornerHover = -1, false, -1, false
 	m.headerHover, m.calendarHover = 0, -1
+	m.segmentHoverRow, m.segmentHover = 0, 0
 	m.publishDrawStateLocked()
 	if m.popup != nil {
 		m.popup.Invalidate()
@@ -747,11 +777,13 @@ func (m *Menu) ClearHover() {
 // volume refresh cannot keep the slider frozen at the dragged value.
 func (m *Menu) ClearInteraction() {
 	m.mu.Lock()
-	if m.hover == -1 && !m.actionHover && !m.levelDrag {
+	if m.hover == -1 && !m.actionHover && !m.levelDrag && m.segmentPressRow == 0 && m.segmentHoverRow == 0 {
 		m.mu.Unlock()
 		return
 	}
 	m.hover, m.actionHover, m.levelDrag = -1, false, false
+	m.segmentPressRow, m.segmentPress, m.segmentPressID = 0, 0, ""
+	m.segmentHoverRow, m.segmentHover = 0, 0
 	m.publishDrawStateLocked()
 	if m.popup != nil {
 		m.popup.Invalidate()
@@ -1175,6 +1207,11 @@ func (m *Menu) openLocked(header Header, items []Item) error {
 	m.transportPress = -1
 	m.transportID = ""
 	m.transportHover = -1
+	m.segmentPressRow = 0
+	m.segmentPress = 0
+	m.segmentPressID = ""
+	m.segmentHoverRow = 0
+	m.segmentHover = 0
 	m.cornerHover = false
 	m.headerHover = 0
 	m.calendarHover = -1
@@ -1376,6 +1413,8 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 	m.syncSpinLocked()
 	m.scroll = 0
 	m.hover, m.actionHover = -1, false
+	m.segmentPressRow, m.segmentPress, m.segmentPressID = 0, 0, ""
+	m.segmentHoverRow, m.segmentHover = 0, 0
 	m.height = m.clampedCardHeightLocked(header, m.displayItemsLocked())
 	m.popupX = m.settledLeft(screenWidth)
 	m.publishDrawStateLocked()
@@ -1680,6 +1719,11 @@ func (m *Menu) Close() {
 	m.transportPress = -1
 	m.transportID = ""
 	m.transportHover = -1
+	m.segmentPressRow = 0
+	m.segmentPress = 0
+	m.segmentPressID = ""
+	m.segmentHoverRow = 0
+	m.segmentHover = 0
 	m.cornerHover = false
 	m.headerHover = 0
 	m.calendarHover = -1
@@ -1800,6 +1844,11 @@ func (m *Menu) hideLocked() {
 	m.transportPress = -1
 	m.transportID = ""
 	m.transportHover = -1
+	m.segmentPressRow = 0
+	m.segmentPress = 0
+	m.segmentPressID = ""
+	m.segmentHoverRow = 0
+	m.segmentHover = 0
 	m.cornerHover = false
 	m.headerHover = 0
 	m.calendarHover = -1
@@ -2205,30 +2254,34 @@ func (m *Menu) publishDrawStateLocked() {
 	}
 	borderLeft, borderRight := sideBorders(m.anchor, m.popupX, m.cardWidth, screenWidth)
 	m.drawState.Store(&drawState{
-		header:         m.header,
-		items:          items,
-		position:       m.placement.Position,
-		scroll:         m.scroll,
-		hover:          m.hover,
-		actionHover:    m.actionHover,
-		closing:        !m.open,
-		prompt:         prompt,
-		confirm:        confirmation,
-		calendar:       calendar,
-		layout:         layout,
-		wallpaper:      wallpaperPage,
-		transportHover: m.transportHover,
-		transportPress: m.transportPress,
-		cornerHover:    m.cornerHover,
-		headerHover:    m.headerHover,
-		background:     m.background,
-		cardWidth:      m.cardWidth,
-		cardHeight:     m.currentHeightLocked(),
-		barTopPad:      topPad,
-		barBottomPad:   bottomPad,
-		anchor:         m.anchor,
-		borderLeft:     borderLeft,
-		borderRight:    borderRight,
+		header:          m.header,
+		items:           items,
+		position:        m.placement.Position,
+		scroll:          m.scroll,
+		hover:           m.hover,
+		actionHover:     m.actionHover,
+		closing:         !m.open,
+		prompt:          prompt,
+		confirm:         confirmation,
+		calendar:        calendar,
+		layout:          layout,
+		wallpaper:       wallpaperPage,
+		transportHover:  m.transportHover,
+		transportPress:  m.transportPress,
+		segmentHover:    m.segmentHover,
+		segmentHoverRow: m.segmentHoverRow,
+		segmentPress:    m.segmentPress,
+		segmentPressRow: m.segmentPressRow,
+		cornerHover:     m.cornerHover,
+		headerHover:     m.headerHover,
+		background:      m.background,
+		cardWidth:       m.cardWidth,
+		cardHeight:      m.currentHeightLocked(),
+		barTopPad:       topPad,
+		barBottomPad:    bottomPad,
+		anchor:          m.anchor,
+		borderLeft:      borderLeft,
+		borderRight:     borderRight,
 	})
 }
 
@@ -2268,22 +2321,21 @@ func (m *Menu) headerExtraButton() (left, top int32) {
 	return right - buttonSize, (theme.MenuTitleHeight - buttonSize) / 2
 }
 
-// drawHeaderIconButton paints one 28 px header icon button with a rounded pill
-// fill for its active and hover states. A spinning extra action keeps its ring.
+// drawHeaderIconButton paints one 28 px header icon button. Activation is a
+// colour-only state: only hover draws a pill fill, so an enabled DND bell never
+// gains a permanent background box.
 func (m *Menu) drawHeaderIconButton(canvas *render.Canvas, icon rune, buttonX, buttonY, buttonSize, scale int32,
 	disabled, active, hovered, spin bool, withContent func(color.RGBA) color.RGBA) {
 	glyph := theme.MenuSecondaryForeground
 	switch {
 	case disabled:
 		glyph = theme.MenuDimForeground
-	case active:
-		fill := theme.MenuSelectedBackground
+	case active && hovered:
+		canvas.FillRoundRect(buttonX, buttonY, buttonSize, buttonSize, theme.MenuButtonRadiusValue()*scale,
+			withContent(theme.MenuHoverBackground))
 		glyph = theme.WarningForeground
-		if hovered {
-			fill = theme.MenuHoverBackground
-			glyph = theme.MenuHoverForeground
-		}
-		canvas.FillRoundRect(buttonX, buttonY, buttonSize, buttonSize, theme.MenuButtonRadiusValue()*scale, withContent(fill))
+	case active:
+		glyph = theme.WarningForeground
 	case hovered:
 		canvas.FillRoundRect(buttonX, buttonY, buttonSize, buttonSize, theme.MenuButtonRadiusValue()*scale,
 			withContent(theme.MenuHoverBackground))
@@ -2303,9 +2355,14 @@ func (m *Menu) drawHeaderIconButton(canvas *render.Canvas, icon rune, buttonX, b
 	if m.faces.Large != nil {
 		face = &render.FaceSet{Primary: m.faces.Large, Fallback: m.faces.Fallback}
 	}
-	glyphWidth := int32(face.MeasureString(string(icon)))
+	glyphX := buttonX
+	if bounds, ok := face.InkBounds(icon); ok {
+		glyphX = buttonX + (buttonSize-int32(bounds.Dx()))/2 - int32(bounds.Min.X)
+	} else {
+		glyphWidth := int32(face.MeasureString(string(icon)))
+		glyphX = buttonX + (buttonSize-glyphWidth)/2
+	}
 	gAscent, gDescent, _ := face.Metrics()
-	glyphX := buttonX + (buttonSize-glyphWidth)/2
 	baseline := buttonY + (buttonSize+int32(gAscent)-int32(gDescent))/2
 	canvas.DrawString(face, glyphX, baseline, string(icon), colour)
 }
@@ -2532,6 +2589,10 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			m.drawTabs(canvas, item, card, top, rowHeight, scale, tl, tr, br, bl, withContent)
 			return
 		}
+		if len(item.Segments) > 0 {
+			m.drawSegments(canvas, item, card, top, rowHeight, int32(index), scale, state, withContent)
+			return
+		}
 		if item.Feed {
 			hovered := index == state.hover && !item.Static && !item.NoHover
 			actionHovered := hovered && state.actionHover
@@ -2552,6 +2613,11 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			headingAscent, headingDescent, _ := face.Metrics()
 			baseline := top + (rowHeight+int32(headingAscent)-int32(headingDescent))/2
 			canvas.DrawString(face, contentX, baseline, item.Label, withContent(theme.MenuSecondaryForeground))
+			if item.Trailing != "" {
+				trailingWidth := int32(face.MeasureString(item.Trailing))
+				canvas.DrawString(face, rightEdge-trailingWidth, baseline, item.Trailing,
+					withContent(theme.MenuForeground))
+			}
 			return
 		}
 		if item.Section {
@@ -3293,6 +3359,223 @@ func (m *Menu) tabChips(item Item, card rect, scale int32) (lefts, widths []int3
 		left += width
 	}
 	return lefts, widths
+}
+
+// segmentInnerRect is the shared segmented-control geometry in whatever unit
+// the caller works in: the draw path passes physical pixels, hit-testing passes
+// logical pixels. The border stays outside the cells so hairlines never eat a
+// cell's centring.
+func segmentInnerRect(card rect, top, rowHeight, inset, border int32, count int) (x, y, width, height int32) {
+	if count <= 0 {
+		return 0, 0, 0, 0
+	}
+	boxX := card.x + inset
+	boxW := card.w - 2*inset
+	if boxW <= 2*border || rowHeight <= 2*border {
+		return 0, 0, 0, 0
+	}
+	return boxX + border, top + border, boxW - 2*border, rowHeight - 2*border
+}
+
+// segmentCellSpan returns a cell's left and right edges. Multiplying before
+// dividing keeps every cell within one pixel of the others instead of
+// accumulating rounding drift.
+func segmentCellSpan(innerX, innerW int32, index, count int) (left, right int32) {
+	if count <= 0 {
+		return 0, 0
+	}
+	left = innerX + int32(int64(innerW)*int64(index)/int64(count))
+	right = innerX + int32(int64(innerW)*int64(index+1)/int64(count))
+	return left, right
+}
+
+// segmentHit maps a point inside one Segments row to its cell. It converts to
+// the physical drawing space and walks the same segmentCellSpan boundaries the
+// renderer paints, so a non-divisible width never makes a boundary pixel
+// activate the cell to its left.
+func segmentHit(item Item, card rect, top, x, y, inset, border, scale int32) (int, Segment, bool) {
+	if len(item.Segments) == 0 || item.Disabled || item.Static {
+		return 0, Segment{}, false
+	}
+	if scale < 1 {
+		scale = 1
+	}
+	physical := rect{x: card.x * scale, y: card.y * scale, w: card.w * scale, h: card.h * scale}
+	innerX, innerY, innerW, innerH := segmentInnerRect(physical, top*scale, itemHeight(item)*scale,
+		inset*scale, border*scale, len(item.Segments))
+	if innerW <= 0 || innerH <= 0 {
+		return 0, Segment{}, false
+	}
+	physicalX, physicalY := x*scale, y*scale
+	if physicalX < innerX || physicalX >= innerX+innerW || physicalY < innerY || physicalY >= innerY+innerH {
+		return 0, Segment{}, false
+	}
+	for index := range item.Segments {
+		left, right := segmentCellSpan(innerX, innerW, index, len(item.Segments))
+		if physicalX >= left && physicalX < right {
+			return index, item.Segments[index], true
+		}
+	}
+	return 0, Segment{}, false
+}
+
+// segmentAtLocked resolves the segmented cell under a surface-local point.
+func (m *Menu) segmentAtLocked(x, y int32) (row int32, index int, segment Segment, ok bool) {
+	row, top, ok := m.rowPositionLocked(y)
+	if !ok {
+		return 0, 0, Segment{}, false
+	}
+	items := m.displayItemsLocked()
+	if row < 0 || int(row) >= len(items) {
+		return 0, 0, Segment{}, false
+	}
+	index, segment, ok = segmentHit(items[row], m.cardRectLocked(), top, x, y-m.cardRectLocked().y,
+		m.boxInsetValue(), theme.MenuBorderWidth, m.scale)
+	if !ok {
+		return 0, 0, Segment{}, false
+	}
+	return row, index, segment, true
+}
+
+// segmentIconFace matches drawHeaderIconButton's true-ink icon face.
+func (m *Menu) segmentIconFace() *render.FaceSet {
+	if m.faces.Large != nil {
+		return &render.FaceSet{Primary: m.faces.Large, Fallback: m.faces.Fallback}
+	}
+	if m.faces.Icon != nil {
+		return &render.FaceSet{Primary: m.faces.Icon, Fallback: m.faces.Fallback}
+	}
+	return m.faces
+}
+
+// drawSegmentContent centres an icon-only, label-only or icon+label cluster in
+// one cell. Icons use their real ink box, so a leaf, scale and gauge never drift
+// by a bearing pixel.
+func (m *Menu) drawSegmentContent(canvas *render.Canvas, segment Segment, left, right, top, rowHeight, scale int32,
+	colour color.RGBA, withContent func(color.RGBA) color.RGBA) {
+	labelFace := m.cardFace(m.faces.Primary)
+	var iconFace *render.FaceSet
+	if segment.Icon != 0 {
+		iconFace = m.segmentIconFace()
+	}
+
+	labelWidth := int32(0)
+	if segment.Label != "" {
+		labelWidth = int32(labelFace.MeasureString(segment.Label))
+	}
+	iconWidth := int32(0)
+	bounds := image.Rectangle{}
+	hasBounds := false
+	if segment.Icon != 0 && iconFace != nil {
+		if b, ok := iconFace.InkBounds(segment.Icon); ok {
+			bounds, hasBounds = b, true
+			iconWidth = int32(b.Dx())
+		} else {
+			iconWidth = int32(iconFace.MeasureString(string(segment.Icon)))
+		}
+	}
+	gap := int32(0)
+	if iconWidth > 0 && labelWidth > 0 {
+		gap = 5 * scale
+	}
+	start := left + (right-left-(iconWidth+gap+labelWidth))/2
+
+	if segment.Icon != 0 && iconFace != nil {
+		x := start
+		ascent, descent, _ := iconFace.Metrics()
+		baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
+		if hasBounds {
+			x = start - int32(bounds.Min.X)
+			baseline = top + (rowHeight-int32(bounds.Dy()))/2 - int32(bounds.Min.Y)
+		}
+		canvas.DrawString(iconFace, x, baseline, string(segment.Icon), withContent(colour))
+		start += iconWidth + gap
+	}
+	if segment.Label != "" {
+		ascent, descent, _ := labelFace.Metrics()
+		baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
+		canvas.DrawString(labelFace, start, baseline, segment.Label, withContent(colour))
+	}
+}
+
+// drawSegments paints one framed horizontal control: a frosted bar inset like
+// the battery hero box, equal-width cells, one hairline between neighbours, and
+// a colour-only active treatment (no accent bar and no extra dot).
+func (m *Menu) drawSegments(canvas *render.Canvas, item Item, card rect, top, rowHeight, index, scale int32,
+	state *drawState, withContent func(color.RGBA) color.RGBA) {
+	count := len(item.Segments)
+	if count == 0 || rowHeight <= 0 {
+		return
+	}
+	inset := m.boxInsetValue() * scale
+	border := theme.MenuBorderWidth * scale
+	if border < 1 {
+		border = 1
+	}
+	boxX := card.x + inset
+	boxW := card.w - 2*inset
+	if boxW <= 2*border {
+		return
+	}
+	radius := theme.MenuPanelRadiusValue() * scale
+	canvas.FillAndStrokeRoundRect(boxX, top, boxW, rowHeight,
+		radius, radius, radius, radius, border,
+		withContent(theme.MenuBoxFill), withContent(theme.MenuDivider))
+
+	innerX, innerY, innerW, innerH := segmentInnerRect(card, top, rowHeight, inset, border, count)
+	if innerW <= 0 || innerH <= 0 {
+		return
+	}
+	innerRadius := radius - border
+	if innerRadius < 0 {
+		innerRadius = 0
+	}
+
+	hoverIndex := -1
+	if state.segmentHoverRow == index+1 && state.segmentHover > 0 {
+		hoverIndex = int(state.segmentHover - 1)
+	}
+	pressIndex := -1
+	if state.segmentPressRow == index+1 && state.segmentHoverRow == state.segmentPressRow &&
+		state.segmentHover == state.segmentPress && state.segmentPress > 0 {
+		pressIndex = int(state.segmentPress - 1)
+	}
+
+	for i, segment := range item.Segments {
+		left, right := segmentCellSpan(innerX, innerW, i, count)
+		cellWidth := right - left
+		if cellWidth <= 0 {
+			continue
+		}
+		colour := theme.MenuSecondaryForeground
+		fill := color.RGBA{}
+		switch {
+		case segment.Active:
+			fill = theme.MenuSelectedBackground
+			colour = theme.MenuForeground
+		case i == hoverIndex || i == pressIndex:
+			fill = theme.MenuHoverBackground
+			colour = theme.MenuForeground
+		}
+		if fill.A != 0 {
+			tl, tr, br, bl := int32(0), int32(0), int32(0), int32(0)
+			switch {
+			case count == 1:
+				tl, tr, br, bl = innerRadius, innerRadius, innerRadius, innerRadius
+			case i == 0:
+				tl, bl = innerRadius, innerRadius
+			case i == count-1:
+				tr, br = innerRadius, innerRadius
+			}
+			canvas.FillRoundRectSegment(innerX, innerY, innerW, innerH, tl, tr, br, bl,
+				left, innerY, cellWidth, innerH, withContent(fill))
+		}
+		m.drawSegmentContent(canvas, segment, left, right, top, rowHeight, scale, colour, withContent)
+	}
+	for i := 1; i < count; i++ {
+		x, _ := segmentCellSpan(innerX, innerW, i, count)
+		canvas.FillRect(x, innerY, border, innerH, withContent(theme.MenuDivider))
+	}
 }
 
 // drawTabs paints compact chips at the left and the action buttons on the same
@@ -4265,6 +4548,9 @@ func (m *Menu) handleClick(x, y int32, button uint32, pressID uint64) {
 	m.seekHold = false
 	m.transportPress = -1
 	m.transportID = ""
+	m.segmentPressRow = 0
+	m.segmentPress = 0
+	m.segmentPressID = ""
 	if m.prompt != nil {
 		action := m.promptActionAtLocked(x, y)
 		var submit func(string)
@@ -4375,6 +4661,19 @@ func (m *Menu) handleClick(x, y int32, button uint32, pressID uint64) {
 				handler(id, percent)
 			}
 			return
+		}
+		m.mu.Unlock()
+		return
+	}
+	if row, index, segment, hit := m.segmentAtLocked(x, y); hit {
+		m.segmentPressRow = row + 1
+		m.segmentPress = int32(index + 1)
+		m.segmentPressID = segment.ID
+		m.segmentHoverRow = row + 1
+		m.segmentHover = int32(index + 1)
+		m.publishDrawStateLocked()
+		if m.popup != nil {
+			m.popup.Invalidate()
 		}
 		m.mu.Unlock()
 		return
@@ -4577,6 +4876,13 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 		if len(item.Tabs) > 0 {
 			return m.tabsHit(item, card, top, x, y)
 		}
+		if len(item.Segments) > 0 {
+			if _, segment, ok := segmentHit(item, card, top, x, y,
+				m.boxInsetValue(), theme.MenuBorderWidth, m.scale); ok {
+				return Item{ID: segment.ID, KeepOpen: true}, true
+			}
+			return Item{}, false
+		}
 		if item.ActionRow {
 			return m.actionRowHit(item, card, top, x, y)
 		}
@@ -4724,7 +5030,8 @@ func (m *Menu) hoverIndexAtLocked(x, y int32) int32 {
 	prefix := pinnedCount(items)
 	consider := func(item Item, index int32) (int32, bool) {
 		if item.Spacer || item.Section || item.Inset || item.Separator || item.Slider ||
-			item.Progress || item.Transport || item.Track || item.Meter || item.Footer {
+			item.Progress || item.Transport || item.Track || item.Meter || item.Footer ||
+			len(item.Segments) > 0 {
 			return -1, false
 		}
 		return index, true
@@ -4773,8 +5080,9 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 			m.mu.Unlock()
 			return
 		}
-		if m.hover != -1 || m.actionHover {
+		if m.hover != -1 || m.actionHover || m.segmentHoverRow != 0 {
 			m.hover, m.actionHover = -1, false
+			m.segmentHoverRow, m.segmentHover = 0, 0
 			m.publishDrawStateLocked()
 			if m.popup != nil {
 				m.popup.Invalidate()
@@ -4796,10 +5104,16 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 		calendarHover = m.calendarHoverAtLocked(x, y)
 	}
 	splitHover := -1
+	segmentHover := int32(0)
+	segmentHoverRow := int32(0)
 	if inside && !action {
 		index = m.hoverIndexAtLocked(x, y)
 		transportHover = m.transportHoverAtLocked(x, y)
 		cornerHover = m.cornerHoverAtLocked(x, y)
+		if row, segmentIndex, _, ok := m.segmentAtLocked(x, y); ok {
+			segmentHoverRow = row + 1
+			segmentHover = int32(segmentIndex + 1)
+		}
 		if hit, ok := m.splitAtLocked(x, y); ok {
 			index = hit.index
 			if hit.zone == splitZoneName {
@@ -4815,7 +5129,8 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 			index = m.hoverIndexAtLocked(x, y)
 		}
 	}
-	if index == m.hover && action == m.actionHover && transportHover == m.transportHover && cornerHover == m.cornerHover && splitHover == m.splitHover && headerHover == m.headerHover && calendarHover == m.calendarHover {
+	if index == m.hover && action == m.actionHover && transportHover == m.transportHover && cornerHover == m.cornerHover && splitHover == m.splitHover && headerHover == m.headerHover && calendarHover == m.calendarHover &&
+		segmentHover == m.segmentHover && segmentHoverRow == m.segmentHoverRow {
 		m.mu.Unlock()
 		return
 	}
@@ -4826,6 +5141,8 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 	m.headerHover = headerHover
 	m.calendarHover = calendarHover
 	m.splitHover = splitHover
+	m.segmentHover = segmentHover
+	m.segmentHoverRow = segmentHoverRow
 	m.publishDrawStateLocked()
 	if m.popup != nil {
 		m.popup.Invalidate()
@@ -4988,6 +5305,25 @@ func (m *Menu) handleLevelDrag(x, y int32, pressID uint64) {
 		m.mu.Unlock()
 		return
 	}
+	if m.segmentPressRow != 0 {
+		row, index, _, inside := m.segmentAtLocked(x, y)
+		hoverRow, hoverIndex := int32(0), int32(0)
+		if inside {
+			hoverRow, hoverIndex = row+1, int32(index+1)
+		}
+		if hoverRow == m.segmentHoverRow && hoverIndex == m.segmentHover {
+			m.mu.Unlock()
+			return
+		}
+		m.segmentHoverRow, m.segmentHover = hoverRow, hoverIndex
+		m.publishDrawStateLocked()
+		popup := m.popup
+		m.mu.Unlock()
+		if popup != nil {
+			popup.Invalidate()
+		}
+		return
+	}
 	if m.seekDrag {
 		percent := progressFromX(x, m.cardWidth)
 		if percent == m.seekPercent {
@@ -5078,6 +5414,32 @@ func (m *Menu) handleLevelRelease(x, y int32, button uint32, pressID uint64) {
 		}
 		return
 	}
+	if m.segmentPressRow != 0 {
+		row, index, segment, inside := m.segmentAtLocked(x, y)
+		id := m.segmentPressID
+		fire := inside && row+1 == m.segmentPressRow && index+1 == int(m.segmentPress) && segment.ID == id
+		m.segmentPressRow = 0
+		m.segmentPress = 0
+		m.segmentPressID = ""
+		if inside {
+			m.segmentHoverRow = row + 1
+			m.segmentHover = int32(index + 1)
+		} else {
+			m.segmentHoverRow = 0
+			m.segmentHover = 0
+		}
+		handler := m.onSelect
+		m.publishDrawStateLocked()
+		popup := m.popup
+		m.mu.Unlock()
+		if popup != nil {
+			popup.Invalidate()
+		}
+		if fire && handler != nil {
+			handler(Item{ID: id, KeepOpen: true})
+		}
+		return
+	}
 	if m.transportPress >= 0 {
 		// The action only fires when the release lands in the same box; a
 		// press dragged off the control cancels like a normal button.
@@ -5137,6 +5499,11 @@ func (m *Menu) handleLevelCancel(pressID uint64) {
 	m.seekDraw.Store(nil)
 	m.transportPress = -1
 	m.transportID = ""
+	m.segmentPressRow = 0
+	m.segmentPress = 0
+	m.segmentPressID = ""
+	m.segmentHoverRow = 0
+	m.segmentHover = 0
 	m.publishDrawStateLocked()
 	m.mu.Unlock()
 }
@@ -5518,6 +5885,9 @@ func itemHeight(item Item) int32 {
 	}
 	if len(item.Tabs) > 0 {
 		return theme.GitHubTabHeight
+	}
+	if len(item.Segments) > 0 {
+		return 36
 	}
 	if item.Feed || item.AvatarRow {
 		return theme.GitHubFeedRowHeight

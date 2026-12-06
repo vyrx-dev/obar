@@ -20,6 +20,13 @@ type Client struct {
 	hasPercentage bool
 	hasState      bool
 	ok            bool
+	// Charge threshold properties from UPower. NativePath drives the sysfs
+	// lookup; the three Charge* fields let an unsupported desktop report
+	// Supported: false without touching a file.
+	nativePath         string
+	thresholdSupported bool
+	thresholdEnabled   bool
+	chargeEndThreshold int
 
 	updates chan struct{}
 	conn    *dbus.Conn
@@ -77,64 +84,151 @@ func (c *Client) connect() error {
 }
 
 func (c *Client) read() error {
-	obj := c.conn.Object("org.freedesktop.UPower", c.path)
+	_, err := c.readAll()
+	return err
+}
+
+// readAll re-fetches every UPower property and reports whether the cached
+// snapshot changed. It is used at connect, after an explicit control call and
+// when UPower invalidates a property name.
+func (c *Client) readAll() (bool, error) {
+	c.mu.Lock()
+	conn := c.conn
+	path := c.path
+	c.mu.Unlock()
+	if conn == nil || path == "" {
+		return false, fmt.Errorf("upower is not connected")
+	}
+	obj := conn.Object("org.freedesktop.UPower", path)
 	var props map[string]dbus.Variant
 	if err := obj.Call("org.freedesktop.DBus.Properties.GetAll", 0, "org.freedesktop.UPower.Device").Store(&props); err != nil {
-		return fmt.Errorf("get properties: %w", err)
+		return false, fmt.Errorf("get properties: %w", err)
 	}
 	c.mu.Lock()
-	if v, ok := props["Percentage"].Value().(float64); ok {
-		c.percentage = int(math.Round(v))
-		c.hasPercentage = true
+	changed := c.applyPropertiesLocked(props)
+	c.mu.Unlock()
+	return changed, nil
+}
+
+// applyPropertiesLocked applies a full or partial PropertiesChanged map and
+// reports whether any value the caller cares about changed. The caller holds
+// c.mu. Every property is only overwritten by a value of its real D-Bus type,
+// so a malformed signal never zeroes a good reading.
+func (c *Client) applyPropertiesLocked(props map[string]dbus.Variant) bool {
+	changed := false
+	if v, ok := props["Percentage"]; ok {
+		if f, ok := v.Value().(float64); ok {
+			percentage := int(math.Round(f))
+			changed = changed || !c.hasPercentage || percentage != c.percentage
+			c.percentage = percentage
+			c.hasPercentage = true
+		}
 	}
-	if v, ok := props["State"].Value().(uint32); ok {
-		c.state = v
-		c.hasState = true
+	if v, ok := props["State"]; ok {
+		if s, ok := v.Value().(uint32); ok {
+			changed = changed || !c.hasState || s != c.state
+			c.state = s
+			c.hasState = true
+		}
+	}
+	if v, ok := props["NativePath"]; ok {
+		if s, ok := v.Value().(string); ok {
+			changed = changed || s != c.nativePath
+			c.nativePath = s
+		}
+	}
+	if v, ok := props["ChargeThresholdSupported"]; ok {
+		if supported, ok := v.Value().(bool); ok {
+			changed = changed || supported != c.thresholdSupported
+			c.thresholdSupported = supported
+		}
+	}
+	if v, ok := props["ChargeThresholdEnabled"]; ok {
+		if enabled, ok := v.Value().(bool); ok {
+			changed = changed || enabled != c.thresholdEnabled
+			c.thresholdEnabled = enabled
+		}
+	}
+	if v, ok := props["ChargeEndThreshold"]; ok {
+		if end, ok := v.Value().(uint32); ok {
+			changed = changed || int(end) != c.chargeEndThreshold
+			c.chargeEndThreshold = int(end)
+		}
 	}
 	c.ok = c.hasPercentage && c.hasState
-	c.mu.Unlock()
-	return nil
+	return changed
 }
 
 func (c *Client) watch() {
 	for signal := range c.signals {
-		if signal.Name != "org.freedesktop.DBus.Properties.PropertiesChanged" || len(signal.Body) < 2 {
+		if signal.Name != "org.freedesktop.DBus.Properties.PropertiesChanged" {
 			continue
 		}
-		iface, ok := signal.Body[0].(string)
-		if !ok || iface != "org.freedesktop.UPower.Device" {
-			continue
-		}
-		changed, ok := signal.Body[1].(map[string]dbus.Variant)
+		changed, invalidated, ok := parsePropertiesChanged(signal.Body)
 		if !ok {
 			continue
 		}
 		c.mu.Lock()
-		changedState := false
-		if v, ok := changed["Percentage"]; ok {
-			if f, ok := v.Value().(float64); ok {
-				percentage := int(math.Round(f))
-				changedState = changedState || percentage != c.percentage
-				c.percentage = percentage
-				c.hasPercentage = true
-			}
-		}
-		if v, ok := changed["State"]; ok {
-			if s, ok := v.Value().(uint32); ok {
-				changedState = changedState || s != c.state
-				c.state = s
-				c.hasState = true
-			}
-		}
-		c.ok = c.hasPercentage && c.hasState
+		changedState := c.applyPropertiesLocked(changed)
 		c.mu.Unlock()
+		if invalidatedNeedsRefresh(invalidated) {
+			refreshed, err := c.readAll()
+			if err == nil {
+				changedState = changedState || refreshed
+			}
+		}
 		if !changedState {
 			continue
 		}
-		select {
-		case c.updates <- struct{}{}:
-		default:
+		c.notifyUpdate()
+	}
+}
+
+// parsePropertiesChanged validates one PropertiesChanged body and extracts the
+// changed map and the invalidated property-name list. Traditional signals have
+// two body elements; a third []string lists names whose value must be re-read.
+func parsePropertiesChanged(body []interface{}) (map[string]dbus.Variant, []string, bool) {
+	if len(body) < 2 {
+		return nil, nil, false
+	}
+	iface, ok := body[0].(string)
+	if !ok || iface != "org.freedesktop.UPower.Device" {
+		return nil, nil, false
+	}
+	changed, ok := body[1].(map[string]dbus.Variant)
+	if !ok {
+		return nil, nil, false
+	}
+	var invalidated []string
+	if len(body) >= 3 {
+		invalidated, _ = body[2].([]string)
+	}
+	return changed, invalidated, true
+}
+
+// invalidatedNeedsRefresh reports whether a PropertiesChanged invalidated list
+// names any value the battery card or charge controls depend on.
+func invalidatedNeedsRefresh(names []string) bool {
+	for _, name := range names {
+		switch name {
+		case "Percentage", "State", "IsPresent", "NativePath",
+			"ChargeThresholdSupported", "ChargeThresholdEnabled",
+			"ChargeStartThreshold", "ChargeEndThreshold", "ChargeThresholdSettingsSupported":
+			return true
 		}
+	}
+	return false
+}
+
+// notifyUpdate posts one pending update without ever blocking an event
+// handler. A closed client (nil channel) is a no-op.
+func (c *Client) notifyUpdate() {
+	if c.updates == nil {
+		return
+	}
+	select {
+	case c.updates <- struct{}{}:
+	default:
 	}
 }
 

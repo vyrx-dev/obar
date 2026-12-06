@@ -198,8 +198,6 @@ func bluetoothHeroItems(device bluetooth.Device, pending map[dbus.ObjectPath]str
 	}
 	if busy {
 		title.Disabled = true
-	} else {
-		title.EndDot = true
 	}
 	meta := menu.Item{
 		ID:         string(device.Path),

@@ -266,10 +266,15 @@ func TestHeaderExtraSitsLeftOfThePrimaryIcon(t *testing.T) {
 	}
 }
 
-// TestHeaderPrimaryIconButtonPaintsActivePill: an active primary icon gets the
-// selected pill fill instead of a bare glyph.
-func TestHeaderPrimaryIconButtonPaintsActivePill(t *testing.T) {
+// TestHeaderPrimaryIconButtonPaintsActiveColour: an active primary icon is a
+// colour-only state: no permanent pill fill, but the glyph turns warning amber.
+func TestHeaderPrimaryIconButtonPaintsActiveColour(t *testing.T) {
 	m := slideTestMenu(t, theme.BarBottom, 240, 320)
+	large, err := render.LoadFace(theme.NerdFontPattern, 16)
+	if err != nil {
+		t.Skipf("icon font unavailable: %v", err)
+	}
+	m.faces.Large = large
 	m.header = Header{
 		Title:        "notifications",
 		ActionID:     "open-center",
@@ -283,10 +288,26 @@ func TestHeaderPrimaryIconButtonPaintsActivePill(t *testing.T) {
 
 	card := m.cardRectLocked()
 	left, top := m.headerPrimaryButton()
-	x := card.x + left + 3
-	y := card.y + m.contentTopLocked() + top + 24
-	if got := redAt(canvas, x, y); got != theme.MenuSelectedBackground.R {
-		t.Fatalf("active icon pill red = %#x, want %#x", got, theme.MenuSelectedBackground.R)
+	x := card.x + left
+	y := card.y + m.contentTopLocked() + top
+	if got := redAt(canvas, x+1, y+1); got != theme.MenuBackground.R {
+		t.Fatalf("active icon corner red = %#x, want the card background with no pill", got)
+	}
+	found := false
+	for yy := y; yy < y+28; yy++ {
+		for xx := x; xx < x+28; xx++ {
+			offset := yy*canvas.Stride + xx*4
+			r := canvas.Pix[offset+2]
+			g := canvas.Pix[offset+1]
+			b := canvas.Pix[offset]
+			if r == theme.WarningForeground.R && g == theme.WarningForeground.G && b == theme.WarningForeground.B {
+				found = true
+				break
+			}
+		}
+	}
+	if !found {
+		t.Fatal("active icon glyph did not draw in WarningForeground")
 	}
 }
 

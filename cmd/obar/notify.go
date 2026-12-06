@@ -64,7 +64,7 @@ func applyNotificationEvent(manager *notify.Manager, group *notify.Group, event 
 	onDefault func(id uint32), onOverflow func(output *wl.Output)) {
 	switch event.Kind {
 	case notify.EventHover:
-		if group.SetHoverState(event.HoverID, event.HoverAction, event.HoverOverflow) {
+		if group.SetHoverStateAt(event.Output, event.HoverID, event.HoverAction, event.HoverOverflow) {
 			manager.SetHovered(event.HoverID)
 		}
 	case notify.EventPress:

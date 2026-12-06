@@ -54,6 +54,9 @@ func translucentSurface(t *testing.T) {
 // band to its left.
 func TestBlurRegionOnlyCoversTheToasts(t *testing.T) {
 	translucentSurface(t)
+	theme.SetBorderRadius(8)
+	t.Cleanup(func() { theme.SetBorderRadius(-1) })
+	radius := theme.NotifyCornerRadiusValue()
 	now := time.Now()
 	state := &StripState{
 		Width:  340,
@@ -79,9 +82,9 @@ func TestBlurRegionOnlyCoversTheToasts(t *testing.T) {
 	if blurCovers(rects, 176, 0) || blurCovers(rects, 100, 110) {
 		t.Fatalf("rects = %v, want the rounded toast corners excluded", rects)
 	}
-	// The 8 px radius row starts at the corner's inset, so the straight edge
-	// just past it is inside the frost.
-	if !blurCovers(rects, 176+theme.NotifyCornerRadius, 0) {
+	// The radius row starts at the corner's inset, so the straight edge just
+	// past it is inside the frost.
+	if !blurCovers(rects, 176+radius, 0) {
 		t.Fatalf("rects = %v, want the straight top edge covered", rects)
 	}
 	for _, rect := range rects {

@@ -135,8 +135,12 @@ type Group struct {
 	hoveredID       uint32
 	hoveredAction   string
 	hoveredOverflow bool
-	entered         map[uint32]time.Time
-	closed          bool
+	// hoveredOutput names the strip that owns the hover, so destroying that
+	// strip can clear the paused toast deadline instead of leaving it frozen.
+	hoveredOutput *wl.Output
+	onHoverReset  func()
+	entered       map[uint32]time.Time
+	closed        bool
 
 	lastFailure string
 }
@@ -189,6 +193,7 @@ func (g *Group) SyncWithOverflow(targets []Target, visible []Toast, hidden int, 
 		target, present := wanted[output]
 		if !present || target.Info.Scale != entry.info.Scale ||
 			target.Info.Width != entry.info.Width || target.Info.Height != entry.info.Height {
+			g.clearHoverFor(output)
 			entry.surface.Destroy()
 			delete(g.strips, output)
 		}
@@ -250,14 +255,29 @@ func (g *Group) SetHover(id uint32, action string) bool {
 	return g.SetHoverState(id, action, false)
 }
 
-// SetHoverState records the toast, action and overflow pill under the pointer
-// and repaints every strip. The overflow flag is only meaningful while the
-// pill is drawn.
+// SetHoverState records the toast and overflow pill under the pointer without
+// a strip owner. Production hover events use SetHoverStateAt so destroying the
+// owning strip can clear the paused deadline.
 func (g *Group) SetHoverState(id uint32, action string, overflow bool) bool {
-	if g.hoveredID == id && g.hoveredAction == action && g.hoveredOverflow == overflow {
+	return g.setHover(nil, id, action, overflow)
+}
+
+// SetHoverStateAt records the toast, action and overflow pill under the pointer
+// and names the strip that owns the hover. It repaints every strip so the hover
+// band and the paused deadline agree on every output.
+func (g *Group) SetHoverStateAt(output *wl.Output, id uint32, action string, overflow bool) bool {
+	return g.setHover(output, id, action, overflow)
+}
+
+func (g *Group) setHover(output *wl.Output, id uint32, action string, overflow bool) bool {
+	if id == 0 {
+		output = nil
+	}
+	if g.hoveredID == id && g.hoveredAction == action && g.hoveredOverflow == overflow && g.hoveredOutput == output {
 		return false
 	}
 	g.hoveredID, g.hoveredAction, g.hoveredOverflow = id, action, overflow
+	g.hoveredOutput = output
 	for _, entry := range g.strips {
 		if entry.state == nil {
 			continue
@@ -270,6 +290,25 @@ func (g *Group) SetHoverState(id uint32, action string, overflow bool) bool {
 		next.HoveredOverflow = overflow
 		entry.state = &next
 		entry.surface.Configure(&next)
+	}
+	return true
+}
+
+// SetHoverResetHandler installs the main-loop callback that clears the model's
+// paused deadline when the owning strip disappears.
+func (g *Group) SetHoverResetHandler(handler func()) {
+	g.onHoverReset = handler
+}
+
+// clearHoverFor drops the global hover before its owning strip is destroyed.
+func (g *Group) clearHoverFor(output *wl.Output) bool {
+	if g.hoveredOutput != output || g.hoveredID == 0 {
+		return false
+	}
+	g.hoveredID, g.hoveredAction, g.hoveredOverflow = 0, "", false
+	g.hoveredOutput = nil
+	if g.onHoverReset != nil {
+		g.onHoverReset()
 	}
 	return true
 }
@@ -299,6 +338,7 @@ func (g *Group) SetPlacement(placement theme.OverlayPlacement) {
 // a notification.
 func (g *Group) Remove(output *wl.Output) {
 	if entry := g.strips[output]; entry != nil {
+		g.clearHoverFor(output)
 		entry.surface.Destroy()
 		delete(g.strips, output)
 	}
@@ -314,6 +354,9 @@ func (g *Group) Close() {
 }
 
 func (g *Group) destroyStrips() {
+	if g.hoveredOutput != nil {
+		g.clearHoverFor(g.hoveredOutput)
+	}
 	for output, entry := range g.strips {
 		entry.surface.Destroy()
 		delete(g.strips, output)

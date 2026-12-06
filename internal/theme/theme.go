@@ -42,16 +42,17 @@ const (
 	AIUsageCriticalUsage = 92
 
 	MenuWidth int32 = 220
-	// The battery popover pairs a compact status/level box with the power
-	// profile list.
-	BatteryMenuWidth int32 = 248
+	// The battery popover pairs a compact status/level box with a power profile
+	// picker and a charge limit picker. 260 px keeps "power-saver ›" and
+	// "80% ›" balanced on their rows.
+	BatteryMenuWidth int32 = 260
 	MenuRowHeight    int32 = 28
-	// Bar-attached menus are crisp architectural rectangles: the card, its inner
-	// frosted-glass panels and the notification center's history cards all keep
-	// sharp 0 px corners by default so they read as hard architectural planes
-	// under the bar. Floating notification popups and the OSD keep their own 8 px
-	// rounded radii. An explicit settings.borderRadius in layout.json overrides
-	// every menu radius through the *Value getters below.
+	// Every surface is a crisp architectural rectangle by default: the card, its
+	// inner frosted-glass panels, the notification center's history cards, the
+	// floating notification popups and the OSD all keep sharp 0 px corners so
+	// they read as hard architectural planes under the bar. An explicit
+	// settings.borderRadius in layout.json overrides every menu radius through
+	// the *Value getters below.
 	MenuCardRadius  int32 = 0
 	MenuPanelRadius int32 = 0
 	// BorderRadiusMax clamps settings.borderRadius so a menu can never round
@@ -274,15 +275,15 @@ const (
 	TrayChevronSize int32 = 18
 
 	// The OSD is one transient capsule for brightness and volume, in logical
-	// pixels and scaled with the output: a 240x48 capsule, a 184x4 track inset
-	// 28 px from each end, and 16 px of clearance beyond the bar's inner edge.
+	// pixels and scaled with the output: a 200x54 capsule, a 156x6 track inset
+	// 22 px from each end, and 16 px of clearance beyond the bar's inner edge.
 	// It stays on screen with a 16 px edge floor on very narrow outputs.
-	OSDWidth         int32 = 240
-	OSDHeight        int32 = 48
-	OSDCapsuleRadius int32 = 8
-	OSDTrackWidth    int32 = 184
-	OSDTrackHeight   int32 = 4
-	OSDTrackInset    int32 = 28
+	OSDWidth         int32 = 200
+	OSDHeight        int32 = 54
+	OSDCapsuleRadius int32 = 0
+	OSDTrackWidth    int32 = 156
+	OSDTrackHeight   int32 = 6
+	OSDTrackInset    int32 = 22
 	OSDEdgeInset     int32 = 16
 	OSDBarGap        int32 = 16
 	OSDHideDelay           = 1300 * time.Millisecond
@@ -295,10 +296,10 @@ const (
 	// resizes a buffer.
 	NotifyMinWidth int32 = 200
 	NotifyMaxWidth int32 = 340
-	// Floating notification popups keep soft 8 px rounded corners by default;
-	// the Notification Center's inset history cards stay crisp 0 px like the
-	// menus. settings.borderRadius overrides both through the *Value getters.
-	NotifyCornerRadius      int32 = 8
+	// Floating notification popups keep the same crisp 0 px corners as the
+	// Notification Center's inset history cards and the menus.
+	// settings.borderRadius overrides both through the *Value getters.
+	NotifyCornerRadius      int32 = 0
 	NotifyHistoryCardRadius int32 = 0
 	NotifyEdgeInset         int32 = 16
 	NotifyGap               int32 = 10
@@ -363,8 +364,8 @@ const (
 var SurfaceOpacity atomic.Uint32
 
 // borderRadiusOverride is the runtime settings.borderRadius value; -1 means
-// "use the defaults" (0 px for menus, panels and history cards, 8 px for
-// floating notification popups and the OSD).
+// "use the defaults" (0 px for menus, panels, history cards, floating
+// notification popups and the OSD).
 var borderRadiusOverride atomic.Int32
 
 func init() {
@@ -472,15 +473,16 @@ var (
 
 	// The bar surface and every neutral token are pure neutral obsidian / graphite:
 	// R, G and B stay equal so no cool-blue cast leaks into the chrome. The
-	// workspace states below keep their own cool-tinted semantic tones.
+	// workspace states below keep the same neutral family while preserving a
+	// strong active / unfocused / inactive contrast.
 	BarBackground             = color.RGBA{R: 0x14, G: 0x14, B: 0x14, A: 0xff}
-	WorkspaceActiveBackground = color.RGBA{R: 0x2e, G: 0x32, B: 0x3d, A: 0xff}
-	WorkspaceActiveForeground = color.RGBA{R: 0xe8, G: 0xea, B: 0xf0, A: 0xff}
+	WorkspaceActiveBackground = color.RGBA{R: 0x32, G: 0x32, B: 0x32, A: 0xff}
+	WorkspaceActiveForeground = color.RGBA{R: 0xf0, G: 0xf0, B: 0xf0, A: 0xff}
 	// An active workspace on an unfocused monitor stays visible as a quieter
 	// recessed block so multi-monitor keyboard focus is readable at a glance.
-	WorkspaceUnfocusedBackground = color.RGBA{R: 0x1c, G: 0x1e, B: 0x24, A: 0xff}
-	WorkspaceUnfocusedForeground = color.RGBA{R: 0xa6, G: 0xac, B: 0xba, A: 0xff}
-	WorkspaceInactiveForeground  = color.RGBA{R: 0x60, G: 0x65, B: 0x73, A: 0xff}
+	WorkspaceUnfocusedBackground = color.RGBA{R: 0x20, G: 0x20, B: 0x20, A: 0xff}
+	WorkspaceUnfocusedForeground = color.RGBA{R: 0xa8, G: 0xa8, B: 0xa8, A: 0xff}
+	WorkspaceInactiveForeground  = color.RGBA{R: 0x66, G: 0x66, B: 0x66, A: 0xff}
 	WorkspaceUrgentForeground    = DangerForeground
 	ClockForeground              = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
 	BatteryForeground            = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}

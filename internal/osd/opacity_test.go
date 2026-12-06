@@ -16,21 +16,21 @@ func TestCapsuleBaseTakesTheGlobalOpacity(t *testing.T) {
 
 	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
 	Draw(pixels, width, height, width*4, 1, 50, false)
-	if got := pixels[(24*width+10)*4+3]; got != 0xff {
+	if got := pixels[(27*width+10)*4+3]; got != 0xff {
 		t.Fatalf("opaque capsule alpha = %d, want 255", got)
 	}
 
 	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
 	Draw(pixels, width, height, width*4, 1, 50, false)
-	if got := pixels[(24*width+10)*4+3]; got != theme.SurfaceOpacityDimmed {
+	if got := pixels[(27*width+10)*4+3]; got != theme.SurfaceOpacityDimmed {
 		t.Fatalf("dimmed capsule alpha = %d, want %d", got, theme.SurfaceOpacityDimmed)
 	}
 	// The track and fill are content, not base: they stay opaque so a dimmed
 	// capsule never stacks a second translucent layer.
-	if got := pixels[(24*width+30)*4+3]; got != 0xff {
+	if got := pixels[(27*width+30)*4+3]; got != 0xff {
 		t.Fatalf("track fill alpha = %d, want opaque", got)
 	}
-	if got := pixels[(24*width+200)*4+3]; got != 0xff {
+	if got := pixels[(27*width+150)*4+3]; got != 0xff {
 		t.Fatalf("track alpha = %d, want opaque", got)
 	}
 }

@@ -25,9 +25,9 @@ func coversRect(rects []wl.InputRect, px, py int32) bool {
 	return false
 }
 
-// insideCapsule is the OSD pill: a 240x48 rectangle with a 6 px corner radius.
+// insideCapsule is the capsule's rounded rectangle at the current radius.
 func insideCapsule(fx, fy float64) bool {
-	const radius = float64(theme.OSDCapsuleRadius)
+	radius := float64(theme.OSDCapsuleRadiusValue())
 	const width = float64(theme.OSDWidth)
 	const height = float64(theme.OSDHeight)
 	if fx < 0 || fy < 0 || fx > width || fy > height {
@@ -64,13 +64,33 @@ func TestBlurRectsIsEmptyWhenTheCapsuleIsOpaque(t *testing.T) {
 	}
 }
 
-// TestBlurRectsFollowsTheDimmedCapsule: a 0.85 capsule blurs the rounded pill,
-// so no rectangle may reach a corner the capsule leaves transparent.
+// TestBlurRectsFollowsTheCapsule: the default sharp capsule blurs its full
+// rectangle; an explicit borderRadius still excludes exactly the rounded
+// corners the draw path cuts away.
 func TestBlurRectsFollowsTheDimmedCapsule(t *testing.T) {
+	theme.SetBorderRadius(-1)
+	t.Cleanup(func() { theme.SetBorderRadius(-1) })
 	withSurfaceOpacity(t, theme.SurfaceOpacityDimmed)
+
+	sharp := BlurRects()
+	if len(sharp) == 0 {
+		t.Fatal("no rectangles for a dimmed sharp capsule")
+	}
+	for _, corner := range [][2]int32{
+		{0, 0},
+		{theme.OSDWidth - 1, 0},
+		{0, theme.OSDHeight - 1},
+		{theme.OSDWidth - 1, theme.OSDHeight - 1},
+	} {
+		if !coversRect(sharp, corner[0], corner[1]) {
+			t.Errorf("sharp corner (%d, %d) is excluded by %+v", corner[0], corner[1], sharp)
+		}
+	}
+
+	theme.SetBorderRadius(8)
 	rects := BlurRects()
 	if len(rects) == 0 {
-		t.Fatal("no rectangles for a dimmed capsule")
+		t.Fatal("no rectangles for a dimmed rounded capsule")
 	}
 	for _, corner := range [][2]int32{
 		{0, 0},

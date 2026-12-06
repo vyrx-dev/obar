@@ -312,7 +312,7 @@ func TestBluetoothDeviceRowShape(t *testing.T) {
 	if buds.Icon != bluetoothIconHeadphones || buds.Label != "OnePlus Buds 4" {
 		t.Fatalf("connected title = %+v", buds)
 	}
-	if buds.Detail != "" || buds.Height != 28 || !buds.TitleFace || !buds.EndDot {
+	if buds.Detail != "" || buds.Height != 28 || !buds.TitleFace || buds.EndDot {
 		t.Fatalf("connected title shape = %+v", buds)
 	}
 	if buds.ActionID != "" || buds.ActionID2 != "" {
