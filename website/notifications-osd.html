@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Notifications &amp; OSD — OBAR</title>
+<title>Notifications &amp; OSD · OBAR</title>
 <meta name="description" content="OBAR's built-in org.freedesktop.Notifications daemon, the Notification Center, and the brightness and volume OSD, with placement rules and IPC commands.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
@@ -14,17 +14,7 @@
 
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="index.html" aria-label="OBAR wiki home">
-      <svg class="brand-mark" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>
-      <span class="brand-name">obar</span>
-      <span class="brand-tag">wiki</span>
-    </a>
-    <nav class="topnav" aria-label="Primary">
-      <a href="index.html">Overview</a>
-      <a href="modules.html">Modules</a>
-      <a href="installation.html">Install</a>
-      <a class="gh" href="https://github.com/vyrx-dev/obar">GitHub <svg class="i" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
-    </nav>
+    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
     <div class="topbar-actions">
       <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
         <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
@@ -49,29 +39,26 @@
       <nav class="side-nav" aria-label="Wiki">
         <p class="side-label">Start</p>
         <a href="index.html"><span>Overview</span><span class="num">01</span></a>
-        <a href="installation.html"><span>Installation</span><span class="num">02</span></a>
+        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
+        <a href="installation.html"><span>Installation</span><span class="num">03</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html"><span>Configuration</span><span class="num">03</span></a>
-        <a href="modules.html"><span>Modules</span><span class="num">04</span></a>
-        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">05</span></a>
-        <a href="notifications-osd.html" aria-current="page"><span>Notifications &amp; OSD</span><span class="num">06</span></a>
-        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">07</span></a>
+        <a href="configuration.html"><span>Configuration</span><span class="num">04</span></a>
+        <a href="modules.html"><span>Modules</span><span class="num">05</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">06</span></a>
+        <a href="notifications-osd.html" aria-current="page"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
         <p class="side-label">Develop</p>
-        <a href="extending.html"><span>Extending OBAR</span><span class="num">08</span></a>
-        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">09</span></a>
-        <a href="contributing.html"><span>Contributing</span><span class="num">10</span></a>
+        <a href="extending.html"><span>Extending OBAR</span><span class="num">09</span></a>
+        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">10</span></a>
+        <a href="contributing.html"><span>Contributing</span><span class="num">11</span></a>
       </nav>
-      <div class="side-foot">
-        <a href="https://github.com/vyrx-dev/obar">github.com/vyrx-dev/obar</a><br>
-        MIT · Copyright (c) 2026 vyrx-dev
-      </div>
     </div>
   </aside>
   <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
 
   <main class="content" id="main">
     <header class="page-head">
-      <p class="eyebrow">06 · notifications</p>
+      <p class="eyebrow">07 · notifications</p>
       <h1>Notifications &amp; OSD</h1>
       <p class="lead">OBAR owns <code>org.freedesktop.Notifications</code> itself. Toasts appear as a right-aligned strip, the Notification Center keeps the inbox, and brightness or volume changes raise a small transient capsule. All three are lazy: hidden surfaces hold no buffers and no timers.</p>
       <div class="page-meta">
@@ -82,7 +69,7 @@
     </header>
 
     <h2 id="daemon">The notification daemon</h2>
-    <p>OBAR implements the freedesktop notification server in-process. There is no separate daemon to install or supervise, and no <code>notify-send</code> dependency. Any client — a browser, a script, a CLI — talks to the same session bus name.</p>
+    <p>OBAR implements the freedesktop notification server in-process. There is no separate daemon to install or supervise, and no <code>notify-send</code> dependency. Any client (a browser, a script, a CLI) talks to the same session bus name.</p>
 
     <div class="note">
       <span class="note-label">One owner at a time</span>
@@ -100,6 +87,7 @@
           <tr><td>Hover</td><td>Hovering a toast pauses its deadline; leaving resumes the remaining time. Hover also highlights action buttons.</td></tr>
           <tr><td>Actions</td><td>Action buttons are drawn when the client provides them, with a per-action hit box and a hover band.</td></tr>
           <tr><td>Critical</td><td>A critical toast carries a 2 px danger-red accent strip on its left edge. Low and normal urgencies have no accent.</td></tr>
+          <tr><td>Replace in place</td><td>A repeated state change can update its existing toast instead of stacking another. OBAR uses this for power-profile switches and wallpaper changes.</td></tr>
           <tr><td>Motion</td><td>Toasts slide in from the right over 240 ms and close over 160 ms, matching the card motion table. Only the visible strip is buffered.</td></tr>
         </tbody>
       </table>
@@ -117,6 +105,14 @@
     </ul>
 
     <p>When the center is empty and DND is off it says <code>no notifications</code>; with DND on it says <code>do not disturb is on</code>. Closing the card releases its surface and leaves no timer behind.</p>
+
+    <h2 id="native">Native state changes</h2>
+    <p>OBAR uses its own daemon for a few state changes, so the bar can confirm an action without a second notification service:</p>
+    <ul>
+      <li><strong>Power profile.</strong> A successful switch between <code>power-saver</code>, <code>balanced</code> and <code>performance</code> posts a 3-second toast naming the new profile. Failures and no-op clicks post nothing.</li>
+      <li><strong>Wallpaper.</strong> A successful apply from the picker or from <code>obar --wall</code> posts a 3-second toast with the selected file.</li>
+    </ul>
+    <p>Both use replace-in-place deduplication: a subsequent profile switch or wallpaper change replaces the active toast while it is still visible rather than adding another card to the stack. The toast still follows the DND and placement rules above, and it appears in the Notification Center like any other notification.</p>
 
     <h2 id="osd">Brightness &amp; volume OSD</h2>
     <p>The OSD is a separate overlay surface, not a menu. It appears only when the value it shows changes, and it disappears on its own.</p>
@@ -140,7 +136,7 @@
         <thead><tr><th>Surface</th><th>Source</th></tr></thead>
         <tbody>
           <tr><td>Brightness</td><td><code>/sys/class/backlight/*/actual_brightness</code>, watched with <code>poll(2)</code> through <code>golang.org/x/sys/unix</code>. No root, udev rule, subprocess or DDC library.</td></tr>
-          <tr><td>Volume</td><td>The existing PipeWire/WirePlumber path — <code>pactl subscribe</code> events and <code>wpctl</code>/<code>pactl</code> values. The OSD does not add a second audio client.</td></tr>
+          <tr><td>Volume</td><td>The existing PipeWire/WirePlumber path: <code>pactl subscribe</code> events and <code>wpctl</code>/<code>pactl</code> values. The OSD does not add a second audio client.</td></tr>
         </tbody>
       </table>
     </div>
@@ -165,14 +161,14 @@
       <table>
         <thead><tr><th>Key</th><th>Values</th><th>Default</th></tr></thead>
         <tbody>
-          <tr><td><code>notifyPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code> — opposite the bar</td></tr>
-          <tr><td><code>osdPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code> — opposite the bar</td></tr>
-          <tr><td><code>borderRadius</code></td><td>integer 0–16</td><td><em>omitted</em> — menus, popups, and OSD stay sharp at 0 px; the bar stays square</td></tr>
+          <tr><td><code>notifyPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code> (opposite the bar)</td></tr>
+          <tr><td><code>osdPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code> (opposite the bar)</td></tr>
+          <tr><td><code>borderRadius</code></td><td>integer 0–16</td><td><em>omitted</em>: menus, popups, and OSD stay sharp at 0 px; the bar stays square</td></tr>
         </tbody>
       </table>
     </div>
 
-    <p>When <code>borderRadius</code> is set, it overrides the OSD capsule, floating toast and Notification Center radii together. The bar itself stays square. <code>0</code> keeps those surfaces sharp — the default; <code>8</code> rounds cards to 8 px and inner panels to 6 px. See <a href="configuration.html#reference">Configuration</a> for the full key table.</p>
+    <p>When <code>borderRadius</code> is set, it overrides the OSD capsule, floating toast and Notification Center radii together. The bar itself stays square. <code>0</code> keeps those surfaces sharp by default; <code>8</code> rounds cards to 8 px and inner panels to 6 px. See <a href="configuration.html#reference">Configuration</a> for the full key table.</p>
 
     <h2 id="ipc">IPC commands</h2>
     <p>The running bar answers on <code>$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock</code>. <code>--notify</code> is one of four mutually exclusive command families.</p>
@@ -225,6 +221,7 @@ obar --notify dnd off</code></pre>
     <nav>
       <a href="#daemon">The notification daemon</a>
       <a href="#center">The Notification Center</a>
+      <a href="#native">Native state changes</a>
       <a href="#osd">Brightness &amp; volume OSD</a>
       <a href="#placement">Placement</a>
       <a href="#ipc">IPC commands</a>
@@ -234,9 +231,8 @@ obar --notify dnd off</code></pre>
 
 <footer class="site-footer">
   <div class="footer-inner">
-    <span>OBAR · MIT · Copyright (c) 2026 vyrx-dev</span>
-    <span class="footer-note"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>Built as plain HTML, CSS, and a little vanilla JS.</span>
-    <span><a href="https://github.com/vyrx-dev/obar">Source</a> · <a href="contributing.html">Contributing</a> · <a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">License</a></span>
+    <span>Built by <a href="https://heyamit.dev">Amit</a></span>
+    <span><a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">MIT License</a></span>
   </div>
 </footer>
 

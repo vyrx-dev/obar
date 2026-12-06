@@ -6,9 +6,9 @@ It ships as a single binary providing an edge-to-edge bar, interactive in-bar ca
 
 ## Documentation
 
-Full guides, references, and an interactive showcase live in [`website/`](website/index.html) (preview locally with `python3 -m http.server -d website 8080`):
+Full guides and references are published at [vyrx-dev.github.io/obar](https://vyrx-dev.github.io/obar/) and live in [`website/`](website/index.html) (preview locally with `python3 -m http.server -d website 8080`):
 
-- [Overview & Interactive Showcase](website/index.html)
+- [Overview](website/index.html)
 - [Installation & Dependencies](website/installation.html) (and [`DEPENDENCIES.md`](DEPENDENCIES.md))
 - [Configuration, Flags & IPC](website/configuration.html)
 - [Modules & Cards Reference](website/modules.html)
@@ -22,27 +22,33 @@ Full guides, references, and an interactive showcase live in [`website/`](websit
 ## Highlights
 
 - **15 built-in modules**: `workspaces` (Niri IPC + scroll-step), `media` (MPRIS), `recording`, `tray` (StatusNotifierItem + dbusmenu), `nix`, `cpu`, `memory`, `disk`, `ai`, `github`, `bluetooth`, `wifi`, `volume` (PipeWire/WirePlumber), `battery`, and `clock`.
-- **Interactive cards**: Frosted-glass obsidian surfaces with sharp `0 px` corners by default (configurable via `settings.borderRadius`), including redesigned Wi-Fi, Bluetooth, GitHub, and a 1-click Battery card with horizontal power-profile icons and native UPower/sysfs charge-threshold controls.
-- **Notifications & OSD**: Native `org.freedesktop.Notifications` daemon (up to 4 simultaneous sharp toasts + `+N more` overflow pill), Notification Center with amber-only DND toggle, and a `200×54` transient brightness/volume OSD. Independent `notifyPosition` and `osdPosition` settings (`auto`, `top`, `bottom`).
+- **Interactive cards**: Frosted-glass obsidian surfaces with sharp `0 px` corners by default (configurable via `settings.borderRadius`), including Wi-Fi and Bluetooth cards with left-rail active accents, a GitHub card with grouped PR/issue and star/follower Activity plus one-click clear, and a compact Battery card with power-profile icons and native UPower/sysfs `60% | 80% | 100%` charge-limit controls.
+- **Notifications & OSD**: Native `org.freedesktop.Notifications` daemon (up to 4 simultaneous sharp toasts + `+N more` overflow pill, plus native feedback toasts on power-profile and wallpaper changes), Notification Center with amber-only DND toggle, and a `200×54` transient brightness/volume OSD. Independent `notifyPosition` and `osdPosition` settings (`auto`, `top`, `bottom`).
 - **Wallpaper picker & layout editor**: Built-in 5-preview `swaybg` wallpaper carousel with filename search, plus a 3-lane drag-and-drop module editor.
 - **Compositor-agnostic blur**: Double-click empty bar space to toggle `1.0` opaque ↔ `0.85` translucent mode with `ext_background_effect_v1` blur regions.
 
 ## Quick Start
 
-### Nix (recommended)
-
-```bash
-nix develop
-go build -o obar ./cmd/obar
-./obar
-```
-
-### Standard Go build (non-Nix)
+### Go
 
 Requires **Go 1.27+** with cgo enabled, `pkg-config`, a C compiler, and development headers for `freetype2`, `fontconfig`, and `libxkbcommon`. Recommended fonts: **Inter** (400/600) and **CaskaydiaCove Nerd Font**.
 
 ```bash
 CGO_ENABLED=1 go build -o obar ./cmd/obar
+./obar
+```
+
+### Nix
+
+```bash
+nix develop --command go build -o obar ./cmd/obar
+./obar
+```
+
+### AUR (planned)
+
+```bash
+yay -S obar # planned, not yet released
 ```
 
 See [`DEPENDENCIES.md`](DEPENDENCIES.md) and [Installation](website/installation.html) for runtime services and optional tools.

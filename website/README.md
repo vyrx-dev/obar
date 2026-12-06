@@ -1,7 +1,7 @@
 # OBAR website
 
 A zero-framework static documentation site for OBAR. Plain semantic HTML5, one
-shared stylesheet, two small vanilla scripts, and no runtime dependencies. No
+shared stylesheet, one small vanilla script, and no runtime dependencies. No
 npm, no bundler, no external requests, no build step.
 
 ## Preview locally
@@ -19,13 +19,14 @@ checks, though a local server is closer to deployment.
 
 | File | Page |
 |---|---|
-| `index.html` | Overview, video stage, interactive showcase, customization playground |
+| `index.html` | Overview, video stage, what you get, bottom supporters |
+| `demo.html` | Interactive hover previews of the eleven popup menus |
 | `installation.html` | Installation and first-run guide |
 | `configuration.html` | `layout.json`, layout editor, flags, IPC |
-| `modules.html` | All modules and the interactive preview stage |
+| `modules.html` | All modules, with the same popup menu previews |
 | `blur.html` | Translucency, blur regions, compositor rules |
 | `notifications-osd.html` | Notification daemon, center, toasts, OSD |
-| `battery-power.html` | UPower, power profiles, charge limits, udev |
+| `battery-power.html` | UPower, power profiles, charge-limit segments, udev |
 | `extending.html` | Adding a compiled-in module |
 | `troubleshooting.html` | Common issues and diagnostics |
 | `contributing.html` | Architecture, invariants, tests, licensing |
@@ -43,59 +44,47 @@ Drop images under `assets/screenshots/` and reference them with a relative path:
 
 Suggested captures:
 
-- `bar.png` — full bar strip at 100% scale.
-- `card-wifi.png` — the Wi-Fi hero card.
-- `card-battery.png` — the 260 px battery card with both segmented strips.
-- `osd.png` — the 200×54 volume OSD.
-- `blur.png` — translucent mode with a wallpaper behind it.
+- `bar.png`: full bar strip at 100% scale.
+- `card-wifi.png`: the Wi-Fi hero card.
+- `card-battery.png`: the 260 px battery card with the 60/80/100 charge-limit segments.
+- `osd.png`: the 200×54 volume OSD.
+- `blur.png`: translucent mode with a wallpaper behind it.
 
 Keep screenshots lossless (PNG) and reasonably sized. The site has no image
 pipeline; what you commit is what ships.
 
 ## Add a demo video
 
-The overview page has a black 16:9 stage with two commented drop-in slots in
-`index.html`:
+The overview has a pure-black 16:9 stage with a commented YouTube slot in
+`index.html` (`<!-- YOUTUBE_EMBED -->`). Replace the placeholder block with the
+iframe from that comment. There is no local video picker or upload path; the
+site stays static and makes no third-party requests until you add the embed.
 
-- `<!-- LOCAL_VIDEO -->` for a local `<video>` element.
-- `<!-- YOUTUBE_EMBED -->` for a YouTube iframe.
+## Sponsorship
 
-The visible placeholder also accepts a local file by picker or drag-and-drop;
-that preview uses `URL.createObjectURL` and never uploads the file. It is a
-review convenience, not a substitute for the permanent slot.
+The header Sponsor button, modal, and bottom-right prompt are injected by
+`assets/site.js`. The four destinations mirror `.github/FUNDING.yml`. Edit the
+`FUNDING` array in `site.js` when the funding destinations change. The prompt
+waits for about ten seconds of active browsing and stores dismissal in
+`localStorage` under `obar-sponsor-dismissed`.
 
-For a local video, place the file under `assets/screenshots/` (or a new
-`assets/video/` directory), add a poster image, and update the comment to a real
-`<video class="demo-video" controls playsinline>` element.
+The homepage ends with a two-column hairline supporters grid. Replace an
+`Open slot` using the commented `SUPPORTER_SLOT TEMPLATE` in `index.html`; do not
+add invented supporters. The supporters block appears only on the homepage.
 
-## Update the interactive showcase
+## Interactive menu previews
 
-The simulation is intentionally separate from the documentation scripts:
-
-- Markup: the showcase section in `index.html`.
-- Behaviour: `assets/showcase.js`.
-- Styling: the “Overview showcase” block at the end of `assets/style.css`.
-
-The guided tour is the `chapters` array in `showcase.js`. Each chapter has a
-title, one or two sentences, a target selector, and a `run()` action. The
-tour auto-starts once the frame is visible, pauses on any pointer or keyboard
-interaction inside the desktop or playground, and exposes a `Resume tour`
-button. `prefers-reduced-motion` disables auto-start and transitions.
-
-To add a bar module to the demo, add a button with `data-module="name"` and a
-matching branch in the module click handler. Cards are static markup with
-`data-card="name"`; the handler unhides one and positions it under or above
-the bar.
-
-The playground writes a preview configuration snippet. It is intentionally
-labelled as a preview: OBAR stores `surfaceOpacity` as `opaque` or `dim`, not
-as the continuous slider value.
+`demo.html` and the top of `modules.html` share the `[data-stage]` workbench in
+`assets/site.js`. It lists only the eleven modules and surfaces that open a
+popup card. Hover or focus a row to swap the preview; click a row to open its
+reference. The stage shows the card alone, with no miniature bar strip. Bar-only
+modules stay documented in the full reference below.
 
 ## Verify links and structure
 
 A small standard-library checker parses every page, verifies local `href` and
-`src` targets, resolves fragments, checks duplicate IDs, validates the icon
-sprite references, and reports missing required landmarks:
+`src` targets, resolves fragments, checks duplicate IDs and nested anchors, validates the
+icon sprite references, and reports missing required landmarks:
 
 ```bash
 python3 website/tools/check.py
@@ -105,9 +94,12 @@ It exits non-zero on failure. Run it before publishing.
 
 ## Deploy
 
-Copy the whole `website/` directory to any static host, or enable GitHub Pages
-for the repository and point it at this directory. There is nothing to compile.
-Keep `assets/` and the HTML files together; all links are relative.
+GitHub Pages is published by `.github/workflows/pages.yml`. In the repository
+settings, open **Pages > Build and deployment** and select **GitHub Actions** as
+the source. The workflow validates `website/tools/check.py` and
+`website/assets/site.js`, then publishes the `website/` directory on pushes to
+`main`. There is no compile step. Keep `assets/` and the HTML files together;
+all links are relative.
 
 ## Licensing
 

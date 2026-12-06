@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Configuration, layout &amp; appearance — OBAR</title>
+<title>Configuration, layout &amp; appearance · OBAR</title>
 <meta name="description" content="The single OBAR layout.json file, every verified settings key, the drag-and-drop layout editor, compiled-in theme tokens, startup flags and runtime IPC commands.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
@@ -14,17 +14,7 @@
 
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="index.html" aria-label="OBAR wiki home">
-      <svg class="brand-mark" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>
-      <span class="brand-name">obar</span>
-      <span class="brand-tag">wiki</span>
-    </a>
-    <nav class="topnav" aria-label="Primary">
-      <a href="index.html">Overview</a>
-      <a href="modules.html">Modules</a>
-      <a href="installation.html">Install</a>
-      <a class="gh" href="https://github.com/vyrx-dev/obar">GitHub <svg class="i" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
-    </nav>
+    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
     <div class="topbar-actions">
       <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
         <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
@@ -49,31 +39,28 @@
       <nav class="side-nav" aria-label="Wiki">
         <p class="side-label">Start</p>
         <a href="index.html"><span>Overview</span><span class="num">01</span></a>
-        <a href="installation.html"><span>Installation</span><span class="num">02</span></a>
+        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
+        <a href="installation.html"><span>Installation</span><span class="num">03</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html" aria-current="page"><span>Configuration</span><span class="num">03</span></a>
-        <a href="modules.html"><span>Modules</span><span class="num">04</span></a>
-        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">05</span></a>
-        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">06</span></a>
-        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">07</span></a>
+        <a href="configuration.html" aria-current="page"><span>Configuration</span><span class="num">04</span></a>
+        <a href="modules.html"><span>Modules</span><span class="num">05</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">06</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
         <p class="side-label">Develop</p>
-        <a href="extending.html"><span>Extending OBAR</span><span class="num">08</span></a>
-        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">09</span></a>
-        <a href="contributing.html"><span>Contributing</span><span class="num">10</span></a>
+        <a href="extending.html"><span>Extending OBAR</span><span class="num">09</span></a>
+        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">10</span></a>
+        <a href="contributing.html"><span>Contributing</span><span class="num">11</span></a>
       </nav>
-      <div class="side-foot">
-        <a href="https://github.com/vyrx-dev/obar">github.com/vyrx-dev/obar</a><br>
-        MIT · Copyright (c) 2026 vyrx-dev
-      </div>
     </div>
   </aside>
   <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
 
   <main class="content" id="main">
     <header class="page-head">
-      <p class="eyebrow">03 · configuration</p>
+      <p class="eyebrow">04 · configuration</p>
       <h1>Configuration, layout &amp; appearance</h1>
-      <p class="lead">There is one config file. It stores which modules are visible, where they sit, and a handful of view preferences. Everything else — palette, spacing, type, motion — is compiled in on purpose. This page documents each key, the layout editor, and every startup flag and IPC command.</p>
+      <p class="lead">There is one config file. It stores which modules are visible, where they sit, and a handful of view preferences. Everything else (palette, spacing, type, motion) is compiled in on purpose. This page documents each key, the layout editor, and every startup flag and IPC command.</p>
       <div class="page-meta">
         <span class="chip">layout.json</span>
         <span class="chip">atomic writes</span>
@@ -161,6 +148,8 @@
       </table>
     </div>
 
+    <p>Known IDs: <code>workspaces</code>, <code>media</code>, <code>recording</code>, <code>tray</code>, <code>nix</code>, <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>bluetooth</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>clock</code>.</p>
+
     <p>The loader also normalizes the array: the first duplicate wins, missing known modules are appended enabled at the end of their default section, and the result is sorted by section then order. That is why an old file keeps working after a new module is added.</p>
 
     <h3 id="view-settings">View settings</h3>
@@ -179,6 +168,11 @@
           <tr><td><code>borderRadius</code></td><td>integer 0–16</td><td><em>omitted</em></td><td>Optional rounding for menus, panels, floating popups, and the OSD; the bar stays square. Values above 16 are clamped. Negative, fractional and non-numeric values are ignored. <code>8</code> gives 8 px outer cards and 6 px inner panels; <code>4</code> gives 4 px and 2 px; <code>0</code> is sharp everywhere.</td></tr>
         </tbody>
       </table>
+    </div>
+
+    <div class="note warn">
+      <span class="note-label">Current schema</span>
+      <p>There is no <code>transparent</code>, <code>blur</code>, or <code>opacity</code> key in the current build. Translucency is <code>settings.surfaceOpacity</code> (<code>opaque</code> or <code>dim</code>, 0.85); blur is configured on the compositor side with <code>ext_background_effect_v1</code>. <code>borderRadius</code> is the only runtime visual override.</p>
     </div>
 
     <div class="note">
@@ -220,12 +214,12 @@
       </table>
     </div>
 
-    <p>Gestures only start on genuinely empty bar space. Every drawn module hit box — and the tray's per-icon boxes — is excluded, so a click on a module always belongs to that module.</p>
+    <p>Gestures only start on genuinely empty bar space. Every drawn module hit box, and the tray's per-icon boxes, is excluded, so a click on a module always belongs to that module.</p>
 
     <h2 id="theming">Theming philosophy</h2>
     <p>OBAR has no theme file and no configuration DSL. Colors, type sizes, paddings, radii, easing and opacity are compiled-in constants in <code>internal/theme/theme.go</code>. There is no runtime palette, no per-module CSS, and no way to point the bar at someone else's theme. That is a deliberate trade: one source of truth, no parser, no mismatched fallbacks.</p>
 
-    <p>The palette is neutral obsidian and graphite. Every neutral keeps <code>R == G == B</code> so no cool-blue cast leaks into the chrome; the workspace states and semantic tones are the only tinted tokens.</p>
+    <p>The palette is neutral obsidian and graphite. Every neutral keeps <code>R == G == B</code> so no cool-blue cast leaks into the chrome; the workspace states use the same neutral family.</p>
 
     <div class="table-wrap">
       <table>
@@ -239,9 +233,9 @@
           <tr><td>Inner panel wash</td><td><code>rgba(255,255,255,0.043)</code></td><td>Frosted-glass boxes inside volume, AI and hero cards.</td></tr>
           <tr><td>Primary text</td><td><code>#e4e4e4</code></td><td>Module values, card titles, transport glyphs.</td></tr>
           <tr><td>Secondary / dim</td><td><code>#949494</code> / <code>#666666</code></td><td>Metadata, disabled rows, zero counts, off states.</td></tr>
-          <tr><td>Focused workspace</td><td><code>#2e323d</code> on <code>#e8eaf0</code></td><td>The focused workspace cell.</td></tr>
-          <tr><td>Active elsewhere</td><td><code>#1c1e24</code> on <code>#a6acba</code></td><td>The active workspace on an unfocused monitor.</td></tr>
-          <tr><td>Inactive workspace</td><td><code>#606573</code></td><td>Workspace numbers with no focus or activity.</td></tr>
+          <tr><td>Focused workspace</td><td><code>#323232</code> on <code>#f0f0f0</code></td><td>The focused workspace cell.</td></tr>
+          <tr><td>Active elsewhere</td><td><code>#202020</code> on <code>#a8a8a8</code></td><td>The active workspace on an unfocused monitor.</td></tr>
+          <tr><td>Inactive workspace</td><td><code>#666666</code></td><td>Workspace numbers with no focus or activity.</td></tr>
           <tr><td>Active / success</td><td><code>#7da680</code></td><td>Sage dot, charging battery, active account.</td></tr>
           <tr><td>Warning</td><td><code>#cca86e</code></td><td>Nix 7–13 days, AI at or above 75%.</td></tr>
           <tr><td>Danger</td><td><code>#d88484</code></td><td>CPU at or above 92%, battery at or below 10%, critical rows.</td></tr>
@@ -260,10 +254,15 @@
           <tr><td><code>-position</code></td><td><code>bottom</code></td><td>Screen edge: <code>bottom</code> or <code>top</code>. An explicit flag wins for the session and is not written back to <code>layout.json</code>.</td></tr>
           <tr><td><code>-margin</code></td><td><code>0</code></td><td>Gap in logical pixels between OBAR and its screen edge, for coexisting with another reserved strip.</td></tr>
           <tr><td><code>-tray-show-passive</code></td><td><code>false</code></td><td>Show tray items whose <code>StatusNotifierItem</code> status is <code>Passive</code>.</td></tr>
-          <tr><td><code>-github</code></td><td><code>true</code></td><td>Enable the read-only GitHub module when authenticated <code>gh</code> is available. <code>-github=false</code> disables it.</td></tr>
+          <tr><td><code>-github</code></td><td><code>true</code></td><td>Enable the GitHub module when authenticated <code>gh</code> is available. Notifications can mark threads read on GitHub; the Activity checkmark clears the visible feed locally. <code>-github=false</code> disables it.</td></tr>
           <tr><td><code>-wallpaper-dir</code></td><td><em>XDG list</em></td><td>Directory to scan for wallpapers. Repeatable; replaces the default XDG directory search list.</td></tr>
         </tbody>
       </table>
+    </div>
+
+    <div class="note">
+      <span class="note-label">Flag set</span>
+      <p>These six flags are the complete current set. There is no <code>-layout</code>, <code>--reload</code>, or <code>--quit</code> flag. The layout editor opens from <code>obar --menu layout</code> or a right-click on empty bar space; manual JSON edits take effect on the next start.</p>
     </div>
 
     <h2 id="ipc">Runtime IPC commands</h2>
@@ -304,6 +303,11 @@ obar --menu wallpaper</code></pre>
     </div>
 
     <div class="note">
+      <span class="note-label">No reload command</span>
+      <p>There is no <code>--reload</code> or <code>--quit</code> IPC command in the current build. Restart OBAR to reload a hand-edited <code>layout.json</code>; the layout editor writes and applies changes immediately.</p>
+    </div>
+
+    <div class="note">
       <span class="note-label">Reset the layout</span>
       <p>Deleting <code>layout.json</code>, or removing its <code>modules</code> key, restores the default arrangement. The bar rebuilds defaults in memory and writes them on the next settled change.</p>
     </div>
@@ -340,9 +344,8 @@ obar --menu wallpaper</code></pre>
 
 <footer class="site-footer">
   <div class="footer-inner">
-    <span>OBAR · MIT · Copyright (c) 2026 vyrx-dev</span>
-    <span class="footer-note"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>Built as plain HTML, CSS, and a little vanilla JS.</span>
-    <span><a href="https://github.com/vyrx-dev/obar">Source</a> · <a href="contributing.html">Contributing</a> · <a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">License</a></span>
+    <span>Built by <a href="https://heyamit.dev">Amit</a></span>
+    <span><a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">MIT License</a></span>
   </div>
 </footer>
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Troubleshooting — OBAR</title>
+<title>Troubleshooting · OBAR</title>
 <meta name="description" content="Practical fixes for OBAR: missing fonts and icons, absent workspaces, notification daemon conflicts, blur halos, charge-limit permissions, GitHub and AI module issues, tray icons, and resetting the layout.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
@@ -14,17 +14,7 @@
 
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="index.html" aria-label="OBAR wiki home">
-      <svg class="brand-mark" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>
-      <span class="brand-name">obar</span>
-      <span class="brand-tag">wiki</span>
-    </a>
-    <nav class="topnav" aria-label="Primary">
-      <a href="index.html">Overview</a>
-      <a href="modules.html">Modules</a>
-      <a href="installation.html">Install</a>
-      <a class="gh" href="https://github.com/vyrx-dev/obar">GitHub <svg class="i" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
-    </nav>
+    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
     <div class="topbar-actions">
       <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
         <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
@@ -49,29 +39,26 @@
       <nav class="side-nav" aria-label="Wiki">
         <p class="side-label">Start</p>
         <a href="index.html"><span>Overview</span><span class="num">01</span></a>
-        <a href="installation.html"><span>Installation</span><span class="num">02</span></a>
+        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
+        <a href="installation.html"><span>Installation</span><span class="num">03</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html"><span>Configuration</span><span class="num">03</span></a>
-        <a href="modules.html"><span>Modules</span><span class="num">04</span></a>
-        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">05</span></a>
-        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">06</span></a>
-        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">07</span></a>
+        <a href="configuration.html"><span>Configuration</span><span class="num">04</span></a>
+        <a href="modules.html"><span>Modules</span><span class="num">05</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">06</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
         <p class="side-label">Develop</p>
-        <a href="extending.html"><span>Extending OBAR</span><span class="num">08</span></a>
-        <a href="troubleshooting.html" aria-current="page"><span>Troubleshooting</span><span class="num">09</span></a>
-        <a href="contributing.html"><span>Contributing</span><span class="num">10</span></a>
+        <a href="extending.html"><span>Extending OBAR</span><span class="num">09</span></a>
+        <a href="troubleshooting.html" aria-current="page"><span>Troubleshooting</span><span class="num">10</span></a>
+        <a href="contributing.html"><span>Contributing</span><span class="num">11</span></a>
       </nav>
-      <div class="side-foot">
-        <a href="https://github.com/vyrx-dev/obar">github.com/vyrx-dev/obar</a><br>
-        MIT · Copyright (c) 2026 vyrx-dev
-      </div>
     </div>
   </aside>
   <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
 
   <main class="content" id="main">
     <header class="page-head">
-      <p class="eyebrow">09 · troubleshooting</p>
+      <p class="eyebrow">10 · troubleshooting</p>
       <h1>Troubleshooting</h1>
       <p class="lead">OBAR is designed to keep running when an optional service is missing. Most problems are therefore quiet: a module is hidden, a placeholder is drawn, or one line is logged. These are the checks that usually find the cause.</p>
       <div class="page-meta">
@@ -86,7 +73,7 @@
     </div>
 
     <h2 id="fonts">Boxes instead of glyphs, or text looks wrong</h2>
-    <p>Body text is Inter; module glyphs come from CaskaydiaCove Nerd Font. A missing font does not crash the bar — a missing Nerd Font codepoint falls back to the text label or a blank — but it looks broken.</p>
+    <p>Body text is Inter; module glyphs come from CaskaydiaCove Nerd Font. A missing font does not crash the bar: a missing Nerd Font codepoint falls back to the text label or a blank, but it looks broken.</p>
 
     <div class="code">
       <div class="code-head"><span>bash · font checks</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
@@ -150,7 +137,7 @@ grep -n "layer-rule\|namespace\|blur\|xray" ~/.config/niri/config.kdl</code></pr
     <p>There are two different controls, and they look different on purpose.</p>
 
     <h3>Only 80% and 100%</h3>
-    <p>That is the UPower path. <code>EnableChargeThreshold(bool)</code> is an on/off switch; the hardware owns the cap. OBAR shows the configured limit (or 80%) and 100%. To get the three presets — 60% max lifespan, 80% balanced, 100% full charge — your user needs write access to the sysfs attribute:</p>
+    <p>That is the UPower path. <code>EnableChargeThreshold(bool)</code> is an on/off switch; the hardware owns the cap. OBAR shows the configured limit (or 80%) and 100%. To get the three presets (60% max lifespan, 80% balanced, 100% full charge), your user needs write access to the sysfs attribute:</p>
 
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
@@ -168,7 +155,7 @@ test -w /sys/class/power_supply/BAT0/charge_control_end_threshold &amp;&amp; ech
     <p>If <code>upower --version</code> is below 1.90.5, the method is unavailable; the sysfs rule is the path. If the row is read-only even with the file present, the attribute is not writable by your user yet. See <a href="battery-power.html#degradation">Graceful degradation</a> for the full table.</p>
 
     <h2 id="github">GitHub module is empty or rate-limited</h2>
-    <p>The module appears only when <code>gh</code> is installed, authenticated, and able to read notifications. It is hidden — not shown as zero — when the CLI is missing or <code>gh auth status</code> fails.</p>
+    <p>The module appears only when <code>gh</code> is installed, authenticated, and able to read notifications. It is hidden, not shown as zero, when the CLI is missing or <code>gh auth status</code> fails.</p>
 
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
@@ -269,9 +256,8 @@ fc-match "CaskaydiaCove Nerd Font"</code></pre>
 
 <footer class="site-footer">
   <div class="footer-inner">
-    <span>OBAR · MIT · Copyright (c) 2026 vyrx-dev</span>
-    <span class="footer-note"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>Built as plain HTML, CSS, and a little vanilla JS.</span>
-    <span><a href="https://github.com/vyrx-dev/obar">Source</a> · <a href="contributing.html">Contributing</a> · <a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">License</a></span>
+    <span>Built by <a href="https://heyamit.dev">Amit</a></span>
+    <span><a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">MIT License</a></span>
   </div>
 </footer>
 

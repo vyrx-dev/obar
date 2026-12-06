@@ -59,6 +59,7 @@ class Page(HTMLParser):
         self.uses: list[tuple[str, int]] = []
         self.aria_refs: list[tuple[str, str, int]] = []
         self.stack: list[tuple[str, int]] = []
+        self.anchor_depth = 0
         self.tags: list[str] = []
         self.title = False
         self.h1 = 0
@@ -72,6 +73,13 @@ class Page(HTMLParser):
         self.tags.append(tag)
         self.line = self.getpos()[0]
         values = {key.lower(): value for key, value in attrs}
+
+        if tag == "a":
+            if self.anchor_depth:
+                fail(
+                    f"{self.path.name}:{self.line}: nested <a> inside another <a>"
+                )
+            self.anchor_depth += 1
 
         if tag == "html":
             self.lang = values.get("lang") or ""
@@ -116,11 +124,15 @@ class Page(HTMLParser):
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.handle_starttag(tag, attrs)
+        if tag == "a" and self.anchor_depth > 0:
+            self.anchor_depth -= 1
         if self.stack and self.stack[-1][0] == tag:
             self.stack.pop()
 
     def handle_endtag(self, tag: str) -> None:
         line = self.getpos()[0]
+        if tag == "a" and self.anchor_depth > 0:
+            self.anchor_depth -= 1
         if tag in VOID:
             return
         if not self.stack:
@@ -172,6 +184,8 @@ def parse_pages() -> dict[str, Page]:
         if page.stack:
             unclosed = ", ".join(f"<{name}> at line {line}" for name, line in page.stack)
             fail(f"{path.name}: unclosed tags: {unclosed}")
+        if page.anchor_depth:
+            fail(f"{path.name}: unclosed <a> elements")
 
         seen: set[str] = set()
         for element_id in page.ids:
@@ -294,7 +308,7 @@ def check_js() -> None:
     if not node:
         warn("node not found; skipped JavaScript syntax check")
         return
-    for name in ("site.js", "showcase.js"):
+    for name in ("site.js",):
         path = ROOT / "assets" / name
         if not path.exists():
             fail(f"assets/{name} is missing")
@@ -311,6 +325,7 @@ def check_js() -> None:
 def check_required_files() -> None:
     required = [
         "index.html",
+        "demo.html",
         "installation.html",
         "configuration.html",
         "modules.html",
@@ -323,7 +338,6 @@ def check_required_files() -> None:
         "README.md",
         "assets/style.css",
         "assets/site.js",
-        "assets/showcase.js",
         "assets/icons.svg",
         "assets/screenshots/README.md",
     ]

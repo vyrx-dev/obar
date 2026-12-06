@@ -45,7 +45,7 @@ OBAR is a lightweight, native Go Wayland status bar (`wl_shm` ARGB8888 + FreeTyp
 
 ## Core Invariants
 
-- **No config DSL or theme file**: Only `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` exists (`modules` plus `settings.{barPosition,trayMode,surfaceOpacity,mediaCompact,mediaPlayer,textModules}`). Machine-specific overrides use CLI flags; visual tokens belong in `internal/theme/theme.go`.
+- **No config DSL or theme file**: Only `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` exists (`modules` plus `settings.{barPosition,trayMode,surfaceOpacity,mediaCompact,mediaPlayer,textModules,notifyPosition,osdPosition,borderRadius}`). Machine-specific overrides use CLI flags; visual tokens belong in `internal/theme/theme.go`.
 - **Theme is the single source of truth**: Never hardcode colors, radii, paddings, or durations in renderers or cards.
 - **Wayland thread safety**: Every `go-wayland` request and proxy lookup must hold `Client.WlLock()`; `ReadMsg()` stays outside the lock. FreeType calls serialize on `ftMu`.
 - **Event-driven idle contract**: Use D-Bus signals, inotify, `poll(2)`, or compositor events. Never add per-module polling loops or idle timers. Closed cards, hidden OSDs, and empty notification strips must hold zero timers and zero buffers. Unchanged snapshots must skip repaints.
@@ -66,6 +66,7 @@ Load the matching focused skill before making changes in that area:
 | Changing `internal/wl`, `internal/render`, `wl_shm`, blur regions (`ext_background_effect_v1`), OSD, or notification strips | `agents/skills/wayland-rendering-blur/SKILL.md` |
 | Visual styling, `internal/theme` tokens, `internal/menu` cards, workspace/OSD/toast visual states | `agents/skills/ui-cards-theme/SKILL.md` |
 | Writing tests, running `scripts/measure-idle.sh`, or doing live Wayland visual verification | `agents/skills/testing-and-performance/SKILL.md` |
+| Editing the documentation site, typography/spacing, mobile navigation, sponsorship UI, or `website/tools/check.py` | `agents/skills/website-and-docs/SKILL.md` |
 
 ## Verification Gates
 

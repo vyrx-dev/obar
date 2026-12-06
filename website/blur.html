@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Blur &amp; transparency — OBAR</title>
+<title>Blur &amp; transparency · OBAR</title>
 <meta name="description" content="How OBAR's 0.85 translucent mode, frosted-glass inner panels, and ext_background_effect_v1 per-shape blur regions work. Verified Niri and Hyprland layer rules.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
@@ -14,17 +14,7 @@
 
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="index.html" aria-label="OBAR wiki home">
-      <svg class="brand-mark" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>
-      <span class="brand-name">obar</span>
-      <span class="brand-tag">wiki</span>
-    </a>
-    <nav class="topnav" aria-label="Primary">
-      <a href="index.html">Overview</a>
-      <a href="modules.html">Modules</a>
-      <a href="installation.html">Install</a>
-      <a class="gh" href="https://github.com/vyrx-dev/obar">GitHub <svg class="i" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
-    </nav>
+    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
     <div class="topbar-actions">
       <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
         <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
@@ -49,29 +39,26 @@
       <nav class="side-nav" aria-label="Wiki">
         <p class="side-label">Start</p>
         <a href="index.html"><span>Overview</span><span class="num">01</span></a>
-        <a href="installation.html"><span>Installation</span><span class="num">02</span></a>
+        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
+        <a href="installation.html"><span>Installation</span><span class="num">03</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html"><span>Configuration</span><span class="num">03</span></a>
-        <a href="modules.html"><span>Modules</span><span class="num">04</span></a>
-        <a href="blur.html" aria-current="page"><span>Blur &amp; transparency</span><span class="num">05</span></a>
-        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">06</span></a>
-        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">07</span></a>
+        <a href="configuration.html"><span>Configuration</span><span class="num">04</span></a>
+        <a href="modules.html"><span>Modules</span><span class="num">05</span></a>
+        <a href="blur.html" aria-current="page"><span>Blur &amp; transparency</span><span class="num">06</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
         <p class="side-label">Develop</p>
-        <a href="extending.html"><span>Extending OBAR</span><span class="num">08</span></a>
-        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">09</span></a>
-        <a href="contributing.html"><span>Contributing</span><span class="num">10</span></a>
+        <a href="extending.html"><span>Extending OBAR</span><span class="num">09</span></a>
+        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">10</span></a>
+        <a href="contributing.html"><span>Contributing</span><span class="num">11</span></a>
       </nav>
-      <div class="side-foot">
-        <a href="https://github.com/vyrx-dev/obar">github.com/vyrx-dev/obar</a><br>
-        MIT · Copyright (c) 2026 vyrx-dev
-      </div>
     </div>
   </aside>
   <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
 
   <main class="content" id="main">
     <header class="page-head">
-      <p class="eyebrow">05 · transparency</p>
+      <p class="eyebrow">06 · transparency</p>
       <h1>Blur &amp; transparency</h1>
       <p class="lead">OBAR is opaque by default. Toggling translucent mode drops the base surface to 0.85 and advertises blur regions that match the exact shapes of the bar, cards, OSD and toasts. The compositor decides whether to honour them. The bar itself never pays for a blur it cannot see.</p>
       <div class="page-meta">
@@ -96,7 +83,7 @@
     <p>The alpha applies only to the base fill of the bar, menu cards, the OSD capsule, and notification toasts. Text, icons, borders, dividers and inner panels remain fully opaque. That distinction matters: fading the whole surface would make the clock harder to read and the 1 px hairlines disappear. OBAR lowers the plane, not the ink.</p>
 
     <h3>Frosted-glass inner boxes</h3>
-    <p>Inside cards, the raised boxes in the volume, AI, Wi-Fi and Bluetooth views use a single translucent white wash — <code>rgba(255,255,255,0.043)</code> — over the card fill. It is painted once, not stacked from several translucent layers. Over the opaque <code>#141414</code> card it reads as a quiet step up to roughly <code>#1e1e1e</code>; with blur enabled behind the card, the wash lets the wallpaper show through without double-blending its edges.</p>
+    <p>Inside cards, the raised boxes in the volume, AI, Wi-Fi and Bluetooth views use a single translucent white wash, <code>rgba(255,255,255,0.043)</code>, over the card fill. It is painted once, not stacked from several translucent layers. Over the opaque <code>#141414</code> card it reads as a quiet step up to roughly <code>#1e1e1e</code>; with blur enabled behind the card, the wash lets the wallpaper show through without double-blending its edges.</p>
 
     <h2 id="regions">Per-shape blur regions</h2>
     <p>OBAR binds <code>ext_background_effect_v1</code> when the compositor advertises it. When translucent mode is active it submits a region made of rounded rectangles computed from the same geometry the renderer paints:</p>
@@ -124,7 +111,7 @@
       <p>With translucency off, the bar sends an empty blur region. A compositor that honours the protocol has nothing to blur, so idle blur cost is zero and there is no corner halo. Compositors without layer blur simply keep the crisp <code>1.0</code> surface.</p>
     </div>
 
-    <h2 id="namespaces">The four namespaces — and the two you must not blur</h2>
+    <h2 id="namespaces">The four namespaces, and the two you must not blur</h2>
     <p>Layer namespaces are the contract between the client and the compositor's rules. Blur only these four:</p>
 
     <div class="table-wrap">
@@ -193,7 +180,7 @@ layerrule = ignorealpha 0.1, ^obar-notify$</code></pre>
     </div>
 
     <h2 id="opacity-warning">Do not set compositor opacity</h2>
-    <p>A rule that fades the whole layer — for example <code>opacity 0.85</code> on <code>obar</code> — fades the text, icons, borders and frosted panels along with the background. It also ignores OBAR's per-shape regions and can reintroduce the corner halo the empty-region handling exists to avoid. Use <code>settings.surfaceOpacity</code> or the double-click gesture for the surface, and let the compositor blur the background behind it.</p>
+    <p>A rule that fades the whole layer, for example <code>opacity 0.85</code> on <code>obar</code>, fades the text, icons, borders and frosted panels along with the background. It also ignores OBAR's per-shape regions and can reintroduce the corner halo the empty-region handling exists to avoid. Use <code>settings.surfaceOpacity</code> or the double-click gesture for the surface, and let the compositor blur the background behind it.</p>
 
     <div class="note warn">
       <span class="note-label">Seeing a halo or a blurry menu?</span>
@@ -248,9 +235,8 @@ layerrule = ignorealpha 0.1, ^obar-notify$</code></pre>
 
 <footer class="site-footer">
   <div class="footer-inner">
-    <span>OBAR · MIT · Copyright (c) 2026 vyrx-dev</span>
-    <span class="footer-note"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>Built as plain HTML, CSS, and a little vanilla JS.</span>
-    <span><a href="https://github.com/vyrx-dev/obar">Source</a> · <a href="contributing.html">Contributing</a> · <a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">License</a></span>
+    <span>Built by <a href="https://heyamit.dev">Amit</a></span>
+    <span><a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">MIT License</a></span>
   </div>
 </footer>
 
