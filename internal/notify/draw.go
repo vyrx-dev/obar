@@ -57,6 +57,7 @@ func toastBlurRects(state *StripState, now time.Time, scale, width, height int32
 		scale = 1
 	}
 	rects := make([]wl.InputRect, 0, len(state.Toasts))
+	radius := theme.NotifyCornerRadius * scale
 	for _, toast := range state.Toasts {
 		x0 := toast.X*scale + toastSlideOffset(state, toast, scale, now)
 		y0 := toast.Y * scale
@@ -76,12 +77,13 @@ func toastBlurRects(state *StripState, now time.Time, scale, width, height int32
 		if x1 <= x0 || y1 <= y0 {
 			continue
 		}
-		rects = append(rects, wl.InputRect{X: x0, Y: y0, Width: x1 - x0, Height: y1 - y0})
+		rects = append(rects, wl.RoundedBlurRects(x0, y0, x1-x0, y1-y0,
+			radius, radius, radius, radius)...)
 	}
 	return rects
 }
 
-// drawToast paints one square toast and reports whether it is mid-motion.
+// drawToast paints one rounded toast and reports whether it is mid-motion.
 // Every child uses the toast's own y (plus the animation offset), not the strip
 // origin, so stacked toasts never overprint at the top.
 func drawToast(canvas *render.Canvas, faces *render.FaceSet, scale int32, toast ToastLayout, state *StripState, now time.Time) bool {
@@ -96,20 +98,18 @@ func drawToast(canvas *render.Canvas, faces *render.FaceSet, scale int32, toast 
 	if state.HoveredID == toast.ID {
 		base = theme.MenuHoverBackground
 	}
-	canvas.FillRect(x, y, width, height, theme.WithSurfaceOpacity(base))
-
-	// A square 1 px border on all four edges, matching the bar and cards.
-	border := theme.MenuDivider
-	canvas.FillRect(x, y, width, scale, border)
-	canvas.FillRect(x, y+height-scale, width, scale, border)
-	canvas.FillRect(x, y, scale, height, border)
-	canvas.FillRect(x+width-scale, y, scale, height, border)
+	radius := theme.NotifyCornerRadius * scale
+	canvas.FillRoundRect(x, y, width, height, radius, theme.WithSurfaceOpacity(base))
+	canvas.StrokeRoundRectCorners(x, y, width, height, radius, radius, radius, radius,
+		scale, theme.MenuDivider)
 
 	if toast.Urgency == UrgencyCritical {
-		// Straight full-height accent inside the left border.
+		// The accent is clipped to the rounded toast so it never pokes outside
+		// the left corners.
 		accent := toast.Accent
-		canvas.FillRect(x+accent.X*scale, y+accent.Y*scale,
-			accent.W*scale, accent.H*scale, theme.NotifyUrgencyCritical)
+		canvas.FillRoundRectSegment(x, y, width, height, radius, radius, radius, radius,
+			x+accent.X*scale, y+accent.Y*scale, accent.W*scale, accent.H*scale,
+			theme.NotifyUrgencyCritical)
 	}
 
 	imageIndent := int32(0)
@@ -142,7 +142,8 @@ func drawToast(canvas *render.Canvas, faces *render.FaceSet, scale int32, toast 
 		actionWidth := action.W * scale
 		actionHeight := action.H * scale
 		if state.HoveredID == toast.ID && state.HoveredAction == action.Key {
-			canvas.FillRect(actionX, actionY, actionWidth, actionHeight, theme.MenuSelectedBackground)
+			canvas.FillRoundRect(actionX, actionY, actionWidth, actionHeight,
+				4*scale, theme.MenuSelectedBackground)
 		}
 		if faces == nil || faces.Bold == nil {
 			continue

@@ -106,8 +106,8 @@ func TestCapsuleGeometry(t *testing.T) {
 		t.Fatalf("track = %dx%d inset %d, want 184x4 inset 28",
 			theme.OSDTrackWidth, theme.OSDTrackHeight, theme.OSDTrackInset)
 	}
-	if theme.OSDCapsuleRadius != 6 {
-		t.Fatalf("capsule radius = %d, want 6", theme.OSDCapsuleRadius)
+	if theme.OSDCapsuleRadius != 8 {
+		t.Fatalf("capsule radius = %d, want 8", theme.OSDCapsuleRadius)
 	}
 }
 
@@ -166,40 +166,66 @@ func TestDrawCapsuleTrackAndFill(t *testing.T) {
 	if _, _, _, a := pixel(buffer, theme.OSDWidth, 0, 0); a != 0 {
 		t.Fatalf("capsule corner alpha = %d, want 0", a)
 	}
-	// A 6 px radius leaves the top edge straight by x=15. A full-pill radius
+	// An 8 px radius leaves the top edge straight by x=15. A full-pill radius
 	// (24) would still be transparent there, so this pins the minimal corner.
 	if _, _, _, a := pixel(buffer, theme.OSDWidth, 15, 1); a != 0xff {
 		t.Fatalf("capsule top edge alpha at 15,1 = %d, want 0xff", a)
 	}
-	if b, g, r, a := pixel(buffer, theme.OSDWidth, 1, 24); b != 0 || g != 0 || r != 0 || a != 0xff {
-		t.Fatalf("capsule body = %02x%02x%02x%02x, want opaque black 000000ff", b, g, r, a)
+	if b, g, r, a := pixel(buffer, theme.OSDWidth, 2, 24); b != theme.OSDCapsuleBackground.B || g != theme.OSDCapsuleBackground.G || r != theme.OSDCapsuleBackground.R || a != 0xff {
+		t.Fatalf("capsule body = %02x%02x%02x%02x, want the capsule background %02x%02x%02x%02x", b, g, r, a, theme.OSDCapsuleBackground.B, theme.OSDCapsuleBackground.G, theme.OSDCapsuleBackground.R, theme.OSDCapsuleBackground.A)
 	}
-	if b, g, r, a := pixel(buffer, theme.OSDWidth, 150, 23); b != 0x33 || g != 0x33 || r != 0x33 || a != 0xff {
-		t.Fatalf("track = %02x%02x%02x%02x, want 333333ff", b, g, r, a)
+	if b, g, r, a := pixel(buffer, theme.OSDWidth, 150, 23); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R || a != 0xff {
+		t.Fatalf("track = %02x%02x%02x%02x, want the track background", b, g, r, a)
 	}
 	// The track is vertically centred in the 48 px capsule: y=22..25.
-	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 150, 22); b != 0x33 || g != 0x33 || r != 0x33 {
-		t.Fatalf("track top row = %02x%02x%02x, want 333333", b, g, r)
+	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 150, 22); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
+		t.Fatalf("track top row = %02x%02x%02x, want the track background", b, g, r)
 	}
-	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 150, 25); b != 0x33 || g != 0x33 || r != 0x33 {
-		t.Fatalf("track bottom row = %02x%02x%02x, want 333333", b, g, r)
+	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 150, 25); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
+		t.Fatalf("track bottom row = %02x%02x%02x, want the track background", b, g, r)
 	}
 	if _, _, _, a := pixel(buffer, theme.OSDWidth, 150, 21); a != 0xff {
 		t.Fatalf("pixel above track alpha = %d, want capsule 0xff", a)
 	}
 
 	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 50, false)
-	if b, g, r, a := pixel(buffer, theme.OSDWidth, 119, 23); b != 0xd0 || g != 0xd0 || r != 0xd0 || a != 0xff {
-		t.Fatalf("fill right edge = %02x%02x%02x%02x, want d0d0d0ff", b, g, r, a)
+	if b, g, r, a := pixel(buffer, theme.OSDWidth, 119, 23); b != theme.OSDForeground.B || g != theme.OSDForeground.G || r != theme.OSDForeground.R || a != 0xff {
+		t.Fatalf("fill right edge = %02x%02x%02x%02x, want the OSD foreground", b, g, r, a)
 	}
-	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 120, 23); b != 0x33 || g != 0x33 || r != 0x33 {
-		t.Fatalf("pixel past 50%% fill = %02x%02x%02x, want 333333", b, g, r)
+	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 120, 23); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
+		t.Fatalf("pixel past 50%% fill = %02x%02x%02x, want the track background", b, g, r)
 	}
 
 	// A redraw at level 0 must clear the previous wider fill.
 	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 0, false)
-	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 119, 23); b != 0x33 || g != 0x33 || r != 0x33 {
+	if b, g, r, _ := pixel(buffer, theme.OSDWidth, 119, 23); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
 		t.Fatalf("stale fill at level 0 = %02x%02x%02x", b, g, r)
+	}
+}
+
+func TestCapsuleHairlineMatchesTheCardBorderLanguage(t *testing.T) {
+	buffer := make([]byte, theme.OSDWidth*theme.OSDHeight*4)
+	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 50, false)
+
+	if b, g, r, a := pixel(buffer, theme.OSDWidth, theme.OSDWidth/2, 0); b != theme.MenuDivider.B || g != theme.MenuDivider.G || r != theme.MenuDivider.R || a != 0xff {
+		t.Fatalf("capsule top hairline = %02x%02x%02x%02x, want the card divider", b, g, r, a)
+	}
+	if _, _, _, a := pixel(buffer, theme.OSDWidth, 0, 0); a != 0 {
+		t.Fatalf("capsule corner alpha = %d, want the rounded corner cut away", a)
+	}
+	if _, _, _, a := pixel(buffer, theme.OSDWidth, theme.OSDCapsuleRadius, theme.OSDCapsuleRadius); a != 0xff {
+		t.Fatalf("inside the capsule alpha = %d, want opaque", a)
+	}
+
+	// The rounded blur uses the same 8 px radius: no rectangle may reach the
+	// corner while the straight edge stays inside the frost.
+	withSurfaceOpacity(t, theme.SurfaceOpacityDimmed)
+	rects := BlurRects()
+	if coversRect(rects, 0, 0) {
+		t.Fatalf("rects = %+v, want the rounded corner excluded", rects)
+	}
+	if !coversRect(rects, theme.OSDCapsuleRadius, 0) {
+		t.Fatalf("rects = %+v, want the straight top edge covered", rects)
 	}
 }
 
@@ -207,11 +233,11 @@ func TestDrawMutedFill(t *testing.T) {
 	buffer := make([]byte, theme.OSDWidth*theme.OSDHeight*4)
 	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 100, true)
 	_, _, r, _ := pixel(buffer, theme.OSDWidth, 150, 23)
-	if r >= 0xd0 {
-		t.Fatalf("muted fill red = %d, want dimmer than #d0", r)
+	if r >= theme.OSDForeground.R {
+		t.Fatalf("muted fill red = %d, want dimmer than the foreground", r)
 	}
-	if r <= 0x33 {
-		t.Fatalf("muted fill red = %d, want brighter than the #33 track", r)
+	if r <= theme.OSDTrackBackground.R {
+		t.Fatalf("muted fill red = %d, want brighter than the track", r)
 	}
 }
 
@@ -227,8 +253,8 @@ func TestDrawScalesBuffer(t *testing.T) {
 	if _, _, _, a := pixel(buffer, width, 30, 2); a != 0xff {
 		t.Fatalf("2x capsule top edge alpha at 30,2 = %d, want 0xff", a)
 	}
-	if b, g, r, a := pixel(buffer, width, 300, 48); b != 0xd0 || g != 0xd0 || r != 0xd0 || a != 0xff {
-		t.Fatalf("2x fill = %02x%02x%02x%02x, want d0d0d0ff", b, g, r, a)
+	if b, g, r, a := pixel(buffer, width, 300, 48); b != theme.OSDForeground.B || g != theme.OSDForeground.G || r != theme.OSDForeground.R || a != 0xff {
+		t.Fatalf("2x fill = %02x%02x%02x%02x, want the OSD foreground", b, g, r, a)
 	}
 }
 

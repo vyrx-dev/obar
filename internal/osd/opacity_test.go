@@ -54,6 +54,14 @@ func TestDimmedCapsuleNeverExceedsItsAlpha(t *testing.T) {
 			continue
 		}
 		for x := int32(0); x < width; x++ {
+			// The 1 px hairline border is content, not base: it stays opaque
+			// and is checked separately below. The rounded corner band mixes
+			// that hairline over the base, so it is skipped too.
+			r := theme.OSDCapsuleRadius
+			inCorner := (x < r || x >= width-r) && (y < r || y >= height-r)
+			if x == 0 || y == 0 || x == width-1 || y == height-1 || inCorner {
+				continue
+			}
 			if _, _, _, alpha := pixel(pixels, width, x, y); alpha != 0 && alpha > theme.SurfaceOpacityDimmed {
 				t.Fatalf("capsule background at (%d, %d) alpha = %d, want at most %d",
 					x, y, alpha, theme.SurfaceOpacityDimmed)
@@ -61,11 +69,11 @@ func TestDimmedCapsuleNeverExceedsItsAlpha(t *testing.T) {
 		}
 	}
 
-	if _, _, _, alpha := pixel(pixels, width, 4, 0); alpha != 0 && alpha > theme.SurfaceOpacityDimmed {
-		t.Fatalf("top-left corner alpha = %d, want at most %d", alpha, theme.SurfaceOpacityDimmed)
+	if _, _, _, alpha := pixel(pixels, width, width/2, 0); alpha != 0xff {
+		t.Fatalf("capsule top border alpha = %d, want the opaque hairline", alpha)
 	}
-	if _, _, _, alpha := pixel(pixels, width, width-5, 0); alpha != 0 && alpha > theme.SurfaceOpacityDimmed {
-		t.Fatalf("top-right corner alpha = %d, want at most %d", alpha, theme.SurfaceOpacityDimmed)
+	if _, _, _, alpha := pixel(pixels, width, 0, height/2); alpha != 0xff {
+		t.Fatalf("capsule left border alpha = %d, want the opaque hairline", alpha)
 	}
 }
 

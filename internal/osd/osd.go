@@ -78,8 +78,13 @@ func Draw(pixels []byte, width, height, stride, scale int32, level int, muted bo
 	capsuleHeight := theme.OSDHeight * scale
 	x := (width - capsuleWidth) / 2
 	y := (height - capsuleHeight) / 2
-	canvas.FillRoundRect(x, y, capsuleWidth, capsuleHeight, theme.OSDCapsuleRadius*scale,
+	radius := theme.OSDCapsuleRadius * scale
+	canvas.FillRoundRect(x, y, capsuleWidth, capsuleHeight, radius,
 		theme.WithSurfaceOpacity(theme.OSDCapsuleBackground))
+	// A 1 px hairline frames the floating capsule against a dark wallpaper and
+	// matches the bar and card border language.
+	canvas.StrokeRoundRectCorners(x, y, capsuleWidth, capsuleHeight,
+		radius, radius, radius, radius, scale, theme.MenuDivider)
 
 	trackWidth := theme.OSDTrackWidth * scale
 	trackHeight := theme.OSDTrackHeight * scale

@@ -318,7 +318,7 @@ func TestProgressIsEasedAndBounded(t *testing.T) {
 	}
 }
 
-func TestDrawPaintsSquareToastAndHover(t *testing.T) {
+func TestDrawPaintsRoundedToastAndHover(t *testing.T) {
 	toast := sampleToast(1, "title")
 	toast.Urgency = UrgencyCritical
 	layout := layoutToast(nil, 1, toast)
@@ -341,8 +341,8 @@ func TestDrawPaintsSquareToastAndHover(t *testing.T) {
 	if got := pixel(int(layout.X+30), int(30)); got.R != theme.BarBackground.R || got.A != 0xff {
 		t.Fatalf("base = %+v", got)
 	}
-	if got := pixel(int(layout.X), 0); got != theme.MenuDivider {
-		t.Fatalf("square top-left corner = %+v", got)
+	if got := pixel(int(layout.X), 0); got.A != 0 {
+		t.Fatalf("rounded top-left corner = %+v, want it cut away", got)
 	}
 	if got := pixel(int(layout.X+1), 20); got != theme.NotifyUrgencyCritical {
 		t.Fatalf("critical accent = %+v", got)
@@ -397,7 +397,7 @@ func TestAccentRectSpansFullToastHeight(t *testing.T) {
 	}
 }
 
-func TestCriticalAccentPixelsReachTopAndBottom(t *testing.T) {
+func TestCriticalAccentIsClippedToTheRoundedToast(t *testing.T) {
 	for _, scale := range []int32{1, 2} {
 		toast := Toast{ID: 1, Summary: "critical", Urgency: UrgencyCritical, Created: time.Unix(0, 0)}
 		layout := layoutToast(nil, scale, toast)
@@ -413,14 +413,26 @@ func TestCriticalAccentPixelsReachTopAndBottom(t *testing.T) {
 		bottom := int((layout.Y+layout.H)*scale) - 1
 		left := int(layout.X * scale)
 		wantWidth := int(theme.NotifyAccentWidth * scale)
-		for name, row := range map[string]int{"top": top, "bottom": bottom, "mid": int((layout.Y + layout.H/2) * scale)} {
+		radius := int(theme.NotifyCornerRadius * scale)
+		for name, row := range map[string]int{
+			"mid":          int((layout.Y + layout.H/2) * scale),
+			"below-corner": top + radius,
+			"above-corner": bottom - radius,
+		} {
 			got := countColour(pixels, int(stride), left+int(scale), row, left+int(4*scale), theme.NotifyUrgencyCritical)
 			if got != wantWidth {
 				t.Fatalf("scale %d %s accent width = %d, want %d", scale, name, got, wantWidth)
 			}
 		}
-		if got := pixelAtColor(pixels, int(stride), left, top); got != theme.MenuDivider {
-			t.Fatalf("scale %d square corner = %+v", scale, got)
+		// The very top and bottom rows sit inside the rounded corner cut, so the
+		// accent cannot reach them without poking outside the toast.
+		for name, row := range map[string]int{"top": top, "bottom": bottom} {
+			if got := countColour(pixels, int(stride), left, row, left+int(4*scale), theme.NotifyUrgencyCritical); got != 0 {
+				t.Fatalf("scale %d %s row accent width = %d, want the rounded corner to clip it", scale, name, got)
+			}
+		}
+		if got := pixelAtColor(pixels, int(stride), left, top); got.A != 0 {
+			t.Fatalf("scale %d rounded corner = %+v, want it cut away", scale, got)
 		}
 	}
 }

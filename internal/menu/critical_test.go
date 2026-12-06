@@ -26,7 +26,7 @@ func menuInkColor(canvas *render.Canvas, want color.RGBA) bool {
 // TestCriticalRowsUseTheReadableDangerTone pins the shared danger red on the
 // card: error and critical rows draw #d08a8a and never the old #6b3a3a.
 func TestCriticalRowsUseTheReadableDangerTone(t *testing.T) {
-	readable := color.RGBA{R: 0xd0, G: 0x8a, B: 0x8a, A: 0xff}
+	readable := theme.DangerForeground
 	oldDim := color.RGBA{R: 0x6b, G: 0x3a, B: 0x3a, A: 0xff}
 
 	if theme.MenuCriticalForeground != readable {
@@ -69,7 +69,7 @@ func TestCriticalRowsUseTheReadableDangerTone(t *testing.T) {
 // like the Bluetooth card's failed action: the message is the label, and it
 // must still draw the readable danger red rather than the normal foreground.
 func TestCriticalLabelOnlyRowUsesTheDangerTone(t *testing.T) {
-	readable := color.RGBA{R: 0xd0, G: 0x8a, B: 0x8a, A: 0xff}
+	readable := theme.DangerForeground
 	row := meterTestMenu(t, []Item{{
 		Label:          "connection failed",
 		DetailCritical: true,

@@ -44,18 +44,20 @@ func drawSlideTest(m *Menu, width, height int32) *render.Canvas {
 	return canvas
 }
 
+// redAt reads the red channel of one pixel in the canvas's BGRA memory. The
+// card palette separates R from B, so tests must compare the channel they mean.
 func redAt(canvas *render.Canvas, x, y int32) byte {
-	return canvas.Pix[y*canvas.Stride+x*4]
+	return canvas.Pix[y*canvas.Stride+x*4+2]
 }
 
 func alphaAt(canvas *render.Canvas, x, y int32) byte {
 	return canvas.Pix[y*canvas.Stride+x*4+3]
 }
 
-// TestEveryCardIsSquareAndHasNoBarSideBorder pins the junction rule: the outer
-// card has sharp corners and the edge that meets the bar carries no divider
-// line, while the screen-facing edges keep the 1 px border.
-func TestEveryCardIsSquareAndHasNoBarSideBorder(t *testing.T) {
+// TestFreeCornersRoundAndBarSideStaysSquare pins the junction rule: only the
+// free screen-facing corners round, the bar-side edge carries no divider, and
+// the screen-facing edges keep the 1 px hairline.
+func TestFreeCornersRoundAndBarSideStaysSquare(t *testing.T) {
 	for _, position := range []theme.BarPosition{theme.BarBottom, theme.BarTop} {
 		name := "bottom"
 		if position == theme.BarTop {
@@ -67,17 +69,21 @@ func TestEveryCardIsSquareAndHasNoBarSideBorder(t *testing.T) {
 
 			screenEdge := int32(0)
 			barSide := int32(119)
-			screenCornerX, screenCornerY := int32(0), int32(0)
+			freeCornerX, freeCornerY := int32(0), int32(0)
 			barCornerX, barCornerY := int32(0), int32(119)
 			if position == theme.BarTop {
 				screenEdge, barSide = 119, 0
-				screenCornerY, barCornerY = 119, 0
+				freeCornerY, barCornerY = 119, 0
 			}
-			if got := redAt(canvas, screenCornerX, screenCornerY); got != theme.MenuDivider.R {
-				t.Fatalf("screen-facing corner = %#x, want the square divider edge", got)
+			if got := alphaAt(canvas, freeCornerX, freeCornerY); got != 0 {
+				t.Fatalf("free corner alpha = %d, want the rounded corner cut away", got)
 			}
-			if got := alphaAt(canvas, screenCornerX, screenCornerY); got != 0xff {
-				t.Fatalf("screen-facing corner alpha = %d, want opaque", got)
+			inwardY := int32(1)
+			if position == theme.BarTop {
+				inwardY = -1
+			}
+			if got := alphaAt(canvas, freeCornerX+theme.MenuCardRadius, freeCornerY+inwardY*theme.MenuCardRadius); got != 0xff {
+				t.Fatalf("inside the free corner alpha = %d, want opaque", got)
 			}
 			if got := redAt(canvas, 100, screenEdge); got != theme.MenuDivider.R {
 				t.Fatalf("screen-facing edge = %#x, want the divider", got)
@@ -90,6 +96,9 @@ func TestEveryCardIsSquareAndHasNoBarSideBorder(t *testing.T) {
 			}
 			if got := redAt(canvas, barCornerX, barCornerY); got != theme.MenuBackground.R {
 				t.Fatalf("bar-side corner = %#x, want the square card surface", got)
+			}
+			if got := alphaAt(canvas, barCornerX, barCornerY); got != 0xff {
+				t.Fatalf("bar-side corner alpha = %d, want square and opaque", got)
 			}
 		})
 	}
@@ -126,6 +135,22 @@ func TestFlushCardsDropTheScreenEdgeBorder(t *testing.T) {
 			if got := redAt(canvas, 100, 119); got != theme.MenuBackground.R {
 				t.Fatalf("bar-side edge = %#x, want no line", got)
 			}
+			// A flush monitor edge keeps its corner square; a centred card
+			// rounds both free corners.
+			if test.wantLeft {
+				if alpha := alphaAt(canvas, 0, 0); alpha != 0 {
+					t.Fatalf("centred left corner alpha = %d, want the rounded corner cut away", alpha)
+				}
+			} else if alpha := alphaAt(canvas, 0, 0); alpha != 0xff {
+				t.Fatalf("flush left corner alpha = %d, want a square opaque corner", alpha)
+			}
+			if test.wantRgt {
+				if alpha := alphaAt(canvas, 199, 0); alpha != 0 {
+					t.Fatalf("centred right corner alpha = %d, want the rounded corner cut away", alpha)
+				}
+			} else if alpha := alphaAt(canvas, 199, 0); alpha != 0xff {
+				t.Fatalf("flush right corner alpha = %d, want a square opaque corner", alpha)
+			}
 			x, y, width, height := m.inputRectLocked()
 			if x != 0 || y != 0 || width != 200 || height != 120 {
 				t.Fatalf("input rect = (%d, %d, %d, %d), want the card unchanged", x, y, width, height)
@@ -156,7 +181,7 @@ func TestSlideKeepsTheCardOpaqueAndFullSize(t *testing.T) {
 }
 
 // TestPromptCardIsOpaqueAndAttached: the focused prompt is a real card with
-// its own opaque surface, compact height, sharp outer corners and a square,
+// its own opaque surface, compact height, rounded free corners and a square,
 // borderless bar-side edge; its text never sits on the wallpaper.
 func TestPromptCardIsOpaqueAndAttached(t *testing.T) {
 	m := slideTestMenu(t, theme.BarBottom, 200, 300)
@@ -171,16 +196,16 @@ func TestPromptCardIsOpaqueAndAttached(t *testing.T) {
 		t.Fatalf("prompt card top alpha = %d, want opaque", got)
 	}
 	if got := redAt(canvas, 5, promptTop+80); got != theme.MenuPromptBackground.R {
-		t.Fatalf("prompt surface = %#x, want #181818", got)
+		t.Fatalf("prompt surface = %#x, want the prompt background", got)
 	}
 	if got := alphaAt(canvas, 100, promptTop-4); got != 0 {
 		t.Fatalf("pixel above the prompt alpha = %d, want 0", got)
 	}
-	if got := redAt(canvas, 0, promptTop); got != theme.MenuDivider.R {
-		t.Fatalf("screen-facing prompt corner = %#x, want the square divider edge", got)
+	if got := redAt(canvas, 100, promptTop); got != theme.MenuDivider.R {
+		t.Fatalf("screen-facing prompt border = %#x, want the divider", got)
 	}
-	if got := alphaAt(canvas, 0, promptTop); got != 0xff {
-		t.Fatalf("screen-facing prompt corner alpha = %d, want opaque", got)
+	if got := alphaAt(canvas, 0, promptTop); got != 0 {
+		t.Fatalf("screen-facing prompt corner alpha = %d, want the rounded corner cut away", got)
 	}
 	if got := alphaAt(canvas, 0, 299); got != 0xff {
 		t.Fatalf("bar-side prompt corner alpha = %d, want square and opaque", got)

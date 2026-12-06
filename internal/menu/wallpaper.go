@@ -708,7 +708,7 @@ func (m *Menu) drawWallpaper(canvas *render.Canvas, state *wallpaperDraw, card r
 
 	offset := m.wallpaperOffset.Load()
 	border := theme.MenuBorderWidth * scale
-	sideDim := color.RGBA{R: 0x12, G: 0x12, B: 0x12, A: 0x59}
+	sideDim := theme.WallpaperDimOverlay
 	for _, entry := range state.cards {
 		slot := entry.slot
 		width := wallpaperSlotWidth(slot) * scale

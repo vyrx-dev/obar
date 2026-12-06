@@ -181,7 +181,7 @@ func TestSpinRingIsAnAntiAliasedArc(t *testing.T) {
 			if distance := math.Hypot(dx, dy); distance < 5.5 || distance > 9.5 {
 				t.Fatalf("ring pixel (%d,%d) at distance %.2f, outside the stroke", x, y, distance)
 			}
-			if red := upright.Pix[y*upright.Stride+x*4]; red > theme.MenuSecondaryForeground.R {
+			if red := upright.Pix[y*upright.Stride+x*4+2]; red > theme.MenuSecondaryForeground.R {
 				t.Fatalf("ring pixel red = %#x, want at most the foreground red", red)
 			}
 		}

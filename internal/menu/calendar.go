@@ -30,6 +30,8 @@ type calendarState struct {
 // replaced with the rest of the draw state under the menu lock.
 type calendarDraw struct {
 	month time.Time
+	// hover is the chevron under the pointer (-1 none, 0 prev, 1 next).
+	hover int
 }
 
 // OpenCalendar opens the clock calendar on the shared card. month is normalised
@@ -225,15 +227,24 @@ func (m *Menu) drawCalendar(canvas *render.Canvas, state *calendarDraw, card rec
 	chevronAscent, chevronDescent, _ := chevronFace.Metrics()
 	chevronSize := size * scale
 	chevronTop := top + buttonTop*scale
-	drawChevron := func(left int32, glyph rune) {
+	drawChevron := func(index int, left int32, glyph rune) {
 		buttonX := card.x + left*scale
+		hovered := state.hover == index
+		if hovered {
+			canvas.FillRect(buttonX, chevronTop, chevronSize, chevronSize,
+				withContent(theme.MenuHoverBackground))
+		}
+		colour := theme.MenuSecondaryForeground
+		if hovered {
+			colour = theme.MenuHoverForeground
+		}
 		glyphWidth := int32(chevronFace.MeasureString(string(glyph)))
 		baseline := chevronTop + (chevronSize+int32(chevronAscent)-int32(chevronDescent))/2
 		canvas.DrawString(chevronFace, buttonX+(chevronSize-glyphWidth)/2, baseline,
-			string(glyph), withContent(theme.MenuSecondaryForeground))
+			string(glyph), withContent(colour))
 	}
-	drawChevron(prevLeft, '\uf053')
-	drawChevron(nextLeft, '\uf054')
+	drawChevron(0, prevLeft, '\uf053')
+	drawChevron(1, nextLeft, '\uf054')
 
 	// Every titled card closes its 40 px header with this divider. It sits on
 	// the title boundary rather than taking an extra row, so the six day cells
@@ -266,8 +277,8 @@ func (m *Menu) drawCalendar(canvas *render.Canvas, state *calendarDraw, card rec
 		cellX := contentX + int32(column)*cellWidth
 		cellY := gridTop + int32(row)*cellHeight
 		if calendarIsToday(month, day, now) {
-			canvas.FillRect(cellX, cellY, cellWidth, cellHeight,
-				withContent(theme.MenuSelectedBackground))
+			canvas.FillRoundRect(cellX, cellY, cellWidth, cellHeight,
+				theme.MenuPanelRadius*scale, withContent(theme.MenuSelectedBackground))
 		}
 		text := strconv.Itoa(day)
 		textWidth := int32(face.MeasureString(text))

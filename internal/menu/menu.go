@@ -125,7 +125,7 @@ type Item struct {
 	SliderPercent bool
 	Level         int
 	// Progress draws the playback bar: elapsed and total times at the edges and
-	// a square filled track between them. Level is the filled percentage,
+	// a rounded filled track between them. Level is the filled percentage,
 	// Trailing the elapsed text and ProgressTotal the total. Seekable makes the
 	// track a working seek target; a row without a length disables it.
 	Progress      bool
@@ -147,7 +147,7 @@ type Item struct {
 	// replaces the glyph with the shared rotating ring while a read runs.
 	Footer     bool
 	FooterSpin bool
-	// Track draws the media card's header: a square cover image (or a neutral
+	// Track draws the media card's header: a cover image (or a neutral
 	// placeholder), the title (Label), the artist (Detail) and an optional
 	// album, with the text column centred beside the art. CornerID and
 	// CornerIcon add a small top-right button, used to open the player picker.
@@ -171,8 +171,8 @@ type Item struct {
 	NextID        string
 	// MiddleEllipsis keeps both ends of a long label, for device names.
 	MiddleEllipsis bool
-	// Box draws the row inside a 1 px #2a2a2a TUI pane inset 8 px from the
-	// card edges. BoxStart and BoxEnd close the pane's top and bottom border.
+	// Box draws the row inside a 1 px divider-toned pane inset 8 px from the
+	// card edges. BoxStart and BoxEnd open and close the pane's rounded border.
 	Box      bool
 	BoxStart bool
 	BoxEnd   bool
@@ -201,7 +201,7 @@ type Item struct {
 	// hugs the label 6 px after the image's advance.
 	Image *image.NRGBA
 	// Panel is the id of the soft box this row belongs to; adjacent rows with
-	// the same id share one square #202020 surface inset 8 px from the card.
+	// the same id share one panel-toned rounded surface inset 8 px from the card.
 	// StartsPanel marks the first row, whose PanelHeight covers the group.
 	Panel       string
 	StartsPanel bool
@@ -244,7 +244,7 @@ type Item struct {
 	// Delete marks the notification row's 20 px trash hit box in a synthetic
 	// item from itemAtLocked; the card's delete callback removes the row.
 	Delete bool
-	// Split draws two equal square #202020 device boxes side by side, output on
+	// Split draws two equal panel-toned device boxes side by side, output on
 	// the left and input on the right, each with a small label, a device row
 	// with its picker chevron and one level row.
 	Split bool
@@ -294,6 +294,8 @@ type drawState struct {
 	transportHover int32
 	transportPress int32
 	cornerHover    bool
+	headerHover    bool
+	calendarHover  int
 	background     color.RGBA
 	// cardWidth and cardHeight are the settled card size the list was measured
 	// against. The slide draws the card at this size and only its offset along
@@ -463,6 +465,11 @@ type Menu struct {
 	transportID    string
 	transportHover int32
 	cornerHover    bool
+	// headerHover is the header refresh button under the pointer and
+	// calendarHover is the clock card's prev/next box (-1 none, 0 prev, 1 next).
+	// Both are plain snapshot fields painted without a timer.
+	headerHover   bool
+	calendarHover int
 	// splitHover is the side of a Split row (-1, 0 left, 1 right); splitDrag
 	// tracks a slider drag inside one of its two columns.
 	splitHover   int
@@ -602,6 +609,7 @@ func New(
 	}
 	menu.promptProgress.Store(1000)
 	menu.splitHover = -1
+	menu.calendarHover = -1
 	return menu
 }
 
@@ -699,11 +707,13 @@ func (m *Menu) ResetScroll() {
 // stale row from staying brightened or active.
 func (m *Menu) ClearHover() {
 	m.mu.Lock()
-	if m.hover == -1 && !m.actionHover && m.transportHover == -1 && !m.cornerHover {
+	if m.hover == -1 && !m.actionHover && m.transportHover == -1 && !m.cornerHover &&
+		!m.headerHover && m.calendarHover == -1 {
 		m.mu.Unlock()
 		return
 	}
 	m.hover, m.actionHover, m.transportHover, m.cornerHover = -1, false, -1, false
+	m.headerHover, m.calendarHover = false, -1
 	m.publishDrawStateLocked()
 	if m.popup != nil {
 		m.popup.Invalidate()
@@ -1144,6 +1154,8 @@ func (m *Menu) openLocked(header Header, items []Item) error {
 	m.transportID = ""
 	m.transportHover = -1
 	m.cornerHover = false
+	m.headerHover = false
+	m.calendarHover = -1
 	m.splitHover = -1
 	m.splitDrag = false
 
@@ -1647,6 +1659,8 @@ func (m *Menu) Close() {
 	m.transportID = ""
 	m.transportHover = -1
 	m.cornerHover = false
+	m.headerHover = false
+	m.calendarHover = -1
 	if m.prompt != nil && m.popup != nil {
 		m.popup.SetKeyboardInteractivity(wl.KeyboardNone)
 	}
@@ -1765,6 +1779,8 @@ func (m *Menu) hideLocked() {
 	m.transportID = ""
 	m.transportHover = -1
 	m.cornerHover = false
+	m.headerHover = false
+	m.calendarHover = -1
 	m.progress.Store(0)
 }
 
@@ -2105,7 +2121,7 @@ func (m *Menu) publishDrawStateLocked() {
 	}
 	var calendar *calendarDraw
 	if m.calendar != nil {
-		calendar = &calendarDraw{month: m.calendar.month}
+		calendar = &calendarDraw{month: m.calendar.month, hover: m.calendarHover}
 	}
 	layout := m.layoutDrawLocked()
 	var wallpaperPage *wallpaperDraw
@@ -2182,6 +2198,8 @@ func (m *Menu) publishDrawStateLocked() {
 		transportHover: m.transportHover,
 		transportPress: m.transportPress,
 		cornerHover:    m.cornerHover,
+		headerHover:    m.headerHover,
+		calendarHover:  m.calendarHover,
 		background:     m.background,
 		cardWidth:      m.cardWidth,
 		cardHeight:     m.currentHeightLocked(),
@@ -2208,10 +2226,10 @@ func (m *Menu) animationCurrent(generation uint64) bool {
 }
 
 // headerExtraButton is the second header button's logical box inside the card:
-// immediately left of the 36x20 switch, vertically centred.
+// immediately left of the switch, vertically centred.
 func (m *Menu) headerExtraButton() (left, top int32) {
-	const buttonSize, switchWidth int32 = 28, 36
-	right := m.cardWidth - m.textIndentValue() - switchWidth - theme.MenuActionGap
+	const buttonSize int32 = 28
+	right := m.cardWidth - m.textIndentValue() - theme.MenuSwitchWidth - theme.MenuActionGap
 	return right - buttonSize, (theme.MenuTitleHeight - buttonSize) / 2
 }
 
@@ -2255,41 +2273,19 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		// opaque surface, drawn by the same card path as the list.
 		cardBackground = theme.MenuPromptBackground
 	}
-	// The outer card is square: no corner radius on any edge. The
-	// screen-facing edges keep the 1 px divider and the bar-side edge carries
-	// none, so the card and the bar read as one surface. Inner elements keep
-	// their own radii. The base is the only surface fill that takes the global
-	// opacity, and the divider is drawn as separate edges after it, so a
-	// translucent base can never stack with an overpainted border.
-	canvas.FillRect(card.x, card.y, card.w, card.h, theme.WithSurfaceOpacity(cardBackground))
-	if border > 0 {
-		// The bar-side edge has no divider: the card merges into the bar
-		// instead of showing a line between two touching surfaces. A card flush
-		// to the monitor edge also drops the vertical divider on that side, so
-		// no hairline sits inside the screen boundary; a centred or icon-anchored
-		// card keeps both side borders.
-		leftBorder, rightBorder := state.borderLeft, state.borderRight
-		if position == theme.BarBottom {
-			canvas.FillRect(card.x, card.y, card.w, border, theme.MenuDivider)
-			if leftBorder {
-				canvas.FillRect(card.x, card.y, border, card.h-border, theme.MenuDivider)
-			}
-			if rightBorder {
-				canvas.FillRect(card.x+card.w-border, card.y, border, card.h-border, theme.MenuDivider)
-			}
-		} else {
-			canvas.FillRect(card.x, card.y+card.h-border, card.w, border, theme.MenuDivider)
-			if leftBorder {
-				canvas.FillRect(card.x, card.y+border, border, card.h-border, theme.MenuDivider)
-			}
-			if rightBorder {
-				canvas.FillRect(card.x+card.w-border, card.y+border, border, card.h-border, theme.MenuDivider)
-			}
-		}
-	}
-	// Row backgrounds stay inside the border.
+	// The card rounds only its free screen-facing corners: the bar-attached
+	// edge and a flush monitor edge stay square, so the card meets both with no
+	// see-through notch. The base is the only surface fill that takes the
+	// global opacity; the hairline border is drawn as a separate layer at the
+	// very end of draw so no row, divider or grid can overwrite it.
+	tl, tr, br, bl := cardCornerRadii(position, state.borderLeft, state.borderRight, scale)
+	canvas.FillRoundRectCorners(card.x, card.y, card.w, card.h, tl, tr, br, bl,
+		theme.WithSurfaceOpacity(cardBackground))
+	// Row backgrounds stay inside the border and are clipped to the rounded
+	// card, so a hover or selected fill never pokes outside a free corner.
 	fillRow := func(top, height int32, col color.RGBA) {
-		canvas.FillRect(card.x+border, top, card.w-2*border, height, col)
+		canvas.FillRoundRectSegment(card.x, card.y, card.w, card.h, tl, tr, br, bl,
+			card.x+border, top, card.w-2*border, height, col)
 	}
 	ascent, descent, _ := m.faces.Metrics()
 	textIndent := m.textIndentValue()
@@ -2308,7 +2304,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 		canvas.DrawStringBold(m.faces, titleX, titleBaseline, header.Title, withContent(theme.MenuForeground))
 		if header.Switch {
-			switchWidth, switchHeight := 36*scale, 20*scale
+			switchWidth, switchHeight := theme.MenuSwitchWidth*scale, theme.MenuSwitchHeight*scale
 			switchX := card.x + card.w - theme.MenuTextIndent*scale - switchWidth
 			switchY := top + (titleHeight*scale-switchHeight)/2
 			trackColour := theme.MenuDivider
@@ -2318,11 +2314,11 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				knobColour = theme.MenuForeground
 			}
 			canvas.FillCapsule(switchX, switchY, switchWidth, switchHeight, withContent(trackColour))
-			knobDiameter := 14 * scale
+			knobDiameter := theme.MenuSwitchKnobSize * scale
 			knobY := switchY + (switchHeight-knobDiameter)/2
-			knobX := switchX + 3*scale
+			knobX := switchX + theme.MenuSwitchKnobInset*scale
 			if header.SwitchOn {
-				knobX = switchX + switchWidth - 3*scale - knobDiameter
+				knobX = switchX + switchWidth - theme.MenuSwitchKnobInset*scale - knobDiameter
 			}
 			canvas.FillCircle(knobX+knobDiameter/2, knobY+knobDiameter/2, knobDiameter/2, withContent(knobColour))
 		}
@@ -2331,13 +2327,20 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			buttonSize := 28 * scale
 			buttonX := card.x + buttonLeft*scale
 			buttonY := top + buttonTop*scale
+			buttonColour := theme.MenuSecondaryForeground
+			if state.headerHover {
+				buttonColour = theme.MenuHoverForeground
+			}
+			if state.headerHover {
+				canvas.FillRect(buttonX, buttonY, buttonSize, buttonSize, withContent(theme.MenuHoverBackground))
+			}
 			if m.spinOn.Load() {
 				drawSpinRing(canvas,
 					float64(buttonX)+float64(buttonSize)/2,
 					float64(buttonY)+float64(buttonSize)/2,
 					float64(scale),
 					math.Float64frombits(m.spinAngle.Load()),
-					withContent(theme.MenuSecondaryForeground))
+					withContent(buttonColour))
 			} else {
 				// The idle button keeps the static refresh glyph.
 				face := m.faces
@@ -2350,7 +2353,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				glyphX := buttonX + (buttonSize-glyphSize)/2
 				glyphY := buttonY + (buttonSize-glyphSize)/2
 				canvas.DrawString(face, glyphX+(glyphSize-glyphWidth)/2,
-					glyphY+glyphSize-3*scale, glyph, withContent(theme.MenuSecondaryForeground))
+					glyphY+glyphSize-3*scale, glyph, withContent(buttonColour))
 			}
 		}
 		dividerY := top + titleHeight*scale
@@ -2361,27 +2364,19 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if state.calendar != nil {
 		cellHeight := calendarCellHeightFor(state.cardHeight, state.barTopPad, state.barBottomPad)
 		m.drawCalendar(canvas, state.calendar, card, top, contentX, cellHeight, scale, withContent)
-		// The grid ends on the screen-facing edge, so a top bar must put the
-		// 1 px divider back after it, exactly like the list path below.
-		if border > 0 && position == theme.BarTop {
-			canvas.FillRect(card.x, card.y+card.h-border, card.w, border, theme.MenuDivider)
-		}
+		drawCardBorder(canvas, card, position, state.borderLeft, state.borderRight, tl, tr, br, bl, border)
 		return
 	}
 
 	if state.layout != nil {
 		m.drawLayout(canvas, state.layout, card, top, scale, withContent)
-		if border > 0 && position == theme.BarTop {
-			canvas.FillRect(card.x, card.y+card.h-border, card.w, border, theme.MenuDivider)
-		}
+		drawCardBorder(canvas, card, position, state.borderLeft, state.borderRight, tl, tr, br, bl, border)
 		return
 	}
 
 	if state.wallpaper != nil {
 		m.drawWallpaper(canvas, state.wallpaper, card, top, scale, withContent)
-		if border > 0 && position == theme.BarTop {
-			canvas.FillRect(card.x, card.y+card.h-border, card.w, border, theme.MenuDivider)
-		}
+		drawCardBorder(canvas, card, position, state.borderLeft, state.borderRight, tl, tr, br, bl, border)
 		return
 	}
 
@@ -2403,7 +2398,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			}
 			canvas.DrawStringBold(m.faces, labelX, baseline, item.Label, withContent(theme.MenuForeground))
 			if item.ActionID != "" {
-				switchWidth, switchHeight := 36*scale, 20*scale
+				switchWidth, switchHeight := theme.MenuSwitchWidth*scale, theme.MenuSwitchHeight*scale
 				switchX := card.x + card.w - theme.MenuTextIndent*scale - switchWidth
 				switchY := top + (rowHeight-switchHeight)/2
 				track := theme.MenuDivider
@@ -2413,10 +2408,10 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 					knob = theme.MenuForeground
 				}
 				canvas.FillCapsule(switchX, switchY, switchWidth, switchHeight, track)
-				knobSize := 14 * scale
-				knobX := switchX + 3*scale
+				knobSize := theme.MenuSwitchKnobSize * scale
+				knobX := switchX + theme.MenuSwitchKnobInset*scale
 				if item.ToggleOn {
-					knobX = switchX + switchWidth - 3*scale - knobSize
+					knobX = switchX + switchWidth - theme.MenuSwitchKnobInset*scale - knobSize
 				}
 				canvas.FillCircle(knobX+knobSize/2, switchY+(switchHeight-knobSize)/2+knobSize/2, knobSize/2, knob)
 			}
@@ -2432,32 +2427,27 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 		if item.StartsPanel {
 			inset := theme.MenuPanelInset * scale
-			canvas.FillRect(card.x+inset, top, card.w-2*inset, item.PanelHeight*scale,
+			panelX := card.x + inset
+			panelW := card.w - 2*inset
+			panelH := item.PanelHeight * scale
+			radius := theme.MenuPanelRadius * scale
+			canvas.FillRoundRect(panelX, top, panelW, panelH, radius,
 				theme.MenuPanelBackground)
+			canvas.StrokeRoundRectCorners(panelX, top, panelW, panelH,
+				radius, radius, radius, radius, theme.MenuBorderWidth*scale,
+				theme.MenuDivider)
 		}
 		if item.Box {
 			inset := m.boxInsetValue() * scale
 			border := theme.MenuBorderWidth * scale
 			boxX := card.x + inset
-			boxW := card.w - 2*inset
 			innerX := boxX + border
-			innerW := boxW - 2*border
-			if m.boxFill.A != 0 {
-				canvas.FillRect(innerX, top, innerW, rowHeight, withContent(m.boxFill))
-			}
+			innerW := card.w - 2*inset - 2*border
 			if index == state.hover && !item.Disabled && !item.Static && !item.NoHover && !item.Slider && !item.Spacer && !m.quietHover {
 				pad := theme.MenuBoxPadding * scale
 				if pad > 0 && innerW > 2*pad {
 					canvas.FillRect(innerX+pad, top, innerW-2*pad, rowHeight, withContent(theme.MenuHoverBackground))
 				}
-			}
-			canvas.FillRect(boxX, top, border, rowHeight, withContent(theme.MenuDivider))
-			canvas.FillRect(boxX+boxW-border, top, border, rowHeight, withContent(theme.MenuDivider))
-			if item.BoxStart {
-				canvas.FillRect(boxX, top, boxW, border, withContent(theme.MenuDivider))
-			}
-			if item.BoxEnd {
-				canvas.FillRect(boxX, top+rowHeight-border, boxW, border, withContent(theme.MenuDivider))
 			}
 		}
 		if item.Spacer {
@@ -2473,7 +2463,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			return
 		}
 		if len(item.Tabs) > 0 {
-			m.drawTabs(canvas, item, card, top, rowHeight, scale, withContent)
+			m.drawTabs(canvas, item, card, top, rowHeight, scale, tl, tr, br, bl, withContent)
 			return
 		}
 		if item.Feed {
@@ -2545,6 +2535,11 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			}
 		}
 		if item.Disabled {
+			labelColour = theme.MenuDimForeground
+		} else if quietStaticRow(item) {
+			// A plain static row is an empty state, status line or quiet label
+			// ("no networks", "bluetooth is off", "loading…"): it reads in the
+			// secondary tone instead of competing with interactive content.
 			labelColour = theme.MenuSecondaryForeground
 		}
 		if m.quietHover && hovered {
@@ -2850,13 +2845,50 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 	}
 
+	// Boxed groups (the AI account boxes) are painted once as one rounded
+	// panel before any row: a group from BoxStart to BoxEnd keeps a single
+	// seamless 1 px perimeter instead of a line between every row, and its top
+	// and bottom corners round like the volume card's panels.
 	prefix := pinnedCount(items)
-	for index, item := range items[:prefix] {
-		drawItem(item, top, int32(index))
-		top += itemHeight(item) * scale
+	boxInset := m.boxInsetValue() * scale
+	boxWidth := card.w - 2*boxInset
+	type boxPanel struct {
+		top, height        int32
+		roundTop, roundEnd bool
 	}
-	listTop := top
-
+	var boxPanels []boxPanel
+	boxOpen := false
+	boxRoundTop := false
+	boxPanelTop, boxPanelHeight := int32(0), int32(0)
+	boxCursor := top
+	collectBox := func(item Item) {
+		height := itemHeight(item) * scale
+		if !item.Box {
+			if boxOpen {
+				boxPanels = append(boxPanels, boxPanel{boxPanelTop, boxPanelHeight, boxRoundTop, false})
+				boxOpen = false
+			}
+			boxCursor += height
+			return
+		}
+		if !boxOpen {
+			boxOpen = true
+			boxPanelTop = boxCursor
+			boxPanelHeight = 0
+			// A group cut by the scroll offset starts mid-pane: its top edge is
+			// not the box's real top, so it must stay square.
+			boxRoundTop = item.BoxStart
+		}
+		boxPanelHeight += height
+		if item.BoxEnd {
+			boxPanels = append(boxPanels, boxPanel{boxPanelTop, boxPanelHeight, boxRoundTop, true})
+			boxOpen = false
+		}
+		boxCursor += height
+	}
+	for _, item := range items[:prefix] {
+		collectBox(item)
+	}
 	if scroll < 0 {
 		scroll = 0
 	}
@@ -2864,6 +2896,23 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if scroll > body {
 		scroll = body
 	}
+	for _, item := range items[prefix+scroll:] {
+		collectBox(item)
+	}
+	if boxOpen {
+		boxPanels = append(boxPanels, boxPanel{boxPanelTop, boxPanelHeight, boxRoundTop, false})
+	}
+	for _, panel := range boxPanels {
+		drawMenuBoxPanel(canvas, card.x+boxInset, panel.top+rowRise, panel.height, boxWidth,
+			m.boxFill, scale, panel.roundTop, panel.roundEnd, withContent)
+	}
+
+	for index, item := range items[:prefix] {
+		drawItem(item, top, int32(index))
+		top += itemHeight(item) * scale
+	}
+	listTop := top
+
 	for offset, item := range items[prefix+scroll:] {
 		drawItem(item, top, prefix+scroll+int32(offset))
 		top += itemHeight(item) * scale
@@ -2896,12 +2945,8 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			canvas.FillRect(trackX, thumbY, thumbWidth, thumbHeight, withContent(theme.MenuScrollThumb))
 		}
 	}
-	// The last row reaches the screen-facing edge. On a top bar its selected
-	// background must not paint over the 1 px border, so put the border back
-	// after the rows.
-	if border > 0 && position == theme.BarTop {
-		canvas.FillRect(card.x, card.y+card.h-border, card.w, border, theme.MenuDivider)
-	}
+	// The hairline is painted last so rows, dividers, grid cells and image
+	// edges can never overwrite the card's crisp 1 px outline.
 	promptRatio := m.promptProgressValue()
 	if state.prompt != nil {
 		fade := promptRatio
@@ -2927,9 +2972,10 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		confirmTop := card.y + border + topPad
 		m.drawConfirm(canvas, state.confirm, contentX, contentW, rightEdge, confirmTop, scale, withConfirm)
 	}
+	drawCardBorder(canvas, card, position, state.borderLeft, state.borderRight, tl, tr, br, bl, border)
 }
 
-// drawSlider paints a compact level row: mute glyph in the icon column, a 4 px
+// drawSlider paints a compact level row: mute glyph in the icon column, a 6 px
 // track and the trailing value. The fill is the primary text colour so the
 // level reads at a glance without a knob or a gradient.
 // rowPositionLocked maps a surface-local y to a row index and its top edge,
@@ -3124,7 +3170,7 @@ func (m *Menu) setSplitLevelLocked(index int32, side, percent int) {
 	}
 }
 
-// drawSplit paints the two device boxes: one square #202020 surface per side,
+// drawSplit paints the two device boxes: one rounded panel surface per side,
 // inset 8 px from the card edge and 8 px apart, each with a small label, a
 // device name with its picker chevron and one level row with a single device
 // glyph, a rounded track and the percentage.
@@ -3156,16 +3202,21 @@ func (m *Menu) tabChips(item Item, card rect, scale int32) (lefts, widths []int3
 }
 
 // drawTabs paints compact chips at the left and the action buttons on the same
-// 38 px row. There is no full-width fill, pill or underline.
-func (m *Menu) drawTabs(canvas *render.Canvas, item Item, card rect, top, rowHeight, scale int32,
+// 38 px row. There is no full-width fill, pill or underline; the row closes with
+// the same 1 px divider as the Wi-Fi/Bluetooth/calendar headers.
+func (m *Menu) drawTabs(canvas *render.Canvas, item Item, card rect, top, rowHeight, scale, tl, tr, br, bl int32,
 	withContent func(color.RGBA) color.RGBA) {
 	buttonSize := 28 * scale
 	gap := 6 * scale
+	border := theme.MenuBorderWidth * scale
 	lefts, widths := m.tabChips(item, card, scale)
 	for index, tab := range item.Tabs {
 		active := index == item.ActiveTab
 		if active {
-			canvas.FillRect(lefts[index], top, widths[index], rowHeight-scale,
+			// Clip to the card's rounded top corners so an active left chip
+			// never bleeds outside a rounded corner.
+			canvas.FillRoundRectSegment(card.x, card.y, card.w, card.h, tl, tr, br, bl,
+				lefts[index], top, widths[index], rowHeight-border,
 				withContent(theme.MenuSelectedBackground))
 		}
 		face := m.tabFace(active)
@@ -3177,6 +3228,8 @@ func (m *Menu) drawTabs(canvas *render.Canvas, item Item, card rect, top, rowHei
 		baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
 		canvas.DrawString(face, lefts[index]+14*scale, baseline, tab.Label, withContent(colour))
 	}
+	canvas.FillRect(card.x+border, top+rowHeight-border, card.w-2*border, border,
+		withContent(theme.MenuDivider))
 
 	drawAction := func(id string, icon rune, spin, disabled bool, left int32) {
 		if id == "" || icon == 0 {
@@ -3321,7 +3374,7 @@ func (m *Menu) drawSplit(canvas *render.Canvas, item Item, card rect, top, index
 	nameH := theme.MenuSplitNameHeight * scale
 	levelH := theme.MenuSplitLevelHeight * scale
 	trackHeight := theme.MenuSliderTrackHeight * scale
-	trackRadius := 2 * scale
+	trackRadius := theme.MenuTrackRadius * scale
 	if trackRadius > trackHeight/2 {
 		trackRadius = trackHeight / 2
 	}
@@ -3454,7 +3507,7 @@ func (m *Menu) drawSlider(canvas *render.Canvas, item Item, card rect, top, rowH
 	if item.Box {
 		trackColour = theme.MenuDivider
 	}
-	radius := 2 * scale
+	radius := theme.MenuTrackRadius * scale
 	if radius > trackHeight/2 {
 		radius = trackHeight / 2
 	}
@@ -3496,7 +3549,12 @@ func (m *Menu) drawTrack(canvas *render.Canvas, item Item, card rect, top, rowHe
 	if item.Art != nil {
 		canvas.DrawImage(item.Art, contentX, top)
 	} else {
-		canvas.FillRect(contentX, top, size, size, withContent(theme.MenuArtPlaceholder))
+		radius := theme.MenuPanelRadius * scale
+		canvas.FillRoundRect(contentX, top, size, size, radius,
+			withContent(theme.MenuArtPlaceholder))
+		canvas.StrokeRoundRectCorners(contentX, top, size, size,
+			radius, radius, radius, radius, theme.MenuBorderWidth*scale,
+			withContent(theme.MenuDivider))
 		glyph := "\uf001"
 		face := m.faces
 		if m.faces.Placeholder != nil {
@@ -3584,7 +3642,7 @@ func cornerButton(cardWidth int32) (left, size int32) {
 }
 
 // drawProgress paints the seek row: 10 px elapsed and total times at the edges
-// and a 6 px square track. A drag preview replaces the item's level, and a row
+// and a 6 px rounded track. A drag preview replaces the item's level, and a row
 // without a length draws only the elapsed time and takes no clicks.
 func (m *Menu) drawProgress(canvas *render.Canvas, item Item, card rect, top, contentX, contentW, rightEdge, scale int32, withContent func(color.RGBA) color.RGBA) {
 	level := item.Level
@@ -3616,13 +3674,19 @@ func (m *Menu) drawProgress(canvas *render.Canvas, item Item, card rect, top, co
 	}
 	trackHeight := theme.MediaProgressTrackHeight * scale
 	trackY := baseline + int32(timeDescent) + 3*scale
-	canvas.FillRect(contentX, trackY, contentW, trackHeight, withContent(theme.MenuDivider))
+	radius := theme.MenuTrackRadius * scale
+	if radius > trackHeight/2 {
+		radius = trackHeight / 2
+	}
+	canvas.FillRoundRect(contentX, trackY, contentW, trackHeight, radius,
+		withContent(theme.MenuDivider))
 	if level > 0 {
 		fillWidth := int32(math.Round(float64(contentW) * float64(level) / 100))
 		if fillWidth < scale {
 			fillWidth = scale
 		}
-		canvas.FillRect(contentX, trackY, fillWidth, trackHeight, withContent(theme.MenuForeground))
+		canvas.FillRoundRect(contentX, trackY, fillWidth, trackHeight, radius,
+			withContent(theme.MenuForeground))
 	}
 }
 
@@ -3705,7 +3769,10 @@ func (m *Menu) drawMeter(canvas *render.Canvas, item Item, top, rowHeight, conte
 		level = 100
 	}
 	trackY := top + textArea
-	radius := trackHeight / 2
+	radius := theme.MenuTrackRadius * scale
+	if radius > trackHeight/2 {
+		radius = trackHeight / 2
+	}
 	canvas.FillRoundRectCorners(contentX, trackY, contentW, trackHeight,
 		radius, radius, radius, radius, withContent(theme.MenuSelectedBackground))
 	if level > 0 {
@@ -3816,7 +3883,7 @@ func (m *Menu) footerActionBox() (left, size int32) {
 
 // drawTransport paints the centred cluster: three 32 px boxes, previous and
 // next in the secondary colour and play/pause in the primary one. Hover fills
-// the box with #333333 and brightens the glyph; press only dims the glyph.
+// the box with the selected tone and brightens the glyph; press only dims it.
 func (m *Menu) drawTransport(canvas *render.Canvas, item Item, card rect, top, scale int32, withContent func(color.RGBA) color.RGBA) {
 	state := m.drawState.Load()
 	hover, press := int32(-1), int32(-1)
@@ -4327,7 +4394,7 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 			}
 		}
 		if m.header.Switch && m.header.ActionID != "" {
-			switchWidth, switchHeight := int32(36), int32(20)
+			switchWidth, switchHeight := theme.MenuSwitchWidth, theme.MenuSwitchHeight
 			switchX := m.cardWidth - theme.MenuTextIndent - switchWidth
 			switchY := m.contentTopLocked() + (theme.MenuTitleHeight-switchHeight)/2
 			if x >= card.x+switchX && x < card.x+switchX+switchWidth && y >= switchY && y < switchY+switchHeight {
@@ -4450,7 +4517,7 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 			return Item{}, false
 		}
 		if item.TitleRow && item.ActionID != "" {
-			switchWidth, switchHeight := int32(36), int32(20)
+			switchWidth, switchHeight := theme.MenuSwitchWidth, theme.MenuSwitchHeight
 			switchX := m.cardWidth - theme.MenuTextIndent - switchWidth
 			switchY := top + (itemHeight(item)-switchHeight)/2
 			if x >= card.x+switchX && x < card.x+switchX+switchWidth && cardY >= card.y+switchY && cardY < card.y+switchY+switchHeight {
@@ -4459,7 +4526,7 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 			return Item{}, false
 		}
 		if item.TitleRow && item.ActionID != "" {
-			switchWidth, switchHeight := int32(36), int32(20)
+			switchWidth, switchHeight := theme.MenuSwitchWidth, theme.MenuSwitchHeight
 			switchX := m.cardWidth - theme.MenuTextIndent - switchWidth
 			switchY := top + (itemHeight(item)-switchHeight)/2
 			if x >= card.x+switchX && x < card.x+switchX+switchWidth && cardY >= card.y+switchY && cardY < card.y+switchY+switchHeight {
@@ -4605,6 +4672,11 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 	index := int32(-1)
 	transportHover := int32(-1)
 	cornerHover := false
+	headerHover := inside && m.headerExtraHoverAtLocked(x, y)
+	calendarHover := -1
+	if inside && m.calendar != nil {
+		calendarHover = m.calendarHoverAtLocked(x, y)
+	}
 	splitHover := -1
 	if inside && !action {
 		index = m.hoverIndexAtLocked(x, y)
@@ -4617,7 +4689,7 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 			}
 		}
 	}
-	if index == m.hover && action == m.actionHover && transportHover == m.transportHover && cornerHover == m.cornerHover && splitHover == m.splitHover {
+	if index == m.hover && action == m.actionHover && transportHover == m.transportHover && cornerHover == m.cornerHover && splitHover == m.splitHover && headerHover == m.headerHover && calendarHover == m.calendarHover {
 		m.mu.Unlock()
 		return
 	}
@@ -4625,6 +4697,8 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 	m.actionHover = action
 	m.transportHover = transportHover
 	m.cornerHover = cornerHover
+	m.headerHover = headerHover
+	m.calendarHover = calendarHover
 	m.splitHover = splitHover
 	m.publishDrawStateLocked()
 	if m.popup != nil {
@@ -4686,6 +4760,46 @@ func (m *Menu) actionHoverAtLocked(x, y int32) bool {
 		top += height
 	}
 	return false
+}
+
+// headerExtraHoverAtLocked reports whether the pointer is over the header's
+// extra action button (the Wi-Fi/Bluetooth refresh and the GitHub clear tick).
+func (m *Menu) headerExtraHoverAtLocked(x, y int32) bool {
+	if m.header.Title == "" || m.header.ExtraActionID == "" || m.header.ExtraActionIcon == 0 {
+		return false
+	}
+	card := m.cardRectLocked()
+	left, top := m.headerExtraButton()
+	const buttonSize int32 = 28
+	buttonX := card.x + left*m.scale
+	buttonY := card.y + m.contentTopLocked()*m.scale + top*m.scale
+	return x >= buttonX && x < buttonX+buttonSize*m.scale &&
+		y >= buttonY && y < buttonY+buttonSize*m.scale
+}
+
+// calendarHoverAtLocked returns the clock card chevron under the pointer:
+// -1 none, 0 previous month, 1 next month.
+func (m *Menu) calendarHoverAtLocked(x, y int32) int {
+	if m.calendar == nil {
+		return -1
+	}
+	card := m.cardRectLocked()
+	if x < card.x || x >= card.x+card.w || y < card.y || y >= card.y+card.h {
+		return -1
+	}
+	prevLeft, nextLeft, size, buttonTop := calendarChevronBoxes(m.cardWidth)
+	localX := x - card.x
+	localY := y - (card.y + m.contentTopLocked()*m.scale)
+	if localY < buttonTop*m.scale || localY >= (buttonTop+size)*m.scale {
+		return -1
+	}
+	switch {
+	case localX >= prevLeft*m.scale && localX < (prevLeft+size)*m.scale:
+		return 0
+	case localX >= nextLeft*m.scale && localX < (nextLeft+size)*m.scale:
+		return 1
+	}
+	return -1
 }
 
 // promptActionAtLocked maps a click to the compact prompt's actions. The
@@ -5302,6 +5416,17 @@ func itemHeight(item Item) int32 {
 // itemToggleGlyph is the check, radio or mixed-state marker drawn in the
 // leading icon column. An unchecked checkmark draws nothing, like a native
 // menu.
+// quietStaticRow reports a plain, non-interactive row that is really an empty
+// state or status line: it has no detail or trailing value and none of the
+// richer row shapes, so its label should read in the secondary tone.
+func quietStaticRow(item Item) bool {
+	return item.Static && !item.Disabled && !item.DetailCritical &&
+		!item.Box && !item.Feed && !item.Meter && !item.Slider &&
+		!item.ActionRow && !item.Notification && !item.AvatarRow &&
+		len(item.Tabs) == 0 && item.Detail == "" && item.Trailing == "" &&
+		item.TrailingDetail == ""
+}
+
 func itemToggleGlyph(item Item) rune {
 	switch {
 	case item.Indeterminate:
@@ -5630,7 +5755,92 @@ func (m *Menu) blurRegion(width, height, scale int32) []wl.InputRect {
 	if !ok {
 		return nil
 	}
-	return []wl.InputRect{{X: plate.x, Y: plate.y, Width: plate.w, Height: plate.h}}
+	tl, tr, br, bl := cardCornerRadii(state.position, state.borderLeft, state.borderRight, scale)
+	return wl.RoundedBlurRects(plate.x, plate.y, plate.w, plate.h, tl, tr, br, bl)
+}
+
+// cardCornerRadii returns the per-corner radius for one card. Only the corners
+// free of the bar and of a monitor edge round: the bar-attached edge and a card
+// flush to the screen boundary stay square, so the card meets both with no
+// see-through notch.
+func cardCornerRadii(position theme.BarPosition, borderLeft, borderRight bool, scale int32) (tl, tr, br, bl int32) {
+	r := theme.MenuCardRadius * scale
+	if position == theme.BarBottom {
+		if borderLeft {
+			tl = r
+		}
+		if borderRight {
+			tr = r
+		}
+		return
+	}
+	if borderLeft {
+		bl = r
+	}
+	if borderRight {
+		br = r
+	}
+	return
+}
+
+// drawCardBorder paints the card's 1 px hairline on its visible edges only. The
+// bar-attached edge and a flush monitor edge stay borderless: the stroked
+// rectangle is expanded by the border width on those sides and clipped to the
+// card, so no line falls between the card and the bar or inside the screen
+// boundary. It runs after the content so no row or divider can overwrite it.
+func drawCardBorder(canvas *render.Canvas, card rect, position theme.BarPosition, borderLeft, borderRight bool, tl, tr, br, bl, border int32) {
+	if border <= 0 {
+		return
+	}
+	x, y, w, h := card.x, card.y, card.w, card.h
+	if !borderLeft {
+		x -= border
+		w += border
+	}
+	if !borderRight {
+		w += border
+	}
+	if position == theme.BarBottom {
+		h += border
+	} else {
+		y -= border
+		h += border
+	}
+	// The side strokes must not reach the bar-attached edge: the old card kept
+	// its vertical hairline one pixel off that edge, and clipping the last band
+	// preserves that while the expanded rectangle keeps the edge itself clean.
+	clipY, clipH := card.y, card.h
+	if position == theme.BarBottom {
+		clipH -= border
+	} else {
+		clipY += border
+		clipH -= border
+	}
+	canvas.SetClip(card.x, clipY, card.w, clipH)
+	canvas.StrokeRoundRectCorners(x, y, w, h, tl, tr, br, bl, border, theme.MenuDivider)
+}
+
+// drawMenuBoxPanel paints one boxed group's rounded panel and hairline. The
+// group is drawn before its rows so a multi-row box has one seamless perimeter.
+// roundTop/roundEnd square an edge that is cut by the scroll offset or left
+// open at the end of the list.
+func drawMenuBoxPanel(canvas *render.Canvas, x, top, height, width int32, fill color.RGBA, scale int32, roundTop, roundEnd bool, withContent func(color.RGBA) color.RGBA) {
+	if width <= 0 || height <= 0 {
+		return
+	}
+	radius := theme.MenuPanelRadius * scale
+	tl, tr, br, bl := radius, radius, radius, radius
+	if !roundTop {
+		tl, tr = 0, 0
+	}
+	if !roundEnd {
+		br, bl = 0, 0
+	}
+	if fill.A != 0 {
+		canvas.FillRoundRectCorners(x, top, width, height, tl, tr, br, bl, withContent(fill))
+	}
+	canvas.StrokeRoundRectCorners(x, top, width, height, tl, tr, br, bl,
+		theme.MenuBorderWidth*scale, withContent(theme.MenuDivider))
 }
 
 // cardRectLocked is the card's rectangle in surface-local logical pixels at the

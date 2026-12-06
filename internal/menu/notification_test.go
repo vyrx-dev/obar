@@ -118,11 +118,12 @@ func TestNotificationDeleteGlyphColours(t *testing.T) {
 	y0 := top + (theme.NotifyHistoryRowHeight-theme.NotifyHistoryDeleteSize)/2
 	found := false
 	red := false
+	rest := theme.MenuArtGlyph
 	for y := y0; y < y0+theme.NotifyHistoryDeleteSize; y++ {
 		for x := x0; x < right; x++ {
 			offset := y*canvas.Stride + x*4
 			r, g, b := canvas.Pix[offset+2], canvas.Pix[offset+1], canvas.Pix[offset]
-			if r > 0x40 && r < 0x70 && g == r && b == r {
+			if r == rest.R && g == rest.G && b == rest.B {
 				found = true
 			}
 			if r > 0x90 && r > g+0x20 {
