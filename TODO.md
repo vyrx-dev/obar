@@ -2,30 +2,31 @@
 
 ## Current state (2026-12-06)
 
-All planned implementation phases are complete and merged. `main` is `b2473d5`
-and the bar is version `0.6.0`. No implementation PR is open. Only optional
-Phase 15 publish prep remains, and only if the owner asks.
+All planned implementation phases are complete and merged (`0.6.0` on `main`), and
+the `release/final-cleanup-polish` branch completes pre-release hardening, visual
+polish, licensing alignment, and public documentation.
 
-Current release line: 0.5.3 (notifications, CLI menus, opacity/blur), 0.5.4
-(persisted view state), 0.5.5 (AI model-pool labels), 0.6.0 (GitHub module).
-After 0.6.0, PR #78/#79 added the AI pool section headings and PR #80 added the
-official Antigravity mark; neither is a new release tag yet.
+Shipped on `release/final-cleanup-polish`:
+- **Visual cool-charcoal refresh**: cohesive `#141518` / `#1c1e24` / `#2a2d36` / `#2e323d`
+  palette with semantic `#d88484` danger, `#cca86e` warning, and `#7da680` active-green
+  tokens in `internal/theme/theme.go`; free screen-facing card corners (`r=8`) with
+  square bar-attached and flush monitor edges, unified rounded inner panels (`r=6`),
+  6 px pill tracks (`r=3`), and rounded `r=8` hairline-bordered OSD capsule and toasts.
+- **Compositor-agnostic rounded blur (`ext_background_effect_v1`)**: `wl.RoundedBlurRects`
+  shapes translucent (`0.85`) blur regions for `obar`, `obar-menu`, `obar-osd`, and
+  `obar-notify` in logical coordinates and clears them completely when opaque (`1.0`).
+- **Instant full-height workspace states**: full `28 px` flush workspace cells with
+  focused (`#2e323d` / semibold `#e8eaf0`), unfocused-monitor-active (`#1c1e24` /
+  `#a6acba`), urgent (`#d88484` + `2 px` bottom bar), and inactive (`#606573`) states.
+- **Security, durability, and idle perf hardening**: bounded IPC lines (4 KiB) and
+  concurrency (16 handlers) with write deadlines, 1 MiB settings read cap with fsync +
+  parent-dir sync, bounded tray caches (128 entries), notification decode slot gating,
+  unchanged system-tick repaint gating, and consolidated menu teardown.
+- **Licensing & documentation**: moved wlbar's license to `LICENSES/wlbar-MIT.txt`,
+  aligned `NOTICE` with `LICENSE`, added public `README.md`, `.github/PULL_REQUEST_TEMPLATE.md`,
+  and refactored `AGENTS.md` with four focused skills under `agents/skills/`.
 
-Implemented and live: the bar and all modules, every in-bar card, the OSD, the
-wallpaper picker and its commands, the layout editor, native notifications, the
-GitHub module, AI usage with pool headings and the Antigravity mark, and all
-view persistence (`settings.barPosition`, `settings.trayMode`,
-`settings.surfaceOpacity`, `settings.mediaCompact`). `obar --bar hide|show`
-remains deliberately session-only. Noctalia is removed and must not be
-restarted; its notification daemon is unowned. The owner-side compositor blur
-rules use `xray true` on `^obar$`, `^obar-menu$` and `^obar-osd$`; stock
-Sway/labwc/river have no blur and KWin has no xray, so 1.0 stays the honest
-opacity fallback there.
-
-The full 2026-11-30 research decisions remain in `PROGRESS.md`; the shipped
-choices are: an in-house notification daemon (mako only as an unused fallback,
-never swaync/fnott), `swaybg` for wallpapers (0 CPU, ~9 MB/output), one repo and
-one binary with flags (no `--remove`, no split repos), and owner-side blur.
+Only final release tagging and GitHub release publication remain.
 
 ## Implemented follow-ups
 
@@ -214,32 +215,24 @@ restore re-times), and emits
   - [x] 14.3 Trigger: middle-click on press only, inside those ten module boxes and nowhere else; workspaces, media, recording and clock gain no middle-click; the tray group gained its own normal/drawer mode toggle (2026-11-28, not a text mode); the AI card still opens on left-click. Bluetooth left still opens the card, nix left/right stay actionless, and the empty-background middle-click keeps the Phase 12 wallpaper trigger (2026-11-27; AI added 2026-11-28)
   - [x] 14.4 Persistence: `settings.textModules` in the same `layout.json` in canonical order (cpu, memory, disk, ai, github, wifi, volume, battery, bluetooth, nix); absent or `[]` = icons, unknown ids dropped, `settings.mediaPlayer` and unknown keys preserved; a package-level settings mutex prevents lost updates and writes are temp+rename off the dispatch with a sequence guard; the layout editor preserves both settings keys; no second config file (2026-11-27; AI added 2026-11-28)
   - [x] 14.5 Tests: hit boxes, ten-module isolation, glyph presence, text/icon width and gap, persistence and reload, canonical order, unknown-id dropping, `mediaPlayer` preservation and no change to left-click, right-click, wheel or bar drag; `go test ./...` and `go test -race ./...` pass. Live: all nine toggled/restored, the Bluetooth card still opened/closed, `layout.json` kept `mediaPlayer` and wrote the nine ids; the GitHub tenth is merged and test-covered; screenshot `docs/reference/phase14-text-all.png` (2026-11-27; AI added 2026-11-28, GitHub added 2026-12-05)
-- [ ] 15. Publish prep (only if the owner asks)
-  - [ ] 15.0 Licensing audit: the repo-root `LICENSE` stays obar's own MIT (`Copyright (c) 2026 vyrx-dev`); adapted code gets one `LICENSES/<project>-<license>.txt` per project with the upstream copyright text verbatim, indexed by `NOTICE`, and upstream notices are never folded into `LICENSE`. Move `internal/wl/LICENSE.wlbar` to `LICENSES/wlbar-MIT.txt` (wlbar, MIT, `(c) 2026 Daniel Vigh`) and update the `NOTICE` and the adapted-file header comment paths; add `LICENSES/noctalia-MIT.txt` (`(c) 2026 noctalia-dev`) plus the `NOTICE`/README credit if any future port adapts Noctalia code. Check every adapted repo, the generated `layer_shell.go` protocol notice and the third-party Go module licences in `go.mod`, and add a CREDITS/README licensing section
-  - [ ] 15.1 README with screenshot, install and build instructions and the dependency list; a short CONTRIBUTING; the final idle and memory comparison against the owner's Waybar; a clean-checkout build check in the dev shell
-
-Phase 10 stays before the AI usage bar, wallpaper picker and layout editor because
-the Tide-style menus are an explicit brief requirement. 10.11 workspace polish
-kept the original block, 10.9 shipped as a plain read-only month grid, and 10.10
-is closed as defaults kept, so calendar event dots stay unscheduled even though
-Noctalia is gone. The layout editor (13) is merged (#50) and owns the one config
-file and every module slot; it preserves `settings.mediaPlayer` and
-`settings.textModules`, the AI module adds no key, and GitHub notifications
-(11.5) adds none. The wallpaper picker (12, #53) and the OSD (10.12, PR #57) are
-done apart from the OSD's live check. The 2026-11-30 research then puts global
-opacity and section-based card anchoring ahead of GitHub notifications and native
-notifications. Publish prep (15) is last and only if the owner
-asks.
+- [ ] 15. Publish prep
+  - [x] 15.0 Licensing audit: moved wlbar's license to `LICENSES/wlbar-MIT.txt` and updated adapted file headers in `internal/wl` and `internal/render`; aligned `NOTICE` with `LICENSE` (`Copyright (c) 2026 vyrx-dev`); verified protocol notices (`layer_shell.go`, `background_effect.go`), `antigravity_mark.svg` exclusion, and added the Licensing & Attribution section to `README.md`.
+  - [x] 15.1 Public documentation & contributor setup: created `README.md` (modules, build/install, flags/IPC, controls, compositor blur rules, architecture, licensing), `.github/PULL_REQUEST_TEMPLATE.md`, and refactored `AGENTS.md` into a concise entrypoint with four scoped skills under `agents/skills/`.
+  - [ ] 15.2 Tag and publish the GitHub release (optional: attach a fresh screenshot and final idle benchmark from a clean checkout in `nix develop`).
 
 ## Known issues
 
 - Menu memory gate: the first card open pays a one-time retained buffer floor. The 2026-11-09 check (baseline VmRSS 23,608 kB, 22,288 kB after 10 Wi-Fi + battery open/close cycles, RssAnon +24 kB, RssShmem 2,192 → 848 kB) found no leak. Any menu change must re-measure it and must leave no timer, connection or buffer while the card is closed.
 - eDP is live again (eDP-1 1920x1080, checked with the 2026-11-18 Wi-Fi card); the older icon-label and Bluetooth screenshots are HDMI-A-1 only because eDP was disabled then.
-- Current test bar: bottom edge, plain `./obar` after the margin fix, volume 85 % unmuted; Waybar is not running. A top check is `./obar -position top`; `-margin N` still moves the bar in by N px for any other reserved strip (it was 30 for Noctalia, which is removed).
+- Current test bar: bottom edge, plain `./obar` after the margin fix, volume 85 % unmuted; Waybar is not running. A top check is `./obar -position top`; `-margin N` still moves the bar in by N px for any other reserved strip.
 
-## Later / only if asked
+## Later / Post-release roadmap
 
+- [ ] **Multi-compositor workspace backend support**: Replace the Niri-only workspace client (`internal/niri`) with a pluggable compositor backend interface (producing normalized workspace snapshots with focused, unfocused-monitor-active, urgent, and inactive states plus a `FocusWorkspace` action) supporting:
+  - Standard Wayland `ext_workspace_v1` (`ext-workspace-v1`) as the compositor-agnostic default
+  - Compositor-specific IPC backends where richer metadata or activation is needed: Niri (`$NIRI_SOCKET`), Hyprland (`$HYPRLAND_INSTANCE_SIGNATURE`), Sway/i3 IPC (`$SWAYSOCK`), River (`zriver_status_manager_v1`), and dwl/MangoWC
+  - Useful protocol-handling references: Noctalia (`noctalia/src/compositors/`, MIT) and Tide (`CompositorBackend.cpp` — architectural reference only, GPL-3.0, never copy code).
 - [ ] Compositors without xray: keep 1.0; a client-side wallpaper-snapshot
-  backdrop is out of scope unless the owner asks, because it is heavy and
+  backdrop is out of scope unless asked, because it is heavy and
   duplicates the compositor. xray is niri 26.04/Hyprland only; stock
   Sway/labwc/river have no blur and KWin has blur but no xray.
