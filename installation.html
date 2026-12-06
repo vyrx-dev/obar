@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Installation &amp; getting started — OBAR</title>
+<meta name="description" content="Build OBAR with the Nix flake or a plain Go cgo build, install the runtime services it expects, launch it on Niri or another Wayland compositor, and learn the first gestures.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+<script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html" aria-label="OBAR wiki home">
+      <svg class="brand-mark" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>
+      <span class="brand-name">obar</span>
+      <span class="brand-tag">wiki</span>
+    </a>
+    <nav class="topnav" aria-label="Primary">
+      <a href="index.html">Overview</a>
+      <a href="modules.html">Modules</a>
+      <a href="installation.html">Install</a>
+      <a class="gh" href="https://github.com/vyrx-dev/obar">GitHub <svg class="i" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
+    </nav>
+    <div class="topbar-actions">
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
+        <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
+        <svg class="i moon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
+      </button>
+      <button class="icon-btn menu-toggle" type="button" data-drawer-toggle aria-expanded="false" aria-controls="wiki-sidebar" aria-label="Open documentation menu">
+        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#menu"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<div class="shell">
+  <aside class="sidebar" id="wiki-sidebar">
+    <div class="side-inner">
+      <div class="side-head">
+        <span class="mono">documentation</span>
+        <button class="icon-btn" type="button" data-drawer-close aria-label="Close documentation menu">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg>
+        </button>
+      </div>
+      <nav class="side-nav" aria-label="Wiki">
+        <p class="side-label">Start</p>
+        <a href="index.html"><span>Overview</span><span class="num">01</span></a>
+        <a href="installation.html" aria-current="page"><span>Installation</span><span class="num">02</span></a>
+        <p class="side-label">Customize</p>
+        <a href="configuration.html"><span>Configuration</span><span class="num">03</span></a>
+        <a href="modules.html"><span>Modules</span><span class="num">04</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">05</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">06</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">07</span></a>
+        <p class="side-label">Develop</p>
+        <a href="extending.html"><span>Extending OBAR</span><span class="num">08</span></a>
+        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">09</span></a>
+        <a href="contributing.html"><span>Contributing</span><span class="num">10</span></a>
+      </nav>
+      <div class="side-foot">
+        <a href="https://github.com/vyrx-dev/obar">github.com/vyrx-dev/obar</a><br>
+        MIT · Copyright (c) 2026 vyrx-dev
+      </div>
+    </div>
+  </aside>
+  <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
+
+  <main class="content" id="main">
+    <header class="page-head">
+      <p class="eyebrow">02 · installation</p>
+      <h1>Installation &amp; getting started</h1>
+      <p class="lead">OBAR is a single Go binary with a small set of C library dependencies. The Nix flake is the shortest path; a normal cgo build works anywhere the headers are available. This page also covers the services the bar expects and the first gestures to try.</p>
+      <div class="page-meta">
+        <span class="chip">Go 1.27+</span>
+        <span class="chip">CGO_ENABLED=1</span>
+        <span class="chip">zwlr_layer_shell_v1</span>
+        <span class="chip">wl_shm</span>
+      </div>
+    </header>
+
+    <div class="note">
+      <span class="note-label">Before you start</span>
+      <p>You need a Wayland session. OBAR does not run under X11 and does not include a compositor. If another bar such as Waybar is already running, stop it first so you are not inspecting two reserved strips at once.</p>
+    </div>
+
+    <h2 id="requirements">System requirements</h2>
+    <p>At runtime OBAR needs a compositor that implements <code>zwlr_layer_shell_v1</code> and <code>wl_shm</code>. Niri is the reference environment and the only compositor wired to the workspace module today; the bar, cards, OSD, notifications and wallpaper picker work on other layer-shell compositors.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Requirement</th><th>Why</th></tr></thead>
+        <tbody>
+          <tr><td>Wayland compositor</td><td><code>zwlr_layer_shell_v1</code> for the bar and popups, <code>wl_shm</code> for every pixel.</td></tr>
+          <tr><td>Go 1.27+</td><td>The module targets <code>go 1.27.0</code>. cgo must be enabled.</td></tr>
+          <tr><td>FreeType 2 + fontconfig</td><td>Text shaping and font lookup through the system font database.</td></tr>
+          <tr><td>libxkbcommon</td><td>Converts compositor keycodes into text for the Wi-Fi password prompt.</td></tr>
+          <tr><td>pkg-config + C compiler</td><td>The cgo build reads the library flags through pkg-config.</td></tr>
+          <tr><td>Inter 400 &amp; 600</td><td>Bar values, module labels, card text.</td></tr>
+          <tr><td>CaskaydiaCove Nerd Font</td><td>Module glyphs, chevrons, transport icons, tray fallbacks.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p class="small dim">The Wayland development files, <code>wayland-scanner</code> and <code>wlr-protocols</code> are only needed if you regenerate the committed layer-shell and background-effect bindings. A normal build uses the generated files in the repository.</p>
+
+    <h2 id="nix-build">Build with Nix</h2>
+    <p>The repository ships a development shell with Go, the C toolchain, the fonts, and the optional image and wallpaper tools. From the repository root:</p>
+
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">nix develop
+go build -o obar ./cmd/obar
+./obar -version</code></pre>
+    </div>
+
+    <p>The flake is deliberately small. It provides <code>go_1_27</code>, <code>gcc</code>, <code>pkg-config</code>, <code>wayland</code>, <code>wayland-protocols</code>, <code>wayland-scanner</code>, <code>wlr-protocols</code>, <code>freetype</code>, <code>fontconfig</code>, <code>inter</code>, <code>nerd-fonts.caskaydia-cove</code>, <code>libxkbcommon</code>, plus <code>imagemagick</code> and <code>swaybg</code> for local picker builds.</p>
+
+    <h2 id="go-build">Build with Go</h2>
+    <p>Install the development packages for FreeType 2, fontconfig, libxkbcommon and pkg-config, then build with cgo enabled:</p>
+
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">CGO_ENABLED=1 go build -o obar ./cmd/obar
+./obar -version</code></pre>
+    </div>
+
+    <p>Put the result somewhere on <code>$PATH</code>. OBAR has no install step and does not write outside its config, cache and runtime paths.</p>
+
+    <div class="note">
+      <span class="note-label">Generated bindings</span>
+      <p>The Wayland bindings under <code>internal/wl/proto/</code> are committed. Regeneration is only needed when changing the vendored protocol XML; the exact <code>go-wayland-scanner</code> command is recorded in each generated file's header.</p>
+    </div>
+
+    <h2 id="services">Runtime services &amp; optional tools</h2>
+    <p>OBAR degrades quietly. A missing optional service hides its module or shows a placeholder instead of preventing startup. Required services are the session and system buses; everything else is feature-specific.</p>
+
+    <h3>Required for the full experience</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Service</th><th>What it powers</th></tr></thead>
+        <tbody>
+          <tr><td>D-Bus</td><td>Session bus for MPRIS, the tray and the notification daemon; system bus for UPower, NetworkManager, BlueZ and logind.</td></tr>
+          <tr><td>systemd-logind</td><td>Refreshes the clock after resume through <code>PrepareForSleep(false)</code>.</td></tr>
+          <tr><td>UPower</td><td>Battery percentage and charging state; the power popover.</td></tr>
+          <tr><td>NetworkManager</td><td><code>wifi &lt;ssid&gt;</code> or <code>eth &lt;ifname&gt;</code>, network list, connect and forget.</td></tr>
+          <tr><td>PipeWire + WirePlumber</td><td>Volume and mute state through <code>wpctl</code> and <code>pactl</code>, plus <code>pactl subscribe</code> events.</td></tr>
+          <tr><td>power-profiles-daemon</td><td>The battery card's <code>powerprofilesctl</code> profile list and switcher.</td></tr>
+          <tr><td>Niri <code>$NIRI_SOCKET</code></td><td>Workspace cells and focus events. If unset, the bar runs without the workspace module.</td></tr>
+          <tr><td><code>/proc</code> + inotify</td><td>CPU, memory, disk, the recording scan and the Nix update watch.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Optional, with honest fallbacks</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Tool</th><th>Adds</th><th>Without it</th></tr></thead>
+        <tbody>
+          <tr><td><code>swaybg</code></td><td>Applies a wallpaper chosen in the picker.</td><td>The picker still opens; applying shows one error row.</td></tr>
+          <tr><td><code>imagemagick</code> (<code>magick</code> or <code>convert</code>)</td><td>204×115 previews for large wallpaper sources, cached on disk.</td><td>Sources up to 8 MP decode in-process; larger files are skipped.</td></tr>
+          <tr><td><code>gh</code></td><td>GitHub notifications, followers and stars.</td><td>The GitHub module is hidden and one line is logged. <code>-github=false</code> hides it deliberately.</td></tr>
+          <tr><td><code>ai-usagebar</code></td><td>AI usage via <code>ai-usagebar usage --json</code>.</td><td>The bar shows <code>ai --</code>; the card says the CLI is unavailable.</td></tr>
+          <tr><td><code>xdg-open</code></td><td>Opens a GitHub notification URL.</td><td>The card opens; clicking a row does nothing visible and logs once.</td></tr>
+          <tr><td><code>gpu-screen-recorder</code> + <code>~/Scripts/screenrecord</code></td><td>The recording dot and its click action.</td><td>The dot never appears.</td></tr>
+          <tr><td>BlueZ</td><td>The Bluetooth glyph, device list and pairing card.</td><td>The glyph is hidden; <code>NameOwnerChanged</code> brings it back when BlueZ returns.</td></tr>
+          <tr><td>MPRIS player</td><td>The centred now-playing label and media card.</td><td>The label is hidden. mpv needs <code>mpv-mpris</code> to be visible.</td></tr>
+          <tr><td>StatusNotifierWatcher</td><td>A watcher for tray icons. OBAR can acquire the name itself and act as host.</td><td>No tray icons; the rest of the bar is unchanged.</td></tr>
+          <tr><td>Backlight device</td><td>Brightness OSD from <code>/sys/class/backlight</code>.</td><td>The brightness OSD never appears; the volume OSD is unaffected.</td></tr>
+          <tr><td><code>xdg-user-dirs</code></td><td>Resolving <code>xdg-user-dir PICTURES</code> for the wallpaper scan.</td><td>The scan falls back to <code>$XDG_PICTURES_DIR</code>, user-dirs.dirs, then <code>~/Pictures</code>.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="note warn">
+      <span class="note-label">Notification daemon conflict</span>
+      <p>OBAR owns <code>org.freedesktop.Notifications</code>. If <code>dunst</code>, <code>mako</code>, <code>swaync</code> or another daemon already owns the name, OBAR waits without queueing rather than fighting for it. Stop the other daemon if you want OBAR's toasts. See <a href="troubleshooting.html#notify-conflict">Troubleshooting</a>.</p>
+    </div>
+
+    <h2 id="launching">Launching OBAR</h2>
+    <p>Start OBAR from your compositor's autostart path so it inherits <code>WAYLAND_DISPLAY</code>, <code>XDG_RUNTIME_DIR</code> and <code>DBUS_SESSION_BUS_ADDRESS</code>.</p>
+
+    <h3>Niri</h3>
+    <p>Add one line to your Niri config. <code>spawn-at-startup</code> runs the process after the compositor is ready:</p>
+    <div class="code">
+      <div class="code-head"><span>kdl · ~/.config/niri/config.kdl</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-kdl">spawn-at-startup "obar"</code></pre>
+    </div>
+
+    <h3>Other compositors</h3>
+    <p>Use the equivalent autostart hook. For example, Hyprland's <code>exec-once</code>:</p>
+    <div class="code">
+      <div class="code-head"><span>ini · hyprland.conf</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-ini">exec-once = obar</code></pre>
+    </div>
+    <p class="small dim">If you launch OBAR from a shell inside the session, it works too; the socket name is derived from <code>$XDG_RUNTIME_DIR</code> and <code>$WAYLAND_DISPLAY</code>.</p>
+
+    <div class="note">
+      <span class="note-label">Single instance</span>
+      <p>A running bar listens on <code>$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock</code>. One-shot commands talk to that instance and exit instead of starting a second bar. <code>--menu</code>, <code>--bar</code>, <code>--notify</code> and <code>--wall</code> are mutually exclusive.</p>
+    </div>
+
+    <h2 id="first-60">First sixty seconds</h2>
+    <p>Once the strip appears, most of OBAR is discovered by clicking it. These are the gestures worth learning first.</p>
+
+    <ol class="steps">
+      <li>
+        <h3>Click a module</h3>
+        <p>Left-click opens the module's card: Wi-Fi, Bluetooth, volume, media, battery, AI usage, GitHub, calendar, notifications, layout editor, wallpaper picker. A module without a card switches workspace, toggles recording, or does nothing by design.</p>
+      </li>
+      <li>
+        <h3>Open the layout editor</h3>
+        <p>Right-click an empty part of the bar. Three lanes — <code>left</code>, <code>center</code>, <code>right</code> — hold every module. Drag a row between lanes or up and down to reorder; toggle the checkbox to disable a module without losing its slot.</p>
+      </li>
+      <li>
+        <h3>Toggle the translucent surface</h3>
+        <p>Double-click empty bar space to switch the base surface between opaque <code>1.0</code> and translucent <code>0.85</code>. Text, icons, borders and inner panels stay opaque. Pair it with compositor blur rules from <a href="blur.html">Blur &amp; transparency</a>.</p>
+      </li>
+      <li>
+        <h3>Try the wallpaper picker</h3>
+        <p>Middle-click empty bar space, or run <code>obar --wall</code>. Search by file name, page the five-preview carousel, and apply the centred image per output through <code>swaybg</code>.</p>
+      </li>
+      <li>
+        <h3>Move the bar</h3>
+        <p>Left-click, hold and drag empty bar space towards the other screen edge. The bar commits to the top or bottom and writes <code>settings.barPosition</code>.</p>
+      </li>
+      <li>
+        <h3>Drive it from the shell</h3>
+        <p>Cards and surfaces have IPC commands, so you can bind them in Niri, Hyprland or a keyboard shortcut.</p>
+      </li>
+    </ol>
+
+    <div class="code">
+      <div class="code-head"><span>bash · IPC examples</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">obar --menu wifi
+obar --menu layout
+obar --notify history
+obar --notify dnd toggle
+obar --wall open
+obar --bar toggle</code></pre>
+    </div>
+
+    <p>The full command reference lives in <a href="configuration.html#ipc">Configuration</a>. Notification-specific commands are in <a href="notifications-osd.html#ipc">Notifications &amp; OSD</a>.</p>
+
+    <svg class="rule" aria-hidden="true"><use href="assets/icons.svg#rule2"/></svg>
+
+    <h2 id="next">Where to go next</h2>
+    <div class="grid two">
+      <a class="card" href="configuration.html">
+        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#terminal"/></svg>
+        <h3>Arrange it</h3>
+        <p>Every key in <code>layout.json</code>, the layout editor, and all startup flags and IPC commands.</p>
+        <span class="card-foot">configuration <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
+      </a>
+      <a class="card" href="modules.html">
+        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#layout"/></svg>
+        <h3>Learn the modules</h3>
+        <p>What each module reads, when it changes color, and what every button and scroll gesture does.</p>
+        <span class="card-foot">modules <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
+      </a>
+    </div>
+
+    <nav class="pager" aria-label="Previous and next">
+      <a class="prev" href="index.html">
+        <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
+        <span class="pager-title">Overview</span>
+      </a>
+      <a class="next" href="configuration.html">
+        <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
+        <span class="pager-title">Configuration, layout &amp; appearance</span>
+      </a>
+    </nav>
+  </main>
+
+  <aside class="toc" aria-label="On this page">
+    <p class="toc-label">On this page</p>
+    <nav>
+      <a href="#requirements">System requirements</a>
+      <a href="#nix-build">Build with Nix</a>
+      <a href="#go-build">Build with Go</a>
+      <a href="#services">Runtime services</a>
+      <a href="#launching">Launching OBAR</a>
+      <a href="#first-60">First sixty seconds</a>
+      <a href="#next">Where to go next</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <span>OBAR · MIT · Copyright (c) 2026 vyrx-dev</span>
+    <span class="footer-note"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>Built as plain HTML, CSS, and a little vanilla JS.</span>
+    <span><a href="https://github.com/vyrx-dev/obar">Source</a> · <a href="contributing.html">Contributing</a> · <a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">License</a></span>
+  </div>
+</footer>
+
+<script src="assets/site.js"></script>
+</body>
+</html>

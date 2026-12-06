@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Extending OBAR — OBAR</title>
+<meta name="description" content="OBAR has no runtime plugin API. This is the honest, step-by-step path for adding a compiled-in Go module across internal/modules, internal/settings, internal/bar, and cmd/obar.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+<script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html" aria-label="OBAR wiki home">
+      <svg class="brand-mark" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>
+      <span class="brand-name">obar</span>
+      <span class="brand-tag">wiki</span>
+    </a>
+    <nav class="topnav" aria-label="Primary">
+      <a href="index.html">Overview</a>
+      <a href="modules.html">Modules</a>
+      <a href="installation.html">Install</a>
+      <a class="gh" href="https://github.com/vyrx-dev/obar">GitHub <svg class="i" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
+    </nav>
+    <div class="topbar-actions">
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
+        <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
+        <svg class="i moon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
+      </button>
+      <button class="icon-btn menu-toggle" type="button" data-drawer-toggle aria-expanded="false" aria-controls="wiki-sidebar" aria-label="Open documentation menu">
+        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#menu"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<div class="shell">
+  <aside class="sidebar" id="wiki-sidebar">
+    <div class="side-inner">
+      <div class="side-head">
+        <span class="mono">documentation</span>
+        <button class="icon-btn" type="button" data-drawer-close aria-label="Close documentation menu">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg>
+        </button>
+      </div>
+      <nav class="side-nav" aria-label="Wiki">
+        <p class="side-label">Start</p>
+        <a href="index.html"><span>Overview</span><span class="num">01</span></a>
+        <a href="installation.html"><span>Installation</span><span class="num">02</span></a>
+        <p class="side-label">Customize</p>
+        <a href="configuration.html"><span>Configuration</span><span class="num">03</span></a>
+        <a href="modules.html"><span>Modules</span><span class="num">04</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">05</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">06</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">07</span></a>
+        <p class="side-label">Develop</p>
+        <a href="extending.html" aria-current="page"><span>Extending OBAR</span><span class="num">08</span></a>
+        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">09</span></a>
+        <a href="contributing.html"><span>Contributing</span><span class="num">10</span></a>
+      </nav>
+      <div class="side-foot">
+        <a href="https://github.com/vyrx-dev/obar">github.com/vyrx-dev/obar</a><br>
+        MIT · Copyright (c) 2026 vyrx-dev
+      </div>
+    </div>
+  </aside>
+  <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
+
+  <main class="content" id="main">
+    <header class="page-head">
+      <p class="eyebrow">08 · extending</p>
+      <h1>Extending OBAR</h1>
+      <p class="lead">There is no runtime plugin API. OBAR does not embed Lua, JavaScript or a WASM host, and there is no directory of drop-in modules. A new module is a Go package and a rebuild. That is the whole trade: a single binary and near-zero idle cost in exchange for compiling your changes.</p>
+      <div class="page-meta">
+        <span class="chip">compiled in</span>
+        <span class="chip">four packages</span>
+        <span class="chip">no scripting host</span>
+      </div>
+    </header>
+
+    <div class="note">
+      <span class="note-label">Read this first</span>
+      <p>If you want to rearrange existing modules, use the layout editor or <code>layout.json</code>; you do not need to touch Go. If you want a new data source, visual state or card, the path below is the supported one. The scoped guide in <code>agents/skills/adding-modules/SKILL.md</code> is the canonical checklist; this page explains it in context.</p>
+    </div>
+
+    <h2 id="why">Why there is no plugin API</h2>
+    <p>A scripting host would add a parser, a sandbox, a language runtime and a second failure surface to a process that is supposed to idle at a few megabytes. It would also make it easy to add a per-module polling loop that quietly wakes the bar every second. OBAR's modules share one event loop, one render pass and one set of lifecycle rules. Compiling a module makes those rules explicit.</p>
+
+    <p>If you are packaging OBAR for a distribution, this also means your module set is auditable at build time: no user-supplied code is loaded at runtime.</p>
+
+    <h2 id="anatomy">Anatomy of a module</h2>
+    <p>A module is wired through four packages, plus an optional backend package for its data source:</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Layer</th><th>File</th><th>Responsibility</th></tr></thead>
+        <tbody>
+          <tr><td>Renderer</td><td><code>internal/modules/&lt;name&gt;.go</code></td><td>Draw the glyph or text and return the ink bounds. One file per module.</td></tr>
+          <tr><td>Schema</td><td><code>internal/settings/settings.go</code></td><td>Register the ID, default section, default order and optional text-mode support.</td></tr>
+          <tr><td>Layout</td><td><code>internal/bar/bar.go</code></td><td>Enum, draw placement, per-frame snapshot, hit box, visibility.</td></tr>
+          <tr><td>Input &amp; cards</td><td><code>cmd/obar/</code></td><td>Click routing, text toggle, card anchor, teardown, <code>--menu</code> registration.</td></tr>
+          <tr><td>Backend</td><td><code>internal/&lt;backend&gt;/</code></td><td>D-Bus, inotify, <code>poll(2)</code> or CLI client that produces a snapshot. Optional.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <svg class="rule soft" aria-hidden="true"><use href="assets/icons.svg#rule2"/></svg>
+
+    <h2 id="renderer">1. Write the renderer</h2>
+    <p>Follow the shared right-aligned contract: accept the canvas, the face set, the output scale, the next module's left edge, the module's data and its icon/text mode; return the logical left and right edges of the drawn ink. Draw nothing and return <code>(0, 0)</code> when the module is hidden, so the section closes the gap cleanly.</p>
+
+    <p>Use the helpers in <code>internal/modules/text.go</code> rather than measuring your own boxes: <code>drawRightAlignedModule</code> for text, <code>drawRightAlignedIconModule</code> and <code>drawRightAlignedIconModuleColours</code> for a 13 px glyph + 4 px gap + 12 px value. <code>hasModuleIcon</code> checks coverage and logs once per missing codepoint; fall back to the text label when the Nerd Font lacks the glyph.</p>
+
+    <div class="code">
+      <div class="code-head"><span>go · internal/modules/weather.go (illustrative shape)</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-go">// DrawWeather draws a short weather label to the left of the nix module.
+// It returns the text's logical left and right edges.
+func DrawWeather(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32,
+    celsius int, ok bool, mode Mode) (int32, int32) {
+    label := "wx --"
+    if ok {
+        label = fmt.Sprintf("wx %d°", celsius)
+    }
+    return drawRightAlignedModule(canvas, faces, scale, nextLeft, label,
+        theme.ModuleForeground)
+}</code></pre>
+    </div>
+
+    <p>Measure gaps from ink using <code>theme.ModuleTextGap</code> (14 px), never a fixed box. If the module supports middle-click text mode, accept <code>modules.Mode</code> and honor <code>ModeText</code>. If it draws an icon, use the existing 13 px icon face so the optical size matches the rest of the chain.</p>
+
+    <h2 id="schema">2. Register the schema</h2>
+    <p>Add the lowercase ID in three places in <code>internal/settings/settings.go</code>:</p>
+    <ul>
+      <li><code>ModuleIDs</code> — the complete known set, in the order the default right chain draws.</li>
+      <li><code>DefaultModules()</code> — where the module sits in the default layout.</li>
+      <li><code>defaultSection(id)</code> — <code>left</code>, <code>center</code> or <code>right</code> when a file has no valid section.</li>
+    </ul>
+
+    <p><code>normalizeModules</code> then migrates every existing <code>layout.json</code> automatically: a missing known ID is appended enabled at the end of its default section, unknown IDs are dropped, the first duplicate wins, and every section is renumbered stably. Existing user ordering is preserved. If the module toggles between icon and text, add its ID to <code>TextModuleIDs</code> in canonical bar order as well.</p>
+
+    <div class="code">
+      <div class="code-head"><span>go · settings additions</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-go">var ModuleIDs = [...]string{
+    "workspaces", "media", "recording", "tray", "nix",
+    "cpu", "memory", "disk", "ai", "github",
+    "bluetooth", "wifi", "volume", "battery", "clock",
+    "weather", // appended; older files migrate on load
+}
+
+// If weather has a text mode, keep this list in bar order.
+var TextModuleIDs = [...]string{
+    "cpu", "memory", "disk", "ai", "github",
+    "wifi", "volume", "battery", "bluetooth", "nix", "weather",
+}</code></pre>
+    </div>
+
+    <p>Do not add a new config file or an unnecessary <code>settings.*</code> key. If a value can be derived from the backend, derive it. If it must persist, add it to the one settings object and update <code>SaveViewState</code> or a focused save function.</p>
+
+    <h2 id="bar">3. Wire the bar</h2>
+    <p>In <code>internal/bar/bar.go</code>, add the enum constant to <code>ModuleID</code> and the matching string to <code>moduleIDs</code>, in exactly the same order as <code>settings.ModuleIDs</code> and before <code>NumModules</code>. Add the backend client or getter closure to <code>bar.Clients</code> and <code>Bar</code>.</p>
+
+    <p>Sample the module once per frame in <code>Bar.snapshot(scale)</code> into <code>moduleSnapshot</code>, so measurement and drawing see identical state. Then draw it in <code>moduleDraw.drawAtNextLeft</code>, or special-case <code>drawSection</code> only for non-standard placement such as workspaces, media, tray or clock.</p>
+
+    <p>Every frame updates a hit box per module: <code>Bar.boxes[id]</code>, an <code>atomic.Int64</code> packed by <code>packBox</code>/<code>unpackBox</code>. This is what keeps a click on the module from also starting an empty-bar drag. If <code>cmd/obar</code> needs to route a click, expose a helper:</p>
+
+    <div class="code">
+      <div class="code-head"><span>go · bar hit helper</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-go">func (b *Bar) WeatherContains(x, y int32) bool {
+    return containsBox(b.box(ModuleWeather).Load(), x, y, b.scale)
+}</code></pre>
+    </div>
+
+    <p><code>Bar.DragAllowed</code> already iterates every module box plus the whole module strip and <code>TrayContains</code>, so a drawn module is automatically excluded from top/bottom drags and empty-bar gestures. Do not re-implement that check in the input handler.</p>
+
+    <h2 id="input">4. Route input and cards</h2>
+    <p>In <code>cmd/obar/</code>:</p>
+    <ul>
+      <li>Add the target to <code>clickTarget</code> in <code>text_toggle.go</code> and resolve it from the hit helper.</li>
+      <li>If middle-click toggles icon ↔ text, add a case to <code>textToggleTarget(target, button)</code>. Only <code>wl.BtnMiddle</code> may trigger text mode; never hijack empty-background middle-click, which belongs to the wallpaper picker.</li>
+      <li>Wire pointer press and wheel handlers in <code>main.go</code>.</li>
+      <li>If the module opens a card, anchor it with <code>moduleCardAnchor</code> / <code>cardAnchor</code>. Cards follow their layout section by default; the tray anchors to the clicked icon, and the layout editor, wallpaper carousel and Notification Center are always centred.</li>
+      <li>Register the card pointer in <code>destroyBarMenus</code> so output removal and teardown release it.</li>
+      <li>Add the action to <code>cardAction</code>, <code>cardActionForName</code> and <code>cardCommands</code> so <code>obar --menu weather</code> works.</li>
+    </ul>
+
+    <div class="code">
+      <div class="code-head"><span>go · cmd/obar/commands.go (illustrative)</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-go">const (
+    cardAI cardAction = iota
+    cardBattery
+    // ...
+    cardWeather
+)
+
+func cardActionForName(name string) (cardAction, bool) {
+    switch name {
+    case "weather":
+        return cardWeather, true
+    // ...
+    }
+}
+
+var cardCommands = []cardCommand{
+    // ...
+    {name: "weather", description: "forecast"},
+}</code></pre>
+    </div>
+
+    <p>Only one card is open at a time. Closing must release card-scoped resources — a BlueZ agent, a NetworkManager scan session, a decoded cover image, a wallpaper preview set. A card that holds a timer or a buffer while closed violates the idle contract.</p>
+
+    <h2 id="backend">5. Respect the event contract</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Rule</th><th>How</th></tr></thead>
+        <tbody>
+          <tr><td>No per-module polling</td><td>Use D-Bus signals, inotify, <code>poll(2)</code> or compositor events. If sampling is unavoidable, ride the shared two-second tick in <code>internal/system</code> (<code>systemTicks % N == 0</code>), as CPU, memory and disk do.</td></tr>
+          <tr><td>Skip unchanged repaints</td><td>Compare the display state before calling <code>invalidateAll()</code>. An idle tick that changes nothing must produce zero Wayland commits.</td></tr>
+          <tr><td>Fail quietly</td><td>Hide the module or draw a placeholder (<code>--</code>, <code>?</code>) and log once with <code>sync.Once</code> or <code>sync.Map</code>. Never crash the bar for a missing daemon.</td></tr>
+          <tr><td>Bound subprocesses</td><td>Always use <code>exec.CommandContext</code> with a timeout or deadline. Validate external URLs; pass absolute paths to image tools; cap concurrency and cache sizes.</td></tr>
+          <tr><td>No new config format</td><td>Persist only in <code>layout.json</code> through <code>internal/settings</code>. Machine-specific overrides belong in CLI flags.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="tests">6. Test it</h2>
+    <p>Compile-in modules are ordinary Go code, so keep the tests ordinary and hermetic:</p>
+    <ul>
+      <li>Update <code>internal/settings/settings_test.go</code> and <code>internal/bar/layout_test.go</code> whenever <code>ModuleIDs</code> or <code>TextModuleIDs</code> changes.</li>
+      <li>Unit-test the renderer on an in-memory <code>[]byte</code> buffer. Assert the returned ink bounds and the hidden <code>(0, 0)</code> case at scale 1 and 2.</li>
+      <li>For D-Bus backends, start a private <code>dbus-daemon</code> and set <code>DBUS_SESSION_BUS_ADDRESS</code>. Never touch the real session or system bus.</li>
+      <li>For CLI backends, write an executable fake into <code>t.TempDir()</code>, prepend it to <code>PATH</code>, and feed golden JSON. Never run the real <code>gh</code> or the owner's recording script.</li>
+      <li>Use <code>testutil.ShortTempDir(t)</code> for Unix sockets; <code>sun_path</code> is capped at 108 bytes.</li>
+      <li>Run under <code>-race</code>, stop every goroutine and timer in <code>t.Cleanup</code>, and run <code>scripts/measure-idle.sh</code> if the change adds rendering, ticks, buffers, surfaces or background work.</li>
+    </ul>
+
+    <div class="code">
+      <div class="code-head"><span>bash · verification gates</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">gofmt -l cmd internal
+nix develop --command go vet ./...
+nix develop --command go build ./...
+nix develop --command go test -race -count=1 ./...</code></pre>
+    </div>
+
+    <h2 id="checklist">The short checklist</h2>
+    <ol class="steps">
+      <li><h3>Renderer</h3><p>One file, shared right-aligned helpers, <code>(0,0)</code> when hidden, optional <code>Mode</code>.</p></li>
+      <li><h3>Schema</h3><p><code>ModuleIDs</code>, <code>DefaultModules</code>, <code>defaultSection</code>, optional <code>TextModuleIDs</code>.</p></li>
+      <li><h3>Bar</h3><p>Enum and string in the same order, snapshot once per frame, draw, hit box, <code>Contains</code> helper.</p></li>
+      <li><h3>Input</h3><p><code>clickTarget</code>, <code>textToggleTarget</code>, pointer and wheel routing.</p></li>
+      <li><h3>Card</h3><p>Anchor, <code>destroyBarMenus</code>, <code>cardAction</code>, <code>cardCommands</code>, scoped resource release.</p></li>
+      <li><h3>Proof</h3><p>Race tests, settings/layout tests, and an idle benchmark if anything new can wake up.</p></li>
+    </ol>
+
+    <div class="note">
+      <span class="note-label">Scope</span>
+      <p>The four scoped skills under <code>agents/skills/</code> are the detailed references: <code>adding-modules</code>, <code>ui-cards-theme</code>, <code>wayland-rendering-blur</code> and <code>testing-and-performance</code>. Read the matching one before editing that area.</p>
+    </div>
+
+    <nav class="pager" aria-label="Previous and next">
+      <a class="prev" href="battery-power.html">
+        <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
+        <span class="pager-title">Battery &amp; power management</span>
+      </a>
+      <a class="next" href="troubleshooting.html">
+        <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
+        <span class="pager-title">Troubleshooting</span>
+      </a>
+    </nav>
+  </main>
+
+  <aside class="toc" aria-label="On this page">
+    <p class="toc-label">On this page</p>
+    <nav>
+      <a href="#why">Why no plugin API</a>
+      <a href="#anatomy">Anatomy of a module</a>
+      <a href="#renderer">1. Renderer</a>
+      <a href="#schema">2. Schema</a>
+      <a href="#bar">3. Bar wiring</a>
+      <a href="#input">4. Input &amp; cards</a>
+      <a href="#backend">5. Event contract</a>
+      <a href="#tests">6. Tests</a>
+      <a href="#checklist">Checklist</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <span>OBAR · MIT · Copyright (c) 2026 vyrx-dev</span>
+    <span class="footer-note"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>Built as plain HTML, CSS, and a little vanilla JS.</span>
+    <span><a href="https://github.com/vyrx-dev/obar">Source</a> · <a href="contributing.html">Contributing</a> · <a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">License</a></span>
+  </div>
+</footer>
+
+<script src="assets/site.js"></script>
+</body>
+</html>
