@@ -180,14 +180,20 @@ func (m *Menu) calendarActionAtLocked(x, y int32) (delta int, ok bool) {
 	prevLeft, nextLeft, size, buttonTop := calendarChevronBoxes(m.cardWidth)
 	localX := x - card.x
 	localY := y - (card.y + m.contentTopLocked())
-	if localY < buttonTop || localY >= buttonTop+size {
+	if localY < 0 || localY >= theme.CalendarHeaderHeight {
 		return 0, false
 	}
-	switch {
-	case localX >= prevLeft && localX < prevLeft+size:
-		return -1, true
-	case localX >= nextLeft && localX < nextLeft+size:
-		return 1, true
+	if localY >= buttonTop && localY < buttonTop+size {
+		switch {
+		case localX >= prevLeft && localX < prevLeft+size:
+			return -1, true
+		case localX >= nextLeft && localX < nextLeft+size:
+			return 1, true
+		}
+	}
+	if localX >= theme.MenuTextIndent && localX < prevLeft-theme.CalendarChevronGap {
+		// Clicking the month title jumps back to today.
+		return 0, true
 	}
 	return 0, false
 }
@@ -207,8 +213,12 @@ func (m *Menu) drawCalendar(canvas *render.Canvas, state *calendarDraw, card rec
 	ascent, descent, _ := face.Metrics()
 
 	titleBaseline := top + (theme.CalendarHeaderHeight*scale+int32(ascent)-int32(descent))/2
+	titleColour := theme.MenuForeground
+	if state.hover == 2 {
+		titleColour = theme.MenuHoverForeground
+	}
 	canvas.DrawStringBold(face, contentX, titleBaseline,
-		strings.ToLower(month.Format("January 2006")), withContent(theme.MenuForeground))
+		strings.ToLower(month.Format("January 2006")), withContent(titleColour))
 
 	prevLeft, nextLeft, size, buttonTop := calendarChevronBoxes(m.cardWidth)
 	chevronFace := m.calendarFaceSet(face.Large)
@@ -219,7 +229,7 @@ func (m *Menu) drawCalendar(canvas *render.Canvas, state *calendarDraw, card rec
 		buttonX := card.x + left*scale
 		hovered := state.hover == index
 		if hovered {
-			canvas.FillRect(buttonX, chevronTop, chevronSize, chevronSize,
+			canvas.FillRoundRect(buttonX, chevronTop, chevronSize, chevronSize, 4*scale,
 				withContent(theme.MenuHoverBackground))
 		}
 		colour := theme.MenuSecondaryForeground

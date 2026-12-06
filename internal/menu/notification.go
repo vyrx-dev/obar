@@ -7,35 +7,61 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// drawNotificationRow paints one two-line notification-history row: a 13/600
-// title with the 10/400 relative time on the same line, and a 12/400 body.
-// There is no source/app line, matching the on-screen toast. A title with no
-// body centres alone in the 52 px row; a critical row keeps the 2 px danger
-// accent. Static rows are the "… N more"/empty line and use only Label.
-func (m *Menu) drawNotificationRow(canvas *render.Canvas, item Item, hovered bool, card rect,
+// notificationDeleteBox is the dismiss button's box relative to the card's
+// top-left corner. It stays inside the inset card at the row's right edge.
+func notificationDeleteBox(cardWidth, rowHeight int32) (left, top, size int32) {
+	size = theme.NotifyHistoryDeleteSize
+	left = cardWidth - theme.MenuBoxInset - 10 - size
+	top = (rowHeight - size) / 2
+	return left, top, size
+}
+
+// drawNotificationRow paints one two-line notification card inset inside the
+// history row: a 13/600 title with the 10/400 relative time on the same line,
+// and an optional 12/400 body. A title with no body centres alone. A critical
+// card keeps the 2 px danger accent. Static rows are the empty state and use
+// only Label.
+func (m *Menu) drawNotificationRow(canvas *render.Canvas, item Item, hovered, deleteHovered bool, card rect,
 	top, rowHeight int32, scale int32, withContent func(color.RGBA) color.RGBA,
 	fillRow func(top, height int32, col color.RGBA)) {
-	if hovered {
-		fillRow(top, rowHeight, withContent(theme.MenuHoverBackground))
-	}
-	left := card.x + 14*scale
-	right := card.x + card.w - 14*scale
-	deleteSize := theme.NotifyHistoryDeleteSize * scale
-	deleteLeft := right - deleteSize
-	textRight := deleteLeft - 8*scale
+	set := m.cardFace(m.faces.Small)
+	ascent, descent, _ := set.Metrics()
 	if item.Static {
-		set := m.cardFace(m.faces.Small)
-		ascent, descent, _ := set.Metrics()
+		label := fitText(set, item.Label, card.w-2*theme.MenuBoxInset*scale)
+		labelWidth := int32(set.MeasureString(label))
 		baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
-		canvas.DrawString(set, left, baseline,
-			fitText(set, item.Label, right-left), withContent(theme.MenuSecondaryForeground))
+		canvas.DrawString(set, card.x+(card.w-labelWidth)/2, baseline,
+			label, withContent(theme.MenuSecondaryForeground))
 		return
 	}
+
+	boxInset := theme.MenuBoxInset * scale
+	boxGapY := 3 * scale
+	boxX := card.x + boxInset
+	boxY := top + boxGapY
+	boxW := card.w - 2*boxInset
+	boxH := rowHeight - 2*boxGapY
+	radius := theme.MenuPanelRadius * scale
+	background := theme.MenuBoxFill
+	if hovered {
+		background = theme.MenuHoverBackground
+	}
+	canvas.FillAndStrokeRoundRect(boxX, boxY, boxW, boxH,
+		radius, radius, radius, radius, theme.MenuBorderWidth*scale,
+		withContent(background), withContent(theme.MenuDivider))
 	if item.Critical {
-		accentX := card.x + theme.MenuBorderWidth*scale
-		canvas.FillRect(accentX, top, theme.NotifyAccentWidth*scale, rowHeight,
+		canvas.FillRoundRectSegment(boxX, boxY, boxW, boxH,
+			radius, radius, radius, radius,
+			boxX+theme.MenuBorderWidth*scale, boxY, theme.NotifyAccentWidth*scale, boxH,
 			withContent(theme.NotifyUrgencyCritical))
 	}
+
+	left := boxX + 12*scale
+	if item.Critical {
+		left = boxX + 14*scale
+	}
+	deleteLeft, deleteTop, deleteSize := notificationDeleteBox(card.w/scale, rowHeight/scale)
+	textRight := card.x + deleteLeft*scale - 8*scale
 
 	title := m.cardFace(m.faces.Title)
 	body := m.cardFace(m.faces.Primary)
@@ -44,8 +70,8 @@ func (m *Menu) drawNotificationRow(canvas *render.Canvas, item Item, hovered boo
 		tiny = body
 	}
 	drawLine := func(set *render.FaceSet, x, lineTop, lineHeight int32, text string, colour color.RGBA) {
-		ascent, descent, _ := set.Metrics()
-		baseline := lineTop + (lineHeight+int32(ascent)-int32(descent))/2
+		lineAscent, lineDescent, _ := set.Metrics()
+		baseline := lineTop + (lineHeight+int32(lineAscent)-int32(lineDescent))/2
 		canvas.DrawString(set, x, baseline, text, withContent(colour))
 	}
 
@@ -62,22 +88,25 @@ func (m *Menu) drawNotificationRow(canvas *render.Canvas, item Item, hovered boo
 	if timeText != "" {
 		titleWidth -= 8 * scale
 	}
+
 	if item.Detail == "" {
-		lineTop := top + (rowHeight-theme.NotifyTitleLine*scale)/2
-		drawLine(title, left, lineTop, theme.NotifyTitleLine*scale,
+		lineHeight := theme.NotifyTitleLine * scale
+		lineTop := boxY + (boxH-lineHeight)/2
+		drawLine(title, left, lineTop, lineHeight,
 			fitText(title, titleText, titleWidth), theme.MenuForeground)
 		if timeText != "" {
-			drawLine(tiny, textRight-timeWidth, lineTop, theme.NotifyTitleLine*scale,
+			drawLine(tiny, textRight-timeWidth, lineTop, lineHeight,
 				timeText, theme.MenuSecondaryForeground)
 		}
-		drawNotificationTrash(canvas, m.faces, card, top, rowHeight, deleteLeft, deleteSize, hovered, withContent)
+		drawNotificationClose(canvas, m.faces, card.x+deleteLeft*scale, top+deleteTop*scale,
+			deleteSize*scale, scale, hovered, deleteHovered, withContent)
 		return
 	}
 
 	const titleLine int32 = 18
 	const bodyLine int32 = 16
 	const gap int32 = 4
-	textTop := top + (rowHeight-(titleLine+gap+bodyLine)*scale)/2
+	textTop := boxY + (boxH-(titleLine+gap+bodyLine)*scale)/2
 	titleTop := textTop
 	bodyTop := titleTop + (titleLine+gap)*scale
 	drawLine(title, left, titleTop, titleLine*scale,
@@ -85,34 +114,44 @@ func (m *Menu) drawNotificationRow(canvas *render.Canvas, item Item, hovered boo
 	drawLine(body, left, bodyTop, bodyLine*scale,
 		fitText(body, item.Detail, textRight-left), theme.NotifyBodyForeground)
 	if timeText != "" {
-		drawLine(tiny, textRight-timeWidth, titleTop, titleLine*scale, timeText, theme.MenuSecondaryForeground)
+		drawLine(tiny, textRight-timeWidth, titleTop, titleLine*scale,
+			timeText, theme.MenuSecondaryForeground)
 	}
-	drawNotificationTrash(canvas, m.faces, card, top, rowHeight, deleteLeft, deleteSize, hovered, withContent)
+	drawNotificationClose(canvas, m.faces, card.x+deleteLeft*scale, top+deleteTop*scale,
+		deleteSize*scale, scale, hovered, deleteHovered, withContent)
 }
 
-// notificationTrashRune picks the MDI trash when the installed CaskaydiaCove
+// notificationCloseRune picks the MDI close when the installed CaskaydiaCove
 // face has it, otherwise the card close glyph.
-func notificationTrashRune(faces *render.FaceSet) rune {
-	if faces != nil && faces.HasIcon(theme.NotifyHistoryTrashGlyph) {
-		return theme.NotifyHistoryTrashGlyph
+func notificationCloseRune(faces *render.FaceSet) rune {
+	if faces != nil && faces.HasIcon(theme.NotifyHistoryCloseGlyph) {
+		return theme.NotifyHistoryCloseGlyph
 	}
-	return theme.NotifyHistoryTrashFallback
+	return theme.NotifyHistoryCloseLegacy
 }
 
-func drawNotificationTrash(canvas *render.Canvas, faces *render.FaceSet, card rect, top, rowHeight, left, size int32,
-	hovered bool, withContent func(color.RGBA) color.RGBA) {
+// drawNotificationClose paints the card's dismiss button: quiet at rest, a
+// little brighter while its card is hovered, and a filled critical box when the
+// button itself is under the pointer.
+func drawNotificationClose(canvas *render.Canvas, faces *render.FaceSet, left, top, size, scale int32,
+	cardHovered, hovered bool, withContent func(color.RGBA) color.RGBA) {
 	if faces == nil || faces.Icon == nil {
 		return
 	}
-	colour := theme.MenuArtGlyph
-	if hovered {
-		colour = theme.NotifyUrgencyCritical
-	}
 	set := &render.FaceSet{Primary: faces.Icon, Fallback: faces.Fallback}
-	glyph := string(notificationTrashRune(faces))
+	colour := theme.MenuDimForeground
+	switch {
+	case hovered:
+		canvas.FillRoundRect(left, top, size, size, 4*scale,
+			withContent(theme.MenuSelectedBackground))
+		colour = theme.NotifyUrgencyCritical
+	case cardHovered:
+		colour = theme.MenuSecondaryForeground
+	}
+	glyph := string(notificationCloseRune(faces))
 	width := int32(faces.Icon.MeasureString(glyph))
 	ascent, descent, _ := set.Metrics()
 	x := left + (size-width)/2
-	baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
+	baseline := top + (size+int32(ascent)-int32(descent))/2
 	canvas.DrawString(set, x, baseline, glyph, withContent(colour))
 }

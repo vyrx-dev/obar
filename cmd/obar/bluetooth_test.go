@@ -58,9 +58,29 @@ func rowByID(t *testing.T, items []menu.Item, id string) menu.Item {
 	return menu.Item{}
 }
 
+func heroMetaByID(t *testing.T, items []menu.Item, id string) menu.Item {
+	t.Helper()
+	for _, item := range items {
+		if item.ID == id && item.QuietLabel {
+			return item
+		}
+	}
+	t.Fatalf("no hero metadata row with ID %q in %+v", id, items)
+	return menu.Item{}
+}
+
 func rowIndexByID(items []menu.Item, id string) int {
 	for i, item := range items {
 		if item.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func rowIndexByLabel(items []menu.Item, label string) int {
+	for i, item := range items {
+		if item.Label == label {
 			return i
 		}
 	}
@@ -99,41 +119,71 @@ func TestBluetoothCardHeaderAndPoweredOff(t *testing.T) {
 	}
 }
 
-func TestBluetoothCardIsOneFlatList(t *testing.T) {
+func TestBluetoothCardHeroAndSections(t *testing.T) {
 	_, items := bluetoothMenuItems(bluetoothCardSnapshot(true), nil, "", false)
-	want := []string{
-		string(testSpeakerPath),
-		string(testBudsPath),
-		string(testKeyboardPath),
-		string(testGamepadPath),
+	if len(items) == 0 || !items[0].Spacer || items[0].Height != 8 || !items[0].Pinned {
+		t.Fatalf("connected list does not open with an 8 px pinned spacer: %+v", items)
 	}
-	if len(items) != len(want) {
-		t.Fatalf("rows = %+v, want %d device rows", items, len(want))
+
+	// Connected devices are sorted by name: Anker Speaker, then OnePlus Buds.
+	speakerIndex := rowIndexByID(items, string(testSpeakerPath))
+	budsIndex := rowIndexByID(items, string(testBudsPath))
+	if speakerIndex < 0 || budsIndex < 0 || speakerIndex > budsIndex {
+		t.Fatalf("connected order = speaker %d, buds %d", speakerIndex, budsIndex)
 	}
-	for i, id := range want {
-		if items[i].ID != id {
-			t.Fatalf("row %d = %q, want %q (connected, paired, available by name)", i, items[i].ID, id)
-		}
+	if !items[speakerIndex-1].Spacer || !items[speakerIndex-1].BoxStart || !items[speakerIndex-1].Pinned {
+		t.Fatalf("hero box does not start with a pinned spacer: %+v", items[speakerIndex-1])
 	}
-	for _, item := range items {
-		if item.Section {
-			t.Fatalf("section label survived: %+v", item)
-		}
-		if item.Detail != "" {
-			t.Fatalf("second line survived: %+v", item)
-		}
-		if item.Height != 42 {
-			t.Fatalf("row height = %d, want the Wi-Fi 42 px row", item.Height)
+	title := items[speakerIndex]
+	if !title.Box || !title.Pinned || title.Height != 28 || !title.TitleFace || !title.TightIcon {
+		t.Fatalf("hero title = %+v", title)
+	}
+	meta := items[speakerIndex+1]
+	if !meta.Box || !meta.Pinned || !meta.QuietLabel || meta.Height != 30 {
+		t.Fatalf("hero metadata = %+v", meta)
+	}
+	if !items[speakerIndex+2].Spacer || !items[speakerIndex+2].BoxEnd || !items[speakerIndex+2].Pinned {
+		t.Fatalf("hero box does not end with a pinned spacer: %+v", items[speakerIndex+2])
+	}
+	if !items[speakerIndex+3].Spacer || items[speakerIndex+3].Height != 6 || items[speakerIndex+3].Box {
+		t.Fatalf("hero card is not followed by a 6 px gap: %+v", items[speakerIndex+3])
+	}
+
+	pairedIndex := rowIndexByLabel(items, "paired")
+	availableIndex := rowIndexByLabel(items, "available")
+	if pairedIndex < 0 || availableIndex < 0 || pairedIndex > availableIndex {
+		t.Fatalf("section headings = paired %d, available %d", pairedIndex, availableIndex)
+	}
+	for _, heading := range []menu.Item{items[pairedIndex], items[availableIndex]} {
+		if !heading.Heading || !heading.Static || heading.Height != 22 {
+			t.Fatalf("section heading = %+v", heading)
 		}
 	}
 
-	// Without a scan, a cached discovery entry is not offered at all.
-	_, idle := bluetoothMenuItems(bluetoothCardSnapshot(false), nil, "", false)
-	if len(idle) != 3 {
-		t.Fatalf("idle rows = %+v, want connected and paired only", idle)
+	keyboard := rowByID(t, items, string(testKeyboardPath))
+	if !keyboard.TightIcon || keyboard.Height != 40 || keyboard.Trailing != "" {
+		t.Fatalf("paired row = %+v", keyboard)
 	}
+	if keyboard.ActionID2 != bluetoothForgetPrefix+string(testKeyboardPath) {
+		t.Fatalf("paired forget action = %+v", keyboard)
+	}
+
+	gamepad := rowByID(t, items, string(testGamepadPath))
+	if !gamepad.TightIcon || gamepad.Height != 40 {
+		t.Fatalf("available row = %+v", gamepad)
+	}
+	if gamepad.ActionID2 != "" || gamepad.ActionIcon2 != 0 {
+		t.Fatalf("an unpaired available row must not offer forget: %+v", gamepad)
+	}
+
+	// Without a scan, a cached discovery entry is not offered at all and no
+	// available section appears.
+	_, idle := bluetoothMenuItems(bluetoothCardSnapshot(false), nil, "", false)
 	if rowIndexByID(idle, string(testGamepadPath)) >= 0 {
 		t.Fatal("the unpaired cached gamepad appeared without a scan")
+	}
+	if rowIndexByLabel(idle, "available") >= 0 {
+		t.Fatalf("an available heading appeared with no nearby devices: %+v", idle)
 	}
 
 	// A powered adapter with nothing around still says so, as one static row.
@@ -196,8 +246,8 @@ func TestBluetoothUnnamedDevicesSitBehindAToggle(t *testing.T) {
 	if !toggle.KeepOpen || !toggle.Submenu {
 		t.Fatalf("toggle row must keep the card open and draw a chevron: %+v", toggle)
 	}
-	if toggle.Disabled || toggle.Static || toggle.Height != 42 || toggle.Detail != "" {
-		t.Fatalf("toggle row is not a plain 42 px row: %+v", toggle)
+	if toggle.Disabled || toggle.Static || toggle.Height != 36 || toggle.Detail != "" {
+		t.Fatalf("toggle row is not a plain 36 px row: %+v", toggle)
 	}
 	if toggle.ActionID2 != "" || toggle.ActionIcon2 != 0 {
 		t.Fatalf("the toggle row must not offer forget: %+v", toggle)
@@ -218,7 +268,7 @@ func TestBluetoothUnnamedDevicesSitBehindAToggle(t *testing.T) {
 	// follow it with the address BlueZ reports, still without a forget icon.
 	_, expanded := bluetoothMenuItems(snapshot, nil, "", true)
 	hide := rowByID(t, expanded, bluetoothUnnamedID)
-	if hide.Label != "hide unnamed devices" || !hide.KeepOpen {
+	if hide.Label != "hide unnamed devices" || !hide.KeepOpen || hide.Height != 36 {
 		t.Fatalf("hide row = %+v", hide)
 	}
 	unnamedIndex := rowIndexByID(expanded, string(unnamedPath))
@@ -226,7 +276,7 @@ func TestBluetoothUnnamedDevicesSitBehindAToggle(t *testing.T) {
 		t.Fatalf("expanding did not list the unnamed devices: %+v", expanded)
 	}
 	unnamed := rowByID(t, expanded, string(unnamedPath))
-	if unnamed.Label != "42-F2-B4-39-72-5E" || unnamed.Height != 42 || unnamed.Detail != "" {
+	if unnamed.Label != "42-F2-B4-39-72-5E" || unnamed.Height != 40 || unnamed.Detail != "" {
 		t.Fatalf("unnamed row = %+v", unnamed)
 	}
 	if unnamed.ActionID2 != "" || unnamed.ActionIcon2 != 0 || unnamed.Trailing != "" {
@@ -258,33 +308,35 @@ func TestBluetoothUnnamedDevicesSitBehindAToggle(t *testing.T) {
 func TestBluetoothDeviceRowShape(t *testing.T) {
 	_, items := bluetoothMenuItems(bluetoothCardSnapshot(true), nil, "", false)
 
-	connected := rowByID(t, items, string(testBudsPath))
-	if connected.Icon != bluetoothIconHeadphones || connected.Label != "OnePlus Buds 4" {
-		t.Fatalf("connected row = %+v", connected)
+	buds := rowByID(t, items, string(testBudsPath))
+	if buds.Icon != bluetoothIconHeadphones || buds.Label != "OnePlus Buds 4" {
+		t.Fatalf("connected title = %+v", buds)
 	}
-	if connected.Detail != "" || connected.Height != 42 {
-		t.Fatalf("connected row is not one 42 px line: %+v", connected)
+	if buds.Detail != "" || buds.Height != 28 || !buds.TitleFace || !buds.EndDot {
+		t.Fatalf("connected title shape = %+v", buds)
 	}
-	if connected.Trailing != "90%" {
-		t.Fatalf("connected battery = %q, want 90%%", connected.Trailing)
-	}
-	if connected.Suffix != string(bluetoothIconConnected) {
-		t.Fatalf("connected suffix = %q", connected.Suffix)
-	}
-	if connected.ActionID2 != bluetoothForgetPrefix+string(testBudsPath) || connected.ActionIcon2 != bluetoothIconForget {
-		t.Fatalf("connected forget action = %+v", connected)
+	if buds.ActionID != "" || buds.ActionID2 != "" {
+		t.Fatalf("connected title invented an action: %+v", buds)
 	}
 
-	speaker := rowByID(t, items, string(testSpeakerPath))
-	if speaker.Trailing != "" || speaker.Detail != "" {
-		t.Fatalf("battery-less connected row = %+v", speaker)
+	budsMeta := heroMetaByID(t, items, string(testBudsPath))
+	if budsMeta.Label != "connected · 90%" || !budsMeta.QuietLabel || budsMeta.Height != 30 {
+		t.Fatalf("connected metadata = %+v", budsMeta)
 	}
-	if speaker.Suffix != string(bluetoothIconConnected) {
-		t.Fatalf("connected suffix missing: %+v", speaker)
+	if budsMeta.ActionID != string(testBudsPath) || budsMeta.ActionIcon != bluetoothIconDisconnect {
+		t.Fatalf("connected disconnect = %+v", budsMeta)
+	}
+	if budsMeta.ActionID2 != bluetoothForgetPrefix+string(testBudsPath) || budsMeta.ActionIcon2 != bluetoothIconForget {
+		t.Fatalf("connected forget = %+v", budsMeta)
+	}
+
+	speakerMeta := heroMetaByID(t, items, string(testSpeakerPath))
+	if speakerMeta.Label != "connected" || speakerMeta.Trailing != "" {
+		t.Fatalf("battery-less connected metadata = %+v", speakerMeta)
 	}
 
 	paired := rowByID(t, items, string(testKeyboardPath))
-	if paired.Trailing != "" || paired.Suffix != "" || paired.Detail != "" {
+	if paired.Trailing != "" || paired.Suffix != "" || paired.Detail != "" || !paired.TightIcon || paired.Height != 40 {
 		t.Fatalf("paired row = %+v", paired)
 	}
 	if paired.ActionID2 != bluetoothForgetPrefix+string(testKeyboardPath) {
@@ -292,8 +344,8 @@ func TestBluetoothDeviceRowShape(t *testing.T) {
 	}
 
 	available := rowByID(t, items, string(testGamepadPath))
-	if available.Detail != "" || available.Trailing != "" {
-		t.Fatalf("available row must not show a signal percentage: %+v", available)
+	if available.Detail != "" || available.Trailing != "" || !available.TightIcon || available.Height != 40 {
+		t.Fatalf("available row = %+v", available)
 	}
 	if available.Suffix != "" {
 		t.Fatalf("available row has a suffix: %+v", available)
@@ -304,13 +356,13 @@ func TestBluetoothDeviceRowShape(t *testing.T) {
 
 	// A row action runs while the card stays up, so the pending text and any
 	// error line are visible.
-	if !connected.KeepOpen || !paired.KeepOpen || !available.KeepOpen {
-		t.Fatalf("device rows must keep the card open: connected=%+v paired=%+v available=%+v",
-			connected, paired, available)
+	if !buds.KeepOpen || !paired.KeepOpen || !available.KeepOpen {
+		t.Fatalf("device rows must keep the card open: buds=%+v paired=%+v available=%+v",
+			buds, paired, available)
 	}
 }
 
-func TestBluetoothBatteryIsATrailingValue(t *testing.T) {
+func TestBluetoothConnectedMetaBattery(t *testing.T) {
 	snapshot := bluetoothCardSnapshot(false)
 	snapshot.Devices = []bluetooth.Device{
 		{Path: testBudsPath, Name: "Buds", Paired: true, Connected: true, Battery: 87, HasBattery: true},
@@ -319,8 +371,8 @@ func TestBluetoothBatteryIsATrailingValue(t *testing.T) {
 	}
 	_, items := bluetoothMenuItems(snapshot, nil, "", false)
 
-	if got := rowByID(t, items, string(testBudsPath)).Trailing; got != "87%" {
-		t.Fatalf("connected battery = %q, want 87%%", got)
+	if got := heroMetaByID(t, items, string(testBudsPath)).Label; got != "connected · 87%" {
+		t.Fatalf("connected metadata = %q, want connected · 87%%", got)
 	}
 	if got := rowByID(t, items, string(testKeyboardPath)).Trailing; got != "" {
 		t.Fatalf("paired trailing = %q, want nothing", got)
@@ -365,23 +417,24 @@ func TestBluetoothPendingDisablesTheRow(t *testing.T) {
 	_, items := bluetoothMenuItems(bluetoothCardSnapshot(true), pending, "", false)
 
 	buds := rowByID(t, items, string(testBudsPath))
-	if buds.Trailing != "pairing…" || !buds.Disabled {
-		t.Fatalf("pending row = %+v", buds)
+	if !buds.Disabled || buds.EndDot {
+		t.Fatalf("pending title = %+v", buds)
 	}
-	if buds.Detail != "" {
-		t.Fatalf("pending row grew a second line: %+v", buds)
+	budsMeta := heroMetaByID(t, items, string(testBudsPath))
+	if budsMeta.Label != "pairing…" || !budsMeta.Disabled {
+		t.Fatalf("pending metadata = %+v", budsMeta)
 	}
-	if buds.ActionID2 != "" || buds.ActionIcon2 != 0 || buds.Suffix != "" {
-		t.Fatalf("pending row kept its actions: %+v", buds)
+	if budsMeta.ActionID != "" || budsMeta.ActionID2 != "" {
+		t.Fatalf("pending metadata kept its actions: %+v", budsMeta)
 	}
-	if !buds.KeepOpen {
-		t.Fatalf("pending row must keep the card open until its result lands: %+v", buds)
+	if !buds.KeepOpen || !budsMeta.KeepOpen {
+		t.Fatalf("pending rows must keep the card open until their result lands: %+v / %+v", buds, budsMeta)
 	}
 
 	// Every other row keeps its normal shape while one operation runs.
-	speaker := rowByID(t, items, string(testSpeakerPath))
-	if speaker.Disabled || speaker.ActionID2 == "" || speaker.Suffix == "" {
-		t.Fatalf("unrelated row changed during a pending action: %+v", speaker)
+	speakerMeta := heroMetaByID(t, items, string(testSpeakerPath))
+	if speakerMeta.Disabled || speakerMeta.ActionID == "" || speakerMeta.ActionID2 == "" {
+		t.Fatalf("unrelated row changed during a pending action: %+v", speakerMeta)
 	}
 }
 
@@ -394,8 +447,11 @@ func TestBluetoothErrorRow(t *testing.T) {
 	if first.Label != "connection failed" || !first.DetailCritical || !first.Static || first.ID != "" {
 		t.Fatalf("error row = %+v", first)
 	}
-	if items[1].ID != string(testSpeakerPath) {
-		t.Fatalf("error row did not sit above the first device: %+v", items[1])
+	if !items[1].Spacer || items[1].Height != 8 {
+		t.Fatalf("error row did not sit above the connected spacer: %+v", items[1])
+	}
+	if rowIndexByID(items, string(testSpeakerPath)) < 0 {
+		t.Fatalf("connected rows vanished after an error: %+v", items)
 	}
 
 	// The error survives the powered-off branches as exactly one static line.

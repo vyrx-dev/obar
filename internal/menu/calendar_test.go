@@ -257,6 +257,56 @@ func TestCalendarChevronsStepTheMonthAndSwallowDays(t *testing.T) {
 	}
 }
 
+func TestCalendarTitleClicksBackToToday(t *testing.T) {
+	m := calendarTestMenu(t, theme.BarBottom)
+	var steps []int
+	m.calendar.onMonth = func(delta int) { steps = append(steps, delta) }
+	card := m.cardRectLocked()
+	contentTop := card.y + m.contentTopLocked()
+	titleX := card.x + theme.MenuTextIndent + 10
+	titleY := contentTop + theme.CalendarHeaderHeight/2
+
+	delta, ok := m.calendarActionAtLocked(titleX, titleY)
+	if !ok || delta != 0 {
+		t.Fatalf("title action = %d, %v, want today (0, true)", delta, ok)
+	}
+	if got := m.calendarHoverAtLocked(titleX, titleY); got != 2 {
+		t.Fatalf("title hover = %d, want 2", got)
+	}
+	m.handleClick(titleX, titleY, wl.BtnLeft, 0)
+	if len(steps) != 1 || steps[0] != 0 {
+		t.Fatalf("title click steps = %v, want [0]", steps)
+	}
+	if !m.IsOpen() {
+		t.Fatal("a title click closed the calendar")
+	}
+}
+
+func TestCalendarTitleBrightensOnHover(t *testing.T) {
+	m := calendarTestMenu(t, theme.BarBottom)
+	m.calendarHover = 2
+	m.publishDrawStateLocked()
+	canvas := drawSlideTest(m, m.surfaceW, m.surfaceH)
+
+	card := m.cardRectLocked()
+	contentTop := card.y + m.contentTopLocked()
+	found := false
+	for y := contentTop; y < contentTop+theme.CalendarHeaderHeight; y++ {
+		for x := card.x + theme.MenuTextIndent; x < card.x+card.w/2; x++ {
+			if redAt(canvas, x, y) == theme.MenuHoverForeground.R {
+				found = true
+				break
+			}
+		}
+		if found {
+			break
+		}
+	}
+	if !found {
+		t.Fatal("the hovered month title did not brighten")
+	}
+}
+
 func TestOpenWithoutItemsStillRejects(t *testing.T) {
 	m := &Menu{}
 	if err := m.Open(Header{}, nil); err == nil {
@@ -519,8 +569,8 @@ func TestHoverHitboxesStayLogicalAtHiDPI(t *testing.T) {
 		m.calendar = nil
 		m.header = Header{Title: "Wi-Fi", ExtraActionID: "refresh", ExtraActionIcon: '\uf021'}
 		left, top := m.headerExtraButton()
-		if !m.headerExtraHoverAtLocked(card.x+left+14, card.y+m.contentTopLocked()+top+14) {
-			t.Fatalf("scale %d header extra hover = false at button centre, want true", scale)
+		if got := m.headerHoverAtLocked(card.x+left+14, card.y+m.contentTopLocked()+top+14); got != 1 {
+			t.Fatalf("scale %d header extra hover = %d at button centre, want 1", scale, got)
 		}
 	}
 }

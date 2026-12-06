@@ -50,25 +50,33 @@ func TestOpenLayoutPanelAlwaysCentres(t *testing.T) {
 	}
 }
 
-func TestLayoutDragHighlightSpansTheFullThird(t *testing.T) {
+func TestLayoutLanePanelsAreInsetAndEqual(t *testing.T) {
 	card := rect{x: 730, y: 60, w: 460, h: 400}
+	const panelTop, panelBottom = int32(72), int32(450)
 	for _, test := range []struct {
 		section int
 		want    rect
 	}{
-		{0, rect{x: 730, y: 120, w: 153, h: 330}},
-		{1, rect{x: 883, y: 120, w: 153, h: 330}},
-		{2, rect{x: 1036, y: 120, w: 154, h: 330}},
+		{0, rect{x: 742, y: panelTop, w: 140, h: panelBottom - panelTop}},
+		{1, rect{x: 890, y: panelTop, w: 140, h: panelBottom - panelTop}},
+		{2, rect{x: 1038, y: panelTop, w: 140, h: panelBottom - panelTop}},
 	} {
-		// The list runs from the divider down to the 10 px bar-side band.
-		if got := layoutHighlightRect(card, 120, card.y+card.h-10, test.section); got != test.want {
-			t.Fatalf("section %d highlight = %+v, want %+v", test.section, got, test.want)
+		if got := layoutLaneRect(card, 1, panelTop, panelBottom, test.section); got != test.want {
+			t.Fatalf("section %d panel = %+v, want %+v", test.section, got, test.want)
 		}
 	}
-	first := layoutHighlightRect(card, 120, 450, 0)
-	last := layoutHighlightRect(card, 120, 450, 2)
-	if first.x != card.x || last.x+last.w != card.x+card.w {
-		t.Fatalf("highlight leaves the card edges: first=%+v last=%+v", first, last)
+	first := layoutLaneRect(card, 1, panelTop, panelBottom, 0)
+	last := layoutLaneRect(card, 1, panelTop, panelBottom, 2)
+	if first.x-card.x != theme.LayoutCardInset {
+		t.Fatalf("first panel inset = %d, want %d", first.x-card.x, theme.LayoutCardInset)
+	}
+	if card.x+card.w-(last.x+last.w) != theme.LayoutCardInset {
+		t.Fatalf("last panel right inset = %d, want %d",
+			card.x+card.w-(last.x+last.w), theme.LayoutCardInset)
+	}
+	scaled := rect{x: -20, y: 0, w: 920, h: 800}
+	if got := layoutLaneRect(scaled, 2, panelTop, panelBottom, 1); got.w != 280 || got.x != scaled.x+layoutColumnLeft(460, 1)*2 {
+		t.Fatalf("2x centre panel = %+v, want a 280 px lane at twice the logical offset", got)
 	}
 }
 

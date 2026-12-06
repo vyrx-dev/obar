@@ -773,6 +773,15 @@ func (b *Bar) WorkspaceAt(x, y int32) (niri.Workspace, bool) {
 	return row.workspaces[index], true
 }
 
+// Workspaces returns a copy of the workspaces currently displayed on this bar.
+func (b *Bar) Workspaces() []niri.Workspace {
+	row := b.workspaceRow.Load()
+	if row == nil || len(row.workspaces) == 0 {
+		return nil
+	}
+	return append([]niri.Workspace(nil), row.workspaces...)
+}
+
 // storeWorkspaceRow records the row a section just drew. The bar keeps its own
 // copy because the snapshot slice is rebuilt on the next frame.
 func (b *Bar) storeWorkspaceRow(left int32, workspaces []niri.Workspace, scale int32) {

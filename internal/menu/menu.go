@@ -32,17 +32,29 @@ const (
 	AnchorAt
 )
 
-// Header is the card's top row. ActionID makes the switch or pill actionable.
-// ExtraActionID and ExtraActionIcon add a second 28 px icon button immediately
-// left of the switch; ExtraActionSpin replaces its glyph with a rotating ring
-// while the card is open, for an in-progress scan. SwitchKeepOpen leaves the
-// card up after the switch is clicked, for a switch that reports its progress
-// in the card.
+// Header is the card's top row. ActionID makes the switch or an icon button
+// actionable. ExtraActionID and ExtraActionIcon add a second 28 px icon button
+// immediately left of the switch or primary icon; ExtraActionSpin replaces its
+// glyph with a rotating ring while the card is open, for an in-progress scan.
+// SwitchKeepOpen leaves the card up after the switch is clicked, for a switch
+// that reports its progress in the card.
 type Header struct {
-	Title               string
-	Icon                rune
-	ActionID            string
-	ActionDisabled      bool
+	Title string
+	Icon  rune
+	// Subtitle is an optional quiet count or suffix drawn 8 px after Title in
+	// MenuSecondaryForeground.
+	Subtitle       string
+	ActionID       string
+	ActionDisabled bool
+	// ActionIcon draws a 28 px icon button at the card's right edge when the
+	// header is not a switch. ActionActive highlights it as on and
+	// ActionKeepOpen leaves the card up after a click.
+	ActionIcon     rune
+	ActionActive   bool
+	ActionKeepOpen bool
+	// ExtraActionActive highlights the secondary icon button, such as an
+	// enabled do-not-disturb toggle.
+	ExtraActionActive   bool
 	Switch              bool
 	SwitchOn            bool
 	SwitchKeepOpen      bool
@@ -194,6 +206,9 @@ type Item struct {
 	QuietSecondary string
 	// TitleFace draws the row's label with the 13 px semibold title face.
 	TitleFace bool
+	// QuietLabel draws the row's label with the 11 px regular face in the
+	// secondary tone, for compact metadata lines inside boxed hero cards.
+	QuietLabel bool
 	// Dot draws a small secondary dot before the label, marking a stream that
 	// is playing without a row highlight.
 	Dot bool
@@ -294,7 +309,7 @@ type drawState struct {
 	transportHover int32
 	transportPress int32
 	cornerHover    bool
-	headerHover    bool
+	headerHover    int
 	background     color.RGBA
 	// cardWidth and cardHeight are the settled card size the list was measured
 	// against. The slide draws the card at this size and only its offset along
@@ -464,10 +479,11 @@ type Menu struct {
 	transportID    string
 	transportHover int32
 	cornerHover    bool
-	// headerHover is the header refresh button under the pointer and
-	// calendarHover is the clock card's prev/next box (-1 none, 0 prev, 1 next).
-	// Both are plain snapshot fields painted without a timer.
-	headerHover   bool
+	// headerHover is the header button under the pointer (0 none, 1 extra,
+	// 2 primary icon) and calendarHover is the clock card's hovered box
+	// (-1 none, 0 prev, 1 next, 2 month title). Both are plain snapshot fields
+	// painted without a timer.
+	headerHover   int
 	calendarHover int
 	// splitHover is the side of a Split row (-1, 0 left, 1 right); splitDrag
 	// tracks a slider drag inside one of its two columns.
@@ -707,12 +723,12 @@ func (m *Menu) ResetScroll() {
 func (m *Menu) ClearHover() {
 	m.mu.Lock()
 	if m.hover == -1 && !m.actionHover && m.transportHover == -1 && !m.cornerHover &&
-		!m.headerHover && m.calendarHover == -1 {
+		m.headerHover == 0 && m.calendarHover == -1 {
 		m.mu.Unlock()
 		return
 	}
 	m.hover, m.actionHover, m.transportHover, m.cornerHover = -1, false, -1, false
-	m.headerHover, m.calendarHover = false, -1
+	m.headerHover, m.calendarHover = 0, -1
 	m.publishDrawStateLocked()
 	if m.popup != nil {
 		m.popup.Invalidate()
@@ -1153,7 +1169,7 @@ func (m *Menu) openLocked(header Header, items []Item) error {
 	m.transportID = ""
 	m.transportHover = -1
 	m.cornerHover = false
-	m.headerHover = false
+	m.headerHover = 0
 	m.calendarHover = -1
 	m.splitHover = -1
 	m.splitDrag = false
@@ -1658,7 +1674,7 @@ func (m *Menu) Close() {
 	m.transportID = ""
 	m.transportHover = -1
 	m.cornerHover = false
-	m.headerHover = false
+	m.headerHover = 0
 	m.calendarHover = -1
 	if m.prompt != nil && m.popup != nil {
 		m.popup.SetKeyboardInteractivity(wl.KeyboardNone)
@@ -1778,7 +1794,7 @@ func (m *Menu) hideLocked() {
 	m.transportID = ""
 	m.transportHover = -1
 	m.cornerHover = false
-	m.headerHover = false
+	m.headerHover = 0
 	m.calendarHover = -1
 	m.progress.Store(0)
 }
@@ -2223,12 +2239,68 @@ func (m *Menu) animationCurrent(generation uint64) bool {
 	return m.animGeneration == generation
 }
 
+// headerPrimaryButton is the primary header icon button's logical box at the
+// card's right edge, vertically centred.
+func (m *Menu) headerPrimaryButton() (left, top int32) {
+	const buttonSize int32 = 28
+	right := m.cardWidth - m.textIndentValue()
+	return right - buttonSize, (theme.MenuTitleHeight - buttonSize) / 2
+}
+
 // headerExtraButton is the second header button's logical box inside the card:
-// immediately left of the switch, vertically centred.
+// immediately left of the switch or the primary icon, vertically centred.
 func (m *Menu) headerExtraButton() (left, top int32) {
 	const buttonSize int32 = 28
-	right := m.cardWidth - m.textIndentValue() - theme.MenuSwitchWidth - theme.MenuActionGap
+	right := m.cardWidth - m.textIndentValue()
+	switch {
+	case m.header.Switch:
+		right -= theme.MenuSwitchWidth + theme.MenuActionGap
+	case m.header.ActionID != "" && m.header.ActionIcon != 0:
+		right -= buttonSize + theme.MenuActionGap
+	}
 	return right - buttonSize, (theme.MenuTitleHeight - buttonSize) / 2
+}
+
+// drawHeaderIconButton paints one 28 px header icon button with a rounded pill
+// fill for its active and hover states. A spinning extra action keeps its ring.
+func (m *Menu) drawHeaderIconButton(canvas *render.Canvas, icon rune, buttonX, buttonY, buttonSize, scale int32,
+	disabled, active, hovered, spin bool, withContent func(color.RGBA) color.RGBA) {
+	glyph := theme.MenuSecondaryForeground
+	switch {
+	case disabled:
+		glyph = theme.MenuDimForeground
+	case active:
+		fill := theme.MenuSelectedBackground
+		glyph = theme.WarningForeground
+		if hovered {
+			fill = theme.MenuHoverBackground
+			glyph = theme.MenuHoverForeground
+		}
+		canvas.FillRoundRect(buttonX, buttonY, buttonSize, buttonSize, 4*scale, withContent(fill))
+	case hovered:
+		canvas.FillRoundRect(buttonX, buttonY, buttonSize, buttonSize, 4*scale,
+			withContent(theme.MenuHoverBackground))
+		glyph = theme.MenuHoverForeground
+	}
+	colour := withContent(glyph)
+	if spin && m.spinOn.Load() {
+		drawSpinRing(canvas,
+			float64(buttonX)+float64(buttonSize)/2,
+			float64(buttonY)+float64(buttonSize)/2,
+			float64(scale),
+			math.Float64frombits(m.spinAngle.Load()),
+			colour)
+		return
+	}
+	face := m.faces
+	if m.faces.Large != nil {
+		face = &render.FaceSet{Primary: m.faces.Large, Fallback: m.faces.Fallback}
+	}
+	glyphWidth := int32(face.MeasureString(string(icon)))
+	gAscent, gDescent, _ := face.Metrics()
+	glyphX := buttonX + (buttonSize-glyphWidth)/2
+	baseline := buttonY + (buttonSize+int32(gAscent)-int32(gDescent))/2
+	canvas.DrawString(face, glyphX, baseline, string(icon), colour)
 }
 
 func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
@@ -2301,6 +2373,14 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			titleX += int32(m.faces.MeasureString(string(header.Icon))) + 10*scale
 		}
 		canvas.DrawStringBold(m.faces, titleX, titleBaseline, header.Title, withContent(theme.MenuForeground))
+		if header.Subtitle != "" {
+			subtitle := m.cardFace(m.faces.Small)
+			subtitleAscent, subtitleDescent, _ := subtitle.Metrics()
+			subtitleBaseline := top + (titleHeight*scale+int32(subtitleAscent)-int32(subtitleDescent))/2
+			subtitleX := titleX + int32(m.faces.MeasureStringBold(header.Title)) + 8*scale
+			canvas.DrawString(subtitle, subtitleX, subtitleBaseline, header.Subtitle,
+				withContent(theme.MenuSecondaryForeground))
+		}
 		if header.Switch {
 			switchWidth, switchHeight := theme.MenuSwitchWidth*scale, theme.MenuSwitchHeight*scale
 			switchX := card.x + card.w - theme.MenuTextIndent*scale - switchWidth
@@ -2320,39 +2400,22 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			}
 			canvas.FillCircle(knobX+knobDiameter/2, knobY+knobDiameter/2, knobDiameter/2, withContent(knobColour))
 		}
+		const headerButtonSize int32 = 28
 		if header.ExtraActionID != "" && header.ExtraActionIcon != 0 {
 			buttonLeft, buttonTop := m.headerExtraButton()
-			buttonSize := 28 * scale
-			buttonX := card.x + buttonLeft*scale
-			buttonY := top + buttonTop*scale
-			buttonColour := theme.MenuSecondaryForeground
-			if state.headerHover {
-				buttonColour = theme.MenuHoverForeground
-			}
-			if state.headerHover {
-				canvas.FillRect(buttonX, buttonY, buttonSize, buttonSize, withContent(theme.MenuHoverBackground))
-			}
-			if m.spinOn.Load() {
-				drawSpinRing(canvas,
-					float64(buttonX)+float64(buttonSize)/2,
-					float64(buttonY)+float64(buttonSize)/2,
-					float64(scale),
-					math.Float64frombits(m.spinAngle.Load()),
-					withContent(buttonColour))
-			} else {
-				// The idle button keeps the static refresh glyph.
-				face := m.faces
-				if m.faces.Large != nil {
-					face = &render.FaceSet{Primary: m.faces.Large, Fallback: m.faces.Fallback}
-				}
-				glyph := string(header.ExtraActionIcon)
-				glyphSize := 16 * scale
-				glyphWidth := int32(face.MeasureString(glyph))
-				glyphX := buttonX + (buttonSize-glyphSize)/2
-				glyphY := buttonY + (buttonSize-glyphSize)/2
-				canvas.DrawString(face, glyphX+(glyphSize-glyphWidth)/2,
-					glyphY+glyphSize-3*scale, glyph, withContent(buttonColour))
-			}
+			m.drawHeaderIconButton(canvas, header.ExtraActionIcon,
+				card.x+buttonLeft*scale, top+buttonTop*scale,
+				headerButtonSize*scale, scale,
+				header.ExtraActionDisabled, header.ExtraActionActive,
+				state.headerHover == 1, header.ExtraActionSpin, withContent)
+		}
+		if !header.Switch && header.ActionID != "" && header.ActionIcon != 0 {
+			buttonLeft, buttonTop := m.headerPrimaryButton()
+			m.drawHeaderIconButton(canvas, header.ActionIcon,
+				card.x+buttonLeft*scale, top+buttonTop*scale,
+				headerButtonSize*scale, scale,
+				header.ActionDisabled, header.ActionActive,
+				state.headerHover == 2, false, withContent)
 		}
 		dividerY := top + titleHeight*scale
 		canvas.FillRect(card.x+border, dividerY, card.w-2*border, border, withContent(theme.MenuDivider))
@@ -2516,7 +2579,8 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 		if item.Notification {
 			hovered := index == state.hover && !item.Static
-			m.drawNotificationRow(canvas, item, hovered, card, top, rowHeight, scale, withContent, fillRow)
+			deleteHovered := hovered && state.actionHover
+			m.drawNotificationRow(canvas, item, hovered, deleteHovered, card, top, rowHeight, scale, withContent, fillRow)
 			return
 		}
 
@@ -2689,6 +2753,12 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			labelMeasure = func(text string) int32 { return int32(labelFace.MeasureString(text)) }
 			labelDraw = func(x, baseline int32, text string, colour color.RGBA) {
 				canvas.DrawString(labelFace, x, baseline, text, withContent(colour))
+			}
+		} else if item.QuietLabel {
+			labelFace = endFace
+			labelMeasure = func(text string) int32 { return int32(labelFace.MeasureString(text)) }
+			labelDraw = func(x, baseline int32, text string, _ color.RGBA) {
+				canvas.DrawString(labelFace, x, baseline, text, withContent(theme.MenuSecondaryForeground))
 			}
 		}
 		fitted := fitText(labelFace, item.Label, labelWidth)
@@ -2900,21 +2970,40 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if boxOpen {
 		boxPanels = append(boxPanels, boxPanel{boxPanelTop, boxPanelHeight, boxRoundTop, false})
 	}
-	for _, panel := range boxPanels {
-		drawMenuBoxPanel(canvas, card.x+boxInset, panel.top+rowRise, panel.height, boxWidth,
-			m.boxFill, scale, panel.roundTop, panel.roundEnd, withContent)
+	clipBottom := plate.y + plate.h
+	if bottomPad > 0 && card.y+card.h-bottomPad < clipBottom {
+		clipBottom = card.y + card.h - bottomPad
 	}
+	if clipBottom > plate.y {
+		canvas.SetClip(plate.x, plate.y, plate.w, clipBottom-plate.y)
+		for _, panel := range boxPanels {
+			if panel.top >= clipBottom {
+				continue
+			}
+			drawMenuBoxPanel(canvas, card.x+boxInset, panel.top+rowRise, panel.height, boxWidth,
+				m.boxFill, scale, panel.roundTop, panel.roundEnd, withContent)
+		}
 
-	for index, item := range items[:prefix] {
-		drawItem(item, top, int32(index))
-		top += itemHeight(item) * scale
+		for index, item := range items[:prefix] {
+			if top >= clipBottom {
+				break
+			}
+			drawItem(item, top, int32(index))
+			top += itemHeight(item) * scale
+		}
+		listTop := top
+
+		for offset, item := range items[prefix+scroll:] {
+			if top >= clipBottom {
+				break
+			}
+			drawItem(item, top, prefix+scroll+int32(offset))
+			top += itemHeight(item) * scale
+		}
+		canvas.SetClip(plate.x, plate.y, plate.w, plate.h)
+		top = listTop
 	}
 	listTop := top
-
-	for offset, item := range items[prefix+scroll:] {
-		drawItem(item, top, prefix+scroll+int32(offset))
-		top += itemHeight(item) * scale
-	}
 
 	// A subtle scroll indicator, only when the body list is longer than the
 	// settled card. The pinned current block and section label do not scroll.
@@ -2980,7 +3069,8 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 // including the pinned prefix and the scroll offset.
 func (m *Menu) rowPositionLocked(y int32) (int32, int32, bool) {
 	card := m.cardRectLocked()
-	if y < card.y || y >= card.y+card.h {
+	_, bottomPad := m.barInsetPads()
+	if y < card.y || y >= card.y+card.h-bottomPad {
 		return 0, 0, false
 	}
 	relative := y - card.y
@@ -4403,6 +4493,18 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 				return Item{ID: m.header.ActionID, Disabled: m.header.ActionDisabled, KeepOpen: m.header.SwitchKeepOpen}, true
 			}
 		}
+		if !m.header.Switch && m.header.ActionID != "" && m.header.ActionIcon != 0 {
+			buttonLeft, buttonTop := m.headerPrimaryButton()
+			const buttonSize int32 = 28
+			if x >= card.x+buttonLeft && x < card.x+buttonLeft+buttonSize &&
+				y >= top+buttonTop && y < top+buttonTop+buttonSize {
+				return Item{
+					ID:       m.header.ActionID,
+					Disabled: m.header.ActionDisabled,
+					KeepOpen: m.header.ActionKeepOpen,
+				}, true
+			}
+		}
 		top += theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
 	}
 	if y < top {
@@ -4434,10 +4536,10 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 			if item.Static {
 				return Item{}, false
 			}
-			size := theme.NotifyHistoryDeleteSize
-			deleteX := card.x + m.cardWidth - 14 - size
-			deleteY := card.y + top + (itemHeight(item)-size)/2
-			if x >= deleteX && x < deleteX+size && cardY >= deleteY && cardY < deleteY+size {
+			deleteLeft, deleteTop, deleteSize := notificationDeleteBox(m.cardWidth, itemHeight(item))
+			deleteX := card.x + deleteLeft
+			deleteY := card.y + top + deleteTop
+			if x >= deleteX && x < deleteX+deleteSize && cardY >= deleteY && cardY < deleteY+deleteSize {
 				return Item{ID: item.ID, Delete: true}, true
 			}
 			return Item{ID: item.ID}, true
@@ -4665,7 +4767,10 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 	index := int32(-1)
 	transportHover := int32(-1)
 	cornerHover := false
-	headerHover := inside && m.headerExtraHoverAtLocked(x, y)
+	headerHover := 0
+	if inside {
+		headerHover = m.headerHoverAtLocked(x, y)
+	}
 	calendarHover := -1
 	if inside && m.calendar != nil {
 		calendarHover = m.calendarHoverAtLocked(x, y)
@@ -4680,6 +4785,14 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 			if hit.zone == splitZoneName {
 				splitHover = hit.side
 			}
+		}
+	}
+	if inside && action {
+		// A dismiss button is part of its notification card, so keep the row
+		// hovered too. The card then paints its hover surface while the × gets
+		// its own active treatment.
+		if item, ok := m.itemAtLocked(x, y); ok && item.Delete {
+			index = m.hoverIndexAtLocked(x, y)
 		}
 	}
 	if index == m.hover && action == m.actionHover && transportHover == m.transportHover && cornerHover == m.cornerHover && splitHover == m.splitHover && headerHover == m.headerHover && calendarHover == m.calendarHover {
@@ -4716,10 +4829,10 @@ func (m *Menu) cornerHoverAtLocked(x, y int32) bool {
 	return ok && item.Corner
 }
 
-// actionHoverAtLocked reports whether the pointer is over the current block's
-// 28x28 disconnect button.
+// actionHoverAtLocked reports whether the pointer is over a block's 28x28
+// action button or a notification's dismiss button.
 func (m *Menu) actionHoverAtLocked(x, y int32) bool {
-	if item, ok := m.itemAtLocked(x, y); ok && item.Footer {
+	if item, ok := m.itemAtLocked(x, y); ok && (item.Footer || item.Delete) {
 		return true
 	}
 	card := m.cardRectLocked()
@@ -4755,32 +4868,51 @@ func (m *Menu) actionHoverAtLocked(x, y int32) bool {
 	return false
 }
 
-// headerExtraHoverAtLocked reports whether the pointer is over the header's
-// extra action button (the Wi-Fi/Bluetooth refresh and the GitHub clear tick).
-func (m *Menu) headerExtraHoverAtLocked(x, y int32) bool {
-	if m.header.Title == "" || m.header.ExtraActionID == "" || m.header.ExtraActionIcon == 0 {
-		return false
+// headerHoverAtLocked reports which enabled header button is under the
+// pointer: 0 none, 1 the extra action, 2 the primary icon button.
+func (m *Menu) headerHoverAtLocked(x, y int32) int {
+	if m.header.Title == "" {
+		return 0
 	}
 	card := m.cardRectLocked()
-	left, top := m.headerExtraButton()
+	top := card.y + m.contentTopLocked()
 	const buttonSize int32 = 28
-	buttonX := card.x + left
-	buttonY := card.y + m.contentTopLocked() + top
-	return x >= buttonX && x < buttonX+buttonSize &&
-		y >= buttonY && y < buttonY+buttonSize
+	inside := func(left, buttonTop int32) bool {
+		buttonX := card.x + left
+		buttonY := top + buttonTop
+		return x >= buttonX && x < buttonX+buttonSize &&
+			y >= buttonY && y < buttonY+buttonSize
+	}
+	if m.header.ExtraActionID != "" && m.header.ExtraActionIcon != 0 && !m.header.ExtraActionDisabled {
+		left, buttonTop := m.headerExtraButton()
+		if inside(left, buttonTop) {
+			return 1
+		}
+	}
+	if !m.header.Switch && m.header.ActionID != "" && m.header.ActionIcon != 0 && !m.header.ActionDisabled {
+		left, buttonTop := m.headerPrimaryButton()
+		if inside(left, buttonTop) {
+			return 2
+		}
+	}
+	return 0
 }
 
-// calendarHoverAtLocked returns the clock card chevron under the pointer:
-// -1 none, 0 previous month, 1 next month.
+// calendarHoverAtLocked returns the clock card header box under the pointer:
+// -1 none, 0 previous month, 1 next month, 2 the month title.
 func (m *Menu) calendarHoverAtLocked(x, y int32) int {
 	delta, ok := m.calendarActionAtLocked(x, y)
 	if !ok {
 		return -1
 	}
-	if delta < 0 {
+	switch {
+	case delta < 0:
 		return 0
+	case delta > 0:
+		return 1
+	default:
+		return 2
 	}
-	return 1
 }
 
 // promptActionAtLocked maps a click to the compact prompt's actions. The

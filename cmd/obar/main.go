@@ -166,10 +166,51 @@ const (
 	wifiRefreshIcon = '\U000F0450'
 )
 
-// wifiMenuItems maps one scan onto one flat card: the header with the radio
-// switch and the scan button, then one 42 px row per network, the current one
-// first. The connected network is never repeated in the list and no row carries
-// a second line; the tick and the trailing signal say what the row is.
+// wifiSignalIcon maps the access point's strength onto a four-step Nerd Font
+// signal glyph.
+func wifiSignalIcon(strength uint8) rune {
+	switch {
+	case strength >= 75:
+		return '\U000F0928'
+	case strength >= 50:
+		return '\U000F0925'
+	case strength >= 25:
+		return '\U000F0922'
+	default:
+		return '\U000F091F'
+	}
+}
+
+// wifiBandLabel names the access point's frequency band, or returns an empty
+// string for an unknown frequency.
+func wifiBandLabel(freq uint32) string {
+	switch {
+	case freq >= 5925:
+		return "6 GHz"
+	case freq >= 4900:
+		return "5 GHz"
+	case freq >= 2400:
+		return "2.4 GHz"
+	default:
+		return ""
+	}
+}
+
+// wifiConnectionMeta is the quiet line under the connected network: band, IP
+// and signal joined by the card's dot separator.
+func wifiConnectionMeta(current network.WiFiNetwork) string {
+	parts := make([]string, 0, 3)
+	for _, part := range []string{wifiBandLabel(current.Frequency), current.IP, current.Signal()} {
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+// wifiMenuItems builds one card: the header with the radio switch and scan
+// button, a hero box per connected network, then the available list with an
+// explicit section heading.
 func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
 	header := menu.Header{
 		Title:    "wifi",
@@ -190,50 +231,87 @@ func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
 		snapshot.Problem == network.WiFiProblemScan
 
 	var items []menu.Item
+	active := false
 	for _, current := range snapshot.Networks {
 		if !current.Active {
 			continue
 		}
-		row := menu.Item{
-			ID:           string(current.APPath),
-			Label:        current.SSID,
-			Trailing:     current.Signal(),
-			TrailingLock: current.Secured(),
-			Suffix:       "\uf00c",
-			ActionID:     network.WiFiDisconnectID,
-			ActionIcon:   '\uf011',
-			Height:       42,
-			// A tap on the current network is a no-op, so it must not
-			// dismiss the card.
-			KeepOpen: true,
+		if !active {
+			items = append(items, menu.Item{Spacer: true, Height: 8, Pinned: true})
+			active = true
+		}
+		meta := menu.Item{
+			ID:         string(current.APPath),
+			Label:      wifiConnectionMeta(current),
+			QuietLabel: true,
+			ActionID:   network.WiFiDisconnectID,
+			ActionIcon: '\uf011',
+			Height:     30,
+			Box:        true,
+			Pinned:     true,
+			KeepOpen:   true,
+			NoHover:    true,
 		}
 		if current.SavedPath != "" {
-			row.ActionID2 = network.WiFiForgetID
-			row.ActionIcon2 = network.WiFiForgetIcon
+			meta.ActionID2 = network.WiFiForgetID
+			meta.ActionIcon2 = network.WiFiForgetIcon
 		}
-		items = append(items, row)
+		items = append(items,
+			menu.Item{Spacer: true, Height: 6, Box: true, BoxStart: true, Pinned: true},
+			menu.Item{
+				ID:        string(current.APPath),
+				Icon:      wifiSignalIcon(current.Strength),
+				TightIcon: true,
+				Label:     current.SSID,
+				TitleFace: true,
+				EndDot:    true,
+				Height:    28,
+				Box:       true,
+				Pinned:    true,
+				KeepOpen:  true,
+				NoHover:   true,
+			},
+			meta,
+			menu.Item{Spacer: true, Height: 6, Box: true, BoxEnd: true, Pinned: true},
+			menu.Item{Spacer: true, Height: 6, Pinned: true},
+		)
 	}
 
-	added := 0
+	var available []network.WiFiNetwork
 	for _, candidate := range snapshot.Networks {
-		if candidate.Active {
-			continue
+		if !candidate.Active {
+			available = append(available, candidate)
 		}
-		items = append(items, menu.Item{
-			ID:           string(candidate.APPath),
-			Label:        candidate.SSID,
-			Trailing:     candidate.Signal(),
-			TrailingLock: candidate.Secured(),
-			Height:       42,
-			KeepOpen:     !candidate.CanActivate(),
-		})
-		added++
 	}
+	if len(available) > 0 {
+		if !active {
+			items = append(items, menu.Item{Spacer: true, Height: 6})
+		}
+		items = append(items, menu.Item{Heading: true, Label: "available", Height: 22, Static: true})
+		for _, candidate := range available {
+			saved := ""
+			if candidate.SavedPath != "" {
+				saved = "saved"
+			}
+			items = append(items, menu.Item{
+				ID:             string(candidate.APPath),
+				Icon:           wifiSignalIcon(candidate.Strength),
+				TightIcon:      true,
+				Label:          candidate.SSID,
+				QuietSecondary: saved,
+				Trailing:       candidate.Signal(),
+				TrailingLock:   candidate.Secured(),
+				Height:         40,
+				KeepOpen:       !candidate.CanActivate(),
+			})
+		}
+	}
+
 	if snapshot.Problem != "" {
 		items = append(items, menu.Item{ID: "problem", Label: snapshot.Problem, Height: 42, Disabled: true})
 	} else if !snapshot.Ready {
 		items = append(items, menu.Item{ID: "scanning", Label: "scanning…", Height: 42, Disabled: true})
-	} else if added == 0 {
+	} else if len(available) == 0 {
 		items = append(items, menu.Item{ID: "empty", Label: "no other networks", Height: 42, Disabled: true})
 	}
 	return header, items
@@ -252,6 +330,99 @@ func powerProfileIcon(name string) rune {
 	default:
 		return 0
 	}
+}
+
+// batteryStateLabel is UPower's Device.State as the card's status word.
+func batteryStateLabel(state uint32) string {
+	switch state {
+	case 1:
+		return "charging"
+	case 2:
+		return "discharging"
+	case 3:
+		return "empty"
+	case 4:
+		return "full"
+	case 5:
+		return "pending charge"
+	case 6:
+		return "pending discharge"
+	default:
+		return "battery"
+	}
+}
+
+// batteryStatusIcon is the bolt while charging and a filled battery body
+// otherwise. The percentage is not clamped here, so a caller may pass the raw
+// reading.
+func batteryStatusIcon(percent int, state uint32) rune {
+	if state == 1 || state == 5 {
+		return '\uf0e7'
+	}
+	switch {
+	case percent >= 88:
+		return '\uf240'
+	case percent >= 63:
+		return '\uf241'
+	case percent >= 38:
+		return '\uf242'
+	case percent >= 13:
+		return '\uf243'
+	default:
+		return '\uf244'
+	}
+}
+
+// batteryMenuItems is the battery card: a meter hero for the running reading
+// and a heading-led list of power profiles, with the active one marked.
+func batteryMenuItems(profiles []string, current string, percent int, state uint32, hasBattery bool) []menu.Item {
+	var items []menu.Item
+	if hasBattery {
+		if percent < 0 {
+			percent = 0
+		}
+		if percent > 100 {
+			percent = 100
+		}
+		charging := state == 1 || state == 5
+		items = append(items,
+			menu.Item{Spacer: true, Height: 8},
+			menu.Item{Spacer: true, Height: 6, Box: true, BoxStart: true},
+			menu.Item{
+				Meter:          true,
+				Box:            true,
+				Height:         36,
+				Label:          string(batteryStatusIcon(percent, state)) + "  " + batteryStateLabel(state),
+				Level:          percent,
+				Trailing:       fmt.Sprintf("%d%%", percent),
+				DetailCritical: percent <= 10,
+				DetailWarning:  !charging && percent > 10 && percent <= 25,
+			},
+			menu.Item{Spacer: true, Height: 6, Box: true, BoxEnd: true},
+			menu.Item{Spacer: true, Height: 6},
+		)
+	}
+	if len(profiles) > 0 {
+		if !hasBattery {
+			items = append(items, menu.Item{Spacer: true, Height: 6})
+		}
+		items = append(items, menu.Item{Heading: true, Label: "power profile", Height: 22, Static: true})
+		for _, name := range profiles {
+			row := menu.Item{
+				ID:        name,
+				Label:     name,
+				Icon:      powerProfileIcon(name),
+				TightIcon: true,
+				Height:    34,
+			}
+			if name == current {
+				row.TitleFace = true
+				row.EndDot = true
+			}
+			items = append(items, row)
+		}
+	}
+	return items
 }
 
 const trayMenuBackID = "menu:back"
@@ -687,8 +858,14 @@ func main() {
 		button  uint32
 		target  clickTarget
 	}
+	type scrollTarget int
+	const (
+		scrollVolume scrollTarget = iota
+		scrollWorkspaces
+	)
 	type barScroll struct {
 		bar     *bar.Bar
+		target  scrollTarget
 		notches int
 	}
 	type profilesResult struct {
@@ -746,6 +923,11 @@ func main() {
 	bluetoothNotices := make(chan bluetooth.Notice, 4)
 	bluetoothPending := make(map[dbus.ObjectPath]string)
 	menuCloses := make(chan struct{}, 4)
+	type notifyCenterAction struct {
+		id     string
+		delete bool
+	}
+	notifyCenterActions := make(chan notifyCenterAction, 8)
 	mediaCommands := make(chan mediaCommand, 4)
 	mediaSeeks := make(chan int, 4)
 	mediaPages := make(chan mediaPage, 4)
@@ -845,6 +1027,20 @@ func main() {
 		return notify.NewStrip(client, pointer, postNotifyEvent, output, info, placement, state)
 	}, barPlacement)
 	defer notifyGroup.Close()
+	// refreshNotifyCenter rebuilds the open Notification Center in place. Any
+	// model change funnels through syncAllNotifications, so the card, the strip
+	// and the queued D-Bus signals never disagree.
+	refreshNotifyCenter := func() {
+		if notifyHistoryMenu == nil || !notifyHistoryMenu.IsOpen() {
+			return
+		}
+		header, items := notifyCenterItems(notifyManager.CenterEntries(), notifyManager.DND(), time.Now())
+		notifyHistoryMenu.SetItems(header, items)
+	}
+	syncAllNotifications := func() {
+		syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+		refreshNotifyCenter()
+	}
 
 	// repaintAllSurfaces redraws every bar, every card the session has created,
 	// a visible OSD and any visible toast after the global surface opacity
@@ -1526,6 +1722,7 @@ func main() {
 			m.SetWidth(theme.WifiMenuWidth)
 			m.SetMaxHeight(theme.WifiMenuMaxHeight)
 			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxFill(theme.MenuBoxFill)
 			wifiMenus[b] = m
 		}
 		header, items := wifiMenuItems(wifiSnapshot)
@@ -1671,6 +1868,7 @@ func main() {
 			m.SetWidth(theme.BluetoothMenuWidth)
 			m.SetMaxHeight(theme.BluetoothMenuMaxHeight)
 			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxFill(theme.MenuBoxFill)
 			bluetoothMenus[b] = m
 		}
 		bluetoothSnapshot = bluetoothClient.Snapshot()
@@ -1979,7 +2177,13 @@ func main() {
 			if calendarMenu != m || !m.IsOpen() {
 				return
 			}
-			calendarMonth = calendarMonth.AddDate(0, delta, 0)
+			if delta == 0 {
+				// Clicking the month title returns to the current month.
+				today := time.Now()
+				calendarMonth = time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, today.Location())
+			} else {
+				calendarMonth = calendarMonth.AddDate(0, delta, 0)
+			}
 			m.SetCalendarMonth(calendarMonth)
 		}
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleClock))
@@ -2096,12 +2300,9 @@ func main() {
 		if m == nil {
 			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
 				func(item menu.Item) {
-					id, ok := notifyHistoryEntryID(item.ID)
-					if !ok {
-						return
-					}
-					if _, restored := notifyManager.RestoreID(id); restored {
-						syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+					select {
+					case notifyCenterActions <- notifyCenterAction{id: item.ID}:
+					default:
 					}
 				},
 				func() {
@@ -2114,17 +2315,15 @@ func main() {
 			m.SetMaxHeight(theme.NotifyHistoryMaxHeight)
 			m.SetBarInset(theme.MenuBarSideInset)
 			m.SetNotificationDelete(func(rowID string) {
-				entryID, ok := notifyHistoryEntryID(rowID)
-				if !ok || !notifyManager.DeleteHistory(entryID) {
-					return
+				select {
+				case notifyCenterActions <- notifyCenterAction{id: rowID, delete: true}:
+				default:
 				}
-				header, items := notifyHistoryItems(notifyManager.HistoryEntries(), time.Now())
-				m.SetItems(header, items)
 			})
 			notifyHistoryMenus[b] = m
 		}
-		header, items := notifyHistoryItems(notifyManager.HistoryEntries(), time.Now())
-		m.SetAnchor(notifyHistoryAnchor())
+		header, items := notifyCenterItems(notifyManager.CenterEntries(), notifyManager.DND(), time.Now())
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleClock))
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: notification history: %v", err)
 			m.Close()
@@ -2247,7 +2446,7 @@ func main() {
 			delete(githubToastURLs, oldest)
 		}
 		if posted {
-			syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+			syncAllNotifications()
 		}
 	}
 	startGitHubMarkRead := func() {
@@ -2572,18 +2771,11 @@ func main() {
 				}, nil)
 			m.SetWidth(theme.BatteryMenuWidth)
 			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxFill(theme.MenuBoxFill)
 			batteryMenus[b] = m
 		}
-		items := make([]menu.Item, len(profilesCache))
-		for i, name := range profilesCache {
-			items[i] = menu.Item{
-				ID:      name,
-				Label:   name,
-				Icon:    powerProfileIcon(name),
-				Height:  34,
-				Current: name == currentProfile,
-			}
-		}
+		pct, state, ok := batteryClient.Snapshot()
+		items := batteryMenuItems(profilesCache, currentProfile, pct, state, ok)
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleBattery))
 		if err := m.Open(menu.Header{}, items); err != nil {
 			log.Printf("obar: power menu: %v", err)
@@ -2591,6 +2783,13 @@ func main() {
 			return
 		}
 		batteryMenu, batteryMenuBar = m, b
+	}
+	refreshBatteryMenu := func() {
+		if batteryMenu == nil || !batteryMenu.IsOpen() {
+			return
+		}
+		pct, state, ok := batteryClient.Snapshot()
+		batteryMenu.SetItems(menu.Header{}, batteryMenuItems(profilesCache, currentProfile, pct, state, ok))
 	}
 	refreshProfiles := func() {
 		if refreshInFlight {
@@ -2832,15 +3031,21 @@ func main() {
 					pointerEvents <- pointerEvent{kind: pointerCancel, bar: b, pressID: pressID}
 				},
 			})
-			// Only the volume module reacts to scrolling. Scrolling over the
-			// battery or the workspaces keeps doing whatever the compositor
-			// does with it.
+			// The wheel steps volume over the volume module and moves through
+			// the workspace cells. Every other region keeps the compositor's
+			// own scroll behaviour.
 			pointer.OnScroll(surface, func(x, y int32, notches int) {
-				if !b.VolumeContains(x, y) {
+				var target scrollTarget
+				switch {
+				case b.VolumeContains(x, y):
+					target = scrollVolume
+				case workspacePressAt(b, x, y):
+					target = scrollWorkspaces
+				default:
 					return
 				}
 				select {
-				case barScrolls <- barScroll{bar: b, notches: notches}:
+				case barScrolls <- barScroll{bar: b, target: target, notches: notches}:
 				default:
 				}
 			})
@@ -2872,7 +3077,7 @@ func main() {
 			b.SetVisible(false)
 		}
 		notifyServer.SetScale(notificationScale(bars))
-		syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+		syncAllNotifications()
 		return nil
 	}
 	removeBar := func(output *wl.Output) {
@@ -2896,7 +3101,7 @@ func main() {
 		delete(bars, output)
 		notifyGroup.Remove(output)
 		notifyServer.SetScale(notificationScale(bars))
-		syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+		syncAllNotifications()
 	}
 	// startBrightness opens the sysfs watch after the first frame and forwards
 	// its rare percentage changes to the main select.
@@ -3076,15 +3281,66 @@ func main() {
 			if !notifyServer.Owns() {
 				closeNotifyHistoryMenu()
 			}
-			syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+			syncAllNotifications()
 		case event := <-notifyEvents:
 			applyNotificationEvent(notifyManager, notifyGroup, event, func(id uint32) {
 				if page, ok := githubToastURLs[id]; ok {
 					delete(githubToastURLs, id)
 					openGitHubPage(page)
 				}
+			}, func(output *wl.Output) {
+				b := bars[output]
+				if b == nil {
+					return
+				}
+				if notifyHistoryMenu != nil && notifyHistoryMenu == notifyHistoryMenus[b] && notifyHistoryMenu.IsOpen() {
+					refreshNotifyCenter()
+					return
+				}
+				_, _ = openNotifyHistory(b)
 			})
-			syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+			syncAllNotifications()
+		case action := <-notifyCenterActions:
+			if action.delete {
+				if id, ok := notifyCenterActiveID(action.id); ok {
+					if notifyManager.DismissActiveWithoutHistory(id) {
+						syncAllNotifications()
+					}
+					continue
+				}
+				if entryID, ok := notifyHistoryEntryID(action.id); ok {
+					if notifyManager.DeleteHistory(entryID) {
+						refreshNotifyCenter()
+					}
+				}
+				continue
+			}
+			switch action.id {
+			case notifyCenterDNDID:
+				notifyManager.ToggleDND()
+				syncAllNotifications()
+				continue
+			case notifyCenterClearID:
+				notifyManager.ClearAll()
+				syncAllNotifications()
+				continue
+			}
+			if id, ok := notifyCenterActiveID(action.id); ok {
+				if page, ok := githubToastURLs[id]; ok {
+					delete(githubToastURLs, id)
+					openGitHubPage(page)
+				}
+				if !notifyManager.Activate(id, "default") {
+					notifyManager.Dismiss(id, notify.ReasonDismissed)
+				}
+				syncAllNotifications()
+				continue
+			}
+			if id, ok := notifyHistoryEntryID(action.id); ok {
+				if _, restored := notifyManager.RestoreID(id); restored {
+					syncAllNotifications()
+				}
+			}
 		case <-resumeUpdates:
 			invalidateAll()
 			// A suspend can stretch the usage report past the 5-minute tick;
@@ -3093,6 +3349,7 @@ func main() {
 			requestAIUsage(true)
 		case <-batteryClient.Updates():
 			invalidateAll()
+			refreshBatteryMenu()
 		case <-audioClient.Updates():
 			// The snapshot is already the fetched value when Updates fires, so
 			// apply it now: the first change of a burst shows with no coalesce
@@ -3832,8 +4089,14 @@ func main() {
 						settleMediaCompact(&barState, compact, barStateSaves)
 					}
 				case targetClock:
-					if event.button == wl.BtnLeft {
+					switch event.button {
+					case wl.BtnLeft:
 						handleCalendarClick(event.bar)
+					case wl.BtnRight:
+						_, _ = openNotifyHistory(event.bar)
+					case wl.BtnMiddle:
+						notifyManager.ToggleDND()
+						syncAllNotifications()
 					}
 				default:
 					open := layoutMenus[event.bar] != nil && layoutMenus[event.bar].IsOpen()
@@ -3917,7 +4180,7 @@ func main() {
 					osdGroup.SetPlacement(barPlacement)
 					// Toasts sit opposite the bar, so they follow the edge too.
 					notifyGroup.SetPlacement(barPlacement)
-					syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+					syncAllNotifications()
 					for _, other := range bars {
 						destroyBarMenus(other)
 						other.SetPlacement(barPlacement)
@@ -3945,12 +4208,19 @@ func main() {
 			if bars[scroll.bar.Output()] != scroll.bar || !scroll.bar.Visible() {
 				continue
 			}
-			if volumeMenu != nil {
-				volumeMenu.ClearInteraction()
+			switch scroll.target {
+			case scrollWorkspaces:
+				if id, ok := workspaceStepID(scroll.bar.Workspaces(), scroll.notches); ok {
+					go func() { _ = niri.FocusWorkspace(id) }()
+				}
+			case scrollVolume:
+				if volumeMenu != nil {
+					volumeMenu.ClearInteraction()
+				}
+				// Axis notches are positive towards the end of the bar (down);
+				// scrolling up turns the volume up.
+				audioClient.StepVolume(-scroll.notches)
 			}
-			// Axis notches are positive towards the end of the bar (down);
-			// scrolling up turns the volume up.
-			audioClient.StepVolume(-scroll.notches)
 		case result := <-profilesResults:
 			if result.request != 0 {
 				if result.request != batteryRequest || batteryPending == nil {
@@ -3973,9 +4243,10 @@ func main() {
 			}
 		case name := <-profileSet:
 			currentProfile = name
+			refreshBatteryMenu()
 		case result := <-notifyServer.Images():
 			notifyManager.SetImage(result.ID, result.Created, result.Image)
-			syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+			syncAllNotifications()
 		case request := <-ipcCommands:
 			if request.kind == ipcKindNotify {
 				if !notifyCommandBusy.CompareAndSwap(false, true) {
@@ -4000,12 +4271,12 @@ func main() {
 				case "dismiss-all":
 					closeNotifyHistoryMenu()
 					count := notifyManager.DismissAll()
-					syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+					syncAllNotifications()
 					request.reply <- fmt.Sprintf("ok dismissed %d", count)
 				case "restore":
 					closeNotifyHistoryMenu()
 					id, ok := notifyManager.Restore()
-					syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
+					syncAllNotifications()
 					if !ok {
 						request.reply <- "error history empty"
 					} else {
@@ -4029,6 +4300,7 @@ func main() {
 					if on {
 						state = "on"
 					}
+					refreshNotifyCenter()
 					request.reply <- "ok " + state
 				}
 				notifyCommandBusy.Store(false)

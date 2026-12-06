@@ -201,6 +201,124 @@ func TestSpinRingIsAnAntiAliasedArc(t *testing.T) {
 	}
 }
 
+// TestHeaderPrimaryIconButton: a non-switch header draws a 28 px icon button at
+// the card's right edge and reports its own action without closing the card.
+func TestHeaderPrimaryIconButton(t *testing.T) {
+	m := slideTestMenu(t, theme.BarBottom, 240, 320)
+	m.header = Header{
+		Title:          "notifications",
+		Subtitle:       "3",
+		ActionID:       "open-center",
+		ActionIcon:     testRefreshIcon,
+		ActionActive:   true,
+		ActionKeepOpen: true,
+	}
+	m.items = []Item{{ID: "one", Label: "one", Height: 42}}
+	m.height = 320
+	m.publishDrawStateLocked()
+
+	// 240 - 16 indent - 28 = 196; the header starts at the 1 px border, so the
+	// button spans y 7..34.
+	item, ok := m.itemAtLocked(210, 21)
+	if !ok || item.ID != "open-center" || !item.KeepOpen || item.Disabled {
+		t.Fatalf("primary icon button = %+v (ok=%v)", item, ok)
+	}
+	if got := m.headerHoverAtLocked(210, 21); got != 2 {
+		t.Fatalf("primary icon hover = %d, want 2", got)
+	}
+
+	m.header.ActionDisabled = true
+	m.publishDrawStateLocked()
+	item, ok = m.itemAtLocked(210, 21)
+	if !ok || item.ID != "open-center" || !item.Disabled {
+		t.Fatalf("disabled primary icon button = %+v (ok=%v)", item, ok)
+	}
+	if got := m.headerHoverAtLocked(210, 21); got != 0 {
+		t.Fatalf("disabled primary icon hover = %d, want none", got)
+	}
+}
+
+// TestHeaderExtraSitsLeftOfThePrimaryIcon: with no switch, the secondary
+// button keeps its 6 px gap and shifts left by exactly one button.
+func TestHeaderExtraSitsLeftOfThePrimaryIcon(t *testing.T) {
+	m := slideTestMenu(t, theme.BarBottom, 240, 320)
+	m.header = Header{
+		Title:           "notifications",
+		ActionID:        "open-center",
+		ActionIcon:      testRefreshIcon,
+		ExtraActionID:   "clear",
+		ExtraActionIcon: testRefreshIcon,
+	}
+	m.items = []Item{{ID: "one", Label: "one", Height: 42}}
+	m.height = 320
+	m.publishDrawStateLocked()
+
+	// 196 - 6 gap - 28 = 162..189.
+	item, ok := m.itemAtLocked(175, 21)
+	if !ok || item.ID != "clear" {
+		t.Fatalf("extra icon button = %+v (ok=%v)", item, ok)
+	}
+	if got := m.headerHoverAtLocked(175, 21); got != 1 {
+		t.Fatalf("extra icon hover = %d, want 1", got)
+	}
+	if item, ok = m.itemAtLocked(210, 21); !ok || item.ID != "open-center" {
+		t.Fatalf("primary icon button = %+v (ok=%v)", item, ok)
+	}
+}
+
+// TestHeaderPrimaryIconButtonPaintsActivePill: an active primary icon gets the
+// selected pill fill instead of a bare glyph.
+func TestHeaderPrimaryIconButtonPaintsActivePill(t *testing.T) {
+	m := slideTestMenu(t, theme.BarBottom, 240, 320)
+	m.header = Header{
+		Title:        "notifications",
+		ActionID:     "open-center",
+		ActionIcon:   testRefreshIcon,
+		ActionActive: true,
+	}
+	m.items = []Item{{ID: "one", Label: "one", Height: 42}}
+	m.height = 320
+	m.publishDrawStateLocked()
+	canvas := drawSlideTest(m, 240, 320)
+
+	card := m.cardRectLocked()
+	left, top := m.headerPrimaryButton()
+	x := card.x + left + 3
+	y := card.y + m.contentTopLocked() + top + 24
+	if got := redAt(canvas, x, y); got != theme.MenuSelectedBackground.R {
+		t.Fatalf("active icon pill red = %#x, want %#x", got, theme.MenuSelectedBackground.R)
+	}
+}
+
+// TestHeaderSubtitleDrawsAfterTitle: the quiet suffix starts 8 px past the bold
+// title in the secondary tone.
+func TestHeaderSubtitleDrawsAfterTitle(t *testing.T) {
+	m := slideTestMenu(t, theme.BarBottom, 240, 320)
+	m.header = Header{Title: "notifications", Subtitle: "12"}
+	m.items = []Item{{ID: "one", Label: "one", Height: 42}}
+	m.height = 320
+	m.publishDrawStateLocked()
+	canvas := drawSlideTest(m, 240, 320)
+
+	card := m.cardRectLocked()
+	subtitleX := card.x + theme.MenuTextIndent + int32(m.faces.MeasureStringBold("notifications")) + 8
+	found := false
+	for y := card.y + m.contentTopLocked(); y < card.y+m.contentTopLocked()+theme.MenuTitleHeight; y++ {
+		for x := subtitleX; x < subtitleX+30; x++ {
+			if redAt(canvas, x, y) == theme.MenuSecondaryForeground.R {
+				found = true
+				break
+			}
+		}
+		if found {
+			break
+		}
+	}
+	if !found {
+		t.Fatal("the header subtitle drew no secondary-tone text")
+	}
+}
+
 // TestSpinningHeaderPaintsOnlyTheButton: the spinning header paints the ring
 // inside the 28 px button and leaves the rest of the card identical to the
 // idle glyph frame.
@@ -209,6 +327,8 @@ func TestSpinningHeaderPaintsOnlyTheButton(t *testing.T) {
 	idle := drawSlideTest(m, 240, 320)
 
 	m.spinOn.Store(true)
+	m.header.ExtraActionSpin = true
+	m.publishDrawStateLocked()
 	m.spinAngle.Store(math.Float64bits(math.Pi / 4))
 	spinning := drawSlideTest(m, 240, 320)
 

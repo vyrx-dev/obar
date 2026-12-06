@@ -82,3 +82,43 @@ func TestWorkspaceFocusOnlyOnLeftAndInactive(t *testing.T) {
 		t.Fatal("a middle press on a workspace toggles a text module")
 	}
 }
+
+func TestWorkspaceStepID(t *testing.T) {
+	list := []niri.Workspace{
+		{ID: 10},
+		{ID: 11},
+		{ID: 12, IsActive: true},
+		{ID: 13},
+	}
+	tests := []struct {
+		name     string
+		notches  int
+		wantID   uint64
+		wantMove bool
+	}{
+		{"forward one", 1, 13, true},
+		{"backward one", -1, 11, true},
+		{"forward two", 2, 13, true},
+		{"backward two", -2, 10, true},
+		{"clamp at end", 8, 13, true},
+		{"clamp at start", -8, 10, true},
+		{"zero notches", 0, 0, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			id, moved := workspaceStepID(list, test.notches)
+			if id != test.wantID || moved != test.wantMove {
+				t.Fatalf("workspaceStepID(notches=%d) = (%d, %v), want (%d, %v)",
+					test.notches, id, moved, test.wantID, test.wantMove)
+			}
+		})
+	}
+
+	if id, moved := workspaceStepID(nil, 1); moved {
+		t.Fatalf("empty list stepped to %d", id)
+	}
+	noActive := []niri.Workspace{{ID: 20}, {ID: 21}}
+	if id, moved := workspaceStepID(noActive, 1); moved {
+		t.Fatalf("list without an active workspace stepped to %d", id)
+	}
+}
