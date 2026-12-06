@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"image"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -15,26 +14,15 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/vyrx-dev/obar/internal/testutil"
 )
-
-// shortTempDir keeps socket paths well under Linux's 108-byte sun_path limit
-// even when TMPDIR itself is long; /tmp is the shortest reliable parent.
-func shortTempDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "obar-test-")
-	if err != nil {
-		return t.TempDir()
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	return dir
-}
 
 func startPrivateSessionBus(t *testing.T) string {
 	t.Helper()
 	if _, err := exec.LookPath("dbus-daemon"); err != nil {
 		t.Skip("dbus-daemon is not installed")
 	}
-	socket := filepath.Join(shortTempDir(t), "bus")
+	socket := filepath.Join(testutil.ShortTempDir(t), "bus")
 	command := exec.Command("dbus-daemon", "--session", "--print-address=1", "--nofork", "--nopidfile", "--address=unix:path="+socket)
 	output, err := command.StdoutPipe()
 	if err != nil {
@@ -406,4 +394,31 @@ func TestNotifyReplyDoesNotWaitForImageDecode(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("image decode never finished")
 	}
+}
+
+func TestNotifyClearsImageColumnWhenSlotBusy(t *testing.T) {
+	manager, _ := newTestManager()
+	server := &Server{
+		manager:   manager,
+		images:    make(chan ImageResult, 8),
+		imageSlot: make(chan struct{}, 1),
+		done:      make(chan struct{}),
+	}
+	server.scale.Store(2)
+	// Occupy the only decode slot so the image job is dropped.
+	server.imageSlot <- struct{}{}
+
+	id := server.notify("app", 0, "icon", "summary", "body", []string{}, nil, int32(0))
+	if id == 0 {
+		t.Fatal("Notify returned no id")
+	}
+	visible := server.manager.Display()
+	if len(visible) != 1 {
+		t.Fatalf("toasts = %d", len(visible))
+	}
+	if visible[0].HasImage {
+		t.Fatalf("busy slot left a reserved image column: %+v", visible[0])
+	}
+	<-server.imageSlot
+	close(server.done)
 }

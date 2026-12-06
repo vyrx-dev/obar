@@ -406,13 +406,15 @@ func layoutToast(faces *render.FaceSet, scale int32, toast Toast) ToastLayout {
 		if face == nil || text == "" {
 			return 0
 		}
-		return int32(face.MeasureString(text)) / scale
+		return ceilLogical(face.MeasureString(text), scale)
 	}
 	fit := func(face *render.Face, text string, width int32) string {
 		if face == nil || width <= 0 {
 			return ""
 		}
-		return fitLine(func(candidate string) int { return face.MeasureString(candidate) / int(scale) }, text, int(width))
+		// Pass the physical advances and the physical budget straight through so
+		// per-rune advance is never divided (and truncated) by scale.
+		return fitLine(func(candidate string) int { return face.MeasureString(candidate) }, text, int(width*scale))
 	}
 
 	var titleFace, bodyFace *render.Face
@@ -498,6 +500,16 @@ func actionKeys(actions []Action) []Action {
 	return keys
 }
 
+// ceilLogical converts a physical-pixel FreeType measurement back to logical
+// pixels, rounding up so a natural width on HiDPI never underestimates by one
+// pixel when per-rune advances are not multiples of the scale.
+func ceilLogical(physical int, scale int32) int32 {
+	if scale < 1 {
+		scale = 1
+	}
+	return int32((physical + int(scale) - 1) / int(scale))
+}
+
 func measureActions(faces *render.FaceSet, scale int32, actions []Action) int32 {
 	if len(actions) == 0 {
 		return 0
@@ -510,7 +522,7 @@ func measureActions(faces *render.FaceSet, scale int32, actions []Action) int32 
 		}
 		width := 2 * theme.NotifyActionPad
 		if faces != nil && faces.Bold != nil {
-			width += int32(faces.Bold.MeasureString(label)) / scale
+			width += ceilLogical(faces.Bold.MeasureString(label), scale)
 		}
 		total += width
 	}
@@ -533,15 +545,15 @@ func layoutActions(faces *render.FaceSet, scale int32, actions []Action, width, 
 		}
 		buttonWidth := 2 * theme.NotifyActionPad
 		if faces != nil && faces.Bold != nil {
-			buttonWidth += int32(faces.Bold.MeasureString(label)) / scale
+			buttonWidth += ceilLogical(faces.Bold.MeasureString(label), scale)
 		}
 		x := right - buttonWidth
 		if x < theme.NotifyPadding {
 			x = theme.NotifyPadding
 			buttonWidth = right - x
 			if faces != nil && faces.Bold != nil {
-				label = fitLine(func(candidate string) int { return faces.Bold.MeasureString(candidate) / int(scale) },
-					label, int(buttonWidth-2*theme.NotifyActionPad))
+				label = fitLine(func(candidate string) int { return faces.Bold.MeasureString(candidate) },
+					label, int((buttonWidth-2*theme.NotifyActionPad)*scale))
 			}
 		}
 		if buttonWidth <= 0 || right <= theme.NotifyPadding {

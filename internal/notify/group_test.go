@@ -54,6 +54,24 @@ func TestLayoutAdaptiveWidth(t *testing.T) {
 	}
 }
 
+func TestCeilLogicalRoundsUpOnHiDPI(t *testing.T) {
+	for _, scale := range []int32{2, 3} {
+		// A single physical pixel still occupies one logical pixel at 2x/3x.
+		if got := ceilLogical(1, scale); got != 1 {
+			t.Fatalf("scale %d: 1 physical pixel -> %d logical, want 1", scale, got)
+		}
+		exact := int(scale)
+		if got := ceilLogical(exact, scale); got != 1 {
+			t.Fatalf("scale %d: %d physical -> %d logical, want 1", scale, exact, got)
+		}
+		// One past an exact multiple rounds up; floor division would give 1.
+		odd := int(scale) + 1
+		if got := ceilLogical(odd, scale); got != 2 {
+			t.Fatalf("scale %d: %d physical -> %d logical, want 2", scale, odd, got)
+		}
+	}
+}
+
 func TestLayoutImageColumn(t *testing.T) {
 	toast := sampleToast(1, "title only")
 	toast.Body = nil

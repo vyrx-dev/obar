@@ -1,13 +1,18 @@
 package tray
 
 import (
+	"bytes"
+	"encoding/binary"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func isolateIconDirs(t *testing.T) string {
@@ -133,17 +138,122 @@ func TestSpriteCacheStaysBounded(t *testing.T) {
 	}
 
 	cache.mu.Lock()
-	sprites := len(cache.sprites)
-	order := len(cache.spriteOrder)
+	entries := len(cache.entries)
+	order := len(cache.order)
 	cache.mu.Unlock()
-	if sprites > iconCacheLimit {
-		t.Fatalf("sprite cache = %d entries, want <= %d", sprites, iconCacheLimit)
+	if entries > iconCacheLimit {
+		t.Fatalf("cache = %d entries, want <= %d", entries, iconCacheLimit)
 	}
-	if sprites == 0 {
-		t.Fatal("the cache evicted every sprite")
+	if entries == 0 {
+		t.Fatal("the cache evicted every entry")
 	}
-	if order != sprites {
-		t.Fatalf("sprite order = %d keys for %d sprites, want one each", order, sprites)
+	if order != entries {
+		t.Fatalf("order = %d keys for %d entries, want one each", order, entries)
+	}
+}
+
+func TestValidPixmapRejectsInt32Overflow(t *testing.T) {
+	// width*height overflows int32; the int64 division guard must reject it.
+	huge := Pixmap{Width: 1 << 20, Height: 1 << 20, Data: make([]byte, 16)}
+	if validPixmap(huge) {
+		t.Fatal("overflowing pixmap accepted")
+	}
+	if got := scalePixmap(huge, 12); got != nil {
+		t.Fatal("overflowing pixmap scaled")
+	}
+	if got := largestPixmap([]Pixmap{huge}); got.Width != 0 {
+		t.Fatalf("overflowing pixmap chosen: %+v", got)
+	}
+	// A valid 2x2 pixmap still passes.
+	ok := Pixmap{Width: 2, Height: 2, Data: make([]byte, 2*2*4)}
+	if !validPixmap(ok) {
+		t.Fatal("valid pixmap rejected")
+	}
+}
+
+func TestReadRegularIconFileRejectsSpecialFile(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "icon.png")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Skipf("mkfifo unavailable: %v", err)
+	}
+	if data, err := readRegularIconFile(fifo); err == nil {
+		t.Fatalf("FIFO read returned %d bytes without error", len(data))
+	}
+}
+
+func pngHeader(width, height uint32) []byte {
+	var buf bytes.Buffer
+	buf.Write([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
+	ihdr := make([]byte, 13)
+	binary.BigEndian.PutUint32(ihdr[0:4], width)
+	binary.BigEndian.PutUint32(ihdr[4:8], height)
+	ihdr[8] = 8 // bit depth
+	ihdr[9] = 6 // RGBA
+	_ = binary.Write(&buf, binary.BigEndian, uint32(len(ihdr)))
+	buf.WriteString("IHDR")
+	buf.Write(ihdr)
+	crc := crc32.NewIEEE()
+	crc.Write([]byte("IHDR"))
+	crc.Write(ihdr)
+	_ = binary.Write(&buf, binary.BigEndian, crc.Sum32())
+	return buf.Bytes()
+}
+
+func TestDecodeIconRejectsOversizedPNGDimensions(t *testing.T) {
+	if got := decodeIcon(pngHeader(70000, 70000), ".png", 12); got != nil {
+		t.Fatal("oversized PNG dimensions decoded")
+	}
+}
+
+func TestIconCacheUnifiedCapAcrossHitsAndMisses(t *testing.T) {
+	cache := newIconCache()
+	sprite := image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	for index := 0; index < iconCacheLimit+8; index++ {
+		key := fmt.Sprintf("key-%d@12", index)
+		var value *image.NRGBA
+		if index%2 == 0 {
+			value = sprite
+		}
+		cache.mu.Lock()
+		cache.rememberLocked(key, value)
+		cache.mu.Unlock()
+	}
+	cache.mu.Lock()
+	entries := len(cache.entries)
+	order := len(cache.order)
+	cache.mu.Unlock()
+	if entries != iconCacheLimit || order != iconCacheLimit {
+		t.Fatalf("entries=%d order=%d, want %d each", entries, order, iconCacheLimit)
+	}
+	if _, ok := cache.entries["key-0@12"]; ok {
+		t.Fatal("oldest key survived the unified eviction")
+	}
+}
+
+func TestIconAsyncMissTriggersOnReady(t *testing.T) {
+	icons := isolateIconDirs(t)
+	writeTestPNG(t, filepath.Join(icons, "hicolor", "48x48", "apps", "async.png"), color.NRGBA{R: 255, A: 255})
+
+	cache := newIconCache()
+	it := &item{iconName: "async"}
+	it.iconKey = it.computeIconKey()
+
+	ready := make(chan struct{}, 1)
+	icon, placeholder := cache.icon(it, 12, func() { ready <- struct{}{} })
+	if icon != nil || !placeholder {
+		t.Fatalf("first call = (%v, %v), want (nil, placeholder)", icon != nil, placeholder)
+	}
+
+	select {
+	case <-ready:
+	case <-time.After(2 * time.Second):
+		t.Fatal("onReady never fired")
+	}
+
+	// The sprite is now cached, so the next call returns it synchronously.
+	icon, placeholder = cache.icon(it, 12, nil)
+	if icon == nil || placeholder {
+		t.Fatalf("cached sprite = (%v, %v)", icon != nil, placeholder)
 	}
 }
 

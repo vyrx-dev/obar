@@ -254,6 +254,26 @@ func TestQueueLimitDropsOldest(t *testing.T) {
 	}
 }
 
+func TestPendingSignalsStayBounded(t *testing.T) {
+	manager, clock := newTestManager()
+	manager.SetDND(true)
+	// Each DND-suppressed notification queues one close signal.
+	for index := 0; index < maxPendingSignals+50; index++ {
+		manager.Add(0, testContent(0), clock.Now())
+	}
+	signals := manager.TakeSignals()
+	if len(signals) != maxPendingSignals {
+		t.Fatalf("pending signals = %d, want %d", len(signals), maxPendingSignals)
+	}
+	// The oldest signals were dropped; the newest survive.
+	if signals[0].ID == 1 {
+		t.Fatal("oldest signal was not dropped")
+	}
+	if last := signals[len(signals)-1].ID; last != uint32(maxPendingSignals+50) {
+		t.Fatalf("newest signal id = %d, want %d", last, maxPendingSignals+50)
+	}
+}
+
 func TestCloseNotificationReason(t *testing.T) {
 	manager, clock := newTestManager()
 	id := manager.Add(0, testContent(0), clock.Now())

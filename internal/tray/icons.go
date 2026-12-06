@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/vyrx-dev/obar/internal/svgicon"
 )
@@ -21,111 +23,142 @@ var iconContexts = []string{"apps", "status", "panel"}
 
 var iconThemes = []string{"hicolor", "Adwaita", "breeze", "breeze-dark", "Papirus", "Papirus-Dark"}
 
-// iconCacheLimit bounds the ready sprites and the remembered misses. Tray
-// applications can churn icon names over a long session, so the cache evicts
-// the oldest key instead of growing without limit.
+// iconCacheLimit bounds the ready sprites and the remembered misses together.
+// Tray applications can churn icon names over a long session, so the cache
+// evicts the oldest key instead of growing without limit.
 const iconCacheLimit = 128
 
+// maxTrayIconPixels bounds a decoded raster icon's area (2048x2048) and
+// maxTrayIconBytes bounds an icon file's size, so a hostile item cannot force
+// a multi-gigabyte decode.
+const (
+	maxTrayIconPixels = 2048 * 2048
+	maxTrayIconBytes  = 4 << 20
+)
+
 // iconCache maps an item's icon signature plus output scale to a ready 12 px
-// sprite. A failed lookup is remembered for that signature so a draw does not
-// retry every frame.
+// sprite. A nil entry is a remembered miss, so a draw does not retry the disk
+// every frame. One FIFO order enforces the total budget across hits and misses.
 type iconCache struct {
-	mu           sync.Mutex
-	sprites      map[string]*image.NRGBA
-	spriteOrder  []string
-	missing      map[string]struct{}
-	missingOrder []string
-	search       iconSearch
+	mu        sync.Mutex
+	entries   map[string]*image.NRGBA
+	order     []string
+	search    iconSearch
+	inFlight  map[string]struct{}
+	loadSlots chan struct{}
 }
 
 func newIconCache() iconCache {
 	return iconCache{
-		sprites: make(map[string]*image.NRGBA),
-		missing: make(map[string]struct{}),
-		search:  newIconSearch(),
+		entries:   make(map[string]*image.NRGBA),
+		inFlight:  make(map[string]struct{}),
+		loadSlots: make(chan struct{}, 2),
+		search:    newIconSearch(),
 	}
 }
 
 func (c *iconCache) named(name string, size int32) (*image.NRGBA, bool) {
 	key := "name:" + name + "@" + fmt.Sprint(size)
 	c.mu.Lock()
-	if sprite, ok := c.sprites[key]; ok {
+	if sprite, ok := c.entries[key]; ok {
 		c.mu.Unlock()
-		return sprite, false
-	}
-	if _, missing := c.missing[key]; missing {
-		c.mu.Unlock()
-		return nil, true
+		return sprite, sprite == nil
 	}
 	c.mu.Unlock()
 
 	sprite := c.search.loadNamed(name, int(size))
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if sprite == nil {
-		c.rememberMissingLocked(key)
-		return nil, true
-	}
-	return c.rememberSpriteLocked(key, sprite), false
+	got := c.rememberLocked(key, sprite)
+	c.mu.Unlock()
+	return got, got == nil
 }
 
-func (c *iconCache) icon(it *item, size int32) (*image.NRGBA, bool) {
+// icon returns a ready sprite for an item at a pixel size, plus whether the
+// caller should draw the placeholder instead. When onReady is non-nil (the bar
+// paint path) a disk miss is loaded off the paint path and onReady is invoked
+// once the sprite (or a confirmed miss) is cached, so the next paint picks it
+// up without touching disk.
+func (c *iconCache) icon(it *item, size int32, onReady func()) (*image.NRGBA, bool) {
 	key := it.iconKey + "@" + fmt.Sprint(size)
 	c.mu.Lock()
-	if sprite, ok := c.sprites[key]; ok {
+	if sprite, ok := c.entries[key]; ok {
 		c.mu.Unlock()
-		return sprite, false
-	}
-	if _, missing := c.missing[key]; missing {
-		c.mu.Unlock()
-		return nil, true
+		return sprite, sprite == nil
 	}
 	c.mu.Unlock()
 
-	sprite := c.search.load(it, int(size))
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if sprite == nil {
-		c.rememberMissingLocked(key)
+	pixmaps, name, themePath := it.chosenIcon()
+	if len(pixmaps) > 0 {
+		sprite := scalePixmap(largestPixmap(pixmaps), int(size))
+		c.mu.Lock()
+		got := c.rememberLocked(key, sprite)
+		c.mu.Unlock()
+		return got, got == nil
+	}
+	if name == "" {
+		c.mu.Lock()
+		c.rememberLocked(key, nil)
+		c.mu.Unlock()
 		return nil, true
 	}
-	return c.rememberSpriteLocked(key, sprite), false
+
+	if onReady == nil {
+		sprite := c.search.loadFromDisk(name, themePath, int(size))
+		c.mu.Lock()
+		got := c.rememberLocked(key, sprite)
+		c.mu.Unlock()
+		return got, got == nil
+	}
+
+	c.mu.Lock()
+	if sprite, ok := c.entries[key]; ok {
+		c.mu.Unlock()
+		return sprite, sprite == nil
+	}
+	if _, inFlight := c.inFlight[key]; inFlight {
+		c.mu.Unlock()
+		return nil, true
+	}
+	select {
+	case c.loadSlots <- struct{}{}:
+	default:
+		c.mu.Unlock()
+		return nil, true
+	}
+	c.inFlight[key] = struct{}{}
+	search := c.search
+	c.mu.Unlock()
+
+	nameCopy, themeCopy := name, themePath
+	go func() {
+		sprite := search.loadFromDisk(nameCopy, themeCopy, int(size))
+		c.mu.Lock()
+		c.rememberLocked(key, sprite)
+		delete(c.inFlight, key)
+		c.mu.Unlock()
+		<-c.loadSlots
+		onReady()
+	}()
+	return nil, true
 }
 
-// rememberSpriteLocked stores a loaded sprite and evicts the oldest key when
-// the cache is full. A raced duplicate keeps the first sprite so the order
-// slice stays one key per entry.
-func (c *iconCache) rememberSpriteLocked(key string, sprite *image.NRGBA) *image.NRGBA {
-	if existing, ok := c.sprites[key]; ok {
+// rememberLocked stores one entry (a sprite, or nil for a miss) and evicts the
+// oldest key when the cache is full. A raced duplicate keeps the first value so
+// the order slice stays one key per entry.
+func (c *iconCache) rememberLocked(key string, sprite *image.NRGBA) *image.NRGBA {
+	if existing, ok := c.entries[key]; ok {
 		return existing
 	}
-	c.sprites[key] = sprite
-	c.spriteOrder = append(c.spriteOrder, key)
-	for len(c.sprites) > iconCacheLimit && len(c.spriteOrder) > 0 {
-		oldest := c.spriteOrder[0]
-		copy(c.spriteOrder, c.spriteOrder[1:])
-		c.spriteOrder[len(c.spriteOrder)-1] = ""
-		c.spriteOrder = c.spriteOrder[:len(c.spriteOrder)-1]
-		delete(c.sprites, oldest)
+	c.entries[key] = sprite
+	c.order = append(c.order, key)
+	for len(c.entries) > iconCacheLimit && len(c.order) > 0 {
+		oldest := c.order[0]
+		copy(c.order, c.order[1:])
+		c.order[len(c.order)-1] = ""
+		c.order = c.order[:len(c.order)-1]
+		delete(c.entries, oldest)
 	}
 	return sprite
-}
-
-// rememberMissingLocked stores one failed lookup behind the same bound, so
-// churning unknown names cannot grow the miss set either.
-func (c *iconCache) rememberMissingLocked(key string) {
-	if _, ok := c.missing[key]; ok {
-		return
-	}
-	c.missing[key] = struct{}{}
-	c.missingOrder = append(c.missingOrder, key)
-	for len(c.missing) > iconCacheLimit && len(c.missingOrder) > 0 {
-		oldest := c.missingOrder[0]
-		copy(c.missingOrder, c.missingOrder[1:])
-		c.missingOrder[len(c.missingOrder)-1] = ""
-		c.missingOrder = c.missingOrder[:len(c.missingOrder)-1]
-		delete(c.missing, oldest)
-	}
 }
 
 type iconSearch struct {
@@ -216,21 +249,7 @@ func NamedIcon(name string, size int32) (*image.NRGBA, bool) {
 }
 
 func (s iconSearch) loadNamed(name string, size int) *image.NRGBA {
-	if name == "" {
-		return nil
-	}
-	for _, ext := range []string{".png", ".svg"} {
-		for _, path := range s.candidates(name, "", ext) {
-			data, err := os.ReadFile(path)
-			if err != nil {
-				continue
-			}
-			if sprite := decodeIcon(data, filepath.Ext(path), size); sprite != nil {
-				return sprite
-			}
-		}
-	}
-	return nil
+	return s.loadFromDisk(name, "", size)
 }
 
 func (s iconSearch) load(it *item, size int) *image.NRGBA {
@@ -243,9 +262,19 @@ func (s iconSearch) load(it *item, size int) *image.NRGBA {
 	if name == "" {
 		return nil
 	}
+	return s.loadFromDisk(name, themePath, size)
+}
+
+// loadFromDisk searches the icon theme for name and decodes the first usable
+// candidate. All reads go through readRegularIconFile, so a FIFO, device or
+// socket on the search path is skipped instead of blocking or being decoded.
+func (s iconSearch) loadFromDisk(name, themePath string, size int) *image.NRGBA {
+	if name == "" {
+		return nil
+	}
 	for _, ext := range []string{".png", ".svg"} {
 		for _, path := range s.candidates(name, themePath, ext) {
-			data, err := os.ReadFile(path)
+			data, err := readRegularIconFile(path)
 			if err != nil {
 				continue
 			}
@@ -257,14 +286,59 @@ func (s iconSearch) load(it *item, size int) *image.NRGBA {
 	return nil
 }
 
+// readRegularIconFile opens path without blocking on a FIFO/device and reads at
+// most maxTrayIconBytes+1 bytes. It rejects non-regular files and oversized
+// icons before they reach the decoder.
+func readRegularIconFile(path string) ([]byte, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	file := os.NewFile(uintptr(fd), path)
+	if file == nil {
+		syscall.Close(fd)
+		return nil, fmt.Errorf("%s: invalid file", path)
+	}
+	defer file.Close()
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: not a regular file", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxTrayIconBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxTrayIconBytes {
+		return nil, fmt.Errorf("%s: icon exceeds %d bytes", path, maxTrayIconBytes)
+	}
+	return data, nil
+}
+
+// validPixmap reports whether an inline ARGB32 pixmap is usable: positive
+// dimensions within the pixel budget and a byte slice that can hold
+// width*height*4 bytes. The arithmetic is done in int64 so an int32 width and
+// height can never overflow.
+func validPixmap(pixmap Pixmap) bool {
+	return pixmap.Width > 0 && pixmap.Height > 0 &&
+		int64(pixmap.Width) <= maxTrayIconPixels/int64(pixmap.Height) &&
+		int64(len(pixmap.Data)) >= int64(pixmap.Width)*int64(pixmap.Height)*4
+}
+
 func largestPixmap(pixmaps []Pixmap) Pixmap {
 	best := Pixmap{}
+	var bestArea int64
 	for _, pixmap := range pixmaps {
-		if pixmap.Width <= 0 || pixmap.Height <= 0 || len(pixmap.Data) < int(pixmap.Width*pixmap.Height*4) {
+		if !validPixmap(pixmap) {
 			continue
 		}
-		if best.Width == 0 || pixmap.Width*pixmap.Height > best.Width*best.Height {
+		area := int64(pixmap.Width) * int64(pixmap.Height)
+		if area > bestArea {
 			best = pixmap
+			bestArea = area
 		}
 	}
 	return best
@@ -328,6 +402,13 @@ func (s iconSearch) candidates(name, themePath, ext string) []string {
 func decodeIcon(data []byte, extension string, size int) *image.NRGBA {
 	switch strings.ToLower(extension) {
 	case ".png":
+		// Read the header first so an oversized or corrupt image is rejected
+		// before the full decode allocates width*height pixels.
+		config, err := png.DecodeConfig(bytes.NewReader(data))
+		if err != nil || config.Width <= 0 || config.Height <= 0 ||
+			int64(config.Width) > maxTrayIconPixels/int64(config.Height) {
+			return nil
+		}
 		img, err := png.Decode(bytes.NewReader(data))
 		if err != nil {
 			return nil
@@ -345,8 +426,7 @@ func decodeIcon(data []byte, extension string, size int) *image.NRGBA {
 }
 
 func scalePixmap(pixmap Pixmap, size int) *image.NRGBA {
-	if pixmap.Width <= 0 || pixmap.Height <= 0 ||
-		len(pixmap.Data) < int(pixmap.Width*pixmap.Height*4) {
+	if !validPixmap(pixmap) {
 		return nil
 	}
 	src := image.NewNRGBA(image.Rect(0, 0, int(pixmap.Width), int(pixmap.Height)))

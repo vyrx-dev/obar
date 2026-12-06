@@ -21,6 +21,11 @@ type strip struct {
 	animating atomic.Bool
 	destroyed atomic.Bool
 
+	// drawState and drawTime record the exact state and time the last Draw used,
+	// so BlurRegion describes the same frame the toast slide was drawn at.
+	drawState *StripState
+	drawTime  time.Time
+
 	hoverID     atomic.Uint32
 	hoverAction atomic.Value
 	width       int32
@@ -84,14 +89,25 @@ func NewStrip(client *wl.Client, pointer *wl.PointerRouter, onEvent func(Event),
 	notificationStrip.hoverAction.Store("")
 
 	surface.Draw = func(pixels []byte, width, height, stride, drawScale int32) {
+		now := time.Now()
 		current := notificationStrip.state.Load()
-		animating := Draw(pixels, width, height, stride, drawScale, current, time.Now())
+		notificationStrip.drawState = current
+		notificationStrip.drawTime = now
+		animating := Draw(pixels, width, height, stride, drawScale, current, now)
 		notificationStrip.animating.Store(animating)
 	}
 	// The frost follows the toasts, not the strip rectangle: the strip is
-	// right-flushed and its transparent left band must never be blurred.
+	// right-flushed and its transparent left band must never be blurred. It
+	// reuses the state and time the last Draw captured so the blur region and
+	// the toast slide describe the exact same frame.
 	surface.BlurRegion = func(width, height, drawScale int32) []wl.InputRect {
-		return toastBlurRects(notificationStrip.state.Load(), time.Now(), drawScale, width, height)
+		current := notificationStrip.drawState
+		at := notificationStrip.drawTime
+		if current == nil {
+			current = notificationStrip.state.Load()
+			at = time.Now()
+		}
+		return toastBlurRects(current, at, drawScale, width, height)
 	}
 	surface.OnFrame = func() {
 		if notificationStrip.animating.Load() && !notificationStrip.destroyed.Load() {

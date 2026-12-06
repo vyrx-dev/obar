@@ -25,6 +25,9 @@ const (
 	notificationsBus             = "org.freedesktop.Notifications"
 	notificationsPath            = "/org/freedesktop/Notifications"
 	notificationsInterface       = "org.freedesktop.Notifications"
+	// maxPendingSignals bounds the queued D-Bus emissions so a flood of
+	// suppressed notifications cannot grow the pending slice without limit.
+	maxPendingSignals = 256
 )
 
 // Urgency is the freedesktop urgency hint. Clients send it as a byte, a
@@ -186,6 +189,15 @@ func (m *Manager) wake() {
 	}
 }
 
+// pushPendingLocked appends one queued D-Bus emission, dropping the oldest
+// entry first when the queue is full. The caller holds m.mu.
+func (m *Manager) pushPendingLocked(s Signal) {
+	if len(m.pending) >= maxPendingSignals {
+		m.pending = m.pending[1:]
+	}
+	m.pending = append(m.pending, s)
+}
+
 // Add inserts a new toast or replaces one in place. A replaces_id that names a
 // toast already closing is ignored and the call creates a new id, so a late
 // replace cannot hijack a bubble that is on its way out.
@@ -233,7 +245,7 @@ func (m *Manager) addLocked(replacesID uint32, content Content, now time.Time, f
 		if !historyContent.Transient {
 			m.pushHistoryLocked(historyContent, now)
 		}
-		m.pending = append(m.pending, Signal{ID: id, Reason: ReasonUndefined})
+		m.pushPendingLocked(Signal{ID: id, Reason: ReasonUndefined})
 		m.wake()
 		return id, time.Time{}, false
 	}
@@ -288,7 +300,7 @@ func (m *Manager) Activate(id uint32, action string) bool {
 		return false
 	}
 	now := m.now()
-	m.pending = append(m.pending, Signal{ID: id, Action: action, HasAction: true})
+	m.pushPendingLocked(Signal{ID: id, Action: action, HasAction: true})
 	if toast.Resident {
 		// The spec's only resident behaviour: keep the toast after an action.
 		// It stays until the user dismisses it or dismiss-all runs.
@@ -636,7 +648,7 @@ func (m *Manager) closeLocked(toast *Toast, now time.Time, reason uint8) {
 	toast.ClosingSince = now
 	toast.Hovered = false
 	toast.ExpiresAt = time.Time{}
-	m.pending = append(m.pending, Signal{ID: toast.ID, Reason: reason})
+	m.pushPendingLocked(Signal{ID: toast.ID, Reason: reason})
 }
 
 func (m *Manager) pushHistoryLocked(content Content, at time.Time) {
@@ -681,7 +693,7 @@ func (m *Manager) trimLocked() {
 		m.toasts = m.toasts[:last]
 		delete(m.byID, dropped.ID)
 		if !dropped.Closing {
-			m.pending = append(m.pending, Signal{ID: dropped.ID, Reason: ReasonUndefined})
+			m.pushPendingLocked(Signal{ID: dropped.ID, Reason: ReasonUndefined})
 		}
 		m.dropOnce.Do(func() {
 			// One line for the whole session: a client that floods the daemon

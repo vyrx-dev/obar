@@ -125,13 +125,19 @@ func decodeImageDataAt(value any, size int) *image.NRGBA {
 	if !okWidth || !okHeight || !okStride || !okBits || !okChannels || !okData {
 		return nil
 	}
-	if width <= 0 || height <= 0 || int64(width)*int64(height) > maxImagePixels {
+	// Validate dimensions and stride with division BEFORE any multiplication so
+	// int32 overflow is impossible: width*height, width*channels and stride*height
+	// are never computed directly.
+	if width <= 0 || height <= 0 || width > maxImagePixels/height {
 		return nil
 	}
 	if bitsPerSample != 8 || (channels != 3 && channels != 4) {
 		return nil
 	}
-	if stride < width*channels || int64(stride)*int64(height) > int64(len(data)) || len(data) > maxImageBytes {
+	if len(data) > maxImageBytes {
+		return nil
+	}
+	if stride <= 0 || width > stride/channels || stride > len(data)/height {
 		return nil
 	}
 	source := image.NewNRGBA(image.Rect(0, 0, width, height))
@@ -154,18 +160,12 @@ func decodeImageDataAt(value any, size int) *image.NRGBA {
 	return squareThumbnail(source, size)
 }
 
+// intField accepts only int32, the D-Bus `(iiibiiay)` wire format for the
+// image-data hint. Broader integer types are rejected so a value that arrived
+// as int64/uint64/uint32/int is never silently truncated into a decode.
 func intField(value any) (int, bool) {
-	switch typed := value.(type) {
-	case int32:
+	if typed, ok := value.(int32); ok {
 		return int(typed), true
-	case uint32:
-		return int(typed), true
-	case int64:
-		return int(typed), true
-	case uint64:
-		return int(typed), true
-	case int:
-		return typed, true
 	}
 	return 0, false
 }

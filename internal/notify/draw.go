@@ -56,59 +56,30 @@ func toastBlurRects(state *StripState, now time.Time, scale, width, height int32
 	if scale < 1 {
 		scale = 1
 	}
-	rects := make([]wl.InputRect, 0, len(state.Toasts))
+	rects := make([]wl.InputRect, 0, len(state.Toasts)*4)
 	radius := theme.NotifyCornerRadius
 	for _, toast := range state.Toasts {
 		physX0 := toast.X*scale + toastSlideOffset(state, toast, scale, now)
-		physX1 := physX0 + toast.W*scale
-		logX0 := ceilDivInt32(physX0, scale)
-		logX1 := floorDivInt32(physX1, scale)
-		logW := logX1 - logX0
-		if logW <= 0 || toast.H <= 0 {
+		physY0 := toast.Y * scale
+		physW := toast.W * scale
+		physH := toast.H * scale
+		// Round every edge inward so the logical rectangle never reaches past the
+		// painted pixels on HiDPI outputs.
+		logical, ok := wl.InwardLogicalRect(physX0, physY0, physW, physH, scale)
+		if !ok {
 			continue
 		}
-		// Compute the rounded strips for the full toast in logical coordinates
-		// first, then scale and clip each strip to the strip surface. That keeps
-		// a sliding toast's clipped edge square (no false corner notch) and
-		// keeps HiDPI coordinates aligned to scale multiples.
-		for _, r := range wl.RoundedBlurRects(logX0, toast.Y, logW, toast.H, radius, radius, radius, radius) {
-			x0 := r.X * scale
-			y0 := r.Y * scale
-			x1 := (r.X + r.Width) * scale
-			y1 := (r.Y + r.Height) * scale
-			if x0 < 0 {
-				x0 = 0
-			}
-			if y0 < 0 {
-				y0 = 0
-			}
-			if x1 > width {
-				x1 = width
-			}
-			if y1 > height {
-				y1 = height
-			}
-			if x1 <= x0 || y1 <= y0 {
-				continue
-			}
-			rects = append(rects, wl.InputRect{X: x0, Y: y0, Width: x1 - x0, Height: y1 - y0})
-		}
+		// Compute the rounded strips in logical coordinates first, then scale and
+		// clip to the strip surface. That keeps a sliding toast's clipped edge
+		// square (no false corner notch) and keeps HiDPI coordinates aligned to
+		// scale multiples.
+		rounded := wl.RoundedBlurRects(logical.X, logical.Y, logical.Width, logical.Height,
+			radius, radius, radius, radius)
+		rounded = wl.ScaleInputRectsInPlace(rounded, scale)
+		rounded = wl.ClipInputRects(rounded, 0, 0, width, height)
+		rects = append(rects, rounded...)
 	}
 	return rects
-}
-
-func ceilDivInt32(a, b int32) int32 {
-	if a >= 0 {
-		return (a + b - 1) / b
-	}
-	return a / b
-}
-
-func floorDivInt32(a, b int32) int32 {
-	if a >= 0 {
-		return a / b
-	}
-	return (a - b + 1) / b
 }
 
 // drawToast paints one rounded toast and reports whether it is mid-motion.
@@ -127,9 +98,8 @@ func drawToast(canvas *render.Canvas, faces *render.FaceSet, scale int32, toast 
 		base = theme.MenuHoverBackground
 	}
 	radius := theme.NotifyCornerRadius * scale
-	canvas.FillRoundRect(x, y, width, height, radius, theme.WithSurfaceOpacity(base))
-	canvas.StrokeRoundRectCorners(x, y, width, height, radius, radius, radius, radius,
-		scale, theme.MenuDivider)
+	canvas.FillAndStrokeRoundRect(x, y, width, height, radius, radius, radius, radius,
+		scale, theme.WithSurfaceOpacity(base), theme.MenuDivider)
 
 	if toast.Urgency == UrgencyCritical {
 		// The accent is clipped to the rounded toast so it never pokes outside
