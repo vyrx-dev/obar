@@ -113,11 +113,13 @@ popup is open at a time.
   a 6 px meter and 4 px below.
   - label 12 px regular `#a0a0a0`: `Rolling (5h)`, `Weekly (7d)`, `Monthly`, or
     the provider's own label when the window does not match. When an account
-    reports two or more model pools in its windowed metric labels (Antigravity's
-    `Gemini` and `Claude & GPT OSS`), each pool gets one quiet 20 px heading at
-    the box's text edge in 11 px regular `#8a8a8a`, in first-appearance order,
-    and its rows keep the normal window labels. A single-pool or generic
-    account grows no heading, and a metric with no window keeps its own label;
+    reports two or more model-pool labels reused across its windows
+    (Antigravity's `Gemini` and `Claude & GPT OSS`, each on the 5 h and weekly
+    metrics), each pool gets one quiet 20 px heading at the box's text edge in
+    11 px regular `#8a8a8a`, in first-appearance order, and its rows keep the
+    normal window labels. A single-pool or generic account grows no heading, a
+    label used once per window (Codex's `Codex 5h` / `Codex weekly`) is not a
+    pool, and a metric with no window keeps its own label;
   - percent 13 px semibold at the right: `#d0d0d0` normal, `#7a8b6e` at >= 75 %
     and < 92 %, `#d08a8a` at >= 92 %;
   - on the same 16 px line, immediately before the percent, the countdown text at
