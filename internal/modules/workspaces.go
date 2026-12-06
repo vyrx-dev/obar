@@ -39,11 +39,12 @@ func WorkspaceCellAt(rowLeft int32, count int, x int32, scale int32) int {
 // editor can place workspaces in the centre or the right section too. left is
 // the row's own left edge; the usual one-pixel lead is added inside it.
 //
-// Transitions snap immediately on compositor events (zero frame-chasing) while
-// distinguishing four practical states:
-//   - focused: raised rounded keycap with crisp hairline and semibold label
-//   - active on an unfocused monitor: quieter recessed hairline keycap
-//   - urgent (when not focused): danger-tinted label and 2 px bottom accent bar
+// Active workspaces fill the full bar height flush to the screen edge and snap
+// immediately on compositor events (zero frame-chasing), distinguishing four
+// practical states:
+//   - focused: raised cool-charcoal block with semibold bright label
+//   - active on an unfocused monitor: quieter recessed block with secondary label
+//   - urgent (when not focused): danger-tinted semibold label and 2 px bottom bar
 //   - inactive: uncluttered muted label on the bar surface
 func DrawWorkspacesAt(canvas *render.Canvas, faces *render.FaceSet, workspaces []niri.Workspace, scale int32, left int32) int32 {
 	if faces == nil {
@@ -56,22 +57,16 @@ func DrawWorkspacesAt(canvas *render.Canvas, faces *render.FaceSet, workspaces [
 	x := left + theme.WorkspaceLeftPadding*scale
 	right := left
 	baseline := textBaseline(canvas, faces, "0", scale)
-
-	pillHeight := theme.WorkspacePillHeight * scale
-	if pillHeight > canvas.H {
-		pillHeight = canvas.H
+	urgentBarH := theme.WorkspaceUrgentBarHeight * scale
+	if urgentBarH > canvas.H {
+		urgentBarH = canvas.H
 	}
-	pillY := (canvas.H - pillHeight) / 2
-	radius := theme.WorkspacePillRadius * scale
-	border := theme.MenuBorderWidth * scale
 
 	for _, workspace := range workspaces {
 		if workspace.IsFocused {
-			canvas.FillRoundRect(x, pillY, cellWidth, pillHeight, radius, theme.WorkspaceActiveBackground)
-			canvas.StrokeRoundRectCorners(x, pillY, cellWidth, pillHeight, radius, radius, radius, radius, border, theme.WorkspaceActiveBorder)
+			canvas.FillRect(x, 0, cellWidth, canvas.H, theme.WorkspaceActiveBackground)
 		} else if workspace.IsActive {
-			canvas.FillRoundRect(x, pillY, cellWidth, pillHeight, radius, theme.WorkspaceUnfocusedBackground)
-			canvas.StrokeRoundRectCorners(x, pillY, cellWidth, pillHeight, radius, radius, radius, radius, border, theme.WorkspaceUnfocusedBorder)
+			canvas.FillRect(x, 0, cellWidth, canvas.H, theme.WorkspaceUnfocusedBackground)
 		}
 
 		label := workspace.Label()
@@ -84,14 +79,7 @@ func DrawWorkspacesAt(canvas *render.Canvas, faces *render.FaceSet, workspaces [
 			textWidth := int32(faces.MeasureStringBold(label))
 			textX := x + (cellWidth-textWidth)/2
 			canvas.DrawStringBold(faces, textX, baseline, label, theme.WorkspaceUrgentForeground)
-			barW := theme.WorkspaceUrgentBarWidth * scale
-			barH := theme.WorkspaceUrgentBarHeight * scale
-			barX := x + (cellWidth-barW)/2
-			barY := pillY + pillHeight - barH - scale
-			if barY < 0 {
-				barY = 0
-			}
-			canvas.FillRoundRect(barX, barY, barW, barH, scale, theme.WorkspaceUrgentForeground)
+			canvas.FillRect(x, canvas.H-urgentBarH, cellWidth, urgentBarH, theme.WorkspaceUrgentForeground)
 		case workspace.IsActive:
 			textWidth := int32(faces.MeasureString(label))
 			textX := x + (cellWidth-textWidth)/2

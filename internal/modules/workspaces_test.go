@@ -55,7 +55,7 @@ func workspacePixel(c *render.Canvas, x, y int32) color.RGBA {
 	return color.RGBA{R: c.Pix[off+2], G: c.Pix[off+1], B: c.Pix[off+0], A: c.Pix[off+3]}
 }
 
-func TestDrawWorkspacesFocusedAndUnfocusedKeycaps(t *testing.T) {
+func TestDrawWorkspacesFocusedAndUnfocusedBlocks(t *testing.T) {
 	faces := iconFaces(t)
 	workspaces := []niri.Workspace{
 		{ID: 1, Idx: 1, IsActive: true, IsFocused: true},
@@ -69,37 +69,35 @@ func TestDrawWorkspacesFocusedAndUnfocusedKeycaps(t *testing.T) {
 		t.Fatalf("DrawWorkspacesAt right = %d, want %d", right, wantRight)
 	}
 
-	pillY := (theme.BarHeight - theme.WorkspacePillHeight) / 2
 	cell0X := theme.WorkspaceLeftPadding
 	cell1X := cell0X + theme.WorkspaceCellWidth
 	cell2X := cell1X + theme.WorkspaceCellWidth
 
-	// Focused cell: outer corner stays bar background (rounded), top straight
-	// edge has the hairline border, interior just inside the border has the
-	// raised fill, and rows outside the pill stay bar background.
-	if got := workspacePixel(canvas, cell0X, pillY); got != theme.BarBackground {
-		t.Fatalf("focused corner = %+v, want BarBackground %+v", got, theme.BarBackground)
-	}
-	if got := workspacePixel(canvas, cell0X+theme.WorkspaceCellWidth/2, pillY-1); got != theme.BarBackground {
-		t.Fatalf("above focused keycap = %+v, want BarBackground %+v", got, theme.BarBackground)
-	}
-	if got := workspacePixel(canvas, cell0X+theme.WorkspaceCellWidth/2, pillY); got != theme.WorkspaceActiveBorder {
-		t.Fatalf("focused top border = %+v, want WorkspaceActiveBorder %+v", got, theme.WorkspaceActiveBorder)
-	}
-	if got := workspacePixel(canvas, cell0X+theme.WorkspaceCellWidth/2, pillY+1); got != theme.WorkspaceActiveBackground {
-		t.Fatalf("focused interior = %+v, want WorkspaceActiveBackground %+v", got, theme.WorkspaceActiveBackground)
+	// Focused cell fills the full bar height flush from y=0 to y=BarHeight-1.
+	for _, pt := range [][2]int32{
+		{cell0X, 0},
+		{cell0X + theme.WorkspaceCellWidth - 1, 0},
+		{cell0X, theme.BarHeight - 1},
+		{cell0X + theme.WorkspaceCellWidth - 1, theme.BarHeight - 1},
+	} {
+		if got := workspacePixel(canvas, pt[0], pt[1]); got != theme.WorkspaceActiveBackground {
+			t.Fatalf("focused pixel (%d,%d) = %+v, want WorkspaceActiveBackground %+v",
+				pt[0], pt[1], got, theme.WorkspaceActiveBackground)
+		}
 	}
 
-	// Unfocused-active cell: quieter recessed keycap distinct from focused.
-	if got := workspacePixel(canvas, cell1X+theme.WorkspaceCellWidth/2, pillY); got != theme.WorkspaceUnfocusedBorder {
-		t.Fatalf("unfocused-active border = %+v, want WorkspaceUnfocusedBorder %+v", got, theme.WorkspaceUnfocusedBorder)
+	// Unfocused-active cell fills the full bar height with the quieter recessed tone.
+	if got := workspacePixel(canvas, cell1X, 0); got != theme.WorkspaceUnfocusedBackground {
+		t.Fatalf("unfocused-active top = %+v, want WorkspaceUnfocusedBackground %+v",
+			got, theme.WorkspaceUnfocusedBackground)
 	}
-	if got := workspacePixel(canvas, cell1X+theme.WorkspaceCellWidth/2, pillY+1); got != theme.WorkspaceUnfocusedBackground {
-		t.Fatalf("unfocused-active interior = %+v, want WorkspaceUnfocusedBackground %+v", got, theme.WorkspaceUnfocusedBackground)
+	if got := workspacePixel(canvas, cell1X, theme.BarHeight-1); got != theme.WorkspaceUnfocusedBackground {
+		t.Fatalf("unfocused-active bottom = %+v, want WorkspaceUnfocusedBackground %+v",
+			got, theme.WorkspaceUnfocusedBackground)
 	}
 
-	// Inactive cell: no chip background.
-	if got := workspacePixel(canvas, cell2X+theme.WorkspaceCellWidth/2, pillY); got != theme.BarBackground {
+	// Inactive cell leaves the bar background untouched.
+	if got := workspacePixel(canvas, cell2X, 0); got != theme.BarBackground {
 		t.Fatalf("inactive cell top = %+v, want BarBackground %+v", got, theme.BarBackground)
 	}
 }
@@ -113,8 +111,7 @@ func TestDrawWorkspacesUrgentIndicator(t *testing.T) {
 	canvas := newWorkspaceCanvas()
 	DrawWorkspacesAt(canvas, faces, workspaces, 1, 0)
 
-	pillY := (theme.BarHeight - theme.WorkspacePillHeight) / 2
-	barY := pillY + theme.WorkspacePillHeight - theme.WorkspaceUrgentBarHeight - 1
+	barY := theme.BarHeight - theme.WorkspaceUrgentBarHeight
 	cell0Center := theme.WorkspaceLeftPadding + theme.WorkspaceCellWidth/2
 	cell1Center := theme.WorkspaceLeftPadding + theme.WorkspaceCellWidth + theme.WorkspaceCellWidth/2
 

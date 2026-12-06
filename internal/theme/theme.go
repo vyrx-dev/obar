@@ -10,12 +10,9 @@ const (
 	BarHeight            int32 = 28
 	WorkspaceCellWidth   int32 = 16
 	WorkspaceLeftPadding int32 = 1
-	// The active workspace renders as a compact 16x20 rounded keycap inside
-	// the 28 px bar. Transitions snap immediately on compositor events so rapid
-	// workspace switching stays zero-latency with zero frame-chasing.
-	WorkspacePillHeight      int32 = 20
-	WorkspacePillRadius      int32 = 4
-	WorkspaceUrgentBarWidth  int32 = 6
+	// Active workspaces fill the full 28 px bar height flush to the edges and
+	// snap immediately on compositor events (zero frame-chasing). Urgent
+	// background workspaces show a 2 px edge bar at the bottom of the cell.
 	WorkspaceUrgentBarHeight int32 = 2
 
 	// One pixel over the reference Waybar's 11 px: an owner-requested
@@ -357,12 +354,10 @@ var (
 
 	BarBackground             = color.RGBA{R: 0x14, G: 0x15, B: 0x18, A: 0xff}
 	WorkspaceActiveBackground = color.RGBA{R: 0x2e, G: 0x32, B: 0x3d, A: 0xff}
-	WorkspaceActiveBorder     = color.RGBA{R: 0x41, G: 0x47, B: 0x56, A: 0xff}
 	WorkspaceActiveForeground = color.RGBA{R: 0xe8, G: 0xea, B: 0xf0, A: 0xff}
 	// An active workspace on an unfocused monitor stays visible as a quieter
-	// recessed keycap so multi-monitor keyboard focus is readable at a glance.
+	// recessed block so multi-monitor keyboard focus is readable at a glance.
 	WorkspaceUnfocusedBackground = color.RGBA{R: 0x1c, G: 0x1e, B: 0x24, A: 0xff}
-	WorkspaceUnfocusedBorder     = color.RGBA{R: 0x2d, G: 0x31, B: 0x3c, A: 0xff}
 	WorkspaceUnfocusedForeground = color.RGBA{R: 0xa6, G: 0xac, B: 0xba, A: 0xff}
 	WorkspaceInactiveForeground  = color.RGBA{R: 0x60, G: 0x65, B: 0x73, A: 0xff}
 	WorkspaceUrgentForeground    = DangerForeground
