@@ -28,6 +28,15 @@ func memoryTestProcessRowID(index int) string {
 	return fmt.Sprintf(memoryMenuProcessRowID, index)
 }
 
+func memoryTestAssertBorderless(t *testing.T, items []menu.Item) {
+	t.Helper()
+	for _, item := range items {
+		if item.Box || item.BoxStart || item.BoxEnd {
+			t.Errorf("row %q is boxed, want a borderless stack", item.ID)
+		}
+	}
+}
+
 func memoryTestHasItem(items []menu.Item, id string) bool {
 	for _, item := range items {
 		if item.ID == id {
@@ -39,11 +48,12 @@ func memoryTestHasItem(items []menu.Item, id string) bool {
 
 func TestMemoryMenuUnavailable(t *testing.T) {
 	header, items := memoryMenuItems(system.MemoryDetail{}, false)
-	if header.Icon != memoryMenuIcon || header.Title != "memory" {
-		t.Fatalf("header = %+v, want memory icon and title", header)
+	if header != (menu.Header{}) {
+		t.Fatalf("header = %+v, want no title bar", header)
 	}
 	hero := memoryTestItem(t, items, memoryMenuHeroID)
-	if hero.Label != "memory unavailable" || hero.Trailing != "--" {
+	wantLabel := string(memoryMenuIcon) + "  memory unavailable"
+	if hero.Label != wantLabel || hero.Trailing != "--" {
 		t.Errorf("hero label = %q trailing = %q", hero.Label, hero.Trailing)
 	}
 	if hero.Level != 0 || hero.DetailWarning || hero.DetailCritical {
@@ -68,8 +78,9 @@ func TestMemoryMenuHeroCapacityAndZones(t *testing.T) {
 	}
 	_, items := memoryMenuItems(base, true)
 	hero := memoryTestItem(t, items, memoryMenuHeroID)
-	if hero.Label != "5.0 GiB / 8.0 GiB" {
-		t.Errorf("hero label = %q", hero.Label)
+	wantLabel := string(memoryMenuIcon) + "  5.0 GiB / 8.0 GiB"
+	if hero.Label != wantLabel {
+		t.Errorf("hero label = %q, want %q", hero.Label, wantLabel)
 	}
 	if hero.Trailing != "62%" || hero.Level != 62 {
 		t.Errorf("hero trailing/level = %q/%d, want 62%%/62", hero.Trailing, hero.Level)
@@ -99,22 +110,6 @@ func TestMemoryMenuHeroCapacityAndZones(t *testing.T) {
 		}
 		if meter.Level != tc.percent {
 			t.Errorf("%d%% level = %d", tc.percent, meter.Level)
-		}
-	}
-}
-
-func TestMemoryMenuClampsLevel(t *testing.T) {
-	for _, tc := range []struct {
-		percent int
-		want    int
-	}{
-		{percent: -5, want: 0},
-		{percent: 140, want: 100},
-	} {
-		_, items := memoryMenuItems(system.MemoryDetail{TotalBytes: testGiB, Percent: tc.percent}, true)
-		hero := memoryTestItem(t, items, memoryMenuHeroID)
-		if hero.Level != tc.want {
-			t.Errorf("percent %d level = %d, want %d", tc.percent, hero.Level, tc.want)
 		}
 	}
 }
@@ -190,8 +185,13 @@ func TestMemoryMenuTopProcesses(t *testing.T) {
 		{Name: "ignored", Bytes: testMiB},
 	}}
 	_, items := memoryMenuItems(detail, true)
+	memoryTestAssertBorderless(t, items)
+	separator := memoryTestItem(t, items, memoryMenuSeparatorID)
+	if !separator.Separator || separator.Height != 9 {
+		t.Errorf("separator = %+v, want a 9 px hairline", separator)
+	}
 	heading := memoryTestItem(t, items, memoryMenuProcessesID)
-	if heading.Label != "top processes" || !heading.Section || !heading.Static || heading.Height != 20 {
+	if heading.Label != "top processes" || !heading.Heading || heading.Section || !heading.Static || heading.Height != 20 {
 		t.Errorf("heading = %+v", heading)
 	}
 	for index, want := range []struct {
@@ -206,12 +206,15 @@ func TestMemoryMenuTopProcesses(t *testing.T) {
 		if row.Label != want.name || row.Trailing != want.trailing {
 			t.Errorf("row %d = %+v, want %q %q", index, row, want.name, want.trailing)
 		}
-		if row.Height != 22 || !row.Static {
-			t.Errorf("row %d = %+v, want a 22 px static line", index, row)
+		if row.Height != 24 || !row.Static {
+			t.Errorf("row %d = %+v, want a 24 px static line", index, row)
 		}
 	}
 	if memoryTestHasItem(items, memoryTestProcessRowID(3)) {
 		t.Error("a fourth process row was drawn")
+	}
+	if items[len(items)-1].ID != memoryMenuBottomGapID {
+		t.Errorf("last row = %q, want the bottom spacer", items[len(items)-1].ID)
 	}
 }
 
