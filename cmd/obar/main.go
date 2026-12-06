@@ -1134,6 +1134,7 @@ func main() {
 	batteryMenus := make(map[*bar.Bar]*menu.Menu)
 	wifiMenus := make(map[*bar.Bar]*menu.Menu)
 	bluetoothMenus := make(map[*bar.Bar]*menu.Menu)
+	diskMenus := make(map[*bar.Bar]*menu.Menu)
 	trayMenus := make(map[*bar.Bar]*menu.Menu)
 	volumeMenus := make(map[*bar.Bar]*menu.Menu)
 	mediaMenus := make(map[*bar.Bar]*menu.Menu)
@@ -1385,7 +1386,7 @@ func main() {
 		for _, b := range bars {
 			list = append(list, b)
 		}
-		menus := opacityMenuList(batteryMenus, wifiMenus, bluetoothMenus, trayMenus,
+		menus := opacityMenuList(batteryMenus, wifiMenus, bluetoothMenus, diskMenus, trayMenus,
 			volumeMenus, mediaMenus, calendarMenus, aiMenus, githubMenus,
 			notifyHistoryMenus, layoutMenus, wallpaperMenus)
 		toggleSurfaceOpacity(list, menus, osdGroup)
@@ -1427,6 +1428,9 @@ func main() {
 	var bluetoothSnapshot bluetooth.Snapshot
 	var bluetoothError string
 	var bluetoothShowUnnamed bool
+
+	var diskMenu *menu.Menu
+	var diskMenuBar *bar.Bar
 
 	var trayMenu *menu.Menu
 	var trayMenuBar *bar.Bar
@@ -1551,6 +1555,13 @@ func main() {
 			m.Close()
 		}
 		stopWiFiSession()
+	}
+	closeDiskMenu := func() {
+		m := diskMenu
+		diskMenu, diskMenuBar = nil, nil
+		if m != nil {
+			m.Close()
+		}
 	}
 	closeTrayMenu := func() {
 		card, session := trayMenu, trayMenuSession
@@ -1876,6 +1887,7 @@ func main() {
 		closeBatteryMenu()
 		closeWiFiMenu()
 		closeBluetoothMenu()
+		closeDiskMenu()
 		closeTrayMenu()
 		closeVolumeMenu()
 		closeMediaMenu()
@@ -2245,6 +2257,45 @@ func main() {
 		}
 		closeMenus()
 		openBluetoothMenu(b)
+	}
+	// openDiskMenu reads /proc/mounts and statfs only while opening, so the
+	// card adds no work to the idle loop and no directory crawl anywhere.
+	openDiskMenu := func(b *bar.Bar) {
+		if bars[b.Output()] != b {
+			return
+		}
+		closeMenus()
+		m := diskMenus[b]
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, nil,
+				func() {
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.DiskMenuWidth)
+			m.SetMaxHeight(theme.DiskMenuMaxHeight)
+			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxFill(theme.MenuBoxFill)
+			diskMenus[b] = m
+		}
+		header, items := diskMenuItems(system.ReadDiskMounts(diskMenuLimit))
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleDisk))
+		if err := m.Open(header, items); err != nil {
+			log.Printf("obar: disk menu: %v", err)
+			m.Close()
+			return
+		}
+		diskMenu, diskMenuBar = m, b
+	}
+	handleDiskClick := func(b *bar.Bar) {
+		if diskMenu != nil && diskMenuBar == b && diskMenu.IsOpen() {
+			closeDiskMenu()
+			return
+		}
+		closeMenus()
+		openDiskMenu(b)
 	}
 	openVolumeMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
@@ -3024,6 +3075,13 @@ func main() {
 		}
 		destroy(bluetoothCard)
 
+		diskCard := diskMenus[b]
+		delete(diskMenus, b)
+		if diskMenu == diskCard {
+			diskMenu, diskMenuBar = nil, nil
+		}
+		destroy(diskCard)
+
 		trayCard := trayMenus[b]
 		delete(trayMenus, b)
 		if trayMenu == trayCard {
@@ -3587,6 +3645,8 @@ func main() {
 			openWiFiMenu(b)
 		case cardBluetooth:
 			openBluetoothMenu(b)
+		case cardDisk:
+			openDiskMenu(b)
 		case cardVolume:
 			openVolumeMenu(b)
 		case cardMedia:
@@ -3973,6 +4033,9 @@ func main() {
 			}
 			if bluetoothMenu != nil && !bluetoothMenu.IsOpen() {
 				closeBluetoothMenu()
+			}
+			if diskMenu != nil && !diskMenu.IsOpen() {
+				diskMenu, diskMenuBar = nil, nil
 			}
 			if trayMenu != nil && !trayMenu.IsOpen() {
 				session := trayMenuSession
@@ -4461,6 +4524,10 @@ func main() {
 					if event.button == wl.BtnLeft {
 						handleBluetoothClick(event.bar)
 					}
+				case targetDisk:
+					if event.button == wl.BtnLeft {
+						handleDiskClick(event.bar)
+					}
 				case targetWiFi:
 					if event.button == wl.BtnLeft {
 						handleWiFiClick(event.bar)
@@ -4533,6 +4600,7 @@ func main() {
 							volumeMenu != nil && volumeMenu.IsOpen(),
 							mediaMenu != nil && mediaMenu.IsOpen(),
 							bluetoothMenu != nil && bluetoothMenu.IsOpen(),
+							diskMenu != nil && diskMenu.IsOpen(),
 							calendarMenu != nil && calendarMenu.IsOpen(),
 							aiMenu != nil && aiMenu.IsOpen(),
 							layoutMenu != nil && layoutMenu.IsOpen(),

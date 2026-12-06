@@ -47,6 +47,11 @@ const (
 	// balanced and matches the other compact cards.
 	BatteryMenuWidth int32 = 252
 	MenuRowHeight    int32 = 28
+	// The disk card is a compact read-only storage list: 280 px fits the exact
+	// used / total · free line beside the percent, and 420 px caps six 50 px
+	// meter boxes plus their gaps without scrolling.
+	DiskMenuWidth     int32 = 280
+	DiskMenuMaxHeight int32 = 420
 	// Every surface is a crisp architectural rectangle by default: the card, its
 	// inner frosted-glass panels, the notification center's history cards, the
 	// floating notification popups and the OSD all keep sharp 0 px corners so

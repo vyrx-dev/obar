@@ -18,6 +18,7 @@ const (
 	cardBattery
 	cardBluetooth
 	cardCalendar
+	cardDisk
 	cardGitHub
 	cardLayout
 	cardMedia
@@ -37,6 +38,8 @@ func cardActionForName(name string) (cardAction, bool) {
 		return cardBluetooth, true
 	case "calendar":
 		return cardCalendar, true
+	case "disk":
+		return cardDisk, true
 	case "github":
 		return cardGitHub, true
 	case "layout":
@@ -71,6 +74,7 @@ var cardCommands = []cardCommand{
 	{name: "battery", aliases: []string{"power"}, description: "power profiles"},
 	{name: "bluetooth", description: "Bluetooth devices"},
 	{name: "calendar", aliases: []string{"clock"}, description: "month calendar"},
+	{name: "disk", description: "storage mounts"},
 	{name: "github", description: "notifications, followers and stars"},
 	{name: "layout", description: "module layout editor"},
 	{name: "media", description: "now playing"},
