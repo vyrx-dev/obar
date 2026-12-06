@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Installation &amp; getting started — OBAR</title>
-<meta name="description" content="Build OBAR with the Nix flake or a plain Go cgo build, install the runtime services it expects, launch it on Niri or another Wayland compositor, and learn the first gestures.">
+<title>Installation &amp; getting started · OBAR</title>
+<meta name="description" content="Build OBAR with Go or Nix (AUR planned), install the runtime services it expects, launch it on a Wayland compositor, and learn the first gestures.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
 <script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
@@ -14,17 +14,7 @@
 
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="index.html" aria-label="OBAR wiki home">
-      <svg class="brand-mark" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>
-      <span class="brand-name">obar</span>
-      <span class="brand-tag">wiki</span>
-    </a>
-    <nav class="topnav" aria-label="Primary">
-      <a href="index.html">Overview</a>
-      <a href="modules.html">Modules</a>
-      <a href="installation.html">Install</a>
-      <a class="gh" href="https://github.com/vyrx-dev/obar">GitHub <svg class="i" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
-    </nav>
+    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
     <div class="topbar-actions">
       <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
         <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
@@ -49,31 +39,28 @@
       <nav class="side-nav" aria-label="Wiki">
         <p class="side-label">Start</p>
         <a href="index.html"><span>Overview</span><span class="num">01</span></a>
-        <a href="installation.html" aria-current="page"><span>Installation</span><span class="num">02</span></a>
+        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
+        <a href="installation.html" aria-current="page"><span>Installation</span><span class="num">03</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html"><span>Configuration</span><span class="num">03</span></a>
-        <a href="modules.html"><span>Modules</span><span class="num">04</span></a>
-        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">05</span></a>
-        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">06</span></a>
-        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">07</span></a>
+        <a href="configuration.html"><span>Configuration</span><span class="num">04</span></a>
+        <a href="modules.html"><span>Modules</span><span class="num">05</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">06</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
         <p class="side-label">Develop</p>
-        <a href="extending.html"><span>Extending OBAR</span><span class="num">08</span></a>
-        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">09</span></a>
-        <a href="contributing.html"><span>Contributing</span><span class="num">10</span></a>
+        <a href="extending.html"><span>Extending OBAR</span><span class="num">09</span></a>
+        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">10</span></a>
+        <a href="contributing.html"><span>Contributing</span><span class="num">11</span></a>
       </nav>
-      <div class="side-foot">
-        <a href="https://github.com/vyrx-dev/obar">github.com/vyrx-dev/obar</a><br>
-        MIT · Copyright (c) 2026 vyrx-dev
-      </div>
     </div>
   </aside>
   <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
 
   <main class="content" id="main">
     <header class="page-head">
-      <p class="eyebrow">02 · installation</p>
+      <p class="eyebrow">03 · installation</p>
       <h1>Installation &amp; getting started</h1>
-      <p class="lead">OBAR is a single Go binary with a small set of C library dependencies. The Nix flake is the shortest path; a normal cgo build works anywhere the headers are available. This page also covers the services the bar expects and the first gestures to try.</p>
+      <p class="lead">OBAR builds with Go or Nix. AUR is planned but not yet published. This page covers the build, the runtime services, and the first gestures.</p>
       <div class="page-meta">
         <span class="chip">Go 1.27+</span>
         <span class="chip">CGO_ENABLED=1</span>
@@ -88,7 +75,7 @@
     </div>
 
     <h2 id="requirements">System requirements</h2>
-    <p>At runtime OBAR needs a compositor that implements <code>zwlr_layer_shell_v1</code> and <code>wl_shm</code>. Niri is the reference environment and the only compositor wired to the workspace module today; the bar, cards, OSD, notifications and wallpaper picker work on other layer-shell compositors.</p>
+    <p>OBAR needs a Wayland compositor that implements <code>zwlr_layer_shell_v1</code> and <code>wl_shm</code>. The bar, cards, OSD, notifications and wallpaper picker work across layer-shell compositors. The workspace module currently reads Niri's <code>$NIRI_SOCKET</code>; without it, the row is absent and the rest of the bar is unchanged.</p>
 
     <div class="table-wrap">
       <table>
@@ -107,32 +94,33 @@
 
     <p class="small dim">The Wayland development files, <code>wayland-scanner</code> and <code>wlr-protocols</code> are only needed if you regenerate the committed layer-shell and background-effect bindings. A normal build uses the generated files in the repository.</p>
 
-    <h2 id="nix-build">Build with Nix</h2>
-    <p>The repository ships a development shell with Go, the C toolchain, the fonts, and the optional image and wallpaper tools. From the repository root:</p>
-
+    <h2 id="go">Go (available)</h2>
+    <p>Install FreeType 2, fontconfig, libxkbcommon, pkg-config and a C compiler. Wayland headers are only needed to regenerate the committed bindings.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">nix develop
-go build -o obar ./cmd/obar
+      <pre><code class="language-bash">git clone https://github.com/vyrx-dev/obar
+cd obar
+CGO_ENABLED=1 go build -o obar ./cmd/obar
 ./obar -version</code></pre>
     </div>
 
-    <p>The flake is deliberately small. It provides <code>go_1_27</code>, <code>gcc</code>, <code>pkg-config</code>, <code>wayland</code>, <code>wayland-protocols</code>, <code>wayland-scanner</code>, <code>wlr-protocols</code>, <code>freetype</code>, <code>fontconfig</code>, <code>inter</code>, <code>nerd-fonts.caskaydia-cove</code>, <code>libxkbcommon</code>, plus <code>imagemagick</code> and <code>swaybg</code> for local picker builds.</p>
-
-    <h2 id="go-build">Build with Go</h2>
-    <p>Install the development packages for FreeType 2, fontconfig, libxkbcommon and pkg-config, then build with cgo enabled:</p>
-
+    <h2 id="nix">Nix (available)</h2>
+    <p>The flake provides Go, the C toolchain, the fonts and the optional image tools.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">CGO_ENABLED=1 go build -o obar ./cmd/obar
+      <pre><code class="language-bash">nix develop --command go build -o obar ./cmd/obar
 ./obar -version</code></pre>
     </div>
 
-    <p>Put the result somewhere on <code>$PATH</code>. OBAR has no install step and does not write outside its config, cache and runtime paths.</p>
+    <h2 id="aur">AUR <span class="planned-badge">planned</span></h2>
+    <p>Not yet published. Once the package is released:</p>
+    <div class="planned-command"><code>yay -S obar</code><span>planned</span></div>
+
+    <p>Put the binary on <code>$PATH</code>. OBAR has no install step and writes only to its config, cache and runtime paths.</p>
 
     <div class="note">
       <span class="note-label">Generated bindings</span>
-      <p>The Wayland bindings under <code>internal/wl/proto/</code> are committed. Regeneration is only needed when changing the vendored protocol XML; the exact <code>go-wayland-scanner</code> command is recorded in each generated file's header.</p>
+      <p>The Wayland bindings under <code>internal/wl/proto/</code> are committed. Regeneration is only needed when changing the vendored protocol XML; the scanner command is recorded in each generated file's header.</p>
     </div>
 
     <h2 id="services">Runtime services &amp; optional tools</h2>
@@ -213,7 +201,7 @@ go build -o obar ./cmd/obar
       </li>
       <li>
         <h3>Open the layout editor</h3>
-        <p>Right-click an empty part of the bar. Three lanes — <code>left</code>, <code>center</code>, <code>right</code> — hold every module. Drag a row between lanes or up and down to reorder; toggle the checkbox to disable a module without losing its slot.</p>
+        <p>Right-click an empty part of the bar. Three lanes (<code>left</code>, <code>center</code>, <code>right</code>) hold every module. Drag a row between lanes or up and down to reorder; toggle the checkbox to disable a module without losing its slot.</p>
       </li>
       <li>
         <h3>Toggle the translucent surface</h3>
@@ -245,24 +233,6 @@ obar --bar toggle</code></pre>
 
     <p>The full command reference lives in <a href="configuration.html#ipc">Configuration</a>. Notification-specific commands are in <a href="notifications-osd.html#ipc">Notifications &amp; OSD</a>.</p>
 
-    <svg class="rule" aria-hidden="true"><use href="assets/icons.svg#rule2"/></svg>
-
-    <h2 id="next">Where to go next</h2>
-    <div class="grid two">
-      <a class="card" href="configuration.html">
-        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#terminal"/></svg>
-        <h3>Arrange it</h3>
-        <p>Every key in <code>layout.json</code>, the layout editor, and all startup flags and IPC commands.</p>
-        <span class="card-foot">configuration <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
-      </a>
-      <a class="card" href="modules.html">
-        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#layout"/></svg>
-        <h3>Learn the modules</h3>
-        <p>What each module reads, when it changes color, and what every button and scroll gesture does.</p>
-        <span class="card-foot">modules <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
-      </a>
-    </div>
-
     <nav class="pager" aria-label="Previous and next">
       <a class="prev" href="index.html">
         <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
@@ -279,21 +249,20 @@ obar --bar toggle</code></pre>
     <p class="toc-label">On this page</p>
     <nav>
       <a href="#requirements">System requirements</a>
-      <a href="#nix-build">Build with Nix</a>
-      <a href="#go-build">Build with Go</a>
+      <a href="#go">Go (available)</a>
+      <a href="#nix">Nix (available)</a>
+      <a href="#aur">AUR (planned)</a>
       <a href="#services">Runtime services</a>
       <a href="#launching">Launching OBAR</a>
       <a href="#first-60">First sixty seconds</a>
-      <a href="#next">Where to go next</a>
     </nav>
   </aside>
 </div>
 
 <footer class="site-footer">
   <div class="footer-inner">
-    <span>OBAR · MIT · Copyright (c) 2026 vyrx-dev</span>
-    <span class="footer-note"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>Built as plain HTML, CSS, and a little vanilla JS.</span>
-    <span><a href="https://github.com/vyrx-dev/obar">Source</a> · <a href="contributing.html">Contributing</a> · <a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">License</a></span>
+    <span>Built by <a href="https://heyamit.dev">Amit</a></span>
+    <span><a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">MIT License</a></span>
   </div>
 </footer>
 

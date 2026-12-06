@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Contributing &amp; development — OBAR</title>
+<title>Contributing &amp; development · OBAR</title>
 <meta name="description" content="The OBAR architecture map, engineering invariants, scoped agent skills, verification gates, testing rules, and licensing conventions.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
@@ -14,17 +14,7 @@
 
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="index.html" aria-label="OBAR wiki home">
-      <svg class="brand-mark" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>
-      <span class="brand-name">obar</span>
-      <span class="brand-tag">wiki</span>
-    </a>
-    <nav class="topnav" aria-label="Primary">
-      <a href="index.html">Overview</a>
-      <a href="modules.html">Modules</a>
-      <a href="installation.html">Install</a>
-      <a class="gh" href="https://github.com/vyrx-dev/obar">GitHub <svg class="i" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
-    </nav>
+    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
     <div class="topbar-actions">
       <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
         <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
@@ -49,29 +39,26 @@
       <nav class="side-nav" aria-label="Wiki">
         <p class="side-label">Start</p>
         <a href="index.html"><span>Overview</span><span class="num">01</span></a>
-        <a href="installation.html"><span>Installation</span><span class="num">02</span></a>
+        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
+        <a href="installation.html"><span>Installation</span><span class="num">03</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html"><span>Configuration</span><span class="num">03</span></a>
-        <a href="modules.html"><span>Modules</span><span class="num">04</span></a>
-        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">05</span></a>
-        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">06</span></a>
-        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">07</span></a>
+        <a href="configuration.html"><span>Configuration</span><span class="num">04</span></a>
+        <a href="modules.html"><span>Modules</span><span class="num">05</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">06</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
         <p class="side-label">Develop</p>
-        <a href="extending.html"><span>Extending OBAR</span><span class="num">08</span></a>
-        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">09</span></a>
-        <a href="contributing.html" aria-current="page"><span>Contributing</span><span class="num">10</span></a>
+        <a href="extending.html"><span>Extending OBAR</span><span class="num">09</span></a>
+        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">10</span></a>
+        <a href="contributing.html" aria-current="page"><span>Contributing</span><span class="num">11</span></a>
       </nav>
-      <div class="side-foot">
-        <a href="https://github.com/vyrx-dev/obar">github.com/vyrx-dev/obar</a><br>
-        MIT · Copyright (c) 2026 vyrx-dev
-      </div>
     </div>
   </aside>
   <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
 
   <main class="content" id="main">
     <header class="page-head">
-      <p class="eyebrow">10 · contributing</p>
+      <p class="eyebrow">11 · contributing</p>
       <h1>Contributing &amp; development</h1>
       <p class="lead">OBAR is a small, event-driven Go program. The contribution rules are mostly consequences of that: no idle timers, no UI toolkit, no theme parser, and no unbounded work on the render path. This page maps the repository, states the invariants, and lists the gates a change must pass.</p>
       <div class="page-meta">
@@ -134,7 +121,7 @@
     <p><code>go-wayland</code>'s client context is not goroutine-safe. Hold <code>Client.WlLock()</code> around every request, proxy lookup and buffer-state mutation. Keep <code>ReadMsg()</code> outside the lock so a blocking socket read cannot deadlock a handler or the main loop. FreeType calls serialize on <code>ftMu</code>.</p>
 
     <h3 id="resilience-invariant">Fail quietly, once</h3>
-    <p>A missing optional service hides the module or draws a placeholder (<code>--</code>, <code>?</code>) and logs once through <code>sync.Once</code> or <code>sync.Map</code>. A failing backend must never crash the bar. A service that returns later should be picked up through its normal event — for example BlueZ through <code>NameOwnerChanged</code>.</p>
+    <p>A missing optional service hides the module or draws a placeholder (<code>--</code>, <code>?</code>) and logs once through <code>sync.Once</code> or <code>sync.Map</code>. A failing backend must never crash the bar. A service that returns later should be picked up through its normal event, for example BlueZ through <code>NameOwnerChanged</code>.</p>
 
     <h3 id="bounds-invariant">Bounds and subprocesses</h3>
     <div class="table-wrap">
@@ -154,30 +141,30 @@
     <p>Four focused guides live under <code>agents/skills/</code>. Load the matching one before editing that area; each contains the exact file list, helpers and tests for its slice.</p>
 
     <div class="grid two">
-      <a class="card" href="https://github.com/vyrx-dev/obar/blob/main/agents/skills/adding-modules/SKILL.md">
+      <article class="card">
         <svg class="i" aria-hidden="true"><use href="assets/icons.svg#layout"/></svg>
         <h3>adding-modules</h3>
         <p>Renderer contract, settings schema, bar enum and hit boxes, card registration, text mode, and test expectations. See also <a href="extending.html">Extending OBAR</a>.</p>
-        <span class="card-foot">read the skill <svg class="i" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></span>
-      </a>
-      <a class="card" href="https://github.com/vyrx-dev/obar/blob/main/agents/skills/wayland-rendering-blur/SKILL.md">
+        <a class="card-foot" href="https://github.com/vyrx-dev/obar/blob/main/agents/skills/adding-modules/SKILL.md">read the skill <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
+      </article>
+      <article class="card">
         <svg class="i" aria-hidden="true"><use href="assets/icons.svg#image"/></svg>
         <h3>wayland-rendering-blur</h3>
         <p>Wayland locking, <code>wl_shm</code> lifecycle, layer namespaces, per-shape blur regions, canvas and FreeType rules. See also <a href="blur.html">Blur &amp; transparency</a>.</p>
-        <span class="card-foot">read the skill <svg class="i" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></span>
-      </a>
-      <a class="card" href="https://github.com/vyrx-dev/obar/blob/main/agents/skills/ui-cards-theme/SKILL.md">
+        <a class="card-foot" href="https://github.com/vyrx-dev/obar/blob/main/agents/skills/wayland-rendering-blur/SKILL.md">read the skill <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
+      </article>
+      <article class="card">
         <svg class="i" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>
         <h3>ui-cards-theme</h3>
         <p>Palette tokens, radii, spacing rhythm, motion curves, card anchoring, workspace states, OSD and toast styling. See also <a href="configuration.html#theming">Configuration</a>.</p>
-        <span class="card-foot">read the skill <svg class="i" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></span>
-      </a>
-      <a class="card" href="https://github.com/vyrx-dev/obar/blob/main/agents/skills/testing-and-performance/SKILL.md">
+        <a class="card-foot" href="https://github.com/vyrx-dev/obar/blob/main/agents/skills/ui-cards-theme/SKILL.md">read the skill <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
+      </article>
+      <article class="card">
         <svg class="i" aria-hidden="true"><use href="assets/icons.svg#gauge"/></svg>
         <h3>testing-and-performance</h3>
         <p>Hermetic tests, private D-Bus, fake CLI shims, deterministic rendering, idle benchmarks, and safe live Wayland checks.</p>
-        <span class="card-foot">read the skill <svg class="i" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></span>
-      </a>
+        <a class="card-foot" href="https://github.com/vyrx-dev/obar/blob/main/agents/skills/testing-and-performance/SKILL.md">read the skill <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
+      </article>
     </div>
 
     <h2 id="verification">Verification gates</h2>
@@ -283,9 +270,8 @@ XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
 
 <footer class="site-footer">
   <div class="footer-inner">
-    <span>OBAR · MIT · Copyright (c) 2026 vyrx-dev</span>
-    <span class="footer-note"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>Built as plain HTML, CSS, and a little vanilla JS.</span>
-    <span><a href="https://github.com/vyrx-dev/obar">Source</a> · <a href="contributing.html">Contributing</a> · <a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">License</a></span>
+    <span>Built by <a href="https://heyamit.dev">Amit</a></span>
+    <span><a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">MIT License</a></span>
   </div>
 </footer>
 

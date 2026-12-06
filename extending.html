@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Extending OBAR — OBAR</title>
+<title>Extending OBAR · OBAR</title>
 <meta name="description" content="OBAR has no runtime plugin API. This is the honest, step-by-step path for adding a compiled-in Go module across internal/modules, internal/settings, internal/bar, and cmd/obar.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
@@ -14,17 +14,7 @@
 
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="index.html" aria-label="OBAR wiki home">
-      <svg class="brand-mark" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>
-      <span class="brand-name">obar</span>
-      <span class="brand-tag">wiki</span>
-    </a>
-    <nav class="topnav" aria-label="Primary">
-      <a href="index.html">Overview</a>
-      <a href="modules.html">Modules</a>
-      <a href="installation.html">Install</a>
-      <a class="gh" href="https://github.com/vyrx-dev/obar">GitHub <svg class="i" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
-    </nav>
+    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
     <div class="topbar-actions">
       <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
         <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
@@ -49,31 +39,28 @@
       <nav class="side-nav" aria-label="Wiki">
         <p class="side-label">Start</p>
         <a href="index.html"><span>Overview</span><span class="num">01</span></a>
-        <a href="installation.html"><span>Installation</span><span class="num">02</span></a>
+        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
+        <a href="installation.html"><span>Installation</span><span class="num">03</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html"><span>Configuration</span><span class="num">03</span></a>
-        <a href="modules.html"><span>Modules</span><span class="num">04</span></a>
-        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">05</span></a>
-        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">06</span></a>
-        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">07</span></a>
+        <a href="configuration.html"><span>Configuration</span><span class="num">04</span></a>
+        <a href="modules.html"><span>Modules</span><span class="num">05</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">06</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
         <p class="side-label">Develop</p>
-        <a href="extending.html" aria-current="page"><span>Extending OBAR</span><span class="num">08</span></a>
-        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">09</span></a>
-        <a href="contributing.html"><span>Contributing</span><span class="num">10</span></a>
+        <a href="extending.html" aria-current="page"><span>Extending OBAR</span><span class="num">09</span></a>
+        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">10</span></a>
+        <a href="contributing.html"><span>Contributing</span><span class="num">11</span></a>
       </nav>
-      <div class="side-foot">
-        <a href="https://github.com/vyrx-dev/obar">github.com/vyrx-dev/obar</a><br>
-        MIT · Copyright (c) 2026 vyrx-dev
-      </div>
     </div>
   </aside>
   <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
 
   <main class="content" id="main">
     <header class="page-head">
-      <p class="eyebrow">08 · extending</p>
+      <p class="eyebrow">09 · extending</p>
       <h1>Extending OBAR</h1>
-      <p class="lead">There is no runtime plugin API. OBAR does not embed Lua, JavaScript or a WASM host, and there is no directory of drop-in modules. A new module is a Go package and a rebuild. That is the whole trade: a single binary and near-zero idle cost in exchange for compiling your changes.</p>
+      <p class="lead">There is no runtime plugin API. OBAR does not embed Lua, JavaScript or a WASM host, and there is no directory of drop-in modules. A new module is a Go package and a rebuild. That is the whole trade: a small compiled program and near-zero idle cost in exchange for compiling your changes.</p>
       <div class="page-meta">
         <span class="chip">compiled in</span>
         <span class="chip">four packages</span>
@@ -134,9 +121,9 @@ func DrawWeather(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft i
     <h2 id="schema">2. Register the schema</h2>
     <p>Add the lowercase ID in three places in <code>internal/settings/settings.go</code>:</p>
     <ul>
-      <li><code>ModuleIDs</code> — the complete known set, in the order the default right chain draws.</li>
-      <li><code>DefaultModules()</code> — where the module sits in the default layout.</li>
-      <li><code>defaultSection(id)</code> — <code>left</code>, <code>center</code> or <code>right</code> when a file has no valid section.</li>
+      <li><code>ModuleIDs</code>: the complete known set, in the order the default right chain draws.</li>
+      <li><code>DefaultModules()</code>: where the module sits in the default layout.</li>
+      <li><code>defaultSection(id)</code>: <code>left</code>, <code>center</code> or <code>right</code> when a file has no valid section.</li>
     </ul>
 
     <p><code>normalizeModules</code> then migrates every existing <code>layout.json</code> automatically: a missing known ID is appended enabled at the end of its default section, unknown IDs are dropped, the first duplicate wins, and every section is renumbered stably. Existing user ordering is preserved. If the module toggles between icon and text, add its ID to <code>TextModuleIDs</code> in canonical bar order as well.</p>
@@ -209,7 +196,7 @@ var cardCommands = []cardCommand{
 }</code></pre>
     </div>
 
-    <p>Only one card is open at a time. Closing must release card-scoped resources — a BlueZ agent, a NetworkManager scan session, a decoded cover image, a wallpaper preview set. A card that holds a timer or a buffer while closed violates the idle contract.</p>
+    <p>Only one card is open at a time. Closing must release card-scoped resources: a BlueZ agent, a NetworkManager scan session, a decoded cover image, a wallpaper preview set. A card that holds a timer or a buffer while closed violates the idle contract.</p>
 
     <h2 id="backend">5. Respect the event contract</h2>
     <div class="table-wrap">
@@ -236,13 +223,7 @@ var cardCommands = []cardCommand{
       <li>Run under <code>-race</code>, stop every goroutine and timer in <code>t.Cleanup</code>, and run <code>scripts/measure-idle.sh</code> if the change adds rendering, ticks, buffers, surfaces or background work.</li>
     </ul>
 
-    <div class="code">
-      <div class="code-head"><span>bash · verification gates</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">gofmt -l cmd internal
-nix develop --command go vet ./...
-nix develop --command go build ./...
-nix develop --command go test -race -count=1 ./...</code></pre>
-    </div>
+    <p>Run the four repository gates (<code>gofmt</code>, <code>go vet</code>, <code>go build</code>, <code>go test -race</code>) as listed in <a href="contributing.html#verification">Contributing &amp; development</a>.</p>
 
     <h2 id="checklist">The short checklist</h2>
     <ol class="steps">
@@ -289,9 +270,8 @@ nix develop --command go test -race -count=1 ./...</code></pre>
 
 <footer class="site-footer">
   <div class="footer-inner">
-    <span>OBAR · MIT · Copyright (c) 2026 vyrx-dev</span>
-    <span class="footer-note"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>Built as plain HTML, CSS, and a little vanilla JS.</span>
-    <span><a href="https://github.com/vyrx-dev/obar">Source</a> · <a href="contributing.html">Contributing</a> · <a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">License</a></span>
+    <span>Built by <a href="https://heyamit.dev">Amit</a></span>
+    <span><a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">MIT License</a></span>
   </div>
 </footer>
 

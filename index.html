@@ -3,28 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OBAR — a native Wayland status bar in Go</title>
-<meta name="description" content="OBAR is a lightweight native Wayland status bar written in Go. wl_shm, FreeType and zwlr_layer_shell_v1. Explore the interactive bar, cards and OSD.">
+<title>OBAR · a native Wayland status bar in Go</title>
+<meta name="description" content="OBAR is a lightweight native Wayland status bar written in Go. wl_shm, FreeType and zwlr_layer_shell_v1. Install it, configure the layout, and read the module reference.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
 <script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
 </head>
-<body class="showcase-page">
+<body>
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="index.html" aria-label="OBAR wiki home">
-      <svg class="brand-mark" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>
-      <span class="brand-name">obar</span>
-      <span class="brand-tag">wiki</span>
-    </a>
-    <nav class="topnav" aria-label="Primary">
-      <a href="index.html">Overview</a>
-      <a href="modules.html">Modules</a>
-      <a href="installation.html">Install</a>
-      <a class="gh" href="https://github.com/vyrx-dev/obar">GitHub <svg class="i" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
-    </nav>
+    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
     <div class="topbar-actions">
       <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
         <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
@@ -49,22 +39,19 @@
       <nav class="side-nav" aria-label="Wiki">
         <p class="side-label">Start</p>
         <a href="index.html" aria-current="page"><span>Overview</span><span class="num">01</span></a>
-        <a href="installation.html"><span>Installation</span><span class="num">02</span></a>
+        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
+        <a href="installation.html"><span>Installation</span><span class="num">03</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html"><span>Configuration</span><span class="num">03</span></a>
-        <a href="modules.html"><span>Modules</span><span class="num">04</span></a>
-        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">05</span></a>
-        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">06</span></a>
-        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">07</span></a>
+        <a href="configuration.html"><span>Configuration</span><span class="num">04</span></a>
+        <a href="modules.html"><span>Modules</span><span class="num">05</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">06</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
         <p class="side-label">Develop</p>
-        <a href="extending.html"><span>Extending OBAR</span><span class="num">08</span></a>
-        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">09</span></a>
-        <a href="contributing.html"><span>Contributing</span><span class="num">10</span></a>
+        <a href="extending.html"><span>Extending OBAR</span><span class="num">09</span></a>
+        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">10</span></a>
+        <a href="contributing.html"><span>Contributing</span><span class="num">11</span></a>
       </nav>
-      <div class="side-foot">
-        <a href="https://github.com/vyrx-dev/obar">github.com/vyrx-dev/obar</a><br>
-        MIT · Copyright (c) 2026 vyrx-dev
-      </div>
     </div>
   </aside>
   <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
@@ -72,433 +59,79 @@
   <main class="content" id="main">
     <section class="zed-hero" aria-labelledby="hero-title">
       <div class="hero-grid" aria-hidden="true"></div>
-      <p class="meta-badge"><b>WAYLAND</b><span class="sep">·</span><b>NIRI</b><span class="sep">·</span><b>GO</b><span class="sep">·</span><b>SINGLE BINARY</b></p>
       <h1 id="hero-title">A quiet bar for a <span class="thin">sharp desktop.</span></h1>
-      <p class="hero-desc">OBAR paints directly to <code>wl_shm</code> ARGB8888 surfaces with FreeType and <code>zwlr_layer_shell_v1</code>. No GTK, Qt, QML, EGL, or web runtime.<br>One event-driven binary, compiled-in modules, and a bar that stays quiet at idle.</p>
+      <p class="hero-desc">A lightweight Wayland bar in Go, ~25 MB RAM, no browser, GTK, or QML.</p>
       <div class="btn-row">
-        <a class="btn primary" href="installation.html">Install OBAR <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></a>
-        <a class="btn" href="installation.html#first-60">Read the wiki <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></a>
-        <a class="btn" href="https://github.com/vyrx-dev/obar">GitHub <svg class="i" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
-      </div>
-      <div class="cmd">
-        <span class="cmd-label">build</span>
-        <code>nix develop &amp;&amp; go build -o obar ./cmd/obar</code>
-        <button type="button" data-copy-command>copy</button>
+        <a class="btn primary" href="installation.html">Install <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></a>
+        <a class="btn" href="demo.html">Demo <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></a>
       </div>
     </section>
 
-    <section class="video-stage-section" id="demo" aria-labelledby="demo-title">
-      <div class="stage-heading">
-        <h2 id="demo-title">Demo video</h2>
-        <span>00 / screening</span>
-      </div>
-      <div class="video-stage" data-video-stage>
-        <video id="demo-video" class="demo-video" controls playsinline preload="metadata" hidden></video>
-        <div class="video-placeholder" data-video-placeholder>
-          <span class="video-mark" aria-hidden="true">▶</span>
-          <strong>Demo video</strong>
-          <span>Drop an MP4 or WebM here, choose a file, or watch the walkthrough once it is published.</span>
-          <div class="video-actions">
-            <button class="video-file" type="button" data-video-pick>Choose a video</button>
-            <input type="file" accept="video/*" data-video-input hidden>
-          </div>
-        </div>
-        <div class="video-drop" data-video-drop aria-hidden="true">drop to preview</div>
-      </div>
-      <div class="video-meta">
-        <span>16:9 · pure black stage · 1 px hairline</span>
-        <span><span data-video-name>no file loaded</span> <button class="video-clear" type="button" data-video-reset hidden>clear</button></span>
-      </div>
 
-      <!-- LOCAL_VIDEO
-           Drop a local file in assets/screenshots/ and replace the placeholder block above:
-
-           <video class="demo-video" controls playsinline
-                  poster="assets/screenshots/obar-demo-poster.jpg">
-             <source src="assets/screenshots/obar-demo.mp4" type="video/mp4">
-           </video>
-      -->
-
-      <!-- YOUTUBE_EMBED
-           Or replace the placeholder block with an embed:
-
-           <iframe class="demo-embed" width="100%" height="100%"
-             src="https://www.youtube-nocookie.com/embed/VIDEO_ID"
-             title="OBAR walkthrough" frameborder="0"
-             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-             referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
-      -->
-    </section>
-
-    <section class="showcase-section" id="showcase" aria-labelledby="showcase-title">
-      <div class="stage-heading">
-        <h2 id="showcase-title">Live OBAR</h2>
-        <span>interactive · simulated Niri session</span>
-      </div>
-
-      <div class="showcase-shell">
-        <div class="showcase-frame" data-showcase data-bar-pos="bottom" data-popup-pos="auto" aria-label="Interactive OBAR showcase">
-          <div class="desktop" data-desktop data-workspace="2">
-            <div class="ambient" aria-hidden="true"><i class="g1"></i><i class="g2"></i><i class="g3"></i></div>
-            <div class="desk-grid" aria-hidden="true"></div>
-            <div class="desk-caption">virtual desktop <span data-desk-label>workspace 2</span></div>
-
-            <div class="fake-window" data-window aria-hidden="true">
-              <div class="win-bar"><span class="win-dots"><i></i><i></i><i></i></span><span class="win-title" data-win-title>terminal — obar</span></div>
-              <div class="win-body" data-win-body><span class="prompt">~/obar</span> ./obar
-<span class="muted">wayland: connected · niri: 0.1.10</span>
-
-<span class="prompt">~/obar</span> niri msg workspaces
-<span class="muted">1 2 3 4 5</span></div>
-            </div>
-
-            <div class="obar-live" data-bar role="toolbar" aria-label="Simulated OBAR bar">
-              <div class="bar-ws" data-workspaces role="group" aria-label="Workspaces">
-                <button type="button" data-ws="1" aria-label="Workspace 1" aria-pressed="false">1</button>
-                <button type="button" data-ws="2" class="is-active" aria-label="Workspace 2" aria-pressed="true">2</button>
-                <button type="button" data-ws="3" aria-label="Workspace 3" aria-pressed="false">3</button>
-                <button type="button" data-ws="4" class="is-unfocused" aria-label="Workspace 4, unfocused monitor" aria-pressed="false">4</button>
-                <button type="button" data-ws="5" aria-label="Workspace 5" aria-pressed="false">5</button>
-              </div>
-
-              <div class="bar-center">
-                <button class="live-module" type="button" data-module="github" aria-label="GitHub, 3 unread notifications" aria-expanded="false" aria-haspopup="dialog" aria-controls="card-github">
-                  <svg class="i" aria-hidden="true"><use href="assets/icons.svg#github"/></svg><span class="count" data-gh-badge>3</span>
-                </button>
-                <button class="live-module" type="button" data-module="cpu" aria-label="CPU 14 percent" aria-expanded="false">
-                  <svg class="i" aria-hidden="true"><use href="assets/icons.svg#cpu"/></svg>14%
-                </button>
-                <button class="live-module" type="button" data-module="memory" aria-label="Memory 6.1 gigabytes" aria-expanded="false">
-                  <svg class="i" aria-hidden="true"><use href="assets/icons.svg#memory"/></svg>6.1
-                </button>
-                <button class="live-module" type="button" data-module="disk" aria-label="Disk 48 percent" aria-expanded="false">
-                  <svg class="i" aria-hidden="true"><use href="assets/icons.svg#disk"/></svg>48%
-                </button>
-                <button class="live-module warn" type="button" data-module="ai" aria-label="AI usage 85 percent" aria-expanded="false">
-                  <svg class="i" aria-hidden="true"><use href="assets/icons.svg#spark"/></svg>85%
-                </button>
-              </div>
-
-              <div class="bar-right">
-                <button class="live-module playing" type="button" data-module="media" aria-label="Media, now playing" aria-expanded="false">
-                  <svg class="i play-glyph" aria-hidden="true"><use href="assets/icons.svg#media"/></svg><span data-media-title>Says</span>
-                </button>
-                <button class="live-module" type="button" data-module="tray" aria-label="Tray" aria-expanded="false">
-                  <svg class="i" aria-hidden="true"><use href="assets/icons.svg#tray"/></svg>
-                </button>
-                <button class="live-module" type="button" data-module="bluetooth" aria-label="Bluetooth connected" aria-expanded="false">
-                  <svg class="i" aria-hidden="true"><use href="assets/icons.svg#bluetooth"/></svg>
-                </button>
-                <button class="live-module" type="button" data-module="wifi" aria-label="Wi-Fi 77 percent" aria-expanded="false" aria-haspopup="dialog" aria-controls="card-wifi">
-                  <svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg>
-                </button>
-                <button class="live-module" type="button" data-module="volume" aria-label="Volume 62 percent" aria-expanded="false">
-                  <svg class="i" aria-hidden="true"><use href="assets/icons.svg#volume"/></svg><span data-volume-value>62%</span>
-                </button>
-                <button class="live-module" type="button" data-module="battery" aria-label="Battery 79 percent, pending charge" aria-expanded="false" aria-haspopup="dialog" aria-controls="card-battery">
-                  <svg class="i" aria-hidden="true"><use href="assets/icons.svg#battery"/></svg>79%
-                </button>
-                <button class="live-module" type="button" data-module="clock" aria-label="Open notifications, 21:40" aria-expanded="false" aria-haspopup="dialog" aria-controls="card-notifications">21:40</button>
-              </div>
-            </div>
-
-            <div class="live-card battery-live" id="card-battery" data-card="battery" role="dialog" aria-label="Battery" hidden>
-              <div class="lc-head">
-                <div class="lc-title"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#battery"/></svg>battery</div>
-                <div class="lc-head-actions"><button class="lc-iconbtn" type="button" data-card-close aria-label="Close battery card"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button></div>
-              </div>
-              <div class="lc-body">
-                <div class="lc-hero">
-                  <div class="lc-hero-row">
-                    <span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#bolt"/></svg><span>pending charge</span></span>
-                    <strong>79%</strong>
-                  </div>
-                  <div class="lc-meter"><i class="warn" style="width:79%"></i></div>
-                </div>
-                <div class="lc-heading"><span>power profile</span><strong data-profile-label>balanced</strong></div>
-                <div class="seg" data-profile-seg role="group" aria-label="Power profile">
-                  <button type="button" data-profile="power-saver" aria-pressed="false" aria-label="Power saver" title="power-saver"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#leaf"/></svg></button>
-                  <button type="button" class="on" data-profile="balanced" aria-pressed="true" aria-label="Balanced" title="balanced"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#scale"/></svg></button>
-                  <button type="button" data-profile="performance" aria-pressed="false" aria-label="Performance" title="performance"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#gauge"/></svg></button>
-                </div>
-                <div class="lc-heading"><span>charge limit</span><strong data-limit-label>80%</strong></div>
-                <div class="seg" data-limit-seg role="group" aria-label="Charge limit">
-                  <button type="button" data-limit="60" aria-pressed="false">60%</button>
-                  <button type="button" class="on" data-limit="80" aria-pressed="true">80%</button>
-                  <button type="button" data-limit="100" aria-pressed="false">100%</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="live-card wifi-live" id="card-wifi" data-card="wifi" role="dialog" aria-label="Wi-Fi" hidden>
-              <div class="lc-head">
-                <div class="lc-title"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg>wifi</div>
-                <div class="lc-head-actions">
-                  <span class="mc-switch on" aria-hidden="true"></span>
-                  <button class="lc-iconbtn" type="button" data-card-close aria-label="Close Wi-Fi card"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button>
-                </div>
-              </div>
-              <div class="lc-body">
-                <div class="lc-glass" data-wifi-hero>
-                  <div class="lc-hero-row">
-                    <span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg><strong data-wifi-ssid>Airtel_vish_0449</strong></span>
-                    <span class="value" data-wifi-signal>77%</span>
-                  </div>
-                  <div class="lc-quiet" data-wifi-meta>5 GHz · 192.168.1.8 · 77%</div>
-                </div>
-                <p class="lc-heading"><span>available</span><span>3</span></p>
-                <button class="lc-row" type="button" data-wifi-net data-net-ssid="Airtel_vish_5G" data-net-meta="5 GHz · 192.168.1.8 · 64%" data-net-signal="64%">
-                  <span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg><strong>Airtel_vish_5G</strong><span class="saved-tag">saved</span></span>
-                  <span class="right">64%</span>
-                </button>
-                <button class="lc-row" type="button" data-wifi-net data-net-ssid="Studio-2.4" data-net-meta="2.4 GHz · 192.168.1.44 · 52%" data-net-signal="52%">
-                  <span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg><strong>Studio-2.4</strong></span>
-                  <span class="right">52%</span>
-                </button>
-                <button class="lc-row" type="button" data-wifi-net data-net-ssid="Cafe_Guest" data-net-meta="5 GHz · 10.0.0.24 · 38%" data-net-signal="38%">
-                  <span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg><strong>Cafe_Guest</strong><svg class="i" style="width:9px;height:9px" aria-hidden="true"><use href="assets/icons.svg#lock"/></svg></span>
-                  <span class="right">38%</span>
-                </button>
-              </div>
-            </div>
-
-            <div class="live-card github-live" id="card-github" data-card="github" role="dialog" aria-label="GitHub notifications" hidden>
-              <div class="lc-head">
-                <div class="lc-title"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#github"/></svg>github</div>
-                <div class="lc-head-actions">
-                  <button class="lc-iconbtn" type="button" data-gh-markall aria-label="Mark all notifications read"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#check"/></svg></button>
-                  <button class="lc-iconbtn" type="button" data-card-close aria-label="Close GitHub card"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button>
-                </div>
-              </div>
-              <div class="lc-tabs" role="tablist" aria-label="GitHub card pages">
-                <button type="button" role="tab" id="live-gh-tab-notifications" aria-controls="live-gh-notifications" aria-selected="true" data-gh-tab="notifications">notifications <span data-gh-count>3</span></button>
-                <button type="button" role="tab" id="live-gh-tab-activity" aria-controls="live-gh-activity" aria-selected="false" tabindex="-1" data-gh-tab="activity">activity</button>
-              </div>
-              <div id="live-gh-notifications" role="tabpanel" aria-labelledby="live-gh-tab-notifications" data-gh-panel="notifications">
-                <div class="lc-body">
-                  <div class="gh-item" data-gh-item data-unread="true">
-                    <div><div class="repo">vyrx-dev/obar</div><div class="title">Layout editor: keep disabled rows in place</div><div class="lc-quiet">opened 2m ago · issue</div></div>
-                    <div class="mark"><button type="button" data-gh-mark aria-label="Mark thread read"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#check"/></svg></button></div>
-                  </div>
-                  <div class="gh-item" data-gh-item data-unread="true">
-                    <div><div class="repo">vyrx-dev/obar</div><div class="title">notify: cap the toast strip at four</div><div class="lc-quiet">opened 18m ago · pull request</div></div>
-                    <div class="mark"><button type="button" data-gh-mark aria-label="Mark thread read"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#check"/></svg></button></div>
-                  </div>
-                  <div class="gh-item" data-gh-item data-unread="true">
-                    <div><div class="repo">vyrx-dev/obar</div><div class="title">battery: charge-limit strip on the main card</div><div class="lc-quiet">opened 41m ago · discussion</div></div>
-                    <div class="mark"><button type="button" data-gh-mark aria-label="Mark thread read"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#check"/></svg></button></div>
-                  </div>
-                </div>
-              </div>
-              <div id="live-gh-activity" role="tabpanel" aria-labelledby="live-gh-tab-activity" data-gh-panel="activity" hidden>
-                <div class="lc-body">
-                  <div class="lc-row"><span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#github"/></svg>followers</span><strong>128</strong></div>
-                  <div class="lc-row"><span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#spark"/></svg>stars</span><strong>412</strong></div>
-                  <div class="lc-row"><span class="left">latest</span><span class="right">release/final-cleanup-polish</span></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="live-card notifications-live" id="card-notifications" data-card="notifications" role="dialog" aria-label="Notification Center" hidden>
-              <div class="lc-head">
-                <div class="lc-title"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#bell"/></svg>notifications <span class="lc-quiet" data-notif-count>4</span></div>
-                <div class="lc-head-actions">
-                  <button class="lc-iconbtn dnd-btn" type="button" data-dnd aria-pressed="false" aria-label="Do not disturb is off" title="Do not disturb: off"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#bell"/></svg></button>
-                  <button class="lc-iconbtn" type="button" data-notif-clear aria-label="Clear all notifications"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#check"/></svg></button>
-                  <button class="lc-iconbtn" type="button" data-card-close aria-label="Close Notification Center"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button>
-                </div>
-              </div>
-              <div class="lc-body">
-                <div data-notif-list>
-                  <div class="notif-item" data-notif-item>
-                    <button class="n-close" type="button" data-notif-dismiss aria-label="Dismiss notification"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button>
-                    <div class="n-title">Deploy finished</div>
-                    <div class="n-body">production · build 8412</div>
-                    <div class="n-time">2m</div>
-                  </div>
-                  <div class="notif-item" data-notif-item>
-                    <button class="n-close" type="button" data-notif-dismiss aria-label="Dismiss notification"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button>
-                    <div class="n-title">Battery low</div>
-                    <div class="n-body">10% remaining. Connect a charger.</div>
-                    <div class="n-time">now</div>
-                  </div>
-                  <div class="notif-item" data-notif-item>
-                    <button class="n-close" type="button" data-notif-dismiss aria-label="Dismiss notification"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button>
-                    <div class="n-title">New message</div>
-                    <div class="n-body">Ada · the layout works now</div>
-                    <div class="n-time">9m</div>
-                  </div>
-                  <div class="notif-item" data-notif-item>
-                    <button class="n-close" type="button" data-notif-dismiss aria-label="Dismiss notification"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button>
-                    <div class="n-title">Calendar</div>
-                    <div class="n-body">standup in 15 minutes</div>
-                    <div class="n-time">1h</div>
-                  </div>
-                </div>
-                <div class="notif-empty" data-notif-empty hidden>no notifications</div>
-              </div>
-            </div>
-
-            <div class="live-card" data-card="generic" role="dialog" aria-label="Module detail" hidden>
-              <div class="lc-head">
-                <div class="lc-title"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#spark"/></svg><span data-generic-title>module</span></div>
-                <div class="lc-head-actions"><button class="lc-iconbtn" type="button" data-card-close aria-label="Close module card"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg></button></div>
-              </div>
-              <div class="lc-body">
-                <div class="lc-quiet" data-generic-kicker>module</div>
-                <p style="margin:6px 0 0;color:#b8b8b8;font-size:10.5px;line-height:1.6" data-generic-body></p>
-              </div>
-            </div>
-
-            <div class="toast-stack" data-toast-stack aria-live="polite" aria-label="Notification toasts"></div>
-
-            <div class="live-osd" data-osd role="status" aria-live="polite">
-              <div class="osd-row">
-                <span style="display:flex;align-items:center;gap:6px">
-                  <svg class="i" data-osd-icon="volume" aria-hidden="true"><use href="assets/icons.svg#volume"/></svg>
-                  <svg class="i" data-osd-icon="brightness" aria-hidden="true" hidden><use href="assets/icons.svg#sun"/></svg>
-                  <span data-osd-label>volume</span>
-                </span>
-                <strong data-osd-value>62%</strong>
-              </div>
-              <div class="osd-track"><i data-osd-fill style="width:62%"></i></div>
-            </div>
-
-            <div class="live-cursor" data-cursor aria-hidden="true">
-              <svg viewBox="0 0 16 18"><path d="M1 1l5.6 15.2 2.3-6.2 6.2-2.4z"/></svg>
-            </div>
-            <div class="sr-only" data-live-status aria-live="polite"></div>
-          </div>
-
-          <div class="tour-dock" id="tour" data-tour role="region" aria-label="Guided product tour">
-            <div class="tour-top">
-              <button class="tour-play" type="button" data-tour-play aria-label="Play tour">
-                <svg class="i play-icon" aria-hidden="true"><use href="assets/icons.svg#media"/></svg>
-                <svg class="i pause-icon" aria-hidden="true"><use href="assets/icons.svg#pause"/></svg>
-              </button>
-              <div class="tour-steps" role="group" aria-label="Tour chapters">
-                <button class="tour-step active" type="button" aria-pressed="true" data-tour-step><span class="n">01</span> Workspaces</button>
-                <button class="tour-step" type="button" aria-pressed="false" data-tour-step><span class="n">02</span> Battery</button>
-                <button class="tour-step" type="button" aria-pressed="false" data-tour-step><span class="n">03</span> Wi-Fi</button>
-                <button class="tour-step" type="button" aria-pressed="false" data-tour-step><span class="n">04</span> Notifications</button>
-                <button class="tour-step" type="button" aria-pressed="false" data-tour-step><span class="n">05</span> OSDs</button>
-                <button class="tour-step" type="button" aria-pressed="false" data-tour-step><span class="n">06</span> Customize</button>
-              </div>
-              <button class="tour-resume" type="button" data-tour-resume hidden>Resume tour</button>
-            </div>
-            <div class="tour-progress"><i data-tour-progress></i></div>
-            <div class="tour-copy">
-              <span class="tour-index" data-tour-index>01</span>
-              <div>
-                <strong data-tour-title>Workspaces</strong>
-                <p data-tour-text>Five cells, full bar height. Click a number or scroll over the row; the fake window follows the workspace and OBAR stays pixel-aligned.</p>
-              </div>
-            </div>
-          </div>
+    <section class="video-stage-section" id="demo" aria-label="Demo video">
+      <div class="video-stage">
+        <div class="video-placeholder">
+          <strong>Demo video coming soon</strong>
         </div>
 
-        <aside class="playground" id="customize" data-playground aria-label="Live customization">
-          <div class="pg-head"><span>Customize</span><span>live</span></div>
-          <div class="pg-body">
-            <div class="pg-group">
-              <label>Bar position</label>
-              <div class="seg" data-setting="bar-pos" role="group" aria-label="Bar position">
-                <button type="button" data-value="top" aria-pressed="false">top</button>
-                <button type="button" class="on" data-value="bottom" aria-pressed="true">bottom</button>
-              </div>
-            </div>
-            <div class="pg-group">
-              <label for="bar-opacity">Bar opacity <output data-opacity-out>1.00</output></label>
-              <input class="pg-range" id="bar-opacity" type="range" min="0.35" max="1" step="0.05" value="1" data-opacity>
-            </div>
-            <div class="pg-group">
-              <label>Border radius</label>
-              <div class="seg" data-setting="radius" role="group" aria-label="Border radius">
-                <button type="button" class="on" data-value="0" aria-pressed="true">0 px</button>
-                <button type="button" data-value="6" aria-pressed="false">6 px</button>
-                <button type="button" data-value="10" aria-pressed="false">10 px</button>
-              </div>
-            </div>
-            <div class="pg-group">
-              <label>Popup &amp; OSD position</label>
-              <div class="seg" data-setting="position" role="group" aria-label="Popup and OSD position">
-                <button type="button" class="on" data-value="auto" aria-pressed="true">auto</button>
-                <button type="button" data-value="top" aria-pressed="false">top</button>
-                <button type="button" data-value="bottom" aria-pressed="false">bottom</button>
-              </div>
-            </div>
-            <div class="pg-actions">
-              <button type="button" data-send>Send notification</button>
-              <button type="button" data-osd-cycle>Trigger OSD</button>
-            </div>
-            <div class="pg-status" data-pg-status aria-live="polite"></div>
-            <div class="pg-json">
-              <div class="pg-json-head"><span>layout.json</span><span class="pg-json-meta"><span data-json-alpha>preview α 1.00</span> <button class="pg-copy" type="button" data-copy-json>copy</button></span></div>
-              <pre><code data-json>{
-  "settings": {
-    "barPosition": "bottom",
-    "surfaceOpacity": "opaque",
-    "borderRadius": 0,
-    "notifyPosition": "auto",
-    "osdPosition": "auto"
-  }
-}</code></pre>
-            </div>
-            <p class="pg-note">OBAR stores the surface as <code>opaque</code> or <code>dim</code> (0.85). The slider is a preview of translucency; border radius (menus, popups and OSD only) and positions map directly.</p>
-          </div>
-        </aside>
+        <!-- YOUTUBE_EMBED
+             Replace the placeholder block above with a YouTube embed:
+
+             <iframe width="100%" height="100%"
+               src="https://www.youtube-nocookie.com/embed/VIDEO_ID"
+               title="OBAR walkthrough" frameborder="0"
+               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+               referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+        -->
       </div>
     </section>
 
-    <section class="wiki-links" id="wiki" aria-labelledby="wiki-title">
+    <section class="glance" id="why-obar" aria-labelledby="why-title">
       <div class="stage-heading">
-        <h2 id="wiki-title">Go deeper</h2>
-        <span>documentation</span>
+        <h2 id="why-title">Why Obar</h2>
       </div>
-      <div class="grid three">
-        <a class="card" href="installation.html">
-          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#download"/></svg>
-          <h3>Installation</h3>
-          <p>Nix flake or a plain cgo build, runtime services, and the first sixty seconds.</p>
-          <span class="card-foot">02 <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
-        </a>
-        <a class="card" href="configuration.html">
-          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#terminal"/></svg>
-          <h3>Configuration</h3>
-          <p>Every key in <code>layout.json</code>, the layout editor, flags and IPC.</p>
-          <span class="card-foot">03 <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
-        </a>
-        <a class="card" href="modules.html">
-          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#layout"/></svg>
-          <h3>Modules</h3>
-          <p>All fifteen modules with sources, states, actions and cards.</p>
-          <span class="card-foot">04 <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
-        </a>
-        <a class="card" href="notifications-osd.html">
-          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#bell"/></svg>
-          <h3>Notifications &amp; OSD</h3>
-          <p>The daemon, the center, DND, toasts, and the 200×54 overlay.</p>
-          <span class="card-foot">06 <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
-        </a>
-        <a class="card" href="battery-power.html">
-          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#battery"/></svg>
-          <h3>Battery &amp; power</h3>
-          <p>UPower monitoring, profiles, charge limits, and the udev rule.</p>
-          <span class="card-foot">07 <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
-        </a>
-        <a class="card" href="blur.html">
-          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#image"/></svg>
-          <h3>Blur &amp; transparency</h3>
-          <p>0.85 surfaces, rounded blur regions, and the two namespaces to never blur.</p>
-          <span class="card-foot">05 <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
-        </a>
-        <a class="card" href="extending.html">
-          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#spark"/></svg>
-          <h3>Extending OBAR</h3>
-          <p>Why modules are compiled in, and how to add one to the four packages.</p>
-          <span class="card-foot">08 <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
-        </a>
+      <ul class="glance-list">
+        <li>
+          <span class="glance-num">01</span>
+          <div><strong>~25 MB RAM for everything.</strong><p>The bar, OSD, notification daemon, and popup cards combined. No browser, GTK, or QML runtime.</p></div>
+        </li>
+        <li>
+          <span class="glance-num">02</span>
+          <div><strong>Fast and responsive.</strong><p>Direct Wayland surfaces that stay quiet at idle and repaint only on real state changes.</p></div>
+        </li>
+        <li>
+          <span class="glance-num">03</span>
+          <div><strong>Compositor-agnostic Wayland bar.</strong><p><code>zwlr_layer_shell_v1</code> with plain JSON layout and CLI control in <a href="configuration.html">Configuration</a>; transparency and compositor blur rules in <a href="blur.html">Blur &amp; transparency</a>.</p></div>
+        </li>
+      </ul>
+    </section>
+
+    <section class="supporters-section" id="supporters" aria-labelledby="supporters-title">
+      <div class="supporters-head">
+        <h2 id="supporters-title">Supporters</h2>
+        <p>Support Obar and, as a thank-you, your avatar or project will appear here.</p>
       </div>
+      <div class="supporters-grid">
+        <div class="supporter-slot">
+          <span class="supporter-avatar" aria-hidden="true"></span>
+          <span class="supporter-slot-copy"><strong>Open slot</strong><span>Avatar, name and link</span></span>
+        </div>
+        <div class="supporter-slot">
+          <span class="supporter-avatar" aria-hidden="true"></span>
+          <span class="supporter-slot-copy"><strong>Open slot</strong><span>Avatar, name and link</span></span>
+        </div>
+      </div>
+
+      <!-- SUPPORTER_SLOT TEMPLATE
+           Replace a .supporter-slot with a real supporter:
+
+           <a class="supporter-slot supporter-filled" href="https://example.com"
+              target="_blank" rel="noopener noreferrer">
+             <img class="supporter-avatar" src="assets/screenshots/supporter.png"
+                  alt="" width="36" height="36">
+             <span class="supporter-slot-copy"><strong>Name</strong><span>Tagline</span></span>
+           </a>
+      -->
     </section>
 
     <nav class="pager" aria-label="Next page">
@@ -513,23 +146,19 @@
     <p class="toc-label">On this page</p>
     <nav>
       <a href="#demo">Demo video</a>
-      <a href="#showcase">Live OBAR</a>
-      <a href="#tour">Guided tour</a>
-      <a href="#customize">Customize</a>
-      <a href="#wiki">Go deeper</a>
+      <a href="#why-obar">Why Obar</a>
+      <a href="#supporters">Supporters</a>
     </nav>
   </aside>
 </div>
 
 <footer class="site-footer">
   <div class="footer-inner">
-    <span>OBAR · MIT · Copyright (c) 2026 vyrx-dev</span>
-    <span class="footer-note"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>Built as plain HTML, CSS, and a little vanilla JS.</span>
-    <span><a href="https://github.com/vyrx-dev/obar">Source</a> · <a href="contributing.html">Contributing</a> · <a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">License</a></span>
+    <span>Built by <a href="https://heyamit.dev">Amit</a></span>
+    <span><a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">MIT License</a></span>
   </div>
 </footer>
 
 <script src="assets/site.js"></script>
-<script src="assets/showcase.js"></script>
 </body>
 </html>
