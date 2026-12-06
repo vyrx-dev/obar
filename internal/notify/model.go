@@ -123,6 +123,16 @@ type HistoryEntry struct {
 	Time time.Time
 }
 
+// CenterEntry is one notification shown in the Notification Center,
+// unifying active/queued toasts and retained history newest-first.
+type CenterEntry struct {
+	Active    bool
+	ToastID   uint32
+	HistoryID uint64
+	Content
+	Time time.Time
+}
+
 // Signal is one queued D-Bus emission. ActionInvoked is sent before
 // NotificationClosed when both are set, which is the order clients expect.
 type Signal struct {
@@ -290,6 +300,30 @@ func (m *Manager) Dismiss(id uint32, reason uint8) bool {
 	return true
 }
 
+// DismissActiveWithoutHistory closes one active toast without retaining it in
+// history. Dismissing an active item from the Notification Center therefore
+// removes it cleanly instead of leaving a copy in the retained list.
+func (m *Manager) DismissActiveWithoutHistory(id uint32) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	toast := m.byID[id]
+	if toast == nil || toast.Closing {
+		return false
+	}
+	now := m.now()
+	toast.Closing = true
+	toast.ClosingSince = now
+	toast.Hovered = false
+	toast.ExpiresAt = time.Time{}
+	if m.hovered == id {
+		m.hovered = 0
+	}
+	m.pushPendingLocked(Signal{ID: toast.ID, Reason: ReasonDismissed})
+	m.scheduleLocked(now)
+	m.wake()
+	return true
+}
+
 // Activate invokes one action and then closes the toast, matching the
 // specification's default behaviour for non-resident notifications.
 func (m *Manager) Activate(id uint32, action string) bool {
@@ -422,6 +456,23 @@ func (m *Manager) Total() int {
 	return len(m.toasts)
 }
 
+// HiddenCount reports how many queued toasts are neither visible nor already
+// closing. It is the number the strip's "+N more" pill shows.
+func (m *Manager) HiddenCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.toasts) <= theme.NotifyMaxVisible {
+		return 0
+	}
+	hidden := 0
+	for _, toast := range m.toasts[theme.NotifyMaxVisible:] {
+		if !toast.Closing {
+			hidden++
+		}
+	}
+	return hidden
+}
+
 // TakeSignals drains the queued D-Bus emissions. The main loop calls it and
 // emits them, never the D-Bus goroutine that produced them.
 func (m *Manager) TakeSignals() []Signal {
@@ -460,6 +511,39 @@ func (m *Manager) DismissAll() int {
 		m.wake()
 	}
 	return count
+}
+
+// ClearAll closes every active toast without retaining it and empties history.
+// It is the Notification Center's clear button: nothing survives to restore.
+func (m *Manager) ClearAll() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return 0
+	}
+	now := m.now()
+	active := 0
+	for _, toast := range m.toasts {
+		if toast.Closing {
+			continue
+		}
+		toast.Closing = true
+		toast.ClosingSince = now
+		toast.Hovered = false
+		toast.ExpiresAt = time.Time{}
+		if m.hovered == toast.ID {
+			m.hovered = 0
+		}
+		m.pushPendingLocked(Signal{ID: toast.ID, Reason: ReasonDismissed})
+		active++
+	}
+	cleared := len(m.history)
+	m.history = nil
+	if active+cleared > 0 {
+		m.scheduleLocked(now)
+		m.wake()
+	}
+	return active + cleared
 }
 
 // Restore pops the newest history entry and shows it again as a new toast with
@@ -530,6 +614,37 @@ func (m *Manager) History() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.history)
+}
+
+// CenterEntries returns every notification for the Notification Center, newest
+// first: active and queued toasts followed by retained history. Content slices
+// are copied so a caller can hold the result without racing the model.
+func (m *Manager) CenterEntries() []CenterEntry {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	entries := make([]CenterEntry, 0, len(m.toasts)+len(m.history))
+	for _, toast := range m.toasts {
+		if toast.Closing {
+			continue
+		}
+		entries = append(entries, CenterEntry{
+			Active:  true,
+			ToastID: toast.ID,
+			Content: toast.content(),
+			Time:    toast.Created,
+		})
+	}
+	for _, entry := range m.history {
+		content := entry.Content
+		content.Body = append([]string(nil), content.Body...)
+		content.Actions = append([]Action(nil), content.Actions...)
+		entries = append(entries, CenterEntry{
+			HistoryID: entry.ID,
+			Content:   content,
+			Time:      entry.Time,
+		})
+	}
+	return entries
 }
 
 // SetDND turns do-not-disturb on or off and returns the new state. Turning it

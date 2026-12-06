@@ -42,9 +42,9 @@ const (
 	AIUsageCriticalUsage = 92
 
 	MenuWidth int32 = 220
-	// The battery card carries only power-profile names; 160 px fits
-	// power-saver plus both margins without the old empty right side.
-	BatteryMenuWidth int32 = 180
+	// The battery popover pairs a compact status/level box with the power
+	// profile list.
+	BatteryMenuWidth int32 = 248
 	MenuRowHeight    int32 = 28
 	// Subtle intentional rounding: only the card's free screen-facing corners
 	// round (the bar-side edge stays square and attached). Inner panels, boxes
@@ -271,17 +271,19 @@ const (
 	// 28 px image column only when the client sends one. They slide 10 px from
 	// the screen edge and keep that headroom in the strip, so motion never
 	// resizes a buffer.
-	NotifyMinWidth     int32 = 200
-	NotifyMaxWidth     int32 = 340
-	NotifyCornerRadius int32 = 8
-	NotifyEdgeInset    int32 = 16
-	NotifyGap          int32 = 10
-	NotifyMaxVisible   int   = 3
-	NotifyMaxTotal     int   = 20
-	NotifyHistoryLimit int   = 10
-	NotifyPadding      int32 = 14
-	NotifyImageSize    int32 = 28
-	NotifyImageGap     int32 = 10
+	NotifyMinWidth       int32 = 200
+	NotifyMaxWidth       int32 = 340
+	NotifyCornerRadius   int32 = 8
+	NotifyEdgeInset      int32 = 16
+	NotifyGap            int32 = 10
+	NotifyMaxVisible     int   = 4
+	NotifyMaxTotal       int   = 20
+	NotifyHistoryLimit   int   = 30
+	NotifyOverflowHeight int32 = 28
+	NotifyOverflowGap    int32 = 6
+	NotifyPadding        int32 = 14
+	NotifyImageSize      int32 = 28
+	NotifyImageGap       int32 = 10
 	// Notification images and app icons are decoded once at 40 px per 1x of the
 	// largest live output scale, then drawn at 28 px logical.
 	NotifyImageBaseSize int32 = 40
@@ -295,21 +297,21 @@ const (
 	NotifyBodyLines     int   = 3
 	NotifyTextBytes     int   = 1024
 	NotifyIconCacheSize int   = 8
-	// The notification history card reuses the row-list page: 460 px wide,
-	// 5 visible 52 px two-line rows plus a 28 px "… N more" row, capped at
-	// 372 px.
-	NotifyHistoryWidth         int32 = 460
-	NotifyHistoryMaxHeight     int32 = 372
-	NotifyHistoryRowHeight     int32 = 52
-	NotifyHistoryVisible       int   = 5
-	NotifyHistoryMoreHeight    int32 = 28
-	NotifyHistoryDeleteSize    int32 = 20
-	NotifyHistoryTrashGlyph          = '\U000F01B4'
-	NotifyHistoryTrashFallback       = '\U000F0156'
-	NotifyLowTimeout                 = 3 * time.Second
-	NotifyDefaultTimeout             = 5 * time.Second
-	NotifyMinTimeout                 = 100 * time.Millisecond
-	NotifyMaxTimeout                 = 30 * time.Second
+	// The notification center shows a 40 px header (with DND and clear-all
+	// buttons), a 6 px top breathing band and up to 5 visible 64 px inset
+	// notification cards (58 px card + 6 px gap) with smooth scrolling for the
+	// rest: 1 border + 41 header + 6 top spacer + 5*64 rows + 10 bar inset = 378.
+	NotifyHistoryWidth       int32 = 380
+	NotifyHistoryMaxHeight   int32 = 378
+	NotifyHistoryRowHeight   int32 = 64
+	NotifyHistoryVisible     int   = 5
+	NotifyHistoryDeleteSize  int32 = 22
+	NotifyHistoryCloseGlyph        = '\U000F0156'
+	NotifyHistoryCloseLegacy       = '\uf00d'
+	NotifyLowTimeout               = 3 * time.Second
+	NotifyDefaultTimeout           = 5 * time.Second
+	NotifyMinTimeout               = 100 * time.Millisecond
+	NotifyMaxTimeout               = 30 * time.Second
 	// The toast uses the repo motion table: the menus' 240 ms EaseOutQuint
 	// entrance and 160 ms close, slid horizontally from the right edge.
 	NotifyEnterDuration = MenuOpenDuration

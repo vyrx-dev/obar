@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"fmt"
 	"log"
 	"time"
 
@@ -52,6 +53,11 @@ type StripState struct {
 	HoveredAction string
 	Width         int32
 	Height        int32
+
+	OverflowRect    Rect
+	OverflowText    string
+	OverflowCount   int
+	HoveredOverflow bool
 }
 
 // Target is one output the strips are drawn on.
@@ -94,6 +100,8 @@ const (
 	InteractionDefault
 	// InteractionAction invokes the named action button.
 	InteractionAction
+	// InteractionOverflow opens the Notification Center to reveal hidden notifications.
+	InteractionOverflow
 )
 
 // Interaction is one settled click, ready for the main loop to apply.
@@ -112,6 +120,7 @@ type Event struct {
 	Output         *wl.Output
 	HoverID        uint32
 	HoverAction    string
+	HoverOverflow  bool
 	Interaction    Interaction
 	HasInteraction bool
 }
@@ -120,13 +129,14 @@ type Event struct {
 // runs on the main loop except for Draw and the pointer hit tests, which read
 // only the atomic strip state.
 type Group struct {
-	factory       Factory
-	placement     theme.BarPlacement
-	strips        map[*wl.Output]*stripEntry
-	hoveredID     uint32
-	hoveredAction string
-	entered       map[uint32]time.Time
-	closed        bool
+	factory         Factory
+	placement       theme.BarPlacement
+	strips          map[*wl.Output]*stripEntry
+	hoveredID       uint32
+	hoveredAction   string
+	hoveredOverflow bool
+	entered         map[uint32]time.Time
+	closed          bool
 
 	lastFailure string
 }
@@ -147,12 +157,22 @@ func NewGroup(factory Factory, placement theme.BarPlacement) *Group {
 	}
 }
 
-// Sync rebuilds every output's strip from the visible toasts. It destroys
-// strips whose output disappeared or whose strip has no toast left, and
-// recreates a strip when its output's scale or geometry changed.
+// Sync rebuilds every output's strip from the visible toasts with no hidden
+// overflow.
 func (g *Group) Sync(targets []Target, visible []Toast, now time.Time) {
+	g.SyncWithOverflow(targets, visible, 0, now)
+}
+
+// SyncWithOverflow rebuilds every output's strip from the visible toasts and
+// the number hidden behind the "+N more" pill. It destroys strips whose output
+// disappeared or whose strip has no toast left, and recreates a strip when its
+// output's scale or geometry changed.
+func (g *Group) SyncWithOverflow(targets []Target, visible []Toast, hidden int, now time.Time) {
 	if g.closed {
 		return
+	}
+	if hidden < 0 {
+		hidden = 0
 	}
 	if len(targets) == 0 {
 		g.destroyStrips()
@@ -177,6 +197,7 @@ func (g *Group) Sync(targets []Target, visible []Toast, now time.Time) {
 	if len(visible) == 0 {
 		g.destroyStrips()
 		g.entered = make(map[uint32]time.Time)
+		g.hoveredOverflow = false
 		return
 	}
 
@@ -199,9 +220,10 @@ func (g *Group) Sync(targets []Target, visible []Toast, now time.Time) {
 		if scale < 1 {
 			scale = 1
 		}
-		state := buildStripState(target.Faces, scale, g.placement.Position, visible, g.entered)
+		state := buildStripState(target.Faces, scale, g.placement.Position, visible, hidden, g.entered)
 		state.HoveredID = g.hoveredID
 		state.HoveredAction = g.hoveredAction
+		state.HoveredOverflow = g.hoveredOverflow
 
 		entry := g.strips[output]
 		if entry == nil {
@@ -217,15 +239,25 @@ func (g *Group) Sync(targets []Target, visible []Toast, now time.Time) {
 		entry.state = state
 		entry.surface.Configure(state)
 	}
+	if hidden == 0 {
+		g.hoveredOverflow = false
+	}
 }
 
 // SetHover records the toast and action under the pointer and repaints every
 // strip, so the hover band and the paused deadline agree on every output.
 func (g *Group) SetHover(id uint32, action string) bool {
-	if g.hoveredID == id && g.hoveredAction == action {
+	return g.SetHoverState(id, action, false)
+}
+
+// SetHoverState records the toast, action and overflow pill under the pointer
+// and repaints every strip. The overflow flag is only meaningful while the
+// pill is drawn.
+func (g *Group) SetHoverState(id uint32, action string, overflow bool) bool {
+	if g.hoveredID == id && g.hoveredAction == action && g.hoveredOverflow == overflow {
 		return false
 	}
-	g.hoveredID, g.hoveredAction = id, action
+	g.hoveredID, g.hoveredAction, g.hoveredOverflow = id, action, overflow
 	for _, entry := range g.strips {
 		if entry.state == nil {
 			continue
@@ -235,6 +267,7 @@ func (g *Group) SetHover(id uint32, action string) bool {
 		next := *entry.state
 		next.HoveredID = id
 		next.HoveredAction = action
+		next.HoveredOverflow = overflow
 		entry.state = &next
 		entry.surface.Configure(&next)
 	}
@@ -327,19 +360,31 @@ func settledInputRects(state *StripState) []wl.InputRect {
 	if state == nil {
 		return nil
 	}
-	rects := make([]wl.InputRect, 0, len(state.Toasts))
+	rects := make([]wl.InputRect, 0, len(state.Toasts)+1)
 	for _, toast := range state.Toasts {
 		rects = append(rects, wl.InputRect{X: toast.X, Y: toast.Y, Width: toast.W, Height: toast.H})
+	}
+	if state.OverflowCount > 0 && state.OverflowRect.W > 0 && state.OverflowRect.H > 0 {
+		rects = append(rects, wl.InputRect{
+			X:      state.OverflowRect.X,
+			Y:      state.OverflowRect.Y,
+			Width:  state.OverflowRect.W,
+			Height: state.OverflowRect.H,
+		})
 	}
 	return rects
 }
 
 // buildStripState lays the stack out opposite the bar. Newest sits at the
 // screen edge and older toasts push away with a 10 px gap. Each toast is
-// content-measured and right-aligned inside the fixed 340 px strip.
-func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosition, visible []Toast, entered map[uint32]time.Time) *StripState {
+// content-measured and right-aligned inside the fixed 340 px strip. When
+// toasts are hidden, a "+N more" pill takes the far end of the stack.
+func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosition, visible []Toast, hidden int, entered map[uint32]time.Time) *StripState {
 	if scale < 1 {
 		scale = 1
+	}
+	if hidden < 0 {
+		hidden = 0
 	}
 	state := &StripState{
 		Faces: faces,
@@ -361,6 +406,31 @@ func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosit
 		total += theme.NotifyGap * int32(len(layouts)-1)
 	}
 
+	var overflowText string
+	overflowW := int32(0)
+	if hidden > 0 && len(layouts) > 0 {
+		overflowText = fmt.Sprintf("+%d more", hidden)
+		var overflowFace *render.Face
+		if faces != nil {
+			overflowFace = faces.Bold
+			if overflowFace == nil {
+				overflowFace = faces.Primary
+			}
+		}
+		labelW := int32(0)
+		if overflowFace != nil {
+			labelW = ceilLogical(overflowFace.MeasureString(overflowText), scale)
+		}
+		overflowW = labelW + 24
+		if overflowW < 76 {
+			overflowW = 76
+		}
+		if overflowW > maxWidth {
+			overflowW = maxWidth
+		}
+		total += theme.NotifyOverflowGap + theme.NotifyOverflowHeight
+	}
+
 	// The strip is exactly the settled left edge to the output's right edge:
 	// the 16 px gap plus the widest toast. Narrower toasts are right-aligned
 	// against the 16 px edge inside it.
@@ -371,7 +441,8 @@ func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosit
 
 	if position == theme.BarTop {
 		// Opposite a top bar the stack is anchored to the bottom, newest at
-		// the bottom edge. Fill y from the bottom upwards.
+		// the bottom edge. Fill y from the bottom upwards, so the overflow pill
+		// ends up on top above the oldest visible toast.
 		y := total
 		for index := range layouts {
 			y -= layouts[index].H
@@ -380,16 +451,29 @@ func buildStripState(faces *render.FaceSet, scale int32, position theme.BarPosit
 				y -= theme.NotifyGap
 			}
 		}
+		if overflowW > 0 {
+			state.OverflowRect = Rect{X: maxWidth - overflowW, Y: 0, W: overflowW, H: theme.NotifyOverflowHeight}
+		}
 	} else {
 		y := int32(0)
 		for index := range layouts {
 			layouts[index].Y = y
 			y += layouts[index].H + theme.NotifyGap
 		}
+		if overflowW > 0 {
+			state.OverflowRect = Rect{
+				X: maxWidth - overflowW,
+				Y: total - theme.NotifyOverflowHeight,
+				W: overflowW,
+				H: theme.NotifyOverflowHeight,
+			}
+		}
 	}
 
 	state.Toasts = layouts
 	state.Height = total
+	state.OverflowText = overflowText
+	state.OverflowCount = hidden
 	return state
 }
 
@@ -588,10 +672,14 @@ func hitInteraction(toast ToastLayout, localX, localY int32) (InteractionKind, s
 	return InteractionDismiss, "", true
 }
 
-// hoverTarget returns the toast and action under a strip-local point.
-func hoverTarget(state *StripState, localX, localY int32) (uint32, string) {
+// hoverTarget returns the toast, action and overflow pill under a strip-local
+// point.
+func hoverTarget(state *StripState, localX, localY int32) (uint32, string, bool) {
 	if state == nil {
-		return 0, ""
+		return 0, "", false
+	}
+	if state.OverflowCount > 0 && state.OverflowRect.contains(localX, localY) {
+		return 0, "", true
 	}
 	for _, toast := range state.Toasts {
 		if toast.Closing {
@@ -604,17 +692,23 @@ func hoverTarget(state *StripState, localX, localY int32) (uint32, string) {
 		}
 		for _, action := range toast.Actions {
 			if action.contains(x, y) {
-				return toast.ID, action.Key
+				return toast.ID, action.Key, false
 			}
 		}
-		return toast.ID, ""
+		return toast.ID, "", false
 	}
-	return 0, ""
+	return 0, "", false
 }
 
 // pressTarget returns the interaction under a strip-local point.
 func pressTarget(state *StripState, localX, localY int32, button uint32) (Interaction, bool) {
 	if state == nil {
+		return Interaction{}, false
+	}
+	if state.OverflowCount > 0 && state.OverflowRect.contains(localX, localY) {
+		if button == wl.BtnLeft {
+			return Interaction{Kind: InteractionOverflow}, true
+		}
 		return Interaction{}, false
 	}
 	for _, toast := range state.Toasts {

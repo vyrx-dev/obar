@@ -26,11 +26,12 @@ type strip struct {
 	drawState *StripState
 	drawTime  time.Time
 
-	hoverID     atomic.Uint32
-	hoverAction atomic.Value
-	width       int32
-	height      int32
-	mapped      bool
+	hoverID       atomic.Uint32
+	hoverAction   atomic.Value
+	hoverOverflow atomic.Bool
+	width         int32
+	height        int32
+	mapped        bool
 }
 
 // NewStrip creates one output's notification strip. It is an overlay layer,
@@ -132,20 +133,26 @@ func NewStrip(client *wl.Client, pointer *wl.PointerRouter, onEvent func(Event),
 			},
 		})
 		pointer.OnHover(surface.Surface(), func(x, y int32, inside bool) {
-			id, action := uint32(0), ""
+			id, action, overflow := uint32(0), "", false
 			if inside {
-				id, action = hoverTarget(notificationStrip.state.Load(), x, y)
+				id, action, overflow = hoverTarget(notificationStrip.state.Load(), x, y)
 			}
-			if id == notificationStrip.hoverID.Load() {
-				previous, _ := notificationStrip.hoverAction.Load().(string)
-				if action == previous {
-					return
-				}
+			previous, _ := notificationStrip.hoverAction.Load().(string)
+			if id == notificationStrip.hoverID.Load() && action == previous &&
+				overflow == notificationStrip.hoverOverflow.Load() {
+				return
 			}
 			notificationStrip.hoverID.Store(id)
 			notificationStrip.hoverAction.Store(action)
+			notificationStrip.hoverOverflow.Store(overflow)
 			if notificationStrip.onEvent != nil {
-				notificationStrip.onEvent(Event{Kind: EventHover, Output: output, HoverID: id, HoverAction: action})
+				notificationStrip.onEvent(Event{
+					Kind:          EventHover,
+					Output:        output,
+					HoverID:       id,
+					HoverAction:   action,
+					HoverOverflow: overflow,
+				})
 			}
 		})
 	}

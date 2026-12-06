@@ -28,7 +28,40 @@ func Draw(pixels []byte, width, height, stride, scale int32, state *StripState, 
 			animating = true
 		}
 	}
+	if state.OverflowCount > 0 && state.OverflowRect.W > 0 && state.OverflowRect.H > 0 {
+		drawOverflowPill(canvas, state.Faces, scale, state)
+	}
 	return animating
+}
+
+// drawOverflowPill paints the "+N more" affordance at the far end of the
+// stack, right-aligned with the toasts and highlighted while hovered.
+func drawOverflowPill(canvas *render.Canvas, faces *render.FaceSet, scale int32, state *StripState) {
+	rect := state.OverflowRect
+	x, y := rect.X*scale, rect.Y*scale
+	width, height := rect.W*scale, rect.H*scale
+	base := theme.BarBackground
+	foreground := theme.MenuSecondaryForeground
+	if state.HoveredOverflow {
+		base = theme.MenuHoverBackground
+		foreground = theme.MenuHoverForeground
+	}
+	radius := theme.NotifyCornerRadius * scale
+	canvas.FillAndStrokeRoundRect(x, y, width, height, radius, radius, radius, radius,
+		scale, theme.WithSurfaceOpacity(base), theme.MenuDivider)
+
+	var face *render.Face
+	if faces != nil {
+		face = faces.Bold
+		if face == nil {
+			face = faces.Primary
+		}
+	}
+	if face == nil || state.OverflowText == "" {
+		return
+	}
+	textX := x + (width-int32(face.MeasureString(state.OverflowText)))/2
+	drawText(canvas, face, faces.Fallback, textX, y, height, state.OverflowText, foreground)
 }
 
 // toastSlideOffset is a toast's horizontal travel in physical pixels at now:
@@ -78,6 +111,16 @@ func toastBlurRects(state *StripState, now time.Time, scale, width, height int32
 		rounded = wl.ScaleInputRectsInPlace(rounded, scale)
 		rounded = wl.ClipInputRects(rounded, 0, 0, width, height)
 		rects = append(rects, rounded...)
+	}
+	if state.OverflowCount > 0 && state.OverflowRect.W > 0 && state.OverflowRect.H > 0 {
+		rect := state.OverflowRect
+		logical, ok := wl.InwardLogicalRect(rect.X*scale, rect.Y*scale, rect.W*scale, rect.H*scale, scale)
+		if ok {
+			rounded := wl.RoundedBlurRects(logical.X, logical.Y, logical.Width, logical.Height,
+				radius, radius, radius, radius)
+			rounded = wl.ScaleInputRectsInPlace(rounded, scale)
+			rects = append(rects, wl.ClipInputRects(rounded, 0, 0, width, height)...)
+		}
 	}
 	return rects
 }
