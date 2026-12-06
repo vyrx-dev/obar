@@ -2537,6 +2537,12 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		detailColour := theme.MenuSecondaryForeground
 		if item.DetailCritical {
 			detailColour = theme.MenuCriticalForeground
+			// A one-line critical row carries its message in Label (the
+			// Bluetooth action error); with no Detail it would otherwise stay
+			// in the normal foreground.
+			if item.Detail == "" {
+				labelColour = theme.MenuCriticalForeground
+			}
 		}
 		if item.Disabled {
 			labelColour = theme.MenuSecondaryForeground
@@ -3132,20 +3138,6 @@ func (m *Menu) tabFace(active bool) *render.FaceSet {
 		return m.cardFace(m.faces.TitleRegular)
 	}
 	return m.cardFace(m.faces.Primary)
-}
-
-// tabLabelRects returns each tab label's left edge and measured width. Labels
-// start 14 px in and sit 24 px apart; the action buttons take the right.
-func (m *Menu) tabLabelRects(item Item, card rect, scale int32) (lefts, widths []int32) {
-	left := card.x + 14*scale
-	for _, tab := range item.Tabs {
-		face := m.tabFace(false)
-		width := int32(face.MeasureString(tab.Label))
-		lefts = append(lefts, left)
-		widths = append(widths, width)
-		left += width + 24*scale
-	}
-	return lefts, widths
 }
 
 // tabChips returns each tab's left edge and width: 14 px horizontal padding
@@ -4045,15 +4037,9 @@ func fitText(faces *render.FaceSet, text string, maxWidth int32) string {
 	if maxWidth <= 0 || faces.MeasureStringBold(text) <= int(maxWidth) {
 		return text
 	}
-	runes := []rune(text)
-	for len(runes) > 0 {
-		runes = runes[:len(runes)-1]
-		candidate := string(runes) + "…"
-		if faces.MeasureStringBold(candidate) <= int(maxWidth) {
-			return candidate
-		}
-	}
-	return ""
+	return render.Ellipsize(func(r rune) int32 {
+		return int32(faces.MeasureStringBold(string(r)))
+	}, text, maxWidth)
 }
 
 // fitTextMiddle keeps the start and end of a long device name, so "Ryzen HD
@@ -4066,19 +4052,13 @@ func fitTextMiddleBy(measure func(string) int, text string, maxWidth int32) stri
 	if maxWidth <= 0 || measure(text) <= int(maxWidth) {
 		return text
 	}
-	runes := []rune(text)
-	for keep := len(runes) - 1; keep > 0; keep-- {
-		head := (keep + 1) / 2
-		tail := keep / 2
-		candidate := string(runes[:head]) + "…"
-		if tail > 0 {
-			candidate += string(runes[len(runes)-tail:])
-		}
-		if measure(candidate) <= int(maxWidth) {
-			return candidate
-		}
+	fitted := render.EllipsizeMiddle(func(r rune) int32 {
+		return int32(measure(string(r)))
+	}, text, maxWidth)
+	if fitted == "" {
+		return "…"
 	}
-	return "…"
+	return fitted
 }
 
 func (m *Menu) handleClick(x, y int32, button uint32, pressID uint64) {
@@ -5638,6 +5618,9 @@ func (m *Menu) cardRects(state *drawState, width, height, scale int32, progress 
 // never blurred. A closed or still-hidden card returns nothing, which the
 // surface turns into an empty region and a vanished effect.
 func (m *Menu) blurRegion(width, height, scale int32) []wl.InputRect {
+	if theme.SurfaceOpacity.Load() >= uint32(theme.SurfaceOpacityOpaque) {
+		return nil
+	}
 	state := m.drawState.Load()
 	progress := m.progressValue()
 	if state == nil || progress <= 0 {

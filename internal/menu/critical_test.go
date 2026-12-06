@@ -64,3 +64,20 @@ func TestCriticalRowsUseTheReadableDangerTone(t *testing.T) {
 		t.Fatal("the prompt error kept the dim #6b3a3a tone")
 	}
 }
+
+// TestCriticalLabelOnlyRowUsesTheDangerTone covers a one-line static error row
+// like the Bluetooth card's failed action: the message is the label, and it
+// must still draw the readable danger red rather than the normal foreground.
+func TestCriticalLabelOnlyRowUsesTheDangerTone(t *testing.T) {
+	readable := color.RGBA{R: 0xd0, G: 0x8a, B: 0x8a, A: 0xff}
+	row := meterTestMenu(t, []Item{{
+		Label:          "connection failed",
+		DetailCritical: true,
+		Static:         true,
+		Height:         theme.MenuRowHeight,
+	}}, 300)
+	canvas := drawSlideTest(row, 300, row.height)
+	if !menuInkColor(canvas, readable) {
+		t.Fatal("a critical row without a detail line did not draw the danger tone on its label")
+	}
+}

@@ -129,17 +129,3 @@ func (m *Menu) drawAvatarRow(canvas *render.Canvas, item Item, card rect, top, r
 	drawLine(action, actionLeft, top+34*scale, 14*scale,
 		fitText(action, item.AvatarAction, right-actionLeft), theme.MenuSecondaryForeground)
 }
-
-// avatarInitial is the uppercase first rune of a login, or "?".
-func avatarInitial(login string) string {
-	for _, r := range login {
-		if r == ' ' || r == '\t' || r == '\n' {
-			continue
-		}
-		if r >= 'a' && r <= 'z' {
-			r -= 'a' - 'A'
-		}
-		return string(r)
-	}
-	return "?"
-}

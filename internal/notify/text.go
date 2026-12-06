@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
@@ -156,25 +157,11 @@ func parseActions(raw []string) []Action {
 }
 
 // fitLine ellipsises text so it fits maxWidth. The measure function returns
-// physical pixels; callers pass a scale-aware closure. It walks runes so a
-// multi-byte character is never split.
+// physical pixels; callers pass a scale-aware closure. render.Ellipsize walks
+// the runes once, so a multi-byte character is never split and a long body is
+// not re-measured prefix by prefix.
 func fitLine(measure func(string) int, text string, maxWidth int) string {
-	if maxWidth <= 0 || text == "" {
-		return ""
-	}
-	if measure(text) <= maxWidth {
-		return text
-	}
-	const ellipsis = "…"
-	if measure(ellipsis) > maxWidth {
-		return ""
-	}
-	runes := []rune(text)
-	for keep := len(runes) - 1; keep >= 0; keep-- {
-		candidate := string(runes[:keep]) + ellipsis
-		if measure(candidate) <= maxWidth {
-			return candidate
-		}
-	}
-	return ellipsis
+	return render.Ellipsize(func(r rune) int32 {
+		return int32(measure(string(r)))
+	}, text, int32(maxWidth))
 }

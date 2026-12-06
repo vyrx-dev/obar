@@ -47,6 +47,9 @@ func toastSlideOffset(state *StripState, toast ToastLayout, scale int32, now tim
 // its current slide offset, clipped to the surface. A right-flushed stack of
 // narrower toasts therefore leaves the transparent left band out of the frost.
 func toastBlurRects(state *StripState, now time.Time, scale, width, height int32) []wl.InputRect {
+	if theme.SurfaceOpacity.Load() >= uint32(theme.SurfaceOpacityOpaque) {
+		return nil
+	}
 	if state == nil {
 		return nil
 	}

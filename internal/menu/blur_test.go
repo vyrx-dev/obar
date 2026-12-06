@@ -6,6 +6,14 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
+// translucentSurface makes the card base see-through and restores the opaque
+// default after the test, so the blur tests do not leak global opacity.
+func translucentSurface(t *testing.T) {
+	t.Helper()
+	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
+	t.Cleanup(func() { theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque)) })
+}
+
 // TestBlurRegionFollowsTheSlide pins the frost to the card, not the surface: at
 // half progress the region is the same card rectangle draw() paints, offset by
 // slideDelta, so the blur travels with the card.
@@ -19,6 +27,7 @@ func TestBlurRegionFollowsTheSlide(t *testing.T) {
 		{"top", theme.BarTop, -100},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			translucentSurface(t)
 			m := slideTestMenu(t, test.position, 200, 120)
 			m.surfaceH = 200
 			m.progress.Store(500)
@@ -39,6 +48,7 @@ func TestBlurRegionFollowsTheSlide(t *testing.T) {
 // TestBlurRegionIsTheCardAtRest: a settled card matches the opaque plate
 // exactly, so no transparent part of the surface is blurred.
 func TestBlurRegionIsTheCardAtRest(t *testing.T) {
+	translucentSurface(t)
 	m := slideTestMenu(t, theme.BarBottom, 460, 200)
 	rects := m.blurRegion(460, 200, 1)
 	if len(rects) != 1 {
@@ -53,6 +63,7 @@ func TestBlurRegionIsTheCardAtRest(t *testing.T) {
 // the seam, so the blur region shrinks to the prompt rather than keeping the
 // list height behind it.
 func TestBlurRegionCoversThePromptSubCard(t *testing.T) {
+	translucentSurface(t)
 	m := slideTestMenu(t, theme.BarBottom, 460, 200)
 	m.prompt = &prompt{ssid: "home", rowID: "wifi"}
 	m.promptProgress.Store(1000)
@@ -76,6 +87,7 @@ func TestBlurRegionCoversThePromptSubCard(t *testing.T) {
 // TestBlurRegionScales: the region arrives at scale 2 and is converted back to
 // logical pixels by the surface helper, so a 2x output blurs the same card.
 func TestBlurRegionScales(t *testing.T) {
+	translucentSurface(t)
 	m := slideTestMenu(t, theme.BarBottom, 460, 200)
 	rects := m.blurRegion(920, 400, 2)
 	if len(rects) != 1 {
@@ -90,6 +102,7 @@ func TestBlurRegionScales(t *testing.T) {
 // which the surface turns into an empty effect instead of the layer-rule blur
 // over the whole surface.
 func TestBlurRegionIsEmptyWhenHidden(t *testing.T) {
+	translucentSurface(t)
 	m := slideTestMenu(t, theme.BarBottom, 460, 200)
 	m.progress.Store(0)
 	if rects := m.blurRegion(460, 200, 1); len(rects) != 0 {
@@ -99,5 +112,17 @@ func TestBlurRegionIsEmptyWhenHidden(t *testing.T) {
 	m.progress.Store(1000)
 	if rects := m.blurRegion(460, 200, 1); len(rects) != 0 {
 		t.Fatalf("rects = %v, want none without a draw state", rects)
+	}
+}
+
+// TestBlurRegionIsEmptyWhenOpaque: an opaque card has nothing to see through, so
+// it sends an empty region instead of paying for a compositor frost.
+func TestBlurRegionIsEmptyWhenOpaque(t *testing.T) {
+	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
+	t.Cleanup(func() { theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque)) })
+
+	m := slideTestMenu(t, theme.BarBottom, 460, 200)
+	if rects := m.blurRegion(460, 200, 1); len(rects) != 0 {
+		t.Fatalf("rects = %v, want none for an opaque card", rects)
 	}
 }

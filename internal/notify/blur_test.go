@@ -7,10 +7,19 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
+// translucentSurface makes the toast base see-through and restores the opaque
+// default after the test, so the blur tests do not leak global opacity.
+func translucentSurface(t *testing.T) {
+	t.Helper()
+	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
+	t.Cleanup(func() { theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque)) })
+}
+
 // TestBlurRegionOnlyCoversTheToasts pins the right-flushed strip: a narrow
 // toast in a wide strip blurs only its own rectangle, never the transparent
 // band to its left.
 func TestBlurRegionOnlyCoversTheToasts(t *testing.T) {
+	translucentSurface(t)
 	now := time.Now()
 	state := &StripState{
 		Width:  340,
@@ -43,6 +52,7 @@ func TestBlurRegionOnlyCoversTheToasts(t *testing.T) {
 // the right edge and shrinks with the toast, and a fully closed toast
 // contributes nothing.
 func TestBlurRegionSlidesAndClips(t *testing.T) {
+	translucentSurface(t)
 	now := time.Now()
 	state := &StripState{
 		Width:  340,
@@ -75,7 +85,29 @@ func TestBlurRegionSlidesAndClips(t *testing.T) {
 // TestBlurRegionIsEmptyForANilStrip: a closed strip owns no state, so the
 // region is empty and the effect disappears with the last toast.
 func TestBlurRegionIsEmptyForANilStrip(t *testing.T) {
+	translucentSurface(t)
 	if rects := toastBlurRects(nil, time.Now(), 1, 340, 120); len(rects) != 0 {
 		t.Fatalf("rects = %v, want none without a strip state", rects)
+	}
+}
+
+// TestBlurRegionIsEmptyWhenOpaque: an opaque toast has no wallpaper showing
+// through, so the strip sends an empty region and pays no frost cost.
+func TestBlurRegionIsEmptyWhenOpaque(t *testing.T) {
+	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
+	t.Cleanup(func() { theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque)) })
+
+	now := time.Now()
+	state := &StripState{
+		Width:  340,
+		Height: 120,
+		Scale:  1,
+		Toasts: []ToastLayout{{
+			X: 176, Y: 0, W: 164, H: 100,
+			EnterStart: now.Add(-time.Hour),
+		}},
+	}
+	if rects := toastBlurRects(state, now, 1, 340, 120); len(rects) != 0 {
+		t.Fatalf("rects = %v, want none for an opaque toast", rects)
 	}
 }
