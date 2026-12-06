@@ -38,8 +38,10 @@ GraphQL followers and three recent stars sorted by real `starred_at`, one 60 px
 row each with a 28 px initial, a 12 px person-plus/star glyph, `@login`,
 action and, for stars, relative time; the follower total is a quiet
 `NNN followers` footer. GraphQL follower order matches the web recent list
-(Atnatewoss, devilcheng, k3rn3lbr3ach3r); REST has no follow timestamp, so
-follower rows have no time. Later new events post one in-shell `GitHub` toast
+(Atnatewoss, devilcheng, k3rn3lbr3ach3r); stars come from a nested GraphQL read
+over all owned non-fork repos and merge by `starredAt` desc (newest six), so the
+old REST page-1 @Wilnux row is gone. REST has no follow timestamp, so follower
+rows have no time. Later new events post one in-shell `GitHub` toast
 each. A failing section adds one critical row and keeps its cache; a rate-limit
 reset adds one `rate limited, resets in …` row.
 
@@ -69,8 +71,8 @@ notifications, an ETag, 160 followers and 3 starred repos on 2026-12-05 without
 printing titles, logins or tokens. The owner's bar was running, so no second
 bar was started and no live RSS/CPU or screenshot is claimed; the tabs, 52 px
 rows, mark-read, rate-limit backoff and tenth text toggle are covered by tests
-but not claimed live. The redesign preview is `/tmp/opencode/github-tabs-v5.png`
-(both tabs) and the live Notifications card is `/tmp/opencode/github-live-card-v5.png`.
+but not claimed live. The redesign preview is `/tmp/opencode/github-activity-v6.png`
+(both tabs) and the live Notifications card is `/tmp/opencode/github-live-card-v6.png`.
 PR #74; no merge, the owner reviews.
 
 ### Media compact label (2026-11-30)

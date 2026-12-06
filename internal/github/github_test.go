@@ -289,16 +289,14 @@ func TestMissingBinaryAndMalformedOutput(t *testing.T) {
 
 func TestFollowersAndStars(t *testing.T) {
 	client := newWithRunner(func(_ context.Context, args ...string) ([]byte, error) {
-		endpoint := args[len(args)-1]
+		joined := strings.Join(args, " ")
 		switch {
-		case strings.HasPrefix(endpoint, "query="):
+		case strings.Contains(joined, "followers(first"):
 			return response(200, nil, fixture(t, "followers_graphql.json")), nil
-		case strings.HasPrefix(endpoint, "user/repos"):
-			return response(200, nil, fixture(t, "repos.json")), nil
-		case strings.Contains(endpoint, "/stargazers"):
-			return response(200, nil, fixture(t, "stargazers.json")), nil
+		case strings.Contains(joined, "repositories(first"):
+			return response(200, nil, fixture(t, "stargazers_graphql.json")), nil
 		default:
-			t.Fatalf("unexpected endpoint %q", endpoint)
+			t.Fatalf("unexpected args %v", args)
 			return nil, nil
 		}
 	})
@@ -315,16 +313,18 @@ func TestFollowersAndStars(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stars() = %v", err)
 	}
-	if len(stars) != 3 {
-		t.Fatalf("stars = %d, want the top 3", len(stars))
+	var tarang Star
+	for _, star := range stars {
+		if star.Repo == "vyrx-dev/tarang" {
+			tarang = star
+		}
 	}
-	if stars[0].Repo != "vyrx-dev/tarang" || stars[0].Total != 31 ||
-		len(stars[0].Recent) != 2 ||
-		stars[0].Recent[0].Login != "erin" || stars[0].Recent[1].Login != "dave" {
-		t.Fatalf("top star = %+v", stars[0])
+	if tarang.Repo == "" || tarang.Total != 53 || len(tarang.Recent) != 5 {
+		t.Fatalf("tarang = %+v", tarang)
 	}
-	if stars[1].Repo != "vyrx-dev/obar" || stars[2].Repo != "vyrx-dev/aaa" {
-		t.Fatalf("star order = %+v", stars)
+	if tarang.Recent[0].Login != "MJPCLAVE-DEV" || tarang.Recent[4].Login != "Wilnux" ||
+		!tarang.Recent[0].StarredAt.After(tarang.Recent[1].StarredAt) {
+		t.Fatalf("tarang recent = %+v", tarang.Recent)
 	}
 }
 
@@ -564,6 +564,8 @@ func TestOnlyMarkAllReadIsAWrite(t *testing.T) {
 		switch {
 		case strings.HasPrefix(endpoint, "notifications"):
 			return response(200, nil, []byte("[]")), nil
+		case strings.Contains(strings.Join(args, " "), "repositories(first"):
+			return response(200, nil, fixture(t, "stargazers_graphql.json")), nil
 		case strings.HasPrefix(endpoint, "query="):
 			return response(200, nil, fixture(t, "followers_graphql.json")), nil
 		case strings.HasPrefix(endpoint, "user/repos"):
@@ -696,35 +698,38 @@ func TestFollowersKeepGraphQLOrderAcrossPages(t *testing.T) {
 	}
 }
 
-func TestStarsRequestStarMediaTypeAndSortByStarredAt(t *testing.T) {
-	var stargazerArgs []string
+func TestStarsUseGraphQLOrderByAndSkipOldPageOne(t *testing.T) {
+	var query string
 	client := newWithRunner(func(_ context.Context, args ...string) ([]byte, error) {
-		endpoint := args[len(args)-1]
-		switch {
-		case strings.HasPrefix(endpoint, "user/repos"):
-			return response(200, nil, fixture(t, "repos.json")), nil
-		case strings.Contains(endpoint, "/stargazers"):
-			stargazerArgs = args
-			return response(200, nil, fixture(t, "stargazers.json")), nil
-		default:
-			t.Fatalf("unexpected endpoint %q", endpoint)
-			return nil, nil
-		}
+		query = strings.Join(args, " ")
+		return response(200, nil, fixture(t, "stargazers_graphql.json")), nil
 	})
 	stars, err := client.Stars(context.Background())
 	if err != nil {
 		t.Fatalf("Stars() = %v", err)
 	}
-	if !containsArg(stargazerArgs, "Accept: application/vnd.github.star+json") {
-		t.Fatalf("stargazer args = %v, want the star media type", stargazerArgs)
+	if !strings.Contains(query, "repositories(first: 100") ||
+		!strings.Contains(query, "ownerAffiliations: OWNER") ||
+		!strings.Contains(query, "isFork: false") ||
+		!strings.Contains(query, "orderBy: {field: STARRED_AT, direction: DESC}") {
+		t.Fatalf("query = %q", query)
 	}
-	if !strings.Contains(stargazerArgs[len(stargazerArgs)-1], "per_page=20") {
-		t.Fatalf("stargazer endpoint = %q", stargazerArgs[len(stargazerArgs)-1])
+	if len(stars) != 3 {
+		t.Fatalf("stars = %+v, want three repos with recent events", stars)
 	}
-	if len(stars) != 3 || len(stars[0].Recent) != 2 {
-		t.Fatalf("stars = %+v", stars)
+}
+
+func TestNotificationsDropReadThreads(t *testing.T) {
+	threads, err := decodeThreads(fixture(t, "notifications_page1.json"))
+	if err != nil {
+		t.Fatalf("decodeThreads() = %v", err)
 	}
-	if stars[0].Recent[0].Login != "erin" || !stars[0].Recent[0].StarredAt.After(stars[0].Recent[1].StarredAt) {
-		t.Fatalf("recent order = %+v", stars[0].Recent)
+	if len(threads) != 4 {
+		t.Fatalf("threads = %d, want only the four unread", len(threads))
+	}
+	for _, thread := range threads {
+		if thread.ID == "105" || !thread.Unread {
+			t.Fatalf("read thread leaked into the card: %+v", thread)
+		}
 	}
 }

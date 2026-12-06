@@ -13,6 +13,7 @@ import (
 
 	"github.com/vyrx-dev/obar/internal/github"
 	"github.com/vyrx-dev/obar/internal/menu"
+	"github.com/vyrx-dev/obar/internal/notify"
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
@@ -295,11 +296,10 @@ func githubNotificationRows(view githubCardView) []menu.Item {
 	return rows
 }
 
-// githubActivityRows builds two quiet groups: recent followers in GraphQL
-// order and recent stars by starred_at. Followers have no follow timestamp, so
-// they show no relative time; stars do.
+// githubActivityRows builds one list: GraphQL followers first (no time), then
+// stars by starredAt desc (with time). There are no section headings.
 func githubActivityRows(view githubCardView) []menu.Item {
-	rows := make([]menu.Item, 0, len(view.activity)+4)
+	rows := make([]menu.Item, 0, len(view.activity)+3)
 	if view.activityErr != nil {
 		rows = append(rows, githubFailureRow(view.activityErr))
 	}
@@ -312,24 +312,8 @@ func githubActivityRows(view githubCardView) []menu.Item {
 	if len(view.activity) == 0 {
 		return append(rows, menu.Item{Label: "no recent activity", Height: theme.MenuRowHeight, Static: true})
 	}
-
-	followers, stars := splitActivity(view.activity)
-	if len(followers) > 0 {
-		if len(stars) > 0 {
-			rows = append(rows, menu.Item{Label: "recent followers", Section: true, Height: theme.MenuSplitLabelHeight})
-		}
-		for _, event := range followers {
-			rows = append(rows, githubActivityRow(event, view.now))
-		}
-	}
-	if len(stars) > 0 {
-		if len(followers) > 0 {
-			rows = append(rows, menu.Item{ID: "github:activity:gap", Spacer: true, Height: theme.MenuPanelGap})
-			rows = append(rows, menu.Item{Label: "recent stars", Section: true, Height: theme.MenuSplitLabelHeight})
-		}
-		for _, event := range stars {
-			rows = append(rows, githubActivityRow(event, view.now))
-		}
+	for _, event := range view.activity {
+		rows = append(rows, githubActivityRow(event, view.now))
 	}
 	if view.followers.Total > 0 {
 		rows = append(rows,
@@ -434,7 +418,7 @@ func githubFailureText(err error) (label, detail string) {
 	case github.KindAuth:
 		return "not signed in", "run gh auth login"
 	case github.KindScope:
-		return "notifications scope missing", "run gh auth refresh -s notifications"
+		return "github access denied", "check the gh token scopes"
 	case github.KindTimeout:
 		return "request timed out", "github did not answer"
 	case github.KindUnavailable:
@@ -508,7 +492,7 @@ func githubActivityEvents(followers github.Followers, stars []github.Star) []git
 				Kind:   githubActivityStar,
 				Login:  recent.Login,
 				Repo:   star.Repo,
-				URL:    github.RepoPageURL(star.Repo),
+				URL:    github.ProfileURL(recent.Login),
 				SeenAt: recent.StarredAt,
 			})
 		}
@@ -556,8 +540,8 @@ func buildActivityFeed(events []githubActivity) []githubActivity {
 	if len(followers) > 3 {
 		followers = followers[:3]
 	}
-	if len(stars) > 3 {
-		stars = stars[:3]
+	if len(stars) > 6 {
+		stars = stars[:6]
 	}
 	return append(followers, stars...)
 }
@@ -573,6 +557,28 @@ func githubToastContent(event githubActivity) (title, body, page string) {
 	default:
 		return "", "", ""
 	}
+}
+
+// githubToastExpireTimeout uses the notification daemon's normal 5 s default
+// rather than 0, which would keep the toast until it is clicked.
+const githubToastExpireTimeout int32 = -1
+
+// githubToastNotification is the in-shell notification for one new activity
+// event. The default action opens the profile page returned by
+// githubToastContent.
+func githubToastNotification(event githubActivity) (notify.Content, bool) {
+	title, body, page := githubToastContent(event)
+	if title == "" || page == "" {
+		return notify.Content{}, false
+	}
+	return notify.Content{
+		AppName:       "GitHub",
+		Summary:       title,
+		Body:          []string{body},
+		Actions:       []notify.Action{{Key: "default"}},
+		Urgency:       notify.UrgencyNormal,
+		ExpireTimeout: githubToastExpireTimeout,
+	}, true
 }
 
 func githubInitial(login string) string {

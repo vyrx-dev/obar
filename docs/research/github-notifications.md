@@ -28,7 +28,7 @@ are GETs; the only write is the explicit mark-all-read `PUT notifications`.
 | followers total | `user` | `followers` |
 | followers | GraphQL `viewer.followers(first:100, after:$cursor)` (five pages) | `totalCount`, `nodes { login }`, `pageInfo` (web recent order, no follow time) |
 | repos | `user/repos?per_page=100&sort=pushed` | `full_name`, `stargazers_count` |
-| stargazers | `repos/<owner>/<repo>/stargazers?per_page=20` for the top three with `Accept: application/vnd.github.star+json` | `user.login`, `starred_at` (sorted descending) |
+| stargazers | GraphQL `viewer.repositories(first:100, isFork:false) { stargazers(first:10, orderBy:{field:STARRED_AT,direction:DESC}) }`, paginated | `nameWithOwner`, `stargazerCount`, `starredAt`, node `login` (merged descending) |
 | mark all read | `PUT notifications` | none (205 No Content) |
 
 Read threads stay out of the card so the global clear-all can show an honest
@@ -67,8 +67,9 @@ GraphQL `UserConnection` has `edges { cursor, node }`, `nodes`, `pageInfo` and
 `totalCount`; it does not expose a follow timestamp. The GraphQL node order is
 therefore the true recent order without an exact time. The client uses the
 viewer followers connection for the Activity feed, paginating up to five
-100-item pages. Followers show no relative time; stars keep REST
-`Accept: application/vnd.github.star+json` and sort by `starred_at`.
+100-item pages. Followers show no relative time; stars come from GraphQL over every owned
+non-fork repository with `STARRED_AT` descending, merged and capped at the
+newest six. Star rows and new-star toasts open the actor profile.
 
 ## URL derivation from `subject.url`
 
@@ -142,7 +143,7 @@ On 2026-12-05, `gh auth status` reported an authenticated account. A gated
 starred repos. No title, login or token was printed. The owner's bar was
 running throughout, so the new binary replaced it with `setsid` and no second
 bar was left. The live Notifications card was captured at
-`/tmp/opencode/github-live-card-v5.png` and the both-tab mockup at
-`/tmp/opencode/github-tabs-v5.png`; PR #74 is still pending and the idle numbers
+`/tmp/opencode/github-live-card-v6.png` and the both-tab mockup at
+`/tmp/opencode/github-activity-v6.png`; PR #74 is still pending and the idle numbers
 are not claimed. The fake-`gh` tests cover the PUT, the tabs, the 60 px rows,
 new-activity detection and the rate-limit backoff.

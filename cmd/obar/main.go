@@ -2098,17 +2098,12 @@ func main() {
 		}
 		posted := false
 		for _, event := range events {
-			title, body, page := githubToastContent(event)
-			if title == "" || page == "" {
+			content, ok := githubToastNotification(event)
+			page := event.URL
+			if !ok {
 				continue
 			}
-			id := notifyManager.Add(0, notify.Content{
-				AppName: "GitHub",
-				Summary: title,
-				Body:    []string{body},
-				Actions: []notify.Action{{Key: "default"}},
-				Urgency: notify.UrgencyNormal,
-			}, now)
+			id := notifyManager.Add(0, content, now)
 			if id == 0 {
 				continue
 			}

@@ -3,7 +3,6 @@ package github
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"sort"
 	"time"
 )
@@ -31,15 +30,9 @@ type Star struct {
 }
 
 const (
-	// maxStarredRepos bounds the per-open stargazer reads to three repositories.
-	maxStarredRepos = 3
-	// maxFollowerPages is the 5 x 100 cap for the followers list. The REST
-	// endpoint has no recency order, so this is only a deterministic identity
-	// set for baseline/new-event detection.
-	maxFollowerPages = 5
-	// starPageSize keeps the recent stargazer reads small but deep enough to
-	// sort a real recent window.
-	starPageSize = 20
+	// maxProfilePages bounds the followers and repositories GraphQL pagination
+	// at five 100-item pages.
+	maxProfilePages = 5
 )
 
 // followersQuery asks the GraphQL viewer connection, whose node order is the
@@ -83,7 +76,7 @@ func (c *Client) Followers(ctx context.Context) (Followers, error) {
 
 	followers := Followers{}
 	cursor := ""
-	for page := 0; page < maxFollowerPages; page++ {
+	for page := 0; page < maxProfilePages; page++ {
 		args := []string{"api", "-i", "graphql", "-f", "query=" + followersQuery}
 		if cursor != "" {
 			args = append(args, "-f", "cursor="+cursor)
@@ -124,82 +117,106 @@ func decodeFollowers(body []byte) (followersPayload, error) {
 	return payload, nil
 }
 
-// Stars reads the user's repositories, keeps the three with the most stars and
-// their recent stargazers. The stargazer request asks for the star+json media
-// type so each event carries starred_at, then sorts by that timestamp
-// descending. A failing stargazer read leaves that repo's total in place.
+// starsQuery asks every owned non-fork repository for its newest stargazers in
+// one nested GraphQL read. The REST stargazer endpoint returns page 1 in an
+// arbitrary old order (the source of the @Wilnux Apr 14 row), so it is not used.
+const starsQuery = `query($cursor: String) {
+  viewer {
+    repositories(first: 100, after: $cursor, ownerAffiliations: OWNER, isFork: false, orderBy: {field: PUSHED_AT, direction: DESC}) {
+      nodes {
+        nameWithOwner
+        stargazerCount
+        stargazers(first: 10, orderBy: {field: STARRED_AT, direction: DESC}) {
+          edges { starredAt node { login } }
+        }
+      }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`
+
+type starsPayload struct {
+	Data struct {
+		Viewer struct {
+			Repositories struct {
+				Nodes []struct {
+					NameWithOwner  string `json:"nameWithOwner"`
+					StargazerCount int    `json:"stargazerCount"`
+					Stargazers     struct {
+						Edges []struct {
+							StarredAt time.Time `json:"starredAt"`
+							Node      struct {
+								Login string `json:"login"`
+							} `json:"node"`
+						} `json:"edges"`
+					} `json:"stargazers"`
+				} `json:"nodes"`
+				PageInfo struct {
+					HasNextPage bool   `json:"hasNextPage"`
+					EndCursor   string `json:"endCursor"`
+				} `json:"pageInfo"`
+			} `json:"repositories"`
+		} `json:"viewer"`
+	} `json:"data"`
+	Errors []json.RawMessage `json:"errors"`
+}
+
+// Stars reads the newest stargazers across every owned non-fork repository,
+// merged by starredAt descending at the activity layer. The live result shows
+// Privetee/VrajVyas47/jeremylowery rather than REST page 1's old @Wilnux row.
 func (c *Client) Stars(ctx context.Context) ([]Star, error) {
 	ctx, cancel := context.WithTimeout(ctx, profileTimeout)
 	defer cancel()
 
-	response, err := c.call(ctx, profileTimeout, getArgs("user/repos?per_page=100&sort=pushed")...)
-	if err != nil {
-		return nil, err
-	}
-	var repos []struct {
-		FullName        string `json:"full_name"`
-		StargazersCount int    `json:"stargazers_count"`
-	}
-	if err := json.Unmarshal(response.Body, &repos); err != nil {
-		return nil, Failure{Kind: KindDecode}
-	}
-
-	sort.SliceStable(repos, func(i, j int) bool {
-		if repos[i].StargazersCount == repos[j].StargazersCount {
-			return repos[i].FullName < repos[j].FullName
+	stars := make([]Star, 0)
+	cursor := ""
+	for page := 0; page < maxProfilePages; page++ {
+		args := []string{"api", "-i", "graphql", "-f", "query=" + starsQuery}
+		if cursor != "" {
+			args = append(args, "-f", "cursor="+cursor)
 		}
-		return repos[i].StargazersCount > repos[j].StargazersCount
-	})
-
-	stars := make([]Star, 0, maxStarredRepos)
-	for _, repo := range repos {
-		if len(stars) == maxStarredRepos {
+		response, err := c.call(ctx, profileTimeout, args...)
+		if err != nil {
+			return nil, err
+		}
+		payload, err := decodeStars(response.Body)
+		if err != nil {
+			return nil, err
+		}
+		for _, repo := range payload.Data.Viewer.Repositories.Nodes {
+			if repo.StargazerCount <= 0 || !validRepoName(repo.NameWithOwner) {
+				continue
+			}
+			star := Star{Repo: repo.NameWithOwner, Total: repo.StargazerCount}
+			for _, edge := range repo.Stargazers.Edges {
+				if edge.Node.Login == "" || edge.StarredAt.IsZero() {
+					continue
+				}
+				star.Recent = append(star.Recent, StarEvent{Login: edge.Node.Login, StarredAt: edge.StarredAt})
+			}
+			sort.SliceStable(star.Recent, func(i, j int) bool {
+				return star.Recent[i].StarredAt.After(star.Recent[j].StarredAt)
+			})
+			if len(star.Recent) > 0 {
+				stars = append(stars, star)
+			}
+		}
+		if !payload.Data.Viewer.Repositories.PageInfo.HasNextPage ||
+			payload.Data.Viewer.Repositories.PageInfo.EndCursor == "" {
 			break
 		}
-		if repo.StargazersCount <= 0 || !validRepoName(repo.FullName) {
-			continue
-		}
-		star := Star{Repo: repo.FullName, Total: repo.StargazersCount}
-		args := []string{
-			"api", "-i", "--method", "GET",
-			"-H", "Accept: application/vnd.github.star+json",
-			fmt.Sprintf("repos/%s/stargazers?per_page=%d", repo.FullName, starPageSize),
-		}
-		if response, err := c.call(ctx, profileTimeout, args...); err == nil {
-			var users []struct {
-				User struct {
-					Login string `json:"login"`
-				} `json:"user"`
-				Login     string    `json:"login"`
-				StarredAt time.Time `json:"starred_at"`
-			}
-			if json.Unmarshal(response.Body, &users) == nil {
-				for _, entry := range users {
-					login := entry.User.Login
-					if login == "" {
-						login = entry.Login
-					}
-					if login == "" || entry.StarredAt.IsZero() {
-						continue
-					}
-					star.Recent = append(star.Recent, StarEvent{Login: login, StarredAt: entry.StarredAt})
-				}
-				sort.SliceStable(star.Recent, func(i, j int) bool {
-					return star.Recent[i].StarredAt.After(star.Recent[j].StarredAt)
-				})
-				seen := make(map[string]bool, len(star.Recent))
-				deduped := star.Recent[:0]
-				for _, event := range star.Recent {
-					if seen[event.Login] {
-						continue
-					}
-					seen[event.Login] = true
-					deduped = append(deduped, event)
-				}
-				star.Recent = deduped
-			}
-		}
-		stars = append(stars, star)
+		cursor = payload.Data.Viewer.Repositories.PageInfo.EndCursor
 	}
 	return stars, nil
+}
+
+func decodeStars(body []byte) (starsPayload, error) {
+	var payload starsPayload
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return starsPayload{}, Failure{Kind: KindDecode}
+	}
+	if len(payload.Errors) > 0 {
+		return starsPayload{}, Failure{Kind: KindOther}
+	}
+	return payload, nil
 }

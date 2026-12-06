@@ -199,14 +199,6 @@ func ProfileURL(login string) string {
 	return "https://github.com/" + login
 }
 
-// RepoPageURL returns the strict github.com page for a repository.
-func RepoPageURL(fullName string) string {
-	if !validRepoName(fullName) {
-		return ""
-	}
-	return "https://github.com/" + fullName
-}
-
 func validRepoName(name string) bool {
 	owner, repo, found := strings.Cut(name, "/")
 	return found && safeSegment(owner) && safeSegment(repo)

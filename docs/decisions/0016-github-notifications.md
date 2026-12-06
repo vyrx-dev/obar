@@ -2,7 +2,7 @@
 
 Date: 2026-12-05. Status: implemented on `feature/github-notifications`, merged
 with `main` at `481b17b`, PR #74 pending, no merge. Visuals:
-`/tmp/opencode/github-tabs-v5.png` and `/tmp/opencode/github-live-card-v5.png`.
+`/tmp/opencode/github-activity-v6.png` and `/tmp/opencode/github-live-card-v6.png`.
 
 ## Decision
 
@@ -47,18 +47,20 @@ per-thread mark-read, PATCH, DELETE, subscription, follow or star call.
   empties Notifications, clears Activity, resets the follower/star baseline to
   the current state, zeroes the bar and leaves both tabs empty until genuinely
   new events arrive.
-- Activity: at most three recent GraphQL followers and three recent REST stars
-  sorted by `starred_at`; one 60 px row each with a 28 px circular initial, a
-  12 px person-plus/star glyph, `@login` 13/600, action text 11/400 and, for
-  stars, relative time; click opens the profile/repo. The follower total is a
-  quiet footer line. GraphQL follower order matches the web recent list; REST
-  has no follow timestamp, so follower rows have no time. Empty states are
-  `no notifications` and `no recent activity`.
+- Activity: one list of up to three recent GraphQL followers first (no time),
+  then the newest six GraphQL stars across all owned non-fork repos by
+  `starredAt` desc (with time). One 60 px row each with a 28 px circular
+  initial, a 12 px person-plus/star glyph, `@login` 13/600 and action text
+  11/400. Star rows and new-star toasts open the actor profile; notification
+  rows keep the repo/subject URL. The follower total is a quiet footer line.
+  GraphQL follower order matches the web recent list and REST has no follow
+  timestamp, so follower rows have no time. Empty states are `no notifications`
+  and `no recent activity`.
 - New activity: the first profile read is a silent baseline; later unseen
   followers/stars post one in-shell `GitHub` toast each (title
   `New follower`/`New star`, body `@login`/`@login starred repo`, default opens
-  the profile/repo, deduped, burst capped, no timer, no toast while
-  `-github=false`).
+  the actor profile, `ExpireTimeout: -1` so it auto-dismisses, deduped, burst
+  capped, no timer, no toast while `-github=false`).
 - A failing section adds one critical row and keeps cached rows; a rate-limit
   reset adds one `rate limited, resets in …` row.
 - No new `layout.json` key; the layout editor's existing `github` slot draws.

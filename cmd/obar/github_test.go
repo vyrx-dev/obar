@@ -184,7 +184,7 @@ func TestGitHubMarkReadRowOnlyOnNotifications(t *testing.T) {
 	_, items := githubMenuItems(view)
 	found := false
 	for _, item := range items {
-		if item.DetailCritical && item.Label == "notifications scope missing" {
+		if item.DetailCritical && item.Label == "github access denied" {
 			found = true
 		}
 	}
@@ -195,7 +195,7 @@ func TestGitHubMarkReadRowOnlyOnNotifications(t *testing.T) {
 	view.tab = githubTabActivity
 	_, items = githubMenuItems(view)
 	for _, item := range items {
-		if item.DetailCritical && item.Label == "notifications scope missing" {
+		if item.DetailCritical && item.Label == "github access denied" {
 			t.Fatal("Activity tab showed the notification write error")
 		}
 	}
@@ -263,7 +263,7 @@ func TestGitHubFailureClasses(t *testing.T) {
 		label string
 	}{
 		{github.KindAuth, "not signed in"},
-		{github.KindScope, "notifications scope missing"},
+		{github.KindScope, "github access denied"},
 		{github.KindRateLimit, "rate limit reached"},
 		{github.KindTimeout, "request timed out"},
 		{github.KindUnavailable, "gh unavailable"},
@@ -544,7 +544,7 @@ func TestGitHubActivityBaselineAndNewEvents(t *testing.T) {
 		t.Fatalf("follower order = %+v", card.activity)
 	}
 	if card.activity[2].Login != "dave" || card.activity[2].Repo != "vyrx-dev/obar" ||
-		card.activity[2].URL != "https://github.com/vyrx-dev/obar" {
+		card.activity[2].URL != "https://github.com/dave" {
 		t.Fatalf("activity = %+v", card.activity)
 	}
 	for _, login := range []string{"alice", "bob"} {
@@ -586,9 +586,9 @@ func TestGitHubToastContent(t *testing.T) {
 	if title != "New follower" || body != "@alice" || page != "https://github.com/alice" {
 		t.Fatalf("follower toast = %q/%q/%q", title, body, page)
 	}
-	star := githubActivity{Kind: githubActivityStar, Login: "dave", Repo: "vyrx-dev/obar", URL: "https://github.com/vyrx-dev/obar"}
+	star := githubActivity{Kind: githubActivityStar, Login: "dave", Repo: "vyrx-dev/obar", URL: "https://github.com/dave"}
 	title, body, page = githubToastContent(star)
-	if title != "New star" || body != "@dave starred vyrx-dev/obar" || page != "https://github.com/vyrx-dev/obar" {
+	if title != "New star" || body != "@dave starred vyrx-dev/obar" || page != "https://github.com/dave" {
 		t.Fatalf("star toast = %q/%q/%q", title, body, page)
 	}
 	if initial := githubInitial("dave"); initial != "D" {
@@ -635,7 +635,7 @@ func TestGitHubMarkReadShowsTheEmptyState(t *testing.T) {
 	}
 }
 
-func TestGitHubActivityFeedKeepsThreeRecentEach(t *testing.T) {
+func TestGitHubActivityFeedKeepsThreeFollowersAndNewestStars(t *testing.T) {
 	card := githubCard{}
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	stars := []github.Star{{Repo: "vyrx-dev/obar", Recent: []github.StarEvent{
@@ -645,11 +645,11 @@ func TestGitHubActivityFeedKeepsThreeRecentEach(t *testing.T) {
 		{Login: "s4", StarredAt: now.Add(-4 * time.Hour)},
 	}}}
 	applyGitHubActivity(&card, github.Followers{Total: 5, Logins: []string{"f1", "f2", "f3", "f4", "f5"}}, stars, now)
-	if len(card.activity) != 6 {
-		t.Fatalf("feed = %d rows, want 3 followers + 3 stars", len(card.activity))
+	if len(card.activity) != 7 {
+		t.Fatalf("feed = %d rows, want 3 followers + 4 stars", len(card.activity))
 	}
 	if card.activity[0].Login != "f1" || card.activity[2].Login != "f3" ||
-		card.activity[3].Login != "s1" || card.activity[5].Login != "s3" {
+		card.activity[3].Login != "s1" || card.activity[6].Login != "s4" {
 		t.Fatalf("feed order = %+v", card.activity)
 	}
 }
@@ -679,5 +679,63 @@ func TestGitHubClearAllResetsTheActivityBaseline(t *testing.T) {
 	}
 	if len(card.activity) != 1 || card.activity[0].Login != "carol" {
 		t.Fatalf("feed after clear = %+v", card.activity)
+	}
+}
+
+func TestGitHubActivityDropsOldPageOneStar(t *testing.T) {
+	now := time.Date(2026, 12, 6, 7, 0, 0, 0, time.UTC)
+	card := githubCard{}
+	stars := []github.Star{
+		{Repo: "vyrx-dev/tarang", Total: 53, Recent: []github.StarEvent{
+			{Login: "MJPCLAVE-DEV", StarredAt: now.Add(-4 * time.Hour)},
+			{Login: "THATMOZZIE", StarredAt: now.Add(-8 * time.Hour)},
+			{Login: "Priveetee", StarredAt: now.Add(-10 * time.Hour)},
+			{Login: "jeremylowery", StarredAt: now.Add(-12 * time.Hour)},
+			{Login: "Atnatewoss", StarredAt: now.Add(-13 * time.Hour)},
+			{Login: "Xeloera", StarredAt: now.Add(-14 * time.Hour)},
+			{Login: "Wilnux", StarredAt: time.Date(2025, 4, 14, 10, 0, 0, 0, time.UTC)},
+		}},
+		{Repo: "vyrx-dev/Wallpapers", Total: 12, Recent: []github.StarEvent{
+			{Login: "VrajVyas47", StarredAt: now.Add(-11 * time.Hour)},
+		}},
+	}
+	applyGitHubActivity(&card, github.Followers{Total: 160, Logins: []string{"Atnatewoss", "devilcheng", "k3rn3lbr3ach3r"}}, stars, now)
+	if len(card.activity) != 9 {
+		t.Fatalf("feed = %d rows, want 3 followers + six stars", len(card.activity))
+	}
+	for _, event := range card.activity {
+		if event.Login == "Wilnux" {
+			t.Fatalf("old REST page-1 star leaked into the feed: %+v", card.activity)
+		}
+		if event.Kind == githubActivityStar && event.URL != "https://github.com/"+event.Login {
+			t.Fatalf("star URL = %q, want the actor profile", event.URL)
+		}
+	}
+}
+
+func TestGitHubToastUsesActorProfileAndExpires(t *testing.T) {
+	event := githubActivity{Kind: githubActivityStar, Login: "jeremylowery",
+		Repo: "vyrx-dev/tarang", URL: "https://github.com/jeremylowery"}
+	content, ok := githubToastNotification(event)
+	if !ok || content.ExpireTimeout != -1 || content.Summary != "New star" ||
+		content.Body[0] != "@jeremylowery starred vyrx-dev/tarang" {
+		t.Fatalf("toast = %+v/%v", content, ok)
+	}
+	if content.Actions[0].Key != "default" || event.URL != "https://github.com/jeremylowery" {
+		t.Fatalf("toast action/page = %+v/%q", content.Actions, event.URL)
+	}
+}
+
+func TestGitHubActivityRowsHaveNoSectionHeadings(t *testing.T) {
+	view := githubTestView()
+	view.tab = githubTabActivity
+	_, items := githubMenuItems(view)
+	for _, item := range items {
+		if item.Section {
+			t.Fatalf("activity tab has a section heading: %+v", item)
+		}
+	}
+	if githubItemByID(t, items, "github:activity:star:vyrx-dev/tarang:dave").AvatarGlyph != theme.GitHubStarGlyph {
+		t.Fatal("star row lost its glyph")
 	}
 }
