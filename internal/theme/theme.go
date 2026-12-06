@@ -100,6 +100,11 @@ const (
 	// so it keeps the volume card's width and cap.
 	AIMenuWidth     int32 = 460
 	AIMenuMaxHeight int32 = 640
+	// The Nix card is a compact, read-only status panel: 280 px keeps the
+	// release/rev hero, generation metadata and up to four flake-input rows on
+	// their own lines without a second column.
+	NixMenuWidth     int32 = 280
+	NixMenuMaxHeight int32 = 420
 	// The GitHub card is a three-section list in the same right-chain slot, so
 	// it keeps the Wi-Fi/Bluetooth width. 396 px fits the 38 px tab header, a
 	// 6 px top spacer, five 68 px notification cards and the 10 px bar inset
