@@ -197,3 +197,179 @@ func TestRowBackgroundIsClippedToTheRoundedCard(t *testing.T) {
 		t.Fatalf("boundary pixel was painted as a hard square (alpha %d)", got)
 	}
 }
+
+// maxAlpha returns the largest alpha anywhere on the canvas.
+func maxAlpha(canvas *Canvas) byte {
+	largest := byte(0)
+	for offset := 3; offset < len(canvas.Pix); offset += 4 {
+		if canvas.Pix[offset] > largest {
+			largest = canvas.Pix[offset]
+		}
+	}
+	return largest
+}
+
+// TestFillRoundRectTranslucentNeverDoubleBlends pins the corner band: the solid
+// middle, the left sample band and the right sample band must not share a pixel,
+// or a 0.85 capsule would stack its own alpha at the curved rows.
+func TestFillRoundRectTranslucentNeverDoubleBlends(t *testing.T) {
+	width, height := int32(240), int32(48)
+	canvas := &Canvas{Pix: make([]byte, width*height*4), W: width, H: height, Stride: width * 4}
+	const alpha = 217
+	canvas.FillRoundRect(0, 0, width, height, 6, color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: alpha})
+	if got := maxAlpha(canvas); got > alpha {
+		t.Fatalf("max alpha = %d, want at most the source alpha %d", got, alpha)
+	}
+}
+
+// TestFillCapsuleTranslucentNeverDoubleBlends pins the ends: the stadium is one
+// rounded rectangle now, so the middle rect and the two circles cannot stack.
+func TestFillCapsuleTranslucentNeverDoubleBlends(t *testing.T) {
+	canvas := &Canvas{Pix: make([]byte, 40*20*4), W: 40, H: 20, Stride: 160}
+	const alpha = 217
+	canvas.FillCapsule(0, 0, 36, 20, color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: alpha})
+	if got := maxAlpha(canvas); got > alpha {
+		t.Fatalf("max alpha = %d, want at most the source alpha %d", got, alpha)
+	}
+	if got := canvas.Pix[10*canvas.Stride+18*4+3]; got != alpha {
+		t.Fatalf("capsule centre alpha = %d, want %d", got, alpha)
+	}
+}
+
+// TestFillRectTranslucentKeepsTheCarry pins the combined-divide blend: 0.4 of
+// #d0d0d0 over #121212 is #5e5e5e, not the #5d5d5d a split floor produces.
+func TestFillRectTranslucentKeepsTheCarry(t *testing.T) {
+	canvas := &Canvas{Pix: make([]byte, 4), W: 1, H: 1, Stride: 4}
+	canvas.Fill(color.RGBA{R: 0x12, G: 0x12, B: 0x12, A: 0xff})
+	canvas.FillRect(0, 0, 1, 1, color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0x66})
+	got := color.RGBA{R: canvas.Pix[2], G: canvas.Pix[1], B: canvas.Pix[0], A: canvas.Pix[3]}
+	want := color.RGBA{R: 0x5e, G: 0x5e, B: 0x5e, A: 0xff}
+	if got != want {
+		t.Fatalf("translucent rect = %v, want %v", got, want)
+	}
+}
+
+func TestStrokeRoundRectCornersKeepsTheOutsideAndTheInteriorEmpty(t *testing.T) {
+	canvas := &Canvas{Pix: make([]byte, 100*100*4), W: 100, H: 100, Stride: 400}
+	stroke := color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	canvas.StrokeRoundRectCorners(10, 10, 80, 80, 18, 18, 18, 18, 2, stroke)
+	alphaAt := func(x, y int32) byte { return canvas.Pix[y*canvas.Stride+x*4+3] }
+
+	for _, corner := range [][2]int32{{0, 0}, {99, 0}, {0, 99}, {99, 99}, {10, 10}, {89, 10}} {
+		if got := alphaAt(corner[0], corner[1]); got != 0 {
+			t.Errorf("outside (%d, %d) alpha = %d, want 0", corner[0], corner[1], got)
+		}
+	}
+	// The interior of the ring stays clear: the hole's first pixel is at 12,12.
+	for _, point := range [][2]int32{{50, 50}, {20, 20}, {12, 50}, {50, 12}} {
+		if got := alphaAt(point[0], point[1]); got != 0 {
+			t.Errorf("interior (%d, %d) alpha = %d, want 0", point[0], point[1], got)
+		}
+	}
+}
+
+func TestStrokeRoundRectCornersHasExactStrokeWidthOnStraightEdges(t *testing.T) {
+	canvas := &Canvas{Pix: make([]byte, 100*100*4), W: 100, H: 100, Stride: 400}
+	stroke := color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	canvas.StrokeRoundRectCorners(10, 10, 80, 80, 18, 18, 18, 18, 3, stroke)
+	alphaAt := func(x, y int32) byte { return canvas.Pix[y*canvas.Stride+x*4+3] }
+
+	for _, y := range []int32{10, 11, 12} {
+		if got := alphaAt(50, y); got != 0xff {
+			t.Errorf("top stroke row %d alpha = %d, want 255", y, got)
+		}
+	}
+	if got := alphaAt(50, 13); got != 0 {
+		t.Errorf("first row past the top stroke alpha = %d, want 0", got)
+	}
+	for _, x := range []int32{10, 11, 12} {
+		if got := alphaAt(x, 50); got != 0xff {
+			t.Errorf("left stroke column %d alpha = %d, want 255", x, got)
+		}
+	}
+	if got := alphaAt(13, 50); got != 0 {
+		t.Errorf("first column past the left stroke alpha = %d, want 0", got)
+	}
+	for _, y := range []int32{87, 88, 89} {
+		if got := alphaAt(50, y); got != 0xff {
+			t.Errorf("bottom stroke row %d alpha = %d, want 255", y, got)
+		}
+	}
+	if got := alphaAt(86, 50); got != 0 {
+		t.Errorf("first row past the bottom stroke alpha = %d, want 0", got)
+	}
+	for _, x := range []int32{87, 88, 89} {
+		if got := alphaAt(x, 50); got != 0xff {
+			t.Errorf("right stroke column %d alpha = %d, want 255", x, got)
+		}
+	}
+}
+
+func TestStrokeRoundRectCornersAntialiasesTheCorners(t *testing.T) {
+	canvas := &Canvas{Pix: make([]byte, 100*100*4), W: 100, H: 100, Stride: 400}
+	stroke := color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	canvas.StrokeRoundRectCorners(10, 10, 80, 80, 18, 18, 18, 18, 2, stroke)
+
+	partial := 0
+	for y := int32(10); y < 30; y++ {
+		for x := int32(10); x < 30; x++ {
+			alpha := canvas.Pix[y*canvas.Stride+x*4+3]
+			if alpha > 0 && alpha < 0xff {
+				partial++
+			}
+		}
+	}
+	if partial < 4 {
+		t.Fatalf("anti-aliased corner pixels = %d, want a smooth curve", partial)
+	}
+}
+
+func TestStrokeRoundRectCornersRespectsTheClip(t *testing.T) {
+	canvas := &Canvas{Pix: make([]byte, 100*100*4), W: 100, H: 100, Stride: 400}
+	canvas.SetClip(10, 10, 40, 40)
+	stroke := color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
+	canvas.StrokeRoundRectCorners(10, 10, 80, 80, 18, 18, 18, 18, 2, stroke)
+	alphaAt := func(x, y int32) byte { return canvas.Pix[y*canvas.Stride+x*4+3] }
+
+	if got := alphaAt(60, 10); got != 0 {
+		t.Errorf("right of the clip alpha = %d, want 0", got)
+	}
+	if got := alphaAt(10, 50); got != 0 {
+		t.Errorf("below the clip alpha = %d, want 0", got)
+	}
+	if got := alphaAt(10, 10); got != 0 {
+		t.Errorf("clip corner outside the curve alpha = %d, want 0", got)
+	}
+	if got := alphaAt(49, 10); got != 0xff {
+		t.Errorf("clipped top stroke alpha = %d, want 255", got)
+	}
+}
+
+// TestStrokeRoundRectCornersTranslucentNeverDoubleBlends runs the degenerate
+// ratios too (a stroke thicker than the radius), where the edge bands would
+// otherwise overlap a corner band.
+func TestStrokeRoundRectCornersTranslucentNeverDoubleBlends(t *testing.T) {
+	shapes := []struct {
+		name                                                     string
+		w, h, topLeft, topRight, bottomRight, bottomLeft, stroke int32
+	}{
+		{"card", 100, 100, 18, 18, 18, 18, 2},
+		{"hairline rounded corner", 80, 48, 8, 8, 8, 8, 1},
+		{"stroke wider than the radius", 60, 60, 2, 2, 2, 2, 5},
+		{"square corners, wide stroke", 60, 40, 0, 0, 0, 0, 6},
+		{"mixed corners", 80, 50, 0, 0, 10, 10, 3},
+		{"full round", 40, 40, 20, 20, 20, 20, 4},
+	}
+	const alpha = 217
+	for _, shape := range shapes {
+		t.Run(shape.name, func(t *testing.T) {
+			canvas := &Canvas{Pix: make([]byte, 120*120*4), W: 120, H: 120, Stride: 480}
+			canvas.StrokeRoundRectCorners(6, 6, shape.w, shape.h,
+				shape.topLeft, shape.topRight, shape.bottomRight, shape.bottomLeft,
+				shape.stroke, color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: alpha})
+			if got := maxAlpha(canvas); got > alpha {
+				t.Fatalf("max alpha = %d, want at most the source alpha %d", got, alpha)
+			}
+		})
+	}
+}
