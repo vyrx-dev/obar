@@ -721,3 +721,133 @@ func TestMissingModulesKeyUsesDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestBarStateRoundTrip(t *testing.T) {
+	configDir(t)
+	if err := SaveMediaPlayer("mpd"); err != nil {
+		t.Fatalf("SaveMediaPlayer() = %v", err)
+	}
+	if err := SaveTextModules([]string{"cpu"}); err != nil {
+		t.Fatalf("SaveTextModules() = %v", err)
+	}
+	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true); err != nil {
+		t.Fatalf("SaveBarState() = %v", err)
+	}
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.BarPosition != BarPositionTop || values.TrayMode != TrayModeDrawer {
+		t.Fatalf("bar state = %q/%q, want top/drawer", values.BarPosition, values.TrayMode)
+	}
+	if values.SurfaceOpacity != SurfaceOpacityDimmed || !values.MediaCompact {
+		t.Fatalf("appearance = %q/%v, want dim/compact", values.SurfaceOpacity, values.MediaCompact)
+	}
+	if values.MediaPlayer != "mpd" {
+		t.Fatalf("MediaPlayer = %q, want mpd preserved", values.MediaPlayer)
+	}
+	if len(values.TextModules) != 1 || values.TextModules[0] != "cpu" {
+		t.Fatalf("TextModules = %v, want [cpu] preserved", values.TextModules)
+	}
+
+	if err := SaveViewState(BarPositionBottom, TrayModeNormal, SurfaceOpacityOpaque, false); err != nil {
+		t.Fatalf("SaveBarState() = %v", err)
+	}
+	values, err = Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.BarPosition != BarPositionBottom || values.TrayMode != TrayModeNormal {
+		t.Fatalf("bar state = %q/%q, want bottom/normal", values.BarPosition, values.TrayMode)
+	}
+	if values.SurfaceOpacity != SurfaceOpacityOpaque || values.MediaCompact {
+		t.Fatalf("appearance = %q/%v, want opaque/full", values.SurfaceOpacity, values.MediaCompact)
+	}
+}
+
+func TestLoadViewStateDefaultsForAbsentOrInvalidValues(t *testing.T) {
+	for name, contents := range map[string]string{
+		"absent":  `{"version": 1, "settings": {}}`,
+		"invalid": `{"version": 1, "settings": {"barPosition": "middle", "trayMode": "wide", "surfaceOpacity": "hazy", "mediaCompact": "yes"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeLayout(t, contents)
+			values, err := Load()
+			if err != nil {
+				t.Fatalf("Load() = %v", err)
+			}
+			if values.BarPosition != "" || values.TrayMode != "" {
+				t.Fatalf("bar state = %q/%q, want empty defaults", values.BarPosition, values.TrayMode)
+			}
+			if values.SurfaceOpacity != "" || values.MediaCompact {
+				t.Fatalf("appearance = %q/%v, want empty/full defaults", values.SurfaceOpacity, values.MediaCompact)
+			}
+		})
+	}
+}
+
+func TestSaveViewStatePreservesSettingsAndUnknownKeys(t *testing.T) {
+	path := writeLayout(t, `{
+  "version": 1,
+  "settings": {"mediaPlayer": "brave", "textModules": ["wifi"], "aiProvider": "opencode-go", "future": [1]},
+  "modules": [{"id": "clock", "enabled": true, "section": "right", "order": 0}],
+  "futureKey": {"kept": true}
+}`)
+	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true); err != nil {
+		t.Fatalf("SaveBarState() = %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read layout: %v", err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatalf("layout json: %v", err)
+	}
+	settings, _ := document["settings"].(map[string]any)
+	if settings["mediaPlayer"] != "brave" || settings["aiProvider"] != "opencode-go" {
+		t.Fatalf("settings = %#v", settings)
+	}
+	if list, _ := settings["textModules"].([]any); len(list) != 1 || list[0] != "wifi" {
+		t.Fatalf("settings.textModules = %#v", settings["textModules"])
+	}
+	if settings["barPosition"] != BarPositionTop || settings["trayMode"] != TrayModeDrawer {
+		t.Fatalf("bar state = %#v", settings)
+	}
+	if settings["surfaceOpacity"] != SurfaceOpacityDimmed || settings["mediaCompact"] != true {
+		t.Fatalf("appearance = %#v", settings)
+	}
+	if modules, _ := document["modules"].([]any); len(modules) != 1 {
+		t.Fatalf("modules = %#v, want the original list", document["modules"])
+	}
+	if future, _ := document["futureKey"].(map[string]any); future["kept"] != true {
+		t.Fatalf("futureKey = %#v, want it preserved", document["futureKey"])
+	}
+}
+
+func TestSaveViewStateRejectsAMalformedFile(t *testing.T) {
+	path := writeLayout(t, `{ not json`)
+	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true); err == nil {
+		t.Fatal("SaveBarState() accepted a malformed file")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read layout: %v", err)
+	}
+	if string(data) != "{ not json" {
+		t.Fatalf("malformed file was modified: %q", data)
+	}
+}
+
+func TestSaveViewStateRejectsInvalidValues(t *testing.T) {
+	configDir(t)
+	if err := SaveViewState("middle", TrayModeNormal, SurfaceOpacityOpaque, false); err == nil {
+		t.Fatal("SaveViewState accepted an invalid position")
+	}
+	if err := SaveViewState(BarPositionTop, "wide", SurfaceOpacityOpaque, false); err == nil {
+		t.Fatal("SaveViewState accepted an invalid tray mode")
+	}
+	if err := SaveViewState(BarPositionTop, TrayModeNormal, "hazy", false); err == nil {
+		t.Fatal("SaveViewState accepted an invalid surface opacity")
+	}
+}

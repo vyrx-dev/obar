@@ -40,6 +40,16 @@ unscheduled (no `gcalcli`).
 
 ## Next (2026-11-30)
 
+- [x] Persist every bar view choice: `settings.barPosition`, `settings.trayMode`,
+  `settings.surfaceOpacity` and `settings.mediaCompact` in the existing
+  `layout.json`, applied before the first frame and written once per settled
+  change through the shared sequence-guarded temp+rename writer. `-position`
+  still wins for the session and is not written back; `obar --bar hide|show`
+  stays session-only so a hidden bar cannot greet the owner at login. Implemented
+  on `feature/persist-bar-state` from `481b17b` (2026-12-05, PR pending, no
+  merge); module layout, `settings.textModules` and `settings.mediaPlayer` are
+  preserved and covered by the tests.
+
 - [x] Card and bar CLI: `obar --menu <name>` opens any card on the focused
   output (wifi, bluetooth, volume/audio, media, calendar/clock, ai,
   battery/power, layout, wallpaper; bare/list/help prints the sorted list), and

@@ -667,11 +667,52 @@ func TestAIUsageMetricLabels(t *testing.T) {
 		{aiusage.Metric{WindowSecs: aiInt64(604800)}, "Weekly (7d)"},
 		{aiusage.Metric{WindowSecs: aiInt64(2592000)}, "Monthly"},
 		{aiusage.Metric{Label: "credits"}, "Credits"},
+		{aiusage.Metric{Label: "session", WindowSecs: aiInt64(18000)}, "Rolling (5h)"},
+		{aiusage.Metric{Label: "weekly", WindowSecs: aiInt64(604800)}, "Weekly (7d)"},
+		{aiusage.Metric{Label: "Rolling (5h)", WindowSecs: aiInt64(18000)}, "Rolling (5h)"},
+		{aiusage.Metric{Label: " rolling (5H) ", WindowSecs: aiInt64(18000)}, "Rolling (5h)"},
+		{aiusage.Metric{Label: "Monthly", WindowSecs: aiInt64(2592000)}, "Monthly"},
+		{aiusage.Metric{Label: "gemini", WindowSecs: aiInt64(18000)}, "Gemini · Rolling (5h)"},
 	}
 	for _, tc := range cases {
 		if got := aiMetricLabel(tc.metric); got != tc.want {
 			t.Fatalf("label = %q, want %q", got, tc.want)
 		}
+	}
+}
+
+func TestAIUsagePoolLabelsStayDistinct(t *testing.T) {
+	// Antigravity reports its pools as metric labels with the same two windows,
+	// so both windows of both pools must stay readable as distinct rows.
+	report := aiusage.Report{Entries: []aiusage.Entry{{
+		ID: "antigravity", DisplayName: "Antigravity", Status: "ready",
+		Metrics: []aiusage.Metric{
+			{Label: "Gemini", Percent: 12, WindowSecs: aiInt64(18000)},
+			{Label: "Gemini", Percent: 45, WindowSecs: aiInt64(604800)},
+			{Label: "Claude & GPT OSS", Percent: 4, WindowSecs: aiInt64(18000)},
+			{Label: "Claude & GPT OSS", Percent: 65, WindowSecs: aiInt64(604800)},
+		},
+	}}}
+	_, items := aiMenuItems(aiTestView(t, report))
+	want := []string{
+		"Gemini · Rolling (5h)",
+		"Gemini · Weekly (7d)",
+		"Claude & GPT OSS · Rolling (5h)",
+		"Claude & GPT OSS · Weekly (7d)",
+	}
+	seen := make(map[string]bool, len(want))
+	for index, label := range want {
+		row := aiRow(t, items, fmt.Sprintf("ai:account:0:metric:%d", index))
+		if row.Label != label {
+			t.Fatalf("metric %d label = %q, want %q", index, row.Label, label)
+		}
+		if seen[row.Label] {
+			t.Fatalf("metric %d repeats the label %q", index, row.Label)
+		}
+		seen[row.Label] = true
+	}
+	if len(seen) != 4 {
+		t.Fatalf("distinct labels = %d, want 4", len(seen))
 	}
 }
 

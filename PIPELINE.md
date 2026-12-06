@@ -37,6 +37,15 @@ Order:
    section. No keybind is set; the owner's `Mod+Shift+Space` ->
    `obar --bar toggle` bind is a follow-up. No new timer, config key or
    dependency.
+0c. Separate unnumbered change on `feature/persist-bar-state` from `481b17b`,
+   PR pending: persist the bar edge (`settings.barPosition`), tray mode
+   (`settings.trayMode`), surface opacity (`settings.surfaceOpacity`) and media
+   label form (`settings.mediaCompact`) in the existing `layout.json`; apply all
+   four at startup and write once per settled change through the shared
+   sequence-guarded temp+rename writer. An explicit `-position` wins for the
+   session and is not written back. `obar --bar hide|show` stays session-only.
+   Module placement, `settings.textModules` and `settings.mediaPlayer` are
+   preserved. No new timer, dependency or config file.
 1. Merge PR #57 (10.12 OSD) after the owner's live check. Done 2026-11-30.
 2. Global opacity: implemented on `phase-10.14-opacity` (2026-11-30, decision
    0014), no merge yet. Double click on empty bar background toggles 1.0 <-> 0.85

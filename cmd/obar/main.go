@@ -46,7 +46,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
-const version = "0.5.2"
+const version = "0.5.5"
 
 // flakeLock is the file the owner's last-updated-nix script reads.
 const flakeLock = "/etc/nixos/flake.lock"
@@ -366,16 +366,42 @@ func main() {
 	if *margin < 0 {
 		log.Fatalf("obar: -margin must not be negative, got %d", *margin)
 	}
-	barPosition := theme.BarBottom
+	positionFlagged := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "position" {
+			positionFlagged = true
+		}
+	})
+	flagPosition := theme.BarBottom
 	switch *position {
 	case "bottom":
 	case "top":
-		barPosition = theme.BarTop
+		flagPosition = theme.BarTop
 	default:
 		log.Fatalf("obar: -position must be top or bottom, got %q", *position)
 	}
+	// The persisted view is read before the first frame. An explicit -position
+	// still wins for this session and is not written back; a later settled
+	// drag, tray, opacity or media press writes the new choice.
+	loadedSettings, settingsErr := settings.Load()
+	if settingsErr != nil {
+		log.Printf("obar: settings: %v", settingsErr)
+	}
+	barState, effectivePosition := initialBarState(loadedSettings, positionFlagged, flagPosition)
+	trayDrawer = barState.Drawer
+	mediaCompact = barState.Compact
+	if barState.Opacity == settings.SurfaceOpacityDimmed {
+		theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
+	} else {
+		theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
+	}
+	barStateSaves := newBarStateSaveSequencer(func(state barStateValue) error {
+		return settings.SaveViewState(state.positionName(), state.trayModeName(), state.surfaceOpacityName(), state.Compact)
+	}, func(err error) {
+		log.Printf("obar: bar state setting: %v", err)
+	})
 	barPlacement := theme.BarPlacement{
-		Position: barPosition,
+		Position: effectivePosition,
 		Height:   theme.BarHeight,
 		Margin:   int32(*margin),
 	}
@@ -465,14 +491,12 @@ func main() {
 	})
 	layoutModules := settings.DefaultModules()
 	barLayout := bar.LayoutFromModules(layoutModules)
-	if values, err := settings.Load(); err != nil {
-		log.Printf("obar: settings: %v", err)
-	} else {
-		if values.MediaPlayer != "" {
-			mediaClient.Select(values.MediaPlayer)
+	if settingsErr == nil {
+		if loadedSettings.MediaPlayer != "" {
+			mediaClient.Select(loadedSettings.MediaPlayer)
 		}
-		textState = newTextModuleState(values.TextModules)
-		layoutModules = values.Modules
+		textState = newTextModuleState(loadedSettings.TextModules)
+		layoutModules = loadedSettings.Modules
 		barLayout = bar.LayoutFromModules(layoutModules)
 	}
 	trayClient := tray.New(*trayShowPassive)
@@ -3638,7 +3662,8 @@ func main() {
 					switch trayPressActionFor(event.button, target, ok) {
 					case trayPressToggleMode:
 						closeMenus()
-						toggleTrayMode()
+						drawer := toggleTrayMode()
+						settleTrayMode(&barState, drawer, barStateSaves)
 						applyTrayMode()
 					case trayPressActivate:
 						closeMenus()
@@ -3720,7 +3745,9 @@ func main() {
 						for _, b := range bars {
 							targets = append(targets, b)
 						}
-						applyMediaCompactMode(targets, toggleMediaCompact())
+						compact := toggleMediaCompact()
+						applyMediaCompactMode(targets, compact)
+						settleMediaCompact(&barState, compact, barStateSaves)
 					}
 				case targetClock:
 					if event.button == wl.BtnLeft {
@@ -3789,12 +3816,18 @@ func main() {
 					// with the previous one; the second release toggles.
 					if event.button == wl.BtnLeft &&
 						doubleClick.Click(event.bar, event.x, event.y, time.Now()) {
+						opacity := settings.SurfaceOpacityOpaque
+						if theme.SurfaceOpacity.Load() == uint32(theme.SurfaceOpacityOpaque) {
+							opacity = settings.SurfaceOpacityDimmed
+						}
 						repaintAllSurfaces()
+						settleSurfaceOpacity(&barState, opacity, barStateSaves)
 					}
 					continue
 				}
 				if changed {
 					doubleClick.Cancel()
+					settleBarEdge(&barState, edge, barStateSaves)
 					barPlacement.Position = edge
 					// The OSD follows the bar edge; a visible capsule is
 					// recreated at the new edge, a hidden one stays absent.
