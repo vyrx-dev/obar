@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"log"
+	"math"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -67,7 +68,9 @@ func runRecordingScript() {
 		log.Printf("obar: screen recording: %v", err)
 		return
 	}
-	err = exec.Command(filepath.Join(home, "Scripts", "screenrecord")).Run()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err = exec.CommandContext(ctx, filepath.Join(home, "Scripts", "screenrecord")).Run()
 	if err == nil {
 		return
 	}
@@ -80,6 +83,31 @@ func runRecordingScript() {
 	recordingScriptFailureOnce.Do(func() {
 		log.Printf("obar: screen recording: %v", err)
 	})
+}
+
+// systemDisplayState is only what the bar actually paints from the system
+// snapshot. The 2 s tick still runs every other scheduled read, but an
+// unchanged display state skips the repaint and its compositor commit.
+type systemDisplayState struct {
+	cpuPercent  int
+	cpuOK       bool
+	memTenths   int64
+	memOK       bool
+	diskPercent int
+	diskOK      bool
+	recording   bool
+}
+
+func systemDisplayFrom(s system.Snapshot) systemDisplayState {
+	return systemDisplayState{
+		cpuPercent:  s.CPUPercent,
+		cpuOK:       s.CPUOK,
+		memTenths:   int64(math.Round(s.MemoryGiB * 10)),
+		memOK:       s.MemoryOK,
+		diskPercent: s.DiskPercent,
+		diskOK:      s.DiskOK,
+		recording:   s.Recording,
+	}
 }
 
 // wifiRefreshID is the header's scan button. Network ids are access point
@@ -845,6 +873,8 @@ func main() {
 	var aiLastAttempt time.Time
 	var aiPanelOrder []string
 	var systemTicks int
+	var lastSystemDisplay systemDisplayState
+	var haveSystemDisplay bool
 
 	var githubMenu *menu.Menu
 	var githubMenuBar *bar.Bar
@@ -2313,35 +2343,35 @@ func main() {
 			}
 		}()
 	}
-	destroyBarMenu := func(b *bar.Bar) {
-		m := batteryMenus[b]
+	destroyBarMenus := func(b *bar.Bar) {
+		destroy := func(m *menu.Menu) {
+			if m != nil {
+				m.Destroy()
+			}
+		}
+
+		batteryCard := batteryMenus[b]
 		delete(batteryMenus, b)
-		if batteryMenu == m {
+		if batteryMenu == batteryCard {
 			batteryMenu, batteryMenuBar = nil, nil
 		}
 		if batteryPending == b {
 			batteryPending = nil
 			batteryRequest++
 		}
-		if m != nil {
-			m.Destroy()
-		}
-	}
-	destroyBarWiFiMenu := func(b *bar.Bar) {
-		m := wifiMenus[b]
+		destroy(batteryCard)
+
+		wifiCard := wifiMenus[b]
 		delete(wifiMenus, b)
-		if wifiMenu == m {
+		if wifiMenu == wifiCard {
 			wifiMenu, wifiMenuBar = nil, nil
 			stopWiFiSession()
 		}
-		if m != nil {
-			m.Destroy()
-		}
-	}
-	destroyBarBluetoothMenu := func(b *bar.Bar) {
-		m := bluetoothMenus[b]
+		destroy(wifiCard)
+
+		bluetoothCard := bluetoothMenus[b]
 		delete(bluetoothMenus, b)
-		if bluetoothMenu == m {
+		if bluetoothMenu == bluetoothCard {
 			bluetoothMenu, bluetoothMenuBar = nil, nil
 			bluetoothError = ""
 			cancelBluetoothPairings()
@@ -2350,14 +2380,11 @@ func main() {
 			stopBluetoothAgent()
 			stopBluetoothScan()
 		}
-		if m != nil {
-			m.Destroy()
-		}
-	}
-	destroyBarTrayMenu := func(b *bar.Bar) {
-		m := trayMenus[b]
+		destroy(bluetoothCard)
+
+		trayCard := trayMenus[b]
 		delete(trayMenus, b)
-		if trayMenu == m {
+		if trayMenu == trayCard {
 			session := trayMenuSession
 			trayMenu, trayMenuBar, trayMenuSession, trayMenuPath = nil, nil, nil, nil
 			trayMenuTarget = tray.Target{}
@@ -2366,26 +2393,20 @@ func main() {
 				session.Close()
 			}
 		}
-		if m != nil {
-			m.Destroy()
-		}
-	}
-	destroyBarVolumeMenu := func(b *bar.Bar) {
-		m := volumeMenus[b]
+		destroy(trayCard)
+
+		volumeCard := volumeMenus[b]
 		delete(volumeMenus, b)
-		if volumeMenu == m {
+		if volumeMenu == volumeCard {
 			volumeMenu, volumeMenuBar = nil, nil
 			volumePage = volumeMainPage
 			audioClient.WatchCard(false)
 		}
-		if m != nil {
-			m.Destroy()
-		}
-	}
-	destroyBarMediaMenu := func(b *bar.Bar) {
-		m := mediaMenus[b]
+		destroy(volumeCard)
+
+		mediaCard := mediaMenus[b]
 		delete(mediaMenus, b)
-		if mediaMenu == m {
+		if mediaMenu == mediaCard {
 			mediaMenu, mediaMenuBar = nil, nil
 			mediaPositionGeneration++
 			mediaPositionState = mediaPosition{}
@@ -2393,64 +2414,46 @@ func main() {
 			mediaArt, mediaArtURL = nil, ""
 			artLoader.Release()
 		}
-		if m != nil {
-			m.Destroy()
-		}
-	}
-	destroyBarCalendarMenu := func(b *bar.Bar) {
-		m := calendarMenus[b]
+		destroy(mediaCard)
+
+		calendarCard := calendarMenus[b]
 		delete(calendarMenus, b)
-		if calendarMenu == m {
+		if calendarMenu == calendarCard {
 			calendarMenu, calendarMenuBar = nil, nil
 		}
-		if m != nil {
-			m.Destroy()
-		}
-	}
-	destroyBarAIMenu := func(b *bar.Bar) {
-		m := aiMenus[b]
+		destroy(calendarCard)
+
+		aiCard := aiMenus[b]
 		delete(aiMenus, b)
-		if aiMenu == m {
+		if aiMenu == aiCard {
 			aiMenu, aiMenuBar = nil, nil
 		}
-		if m != nil {
-			m.Destroy()
-		}
-	}
-	destroyBarGitHubMenu := func(b *bar.Bar) {
-		m := githubMenus[b]
+		destroy(aiCard)
+
+		githubCard := githubMenus[b]
 		delete(githubMenus, b)
-		if githubMenu == m {
+		if githubMenu == githubCard {
 			githubMenu, githubMenuBar = nil, nil
 		}
-		if m != nil {
-			m.Destroy()
-		}
-	}
-	destroyBarNotifyMenu := func(b *bar.Bar) {
-		m := notifyHistoryMenus[b]
+		destroy(githubCard)
+
+		notifyCard := notifyHistoryMenus[b]
 		delete(notifyHistoryMenus, b)
-		if notifyHistoryMenu == m {
+		if notifyHistoryMenu == notifyCard {
 			notifyHistoryMenu = nil
 		}
-		if m != nil {
-			m.Destroy()
-		}
-	}
-	destroyBarLayoutMenu := func(b *bar.Bar) {
-		m := layoutMenus[b]
+		destroy(notifyCard)
+
+		layoutCard := layoutMenus[b]
 		delete(layoutMenus, b)
-		if layoutMenu == m {
+		if layoutMenu == layoutCard {
 			layoutMenu = nil
 		}
-		if m != nil {
-			m.Destroy()
-		}
-	}
-	destroyBarWallpaperMenu := func(b *bar.Bar) {
-		m := wallpaperMenus[b]
+		destroy(layoutCard)
+
+		wallpaperCard := wallpaperMenus[b]
 		delete(wallpaperMenus, b)
-		if wallpaperMenu == m {
+		if wallpaperMenu == wallpaperCard {
 			wallpaperMenu, wallpaperMenuBar = nil, nil
 			wallpaperPickerOpen.Store(false)
 			wallpaperGeneration++
@@ -2462,8 +2465,8 @@ func main() {
 			wallpaperFiles = nil
 			wallpaperCache.ClearMemory()
 		}
-		if m != nil {
-			m.Destroy()
+		if wallpaperCard != nil {
+			wallpaperCard.Destroy()
 			debug.FreeOSMemory()
 		}
 	}
@@ -2801,18 +2804,7 @@ func main() {
 		}
 		doubleClick.Cancel()
 		osdGroup.Remove(output)
-		destroyBarMenu(b)
-		destroyBarWiFiMenu(b)
-		destroyBarBluetoothMenu(b)
-		destroyBarTrayMenu(b)
-		destroyBarVolumeMenu(b)
-		destroyBarMediaMenu(b)
-		destroyBarCalendarMenu(b)
-		destroyBarAIMenu(b)
-		destroyBarGitHubMenu(b)
-		destroyBarNotifyMenu(b)
-		destroyBarLayoutMenu(b)
-		destroyBarWallpaperMenu(b)
+		destroyBarMenus(b)
 		if pointer != nil {
 			pointer.Forget(b.LayerSurface().Surface())
 		}
@@ -3045,7 +3037,12 @@ func main() {
 		case <-nixClient.Updates():
 			invalidateAll()
 		case <-systemClient.Updates():
-			invalidateAll()
+			currentSystemDisplay := systemDisplayFrom(systemClient.Snapshot())
+			if !haveSystemDisplay || currentSystemDisplay != lastSystemDisplay {
+				invalidateAll()
+				lastSystemDisplay = currentSystemDisplay
+				haveSystemDisplay = true
+			}
 			systemTicks++
 			if aiRefreshTick(systemTicks) {
 				requestAIUsage(false)
@@ -3840,18 +3837,7 @@ func main() {
 					notifyGroup.SetPlacement(barPlacement)
 					syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 					for _, other := range bars {
-						destroyBarMenu(other)
-						destroyBarWiFiMenu(other)
-						destroyBarBluetoothMenu(other)
-						destroyBarTrayMenu(other)
-						destroyBarVolumeMenu(other)
-						destroyBarMediaMenu(other)
-						destroyBarCalendarMenu(other)
-						destroyBarAIMenu(other)
-						destroyBarGitHubMenu(other)
-						destroyBarNotifyMenu(other)
-						destroyBarLayoutMenu(other)
-						destroyBarWallpaperMenu(other)
+						destroyBarMenus(other)
 						other.SetPlacement(barPlacement)
 					}
 				}
