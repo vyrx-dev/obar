@@ -25,10 +25,9 @@ are GETs; the only write is the explicit mark-all-read `PUT notifications`.
 | Section | Endpoint | Fields |
 |---|---|---|
 | notifications | `notifications?per_page=100` (unread) | `id`, `unread`, `reason`, `updated_at`, `subject.title`, `subject.url`, `repository.full_name`, `repository.html_url` |
-| followers total | `user` | `followers` |
+| followers total | GraphQL `viewer.followers` | `totalCount` |
 | followers | GraphQL `viewer.followers(first:100, after:$cursor)` (five pages) | `totalCount`, `nodes { login }`, `pageInfo` (web recent order, no follow time) |
-| repos | `user/repos?per_page=100&sort=pushed` | `full_name`, `stargazers_count` |
-| stargazers | GraphQL `viewer.repositories(first:100, isFork:false) { stargazers(first:10, orderBy:{field:STARRED_AT,direction:DESC}) }`, paginated | `nameWithOwner`, `stargazerCount`, `starredAt`, node `login` (merged descending) |
+| stargazers | GraphQL `viewer.repositories(first:100, after:$cursor, ownerAffiliations:OWNER, isFork:false, orderBy:{field:PUSHED_AT,direction:DESC}) { stargazers(first:10, orderBy:{field:STARRED_AT,direction:DESC}) }`, paginated | `nameWithOwner`, `stargazerCount`, `starredAt`, node `login` (merged descending) |
 | mark all read | `PUT notifications` | none (205 No Content) |
 
 Read threads stay out of the card so the global clear-all can show an honest
@@ -123,7 +122,7 @@ line; the bar keeps the last unread count.
 - Followers and stars: on Activity and every 900th shared tick (30 min); a
   failed pass waits for the next 30-minute window. The first pass is a silent
   activity baseline; later unseen followers/stars post one in-shell toast. The
-  Activity feed shows at most three recent followers and three recent stars.
+  Activity feed shows up to three recent followers and the newest six stars.
 - One notifications read and one profile read in flight; the client serializes
   all `gh` commands.
 - Timeouts: 30 s for notifications (including pages), 15 s for followers and
@@ -142,7 +141,8 @@ On 2026-12-05, `gh auth status` reported an authenticated account. A gated
 starred repos. No title, login or token was printed. The owner's bar was
 running throughout, so the new binary replaced it with `setsid` and no second
 bar was left. The live Notifications card was captured at
-`/tmp/opencode/github-live-card-v8.png` and the both-tab mockup at
-`/tmp/opencode/github-activity-v8.png`; PR #74 is still pending and the idle numbers
-are not claimed. The fake-`gh` tests cover the PUT, the tabs, the 60 px rows,
-new-activity detection and the rate-limit backoff.
+`/tmp/opencode/github-live-card-v8.png` and the attached-tab mockup at
+`/tmp/opencode/github-tabs-v8.png`; PR #74 merged as `2741211` and shipped in
+0.6.0. The shipped clear-all `PUT notifications` was verified live (unread
+`1 → 0`, no row returned). The fake-`gh` tests cover the PUT, the tabs, the
+60 px rows, new-activity detection and the rate-limit backoff.

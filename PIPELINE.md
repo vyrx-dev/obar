@@ -8,92 +8,38 @@ Start a fresh session (`/new`) per phase. The project files carry the memory, no
 
 The `@researcher`, `@architect`, `@implementer` and `@reviewer` names in older phase prompts are roles, not project-local agents. Use the harness's `explore` and `general` subagents; if none is available, do the work or the review directly and say so.
 
-## Current order (2026-11-30)
+## Current status (2026-12-06)
 
-`main` is `4958556` (the blur-region merge): 0.4.0 is tagged on `acf9fe4` with
-the layout editor (#50), then workspace click (#51), the layout inset fix (#52),
-the AI provider `</>` ink gap (`cf8c54e`), the wallpaper picker (#53),
-`obar --wall` (#54), the margin fix (#56), the wallpaper startup warm (#55), the
-OSD (PR #57), global opacity, section-based card anchoring, the tray anchor fix
-and the blur-region follow-up. The only unmerged code is the GitHub module on
-`feature/github-notifications` (2026-12-05, decision 0016). The owner removed Noctalia and
-did not restart it: never add it back as a dependency, fallback or live-check
-prerequisite, and its notification daemon is unowned.
+All planned implementation phases are complete and merged. `main` is `b2473d5`
+and the bar is version `0.6.0`; no implementation PR is open. There is no
+current phase. Only optional Phase 15 publish prep remains, and only if the
+owner asks.
 
-Order:
+The current release line is 0.5.3 (native notifications, CLI menus, global
+opacity/blur), 0.5.4 (persisted view state), 0.5.5 (AI model-pool labels) and
+0.6.0 (GitHub module). After 0.6.0, PR #78/#79 added the AI pool section
+headings and PR #80 added the official Antigravity mark; both are in `main` and
+the running bar, with no release tag after 0.6.0. The final GitHub clear-all was
+verified live against GitHub (unread `1 → 0`, no row returned).
 
-0. Separate unnumbered change on `feature/wall-commands` from 0.5.1 (`484edd5`),
-   PR pending: `obar --wall next|prev|random|set <index>` over the existing
-   socket, a remembered last path in `$XDG_CACHE_HOME/obar/wallpaper.json`, and
-   restore after the next first frame (the swaybg children die with the bar).
-   No new timer, persistence in `layout.json` or dependency; `swaybg` stays
-   optional. The niri binds are owner-side and are not edited here.
-0b. Separate unnumbered change on `feature/cli-menus` from 0.5.2 (`13e3f53`), PR
-   pending: `obar --menu <name>` opens any card on the focused output (bare,
-   `list` and `help` print the sorted names) and `obar --bar show|hide|toggle`
-   controls every output over the existing socket. Hidden bars unmap, release
-   buffers, take no input and close their cards; disabled modules still open
-   their cards; media with no player errors cleanly. `--help` gains a Commands
-   section. No keybind is set; the owner's `Mod+Shift+Space` ->
-   `obar --bar toggle` bind is a follow-up. No new timer, config key or
-   dependency.
-0c. Separate unnumbered change on `feature/persist-bar-state` from `481b17b`,
-   PR pending: persist the bar edge (`settings.barPosition`), tray mode
-   (`settings.trayMode`), surface opacity (`settings.surfaceOpacity`) and media
-   label form (`settings.mediaCompact`) in the existing `layout.json`; apply all
-   four at startup and write once per settled change through the shared
-   sequence-guarded temp+rename writer. An explicit `-position` wins for the
-   session and is not written back. `obar --bar hide|show` stays session-only.
-   Module placement, `settings.textModules` and `settings.mediaPlayer` are
-   preserved. No new timer, dependency or config file.
-1. Merge PR #57 (10.12 OSD) after the owner's live check. Done 2026-11-30.
-2. Global opacity: implemented on `phase-10.14-opacity` (2026-11-30, decision
-   0014), no merge yet. Double click on empty bar background toggles 1.0 <-> 0.85
-   for the bar, cards, picker and OSD; text/icons/borders stay opaque; one base
-   alpha with no stacked fills; one theme atomic; session-only; no timer.
-   Owner-side compositor blur rules with `xray true`/`xray 1` on all three
-   namespaces `^obar$`, `^obar-menu$` and `^obar-osd$`; never catcher or
-   drag-preview. Noctalia/Omarchy use xray false; obar uses true so only the
-   wallpaper shows and windows cannot bleed through. niri 26.04 and Hyprland
-   work; stock Sway/labwc/river have no blur and KWin has no xray, so 1.0 stays
-   the honest fallback there (SwayFX can blur).
-3. Section-based card anchoring (centre centered, left and right flush to the
-   actual monitor edge at x=0 and x=W-cardW, vertical attachment unchanged) plus
-   an always-centred layout editor panel whose drag highlight fills the full
-   panel third; remove the old popup-anchor anchoring code, comments, tests and docs.
-   Implemented on `phase-10.15-card-anchors` (2026-11-30, PR #59); the
-   empty-background right-click toggles the editor open/closed per output. The
-   card bands are unified: the 10 px band stays at the bottom in both bar
-   placements and a top bar does not mirror it (the calendar stays 263 px).
-   Follow-up fix on `fix/tray-card-anchor` (2026-11-30, PR pending, no merge):
-   the tray card is the one exception and settles at the clicked icon's right
-   edge, not its section, with the same x across nested pages and Back.
-4. 11.5 GitHub notifications: implemented on `feature/github-notifications`
-   (2026-12-05, worktree `/tmp/opencode/obar-github`, PR #74, no merge).
-   Read-only `gh api` reads plus one explicit mark-all-read PUT, bar module
-   after AI usage and before bluetooth (tenth text toggle), a 460x372 card with
-   pinned 38 px segmented Notifications/Activity control, 60 px one-event rows and toasts, manual refresh
-   and rate-limit backoff, `-github=false` and `--menu github`. Gate:
-   gofmt/vet/build/`go test ./...`/`go test -race -count=1 ./...` pass; the
-   gated live client read succeeded. The owner's bar was running, so no second
-   bar, screenshot or RSS measurement was made.
-5. Native in-shell notifications: implemented on `feature/notifications`
-   (2026-11-30, PR #66, decision 0015); one godbus daemon owns
-   `org.freedesktop.Notifications`, waits for a free name instead of fighting,
-   and draws one lazy strip per output (three visible toasts, content-measured
-   width, centred history card with per-row delete and DND commands, one deadline timer, actions/icons/urgency,
-   no inline reply). Live-checked 2026-11-30 with the screenshot
-   `/tmp/opencode/notify-redesign.png`; no merge yet. mako stays only as an interim fallback
-   (`services.mako.enable=false`, ~20-30 MB); never swaync/fnott.
-6. 15 publish prep, only if the owner asks.
+Every view choice persists through `layout.json`
+(`settings.barPosition`, `settings.trayMode`, `settings.surfaceOpacity`,
+`settings.mediaCompact`); `obar --bar hide|show` remains deliberately
+session-only. Noctalia is removed and must not be restarted: never add it back
+as a dependency, fallback or live-check prerequisite, and its notification
+daemon is unowned. Keep `swaybg` for wallpapers (0 CPU, ~9 MB/output) and one
+repo/one binary with flags (no `--remove`, no split repos; extract
+`obar-notify` only if it outgrows the bar). Owner-side blur uses `xray true` on
+`^obar$`, `^obar-menu$` and `^obar-osd$`; stock Sway/labwc/river have no blur and
+KWin has no xray, so 1.0 stays the honest fallback there.
 
-Keep `swaybg` for wallpapers (0 CPU, ~9 MB/output) and one repo/one binary with
-flags (no `--remove`, no split repos; extract `obar-notify` only if it outgrows
-the bar). Full decisions: `## Current state (2026-11-30)` in `PROGRESS.md`.
+The phase sections below are historical prompts. They describe their original
+scope and may name a branch, PR or session-only choice that has since been
+merged or replaced; the current status above and `AGENTS.md` are authoritative.
 
 ## Common gate (every phase ends with this)
 
-1. Build. Run on the real Wayland session from a clean bottom bar; a drag test leaves the bar on the dragged edge, so restart before screenshots or measurement. Stop Waybar first if the bars overlap.
+1. Build. Run on the real Wayland session from the edge the check needs; a completed drag persists the new edge, so pass an explicit `-position top|bottom` for that run when a particular edge is required. Stop Waybar first if the bars overlap.
 2. Run `nix develop --command go test ./...` and `nix develop --command go test -race ./...`.
 3. Measure idle RSS and idle CPU over 60s. Add a row to the performance ledger in `PROGRESS.md`. `scripts/measure-idle.sh` refuses while another obar is live and starts/stops its own bar.
 4. Review the diff (use a `general` subagent if one is available; otherwise review it yourself and say so). Fix every blocker and should-fix.
@@ -137,14 +83,14 @@ glyph from the existing icon face, a 4 px ink gap and the title alone capped at
 32 runes before the width ellipsis (the full label keeps its 55-rune cap). Both
 forms keep the playing tone and
 the paused 0.4 alpha; a track without a title or a missing glyph keeps the full
-text label. The mode is session-only in `bar.Bar` as one atomic shared by every
-output, with no `layout.json` key, timer or goroutine; one middle press repaints
+text label. The mode is persisted as `settings.mediaCompact` and shared by every
+output, with no timer or goroutine; one middle press repaints
 each output once. Left-click, right-click, the wheel and the media card are
 unchanged. `internal/mpris.FormatTitle` supplies the title-only source,
 `State.Title` carries it, and `internal/modules` owns the 32-rune cap, icon ink,
 gap and ellipsis budget. The glyph and cap follow up on `feature/media-glyph`
 for 0.5.1. Unit tests cover the title/cap/fallback, icon ink and gap,
-ellipsis budget, paused tint, the bar box/no-drag gate and the session-only
+ellipsis budget, paused tint, the bar box/no-drag gate and the persisted
 toggle; no live check was made because the owner's bar was in use. PR title:
 "Toggle the media label between title and compact".
 
@@ -238,7 +184,7 @@ Completed: PR #18 (merge `3e0c1e3`, code commit `ac05ce5`). `internal/tray` is t
 ## Phase 10: Interactive menus and animations
 
 Do this one menu at a time. The Tide-style menus are an explicit brief
-requirement and 10.0-10.13 are done; the remaining order is in "Current order
+requirement and 10.0-10.13 are done; the current state is in "Current status
 (2026-11-30)" above and in `TODO.md`. 10.9 shipped as a plain read-only month
 grid, 10.10 is closed as defaults kept, 10.11 kept the original block, 10.12 is
 merged as PR #57 (the OSD: brightness and volume, one 240×48 capsule, live
@@ -253,7 +199,7 @@ native notifications work follows the anchoring change.
 
 Completed: `internal/tray/dbusmenu.go` reads an item's `com.canonical.dbusmenu` over a short-lived, sender-scoped connection, decodes a bounded tree and patches it from `LayoutUpdated`/`ItemsPropertiesUpdated`; the shared card renders separators, toggles, a chevron and an inline `‹ Back` row, and a missing/failed/empty menu falls back to one `ContextMenu`. Docs: `docs/decisions/0008-tray-dbusmenu.md` and `docs/research/dbusmenu.md`. Numbers and caveats are in `PROGRESS.md`.
 3. **10.2 Audio card.** Done: a 440 px main page with two equal square output/input device boxes side by side, the separate full-width square app box below with a 10 px bar-side inset after it, output/input device pickers, per-app playback levels and mute, one popup at a time and no timer. The same 10 px bar-side band now applies to every card; the shared rule is in AGENTS.md. See `docs/decisions/0009-volume-menu.md`.
-4. **10.3 Battery/power popup polish.** Done: the power-profile card was audited live on the bottom and top edges and kept as it is (180 px, three 34 px glyph rows, current profile on `#333333`, zero gap, morph out of the module), because the owner said to keep the battery card as is after the audio redesign. The phase fixed two real gaps in the shared card instead: a reopened menu kept `KeyboardNone` and could no longer be dismissed with Escape, and every short card flashed a 2 px scrollbar while it morphed open. See `PROGRESS.md`; PR #30.
+4. **10.3 Battery/power popup polish.** Done: the power-profile card was audited live on the bottom and top edges and kept as it is (180 px, one 34 px glyph row per profile returned by `powerprofilesctl`, three on this host, current profile on `#333333`, zero gap, morph out of the module), because the owner said to keep the battery card as is after the audio redesign. The phase fixed two real gaps in the shared card instead: a reopened menu kept `KeyboardNone` and could no longer be dismissed with Escape, and every short card flashed a 2 px scrollbar while it morphed open. See `PROGRESS.md`; PR #30.
 5. **10.4 Media.** Done and merged as PR #32: a 460x200 media card with local cover art (96 px), title/artist/optional album, a working 6 px seek track with `SetPosition`/relative `Seek`, and a centred three-box transport; `#121212`, 18 px screen-facing corners, square and borderless on the bar side, centred on the output and flush with the bar. Right-click runs one `PlayPause`. One popup, no drag, no closed-card timer, HTTP art deferred. A top-right headphones button opens a player page; a manual choice is stored as `settings.mediaPlayer` in `layout.json`, wins while that player is showable and falls back to automatic selection when it leaves. See `docs/decisions/0010-media-menu.md`.
    The 10.4b shared menu design pass (PR #33) was tried and reverted on 2026-11-12: the menus keep the 10.4-era layouts and palette, and the design work stays archived in `docs/decisions/0011-bar-surface-and-transparency.md` and the `archive/menu-design-10.4b` tag. Do not re-apply it without a new owner request.
 6. **10.5 Tray/dbusmenu.** Done: app menus render in the bar, with nested pages and the fallback described above.
@@ -364,7 +310,7 @@ supersedes 0011's opacity idea only, not the palette.
 
 What shipped:
 
-- One session-only `theme.SurfaceOpacity` atomic (255 = 1.0 default, 217 = 0.85)
+- One persisted `theme.SurfaceOpacity` atomic (255 = 1.0 default, 217 = 0.85), stored as `settings.surfaceOpacity`
   and `theme.WithSurfaceOpacity`. No `layout.json` key, flag or setting. Every
   surface reads it at paint time, so a card/OSD/picker opened after a toggle
   inherits it.
@@ -675,7 +621,7 @@ at the edge with no idle timer. Same-slot and cancelled drops write nothing, an
 empty lane shows `drop here`, and disabled rows keep their slot. Every
 settled toggle/drop applies the new order to every bar and writes once; opening,
 closing, cancelling and motion never write. All 15 ids are draggable; the
-workspaces renderer now draws in every section, while GitHub stays a schema-only
+workspaces renderer now draws in every section, and GitHub draws in its slot since 0.6.0;
 row until 11.5 and visibly draws nothing (reported exception). Tests cover the
 panel, drag, cancel, write and right-click gate, and `go test` plus the race run
 pass. The live gate measured 24,716 kB / 24.14 MB at 60 s, 0.32 % idle CPU,

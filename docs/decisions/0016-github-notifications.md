@@ -1,8 +1,8 @@
 # 0016: GitHub notifications
 
 Date: 2026-12-05. Status: implemented on `feature/github-notifications`, merged
-with `main` at `481b17b`, PR #74 pending, no merge. Visuals:
-`/tmp/opencode/github-activity-v8.png` and `/tmp/opencode/github-live-card-v8.png`.
+as PR #74 (merge `2741211`) and released in 0.6.0. Visuals:
+`/tmp/opencode/github-tabs-v8.png` and `/tmp/opencode/github-live-card-v8.png`.
 
 ## Decision
 
@@ -100,8 +100,13 @@ remaining or 429, timeout, decode and other. Each class maps to one card line.
 
 - `gh api --paginate --slurp` with `-i`: header/body framing per page is brittle;
   following `Link` directly is explicit and testable.
-- GraphQL: one query could combine fields, but it adds query construction and a
-  second error surface for no user-visible gain.
+- REST stargazers for the Activity feed: `repos/<repo>/stargazers` page 1 is
+  oldest-first, and reading only the top repos by star count surfaced
+  months-old stars (the @Wilnux Apr 14 row). The shipped feed uses GraphQL
+  `viewer.followers` plus one nested
+  `stargazers(orderBy: {field: STARRED_AT, direction: DESC})` query across all
+  owned non-fork repositories, merged by `starredAt`; no REST stargazers
+  endpoint is used.
 - A direct HTTP client: token reading and a TLS stack contradict the brief.
 - A separate `obar-github` binary: the module is a card and a bar slot, and the
   one-binary rule stays.
