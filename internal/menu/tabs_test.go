@@ -80,3 +80,42 @@ func TestPinnedCompactHeaderStaysAtTheTop(t *testing.T) {
 		t.Fatalf("pinned count = %d, want the header", got)
 	}
 }
+
+func TestCompactTabHitTestingAtHiDPI(t *testing.T) {
+	const scale = int32(2)
+	primary, err := render.LoadFace(theme.WorkspaceFontPattern, float64(theme.FontSize*scale))
+	if err != nil {
+		t.Skipf("font unavailable: %v", err)
+	}
+	title, err := render.LoadFace(theme.ModuleFontPattern, float64(13*scale))
+	if err != nil {
+		t.Skipf("title font unavailable: %v", err)
+	}
+	titleRegular, _ := render.LoadFace(theme.WorkspaceFontPattern, float64(13*scale))
+	m := &Menu{
+		scale: scale,
+		faces: &render.FaceSet{Primary: primary, Title: title, TitleRegular: titleRegular},
+	}
+	card := rect{x: 10, y: 0, w: 460, h: 200}
+	item := Item{
+		Pinned:    true,
+		Height:    theme.GitHubTabHeight,
+		Tabs:      []Tab{{Label: "Notifications", ID: "tab:one"}, {Label: "Activity", ID: "tab:two"}},
+		ActiveTab: 0,
+	}
+	physCard := rect{x: card.x * scale, y: card.y * scale, w: card.w * scale, h: card.h * scale}
+	lefts, widths := m.tabChips(item, physCard, scale)
+
+	// Center of the second tab in logical pixels must hit tab:two, not tab:one.
+	secondCenterLogical := (lefts[1] + widths[1]/2) / scale
+	hit, ok := m.tabsHit(item, card, 0, secondCenterLogical, 20)
+	if !ok || hit.ID != "tab:two" {
+		t.Fatalf("2x second tab hit = %+v/%v, want tab:two (x=%d, phys lefts=%v widths=%v)",
+			hit, ok, secondCenterLogical, lefts, widths)
+	}
+	// Just past the second tab must miss.
+	afterTabsLogical := (lefts[1]+widths[1])/scale + 2
+	if hit, ok := m.tabsHit(item, card, 0, afterTabsLogical, 20); ok {
+		t.Fatalf("2x click past tabs unexpectedly hit %+v", hit)
+	}
+}

@@ -3258,7 +3258,7 @@ func (m *Menu) drawTabs(canvas *render.Canvas, item Item, card rect, top, rowHei
 		baseline := buttonY + (buttonSize+int32(ascent)-int32(descent))/2
 		canvas.DrawString(face, glyphX, baseline, string(icon), withContent(colour))
 	}
-	right := card.w - 14
+	right := card.w - 14*scale
 	drawAction(item.ActionID, item.ActionIcon, item.ActionSpin, item.ActionDisabled, right-buttonSize)
 	if item.ActionID2 != "" {
 		right -= buttonSize + gap
@@ -3270,7 +3270,7 @@ func (m *Menu) drawActionRow(canvas *render.Canvas, item Item, card rect, top, r
 	withContent func(color.RGBA) color.RGBA) {
 	buttonSize := 28 * scale
 	gap := 6 * scale
-	right := card.w - 14
+	right := card.w - 14*scale
 	drawAction := func(id string, icon rune, spin, disabled bool, left int32) {
 		if id == "" || icon == 0 {
 			return
@@ -3327,9 +3327,15 @@ func (m *Menu) tabsHit(item Item, card rect, top, x, y int32) (Item, bool) {
 			return Item{ID: item.ActionID2, KeepOpen: true, Disabled: item.ActionDisabled2}, true
 		}
 	}
-	lefts, widths := m.tabChips(item, card, 1)
+	scale := m.scale
+	if scale < 1 {
+		scale = 1
+	}
+	physCard := rect{x: card.x * scale, y: card.y * scale, w: card.w * scale, h: card.h * scale}
+	physX := x * scale
+	lefts, widths := m.tabChips(item, physCard, scale)
 	for index := range item.Tabs {
-		if x >= lefts[index] && x < lefts[index]+widths[index] {
+		if physX >= lefts[index] && physX < lefts[index]+widths[index] {
 			return Item{ID: item.Tabs[index].ID, KeepOpen: true}, true
 		}
 	}
