@@ -30,7 +30,9 @@ func layoutWithout(layout Layout, drop ...ModuleID) Layout {
 
 func newLayoutBar(t *testing.T) *Bar {
 	t.Helper()
-	return &Bar{scale: 1, faces: barTestFaces(t), niri: &niri.Client{}}
+	b := &Bar{scale: 1, faces: barTestFaces(t), niri: &niri.Client{}}
+	b.githubUnread = func() (int, bool, bool) { return 3, true, true }
+	return b
 }
 
 func drawLayoutBar(t *testing.T, b *Bar) *render.Canvas {
@@ -131,12 +133,12 @@ func TestDefaultLayoutMatchesTheHardcodedBoxes(t *testing.T) {
 	drawLayoutBar(t, b)
 
 	iconWidths := drawModuleBoxes(t, nil)
-	if len(iconWidths) != 8 {
+	if len(iconWidths) != 9 {
 		t.Fatalf("drawModuleBoxes returned %d widths", len(iconWidths))
 	}
 	named := map[ModuleID]string{
 		ModuleNix: "nix", ModuleCPU: "cpu", ModuleMemory: "memory", ModuleDisk: "disk",
-		ModuleAI: "ai", ModuleWiFi: "wifi", ModuleVolume: "volume", ModuleBattery: "battery",
+		ModuleAI: "ai", ModuleGitHub: "github", ModuleWiFi: "wifi", ModuleVolume: "volume", ModuleBattery: "battery",
 	}
 	for id, name := range named {
 		left, right := boxSpan(t, b, id)
@@ -150,7 +152,7 @@ func TestDefaultLayoutMatchesTheHardcodedBoxes(t *testing.T) {
 	if clockRight != width {
 		t.Fatalf("clock box right = %d, want the bar edge %d", clockRight, width)
 	}
-	chain := []ModuleID{ModuleNix, ModuleCPU, ModuleMemory, ModuleDisk, ModuleAI, ModuleWiFi, ModuleVolume, ModuleBattery, ModuleClock}
+	chain := []ModuleID{ModuleNix, ModuleCPU, ModuleMemory, ModuleDisk, ModuleAI, ModuleGitHub, ModuleWiFi, ModuleVolume, ModuleBattery, ModuleClock}
 	for index := 0; index < len(chain)-1; index++ {
 		_, right := boxSpan(t, b, chain[index])
 		nextLeft, _ := boxSpan(t, b, chain[index+1])
@@ -351,6 +353,7 @@ func TestEveryContainsMatchesItsModuleBox(t *testing.T) {
 		ModuleMemory:    b.MemoryContains,
 		ModuleDisk:      b.DiskContains,
 		ModuleAI:        b.AIContains,
+		ModuleGitHub:    b.GitHubContains,
 		ModuleNix:       b.NixContains,
 		ModuleRecording: b.RecordingContains,
 		ModuleClock:     b.ClockContains,

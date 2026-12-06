@@ -26,14 +26,18 @@ const (
 // header and open state. The caller repaints; a start while the card is open
 // also kicks one frame so the frame loop can pick the spin up.
 func (m *Menu) syncSpinLocked() {
-	footerSpin := false
+	inlineSpin := false
 	for _, item := range m.items {
 		if item.Footer && item.FooterSpin && item.ActionIcon != 0 {
-			footerSpin = true
+			inlineSpin = true
+			break
+		}
+		if (len(item.Tabs) > 0 || item.ActionRow) && item.ActionSpin && item.ActionIcon != 0 {
+			inlineSpin = true
 			break
 		}
 	}
-	want := m.open && ((m.header.ExtraActionSpin && m.header.ExtraActionIcon != 0) || footerSpin)
+	want := m.open && ((m.header.ExtraActionSpin && m.header.ExtraActionIcon != 0) || inlineSpin)
 	m.animMu.Lock()
 	was := m.spinActive
 	switch {

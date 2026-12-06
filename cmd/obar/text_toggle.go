@@ -18,6 +18,7 @@ const (
 	targetVolume
 	targetBluetooth
 	targetAI
+	targetGitHub
 	targetWiFi
 	targetRecording
 	targetTray
@@ -31,7 +32,7 @@ const (
 )
 
 // textToggleTarget returns the module a press toggles. Only a middle press
-// inside one of the nine toggle module boxes does anything; every other target
+// inside one of the ten toggle module boxes does anything; every other target
 // and button keeps its existing behaviour.
 func textToggleTarget(target clickTarget, button uint32) (string, bool) {
 	if button != wl.BtnMiddle {
@@ -56,6 +57,8 @@ func textToggleTarget(target clickTarget, button uint32) (string, bool) {
 		return "bluetooth", true
 	case targetAI:
 		return "ai", true
+	case targetGitHub:
+		return "github", true
 	case targetNix:
 		return "nix", true
 	}

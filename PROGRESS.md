@@ -11,6 +11,70 @@ Durable handoff for a fresh session. This section supersedes the Status paragrap
 above and the older bullets under "Earlier handoffs" below; no live PID, RSS or
 edge belongs here.
 
+### GitHub notifications (2026-12-05)
+
+Phase 11.5 on `feature/github-notifications`, worktree
+`/tmp/opencode/obar-github`, based on `main` at `4958556` (the blur-region
+merge), PR #74 pending. It reads through `gh api -i --method GET` and makes one
+explicit mark-all-read `PUT notifications`; it never reads, passes or logs a
+token, and adds no HTTP client, OAuth flow or new Go dependency. The bar module
+is the 13 px `U+F09B` GitHub mark plus the unread count after AI usage and
+before bluetooth, dim `#505050` at zero and `gh --` before the first read; it is
+hidden when `gh` is missing or `gh auth status` fails (one log line) and
+`-github=false` turns it off. Its own hit box is in the no-drag set; left-click
+opens the card, middle-click toggles the tenth text label (`gh 6` / `gh 0` dim /
+`gh --`), right and wheel do nothing.
+
+The 460x372-capped card has no title: a pinned 38 px full-bleed segmented control
+(two equal halves spanning the card edge to edge; active half `#333333` with a
+left-aligned 14 px 13/600 `#d0d0d0` label, inactive `#121212` with a 14 px
+13/400 `#8a8a8a` label; square, 1 px `#2a2a2a` divider below) sits above a
+pinned 28 px action row with the refresh and global clear-all tick. Notifications shows one 60 px event row per notification:
+unread dot, 10/400 repo with relative time, a one-line ellipsised 13/600 title
+(12/400 read) and 11/400 reason; a click opens the strict URL. The clear-all tick is on both tabs:
+it empties Notifications, clears Activity, resets the follower/star baseline to
+the current state and zeroes the bar. Activity shows at most three recent
+GraphQL followers and three recent stars sorted by real `starred_at`, one 60 px
+row each with a 28 px initial, a 12 px person-plus/star glyph, `@login`,
+action and, for stars, relative time; the follower total is a quiet
+`NNN followers` footer. GraphQL follower order matches the web recent list
+(Atnatewoss, devilcheng, k3rn3lbr3ach3r); stars come from a nested GraphQL read
+over all owned non-fork repos and merge by `starredAt` desc (newest six), so the
+old REST page-1 @Wilnux row is gone. REST has no follow timestamp, so follower
+rows have no time. Later new events post one in-shell `GitHub` toast
+each. A failing section adds one critical row and keeps its cache; a rate-limit
+reset adds one `rate limited, resets in …` row.
+
+Refresh: notifications at startup, every 60th 2 s tick (120 s), on card open
+with a 60 s floor and via the manual header button with its own 60 s floor
+(current tab, spinner while a read runs); followers/stars lazily on Activity at
+most every 30 min. One notifications and one profile read in flight, with the
+client serializing all `gh` commands. Timeouts are 30 s, 15 s and 15 s.
+`ETag`/`Last-Modified` with a 304 keeps the cache and a 304 does not start the
+manual floor; `Link` pagination is followed up to five pages. A 403/429 with
+`X-RateLimit-Remaining: 0`/`X-RateLimit-Reset` backs off until the reset, with
+the existing tick resuming reads and no new timer. Failures classify as
+unavailable, auth, scope, rate limit, timeout or decode, with no body, stderr or
+token in the text. The double-click opacity toggle now repaints an open GitHub
+card, and a partial followers result keeps its total.
+
+Files: `internal/github` (client, notifications, profile, errors, fixtures),
+`internal/modules/github.go`, `internal/bar/bar.go` wiring,
+`cmd/obar/github.go` + `github_test.go`, `cmd/obar/main.go`,
+`cmd/obar/commands.go` (`--menu github`), `internal/theme` (card size and zero
+tone), `internal/bar`/`internal/modules` tests, `docs/research/github-notifications.md`
+and `docs/decisions/0016-github-notifications.md`.
+
+Gate: gofmt, vet, build, `go test ./...` and `go test -race -count=1 ./...`
+pass. The gated live client test (`OBAR_GH_LIVE=1`) read 6 unread
+notifications, an ETag, 160 followers and 3 starred repos on 2026-12-05 without
+printing titles, logins or tokens. The owner's bar was running, so no second
+bar was started and no live RSS/CPU or screenshot is claimed; the tabs, 52 px
+rows, mark-read, rate-limit backoff and tenth text toggle are covered by tests
+but not claimed live. The redesign preview is `/tmp/opencode/github-activity-v8.png`
+(both tabs) and the live Notifications card is `/tmp/opencode/github-live-card-v8.png`.
+PR #74; no merge, the owner reviews.
+
 ### Media compact label (2026-11-30)
 
 A separate small change on `feature/media-compact`, based on `main` and not a
@@ -531,7 +595,7 @@ native phase. Phase numbers stay as IDs, not as the order.
 - 2026-11-27 - Phase 10.11 is closed as kept: the owner reviewed the fade, the hairline tick, the 14×18 pill and the stretchy travel blob renders and rejected all four. The blob smeared two numerals, and the static block is the better resting look. The original workspace look stays: a full-height 16×28 `#333333` block with `#a0a0a0` active and `#505050` inactive labels. No workspace code or performance ledger row was added, and PR #44 is closed unmerged. Next was 10.9 clock calendar (now done). Reason: the motion variants did not improve on a resting state that already reads clearly, and the travel blob made the active number harder to read.
 - 2026-11-27 - The remaining work was ordered easiest and most useful first: 14 text toggle -> 10.9 clock calendar -> 11 AI usage -> 11.5 GitHub notifications -> 10.12 OSD -> 10.10 owner picks -> 12 wallpaper picker -> 13 layout editor -> 15 publish prep (last, only if asked). Phase numbers stay as IDs, not as the order. Reason: the owner asked for the reorder; 10.11 was explored and kept the original block, and the text toggle is small and independent because the text labels already exist as the missing-glyph fallback, so it is a few hit boxes plus one settings key (the shipped toggle used nine). AI usage stays above the OSD, GitHub notifications directly after AI usage, and AI usage still precedes the layout editor, which preserves `settings.mediaPlayer` and `settings.textModules` (the AI module adds no key).
 - 2026-11-27 - The text toggle moved from last to second, next after 10.11 was kept, because it is small and independent and the labels already exist as the missing-glyph fallback. Publish prep is now the last item and only happens if the owner asks. The layout editor (13) now lands after the toggle and must preserve `settings.mediaPlayer` and `settings.textModules` from the start; the AI module adds no key and GitHub notifications (11.5) adds none. The toggle's scope was unchanged at the time: six module boxes only (cpu, memory, disk, wifi, volume, battery), middle-click on press, `settings.textModules` in `layout.json`, default `[]` = icons, and no change to left-click, right-click, wheel or the bar drag. Superseded on 2026-11-27: the shipped scope is eight modules with Bluetooth and nix added; AI made it nine on 2026-11-28. Reason: the owner wanted the cheap, independent item out of the way of the heavier extras; the order lives in `TODO.md`, `PIPELINE.md` and `AGENTS.md`.
-- 2026-11-27 - GitHub notifications (Phase 11.5) is designed as a read-only client of the installed `gh` CLI only: `internal/github` runs `gh api` through `exec.CommandContext`, never reads, passes or logs the token, and adds no HTTP client, OAuth flow or Go dependency. The bar shows a glyph plus the unread count after AI usage and before bluetooth; the 460/372 px card lists `notifications`, `followers` and `stars`; notifications poll on the shared tick every 120 s with `ETag`/`Last-Modified` and one card-open read, while followers and stars load lazily on card open at most every 30 min. v1 opens links with `xdg-open` and mutates nothing: no mark-read, PATCH or DELETE, and no desktop notification. A `-github` flag turns it off, no `layout.json` field is added, and Phase 13 must include the module. Reason: the owner asked for GitHub notifications alongside Noctalia's, but Noctalia's `hy4ri/github-notifications` 0.3.1 already polls the same endpoint every 120 s and draws its own badge, so obar duplicates only the read side the owner asked for and adds followers and stars, which the plugin does not fetch. Using `gh`'s existing auth keeps credentials and HTTP out of obar, and read-only GETs keep the two badges from fighting over read state. Researched, not implemented; research file `docs/research/github-notifications.md` is still to be written.
+- 2026-11-27 - GitHub notifications (Phase 11.5) is designed as a read-only client of the installed `gh` CLI only: `internal/github` runs `gh api` through `exec.CommandContext`, never reads, passes or logs the token, and adds no HTTP client, OAuth flow or Go dependency. The bar shows a glyph plus the unread count after AI usage and before bluetooth; the 460/372 px card lists `notifications`, `followers` and `stars`; notifications poll on the shared tick every 120 s with `ETag`/`Last-Modified` and one card-open read, while followers and stars load lazily on card open at most every 30 min. v1 opens links with `xdg-open` and mutates nothing: no mark-read, PATCH or DELETE, and no desktop notification. A `-github` flag turns it off, no `layout.json` field is added, and Phase 13 must include the module. Reason: the owner asked for GitHub notifications alongside Noctalia's, but Noctalia's `hy4ri/github-notifications` 0.3.1 already polls the same endpoint every 120 s and draws its own badge, so obar duplicates only the read side the owner asked for and adds followers and stars, which the plugin does not fetch. Using `gh`'s existing auth keeps credentials and HTTP out of obar, and read-only GETs keep the two badges from fighting over read state. Researched, not implemented; research file `docs/research/github-notifications.md` is still to be written. Superseded on 2026-12-05: the shipped PR #74 adds the explicit mark-all-read PUT, Notifications/Activity tabs and the tenth text toggle; the 2026-11-27 note describes the first design only.
 - 2026-11-18 - The Wi-Fi card is rewritten flat after the Bluetooth card: no pinned current block, spacer or second line; flat one-line 42 px rows, the current network first with a tick, signal as a right-aligned `NN%`, a lock when secured, and the power/trash icons on the current row only; the header takes the same 28 px refresh button, 6 px gap and 36x20 switch, with `Header.SwitchKeepOpen`. Plain rows can now carry both `ActionID/ActionIcon` and `ActionID2/ActionIcon2`, 6 px apart with trailing text to their left, and both return KeepOpen while a single-button row is unchanged. Reason: the owner wanted the Wi-Fi card as clean as the Bluetooth one, and the card must stay usable through a scan and a radio toggle.
 - 2026-11-18 - Wi-Fi scanning is real: `WiFiSnapshot.Scanning` reads NetworkManager's `Device.Wireless.LastScan` as the baseline, publishes Scanning, requests one scan and clears it when LastScan advances or after a 5 s safety fallback; `WiFiSession.Refresh()` is a non-blocking request, the open scan uses the same path, and no timer runs while the card is closed. Reason: the header spinner must tell the truth about a scan, and the fallback keeps a stale spinner from sticking when NetworkManager never advances the property.
 - 2026-11-18 - `internal/wl/surface.go` `Hide` sets `configured=false` when a painted surface is unmapped, so a snapshot arriving between Show and the fresh configure cannot attach a buffer early. Reason: live card open/close cycles hit a fatal `must ack the initial configure before attaching buffer`; clearing the flag makes the next configure gate the first attach again, with no protocol change and no extra wakeup.

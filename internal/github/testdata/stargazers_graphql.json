@@ -1,0 +1,86 @@
+{
+  "data": {
+    "viewer": {
+      "repositories": {
+        "nodes": [
+          {
+            "nameWithOwner": "vyrx-dev/tarang",
+            "stargazerCount": 53,
+            "stargazers": {
+              "edges": [
+                {
+                  "starredAt": "2026-12-06T03:34:02Z",
+                  "node": {
+                    "login": "MJPCLAVE-DEV"
+                  }
+                },
+                {
+                  "starredAt": "2026-12-05T22:48:38Z",
+                  "node": {
+                    "login": "THATMOZZIE"
+                  }
+                },
+                {
+                  "starredAt": "2026-12-05T21:15:55Z",
+                  "node": {
+                    "login": "Priveetee"
+                  }
+                },
+                {
+                  "starredAt": "2026-12-05T19:09:54Z",
+                  "node": {
+                    "login": "jeremylowery"
+                  }
+                },
+                {
+                  "starredAt": "2025-04-14T10:00:00Z",
+                  "node": {
+                    "login": "Wilnux"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "nameWithOwner": "vyrx-dev/Wallpapers",
+            "stargazerCount": 12,
+            "stargazers": {
+              "edges": [
+                {
+                  "starredAt": "2026-12-05T20:08:44Z",
+                  "node": {
+                    "login": "VrajVyas47"
+                  }
+                },
+                {
+                  "starredAt": "2026-12-05T04:23:29Z",
+                  "node": {
+                    "login": "hansmaximilian"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "nameWithOwner": "vyrx-dev/toofan",
+            "stargazerCount": 362,
+            "stargazers": {
+              "edges": [
+                {
+                  "starredAt": "2026-12-05T12:57:12Z",
+                  "node": {
+                    "login": "Atnatewoss"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": ""
+        }
+      }
+    }
+  }
+}

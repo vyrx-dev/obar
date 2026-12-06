@@ -23,6 +23,7 @@ func (f *fakePressBar) BatteryContains(int32, int32) bool   { return f.hit(targe
 func (f *fakePressBar) VolumeContains(int32, int32) bool    { return f.hit(targetVolume) }
 func (f *fakePressBar) BluetoothContains(int32, int32) bool { return f.hit(targetBluetooth) }
 func (f *fakePressBar) AIContains(int32, int32) bool        { return f.hit(targetAI) }
+func (f *fakePressBar) GitHubContains(int32, int32) bool    { return f.hit(targetGitHub) }
 func (f *fakePressBar) WiFiContains(int32, int32) bool      { return f.hit(targetWiFi) }
 func (f *fakePressBar) NixContains(int32, int32) bool       { return f.hit(targetNix) }
 func (f *fakePressBar) CPUContains(int32, int32) bool       { return f.hit(targetCPU) }

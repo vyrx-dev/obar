@@ -10,12 +10,13 @@ The `@researcher`, `@architect`, `@implementer` and `@reviewer` names in older p
 
 ## Current order (2026-11-30)
 
-`main` is `939c02b` (`0.4.0-33` after the OSD merge): 0.4.0 is tagged on
-`acf9fe4` with the layout editor (#50), then workspace click (#51), the layout
-inset fix (#52), the AI provider `</>` ink gap (`cf8c54e`), the wallpaper picker
-(#53), `obar --wall` (#54), the margin fix (#56), the wallpaper startup warm
-(#55) and the OSD (PR #57). The only unmerged code is global opacity on
-`phase-10.14-opacity` (2026-11-30, decision 0014). The owner removed Noctalia and
+`main` is `4958556` (the blur-region merge): 0.4.0 is tagged on `acf9fe4` with
+the layout editor (#50), then workspace click (#51), the layout inset fix (#52),
+the AI provider `</>` ink gap (`cf8c54e`), the wallpaper picker (#53),
+`obar --wall` (#54), the margin fix (#56), the wallpaper startup warm (#55), the
+OSD (PR #57), global opacity, section-based card anchoring, the tray anchor fix
+and the blur-region follow-up. The only unmerged code is the GitHub module on
+`feature/github-notifications` (2026-12-05, decision 0016). The owner removed Noctalia and
 did not restart it: never add it back as a dependency, fallback or live-check
 prerequisite, and its notification daemon is unowned.
 
@@ -67,7 +68,15 @@ Order:
    Follow-up fix on `fix/tray-card-anchor` (2026-11-30, PR pending, no merge):
    the tray card is the one exception and settles at the clicked icon's right
    edge, not its section, with the same x across nested pages and Back.
-4. 11.5 GitHub notifications.
+4. 11.5 GitHub notifications: implemented on `feature/github-notifications`
+   (2026-12-05, worktree `/tmp/opencode/obar-github`, PR #74, no merge).
+   Read-only `gh api` reads plus one explicit mark-all-read PUT, bar module
+   after AI usage and before bluetooth (tenth text toggle), a 460x372 card with
+   pinned 38 px segmented Notifications/Activity control, 60 px one-event rows and toasts, manual refresh
+   and rate-limit backoff, `-github=false` and `--menu github`. Gate:
+   gofmt/vet/build/`go test ./...`/`go test -race -count=1 ./...` pass; the
+   gated live client read succeeded. The owner's bar was running, so no second
+   bar, screenshot or RSS measurement was made.
 5. Native in-shell notifications: implemented on `feature/notifications`
    (2026-11-30, PR #66, decision 0015); one godbus daemon owns
    `org.freedesktop.Notifications`, waits for a free name instead of fighting,
@@ -460,7 +469,7 @@ provider number claimed beyond a live report.
 
 ## Phase 11.5: GitHub notifications
 
-Add an optional read-only GitHub module after the AI usage bar in the right
+Add an optional GitHub module (read-only reads plus explicit mark-all-read) after the AI usage bar in the right
 chain. The owner asked for it beside Noctalia's badge, but Noctalia was removed
 on 2026-11-30, so obar's module is the only badge. The live facts below are
 checked (`gh` calls, endpoints, rate limit; the Noctalia plugin facts are
@@ -504,7 +513,7 @@ Build:
    10 px bar-side band. Sections `notifications` (repo, reason, title, relative
    time; click opens the strict `https://github.com/...` URL with `xdg-open`, no
    mutation), `followers` (recent logins plus the total) and `stars` (per-repo
-   total and recent stargazer logins). Read-only GETs in v1: no mark-read, PATCH,
+   total and recent stargazer logins). Read-only reads plus one explicit mark-all-read PUT; no per-thread mark-read, PATCH,
    DELETE or notifications from obar.
 4. Refresh: reuse the shared 2 s tick every 60th tick (120 s) for notifications
    only while the module exists, plus one read on card open with a 60 s floor.
@@ -524,7 +533,7 @@ Build:
    relative time, error classification, hidden/placeholder states and the card
    builder. No network, no credentials and no real `gh` calls.
 
-Guardrails: read-only GETs only, one command at a time, no new timer and no
+Guardrails: read-only GETs plus one explicit mark-all-read PUT, one command at a time, no new timer and no
 faster poll than 120 s, and never claim a count, follower or stargazer that was
 not read live. Common gate.
 

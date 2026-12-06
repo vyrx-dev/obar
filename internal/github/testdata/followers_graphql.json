@@ -1,0 +1,22 @@
+{
+  "data": {
+    "viewer": {
+      "followers": {
+        "totalCount": 160,
+        "nodes": [
+          {"login": "Atnatewoss"},
+          {"login": "devilcheng"},
+          {"login": "k3rn3lbr3ach3r"},
+          {"login": "DN-Chandan"},
+          {"login": "victorpreston"},
+          {"login": "dhaniyaacoded"},
+          {"login": "skullofthemartyr"},
+          {"login": "usaggii"},
+          {"login": "proziyan2008-stack"},
+          {"login": "gurvindersingh-web"}
+        ],
+        "pageInfo": {"hasNextPage": false, "endCursor": ""}
+      }
+    }
+  }
+}

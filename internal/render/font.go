@@ -216,12 +216,15 @@ type FaceSet struct {
 	// Inter regular at 11 px (album) and Tiny is Inter regular at 10 px (the
 	// card's elapsed and total times). SmallBold is the 11 px semibold face the
 	// wallpaper picker's centre filename uses.
-	Title     *Face
-	Small     *Face
-	SmallBold *Face
-	Tiny      *Face
+	Title        *Face
+	TitleRegular *Face
+	Small        *Face
+	SmallBold    *Face
+	Tiny         *Face
 	// Action is the Nerd Font at 14 px for a card's footer refresh glyph.
 	Action *Face
+	// EventIcon is the Nerd Font at 12 px for small activity glyphs.
+	EventIcon *Face
 	// Chevron is the Nerd Font at 18 px for the tray drawer's MDI chevron.
 	Chevron *Face
 	// Placeholder is the Nerd Font face at 24 px for the media card's

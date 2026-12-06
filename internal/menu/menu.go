@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -51,6 +52,12 @@ type Header struct {
 	ExtraActionDisabled bool
 }
 
+// Tab is one tab in a tab bar. ID is the action reported by a click.
+type Tab struct {
+	Label string
+	ID    string
+}
+
 // Item is one row in a menu card. Height overrides the default height. Section
 // draws a small label; Inset draws a distinct block (the Wi-Fi current
 // connection). Icon renders a Nerd Font glyph in a fixed left column. Trailing
@@ -68,17 +75,23 @@ type Item struct {
 	ActionIcon     rune
 	// ActionID2/ActionIcon2 add a second icon button left of the first; on its
 	// own it is a plain row's only button, rightmost.
-	ActionID2      string
-	ActionIcon2    rune
-	TrailingLock   bool
-	Suffix         string
-	Icon           rune
-	Height         int32
-	Section        bool
-	Inset          bool
-	Pinned         bool
-	Spacer         bool
-	DetailCritical bool
+	ActionID2   string
+	ActionIcon2 rune
+	// ActionSpin replaces the first icon button with the shared rotating ring
+	// while a read is in flight. ActionDisabled/ActionDisabled2 report a
+	// disabled press without closing the card.
+	ActionSpin      bool
+	ActionDisabled  bool
+	ActionDisabled2 bool
+	TrailingLock    bool
+	Suffix          string
+	Icon            rune
+	Height          int32
+	Section         bool
+	Inset           bool
+	Pinned          bool
+	Spacer          bool
+	DetailCritical  bool
 	// DetailWarning colours a Meter's number and fill with the warning tone
 	// between normal and critical.
 	DetailWarning bool
@@ -188,6 +201,28 @@ type Item struct {
 	// StartsPanel marks the first row, whose PanelHeight covers the group.
 	Panel       string
 	StartsPanel bool
+	// Tabs draws the card's tab header. ActiveTab names the selected tab; a
+	// click on a tab reports that tab's ID and keeps the card open.
+	Tabs      []Tab
+	ActiveTab int
+	// Feed draws a three-line notification row: a source line with a
+	// right-aligned relative time, a title and a reason. FeedUnread adds the
+	// 6 px dot and FeedRead makes the title quieter.
+	Feed       bool
+	FeedSource string
+	FeedReason string
+	FeedUnread bool
+	FeedRead   bool
+	// AvatarRow draws a two-line activity row with a circular initial and an
+	// optional small event glyph before the action text.
+	AvatarRow     bool
+	AvatarInitial string
+	AvatarAction  string
+	AvatarGlyph   rune
+	// ActionRow draws a 28 px row of up to two right-aligned icon buttons.
+	ActionRow bool
+	// NoHover keeps a clickable row from drawing a hover/selected band.
+	NoHover bool
 	// PanelHeader draws the panel behind the card header as well, so a list
 	// panel includes its glyph/toggle row.
 	PanelHeader bool
@@ -2406,7 +2441,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			if m.boxFill.A != 0 {
 				canvas.FillRect(innerX, top, innerW, rowHeight, withContent(m.boxFill))
 			}
-			if index == state.hover && !item.Disabled && !item.Static && !item.Slider && !item.Spacer && !m.quietHover {
+			if index == state.hover && !item.Disabled && !item.Static && !item.NoHover && !item.Slider && !item.Spacer && !m.quietHover {
 				pad := theme.MenuBoxPadding * scale
 				if pad > 0 && innerW > 2*pad {
 					canvas.FillRect(innerX+pad, top, innerW-2*pad, rowHeight, withContent(theme.MenuHoverBackground))
@@ -2431,6 +2466,24 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 		if item.Prompt {
 			m.drawPromptRow(canvas, state.prompt, top, rowHeight, contentX, contentW, rightEdge, scale, ascent, descent, withContent)
+			return
+		}
+		if len(item.Tabs) > 0 {
+			m.drawTabs(canvas, item, card, top, rowHeight, scale, withContent)
+			return
+		}
+		if item.Feed {
+			m.drawFeedRow(canvas, item, card, top, rowHeight, scale,
+				index == state.hover && !item.NoHover, withContent, fillRow)
+			return
+		}
+		if item.AvatarRow {
+			m.drawAvatarRow(canvas, item, card, top, rowHeight, scale,
+				index == state.hover && !item.NoHover, withContent, fillRow)
+			return
+		}
+		if item.ActionRow {
+			m.drawActionRow(canvas, item, card, top, rowHeight, scale, withContent)
 			return
 		}
 		if item.Section {
@@ -2487,7 +2540,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			if item.Inset {
 				canvas.FillRect(card.x+border, top, 2*scale, rowHeight, withContent(theme.MenuForeground))
 			}
-		} else if index == state.hover && !item.Disabled && !item.Static && !item.Box && !m.quietHover {
+		} else if index == state.hover && !item.Disabled && !item.Static && !item.NoHover && !item.Box && !m.quietHover {
 			if item.Panel != "" {
 				inset := theme.MenuTextIndent * scale
 				canvas.FillRect(card.x+inset, top, card.w-2*inset, rowHeight,
@@ -3054,6 +3107,200 @@ func (m *Menu) setSplitLevelLocked(index int32, side, percent int) {
 // inset 8 px from the card edge and 8 px apart, each with a small label, a
 // device name with its picker chevron and one level row with a single device
 // glyph, a rounded track and the percentage.
+// tabFace returns the 13 px semibold active face or the 13 px regular
+// inactive face, falling back to the menu's 12 px pair.
+func (m *Menu) tabFace(active bool) *render.FaceSet {
+	if active {
+		return m.cardFace(m.faces.Title)
+	}
+	if m.faces.TitleRegular != nil {
+		return m.cardFace(m.faces.TitleRegular)
+	}
+	return m.cardFace(m.faces.Primary)
+}
+
+// tabLabelRects returns each tab label's left edge and measured width. Labels
+// start 14 px in and sit 24 px apart; the action buttons take the right.
+func (m *Menu) tabLabelRects(item Item, card rect, scale int32) (lefts, widths []int32) {
+	left := card.x + 14*scale
+	for _, tab := range item.Tabs {
+		face := m.tabFace(false)
+		width := int32(face.MeasureString(tab.Label))
+		lefts = append(lefts, left)
+		widths = append(widths, width)
+		left += width + 24*scale
+	}
+	return lefts, widths
+}
+
+// tabChips returns each tab's left edge and width: 14 px horizontal padding
+// around the 13 px label, adjacent from the card's left edge so the active
+// fill has no gap above or beside it.
+func (m *Menu) tabChips(item Item, card rect, scale int32) (lefts, widths []int32) {
+	left := card.x
+	for index, tab := range item.Tabs {
+		face := m.tabFace(index == item.ActiveTab)
+		width := int32(face.MeasureString(tab.Label)) + 28*scale
+		lefts = append(lefts, left)
+		widths = append(widths, width)
+		left += width
+	}
+	return lefts, widths
+}
+
+// drawTabs paints compact chips at the left and the action buttons on the same
+// 38 px row. There is no full-width fill, pill or underline.
+func (m *Menu) drawTabs(canvas *render.Canvas, item Item, card rect, top, rowHeight, scale int32,
+	withContent func(color.RGBA) color.RGBA) {
+	buttonSize := 28 * scale
+	gap := 6 * scale
+	lefts, widths := m.tabChips(item, card, scale)
+	for index, tab := range item.Tabs {
+		active := index == item.ActiveTab
+		if active {
+			canvas.FillRect(lefts[index], top, widths[index], rowHeight-scale,
+				withContent(theme.MenuSelectedBackground))
+		}
+		face := m.tabFace(active)
+		colour := theme.MenuSecondaryForeground
+		if active {
+			colour = theme.MenuForeground
+		}
+		ascent, descent, _ := face.Metrics()
+		baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
+		canvas.DrawString(face, lefts[index]+14*scale, baseline, tab.Label, withContent(colour))
+	}
+
+	drawAction := func(id string, icon rune, spin, disabled bool, left int32) {
+		if id == "" || icon == 0 {
+			return
+		}
+		buttonY := top + (rowHeight-buttonSize)/2
+		if spin && m.spinOn.Load() {
+			drawSpinRing(canvas,
+				float64(card.x+left)+float64(buttonSize)/2,
+				float64(buttonY)+float64(buttonSize)/2,
+				float64(scale),
+				math.Float64frombits(m.spinAngle.Load()),
+				withContent(theme.MenuSecondaryForeground))
+			return
+		}
+		colour := theme.MenuSecondaryForeground
+		if disabled {
+			colour = theme.MenuDimForeground
+		}
+		face := m.faces
+		if m.faces.Action != nil {
+			face = &render.FaceSet{Primary: m.faces.Action, Fallback: m.faces.Fallback}
+		}
+		ascent, descent, _ := face.Metrics()
+		glyphWidth := int32(face.MeasureString(string(icon)))
+		glyphSize := 14 * scale
+		glyphX := card.x + left + (buttonSize-glyphSize)/2 + (glyphSize-glyphWidth)/2
+		baseline := buttonY + (buttonSize+int32(ascent)-int32(descent))/2
+		canvas.DrawString(face, glyphX, baseline, string(icon), withContent(colour))
+	}
+	right := card.w - 14
+	drawAction(item.ActionID, item.ActionIcon, item.ActionSpin, item.ActionDisabled, right-buttonSize)
+	if item.ActionID2 != "" {
+		right -= buttonSize + gap
+		drawAction(item.ActionID2, item.ActionIcon2, false, item.ActionDisabled2, right-buttonSize)
+	}
+}
+
+func (m *Menu) drawActionRow(canvas *render.Canvas, item Item, card rect, top, rowHeight, scale int32,
+	withContent func(color.RGBA) color.RGBA) {
+	buttonSize := 28 * scale
+	gap := 6 * scale
+	right := card.w - 14
+	drawAction := func(id string, icon rune, spin, disabled bool, left int32) {
+		if id == "" || icon == 0 {
+			return
+		}
+		buttonY := top + (rowHeight-buttonSize)/2
+		if spin && m.spinOn.Load() {
+			drawSpinRing(canvas,
+				float64(card.x+left)+float64(buttonSize)/2,
+				float64(buttonY)+float64(buttonSize)/2,
+				float64(scale),
+				math.Float64frombits(m.spinAngle.Load()),
+				withContent(theme.MenuSecondaryForeground))
+			return
+		}
+		colour := theme.MenuSecondaryForeground
+		if disabled {
+			colour = theme.MenuDimForeground
+		}
+		face := m.faces
+		if m.faces.Action != nil {
+			face = &render.FaceSet{Primary: m.faces.Action, Fallback: m.faces.Fallback}
+		}
+		ascent, descent, _ := face.Metrics()
+		glyphWidth := int32(face.MeasureString(string(icon)))
+		glyphSize := 14 * scale
+		glyphX := card.x + left + (buttonSize-glyphSize)/2 + (glyphSize-glyphWidth)/2
+		baseline := buttonY + (buttonSize+int32(ascent)-int32(descent))/2
+		canvas.DrawString(face, glyphX, baseline, string(icon), withContent(colour))
+	}
+	drawAction(item.ActionID, item.ActionIcon, item.ActionSpin, item.ActionDisabled, right-buttonSize)
+	if item.ActionID2 != "" {
+		right -= buttonSize + gap
+		drawAction(item.ActionID2, item.ActionIcon2, false, item.ActionDisabled2, right-buttonSize)
+	}
+}
+
+// tabsHit maps a press on the compact chip row to a chip or action button.
+func (m *Menu) tabsHit(item Item, card rect, top, x, y int32) (Item, bool) {
+	if len(item.Tabs) == 0 || y < top || y >= top+itemHeight(item) {
+		return Item{}, false
+	}
+	const buttonSize, gap, inset = int32(28), int32(6), int32(14)
+	buttonY := top + (itemHeight(item)-buttonSize)/2
+	right := card.w - inset
+	if item.ActionID != "" {
+		left := right - buttonSize
+		if x >= card.x+left && x < card.x+left+buttonSize && y >= buttonY && y < buttonY+buttonSize {
+			return Item{ID: item.ActionID, KeepOpen: true, Disabled: item.ActionDisabled}, true
+		}
+	}
+	if item.ActionID2 != "" {
+		left := right - buttonSize - gap - buttonSize
+		if x >= card.x+left && x < card.x+left+buttonSize && y >= buttonY && y < buttonY+buttonSize {
+			return Item{ID: item.ActionID2, KeepOpen: true, Disabled: item.ActionDisabled2}, true
+		}
+	}
+	lefts, widths := m.tabChips(item, card, 1)
+	for index := range item.Tabs {
+		if x >= lefts[index] && x < lefts[index]+widths[index] {
+			return Item{ID: item.Tabs[index].ID, KeepOpen: true}, true
+		}
+	}
+	return Item{}, false
+}
+
+// actionRowHit maps a press on the 28 px action row to its button.
+func (m *Menu) actionRowHit(item Item, card rect, top, x, y int32) (Item, bool) {
+	const buttonSize, gap, inset = int32(28), int32(6), int32(14)
+	buttonY := top + (itemHeight(item)-buttonSize)/2
+	if y < buttonY || y >= buttonY+buttonSize {
+		return Item{}, false
+	}
+	right := card.w - inset
+	if item.ActionID != "" {
+		left := right - buttonSize
+		if x >= card.x+left && x < card.x+left+buttonSize {
+			return Item{ID: item.ActionID, KeepOpen: true, Disabled: item.ActionDisabled}, true
+		}
+	}
+	if item.ActionID2 != "" {
+		left := right - buttonSize - gap - buttonSize
+		if x >= card.x+left && x < card.x+left+buttonSize {
+			return Item{ID: item.ActionID2, KeepOpen: true, Disabled: item.ActionDisabled2}, true
+		}
+	}
+	return Item{}, false
+}
+
 func (m *Menu) drawSplit(canvas *render.Canvas, item Item, card rect, top, index, scale int32, ascent, descent int, hoverSide int32, withContent func(color.RGBA) color.RGBA) {
 	boxInset := theme.MenuPanelInset * scale
 	boxHeight := itemHeight(item) * scale
@@ -4141,6 +4388,12 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 			}
 			return Item{}, false
 		}
+		if len(item.Tabs) > 0 {
+			return m.tabsHit(item, card, top, x, y)
+		}
+		if item.ActionRow {
+			return m.actionRowHit(item, card, top, x, y)
+		}
 		if item.Section || item.Spacer || item.Separator || item.Split {
 			return Item{}, false
 		}
@@ -5011,6 +5264,15 @@ func itemHeight(item Item) int32 {
 	if item.Height > 0 {
 		return item.Height
 	}
+	if len(item.Tabs) > 0 {
+		return theme.GitHubTabHeight
+	}
+	if item.Feed || item.AvatarRow {
+		return theme.GitHubFeedRowHeight
+	}
+	if item.ActionRow {
+		return theme.MenuRowHeight
+	}
 	if item.Split {
 		return splitRowHeight()
 	}
@@ -5469,7 +5731,7 @@ func sameItems(a, b []Item) bool {
 		return false
 	}
 	for i := range a {
-		if a[i] != b[i] {
+		if !reflect.DeepEqual(a[i], b[i]) {
 			return false
 		}
 	}

@@ -75,6 +75,15 @@ const (
 	// so it keeps the volume card's width and cap.
 	AIMenuWidth     int32 = 460
 	AIMenuMaxHeight int32 = 640
+	// The GitHub card is a three-section list in the same right-chain slot, so
+	// it keeps the Wi-Fi/Bluetooth width and cap.
+	GitHubMenuWidth     int32 = 460
+	GitHubMenuMaxHeight int32 = 372
+	// The GitHub card's pinned tab header and premium feed rows.
+	GitHubTabHeight             int32 = 38
+	GitHubFeedRowHeight         int32 = 60
+	GitHubAvatarSize            int32 = 28
+	GitHubNotificationRowHeight int32 = 60
 	// The Phase 13 layout editor is a three-column panel: 460 px wide, a 12 px
 	// column inset and two 8 px gaps leave three equal 140 px columns. A quiet
 	// 20 px column-label band, a 6 px breath, a 1 px divider and 28 px rows.
@@ -338,6 +347,12 @@ var (
 	VolumeForeground          = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	// A powered-off Bluetooth adapter keeps a dim glyph, never the danger red.
 	BluetoothOffForeground = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
+	// A GitHub count of zero dims the glyph and value without hiding the slot.
+	GitHubZeroForeground = color.RGBA{R: 0x50, G: 0x50, B: 0x50, A: 0xff}
+	// GitHubFollowGlyph and GitHubStarGlyph are Font Awesome's user-plus and
+	// star, verified in CaskaydiaCove 3.5.0 for the activity rows.
+	GitHubFollowGlyph rune = '\U0000F234'
+	GitHubStarGlyph   rune = '\U0000F005'
 	ModuleForeground       = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	// Every danger tone shares the readable #d08a8a: the old #6b3a3a sat at
 	// 2.04:1 on #121212 and was almost invisible on the bar.
@@ -368,6 +383,9 @@ var (
 	MenuSelectedBackground  = color.RGBA{R: 0x33, G: 0x33, B: 0x33, A: 0xff}
 	MenuForeground          = color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
 	MenuSecondaryForeground = color.RGBA{R: 0x8a, G: 0x8a, B: 0x8a, A: 0xff}
+	// MenuReadForeground is a read feed title: quieter than unread but still
+	// legible on #121212.
+	MenuReadForeground = color.RGBA{R: 0xa0, G: 0xa0, B: 0xa0, A: 0xff}
 	// MenuDimForeground keeps a disabled row readable but clearly inactive.
 	MenuDimForeground = color.RGBA{R: 0x5e, G: 0x5e, B: 0x5e, A: 0xff}
 	// LayoutCheckboxBorder outlines the Phase 13 editor's 12 px checkbox mark.

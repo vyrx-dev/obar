@@ -16,6 +16,7 @@ type pressBar interface {
 	VolumeContains(x, y int32) bool
 	BluetoothContains(x, y int32) bool
 	AIContains(x, y int32) bool
+	GitHubContains(x, y int32) bool
 	WiFiContains(x, y int32) bool
 	NixContains(x, y int32) bool
 	CPUContains(x, y int32) bool
@@ -44,6 +45,8 @@ func pressTargetFor(b pressBar, x, y int32) clickTarget {
 		return targetBluetooth
 	case b.AIContains(x, y):
 		return targetAI
+	case b.GitHubContains(x, y):
+		return targetGitHub
 	case b.WiFiContains(x, y):
 		return targetWiFi
 	case b.NixContains(x, y):
