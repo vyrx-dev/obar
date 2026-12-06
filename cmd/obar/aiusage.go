@@ -555,20 +555,51 @@ func aiShortDuration(remaining time.Duration) string {
 }
 
 // aiMetricLabel turns the provider's own label and window into the card's
-// compact names: Rolling (5h), Weekly (7d), Monthly.
+// compact names: Rolling (5h), Weekly (7d), Monthly. A label that names a pool
+// rather than a window (Antigravity reports Gemini and Claude & GPT OSS
+// separately) becomes a context prefix, so two metrics with the same window
+// stay distinguishable: `Gemini · Rolling (5h)`. A label that already says the
+// window, including the generic session/week/month words, is not repeated.
 func aiMetricLabel(metric aiusage.Metric) string {
-	if metric.WindowSecs != nil {
-		seconds := *metric.WindowSecs
-		switch {
-		case seconds > 0 && seconds <= 86400:
-			return "Rolling (" + aiShortWindow(seconds) + ")"
-		case seconds == 604800:
-			return "Weekly (7d)"
-		case seconds >= 2419200 && seconds <= 2678400:
-			return "Monthly"
-		}
-	}
 	label := strings.TrimSpace(metric.Label)
+	phrase, hasWindow := aiWindowPhrase(metric)
+	if !hasWindow {
+		return aiFallbackMetricLabel(label)
+	}
+	if label == "" || aiWindowWord(label) || strings.EqualFold(label, phrase) {
+		return phrase
+	}
+	return aiTitleLabel(label) + " · " + phrase
+}
+
+func aiWindowPhrase(metric aiusage.Metric) (string, bool) {
+	if metric.WindowSecs == nil {
+		return "", false
+	}
+	seconds := *metric.WindowSecs
+	switch {
+	case seconds > 0 && seconds <= 86400:
+		return "Rolling (" + aiShortWindow(seconds) + ")", true
+	case seconds == 604800:
+		return "Weekly (7d)", true
+	case seconds >= 2419200 && seconds <= 2678400:
+		return "Monthly", true
+	}
+	return "", false
+}
+
+// aiWindowWord reports whether the label is one of the generic window names
+// rather than a pool name.
+func aiWindowWord(label string) bool {
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case "session", "hour", "rolling", "week", "weekly", "month", "monthly":
+		return true
+	}
+	return false
+}
+
+func aiFallbackMetricLabel(label string) string {
+	label = strings.TrimSpace(label)
 	if label == "" {
 		return "Usage"
 	}
@@ -580,7 +611,15 @@ func aiMetricLabel(metric aiusage.Metric) string {
 	case "month", "monthly":
 		return "Monthly"
 	}
-	return strings.ToUpper(label[:1]) + label[1:]
+	return aiTitleLabel(label)
+}
+
+func aiTitleLabel(label string) string {
+	runes := []rune(label)
+	if len(runes) == 0 {
+		return label
+	}
+	return string(unicode.ToUpper(runes[0])) + string(runes[1:])
 }
 
 func aiShortWindow(seconds int64) string {
