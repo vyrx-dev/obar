@@ -1,15 +1,26 @@
-// Package nixupdate reports how many whole days have passed since
-// /etc/nixos/flake.lock was last written, which is when the owner last ran
-// `nix flake update`. It reproduces the output of the owner's
-// last-updated-nix script: <7 days ok, 7-13 warning, 14+ critical, missing
-// file shown as "?" and treated as critical.
+// Package nixupdate reports how many whole days have passed since the locked
+// nixpkgs input was last updated, which is when the owner last ran
+// `nix flake update`. It reproduces the output of the owner's last-updated-nix
+// script: <7 days ok, 7-13 warning, 14+ critical, missing file shown as "?" and
+// treated as critical.
+//
+// The day count follows the running system's nixpkgs revision, not the lock
+// file's mtime. Rewriting /etc/nixos/flake.lock during `nixos-rebuild`, editing
+// flake.nix or checking out a branch updates that mtime without changing the
+// packages the system runs, so the mtime alone would reset the counter falsely.
+// Only a changed nixpkgs input, or a switched-to generation built from it, moves
+// the count.
 package nixupdate
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -18,19 +29,30 @@ import (
 )
 
 // refreshInterval matches the owner's Waybar interval of 1800 s. It is only a
-// safety net: the day count changes at midnight and inotify covers the file
-// itself, so an idle bar never sees a wakeup from this package except this one.
+// safety net: the day count changes at midnight and inotify covers both the
+// lock file and the system profile, so an idle bar never sees a wakeup from
+// this package except this one.
 const refreshInterval = 30 * time.Minute
 
-// watchRetryDelay is the first tick when the initial watch could not be armed,
-// so a directory that appears late is picked up without waiting half an hour.
-const watchRetryDelay = time.Second
+// watchRetryDelay is the first tick when a watch could not be armed, so a
+// directory that appears late is picked up without waiting half an hour.
+// watchRetryLimit bounds the retries so a machine without a NixOS tree does not
+// wake every second forever.
+const (
+	watchRetryDelay = time.Second
+	watchRetryLimit = 10
+)
 
-// Status is the displayed state: the whole days since the last flake update, or
-// Missing when the file is not there.
+// defaultProfilesDir is where nixos-rebuild keeps the system generations.
+const defaultProfilesDir = "/nix/var/nix/profiles"
+
+// Status is the displayed state: the whole days since the last nixpkgs update,
+// whether the lock file is missing, and whether the lock is ahead of the running
+// system (a rebuild that has not been switched to yet).
 type Status struct {
-	Days    int
-	Missing bool
+	Days           int
+	Missing        bool
+	RebuildPending bool
 }
 
 // Class is the styling class the owner's script assigns to a day count.
@@ -53,12 +75,41 @@ func (s Status) Class() Class {
 	}
 }
 
+// Detail is the read-only snapshot the Nix card shows. It is computed on demand
+// when the card opens and owns no background work.
+type Detail struct {
+	Status          Status
+	Release         string
+	RunningRev      string
+	LockedRev       string
+	Generation      int
+	GenerationCount int
+	LastRebuild     time.Time
+	Inputs          []InputInfo
+	TotalInputs     int
+}
+
+// InputInfo is one direct root input of the flake other than nixpkgs.
+type InputInfo struct {
+	Name         string
+	Rev          string
+	LastModified time.Time
+	Days         int
+}
+
 // Client caches the status of one flake.lock and signals Updates when the day
-// count or the file's presence actually changed.
+// count, the rebuild-pending state or the file's presence actually changed.
 type Client struct {
 	path string
 	dir  string
 	name string
+
+	// versionPath is /run/current-system/nixos-version; an empty path keeps the
+	// client on the lock file alone, which is what New gives unit tests.
+	versionPath string
+	// profilesDir is /nix/var/nix/profiles; the "system" symlink flips on every
+	// nixos-rebuild switch. An empty value skips that watch.
+	profilesDir string
 
 	updates chan struct{}
 
@@ -73,10 +124,14 @@ type Client struct {
 	stopWrite int
 
 	// watching and watchDescriptor are only touched by the run goroutine after
-	// New hands over. The descriptor lets stale events from a watch the kernel
-	// dropped during a directory replacement be ignored.
+	// New hands over. The descriptors let stale events from a watch the kernel
+	// dropped during a directory replacement be ignored. profilesWatching and
+	// profilesWatchDescriptor cover the second watch on the same descriptor.
 	watching        bool
 	watchDescriptor int
+
+	profilesWatching        bool
+	profilesWatchDescriptor int
 
 	logMu     sync.Mutex
 	lastError string
@@ -87,31 +142,42 @@ type Client struct {
 }
 
 // New reads the file once and starts watching its directory. path is normally
-// /etc/nixos/flake.lock.
+// /etc/nixos/flake.lock. It watches the lock file alone; NewSystem adds the
+// running system's version file and profile directory.
 func New(path string) *Client {
+	return NewSystem(path, "", "")
+}
+
+// NewSystem reads the lock once and watches both the lock directory and, when
+// profilesDir is non-empty, the system profile directory. versionPath is
+// normally /run/current-system/nixos-version.
+func NewSystem(flakeLockPath, versionPath, profilesDir string) *Client {
 	c := &Client{
-		path:            path,
-		dir:             filepath.Dir(path),
-		name:            filepath.Base(path),
-		updates:         make(chan struct{}, 1),
-		inotifyFd:       -1,
-		stopRead:        -1,
-		stopWrite:       -1,
-		watchDescriptor: -1,
-		stop:            make(chan struct{}),
-		done:            make(chan struct{}),
+		path:                    flakeLockPath,
+		dir:                     filepath.Dir(flakeLockPath),
+		name:                    filepath.Base(flakeLockPath),
+		versionPath:             versionPath,
+		profilesDir:             profilesDir,
+		updates:                 make(chan struct{}, 1),
+		inotifyFd:               -1,
+		stopRead:                -1,
+		stopWrite:               -1,
+		watchDescriptor:         -1,
+		profilesWatchDescriptor: -1,
+		stop:                    make(chan struct{}),
+		done:                    make(chan struct{}),
 	}
-	c.status = readStatus(path, time.Now())
+	c.status = readStatus(c.path, c.versionPath, time.Now())
 	c.startWatcher()
-	// The file may have changed between the stat above and the watch being
+	// The file may have changed between the read above and the watches being
 	// armed; that window would otherwise stay wrong until the 30 minute tick.
 	c.refresh()
 	go c.run()
 	return c
 }
 
-// Updates fires when the days since the last update, or the file's absence,
-// changed.
+// Updates fires when the days since the last update, the rebuild-pending state
+// or the file's absence changed.
 func (c *Client) Updates() <-chan struct{} { return c.updates }
 
 // Snapshot returns the cached status.
@@ -119,6 +185,23 @@ func (c *Client) Snapshot() Status {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.status
+}
+
+// Detail reads the running system and the lock file for the Nix card. It runs
+// only when the card opens, so it costs nothing while the card is closed.
+func (c *Client) Detail(now time.Time) Detail {
+	detail := Detail{Status: readStatus(c.path, c.versionPath, now)}
+	if running, ok := readRunningVersion(c.versionPath); ok {
+		detail.Release = running.Release
+		detail.RunningRev = running.Rev
+	}
+	lock := loadLock(c.path)
+	if nixpkgs, ok := lock.rootInputNode("nixpkgs"); ok {
+		detail.LockedRev = shortRev(nixpkgs.Locked.Rev)
+	}
+	detail.Generation, detail.GenerationCount, detail.LastRebuild = readGeneration(c.profilesDir)
+	detail.Inputs, detail.TotalInputs = readInputs(lock, now)
+	return detail
 }
 
 // Close stops the watcher and waits for it to exit.
@@ -132,18 +215,298 @@ func (c *Client) Close() {
 	})
 }
 
-func readStatus(path string, now time.Time) Status {
-	info, err := os.Stat(path)
-	if err != nil {
-		return Status{Missing: true}
+// runningVersion is the parsed /run/current-system/nixos-version, for example
+// "26.11.20261121.2786a2a".
+type runningVersion struct {
+	Release string
+	Date    time.Time
+	Rev     string
+}
+
+// flakeLock is the subset of flake.lock this package reads: the root node's
+// direct inputs and each node's locked revision.
+type flakeLock struct {
+	Root  string              `json:"root"`
+	Nodes map[string]lockNode `json:"nodes"`
+}
+
+type lockNode struct {
+	Inputs map[string]lockInput `json:"inputs"`
+	Locked lockLocked           `json:"locked"`
+}
+
+type lockInput struct {
+	Node string `json:"node"`
+}
+
+type lockLocked struct {
+	LastModified int64  `json:"lastModified"`
+	Rev          string `json:"rev"`
+}
+
+func readStatus(lockPath, versionPath string, now time.Time) Status {
+	lock := loadLock(lockPath)
+	running, versionOK := readRunningVersion(versionPath)
+
+	if versionOK {
+		// The running system is authoritative. When the lock holds the same
+		// nixpkgs revision, its own lastModified is the true update age; the
+		// lock file's mtime and unrelated edits never move it.
+		if locked, ok := lock.matchingInput(running.Rev); ok && locked.LastModified > 0 {
+			return Status{Days: clampDays(daysSince(now, time.Unix(locked.LastModified, 0)))}
+		}
+		status := Status{Days: clampDays(daysSince(now, running.Date))}
+		// A lock ahead of the running system is a rebuild waiting to be
+		// switched to. The count stays on the generation that is running, so it
+		// never resets before a successful rebuild.
+		if locked, ok := lock.rootInputNode("nixpkgs"); ok &&
+			strings.TrimSpace(locked.Locked.Rev) != "" &&
+			!revMatches(locked.Locked.Rev, running.Rev) {
+			status.RebuildPending = true
+		}
+		return status
 	}
-	return Status{Days: daysSince(now, info.ModTime())}
+
+	// No readable nixos-version (unit tests, or not a NixOS host): use the lock
+	// file's own nixpkgs timestamp, then the file's mtime, then report missing.
+	if locked, ok := lock.rootInputNode("nixpkgs"); ok && locked.Locked.LastModified > 0 {
+		return Status{Days: clampDays(daysSince(now, time.Unix(locked.Locked.LastModified, 0)))}
+	}
+	if info, err := os.Stat(lockPath); err == nil {
+		return Status{Days: clampDays(daysSince(now, info.ModTime()))}
+	}
+	return Status{Missing: true}
+}
+
+// readRunningVersion parses /run/current-system/nixos-version. The file holds
+// one line, for example "26.11.20261121.2786a2a".
+func readRunningVersion(path string) (runningVersion, bool) {
+	if path == "" {
+		return runningVersion{}, false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return runningVersion{}, false
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 4096))
+	if err != nil {
+		return runningVersion{}, false
+	}
+	return parseNixosVersion(string(data))
+}
+
+// parseNixosVersion splits <release>.<YYYYMMDD>.<rev>. The date token is found
+// from the end so a release with dotted parts still parses.
+func parseNixosVersion(version string) (runningVersion, bool) {
+	fields := strings.Split(strings.TrimSpace(version), ".")
+	if len(fields) < 3 {
+		return runningVersion{}, false
+	}
+	rev := strings.TrimSpace(fields[len(fields)-1])
+	if rev == "" {
+		return runningVersion{}, false
+	}
+	for index := len(fields) - 2; index >= 0; index-- {
+		token := fields[index]
+		if len(token) != 8 || !allDigits(token) {
+			continue
+		}
+		date, err := time.ParseInLocation("20060102", token, time.UTC)
+		if err != nil {
+			continue
+		}
+		release := strings.Join(fields[:index], ".")
+		if release == "" {
+			return runningVersion{}, false
+		}
+		return runningVersion{Release: release, Date: date, Rev: rev}, true
+	}
+	return runningVersion{}, false
+}
+
+func allDigits(value string) bool {
+	for _, char := range value {
+		if char < '0' || char > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func loadLock(path string) *flakeLock {
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	lock := &flakeLock{}
+	if err := json.Unmarshal(data, lock); err != nil {
+		return nil
+	}
+	return lock
+}
+
+func (l *flakeLock) rootNode() (lockNode, bool) {
+	if l == nil {
+		return lockNode{}, false
+	}
+	root := l.Root
+	if root == "" {
+		root = "root"
+	}
+	node, ok := l.Nodes[root]
+	return node, ok
+}
+
+func (l *flakeLock) rootInputNode(name string) (lockNode, bool) {
+	root, ok := l.rootNode()
+	if !ok {
+		return lockNode{}, false
+	}
+	input, ok := root.Inputs[name]
+	if !ok || input.Node == "" {
+		return lockNode{}, false
+	}
+	node, ok := l.Nodes[input.Node]
+	return node, ok
+}
+
+// matchingInput finds a root input whose locked rev starts with the running
+// system's rev, preferring the canonical nixpkgs input.
+func (l *flakeLock) matchingInput(rev string) (lockLocked, bool) {
+	if strings.TrimSpace(rev) == "" {
+		return lockLocked{}, false
+	}
+	root, ok := l.rootNode()
+	if !ok {
+		return lockLocked{}, false
+	}
+	if node, ok := l.rootInputNode("nixpkgs"); ok && revMatches(node.Locked.Rev, rev) {
+		return node.Locked, true
+	}
+	names := make([]string, 0, len(root.Inputs))
+	for name := range root.Inputs {
+		if name != "nixpkgs" {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		node, ok := l.rootInputNode(name)
+		if ok && revMatches(node.Locked.Rev, rev) {
+			return node.Locked, true
+		}
+	}
+	return lockLocked{}, false
+}
+
+// revMatches reports whether the locked revision starts with the running one.
+func revMatches(locked, running string) bool {
+	locked = strings.ToLower(strings.TrimSpace(locked))
+	running = strings.ToLower(strings.TrimSpace(running))
+	return locked != "" && running != "" && strings.HasPrefix(locked, running)
+}
+
+func shortRev(rev string) string {
+	rev = strings.TrimSpace(rev)
+	if len(rev) > 7 {
+		return rev[:7]
+	}
+	return rev
+}
+
+// readGeneration reads the active system generation, how many are kept and
+// when the "system" symlink last flipped.
+func readGeneration(profilesDir string) (generation, count int, rebuilt time.Time) {
+	if profilesDir == "" {
+		profilesDir = defaultProfilesDir
+	}
+	if target, err := os.Readlink(filepath.Join(profilesDir, "system")); err == nil {
+		generation = generationNumber(filepath.Base(target))
+	}
+	entries, err := os.ReadDir(profilesDir)
+	if err == nil {
+		for _, entry := range entries {
+			if generationNumber(entry.Name()) > 0 {
+				count++
+			}
+		}
+	}
+	if info, err := os.Lstat(filepath.Join(profilesDir, "system")); err == nil {
+		rebuilt = info.ModTime()
+	}
+	return generation, count, rebuilt
+}
+
+// generationNumber parses "system-<n>-link".
+func generationNumber(name string) int {
+	if !strings.HasPrefix(name, "system-") || !strings.HasSuffix(name, "-link") {
+		return 0
+	}
+	number := 0
+	digits := strings.TrimSuffix(strings.TrimPrefix(name, "system-"), "-link")
+	if digits == "" {
+		return 0
+	}
+	for _, char := range digits {
+		if char < '0' || char > '9' {
+			return 0
+		}
+		number = number*10 + int(char-'0')
+	}
+	return number
+}
+
+// readInputs lists the direct root inputs other than nixpkgs, oldest first. A
+// followed input has no locked node and is skipped; TotalInputs keeps the full
+// direct-input count.
+func readInputs(lock *flakeLock, now time.Time) ([]InputInfo, int) {
+	root, ok := lock.rootNode()
+	if !ok {
+		return nil, 0
+	}
+	inputs := make([]InputInfo, 0, len(root.Inputs))
+	for name, input := range root.Inputs {
+		if name == "nixpkgs" {
+			continue
+		}
+		node, ok := lock.rootInputNode(name)
+		if !ok || input.Node == "" {
+			continue
+		}
+		info := InputInfo{Name: name, Rev: node.Locked.Rev}
+		if node.Locked.LastModified > 0 {
+			info.LastModified = time.Unix(node.Locked.LastModified, 0)
+			info.Days = clampDays(daysSince(now, info.LastModified))
+		}
+		inputs = append(inputs, info)
+	}
+	sort.SliceStable(inputs, func(i, j int) bool {
+		left, right := inputs[i].LastModified, inputs[j].LastModified
+		// An input without a timestamp has no age; keep it at the end instead
+		// of treating the zero time as the oldest possible entry.
+		if left.IsZero() != right.IsZero() {
+			return !left.IsZero()
+		}
+		return left.Before(right)
+	})
+	return inputs, len(root.Inputs)
 }
 
 // daysSince truncates towards zero like the script's shell integer division.
 // The script works in whole seconds, so 8.49 days is 8d.
 func daysSince(now, modified time.Time) int {
 	return int((now.Unix() - modified.Unix()) / 86400)
+}
+
+func clampDays(days int) int {
+	if days < 0 {
+		return 0
+	}
+	return days
 }
 
 // startWatcher creates the inotify instance and the stop pipe. A failure here
@@ -161,19 +524,24 @@ func (c *Client) startWatcher() {
 		return
 	}
 	c.inotifyFd, c.stopRead, c.stopWrite = fd, pipe[0], pipe[1]
-	c.ensureWatch()
+	c.ensureWatches()
 }
 
-// watchMask covers every way flake.lock or its directory can be rewritten:
-// in-place writes, utimes, and an editor or `nix flake update` replacing the
-// file by rename.
+// watchMask covers every way the lock file, a profile symlink or a directory
+// can be rewritten: in-place writes, utimes, and an editor, `nix flake update`
+// or `nixos-rebuild switch` replacing an entry by rename.
 const watchMask = unix.IN_MODIFY | unix.IN_ATTRIB | unix.IN_CLOSE_WRITE |
 	unix.IN_CREATE | unix.IN_MOVED_TO | unix.IN_MOVED_FROM | unix.IN_DELETE |
 	unix.IN_DELETE_SELF | unix.IN_MOVE_SELF | unix.IN_ONLYDIR
 
-// ensureWatch (re)adds the directory watch. The kernel drops a watch when the
-// directory is removed or replaced, so it is retried after every tick.
-func (c *Client) ensureWatch() {
+func (c *Client) ensureWatches() {
+	c.ensureLockWatch()
+	c.ensureProfilesWatch()
+}
+
+// ensureLockWatch (re)adds the lock directory watch. The kernel drops a watch
+// when the directory is removed or replaced, so it is retried after a tick.
+func (c *Client) ensureLockWatch() {
 	if c.inotifyFd < 0 || c.watching {
 		return
 	}
@@ -187,18 +555,60 @@ func (c *Client) ensureWatch() {
 	c.clearWatcherError()
 }
 
-func (c *Client) dropWatch() {
+// ensureProfilesWatch watches the profile directory for the "system" symlink
+// flip that nixos-rebuild performs on every switch.
+func (c *Client) ensureProfilesWatch() {
+	if c.inotifyFd < 0 || c.profilesDir == "" || c.profilesWatching {
+		return
+	}
+	descriptor, err := unix.InotifyAddWatch(c.inotifyFd, c.profilesDir, watchMask)
+	if err != nil {
+		c.logWatcherError(fmt.Errorf("watch %s: %w", c.profilesDir, err))
+		return
+	}
+	c.profilesWatchDescriptor = descriptor
+	c.profilesWatching = true
+	c.clearWatcherError()
+}
+
+func (c *Client) watchesArmed() bool {
+	return c.watching && (c.profilesDir == "" || c.profilesWatching)
+}
+
+func (c *Client) dropLockWatch() {
 	c.watching = false
 	c.watchDescriptor = -1
 }
 
-// recoverWatch retries a watch the kernel dropped. The directory may be
+func (c *Client) dropProfilesWatch() {
+	c.profilesWatching = false
+	c.profilesWatchDescriptor = -1
+}
+
+// rearmWatches retries the watches that are not armed, on the short delay near
+// startup and on the long tick afterwards.
+func (c *Client) rearmWatches(attempts int) (time.Time, int) {
+	c.ensureWatches()
+	if c.watchesArmed() || attempts >= watchRetryLimit {
+		return time.Now().Add(refreshInterval), 0
+	}
+	return time.Now().Add(watchRetryDelay), attempts + 1
+}
+
+// recoverWatches retries a watch the kernel dropped. The directory may be
 // mid-replacement, so a few one-second retries usually catch it; the 30 minute
 // tick is the last resort. Close interrupts the wait.
-func (c *Client) recoverWatch() {
-	for attempt := 0; attempt < 5 && !c.watching && c.inotifyFd >= 0; attempt++ {
-		c.ensureWatch()
-		if c.watching {
+func (c *Client) recoverWatches(lockLost, profilesLost bool) {
+	for attempt := 0; attempt < 5 && c.inotifyFd >= 0; attempt++ {
+		if lockLost {
+			c.ensureLockWatch()
+			lockLost = !c.watching
+		}
+		if profilesLost {
+			c.ensureProfilesWatch()
+			profilesLost = !c.profilesWatching
+		}
+		if !lockLost && !profilesLost {
 			return
 		}
 		if !c.waitForTick(time.Now().Add(time.Second)) {
@@ -212,9 +622,11 @@ func (c *Client) run() {
 	defer c.closeDescriptors()
 
 	next := time.Now().Add(refreshInterval)
-	if c.inotifyFd >= 0 && !c.watching {
-		// The initial watch did not arm; try again on a short first tick.
+	watchAttempts := 0
+	if c.inotifyFd >= 0 && !c.watchesArmed() {
+		// A watch did not arm; try again on a short first tick.
 		next = time.Now().Add(watchRetryDelay)
+		watchAttempts = 1
 	}
 	for {
 		if c.inotifyFd < 0 {
@@ -244,7 +656,7 @@ func (c *Client) run() {
 				return
 			}
 			c.refresh()
-			next = time.Now().Add(refreshInterval)
+			next, watchAttempts = c.rearmWatches(watchAttempts)
 			continue
 		}
 
@@ -253,15 +665,19 @@ func (c *Client) run() {
 		}
 		if n == 0 {
 			c.refresh()
-			c.ensureWatch()
-			next = time.Now().Add(refreshInterval)
+			next, watchAttempts = c.rearmWatches(watchAttempts)
 			continue
 		}
 		if polled[0].Revents&unix.POLLIN != 0 {
-			refresh, watchLost := c.readEvents()
-			if watchLost {
-				c.dropWatch()
-				c.recoverWatch()
+			refresh, lockLost, profilesLost := c.readEvents()
+			if lockLost {
+				c.dropLockWatch()
+			}
+			if profilesLost {
+				c.dropProfilesWatch()
+			}
+			if lockLost || profilesLost {
+				c.recoverWatches(lockLost, profilesLost)
 				refresh = true
 			}
 			if refresh {
@@ -269,8 +685,9 @@ func (c *Client) run() {
 			}
 		}
 		if polled[0].Revents&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 {
-			c.dropWatch()
-			c.recoverWatch()
+			c.dropLockWatch()
+			c.dropProfilesWatch()
+			c.recoverWatches(true, c.profilesDir != "")
 			c.refresh()
 		}
 	}
@@ -306,21 +723,21 @@ func (c *Client) closeDescriptors() {
 }
 
 // readEvents drains the inotify queue and reports whether anything the label
-// depends on happened, plus whether the kernel dropped the watch. refresh
-// re-stats and filters out changes that do not move the day count.
-func (c *Client) readEvents() (refresh, watchLost bool) {
+// depends on happened, plus which watch the kernel dropped. refresh re-reads and
+// filters out changes that do not move the visible status.
+func (c *Client) readEvents() (refresh, lockLost, profilesLost bool) {
 	buf := make([]byte, 4096)
 	for {
 		n, err := unix.Read(c.inotifyFd, buf)
 		if err == unix.EAGAIN || err == unix.EINTR {
-			return refresh, watchLost
+			return refresh, lockLost, profilesLost
 		}
 		if err != nil {
 			c.logWatcherError(fmt.Errorf("read: %w", err))
-			return true, true
+			return true, true, true
 		}
 		if n <= 0 {
-			return refresh, watchLost
+			return refresh, lockLost, profilesLost
 		}
 		for offset := 0; offset+unix.SizeofInotifyEvent <= n; {
 			// The kernel writes this struct; x/sys has no decoder for it.
@@ -328,25 +745,39 @@ func (c *Client) readEvents() (refresh, watchLost bool) {
 			length := int(event.Len)
 			nameEnd := offset + unix.SizeofInotifyEvent + length
 			if length < 0 || nameEnd > n {
-				return true, watchLost
+				return true, lockLost, profilesLost
 			}
 			name := string(trimNul(buf[offset+unix.SizeofInotifyEvent : nameEnd]))
 			offset = nameEnd
+			descriptor := int(event.Wd)
 
-			switch {
-			case event.Mask&unix.IN_Q_OVERFLOW != 0:
+			if event.Mask&unix.IN_Q_OVERFLOW != 0 {
 				refresh = true
-			case int(event.Wd) != c.watchDescriptor:
-				// Queued for a watch that was already dropped and replaced.
-			case event.Mask&unix.IN_IGNORED != 0:
-				watchLost = true
-				refresh = true
-			case event.Mask&(unix.IN_DELETE_SELF|unix.IN_MOVE_SELF|unix.IN_UNMOUNT) != 0:
-				watchLost = true
-				refresh = true
-			case event.Mask&unix.IN_ISDIR != 0:
-			case name == c.name:
-				refresh = true
+				continue
+			}
+			if c.watching && descriptor == c.watchDescriptor {
+				switch {
+				case event.Mask&unix.IN_IGNORED != 0:
+					lockLost, refresh = true, true
+				case event.Mask&(unix.IN_DELETE_SELF|unix.IN_MOVE_SELF|unix.IN_UNMOUNT) != 0:
+					lockLost, refresh = true, true
+				case event.Mask&unix.IN_ISDIR != 0:
+				case name == c.name:
+					refresh = true
+				}
+			}
+			if c.profilesDir != "" && c.profilesWatching && descriptor == c.profilesWatchDescriptor {
+				switch {
+				case event.Mask&unix.IN_IGNORED != 0:
+					profilesLost, refresh = true, true
+				case event.Mask&(unix.IN_DELETE_SELF|unix.IN_MOVE_SELF|unix.IN_UNMOUNT) != 0:
+					profilesLost, refresh = true, true
+				case event.Mask&unix.IN_ISDIR != 0:
+				case name == "system" || strings.HasPrefix(name, "system-"):
+					// A switch creates system-<n>-link and flips the system
+					// symlink; either event means the running system changed.
+					refresh = true
+				}
 			}
 		}
 	}
@@ -359,10 +790,10 @@ func trimNul(name []byte) []byte {
 	return name
 }
 
-// refresh re-stats the file and signals only on a visible change, so touching
-// the file inside one day never repaints the bar.
+// refresh re-reads the running system and lock file and signals only on a
+// visible change, so touching the file inside one day never repaints the bar.
 func (c *Client) refresh() {
-	status := readStatus(c.path, time.Now())
+	status := readStatus(c.path, c.versionPath, time.Now())
 	c.mu.Lock()
 	changed := status != c.status
 	c.status = status
