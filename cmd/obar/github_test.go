@@ -93,10 +93,8 @@ func TestGitHubTabsAndNotificationRows(t *testing.T) {
 	if tabs.Tabs[0].ID != githubTabNotificationsID || tabs.Tabs[1].ID != githubTabActivityID {
 		t.Fatalf("tab ids = %+v", tabs.Tabs)
 	}
-	actions := githubItemByID(t, items, "github:actions")
-	if !actions.ActionRow || !actions.Pinned || actions.Height != theme.MenuRowHeight ||
-		actions.ActionID != githubRefreshID || actions.ActionID2 != githubMarkReadID {
-		t.Fatalf("action row = %+v", actions)
+	if tabs.ActionID != githubRefreshID || tabs.ActionID2 != githubMarkReadID || !tabs.Pinned {
+		t.Fatalf("tab actions = %+v", tabs)
 	}
 
 	thread := githubItemByID(t, items, githubThreadID+"1")
@@ -128,7 +126,7 @@ func TestGitHubActivityTabShowsOneEventPerRow(t *testing.T) {
 	view.tab = githubTabActivity
 	_, items := githubMenuItems(view)
 	tabs := githubItemByID(t, items, "github:tabs")
-	if tabs.ActiveTab != githubTabActivity || tabs.ActionID2 != "" {
+	if tabs.ActiveTab != githubTabActivity || tabs.ActionID2 != githubMarkReadID {
 		t.Fatalf("active activity tabs = %+v", tabs)
 	}
 	for _, id := range []string{"github:thread:1", "github:thread:3"} {
@@ -235,24 +233,24 @@ func TestGitHubRefreshSpinnerAndMarkReadGating(t *testing.T) {
 	view.spinning = true
 	view.markingRead = true
 	_, items := githubMenuItems(view)
-	actions := githubItemByID(t, items, "github:actions")
-	if !actions.ActionSpin || !actions.ActionDisabled || !actions.ActionDisabled2 {
-		t.Fatalf("actions while reading = %+v", actions)
+	tabs := githubItemByID(t, items, "github:tabs")
+	if !tabs.ActionSpin || !tabs.ActionDisabled || !tabs.ActionDisabled2 {
+		t.Fatalf("tabs while reading = %+v", tabs)
 	}
 
 	view = githubTestView()
 	view.threads = nil
 	_, items = githubMenuItems(view)
-	actions = githubItemByID(t, items, "github:actions")
-	if actions.ActionDisabled2 {
+	tabs = githubItemByID(t, items, "github:tabs")
+	if tabs.ActionDisabled2 {
 		t.Fatal("global clear-all is disabled with no unread threads")
 	}
 
 	view = githubTestView()
 	view.tab = githubTabActivity
 	_, items = githubMenuItems(view)
-	actions = githubItemByID(t, items, "github:actions")
-	if actions.ActionID2 != githubMarkReadID {
+	tabs = githubItemByID(t, items, "github:tabs")
+	if tabs.ActionID2 != githubMarkReadID {
 		t.Fatal("Activity tab lost the global clear-all")
 	}
 }
@@ -737,5 +735,39 @@ func TestGitHubActivityRowsHaveNoSectionHeadings(t *testing.T) {
 	}
 	if githubItemByID(t, items, "github:activity:star:vyrx-dev/tarang:dave").AvatarGlyph != theme.GitHubStarGlyph {
 		t.Fatal("star row lost its glyph")
+	}
+}
+
+func TestGitHubClearResultKeepsRowsOnFailureAndInvalidatesOnSuccess(t *testing.T) {
+	card := githubTestCard()
+	card.etag = `W/"old"`
+	card.lastModified = "old"
+	card.threads = []github.Thread{{ID: "1", Unread: true}}
+	card.activity = []githubActivity{{ID: "follower:alice", Kind: githubActivityFollower, Login: "alice"}}
+	if applyGitHubMarkReadResult(&card, github.Failure{Kind: github.KindTimeout}) {
+		t.Fatal("a failed clear reported success")
+	}
+	if len(card.threads) != 1 || len(card.activity) != 1 || card.etag != `W/"old"` ||
+		card.markReadErr == nil {
+		t.Fatalf("failed clear changed the card: %+v", card)
+	}
+	if !applyGitHubMarkReadResult(&card, nil) {
+		t.Fatal("a successful clear reported failure")
+	}
+	if len(card.threads) != 0 || len(card.activity) != 0 ||
+		card.etag != "" || card.lastModified != "" || card.markReadErr != nil {
+		t.Fatalf("successful clear kept stale state: %+v", card)
+	}
+	if count, ok := githubBarLabel(card); count != 0 || !ok {
+		t.Fatalf("clear did not zero the bar: %d/%v", count, ok)
+	}
+}
+
+func TestGitHubRowsDisableHover(t *testing.T) {
+	_, items := githubMenuItems(githubTestView())
+	for _, item := range items {
+		if (item.Feed || item.AvatarRow) && !item.NoHover {
+			t.Fatalf("row keeps a hover band: %+v", item)
+		}
 	}
 }

@@ -2137,6 +2137,9 @@ func main() {
 	handleGitHubSelect := func(item menu.Item) {
 		if tab, ok := githubTabForID(item.ID); ok {
 			githubTab = tab
+			if githubMenu != nil {
+				githubMenu.ResetScroll()
+			}
 			refreshGitHubMenu()
 			if tab == githubTabActivity {
 				requestGitHubProfile(false)
@@ -3394,14 +3397,12 @@ func main() {
 		case err := <-githubMarkReads:
 			githubMarkReadInFlight = false
 			now := time.Now()
-			if err != nil {
-				gh.markReadErr = err
+			if !applyGitHubMarkReadResult(&gh, err) {
 				if github.KindOf(err) == github.KindRateLimit {
 					githubRateLimitedUntil = githubRateLimitUntil(err, now)
 				}
 				logGitHubOnce(err)
 			} else {
-				applyGitHubMarkedRead(&gh)
 				githubLastSuccess = now
 				githubRateLimitedUntil = time.Time{}
 				updateGitHubLabel()

@@ -201,28 +201,21 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 		tab = githubTabNotifications
 	}
 	tabs := menu.Item{
-		ID:        "github:tabs",
-		Pinned:    true,
-		Height:    theme.GitHubTabHeight,
-		Tabs:      []menu.Tab{{Label: "Notifications", ID: githubTabNotificationsID}, {Label: "Activity", ID: githubTabActivityID}},
-		ActiveTab: tab,
+		ID:              "github:tabs",
+		Pinned:          true,
+		Height:          theme.GitHubTabHeight,
+		Tabs:            []menu.Tab{{Label: "Notifications", ID: githubTabNotificationsID}, {Label: "Activity", ID: githubTabActivityID}},
+		ActiveTab:       tab,
+		ActionID:        githubRefreshID,
+		ActionIcon:      githubRefreshIcon,
+		ActionSpin:      view.spinning,
+		ActionDisabled:  view.spinning || githubRateLimited(view.rateLimitedUntil, view.now),
+		ActionID2:       githubMarkReadID,
+		ActionIcon2:     githubMarkReadIcon,
+		ActionDisabled2: view.markingRead || githubRateLimited(view.rateLimitedUntil, view.now),
 	}
-	actions := menu.Item{
-		ID:             "github:actions",
-		Pinned:         true,
-		Height:         theme.MenuRowHeight,
-		ActionRow:      true,
-		ActionID:       githubRefreshID,
-		ActionIcon:     githubRefreshIcon,
-		ActionSpin:     view.spinning,
-		ActionDisabled: view.spinning || githubRateLimited(view.rateLimitedUntil, view.now),
-	}
-	actions.ActionID2 = githubMarkReadID
-	actions.ActionIcon2 = githubMarkReadIcon
-	actions.ActionDisabled2 = view.markingRead ||
-		githubRateLimited(view.rateLimitedUntil, view.now)
 
-	items := []menu.Item{tabs, actions}
+	items := []menu.Item{tabs}
 	if githubRateLimited(view.rateLimitedUntil, view.now) {
 		items = append(items, menu.Item{
 			Label:  githubRateLimitText(view.rateLimitedUntil, view.now),
@@ -278,18 +271,18 @@ func githubNotificationRows(view githubCardView) []menu.Item {
 	}
 	for _, thread := range shown {
 		row := menu.Item{
-			ID:             githubThreadID + thread.ID,
-			Feed:           true,
-			Label:          githubThreadLabel(thread),
-			FeedSource:     thread.Repo,
-			FeedReason:     githubReason(thread.Reason),
-			FeedUnread:     thread.Unread,
-			FeedRead:       !thread.Unread,
-			Trailing:       github.RelativeTime(thread.UpdatedAt, view.now),
-			Height:         theme.GitHubFeedRowHeight,
-			Static:         thread.URL == "",
-			KeepOpen:       thread.URL != "",
-			MiddleEllipsis: false,
+			ID:         githubThreadID + thread.ID,
+			Feed:       true,
+			Label:      githubThreadLabel(thread),
+			FeedSource: thread.Repo,
+			FeedReason: githubReason(thread.Reason),
+			FeedUnread: thread.Unread,
+			FeedRead:   !thread.Unread,
+			Trailing:   github.RelativeTime(thread.UpdatedAt, view.now),
+			Height:     theme.GitHubFeedRowHeight,
+			Static:     thread.URL == "",
+			KeepOpen:   thread.URL != "",
+			NoHover:    true,
 		}
 		rows = append(rows, row)
 	}
@@ -356,6 +349,7 @@ func githubActivityRow(event githubActivity, now time.Time) menu.Item {
 		Height:        theme.GitHubFeedRowHeight,
 		Static:        event.URL == "",
 		KeepOpen:      event.URL != "",
+		NoHover:       true,
 	}
 }
 
@@ -716,6 +710,18 @@ func applyFollowers(card *githubCard, result github.Followers, err error) {
 		card.followers.Total = result.Total
 		card.followersOK = true
 	}
+}
+
+// applyGitHubMarkReadResult applies the server PUT result: a failure keeps the
+// rows and records one error, a success clears the rows and invalidates the
+// notification validators so old read rows cannot reappear from a 304.
+func applyGitHubMarkReadResult(card *githubCard, err error) bool {
+	if err != nil {
+		card.markReadErr = err
+		return false
+	}
+	applyGitHubMarkedRead(card)
+	return true
 }
 
 // applyGitHubMarkedRead drops the unread state after a successful

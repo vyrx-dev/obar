@@ -2,7 +2,7 @@
 
 Date: 2026-12-05. Status: implemented on `feature/github-notifications`, merged
 with `main` at `481b17b`, PR #74 pending, no merge. Visuals:
-`/tmp/opencode/github-activity-v6.png` and `/tmp/opencode/github-live-card-v6.png`.
+`/tmp/opencode/github-activity-v7.png` and `/tmp/opencode/github-live-card-v7.png`.
 
 ## Decision
 
@@ -32,21 +32,20 @@ per-thread mark-read, PATCH, DELETE, subscription, follow or star call.
   box. Left-click opens the card; middle-click toggles the tenth text label
   (`gh 6` / `gh 0` dim / `gh --`); right and wheel do nothing.
 - Card: 460 px wide, capped at 372 px, square, `#121212`, the shared 10 px
-  bar-side band and screen-facing border, no title. A pinned 38 px full-bleed
-  segmented control has two equal halves spanning the card edge to edge: the
-  active half is filled `#333333` with a left-aligned 14 px 13/600 `#d0d0d0`
-  label, the inactive `#121212` half has a left-aligned 14 px 13/400 `#8a8a8a`
-  label; square, no outer inset, with a 1 px `#2a2a2a` divider below. A pinned
-  28 px action row right-aligns the 28 px refresh button (shared 270° arc only
-  in flight) and the global clear-all tick.
+  bar-side band and screen-facing border, no title. A pinned 38 px header row has compact chips at the left (label + 14 px
+  padding, 32 px tall, active filled `#333333`/13-600 `#d0d0d0`, inactive
+  transparent/13-400 `#8a8a8a`, 8 px between) and the 28 px refresh plus global
+  clear-all tick on the same row at the right. No full-width fill and no
+  separate action row.
 - Notifications: one 60 px row per event with 14 px padding, an unread 6 px
   dot, a 10/400 source line and relative time, a one-line ellipsised 13/600
   title (12/400 `#a0a0a0` read) and an 11/400 reason; click opens the strict
   github.com page.
-- Clear-all is available on both tabs: one PUT marks all notifications read,
-  empties Notifications, clears Activity, resets the follower/star baseline to
-  the current state, zeroes the bar and leaves both tabs empty until genuinely
-  new events arrive.
+- Clear-all is available on both tabs: one PUT marks all notifications read on
+  GitHub first; on success it empties Notifications, invalidates the ETag/cache,
+  clears Activity, resets the follower/star baseline to the current state,
+  zeroes the bar and leaves both tabs empty until genuinely new events arrive.
+  A failure keeps the rows and shows one error.
 - Activity: one list of up to three recent GraphQL followers first (no time),
   then the newest six GraphQL stars across all owned non-fork repos by
   `starredAt` desc (with time). One 60 px row each with a 28 px circular
