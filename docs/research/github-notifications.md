@@ -142,7 +142,7 @@ On 2026-12-05, `gh auth status` reported an authenticated account. A gated
 starred repos. No title, login or token was printed. The owner's bar was
 running throughout, so the new binary replaced it with `setsid` and no second
 bar was left. The live Notifications card was captured at
-`/tmp/opencode/github-live-card-v7.png` and the both-tab mockup at
-`/tmp/opencode/github-activity-v7.png`; PR #74 is still pending and the idle numbers
+`/tmp/opencode/github-live-card-v8.png` and the both-tab mockup at
+`/tmp/opencode/github-activity-v8.png`; PR #74 is still pending and the idle numbers
 are not claimed. The fake-`gh` tests cover the PUT, the tabs, the 60 px rows,
 new-activity detection and the rate-limit backoff.

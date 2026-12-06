@@ -3133,16 +3133,17 @@ func (m *Menu) tabLabelRects(item Item, card rect, scale int32) (lefts, widths [
 	return lefts, widths
 }
 
-// tabChips returns each compact chip's left edge and width: 14 px horizontal
-// padding around the 13 px label and 8 px between chips.
+// tabChips returns each tab's left edge and width: 14 px horizontal padding
+// around the 13 px label, adjacent from the card's left edge so the active
+// fill has no gap above or beside it.
 func (m *Menu) tabChips(item Item, card rect, scale int32) (lefts, widths []int32) {
-	left := card.x + 14*scale
+	left := card.x
 	for index, tab := range item.Tabs {
 		face := m.tabFace(index == item.ActiveTab)
 		width := int32(face.MeasureString(tab.Label)) + 28*scale
 		lefts = append(lefts, left)
 		widths = append(widths, width)
-		left += width + 8*scale
+		left += width
 	}
 	return lefts, widths
 }
@@ -3153,13 +3154,11 @@ func (m *Menu) drawTabs(canvas *render.Canvas, item Item, card rect, top, rowHei
 	withContent func(color.RGBA) color.RGBA) {
 	buttonSize := 28 * scale
 	gap := 6 * scale
-	chipHeight := 32 * scale
-	chipY := top + (rowHeight-chipHeight)/2
 	lefts, widths := m.tabChips(item, card, scale)
 	for index, tab := range item.Tabs {
 		active := index == item.ActiveTab
 		if active {
-			canvas.FillRect(lefts[index], chipY, widths[index], chipHeight,
+			canvas.FillRect(lefts[index], top, widths[index], rowHeight-scale,
 				withContent(theme.MenuSelectedBackground))
 		}
 		face := m.tabFace(active)
@@ -3168,7 +3167,7 @@ func (m *Menu) drawTabs(canvas *render.Canvas, item Item, card rect, top, rowHei
 			colour = theme.MenuForeground
 		}
 		ascent, descent, _ := face.Metrics()
-		baseline := chipY + (chipHeight+int32(ascent)-int32(descent))/2
+		baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
 		canvas.DrawString(face, lefts[index]+14*scale, baseline, tab.Label, withContent(colour))
 	}
 
@@ -3271,10 +3270,6 @@ func (m *Menu) tabsHit(item Item, card rect, top, x, y int32) (Item, bool) {
 		}
 	}
 	lefts, widths := m.tabChips(item, card, 1)
-	chipY := top + (itemHeight(item)-32)/2
-	if y < chipY || y >= chipY+32 {
-		return Item{}, false
-	}
 	for index := range item.Tabs {
 		if x >= lefts[index] && x < lefts[index]+widths[index] {
 			return Item{ID: item.Tabs[index].ID, KeepOpen: true}, true

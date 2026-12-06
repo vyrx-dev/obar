@@ -2,7 +2,7 @@
 
 Date: 2026-12-05. Status: implemented on `feature/github-notifications`, merged
 with `main` at `481b17b`, PR #74 pending, no merge. Visuals:
-`/tmp/opencode/github-activity-v7.png` and `/tmp/opencode/github-live-card-v7.png`.
+`/tmp/opencode/github-activity-v8.png` and `/tmp/opencode/github-live-card-v8.png`.
 
 ## Decision
 

@@ -71,8 +71,8 @@ notifications, an ETag, 160 followers and 3 starred repos on 2026-12-05 without
 printing titles, logins or tokens. The owner's bar was running, so no second
 bar was started and no live RSS/CPU or screenshot is claimed; the tabs, 52 px
 rows, mark-read, rate-limit backoff and tenth text toggle are covered by tests
-but not claimed live. The redesign preview is `/tmp/opencode/github-activity-v7.png`
-(both tabs) and the live Notifications card is `/tmp/opencode/github-live-card-v7.png`.
+but not claimed live. The redesign preview is `/tmp/opencode/github-activity-v8.png`
+(both tabs) and the live Notifications card is `/tmp/opencode/github-live-card-v8.png`.
 PR #74; no merge, the owner reviews.
 
 ### Media compact label (2026-11-30)
