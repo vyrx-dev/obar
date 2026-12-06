@@ -21,14 +21,14 @@ func Ellipsize(measure func(rune) int32, text string, maxWidth int32) string {
 		return ""
 	}
 	width := int32(0)
-	cut := 0
+	cut := len(text)
 	for index, r := range text {
 		runeWidth := measure(r)
 		if width+runeWidth+ellipsisWidth > maxWidth {
+			cut = index
 			break
 		}
 		width += runeWidth
-		cut = index + len(string(r))
 	}
 	return text[:cut] + string(ellipsis)
 }

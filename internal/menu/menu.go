@@ -5751,12 +5751,47 @@ func (m *Menu) blurRegion(width, height, scale int32) []wl.InputRect {
 	if state == nil || progress <= 0 {
 		return nil
 	}
+	if scale < 1 {
+		scale = 1
+	}
 	_, plate, ok := m.cardRects(state, width, height, scale, progress)
 	if !ok {
 		return nil
 	}
-	tl, tr, br, bl := cardCornerRadii(state.position, state.borderLeft, state.borderRight, scale)
-	return wl.RoundedBlurRects(plate.x, plate.y, plate.w, plate.h, tl, tr, br, bl)
+	// Compute the rounded blur strips in logical coordinates and scale them up
+	// so wl's logicalBlurRects divides back cleanly without ceiling-rounding
+	// outward into the rounded corner cutouts on HiDPI outputs.
+	logX := ceilDivInt32(plate.x, scale)
+	logY := ceilDivInt32(plate.y, scale)
+	logRight := floorDivInt32(plate.x+plate.w, scale)
+	logBottom := floorDivInt32(plate.y+plate.h, scale)
+	logW, logH := logRight-logX, logBottom-logY
+	if logW <= 0 || logH <= 0 {
+		return nil
+	}
+	tl, tr, br, bl := cardCornerRadii(state.position, state.borderLeft, state.borderRight, 1)
+	rects := wl.RoundedBlurRects(logX, logY, logW, logH, tl, tr, br, bl)
+	for i := range rects {
+		rects[i].X *= scale
+		rects[i].Y *= scale
+		rects[i].Width *= scale
+		rects[i].Height *= scale
+	}
+	return rects
+}
+
+func ceilDivInt32(a, b int32) int32 {
+	if a >= 0 {
+		return (a + b - 1) / b
+	}
+	return a / b
+}
+
+func floorDivInt32(a, b int32) int32 {
+	if a >= 0 {
+		return a / b
+	}
+	return (a - b + 1) / b
 }
 
 // cardCornerRadii returns the per-corner radius for one card. Only the corners

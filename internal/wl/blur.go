@@ -69,7 +69,8 @@ func blurCircleInset(radius int32, distance float64) int32 {
 	if distance >= float64(radius) {
 		return radius
 	}
-	return int32(math.Ceil(float64(radius) - math.Sqrt(float64(radius*radius)-distance*distance)))
+	r := float64(radius)
+	return int32(math.Ceil(r - math.Sqrt(r*r-distance*distance)))
 }
 
 func clampBlurRadius(radius, limit int32) int32 {

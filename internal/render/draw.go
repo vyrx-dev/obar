@@ -77,10 +77,13 @@ func (c *Canvas) Fill(col color.RGBA) {
 // FillRect paints a rectangular region, clipped to the canvas. Opaque colours
 // overwrite; translucent ones are alpha-composited over what is there.
 func (c *Canvas) FillRect(x, y, w, h int32, col color.RGBA) {
+	if w <= 0 || h <= 0 {
+		return
+	}
 	x0 := clampInt32(x, 0, c.W)
 	y0 := clampInt32(y, 0, c.H)
-	x1 := clampInt32(x+w, 0, c.W)
-	y1 := clampInt32(y+h, 0, c.H)
+	x1 := clampInt64ToInt32(int64(x)+int64(w), 0, c.W)
+	y1 := clampInt64ToInt32(int64(y)+int64(h), 0, c.H)
 	x0, y0, x1, y1 = c.clipRect(x0, y0, x1, y1)
 	if x0 >= x1 || y0 >= y1 {
 		return
@@ -183,10 +186,12 @@ func (c *Canvas) FillRoundRectSegment(x, y, w, h, topLeft, topRight, bottomRight
 		// the right band stay disjoint even when a row has two corners.
 		leftSplit, rightSplit := int32(0), w
 		if leftActive {
-			leftSplit = clampInt32(cornerRowInset(row, h, topLeft, bottomLeft)+1, 0, w)
+			_, largest := rowInsetRange(row, h, topLeft, bottomLeft)
+			leftSplit = clampInt32(int32(math.Ceil(largest)), 0, w)
 		}
 		if rightActive {
-			rightSplit = clampInt32(w-cornerRowInset(row, h, topRight, bottomRight)-1, 0, w)
+			_, largest := rowInsetRange(row, h, topRight, bottomRight)
+			rightSplit = clampInt32(w-int32(math.Ceil(largest)), 0, w)
 		}
 		if rightSplit < leftSplit {
 			rightSplit = leftSplit
@@ -208,18 +213,6 @@ func (c *Canvas) FillRoundRectSegment(x, y, w, h, topLeft, topRight, bottomRight
 			c.fillCornerPixel(px, py, x, y, w, h, topLeft, topRight, bottomRight, bottomLeft, col)
 		}
 	}
-}
-
-// cornerRowInset is the horizontal cut one rounded corner takes from a row's
-// edge. The wider of the row's top and bottom insets is used, so the solid
-// middle is inside the curve for the whole row.
-func cornerRowInset(row, height, topRadius, bottomRadius int32) int32 {
-	topInset := cornerInset(row, height, topRadius, bottomRadius)
-	bottomInset := cornerInset(row+1, height, topRadius, bottomRadius)
-	if bottomInset > topInset {
-		return bottomInset
-	}
-	return topInset
 }
 
 // fillCornerPixel blends one supersampled rounded-rect edge pixel. Pixels fully
@@ -283,30 +276,6 @@ func clampRadius(radius, limit int32) int32 {
 	return radius
 }
 
-// cornerInset is the horizontal cut on one row from one side, using the top
-// radius above the middle and the bottom radius below it.
-func cornerInset(row, height, topRadius, bottomRadius int32) int32 {
-	centre := float64(row) + 0.5
-	if topRadius > 0 && centre < float64(topRadius) {
-		return circleInset(topRadius, float64(topRadius)-centre)
-	}
-	if bottomRadius > 0 && centre > float64(height-bottomRadius) {
-		return circleInset(bottomRadius, centre-float64(height-bottomRadius))
-	}
-	return 0
-}
-
-func circleInset(radius int32, distance float64) int32 {
-	if distance <= 0 {
-		return 0
-	}
-	inset := float64(radius) - math.Sqrt(float64(radius*radius)-distance*distance)
-	if inset < 0 {
-		return 0
-	}
-	return int32(math.Round(inset))
-}
-
 // FillCapsule paints a stadium: a rectangle with semicircular ends. The
 // toggle track uses it so the ends are true circles, not a low-segment
 // rounded rectangle. A radius of h/2 rounds all four corners concentrically,
@@ -357,7 +326,7 @@ func (c *Canvas) StrokeRoundRectCorners(x, y, w, h, topLeft, topRight, bottomRig
 		bottomRight: clampRadius(bottomRight, limit),
 		bottomLeft:  clampRadius(bottomLeft, limit),
 	}
-	if 2*strokeWidth >= w || 2*strokeWidth >= h {
+	if int64(strokeWidth)*2 >= int64(w) || int64(strokeWidth)*2 >= int64(h) {
 		c.FillRoundRectCorners(x, y, w, h, outer.topLeft, outer.topRight, outer.bottomRight, outer.bottomLeft, col)
 		return
 	}
@@ -468,10 +437,11 @@ func circleRowInset(radius int32, distance float64) float64 {
 	if distance <= 0 {
 		return 0
 	}
-	if distance >= float64(radius) {
-		return float64(radius)
+	r := float64(radius)
+	if distance >= r {
+		return r
 	}
-	return float64(radius) - math.Sqrt(float64(radius*radius)-distance*distance)
+	return r - math.Sqrt(r*r-distance*distance)
 }
 
 // strokeSpan supersamples the border pixels in [first, last) on one row.
@@ -515,7 +485,7 @@ func (c *Canvas) FillCircle(cx, cy, radius int32, col color.RGBA) {
 	if radius <= 0 {
 		return
 	}
-	radiusSquared := float64(radius * radius)
+	radiusSquared := float64(radius) * float64(radius)
 	x0 := clampInt32(cx-radius, 0, c.W)
 	x1 := clampInt32(cx+radius+1, 0, c.W)
 	y0 := clampInt32(cy-radius, 0, c.H)
@@ -778,4 +748,14 @@ func clampInt32(v, lo, hi int32) int32 {
 		return hi
 	}
 	return v
+}
+
+func clampInt64ToInt32(v int64, lo, hi int32) int32 {
+	if v < int64(lo) {
+		return lo
+	}
+	if v > int64(hi) {
+		return hi
+	}
+	return int32(v)
 }

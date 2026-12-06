@@ -184,6 +184,11 @@ func TestBlurRegionScales(t *testing.T) {
 	state := m.drawState.Load()
 	tl, tr, br, bl := cardCornerRadii(state.position, state.borderLeft, state.borderRight, 2)
 	assertBlurCorners(t, rects, x0, y0, x1, y1, tl, tr, br, bl)
+	for _, r := range rects {
+		if r.X%2 != 0 || r.Y%2 != 0 || r.Width%2 != 0 || r.Height%2 != 0 {
+			t.Fatalf("scaled rect %+v is not aligned to scale 2", r)
+		}
+	}
 }
 
 // TestBlurRegionIsEmptyWhenHidden: a closed card must send no region at all,

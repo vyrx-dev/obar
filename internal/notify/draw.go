@@ -57,30 +57,58 @@ func toastBlurRects(state *StripState, now time.Time, scale, width, height int32
 		scale = 1
 	}
 	rects := make([]wl.InputRect, 0, len(state.Toasts))
-	radius := theme.NotifyCornerRadius * scale
+	radius := theme.NotifyCornerRadius
 	for _, toast := range state.Toasts {
-		x0 := toast.X*scale + toastSlideOffset(state, toast, scale, now)
-		y0 := toast.Y * scale
-		x1, y1 := x0+toast.W*scale, y0+toast.H*scale
-		if x0 < 0 {
-			x0 = 0
-		}
-		if y0 < 0 {
-			y0 = 0
-		}
-		if x1 > width {
-			x1 = width
-		}
-		if y1 > height {
-			y1 = height
-		}
-		if x1 <= x0 || y1 <= y0 {
+		physX0 := toast.X*scale + toastSlideOffset(state, toast, scale, now)
+		physX1 := physX0 + toast.W*scale
+		logX0 := ceilDivInt32(physX0, scale)
+		logX1 := floorDivInt32(physX1, scale)
+		logW := logX1 - logX0
+		if logW <= 0 || toast.H <= 0 {
 			continue
 		}
-		rects = append(rects, wl.RoundedBlurRects(x0, y0, x1-x0, y1-y0,
-			radius, radius, radius, radius)...)
+		// Compute the rounded strips for the full toast in logical coordinates
+		// first, then scale and clip each strip to the strip surface. That keeps
+		// a sliding toast's clipped edge square (no false corner notch) and
+		// keeps HiDPI coordinates aligned to scale multiples.
+		for _, r := range wl.RoundedBlurRects(logX0, toast.Y, logW, toast.H, radius, radius, radius, radius) {
+			x0 := r.X * scale
+			y0 := r.Y * scale
+			x1 := (r.X + r.Width) * scale
+			y1 := (r.Y + r.Height) * scale
+			if x0 < 0 {
+				x0 = 0
+			}
+			if y0 < 0 {
+				y0 = 0
+			}
+			if x1 > width {
+				x1 = width
+			}
+			if y1 > height {
+				y1 = height
+			}
+			if x1 <= x0 || y1 <= y0 {
+				continue
+			}
+			rects = append(rects, wl.InputRect{X: x0, Y: y0, Width: x1 - x0, Height: y1 - y0})
+		}
 	}
 	return rects
+}
+
+func ceilDivInt32(a, b int32) int32 {
+	if a >= 0 {
+		return (a + b - 1) / b
+	}
+	return a / b
+}
+
+func floorDivInt32(a, b int32) int32 {
+	if a >= 0 {
+		return a / b
+	}
+	return (a - b + 1) / b
 }
 
 // drawToast paints one rounded toast and reports whether it is mid-motion.

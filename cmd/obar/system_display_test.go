@@ -58,3 +58,13 @@ func TestSystemDisplayFromDetectsEveryPaintedChange(t *testing.T) {
 		})
 	}
 }
+
+func TestSystemDisplayFromMatchesBankersRounding(t *testing.T) {
+	// fmt.Sprintf("%.1f", 5.25) formats as "5.2" (banker's rounding) while
+	// 5.26 formats as "5.3"; the repaint gate must not suppress the transition.
+	a := system.Snapshot{MemoryGiB: 5.25, MemoryOK: true}
+	b := system.Snapshot{MemoryGiB: 5.26, MemoryOK: true}
+	if systemDisplayFrom(a) == systemDisplayFrom(b) {
+		t.Fatalf("5.25 -> 5.26 GiB suppressed by repaint gate: %+v", systemDisplayFrom(a))
+	}
+}

@@ -40,7 +40,9 @@ func systemEnvironment() environment {
 		run: func(name string, args ...string) ([]byte, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			return exec.CommandContext(ctx, name, args...).Output()
+			cmd := exec.CommandContext(ctx, name, args...)
+			cmd.WaitDelay = 500 * time.Millisecond
+			return cmd.Output()
 		},
 		readFile:     os.ReadFile,
 		stat:         os.Stat,

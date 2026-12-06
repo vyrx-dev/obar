@@ -269,14 +269,18 @@ func parseIPCRequest(line string) (ipcRequest, string) {
 // handleIPCConn reads one line, hands it to the main loop and waits for the one
 // reply line. A full queue or a main loop that never answers is reported as an
 // error instead of blocking the bar.
+func writeIPCReply(conn net.Conn, reply string) {
+	_ = conn.SetWriteDeadline(time.Now().Add(ipcReplyTimeout))
+	fmt.Fprintln(conn, reply)
+}
+
 func handleIPCConn(conn net.Conn, display string, requests chan<- ipcRequest) {
 	defer conn.Close()
 	conn.SetReadDeadline(time.Now().Add(ipcReplyTimeout))
 	line, err := bufio.NewReader(io.LimitReader(conn, maxIPCLineBytes+1)).ReadString('\n')
 	payload := strings.TrimSuffix(line, "\n")
 	if len(payload) > maxIPCLineBytes {
-		_ = conn.SetWriteDeadline(time.Now().Add(ipcReplyTimeout))
-		fmt.Fprintln(conn, "error request too long")
+		writeIPCReply(conn, "error request too long")
 		return
 	}
 	if err != nil {
@@ -284,13 +288,13 @@ func handleIPCConn(conn net.Conn, display string, requests chan<- ipcRequest) {
 	}
 	request, problem := parseIPCRequest(strings.TrimSpace(payload))
 	if problem != "" {
-		fmt.Fprintln(conn, problem)
+		writeIPCReply(conn, problem)
 		return
 	}
 	select {
 	case requests <- request:
 	default:
-		fmt.Fprintln(conn, "error busy")
+		writeIPCReply(conn, "error busy")
 		return
 	}
 	timeout := ipcReplyTimeout
@@ -299,10 +303,9 @@ func handleIPCConn(conn net.Conn, display string, requests chan<- ipcRequest) {
 	}
 	select {
 	case reply := <-request.reply:
-		conn.SetWriteDeadline(time.Now().Add(ipcReplyTimeout))
-		fmt.Fprintln(conn, reply)
+		writeIPCReply(conn, reply)
 	case <-time.After(timeout):
-		fmt.Fprintln(conn, "error timeout")
+		writeIPCReply(conn, "error timeout")
 	}
 }
 

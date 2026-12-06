@@ -357,11 +357,22 @@ func updateDocument(update func(map[string]any)) error {
 		return fmt.Errorf("settings: encode layout: %w", err)
 	}
 	data = append(data, '\n')
+	if len(data) > maxLayoutFileBytes {
+		compact, err := json.Marshal(document)
+		if err != nil {
+			return fmt.Errorf("settings: encode layout: %w", err)
+		}
+		data = append(compact, '\n')
+		if len(data) > maxLayoutFileBytes {
+			return fmt.Errorf("settings: layout file is too large")
+		}
+	}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("settings: create config directory: %w", err)
 	}
-	temp, err := os.CreateTemp(filepath.Dir(path), ".layout-*.json")
+	temp, err := os.CreateTemp(dir, ".layout-*.json")
 	if err != nil {
 		return fmt.Errorf("settings: create temporary file: %w", err)
 	}
@@ -374,13 +385,13 @@ func updateDocument(update func(map[string]any)) error {
 		cleanup()
 		return fmt.Errorf("settings: write layout: %w", err)
 	}
-	if err := temp.Sync(); err != nil {
-		cleanup()
-		return fmt.Errorf("settings: flush layout: %w", err)
-	}
 	if err := temp.Chmod(0o644); err != nil {
 		cleanup()
 		return err
+	}
+	if err := temp.Sync(); err != nil {
+		cleanup()
+		return fmt.Errorf("settings: flush layout: %w", err)
 	}
 	if err := temp.Close(); err != nil {
 		_ = os.Remove(tempName)
@@ -389,6 +400,10 @@ func updateDocument(update func(map[string]any)) error {
 	if err := os.Rename(tempName, path); err != nil {
 		_ = os.Remove(tempName)
 		return fmt.Errorf("settings: replace layout: %w", err)
+	}
+	if parent, err := os.Open(dir); err == nil {
+		_ = parent.Sync()
+		_ = parent.Close()
 	}
 	return nil
 }

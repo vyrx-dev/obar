@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"image"
 	"log"
-	"math"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -68,9 +67,7 @@ func runRecordingScript() {
 		log.Printf("obar: screen recording: %v", err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	err = exec.CommandContext(ctx, filepath.Join(home, "Scripts", "screenrecord")).Run()
+	err = exec.Command(filepath.Join(home, "Scripts", "screenrecord")).Run()
 	if err == nil {
 		return
 	}
@@ -91,7 +88,7 @@ func runRecordingScript() {
 type systemDisplayState struct {
 	cpuPercent  int
 	cpuOK       bool
-	memTenths   int64
+	memLabel    string
 	memOK       bool
 	diskPercent int
 	diskOK      bool
@@ -99,10 +96,14 @@ type systemDisplayState struct {
 }
 
 func systemDisplayFrom(s system.Snapshot) systemDisplayState {
+	memLabel := ""
+	if s.MemoryOK {
+		memLabel = fmt.Sprintf("%.1f", s.MemoryGiB)
+	}
 	return systemDisplayState{
 		cpuPercent:  s.CPUPercent,
 		cpuOK:       s.CPUOK,
-		memTenths:   int64(math.Round(s.MemoryGiB * 10)),
+		memLabel:    memLabel,
 		memOK:       s.MemoryOK,
 		diskPercent: s.DiskPercent,
 		diskOK:      s.DiskOK,

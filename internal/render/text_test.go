@@ -31,6 +31,7 @@ func TestEllipsize(t *testing.T) {
 		{"narrower than the ellipsis", everyRuneTenPixels, "abcdef", 9, ""},
 		{"exactly the ellipsis", everyRuneTenPixels, "abcdef", 10, "…"},
 		{"multi-byte stays whole", cjkDoublePixels, "日本語abc", 50, "日本…"},
+		{"malformed utf8 does not panic", everyRuneTenPixels, "\xff\xfeabc", 20, "\xff…"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
