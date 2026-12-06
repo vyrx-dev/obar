@@ -10,7 +10,7 @@ OBAR includes 15 compiled-in bar modules, arranged across three customizable sec
 
 | Module | Default slot | Summary & interaction |
 |---|---|---|
-| `workspaces` | Left | Full-height (`28 px`) flush workspace cells with instant compositor-driven switching and four visual states: focused, active on an unfocused monitor, urgent (`2 px` bottom bar), and inactive. Left-click switches workspace. |
+| `workspaces` | Left | Full-height (`28 px`) flush workspace cells with instant compositor-driven switching and four visual states: focused, active on an unfocused monitor, urgent (`2 px` bottom bar), and inactive. Left-click switches workspace; scroll steps to the previous/next workspace on that output. |
 | `media` | Center | MPRIS now-playing label (`artist • title`, 55-rune cap) with playing/paused tones. Left-click opens the media card (cover art, seek bar, transport controls, player picker); right-click toggles play/pause; middle-click toggles compact mode (headphones glyph + title, 32-rune cap). |
 | `recording` | Right | Appears when `gpu-screen-recorder` is running; left-click invokes `~/Scripts/screenrecord`. |
 | `tray` | Right | Native `StatusNotifierItem` host and watcher with in-bar `com.canonical.dbusmenu` cards (including nested submenus) and normal ↔ hover-drawer toggle on middle-click. |
@@ -20,17 +20,17 @@ OBAR includes 15 compiled-in bar modules, arranged across three customizable sec
 | `disk` | Right | Root filesystem (`/`) usage percentage, sampled every 30 s on the shared tick. |
 | `ai` | Right | Read-only AI usage via `ai-usagebar usage --json` (warning `>= 75%`, critical `>= 92%`). Left-click opens the multi-account meter card with model-pool headings. |
 | `github` | Right | Read-only notifications, followers, and stars via authenticated `gh api` (plus explicit mark-all-read). Left-click opens the tabbed feed card. |
-| `bluetooth` | Right | BlueZ adapter/device status over D-Bus. Left-click opens the device/pairing card (with card-scoped `org.bluez.Agent1`). |
-| `wifi` | Right | NetworkManager wireless strength glyph or `eth <ifname>`. Left-click opens the network scan/connect/password card. |
+| `bluetooth` | Right | BlueZ adapter/device status over D-Bus. Left-click opens the redesigned device/pairing card with pinned connected hero cards, `paired`/`available` sections, and card-scoped `org.bluez.Agent1`. |
+| `wifi` | Right | NetworkManager wireless strength glyph or `eth <ifname>`. Left-click opens the redesigned network card with a pinned connected hero card (band, IP, signal, forget/disconnect), tiered signal icons, `saved` badges, and inline password prompt. |
 | `volume` | Right | PipeWire/WirePlumber level and mute state. Left-click opens the output/input/app audio card; right-click toggles mute; scroll adjusts volume. |
-| `battery` | Right | UPower charge level and charging/critical states. Left-click opens the `power-profiles-daemon` profile selector. |
-| `clock` | Right | Minute-boundary local `HH:MM` clock (refreshed on logind resume). Left-click opens the read-only Monday-first month calendar card. |
+| `battery` | Right | UPower charge level and charging/critical states. Left-click opens the compact power popover with a live charge meter and `power-profiles-daemon` selector. |
+| `clock` | Right | Minute-boundary local `HH:MM` clock (refreshed on logind resume). Left-click opens the Monday-first calendar (click month/year title to jump back to today); right-click opens the Notification Center; middle-click toggles Do Not Disturb. |
 
 Additional built-in surfaces:
-- **Notifications (`obar-notify`)**: Native `org.freedesktop.Notifications` daemon with animated rounded toasts, action buttons, critical accent strip, Do Not Disturb mode, and a restorable 10-item history card.
+- **Notifications (`obar-notify`) & Notification Center**: Native `org.freedesktop.Notifications` daemon displaying up to 4 simultaneous rounded toasts with a clickable `+N more` overflow pill when more arrive, automatic timeout dismissal, action buttons, and critical accent strip. The right-aligned Notification Center shows newest-first rounded cards (5 visible with smooth scrolling for the rest), a header Do Not Disturb toggle, checkmark clear-all button, and quiet individual dismiss buttons.
 - **Wallpaper picker (`obar-menu`)**: Five-preview carousel with instant filename search, disk thumbnail cache, and per-output apply via `swaybg`.
 - **Brightness & volume OSD (`obar-osd`)**: Transient `240×48` rounded capsule driven by `/sys/class/backlight` `poll(2)` and PipeWire events, with zero idle timers or buffers while hidden.
-- **Layout editor (`obar-menu`)**: Three-column drag-and-drop panel to reorder, move, or disable any module across `left`, `center`, and `right`.
+- **Layout editor (`obar-menu`)**: Three rounded-lane drag-and-drop panel (`left`, `center`, `right`) to reorder, move, or disable any module.
 
 ## Installation & Building
 
@@ -113,6 +113,10 @@ obar --wall [open|next|prev|random|set <index>]
 ## Interactive Controls & Persistence
 
 - **Left-click a module**: Open its interactive card (or switch workspace / toggle recording).
+- **Scroll over workspaces**: Step to the previous/next workspace on that output.
+- **Right-click clock**: Open the Notification Center.
+- **Middle-click clock**: Toggle Do Not Disturb.
+- **Click calendar month/year title**: Jump back to the current month.
 - **Right-click empty bar**: Toggle the 3-column drag-and-drop layout editor.
 - **Middle-click empty bar**: Open the wallpaper picker carousel.
 - **Left-click, hold & drag empty bar**: Move the bar between the bottom and top screen edges.

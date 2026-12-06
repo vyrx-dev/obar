@@ -22,6 +22,18 @@ Shipped on `release/final-cleanup-polish`:
   concurrency (16 handlers) with write deadlines, 1 MiB settings read cap with fsync +
   parent-dir sync, bounded tray caches (128 entries), notification decode slot gating,
   unchanged system-tick repaint gating, and consolidated menu teardown.
+- **Notification Center & 4-toast overflow popups**: up to 4 simultaneous rounded toasts
+  with a clickable `+N more` pill revealing the Notification Center, preserving
+  auto-dismissal and timeout behaviour; redesigned Notification Center with header DND
+  toggle, checkmark (`✓`) clear-all button, quiet per-card dismiss (`×`), 5 visible
+  cards with smooth scrolling (no static `+N more` footer), newest-first ordering, and
+  live refresh while open.
+- **Menu redesigns & power-user gestures**: pinned connected hero cards in Wi-Fi (band,
+  IP, signal, forget/disconnect, tiered signal icons, `saved` badges) and Bluetooth
+  (`paired`/`available` sections), compact `248 px` Battery power popover with live
+  charge meter, three rounded-lane Layout Editor cards, click-to-today on the Calendar
+  month header, right-click Clock → Notification Center, middle-click Clock → toggle DND,
+  and scroll over Workspaces → step prev/next workspace.
 - **Licensing & documentation**: moved wlbar's license to `LICENSES/wlbar-MIT.txt`,
   aligned `NOTICE` with `LICENSE`, added public `README.md`, `.github/PULL_REQUEST_TEMPLATE.md`,
   and refactored `AGENTS.md` with four focused skills under `agents/skills/`.
