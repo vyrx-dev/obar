@@ -10,19 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
-)
 
-// shortTempDir keeps socket paths well under Linux's 108-byte sun_path limit
-// even when TMPDIR itself is long; /tmp is the shortest reliable parent.
-func shortTempDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "obar-test-")
-	if err != nil {
-		return t.TempDir()
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	return dir
-}
+	"github.com/vyrx-dev/obar/internal/testutil"
+)
 
 func TestIPCSocketPathUsesSanitisedDisplay(t *testing.T) {
 	path, err := ipcSocketPath("/run/user/1000", "/tmp/wayland-1")
@@ -82,7 +72,7 @@ func TestParseIPCRequest(t *testing.T) {
 }
 
 func TestWallpaperCommandWritesExactLineAndAcceptsAck(t *testing.T) {
-	path := filepath.Join(shortTempDir(t), "obar-test.sock")
+	path := filepath.Join(testutil.ShortTempDir(t), "obar-test.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -122,7 +112,7 @@ func TestWallpaperCommandWritesExactLineAndAcceptsAck(t *testing.T) {
 }
 
 func TestWallpaperCommandOpenKeepsBareLine(t *testing.T) {
-	path := filepath.Join(shortTempDir(t), "obar-test.sock")
+	path := filepath.Join(testutil.ShortTempDir(t), "obar-test.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -154,7 +144,7 @@ func TestWallpaperCommandOpenKeepsBareLine(t *testing.T) {
 }
 
 func TestWallpaperCommandReportsErrorReply(t *testing.T) {
-	path := filepath.Join(shortTempDir(t), "obar-test.sock")
+	path := filepath.Join(testutil.ShortTempDir(t), "obar-test.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -184,7 +174,7 @@ func TestWallpaperCommandReportsErrorReply(t *testing.T) {
 }
 
 func TestListenIPCReplacesStaleSocket(t *testing.T) {
-	path := filepath.Join(shortTempDir(t), "obar-test.sock")
+	path := filepath.Join(testutil.ShortTempDir(t), "obar-test.sock")
 	stale, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatalf("stale listen: %v", err)
@@ -233,7 +223,7 @@ func TestListenIPCReplacesStaleSocket(t *testing.T) {
 }
 
 func TestListenIPCSkipsNonSocketFile(t *testing.T) {
-	path := filepath.Join(shortTempDir(t), "obar-test.sock")
+	path := filepath.Join(testutil.ShortTempDir(t), "obar-test.sock")
 	if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -251,8 +241,59 @@ func TestListenIPCSkipsNonSocketFile(t *testing.T) {
 	}
 }
 
+func TestListenIPCPreservesSocketWhenDialFails(t *testing.T) {
+	path := filepath.Join(testutil.ShortTempDir(t), "obar-test.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer listener.Close()
+	// With no write permission the dial fails with something other than
+	// ECONNREFUSED (or, as root, succeeds); either way the socket is owned by
+	// another process and must be left alone, not unlinked.
+	if err := os.Chmod(path, 0o000); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+
+	requests, closeFn, err := listenIPC(path, "wayland-1")
+	if err != nil {
+		t.Fatalf("listenIPC: %v", err)
+	}
+	closeFn()
+	if requests != nil {
+		t.Error("listenIPC took a socket it could not own")
+	}
+	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("the busy socket was removed: %v", err)
+	}
+}
+
+func TestSendIPCCommandRejectsOversizedReply(t *testing.T) {
+	path := filepath.Join(testutil.ShortTempDir(t), "obar-test.sock")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer listener.Close()
+
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = bufio.NewReader(conn).ReadString('\n')
+		_, _ = conn.Write([]byte("ok " + strings.Repeat("x", maxIPCReplyBytes+128) + "\n"))
+	}()
+
+	reply, err := sendIPCCommand(path, "wallpaper", ipcReplyTimeout)
+	if err == nil || !strings.Contains(err.Error(), "size cap") {
+		t.Fatalf("sendIPCCommand() = %q, %v; want an over-the-cap error", reply, err)
+	}
+}
+
 func TestRunWallpaperCommandReportsMissingAndRefused(t *testing.T) {
-	missing := filepath.Join(shortTempDir(t), "obar-missing.sock")
+	missing := filepath.Join(testutil.ShortTempDir(t), "obar-missing.sock")
 	var stdout, stderr bytes.Buffer
 	if code := runWallpaperCommand(missing, "open", "", &stdout, &stderr); code != 1 {
 		t.Errorf("missing socket exit = %d, want 1", code)
@@ -264,7 +305,7 @@ func TestRunWallpaperCommandReportsMissingAndRefused(t *testing.T) {
 		t.Errorf("missing socket stderr = %q, want not running", stderr.String())
 	}
 
-	path := filepath.Join(shortTempDir(t), "obar-refused.sock")
+	path := filepath.Join(testutil.ShortTempDir(t), "obar-refused.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -285,7 +326,7 @@ func TestRunWallpaperCommandReportsMissingAndRefused(t *testing.T) {
 }
 
 func TestUnknownIPCCommandRepliesWithError(t *testing.T) {
-	path := filepath.Join(shortTempDir(t), "obar-test.sock")
+	path := filepath.Join(testutil.ShortTempDir(t), "obar-test.sock")
 	requests, closeFn, err := listenIPC(path, "wayland-1")
 	if err != nil {
 		t.Fatalf("listenIPC: %v", err)
@@ -316,7 +357,7 @@ func TestUnknownIPCCommandRepliesWithError(t *testing.T) {
 }
 
 func TestOversizedIPCRequestIsRejected(t *testing.T) {
-	path := filepath.Join(shortTempDir(t), "obar-test.sock")
+	path := filepath.Join(testutil.ShortTempDir(t), "obar-test.sock")
 	requests, closeFn, err := listenIPC(path, "wayland-1")
 	if err != nil {
 		t.Fatalf("listenIPC: %v", err)

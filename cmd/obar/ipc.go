@@ -47,6 +47,9 @@ const (
 	// maxIPCLineBytes bounds one request line before parsing, so a client
 	// cannot make the bar allocate an arbitrarily large string.
 	maxIPCLineBytes = 4096
+	// maxIPCReplyBytes bounds one reply line, so a misbehaving or compromised
+	// bar cannot make the CLI allocate without limit.
+	maxIPCReplyBytes = 16 * 1024
 	// maxIPCConnections bounds the live handler goroutines. Further clients
 	// get one busy line instead of growing the process without limit.
 	maxIPCConnections = 16
@@ -100,22 +103,48 @@ func commandSocketPath() (string, error) {
 func listenIPC(path, display string) (<-chan ipcRequest, func(), error) {
 	closeFn := func() {}
 
-	if conn, err := net.DialTimeout("unix", path, ipcDialTimeout); err == nil {
+	// The lock file serialises the probe/unlink/listen sequence, so two bars
+	// starting at once cannot both unlink and relisten on the same socket.
+	lockFile, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, closeFn, err
+	}
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX); err != nil {
+		lockFile.Close()
+		return nil, closeFn, err
+	}
+	defer func() {
+		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+		_ = lockFile.Close()
+	}()
+
+	conn, dialErr := net.DialTimeout("unix", path, ipcDialTimeout)
+	if dialErr == nil {
 		conn.Close()
 		log.Printf("obar: ipc: a bar already owns %s; running without ipc", path)
 		return nil, closeFn, nil
 	}
 
-	if info, err := os.Lstat(path); err == nil {
-		if info.Mode()&os.ModeSocket == 0 {
-			log.Printf("obar: ipc: %s exists and is not a socket; running without ipc", path)
+	info, statErr := os.Lstat(path)
+	switch {
+	case statErr == nil && info.Mode()&os.ModeSocket == 0:
+		log.Printf("obar: ipc: %s exists and is not a socket; running without ipc", path)
+		return nil, closeFn, nil
+	case statErr == nil:
+		// A socket is only ours to replace when the dial was refused: the
+		// inode is stale. A timeout or any other failure means another bar is
+		// starting up or owns the socket, so it is left alone.
+		if !errors.Is(dialErr, syscall.ECONNREFUSED) {
+			log.Printf("obar: ipc: %s is owned or busy; running without ipc", path)
 			return nil, closeFn, nil
 		}
 		if err := os.Remove(path); err != nil {
 			return nil, closeFn, err
 		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, closeFn, err
+	case errors.Is(statErr, fs.ErrNotExist):
+		// Nothing there; fall through to listen.
+	default:
+		return nil, closeFn, statErr
 	}
 
 	listener, err := net.Listen("unix", path)
@@ -130,7 +159,6 @@ func listenIPC(path, display string) (<-chan ipcRequest, func(), error) {
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
 		listener.Close()
-		os.Remove(path)
 		return nil, closeFn, err
 	}
 
@@ -138,8 +166,9 @@ func listenIPC(path, display string) (<-chan ipcRequest, func(), error) {
 	var once sync.Once
 	closeFn = func() {
 		once.Do(func() {
+			// UnixListener.Close unlinks its own socket by default, so removing
+			// the path again would delete a replacement listener's socket.
 			listener.Close()
-			os.Remove(path)
 		})
 	}
 
@@ -266,14 +295,17 @@ func parseIPCRequest(line string) (ipcRequest, string) {
 	return request, ""
 }
 
-// handleIPCConn reads one line, hands it to the main loop and waits for the one
-// reply line. A full queue or a main loop that never answers is reported as an
-// error instead of blocking the bar.
+// writeIPCReply sends one acknowledgement line back to a connected client with
+// a short write deadline so a client that has already gone away cannot block
+// the handler.
 func writeIPCReply(conn net.Conn, reply string) {
 	_ = conn.SetWriteDeadline(time.Now().Add(ipcReplyTimeout))
 	fmt.Fprintln(conn, reply)
 }
 
+// handleIPCConn reads one line, hands it to the main loop and waits for the one
+// reply line. A full queue or a main loop that never answers is reported as an
+// error instead of blocking the bar.
 func handleIPCConn(conn net.Conn, display string, requests chan<- ipcRequest) {
 	defer conn.Close()
 	conn.SetReadDeadline(time.Now().Add(ipcReplyTimeout))
@@ -439,11 +471,17 @@ func sendIPCCommand(path, line string, timeout time.Duration) (string, error) {
 	if _, err := io.WriteString(conn, line+"\n"); err != nil {
 		return "", err
 	}
-	replyLine, err := bufio.NewReader(conn).ReadString('\n')
-	if err != nil {
+	replyLine, err := bufio.NewReader(io.LimitReader(conn, maxIPCReplyBytes+1)).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
 		return "", errors.New("no answer from the bar")
 	}
 	reply := strings.TrimSpace(replyLine)
+	if len(reply) > maxIPCReplyBytes {
+		return "", errors.New("reply over the size cap")
+	}
+	if reply == "" {
+		return "", errors.New("no answer from the bar")
+	}
 	if strings.HasPrefix(reply, "ok ") {
 		return reply, nil
 	}

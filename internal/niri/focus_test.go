@@ -4,30 +4,19 @@ import (
 	"bufio"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-)
 
-// shortTempDir keeps socket paths well under Linux's 108-byte sun_path limit
-// even when TMPDIR itself is long; /tmp is the shortest reliable parent.
-func shortTempDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "obar-test-")
-	if err != nil {
-		return t.TempDir()
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	return dir
-}
+	"github.com/vyrx-dev/obar/internal/testutil"
+)
 
 // serveAction starts a Unix socket that reads one action line, reports it and
 // answers with reply.
 func serveAction(t *testing.T, reply string) (socket string, lines <-chan string) {
 	t.Helper()
-	socket = filepath.Join(shortTempDir(t), "niri.sock")
+	socket = filepath.Join(testutil.ShortTempDir(t), "niri.sock")
 	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatalf("listen: %v", err)

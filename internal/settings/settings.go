@@ -372,6 +372,15 @@ func updateDocument(update func(map[string]any)) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("settings: create config directory: %w", err)
 	}
+	// A new file keeps os.CreateTemp's private 0o600; an existing regular file
+	// keeps its own permission bits, so a save never widens or tightens the
+	// owner's chosen mode.
+	var preserveMode bool
+	var mode os.FileMode
+	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() {
+		preserveMode = true
+		mode = info.Mode().Perm()
+	}
 	temp, err := os.CreateTemp(dir, ".layout-*.json")
 	if err != nil {
 		return fmt.Errorf("settings: create temporary file: %w", err)
@@ -385,9 +394,11 @@ func updateDocument(update func(map[string]any)) error {
 		cleanup()
 		return fmt.Errorf("settings: write layout: %w", err)
 	}
-	if err := temp.Chmod(0o644); err != nil {
-		cleanup()
-		return err
+	if preserveMode {
+		if err := temp.Chmod(mode); err != nil {
+			cleanup()
+			return fmt.Errorf("settings: chmod temporary file: %w", err)
+		}
 	}
 	if err := temp.Sync(); err != nil {
 		cleanup()
@@ -401,11 +412,15 @@ func updateDocument(update func(map[string]any)) error {
 		_ = os.Remove(tempName)
 		return fmt.Errorf("settings: replace layout: %w", err)
 	}
-	if parent, err := os.Open(dir); err == nil {
-		_ = parent.Sync()
-		_ = parent.Close()
+	parent, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("settings: layout replaced, but sync directory: %w", err)
 	}
-	return nil
+	if err := parent.Sync(); err != nil {
+		_ = parent.Close()
+		return fmt.Errorf("settings: layout replaced, but sync directory: %w", err)
+	}
+	return parent.Close()
 }
 
 func read(path string) (map[string]any, error) {

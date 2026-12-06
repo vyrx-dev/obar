@@ -18,6 +18,10 @@ const (
 	// warmPausePoll is how often a paused warm checks whether the picker
 	// closed. It only runs while the picker is open.
 	warmPausePoll = 100 * time.Millisecond
+	// maxDiskCacheBytes bounds the on-disk preview cache. After a completed
+	// scan, stale entries are pruned and the oldest survivors removed until the
+	// cache is under this budget.
+	maxDiskCacheBytes = 128 << 20
 )
 
 // PreviewSize is one cache size to fill, already scaled for an output.
@@ -84,6 +88,7 @@ func Warm(ctx context.Context, options WarmOptions) WarmStats {
 		return stats
 	}
 	stats.Files = len(candidates)
+	expectedKeys := make(map[string]struct{})
 	for fileIndex, candidate := range candidates {
 		if ctx.Err() != nil {
 			return stats
@@ -99,6 +104,7 @@ func Warm(ctx context.Context, options WarmOptions) WarmStats {
 			if ctx.Err() != nil {
 				return stats
 			}
+			expectedKeys[cacheKey(candidate.path, candidate.modTime, candidate.size, size.Width, size.Height)] = struct{}{}
 			warmed, err := options.Cache.Warm(ctx, candidate.path, size.Width, size.Height, options.Tool)
 			if err != nil {
 				if ctx.Err() != nil {
@@ -124,6 +130,7 @@ func Warm(ctx context.Context, options WarmOptions) WarmStats {
 			}
 		}
 	}
+	options.Cache.Prune(expectedKeys, maxDiskCacheBytes)
 	logf("wallpaper: preview cache warm: %d files, %d new, %d cached, %d skipped, %d failed in %s",
 		stats.Files, stats.Warmed, stats.Cached, stats.Skipped, stats.Failed, time.Since(startedAt).Round(time.Second))
 	return stats

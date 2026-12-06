@@ -31,6 +31,15 @@ const (
 	authTimeout = 5 * time.Second
 	// maxPages keeps a runaway Link chain from spawning children forever.
 	maxPages = 5
+	// maxCommandOutputBytes bounds one gh api reply, so a runaway response
+	// cannot exhaust memory.
+	maxCommandOutputBytes = 4 << 20
+	// maxCommandStderrBytes bounds diagnostics; gh's errors are classified by
+	// exit code and status, never by their text.
+	maxCommandStderrBytes = 64 << 10
+	// commandWaitDelay bounds how long gh may linger after its pipes close
+	// before Wait kills it, so an inherited pipe cannot hang the bar.
+	commandWaitDelay = 2 * time.Second
 )
 
 type runnerFunc func(ctx context.Context, args ...string) ([]byte, error)
@@ -50,8 +59,40 @@ func newWithRunner(runner runnerFunc) *Client {
 	return &Client{runner: runner}
 }
 
+// commandBuffer is a bounded write sink. Once full it keeps draining without
+// growing, and records overflow so the caller can fail instead of reading a
+// truncated reply as a real one.
+type commandBuffer struct {
+	limit    int
+	buf      bytes.Buffer
+	overflow bool
+}
+
+func (b *commandBuffer) Write(p []byte) (int, error) {
+	if b.overflow {
+		return len(p), nil
+	}
+	if b.buf.Len()+len(p) > b.limit {
+		b.overflow = true
+		return len(p), nil
+	}
+	return b.buf.Write(p)
+}
+
+func (b *commandBuffer) Bytes() []byte { return b.buf.Bytes() }
+
 func runCommand(ctx context.Context, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, "gh", args...).Output()
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.WaitDelay = commandWaitDelay
+	stdout := &commandBuffer{limit: maxCommandOutputBytes}
+	stderr := &commandBuffer{limit: maxCommandStderrBytes}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	err := cmd.Run()
+	if stdout.overflow {
+		return nil, errors.New("gh api output over the size cap")
+	}
+	return stdout.Bytes(), err
 }
 
 // Available reports whether gh is on PATH.

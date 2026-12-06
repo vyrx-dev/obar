@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 
 	"golang.org/x/image/draw"
 )
@@ -44,7 +45,9 @@ var (
 
 // Loader caches one cover. Load is blocking and meant to run off the Wayland
 // dispatch path; Release drops the cache when the card closes or the track
-// changes.
+// changes. Request is the asynchronous, coalesced form the card uses: one
+// worker and one pending slot, so a rapid track change never spawns one
+// goroutine per URL.
 type Loader struct {
 	mu         sync.Mutex
 	key        string
@@ -55,6 +58,19 @@ type Loader struct {
 	// concurrent 16 MP decodes. A queued request whose generation was
 	// superseded returns without decoding.
 	loadMu sync.Mutex
+	// pending is the one in-flight request waiting behind the running worker;
+	// a newer Request overwrites it.
+	pending *artRequest
+	// running is true while the single worker goroutine is alive.
+	running bool
+}
+
+// artRequest is one Request queued behind the running worker.
+type artRequest struct {
+	uri        string
+	size       int
+	generation uint64
+	onDone     func(uri string, cover *image.NRGBA, ok bool)
 }
 
 func NewLoader() *Loader { return &Loader{} }
@@ -110,7 +126,79 @@ func (l *Loader) Release() {
 	l.mu.Lock()
 	l.generation++
 	l.key, l.image, l.ok = "", nil, false
+	l.pending = nil
 	l.mu.Unlock()
+}
+
+// Request loads a square thumbnail asynchronously and calls onDone with the
+// result once it is ready. At most one worker goroutine and one pending request
+// exist at a time: a burst of Requests overwrites the pending slot instead of
+// spawning a goroutine per URL, so the last URL wins and the dropped ones never
+// fire their callback. Release clears the pending slot and invalidates the
+// running load.
+func (l *Loader) Request(uri string, size int, onDone func(uri string, cover *image.NRGBA, ok bool)) {
+	if strings.TrimSpace(uri) == "" {
+		if onDone != nil {
+			onDone(uri, nil, false)
+		}
+		return
+	}
+	if size <= 0 {
+		size = ThumbnailSize
+	}
+	key := uri + "@" + strconv.Itoa(size)
+
+	l.mu.Lock()
+	if l.key == key {
+		cover, ok := l.image, l.ok
+		l.mu.Unlock()
+		if onDone != nil {
+			onDone(uri, cover, ok)
+		}
+		return
+	}
+	l.generation++
+	generation := l.generation
+	if l.running {
+		l.pending = &artRequest{uri: uri, size: size, generation: generation, onDone: onDone}
+		l.mu.Unlock()
+		return
+	}
+	l.running = true
+	l.mu.Unlock()
+
+	go l.runWorker(uri, size, generation, onDone)
+}
+
+// runWorker decodes one request then drains the pending slot, one at a time,
+// until nothing is waiting. It stores a result only while its generation is
+// still current, so a Release or a newer Request cannot be overwritten by a
+// stale decode.
+func (l *Loader) runWorker(uri string, size int, generation uint64, onDone func(uri string, cover *image.NRGBA, ok bool)) {
+	for {
+		key := uri + "@" + strconv.Itoa(size)
+		thumbnail, ok := load(uri, size)
+
+		l.mu.Lock()
+		if l.generation == generation {
+			l.key, l.image, l.ok = key, thumbnail, ok
+		}
+		pending := l.pending
+		l.pending = nil
+		if pending == nil {
+			l.running = false
+		}
+		l.mu.Unlock()
+
+		if onDone != nil {
+			onDone(uri, thumbnail, ok)
+		}
+
+		if pending == nil {
+			return
+		}
+		uri, size, generation, onDone = pending.uri, pending.size, pending.generation, pending.onDone
+	}
 }
 
 func load(uri string, size int) (*image.NRGBA, bool) {
@@ -154,11 +242,27 @@ func readFileURI(uri string) ([]byte, error) {
 	if parsed.Host != "" && parsed.Host != "localhost" {
 		return nil, errUnsupported
 	}
-	file, err := os.Open(parsed.Path)
+	// O_NONBLOCK keeps the open from blocking on a FIFO or device; O_CLOEXEC
+	// keeps the descriptor from leaking to any child. The regular-file check
+	// below rejects everything but a plain file, so a named pipe, device or
+	// socket is never read.
+	fd, err := syscall.Open(parsed.Path, syscall.O_RDONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
 	}
+	file := os.NewFile(uintptr(fd), parsed.Path)
+	if file == nil {
+		syscall.Close(fd)
+		return nil, os.ErrInvalid
+	}
 	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errUnsupported
+	}
 	return readLimited(file)
 }
 

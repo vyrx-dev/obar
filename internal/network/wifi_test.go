@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -16,6 +15,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"github.com/godbus/dbus/v5/prop"
+
+	"github.com/vyrx-dev/obar/internal/testutil"
 )
 
 func TestSecurityFor(t *testing.T) {
@@ -478,18 +479,6 @@ func TestWiFiDisconnectOnPrivateBus(t *testing.T) {
 
 func testBus() (*dbus.Conn, error) { return dbus.ConnectSessionBus() }
 
-// shortTempDir keeps socket paths well under Linux's 108-byte sun_path limit
-// even when TMPDIR itself is long; /tmp is the shortest reliable parent.
-func shortTempDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "obar-test-")
-	if err != nil {
-		return t.TempDir()
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	return dir
-}
-
 // startPrivateBus runs its own dbus-daemon and points DBUS_SESSION_BUS_ADDRESS
 // at it, so no fake service ever reaches the owner's real bus.
 func startPrivateBus(t *testing.T) {
@@ -497,7 +486,7 @@ func startPrivateBus(t *testing.T) {
 	if _, err := exec.LookPath("dbus-daemon"); err != nil {
 		t.Skip("dbus-daemon is not installed")
 	}
-	socket := filepath.Join(shortTempDir(t), "bus")
+	socket := filepath.Join(testutil.ShortTempDir(t), "bus")
 	command := exec.Command("dbus-daemon", "--session", "--print-address=1", "--nofork", "--nopidfile", "--address=unix:path="+socket)
 	output, err := command.StdoutPipe()
 	if err != nil {

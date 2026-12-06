@@ -4,6 +4,7 @@
 package aiusage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,18 @@ import (
 
 // defaultTimeout bounds one CLI call when the caller's context has no deadline.
 const defaultTimeout = 30 * time.Second
+
+const (
+	// maxCommandOutputBytes bounds one CLI reply, so a runaway report cannot
+	// exhaust memory.
+	maxCommandOutputBytes = 4 << 20
+	// maxCommandStderrBytes bounds diagnostics; failures are classified by exit
+	// code, never by their text.
+	maxCommandStderrBytes = 64 << 10
+	// commandWaitDelay bounds how long the CLI may linger after its pipes close
+	// before Wait kills it, so an inherited pipe cannot hang the bar.
+	commandWaitDelay = 2 * time.Second
+)
 
 var (
 	// ErrNoCLI reports that the ai-usagebar binary is not installed.
@@ -82,8 +95,40 @@ func newWithRunner(runner runnerFunc) *Client {
 }
 
 func runCommand(ctx context.Context, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, "ai-usagebar", args...).Output()
+	cmd := exec.CommandContext(ctx, "ai-usagebar", args...)
+	cmd.WaitDelay = commandWaitDelay
+	stdout := &commandBuffer{limit: maxCommandOutputBytes}
+	stderr := &commandBuffer{limit: maxCommandStderrBytes}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	err := cmd.Run()
+	if stdout.overflow {
+		return nil, errors.New("ai-usagebar output over the size cap")
+	}
+	return stdout.Bytes(), err
 }
+
+// commandBuffer is a bounded write sink. Once full it keeps draining without
+// growing, and records overflow so the caller can fail instead of reading a
+// truncated report as a real one.
+type commandBuffer struct {
+	limit    int
+	buf      bytes.Buffer
+	overflow bool
+}
+
+func (b *commandBuffer) Write(p []byte) (int, error) {
+	if b.overflow {
+		return len(p), nil
+	}
+	if b.buf.Len()+len(p) > b.limit {
+		b.overflow = true
+		return len(p), nil
+	}
+	return b.buf.Write(p)
+}
+
+func (b *commandBuffer) Bytes() []byte { return b.buf.Bytes() }
 
 // Available reports whether ai-usagebar is on PATH.
 func (c *Client) Available() bool {

@@ -49,13 +49,26 @@ func TestPreviewToolArgs(t *testing.T) {
 }
 
 func TestPreviewArgsMakesTheSourceAbsolute(t *testing.T) {
-	got := previewArgs("-danger:name.png", 204, 115)
+	abs, err := safePreviewSource("-danger:name.png")
+	if err != nil {
+		t.Fatalf("safePreviewSource() = %v", err)
+	}
+	got := previewArgs(abs, 204, 115)
 	source := got[8]
 	if !filepath.IsAbs(source) {
 		t.Fatalf("source = %q, want an absolute path", source)
 	}
 	if strings.HasPrefix(source, "-") {
 		t.Fatalf("source = %q, still looks like an option", source)
+	}
+}
+
+func TestSafePreviewSourceFailsClosed(t *testing.T) {
+	if _, err := safePreviewSource(""); err == nil {
+		t.Fatal("safePreviewSource(\"\") accepted an empty source")
+	}
+	if _, err := safePreviewSource("   "); err == nil {
+		t.Fatal("safePreviewSource accepted a blank source")
 	}
 }
 

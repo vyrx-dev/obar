@@ -58,6 +58,15 @@ var recordingScriptFailureOnce sync.Once
 // errNoMediaPlayer is the clean `--menu media` failure when nothing is shown.
 var errNoMediaPlayer = errors.New("no player")
 
+// notifyNamedIcon resolves a freedesktop icon name for the notification server.
+// tray.NamedIcon's second return value reports "missing" rather than "found",
+// so it is inverted here into the resolver's (icon, ok) convention; wiring
+// tray.NamedIcon directly would make every real icon look like a miss.
+func notifyNamedIcon(name string, size int32) (*image.NRGBA, bool) {
+	icon, _ := tray.NamedIcon(name, size)
+	return icon, icon != nil
+}
+
 // runRecordingScript toggles the owner's recorder through the script the
 // Waybar on-click used. It runs once per click off the dispatch path; the 2 s
 // system tick notices the process starting or stopping.
@@ -95,20 +104,59 @@ type systemDisplayState struct {
 	recording   bool
 }
 
-func systemDisplayFrom(s system.Snapshot) systemDisplayState {
-	memLabel := ""
-	if s.MemoryOK {
-		memLabel = fmt.Sprintf("%.1f", s.MemoryGiB)
+// enabledSystemModules records which system modules the bar actually draws, so
+// a disabled module's readings are zeroed out and cannot invalidate the
+// repaint gate.
+type enabledSystemModules struct {
+	cpu       bool
+	memory    bool
+	disk      bool
+	recording bool
+}
+
+// enabledSystemModulesFrom derives the enabled set from the bar layout: a
+// module is enabled when it appears in any section.
+func enabledSystemModulesFrom(layout bar.Layout) enabledSystemModules {
+	var enabled enabledSystemModules
+	for _, section := range [][]bar.ModuleID{layout.Left, layout.Center, layout.Right} {
+		for _, id := range section {
+			switch id {
+			case bar.ModuleCPU:
+				enabled.cpu = true
+			case bar.ModuleMemory:
+				enabled.memory = true
+			case bar.ModuleDisk:
+				enabled.disk = true
+			case bar.ModuleRecording:
+				enabled.recording = true
+			}
+		}
 	}
-	return systemDisplayState{
-		cpuPercent:  s.CPUPercent,
-		cpuOK:       s.CPUOK,
-		memLabel:    memLabel,
-		memOK:       s.MemoryOK,
-		diskPercent: s.DiskPercent,
-		diskOK:      s.DiskOK,
-		recording:   s.Recording,
+	return enabled
+}
+
+// systemDisplayFrom projects a snapshot onto the modules the bar draws.
+// Disabled modules are zeroed out, and an unavailable reading normalises its
+// numeric value to 0, so a half-read snapshot repaints the same as an empty
+// slot.
+func systemDisplayFrom(s system.Snapshot, enabled enabledSystemModules) systemDisplayState {
+	var state systemDisplayState
+	if enabled.cpu && s.CPUOK {
+		state.cpuPercent = s.CPUPercent
+		state.cpuOK = true
 	}
+	if enabled.memory && s.MemoryOK {
+		state.memLabel = fmt.Sprintf("%.1f", s.MemoryGiB)
+		state.memOK = true
+	}
+	if enabled.disk && s.DiskOK {
+		state.diskPercent = s.DiskPercent
+		state.diskOK = true
+	}
+	if enabled.recording {
+		state.recording = s.Recording
+	}
+	return state
 }
 
 // wifiRefreshID is the header's scan button. Network ids are access point
@@ -605,6 +653,12 @@ func main() {
 	notifyHistoryMenus := make(map[*bar.Bar]*menu.Menu)
 	layoutMenus := make(map[*bar.Bar]*menu.Menu)
 	wallpaperMenus := make(map[*bar.Bar]*menu.Menu)
+	// closingWallpaperMenus tracks pickers whose close animation is still
+	// running, so an output removal or edge change can destroy them
+	// synchronously instead of waiting for the settled hook. SetCloseSettled
+	// runs off the main loop, so closingWallpaperMu guards every access.
+	var closingWallpaperMu sync.Mutex
+	closingWallpaperMenus := make(map[*bar.Bar]map[*menu.Menu]struct{})
 	var notifyHistoryMenu *menu.Menu
 
 	// The toggle updates every output immediately and persists off the dispatch
@@ -784,7 +838,7 @@ func main() {
 		default:
 		}
 	}
-	notifyServer := notify.NewServer(version, postNotifyUpdate, tray.NamedIcon)
+	notifyServer := notify.NewServer(version, postNotifyUpdate, notifyNamedIcon)
 	defer notifyServer.Close()
 	notifyManager := notifyServer.Manager()
 	notifyGroup := notify.NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, state *notify.StripState) (notify.Surface, error) {
@@ -1060,6 +1114,14 @@ func main() {
 			delete(wallpaperMenus, bar)
 		}
 		if m != nil {
+			if bar != nil {
+				closingWallpaperMu.Lock()
+				if closingWallpaperMenus[bar] == nil {
+					closingWallpaperMenus[bar] = make(map[*menu.Menu]struct{})
+				}
+				closingWallpaperMenus[bar][m] = struct{}{}
+				closingWallpaperMu.Unlock()
+			}
 			// The picker is not reused. Close runs the slide-out and its
 			// settled hook destroys the surfaces afterwards, so the card is
 			// never cut off mid-transition.
@@ -1090,7 +1152,17 @@ func main() {
 			m.SetCloseSettled(func() {
 				// The picker is not reused: destroying the surfaces once the
 				// close animation has hidden the card keeps a closed picker at
-				// zero buffers and zero preview memory.
+				// zero buffers and zero preview memory. Drop it from the
+				// closing set first so a later destroyBarMenus cannot destroy
+				// it a second time.
+				closingWallpaperMu.Lock()
+				if closers := closingWallpaperMenus[b]; closers != nil {
+					delete(closers, m)
+					if len(closers) == 0 {
+						delete(closingWallpaperMenus, b)
+					}
+				}
+				closingWallpaperMu.Unlock()
 				m.Destroy()
 				// Drop results already queued for the closed generation. A
 				// picker open again owns live results, so leave them alone.
@@ -1739,13 +1811,12 @@ func main() {
 		}
 		url := track.ArtURL
 		size := int(theme.MediaArtSize * scale)
-		go func() {
-			cover, _ := artLoader.Load(url, size)
+		artLoader.Request(url, size, func(loadedURL string, cover *image.NRGBA, _ bool) {
 			select {
-			case mediaArts <- mediaArtResult{url: url, cover: cover}:
+			case mediaArts <- mediaArtResult{url: loadedURL, cover: cover}:
 			default:
 			}
-		}()
+		})
 	}
 	refreshMediaMenu := func() {
 		if mediaMenu == nil || !mediaMenu.IsOpen() || mediaMenuBar == nil {
@@ -2470,6 +2541,15 @@ func main() {
 			wallpaperCard.Destroy()
 			debug.FreeOSMemory()
 		}
+		// A picker mid close-animation is not in wallpaperMenus, but it still
+		// owns surfaces; destroy it now that its bar is going away.
+		closingWallpaperMu.Lock()
+		closingSet := closingWallpaperMenus[b]
+		delete(closingWallpaperMenus, b)
+		closingWallpaperMu.Unlock()
+		for closing := range closingSet {
+			destroy(closing)
+		}
 	}
 	openBatteryMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
@@ -3038,7 +3118,7 @@ func main() {
 		case <-nixClient.Updates():
 			invalidateAll()
 		case <-systemClient.Updates():
-			currentSystemDisplay := systemDisplayFrom(systemClient.Snapshot())
+			currentSystemDisplay := systemDisplayFrom(systemClient.Snapshot(), enabledSystemModulesFrom(barLayout))
 			if !haveSystemDisplay || currentSystemDisplay != lastSystemDisplay {
 				invalidateAll()
 				lastSystemDisplay = currentSystemDisplay
@@ -3788,7 +3868,8 @@ func main() {
 							aiMenu != nil && aiMenu.IsOpen(),
 							layoutMenu != nil && layoutMenu.IsOpen(),
 							wallpaperMenu != nil && wallpaperMenu.IsOpen(),
-							githubMenu != nil && githubMenu.IsOpen())
+							githubMenu != nil && githubMenu.IsOpen(),
+							notifyHistoryMenu != nil && notifyHistoryMenu.IsOpen())
 						closeMenus()
 						if !menuWasOpen && event.bar.DragAllowed(event.x, event.y) {
 							drag.Press(event.bar, event.x, event.y, event.pressID)

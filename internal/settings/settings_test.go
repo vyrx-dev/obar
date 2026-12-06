@@ -867,3 +867,42 @@ func TestSaveViewStateRejectsInvalidValues(t *testing.T) {
 		t.Fatal("SaveViewState accepted an invalid surface opacity")
 	}
 }
+
+func TestNewFileDefaultsTo0600(t *testing.T) {
+	configDir(t)
+	if err := SaveMediaPlayer("mpd"); err != nil {
+		t.Fatalf("SaveMediaPlayer() = %v", err)
+	}
+	info, err := os.Stat(layoutPath(t))
+	if err != nil {
+		t.Fatalf("stat layout: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("new file mode = %o, want 0600", got)
+	}
+}
+
+func TestSavePreservesExistingMode(t *testing.T) {
+	for _, mode := range []os.FileMode{0o600, 0o640} {
+		t.Run(fmt.Sprintf("%o", mode), func(t *testing.T) {
+			directory := configDir(t)
+			path := filepath.Join(directory, "obar", "layout.json")
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatalf("mkdir: %v", err)
+			}
+			if err := os.WriteFile(path, []byte(`{"version": 1}`), mode); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+			if err := SaveMediaPlayer("mpd"); err != nil {
+				t.Fatalf("SaveMediaPlayer() = %v", err)
+			}
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatalf("stat: %v", err)
+			}
+			if got := info.Mode().Perm(); got != mode {
+				t.Fatalf("mode after save = %o, want %o preserved", got, mode)
+			}
+		})
+	}
+}

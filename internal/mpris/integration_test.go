@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -15,6 +14,8 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
+	"github.com/vyrx-dev/obar/internal/testutil"
 )
 
 func TestClientFollowsPlayersOnPrivateBus(t *testing.T) {
@@ -85,18 +86,9 @@ func TestClientFollowsMultiplePlayersOnPrivateBus(t *testing.T) {
 	waitForState(t, client, State{})
 }
 
-// shortTempDir keeps socket paths well under Linux's 108-byte sun_path limit
-// even when TMPDIR itself is long; /tmp is the shortest reliable parent.
-func shortTempDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "obar-test-")
-	if err != nil {
-		return t.TempDir()
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	return dir
-}
-
+// startPrivateSessionBus runs its own dbus-daemon and points
+// DBUS_SESSION_BUS_ADDRESS at it, so no fake service ever reaches the owner's
+// real bus.
 func startPrivateSessionBus(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("dbus-daemon"); err != nil {
@@ -104,7 +96,7 @@ func startPrivateSessionBus(t *testing.T) {
 	}
 	// Keep the socket in a short path, so a run cannot leave a /tmp/dbus-* file
 	// behind and a long TMPDIR cannot exceed the sun_path limit.
-	socket := filepath.Join(shortTempDir(t), "bus")
+	socket := filepath.Join(testutil.ShortTempDir(t), "bus")
 	command := exec.Command("dbus-daemon", "--session", "--print-address=1", "--nofork", "--nopidfile", "--address=unix:path="+socket)
 	output, err := command.StdoutPipe()
 	if err != nil {
