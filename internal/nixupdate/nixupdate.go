@@ -43,9 +43,6 @@ const (
 	watchRetryLimit = 10
 )
 
-// defaultProfilesDir is where nixos-rebuild keeps the system generations.
-const defaultProfilesDir = "/nix/var/nix/profiles"
-
 // Status is the displayed state: the whole days since the last nixpkgs update,
 // whether the lock file is missing, and whether the lock is ahead of the running
 // system (a rebuild that has not been switched to yet).
@@ -236,7 +233,25 @@ type lockNode struct {
 }
 
 type lockInput struct {
-	Node string `json:"node"`
+	Node string
+}
+
+// UnmarshalJSON reads the two shapes a real flake.lock v7 uses for an input:
+// a string naming the node ("nixpkgs": "nixpkgs_4"), or an array naming the
+// path a followed input points at ("nixpkgs-lib": ["toofan", "nixpkgs"]).
+// Unknown shapes stay empty instead of failing the whole lockfile.
+func (i *lockInput) UnmarshalJSON(data []byte) error {
+	i.Node = ""
+	var node string
+	if err := json.Unmarshal(data, &node); err == nil {
+		i.Node = node
+		return nil
+	}
+	var follows []string
+	if err := json.Unmarshal(data, &follows); err == nil {
+		return nil
+	}
+	return nil
 }
 
 type lockLocked struct {
@@ -419,10 +434,11 @@ func shortRev(rev string) string {
 }
 
 // readGeneration reads the active system generation, how many are kept and
-// when the "system" symlink last flipped.
+// when the "system" symlink last flipped. Without a profiles directory the
+// client stays isolated from the host and reports nothing.
 func readGeneration(profilesDir string) (generation, count int, rebuilt time.Time) {
 	if profilesDir == "" {
-		profilesDir = defaultProfilesDir
+		return 0, 0, time.Time{}
 	}
 	if target, err := os.Readlink(filepath.Join(profilesDir, "system")); err == nil {
 		generation = generationNumber(filepath.Base(target))
@@ -490,6 +506,9 @@ func readInputs(lock *flakeLock, now time.Time) ([]InputInfo, int) {
 		// of treating the zero time as the oldest possible entry.
 		if left.IsZero() != right.IsZero() {
 			return !left.IsZero()
+		}
+		if left.Equal(right) {
+			return inputs[i].Name < inputs[j].Name
 		}
 		return left.Before(right)
 	})

@@ -264,17 +264,25 @@ type testInput struct {
 	lastModified int64
 }
 
+// flakeLockJSON mirrors the real Nix flake.lock v7 shape: each input is a
+// string naming a node (or an array for a followed input), never an object.
+// It also carries a transitive node with a followed input so the parser is
+// exercised on shapes it must ignore without aborting the whole file.
 func flakeLockJSON(nixpkgsRev string, nixpkgsModified int64, inputs []testInput) string {
 	var body strings.Builder
-	body.WriteString(`{"nodes":{"root":{"inputs":{"nixpkgs":{"node":"nixpkgs"}`)
+	body.WriteString(`{"nodes":{"root":{"inputs":{"nixpkgs":"nixpkgs_4"`)
 	for index, input := range inputs {
-		fmt.Fprintf(&body, `,"%s":{"node":"input-%d"}`, input.name, index)
+		fmt.Fprintf(&body, `,"%s":"input-%d"`, input.name, index)
 	}
-	fmt.Fprintf(&body, `}},"nixpkgs":{"locked":{"rev":"%s","lastModified":%d}}`, nixpkgsRev, nixpkgsModified)
+	body.WriteString(`}}`)
+	fmt.Fprintf(&body, `,"nixpkgs_4":{"locked":{"rev":"%s","lastModified":%d}}`,
+		nixpkgsRev, nixpkgsModified)
 	for index, input := range inputs {
 		fmt.Fprintf(&body, `,"input-%d":{"locked":{"rev":"%s","lastModified":%d}}`,
 			index, input.rev, input.lastModified)
 	}
+	body.WriteString(`,"flake-parts":{"inputs":{"nixpkgs-lib":["toofan","nixpkgs"],"systems":"systems"}}`)
+	body.WriteString(`,"systems":{"locked":{"rev":"deadbee","lastModified":1700000000}}`)
 	body.WriteString(`},"root":"root","version":7}`)
 	return body.String()
 }
@@ -528,5 +536,120 @@ func TestLockTimestampWinsWithoutVersionFile(t *testing.T) {
 
 	if got, want := c.Snapshot(), (Status{Days: 9}); got != want {
 		t.Fatalf("Snapshot() = %+v, want %+v", got, want)
+	}
+}
+
+// TestLoadLockRealWorldInputShapes pins the flake.lock v7 encoding: root inputs
+// are strings, followed inputs are arrays, and neither may abort the parse.
+func TestLoadLockRealWorldInputShapes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "flake.lock")
+	body := `{
+	  "nodes": {
+	    "root": {
+	      "inputs": {
+	        "home-manager": "home-manager",
+	        "nixpkgs": "nixpkgs_4",
+	        "flake-parts": "flake-parts"
+	      }
+	    },
+	    "flake-parts": {
+	      "inputs": {
+	        "nixpkgs-lib": ["toofan", "nixpkgs"],
+	        "systems": "systems"
+	      },
+	      "locked": {"rev": "17c9d6c", "lastModified": 1782949081}
+	    },
+	    "home-manager": {
+	      "inputs": {"nixpkgs": "nixpkgs_4"},
+	      "locked": {"rev": "abc1234", "lastModified": 1796000000}
+	    },
+	    "nixpkgs_4": {
+	      "locked": {"rev": "2786a2a", "lastModified": 1796395110}
+	    },
+	    "systems": {
+	      "locked": {"rev": "deadbee", "lastModified": 1700000000}
+	    },
+	    "toofan": {
+	      "inputs": {"nixpkgs": "nixpkgs_4"},
+	      "locked": {"rev": "9999999", "lastModified": 1795000000}
+	    }
+	  },
+	  "root": "root",
+	  "version": 7
+	}`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	lock := loadLock(path)
+	if lock == nil {
+		t.Fatal("loadLock rejected a real flake.lock v7 file")
+	}
+	nixpkgs, ok := lock.rootInputNode("nixpkgs")
+	if !ok || nixpkgs.Locked.Rev != "2786a2a" {
+		t.Fatalf("nixpkgs = %+v/%v, want rev 2786a2a", nixpkgs, ok)
+	}
+	// A followed input is not a node and must resolve to nothing.
+	if _, ok := lock.rootInputNode("nixpkgs-lib"); ok {
+		t.Fatal("a followed array input resolved to a node")
+	}
+	inputs, total := readInputs(lock, time.Unix(1796395110, 0))
+	if total != 3 || len(inputs) != 2 {
+		t.Fatalf("inputs = %d of %d, want 2 of 3", len(inputs), total)
+	}
+	if inputs[0].Name != "flake-parts" || inputs[1].Name != "home-manager" {
+		t.Fatalf("inputs = %+v, want flake-parts then home-manager", inputs)
+	}
+}
+
+// TestLoadLockHostFile checks the actual machine's lockfile when it exists, so
+// a real-world shape the fixtures miss fails here instead of in the bar.
+func TestLoadLockHostFile(t *testing.T) {
+	const path = "/etc/nixos/flake.lock"
+	if _, err := os.Stat(path); err != nil {
+		t.Skip("no /etc/nixos/flake.lock on this host")
+	}
+	if loadLock(path) == nil {
+		t.Fatalf("loadLock rejected %s", path)
+	}
+}
+
+func TestReadInputsTieBreaksByName(t *testing.T) {
+	lock := &flakeLock{
+		Root: "root",
+		Nodes: map[string]lockNode{
+			"root": {
+				Inputs: map[string]lockInput{
+					"nixpkgs": {Node: "np"},
+					"zeta":    {Node: "z"},
+					"alpha":   {Node: "a"},
+				},
+			},
+			"np": {Locked: lockLocked{Rev: "np", LastModified: 100}},
+			"z":  {Locked: lockLocked{Rev: "z", LastModified: 200}},
+			"a":  {Locked: lockLocked{Rev: "a", LastModified: 200}},
+		},
+	}
+	inputs, total := readInputs(lock, time.Unix(300, 0))
+	if total != 3 || len(inputs) != 2 {
+		t.Fatalf("inputs = %d of %d, want 2 of 3", len(inputs), total)
+	}
+	if inputs[0].Name != "alpha" || inputs[1].Name != "zeta" {
+		t.Fatalf("inputs = %+v, want alpha then zeta", inputs)
+	}
+}
+
+// TestDetailWithoutProfilesDirStaysIsolated keeps New(tempLock) off the host
+// profile directory: an empty profilesDir reports no generations at all.
+func TestDetailWithoutProfilesDirStaysIsolated(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "flake.lock")
+	writeFlakeLock(t, lockPath, "2786a2a1234", time.Now().Add(-3*24*time.Hour).Unix(), nil)
+
+	c := New(lockPath)
+	defer c.Close()
+
+	detail := c.Detail(time.Now())
+	if detail.Generation != 0 || detail.GenerationCount != 0 || !detail.LastRebuild.IsZero() {
+		t.Fatalf("generation = %d/%d %v, want an isolated zero", detail.Generation, detail.GenerationCount, detail.LastRebuild)
 	}
 }
