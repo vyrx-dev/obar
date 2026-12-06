@@ -46,7 +46,11 @@ const (
 	// and charge-limit segmented controls. 252 px keeps the three percentages
 	// balanced and matches the other compact cards.
 	BatteryMenuWidth int32 = 252
-	MenuRowHeight    int32 = 28
+	// The memory card is a compact read-only snapshot: a bounded capacity
+	// meter, one conditional swap line and the three largest processes.
+	MemoryMenuWidth     int32 = 280
+	MemoryMenuMaxHeight int32 = 360
+	MenuRowHeight       int32 = 28
 	// Every surface is a crisp architectural rectangle by default: the card, its
 	// inner frosted-glass panels, the notification center's history cards, the
 	// floating notification popups and the OSD all keep sharp 0 px corners so

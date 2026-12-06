@@ -1132,6 +1132,7 @@ func main() {
 		}
 	}
 	batteryMenus := make(map[*bar.Bar]*menu.Menu)
+	memoryMenus := make(map[*bar.Bar]*menu.Menu)
 	wifiMenus := make(map[*bar.Bar]*menu.Menu)
 	bluetoothMenus := make(map[*bar.Bar]*menu.Menu)
 	trayMenus := make(map[*bar.Bar]*menu.Menu)
@@ -1385,7 +1386,7 @@ func main() {
 		for _, b := range bars {
 			list = append(list, b)
 		}
-		menus := opacityMenuList(batteryMenus, wifiMenus, bluetoothMenus, trayMenus,
+		menus := opacityMenuList(batteryMenus, memoryMenus, wifiMenus, bluetoothMenus, trayMenus,
 			volumeMenus, mediaMenus, calendarMenus, aiMenus, githubMenus,
 			notifyHistoryMenus, layoutMenus, wallpaperMenus)
 		toggleSurfaceOpacity(list, menus, osdGroup)
@@ -1413,6 +1414,9 @@ func main() {
 	var batteryThresholdQueued batteryThresholdQueue
 	var powerProfileNotifyID uint32
 	var wallpaperNotifyID uint32
+
+	var memoryMenu *menu.Menu
+	var memoryMenuBar *bar.Bar
 
 	var wifiMenu *menu.Menu
 	var wifiMenuBar *bar.Bar
@@ -1540,6 +1544,13 @@ func main() {
 		batteryMenu, batteryMenuBar = nil, nil
 		batteryError = ""
 		batteryThresholdQueued = batteryThresholdQueue{}
+		if m != nil {
+			m.Close()
+		}
+	}
+	closeMemoryMenu := func() {
+		m := memoryMenu
+		memoryMenu, memoryMenuBar = nil, nil
 		if m != nil {
 			m.Close()
 		}
@@ -1874,6 +1885,7 @@ func main() {
 	closeMenus = func() {
 		menuEpoch.Add(1)
 		closeBatteryMenu()
+		closeMemoryMenu()
 		closeWiFiMenu()
 		closeBluetoothMenu()
 		closeTrayMenu()
@@ -2545,6 +2557,60 @@ func main() {
 		closeMenus()
 		openCalendarMenu(b)
 	}
+	// refreshMemoryMenu re-reads /proc only while the card is open, so a closed
+	// memory card owns no scan and no timer beyond the shared system tick.
+	refreshMemoryMenu := func() {
+		if memoryMenu == nil || !memoryMenu.IsOpen() {
+			return
+		}
+		detail, err := system.ReadMemoryDetail(3)
+		header, items := memoryMenuItems(detail, err == nil)
+		memoryMenu.SetItems(header, items)
+	}
+	openMemoryMenu := func(b *bar.Bar) {
+		if bars[b.Output()] != b {
+			return
+		}
+		closeMenus()
+		menuEpoch.Add(1)
+		m := memoryMenus[b]
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, nil,
+				func() {
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.MemoryMenuWidth)
+			m.SetMaxHeight(theme.MemoryMenuMaxHeight)
+			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxFill(theme.MenuBoxFill)
+			memoryMenus[b] = m
+		}
+		// The on-demand read is a single small /proc pass, instant enough to
+		// draw the first frame with real numbers.
+		detail, err := system.ReadMemoryDetail(3)
+		if err != nil {
+			log.Printf("obar: memory menu: %v", err)
+		}
+		header, items := memoryMenuItems(detail, err == nil)
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleMemory))
+		if err := m.Open(header, items); err != nil {
+			log.Printf("obar: memory menu: %v", err)
+			m.Close()
+			return
+		}
+		memoryMenu, memoryMenuBar = m, b
+	}
+	handleMemoryClick := func(b *bar.Bar) {
+		if memoryMenu != nil && memoryMenuBar == b && memoryMenu.IsOpen() {
+			closeMemoryMenu()
+			return
+		}
+		closeMenus()
+		openMemoryMenu(b)
+	}
 	// updateAILabel publishes the bar snapshot every output draws. It runs only
 	// on the main goroutine after a report change.
 	updateAILabel := func() {
@@ -3002,6 +3068,13 @@ func main() {
 			batteryMenu, batteryMenuBar = nil, nil
 		}
 		destroy(batteryCard)
+
+		memoryCard := memoryMenus[b]
+		delete(memoryMenus, b)
+		if memoryMenu == memoryCard {
+			memoryMenu, memoryMenuBar = nil, nil
+		}
+		destroy(memoryCard)
 
 		wifiCard := wifiMenus[b]
 		delete(wifiMenus, b)
@@ -3591,6 +3664,8 @@ func main() {
 			openVolumeMenu(b)
 		case cardMedia:
 			return openMediaMenu(b)
+		case cardMemory:
+			openMemoryMenu(b)
 		case cardNotifications:
 			_, err := openNotifyHistory(b)
 			return err
@@ -3792,6 +3867,9 @@ func main() {
 			// An open AI card follows the existing 2 s tick so its reset
 			// countdown stays current; SetItems skips unchanged rows.
 			refreshAIMenu()
+			// The memory card samples /proc on the same tick, strictly while it
+			// is open; a closed card leaves the idle loop untouched.
+			refreshMemoryMenu()
 			// An open media card follows the existing 2 s tick; a closed one
 			// owns no read and no timer.
 			if mediaMenu != nil {
@@ -3988,6 +4066,9 @@ func main() {
 			}
 			if aiMenu != nil && !aiMenu.IsOpen() {
 				aiMenu, aiMenuBar = nil, nil
+			}
+			if memoryMenu != nil && !memoryMenu.IsOpen() {
+				memoryMenu, memoryMenuBar = nil, nil
 			}
 			if githubMenu != nil && !githubMenu.IsOpen() {
 				githubMenu, githubMenuBar = nil, nil
@@ -4445,6 +4526,10 @@ func main() {
 						closeMenus()
 						go runRecordingScript()
 					}
+				case targetMemory:
+					if event.button == wl.BtnLeft {
+						handleMemoryClick(event.bar)
+					}
 				case targetBattery:
 					if event.button == wl.BtnLeft {
 						handleBatteryClick(event.bar)
@@ -4538,7 +4623,8 @@ func main() {
 							layoutMenu != nil && layoutMenu.IsOpen(),
 							wallpaperMenu != nil && wallpaperMenu.IsOpen(),
 							githubMenu != nil && githubMenu.IsOpen(),
-							notifyHistoryMenu != nil && notifyHistoryMenu.IsOpen())
+							notifyHistoryMenu != nil && notifyHistoryMenu.IsOpen(),
+							memoryMenu != nil && memoryMenu.IsOpen())
 						closeMenus()
 						if !menuWasOpen && event.bar.DragAllowed(event.x, event.y) {
 							drag.Press(event.bar, event.x, event.y, event.pressID)
