@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -21,6 +22,10 @@ import (
 
 // layoutRelativePath is the file's location under the XDG config directory.
 const layoutRelativePath = "obar/layout.json"
+
+// maxLayoutFileBytes bounds one settings read, so a corrupted or hostile file
+// cannot make the bar allocate without limit.
+const maxLayoutFileBytes = 1 << 20
 
 // updateMu serializes the read/modify/write of the whole file. mediaPlayer is
 // saved on the main loop while textModules is saved off it, so without one lock
@@ -369,6 +374,10 @@ func updateDocument(update func(map[string]any)) error {
 		cleanup()
 		return fmt.Errorf("settings: write layout: %w", err)
 	}
+	if err := temp.Sync(); err != nil {
+		cleanup()
+		return fmt.Errorf("settings: flush layout: %w", err)
+	}
 	if err := temp.Chmod(0o644); err != nil {
 		cleanup()
 		return err
@@ -385,9 +394,17 @@ func updateDocument(update func(map[string]any)) error {
 }
 
 func read(path string) (map[string]any, error) {
-	data, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxLayoutFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxLayoutFileBytes {
+		return nil, fmt.Errorf("settings: layout file is too large")
 	}
 	var document map[string]any
 	if err := json.Unmarshal(data, &document); err != nil {

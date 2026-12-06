@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -836,6 +837,21 @@ func TestSaveViewStateRejectsAMalformedFile(t *testing.T) {
 	}
 	if string(data) != "{ not json" {
 		t.Fatalf("malformed file was modified: %q", data)
+	}
+}
+
+func TestLoadRejectsAnOversizedFile(t *testing.T) {
+	directory := configDir(t)
+	path := filepath.Join(directory, "obar", "layout.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data := `{"version": 1, "settings": {"mediaPlayer": "mpd"}}` + strings.Repeat(" ", maxLayoutFileBytes)
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("Load() = %v, want a too-large error", err)
 	}
 }
 

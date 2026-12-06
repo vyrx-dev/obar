@@ -1,6 +1,7 @@
 package tray
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -116,6 +117,33 @@ func TestIconThemePathAndMissingIcon(t *testing.T) {
 	}
 	if sprite := search.load(&item{iconName: "does-not-exist"}, 12); sprite != nil {
 		t.Fatal("missing icon returned a sprite")
+	}
+}
+
+func TestSpriteCacheStaysBounded(t *testing.T) {
+	icons := isolateIconDirs(t)
+	cache := newIconCache()
+	apps := filepath.Join(icons, "hicolor", "48x48", "apps")
+	for index := 0; index < iconCacheLimit+4; index++ {
+		name := fmt.Sprintf("churn-%03d", index)
+		writeTestPNG(t, filepath.Join(apps, name+".png"), color.NRGBA{R: 255, A: 255})
+		if sprite, _ := cache.named(name, 12); sprite == nil {
+			t.Fatalf("%s did not load", name)
+		}
+	}
+
+	cache.mu.Lock()
+	sprites := len(cache.sprites)
+	order := len(cache.spriteOrder)
+	cache.mu.Unlock()
+	if sprites > iconCacheLimit {
+		t.Fatalf("sprite cache = %d entries, want <= %d", sprites, iconCacheLimit)
+	}
+	if sprites == 0 {
+		t.Fatal("the cache evicted every sprite")
+	}
+	if order != sprites {
+		t.Fatalf("sprite order = %d keys for %d sprites, want one each", order, sprites)
 	}
 }
 

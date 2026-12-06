@@ -346,16 +346,18 @@ type imageJob struct {
 	DesktopEntry string
 }
 
-// startImageJob decodes one image on a short-lived goroutine. A one-slot
-// semaphore keeps at most one decode in memory at a time; an idle bar has no
-// extra goroutine and the godbus read/dispatch path never waits.
+// startImageJob decodes one image on a short-lived goroutine. The single slot
+// is taken before the goroutine starts, so a burst of notifications cannot
+// spawn an unbounded number of waiters: while one decode is in flight, extra
+// image jobs are dropped and their toast keeps the reserved empty column. An
+// idle bar has no extra goroutine and the godbus read/dispatch path never waits.
 func (s *Server) startImageJob(job imageJob) {
+	select {
+	case s.imageSlot <- struct{}{}:
+	default:
+		return
+	}
 	go func() {
-		select {
-		case s.imageSlot <- struct{}{}:
-		case <-s.done:
-			return
-		}
 		defer func() { <-s.imageSlot }()
 
 		var image *image.NRGBA

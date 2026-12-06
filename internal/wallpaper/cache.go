@@ -72,15 +72,6 @@ func (c *Cache) ClearMemory() {
 	c.mu.Unlock()
 }
 
-// Thumbnail returns a cached preview, rendering it on a miss with the Go
-// in-process decoder. The picker uses Preview instead so the bar never holds a
-// full-size source image.
-func (c *Cache) Thumbnail(path string, width, height int) (*image.RGBA, error) {
-	return c.cached(path, width, height, func(abs string) (*image.RGBA, error) {
-		return Thumbnail(abs, width, height)
-	})
-}
-
 // Preview returns a cached preview, using the external tool on a miss when it
 // is available. Without a tool only sources under FallbackMaxPixels are decoded
 // in-process; larger ones return ErrSourceTooLarge.

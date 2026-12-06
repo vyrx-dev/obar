@@ -21,14 +21,21 @@ var iconContexts = []string{"apps", "status", "panel"}
 
 var iconThemes = []string{"hicolor", "Adwaita", "breeze", "breeze-dark", "Papirus", "Papirus-Dark"}
 
+// iconCacheLimit bounds the ready sprites and the remembered misses. Tray
+// applications can churn icon names over a long session, so the cache evicts
+// the oldest key instead of growing without limit.
+const iconCacheLimit = 128
+
 // iconCache maps an item's icon signature plus output scale to a ready 12 px
 // sprite. A failed lookup is remembered for that signature so a draw does not
 // retry every frame.
 type iconCache struct {
-	mu      sync.Mutex
-	sprites map[string]*image.NRGBA
-	missing map[string]struct{}
-	search  iconSearch
+	mu           sync.Mutex
+	sprites      map[string]*image.NRGBA
+	spriteOrder  []string
+	missing      map[string]struct{}
+	missingOrder []string
+	search       iconSearch
 }
 
 func newIconCache() iconCache {
@@ -56,11 +63,10 @@ func (c *iconCache) named(name string, size int32) (*image.NRGBA, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if sprite == nil {
-		c.missing[key] = struct{}{}
+		c.rememberMissingLocked(key)
 		return nil, true
 	}
-	c.sprites[key] = sprite
-	return sprite, false
+	return c.rememberSpriteLocked(key, sprite), false
 }
 
 func (c *iconCache) icon(it *item, size int32) (*image.NRGBA, bool) {
@@ -80,11 +86,46 @@ func (c *iconCache) icon(it *item, size int32) (*image.NRGBA, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if sprite == nil {
-		c.missing[key] = struct{}{}
+		c.rememberMissingLocked(key)
 		return nil, true
 	}
+	return c.rememberSpriteLocked(key, sprite), false
+}
+
+// rememberSpriteLocked stores a loaded sprite and evicts the oldest key when
+// the cache is full. A raced duplicate keeps the first sprite so the order
+// slice stays one key per entry.
+func (c *iconCache) rememberSpriteLocked(key string, sprite *image.NRGBA) *image.NRGBA {
+	if existing, ok := c.sprites[key]; ok {
+		return existing
+	}
 	c.sprites[key] = sprite
-	return sprite, false
+	c.spriteOrder = append(c.spriteOrder, key)
+	for len(c.sprites) > iconCacheLimit && len(c.spriteOrder) > 0 {
+		oldest := c.spriteOrder[0]
+		copy(c.spriteOrder, c.spriteOrder[1:])
+		c.spriteOrder[len(c.spriteOrder)-1] = ""
+		c.spriteOrder = c.spriteOrder[:len(c.spriteOrder)-1]
+		delete(c.sprites, oldest)
+	}
+	return sprite
+}
+
+// rememberMissingLocked stores one failed lookup behind the same bound, so
+// churning unknown names cannot grow the miss set either.
+func (c *iconCache) rememberMissingLocked(key string) {
+	if _, ok := c.missing[key]; ok {
+		return
+	}
+	c.missing[key] = struct{}{}
+	c.missingOrder = append(c.missingOrder, key)
+	for len(c.missing) > iconCacheLimit && len(c.missingOrder) > 0 {
+		oldest := c.missingOrder[0]
+		copy(c.missingOrder, c.missingOrder[1:])
+		c.missingOrder[len(c.missingOrder)-1] = ""
+		c.missingOrder = c.missingOrder[:len(c.missingOrder)-1]
+		delete(c.missing, oldest)
+	}
 }
 
 type iconSearch struct {

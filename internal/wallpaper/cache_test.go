@@ -1,6 +1,7 @@
 package wallpaper
 
 import (
+	"context"
 	"image/color"
 	"image/jpeg"
 	"os"
@@ -16,7 +17,7 @@ func TestCacheWritesReadsAndInvalidates(t *testing.T) {
 	writeTestPNG(t, source, 200, 100, color.Black)
 	cache := NewCacheAt(cacheDir)
 	cache.logf = t.Logf
-	thumb, err := cache.Thumbnail(source, 160, 90)
+	thumb, err := cache.Preview(context.Background(), source, 160, 90, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +41,7 @@ func TestCacheWritesReadsAndInvalidates(t *testing.T) {
 		t.Fatalf("cached JPEG bounds = %v", decoded.Bounds())
 	}
 
-	if _, err := cache.Thumbnail(source, 160, 90); err != nil {
+	if _, err := cache.Preview(context.Background(), source, 160, 90, nil); err != nil {
 		t.Fatal(err)
 	}
 	if entries := cacheEntries(t, cacheDir); len(entries) != 1 {
@@ -51,7 +52,7 @@ func TestCacheWritesReadsAndInvalidates(t *testing.T) {
 	if err := os.Chtimes(source, future, future); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cache.Thumbnail(source, 160, 90); err != nil {
+	if _, err := cache.Preview(context.Background(), source, 160, 90, nil); err != nil {
 		t.Fatal(err)
 	}
 	if entries := cacheEntries(t, cacheDir); len(entries) != 2 {
@@ -70,7 +71,7 @@ func TestCacheUnwritableFallsBackToMemory(t *testing.T) {
 	logged := 0
 	cache.logf = func(string, ...any) { logged++ }
 	for i := 0; i < 2; i++ {
-		if _, err := cache.Thumbnail(source, 80, 45); err != nil {
+		if _, err := cache.Preview(context.Background(), source, 80, 45, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -84,7 +85,7 @@ func TestCacheClearMemoryKeepsDisk(t *testing.T) {
 	source := filepath.Join(t.TempDir(), "source.png")
 	writeTestPNG(t, source, 40, 30, color.Black)
 	cache := NewCacheAt(cacheDir)
-	if _, err := cache.Thumbnail(source, 20, 15); err != nil {
+	if _, err := cache.Preview(context.Background(), source, 20, 15, nil); err != nil {
 		t.Fatal(err)
 	}
 	cache.ClearMemory()
@@ -104,7 +105,7 @@ func TestCacheMemoryIsBoundedLRU(t *testing.T) {
 	writeTestPNG(t, source, 80, 45, color.Black)
 	cache := NewCacheAt(t.TempDir())
 	for width := 10; width < 10+cacheCapacity+4; width++ {
-		if _, err := cache.Thumbnail(source, width, 45); err != nil {
+		if _, err := cache.Preview(context.Background(), source, width, 45, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -118,7 +119,7 @@ func TestCacheMemoryIsBoundedLRU(t *testing.T) {
 	cache.mu.Lock()
 	front := cache.order.Front().Value.(*cacheEntry).key
 	cache.mu.Unlock()
-	if _, err := cache.Thumbnail(source, 20, 45); err != nil {
+	if _, err := cache.Preview(context.Background(), source, 20, 45, nil); err != nil {
 		t.Fatal(err)
 	}
 	cache.mu.Lock()

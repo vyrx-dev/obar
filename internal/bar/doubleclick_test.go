@@ -16,7 +16,7 @@ func TestDoubleClickTogglesOnlyOnTheSecondPlainClick(t *testing.T) {
 	if !d.Click(b, 103, 13, start.Add(200*time.Millisecond)) {
 		t.Fatal("a second click within 350 ms and 6 px did not toggle")
 	}
-	if d.Pending() {
+	if d.have {
 		t.Fatal("a completed double click kept a pending record")
 	}
 	if d.Click(b, 103, 13, start.Add(250*time.Millisecond)) {
@@ -63,7 +63,7 @@ func TestDoubleClickIsPerBarAndCancellable(t *testing.T) {
 	}
 
 	d.Cancel()
-	if d.Pending() {
+	if d.have {
 		t.Fatal("Cancel left a pending click")
 	}
 	if d.Click(second, 10, 10, start.Add(150*time.Millisecond)) {

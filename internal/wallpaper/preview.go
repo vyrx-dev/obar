@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/jpeg"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -48,14 +49,6 @@ func nicePath() string {
 	return ""
 }
 
-// Name is the detected binary name, for the startup log.
-func (t *PreviewTool) Name() string {
-	if t == nil {
-		return ""
-	}
-	return t.name
-}
-
 // previewArgs is the ImageMagick 7 and 6 argument form. The child decodes the
 // source at DCT scale for JPEG, uses -thumbnail (about twice as fast as
 // -resize for the same small output), and caps its own memory so a huge PNG
@@ -66,7 +59,7 @@ func previewArgs(source string, width, height int) []string {
 		"-limit", "memory", "128MiB",
 		"-limit", "map", "256MiB",
 		"-define", fmt.Sprintf("jpeg:size=%dx%d", width*2, height*2),
-		source,
+		safePreviewSource(source),
 		"-auto-orient",
 		"-thumbnail", size + "^",
 		"-gravity", "center",
@@ -74,6 +67,17 @@ func previewArgs(source string, width, height int) []string {
 		"-quality", "80",
 		"jpg:-",
 	}
+}
+
+// safePreviewSource makes the path absolute, so ImageMagick never reads a
+// leading "-" as an option and a relative "coder:name" cannot select a special
+// coder. The cache already resolves absolute paths; this keeps the argument
+// builder safe on its own.
+func safePreviewSource(source string) string {
+	if abs, err := filepath.Abs(source); err == nil {
+		return abs
+	}
+	return filepath.Clean(source)
 }
 
 // Render runs the child once and decodes only its small JPEG stdout.

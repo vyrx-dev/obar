@@ -43,6 +43,13 @@ const (
 	ipcChangeTimeout = 30 * time.Second
 	ipcDialTimeout   = 200 * time.Millisecond
 	ipcClientTimeout = time.Second
+
+	// maxIPCLineBytes bounds one request line before parsing, so a client
+	// cannot make the bar allocate an arbitrarily large string.
+	maxIPCLineBytes = 4096
+	// maxIPCConnections bounds the live handler goroutines. Further clients
+	// get one busy line instead of growing the process without limit.
+	maxIPCConnections = 16
 )
 
 var wallpaperVerbs = map[string]bool{
@@ -136,6 +143,7 @@ func listenIPC(path, display string) (<-chan ipcRequest, func(), error) {
 		})
 	}
 
+	slots := make(chan struct{}, maxIPCConnections)
 	go func() {
 		for {
 			conn, err := listener.Accept()
@@ -145,7 +153,17 @@ func listenIPC(path, display string) (<-chan ipcRequest, func(), error) {
 				}
 				continue
 			}
-			go handleIPCConn(conn, display, requests)
+			select {
+			case slots <- struct{}{}:
+				go func() {
+					defer func() { <-slots }()
+					handleIPCConn(conn, display, requests)
+				}()
+			default:
+				_ = conn.SetWriteDeadline(time.Now().Add(ipcDialTimeout))
+				fmt.Fprintln(conn, "error busy")
+				conn.Close()
+			}
 		}
 	}()
 
@@ -254,11 +272,17 @@ func parseIPCRequest(line string) (ipcRequest, string) {
 func handleIPCConn(conn net.Conn, display string, requests chan<- ipcRequest) {
 	defer conn.Close()
 	conn.SetReadDeadline(time.Now().Add(ipcReplyTimeout))
-	line, err := bufio.NewReader(conn).ReadString('\n')
+	line, err := bufio.NewReader(io.LimitReader(conn, maxIPCLineBytes+1)).ReadString('\n')
+	payload := strings.TrimSuffix(line, "\n")
+	if len(payload) > maxIPCLineBytes {
+		_ = conn.SetWriteDeadline(time.Now().Add(ipcReplyTimeout))
+		fmt.Fprintln(conn, "error request too long")
+		return
+	}
 	if err != nil {
 		return
 	}
-	request, problem := parseIPCRequest(strings.TrimSpace(line))
+	request, problem := parseIPCRequest(strings.TrimSpace(payload))
 	if problem != "" {
 		fmt.Fprintln(conn, problem)
 		return

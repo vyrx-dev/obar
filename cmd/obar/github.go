@@ -231,16 +231,6 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 	return menu.Header{}, items
 }
 
-func unreadCount(threads []github.Thread) int {
-	count := 0
-	for _, thread := range threads {
-		if thread.Unread {
-			count++
-		}
-	}
-	return count
-}
-
 func githubNotificationRows(view githubCardView) []menu.Item {
 	rows := make([]menu.Item, 0, len(view.threads)+2)
 	if view.markReadErr != nil {

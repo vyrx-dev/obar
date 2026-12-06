@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"context"
 	"image"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -15,12 +17,24 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
+// shortTempDir keeps socket paths well under Linux's 108-byte sun_path limit
+// even when TMPDIR itself is long; /tmp is the shortest reliable parent.
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "obar-test-")
+	if err != nil {
+		return t.TempDir()
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
 func startPrivateSessionBus(t *testing.T) string {
 	t.Helper()
 	if _, err := exec.LookPath("dbus-daemon"); err != nil {
 		t.Skip("dbus-daemon is not installed")
 	}
-	socket := filepath.Join(t.TempDir(), "bus")
+	socket := filepath.Join(shortTempDir(t), "bus")
 	command := exec.Command("dbus-daemon", "--session", "--print-address=1", "--nofork", "--nopidfile", "--address=unix:path="+socket)
 	output, err := command.StdoutPipe()
 	if err != nil {
@@ -297,6 +311,60 @@ type imageDataFixture struct {
 	BitsSample int32
 	Channels   int32
 	Data       []byte
+}
+
+func TestImageJobsAreBoundedAndDropWhenBusy(t *testing.T) {
+	var active, peak atomic.Int32
+	release := make(chan struct{})
+	server := &Server{
+		images:    make(chan ImageResult, 8),
+		imageSlot: make(chan struct{}, 1),
+		done:      make(chan struct{}),
+	}
+	server.setDecoder(func(any) *image.NRGBA {
+		now := active.Add(1)
+		for {
+			seen := peak.Load()
+			if now <= seen || peak.CompareAndSwap(seen, now) {
+				break
+			}
+		}
+		<-release
+		active.Add(-1)
+		return image.NewNRGBA(image.Rect(0, 0, 10, 10))
+	})
+
+	// Every job is submitted while the first decode still holds the only slot,
+	// so they all take the drop path instead of queueing goroutines.
+	for id := 0; id < 100; id++ {
+		server.startImageJob(imageJob{ID: uint32(id + 1), Created: time.Now(), Data: struct{}{}})
+	}
+	close(release)
+
+	select {
+	case result := <-server.Images():
+		if result.ID == 0 || result.Image == nil {
+			t.Fatalf("result = %+v", result)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the first image job never finished")
+	}
+	if got := peak.Load(); got != 1 {
+		t.Fatalf("concurrent decodes = %d, want at most one", got)
+	}
+	deadline := time.Now().Add(time.Second)
+	for len(server.imageSlot) != 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if len(server.imageSlot) != 0 {
+		t.Fatal("the decode slot was not released")
+	}
+	select {
+	case result := <-server.Images():
+		t.Fatalf("a dropped job still produced %+v", result)
+	default:
+	}
+	close(server.done)
 }
 
 func TestNotifyReplyDoesNotWaitForImageDecode(t *testing.T) {

@@ -32,7 +32,7 @@ func warmShim(t *testing.T, payload string) (tool *PreviewTool, logPath string) 
 	t.Setenv("PREVIEW_LOG", logPath)
 	t.Setenv("PREVIEW_FIXTURE", fixture)
 	tool = NewPreviewTool()
-	if tool == nil || tool.Name() != "magick" {
+	if tool == nil || tool.name != "magick" {
 		t.Fatalf("tool = %+v, want the fake magick", tool)
 	}
 	return tool, logPath

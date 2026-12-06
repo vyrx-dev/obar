@@ -12,6 +12,18 @@ import (
 	"time"
 )
 
+// shortTempDir keeps socket paths well under Linux's 108-byte sun_path limit
+// even when TMPDIR itself is long; /tmp is the shortest reliable parent.
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "obar-test-")
+	if err != nil {
+		return t.TempDir()
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
 func TestIPCSocketPathUsesSanitisedDisplay(t *testing.T) {
 	path, err := ipcSocketPath("/run/user/1000", "/tmp/wayland-1")
 	if err != nil {
@@ -70,7 +82,7 @@ func TestParseIPCRequest(t *testing.T) {
 }
 
 func TestWallpaperCommandWritesExactLineAndAcceptsAck(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "obar-test.sock")
+	path := filepath.Join(shortTempDir(t), "obar-test.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -110,7 +122,7 @@ func TestWallpaperCommandWritesExactLineAndAcceptsAck(t *testing.T) {
 }
 
 func TestWallpaperCommandOpenKeepsBareLine(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "obar-test.sock")
+	path := filepath.Join(shortTempDir(t), "obar-test.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -142,7 +154,7 @@ func TestWallpaperCommandOpenKeepsBareLine(t *testing.T) {
 }
 
 func TestWallpaperCommandReportsErrorReply(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "obar-test.sock")
+	path := filepath.Join(shortTempDir(t), "obar-test.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -172,7 +184,7 @@ func TestWallpaperCommandReportsErrorReply(t *testing.T) {
 }
 
 func TestListenIPCReplacesStaleSocket(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "obar-test.sock")
+	path := filepath.Join(shortTempDir(t), "obar-test.sock")
 	stale, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatalf("stale listen: %v", err)
@@ -221,7 +233,7 @@ func TestListenIPCReplacesStaleSocket(t *testing.T) {
 }
 
 func TestListenIPCSkipsNonSocketFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "obar-test.sock")
+	path := filepath.Join(shortTempDir(t), "obar-test.sock")
 	if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -240,7 +252,7 @@ func TestListenIPCSkipsNonSocketFile(t *testing.T) {
 }
 
 func TestRunWallpaperCommandReportsMissingAndRefused(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "obar-missing.sock")
+	missing := filepath.Join(shortTempDir(t), "obar-missing.sock")
 	var stdout, stderr bytes.Buffer
 	if code := runWallpaperCommand(missing, "open", "", &stdout, &stderr); code != 1 {
 		t.Errorf("missing socket exit = %d, want 1", code)
@@ -252,7 +264,7 @@ func TestRunWallpaperCommandReportsMissingAndRefused(t *testing.T) {
 		t.Errorf("missing socket stderr = %q, want not running", stderr.String())
 	}
 
-	path := filepath.Join(t.TempDir(), "obar-refused.sock")
+	path := filepath.Join(shortTempDir(t), "obar-refused.sock")
 	listener, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -273,7 +285,7 @@ func TestRunWallpaperCommandReportsMissingAndRefused(t *testing.T) {
 }
 
 func TestUnknownIPCCommandRepliesWithError(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "obar-test.sock")
+	path := filepath.Join(shortTempDir(t), "obar-test.sock")
 	requests, closeFn, err := listenIPC(path, "wayland-1")
 	if err != nil {
 		t.Fatalf("listenIPC: %v", err)
@@ -299,6 +311,39 @@ func TestUnknownIPCCommandRepliesWithError(t *testing.T) {
 	select {
 	case request := <-requests:
 		t.Errorf("unknown command reached the channel: %q", request.verb)
+	default:
+	}
+}
+
+func TestOversizedIPCRequestIsRejected(t *testing.T) {
+	path := filepath.Join(shortTempDir(t), "obar-test.sock")
+	requests, closeFn, err := listenIPC(path, "wayland-1")
+	if err != nil {
+		t.Fatalf("listenIPC: %v", err)
+	}
+	defer closeFn()
+
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(2 * time.Second))
+
+	oversized := strings.Repeat("a", maxIPCLineBytes+16) + "\n"
+	if _, err := conn.Write([]byte(oversized)); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		t.Fatalf("read reply: %v", err)
+	}
+	if got, want := strings.TrimSpace(line), "error request too long"; got != want {
+		t.Fatalf("reply = %q, want %q", got, want)
+	}
+	select {
+	case request := <-requests:
+		t.Errorf("oversized request reached the channel: %q", request.verb)
 	default:
 	}
 }
