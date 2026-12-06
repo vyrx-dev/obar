@@ -12,25 +12,12 @@ import (
 func cpuTopHeading(t *testing.T, items []menu.Item) int {
 	t.Helper()
 	for i, item := range items {
-		if item.Section && item.Label == "top processes" {
+		if item.Heading && item.Label == "top processes" {
 			return i
 		}
 	}
-	t.Fatalf("no top processes section in %+v", items)
+	t.Fatalf("no top processes heading in %+v", items)
 	return -1
-}
-
-func TestCPUHeader(t *testing.T) {
-	header := cpuMenuHeader()
-	if header.Title != "cpu" {
-		t.Errorf("title = %q, want cpu", header.Title)
-	}
-	if header.Icon != '\U000F061A' {
-		t.Errorf("icon = %U, want U+F061A", header.Icon)
-	}
-	if header.ActionID != "" {
-		t.Errorf("read-only card has header action %q", header.ActionID)
-	}
 }
 
 func TestCPUMenuUsageMeter(t *testing.T) {
@@ -54,13 +41,18 @@ func TestCPUMenuUsageMeter(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			items := cpuMenuItems(system.Snapshot{CPUPercent: test.percent, CPUOK: test.ok},
 				[3]float64{}, false, 0, false, nil, false)
-			hero := items[0]
-			if !hero.Meter || !hero.Static || !hero.Box || !hero.BoxStart {
-				t.Fatalf("hero flags = meter:%v static:%v box:%v start:%v",
-					hero.Meter, hero.Static, hero.Box, hero.BoxStart)
+			if first := items[0]; !first.Spacer || first.Height != 6 {
+				t.Fatalf("first row = %+v, want a 6 px top spacer", first)
 			}
-			if hero.Height != 34 || hero.Label != "usage" {
-				t.Fatalf("hero = %+v, want 34 px usage row", hero)
+			hero := items[1]
+			if !hero.Meter || !hero.Static {
+				t.Fatalf("hero flags = meter:%v static:%v", hero.Meter, hero.Static)
+			}
+			if hero.Box || hero.BoxStart || hero.BoxEnd {
+				t.Fatalf("meter still carries a bordered box: %+v", hero)
+			}
+			if hero.Height != 34 || hero.Label != string(cpuMenuIcon)+"  cpu" {
+				t.Fatalf("hero = %+v, want a 34 px icon cpu row", hero)
 			}
 			if hero.Trailing != test.trailing {
 				t.Errorf("trailing = %q, want %q", hero.Trailing, test.trailing)
@@ -81,12 +73,15 @@ func TestCPUMenuUsageMeter(t *testing.T) {
 func TestCPUMenuLoadAndTemperatureLine(t *testing.T) {
 	load := [3]float64{1.5, 0.75, 0.25}
 	items := cpuMenuItems(system.Snapshot{CPUOK: true, CPUPercent: 20}, load, true, 55, true, nil, false)
-	if len(items) < 2 {
+	if len(items) < 3 {
 		t.Fatalf("items = %+v, want a stat row", items)
 	}
-	stat := items[1]
-	if !stat.Static || !stat.Box || !stat.BoxEnd || stat.Height != 22 {
-		t.Fatalf("stat flags = %+v, want a 22 px closing box row", stat)
+	stat := items[2]
+	if !stat.Static || stat.Height != 22 {
+		t.Fatalf("stat flags = %+v, want a 22 px static row", stat)
+	}
+	if stat.Box || stat.BoxStart || stat.BoxEnd {
+		t.Fatalf("stat row still carries a bordered box: %+v", stat)
 	}
 	if stat.Label != "load 1.50 · 0.75 · 0.25" {
 		t.Errorf("stat label = %q", stat.Label)
@@ -97,8 +92,8 @@ func TestCPUMenuLoadAndTemperatureLine(t *testing.T) {
 	if stat.DetailWarning || stat.DetailCritical {
 		t.Errorf("stat warning/critical = %v/%v, want both false at 55 C", stat.DetailWarning, stat.DetailCritical)
 	}
-	if items[0].BoxEnd {
-		t.Error("the meter closed the hero box before its stat row")
+	if separator := items[3]; !separator.Separator || separator.Height != 9 {
+		t.Fatalf("row after stat = %+v, want a 9 px separator", separator)
 	}
 }
 
@@ -117,7 +112,7 @@ func TestCPUMenuTemperatureZones(t *testing.T) {
 	}
 	for _, test := range tests {
 		items := cpuMenuItems(system.Snapshot{CPUOK: true, CPUPercent: 10}, load, true, test.celsius, true, nil, false)
-		stat := items[1]
+		stat := items[2]
 		if stat.DetailWarning != test.warning || stat.DetailCritical != test.critical {
 			t.Errorf("%d C = warning:%v critical:%v, want %v/%v",
 				test.celsius, stat.DetailWarning, stat.DetailCritical, test.warning, test.critical)
@@ -129,37 +124,40 @@ func TestCPUMenuMissingLoadOrTemperature(t *testing.T) {
 	load := [3]float64{0.4, 0.3, 0.2}
 
 	tempOnly := cpuMenuItems(system.Snapshot{CPUOK: true, CPUPercent: 10}, [3]float64{}, false, 44, true, nil, false)
-	if len(tempOnly) < 2 || tempOnly[1].Label != "temperature" || tempOnly[1].Trailing != "44°C" {
+	if len(tempOnly) < 3 || tempOnly[2].Label != "temperature" || tempOnly[2].Trailing != "44°C" {
 		t.Fatalf("temperature-only stat = %+v", tempOnly)
 	}
 
 	loadOnly := cpuMenuItems(system.Snapshot{CPUOK: true, CPUPercent: 10}, load, true, 0, false, nil, false)
-	if len(loadOnly) < 2 {
+	if len(loadOnly) < 3 {
 		t.Fatalf("items = %+v, want the load line without a temperature", loadOnly)
 	}
-	if got := loadOnly[1]; got.Trailing != "" || got.Label != "load 0.40 · 0.30 · 0.20" {
+	if got := loadOnly[2]; got.Trailing != "" || got.Label != "load 0.40 · 0.30 · 0.20" {
 		t.Fatalf("load-only stat = %+v", got)
 	}
 
 	neither := cpuMenuItems(system.Snapshot{CPUOK: true, CPUPercent: 10}, [3]float64{}, false, 0, false, nil, false)
-	if len(neither) != 3 {
-		t.Fatalf("items = %+v, want hero, section and empty row", neither)
+	if len(neither) != 6 {
+		t.Fatalf("items = %+v, want spacer, meter, separator, heading, empty row, spacer", neither)
 	}
-	if !neither[0].BoxStart || !neither[0].BoxEnd {
-		t.Fatalf("hero box not closed when no stat row: %+v", neither[0])
+	if !neither[2].Separator {
+		t.Fatalf("row after the meter = %+v, want the separator when no stat row exists", neither[2])
 	}
 }
 
 func TestCPUMenuTopProcessRows(t *testing.T) {
 	sampling := cpuMenuItems(system.Snapshot{CPUOK: true, CPUPercent: 10}, [3]float64{}, false, 0, false, nil, true)
 	heading := cpuTopHeading(t, sampling)
-	if got := sampling[heading+1]; !got.Static || !got.Disabled || got.Height != 22 || got.Label != "sampling..." {
+	if got := sampling[heading+1]; !got.Static || !got.Disabled || got.Height != 24 || got.Label != "sampling..." {
 		t.Fatalf("sampling row = %+v", got)
+	}
+	if bottom := sampling[len(sampling)-1]; !bottom.Spacer || bottom.Height != 6 {
+		t.Fatalf("bottom row = %+v, want a 6 px spacer", bottom)
 	}
 
 	idle := cpuMenuItems(system.Snapshot{CPUOK: true, CPUPercent: 10}, [3]float64{}, false, 0, false, nil, false)
 	heading = cpuTopHeading(t, idle)
-	if got := idle[heading+1]; !got.Static || !got.Disabled || got.Height != 22 || got.Label != "idle" {
+	if got := idle[heading+1]; !got.Static || !got.Disabled || got.Height != 24 || got.Label != "idle" {
 		t.Fatalf("idle row = %+v", got)
 	}
 
@@ -171,12 +169,15 @@ func TestCPUMenuTopProcessRows(t *testing.T) {
 	}
 	items := cpuMenuItems(system.Snapshot{CPUOK: true, CPUPercent: 10}, [3]float64{}, false, 0, false, procs, false)
 	heading = cpuTopHeading(t, items)
-	rows := items[heading+1:]
+	if got := items[heading-1]; !got.Separator || got.Height != 9 {
+		t.Fatalf("row before heading = %+v, want a 9 px separator", got)
+	}
+	rows := items[heading+1 : len(items)-1]
 	if len(rows) != 3 {
 		t.Fatalf("process rows = %+v, want exactly three", rows)
 	}
 	for i, want := range procs[:3] {
-		if !rows[i].Static || rows[i].Height != 22 {
+		if !rows[i].Static || rows[i].Height != 24 {
 			t.Errorf("row %d flags = %+v", i, rows[i])
 		}
 		if rows[i].Label != want.Name {
@@ -185,6 +186,9 @@ func TestCPUMenuTopProcessRows(t *testing.T) {
 		if rows[i].Trailing != fmt.Sprintf("%d%%", want.Percent) {
 			t.Errorf("row %d trailing = %q, want %d%%", i, rows[i].Trailing, want.Percent)
 		}
+	}
+	if bottom := items[len(items)-1]; !bottom.Spacer || bottom.Height != 6 {
+		t.Fatalf("bottom row = %+v, want a 6 px spacer", bottom)
 	}
 }
 

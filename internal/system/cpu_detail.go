@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"sort"
@@ -247,9 +248,37 @@ func parseProcStatLine(line string) (procCPU, bool) {
 	}
 	return procCPU{
 		name:      line[open+1 : close],
-		jiffies:   utime + stime,
+		jiffies:   saturatingAdd(utime, stime),
 		startTime: startTime,
 	}, true
+}
+
+// saturatingAdd keeps synthetic or extreme counters from wrapping. Real
+// /proc values are far below the ceiling, but the helper makes the parser and
+// the aggregation total monotonic by construction.
+func saturatingAdd(a, b uint64) uint64 {
+	sum := a + b
+	if sum < a {
+		return ^uint64(0)
+	}
+	return sum
+}
+
+// cpuSharePercent is delta*100/total without overflowing the intermediate
+// product. A process delta at or above the machine delta is already 100 %.
+func cpuSharePercent(delta, total uint64) int {
+	if total == 0 || delta == 0 {
+		return 0
+	}
+	if delta >= total {
+		return 100
+	}
+	high, low := bits.Mul64(delta, 100)
+	percent, _ := bits.Div64(high, low, total)
+	if percent > 100 {
+		percent = 100
+	}
+	return int(percent)
 }
 
 // TopCPUProcesses compares two samples and returns the busiest process names,
@@ -271,16 +300,13 @@ func TopCPUProcesses(prev, curr ProcCPUSample, limit int) []ProcCPU {
 		if delta == 0 {
 			continue
 		}
-		deltas[current.name] += delta
+		deltas[current.name] = saturatingAdd(deltas[current.name], delta)
 	}
 	procs := make([]ProcCPU, 0, len(deltas))
 	for name, delta := range deltas {
-		percent := int(delta * 100 / deltaTotal)
+		percent := cpuSharePercent(delta, deltaTotal)
 		if percent < 1 {
 			continue
-		}
-		if percent > 100 {
-			percent = 100
 		}
 		procs = append(procs, ProcCPU{Name: name, Percent: percent})
 	}

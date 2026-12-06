@@ -1459,19 +1459,27 @@ func main() {
 
 	var cpuMenu *menu.Menu
 	var cpuMenuBar *bar.Bar
-	// cpuSample is the baseline the next 2 s tick compares against; sampling is
-	// true only during the one-shot 200 ms warmup after opening. Closing the
-	// card clears both, so a closed card owns no baseline and no goroutine.
+	// cpuSample is the last successful process-table sample the open card
+	// compares against. cpuRefreshInFlight keeps at most one worker reading
+	// /proc, loadavg or hwmon at a time; cpuSampleEpoch invalidates a result
+	// from an earlier open. Every field is touched only on the main goroutine.
 	var cpuSample system.ProcCPUSample
 	var cpuSampleValid bool
 	var cpuSampling bool
+	var cpuRefreshInFlight bool
 	var cpuSampleEpoch uint64
 	type cpuSampleResult struct {
-		epoch  uint64
-		sample system.ProcCPUSample
-		err    error
+		epoch       uint64
+		load        [3]float64
+		loadOK      bool
+		tempC       int
+		tempOK      bool
+		procs       []system.ProcCPU
+		lastSample  system.ProcCPUSample
+		sampleValid bool
+		err         error
 	}
-	cpuSamples := make(chan cpuSampleResult, 4)
+	cpuSamples := make(chan cpuSampleResult, 1)
 	var cpuSampleFailureOnce sync.Once
 
 	var calendarMenu *menu.Menu
@@ -1616,6 +1624,7 @@ func main() {
 		cpuSample = system.ProcCPUSample{}
 		cpuSampleValid = false
 		cpuSampling = false
+		cpuRefreshInFlight = false
 	}
 	closeCPUMenu := func() {
 		m := cpuMenu
@@ -2538,24 +2547,71 @@ func main() {
 		closeMenus()
 		_ = openMediaMenu(b)
 	}
-	// refreshCPUMenu redraws the open card from the last aggregate sample and
-	// the on-demand load, temperature and process reads. A closed card returns
-	// before touching any file, so the idle loop never pays for CPU detail.
-	refreshCPUMenu := func(procs []system.ProcCPU, sampling bool) {
-		if cpuMenu == nil || !cpuMenu.IsOpen() {
-			return
-		}
-		load, loadOK := system.ReadLoadAvg()
-		tempC, tempOK := system.ReadCPUTemp()
-		cpuMenu.SetItems(cpuMenuHeader(), cpuMenuItems(systemClient.Snapshot(), load, loadOK, tempC, tempOK, procs, sampling))
+	// startCPUInitialRefresh reads the baseline and, after the one-shot warmup,
+	// the second process sample entirely off the main loop. The card is already
+	// on screen showing "sampling...", so a large process table never delays a
+	// pointer, IPC or Wayland event.
+	startCPUInitialRefresh := func() {
+		cpuRefreshInFlight = true
+		epoch := cpuSampleEpoch
+		go func() {
+			baseline, firstErr := system.SampleProcCPU()
+			load, loadOK := system.ReadLoadAvg()
+			tempC, tempOK := system.ReadCPUTemp()
+			result := cpuSampleResult{
+				epoch:  epoch,
+				load:   load,
+				loadOK: loadOK,
+				tempC:  tempC,
+				tempOK: tempOK,
+				err:    firstErr,
+			}
+			if firstErr == nil {
+				time.Sleep(cpuSampleDelay)
+				second, secondErr := system.SampleProcCPU()
+				result.err = secondErr
+				if secondErr == nil {
+					result.procs = system.TopCPUProcesses(baseline, second, 3)
+					result.lastSample = second
+					result.sampleValid = true
+				}
+			}
+			cpuSamples <- result
+		}()
 	}
-	// openCPUMenu shows the card immediately with the aggregate meter, load and
-	// temperature. One baseline is taken before the first paint and a single
-	// 200 ms goroutine supplies the second sample for the process list; the
-	// card never owns a ticker of its own.
-	openCPUMenu := func(b *bar.Bar) {
+	// startCPUTickRefresh takes one fresh sample against the last successful
+	// baseline, then reads load and temperature. The main loop only starts it
+	// and never blocks on /proc or hwmon.
+	startCPUTickRefresh := func(prev system.ProcCPUSample, prevValid bool) {
+		cpuRefreshInFlight = true
+		epoch := cpuSampleEpoch
+		go func() {
+			next, sampleErr := system.SampleProcCPU()
+			load, loadOK := system.ReadLoadAvg()
+			tempC, tempOK := system.ReadCPUTemp()
+			result := cpuSampleResult{
+				epoch:  epoch,
+				load:   load,
+				loadOK: loadOK,
+				tempC:  tempC,
+				tempOK: tempOK,
+				err:    sampleErr,
+			}
+			if sampleErr == nil {
+				if prevValid {
+					result.procs = system.TopCPUProcesses(prev, next, 3)
+				}
+				result.lastSample = next
+				result.sampleValid = true
+			}
+			cpuSamples <- result
+		}()
+	}
+	// openCPUMenu opens immediately from the cached aggregate snapshot and
+	// leaves every detail read to the background worker.
+	openCPUMenu := func(b *bar.Bar) error {
 		if bars[b.Output()] != b {
-			return
+			return errors.New("no bar for output")
 		}
 		closeMenus()
 		menuEpoch.Add(1)
@@ -2574,47 +2630,28 @@ func main() {
 			m.SetBoxFill(theme.MenuBoxFill)
 			cpuMenus[b] = m
 		}
-		baseline, err := system.SampleProcCPU()
-		if err != nil {
-			cpuSampleFailureOnce.Do(func() {
-				log.Printf("obar: cpu menu: %v", err)
-			})
-		}
-		cpuSample = baseline
-		cpuSampleValid = err == nil
-		cpuSampling = cpuSampleValid
-		load, loadOK := system.ReadLoadAvg()
-		tempC, tempOK := system.ReadCPUTemp()
-		items := cpuMenuItems(systemClient.Snapshot(), load, loadOK, tempC, tempOK, nil, cpuSampling)
+		cpuSample = system.ProcCPUSample{}
+		cpuSampleValid = false
+		cpuSampling = true
+		cpuRefreshInFlight = false
+		items := cpuMenuItems(systemClient.Snapshot(), [3]float64{}, false, 0, false, nil, true)
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleCPU))
-		if err := m.Open(cpuMenuHeader(), items); err != nil {
+		if err := m.Open(menu.Header{}, items); err != nil {
 			log.Printf("obar: cpu menu: %v", err)
 			m.Close()
 			resetCPUSample()
-			return
+			return err
 		}
 		cpuMenu, cpuMenuBar = m, b
-		if !cpuSampleValid {
-			return
-		}
-		epoch := cpuSampleEpoch
-		go func() {
-			timer := time.NewTimer(cpuSampleDelay)
-			defer timer.Stop()
-			<-timer.C
-			sample, err := system.SampleProcCPU()
-			select {
-			case cpuSamples <- cpuSampleResult{epoch: epoch, sample: sample, err: err}:
-			default:
-			}
-		}()
+		startCPUInitialRefresh()
+		return nil
 	}
 	handleCPUClick := func(b *bar.Bar) {
 		if cpuMenu != nil && cpuMenuBar == b && cpuMenu.IsOpen() {
 			closeCPUMenu()
 			return
 		}
-		openCPUMenu(b)
+		_ = openCPUMenu(b)
 	}
 	openCalendarMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
@@ -3711,7 +3748,7 @@ func main() {
 		case cardVolume:
 			openVolumeMenu(b)
 		case cardCPU:
-			openCPUMenu(b)
+			return openCPUMenu(b)
 		case cardMedia:
 			return openMediaMenu(b)
 		case cardNotifications:
@@ -3920,22 +3957,13 @@ func main() {
 			if mediaMenu != nil {
 				requestMediaPosition()
 			}
-			// The CPU card reads its detail only while open: the shared tick
-			// refreshes the process deltas, load and temperature in place.
+			// The CPU card's only per-tick work is starting one background
+			// sample. It is skipped while the previous read is still in flight,
+			// and a closed card starts nothing.
 			if cpuMenu != nil && cpuMenu.IsOpen() {
-				var procs []system.ProcCPU
-				if cpuSampleValid && !cpuSampling {
-					next, err := system.SampleProcCPU()
-					if err != nil {
-						cpuSampleFailureOnce.Do(func() {
-							log.Printf("obar: cpu menu: %v", err)
-						})
-					} else {
-						procs = system.TopCPUProcesses(cpuSample, next, 3)
-						cpuSample = next
-					}
+				if !cpuRefreshInFlight {
+					startCPUTickRefresh(cpuSample, cpuSampleValid)
 				}
-				refreshCPUMenu(procs, cpuSampling)
 			} else if cpuMenu != nil {
 				closeCPUMenu()
 			}
@@ -4523,27 +4551,35 @@ func main() {
 				requestMediaPosition()
 			}
 		case result := <-cpuSamples:
-			// A sample for a closed card or an earlier open is stale: its epoch
-			// no longer matches, so it is dropped without touching the menu.
-			if result.epoch != cpuSampleEpoch || cpuMenu == nil || !cpuMenu.IsOpen() {
+			// A result from an earlier open is stale: its epoch no longer
+			// matches, so it never touches the current card or in-flight flag.
+			if result.epoch != cpuSampleEpoch {
 				continue
 			}
-			cpuSampling = false
+			cpuRefreshInFlight = false
+			if cpuMenu == nil || !cpuMenu.IsOpen() {
+				continue
+			}
 			if result.err != nil {
 				cpuSampleFailureOnce.Do(func() {
 					log.Printf("obar: cpu menu: %v", result.err)
 				})
-				refreshCPUMenu(nil, false)
+				// The first read failed: stop the sampling line so the card
+				// says "idle" instead of waiting forever. A later tick retries.
+				if cpuSampling {
+					cpuSampling = false
+					cpuMenu.SetItems(menu.Header{}, cpuMenuItems(systemClient.Snapshot(),
+						result.load, result.loadOK, result.tempC, result.tempOK, nil, false))
+				}
 				continue
 			}
-			if !cpuSampleValid {
-				cpuSample, cpuSampleValid = result.sample, true
-				refreshCPUMenu(nil, false)
-				continue
+			cpuSampling = false
+			if result.sampleValid {
+				cpuSample = result.lastSample
+				cpuSampleValid = true
 			}
-			procs := system.TopCPUProcesses(cpuSample, result.sample, 3)
-			cpuSample = result.sample
-			refreshCPUMenu(procs, false)
+			cpuMenu.SetItems(menu.Header{}, cpuMenuItems(systemClient.Snapshot(),
+				result.load, result.loadOK, result.tempC, result.tempOK, result.procs, false))
 		case event := <-pointerEvents:
 			switch event.kind {
 			case pointerPress:

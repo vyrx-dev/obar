@@ -233,3 +233,63 @@ func TestReadCPUTempIgnoresUnknownSensors(t *testing.T) {
 		t.Fatalf("readCPUTemp() = %d/true, want an unknown sensor ignored", celsius)
 	}
 }
+
+func TestSaturatingAddKeepsExtremeJiffiesBounded(t *testing.T) {
+	max := ^uint64(0)
+	if got := saturatingAdd(10, 20); got != 30 {
+		t.Fatalf("saturatingAdd(10, 20) = %d, want 30", got)
+	}
+	if got := saturatingAdd(max, 1); got != max {
+		t.Fatalf("saturatingAdd(max, 1) = %d, want max", got)
+	}
+	proc, ok := parseProcStatLine(procStatLine(7, "burst", max, 1, 1))
+	if !ok {
+		t.Fatal("parseProcStatLine rejected an extreme jiffies line")
+	}
+	if proc.jiffies != max {
+		t.Fatalf("jiffies = %d, want saturation at max", proc.jiffies)
+	}
+}
+
+func TestTopCPUProcessesDoesNotOverflowWideCounters(t *testing.T) {
+	max := ^uint64(0)
+	half := max / 2
+
+	prev := ProcCPUSample{
+		Total: 0,
+		procs: map[int]procCPU{
+			1: {name: "wide", jiffies: 0, startTime: 1},
+		},
+	}
+	curr := ProcCPUSample{
+		Total: max,
+		procs: map[int]procCPU{
+			1: {name: "wide", jiffies: half, startTime: 1},
+		},
+	}
+	got := TopCPUProcesses(prev, curr, 1)
+	if len(got) != 1 || got[0].Percent != 49 {
+		t.Fatalf("wide delta = %+v, want a non-wrapping 49%%", got)
+	}
+
+	// Two same-named processes whose deltas both saturate would wrap to max-1
+	// with plain addition; saturating aggregation keeps the row at 100 %.
+	prev = ProcCPUSample{
+		Total: 0,
+		procs: map[int]procCPU{
+			1: {name: "same", jiffies: 0, startTime: 1},
+			2: {name: "same", jiffies: 0, startTime: 1},
+		},
+	}
+	curr = ProcCPUSample{
+		Total: max,
+		procs: map[int]procCPU{
+			1: {name: "same", jiffies: max, startTime: 1},
+			2: {name: "same", jiffies: max, startTime: 1},
+		},
+	}
+	got = TopCPUProcesses(prev, curr, 1)
+	if len(got) != 1 || got[0].Percent != 100 {
+		t.Fatalf("saturated aggregate = %+v, want 100%%", got)
+	}
+}
