@@ -463,6 +463,13 @@ What shipped:
   is 70 + 34n + 20h px and the 640 px card scrolls. A label used once per
   window (Codex) or a single-pool/generic account keeps its current rows, and
   the bar glyph/value are untouched.
+- An account header can carry a raster provider mark: Antigravity uses its
+  official flat IDE SVG, embedded under `internal/theme`, recoloured `#d0d0d0`
+  and rasterised once per output scale (13 px) by the shared `internal/svgicon`
+  helper moved out of `internal/tray`. The name starts 6 px after the image;
+  other brands keep their runes and a failed rasterisation falls back to the
+  robot with one log. The bar and the pool headings are unchanged; the mark is
+  © Google LLC and not covered by Obar's MIT licence (`NOTICE`).
 - Tests pass with `go test ./...` and `go test -race ./...`. The final card
   screenshot is `docs/reference/phase11-ai-usage.png`; the latest idle sample
   measured 22,112 → 22,664 kB (22.13 MB) / 0.32 % / 19 ticks / 1,884 switches /

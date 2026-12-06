@@ -197,7 +197,8 @@ type Item struct {
 	// Dot draws a small secondary dot before the label, marking a stream that
 	// is playing without a row highlight.
 	Dot bool
-	// Image draws a raster icon in the icon column instead of Icon.
+	// Image draws a raster icon in the icon column instead of Icon. TightIcon
+	// hugs the label 6 px after the image's advance.
 	Image *image.NRGBA
 	// Panel is the id of the soft box this row belongs to; adjacent rows with
 	// the same id share one square #202020 surface inset 8 px from the card.
@@ -2566,10 +2567,14 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		if item.Image != nil {
 			bounds := item.Image.Bounds()
 			imageWidth, imageHeight := int32(bounds.Dx()), int32(bounds.Dy())
+			imageX := contentX + (column-imageWidth)/2
+			if item.TightIcon {
+				imageX = contentX
+			}
 			canvas.DrawImage(item.Image,
-				contentX+(column-imageWidth)/2,
+				imageX,
 				top+(rowHeight-imageHeight)/2)
-			labelX = contentX + (m.iconColumn+theme.MenuIconGap)*scale
+			labelX = contentX + m.plainImageLabelOffset(item, imageWidth, scale)
 		} else if item.Icon != 0 {
 			iconColour := theme.MenuSecondaryForeground
 			if item.Current && !item.LargeIcon {
@@ -5265,6 +5270,16 @@ func (m *Menu) plainIconLabelOffset(item Item, face *render.FaceSet, glyph rune,
 		if ink, ok := face.InkRight(glyph); ok && int32(ink) > width {
 			width = int32(ink)
 		}
+		return width + 6*scale
+	}
+	return (m.iconColumn + theme.MenuIconGap) * scale
+}
+
+// plainImageLabelOffset is the label start after a raster mark. A tight mark
+// puts the label 6 px after the image's advance; every other image keeps the
+// shared icon column and 10 px gap.
+func (m *Menu) plainImageLabelOffset(item Item, width, scale int32) int32 {
+	if item.TightIcon {
 		return width + 6*scale
 	}
 	return (m.iconColumn + theme.MenuIconGap) * scale

@@ -10,10 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	xdraw "golang.org/x/image/draw"
-
-	"github.com/srwiley/oksvg"
-	"github.com/srwiley/rasterx"
+	"github.com/vyrx-dev/obar/internal/svgicon"
 )
 
 // iconSizes is the search order for raster icons, largest first so a 2x output
@@ -294,13 +291,13 @@ func decodeIcon(data []byte, extension string, size int) *image.NRGBA {
 		if err != nil {
 			return nil
 		}
-		return fitImage(img, size)
+		return svgicon.Fit(img, size)
 	case ".svg":
-		img := rasterizeSVG(data, size)
+		img := svgicon.Rasterize(data, size)
 		if img == nil {
 			return nil
 		}
-		return fitImage(img, size)
+		return svgicon.Fit(img, size)
 	default:
 		return nil
 	}
@@ -319,61 +316,5 @@ func scalePixmap(pixmap Pixmap, size int) *image.NRGBA {
 		src.Pix[index+2] = pixmap.Data[index+3]
 		src.Pix[index+3] = alpha
 	}
-	return fitImage(src, size)
-}
-
-// fitImage scales src into a size x size transparent square, preserving its
-// aspect ratio and centring it.
-func fitImage(src image.Image, size int) *image.NRGBA {
-	if src == nil || size <= 0 {
-		return nil
-	}
-	bounds := src.Bounds()
-	if bounds.Dx() <= 0 || bounds.Dy() <= 0 {
-		return nil
-	}
-	scale := float64(size) / float64(bounds.Dx())
-	if vertical := float64(size) / float64(bounds.Dy()); vertical < scale {
-		scale = vertical
-	}
-	width := int(float64(bounds.Dx()) * scale)
-	height := int(float64(bounds.Dy()) * scale)
-	if width < 1 {
-		width = 1
-	}
-	if height < 1 {
-		height = 1
-	}
-	dst := image.NewNRGBA(image.Rect(0, 0, size, size))
-	offsetX := (size - width) / 2
-	offsetY := (size - height) / 2
-	target := image.Rect(offsetX, offsetY, offsetX+width, offsetY+height)
-	xdraw.CatmullRom.Scale(dst, target, src, bounds, xdraw.Over, nil)
-	return dst
-}
-
-// rasterizeSVG draws the icon at four times its final size and lets fitImage
-// shrink it, which keeps small bar icons legible. Icons are untrusted input
-// from other applications, so a parser panic becomes a placeholder instead of
-// taking the bar down.
-func rasterizeSVG(data []byte, size int) (result *image.NRGBA) {
-	defer func() {
-		if recover() != nil {
-			result = nil
-		}
-	}()
-	target := size * 4
-	if target < 48 {
-		target = 48
-	}
-	icon, err := oksvg.ReadIconStream(bytes.NewReader(data), oksvg.IgnoreErrorMode)
-	if err != nil || icon == nil {
-		return nil
-	}
-	icon.SetTarget(0, 0, float64(target), float64(target))
-	img := image.NewRGBA(image.Rect(0, 0, target, target))
-	scanner := rasterx.NewScannerGV(target, target, img, img.Bounds())
-	raster := rasterx.NewDasher(target, target, scanner)
-	icon.Draw(raster, 1.0)
-	return fitImage(img, size)
+	return svgicon.Fit(src, size)
 }
