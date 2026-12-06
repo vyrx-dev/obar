@@ -1,7 +1,7 @@
 package wl
 
 // Adapted from wlbar (MIT, Copyright (c) 2026 Daniel Vigh).
-// See LICENSE.wlbar.
+// See ../../LICENSES/wlbar-MIT.txt.
 
 import (
 	"encoding/binary"

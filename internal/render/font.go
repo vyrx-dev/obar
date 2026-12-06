@@ -1,7 +1,7 @@
 package render
 
 // Adapted from wlbar (MIT, Copyright (c) 2026 Daniel Vigh).
-// See ../wl/LICENSE.wlbar.
+// See ../../LICENSES/wlbar-MIT.txt.
 
 /*
 #cgo pkg-config: freetype2
