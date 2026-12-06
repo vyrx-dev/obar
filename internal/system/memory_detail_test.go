@@ -2,6 +2,7 @@ package system
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -174,5 +175,100 @@ func TestMemoryDetailPercent(t *testing.T) {
 		if got := memoryDetailPercent(tc.used, tc.total); got != tc.want {
 			t.Errorf("memoryDetailPercent(%d, %d) = %d, want %d", tc.used, tc.total, got, tc.want)
 		}
+	}
+}
+
+func TestParseMemoryDetailOmitsIncompleteSwap(t *testing.T) {
+	base := "MemTotal:       16777216 kB\n" +
+		"MemAvailable:    8388608 kB\n"
+	for _, tc := range []struct {
+		name    string
+		meminfo string
+	}{
+		{name: "missing SwapFree", meminfo: base + "SwapTotal: 2097152 kB\n"},
+		{name: "malformed SwapFree", meminfo: base + "SwapTotal: 2097152 kB\nSwapFree: not-a-number kB\n"},
+		{name: "missing SwapTotal", meminfo: base + "SwapFree: 524288 kB\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			detail, err := parseMemoryDetail(strings.NewReader(tc.meminfo))
+			if err != nil {
+				t.Fatalf("parseMemoryDetail: %v", err)
+			}
+			if detail.SwapTotalBytes != 0 || detail.SwapUsedBytes != 0 || detail.SwapPercent != 0 {
+				t.Fatalf("swap = %d/%d %d%%, want zero for incomplete metadata",
+					detail.SwapUsedBytes, detail.SwapTotalBytes, detail.SwapPercent)
+			}
+		})
+	}
+}
+
+func TestParseMemoryDetailSaturatesByteConversion(t *testing.T) {
+	detail, err := parseMemoryDetail(strings.NewReader(fmt.Sprintf(
+		"MemTotal:       %d kB\n"+
+			"MemAvailable:   0 kB\n"+
+			"SwapTotal:      %d kB\n"+
+			"SwapFree:       0 kB\n",
+		uint64(math.MaxUint64), uint64(math.MaxUint64))))
+	if err != nil {
+		t.Fatalf("parseMemoryDetail: %v", err)
+	}
+	if detail.TotalBytes != math.MaxUint64 || detail.UsedBytes != math.MaxUint64 {
+		t.Errorf("memory bytes = %d/%d, want MaxUint64", detail.UsedBytes, detail.TotalBytes)
+	}
+	if detail.Percent != 100 {
+		t.Errorf("Percent = %d, want 100", detail.Percent)
+	}
+	if detail.SwapTotalBytes != math.MaxUint64 || detail.SwapUsedBytes != math.MaxUint64 {
+		t.Errorf("swap bytes = %d/%d, want MaxUint64", detail.SwapUsedBytes, detail.SwapTotalBytes)
+	}
+	if detail.SwapPercent != 100 {
+		t.Errorf("SwapPercent = %d, want 100", detail.SwapPercent)
+	}
+}
+
+func TestMemoryDetailPercentHandlesWideValues(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		used, total uint64
+		want        int
+	}{
+		{name: "simple third", used: 1, total: 3, want: 33},
+		{name: "half of max", used: math.MaxUint64 / 2, total: math.MaxUint64, want: 49},
+		{name: "all but one of max", used: math.MaxUint64 - 1, total: math.MaxUint64, want: 99},
+		{name: "max", used: math.MaxUint64, total: math.MaxUint64, want: 100},
+	} {
+		if got := memoryDetailPercent(tc.used, tc.total); got != tc.want {
+			t.Errorf("%s: memoryDetailPercent(%d, %d) = %d, want %d",
+				tc.name, tc.used, tc.total, got, tc.want)
+		}
+	}
+}
+
+func TestSaturatingArithmetic(t *testing.T) {
+	if got := saturatingMul(math.MaxUint64, 2); got != math.MaxUint64 {
+		t.Errorf("saturatingMul max*2 = %d, want MaxUint64", got)
+	}
+	if got := saturatingMul(4, 8); got != 32 {
+		t.Errorf("saturatingMul 4*8 = %d, want 32", got)
+	}
+	if got := saturatingAdd(math.MaxUint64-1, 8); got != math.MaxUint64 {
+		t.Errorf("saturatingAdd max-1+8 = %d, want MaxUint64", got)
+	}
+	if got := saturatingAdd(4, 8); got != 12 {
+		t.Errorf("saturatingAdd 4+8 = %d, want 12", got)
+	}
+}
+
+func TestTopProcessMemorySaturatesAccumulation(t *testing.T) {
+	proc := t.TempDir()
+	for _, pid := range []string{"40", "41"} {
+		writeTestFile(t, filepath.Join(proc, pid, "statm"),
+			fmt.Sprintf("%d %d 0 0 0 0 0\n", uint64(math.MaxUint64), uint64(math.MaxUint64)))
+		writeTestFile(t, filepath.Join(proc, pid, "comm"), "hog\n")
+	}
+	top := topProcessMemory(proc, 3)
+	want := []ProcMem{{Name: "hog", Bytes: math.MaxUint64}}
+	if !reflect.DeepEqual(top, want) {
+		t.Fatalf("topProcessMemory = %+v, want %+v", top, want)
 	}
 }

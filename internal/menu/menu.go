@@ -2740,6 +2740,13 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			if item.Detail == "" {
 				labelColour = theme.MenuCriticalForeground
 			}
+		} else if item.DetailWarning {
+			detailColour = theme.MenuMeterWarningText
+			// A one-line warning row (the memory card's swap line) keeps its
+			// message in Label, so tint that too.
+			if item.Detail == "" {
+				labelColour = theme.MenuMeterWarningText
+			}
 		}
 		if item.Disabled {
 			labelColour = theme.MenuDimForeground
@@ -2947,8 +2954,15 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		trailingRight := rowTrailingRight(rightEdge, actionColumn, scale)
 		if item.Trailing != "" {
 			trailingWidth := int32(m.faces.MeasureStringBold(item.Trailing))
+			trailingColour := theme.MenuForeground
+			if item.DetailWarning {
+				trailingColour = theme.MenuMeterWarningText
+			}
+			if item.DetailCritical {
+				trailingColour = theme.MenuCriticalForeground
+			}
 			canvas.DrawStringBold(m.faces, trailingRight-trailingWidth, labelBaseline,
-				item.Trailing, withContent(theme.MenuForeground))
+				item.Trailing, withContent(trailingColour))
 			if item.TrailingLock {
 				lock := "\uf023"
 				lockWidth := int32(m.faces.MeasureStringBold(lock))
@@ -6242,7 +6256,7 @@ func itemHeight(item Item) int32 {
 // richer row shapes, so its label should read in the secondary tone.
 func quietStaticRow(item Item) bool {
 	return item.Static && !item.Disabled && !item.DetailCritical &&
-		!item.Box && !item.Feed && !item.Meter && !item.Slider &&
+		!item.DetailWarning && !item.Box && !item.Feed && !item.Meter && !item.Slider &&
 		!item.ActionRow && !item.Notification && !item.AvatarRow &&
 		len(item.Tabs) == 0 && item.Detail == "" && item.Trailing == "" &&
 		item.TrailingDetail == ""
