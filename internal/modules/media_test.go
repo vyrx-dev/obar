@@ -157,8 +157,15 @@ func TestCompactMediaEllipsisReservesTheHeadphones(t *testing.T) {
 
 func TestCompactMediaKeepsThePausedTint(t *testing.T) {
 	faces := iconFaces(t)
-	// The paused tone is 0xd0 at 0.4 alpha over #121212.
-	pausedComposite := color.RGBA{R: 0x5e, G: 0x5e, B: 0x5e, A: 0xff}
+	// The paused tone is the media foreground at 0.4 alpha composited over the
+	// bar background.
+	pausedComposite := func() color.RGBA {
+		foreground, background := theme.MediaPausedForeground, theme.BarBackground
+		blend := func(source, base uint8) uint8 {
+			return uint8((uint32(source)*uint32(foreground.A) + uint32(base)*(255-uint32(foreground.A))) / 255)
+		}
+		return color.RGBA{R: blend(foreground.R, background.R), G: blend(foreground.G, background.G), B: blend(foreground.B, background.B), A: 0xff}
+	}()
 
 	paused := newIconCanvas()
 	width := DrawMediaText(paused, faces, 1, 700, "in the pool", true, true)
@@ -201,8 +208,8 @@ func TestCompactMediaWithoutATitleKeepsTheFullLabel(t *testing.T) {
 }
 
 func TestMediaForeground(t *testing.T) {
-	playing := color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}
-	paused := color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0x66}
+	playing := theme.MediaForeground
+	paused := theme.MediaPausedForeground
 
 	if got := mediaForeground(false); got != playing {
 		t.Errorf("mediaForeground(false) = %v, want %v", got, playing)

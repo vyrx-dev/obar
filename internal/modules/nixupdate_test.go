@@ -30,10 +30,10 @@ func TestNixUpdateForeground(t *testing.T) {
 		status nixupdate.Status
 		want   color.RGBA
 	}{
-		{"ok", nixupdate.Status{Days: 0}, color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}},
-		{"six days", nixupdate.Status{Days: 6}, color.RGBA{R: 0xd0, G: 0xd0, B: 0xd0, A: 0xff}},
-		{"warning", nixupdate.Status{Days: 8}, color.RGBA{R: 0x7a, G: 0x8b, B: 0x6e, A: 0xff}},
-		{"thirteen days", nixupdate.Status{Days: 13}, color.RGBA{R: 0x7a, G: 0x8b, B: 0x6e, A: 0xff}},
+		{"ok", nixupdate.Status{Days: 0}, theme.ModuleForeground},
+		{"six days", nixupdate.Status{Days: 6}, theme.ModuleForeground},
+		{"warning", nixupdate.Status{Days: 8}, theme.WarningForeground},
+		{"thirteen days", nixupdate.Status{Days: 13}, theme.WarningForeground},
 		{"critical", nixupdate.Status{Days: 14}, theme.NixUpdateCriticalForeground},
 		{"missing", nixupdate.Status{Missing: true}, theme.NixUpdateCriticalForeground},
 	}
