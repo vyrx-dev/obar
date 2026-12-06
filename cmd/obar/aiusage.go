@@ -42,13 +42,15 @@ const (
 	aiBottomGapID = "ai:gap:bottom"
 
 	// Account box geometry: 16 px top pad, 28 px header, 12 px gap, 34 px per
-	// metric and 14 px bottom pad, so the box is 70 + 34n px tall.
-	aiHeaderHeight int32 = 28
-	aiMetricHeight int32 = 34
-	aiBoxTopPad    int32 = 16
-	aiBoxGap       int32 = 12
-	aiBoxBottomPad int32 = 14
-	aiFooterHeight int32 = 28
+	// metric and 14 px bottom pad, so the box is 70 + 34n px tall plus 20 px per
+	// model-pool heading.
+	aiHeaderHeight      int32 = 28
+	aiMetricHeight      int32 = 34
+	aiPoolHeadingHeight int32 = 20
+	aiBoxTopPad         int32 = 16
+	aiBoxGap            int32 = 12
+	aiBoxBottomPad      int32 = 14
+	aiFooterHeight      int32 = 28
 	// aiBarSideBand is the clear band on the bar-attached card edge;
 	// aiScreenSideBand is the band on the screen-facing edge. aiBoxSpacing is the
 	// gap between boxes and aiFooterGap the band above the footer.
@@ -324,21 +326,36 @@ func aiAccountRows(entry aiusage.Entry, index int, selected bool, view aiCardVie
 	}
 
 	rows := []menu.Item{topPad, header, gap}
-	for metricIndex, metric := range entry.Metrics {
-		percent := aiClampPercent(metric.Percent)
-		reset := aiResetDetail(metric, view.now)
-		rows = append(rows, menu.Item{
-			ID:             fmt.Sprintf("%s:metric:%d", sectionID, metricIndex),
-			Meter:          true,
-			Label:          aiMetricLabel(metric),
-			Level:          percent,
-			Trailing:       fmt.Sprintf("%d%%", percent),
-			TrailingDetail: reset,
-			DetailCritical: metric.Percent >= theme.AIUsageCriticalUsage,
-			DetailWarning:  metric.Percent >= theme.AIUsageWarningUsage && metric.Percent < theme.AIUsageCriticalUsage,
-			Height:         aiMetricHeight,
-			Box:            true,
-		})
+	poolIndex := 0
+	for _, group := range aiMetricGroups(entry) {
+		if group.pool != "" {
+			rows = append(rows, menu.Item{
+				ID:      fmt.Sprintf("%s:pool:%d", sectionID, poolIndex),
+				Heading: true,
+				Label:   aiTitleLabel(group.pool),
+				Height:  aiPoolHeadingHeight,
+				Static:  true,
+				Box:     true,
+			})
+			poolIndex++
+		}
+		for _, row := range group.rows {
+			metric := row.metric
+			percent := aiClampPercent(metric.Percent)
+			reset := aiResetDetail(metric, view.now)
+			rows = append(rows, menu.Item{
+				ID:             fmt.Sprintf("%s:metric:%d", sectionID, row.index),
+				Meter:          true,
+				Label:          aiMetricLabel(metric),
+				Level:          percent,
+				Trailing:       fmt.Sprintf("%d%%", percent),
+				TrailingDetail: reset,
+				DetailCritical: metric.Percent >= theme.AIUsageCriticalUsage,
+				DetailWarning:  metric.Percent >= theme.AIUsageWarningUsage && metric.Percent < theme.AIUsageCriticalUsage,
+				Height:         aiMetricHeight,
+				Box:            true,
+			})
+		}
 	}
 	rows = append(rows, menu.Item{
 		ID:     sectionID + ":bottom",
@@ -554,22 +571,78 @@ func aiShortDuration(remaining time.Duration) string {
 	}
 }
 
-// aiMetricLabel turns the provider's own label and window into the card's
-// compact names: Rolling (5h), Weekly (7d), Monthly. A label that names a pool
-// rather than a window (Antigravity reports Gemini and Claude & GPT OSS
-// separately) becomes a context prefix, so two metrics with the same window
-// stay distinguishable: `Gemini · Rolling (5h)`. A label that already says the
-// window, including the generic session/week/month words, is not repeated.
-func aiMetricLabel(metric aiusage.Metric) string {
-	label := strings.TrimSpace(metric.Label)
+// aiMetricGroups groups one account's metrics by model pool. A pool is the
+// metric label of a windowed metric when it is a real name rather than the
+// window or a generic session/week/month word. Two or more pools get a quiet
+// heading each, in first-appearance order, with the windows keeping their
+// report order inside; a single-pool or generic account stays one unlabelled
+// group, so Codex and OpenCode Go render exactly as before.
+type aiMetricGroup struct {
+	pool string
+	rows []aiMetricRow
+}
+
+type aiMetricRow struct {
+	index  int
+	metric aiusage.Metric
+}
+
+func aiMetricGroups(entry aiusage.Entry) []aiMetricGroup {
+	pools := make([]string, 0, len(entry.Metrics))
+	seenPool := make(map[string]bool, len(entry.Metrics))
+	for _, metric := range entry.Metrics {
+		pool := aiPoolLabel(metric)
+		if pool == "" || seenPool[pool] {
+			continue
+		}
+		seenPool[pool] = true
+		pools = append(pools, pool)
+	}
+	if len(pools) < 2 {
+		rows := make([]aiMetricRow, 0, len(entry.Metrics))
+		for index, metric := range entry.Metrics {
+			rows = append(rows, aiMetricRow{index: index, metric: metric})
+		}
+		return []aiMetricGroup{{rows: rows}}
+	}
+	groups := make([]aiMetricGroup, 0, len(pools)+1)
+	groupIndex := make(map[string]int, len(pools))
+	for index, metric := range entry.Metrics {
+		pool := aiPoolLabel(metric)
+		group, ok := groupIndex[pool]
+		if !ok {
+			group = len(groups)
+			groupIndex[pool] = group
+			groups = append(groups, aiMetricGroup{pool: pool})
+		}
+		groups[group].rows = append(groups[group].rows, aiMetricRow{index: index, metric: metric})
+	}
+	return groups
+}
+
+// aiPoolLabel is the metric label when it names a pool on a windowed metric.
+// A label with no window, an empty label, a generic window word or the window
+// phrase itself is not a pool.
+func aiPoolLabel(metric aiusage.Metric) string {
 	phrase, hasWindow := aiWindowPhrase(metric)
 	if !hasWindow {
-		return aiFallbackMetricLabel(label)
+		return ""
 	}
+	label := strings.TrimSpace(metric.Label)
 	if label == "" || aiWindowWord(label) || strings.EqualFold(label, phrase) {
+		return ""
+	}
+	return label
+}
+
+// aiMetricLabel turns the provider's window into the card's compact row name:
+// Rolling (5h), Weekly (7d), Monthly, or the provider's own label when the
+// window does not map. Pool context lives in the heading above the rows.
+func aiMetricLabel(metric aiusage.Metric) string {
+	if phrase, ok := aiWindowPhrase(metric); ok {
 		return phrase
 	}
-	return aiTitleLabel(label) + " · " + phrase
+	return aiFallbackMetricLabel(strings.TrimSpace(metric.Label))
 }
 
 func aiWindowPhrase(metric aiusage.Metric) (string, bool) {
