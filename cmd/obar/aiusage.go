@@ -571,12 +571,13 @@ func aiShortDuration(remaining time.Duration) string {
 	}
 }
 
-// aiMetricGroups groups one account's metrics by model pool. A pool is the
-// metric label of a windowed metric when it is a real name rather than the
-// window or a generic session/week/month word. Two or more pools get a quiet
-// heading each, in first-appearance order, with the windows keeping their
-// report order inside; a single-pool or generic account stays one unlabelled
-// group, so Codex and OpenCode Go render exactly as before.
+// aiMetricGroups groups one account's metrics by model pool. A pool is a real
+// metric label reused across at least two windows (Antigravity reports Gemini
+// and Claude & GPT OSS on both its 5 h and weekly metrics). Two or more such
+// pools get a quiet heading each, in first-appearance order, with the windows
+// keeping their report order inside. An account whose labels are one per window
+// (Codex's `Codex 5h` / `Codex weekly`) or generic session/week/month words
+// stays one unlabelled group, so it renders exactly as before.
 type aiMetricGroup struct {
 	pool string
 	rows []aiMetricRow
@@ -588,17 +589,26 @@ type aiMetricRow struct {
 }
 
 func aiMetricGroups(entry aiusage.Entry) []aiMetricGroup {
+	counts := make(map[string]int, len(entry.Metrics))
 	pools := make([]string, 0, len(entry.Metrics))
-	seenPool := make(map[string]bool, len(entry.Metrics))
 	for _, metric := range entry.Metrics {
 		pool := aiPoolLabel(metric)
-		if pool == "" || seenPool[pool] {
+		if pool == "" {
 			continue
 		}
-		seenPool[pool] = true
-		pools = append(pools, pool)
+		if counts[pool] == 0 {
+			pools = append(pools, pool)
+		}
+		counts[pool]++
 	}
-	if len(pools) < 2 {
+	repeatedPool := false
+	for _, pool := range pools {
+		if counts[pool] > 1 {
+			repeatedPool = true
+			break
+		}
+	}
+	if !repeatedPool || len(pools) < 2 {
 		rows := make([]aiMetricRow, 0, len(entry.Metrics))
 		for index, metric := range entry.Metrics {
 			rows = append(rows, aiMetricRow{index: index, metric: metric})

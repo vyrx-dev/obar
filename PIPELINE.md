@@ -456,12 +456,13 @@ What shipped:
   (5 min), logind resume and the footer button, with one read in flight and no
   new timer or watch. The CLI cache TTL is 60 s and the vendor poll floor 300 s,
   so faster polling is not used. No graph is drawn: schema v1 carries metrics
-  only. An account with two or more model pools in its windowed metric labels
-  (Antigravity's `Gemini` and `Claude & GPT OSS`) gets one quiet 20 px heading
-  per pool at the box text edge (11/400 `#8a8a8a`, first-appearance order) and
-  normal window rows under it, with no per-row pool prefix; the box is
-  70 + 34n + 20h px and the 640 px card scrolls. Codex and OpenCode Go keep
-  their current rows, and the bar glyph/value are untouched.
+  only. An account that reuses two or more model-pool labels across its
+  windows (Antigravity's `Gemini` and `Claude & GPT OSS`) gets one quiet 20 px
+  heading per pool at the box text edge (11/400 `#8a8a8a`, first-appearance
+  order) and normal window rows under it, with no per-row pool prefix; the box
+  is 70 + 34n + 20h px and the 640 px card scrolls. A label used once per
+  window (Codex) or a single-pool/generic account keeps its current rows, and
+  the bar glyph/value are untouched.
 - Tests pass with `go test ./...` and `go test -race ./...`. The final card
   screenshot is `docs/reference/phase11-ai-usage.png`; the latest idle sample
   measured 22,112 → 22,664 kB (22.13 MB) / 0.32 % / 19 ticks / 1,884 switches /

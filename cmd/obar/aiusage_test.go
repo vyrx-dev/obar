@@ -741,6 +741,28 @@ func TestAIUsagePoolHeadings(t *testing.T) {
 		}
 	}
 
+	// Codex labels each window once (`Codex 5h`, `Codex weekly`), so those
+	// labels are not pools and the rows keep the plain window names.
+	codex := aiusage.Report{Entries: []aiusage.Entry{{
+		ID: "openai", DisplayName: "Codex", Status: "ready",
+		Metrics: []aiusage.Metric{
+			{Label: "Codex 5h", Percent: 0, WindowSecs: aiInt64(18000)},
+			{Label: "Codex weekly", Percent: 2, WindowSecs: aiInt64(604800)},
+		},
+	}}}
+	_, codexItems := aiMenuItems(aiTestView(t, codex))
+	for _, item := range codexItems {
+		if item.Heading {
+			t.Fatalf("Codex grew a pool heading: %+v", item)
+		}
+	}
+	if rolling := aiRow(t, codexItems, "ai:account:0:metric:0"); rolling.Label != "Rolling (5h)" {
+		t.Fatalf("Codex rolling label = %q, want Rolling (5h)", rolling.Label)
+	}
+	if weekly := aiRow(t, codexItems, "ai:account:0:metric:1"); weekly.Label != "Weekly (7d)" {
+		t.Fatalf("Codex weekly label = %q, want Weekly (7d)", weekly.Label)
+	}
+
 	// The bar keeps the highest shortest window of the same report.
 	if percent, _, ok := aiBarLabel(aiAntigravityReport()); !ok || percent != 12 {
 		t.Fatalf("pool report bar label = %d, %v; want 12", percent, ok)
