@@ -18,6 +18,10 @@ const (
 
 var calendarWeekdayLabels = [...]string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 
+// calendarNow is the clock the calendar reads to find today. Tests replace it
+// with a fixed instant so pixel assertions never straddle local midnight.
+var calendarNow = time.Now
+
 // calendarState is the clock calendar page: one month and the callback the two
 // chevrons report a month step to. The menu owns the month so a press and its
 // repaint always see the same value.
@@ -267,7 +271,7 @@ func (m *Menu) drawCalendar(canvas *render.Canvas, state *calendarDraw, card rec
 
 	gridTop := weekdayTop + theme.CalendarWeekdayHeight*scale
 	cellHeight = cellHeight * scale
-	now := time.Now()
+	now := calendarNow()
 	for index, day := range calendarMonthDays(month) {
 		if day == 0 {
 			continue
