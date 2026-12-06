@@ -99,6 +99,9 @@ type Item struct {
 	Disabled      bool
 	// Static rows keep the normal text colour but ignore clicks.
 	Static bool
+	// Heading draws a quiet 11 px regular label at the text edge, used for the
+	// AI card's model-pool section labels. It never hovers or clicks.
+	Heading bool
 	// KeepOpen invokes the selection without closing the card (password flow).
 	KeepOpen bool
 	// Prompt is the inline password field inserted under its network row.
@@ -2484,6 +2487,13 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 		if item.ActionRow {
 			m.drawActionRow(canvas, item, card, top, rowHeight, scale, withContent)
+			return
+		}
+		if item.Heading {
+			face := m.cardFace(m.faces.Small)
+			headingAscent, headingDescent, _ := face.Metrics()
+			baseline := top + (rowHeight+int32(headingAscent)-int32(headingDescent))/2
+			canvas.DrawString(face, contentX, baseline, item.Label, withContent(theme.MenuSecondaryForeground))
 			return
 		}
 		if item.Section {

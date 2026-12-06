@@ -672,7 +672,7 @@ func TestAIUsageMetricLabels(t *testing.T) {
 		{aiusage.Metric{Label: "Rolling (5h)", WindowSecs: aiInt64(18000)}, "Rolling (5h)"},
 		{aiusage.Metric{Label: " rolling (5H) ", WindowSecs: aiInt64(18000)}, "Rolling (5h)"},
 		{aiusage.Metric{Label: "Monthly", WindowSecs: aiInt64(2592000)}, "Monthly"},
-		{aiusage.Metric{Label: "gemini", WindowSecs: aiInt64(18000)}, "Gemini · Rolling (5h)"},
+		{aiusage.Metric{Label: "gemini", WindowSecs: aiInt64(18000)}, "Rolling (5h)"},
 	}
 	for _, tc := range cases {
 		if got := aiMetricLabel(tc.metric); got != tc.want {
@@ -681,10 +681,8 @@ func TestAIUsageMetricLabels(t *testing.T) {
 	}
 }
 
-func TestAIUsagePoolLabelsStayDistinct(t *testing.T) {
-	// Antigravity reports its pools as metric labels with the same two windows,
-	// so both windows of both pools must stay readable as distinct rows.
-	report := aiusage.Report{Entries: []aiusage.Entry{{
+func aiAntigravityReport() aiusage.Report {
+	return aiusage.Report{Entries: []aiusage.Entry{{
 		ID: "antigravity", DisplayName: "Antigravity", Status: "ready",
 		Metrics: []aiusage.Metric{
 			{Label: "Gemini", Percent: 12, WindowSecs: aiInt64(18000)},
@@ -693,26 +691,90 @@ func TestAIUsagePoolLabelsStayDistinct(t *testing.T) {
 			{Label: "Claude & GPT OSS", Percent: 65, WindowSecs: aiInt64(604800)},
 		},
 	}}}
+}
+
+func TestAIUsagePoolHeadings(t *testing.T) {
+	// Antigravity reports its pools as metric labels with the same two windows,
+	// so each pool gets one quiet heading and its rows keep only the window.
+	_, items := aiMenuItems(aiTestView(t, aiAntigravityReport()))
+	want := []struct {
+		id      string
+		label   string
+		heading bool
+	}{
+		{"ai:account:0:pool:0", "Gemini", true},
+		{"ai:account:0:metric:0", "Rolling (5h)", false},
+		{"ai:account:0:metric:1", "Weekly (7d)", false},
+		{"ai:account:0:pool:1", "Claude & GPT OSS", true},
+		{"ai:account:0:metric:2", "Rolling (5h)", false},
+		{"ai:account:0:metric:3", "Weekly (7d)", false},
+	}
+	bodyHeight := int32(0)
+	for _, item := range items {
+		if strings.HasPrefix(item.ID, "ai:account:0:") {
+			bodyHeight += item.Height
+		}
+		for _, tc := range want {
+			if item.ID != tc.id {
+				continue
+			}
+			if item.Label != tc.label || item.Heading != tc.heading {
+				t.Fatalf("row %q = %+v, want label %q heading %v", tc.id, item, tc.label, tc.heading)
+			}
+			if tc.heading && item.Height != aiPoolHeadingHeight {
+				t.Fatalf("heading %q height = %d, want %d", tc.label, item.Height, aiPoolHeadingHeight)
+			}
+		}
+	}
+	// 70 px fixed + 4 × 34 px rows + 2 × 20 px headings.
+	if bodyHeight != 70+4*34+2*20 {
+		t.Fatalf("two-pool box height = %d, want %d", bodyHeight, 70+4*34+2*20)
+	}
+
+	// A single-pool or generic account grows no heading.
+	for _, entry := range aiTestReport().Entries[:3] {
+		_, accountItems := aiMenuItems(aiTestView(t, aiusage.Report{Entries: []aiusage.Entry{entry}}))
+		for _, item := range accountItems {
+			if item.Heading {
+				t.Fatalf("account %q grew a pool heading: %+v", entry.ID, item)
+			}
+		}
+	}
+
+	// The bar keeps the highest shortest window of the same report.
+	if percent, _, ok := aiBarLabel(aiAntigravityReport()); !ok || percent != 12 {
+		t.Fatalf("pool report bar label = %d, %v; want 12", percent, ok)
+	}
+}
+
+func TestAIUsagePoolCardScrollsPastTheCap(t *testing.T) {
+	metrics := make([]aiusage.Metric, 0, 14)
+	for pool := 0; pool < 7; pool++ {
+		label := fmt.Sprintf("Pool %d", pool)
+		metrics = append(metrics,
+			aiusage.Metric{Label: label, Percent: 10, WindowSecs: aiInt64(18000)},
+			aiusage.Metric{Label: label, Percent: 20, WindowSecs: aiInt64(604800)})
+	}
+	report := aiusage.Report{Entries: []aiusage.Entry{{
+		ID: "many", Status: "ready", Metrics: metrics,
+	}}}
 	_, items := aiMenuItems(aiTestView(t, report))
-	want := []string{
-		"Gemini · Rolling (5h)",
-		"Gemini · Weekly (7d)",
-		"Claude & GPT OSS · Rolling (5h)",
-		"Claude & GPT OSS · Weekly (7d)",
-	}
-	seen := make(map[string]bool, len(want))
-	for index, label := range want {
-		row := aiRow(t, items, fmt.Sprintf("ai:account:0:metric:%d", index))
-		if row.Label != label {
-			t.Fatalf("metric %d label = %q, want %q", index, row.Label, label)
+	body := int32(0)
+	headings, rows := 0, 0
+	for _, item := range items {
+		body += item.Height
+		if item.Heading {
+			headings++
 		}
-		if seen[row.Label] {
-			t.Fatalf("metric %d repeats the label %q", index, row.Label)
+		if item.Meter {
+			rows++
 		}
-		seen[row.Label] = true
 	}
-	if len(seen) != 4 {
-		t.Fatalf("distinct labels = %d, want 4", len(seen))
+	if body <= theme.AIMenuMaxHeight {
+		t.Fatalf("seven-pool body = %d px, want above the %d px cap so the card scrolls", body, theme.AIMenuMaxHeight)
+	}
+	if headings != 7 || rows != 14 {
+		t.Fatalf("seven-pool card = %d headings and %d rows, want 7 and 14", headings, rows)
 	}
 }
 
