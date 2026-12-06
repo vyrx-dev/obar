@@ -50,6 +50,19 @@ func segmentTestGeometry(m *Menu, count int, height int32) segmentGeometry {
 func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 	theme.SetBorderRadius(-1)
 	t.Cleanup(func() { theme.SetBorderRadius(-1) })
+
+	// The active and hover lifts are neutral frosted white, matching the
+	// frosted-glass cards, never a green wash.
+	if got, want := theme.MenuSegmentActiveFill, (color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x16}); got != want {
+		t.Fatalf("MenuSegmentActiveFill = %v, want %v", got, want)
+	}
+	if got, want := theme.MenuSegmentHoverFill, (color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x10}); got != want {
+		t.Fatalf("MenuSegmentHoverFill = %v, want %v", got, want)
+	}
+	if theme.MenuSegmentActiveAccent != theme.ActiveGreen {
+		t.Fatalf("MenuSegmentActiveAccent = %v, want ActiveGreen", theme.MenuSegmentActiveAccent)
+	}
+
 	segments := []Segment{
 		{ID: "active", Label: "active", Active: true},
 		{ID: "idle", Label: "idle"},
@@ -66,7 +79,13 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 	activeX := (geometry.lefts[0] + geometry.rights[0]) / 2
 	idleX := (geometry.lefts[1] + geometry.rights[1]) / 2
 	if got := canvasPixel(canvas, activeX, pixelY); got != active {
-		t.Fatalf("active segment pixel = %v, want the lifted sage wash %v", got, active)
+		t.Fatalf("active segment pixel = %v, want the neutral frosted lift %v", got, active)
+	}
+	if want := glassOver(theme.MenuBoxHoverFill, idle); active != want {
+		t.Fatalf("active segment fill = %v, want the frosted hover wash %v", active, want)
+	}
+	if active.R != active.G || active.G != active.B {
+		t.Fatalf("active segment fill %v carries a colour wash", active)
 	}
 	if active == (color.RGBA{R: theme.MenuSelectedBackground.R, G: theme.MenuSelectedBackground.G, B: theme.MenuSelectedBackground.B, A: 0xff}) {
 		t.Fatal("active segment must not reuse the opaque dark selection fill")
@@ -106,6 +125,9 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 	}
 	if hover.R <= idle.R {
 		t.Fatalf("hover lift red = %#x, want it brighter than the base %#x", hover.R, idle.R)
+	}
+	if hover.R >= active.R {
+		t.Fatalf("hover lift red = %#x, want it gentler than the active lift %#x", hover.R, active.R)
 	}
 
 	m.handleHover(idleX, 199, false)
