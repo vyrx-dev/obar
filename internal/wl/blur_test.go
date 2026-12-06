@@ -53,3 +53,147 @@ func TestApplyBlurWithoutTheProtocolIsANoOp(t *testing.T) {
 		t.Fatal("applyBlurLocked evaluated the region without the protocol")
 	}
 }
+
+// insideRoundedRect reports whether a point in surface coordinates is inside a
+// per-corner rounded rectangle. The test uses it independently of the builder.
+func insideRoundedRect(px, py, x, y, w, h, topLeft, topRight, bottomRight, bottomLeft float64) bool {
+	lx, ly := px-x, py-y
+	if lx < 0 || ly < 0 || lx > w || ly > h {
+		return false
+	}
+	var centreX, centreY, radius float64
+	switch {
+	case lx < topLeft && ly < topLeft:
+		centreX, centreY, radius = topLeft, topLeft, topLeft
+	case lx > w-topRight && ly < topRight:
+		centreX, centreY, radius = w-topRight, topRight, topRight
+	case lx > w-bottomRight && ly > h-bottomRight:
+		centreX, centreY, radius = w-bottomRight, h-bottomRight, bottomRight
+	case lx < bottomLeft && ly > h-bottomLeft:
+		centreX, centreY, radius = bottomLeft, h-bottomLeft, bottomLeft
+	default:
+		return true
+	}
+	if radius <= 0 {
+		return true
+	}
+	dx, dy := lx-centreX, ly-centreY
+	return dx*dx+dy*dy <= radius*radius
+}
+
+// TestRoundedBlurRectsStayInsideTheCurve is the strict guarantee the compositor
+// needs: every pixel the region covers has all four of its corners inside the
+// rounded rectangle, so no blur can reach a transparent corner cutout.
+func TestRoundedBlurRectsStayInsideTheCurve(t *testing.T) {
+	shapes := []struct {
+		name                                             string
+		w, h, topLeft, topRight, bottomRight, bottomLeft int32
+	}{
+		{"capsule", 240, 48, 6, 6, 6, 6},
+		{"bottom rounded", 200, 60, 0, 0, 12, 12},
+		{"top rounded", 200, 60, 12, 12, 0, 0},
+		{"four different radii", 120, 70, 18, 3, 9, 5},
+		{"radius at half", 40, 30, 15, 15, 15, 15},
+		{"square", 40, 30, 0, 0, 0, 0},
+	}
+	for _, shape := range shapes {
+		t.Run(shape.name, func(t *testing.T) {
+			rects := RoundedBlurRects(7, 11, shape.w, shape.h, shape.topLeft, shape.topRight, shape.bottomRight, shape.bottomLeft)
+			if len(rects) == 0 {
+				t.Fatal("no rectangles for a positive-sized shape")
+			}
+			for _, rect := range rects {
+				if rect.Width <= 0 || rect.Height <= 0 {
+					t.Fatalf("empty rectangle %+v", rect)
+				}
+				for py := rect.Y; py < rect.Y+rect.Height; py++ {
+					for px := rect.X; px < rect.X+rect.Width; px++ {
+						for _, corner := range [][2]float64{{0, 0}, {1, 0}, {0, 1}, {1, 1}} {
+							fx := float64(px) + corner[0]
+							fy := float64(py) + corner[1]
+							if !insideRoundedRect(fx, fy, 7, 11, float64(shape.w), float64(shape.h),
+								float64(shape.topLeft), float64(shape.topRight),
+								float64(shape.bottomRight), float64(shape.bottomLeft)) {
+								t.Fatalf("pixel (%d, %d) corner (%v, %v) is outside the rounded rect in %+v", px, py, corner[0], corner[1], rect)
+							}
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestRoundedBlurRectsSquaresAreOneRectangle pins the fast path: no radius is
+// one rectangle with no row splitting.
+func TestRoundedBlurRectsSquaresAreOneRectangle(t *testing.T) {
+	got := RoundedBlurRects(4, 5, 30, 20, 0, 0, 0, 0)
+	want := []InputRect{{X: 4, Y: 5, Width: 30, Height: 20}}
+	if len(got) != 1 || got[0] != want[0] {
+		t.Fatalf("rects = %+v, want %+v", got, want)
+	}
+}
+
+func TestRoundedBlurRectsHandlesMixedCorners(t *testing.T) {
+	rects := RoundedBlurRects(0, 0, 60, 40, 0, 0, 10, 10)
+	if len(rects) == 0 {
+		t.Fatal("no rectangles")
+	}
+	// The bar side stays square, so the first row starts at x=0 and runs the
+	// full width; the bottom rows are inset on both sides.
+	first := rects[0]
+	if first.X != 0 || first.Y != 0 || first.Width != 60 {
+		t.Fatalf("top row = %+v, want the full width at x=0", first)
+	}
+	last := rects[len(rects)-1]
+	if last.Y != 39 || last.X == 0 || last.X+last.Width == 60 {
+		t.Fatalf("bottom row = %+v, want both sides inset on the last row", last)
+	}
+}
+
+func TestRoundedBlurRectsMergesAdjacentRows(t *testing.T) {
+	rects := RoundedBlurRects(0, 0, 240, 48, 6, 6, 6, 6)
+	if len(rects) > 11 {
+		t.Fatalf("rects = %d, want the merged handful a 240x48 capsule needs", len(rects))
+	}
+	covered := int32(0)
+	for index, rect := range rects {
+		covered += rect.Height
+		if index > 0 && rect.Y != rects[index-1].Y+rects[index-1].Height {
+			t.Fatalf("rect %d starts at %d, want the previous row", index, rect.Y)
+		}
+		if index > 0 && rect.X == rects[index-1].X && rect.Width == rects[index-1].Width {
+			t.Fatalf("rect %d (%+v) repeats its neighbour and was not merged", index, rect)
+		}
+	}
+	if covered != 48 {
+		t.Fatalf("covered rows = %d, want all 48", covered)
+	}
+}
+
+func TestRoundedBlurRectsRejectsAnEmptySize(t *testing.T) {
+	for name, size := range map[string][2]int32{
+		"no width":  {0, 20},
+		"negative":  {-10, 20},
+		"no height": {20, 0},
+	} {
+		if rects := RoundedBlurRects(0, 0, size[0], size[1], 4, 4, 4, 4); len(rects) != 0 {
+			t.Fatalf("%s: rects = %+v, want none", name, rects)
+		}
+	}
+}
+
+// TestRoundedBlurRectsClampsTheRadius keeps an oversized corner from eating a
+// row: a radius beyond half the short side behaves like the clamped one.
+func TestRoundedBlurRectsClampsTheRadius(t *testing.T) {
+	oversized := RoundedBlurRects(0, 0, 40, 30, 99, 99, 99, 99)
+	clamped := RoundedBlurRects(0, 0, 40, 30, 15, 15, 15, 15)
+	if len(oversized) != len(clamped) {
+		t.Fatalf("rect count %d, want %d", len(oversized), len(clamped))
+	}
+	for index := range oversized {
+		if oversized[index] != clamped[index] {
+			t.Fatalf("rect %d = %+v, want the clamped %+v", index, oversized[index], clamped[index])
+		}
+	}
+}

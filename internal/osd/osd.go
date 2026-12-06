@@ -15,10 +15,18 @@ import (
 )
 
 // BlurRects is the capsule's background-effect region in surface-local logical
-// pixels. The surface is exactly the capsule, so the region is the whole
-// surface; Hide clears it in the unmapping commit.
+// pixels. An opaque capsule sends an empty region, because the surface is then
+// a solid 240x48 pill and any blur would only show through the four transparent
+// corner triangles. A dimmed capsule blurs the rounded pill itself, never its
+// bounding box. Both results are non-nil so the compositor clears the region
+// instead of falling back to its whole-surface layer rule.
 func BlurRects() []wl.InputRect {
-	return []wl.InputRect{{X: 0, Y: 0, Width: theme.OSDWidth, Height: theme.OSDHeight}}
+	if theme.SurfaceOpacity.Load() >= uint32(theme.SurfaceOpacityOpaque) {
+		return []wl.InputRect{}
+	}
+	return wl.RoundedBlurRects(0, 0, theme.OSDWidth, theme.OSDHeight,
+		theme.OSDCapsuleRadius, theme.OSDCapsuleRadius,
+		theme.OSDCapsuleRadius, theme.OSDCapsuleRadius)
 }
 
 // Level is the value one capsule shows.

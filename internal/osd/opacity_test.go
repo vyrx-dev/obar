@@ -35,6 +35,40 @@ func TestCapsuleBaseTakesTheGlobalOpacity(t *testing.T) {
 	}
 }
 
+// TestDimmedCapsuleNeverExceedsItsAlpha is the end-to-end regression for the
+// rounded-fill double blend: with the capsule base at 0.85, no background pixel
+// (the track and fill are content and stay opaque) may composite above 217.
+// Before the FillRoundRectSegment fix the corner rows painted their boundary
+// pixel twice and reached 249.
+func TestDimmedCapsuleNeverExceedsItsAlpha(t *testing.T) {
+	withSurfaceOpacity(t, theme.SurfaceOpacityDimmed)
+
+	width, height := int32(theme.OSDWidth), int32(theme.OSDHeight)
+	pixels := make([]byte, width*height*4)
+	Draw(pixels, width, height, width*4, 1, 100, false)
+
+	trackTop := (height-theme.OSDTrackHeight)/2 - 1
+	trackBottom := trackTop + theme.OSDTrackHeight + 2
+	for y := int32(0); y < height; y++ {
+		if y >= trackTop && y <= trackBottom {
+			continue
+		}
+		for x := int32(0); x < width; x++ {
+			if _, _, _, alpha := pixel(pixels, width, x, y); alpha != 0 && alpha > theme.SurfaceOpacityDimmed {
+				t.Fatalf("capsule background at (%d, %d) alpha = %d, want at most %d",
+					x, y, alpha, theme.SurfaceOpacityDimmed)
+			}
+		}
+	}
+
+	if _, _, _, alpha := pixel(pixels, width, 4, 0); alpha != 0 && alpha > theme.SurfaceOpacityDimmed {
+		t.Fatalf("top-left corner alpha = %d, want at most %d", alpha, theme.SurfaceOpacityDimmed)
+	}
+	if _, _, _, alpha := pixel(pixels, width, width-5, 0); alpha != 0 && alpha > theme.SurfaceOpacityDimmed {
+		t.Fatalf("top-right corner alpha = %d, want at most %d", alpha, theme.SurfaceOpacityDimmed)
+	}
+}
+
 func TestGroupRepaintSkipsHiddenSurfaces(t *testing.T) {
 	factory := &fakeFactory{}
 	group := NewGroup(factory.make, theme.BarPlacement{Position: theme.BarBottom, Height: theme.BarHeight})
