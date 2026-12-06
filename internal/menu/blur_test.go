@@ -219,3 +219,40 @@ func TestBlurRegionIsEmptyWhenOpaque(t *testing.T) {
 		t.Fatalf("rects = %v, want none for an opaque card", rects)
 	}
 }
+
+// TestBlurRegionClipsPaintedCardToPlate verifies both directions of a page-size
+// transition: shrinking never spills blur into transparent space outside the
+// painted card, and growing keeps the clipped edge square without a false notch.
+func TestBlurRegionClipsPaintedCardToPlate(t *testing.T) {
+	translucentSurface(t)
+
+	// Shrinking: card is 200x100, plate is still larger (300x160).
+	m := slideTestMenu(t, theme.BarBottom, 200, 100)
+	m.pageW.Store(300)
+	m.pageH.Store(160)
+	rects := m.blurRegion(300, 160, 1)
+	x0, y0, x1, y1, ok := blurBounds(rects)
+	if !ok {
+		t.Fatalf("shrinking rects = %v, want non-empty", rects)
+	}
+	if x0 < 100 || y0 < 60 || x1 > 300 || y1 > 160 {
+		t.Fatalf("shrinking blur bounds = (%d,%d)-(%d,%d), leaked outside painted card (100,60)-(300,160)", x0, y0, x1, y1)
+	}
+
+	// Growing: card is 300x160, plate is smaller (200x100). The top edge of the
+	// plate cuts through the middle of the taller card, so its top row is flat.
+	m2 := slideTestMenu(t, theme.BarBottom, 300, 160)
+	m2.pageW.Store(200)
+	m2.pageH.Store(100)
+	rects2 := m2.blurRegion(300, 160, 1)
+	x0, y0, x1, y1, ok = blurBounds(rects2)
+	if !ok {
+		t.Fatalf("growing rects = %v, want non-empty", rects2)
+	}
+	if x0 < 100 || y0 < 60 || x1 > 300 || y1 > 160 {
+		t.Fatalf("growing blur bounds = (%d,%d)-(%d,%d), leaked outside plate (100,60)-(300,160)", x0, y0, x1, y1)
+	}
+	if rects2[0].Y != 60 || rects2[0].X != 100 || rects2[0].Width != 200 {
+		t.Fatalf("growing top row = %+v, want full-width straight clip edge at (100,60,200)", rects2[0])
+	}
+}

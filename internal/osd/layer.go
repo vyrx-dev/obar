@@ -70,14 +70,10 @@ func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placemen
 	surface.Draw = func(pixels []byte, width, height, stride, drawScale int32) {
 		Draw(pixels, width, height, stride, drawScale, int(capsule.level.Load()), capsule.muted.Load())
 	}
-	// The surface is exactly the capsule, and the region follows the current
-	// surface opacity on every commit: opaque sends an empty region (no blur
-	// behind a solid pill), dimmed sends the rounded pill so the corner
-	// cutouts are not blurred. Scaling each logical rect by the surface scale
-	// lets logicalBlurRects recover the same rects without rounding outwards.
-	surface.BlurRegion = func(width, height, scale int32) []wl.InputRect {
-		return scaledBlurRects(scale)
-	}
+	// The blur region follows the configured surface size and current surface
+	// opacity on every commit: opaque sends an empty region, dimmed sends the
+	// centered rounded pill matching Draw.
+	surface.BlurRegion = BlurRectsForSize
 	if err := surface.Realize(); err != nil {
 		surface.Destroy()
 		return nil, err
@@ -98,23 +94,3 @@ func (l *layer) Destroy() { l.surface.Destroy() }
 // Repaint redraws the visible capsule from its stored level and mute state.
 // Invalidate keeps the surface mapped and leaves the group's timer alone.
 func (l *layer) Repaint() { l.surface.Invalidate() }
-
-// scaledBlurRects is the capsule's blur region in physical surface pixels. The
-// rects stay exact multiples of the scale, so the surface's physical-to-logical
-// conversion recovers the same logical region instead of growing it.
-func scaledBlurRects(scale int32) []wl.InputRect {
-	if scale < 1 {
-		scale = 1
-	}
-	rects := BlurRects()
-	scaled := make([]wl.InputRect, len(rects))
-	for index, rect := range rects {
-		scaled[index] = wl.InputRect{
-			X:      rect.X * scale,
-			Y:      rect.Y * scale,
-			Width:  rect.Width * scale,
-			Height: rect.Height * scale,
-		}
-	}
-	return scaled
-}

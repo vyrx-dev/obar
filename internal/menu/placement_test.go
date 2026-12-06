@@ -180,9 +180,14 @@ func TestSlideRectKeepsTheCardSizeAndMovesIt(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			got := slideRect(test.progress, test.position, 400, 300)
+			m := &Menu{}
+			state := &drawState{cardWidth: 400, cardHeight: 300, position: test.position, anchor: AnchorLeft}
+			got, _, ok := m.cardRects(state, 400, 300, 1, test.progress)
+			if !ok {
+				t.Fatal("cardRects returned ok=false")
+			}
 			if got != test.want {
-				t.Fatalf("slideRect() = %+v, want %+v", got, test.want)
+				t.Fatalf("cardRects() = %+v, want %+v", got, test.want)
 			}
 		})
 	}
@@ -192,9 +197,13 @@ func TestSlideTravelIsTheSameOnBothEdges(t *testing.T) {
 	// The card is the same size on both edges now, and the slide moves it by
 	// the surface height at any progress: same distance, same duration, no
 	// extra per-edge offset.
+	m := &Menu{}
 	for _, progress := range []float64{0, 0.25, 0.5, 0.75} {
-		bottom := slideRect(progress, theme.BarBottom, 400, 300)
-		top := slideRect(progress, theme.BarTop, 400, 300)
+		bottom, _, okB := m.cardRects(&drawState{cardWidth: 400, cardHeight: 300, position: theme.BarBottom, anchor: AnchorLeft}, 400, 300, 1, progress)
+		top, _, okT := m.cardRects(&drawState{cardWidth: 400, cardHeight: 300, position: theme.BarTop, anchor: AnchorLeft}, 400, 300, 1, progress)
+		if !okB || !okT {
+			t.Fatalf("progress %v: cardRects returned ok=false", progress)
+		}
 		if top.y != -bottom.y {
 			t.Fatalf("progress %v: top y = %d, bottom y = %d, want equal travel", progress, top.y, bottom.y)
 		}

@@ -27,7 +27,19 @@ func RoundedBlurRects(x, y, w, h, topLeft, topRight, bottomRight, bottomLeft int
 		return []InputRect{{X: x, Y: y, Width: w, Height: h}}
 	}
 
-	rects := make([]InputRect, 0, h)
+	topMax := topLeft
+	if topRight > topMax {
+		topMax = topRight
+	}
+	bottomMax := bottomLeft
+	if bottomRight > bottomMax {
+		bottomMax = bottomRight
+	}
+	capHint := topMax + bottomMax + 1
+	if capHint > h {
+		capHint = h
+	}
+	rects := make([]InputRect, 0, capHint)
 	for row := int32(0); row < h; row++ {
 		left := int32(0)
 		switch {
@@ -57,6 +69,88 @@ func RoundedBlurRects(x, y, w, h, topLeft, topRight, bottomRight, bottomLeft int
 		rects = append(rects, InputRect{X: x + left, Y: y + row, Width: width, Height: 1})
 	}
 	return rects
+}
+
+// InwardLogicalRect converts a physical-pixel rectangle into surface-local
+// logical pixels by rounding every edge inward, so the result never reaches
+// past the painted pixels on HiDPI outputs.
+func InwardLogicalRect(x, y, w, h, scale int32) (InputRect, bool) {
+	if w <= 0 || h <= 0 {
+		return InputRect{}, false
+	}
+	if scale < 1 {
+		scale = 1
+	}
+	left := ceilDivInt64(int64(x), int64(scale))
+	top := ceilDivInt64(int64(y), int64(scale))
+	right := floorDivInt64(int64(x)+int64(w), int64(scale))
+	bottom := floorDivInt64(int64(y)+int64(h), int64(scale))
+	if right <= left || bottom <= top {
+		return InputRect{}, false
+	}
+	return InputRect{
+		X:      int32(left),
+		Y:      int32(top),
+		Width:  int32(right - left),
+		Height: int32(bottom - top),
+	}, true
+}
+
+// ScaleInputRectsInPlace scales every rectangle in rects by scale in place.
+func ScaleInputRectsInPlace(rects []InputRect, scale int32) []InputRect {
+	if scale <= 1 {
+		return rects
+	}
+	for i := range rects {
+		rects[i].X *= scale
+		rects[i].Y *= scale
+		rects[i].Width *= scale
+		rects[i].Height *= scale
+	}
+	return rects
+}
+
+// ClipInputRects intersects every rectangle in rects with [clipX, clipX+clipW)
+// x [clipY, clipY+clipH) in place, dropping any that become empty.
+func ClipInputRects(rects []InputRect, clipX, clipY, clipW, clipH int32) []InputRect {
+	if clipW <= 0 || clipH <= 0 || len(rects) == 0 {
+		return rects[:0]
+	}
+	cRight := int64(clipX) + int64(clipW)
+	cBottom := int64(clipY) + int64(clipH)
+	out := rects[:0]
+	for _, rect := range rects {
+		x0 := max(int64(rect.X), int64(clipX))
+		y0 := max(int64(rect.Y), int64(clipY))
+		x1 := min(int64(rect.X)+int64(rect.Width), cRight)
+		y1 := min(int64(rect.Y)+int64(rect.Height), cBottom)
+		if x1 <= x0 || y1 <= y0 {
+			continue
+		}
+		out = append(out, InputRect{
+			X:      int32(x0),
+			Y:      int32(y0),
+			Width:  int32(x1 - x0),
+			Height: int32(y1 - y0),
+		})
+	}
+	return out
+}
+
+func ceilDivInt64(a, b int64) int64 {
+	q, r := a/b, a%b
+	if r > 0 {
+		q++
+	}
+	return q
+}
+
+func floorDivInt64(a, b int64) int64 {
+	q, r := a/b, a%b
+	if r < 0 {
+		q--
+	}
+	return q
 }
 
 // blurCircleInset is the horizontal cut a corner circle takes from one side at

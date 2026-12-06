@@ -295,7 +295,6 @@ type drawState struct {
 	transportPress int32
 	cornerHover    bool
 	headerHover    bool
-	calendarHover  int
 	background     color.RGBA
 	// cardWidth and cardHeight are the settled card size the list was measured
 	// against. The slide draws the card at this size and only its offset along
@@ -2199,7 +2198,6 @@ func (m *Menu) publishDrawStateLocked() {
 		transportPress: m.transportPress,
 		cornerHover:    m.cornerHover,
 		headerHover:    m.headerHover,
-		calendarHover:  m.calendarHover,
 		background:     m.background,
 		cardWidth:      m.cardWidth,
 		cardHeight:     m.currentHeightLocked(),
@@ -4103,8 +4101,8 @@ func (m *Menu) drawPromptRow(canvas *render.Canvas, prompt *promptDraw, top, row
 // fitText ellipsises a label to the available width so it never collides with
 // a right-aligned trailing value.
 func fitText(faces *render.FaceSet, text string, maxWidth int32) string {
-	if maxWidth <= 0 || faces.MeasureStringBold(text) <= int(maxWidth) {
-		return text
+	if maxWidth <= 0 {
+		return ""
 	}
 	return render.Ellipsize(func(r rune) int32 {
 		return int32(faces.MeasureStringBold(string(r)))
@@ -4118,16 +4116,12 @@ func fitTextMiddle(faces *render.FaceSet, text string, maxWidth int32) string {
 }
 
 func fitTextMiddleBy(measure func(string) int, text string, maxWidth int32) string {
-	if maxWidth <= 0 || measure(text) <= int(maxWidth) {
-		return text
+	if maxWidth <= 0 {
+		return ""
 	}
-	fitted := render.EllipsizeMiddle(func(r rune) int32 {
+	return render.EllipsizeMiddle(func(r rune) int32 {
 		return int32(measure(string(r)))
 	}, text, maxWidth)
-	if fitted == "" {
-		return "…"
-	}
-	return fitted
 }
 
 func (m *Menu) handleClick(x, y int32, button uint32, pressID uint64) {
@@ -4527,15 +4521,6 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 			}
 			return Item{}, false
 		}
-		if item.TitleRow && item.ActionID != "" {
-			switchWidth, switchHeight := theme.MenuSwitchWidth, theme.MenuSwitchHeight
-			switchX := m.cardWidth - theme.MenuTextIndent - switchWidth
-			switchY := top + (itemHeight(item)-switchHeight)/2
-			if x >= card.x+switchX && x < card.x+switchX+switchWidth && cardY >= card.y+switchY && cardY < card.y+switchY+switchHeight {
-				return Item{ID: item.ActionID, KeepOpen: true}, true
-			}
-			return Item{}, false
-		}
 		if item.Inset && item.ActionID != "" {
 			buttonSize := int32(28)
 			buttonX := m.cardWidth - theme.MenuTextIndent - buttonSize
@@ -4773,35 +4758,23 @@ func (m *Menu) headerExtraHoverAtLocked(x, y int32) bool {
 	card := m.cardRectLocked()
 	left, top := m.headerExtraButton()
 	const buttonSize int32 = 28
-	buttonX := card.x + left*m.scale
-	buttonY := card.y + m.contentTopLocked()*m.scale + top*m.scale
-	return x >= buttonX && x < buttonX+buttonSize*m.scale &&
-		y >= buttonY && y < buttonY+buttonSize*m.scale
+	buttonX := card.x + left
+	buttonY := card.y + m.contentTopLocked() + top
+	return x >= buttonX && x < buttonX+buttonSize &&
+		y >= buttonY && y < buttonY+buttonSize
 }
 
 // calendarHoverAtLocked returns the clock card chevron under the pointer:
 // -1 none, 0 previous month, 1 next month.
 func (m *Menu) calendarHoverAtLocked(x, y int32) int {
-	if m.calendar == nil {
+	delta, ok := m.calendarActionAtLocked(x, y)
+	if !ok {
 		return -1
 	}
-	card := m.cardRectLocked()
-	if x < card.x || x >= card.x+card.w || y < card.y || y >= card.y+card.h {
-		return -1
-	}
-	prevLeft, nextLeft, size, buttonTop := calendarChevronBoxes(m.cardWidth)
-	localX := x - card.x
-	localY := y - (card.y + m.contentTopLocked()*m.scale)
-	if localY < buttonTop*m.scale || localY >= (buttonTop+size)*m.scale {
-		return -1
-	}
-	switch {
-	case localX >= prevLeft*m.scale && localX < (prevLeft+size)*m.scale:
+	if delta < 0 {
 		return 0
-	case localX >= nextLeft*m.scale && localX < (nextLeft+size)*m.scale:
-		return 1
 	}
-	return -1
+	return 1
 }
 
 // promptActionAtLocked maps a click to the compact prompt's actions. The
@@ -5415,9 +5388,6 @@ func itemHeight(item Item) int32 {
 	return theme.MenuRowHeight
 }
 
-// itemToggleGlyph is the check, radio or mixed-state marker drawn in the
-// leading icon column. An unchecked checkmark draws nothing, like a native
-// menu.
 // quietStaticRow reports a plain, non-interactive row that is really an empty
 // state or status line: it has no detail or trailing value and none of the
 // richer row shapes, so its label should read in the secondary tone.
@@ -5429,6 +5399,9 @@ func quietStaticRow(item Item) bool {
 		item.TrailingDetail == ""
 }
 
+// itemToggleGlyph is the check, radio or mixed-state marker drawn in the
+// leading icon column. An unchecked checkmark draws nothing, like a native
+// menu.
 func itemToggleGlyph(item Item) rune {
 	switch {
 	case item.Indeterminate:
@@ -5658,13 +5631,6 @@ func slideDelta(progress float64, position theme.BarPosition, height int32) int3
 	return offset
 }
 
-// slideRect is the card rectangle at progress. The card is always its final
-// size; only its offset along the bar-normal axis changes, and the surface's
-// own edge reveals it from the seam outward.
-func slideRect(progress float64, position theme.BarPosition, width, height int32) rect {
-	return rect{x: 0, y: slideDelta(progress, position, height), w: width, h: height}
-}
-
 // cardRects resolves the painted card and its clip plate in physical pixels for
 // one draw state. draw paints through it and the blur region reuses it, so the
 // frost can never drift from the card it belongs to.
@@ -5739,11 +5705,10 @@ func (m *Menu) cardRects(state *drawState, width, height, scale int32, progress 
 	return card, plate, true
 }
 
-// blurRegion is the popup's blur region for one commit: the animated card plate
-// at the current slide and prompt progress, in physical pixels. The compositor
-// clips it to the surface, so the transparent part of a card-sized surface is
-// never blurred. A closed or still-hidden card returns nothing, which the
-// surface turns into an empty region and a vanished effect.
+// blurRegion is the popup's blur region for one commit: the painted rounded
+// card intersected with the animated clip plate and surface, in physical pixels.
+// A closed or still-hidden card returns nothing, which the surface turns into
+// an empty region and a vanished effect.
 func (m *Menu) blurRegion(width, height, scale int32) []wl.InputRect {
 	if theme.SurfaceOpacity.Load() >= uint32(theme.SurfaceOpacityOpaque) {
 		return nil
@@ -5756,44 +5721,18 @@ func (m *Menu) blurRegion(width, height, scale int32) []wl.InputRect {
 	if scale < 1 {
 		scale = 1
 	}
-	_, plate, ok := m.cardRects(state, width, height, scale, progress)
+	card, plate, ok := m.cardRects(state, width, height, scale, progress)
 	if !ok {
 		return nil
 	}
-	// Compute the rounded blur strips in logical coordinates and scale them up
-	// so wl's logicalBlurRects divides back cleanly without ceiling-rounding
-	// outward into the rounded corner cutouts on HiDPI outputs.
-	logX := ceilDivInt32(plate.x, scale)
-	logY := ceilDivInt32(plate.y, scale)
-	logRight := floorDivInt32(plate.x+plate.w, scale)
-	logBottom := floorDivInt32(plate.y+plate.h, scale)
-	logW, logH := logRight-logX, logBottom-logY
-	if logW <= 0 || logH <= 0 {
+	logicalCard, ok := wl.InwardLogicalRect(card.x, card.y, card.w, card.h, scale)
+	if !ok {
 		return nil
 	}
 	tl, tr, br, bl := cardCornerRadii(state.position, state.borderLeft, state.borderRight, 1)
-	rects := wl.RoundedBlurRects(logX, logY, logW, logH, tl, tr, br, bl)
-	for i := range rects {
-		rects[i].X *= scale
-		rects[i].Y *= scale
-		rects[i].Width *= scale
-		rects[i].Height *= scale
-	}
-	return rects
-}
-
-func ceilDivInt32(a, b int32) int32 {
-	if a >= 0 {
-		return (a + b - 1) / b
-	}
-	return a / b
-}
-
-func floorDivInt32(a, b int32) int32 {
-	if a >= 0 {
-		return a / b
-	}
-	return (a - b + 1) / b
+	rects := wl.RoundedBlurRects(logicalCard.X, logicalCard.Y, logicalCard.Width, logicalCard.Height, tl, tr, br, bl)
+	wl.ScaleInputRectsInPlace(rects, scale)
+	return wl.ClipInputRects(rects, plate.x, plate.y, plate.w, plate.h)
 }
 
 // cardCornerRadii returns the per-corner radius for one card. Only the corners

@@ -426,8 +426,7 @@ var (
 	// MenuBoxFill is the AI account box's inner surface, the same tone as the
 	// volume card's boxes; the default menu box stays transparent.
 	MenuBoxFill = color.RGBA{R: 0x1c, G: 0x1e, B: 0x24, A: 0xff}
-	// StatusActiveGreen is the quiet dot on the active AI account: the same
-	// muted sage green as the nix-update warning, never neon.
+	// StatusActiveGreen is the quiet sage-green dot on the active AI account.
 	StatusActiveGreen   = ActiveGreen
 	MenuScrollThumb     = color.RGBA{R: 0x55, G: 0x5a, B: 0x66, A: 0xff}
 	MenuHoverBackground = color.RGBA{R: 0x24, G: 0x27, B: 0x30, A: 0xff}

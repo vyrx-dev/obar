@@ -91,3 +91,35 @@ func TestEllipsizeMiddleNeverExceedsTheBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestEllipsizeStopsInOnePassAndAvoidsOverflow(t *testing.T) {
+	calls := 0
+	measure := func(r rune) int32 {
+		calls++
+		if r == '…' {
+			return 10
+		}
+		return 10
+	}
+	got := Ellipsize(measure, "abcdefghijklmnopqrstuvwxyz", 35)
+	if got != "ab…" {
+		t.Fatalf("Ellipsize = %q, want %q", got, "ab…")
+	}
+	// 1 ellipsis call + 4 rune calls ('a','b','c','d' where 'd' exceeds 35).
+	if calls != 5 {
+		t.Fatalf("measure called %d times, want 5 (single pass with early stop)", calls)
+	}
+
+	huge := func(r rune) int32 {
+		if r == '…' {
+			return 10
+		}
+		return 1 << 30
+	}
+	if got := Ellipsize(huge, "aaaa", 100); got != "…" {
+		t.Fatalf("overflow Ellipsize = %q, want %q", got, "…")
+	}
+	if got := EllipsizeMiddle(huge, "aaaa", 100); got != "…" {
+		t.Fatalf("overflow EllipsizeMiddle = %q, want %q", got, "…")
+	}
+}

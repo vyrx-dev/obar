@@ -6,6 +6,7 @@ package wl
 import (
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/rajveermalviya/go-wayland/wayland/client"
 
@@ -88,17 +89,15 @@ type LayerSurface struct {
 	// in physical pixels, before clipping to the surface. It is evaluated on
 	// every paint so the effect can follow an animated card, and returning no
 	// rectangles sends an empty region, not a NULL one, which keeps the
-	// compositor from falling back to the full-geometry layer rule. The
-	// surface exposes SetBlurRegion for a fixed region instead.
+	// compositor from falling back to the full-geometry layer rule.
 	BlurRegion func(width, height, scale int32) []InputRect
 
-	// blurRectangles is the static logical region SetBlurRegion installed and
-	// blurStatic records that a region was requested at all: an empty static
-	// region still wants the effect object so the layer-rule blur is replaced
-	// by "nothing" rather than restored.
-	blurRectangles []InputRect
-	blurStatic     bool
-	blurEffect     *backgroundeffect.ExtBackgroundEffectSurfaceV1
+	// lastBlurRects remembers the last logical region committed to blurEffect
+	// so ordinary repaints with unchanged geometry skip creating and destroying
+	// a wl_region on every frame.
+	lastBlurRects []InputRect
+	blurApplied   bool
+	blurEffect    *backgroundeffect.ExtBackgroundEffectSurfaceV1
 
 	bufA, bufB *ShmBuffer
 	single     bool
@@ -516,48 +515,27 @@ func (b *LayerSurface) SetInputRects(rects []InputRect) {
 	b.setInputLocked(true)
 }
 
-// SetBlurRegion sets a fixed blur region in surface-local logical pixels. The
-// region applies on the next commit; a visible surface sends it at once and
-// commits with its next frame. An empty list still sends an empty wl_region,
-// because a NULL region would hand the surface back to the full-geometry layer
-// rule. A compositor without ext_background_effect_v1 ignores this and keeps
-// that rule as its only fallback.
-func (b *LayerSurface) SetBlurRegion(rects []InputRect) {
-	b.client.WlLock()
-	defer b.client.WlUnlock()
-	b.blurRectangles = append(b.blurRectangles[:0], rects...)
-	b.blurStatic = true
-	b.BlurRegion = nil
-	if b.wlSurface == nil || b.hidden {
-		return
-	}
-	b.applyBlurLocked(b.Width, b.Height)
-}
-
 // applyBlurLocked sends the blur region that belongs to the commit being
 // prepared and reports whether a blur object exists to carry it. It runs under
 // the Wayland lock, after Draw, so an animated surface can derive its region
 // from the same frame it just painted. With no manager (an older compositor)
-// or no region request at all, it does nothing.
+// or no region callback, it does nothing.
 func (b *LayerSurface) applyBlurLocked(width, height int32) bool {
 	manager := b.client.Globals.BackgroundEffect
-	if manager == nil || b.wlSurface == nil {
+	if manager == nil || b.wlSurface == nil || b.BlurRegion == nil {
 		return false
 	}
-	var rects []InputRect
-	if b.BlurRegion != nil {
-		rects = logicalBlurRects(b.BlurRegion(width, height, b.Scale), width, height, b.Scale)
-	} else if b.blurStatic {
-		rects = b.blurRectangles
-	} else {
-		return false
+	rects := logicalBlurRects(b.BlurRegion(width, height, b.Scale), width, height, b.Scale)
+	if b.blurEffect != nil && b.blurApplied && slices.Equal(rects, b.lastBlurRects) {
+		return true
 	}
 	if b.blurEffect == nil {
 		effect, err := manager.GetBackgroundEffect(b.wlSurface)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "obar: get_background_effect: %v\n", err)
 			b.BlurRegion = nil
-			b.blurStatic = false
+			b.blurApplied = false
+			b.lastBlurRects = nil
 			return false
 		}
 		b.blurEffect = effect
@@ -572,7 +550,12 @@ func (b *LayerSurface) applyBlurLocked(width, height int32) bool {
 			_ = region.Add(rect.X, rect.Y, rect.Width, rect.Height)
 		}
 	}
-	_ = b.blurEffect.SetBlurRegion(region)
+	if err := b.blurEffect.SetBlurRegion(region); err != nil {
+		b.blurApplied = false
+		return false
+	}
+	b.lastBlurRects = append(b.lastBlurRects[:0], rects...)
+	b.blurApplied = true
 	return true
 }
 
@@ -580,6 +563,8 @@ func (b *LayerSurface) applyBlurLocked(width, height int32) bool {
 // the same as NULL: the compositor then applies no effect instead of restoring
 // the layer-rule blur over the whole surface.
 func (b *LayerSurface) clearBlurLocked() {
+	b.blurApplied = false
+	b.lastBlurRects = b.lastBlurRects[:0]
 	if b.blurEffect == nil {
 		return
 	}
@@ -591,36 +576,28 @@ func (b *LayerSurface) clearBlurLocked() {
 	_ = b.blurEffect.SetBlurRegion(region)
 }
 
-// logicalBlurRects converts physical rectangles to surface-local logical ones
-// and clips them to the surface: a card sliding out of its surface contributes
-// only the visible part. The result is non-nil even when nothing survives, so
-// the caller sends an empty region rather than skipping the request.
+// logicalBlurRects clips physical rectangles to the surface and converts them
+// inward to surface-local logical coordinates, so fractional HiDPI edges never
+// spill blur into transparent pixels. The result is non-nil even when nothing
+// survives, so the caller sends an empty region rather than skipping the request.
 func logicalBlurRects(rects []InputRect, width, height, scale int32) []InputRect {
 	if scale < 1 {
 		scale = 1
 	}
 	out := make([]InputRect, 0, len(rects))
 	for _, rect := range rects {
-		x0, y0 := rect.X, rect.Y
-		x1, y1 := rect.X+rect.Width, rect.Y+rect.Height
-		if x0 < 0 {
-			x0 = 0
-		}
-		if y0 < 0 {
-			y0 = 0
-		}
-		if x1 > width {
-			x1 = width
-		}
-		if y1 > height {
-			y1 = height
-		}
+		x0 := max(int64(rect.X), 0)
+		y0 := max(int64(rect.Y), 0)
+		x1 := min(int64(rect.X)+int64(rect.Width), int64(width))
+		y1 := min(int64(rect.Y)+int64(rect.Height), int64(height))
 		if x1 <= x0 || y1 <= y0 {
 			continue
 		}
-		left, top := x0/scale, y0/scale
-		right, bottom := (x1+scale-1)/scale, (y1+scale-1)/scale
-		out = append(out, InputRect{X: left, Y: top, Width: right - left, Height: bottom - top})
+		logical, ok := InwardLogicalRect(int32(x0), int32(y0), int32(x1-x0), int32(y1-y0), scale)
+		if !ok {
+			continue
+		}
+		out = append(out, logical)
 	}
 	return out
 }
@@ -864,6 +841,8 @@ func (b *LayerSurface) Destroy() {
 		_ = b.blurEffect.Destroy()
 		b.blurEffect = nil
 	}
+	b.blurApplied = false
+	b.lastBlurRects = nil
 	if b.wlSurface != nil {
 		_ = b.wlSurface.Destroy()
 		b.wlSurface = nil

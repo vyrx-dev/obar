@@ -101,14 +101,13 @@ func TestBlurRectsFollowsTheDimmedCapsule(t *testing.T) {
 	}
 }
 
-// TestScaledBlurRectsRecoverTheLogicalRegion: the surface scale multiplies each
-// rect exactly, so the surface's own physical-to-logical division lands on the
-// same rects instead of growing them by one logical pixel.
-func TestScaledBlurRectsRecoverTheLogicalRegion(t *testing.T) {
+// TestBlurRectsForSizeMatchesCenteredCapsule verifies exact scale recovery on a
+// capsule-sized surface and centered placement on a compositor-resized surface.
+func TestBlurRectsForSizeMatchesCenteredCapsule(t *testing.T) {
 	withSurfaceOpacity(t, theme.SurfaceOpacityDimmed)
 	logicalRects := BlurRects()
 	for _, scale := range []int32{1, 2, 3} {
-		scaled := scaledBlurRects(scale)
+		scaled := BlurRectsForSize(theme.OSDWidth*scale, theme.OSDHeight*scale, scale)
 		if len(scaled) != len(logicalRects) {
 			t.Fatalf("scale %d: rects = %d, want %d", scale, len(scaled), len(logicalRects))
 		}
@@ -118,22 +117,29 @@ func TestScaledBlurRectsRecoverTheLogicalRegion(t *testing.T) {
 				rect.Width != want.Width*scale || rect.Height != want.Height*scale {
 				t.Fatalf("scale %d rect %d = %+v, want %+v scaled", scale, index, rect, want)
 			}
-			// This is the conversion the surface uses: exact multiples recover
-			// the logical value with no outward ceiling.
-			recovered := wl.InputRect{
-				X:      rect.X / scale,
-				Y:      rect.Y / scale,
-				Width:  (rect.X+rect.Width+scale-1)/scale - rect.X/scale,
-				Height: (rect.Y+rect.Height+scale-1)/scale - rect.Y/scale,
-			}
-			if recovered != want {
-				t.Fatalf("scale %d rect %d recovered %+v, want %+v", scale, index, recovered, want)
+			recovered, ok := wl.InwardLogicalRect(rect.X, rect.Y, rect.Width, rect.Height, scale)
+			if !ok || recovered != want {
+				t.Fatalf("scale %d rect %d recovered %+v (%v), want %+v", scale, index, recovered, ok, want)
 			}
 		}
 	}
 
+	// Compositor-enlarged surface: blur shifts by the same centering offset as Draw.
+	const scale = int32(2)
+	const padX, padY = int32(20), int32(10)
+	centered := BlurRectsForSize((theme.OSDWidth+padX*2)*scale, (theme.OSDHeight+padY*2)*scale, scale)
+	if len(centered) != len(logicalRects) {
+		t.Fatalf("centered rects = %d, want %d", len(centered), len(logicalRects))
+	}
+	for index, rect := range centered {
+		want := logicalRects[index]
+		if rect.X != (want.X+padX)*scale || rect.Y != (want.Y+padY)*scale {
+			t.Fatalf("centered rect %d = %+v, want shifted by (%d, %d)", index, rect, padX*scale, padY*scale)
+		}
+	}
+
 	withSurfaceOpacity(t, theme.SurfaceOpacityOpaque)
-	if scaled := scaledBlurRects(2); len(scaled) != 0 {
+	if scaled := BlurRectsForSize(theme.OSDWidth*2, theme.OSDHeight*2, 2); len(scaled) != 0 {
 		t.Fatalf("opaque scaled rects = %+v, want none", scaled)
 	}
 }

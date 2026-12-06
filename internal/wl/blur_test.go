@@ -197,3 +197,19 @@ func TestRoundedBlurRectsClampsTheRadius(t *testing.T) {
 		}
 	}
 }
+
+func TestInwardLogicalRectRoundsInward(t *testing.T) {
+	got, ok := InwardLogicalRect(1, -1, 9, 10, 2)
+	if !ok {
+		t.Fatal("expected valid logical rect")
+	}
+	// X: ceil(1/2)=1, floor(10/2)=5 -> width 4
+	// Y: ceil(-1/2)=0, floor(9/2)=4 -> height 4
+	want := InputRect{X: 1, Y: 0, Width: 4, Height: 4}
+	if got != want {
+		t.Fatalf("InwardLogicalRect = %+v, want %+v", got, want)
+	}
+	if got := logicalBlurRects([]InputRect{{X: 1, Y: 1, Width: 9, Height: 9}}, 20, 20, 2); len(got) != 1 || got[0] != (InputRect{X: 1, Y: 1, Width: 4, Height: 4}) {
+		t.Fatalf("logicalBlurRects = %+v, want [{1 1 4 4}]", got)
+	}
+}

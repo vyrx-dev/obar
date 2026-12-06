@@ -105,6 +105,42 @@ func TestWorkspaceEventsSignalUpdates(t *testing.T) {
 	}
 }
 
+func TestWorkspaceUrgencyChangedEvents(t *testing.T) {
+	c := &Client{workspaces: make(map[uint64]Workspace), updates: make(chan struct{}, 1)}
+	c.handle([]byte(`{"WorkspacesChanged":{"workspaces":[` +
+		`{"id":1,"idx":1,"output":"eDP-1","is_active":true,"is_focused":true},` +
+		`{"id":2,"idx":2,"output":"eDP-1"}]}}`))
+	<-c.Updates()
+
+	c.handle([]byte(`{"WorkspaceUrgencyChanged":{"id":2,"urgent":true}}`))
+	select {
+	case <-c.Updates():
+	default:
+		t.Fatal("setting urgency did not signal an update")
+	}
+	if !c.workspaces[2].IsUrgent {
+		t.Fatalf("workspace 2 urgency = false, want true")
+	}
+
+	// Duplicate urgency value should not emit a spurious wake.
+	c.handle([]byte(`{"WorkspaceUrgencyChanged":{"id":2,"urgent":true}}`))
+	select {
+	case <-c.Updates():
+		t.Fatal("unchanged urgency signalled a spurious update")
+	default:
+	}
+
+	c.handle([]byte(`{"WorkspaceUrgencyChanged":{"id":2,"urgent":false}}`))
+	select {
+	case <-c.Updates():
+	default:
+		t.Fatal("clearing urgency did not signal an update")
+	}
+	if c.workspaces[2].IsUrgent {
+		t.Fatalf("workspace 2 urgency = true, want false")
+	}
+}
+
 func TestInvalidJSONDoesNotSignalUpdates(t *testing.T) {
 	c := &Client{workspaces: make(map[uint64]Workspace), updates: make(chan struct{}, 1)}
 	c.handle([]byte(`not json`))

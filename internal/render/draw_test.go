@@ -373,3 +373,30 @@ func TestStrokeRoundRectCornersTranslucentNeverDoubleBlends(t *testing.T) {
 		})
 	}
 }
+
+// TestFillAndStrokeRoundRectSinglePassOuterCoverage verifies that filling and
+// stroking a rounded capsule resolves outer-edge coverage once (alpha 159 for
+// 10/16 samples at (5,0) with radius 8, rather than double-blending to 218).
+func TestFillAndStrokeRoundRectSinglePassOuterCoverage(t *testing.T) {
+	canvas := &Canvas{Pix: make([]byte, 80*48*4), W: 80, H: 48, Stride: 80 * 4}
+	fill := color.RGBA{R: 0x16, G: 0x18, B: 0x1d, A: 0xff}
+	stroke := color.RGBA{R: 0x26, G: 0x29, B: 0x33, A: 0xff}
+	canvas.FillAndStrokeRoundRect(0, 0, 80, 48, 8, 8, 8, 8, 1, fill, stroke)
+
+	if got := canvas.Pix[0*canvas.Stride+5*4+3]; got != 159 {
+		t.Fatalf("outer curve pixel (5,0) alpha = %d, want 159 (10/16 coverage)", got)
+	}
+	if got := canvas.Pix[0*canvas.Stride+0*4+3]; got != 0 {
+		t.Fatalf("outside pixel (0,0) alpha = %d, want 0", got)
+	}
+	// Interior pixel gets the fill colour.
+	interior := color.RGBA{
+		R: canvas.Pix[24*canvas.Stride+40*4+2],
+		G: canvas.Pix[24*canvas.Stride+40*4+1],
+		B: canvas.Pix[24*canvas.Stride+40*4+0],
+		A: canvas.Pix[24*canvas.Stride+40*4+3],
+	}
+	if interior != fill {
+		t.Fatalf("interior pixel = %+v, want %+v", interior, fill)
+	}
+}

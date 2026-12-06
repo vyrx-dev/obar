@@ -101,18 +101,6 @@ func calendarIsToday(month time.Time, day int, now time.Time) bool {
 	return start.Year() == now.Year() && start.Month() == now.Month() && day == now.Day()
 }
 
-// calendarBaseHeight is the fixed page below the card border: title, weekday
-// header and six day rows. It never depends on the month.
-func calendarBaseHeight() int32 {
-	return theme.CalendarHeaderHeight + theme.CalendarWeekdayHeight + calendarGridRows*theme.CalendarCellHeight
-}
-
-// calendarMinimumHeight is the smallest calendar card that still shows every
-// fixed row plus six minimum-height day rows.
-func (m *Menu) calendarMinimumHeightLocked() int32 {
-	return m.calendarHeightForCellLocked(theme.CalendarMinCellHeight)
-}
-
 // calendarHeightForCellLocked is the exact card height for one day-cell height:
 // the border, bar-side band, title and weekday rows plus six rows of cells.
 func (m *Menu) calendarHeightForCellLocked(cellHeight int32) int32 {

@@ -1,36 +1,36 @@
 package render
 
+import "unicode/utf8"
+
 // Ellipsize shortens text until it fits maxWidth, ending it with an ellipsis.
-// It walks the runes once and sums their widths, so a multi-byte character is
-// never split and a long label costs one pass instead of re-measuring every
-// shrinking prefix. A width too small for the ellipsis itself returns "".
+// It walks the runes once and tracks the last cut point that leaves room for
+// the ellipsis, stopping as soon as the budget is exceeded. A width too small
+// for the ellipsis itself returns "".
 func Ellipsize(measure func(rune) int32, text string, maxWidth int32) string {
 	if text == "" || maxWidth <= 0 {
 		return ""
 	}
-	total := int32(0)
-	for _, r := range text {
-		total += measure(r)
-	}
-	if total <= maxWidth {
-		return text
-	}
 	const ellipsis = '…'
-	ellipsisWidth := measure(ellipsis)
-	if ellipsisWidth > maxWidth {
-		return ""
-	}
-	width := int32(0)
-	cut := len(text)
-	for index, r := range text {
-		runeWidth := measure(r)
-		if width+runeWidth+ellipsisWidth > maxWidth {
-			cut = index
-			break
+	maxW := int64(maxWidth)
+	ellipsisWidth := int64(measure(ellipsis))
+	total := int64(0)
+	cut := 0
+	for i := 0; i < len(text); {
+		r, size := utf8.DecodeRuneInString(text[i:])
+		runeWidth := int64(measure(r))
+		if total+runeWidth > maxW {
+			if ellipsisWidth > maxW {
+				return ""
+			}
+			return text[:cut] + string(ellipsis)
 		}
-		width += runeWidth
+		total += runeWidth
+		i += size
+		if total+ellipsisWidth <= maxW {
+			cut = i
+		}
 	}
-	return text[:cut] + string(ellipsis)
+	return text
 }
 
 // EllipsizeMiddle keeps the start and end of text and puts the ellipsis in the
@@ -41,24 +41,25 @@ func EllipsizeMiddle(measure func(rune) int32, text string, maxWidth int32) stri
 	if text == "" || maxWidth <= 0 {
 		return ""
 	}
+	maxW := int64(maxWidth)
 	runes := []rune(text)
-	widths := make([]int32, len(runes))
-	total := int32(0)
+	widths := make([]int64, len(runes))
+	total := int64(0)
 	for index, r := range runes {
-		widths[index] = measure(r)
+		widths[index] = int64(measure(r))
 		total += widths[index]
 	}
-	if total <= maxWidth {
+	if total <= maxW {
 		return text
 	}
 	const ellipsis = '…'
-	ellipsisWidth := measure(ellipsis)
-	if ellipsisWidth > maxWidth {
+	ellipsisWidth := int64(measure(ellipsis))
+	if ellipsisWidth > maxW {
 		return ""
 	}
-	budget := maxWidth - ellipsisWidth
+	budget := maxW - ellipsisWidth
 	head, tail := 0, 0
-	headWidth, tailWidth := int32(0), int32(0)
+	headWidth, tailWidth := int64(0), int64(0)
 	for head+tail < len(runes) {
 		if head <= tail {
 			width := widths[head]

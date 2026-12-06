@@ -491,3 +491,36 @@ func TestCalendarSettlesOnTheBarEdge(t *testing.T) {
 		}
 	}
 }
+
+func calendarBaseHeight() int32 {
+	return theme.CalendarHeaderHeight + theme.CalendarWeekdayHeight + calendarGridRows*theme.CalendarCellHeight
+}
+
+func (m *Menu) calendarMinimumHeightLocked() int32 {
+	return m.calendarHeightForCellLocked(theme.CalendarMinCellHeight)
+}
+
+func TestHoverHitboxesStayLogicalAtHiDPI(t *testing.T) {
+	for _, scale := range []int32{1, 2, 3} {
+		m := calendarTestMenu(t, theme.BarTop)
+		m.scale = scale
+		m.surfaceW, m.surfaceH = m.cardWidth, m.height
+		card := m.cardRectLocked()
+		prevLeft, nextLeft, size, buttonTop := calendarChevronBoxes(m.cardWidth)
+		midY := card.y + m.contentTopLocked() + buttonTop + size/2
+		if got := m.calendarHoverAtLocked(card.x+prevLeft+size/2, midY); got != 0 {
+			t.Fatalf("scale %d prev chevron hover = %d, want 0", scale, got)
+		}
+		if got := m.calendarHoverAtLocked(card.x+nextLeft+size/2, midY); got != 1 {
+			t.Fatalf("scale %d next chevron hover = %d, want 1", scale, got)
+		}
+
+		// Header extra button hover matches logical click coordinates at 2x/3x.
+		m.calendar = nil
+		m.header = Header{Title: "Wi-Fi", ExtraActionID: "refresh", ExtraActionIcon: '\uf021'}
+		left, top := m.headerExtraButton()
+		if !m.headerExtraHoverAtLocked(card.x+left+14, card.y+m.contentTopLocked()+top+14) {
+			t.Fatalf("scale %d header extra hover = false at button centre, want true", scale)
+		}
+	}
+}

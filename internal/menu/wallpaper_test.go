@@ -527,7 +527,7 @@ func TestWallpaperSearchRowIsBorderlessAndAboveTheCarousel(t *testing.T) {
 	m := state.menu
 	canvas := drawSlideTest(m, m.surfaceW, m.surfaceH)
 	card := m.cardRectLocked()
-	left, top, width, height := m.wallpaperSearchRectLocked()
+	left, top, width, height := int32(0), m.wallpaperSearchTopLocked(), m.cardWidth, theme.WallpaperSearchHeight
 	if left != 0 || top != 12 || width != theme.WallpaperMenuWidth || height != theme.WallpaperSearchHeight {
 		t.Fatalf("search row = %d,%d %dx%d, want the full borderless row", left, top, width, height)
 	}

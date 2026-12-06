@@ -2,6 +2,8 @@
 package modules
 
 import (
+	"image/color"
+
 	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
@@ -70,28 +72,46 @@ func DrawWorkspacesAt(canvas *render.Canvas, faces *render.FaceSet, workspaces [
 		}
 
 		label := workspace.Label()
+		canvas.SetClip(x, 0, cellWidth, canvas.H)
 		switch {
 		case workspace.IsFocused:
-			textWidth := int32(faces.MeasureStringBold(label))
-			textX := x + (cellWidth-textWidth)/2
-			canvas.DrawStringBold(faces, textX, baseline, label, theme.WorkspaceActiveForeground)
+			drawWorkspaceLabel(canvas, faces, x, baseline, cellWidth, label, true, theme.WorkspaceActiveForeground)
 		case workspace.IsUrgent:
-			textWidth := int32(faces.MeasureStringBold(label))
-			textX := x + (cellWidth-textWidth)/2
-			canvas.DrawStringBold(faces, textX, baseline, label, theme.WorkspaceUrgentForeground)
+			drawWorkspaceLabel(canvas, faces, x, baseline, cellWidth, label, true, theme.WorkspaceUrgentForeground)
 			canvas.FillRect(x, canvas.H-urgentBarH, cellWidth, urgentBarH, theme.WorkspaceUrgentForeground)
 		case workspace.IsActive:
-			textWidth := int32(faces.MeasureString(label))
-			textX := x + (cellWidth-textWidth)/2
-			canvas.DrawString(faces, textX, baseline, label, theme.WorkspaceUnfocusedForeground)
+			drawWorkspaceLabel(canvas, faces, x, baseline, cellWidth, label, false, theme.WorkspaceUnfocusedForeground)
 		default:
-			textWidth := int32(faces.MeasureString(label))
-			textX := x + (cellWidth-textWidth)/2
-			canvas.DrawString(faces, textX, baseline, label, theme.WorkspaceInactiveForeground)
+			drawWorkspaceLabel(canvas, faces, x, baseline, cellWidth, label, false, theme.WorkspaceInactiveForeground)
 		}
+		canvas.ClearClip()
 
 		x += cellWidth
 		right = x
 	}
 	return right
+}
+
+func drawWorkspaceLabel(canvas *render.Canvas, faces *render.FaceSet, cellX, baseline, cellWidth int32, label string, bold bool, col color.RGBA) {
+	measure := faces.MeasureString
+	if bold {
+		measure = faces.MeasureStringBold
+	}
+	textWidth := int32(measure(label))
+	if textWidth > cellWidth {
+		fitted := render.Ellipsize(func(r rune) int32 { return int32(measure(string(r))) }, label, cellWidth)
+		if fitted != "" && fitted != "…" {
+			label = fitted
+			textWidth = int32(measure(label))
+		}
+	}
+	textX := cellX + (cellWidth-textWidth)/2
+	if textWidth > cellWidth {
+		textX = cellX
+	}
+	if bold {
+		canvas.DrawStringBold(faces, textX, baseline, label, col)
+	} else {
+		canvas.DrawString(faces, textX, baseline, label, col)
+	}
 }

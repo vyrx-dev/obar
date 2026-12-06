@@ -15,11 +15,12 @@ import (
 )
 
 // BlurRects is the capsule's background-effect region in surface-local logical
-// pixels. An opaque capsule sends an empty region, because the surface is then
-// a solid 240x48 pill and any blur would only show through the four transparent
-// corner triangles. A dimmed capsule blurs the rounded pill itself, never its
-// bounding box. Both results are non-nil so the compositor clears the region
-// instead of falling back to its whole-surface layer rule.
+// pixels for a capsule-sized surface. An opaque capsule sends an empty region,
+// because the surface is then a solid 240x48 pill and any blur would only show
+// through the four transparent corner triangles. A dimmed capsule blurs the
+// rounded pill itself, never its bounding box. Both results are non-nil so the
+// compositor clears the region instead of falling back to its whole-surface
+// layer rule.
 func BlurRects() []wl.InputRect {
 	if theme.SurfaceOpacity.Load() >= uint32(theme.SurfaceOpacityOpaque) {
 		return []wl.InputRect{}
@@ -27,6 +28,39 @@ func BlurRects() []wl.InputRect {
 	return wl.RoundedBlurRects(0, 0, theme.OSDWidth, theme.OSDHeight,
 		theme.OSDCapsuleRadius, theme.OSDCapsuleRadius,
 		theme.OSDCapsuleRadius, theme.OSDCapsuleRadius)
+}
+
+// BlurRectsForSize returns the capsule's blur region in physical surface pixels
+// for the configured surface dimensions, matching the centered rectangle Draw
+// paints.
+func BlurRectsForSize(width, height, scale int32) []wl.InputRect {
+	if theme.SurfaceOpacity.Load() >= uint32(theme.SurfaceOpacityOpaque) {
+		return []wl.InputRect{}
+	}
+	if scale < 1 {
+		scale = 1
+	}
+	x, y, w, h := capsuleRect(width, height, scale)
+	logical, ok := wl.InwardLogicalRect(x, y, w, h, scale)
+	if !ok {
+		return []wl.InputRect{}
+	}
+	rects := wl.RoundedBlurRects(logical.X, logical.Y, logical.Width, logical.Height,
+		theme.OSDCapsuleRadius, theme.OSDCapsuleRadius,
+		theme.OSDCapsuleRadius, theme.OSDCapsuleRadius)
+	wl.ScaleInputRectsInPlace(rects, scale)
+	return wl.ClipInputRects(rects, 0, 0, width, height)
+}
+
+func capsuleRect(width, height, scale int32) (x, y, w, h int32) {
+	if scale < 1 {
+		scale = 1
+	}
+	w = theme.OSDWidth * scale
+	h = theme.OSDHeight * scale
+	x = (width - w) / 2
+	y = (height - h) / 2
+	return x, y, w, h
 }
 
 // Level is the value one capsule shows.
@@ -74,17 +108,13 @@ func Draw(pixels []byte, width, height, stride, scale int32, level int, muted bo
 		scale = 1
 	}
 
-	capsuleWidth := theme.OSDWidth * scale
-	capsuleHeight := theme.OSDHeight * scale
-	x := (width - capsuleWidth) / 2
-	y := (height - capsuleHeight) / 2
+	x, y, capsuleWidth, capsuleHeight := capsuleRect(width, height, scale)
 	radius := theme.OSDCapsuleRadius * scale
-	canvas.FillRoundRect(x, y, capsuleWidth, capsuleHeight, radius,
-		theme.WithSurfaceOpacity(theme.OSDCapsuleBackground))
-	// A 1 px hairline frames the floating capsule against a dark wallpaper and
-	// matches the bar and card border language.
-	canvas.StrokeRoundRectCorners(x, y, capsuleWidth, capsuleHeight,
-		radius, radius, radius, radius, scale, theme.MenuDivider)
+	// Resolve fill and 1 px hairline border in a single supersampled pass so
+	// outer corner pixels never accumulate double coverage.
+	canvas.FillAndStrokeRoundRect(x, y, capsuleWidth, capsuleHeight,
+		radius, radius, radius, radius, scale,
+		theme.WithSurfaceOpacity(theme.OSDCapsuleBackground), theme.MenuDivider)
 
 	trackWidth := theme.OSDTrackWidth * scale
 	trackHeight := theme.OSDTrackHeight * scale

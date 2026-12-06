@@ -435,13 +435,6 @@ func (m *Menu) wallpaperCardHeightLocked() int32 {
 		theme.WallpaperSearchHeight + theme.WallpaperSearchGap + wallpaperContentHeight()
 }
 
-// wallpaperSearchRectLocked is the borderless search row in card-local logical
-// pixels. The magnifier sits at WallpaperSearchIconInset and the text follows
-// it; the row itself has no fill or border.
-func (m *Menu) wallpaperSearchRectLocked() (left, top, width, height int32) {
-	return 0, m.wallpaperSearchTopLocked(), m.cardWidth, theme.WallpaperSearchHeight
-}
-
 // wallpaperNeedSizes is the centre and side preview size in physical pixels.
 func (m *Menu) wallpaperNeedSizes() (largeW, largeH, smallW, smallH int32) {
 	return theme.WallpaperPreviewWidth * m.scale,
