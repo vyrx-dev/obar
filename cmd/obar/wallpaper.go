@@ -77,7 +77,15 @@ type wallpaperApplyResult struct {
 	generation uint64
 	outputs    []string
 	path       string
+	changed    bool
 	err        error
+}
+
+// wallpaperCommandResult carries a successful CLI/IPC wallpaper change back to
+// the main loop so its local notification is posted off the command goroutine.
+type wallpaperCommandResult struct {
+	path    string
+	changed bool
 }
 type wallpaperScanResult struct {
 	generation uint64
@@ -303,8 +311,14 @@ func applyWallpaperEverywhere(manager wallpaperApplier, outputs []string, path s
 
 // applyWallpaper starts one swaybg child per known output off the dispatch
 // path. A failure on any output is reported after the others finish.
-func applyWallpaper(manager wallpaperApplier, generation uint64, outputs []string, path string, out chan<- wallpaperApplyResult) {
-	out <- wallpaperApplyResult{generation: generation, outputs: outputs, path: path, err: applyWallpaperEverywhere(manager, outputs, path)}
+func applyWallpaper(manager wallpaperApplier, generation uint64, outputs []string, path, previous string, out chan<- wallpaperApplyResult) {
+	out <- wallpaperApplyResult{
+		generation: generation,
+		outputs:    outputs,
+		path:       path,
+		changed:    path != previous,
+		err:        applyWallpaperEverywhere(manager, outputs, path),
+	}
 }
 
 // saveWallpaperState records the last successfully applied path. A write

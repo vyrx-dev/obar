@@ -160,7 +160,8 @@ func (c *Client) call(ctx context.Context, timeout time.Duration, args ...string
 }
 
 // classifyStatus maps an HTTP error status to the card's failure classes. A
-// 403 with the rate limit exhausted is a rate limit, not a missing scope.
+// 403 carrying a valid Retry-After (secondary rate limit) or an exhausted
+// X-RateLimit-Remaining is a rate limit, not a missing scope.
 func classifyStatus(response apiResponse) FailureKind {
 	switch response.Status {
 	case http.StatusUnauthorized:
@@ -168,6 +169,9 @@ func classifyStatus(response apiResponse) FailureKind {
 	case http.StatusTooManyRequests:
 		return KindRateLimit
 	case http.StatusForbidden:
+		if _, ok := parseRetryAfter(response.Header, time.Now()); ok {
+			return KindRateLimit
+		}
 		if strings.TrimSpace(response.Header.Get("X-RateLimit-Remaining")) == "0" {
 			return KindRateLimit
 		}
@@ -216,10 +220,15 @@ func parseResponse(data []byte) (apiResponse, error) {
 	return apiResponse{Status: status, Header: header, Body: data[bodyStart:]}, nil
 }
 
-// parseRateLimitReset reads X-RateLimit-Reset as the Unix seconds GitHub
-// sends. A missing or malformed value is zero and the caller falls back to a
-// short local backoff.
+// parseRateLimitReset derives the next allowed request time. A secondary rate
+// limit's Retry-After header wins over the primary X-RateLimit-Reset value; a
+// missing or malformed value is zero and the caller falls back to a short
+// local backoff.
 func parseRateLimitReset(header http.Header) time.Time {
+	now := time.Now()
+	if reset, ok := parseRetryAfter(header, now); ok {
+		return reset
+	}
 	raw := strings.TrimSpace(header.Get("X-RateLimit-Reset"))
 	if raw == "" {
 		return time.Time{}
@@ -229,6 +238,27 @@ func parseRateLimitReset(header http.Header) time.Time {
 		return time.Time{}
 	}
 	return time.Unix(seconds, 0)
+}
+
+// parseRetryAfter reads the secondary rate-limit hint as either integer delay
+// seconds or an RFC1123 HTTP-date. A syntactically valid header is reported
+// even when the date has already passed, so the caller can still classify the
+// response as a rate limit.
+func parseRetryAfter(header http.Header, now time.Time) (time.Time, bool) {
+	raw := strings.TrimSpace(header.Get("Retry-After"))
+	if raw == "" {
+		return time.Time{}, false
+	}
+	if seconds, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		if seconds < 0 {
+			return time.Time{}, false
+		}
+		return now.Add(time.Duration(seconds) * time.Second), true
+	}
+	if when, err := http.ParseTime(raw); err == nil {
+		return when, true
+	}
+	return time.Time{}, false
 }
 
 func parseStatusLine(line string) (int, bool) {

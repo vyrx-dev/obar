@@ -36,14 +36,14 @@ const (
 )
 
 // followersQuery asks the GraphQL viewer connection, whose node order is the
-// same newest-first order as the web recent-followers page. The public REST
-// followers endpoint has no follow timestamp and a different order.
-const followersQuery = `query($cursor: String) {
+// same newest-first order as the web recent-followers page. One 20-item page
+// is enough for the total plus the few recent logins the card can show. The
+// public REST followers endpoint has no follow timestamp and a different order.
+const followersQuery = `query {
   viewer {
-    followers(first: 100, after: $cursor) {
+    followers(first: 20) {
       totalCount
       nodes { login }
-      pageInfo { hasNextPage endCursor }
     }
   }
 }`
@@ -56,17 +56,13 @@ type followersPayload struct {
 				Nodes      []struct {
 					Login string `json:"login"`
 				} `json:"nodes"`
-				PageInfo struct {
-					HasNextPage bool   `json:"hasNextPage"`
-					EndCursor   string `json:"endCursor"`
-				} `json:"pageInfo"`
 			} `json:"followers"`
 		} `json:"viewer"`
 	} `json:"data"`
 	Errors []json.RawMessage `json:"errors"`
 }
 
-// Followers reads the follower total and up to five 100-item pages through
+// Followers reads the follower total and one page of recent logins through
 // GraphQL. The node order matches the web recent list, so unlike the REST
 // endpoint these logins are genuinely recent; GitHub still exposes no exact
 // follow timestamp.
@@ -74,34 +70,19 @@ func (c *Client) Followers(ctx context.Context) (Followers, error) {
 	ctx, cancel := context.WithTimeout(ctx, profileTimeout)
 	defer cancel()
 
-	followers := Followers{}
-	cursor := ""
-	for page := 0; page < maxProfilePages; page++ {
-		args := []string{"api", "-i", "graphql", "-f", "query=" + followersQuery}
-		if cursor != "" {
-			args = append(args, "-f", "cursor="+cursor)
+	response, err := c.call(ctx, profileTimeout, "api", "-i", "graphql", "-f", "query="+followersQuery)
+	if err != nil {
+		return Followers{}, err
+	}
+	payload, err := decodeFollowers(response.Body)
+	if err != nil {
+		return Followers{}, err
+	}
+	followers := Followers{Total: payload.Data.Viewer.Followers.TotalCount}
+	for _, node := range payload.Data.Viewer.Followers.Nodes {
+		if node.Login != "" {
+			followers.Logins = append(followers.Logins, node.Login)
 		}
-		response, err := c.call(ctx, profileTimeout, args...)
-		if err != nil {
-			return followers, err
-		}
-		payload, err := decodeFollowers(response.Body)
-		if err != nil {
-			return followers, err
-		}
-		if page == 0 {
-			followers.Total = payload.Data.Viewer.Followers.TotalCount
-		}
-		for _, node := range payload.Data.Viewer.Followers.Nodes {
-			if node.Login != "" {
-				followers.Logins = append(followers.Logins, node.Login)
-			}
-		}
-		if !payload.Data.Viewer.Followers.PageInfo.HasNextPage ||
-			payload.Data.Viewer.Followers.PageInfo.EndCursor == "" {
-			break
-		}
-		cursor = payload.Data.Viewer.Followers.PageInfo.EndCursor
 	}
 	return followers, nil
 }
@@ -118,11 +99,13 @@ func decodeFollowers(body []byte) (followersPayload, error) {
 }
 
 // starsQuery asks every owned non-fork repository for its newest stargazers in
-// one nested GraphQL read. The REST stargazer endpoint returns page 1 in an
-// arbitrary old order (the source of the @Wilnux Apr 14 row), so it is not used.
+// one nested GraphQL read. Ordering repositories by STARGAZERS desc lets the
+// caller stop at the first zero-star repo; the REST stargazer endpoint returns
+// page 1 in an arbitrary old order (the source of the @Wilnux Apr 14 row), so
+// it is not used.
 const starsQuery = `query($cursor: String) {
   viewer {
-    repositories(first: 100, after: $cursor, ownerAffiliations: OWNER, isFork: false, orderBy: {field: PUSHED_AT, direction: DESC}) {
+    repositories(first: 100, after: $cursor, ownerAffiliations: OWNER, isFork: false, orderBy: {field: STARGAZERS, direction: DESC}) {
       nodes {
         nameWithOwner
         stargazerCount
@@ -183,8 +166,15 @@ func (c *Client) Stars(ctx context.Context) ([]Star, error) {
 		if err != nil {
 			return nil, err
 		}
+		exhausted := false
 		for _, repo := range payload.Data.Viewer.Repositories.Nodes {
-			if repo.StargazerCount <= 0 || !validRepoName(repo.NameWithOwner) {
+			// The query is ordered by STARGAZERS desc, so the first
+			// zero-star repository means every later one is zero too.
+			if repo.StargazerCount <= 0 {
+				exhausted = true
+				break
+			}
+			if !validRepoName(repo.NameWithOwner) {
 				continue
 			}
 			star := Star{Repo: repo.NameWithOwner, Total: repo.StargazerCount}
@@ -201,7 +191,7 @@ func (c *Client) Stars(ctx context.Context) ([]Star, error) {
 				stars = append(stars, star)
 			}
 		}
-		if !payload.Data.Viewer.Repositories.PageInfo.HasNextPage ||
+		if exhausted || !payload.Data.Viewer.Repositories.PageInfo.HasNextPage ||
 			payload.Data.Viewer.Repositories.PageInfo.EndCursor == "" {
 			break
 		}

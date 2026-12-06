@@ -220,7 +220,7 @@ func bluetoothHeroItems(device bluetooth.Device, pending map[dbus.ObjectPath]str
 		}
 	}
 	return []menu.Item{
-		{Spacer: true, Height: 6, Box: true, BoxStart: true, Pinned: true},
+		{Spacer: true, Height: 6, Box: true, BoxStart: true, BoxAccent: true, Pinned: true},
 		title,
 		meta,
 		{Spacer: true, Height: 6, Box: true, BoxEnd: true, Pinned: true},

@@ -2,9 +2,11 @@ package main
 
 import (
 	"testing"
+	"time"
 
 	"github.com/vyrx-dev/obar/internal/battery"
 	"github.com/vyrx-dev/obar/internal/menu"
+	"github.com/vyrx-dev/obar/internal/notify"
 )
 
 func batteryMeter(t *testing.T, items []menu.Item) menu.Item {
@@ -131,15 +133,15 @@ func TestBatteryMenuHeroAndProfileSegments(t *testing.T) {
 	}
 
 	heading := batteryHeading(t, items, "power profile")
-	if heading.Trailing != "balanced" || heading.Height != 20 || !heading.Static {
-		t.Fatalf("power profile heading = %+v", heading)
+	if heading.Trailing != "" || heading.Height != 18 || !heading.Static {
+		t.Fatalf("power profile heading = %+v, want no redundant trailing name", heading)
 	}
 	rows := batterySegmentRows(items)
 	if len(rows) < 1 {
 		t.Fatalf("no profile segment row in %+v", items)
 	}
 	row := rows[0]
-	if row.Height != 36 || len(row.Segments) != 3 {
+	if row.Height != 30 || len(row.Segments) != 3 {
 		t.Fatalf("profile segment row = %+v", row)
 	}
 	wantOrder := []string{"power-saver", "balanced", "performance"}
@@ -174,15 +176,15 @@ func TestBatteryMenuProfileOrderKeepsUnknownLast(t *testing.T) {
 func TestBatteryMenuWritableThresholdSegments(t *testing.T) {
 	items := batteryMenuItems(nil, "", 55, 2, true, writableThreshold(80), "")
 	heading := batteryHeading(t, items, "charge limit")
-	if heading.Trailing != "80%" || heading.Height != 20 || !heading.Static {
-		t.Fatalf("charge limit heading = %+v", heading)
+	if heading.Trailing != "" || heading.Height != 18 || !heading.Static {
+		t.Fatalf("charge limit heading = %+v, want no trailing when 80%% is highlighted", heading)
 	}
 	rows := batterySegmentRows(items)
 	if len(rows) != 1 {
 		t.Fatalf("threshold segment rows = %+v, want one", rows)
 	}
 	row := rows[0]
-	if row.Height != 34 || len(row.Segments) != 3 {
+	if row.Height != 30 || len(row.Segments) != 3 {
 		t.Fatalf("threshold segment row = %+v", row)
 	}
 	want := []struct {
@@ -190,9 +192,9 @@ func TestBatteryMenuWritableThresholdSegments(t *testing.T) {
 		label  string
 		active bool
 	}{
-		{batteryThresholdPrefix + "60", "60%", false},
-		{batteryThresholdPrefix + "80", "80%", true},
-		{batteryThresholdPrefix + "100", "100%", false},
+		{batteryThreshold60ID, "60%", false},
+		{batteryThreshold80ID, "80%", true},
+		{batteryThreshold100ID, "100%", false},
 	}
 	for index, expected := range want {
 		segment := row.Segments[index]
@@ -206,8 +208,8 @@ func TestBatteryMenuWritableThresholdSegments(t *testing.T) {
 	if fullRow.Segments[2].Active != true || fullRow.Segments[0].Active || fullRow.Segments[1].Active {
 		t.Fatalf("full charge segments = %+v", fullRow.Segments)
 	}
-	if heading := batteryHeading(t, full, "charge limit"); heading.Trailing != "off" {
-		t.Fatalf("full charge heading trailing = %q, want off", heading.Trailing)
+	if heading := batteryHeading(t, full, "charge limit"); heading.Trailing != "" {
+		t.Fatalf("full charge heading trailing = %q, want empty when 100%% is highlighted", heading.Trailing)
 	}
 }
 
@@ -217,8 +219,7 @@ func TestBatteryMenuCustomThresholdMarksNoPreset(t *testing.T) {
 	if heading.Trailing != "75%" {
 		t.Fatalf("custom threshold heading trailing = %q, want 75%%", heading.Trailing)
 	}
-	row := batterySegmentRows(items)[0]
-	for _, segment := range row.Segments {
+	for _, segment := range batterySegmentRows(items)[0].Segments {
 		if segment.Active {
 			t.Fatalf("custom 75%% marked a preset: %+v", segment)
 		}
@@ -228,11 +229,11 @@ func TestBatteryMenuCustomThresholdMarksNoPreset(t *testing.T) {
 func TestBatteryMenuUpowerOnlySegments(t *testing.T) {
 	items := batteryMenuItems(nil, "", 40, 2, true, upowerThreshold(80, true), "")
 	heading := batteryHeading(t, items, "charge limit")
-	if heading.Trailing != "80%" {
-		t.Fatalf("UPower heading trailing = %q", heading.Trailing)
+	if heading.Trailing != "" {
+		t.Fatalf("UPower heading trailing = %q, want empty when percentage buttons highlight state", heading.Trailing)
 	}
 	row := batterySegmentRows(items)[0]
-	if row.Height != 34 || len(row.Segments) != 2 {
+	if row.Height != 30 || len(row.Segments) != 2 {
 		t.Fatalf("UPower segment row = %+v", row)
 	}
 	on := row.Segments[0]
@@ -249,12 +250,12 @@ func TestBatteryMenuUpowerOnlySegments(t *testing.T) {
 	if disabledRow.Segments[1].Active != true || disabledRow.Segments[0].Active {
 		t.Fatalf("disabled UPower segments = %+v", disabledRow.Segments)
 	}
-	if heading := batteryHeading(t, disabled, "charge limit"); heading.Trailing != "off" {
-		t.Fatalf("disabled UPower heading trailing = %q, want off", heading.Trailing)
+	if heading := batteryHeading(t, disabled, "charge limit"); heading.Trailing != "" {
+		t.Fatalf("disabled UPower heading trailing = %q, want empty when 100%% is highlighted", heading.Trailing)
 	}
 }
 
-func TestBatteryMenuUpowerUnknownEndDoesNotInventPercentage(t *testing.T) {
+func TestBatteryMenuUpowerUnknownEndKeepsBinarySegments(t *testing.T) {
 	unknown := battery.ChargeThreshold{Supported: true, UPowerMethod: true, Enabled: true}
 	items := batteryMenuItems(nil, "", 40, 2, true, unknown, "")
 	if heading := batteryHeading(t, items, "charge limit"); heading.Trailing != "on" {
@@ -275,28 +276,59 @@ func TestBatteryMenuUpowerUnknownEndDoesNotInventPercentage(t *testing.T) {
 			t.Fatalf("unknown UPower end invented 80%%: %+v", segment)
 		}
 	}
-
-	// If UPower still reports a usable effective end, the heading shows it.
-	knownEnd := battery.ChargeThreshold{Supported: true, UPowerMethod: true, Enabled: true, End: 85}
-	if heading := batteryHeading(t, batteryMenuItems(nil, "", 40, 2, true, knownEnd, ""), "charge limit"); heading.Trailing != "85%" {
-		t.Fatalf("unknown UPower end with effective 85 heading = %q", heading.Trailing)
-	}
 }
 
-func TestBatteryMenuReadOnlyThresholdHasNoSegments(t *testing.T) {
+func TestBatteryMenuReadOnlyThresholdShowsHeadingOnly(t *testing.T) {
 	readOnly := battery.ChargeThreshold{Supported: true, Enabled: true, End: 85}
 	items := batteryMenuItems(nil, "", 70, 2, true, readOnly, "")
 	heading := batteryHeading(t, items, "charge limit")
-	if heading.Trailing != "85% · read-only" {
-		t.Fatalf("read-only heading trailing = %q", heading.Trailing)
+	if heading.Trailing != "85% · read-only" || heading.Height != 18 {
+		t.Fatalf("read-only heading = %+v", heading)
 	}
 	if rows := batterySegmentRows(items); len(rows) != 0 {
-		t.Fatalf("read-only threshold drew clickable segments: %+v", rows)
+		t.Fatalf("read-only threshold drew segments: %+v", rows)
+	}
+	for _, item := range items {
+		if item.Slider {
+			t.Fatalf("read-only threshold drew a slider: %+v", item)
+		}
 	}
 
 	off := batteryMenuItems(nil, "", 70, 2, true, battery.ChargeThreshold{Supported: true, End: 100}, "")
-	if heading := batteryHeading(t, off, "charge limit"); heading.Trailing != "off · read-only" {
-		t.Fatalf("read-only off trailing = %q", heading.Trailing)
+	if heading := batteryHeading(t, off, "charge limit"); heading.Trailing != "100% · read-only" {
+		t.Fatalf("read-only full trailing = %q", heading.Trailing)
+	}
+}
+
+func TestBatteryMenuCompactHeights(t *testing.T) {
+	items := batteryMenuItems([]string{"balanced"}, "balanced", 80, 2, true, writableThreshold(80), "failed")
+	if !items[0].Spacer || items[0].Height != 6 {
+		t.Fatalf("top spacer = %+v, want 6", items[0])
+	}
+	if !items[1].BoxStart || items[1].Height != 4 {
+		t.Fatalf("hero box start = %+v, want 4", items[1])
+	}
+	if items[2].Meter != true || items[2].Height != 32 {
+		t.Fatalf("meter = %+v, want 32", items[2])
+	}
+	if !items[3].BoxEnd || items[3].Height != 4 {
+		t.Fatalf("hero box end = %+v, want 4", items[3])
+	}
+	if !items[4].Spacer || items[4].Height != 6 {
+		t.Fatalf("hero gap = %+v, want 6", items[4])
+	}
+	if h := batteryHeading(t, items, "power profile"); h.Height != 18 {
+		t.Fatalf("profile heading = %+v, want 18", h)
+	}
+	if rows := batterySegmentRows(items); len(rows) != 2 || rows[0].Height != 30 || rows[1].Height != 30 {
+		t.Fatalf("segment rows = %+v, want profile+limit at 30", rows)
+	}
+	last := items[len(items)-1]
+	if last.Label != "failed" || !last.DetailCritical || !last.Static || last.Height != 28 {
+		t.Fatalf("error row = %+v, want 28", last)
+	}
+	if gap := items[len(items)-2]; !gap.Spacer || gap.Height != 4 {
+		t.Fatalf("error gap = %+v, want 4", gap)
 	}
 }
 
@@ -306,8 +338,8 @@ func TestBatteryMenuHidesUnsupportedThreshold(t *testing.T) {
 		t.Fatalf("unsupported hardware drew a charge limit section: %+v", items)
 	}
 	for _, item := range items {
-		if len(item.Segments) > 0 {
-			t.Fatalf("unsupported hardware drew a threshold segment row: %+v", item)
+		if len(item.Segments) > 0 || item.Slider {
+			t.Fatalf("unsupported hardware drew a threshold control: %+v", item)
 		}
 	}
 }
@@ -331,8 +363,8 @@ func TestBatteryMenuWithoutBattery(t *testing.T) {
 		}
 	}
 	heading := batteryHeading(t, items, "power profile")
-	if heading.Trailing != "balanced" {
-		t.Fatalf("profile heading = %+v", heading)
+	if heading.Trailing != "" {
+		t.Fatalf("profile heading = %+v, want no redundant trailing name", heading)
 	}
 }
 
@@ -440,4 +472,81 @@ func itoa(value int) string {
 		value /= 10
 	}
 	return string(digits)
+}
+
+func TestPowerProfileNotificationSuccessNoOpAndFailure(t *testing.T) {
+	type posted struct {
+		replaces uint32
+		content  notify.Content
+	}
+	var calls []posted
+	nextID := uint32(10)
+	notifier := localNotifier{
+		add: func(replaces uint32, content notify.Content, _ time.Time) uint32 {
+			calls = append(calls, posted{replaces: replaces, content: content})
+			nextID++
+			return nextID
+		},
+		sync: func() {},
+	}
+
+	id, ok := notifyPowerProfileChanged(notifier, 0, "balanced", "power-saver", nil)
+	if !ok || id != 11 || len(calls) != 1 {
+		t.Fatalf("success notification = %d/%v calls=%d", id, ok, len(calls))
+	}
+	content := calls[0].content
+	if content.AppName != "OBAR" || content.Summary != "Power profile" ||
+		len(content.Body) != 1 || content.Body[0] != "balanced" ||
+		content.Urgency != notify.UrgencyNormal || content.ExpireTimeout != 3000 {
+		t.Fatalf("power notification content = %+v", content)
+	}
+
+	if id, ok := notifyPowerProfileChanged(notifier, id, "balanced", "balanced", nil); ok || id != 11 {
+		t.Fatalf("no-op notification = %d/%v", id, ok)
+	}
+	if id, ok := notifyPowerProfileChanged(notifier, id, "performance", "balanced", assertError("switch failed")); ok || id != 11 {
+		t.Fatalf("failed notification = %d/%v", id, ok)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("no-op/failure posted extra calls: %+v", calls)
+	}
+
+	id, ok = notifyPowerProfileChanged(notifier, id, "performance", "balanced", nil)
+	if !ok || len(calls) != 2 || calls[1].replaces != 11 {
+		t.Fatalf("replacement notification = %d/%v calls=%+v", id, ok, calls)
+	}
+}
+
+func TestBatteryThresholdQueueKeepsOnlyLatest(t *testing.T) {
+	var queue batteryThresholdQueue
+	queue.offer(batteryAction{kind: batteryActionThreshold, percent: 60})
+	queue.offer(batteryAction{kind: batteryActionThreshold, percent: 80})
+	queue.offer(batteryAction{kind: batteryActionThreshold, percent: 100})
+	action, ok := queue.take()
+	if !ok || action.kind != batteryActionThreshold || action.percent != 100 {
+		t.Fatalf("queue take = %+v/%v, want the latest 100", action, ok)
+	}
+	if action, ok := queue.take(); ok || action.kind != batteryActionNone {
+		t.Fatalf("empty queue take = %+v/%v, want zero/false", action, ok)
+	}
+}
+
+func TestSendLatestBatteryActionNeverLosesFinalTarget(t *testing.T) {
+	ch := make(chan batteryAction, 4)
+	for _, percent := range []int{60, 70, 80, 90} {
+		ch <- batteryAction{kind: batteryActionThreshold, percent: percent}
+	}
+	sendLatestBatteryAction(ch, batteryAction{kind: batteryActionThreshold, percent: 100})
+	got := batteryAction{}
+	for {
+		select {
+		case action := <-ch:
+			got = action
+		default:
+			if got.kind != batteryActionThreshold || got.percent != 100 {
+				t.Fatalf("drained latest = %+v, want 100", got)
+			}
+			return
+		}
+	}
 }

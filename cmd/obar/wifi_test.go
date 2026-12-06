@@ -80,8 +80,8 @@ func TestWiFiCardHeroAndAvailable(t *testing.T) {
 	if !items[0].Spacer || items[0].Height != 8 || !items[0].Pinned {
 		t.Fatalf("connected list does not open with an 8 px pinned spacer: %+v", items[0])
 	}
-	if !items[1].Spacer || !items[1].BoxStart || !items[1].Pinned {
-		t.Fatalf("hero box does not start with a pinned spacer: %+v", items[1])
+	if !items[1].Spacer || !items[1].BoxStart || !items[1].BoxAccent || !items[1].Pinned {
+		t.Fatalf("hero box does not start with an accented pinned spacer: %+v", items[1])
 	}
 
 	title := items[2]

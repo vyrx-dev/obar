@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/vyrx-dev/obar/internal/menu"
+	"github.com/vyrx-dev/obar/internal/notify"
 	"github.com/vyrx-dev/obar/internal/wallpaper"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
@@ -198,13 +199,16 @@ func TestWallpaperApplyStartsEveryOutput(t *testing.T) {
 	manager := wallpaper.NewManager()
 	defer manager.Close()
 	out := make(chan wallpaperApplyResult, 1)
-	go applyWallpaper(manager, 7, []string{"eDP-1", "HDMI-A-1"}, "/w/a.jpg", out)
+	go applyWallpaper(manager, 7, []string{"eDP-1", "HDMI-A-1"}, "/w/a.jpg", "", out)
 	result := <-out
 	if result.err != nil {
 		t.Fatal(result.err)
 	}
 	if len(result.outputs) != 2 {
 		t.Fatalf("outputs = %v, want both", result.outputs)
+	}
+	if !result.changed {
+		t.Fatal("a different wallpaper path did not report changed")
 	}
 	var lines []string
 	deadline := time.Now().Add(2 * time.Second)
@@ -239,7 +243,7 @@ func TestWallpaperApplyReportsAMissingChild(t *testing.T) {
 	manager := wallpaper.NewManager()
 	defer manager.Close()
 	out := make(chan wallpaperApplyResult, 1)
-	applyWallpaper(manager, 1, []string{"eDP-1", "HDMI-A-1"}, "/w/a.jpg", out)
+	applyWallpaper(manager, 1, []string{"eDP-1", "HDMI-A-1"}, "/w/a.jpg", "", out)
 	result := <-out
 	if result.err == nil {
 		t.Fatal("missing swaybg did not report an error")
@@ -254,5 +258,143 @@ func TestWallpaperMenuCardsKeepScanOrder(t *testing.T) {
 	cards := wallpaperMenuCards(files)
 	if len(cards) != 2 || cards[0].Path != "/w/b.jpg" || cards[1].Name != "a.jpg" {
 		t.Fatalf("cards = %+v, want the scan order", cards)
+	}
+}
+
+func TestWallpaperNotificationChangeFailureAndReplacement(t *testing.T) {
+	type posted struct {
+		replaces uint32
+		content  notify.Content
+	}
+	var calls []posted
+	nextID := uint32(20)
+	notifier := localNotifier{
+		add: func(replaces uint32, content notify.Content, _ time.Time) uint32 {
+			calls = append(calls, posted{replaces: replaces, content: content})
+			nextID++
+			return nextID
+		},
+		sync: func() {},
+	}
+
+	// Re-selecting the current wallpaper is a successful apply with no change.
+	if id, ok := notifyWallpaperChange(notifier, 0, "/wallpapers/city.jpg", false, nil); ok || id != 0 {
+		t.Fatalf("unchanged wallpaper notification = %d/%v", id, ok)
+	}
+	if id, ok := notifyWallpaperChange(notifier, 0, "", true, nil); ok || id != 0 {
+		t.Fatalf("empty wallpaper notification = %d/%v", id, ok)
+	}
+	if id, ok := notifyWallpaperChange(notifier, 0, "/wallpapers/fail.jpg", true, assertWallpaperError("apply failed")); ok || id != 0 {
+		t.Fatalf("failed wallpaper notification = %d/%v", id, ok)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("no-op/failure posted notifications: %+v", calls)
+	}
+
+	id, ok := notifyWallpaperChange(notifier, 0, "/wallpapers/city.jpg", true, nil)
+	if !ok || id != 21 || len(calls) != 1 {
+		t.Fatalf("success notification = %d/%v calls=%d", id, ok, len(calls))
+	}
+	content := calls[0].content
+	if content.AppName != "OBAR" || content.Summary != "Wallpaper applied" ||
+		len(content.Body) != 1 || content.Body[0] != "city.jpg" ||
+		content.Urgency != notify.UrgencyNormal || content.ExpireTimeout != 3000 {
+		t.Fatalf("wallpaper notification content = %+v", content)
+	}
+
+	id, ok = notifyWallpaperChange(notifier, id, "/wallpapers/forest.jpg", true, nil)
+	if !ok || len(calls) != 2 || calls[1].replaces != 21 || calls[1].content.Body[0] != "forest.jpg" {
+		t.Fatalf("replacement notification = %d/%v calls=%+v", id, ok, calls)
+	}
+}
+
+type assertWallpaperError string
+
+func (e assertWallpaperError) Error() string { return string(e) }
+
+func TestWallpaperRestoreDoesNotPostNotification(t *testing.T) {
+	root := t.TempDir()
+	path := writeTestWallpaper(t, root, "restore.png")
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	if err := wallpaper.SaveState(statePath, wallpaper.State{Path: path}); err != nil {
+		t.Fatal(err)
+	}
+	manager := &fakeWallpaperApplier{}
+	posted := 0
+	notifier := localNotifier{
+		add: func(uint32, notify.Content, time.Time) uint32 {
+			posted++
+			return 1
+		},
+		sync: func() {},
+	}
+
+	restoreWallpaper(manager, []string{root}, statePath, []string{"eDP-1"}, func(string, ...any) {})
+	if len(manager.calls) != 1 {
+		t.Fatalf("restore applied %d times, want 1", len(manager.calls))
+	}
+	// The restore path is a refresh, not a user change: its completion reports
+	// changed=false and must not post.
+	if _, ok := notifyWallpaperChange(notifier, 0, path, false, nil); ok {
+		t.Fatal("startup restore completion posted a notification")
+	}
+	if posted != 0 {
+		t.Fatalf("startup restore posted %d notifications", posted)
+	}
+}
+
+func TestWallpaperCommandSuccessPostsAfterApply(t *testing.T) {
+	root := t.TempDir()
+	path := writeTestWallpaper(t, root, "command.png")
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	manager := &fakeWallpaperApplier{}
+	previous := wallpaper.LoadState(statePath).Path
+	chosen, err := runWallpaperChange(manager, []string{root}, statePath, []string{"eDP-1"}, "set", "0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chosen != path || len(manager.calls) != 1 {
+		t.Fatalf("command apply = %q calls=%d, want %q/1", chosen, len(manager.calls), path)
+	}
+
+	posted := 0
+	lastBody := ""
+	notifier := localNotifier{
+		add: func(replaces uint32, content notify.Content, _ time.Time) uint32 {
+			posted++
+			lastBody = content.Body[0]
+			return 1
+		},
+		sync: func() {},
+	}
+	if _, ok := notifyWallpaperChange(notifier, 0, chosen, chosen != previous, nil); !ok || posted != 1 || lastBody != "command.png" {
+		t.Fatalf("command success notification ok=%v posted=%d body=%q", ok, posted, lastBody)
+	}
+
+	// Selecting the same wallpaper again is a no-op notification.
+	previous = chosen
+	chosen, err = runWallpaperChange(manager, []string{root}, statePath, []string{"eDP-1"}, "set", "0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := notifyWallpaperChange(notifier, 1, chosen, chosen != previous, nil); ok || posted != 1 {
+		t.Fatalf("command no-op posted a notification: ok=%v posted=%d", ok, posted)
+	}
+
+	if _, ok := notifyWallpaperChange(notifier, 1, chosen, true, assertWallpaperError("failed")); ok || posted != 1 {
+		t.Fatalf("command failure posted a notification: posted=%d", posted)
+	}
+}
+
+func TestWallpaperApplyReportsUnchangedPath(t *testing.T) {
+	manager := &fakeWallpaperApplier{}
+	out := make(chan wallpaperApplyResult, 1)
+	applyWallpaper(manager, 1, []string{"eDP-1"}, "/w/same.jpg", "/w/same.jpg", out)
+	result := <-out
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+	if result.changed {
+		t.Fatal("re-applying the same path reported changed")
 	}
 }

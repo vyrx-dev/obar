@@ -27,6 +27,10 @@ type Client struct {
 	thresholdSupported bool
 	thresholdEnabled   bool
 	chargeEndThreshold int
+	// propertyGeneration increments for every PropertiesChanged signal. A
+	// GetAll reply only applies if no newer signal landed while it was in
+	// flight.
+	propertyGeneration uint64
 
 	updates chan struct{}
 	conn    *dbus.Conn
@@ -92,22 +96,39 @@ func (c *Client) read() error {
 // snapshot changed. It is used at connect, after an explicit control call and
 // when UPower invalidates a property name.
 func (c *Client) readAll() (bool, error) {
-	c.mu.Lock()
-	conn := c.conn
-	path := c.path
-	c.mu.Unlock()
-	if conn == nil || path == "" {
-		return false, fmt.Errorf("upower is not connected")
+	for attempt := 0; attempt < 3; attempt++ {
+		c.mu.Lock()
+		generation := c.propertyGeneration
+		conn := c.conn
+		path := c.path
+		c.mu.Unlock()
+		if conn == nil || path == "" {
+			return false, fmt.Errorf("upower is not connected")
+		}
+		obj := conn.Object("org.freedesktop.UPower", path)
+		var props map[string]dbus.Variant
+		if err := obj.Call("org.freedesktop.DBus.Properties.GetAll", 0, "org.freedesktop.UPower.Device").Store(&props); err != nil {
+			return false, fmt.Errorf("get properties: %w", err)
+		}
+		changed, applied := c.applyFullProperties(generation, props)
+		if applied {
+			return changed, nil
+		}
 	}
-	obj := conn.Object("org.freedesktop.UPower", path)
-	var props map[string]dbus.Variant
-	if err := obj.Call("org.freedesktop.DBus.Properties.GetAll", 0, "org.freedesktop.UPower.Device").Store(&props); err != nil {
-		return false, fmt.Errorf("get properties: %w", err)
-	}
+	// A stream of signals constantly superseded the reply. Their state is newer
+	// than anything GetAll can provide, so skipping this stale reply is safe.
+	return false, nil
+}
+
+// applyFullProperties applies a GetAll reply only if no PropertiesChanged
+// signal has landed since the read began.
+func (c *Client) applyFullProperties(generation uint64, props map[string]dbus.Variant) (changed, applied bool) {
 	c.mu.Lock()
-	changed := c.applyPropertiesLocked(props)
-	c.mu.Unlock()
-	return changed, nil
+	defer c.mu.Unlock()
+	if c.propertyGeneration != generation {
+		return false, false
+	}
+	return c.applyPropertiesLocked(props), true
 }
 
 // applyPropertiesLocked applies a full or partial PropertiesChanged map and
@@ -169,6 +190,7 @@ func (c *Client) watch() {
 			continue
 		}
 		c.mu.Lock()
+		c.propertyGeneration++
 		changedState := c.applyPropertiesLocked(changed)
 		c.mu.Unlock()
 		if invalidatedNeedsRefresh(invalidated) {

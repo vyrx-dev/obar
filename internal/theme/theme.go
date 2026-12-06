@@ -42,10 +42,10 @@ const (
 	AIUsageCriticalUsage = 92
 
 	MenuWidth int32 = 220
-	// The battery popover pairs a compact status/level box with a power profile
-	// picker and a charge limit picker. 260 px keeps "power-saver ›" and
-	// "80% ›" balanced on their rows.
-	BatteryMenuWidth int32 = 260
+	// The battery popover pairs a compact status/level box with power-profile
+	// and charge-limit segmented controls. 252 px keeps the three percentages
+	// balanced and matches the other compact cards.
+	BatteryMenuWidth int32 = 252
 	MenuRowHeight    int32 = 28
 	// Every surface is a crisp architectural rectangle by default: the card, its
 	// inner frosted-glass panels, the notification center's history cards, the

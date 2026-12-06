@@ -131,8 +131,8 @@ func TestBluetoothCardHeroAndSections(t *testing.T) {
 	if speakerIndex < 0 || budsIndex < 0 || speakerIndex > budsIndex {
 		t.Fatalf("connected order = speaker %d, buds %d", speakerIndex, budsIndex)
 	}
-	if !items[speakerIndex-1].Spacer || !items[speakerIndex-1].BoxStart || !items[speakerIndex-1].Pinned {
-		t.Fatalf("hero box does not start with a pinned spacer: %+v", items[speakerIndex-1])
+	if !items[speakerIndex-1].Spacer || !items[speakerIndex-1].BoxStart || !items[speakerIndex-1].BoxAccent || !items[speakerIndex-1].Pinned {
+		t.Fatalf("hero box does not start with an accented pinned spacer: %+v", items[speakerIndex-1])
 	}
 	title := items[speakerIndex]
 	if !title.Box || !title.Pinned || title.Height != 28 || !title.TitleFace || !title.TightIcon {

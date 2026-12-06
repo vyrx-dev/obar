@@ -462,3 +462,46 @@ func TestWatchHandlesInvalidatedPropertyList(t *testing.T) {
 		t.Fatal("a signal with invalidated names did not signal an update")
 	}
 }
+
+func TestStaleGetAllCannotOverwriteNewerSignal(t *testing.T) {
+	c := &Client{updates: make(chan struct{}, 1)}
+	c.mu.Lock()
+	c.propertyGeneration = 1
+	c.mu.Unlock()
+
+	// A newer PropertiesChanged signal lands while GetAll is in flight.
+	c.mu.Lock()
+	c.propertyGeneration++
+	c.applyPropertiesLocked(map[string]dbus.Variant{
+		"Percentage": dbus.MakeVariant(81.0),
+		"State":      dbus.MakeVariant(uint32(2)),
+	})
+	c.mu.Unlock()
+
+	changed, applied := c.applyFullProperties(1, map[string]dbus.Variant{
+		"Percentage": dbus.MakeVariant(12.0),
+		"State":      dbus.MakeVariant(uint32(1)),
+	})
+	if applied || changed {
+		t.Fatalf("stale GetAll applied=%v changed=%v, want false/false", applied, changed)
+	}
+	percentage, state, ok := c.Snapshot()
+	if percentage != 81 || state != 2 || !ok {
+		t.Fatalf("snapshot = %d/%d/%v, want the newer signal 81/2/true", percentage, state, ok)
+	}
+
+	// A reply from the current generation is accepted.
+	c.mu.Lock()
+	generation := c.propertyGeneration
+	c.mu.Unlock()
+	changed, applied = c.applyFullProperties(generation, map[string]dbus.Variant{
+		"Percentage": dbus.MakeVariant(90.0),
+		"State":      dbus.MakeVariant(uint32(4)),
+	})
+	if !applied || !changed {
+		t.Fatalf("current GetAll applied=%v changed=%v, want true/true", applied, changed)
+	}
+	if percentage, state, _ := c.Snapshot(); percentage != 90 || state != 4 {
+		t.Fatalf("snapshot after current reply = %d/%d", percentage, state)
+	}
+}

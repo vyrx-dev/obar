@@ -229,33 +229,49 @@ func (m *Manager) AddWithStamp(replacesID uint32, content Content, now time.Time
 }
 
 func (m *Manager) addLocked(replacesID uint32, content Content, now time.Time, force bool) (uint32, time.Time, bool) {
-	if existing := m.byID[replacesID]; replacesID != 0 && existing != nil && !existing.Closing {
-		existing.AppName = content.AppName
-		existing.Summary = content.Summary
-		existing.Body = content.Body
-		existing.Actions = content.Actions
-		existing.Image = content.Image
-		existing.HasImage = content.Image != nil || content.HasImage
-		existing.Urgency = content.Urgency
-		existing.Resident = content.Resident
-		existing.Transient = content.Transient
-		existing.ExpireTimeout = content.ExpireTimeout
-		existing.Created = now
-		existing.Remaining = 0
-		m.setExpiryLocked(existing, now)
-		m.scheduleLocked(now)
-		m.wake()
-		return existing.ID, now, true
+	if !m.dnd || force {
+		if existing := m.byID[replacesID]; replacesID != 0 && existing != nil && !existing.Closing {
+			existing.AppName = content.AppName
+			existing.Summary = content.Summary
+			existing.Body = content.Body
+			existing.Actions = content.Actions
+			existing.Image = content.Image
+			existing.HasImage = content.Image != nil || content.HasImage
+			existing.Urgency = content.Urgency
+			existing.Resident = content.Resident
+			existing.Transient = content.Transient
+			existing.ExpireTimeout = content.ExpireTimeout
+			existing.Created = now
+			existing.Remaining = 0
+			m.setExpiryLocked(existing, now)
+			m.scheduleLocked(now)
+			m.wake()
+			return existing.ID, now, true
+		}
 	}
 
 	id := m.nextIDLocked()
 	if m.dnd && !force {
+		// DND suppresses the replacement before it can refresh or re-show the
+		// visible toast. The old bubble closes without a duplicate history copy;
+		// only the suppressed new content is retained.
+		if existing := m.byID[replacesID]; replacesID != 0 && existing != nil && !existing.Closing {
+			existing.Closing = true
+			existing.ClosingSince = now
+			existing.Hovered = false
+			existing.ExpiresAt = time.Time{}
+			if m.hovered == existing.ID {
+				m.hovered = 0
+			}
+			m.pushPendingLocked(Signal{ID: existing.ID, Reason: ReasonUndefined})
+		}
 		historyContent := content
 		historyContent.HasImage = historyContent.Image != nil
 		if !historyContent.Transient {
 			m.pushHistoryLocked(historyContent, now)
 		}
 		m.pushPendingLocked(Signal{ID: id, Reason: ReasonUndefined})
+		m.scheduleLocked(now)
 		m.wake()
 		return id, time.Time{}, false
 	}

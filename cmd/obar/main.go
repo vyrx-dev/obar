@@ -258,7 +258,7 @@ func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
 			meta.ActionIcon2 = network.WiFiForgetIcon
 		}
 		items = append(items,
-			menu.Item{Spacer: true, Height: 6, Box: true, BoxStart: true, Pinned: true},
+			menu.Item{Spacer: true, Height: 6, Box: true, BoxStart: true, BoxAccent: true, Pinned: true},
 			menu.Item{
 				ID:        string(current.APPath),
 				Icon:      wifiSignalIcon(current.Strength),
@@ -375,6 +375,9 @@ func batteryStatusIcon(percent int, state uint32) rune {
 
 const (
 	batteryThresholdPrefix         = "battery:threshold:"
+	batteryThreshold60ID           = batteryThresholdPrefix + "60"
+	batteryThreshold80ID           = batteryThresholdPrefix + "80"
+	batteryThreshold100ID          = batteryThresholdPrefix + "100"
 	batteryThresholdEnableID       = batteryThresholdPrefix + "enable"
 	batteryThresholdDisableID      = batteryThresholdPrefix + "disable"
 	batteryThresholdIcon      rune = '\uf132'
@@ -475,22 +478,50 @@ func batteryProfileSegments(profiles []string, current string) []menu.Segment {
 	return segments
 }
 
-// batteryThresholdTrailing is the heading's right-aligned value. A read-only
-// sysfs cap is still shown truthfully, with no fake interactive control.
+// batteryThresholdTrailing is the heading's right-aligned value. It stays
+// truthful when UPower exposes only a boolean limiter with no end percentage.
 func batteryThresholdTrailing(threshold battery.ChargeThreshold) string {
-	value := "off"
+	readOnly := !threshold.WritableSysfs && !threshold.UPowerMethod
+	suffix := ""
+	if readOnly {
+		suffix = " · read-only"
+	}
+	if threshold.UPowerMethod && !threshold.WritableSysfs &&
+		(threshold.UPowerEnd <= 0 || threshold.UPowerEnd >= 100) {
+		if threshold.Enabled {
+			if threshold.End > 0 && threshold.End < 100 {
+				return fmt.Sprintf("%d%%", threshold.End) + suffix
+			}
+			return "on" + suffix
+		}
+		return "off" + suffix
+	}
+	value := "100%"
 	if threshold.Enabled {
 		if threshold.End > 0 && threshold.End < 100 {
 			value = fmt.Sprintf("%d%%", threshold.End)
-		} else {
-			// UPower can expose the limiter without a usable end percentage.
+		} else if threshold.End <= 0 {
 			value = "on"
 		}
 	}
-	if !threshold.WritableSysfs && !threshold.UPowerMethod {
-		return value + " · read-only"
+	return value + suffix
+}
+
+// batteryThresholdShowsPercentageChoice reports whether the interactive
+// segments already display the active percentage. In that case the heading stays
+// clean; custom values, read-only caps and binary limit/full controls still need
+// the truthful trailing text.
+func batteryThresholdShowsPercentageChoice(threshold battery.ChargeThreshold) bool {
+	if threshold.WritableSysfs {
+		if !threshold.Enabled || threshold.End >= 100 {
+			return true
+		}
+		return threshold.End == 60 || threshold.End == 80
 	}
-	return value
+	if threshold.UPowerMethod {
+		return threshold.UPowerEnd > 0 && threshold.UPowerEnd < 100
+	}
+	return false
 }
 
 // batteryThresholdSegments builds the direct one-click charge-limit control.
@@ -499,9 +530,9 @@ func batteryThresholdTrailing(threshold battery.ChargeThreshold) string {
 func batteryThresholdSegments(threshold battery.ChargeThreshold) []menu.Segment {
 	if threshold.WritableSysfs {
 		return []menu.Segment{
-			{ID: batteryThresholdPrefix + "60", Label: "60%", Active: threshold.Enabled && threshold.End == 60},
-			{ID: batteryThresholdPrefix + "80", Label: "80%", Active: threshold.Enabled && threshold.End == 80},
-			{ID: batteryThresholdPrefix + "100", Label: "100%", Active: !threshold.Enabled || threshold.End >= 100},
+			{ID: batteryThreshold60ID, Label: "60%", Active: threshold.Enabled && threshold.End == 60},
+			{ID: batteryThreshold80ID, Label: "80%", Active: threshold.Enabled && threshold.End == 80},
+			{ID: batteryThreshold100ID, Label: "100%", Active: !threshold.Enabled || threshold.End >= 100},
 		}
 	}
 	if threshold.UPowerMethod {
@@ -535,19 +566,19 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 		}
 		charging := state == 1 || state == 5
 		items = append(items,
-			menu.Item{Spacer: true, Height: 8},
-			menu.Item{Spacer: true, Height: 6, Box: true, BoxStart: true},
+			menu.Item{Spacer: true, Height: 6},
+			menu.Item{Spacer: true, Height: 4, Box: true, BoxStart: true},
 			menu.Item{
 				Meter:          true,
 				Box:            true,
-				Height:         36,
+				Height:         32,
 				Label:          string(batteryStatusIcon(percent, state)) + "  " + batteryStateLabel(state),
 				Level:          percent,
 				Trailing:       fmt.Sprintf("%d%%", percent),
 				DetailCritical: percent <= 10,
 				DetailWarning:  !charging && percent > 10 && percent <= 25,
 			},
-			menu.Item{Spacer: true, Height: 6, Box: true, BoxEnd: true},
+			menu.Item{Spacer: true, Height: 4, Box: true, BoxEnd: true},
 			menu.Item{Spacer: true, Height: 6},
 		)
 	} else if len(profiles) > 0 || threshold.Supported || errorText != "" {
@@ -555,26 +586,32 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 	}
 	if len(profiles) > 0 {
 		items = append(items,
-			menu.Item{Heading: true, Label: "power profile", Trailing: current, Height: 20, Static: true},
-			menu.Item{Segments: batteryProfileSegments(profiles, current), Height: 36},
+			menu.Item{Heading: true, Label: "power profile", Height: 18, Static: true},
+			menu.Item{Segments: batteryProfileSegments(profiles, current), Height: 30},
 		)
 		if threshold.Supported || errorText != "" {
 			items = append(items, menu.Item{Spacer: true, Height: 6})
 		}
 	}
 	if threshold.Supported {
+		trailing := ""
+		if !batteryThresholdShowsPercentageChoice(threshold) {
+			trailing = batteryThresholdTrailing(threshold)
+		}
 		items = append(items,
-			menu.Item{Heading: true, Label: "charge limit", Trailing: batteryThresholdTrailing(threshold), Height: 20, Static: true},
+			menu.Item{Heading: true, Label: "charge limit", Trailing: trailing, Height: 18, Static: true},
 		)
-		if segments := batteryThresholdSegments(threshold); len(segments) > 0 {
-			items = append(items, menu.Item{Segments: segments, Height: 34})
+		if threshold.WritableSysfs || threshold.UPowerMethod {
+			if segments := batteryThresholdSegments(threshold); len(segments) > 0 {
+				items = append(items, menu.Item{Segments: segments, Height: 30})
+			}
 		}
 	}
 	if errorText != "" {
 		if len(items) > 0 {
-			items = append(items, menu.Item{Spacer: true, Height: 6})
+			items = append(items, menu.Item{Spacer: true, Height: 4})
 		}
-		items = append(items, menu.Item{Label: errorText, DetailCritical: true, Static: true, Height: 36})
+		items = append(items, menu.Item{Label: errorText, DetailCritical: true, Static: true, Height: 28})
 	}
 	return items
 }
@@ -596,6 +633,110 @@ func batteryThresholdFailure(err error) string {
 		}
 	}
 	return "could not set charge limit"
+}
+
+// localNotifier is the one bridge between main-loop events and the existing
+// notification manager. It reuses the daemon model and sync path instead of
+// introducing a second notification system.
+type localNotifier struct {
+	add  func(uint32, notify.Content, time.Time) uint32
+	sync func()
+}
+
+func (n localNotifier) post(replacesID uint32, content notify.Content) uint32 {
+	if n.add == nil {
+		return replacesID
+	}
+	id := n.add(replacesID, content, time.Now())
+	if n.sync != nil {
+		n.sync()
+	}
+	return id
+}
+
+func powerProfileNotification(name string) notify.Content {
+	return notify.Content{
+		AppName:       "OBAR",
+		Summary:       "Power profile",
+		Body:          []string{name},
+		Urgency:       notify.UrgencyNormal,
+		ExpireTimeout: 3000,
+	}
+}
+
+func wallpaperNotification(path string) notify.Content {
+	return notify.Content{
+		AppName:       "OBAR",
+		Summary:       "Wallpaper applied",
+		Body:          []string{filepath.Base(path)},
+		Urgency:       notify.UrgencyNormal,
+		ExpireTimeout: 3000,
+	}
+}
+
+// notifyPowerProfileChanged replaces the power-profile toast only after a real,
+// successful switch. Failure and no-op clicks never post.
+func notifyPowerProfileChanged(n localNotifier, replacesID uint32, name, previous string, err error) (uint32, bool) {
+	if err != nil || name == "" || name == previous {
+		return replacesID, false
+	}
+	return n.post(replacesID, powerProfileNotification(name)), true
+}
+
+// notifyWallpaperApplied posts one replacement wallpaper toast after a
+// successful apply. Failure and startup restoration never call it.
+func notifyWallpaperApplied(n localNotifier, replacesID uint32, path string, err error) (uint32, bool) {
+	if err != nil || path == "" {
+		return replacesID, false
+	}
+	return n.post(replacesID, wallpaperNotification(path)), true
+}
+
+// notifyWallpaperChange adds the changed check shared by picker and IPC paths.
+func notifyWallpaperChange(n localNotifier, replacesID uint32, path string, changed bool, err error) (uint32, bool) {
+	if err != nil || !changed {
+		return replacesID, false
+	}
+	return notifyWallpaperApplied(n, replacesID, path, nil)
+}
+
+// batteryThresholdQueue holds only the newest target requested while one
+// charge write is already in flight.
+type batteryThresholdQueue struct {
+	action batteryAction
+	has    bool
+}
+
+func (q *batteryThresholdQueue) offer(action batteryAction) {
+	q.action = action
+	q.has = true
+}
+
+func (q *batteryThresholdQueue) take() (batteryAction, bool) {
+	if !q.has {
+		return batteryAction{}, false
+	}
+	action := q.action
+	q.action = batteryAction{}
+	q.has = false
+	return action, true
+}
+
+// sendLatestBatteryAction drains a full coalescing channel before sending the
+// newest threshold target, so rapid clicks can never lose the final choice.
+func sendLatestBatteryAction(ch chan batteryAction, action batteryAction) {
+	for {
+		select {
+		case <-ch:
+			continue
+		default:
+		}
+		break
+	}
+	select {
+	case ch <- action:
+	default:
+	}
 }
 
 const trayMenuBackID = "menu:back"
@@ -1078,6 +1219,7 @@ func main() {
 	}
 	batteryThresholdResults := make(chan batteryThresholdResult, 4)
 	batteryActions := make(chan batteryAction, 8)
+	batteryThresholdActions := make(chan batteryAction, 4)
 	type wifiUpdate struct {
 		generation uint64
 		snapshot   network.WiFiSnapshot
@@ -1140,6 +1282,7 @@ func main() {
 	wallpaperScans := make(chan wallpaperScanResult, 8)
 	wallpaperThumbs := make(chan wallpaperThumbResult, 32)
 	wallpaperApplies := make(chan wallpaperApplyResult, 4)
+	wallpaperCommandResults := make(chan wallpaperCommandResult, 4)
 	wallpaperWarmStarts := make(chan struct{}, 1)
 	wallpaperRestoreStarts := make(chan struct{}, 1)
 	wallpaperWorker := newWallpaperPreviewWorker(func(ctx context.Context, need menu.WallpaperNeed) (*image.NRGBA, error) {
@@ -1232,6 +1375,7 @@ func main() {
 		syncNotifications(notifyManager, notifyServer, notifyGroup, bars)
 		refreshNotifyCenter()
 	}
+	localNotify := localNotifier{add: notifyManager.Add, sync: syncAllNotifications}
 
 	// repaintAllSurfaces redraws every bar, every card the session has created,
 	// a visible OSD and any visible toast after the global surface opacity
@@ -1266,6 +1410,9 @@ func main() {
 	var batteryError string
 	var batteryProfileBusy bool
 	var batteryThresholdBusy bool
+	var batteryThresholdQueued batteryThresholdQueue
+	var powerProfileNotifyID uint32
+	var wallpaperNotifyID uint32
 
 	var wifiMenu *menu.Menu
 	var wifiMenuBar *bar.Bar
@@ -1334,6 +1481,7 @@ func main() {
 	var githubMarkReadInFlight bool
 	var githubLastManual time.Time
 	var githubRateLimitedUntil time.Time
+	githubPollInterval := githubMinPollInterval
 	githubToastURLs := make(map[uint32]string)
 	var githubToastOrder []uint32
 
@@ -1368,11 +1516,9 @@ func main() {
 	}
 	githubNotifications := make(chan githubNotificationsResult, 4)
 	type githubProfileResult struct {
-		followers    github.Followers
-		followersErr error
-		stars        []github.Star
-		starsErr     error
-		manual       bool
+		snapshot github.ActivitySnapshot
+		err      error
+		manual   bool
 	}
 	githubProfiles := make(chan githubProfileResult, 4)
 	githubMarkReads := make(chan error, 4)
@@ -1393,6 +1539,7 @@ func main() {
 		m := batteryMenu
 		batteryMenu, batteryMenuBar = nil, nil
 		batteryError = ""
+		batteryThresholdQueued = batteryThresholdQueue{}
 		if m != nil {
 			m.Close()
 		}
@@ -1595,7 +1742,8 @@ func main() {
 			if !wallpaperApplyGate.begin() {
 				return
 			}
-			go applyWallpaper(wallpaperManager, generation, outputs, path, wallpaperApplies)
+			previous := wallpaper.LoadState(wallpaperStatePath).Path
+			go applyWallpaper(wallpaperManager, generation, outputs, path, previous, wallpaperApplies)
 		}
 		onVisible := func(needs []menu.WallpaperNeed) {
 			for _, need := range needs {
@@ -2574,7 +2722,7 @@ func main() {
 		if !githubReadGate(githubInFlight, githubRateLimitedUntil, githubLastManual, now, manual) {
 			return
 		}
-		if fromOpen && !githubOpenRefreshDue(githubLastSuccess, githubLastAttempt, now, 60*time.Second) {
+		if fromOpen && !githubOpenRefreshDue(githubLastSuccess, githubLastAttempt, now, githubOpenFloor(githubPollInterval)) {
 			return
 		}
 		githubInFlight = true
@@ -2586,8 +2734,8 @@ func main() {
 			githubNotifications <- githubNotificationsResult{result: result, err: err, manual: manual}
 		}()
 	}
-	// requestGitHubProfile reads followers and stars lazily on the Activity
-	// tab, at most once every 30 minutes unless the manual button asks.
+	// requestGitHubProfile reads the combined Activity snapshot lazily on the
+	// Activity tab, at most once every 30 minutes unless the manual button asks.
 	requestGitHubProfile := func(manual bool) {
 		if !ghEnabledFlag || !ghAvailable || !ghAuthenticated {
 			return
@@ -2603,16 +2751,13 @@ func main() {
 		githubProfileAttempt = now
 		refreshGitHubMenu()
 		go func() {
-			var result githubProfileResult
-			result.followers, result.followersErr = ghClient.Followers(context.Background())
-			result.stars, result.starsErr = ghClient.Stars(context.Background())
-			result.manual = manual
-			githubProfiles <- result
+			snapshot, err := ghClient.Activity(context.Background())
+			githubProfiles <- githubProfileResult{snapshot: snapshot, err: err, manual: manual}
 		}()
 	}
-	// postGitHubActivityToasts shows at most one short toast per new follower or
-	// star. The first profile read is a silent baseline, so no toast is posted
-	// while the feed is seeded.
+	// postGitHubActivityToasts shows at most one short toast per new follower,
+	// star, or other-user PR/issue update. The first profile read is a silent
+	// baseline, so no toast is posted while the feed is seeded.
 	postGitHubActivityToasts := func(events []githubActivity, now time.Time) {
 		if !ghEnabledFlag || !ghAvailable || !ghAuthenticated || len(events) == 0 {
 			return
@@ -2704,6 +2849,13 @@ func main() {
 			}
 		case githubMarkReadID:
 			startGitHubMarkRead()
+		case githubClearActivityID:
+			if applyGitHubActivityCleared(&gh, time.Now()) {
+				if githubMenu != nil {
+					githubMenu.ResetScroll()
+				}
+				refreshGitHubMenu()
+			}
 		default:
 			if threadID, ok := githubMarkThreadTarget(item.ID); ok {
 				startGitHubMarkThreadRead(threadID)
@@ -2980,24 +3132,22 @@ func main() {
 	}
 	handleBatteryAction := func(action batteryAction) {
 		switch action.kind {
-		case batteryActionThreshold:
+		case batteryActionThreshold, batteryActionThresholdEnabled:
 			if batteryThresholdBusy {
+				batteryThresholdQueued.offer(action)
 				return
 			}
 			batteryThresholdBusy = true
 			batteryError = ""
-			go func(percent int) {
-				batteryThresholdResults <- batteryThresholdResult{err: batteryClient.SetChargeThreshold(percent)}
-			}(action.percent)
-		case batteryActionThresholdEnabled:
-			if batteryThresholdBusy {
-				return
+			if action.kind == batteryActionThresholdEnabled {
+				go func(enabled bool) {
+					batteryThresholdResults <- batteryThresholdResult{err: batteryClient.SetChargeThresholdEnabled(enabled)}
+				}(action.enabled)
+			} else {
+				go func(percent int) {
+					batteryThresholdResults <- batteryThresholdResult{err: batteryClient.SetChargeThreshold(percent)}
+				}(action.percent)
 			}
-			batteryThresholdBusy = true
-			batteryError = ""
-			go func(enabled bool) {
-				batteryThresholdResults <- batteryThresholdResult{err: batteryClient.SetChargeThresholdEnabled(enabled)}
-			}(action.enabled)
 		case batteryActionProfile:
 			if batteryProfileBusy {
 				return
@@ -3009,11 +3159,16 @@ func main() {
 			profileListGen++
 			profileListInFlightGen = 0
 			refreshInFlight = false
-			previous := currentProfile
 			currentProfile = action.profile
 			refreshBatteryMenu()
 			name := action.profile
 			go func() {
+				// Observe the daemon immediately before Set; the cached card value
+				// can be stale after an external profile change.
+				previous := name
+				if _, observed, err := powerprofile.List(); err == nil && observed != "" {
+					previous = observed
+				}
 				if err := powerprofile.Set(name); err != nil {
 					log.Printf("obar: %v", err)
 					profileSet <- profileSetResult{name: name, previous: previous, err: err}
@@ -3035,6 +3190,10 @@ func main() {
 				func(item menu.Item) {
 					action := resolveBatteryAction(item)
 					if action.kind == batteryActionNone {
+						return
+					}
+					if action.kind == batteryActionThreshold || action.kind == batteryActionThresholdEnabled {
+						sendLatestBatteryAction(batteryThresholdActions, action)
 						return
 					}
 					select {
@@ -3624,7 +3783,7 @@ func main() {
 			if aiRefreshTick(systemTicks) {
 				requestAIUsage(false)
 			}
-			if githubRefreshTick(systemTicks) {
+			if githubNotificationsDue(githubLastAttempt, githubLastSuccess, time.Now(), githubPollInterval) {
 				requestGitHubNotifications(false, false)
 			}
 			if githubProfileTick(systemTicks) {
@@ -3896,9 +4055,12 @@ func main() {
 			// The wallpaper changed even if the picker was closed while the
 			// children were starting, so the remembered path follows it.
 			saveWallpaperState(wallpaperStatePath, result.path, log.Printf)
+			wallpaperNotifyID, _ = notifyWallpaperChange(localNotify, wallpaperNotifyID, result.path, result.changed, nil)
 			if result.generation == wallpaperGeneration && wallpaperMenu != nil && wallpaperMenu.IsOpen() {
 				closeWallpaperMenu()
 			}
+		case result := <-wallpaperCommandResults:
+			wallpaperNotifyID, _ = notifyWallpaperChange(localNotify, wallpaperNotifyID, result.path, result.changed, nil)
 		case authenticated := <-githubAuthResults:
 			ghAuthenticated = authenticated
 			if !authenticated {
@@ -3915,7 +4077,8 @@ func main() {
 			now := time.Now()
 			if result.err != nil {
 				if github.KindOf(result.err) == github.KindRateLimit {
-					githubRateLimitedUntil = githubRateLimitUntil(result.err, now)
+					githubRateLimitedUntil = githubMergeRateLimit(githubRateLimitedUntil,
+						githubRateLimitUntil(result.err, now), now)
 					// The card-level reset row replaces a second critical row.
 					gh.threadsErr = nil
 				} else {
@@ -3933,7 +4096,8 @@ func main() {
 			} else {
 				gh.threadsErr = nil
 				gh.threadsOK = true
-				githubRateLimitedUntil = time.Time{}
+				githubRateLimitedUntil = githubClearRateLimitIfExpired(githubRateLimitedUntil, now)
+				githubPollInterval = githubPollIntervalNext(githubPollInterval, result.result.PollInterval)
 				if !result.result.NotModified {
 					gh.threads = result.result.Threads
 				}
@@ -3952,48 +4116,40 @@ func main() {
 		case result := <-githubProfiles:
 			githubProfileInFlight = false
 			now := time.Now()
-			succeeded := false
-			rateLimited := false
-			applyFollowers(&gh, result.followers, result.followersErr)
-			if result.followersErr != nil {
-				logGitHubOnce(result.followersErr)
-				if github.KindOf(result.followersErr) == github.KindRateLimit {
-					githubRateLimitedUntil = githubRateLimitUntil(result.followersErr, now)
-					rateLimited = true
+			if result.err != nil {
+				gh.activityErr = result.err
+				logGitHubOnce(result.err)
+				switch github.KindOf(result.err) {
+				case github.KindRateLimit:
+					githubRateLimitedUntil = githubMergeRateLimit(githubRateLimitedUntil,
+						githubRateLimitUntil(result.err, now), now)
+				case github.KindAuth:
+					ghAuthenticated = false
+					updateGitHubLabel()
+					invalidateAll()
+				case github.KindUnavailable:
+					ghAvailable = false
+					updateGitHubLabel()
+					invalidateAll()
 				}
-			} else {
-				succeeded = true
-			}
-			if result.starsErr != nil {
-				gh.starsErr = result.starsErr
-				logGitHubOnce(result.starsErr)
-				if github.KindOf(result.starsErr) == github.KindRateLimit {
-					githubRateLimitedUntil = githubRateLimitUntil(result.starsErr, now)
-					rateLimited = true
+				// A partial snapshot may still carry usable sections. Apply
+				// those without losing cached state, then restore the real
+				// error the snapshot helper may have replaced with PartialErr.
+				if githubSnapshotUsable(result.snapshot) {
+					newEvents := applyGitHubActivitySnapshot(&gh, result.snapshot, now)
+					postGitHubActivityToasts(newEvents, now)
+					gh.activityErr = result.err
 				}
-			} else {
-				gh.stars = result.stars
-				gh.starsOK = true
-				gh.starsErr = nil
-				succeeded = true
+				refreshGitHubMenu()
+				continue
 			}
-			if result.followersErr == nil && result.starsErr == nil {
-				gh.activityErr = nil
-				newEvents := applyGitHubActivity(&gh, result.followers, result.stars, now)
-				postGitHubActivityToasts(newEvents, now)
-			} else if result.followersErr != nil {
-				gh.activityErr = result.followersErr
-			} else {
-				gh.activityErr = result.starsErr
-			}
-			if succeeded {
-				githubProfileSuccess = now
-				if !rateLimited {
-					githubRateLimitedUntil = time.Time{}
-					if result.manual {
-						githubLastManual = now
-					}
-				}
+			gh.activityErr = nil
+			newEvents := applyGitHubActivitySnapshot(&gh, result.snapshot, now)
+			postGitHubActivityToasts(newEvents, now)
+			githubProfileSuccess = now
+			githubRateLimitedUntil = githubClearRateLimitIfExpired(githubRateLimitedUntil, now)
+			if result.manual {
+				githubLastManual = now
 			}
 			refreshGitHubMenu()
 		case err := <-githubMarkReads:
@@ -4001,12 +4157,13 @@ func main() {
 			now := time.Now()
 			if !applyGitHubMarkReadResult(&gh, err) {
 				if github.KindOf(err) == github.KindRateLimit {
-					githubRateLimitedUntil = githubRateLimitUntil(err, now)
+					githubRateLimitedUntil = githubMergeRateLimit(githubRateLimitedUntil,
+						githubRateLimitUntil(err, now), now)
 				}
 				logGitHubOnce(err)
 			} else {
 				githubLastSuccess = now
-				githubRateLimitedUntil = time.Time{}
+				githubRateLimitedUntil = githubClearRateLimitIfExpired(githubRateLimitedUntil, now)
 				updateGitHubLabel()
 				invalidateAll()
 				requestGitHubNotifications(false, false)
@@ -4014,9 +4171,11 @@ func main() {
 			refreshGitHubMenu()
 		case res := <-githubThreadReads:
 			if res.err != nil {
+				now := time.Now()
 				logGitHubOnce(res.err)
 				if github.KindOf(res.err) == github.KindRateLimit {
-					githubRateLimitedUntil = githubRateLimitUntil(res.err, time.Now())
+					githubRateLimitedUntil = githubMergeRateLimit(githubRateLimitedUntil,
+						githubRateLimitUntil(res.err, now), now)
 				}
 				gh.markReadErr = res.err
 				refreshGitHubMenu()
@@ -4466,6 +4625,8 @@ func main() {
 				// scrolling up turns the volume up.
 				audioClient.StepVolume(-scroll.notches)
 			}
+		case action := <-batteryThresholdActions:
+			handleBatteryAction(action)
 		case action := <-batteryActions:
 			handleBatteryAction(action)
 		case result := <-profilesResults:
@@ -4491,14 +4652,24 @@ func main() {
 			} else {
 				currentProfile = result.name
 				batteryError = ""
+				powerProfileNotifyID, _ = notifyPowerProfileChanged(localNotify, powerProfileNotifyID,
+					result.name, result.previous, nil)
 			}
 			refreshBatteryMenu()
 			invalidateAll()
 		case result := <-batteryThresholdResults:
 			batteryThresholdBusy = false
-			batteryThreshold = batteryClient.Threshold()
 			if result.err != nil {
 				log.Printf("obar: charge threshold: %v", result.err)
+			}
+			if next, ok := batteryThresholdQueued.take(); ok {
+				// A newer target arrived while the write was in flight. Launch it
+				// now; the final read-back reconciles the card.
+				handleBatteryAction(next)
+				continue
+			}
+			batteryThreshold = batteryClient.Threshold()
+			if result.err != nil {
 				batteryError = batteryThresholdFailure(result.err)
 			} else {
 				batteryError = ""
@@ -4622,10 +4793,15 @@ func main() {
 				}
 				go func(request ipcRequest, outputs []string) {
 					defer wallpaperCommandBusy.Store(false)
+					previous := wallpaper.LoadState(wallpaperStatePath).Path
 					chosen, err := runWallpaperChange(wallpaperManager, wallpaperRoots, wallpaperStatePath, outputs, request.verb, request.arg)
 					if err != nil {
 						request.reply <- "error " + err.Error()
 						return
+					}
+					select {
+					case wallpaperCommandResults <- wallpaperCommandResult{path: chosen, changed: chosen != previous}:
+					case <-warmCtx.Done():
 					}
 					request.reply <- "ok " + chosen
 				}(request, outputs)

@@ -435,17 +435,23 @@ func TestDNDSuppressesAndKeepsHistory(t *testing.T) {
 	}
 }
 
-func TestDNDReplaceStillUpdatesVisibleToast(t *testing.T) {
+func TestDNDReplaceSuppressesVisibleToast(t *testing.T) {
 	manager, clock := newTestManager()
 	id := manager.Add(0, testContent(0), clock.Now())
 	manager.SetDND(true)
 	replacement := testContent(0)
 	replacement.Summary = "updated"
-	if got := manager.Add(id, replacement, clock.Now()); got != id {
-		t.Fatalf("replace id = %d", got)
+	if got := manager.Add(id, replacement, clock.Now()); got == id {
+		t.Fatal("a DND replacement reused the visible toast id")
 	}
-	if manager.Total() != 1 || manager.Display()[0].Summary != "updated" {
-		t.Fatalf("display = %+v", manager.Display())
+	if old := manager.byID[id]; old == nil || !old.Closing {
+		t.Fatalf("old toast = %+v, want it closing", old)
+	}
+	if old := manager.byID[id]; old.Summary == "updated" {
+		t.Fatal("visible toast was refreshed under DND")
+	}
+	if entries := manager.HistoryEntries(); len(entries) != 1 || entries[0].Content.Summary != "updated" {
+		t.Fatalf("history = %+v, want the suppressed replacement", entries)
 	}
 }
 
