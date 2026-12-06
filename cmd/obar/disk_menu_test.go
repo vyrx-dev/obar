@@ -36,6 +36,20 @@ func TestDiskMenuHeaderAndEmptyState(t *testing.T) {
 	}
 }
 
+func TestDiskMenuLoadingState(t *testing.T) {
+	header, items := diskMenuLoadingItems()
+	if header.Title != "disk" || header.Icon != diskMenuIcon {
+		t.Fatalf("header = %+v, want the disk title and glyph", header)
+	}
+	if len(items) != 1 {
+		t.Fatalf("loading items = %+v, want one quiet row", items)
+	}
+	row := items[0]
+	if row.Label != "reading disks…" || !row.Static || !row.Disabled || row.Height != 28 {
+		t.Fatalf("loading row = %+v, want a quiet 28 px status line", row)
+	}
+}
+
 func TestDiskMenuMeterRows(t *testing.T) {
 	mounts := []system.DiskMount{
 		{

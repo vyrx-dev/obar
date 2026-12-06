@@ -3,6 +3,7 @@ package system
 import (
 	"bufio"
 	"io"
+	"math/bits"
 	"os"
 	"sort"
 	"strings"
@@ -61,8 +62,8 @@ var diskVirtualFSTypes = map[string]bool{
 }
 
 // ReadDiskMounts returns the bounded list of real storage mounts the disk card
-// draws. It parses /proc/mounts and calls statfs once per deduplicated mount,
-// so even a machine with many btrfs subvolumes costs well under a millisecond.
+// draws. It parses /proc/mounts and calls statfs once per usable device, so
+// even a machine with many btrfs subvolumes costs well under a millisecond.
 // A missing or unreadable mount table is an empty card, never an error: the
 // card is read-only and must not fail just because a stale mount vanished.
 func ReadDiskMounts(limit int) []DiskMount {
@@ -80,10 +81,11 @@ func parseDiskMounts(r io.Reader, limit int, statfs func(string, *unix.Statfs_t)
 	if statfs == nil {
 		return nil
 	}
-	mounts := make(map[string]mountEntry)
+	devices := make(map[string]*diskMountDevice)
+	sources := make([]string, 0, 16)
 	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
+		fields := asciiFields(scanner.Text())
 		if len(fields) < 3 {
 			continue
 		}
@@ -96,46 +98,39 @@ func parseDiskMounts(r io.Reader, limit int, statfs func(string, *unix.Statfs_t)
 		if !strings.HasPrefix(source, "/dev/") || diskVirtualFSTypes[fstype] {
 			continue
 		}
-		// btrfs presents /, /nix and /home as three mounts of one device.
-		// Keeping the shortest path (and "/" above all) collapses them to
-		// the one row the owner recognises.
-		current, ok := mounts[source]
-		if !ok || preferDiskMount(mount, current.mount) {
-			mounts[source] = mountEntry{source: source, mount: mount, fstype: fstype}
+		device, ok := devices[source]
+		if !ok {
+			device = &diskMountDevice{source: source}
+			devices[source] = device
+			sources = append(sources, source)
 		}
+		device.addCandidate(mount, fstype)
 	}
 
-	entries := make([]mountEntry, 0, len(mounts))
-	for _, entry := range mounts {
-		entries = append(entries, entry)
+	list := make([]*diskMountDevice, 0, len(sources))
+	for _, source := range sources {
+		device := devices[source]
+		device.sortCandidates()
+		list = append(list, device)
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].mount < entries[j].mount })
+	// Put the devices in the card's display order before probing, so a limit
+	// stops after the rows the owner would actually see.
+	sortDiskDevices(list)
 
-	result := make([]DiskMount, 0, len(entries))
-	for _, entry := range entries {
-		mount := entry.mount
-		var stats unix.Statfs_t
-		if err := statfs(mount, &stats); err != nil {
-			continue
-		}
-		if stats.Blocks == 0 || stats.Bsize <= 0 {
-			continue
-		}
-		blockSize := uint64(stats.Bsize)
-		bfree := stats.Bfree
-		if bfree > stats.Blocks {
-			bfree = stats.Blocks
-		}
-		total := stats.Blocks * blockSize
-		used := (stats.Blocks - bfree) * blockSize
-		avail := stats.Bavail * blockSize
-		percentage, ok := diskPercent(stats.Blocks, stats.Bfree)
+	result := make([]DiskMount, 0, len(list))
+	for _, device := range list {
+		entry, stats, ok := device.probe(statfs)
 		if !ok {
 			continue
 		}
+		total, used, avail, percentage, ok := diskMountReading(&stats)
+		if !ok {
+			continue
+		}
+		mount := entry.mount
 		warning, critical := diskMountFlags(mount, total, avail, percentage)
 		result = append(result, DiskMount{
-			Source:     entry.source,
+			Source:     device.source,
 			Mount:      mount,
 			FSType:     entry.fstype,
 			TotalBytes: total,
@@ -145,35 +140,81 @@ func parseDiskMounts(r io.Reader, limit int, statfs func(string, *unix.Statfs_t)
 			Warning:    warning,
 			Critical:   critical,
 		})
+		if limit > 0 && len(result) >= limit {
+			break
+		}
 	}
 
 	sortDiskMounts(result)
-	if limit > 0 && len(result) > limit {
-		result = result[:limit]
-	}
 	return result
 }
 
-type mountEntry struct {
-	source string
+// mountCandidate is one mount path of a backing device. Very often the path
+// statfs can answer for is not the shortest alias: a bind mount may be stale
+// while the original mount still resolves.
+type mountCandidate struct {
 	mount  string
 	fstype string
 }
 
-// preferDiskMount reports whether candidate should replace existing for the
-// same backing device. "/" always wins, then the shortest path, then the
-// lexicographically smaller one.
-func preferDiskMount(candidate, existing string) bool {
-	if existing == "/" {
-		return false
+type diskMountDevice struct {
+	source     string
+	candidates []mountCandidate
+}
+
+func (d *diskMountDevice) addCandidate(mount, fstype string) {
+	for _, candidate := range d.candidates {
+		if candidate.mount == mount {
+			return
+		}
 	}
-	if candidate == "/" {
-		return true
+	d.candidates = append(d.candidates, mountCandidate{mount: mount, fstype: fstype})
+}
+
+// sortCandidates keeps "/" above "/boot", then the shortest path, then the
+// lexicographically smaller one, so the probed path is the one the owner
+// recognises.
+func (d *diskMountDevice) sortCandidates() {
+	sort.SliceStable(d.candidates, func(i, j int) bool {
+		left, right := d.candidates[i].mount, d.candidates[j].mount
+		leftOrder, rightOrder := diskMountOrder(left), diskMountOrder(right)
+		if leftOrder != rightOrder {
+			return leftOrder < rightOrder
+		}
+		if len(left) != len(right) {
+			return len(left) < len(right)
+		}
+		return left < right
+	})
+}
+
+// probe tries every alias of the device until one statfs succeeds and returns
+// a usable block count. The card never drops a device just because its first
+// alias is stale.
+func (d *diskMountDevice) probe(statfs func(string, *unix.Statfs_t) error) (mountCandidate, unix.Statfs_t, bool) {
+	for _, candidate := range d.candidates {
+		var stats unix.Statfs_t
+		if err := statfs(candidate.mount, &stats); err != nil {
+			continue
+		}
+		if stats.Blocks == 0 || statfsUnit(&stats) == 0 {
+			continue
+		}
+		return candidate, stats, true
 	}
-	if len(candidate) != len(existing) {
-		return len(candidate) < len(existing)
-	}
-	return candidate < existing
+	return mountCandidate{}, unix.Statfs_t{}, false
+}
+
+// sortDiskDevices orders devices by the path the probe will try first.
+func sortDiskDevices(devices []*diskMountDevice) {
+	sort.SliceStable(devices, func(i, j int) bool {
+		left, right := devices[i].candidates[0].mount, devices[j].candidates[0].mount
+		leftOrder, rightOrder := diskMountOrder(left), diskMountOrder(right)
+		if leftOrder != rightOrder {
+			return leftOrder < rightOrder
+		}
+		return left < right
+	})
 }
 
 // diskMountOrder ranks the mounts the card always keeps at the top: the root
@@ -200,6 +241,60 @@ func sortDiskMounts(mounts []DiskMount) {
 	})
 }
 
+// statfsUnit is the block unit statfs counted in. Linux fills Frsize
+// (fragment size) for the space calculation; Bsize is the older fallback and
+// what a few filesystems still report instead.
+func statfsUnit(stats *unix.Statfs_t) uint64 {
+	if stats.Frsize > 0 {
+		return uint64(stats.Frsize)
+	}
+	if stats.Bsize > 0 {
+		return uint64(stats.Bsize)
+	}
+	return 0
+}
+
+// diskMountReading sizes one statfs result. Every product is checked against
+// uint64 wrap: a filesystem that reports an absurd block count is skipped
+// rather than drawn as a negative-looking value.
+func diskMountReading(stats *unix.Statfs_t) (total, used, avail uint64, percent int, ok bool) {
+	unit := statfsUnit(stats)
+	if stats.Blocks == 0 || unit == 0 {
+		return 0, 0, 0, 0, false
+	}
+	bfree := stats.Bfree
+	if bfree > stats.Blocks {
+		bfree = stats.Blocks
+	}
+	total, ok = diskByteCount(stats.Blocks, unit)
+	if !ok {
+		return 0, 0, 0, 0, false
+	}
+	used, ok = diskByteCount(stats.Blocks-bfree, unit)
+	if !ok {
+		return 0, 0, 0, 0, false
+	}
+	avail, ok = diskByteCount(stats.Bavail, unit)
+	if !ok {
+		return 0, 0, 0, 0, false
+	}
+	percent, ok = diskPercent(stats.Blocks, stats.Bfree)
+	if !ok {
+		return 0, 0, 0, 0, false
+	}
+	return total, used, avail, percent, true
+}
+
+// diskByteCount multiplies a block count by its unit size and reports false
+// when the result would wrap uint64.
+func diskByteCount(blocks, unit uint64) (uint64, bool) {
+	high, low := bits.Mul64(blocks, unit)
+	if high != 0 {
+		return 0, false
+	}
+	return low, true
+}
+
 // diskMountFlags turns a full ratio plus absolute free space into the card's
 // two warning levels. The /boot thresholds are intentionally tight: a NixOS
 // generation needs roughly one kernel plus initrd, and running out there
@@ -224,6 +319,30 @@ func diskMountFlags(mount string, total, avail uint64, percent int) (warning, cr
 		(total >= largeDisk && avail < warningFree) ||
 		(mount == "/boot" && avail < bootWarning)
 	return warning, false
+}
+
+// asciiFields splits a mount-table line on ASCII spaces and tabs only. The
+// kernel never uses another separator, and unicode whitespace inside a path
+// (U+00A0 in a removable disk's label) must stay part of that field.
+func asciiFields(line string) []string {
+	fields := make([]string, 0, 6)
+	start := -1
+	for index := 0; index < len(line); index++ {
+		if line[index] == ' ' || line[index] == '\t' {
+			if start >= 0 {
+				fields = append(fields, line[start:index])
+				start = -1
+			}
+			continue
+		}
+		if start < 0 {
+			start = index
+		}
+	}
+	if start >= 0 {
+		fields = append(fields, line[start:])
+	}
+	return fields
 }
 
 // unescapeMountPath decodes the octal escapes /proc/mounts uses for space, tab

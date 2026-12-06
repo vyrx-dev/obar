@@ -58,6 +58,17 @@ func diskMenuItems(mounts []system.DiskMount) (menu.Header, []menu.Item) {
 	return header, items
 }
 
+// diskMenuLoadingItems is the first-open state while the background probe is
+// still reading /proc/mounts. A later SetItems replaces it with real rows.
+func diskMenuLoadingItems() (menu.Header, []menu.Item) {
+	return menu.Header{Title: "disk", Icon: diskMenuIcon}, []menu.Item{{
+		Static:   true,
+		Disabled: true,
+		Height:   28,
+		Label:    "reading disks…",
+	}}
+}
+
 // diskMountDetail is the exact usage line under the mount label, matching the
 // bar's percent while showing the bytes behind it.
 func diskMountDetail(mount system.DiskMount) string {
