@@ -10,12 +10,13 @@ const (
 	BarHeight            int32 = 28
 	WorkspaceCellWidth   int32 = 16
 	WorkspaceLeftPadding int32 = 1
-	// The workspace label is a small pill inside the 28 px bar. The geometry is
-	// pinned here ahead of the motion work so the renderer and the animation
-	// share one source of truth.
-	WorkspacePillHeight   int32 = 20
-	WorkspacePillRadius   int32 = 4
-	WorkspaceAnimDuration       = 200 * time.Millisecond
+	// The active workspace renders as a compact 16x20 rounded keycap inside
+	// the 28 px bar. Transitions snap immediately on compositor events so rapid
+	// workspace switching stays zero-latency with zero frame-chasing.
+	WorkspacePillHeight      int32 = 20
+	WorkspacePillRadius      int32 = 4
+	WorkspaceUrgentBarWidth  int32 = 6
+	WorkspaceUrgentBarHeight int32 = 2
 
 	// One pixel over the reference Waybar's 11 px: an owner-requested
 	// readability bump, still inside the same 28 px bar.
@@ -354,13 +355,20 @@ var (
 	WarningForeground = color.RGBA{R: 0xcc, G: 0xa8, B: 0x6e, A: 0xff}
 	ActiveGreen       = color.RGBA{R: 0x7d, G: 0xa6, B: 0x80, A: 0xff}
 
-	BarBackground               = color.RGBA{R: 0x14, G: 0x15, B: 0x18, A: 0xff}
-	WorkspaceActiveBackground   = color.RGBA{R: 0x2e, G: 0x32, B: 0x3d, A: 0xff}
-	WorkspaceActiveForeground   = color.RGBA{R: 0xe0, G: 0xe2, B: 0xe8, A: 0xff}
-	WorkspaceInactiveForeground = color.RGBA{R: 0x60, G: 0x65, B: 0x73, A: 0xff}
-	ClockForeground             = color.RGBA{R: 0xe0, G: 0xe2, B: 0xe8, A: 0xff}
-	BatteryForeground           = color.RGBA{R: 0xe0, G: 0xe2, B: 0xe8, A: 0xff}
-	BatteryChargingForeground   = color.RGBA{R: 0x89, G: 0xab, B: 0xc2, A: 0xff}
+	BarBackground             = color.RGBA{R: 0x14, G: 0x15, B: 0x18, A: 0xff}
+	WorkspaceActiveBackground = color.RGBA{R: 0x2e, G: 0x32, B: 0x3d, A: 0xff}
+	WorkspaceActiveBorder     = color.RGBA{R: 0x41, G: 0x47, B: 0x56, A: 0xff}
+	WorkspaceActiveForeground = color.RGBA{R: 0xe8, G: 0xea, B: 0xf0, A: 0xff}
+	// An active workspace on an unfocused monitor stays visible as a quieter
+	// recessed keycap so multi-monitor keyboard focus is readable at a glance.
+	WorkspaceUnfocusedBackground = color.RGBA{R: 0x1c, G: 0x1e, B: 0x24, A: 0xff}
+	WorkspaceUnfocusedBorder     = color.RGBA{R: 0x2d, G: 0x31, B: 0x3c, A: 0xff}
+	WorkspaceUnfocusedForeground = color.RGBA{R: 0xa6, G: 0xac, B: 0xba, A: 0xff}
+	WorkspaceInactiveForeground  = color.RGBA{R: 0x60, G: 0x65, B: 0x73, A: 0xff}
+	WorkspaceUrgentForeground    = DangerForeground
+	ClockForeground              = color.RGBA{R: 0xe0, G: 0xe2, B: 0xe8, A: 0xff}
+	BatteryForeground            = color.RGBA{R: 0xe0, G: 0xe2, B: 0xe8, A: 0xff}
+	BatteryChargingForeground    = color.RGBA{R: 0x89, G: 0xab, B: 0xc2, A: 0xff}
 	// A battery at or below 10 % takes the same danger red as the CPU. The
 	// alert wins over the charging colour so a very low battery still reads as
 	// critical while plugged in.
