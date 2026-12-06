@@ -557,13 +557,14 @@ var (
 	MenuBoxHoverFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x16}
 	// Segmented controls keep their selected cell readable over both the opaque
 	// card and a bright blurred wallpaper. They deliberately do not reuse the
-	// opaque row tokens: a sage-green wash plus a crisp 2 px bottom accent lifts
-	// the active cell instead of recessing it, and the hover lift stays frosted
-	// translucent instead of turning into a dark slab.
-	MenuSegmentActiveFill               = color.RGBA{R: 0x7d, G: 0xa6, B: 0x80, A: 0x33}
+	// opaque row tokens: a neutral frosted-white lift plus a crisp 2 px bottom
+	// accent marks the active cell, matching the notification cards' frosted
+	// glass. Hover uses a gentler version of the same neutral lift, never a
+	// green wash or a dark slab.
+	MenuSegmentActiveFill               = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x16}
 	MenuSegmentActiveAccent             = ActiveGreen
 	MenuSegmentActiveAccentHeight int32 = 2
-	MenuSegmentHoverFill                = MenuBoxHoverFill
+	MenuSegmentHoverFill                = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x10}
 	// StatusActiveGreen is the quiet sage-green dot on the active AI account.
 	StatusActiveGreen   = ActiveGreen
 	MenuScrollThumb     = color.RGBA{R: 0x59, G: 0x59, B: 0x59, A: 0xff}
