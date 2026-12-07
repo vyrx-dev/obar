@@ -2,30 +2,44 @@ package main
 
 import (
 	"fmt"
+	"image/color"
 	"strings"
 	"time"
 
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/system"
+	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// The disk card is a calm, read-only summary: one root row, a /boot warning
-// only when it matters, and the largest home folders. The folder scan is the
-// only slow part, so its result is cached and refreshed at a 60 s floor.
+// The disk card is a calm, read-only summary: one root hero meter, a /boot
+// warning only when it matters, and the largest home folders. The folder scan
+// is the only slow part, so its result is cached and refreshed at a 60 s floor.
 const (
 	diskMenuLimit         = 6
-	diskFolderLimit       = 5
+	diskFolderLimit       = 6
 	diskFolderScanTimeout = 1500 * time.Millisecond
 	diskFolderCacheTTL    = 60 * time.Second
 
 	// diskMenuIcon is the CaskaydiaCove Nerd Font disk mark.
 	diskMenuIcon rune = '\U000F01BC'
-	// The root summary gives two text lines room to breathe; folder rows stay
-	// one tight line.
-	diskStatusHeight int32 = 42
+	// The hero meter gives two text lines plus the segmented track room to
+	// breathe; folder rows stay one tight line.
+	diskStatusHeight int32 = 52
 	diskRowHeight    int32 = 24
 	diskCardGap      int32 = 6
+	// diskSegmentMinShare keeps a folder below one percent of the whole disk
+	// off the meter: its slice would be a sub-pixel sliver even though the
+	// folder still earns a clean row in the list below.
+	diskSegmentMinShare = 1.0
 )
+
+// diskMeterPlan is the hero meter's breakdown. Segments follow the folder list
+// order (largest first) and colors names the folders that received a slice, so
+// the rows below can carry the exact matching dot.
+type diskMeterPlan struct {
+	segments []menu.MeterSegment
+	colors   map[string]color.RGBA
+}
 
 // diskMenuItems builds the card. An empty mount list is a quiet status row.
 // The header is empty on purpose: the card opens straight into its content,
@@ -39,19 +53,21 @@ func diskMenuItems(mounts []system.DiskMount, folders []system.DiskFolder, scann
 		}
 	}
 	root := diskRootMount(mounts)
+	plan := diskStoragePlan(folders, root)
 	items := make([]menu.Item, 0, len(folders)+6)
 	items = append(items,
 		menu.Item{Spacer: true, Height: diskCardGap},
 		menu.Item{
 			Static:         true,
-			TightIcon:      true,
+			Meter:          true,
 			Height:         diskStatusHeight,
-			Icon:           diskMenuIcon,
-			Label:          fmt.Sprintf("%s / %s", formatDiskBytes(root.UsedBytes), formatDiskBytes(root.TotalBytes)),
+			Label:          string(diskMenuIcon) + "  " + fmt.Sprintf("%s / %s", formatDiskBytes(root.UsedBytes), formatDiskBytes(root.TotalBytes)),
 			Detail:         fmt.Sprintf("%s free", formatDiskBytes(root.AvailBytes)),
 			Trailing:       fmt.Sprintf("%d%%", root.Percent),
+			Level:          root.Percent,
 			DetailWarning:  root.Warning,
 			DetailCritical: root.Critical,
+			MeterSegments:  plan.segments,
 		},
 	)
 	// A healthy boot partition is not worth a row; only the low-space warning
@@ -79,18 +95,99 @@ func diskMenuItems(mounts []system.DiskMount, folders []system.DiskFolder, scann
 				Label:    "scanning…",
 			})
 		} else {
+			hasDots := len(plan.colors) > 0
 			for _, folder := range folders {
-				items = append(items, menu.Item{
+				row := menu.Item{
 					Static:   true,
 					Height:   diskRowHeight,
 					Label:    folder.Name,
 					Trailing: formatDiskBytes(folder.Bytes),
-				})
+				}
+				if dot, ok := plan.colors[folder.Name]; ok {
+					row.LeadingDot = dot
+				} else if hasDots {
+					row.LeadingDotSlot = true
+				}
+				items = append(items, row)
 			}
 		}
 	}
 	items = append(items, menu.Item{Spacer: true, Height: diskCardGap})
 	return menu.Header{}, items
+}
+
+// diskStoragePlan turns the cached folder sizes into the hero meter's slices.
+// Folder slices take the calm theme colours in list order; used space the scan
+// cannot attribute becomes one neutral "other used" slice, and the free space
+// is simply the dark track left over.
+//
+// Two defensiveness rules keep the breakdown honest:
+//   - Folders measured on another filesystem (a separate /home partition, an
+//     external ~/Games drive) never contribute to the root pool's slices,
+//     though they still earn a row in the folder list.
+//   - On btrfs, reflinks, snapshots and compression can make the per-folder
+//     block totals exceed the mount's own used figure. The folder weights are
+//     normalized against used space first, and only then does the one-percent
+//     cutoff decide which folders keep a colour.
+func diskStoragePlan(folders []system.DiskFolder, root system.DiskMount) diskMeterPlan {
+	used, total := root.UsedBytes, root.TotalBytes
+	if used == 0 || total == 0 {
+		return diskMeterPlan{}
+	}
+	usable := make([]system.DiskFolder, 0, len(folders))
+	rawSum := uint64(0)
+	for _, folder := range folders {
+		if folder.Bytes == 0 {
+			continue
+		}
+		if root.HasFSID && folder.HasFSID && folder.FSID != root.FSID {
+			continue
+		}
+		usable = append(usable, folder)
+		rawSum = diskByteSum(rawSum, folder.Bytes)
+	}
+	factor := 1.0
+	if rawSum > used {
+		factor = float64(used) / float64(rawSum)
+	}
+	plan := diskMeterPlan{colors: make(map[string]color.RGBA)}
+	keptBytes := 0.0
+	for _, folder := range usable {
+		if len(plan.segments) >= len(theme.DiskSegmentColors) {
+			break
+		}
+		effective := float64(folder.Bytes) * factor
+		share := effective / float64(total) * 100
+		if share < diskSegmentMinShare {
+			continue
+		}
+		segmentColor := theme.DiskSegmentColors[len(plan.segments)]
+		plan.segments = append(plan.segments, menu.MeterSegment{
+			Percent: share,
+			Color:   segmentColor,
+		})
+		plan.colors[folder.Name] = segmentColor
+		keptBytes += effective
+	}
+	if keptBytes > float64(used) {
+		keptBytes = float64(used)
+	}
+	if other := float64(used) - keptBytes; other > 0 {
+		plan.segments = append(plan.segments, menu.MeterSegment{
+			Percent: other / float64(total) * 100,
+			Color:   theme.DiskOtherFill,
+		})
+	}
+	return plan
+}
+
+// diskByteSum adds two byte counts without wrapping, so a pathological folder
+// total pins at the maximum instead of looking small.
+func diskByteSum(total, add uint64) uint64 {
+	if add > ^uint64(0)-total {
+		return ^uint64(0)
+	}
+	return total + add
 }
 
 // diskMenuLoadingItems is the first-open state while the background probe is

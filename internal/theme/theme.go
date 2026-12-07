@@ -549,9 +549,13 @@ var (
 	// dead opaque slabs: the compositor's wallpaper blur stays visible through
 	// them in 0.85 translucent mode, and they still lift a step to #1e1e1e
 	// over the opaque card surface. The 1 px hairline frames them.
-	MenuPanelBackground     = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0b}
-	MenuDivider             = color.RGBA{R: 0x2a, G: 0x2a, B: 0x2a, A: 0xff}
-	MenuSelectedBackground  = color.RGBA{R: 0x2b, G: 0x2b, B: 0x2b, A: 0xff}
+	MenuPanelBackground    = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0b}
+	MenuDivider            = color.RGBA{R: 0x2a, G: 0x2a, B: 0x2a, A: 0xff}
+	MenuSelectedBackground = color.RGBA{R: 0x2b, G: 0x2b, B: 0x2b, A: 0xff}
+	// MenuMeterTrack is the recessed track behind a read-only meter. It stays
+	// the same dark graphite as a selected row so the fill, not the trough,
+	// carries the metric.
+	MenuMeterTrack          = MenuSelectedBackground
 	MenuForeground          = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
 	MenuSecondaryForeground = color.RGBA{R: 0x94, G: 0x94, B: 0x94, A: 0xff}
 	// MenuReadForeground is a read feed title: quieter than unread but still
@@ -567,13 +571,24 @@ var (
 	// stays softer so the 6 px track does not glare.
 	MenuMeterCriticalText = DangerForeground
 	MenuMeterCriticalFill = color.RGBA{R: 0xb2, G: 0x63, B: 0x63, A: 0xff}
-	// MenuMeterTrack is the unfilled column behind each per-core mini bar: a
-	// dark neutral step that keeps a 0 % core visible as an empty slot.
-	MenuMeterTrack = color.RGBA{R: 0x2a, G: 0x2a, B: 0x2a, A: 0xff}
 	// The warning zone keeps the number and fill in the warm muted amber,
 	// while the reset line stays quiet.
 	MenuMeterWarningText = WarningForeground
 	MenuMeterWarningFill = WarningForeground
+	// DiskSegmentColors are the four calm, desaturated folder tones on the
+	// disk card's segmented storage meter. They stay muted enough to sit on
+	// obsidian without reading as an alarm palette; the sage first tone matches
+	// ActiveGreen so the card still belongs to the shared theme.
+	DiskSegmentColors = [4]color.RGBA{
+		{R: 0x7d, G: 0xa6, B: 0x80, A: 0xff},
+		{R: 0x6f, G: 0x97, B: 0xb8, A: 0xff},
+		{R: 0xc4, G: 0xa2, B: 0x65, A: 0xff},
+		{R: 0x9e, G: 0x82, B: 0xb0, A: 0xff},
+	}
+	// DiskOtherFill is the neutral cool-gray segment for used space that the
+	// scanned home folders do not account for. It stays distinct from both the
+	// coloured folder segments and the dark free-space track.
+	DiskOtherFill = color.RGBA{R: 0x8a, G: 0x8f, B: 0x98, A: 0xff}
 	// MenuBoxFill is the AI account box's inner surface, the same translucent
 	// frosted-glass wash as the volume card's boxes; the default menu box stays
 	// transparent. MenuBoxHoverFill is its slightly brighter hovered wash, used
