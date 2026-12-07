@@ -26,12 +26,12 @@ const (
 // faces is optional so a test can build the card without loading a font; the
 // production caller passes it so the icon honours the distro fallback chain.
 func updateMenuItems(detail lastupdate.Detail, now time.Time, faces ...*render.FaceSet) (menu.Header, []menu.Item) {
-	if detail.Nix != nil {
-		return updateNixMenuItems(*detail.Nix, now)
-	}
 	var faceSet *render.FaceSet
 	if len(faces) > 0 {
 		faceSet = faces[0]
+	}
+	if detail.Nix != nil {
+		return updateNixMenuItems(*detail.Nix, now, faceSet)
 	}
 	return menu.Header{}, compactUpdateMenuItems(detail, faceSet)
 }
@@ -46,9 +46,9 @@ func updateMenuIcon(faces *render.FaceSet, distro lastupdate.Distro) rune {
 // updateNixMenuItems keeps the NixOS card: a frosted status box, a hairline and
 // one generation line. The old flake-input list is deliberately gone because
 // upstream input commit dates are misleading after `nix flake update`.
-func updateNixMenuItems(detail nixupdate.Detail, now time.Time) (menu.Header, []menu.Item) {
+func updateNixMenuItems(detail nixupdate.Detail, now time.Time, faces *render.FaceSet) (menu.Header, []menu.Item) {
 	items := []menu.Item{{Spacer: true, Height: 6}}
-	items = append(items, updateNixStatusRows(detail)...)
+	items = append(items, updateNixStatusRows(detail, faces)...)
 	if detail.GenerationCount > 0 {
 		items = append(items, menu.Item{Separator: true, Height: 9})
 		items = append(items, updateGenerationRow(detail))
@@ -60,7 +60,7 @@ func updateNixMenuItems(detail nixupdate.Detail, now time.Time) (menu.Header, []
 // updateNixStatusRows draws the hero box. The accent rail marks a current
 // system whose nixpkgs input is inside the OK window; a warning, a missing lock
 // or a pending rebuild keeps the plain frosted pane.
-func updateNixStatusRows(detail nixupdate.Detail) []menu.Item {
+func updateNixStatusRows(detail nixupdate.Detail, faces *render.FaceSet) []menu.Item {
 	status := detail.Status
 	accent := !status.Missing && status.Class() == nixupdate.ClassOK && !status.RebuildPending
 
@@ -76,7 +76,7 @@ func updateNixStatusRows(detail nixupdate.Detail) []menu.Item {
 		ID:        updateHeroReleaseID,
 		Label:     release,
 		Trailing:  generation,
-		Icon:      modules.DistroGlyph(lastupdate.Distro{ID: "nixos", Family: lastupdate.FamilyNixOS}),
+		Icon:      updateMenuIcon(faces, lastupdate.Distro{ID: "nixos", Family: lastupdate.FamilyNixOS}),
 		TightIcon: true,
 		Height:    24,
 		Static:    true,

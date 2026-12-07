@@ -18,11 +18,13 @@ func latestOpenSUSEUpgrade(path string) (time.Time, bool) {
 
 // parseZyppHistory understands the pipe-separated zypper history:
 //
-//	2026-12-05 10:20:30|command|zypper dup|pid 1234|
+//	2026-12-05 10:20:30|command|root@host|'/usr/bin/zypper' 'dup'
 //	2026-12-05 10:20:36|install|foo|1.2-3|x86_64|repo|checksum
 //
-// A transaction is a command line naming zypper and an upgrade subcommand,
-// followed by at least one install line.
+// libzypp writes the requester in column 2 and the command string in column 3,
+// so the zypper command must be read from fields[3]. A transaction is a
+// command line naming zypper and an upgrade subcommand, followed by at least
+// one install line.
 func parseZyppHistory(data []byte) (time.Time, bool) {
 	var best time.Time
 	found := false
@@ -42,7 +44,7 @@ func parseZyppHistory(data []byte) (time.Time, bool) {
 
 	scanLines(data, func(line string) {
 		fields := strings.Split(line, "|")
-		if len(fields) < 3 {
+		if len(fields) < 4 {
 			return
 		}
 		timestamp, ok := parseZyppDate(strings.TrimSpace(fields[0]))
@@ -52,7 +54,7 @@ func parseZyppHistory(data []byte) (time.Time, bool) {
 		switch strings.TrimSpace(fields[1]) {
 		case "command":
 			finish()
-			if zypperUpgradeCommand(fields[2]) {
+			if zypperUpgradeCommand(fields[3]) {
 				inTransaction = true
 			}
 		case "install":
@@ -86,10 +88,12 @@ func zypperUpgradeCommand(command string) bool {
 	upgrade := false
 	for _, token := range tokens {
 		switch token {
-		case "zypper":
-			hasZypper = true
 		case "dup", "up", "update", "dist-upgrade", "patch":
 			upgrade = true
+		default:
+			if token == "zypper" || strings.HasSuffix(token, "/zypper") {
+				hasZypper = true
+			}
 		}
 	}
 	return hasZypper && upgrade

@@ -21,7 +21,7 @@ func testPaths(t *testing.T) paths {
 		dnf5Log:     filepath.Join(dir, "dnf5.log"),
 		dnf5DB:      filepath.Join(dir, "libdnf5", "transaction_history.sqlite"),
 		zyppLog:     filepath.Join(dir, "zypp", "history"),
-		xbpsDir:     filepath.Join(dir, "xbps"),
+		xbpsLogDir:  filepath.Join(dir, "socklog", "xbps"),
 	}
 }
 
@@ -163,6 +163,41 @@ func TestDetectDistroRequiresLogsForUnknownDerivatives(t *testing.T) {
 	distro := detectDistro(p)
 	if distro.Family != FamilyArch || distro.DisplayName != "Mystery Arch" {
 		t.Fatalf("derivative with pacman.log = %+v, want an Arch family using NAME", distro)
+	}
+}
+
+func TestDetectUnknownDebianDerivativeKeepsNameAndDebianGlyph(t *testing.T) {
+	p := testPaths(t)
+	writeFile(t, p.osRelease, "ID=mystery\nID_LIKE=debian\nNAME=\"Mystery Debian\"\n")
+	writeFile(t, p.aptLog, "")
+
+	distro := detectDistro(p)
+	if distro.Family != FamilyApt || distro.ID != "mystery" || distro.DisplayName != "Mystery Debian" {
+		t.Fatalf("Debian derivative = %+v, want the real NAME and apt family", distro)
+	}
+	if first := firstIcon(distro); first != '\uf306' {
+		t.Fatalf("Debian derivative icon = %U, want the Debian glyph", first)
+	}
+}
+
+func TestDetectUnknownVoidDerivativeKeepsName(t *testing.T) {
+	p := testPaths(t)
+	writeFile(t, p.osRelease, "ID=mystery\nID_LIKE=void\nNAME=\"Mystery Void\"\n")
+
+	distro := detectDistro(p)
+	if distro.Family != FamilyVoid || distro.DisplayName != "Mystery Void" {
+		t.Fatalf("Void derivative = %+v, want the real NAME", distro)
+	}
+}
+
+func TestParseOSReleaseUnquotesEscapes(t *testing.T) {
+	info := parseOSRelease("ID=\"mystery\"\nNAME=\"A \\\"quoted\\\" \\$HOME \\\\ \\`tick\\`\"\n")
+	if info.ID != "mystery" {
+		t.Fatalf("ID = %q", info.ID)
+	}
+	want := "A \"quoted\" $HOME \\ `tick`"
+	if info.Name != want {
+		t.Fatalf("NAME = %q, want %q", info.Name, want)
 	}
 }
 

@@ -49,6 +49,9 @@ type Distro struct {
 	ID          string
 	Family      Family
 	DisplayName string
+	// Base carries the derivative's family hint (for example "debian" for an
+	// unknown apt derivative) so the glyph fallback matches its real ancestry.
+	Base string
 }
 
 // Icons returns the prioritised glyph fallback chain for the distribution:
@@ -62,10 +65,19 @@ func (d Distro) Icons() []rune {
 		// Kali logo never falls through to the Ubuntu mark, for example.
 		chain = append(chain, specific...)
 	} else {
-		chain = append(chain, familyIcons[d.Family]...)
+		chain = append(chain, d.familyGlyphs()...)
 	}
 	chain = append(chain, tuxGlyph, syncGlyph)
 	return uniqueRunes(chain)
+}
+
+// familyGlyphs prefers the derivative's real ancestry over the apt family's
+// default Ubuntu mark.
+func (d Distro) familyGlyphs() []rune {
+	if d.Family == FamilyApt && strings.EqualFold(d.Base, "debian") {
+		return []rune{'\uf306', '\uf31b'}
+	}
+	return familyIcons[d.Family]
 }
 
 func uniqueRunes(values []rune) []rune {
@@ -177,13 +189,13 @@ type paths struct {
 	flakeLock   string
 	nixProfiles string
 
-	pacmanLog string
-	aptLog    string
-	dnfRpmLog string
-	dnf5Log   string
-	dnf5DB    string
-	zyppLog   string
-	xbpsDir   string
+	pacmanLog  string
+	aptLog     string
+	dnfRpmLog  string
+	dnf5Log    string
+	dnf5DB     string
+	zyppLog    string
+	xbpsLogDir string
 }
 
 func defaultPaths() paths {
@@ -198,7 +210,7 @@ func defaultPaths() paths {
 		dnf5Log:     "/var/log/dnf5.log",
 		dnf5DB:      "/usr/lib/sysimage/libdnf5/transaction_history.sqlite",
 		zyppLog:     "/var/log/zypp/history",
-		xbpsDir:     "/var/db/xbps",
+		xbpsLogDir:  "/var/log/socklog/xbps",
 	}
 }
 
@@ -230,7 +242,7 @@ func parseOSRelease(data string) releaseInfo {
 			continue
 		}
 		key = strings.TrimSpace(key)
-		value = strings.Trim(strings.TrimSpace(value), `"'`)
+		value = unquoteOSRelease(value)
 		switch key {
 		case "ID":
 			info.ID = value
@@ -243,6 +255,42 @@ func parseOSRelease(data string) releaseInfo {
 		}
 	}
 	return info
+}
+
+// unquoteOSRelease applies the os-release quoting rules. Only four escapes are
+// defined by the spec; an unknown escape keeps its backslash rather than
+// silently swallowing the character.
+func unquoteOSRelease(value string) string {
+	value = strings.TrimSpace(value)
+	if len(value) < 2 {
+		return value
+	}
+	quote := value[0]
+	if (quote != '"' && quote != '\'') || value[len(value)-1] != quote {
+		return value
+	}
+	inner := value[1 : len(value)-1]
+	if quote == '\'' {
+		return inner
+	}
+	var builder strings.Builder
+	builder.Grow(len(inner))
+	for index := 0; index < len(inner); index++ {
+		char := inner[index]
+		if char != '\\' || index+1 >= len(inner) {
+			builder.WriteByte(char)
+			continue
+		}
+		next := inner[index+1]
+		switch next {
+		case '"', '\\', '$', '`':
+			builder.WriteByte(next)
+			index++
+		default:
+			builder.WriteByte(char)
+		}
+	}
+	return builder.String()
 }
 
 func fileExists(path string) bool {
@@ -274,46 +322,57 @@ func detectDistro(p paths) Distro {
 		}
 	}
 	if id == "nixos" || containsWord(like, "nixos") || fileExists(p.nixVersion) {
-		return classify("nixos", FamilyNixOS, info)
+		return classify(idOr(id, "nixos"), FamilyNixOS, "", info)
 	}
 	if archIDs[id] {
-		return classify(id, FamilyArch, info)
+		return classify(id, FamilyArch, "", info)
 	}
 	if aptIDs[id] {
-		return classify(id, FamilyApt, info)
+		return classify(id, FamilyApt, "", info)
 	}
 	if fedoraIDs[id] {
-		return classify(id, FamilyFedora, info)
+		return classify(id, FamilyFedora, "", info)
 	}
 	if id == "void" || containsWord(like, "void") {
-		return classify("void", FamilyVoid, info)
+		return classify(idOr(id, "void"), FamilyVoid, "", info)
 	}
 	if isOpenSUSEID(id) {
-		return classify(id, FamilyOpenSUSE, info)
+		return classify(id, FamilyOpenSUSE, "", info)
 	}
 
 	switch {
 	case containsWord(like, "arch"):
 		if fileExists(p.pacmanLog) {
-			return classify(id, FamilyArch, info)
+			return classify(idOr(id, "arch"), FamilyArch, "arch", info)
 		}
 	case containsWord(like, "ubuntu"), containsWord(like, "debian"):
 		if fileExists(p.aptLog) {
-			return classify(id, FamilyApt, info)
+			base := "debian"
+			if containsWord(like, "ubuntu") {
+				base = "ubuntu"
+			}
+			return classify(idOr(id, base), FamilyApt, base, info)
 		}
 	case containsWord(like, "fedora"), containsWord(like, "rhel"), containsWord(like, "centos"):
-		return classify(id, FamilyFedora, info)
+		return classify(idOr(id, "fedora"), FamilyFedora, "", info)
 	case containsWord(like, "suse"), containsWord(like, "opensuse"):
 		if fileExists(p.zyppLog) {
-			return classify(id, FamilyOpenSUSE, info)
+			return classify(idOr(id, "opensuse"), FamilyOpenSUSE, "", info)
 		}
 	}
 
 	return Distro{ID: info.ID, Family: FamilyUnknown, DisplayName: fallbackName(info)}
 }
 
-func classify(id string, family Family, info releaseInfo) Distro {
-	return Distro{ID: id, Family: family, DisplayName: displayName(id, info)}
+func classify(id string, family Family, base string, info releaseInfo) Distro {
+	return Distro{ID: id, Family: family, DisplayName: displayName(id, info), Base: base}
+}
+
+func idOr(id, fallback string) string {
+	if id == "" {
+		return fallback
+	}
+	return id
 }
 
 func displayName(id string, info releaseInfo) string {

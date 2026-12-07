@@ -1,6 +1,9 @@
 package lastupdate
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -80,16 +83,59 @@ func TestParsePacmanLegacyTimestamp(t *testing.T) {
 	}
 }
 
-func TestParsePacmanFallsBackToTheLastUpgradedLine(t *testing.T) {
+func TestParsePacmanRejectsAnUnfinishedTransaction(t *testing.T) {
 	log := `[2026-12-05T10:20:33+0530] [PACMAN] starting full system upgrade
 [2026-12-05T10:20:40+0530] [ALPM] upgraded foo (1.0-1 -> 1.1-1)
 `
-	timestamp, ok := parsePacmanLog([]byte(log))
-	if !ok {
-		t.Fatal("unfinished transaction with a real upgrade was not detected")
+	if timestamp, ok := parsePacmanLog([]byte(log)); ok {
+		t.Fatalf("unfinished transaction = %v/%v, want missing", timestamp, ok)
 	}
-	want := time.Date(2026, 12, 5, 10, 20, 40, 0, time.FixedZone("", 5*3600+30*60))
-	if !timestamp.Equal(want) {
-		t.Fatalf("fallback = %v, want the last upgraded line %v", timestamp, want)
+}
+
+func TestParsePacmanNoOpUpgradeDoesNotAdoptASingleInstall(t *testing.T) {
+	log := `[2026-12-05T10:20:30+0530] [PACMAN] Running 'pacman -Syu'
+[2026-12-05T10:20:33+0530] [PACMAN] starting full system upgrade
+[2026-12-05T10:20:42+0530] [ALPM] transaction completed
+[2026-12-05T10:21:00+0530] [PACMAN] Running 'pacman -S foo'
+[2026-12-05T10:21:01+0530] [ALPM] upgraded foo (1.0-1 -> 1.1-1)
+[2026-12-05T10:21:02+0530] [ALPM] transaction completed
+`
+	if timestamp, ok := parsePacmanLog([]byte(log)); ok {
+		t.Fatalf("single-package install = %v/%v, want missing", timestamp, ok)
+	}
+}
+
+func TestParsePacmanBackwardIgnoresALaterSingleInstall(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pacman.log")
+	if err := os.WriteFile(path, []byte(archFullUpgrade+archSingleInstall), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := latestArchUpgrade(path)
+	if !ok {
+		t.Fatal("older full upgrade was not found behind a later single install")
+	}
+	want := time.Date(2026, 12, 5, 10, 20, 42, 0, time.FixedZone("", 5*3600+30*60))
+	if !got.Equal(want) {
+		t.Fatalf("backward scan = %v, want %v", got, want)
+	}
+}
+
+func TestParsePacmanBackwardScansAcrossChunks(t *testing.T) {
+	var log strings.Builder
+	for index := 0; index < 2000; index++ {
+		log.WriteString("[2026-12-04T09:00:00+0530] [PACMAN] synchronizing package lists\n")
+	}
+	log.WriteString(archFullUpgrade)
+	path := filepath.Join(t.TempDir(), "pacman.log")
+	if err := os.WriteFile(path, []byte(log.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := parsePacmanBackward(path, 128, 1<<20)
+	if !ok {
+		t.Fatal("chunked backward scan missed the full upgrade")
+	}
+	want := time.Date(2026, 12, 5, 10, 20, 42, 0, time.FixedZone("", 5*3600+30*60))
+	if !got.Equal(want) {
+		t.Fatalf("chunked backward = %v, want %v", got, want)
 	}
 }

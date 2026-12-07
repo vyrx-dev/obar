@@ -16,9 +16,7 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -79,12 +77,6 @@ type Detail struct {
 // dnfHistoryRunner runs `dnf history list` with a hard timeout. It is a field
 // on the scanner so tests never touch the host's dnf.
 type dnfHistoryRunner func(context.Context) ([]byte, error)
-
-func runDNFHistory(ctx context.Context) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	return exec.CommandContext(ctx, "dnf", "history", "list").Output()
-}
 
 // scanner reads one distribution's authoritative upgrade timestamp.
 type scanner struct {
@@ -195,10 +187,13 @@ func (c *Client) Snapshot() Status {
 func (c *Client) Detail(now time.Time) Detail {
 	if c.nix != nil {
 		nixDetail := c.nix.Detail(now)
-		return Detail{
-			Status: nixStatusWithTime(nixDetail.Status, c.distro, nixDetail.LastUpdate),
-			Nix:    &nixDetail,
+		status := rejectFuture(nixStatusWithTime(nixDetail.Status, c.distro, nixDetail.LastUpdate), now)
+		if status.Missing && !nixDetail.Status.Missing {
+			nixDetail.Status.Missing = true
+			nixDetail.Status.Days = 0
+			nixDetail.LastUpdate = time.Time{}
 		}
+		return Detail{Status: status, Nix: &nixDetail}
 	}
 	status := c.Snapshot()
 	if !status.Missing {
@@ -208,7 +203,23 @@ func (c *Client) Detail(now time.Time) Detail {
 			status.Days = clampDays(daysSince(now, status.LastUpdate))
 		}
 	}
-	return Detail{Status: status}
+	return Detail{Status: rejectFuture(status, now)}
+}
+
+// futureTolerance allows for a log written by a machine whose clock is a few
+// minutes ahead, but not for a timestamp that would fabricate a fresh update.
+const futureTolerance = 5 * time.Minute
+
+func rejectFuture(status Status, now time.Time) Status {
+	if status.Missing || status.LastUpdate.IsZero() {
+		return status
+	}
+	if status.LastUpdate.After(now.Add(futureTolerance)) {
+		status.Missing = true
+		status.Days = 0
+		status.LastUpdate = time.Time{}
+	}
+	return status
 }
 
 // Close stops the watcher or the delegated NixOS client and waits for exit.
@@ -244,7 +255,7 @@ func nixStatusWithTime(status nixupdate.Status, distro Distro, lastUpdate time.T
 
 func (c *Client) readStatus(now time.Time) Status {
 	lastUpdate, ok := c.scanner.lastUpgrade(c.distro)
-	if !ok || lastUpdate.IsZero() {
+	if !ok || lastUpdate.IsZero() || lastUpdate.After(now.Add(futureTolerance)) {
 		return Status{Missing: true, Distro: c.distro}
 	}
 	return Status{
@@ -263,7 +274,7 @@ func (s scanner) lastUpgrade(distro Distro) (time.Time, bool) {
 	case FamilyFedora:
 		return latestFedoraUpgrade(s.paths, s.runDNFHistory)
 	case FamilyVoid:
-		return latestVoidUpgrade(s.paths.xbpsDir)
+		return latestVoidUpgrade(s.paths.xbpsLogDir)
 	case FamilyOpenSUSE:
 		return latestOpenSUSEUpgrade(s.paths.zyppLog)
 	default:
@@ -285,17 +296,17 @@ func watchTargetsFor(p paths, distro Distro) []watchTarget {
 	case FamilyFedora:
 		return []watchTarget{
 			{dir: filepath.Dir(p.dnfRpmLog), match: func(candidate string) bool {
-				return candidate == "dnf.rpm.log" || candidate == "dnf5.log"
+				return candidate == "dnf.rpm.log"
 			}},
 			{dir: filepath.Dir(p.dnf5DB), match: func(candidate string) bool {
-				return candidate == "transaction_history.sqlite" || candidate == "history.sqlite"
+				return candidate == "transaction_history.sqlite" ||
+					candidate == "transaction_history.sqlite-wal" ||
+					candidate == "transaction_history.sqlite-journal" ||
+					candidate == "history.sqlite"
 			}},
 		}
 	case FamilyVoid:
-		return []watchTarget{{dir: p.xbpsDir, match: func(candidate string) bool {
-			return strings.HasPrefix(candidate, "pkgdb-") &&
-				strings.HasSuffix(candidate, ".plist") && !strings.Contains(candidate, "-repodata")
-		}}}
+		return []watchTarget{{dir: p.xbpsLogDir, match: voidLogName}}
 	case FamilyOpenSUSE:
 		return []watchTarget{{dir: filepath.Dir(p.zyppLog), match: func(candidate string) bool {
 			return candidate == "history"
@@ -394,6 +405,11 @@ func (c *Client) dropWatch(index int) {
 	delete(c.watched, index)
 	for descriptor, current := range c.watchers {
 		if current == index {
+			if c.inotifyFd >= 0 {
+				// The kernel may already have removed it after IN_IGNORED;
+				// the error is harmless.
+				_, _ = unix.InotifyRmWatch(c.inotifyFd, uint32(descriptor))
+			}
 			delete(c.watchers, descriptor)
 		}
 	}
@@ -445,8 +461,16 @@ func (c *Client) run() {
 			return
 		}
 		if n == 0 {
-			c.refresh()
-			next, attempts = c.rearmWatches(attempts)
+			if c.watchesArmed() {
+				// Idle rollover: only the day count can change. No file reads,
+				// no dnf spawn, and no watch churn.
+				c.ageCached(time.Now())
+				next = time.Now().Add(refreshInterval)
+				attempts = 0
+			} else {
+				c.refresh()
+				next, attempts = c.rearmWatches(attempts)
+			}
 			continue
 		}
 		if polled[0].Revents&unix.POLLIN != 0 {
@@ -599,7 +623,23 @@ func trimNul(name []byte) []byte {
 
 // refresh re-reads the family log and signals only a visible change.
 func (c *Client) refresh() {
-	status := c.readStatus(time.Now())
+	c.publish(c.readStatus(time.Now()))
+}
+
+// ageCached advances the day count from the cached timestamp without touching
+// disk. The 30 minute safety tick uses it while every watch is armed.
+func (c *Client) ageCached(now time.Time) {
+	c.mu.Lock()
+	status := c.status
+	c.mu.Unlock()
+	if !status.Missing && !status.LastUpdate.IsZero() {
+		status.Days = clampDays(daysSince(now, status.LastUpdate))
+		status = rejectFuture(status, now)
+	}
+	c.publish(status)
+}
+
+func (c *Client) publish(status Status) {
 	c.mu.Lock()
 	changed := !sameStatus(status, c.status)
 	c.status = status

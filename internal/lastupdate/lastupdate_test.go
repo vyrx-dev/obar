@@ -28,6 +28,28 @@ func TestClass(t *testing.T) {
 	}
 }
 
+func TestReadStatusRejectsFutureTimestamps(t *testing.T) {
+	p := testPaths(t)
+	writeFile(t, p.pacmanLog, archTransaction(time.Now().Add(time.Hour)))
+	client := &Client{distro: Distro{ID: "arch", Family: FamilyArch}, scanner: scanner{paths: p}}
+	status := client.readStatus(time.Now())
+	if !status.Missing || !status.LastUpdate.IsZero() {
+		t.Fatalf("future log = %+v, want Missing with no timestamp", status)
+	}
+}
+
+func TestDetailRejectsFutureCachedTimestamp(t *testing.T) {
+	client := &Client{status: Status{
+		Days:       0,
+		LastUpdate: time.Now().Add(time.Hour),
+		Distro:     Distro{ID: "arch", Family: FamilyArch},
+	}}
+	detail := client.Detail(time.Now())
+	if !detail.Status.Missing || !detail.Status.LastUpdate.IsZero() {
+		t.Fatalf("future cached status = %+v, want Missing", detail.Status)
+	}
+}
+
 func TestMissingStatusIsCriticalAndHasNoGuessedDate(t *testing.T) {
 	status := Status{Missing: true, Distro: Distro{ID: "arch", Family: FamilyArch, DisplayName: "Arch Linux"}}
 	if status.Class() != ClassCritical {
@@ -35,6 +57,38 @@ func TestMissingStatusIsCriticalAndHasNoGuessedDate(t *testing.T) {
 	}
 	if !status.LastUpdate.IsZero() {
 		t.Fatalf("missing last update = %v, want zero", status.LastUpdate)
+	}
+}
+
+func TestFedoraWatchesNeverTriggerOnDNF5Log(t *testing.T) {
+	targets := watchTargetsFor(defaultPaths(), Distro{ID: "fedora", Family: FamilyFedora})
+	sawRPM, sawSQLite := false, false
+	for _, target := range targets {
+		if target.match("dnf5.log") {
+			t.Fatal("dnf5.log watch would self-trigger a history command")
+		}
+		sawRPM = sawRPM || target.match("dnf.rpm.log")
+		sawSQLite = sawSQLite || target.match("transaction_history.sqlite") ||
+			target.match("transaction_history.sqlite-wal") ||
+			target.match("transaction_history.sqlite-journal")
+	}
+	if !sawRPM || !sawSQLite {
+		t.Fatalf("Fedora watches = %+v, want rpm log and sqlite", targets)
+	}
+}
+
+func TestVoidWatchesCurrentAndRotatedSocklog(t *testing.T) {
+	targets := watchTargetsFor(defaultPaths(), Distro{ID: "void", Family: FamilyVoid})
+	if len(targets) != 1 {
+		t.Fatalf("Void watches = %+v, want one directory", targets)
+	}
+	for _, name := range []string{"current", "@4000000000000000.s", "@4000000000000000.u"} {
+		if !targets[0].match(name) {
+			t.Fatalf("Void watch ignored %q", name)
+		}
+	}
+	if targets[0].match("pkgdb-0.38.plist") {
+		t.Fatal("Void watch still follows the pkgdb install-date file")
 	}
 }
 

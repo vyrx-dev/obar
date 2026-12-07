@@ -6,11 +6,11 @@ import (
 )
 
 func TestParseZyppHistoryUpgrade(t *testing.T) {
-	log := `2026-12-05 10:19:00|command|zypper ref|pid 1234|
-2026-12-05 10:20:00|command|zypper dup|pid 1234|
+	log := `2026-12-05 10:19:00|command|root@host|'/usr/bin/zypper' 'ref'
+2026-12-05 10:20:00|command|root@host|'/usr/bin/zypper' 'dup'
 2026-12-05 10:20:10|install|foo|1.0-1|x86_64|repo|checksum
 2026-12-05 10:20:20|install|bar|2.0-1|x86_64|repo|checksum
-2026-12-05 10:21:00|command|zypper ref|pid 1234|
+2026-12-05 10:21:00|command|root@host|'/usr/bin/zypper' 'ref'
 `
 	got, ok := parseZyppHistory([]byte(log))
 	if !ok {
@@ -24,16 +24,16 @@ func TestParseZyppHistoryUpgrade(t *testing.T) {
 
 func TestParseZyppHistoryIgnoresRefreshAndPlainInstall(t *testing.T) {
 	cases := []string{
-		`2026-12-05 10:20:00|command|zypper ref|pid 1|
+		`2026-12-05 10:20:00|command|root@host|'/usr/bin/zypper' 'ref'
 2026-12-05 10:20:10|install|foo|1.0-1|x86_64|repo|checksum
 `,
-		`2026-12-05 10:20:00|command|zypper refresh|pid 1|
+		`2026-12-05 10:20:00|command|root@host|'/usr/bin/zypper' 'refresh'
 2026-12-05 10:20:10|install|foo|1.0-1|x86_64|repo|checksum
 `,
-		`2026-12-05 10:20:00|command|zypper install foo|pid 1|
+		`2026-12-05 10:20:00|command|root@host|'/usr/bin/zypper' 'install' 'foo'
 2026-12-05 10:20:10|install|foo|1.0-1|x86_64|repo|checksum
 `,
-		`2026-12-05 10:20:00|command|zypper dup|pid 1|
+		`2026-12-05 10:20:00|command|root@host|'/usr/bin/zypper' 'dup'
 `,
 	}
 	for index, log := range cases {
@@ -52,7 +52,7 @@ func TestParseZyppHistoryUpgradeCommands(t *testing.T) {
 		"sudo zypper dup",
 	}
 	for _, command := range commands {
-		log := "2026-12-05 10:20:00|command|" + command + "|pid 1|\n" +
+		log := "2026-12-05 10:20:00|command|root@host|'/usr/bin/zypper' " + command + "\n" +
 			"2026-12-05 10:20:10|install|foo|1.0-1|x86_64|repo|checksum\n"
 		if _, ok := parseZyppHistory([]byte(log)); !ok {
 			t.Errorf("%q was not treated as an upgrade", command)
@@ -61,9 +61,9 @@ func TestParseZyppHistoryUpgradeCommands(t *testing.T) {
 }
 
 func TestParseZyppHistoryTakesTheNewestTransaction(t *testing.T) {
-	log := `2026-12-05 10:20:00|command|zypper dup|pid 1|
+	log := `2026-12-05 10:20:00|command|root@host|'/usr/bin/zypper' 'dup'
 2026-12-05 10:20:10|install|foo|1.0-1|x86_64|repo|checksum
-2026-12-06 09:00:00|command|zypper update|pid 2|
+2026-12-06 09:00:00|command|root@host|'/usr/bin/zypper' 'update'
 2026-12-06 09:00:10|install|bar|2.0-1|x86_64|repo|checksum
 `
 	got, ok := parseZyppHistory([]byte(log))

@@ -45,6 +45,7 @@ func TestParseAPTHistory(t *testing.T) {
 			ok:   true,
 		},
 		{"empty upgrade field", "Start-Date: 2026-12-05  10:20:00\nCommandline: apt upgrade\nUpgrade:\nEnd-Date: 2026-12-05  10:20:30\n\n", time.Time{}, false},
+		{"failed upgrade", "Start-Date: 2026-12-05  10:20:00\nCommandline: apt upgrade\nUpgrade: foo:amd64 (1.0, 1.1)\nError: Sub-process /usr/bin/dpkg returned an error code (1)\nEnd-Date: 2026-12-05  10:20:30\n\n", time.Time{}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -101,6 +102,42 @@ func TestLatestAPTUpgradeUsesRotatedGzipFallback(t *testing.T) {
 	want := time.Date(2026, 12, 5, 10, 20, 30, 0, time.Local)
 	if !got.Equal(want) {
 		t.Fatalf("fallback = %v, want %v", got, want)
+	}
+}
+
+func TestLatestAPTUpgradeStreamsPastTheOldFourMiBCap(t *testing.T) {
+	dir := t.TempDir()
+	current := filepath.Join(dir, "history.log")
+	if err := os.WriteFile(current, []byte(aptUpdateOnly), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	compressed, err := os.Create(current + ".1.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := gzip.NewWriter(compressed)
+	line := "Start-Date: 2026-12-01  10:00:00\nCommandline: apt update\nEnd-Date: 2026-12-01  10:00:01\n\n"
+	for written := 0; written < 5<<20; written += len(line) {
+		if _, err := writer.Write([]byte(line)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := writer.Write([]byte(aptUpgrade)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := compressed.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	got, ok := latestAPTUpgrade(current)
+	if !ok {
+		t.Fatal("upgrade beyond the old 4 MiB cap was not detected")
+	}
+	if want := time.Date(2026, 12, 5, 10, 20, 30, 0, time.Local); !got.Equal(want) {
+		t.Fatalf("streamed gzip = %v, want %v", got, want)
 	}
 }
 
