@@ -1149,6 +1149,7 @@ func main() {
 	trayMenus := make(map[*bar.Bar]*menu.Menu)
 	volumeMenus := make(map[*bar.Bar]*menu.Menu)
 	mediaMenus := make(map[*bar.Bar]*menu.Menu)
+	cpuMenus := make(map[*bar.Bar]*menu.Menu)
 	calendarMenus := make(map[*bar.Bar]*menu.Menu)
 	aiMenus := make(map[*bar.Bar]*menu.Menu)
 	nixMenus := make(map[*bar.Bar]*menu.Menu)
@@ -1399,7 +1400,7 @@ func main() {
 			list = append(list, b)
 		}
 		menus := opacityMenuList(batteryMenus, wifiMenus, bluetoothMenus, trayMenus,
-			volumeMenus, mediaMenus, calendarMenus, aiMenus, nixMenus, githubMenus,
+			volumeMenus, mediaMenus, cpuMenus, calendarMenus, aiMenus, nixMenus, githubMenus,
 			notifyHistoryMenus, layoutMenus, wallpaperMenus)
 		toggleSurfaceOpacity(list, menus, osdGroup)
 		notifyGroup.Repaint()
@@ -1468,6 +1469,31 @@ func main() {
 	var mediaSettingFailureOnce sync.Once
 	artLoader := artwork.NewLoader()
 	mediaActionResults := make(chan error, 4)
+
+	var cpuMenu *menu.Menu
+	var cpuMenuBar *bar.Bar
+	// cpuSample is the last successful process-table sample the open card
+	// compares against. cpuRefreshInFlight keeps at most one worker reading
+	// /proc, loadavg or hwmon at a time; cpuSampleEpoch invalidates a result
+	// from an earlier open. Every field is touched only on the main goroutine.
+	var cpuSample system.ProcCPUSample
+	var cpuSampleValid bool
+	var cpuSampling bool
+	var cpuRefreshInFlight bool
+	var cpuSampleEpoch uint64
+	type cpuSampleResult struct {
+		epoch       uint64
+		load        [3]float64
+		loadOK      bool
+		tempC       int
+		tempOK      bool
+		procs       []system.ProcCPU
+		lastSample  system.ProcCPUSample
+		sampleValid bool
+		err         error
+	}
+	cpuSamples := make(chan cpuSampleResult, 1)
+	var cpuSampleFailureOnce sync.Once
 
 	var calendarMenu *menu.Menu
 	var calendarMenuBar *bar.Bar
@@ -1602,6 +1628,23 @@ func main() {
 		mediaArt, mediaArtURL = nil, ""
 		mediaCurrentPage, mediaPendingMain = mediaMainPage, false
 		artLoader.Release()
+		if m != nil {
+			m.Close()
+		}
+	}
+	// resetCPUSample invalidates a warmup sample in flight and drops the
+	// baseline, so a closed card leaves no process-table state behind.
+	resetCPUSample := func() {
+		cpuSampleEpoch++
+		cpuSample = system.ProcCPUSample{}
+		cpuSampleValid = false
+		cpuSampling = false
+		cpuRefreshInFlight = false
+	}
+	closeCPUMenu := func() {
+		m := cpuMenu
+		cpuMenu, cpuMenuBar = nil, nil
+		resetCPUSample()
 		if m != nil {
 			m.Close()
 		}
@@ -1901,6 +1944,7 @@ func main() {
 		closeTrayMenu()
 		closeVolumeMenu()
 		closeMediaMenu()
+		closeCPUMenu()
 		closeCalendarMenu()
 		closeAIMenu()
 		closeNixMenu()
@@ -2526,6 +2570,112 @@ func main() {
 		closeMenus()
 		_ = openMediaMenu(b)
 	}
+	// startCPUInitialRefresh reads the baseline and, after the one-shot warmup,
+	// the second process sample entirely off the main loop. The card is already
+	// on screen showing "sampling...", so a large process table never delays a
+	// pointer, IPC or Wayland event.
+	startCPUInitialRefresh := func() {
+		cpuRefreshInFlight = true
+		epoch := cpuSampleEpoch
+		go func() {
+			baseline, firstErr := system.SampleProcCPU()
+			load, loadOK := system.ReadLoadAvg()
+			tempC, tempOK := system.ReadCPUTemp()
+			result := cpuSampleResult{
+				epoch:  epoch,
+				load:   load,
+				loadOK: loadOK,
+				tempC:  tempC,
+				tempOK: tempOK,
+				err:    firstErr,
+			}
+			if firstErr == nil {
+				time.Sleep(cpuSampleDelay)
+				second, secondErr := system.SampleProcCPU()
+				result.err = secondErr
+				if secondErr == nil {
+					result.procs = system.TopCPUProcesses(baseline, second, 3)
+					result.lastSample = second
+					result.sampleValid = true
+				}
+			}
+			cpuSamples <- result
+		}()
+	}
+	// startCPUTickRefresh takes one fresh sample against the last successful
+	// baseline, then reads load and temperature. The main loop only starts it
+	// and never blocks on /proc or hwmon.
+	startCPUTickRefresh := func(prev system.ProcCPUSample, prevValid bool) {
+		cpuRefreshInFlight = true
+		epoch := cpuSampleEpoch
+		go func() {
+			next, sampleErr := system.SampleProcCPU()
+			load, loadOK := system.ReadLoadAvg()
+			tempC, tempOK := system.ReadCPUTemp()
+			result := cpuSampleResult{
+				epoch:  epoch,
+				load:   load,
+				loadOK: loadOK,
+				tempC:  tempC,
+				tempOK: tempOK,
+				err:    sampleErr,
+			}
+			if sampleErr == nil {
+				if prevValid {
+					result.procs = system.TopCPUProcesses(prev, next, 3)
+				}
+				result.lastSample = next
+				result.sampleValid = true
+			}
+			cpuSamples <- result
+		}()
+	}
+	// openCPUMenu opens immediately from the cached aggregate snapshot and
+	// leaves every detail read to the background worker.
+	openCPUMenu := func(b *bar.Bar) error {
+		if bars[b.Output()] != b {
+			return errors.New("no bar for output")
+		}
+		closeMenus()
+		menuEpoch.Add(1)
+		m := cpuMenus[b]
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, nil,
+				func() {
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.CPUMenuWidth)
+			m.SetMaxHeight(theme.CPUMenuMaxHeight)
+			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxFill(theme.MenuBoxFill)
+			cpuMenus[b] = m
+		}
+		cpuSample = system.ProcCPUSample{}
+		cpuSampleValid = false
+		cpuSampling = true
+		cpuRefreshInFlight = false
+		items := cpuMenuItems(systemClient.Snapshot(), [3]float64{}, false, 0, false, nil, true)
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleCPU))
+		if err := m.Open(menu.Header{}, items); err != nil {
+			log.Printf("obar: cpu menu: %v", err)
+			m.Close()
+			resetCPUSample()
+			return err
+		}
+		cpuMenu, cpuMenuBar = m, b
+		startCPUInitialRefresh()
+		return nil
+	}
+	handleCPUClick := func(b *bar.Bar) {
+		if cpuMenu != nil && cpuMenuBar == b && cpuMenu.IsOpen() {
+			closeCPUMenu()
+			return
+		}
+		_ = openCPUMenu(b)
+	}
 	openCalendarMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
 			return
@@ -3134,6 +3284,14 @@ func main() {
 		}
 		destroy(mediaCard)
 
+		cpuCard := cpuMenus[b]
+		delete(cpuMenus, b)
+		if cpuMenu == cpuCard {
+			cpuMenu, cpuMenuBar = nil, nil
+			resetCPUSample()
+		}
+		destroy(cpuCard)
+
 		calendarCard := calendarMenus[b]
 		delete(calendarMenus, b)
 		if calendarMenu == calendarCard {
@@ -3672,6 +3830,8 @@ func main() {
 			openBluetoothMenu(b)
 		case cardVolume:
 			openVolumeMenu(b)
+		case cardCPU:
+			return openCPUMenu(b)
 		case cardMedia:
 			return openMediaMenu(b)
 		case cardNotifications:
@@ -3883,6 +4043,16 @@ func main() {
 			if mediaMenu != nil {
 				requestMediaPosition()
 			}
+			// The CPU card's only per-tick work is starting one background
+			// sample. It is skipped while the previous read is still in flight,
+			// and a closed card starts nothing.
+			if cpuMenu != nil && cpuMenu.IsOpen() {
+				if !cpuRefreshInFlight {
+					startCPUTickRefresh(cpuSample, cpuSampleValid)
+				}
+			} else if cpuMenu != nil {
+				closeCPUMenu()
+			}
 		case <-networkClient.Updates():
 			invalidateAll()
 		case <-bluetoothClient.Updates():
@@ -4056,6 +4226,9 @@ func main() {
 			}
 			if mediaMenu != nil && !mediaMenu.IsOpen() {
 				closeMediaMenu()
+			}
+			if cpuMenu != nil && !cpuMenu.IsOpen() {
+				closeCPUMenu()
 			}
 			if bluetoothMenu != nil && !bluetoothMenu.IsOpen() {
 				closeBluetoothMenu()
@@ -4463,6 +4636,36 @@ func main() {
 				refreshMediaMenu()
 				requestMediaPosition()
 			}
+		case result := <-cpuSamples:
+			// A result from an earlier open is stale: its epoch no longer
+			// matches, so it never touches the current card or in-flight flag.
+			if result.epoch != cpuSampleEpoch {
+				continue
+			}
+			cpuRefreshInFlight = false
+			if cpuMenu == nil || !cpuMenu.IsOpen() {
+				continue
+			}
+			if result.err != nil {
+				cpuSampleFailureOnce.Do(func() {
+					log.Printf("obar: cpu menu: %v", result.err)
+				})
+				// The first read failed: stop the sampling line so the card
+				// says "idle" instead of waiting forever. A later tick retries.
+				if cpuSampling {
+					cpuSampling = false
+					cpuMenu.SetItems(menu.Header{}, cpuMenuItems(systemClient.Snapshot(),
+						result.load, result.loadOK, result.tempC, result.tempOK, nil, false))
+				}
+				continue
+			}
+			cpuSampling = false
+			if result.sampleValid {
+				cpuSample = result.lastSample
+				cpuSampleValid = true
+			}
+			cpuMenu.SetItems(menu.Header{}, cpuMenuItems(systemClient.Snapshot(),
+				result.load, result.loadOK, result.tempC, result.tempOK, result.procs, false))
 		case event := <-pointerEvents:
 			switch event.kind {
 			case pointerPress:
@@ -4551,6 +4754,12 @@ func main() {
 					if event.button == wl.BtnLeft {
 						handleWiFiClick(event.bar)
 					}
+				case targetCPU:
+					// Middle-click on the CPU module still toggles its icon/text
+					// mode in textToggleTarget before this switch runs.
+					if event.button == wl.BtnLeft {
+						handleCPUClick(event.bar)
+					}
 				case targetAI:
 					if event.button == wl.BtnLeft {
 						handleAIClick(event.bar)
@@ -4629,7 +4838,8 @@ func main() {
 							layoutMenu != nil && layoutMenu.IsOpen(),
 							wallpaperMenu != nil && wallpaperMenu.IsOpen(),
 							githubMenu != nil && githubMenu.IsOpen(),
-							notifyHistoryMenu != nil && notifyHistoryMenu.IsOpen())
+							notifyHistoryMenu != nil && notifyHistoryMenu.IsOpen(),
+							cpuMenu != nil && cpuMenu.IsOpen())
 						closeMenus()
 						if !menuWasOpen && event.bar.DragAllowed(event.x, event.y) {
 							drag.Press(event.bar, event.x, event.y, event.pressID)

@@ -100,7 +100,7 @@ func TestMenuCatalogueIsSortedAndAliasesResolve(t *testing.T) {
 	if !sort.StringsAreSorted(names) {
 		t.Fatalf("menu names are not sorted: %v", names)
 	}
-	want := []string{"ai", "battery", "bluetooth", "calendar", "github", "layout", "media", "nix", "notifications", "volume", "wallpaper", "wifi"}
+	want := []string{"ai", "battery", "bluetooth", "calendar", "cpu", "github", "layout", "media", "nix", "notifications", "volume", "wallpaper", "wifi"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("menu names = %v, want %v", names, want)
 	}
@@ -123,8 +123,8 @@ func TestMenuCatalogueIsSortedAndAliasesResolve(t *testing.T) {
 	if _, ok := canonicalMenuName("tray"); ok {
 		t.Error("tray resolved as a card")
 	}
-	if _, ok := canonicalMenuName("cpu"); ok {
-		t.Error("cpu resolved as a card")
+	if action, ok := cardActionForName("cpu"); !ok || action != cardCPU {
+		t.Errorf("cpu action = %d/%v, want cardCPU", action, ok)
 	}
 }
 

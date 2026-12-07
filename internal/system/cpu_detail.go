@@ -1,0 +1,323 @@
+package system
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"math"
+	"math/bits"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+const (
+	loadAvgPath = "/proc/loadavg"
+	hwmonRoot   = "/sys/class/hwmon"
+)
+
+// cpuTempNames is the sensor priority order for the CPU package temperature.
+// The first name that exists with a readable temp1_input wins; acpitz is the
+// last resort because many machines expose it without a real package sensor.
+var cpuTempNames = []string{"k10temp", "coretemp", "zenpower", "cpu_thermal", "acpitz"}
+
+// cpuTempCache keeps the discovered hwmon temp1_input path. A successful open
+// refresh is then one tiny read; a failed read clears the path so the next
+// call rescans the sensors.
+var cpuTempCache struct {
+	mu   sync.Mutex
+	root string
+	path string
+}
+
+// ProcCPU is one row of the CPU card's process list. Percent is the process
+// share of the whole machine over the sample interval, so it uses the same
+// scale as the bar's aggregate CPU percentage.
+type ProcCPU struct {
+	Name    string
+	Percent int
+}
+
+// ProcCPUSample is one on-demand snapshot of the aggregate CPU counters and
+// every process's cumulative CPU time. Keeping the two reads together lets a
+// later sample produce a per-process delta against the same interval.
+type ProcCPUSample struct {
+	Total uint64
+	procs map[int]procCPU
+}
+
+type procCPU struct {
+	name      string
+	jiffies   uint64
+	startTime uint64
+}
+
+// ReadLoadAvg reads the 1, 5 and 15 minute load averages from /proc/loadavg.
+func ReadLoadAvg() ([3]float64, bool) {
+	return readLoadAvg(loadAvgPath)
+}
+
+func readLoadAvg(path string) ([3]float64, bool) {
+	file, err := os.Open(path)
+	if err != nil {
+		return [3]float64{}, false
+	}
+	defer file.Close()
+	return parseLoadAvg(file)
+}
+
+func parseLoadAvg(r io.Reader) ([3]float64, bool) {
+	scanner := bufio.NewScanner(r)
+	if !scanner.Scan() {
+		return [3]float64{}, false
+	}
+	fields := strings.Fields(scanner.Text())
+	if len(fields) < 3 {
+		return [3]float64{}, false
+	}
+	var load [3]float64
+	for i := range load {
+		value, err := strconv.ParseFloat(fields[i], 64)
+		if err != nil {
+			return [3]float64{}, false
+		}
+		load[i] = value
+	}
+	return load, true
+}
+
+// ReadCPUTemp reads the CPU package temperature in whole degrees Celsius. It
+// checks k10temp, coretemp, zenpower, cpu_thermal and acpitz in that order and
+// caches the discovered hwmon path behind a mutex.
+func ReadCPUTemp() (int, bool) {
+	return readCPUTemp(hwmonRoot)
+}
+
+func readCPUTemp(root string) (int, bool) {
+	cpuTempCache.mu.Lock()
+	defer cpuTempCache.mu.Unlock()
+
+	if cpuTempCache.root == root && cpuTempCache.path != "" {
+		if celsius, ok := readMillidegrees(cpuTempCache.path); ok {
+			return celsius, true
+		}
+		cpuTempCache.path = ""
+	}
+
+	path, celsius, ok := discoverCPUTemp(root)
+	if !ok {
+		return 0, false
+	}
+	cpuTempCache.root, cpuTempCache.path = root, path
+	return celsius, true
+}
+
+// discoverCPUTemp scans hwmon directories and returns the highest-priority
+// sensor whose temp1_input parses. Directory order is filesystem order, so a
+// priority rank rather than the first match decides the winner.
+func discoverCPUTemp(root string) (string, int, bool) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "", 0, false
+	}
+	type candidate struct {
+		path     string
+		priority int
+	}
+	candidates := make([]candidate, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		dir := filepath.Join(root, entry.Name())
+		data, err := os.ReadFile(filepath.Join(dir, "name"))
+		if err != nil {
+			continue
+		}
+		priority, ok := cpuTempPriority(strings.TrimSpace(string(data)))
+		if !ok {
+			continue
+		}
+		candidates = append(candidates, candidate{
+			path:     filepath.Join(dir, "temp1_input"),
+			priority: priority,
+		})
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return candidates[i].priority < candidates[j].priority
+	})
+	for _, candidate := range candidates {
+		if celsius, ok := readMillidegrees(candidate.path); ok {
+			return candidate.path, celsius, true
+		}
+	}
+	return "", 0, false
+}
+
+func cpuTempPriority(name string) (int, bool) {
+	for i, candidate := range cpuTempNames {
+		if name == candidate {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func readMillidegrees(path string) (int, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, false
+	}
+	milli, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return int(math.Round(float64(milli) / 1000)), true
+}
+
+// SampleProcCPU reads /proc/stat and every /proc/<pid>/stat in one pass. It runs
+// only when the CPU card is open: no background loop calls it.
+func SampleProcCPU() (ProcCPUSample, error) {
+	return sampleProcCPU(procRootPath)
+}
+
+func sampleProcCPU(root string) (ProcCPUSample, error) {
+	_, total, err := readCPUStat(filepath.Join(root, "stat"))
+	if err != nil {
+		return ProcCPUSample{}, fmt.Errorf("cpu aggregate: %w", err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return ProcCPUSample{}, err
+	}
+	sample := ProcCPUSample{
+		Total: total,
+		procs: make(map[int]procCPU, len(entries)),
+	}
+	buffer := make([]byte, 4096)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			continue
+		}
+		line := readProcFile(filepath.Join(root, entry.Name(), "stat"), buffer)
+		if len(line) == 0 {
+			continue
+		}
+		proc, ok := parseProcStatLine(string(line))
+		if !ok {
+			continue
+		}
+		sample.procs[pid] = proc
+	}
+	return sample, nil
+}
+
+// parseProcStatLine parses one /proc/<pid>/stat line. The process name may
+// contain spaces and parentheses, so the closing parenthesis must be located
+// with LastIndexByte before the fixed fields are split: splitting the whole
+// line would shift every field after a name like "Web Content".
+func parseProcStatLine(line string) (procCPU, bool) {
+	open := strings.IndexByte(line, '(')
+	close := strings.LastIndexByte(line, ')')
+	if open < 0 || close <= open || close+1 >= len(line) {
+		return procCPU{}, false
+	}
+	fields := strings.Fields(line[close+1:])
+	// After ") ": 0 state, ..., 11 utime, 12 stime, ..., 19 starttime.
+	if len(fields) < 20 {
+		return procCPU{}, false
+	}
+	utime, err := strconv.ParseUint(fields[11], 10, 64)
+	if err != nil {
+		return procCPU{}, false
+	}
+	stime, err := strconv.ParseUint(fields[12], 10, 64)
+	if err != nil {
+		return procCPU{}, false
+	}
+	startTime, err := strconv.ParseUint(fields[19], 10, 64)
+	if err != nil {
+		return procCPU{}, false
+	}
+	return procCPU{
+		name:      line[open+1 : close],
+		jiffies:   saturatingAdd(utime, stime),
+		startTime: startTime,
+	}, true
+}
+
+// saturatingAdd keeps synthetic or extreme counters from wrapping. Real
+// /proc values are far below the ceiling, but the helper makes the parser and
+// the aggregation total monotonic by construction.
+func saturatingAdd(a, b uint64) uint64 {
+	sum := a + b
+	if sum < a {
+		return ^uint64(0)
+	}
+	return sum
+}
+
+// cpuSharePercent is delta*100/total without overflowing the intermediate
+// product. A process delta at or above the machine delta is already 100 %.
+func cpuSharePercent(delta, total uint64) int {
+	if total == 0 || delta == 0 {
+		return 0
+	}
+	if delta >= total {
+		return 100
+	}
+	high, low := bits.Mul64(delta, 100)
+	percent, _ := bits.Div64(high, low, total)
+	if percent > 100 {
+		percent = 100
+	}
+	return int(percent)
+}
+
+// TopCPUProcesses compares two samples and returns the busiest process names,
+// descending by share with an alphabetical tie-break. Rows whose percentage
+// floors to zero are dropped. Multi-process applications are aggregated by
+// comm so they occupy one row instead of repeating.
+func TopCPUProcesses(prev, curr ProcCPUSample, limit int) []ProcCPU {
+	if limit <= 0 || curr.Total <= prev.Total {
+		return nil
+	}
+	deltaTotal := curr.Total - prev.Total
+	deltas := make(map[string]uint64)
+	for pid, current := range curr.procs {
+		previous, ok := prev.procs[pid]
+		if !ok || previous.startTime != current.startTime || current.jiffies < previous.jiffies {
+			continue
+		}
+		delta := current.jiffies - previous.jiffies
+		if delta == 0 {
+			continue
+		}
+		deltas[current.name] = saturatingAdd(deltas[current.name], delta)
+	}
+	procs := make([]ProcCPU, 0, len(deltas))
+	for name, delta := range deltas {
+		percent := cpuSharePercent(delta, deltaTotal)
+		if percent < 1 {
+			continue
+		}
+		procs = append(procs, ProcCPU{Name: name, Percent: percent})
+	}
+	sort.Slice(procs, func(i, j int) bool {
+		if procs[i].Percent != procs[j].Percent {
+			return procs[i].Percent > procs[j].Percent
+		}
+		return procs[i].Name < procs[j].Name
+	})
+	if len(procs) > limit {
+		procs = procs[:limit]
+	}
+	return procs
+}
