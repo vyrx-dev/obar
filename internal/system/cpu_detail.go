@@ -41,11 +41,22 @@ type ProcCPU struct {
 	Percent int
 }
 
-// ProcCPUSample is one on-demand snapshot of the aggregate CPU counters and
-// every process's cumulative CPU time. Keeping the two reads together lets a
-// later sample produce a per-process delta against the same interval.
+// CoreCPU is one core's cumulative counters from /proc/stat. Active is the
+// busy tick count (total minus idle and iowait), so a later sample yields the
+// core's usage without keeping the idle fields.
+type CoreCPU struct {
+	Active uint64
+	Total  uint64
+}
+
+// ProcCPUSample is one on-demand snapshot of the aggregate CPU counters, every
+// core's counters and every process's cumulative CPU time. Keeping the reads
+// together lets a later sample produce per-core and per-process deltas against
+// the same interval; the per-core rows come from the same /proc/stat read as
+// the aggregate, so they add no syscall of their own.
 type ProcCPUSample struct {
 	Total uint64
+	Cores []CoreCPU
 	procs map[int]procCPU
 }
 
@@ -117,7 +128,10 @@ func readCPUTemp(root string) (int, bool) {
 
 // discoverCPUTemp scans hwmon directories and returns the highest-priority
 // sensor whose temp1_input parses. Directory order is filesystem order, so a
-// priority rank rather than the first match decides the winner.
+// priority rank rather than the first match decides the winner. Real systems
+// expose /sys/class/hwmon/hwmon* as symlinks, so the name file is read directly
+// through filepath.Join: os.ReadFile follows the link, and a regular directory
+// still works because the same path resolves normally.
 func discoverCPUTemp(root string) (string, int, bool) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -129,9 +143,6 @@ func discoverCPUTemp(root string) (string, int, bool) {
 	}
 	candidates := make([]candidate, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
 		dir := filepath.Join(root, entry.Name())
 		data, err := os.ReadFile(filepath.Join(dir, "name"))
 		if err != nil {
@@ -185,7 +196,12 @@ func SampleProcCPU() (ProcCPUSample, error) {
 }
 
 func sampleProcCPU(root string) (ProcCPUSample, error) {
-	_, total, err := readCPUStat(filepath.Join(root, "stat"))
+	stat, err := os.Open(filepath.Join(root, "stat"))
+	if err != nil {
+		return ProcCPUSample{}, fmt.Errorf("cpu aggregate: %w", err)
+	}
+	total, cores, err := parseCPUStatSample(stat)
+	stat.Close()
 	if err != nil {
 		return ProcCPUSample{}, fmt.Errorf("cpu aggregate: %w", err)
 	}
@@ -195,6 +211,7 @@ func sampleProcCPU(root string) (ProcCPUSample, error) {
 	}
 	sample := ProcCPUSample{
 		Total: total,
+		Cores: cores,
 		procs: make(map[int]procCPU, len(entries)),
 	}
 	buffer := make([]byte, 4096)
@@ -217,6 +234,78 @@ func sampleProcCPU(root string) (ProcCPUSample, error) {
 		sample.procs[pid] = proc
 	}
 	return sample, nil
+}
+
+// parseCPUStatSample reads the aggregate and every per-core cpu line in one
+// pass over the same reader. The core rows are keyed by their cpuN index, so a
+// synthetic or reordered file still lands each counter in the right slot.
+func parseCPUStatSample(r io.Reader) (total uint64, cores []CoreCPU, err error) {
+	scanner := bufio.NewScanner(r)
+	haveAggregate := false
+	for scanner.Scan() {
+		line := scanner.Text()
+		switch {
+		case strings.HasPrefix(line, "cpu "):
+			_, lineTotal, err := parseCPUCounterLine(strings.Fields(line)[1:])
+			if err != nil {
+				return 0, nil, err
+			}
+			total = lineTotal
+			haveAggregate = true
+		case isCoreCPULine(line):
+			fields := strings.Fields(line)
+			index, err := strconv.Atoi(strings.TrimPrefix(fields[0], "cpu"))
+			if err != nil {
+				continue
+			}
+			idle, coreTotal, err := parseCPUCounterLine(fields[1:])
+			if err != nil || idle > coreTotal {
+				continue
+			}
+			core := CoreCPU{Active: coreTotal - idle, Total: coreTotal}
+			for len(cores) <= index {
+				cores = append(cores, CoreCPU{})
+			}
+			cores[index] = core
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return 0, nil, err
+	}
+	if !haveAggregate {
+		return 0, nil, fmt.Errorf("no aggregate cpu line")
+	}
+	return total, cores, nil
+}
+
+// isCoreCPULine matches cpu0, cpu1, ... but not the aggregate "cpu " line or an
+// unrelated field such as cpu_usage.
+func isCoreCPULine(line string) bool {
+	return strings.HasPrefix(line, "cpu") && len(line) > 3 && line[3] >= '0' && line[3] <= '9'
+}
+
+// CoreCPUUsage compares two samples and returns each core's 0..100 busy share.
+// It returns nil when either sample has no core rows, the core counts differ or
+// a counter went backwards, so a reset or a hotplug can never paint a bogus
+// burst.
+func CoreCPUUsage(prev, curr ProcCPUSample) []int {
+	if len(prev.Cores) == 0 || len(prev.Cores) != len(curr.Cores) {
+		return nil
+	}
+	usage := make([]int, len(prev.Cores))
+	for i := range prev.Cores {
+		before, after := prev.Cores[i], curr.Cores[i]
+		if after.Total < before.Total || after.Active < before.Active {
+			return nil
+		}
+		deltaTotal := after.Total - before.Total
+		deltaActive := after.Active - before.Active
+		if deltaActive > deltaTotal {
+			deltaActive = deltaTotal
+		}
+		usage[i] = cpuSharePercent(deltaActive, deltaTotal)
+	}
+	return usage
 }
 
 // parseProcStatLine parses one /proc/<pid>/stat line. The process name may

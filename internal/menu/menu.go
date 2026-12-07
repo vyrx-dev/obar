@@ -172,6 +172,11 @@ type Item struct {
 	// 10 px reset line (TrailingDetail) under the label. It never hovers,
 	// selects or starts an interaction.
 	Meter bool
+	// CoreBars draws the CPU card's compact per-core strip: one vertical mini
+	// bar per entry, evenly spread across the text width and filled bottom-up
+	// from its 0..100 value. More than 32 cores are bucketed into 32 columns
+	// using each bucket's busiest core. It is static and pointer-inert.
+	CoreBars []int
 	// EndDot draws a 6 px filled status dot at the right text edge, used for
 	// the active AI account.
 	EndDot bool
@@ -2715,6 +2720,10 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			m.drawTransport(canvas, item, card, top, scale, withContent)
 			return
 		}
+		if len(item.CoreBars) > 0 {
+			m.drawCoreBars(canvas, item, top, rowHeight, contentX, contentW, scale, withContent)
+			return
+		}
 		if item.Meter {
 			m.drawMeter(canvas, item, top, rowHeight, contentX, contentW, rightEdge, scale, ascent, descent, withContent)
 			return
@@ -4394,6 +4403,79 @@ func (m *Menu) drawMeter(canvas *render.Canvas, item Item, top, rowHeight, conte
 		}
 		canvas.FillRoundRectCorners(contentX, trackY, fillWidth, trackHeight,
 			radius, radius, radius, radius, withContent(fillColour))
+	}
+}
+
+// coreBarColumns buckets a high-core-count strip into at most 32 columns. Each
+// bucket keeps its busiest core, so one pegged thread on a 64-core workstation
+// still paints a full-height bar instead of disappearing into an average.
+func coreBarColumns(cores []int) []int {
+	const maxColumns = 32
+	if len(cores) <= maxColumns {
+		return cores
+	}
+	columns := make([]int, maxColumns)
+	for i, level := range cores {
+		bucket := i * maxColumns / len(cores)
+		if bucket >= maxColumns {
+			bucket = maxColumns - 1
+		}
+		if level > columns[bucket] {
+			columns[bucket] = level
+		}
+	}
+	return columns
+}
+
+// drawCoreBars paints the CPU card's per-core strip: one crisp vertical column
+// per core, evenly spaced across the text width, with a dark unfilled track and
+// a bottom-up fill in the foreground, warning and critical tones.
+func (m *Menu) drawCoreBars(canvas *render.Canvas, item Item, top, rowHeight, contentX, contentW, scale int32, withContent func(color.RGBA) color.RGBA) {
+	columns := coreBarColumns(item.CoreBars)
+	if len(columns) == 0 || contentW <= 0 {
+		return
+	}
+	barHeight := theme.MenuCoreBarHeight * scale
+	if barHeight > rowHeight {
+		barHeight = rowHeight
+	}
+	barTop := top + (rowHeight-barHeight)/2
+	gap := theme.MenuCoreBarGap * scale
+	trackColour := withContent(theme.MenuMeterTrack)
+	count := int32(len(columns))
+	for i, raw := range columns {
+		x0 := contentX + int32(i)*contentW/count
+		x1 := contentX + int32(i+1)*contentW/count
+		width := x1 - x0 - gap
+		if width < scale {
+			width = scale
+		}
+		canvas.FillRect(x0, barTop, width, barHeight, trackColour)
+
+		level := raw
+		if level < 0 {
+			level = 0
+		}
+		if level > 100 {
+			level = 100
+		}
+		if level == 0 {
+			continue
+		}
+		fillHeight := int32(math.Round(float64(barHeight) * float64(level) / 100))
+		if fillHeight < scale {
+			fillHeight = scale
+		}
+		if fillHeight > barHeight {
+			fillHeight = barHeight
+		}
+		fillColour := theme.MenuForeground
+		if level >= 92 {
+			fillColour = theme.MenuMeterCriticalFill
+		} else if level >= 75 {
+			fillColour = theme.MenuMeterWarningFill
+		}
+		canvas.FillRect(x0, barTop+barHeight-fillHeight, width, fillHeight, withContent(fillColour))
 	}
 }
 

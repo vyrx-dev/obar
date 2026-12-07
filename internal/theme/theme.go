@@ -42,10 +42,11 @@ const (
 	AIUsageCriticalUsage = 92
 
 	MenuWidth int32 = 220
-	// The CPU card is a compact read-only readout: one usage meter, one load
-	// and temperature line, and at most three process rows.
+	// The CPU card is a compact read-only readout: one usage meter, an
+	// optional per-core strip, one load and temperature line, and at most five
+	// process rows.
 	CPUMenuWidth     int32 = 280
-	CPUMenuMaxHeight int32 = 360
+	CPUMenuMaxHeight int32 = 400
 	// The battery popover pairs a compact status/level box with power-profile
 	// and charge-limit segmented controls. 252 px keeps the three percentages
 	// balanced and matches the other compact cards.
@@ -55,9 +56,9 @@ const (
 	DiskMenuWidth     int32 = 280
 	DiskMenuMaxHeight int32 = 420
 	// The memory card is a compact read-only snapshot: a bounded capacity
-	// meter, one conditional swap line and the three largest processes.
+	// meter, one conditional swap meter and the five largest processes.
 	MemoryMenuWidth     int32 = 280
-	MemoryMenuMaxHeight int32 = 360
+	MemoryMenuMaxHeight int32 = 420
 	MenuRowHeight       int32 = 28
 	// Every surface is a crisp architectural rectangle by default: the card, its
 	// inner frosted-glass panels, the notification center's history cards, the
@@ -259,6 +260,10 @@ const (
 	MenuMeterRowHeight        int32 = 56
 	MenuMeterCompactRowHeight int32 = 34
 	MeterTrackHeight          int32 = 6
+	// The CPU card's per-core strip is one 16 px column per core with a 1 px
+	// gap, so a single pegged thread reads as a tall bar at a glance.
+	MenuCoreBarHeight int32 = 16
+	MenuCoreBarGap    int32 = 1
 	// A dbusmenu separator is a thin divider row, not a full menu row.
 	MenuSeparatorHeight int32 = 9
 	// A TUI pane is inset 8 px from the card edge and padded 6 px vertically.
@@ -562,6 +567,9 @@ var (
 	// stays softer so the 6 px track does not glare.
 	MenuMeterCriticalText = DangerForeground
 	MenuMeterCriticalFill = color.RGBA{R: 0xb2, G: 0x63, B: 0x63, A: 0xff}
+	// MenuMeterTrack is the unfilled column behind each per-core mini bar: a
+	// dark neutral step that keeps a 0 % core visible as an empty slot.
+	MenuMeterTrack = color.RGBA{R: 0x2a, G: 0x2a, B: 0x2a, A: 0xff}
 	// The warning zone keeps the number and fill in the warm muted amber,
 	// while the reset line stays quiet.
 	MenuMeterWarningText = WarningForeground
