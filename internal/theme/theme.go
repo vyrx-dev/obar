@@ -42,6 +42,10 @@ const (
 	AIUsageCriticalUsage = 92
 
 	MenuWidth int32 = 220
+	// The CPU card is a compact read-only readout: one usage meter, one load
+	// and temperature line, and at most three process rows.
+	CPUMenuWidth     int32 = 280
+	CPUMenuMaxHeight int32 = 360
 	// The battery popover pairs a compact status/level box with power-profile
 	// and charge-limit segmented controls. 252 px keeps the three percentages
 	// balanced and matches the other compact cards.
@@ -104,6 +108,11 @@ const (
 	// so it keeps the volume card's width and cap.
 	AIMenuWidth     int32 = 460
 	AIMenuMaxHeight int32 = 640
+	// The Nix card is a compact, read-only status panel: 280 px keeps the
+	// release/rev hero, generation metadata and up to four flake-input rows on
+	// their own lines without a second column.
+	NixMenuWidth     int32 = 280
+	NixMenuMaxHeight int32 = 420
 	// The GitHub card is a three-section list in the same right-chain slot, so
 	// it keeps the Wi-Fi/Bluetooth width. 396 px fits the 38 px tab header, a
 	// 6 px top spacer, five 68 px notification cards and the 10 px bar inset
@@ -561,13 +570,14 @@ var (
 	MenuBoxHoverFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x16}
 	// Segmented controls keep their selected cell readable over both the opaque
 	// card and a bright blurred wallpaper. They deliberately do not reuse the
-	// opaque row tokens: a sage-green wash plus a crisp 2 px bottom accent lifts
-	// the active cell instead of recessing it, and the hover lift stays frosted
-	// translucent instead of turning into a dark slab.
-	MenuSegmentActiveFill               = color.RGBA{R: 0x7d, G: 0xa6, B: 0x80, A: 0x33}
+	// opaque row tokens: a neutral frosted-white lift plus a crisp 2 px bottom
+	// accent marks the active cell, matching the notification cards' frosted
+	// glass. Hover uses a gentler version of the same neutral lift, never a
+	// green wash or a dark slab.
+	MenuSegmentActiveFill               = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x16}
 	MenuSegmentActiveAccent             = ActiveGreen
 	MenuSegmentActiveAccentHeight int32 = 2
-	MenuSegmentHoverFill                = MenuBoxHoverFill
+	MenuSegmentHoverFill                = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x10}
 	// StatusActiveGreen is the quiet sage-green dot on the active AI account.
 	StatusActiveGreen   = ActiveGreen
 	MenuScrollThumb     = color.RGBA{R: 0x59, G: 0x59, B: 0x59, A: 0xff}

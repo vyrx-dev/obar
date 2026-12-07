@@ -146,15 +146,6 @@ func saturatingMul(a, b uint64) uint64 {
 	return lo
 }
 
-// saturatingAdd sums two counters, pinning at MaxUint64 on overflow.
-func saturatingAdd(a, b uint64) uint64 {
-	sum, carry := bits.Add64(a, b, 0)
-	if carry != 0 {
-		return math.MaxUint64
-	}
-	return sum
-}
-
 // topProcessMemory scans every numeric /proc entry, sums resident pages by comm
 // name and returns the largest limit entries. Kernel threads (rss 0) and
 // processes that vanish mid-scan are skipped. limit <= 0 yields no rows.

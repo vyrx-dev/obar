@@ -18,6 +18,10 @@ const (
 
 var calendarWeekdayLabels = [...]string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 
+// calendarNow is the clock the calendar reads to find today. Tests replace it
+// with a fixed instant so pixel assertions never straddle local midnight.
+var calendarNow = time.Now
+
 // calendarState is the clock calendar page: one month and the callback the two
 // chevrons report a month step to. The menu owns the month so a press and its
 // repaint always see the same value.
@@ -257,6 +261,7 @@ func (m *Menu) drawCalendar(canvas *render.Canvas, state *calendarDraw, card rec
 	weekdayAscent, weekdayDescent, _ := weekdayFace.Metrics()
 	weekdayBaseline := weekdayTop + (theme.CalendarWeekdayHeight*scale+int32(weekdayAscent)-int32(weekdayDescent))/2
 	cellWidth := theme.CalendarCellWidth * scale
+	cellRadius := theme.MenuPanelRadiusValue() * scale
 	for index, label := range calendarWeekdayLabels {
 		labelWidth := int32(weekdayFace.MeasureString(label))
 		labelX := contentX + int32(index)*cellWidth + (cellWidth-labelWidth)/2
@@ -266,7 +271,7 @@ func (m *Menu) drawCalendar(canvas *render.Canvas, state *calendarDraw, card rec
 
 	gridTop := weekdayTop + theme.CalendarWeekdayHeight*scale
 	cellHeight = cellHeight * scale
-	now := time.Now()
+	now := calendarNow()
 	for index, day := range calendarMonthDays(month) {
 		if day == 0 {
 			continue
@@ -274,14 +279,29 @@ func (m *Menu) drawCalendar(canvas *render.Canvas, state *calendarDraw, card rec
 		column, row := index%calendarGridColumns, index/calendarGridColumns
 		cellX := contentX + int32(column)*cellWidth
 		cellY := gridTop + int32(row)*cellHeight
+		colour := theme.MenuForeground
 		if calendarIsToday(month, day, now) {
+			// Today is the same quiet active treatment as a connected Wi-Fi,
+			// Bluetooth or Battery row: a neutral frosted wash with one crisp
+			// ActiveGreen rail and no opaque slab.
 			canvas.FillRoundRect(cellX, cellY, cellWidth, cellHeight,
-				theme.MenuPanelRadiusValue()*scale, withContent(theme.MenuSelectedBackground))
+				cellRadius, withContent(theme.MenuBoxHoverFill))
+			accentHeight := 2 * scale
+			if accentHeight > cellHeight {
+				accentHeight = cellHeight
+			}
+			// Clip the rail to the cell's rounded silhouette so it never bleeds
+			// past the bottom corner cutouts.
+			canvas.FillRoundRectSegment(cellX, cellY, cellWidth, cellHeight,
+				cellRadius, cellRadius, cellRadius, cellRadius,
+				cellX, cellY+cellHeight-accentHeight, cellWidth, accentHeight,
+				withContent(theme.ActiveGreen))
+			colour = theme.MenuHoverForeground
 		}
 		text := strconv.Itoa(day)
 		textWidth := int32(face.MeasureString(text))
 		baseline := cellY + (cellHeight+int32(ascent)-int32(descent))/2
 		canvas.DrawString(face, cellX+(cellWidth-textWidth)/2, baseline, text,
-			withContent(theme.MenuForeground))
+			withContent(colour))
 	}
 }

@@ -114,8 +114,8 @@ type Item struct {
 	Pinned          bool
 	Spacer          bool
 	DetailCritical  bool
-	// DetailWarning colours a Meter's number and fill with the warning tone
-	// between normal and critical.
+	// DetailWarning colours a Meter's number and fill, or a plain label-only
+	// row, with the warning tone between normal and critical.
 	DetailWarning bool
 	Current       bool
 	Disabled      bool
@@ -2742,8 +2742,8 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			}
 		} else if item.DetailWarning {
 			detailColour = theme.MenuMeterWarningText
-			// A one-line warning row (the memory card's swap line) keeps its
-			// message in Label, so tint that too.
+			// A one-line warning row (such as battery percentage or swap usage)
+			// keeps its message in Label, so tint that too.
 			if item.Detail == "" {
 				labelColour = theme.MenuMeterWarningText
 			}

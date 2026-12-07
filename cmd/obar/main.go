@@ -52,6 +52,13 @@ const version = "0.6.0"
 // flakeLock is the file the owner's last-updated-nix script reads.
 const flakeLock = "/etc/nixos/flake.lock"
 
+// The Nix card reads the running system's own version and its generation
+// directory, so the day count follows nixpkgs rather than the lock file mtime.
+const (
+	nixosVersionPath = "/run/current-system/nixos-version"
+	nixProfilesDir   = "/nix/var/nix/profiles"
+)
+
 // recordingScriptFailureOnce keeps a missing or unexecutable screenrecord
 // script from logging one line per click.
 var recordingScriptFailureOnce sync.Once
@@ -332,21 +339,24 @@ func powerProfileIcon(name string) rune {
 	}
 }
 
-// batteryStateLabel is UPower's Device.State as the card's status word.
+// batteryStateLabel is UPower's Device.State as the card's status word, in
+// plain human language rather than the daemon's transitional names.
 func batteryStateLabel(state uint32) string {
 	switch state {
 	case 1:
 		return "charging"
 	case 2:
-		return "discharging"
+		return "on battery"
 	case 3:
 		return "empty"
 	case 4:
 		return "full"
 	case 5:
-		return "pending charge"
+		return "paused"
 	case 6:
-		return "pending discharge"
+		// UPower's pending-discharge state: a rare dual-battery wait that
+		// reads as plain "waiting" on the card.
+		return "waiting"
 	default:
 		return "battery"
 	}
@@ -552,11 +562,13 @@ func batteryThresholdSegments(threshold battery.ChargeThreshold) []menu.Segment 
 	return nil
 }
 
-// batteryMenuItems is the compact single card: the live charge hero, a direct
-// power-profile segmented control, a direct charge-limit segmented control
-// (only when the hardware supports it), and at most one critical error line.
+// batteryMenuItems is the compact single card: a calm read-only charge row, a
+// direct power-profile segmented control, a direct charge-limit segmented
+// control (only when the hardware supports it), and at most one critical error
+// line.
 func batteryMenuItems(profiles []string, current string, percent int, state uint32, hasBattery bool, threshold battery.ChargeThreshold, errorText string) []menu.Item {
 	var items []menu.Item
+	controls := len(profiles) > 0 || threshold.Supported || errorText != ""
 	if hasBattery {
 		if percent < 0 {
 			percent = 0
@@ -567,30 +579,30 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 		charging := state == 1 || state == 5
 		items = append(items,
 			menu.Item{Spacer: true, Height: 6},
-			menu.Item{Spacer: true, Height: 4, Box: true, BoxStart: true},
 			menu.Item{
-				Meter:          true,
-				Box:            true,
-				Height:         32,
-				Label:          string(batteryStatusIcon(percent, state)) + "  " + batteryStateLabel(state),
-				Level:          percent,
-				Trailing:       fmt.Sprintf("%d%%", percent),
+				Static:         true,
+				Height:         30,
+				TightIcon:      true,
+				Icon:           batteryStatusIcon(percent, state),
+				Label:          fmt.Sprintf("%d%%", percent),
+				Trailing:       batteryStateLabel(state),
 				DetailCritical: percent <= 10,
 				DetailWarning:  !charging && percent > 10 && percent <= 25,
 			},
-			menu.Item{Spacer: true, Height: 4, Box: true, BoxEnd: true},
-			menu.Item{Spacer: true, Height: 6},
 		)
-	} else if len(profiles) > 0 || threshold.Supported || errorText != "" {
+		if controls {
+			items = append(items, menu.Item{Separator: true, Height: 9})
+		}
+	} else if controls {
 		items = append(items, menu.Item{Spacer: true, Height: 6})
 	}
 	if len(profiles) > 0 {
 		items = append(items,
-			menu.Item{Heading: true, Label: "power profile", Height: 18, Static: true},
+			menu.Item{Heading: true, Label: "power profile", Height: 20, Static: true},
 			menu.Item{Segments: batteryProfileSegments(profiles, current), Height: 30},
 		)
-		if threshold.Supported || errorText != "" {
-			items = append(items, menu.Item{Spacer: true, Height: 6})
+		if threshold.Supported {
+			items = append(items, menu.Item{Spacer: true, Height: 8})
 		}
 	}
 	if threshold.Supported {
@@ -599,7 +611,7 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 			trailing = batteryThresholdTrailing(threshold)
 		}
 		items = append(items,
-			menu.Item{Heading: true, Label: "charge limit", Trailing: trailing, Height: 18, Static: true},
+			menu.Item{Heading: true, Label: "charge limit", Trailing: trailing, Height: 20, Static: true},
 		)
 		if threshold.WritableSysfs || threshold.UPowerMethod {
 			if segments := batteryThresholdSegments(threshold); len(segments) > 0 {
@@ -1013,7 +1025,7 @@ func main() {
 			brightnessClient.Close()
 		}
 	}()
-	nixClient := nixupdate.New(flakeLock)
+	nixClient := nixupdate.NewSystem(flakeLock, nixosVersionPath, nixProfilesDir)
 	defer nixClient.Close()
 	systemClient := system.New()
 	defer systemClient.Close()
@@ -1138,8 +1150,10 @@ func main() {
 	trayMenus := make(map[*bar.Bar]*menu.Menu)
 	volumeMenus := make(map[*bar.Bar]*menu.Menu)
 	mediaMenus := make(map[*bar.Bar]*menu.Menu)
+	cpuMenus := make(map[*bar.Bar]*menu.Menu)
 	calendarMenus := make(map[*bar.Bar]*menu.Menu)
 	aiMenus := make(map[*bar.Bar]*menu.Menu)
+	nixMenus := make(map[*bar.Bar]*menu.Menu)
 	githubMenus := make(map[*bar.Bar]*menu.Menu)
 	notifyHistoryMenus := make(map[*bar.Bar]*menu.Menu)
 	layoutMenus := make(map[*bar.Bar]*menu.Menu)
@@ -1393,7 +1407,7 @@ func main() {
 			list = append(list, b)
 		}
 		menus := opacityMenuList(batteryMenus, memoryMenus, wifiMenus, bluetoothMenus, trayMenus,
-			volumeMenus, mediaMenus, calendarMenus, aiMenus, githubMenus,
+			volumeMenus, mediaMenus, cpuMenus, calendarMenus, aiMenus, nixMenus, githubMenus,
 			notifyHistoryMenus, layoutMenus, wallpaperMenus)
 		toggleSurfaceOpacity(list, menus, osdGroup)
 		notifyGroup.Repaint()
@@ -1472,6 +1486,31 @@ func main() {
 	artLoader := artwork.NewLoader()
 	mediaActionResults := make(chan error, 4)
 
+	var cpuMenu *menu.Menu
+	var cpuMenuBar *bar.Bar
+	// cpuSample is the last successful process-table sample the open card
+	// compares against. cpuRefreshInFlight keeps at most one worker reading
+	// /proc, loadavg or hwmon at a time; cpuSampleEpoch invalidates a result
+	// from an earlier open. Every field is touched only on the main goroutine.
+	var cpuSample system.ProcCPUSample
+	var cpuSampleValid bool
+	var cpuSampling bool
+	var cpuRefreshInFlight bool
+	var cpuSampleEpoch uint64
+	type cpuSampleResult struct {
+		epoch       uint64
+		load        [3]float64
+		loadOK      bool
+		tempC       int
+		tempOK      bool
+		procs       []system.ProcCPU
+		lastSample  system.ProcCPUSample
+		sampleValid bool
+		err         error
+	}
+	cpuSamples := make(chan cpuSampleResult, 1)
+	var cpuSampleFailureOnce sync.Once
+
 	var calendarMenu *menu.Menu
 	var calendarMenuBar *bar.Bar
 
@@ -1481,6 +1520,8 @@ func main() {
 	var aiLastSuccess time.Time
 	var aiLastAttempt time.Time
 	var aiPanelOrder []string
+	var nixMenu *menu.Menu
+	var nixMenuBar *bar.Bar
 	var systemTicks int
 	var lastSystemDisplay systemDisplayState
 	var haveSystemDisplay bool
@@ -1616,6 +1657,23 @@ func main() {
 			m.Close()
 		}
 	}
+	// resetCPUSample invalidates a warmup sample in flight and drops the
+	// baseline, so a closed card leaves no process-table state behind.
+	resetCPUSample := func() {
+		cpuSampleEpoch++
+		cpuSample = system.ProcCPUSample{}
+		cpuSampleValid = false
+		cpuSampling = false
+		cpuRefreshInFlight = false
+	}
+	closeCPUMenu := func() {
+		m := cpuMenu
+		cpuMenu, cpuMenuBar = nil, nil
+		resetCPUSample()
+		if m != nil {
+			m.Close()
+		}
+	}
 	closeCalendarMenu := func() {
 		m := calendarMenu
 		calendarMenu, calendarMenuBar = nil, nil
@@ -1626,6 +1684,13 @@ func main() {
 	closeAIMenu := func() {
 		m := aiMenu
 		aiMenu, aiMenuBar = nil, nil
+		if m != nil {
+			m.Close()
+		}
+	}
+	closeNixMenu := func() {
+		m := nixMenu
+		nixMenu, nixMenuBar = nil, nil
 		if m != nil {
 			m.Close()
 		}
@@ -1905,8 +1970,10 @@ func main() {
 		closeTrayMenu()
 		closeVolumeMenu()
 		closeMediaMenu()
+		closeCPUMenu()
 		closeCalendarMenu()
 		closeAIMenu()
+		closeNixMenu()
 		closeGitHubMenu()
 		closeNotifyHistoryMenu()
 		closeLayoutMenu()
@@ -2529,6 +2596,112 @@ func main() {
 		closeMenus()
 		_ = openMediaMenu(b)
 	}
+	// startCPUInitialRefresh reads the baseline and, after the one-shot warmup,
+	// the second process sample entirely off the main loop. The card is already
+	// on screen showing "sampling...", so a large process table never delays a
+	// pointer, IPC or Wayland event.
+	startCPUInitialRefresh := func() {
+		cpuRefreshInFlight = true
+		epoch := cpuSampleEpoch
+		go func() {
+			baseline, firstErr := system.SampleProcCPU()
+			load, loadOK := system.ReadLoadAvg()
+			tempC, tempOK := system.ReadCPUTemp()
+			result := cpuSampleResult{
+				epoch:  epoch,
+				load:   load,
+				loadOK: loadOK,
+				tempC:  tempC,
+				tempOK: tempOK,
+				err:    firstErr,
+			}
+			if firstErr == nil {
+				time.Sleep(cpuSampleDelay)
+				second, secondErr := system.SampleProcCPU()
+				result.err = secondErr
+				if secondErr == nil {
+					result.procs = system.TopCPUProcesses(baseline, second, 3)
+					result.lastSample = second
+					result.sampleValid = true
+				}
+			}
+			cpuSamples <- result
+		}()
+	}
+	// startCPUTickRefresh takes one fresh sample against the last successful
+	// baseline, then reads load and temperature. The main loop only starts it
+	// and never blocks on /proc or hwmon.
+	startCPUTickRefresh := func(prev system.ProcCPUSample, prevValid bool) {
+		cpuRefreshInFlight = true
+		epoch := cpuSampleEpoch
+		go func() {
+			next, sampleErr := system.SampleProcCPU()
+			load, loadOK := system.ReadLoadAvg()
+			tempC, tempOK := system.ReadCPUTemp()
+			result := cpuSampleResult{
+				epoch:  epoch,
+				load:   load,
+				loadOK: loadOK,
+				tempC:  tempC,
+				tempOK: tempOK,
+				err:    sampleErr,
+			}
+			if sampleErr == nil {
+				if prevValid {
+					result.procs = system.TopCPUProcesses(prev, next, 3)
+				}
+				result.lastSample = next
+				result.sampleValid = true
+			}
+			cpuSamples <- result
+		}()
+	}
+	// openCPUMenu opens immediately from the cached aggregate snapshot and
+	// leaves every detail read to the background worker.
+	openCPUMenu := func(b *bar.Bar) error {
+		if bars[b.Output()] != b {
+			return errors.New("no bar for output")
+		}
+		closeMenus()
+		menuEpoch.Add(1)
+		m := cpuMenus[b]
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, nil,
+				func() {
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.CPUMenuWidth)
+			m.SetMaxHeight(theme.CPUMenuMaxHeight)
+			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxFill(theme.MenuBoxFill)
+			cpuMenus[b] = m
+		}
+		cpuSample = system.ProcCPUSample{}
+		cpuSampleValid = false
+		cpuSampling = true
+		cpuRefreshInFlight = false
+		items := cpuMenuItems(systemClient.Snapshot(), [3]float64{}, false, 0, false, nil, true)
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleCPU))
+		if err := m.Open(menu.Header{}, items); err != nil {
+			log.Printf("obar: cpu menu: %v", err)
+			m.Close()
+			resetCPUSample()
+			return err
+		}
+		cpuMenu, cpuMenuBar = m, b
+		startCPUInitialRefresh()
+		return nil
+	}
+	handleCPUClick := func(b *bar.Bar) {
+		if cpuMenu != nil && cpuMenuBar == b && cpuMenu.IsOpen() {
+			closeCPUMenu()
+			return
+		}
+		_ = openCPUMenu(b)
+	}
 	openCalendarMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
 			return
@@ -2773,6 +2946,59 @@ func main() {
 		}
 		closeMenus()
 		openAIMenu(b)
+	}
+	// refreshNixMenu repaints the open card from a fresh on-demand Detail read.
+	// A closed card owns no reads, no timers and no buffers.
+	refreshNixMenu := func() {
+		if nixMenu == nil || !nixMenu.IsOpen() {
+			return
+		}
+		now := time.Now()
+		header, items := nixMenuItems(nixClient.Detail(now), now)
+		nixMenu.SetItems(header, items)
+	}
+	openNixMenu := func(b *bar.Bar) error {
+		if bars[b.Output()] != b {
+			return errors.New("no such output")
+		}
+		closeMenus()
+		menuEpoch.Add(1)
+		m := nixMenus[b]
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+				nil,
+				func() {
+					// The card closed itself; the main loop drops its
+					// reference.
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.NixMenuWidth)
+			m.SetMaxHeight(theme.NixMenuMaxHeight)
+			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxFill(theme.MenuBoxFill)
+			nixMenus[b] = m
+		}
+		now := time.Now()
+		header, items := nixMenuItems(nixClient.Detail(now), now)
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleNix))
+		if err := m.Open(header, items); err != nil {
+			log.Printf("obar: nix menu: %v", err)
+			m.Close()
+			return err
+		}
+		nixMenu, nixMenuBar = m, b
+		return nil
+	}
+	handleNixClick := func(b *bar.Bar) {
+		if nixMenu != nil && nixMenuBar == b && nixMenu.IsOpen() {
+			closeNixMenu()
+			return
+		}
+		closeMenus()
+		openNixMenu(b)
 	}
 	// updateGitHubLabel publishes the bar snapshot every output draws. It runs
 	// only on the main goroutine after an auth or notifications change.
@@ -3156,6 +3382,14 @@ func main() {
 		}
 		destroy(mediaCard)
 
+		cpuCard := cpuMenus[b]
+		delete(cpuMenus, b)
+		if cpuMenu == cpuCard {
+			cpuMenu, cpuMenuBar = nil, nil
+			resetCPUSample()
+		}
+		destroy(cpuCard)
+
 		calendarCard := calendarMenus[b]
 		delete(calendarMenus, b)
 		if calendarMenu == calendarCard {
@@ -3169,6 +3403,13 @@ func main() {
 			aiMenu, aiMenuBar = nil, nil
 		}
 		destroy(aiCard)
+
+		nixCard := nixMenus[b]
+		delete(nixMenus, b)
+		if nixMenu == nixCard {
+			nixMenu, nixMenuBar = nil, nil
+		}
+		destroy(nixCard)
 
 		githubCard := githubMenus[b]
 		delete(githubMenus, b)
@@ -3687,6 +3928,8 @@ func main() {
 			openBluetoothMenu(b)
 		case cardVolume:
 			openVolumeMenu(b)
+		case cardCPU:
+			return openCPUMenu(b)
 		case cardMedia:
 			return openMediaMenu(b)
 		case cardMemory:
@@ -3698,6 +3941,8 @@ func main() {
 			openCalendarMenu(b)
 		case cardAI:
 			openAIMenu(b)
+		case cardNix:
+			return openNixMenu(b)
 		case cardGitHub:
 			openGitHubMenu(b)
 		case cardBattery:
@@ -3872,6 +4117,7 @@ func main() {
 			})
 		case <-nixClient.Updates():
 			invalidateAll()
+			refreshNixMenu()
 		case <-systemClient.Updates():
 			currentSystemDisplay := systemDisplayFrom(systemClient.Snapshot(), enabledSystemModulesFrom(barLayout))
 			if !haveSystemDisplay || currentSystemDisplay != lastSystemDisplay {
@@ -3899,6 +4145,16 @@ func main() {
 			// owns no read and no timer.
 			if mediaMenu != nil {
 				requestMediaPosition()
+			}
+			// The CPU card's only per-tick work is starting one background
+			// sample. It is skipped while the previous read is still in flight,
+			// and a closed card starts nothing.
+			if cpuMenu != nil && cpuMenu.IsOpen() {
+				if !cpuRefreshInFlight {
+					startCPUTickRefresh(cpuSample, cpuSampleValid)
+				}
+			} else if cpuMenu != nil {
+				closeCPUMenu()
 			}
 		case <-networkClient.Updates():
 			invalidateAll()
@@ -4089,6 +4345,9 @@ func main() {
 			}
 			if mediaMenu != nil && !mediaMenu.IsOpen() {
 				closeMediaMenu()
+			}
+			if cpuMenu != nil && !cpuMenu.IsOpen() {
+				closeCPUMenu()
 			}
 			if bluetoothMenu != nil && !bluetoothMenu.IsOpen() {
 				closeBluetoothMenu()
@@ -4499,6 +4758,36 @@ func main() {
 				refreshMediaMenu()
 				requestMediaPosition()
 			}
+		case result := <-cpuSamples:
+			// A result from an earlier open is stale: its epoch no longer
+			// matches, so it never touches the current card or in-flight flag.
+			if result.epoch != cpuSampleEpoch {
+				continue
+			}
+			cpuRefreshInFlight = false
+			if cpuMenu == nil || !cpuMenu.IsOpen() {
+				continue
+			}
+			if result.err != nil {
+				cpuSampleFailureOnce.Do(func() {
+					log.Printf("obar: cpu menu: %v", result.err)
+				})
+				// The first read failed: stop the sampling line so the card
+				// says "idle" instead of waiting forever. A later tick retries.
+				if cpuSampling {
+					cpuSampling = false
+					cpuMenu.SetItems(menu.Header{}, cpuMenuItems(systemClient.Snapshot(),
+						result.load, result.loadOK, result.tempC, result.tempOK, nil, false))
+				}
+				continue
+			}
+			cpuSampling = false
+			if result.sampleValid {
+				cpuSample = result.lastSample
+				cpuSampleValid = true
+			}
+			cpuMenu.SetItems(menu.Header{}, cpuMenuItems(systemClient.Snapshot(),
+				result.load, result.loadOK, result.tempC, result.tempOK, result.procs, false))
 		case event := <-pointerEvents:
 			switch event.kind {
 			case pointerPress:
@@ -4591,9 +4880,19 @@ func main() {
 					if event.button == wl.BtnLeft {
 						handleWiFiClick(event.bar)
 					}
+				case targetCPU:
+					// Middle-click on the CPU module still toggles its icon/text
+					// mode in textToggleTarget before this switch runs.
+					if event.button == wl.BtnLeft {
+						handleCPUClick(event.bar)
+					}
 				case targetAI:
 					if event.button == wl.BtnLeft {
 						handleAIClick(event.bar)
+					}
+				case targetNix:
+					if event.button == wl.BtnLeft {
+						handleNixClick(event.bar)
 					}
 				case targetGitHub:
 					if event.button == wl.BtnLeft {
@@ -4661,11 +4960,13 @@ func main() {
 							bluetoothMenu != nil && bluetoothMenu.IsOpen(),
 							calendarMenu != nil && calendarMenu.IsOpen(),
 							aiMenu != nil && aiMenu.IsOpen(),
+							nixMenu != nil && nixMenu.IsOpen(),
 							layoutMenu != nil && layoutMenu.IsOpen(),
 							wallpaperMenu != nil && wallpaperMenu.IsOpen(),
 							githubMenu != nil && githubMenu.IsOpen(),
 							notifyHistoryMenu != nil && notifyHistoryMenu.IsOpen(),
-							memoryMenu != nil && memoryMenu.IsOpen())
+							memoryMenu != nil && memoryMenu.IsOpen(),
+							cpuMenu != nil && cpuMenu.IsOpen())
 						closeMenus()
 						if !menuWasOpen && event.bar.DragAllowed(event.x, event.y) {
 							drag.Press(event.bar, event.x, event.y, event.pressID)
