@@ -17,7 +17,7 @@ import (
 
 // BlurRects is the capsule's background-effect region in surface-local logical
 // pixels for a capsule-sized surface. An opaque capsule sends an empty region,
-// because the surface is then a solid 236x54 block and any blur would only show
+// because the surface is then a solid 240x54 block and any blur would only show
 // through the transparent corner triangles (none while the radius is sharp). A
 // dimmed capsule blurs the capsule itself, never its bounding box beyond its
 // corners. Both results are non-nil so the compositor clears the region instead
@@ -179,7 +179,7 @@ func Draw(pixels []byte, width, height, stride, scale int32, level int, muted bo
 	}
 	label := strconv.Itoa(level) + "%"
 	textWidth := int32(faces.MeasureStringBold(label))
-	textX := x + capsuleWidth - theme.OSDTrackInset*scale - textWidth
+	textX := x + capsuleWidth - theme.OSDTrackInset*scale - textWidth - scale
 	// Keep the label clear of the fill even if a fallback font is wider than
 	// the semibold module face the layout is measured against.
 	if minimum := trackX + trackWidth + theme.OSDTrackTextGap*scale; textX < minimum {

@@ -297,11 +297,11 @@ const (
 	TrayChevronSize int32 = 18
 
 	// The OSD is one transient capsule for brightness and volume, in logical
-	// pixels and scaled with the output: a 236x54 capsule with a 156x6 track
+	// pixels and scaled with the output: a 240x54 capsule with a 156x6 track
 	// inset 18 px on the left and a right-aligned percentage in the remaining
-	// 44 px, plus 16 px of clearance beyond the bar's inner edge. It stays on
+	// 48 px, plus 16 px of clearance beyond the bar's inner edge. It stays on
 	// screen with a 16 px edge floor on very narrow outputs.
-	OSDWidth         int32 = 236
+	OSDWidth         int32 = 240
 	OSDHeight        int32 = 54
 	OSDCapsuleRadius int32 = 0
 	OSDTrackWidth    int32 = 156

@@ -111,8 +111,8 @@ func TestTrackFillWidth(t *testing.T) {
 }
 
 func TestCapsuleGeometry(t *testing.T) {
-	if theme.OSDWidth != 236 || theme.OSDHeight != 54 {
-		t.Fatalf("capsule = %dx%d, want 236x54", theme.OSDWidth, theme.OSDHeight)
+	if theme.OSDWidth != 240 || theme.OSDHeight != 54 {
+		t.Fatalf("capsule = %dx%d, want 240x54", theme.OSDWidth, theme.OSDHeight)
 	}
 	if theme.OSDTrackWidth != 156 || theme.OSDTrackHeight != 6 || theme.OSDTrackInset != 18 {
 		t.Fatalf("track = %dx%d inset %d, want 156x6 inset 18",
@@ -210,8 +210,8 @@ func TestOriginClampsNarrowOutput(t *testing.T) {
 	if x, _ := Origin(190, 600, top); x != theme.OSDEdgeInset {
 		t.Fatalf("exact-width x = %d, want %d", x, theme.OSDEdgeInset)
 	}
-	if x, _ := Origin(3840, 2160, top); x != 1802 {
-		t.Fatalf("wide x = %d, want 1802", x)
+	if x, _ := Origin(3840, 2160, top); x != 1800 {
+		t.Fatalf("wide x = %d, want 1800", x)
 	}
 }
 
@@ -323,28 +323,33 @@ func TestDrawMutedFill(t *testing.T) {
 // missing font skips instead of failing, matching the bar's text tests.
 func osdTestFaces(t *testing.T) *render.FaceSet {
 	t.Helper()
-	primary, err := render.LoadFace(theme.WorkspaceFontPattern, float64(theme.FontSize))
+	return osdTestFacesAt(t, 1)
+}
+
+func osdTestFacesAt(t *testing.T, scale int32) *render.FaceSet {
+	t.Helper()
+	primary, err := render.LoadFace(theme.WorkspaceFontPattern, float64(theme.FontSize*scale))
 	if err != nil {
 		t.Skipf("font unavailable: %v", err)
 	}
-	bold, err := render.LoadFace(theme.ModuleFontPattern, float64(theme.FontSize))
+	bold, err := render.LoadFace(theme.ModuleFontPattern, float64(theme.FontSize*scale))
 	if err != nil {
 		t.Skipf("font unavailable: %v", err)
 	}
 	return &render.FaceSet{Primary: primary, Bold: bold}
 }
 
-// textInkBounds returns the horizontal ink span inside the label column. The
-// capsule background is skipped so only glyph pixels count.
-func textInkBounds(pixels []byte, width, height, scale int32) (minX, maxX int32, found bool) {
-	left := (theme.OSDTrackInset + theme.OSDTrackWidth) * scale
-	right := width - theme.OSDTrackInset*scale
-	top := int32(1) * scale
-	bottom := height - scale
-	for y := top; y < bottom; y++ {
-		for x := left; x < right; x++ {
-			b, g, r, _ := pixel(pixels, width, x, y)
-			if r == theme.OSDCapsuleBackground.R && g == theme.OSDCapsuleBackground.G && b == theme.OSDCapsuleBackground.B {
+// labelDiffBounds returns the full-buffer horizontal ink span introduced by
+// drawing the percentage label (comparing against a track-only render so any
+// clipping past the right inset or overlap into the track is caught).
+func labelDiffBounds(withLabel, trackOnly []byte, width, height int32) (minX, maxX int32, found bool) {
+	for y := int32(0); y < height; y++ {
+		for x := int32(0); x < width; x++ {
+			offset := (y*width + x) * 4
+			if withLabel[offset] == trackOnly[offset] &&
+				withLabel[offset+1] == trackOnly[offset+1] &&
+				withLabel[offset+2] == trackOnly[offset+2] &&
+				withLabel[offset+3] == trackOnly[offset+3] {
 				continue
 			}
 			if !found || x < minX {
@@ -384,12 +389,14 @@ func blendOver(bg, fg color.RGBA) color.RGBA {
 }
 
 func TestDrawShowsThePercentageLabelClearOfTheTrack(t *testing.T) {
-	faces := osdTestFaces(t)
-	for _, level := range []int{5, 50, 100, 150} {
-		for _, scale := range []int32{1, 2} {
+	for _, scale := range []int32{1, 2} {
+		faces := osdTestFacesAt(t, scale)
+		for _, level := range []int{5, 50, 100, 150, 200} {
 			width, height := theme.OSDWidth*scale, theme.OSDHeight*scale
 			buffer := make([]byte, width*height*4)
+			trackOnly := make([]byte, width*height*4)
 			Draw(buffer, width, height, width*4, scale, level, false, faces)
+			Draw(trackOnly, width, height, width*4, scale, level, false, nil)
 
 			trackRight := (theme.OSDTrackInset + theme.OSDTrackWidth) * scale
 			want := theme.OSDForeground
@@ -399,7 +406,7 @@ func TestDrawShowsThePercentageLabelClearOfTheTrack(t *testing.T) {
 			if !hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset*scale, want) {
 				t.Fatalf("level %d scale %d: the right column has no label pixels", level, scale)
 			}
-			minX, maxX, found := textInkBounds(buffer, width, height, scale)
+			minX, maxX, found := labelDiffBounds(buffer, trackOnly, width, height)
 			if !found {
 				t.Fatalf("level %d scale %d: the label drew no ink", level, scale)
 			}

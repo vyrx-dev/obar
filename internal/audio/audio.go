@@ -223,6 +223,7 @@ func (c *Client) WatchCard(watch bool) {
 	c.devicesWatched = watch
 	c.pendingMu.Unlock()
 	if watch && changed {
+		c.requestRefresh()
 		c.RequestDevices()
 		c.RequestStreams()
 	}
@@ -315,7 +316,7 @@ func (c *Client) SetDefaultDevice(name string, kind DeviceKind) {
 	c.pendingDefault = name
 	c.pendingDefaultKind = kind
 	c.pendingMu.Unlock()
-	c.signalDeviceWorker()
+	c.signalWorker()
 }
 
 // StepVolume queues n wheel notches, 5% each, positive being louder. The
@@ -505,15 +506,25 @@ func (c *Client) worker() {
 			volume, set := c.pendingVolume, c.pendingSet
 			sourceSteps, sourceToggles := c.pendingSourceSteps, c.pendingSourceToggles
 			sourceVolume, sourceSet := c.pendingSourceVolume, c.pendingSourceSet
+			defaultName, defaultKind := c.pendingDefault, c.pendingDefaultKind
 			refresh := c.pendingRefresh
 			watched := c.devicesWatched
 			c.pendingSteps, c.pendingToggles, c.pendingSet = 0, 0, false
 			c.pendingSourceSteps, c.pendingSourceToggles, c.pendingSourceSet = 0, 0, false
+			c.pendingDefault, c.pendingDefaultKind = "", SinkDevice
 			c.pendingRefresh = false
 			c.pendingMu.Unlock()
 
 			hadSourceAction := sourceSet || sourceSteps != 0 || sourceToggles > 0
 			sinkBusy := refresh
+			if defaultName != "" {
+				c.run("set default", "pactl", defaultCommand(defaultKind), defaultName)
+				c.RequestDevices()
+				sinkBusy = true
+				if defaultKind == SourceDevice {
+					hadSourceAction = true
+				}
+			}
 			for ; toggles > 0; toggles-- {
 				c.run("toggle mute", "wpctl", "set-mute", defaultSink, "toggle")
 				sinkBusy = true
@@ -545,7 +556,7 @@ func (c *Client) worker() {
 			c.pendingMu.Lock()
 			more := c.pendingSteps != 0 || c.pendingToggles != 0 || c.pendingSet ||
 				c.pendingSourceSteps != 0 || c.pendingSourceToggles != 0 || c.pendingSourceSet ||
-				c.pendingRefresh
+				c.pendingDefault != "" || c.pendingRefresh
 			c.pendingMu.Unlock()
 			if !more {
 				break
@@ -554,10 +565,9 @@ func (c *Client) worker() {
 	}
 }
 
-// deviceWorker runs the structural pactl work: default-device changes, the
-// device list and application stream list/actions. These can fork several
-// sequential processes, so they never share the urgent worker's queue. A
-// default change still asks the urgent worker for a fresh sink level.
+// deviceWorker runs the structural pactl work: the device list and application
+// stream list/actions. These can fork several sequential processes, so they
+// never share the urgent worker's queue.
 func (c *Client) deviceWorker() {
 	for {
 		select {
@@ -567,21 +577,13 @@ func (c *Client) deviceWorker() {
 		}
 		for {
 			c.pendingMu.Lock()
-			defaultName, defaultKind := c.pendingDefault, c.pendingDefaultKind
 			list := c.pendingList
 			defaultCheck := c.pendingDefaultCheck
 			streamList := c.pendingStreamList
 			streamActions := c.pendingStreams
-			c.pendingDefault, c.pendingDefaultKind = "", SinkDevice
 			c.pendingList, c.pendingDefaultCheck, c.pendingStreamList, c.pendingStreams = false, false, false, nil
 			c.pendingMu.Unlock()
 
-			if defaultName != "" {
-				c.run("set default", "pactl", defaultCommand(defaultKind), defaultName)
-				// The list carries the current marker, so read it again.
-				list = true
-				c.requestRefresh()
-			}
 			if defaultCheck {
 				// A server change or a fresh subscription: read the devices so
 				// the default comparison runs even while the card is closed.
@@ -611,7 +613,7 @@ func (c *Client) deviceWorker() {
 			}
 
 			c.pendingMu.Lock()
-			more := c.pendingDefault != "" || c.pendingList || c.pendingDefaultCheck ||
+			more := c.pendingList || c.pendingDefaultCheck ||
 				c.pendingStreamList || len(c.pendingStreams) != 0
 			c.pendingMu.Unlock()
 			if !more {
