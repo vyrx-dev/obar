@@ -1277,6 +1277,7 @@ func main() {
 		hasExtraMounts bool
 		folders        []system.DiskFolder
 		hasFolders     bool
+		foldersScanned bool
 		done           bool
 	}
 	// One disk probe is in flight at a time, so a burst of opens never starts
@@ -2409,10 +2410,15 @@ func main() {
 		go func() {
 			mounts := system.ReadDiskMounts(diskMenuLimit)
 			var extraMounts []system.DiskMount
+			var folders []system.DiskFolder
+			hasFolders := false
 			if len(customPaths) > 0 && !scanFolders {
-				// The folder cache is warm; still read the configured mount
-				// points, which are one statfs each.
-				extraMounts, _ = system.ReadCustomDiskEntries(customPaths, mounts, &diskCustomCache, time.Now())
+				// The folder floor is warm, but the custom cache validates its
+				// own resolved path list: a drive mounted over a previously
+				// scanned directory refreshes here and must reach the card so
+				// the same path never appears as both meter and folder.
+				extraMounts, folders = system.ReadCustomDiskEntries(customPaths, mounts, &diskCustomCache, time.Now())
+				hasFolders = true
 			}
 			diskMountResults <- diskProbeResult{
 				epoch:          epoch,
@@ -2420,12 +2426,13 @@ func main() {
 				hasMounts:      true,
 				extraMounts:    extraMounts,
 				hasExtraMounts: len(customPaths) > 0,
+				folders:        folders,
+				hasFolders:     hasFolders,
 				done:           !scanFolders,
 			}
 			if !scanFolders {
 				return
 			}
-			var folders []system.DiskFolder
 			if len(customPaths) > 0 {
 				// The custom probe keeps its own 60 s cache, so reopening the
 				// card within a minute is a cache hit, not another walk.
@@ -2439,6 +2446,7 @@ func main() {
 				hasExtraMounts: len(customPaths) > 0,
 				folders:        folders,
 				hasFolders:     true,
+				foldersScanned: true,
 				done:           true,
 			}
 		}()
@@ -4603,7 +4611,9 @@ func main() {
 				}
 				if result.hasFolders {
 					diskFolders, diskFoldersLoaded = result.folders, true
-					diskFoldersCachedAt = time.Now()
+					if result.foldersScanned {
+						diskFoldersCachedAt = time.Now()
+					}
 				}
 				if diskMenu != nil && diskMenu.IsOpen() && diskMenuBar != nil &&
 					bars[diskMenuBar.Output()] == diskMenuBar {

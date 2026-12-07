@@ -501,6 +501,54 @@ func TestDiskMenuNestedFoldersCountOnceOnTheMeter(t *testing.T) {
 	}
 }
 
+func TestDiskStoragePlanUsesResolvedPathForAliasNesting(t *testing.T) {
+	root := diskTestRoot()
+	alias := system.DiskFolder{
+		Name: "alias", Path: "/home/u/alias", ResolvedPath: "/home/u/work", Bytes: 100 << 30,
+	}
+	nested := system.DiskFolder{
+		Name: "work/app", Path: "/home/u/work/app", ResolvedPath: "/home/u/work/app", Bytes: 60 << 30,
+	}
+	folders := []system.DiskFolder{alias, nested}
+
+	plan := diskStoragePlan(folders, root)
+	if _, ok := plan.colors["work/app"]; ok {
+		t.Fatalf("plan colours = %+v, want the nested resolved path excluded", plan.colors)
+	}
+	if plan.colors["alias"] != theme.DiskSegmentColors[0] {
+		t.Fatalf("alias colour = %#v, want the first segment colour", plan.colors["alias"])
+	}
+
+	_, items := diskMenuItems([]system.DiskMount{root}, nil, folders, false)
+	if row := diskRowByLabel(t, items, "alias"); row.LeadingDot != theme.DiskSegmentColors[0] {
+		t.Fatalf("alias row = %+v, want its meter colour", row)
+	}
+	if row := diskRowByLabel(t, items, "work/app"); row.LeadingDot.A != 0 || !row.LeadingDotSlot {
+		t.Fatalf("work/app row = %+v, want an aligned empty dot slot", row)
+	}
+}
+
+func TestDiskStoragePlanKeepsSymlinkOutsideSeparate(t *testing.T) {
+	root := diskTestRoot()
+	work := system.DiskFolder{
+		Name: "work", Path: "/home/u/work", ResolvedPath: "/home/u/work", Bytes: 100 << 30,
+	}
+	outside := system.DiskFolder{
+		Name: "work/link", Path: "/home/u/work/link", ResolvedPath: "/outside", Bytes: 60 << 30,
+	}
+	plan := diskStoragePlan([]system.DiskFolder{work, outside}, root)
+	if plan.colors["work"] != theme.DiskSegmentColors[0] {
+		t.Fatalf("work colour = %#v, want the first segment colour", plan.colors["work"])
+	}
+	if plan.colors["work/link"] != theme.DiskSegmentColors[1] {
+		t.Fatalf("link colour = %#v, want the second segment colour for its separate resolved path",
+			plan.colors["work/link"])
+	}
+	if len(plan.segments) != 3 || plan.segments[2].Color != theme.DiskOtherFill {
+		t.Fatalf("segments = %+v, want both folders plus other-used", plan.segments)
+	}
+}
+
 func TestFormatDiskBytes(t *testing.T) {
 	tests := map[uint64]string{
 		0:         "0B",

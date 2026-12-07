@@ -206,7 +206,7 @@ func diskStoragePlan(folders []system.DiskFolder, root system.DiskMount) diskMet
 	return plan
 }
 
-// diskTopLevelFolders drops any folder whose cleaned path is a strict
+// diskTopLevelFolders drops any folder whose resolved path is a strict
 // descendant of another eligible folder. The nested folder keeps its row in the
 // list, but its bytes must not be counted a second time on the root meter.
 func diskTopLevelFolders(folders []system.DiskFolder) []system.DiskFolder {
@@ -215,12 +215,14 @@ func diskTopLevelFolders(folders []system.DiskFolder) []system.DiskFolder {
 	}
 	top := make([]system.DiskFolder, 0, len(folders))
 	for _, folder := range folders {
+		path := diskFolderAncestryPath(folder)
 		nested := false
 		for _, other := range folders {
-			if folder.Path == "" || other.Path == "" || folder.Path == other.Path {
+			otherPath := diskFolderAncestryPath(other)
+			if path == "" || otherPath == "" || path == otherPath {
 				continue
 			}
-			if strings.HasPrefix(folder.Path, other.Path+"/") {
+			if strings.HasPrefix(path, otherPath+"/") {
 				nested = true
 				break
 			}
@@ -230,6 +232,15 @@ func diskTopLevelFolders(folders []system.DiskFolder) []system.DiskFolder {
 		}
 	}
 	return top
+}
+
+// diskFolderAncestryPath prefers the canonical target so a symlink alias and
+// its target never both count toward the same nested bytes.
+func diskFolderAncestryPath(folder system.DiskFolder) string {
+	if folder.ResolvedPath != "" {
+		return folder.ResolvedPath
+	}
+	return folder.Path
 }
 
 // diskByteSum adds two byte counts without wrapping, so a pathological folder

@@ -616,6 +616,9 @@ func TestExpandDiskPath(t *testing.T) {
 		{"/", "/home/u", "/"},
 		{"relative/path", "/home/u", ""},
 		{"~other/path", "/home/u", ""},
+		{"~", "relative/home", ""},
+		{"~/Projects", "relative/home", ""},
+		{"/mnt/data", "relative/home", "/mnt/data"},
 	}
 	for _, test := range tests {
 		if got := ExpandDiskPath(test.raw, test.home); got != test.want {
@@ -720,7 +723,11 @@ func TestReadCustomDiskEntriesBuildsMountMeter(t *testing.T) {
 		t.Fatalf("extra = %+v folders = %+v, want one mount row and no folder walk", extra, folders)
 	}
 	mount := extra[0]
-	if mount.Mount != mountPath || mount.Source != "/dev/sdb1" || mount.FSType != "ext4" {
+	resolvedMount, err := filepath.EvalSymlinks(mountPath)
+	if err != nil {
+		t.Fatalf("resolve mount: %v", err)
+	}
+	if mount.Mount != resolvedMount || mount.Source != "/dev/sdb1" || mount.FSType != "ext4" {
 		t.Fatalf("mount = %+v, want the configured mount point", mount)
 	}
 	if mount.TotalBytes == 0 || mount.UsedBytes > mount.TotalBytes || mount.Percent < 0 || mount.Percent > 100 {
@@ -759,6 +766,136 @@ func TestReadCustomDiskEntriesFollowsConfiguredSymlinkRoot(t *testing.T) {
 	}
 	if folders[0].Path != link || folders[0].Bytes == 0 {
 		t.Fatalf("folder = %+v, want the configured path and its target's bytes", folders[0])
+	}
+	if folders[0].ResolvedPath != target {
+		t.Fatalf("resolved path = %q, want %q", folders[0].ResolvedPath, target)
+	}
+}
+
+func TestReadCustomDiskEntriesResolvesSymlinkAliasForNesting(t *testing.T) {
+	home := t.TempDir()
+	work := filepath.Join(home, "work")
+	nested := filepath.Join(work, "app")
+	writeDiskTestFile(t, filepath.Join(work, "notes.bin"), 1<<20)
+	writeDiskTestFile(t, filepath.Join(nested, "app.bin"), 2<<20)
+	alias := filepath.Join(home, "alias")
+	if err := os.Symlink(work, alias); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	_, folders := readCustomDiskEntries([]string{alias, nested}, nil, home, nil, nil, time.Now(), unix.Statfs)
+	if len(folders) != 2 {
+		t.Fatalf("folders = %+v, want the alias and its nested target", folders)
+	}
+	byPath := make(map[string]DiskFolder, len(folders))
+	for _, folder := range folders {
+		byPath[folder.Path] = folder
+	}
+	if byPath[alias].ResolvedPath != work {
+		t.Fatalf("alias resolved path = %q, want %q", byPath[alias].ResolvedPath, work)
+	}
+	if byPath[nested].ResolvedPath != nested {
+		t.Fatalf("nested resolved path = %q, want %q", byPath[nested].ResolvedPath, nested)
+	}
+	if byPath[alias].Name != "alias" || byPath[nested].Name != "work/app" {
+		t.Fatalf("names = %q/%q, want alias and work/app", byPath[alias].Name, byPath[nested].Name)
+	}
+}
+
+func TestReadCustomDiskEntriesResolvesSymlinkOutsideHome(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatalf("mkdir home: %v", err)
+	}
+	outside := filepath.Join(root, "outside")
+	writeDiskTestFile(t, filepath.Join(outside, "data.bin"), 1<<20)
+	work := filepath.Join(home, "work")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatalf("mkdir work: %v", err)
+	}
+	link := filepath.Join(work, "link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+
+	_, folders := readCustomDiskEntries([]string{link}, nil, home, nil, nil, time.Now(), unix.Statfs)
+	if len(folders) != 1 {
+		t.Fatalf("folders = %+v, want the symlinked directory", folders)
+	}
+	if folders[0].Path != link || folders[0].ResolvedPath != outside || folders[0].Bytes == 0 {
+		t.Fatalf("folder = %+v, want configured link and resolved outside target", folders[0])
+	}
+}
+
+func TestReadCustomDiskEntriesClassifiesSymlinkByResolvedMountPoint(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatalf("mkdir home: %v", err)
+	}
+	outside := filepath.Join(root, "outside")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatalf("mkdir outside: %v", err)
+	}
+	link := filepath.Join(home, "mounted")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	mounts := []DiskMount{{Mount: outside, Source: "/dev/sdc1", FSType: "ext4"}}
+
+	extra, folders := readCustomDiskEntries([]string{link}, mounts, home,
+		map[string]struct{}{outside: {}}, nil, time.Now(), unix.Statfs)
+	if len(folders) != 0 {
+		t.Fatalf("folders = %+v, want the mount classified by its resolved target", folders)
+	}
+	if len(extra) != 1 || extra[0].Mount != outside {
+		t.Fatalf("extra = %+v, want the resolved outside mount point", extra)
+	}
+}
+
+func TestReadCustomDiskEntriesInvalidatesCacheWhenDirectoryBecomesMount(t *testing.T) {
+	home := t.TempDir()
+	data := filepath.Join(home, "data")
+	writeDiskTestFile(t, filepath.Join(data, "file.bin"), 1<<20)
+	cache := &DiskFolderCache{}
+	base := time.Unix(1_700_000_000, 0)
+
+	extra, folders := readCustomDiskEntries([]string{data}, nil, home, nil, cache, base, unix.Statfs)
+	if len(extra) != 0 || len(folders) != 1 {
+		t.Fatalf("initial extra = %+v folders = %+v, want one folder", extra, folders)
+	}
+
+	mounts := []DiskMount{{Mount: data, Source: "/dev/sdb1", FSType: "ext4"}}
+	extra, folders = readCustomDiskEntries([]string{data}, mounts, home,
+		map[string]struct{}{data: {}}, cache, base.Add(10*time.Second), unix.Statfs)
+	if len(folders) != 0 {
+		t.Fatalf("folders = %+v, want the cached folder invalidated by the new mount", folders)
+	}
+	if len(extra) != 1 || extra[0].Mount != data {
+		t.Fatalf("extra = %+v, want the same path shown only as a mount", extra)
+	}
+}
+
+func TestDiskFolderBytesReadsLargeDirectoryInBatches(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "many")
+	writeDiskTestFile(t, filepath.Join(dir, "first.bin"), 512)
+	for index := 0; index < 300; index++ {
+		path := filepath.Join(dir, fmt.Sprintf("file-%03d.bin", index))
+		if err := os.WriteFile(path, make([]byte, 512), 0o644); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatalf("lstat dir: %v", err)
+	}
+	stat := info.Sys().(*syscall.Stat_t)
+	perFile := allocatedTestBytes(t, filepath.Join(dir, "first.bin"))
+	budget := 10000
+	got := diskFolderBytes(dir, uint64(stat.Dev), time.Time{}, &budget)
+	if want := perFile * 301; got != want {
+		t.Fatalf("folder bytes = %d, want %d across multiple ReadDir batches", got, want)
 	}
 }
 
