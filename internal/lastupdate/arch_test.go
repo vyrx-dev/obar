@@ -1,0 +1,95 @@
+package lastupdate
+
+import (
+	"testing"
+	"time"
+)
+
+const archSyncOnly = `[2026-12-05T10:19:00+0530] [PACMAN] Running 'pacman -Sy'
+[2026-12-05T10:19:01+0530] [PACMAN] synchronizing package lists
+[2026-12-05T10:19:02+0530] [ALPM] transaction completed
+`
+
+const archSingleInstall = `[2026-12-05T10:20:00+0530] [PACMAN] Running 'pacman -S foo'
+[2026-12-05T10:20:01+0530] [ALPM] upgraded foo (1.0-1 -> 1.1-1)
+[2026-12-05T10:20:02+0530] [ALPM] transaction completed
+`
+
+const archFullUpgrade = `[2026-12-05T10:20:30+0530] [PACMAN] Running 'pacman -Syu'
+[2026-12-05T10:20:31+0530] [PACMAN] synchronizing package lists
+[2026-12-05T10:20:33+0530] [PACMAN] starting full system upgrade
+[2026-12-05T10:20:40+0530] [ALPM] upgraded foo (1.0-1 -> 1.1-1)
+[2026-12-05T10:20:41+0530] [ALPM] upgraded bar (2.0-1 -> 2.1-1)
+[2026-12-05T10:20:42+0530] [ALPM] transaction completed
+`
+
+func TestParsePacmanLog(t *testing.T) {
+	cases := []struct {
+		name string
+		log  string
+		want time.Time
+		ok   bool
+	}{
+		{"sync only", archSyncOnly, time.Time{}, false},
+		{"single install", archSingleInstall, time.Time{}, false},
+		{
+			name: "full upgrade",
+			log:  archFullUpgrade,
+			want: time.Date(2026, 12, 5, 10, 20, 42, 0, time.FixedZone("", 5*3600+30*60)),
+			ok:   true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := parsePacmanLog([]byte(tc.log))
+			if ok != tc.ok || !got.Equal(tc.want) {
+				t.Fatalf("parsePacmanLog() = %v/%v, want %v/%v", got, ok, tc.want, tc.ok)
+			}
+		})
+	}
+}
+
+func TestParsePacmanLogTakesTheNewestTransaction(t *testing.T) {
+	log := archFullUpgrade + `[2026-12-06T09:00:00+0530] [PACMAN] starting full system upgrade
+[2026-12-06T09:00:01+0530] [ALPM] upgraded foo (1.0-1 -> 1.1-1)
+[2026-12-06T09:00:02+0530] [ALPM] transaction completed
+`
+	got, ok := parsePacmanLog([]byte(log))
+	if !ok {
+		t.Fatal("newest transaction was not detected")
+	}
+	want := time.Date(2026, 12, 6, 9, 0, 2, 0, time.FixedZone("", 5*3600+30*60))
+	if !got.Equal(want) {
+		t.Fatalf("newest = %v, want %v", got, want)
+	}
+}
+
+func TestParsePacmanLegacyTimestamp(t *testing.T) {
+	log := `[2026-12-05 10:20] [PACMAN] Running 'pacman -Syu'
+[2026-12-05 10:20] [PACMAN] starting full system upgrade
+[2026-12-05 10:21] [ALPM] upgraded foo (1.0-1 -> 1.1-1)
+[2026-12-05 10:22] [ALPM] transaction completed
+`
+	got, ok := parsePacmanLog([]byte(log))
+	if !ok {
+		t.Fatal("legacy timestamp transaction was not detected")
+	}
+	want := time.Date(2026, 12, 5, 10, 22, 0, 0, time.Local)
+	if !got.Equal(want) {
+		t.Fatalf("legacy = %v, want %v", got, want)
+	}
+}
+
+func TestParsePacmanFallsBackToTheLastUpgradedLine(t *testing.T) {
+	log := `[2026-12-05T10:20:33+0530] [PACMAN] starting full system upgrade
+[2026-12-05T10:20:40+0530] [ALPM] upgraded foo (1.0-1 -> 1.1-1)
+`
+	timestamp, ok := parsePacmanLog([]byte(log))
+	if !ok {
+		t.Fatal("unfinished transaction with a real upgrade was not detected")
+	}
+	want := time.Date(2026, 12, 5, 10, 20, 40, 0, time.FixedZone("", 5*3600+30*60))
+	if !timestamp.Equal(want) {
+		t.Fatalf("fallback = %v, want the last upgraded line %v", timestamp, want)
+	}
+}

@@ -22,7 +22,7 @@ func TestOnlyTenModuleBoxesToggleOnMiddlePress(t *testing.T) {
 		targetVolume:    "volume",
 		targetBattery:   "battery",
 		targetBluetooth: "bluetooth",
-		targetNix:       "nix",
+		targetUpdates:   "updates",
 	}
 	others := []clickTarget{
 		targetElsewhere, targetRecording, targetTray, targetWorkspaces, targetMedia, targetClock,
@@ -66,8 +66,8 @@ func TestToggleChangesOnlyOneModule(t *testing.T) {
 }
 
 func TestLoadedTextModulesIgnoreUnknownIDs(t *testing.T) {
-	state := newTextModuleState([]string{"volume", "ghost", "volume", "bluetooth", "nix"})
-	if ids := state.list(); len(ids) != 3 || ids[0] != "volume" || ids[1] != "bluetooth" || ids[2] != "nix" {
+	state := newTextModuleState([]string{"volume", "ghost", "volume", "bluetooth", "updates"})
+	if ids := state.list(); len(ids) != 3 || ids[0] != "volume" || ids[1] != "bluetooth" || ids[2] != "updates" {
 		t.Fatalf("state = %v, want [volume bluetooth nix]", ids)
 	}
 }
@@ -80,7 +80,7 @@ func TestTextModulesPersistAlongsideMediaPlayer(t *testing.T) {
 	}
 	state := newTextModuleState(nil)
 	list := state.toggle("wifi")
-	list = append(list, "bluetooth", "nix", "github", "ai", "cpu", "memory", "disk", "volume", "battery")
+	list = append(list, "bluetooth", "updates", "github", "ai", "cpu", "memory", "disk", "volume", "battery")
 	if err := settings.SaveTextModules(list); err != nil {
 		t.Fatalf("SaveTextModules() = %v", err)
 	}
@@ -92,7 +92,7 @@ func TestTextModulesPersistAlongsideMediaPlayer(t *testing.T) {
 	if values.MediaPlayer != "mpd" {
 		t.Fatalf("MediaPlayer = %q, want mpd", values.MediaPlayer)
 	}
-	want := []string{"cpu", "memory", "disk", "ai", "github", "wifi", "volume", "battery", "bluetooth", "nix"}
+	want := []string{"cpu", "memory", "disk", "ai", "github", "wifi", "volume", "battery", "bluetooth", "updates"}
 	if len(values.TextModules) != len(want) {
 		t.Fatalf("TextModules = %v, want all ten", values.TextModules)
 	}

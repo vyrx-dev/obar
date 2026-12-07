@@ -46,7 +46,7 @@ var (
 
 // TextModuleIDs lists the modules whose label can switch between the icon and
 // the existing text label, in the canonical order the file stores.
-var TextModuleIDs = [...]string{"cpu", "memory", "disk", "ai", "github", "wifi", "volume", "battery", "bluetooth", "nix"}
+var TextModuleIDs = [...]string{"cpu", "memory", "disk", "ai", "github", "wifi", "volume", "battery", "bluetooth", "updates"}
 
 // Persisted strings for the bar edge, the tray mode and the surface opacity.
 // An absent or unknown value falls back to the bottom edge, the normal icon
@@ -79,7 +79,7 @@ const (
 // draws its default right chain. GitHub is in the schema before its module
 // lands; the bar draws nothing for it until then.
 var ModuleIDs = [...]string{
-	"workspaces", "media", "recording", "tray", "nix",
+	"workspaces", "media", "recording", "tray", "updates",
 	"cpu", "memory", "disk", "ai", "github",
 	"bluetooth", "wifi", "volume", "battery", "clock",
 }
@@ -127,13 +127,24 @@ func DefaultModules() []Module {
 		Module{ID: "media", Enabled: true, Section: SectionCenter, Order: 0},
 	)
 	right := [...]string{
-		"recording", "tray", "nix", "cpu", "memory", "disk", "ai",
+		"recording", "tray", "updates", "cpu", "memory", "disk", "ai",
 		"github", "bluetooth", "wifi", "volume", "battery", "clock",
 	}
 	for order, id := range right {
 		modules = append(modules, Module{ID: id, Enabled: true, Section: SectionRight, Order: order})
 	}
 	return modules
+}
+
+// migrateModuleID folds the legacy Nix-only module name into the universal
+// last-update module. Every load path runs it before validation, so an
+// existing layout.json keeps the row's section, order, enabled state and text
+// mode exactly where the owner left it.
+func migrateModuleID(id string) string {
+	if id == "nix" {
+		return "updates"
+	}
+	return id
 }
 
 // ValidModule reports whether id names a module this build understands.
@@ -183,6 +194,7 @@ func normalizeModules(input []Module) []Module {
 	maxOrder := map[Section]int{}
 
 	for _, module := range input {
+		module.ID = migrateModuleID(module.ID)
 		if !ValidModule(module.ID) || seen[module.ID] {
 			continue
 		}
@@ -521,6 +533,7 @@ func textModuleSetting(document map[string]any) []string {
 func canonicalTextModules(ids []string) []string {
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
+		id = migrateModuleID(id)
 		if ValidTextModule(id) {
 			seen[id] = true
 		}
@@ -632,6 +645,7 @@ func moduleSetting(document map[string]any) []Module {
 			continue
 		}
 		id, _ := object["id"].(string)
+		id = migrateModuleID(id)
 		if !ValidModule(id) {
 			continue
 		}

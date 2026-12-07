@@ -10,6 +10,15 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
+func TestLayoutEntryLabelNamesTheLastUpdateModule(t *testing.T) {
+	if got := layoutEntryLabel("updates"); got != "last update" {
+		t.Fatalf("updates label = %q, want last update", got)
+	}
+	if got := layoutEntryLabel("cpu"); got != "cpu" {
+		t.Fatalf("cpu label = %q, want cpu", got)
+	}
+}
+
 func TestLayoutEntriesRoundTripTheDefault(t *testing.T) {
 	modules := settings.DefaultModules()
 	entries := layoutEntriesFromModules(modules)

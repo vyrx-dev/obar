@@ -27,7 +27,7 @@ const (
 	targetCPU
 	targetMemory
 	targetDisk
-	targetNix
+	targetUpdates
 	targetClock
 )
 
@@ -59,8 +59,8 @@ func textToggleTarget(target clickTarget, button uint32) (string, bool) {
 		return "ai", true
 	case targetGitHub:
 		return "github", true
-	case targetNix:
-		return "nix", true
+	case targetUpdates:
+		return "updates", true
 	}
 	return "", false
 }

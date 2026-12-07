@@ -84,7 +84,7 @@ func inkInRegion(canvas *render.Canvas, x0, x1 int32) bool {
 }
 
 func nixInkLeft(b *Bar) int32 {
-	left, _ := unpackBox(b.box(ModuleNix).Load())
+	left, _ := unpackBox(b.box(ModuleUpdates).Load())
 	return left + 6*b.scale
 }
 

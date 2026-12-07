@@ -82,6 +82,7 @@ type Detail struct {
 	Generation      int
 	GenerationCount int
 	LastRebuild     time.Time
+	LastUpdate      time.Time
 	Inputs          []InputInfo
 	TotalInputs     int
 }
@@ -188,7 +189,8 @@ func (c *Client) Snapshot() Status {
 // only when the card opens, so it costs nothing while the card is closed.
 func (c *Client) Detail(now time.Time) Detail {
 	detail := Detail{Status: readStatus(c.path, c.versionPath, now)}
-	if running, ok := readRunningVersion(c.versionPath); ok {
+	running, runningOK := readRunningVersion(c.versionPath)
+	if runningOK {
 		detail.Release = running.Release
 		detail.RunningRev = running.Rev
 	}
@@ -196,9 +198,28 @@ func (c *Client) Detail(now time.Time) Detail {
 	if nixpkgs, ok := lock.rootInputNode("nixpkgs"); ok {
 		detail.LockedRev = shortRev(nixpkgs.Locked.Rev)
 	}
+	detail.LastUpdate = readLastUpdate(c.path, lock, running, runningOK)
 	detail.Generation, detail.GenerationCount, detail.LastRebuild = readGeneration(c.profilesDir)
 	detail.Inputs, detail.TotalInputs = readInputs(lock, now)
 	return detail
+}
+
+// readLastUpdate returns the timestamp the day count is measured from, using
+// exactly the same precedence as readStatus.
+func readLastUpdate(lockPath string, lock *flakeLock, running runningVersion, runningOK bool) time.Time {
+	if runningOK {
+		if locked, ok := lock.matchingInput(running.Rev); ok && locked.LastModified > 0 {
+			return time.Unix(locked.LastModified, 0)
+		}
+		return running.Date
+	}
+	if locked, ok := lock.rootInputNode("nixpkgs"); ok && locked.Locked.LastModified > 0 {
+		return time.Unix(locked.Locked.LastModified, 0)
+	}
+	if info, err := os.Stat(lockPath); err == nil {
+		return info.ModTime()
+	}
+	return time.Time{}
 }
 
 // Close stops the watcher and waits for it to exit.

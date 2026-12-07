@@ -102,17 +102,19 @@ func TestMenuCatalogueIsSortedAndAliasesResolve(t *testing.T) {
 	if !sort.StringsAreSorted(names) {
 		t.Fatalf("menu names are not sorted: %v", names)
 	}
-	want := []string{"ai", "battery", "bluetooth", "calendar", "cpu", "disk", "github", "layout", "media", "memory", "nix", "notifications", "volume", "wallpaper", "wifi"}
+	want := []string{"ai", "battery", "bluetooth", "calendar", "cpu", "disk", "github", "layout", "media", "memory", "notifications", "updates", "volume", "wallpaper", "wifi"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("menu names = %v, want %v", names, want)
 	}
 
 	for alias, canonical := range map[string]string{
-		"audio":   "volume",
-		"clock":   "calendar",
-		"history": "notifications",
-		"power":   "battery",
-		"ram":     "memory",
+		"audio":       "volume",
+		"clock":       "calendar",
+		"history":     "notifications",
+		"last-update": "updates",
+		"nix":         "updates",
+		"power":       "battery",
+		"ram":         "memory",
 	} {
 		got, ok := canonicalMenuName(alias)
 		if !ok || got != canonical {
