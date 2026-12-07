@@ -78,6 +78,21 @@ func TestParseDiskMountsCollapsesBtrfsSubvolumes(t *testing.T) {
 	}
 }
 
+func TestParseDiskMountsCarriesFilesystemID(t *testing.T) {
+	stats := testDiskStat(100<<30, 50<<30, 50)
+	stats.Fsid = unix.Fsid{Val: [2]int32{11, 22}}
+	mounts := parseTestMounts(t, "/dev/sda1 / ext4 rw 0 0\n", 1, map[string]unix.Statfs_t{
+		"/": stats,
+	})
+	if len(mounts) != 1 {
+		t.Fatalf("mounts = %+v, want one root row", mounts)
+	}
+	if !mounts[0].HasFSID || mounts[0].FSID != [2]int32{11, 22} {
+		t.Fatalf("root fsid = %v (has %v), want {11 22}",
+			mounts[0].FSID, mounts[0].HasFSID)
+	}
+}
+
 func TestParseDiskMountsBootThresholds(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -439,6 +454,48 @@ func TestReadHomeFoldersSkipsMissingAndEmpty(t *testing.T) {
 	}
 	if want := allocatedTestBytes(t, filepath.Join(home, "Documents", "doc.bin")); folders[1].Bytes != want {
 		t.Errorf("Documents = %d bytes, want %d", folders[1].Bytes, want)
+	}
+}
+
+func TestReadHomeFoldersIncludesGames(t *testing.T) {
+	home := t.TempDir()
+	writeDiskTestFile(t, filepath.Join(home, "Games", "game.bin"), 2<<20)
+	folders := ReadHomeFolders(home, 6, 5*time.Second)
+	if len(folders) != 1 || folders[0].Name != "Games" {
+		t.Fatalf("folders = %+v, want the non-empty Games folder", folders)
+	}
+	if want := allocatedTestBytes(t, filepath.Join(home, "Games", "game.bin")); folders[0].Bytes != want {
+		t.Errorf("Games = %d bytes, want %d", folders[0].Bytes, want)
+	}
+}
+
+func TestReadHomeFoldersOmitsMissingGames(t *testing.T) {
+	home := t.TempDir()
+	writeDiskTestFile(t, filepath.Join(home, "Downloads", "big.bin"), 1<<20)
+	folders := ReadHomeFolders(home, 6, 5*time.Second)
+	if len(folders) != 1 || folders[0].Name != "Downloads" {
+		t.Fatalf("folders = %+v, want no Games row when the folder is absent", folders)
+	}
+}
+
+func TestReadHomeFoldersCarriesFilesystemID(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "Games")
+	writeDiskTestFile(t, filepath.Join(path, "game.bin"), 1<<20)
+	folders := ReadHomeFolders(home, 6, 5*time.Second)
+	if len(folders) != 1 {
+		t.Fatalf("folders = %+v, want the Games row", folders)
+	}
+	var stats unix.Statfs_t
+	if err := unix.Statfs(path, &stats); err != nil {
+		t.Skipf("statfs %s: %v", path, err)
+	}
+	want := [2]int32{stats.Fsid.Val[0], stats.Fsid.Val[1]}
+	if want == [2]int32{} {
+		t.Skip("this filesystem reports an all-zero fsid")
+	}
+	if folders[0].FSID != want || !folders[0].HasFSID {
+		t.Fatalf("Games fsid = %v (has %v), want %v", folders[0].FSID, folders[0].HasFSID, want)
 	}
 }
 

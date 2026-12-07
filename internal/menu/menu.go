@@ -80,6 +80,13 @@ type Segment struct {
 	Active bool
 }
 
+// MeterSegment is one coloured slice of a Meter's track. Percent is that
+// slice's share of the whole 100% bar, not a share of the filled part.
+type MeterSegment struct {
+	Percent float64
+	Color   color.RGBA
+}
+
 // Item is one row in a menu card. Height overrides the default height. Section
 // draws a small label; Inset draws a distinct block (the Wi-Fi current
 // connection). Icon renders a Nerd Font glyph in a fixed left column. Trailing
@@ -172,6 +179,10 @@ type Item struct {
 	// 10 px reset line (TrailingDetail) under the label. It never hovers,
 	// selects or starts an interaction.
 	Meter bool
+	// MeterSegments splits a Meter's track into coloured slices instead of one
+	// solid fill. DetailWarning and DetailCritical keep the plain warning fill
+	// so low-space urgency stays unmistakable.
+	MeterSegments []MeterSegment
 	// EndDot draws a 6 px filled status dot at the right text edge, used for
 	// the active AI account.
 	EndDot bool
@@ -239,6 +250,12 @@ type Item struct {
 	// Dot draws a small secondary dot before the label, marking a stream that
 	// is playing without a row highlight.
 	Dot bool
+	// LeadingDot draws a 6 px colour dot before the label on a plain row, used
+	// by the disk card to tie a folder row to its meter segment. LeadingDotSlot
+	// reserves the same column when a later row has no dot, so every folder
+	// name shares one left edge.
+	LeadingDot     color.RGBA
+	LeadingDotSlot bool
 	// Image draws a raster icon in the icon column instead of Icon. TightIcon
 	// hugs the label 6 px after the image's advance.
 	Image *image.NRGBA
@@ -2831,6 +2848,15 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				withContent(theme.MenuSecondaryForeground))
 			labelX += 8 * scale
 		}
+		if item.LeadingDot.A > 0 {
+			canvas.FillCircle(labelX+3*scale, top+rowHeight/2, 3*scale,
+				withContent(item.LeadingDot))
+			labelX += 10 * scale
+		} else if item.LeadingDotSlot {
+			// A folder without its own meter colour keeps the same text edge
+			// as the coloured rows above it.
+			labelX += 10 * scale
+		}
 
 		// A plain row ends with up to two icon buttons: the primary action
 		// rightmost, the second action to its left. Trailing text is measured
@@ -4385,8 +4411,15 @@ func (m *Menu) drawMeter(canvas *render.Canvas, item Item, top, rowHeight, conte
 	if radius > trackHeight/2 {
 		radius = trackHeight / 2
 	}
+	if len(item.MeterSegments) > 0 && !item.DetailWarning && !item.DetailCritical {
+		// A segmented storage meter paints its slices and only the uncovered
+		// gaps, so no pixel is faded twice at partial content opacity.
+		drawMeterSegments(canvas, item.MeterSegments, contentX, trackY, contentW,
+			trackHeight, radius, scale, withContent)
+		return
+	}
 	canvas.FillRoundRectCorners(contentX, trackY, contentW, trackHeight,
-		radius, radius, radius, radius, withContent(theme.MenuSelectedBackground))
+		radius, radius, radius, radius, withContent(theme.MenuMeterTrack))
 	if level > 0 {
 		fillWidth := int32(math.Round(float64(contentW) * float64(level) / 100))
 		if fillWidth < scale {
@@ -4395,6 +4428,129 @@ func (m *Menu) drawMeter(canvas *render.Canvas, item Item, top, rowHeight, conte
 		canvas.FillRoundRectCorners(contentX, trackY, fillWidth, trackHeight,
 			radius, radius, radius, radius, withContent(fillColour))
 	}
+}
+
+// drawMeterSegments paints a segmented meter as disjoint pixels: coloured
+// slices clipped to the track's capsule geometry, and the neutral track only in
+// the gaps between slices and the free space after them. Because every pixel is
+// painted once, a partially faded row blends the slice colour directly instead
+// of fading it over an already-faded track.
+func drawMeterSegments(canvas *render.Canvas, segments []MeterSegment, x, y, width, height, radius, scale int32, withContent func(color.RGBA) color.RGBA) {
+	if width <= 0 || height <= 0 {
+		return
+	}
+	paintTrack := func(clipX, clipW int32) {
+		if clipW <= 0 {
+			return
+		}
+		canvas.FillRoundRectSegment(x, y, width, height,
+			radius, radius, radius, radius,
+			clipX, y, clipW, height, withContent(theme.MenuMeterTrack))
+	}
+
+	// Normalize by the largest finite slice first. Even two 1e307 shares then
+	// become weights 1 and 1, so neither the weight sum nor a width product can
+	// overflow float64 or round into a bogus int32.
+	maxPercent := 0.0
+	for _, segment := range segments {
+		if meterSegmentPercent(segment.Percent) && segment.Percent > maxPercent {
+			maxPercent = segment.Percent
+		}
+	}
+	type meterSlice struct {
+		left  int32
+		right int32
+		color color.RGBA
+	}
+	slices := make([]meterSlice, 0, len(segments))
+	if maxPercent > 0 {
+		weights := make([]float64, 0, len(segments))
+		colours := make([]color.RGBA, 0, len(segments))
+		totalWeight := 0.0
+		for _, segment := range segments {
+			if !meterSegmentPercent(segment.Percent) {
+				continue
+			}
+			weight := segment.Percent / maxPercent
+			weights = append(weights, weight)
+			colours = append(colours, segment.Color)
+			totalWeight += weight
+		}
+		if totalWeight > 0 {
+			filledFraction := 1.0
+			if maxPercent < 100 {
+				// Below 100 the product stays far from overflow, and the
+				// clamp covers slices whose sum exceeds the whole track.
+				filledFraction = maxPercent * totalWeight / 100
+				if filledFraction > 1 {
+					filledFraction = 1
+				}
+			}
+			filledWidth := int32(math.Round(float64(width) * filledFraction))
+			if filledWidth > width {
+				filledWidth = width
+			}
+			if filledWidth > 0 {
+				edges := make([]int32, 1, len(weights)+1)
+				edges[0] = x
+				cumulative := 0.0
+				for _, weight := range weights {
+					cumulative += weight
+					edges = append(edges, x+int32(math.Round(float64(filledWidth)*cumulative/totalWeight)))
+				}
+				edges[len(edges)-1] = x + filledWidth
+
+				// A hairline gap only earns its place between two slices wide
+				// enough to survive it without turning into slivers.
+				const minGapSlice int32 = 3
+				for index, colour := range colours {
+					left, right := edges[index], edges[index+1]
+					sliceWidth := right - left
+					if sliceWidth <= 0 {
+						continue
+					}
+					if index+1 < len(weights) {
+						nextWidth := edges[index+2] - edges[index+1]
+						if sliceWidth >= minGapSlice*scale && nextWidth >= minGapSlice*scale && sliceWidth > scale {
+							right -= scale
+						}
+					}
+					if right > left {
+						slices = append(slices, meterSlice{left: left, right: right, color: colour})
+					}
+				}
+			}
+		}
+	}
+
+	if len(slices) == 0 {
+		paintTrack(x, width)
+		return
+	}
+	cursor := x
+	for _, slice := range slices {
+		if slice.left > cursor {
+			paintTrack(cursor, slice.left-cursor)
+		}
+		if slice.right > cursor {
+			cursor = slice.right
+		}
+	}
+	if cursor < x+width {
+		paintTrack(cursor, x+width-cursor)
+	}
+	for _, slice := range slices {
+		canvas.FillRoundRectSegment(x, y, width, height,
+			radius, radius, radius, radius,
+			slice.left, y, slice.right-slice.left, height, withContent(slice.color))
+	}
+}
+
+// meterSegmentPercent reports whether a slice share is usable: a finite value
+// greater than zero. Negative, NaN and infinite shares are dropped rather than
+// poisoning the normalization.
+func meterSegmentPercent(value float64) bool {
+	return value > 0 && !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
 // meterInlineLayout places the compact meter's right-hand cluster. The
