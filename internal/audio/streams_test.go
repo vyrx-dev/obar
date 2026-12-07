@@ -79,7 +79,7 @@ func TestStreamWorkerActions(t *testing.T) {
 	logPath, _ := fakeAudioPath(t)
 	c, cancel := testClient()
 	defer cancel()
-	go c.worker()
+	c.startWorkers()
 
 	c.SetStreamVolume(3177, 60)
 	waitForLog(t, logPath, "set-sink-input-volume 3177 60%")
@@ -93,7 +93,7 @@ func TestStreamWorkerCoalescesBurst(t *testing.T) {
 	logPath, _ := fakeAudioPath(t)
 	c, cancel := testClient()
 	defer cancel()
-	go c.worker()
+	c.startWorkers()
 
 	for percent := 0; percent <= 100; percent++ {
 		c.SetStreamVolume(3177, percent%101)
@@ -119,7 +119,7 @@ func TestStepStreamVolumeUsesTheCachedLevel(t *testing.T) {
 	logPath, _ := fakeAudioPath(t)
 	c, cancel := testClient()
 	defer cancel()
-	go c.worker()
+	c.startWorkers()
 
 	c.listStreams()
 	c.StepStreamVolume(3177, -1)

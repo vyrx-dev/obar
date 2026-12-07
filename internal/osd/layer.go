@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sync/atomic"
 
+	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
@@ -20,8 +21,9 @@ type layer struct {
 // configure dispatched between Realize and the caller's next Show cannot paint
 // a 0 % frame. It is an overlay layer with an empty input region and no
 // keyboard focus, so it never takes the pointer or a key, and it reserves no
-// exclusive zone.
-func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, level int, muted bool) (Surface, error) {
+// exclusive zone. faces draws the percentage label; nil keeps the capsule
+// track-only.
+func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, level int, muted bool, faces *render.FaceSet) (Surface, error) {
 	scale := info.Scale
 	if scale < 1 {
 		scale = 1
@@ -64,7 +66,7 @@ func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placemen
 	capsule.level.Store(int32(level))
 	capsule.muted.Store(muted)
 	surface.Draw = func(pixels []byte, width, height, stride, drawScale int32) {
-		Draw(pixels, width, height, stride, drawScale, int(capsule.level.Load()), capsule.muted.Load())
+		Draw(pixels, width, height, stride, drawScale, int(capsule.level.Load()), capsule.muted.Load(), faces)
 	}
 	// The blur region follows the configured surface size and current surface
 	// opacity on every commit: opaque sends an empty region, dimmed sends the

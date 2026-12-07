@@ -140,10 +140,11 @@ func fakeAudioPath(t *testing.T) (logPath, failPath string) {
 func testClient() (*Client, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Client{
-		updates: make(chan struct{}, 1),
-		wake:    make(chan struct{}, 1),
-		ctx:     ctx,
-		cancel:  cancel,
+		updates:    make(chan struct{}, 1),
+		wake:       make(chan struct{}, 1),
+		deviceWake: make(chan struct{}, 1),
+		ctx:        ctx,
+		cancel:     cancel,
 	}, cancel
 }
 
@@ -151,7 +152,7 @@ func TestDefaultCheckReadsDevicesWithAClosedCard(t *testing.T) {
 	logPath, _ := fakeAudioPath(t)
 	c, cancel := testClient()
 	defer cancel()
-	go c.worker()
+	c.startWorkers()
 
 	c.requestDefaultCheck()
 	waitForLog(t, logPath, "-f json list sinks")
@@ -196,7 +197,7 @@ func TestSetDefaultDeviceUsesStableNames(t *testing.T) {
 	logPath, _ := fakeAudioPath(t)
 	c, cancel := testClient()
 	defer cancel()
-	go c.worker()
+	c.startWorkers()
 
 	c.SetDefaultDevice("usb-sink", SinkDevice)
 	waitForLog(t, logPath, "set-default-sink usb-sink")
@@ -216,7 +217,7 @@ func TestSourceLevelsUseTheSourceNode(t *testing.T) {
 	logPath, _ := fakeAudioPath(t)
 	c, cancel := testClient()
 	defer cancel()
-	go c.worker()
+	c.startWorkers()
 
 	c.SetSourceVolume(40)
 	waitForLog(t, logPath, "set-volume @DEFAULT_AUDIO_SOURCE@ 40%")
@@ -235,7 +236,7 @@ func TestWatchCardReadsOnlyWhileOpen(t *testing.T) {
 	logPath, _ := fakeAudioPath(t)
 	c, cancel := testClient()
 	defer cancel()
-	go c.worker()
+	c.startWorkers()
 
 	c.WatchCard(false)
 	time.Sleep(100 * time.Millisecond)

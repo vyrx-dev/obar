@@ -15,13 +15,13 @@ func TestCapsuleBaseTakesTheGlobalOpacity(t *testing.T) {
 	pixels := make([]byte, width*height*4)
 
 	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
-	Draw(pixels, width, height, width*4, 1, 50, false)
+	Draw(pixels, width, height, width*4, 1, 50, false, nil)
 	if got := pixels[(27*width+10)*4+3]; got != 0xff {
 		t.Fatalf("opaque capsule alpha = %d, want 255", got)
 	}
 
 	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
-	Draw(pixels, width, height, width*4, 1, 50, false)
+	Draw(pixels, width, height, width*4, 1, 50, false, nil)
 	if got := pixels[(27*width+10)*4+3]; got != theme.SurfaceOpacityDimmed {
 		t.Fatalf("dimmed capsule alpha = %d, want %d", got, theme.SurfaceOpacityDimmed)
 	}
@@ -45,7 +45,7 @@ func TestDimmedCapsuleNeverExceedsItsAlpha(t *testing.T) {
 
 	width, height := int32(theme.OSDWidth), int32(theme.OSDHeight)
 	pixels := make([]byte, width*height*4)
-	Draw(pixels, width, height, width*4, 1, 100, false)
+	Draw(pixels, width, height, width*4, 1, 100, false, nil)
 
 	trackTop := (height-theme.OSDTrackHeight)/2 - 1
 	trackBottom := trackTop + theme.OSDTrackHeight + 2
