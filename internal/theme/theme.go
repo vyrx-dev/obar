@@ -297,15 +297,19 @@ const (
 	TrayChevronSize int32 = 18
 
 	// The OSD is one transient capsule for brightness and volume, in logical
-	// pixels and scaled with the output: a 200x54 capsule, a 156x6 track inset
-	// 22 px from each end, and 16 px of clearance beyond the bar's inner edge.
-	// It stays on screen with a 16 px edge floor on very narrow outputs.
-	OSDWidth         int32 = 200
+	// pixels and scaled with the output: a 240x54 capsule with a 156x6 track
+	// inset 18 px on the left and a right-aligned percentage in the remaining
+	// 48 px, plus 16 px of clearance beyond the bar's inner edge. It stays on
+	// screen with a 16 px edge floor on very narrow outputs.
+	OSDWidth         int32 = 240
 	OSDHeight        int32 = 54
 	OSDCapsuleRadius int32 = 0
 	OSDTrackWidth    int32 = 156
 	OSDTrackHeight   int32 = 6
-	OSDTrackInset    int32 = 22
+	OSDTrackInset    int32 = 18
+	// OSDTrackTextGap is the clear space the percentage label keeps from the
+	// track's right end, so even "150%" never touches the fill.
+	OSDTrackTextGap  int32 = 10
 	OSDEdgeInset     int32 = 16
 	OSDBarGap        int32 = 16
 	OSDHideDelay           = 1300 * time.Millisecond
@@ -631,11 +635,13 @@ var (
 
 	// The OSD capsule base alpha follows the global surface opacity. The track
 	// reuses the selected-row tone and the fill the bar's primary text tone; a
-	// muted volume keeps the level at 0.4 alpha.
-	OSDCapsuleBackground = color.RGBA{R: 0x14, G: 0x14, B: 0x14, A: 0xff}
-	OSDTrackBackground   = color.RGBA{R: 0x2b, G: 0x2b, B: 0x2b, A: 0xff}
-	OSDForeground        = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
-	OSDForegroundMuted   = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0x66}
+	// muted volume keeps the level at 0.4 alpha, and a level above 100 % warns
+	// with the shared amber instead of reading as a normal level.
+	OSDCapsuleBackground   = color.RGBA{R: 0x14, G: 0x14, B: 0x14, A: 0xff}
+	OSDTrackBackground     = color.RGBA{R: 0x2b, G: 0x2b, B: 0x2b, A: 0xff}
+	OSDForeground          = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
+	OSDForegroundMuted     = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0x66}
+	OSDAmplifiedForeground = WarningForeground
 
 	// Only a critical notification gets a 2 px danger accent; low and normal
 	// have no accent. The body line uses the read-tone gray.

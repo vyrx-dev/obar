@@ -6,6 +6,7 @@ package osd
 import (
 	"image/color"
 	"math"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 
 // BlurRects is the capsule's background-effect region in surface-local logical
 // pixels for a capsule-sized surface. An opaque capsule sends an empty region,
-// because the surface is then a solid 200x54 block and any blur would only show
+// because the surface is then a solid 240x54 block and any blur would only show
 // through the transparent corner triangles (none while the radius is sharp). A
 // dimmed capsule blurs the capsule itself, never its bounding box beyond its
 // corners. Both results are non-nil so the compositor clears the region instead
@@ -70,7 +71,8 @@ type Level struct {
 }
 
 // TrackFillWidth is the logical fill width for a level: round(156 * level / 100),
-// clamped to the track.
+// clamped to the track. A level above 100 % fills the whole track; the label
+// still shows the real, amplified number.
 func TrackFillWidth(level int) int32 {
 	if level < 0 {
 		level = 0
@@ -130,12 +132,18 @@ func layerGeometry(outputWidth, outputHeight int32, placement theme.OverlayPlace
 
 // Draw paints one capsule into an ARGB8888 buffer. Every pixel outside the
 // capsule is transparent; the buffer is cleared first because a reused surface
-// may still hold the previous, possibly wider, fill.
-func Draw(pixels []byte, width, height, stride, scale int32, level int, muted bool) {
+// may still hold the previous, possibly wider, fill. The percentage label is
+// drawn whenever faces is non-nil, so track-only tests can pass nil.
+func Draw(pixels []byte, width, height, stride, scale int32, level int, muted bool, faces *render.FaceSet) {
 	canvas := &render.Canvas{Pix: pixels, W: width, H: height, Stride: stride}
 	canvas.Fill(color.RGBA{})
 	if scale < 1 {
 		scale = 1
+	}
+	if level < 0 {
+		level = 0
+	} else if level > 200 {
+		level = 200
 	}
 
 	x, y, capsuleWidth, capsuleHeight := capsuleRect(width, height, scale)
@@ -152,17 +160,43 @@ func Draw(pixels []byte, width, height, stride, scale int32, level int, muted bo
 	trackY := y + (capsuleHeight-trackHeight)/2
 	canvas.FillRoundRect(trackX, trackY, trackWidth, trackHeight, trackHeight/2, theme.OSDTrackBackground)
 
+	foreground := theme.OSDForeground
+	switch {
+	case muted:
+		foreground = theme.OSDForegroundMuted
+	case level > 100:
+		foreground = theme.OSDAmplifiedForeground
+	}
 	fillWidth := TrackFillWidth(level) * scale
-	if fillWidth <= 0 {
+	if fillWidth > 0 {
+		// The left end follows the track's cap; the right end is square.
+		canvas.FillRoundRectCorners(trackX, trackY, fillWidth, trackHeight,
+			trackHeight/2, 0, 0, trackHeight/2, foreground)
+	}
+
+	if faces == nil || faces.Primary == nil {
 		return
 	}
-	fill := theme.OSDForeground
-	if muted {
-		fill = theme.OSDForegroundMuted
+	label := strconv.Itoa(level) + "%"
+	textWidth := int32(faces.MeasureStringBold(label))
+	textX := x + capsuleWidth - theme.OSDTrackInset*scale - textWidth - scale
+	// Keep the label clear of the fill even if a fallback font is wider than
+	// the semibold module face the layout is measured against.
+	if minimum := trackX + trackWidth + theme.OSDTrackTextGap*scale; textX < minimum {
+		textX = minimum
 	}
-	// The left end follows the track's cap; the right end is square.
-	canvas.FillRoundRectCorners(trackX, trackY, fillWidth, trackHeight,
-		trackHeight/2, 0, 0, trackHeight/2, fill)
+	textY := capsuleBaseline(faces, y, capsuleHeight, label)
+	canvas.DrawStringBold(faces, textX, textY, label, foreground)
+}
+
+// capsuleBaseline centres the label's ink in the capsule, using the same
+// ink-aware arithmetic as the bar's module labels.
+func capsuleBaseline(faces *render.FaceSet, top, height int32, sample string) int32 {
+	if minY, maxY, ok := faces.InkExtent(sample); ok {
+		return top + (height-int32(maxY-minY))/2 - int32(minY)
+	}
+	ascent, descent, _ := faces.Metrics()
+	return top + (height+int32(ascent)-int32(descent))/2
 }
 
 // Trigger decides whether a volume snapshot is worth a capsule. It suppresses
@@ -175,14 +209,16 @@ type Trigger struct {
 }
 
 // Apply reports a level to draw. ok=false leaves the trigger state untouched.
+// Amplified volume reaches 200 %, so a 100 -> 105 change is a real change
+// instead of being flattened to the same 100 %.
 func (t *Trigger) Apply(percent int, muted, ok bool) (Level, bool) {
 	if !ok {
 		return Level{}, false
 	}
 	if percent < 0 {
 		percent = 0
-	} else if percent > 100 {
-		percent = 100
+	} else if percent > 200 {
+		percent = 200
 	}
 	if !t.seen {
 		t.seen = true

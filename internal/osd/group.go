@@ -78,8 +78,8 @@ func (g *Group) Show(targets []Target, level int, muted bool) {
 	}
 	if level < 0 {
 		level = 0
-	} else if level > 100 {
-		level = 100
+	} else if level > 200 {
+		level = 200
 	}
 	g.targets = append(g.targets[:0], targets...)
 	g.level, g.muted = level, muted

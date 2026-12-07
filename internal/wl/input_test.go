@@ -35,6 +35,47 @@ func TestPointerEnterAndLeaveDeliverHover(t *testing.T) {
 	}
 }
 
+func TestPointerEnterOnAnotherSurfaceLeavesThePreviousOneFirst(t *testing.T) {
+	first := &client.Surface{}
+	second := &client.Surface{}
+	r := &PointerRouter{hoverers: make(map[*client.Surface]HoverHandler)}
+	type hoverEvent struct {
+		surface string
+		x, y    int32
+		inside  bool
+	}
+	var events []hoverEvent
+	r.OnHover(first, func(x, y int32, inside bool) {
+		events = append(events, hoverEvent{"first", x, y, inside})
+	})
+	r.OnHover(second, func(x, y int32, inside bool) {
+		events = append(events, hoverEvent{"second", x, y, inside})
+	})
+
+	r.enter(first, 10, 4)
+	r.enter(second, 30, 6)
+	want := []hoverEvent{
+		{"first", 10, 4, true},
+		{"first", 0, 0, false},
+		{"second", 30, 6, true},
+	}
+	if len(events) != len(want) {
+		t.Fatalf("events = %+v, want %+v", events, want)
+	}
+	for i := range want {
+		if events[i] != want[i] {
+			t.Fatalf("event %d = %+v, want %+v (all %+v)", i, events[i], want[i], events)
+		}
+	}
+
+	// Re-entering the same surface must not synthesize a leave for it.
+	events = nil
+	r.enter(second, 31, 7)
+	if len(events) != 1 || events[0] != (hoverEvent{"second", 31, 7, true}) {
+		t.Fatalf("same-surface enter = %+v, want one enter", events)
+	}
+}
+
 func TestKeyboardRouterFocused(t *testing.T) {
 	var router *KeyboardRouter
 	if router.Focused(&client.Surface{}) {

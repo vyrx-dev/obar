@@ -610,14 +610,22 @@ func (b *Bar) GitHubContains(x, y int32) bool {
 
 // SetTrayDrawer selects the tray mode on this bar. Every output shares the
 // mode; normal draws the icon row, drawer keeps the chevron at the right edge
-// and shows its icons instantly while the pointer is inside the group. The
-// stored hover is kept across modes, so entering drawer with the pointer
-// already in the slot opens at once instead of waiting for a motion event.
+// and shows its icons while the pointer is inside the group. Switching modes
+// resets the stored hover and hold-open state so every output starts collapsed
+// together: a pointer left over one monitor's tray must not keep that one
+// expanded while the others close.
 func (b *Bar) SetTrayDrawer(drawer bool) {
-	if b.trayDrawer.Swap(drawer) == drawer {
-		return
+	changed := b.trayDrawer.Swap(drawer) != drawer
+	resetHeld := b.trayHoldOpen.Swap(false)
+	if drawer {
+		resetHovered := b.trayHovered.Swap(false)
+		changed = changed || resetHovered || resetHeld
+	} else {
+		changed = changed || resetHeld
 	}
-	b.invalidate()
+	if changed {
+		b.invalidate()
+	}
 }
 
 // SetTrayHovered stores this output's pointer-inside state in both modes, so a

@@ -39,10 +39,11 @@ const (
 )
 
 // Client caches the default sink and source levels and the device list, and
-// signals Updates when any of them changes. One worker goroutine runs every
-// wpctl and pactl call, so actions and queries cannot race and a burst of
-// scroll notches becomes a single set-volume call. While pactl subscribe is
-// connected there is no timer, so an idle bar stays idle.
+// signals Updates when any of them changes. An urgent worker runs every level
+// action and wpctl query, while a separate device worker owns the slower pactl
+// list/stream/devices work, so a structural read never delays a volume change.
+// A burst of scroll notches becomes a single set-volume call. While pactl
+// subscribe is connected there is no timer, so an idle bar stays idle.
 type Client struct {
 	mu           sync.Mutex
 	volume       int
@@ -102,6 +103,7 @@ type Client struct {
 	pendingRefresh       bool
 	devicesWatched       bool
 	wake                 chan struct{}
+	deviceWake           chan struct{}
 
 	cmdMu sync.Mutex
 	cmd   *exec.Cmd
@@ -124,13 +126,22 @@ func New() *Client {
 		updates:       make(chan struct{}, 1),
 		deviceChanges: make(chan struct{}, 1),
 		wake:          make(chan struct{}, 1),
+		deviceWake:    make(chan struct{}, 1),
 		ctx:           ctx,
 		cancel:        cancel,
 	}
-	go c.worker()
+	c.startWorkers()
 	go c.watch()
 	c.requestRefresh()
 	return c
+}
+
+// startWorkers runs the urgent level worker and the structural device worker.
+// They share the pending queue under pendingMu but never wait on each other's
+// subprocesses: a slow pactl list can never delay a wpctl volume roundtrip.
+func (c *Client) startWorkers() {
+	go c.worker()
+	go c.deviceWorker()
 }
 
 // Updates fires when the cached volume or mute state changed.
@@ -200,7 +211,7 @@ func (c *Client) RequestDevices() {
 	c.pendingMu.Lock()
 	c.pendingList = true
 	c.pendingMu.Unlock()
-	c.signalWorker()
+	c.signalDeviceWorker()
 }
 
 // WatchCard turns the structural part of the pactl stream on while the card is
@@ -212,6 +223,7 @@ func (c *Client) WatchCard(watch bool) {
 	c.devicesWatched = watch
 	c.pendingMu.Unlock()
 	if watch && changed {
+		c.requestRefresh()
 		c.RequestDevices()
 		c.RequestStreams()
 	}
@@ -222,7 +234,7 @@ func (c *Client) RequestStreams() {
 	c.pendingMu.Lock()
 	c.pendingStreamList = true
 	c.pendingMu.Unlock()
-	c.signalWorker()
+	c.signalDeviceWorker()
 }
 
 // SetStreamVolume queues an absolute per-application level. Bursts collapse to
@@ -236,7 +248,7 @@ func (c *Client) SetStreamVolume(index, percent int) {
 	action.volume, action.set = clampPercent(percent), true
 	c.pendingStreams[index] = action
 	c.pendingMu.Unlock()
-	c.signalWorker()
+	c.signalDeviceWorker()
 }
 
 // StepStreamVolume applies a wheel step to the cached per-stream level.
@@ -261,7 +273,7 @@ func (c *Client) StepStreamVolume(index, notches int) {
 	action.set = true
 	c.pendingStreams[index] = action
 	c.pendingMu.Unlock()
-	c.signalWorker()
+	c.signalDeviceWorker()
 }
 
 // SetStreamMute sets one application stream's mute state explicitly, because a
@@ -275,7 +287,7 @@ func (c *Client) SetStreamMute(index int, muted bool) {
 	action.muted, action.muteSet = muted, true
 	c.pendingStreams[index] = action
 	c.pendingMu.Unlock()
-	c.signalWorker()
+	c.signalDeviceWorker()
 }
 
 func (c *Client) cachedStreamVolume(index int) (int, bool) {
@@ -439,7 +451,7 @@ func (c *Client) requestDefaultCheck() {
 	c.pendingMu.Lock()
 	c.pendingDefaultCheck = true
 	c.pendingMu.Unlock()
-	c.signalWorker()
+	c.signalDeviceWorker()
 }
 
 // unresolvedDefault reports whether a default switch is still waiting for its
@@ -469,9 +481,18 @@ func (c *Client) signalWorker() {
 	}
 }
 
-// worker is the only goroutine that runs wpctl. Everything queued while it was
-// busy is coalesced into the next pass, and the refresh after the actions makes
-// the cached state match what the sink ended up with.
+func (c *Client) signalDeviceWorker() {
+	select {
+	case c.deviceWake <- struct{}{}:
+	default:
+	}
+}
+
+// worker runs only the urgent level work: sink and source volume/mute actions
+// and the wpctl level query that feeds the bar and the OSD. It runs them in
+// arrival order and fetches the new sink level in the same pass, so a volume
+// change reaches Updates without waiting for any structural pactl read. The
+// device worker owns those reads.
 func (c *Client) worker() {
 	for {
 		select {
@@ -486,27 +507,83 @@ func (c *Client) worker() {
 			sourceSteps, sourceToggles := c.pendingSourceSteps, c.pendingSourceToggles
 			sourceVolume, sourceSet := c.pendingSourceVolume, c.pendingSourceSet
 			defaultName, defaultKind := c.pendingDefault, c.pendingDefaultKind
-			list := c.pendingList
-			defaultCheck := c.pendingDefaultCheck
-			streamList := c.pendingStreamList
-			streamActions := c.pendingStreams
 			refresh := c.pendingRefresh
 			watched := c.devicesWatched
 			c.pendingSteps, c.pendingToggles, c.pendingSet = 0, 0, false
 			c.pendingSourceSteps, c.pendingSourceToggles, c.pendingSourceSet = 0, 0, false
 			c.pendingDefault, c.pendingDefaultKind = "", SinkDevice
-			c.pendingList, c.pendingDefaultCheck, c.pendingStreamList, c.pendingStreams = false, false, false, nil
 			c.pendingRefresh = false
 			c.pendingMu.Unlock()
 
 			hadSourceAction := sourceSet || sourceSteps != 0 || sourceToggles > 0
-			busy := refresh
+			sinkBusy := refresh
 			if defaultName != "" {
 				c.run("set default", "pactl", defaultCommand(defaultKind), defaultName)
-				busy = true
-				// The list carries the current marker, so read it again.
-				list = true
+				c.RequestDevices()
+				sinkBusy = true
+				if defaultKind == SourceDevice {
+					hadSourceAction = true
+				}
 			}
+			for ; toggles > 0; toggles-- {
+				c.run("toggle mute", "wpctl", "set-mute", defaultSink, "toggle")
+				sinkBusy = true
+			}
+			if set {
+				c.run("set volume", "wpctl", "set-volume", defaultSink, fmt.Sprintf("%d%%", volume))
+				sinkBusy = true
+			} else if steps != 0 {
+				c.run("set volume", "wpctl", "set-volume", defaultSink, volumeStepArgument(steps))
+				sinkBusy = true
+			}
+			for ; sourceToggles > 0; sourceToggles-- {
+				c.run("toggle source mute", "wpctl", "set-mute", defaultSource, "toggle")
+			}
+			if sourceSet {
+				c.run("set source volume", "wpctl", "set-volume", defaultSource, fmt.Sprintf("%d%%", sourceVolume))
+			} else if sourceSteps != 0 {
+				c.run("set source volume", "wpctl", "set-volume", defaultSource, volumeStepArgument(sourceSteps))
+			}
+			// Fetch the sink immediately after its action, before any slow
+			// device read can run: the OSD must show the new level at once.
+			if sinkBusy {
+				c.fetchSink()
+			}
+			if watched || hadSourceAction {
+				c.fetchSource()
+			}
+
+			c.pendingMu.Lock()
+			more := c.pendingSteps != 0 || c.pendingToggles != 0 || c.pendingSet ||
+				c.pendingSourceSteps != 0 || c.pendingSourceToggles != 0 || c.pendingSourceSet ||
+				c.pendingDefault != "" || c.pendingRefresh
+			c.pendingMu.Unlock()
+			if !more {
+				break
+			}
+		}
+	}
+}
+
+// deviceWorker runs the structural pactl work: the device list and application
+// stream list/actions. These can fork several sequential processes, so they
+// never share the urgent worker's queue.
+func (c *Client) deviceWorker() {
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-c.deviceWake:
+		}
+		for {
+			c.pendingMu.Lock()
+			list := c.pendingList
+			defaultCheck := c.pendingDefaultCheck
+			streamList := c.pendingStreamList
+			streamActions := c.pendingStreams
+			c.pendingList, c.pendingDefaultCheck, c.pendingStreamList, c.pendingStreams = false, false, false, nil
+			c.pendingMu.Unlock()
+
 			if defaultCheck {
 				// A server change or a fresh subscription: read the devices so
 				// the default comparison runs even while the card is closed.
@@ -514,29 +591,6 @@ func (c *Client) worker() {
 			}
 			if list {
 				c.listDevices()
-				busy = true
-			}
-			for ; toggles > 0; toggles-- {
-				c.run("toggle mute", "wpctl", "set-mute", defaultSink, "toggle")
-				busy = true
-			}
-			if set {
-				c.run("set volume", "wpctl", "set-volume", defaultSink, fmt.Sprintf("%d%%", volume))
-				busy = true
-			} else if steps != 0 {
-				c.run("set volume", "wpctl", "set-volume", defaultSink, volumeStepArgument(steps))
-				busy = true
-			}
-			for ; sourceToggles > 0; sourceToggles-- {
-				c.run("toggle source mute", "wpctl", "set-mute", defaultSource, "toggle")
-				busy = true
-			}
-			if sourceSet {
-				c.run("set source volume", "wpctl", "set-volume", defaultSource, fmt.Sprintf("%d%%", sourceVolume))
-				busy = true
-			} else if sourceSteps != 0 {
-				c.run("set source volume", "wpctl", "set-volume", defaultSource, volumeStepArgument(sourceSteps))
-				busy = true
 			}
 			streamBusy := streamList
 			for index, action := range streamActions {
@@ -557,15 +611,10 @@ func (c *Client) worker() {
 			if streamBusy {
 				c.listStreams()
 			}
-			if busy {
-				c.fetch(watched || hadSourceAction)
-			}
 
 			c.pendingMu.Lock()
-			more := c.pendingSteps != 0 || c.pendingToggles != 0 || c.pendingSet ||
-				c.pendingSourceSteps != 0 || c.pendingSourceToggles != 0 || c.pendingSourceSet ||
-				c.pendingDefault != "" || c.pendingList || c.pendingDefaultCheck || c.pendingStreamList ||
-				len(c.pendingStreams) != 0 || c.pendingRefresh
+			more := c.pendingList || c.pendingDefaultCheck ||
+				c.pendingStreamList || len(c.pendingStreams) != 0
 			c.pendingMu.Unlock()
 			if !more {
 				break
@@ -589,15 +638,8 @@ func defaultCommand(kind DeviceKind) string {
 	return "set-default-sink"
 }
 
-// fetch queries the default sink, and the source too while the card is open or
-// a source action just ran. Only the worker calls it, so the last query wins.
-func (c *Client) fetch(withSource bool) {
-	c.fetchSink()
-	if withSource {
-		c.fetchSource()
-	}
-}
-
+// fetchSink queries the default sink and signals only when the cached level or
+// mute state changed. Only the urgent worker calls it, so the last query wins.
 func (c *Client) fetchSink() {
 	volume, muted, err := c.query(defaultSink)
 	if err != nil {

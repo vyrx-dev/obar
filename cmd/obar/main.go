@@ -996,9 +996,15 @@ func main() {
 	defer client.Close()
 
 	// The OSD is one lazy overlay layer per output; nothing is created at
-	// startup and the group owns no timer until it shows.
+	// startup and the group owns no timer until it shows. facesFor is filled
+	// in below, before the first output or capsule can be created.
+	var facesFor func(scale int32) (*render.FaceSet, error)
 	osdGroup := osd.NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, level int, muted bool) (osd.Surface, error) {
-		return osd.NewLayer(client, output, info, placement, level, muted)
+		faces, err := facesFor(info.Scale)
+		if err != nil {
+			return nil, err
+		}
+		return osd.NewLayer(client, output, info, placement, level, muted, faces)
 	}, theme.OverlayPlacement{Bar: barPlacement, Position: osdOverlayPos})
 	defer osdGroup.Close()
 
@@ -3792,7 +3798,7 @@ func main() {
 		})
 	}
 
-	facesFor := func(scale int32) (*render.FaceSet, error) {
+	facesFor = func(scale int32) (*render.FaceSet, error) {
 		if faces, ok := facesByScale[scale]; ok {
 			return faces, nil
 		}
