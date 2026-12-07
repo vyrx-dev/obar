@@ -50,6 +50,10 @@ const (
 	// and charge-limit segmented controls. 252 px keeps the three percentages
 	// balanced and matches the other compact cards.
 	BatteryMenuWidth int32 = 252
+	// The disk card is a compact read-only storage summary with cached home
+	// folders.
+	DiskMenuWidth     int32 = 280
+	DiskMenuMaxHeight int32 = 420
 	// The memory card is a compact read-only snapshot: a bounded capacity
 	// meter, one conditional swap line and the three largest processes.
 	MemoryMenuWidth     int32 = 280

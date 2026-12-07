@@ -1147,6 +1147,7 @@ func main() {
 	memoryMenus := make(map[*bar.Bar]*menu.Menu)
 	wifiMenus := make(map[*bar.Bar]*menu.Menu)
 	bluetoothMenus := make(map[*bar.Bar]*menu.Menu)
+	diskMenus := make(map[*bar.Bar]*menu.Menu)
 	trayMenus := make(map[*bar.Bar]*menu.Menu)
 	volumeMenus := make(map[*bar.Bar]*menu.Menu)
 	mediaMenus := make(map[*bar.Bar]*menu.Menu)
@@ -1268,6 +1269,19 @@ func main() {
 	bluetoothNotices := make(chan bluetooth.Notice, 4)
 	bluetoothPending := make(map[dbus.ObjectPath]string)
 	menuCloses := make(chan struct{}, 4)
+	type diskProbeResult struct {
+		epoch      uint64
+		mounts     []system.DiskMount
+		hasMounts  bool
+		folders    []system.DiskFolder
+		hasFolders bool
+		done       bool
+	}
+	// One disk probe is in flight at a time, so a burst of opens never starts
+	// a second /proc/mounts read or folder walk. The mounts stage is sent
+	// before the (slower) folder stage; the buffered reply never blocks the
+	// worker, and the main loop drops replies from an older card generation.
+	diskMountResults := make(chan diskProbeResult, 2)
 	type memoryDetailResult struct {
 		epoch  uint64
 		detail system.MemoryDetail
@@ -1406,7 +1420,7 @@ func main() {
 		for _, b := range bars {
 			list = append(list, b)
 		}
-		menus := opacityMenuList(batteryMenus, memoryMenus, wifiMenus, bluetoothMenus, trayMenus,
+		menus := opacityMenuList(batteryMenus, memoryMenus, wifiMenus, bluetoothMenus, diskMenus, trayMenus,
 			volumeMenus, mediaMenus, cpuMenus, calendarMenus, aiMenus, nixMenus, githubMenus,
 			notifyHistoryMenus, layoutMenus, wallpaperMenus)
 		toggleSurfaceOpacity(list, menus, osdGroup)
@@ -1457,6 +1471,22 @@ func main() {
 	var bluetoothSnapshot bluetooth.Snapshot
 	var bluetoothError string
 	var bluetoothShowUnnamed bool
+
+	var diskMenu *menu.Menu
+	var diskMenuBar *bar.Bar
+	// diskMounts and diskFolders are the last completed probe, kept so
+	// reopening the card shows real numbers while a new read runs. The probe
+	// values belong to the main goroutine; the worker only sends them over
+	// diskMountResults. Folders change slowly, so they get a cache floor.
+	var diskMounts []system.DiskMount
+	var diskMountsLoaded bool
+	var diskFolders []system.DiskFolder
+	var diskFoldersLoaded bool
+	var diskFoldersCachedAt time.Time
+	var diskMenuEpoch uint64
+	var diskRefreshInFlight bool
+	var diskRefreshQueued bool
+	diskHome, _ := os.UserHomeDir()
 
 	var trayMenu *menu.Menu
 	var trayMenuBar *bar.Bar
@@ -1617,6 +1647,17 @@ func main() {
 			m.Close()
 		}
 		stopWiFiSession()
+	}
+	closeDiskMenu := func() {
+		m := diskMenu
+		diskMenu, diskMenuBar = nil, nil
+		// A probe still running belongs to the card that just closed; its
+		// reply must not repaint a newer one.
+		diskMenuEpoch++
+		diskRefreshQueued = false
+		if m != nil {
+			m.Close()
+		}
 	}
 	closeTrayMenu := func() {
 		card, session := trayMenu, trayMenuSession
@@ -1967,6 +2008,7 @@ func main() {
 		closeMemoryMenu()
 		closeWiFiMenu()
 		closeBluetoothMenu()
+		closeDiskMenu()
 		closeTrayMenu()
 		closeVolumeMenu()
 		closeMediaMenu()
@@ -2338,6 +2380,89 @@ func main() {
 		}
 		closeMenus()
 		openBluetoothMenu(b)
+	}
+	// startDiskProbe reads /proc/mounts and statfs off the main loop, then
+	// walks the home folders unless the cached scan is still fresh. Only one
+	// probe is in flight, so repeated opens never stack work.
+	startDiskProbe := func() {
+		diskRefreshInFlight = true
+		epoch := diskMenuEpoch
+		scanFolders := !diskFoldersLoaded || time.Since(diskFoldersCachedAt) >= diskFolderCacheTTL
+		home := diskHome
+		go func() {
+			mounts := system.ReadDiskMounts(diskMenuLimit)
+			diskMountResults <- diskProbeResult{
+				epoch:     epoch,
+				mounts:    mounts,
+				hasMounts: true,
+				done:      !scanFolders,
+			}
+			if !scanFolders {
+				return
+			}
+			folders := system.ReadHomeFolders(home, diskFolderLimit, diskFolderScanTimeout)
+			diskMountResults <- diskProbeResult{
+				epoch:      epoch,
+				folders:    folders,
+				hasFolders: true,
+				done:       true,
+			}
+		}()
+	}
+	requestDiskProbe := func() {
+		diskMenuEpoch++
+		if diskRefreshInFlight {
+			// The running probe predates this open; queue exactly one retry
+			// for the new generation when its reply lands.
+			diskRefreshQueued = true
+			return
+		}
+		startDiskProbe()
+	}
+	// openDiskMenu shows the cached mounts (or a quiet loading row) at once and
+	// lets the probe update the card through diskMountResults, so the event
+	// loop never waits on the read.
+	openDiskMenu := func(b *bar.Bar) error {
+		if bars[b.Output()] != b {
+			return nil
+		}
+		closeMenus()
+		m := diskMenus[b]
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, nil,
+				func() {
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.DiskMenuWidth)
+			m.SetMaxHeight(theme.DiskMenuMaxHeight)
+			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxFill(theme.MenuBoxFill)
+			diskMenus[b] = m
+		}
+		header, items := diskMenuLoadingItems()
+		if diskMountsLoaded {
+			header, items = diskMenuItems(diskMounts, diskFolders, !diskFoldersLoaded)
+		}
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleDisk))
+		if err := m.Open(header, items); err != nil {
+			log.Printf("obar: disk menu: %v", err)
+			m.Close()
+			return err
+		}
+		diskMenu, diskMenuBar = m, b
+		requestDiskProbe()
+		return nil
+	}
+	handleDiskClick := func(b *bar.Bar) {
+		if diskMenu != nil && diskMenuBar == b && diskMenu.IsOpen() {
+			closeDiskMenu()
+			return
+		}
+		closeMenus()
+		_ = openDiskMenu(b)
 	}
 	openVolumeMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
@@ -3348,6 +3473,17 @@ func main() {
 		}
 		destroy(bluetoothCard)
 
+		diskCard := diskMenus[b]
+		delete(diskMenus, b)
+		if diskMenu == diskCard {
+			diskMenu, diskMenuBar = nil, nil
+			// A probe for the removed output must never repaint a card on
+			// another bar.
+			diskMenuEpoch++
+			diskRefreshQueued = false
+		}
+		destroy(diskCard)
+
 		trayCard := trayMenus[b]
 		delete(trayMenus, b)
 		if trayMenu == trayCard {
@@ -3926,6 +4062,8 @@ func main() {
 			openWiFiMenu(b)
 		case cardBluetooth:
 			openBluetoothMenu(b)
+		case cardDisk:
+			return openDiskMenu(b)
 		case cardVolume:
 			openVolumeMenu(b)
 		case cardCPU:
@@ -4352,6 +4490,9 @@ func main() {
 			if bluetoothMenu != nil && !bluetoothMenu.IsOpen() {
 				closeBluetoothMenu()
 			}
+			if diskMenu != nil && !diskMenu.IsOpen() {
+				diskMenu, diskMenuBar = nil, nil
+			}
 			if trayMenu != nil && !trayMenu.IsOpen() {
 				session := trayMenuSession
 				bar := trayMenuBar
@@ -4378,6 +4519,31 @@ func main() {
 			}
 			if wallpaperMenu != nil && !wallpaperMenu.IsOpen() {
 				closeWallpaperMenu()
+			}
+			if diskMenu != nil && !diskMenu.IsOpen() {
+				closeDiskMenu()
+			}
+		case result := <-diskMountResults:
+			if result.epoch == diskMenuEpoch {
+				if result.hasMounts {
+					diskMounts, diskMountsLoaded = result.mounts, true
+				}
+				if result.hasFolders {
+					diskFolders, diskFoldersLoaded = result.folders, true
+					diskFoldersCachedAt = time.Now()
+				}
+				if diskMenu != nil && diskMenu.IsOpen() && diskMenuBar != nil &&
+					bars[diskMenuBar.Output()] == diskMenuBar {
+					header, items := diskMenuItems(diskMounts, diskFolders, !diskFoldersLoaded)
+					diskMenu.SetItems(header, items)
+				}
+			}
+			if result.done {
+				diskRefreshInFlight = false
+				if diskRefreshQueued {
+					diskRefreshQueued = false
+					startDiskProbe()
+				}
 			}
 		case change := <-layoutChanges:
 			settleLayoutNow(change.entries)
@@ -4876,6 +5042,10 @@ func main() {
 					if event.button == wl.BtnLeft {
 						handleBluetoothClick(event.bar)
 					}
+				case targetDisk:
+					if event.button == wl.BtnLeft {
+						handleDiskClick(event.bar)
+					}
 				case targetWiFi:
 					if event.button == wl.BtnLeft {
 						handleWiFiClick(event.bar)
@@ -4958,6 +5128,7 @@ func main() {
 							volumeMenu != nil && volumeMenu.IsOpen(),
 							mediaMenu != nil && mediaMenu.IsOpen(),
 							bluetoothMenu != nil && bluetoothMenu.IsOpen(),
+							diskMenu != nil && diskMenu.IsOpen(),
 							calendarMenu != nil && calendarMenu.IsOpen(),
 							aiMenu != nil && aiMenu.IsOpen(),
 							nixMenu != nil && nixMenu.IsOpen(),

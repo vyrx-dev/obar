@@ -59,7 +59,7 @@ See [`DEPENDENCIES.md`](DEPENDENCIES.md) and [Installation](website/installation
 obar [-position bottom|top] [-margin N] [-github=false] [-tray-show-passive] [-wallpaper-dir DIR]
 
 # Control a running instance over $XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock
-obar --menu <wifi|bluetooth|volume|media|calendar|ai|github|battery|notifications|layout|wallpaper>
+obar --menu <wifi|bluetooth|volume|media|calendar|disk|ai|github|battery|notifications|layout|wallpaper>
 obar --bar [toggle|show|hide]
 obar --notify <dismiss-all|restore|history|dnd [toggle|on|off]>
 obar --wall [open|next|prev|random|set <index>]

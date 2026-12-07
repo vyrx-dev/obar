@@ -14,6 +14,7 @@ import (
 	"io"
 	"log"
 	"math"
+	"math/bits"
 	"os"
 	"strconv"
 	"strings"
@@ -431,7 +432,9 @@ func memoryGiB(totalKB, availableKB uint64) float64 {
 
 // diskPercent is (blocks - bfree) * 100 / blocks with integer division, the
 // same floor Waybar's disk module uses. bfree rather than bavail is deliberate:
-// Waybar reports used blocks, so this differs from df's percentage.
+// Waybar reports used blocks, so this differs from df's percentage. The
+// multiplication goes through bits.Mul64/bits.Div64 so an enormous block count
+// cannot wrap and report a bogus reading.
 func diskPercent(blocks, bfree uint64) (int, bool) {
 	if blocks == 0 {
 		return 0, false
@@ -439,5 +442,14 @@ func diskPercent(blocks, bfree uint64) (int, bool) {
 	if bfree > blocks {
 		bfree = blocks
 	}
-	return int((blocks - bfree) * 100 / blocks), true
+	used := blocks - bfree
+	if used == 0 {
+		return 0, true
+	}
+	high, low := bits.Mul64(used, 100)
+	percentage, _ := bits.Div64(high, low, blocks)
+	if percentage > 100 {
+		percentage = 100
+	}
+	return int(percentage), true
 }

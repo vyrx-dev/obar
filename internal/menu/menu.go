@@ -114,8 +114,9 @@ type Item struct {
 	Pinned          bool
 	Spacer          bool
 	DetailCritical  bool
-	// DetailWarning colours a Meter's number and fill, or a plain label-only
-	// row, with the warning tone between normal and critical.
+	// DetailWarning colours a plain row's detail, trailing value and
+	// label-only text, and a Meter's number and fill, with the warning tone
+	// between normal and critical.
 	DetailWarning bool
 	Current       bool
 	Disabled      bool
