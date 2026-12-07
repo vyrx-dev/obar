@@ -1527,12 +1527,17 @@ func main() {
 	var cpuSampling bool
 	var cpuRefreshInFlight bool
 	var cpuSampleEpoch uint64
+	// cpuWarmupCancel closes when the CPU card goes away, so the one-shot
+	// 200 ms warm-up sleep returns immediately instead of running a second
+	// /proc scan for a closed card.
+	var cpuWarmupCancel chan struct{}
 	type cpuSampleResult struct {
 		epoch       uint64
 		load        [3]float64
 		loadOK      bool
 		tempC       int
 		tempOK      bool
+		cores       []int
 		procs       []system.ProcCPU
 		lastSample  system.ProcCPUSample
 		sampleValid bool
@@ -1701,6 +1706,10 @@ func main() {
 	// resetCPUSample invalidates a warmup sample in flight and drops the
 	// baseline, so a closed card leaves no process-table state behind.
 	resetCPUSample := func() {
+		if cpuWarmupCancel != nil {
+			close(cpuWarmupCancel)
+			cpuWarmupCancel = nil
+		}
 		cpuSampleEpoch++
 		cpuSample = system.ProcCPUSample{}
 		cpuSampleValid = false
@@ -2728,6 +2737,11 @@ func main() {
 	startCPUInitialRefresh := func() {
 		cpuRefreshInFlight = true
 		epoch := cpuSampleEpoch
+		if cpuWarmupCancel != nil {
+			close(cpuWarmupCancel)
+		}
+		cancel := make(chan struct{})
+		cpuWarmupCancel = cancel
 		go func() {
 			baseline, firstErr := system.SampleProcCPU()
 			load, loadOK := system.ReadLoadAvg()
@@ -2741,14 +2755,33 @@ func main() {
 				err:    firstErr,
 			}
 			if firstErr == nil {
-				time.Sleep(cpuSampleDelay)
+				timer := time.NewTimer(cpuSampleDelay)
+				select {
+				case <-cancel:
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+				// The card may have closed as the timer fired; skip the
+				// second /proc pass instead of scanning for nobody.
+				select {
+				case <-cancel:
+					return
+				default:
+				}
 				second, secondErr := system.SampleProcCPU()
 				result.err = secondErr
 				if secondErr == nil {
-					result.procs = system.TopCPUProcesses(baseline, second, 3)
+					result.procs = system.TopCPUProcesses(baseline, second, 5)
+					result.cores = system.CoreCPUUsage(baseline, second)
 					result.lastSample = second
 					result.sampleValid = true
 				}
+			}
+			select {
+			case <-cancel:
+				return
+			default:
 			}
 			cpuSamples <- result
 		}()
@@ -2773,7 +2806,8 @@ func main() {
 			}
 			if sampleErr == nil {
 				if prevValid {
-					result.procs = system.TopCPUProcesses(prev, next, 3)
+					result.procs = system.TopCPUProcesses(prev, next, 5)
+					result.cores = system.CoreCPUUsage(prev, next)
 				}
 				result.lastSample = next
 				result.sampleValid = true
@@ -2808,7 +2842,7 @@ func main() {
 		cpuSampleValid = false
 		cpuSampling = true
 		cpuRefreshInFlight = false
-		items := cpuMenuItems(systemClient.Snapshot(), [3]float64{}, false, 0, false, nil, true)
+		items := cpuMenuItems(systemClient.Snapshot(), nil, [3]float64{}, false, 0, false, nil, true)
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleCPU))
 		if err := m.Open(menu.Header{}, items); err != nil {
 			log.Printf("obar: cpu menu: %v", err)
@@ -2879,7 +2913,7 @@ func main() {
 		memoryRefreshInFlight = true
 		epoch := memoryMenuEpoch
 		go func() {
-			detail, err := system.ReadMemoryDetail(3)
+			detail, err := system.ReadMemoryDetail(5)
 			memoryDetailResults <- memoryDetailResult{epoch: epoch, detail: detail, err: err}
 		}()
 	}
@@ -4942,7 +4976,7 @@ func main() {
 				// says "idle" instead of waiting forever. A later tick retries.
 				if cpuSampling {
 					cpuSampling = false
-					cpuMenu.SetItems(menu.Header{}, cpuMenuItems(systemClient.Snapshot(),
+					cpuMenu.SetItems(menu.Header{}, cpuMenuItems(systemClient.Snapshot(), nil,
 						result.load, result.loadOK, result.tempC, result.tempOK, nil, false))
 				}
 				continue
@@ -4953,7 +4987,7 @@ func main() {
 				cpuSampleValid = true
 			}
 			cpuMenu.SetItems(menu.Header{}, cpuMenuItems(systemClient.Snapshot(),
-				result.load, result.loadOK, result.tempC, result.tempOK, result.procs, false))
+				result.cores, result.load, result.loadOK, result.tempC, result.tempOK, result.procs, false))
 		case event := <-pointerEvents:
 			switch event.kind {
 			case pointerPress:

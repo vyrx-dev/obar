@@ -18,6 +18,9 @@ const (
 	// cpuMenuIcon is the Nerd Font CPU glyph drawn beside the meter's label.
 	cpuMenuIcon rune = '\U000F061A'
 
+	// cpuMenuCoresID names the optional per-core strip row.
+	cpuMenuCoresID = "cpu:cores"
+
 	// cpuUsageWarning sits below the bar's own 92 % critical tone: the number
 	// and meter turn amber before the module itself would.
 	cpuUsageWarning = 75
@@ -28,10 +31,11 @@ const (
 )
 
 // cpuMenuItems builds the compact read-only CPU card: one borderless usage
-// meter, a load and temperature line, and the three busiest process names.
-// Only the bounded usage share is a meter; every other value stays a bare,
-// right-aligned number so it reads as a value rather than a progress control.
-func cpuMenuItems(snap system.Snapshot, load [3]float64, loadOK bool, tempC int, tempOK bool, procs []system.ProcCPU, sampling bool) []menu.Item {
+// meter, an optional per-core strip, a load and temperature line, and the five
+// busiest process names. Only the bounded usage share is a meter; every other
+// value stays a bare, right-aligned number so it reads as a value rather than a
+// progress control.
+func cpuMenuItems(snap system.Snapshot, cores []int, load [3]float64, loadOK bool, tempC int, tempOK bool, procs []system.ProcCPU, sampling bool) []menu.Item {
 	usage := "--"
 	if snap.CPUOK {
 		usage = fmt.Sprintf("%d%%", snap.CPUPercent)
@@ -48,6 +52,17 @@ func cpuMenuItems(snap system.Snapshot, load [3]float64, loadOK bool, tempC int,
 			DetailWarning:  snap.CPUOK && snap.CPUPercent >= cpuUsageWarning && snap.CPUPercent < theme.CPUCriticalUsage,
 			DetailCritical: snap.CPUOK && snap.CPUPercent >= theme.CPUCriticalUsage,
 		},
+	}
+
+	// A single-core VM reads the same number twice, so the strip only appears
+	// when there is more than one core to compare.
+	if len(cores) > 1 {
+		items = append(items, menu.Item{
+			ID:       cpuMenuCoresID,
+			Static:   true,
+			Height:   24,
+			CoreBars: cores,
+		})
 	}
 
 	if loadOK || tempOK {
@@ -78,13 +93,13 @@ func cpuMenuItems(snap system.Snapshot, load [3]float64, loadOK bool, tempC int,
 	case len(procs) == 0:
 		items = append(items, menu.Item{Static: true, Disabled: true, Height: 24, Label: "idle"})
 	default:
-		if len(procs) > 3 {
-			procs = procs[:3]
+		if len(procs) > 5 {
+			procs = procs[:5]
 		}
 		for _, proc := range procs {
 			items = append(items, menu.Item{
 				Static:   true,
-				Height:   24,
+				Height:   22,
 				Label:    proc.Name,
 				Trailing: fmt.Sprintf("%d%%", proc.Percent),
 			})
