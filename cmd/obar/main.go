@@ -1144,6 +1144,7 @@ func main() {
 		}
 	}
 	batteryMenus := make(map[*bar.Bar]*menu.Menu)
+	memoryMenus := make(map[*bar.Bar]*menu.Menu)
 	wifiMenus := make(map[*bar.Bar]*menu.Menu)
 	bluetoothMenus := make(map[*bar.Bar]*menu.Menu)
 	trayMenus := make(map[*bar.Bar]*menu.Menu)
@@ -1267,6 +1268,12 @@ func main() {
 	bluetoothNotices := make(chan bluetooth.Notice, 4)
 	bluetoothPending := make(map[dbus.ObjectPath]string)
 	menuCloses := make(chan struct{}, 4)
+	type memoryDetailResult struct {
+		epoch  uint64
+		detail system.MemoryDetail
+		err    error
+	}
+	memoryDetailResults := make(chan memoryDetailResult, 4)
 	type notifyCenterAction struct {
 		id     string
 		delete bool
@@ -1399,7 +1406,7 @@ func main() {
 		for _, b := range bars {
 			list = append(list, b)
 		}
-		menus := opacityMenuList(batteryMenus, wifiMenus, bluetoothMenus, trayMenus,
+		menus := opacityMenuList(batteryMenus, memoryMenus, wifiMenus, bluetoothMenus, trayMenus,
 			volumeMenus, mediaMenus, cpuMenus, calendarMenus, aiMenus, nixMenus, githubMenus,
 			notifyHistoryMenus, layoutMenus, wallpaperMenus)
 		toggleSurfaceOpacity(list, menus, osdGroup)
@@ -1427,6 +1434,15 @@ func main() {
 	var batteryThresholdQueued batteryThresholdQueue
 	var powerProfileNotifyID uint32
 	var wallpaperNotifyID uint32
+
+	var memoryMenu *menu.Menu
+	var memoryMenuBar *bar.Bar
+	// The card owns the only memory-detail read. The epoch invalidates a
+	// result that lands after the card closed or another open replaced it.
+	var memoryMenuEpoch uint64
+	var memoryRefreshInFlight bool
+	var memoryDetail system.MemoryDetail
+	var memoryDetailOK bool
 
 	var wifiMenu *menu.Menu
 	var wifiMenuBar *bar.Bar
@@ -1581,6 +1597,15 @@ func main() {
 		batteryMenu, batteryMenuBar = nil, nil
 		batteryError = ""
 		batteryThresholdQueued = batteryThresholdQueue{}
+		if m != nil {
+			m.Close()
+		}
+	}
+	closeMemoryMenu := func() {
+		m := memoryMenu
+		memoryMenu, memoryMenuBar = nil, nil
+		// Any read in flight belongs to the card that just closed.
+		memoryMenuEpoch++
 		if m != nil {
 			m.Close()
 		}
@@ -1939,6 +1964,7 @@ func main() {
 	closeMenus = func() {
 		menuEpoch.Add(1)
 		closeBatteryMenu()
+		closeMemoryMenu()
 		closeWiFiMenu()
 		closeBluetoothMenu()
 		closeTrayMenu()
@@ -2718,6 +2744,71 @@ func main() {
 		closeMenus()
 		openCalendarMenu(b)
 	}
+	// requestMemoryDetail starts the card's single /proc read off the main
+	// loop. A closed card never owns a worker, and a read already in flight is
+	// allowed to finish and be discarded by its epoch.
+	requestMemoryDetail := func() {
+		if memoryRefreshInFlight {
+			return
+		}
+		memoryRefreshInFlight = true
+		epoch := memoryMenuEpoch
+		go func() {
+			detail, err := system.ReadMemoryDetail(3)
+			memoryDetailResults <- memoryDetailResult{epoch: epoch, detail: detail, err: err}
+		}()
+	}
+	// refreshMemoryMenu re-reads /proc only while the card is open, so a closed
+	// memory card owns no scan and no timer beyond the shared system tick.
+	refreshMemoryMenu := func() {
+		if memoryMenu == nil || !memoryMenu.IsOpen() {
+			return
+		}
+		requestMemoryDetail()
+	}
+	openMemoryMenu := func(b *bar.Bar) error {
+		if bars[b.Output()] != b {
+			return nil
+		}
+		closeMenus()
+		menuEpoch.Add(1)
+		memoryMenuEpoch++
+		m := memoryMenus[b]
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, nil,
+				func() {
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.MemoryMenuWidth)
+			m.SetMaxHeight(theme.MemoryMenuMaxHeight)
+			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxFill(theme.MenuBoxFill)
+			memoryMenus[b] = m
+		}
+		// Open instantly from the last reading (or the quiet placeholder on the
+		// first open); the worker below fills in the current numbers.
+		header, items := memoryMenuItems(memoryDetail, memoryDetailOK)
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleMemory))
+		if err := m.Open(header, items); err != nil {
+			log.Printf("obar: memory menu: %v", err)
+			m.Close()
+			return err
+		}
+		memoryMenu, memoryMenuBar = m, b
+		requestMemoryDetail()
+		return nil
+	}
+	handleMemoryClick := func(b *bar.Bar) {
+		if memoryMenu != nil && memoryMenuBar == b && memoryMenu.IsOpen() {
+			closeMemoryMenu()
+			return
+		}
+		closeMenus()
+		_ = openMemoryMenu(b)
+	}
 	// updateAILabel publishes the bar snapshot every output draws. It runs only
 	// on the main goroutine after a report change.
 	updateAILabel := func() {
@@ -3228,6 +3319,13 @@ func main() {
 			batteryMenu, batteryMenuBar = nil, nil
 		}
 		destroy(batteryCard)
+
+		memoryCard := memoryMenus[b]
+		delete(memoryMenus, b)
+		if memoryMenu == memoryCard {
+			memoryMenu, memoryMenuBar = nil, nil
+		}
+		destroy(memoryCard)
 
 		wifiCard := wifiMenus[b]
 		delete(wifiMenus, b)
@@ -3834,6 +3932,8 @@ func main() {
 			return openCPUMenu(b)
 		case cardMedia:
 			return openMediaMenu(b)
+		case cardMemory:
+			return openMemoryMenu(b)
 		case cardNotifications:
 			_, err := openNotifyHistory(b)
 			return err
@@ -4038,6 +4138,9 @@ func main() {
 			// An open AI card follows the existing 2 s tick so its reset
 			// countdown stays current; SetItems skips unchanged rows.
 			refreshAIMenu()
+			// The memory card samples /proc on the same tick, strictly while it
+			// is open; a closed card leaves the idle loop untouched.
+			refreshMemoryMenu()
 			// An open media card follows the existing 2 s tick; a closed one
 			// owns no read and no timer.
 			if mediaMenu != nil {
@@ -4213,6 +4316,22 @@ func main() {
 				detail += fmt.Sprintf(" · %d of 6", notice.Entered)
 			}
 			bluetoothMenu.ShowNotice("pair with "+bluetoothDeviceName(bluetoothSnapshot, notice.Device)+"?", detail)
+		case result := <-memoryDetailResults:
+			memoryRefreshInFlight = false
+			if memoryMenu == nil || !memoryMenu.IsOpen() || result.epoch != memoryMenuEpoch {
+				// A newer open owns the card; fetch again for it rather than
+				// painting a reading taken for the previous epoch.
+				if memoryMenu != nil && memoryMenu.IsOpen() {
+					requestMemoryDetail()
+				}
+				continue
+			}
+			if result.err != nil {
+				log.Printf("obar: memory menu: %v", result.err)
+			}
+			memoryDetail, memoryDetailOK = result.detail, result.err == nil
+			header, items := memoryMenuItems(memoryDetail, memoryDetailOK)
+			memoryMenu.SetItems(header, items)
 		case <-menuCloses:
 			// A card closed itself. Only the Wi-Fi card holds a bus
 			// subscription, so stop it unless that card is still open.
@@ -4247,6 +4366,9 @@ func main() {
 			}
 			if aiMenu != nil && !aiMenu.IsOpen() {
 				aiMenu, aiMenuBar = nil, nil
+			}
+			if memoryMenu != nil && !memoryMenu.IsOpen() {
+				memoryMenu, memoryMenuBar = nil, nil
 			}
 			if githubMenu != nil && !githubMenu.IsOpen() {
 				githubMenu, githubMenuBar = nil, nil
@@ -4734,6 +4856,10 @@ func main() {
 						closeMenus()
 						go runRecordingScript()
 					}
+				case targetMemory:
+					if event.button == wl.BtnLeft {
+						handleMemoryClick(event.bar)
+					}
 				case targetBattery:
 					if event.button == wl.BtnLeft {
 						handleBatteryClick(event.bar)
@@ -4839,6 +4965,7 @@ func main() {
 							wallpaperMenu != nil && wallpaperMenu.IsOpen(),
 							githubMenu != nil && githubMenu.IsOpen(),
 							notifyHistoryMenu != nil && notifyHistoryMenu.IsOpen(),
+							memoryMenu != nil && memoryMenu.IsOpen(),
 							cpuMenu != nil && cpuMenu.IsOpen())
 						closeMenus()
 						if !menuWasOpen && event.bar.DragAllowed(event.x, event.y) {

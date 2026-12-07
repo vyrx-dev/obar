@@ -32,6 +32,8 @@ func TestMenuCommandFromArgs(t *testing.T) {
 		{args: []string{"--menu", "audio"}, name: "volume"},
 		{args: []string{"--menu=clock"}, name: "calendar"},
 		{args: []string{"--menu", "power"}, name: "battery"},
+		{args: []string{"--menu", "ram"}, name: "memory"},
+		{args: []string{"--menu=memory"}, name: "memory"},
 		{args: []string{"--menu", "bogus"}, err: "unknown menu"},
 		{args: []string{"--menu", "wifi", "extra"}, err: "unexpected argument"},
 		{args: []string{"--menu=wifi", "battery"}, err: "conflicting menu commands"},
@@ -100,7 +102,7 @@ func TestMenuCatalogueIsSortedAndAliasesResolve(t *testing.T) {
 	if !sort.StringsAreSorted(names) {
 		t.Fatalf("menu names are not sorted: %v", names)
 	}
-	want := []string{"ai", "battery", "bluetooth", "calendar", "cpu", "github", "layout", "media", "nix", "notifications", "volume", "wallpaper", "wifi"}
+	want := []string{"ai", "battery", "bluetooth", "calendar", "cpu", "github", "layout", "media", "memory", "nix", "notifications", "volume", "wallpaper", "wifi"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("menu names = %v, want %v", names, want)
 	}
@@ -110,6 +112,7 @@ func TestMenuCatalogueIsSortedAndAliasesResolve(t *testing.T) {
 		"clock":   "calendar",
 		"history": "notifications",
 		"power":   "battery",
+		"ram":     "memory",
 	} {
 		got, ok := canonicalMenuName(alias)
 		if !ok || got != canonical {

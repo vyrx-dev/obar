@@ -2740,10 +2740,13 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			if item.Detail == "" {
 				labelColour = theme.MenuCriticalForeground
 			}
-		} else if item.DetailWarning && item.Detail == "" {
-			// A label-only warning row, like the battery card's percentage,
-			// uses the muted warning tone instead of the normal foreground.
-			labelColour = theme.MenuMeterWarningText
+		} else if item.DetailWarning {
+			detailColour = theme.MenuMeterWarningText
+			// A one-line warning row (such as battery percentage or swap usage)
+			// keeps its message in Label, so tint that too.
+			if item.Detail == "" {
+				labelColour = theme.MenuMeterWarningText
+			}
 		}
 		if item.Disabled {
 			labelColour = theme.MenuDimForeground
@@ -2951,8 +2954,15 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		trailingRight := rowTrailingRight(rightEdge, actionColumn, scale)
 		if item.Trailing != "" {
 			trailingWidth := int32(m.faces.MeasureStringBold(item.Trailing))
+			trailingColour := theme.MenuForeground
+			if item.DetailWarning {
+				trailingColour = theme.MenuMeterWarningText
+			}
+			if item.DetailCritical {
+				trailingColour = theme.MenuCriticalForeground
+			}
 			canvas.DrawStringBold(m.faces, trailingRight-trailingWidth, labelBaseline,
-				item.Trailing, withContent(theme.MenuForeground))
+				item.Trailing, withContent(trailingColour))
 			if item.TrailingLock {
 				lock := "\uf023"
 				lockWidth := int32(m.faces.MeasureStringBold(lock))

@@ -22,6 +22,7 @@ const (
 	cardGitHub
 	cardLayout
 	cardMedia
+	cardMemory
 	cardNotifications
 	cardVolume
 	cardWallpaper
@@ -47,6 +48,8 @@ func cardActionForName(name string) (cardAction, bool) {
 		return cardLayout, true
 	case "media":
 		return cardMedia, true
+	case "memory", "ram":
+		return cardMemory, true
 	case "notifications":
 		return cardNotifications, true
 	case "volume":
@@ -81,6 +84,7 @@ var cardCommands = []cardCommand{
 	{name: "github", description: "notifications, followers and stars"},
 	{name: "layout", description: "module layout editor"},
 	{name: "media", description: "now playing"},
+	{name: "memory", aliases: []string{"ram"}, description: "RAM usage"},
 	{name: "nix", description: "NixOS status and flake inputs"},
 	{name: "notifications", aliases: []string{"history"}, description: "notification history"},
 	{name: "volume", aliases: []string{"audio"}, description: "output, input and app levels"},
