@@ -114,9 +114,9 @@ type Item struct {
 	Pinned          bool
 	Spacer          bool
 	DetailCritical  bool
-	// DetailWarning colours a plain row's detail and trailing value, and a
-	// Meter's number and fill, with the warning tone between normal and
-	// critical.
+	// DetailWarning colours a plain row's detail, trailing value and
+	// label-only text, and a Meter's number and fill, with the warning tone
+	// between normal and critical.
 	DetailWarning bool
 	Current       bool
 	Disabled      bool
@@ -2733,10 +2733,8 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		hovered := index == state.hover && !item.Disabled && !item.Static
 		labelColour := theme.MenuForeground
 		detailColour := theme.MenuSecondaryForeground
-		trailingColour := theme.MenuForeground
 		if item.DetailCritical {
 			detailColour = theme.MenuCriticalForeground
-			trailingColour = theme.MenuCriticalForeground
 			// A one-line critical row carries its message in Label (the
 			// Bluetooth action error); with no Detail it would otherwise stay
 			// in the normal foreground.
@@ -2744,8 +2742,12 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				labelColour = theme.MenuCriticalForeground
 			}
 		} else if item.DetailWarning {
-			detailColour = theme.WarningForeground
-			trailingColour = theme.WarningForeground
+			detailColour = theme.MenuMeterWarningText
+			// A one-line warning row (such as battery percentage or swap usage)
+			// keeps its message in Label, so tint that too.
+			if item.Detail == "" {
+				labelColour = theme.MenuMeterWarningText
+			}
 		}
 		if item.Disabled {
 			labelColour = theme.MenuDimForeground
@@ -2953,6 +2955,13 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		trailingRight := rowTrailingRight(rightEdge, actionColumn, scale)
 		if item.Trailing != "" {
 			trailingWidth := int32(m.faces.MeasureStringBold(item.Trailing))
+			trailingColour := theme.MenuForeground
+			if item.DetailWarning {
+				trailingColour = theme.MenuMeterWarningText
+			}
+			if item.DetailCritical {
+				trailingColour = theme.MenuCriticalForeground
+			}
 			canvas.DrawStringBold(m.faces, trailingRight-trailingWidth, labelBaseline,
 				item.Trailing, withContent(trailingColour))
 			if item.TrailingLock {
@@ -6248,7 +6257,7 @@ func itemHeight(item Item) int32 {
 // richer row shapes, so its label should read in the secondary tone.
 func quietStaticRow(item Item) bool {
 	return item.Static && !item.Disabled && !item.DetailCritical &&
-		!item.Box && !item.Feed && !item.Meter && !item.Slider &&
+		!item.DetailWarning && !item.Box && !item.Feed && !item.Meter && !item.Slider &&
 		!item.ActionRow && !item.Notification && !item.AvatarRow &&
 		len(item.Tabs) == 0 && item.Detail == "" && item.Trailing == "" &&
 		item.TrailingDetail == ""

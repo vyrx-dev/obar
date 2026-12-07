@@ -18,14 +18,17 @@ const (
 	cardBattery
 	cardBluetooth
 	cardCalendar
+	cardCPU
 	cardDisk
 	cardGitHub
 	cardLayout
 	cardMedia
+	cardMemory
 	cardNotifications
 	cardVolume
 	cardWallpaper
 	cardWiFi
+	cardNix
 )
 
 func cardActionForName(name string) (cardAction, bool) {
@@ -38,6 +41,8 @@ func cardActionForName(name string) (cardAction, bool) {
 		return cardBluetooth, true
 	case "calendar":
 		return cardCalendar, true
+	case "cpu":
+		return cardCPU, true
 	case "disk":
 		return cardDisk, true
 	case "github":
@@ -46,6 +51,8 @@ func cardActionForName(name string) (cardAction, bool) {
 		return cardLayout, true
 	case "media":
 		return cardMedia, true
+	case "memory", "ram":
+		return cardMemory, true
 	case "notifications":
 		return cardNotifications, true
 	case "volume":
@@ -54,6 +61,8 @@ func cardActionForName(name string) (cardAction, bool) {
 		return cardWallpaper, true
 	case "wifi":
 		return cardWiFi, true
+	case "nix":
+		return cardNix, true
 	default:
 		return 0, false
 	}
@@ -74,10 +83,13 @@ var cardCommands = []cardCommand{
 	{name: "battery", aliases: []string{"power"}, description: "power profiles"},
 	{name: "bluetooth", description: "Bluetooth devices"},
 	{name: "calendar", aliases: []string{"clock"}, description: "month calendar"},
-	{name: "disk", description: "storage mounts"},
+	{name: "cpu", description: "usage, load, temperature and top processes"},
+	{name: "disk", description: "root storage and home folders"},
 	{name: "github", description: "notifications, followers and stars"},
 	{name: "layout", description: "module layout editor"},
 	{name: "media", description: "now playing"},
+	{name: "memory", aliases: []string{"ram"}, description: "RAM usage"},
+	{name: "nix", description: "NixOS status and flake inputs"},
 	{name: "notifications", aliases: []string{"history"}, description: "notification history"},
 	{name: "volume", aliases: []string{"audio"}, description: "output, input and app levels"},
 	{name: "wallpaper", description: "wallpaper carousel"},

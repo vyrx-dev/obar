@@ -172,11 +172,13 @@ func TestMediaPlayerRows(t *testing.T) {
 		t.Fatalf("back row = %+v", rows[0])
 	}
 	if rows[1].ID != mediaPlayerIDPrefix+"brave" || rows[1].Label != "Brave" ||
-		rows[1].Trailing != "playing" || !rows[1].Check || !rows[1].ToggleOn || !rows[1].KeepOpen {
+		rows[1].Trailing != "playing" || !rows[1].KeepOpen ||
+		!rows[1].Box || !rows[1].BoxStart || !rows[1].BoxEnd || !rows[1].BoxAccent ||
+		rows[1].Check || rows[1].ToggleOn {
 		t.Fatalf("brave row = %+v", rows[1])
 	}
 	if rows[2].ID != mediaPlayerIDPrefix+"mpd" || rows[2].Trailing != "paused" ||
-		!rows[2].Check || rows[2].ToggleOn {
+		rows[2].Box || rows[2].BoxStart || rows[2].BoxEnd || rows[2].BoxAccent || rows[2].Check {
 		t.Fatalf("mpd row = %+v", rows[2])
 	}
 
