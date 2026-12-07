@@ -40,7 +40,9 @@ func TestCompactMediaBoxWidthAndDragGate(t *testing.T) {
 		t.Fatalf("compact media box is empty: %d..%d", left, right)
 	}
 	// The box adds the shared 6 px left and 8 px right padding to the ink.
-	wantWidth := modules.MediaTextWidth(faces, 1, title, true) + 6 + 8
+	// Compact mode is the headphones alone, so the box is just the icon ink.
+	label := modules.MediaLabel(faces, canvas.W, 0, 1920, 1, full, title, true)
+	wantWidth := modules.MediaTextWidth(faces, 1, label) + 6 + 8
 	if width := right - left; width != wantWidth {
 		t.Fatalf("compact media box width = %d, want %d", width, wantWidth)
 	}
@@ -54,6 +56,43 @@ func TestCompactMediaBoxWidthAndDragGate(t *testing.T) {
 	}
 	if b.DragAllowed(middle, 10) {
 		t.Fatal("a press on the compact media label would start a bar drag")
+	}
+}
+
+func TestMediaBoxWidthIncludesTheHeadphonesAndTitle(t *testing.T) {
+	faces := barTestFaces(t)
+	const full = "kensuke ushio • in the pool"
+	const title = "in the pool"
+
+	canvas := &render.Canvas{
+		Pix:    make([]byte, 1920*theme.BarHeight*4),
+		W:      1920,
+		H:      theme.BarHeight,
+		Stride: 1920 * 4,
+	}
+	b := &Bar{scale: 1, faces: faces}
+	d := &moduleDraw{
+		bar:    b,
+		canvas: canvas,
+		scale:  1,
+		state: moduleSnapshot{
+			mediaVisible: true,
+			mediaText:    full,
+			mediaTitle:   title,
+			mediaCompact: false,
+		},
+		measureCanvas: render.Canvas{H: theme.BarHeight},
+	}
+	b.drawCenterSection(d, []ModuleID{ModuleMedia}, 0, 1920)
+
+	left, right := unpackBox(b.box(ModuleMedia).Load())
+	if right <= left {
+		t.Fatalf("normal media box is empty: %d..%d", left, right)
+	}
+	label := modules.MediaLabel(faces, canvas.W, 0, 1920, 1, full, title, false)
+	wantWidth := modules.MediaTextWidth(faces, 1, label) + 6 + 8
+	if width := right - left; width != wantWidth {
+		t.Fatalf("normal media box width = %d, want %d", width, wantWidth)
 	}
 }
 

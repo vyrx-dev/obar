@@ -61,101 +61,137 @@ func TestMediaHalfWidth(t *testing.T) {
 	}
 }
 
-func TestCompactMediaLabelUsesTheHeadphones(t *testing.T) {
+func TestMediaModesUseTheHeadphones(t *testing.T) {
 	faces := iconFaces(t)
 	const full = "kensuke ushio • in the pool"
 	const title = "in the pool"
 
-	if mediaCompactIcon != '\uF025' {
-		t.Fatalf("mediaCompactIcon = %U, want the headphones U+F025", mediaCompactIcon)
+	if mediaIcon != '\uF025' {
+		t.Fatalf("mediaIcon = %U, want the headphones U+F025", mediaIcon)
 	}
-	if !faces.HasIcon(mediaCompactIcon) {
-		t.Fatalf("the 13 px icon face has no %U headphones glyph", mediaCompactIcon)
+	if !faces.HasIcon(mediaIcon) {
+		t.Fatalf("the 13 px icon face has no %U headphones glyph", mediaIcon)
+	}
+	if mediaIconOnlyLabel != string(mediaIcon) {
+		t.Fatalf("mediaIconOnlyLabel = %q, want the headphones glyph", mediaIconOnlyLabel)
 	}
 
-	if got := MediaLabel(faces, 1920, 50, 1400, 1, full, title, false); got != full {
-		t.Fatalf("normal MediaLabel() = %q, want the full label", got)
+	// Normal mode is `headphones title`.
+	if got := MediaLabel(faces, 1920, 50, 1400, 1, full, title, false); got != title {
+		t.Fatalf("normal MediaLabel() = %q, want the title", got)
 	}
+	// Compact mode is the headphones alone.
 	label := MediaLabel(faces, 1920, 50, 1400, 1, full, title, true)
-	if label != title {
-		t.Fatalf("compact MediaLabel() = %q, want %q", label, title)
+	if label != mediaIconOnlyLabel {
+		t.Fatalf("compact MediaLabel() = %q, want the icon-only label", label)
 	}
 
-	ink := iconInkWidth(t, faces, mediaCompactIcon)
-	want := ink + iconValueGap + int32(faces.MeasureStringBold(title))
-	if got := MediaTextWidth(faces, 1, label, true); got != want {
-		t.Fatalf("compact MediaTextWidth() = %d, want %d", got, want)
+	ink := iconInkWidth(t, faces, mediaIcon)
+	wantNormal := ink + iconValueGap + int32(faces.MeasureStringBold(title))
+	if got := MediaTextWidth(faces, 1, title); got != wantNormal {
+		t.Fatalf("normal MediaTextWidth() = %d, want %d", got, wantNormal)
+	}
+	if got := MediaTextWidth(faces, 1, label); got != ink {
+		t.Fatalf("compact MediaTextWidth() = %d, want the icon ink %d", got, ink)
 	}
 
-	canvas := newIconCanvas()
+	// Drawing normal mode puts the headphones first and the title after them.
+	normal := newIconCanvas()
 	const x = int32(700)
-	if got := DrawMediaText(canvas, faces, 1, x, label, false, true); got != want {
-		t.Fatalf("DrawMediaText() = %d, want %d", got, want)
+	if got := DrawMediaText(normal, faces, 1, x, title, false); got != wantNormal {
+		t.Fatalf("normal DrawMediaText() = %d, want %d", got, wantNormal)
 	}
-	iconMinX, _, iconMaxX, _, ok := inkBounds(canvas, x, x+ink)
+	iconMinX, _, iconMaxX, _, ok := inkBounds(normal, x, x+ink)
 	if !ok {
-		t.Fatal("the compact label drew no headphones")
+		t.Fatal("the normal label drew no headphones")
 	}
 	if iconMinX != x {
 		t.Fatalf("headphones ink starts at %d, want %d", iconMinX, x)
 	}
-	titleMinX, _, _, _, ok := inkBounds(canvas, x+ink+iconValueGap, x+want)
+	titleMinX, _, _, _, ok := inkBounds(normal, x+ink+iconValueGap, x+wantNormal)
 	if !ok {
-		t.Fatal("the compact label drew no title")
+		t.Fatal("the normal label drew no title")
 	}
 	if gap := titleMinX - iconMaxX - 1; gap < iconValueGap || gap > iconValueGap+2 {
 		t.Fatalf("headphones to title ink gap = %d px, want %d", gap, iconValueGap)
 	}
+
+	// Drawing compact mode draws the headphones and nothing after them.
+	compact := newIconCanvas()
+	if got := DrawMediaText(compact, faces, 1, x, label, false); got != ink {
+		t.Fatalf("compact DrawMediaText() = %d, want %d", got, ink)
+	}
+	if _, _, _, _, ok := inkBounds(compact, x, x+ink); !ok {
+		t.Fatal("the compact label drew no headphones")
+	}
+	if _, _, _, _, ok := inkBounds(compact, x+ink, x+ink+80); ok {
+		t.Fatal("the compact label drew ink after the headphones")
+	}
 }
 
-func TestCompactMediaCapsTheTitleAt32Runes(t *testing.T) {
+func TestMediaTitleCapsAt32Runes(t *testing.T) {
 	faces := iconFaces(t)
 	// A wide bar leaves the width ellipsis out of the way, so only the 32-rune
 	// cap can shorten the title.
 	const barWidth, workspaceRight, rightChainLeft = 4000, 50, 3900
 
-	exact := strings.Repeat("a", mediaCompactTitleRunes)
-	if got := MediaLabel(faces, barWidth, workspaceRight, rightChainLeft, 1, "artist • "+exact, exact, true); got != exact {
-		t.Fatalf("compact label at the cap = %q, want it unchanged", got)
+	exact := strings.Repeat("a", mediaTitleRunes)
+	if got := MediaLabel(faces, barWidth, workspaceRight, rightChainLeft, 1, "artist • "+exact, exact, false); got != exact {
+		t.Fatalf("label at the cap = %q, want it unchanged", got)
 	}
 
-	long := strings.Repeat("b", mediaCompactTitleRunes+1)
-	got := MediaLabel(faces, barWidth, workspaceRight, rightChainLeft, 1, "artist • "+long, long, true)
-	if runes := []rune(got); len(runes) != mediaCompactTitleRunes {
-		t.Fatalf("compact label length = %d runes, want %d", len(runes), mediaCompactTitleRunes)
+	long := strings.Repeat("b", mediaTitleRunes+1)
+	got := MediaLabel(faces, barWidth, workspaceRight, rightChainLeft, 1, "artist • "+long, long, false)
+	if runes := []rune(got); len(runes) != mediaTitleRunes {
+		t.Fatalf("label length = %d runes, want %d", len(runes), mediaTitleRunes)
 	}
 	if !strings.HasSuffix(got, "…") {
-		t.Fatalf("compact label = %q, want an ellipsis", got)
+		t.Fatalf("label = %q, want an ellipsis", got)
 	}
-	if got != strings.Repeat("b", mediaCompactTitleRunes-1)+"…" {
-		t.Fatalf("compact label = %q, want the first 31 runes and an ellipsis", got)
+	if got != strings.Repeat("b", mediaTitleRunes-1)+"…" {
+		t.Fatalf("label = %q, want the first 31 runes and an ellipsis", got)
 	}
 
-	// The full label keeps its own 55-rune cap and is not rune-capped here.
+	// Compact mode ignores the title entirely, however long it is.
+	if got := MediaLabel(faces, barWidth, workspaceRight, rightChainLeft, 1, "artist • "+long, long, true); got != mediaIconOnlyLabel {
+		t.Fatalf("compact label = %q, want the icon-only label", got)
+	}
+
+	// The full label fallback keeps its own 55-rune cap and is not rune-capped
+	// here, so a player without a title still reads naturally.
 	full := strings.Repeat("c", 55)
-	if got := MediaLabel(faces, barWidth, workspaceRight, rightChainLeft, 1, full, "title", false); got != full {
+	if got := MediaLabel(faces, barWidth, workspaceRight, rightChainLeft, 1, full, "", false); got != full {
 		t.Fatalf("normal 55-rune label = %q, want it unchanged", got)
 	}
 }
 
-func TestCompactMediaEllipsisReservesTheHeadphones(t *testing.T) {
+func TestMediaEllipsisReservesTheHeadphones(t *testing.T) {
 	faces := iconFaces(t)
 	title := strings.Repeat("wide ", 40)
 	const half = int32(426) // (1920/2) - (50 + 14)
 
-	label := MediaLabel(faces, 1920, 50, 1400, 1, "artist • "+title, title, true)
+	label := MediaLabel(faces, 1920, 50, 1400, 1, "artist • "+title, title, false)
 	if !strings.HasSuffix(label, "…") {
-		t.Fatalf("compact MediaLabel() = %q, want an ellipsis", label)
+		t.Fatalf("MediaLabel() = %q, want an ellipsis", label)
 	}
-	if width, budget := MediaTextWidth(faces, 1, label, true), 2*half; width > budget {
-		t.Fatalf("compact label width = %d, want at most %d", width, budget)
+	if width, budget := MediaTextWidth(faces, 1, label), 2*half; width > budget {
+		t.Fatalf("label width = %d, want at most %d", width, budget)
 	}
-	if width := MediaTextWidth(faces, 1, title, true); width <= 2*half {
+	if width := int32(faces.MeasureStringBold(title)); width <= 2*half {
 		t.Fatalf("the test title (%d px) fits the %d px budget without an ellipsis", width, 2*half)
+	}
+
+	// Compact mode fits as long as the headphones themselves have room.
+	compact := MediaLabel(faces, 1920, 50, 1400, 1, "artist • "+title, title, true)
+	if compact != mediaIconOnlyLabel {
+		t.Fatalf("compact label = %q, want the icon-only label", compact)
+	}
+	if MediaTextWidth(faces, 1, compact) > 2*half {
+		t.Fatal("the compact icon is wider than the free centre")
 	}
 }
 
-func TestCompactMediaKeepsThePausedTint(t *testing.T) {
+func TestMediaKeepsThePausedTint(t *testing.T) {
 	faces := iconFaces(t)
 	// The paused tone is the media foreground at 0.4 alpha composited over the
 	// bar background.
@@ -167,43 +203,57 @@ func TestCompactMediaKeepsThePausedTint(t *testing.T) {
 		return color.RGBA{R: blend(foreground.R, background.R), G: blend(foreground.G, background.G), B: blend(foreground.B, background.B), A: 0xff}
 	}()
 
-	paused := newIconCanvas()
-	width := DrawMediaText(paused, faces, 1, 700, "in the pool", true, true)
-	if !hasInkColor(paused, 700, 700+width, pausedComposite) {
-		t.Fatal("compact paused label did not draw the paused tone")
-	}
+	for _, compact := range []bool{false, true} {
+		caseName := "normal"
+		label := "in the pool"
+		if compact {
+			caseName = "compact"
+			label = mediaIconOnlyLabel
+		}
 
-	playing := newIconCanvas()
-	DrawMediaText(playing, faces, 1, 700, "in the pool", false, true)
-	if !hasInkColor(playing, 700, 700+width, theme.MediaForeground) {
-		t.Fatal("compact playing label did not draw the normal tone")
+		paused := newIconCanvas()
+		width := DrawMediaText(paused, faces, 1, 700, label, true)
+		if !hasInkColor(paused, 700, 700+width, pausedComposite) {
+			t.Fatalf("%s paused label did not draw the paused tone", caseName)
+		}
+
+		playing := newIconCanvas()
+		DrawMediaText(playing, faces, 1, 700, label, false)
+		if !hasInkColor(playing, 700, 700+width, theme.MediaForeground) {
+			t.Fatalf("%s playing label did not draw the normal tone", caseName)
+		}
 	}
 }
 
-func TestCompactMediaFallsBackWithoutTheHeadphones(t *testing.T) {
+func TestMediaFallsBackToTextWithoutTheHeadphones(t *testing.T) {
 	faces := iconFaces(t)
 	textFaces := &render.FaceSet{Primary: faces.Primary, Bold: faces.Bold}
 	const full = "kensuke ushio • in the pool"
 
-	label := MediaLabel(textFaces, 1920, 50, 1400, 1, full, "in the pool", true)
-	if label != full {
-		t.Fatalf("compact MediaLabel() = %q, want the full text label", label)
-	}
-	want := int32(faces.MeasureStringBold(full))
-	if got := MediaTextWidth(textFaces, 1, label, true); got != want {
-		t.Fatalf("fallback MediaTextWidth() = %d, want %d", got, want)
-	}
-	canvas := newIconCanvas()
-	if got := DrawMediaText(canvas, textFaces, 1, 700, label, false, true); got != want {
-		t.Fatalf("fallback DrawMediaText() = %d, want %d", got, want)
+	for _, compact := range []bool{false, true} {
+		label := MediaLabel(textFaces, 1920, 50, 1400, 1, full, "in the pool", compact)
+		if label != full {
+			t.Fatalf("compact=%v MediaLabel() = %q, want the full text label", compact, label)
+		}
+		want := int32(faces.MeasureStringBold(full))
+		if got := MediaTextWidth(textFaces, 1, label); got != want {
+			t.Fatalf("compact=%v MediaTextWidth() = %d, want %d", compact, got, want)
+		}
+		canvas := newIconCanvas()
+		if got := DrawMediaText(canvas, textFaces, 1, 700, label, false); got != want {
+			t.Fatalf("compact=%v DrawMediaText() = %d, want %d", compact, got, want)
+		}
 	}
 }
 
-func TestCompactMediaWithoutATitleKeepsTheFullLabel(t *testing.T) {
+func TestMediaWithoutATitleKeepsTheFullLabel(t *testing.T) {
 	faces := iconFaces(t)
 	const full = "artist only"
-	if got := MediaLabel(faces, 1920, 50, 1400, 1, full, "", true); got != full {
-		t.Fatalf("compact MediaLabel() = %q, want %q", got, full)
+	if got := MediaLabel(faces, 1920, 50, 1400, 1, full, "", false); got != full {
+		t.Fatalf("MediaLabel() = %q, want %q", got, full)
+	}
+	if got := MediaLabel(faces, 1920, 50, 1400, 1, full, "", true); got != mediaIconOnlyLabel {
+		t.Fatalf("compact MediaLabel() = %q, want the icon-only label", got)
 	}
 }
 

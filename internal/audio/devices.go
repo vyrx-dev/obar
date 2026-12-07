@@ -42,6 +42,13 @@ type Devices struct {
 	Attempted     bool
 }
 
+// DeviceChange reports one default sink or source switch: Kind says which
+// default moved and Device is the resolved human-readable node it moved to.
+type DeviceChange struct {
+	Kind   DeviceKind
+	Device Device
+}
+
 type pactlNode struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
@@ -215,12 +222,56 @@ func (c *Client) storeDevices(sinks, sources []byte, defaultSink, defaultSource 
 		return
 	}
 	c.clearDevicesLog()
+	c.compareDefaults(devices)
 	c.mu.Lock()
 	changed := !sameDevices(c.devices, devices)
 	c.devices = devices
 	c.mu.Unlock()
 	if changed {
 		c.signal()
+	}
+}
+
+// compareDefaults keeps the worker's default baseline and emits one change per
+// switch. The first successful read only records the baseline, so starting the
+// bar stays silent. A read without a default name is ignored instead of
+// clearing the baseline, and a switch to a node missing from the list updates
+// the baseline without inventing a label to show.
+func (c *Client) compareDefaults(devices Devices) {
+	if !c.defaultInit {
+		c.lastSinkName, c.lastSourceName = devices.DefaultSink, devices.DefaultSource
+		c.defaultInit = true
+		return
+	}
+	if devices.DefaultSink != "" && devices.DefaultSink != c.lastSinkName {
+		c.lastSinkName = devices.DefaultSink
+		if device, ok := findDevice(devices.Outputs, devices.DefaultSink); ok && device.Label != "" {
+			c.emitDeviceChange(DeviceChange{Kind: SinkDevice, Device: device})
+		}
+	}
+	if devices.DefaultSource != "" && devices.DefaultSource != c.lastSourceName {
+		c.lastSourceName = devices.DefaultSource
+		if device, ok := findDevice(devices.Inputs, devices.DefaultSource); ok && device.Label != "" {
+			c.emitDeviceChange(DeviceChange{Kind: SourceDevice, Device: device})
+		}
+	}
+}
+
+func findDevice(devices []Device, name string) (Device, bool) {
+	for _, device := range devices {
+		if device.Name == name {
+			return device, true
+		}
+	}
+	return Device{}, false
+}
+
+// emitDeviceChange never blocks: a burst of switches may drop an old toast, but
+// the newest default must never stall the worker.
+func (c *Client) emitDeviceChange(change DeviceChange) {
+	select {
+	case c.deviceChanges <- change:
+	default:
 	}
 }
 

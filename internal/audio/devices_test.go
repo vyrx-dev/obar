@@ -146,6 +146,18 @@ func testClient() (*Client, context.CancelFunc) {
 	}, cancel
 }
 
+func TestDefaultCheckReadsDevicesWithAClosedCard(t *testing.T) {
+	logPath, _ := fakeAudioPath(t)
+	c, cancel := testClient()
+	defer cancel()
+	go c.worker()
+
+	c.requestDefaultCheck()
+	waitForLog(t, logPath, "-f json list sinks")
+	cancel()
+	c.Close()
+}
+
 func TestListDevicesAndFailure(t *testing.T) {
 	logPath, failPath := fakeAudioPath(t)
 	c, cancel := testClient()
@@ -256,4 +268,196 @@ func readLog(t *testing.T, path string) string {
 	t.Helper()
 	data, _ := os.ReadFile(path)
 	return string(data)
+}
+
+// defaultFixtures is the parsed form of the fake pactl fixture, used to drive
+// the default comparison without any subprocess.
+func defaultFixtures(t *testing.T) Devices {
+	t.Helper()
+	devices, err := parseDevices([]byte(sinksFixture), []byte(sourcesFixture), "usb-sink", "usb-mic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return devices
+}
+
+func TestDefaultChangeBaselineIsSilent(t *testing.T) {
+	c, cancel := testClient()
+	defer cancel()
+	c.deviceChanges = make(chan DeviceChange, 4)
+
+	c.compareDefaults(Devices{Outputs: []Device{{Name: "usb-sink", Label: "USB"}}, DefaultSink: "usb-sink"})
+	if !c.defaultInit {
+		t.Fatal("the first device read did not establish the baseline")
+	}
+	if c.lastSinkName != "usb-sink" || c.lastSourceName != "" {
+		t.Fatalf("baseline = %q/%q, want usb-sink and no source", c.lastSinkName, c.lastSourceName)
+	}
+	if len(c.deviceChanges) != 0 {
+		t.Fatalf("the first read emitted %d changes, want none", len(c.deviceChanges))
+	}
+}
+
+func TestExternalDefaultSinkSwitchEmitsOneOutputChange(t *testing.T) {
+	c, cancel := testClient()
+	defer cancel()
+	c.deviceChanges = make(chan DeviceChange, 4)
+	devices := defaultFixtures(t)
+	c.compareDefaults(devices)
+
+	switched := devices
+	switched.DefaultSink = "pci-sink"
+	c.compareDefaults(switched)
+
+	if len(c.deviceChanges) != 1 {
+		t.Fatalf("emitted %d changes, want exactly one", len(c.deviceChanges))
+	}
+	change := <-c.deviceChanges
+	if change.Kind != SinkDevice || change.Device.Name != "pci-sink" || change.Device.Label != "ALC294 Analog" {
+		t.Fatalf("change = %+v, want the pci sink", change)
+	}
+	if c.lastSinkName != "pci-sink" {
+		t.Fatalf("last sink = %q, want pci-sink", c.lastSinkName)
+	}
+
+	// The same list read again is a no-op: one switch, one toast.
+	c.compareDefaults(switched)
+	if len(c.deviceChanges) != 0 {
+		t.Fatalf("an unchanged read emitted %d duplicate changes", len(c.deviceChanges))
+	}
+}
+
+func TestExternalDefaultSourceSwitchEmitsOneInputChange(t *testing.T) {
+	c, cancel := testClient()
+	defer cancel()
+	c.deviceChanges = make(chan DeviceChange, 4)
+	devices := defaultFixtures(t)
+	c.compareDefaults(devices)
+
+	switched := devices
+	switched.DefaultSource = "pci-mic"
+	c.compareDefaults(switched)
+
+	if len(c.deviceChanges) != 1 {
+		t.Fatalf("emitted %d changes, want exactly one", len(c.deviceChanges))
+	}
+	change := <-c.deviceChanges
+	if change.Kind != SourceDevice || change.Device.Name != "pci-mic" {
+		t.Fatalf("change = %+v, want the pci source", change)
+	}
+
+	c.compareDefaults(switched)
+	if len(c.deviceChanges) != 0 {
+		t.Fatalf("an unchanged read emitted %d duplicate changes", len(c.deviceChanges))
+	}
+}
+
+func TestDefaultComparisonIgnoresEmptyAndUnknownDefaults(t *testing.T) {
+	c, cancel := testClient()
+	defer cancel()
+	c.deviceChanges = make(chan DeviceChange, 4)
+	devices := defaultFixtures(t)
+	c.compareDefaults(devices)
+
+	// A read with no default name must not clear the baseline or emit.
+	c.compareDefaults(Devices{OK: true, Attempted: true})
+	if len(c.deviceChanges) != 0 {
+		t.Fatalf("an empty default emitted %d changes", len(c.deviceChanges))
+	}
+	if c.lastSinkName != "usb-sink" || c.lastSourceName != "usb-mic" {
+		t.Fatalf("baseline moved on an empty read: %q/%q", c.lastSinkName, c.lastSourceName)
+	}
+
+	// A switch to a node missing from the list updates the baseline silently.
+	c.compareDefaults(Devices{OK: true, Attempted: true, DefaultSink: "ghost-sink"})
+	if len(c.deviceChanges) != 0 {
+		t.Fatalf("an unknown default emitted %d changes", len(c.deviceChanges))
+	}
+	if c.lastSinkName != "ghost-sink" {
+		t.Fatalf("last sink = %q, want ghost-sink", c.lastSinkName)
+	}
+
+	// A node present but with no label is skipped as well.
+	c.compareDefaults(Devices{OK: true, Attempted: true, Outputs: []Device{{Name: "unlabelled"}}, DefaultSink: "unlabelled"})
+	if len(c.deviceChanges) != 0 {
+		t.Fatalf("an unlabelled default emitted %d changes", len(c.deviceChanges))
+	}
+}
+
+func TestDeviceChangeChannelIsBufferedAndNonBlocking(t *testing.T) {
+	c, cancel := testClient()
+	defer cancel()
+	c.deviceChanges = make(chan DeviceChange, 4)
+
+	for index := 0; index < 10; index++ {
+		c.emitDeviceChange(DeviceChange{Kind: SinkDevice, Device: Device{Name: "sink"}})
+	}
+	if len(c.deviceChanges) != cap(c.deviceChanges) {
+		t.Fatalf("buffered changes = %d, want the full %d capacity", len(c.deviceChanges), cap(c.deviceChanges))
+	}
+}
+
+// TestListDevicesEmitsOnlyAfterTheBaseline drives the real pactl shim so the
+// compare hook inside storeDevices is covered, not just compareDefaults.
+func TestListDevicesEmitsOnlyAfterTheBaseline(t *testing.T) {
+	dir := t.TempDir()
+	sinkDefault := dir + "/sink-default"
+	sourceDefault := dir + "/source-default"
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(sinkDefault, "usb-sink\n")
+	write(sourceDefault, "usb-mic\n")
+	write(dir+"/sinks.json", sinksFixture)
+	write(dir+"/sources.json", sourcesFixture)
+
+	pactl := "#!/bin/sh\n" +
+		"case \"$1\" in\n" +
+		"  -f) case \"$4\" in sinks) cat " + dir + "/sinks.json ;; sources) cat " + dir + "/sources.json ;; esac ;;\n" +
+		"  get-default-sink) cat " + sinkDefault + " ;;\n" +
+		"  get-default-source) cat " + sourceDefault + " ;;\n" +
+		"esac\n"
+	if err := os.WriteFile(dir+"/pactl", []byte(pactl), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+
+	c, cancel := testClient()
+	defer cancel()
+	c.deviceChanges = make(chan DeviceChange, 4)
+
+	// The first successful read is the silent baseline.
+	c.listDevices()
+	if len(c.deviceChanges) != 0 {
+		t.Fatalf("the baseline read emitted %d changes", len(c.deviceChanges))
+	}
+
+	// One external sink switch emits exactly one output change.
+	write(sinkDefault, "pci-sink\n")
+	c.listDevices()
+	if len(c.deviceChanges) != 1 {
+		t.Fatalf("the sink switch emitted %d changes, want one", len(c.deviceChanges))
+	}
+	if change := <-c.deviceChanges; change.Kind != SinkDevice || change.Device.Name != "pci-sink" {
+		t.Fatalf("change = %+v, want the pci sink", change)
+	}
+
+	// One external source switch emits exactly one input change.
+	write(sourceDefault, "pci-mic\n")
+	c.listDevices()
+	if len(c.deviceChanges) != 1 {
+		t.Fatalf("the source switch emitted %d changes, want one", len(c.deviceChanges))
+	}
+	if change := <-c.deviceChanges; change.Kind != SourceDevice || change.Device.Name != "pci-mic" {
+		t.Fatalf("change = %+v, want the pci source", change)
+	}
+
+	// Re-reading the same defaults never duplicates a notification.
+	c.listDevices()
+	if len(c.deviceChanges) != 0 {
+		t.Fatalf("an unchanged re-read emitted %d duplicates", len(c.deviceChanges))
+	}
 }

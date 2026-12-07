@@ -194,6 +194,71 @@ func TestShouldRefreshLevel(t *testing.T) {
 	}
 }
 
+func TestIsServerChange(t *testing.T) {
+	tests := []struct {
+		line string
+		want bool
+	}{
+		{"Event 'change' on server #0", true},
+		{"Event 'change' on server #4294967295", true},
+		{"Event 'change' on server", true},
+		// A volume adjustment only reports the node it belongs to.
+		{"Event 'change' on sink #42", false},
+		{"Event 'change' on source #12", false},
+		{"Event 'change' on sink-input #7", false},
+		{"Event 'change' on source-output #7", false},
+		{"Event 'change' on client #3", false},
+		{"Event 'change' on card #52", false},
+		{"Event 'new' on server #0", false},
+		{"Event 'change' on server-side #0", false},
+		{"", false},
+		{"some other output", false},
+	}
+	for _, test := range tests {
+		if got := isServerChange(test.line); got != test.want {
+			t.Errorf("isServerChange(%q) = %v, want %v", test.line, got, test.want)
+		}
+	}
+}
+
+func TestOnlyServerChangesRequestADeviceCheck(t *testing.T) {
+	c, cancel := testClient()
+	defer cancel()
+
+	c.handleSubscriptionLine("Event 'change' on sink #42")
+	if c.pendingDefaultCheck {
+		t.Fatal("a sink volume change requested a device check")
+	}
+	if c.pendingList {
+		t.Fatal("a closed card's sink volume change read the device list")
+	}
+	c.handleSubscriptionLine("Event 'change' on source #12")
+	c.handleSubscriptionLine("Event 'change' on sink-input #7")
+	if c.pendingDefaultCheck || c.pendingList {
+		t.Fatal("a source or stream change requested a device check")
+	}
+
+	c.handleSubscriptionLine("Event 'change' on server #0")
+	if !c.pendingDefaultCheck {
+		t.Fatal("a server change did not request a device check")
+	}
+}
+
+func TestServerChangeRequestsDevicesWhileTheCardIsClosed(t *testing.T) {
+	c, cancel := testClient()
+	defer cancel()
+
+	c.handleSubscriptionLine("Event 'new' on sink #61")
+	if c.pendingList {
+		t.Fatal("a hotplug read the device list while the card was closed")
+	}
+
+	c.handleSubscriptionLine("Event 'change' on server #0")
+	if !c.pendingDefaultCheck {
+		t.Fatal("a server change was dropped while the card was closed")
+	}
+}
+
 func TestIsStreamChange(t *testing.T) {
 	tests := []struct {
 		line string

@@ -1,5 +1,6 @@
 // Package audio reads the default sink volume from PipeWire through wpctl and
-// follows changes through pactl's subscription stream.
+// follows changes through pactl's subscription stream. A server-level change
+// also reports the default sink or source switch through DeviceChanges.
 package audio
 
 import (
@@ -54,7 +55,15 @@ type Client struct {
 	streamsOK    bool
 	streamsRead  bool
 
-	updates chan struct{}
+	updates       chan struct{}
+	deviceChanges chan DeviceChange
+
+	// The last default names the worker read. Only the worker touches them, so
+	// they need no lock; defaultInit marks the first successful device read as
+	// the silent baseline that must never toast.
+	lastSinkName   string
+	lastSourceName string
+	defaultInit    bool
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -75,6 +84,7 @@ type Client struct {
 	pendingDefault       string
 	pendingDefaultKind   DeviceKind
 	pendingList          bool
+	pendingDefaultCheck  bool
 	pendingStreamList    bool
 	pendingStreams       map[int]pendingStreamAction
 	pendingRefresh       bool
@@ -99,10 +109,11 @@ type Client struct {
 func New() *Client {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Client{
-		updates: make(chan struct{}, 1),
-		wake:    make(chan struct{}, 1),
-		ctx:     ctx,
-		cancel:  cancel,
+		updates:       make(chan struct{}, 1),
+		deviceChanges: make(chan DeviceChange, 4),
+		wake:          make(chan struct{}, 1),
+		ctx:           ctx,
+		cancel:        cancel,
 	}
 	go c.worker()
 	go c.watch()
@@ -112,6 +123,11 @@ func New() *Client {
 
 // Updates fires when the cached volume or mute state changed.
 func (c *Client) Updates() <-chan struct{} { return c.updates }
+
+// DeviceChanges fires one DeviceChange for each default sink or source the
+// system switched to after the first device read. The first read only records
+// the baseline, so starting the bar never posts a toast.
+func (c *Client) DeviceChanges() <-chan DeviceChange { return c.deviceChanges }
 
 // Snapshot returns the default sink's volume percentage, muted flag and whether
 // a reading is available.
@@ -385,6 +401,17 @@ func (c *Client) requestRefresh() {
 	c.signalWorker()
 }
 
+// requestDefaultCheck asks the worker for one device read that also compares
+// the default sink and source against the remembered baseline. The server
+// change event is the only thing that switches a default outside the bar, and
+// it fires for a default change, never for a volume adjustment.
+func (c *Client) requestDefaultCheck() {
+	c.pendingMu.Lock()
+	c.pendingDefaultCheck = true
+	c.pendingMu.Unlock()
+	c.signalWorker()
+}
+
 func (c *Client) signalWorker() {
 	select {
 	case c.wake <- struct{}{}:
@@ -410,6 +437,7 @@ func (c *Client) worker() {
 			sourceVolume, sourceSet := c.pendingSourceVolume, c.pendingSourceSet
 			defaultName, defaultKind := c.pendingDefault, c.pendingDefaultKind
 			list := c.pendingList
+			defaultCheck := c.pendingDefaultCheck
 			streamList := c.pendingStreamList
 			streamActions := c.pendingStreams
 			refresh := c.pendingRefresh
@@ -417,7 +445,7 @@ func (c *Client) worker() {
 			c.pendingSteps, c.pendingToggles, c.pendingSet = 0, 0, false
 			c.pendingSourceSteps, c.pendingSourceToggles, c.pendingSourceSet = 0, 0, false
 			c.pendingDefault, c.pendingDefaultKind = "", SinkDevice
-			c.pendingList, c.pendingStreamList, c.pendingStreams = false, false, nil
+			c.pendingList, c.pendingDefaultCheck, c.pendingStreamList, c.pendingStreams = false, false, false, nil
 			c.pendingRefresh = false
 			c.pendingMu.Unlock()
 
@@ -427,6 +455,11 @@ func (c *Client) worker() {
 				c.run("set default", "pactl", defaultCommand(defaultKind), defaultName)
 				busy = true
 				// The list carries the current marker, so read it again.
+				list = true
+			}
+			if defaultCheck {
+				// A server change or a fresh subscription: read the devices so
+				// the default comparison runs even while the card is closed.
 				list = true
 			}
 			if list {
@@ -481,7 +514,7 @@ func (c *Client) worker() {
 			c.pendingMu.Lock()
 			more := c.pendingSteps != 0 || c.pendingToggles != 0 || c.pendingSet ||
 				c.pendingSourceSteps != 0 || c.pendingSourceToggles != 0 || c.pendingSourceSet ||
-				c.pendingDefault != "" || c.pendingList || c.pendingStreamList ||
+				c.pendingDefault != "" || c.pendingList || c.pendingDefaultCheck || c.pendingStreamList ||
 				len(c.pendingStreams) != 0 || c.pendingRefresh
 			c.pendingMu.Unlock()
 			if !more {
@@ -621,6 +654,19 @@ func isLevelChange(line string) bool {
 		target == "sink" || target == "source"
 }
 
+// isServerChange reports whether pactl announced a server-level change. The
+// server event is what a default sink or source switch produces; a plain
+// volume adjustment only reports the sink, source or stream node and must not
+// trigger a device read.
+func isServerChange(line string) bool {
+	const prefix = "Event 'change' on server"
+	if !strings.HasPrefix(line, prefix) {
+		return false
+	}
+	rest := strings.TrimPrefix(line, prefix)
+	return rest == "" || strings.HasPrefix(rest, " #")
+}
+
 // isSourceLevelChange reports a change to a source node. The bar label only
 // needs the sink, so these events are ignored while the card is closed.
 func isSourceLevelChange(line string) bool {
@@ -724,23 +770,14 @@ func (c *Client) subscribe() error {
 	}()
 
 	// The stream is live now, so the sink can be read even if the startup
-	// query ran before PipeWire was ready.
+	// query ran before PipeWire was ready. This is also the silent baseline
+	// device read: the first successful list never posts a toast.
 	c.requestRefresh()
+	c.requestDefaultCheck()
 
 	scanner := bufio.NewScanner(stdout)
 	for scanner.Scan() {
-		line := scanner.Text()
-		if shouldRefreshLevel(line, c.watchingDevices()) {
-			c.requestRefresh()
-		}
-		if c.watchingDevices() {
-			if isStreamChange(line) {
-				c.RequestStreams()
-			}
-			if isDeviceChange(line) {
-				c.RequestDevices()
-			}
-		}
+		c.handleSubscriptionLine(scanner.Text())
 	}
 	if err := cmd.Wait(); err != nil {
 		if c.closed() {
@@ -755,6 +792,27 @@ func (c *Client) subscribe() error {
 		return fmt.Errorf("pactl subscribe: %w", err)
 	}
 	return errors.New("pactl subscribe: stream ended")
+}
+
+// handleSubscriptionLine routes one pactl subscribe line to the queued work.
+// A server change always asks for a device check, so an external default switch
+// notifies even while the card is closed. Volume and stream events only refresh
+// the level or the open card's lists and never read the device list.
+func (c *Client) handleSubscriptionLine(line string) {
+	if isServerChange(line) {
+		c.requestDefaultCheck()
+	}
+	if shouldRefreshLevel(line, c.watchingDevices()) {
+		c.requestRefresh()
+	}
+	if c.watchingDevices() {
+		if isStreamChange(line) {
+			c.RequestStreams()
+		}
+		if isDeviceChange(line) {
+			c.RequestDevices()
+		}
+	}
 }
 
 func (c *Client) logSubscribe(err error) {

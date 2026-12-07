@@ -1448,6 +1448,8 @@ func main() {
 	var batteryThresholdQueued batteryThresholdQueue
 	var powerProfileNotifyID uint32
 	var wallpaperNotifyID uint32
+	var audioOutputToastID uint32
+	var audioInputToastID uint32
 
 	var memoryMenu *menu.Menu
 	var memoryMenuBar *bar.Bar
@@ -4253,6 +4255,14 @@ func main() {
 				default:
 				}
 			})
+		case change := <-audioClient.DeviceChanges():
+			// One dedicated toast per default: a burst of switches replaces the
+			// previous card instead of stacking near-identical ones.
+			if change.Kind == audio.SourceDevice {
+				audioInputToastID, _ = notifyAudioDeviceChanged(localNotify, audioInputToastID, change)
+			} else {
+				audioOutputToastID, _ = notifyAudioDeviceChanged(localNotify, audioOutputToastID, change)
+			}
 		case <-nixClient.Updates():
 			invalidateAll()
 			refreshNixMenu()
