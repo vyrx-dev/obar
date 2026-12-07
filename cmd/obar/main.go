@@ -52,6 +52,13 @@ const version = "0.6.0"
 // flakeLock is the file the owner's last-updated-nix script reads.
 const flakeLock = "/etc/nixos/flake.lock"
 
+// The Nix card reads the running system's own version and its generation
+// directory, so the day count follows nixpkgs rather than the lock file mtime.
+const (
+	nixosVersionPath = "/run/current-system/nixos-version"
+	nixProfilesDir   = "/nix/var/nix/profiles"
+)
+
 // recordingScriptFailureOnce keeps a missing or unexecutable screenrecord
 // script from logging one line per click.
 var recordingScriptFailureOnce sync.Once
@@ -332,21 +339,24 @@ func powerProfileIcon(name string) rune {
 	}
 }
 
-// batteryStateLabel is UPower's Device.State as the card's status word.
+// batteryStateLabel is UPower's Device.State as the card's status word, in
+// plain human language rather than the daemon's transitional names.
 func batteryStateLabel(state uint32) string {
 	switch state {
 	case 1:
 		return "charging"
 	case 2:
-		return "discharging"
+		return "on battery"
 	case 3:
 		return "empty"
 	case 4:
 		return "full"
 	case 5:
-		return "pending charge"
+		return "paused"
 	case 6:
-		return "pending discharge"
+		// UPower's pending-discharge state: a rare dual-battery wait that
+		// reads as plain "waiting" on the card.
+		return "waiting"
 	default:
 		return "battery"
 	}
@@ -552,11 +562,13 @@ func batteryThresholdSegments(threshold battery.ChargeThreshold) []menu.Segment 
 	return nil
 }
 
-// batteryMenuItems is the compact single card: the live charge hero, a direct
-// power-profile segmented control, a direct charge-limit segmented control
-// (only when the hardware supports it), and at most one critical error line.
+// batteryMenuItems is the compact single card: a calm read-only charge row, a
+// direct power-profile segmented control, a direct charge-limit segmented
+// control (only when the hardware supports it), and at most one critical error
+// line.
 func batteryMenuItems(profiles []string, current string, percent int, state uint32, hasBattery bool, threshold battery.ChargeThreshold, errorText string) []menu.Item {
 	var items []menu.Item
+	controls := len(profiles) > 0 || threshold.Supported || errorText != ""
 	if hasBattery {
 		if percent < 0 {
 			percent = 0
@@ -567,30 +579,30 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 		charging := state == 1 || state == 5
 		items = append(items,
 			menu.Item{Spacer: true, Height: 6},
-			menu.Item{Spacer: true, Height: 4, Box: true, BoxStart: true},
 			menu.Item{
-				Meter:          true,
-				Box:            true,
-				Height:         32,
-				Label:          string(batteryStatusIcon(percent, state)) + "  " + batteryStateLabel(state),
-				Level:          percent,
-				Trailing:       fmt.Sprintf("%d%%", percent),
+				Static:         true,
+				Height:         30,
+				TightIcon:      true,
+				Icon:           batteryStatusIcon(percent, state),
+				Label:          fmt.Sprintf("%d%%", percent),
+				Trailing:       batteryStateLabel(state),
 				DetailCritical: percent <= 10,
 				DetailWarning:  !charging && percent > 10 && percent <= 25,
 			},
-			menu.Item{Spacer: true, Height: 4, Box: true, BoxEnd: true},
-			menu.Item{Spacer: true, Height: 6},
 		)
-	} else if len(profiles) > 0 || threshold.Supported || errorText != "" {
+		if controls {
+			items = append(items, menu.Item{Separator: true, Height: 9})
+		}
+	} else if controls {
 		items = append(items, menu.Item{Spacer: true, Height: 6})
 	}
 	if len(profiles) > 0 {
 		items = append(items,
-			menu.Item{Heading: true, Label: "power profile", Height: 18, Static: true},
+			menu.Item{Heading: true, Label: "power profile", Height: 20, Static: true},
 			menu.Item{Segments: batteryProfileSegments(profiles, current), Height: 30},
 		)
-		if threshold.Supported || errorText != "" {
-			items = append(items, menu.Item{Spacer: true, Height: 6})
+		if threshold.Supported {
+			items = append(items, menu.Item{Spacer: true, Height: 8})
 		}
 	}
 	if threshold.Supported {
@@ -599,7 +611,7 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 			trailing = batteryThresholdTrailing(threshold)
 		}
 		items = append(items,
-			menu.Item{Heading: true, Label: "charge limit", Trailing: trailing, Height: 18, Static: true},
+			menu.Item{Heading: true, Label: "charge limit", Trailing: trailing, Height: 20, Static: true},
 		)
 		if threshold.WritableSysfs || threshold.UPowerMethod {
 			if segments := batteryThresholdSegments(threshold); len(segments) > 0 {
@@ -1013,7 +1025,7 @@ func main() {
 			brightnessClient.Close()
 		}
 	}()
-	nixClient := nixupdate.New(flakeLock)
+	nixClient := nixupdate.NewSystem(flakeLock, nixosVersionPath, nixProfilesDir)
 	defer nixClient.Close()
 	systemClient := system.New()
 	defer systemClient.Close()
@@ -1140,6 +1152,7 @@ func main() {
 	cpuMenus := make(map[*bar.Bar]*menu.Menu)
 	calendarMenus := make(map[*bar.Bar]*menu.Menu)
 	aiMenus := make(map[*bar.Bar]*menu.Menu)
+	nixMenus := make(map[*bar.Bar]*menu.Menu)
 	githubMenus := make(map[*bar.Bar]*menu.Menu)
 	notifyHistoryMenus := make(map[*bar.Bar]*menu.Menu)
 	layoutMenus := make(map[*bar.Bar]*menu.Menu)
@@ -1387,7 +1400,7 @@ func main() {
 			list = append(list, b)
 		}
 		menus := opacityMenuList(batteryMenus, wifiMenus, bluetoothMenus, trayMenus,
-			volumeMenus, mediaMenus, cpuMenus, calendarMenus, aiMenus, githubMenus,
+			volumeMenus, mediaMenus, cpuMenus, calendarMenus, aiMenus, nixMenus, githubMenus,
 			notifyHistoryMenus, layoutMenus, wallpaperMenus)
 		toggleSurfaceOpacity(list, menus, osdGroup)
 		notifyGroup.Repaint()
@@ -1491,6 +1504,8 @@ func main() {
 	var aiLastSuccess time.Time
 	var aiLastAttempt time.Time
 	var aiPanelOrder []string
+	var nixMenu *menu.Menu
+	var nixMenuBar *bar.Bar
 	var systemTicks int
 	var lastSystemDisplay systemDisplayState
 	var haveSystemDisplay bool
@@ -1644,6 +1659,13 @@ func main() {
 	closeAIMenu := func() {
 		m := aiMenu
 		aiMenu, aiMenuBar = nil, nil
+		if m != nil {
+			m.Close()
+		}
+	}
+	closeNixMenu := func() {
+		m := nixMenu
+		nixMenu, nixMenuBar = nil, nil
 		if m != nil {
 			m.Close()
 		}
@@ -1925,6 +1947,7 @@ func main() {
 		closeCPUMenu()
 		closeCalendarMenu()
 		closeAIMenu()
+		closeNixMenu()
 		closeGitHubMenu()
 		closeNotifyHistoryMenu()
 		closeLayoutMenu()
@@ -2833,6 +2856,59 @@ func main() {
 		closeMenus()
 		openAIMenu(b)
 	}
+	// refreshNixMenu repaints the open card from a fresh on-demand Detail read.
+	// A closed card owns no reads, no timers and no buffers.
+	refreshNixMenu := func() {
+		if nixMenu == nil || !nixMenu.IsOpen() {
+			return
+		}
+		now := time.Now()
+		header, items := nixMenuItems(nixClient.Detail(now), now)
+		nixMenu.SetItems(header, items)
+	}
+	openNixMenu := func(b *bar.Bar) error {
+		if bars[b.Output()] != b {
+			return errors.New("no such output")
+		}
+		closeMenus()
+		menuEpoch.Add(1)
+		m := nixMenus[b]
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+				nil,
+				func() {
+					// The card closed itself; the main loop drops its
+					// reference.
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.NixMenuWidth)
+			m.SetMaxHeight(theme.NixMenuMaxHeight)
+			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxFill(theme.MenuBoxFill)
+			nixMenus[b] = m
+		}
+		now := time.Now()
+		header, items := nixMenuItems(nixClient.Detail(now), now)
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleNix))
+		if err := m.Open(header, items); err != nil {
+			log.Printf("obar: nix menu: %v", err)
+			m.Close()
+			return err
+		}
+		nixMenu, nixMenuBar = m, b
+		return nil
+	}
+	handleNixClick := func(b *bar.Bar) {
+		if nixMenu != nil && nixMenuBar == b && nixMenu.IsOpen() {
+			closeNixMenu()
+			return
+		}
+		closeMenus()
+		openNixMenu(b)
+	}
 	// updateGitHubLabel publishes the bar snapshot every output draws. It runs
 	// only on the main goroutine after an auth or notifications change.
 	updateGitHubLabel := func() {
@@ -3229,6 +3305,13 @@ func main() {
 			aiMenu, aiMenuBar = nil, nil
 		}
 		destroy(aiCard)
+
+		nixCard := nixMenus[b]
+		delete(nixMenus, b)
+		if nixMenu == nixCard {
+			nixMenu, nixMenuBar = nil, nil
+		}
+		destroy(nixCard)
 
 		githubCard := githubMenus[b]
 		delete(githubMenus, b)
@@ -3758,6 +3841,8 @@ func main() {
 			openCalendarMenu(b)
 		case cardAI:
 			openAIMenu(b)
+		case cardNix:
+			return openNixMenu(b)
 		case cardGitHub:
 			openGitHubMenu(b)
 		case cardBattery:
@@ -3932,6 +4017,7 @@ func main() {
 			})
 		case <-nixClient.Updates():
 			invalidateAll()
+			refreshNixMenu()
 		case <-systemClient.Updates():
 			currentSystemDisplay := systemDisplayFrom(systemClient.Snapshot(), enabledSystemModulesFrom(barLayout))
 			if !haveSystemDisplay || currentSystemDisplay != lastSystemDisplay {
@@ -4678,6 +4764,10 @@ func main() {
 					if event.button == wl.BtnLeft {
 						handleAIClick(event.bar)
 					}
+				case targetNix:
+					if event.button == wl.BtnLeft {
+						handleNixClick(event.bar)
+					}
 				case targetGitHub:
 					if event.button == wl.BtnLeft {
 						handleGitHubClick(event.bar)
@@ -4744,6 +4834,7 @@ func main() {
 							bluetoothMenu != nil && bluetoothMenu.IsOpen(),
 							calendarMenu != nil && calendarMenu.IsOpen(),
 							aiMenu != nil && aiMenu.IsOpen(),
+							nixMenu != nil && nixMenu.IsOpen(),
 							layoutMenu != nil && layoutMenu.IsOpen(),
 							wallpaperMenu != nil && wallpaperMenu.IsOpen(),
 							githubMenu != nil && githubMenu.IsOpen(),

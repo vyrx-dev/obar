@@ -26,6 +26,7 @@ const (
 	cardVolume
 	cardWallpaper
 	cardWiFi
+	cardNix
 )
 
 func cardActionForName(name string) (cardAction, bool) {
@@ -54,6 +55,8 @@ func cardActionForName(name string) (cardAction, bool) {
 		return cardWallpaper, true
 	case "wifi":
 		return cardWiFi, true
+	case "nix":
+		return cardNix, true
 	default:
 		return 0, false
 	}
@@ -78,6 +81,7 @@ var cardCommands = []cardCommand{
 	{name: "github", description: "notifications, followers and stars"},
 	{name: "layout", description: "module layout editor"},
 	{name: "media", description: "now playing"},
+	{name: "nix", description: "NixOS status and flake inputs"},
 	{name: "notifications", aliases: []string{"history"}, description: "notification history"},
 	{name: "volume", aliases: []string{"audio"}, description: "output, input and app levels"},
 	{name: "wallpaper", description: "wallpaper carousel"},

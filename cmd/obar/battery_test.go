@@ -9,15 +9,25 @@ import (
 	"github.com/vyrx-dev/obar/internal/notify"
 )
 
-func batteryMeter(t *testing.T, items []menu.Item) menu.Item {
+// batteryStatusRow returns the card's read-only charge row and its index.
+func batteryStatusRow(t *testing.T, items []menu.Item) (menu.Item, int) {
 	t.Helper()
-	for _, item := range items {
-		if item.Meter {
-			return item
+	for index, item := range items {
+		if item.Static && item.Icon != 0 && !item.Separator {
+			return item, index
 		}
 	}
-	t.Fatalf("no meter row in %+v", items)
-	return menu.Item{}
+	t.Fatalf("no battery status row in %+v", items)
+	return menu.Item{}, -1
+}
+
+func batteryHasSeparator(items []menu.Item) bool {
+	for _, item := range items {
+		if item.Separator {
+			return true
+		}
+	}
+	return false
 }
 
 func batteryHeading(t *testing.T, items []menu.Item, label string) menu.Item {
@@ -76,11 +86,11 @@ func TestBatteryStateLabel(t *testing.T) {
 	tests := map[uint32]string{
 		0: "battery",
 		1: "charging",
-		2: "discharging",
+		2: "on battery",
 		3: "empty",
 		4: "full",
-		5: "pending charge",
-		6: "pending discharge",
+		5: "paused",
+		6: "waiting",
 		7: "battery",
 	}
 	for state, want := range tests {
@@ -117,23 +127,32 @@ func TestBatteryStatusIcon(t *testing.T) {
 	}
 }
 
-func TestBatteryMenuHeroAndProfileSegments(t *testing.T) {
+func TestBatteryMenuStatusRowAndProfileSegments(t *testing.T) {
 	profiles := []string{"performance", "balanced", "power-saver"}
 	items := batteryMenuItems(profiles, "balanced", 80, 1, true, writableThreshold(80), "")
 
-	meter := batteryMeter(t, items)
-	if meter.Label != string('\uf0e7')+"  charging" {
-		t.Fatalf("meter label = %q", meter.Label)
+	status, index := batteryStatusRow(t, items)
+	if status.Meter || status.Box || status.BoxStart || status.BoxEnd || status.Level != 0 {
+		t.Fatalf("the charge status is still a boxed meter: %+v", status)
 	}
-	if meter.Level != 80 || meter.Trailing != "80%" {
-		t.Fatalf("meter value = %+v", meter)
+	if status.Icon != batteryStatusIcon(80, 1) {
+		t.Fatalf("status icon = %U, want %U", status.Icon, batteryStatusIcon(80, 1))
 	}
-	if meter.DetailCritical || meter.DetailWarning {
-		t.Fatalf("a healthy charge carries a warning tone: %+v", meter)
+	if status.Label != "80%" || status.Trailing != "charging" {
+		t.Fatalf("status row = %+v, want 80%% left and charging right", status)
+	}
+	if status.Height != 30 || !status.Static || !status.TightIcon {
+		t.Fatalf("status geometry = %+v, want a 30 px static tight row", status)
+	}
+	if status.DetailCritical || status.DetailWarning {
+		t.Fatalf("a healthy charge carries a warning tone: %+v", status)
+	}
+	if index+1 >= len(items) || !items[index+1].Separator || items[index+1].Height != 9 {
+		t.Fatalf("no 9 px divider after the status row: %+v", items)
 	}
 
 	heading := batteryHeading(t, items, "power profile")
-	if heading.Trailing != "" || heading.Height != 18 || !heading.Static {
+	if heading.Trailing != "" || heading.Height != 20 || !heading.Static {
 		t.Fatalf("power profile heading = %+v, want no redundant trailing name", heading)
 	}
 	rows := batterySegmentRows(items)
@@ -176,7 +195,7 @@ func TestBatteryMenuProfileOrderKeepsUnknownLast(t *testing.T) {
 func TestBatteryMenuWritableThresholdSegments(t *testing.T) {
 	items := batteryMenuItems(nil, "", 55, 2, true, writableThreshold(80), "")
 	heading := batteryHeading(t, items, "charge limit")
-	if heading.Trailing != "" || heading.Height != 18 || !heading.Static {
+	if heading.Trailing != "" || heading.Height != 20 || !heading.Static {
 		t.Fatalf("charge limit heading = %+v, want no trailing when 80%% is highlighted", heading)
 	}
 	rows := batterySegmentRows(items)
@@ -282,7 +301,7 @@ func TestBatteryMenuReadOnlyThresholdShowsHeadingOnly(t *testing.T) {
 	readOnly := battery.ChargeThreshold{Supported: true, Enabled: true, End: 85}
 	items := batteryMenuItems(nil, "", 70, 2, true, readOnly, "")
 	heading := batteryHeading(t, items, "charge limit")
-	if heading.Trailing != "85% · read-only" || heading.Height != 18 {
+	if heading.Trailing != "85% · read-only" || heading.Height != 20 {
 		t.Fatalf("read-only heading = %+v", heading)
 	}
 	if rows := batterySegmentRows(items); len(rows) != 0 {
@@ -302,33 +321,56 @@ func TestBatteryMenuReadOnlyThresholdShowsHeadingOnly(t *testing.T) {
 
 func TestBatteryMenuCompactHeights(t *testing.T) {
 	items := batteryMenuItems([]string{"balanced"}, "balanced", 80, 2, true, writableThreshold(80), "failed")
+	if len(items) != 10 {
+		t.Fatalf("card length = %d, want 10: %+v", len(items), items)
+	}
 	if !items[0].Spacer || items[0].Height != 6 {
 		t.Fatalf("top spacer = %+v, want 6", items[0])
 	}
-	if !items[1].BoxStart || items[1].Height != 4 {
-		t.Fatalf("hero box start = %+v, want 4", items[1])
+	if status := items[1]; !status.Static || status.Height != 30 || status.Meter || status.Box {
+		t.Fatalf("status row = %+v, want a 30 px borderless static row", status)
 	}
-	if items[2].Meter != true || items[2].Height != 32 {
-		t.Fatalf("meter = %+v, want 32", items[2])
+	if separator := items[2]; !separator.Separator || separator.Height != 9 {
+		t.Fatalf("divider = %+v, want 9", separator)
 	}
-	if !items[3].BoxEnd || items[3].Height != 4 {
-		t.Fatalf("hero box end = %+v, want 4", items[3])
+	if heading := items[3]; !heading.Heading || heading.Label != "power profile" || heading.Height != 20 {
+		t.Fatalf("profile heading = %+v, want 20", heading)
 	}
-	if !items[4].Spacer || items[4].Height != 6 {
-		t.Fatalf("hero gap = %+v, want 6", items[4])
+	if row := items[4]; len(row.Segments) != 1 || row.Height != 30 {
+		t.Fatalf("profile segments = %+v, want one balanced cell at 30", row)
 	}
-	if h := batteryHeading(t, items, "power profile"); h.Height != 18 {
-		t.Fatalf("profile heading = %+v, want 18", h)
+	if spacer := items[5]; !spacer.Spacer || spacer.Height != 8 {
+		t.Fatalf("control gap = %+v, want 8", spacer)
 	}
-	if rows := batterySegmentRows(items); len(rows) != 2 || rows[0].Height != 30 || rows[1].Height != 30 {
-		t.Fatalf("segment rows = %+v, want profile+limit at 30", rows)
+	if heading := items[6]; !heading.Heading || heading.Label != "charge limit" || heading.Height != 20 {
+		t.Fatalf("charge limit heading = %+v, want 20", heading)
 	}
-	last := items[len(items)-1]
+	if row := items[7]; len(row.Segments) != 3 || row.Height != 30 {
+		t.Fatalf("charge limit segments = %+v, want 30", row)
+	}
+	if gap := items[8]; !gap.Spacer || gap.Height != 4 {
+		t.Fatalf("error gap = %+v, want 4", gap)
+	}
+	last := items[9]
 	if last.Label != "failed" || !last.DetailCritical || !last.Static || last.Height != 28 {
 		t.Fatalf("error row = %+v, want 28", last)
 	}
-	if gap := items[len(items)-2]; !gap.Spacer || gap.Height != 4 {
-		t.Fatalf("error gap = %+v, want 4", gap)
+}
+
+// TestBatteryMenuStatusRowWithoutControlsHasNoDivider keeps the read-only card
+// to one calm row when there is nothing interactive under it.
+func TestBatteryMenuStatusRowWithoutControlsHasNoDivider(t *testing.T) {
+	items := batteryMenuItems(nil, "", 70, 2, true, battery.ChargeThreshold{}, "")
+	if len(items) != 2 {
+		t.Fatalf("status-only card = %+v, want spacer and row", items)
+	}
+	if batteryHasSeparator(items) {
+		t.Fatalf("status-only card drew a divider: %+v", items)
+	}
+	for _, item := range items {
+		if item.Meter || item.Box {
+			t.Fatalf("status-only card kept a boxed meter: %+v", item)
+		}
 	}
 }
 
@@ -352,14 +394,35 @@ func TestBatteryMenuErrorRow(t *testing.T) {
 	}
 }
 
+// TestBatteryMenuProfileErrorUsesSingleSpacer: without charge-limit controls
+// the profile section must not add its own 8 px gap, so the error block's 4 px
+// spacer is the only separation.
+func TestBatteryMenuProfileErrorUsesSingleSpacer(t *testing.T) {
+	items := batteryMenuItems([]string{"balanced"}, "balanced", 80, 2, true, battery.ChargeThreshold{}, "failed")
+	if len(items) != 7 {
+		t.Fatalf("card length = %d, want 7: %+v", len(items), items)
+	}
+	if gap := items[5]; !gap.Spacer || gap.Height != 4 {
+		t.Fatalf("error gap = %+v, want the single 4 px spacer", gap)
+	}
+	if errorRow := items[6]; errorRow.Label != "failed" || !errorRow.DetailCritical || !errorRow.Static {
+		t.Fatalf("error row = %+v", errorRow)
+	}
+	for _, item := range items {
+		if item.Spacer && item.Height == 8 {
+			t.Fatalf("a profile error kept the 8 px control gap: %+v", items)
+		}
+	}
+}
+
 func TestBatteryMenuWithoutBattery(t *testing.T) {
 	items := batteryMenuItems([]string{"balanced"}, "balanced", 0, 0, false, battery.ChargeThreshold{}, "")
 	if len(items) == 0 {
 		t.Fatal("a profile-only desktop drew an empty card")
 	}
 	for _, item := range items {
-		if item.Meter {
-			t.Fatalf("a machine without a battery drew a meter: %+v", item)
+		if item.Meter || item.Box || item.Separator || (item.Static && item.Icon != 0) {
+			t.Fatalf("a machine without a battery drew a charge status: %+v", item)
 		}
 	}
 	heading := batteryHeading(t, items, "power profile")
@@ -369,34 +432,40 @@ func TestBatteryMenuWithoutBattery(t *testing.T) {
 }
 
 func TestBatteryMenuWarningCriticalAndClamps(t *testing.T) {
-	warning := batteryMeter(t, batteryMenuItems(nil, "", 20, 2, true, battery.ChargeThreshold{}, ""))
+	warning, _ := batteryStatusRow(t, batteryMenuItems(nil, "", 20, 2, true, battery.ChargeThreshold{}, ""))
 	if !warning.DetailWarning || warning.DetailCritical {
-		t.Fatalf("warning meter = %+v", warning)
+		t.Fatalf("warning status = %+v", warning)
 	}
-	edge := batteryMeter(t, batteryMenuItems(nil, "", 25, 2, true, battery.ChargeThreshold{}, ""))
+	if warning.Label != "20%" || warning.Trailing != "on battery" {
+		t.Fatalf("warning status text = %+v", warning)
+	}
+	edge, _ := batteryStatusRow(t, batteryMenuItems(nil, "", 25, 2, true, battery.ChargeThreshold{}, ""))
 	if !edge.DetailWarning || edge.DetailCritical {
-		t.Fatalf("warning edge meter = %+v", edge)
+		t.Fatalf("warning edge status = %+v", edge)
 	}
-	healthy := batteryMeter(t, batteryMenuItems(nil, "", 26, 2, true, battery.ChargeThreshold{}, ""))
+	healthy, _ := batteryStatusRow(t, batteryMenuItems(nil, "", 26, 2, true, battery.ChargeThreshold{}, ""))
 	if healthy.DetailWarning || healthy.DetailCritical {
-		t.Fatalf("healthy meter = %+v", healthy)
+		t.Fatalf("healthy status = %+v", healthy)
 	}
-	critical := batteryMeter(t, batteryMenuItems(nil, "", 10, 2, true, battery.ChargeThreshold{}, ""))
+	critical, _ := batteryStatusRow(t, batteryMenuItems(nil, "", 10, 2, true, battery.ChargeThreshold{}, ""))
 	if !critical.DetailCritical || critical.DetailWarning {
-		t.Fatalf("critical meter = %+v", critical)
+		t.Fatalf("critical status = %+v", critical)
 	}
-	charging := batteryMeter(t, batteryMenuItems(nil, "", 20, 1, true, battery.ChargeThreshold{}, ""))
+	charging, _ := batteryStatusRow(t, batteryMenuItems(nil, "", 20, 1, true, battery.ChargeThreshold{}, ""))
 	if charging.DetailWarning || charging.DetailCritical {
-		t.Fatalf("charging meter = %+v", charging)
+		t.Fatalf("charging status = %+v", charging)
+	}
+	if charging.Trailing != "charging" {
+		t.Fatalf("charging status word = %q, want charging", charging.Trailing)
 	}
 
-	low := batteryMeter(t, batteryMenuItems(nil, "", -5, 2, true, battery.ChargeThreshold{}, ""))
-	if low.Level != 0 || low.Trailing != "0%" || !low.DetailCritical {
-		t.Fatalf("low clamp meter = %+v", low)
+	low, _ := batteryStatusRow(t, batteryMenuItems(nil, "", -5, 2, true, battery.ChargeThreshold{}, ""))
+	if low.Label != "0%" || low.Trailing != "on battery" || !low.DetailCritical {
+		t.Fatalf("low clamp status = %+v", low)
 	}
-	high := batteryMeter(t, batteryMenuItems(nil, "", 150, 2, true, battery.ChargeThreshold{}, ""))
-	if high.Level != 100 || high.Trailing != "100%" || high.DetailCritical || high.DetailWarning {
-		t.Fatalf("high clamp meter = %+v", high)
+	high, _ := batteryStatusRow(t, batteryMenuItems(nil, "", 150, 2, true, battery.ChargeThreshold{}, ""))
+	if high.Label != "100%" || high.Trailing != "on battery" || high.DetailCritical || high.DetailWarning {
+		t.Fatalf("high clamp status = %+v", high)
 	}
 }
 
