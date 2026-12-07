@@ -4255,13 +4255,16 @@ func main() {
 				default:
 				}
 			})
-		case change := <-audioClient.DeviceChanges():
-			// One dedicated toast per default: a burst of switches replaces the
-			// previous card instead of stacking near-identical ones.
-			if change.Kind == audio.SourceDevice {
-				audioInputToastID, _ = notifyAudioDeviceChanged(localNotify, audioInputToastID, change)
-			} else {
-				audioOutputToastID, _ = notifyAudioDeviceChanged(localNotify, audioOutputToastID, change)
+		case <-audioClient.DeviceChanges():
+			// One dedicated toast per default: a burst coalesces to the newest
+			// change per kind, so rapid switches replace in place instead of
+			// stacking near-identical cards.
+			for _, change := range audioClient.TakeDeviceChanges() {
+				if change.Kind == audio.SourceDevice {
+					audioInputToastID, _ = notifyAudioDeviceChanged(localNotify, audioInputToastID, change)
+				} else {
+					audioOutputToastID, _ = notifyAudioDeviceChanged(localNotify, audioOutputToastID, change)
+				}
 			}
 		case <-nixClient.Updates():
 			invalidateAll()

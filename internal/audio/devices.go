@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os/exec"
 	"strings"
 )
+
+// dummySink is PipeWire's placeholder output during a server reconnect. It is
+// not a real selection and must never announce itself or replace the last real
+// sink, so a transient dummy cannot make the restored speaker re-announce.
+const dummySink = "auto_null"
 
 // DeviceKind separates the two independent default nodes.
 type DeviceKind int
@@ -175,17 +179,19 @@ func propertyString(properties map[string]any, key string) string {
 }
 
 // listDevices replaces the cached list. It runs on the audio worker only, so a
-// hotplug burst cannot start overlapping pactl calls.
+// hotplug burst cannot start overlapping pactl calls. The defaults are read
+// before the node lists so a takeover that settles between the two reads is
+// more likely to have its node in the list, shrinking the unresolved window.
 func (c *Client) listDevices() {
-	sinks, err := c.pactlOutput("-f", "json", "list", "sinks")
+	defaultSink, err := c.pactlLine("get-default-sink")
 	if err == nil {
-		var sources []byte
-		sources, err = c.pactlOutput("-f", "json", "list", "sources")
+		var defaultSource string
+		defaultSource, err = c.pactlLine("get-default-source")
 		if err == nil {
-			var defaultSink, defaultSource string
-			defaultSink, err = c.pactlLine("get-default-sink")
+			var sinks, sources []byte
+			sinks, err = c.pactlOutput("-f", "json", "list", "sinks")
 			if err == nil {
-				defaultSource, err = c.pactlLine("get-default-source")
+				sources, err = c.pactlOutput("-f", "json", "list", "sources")
 				if err == nil {
 					c.storeDevices(sinks, sources, defaultSink, defaultSource)
 					return
@@ -234,27 +240,53 @@ func (c *Client) storeDevices(sinks, sources []byte, defaultSink, defaultSource 
 
 // compareDefaults keeps the worker's default baseline and emits one change per
 // switch. The first successful read only records the baseline, so starting the
-// bar stays silent. A read without a default name is ignored instead of
-// clearing the baseline, and a switch to a node missing from the list updates
-// the baseline without inventing a label to show.
+// bar stays silent. A missing default name is ignored, the reconnect dummy is
+// suppressed, and a switch whose node is not in the list yet stays unresolved
+// instead of advancing the baseline and losing the toast.
 func (c *Client) compareDefaults(devices Devices) {
+	sink, source := devices.DefaultSink, devices.DefaultSource
+	if isDummyDevice(sink) {
+		// A reconnect placeholder is not a selection: keep the last real name
+		// so the restored speaker does not re-announce.
+		sink = ""
+		c.setDefaultResolve(SinkDevice, false)
+	}
+	if isDummyDevice(source) {
+		source = ""
+		c.setDefaultResolve(SourceDevice, false)
+	}
 	if !c.defaultInit {
-		c.lastSinkName, c.lastSourceName = devices.DefaultSink, devices.DefaultSource
+		c.lastSinkName, c.lastSourceName = sink, source
 		c.defaultInit = true
+		c.setDefaultResolve(SinkDevice, false)
+		c.setDefaultResolve(SourceDevice, false)
 		return
 	}
-	if devices.DefaultSink != "" && devices.DefaultSink != c.lastSinkName {
-		c.lastSinkName = devices.DefaultSink
-		if device, ok := findDevice(devices.Outputs, devices.DefaultSink); ok && device.Label != "" {
+	if sink != "" && sink != c.lastSinkName {
+		if device, ok := findDevice(devices.Outputs, sink); ok && device.Label != "" {
+			c.lastSinkName = sink
+			c.setDefaultResolve(SinkDevice, false)
 			c.emitDeviceChange(DeviceChange{Kind: SinkDevice, Device: device})
+		} else {
+			// pactl's list ran just before the node settled. Wait for the next
+			// structural event and retry rather than dropping the switch.
+			c.setDefaultResolve(SinkDevice, true)
 		}
 	}
-	if devices.DefaultSource != "" && devices.DefaultSource != c.lastSourceName {
-		c.lastSourceName = devices.DefaultSource
-		if device, ok := findDevice(devices.Inputs, devices.DefaultSource); ok && device.Label != "" {
+	if source != "" && source != c.lastSourceName {
+		if device, ok := findDevice(devices.Inputs, source); ok && device.Label != "" {
+			c.lastSourceName = source
+			c.setDefaultResolve(SourceDevice, false)
 			c.emitDeviceChange(DeviceChange{Kind: SourceDevice, Device: device})
+		} else {
+			c.setDefaultResolve(SourceDevice, true)
 		}
 	}
+}
+
+// isDummyDevice reports the reconnect dummy output and its monitor source.
+func isDummyDevice(name string) bool {
+	return name == dummySink || strings.HasPrefix(name, dummySink+".")
 }
 
 func findDevice(devices []Device, name string) (Device, bool) {
@@ -266,11 +298,21 @@ func findDevice(devices []Device, name string) (Device, bool) {
 	return Device{}, false
 }
 
-// emitDeviceChange never blocks: a burst of switches may drop an old toast, but
-// the newest default must never stall the worker.
+// emitDeviceChange keeps the newest change per kind and wakes the main loop. A
+// burst replaces the queued change of the same kind, so the final selection is
+// always delivered even if the consumer is busy.
 func (c *Client) emitDeviceChange(change DeviceChange) {
+	c.changeMu.Lock()
+	if change.Kind == SourceDevice {
+		c.pendingSourceChange = change
+		c.pendingSourcePending = true
+	} else {
+		c.pendingSinkChange = change
+		c.pendingSinkPending = true
+	}
+	c.changeMu.Unlock()
 	select {
-	case c.deviceChanges <- change:
+	case c.deviceChanges <- struct{}{}:
 	default:
 	}
 }
@@ -278,13 +320,13 @@ func (c *Client) emitDeviceChange(change DeviceChange) {
 func (c *Client) pactlOutput(args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(c.ctx, commandTimeout)
 	defer cancel()
-	return exec.CommandContext(ctx, "pactl", args...).Output()
+	return audioCommand(ctx, "pactl", args...).Output()
 }
 
 func (c *Client) pactlLine(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(c.ctx, commandTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "pactl", args...).Output()
+	out, err := audioCommand(ctx, "pactl", args...).Output()
 	if err != nil {
 		return "", fmt.Errorf("pactl %s: %w", strings.Join(args, " "), err)
 	}

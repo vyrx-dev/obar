@@ -259,6 +259,74 @@ func TestServerChangeRequestsDevicesWhileTheCardIsClosed(t *testing.T) {
 	}
 }
 
+func TestAudioCommandEnvForcesCLocale(t *testing.T) {
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
+
+	env := audioCommandEnv()
+	seen := 0
+	for _, entry := range env {
+		if entry == "LC_ALL=C" {
+			seen++
+			continue
+		}
+		if strings.HasPrefix(entry, "LC_ALL=") {
+			t.Fatalf("an inherited LC_ALL survived: %q", entry)
+		}
+	}
+	if seen != 1 {
+		t.Fatalf("LC_ALL=C appeared %d times, want exactly once", seen)
+	}
+}
+
+func TestIsDefaultResolveEvent(t *testing.T) {
+	tests := []struct {
+		line string
+		want bool
+	}{
+		{"Event 'new' on sink #60", true},
+		{"Event 'remove' on sink #60", true},
+		{"Event 'new' on source #61", true},
+		{"Event 'change' on sink #60", true},
+		{"Event 'change' on source #61", true},
+		{"Event 'change' on card #52", true},
+		{"Event 'new' on client #1274", false},
+		{"Event 'change' on server #0", false},
+		{"Event 'change' on sink-input #7", false},
+		{"", false},
+	}
+	for _, test := range tests {
+		if got := isDefaultResolveEvent(test.line); got != test.want {
+			t.Errorf("isDefaultResolveEvent(%q) = %v, want %v", test.line, got, test.want)
+		}
+	}
+}
+
+func TestUnresolvedDefaultRetriesOnStructuralEvents(t *testing.T) {
+	c, cancel := testClient()
+	defer cancel()
+
+	c.setDefaultResolve(SinkDevice, true)
+	c.handleSubscriptionLine("Event 'new' on sink #99")
+	if !c.pendingDefaultCheck {
+		t.Fatal("a new sink did not retry an unresolved default")
+	}
+
+	c.pendingDefaultCheck = false
+	c.handleSubscriptionLine("Event 'change' on card #3")
+	if !c.pendingDefaultCheck {
+		t.Fatal("a card change did not retry an unresolved default")
+	}
+
+	// Once resolved, a hotplug no longer forces a device read while the card
+	// is closed.
+	c.pendingDefaultCheck = false
+	c.setDefaultResolve(SinkDevice, false)
+	c.handleSubscriptionLine("Event 'new' on sink #99")
+	if c.pendingDefaultCheck {
+		t.Fatal("a resolved default still retried on a hotplug")
+	}
+}
+
 func TestIsStreamChange(t *testing.T) {
 	tests := []struct {
 		line string

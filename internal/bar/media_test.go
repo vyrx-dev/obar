@@ -96,6 +96,44 @@ func TestMediaBoxWidthIncludesTheHeadphonesAndTitle(t *testing.T) {
 	}
 }
 
+func TestCenterMediaLeavesRoomForItsSiblings(t *testing.T) {
+	faces := barTestFaces(t)
+	const full = "a very long title that would fill a narrow centre lane on its own"
+	width := int32(360)
+
+	canvas := &render.Canvas{
+		Pix:    make([]byte, width*theme.BarHeight*4),
+		W:      width,
+		H:      theme.BarHeight,
+		Stride: width * 4,
+	}
+	b := &Bar{scale: 1, faces: faces}
+	d := &moduleDraw{
+		bar:    b,
+		canvas: canvas,
+		scale:  1,
+		state: moduleSnapshot{
+			mediaVisible: true,
+			mediaText:    full,
+			mediaTitle:   full,
+		},
+		measureCanvas: render.Canvas{H: theme.BarHeight},
+	}
+	b.drawCenterSection(d, []ModuleID{ModuleMedia, ModuleClock}, 0, width)
+
+	mediaLeft, mediaRight := unpackBox(b.box(ModuleMedia).Load())
+	clockLeft, clockRight := unpackBox(b.box(ModuleClock).Load())
+	if mediaRight <= mediaLeft || clockRight <= clockLeft {
+		t.Fatalf("empty centre boxes: media %d..%d clock %d..%d", mediaLeft, mediaRight, clockLeft, clockRight)
+	}
+	if mediaRight > clockLeft {
+		t.Fatalf("media box %d..%d overlaps the clock box starting at %d", mediaLeft, mediaRight, clockLeft)
+	}
+	if mediaLeft < 0 || clockRight > width {
+		t.Fatalf("centre group %d..%d overflows the %d px bar", mediaLeft, clockRight, width)
+	}
+}
+
 func TestMediaCompactDefaultsOff(t *testing.T) {
 	b := &Bar{scale: 1}
 	if b.mediaCompact.Load() {
