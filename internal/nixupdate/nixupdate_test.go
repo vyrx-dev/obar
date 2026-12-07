@@ -505,6 +505,46 @@ func TestDetailParsesSystemAndInputs(t *testing.T) {
 	}
 }
 
+func TestCanonicalPendingIsNotHiddenByASecondaryMatchingInput(t *testing.T) {
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "flake.lock")
+	versionPath := filepath.Join(dir, "nixos-version")
+	now := time.Now()
+
+	writeVersion(t, versionPath, nixosVersionText("26.11", now.Add(-2*24*time.Hour), "run1234"))
+	writeFlakeLock(t, lockPath, "canon999", now.Add(-20*24*time.Hour).Unix(), []testInput{
+		{name: "other", rev: "run1234abc", lastModified: now.Add(-24 * time.Hour).Unix()},
+	})
+
+	c := NewSystem(lockPath, versionPath, "")
+	defer c.Close()
+
+	status := c.Snapshot()
+	if status.Days != 1 {
+		t.Fatalf("status = %+v, want the secondary input's one day", status)
+	}
+	if !status.RebuildPending {
+		t.Fatal("pending canonical nixpkgs update was hidden by a secondary matching input")
+	}
+}
+
+func TestInvalidLockDoesNotFallBackToMtime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "flake.lock")
+	if err := os.WriteFile(path, []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	modified := time.Now().Add(-10 * 24 * time.Hour)
+	if err := os.Chtimes(path, modified, modified); err != nil {
+		t.Fatal(err)
+	}
+
+	c := New(path)
+	defer c.Close()
+	if status := c.Snapshot(); !status.Missing {
+		t.Fatalf("invalid lock = %+v, want Missing", status)
+	}
+}
+
 func TestDetailMissingLock(t *testing.T) {
 	c := NewSystem(filepath.Join(t.TempDir(), "flake.lock"), "", t.TempDir())
 	defer c.Close()

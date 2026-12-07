@@ -9,11 +9,11 @@ import (
 	"github.com/vyrx-dev/obar/internal/audio"
 	"github.com/vyrx-dev/obar/internal/battery"
 	"github.com/vyrx-dev/obar/internal/bluetooth"
+	"github.com/vyrx-dev/obar/internal/lastupdate"
 	"github.com/vyrx-dev/obar/internal/modules"
 	"github.com/vyrx-dev/obar/internal/mpris"
 	"github.com/vyrx-dev/obar/internal/network"
 	"github.com/vyrx-dev/obar/internal/niri"
-	"github.com/vyrx-dev/obar/internal/nixupdate"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/settings"
 	"github.com/vyrx-dev/obar/internal/system"
@@ -28,7 +28,7 @@ type Clients struct {
 	Niri      *niri.Client
 	Battery   *battery.Client
 	Audio     *audio.Client
-	Nix       *nixupdate.Client
+	Updates   *lastupdate.Client
 	System    *system.Client
 	Network   *network.Client
 	Bluetooth *bluetooth.Client
@@ -62,7 +62,7 @@ const (
 	ModuleMedia
 	ModuleRecording
 	ModuleTray
-	ModuleNix
+	ModuleUpdates
 	ModuleCPU
 	ModuleMemory
 	ModuleDisk
@@ -77,7 +77,7 @@ const (
 )
 
 var moduleIDs = [NumModules]string{
-	"workspaces", "media", "recording", "tray", "nix",
+	"workspaces", "media", "recording", "tray", "updates",
 	"cpu", "memory", "disk", "ai", "github",
 	"bluetooth", "wifi", "volume", "battery", "clock",
 }
@@ -170,7 +170,7 @@ type Bar struct {
 	niri          *niri.Client
 	battery       *battery.Client
 	audio         *audio.Client
-	nix           *nixupdate.Client
+	updates       *lastupdate.Client
 	system        *system.Client
 	wifi          *network.Client
 	bluetooth     *bluetooth.Client
@@ -322,7 +322,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 		niri:          clients.Niri,
 		battery:       clients.Battery,
 		audio:         clients.Audio,
-		nix:           clients.Nix,
+		updates:       clients.Updates,
 		system:        clients.System,
 		wifi:          clients.Network,
 		bluetooth:     clients.Bluetooth,
@@ -590,10 +590,10 @@ func (b *Bar) DiskContains(x, y int32) bool {
 	return containsBox(b.box(ModuleDisk).Load(), x, y, b.scale)
 }
 
-// NixContains reports whether a logical surface coordinate is inside the nix
-// update module box.
-func (b *Bar) NixContains(x, y int32) bool {
-	return containsBox(b.box(ModuleNix).Load(), x, y, b.scale)
+// UpdatesContains reports whether a logical surface coordinate is inside the
+// last-update module box.
+func (b *Bar) UpdatesContains(x, y int32) bool {
+	return containsBox(b.box(ModuleUpdates).Load(), x, y, b.scale)
 }
 
 // AIContains reports whether a logical surface coordinate is inside the AI
@@ -896,7 +896,7 @@ type moduleSnapshot struct {
 	githubCount    int
 	githubOK       bool
 	githubVisible  bool
-	nixStatus      nixupdate.Status
+	updateStatus   lastupdate.Status
 
 	mediaVisible bool
 	mediaText    string
@@ -919,7 +919,7 @@ type moduleDraw struct {
 const measureAnchor int32 = 1 << 20
 
 func (b *Bar) snapshot(scale int32) moduleSnapshot {
-	state := moduleSnapshot{nixStatus: nixupdate.Status{Missing: true}}
+	state := moduleSnapshot{updateStatus: lastupdate.Status{Missing: true}}
 	if b.niri != nil {
 		if b.outputName == "" {
 			state.workspaces = b.niri.WorkspacesAll()
@@ -959,8 +959,8 @@ func (b *Bar) snapshot(scale int32) moduleSnapshot {
 	if b.githubUnread != nil {
 		state.githubCount, state.githubOK, state.githubVisible = b.githubUnread()
 	}
-	if b.nix != nil {
-		state.nixStatus = b.nix.Snapshot()
+	if b.updates != nil {
+		state.updateStatus = b.updates.Snapshot()
 	}
 	if b.media != nil {
 		media := b.media.Snapshot()
@@ -991,8 +991,8 @@ func (d *moduleDraw) drawAtNextLeft(canvas *render.Canvas, id ModuleID, nextLeft
 		return left, modules.DrawWorkspacesAt(canvas, faces, state.workspaces, scale, left)
 	case ModuleRecording:
 		return modules.DrawRecording(canvas, faces, scale, nextLeft, state.system.Recording)
-	case ModuleNix:
-		return modules.DrawNixUpdate(canvas, faces, scale, nextLeft, state.nixStatus, d.bar.textMode(id.String()))
+	case ModuleUpdates:
+		return modules.DrawUpdate(canvas, faces, scale, nextLeft, state.updateStatus, d.bar.textMode(id.String()))
 	case ModuleCPU:
 		return modules.DrawCPU(canvas, faces, scale, nextLeft, state.system.CPUPercent, state.system.CPUOK, d.bar.textMode(id.String()))
 	case ModuleMemory:

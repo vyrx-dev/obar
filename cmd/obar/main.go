@@ -30,11 +30,11 @@ import (
 	"github.com/vyrx-dev/obar/internal/brightness"
 	"github.com/vyrx-dev/obar/internal/clock"
 	"github.com/vyrx-dev/obar/internal/github"
+	"github.com/vyrx-dev/obar/internal/lastupdate"
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/mpris"
 	"github.com/vyrx-dev/obar/internal/network"
 	"github.com/vyrx-dev/obar/internal/niri"
-	"github.com/vyrx-dev/obar/internal/nixupdate"
 	"github.com/vyrx-dev/obar/internal/notify"
 	"github.com/vyrx-dev/obar/internal/osd"
 	"github.com/vyrx-dev/obar/internal/powerprofile"
@@ -48,16 +48,6 @@ import (
 )
 
 const version = "0.6.0"
-
-// flakeLock is the file the owner's last-updated-nix script reads.
-const flakeLock = "/etc/nixos/flake.lock"
-
-// The Nix card reads the running system's own version and its generation
-// directory, so the day count follows nixpkgs rather than the lock file mtime.
-const (
-	nixosVersionPath = "/run/current-system/nixos-version"
-	nixProfilesDir   = "/nix/var/nix/profiles"
-)
 
 // recordingScriptFailureOnce keeps a missing or unexecutable screenrecord
 // script from logging one line per click.
@@ -1025,8 +1015,8 @@ func main() {
 			brightnessClient.Close()
 		}
 	}()
-	nixClient := nixupdate.NewSystem(flakeLock, nixosVersionPath, nixProfilesDir)
-	defer nixClient.Close()
+	updateClient := lastupdate.New()
+	defer updateClient.Close()
 	systemClient := system.New()
 	defer systemClient.Close()
 	networkClient := network.New()
@@ -1154,7 +1144,7 @@ func main() {
 	cpuMenus := make(map[*bar.Bar]*menu.Menu)
 	calendarMenus := make(map[*bar.Bar]*menu.Menu)
 	aiMenus := make(map[*bar.Bar]*menu.Menu)
-	nixMenus := make(map[*bar.Bar]*menu.Menu)
+	updateMenus := make(map[*bar.Bar]*menu.Menu)
 	githubMenus := make(map[*bar.Bar]*menu.Menu)
 	notifyHistoryMenus := make(map[*bar.Bar]*menu.Menu)
 	layoutMenus := make(map[*bar.Bar]*menu.Menu)
@@ -1421,7 +1411,7 @@ func main() {
 			list = append(list, b)
 		}
 		menus := opacityMenuList(batteryMenus, memoryMenus, wifiMenus, bluetoothMenus, diskMenus, trayMenus,
-			volumeMenus, mediaMenus, cpuMenus, calendarMenus, aiMenus, nixMenus, githubMenus,
+			volumeMenus, mediaMenus, cpuMenus, calendarMenus, aiMenus, updateMenus, githubMenus,
 			notifyHistoryMenus, layoutMenus, wallpaperMenus)
 		toggleSurfaceOpacity(list, menus, osdGroup)
 		notifyGroup.Repaint()
@@ -1557,8 +1547,8 @@ func main() {
 	var aiLastSuccess time.Time
 	var aiLastAttempt time.Time
 	var aiPanelOrder []string
-	var nixMenu *menu.Menu
-	var nixMenuBar *bar.Bar
+	var updateMenu *menu.Menu
+	var updateMenuBar *bar.Bar
 	var systemTicks int
 	var lastSystemDisplay systemDisplayState
 	var haveSystemDisplay bool
@@ -1740,9 +1730,9 @@ func main() {
 			m.Close()
 		}
 	}
-	closeNixMenu := func() {
-		m := nixMenu
-		nixMenu, nixMenuBar = nil, nil
+	closeUpdateMenu := func() {
+		m := updateMenu
+		updateMenu, updateMenuBar = nil, nil
 		if m != nil {
 			m.Close()
 		}
@@ -2026,7 +2016,7 @@ func main() {
 		closeCPUMenu()
 		closeCalendarMenu()
 		closeAIMenu()
-		closeNixMenu()
+		closeUpdateMenu()
 		closeGitHubMenu()
 		closeNotifyHistoryMenu()
 		closeLayoutMenu()
@@ -3108,23 +3098,23 @@ func main() {
 		closeMenus()
 		openAIMenu(b)
 	}
-	// refreshNixMenu repaints the open card from a fresh on-demand Detail read.
+	// refreshUpdateMenu repaints the open card from a fresh on-demand Detail read.
 	// A closed card owns no reads, no timers and no buffers.
-	refreshNixMenu := func() {
-		if nixMenu == nil || !nixMenu.IsOpen() {
+	refreshUpdateMenu := func() {
+		if updateMenu == nil || !updateMenu.IsOpen() {
 			return
 		}
 		now := time.Now()
-		header, items := nixMenuItems(nixClient.Detail(now), now)
-		nixMenu.SetItems(header, items)
+		header, items := updateMenuItems(updateClient.Detail(now), now, updateMenuBar.Faces())
+		updateMenu.SetItems(header, items)
 	}
-	openNixMenu := func(b *bar.Bar) error {
+	openUpdateMenu := func(b *bar.Bar) error {
 		if bars[b.Output()] != b {
 			return errors.New("no such output")
 		}
 		closeMenus()
 		menuEpoch.Add(1)
-		m := nixMenus[b]
+		m := updateMenus[b]
 		if m == nil {
 			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
 				nil,
@@ -3140,26 +3130,26 @@ func main() {
 			m.SetMaxHeight(theme.NixMenuMaxHeight)
 			m.SetBarInset(theme.MenuBarSideInset)
 			m.SetBoxFill(theme.MenuBoxFill)
-			nixMenus[b] = m
+			updateMenus[b] = m
 		}
 		now := time.Now()
-		header, items := nixMenuItems(nixClient.Detail(now), now)
-		m.SetAnchor(moduleCardAnchor(b, bar.ModuleNix))
+		header, items := updateMenuItems(updateClient.Detail(now), now, b.Faces())
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleUpdates))
 		if err := m.Open(header, items); err != nil {
-			log.Printf("obar: nix menu: %v", err)
+			log.Printf("obar: update menu: %v", err)
 			m.Close()
 			return err
 		}
-		nixMenu, nixMenuBar = m, b
+		updateMenu, updateMenuBar = m, b
 		return nil
 	}
-	handleNixClick := func(b *bar.Bar) {
-		if nixMenu != nil && nixMenuBar == b && nixMenu.IsOpen() {
-			closeNixMenu()
+	handleUpdateClick := func(b *bar.Bar) {
+		if updateMenu != nil && updateMenuBar == b && updateMenu.IsOpen() {
+			closeUpdateMenu()
 			return
 		}
 		closeMenus()
-		openNixMenu(b)
+		openUpdateMenu(b)
 	}
 	// updateGitHubLabel publishes the bar snapshot every output draws. It runs
 	// only on the main goroutine after an auth or notifications change.
@@ -3576,12 +3566,12 @@ func main() {
 		}
 		destroy(aiCard)
 
-		nixCard := nixMenus[b]
-		delete(nixMenus, b)
-		if nixMenu == nixCard {
-			nixMenu, nixMenuBar = nil, nil
+		updateCard := updateMenus[b]
+		delete(updateMenus, b)
+		if updateMenu == updateCard {
+			updateMenu, updateMenuBar = nil, nil
 		}
-		destroy(nixCard)
+		destroy(updateCard)
 
 		githubCard := githubMenus[b]
 		delete(githubMenus, b)
@@ -3818,7 +3808,7 @@ func main() {
 		faces := &render.FaceSet{Primary: primary, Bold: bold}
 		fallback, err := render.LoadFace(theme.NerdFontPattern, float64(theme.FontSize*scale))
 		if err != nil {
-			log.Printf("obar: nerd font fallback: %v (the nix glyph will be blank)", err)
+			log.Printf("obar: nerd font fallback: %v (the update glyph will be blank)", err)
 		} else {
 			faces.Fallback = fallback
 			if large, err := render.LoadFace(theme.NerdFontPattern, float64(16*scale)); err == nil {
@@ -3906,7 +3896,7 @@ func main() {
 			Niri:          niriClient,
 			Battery:       batteryClient,
 			Audio:         audioClient,
-			Nix:           nixClient,
+			Updates:       updateClient,
 			System:        systemClient,
 			Network:       networkClient,
 			Bluetooth:     bluetoothClient,
@@ -4071,7 +4061,7 @@ func main() {
 		}
 		volumeBurst.Stop()
 		audioClient.Close()
-		nixClient.Close()
+		updateClient.Close()
 		systemClient.Close()
 		networkClient.Close()
 		bluetoothClient.Close()
@@ -4115,8 +4105,8 @@ func main() {
 			openCalendarMenu(b)
 		case cardAI:
 			openAIMenu(b)
-		case cardNix:
-			return openNixMenu(b)
+		case cardUpdates:
+			return openUpdateMenu(b)
 		case cardGitHub:
 			openGitHubMenu(b)
 		case cardBattery:
@@ -4300,9 +4290,9 @@ func main() {
 					audioOutputToastID, _ = notifyAudioDeviceChanged(localNotify, audioOutputToastID, change)
 				}
 			}
-		case <-nixClient.Updates():
+		case <-updateClient.Updates():
 			invalidateAll()
-			refreshNixMenu()
+			refreshUpdateMenu()
 		case <-systemClient.Updates():
 			currentSystemDisplay := systemDisplayFrom(systemClient.Snapshot(), enabledSystemModulesFrom(barLayout))
 			if !haveSystemDisplay || currentSystemDisplay != lastSystemDisplay {
@@ -5107,9 +5097,9 @@ func main() {
 					if event.button == wl.BtnLeft {
 						handleAIClick(event.bar)
 					}
-				case targetNix:
+				case targetUpdates:
 					if event.button == wl.BtnLeft {
-						handleNixClick(event.bar)
+						handleUpdateClick(event.bar)
 					}
 				case targetGitHub:
 					if event.button == wl.BtnLeft {
@@ -5178,7 +5168,7 @@ func main() {
 							diskMenu != nil && diskMenu.IsOpen(),
 							calendarMenu != nil && calendarMenu.IsOpen(),
 							aiMenu != nil && aiMenu.IsOpen(),
-							nixMenu != nil && nixMenu.IsOpen(),
+							updateMenu != nil && updateMenu.IsOpen(),
 							layoutMenu != nil && layoutMenu.IsOpen(),
 							wallpaperMenu != nil && wallpaperMenu.IsOpen(),
 							githubMenu != nil && githubMenu.IsOpen(),

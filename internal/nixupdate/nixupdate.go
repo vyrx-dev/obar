@@ -82,6 +82,7 @@ type Detail struct {
 	Generation      int
 	GenerationCount int
 	LastRebuild     time.Time
+	LastUpdate      time.Time
 	Inputs          []InputInfo
 	TotalInputs     int
 }
@@ -188,7 +189,8 @@ func (c *Client) Snapshot() Status {
 // only when the card opens, so it costs nothing while the card is closed.
 func (c *Client) Detail(now time.Time) Detail {
 	detail := Detail{Status: readStatus(c.path, c.versionPath, now)}
-	if running, ok := readRunningVersion(c.versionPath); ok {
+	running, runningOK := readRunningVersion(c.versionPath)
+	if runningOK {
 		detail.Release = running.Release
 		detail.RunningRev = running.Rev
 	}
@@ -196,9 +198,30 @@ func (c *Client) Detail(now time.Time) Detail {
 	if nixpkgs, ok := lock.rootInputNode("nixpkgs"); ok {
 		detail.LockedRev = shortRev(nixpkgs.Locked.Rev)
 	}
+	detail.LastUpdate = readLastUpdate(c.path, lock, running, runningOK)
 	detail.Generation, detail.GenerationCount, detail.LastRebuild = readGeneration(c.profilesDir)
 	detail.Inputs, detail.TotalInputs = readInputs(lock, now)
 	return detail
+}
+
+// readLastUpdate returns the timestamp the day count is measured from, using
+// exactly the same precedence as readStatus.
+func readLastUpdate(lockPath string, lock *flakeLock, running runningVersion, runningOK bool) time.Time {
+	if runningOK {
+		if locked, ok := lock.matchingInput(running.Rev); ok && locked.LastModified > 0 {
+			return time.Unix(locked.LastModified, 0)
+		}
+		return running.Date
+	}
+	if lock != nil {
+		if locked, ok := lock.rootInputNode("nixpkgs"); ok && locked.Locked.LastModified > 0 {
+			return time.Unix(locked.Locked.LastModified, 0)
+		}
+		if info, err := os.Stat(lockPath); err == nil {
+			return info.ModTime()
+		}
+	}
+	return time.Time{}
 }
 
 // Close stops the watcher and waits for it to exit.
@@ -267,13 +290,13 @@ func readStatus(lockPath, versionPath string, now time.Time) Status {
 		// The running system is authoritative. When the lock holds the same
 		// nixpkgs revision, its own lastModified is the true update age; the
 		// lock file's mtime and unrelated edits never move it.
-		if locked, ok := lock.matchingInput(running.Rev); ok && locked.LastModified > 0 {
-			return Status{Days: clampDays(daysSince(now, time.Unix(locked.LastModified, 0)))}
-		}
 		status := Status{Days: clampDays(daysSince(now, running.Date))}
-		// A lock ahead of the running system is a rebuild waiting to be
-		// switched to. The count stays on the generation that is running, so it
-		// never resets before a successful rebuild.
+		if locked, ok := lock.matchingInput(running.Rev); ok && locked.LastModified > 0 {
+			status.Days = clampDays(daysSince(now, time.Unix(locked.LastModified, 0)))
+		}
+		// Check the canonical nixpkgs input even when the running revision
+		// matched a secondary followed input, so a pending canonical update is
+		// never hidden.
 		if locked, ok := lock.rootInputNode("nixpkgs"); ok &&
 			strings.TrimSpace(locked.Locked.Rev) != "" &&
 			!revMatches(locked.Locked.Rev, running.Rev) {
@@ -283,12 +306,16 @@ func readStatus(lockPath, versionPath string, now time.Time) Status {
 	}
 
 	// No readable nixos-version (unit tests, or not a NixOS host): use the lock
-	// file's own nixpkgs timestamp, then the file's mtime, then report missing.
-	if locked, ok := lock.rootInputNode("nixpkgs"); ok && locked.Locked.LastModified > 0 {
-		return Status{Days: clampDays(daysSince(now, time.Unix(locked.Locked.LastModified, 0)))}
-	}
-	if info, err := os.Stat(lockPath); err == nil {
-		return Status{Days: clampDays(daysSince(now, info.ModTime()))}
+	// file's own nixpkgs timestamp, then the file's mtime. A missing or invalid
+	// lock file is not evidence of an update, so it reports Missing instead of
+	// trusting an arbitrary mtime.
+	if lock != nil {
+		if locked, ok := lock.rootInputNode("nixpkgs"); ok && locked.Locked.LastModified > 0 {
+			return Status{Days: clampDays(daysSince(now, time.Unix(locked.Locked.LastModified, 0)))}
+		}
+		if info, err := os.Stat(lockPath); err == nil {
+			return Status{Days: clampDays(daysSince(now, info.ModTime()))}
+		}
 	}
 	return Status{Missing: true}
 }

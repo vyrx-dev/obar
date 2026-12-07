@@ -12,7 +12,7 @@ func TestTextToggleModuleBoxes(t *testing.T) {
 	b.box(ModuleCPU).Store(packBox(1600, 1626))
 	b.box(ModuleMemory).Store(packBox(1640, 1672))
 	b.box(ModuleDisk).Store(packBox(1686, 1706))
-	b.box(ModuleNix).Store(packBox(1570, 1590))
+	b.box(ModuleUpdates).Store(packBox(1570, 1590))
 
 	boxes := []struct {
 		name     string
@@ -23,7 +23,7 @@ func TestTextToggleModuleBoxes(t *testing.T) {
 		{"cpu", 1600, 1626, b.CPUContains},
 		{"memory", 1640, 1672, b.MemoryContains},
 		{"disk", 1686, 1706, b.DiskContains},
-		{"nix", 1570, 1590, b.NixContains},
+		{"updates", 1570, 1590, b.UpdatesContains},
 	}
 	for _, box := range boxes {
 		if !box.contains(box.left, 10) || !box.contains(box.right-1, 27) {
@@ -44,9 +44,9 @@ func TestSetTextModulesSwitchesOnlyTheListedModules(t *testing.T) {
 		t.Fatal("a new bar is not in icon mode")
 	}
 
-	b.SetTextModules([]string{"cpu", "battery", "bluetooth", "nix"})
+	b.SetTextModules([]string{"cpu", "battery", "bluetooth", "updates"})
 	if b.textMode("cpu") != modules.ModeText || b.textMode("battery") != modules.ModeText ||
-		b.textMode("bluetooth") != modules.ModeText || b.textMode("nix") != modules.ModeText {
+		b.textMode("bluetooth") != modules.ModeText || b.textMode("updates") != modules.ModeText {
 		t.Fatal("listed modules are not in text mode")
 	}
 	for _, id := range []string{"memory", "disk", "wifi", "volume"} {

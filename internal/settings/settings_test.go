@@ -389,7 +389,7 @@ func TestConcurrentSavesPreserveBothKeys(t *testing.T) {
 
 func TestAllTenTextModulesRoundTrip(t *testing.T) {
 	configDir(t)
-	ids := []string{"cpu", "memory", "disk", "ai", "github", "wifi", "volume", "battery", "bluetooth", "nix"}
+	ids := []string{"cpu", "memory", "disk", "ai", "github", "wifi", "volume", "battery", "bluetooth", "updates"}
 	if err := SaveTextModules(ids); err != nil {
 		t.Fatalf("SaveTextModules() = %v", err)
 	}
@@ -446,7 +446,7 @@ func TestLoadMissingFileReturnsTheDefaultLayout(t *testing.T) {
 	if got := moduleByID(t, values.Modules, "media"); got.Section != SectionCenter {
 		t.Fatalf("media = %+v", got)
 	}
-	right := []string{"recording", "tray", "nix", "cpu", "memory", "disk", "ai", "github", "bluetooth", "wifi", "volume", "battery", "clock"}
+	right := []string{"recording", "tray", "updates", "cpu", "memory", "disk", "ai", "github", "bluetooth", "wifi", "volume", "battery", "clock"}
 	for order, id := range right {
 		got := moduleByID(t, values.Modules, id)
 		if got.Section != SectionRight || got.Order != order || !got.Enabled {
@@ -517,7 +517,7 @@ func TestModuleMigrationDropsUnknownDuplicatesAndBadSections(t *testing.T) {
     {"id": "clock", "enabled": false, "section": "left", "order": 0},
     {"id": "cpu", "enabled": false, "section": "middle", "order": 3},
     {"id": "media", "enabled": false, "section": "left", "order": 0},
-    {"id": "nix", "enabled": true, "section": "right", "order": -2}
+    {"id": "updates", "enabled": true, "section": "right", "order": -2}
   ]
 }`)
 	values, err := Load()
@@ -546,8 +546,31 @@ func TestModuleMigrationDropsUnknownDuplicatesAndBadSections(t *testing.T) {
 	if media := moduleByID(t, values.Modules, "media"); media.Section != SectionLeft || media.Enabled {
 		t.Fatalf("media = %+v", media)
 	}
-	if nix := moduleByID(t, values.Modules, "nix"); nix.Order != 0 {
-		t.Fatalf("negative order nix = %+v, want renumbered first", nix)
+	if update := moduleByID(t, values.Modules, "updates"); update.Order != 0 {
+		t.Fatalf("negative order update = %+v, want renumbered first", update)
+	}
+}
+
+func TestLoadMigratesLegacyNixModuleToUpdates(t *testing.T) {
+	writeLayout(t, `{
+  "version": 1,
+  "settings": {"textModules": ["cpu", "nix"]},
+  "modules": [
+    {"id": "clock", "enabled": true, "section": "right", "order": 0},
+    {"id": "nix", "enabled": false, "section": "left", "order": 0},
+    {"id": "cpu", "enabled": true, "section": "right", "order": 1}
+  ]
+}`)
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	update := moduleByID(t, values.Modules, "updates")
+	if update.Enabled || update.Section != SectionLeft || update.Order != 0 {
+		t.Fatalf("migrated updates = %+v, want the legacy row's disabled left slot", update)
+	}
+	if len(values.TextModules) != 2 || values.TextModules[0] != "cpu" || values.TextModules[1] != "updates" {
+		t.Fatalf("textModules = %v, want [cpu updates]", values.TextModules)
 	}
 }
 
