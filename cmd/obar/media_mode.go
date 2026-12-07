@@ -2,8 +2,8 @@ package main
 
 import "github.com/vyrx-dev/obar/internal/wl"
 
-// mediaCompact selects the compact media label: the headphones glyph and the
-// title alone. Normal shows the full `artist • title`. The mode is persisted as
+// mediaCompact selects the compact media label: the headphones glyph alone.
+// Normal shows the glyph and the song title. The mode is persisted as
 // settings.mediaCompact and runs no timer.
 var mediaCompact bool
 

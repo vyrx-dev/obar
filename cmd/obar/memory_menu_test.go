@@ -78,7 +78,7 @@ func TestMemoryMenuHeroCapacityAndZones(t *testing.T) {
 	}
 	_, items := memoryMenuItems(base, true)
 	hero := memoryTestItem(t, items, memoryMenuHeroID)
-	wantLabel := string(memoryMenuIcon) + "  5.0 GiB / 8.0 GiB"
+	wantLabel := string(memoryMenuIcon) + "  5.0 / 8.0 GiB"
 	if hero.Label != wantLabel {
 		t.Errorf("hero label = %q, want %q", hero.Label, wantLabel)
 	}
@@ -123,7 +123,7 @@ func TestMemoryMenuSwapOnlyWhileUsed(t *testing.T) {
 		critical bool
 	}{
 		{name: "no swap device", detail: system.MemoryDetail{}},
-		{name: "swap configured but unused", detail: system.MemoryDetail{SwapTotalBytes: 2 * testGiB}},
+		{name: "swap configured but unused", detail: system.MemoryDetail{SwapTotalBytes: 2 * testGiB}, swap: true},
 		{name: "swap used without a total", detail: system.MemoryDetail{SwapUsedBytes: testGiB}},
 		{
 			name:   "swap in use",
@@ -152,8 +152,11 @@ func TestMemoryMenuSwapOnlyWhileUsed(t *testing.T) {
 				return
 			}
 			row := memoryTestItem(t, items, memoryMenuSwapID)
-			if row.Height != 22 || !row.Static {
-				t.Errorf("swap row = %+v, want a 22 px static line", row)
+			if row.Height != 34 || !row.Static || !row.Meter {
+				t.Errorf("swap row = %+v, want a 34 px static meter", row)
+			}
+			if row.Level != tc.detail.SwapPercent {
+				t.Errorf("swap level = %d, want %d", row.Level, tc.detail.SwapPercent)
 			}
 			if row.DetailWarning != tc.warning || row.DetailCritical != tc.critical {
 				t.Errorf("swap flags = %v/%v, want %v/%v", row.DetailWarning, row.DetailCritical, tc.warning, tc.critical)
@@ -169,11 +172,27 @@ func TestMemoryMenuSwapValues(t *testing.T) {
 		SwapPercent:    75,
 	}, true)
 	row := memoryTestItem(t, items, memoryMenuSwapID)
-	if row.Label != "swap · 1.5 GiB / 2.0 GiB" {
+	if row.Label != "swap  1.5 / 2.0 GiB" {
 		t.Errorf("swap label = %q", row.Label)
 	}
-	if row.Trailing != "75%" {
-		t.Errorf("swap trailing = %q", row.Trailing)
+	if row.Trailing != "75%" || row.Level != 75 {
+		t.Errorf("swap trailing/level = %q/%d", row.Trailing, row.Level)
+	}
+}
+
+func TestFormatPairBytes(t *testing.T) {
+	for _, tc := range []struct {
+		used, total uint64
+		want        string
+	}{
+		{used: 8 * testGiB, total: 15 * testGiB, want: "8.0 / 15.0 GiB"},
+		{used: 420 * testMiB, total: 16 * testGiB, want: "420 MiB / 16.0 GiB"},
+		{used: 3 * testGiB / 2, total: 2 * testGiB, want: "1.5 / 2.0 GiB"},
+		{used: 512 * testMiB, total: 900 * testMiB, want: "512 MiB / 900 MiB"},
+	} {
+		if got := formatPairBytes(tc.used, tc.total); got != tc.want {
+			t.Errorf("formatPairBytes(%d, %d) = %q, want %q", tc.used, tc.total, got, tc.want)
+		}
 	}
 }
 
@@ -182,7 +201,9 @@ func TestMemoryMenuTopProcesses(t *testing.T) {
 		{Name: "browser", Bytes: 4*testGiB + testGiB/10},
 		{Name: "editor", Bytes: 420 * testMiB},
 		{Name: "obar", Bytes: 12 * testMiB},
-		{Name: "ignored", Bytes: testMiB},
+		{Name: "terminal", Bytes: 9 * testMiB},
+		{Name: "fifth", Bytes: 6 * testMiB},
+		{Name: "overflow", Bytes: testMiB},
 	}}
 	_, items := memoryMenuItems(detail, true)
 	memoryTestAssertBorderless(t, items)
@@ -201,17 +222,19 @@ func TestMemoryMenuTopProcesses(t *testing.T) {
 		{name: "browser", trailing: "4.1 GiB"},
 		{name: "editor", trailing: "420 MiB"},
 		{name: "obar", trailing: "12 MiB"},
+		{name: "terminal", trailing: "9 MiB"},
+		{name: "fifth", trailing: "6 MiB"},
 	} {
 		row := memoryTestItem(t, items, memoryTestProcessRowID(index))
 		if row.Label != want.name || row.Trailing != want.trailing {
 			t.Errorf("row %d = %+v, want %q %q", index, row, want.name, want.trailing)
 		}
-		if row.Height != 24 || !row.Static {
-			t.Errorf("row %d = %+v, want a 24 px static line", index, row)
+		if row.Height != 22 || !row.Static {
+			t.Errorf("row %d = %+v, want a 22 px static line", index, row)
 		}
 	}
-	if memoryTestHasItem(items, memoryTestProcessRowID(3)) {
-		t.Error("a fourth process row was drawn")
+	if memoryTestHasItem(items, memoryTestProcessRowID(5)) {
+		t.Error("a sixth process row was drawn")
 	}
 	if items[len(items)-1].ID != memoryMenuBottomGapID {
 		t.Errorf("last row = %q, want the bottom spacer", items[len(items)-1].ID)
