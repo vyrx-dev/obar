@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 )
 
@@ -41,6 +42,7 @@ var updateMu sync.Mutex
 var (
 	nonObjectSettingsOnce   sync.Once
 	nonArrayTextModulesOnce sync.Once
+	nonArrayDiskPathsOnce   sync.Once
 	nonArrayModulesOnce     sync.Once
 )
 
@@ -115,7 +117,11 @@ type Values struct {
 	// BorderRadius is the optional menu corner radius, 0-16. It is nil when
 	// the file has no valid value, so menus stay at their sharp defaults.
 	BorderRadius *int
-	Modules      []Module
+	// DiskPaths lists extra directories or mount points for the disk card.
+	// Nil or empty keeps the default home folders, so existing configs are
+	// untouched.
+	DiskPaths []string
+	Modules   []Module
 }
 
 // DefaultModules is the owner's current Waybar arrangement: workspaces left,
@@ -272,6 +278,7 @@ func Load() (Values, error) {
 		NotifyPosition: overlayPositionSetting(document, "notifyPosition"),
 		OSDPosition:    overlayPositionSetting(document, "osdPosition"),
 		BorderRadius:   borderRadiusSetting(document),
+		DiskPaths:      diskPathSetting(document),
 		Modules:        moduleSetting(document),
 	}, nil
 }
@@ -530,6 +537,54 @@ func canonicalTextModules(ids []string) []string {
 		if seen[id] {
 			list = append(list, id)
 		}
+	}
+	return list
+}
+
+// diskPathSetting reads settings.diskPaths. It trims whitespace, drops empty
+// entries and deduplicates while preserving the owner's order. A missing,
+// non-array or empty value returns nil so the disk card keeps its default home
+// folders.
+func diskPathSetting(document map[string]any) []string {
+	settings := settingsObject(document)
+	raw, present := settings["diskPaths"]
+	if !present {
+		return nil
+	}
+	list, ok := raw.([]any)
+	if !ok {
+		nonArrayDiskPathsOnce.Do(func() {
+			log.Printf("obar: settings.diskPaths is not an array; using the default folders")
+		})
+		return nil
+	}
+	paths := make([]string, 0, len(list))
+	for _, entry := range list {
+		path, ok := entry.(string)
+		if !ok {
+			continue
+		}
+		paths = append(paths, path)
+	}
+	return canonicalDiskPaths(paths)
+}
+
+// canonicalDiskPaths trims, drops empty entries and deduplicates paths without
+// reordering them. Nil is returned for an empty result so the JSON key stays
+// absent.
+func canonicalDiskPaths(paths []string) []string {
+	seen := make(map[string]bool, len(paths))
+	list := make([]string, 0, len(paths))
+	for _, path := range paths {
+		path = strings.TrimSpace(path)
+		if path == "" || seen[path] {
+			continue
+		}
+		seen[path] = true
+		list = append(list, path)
+	}
+	if len(list) == 0 {
+		return nil
 	}
 	return list
 }
