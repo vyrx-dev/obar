@@ -4411,15 +4411,15 @@ func (m *Menu) drawMeter(canvas *render.Canvas, item Item, top, rowHeight, conte
 	if radius > trackHeight/2 {
 		radius = trackHeight / 2
 	}
-	canvas.FillRoundRectCorners(contentX, trackY, contentW, trackHeight,
-		radius, radius, radius, radius, withContent(theme.MenuMeterTrack))
 	if len(item.MeterSegments) > 0 && !item.DetailWarning && !item.DetailCritical {
-		// A segmented storage meter keeps the neutral track as its free space
-		// and paints the used slices on top of it.
+		// A segmented storage meter paints its slices and only the uncovered
+		// gaps, so no pixel is faded twice at partial content opacity.
 		drawMeterSegments(canvas, item.MeterSegments, contentX, trackY, contentW,
 			trackHeight, radius, scale, withContent)
 		return
 	}
+	canvas.FillRoundRectCorners(contentX, trackY, contentW, trackHeight,
+		radius, radius, radius, radius, withContent(theme.MenuMeterTrack))
 	if level > 0 {
 		fillWidth := int32(math.Round(float64(contentW) * float64(level) / 100))
 		if fillWidth < scale {
@@ -4430,79 +4430,127 @@ func (m *Menu) drawMeter(canvas *render.Canvas, item Item, top, rowHeight, conte
 	}
 }
 
-// drawMeterSegments paints coloured slices inside an already-drawn rounded
-// meter track. Each slice is clipped to the track's capsule geometry, so the
-// first and last slice take the rounded ends while a slice that stops mid-track
-// keeps a crisp square edge. The total filled width is clamped to the track,
-// and a 1 px hairline separates neighbouring slices that are both wide enough
-// to read as separate blocks.
+// drawMeterSegments paints a segmented meter as disjoint pixels: coloured
+// slices clipped to the track's capsule geometry, and the neutral track only in
+// the gaps between slices and the free space after them. Because every pixel is
+// painted once, a partially faded row blends the slice colour directly instead
+// of fading it over an already-faded track.
 func drawMeterSegments(canvas *render.Canvas, segments []MeterSegment, x, y, width, height, radius, scale int32, withContent func(color.RGBA) color.RGBA) {
 	if width <= 0 || height <= 0 {
 		return
 	}
-	totalPercent := 0.0
-	for _, segment := range segments {
-		if segment.Percent > 0 && !math.IsNaN(segment.Percent) && !math.IsInf(segment.Percent, 0) {
-			totalPercent += segment.Percent
-		}
-	}
-	if totalPercent <= 0 {
-		return
-	}
-	filledPercent := totalPercent
-	if filledPercent > 100 {
-		filledPercent = 100
-	}
-	filledWidth := int32(math.Round(float64(width) * filledPercent / 100))
-	if filledWidth <= 0 {
-		return
-	}
-	if filledWidth > width {
-		filledWidth = width
-	}
-
-	// Cumulative pixel boundaries keep each slice proportional even when the
-	// sum is clamped from above 100%.
-	edges := make([]int32, 1, len(segments)+1)
-	edges[0] = x
-	cumulative := 0.0
-	for _, segment := range segments {
-		if segment.Percent <= 0 || math.IsNaN(segment.Percent) || math.IsInf(segment.Percent, 0) {
-			continue
-		}
-		cumulative += segment.Percent
-		edges = append(edges, x+int32(math.Round(float64(filledWidth)*cumulative/totalPercent)))
-	}
-	edges[len(edges)-1] = x + filledWidth
-
-	// A hairline gap only earns its place between two slices wide enough to
-	// survive it without turning into slivers.
-	const minGapSlice int32 = 3
-	index := 0
-	for _, segment := range segments {
-		if segment.Percent <= 0 || math.IsNaN(segment.Percent) || math.IsInf(segment.Percent, 0) {
-			continue
-		}
-		left, right := edges[index], edges[index+1]
-		index++
-		sliceWidth := right - left
-		if sliceWidth <= 0 {
-			continue
-		}
-		if index < len(edges)-1 {
-			nextWidth := edges[index+1] - edges[index]
-			if sliceWidth >= minGapSlice*scale && nextWidth >= minGapSlice*scale && sliceWidth > scale {
-				right -= scale
-				sliceWidth -= scale
-			}
-		}
-		if sliceWidth <= 0 {
-			continue
+	paintTrack := func(clipX, clipW int32) {
+		if clipW <= 0 {
+			return
 		}
 		canvas.FillRoundRectSegment(x, y, width, height,
 			radius, radius, radius, radius,
-			left, y, sliceWidth, height, withContent(segment.Color))
+			clipX, y, clipW, height, withContent(theme.MenuMeterTrack))
 	}
+
+	// Normalize by the largest finite slice first. Even two 1e307 shares then
+	// become weights 1 and 1, so neither the weight sum nor a width product can
+	// overflow float64 or round into a bogus int32.
+	maxPercent := 0.0
+	for _, segment := range segments {
+		if meterSegmentPercent(segment.Percent) && segment.Percent > maxPercent {
+			maxPercent = segment.Percent
+		}
+	}
+	type meterSlice struct {
+		left  int32
+		right int32
+		color color.RGBA
+	}
+	slices := make([]meterSlice, 0, len(segments))
+	if maxPercent > 0 {
+		weights := make([]float64, 0, len(segments))
+		colours := make([]color.RGBA, 0, len(segments))
+		totalWeight := 0.0
+		for _, segment := range segments {
+			if !meterSegmentPercent(segment.Percent) {
+				continue
+			}
+			weight := segment.Percent / maxPercent
+			weights = append(weights, weight)
+			colours = append(colours, segment.Color)
+			totalWeight += weight
+		}
+		if totalWeight > 0 {
+			filledFraction := 1.0
+			if maxPercent < 100 {
+				// Below 100 the product stays far from overflow, and the
+				// clamp covers slices whose sum exceeds the whole track.
+				filledFraction = maxPercent * totalWeight / 100
+				if filledFraction > 1 {
+					filledFraction = 1
+				}
+			}
+			filledWidth := int32(math.Round(float64(width) * filledFraction))
+			if filledWidth > width {
+				filledWidth = width
+			}
+			if filledWidth > 0 {
+				edges := make([]int32, 1, len(weights)+1)
+				edges[0] = x
+				cumulative := 0.0
+				for _, weight := range weights {
+					cumulative += weight
+					edges = append(edges, x+int32(math.Round(float64(filledWidth)*cumulative/totalWeight)))
+				}
+				edges[len(edges)-1] = x + filledWidth
+
+				// A hairline gap only earns its place between two slices wide
+				// enough to survive it without turning into slivers.
+				const minGapSlice int32 = 3
+				for index, colour := range colours {
+					left, right := edges[index], edges[index+1]
+					sliceWidth := right - left
+					if sliceWidth <= 0 {
+						continue
+					}
+					if index+1 < len(weights) {
+						nextWidth := edges[index+2] - edges[index+1]
+						if sliceWidth >= minGapSlice*scale && nextWidth >= minGapSlice*scale && sliceWidth > scale {
+							right -= scale
+						}
+					}
+					if right > left {
+						slices = append(slices, meterSlice{left: left, right: right, color: colour})
+					}
+				}
+			}
+		}
+	}
+
+	if len(slices) == 0 {
+		paintTrack(x, width)
+		return
+	}
+	cursor := x
+	for _, slice := range slices {
+		if slice.left > cursor {
+			paintTrack(cursor, slice.left-cursor)
+		}
+		if slice.right > cursor {
+			cursor = slice.right
+		}
+	}
+	if cursor < x+width {
+		paintTrack(cursor, x+width-cursor)
+	}
+	for _, slice := range slices {
+		canvas.FillRoundRectSegment(x, y, width, height,
+			radius, radius, radius, radius,
+			slice.left, y, slice.right-slice.left, height, withContent(slice.color))
+	}
+}
+
+// meterSegmentPercent reports whether a slice share is usable: a finite value
+// greater than zero. Negative, NaN and infinite shares are dropped rather than
+// poisoning the normalization.
+func meterSegmentPercent(value float64) bool {
+	return value > 0 && !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
 // meterInlineLayout places the compact meter's right-hand cluster. The

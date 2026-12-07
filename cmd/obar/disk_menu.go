@@ -53,7 +53,7 @@ func diskMenuItems(mounts []system.DiskMount, folders []system.DiskFolder, scann
 		}
 	}
 	root := diskRootMount(mounts)
-	plan := diskStoragePlan(folders, root.UsedBytes, root.TotalBytes)
+	plan := diskStoragePlan(folders, root)
 	items := make([]menu.Item, 0, len(folders)+6)
 	items = append(items,
 		menu.Item{Spacer: true, Height: diskCardGap},
@@ -121,24 +121,43 @@ func diskMenuItems(mounts []system.DiskMount, folders []system.DiskFolder, scann
 // cannot attribute becomes one neutral "other used" slice, and the free space
 // is simply the dark track left over.
 //
-// The folder total is defensively clamped to the filesystem's used bytes: on
-// btrfs, reflinks, snapshots and compression can make the per-folder block
-// totals exceed the mount's own used figure, and a breakdown that claims more
-// than the disk holds is worse than a quiet one.
-func diskStoragePlan(folders []system.DiskFolder, used, total uint64) diskMeterPlan {
+// Two defensiveness rules keep the breakdown honest:
+//   - Folders measured on another filesystem (a separate /home partition, an
+//     external ~/Games drive) never contribute to the root pool's slices,
+//     though they still earn a row in the folder list.
+//   - On btrfs, reflinks, snapshots and compression can make the per-folder
+//     block totals exceed the mount's own used figure. The folder weights are
+//     normalized against used space first, and only then does the one-percent
+//     cutoff decide which folders keep a colour.
+func diskStoragePlan(folders []system.DiskFolder, root system.DiskMount) diskMeterPlan {
+	used, total := root.UsedBytes, root.TotalBytes
 	if used == 0 || total == 0 {
 		return diskMeterPlan{}
 	}
-	plan := diskMeterPlan{colors: make(map[string]color.RGBA)}
-	folderSum := uint64(0)
+	usable := make([]system.DiskFolder, 0, len(folders))
+	rawSum := uint64(0)
 	for _, folder := range folders {
-		if len(plan.segments) >= len(theme.DiskSegmentColors) {
-			break
-		}
 		if folder.Bytes == 0 {
 			continue
 		}
-		share := float64(folder.Bytes) / float64(total) * 100
+		if root.HasFSID && folder.HasFSID && folder.FSID != root.FSID {
+			continue
+		}
+		usable = append(usable, folder)
+		rawSum = diskByteSum(rawSum, folder.Bytes)
+	}
+	factor := 1.0
+	if rawSum > used {
+		factor = float64(used) / float64(rawSum)
+	}
+	plan := diskMeterPlan{colors: make(map[string]color.RGBA)}
+	keptBytes := 0.0
+	for _, folder := range usable {
+		if len(plan.segments) >= len(theme.DiskSegmentColors) {
+			break
+		}
+		effective := float64(folder.Bytes) * factor
+		share := effective / float64(total) * 100
 		if share < diskSegmentMinShare {
 			continue
 		}
@@ -148,18 +167,14 @@ func diskStoragePlan(folders []system.DiskFolder, used, total uint64) diskMeterP
 			Color:   segmentColor,
 		})
 		plan.colors[folder.Name] = segmentColor
-		folderSum = diskByteSum(folderSum, folder.Bytes)
+		keptBytes += effective
 	}
-	if folderSum > used {
-		scale := float64(used) / float64(folderSum)
-		for index := range plan.segments {
-			plan.segments[index].Percent *= scale
-		}
-		folderSum = used
+	if keptBytes > float64(used) {
+		keptBytes = float64(used)
 	}
-	if other := used - folderSum; other > 0 {
+	if other := float64(used) - keptBytes; other > 0 {
 		plan.segments = append(plan.segments, menu.MeterSegment{
-			Percent: float64(other) / float64(total) * 100,
+			Percent: other / float64(total) * 100,
 			Color:   theme.DiskOtherFill,
 		})
 	}

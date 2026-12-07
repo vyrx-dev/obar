@@ -708,6 +708,65 @@ func TestLeadingDotAndSlotAlignFolderRows(t *testing.T) {
 	}
 }
 
+// TestMeterSegmentsNormalizeHugeAndInvalidShares: two enormous finite shares
+// split the track 50/50 without a float64 overflow, while negative, NaN and
+// infinite shares are ignored.
+func TestMeterSegmentsNormalizeHugeAndInvalidShares(t *testing.T) {
+	item := segmentMeterItem()
+	item.MeterSegments = []MeterSegment{
+		{Percent: 1e307, Color: theme.DiskSegmentColors[0]},
+		{Percent: 1e307, Color: theme.DiskSegmentColors[1]},
+		{Percent: -1, Color: theme.DiskSegmentColors[2]},
+		{Percent: math.NaN(), Color: theme.DiskSegmentColors[3]},
+		{Percent: math.Inf(1), Color: theme.DiskOtherFill},
+	}
+	m := meterTestMenu(t, []Item{item}, 460)
+	canvas := drawMeterAtScale(m, 1)
+	contentX := int32(theme.MenuTextIndent)
+	contentW := int32(460) - 2*contentX
+	trackY := theme.MenuBorderWidth + int32(52) - meterTrackGap - theme.MeterTrackHeight
+	midY := trackY + theme.MeterTrackHeight/2
+
+	if got := redAt(canvas, contentX+contentW/4, midY); got != theme.DiskSegmentColors[0].R {
+		t.Fatalf("first huge slice = %#x, want %#x", got, theme.DiskSegmentColors[0].R)
+	}
+	if got := redAt(canvas, contentX+contentW*3/4, midY); got != theme.DiskSegmentColors[1].R {
+		t.Fatalf("second huge slice = %#x, want %#x", got, theme.DiskSegmentColors[1].R)
+	}
+	if got := redAt(canvas, contentX+contentW-2, midY); got != theme.DiskSegmentColors[1].R {
+		t.Fatalf("track end = %#x, want the second huge slice", got)
+	}
+}
+
+// TestMeterSegmentsDoNotDoubleFadeAtPartialOpacity: a filled slice must blend
+// only once at a partial content fade. Painting the track under it first would
+// make the pixel noticeably lighter.
+func TestMeterSegmentsDoNotDoubleFadeAtPartialOpacity(t *testing.T) {
+	m := meterTestMenu(t, []Item{segmentMeterItem()}, 460)
+	m.content.Store(500)
+	canvas := drawMeterAtScale(m, 1)
+	contentX := int32(theme.MenuTextIndent)
+	contentW := int32(460) - 2*contentX
+	trackY := theme.MenuBorderWidth + int32(52) - meterTrackGap - theme.MeterTrackHeight
+	midY := trackY + theme.MeterTrackHeight/2
+
+	fadedSlice := theme.DiskSegmentColors[0]
+	fadedSlice.A = uint8(float64(fadedSlice.A)*0.5 + 0.5)
+	wantSlice := glassOver(fadedSlice, theme.MenuBackground)
+	gotSlice := pixelAt(canvas, contentX+20, midY)
+	if gotSlice.R != wantSlice.R || gotSlice.G != wantSlice.G || gotSlice.B != wantSlice.B {
+		t.Fatalf("faded slice = %#v, want a single %#v blend", gotSlice, wantSlice)
+	}
+
+	fadedTrack := theme.MenuMeterTrack
+	fadedTrack.A = uint8(float64(fadedTrack.A)*0.5 + 0.5)
+	wantTrack := glassOver(fadedTrack, theme.MenuBackground)
+	gotTrack := pixelAt(canvas, contentX+contentW-10, midY)
+	if gotTrack.R != wantTrack.R || gotTrack.G != wantTrack.G || gotTrack.B != wantTrack.B {
+		t.Fatalf("faded free track = %#v, want a single %#v blend", gotTrack, wantTrack)
+	}
+}
+
 // TestMeterKeepsNeighbouringRowsIntact checks the compact meter does not shift
 // the normal and inset hit boxes.
 func TestMeterKeepsNeighbouringRowsIntact(t *testing.T) {

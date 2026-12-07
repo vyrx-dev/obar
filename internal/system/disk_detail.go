@@ -30,8 +30,13 @@ type DiskMount struct {
 	UsedBytes  uint64
 	AvailBytes uint64
 	Percent    int
-	Warning    bool
-	Critical   bool
+	// FSID identifies the filesystem pool behind the mount. It survives btrfs
+	// subvolumes, which can carry distinct st_dev values while still sharing
+	// one pool. HasFSID is false when statfs reported the all-zero id.
+	FSID     [2]int32
+	HasFSID  bool
+	Warning  bool
+	Critical bool
 }
 
 // diskVirtualFSTypes are pseudo or image filesystems that are not real
@@ -133,6 +138,7 @@ func parseDiskMounts(r io.Reader, limit int, statfs func(string, *unix.Statfs_t)
 		}
 		mount := entry.mount
 		warning, critical := diskMountFlags(mount, total, avail, percentage)
+		fsid := diskStatFSID(&stats)
 		result = append(result, DiskMount{
 			Source:     device.source,
 			Mount:      mount,
@@ -141,6 +147,8 @@ func parseDiskMounts(r io.Reader, limit int, statfs func(string, *unix.Statfs_t)
 			UsedBytes:  used,
 			AvailBytes: avail,
 			Percent:    percentage,
+			FSID:       fsid,
+			HasFSID:    fsid != [2]int32{},
 			Warning:    warning,
 			Critical:   critical,
 		})
@@ -243,6 +251,13 @@ func sortDiskMounts(mounts []DiskMount) {
 		}
 		return mounts[i].Mount < mounts[j].Mount
 	})
+}
+
+// diskStatFSID copies the kernel filesystem id into a comparable value. Every
+// btrfs subvolume on one pool shares it, while a separate partition or drive
+// does not.
+func diskStatFSID(stats *unix.Statfs_t) [2]int32 {
+	return [2]int32{stats.Fsid.Val[0], stats.Fsid.Val[1]}
 }
 
 // statfsUnit is the block unit statfs counted in. Linux fills Frsize
@@ -389,6 +404,11 @@ type DiskFolder struct {
 	Name  string
 	Path  string
 	Bytes uint64
+	// FSID identifies the filesystem holding this folder, so the disk card can
+	// keep a separate /home partition or an external ~/Games drive out of the
+	// root pool's meter. HasFSID is false when statfs reported the all-zero id.
+	FSID    [2]int32
+	HasFSID bool
 }
 
 // diskHomeFolderNames is the fixed set the card asks about. Downloads leads
@@ -441,11 +461,25 @@ func readHomeFolders(home string, limit int, timeout time.Duration, budget int) 
 		if !ok {
 			continue
 		}
+		// One instant statfs per folder root ties the folder to its pool: a
+		// btrfs subvolume under the root shares the id, a separate /home
+		// partition or an external ~/Games drive does not.
+		fsid := [2]int32{}
+		var fsStats unix.Statfs_t
+		if err := unix.Statfs(path, &fsStats); err == nil {
+			fsid = diskStatFSID(&fsStats)
+		}
 		bytes := diskFolderBytes(path, uint64(stat.Dev), deadline, &budget)
 		if bytes == 0 {
 			continue
 		}
-		folders = append(folders, DiskFolder{Name: name, Path: path, Bytes: bytes})
+		folders = append(folders, DiskFolder{
+			Name:    name,
+			Path:    path,
+			Bytes:   bytes,
+			FSID:    fsid,
+			HasFSID: fsid != [2]int32{},
+		})
 	}
 	sortDiskFolders(folders)
 	if limit > 0 && len(folders) > limit {

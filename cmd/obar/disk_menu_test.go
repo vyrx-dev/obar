@@ -219,7 +219,7 @@ func TestDiskStoragePlanSharesAndOtherUsed(t *testing.T) {
 		{Name: "Games", Bytes: 13 << 30},
 		{Name: "Music", Bytes: 2 << 30},
 	}
-	plan := diskStoragePlan(folders, root.UsedBytes, root.TotalBytes)
+	plan := diskStoragePlan(folders, root)
 	if len(plan.segments) != 4 {
 		t.Fatalf("segments = %+v, want three folder slices and one other-used slice", plan.segments)
 	}
@@ -253,7 +253,7 @@ func TestDiskStoragePlanClampsFolderSumToUsed(t *testing.T) {
 		{Name: "Downloads", Bytes: 300 << 30},
 		{Name: "Desktop", Bytes: 200 << 30},
 	}
-	plan := diskStoragePlan(folders, root.UsedBytes, root.TotalBytes)
+	plan := diskStoragePlan(folders, root)
 	if len(plan.segments) != 2 {
 		t.Fatalf("segments = %+v, want only the two folder slices", plan.segments)
 	}
@@ -270,9 +270,68 @@ func TestDiskStoragePlanClampsFolderSumToUsed(t *testing.T) {
 	}
 }
 
+func TestDiskStoragePlanCutoffAfterNormalization(t *testing.T) {
+	root := system.DiskMount{
+		Mount:      "/",
+		TotalBytes: 100 << 30,
+		UsedBytes:  10 << 30,
+		Percent:    10,
+	}
+	// Reflinked snapshots report 100 GiB of folder blocks on a 10 GiB-used
+	// disk. Normalized against used, the folders are 9.9% and 0.1% of the
+	// whole disk: only the first clears the one-percent cutoff.
+	folders := []system.DiskFolder{
+		{Name: "Downloads", Bytes: 99 << 30},
+		{Name: "Games", Bytes: 1 << 30},
+	}
+	plan := diskStoragePlan(folders, root)
+	if len(plan.segments) != 2 {
+		t.Fatalf("segments = %+v, want Downloads plus other-used", plan.segments)
+	}
+	if got := plan.segments[0].Percent; math.Abs(got-9.9) > 1e-9 {
+		t.Fatalf("Downloads share = %f, want 9.9%% after normalization", got)
+	}
+	if _, ok := plan.colors["Games"]; ok {
+		t.Errorf("Games = %f%% after normalization yet still received a colour", plan.segments[1].Percent)
+	}
+	other := plan.segments[1]
+	if other.Color != theme.DiskOtherFill || math.Abs(other.Percent-0.1) > 1e-9 {
+		t.Fatalf("other-used slice = %+v, want the dropped 0.1%% share", other)
+	}
+}
+
+func TestDiskMenuExcludesOtherFilesystemFoldersFromMeter(t *testing.T) {
+	root := diskTestRoot()
+	root.FSID = [2]int32{1, 2}
+	root.HasFSID = true
+	folders := []system.DiskFolder{
+		{Name: "Downloads", Bytes: 63 << 30, FSID: [2]int32{1, 2}, HasFSID: true},
+		{Name: "Games", Bytes: 50 << 30, FSID: [2]int32{7, 8}, HasFSID: true},
+	}
+	plan := diskStoragePlan(folders, root)
+	if len(plan.segments) != 2 {
+		t.Fatalf("segments = %+v, want Downloads plus other-used only", plan.segments)
+	}
+	if plan.colors["Downloads"] != theme.DiskSegmentColors[0] {
+		t.Errorf("Downloads dot = %#v, want the first segment colour", plan.colors["Downloads"])
+	}
+	if _, ok := plan.colors["Games"]; ok {
+		t.Error("Games is on a separate filesystem yet contributed to the root meter")
+	}
+
+	_, items := diskMenuItems([]system.DiskMount{root}, folders, false)
+	games := diskRowByLabel(t, items, "Games")
+	if games.Trailing != "50G" || games.LeadingDot.A != 0 || !games.LeadingDotSlot {
+		t.Fatalf("Games row = %+v, want a listed row with an aligned empty slot", games)
+	}
+	if downloads := diskRowByLabel(t, items, "Downloads"); downloads.LeadingDot != theme.DiskSegmentColors[0] {
+		t.Fatalf("Downloads row = %+v, want the root-pool segment colour", downloads)
+	}
+}
+
 func TestDiskStoragePlanEmptyWithoutStorage(t *testing.T) {
 	folders := []system.DiskFolder{{Name: "Downloads", Bytes: 1 << 30}}
-	if plan := diskStoragePlan(folders, 0, 0); len(plan.segments) != 0 || len(plan.colors) != 0 {
+	if plan := diskStoragePlan(folders, system.DiskMount{}); len(plan.segments) != 0 || len(plan.colors) != 0 {
 		t.Fatalf("plan = %+v, want no slices without used or total bytes", plan)
 	}
 }
