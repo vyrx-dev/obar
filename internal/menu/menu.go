@@ -80,6 +80,13 @@ type Segment struct {
 	Active bool
 }
 
+// MeterSegment is one coloured slice of a Meter's track. Percent is that
+// slice's share of the whole 100% bar, not a share of the filled part.
+type MeterSegment struct {
+	Percent float64
+	Color   color.RGBA
+}
+
 // Item is one row in a menu card. Height overrides the default height. Section
 // draws a small label; Inset draws a distinct block (the Wi-Fi current
 // connection). Icon renders a Nerd Font glyph in a fixed left column. Trailing
@@ -172,6 +179,10 @@ type Item struct {
 	// 10 px reset line (TrailingDetail) under the label. It never hovers,
 	// selects or starts an interaction.
 	Meter bool
+	// MeterSegments splits a Meter's track into coloured slices instead of one
+	// solid fill. DetailWarning and DetailCritical keep the plain warning fill
+	// so low-space urgency stays unmistakable.
+	MeterSegments []MeterSegment
 	// EndDot draws a 6 px filled status dot at the right text edge, used for
 	// the active AI account.
 	EndDot bool
@@ -239,6 +250,12 @@ type Item struct {
 	// Dot draws a small secondary dot before the label, marking a stream that
 	// is playing without a row highlight.
 	Dot bool
+	// LeadingDot draws a 6 px colour dot before the label on a plain row, used
+	// by the disk card to tie a folder row to its meter segment. LeadingDotSlot
+	// reserves the same column when a later row has no dot, so every folder
+	// name shares one left edge.
+	LeadingDot     color.RGBA
+	LeadingDotSlot bool
 	// Image draws a raster icon in the icon column instead of Icon. TightIcon
 	// hugs the label 6 px after the image's advance.
 	Image *image.NRGBA
@@ -2831,6 +2848,15 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				withContent(theme.MenuSecondaryForeground))
 			labelX += 8 * scale
 		}
+		if item.LeadingDot.A > 0 {
+			canvas.FillCircle(labelX+3*scale, top+rowHeight/2, 3*scale,
+				withContent(item.LeadingDot))
+			labelX += 10 * scale
+		} else if item.LeadingDotSlot {
+			// A folder without its own meter colour keeps the same text edge
+			// as the coloured rows above it.
+			labelX += 10 * scale
+		}
 
 		// A plain row ends with up to two icon buttons: the primary action
 		// rightmost, the second action to its left. Trailing text is measured
@@ -4386,7 +4412,14 @@ func (m *Menu) drawMeter(canvas *render.Canvas, item Item, top, rowHeight, conte
 		radius = trackHeight / 2
 	}
 	canvas.FillRoundRectCorners(contentX, trackY, contentW, trackHeight,
-		radius, radius, radius, radius, withContent(theme.MenuSelectedBackground))
+		radius, radius, radius, radius, withContent(theme.MenuMeterTrack))
+	if len(item.MeterSegments) > 0 && !item.DetailWarning && !item.DetailCritical {
+		// A segmented storage meter keeps the neutral track as its free space
+		// and paints the used slices on top of it.
+		drawMeterSegments(canvas, item.MeterSegments, contentX, trackY, contentW,
+			trackHeight, radius, scale, withContent)
+		return
+	}
 	if level > 0 {
 		fillWidth := int32(math.Round(float64(contentW) * float64(level) / 100))
 		if fillWidth < scale {
@@ -4394,6 +4427,81 @@ func (m *Menu) drawMeter(canvas *render.Canvas, item Item, top, rowHeight, conte
 		}
 		canvas.FillRoundRectCorners(contentX, trackY, fillWidth, trackHeight,
 			radius, radius, radius, radius, withContent(fillColour))
+	}
+}
+
+// drawMeterSegments paints coloured slices inside an already-drawn rounded
+// meter track. Each slice is clipped to the track's capsule geometry, so the
+// first and last slice take the rounded ends while a slice that stops mid-track
+// keeps a crisp square edge. The total filled width is clamped to the track,
+// and a 1 px hairline separates neighbouring slices that are both wide enough
+// to read as separate blocks.
+func drawMeterSegments(canvas *render.Canvas, segments []MeterSegment, x, y, width, height, radius, scale int32, withContent func(color.RGBA) color.RGBA) {
+	if width <= 0 || height <= 0 {
+		return
+	}
+	totalPercent := 0.0
+	for _, segment := range segments {
+		if segment.Percent > 0 && !math.IsNaN(segment.Percent) && !math.IsInf(segment.Percent, 0) {
+			totalPercent += segment.Percent
+		}
+	}
+	if totalPercent <= 0 {
+		return
+	}
+	filledPercent := totalPercent
+	if filledPercent > 100 {
+		filledPercent = 100
+	}
+	filledWidth := int32(math.Round(float64(width) * filledPercent / 100))
+	if filledWidth <= 0 {
+		return
+	}
+	if filledWidth > width {
+		filledWidth = width
+	}
+
+	// Cumulative pixel boundaries keep each slice proportional even when the
+	// sum is clamped from above 100%.
+	edges := make([]int32, 1, len(segments)+1)
+	edges[0] = x
+	cumulative := 0.0
+	for _, segment := range segments {
+		if segment.Percent <= 0 || math.IsNaN(segment.Percent) || math.IsInf(segment.Percent, 0) {
+			continue
+		}
+		cumulative += segment.Percent
+		edges = append(edges, x+int32(math.Round(float64(filledWidth)*cumulative/totalPercent)))
+	}
+	edges[len(edges)-1] = x + filledWidth
+
+	// A hairline gap only earns its place between two slices wide enough to
+	// survive it without turning into slivers.
+	const minGapSlice int32 = 3
+	index := 0
+	for _, segment := range segments {
+		if segment.Percent <= 0 || math.IsNaN(segment.Percent) || math.IsInf(segment.Percent, 0) {
+			continue
+		}
+		left, right := edges[index], edges[index+1]
+		index++
+		sliceWidth := right - left
+		if sliceWidth <= 0 {
+			continue
+		}
+		if index < len(edges)-1 {
+			nextWidth := edges[index+1] - edges[index]
+			if sliceWidth >= minGapSlice*scale && nextWidth >= minGapSlice*scale && sliceWidth > scale {
+				right -= scale
+				sliceWidth -= scale
+			}
+		}
+		if sliceWidth <= 0 {
+			continue
+		}
+		canvas.FillRoundRectSegment(x, y, width, height,
+			radius, radius, radius, radius,
+			left, y, sliceWidth, height, withContent(segment.Color))
 	}
 }
 

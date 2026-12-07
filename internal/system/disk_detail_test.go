@@ -442,6 +442,27 @@ func TestReadHomeFoldersSkipsMissingAndEmpty(t *testing.T) {
 	}
 }
 
+func TestReadHomeFoldersIncludesGames(t *testing.T) {
+	home := t.TempDir()
+	writeDiskTestFile(t, filepath.Join(home, "Games", "game.bin"), 2<<20)
+	folders := ReadHomeFolders(home, 6, 5*time.Second)
+	if len(folders) != 1 || folders[0].Name != "Games" {
+		t.Fatalf("folders = %+v, want the non-empty Games folder", folders)
+	}
+	if want := allocatedTestBytes(t, filepath.Join(home, "Games", "game.bin")); folders[0].Bytes != want {
+		t.Errorf("Games = %d bytes, want %d", folders[0].Bytes, want)
+	}
+}
+
+func TestReadHomeFoldersOmitsMissingGames(t *testing.T) {
+	home := t.TempDir()
+	writeDiskTestFile(t, filepath.Join(home, "Downloads", "big.bin"), 1<<20)
+	folders := ReadHomeFolders(home, 6, 5*time.Second)
+	if len(folders) != 1 || folders[0].Name != "Downloads" {
+		t.Fatalf("folders = %+v, want no Games row when the folder is absent", folders)
+	}
+}
+
 func TestReadHomeFoldersLimitsLargestFirst(t *testing.T) {
 	home := t.TempDir()
 	writeDiskTestFile(t, filepath.Join(home, "Downloads", "big.bin"), 3<<20)

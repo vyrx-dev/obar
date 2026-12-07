@@ -2,6 +2,7 @@ package menu
 
 import (
 	"bytes"
+	"fmt"
 	"image/color"
 	"math"
 	"testing"
@@ -509,6 +510,201 @@ func TestEndDot(t *testing.T) {
 	}
 	if got := redAt(canvas, 435, 13); got == theme.StatusActiveGreen.R {
 		t.Fatal("the active dot crossed the right text edge")
+	}
+}
+
+// drawMeterAtScale paints a meter card at an integer output scale. The canvas
+// is the physical pixel size, exactly like a scaled output commit.
+func drawMeterAtScale(m *Menu, scale int32) *render.Canvas {
+	width := m.cardWidth * scale
+	height := m.height * scale
+	canvas := &render.Canvas{Pix: make([]byte, width*height*4), W: width, H: height, Stride: width * 4}
+	m.draw(canvas.Pix, width, height, canvas.Stride, scale)
+	return canvas
+}
+
+// firstInkColumn returns the leftmost x with a pixel differing from the card
+// background inside a row band, or -1 when nothing was painted.
+func firstInkColumn(canvas *render.Canvas, fromX, toX, fromY, toY int32) int32 {
+	for x := fromX; x < toX; x++ {
+		for y := fromY; y < toY; y++ {
+			offset := y*canvas.Stride + x*4
+			if canvas.Pix[offset] != theme.MenuBackground.B ||
+				canvas.Pix[offset+1] != theme.MenuBackground.G ||
+				canvas.Pix[offset+2] != theme.MenuBackground.R {
+				return x
+			}
+		}
+	}
+	return -1
+}
+
+func segmentMeterItem() Item {
+	return Item{
+		ID:       "storage",
+		Label:    "279G / 459G",
+		Detail:   "175G free",
+		Trailing: "60%",
+		Level:    60,
+		Meter:    true,
+		Static:   true,
+		Height:   52,
+		MeterSegments: []MeterSegment{
+			{Percent: 40, Color: theme.DiskSegmentColors[0]},
+			{Percent: 30, Color: theme.DiskSegmentColors[1]},
+			{Percent: 10, Color: theme.DiskSegmentColors[2]},
+		},
+	}
+}
+
+// TestMeterSegmentsPaintInOrder pins the slice colours, their left-to-right
+// order, the 1 px hairline gap and the dark free-space track at 1x and 2x.
+func TestMeterSegmentsPaintInOrder(t *testing.T) {
+	for _, scale := range []int32{1, 2} {
+		t.Run(fmt.Sprintf("scale%d", scale), func(t *testing.T) {
+			m := meterTestMenu(t, []Item{segmentMeterItem()}, 460)
+			canvas := drawMeterAtScale(m, scale)
+
+			contentX := int32(theme.MenuTextIndent) * scale
+			contentW := int32(460)*scale - 2*contentX
+			trackY := (theme.MenuBorderWidth + int32(52) - meterTrackGap - theme.MeterTrackHeight) * scale
+			midY := trackY + theme.MeterTrackHeight*scale/2
+
+			at := func(percent float64) int32 {
+				return contentX + int32(math.Round(float64(contentW)*percent/100))
+			}
+			for index, percent := range []float64{10, 50, 78} {
+				if got := redAt(canvas, at(percent), midY); got != theme.DiskSegmentColors[index].R {
+					t.Fatalf("slice %d at %d%% = %#x, want %#x", index, int(percent), got, theme.DiskSegmentColors[index].R)
+				}
+			}
+			if got := redAt(canvas, at(90), midY); got != theme.MenuMeterTrack.R {
+				t.Fatalf("free space = %#x, want the dark track %#x", got, theme.MenuMeterTrack.R)
+			}
+
+			// Scan the first boundary: the last sage pixel and the first slate
+			// pixel must be separated by exactly one scaled hairline.
+			lastFirst, firstSecond := int32(-1), int32(-1)
+			for x := contentX; x < contentX+contentW; x++ {
+				switch redAt(canvas, x, midY) {
+				case theme.DiskSegmentColors[0].R:
+					lastFirst = x
+				case theme.DiskSegmentColors[1].R:
+					if firstSecond < 0 {
+						firstSecond = x
+					}
+				}
+			}
+			if lastFirst < 0 || firstSecond < 0 {
+				t.Fatal("the first two segments were not both painted")
+			}
+			if gap := firstSecond - lastFirst - 1; gap != scale {
+				t.Fatalf("segment gap = %d px, want the %d px hairline", gap, scale)
+			}
+		})
+	}
+}
+
+// TestMeterSegmentsClampOverFull pins that slices summing above 100% fill the
+// track exactly once and never overflow it.
+func TestMeterSegmentsClampOverFull(t *testing.T) {
+	item := Item{
+		ID:       "storage",
+		Detail:   "175G free",
+		Trailing: "60%",
+		Level:    60,
+		Meter:    true,
+		Static:   true,
+		Height:   52,
+		MeterSegments: []MeterSegment{
+			{Percent: 70, Color: theme.DiskSegmentColors[0]},
+			{Percent: 70, Color: theme.DiskSegmentColors[1]},
+		},
+	}
+	m := meterTestMenu(t, []Item{item}, 460)
+	canvas := drawMeterAtScale(m, 1)
+	contentX := int32(theme.MenuTextIndent)
+	contentW := int32(460) - 2*contentX
+	trackY := theme.MenuBorderWidth + int32(52) - meterTrackGap - theme.MeterTrackHeight
+	midY := trackY + theme.MeterTrackHeight/2
+
+	if got := redAt(canvas, contentX+10, midY); got != theme.DiskSegmentColors[0].R {
+		t.Fatalf("first clamped slice = %#x, want %#x", got, theme.DiskSegmentColors[0].R)
+	}
+	if got := redAt(canvas, contentX+contentW/2, midY); got != theme.DiskSegmentColors[1].R {
+		t.Fatalf("second clamped slice = %#x, want %#x", got, theme.DiskSegmentColors[1].R)
+	}
+	if got := redAt(canvas, contentX+contentW-2, midY); got != theme.DiskSegmentColors[1].R {
+		t.Fatalf("track end = %#x, want the last slice", got)
+	}
+	if got := redAt(canvas, contentX+contentW+4, midY); got != theme.MenuBackground.R {
+		t.Fatalf("beyond the track = %#x, want the card background", got)
+	}
+}
+
+// TestMeterSegmentsFallBackToWarningFill: warning and critical rows keep the
+// single solid urgency fill even when the item carries slices.
+func TestMeterSegmentsFallBackToWarningFill(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		warning  bool
+		critical bool
+		fill     color.RGBA
+	}{
+		{"warning", true, false, theme.MenuMeterWarningFill},
+		{"critical", false, true, theme.MenuMeterCriticalFill},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			item := segmentMeterItem()
+			item.DetailWarning = test.warning
+			item.DetailCritical = test.critical
+			m := meterTestMenu(t, []Item{item}, 460)
+			canvas := drawMeterAtScale(m, 1)
+			contentX := int32(theme.MenuTextIndent)
+			trackY := theme.MenuBorderWidth + int32(52) - meterTrackGap - theme.MeterTrackHeight
+			midY := trackY + theme.MeterTrackHeight/2
+
+			if got := redAt(canvas, contentX+20, midY); got != test.fill.R {
+				t.Fatalf("%s fill = %#x, want %#x", test.name, got, test.fill.R)
+			}
+			for _, segment := range item.MeterSegments {
+				if got := redAt(canvas, contentX+20, midY); got == segment.Color.R {
+					t.Fatalf("%s row used a folder slice colour %#x", test.name, got)
+				}
+			}
+		})
+	}
+}
+
+// TestLeadingDotAndSlotAlignFolderRows: a coloured row draws a 6 px dot and an
+// uncoloured row reserves the same column, so every folder name shares one
+// left edge.
+func TestLeadingDotAndSlotAlignFolderRows(t *testing.T) {
+	m := meterTestMenu(t, []Item{
+		{ID: "downloads", Static: true, Height: 24, Label: "Files", LeadingDot: theme.DiskSegmentColors[0]},
+		{ID: "music", Static: true, Height: 24, Label: "Files", LeadingDotSlot: true},
+	}, 460)
+	canvas := drawMeterAtScale(m, 1)
+	contentX := int32(theme.MenuTextIndent)
+	dotX := contentX + 3
+
+	if got := redAt(canvas, dotX, 13); got != theme.DiskSegmentColors[0].R {
+		t.Fatalf("leading dot centre = %#x, want %#x", got, theme.DiskSegmentColors[0].R)
+	}
+	if got := redAt(canvas, dotX-4, 13); got != theme.MenuBackground.R {
+		t.Fatalf("left of the dot = %#x, want the card background", got)
+	}
+	if got := redAt(canvas, dotX, 37); got != theme.MenuBackground.R {
+		t.Fatalf("the slot-only row drew a dot (%#x)", got)
+	}
+
+	dottedInk := firstInkColumn(canvas, contentX+10, 460, 1, 25)
+	slotInk := firstInkColumn(canvas, contentX+10, 460, 25, 49)
+	if dottedInk < 0 || slotInk < 0 {
+		t.Fatalf("labels were not painted: dotted %d slot %d", dottedInk, slotInk)
+	}
+	if dottedInk != slotInk {
+		t.Fatalf("label edge = %d with a dot and %d with a slot, want the same column", dottedInk, slotInk)
 	}
 }
 

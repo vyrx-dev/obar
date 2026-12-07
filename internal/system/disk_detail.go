@@ -397,6 +397,7 @@ type DiskFolder struct {
 var diskHomeFolderNames = []string{
 	"Downloads",
 	"Desktop",
+	"Games",
 	"Music",
 	"Pictures",
 	"Videos",
