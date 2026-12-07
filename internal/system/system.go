@@ -339,26 +339,38 @@ func parseCPUStat(r io.Reader) (idle, total uint64, err error) {
 		if !strings.HasPrefix(line, "cpu ") {
 			continue
 		}
-		fields := strings.Fields(line)[1:]
-		if len(fields) < 5 {
-			return 0, 0, fmt.Errorf("aggregate cpu line has %d fields", len(fields))
-		}
-		values := make([]uint64, len(fields))
-		for i, field := range fields {
-			value, err := strconv.ParseUint(field, 10, 64)
-			if err != nil {
-				return 0, 0, fmt.Errorf("cpu field %d: %w", i, err)
-			}
-			values[i] = value
-			total += value
-		}
-		// idle is field 3, iowait field 4 after the "cpu" label.
-		return values[3] + values[4], total, nil
+		return parseCPUCounterLine(strings.Fields(line)[1:])
 	}
 	if err := scanner.Err(); err != nil {
 		return 0, 0, err
 	}
 	return 0, 0, errors.New("no aggregate cpu line")
+}
+
+// parseCPUCounterLine parses the counter fields after the cpu label. idle is
+// idle+iowait and total is the sum of the eight accounting fields, exactly as
+// Waybar does. guest and guest_nice are deliberately ignored: Linux already
+// includes them in user and nice, so summing the whole line would double-count
+// virtual-machine time and inflate the busy share.
+func parseCPUCounterLine(fields []string) (idle, total uint64, err error) {
+	if len(fields) < 5 {
+		return 0, 0, fmt.Errorf("cpu line has %d fields", len(fields))
+	}
+	accounting := len(fields)
+	if accounting > 8 {
+		accounting = 8
+	}
+	values := make([]uint64, accounting)
+	for i := 0; i < accounting; i++ {
+		value, err := strconv.ParseUint(fields[i], 10, 64)
+		if err != nil {
+			return 0, 0, fmt.Errorf("cpu field %d: %w", i, err)
+		}
+		values[i] = value
+		total = saturatingAdd(total, value)
+	}
+	// idle is field 3, iowait field 4 after the cpu label.
+	return saturatingAdd(values[3], values[4]), total, nil
 }
 
 // cpuUsage is 100 * (1 - Δ(idle+iowait)/Δtotal), floored to an integer and

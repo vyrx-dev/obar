@@ -41,11 +41,25 @@ type ProcCPU struct {
 	Percent int
 }
 
-// ProcCPUSample is one on-demand snapshot of the aggregate CPU counters and
-// every process's cumulative CPU time. Keeping the two reads together lets a
-// later sample produce a per-process delta against the same interval.
+// CoreCPU is one online core's cumulative counters from /proc/stat. ID is the
+// kernel's cpuN suffix, so a topology with an offline core keeps its real IDs
+// instead of shifting every later core into a synthetic gap. Active is the busy
+// tick count (total minus idle and iowait), so a later sample yields the core's
+// usage without keeping the idle fields.
+type CoreCPU struct {
+	ID     int
+	Active uint64
+	Total  uint64
+}
+
+// ProcCPUSample is one on-demand snapshot of the aggregate CPU counters, every
+// core's counters and every process's cumulative CPU time. Keeping the reads
+// together lets a later sample produce per-core and per-process deltas against
+// the same interval; the per-core rows come from the same /proc/stat read as
+// the aggregate, so they add no syscall of their own.
 type ProcCPUSample struct {
 	Total uint64
+	Cores []CoreCPU
 	procs map[int]procCPU
 }
 
@@ -117,7 +131,10 @@ func readCPUTemp(root string) (int, bool) {
 
 // discoverCPUTemp scans hwmon directories and returns the highest-priority
 // sensor whose temp1_input parses. Directory order is filesystem order, so a
-// priority rank rather than the first match decides the winner.
+// priority rank rather than the first match decides the winner. Real systems
+// expose /sys/class/hwmon/hwmon* as symlinks, so the name file is read directly
+// through filepath.Join: os.ReadFile follows the link, and a regular directory
+// still works because the same path resolves normally.
 func discoverCPUTemp(root string) (string, int, bool) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -129,9 +146,6 @@ func discoverCPUTemp(root string) (string, int, bool) {
 	}
 	candidates := make([]candidate, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
 		dir := filepath.Join(root, entry.Name())
 		data, err := os.ReadFile(filepath.Join(dir, "name"))
 		if err != nil {
@@ -185,7 +199,12 @@ func SampleProcCPU() (ProcCPUSample, error) {
 }
 
 func sampleProcCPU(root string) (ProcCPUSample, error) {
-	_, total, err := readCPUStat(filepath.Join(root, "stat"))
+	stat, err := os.Open(filepath.Join(root, "stat"))
+	if err != nil {
+		return ProcCPUSample{}, fmt.Errorf("cpu aggregate: %w", err)
+	}
+	total, cores, err := parseCPUStatSample(stat)
+	stat.Close()
 	if err != nil {
 		return ProcCPUSample{}, fmt.Errorf("cpu aggregate: %w", err)
 	}
@@ -195,6 +214,7 @@ func sampleProcCPU(root string) (ProcCPUSample, error) {
 	}
 	sample := ProcCPUSample{
 		Total: total,
+		Cores: cores,
 		procs: make(map[int]procCPU, len(entries)),
 	}
 	buffer := make([]byte, 4096)
@@ -217,6 +237,91 @@ func sampleProcCPU(root string) (ProcCPUSample, error) {
 		sample.procs[pid] = proc
 	}
 	return sample, nil
+}
+
+// parseCPUStatSample reads the aggregate and every online per-core cpu line in
+// one pass over the same reader. It stops as soon as the cpu block ends, so a
+// huge intr line never has to be read. Cores keep their kernel IDs (cpu0, cpu2
+// after a hotplug) and are sorted by ID; offline cores produce no gap row.
+func parseCPUStatSample(r io.Reader) (total uint64, cores []CoreCPU, err error) {
+	reader := bufio.NewReader(r)
+	haveAggregate := false
+	for {
+		// /proc/stat puts the aggregate line and every cpuN line first, then
+		// intr/ctxt/btime. Peek at the next line's prefix and leave the rest
+		// of the file unread instead of buffering an arbitrarily long tail.
+		if haveAggregate {
+			prefix, _ := reader.Peek(3)
+			if len(prefix) < 3 || string(prefix) != "cpu" {
+				break
+			}
+		}
+		line, readErr := reader.ReadString('\n')
+		line = strings.TrimRight(line, "\r\n")
+		switch {
+		case strings.HasPrefix(line, "cpu "):
+			_, lineTotal, parseErr := parseCPUCounterLine(strings.Fields(line)[1:])
+			if parseErr != nil {
+				return 0, nil, parseErr
+			}
+			total = lineTotal
+			haveAggregate = true
+		case isCoreCPULine(line):
+			fields := strings.Fields(line)
+			id, idErr := strconv.Atoi(strings.TrimPrefix(fields[0], "cpu"))
+			if idErr != nil {
+				break
+			}
+			idle, coreTotal, parseErr := parseCPUCounterLine(fields[1:])
+			if parseErr != nil || idle > coreTotal {
+				break
+			}
+			cores = append(cores, CoreCPU{ID: id, Active: coreTotal - idle, Total: coreTotal})
+		}
+		if readErr != nil {
+			if readErr == io.EOF {
+				break
+			}
+			return 0, nil, readErr
+		}
+	}
+
+	if !haveAggregate {
+		return 0, nil, fmt.Errorf("no aggregate cpu line")
+	}
+	sort.Slice(cores, func(i, j int) bool { return cores[i].ID < cores[j].ID })
+	return total, cores, nil
+}
+
+// isCoreCPULine matches cpu0, cpu1, ... but not the aggregate "cpu " line or an
+// unrelated field such as cpu_usage.
+func isCoreCPULine(line string) bool {
+	return strings.HasPrefix(line, "cpu") && len(line) > 3 && line[3] >= '0' && line[3] <= '9'
+}
+
+// CoreCPUUsage compares two samples and returns each core's 0..100 busy share.
+// It returns nil when either sample has no core rows, the online core counts
+// differ, the IDs at an index do not match or a counter went backwards. A
+// topology change therefore drops the strip for one sample instead of painting
+// a newly onlined core as a bogus 100 % spike against zero.
+func CoreCPUUsage(prev, curr ProcCPUSample) []int {
+	if len(prev.Cores) == 0 || len(prev.Cores) != len(curr.Cores) {
+		return nil
+	}
+	usage := make([]int, len(prev.Cores))
+	for i := range prev.Cores {
+		before, after := prev.Cores[i], curr.Cores[i]
+		if before.ID != after.ID || after.Total < before.Total || after.Active < before.Active {
+			return nil
+		}
+		deltaTotal := after.Total - before.Total
+		deltaActive := after.Active - before.Active
+		if deltaActive > deltaTotal {
+			deltaActive = deltaTotal
+		}
+		usage[i] = cpuSharePercent(deltaActive, deltaTotal)
+	}
+	return usage
 }
 
 // parseProcStatLine parses one /proc/<pid>/stat line. The process name may

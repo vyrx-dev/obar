@@ -42,10 +42,11 @@ const (
 	AIUsageCriticalUsage = 92
 
 	MenuWidth int32 = 220
-	// The CPU card is a compact read-only readout: one usage meter, one load
-	// and temperature line, and at most three process rows.
+	// The CPU card is a compact read-only readout: one usage meter, an
+	// optional per-core strip, one load and temperature line, and at most five
+	// process rows.
 	CPUMenuWidth     int32 = 280
-	CPUMenuMaxHeight int32 = 360
+	CPUMenuMaxHeight int32 = 400
 	// The battery popover pairs a compact status/level box with power-profile
 	// and charge-limit segmented controls. 252 px keeps the three percentages
 	// balanced and matches the other compact cards.
@@ -55,9 +56,9 @@ const (
 	DiskMenuWidth     int32 = 280
 	DiskMenuMaxHeight int32 = 420
 	// The memory card is a compact read-only snapshot: a bounded capacity
-	// meter, one conditional swap line and the three largest processes.
+	// meter, one conditional swap meter and the five largest processes.
 	MemoryMenuWidth     int32 = 280
-	MemoryMenuMaxHeight int32 = 360
+	MemoryMenuMaxHeight int32 = 420
 	MenuRowHeight       int32 = 28
 	// Every surface is a crisp architectural rectangle by default: the card, its
 	// inner frosted-glass panels, the notification center's history cards, the
@@ -259,6 +260,10 @@ const (
 	MenuMeterRowHeight        int32 = 56
 	MenuMeterCompactRowHeight int32 = 34
 	MeterTrackHeight          int32 = 6
+	// The CPU card's per-core strip is one 16 px column per core with a 1 px
+	// gap, so a single pegged thread reads as a tall bar at a glance.
+	MenuCoreBarHeight int32 = 16
+	MenuCoreBarGap    int32 = 1
 	// A dbusmenu separator is a thin divider row, not a full menu row.
 	MenuSeparatorHeight int32 = 9
 	// A TUI pane is inset 8 px from the card edge and padded 6 px vertically.
@@ -544,9 +549,13 @@ var (
 	// dead opaque slabs: the compositor's wallpaper blur stays visible through
 	// them in 0.85 translucent mode, and they still lift a step to #1e1e1e
 	// over the opaque card surface. The 1 px hairline frames them.
-	MenuPanelBackground     = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0b}
-	MenuDivider             = color.RGBA{R: 0x2a, G: 0x2a, B: 0x2a, A: 0xff}
-	MenuSelectedBackground  = color.RGBA{R: 0x2b, G: 0x2b, B: 0x2b, A: 0xff}
+	MenuPanelBackground    = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0b}
+	MenuDivider            = color.RGBA{R: 0x2a, G: 0x2a, B: 0x2a, A: 0xff}
+	MenuSelectedBackground = color.RGBA{R: 0x2b, G: 0x2b, B: 0x2b, A: 0xff}
+	// MenuMeterTrack is the recessed track behind a read-only meter. It stays
+	// the same dark graphite as a selected row so the fill, not the trough,
+	// carries the metric.
+	MenuMeterTrack          = MenuSelectedBackground
 	MenuForeground          = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
 	MenuSecondaryForeground = color.RGBA{R: 0x94, G: 0x94, B: 0x94, A: 0xff}
 	// MenuReadForeground is a read feed title: quieter than unread but still
@@ -566,6 +575,20 @@ var (
 	// while the reset line stays quiet.
 	MenuMeterWarningText = WarningForeground
 	MenuMeterWarningFill = WarningForeground
+	// DiskSegmentColors are the four calm, desaturated folder tones on the
+	// disk card's segmented storage meter. They stay muted enough to sit on
+	// obsidian without reading as an alarm palette; the sage first tone matches
+	// ActiveGreen so the card still belongs to the shared theme.
+	DiskSegmentColors = [4]color.RGBA{
+		{R: 0x7d, G: 0xa6, B: 0x80, A: 0xff},
+		{R: 0x6f, G: 0x97, B: 0xb8, A: 0xff},
+		{R: 0xc4, G: 0xa2, B: 0x65, A: 0xff},
+		{R: 0x9e, G: 0x82, B: 0xb0, A: 0xff},
+	}
+	// DiskOtherFill is the neutral cool-gray segment for used space that the
+	// scanned home folders do not account for. It stays distinct from both the
+	// coloured folder segments and the dark free-space track.
+	DiskOtherFill = color.RGBA{R: 0x8a, G: 0x8f, B: 0x98, A: 0xff}
 	// MenuBoxFill is the AI account box's inner surface, the same translucent
 	// frosted-glass wash as the volume card's boxes; the default menu box stays
 	// transparent. MenuBoxHoverFill is its slightly brighter hovered wash, used

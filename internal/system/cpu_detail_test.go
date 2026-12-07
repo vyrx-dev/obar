@@ -293,3 +293,175 @@ func TestTopCPUProcessesDoesNotOverflowWideCounters(t *testing.T) {
 		t.Fatalf("saturated aggregate = %+v, want 100%%", got)
 	}
 }
+
+// TestReadCPUTempFollowsHwmonSymlinks covers real /sys/class/hwmon, where every
+// hwmon entry is a symlink to the device directory. A DirEntry for a symlink
+// reports IsDir() == false even though the target is a directory, so the
+// discovery path must read through the link instead of filtering on IsDir.
+func TestReadCPUTempFollowsHwmonSymlinks(t *testing.T) {
+	resetCPUTempCache(t)
+	root := t.TempDir()
+	source := t.TempDir()
+	writeHwmon(t, source, "hwmon0", "coretemp", 58000)
+	if err := os.Symlink(filepath.Join(source, "hwmon0"), filepath.Join(root, "hwmon0")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	celsius, ok := readCPUTemp(root)
+	if !ok || celsius != 58 {
+		t.Fatalf("readCPUTemp() through a symlink = %d/%v, want 58/true", celsius, ok)
+	}
+}
+
+// cpuStatLine builds one /proc/stat cpu row. The five meaningful counters are
+// followed by the remaining zeros the parser sums.
+func cpuStatLine(label string, user, nice, system, idle, iowait uint64) string {
+	return fmt.Sprintf("%s %d %d %d %d %d 0 0 0 0", label, user, nice, system, idle, iowait)
+}
+
+func writeProcStat(t *testing.T, root string, lines ...string) {
+	t.Helper()
+	path := filepath.Join(root, "stat")
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSampleProcCPUReadsPerCoreFromTheSameStat(t *testing.T) {
+	root := t.TempDir()
+	writeProcStat(t, root,
+		cpuStatLine("cpu", 400, 0, 0, 400, 0),
+		cpuStatLine("cpu0", 0, 0, 0, 100, 0),
+		cpuStatLine("cpu1", 0, 0, 0, 100, 0),
+		cpuStatLine("cpu2", 0, 0, 0, 100, 0),
+		cpuStatLine("cpu3", 0, 0, 0, 100, 0),
+	)
+	prev, err := sampleProcCPU(root)
+	if err != nil {
+		t.Fatalf("sampleProcCPU: %v", err)
+	}
+	if len(prev.Cores) != 4 {
+		t.Fatalf("cores = %+v, want four", prev.Cores)
+	}
+	if prev.Cores[0] != (CoreCPU{ID: 0, Active: 0, Total: 100}) {
+		t.Fatalf("core 0 = %+v, want idle 100 total", prev.Cores[0])
+	}
+
+	writeProcStat(t, root,
+		cpuStatLine("cpu", 500, 0, 0, 500, 0),
+		cpuStatLine("cpu0", 100, 0, 0, 100, 0),
+		cpuStatLine("cpu1", 0, 0, 0, 200, 0),
+		cpuStatLine("cpu2", 0, 0, 0, 200, 0),
+		cpuStatLine("cpu3", 0, 0, 0, 200, 0),
+	)
+	curr, err := sampleProcCPU(root)
+	if err != nil {
+		t.Fatalf("sampleProcCPU: %v", err)
+	}
+	if curr.Cores[0] != (CoreCPU{ID: 0, Active: 100, Total: 200}) {
+		t.Fatalf("core 0 = %+v, want one pegged interval", curr.Cores[0])
+	}
+
+	got := CoreCPUUsage(prev, curr)
+	want := []int{100, 0, 0, 0}
+	if len(got) != len(want) {
+		t.Fatalf("CoreCPUUsage() = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("core %d usage = %d, want %d (all: %v)", i, got[i], want[i], got)
+		}
+	}
+}
+
+// TestSampleProcCPUPreservesOnlineCoreIDs covers a hotplug-style topology where
+// cpu1 is offline: the sample must keep cpu0 and cpu2 as two rows, never insert
+// a synthetic zero-valued cpu1 or compare cpu2 against cpu1's old counters.
+func TestSampleProcCPUPreservesOnlineCoreIDs(t *testing.T) {
+	root := t.TempDir()
+	writeProcStat(t, root,
+		cpuStatLine("cpu", 200, 0, 0, 200, 0),
+		cpuStatLine("cpu0", 0, 0, 0, 100, 0),
+		cpuStatLine("cpu2", 0, 0, 0, 100, 0),
+	)
+	prev, err := sampleProcCPU(root)
+	if err != nil {
+		t.Fatalf("sampleProcCPU: %v", err)
+	}
+	if len(prev.Cores) != 2 || prev.Cores[0].ID != 0 || prev.Cores[1].ID != 2 {
+		t.Fatalf("online cores = %+v, want IDs 0 and 2 with no gap", prev.Cores)
+	}
+
+	writeProcStat(t, root,
+		cpuStatLine("cpu", 300, 0, 0, 300, 0),
+		cpuStatLine("cpu0", 100, 0, 0, 100, 0),
+		cpuStatLine("cpu2", 0, 0, 0, 200, 0),
+	)
+	curr, err := sampleProcCPU(root)
+	if err != nil {
+		t.Fatalf("sampleProcCPU: %v", err)
+	}
+	got := CoreCPUUsage(prev, curr)
+	want := []int{100, 0}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("CoreCPUUsage() = %v, want %v for cpu0/cpu2", got, want)
+	}
+}
+
+// TestSampleProcCPUStopsBeforeHugeIntrLine makes the tail deliberately larger
+// than bufio.Scanner's 64 KiB token cap: the parser must stop at the end of the
+// cpu block instead of trying to read the intr row.
+func TestSampleProcCPUStopsBeforeHugeIntrLine(t *testing.T) {
+	root := t.TempDir()
+	hugeIntr := "intr " + strings.Repeat("1 ", 40*1024)
+	if len(hugeIntr) <= 70*1024 {
+		t.Fatalf("fixture intr line = %d bytes, want >70 KiB", len(hugeIntr))
+	}
+	writeProcStat(t, root,
+		cpuStatLine("cpu", 200, 0, 0, 200, 0),
+		cpuStatLine("cpu0", 0, 0, 0, 100, 0),
+		cpuStatLine("cpu1", 0, 0, 0, 100, 0),
+		hugeIntr,
+	)
+	sample, err := sampleProcCPU(root)
+	if err != nil {
+		t.Fatalf("sampleProcCPU with a huge intr line: %v", err)
+	}
+	if len(sample.Cores) != 2 {
+		t.Fatalf("cores = %+v, want cpu0 and cpu1 before the intr tail", sample.Cores)
+	}
+}
+
+func TestCoreCPUUsageRejectsInvalidSamples(t *testing.T) {
+	base := []CoreCPU{{Active: 10, Total: 20}, {Active: 5, Total: 10}}
+
+	if got := CoreCPUUsage(ProcCPUSample{}, ProcCPUSample{}); got != nil {
+		t.Errorf("empty sample = %v, want nil", got)
+	}
+	if got := CoreCPUUsage(ProcCPUSample{Cores: base}, ProcCPUSample{Cores: base[:1]}); got != nil {
+		t.Errorf("mismatched core counts = %v, want nil", got)
+	}
+	if got := CoreCPUUsage(
+		ProcCPUSample{Cores: []CoreCPU{{ID: 0, Active: 10, Total: 20}, {ID: 1, Active: 5, Total: 10}}},
+		ProcCPUSample{Cores: []CoreCPU{{ID: 0, Active: 20, Total: 40}, {ID: 2, Active: 10, Total: 20}}},
+	); got != nil {
+		t.Errorf("topology change = %v, want nil", got)
+	}
+	if got := CoreCPUUsage(
+		ProcCPUSample{Cores: base},
+		ProcCPUSample{Cores: []CoreCPU{{Active: 5, Total: 30}, {Active: 5, Total: 20}}},
+	); got != nil {
+		t.Errorf("active counter regression = %v, want nil", got)
+	}
+	if got := CoreCPUUsage(
+		ProcCPUSample{Cores: base},
+		ProcCPUSample{Cores: []CoreCPU{{Active: 15, Total: 19}, {Active: 5, Total: 20}}},
+	); got != nil {
+		t.Errorf("total counter regression = %v, want nil", got)
+	}
+
+	same := ProcCPUSample{Cores: []CoreCPU{{Active: 10, Total: 20}}}
+	if got := CoreCPUUsage(same, same); len(got) != 1 || got[0] != 0 {
+		t.Errorf("unchanged counters = %v, want [0]", got)
+	}
+}
