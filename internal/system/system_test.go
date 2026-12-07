@@ -30,6 +30,24 @@ func TestParseCPUStatMissingLine(t *testing.T) {
 	}
 }
 
+// TestParseCPUStatIgnoresGuestDoubleCount covers Linux's accounting rule:
+// guest is already included in user and guest_nice in nice. Summing the whole
+// line would count the 50 guest ticks again and report 66 % instead of 50 %.
+func TestParseCPUStatIgnoresGuestDoubleCount(t *testing.T) {
+	input := "cpu  50 0 0 50 0 0 0 0 50 0\n"
+	idle, total, err := parseCPUStat(strings.NewReader(input))
+	if err != nil {
+		t.Fatalf("parseCPUStat: %v", err)
+	}
+	if idle != 50 || total != 100 {
+		t.Fatalf("idle/total = %d/%d, want 50/100 (guest must not be summed)", idle, total)
+	}
+	usage, ok := cpuUsage(0, 0, idle, total)
+	if !ok || usage != 50 {
+		t.Fatalf("cpuUsage = %d/%v, want 50/true", usage, ok)
+	}
+}
+
 func TestCPUUsage(t *testing.T) {
 	tests := []struct {
 		name                                     string

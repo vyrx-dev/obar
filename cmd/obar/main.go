@@ -1527,6 +1527,10 @@ func main() {
 	var cpuSampling bool
 	var cpuRefreshInFlight bool
 	var cpuSampleEpoch uint64
+	// cpuWarmupCancel closes when the CPU card goes away, so the one-shot
+	// 200 ms warm-up sleep returns immediately instead of running a second
+	// /proc scan for a closed card.
+	var cpuWarmupCancel chan struct{}
 	type cpuSampleResult struct {
 		epoch       uint64
 		load        [3]float64
@@ -1702,6 +1706,10 @@ func main() {
 	// resetCPUSample invalidates a warmup sample in flight and drops the
 	// baseline, so a closed card leaves no process-table state behind.
 	resetCPUSample := func() {
+		if cpuWarmupCancel != nil {
+			close(cpuWarmupCancel)
+			cpuWarmupCancel = nil
+		}
 		cpuSampleEpoch++
 		cpuSample = system.ProcCPUSample{}
 		cpuSampleValid = false
@@ -2729,6 +2737,11 @@ func main() {
 	startCPUInitialRefresh := func() {
 		cpuRefreshInFlight = true
 		epoch := cpuSampleEpoch
+		if cpuWarmupCancel != nil {
+			close(cpuWarmupCancel)
+		}
+		cancel := make(chan struct{})
+		cpuWarmupCancel = cancel
 		go func() {
 			baseline, firstErr := system.SampleProcCPU()
 			load, loadOK := system.ReadLoadAvg()
@@ -2742,7 +2755,20 @@ func main() {
 				err:    firstErr,
 			}
 			if firstErr == nil {
-				time.Sleep(cpuSampleDelay)
+				timer := time.NewTimer(cpuSampleDelay)
+				select {
+				case <-cancel:
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+				// The card may have closed as the timer fired; skip the
+				// second /proc pass instead of scanning for nobody.
+				select {
+				case <-cancel:
+					return
+				default:
+				}
 				second, secondErr := system.SampleProcCPU()
 				result.err = secondErr
 				if secondErr == nil {
@@ -2751,6 +2777,11 @@ func main() {
 					result.lastSample = second
 					result.sampleValid = true
 				}
+			}
+			select {
+			case <-cancel:
+				return
+			default:
 			}
 			cpuSamples <- result
 		}()

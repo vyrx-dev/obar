@@ -4450,7 +4450,6 @@ func (m *Menu) drawCoreBars(canvas *render.Canvas, item Item, top, rowHeight, co
 		if width < scale {
 			width = scale
 		}
-		canvas.FillRect(x0, barTop, width, barHeight, trackColour)
 
 		level := raw
 		if level < 0 {
@@ -4459,23 +4458,33 @@ func (m *Menu) drawCoreBars(canvas *render.Canvas, item Item, top, rowHeight, co
 		if level > 100 {
 			level = 100
 		}
-		if level == 0 {
-			continue
+		fillHeight := int32(0)
+		if level > 0 {
+			fillHeight = int32(math.Round(float64(barHeight) * float64(level) / 100))
+			if fillHeight < scale {
+				fillHeight = scale
+			}
+			if fillHeight > barHeight {
+				fillHeight = barHeight
+			}
 		}
-		fillHeight := int32(math.Round(float64(barHeight) * float64(level) / 100))
-		if fillHeight < scale {
-			fillHeight = scale
+		fillTop := barTop + barHeight - fillHeight
+
+		// Track and fill are disjoint rectangles so a partially faded card
+		// composites each pixel exactly once instead of stacking the fill over
+		// the track and darkening the whole bar.
+		if fillTop > barTop {
+			canvas.FillRect(x0, barTop, width, fillTop-barTop, trackColour)
 		}
-		if fillHeight > barHeight {
-			fillHeight = barHeight
+		if fillHeight > 0 {
+			fillColour := theme.MenuForeground
+			if level >= 92 {
+				fillColour = theme.MenuMeterCriticalFill
+			} else if level >= 75 {
+				fillColour = theme.MenuMeterWarningFill
+			}
+			canvas.FillRect(x0, fillTop, width, fillHeight, withContent(fillColour))
 		}
-		fillColour := theme.MenuForeground
-		if level >= 92 {
-			fillColour = theme.MenuMeterCriticalFill
-		} else if level >= 75 {
-			fillColour = theme.MenuMeterWarningFill
-		}
-		canvas.FillRect(x0, barTop+barHeight-fillHeight, width, fillHeight, withContent(fillColour))
 	}
 }
 

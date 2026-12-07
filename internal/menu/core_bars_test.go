@@ -87,3 +87,30 @@ func TestCoreBarsBucketHighCoreCount(t *testing.T) {
 		t.Fatalf("last bucket = %#x, want the pegged critical fill %#x", got, theme.MenuMeterCriticalFill.R)
 	}
 }
+
+// TestCoreBarsCompositeOnceWhileFading guards the disjoint track/fill split: a
+// half-faded card must blend the fill over the card background exactly once,
+// not over the track rectangle as well.
+func TestCoreBarsCompositeOnceWhileFading(t *testing.T) {
+	previousOpacity := theme.SurfaceOpacity.Load()
+	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
+	t.Cleanup(func() { theme.SurfaceOpacity.Store(previousOpacity) })
+
+	m := meterTestMenu(t, []Item{{
+		ID:       "cores",
+		Static:   true,
+		Height:   24,
+		CoreBars: []int{100},
+	}}, 460)
+	m.content.Store(500)
+	canvas := drawSlideTest(m, 460, m.height)
+
+	const alpha = uint32(128)
+	fill := theme.MenuMeterCriticalFill
+	want := byte((uint32(fill.R)*alpha +
+		uint32(theme.MenuBackground.R)*(255-alpha)) / 255)
+	// A half-faded row rises 3 px, so the 100 % bar starts at y 8.
+	if got := redAt(canvas, coreBarTestX(0, 1), 8); got != want {
+		t.Fatalf("half-faded core fill = %#x, want a single composite %#x", got, want)
+	}
+}

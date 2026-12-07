@@ -41,10 +41,13 @@ type ProcCPU struct {
 	Percent int
 }
 
-// CoreCPU is one core's cumulative counters from /proc/stat. Active is the
-// busy tick count (total minus idle and iowait), so a later sample yields the
-// core's usage without keeping the idle fields.
+// CoreCPU is one online core's cumulative counters from /proc/stat. ID is the
+// kernel's cpuN suffix, so a topology with an offline core keeps its real IDs
+// instead of shifting every later core into a synthetic gap. Active is the busy
+// tick count (total minus idle and iowait), so a later sample yields the core's
+// usage without keeping the idle fields.
 type CoreCPU struct {
+	ID     int
 	Active uint64
 	Total  uint64
 }
@@ -236,45 +239,57 @@ func sampleProcCPU(root string) (ProcCPUSample, error) {
 	return sample, nil
 }
 
-// parseCPUStatSample reads the aggregate and every per-core cpu line in one
-// pass over the same reader. The core rows are keyed by their cpuN index, so a
-// synthetic or reordered file still lands each counter in the right slot.
+// parseCPUStatSample reads the aggregate and every online per-core cpu line in
+// one pass over the same reader. It stops as soon as the cpu block ends, so a
+// huge intr line never has to be read. Cores keep their kernel IDs (cpu0, cpu2
+// after a hotplug) and are sorted by ID; offline cores produce no gap row.
 func parseCPUStatSample(r io.Reader) (total uint64, cores []CoreCPU, err error) {
-	scanner := bufio.NewScanner(r)
+	reader := bufio.NewReader(r)
 	haveAggregate := false
-	for scanner.Scan() {
-		line := scanner.Text()
+	for {
+		// /proc/stat puts the aggregate line and every cpuN line first, then
+		// intr/ctxt/btime. Peek at the next line's prefix and leave the rest
+		// of the file unread instead of buffering an arbitrarily long tail.
+		if haveAggregate {
+			prefix, _ := reader.Peek(3)
+			if len(prefix) < 3 || string(prefix) != "cpu" {
+				break
+			}
+		}
+		line, readErr := reader.ReadString('\n')
+		line = strings.TrimRight(line, "\r\n")
 		switch {
 		case strings.HasPrefix(line, "cpu "):
-			_, lineTotal, err := parseCPUCounterLine(strings.Fields(line)[1:])
-			if err != nil {
-				return 0, nil, err
+			_, lineTotal, parseErr := parseCPUCounterLine(strings.Fields(line)[1:])
+			if parseErr != nil {
+				return 0, nil, parseErr
 			}
 			total = lineTotal
 			haveAggregate = true
 		case isCoreCPULine(line):
 			fields := strings.Fields(line)
-			index, err := strconv.Atoi(strings.TrimPrefix(fields[0], "cpu"))
-			if err != nil {
-				continue
+			id, idErr := strconv.Atoi(strings.TrimPrefix(fields[0], "cpu"))
+			if idErr != nil {
+				break
 			}
-			idle, coreTotal, err := parseCPUCounterLine(fields[1:])
-			if err != nil || idle > coreTotal {
-				continue
+			idle, coreTotal, parseErr := parseCPUCounterLine(fields[1:])
+			if parseErr != nil || idle > coreTotal {
+				break
 			}
-			core := CoreCPU{Active: coreTotal - idle, Total: coreTotal}
-			for len(cores) <= index {
-				cores = append(cores, CoreCPU{})
+			cores = append(cores, CoreCPU{ID: id, Active: coreTotal - idle, Total: coreTotal})
+		}
+		if readErr != nil {
+			if readErr == io.EOF {
+				break
 			}
-			cores[index] = core
+			return 0, nil, readErr
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return 0, nil, err
-	}
+
 	if !haveAggregate {
 		return 0, nil, fmt.Errorf("no aggregate cpu line")
 	}
+	sort.Slice(cores, func(i, j int) bool { return cores[i].ID < cores[j].ID })
 	return total, cores, nil
 }
 
@@ -285,9 +300,10 @@ func isCoreCPULine(line string) bool {
 }
 
 // CoreCPUUsage compares two samples and returns each core's 0..100 busy share.
-// It returns nil when either sample has no core rows, the core counts differ or
-// a counter went backwards, so a reset or a hotplug can never paint a bogus
-// burst.
+// It returns nil when either sample has no core rows, the online core counts
+// differ, the IDs at an index do not match or a counter went backwards. A
+// topology change therefore drops the strip for one sample instead of painting
+// a newly onlined core as a bogus 100 % spike against zero.
 func CoreCPUUsage(prev, curr ProcCPUSample) []int {
 	if len(prev.Cores) == 0 || len(prev.Cores) != len(curr.Cores) {
 		return nil
@@ -295,7 +311,7 @@ func CoreCPUUsage(prev, curr ProcCPUSample) []int {
 	usage := make([]int, len(prev.Cores))
 	for i := range prev.Cores {
 		before, after := prev.Cores[i], curr.Cores[i]
-		if after.Total < before.Total || after.Active < before.Active {
+		if before.ID != after.ID || after.Total < before.Total || after.Active < before.Active {
 			return nil
 		}
 		deltaTotal := after.Total - before.Total
