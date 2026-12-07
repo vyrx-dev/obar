@@ -162,26 +162,35 @@ func dnfJSONCompleted(row map[string]any) bool {
 }
 
 func dnfJSONInt(row map[string]any, keys ...string) (int, bool) {
+	best := 0
+	found := false
 	for _, key := range keys {
 		value, present := row[key]
 		if !present {
 			continue
 		}
+		parsed, ok := 0, false
 		switch typed := value.(type) {
 		case float64:
-			return int(typed), true
+			parsed, ok = int(typed), true
 		case json.Number:
 			number, err := typed.Int64()
 			if err == nil {
-				return int(number), true
+				parsed, ok = int(number), true
 			}
 		case string:
-			return leadingInt(strings.TrimSpace(typed))
+			parsed, ok = leadingInt(strings.TrimSpace(typed))
 		case []any:
-			return len(typed), len(typed) > 0
+			parsed, ok = len(typed), len(typed) > 0
+		}
+		if ok {
+			found = true
+			if parsed > best {
+				best = parsed
+			}
 		}
 	}
-	return 0, false
+	return best, found
 }
 
 func dnfJSONTime(row map[string]any, keys ...string) (time.Time, bool) {
