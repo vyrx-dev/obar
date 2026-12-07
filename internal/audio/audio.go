@@ -1,5 +1,6 @@
 // Package audio reads the default sink volume from PipeWire through wpctl and
-// follows changes through pactl's subscription stream.
+// follows changes through pactl's subscription stream. A server-level change
+// also reports the default sink or source switch through DeviceChanges.
 package audio
 
 import (
@@ -10,6 +11,7 @@ import (
 	"io"
 	"log"
 	"math"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -54,7 +56,24 @@ type Client struct {
 	streamsOK    bool
 	streamsRead  bool
 
-	updates chan struct{}
+	updates       chan struct{}
+	deviceChanges chan struct{}
+
+	// The last default names the worker read. Only the worker touches them, so
+	// they need no lock; defaultInit marks the first successful device read as
+	// the silent baseline that must never toast.
+	lastSinkName   string
+	lastSourceName string
+	defaultInit    bool
+
+	// changeMu guards the newest unnotified change per default. Coalescing per
+	// kind means a burst always delivers the final selection even when the main
+	// loop has not drained the previous signal yet.
+	changeMu             sync.Mutex
+	pendingSinkChange    DeviceChange
+	pendingSinkPending   bool
+	pendingSourceChange  DeviceChange
+	pendingSourcePending bool
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -75,6 +94,9 @@ type Client struct {
 	pendingDefault       string
 	pendingDefaultKind   DeviceKind
 	pendingList          bool
+	pendingDefaultCheck  bool
+	pendingSinkResolve   bool
+	pendingSourceResolve bool
 	pendingStreamList    bool
 	pendingStreams       map[int]pendingStreamAction
 	pendingRefresh       bool
@@ -99,10 +121,11 @@ type Client struct {
 func New() *Client {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Client{
-		updates: make(chan struct{}, 1),
-		wake:    make(chan struct{}, 1),
-		ctx:     ctx,
-		cancel:  cancel,
+		updates:       make(chan struct{}, 1),
+		deviceChanges: make(chan struct{}, 1),
+		wake:          make(chan struct{}, 1),
+		ctx:           ctx,
+		cancel:        cancel,
 	}
 	go c.worker()
 	go c.watch()
@@ -112,6 +135,29 @@ func New() *Client {
 
 // Updates fires when the cached volume or mute state changed.
 func (c *Client) Updates() <-chan struct{} { return c.updates }
+
+// DeviceChanges signals that TakeDeviceChanges has one or more default sink or
+// source switches to report. The first device read only records the baseline,
+// so starting the bar never posts a toast.
+func (c *Client) DeviceChanges() <-chan struct{} { return c.deviceChanges }
+
+// TakeDeviceChanges returns the newest pending change per kind and clears them.
+// A burst coalesces here, so the main loop always reports the final selected
+// output and input even when it has not drained the earlier signal yet.
+func (c *Client) TakeDeviceChanges() []DeviceChange {
+	c.changeMu.Lock()
+	defer c.changeMu.Unlock()
+	changes := make([]DeviceChange, 0, 2)
+	if c.pendingSinkPending {
+		changes = append(changes, c.pendingSinkChange)
+		c.pendingSinkPending = false
+	}
+	if c.pendingSourcePending {
+		changes = append(changes, c.pendingSourceChange)
+		c.pendingSourcePending = false
+	}
+	return changes
+}
 
 // Snapshot returns the default sink's volume percentage, muted flag and whether
 // a reading is available.
@@ -385,6 +431,37 @@ func (c *Client) requestRefresh() {
 	c.signalWorker()
 }
 
+// requestDefaultCheck asks the worker for one device read that also compares
+// the default sink and source against the remembered baseline. The server
+// change event is the only thing that switches a default outside the bar, and
+// it fires for a default change, never for a volume adjustment.
+func (c *Client) requestDefaultCheck() {
+	c.pendingMu.Lock()
+	c.pendingDefaultCheck = true
+	c.pendingMu.Unlock()
+	c.signalWorker()
+}
+
+// unresolvedDefault reports whether a default switch is still waiting for its
+// node to appear in pactl's list after a takeover such as a Bluetooth connect.
+func (c *Client) unresolvedDefault() bool {
+	c.pendingMu.Lock()
+	defer c.pendingMu.Unlock()
+	return c.pendingSinkResolve || c.pendingSourceResolve
+}
+
+// setDefaultResolve marks one default kind as waiting for its node, or clears
+// the wait once compareDefaults has seen it.
+func (c *Client) setDefaultResolve(kind DeviceKind, pending bool) {
+	c.pendingMu.Lock()
+	if kind == SourceDevice {
+		c.pendingSourceResolve = pending
+	} else {
+		c.pendingSinkResolve = pending
+	}
+	c.pendingMu.Unlock()
+}
+
 func (c *Client) signalWorker() {
 	select {
 	case c.wake <- struct{}{}:
@@ -410,6 +487,7 @@ func (c *Client) worker() {
 			sourceVolume, sourceSet := c.pendingSourceVolume, c.pendingSourceSet
 			defaultName, defaultKind := c.pendingDefault, c.pendingDefaultKind
 			list := c.pendingList
+			defaultCheck := c.pendingDefaultCheck
 			streamList := c.pendingStreamList
 			streamActions := c.pendingStreams
 			refresh := c.pendingRefresh
@@ -417,7 +495,7 @@ func (c *Client) worker() {
 			c.pendingSteps, c.pendingToggles, c.pendingSet = 0, 0, false
 			c.pendingSourceSteps, c.pendingSourceToggles, c.pendingSourceSet = 0, 0, false
 			c.pendingDefault, c.pendingDefaultKind = "", SinkDevice
-			c.pendingList, c.pendingStreamList, c.pendingStreams = false, false, nil
+			c.pendingList, c.pendingDefaultCheck, c.pendingStreamList, c.pendingStreams = false, false, false, nil
 			c.pendingRefresh = false
 			c.pendingMu.Unlock()
 
@@ -427,6 +505,11 @@ func (c *Client) worker() {
 				c.run("set default", "pactl", defaultCommand(defaultKind), defaultName)
 				busy = true
 				// The list carries the current marker, so read it again.
+				list = true
+			}
+			if defaultCheck {
+				// A server change or a fresh subscription: read the devices so
+				// the default comparison runs even while the card is closed.
 				list = true
 			}
 			if list {
@@ -481,7 +564,7 @@ func (c *Client) worker() {
 			c.pendingMu.Lock()
 			more := c.pendingSteps != 0 || c.pendingToggles != 0 || c.pendingSet ||
 				c.pendingSourceSteps != 0 || c.pendingSourceToggles != 0 || c.pendingSourceSet ||
-				c.pendingDefault != "" || c.pendingList || c.pendingStreamList ||
+				c.pendingDefault != "" || c.pendingList || c.pendingDefaultCheck || c.pendingStreamList ||
 				len(c.pendingStreams) != 0 || c.pendingRefresh
 			c.pendingMu.Unlock()
 			if !more {
@@ -574,10 +657,34 @@ func (c *Client) signal() {
 	}
 }
 
+// audioCommand builds every pactl and wpctl child with a forced C locale.
+// pactl localizes its subscribe events and wpctl its "Volume:" line, while
+// every parser here matches the English strings.
+func audioCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = audioCommandEnv()
+	return cmd
+}
+
+// audioCommandEnv returns the process environment with exactly one LC_ALL=C.
+// Any inherited LC_ALL is dropped first because a duplicate name could win over
+// the appended value.
+func audioCommandEnv() []string {
+	env := os.Environ()
+	filtered := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		if key, _, _ := strings.Cut(entry, "="); key == "LC_ALL" {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	return append(filtered, "LC_ALL=C")
+}
+
 func (c *Client) query(target string) (int, bool, error) {
 	ctx, cancel := context.WithTimeout(c.ctx, commandTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "wpctl", "get-volume", target).Output()
+	out, err := audioCommand(ctx, "wpctl", "get-volume", target).Output()
 	if err != nil {
 		return 0, false, fmt.Errorf("wpctl get-volume: %w", err)
 	}
@@ -587,7 +694,7 @@ func (c *Client) query(target string) (int, bool, error) {
 func (c *Client) run(action, name string, args ...string) {
 	ctx, cancel := context.WithTimeout(c.ctx, commandTimeout)
 	defer cancel()
-	if err := exec.CommandContext(ctx, name, args...).Run(); err != nil && !c.closed() {
+	if err := audioCommand(ctx, name, args...).Run(); err != nil && !c.closed() {
 		c.logAction(action, err)
 	}
 }
@@ -619,6 +726,19 @@ func isLevelChange(line string) bool {
 		strings.HasPrefix(target, "sink #") ||
 		strings.HasPrefix(target, "source #") ||
 		target == "sink" || target == "source"
+}
+
+// isServerChange reports whether pactl announced a server-level change. The
+// server event is what a default sink or source switch produces; a plain
+// volume adjustment only reports the sink, source or stream node and must not
+// trigger a device read.
+func isServerChange(line string) bool {
+	const prefix = "Event 'change' on server"
+	if !strings.HasPrefix(line, prefix) {
+		return false
+	}
+	rest := strings.TrimPrefix(line, prefix)
+	return rest == "" || strings.HasPrefix(rest, " #")
 }
 
 // isSourceLevelChange reports a change to a source node. The bar label only
@@ -666,6 +786,34 @@ func isDeviceChange(line string) bool {
 	return false
 }
 
+// isDefaultResolveEvent reports whether a pactl line could mean the node behind
+// an unresolved default has just settled. Structural node events qualify, and
+// so does a plain change on a node, because a takeover can appear as either.
+func isDefaultResolveEvent(line string) bool {
+	const prefix = "Event '"
+	if !strings.HasPrefix(line, prefix) {
+		return false
+	}
+	rest := strings.TrimPrefix(line, prefix)
+	quote := strings.Index(rest, "' on ")
+	if quote < 0 {
+		return false
+	}
+	kind, target := rest[:quote], rest[quote+len("' on "):]
+	switch kind {
+	case "new", "remove":
+		return isNodeTarget(target)
+	case "change":
+		return isNodeTarget(target) || strings.HasPrefix(target, "card")
+	}
+	return false
+}
+
+func isNodeTarget(target string) bool {
+	return target == "sink" || strings.HasPrefix(target, "sink #") ||
+		target == "source" || strings.HasPrefix(target, "source #")
+}
+
 // watch keeps pactl subscribe alive, backing off from 1 s to 30 s when it
 // exits. Each attempt that starts successfully refreshes the cached state, so
 // a query that ran before PipeWire was ready cannot leave the bar on `vol --`.
@@ -703,7 +851,7 @@ func (c *Client) watch() {
 // changes. Everything else its stream reports (clients, sink inputs, sources)
 // is read and discarded.
 func (c *Client) subscribe() error {
-	cmd := exec.CommandContext(c.ctx, "pactl", "subscribe")
+	cmd := audioCommand(c.ctx, "pactl", "subscribe")
 	cmd.Stderr = io.Discard
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -724,23 +872,14 @@ func (c *Client) subscribe() error {
 	}()
 
 	// The stream is live now, so the sink can be read even if the startup
-	// query ran before PipeWire was ready.
+	// query ran before PipeWire was ready. This is also the silent baseline
+	// device read: the first successful list never posts a toast.
 	c.requestRefresh()
+	c.requestDefaultCheck()
 
 	scanner := bufio.NewScanner(stdout)
 	for scanner.Scan() {
-		line := scanner.Text()
-		if shouldRefreshLevel(line, c.watchingDevices()) {
-			c.requestRefresh()
-		}
-		if c.watchingDevices() {
-			if isStreamChange(line) {
-				c.RequestStreams()
-			}
-			if isDeviceChange(line) {
-				c.RequestDevices()
-			}
-		}
+		c.handleSubscriptionLine(scanner.Text())
 	}
 	if err := cmd.Wait(); err != nil {
 		if c.closed() {
@@ -755,6 +894,29 @@ func (c *Client) subscribe() error {
 		return fmt.Errorf("pactl subscribe: %w", err)
 	}
 	return errors.New("pactl subscribe: stream ended")
+}
+
+// handleSubscriptionLine routes one pactl subscribe line to the queued work.
+// A server change always asks for a device check, so an external default switch
+// notifies even while the card is closed. While a default is unresolved, a node
+// or card event retries the check so a slow takeover is picked up as soon as
+// its node appears. Volume and stream events only refresh the level or the open
+// card's lists and never read the device list.
+func (c *Client) handleSubscriptionLine(line string) {
+	if isServerChange(line) || (c.unresolvedDefault() && isDefaultResolveEvent(line)) {
+		c.requestDefaultCheck()
+	}
+	if shouldRefreshLevel(line, c.watchingDevices()) {
+		c.requestRefresh()
+	}
+	if c.watchingDevices() {
+		if isStreamChange(line) {
+			c.RequestStreams()
+		}
+		if isDeviceChange(line) {
+			c.RequestDevices()
+		}
+	}
 }
 
 func (c *Client) logSubscribe(err error) {

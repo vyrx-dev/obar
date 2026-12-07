@@ -24,9 +24,9 @@ func Format(artists []string, title string) (string, bool) {
 	}
 }
 
-// FormatTitle renders the compact media label: the track title alone, capped to
-// the owner's 55 runes. A track without a title has no compact form, so the bar
-// keeps the full label instead.
+// FormatTitle renders the title-only media label: the track title alone, capped
+// to the owner's 55 runes. A track without a title has no title form, so the bar
+// keeps the full `artist • title` label instead.
 func FormatTitle(title string) (string, bool) {
 	title = strings.TrimSpace(title)
 	if title == "" {

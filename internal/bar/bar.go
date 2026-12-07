@@ -221,8 +221,9 @@ type Bar struct {
 	// immutable set, so all outputs draw the same labels.
 	textModules atomic.Pointer[map[string]bool]
 
-	// mediaCompact is the session-only compact media label: the music note and
-	// the title alone. Every bar is given the same value.
+	// mediaCompact is the session-only compact media label: the headphones glyph
+	// alone instead of the glyph and the song title. Every bar is given the same
+	// value.
 	mediaCompact atomic.Bool
 
 	// Drag previews are created on the first drag and reused. They are 28 px
@@ -1042,16 +1043,31 @@ func (d *moduleDraw) measure(id ModuleID) int32 {
 }
 
 // mediaLabel returns the ellipsised media text and width that fit between the
-// left and right sections, or an empty label when no player is shown.
-func (d *moduleDraw) mediaLabel(leftBound, rightBound int32) (string, int32) {
+// left and right sections, or an empty label when no player is shown. reserved
+// is the measured width of the other centre siblings plus their gaps: the group
+// is centred on the bar, so each side loses half of it and media never pushes
+// the siblings into the left or right sections.
+func (d *moduleDraw) mediaLabel(leftBound, rightBound, reserved int32) (string, int32) {
 	if !d.state.mediaVisible || d.bar.faces == nil {
 		return "", 0
 	}
+	if reserved > 0 {
+		// Round up so the limiting side always loses at least half of the
+		// reservation; the other side may lose one extra pixel, which only makes
+		// the media label slightly shorter.
+		pad := (reserved + 1) / 2
+		leftBound += pad
+		rightBound -= pad
+		if leftBound >= rightBound {
+			return "", 0
+		}
+	}
 	label := modules.MediaLabel(d.bar.faces, d.canvas.W, leftBound, rightBound, d.scale, d.state.mediaText, d.state.mediaTitle, d.state.mediaCompact)
-	if label == "" {
+	width := modules.MediaTextWidth(d.bar.faces, d.scale, label)
+	if width <= 0 {
 		return "", 0
 	}
-	return label, modules.MediaTextWidth(d.bar.faces, d.scale, label, d.state.mediaCompact)
+	return label, width
 }
 
 func (d *moduleDraw) storeBox(id ModuleID, left, right int32) {
@@ -1073,13 +1089,13 @@ func (b *Bar) drawRightSection(d *moduleDraw, section []ModuleID) int32 {
 		var left, right int32
 		switch id {
 		case ModuleMedia:
-			label, width := d.mediaLabel(0, nextLeft)
+			label, width := d.mediaLabel(0, nextLeft, 0)
 			if width <= 0 {
 				continue
 			}
 			right = nextLeft - theme.ModuleTextGap*d.scale
 			left = right - width
-			modules.DrawMediaText(d.canvas, b.faces, d.scale, left, label, d.state.mediaPaused, d.state.mediaCompact)
+			modules.DrawMediaText(d.canvas, b.faces, d.scale, left, label, d.state.mediaPaused)
 		case ModuleClock:
 			if drawn {
 				rightLimit := nextLeft - (theme.ModuleTextGap-theme.ClockRightInset)*d.scale
@@ -1166,12 +1182,12 @@ func (b *Bar) drawLeftSection(d *moduleDraw, section []ModuleID, rightBound int3
 				d.storeBox(id, left, right)
 			}
 		case ModuleMedia:
-			label, width := d.mediaLabel(0, rightBound)
+			label, width := d.mediaLabel(0, rightBound, 0)
 			if width <= 0 {
 				continue
 			}
 			right = cursor + width
-			modules.DrawMediaText(d.canvas, b.faces, d.scale, cursor, label, d.state.mediaPaused, d.state.mediaCompact)
+			modules.DrawMediaText(d.canvas, b.faces, d.scale, cursor, label, d.state.mediaPaused)
 			left = cursor
 			b.box(ModuleMedia).Store(packBox(left-6*d.scale, right+8*d.scale))
 		case ModuleTray:
@@ -1220,12 +1236,30 @@ func (b *Bar) drawCenterSection(d *moduleDraw, section []ModuleID, leftBound, ri
 		width int32
 		label string
 	}
+	// Measure the other centre modules first: the media title has to leave
+	// their widths and the group's gaps free, or a centred group would spill
+	// into the left or right section.
+	reserved := int32(0)
+	centreModules := 0
+	for _, id := range section {
+		if id == ModuleMedia {
+			centreModules++
+			continue
+		}
+		if width := d.measure(id); width > 0 {
+			reserved += width
+			centreModules++
+		}
+	}
+	if centreModules > 1 {
+		reserved += gap * int32(centreModules-1)
+	}
 	items := make([]item, 0, len(section))
 	total := int32(0)
 	for _, id := range section {
 		switch id {
 		case ModuleMedia:
-			label, width := d.mediaLabel(leftBound, rightBound)
+			label, width := d.mediaLabel(leftBound, rightBound, reserved)
 			if width <= 0 {
 				continue
 			}
@@ -1253,7 +1287,7 @@ func (b *Bar) drawCenterSection(d *moduleDraw, section []ModuleID, leftBound, ri
 			b.storeWorkspaceRow(x, d.state.workspaces, d.scale)
 			d.storeBox(entry.id, x, right)
 		case ModuleMedia:
-			modules.DrawMediaText(d.canvas, b.faces, d.scale, x, entry.label, d.state.mediaPaused, d.state.mediaCompact)
+			modules.DrawMediaText(d.canvas, b.faces, d.scale, x, entry.label, d.state.mediaPaused)
 			b.box(ModuleMedia).Store(packBox(x-6*d.scale, x+entry.width+8*d.scale))
 		case ModuleTray:
 			_, _ = b.drawTrayAt(d, x+entry.width, true)
