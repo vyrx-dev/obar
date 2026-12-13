@@ -487,6 +487,21 @@ func TestDetailParsesSystemAndInputs(t *testing.T) {
 	if detail.Generation != 3 || detail.GenerationCount != 3 {
 		t.Fatalf("generations = %d/%d, want 3/3", detail.Generation, detail.GenerationCount)
 	}
+	if len(detail.Generations) != 3 {
+		t.Fatalf("generation list = %+v, want three entries", detail.Generations)
+	}
+	for index, want := range []int{3, 2, 1} {
+		generation := detail.Generations[index]
+		if generation.Number != want {
+			t.Fatalf("generation %d = #%d, want #%d (newest first)", index, generation.Number, want)
+		}
+		if generation.Current != (want == 3) {
+			t.Fatalf("generation #%d current = %v", want, generation.Current)
+		}
+		if generation.Date.IsZero() {
+			t.Fatalf("generation #%d has no symlink date", want)
+		}
+	}
 	if detail.LastRebuild.IsZero() {
 		t.Fatal("LastRebuild = zero, want the system symlink mtime")
 	}
@@ -689,7 +704,56 @@ func TestDetailWithoutProfilesDirStaysIsolated(t *testing.T) {
 	defer c.Close()
 
 	detail := c.Detail(time.Now())
-	if detail.Generation != 0 || detail.GenerationCount != 0 || !detail.LastRebuild.IsZero() {
-		t.Fatalf("generation = %d/%d %v, want an isolated zero", detail.Generation, detail.GenerationCount, detail.LastRebuild)
+	if detail.Generation != 0 || detail.GenerationCount != 0 || len(detail.Generations) != 0 || !detail.LastRebuild.IsZero() {
+		t.Fatalf("generation = %d/%d %+v %v, want an isolated zero",
+			detail.Generation, detail.GenerationCount, detail.Generations, detail.LastRebuild)
+	}
+}
+
+// TestReadGenerationListsSymlinkTimesNewestFirst checks the card's generation
+// list: numeric descending order, the current marker from the "system" symlink,
+// and each entry's own symlink mtime instead of a followed /nix/store target.
+func TestReadGenerationListsSymlinkTimesNewestFirst(t *testing.T) {
+	profiles := t.TempDir()
+	before := time.Now().Add(-time.Second)
+	for _, number := range []int{2, 10, 3} {
+		if err := os.Symlink(fmt.Sprintf("/nix/store/system-%d", number),
+			filepath.Join(profiles, fmt.Sprintf("system-%d-link", number))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("system-10-link", filepath.Join(profiles, "system")); err != nil {
+		t.Fatal(err)
+	}
+	// Decoys that a profile directory also holds.
+	if err := os.Symlink("/nix/store/system-x", filepath.Join(profiles, "system-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/nix/store/home", filepath.Join(profiles, "home-manager-link")); err != nil {
+		t.Fatal(err)
+	}
+	after := time.Now().Add(time.Second)
+
+	generation, count, rebuilt, generations := readGeneration(profiles)
+	if generation != 10 || count != 3 {
+		t.Fatalf("active/count = %d/%d, want 10/3", generation, count)
+	}
+	if rebuilt.IsZero() {
+		t.Fatal("rebuilt = zero, want the system symlink mtime")
+	}
+	if len(generations) != 3 {
+		t.Fatalf("generations = %+v, want three entries", generations)
+	}
+	for index, want := range []int{10, 3, 2} {
+		entry := generations[index]
+		if entry.Number != want {
+			t.Fatalf("generation %d = #%d, want #%d", index, entry.Number, want)
+		}
+		if entry.Current != (want == 10) {
+			t.Fatalf("generation #%d current = %v", want, entry.Current)
+		}
+		if entry.Date.Before(before) || entry.Date.After(after) {
+			t.Fatalf("generation #%d date = %v, want the symlink creation time", want, entry.Date)
+		}
 	}
 }

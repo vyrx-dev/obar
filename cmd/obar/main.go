@@ -3201,10 +3201,10 @@ func main() {
 	githubView := func() githubCardView {
 		view := gh.view(time.Now(), ghEnabledFlag, ghAvailable, ghAuthenticated)
 		view.tab = githubTab
-		if githubTab == githubTabActivity {
-			view.spinning = githubProfileInFlight
-		} else {
+		if githubTab == githubTabNotifications {
 			view.spinning = githubInFlight
+		} else {
+			view.spinning = githubProfileInFlight
 		}
 		view.markingRead = githubMarkReadInFlight
 		view.rateLimitedUntil = githubRateLimitedUntil
@@ -3338,24 +3338,31 @@ func main() {
 				githubMenu.ResetScroll()
 			}
 			refreshGitHubMenu()
-			if tab == githubTabActivity {
-				requestGitHubProfile(false)
-			} else {
+			if tab == githubTabNotifications {
 				requestGitHubNotifications(true, false)
+			} else {
+				requestGitHubProfile(false)
 			}
 			return
 		}
 		switch item.ID {
 		case githubRefreshID:
-			if githubTab == githubTabActivity {
-				requestGitHubProfile(true)
-			} else {
+			if githubTab == githubTabNotifications {
 				requestGitHubNotifications(false, true)
+			} else {
+				requestGitHubProfile(true)
 			}
 		case githubMarkReadID:
 			startGitHubMarkRead()
-		case githubClearActivityID:
-			if applyGitHubActivityCleared(&gh, time.Now()) {
+		case githubClearWorkID:
+			if applyGitHubActivityCleared(&gh, githubScopeWork, time.Now()) {
+				if githubMenu != nil {
+					githubMenu.ResetScroll()
+				}
+				refreshGitHubMenu()
+			}
+		case githubClearSocialID:
+			if applyGitHubActivityCleared(&gh, githubScopeSocial, time.Now()) {
 				if githubMenu != nil {
 					githubMenu.ResetScroll()
 				}
