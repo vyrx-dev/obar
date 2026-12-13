@@ -356,7 +356,7 @@
                 <div class="mc-lanes">
                   <div class="mc-lane"><b>left</b><span>☰ workspaces</span></div>
                   <div class="mc-lane"><b>center</b><span>☰ media</span></div>
-                  <div class="mc-lane"><b>right</b><span>☰ tray</span><span>☰ nix</span><span>☰ cpu</span><span>☰ wifi</span><span>☰ clock</span></div>
+                  <div class="mc-lane"><b>right</b><span>☰ tray</span><span>☰ last update</span><span>☰ cpu</span><span>☰ wifi</span><span>☰ clock</span></div>
                 </div>
                 <p class="quiet" style="margin:7px 0 0;font-size:9px">drag between lanes · checkbox hides · settled drop saves</p>
               </div>
@@ -382,7 +382,7 @@
 
     <div class="note">
       <span class="note-label">Text mode</span>
-      <p>Ten modules (<code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code> and <code>nix</code>) switch between glyph and text with a middle-click. The choice is stored in <code>settings.textModules</code>. The glyph is always the fallback when the Nerd Font lacks a codepoint.</p>
+      <p>Ten modules (<code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code> and <code>updates</code>) switch between glyph and text with a middle-click. The choice is stored in <code>settings.textModules</code>; a legacy <code>nix</code> entry migrates to <code>updates</code> automatically. The glyph is always the fallback when the Nerd Font lacks a codepoint.</p>
     </div>
 
     <svg class="rule" aria-hidden="true"><use href="assets/icons.svg#rule1"/></svg>
@@ -408,10 +408,10 @@
         <h3><code>media</code> <span class="slot">center · default</span></h3>
         <div class="facts">
           <div><b>source</b><span>MPRIS over the session bus</span></div>
-          <div><b>label</b><span><code>artist • title</code>, 55-rune cap</span></div>
+          <div><b>label</b><span>headphones + title, 32-rune cap</span></div>
           <div><b>actions</b><span>left card · right play/pause · middle compact</span></div>
         </div>
-        <p>The centred label follows the selected MPRIS player. Playing text is primary; paused text drops to the same tone at 40% alpha. With no player, the module is hidden. The compact form is a headphones glyph plus a 32-rune title, toggled by middle-click and persisted as <code>settings.mediaCompact</code>.</p>
+        <p>The centred label follows the selected MPRIS player. By default (<code>mediaCompact: false</code>) it draws the headphones glyph and the song title, capped at 32 runes. Playing text is primary; paused text drops to the same tone at 40% alpha. With no player, the module is hidden. Middle-click toggles compact icon-only mode (<code>mediaCompact: true</code>), where the label is the headphones glyph alone; the choice is persisted as <code>settings.mediaCompact</code>.</p>
         <p>Left-click opens the media card: local cover art, a seek bar, previous/play-pause/next, and a player picker. The card only reads <code>Position</code> while it is open. Cover art is accepted from <code>file://</code> and <code>data:</code> sources with a 2 MB and 16 MP cap; remote art draws the neutral placeholder instead of adding an HTTP stack. The chosen player is stored in <code>settings.mediaPlayer</code>.</p>
       </article>
 
@@ -436,14 +436,24 @@
         <p>Each icon has its own hit box. Left-click opens the item's <code>dbusmenu</code> card, including nested submenus, anchored to the clicked icon. Middle-click toggles the row between normal and hover-drawer mode, stored as <code>settings.trayMode</code>. Passive items stay hidden unless the bar was started with <code>-tray-show-passive</code>.</p>
       </article>
 
-      <article class="module-doc" id="module-nix">
-        <h3><code>nix</code> <span class="slot">right · default</span></h3>
+      <article class="module-doc" id="module-updates">
+        <h3><span id="module-nix"></span><code>updates</code> <span class="slot">last update · right · default</span></h3>
         <div class="facts">
-          <div><b>source</b><span><code>/etc/nixos/flake.lock</code> mtime + inotify</span></div>
+          <div><b>source</b><span>each distribution's authoritative package-manager log</span></div>
           <div><b>thresholds</b><span>ok &lt;7d · warning 7–13d · critical ≥14d</span></div>
-          <div><b>text mode</b><span>yes · <code>nix 8d</code></span></div>
+          <div><b>text mode</b><span>yes · <code>update 8d</code></span></div>
         </div>
-        <p>The glyph and day count show how long the flake lock has gone unchanged. A warning is muted amber; fourteen days or more is danger red. A missing file draws the red <code>❄ ?</code> instead of a fabricated count. Inotify handles edits, and a thirty-minute day rollover keeps the number honest without polling the file.</p>
+        <p>The universal last-update module shows how many whole days have passed since the host's last real package upgrade. It appears as <code>updates</code>, is labelled <code>last update</code> in the layout editor, and migrates a legacy <code>nix</code> ID automatically. NixOS keeps its detailed card: the release, the current generation number, the running <code>nixpkgs</code> revision and its age, a <code>rebuild pending</code> row when the lock is ahead of the running system, and the kept system generations. Every other distribution gets a compact card with its distro logo, name, day age and last-updated date.</p>
+        <p>Each family reads the log that records real upgrades, not repository synchronisation:</p>
+        <ul>
+          <li><strong>NixOS</strong>: <code>/etc/nixos/flake.lock</code> plus the running system revision and <code>/nix/var/nix/profiles</code> generations.</li>
+          <li><strong>Arch family</strong>: CachyOS, EndeavourOS, Manjaro, Garuda, Artix and Archcraft through full-upgrade transactions in <code>pacman.log</code>.</li>
+          <li><strong>Ubuntu/Debian family</strong>: Pop!_OS, Linux Mint, Kubuntu, KDE neon, elementary, Zorin, Kali and MX through <code>Upgrade:</code> stanzas in APT <code>history.log</code>.</li>
+          <li><strong>Fedora family</strong>: Nobara, AlmaLinux and Rocky through DNF4 <code>dnf.rpm.log</code> and DNF5 <code>dnf history list --json</code>.</li>
+          <li><strong>Void Linux</strong>: upgrade lines in <code>/var/log/socklog/xbps</code>.</li>
+          <li><strong>openSUSE</strong>: Tumbleweed and Leap through upgrade transactions in <code>zypp/history</code>.</li>
+        </ul>
+        <p>The bar draws a native Nerd Font distro logo with a fallback chain, then the day count. An unknown or unreadable source shows <code>--</code> rather than a misleading zero. One inotify descriptor covers the family's log location, and there is no idle disk polling.</p>
       </article>
 
       <article class="module-doc" id="module-cpu">
@@ -451,9 +461,10 @@
         <div class="facts">
           <div><b>source</b><span><code>/proc/stat</code> on the shared 2 s tick</span></div>
           <div><b>threshold</b><span>danger at ≥92%</span></div>
-          <div><b>text mode</b><span>yes · <code>cpu 14%</code></span></div>
+          <div><b>actions</b><span>left card · middle text mode</span></div>
         </div>
         <p>The percentage is sampled on the same two-second tick the memory and disk modules ride; there is no per-module polling loop. At 92% or above the value takes the shared danger red. Middle-click switches between the CPU glyph with its percentage and the text label, and the bar repaints only when the displayed state changes.</p>
+        <p>Left-click opens the read-only CPU card (<code>obar --menu cpu</code>): a total usage meter, a compact btop-style per-core vertical bar strip (up to 32 columns with max-bucketing when there are more cores), the load average, the sysfs hwmon package temperature with warning and critical tones, and the top five CPU processes.</p>
       </article>
 
       <article class="module-doc" id="module-memory">
@@ -461,9 +472,10 @@
         <div class="facts">
           <div><b>source</b><span><code>MemTotal − MemAvailable</code></span></div>
           <div><b>format</b><span>one decimal, <code>gb</code> suffix</span></div>
-          <div><b>text mode</b><span>yes · <code>mem 6.1gb</code></span></div>
+          <div><b>actions</b><span>left card · middle text mode</span></div>
         </div>
         <p>Used memory is derived from <code>/proc/meminfo</code> on the shared tick and rounded to one decimal GiB. There is no color threshold; the module is meant to be read, not alarmed. Middle-click toggles the glyph and text forms.</p>
+        <p>Left-click opens the read-only Memory card (<code>obar --menu memory</code> or <code>ram</code>): a RAM meter, a borderless swap progress bar whenever swap is configured, and the top five memory processes.</p>
       </article>
 
       <article class="module-doc" id="module-disk">
@@ -471,9 +483,10 @@
         <div class="facts">
           <div><b>source</b><span>root filesystem <code>/</code> usage</span></div>
           <div><b>cadence</b><span>sampled every 30 s on the shared tick</span></div>
-          <div><b>text mode</b><span>yes · <code>disk 48%</code></span></div>
+          <div><b>actions</b><span>left card · middle text mode</span></div>
         </div>
         <p>The root filesystem percentage is refreshed every thirty seconds, not every two. Like memory, it has no automatic danger color; a full disk is visible because the number moves, not because the bar starts shouting.</p>
+        <p>Left-click opens the read-only Disk card (<code>obar --menu disk</code>): a segmented <code>/</code> storage meter built from the cached folder scan (four muted folder tones, a neutral other-used segment and a free track, with a solid amber or red override when space runs low), a <code>/boot low</code> alert only when it matters, and the home folders including <code>~/Games</code> (up to six by default). <code>settings.diskPaths</code> adds arbitrary custom directories and renders mount points as separate meters.</p>
       </article>
 
       <article class="module-doc" id="module-ai">
@@ -529,6 +542,7 @@
         </div>
         <p>The default glyph follows three equal steps, with a dedicated mute glyph. Text mode shows <code>vol 42%</code>. Scrolling over the module steps the output level and raises the volume OSD; right-click toggles mute.</p>
         <p>The card is one output box and one input box side by side, each with a level, mute control, device name and a picker page. A full-width app box below lists active playback streams with per-app level and mute. Only the app rows scroll. The card reads cached snapshots, so opening it never runs a state-changing command.</p>
+        <p>When the default sink or source switches, OBAR posts an event-driven native replacement toast (<code>Audio output</code> or <code>Audio input</code>). This also covers switches made outside the bar through <code>wpctl</code>, <code>pactl</code> or Bluetooth, and a rapid pair of changes replaces each toast in place.</p>
       </article>
 
       <article class="module-doc" id="module-battery">
@@ -592,7 +606,7 @@
       <a class="sub" href="#module-media">media</a>
       <a class="sub" href="#module-recording">recording</a>
       <a class="sub" href="#module-tray">tray</a>
-      <a class="sub" href="#module-nix">nix</a>
+      <a class="sub" href="#module-updates">updates</a>
       <a class="sub" href="#module-cpu">cpu</a>
       <a class="sub" href="#module-memory">memory</a>
       <a class="sub" href="#module-disk">disk</a>

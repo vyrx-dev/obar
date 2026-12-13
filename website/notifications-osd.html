@@ -64,7 +64,7 @@
       <div class="page-meta">
         <span class="chip">4 visible toasts</span>
         <span class="chip">5 center rows</span>
-        <span class="chip">200 × 54 OSD</span>
+        <span class="chip">240 × 54 OSD</span>
       </div>
     </header>
 
@@ -87,7 +87,7 @@
           <tr><td>Hover</td><td>Hovering a toast pauses its deadline; leaving resumes the remaining time. Hover also highlights action buttons.</td></tr>
           <tr><td>Actions</td><td>Action buttons are drawn when the client provides them, with a per-action hit box and a hover band.</td></tr>
           <tr><td>Critical</td><td>A critical toast carries a 2 px danger-red accent strip on its left edge. Low and normal urgencies have no accent.</td></tr>
-          <tr><td>Replace in place</td><td>A repeated state change can update its existing toast instead of stacking another. OBAR uses this for power-profile switches and wallpaper changes.</td></tr>
+          <tr><td>Replace in place</td><td>A repeated state change can update its existing toast instead of stacking another. OBAR uses this for audio output and input switches, power-profile changes, and wallpaper changes.</td></tr>
           <tr><td>Motion</td><td>Toasts slide in from the right over 240 ms and close over 160 ms, matching the card motion table. Only the visible strip is buffered.</td></tr>
         </tbody>
       </table>
@@ -109,10 +109,11 @@
     <h2 id="native">Native state changes</h2>
     <p>OBAR uses its own daemon for a few state changes, so the bar can confirm an action without a second notification service:</p>
     <ul>
+      <li><strong>Audio output and input.</strong> When the default sink or source switches, the bar posts a 3-second <code>Audio output</code> or <code>Audio input</code> toast naming the new device. It is event-driven, so external <code>wpctl</code>, <code>pactl</code> and Bluetooth switches appear too.</li>
       <li><strong>Power profile.</strong> A successful switch between <code>power-saver</code>, <code>balanced</code> and <code>performance</code> posts a 3-second toast naming the new profile. Failures and no-op clicks post nothing.</li>
       <li><strong>Wallpaper.</strong> A successful apply from the picker or from <code>obar --wall</code> posts a 3-second toast with the selected file.</li>
     </ul>
-    <p>Both use replace-in-place deduplication: a subsequent profile switch or wallpaper change replaces the active toast while it is still visible rather than adding another card to the stack. The toast still follows the DND and placement rules above, and it appears in the Notification Center like any other notification.</p>
+    <p>These use replace-in-place deduplication: a subsequent device switch, profile switch or wallpaper change replaces the matching active toast while it is still visible rather than adding another card to the stack. Output and input toasts replace independently. The toast still follows the DND and placement rules above, and it appears in the Notification Center like any other notification.</p>
 
     <h2 id="osd">Brightness &amp; volume OSD</h2>
     <p>The OSD is a separate overlay surface, not a menu. It appears only when the value it shows changes, and it disappears on its own.</p>
@@ -120,8 +121,8 @@
     <div class="grid two">
       <div class="card">
         <svg class="i" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
-        <h3>200 × 54 capsule</h3>
-        <p>A compact transient overlay with a 156 × 6 px track inset from each end. It is scaled with the output and centred on the active monitor.</p>
+        <h3>240 × 54 capsule</h3>
+        <p>A compact transient overlay with a 156 × 6 px track inset 18 px from the left and a right-aligned percentage readout. It is scaled with the output and centred on the active monitor.</p>
       </div>
       <div class="card">
         <svg class="i" aria-hidden="true"><use href="assets/icons.svg#volume"/></svg>
@@ -136,11 +137,12 @@
         <thead><tr><th>Surface</th><th>Source</th></tr></thead>
         <tbody>
           <tr><td>Brightness</td><td><code>/sys/class/backlight/*/actual_brightness</code>, watched with <code>poll(2)</code> through <code>golang.org/x/sys/unix</code>. No root, udev rule, subprocess or DDC library.</td></tr>
-          <tr><td>Volume</td><td>The existing PipeWire/WirePlumber path: <code>pactl subscribe</code> events and <code>wpctl</code>/<code>pactl</code> values. The OSD does not add a second audio client.</td></tr>
+          <tr><td>Volume</td><td>The existing PipeWire/WirePlumber path: <code>pactl subscribe</code> events and <code>wpctl</code>/<code>pactl</code> values. A decoupled audio level worker answers immediately, so the volume capsule never waits on slower device reads. The OSD does not add a second audio client.</td></tr>
         </tbody>
       </table>
     </div>
 
+    <p>Both capsules carry a right-aligned percentage readout. Volume supports levels up to <code>200%</code>: the track fill caps at <code>100%</code>, while the label shows the real number and above <code>100%</code> both fill and label switch to the warm amber <code>OSDAmplifiedForeground</code> tone.</p>
     <p>With no readable backlight device, the brightness OSD never appears and the volume OSD is unaffected. The capsule follows the same surface opacity and blur rules as the rest of the bar; in opaque mode it is a solid <code>#141414</code> plate.</p>
 
     <h2 id="placement">Placement</h2>

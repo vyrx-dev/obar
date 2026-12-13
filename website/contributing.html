@@ -90,7 +90,8 @@
           <tr><td><code>internal/niri/</code></td><td>Niri <code>$NIRI_SOCKET</code> event stream and one-shot workspace focus.</td></tr>
           <tr><td><code>internal/clock/</code></td><td>Minute-boundary timer and logind resume watch.</td></tr>
           <tr><td><code>internal/system/</code></td><td>Shared two-second tick for <code>/proc/stat</code>, memory, thirty-second disk, and the recording scan.</td></tr>
-          <tr><td><code>internal/nixupdate/</code></td><td><code>flake.lock</code> inotify watch and day rollover.</td></tr>
+          <tr><td><code>internal/lastupdate/</code></td><td>Universal last-upgrade age across NixOS, Arch, APT, Fedora, Void and openSUSE logs.</td></tr>
+          <tr><td><code>internal/nixupdate/</code></td><td>NixOS <code>flake.lock</code> and system-profile inotify watch, running revision and day rollover.</td></tr>
           <tr><td><code>internal/network/</code></td><td>NetworkManager D-Bus connection, Wi-Fi scan, connect and forget.</td></tr>
           <tr><td><code>internal/bluetooth/</code></td><td>BlueZ adapter/device state and a card-scoped <code>org.bluez.Agent1</code>.</td></tr>
           <tr><td><code>internal/brightness/</code></td><td><code>/sys/class/backlight</code> <code>poll(2)</code> watch, no timer or subprocess.</td></tr>
