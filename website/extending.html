@@ -103,7 +103,7 @@
 
     <div class="code">
       <div class="code-head"><span>go · internal/modules/weather.go (illustrative shape)</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-go">// DrawWeather draws a short weather label to the left of the nix module.
+      <pre><code class="language-go">// DrawWeather draws a short weather label to the left of the last update module.
 // It returns the text's logical left and right edges.
 func DrawWeather(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft int32,
     celsius int, ok bool, mode Mode) (int32, int32) {
@@ -131,7 +131,7 @@ func DrawWeather(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft i
     <div class="code">
       <div class="code-head"><span>go · settings additions</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-go">var ModuleIDs = [...]string{
-    "workspaces", "media", "recording", "tray", "nix",
+    "workspaces", "media", "recording", "tray", "updates",
     "cpu", "memory", "disk", "ai", "github",
     "bluetooth", "wifi", "volume", "battery", "clock",
     "weather", // appended; older files migrate on load
@@ -140,7 +140,7 @@ func DrawWeather(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft i
 // If weather has a text mode, keep this list in bar order.
 var TextModuleIDs = [...]string{
     "cpu", "memory", "disk", "ai", "github",
-    "wifi", "volume", "battery", "bluetooth", "nix", "weather",
+    "wifi", "volume", "battery", "bluetooth", "updates", "weather",
 }</code></pre>
     </div>
 

@@ -253,6 +253,8 @@ restore re-times), and emits
   - Standard Wayland `ext_workspace_v1` (`ext-workspace-v1`) as the compositor-agnostic default
   - Compositor-specific IPC backends where richer metadata or activation is needed: Niri (`$NIRI_SOCKET`), Hyprland (`$HYPRLAND_INSTANCE_SIGNATURE`), Sway/i3 IPC (`$SWAYSOCK`), River (`zriver_status_manager_v1`), and dwl/MangoWC
   - Useful protocol-handling references: Noctalia (`noctalia/src/compositors/`, MIT) and Tide (`CompositorBackend.cpp` — architectural reference only, GPL-3.0, never copy code).
+- [ ] **Native OBAR screenshot**: Built-in screenshot trigger/card workflow native to OBAR (region/window/output capture, clipboard + file save, and native toast feedback) without heavy background daemons.
+- [ ] **Showcase video**: Record a concise showcase video demonstrating OBAR's bar, interactive cards, layout editor, wallpaper picker, notifications, and OSD.
 - [ ] Compositors without xray: keep 1.0; a client-side wallpaper-snapshot
   backdrop is out of scope unless asked, because it is heavy and
   duplicates the compositor. xray is niri 26.04/Hyprland only; stock

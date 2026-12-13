@@ -47,7 +47,7 @@ Suggested captures:
 - `bar.png`: full bar strip at 100% scale.
 - `card-wifi.png`: the Wi-Fi hero card.
 - `card-battery.png`: the 260 px battery card with the 60/80/100 charge-limit segments.
-- `osd.png`: the 200×54 volume OSD.
+- `osd.png`: the 240×54 volume OSD.
 - `blur.png`: translucent mode with a wallpaper behind it.
 
 Keep screenshots lossless (PNG) and reasonably sized. The site has no image

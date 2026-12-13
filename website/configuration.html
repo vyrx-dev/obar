@@ -94,7 +94,7 @@
     { "id": "media", "enabled": true, "section": "center", "order": 0 },
     { "id": "recording", "enabled": true, "section": "right", "order": 0 },
     { "id": "tray", "enabled": true, "section": "right", "order": 1 },
-    { "id": "nix", "enabled": true, "section": "right", "order": 2 },
+    { "id": "updates", "enabled": true, "section": "right", "order": 2 },
     { "id": "cpu", "enabled": true, "section": "right", "order": 3 },
     { "id": "memory", "enabled": true, "section": "right", "order": 4 },
     { "id": "disk", "enabled": true, "section": "right", "order": 5 },
@@ -148,7 +148,7 @@
       </table>
     </div>
 
-    <p>Known IDs: <code>workspaces</code>, <code>media</code>, <code>recording</code>, <code>tray</code>, <code>nix</code>, <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>bluetooth</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>clock</code>.</p>
+    <p>Known IDs: <code>workspaces</code>, <code>media</code>, <code>recording</code>, <code>tray</code>, <code>updates</code>, <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>bluetooth</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>clock</code>. A legacy <code>"nix"</code> ID is migrated automatically to <code>"updates"</code> in both <code>modules</code> and <code>textModules</code>, keeping its section, order, enabled state and text mode.</p>
 
     <p>The loader also normalizes the array: the first duplicate wins, missing known modules are appended enabled at the end of their default section, and the result is sorted by section then order. That is why an old file keeps working after a new module is added.</p>
 
@@ -160,9 +160,10 @@
           <tr><td><code>barPosition</code></td><td><code>bottom</code> · <code>top</code></td><td><code>bottom</code></td><td>Screen edge for the bar. Dragging the bar or using <code>-position</code> changes the session; a settled drag writes this key.</td></tr>
           <tr><td><code>trayMode</code></td><td><code>normal</code> · <code>drawer</code></td><td><code>normal</code></td><td>Normal is the inline icon row. Drawer keeps a chevron and expands the icons on hover.</td></tr>
           <tr><td><code>surfaceOpacity</code></td><td><code>opaque</code> · <code>dim</code></td><td><code>opaque</code></td><td>Base surface alpha <code>1.0</code> or <code>0.85</code>. Text, icons, borders and panels stay opaque.</td></tr>
-          <tr><td><code>mediaCompact</code></td><td>bool</td><td><code>false</code></td><td>Headphones glyph plus a 32-rune title instead of the full <code>artist • title</code> label.</td></tr>
+          <tr><td><code>mediaCompact</code></td><td>bool</td><td><code>false</code></td><td><code>false</code> draws the headphones glyph plus the song title, capped at 32 runes. Middle-click sets <code>true</code>, which collapses the label to the headphones glyph alone.</td></tr>
           <tr><td><code>mediaPlayer</code></td><td>string</td><td><em>automatic</em></td><td>The player chosen in the media card. An empty value removes the key and returns to automatic selection.</td></tr>
-          <tr><td><code>textModules</code></td><td>array of IDs</td><td><em>empty</em></td><td>Modules drawn with their text label instead of the glyph. Canonical order is <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code>, <code>nix</code>. Unknown and duplicate IDs are dropped.</td></tr>
+          <tr><td><code>diskPaths</code></td><td>array of strings</td><td><em>omitted</em></td><td>Custom directories or mount points for the Disk card. Supports <code>~</code> and has no arbitrary count limit. Mount points render as separate storage meters below <code>/</code>; nested directories are listed without double-counting; missing or inaccessible paths are skipped.</td></tr>
+          <tr><td><code>textModules</code></td><td>array of IDs</td><td><em>empty</em></td><td>Modules drawn with their text label instead of the glyph. Canonical order is <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code>, <code>updates</code>. A legacy <code>nix</code> entry migrates to <code>updates</code> automatically. Unknown and duplicate IDs are dropped.</td></tr>
           <tr><td><code>notifyPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code></td><td>Where notification popups sit. <code>auto</code> is opposite the bar edge. A pinned overlay that would share the bar's edge clears the bar automatically.</td></tr>
           <tr><td><code>osdPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code></td><td>Same choice, independently, for the brightness and volume OSD.</td></tr>
           <tr><td><code>borderRadius</code></td><td>integer 0–16</td><td><em>omitted</em></td><td>Optional rounding for menus, panels, floating popups, and the OSD; the bar stays square. Values above 16 are clamped. Negative, fractional and non-numeric values are ignored. <code>8</code> gives 8 px outer cards and 6 px inner panels; <code>4</code> gives 4 px and 2 px; <code>0</code> is sharp everywhere.</td></tr>
@@ -208,7 +209,7 @@
           <tr><td>Left-click, hold and drag</td><td>Move the bar between the bottom and top edges. A settled drop saves <code>barPosition</code>.</td></tr>
           <tr><td>Double-click empty bar</td><td>Toggle base surface opacity between <code>1.0</code> and <code>0.85</code>.</td></tr>
           <tr><td>Middle-click an icon module</td><td>Switch that module between its glyph and its text label.</td></tr>
-          <tr><td>Middle-click media</td><td>Toggle compact and full labels.</td></tr>
+          <tr><td>Middle-click media</td><td>Toggle between the headphones + title label and the headphones alone.</td></tr>
           <tr><td>Middle-click tray</td><td>Toggle normal icon row and hover drawer.</td></tr>
         </tbody>
       </table>
@@ -237,7 +238,7 @@
           <tr><td>Active elsewhere</td><td><code>#202020</code> on <code>#a8a8a8</code></td><td>The active workspace on an unfocused monitor.</td></tr>
           <tr><td>Inactive workspace</td><td><code>#666666</code></td><td>Workspace numbers with no focus or activity.</td></tr>
           <tr><td>Active / success</td><td><code>#7da680</code></td><td>Sage dot, charging battery, active account.</td></tr>
-          <tr><td>Warning</td><td><code>#cca86e</code></td><td>Nix 7–13 days, AI at or above 75%.</td></tr>
+          <tr><td>Warning</td><td><code>#cca86e</code></td><td>Last update 7–13 days, AI at or above 75%.</td></tr>
           <tr><td>Danger</td><td><code>#d88484</code></td><td>CPU at or above 92%, battery at or below 10%, critical rows.</td></tr>
         </tbody>
       </table>
@@ -272,17 +273,21 @@
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">obar --menu              # print every card name
-obar --menu wifi
-obar --menu bluetooth
-obar --menu volume        # alias: audio
-obar --menu media
-obar --menu calendar      # alias: clock
 obar --menu ai
-obar --menu github
 obar --menu battery       # alias: power
-obar --menu notifications # alias: history
+obar --menu bluetooth
+obar --menu calendar      # alias: clock
+obar --menu cpu
+obar --menu disk
+obar --menu github
 obar --menu layout
-obar --menu wallpaper</code></pre>
+obar --menu media
+obar --menu memory        # alias: ram
+obar --menu notifications # alias: history
+obar --menu updates       # aliases: last-update, nix
+obar --menu volume        # alias: audio
+obar --menu wallpaper
+obar --menu wifi</code></pre>
     </div>
 
     <p>The tray is not a card; it is one surface per item. A module without a card has no menu name.</p>

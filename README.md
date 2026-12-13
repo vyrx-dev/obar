@@ -21,9 +21,10 @@ Full guides and references are published at [vyrx-dev.github.io/obar](https://vy
 
 ## Highlights
 
-- **15 built-in modules**: `workspaces` (Niri IPC + scroll-step), `media` (MPRIS), `recording`, `tray` (StatusNotifierItem + dbusmenu), `nix`, `cpu`, `memory`, `disk`, `ai`, `github`, `bluetooth`, `wifi`, `volume` (PipeWire/WirePlumber), `battery`, and `clock`.
+- **15 built-in modules**: `workspaces` (Niri IPC + scroll-step), `media` (MPRIS), `recording`, `tray` (StatusNotifierItem + dbusmenu), `updates` (universal **last update** across NixOS, Arch/CachyOS/EndeavourOS/Manjaro/Garuda/Artix/Archcraft, Ubuntu/Debian/Pop!_OS/Mint/Kali/Zorin/elementary, Fedora/Nobara/AlmaLinux/Rocky, Void, and openSUSE with native Nerd Font distro logos), `cpu`, `memory`, `disk`, `ai`, `github`, `bluetooth`, `wifi`, `volume` (PipeWire/WirePlumber), `battery`, and `clock`.
 - **Interactive cards**: Frosted-glass obsidian surfaces with sharp `0 px` corners by default (configurable via `settings.borderRadius`), including Wi-Fi and Bluetooth cards with left-rail active accents, a GitHub card with grouped PR/issue and star/follower Activity plus one-click clear, and a compact Battery card with power-profile icons and native UPower/sysfs `60% | 80% | 100%` charge-limit controls.
-- **Notifications & OSD**: Native `org.freedesktop.Notifications` daemon (up to 4 simultaneous sharp toasts + `+N more` overflow pill, plus native feedback toasts on power-profile and wallpaper changes), Notification Center with amber-only DND toggle, and a `200×54` transient brightness/volume OSD. Independent `notifyPosition` and `osdPosition` settings (`auto`, `top`, `bottom`).
+- **Detailed system cards**: CPU (per-core vertical bar strip, load, temperature, top 5 processes), Memory (RAM and swap progress bars, top 5 processes), Disk (segmented `/` storage bar, `~/Games` plus custom `settings.diskPaths` directories and mounts), and Last Update (detailed NixOS card or compact non-NixOS card).
+- **Notifications & OSD**: Native `org.freedesktop.Notifications` daemon (up to 4 simultaneous sharp toasts + `+N more` overflow pill, plus event-driven native replacement toasts on audio output/input switches, power-profile changes, and wallpaper changes), Notification Center with amber-only DND toggle, and a `240×54` transient brightness/volume OSD with a percentage readout and a warm amber amplification tone above `100%` when unmuted. Independent `notifyPosition` and `osdPosition` settings (`auto`, `top`, `bottom`).
 - **Wallpaper picker & layout editor**: Built-in 5-preview `swaybg` wallpaper carousel with filename search, plus a 3-lane drag-and-drop module editor.
 - **Compositor-agnostic blur**: Double-click empty bar space to toggle `1.0` opaque ↔ `0.85` translucent mode with `ext_background_effect_v1` blur regions.
 
@@ -59,17 +60,19 @@ See [`DEPENDENCIES.md`](DEPENDENCIES.md) and [Installation](website/installation
 obar [-position bottom|top] [-margin N] [-github=false] [-tray-show-passive] [-wallpaper-dir DIR]
 
 # Control a running instance over $XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock
-obar --menu <wifi|bluetooth|volume|media|calendar|disk|ai|github|battery|notifications|layout|wallpaper>
+obar --menu <ai|battery|bluetooth|calendar|cpu|disk|github|layout|media|memory|notifications|updates|volume|wallpaper|wifi>
 obar --bar [toggle|show|hide]
 obar --notify <dismiss-all|restore|history|dnd [toggle|on|off]>
 obar --wall [open|next|prev|random|set <index>]
 ```
 
+`updates` also answers to `last-update` and `nix`; `memory` also answers to `ram`.
+
 Key bar gestures: right-click empty bar for the layout editor, middle-click empty bar for wallpapers, hold-drag empty bar to move between top/bottom edges, double-click empty bar to toggle translucency, scroll over workspaces to step, right-click clock for Notification Center, and middle-click clock for Do Not Disturb.
 
 ## Configuration
 
-All user state persists in `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` (module placement/visibility plus `settings.barPosition`, `settings.notifyPosition`, `settings.osdPosition`, `settings.borderRadius`, `settings.surfaceOpacity`, `settings.trayMode`, `settings.mediaCompact`, `settings.mediaPlayer`, and `settings.textModules`). Deleting `layout.json` restores defaults.
+All user state persists in `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` (module placement/visibility plus `settings.barPosition`, `settings.notifyPosition`, `settings.osdPosition`, `settings.borderRadius`, `settings.surfaceOpacity`, `settings.trayMode`, `settings.mediaCompact`, `settings.mediaPlayer`, `settings.diskPaths`, and `settings.textModules`). A legacy `"nix"` module ID migrates automatically to `"updates"` in both `modules` and `textModules`. Deleting `layout.json` restores defaults.
 
 OBAR intentionally has no theme file or configuration DSL — colors and geometry tokens live in [`internal/theme/theme.go`](internal/theme/theme.go). Core surfaces run on any `zwlr_layer_shell_v1` compositor; workspaces currently connect to Niri's `$NIRI_SOCKET` (multi-compositor workspace backends are tracked in [`TODO.md`](TODO.md)).
 
