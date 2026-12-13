@@ -1101,6 +1101,110 @@ func TestBorderRadiusSurvivesViewStateAndModuleSaves(t *testing.T) {
 	}
 }
 
+func TestDiskPathsDefaultToNil(t *testing.T) {
+	for name, contents := range map[string]string{
+		"absent": `{"version": 1, "settings": {}}`,
+		"empty":  `{"version": 1, "settings": {"diskPaths": []}}`,
+		"blank":  `{"version": 1, "settings": {"diskPaths": ["", "   "]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeLayout(t, contents)
+			values, err := Load()
+			if err != nil {
+				t.Fatalf("Load() = %v", err)
+			}
+			if values.DiskPaths != nil {
+				t.Fatalf("DiskPaths = %v, want nil so the default folders stay", values.DiskPaths)
+			}
+		})
+	}
+}
+
+func TestDiskPathsNormalizeAndDeduplicate(t *testing.T) {
+	writeLayout(t, `{
+  "version": 1,
+  "settings": {"diskPaths": [" ~/Projects ", "", "~/Projects", "/mnt/data", 7, "   ", "/data/games"]}
+}`)
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	want := []string{"~/Projects", "/mnt/data", "/data/games"}
+	if len(values.DiskPaths) != len(want) {
+		t.Fatalf("DiskPaths = %v, want %v", values.DiskPaths, want)
+	}
+	for index, path := range want {
+		if values.DiskPaths[index] != path {
+			t.Fatalf("DiskPaths = %v, want %v", values.DiskPaths, want)
+		}
+	}
+}
+
+func TestDiskPathsNonArrayUsesDefaults(t *testing.T) {
+	writeLayout(t, `{"version": 1, "settings": {"diskPaths": "/mnt/data"}}`)
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.DiskPaths != nil {
+		t.Fatalf("DiskPaths = %v, want nil for a non-array value", values.DiskPaths)
+	}
+}
+
+func TestDiskPathsSurviveEverySettingsSave(t *testing.T) {
+	writeLayout(t, `{
+  "version": 1,
+  "settings": {"diskPaths": ["~/Projects", "/mnt/games"], "mediaPlayer": "mpd"},
+  "modules": [{"id": "clock", "enabled": true, "section": "right", "order": 0}]
+}`)
+	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true); err != nil {
+		t.Fatalf("SaveViewState() = %v", err)
+	}
+	assertLayoutDiskPaths(t, []string{"~/Projects", "/mnt/games"})
+	if err := SaveMediaPlayer("brave"); err != nil {
+		t.Fatalf("SaveMediaPlayer() = %v", err)
+	}
+	assertLayoutDiskPaths(t, []string{"~/Projects", "/mnt/games"})
+	if err := SaveTextModules([]string{"cpu"}); err != nil {
+		t.Fatalf("SaveTextModules() = %v", err)
+	}
+	assertLayoutDiskPaths(t, []string{"~/Projects", "/mnt/games"})
+	if err := SaveModules([]Module{{ID: "clock", Enabled: true, Section: SectionRight, Order: 0}}); err != nil {
+		t.Fatalf("SaveModules() = %v", err)
+	}
+	assertLayoutDiskPaths(t, []string{"~/Projects", "/mnt/games"})
+
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if len(values.DiskPaths) != 2 || values.DiskPaths[0] != "~/Projects" || values.DiskPaths[1] != "/mnt/games" {
+		t.Fatalf("reloaded DiskPaths = %v, want the configured paths", values.DiskPaths)
+	}
+}
+
+func assertLayoutDiskPaths(t *testing.T, want []string) {
+	t.Helper()
+	data, err := os.ReadFile(layoutPath(t))
+	if err != nil {
+		t.Fatalf("read layout: %v", err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatalf("layout json: %v", err)
+	}
+	settings, _ := document["settings"].(map[string]any)
+	list, _ := settings["diskPaths"].([]any)
+	if len(list) != len(want) {
+		t.Fatalf("settings.diskPaths = %#v, want %v", settings["diskPaths"], want)
+	}
+	for index, path := range want {
+		if list[index] != path {
+			t.Fatalf("settings.diskPaths = %#v, want %v", settings["diskPaths"], want)
+		}
+	}
+}
+
 func intPointer(value int) *int { return &value }
 
 func TestBorderRadiusSettingRejectsNonFinite(t *testing.T) {

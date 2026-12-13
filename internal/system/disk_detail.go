@@ -3,12 +3,12 @@ package system
 import (
 	"bufio"
 	"io"
-	"io/fs"
 	"math/bits"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -397,13 +397,18 @@ func unescapeMountPath(path string) string {
 	return builder.String()
 }
 
-// DiskFolder is one of the owner's home folders and the disk space its tree
-// actually occupies. A folder scan is slow by nature, so the disk card caches
-// these rows and never walks while it is closed.
+// DiskFolder is one measured directory, either a default home folder or one
+// from settings.diskPaths, and the disk space its tree actually occupies. A
+// folder scan is slow by nature, so the disk card caches these rows and never
+// walks while it is closed.
 type DiskFolder struct {
 	Name  string
 	Path  string
 	Bytes uint64
+	// ResolvedPath is Path after filepath.EvalSymlinks, when the caller
+	// resolved it. It keeps nested-folder ancestry accurate across symlink
+	// aliases while Path and Name stay derived from the configured value.
+	ResolvedPath string
 	// FSID identifies the filesystem holding this folder, so the disk card can
 	// keep a separate /home partition or an external ~/Games drive out of the
 	// root pool's meter. HasFSID is false when statfs reported the all-zero id.
@@ -474,11 +479,12 @@ func readHomeFolders(home string, limit int, timeout time.Duration, budget int) 
 			continue
 		}
 		folders = append(folders, DiskFolder{
-			Name:    name,
-			Path:    path,
-			Bytes:   bytes,
-			FSID:    fsid,
-			HasFSID: fsid != [2]int32{},
+			Name:         name,
+			Path:         path,
+			ResolvedPath: path,
+			Bytes:        bytes,
+			FSID:         fsid,
+			HasFSID:      fsid != [2]int32{},
 		})
 	}
 	sortDiskFolders(folders)
@@ -491,73 +497,534 @@ func readHomeFolders(home string, limit int, timeout time.Duration, budget int) 
 	return folders
 }
 
+// diskCustomEntryBudget bounds one whole custom-directory scan across every
+// configured directory, so even a long list of huge trees cannot keep the
+// probe spinning.
+const diskCustomEntryBudget = 250000
+
+// diskCustomScanTimeout bounds the custom-directory walk across every path.
+const diskCustomScanTimeout = 2 * time.Second
+
+// diskCustomCacheTTL matches the card's existing folder floor, so reopening a
+// card within a minute never repeats a custom-directory walk.
+const diskCustomCacheTTL = 60 * time.Second
+
+// diskDefaultFolderLimit keeps the card's original six home rows when
+// settings.diskPaths is empty.
+const diskDefaultFolderLimit = 6
+
+// DiskFolderCache keeps the last custom-directory measurement so reopening the
+// disk card does not walk the same trees again. The zero value is ready.
+type DiskFolderCache struct {
+	mu      sync.Mutex
+	key     string
+	at      time.Time
+	folders []DiskFolder
+}
+
+func (c *DiskFolderCache) lookup(key string, now time.Time) ([]DiskFolder, bool) {
+	if c == nil {
+		return nil, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.key != key || now.Before(c.at) || now.Sub(c.at) >= diskCustomCacheTTL {
+		return nil, false
+	}
+	if len(c.folders) == 0 {
+		return nil, true
+	}
+	folders := make([]DiskFolder, len(c.folders))
+	copy(folders, c.folders)
+	return folders, true
+}
+
+func (c *DiskFolderCache) store(key string, folders []DiskFolder, now time.Time) {
+	if c == nil {
+		return
+	}
+	var stored []DiskFolder
+	if len(folders) > 0 {
+		stored = make([]DiskFolder, len(folders))
+		copy(stored, folders)
+	}
+	c.mu.Lock()
+	c.key, c.at, c.folders = key, now, stored
+	c.mu.Unlock()
+}
+
+// diskCustomDir is one configured directory after its symlink and device have
+// been resolved, kept so the walk does not stat the root twice. Path stays the
+// configured value for the card label; Resolved is the canonical target used
+// for the walk, mount classification and nesting checks.
+type diskCustomDir struct {
+	path     string
+	resolved string
+	dev      uint64
+	fsid     [2]int32
+}
+
+// diskMountMeta is the mount-table identity of one custom mount point.
+type diskMountMeta struct {
+	source string
+	fstype string
+}
+
+// ExpandDiskPath expands a leading ~ or ~/ against home, cleans the result and
+// rejects relative paths. An empty or untranslatable value returns "".
+func ExpandDiskPath(raw, home string) string {
+	path := strings.TrimSpace(raw)
+	if path == "" {
+		return ""
+	}
+	switch {
+	case path == "~":
+		if home == "" {
+			return ""
+		}
+		path = home
+	case strings.HasPrefix(path, "~/"):
+		if home == "" {
+			return ""
+		}
+		path = filepath.Join(home, path[2:])
+	case !strings.HasPrefix(path, "/"):
+		return ""
+	}
+	path = filepath.Clean(path)
+	if path == "." || !filepath.IsAbs(path) {
+		return ""
+	}
+	return path
+}
+
+// ReadCustomDiskEntries resolves the owner's settings.diskPaths into instant
+// mount meters and measured directory rows. Mount points answer with one
+// statfs; directories are walked with the shared bounded walker and cached for
+// a minute. A missing, unreadable or non-directory path is skipped without
+// affecting the others. Empty paths fall back to the default home folders.
+func ReadCustomDiskEntries(paths []string, mounts []DiskMount, cache *DiskFolderCache, now time.Time) (extraMounts []DiskMount, folders []DiskFolder) {
+	home, _ := os.UserHomeDir()
+	known := diskMountPointSet(mounts)
+	addProcDiskMountPoints(known)
+	return readCustomDiskEntries(paths, mounts, home, known, cache, now, unix.Statfs)
+}
+
+// readCustomDiskEntries is the testable core: home, the known mount-point set
+// and statfs are supplied by the caller.
+func readCustomDiskEntries(paths []string, mounts []DiskMount, home string, known map[string]struct{}, cache *DiskFolderCache, now time.Time, statfs func(string, *unix.Statfs_t) error) ([]DiskMount, []DiskFolder) {
+	if len(paths) == 0 {
+		key := "default\x00" + home
+		if folders, ok := cache.lookup(key, now); ok {
+			return nil, folders
+		}
+		folders := readHomeFolders(home, diskDefaultFolderLimit, diskCustomScanTimeout, diskFolderEntryBudget)
+		cache.store(key, folders, now)
+		return nil, folders
+	}
+
+	expanded := normalizeDiskPaths(paths, home)
+	if len(expanded) == 0 {
+		return nil, nil
+	}
+	mountByPath := diskMountMetaLookup(mounts)
+
+	extraMounts := make([]DiskMount, 0, len(expanded))
+	dirs := make([]diskCustomDir, 0, len(expanded))
+	configuredDirs := make([]string, 0, len(expanded))
+	resolvedDirs := make([]string, 0, len(expanded))
+	seenMounts := make(map[string]bool, len(expanded))
+	seenDirs := make(map[string]bool, len(expanded))
+	for _, path := range expanded {
+		// Resolution comes first: "/" through any alias is still the hero row,
+		// and a mount alias must be compared by its real path.
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			continue
+		}
+		resolved = filepath.Clean(resolved)
+		if resolved == "/" {
+			continue
+		}
+		dir, ok := diskCustomDirInfo(path, resolved, statfs)
+		if !ok {
+			continue
+		}
+		if diskCustomIsMount(resolved, known) {
+			if seenMounts[resolved] {
+				continue
+			}
+			seenMounts[resolved] = true
+			if mount, ok := diskCustomMountEntry(resolved, mountByPath[resolved], statfs); ok {
+				extraMounts = append(extraMounts, mount)
+			}
+			continue
+		}
+		if seenDirs[resolved] {
+			continue
+		}
+		seenDirs[resolved] = true
+		dirs = append(dirs, dir)
+		configuredDirs = append(configuredDirs, path)
+		resolvedDirs = append(resolvedDirs, resolved)
+	}
+
+	// The cache is keyed by the configured paths and by the currently non-mount
+	// resolved directories. If a drive is mounted over one of them, its
+	// resolved path leaves this list and the old folder measurement can never
+	// coexist with the new mount meter.
+	key := "custom\x00" + home + "\x00" +
+		strings.Join(configuredDirs, "\x00") + "\x00" + strings.Join(resolvedDirs, "\x00")
+	if folders, ok := cache.lookup(key, now); ok {
+		return extraMounts, folders
+	}
+
+	folders := make([]DiskFolder, 0, len(dirs))
+	var deadline time.Time
+	if diskCustomScanTimeout > 0 {
+		deadline = time.Now().Add(diskCustomScanTimeout)
+	}
+	budget := diskCustomEntryBudget
+	for _, dir := range dirs {
+		if diskScanExpired(deadline) || budget <= 0 {
+			break
+		}
+		bytes := diskFolderBytes(dir.resolved, dir.dev, deadline, &budget)
+		if bytes == 0 {
+			continue
+		}
+		folders = append(folders, DiskFolder{
+			Path:         dir.path,
+			ResolvedPath: dir.resolved,
+			Bytes:        bytes,
+			FSID:         dir.fsid,
+			HasFSID:      dir.fsid != [2]int32{},
+		})
+	}
+	diskAssignFolderNames(folders, home)
+	sortDiskFolders(folders)
+	cache.store(key, folders, now)
+	return extraMounts, folders
+}
+
+// normalizeDiskPaths expands every configured path and drops duplicates while
+// preserving the owner's order.
+func normalizeDiskPaths(paths []string, home string) []string {
+	seen := make(map[string]bool, len(paths))
+	list := make([]string, 0, len(paths))
+	for _, raw := range paths {
+		path := ExpandDiskPath(raw, home)
+		if path == "" || seen[path] {
+			continue
+		}
+		seen[path] = true
+		list = append(list, path)
+	}
+	return list
+}
+
+// diskCustomDirInfo verifies one already-resolved path and reads its device and
+// filesystem id. A missing or non-directory target returns false.
+func diskCustomDirInfo(path, resolved string, statfs func(string, *unix.Statfs_t) error) (diskCustomDir, bool) {
+	info, err := os.Lstat(resolved)
+	if err != nil || !info.IsDir() {
+		return diskCustomDir{}, false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return diskCustomDir{}, false
+	}
+	dir := diskCustomDir{path: path, resolved: resolved, dev: uint64(stat.Dev)}
+	if statfs != nil {
+		var stats unix.Statfs_t
+		if err := statfs(resolved, &stats); err == nil {
+			dir.fsid = diskStatFSID(&stats)
+		}
+	}
+	return dir, true
+}
+
+// diskCustomIsMount reports whether path is a real mount point: an entry in the
+// live mount table, or a directory whose device differs from its parent's.
+func diskCustomIsMount(path string, known map[string]struct{}) bool {
+	if path == "/" {
+		return true
+	}
+	if _, ok := known[path]; ok {
+		return true
+	}
+	dev, ok := diskPathDevice(path)
+	if !ok {
+		return false
+	}
+	parentDev, ok := diskPathDevice(filepath.Dir(path))
+	if !ok {
+		return false
+	}
+	return dev != parentDev
+}
+
+func diskPathDevice(path string) (uint64, bool) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0, false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return uint64(stat.Dev), true
+}
+
+// diskCustomMountEntry sizes one configured mount point with a single statfs.
+func diskCustomMountEntry(path string, meta diskMountMeta, statfs func(string, *unix.Statfs_t) error) (DiskMount, bool) {
+	if statfs == nil {
+		return DiskMount{}, false
+	}
+	var stats unix.Statfs_t
+	if err := statfs(path, &stats); err != nil {
+		return DiskMount{}, false
+	}
+	if stats.Blocks == 0 {
+		return DiskMount{}, false
+	}
+	total, used, avail, percent, ok := diskMountReading(&stats)
+	if !ok {
+		return DiskMount{}, false
+	}
+	warning, critical := diskMountFlags(path, total, avail, percent)
+	fsid := diskStatFSID(&stats)
+	return DiskMount{
+		Source:     meta.source,
+		Mount:      path,
+		FSType:     meta.fstype,
+		TotalBytes: total,
+		UsedBytes:  used,
+		AvailBytes: avail,
+		Percent:    percent,
+		FSID:       fsid,
+		HasFSID:    fsid != [2]int32{},
+		Warning:    warning,
+		Critical:   critical,
+	}, true
+}
+
+// diskMountPointSet collects the mount points the card already probed.
+func diskMountPointSet(mounts []DiskMount) map[string]struct{} {
+	points := make(map[string]struct{}, len(mounts)+16)
+	for _, mount := range mounts {
+		if mount.Mount == "" {
+			continue
+		}
+		points[filepath.Clean(mount.Mount)] = struct{}{}
+	}
+	return points
+}
+
+// addProcDiskMountPoints folds the full /proc/mounts table into the set, so a
+// bind mount or a tmpfs the fixed mount scan ignores still counts as one.
+func addProcDiskMountPoints(points map[string]struct{}) {
+	file, err := os.Open(procMountsPath)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		fields := asciiFields(scanner.Text())
+		if len(fields) < 3 {
+			continue
+		}
+		points[filepath.Clean(unescapeMountPath(fields[1]))] = struct{}{}
+	}
+}
+
+func diskMountMetaLookup(mounts []DiskMount) map[string]diskMountMeta {
+	meta := make(map[string]diskMountMeta, len(mounts))
+	for _, mount := range mounts {
+		if mount.Mount == "" {
+			continue
+		}
+		meta[filepath.Clean(mount.Mount)] = diskMountMeta{source: mount.Source, fstype: mount.FSType}
+	}
+	return meta
+}
+
+// diskAssignFolderNames gives every measured directory a short, unique label:
+// a home-relative path when possible, otherwise the base name. Duplicate base
+// names are qualified so the meter's colour map never collides.
+func diskAssignFolderNames(folders []DiskFolder, home string) {
+	if len(folders) == 0 {
+		return
+	}
+	names := make(map[string]int, len(folders))
+	for index := range folders {
+		folders[index].Name = diskFolderName(folders[index].Path, home)
+		names[folders[index].Name]++
+	}
+	for index := range folders {
+		if names[folders[index].Name] > 1 {
+			folders[index].Name = diskFolderQualifiedName(folders[index].Path, home)
+		}
+	}
+}
+
+func diskFolderName(path, home string) string {
+	if home != "" {
+		if path == home {
+			return "~"
+		}
+		if rel, ok := diskHomeRelative(path, home); ok {
+			return rel
+		}
+	}
+	return filepath.Base(path)
+}
+
+func diskFolderQualifiedName(path, home string) string {
+	if home != "" {
+		if path == home {
+			return "~"
+		}
+		if rel, ok := diskHomeRelative(path, home); ok {
+			return "~/" + rel
+		}
+	}
+	return path
+}
+
+// diskHomeRelative returns path relative to home when it is a descendant, and
+// never a ".." escape.
+func diskHomeRelative(path, home string) (string, bool) {
+	rel, err := filepath.Rel(home, path)
+	if err != nil || rel == "." || rel == ".." || filepath.IsAbs(rel) {
+		return "", false
+	}
+	if strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return rel, true
+}
+
 // diskFileKey identifies one inode so a hardlinked file is counted once.
 type diskFileKey struct {
 	dev uint64
 	ino uint64
 }
 
+// diskFolderReadBatch bounds one ReadDir allocation. A directory with a
+// million entries is consumed in 256-entry slices, so the walker can stop on
+// its shared budget or deadline without the runtime reading and sorting the
+// whole directory first.
+const diskFolderReadBatch = 256
+
 // diskFolderBytes sums the allocated blocks of one folder tree. It never
 // crosses to another device, never follows a symlink, and stops at the shared
 // deadline or entry budget.
 func diskFolderBytes(root string, dev uint64, deadline time.Time, budget *int) uint64 {
+	if budget == nil || *budget <= 0 {
+		return 0
+	}
+	// The walker's root counts as one visited entry, matching the old WalkDir
+	// budget so a caller-supplied one-entry budget still stops immediately.
+	*budget--
 	var total uint64
 	var seen map[diskFileKey]struct{}
-	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+	stack := []string{root}
+	for len(stack) > 0 {
 		if diskScanExpired(deadline) || *budget <= 0 {
-			return fs.SkipAll
+			break
 		}
-		*budget--
-		if walkErr != nil {
-			if entry != nil && entry.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
+		dir := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if diskFolderDirBytes(dir, dev, deadline, budget, &total, &seen, &stack) {
+			break
 		}
-		info, err := entry.Info()
-		if err != nil {
-			return nil
-		}
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok {
-			return nil
-		}
-		if uint64(stat.Dev) != dev {
-			if entry.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		if !info.Mode().IsRegular() {
-			return nil
-		}
-		if stat.Nlink > 1 {
-			key := diskFileKey{dev: uint64(stat.Dev), ino: uint64(stat.Ino)}
-			if seen == nil {
-				seen = make(map[diskFileKey]struct{})
-			}
-			if _, duplicate := seen[key]; duplicate {
-				return nil
-			}
-			seen[key] = struct{}{}
-		}
-		var bytes uint64
-		if stat.Blocks > 0 {
-			value, ok := diskByteCount(uint64(stat.Blocks), 512)
-			if !ok {
-				return nil
-			}
-			bytes = value
-		} else if info.Size() > 0 {
-			bytes = uint64(info.Size())
-		}
-		total = diskSaturatingAdd(total, bytes)
-		return nil
-	})
+	}
 	return total
+}
+
+// openWalkDir opens dir without following a trailing symlink or blocking on a
+// replacement FIFO, and confirms the opened directory still lives on dev.
+func openWalkDir(dir string, dev uint64) (*os.File, error) {
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil || uint64(st.Dev) != dev {
+		_ = unix.Close(fd)
+		if err != nil {
+			return nil, err
+		}
+		return nil, syscall.EXDEV
+	}
+	return os.NewFile(uintptr(fd), dir), nil
+}
+
+// diskFolderDirBytes reads one directory in bounded batches and reports true
+// when the shared budget or deadline ended the whole walk.
+func diskFolderDirBytes(dir string, dev uint64, deadline time.Time, budget *int, total *uint64, seen *map[diskFileKey]struct{}, stack *[]string) bool {
+	handle, err := openWalkDir(dir, dev)
+	if err != nil {
+		return false
+	}
+	defer handle.Close()
+	dirFD := int(handle.Fd())
+	for {
+		if diskScanExpired(deadline) || *budget <= 0 {
+			return true
+		}
+		entries, readErr := handle.ReadDir(diskFolderReadBatch)
+		for _, entry := range entries {
+			if diskScanExpired(deadline) || *budget <= 0 {
+				return true
+			}
+			*budget--
+			name := entry.Name()
+			// Fstatat with AT_SYMLINK_NOFOLLOW inspects each entry relative to
+			// the open directory descriptor and never follows symlinks.
+			var stat unix.Stat_t
+			if err := unix.Fstatat(dirFD, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+				continue
+			}
+			if uint64(stat.Dev) != dev {
+				continue
+			}
+			fileType := stat.Mode & unix.S_IFMT
+			if fileType == unix.S_IFDIR {
+				*stack = append(*stack, filepath.Join(dir, name))
+				continue
+			}
+			if fileType != unix.S_IFREG {
+				continue
+			}
+			if stat.Nlink > 1 {
+				key := diskFileKey{dev: uint64(stat.Dev), ino: uint64(stat.Ino)}
+				if *seen == nil {
+					*seen = make(map[diskFileKey]struct{})
+				}
+				if _, duplicate := (*seen)[key]; duplicate {
+					continue
+				}
+				(*seen)[key] = struct{}{}
+			}
+			var bytes uint64
+			if stat.Blocks > 0 {
+				value, ok := diskByteCount(uint64(stat.Blocks), 512)
+				if !ok {
+					continue
+				}
+				bytes = value
+			} else if stat.Size > 0 {
+				bytes = uint64(stat.Size)
+			}
+			*total = diskSaturatingAdd(*total, bytes)
+		}
+		if readErr != nil {
+			return false
+		}
+	}
 }
 
 // diskScanExpired reports whether the shared scan deadline has passed. A zero

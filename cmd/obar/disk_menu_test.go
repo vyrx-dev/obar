@@ -65,7 +65,7 @@ func TestDiskMenuRootSummaryIsCalmAndUnboxed(t *testing.T) {
 		diskTestRoot(),
 		{Mount: "/boot", AvailBytes: 900 << 20, Percent: 4},
 	}
-	header, items := diskMenuItems(mounts, nil, false)
+	header, items := diskMenuItems(mounts, nil, nil, false)
 	if header.Title != "" || header.Icon != 0 {
 		t.Fatalf("header = %+v, want the calm empty battery-style header", header)
 	}
@@ -104,7 +104,7 @@ func TestDiskMenuRootWarningsTintTheSummary(t *testing.T) {
 		{"critical", system.DiskMount{Mount: "/", TotalBytes: 100 << 30, UsedBytes: 95 << 30, AvailBytes: 5 << 30, Percent: 95, Critical: true}, string(diskMenuIcon) + "  95G / 100G", false, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			_, items := diskMenuItems([]system.DiskMount{test.mount}, nil, false)
+			_, items := diskMenuItems([]system.DiskMount{test.mount}, nil, nil, false)
 			row := diskRowByLabel(t, items, test.label)
 			if row.DetailWarning != test.warning || row.DetailCritical != test.critical {
 				t.Fatalf("flags = warning %v critical %v, want warning %v critical %v",
@@ -122,7 +122,7 @@ func TestDiskMenuShowsBootOnlyWhenLow(t *testing.T) {
 		diskTestRoot(),
 		{Mount: "/boot", AvailBytes: 900 << 20, Percent: 4},
 	}
-	_, items := diskMenuItems(healthy, nil, false)
+	_, items := diskMenuItems(healthy, nil, nil, false)
 	if hasDiskLabel(items, "/boot low") {
 		t.Fatalf("healthy /boot still has a warning row: %+v", items)
 	}
@@ -131,7 +131,7 @@ func TestDiskMenuShowsBootOnlyWhenLow(t *testing.T) {
 		diskTestRoot(),
 		{Mount: "/boot", AvailBytes: 120 << 20, Percent: 70, Warning: true},
 	}
-	_, items = diskMenuItems(warning, nil, false)
+	_, items = diskMenuItems(warning, nil, nil, false)
 	row := diskRowByLabel(t, items, "/boot low")
 	if row.Trailing != "120M free" || !row.DetailWarning || row.DetailCritical {
 		t.Fatalf("warning row = %+v, want an amber 120M free line", row)
@@ -141,7 +141,7 @@ func TestDiskMenuShowsBootOnlyWhenLow(t *testing.T) {
 		diskTestRoot(),
 		{Mount: "/boot", AvailBytes: 60 << 20, Percent: 90, Critical: true},
 	}
-	_, items = diskMenuItems(critical, nil, false)
+	_, items = diskMenuItems(critical, nil, nil, false)
 	row = diskRowByLabel(t, items, "/boot low")
 	if row.Trailing != "60M free" || !row.DetailCritical {
 		t.Fatalf("critical row = %+v, want a red 60M free line", row)
@@ -165,7 +165,7 @@ func TestDiskMenuFolderRows(t *testing.T) {
 		{Name: "Pictures", Bytes: 2 << 30},
 		{Name: "Videos", Bytes: 617 << 20},
 	}
-	_, items := diskMenuItems([]system.DiskMount{diskTestRoot()}, folders, false)
+	_, items := diskMenuItems([]system.DiskMount{diskTestRoot()}, nil, folders, false)
 	assertNoDiskBoxes(t, items)
 	if !hasDiskLabel(items, "folders") {
 		t.Fatalf("missing folders heading: %+v", items)
@@ -319,7 +319,7 @@ func TestDiskMenuExcludesOtherFilesystemFoldersFromMeter(t *testing.T) {
 		t.Error("Games is on a separate filesystem yet contributed to the root meter")
 	}
 
-	_, items := diskMenuItems([]system.DiskMount{root}, folders, false)
+	_, items := diskMenuItems([]system.DiskMount{root}, nil, folders, false)
 	games := diskRowByLabel(t, items, "Games")
 	if games.Trailing != "50G" || games.LeadingDot.A != 0 || !games.LeadingDotSlot {
 		t.Fatalf("Games row = %+v, want a listed row with an aligned empty slot", games)
@@ -337,7 +337,7 @@ func TestDiskStoragePlanEmptyWithoutStorage(t *testing.T) {
 }
 
 func TestDiskMenuScanningState(t *testing.T) {
-	_, items := diskMenuItems([]system.DiskMount{diskTestRoot()}, nil, true)
+	_, items := diskMenuItems([]system.DiskMount{diskTestRoot()}, nil, nil, true)
 	assertNoDiskBoxes(t, items)
 	if !hasDiskLabel(items, "folders") {
 		t.Fatalf("missing folders heading: %+v", items)
@@ -349,14 +349,14 @@ func TestDiskMenuScanningState(t *testing.T) {
 }
 
 func TestDiskMenuHidesFolderSectionWhenEmpty(t *testing.T) {
-	_, items := diskMenuItems([]system.DiskMount{diskTestRoot()}, nil, false)
+	_, items := diskMenuItems([]system.DiskMount{diskTestRoot()}, nil, nil, false)
 	if hasDiskLabel(items, "folders") || hasDiskLabel(items, "scanning…") {
 		t.Fatalf("empty loaded folders still draw a section: %+v", items)
 	}
 }
 
 func TestDiskMenuEmptyState(t *testing.T) {
-	header, items := diskMenuItems(nil, nil, true)
+	header, items := diskMenuItems(nil, nil, nil, true)
 	if header.Title != "" || header.Icon != 0 {
 		t.Fatalf("header = %+v, want no title bar", header)
 	}
@@ -379,6 +379,174 @@ func TestDiskMenuLoadingState(t *testing.T) {
 	}
 	assertNoDiskBoxes(t, items)
 	assertNoDiskMeters(t, items)
+}
+
+func TestDiskMenuCustomMountMeters(t *testing.T) {
+	extra := []system.DiskMount{
+		{
+			Mount:      "/mnt/games",
+			TotalBytes: 2 << 40,
+			UsedBytes:  3 << 39,
+			AvailBytes: 1 << 39,
+			Percent:    75,
+			Warning:    true,
+		},
+		{
+			Mount:      "/data",
+			TotalBytes: 1 << 40,
+			UsedBytes:  1 << 39,
+			AvailBytes: 1 << 39,
+			Percent:    50,
+		},
+	}
+	folders := []system.DiskFolder{{Name: "Downloads", Path: "/home/u/Downloads", Bytes: 63 << 30}}
+	_, items := diskMenuItems([]system.DiskMount{diskTestRoot()}, extra, folders, false)
+	assertNoDiskBoxes(t, items)
+
+	games := diskRowByLabel(t, items, "/mnt/games")
+	if !games.Static || !games.Meter || games.Height != diskMountRowHeight {
+		t.Fatalf("games row = %+v, want a %d px static meter", games, diskMountRowHeight)
+	}
+	if games.Trailing != "75%" || games.Level != 75 {
+		t.Errorf("games meter = trailing %q level %d, want 75", games.Trailing, games.Level)
+	}
+	if games.Detail != "1.5T / 2T · 512G free" {
+		t.Errorf("games detail = %q, want used / total and free", games.Detail)
+	}
+	if !games.DetailWarning || games.DetailCritical {
+		t.Errorf("games flags = warning %v critical %v, want amber", games.DetailWarning, games.DetailCritical)
+	}
+	if data := diskRowByLabel(t, items, "/data"); data.Trailing != "50%" || data.Level != 50 {
+		t.Errorf("data meter = %+v, want 50%%", data)
+	}
+
+	rootIndex := -1
+	gamesIndex := -1
+	dataIndex := -1
+	foldersIndex := -1
+	for index, item := range items {
+		switch {
+		case item.Label == string(diskMenuIcon)+"  279G / 459G":
+			rootIndex = index
+		case item.Label == "/mnt/games":
+			gamesIndex = index
+		case item.Label == "/data":
+			dataIndex = index
+		case item.Label == "folders":
+			foldersIndex = index
+		}
+	}
+	if !(rootIndex >= 0 && rootIndex < gamesIndex && gamesIndex < dataIndex && dataIndex < foldersIndex) {
+		t.Fatalf("row order = root %d games %d data %d folders %d, want custom meters between root and folders",
+			rootIndex, gamesIndex, dataIndex, foldersIndex)
+	}
+}
+
+func TestDiskMenuShowsAllCustomFolders(t *testing.T) {
+	folders := make([]system.DiskFolder, 0, 9)
+	for index := 0; index < 9; index++ {
+		folders = append(folders, system.DiskFolder{
+			Name:  "project-" + string(rune('a'+index)),
+			Path:  "/home/u/project-" + string(rune('a'+index)),
+			Bytes: uint64(index+1) << 30,
+		})
+	}
+	_, items := diskMenuItems([]system.DiskMount{diskTestRoot()}, nil, folders, false)
+	if !hasDiskLabel(items, "folders") {
+		t.Fatalf("missing folders heading: %+v", items)
+	}
+	for _, folder := range folders {
+		if !hasDiskLabel(items, folder.Name) {
+			t.Fatalf("missing folder row %q in %+v", folder.Name, items)
+		}
+	}
+}
+
+func TestDiskMenuNestedFoldersCountOnceOnTheMeter(t *testing.T) {
+	root := diskTestRoot()
+	root.FSID = [2]int32{1, 2}
+	root.HasFSID = true
+	work := system.DiskFolder{
+		Name: "work", Path: "/home/u/work", Bytes: 100 << 30,
+		FSID: root.FSID, HasFSID: true,
+	}
+	nested := system.DiskFolder{
+		Name: "work/app", Path: "/home/u/work/app", Bytes: 60 << 30,
+		FSID: root.FSID, HasFSID: true,
+	}
+	folders := []system.DiskFolder{work, nested}
+
+	plan := diskStoragePlan(folders, root)
+	if _, ok := plan.colors["work/app"]; ok {
+		t.Fatalf("plan colours = %+v, want the nested folder excluded from the meter", plan.colors)
+	}
+	if plan.colors["work"] != theme.DiskSegmentColors[0] {
+		t.Fatalf("work colour = %#v, want the first segment colour", plan.colors["work"])
+	}
+	if len(plan.segments) != 2 || plan.segments[1].Color != theme.DiskOtherFill {
+		t.Fatalf("segments = %+v, want work plus other-used", plan.segments)
+	}
+
+	_, items := diskMenuItems([]system.DiskMount{root}, nil, folders, false)
+	parent := diskRowByLabel(t, items, "work")
+	if parent.LeadingDot != theme.DiskSegmentColors[0] {
+		t.Fatalf("work row = %+v, want its meter colour", parent)
+	}
+	child := diskRowByLabel(t, items, "work/app")
+	if child.LeadingDot.A != 0 || !child.LeadingDotSlot {
+		t.Fatalf("work/app row = %+v, want an aligned empty dot slot", child)
+	}
+	if child.Trailing != "60G" {
+		t.Fatalf("work/app trailing = %q, want its measured 60G", child.Trailing)
+	}
+}
+
+func TestDiskStoragePlanUsesResolvedPathForAliasNesting(t *testing.T) {
+	root := diskTestRoot()
+	alias := system.DiskFolder{
+		Name: "alias", Path: "/home/u/alias", ResolvedPath: "/home/u/work", Bytes: 100 << 30,
+	}
+	nested := system.DiskFolder{
+		Name: "work/app", Path: "/home/u/work/app", ResolvedPath: "/home/u/work/app", Bytes: 60 << 30,
+	}
+	folders := []system.DiskFolder{alias, nested}
+
+	plan := diskStoragePlan(folders, root)
+	if _, ok := plan.colors["work/app"]; ok {
+		t.Fatalf("plan colours = %+v, want the nested resolved path excluded", plan.colors)
+	}
+	if plan.colors["alias"] != theme.DiskSegmentColors[0] {
+		t.Fatalf("alias colour = %#v, want the first segment colour", plan.colors["alias"])
+	}
+
+	_, items := diskMenuItems([]system.DiskMount{root}, nil, folders, false)
+	if row := diskRowByLabel(t, items, "alias"); row.LeadingDot != theme.DiskSegmentColors[0] {
+		t.Fatalf("alias row = %+v, want its meter colour", row)
+	}
+	if row := diskRowByLabel(t, items, "work/app"); row.LeadingDot.A != 0 || !row.LeadingDotSlot {
+		t.Fatalf("work/app row = %+v, want an aligned empty dot slot", row)
+	}
+}
+
+func TestDiskStoragePlanKeepsSymlinkOutsideSeparate(t *testing.T) {
+	root := diskTestRoot()
+	work := system.DiskFolder{
+		Name: "work", Path: "/home/u/work", ResolvedPath: "/home/u/work", Bytes: 100 << 30,
+	}
+	outside := system.DiskFolder{
+		Name: "work/link", Path: "/home/u/work/link", ResolvedPath: "/outside", Bytes: 60 << 30,
+	}
+	plan := diskStoragePlan([]system.DiskFolder{work, outside}, root)
+	if plan.colors["work"] != theme.DiskSegmentColors[0] {
+		t.Fatalf("work colour = %#v, want the first segment colour", plan.colors["work"])
+	}
+	if plan.colors["work/link"] != theme.DiskSegmentColors[1] {
+		t.Fatalf("link colour = %#v, want the second segment colour for its separate resolved path",
+			plan.colors["work/link"])
+	}
+	if len(plan.segments) != 3 || plan.segments[2].Color != theme.DiskOtherFill {
+		t.Fatalf("segments = %+v, want both folders plus other-used", plan.segments)
+	}
 }
 
 func TestFormatDiskBytes(t *testing.T) {

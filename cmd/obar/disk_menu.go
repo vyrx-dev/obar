@@ -12,8 +12,9 @@ import (
 )
 
 // The disk card is a calm, read-only summary: one root hero meter, a /boot
-// warning only when it matters, and the largest home folders. The folder scan
-// is the only slow part, so its result is cached and refreshed at a 60 s floor.
+// warning only when it matters, optional settings.diskPaths mount meters, and
+// the measured folders. The folder scan is the only slow part, so its result
+// is cached and refreshed at a 60 s floor.
 const (
 	diskMenuLimit         = 6
 	diskFolderLimit       = 6
@@ -26,7 +27,10 @@ const (
 	// breathe; folder rows stay one tight line.
 	diskStatusHeight int32 = 52
 	diskRowHeight    int32 = 24
-	diskCardGap      int32 = 6
+	// A custom mount point gets the same two text lines as the hero row but a
+	// slightly tighter height, so several fit without boxing the card.
+	diskMountRowHeight int32 = 48
+	diskCardGap        int32 = 6
 	// diskSegmentMinShare keeps a folder below one percent of the whole disk
 	// off the meter: its slice would be a sub-pixel sliver even though the
 	// folder still earns a clean row in the list below.
@@ -44,7 +48,7 @@ type diskMeterPlan struct {
 // diskMenuItems builds the card. An empty mount list is a quiet status row.
 // The header is empty on purpose: the card opens straight into its content,
 // like the battery card.
-func diskMenuItems(mounts []system.DiskMount, folders []system.DiskFolder, scanning bool) (menu.Header, []menu.Item) {
+func diskMenuItems(mounts, extraMounts []system.DiskMount, folders []system.DiskFolder, scanning bool) (menu.Header, []menu.Item) {
 	if len(mounts) == 0 {
 		return menu.Header{}, []menu.Item{
 			{Spacer: true, Height: diskCardGap},
@@ -70,6 +74,21 @@ func diskMenuItems(mounts []system.DiskMount, folders []system.DiskFolder, scann
 			MeterSegments:  plan.segments,
 		},
 	)
+	// A configured mount point earns its own compact meter, below the root and
+	// above the folder list. No arbitrary count: the card scrolls when needed.
+	for _, mount := range extraMounts {
+		items = append(items, menu.Item{
+			Static:         true,
+			Meter:          true,
+			Height:         diskMountRowHeight,
+			Label:          mount.Mount,
+			Detail:         fmt.Sprintf("%s / %s · %s free", formatDiskBytes(mount.UsedBytes), formatDiskBytes(mount.TotalBytes), formatDiskBytes(mount.AvailBytes)),
+			Trailing:       fmt.Sprintf("%d%%", mount.Percent),
+			Level:          mount.Percent,
+			DetailWarning:  mount.Warning,
+			DetailCritical: mount.Critical,
+		})
+	}
 	// A healthy boot partition is not worth a row; only the low-space warning
 	// earns one, because a full /boot breaks the next NixOS rebuild.
 	if boot, ok := diskBootMount(mounts); ok && (boot.Warning || boot.Critical) {
@@ -125,6 +144,9 @@ func diskMenuItems(mounts []system.DiskMount, folders []system.DiskFolder, scann
 //   - Folders measured on another filesystem (a separate /home partition, an
 //     external ~/Games drive) never contribute to the root pool's slices,
 //     though they still earn a row in the folder list.
+//   - A nested custom directory (both ~/work and ~/work/app configured) is
+//     listed once but counted once: only the top-level folder receives a meter
+//     slice, so the same bytes never appear twice on the bar.
 //   - On btrfs, reflinks, snapshots and compression can make the per-folder
 //     block totals exceed the mount's own used figure. The folder weights are
 //     normalized against used space first, and only then does the one-percent
@@ -135,7 +157,6 @@ func diskStoragePlan(folders []system.DiskFolder, root system.DiskMount) diskMet
 		return diskMeterPlan{}
 	}
 	usable := make([]system.DiskFolder, 0, len(folders))
-	rawSum := uint64(0)
 	for _, folder := range folders {
 		if folder.Bytes == 0 {
 			continue
@@ -144,6 +165,10 @@ func diskStoragePlan(folders []system.DiskFolder, root system.DiskMount) diskMet
 			continue
 		}
 		usable = append(usable, folder)
+	}
+	usable = diskTopLevelFolders(usable)
+	rawSum := uint64(0)
+	for _, folder := range usable {
 		rawSum = diskByteSum(rawSum, folder.Bytes)
 	}
 	factor := 1.0
@@ -179,6 +204,43 @@ func diskStoragePlan(folders []system.DiskFolder, root system.DiskMount) diskMet
 		})
 	}
 	return plan
+}
+
+// diskTopLevelFolders drops any folder whose resolved path is a strict
+// descendant of another eligible folder. The nested folder keeps its row in the
+// list, but its bytes must not be counted a second time on the root meter.
+func diskTopLevelFolders(folders []system.DiskFolder) []system.DiskFolder {
+	if len(folders) < 2 {
+		return folders
+	}
+	top := make([]system.DiskFolder, 0, len(folders))
+	for _, folder := range folders {
+		path := diskFolderAncestryPath(folder)
+		nested := false
+		for _, other := range folders {
+			otherPath := diskFolderAncestryPath(other)
+			if path == "" || otherPath == "" || path == otherPath {
+				continue
+			}
+			if strings.HasPrefix(path, otherPath+"/") {
+				nested = true
+				break
+			}
+		}
+		if !nested {
+			top = append(top, folder)
+		}
+	}
+	return top
+}
+
+// diskFolderAncestryPath prefers the canonical target so a symlink alias and
+// its target never both count toward the same nested bytes.
+func diskFolderAncestryPath(folder system.DiskFolder) string {
+	if folder.ResolvedPath != "" {
+		return folder.ResolvedPath
+	}
+	return folder.Path
 }
 
 // diskByteSum adds two byte counts without wrapping, so a pathological folder

@@ -1266,12 +1266,15 @@ func main() {
 	bluetoothPending := make(map[dbus.ObjectPath]string)
 	menuCloses := make(chan struct{}, 4)
 	type diskProbeResult struct {
-		epoch      uint64
-		mounts     []system.DiskMount
-		hasMounts  bool
-		folders    []system.DiskFolder
-		hasFolders bool
-		done       bool
+		epoch          uint64
+		mounts         []system.DiskMount
+		hasMounts      bool
+		extraMounts    []system.DiskMount
+		hasExtraMounts bool
+		folders        []system.DiskFolder
+		hasFolders     bool
+		foldersScanned bool
+		done           bool
 	}
 	// One disk probe is in flight at a time, so a burst of opens never starts
 	// a second /proc/mounts read or folder walk. The mounts stage is sent
@@ -1478,13 +1481,16 @@ func main() {
 	// diskMountResults. Folders change slowly, so they get a cache floor.
 	var diskMounts []system.DiskMount
 	var diskMountsLoaded bool
+	var diskExtraMounts []system.DiskMount
 	var diskFolders []system.DiskFolder
 	var diskFoldersLoaded bool
 	var diskFoldersCachedAt time.Time
+	var diskCustomCache system.DiskFolderCache
 	var diskMenuEpoch uint64
 	var diskRefreshInFlight bool
 	var diskRefreshQueued bool
 	diskHome, _ := os.UserHomeDir()
+	diskPaths := loadedSettings.DiskPaths
 
 	var trayMenu *menu.Menu
 	var trayMenuBar *bar.Bar
@@ -2396,23 +2402,48 @@ func main() {
 		epoch := diskMenuEpoch
 		scanFolders := !diskFoldersLoaded || time.Since(diskFoldersCachedAt) >= diskFolderCacheTTL
 		home := diskHome
+		customPaths := diskPaths
 		go func() {
 			mounts := system.ReadDiskMounts(diskMenuLimit)
+			var extraMounts []system.DiskMount
+			var folders []system.DiskFolder
+			hasFolders := false
+			if len(customPaths) > 0 && !scanFolders {
+				// The folder floor is warm, but the custom cache validates its
+				// own resolved path list: a drive mounted over a previously
+				// scanned directory refreshes here and must reach the card so
+				// the same path never appears as both meter and folder.
+				extraMounts, folders = system.ReadCustomDiskEntries(customPaths, mounts, &diskCustomCache, time.Now())
+				hasFolders = true
+			}
 			diskMountResults <- diskProbeResult{
-				epoch:     epoch,
-				mounts:    mounts,
-				hasMounts: true,
-				done:      !scanFolders,
+				epoch:          epoch,
+				mounts:         mounts,
+				hasMounts:      true,
+				extraMounts:    extraMounts,
+				hasExtraMounts: len(customPaths) > 0,
+				folders:        folders,
+				hasFolders:     hasFolders,
+				done:           !scanFolders,
 			}
 			if !scanFolders {
 				return
 			}
-			folders := system.ReadHomeFolders(home, diskFolderLimit, diskFolderScanTimeout)
+			if len(customPaths) > 0 {
+				// The custom probe keeps its own 60 s cache, so reopening the
+				// card within a minute is a cache hit, not another walk.
+				extraMounts, folders = system.ReadCustomDiskEntries(customPaths, mounts, &diskCustomCache, time.Now())
+			} else {
+				folders = system.ReadHomeFolders(home, diskFolderLimit, diskFolderScanTimeout)
+			}
 			diskMountResults <- diskProbeResult{
-				epoch:      epoch,
-				folders:    folders,
-				hasFolders: true,
-				done:       true,
+				epoch:          epoch,
+				extraMounts:    extraMounts,
+				hasExtraMounts: len(customPaths) > 0,
+				folders:        folders,
+				hasFolders:     true,
+				foldersScanned: true,
+				done:           true,
 			}
 		}()
 	}
@@ -2451,7 +2482,7 @@ func main() {
 		}
 		header, items := diskMenuLoadingItems()
 		if diskMountsLoaded {
-			header, items = diskMenuItems(diskMounts, diskFolders, !diskFoldersLoaded)
+			header, items = diskMenuItems(diskMounts, diskExtraMounts, diskFolders, !diskFoldersLoaded)
 		}
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleDisk))
 		if err := m.Open(header, items); err != nil {
@@ -4571,13 +4602,18 @@ func main() {
 				if result.hasMounts {
 					diskMounts, diskMountsLoaded = result.mounts, true
 				}
+				if result.hasExtraMounts {
+					diskExtraMounts = result.extraMounts
+				}
 				if result.hasFolders {
 					diskFolders, diskFoldersLoaded = result.folders, true
-					diskFoldersCachedAt = time.Now()
+					if result.foldersScanned {
+						diskFoldersCachedAt = time.Now()
+					}
 				}
 				if diskMenu != nil && diskMenu.IsOpen() && diskMenuBar != nil &&
 					bars[diskMenuBar.Output()] == diskMenuBar {
-					header, items := diskMenuItems(diskMounts, diskFolders, !diskFoldersLoaded)
+					header, items := diskMenuItems(diskMounts, diskExtraMounts, diskFolders, !diskFoldersLoaded)
 					diskMenu.SetItems(header, items)
 				}
 			}
