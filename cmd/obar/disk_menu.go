@@ -23,12 +23,14 @@ const (
 
 	// diskMenuIcon is the CaskaydiaCove Nerd Font disk mark.
 	diskMenuIcon rune = '\U000F01BC'
-	// The hero meter gives two text lines plus the segmented track room to
-	// breathe; folder rows stay one tight line.
-	diskStatusHeight int32 = 52
+	// The hero meter is one compact text line plus the segmented track: the
+	// bar module just above the card already shows the percentage, so the row
+	// does not repeat it on a second line.
+	diskStatusHeight int32 = 34
 	diskRowHeight    int32 = 24
-	// A custom mount point gets the same two text lines as the hero row but a
-	// slightly tighter height, so several fit without boxing the card.
+	// A custom mount point keeps the wider two-line row: its path labels the
+	// row and its used / total / free detail explains it, so several fit
+	// without boxing the card.
 	diskMountRowHeight int32 = 48
 	diskCardGap        int32 = 6
 	// diskSegmentMinShare keeps a folder below one percent of the whole disk
@@ -66,8 +68,7 @@ func diskMenuItems(mounts, extraMounts []system.DiskMount, folders []system.Disk
 			Meter:          true,
 			Height:         diskStatusHeight,
 			Label:          string(diskMenuIcon) + "  " + fmt.Sprintf("%s / %s", formatDiskBytes(root.UsedBytes), formatDiskBytes(root.TotalBytes)),
-			Detail:         fmt.Sprintf("%s free", formatDiskBytes(root.AvailBytes)),
-			Trailing:       fmt.Sprintf("%d%%", root.Percent),
+			Trailing:       fmt.Sprintf("%s free", formatDiskBytes(root.AvailBytes)),
 			Level:          root.Percent,
 			DetailWarning:  root.Warning,
 			DetailCritical: root.Critical,
@@ -143,7 +144,9 @@ func diskMenuItems(mounts, extraMounts []system.DiskMount, folders []system.Disk
 // Two defensiveness rules keep the breakdown honest:
 //   - Folders measured on another filesystem (a separate /home partition, an
 //     external ~/Games drive) never contribute to the root pool's slices,
-//     though they still earn a row in the folder list.
+//     though they still earn a row in the folder list. Pool membership comes
+//     from the backing device, because btrfs subvolumes of one pool report a
+//     different statfs id each.
 //   - A nested custom directory (both ~/work and ~/work/app configured) is
 //     listed once but counted once: only the top-level folder receives a meter
 //     slice, so the same bytes never appear twice on the bar.
@@ -161,7 +164,7 @@ func diskStoragePlan(folders []system.DiskFolder, root system.DiskMount) diskMet
 		if folder.Bytes == 0 {
 			continue
 		}
-		if root.HasFSID && folder.HasFSID && folder.FSID != root.FSID {
+		if !diskFolderOnRootPool(folder, root) {
 			continue
 		}
 		usable = append(usable, folder)
@@ -204,6 +207,19 @@ func diskStoragePlan(folders []system.DiskFolder, root system.DiskMount) diskMet
 		})
 	}
 	return plan
+}
+
+// diskFolderOnRootPool reports whether a folder's bytes belong to the root
+// mount's storage pool. The backing device is authoritative when both rows
+// carry one: btrfs subvolumes share the device yet report distinct statfs ids,
+// so the id alone would drop every home folder on a NixOS root. Systems that
+// expose no device fall back to the filesystem id, which keeps a separate /home
+// partition or an external drive out of the root meter.
+func diskFolderOnRootPool(folder system.DiskFolder, root system.DiskMount) bool {
+	if root.Source != "" && folder.Source != "" {
+		return folder.Source == root.Source
+	}
+	return !(root.HasFSID && folder.HasFSID && folder.FSID != root.FSID)
 }
 
 // diskTopLevelFolders drops any folder whose resolved path is a strict
