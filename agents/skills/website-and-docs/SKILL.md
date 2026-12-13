@@ -118,7 +118,7 @@ The pager is a plain hairline-separated flex row: no boxes, no fills. Left is
 Show only the eleven modules and surfaces that open a popup: `wifi`,
 `bluetooth`, `volume`, `battery`, `github`, `media`, `ai`, `clock` (calendar),
 `notifications`, `layout editor`, and `wallpaper`. Do not add bar-only rows
-(`workspaces`, `recording`, `tray`, `nix`, `cpu`, `memory`, `disk`), `.stage-bar`,
+(`workspaces`, `recording`, `tray`, `updates`, `cpu`, `memory`, `disk`), `.stage-bar`,
 or `.stage-simple`. The right stage shows only the hovered card, never a
 miniature bar. Hover and focus switch the preview; clicking a row opens its
 reference. Keep the `modules.html` workbench on the same eleven rows while

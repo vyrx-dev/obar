@@ -1,12 +1,20 @@
 # TODO
 
-## Current state (2026-12-06)
+## Current state (2026-12-14)
 
-All planned implementation phases are complete and merged (`0.6.0` on `main`), and
-the `release/final-cleanup-polish` branch completes pre-release hardening, visual
-polish, licensing alignment, and public documentation.
+All planned phases plus post-0.6.0 upgrades (PRs #89–#95) are merged on `main` (`e647e9e`).
+Latest 60 s idle benchmark (`scripts/measure-idle.sh` on `main`): **24.84 MB PSS**, **29.51 MB cold VmRSS** (settles ~20 MB), **10.46 MB private dirty**, **424 kB `wl_shm`**, **0.45% CPU**, **19 threads**.
 
-Shipped on `release/final-cleanup-polish`:
+Recently shipped (PRs #89–#95):
+- **PR #89**: Disk segmented `/` storage bar (reusing cached folder scan data) + `~/Games` default folder.
+- **PR #90**: CPU hwmon symlink temp fix, compact per-core vertical bar strip (up to 32 columns), Memory borderless swap bar, and top 5 processes on both CPU and Memory cards.
+- **PR #91**: Event-driven audio output/input switch replacement toasts (`pactl subscribe`, zero polling) + Media bar default `🎧 Title` with middle-click icon-only toggle.
+- **PR #92**: Universal **Last Update** (`updates`) module across NixOS, Arch/CachyOS/derivatives, Ubuntu/Debian/derivatives, Fedora (DNF4+DNF5), Void, and openSUSE with native Nerd Font logos, automatic legacy `nix` migration, detailed NixOS card, and compact non-NixOS card.
+- **PR #93**: Multi-monitor tray drawer sync fix (`PointerRouter.enter` + `Bar.SetTrayDrawer`), decoupled urgent vs structural audio workers for immediate volume OSD, and `240×54` OSD with percentage readout up to `200%` and unmuted amber amplification tone.
+- **PR #94**: Configurable `settings.diskPaths` in `layout.json` for arbitrary custom directories and mount points (batched `ReadDir(256)` walk hardened with `O_DIRECTORY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC` + `Fstat`/`Fstatat`, symlink-resolved nested ancestry).
+- **PR #95**: Synced `README.md`, `website/` (`check.py` clean), and `TODO.md` roadmap.
+
+Previously shipped on `release/final-cleanup-polish`:
 - **Visual neutral obsidian refresh**: pure neutral `#141414` graphite palette
   (`R == G == B`) with semantic `#d88484` danger, `#cca86e` warning, and `#7da680`
   active-green tokens in `internal/theme/theme.go`; crisp sharp `0 px` bar-attached
@@ -253,6 +261,7 @@ restore re-times), and emits
   - Standard Wayland `ext_workspace_v1` (`ext-workspace-v1`) as the compositor-agnostic default
   - Compositor-specific IPC backends where richer metadata or activation is needed: Niri (`$NIRI_SOCKET`), Hyprland (`$HYPRLAND_INSTANCE_SIGNATURE`), Sway/i3 IPC (`$SWAYSOCK`), River (`zriver_status_manager_v1`), and dwl/MangoWC
   - Useful protocol-handling references: Noctalia (`noctalia/src/compositors/`, MIT) and Tide (`CompositorBackend.cpp` — architectural reference only, GPL-3.0, never copy code).
+- [ ] **Vertical bar (left/right edges)**: Staged 4-phase orientation refactor: (1) four-edge placement + orientation-aware thickness/rect geometry; (2) 36 px icon-only vertical rail with vertical workspace cells and stacked `HH`/`MM` clock; (3) inward side-anchored popups centered on trigger module; (4) OSD/notify/drag/layout-editor integration and idle memory gate.
 - [ ] **Native OBAR screenshot**: Built-in screenshot trigger/card workflow native to OBAR (region/window/output capture, clipboard + file save, and native toast feedback) without heavy background daemons.
 - [ ] **Showcase video**: Record a concise showcase video demonstrating OBAR's bar, interactive cards, layout editor, wallpaper picker, notifications, and OSD.
 - [ ] Compositors without xray: keep 1.0; a client-side wallpaper-snapshot

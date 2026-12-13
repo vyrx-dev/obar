@@ -18,20 +18,21 @@ OBAR is a lightweight, native Go Wayland status bar (`wl_shm` ARGB8888 + FreeTyp
 | `internal/render/` | ARGB8888 software canvas, FreeType + fontconfig text, supersampled rounded rects/strokes, easing, `Ellipsize` |
 | `internal/theme/` | Single source of truth for cool-charcoal palette, radii, spacing, motion, `SurfaceOpacity`, and `antigravity_mark.svg` |
 | `internal/bar/` | Per-output bar surface, 3-section layout, atomic hit boxes, top/bottom drag gesture, double-click opacity toggle |
-| `internal/modules/` | One renderer file per bar module (`workspaces`, `media`, `recording`, `tray`, `nixupdate`, `cpu`, `memory`, `disk`, `aiusage`, `github`, `bluetooth`, `wifi`, `volume`, `battery`, `clock`) |
+| `internal/modules/` | One renderer file per bar module (`workspaces`, `media`, `recording`, `tray`, `update`, `cpu`, `memory`, `disk`, `aiusage`, `github`, `bluetooth`, `wifi`, `volume`, `battery`, `clock`) |
 | `internal/menu/` | Reusable popup surface, row-list cards, calendar grid, 3-column layout editor, wallpaper carousel |
-| `internal/osd/` | Lazy `obar-osd` overlay capsule for brightness and volume, burst coalescing, auto-hide timer |
+| `internal/osd/` | Lazy `obar-osd` overlay capsule (`240×54`, percentage readout, up to `200%` amber amplification) for brightness and volume, burst coalescing, auto-hide timer |
 | `internal/notify/` | Built-in `org.freedesktop.Notifications` daemon, bounded toast model, lazy per-output `obar-notify` strips |
 | `internal/settings/` | Atomic, size-bounded reader/writer for `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` |
 | `internal/niri/` | Niri `$NIRI_SOCKET` workspace event stream and one-shot `FocusWorkspace` |
 | `internal/clock/` | Minute-boundary timer and `systemd-logind` `PrepareForSleep` resume watch |
-| `internal/system/` | Shared 2 s tick for `/proc/stat` CPU, memory, 30 s disk, and `/proc` recording scan |
-| `internal/nixupdate/` | `/etc/nixos/flake.lock` inotify watch and 30 min day rollover |
+| `internal/system/` | Shared 2 s tick for `/proc/stat` CPU (aggregate + per-core), hwmon temp, memory + swap, 30 s disk + custom `diskPaths`, and `/proc` recording scan |
+| `internal/lastupdate/` | Universal distro update tracker (NixOS, Arch family, Ubuntu/Debian family, Fedora DNF4/DNF5, Void, openSUSE) with single inotify fd and 30 min day rollover |
+| `internal/nixupdate/` | NixOS `/etc/nixos/flake.lock` + running revision + generations backend used by `internal/lastupdate` |
 | `internal/network/` | NetworkManager D-Bus primary connection, Wi-Fi scan/connect/forget |
 | `internal/bluetooth/` | BlueZ D-Bus adapter/device state and card-scoped `org.bluez.Agent1` |
 | `internal/brightness/` | `/sys/class/backlight` `poll(2)` watch (no timer or subprocess) |
 | `internal/battery/` | UPower D-Bus battery snapshot and property signals |
-| `internal/audio/` | PipeWire/WirePlumber control (`wpctl`/`pactl`) and `pactl subscribe` events |
+| `internal/audio/` | PipeWire/WirePlumber control (`wpctl`/`pactl`), decoupled urgent level vs structural device workers, `pactl subscribe` events, and default-switch notifications |
 | `internal/powerprofile/` | `powerprofilesctl` list/get/set wrapper |
 | `internal/mpris/` | Session-bus MPRIS player discovery, metadata, and selection |
 | `internal/artwork/` | Local `file://` and `data:` cover decoding with 2 MB / 16 MP caps |
@@ -40,12 +41,12 @@ OBAR is a lightweight, native Go Wayland status bar (`wl_shm` ARGB8888 + FreeTyp
 | `internal/tray/` | Hand-written `StatusNotifierItem` watcher/host, `com.canonical.dbusmenu` sessions, bounded icon cache |
 | `internal/wallpaper/` | XDG directory scan, ImageMagick thumbnail cache, startup warm, `swaybg` manager |
 | `internal/svgicon/` | Shared `oksvg`/`rasterx` helper for tray SVGs and the Antigravity mark |
-| `scripts/measure-idle.sh` | 60 s idle RSS, CPU ticks, context switches, threads, and first-frame benchmark |
+| `scripts/measure-idle.sh` | 60 s idle RSS, CPU ticks, context switches, threads, and first-frame benchmark (always run after feature additions; keep idle PSS ≤ 25 MB) |
 | `LICENSES/` & `NOTICE` | Verbatim third-party licenses (`wlbar-MIT.txt`) and attribution index |
 
 ## Core Invariants
 
-- **No config DSL or theme file**: Only `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` exists (`modules` plus `settings.{barPosition,trayMode,surfaceOpacity,mediaCompact,mediaPlayer,textModules,notifyPosition,osdPosition,borderRadius}`). Machine-specific overrides use CLI flags; visual tokens belong in `internal/theme/theme.go`.
+- **No config DSL or theme file**: Only `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` exists (`modules` plus `settings.{barPosition,trayMode,surfaceOpacity,mediaCompact,mediaPlayer,textModules,notifyPosition,osdPosition,borderRadius,diskPaths}`). Machine-specific overrides use CLI flags; visual tokens belong in `internal/theme/theme.go`.
 - **Theme is the single source of truth**: Never hardcode colors, radii, paddings, or durations in renderers or cards.
 - **Wayland thread safety**: Every `go-wayland` request and proxy lookup must hold `Client.WlLock()`; `ReadMsg()` stays outside the lock. FreeType calls serialize on `ftMu`.
 - **Event-driven idle contract**: Use D-Bus signals, inotify, `poll(2)`, or compositor events. Never add per-module polling loops or idle timers. Closed cards, hidden OSDs, and empty notification strips must hold zero timers and zero buffers. Unchanged snapshots must skip repaints.
@@ -77,6 +78,7 @@ gofmt -l cmd internal
 nix develop --command go vet ./...
 nix develop --command go build ./...
 nix develop --command go test -race -count=1 ./...
+nix develop --command ./scripts/measure-idle.sh  # after feature additions (target <= 25 MB PSS)
 ```
 
 ## Git & PR Conventions
