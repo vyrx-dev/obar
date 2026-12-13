@@ -1230,3 +1230,194 @@ func layoutBorderRadius(t *testing.T) float64 {
 	value, _ := settings["borderRadius"].(float64)
 	return value
 }
+
+func layoutWorkspaceStyle(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(layoutPath(t))
+	if err != nil {
+		t.Fatalf("read layout: %v", err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatalf("layout json: %v", err)
+	}
+	settingsObject, _ := document["settings"].(map[string]any)
+	value, _ := settingsObject["workspaceStyle"].(string)
+	return value
+}
+
+func TestWorkspaceStyleRoundTrip(t *testing.T) {
+	configDir(t)
+	if err := SaveWorkspaceStyle(WorkspaceStylePills); err != nil {
+		t.Fatalf("SaveWorkspaceStyle() = %v", err)
+	}
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.WorkspaceStyle != WorkspaceStylePills {
+		t.Fatalf("WorkspaceStyle = %q, want pills", values.WorkspaceStyle)
+	}
+	if got := layoutWorkspaceStyle(t); got != WorkspaceStylePills {
+		t.Fatalf("settings.workspaceStyle = %q, want pills", got)
+	}
+
+	if err := SaveWorkspaceStyle(WorkspaceStyleNumbers); err != nil {
+		t.Fatalf("SaveWorkspaceStyle() = %v", err)
+	}
+	values, err = Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.WorkspaceStyle != WorkspaceStyleNumbers {
+		t.Fatalf("WorkspaceStyle = %q, want numbers", values.WorkspaceStyle)
+	}
+}
+
+func TestLoadWorkspaceStyleDefaultsForAbsentEmptyOrInvalid(t *testing.T) {
+	for name, contents := range map[string]string{
+		"absent":     `{"version": 1, "settings": {}}`,
+		"empty":      `{"version": 1, "settings": {"workspaceStyle": ""}}`,
+		"unknown":    `{"version": 1, "settings": {"workspaceStyle": "grid"}}`,
+		"non-string": `{"version": 1, "settings": {"workspaceStyle": 3}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeLayout(t, contents)
+			values, err := Load()
+			if err != nil {
+				t.Fatalf("Load() = %v", err)
+			}
+			if values.WorkspaceStyle != "" {
+				t.Fatalf("WorkspaceStyle = %q, want the empty numbered fallback", values.WorkspaceStyle)
+			}
+		})
+	}
+	writeLayout(t, `{"version": 1, "settings": {"workspaceStyle": "pills"}}`)
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.WorkspaceStyle != WorkspaceStylePills {
+		t.Fatalf("WorkspaceStyle = %q, want pills", values.WorkspaceStyle)
+	}
+}
+
+func TestSaveWorkspaceStyleRejectsUnknownNames(t *testing.T) {
+	configDir(t)
+	for _, style := range []string{"", "grid", "Pills"} {
+		if err := SaveWorkspaceStyle(style); err == nil {
+			t.Fatalf("SaveWorkspaceStyle(%q) accepted an unknown style", style)
+		}
+	}
+	if _, err := os.Stat(layoutPath(t)); !os.IsNotExist(err) {
+		t.Fatalf("a rejected save created the file: %v", err)
+	}
+}
+
+func TestWorkspaceStyleSurvivesEverySettingsSave(t *testing.T) {
+	writeLayout(t, `{
+  "version": 1,
+  "settings": {"workspaceStyle": "pills", "mediaPlayer": "mpd"},
+  "modules": [{"id": "clock", "enabled": true, "section": "right", "order": 0}]
+}`)
+	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true); err != nil {
+		t.Fatalf("SaveViewState() = %v", err)
+	}
+	if got := layoutWorkspaceStyle(t); got != WorkspaceStylePills {
+		t.Fatalf("workspaceStyle after SaveViewState = %q, want pills", got)
+	}
+	if err := SaveMediaPlayer("brave"); err != nil {
+		t.Fatalf("SaveMediaPlayer() = %v", err)
+	}
+	if got := layoutWorkspaceStyle(t); got != WorkspaceStylePills {
+		t.Fatalf("workspaceStyle after SaveMediaPlayer = %q, want pills", got)
+	}
+	if err := SaveTextModules([]string{"cpu"}); err != nil {
+		t.Fatalf("SaveTextModules() = %v", err)
+	}
+	if got := layoutWorkspaceStyle(t); got != WorkspaceStylePills {
+		t.Fatalf("workspaceStyle after SaveTextModules = %q, want pills", got)
+	}
+	if err := SaveModules([]Module{{ID: "clock", Enabled: true, Section: SectionRight, Order: 0}}); err != nil {
+		t.Fatalf("SaveModules() = %v", err)
+	}
+	if got := layoutWorkspaceStyle(t); got != WorkspaceStylePills {
+		t.Fatalf("workspaceStyle after SaveModules = %q, want pills", got)
+	}
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.WorkspaceStyle != WorkspaceStylePills {
+		t.Fatalf("reloaded WorkspaceStyle = %q, want pills", values.WorkspaceStyle)
+	}
+}
+
+func TestSaveWorkspaceStylePreservesEveryOtherSetting(t *testing.T) {
+	writeLayout(t, `{
+  "version": 1,
+  "settings": {
+    "mediaPlayer": "mpd",
+    "textModules": ["cpu", "disk"],
+    "barPosition": "top",
+    "trayMode": "drawer",
+    "surfaceOpacity": "dim",
+    "mediaCompact": true,
+    "notifyPosition": "top",
+    "osdPosition": "bottom",
+    "borderRadius": 8,
+    "diskPaths": ["~/Projects", "/mnt/data"],
+    "workspaceStyle": "numbers",
+    "futureKey": {"nested": 1}
+  },
+  "modules": [{"id": "clock", "enabled": true, "section": "right", "order": 0}],
+  "unknownTop": true
+}`)
+	if err := SaveWorkspaceStyle(WorkspaceStylePills); err != nil {
+		t.Fatalf("SaveWorkspaceStyle() = %v", err)
+	}
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.WorkspaceStyle != WorkspaceStylePills {
+		t.Fatalf("WorkspaceStyle = %q, want pills", values.WorkspaceStyle)
+	}
+	if values.MediaPlayer != "mpd" {
+		t.Fatalf("MediaPlayer = %q, want mpd", values.MediaPlayer)
+	}
+	if len(values.TextModules) != 2 || values.TextModules[0] != "cpu" || values.TextModules[1] != "disk" {
+		t.Fatalf("TextModules = %v, want [cpu disk]", values.TextModules)
+	}
+	if values.BarPosition != BarPositionTop || values.TrayMode != TrayModeDrawer {
+		t.Fatalf("bar state = %q/%q, want top/drawer", values.BarPosition, values.TrayMode)
+	}
+	if values.SurfaceOpacity != SurfaceOpacityDimmed || !values.MediaCompact {
+		t.Fatalf("appearance = %q/%v, want dim/compact", values.SurfaceOpacity, values.MediaCompact)
+	}
+	if values.NotifyPosition != OverlayPositionTop || values.OSDPosition != OverlayPositionBottom {
+		t.Fatalf("overlay positions = %q/%q, want top/bottom", values.NotifyPosition, values.OSDPosition)
+	}
+	if values.BorderRadius == nil || *values.BorderRadius != 8 {
+		t.Fatalf("BorderRadius = %v, want 8", values.BorderRadius)
+	}
+	if len(values.DiskPaths) != 2 || values.DiskPaths[0] != "~/Projects" || values.DiskPaths[1] != "/mnt/data" {
+		t.Fatalf("DiskPaths = %v, want the configured paths", values.DiskPaths)
+	}
+
+	data, err := os.ReadFile(layoutPath(t))
+	if err != nil {
+		t.Fatalf("read layout: %v", err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatalf("layout json: %v", err)
+	}
+	if document["unknownTop"] != true {
+		t.Fatalf("unknown top-level key was dropped: %#v", document["unknownTop"])
+	}
+	settingsObject, _ := document["settings"].(map[string]any)
+	if settingsObject["futureKey"] == nil {
+		t.Fatal("unknown settings key was dropped")
+	}
+}

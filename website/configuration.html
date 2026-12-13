@@ -112,6 +112,7 @@
     "surfaceOpacity": "opaque",
     "mediaCompact": false,
     "mediaPlayer": "spotify",
+    "workspaceStyle": "numbers",
     "textModules": ["cpu", "memory", "disk"],
     "notifyPosition": "auto",
     "osdPosition": "auto",
@@ -161,6 +162,7 @@
           <tr><td><code>trayMode</code></td><td><code>normal</code> · <code>drawer</code></td><td><code>normal</code></td><td>Normal is the inline icon row. Drawer keeps a chevron and expands the icons on hover.</td></tr>
           <tr><td><code>surfaceOpacity</code></td><td><code>opaque</code> · <code>dim</code></td><td><code>opaque</code></td><td>Base surface alpha <code>1.0</code> or <code>0.85</code>. Text, icons, borders and panels stay opaque.</td></tr>
           <tr><td><code>mediaCompact</code></td><td>bool</td><td><code>false</code></td><td><code>false</code> draws the headphones glyph plus the song title, capped at 32 runes. Middle-click sets <code>true</code>, which collapses the label to the headphones glyph alone.</td></tr>
+          <tr><td><code>workspaceStyle</code></td><td><code>numbers</code> · <code>pills</code></td><td><code>numbers</code></td><td>Numbered draws the flush sixteen-pixel numeral cells. Pills keeps the same cell width and draws a focused capsule, an outlined capsule for an active workspace on an unfocused monitor, a danger dot for urgent and muted dots at rest; focus moves morph over 140 ms on compositor frames. Middle-click the workspace row to toggle it.</td></tr>
           <tr><td><code>mediaPlayer</code></td><td>string</td><td><em>automatic</em></td><td>The player chosen in the media card. An empty value removes the key and returns to automatic selection.</td></tr>
           <tr><td><code>diskPaths</code></td><td>array of strings</td><td><em>omitted</em></td><td>Custom directories or mount points for the Disk card. Supports <code>~</code> and has no arbitrary count limit. Mount points render as separate storage meters below <code>/</code>; nested directories are listed without double-counting; missing or inaccessible paths are skipped.</td></tr>
           <tr><td><code>textModules</code></td><td>array of IDs</td><td><em>empty</em></td><td>Modules drawn with their text label instead of the glyph. Canonical order is <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code>, <code>updates</code>. A legacy <code>nix</code> entry migrates to <code>updates</code> automatically. Unknown and duplicate IDs are dropped.</td></tr>

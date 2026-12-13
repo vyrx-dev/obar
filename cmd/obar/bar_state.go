@@ -10,13 +10,16 @@ import (
 
 // barStateValue is the persisted bar view shared by every output. The bar edge
 // lives in settings.barPosition, the tray mode in settings.trayMode, the base
-// surface opacity in settings.surfaceOpacity and the media label form in
-// settings.mediaCompact, all in the existing layout.json.
+// surface opacity in settings.surfaceOpacity, the media label form in
+// settings.mediaCompact and the workspace form in settings.workspaceStyle, all
+// in the existing layout.json.
 type barStateValue struct {
 	Position theme.BarPosition
 	Drawer   bool
 	Opacity  string
 	Compact  bool
+	// Style is the persisted workspace form name, "numbers" or "pills".
+	Style string
 }
 
 // initialBarState applies the stored values over the shipped defaults. It
@@ -28,6 +31,7 @@ func initialBarState(values settings.Values, positionFlagged bool, flagPosition 
 		Position: theme.BarBottom,
 		Opacity:  settings.SurfaceOpacityOpaque,
 		Compact:  values.MediaCompact,
+		Style:    settings.WorkspaceStyleNumbers,
 	}
 	if values.BarPosition == settings.BarPositionTop {
 		state.Position = theme.BarTop
@@ -37,6 +41,9 @@ func initialBarState(values settings.Values, positionFlagged bool, flagPosition 
 	}
 	if values.SurfaceOpacity == settings.SurfaceOpacityDimmed {
 		state.Opacity = settings.SurfaceOpacityDimmed
+	}
+	if values.WorkspaceStyle == settings.WorkspaceStylePills {
+		state.Style = settings.WorkspaceStylePills
 	}
 	effective := state.Position
 	if positionFlagged {
@@ -80,6 +87,15 @@ func (s barStateValue) surfaceOpacityName() string {
 	return settings.SurfaceOpacityOpaque
 }
 
+// workspaceStyleName normalizes the persisted style for the sequencer: an
+// unset value means the numbered default.
+func (s barStateValue) workspaceStyleName() string {
+	if s.Style == settings.WorkspaceStylePills {
+		return settings.WorkspaceStylePills
+	}
+	return settings.WorkspaceStyleNumbers
+}
+
 // settleBarEdge records a committed drag edge and writes once only when it
 // changed. A cancelled or same-edge drag never reaches this, so it writes
 // nothing.
@@ -121,6 +137,20 @@ func settleMediaCompact(state *barStateValue, compact bool, saves *barStateSaveS
 		return false
 	}
 	state.Compact = compact
+	saves.persist(*state)
+	return true
+}
+
+// settleWorkspaceStyle records a workspace style toggle and writes once. It is
+// called only from the settled middle press.
+func settleWorkspaceStyle(state *barStateValue, style string, saves *barStateSaveSequencer) bool {
+	if style != settings.WorkspaceStylePills {
+		style = settings.WorkspaceStyleNumbers
+	}
+	if state.Style == style {
+		return false
+	}
+	state.Style = style
 	saves.persist(*state)
 	return true
 }

@@ -959,13 +959,17 @@ func main() {
 	}
 	trayDrawer = barState.Drawer
 	mediaCompact = barState.Compact
+	workspaceStyle = workspaceStyleFromName(barState.Style)
 	if barState.Opacity == settings.SurfaceOpacityDimmed {
 		theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
 	} else {
 		theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
 	}
 	barStateSaves := newBarStateSaveSequencer(func(state barStateValue) error {
-		return settings.SaveViewState(state.positionName(), state.trayModeName(), state.surfaceOpacityName(), state.Compact)
+		if err := settings.SaveViewState(state.positionName(), state.trayModeName(), state.surfaceOpacityName(), state.Compact); err != nil {
+			return err
+		}
+		return settings.SaveWorkspaceStyle(state.workspaceStyleName())
 	}, func(err error) {
 		log.Printf("obar: bar state setting: %v", err)
 	})
@@ -3950,6 +3954,7 @@ func main() {
 		b.SetLayout(barLayout)
 		b.SetTrayDrawer(trayDrawer)
 		b.SetMediaCompact(mediaCompact)
+		b.SetWorkspaceStyle(workspaceStyle)
 		surface := b.LayerSurface().Surface()
 		if pointer != nil {
 			pointer.OnPointer(surface, wl.PointerHandlers{
@@ -5088,13 +5093,23 @@ func main() {
 						}
 					}
 				case targetWorkspaces:
-					if event.button == wl.BtnLeft {
+					switch event.button {
+					case wl.BtnLeft:
 						if workspace, ok := event.bar.WorkspaceAt(event.x, event.y); ok {
 							closeMenus()
 							if id, focus := workspaceFocusID(event.button, workspace); focus {
 								go func() { _ = niri.FocusWorkspace(id) }()
 							}
 						}
+					case wl.BtnMiddle:
+						closeMenus()
+						style := toggleWorkspaceStyle()
+						targets := make([]workspaceStyleBar, 0, len(bars))
+						for _, b := range bars {
+							targets = append(targets, b)
+						}
+						applyWorkspaceStyle(targets, style)
+						settleWorkspaceStyle(&barState, workspaceStyleName(style), barStateSaves)
 					}
 				case targetRecording:
 					if event.button == wl.BtnLeft {
