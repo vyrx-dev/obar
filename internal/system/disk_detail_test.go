@@ -91,9 +91,11 @@ func TestParseMountEntriesKeepsSubvolumeRowsBeforeDedupe(t *testing.T) {
 		{mount: "/", source: "/dev/dm-1"},
 		{mount: "/home", source: "/dev/dm-1"},
 		{mount: "/boot", source: "/dev/sda2"},
+		{mount: "/run", source: ""},
+		{mount: "/nix/store", source: ""},
 	}
 	if len(entries) != len(want) {
-		t.Fatalf("entries = %+v, want the three real rows", entries)
+		t.Fatalf("entries = %+v, want %+v", entries, want)
 	}
 	for index, entry := range want {
 		if entries[index] != entry {
@@ -107,12 +109,15 @@ func TestMountSourceForPathLongestPrefix(t *testing.T) {
 		{mount: "/", source: "/dev/mapper/luks-root"},
 		{mount: "/home", source: "/dev/nvme0n1p3"},
 		{mount: "/home/u/Games", source: "/dev/sdb1"},
+		{mount: "/home/u/Downloads", source: ""},
 	}
 	tests := map[string]string{
 		"/":                     "/dev/mapper/luks-root",
 		"/etc/nixos":            "/dev/mapper/luks-root",
 		"/home":                 "/dev/nvme0n1p3",
 		"/home/u/Documents":     "/dev/nvme0n1p3",
+		"/home/u/Downloads":     "",
+		"/home/u/Downloads/iso": "",
 		"/home/u/Games/Steam":   "/dev/sdb1",
 		"/home/u/Gamesomething": "/dev/nvme0n1p3",
 		"/homework":             "/dev/mapper/luks-root",
@@ -122,6 +127,10 @@ func TestMountSourceForPathLongestPrefix(t *testing.T) {
 		if got := mountSourceForPath(path, entries); got != want {
 			t.Errorf("mountSourceForPath(%q) = %q, want %q", path, got, want)
 		}
+	}
+	parsed := parseMountEntries(strings.NewReader("/dev/mapper/luks-root / btrfs rw 0 0\ntmpfs /home/u/Downloads tmpfs rw 0 0\n"))
+	if got := mountSourceForPath("/home/u/Downloads", parsed); got != "" {
+		t.Errorf("tmpfs overmount source = %q, want empty", got)
 	}
 }
 

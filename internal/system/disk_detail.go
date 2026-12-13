@@ -112,7 +112,9 @@ func readMountEntries() []mountEntry {
 	return parseMountEntries(file)
 }
 
-// parseMountEntries is the testable core of readMountEntries.
+// parseMountEntries is the testable core of readMountEntries. Excluded and
+// pseudo-mounts are kept with an empty source so a tmpfs or bind-overmount
+// shadows its parent device instead of inheriting it during prefix lookup.
 func parseMountEntries(r io.Reader) []mountEntry {
 	entries := make([]mountEntry, 0, 16)
 	scanner := bufio.NewScanner(r)
@@ -123,7 +125,7 @@ func parseMountEntries(r io.Reader) []mountEntry {
 		}
 		source := unescapeMountPath(fields[0])
 		if !diskRealMountSource(source, fields[2]) {
-			continue
+			source = ""
 		}
 		entries = append(entries, mountEntry{
 			mount:  unescapeMountPath(fields[1]),
@@ -135,7 +137,8 @@ func parseMountEntries(r io.Reader) []mountEntry {
 
 // mountSourceForPath finds the device that backs path through the longest
 // mounting prefix, matching on path-component boundaries so "/homework" never
-// resolves to a "/home" mount. An empty path or no matching mount returns "".
+// resolves to a "/home" mount. An empty path, no matching mount, or a deeper
+// pseudo-mount returns "".
 func mountSourceForPath(path string, entries []mountEntry) string {
 	if path == "" {
 		return ""
@@ -144,14 +147,15 @@ func mountSourceForPath(path string, entries []mountEntry) string {
 	source := ""
 	longest := -1
 	for _, entry := range entries {
-		if entry.source == "" || entry.mount == "" {
+		if entry.mount == "" {
 			continue
 		}
-		if path != entry.mount && !strings.HasPrefix(path, strings.TrimSuffix(entry.mount, "/")+"/") {
+		mount := filepath.Clean(entry.mount)
+		if path != mount && !strings.HasPrefix(path, strings.TrimSuffix(mount, "/")+"/") {
 			continue
 		}
-		if len(entry.mount) > longest {
-			source, longest = entry.source, len(entry.mount)
+		if len(mount) >= longest {
+			source, longest = entry.source, len(mount)
 		}
 	}
 	return source
@@ -529,6 +533,10 @@ func readHomeFolders(home string, limit int, timeout time.Duration, budget int) 
 		deadline = time.Now().Add(timeout)
 	}
 	entries := readMountEntries()
+	resolvedHome := home
+	if resolved, err := filepath.EvalSymlinks(home); err == nil && resolved != "" {
+		resolvedHome = resolved
+	}
 	folders := make([]DiskFolder, 0, len(diskHomeFolderNames))
 	for _, name := range diskHomeFolderNames {
 		if diskScanExpired(deadline) || budget <= 0 {
@@ -557,12 +565,13 @@ func readHomeFolders(home string, limit int, timeout time.Duration, budget int) 
 		if bytes == 0 {
 			continue
 		}
+		resolvedPath := filepath.Join(resolvedHome, name)
 		folders = append(folders, DiskFolder{
 			Name:         name,
 			Path:         path,
-			ResolvedPath: path,
+			ResolvedPath: resolvedPath,
 			Bytes:        bytes,
-			Source:       mountSourceForPath(path, entries),
+			Source:       mountSourceForPath(resolvedPath, entries),
 			FSID:         fsid,
 			HasFSID:      fsid != [2]int32{},
 		})
