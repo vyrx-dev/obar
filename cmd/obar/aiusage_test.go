@@ -273,7 +273,7 @@ func TestAIUsageFlatSections(t *testing.T) {
 	_, items := aiMenuItems(aiTestView(t, aiTestReport()))
 
 	topPad := aiRow(t, items, "ai:account:0:top")
-	if topPad.Height != 16 || !topPad.Spacer || !topPad.Box || !topPad.BoxStart {
+	if topPad.Height != aiBoxTopPad || !topPad.Spacer || !topPad.Box || !topPad.BoxStart {
 		t.Fatalf("account top pad = %+v", topPad)
 	}
 	header := aiRow(t, items, "ai:account:0:header")
@@ -288,7 +288,7 @@ func TestAIUsageFlatSections(t *testing.T) {
 		t.Fatalf("single metric box = %+v", firstMetric)
 	}
 	bottomPad := aiRow(t, items, "ai:account:0:bottom")
-	if bottomPad.Height != 14 || !bottomPad.Box || !bottomPad.BoxEnd {
+	if bottomPad.Height != aiBoxBottomPad || !bottomPad.Box || !bottomPad.BoxEnd {
 		t.Fatalf("account bottom pad = %+v", bottomPad)
 	}
 	firstOfTwo := aiRow(t, items, "ai:account:2:metric:0")
@@ -302,13 +302,15 @@ func TestAIUsageFlatSections(t *testing.T) {
 	}
 	oneHeight := topPad.Height + header.Height + aiRow(t, items, "ai:account:0:gap").Height +
 		firstMetric.Height + bottomPad.Height
-	if oneHeight != 104 {
-		t.Fatalf("one-metric box height = %d, want 104", oneHeight)
+	wantOne := aiBoxTopPad + aiHeaderHeight + aiBoxGap + aiMetricHeight + aiBoxBottomPad
+	if oneHeight != wantOne {
+		t.Fatalf("one-metric box height = %d, want %d", oneHeight, wantOne)
 	}
 	twoHeight := topPad.Height + header.Height + aiRow(t, items, "ai:account:2:gap").Height +
 		firstOfTwo.Height + lastOfTwo.Height + twoBottom.Height
-	if twoHeight != 138 {
-		t.Fatalf("two-metric box height = %d, want 138", twoHeight)
+	wantTwo := wantOne + aiMetricHeight
+	if twoHeight != wantTwo {
+		t.Fatalf("two-metric box height = %d, want %d", twoHeight, wantTwo)
 	}
 	three := aiusage.Report{Entries: []aiusage.Entry{{
 		ID: "three", Status: "ready",
@@ -319,8 +321,9 @@ func TestAIUsageFlatSections(t *testing.T) {
 	for _, id := range []string{"ai:account:0:top", "ai:account:0:header", "ai:account:0:gap", "ai:account:0:metric:0", "ai:account:0:metric:1", "ai:account:0:metric:2", "ai:account:0:bottom"} {
 		threeHeight += aiRow(t, threeItems, id).Height
 	}
-	if threeHeight != 172 {
-		t.Fatalf("three-metric box height = %d, want 172", threeHeight)
+	wantThree := wantTwo + aiMetricHeight
+	if threeHeight != wantThree {
+		t.Fatalf("three-metric box height = %d, want %d", threeHeight, wantThree)
 	}
 	for _, item := range items {
 		if item.Panel != "" || item.StartsPanel || item.PanelHeight != 0 || item.Separator {
@@ -347,8 +350,8 @@ func TestAIUsageFlatSections(t *testing.T) {
 	for _, item := range singleItems {
 		bodyHeight += item.Height
 	}
-	if bodyHeight != 168 {
-		t.Fatalf("one-account body height = %d, want 168", bodyHeight)
+	if bodyHeight != 164 {
+		t.Fatalf("one-account body height = %d, want 164", bodyHeight)
 	}
 }
 
@@ -368,12 +371,12 @@ func TestAIUsageCardKeepsTheBottomBand(t *testing.T) {
 	for _, item := range items {
 		body += item.Height
 	}
-	if body != 168 {
-		t.Fatalf("one-account card body = %d, want 168", body)
+	if body != 164 {
+		t.Fatalf("one-account card body = %d, want 164", body)
 	}
 
-	// The committed screenshot's two accounts (three and two metrics) keep the
-	// 387 px card height, 386 px of rows plus the border.
+	// The reference two-account card (three and two metrics) stays one compact
+	// stack: 378 px of rows plus the 1 px border.
 	two := aiusage.Report{Entries: []aiusage.Entry{
 		{ID: "a", Status: "ready", Metrics: []aiusage.Metric{
 			{Percent: 11, WindowSecs: aiInt64(18000)},
@@ -390,8 +393,8 @@ func TestAIUsageCardKeepsTheBottomBand(t *testing.T) {
 	for _, item := range items {
 		body += item.Height
 	}
-	if body != 386 {
-		t.Fatalf("two-account card body = %d, want 386 (387 with the border)", body)
+	if body != 378 {
+		t.Fatalf("two-account card body = %d, want 378 (379 with the border)", body)
 	}
 }
 
@@ -773,9 +776,10 @@ func TestAIUsagePoolHeadings(t *testing.T) {
 			}
 		}
 	}
-	// 70 px fixed + 4 × 34 px rows + 2 × 20 px headings.
-	if bodyHeight != 70+4*34+2*20 {
-		t.Fatalf("two-pool box height = %d, want %d", bodyHeight, 70+4*34+2*20)
+	// 66 px fixed (pads, header, gap) + 4 × 34 px rows + 2 × 20 px headings.
+	wantBox := aiBoxTopPad + aiHeaderHeight + aiBoxGap + 4*aiMetricHeight + 2*aiPoolHeadingHeight + aiBoxBottomPad
+	if bodyHeight != wantBox {
+		t.Fatalf("two-pool box height = %d, want %d", bodyHeight, wantBox)
 	}
 
 	// A single-pool or generic account grows no heading.
@@ -844,6 +848,66 @@ func TestAIUsagePoolCardScrollsPastTheCap(t *testing.T) {
 	}
 	if headings != 7 || rows != 14 {
 		t.Fatalf("seven-pool card = %d headings and %d rows, want 7 and 14", headings, rows)
+	}
+}
+
+func TestAIUsageThreeProviderCardFitsTheCap(t *testing.T) {
+	// The everyday report: Antigravity's two model pools with four metrics,
+	// Codex's two windows and OpenCode Go's three windows. One pixel over the
+	// 640 px cap would give the card a scrollbar on every open.
+	report := aiusage.Report{Entries: []aiusage.Entry{
+		{
+			ID: "antigravity", DisplayName: "Antigravity", Status: "ready",
+			Metrics: []aiusage.Metric{
+				{Label: "Gemini", Percent: 12, WindowSecs: aiInt64(18000)},
+				{Label: "Claude & GPT OSS", Percent: 30, WindowSecs: aiInt64(18000)},
+				{Label: "Gemini", Percent: 42, WindowSecs: aiInt64(604800)},
+				{Label: "Claude & GPT OSS", Percent: 8, WindowSecs: aiInt64(604800)},
+			},
+		},
+		{
+			ID: "codex", DisplayName: "Codex", Status: "ready",
+			Metrics: []aiusage.Metric{
+				{Label: "Codex 5h", Percent: 0, WindowSecs: aiInt64(18000)},
+				{Label: "Codex weekly", Percent: 2, WindowSecs: aiInt64(604800)},
+			},
+		},
+		{
+			ID: "opencode-go", DisplayName: "OpenCode Go", Status: "ready",
+			Metrics: []aiusage.Metric{
+				{Label: "session", Percent: 5, WindowSecs: aiInt64(18000)},
+				{Label: "weekly", Percent: 22, WindowSecs: aiInt64(604800)},
+				{Label: "monthly", Percent: 62, WindowSecs: aiInt64(2592000)},
+			},
+		},
+	}}
+	_, items := aiMenuItems(aiTestView(t, report))
+	body := int32(0)
+	for _, item := range items {
+		body += item.Height
+	}
+	if body > theme.AIMenuMaxHeight {
+		t.Fatalf("three-provider body = %d px, want at most %d px so no scrollbar appears",
+			body, theme.AIMenuMaxHeight)
+	}
+
+	// A fourth loaded account pushes the card past the cap again, so it scrolls
+	// instead of clipping.
+	report.Entries = append(report.Entries, aiusage.Entry{
+		ID: "alpha", DisplayName: "Alpha", Status: "ready",
+		Metrics: []aiusage.Metric{
+			{Label: "session", Percent: 12, WindowSecs: aiInt64(18000)},
+			{Label: "weekly", Percent: 45, WindowSecs: aiInt64(604800)},
+		},
+	})
+	_, items = aiMenuItems(aiTestView(t, report))
+	body = 0
+	for _, item := range items {
+		body += item.Height
+	}
+	if body <= theme.AIMenuMaxHeight {
+		t.Fatalf("four-provider body = %d px, want above the %d px cap so the card scrolls",
+			body, theme.AIMenuMaxHeight)
 	}
 }
 

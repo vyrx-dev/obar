@@ -605,6 +605,10 @@ var (
 	// by the inset notification cards so a hovered card stays frosted glass too.
 	MenuBoxFill      = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0b}
 	MenuBoxHoverFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x16}
+	// MenuBoxActiveFill is the active box's neutral raised wash: a touch
+	// stronger than hover so an active group reads without a coloured rail,
+	// and still part of the monochrome obsidian palette.
+	MenuBoxActiveFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1c}
 	// Segmented controls keep their selected cell readable over both the opaque
 	// card and a bright blurred wallpaper. They deliberately do not reuse the
 	// opaque row tokens: a neutral frosted-white lift plus a crisp 2 px bottom

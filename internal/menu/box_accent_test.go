@@ -7,7 +7,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-func TestBoxAccentDrawsSidebarRailWithoutOutline(t *testing.T) {
+func TestBoxAccentDrawsNeutralSurfaceWithoutRailOrOutline(t *testing.T) {
 	m := slideTestMenu(t, theme.BarBottom, 260, 200)
 	m.items = []Item{
 		{Spacer: true, Height: 6, Box: true, BoxStart: true, BoxAccent: true},
@@ -24,16 +24,18 @@ func TestBoxAccentDrawsSidebarRailWithoutOutline(t *testing.T) {
 	boxX := card.x + m.boxInsetValue()
 	boxY := card.y + m.contentTopLocked()
 	boxW := card.w - 2*m.boxInsetValue()
-	fill := glassOver(theme.MenuBoxFill, theme.MenuBackground)
+	fill := glassOver(theme.MenuBoxActiveFill, theme.MenuBackground)
 
-	if got := redAt(canvas, boxX+1, boxY+10); got != theme.ActiveGreen.R {
-		t.Fatalf("left accent red = %#x, want ActiveGreen %#x", got, theme.ActiveGreen.R)
-	}
-	if got := redAt(canvas, boxX+2, boxY+10); got == theme.ActiveGreen.R {
-		t.Fatalf("accent rail is wider than 2 px at boxX+2")
-	}
-	if got := redAt(canvas, boxX+20, boxY+10); got != fill.R {
-		t.Fatalf("accent block fill red = %#x, want frosted fill %#x", got, fill.R)
+	// One calm neutral wash across the whole block, with no green rail on the
+	// left edge: the strip that used to be ActiveGreen now carries the surface.
+	for _, x := range []int32{boxX + 1, boxX + 2, boxX + 20, boxX + boxW - 2} {
+		got := redAt(canvas, x, boxY+10)
+		if got == theme.ActiveGreen.R {
+			t.Fatalf("accent block x=%d still paints the ActiveGreen rail", x)
+		}
+		if got != fill.R {
+			t.Fatalf("accent block x=%d red = %#x, want the neutral active fill %#x", x, got, fill.R)
+		}
 	}
 	// No four-sided outline: the top, right and bottom edges are the fill, not
 	// the divider hairline.
@@ -48,7 +50,7 @@ func TestBoxAccentDrawsSidebarRailWithoutOutline(t *testing.T) {
 	}
 }
 
-func TestBoxAccentRailClipsRoundedCornersAt1xAnd2x(t *testing.T) {
+func TestBoxAccentRoundedCornersStayNeutralAt1xAnd2x(t *testing.T) {
 	theme.SetBorderRadius(8)
 	t.Cleanup(func() { theme.SetBorderRadius(-1) })
 	for _, scale := range []int32{1, 2} {
@@ -71,14 +73,17 @@ func TestBoxAccentRailClipsRoundedCornersAt1xAnd2x(t *testing.T) {
 		boxX := card.x*scale + m.boxInsetValue()*scale
 		boxY := (card.y + m.contentTopLocked()) * scale
 		radius := theme.MenuPanelRadiusValue() * scale
+		// The cut corner keeps the card surface; the straight edge below it is
+		// the neutral wash, never the old green rail.
 		if got := redAt(canvas, boxX, boxY); got == theme.ActiveGreen.R {
 			t.Fatalf("scale %d accent bled into the rounded top-left corner", scale)
 		}
-		if got := redAt(canvas, boxX, boxY+radius+2); got != theme.ActiveGreen.R {
-			t.Fatalf("scale %d straight rail red = %#x, want ActiveGreen", scale, got)
+		fill := glassOver(theme.MenuBoxActiveFill, theme.MenuBackground)
+		if got := redAt(canvas, boxX, boxY+radius+2); got != fill.R {
+			t.Fatalf("scale %d straight edge red = %#x, want the neutral active fill %#x", scale, got, fill.R)
 		}
-		if got := redAt(canvas, boxX+2*scale, boxY+radius+2); got == theme.ActiveGreen.R {
-			t.Fatalf("scale %d rail is wider than 2 px", scale)
+		if got := redAt(canvas, boxX+2*scale, boxY+radius+2); got != fill.R {
+			t.Fatalf("scale %d edge x=+%d red = %#x, want no rail", scale, 2*scale, got)
 		}
 	}
 }

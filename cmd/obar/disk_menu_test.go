@@ -75,14 +75,19 @@ func TestDiskMenuRootSummaryIsCalmAndUnboxed(t *testing.T) {
 	if !root.Static || root.Height != diskStatusHeight {
 		t.Fatalf("root row = %+v, want a %d px static hero meter", root, diskStatusHeight)
 	}
+	if diskStatusHeight != 34 {
+		t.Errorf("diskStatusHeight = %d, want the compact 34 px single-line meter", diskStatusHeight)
+	}
 	if root.Label != string(diskMenuIcon)+"  279G / 459G" {
 		t.Errorf("root label = %q, want the disk glyph and used / total", root.Label)
 	}
-	if root.Detail != "176G free" {
-		t.Errorf("root detail = %q, want the free space", root.Detail)
+	// The bar module above the card already shows the percentage, so the hero
+	// row drops both its redundant percent and its second detail line.
+	if root.Detail != "" {
+		t.Errorf("root detail = %q, want no second line", root.Detail)
 	}
-	if root.Trailing != "60%" || root.Level != 60 {
-		t.Errorf("root percent = trailing %q level %d, want 60", root.Trailing, root.Level)
+	if root.Trailing != "176G free" || root.Level != 60 {
+		t.Errorf("root free = trailing %q level %d, want 176G free at level 60", root.Trailing, root.Level)
 	}
 	if root.DetailWarning || root.DetailCritical {
 		t.Errorf("root flags = warning %v critical %v, want clean", root.DetailWarning, root.DetailCritical)
@@ -326,6 +331,79 @@ func TestDiskMenuExcludesOtherFilesystemFoldersFromMeter(t *testing.T) {
 	}
 	if downloads := diskRowByLabel(t, items, "Downloads"); downloads.LeadingDot != theme.DiskSegmentColors[0] {
 		t.Fatalf("Downloads row = %+v, want the root-pool segment colour", downloads)
+	}
+}
+
+func TestDiskMenuBtrfsSubvolumesShareTheRootPool(t *testing.T) {
+	// NixOS root: / and /home are subvolumes of one LUKS device, so statfs
+	// reports a different f_fsid per subvolume. The backing device must win and
+	// keep every home folder on the segmented meter.
+	root := diskTestRoot()
+	root.Source = "/dev/mapper/luks-root"
+	root.FSID = [2]int32{10, 1}
+	root.HasFSID = true
+	folders := []system.DiskFolder{
+		{Name: "Downloads", Path: "/home/u/Downloads", Bytes: 63 << 30,
+			Source: root.Source, FSID: [2]int32{20, 2}, HasFSID: true},
+		{Name: "Pictures", Path: "/home/u/Pictures", Bytes: 29 << 30,
+			Source: root.Source, FSID: [2]int32{30, 3}, HasFSID: true},
+	}
+	plan := diskStoragePlan(folders, root)
+	if len(plan.segments) != 3 {
+		t.Fatalf("segments = %+v, want both folders plus other-used, not a flat gray bar", plan.segments)
+	}
+	for index, name := range []string{"Downloads", "Pictures"} {
+		if plan.colors[name] != theme.DiskSegmentColors[index] {
+			t.Errorf("%s colour = %#v, want %#v", name, plan.colors[name], theme.DiskSegmentColors[index])
+		}
+	}
+	if plan.segments[2].Color != theme.DiskOtherFill {
+		t.Errorf("last segment = %+v, want the neutral other-used fill", plan.segments[2])
+	}
+
+	_, items := diskMenuItems([]system.DiskMount{root}, nil, folders, false)
+	for _, name := range []string{"Downloads", "Pictures"} {
+		row := diskRowByLabel(t, items, name)
+		if row.LeadingDot.A == 0 || row.LeadingDotSlot {
+			t.Fatalf("%s row = %+v, want its pool segment dot", name, row)
+		}
+	}
+}
+
+func TestDiskMenuSeparateDevicesStayOutOfRootPool(t *testing.T) {
+	root := diskTestRoot()
+	root.Source = "/dev/nvme0n1p2"
+	folders := []system.DiskFolder{
+		{Name: "Downloads", Path: "/home/u/Downloads", Bytes: 63 << 30, Source: root.Source},
+		{Name: "Games", Path: "/mnt/games", Bytes: 200 << 30, Source: "/dev/sdb1"},
+	}
+	plan := diskStoragePlan(folders, root)
+	if plan.colors["Downloads"] != theme.DiskSegmentColors[0] {
+		t.Fatalf("Downloads colour = %#v, want the first segment colour", plan.colors["Downloads"])
+	}
+	if _, ok := plan.colors["Games"]; ok {
+		t.Fatalf("Games (on /dev/sdb1) contributed to the /dev/nvme0n1p2 root meter: %+v", plan.colors)
+	}
+	if len(plan.segments) != 2 || plan.segments[1].Color != theme.DiskOtherFill {
+		t.Fatalf("segments = %+v, want Downloads plus other-used", plan.segments)
+	}
+}
+
+func TestDiskFolderOnRootPoolFallsBackToFSID(t *testing.T) {
+	root := system.DiskMount{Source: "/dev/sda1", FSID: [2]int32{1, 2}, HasFSID: true}
+	// No folder source: the filesystem id decides, as before.
+	same := system.DiskFolder{Source: "", FSID: [2]int32{1, 2}, HasFSID: true}
+	if !diskFolderOnRootPool(same, root) {
+		t.Error("a folder with the root filesystem id was dropped from the pool")
+	}
+	separate := system.DiskFolder{Source: "", FSID: [2]int32{7, 8}, HasFSID: true}
+	if diskFolderOnRootPool(separate, root) {
+		t.Error("a folder on another filesystem id joined the root pool")
+	}
+	// Both sources known: the device decides even with a matching id.
+	otherDevice := system.DiskFolder{Source: "/dev/sdb1", FSID: root.FSID, HasFSID: true}
+	if diskFolderOnRootPool(otherDevice, root) {
+		t.Error("a folder on another device joined the root pool")
 	}
 }
 
