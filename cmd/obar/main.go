@@ -42,6 +42,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/settings"
 	"github.com/vyrx-dev/obar/internal/system"
 	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/timer"
 	"github.com/vyrx-dev/obar/internal/tray"
 	"github.com/vyrx-dev/obar/internal/wallpaper"
 	"github.com/vyrx-dev/obar/internal/wl"
@@ -1149,6 +1150,7 @@ func main() {
 	mediaMenus := make(map[*bar.Bar]*menu.Menu)
 	cpuMenus := make(map[*bar.Bar]*menu.Menu)
 	calendarMenus := make(map[*bar.Bar]*menu.Menu)
+	timerMenus := make(map[*bar.Bar]*menu.Menu)
 	aiMenus := make(map[*bar.Bar]*menu.Menu)
 	updateMenus := make(map[*bar.Bar]*menu.Menu)
 	githubMenus := make(map[*bar.Bar]*menu.Menu)
@@ -1420,7 +1422,7 @@ func main() {
 			list = append(list, b)
 		}
 		menus := opacityMenuList(batteryMenus, memoryMenus, wifiMenus, bluetoothMenus, diskMenus, trayMenus,
-			volumeMenus, mediaMenus, cpuMenus, calendarMenus, aiMenus, updateMenus, githubMenus,
+			volumeMenus, mediaMenus, cpuMenus, calendarMenus, timerMenus, aiMenus, updateMenus, githubMenus,
 			notifyHistoryMenus, layoutMenus, wallpaperMenus)
 		toggleSurfaceOpacity(list, menus, osdGroup)
 		notifyGroup.Repaint()
@@ -1552,6 +1554,17 @@ func main() {
 
 	var calendarMenu *menu.Menu
 	var calendarMenuBar *bar.Bar
+
+	// One countdown controller feeds every output's clock and the timer card.
+	// Its ticker exists only while it is running; paused, idle and
+	// awaiting-next each stop it, so the idle loop owns no timer.
+	timerCtrl := timer.New(time.Now)
+	var timerMenu *menu.Menu
+	var timerMenuBar *bar.Bar
+	var timerMenuError string
+	var timerTicker *time.Ticker
+	var timerTick <-chan time.Time
+	var timerToastID uint32
 
 	var aiMenu *menu.Menu
 	var aiMenuBar *bar.Bar
@@ -1731,6 +1744,14 @@ func main() {
 	closeCalendarMenu := func() {
 		m := calendarMenu
 		calendarMenu, calendarMenuBar = nil, nil
+		if m != nil {
+			m.Close()
+		}
+	}
+	closeTimerMenu := func() {
+		m := timerMenu
+		timerMenu, timerMenuBar = nil, nil
+		timerMenuError = ""
 		if m != nil {
 			m.Close()
 		}
@@ -2027,6 +2048,7 @@ func main() {
 		closeMediaMenu()
 		closeCPUMenu()
 		closeCalendarMenu()
+		closeTimerMenu()
 		closeAIMenu()
 		closeUpdateMenu()
 		closeGitHubMenu()
@@ -3596,6 +3618,14 @@ func main() {
 		}
 		destroy(calendarCard)
 
+		timerCard := timerMenus[b]
+		delete(timerMenus, b)
+		if timerMenu == timerCard {
+			timerMenu, timerMenuBar = nil, nil
+			timerMenuError = ""
+		}
+		destroy(timerCard)
+
 		aiCard := aiMenus[b]
 		delete(aiMenus, b)
 		if aiMenu == aiCard {
@@ -3784,6 +3814,97 @@ func main() {
 			b.Invalidate()
 		}
 	}
+	// syncTimerTicker keeps exactly one one-second wakeup alive while a
+	// countdown runs. Paused, idle and awaiting-next all leave timerTick nil, so
+	// the main select blocks on real events and the idle loop owns no timer.
+	syncTimerTicker := func() {
+		if timerCtrl.Running() {
+			if timerTicker == nil {
+				timerTicker = time.NewTicker(time.Second)
+				timerTick = timerTicker.C
+			}
+			return
+		}
+		if timerTicker != nil {
+			timerTicker.Stop()
+			timerTicker = nil
+		}
+		timerTick = nil
+	}
+	defer func() {
+		if timerTicker != nil {
+			timerTicker.Stop()
+		}
+	}()
+	refreshTimerMenu := func() {
+		if timerMenu == nil || !timerMenu.IsOpen() {
+			return
+		}
+		timerMenu.SetItems(menu.Header{}, timerMenuItems(timerCtrl.Snapshot(time.Now()), timerMenuError))
+	}
+	settleTimerChange := func() {
+		syncTimerTicker()
+		refreshTimerMenu()
+		invalidateAll()
+	}
+	deliverTimerEvent := func(event timer.CompletionEvent) {
+		if !event.Completed {
+			return
+		}
+		timerToastID = localNotify.post(timerToastID, timerCompletionContent(event))
+	}
+	applyTimerControl := func(id string) {
+		if !applyTimerAction(timerCtrl, id) {
+			return
+		}
+		timerMenuError = ""
+		settleTimerChange()
+	}
+	submitTimerInput := func(value string) {
+		if err := applyTimerInput(timerCtrl, value); err != nil {
+			timerMenuError = err.Error()
+		} else {
+			timerMenuError = ""
+		}
+		settleTimerChange()
+	}
+	openTimerMenu := func(b *bar.Bar) {
+		if bars[b.Output()] != b {
+			return
+		}
+		closeMenus()
+		timerMenuError = ""
+		m := timerMenus[b]
+		if m == nil {
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
+				func(item menu.Item) { applyTimerControl(item.ID) },
+				func() {
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
+			m.SetWidth(theme.TimerMenuWidth)
+			m.SetMaxHeight(theme.TimerMenuMaxHeight)
+			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetTextInput(submitTimerInput, nil)
+			timerMenus[b] = m
+		}
+		m.SetAnchor(moduleCardAnchor(b, bar.ModuleClock))
+		if err := m.Open(menu.Header{}, timerMenuItems(timerCtrl.Snapshot(time.Now()), "")); err != nil {
+			log.Printf("obar: timer menu: %v", err)
+			m.Close()
+			return
+		}
+		timerMenu, timerMenuBar = m, b
+	}
+	handleTimerClick := func(b *bar.Bar) {
+		if timerMenu != nil && timerMenuBar == b && timerMenu.IsOpen() {
+			closeTimerMenu()
+			return
+		}
+		openTimerMenu(b)
+	}
 	aiUsageLabel := func() (percent int, longPercent int, ok bool) {
 		value := aiLabel.Load()
 		if value == nil {
@@ -3940,8 +4061,12 @@ func main() {
 			BluetoothText: bluetoothTextLabel,
 			AIUsage:       aiUsageLabel,
 			GitHubUnread:  githubUnreadLabel,
-			Media:         mediaClient,
-			Tray:          trayClient,
+			TimerText: func() (string, bool) {
+				snapshot := timerCtrl.Snapshot(time.Now())
+				return snapshot.ClockText, snapshot.State == timer.StatePaused
+			},
+			Media: mediaClient,
+			Tray:  trayClient,
 		}, onFirstFrame)
 		if err != nil {
 			return fmt.Errorf("bar for output %q: %w", info.DisplayName, err)
@@ -4140,6 +4265,8 @@ func main() {
 			return err
 		case cardCalendar:
 			openCalendarMenu(b)
+		case cardTimer:
+			openTimerMenu(b)
 		case cardAI:
 			openAIMenu(b)
 		case cardUpdates:
@@ -4210,6 +4337,15 @@ func main() {
 			invalidateAll()
 		case <-clockClient.Updates():
 			invalidateAll()
+		case <-timerTick:
+			// The shared one-second wakeup exists only while a countdown runs.
+			// A completion posts its persistent toast once; every tick also
+			// advances the bar and the open card's meter.
+			event, _ := timerCtrl.Tick(time.Now())
+			deliverTimerEvent(event)
+			refreshTimerMenu()
+			invalidateAll()
+			syncTimerTicker()
 		case <-osdBrightnessStarts:
 			startBrightness()
 		case percent := <-brightnessUpdates:
@@ -4291,6 +4427,13 @@ func main() {
 			// refresh it once on resume through the normal one-in-flight and
 			// 60 s floor path.
 			requestAIUsage(true)
+			// A countdown that elapsed while the machine slept completes on
+			// wake: Tick compares the deadline against the current clock, so
+			// the persistent toast appears immediately.
+			event, _ := timerCtrl.Tick(time.Now())
+			deliverTimerEvent(event)
+			refreshTimerMenu()
+			syncTimerTicker()
 		case <-batteryClient.Updates():
 			invalidateAll()
 			refreshBatteryMenu()
@@ -5175,8 +5318,7 @@ func main() {
 					case wl.BtnRight:
 						_, _ = openNotifyHistory(event.bar)
 					case wl.BtnMiddle:
-						notifyManager.ToggleDND()
-						syncAllNotifications()
+						handleTimerClick(event.bar)
 					}
 				default:
 					open := layoutMenus[event.bar] != nil && layoutMenus[event.bar].IsOpen()
@@ -5216,7 +5358,8 @@ func main() {
 							githubMenu != nil && githubMenu.IsOpen(),
 							notifyHistoryMenu != nil && notifyHistoryMenu.IsOpen(),
 							memoryMenu != nil && memoryMenu.IsOpen(),
-							cpuMenu != nil && cpuMenu.IsOpen())
+							cpuMenu != nil && cpuMenu.IsOpen(),
+							timerMenu != nil && timerMenu.IsOpen())
 						closeMenus()
 						if !menuWasOpen && event.bar.DragAllowed(event.x, event.y) {
 							drag.Press(event.bar, event.x, event.y, event.pressID)

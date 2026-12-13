@@ -435,6 +435,44 @@ func TestDNDSuppressesAndKeepsHistory(t *testing.T) {
 	}
 }
 
+func TestBypassDNDShowsPersistentCriticalToast(t *testing.T) {
+	manager, clock := newTestManager()
+	manager.SetDND(true)
+
+	bypass := Content{
+		AppName:       "OBAR",
+		Summary:       "Timer finished",
+		Body:          []string{"10m timer finished"},
+		Urgency:       UrgencyCritical,
+		ExpireTimeout: 0,
+		BypassDND:     true,
+	}
+	id := manager.Add(0, bypass, clock.Now())
+	visible := manager.Display()
+	if len(visible) != 1 || visible[0].ID != id {
+		t.Fatalf("bypassed toast display = %+v, want the timer toast", visible)
+	}
+	if !visible[0].ExpiresAt.IsZero() {
+		t.Fatalf("bypassed toast expires at %v, want no deadline", visible[0].ExpiresAt)
+	}
+	if visible[0].Urgency != UrgencyCritical {
+		t.Fatalf("bypassed urgency = %v", visible[0].Urgency)
+	}
+
+	// An ordinary critical notification keeps the exact previous DND behaviour
+	// and stays suppressed, even with an explicit zero timeout.
+	manager.Add(0, Content{
+		AppName:       "app",
+		Summary:       "critical",
+		Body:          []string{"body"},
+		Urgency:       UrgencyCritical,
+		ExpireTimeout: 0,
+	}, clock.Now())
+	if got := len(manager.Display()); got != 1 {
+		t.Fatalf("display after suppressed critical = %d, want 1", got)
+	}
+}
+
 func TestDNDReplaceSuppressesVisibleToast(t *testing.T) {
 	manager, clock := newTestManager()
 	id := manager.Add(0, testContent(0), clock.Now())

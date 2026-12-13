@@ -1,6 +1,7 @@
 package modules
 
 import (
+	"strings"
 	"time"
 
 	"github.com/vyrx-dev/obar/internal/render"
@@ -14,6 +15,14 @@ import (
 // The clock timer only wakes the bar at minute boundaries; the text itself is
 // sampled at paint time so a late wake always shows the current minute.
 func DrawClock(canvas *render.Canvas, faces *render.FaceSet, scale, rightLimit int32) (left, right int32) {
+	return DrawClockWithTimer(canvas, faces, scale, rightLimit, "", false)
+}
+
+// DrawClockWithTimer adds a compact countdown after the clock. An empty timer
+// text draws exactly the original clock. The countdown reserves a fixed-width
+// reference ("00:00" or "0:00:00"), so changing digits never move the clock or
+// the modules to its left. A paused countdown uses the secondary tone.
+func DrawClockWithTimer(canvas *render.Canvas, faces *render.FaceSet, scale, rightLimit int32, timerText string, timerPaused bool) (left, right int32) {
 	if faces == nil {
 		return 0, 0
 	}
@@ -22,10 +31,43 @@ func DrawClock(canvas *render.Canvas, faces *render.FaceSet, scale, rightLimit i
 	}
 	text := time.Now().Format("15:04")
 	width := int32(faces.MeasureStringBold(text))
-	left = rightLimit - theme.ClockRightInset*scale - width
+	right = rightLimit - theme.ClockRightInset*scale
+	if timerText == "" {
+		left = right - width
+		if left < 0 {
+			left = 0
+		}
+		canvas.DrawStringBold(faces, left, textBaseline(canvas, faces, "0", scale), text, theme.ClockForeground)
+		// The measurement canvas is zero-width, so a clamped left edge must
+		// still report the label's real span.
+		return left, left + width
+	}
+
+	// Keep the clock's left edge stable while only the trailing digits change.
+	reference := "00:00"
+	if strings.Count(timerText, ":") >= 2 {
+		reference = "0:00:00"
+	}
+	reserve := int32(faces.MeasureStringBold(reference))
+	countdownWidth := int32(faces.MeasureStringBold(timerText))
+	if countdownWidth > reserve {
+		// A 10h+ countdown is wider than the H:MM:SS reference; reserve its own
+		// width so the two fields can never overlap.
+		reserve = countdownWidth
+	}
+	const gap int32 = 8
+	totalWidth := width + gap*scale + reserve
+	baseline := textBaseline(canvas, faces, "0", scale)
+	countdownLeft := right - countdownWidth
+	left = right - totalWidth
 	if left < 0 {
 		left = 0
 	}
-	canvas.DrawStringBold(faces, left, textBaseline(canvas, faces, "0", scale), text, theme.ClockForeground)
-	return left, left + width
+	canvas.DrawStringBold(faces, left, baseline, text, theme.ClockForeground)
+	countdownColour := theme.ClockForeground
+	if timerPaused {
+		countdownColour = theme.MenuSecondaryForeground
+	}
+	canvas.DrawStringBold(faces, countdownLeft, baseline, timerText, countdownColour)
+	return left, left + totalWidth
 }

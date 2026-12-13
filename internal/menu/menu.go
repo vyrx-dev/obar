@@ -136,6 +136,17 @@ type Item struct {
 	KeepOpen bool
 	// Prompt is the inline password field inserted under its network row.
 	Prompt bool
+	// Input draws an inline text field in the shared frosted box. The menu owns
+	// the typed value while the page is open; InputValue seeds it when the card
+	// opens and InputError replaces the trailing return glyph with a warning
+	// hint. A page with one Input row takes printable keys immediately.
+	Input            bool
+	InputPlaceholder string
+	InputValue       string
+	InputError       string
+	// Center centres a plain row's label in the card's text column, for a
+	// prominent readout such as the timer countdown.
+	Center bool
 	// Separator draws a divider row; it is never hovered or clicked.
 	Separator bool
 	// Submenu draws a chevron in the trailing column.
@@ -493,10 +504,17 @@ type Menu struct {
 	promptToken    uint64
 	prompt         *prompt
 	confirm        *confirm
-	cardWidth      int32
-	iconColumn     int32
-	maxHeight      int32
-	height         int32
+	// inputValue/inputError back the page's inline text field. The menu owns
+	// them so typing survives a SetItems refresh. onInputSubmit/onInputChange
+	// are installed once by SetTextInput.
+	inputValue    []rune
+	inputError    string
+	onInputSubmit func(string)
+	onInputChange func(string)
+	cardWidth     int32
+	iconColumn    int32
+	maxHeight     int32
+	height        int32
 	// barInset is the clear band kept between the bar-attached card edge and
 	// the card's content. The audio and media cards carry their own spacers,
 	// so they leave it at zero.
@@ -758,6 +776,32 @@ func (m *Menu) SetSeekHandler(handler func(id string, percent int)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.onSeek = handler
+}
+
+// SetTextInput installs the callbacks for a page's Input row. onSubmit runs
+// with the current value on Enter; onChange runs after every edit. Both run
+// outside the menu lock, so the caller may rebuild the card with SetItems.
+// Typing needs no click or focus step: an open card already owns the keyboard.
+func (m *Menu) SetTextInput(onSubmit func(string), onChange func(string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onInputSubmit = onSubmit
+	m.onInputChange = onChange
+}
+
+// SetInputError replaces the trailing return glyph with one warning hint under
+// the typed value. An empty string clears it.
+func (m *Menu) SetInputError(text string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.inputError == text {
+		return
+	}
+	m.inputError = text
+	m.publishDrawStateLocked()
+	if m.popup != nil {
+		m.popup.Invalidate()
+	}
 }
 
 // SetBackground overrides the card's inner colour. The media card uses the bar
@@ -1264,6 +1308,7 @@ func (m *Menu) openLocked(header Header, items []Item) error {
 	m.stopWallpaperAnimationLocked()
 	m.prompt = nil
 	m.promptProgress.Store(1000)
+	m.resetInputLocked(items)
 	m.header, m.items = header, items
 	m.scroll = 0
 	m.actionHover = false
@@ -1428,6 +1473,10 @@ func (m *Menu) SetItems(header Header, items []Item) {
 	}
 	if header == m.header && sameItems(m.items, items) {
 		return
+	}
+	if !hasInputRow(m.items) && hasInputRow(items) {
+		// A new input page opens with a clean field and no stale error.
+		m.resetInputLocked(items)
 	}
 	m.header, m.items = header, items
 	m.syncSpinLocked()
@@ -2270,7 +2319,42 @@ func (m *Menu) popupSurface() *wl.LayerSurface {
 const promptItemID = "menu:password-prompt"
 
 func (m *Menu) displayItemsLocked() []Item {
-	return m.items
+	if !hasInputRow(m.items) {
+		return m.items
+	}
+	items := append([]Item(nil), m.items...)
+	for i := range items {
+		if items[i].Input {
+			items[i].InputValue = string(m.inputValue)
+			items[i].InputError = m.inputError
+		}
+	}
+	return items
+}
+
+// hasInputRow reports whether a page owns an inline text field.
+func hasInputRow(items []Item) bool {
+	for _, item := range items {
+		if item.Input {
+			return true
+		}
+	}
+	return false
+}
+
+// resetInputLocked seeds the field from the page the card is opening and drops
+// any error from the previous page.
+func (m *Menu) resetInputLocked(items []Item) {
+	m.inputValue = nil
+	m.inputError = ""
+	for _, item := range items {
+		if item.Input {
+			if item.InputValue != "" {
+				m.inputValue = []rune(item.InputValue)
+			}
+			return
+		}
+	}
 }
 
 func (m *Menu) publishDrawStateLocked() {
@@ -2677,6 +2761,10 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			canvas.FillRect(contentX, lineY, contentW, theme.MenuBorderWidth*scale, withContent(theme.MenuDivider))
 			return
 		}
+		if item.Input {
+			m.drawInput(canvas, item, card, top, rowHeight, scale, withContent)
+			return
+		}
 		if item.Prompt {
 			m.drawPromptRow(canvas, state.prompt, top, rowHeight, contentX, contentW, rightEdge, scale, ascent, descent, withContent)
 			return
@@ -2952,6 +3040,12 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		fitted := fitText(labelFace, item.Label, labelWidth)
 		if item.MiddleEllipsis {
 			fitted = fitTextMiddle(labelFace, item.Label, labelWidth)
+		}
+		if item.Center {
+			labelX = contentX + (contentW-labelMeasure(fitted))/2
+			if labelX < contentX {
+				labelX = contentX
+			}
 		}
 		labelDraw(labelX, labelBaseline, fitted, labelColour)
 		textEnd := labelX + labelMeasure(fitted)
@@ -4899,8 +4993,77 @@ func (m *Menu) drawConfirm(canvas *render.Canvas, confirmation *confirmDraw, con
 		actionBaseline, cancel, withConfirm(theme.MenuSecondaryForeground))
 }
 
-// drawPromptRow paints the inline password field directly under its network
+// drawInput paints the inline text field: a frosted box with the shared
+// hairline, the placeholder in the dim tone, the typed value in the primary
+// tone, a quiet cursor bar and a trailing return glyph. An error hint replaces
+// the glyph in the warning tone.
+func (m *Menu) drawInput(canvas *render.Canvas, item Item, card rect, top, rowHeight, scale int32, withContent func(color.RGBA) color.RGBA) {
+	inset := m.boxInsetValue() * scale
+	border := theme.MenuBorderWidth * scale
+	if border < 1 {
+		border = 1
+	}
+	boxX := card.x + inset
+	boxW := card.w - 2*inset
+	if boxW <= 2*border {
+		return
+	}
+	radius := theme.MenuPanelRadiusValue() * scale
+	canvas.FillAndStrokeRoundRect(boxX, top, boxW, rowHeight,
+		radius, radius, radius, radius, border,
+		withContent(theme.MenuBoxFill), withContent(theme.MenuDivider))
 
+	textInset := 10 * scale
+	textX := boxX + border + textInset
+	right := boxX + boxW - border - textInset
+	if right <= textX {
+		return
+	}
+	ascent, descent, _ := m.faces.Metrics()
+	baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
+
+	if item.InputValue == "" {
+		if item.InputPlaceholder != "" {
+			canvas.DrawString(m.faces, textX, baseline,
+				fitText(m.faces, item.InputPlaceholder, right-textX),
+				withContent(theme.MenuDimForeground))
+		}
+	} else {
+		canvas.DrawString(m.faces, textX, baseline,
+			fitText(m.faces, item.InputValue, right-textX),
+			withContent(theme.MenuForeground))
+		cursorX := textX + int32(m.faces.MeasureString(item.InputValue)) + 2*scale
+		if cursorX < right {
+			cursorHeight := rowHeight - 16*scale
+			if cursorHeight < 2*scale {
+				cursorHeight = 2 * scale
+			}
+			canvas.FillRect(cursorX, top+(rowHeight-cursorHeight)/2, scale, cursorHeight,
+				withContent(theme.MenuSecondaryForeground))
+		}
+	}
+
+	small := m.cardFace(m.faces.Small)
+	smallAscent, smallDescent, _ := small.Metrics()
+	smallBaseline := top + (rowHeight+int32(smallAscent)-int32(smallDescent))/2
+	if item.InputError != "" {
+		errWidth := int32(small.MeasureString(item.InputError))
+		errX := right - errWidth
+		if errX < textX {
+			errX = textX
+		}
+		canvas.DrawString(small, errX, smallBaseline,
+			fitText(small, item.InputError, right-errX),
+			withContent(theme.WarningForeground))
+		return
+	}
+	const returnGlyph = "\u21b5"
+	glyphWidth := int32(small.MeasureString(returnGlyph))
+	canvas.DrawString(small, right-glyphWidth, smallBaseline, returnGlyph,
+		withContent(theme.MenuDimForeground))
+}
+
+// drawPromptRow paints the inline password field directly under its network
 // row. The rest of the list stays visible.
 func (m *Menu) drawPromptRow(canvas *render.Canvas, prompt *promptDraw, top, rowHeight, contentX, contentW, rightEdge, scale int32, ascent, descent int, withContent func(color.RGBA) color.RGBA) {
 	if prompt == nil {
@@ -5367,6 +5530,9 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 		}
 		if item.ActionRow {
 			return m.actionRowHit(item, card, top, x, y)
+		}
+		if item.Input {
+			return Item{}, false
 		}
 		if item.Section || item.Spacer || item.Separator || item.Split {
 			return Item{}, false
@@ -6352,6 +6518,60 @@ func (m *Menu) handleKey(event wl.KeyEvent) {
 		}
 		return
 	}
+	if hasInputRow(m.items) {
+		var submit func(string)
+		var change func(string)
+		value := ""
+		edited := false
+		switch event.Key {
+		case wl.KeyEscape:
+			if len(m.inputValue) == 0 {
+				m.mu.Unlock()
+				m.Close()
+				return
+			}
+			// The first Escape clears the field; a second one dismisses.
+			m.inputValue = nil
+			m.inputError = ""
+			edited = true
+		case wl.KeyEnter:
+			submit = m.onInputSubmit
+			value = string(m.inputValue)
+			m.inputError = ""
+			m.publishDrawStateLocked()
+			if m.popup != nil {
+				m.popup.Invalidate()
+			}
+		case wl.KeyBackspace:
+			if n := len(m.inputValue); n > 0 {
+				m.inputValue = m.inputValue[:n-1]
+				m.inputError = ""
+				edited = true
+			}
+		default:
+			if event.Rune >= 0x20 && event.Rune != 0x7f && len(m.inputValue) < 24 {
+				m.inputValue = append(m.inputValue, event.Rune)
+				m.inputError = ""
+				edited = true
+			}
+		}
+		if edited {
+			change = m.onInputChange
+			value = string(m.inputValue)
+			m.publishDrawStateLocked()
+			if m.popup != nil {
+				m.popup.Invalidate()
+			}
+		}
+		m.mu.Unlock()
+		if change != nil {
+			change(value)
+		}
+		if submit != nil {
+			submit(value)
+		}
+		return
+	}
 	if m.prompt == nil {
 		// The card takes keyboard focus so Escape can dismiss it, even
 		// without the password prompt.
@@ -6462,6 +6682,9 @@ func (m *Menu) plainImageLabelOffset(item Item, width, scale int32) int32 {
 func itemHeight(item Item) int32 {
 	if item.Height > 0 {
 		return item.Height
+	}
+	if item.Input {
+		return 32
 	}
 	if len(item.Tabs) > 0 {
 		return theme.GitHubTabHeight
