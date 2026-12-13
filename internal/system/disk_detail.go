@@ -944,14 +944,33 @@ func diskFolderBytes(root string, dev uint64, deadline time.Time, budget *int) u
 	return total
 }
 
+// openWalkDir opens dir without following a trailing symlink or blocking on a
+// replacement FIFO, and confirms the opened directory still lives on dev.
+func openWalkDir(dir string, dev uint64) (*os.File, error) {
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil || uint64(st.Dev) != dev {
+		_ = unix.Close(fd)
+		if err != nil {
+			return nil, err
+		}
+		return nil, syscall.EXDEV
+	}
+	return os.NewFile(uintptr(fd), dir), nil
+}
+
 // diskFolderDirBytes reads one directory in bounded batches and reports true
 // when the shared budget or deadline ended the whole walk.
 func diskFolderDirBytes(dir string, dev uint64, deadline time.Time, budget *int, total *uint64, seen *map[diskFileKey]struct{}, stack *[]string) bool {
-	handle, err := os.Open(dir)
+	handle, err := openWalkDir(dir, dev)
 	if err != nil {
 		return false
 	}
 	defer handle.Close()
+	dirFD := int(handle.Fd())
 	for {
 		if diskScanExpired(deadline) || *budget <= 0 {
 			return true
@@ -962,25 +981,22 @@ func diskFolderDirBytes(dir string, dev uint64, deadline time.Time, budget *int,
 				return true
 			}
 			*budget--
-			path := filepath.Join(dir, entry.Name())
-			// Lstat keeps a symlink a symlink: the walker never descends
-			// through one, even when it points at another directory.
-			info, err := os.Lstat(path)
-			if err != nil {
-				continue
-			}
-			stat, ok := info.Sys().(*syscall.Stat_t)
-			if !ok {
+			name := entry.Name()
+			// Fstatat with AT_SYMLINK_NOFOLLOW inspects each entry relative to
+			// the open directory descriptor and never follows symlinks.
+			var stat unix.Stat_t
+			if err := unix.Fstatat(dirFD, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 				continue
 			}
 			if uint64(stat.Dev) != dev {
 				continue
 			}
-			if info.IsDir() {
-				*stack = append(*stack, path)
+			fileType := stat.Mode & unix.S_IFMT
+			if fileType == unix.S_IFDIR {
+				*stack = append(*stack, filepath.Join(dir, name))
 				continue
 			}
-			if !info.Mode().IsRegular() {
+			if fileType != unix.S_IFREG {
 				continue
 			}
 			if stat.Nlink > 1 {
@@ -1000,8 +1016,8 @@ func diskFolderDirBytes(dir string, dev uint64, deadline time.Time, budget *int,
 					continue
 				}
 				bytes = value
-			} else if info.Size() > 0 {
-				bytes = uint64(info.Size())
+			} else if stat.Size > 0 {
+				bytes = uint64(stat.Size)
 			}
 			*total = diskSaturatingAdd(*total, bytes)
 		}
