@@ -382,7 +382,7 @@
 
     <div class="note">
       <span class="note-label">Text mode</span>
-      <p>Ten modules (<code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code> and <code>updates</code>) switch between glyph and text with a middle-click. The choice is stored in <code>settings.textModules</code>; a legacy <code>nix</code> entry migrates to <code>updates</code> automatically. The glyph is always the fallback when the Nerd Font lacks a codepoint.</p>
+      <p>Ten modules (<code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code> and <code>updates</code>) switch between glyph and text with a middle-click. The choice is stored in <code>settings.textModules</code>; a legacy <code>nix</code> entry migrates to <code>updates</code> automatically. The text label is always the fallback when the Nerd Font lacks a codepoint.</p>
     </div>
 
     <svg class="rule" aria-hidden="true"><use href="assets/icons.svg#rule1"/></svg>
@@ -443,7 +443,7 @@
           <div><b>thresholds</b><span>ok &lt;7d · warning 7–13d · critical ≥14d</span></div>
           <div><b>text mode</b><span>yes · <code>update 8d</code></span></div>
         </div>
-        <p>The universal last-update module shows how many whole days have passed since the host's last real package upgrade. It appears as <code>updates</code>, is labelled <code>last update</code> in the layout editor, and migrates a legacy <code>nix</code> ID automatically. NixOS keeps its detailed card: the release, the current generation number, the running <code>nixpkgs</code> revision and its age, a <code>rebuild pending</code> row when the lock is ahead of the running system, and the kept system generations. Every other distribution gets a compact card with its distro logo, name, day age and last-updated date.</p>
+        <p>The universal last-update module shows how many whole days have passed since the host's last package upgrade (or, on NixOS, the age of the running <code>nixpkgs</code> revision with <code>flake.lock</code> fallback). It appears as <code>updates</code>, is labelled <code>last update</code> in the layout editor, and migrates a legacy <code>nix</code> ID automatically. NixOS keeps its detailed card: the release, the current generation number, the running <code>nixpkgs</code> revision and its age, a <code>rebuild pending</code> row when the lock is ahead of the running system, and the kept system generations. Every other distribution gets a compact card with its distro logo, name, day age and last-updated date.</p>
         <p>Each family reads the log that records real upgrades, not repository synchronisation:</p>
         <ul>
           <li><strong>NixOS</strong>: <code>/etc/nixos/flake.lock</code> plus the running system revision and <code>/nix/var/nix/profiles</code> generations.</li>
