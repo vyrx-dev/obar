@@ -85,13 +85,38 @@ type PointerRouter struct {
 }
 
 // enter records the focused surface and delivers the enter coordinates to the
-// registered hover handler, so a bar can react without waiting for motion.
+// registered hover handler, so a bar can react without waiting for motion. A
+// direct enter on another surface replaces the previous focus without a
+// wl_pointer.leave in between, so the old surface is told once that the pointer
+// left before the new one hears that it entered. Without that, a bar could
+// stay hovered (and keep its tray drawer open) after focus moved to another
+// monitor.
 func (r *PointerRouter) enter(surface *client.Surface, x, y int32) {
 	r.mu.Lock()
+	prev := r.focused
 	r.focused = surface
 	r.lastX, r.lastY = x, y
+	var prevHover HoverHandler
+	var cancel CancelHandler
+	pressID := r.pressID
+	if prev != nil && prev != surface {
+		prevHover = r.hoverers[prev]
+		r.scroll.reset()
+		r.scrollTarget = nil
+		if r.leftDown && r.dragSurface == prev {
+			cancel = r.handlers[prev].Cancel
+			r.dragSurface = nil
+			r.leftDown = false
+		}
+	}
 	hover := r.hoverers[surface]
 	r.mu.Unlock()
+	if prevHover != nil {
+		prevHover(0, 0, false)
+	}
+	if cancel != nil {
+		cancel(pressID)
+	}
 	if hover != nil {
 		hover(x, y, true)
 	}

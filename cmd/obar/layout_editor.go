@@ -11,6 +11,9 @@ import (
 
 // layoutEntryLabel is the lowercase module name the Phase 13 editor draws.
 func layoutEntryLabel(id string) string {
+	if id == "updates" {
+		return "last update"
+	}
 	return id
 }
 

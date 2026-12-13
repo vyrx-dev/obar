@@ -105,12 +105,13 @@ func TestWorkerCoalescesSliderBurst(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	c := &Client{
-		updates: make(chan struct{}, 1),
-		wake:    make(chan struct{}, 1),
-		ctx:     ctx,
-		cancel:  cancel,
+		updates:    make(chan struct{}, 1),
+		wake:       make(chan struct{}, 1),
+		deviceWake: make(chan struct{}, 1),
+		ctx:        ctx,
+		cancel:     cancel,
 	}
-	go c.worker()
+	c.startWorkers()
 
 	for percent := 0; percent <= 200; percent++ {
 		c.SetVolume(percent % 101)

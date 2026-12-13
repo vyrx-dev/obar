@@ -178,7 +178,7 @@ func propertyString(properties map[string]any, key string) string {
 	return ""
 }
 
-// listDevices replaces the cached list. It runs on the audio worker only, so a
+// listDevices replaces the cached list. It runs on the device worker only, so a
 // hotplug burst cannot start overlapping pactl calls. The defaults are read
 // before the node lists so a takeover that settles between the two reads is
 // more likely to have its node in the list, shrinking the unresolved window.

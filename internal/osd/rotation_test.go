@@ -17,8 +17,8 @@ func TestOriginCentresOnARotatedOutput(t *testing.T) {
 	if x != (1080-theme.OSDWidth)/2 {
 		t.Fatalf("rotated OSD x = %d, want %d", x, (1080-theme.OSDWidth)/2)
 	}
-	if x != 440 {
-		t.Fatalf("rotated OSD x = %d, want 440", x)
+	if x != 420 {
+		t.Fatalf("rotated OSD x = %d, want 420", x)
 	}
 	// Auto sits opposite the bottom bar, so the capsule is at the top edge.
 	if y != theme.OSDEdgeInset {

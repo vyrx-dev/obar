@@ -42,7 +42,7 @@ func drawModuleBoxes(t *testing.T, textIDs []string) map[string]int32 {
 	b.draw(pixels, width, height, width*4, 1)
 
 	boxes := map[string]int64{
-		"nix":     b.box(ModuleNix).Load(),
+		"updates": b.box(ModuleUpdates).Load(),
 		"cpu":     b.box(ModuleCPU).Load(),
 		"memory":  b.box(ModuleMemory).Load(),
 		"disk":    b.box(ModuleDisk).Load(),
@@ -63,7 +63,7 @@ func drawModuleBoxes(t *testing.T, textIDs []string) map[string]int32 {
 
 	// Every box is the draw return plus the shared 6 px left / 8 px right
 	// padding. Adjacent boxes touch, so the drawn labels keep the 14 px gap.
-	chain := []string{"nix", "cpu", "memory", "disk", "ai", "github", "wifi", "volume", "battery"}
+	chain := []string{"updates", "cpu", "memory", "disk", "ai", "github", "wifi", "volume", "battery"}
 	for i := 0; i < len(chain)-1; i++ {
 		_, right := unpackBox(boxes[chain[i]])
 		nextLeft, _ := unpackBox(boxes[chain[i+1]])
@@ -79,7 +79,7 @@ func drawModuleBoxes(t *testing.T, textIDs []string) map[string]int32 {
 
 func TestDrawDerivesTheModuleBoxes(t *testing.T) {
 	iconWidths := drawModuleBoxes(t, nil)
-	textWidths := drawModuleBoxes(t, []string{"cpu", "memory", "disk", "github", "wifi", "volume", "battery", "bluetooth", "nix"})
+	textWidths := drawModuleBoxes(t, []string{"cpu", "memory", "disk", "github", "wifi", "volume", "battery", "bluetooth", "updates"})
 	for _, name := range []string{"cpu", "memory", "disk", "github"} {
 		if textWidths[name] <= iconWidths[name] {
 			t.Fatalf("%s text width %d is not wider than its icon width %d", name, textWidths[name], iconWidths[name])

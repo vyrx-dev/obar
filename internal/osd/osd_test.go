@@ -2,9 +2,11 @@ package osd
 
 import (
 	"errors"
+	"image/color"
 	"testing"
 	"time"
 
+	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
@@ -109,12 +111,15 @@ func TestTrackFillWidth(t *testing.T) {
 }
 
 func TestCapsuleGeometry(t *testing.T) {
-	if theme.OSDWidth != 200 || theme.OSDHeight != 54 {
-		t.Fatalf("capsule = %dx%d, want 200x54", theme.OSDWidth, theme.OSDHeight)
+	if theme.OSDWidth != 240 || theme.OSDHeight != 54 {
+		t.Fatalf("capsule = %dx%d, want 240x54", theme.OSDWidth, theme.OSDHeight)
 	}
-	if theme.OSDTrackWidth != 156 || theme.OSDTrackHeight != 6 || theme.OSDTrackInset != 22 {
-		t.Fatalf("track = %dx%d inset %d, want 156x6 inset 22",
+	if theme.OSDTrackWidth != 156 || theme.OSDTrackHeight != 6 || theme.OSDTrackInset != 18 {
+		t.Fatalf("track = %dx%d inset %d, want 156x6 inset 18",
 			theme.OSDTrackWidth, theme.OSDTrackHeight, theme.OSDTrackInset)
+	}
+	if theme.OSDTrackInset+theme.OSDTrackWidth+theme.OSDTrackTextGap+theme.OSDTrackInset >= theme.OSDWidth {
+		t.Fatalf("capsule %d px leaves no room for a label after the track", theme.OSDWidth)
 	}
 	if theme.OSDCapsuleRadius != 0 {
 		t.Fatalf("capsule radius = %d, want the sharp 0 px default", theme.OSDCapsuleRadius)
@@ -205,8 +210,8 @@ func TestOriginClampsNarrowOutput(t *testing.T) {
 	if x, _ := Origin(190, 600, top); x != theme.OSDEdgeInset {
 		t.Fatalf("exact-width x = %d, want %d", x, theme.OSDEdgeInset)
 	}
-	if x, _ := Origin(3840, 2160, top); x != 1820 {
-		t.Fatalf("wide x = %d, want 1820", x)
+	if x, _ := Origin(3840, 2160, top); x != 1800 {
+		t.Fatalf("wide x = %d, want 1800", x)
 	}
 }
 
@@ -219,7 +224,7 @@ func TestDrawCapsuleTrackAndFill(t *testing.T) {
 	buffer := make([]byte, theme.OSDWidth*theme.OSDHeight*4)
 	width, height, stride := theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4
 
-	Draw(buffer, width, height, stride, 1, 0, false)
+	Draw(buffer, width, height, stride, 1, 0, false, nil)
 	// The default capsule is a sharp 0 px block: its corner is the opaque
 	// hairline, not a cut-away curve.
 	if b, g, r, a := pixel(buffer, width, 0, 0); a != 0xff || b != theme.MenuDivider.B || g != theme.MenuDivider.G || r != theme.MenuDivider.R {
@@ -245,18 +250,18 @@ func TestDrawCapsuleTrackAndFill(t *testing.T) {
 		t.Fatalf("pixel above track alpha = %d, want capsule 0xff", a)
 	}
 
-	// 50 % of the 156 px track is 78 px: x=22..99, and x=100 is still track.
-	Draw(buffer, width, height, stride, 1, 50, false)
-	if b, g, r, a := pixel(buffer, width, 99, 27); b != theme.OSDForeground.B || g != theme.OSDForeground.G || r != theme.OSDForeground.R || a != 0xff {
+	// 50 % of the 156 px track is 78 px: x=18..95, and x=96 is still track.
+	Draw(buffer, width, height, stride, 1, 50, false, nil)
+	if b, g, r, a := pixel(buffer, width, 95, 27); b != theme.OSDForeground.B || g != theme.OSDForeground.G || r != theme.OSDForeground.R || a != 0xff {
 		t.Fatalf("fill right edge = %02x%02x%02x%02x, want the OSD foreground", b, g, r, a)
 	}
-	if b, g, r, _ := pixel(buffer, width, 100, 27); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
+	if b, g, r, _ := pixel(buffer, width, 96, 27); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
 		t.Fatalf("pixel past 50%% fill = %02x%02x%02x, want the track background", b, g, r)
 	}
 
 	// A redraw at level 0 must clear the previous wider fill.
-	Draw(buffer, width, height, stride, 1, 0, false)
-	if b, g, r, _ := pixel(buffer, width, 99, 27); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
+	Draw(buffer, width, height, stride, 1, 0, false, nil)
+	if b, g, r, _ := pixel(buffer, width, 95, 27); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
 		t.Fatalf("stale fill at level 0 = %02x%02x%02x", b, g, r)
 	}
 }
@@ -266,7 +271,7 @@ func TestCapsuleHairlineMatchesTheCardBorderLanguage(t *testing.T) {
 	t.Cleanup(func() { theme.SetBorderRadius(-1) })
 
 	buffer := make([]byte, theme.OSDWidth*theme.OSDHeight*4)
-	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 50, false)
+	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 50, false, nil)
 
 	if b, g, r, a := pixel(buffer, theme.OSDWidth, theme.OSDWidth/2, 0); b != theme.MenuDivider.B || g != theme.MenuDivider.G || r != theme.MenuDivider.R || a != 0xff {
 		t.Fatalf("capsule top hairline = %02x%02x%02x%02x, want the card divider", b, g, r, a)
@@ -285,7 +290,7 @@ func TestCapsuleHairlineMatchesTheCardBorderLanguage(t *testing.T) {
 	// An explicit borderRadius still rounds draw and blur together.
 	theme.SetBorderRadius(8)
 	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
-	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 50, false)
+	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 50, false, nil)
 	if _, _, _, a := pixel(buffer, theme.OSDWidth, 0, 0); a != 0 {
 		t.Fatalf("rounded capsule corner alpha = %d, want the corner cut away", a)
 	}
@@ -304,13 +309,188 @@ func TestCapsuleHairlineMatchesTheCardBorderLanguage(t *testing.T) {
 
 func TestDrawMutedFill(t *testing.T) {
 	buffer := make([]byte, theme.OSDWidth*theme.OSDHeight*4)
-	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 100, true)
+	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 100, true, nil)
 	_, _, r, _ := pixel(buffer, theme.OSDWidth, 150, 27)
 	if r >= theme.OSDForeground.R {
 		t.Fatalf("muted fill red = %d, want dimmer than the foreground", r)
 	}
 	if r <= theme.OSDTrackBackground.R {
 		t.Fatalf("muted fill red = %d, want brighter than the track", r)
+	}
+}
+
+// osdTestFaces loads the real semibold module face at 1x for label tests. A
+// missing font skips instead of failing, matching the bar's text tests.
+func osdTestFaces(t *testing.T) *render.FaceSet {
+	t.Helper()
+	return osdTestFacesAt(t, 1)
+}
+
+func osdTestFacesAt(t *testing.T, scale int32) *render.FaceSet {
+	t.Helper()
+	primary, err := render.LoadFace(theme.WorkspaceFontPattern, float64(theme.FontSize*scale))
+	if err != nil {
+		t.Skipf("font unavailable: %v", err)
+	}
+	bold, err := render.LoadFace(theme.ModuleFontPattern, float64(theme.FontSize*scale))
+	if err != nil {
+		t.Skipf("font unavailable: %v", err)
+	}
+	return &render.FaceSet{Primary: primary, Bold: bold}
+}
+
+// labelDiffBounds returns the full-buffer horizontal ink span introduced by
+// drawing the percentage label (comparing against a track-only render so any
+// clipping past the right inset or overlap into the track is caught).
+func labelDiffBounds(withLabel, trackOnly []byte, width, height int32) (minX, maxX int32, found bool) {
+	for y := int32(0); y < height; y++ {
+		for x := int32(0); x < width; x++ {
+			offset := (y*width + x) * 4
+			if withLabel[offset] == trackOnly[offset] &&
+				withLabel[offset+1] == trackOnly[offset+1] &&
+				withLabel[offset+2] == trackOnly[offset+2] &&
+				withLabel[offset+3] == trackOnly[offset+3] {
+				continue
+			}
+			if !found || x < minX {
+				minX = x
+			}
+			if !found || x > maxX {
+				maxX = x
+			}
+			found = true
+		}
+	}
+	return minX, maxX, found
+}
+
+func hasColour(pixels []byte, width, height, x0, x1 int32, want color.RGBA) bool {
+	for y := int32(0); y < height; y++ {
+		for x := x0; x < x1; x++ {
+			b, g, r, a := pixel(pixels, width, x, y)
+			if r == want.R && g == want.G && b == want.B && a == want.A {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// blendOver is the source-over result of fg at its alpha on an opaque bg.
+func blendOver(bg, fg color.RGBA) color.RGBA {
+	sa := uint32(fg.A)
+	inv := 255 - sa
+	return color.RGBA{
+		R: byte((uint32(fg.R)*sa + uint32(bg.R)*inv) / 255),
+		G: byte((uint32(fg.G)*sa + uint32(bg.G)*inv) / 255),
+		B: byte((uint32(fg.B)*sa + uint32(bg.B)*inv) / 255),
+		A: 0xff,
+	}
+}
+
+func TestDrawShowsThePercentageLabelClearOfTheTrack(t *testing.T) {
+	for _, scale := range []int32{1, 2} {
+		faces := osdTestFacesAt(t, scale)
+		for _, level := range []int{5, 50, 100, 150, 200} {
+			width, height := theme.OSDWidth*scale, theme.OSDHeight*scale
+			buffer := make([]byte, width*height*4)
+			trackOnly := make([]byte, width*height*4)
+			Draw(buffer, width, height, width*4, scale, level, false, faces)
+			Draw(trackOnly, width, height, width*4, scale, level, false, nil)
+
+			trackRight := (theme.OSDTrackInset + theme.OSDTrackWidth) * scale
+			want := theme.OSDForeground
+			if level > 100 {
+				want = theme.OSDAmplifiedForeground
+			}
+			if !hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset*scale, want) {
+				t.Fatalf("level %d scale %d: the right column has no label pixels", level, scale)
+			}
+			minX, maxX, found := labelDiffBounds(buffer, trackOnly, width, height)
+			if !found {
+				t.Fatalf("level %d scale %d: the label drew no ink", level, scale)
+			}
+			if minimum := trackRight + theme.OSDTrackTextGap*scale; minX < minimum {
+				t.Fatalf("level %d scale %d: label left = %d, want at least %d clear of the track", level, scale, minX, minimum)
+			}
+			if limit := width - theme.OSDTrackInset*scale; maxX >= limit {
+				t.Fatalf("level %d scale %d: label right = %d, want it inside %d", level, scale, maxX, limit)
+			}
+		}
+	}
+}
+
+func TestDrawMutedPercentageUsesTheMutedTone(t *testing.T) {
+	withSurfaceOpacity(t, theme.SurfaceOpacityOpaque)
+	faces := osdTestFaces(t)
+	width, height := theme.OSDWidth, theme.OSDHeight
+	buffer := make([]byte, width*height*4)
+	Draw(buffer, width, height, width*4, 1, 50, true, faces)
+
+	trackRight := theme.OSDTrackInset + theme.OSDTrackWidth
+	if hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset, theme.OSDForeground) {
+		t.Fatal("muted label used the full foreground tone")
+	}
+	want := blendOver(theme.OSDCapsuleBackground, theme.OSDForegroundMuted)
+	if !hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset, want) {
+		t.Fatal("muted label is missing its 0.4 alpha text pixels")
+	}
+}
+
+func TestDrawAmplifiedLevelWarnsOnBarAndText(t *testing.T) {
+	withSurfaceOpacity(t, theme.SurfaceOpacityOpaque)
+	faces := osdTestFaces(t)
+	width, height := theme.OSDWidth, theme.OSDHeight
+	buffer := make([]byte, width*height*4)
+	Draw(buffer, width, height, width*4, 1, 120, false, faces)
+
+	// The bar fills the whole track above 100 %, in the amber warning tone.
+	fillX := theme.OSDTrackInset + 30
+	if b, g, r, a := pixel(buffer, width, fillX, height/2); b != theme.OSDAmplifiedForeground.B ||
+		g != theme.OSDAmplifiedForeground.G || r != theme.OSDAmplifiedForeground.R || a != 0xff {
+		t.Fatalf("amplified fill = %02x%02x%02x%02x, want %02x%02x%02x%02x",
+			b, g, r, a, theme.OSDAmplifiedForeground.B, theme.OSDAmplifiedForeground.G, theme.OSDAmplifiedForeground.R, theme.OSDAmplifiedForeground.A)
+	}
+	trackRight := theme.OSDTrackInset + theme.OSDTrackWidth
+	if !hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset, theme.OSDAmplifiedForeground) {
+		t.Fatal("amplified label is not in the warning tone")
+	}
+	if hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset, theme.OSDForeground) {
+		t.Fatal("amplified label kept the normal foreground tone")
+	}
+}
+
+func TestDrawAmplifiedTrackNeverOverflows(t *testing.T) {
+	width, height := theme.OSDWidth, theme.OSDHeight
+	buffer := make([]byte, width*height*4)
+	Draw(buffer, width, height, width*4, 1, 200, false, nil)
+	trackRight := theme.OSDTrackInset + theme.OSDTrackWidth
+	if b, g, r, _ := pixel(buffer, width, trackRight-1, height/2); b != theme.OSDAmplifiedForeground.B ||
+		g != theme.OSDAmplifiedForeground.G || r != theme.OSDAmplifiedForeground.R {
+		t.Fatalf("track end = %02x%02x%02x, want the fill", b, g, r)
+	}
+	if b, g, r, _ := pixel(buffer, width, trackRight, height/2); b != theme.OSDCapsuleBackground.B ||
+		g != theme.OSDCapsuleBackground.G || r != theme.OSDCapsuleBackground.R {
+		t.Fatalf("pixel past the track = %02x%02x%02x, want the capsule background", b, g, r)
+	}
+}
+
+func TestTriggerKeepsAmplifiedLevelsAndClampsTheEnds(t *testing.T) {
+	var trigger Trigger
+	if _, show := trigger.Apply(0, false, true); show {
+		t.Fatal("startup baseline was shown")
+	}
+	for _, want := range []int{105, 120, 115} {
+		level, show := trigger.Apply(want, false, true)
+		if !show || level.Percent != want {
+			t.Fatalf("Apply(%d) = %+v, show %v; want the real amplified percent", want, level, show)
+		}
+	}
+	if level, show := trigger.Apply(-8, false, true); !show || level.Percent != 0 {
+		t.Fatalf("negative level = %+v, show %v; want 0", level, show)
+	}
+	if level, show := trigger.Apply(240, false, true); !show || level.Percent != 200 {
+		t.Fatalf("over-amplified level = %+v, show %v; want 200", level, show)
 	}
 }
 
@@ -322,7 +502,7 @@ func TestDrawScalesBuffer(t *testing.T) {
 
 	width, height := theme.OSDWidth*2, theme.OSDHeight*2
 	buffer := make([]byte, width*height*4)
-	Draw(buffer, width, height, width*4, 2, 100, false)
+	Draw(buffer, width, height, width*4, 2, 100, false, nil)
 	if _, _, _, a := pixel(buffer, width, 0, 0); a != 0 {
 		t.Fatalf("2x capsule corner alpha = %d, want 0", a)
 	}
@@ -356,8 +536,8 @@ func TestTriggerSuppressesFirstSameAndUnavailable(t *testing.T) {
 		t.Fatalf("mute change = %+v, show %v; want muted, true", level, show)
 	}
 	level, show = trigger.Apply(150, true, true)
-	if !show || level.Percent != 100 {
-		t.Fatalf("clamped level = %+v, show %v; want 100, true", level, show)
+	if !show || level.Percent != 150 {
+		t.Fatalf("amplified level = %+v, show %v; want 150, true", level, show)
 	}
 }
 

@@ -658,6 +658,10 @@ func (b *LayerSurface) SetKeyboardInteractivity(mode uint32) {
 // is also what makes the surface return to its original anchor instead of the
 // compositor's default centre. A surface hidden before its first paint kept
 // its configure, so it repaints directly.
+//
+// Each commit is already on the wire: go-wayland's WriteMsgUnix writes every
+// request straight to the socket, so a remap or repaint needs no extra flush
+// before the compositor can process it.
 func (b *LayerSurface) Show() {
 	b.client.WlLock()
 	defer b.client.WlUnlock()

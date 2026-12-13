@@ -122,7 +122,7 @@ func TestSetLayoutCopiesTheSlices(t *testing.T) {
 	b := newLayoutBar(t)
 	layout := Layout{Right: []ModuleID{ModuleClock, ModuleCPU}}
 	b.SetLayout(layout)
-	layout.Right[0] = ModuleNix
+	layout.Right[0] = ModuleUpdates
 	if got := b.currentLayout().Right; len(got) != 2 || got[0] != ModuleClock {
 		t.Fatalf("layout = %v, want its own clock copy", got)
 	}
@@ -137,7 +137,7 @@ func TestDefaultLayoutMatchesTheHardcodedBoxes(t *testing.T) {
 		t.Fatalf("drawModuleBoxes returned %d widths", len(iconWidths))
 	}
 	named := map[ModuleID]string{
-		ModuleNix: "nix", ModuleCPU: "cpu", ModuleMemory: "memory", ModuleDisk: "disk",
+		ModuleUpdates: "updates", ModuleCPU: "cpu", ModuleMemory: "memory", ModuleDisk: "disk",
 		ModuleAI: "ai", ModuleGitHub: "github", ModuleWiFi: "wifi", ModuleVolume: "volume", ModuleBattery: "battery",
 	}
 	for id, name := range named {
@@ -152,7 +152,7 @@ func TestDefaultLayoutMatchesTheHardcodedBoxes(t *testing.T) {
 	if clockRight != width {
 		t.Fatalf("clock box right = %d, want the bar edge %d", clockRight, width)
 	}
-	chain := []ModuleID{ModuleNix, ModuleCPU, ModuleMemory, ModuleDisk, ModuleAI, ModuleGitHub, ModuleWiFi, ModuleVolume, ModuleBattery, ModuleClock}
+	chain := []ModuleID{ModuleUpdates, ModuleCPU, ModuleMemory, ModuleDisk, ModuleAI, ModuleGitHub, ModuleWiFi, ModuleVolume, ModuleBattery, ModuleClock}
 	for index := 0; index < len(chain)-1; index++ {
 		_, right := boxSpan(t, b, chain[index])
 		nextLeft, _ := boxSpan(t, b, chain[index+1])
@@ -189,7 +189,7 @@ func TestReorderedLayoutDrawsTheNewSection(t *testing.T) {
 	if memoryRight > 700 {
 		t.Fatalf("memory right %d is still in the right chain", memoryRight)
 	}
-	if _, right := unpackBox(b.box(ModuleNix).Load()); right <= 0 {
+	if _, right := unpackBox(b.box(ModuleUpdates).Load()); right <= 0 {
 		t.Fatal("nix disappeared from the right chain")
 	}
 	if _, right := unpackBox(b.box(ModuleCPU).Load()); right > 700 {
@@ -205,7 +205,7 @@ func TestDisabledModuleClosesTheRightGap(t *testing.T) {
 	if left, right := unpackBox(b.box(ModuleCPU).Load()); right > left {
 		t.Fatal("a disabled module kept its hit box")
 	}
-	_, nixRight := boxSpan(t, b, ModuleNix)
+	_, nixRight := boxSpan(t, b, ModuleUpdates)
 	memoryLeft, _ := boxSpan(t, b, ModuleMemory)
 	if nixRight != memoryLeft {
 		t.Fatalf("nix box right %d does not meet memory box left %d", nixRight, memoryLeft)
@@ -301,7 +301,7 @@ func TestClockMovedToTheLeftStillDraws(t *testing.T) {
 	if left+6 != 0 || right <= left {
 		t.Fatalf("left clock box = %d..%d, want a measured label at the left edge", left, right)
 	}
-	if _, right := unpackBox(b.box(ModuleNix).Load()); right <= 0 {
+	if _, right := unpackBox(b.box(ModuleUpdates).Load()); right <= 0 {
 		t.Fatal("the rest of the right chain disappeared")
 	}
 }
@@ -354,7 +354,7 @@ func TestEveryContainsMatchesItsModuleBox(t *testing.T) {
 		ModuleDisk:      b.DiskContains,
 		ModuleAI:        b.AIContains,
 		ModuleGitHub:    b.GitHubContains,
-		ModuleNix:       b.NixContains,
+		ModuleUpdates:   b.UpdatesContains,
 		ModuleRecording: b.RecordingContains,
 		ModuleClock:     b.ClockContains,
 		ModuleMedia:     b.MediaContains,

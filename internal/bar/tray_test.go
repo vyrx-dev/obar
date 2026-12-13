@@ -84,7 +84,7 @@ func inkInRegion(canvas *render.Canvas, x0, x1 int32) bool {
 }
 
 func nixInkLeft(b *Bar) int32 {
-	left, _ := unpackBox(b.box(ModuleNix).Load())
+	left, _ := unpackBox(b.box(ModuleUpdates).Load())
 	return left + 6*b.scale
 }
 
@@ -324,18 +324,22 @@ func TestTrayHoverRepaintsOnlyOnChange(t *testing.T) {
 		t.Fatalf("normal hover = repaints %d, hovered %v", repaints, b.trayHovered.Load())
 	}
 
+	// Entering drawer collapses every output, including this hovered one.
 	b.SetTrayDrawer(true)
-	if repaints != 1 {
-		t.Fatalf("entering drawer repaints = %d, want 1", repaints)
+	if repaints != 1 || b.trayHovered.Load() {
+		t.Fatalf("entering drawer = repaints %d, hovered %v; want 1 and collapsed", repaints, b.trayHovered.Load())
+	}
+	b.SetTrayHovered(true)
+	if repaints != 2 {
+		t.Fatalf("hover after the mode switch repaints = %d, want 2", repaints)
+	}
+	b.SetTrayHovered(true)
+	if repaints != 2 {
+		t.Fatalf("repeated hover repaints = %d, want 2", repaints)
 	}
 	b.SetTrayHovered(false)
-	if repaints != 2 {
-		t.Fatalf("leave repaints = %d, want 2", repaints)
-	}
-	b.SetTrayHovered(true)
-	b.SetTrayHovered(true)
 	if repaints != 3 {
-		t.Fatalf("repeated hover repaints = %d, want 3", repaints)
+		t.Fatalf("leave repaints = %d, want 3", repaints)
 	}
 }
 
@@ -373,21 +377,89 @@ func TestNormalTrayHoverIsStoredWithoutRepainting(t *testing.T) {
 	}
 }
 
-func TestModeSwitchOpensWhenPointerEnteredInNormal(t *testing.T) {
+func TestModeSwitchCollapsesAStoredHoverUntilThePointerMoves(t *testing.T) {
 	b := newTrayBar(t, trayEntries(2))
 	b.SetTrayHovered(true) // enter the slot while still in normal mode
 	if !b.trayHovered.Load() {
 		t.Fatal("normal mode dropped the pointer-inside state")
 	}
 	b.SetTrayDrawer(true)
-	drawTrayBar(t, b)
+	if b.trayHovered.Load() {
+		t.Fatal("entering drawer kept the stale hover and would open asymmetrically")
+	}
+	canvas := drawTrayBar(t, b)
 	hits := b.trayHits.Load()
-	if hits == nil || len(*hits) != 2 {
-		t.Fatalf("drawer after in-slot switch hits = %v, want two icons", hits)
+	if hits != nil && len(*hits) != 0 {
+		t.Fatalf("drawer after the mode switch hits = %v, want a collapsed chevron", hits)
 	}
 	left, right := unpackBox(b.trayGroupBox.Load())
-	if left >= right-20 {
-		t.Fatalf("drawer stayed collapsed: group %d..%d", left, right)
+	if left != right-20 {
+		t.Fatalf("drawer was not collapsed after the switch: group %d..%d", left, right)
+	}
+	if !inkInRegion(canvas, left, right) {
+		t.Fatal("collapsed drawer drew no chevron")
+	}
+
+	// A fresh motion over the tray expands it again.
+	b.SetTrayHovered(true)
+	drawTrayBar(t, b)
+	hits = b.trayHits.Load()
+	if hits == nil || len(*hits) != 2 {
+		t.Fatalf("drawer after a fresh hover hits = %v, want two icons", hits)
+	}
+}
+
+// TestSetTrayDrawerCollapsesEveryOutputSymmetrically pins the multi-monitor
+// fix: one hovered bar and one idle bar must both end collapsed on the same
+// mode switch, then both return to the normal row on the next switch.
+func TestSetTrayDrawerCollapsesEveryOutputSymmetrically(t *testing.T) {
+	hovered := &Bar{scale: 1}
+	idle := &Bar{scale: 1}
+	hoveredRepaints, idleRepaints := 0, 0
+	hovered.invalidateFn = func() { hoveredRepaints++ }
+	idle.invalidateFn = func() { idleRepaints++ }
+
+	// The pointer stays inside the first monitor's tray while the second bar
+	// never saw it.
+	hovered.SetTrayHovered(true)
+	hovered.SetTrayHoldOpen(true)
+	for _, b := range []*Bar{hovered, idle} {
+		b.SetTrayDrawer(true)
+	}
+	if hovered.trayHovered.Load() || hovered.trayHoldOpen.Load() {
+		t.Fatalf("first bar kept drawer state: hovered %v hold %v", hovered.trayHovered.Load(), hovered.trayHoldOpen.Load())
+	}
+	if idle.trayHovered.Load() || idle.trayHoldOpen.Load() {
+		t.Fatalf("second bar kept drawer state: hovered %v hold %v", idle.trayHovered.Load(), idle.trayHoldOpen.Load())
+	}
+	if !hovered.trayDrawer.Load() || !idle.trayDrawer.Load() {
+		t.Fatal("the mode switch did not reach every output")
+	}
+	if hoveredRepaints != 2 || idleRepaints != 1 {
+		t.Fatalf("repaints = %d/%d, want the hover change plus one mode switch on the first and one on the second", hoveredRepaints, idleRepaints)
+	}
+
+	// Both bars are now in drawer mode and collapsed.
+	for i, b := range []*Bar{hovered, idle} {
+		if b.trayExpanded() {
+			t.Fatalf("bar %d stayed expanded after the switch", i)
+		}
+	}
+
+	// Leaving drawer clears the hold-open flag too and repaints both bars.
+	hovered.SetTrayHoldOpen(true)
+	hoveredRepaints, idleRepaints = 0, 0
+	for _, b := range []*Bar{hovered, idle} {
+		b.SetTrayDrawer(false)
+	}
+	if hovered.trayHoldOpen.Load() || idle.trayHoldOpen.Load() {
+		t.Fatal("leaving drawer kept the hold-open flag")
+	}
+	if hovered.trayDrawer.Load() || idle.trayDrawer.Load() {
+		t.Fatal("leaving drawer did not reach every output")
+	}
+	if hoveredRepaints != 1 || idleRepaints != 1 {
+		t.Fatalf("leave repaints = %d/%d, want one per output", hoveredRepaints, idleRepaints)
 	}
 }
 
