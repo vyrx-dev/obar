@@ -84,6 +84,83 @@ func ReadDiskMounts(limit int) []DiskMount {
 	return parseDiskMounts(file, limit, unix.Statfs)
 }
 
+// mountEntry is one trusted row of the live mount table: the device column and
+// the mount point it backs. It is kept undeduplicated so a folder mount
+// (/home on the root device) still resolves to its pool after the device list
+// has collapsed the subvolumes into one row.
+type mountEntry struct {
+	mount  string
+	source string
+}
+
+// diskRealMountSource reports whether a /proc/mounts row describes real storage
+// the card can size and attribute. A pseudo filesystem is dropped even when it
+// prints a /dev/ source.
+func diskRealMountSource(source, fstype string) bool {
+	return strings.HasPrefix(source, "/dev/") && !diskVirtualFSTypes[fstype]
+}
+
+// readMountEntries parses the live mount table into the raw source lookup used
+// to attribute a folder to a storage pool. A missing table is no lookup at all,
+// never an error.
+func readMountEntries() []mountEntry {
+	file, err := os.Open(procMountsPath)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	return parseMountEntries(file)
+}
+
+// parseMountEntries is the testable core of readMountEntries. Excluded and
+// pseudo-mounts are kept with an empty source so a tmpfs or bind-overmount
+// shadows its parent device instead of inheriting it during prefix lookup.
+func parseMountEntries(r io.Reader) []mountEntry {
+	entries := make([]mountEntry, 0, 16)
+	scanner := bufio.NewScanner(r)
+	for scanner.Scan() {
+		fields := asciiFields(scanner.Text())
+		if len(fields) < 3 {
+			continue
+		}
+		source := unescapeMountPath(fields[0])
+		if !diskRealMountSource(source, fields[2]) {
+			source = ""
+		}
+		entries = append(entries, mountEntry{
+			mount:  unescapeMountPath(fields[1]),
+			source: source,
+		})
+	}
+	return entries
+}
+
+// mountSourceForPath finds the device that backs path through the longest
+// mounting prefix, matching on path-component boundaries so "/homework" never
+// resolves to a "/home" mount. An empty path, no matching mount, or a deeper
+// pseudo-mount returns "".
+func mountSourceForPath(path string, entries []mountEntry) string {
+	if path == "" {
+		return ""
+	}
+	path = filepath.Clean(path)
+	source := ""
+	longest := -1
+	for _, entry := range entries {
+		if entry.mount == "" {
+			continue
+		}
+		mount := filepath.Clean(entry.mount)
+		if path != mount && !strings.HasPrefix(path, strings.TrimSuffix(mount, "/")+"/") {
+			continue
+		}
+		if len(mount) >= longest {
+			source, longest = entry.source, len(mount)
+		}
+	}
+	return source
+}
+
 // parseDiskMounts is the deterministic core of ReadDiskMounts: it takes the
 // mount table and the statfs syscall so tests can supply both.
 func parseDiskMounts(r io.Reader, limit int, statfs func(string, *unix.Statfs_t) error) []DiskMount {
@@ -104,7 +181,7 @@ func parseDiskMounts(r io.Reader, limit int, statfs func(string, *unix.Statfs_t)
 		// A real block device is the only thing the card can size. The
 		// pseudo filesystem list catches images and devtmpfs that still
 		// print a /dev/ source.
-		if !strings.HasPrefix(source, "/dev/") || diskVirtualFSTypes[fstype] {
+		if !diskRealMountSource(source, fstype) {
 			continue
 		}
 		device, ok := devices[source]
@@ -409,6 +486,11 @@ type DiskFolder struct {
 	// resolved it. It keeps nested-folder ancestry accurate across symlink
 	// aliases while Path and Name stay derived from the configured value.
 	ResolvedPath string
+	// Source is the /proc/mounts device backing the folder, resolved through
+	// its longest mount prefix. It survives btrfs subvolumes, whose statfs ids
+	// differ per subvolume while the pool stays one device; empty when the
+	// folder lives on a pseudo filesystem the card cannot attribute.
+	Source string
 	// FSID identifies the filesystem holding this folder, so the disk card can
 	// keep a separate /home partition or an external ~/Games drive out of the
 	// root pool's meter. HasFSID is false when statfs reported the all-zero id.
@@ -450,6 +532,11 @@ func readHomeFolders(home string, limit int, timeout time.Duration, budget int) 
 	if timeout > 0 {
 		deadline = time.Now().Add(timeout)
 	}
+	entries := readMountEntries()
+	resolvedHome := home
+	if resolved, err := filepath.EvalSymlinks(home); err == nil && resolved != "" {
+		resolvedHome = resolved
+	}
 	folders := make([]DiskFolder, 0, len(diskHomeFolderNames))
 	for _, name := range diskHomeFolderNames {
 		if diskScanExpired(deadline) || budget <= 0 {
@@ -478,11 +565,13 @@ func readHomeFolders(home string, limit int, timeout time.Duration, budget int) 
 		if bytes == 0 {
 			continue
 		}
+		resolvedPath := filepath.Join(resolvedHome, name)
 		folders = append(folders, DiskFolder{
 			Name:         name,
 			Path:         path,
-			ResolvedPath: path,
+			ResolvedPath: resolvedPath,
 			Bytes:        bytes,
+			Source:       mountSourceForPath(resolvedPath, entries),
 			FSID:         fsid,
 			HasFSID:      fsid != [2]int32{},
 		})
@@ -628,6 +717,7 @@ func readCustomDiskEntries(paths []string, mounts []DiskMount, home string, know
 		return nil, nil
 	}
 	mountByPath := diskMountMetaLookup(mounts)
+	entries := readMountEntries()
 
 	extraMounts := make([]DiskMount, 0, len(expanded))
 	dirs := make([]diskCustomDir, 0, len(expanded))
@@ -655,7 +745,11 @@ func readCustomDiskEntries(paths []string, mounts []DiskMount, home string, know
 				continue
 			}
 			seenMounts[resolved] = true
-			if mount, ok := diskCustomMountEntry(resolved, mountByPath[resolved], statfs); ok {
+			meta := mountByPath[resolved]
+			if meta.source == "" {
+				meta.source = mountSourceForPath(resolved, entries)
+			}
+			if mount, ok := diskCustomMountEntry(resolved, meta, statfs); ok {
 				extraMounts = append(extraMounts, mount)
 			}
 			continue
@@ -697,6 +791,7 @@ func readCustomDiskEntries(paths []string, mounts []DiskMount, home string, know
 			Path:         dir.path,
 			ResolvedPath: dir.resolved,
 			Bytes:        bytes,
+			Source:       mountSourceForPath(dir.resolved, entries),
 			FSID:         dir.fsid,
 			HasFSID:      dir.fsid != [2]int32{},
 		})

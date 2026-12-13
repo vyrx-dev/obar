@@ -228,8 +228,8 @@ type Item struct {
 	Box      bool
 	BoxStart bool
 	BoxEnd   bool
-	// BoxAccent turns a BoxStart..BoxEnd group into a sidebar-style active
-	// block: a frosted fill with a 2 px ActiveGreen left rail and no outline.
+	// BoxAccent turns a BoxStart..BoxEnd group into an active block: a neutral
+	// raised wash with no coloured rail and no outline.
 	BoxAccent bool
 	// EndMark is a right-aligned text glyph, such as the picker's current
 	// marker. It reserves only its own width.
@@ -6924,18 +6924,11 @@ func drawMenuBoxPanel(canvas *render.Canvas, x, top, height, width int32, fill c
 		br, bl = 0, 0
 	}
 	if accent {
-		// Sidebar-style active block: a subtle frosted wash with one crisp
-		// ActiveGreen rail and no four-sided outline.
+		// Active block: one neutral raised wash with no left rail and no
+		// outline, so the active state stays a calm surface in the monochrome
+		// palette rather than a coloured sidebar.
 		canvas.FillRoundRectCorners(x, top, width, height, tl, tr, br, bl,
-			withContent(theme.MenuBoxFill))
-		accentWidth := 2 * scale
-		if accentWidth > width {
-			accentWidth = width
-		}
-		// Clip the rail to the panel's rounded silhouette so it never bleeds
-		// outside a corner cutout.
-		canvas.FillRoundRectSegment(x, top, width, height, tl, tr, br, bl,
-			x, top, accentWidth, height, withContent(theme.ActiveGreen))
+			withContent(theme.MenuBoxActiveFill))
 		return
 	}
 	if fill.A != 0 {

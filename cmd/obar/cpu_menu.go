@@ -68,7 +68,7 @@ func cpuMenuItems(snap system.Snapshot, cores []int, load [3]float64, loadOK boo
 	if loadOK || tempOK {
 		label := "temperature"
 		if loadOK {
-			label = fmt.Sprintf("load %.2f · %.2f · %.2f", load[0], load[1], load[2])
+			label = formatCPULoad(load)
 		}
 		stat := menu.Item{
 			Static: true,
@@ -107,4 +107,19 @@ func cpuMenuItems(snap system.Snapshot, cores []int, load [3]float64, loadOK boo
 	}
 	items = append(items, menu.Item{Spacer: true, Height: 6})
 	return items
+}
+
+// formatCPULoad prints the 1/5/15-minute averages as one compact run of values,
+// two spaces apart and without the "load" prefix the row does not need. A value
+// at or above 100 drops to one decimal so an unusually loaded machine never
+// collides with the right-aligned temperature at the card's 280 px width.
+func formatCPULoad(load [3]float64) string {
+	layout := "%.2f  %.2f  %.2f"
+	for _, value := range load {
+		if value >= 100 {
+			layout = "%.1f  %.1f  %.1f"
+			break
+		}
+	}
+	return fmt.Sprintf(layout, load[0], load[1], load[2])
 }

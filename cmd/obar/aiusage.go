@@ -42,15 +42,16 @@ const (
 	aiFooterGapID = "ai:gap:footer"
 	aiBottomGapID = "ai:gap:bottom"
 
-	// Account box geometry: 16 px top pad, 28 px header, 12 px gap, 34 px per
-	// metric and 14 px bottom pad, so the box is 70 + 34n px tall plus 20 px per
-	// model-pool heading.
+	// Account box geometry: 14 px top pad, 28 px header, 12 px gap, 34 px per
+	// metric and 12 px bottom pad, so the box is 66 + 34n px tall plus 20 px per
+	// model-pool heading. The tight pads keep three loaded accounts inside the
+	// 640 px card cap without shrinking a single row.
 	aiHeaderHeight      int32 = 28
 	aiMetricHeight      int32 = 34
 	aiPoolHeadingHeight int32 = 20
-	aiBoxTopPad         int32 = 16
+	aiBoxTopPad         int32 = 14
 	aiBoxGap            int32 = 12
-	aiBoxBottomPad      int32 = 14
+	aiBoxBottomPad      int32 = 12
 	aiFooterHeight      int32 = 28
 	// aiBarSideBand is the clear band on the bar-attached card edge;
 	// aiScreenSideBand is the band on the screen-facing edge. aiBoxSpacing is the

@@ -83,7 +83,7 @@ func TestCPUMenuLoadAndTemperatureLine(t *testing.T) {
 	if stat.Box || stat.BoxStart || stat.BoxEnd {
 		t.Fatalf("stat row still carries a bordered box: %+v", stat)
 	}
-	if stat.Label != "load 1.50 · 0.75 · 0.25" {
+	if stat.Label != "1.50  0.75  0.25" {
 		t.Errorf("stat label = %q", stat.Label)
 	}
 	if stat.Trailing != "55°C" {
@@ -132,7 +132,7 @@ func TestCPUMenuMissingLoadOrTemperature(t *testing.T) {
 	if len(loadOnly) < 3 {
 		t.Fatalf("items = %+v, want the load line without a temperature", loadOnly)
 	}
-	if got := loadOnly[2]; got.Trailing != "" || got.Label != "load 0.40 · 0.30 · 0.20" {
+	if got := loadOnly[2]; got.Trailing != "" || got.Label != "0.40  0.30  0.20" {
 		t.Fatalf("load-only stat = %+v", got)
 	}
 
@@ -142,6 +142,26 @@ func TestCPUMenuMissingLoadOrTemperature(t *testing.T) {
 	}
 	if !neither[2].Separator {
 		t.Fatalf("row after the meter = %+v, want the separator when no stat row exists", neither[2])
+	}
+}
+
+func TestFormatCPULoad(t *testing.T) {
+	tests := []struct {
+		name string
+		load [3]float64
+		want string
+	}{
+		{name: "normal", load: [3]float64{0.47, 0.56, 0.55}, want: "0.47  0.56  0.55"},
+		{name: "idle", load: [3]float64{0, 0, 0}, want: "0.00  0.00  0.00"},
+		{name: "large first", load: [3]float64{102.4, 98.12, 84.03}, want: "102.4  98.1  84.0"},
+		{name: "large last", load: [3]float64{12.5, 98.1, 100.2}, want: "12.5  98.1  100.2"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := formatCPULoad(test.load); got != test.want {
+				t.Fatalf("formatCPULoad(%v) = %q, want %q", test.load, got, test.want)
+			}
+		})
 	}
 }
 
