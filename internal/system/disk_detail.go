@@ -474,10 +474,9 @@ func unescapeMountPath(path string) string {
 	return builder.String()
 }
 
-// DiskFolder is one measured directory, either a default home folder or one
-// from settings.diskPaths, and the disk space its tree actually occupies. A
-// folder scan is slow by nature, so the disk card caches these rows and never
-// walks while it is closed.
+// DiskFolder is one measured directory from settings.diskPaths, and the disk
+// space its tree actually occupies. A folder scan is slow by nature, so the
+// disk card caches these rows and never walks while it is closed.
 type DiskFolder struct {
 	Name  string
 	Path  string
@@ -498,94 +497,6 @@ type DiskFolder struct {
 	HasFSID bool
 }
 
-// diskHomeFolderNames is the fixed set the card asks about. Downloads leads
-// the candidate list because it is usually the largest; the result order comes
-// from the measured sizes, not from this list.
-var diskHomeFolderNames = []string{
-	"Downloads",
-	"Desktop",
-	"Games",
-	"Music",
-	"Pictures",
-	"Videos",
-	"Documents",
-}
-
-// diskFolderEntryBudget bounds one whole readHomeFolders call, so a
-// pathological tree can never keep the probe spinning.
-const diskFolderEntryBudget = 200000
-
-// ReadHomeFolders measures the largest home folders, largest first. The walk
-// stays on the root filesystem and bails out at timeout, so a mounted network
-// share or a runaway tree can never hang the bar. A missing or empty folder is
-// omitted rather than drawn as a zero row.
-func ReadHomeFolders(home string, limit int, timeout time.Duration) []DiskFolder {
-	return readHomeFolders(home, limit, timeout, diskFolderEntryBudget)
-}
-
-// readHomeFolders is the testable core: budget is the remaining entry count.
-func readHomeFolders(home string, limit int, timeout time.Duration, budget int) []DiskFolder {
-	if home == "" || budget <= 0 {
-		return nil
-	}
-	var deadline time.Time
-	if timeout > 0 {
-		deadline = time.Now().Add(timeout)
-	}
-	entries := readMountEntries()
-	resolvedHome := home
-	if resolved, err := filepath.EvalSymlinks(home); err == nil && resolved != "" {
-		resolvedHome = resolved
-	}
-	folders := make([]DiskFolder, 0, len(diskHomeFolderNames))
-	for _, name := range diskHomeFolderNames {
-		if diskScanExpired(deadline) || budget <= 0 {
-			break
-		}
-		path := filepath.Join(home, name)
-		// Lstat keeps a symlinked root out of the scan: following it could
-		// leave the home filesystem or loop, and the card is only a summary.
-		info, err := os.Lstat(path)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok {
-			continue
-		}
-		// One instant statfs per folder root ties the folder to its pool: a
-		// btrfs subvolume under the root shares the id, a separate /home
-		// partition or an external ~/Games drive does not.
-		fsid := [2]int32{}
-		var fsStats unix.Statfs_t
-		if err := unix.Statfs(path, &fsStats); err == nil {
-			fsid = diskStatFSID(&fsStats)
-		}
-		bytes := diskFolderBytes(path, uint64(stat.Dev), deadline, &budget)
-		if bytes == 0 {
-			continue
-		}
-		resolvedPath := filepath.Join(resolvedHome, name)
-		folders = append(folders, DiskFolder{
-			Name:         name,
-			Path:         path,
-			ResolvedPath: resolvedPath,
-			Bytes:        bytes,
-			Source:       mountSourceForPath(resolvedPath, entries),
-			FSID:         fsid,
-			HasFSID:      fsid != [2]int32{},
-		})
-	}
-	sortDiskFolders(folders)
-	if limit > 0 && len(folders) > limit {
-		folders = folders[:limit]
-	}
-	if len(folders) == 0 {
-		return nil
-	}
-	return folders
-}
-
 // diskCustomEntryBudget bounds one whole custom-directory scan across every
 // configured directory, so even a long list of huge trees cannot keep the
 // probe spinning.
@@ -597,10 +508,6 @@ const diskCustomScanTimeout = 2 * time.Second
 // diskCustomCacheTTL matches the card's existing folder floor, so reopening a
 // card within a minute never repeats a custom-directory walk.
 const diskCustomCacheTTL = 60 * time.Second
-
-// diskDefaultFolderLimit keeps the card's original six home rows when
-// settings.diskPaths is empty.
-const diskDefaultFolderLimit = 6
 
 // DiskFolderCache keeps the last custom-directory measurement so reopening the
 // disk card does not walk the same trees again. The zero value is ready.
@@ -687,11 +594,11 @@ func ExpandDiskPath(raw, home string) string {
 	return path
 }
 
-// ReadCustomDiskEntries resolves the owner's settings.diskPaths into instant
-// mount meters and measured directory rows. Mount points answer with one
-// statfs; directories are walked with the shared bounded walker and cached for
-// a minute. A missing, unreadable or non-directory path is skipped without
-// affecting the others. Empty paths fall back to the default home folders.
+// ReadCustomDiskEntries resolves settings.diskPaths into instant mount meters
+// and measured directory rows. Mount points answer with one statfs; directories
+// are walked with the shared bounded walker and cached for a minute. A missing,
+// unreadable or non-directory path is skipped without affecting the others. An
+// empty list scans nothing: the disk card hides its folder section entirely.
 func ReadCustomDiskEntries(paths []string, mounts []DiskMount, cache *DiskFolderCache, now time.Time) (extraMounts []DiskMount, folders []DiskFolder) {
 	home, _ := os.UserHomeDir()
 	known := diskMountPointSet(mounts)
@@ -702,16 +609,6 @@ func ReadCustomDiskEntries(paths []string, mounts []DiskMount, cache *DiskFolder
 // readCustomDiskEntries is the testable core: home, the known mount-point set
 // and statfs are supplied by the caller.
 func readCustomDiskEntries(paths []string, mounts []DiskMount, home string, known map[string]struct{}, cache *DiskFolderCache, now time.Time, statfs func(string, *unix.Statfs_t) error) ([]DiskMount, []DiskFolder) {
-	if len(paths) == 0 {
-		key := "default\x00" + home
-		if folders, ok := cache.lookup(key, now); ok {
-			return nil, folders
-		}
-		folders := readHomeFolders(home, diskDefaultFolderLimit, diskCustomScanTimeout, diskFolderEntryBudget)
-		cache.store(key, folders, now)
-		return nil, folders
-	}
-
 	expanded := normalizeDiskPaths(paths, home)
 	if len(expanded) == 0 {
 		return nil, nil

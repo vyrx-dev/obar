@@ -3,8 +3,6 @@ package main
 import (
 	"fmt"
 	"math"
-	"strings"
-	"time"
 
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/notify"
@@ -16,17 +14,16 @@ import (
 // running timer.
 const (
 	timerPomodoroID  = "timer:pomodoro"
+	timerStartID     = "timer:start"
 	timerPauseID     = "timer:pause"
 	timerResumeID    = "timer:resume"
 	timerCancelID    = "timer:cancel"
 	timerStartNextID = "timer:start-next"
-	timerPresetID    = "timer:preset:"
-
-	timerIcon rune = '\uf017'
 )
 
 // timerMenuItems builds the whole card for a snapshot. inputError is the hint
-// under the duration field; it is empty unless the last Enter could not parse.
+// under the duration field; it is empty unless the last Enter or Start could
+// not parse.
 func timerMenuItems(snapshot timer.Snapshot, inputError string) []menu.Item {
 	if snapshot.State == timer.StateIdle {
 		return timerIdleItems(inputError)
@@ -37,30 +34,11 @@ func timerMenuItems(snapshot timer.Snapshot, inputError string) []menu.Item {
 func timerIdleItems(inputError string) []menu.Item {
 	items := []menu.Item{
 		{Spacer: true, Height: 6},
-		{
-			ID:        timerPomodoroID,
-			Label:     "Timer",
-			Suffix:    "25/5",
-			Icon:      timerIcon,
-			TitleFace: true,
-			Trailing:  "Pomodoro",
-			Height:    32,
-			KeepOpen:  true,
-		},
-		{Separator: true, Height: 9},
-		{Segments: []menu.Segment{
-			{ID: timerPresetID + "5m", Label: "5m"},
-			{ID: timerPresetID + "10m", Label: "10m"},
-			{ID: timerPresetID + "15m", Label: "15m"},
-		}, Height: 30},
-		{Spacer: true, Height: 6},
-		{Segments: []menu.Segment{
-			{ID: timerPresetID + "25m", Label: "25m"},
-			{ID: timerPresetID + "45m", Label: "45m"},
-			{ID: timerPresetID + "60m", Label: "60m"},
-		}, Height: 30},
-		{Spacer: true, Height: 8},
-		{Input: true, Height: 32, InputPlaceholder: "Custom duration…"},
+		{Label: "Timer", Heading: true, Static: true, Height: 20},
+		{Spacer: true, Height: 4},
+		// The one inline field takes the keyboard as soon as the card opens, so
+		// Enter starts the typed duration with no extra click.
+		{Input: true, Height: 32, InputPlaceholder: "15m, 1h30m, 05:00"},
 	}
 	if inputError != "" {
 		items = append(items, menu.Item{
@@ -70,7 +48,14 @@ func timerIdleItems(inputError string) []menu.Item {
 			Height:        18,
 		})
 	}
-	return append(items, menu.Item{Spacer: true, Height: 6})
+	return append(items,
+		menu.Item{Spacer: true, Height: 6},
+		// Start submits exactly what the field holds, the same path as Enter.
+		menu.Item{Segments: []menu.Segment{{ID: timerStartID, Label: "Start"}}, Height: 30},
+		menu.Item{Spacer: true, Height: 6},
+		menu.Item{Segments: []menu.Segment{{ID: timerPomodoroID, Label: "Pomodoro · 25/5"}}, Height: 30},
+		menu.Item{Spacer: true, Height: 6},
+	)
 }
 
 func timerActiveItems(snapshot timer.Snapshot) []menu.Item {
@@ -78,10 +63,14 @@ func timerActiveItems(snapshot timer.Snapshot) []menu.Item {
 	if snapshot.State == timer.StateAwaitingNext {
 		clock = "Break complete"
 	}
+	phase := menu.Item{Label: timerPhaseLabel(snapshot), QuietLabel: true, Center: true, Height: 18}
+	if snapshot.State == timer.StatePaused {
+		phase.DetailWarning = true
+	}
 	items := []menu.Item{
 		{Spacer: true, Height: 8},
 		{Label: clock, TitleFace: true, Center: true, Height: 36},
-		{Label: timerPhaseLabel(snapshot), QuietLabel: true, Center: true, Height: 18},
+		phase,
 		{Meter: true, Height: 14, Level: int(math.Round(snapshot.ProgressPercent))},
 		{Spacer: true, Height: 8},
 	}
@@ -89,7 +78,7 @@ func timerActiveItems(snapshot timer.Snapshot) []menu.Item {
 	case timer.StatePaused:
 		items = append(items, timerActionSegments(
 			menu.Segment{ID: timerResumeID, Label: "Resume"},
-			menu.Segment{ID: timerCancelID, Label: "Cancel"},
+			menu.Segment{ID: timerCancelID, Label: "Cancel", Danger: true},
 		))
 	case timer.StateAwaitingNext:
 		items = append(items, timerActionSegments(
@@ -99,7 +88,7 @@ func timerActiveItems(snapshot timer.Snapshot) []menu.Item {
 	default:
 		items = append(items, timerActionSegments(
 			menu.Segment{ID: timerPauseID, Label: "Pause"},
-			menu.Segment{ID: timerCancelID, Label: "Cancel"},
+			menu.Segment{ID: timerCancelID, Label: "Cancel", Danger: true},
 		))
 	}
 	return append(items, menu.Item{Spacer: true, Height: 6})
@@ -129,19 +118,6 @@ func timerPhaseLabel(snapshot timer.Snapshot) string {
 	}
 }
 
-// timerPresetDuration resolves one preset segment ID.
-func timerPresetDuration(id string) (time.Duration, bool) {
-	raw, ok := strings.CutPrefix(id, timerPresetID)
-	if !ok || raw == "" {
-		return 0, false
-	}
-	d, err := timer.ParseDuration(raw)
-	if err != nil {
-		return 0, false
-	}
-	return d, true
-}
-
 // applyTimerAction runs one card control. It reports any completion triggered
 // when Pause catches an already-elapsed deadline and whether the ID belonged to
 // the timer so the caller can refresh the card and the ticker.
@@ -159,11 +135,7 @@ func applyTimerAction(ctrl *timer.Controller, id string) (timer.CompletionEvent,
 	case timerStartNextID:
 		ctrl.StartNextFocus()
 	default:
-		d, ok := timerPresetDuration(id)
-		if !ok {
-			return timer.CompletionEvent{}, false
-		}
-		ctrl.StartStandard(d)
+		return timer.CompletionEvent{}, false
 	}
 	return timer.CompletionEvent{}, true
 }

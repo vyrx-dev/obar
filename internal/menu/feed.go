@@ -149,7 +149,8 @@ func (m *Menu) drawFeedRow(canvas *render.Canvas, item Item, hovered, actionHove
 
 // drawFeedAction paints one feed card's mark-read button: quiet at rest, a
 // little brighter while its card is hovered, and a filled selected pill with the
-// active green glyph when the button itself is under the pointer.
+// brightest neutral glyph when the button itself is under the pointer. Hover
+// stays monochrome: green belongs to live operational status only.
 func (m *Menu) drawFeedAction(canvas *render.Canvas, item Item, cardHovered, hovered bool,
 	left, top, size, scale int32, withContent func(color.RGBA) color.RGBA) {
 	if m.faces == nil {
@@ -169,7 +170,7 @@ func (m *Menu) drawFeedAction(canvas *render.Canvas, item Item, cardHovered, hov
 	if hovered {
 		canvas.FillRoundRect(left, top, size, size,
 			theme.MenuButtonRadiusValue()*scale, withContent(theme.MenuSelectedBackground))
-		colour = theme.ActiveGreen
+		colour = theme.MenuHoverForeground
 	}
 	set := &render.FaceSet{Primary: face, Fallback: m.faces.Fallback}
 	glyph := string(item.ActionIcon)

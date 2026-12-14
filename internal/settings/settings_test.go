@@ -1101,11 +1101,12 @@ func TestBorderRadiusSurvivesViewStateAndModuleSaves(t *testing.T) {
 	}
 }
 
-func TestDiskPathsDefaultToNil(t *testing.T) {
+func TestDiskPathsDefaultWhenOmitted(t *testing.T) {
 	for name, contents := range map[string]string{
-		"absent": `{"version": 1, "settings": {}}`,
-		"empty":  `{"version": 1, "settings": {"diskPaths": []}}`,
-		"blank":  `{"version": 1, "settings": {"diskPaths": ["", "   "]}}`,
+		"absent":        `{"version": 1, "settings": {}}`,
+		"no settings":   `{"version": 1}`,
+		"non-object":    `{"version": 1, "settings": "nope"}`,
+		"non-array key": `{"version": 1, "settings": {"diskPaths": "/mnt/data"}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			writeLayout(t, contents)
@@ -1113,8 +1114,42 @@ func TestDiskPathsDefaultToNil(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load() = %v", err)
 			}
-			if values.DiskPaths != nil {
-				t.Fatalf("DiskPaths = %v, want nil so the default folders stay", values.DiskPaths)
+			if values.DiskPathsSet {
+				t.Fatal("DiskPathsSet = true, want false for a missing or non-array key")
+			}
+			assertDiskPathList(t, values.DiskPaths, DefaultDiskPaths)
+		})
+	}
+}
+
+func TestDiskPathsMissingFileUsesDefaults(t *testing.T) {
+	configDir(t)
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.DiskPathsSet {
+		t.Fatal("DiskPathsSet = true, want false without a layout file")
+	}
+	assertDiskPathList(t, values.DiskPaths, DefaultDiskPaths)
+}
+
+func TestDiskPathsExplicitEmptyStaysEmpty(t *testing.T) {
+	for name, contents := range map[string]string{
+		"empty": `{"version": 1, "settings": {"diskPaths": []}}`,
+		"blank": `{"version": 1, "settings": {"diskPaths": ["", "   "]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeLayout(t, contents)
+			values, err := Load()
+			if err != nil {
+				t.Fatalf("Load() = %v", err)
+			}
+			if !values.DiskPathsSet {
+				t.Fatal("DiskPathsSet = false, want true for a present array")
+			}
+			if len(values.DiskPaths) != 0 {
+				t.Fatalf("DiskPaths = %v, want an explicit empty list", values.DiskPaths)
 			}
 		})
 	}
@@ -1129,26 +1164,26 @@ func TestDiskPathsNormalizeAndDeduplicate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() = %v", err)
 	}
-	want := []string{"~/Projects", "/mnt/data", "/data/games"}
-	if len(values.DiskPaths) != len(want) {
-		t.Fatalf("DiskPaths = %v, want %v", values.DiskPaths, want)
+	if !values.DiskPathsSet {
+		t.Fatal("DiskPathsSet = false, want true for a present array")
 	}
-	for index, path := range want {
-		if values.DiskPaths[index] != path {
-			t.Fatalf("DiskPaths = %v, want %v", values.DiskPaths, want)
-		}
-	}
+	assertDiskPathList(t, values.DiskPaths, []string{"~/Projects", "/mnt/data", "/data/games"})
 }
 
-func TestDiskPathsNonArrayUsesDefaults(t *testing.T) {
-	writeLayout(t, `{"version": 1, "settings": {"diskPaths": "/mnt/data"}}`)
+func TestDiskPathsCapAtMaxDiskPaths(t *testing.T) {
+	writeLayout(t, `{
+  "version": 1,
+  "settings": {"diskPaths": ["~/a", "~/b", "~/b", "~/c", "~/d", "~/e", "~/f", "~/g"]}
+}`)
 	values, err := Load()
 	if err != nil {
 		t.Fatalf("Load() = %v", err)
 	}
-	if values.DiskPaths != nil {
-		t.Fatalf("DiskPaths = %v, want nil for a non-array value", values.DiskPaths)
+	want := []string{"~/a", "~/b", "~/c", "~/d", "~/e", "~/f"}
+	if MaxDiskPaths != 6 {
+		t.Fatalf("MaxDiskPaths = %d, want 6", MaxDiskPaths)
 	}
+	assertDiskPathList(t, values.DiskPaths, want)
 }
 
 func TestDiskPathsSurviveEverySettingsSave(t *testing.T) {
@@ -1183,6 +1218,103 @@ func TestDiskPathsSurviveEverySettingsSave(t *testing.T) {
 	}
 }
 
+func TestExplicitEmptyDiskPathsSurviveEverySave(t *testing.T) {
+	writeLayout(t, `{
+  "version": 1,
+  "settings": {"diskPaths": []},
+  "modules": [{"id": "clock", "enabled": true, "section": "right", "order": 0}]
+}`)
+	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true); err != nil {
+		t.Fatalf("SaveViewState() = %v", err)
+	}
+	assertLayoutDiskPaths(t, nil)
+	if err := SaveModules([]Module{{ID: "clock", Enabled: true, Section: SectionRight, Order: 0}}); err != nil {
+		t.Fatalf("SaveModules() = %v", err)
+	}
+	assertLayoutDiskPaths(t, nil)
+
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if !values.DiskPathsSet || len(values.DiskPaths) != 0 {
+		t.Fatalf("reloaded DiskPaths = %v (set %v), want the explicit empty list", values.DiskPaths, values.DiskPathsSet)
+	}
+}
+
+// TestSettingsSaveSeedsDefaultDiskPaths: a new file gains the shipped folder
+// list on its first settings write, so the owner can edit it.
+func TestSettingsSaveSeedsDefaultDiskPaths(t *testing.T) {
+	configDir(t)
+	if err := SaveMediaPlayer("brave"); err != nil {
+		t.Fatalf("SaveMediaPlayer() = %v", err)
+	}
+	assertLayoutDiskPaths(t, DefaultDiskPaths)
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if !values.DiskPathsSet {
+		t.Fatal("DiskPathsSet = false after the seeded save")
+	}
+	assertDiskPathList(t, values.DiskPaths, DefaultDiskPaths)
+}
+
+// TestSeedDiskPathsAddsTheKeyOnce: the startup seed upgrades an existing file
+// without a diskPaths key and never rewrites a present array.
+func TestSeedDiskPathsAddsTheKeyOnce(t *testing.T) {
+	configDir(t)
+	writeLayout(t, `{"version": 1, "settings": {"mediaPlayer": "mpd"}}`)
+	if err := SeedDiskPaths(); err != nil {
+		t.Fatalf("SeedDiskPaths() = %v", err)
+	}
+	assertLayoutDiskPaths(t, DefaultDiskPaths)
+	if err := SeedDiskPaths(); err != nil {
+		t.Fatalf("second SeedDiskPaths() = %v", err)
+	}
+	assertLayoutDiskPaths(t, DefaultDiskPaths)
+
+	writeLayout(t, `{"version": 1, "settings": {}}`)
+	if err := SeedDiskPaths(); err != nil {
+		t.Fatalf("SeedDiskPaths() with an empty settings object = %v", err)
+	}
+	assertLayoutDiskPaths(t, DefaultDiskPaths)
+
+	writeLayout(t, `{"version": 1, "settings": {"diskPaths": []}}`)
+	if err := SeedDiskPaths(); err != nil {
+		t.Fatalf("SeedDiskPaths() with an explicit empty list = %v", err)
+	}
+	assertLayoutDiskPaths(t, nil)
+
+	writeLayout(t, `{"version": 1, "settings": {"diskPaths": ["~/Games"]}}`)
+	if err := SeedDiskPaths(); err != nil {
+		t.Fatalf("SeedDiskPaths() with a custom list = %v", err)
+	}
+	assertLayoutDiskPaths(t, []string{"~/Games"})
+}
+
+func TestSeedDiskPathsLeavesAMissingFileAlone(t *testing.T) {
+	configDir(t)
+	if err := SeedDiskPaths(); err != nil {
+		t.Fatalf("SeedDiskPaths() = %v", err)
+	}
+	if _, err := os.Stat(layoutPath(t)); !os.IsNotExist(err) {
+		t.Fatalf("SeedDiskPaths created the file: %v", err)
+	}
+}
+
+func assertDiskPathList(t *testing.T, got, want []string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("DiskPaths = %v, want %v", got, want)
+	}
+	for index := range want {
+		if got[index] != want[index] {
+			t.Fatalf("DiskPaths = %v, want %v", got, want)
+		}
+	}
+}
+
 func assertLayoutDiskPaths(t *testing.T, want []string) {
 	t.Helper()
 	data, err := os.ReadFile(layoutPath(t))
@@ -1194,7 +1326,11 @@ func assertLayoutDiskPaths(t *testing.T, want []string) {
 		t.Fatalf("layout json: %v", err)
 	}
 	settings, _ := document["settings"].(map[string]any)
-	list, _ := settings["diskPaths"].([]any)
+	raw, present := settings["diskPaths"]
+	if !present {
+		t.Fatalf("settings.diskPaths is absent, want %v", want)
+	}
+	list, _ := raw.([]any)
 	if len(list) != len(want) {
 		t.Fatalf("settings.diskPaths = %#v, want %v", settings["diskPaths"], want)
 	}

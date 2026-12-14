@@ -1,10 +1,11 @@
 // Package settings reads and writes the one approved Obar config file,
 // ${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json. The media card stores the
 // owner's chosen player in settings.mediaPlayer, the text toggle stores the
-// modules that show their text label in settings.textModules, and the bar keeps
-// its last edge in settings.barPosition, the tray mode in settings.trayMode,
-// the base surface opacity in settings.surfaceOpacity, the media label form
-// in settings.mediaCompact and the workspace visual style in
+// modules that show their text label in settings.textModules, the disk card
+// scans the folders in settings.diskPaths, and the bar keeps its last edge in
+// settings.barPosition, the tray mode in settings.trayMode, the base surface
+// opacity in settings.surfaceOpacity, the media label form in
+// settings.mediaCompact and the workspace visual style in
 // settings.workspaceStyle. The Phase 13 layout editor owns only the top-level
 // modules array and preserves every settings key and any unknown keys.
 package settings
@@ -33,6 +34,16 @@ const maxLayoutFileBytes = 1 << 20
 // BorderRadiusMax is the largest settings.borderRadius the menu chrome accepts;
 // a larger integer is clamped rather than rejected.
 const BorderRadiusMax = 16
+
+// MaxDiskPaths is the most settings.diskPaths entries the disk card scans. The
+// card's six categorical meter colours match one folder each.
+const MaxDiskPaths = 6
+
+// DefaultDiskPaths is the shipped folder list, used verbatim when layout.json
+// has no settings.diskPaths key. The key is seeded into an existing file on
+// startup and into every settings save, so the owner can edit, replace or
+// remove entries, and an explicit empty array stays empty.
+var DefaultDiskPaths = []string{"~/Downloads", "~/Desktop", "~/Music", "~/Pictures", "~/Videos"}
 
 // updateMu serializes the read/modify/write of the whole file. mediaPlayer is
 // saved on the main loop while textModules is saved off it, so without one lock
@@ -123,10 +134,13 @@ type Values struct {
 	// BorderRadius is the optional menu corner radius, 0-16. It is nil when
 	// the file has no valid value, so menus stay at their sharp defaults.
 	BorderRadius *int
-	// DiskPaths lists extra directories or mount points for the disk card.
-	// Nil or empty keeps the default home folders, so existing configs are
-	// untouched.
+	// DiskPaths lists the directories or mount points for the disk card, in the
+	// owner's order. It is DefaultDiskPaths when the key is omitted, and an
+	// explicit empty array is a valid empty list.
 	DiskPaths []string
+	// DiskPathsSet reports whether layout.json carried a settings.diskPaths
+	// array. It distinguishes an explicit empty list from an omitted key.
+	DiskPathsSet bool
 	// WorkspaceStyle is "numbers", "pills" or "" when the file has no valid
 	// value; the default is the numbered flush-block style.
 	WorkspaceStyle string
@@ -284,11 +298,12 @@ func Load() (Values, error) {
 	}
 	document, err := read(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return Values{Modules: DefaultModules()}, nil
+		return Values{Modules: DefaultModules(), DiskPaths: defaultDiskPaths()}, nil
 	}
 	if err != nil {
 		return Values{}, err
 	}
+	diskPaths, diskPathsSet := diskPathSetting(document)
 	return Values{
 		MediaPlayer:    stringSetting(document, "mediaPlayer"),
 		TextModules:    textModuleSetting(document),
@@ -299,7 +314,8 @@ func Load() (Values, error) {
 		NotifyPosition: overlayPositionSetting(document, "notifyPosition"),
 		OSDPosition:    overlayPositionSetting(document, "osdPosition"),
 		BorderRadius:   borderRadiusSetting(document),
-		DiskPaths:      diskPathSetting(document),
+		DiskPaths:      diskPaths,
+		DiskPathsSet:   diskPathsSet,
 		WorkspaceStyle: workspaceStyleSetting(document),
 		Modules:        moduleSetting(document),
 	}, nil
@@ -388,6 +404,30 @@ func SaveModules(modules []Module) error {
 	})
 }
 
+// SeedDiskPaths writes DefaultDiskPaths into an existing layout.json that has
+// no settings.diskPaths key, so the shipped folders are editable. It never
+// creates a missing file and never touches a present array, an explicit empty
+// one included. The first settings save seeds the same list when the file is
+// new.
+func SeedDiskPaths() error {
+	return updateDocumentWhere(
+		func(document map[string]any) bool {
+			raw, present := document["settings"]
+			if !present {
+				return true
+			}
+			settings, ok := raw.(map[string]any)
+			if !ok {
+				return false
+			}
+			_, present = settings["diskPaths"]
+			return !present
+		},
+		func(document map[string]any) {
+			seedDiskPaths(document)
+		})
+}
+
 func updateSettings(update func(map[string]any)) error {
 	return updateDocument(func(document map[string]any) {
 		settings, ok := document["settings"].(map[string]any)
@@ -404,9 +444,45 @@ func updateSettings(update func(map[string]any)) error {
 	})
 }
 
+// seedDiskPaths adds the shipped folder list to a document that has no
+// settings.diskPaths key. A present array, empty included, is never replaced.
+// A present non-object settings block is left for the save path to repair.
+func seedDiskPaths(document map[string]any) {
+	raw, present := document["settings"]
+	if !present {
+		document["settings"] = map[string]any{"diskPaths": defaultDiskPaths()}
+		return
+	}
+	settings, ok := raw.(map[string]any)
+	if !ok {
+		return
+	}
+	if _, present := settings["diskPaths"]; present {
+		return
+	}
+	settings["diskPaths"] = defaultDiskPaths()
+}
+
+// defaultDiskPaths returns the shipped folder list as a copy, so a caller can
+// never mutate the package default through a loaded value.
+func defaultDiskPaths() []string {
+	return append([]string(nil), DefaultDiskPaths...)
+}
+
 // updateDocument serializes one read/modify/write of the whole file. The caller
 // may touch either the settings object or the top-level document.
 func updateDocument(update func(map[string]any)) error {
+	return updateDocumentWhere(nil, func(document map[string]any) {
+		seedDiskPaths(document)
+		update(document)
+	})
+}
+
+// updateDocumentWhere is updateDocument with an optional precondition. A keep
+// callback that returns false leaves the file untouched; a nil keep always
+// writes. A keep callback also makes a missing file a no-op, so a one-shot seed
+// never creates the config.
+func updateDocumentWhere(keep func(map[string]any) bool, update func(map[string]any)) error {
 	updateMu.Lock()
 	defer updateMu.Unlock()
 
@@ -416,9 +492,15 @@ func updateDocument(update func(map[string]any)) error {
 	}
 	document, err := read(path)
 	if errors.Is(err, os.ErrNotExist) {
+		if keep != nil {
+			return nil
+		}
 		document = map[string]any{"version": 1}
 	} else if err != nil {
 		return err
+	}
+	if keep != nil && !keep(document) {
+		return nil
 	}
 
 	update(document)
@@ -587,22 +669,22 @@ func canonicalTextModules(ids []string) []string {
 	return list
 }
 
-// diskPathSetting reads settings.diskPaths. It trims whitespace, drops empty
-// entries and deduplicates while preserving the owner's order. A missing,
-// non-array or empty value returns nil so the disk card keeps its default home
-// folders.
-func diskPathSetting(document map[string]any) []string {
+// diskPathSetting reads settings.diskPaths. It reports the shipped defaults
+// (with set false) when the key is omitted or is not an array. A present array
+// is canonicalized and reported with set true, so an explicit empty list stays
+// empty instead of falling back to the defaults.
+func diskPathSetting(document map[string]any) ([]string, bool) {
 	settings := settingsObject(document)
 	raw, present := settings["diskPaths"]
 	if !present {
-		return nil
+		return defaultDiskPaths(), false
 	}
 	list, ok := raw.([]any)
 	if !ok {
 		nonArrayDiskPathsOnce.Do(func() {
 			log.Printf("obar: settings.diskPaths is not an array; using the default folders")
 		})
-		return nil
+		return defaultDiskPaths(), false
 	}
 	paths := make([]string, 0, len(list))
 	for _, entry := range list {
@@ -612,12 +694,12 @@ func diskPathSetting(document map[string]any) []string {
 		}
 		paths = append(paths, path)
 	}
-	return canonicalDiskPaths(paths)
+	return canonicalDiskPaths(paths), true
 }
 
 // canonicalDiskPaths trims, drops empty entries and deduplicates paths without
-// reordering them. Nil is returned for an empty result so the JSON key stays
-// absent.
+// reordering them, then keeps at most MaxDiskPaths. Nil is returned for an
+// empty result so the JSON key stays a clean empty array.
 func canonicalDiskPaths(paths []string) []string {
 	seen := make(map[string]bool, len(paths))
 	list := make([]string, 0, len(paths))
@@ -628,6 +710,9 @@ func canonicalDiskPaths(paths []string) []string {
 		}
 		seen[path] = true
 		list = append(list, path)
+		if len(list) == MaxDiskPaths {
+			break
+		}
 	}
 	if len(list) == 0 {
 		return nil

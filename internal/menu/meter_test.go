@@ -789,3 +789,57 @@ func TestMeterKeepsNeighbouringRowsIntact(t *testing.T) {
 		t.Fatalf("inset row = %+v (ok=%v)", item, ok)
 	}
 }
+
+// TestMeterSegmentsKeepTinySliceVisible: a folder share under one device pixel
+// still paints one visible slice pixel instead of vanishing from the meter.
+func TestMeterSegmentsKeepTinySliceVisible(t *testing.T) {
+	for _, scale := range []int32{1, 2} {
+		t.Run(fmt.Sprintf("scale%d", scale), func(t *testing.T) {
+			item := Item{
+				ID:       "storage",
+				Label:    "279G / 459G",
+				Trailing: "60%",
+				Level:    60,
+				Meter:    true,
+				Static:   true,
+				Height:   52,
+				MeterSegments: []MeterSegment{
+					{Percent: 50, Color: theme.DiskSegmentColors[0]},
+					{Percent: 0.1, Color: theme.DiskSegmentColors[1]},
+				},
+			}
+			m := meterTestMenu(t, []Item{item}, 460)
+			canvas := drawMeterAtScale(m, scale)
+
+			contentX := int32(theme.MenuTextIndent) * scale
+			contentW := int32(460)*scale - 2*contentX
+			trackY := (theme.MenuBorderWidth + int32(52) - meterTrackGap - theme.MeterTrackHeight) * scale
+			midY := trackY + theme.MeterTrackHeight*scale/2
+
+			tiny, first, last := 0, int32(-1), int32(-1)
+			for x := contentX; x < contentX+contentW; x++ {
+				switch redAt(canvas, x, midY) {
+				case theme.DiskSegmentColors[1].R:
+					tiny++
+					if first < 0 {
+						first = x
+					}
+					last = x
+				case theme.DiskSegmentColors[0].R:
+					if first >= 0 {
+						t.Fatal("the tiny slice painted after the big slice ended")
+					}
+				}
+			}
+			if tiny < 1 || tiny > int(scale) {
+				t.Fatalf("tiny slice pixels = %d, want at least 1 and at most %d", tiny, scale)
+			}
+			if first <= contentX {
+				t.Fatalf("tiny slice started at %d, want it after the big slice", first)
+			}
+			if got := redAt(canvas, last+1, midY); got != theme.MenuMeterTrack.R {
+				t.Fatalf("beyond the tiny slice red = %#x, want the track %#x", got, theme.MenuMeterTrack.R)
+			}
+		})
+	}
+}

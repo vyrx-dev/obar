@@ -283,7 +283,8 @@ func (m *Menu) drawCalendar(canvas *render.Canvas, state *calendarDraw, card rec
 		if calendarIsToday(month, day, now) {
 			// Today is the same quiet active treatment as a connected Wi-Fi,
 			// Bluetooth or Battery row: a neutral frosted wash with one crisp
-			// ActiveGreen rail and no opaque slab.
+			// neutral rail and no opaque slab. Green stays reserved for live
+			// operational status.
 			canvas.FillRoundRect(cellX, cellY, cellWidth, cellHeight,
 				cellRadius, withContent(theme.MenuBoxHoverFill))
 			accentHeight := 2 * scale
@@ -295,7 +296,7 @@ func (m *Menu) drawCalendar(canvas *render.Canvas, state *calendarDraw, card rec
 			canvas.FillRoundRectSegment(cellX, cellY, cellWidth, cellHeight,
 				cellRadius, cellRadius, cellRadius, cellRadius,
 				cellX, cellY+cellHeight-accentHeight, cellWidth, accentHeight,
-				withContent(theme.ActiveGreen))
+				withContent(theme.MenuForeground))
 			colour = theme.MenuHoverForeground
 		}
 		text := strconv.Itoa(day)
