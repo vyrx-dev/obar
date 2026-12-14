@@ -818,6 +818,8 @@ func bluetoothFailureMessage(verb string) string {
 		return "could not switch the radio"
 	case "scan":
 		return "could not scan"
+	case "scan-stop":
+		return "could not stop scan"
 	case "pair":
 		return "pairing failed"
 	case "connect":
@@ -2066,15 +2068,22 @@ func main() {
 			}
 		}()
 	}
-	// stopBluetoothScan stops a scan obar started. StopDiscovery leaves a scan
-	// another client started alone, so a card close never disturbs it. A client
-	// already closed by shutdown owns no scan and has nothing to report.
-	stopBluetoothScan := func() {
-		go func() {
-			if err := bluetoothClient.StopDiscovery(); err != nil && !errors.Is(err, bluetooth.ErrUnavailable) {
-				logBluetoothOnce(err)
+	var bluetoothScanOps bluetoothScanQueue
+	// stopBluetoothScan releases an obar-owned scan through the FIFO queue so a
+	// rapid open/close can never execute StopDiscovery before StartDiscovery.
+	// Failures route back to the main loop so manual stops show inline errors
+	// and still-owned sessions re-arm the 15 s bound instead of leaking.
+	stopBluetoothScan := func(manual bool) {
+		bluetoothScanOps.enqueue(func(_ uint64, _ func() uint64) {
+			err := bluetoothClient.StopDiscovery()
+			if errors.Is(err, bluetooth.ErrUnavailable) {
+				err = nil
 			}
-		}()
+			select {
+			case bluetoothResults <- bluetoothResult{verb: "scan-stop", err: err, manual: manual}:
+			default:
+			}
+		})
 	}
 	// stopBluetoothScanTimer drops the one-shot 15 s bound without touching the
 	// session. Every close, menu switch, output removal and manual stop calls it
@@ -2086,12 +2095,10 @@ func main() {
 		}
 		bluetoothScanTimerC = nil
 	}
-	// stopBluetoothDiscovery cancels the bound and releases obar's session. The
-	// D-Bus stop runs in stopBluetoothScan's goroutine, outside the Wayland
-	// dispatch.
-	stopBluetoothDiscovery := func() {
+	// stopBluetoothDiscovery cancels the bound and releases obar's session.
+	stopBluetoothDiscovery := func(manual bool) {
 		stopBluetoothScanTimer()
-		stopBluetoothScan()
+		stopBluetoothScan(manual)
 	}
 	// syncBluetoothScanTimer owns the session's bound: a live owned session on
 	// an open card arms one 15 s timer, and every other state holds none.
@@ -2105,19 +2112,21 @@ func main() {
 		}
 		stopBluetoothScanTimer()
 	}
-	// startBluetoothDiscovery opens one bounded, obar-owned session off the
-	// dispatch. The timer is armed when the ownership confirmation arrives, so a
-	// start that BlueZ follows instead of owning never gets a timer. A manual
-	// failure reports inline; an automatic one stays quiet in the card.
+	// startBluetoothDiscovery opens one bounded, obar-owned session through the
+	// FIFO queue. If a newer stop was queued before this op runs, the stale
+	// start is skipped without touching BlueZ.
 	startBluetoothDiscovery := func(manual bool) {
 		stopBluetoothScanTimer()
-		go func() {
+		bluetoothScanOps.enqueue(func(gen uint64, latestGen func() uint64) {
+			if latestGen() != gen {
+				return
+			}
 			err := bluetoothClient.StartDiscovery()
 			select {
 			case bluetoothResults <- bluetoothResult{verb: "scan", err: err, manual: manual}:
 			default:
 			}
-		}()
+		})
 	}
 	// maybeAutoStartBluetoothDiscovery is the automatic scan gate. It runs when
 	// the card opens and when the radio's powered confirmation arrives, and does
@@ -2163,7 +2172,7 @@ func main() {
 		bluetoothShowUnnamed = false
 		bluetoothScanned = false
 		stopBluetoothAgent()
-		stopBluetoothDiscovery()
+		stopBluetoothDiscovery(false)
 		if m != nil {
 			m.Close()
 		}
@@ -2423,7 +2432,7 @@ func main() {
 			case bluetoothScanStop:
 				bluetoothError = ""
 				refreshBluetoothMenu()
-				stopBluetoothDiscovery()
+				stopBluetoothDiscovery(true)
 			case bluetoothScanStart:
 				bluetoothError = ""
 				bluetoothScanned = true
@@ -3685,7 +3694,7 @@ func main() {
 			bluetoothShowUnnamed = false
 			bluetoothScanned = false
 			stopBluetoothAgent()
-			stopBluetoothDiscovery()
+			stopBluetoothDiscovery(false)
 		}
 		destroy(bluetoothCard)
 
@@ -4476,7 +4485,7 @@ func main() {
 			// The bounded session reached its 15 s: release obar's discovery
 			// session off the dispatch. The rows the scan found stay visible.
 			stopBluetoothScanTimer()
-			stopBluetoothScan()
+			stopBluetoothScan(false)
 		case <-wallpaperWarmStarts:
 			scales := make([]int32, 0, len(bars))
 			for _, b := range bars {
@@ -4688,12 +4697,12 @@ func main() {
 				case !bluetoothSnapshot.Present:
 					// The adapter went away: release the session and its bound
 					// without waiting for another event.
-					stopBluetoothDiscovery()
+					stopBluetoothDiscovery(false)
 				case !bluetoothSnapshot.Powered:
 					if previous.Powered || bluetoothScanTimer != nil {
 						// A powered-off adapter has no live results to retain.
 						bluetoothScanned = false
-						stopBluetoothDiscovery()
+						stopBluetoothDiscovery(false)
 					}
 				case !previous.Powered:
 					// The radio's powered confirmation arrived while the card
@@ -4784,10 +4793,14 @@ func main() {
 			}
 		case result := <-bluetoothResults:
 			delete(bluetoothPending, result.path)
+			if result.verb == "scan" || result.verb == "scan-stop" {
+				bluetoothSnapshot = bluetoothClient.Snapshot()
+				syncBluetoothScanTimer()
+			}
 			if result.err != nil {
-				// An automatic scan failure stays quiet in the card; a manual
-				// refresh reports its own failure.
-				if result.verb != "scan" || result.manual {
+				// Automatic scan/stop failures stay quiet in the card; manual
+				// refresh actions report their own failure inline.
+				if (result.verb != "scan" && result.verb != "scan-stop") || result.manual {
 					bluetoothError = bluetoothFailureMessage(result.verb)
 				}
 				logBluetoothOnce(result.err)

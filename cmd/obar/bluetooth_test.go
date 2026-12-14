@@ -684,3 +684,44 @@ func TestBluetoothKindIconAndServiceName(t *testing.T) {
 		t.Fatalf("missing device name = %q", got)
 	}
 }
+
+func TestBluetoothScanQueueSerializesAndSkipsStaleStarts(t *testing.T) {
+	var q bluetoothScanQueue
+	block := make(chan struct{})
+	started := make(chan struct{})
+	done := make(chan struct{})
+
+	var logMu []string
+	q.enqueue(func(_ uint64, _ func() uint64) {
+		close(started)
+		<-block
+		logMu = append(logMu, "first")
+	})
+	<-started
+
+	// Queue a start immediately followed by a stop before the first op finishes.
+	// The stale start must be skipped and only the stop runs.
+	q.enqueue(func(gen uint64, latest func() uint64) {
+		if latest() != gen {
+			logMu = append(logMu, "skipped-start")
+			return
+		}
+		logMu = append(logMu, "start")
+	})
+	q.enqueue(func(_ uint64, _ func() uint64) {
+		logMu = append(logMu, "stop")
+		close(done)
+	})
+	close(block)
+	<-done
+
+	want := []string{"first", "skipped-start", "stop"}
+	if len(logMu) != len(want) {
+		t.Fatalf("order = %v, want %v", logMu, want)
+	}
+	for i := range want {
+		if logMu[i] != want[i] {
+			t.Fatalf("order[%d] = %q, want %q (all=%v)", i, logMu[i], want[i], logMu)
+		}
+	}
+}

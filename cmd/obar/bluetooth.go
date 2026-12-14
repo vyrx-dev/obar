@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/godbus/dbus/v5"
@@ -444,4 +445,54 @@ func bluetoothServiceName(uuid string) string {
 		return "input device"
 	}
 	return "this service"
+}
+
+// bluetoothScanQueue runs start and stop discovery requests strictly in FIFO
+// submission order without keeping an idle goroutine around. Each Enqueue bumps
+// the generation synchronously on the main loop so a stop queued right after a
+// start always skips the stale start before it touches BlueZ, or runs
+// immediately after an in-flight start returns.
+type bluetoothScanQueue struct {
+	mu      sync.Mutex
+	gen     uint64
+	running bool
+	queue   []func(latestGen func() uint64)
+}
+
+func (q *bluetoothScanQueue) enqueue(fn func(gen uint64, latestGen func() uint64)) uint64 {
+	q.mu.Lock()
+	q.gen++
+	gen := q.gen
+	q.queue = append(q.queue, func(latest func() uint64) { fn(gen, latest) })
+	if !q.running {
+		q.running = true
+		go q.drain()
+	}
+	q.mu.Unlock()
+	return gen
+}
+
+func (q *bluetoothScanQueue) latestGen() uint64 {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.gen
+}
+
+func (q *bluetoothScanQueue) drain() {
+	for {
+		q.mu.Lock()
+		if len(q.queue) == 0 {
+			q.running = false
+			q.mu.Unlock()
+			return
+		}
+		op := q.queue[0]
+		q.queue[0] = nil
+		q.queue = q.queue[1:]
+		if len(q.queue) == 0 {
+			q.queue = q.queue[:0]
+		}
+		q.mu.Unlock()
+		op(q.latestGen)
+	}
 }
