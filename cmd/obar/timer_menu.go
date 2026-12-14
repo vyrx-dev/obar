@@ -137,7 +137,7 @@ func timerPhaseLabel(snapshot timer.Snapshot) string {
 
 // applyTimerAction runs one card control. It reports any completion triggered
 // when Pause catches an already-elapsed deadline and whether the ID belonged to
-// the timer so the caller can refresh the card and the ticker.
+// the timer so the caller can refresh the card and the wakeup.
 func applyTimerAction(ctrl *timer.Controller, id string) (timer.CompletionEvent, bool) {
 	switch id {
 	case timerPomodoroID:

@@ -2,6 +2,7 @@ package bar
 
 import (
 	"testing"
+	"time"
 
 	"github.com/vyrx-dev/obar/internal/battery"
 	"github.com/vyrx-dev/obar/internal/system"
@@ -30,9 +31,9 @@ func TestSnapshotSkipsModulesTheLayoutDoesNotDraw(t *testing.T) {
 	traySource := &countingTray{}
 	b.tray = traySource
 	clockCalls := 0
-	b.timerText = func() (string, string, bool) {
+	b.timerLine = func() TimerLine {
 		clockCalls++
-		return "12:00", "", false
+		return TimerLine{Remaining: time.Minute, Total: time.Minute}
 	}
 
 	b.SetLayout(layoutWithout(defaultLayout(), ModuleTray, ModuleClock))

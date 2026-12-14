@@ -54,10 +54,9 @@ type Clients struct {
 	// GitHubUnread reads the shared GitHub module state: the unread count, a
 	// first-read flag and whether the module is shown at all.
 	GitHubUnread func() (count int, ok bool, visible bool)
-	// TimerText returns the compact countdown, its stable width-reservation
-	// mask, and whether it is paused. Empty text hides the countdown, so the
-	// clock draws exactly as before.
-	TimerText      func() (text, reference string, paused bool)
+	// TimerLine returns the immutable countdown progress snapshot for the
+	// bottom edge line. The zero value hides the line.
+	TimerLine      func() TimerLine
 	Media          *mpris.Client
 	Tray           *tray.Client
 	WorkspaceStyle modules.WorkspaceStyle
@@ -194,7 +193,7 @@ type Bar struct {
 	bluetoothText func(bluetooth.Snapshot) string
 	aiUsage       func() (percent int, longPercent int, ok bool)
 	githubUnread  func() (count int, ok bool, visible bool)
-	timerText     func() (text, reference string, paused bool)
+	timerLine     func() TimerLine
 	media         *mpris.Client
 	tray          traySource
 
@@ -219,6 +218,11 @@ type Bar struct {
 	// reads one whole frame through the atomic pointer, never a half update.
 	// nil means no workspace row is drawn.
 	workspaceRow atomic.Pointer[workspaceRowState]
+
+	// physicalWidth is the last actual bar canvas width in physical pixels,
+	// stored on every draw so main can schedule timer progress wakes from the
+	// widest visible output without touching Wayland state.
+	physicalWidth atomic.Int32
 
 	// layout is the Phase 13 per-section order. Main hands every output the
 	// same value and a nil pointer means the built-in default, so a bar
@@ -362,7 +366,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 		bluetoothText: clients.BluetoothText,
 		aiUsage:       clients.AIUsage,
 		githubUnread:  clients.GitHubUnread,
-		timerText:     clients.TimerText,
+		timerLine:     clients.TimerLine,
 		media:         clients.Media,
 		tray:          clients.Tray,
 	}
@@ -850,6 +854,9 @@ func (b *Bar) ClockContains(x, y int32) bool {
 	return containsBox(b.box(ModuleClock).Load(), x, y, b.scale)
 }
 
+// PhysicalWidth reports the last actual bar canvas width in physical pixels.
+func (b *Bar) PhysicalWidth() int32 { return b.physicalWidth.Load() }
+
 // MediaContains reports whether a logical surface coordinate is inside the
 // centred media label's hit box.
 func (b *Bar) MediaContains(x, y int32) bool {
@@ -995,9 +1002,7 @@ type moduleSnapshot struct {
 	githubVisible  bool
 	updateStatus   lastupdate.Status
 
-	timerText      string
-	timerReference string
-	timerPaused    bool
+	timerLine TimerLine
 
 	mediaVisible bool
 	mediaText    string
@@ -1079,8 +1084,8 @@ func (b *Bar) snapshot(scale int32, enabled [NumModules]bool) moduleSnapshot {
 	if enabled[ModuleGitHub] && b.githubUnread != nil {
 		state.githubCount, state.githubOK, state.githubVisible = b.githubUnread()
 	}
-	if enabled[ModuleClock] && b.timerText != nil {
-		state.timerText, state.timerReference, state.timerPaused = b.timerText()
+	if enabled[ModuleClock] && b.timerLine != nil {
+		state.timerLine = b.timerLine()
 	}
 	if enabled[ModuleUpdates] && updateClient != nil {
 		state.updateStatus = updateClient.Snapshot()
@@ -1214,11 +1219,10 @@ func (d *moduleDraw) mediaLabel(leftBound, rightBound, reserved int32) (string, 
 	return label, width
 }
 
-// drawClock renders the clock plus the shared countdown, if one is running.
-// It keeps the timer text out of every section routine.
+// drawClock renders the plain HH:MM clock. The timer lives on the bottom
+// progress line instead of shifting the clock or its hit box.
 func (d *moduleDraw) drawClock(canvas *render.Canvas, rightLimit int32) (int32, int32) {
-	return modules.DrawClockWithTimer(canvas, d.bar.faces, d.scale, rightLimit,
-		d.state.timerText, d.state.timerReference, d.state.timerPaused)
+	return modules.DrawClock(canvas, d.bar.faces, d.scale, rightLimit)
 }
 
 func (d *moduleDraw) storeBox(id ModuleID, left, right int32) {
@@ -1457,6 +1461,7 @@ func (b *Bar) drawCenterSection(d *moduleDraw, section []ModuleID, leftBound, ri
 
 func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	canvas := &render.Canvas{Pix: pixels, W: width, H: height, Stride: stride}
+	b.physicalWidth.Store(width)
 	canvas.Fill(theme.WithSurfaceOpacity(theme.BarBackground))
 
 	for id := ModuleID(0); id < NumModules; id++ {
@@ -1489,6 +1494,9 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	rightLeft := b.drawRightSection(d, layout.Right)
 	leftRight := b.drawLeftSection(d, layout.Left, rightLeft)
 	b.drawCenterSection(d, layout.Center, leftRight, rightLeft)
+	if enabled[ModuleClock] {
+		b.drawTimerLine(canvas, d.state.timerLine, scale, d.workspaceStyle)
+	}
 	// Gate animation on actual workspace visibility so a removed or squeezed-out
 	// workspace row never schedules 140 ms of invisible repaints.
 	if b.workspaceRow.Load() == nil {

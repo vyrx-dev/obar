@@ -321,13 +321,4 @@ func TestParseDurationRejectsOverflowAndFormatClockCeilsNanoseconds(t *testing.T
 	if got := FormatClock(time.Nanosecond); got != "00:01" {
 		t.Fatalf("FormatClock(1ns) = %q, want 00:01", got)
 	}
-	if got := ClockReference(25 * time.Minute); got != "00:00" {
-		t.Fatalf("ClockReference(25m) = %q, want 00:00", got)
-	}
-	if got := ClockReference(time.Hour); got != "0:00:00" {
-		t.Fatalf("ClockReference(1h) = %q, want 0:00:00", got)
-	}
-	if got := ClockReference(10 * time.Hour); got != "00:00:00" {
-		t.Fatalf("ClockReference(10h) = %q, want 00:00:00", got)
-	}
 }

@@ -14,6 +14,11 @@ const (
 	// snap immediately on compositor events (zero frame-chasing). Urgent
 	// background workspaces show a 2 px edge bar at the bottom of the cell.
 	WorkspaceUrgentBarHeight int32 = 2
+	// The timer progress line hugs the bottom edge of the bar at 2 logical px.
+	TimerLineHeight int32 = 2
+	// A running countdown animates the line at up to 24 fps; narrower/slower
+	// refreshes are chosen from the duration per physical bar pixel.
+	TimerLineMinInterval = time.Second / 24
 	// The pill style keeps the same 16 px cell as the numbered style, so the
 	// bar width and WorkspaceCellAt hit-testing are identical in both forms.
 	// Every state is a solid capsule that morphs inside its own cell: a bright
@@ -595,6 +600,12 @@ var (
 	MenuMeterTrack          = MenuSelectedBackground
 	MenuForeground          = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
 	MenuSecondaryForeground = color.RGBA{R: 0x94, G: 0x94, B: 0x94, A: 0xff}
+	// TimerLineRunningForeground is the muted blue progress line while a
+	// countdown runs. A paused timer freezes in the secondary gray and a
+	// Pomodoro break uses the shared active green.
+	TimerLineRunningForeground = color.RGBA{R: 0x6f, G: 0x97, B: 0xb8, A: 0xff}
+	TimerLinePausedForeground  = MenuSecondaryForeground
+	TimerLineBreakForeground   = ActiveGreen
 	// MenuReadForeground is a read feed title: quieter than unread but still
 	// legible on the card surface.
 	MenuReadForeground = color.RGBA{R: 0xa8, G: 0xa8, B: 0xa8, A: 0xff}

@@ -1655,20 +1655,22 @@ func main() {
 	var calendarMenu *menu.Menu
 	var calendarMenuBar *bar.Bar
 
-	// One countdown controller feeds every output's clock and the timer card.
-	// Its ticker exists only while it is running; paused, idle and
-	// awaiting-next each stop it, so the idle loop owns no timer. A nil clock
-	// uses CLOCK_BOOTTIME so Linux suspend time counts against the deadline.
+	// One countdown controller feeds the timer card and every output's bottom
+	// progress line. A nil clock uses CLOCK_BOOTTIME so Linux suspend time
+	// counts against the deadline.
 	timerCtrl := timer.New(nil)
+	var timerLine atomic.Pointer[bar.TimerLine]
 	var timerMenu *menu.Menu
 	var timerMenuBar *bar.Bar
 	var timerMenuError string
+	var timerMenuShown timer.Snapshot
+	var timerMenuShownValid bool
 	// timerHintActive mirrors the parse hint so the menu's onChange callback can
 	// enqueue one clear when an edit follows an error, without reading the main
 	// loop's string from the keyboard thread.
 	var timerHintActive atomic.Bool
-	var timerTicker *time.Ticker
-	var timerTick <-chan time.Time
+	var timerWake *time.Timer
+	var timerWakeC <-chan time.Time
 	type timerActionEvent struct {
 		id         string
 		input      string
@@ -2219,6 +2221,7 @@ func main() {
 		m := timerMenu
 		timerMenu, timerMenuBar = nil, nil
 		timerMenuError = ""
+		timerMenuShownValid = false
 		timerHintActive.Store(false)
 		if m != nil {
 			m.Close()
@@ -4255,6 +4258,7 @@ func main() {
 		if timerMenu == timerCard {
 			timerMenu, timerMenuBar = nil, nil
 			timerMenuError = ""
+			timerMenuShownValid = false
 			timerHintActive.Store(false)
 		}
 		destroy(timerCard)
@@ -4465,38 +4469,93 @@ func main() {
 			b.Invalidate()
 		}
 	}
-	// syncTimerTicker keeps exactly one one-second wakeup alive while a
-	// countdown runs. Paused, idle and awaiting-next all leave timerTick nil, so
-	// the main select blocks on real events and the idle loop owns no timer.
-	syncTimerTicker := func() {
-		if timerCtrl.Running() {
-			if timerTicker == nil {
-				timerTicker = time.NewTicker(time.Second)
-				timerTick = timerTicker.C
+	// The reusable wakeup exists only while a countdown runs. Paused, idle and
+	// awaiting-next stop and drain it, leaving the idle loop with no timer.
+	stopTimerWake := func() {
+		if timerWake != nil {
+			if !timerWake.Stop() {
+				select {
+				case <-timerWake.C:
+				default:
+				}
 			}
-			return
 		}
-		if timerTicker != nil {
-			timerTicker.Stop()
-			timerTicker = nil
-		}
-		timerTick = nil
+		timerWakeC = nil
 	}
 	defer func() {
-		if timerTicker != nil {
-			timerTicker.Stop()
+		if timerWake != nil {
+			timerWake.Stop()
 		}
 	}()
-	refreshTimerMenu := func() {
+	widestTimerBar := func() int32 {
+		if !demand.enabled[bar.ModuleClock] {
+			return 0
+		}
+		var widest int32
+		for _, b := range bars {
+			if !b.Visible() {
+				continue
+			}
+			if width := b.PhysicalWidth(); width > widest {
+				widest = width
+			}
+		}
+		return widest
+	}
+	syncTimerWake := func(snapshot timer.Snapshot) {
+		if snapshot.State != timer.StateRunning {
+			stopTimerWake()
+			return
+		}
+		interval := timerLineWakeInterval(snapshot.Total, snapshot.Remaining, widestTimerBar())
+		if timerWake == nil {
+			timerWake = time.NewTimer(interval)
+		} else {
+			if !timerWake.Stop() {
+				select {
+				case <-timerWake.C:
+				default:
+				}
+			}
+			timerWake.Reset(interval)
+		}
+		timerWakeC = timerWake.C
+	}
+	refreshTimerMenu := func(snapshot timer.Snapshot, force bool) {
 		if timerMenu == nil || !timerMenu.IsOpen() {
 			return
 		}
-		timerMenu.SetItems(menu.Header{}, timerMenuItems(timerCtrl.SnapshotNow(), timerMenuError))
+		if !force && timerMenuShownValid && !timerMenuSnapshotChanged(timerMenuShown, snapshot) {
+			return
+		}
+		timerMenu.SetItems(menu.Header{}, timerMenuItems(snapshot, timerMenuError))
+		timerMenuShown = snapshot
+		timerMenuShownValid = true
+	}
+	invalidateTimerLine := func(previous, next *bar.TimerLine) {
+		if !demand.enabled[bar.ModuleClock] {
+			return
+		}
+		for _, b := range bars {
+			if !b.Visible() {
+				continue
+			}
+			if timerLineChanged(previous, next, b.PhysicalWidth()) {
+				b.Invalidate()
+			}
+		}
+	}
+	// publishTimerSnapshot stores the new line before any bar repaint so the
+	// draw path always observes the state that triggered the invalidation.
+	publishTimerSnapshot := func(snapshot timer.Snapshot, forceMenu bool) {
+		next := timerLineFromSnapshot(snapshot)
+		previous := timerLine.Swap(next)
+		syncTimerWake(snapshot)
+		refreshTimerMenu(snapshot, forceMenu)
+		invalidateTimerLine(previous, next)
 	}
 	settleTimerChange := func() {
-		syncTimerTicker()
-		refreshTimerMenu()
-		invalidateAll()
+		publishTimerSnapshot(timerCtrl.SnapshotNow(), true)
 	}
 	deliverTimerEvent := func(event timer.CompletionEvent) {
 		if !event.Completed {
@@ -4577,12 +4636,15 @@ func main() {
 			timerMenus[b] = m
 		}
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleClock))
-		if err := m.Open(menu.Header{}, timerMenuItems(timerCtrl.SnapshotNow(), "")); err != nil {
+		snapshot := timerCtrl.SnapshotNow()
+		if err := m.Open(menu.Header{}, timerMenuItems(snapshot, "")); err != nil {
 			log.Printf("obar: timer menu: %v", err)
 			m.Close()
 			return
 		}
 		timerMenu, timerMenuBar = m, b
+		timerMenuShown = snapshot
+		timerMenuShownValid = true
 	}
 	handleTimerClick := func(b *bar.Bar) {
 		if timerMenu != nil && timerMenuBar == b && timerMenu.IsOpen() {
@@ -4747,9 +4809,11 @@ func main() {
 			BluetoothText: bluetoothTextLabel,
 			AIUsage:       aiUsageLabel,
 			GitHubUnread:  githubUnreadLabel,
-			TimerText: func() (string, string, bool) {
-				snapshot := timerCtrl.SnapshotNow()
-				return snapshot.ClockText, snapshot.ClockReference, snapshot.State == timer.StatePaused
+			TimerLine: func() bar.TimerLine {
+				if line := timerLine.Load(); line != nil {
+					return *line
+				}
+				return bar.TimerLine{}
 			},
 			Media:          mediaClient,
 			Tray:           trayClient,
@@ -5054,22 +5118,21 @@ func main() {
 				timerHintActive.Store(false)
 				if timerMenuError != "" {
 					timerMenuError = ""
-					refreshTimerMenu()
+					refreshTimerMenu(timerCtrl.SnapshotNow(), true)
 				}
 			case action.isInput:
 				submitTimerInput(action.input)
 			default:
 				applyTimerControl(action.id)
 			}
-		case <-timerTick:
-			// The shared one-second wakeup exists only while a countdown runs.
-			// A completion posts its persistent toast once; every tick also
-			// advances the bar and the open card's meter.
+		case <-timerWakeC:
+			// The reusable wakeup exists only while a countdown runs. Advance
+			// the state machine once, publish the new progress line before any
+			// repaint, and rebuild the open card only when its view changed.
+			timerWakeC = nil
 			event, _ := timerCtrl.TickNow()
 			deliverTimerEvent(event)
-			refreshTimerMenu()
-			invalidateAll()
-			syncTimerTicker()
+			publishTimerSnapshot(timerCtrl.SnapshotNow(), false)
 		case <-osdBrightnessStarts:
 			startBrightness()
 		case percent := <-brightnessUpdates:
@@ -5146,7 +5209,6 @@ func main() {
 				}
 			}
 		case <-resumeUpdates:
-			invalidateAll()
 			// A suspend can stretch the usage report past the 5-minute tick;
 			// refresh it once on resume through the normal one-in-flight and
 			// 60 s floor path.
@@ -5156,8 +5218,8 @@ func main() {
 			// the persistent toast appears immediately.
 			event, _ := timerCtrl.TickNow()
 			deliverTimerEvent(event)
-			refreshTimerMenu()
-			syncTimerTicker()
+			publishTimerSnapshot(timerCtrl.SnapshotNow(), false)
+			invalidateAll()
 		case <-batteryUpdates:
 			if demand.enabled[bar.ModuleBattery] {
 				invalidateAll()

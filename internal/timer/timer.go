@@ -2,7 +2,7 @@
 // machine. It is pure stdlib: every remaining value is derived from a deadline
 // and one clock, so a late wake or a suspend can never make the countdown
 // drift. The package owns no goroutine and no ticker; the caller drives Tick
-// from its shared one-second wakeup while a timer runs.
+// while a countdown runs.
 package timer
 
 import (
@@ -23,7 +23,7 @@ const (
 	StateIdle State = iota
 	StateRunning
 	StatePaused
-	// StateAwaitingNext is a finished Pomodoro break. The ticker is stopped so
+	// StateAwaitingNext is a finished Pomodoro break. The wakeup is stopped so
 	// an unattended cycle can never loop forever; the owner starts the next
 	// focus session explicitly.
 	StateAwaitingNext
@@ -87,9 +87,8 @@ type CompletionEvent struct {
 }
 
 // Snapshot is one immutable view of the controller for the card and the bar.
-// ClockText is empty while idle or awaiting the next focus session so the bar
-// stays uncluttered. ClockReference is the stable width-reservation mask derived
-// from Total so the clock never shifts across 10:00:00->9:59:59 or 1:00:00->59:59.
+// ClockText is the exact countdown readout for the card and is empty while idle
+// or awaiting the next focus session.
 type Snapshot struct {
 	State           State
 	Mode            Mode
@@ -99,7 +98,6 @@ type Snapshot struct {
 	Remaining       time.Duration
 	ProgressPercent float64
 	ClockText       string
-	ClockReference  string
 }
 
 // Controller owns one timer. Every exported method is safe from a different
@@ -134,7 +132,7 @@ func (c *Controller) nowTime() time.Time {
 }
 
 // Running reports whether a countdown is actively counting down. A paused or
-// awaiting timer is not running, so the caller stops its ticker.
+// awaiting timer is not running, so the caller stops its wakeup.
 func (c *Controller) Running() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -355,22 +353,8 @@ func (c *Controller) Snapshot(now time.Time) Snapshot {
 	}
 	if c.state != StateIdle && c.state != StateAwaitingNext {
 		snapshot.ClockText = FormatClock(snapshot.Remaining)
-		snapshot.ClockReference = ClockReference(snapshot.Total)
 	}
 	return snapshot
-}
-
-// ClockReference returns the widest mask a countdown of total duration needs so
-// neighboring bar modules never shift at hour or 10-hour boundaries.
-func ClockReference(total time.Duration) string {
-	switch {
-	case total >= 10*time.Hour:
-		return "00:00:00"
-	case total >= time.Hour:
-		return "0:00:00"
-	default:
-		return "00:00"
-	}
 }
 
 // FormatClock renders d as a fixed-width countdown, rounding any positive
