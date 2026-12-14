@@ -985,59 +985,85 @@ type moduleDraw struct {
 
 const measureAnchor int32 = 1 << 20
 
-func (b *Bar) snapshot(scale int32) moduleSnapshot {
+// snapshot reads one frame's state. enabled is the layout's module lookup, so a
+// module the current layout does not draw never queries its client. That keeps
+// hidden UPower, NetworkManager, BlueZ and MPRIS backends asleep instead of
+// paying a D-Bus round trip on every paint.
+func (b *Bar) snapshot(scale int32, enabled [NumModules]bool) moduleSnapshot {
 	state := moduleSnapshot{updateStatus: lastupdate.Status{Missing: true}}
-	if b.niri != nil {
+	if enabled[ModuleWorkspaces] && b.niri != nil {
 		if b.outputName == "" {
 			state.workspaces = b.niri.WorkspacesAll()
 		} else {
 			state.workspaces = b.niri.WorkspacesFor(b.outputName)
 		}
 	}
-	if b.battery != nil {
+	if enabled[ModuleBattery] && b.battery != nil {
 		if percentage, status, ok := b.battery.Snapshot(); ok {
 			state.batteryPercentage, state.batteryState, state.batteryOK = percentage, status, true
 		}
 	}
-	state.trayDrawer = b.trayDrawer.Load()
-	state.trayPresent = b.tray != nil && b.tray.VisibleCount() > 0
-	state.trayExpanded = b.trayExpanded()
-	if state.trayPresent && (!state.trayDrawer || state.trayExpanded) {
-		state.trayEntries = b.tray.Entries(scale)
+	if enabled[ModuleTray] {
+		state.trayDrawer = b.trayDrawer.Load()
+		state.trayPresent = b.tray != nil && b.tray.VisibleCount() > 0
+		state.trayExpanded = b.trayExpanded()
+		if state.trayPresent && (!state.trayDrawer || state.trayExpanded) {
+			state.trayEntries = b.tray.Entries(scale)
+		}
 	}
-	if b.audio != nil {
+	if enabled[ModuleVolume] && b.audio != nil {
 		state.volumePercentage, state.volumeMuted, state.volumeOK = b.audio.Snapshot()
 	}
-	if b.system != nil {
+	if systemEnabled(enabled) && b.system != nil {
 		state.system = b.system.Snapshot()
 	}
-	if b.wifi != nil {
+	if enabled[ModuleWiFi] && b.wifi != nil {
 		state.networkState = b.wifi.Snapshot()
 	}
-	if b.bluetooth != nil {
+	if enabled[ModuleBluetooth] && b.bluetooth != nil {
 		state.bluetoothState = b.bluetooth.Snapshot()
 	}
-	if b.bluetoothText != nil {
+	if enabled[ModuleBluetooth] && b.bluetoothText != nil {
 		state.bluetoothLabel = b.bluetoothText(state.bluetoothState)
 	}
-	if b.aiUsage != nil {
+	if enabled[ModuleAI] && b.aiUsage != nil {
 		state.aiPercent, state.aiLongPercent, state.aiOK = b.aiUsage()
 	}
-	if b.githubUnread != nil {
+	if enabled[ModuleGitHub] && b.githubUnread != nil {
 		state.githubCount, state.githubOK, state.githubVisible = b.githubUnread()
 	}
-	if b.timerText != nil {
+	if enabled[ModuleClock] && b.timerText != nil {
 		state.timerText, state.timerReference, state.timerPaused = b.timerText()
 	}
-	if b.updates != nil {
+	if enabled[ModuleUpdates] && b.updates != nil {
 		state.updateStatus = b.updates.Snapshot()
 	}
-	if b.media != nil {
+	if enabled[ModuleMedia] && b.media != nil {
 		media := b.media.Snapshot()
 		state.mediaVisible, state.mediaText, state.mediaTitle, state.mediaPaused = media.Visible, media.Text, media.Title, media.Paused
 		state.mediaCompact = b.mediaCompact.Load()
 	}
 	return state
+}
+
+// enabledModules turns a layout into a fixed lookup. It is a value, not a map,
+// so a paint allocates nothing and every check is a bounds check.
+func enabledModules(layout Layout) [NumModules]bool {
+	var enabled [NumModules]bool
+	for _, section := range [3][]ModuleID{layout.Left, layout.Center, layout.Right} {
+		for _, id := range section {
+			if id < NumModules {
+				enabled[id] = true
+			}
+		}
+	}
+	return enabled
+}
+
+// systemEnabled reports whether any module reading the shared system client is
+// drawn. One client feeds CPU, memory, disk and recording.
+func systemEnabled(enabled [NumModules]bool) bool {
+	return enabled[ModuleCPU] || enabled[ModuleMemory] || enabled[ModuleDisk] || enabled[ModuleRecording]
 }
 
 // drawAtNextLeft draws a right-aligned module to the left of nextLeft. Titles
@@ -1394,17 +1420,21 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	b.trayHits.Store(nil)
 	b.workspaceRow.Store(nil)
 
+	// One layout load and one fixed-size lookup feed both the snapshot gate and
+	// the section assembly, so the frame cannot see two different layouts.
+	layout := b.currentLayout()
+	enabled := enabledModules(layout)
+
 	d := &moduleDraw{
 		bar:           b,
 		canvas:        canvas,
 		scale:         scale,
-		state:         b.snapshot(scale),
+		state:         b.snapshot(scale, enabled),
 		measureCanvas: render.Canvas{H: height},
 	}
 	d.workspaceStyle = b.WorkspaceStyle()
-	layout := b.currentLayout()
 	settled := true
-	if layoutHasModule(layout, ModuleWorkspaces) {
+	if enabled[ModuleWorkspaces] {
 		d.workspaceCells, settled = b.workspaceTransition.Advance(d.state.workspaces, d.workspaceStyle, time.Now())
 	} else {
 		b.workspaceTransition.Reset()
@@ -1420,15 +1450,4 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	} else {
 		b.workspaceAnimating.Store(!settled)
 	}
-}
-
-func layoutHasModule(layout Layout, target ModuleID) bool {
-	for _, list := range [][]ModuleID{layout.Left, layout.Center, layout.Right} {
-		for _, id := range list {
-			if id == target {
-				return true
-			}
-		}
-	}
-	return false
 }

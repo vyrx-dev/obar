@@ -33,32 +33,61 @@ type Client struct {
 	propertyGeneration uint64
 
 	updates chan struct{}
-	conn    *dbus.Conn
+	conn    dbusConn
 	path    dbus.ObjectPath
 	signals chan *dbus.Signal
+
+	// closeOnce makes Close idempotent; done releases the watcher even when no
+	// connection was ever established; wg joins that watcher.
+	closeOnce sync.Once
+	done      chan struct{}
+	wg        sync.WaitGroup
 }
 
+// dbusConn is the part of *dbus.Conn this client uses. Keeping it an interface
+// lets the failed-initialization cleanup close exactly the connection it opened
+// without a live system bus in tests.
+type dbusConn interface {
+	Object(dest string, path dbus.ObjectPath) dbus.BusObject
+	AddMatchSignal(options ...dbus.MatchOption) error
+	Signal(ch chan<- *dbus.Signal)
+	Close() error
+}
+
+// connectSystemBus is a variable so a test can supply a fake bus.
+var connectSystemBus = func() (dbusConn, error) { return dbus.ConnectSystemBus() }
+
 func New() *Client {
-	c := &Client{updates: make(chan struct{}, 1)}
+	c := &Client{updates: make(chan struct{}, 1), done: make(chan struct{})}
 	if err := c.connect(); err != nil {
 		fmt.Fprintf(os.Stderr, "obar: upower: %v\n", err)
+		c.Close()
 		return c
 	}
-	go c.watch()
+	c.startWatch()
 	return c
 }
 
 func (c *Client) connect() error {
-	conn, err := dbus.ConnectSystemBus()
+	conn, err := connectSystemBus()
 	if err != nil {
 		return err
 	}
 	c.conn = conn
+	// A desktop without a battery, a missing UPower service or an unreadable
+	// property must not leak the dedicated bus connection.
+	fail := func(err error) error {
+		conn.Close()
+		c.conn = nil
+		c.signals = nil
+		c.path = ""
+		return err
+	}
 
 	upower := conn.Object("org.freedesktop.UPower", "/org/freedesktop/UPower")
 	var paths []dbus.ObjectPath
 	if err := upower.Call("org.freedesktop.UPower.EnumerateDevices", 0).Store(&paths); err != nil {
-		return fmt.Errorf("enumerate devices: %w", err)
+		return fail(fmt.Errorf("enumerate devices: %w", err))
 	}
 	for _, path := range paths {
 		if strings.Contains(string(path), "/battery_") {
@@ -67,7 +96,7 @@ func (c *Client) connect() error {
 		}
 	}
 	if c.path == "" {
-		return fmt.Errorf("no battery device found")
+		return fail(fmt.Errorf("no battery device found"))
 	}
 	// Subscribe before reading so a property change between the read and the
 	// subscription cannot be lost.
@@ -77,14 +106,40 @@ func (c *Client) connect() error {
 		dbus.WithMatchInterface("org.freedesktop.DBus.Properties"),
 		dbus.WithMatchMember("PropertiesChanged"),
 	); err != nil {
-		return fmt.Errorf("match PropertiesChanged: %w", err)
+		return fail(fmt.Errorf("match PropertiesChanged: %w", err))
 	}
 	c.signals = make(chan *dbus.Signal, 4)
 	conn.Signal(c.signals)
 	if err := c.read(); err != nil {
-		return err
+		return fail(err)
 	}
 	return nil
+}
+
+// startWatch begins the signal loop. It is separate from New so tests can join
+// the same goroutine through Close.
+func (c *Client) startWatch() {
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		c.watch()
+	}()
+}
+
+// Close stops the watcher, closes the dedicated bus connection and waits for
+// the goroutine to exit. Safe to call more than once.
+func (c *Client) Close() {
+	c.closeOnce.Do(func() {
+		close(c.done)
+		c.mu.Lock()
+		conn := c.conn
+		c.conn = nil
+		c.mu.Unlock()
+		if conn != nil {
+			conn.Close()
+		}
+	})
+	c.wg.Wait()
 }
 
 func (c *Client) read() error {
@@ -181,28 +236,42 @@ func (c *Client) applyPropertiesLocked(props map[string]dbus.Variant) bool {
 }
 
 func (c *Client) watch() {
-	for signal := range c.signals {
-		if signal.Name != "org.freedesktop.DBus.Properties.PropertiesChanged" {
-			continue
-		}
-		changed, invalidated, ok := parsePropertiesChanged(signal.Body)
-		if !ok {
-			continue
-		}
-		c.mu.Lock()
-		c.propertyGeneration++
-		changedState := c.applyPropertiesLocked(changed)
-		c.mu.Unlock()
-		if invalidatedNeedsRefresh(invalidated) {
-			refreshed, err := c.readAll()
-			if err == nil {
-				changedState = changedState || refreshed
+	for {
+		select {
+		case <-c.done:
+			return
+		case signal, open := <-c.signals:
+			if !open {
+				return
+			}
+			// Closing the connection also closes the signal channel, but a
+			// closed done channel must win even if a queued signal is ready.
+			select {
+			case <-c.done:
+				return
+			default:
+			}
+			if signal.Name != "org.freedesktop.DBus.Properties.PropertiesChanged" {
+				continue
+			}
+			changed, invalidated, ok := parsePropertiesChanged(signal.Body)
+			if !ok {
+				continue
+			}
+			c.mu.Lock()
+			c.propertyGeneration++
+			changedState := c.applyPropertiesLocked(changed)
+			c.mu.Unlock()
+			if invalidatedNeedsRefresh(invalidated) {
+				refreshed, err := c.readAll()
+				if err == nil {
+					changedState = changedState || refreshed
+				}
+			}
+			if changedState {
+				c.notifyUpdate()
 			}
 		}
-		if !changedState {
-			continue
-		}
-		c.notifyUpdate()
 	}
 }
 
