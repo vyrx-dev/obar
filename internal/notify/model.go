@@ -61,6 +61,10 @@ type Content struct {
 	Resident      bool
 	Transient     bool
 	ExpireTimeout int32
+	// BypassDND lets an explicit user-started alarm, such as a finished timer,
+	// surface even while do-not-disturb is on. Every D-Bus and ordinary critical
+	// notification leaves it false and keeps the existing DND behaviour.
+	BypassDND bool
 }
 
 // Toast is one notification in the model. Body is already split into at most
@@ -80,6 +84,7 @@ type Toast struct {
 	Resident      bool
 	Transient     bool
 	ExpireTimeout int32
+	BypassDND     bool
 	Created       time.Time
 	ExpiresAt     time.Time
 	Remaining     time.Duration
@@ -112,6 +117,7 @@ func (t *Toast) content() Content {
 		Resident:      t.Resident,
 		Transient:     t.Transient,
 		ExpireTimeout: t.ExpireTimeout,
+		BypassDND:     t.BypassDND,
 	}
 }
 
@@ -225,7 +231,7 @@ func (m *Manager) AddWithStamp(replacesID uint32, content Content, now time.Time
 	if m.closed {
 		return 0, time.Time{}, false
 	}
-	return m.addLocked(replacesID, content, now, false)
+	return m.addLocked(replacesID, content, now, content.BypassDND)
 }
 
 func (m *Manager) addLocked(replacesID uint32, content Content, now time.Time, force bool) (uint32, time.Time, bool) {
@@ -241,6 +247,7 @@ func (m *Manager) addLocked(replacesID uint32, content Content, now time.Time, f
 			existing.Resident = content.Resident
 			existing.Transient = content.Transient
 			existing.ExpireTimeout = content.ExpireTimeout
+			existing.BypassDND = content.BypassDND
 			existing.Created = now
 			existing.Remaining = 0
 			m.setExpiryLocked(existing, now)
@@ -288,6 +295,7 @@ func (m *Manager) addLocked(replacesID uint32, content Content, now time.Time, f
 		Resident:      content.Resident,
 		Transient:     content.Transient,
 		ExpireTimeout: content.ExpireTimeout,
+		BypassDND:     content.BypassDND,
 		Created:       now,
 	}
 	m.setExpiryLocked(toast, now)
