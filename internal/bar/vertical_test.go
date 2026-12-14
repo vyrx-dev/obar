@@ -1,6 +1,7 @@
 package bar
 
 import (
+	"sync"
 	"testing"
 
 	"github.com/vyrx-dev/obar/internal/niri"
@@ -13,10 +14,10 @@ import (
 func newVerticalBar(t *testing.T, scale int32, position theme.BarPosition) *Bar {
 	t.Helper()
 	b := &Bar{
-		scale:     scale,
-		faces:     barTestFaces(t),
-		placement: theme.BarPlacement{Position: position},
+		scale: scale,
+		faces: barTestFaces(t),
 	}
+	b.storePlacement(theme.BarPlacement{Position: position})
 	b.githubUnread = func() (int, bool, bool) { return 3, true, true }
 	return b
 }
@@ -210,22 +211,26 @@ func TestVerticalWorkspaceColumnHitTesting(t *testing.T) {
 		{ID: 13, Idx: 3},
 	}
 	for _, scale := range []int32{1, 2} {
-		b := &Bar{scale: scale, placement: theme.BarPlacement{Position: theme.BarLeft}}
-		top := int32(10)
+		b := &Bar{scale: scale}
+		b.storePlacement(theme.BarPlacement{Position: theme.BarLeft})
+		logicalTop := int32(10)
+		top := logicalTop * scale
 		b.storeWorkspaceColumn(top, workspaces, scale)
-		lead := top + theme.WorkspaceLeftPadding*scale
+		pitch := theme.VerticalWorkspacePitch
 		tests := []struct {
 			name string
 			x, y int32
 			want uint64
 			ok   bool
 		}{
-			{"lead pixel", theme.BarVerticalWidth / 2, top / scale, 0, false},
-			{"first cell", theme.BarVerticalWidth / 2, lead / scale, 11, true},
-			{"second cell", theme.BarVerticalWidth / 2, (lead + theme.VerticalWorkspacePitch*scale) / scale, 12, true},
-			{"third cell", theme.BarVerticalWidth / 2, (lead + 2*theme.VerticalWorkspacePitch*scale) / scale, 13, true},
-			{"after the column", theme.BarVerticalWidth / 2, (lead + 3*theme.VerticalWorkspacePitch*scale) / scale, 0, false},
-			{"outside the cross axis", theme.BarVerticalWidth, (lead + 1) / scale, 0, false},
+			{"above column", theme.BarVerticalWidth / 2, logicalTop - 1, 0, false},
+			{"first cell start", theme.BarVerticalWidth / 2, logicalTop, 11, true},
+			{"first cell end", theme.BarVerticalWidth / 2, logicalTop + pitch - 1, 11, true},
+			{"second cell start", theme.BarVerticalWidth / 2, logicalTop + pitch, 12, true},
+			{"third cell start", theme.BarVerticalWidth / 2, logicalTop + 2*pitch, 13, true},
+			{"third cell end", theme.BarVerticalWidth / 2, logicalTop + 3*pitch - 1, 13, true},
+			{"after the column", theme.BarVerticalWidth / 2, logicalTop + 3*pitch, 0, false},
+			{"outside the cross axis", theme.BarVerticalWidth, logicalTop + 1, 0, false},
 		}
 		for _, test := range tests {
 			t.Run(test.name, func(t *testing.T) {
@@ -240,7 +245,8 @@ func TestVerticalWorkspaceColumnHitTesting(t *testing.T) {
 }
 
 func TestVerticalWorkspaceColumnStartsADragOnlyOutsideCells(t *testing.T) {
-	b := &Bar{scale: 1, placement: theme.BarPlacement{Position: theme.BarLeft}}
+	b := &Bar{scale: 1}
+	b.storePlacement(theme.BarPlacement{Position: theme.BarLeft})
 	b.storeWorkspaceColumn(10, []niri.Workspace{{ID: 1, Idx: 1}, {ID: 2, Idx: 2}}, 1)
 	b.box(ModuleWorkspaces).Store(packBox(10, 42))
 	if b.DragAllowed(18, 20) {
@@ -351,7 +357,8 @@ func TestSideEdgeForSnapsLeftRightOnly(t *testing.T) {
 }
 
 func TestSetPlacementClearsOldOrientationHitBoxes(t *testing.T) {
-	b := &Bar{scale: 1, placement: theme.BarPlacement{Position: theme.BarTop}}
+	b := &Bar{scale: 1}
+	b.storePlacement(theme.BarPlacement{Position: theme.BarTop})
 	b.box(ModuleCPU).Store(packBox(100, 200))
 	b.moduleBox.Store(packBox(100, 400))
 	b.trayGroupBox.Store(packBox(300, 500))
@@ -383,7 +390,8 @@ func TestSetPlacementClearsOldOrientationHitBoxes(t *testing.T) {
 }
 
 func TestHorizontalBoxesAndMidpointAreUnchanged(t *testing.T) {
-	b := &Bar{scale: 1, placement: theme.BarPlacement{Position: theme.BarBottom}}
+	b := &Bar{scale: 1}
+	b.storePlacement(theme.BarPlacement{Position: theme.BarBottom})
 	b.box(ModuleCPU).Store(packBox(1000, 1080))
 	if !b.CPUContains(1000, 10) || !b.CPUContains(1079, 27) {
 		t.Fatal("horizontal CPU box no longer contains its span")
@@ -405,9 +413,45 @@ func TestModuleMidpointRequiresADrawnBox(t *testing.T) {
 	if _, ok := b.ModuleMidpoint(ModuleCPU); ok {
 		t.Fatal("an empty box reported a midpoint")
 	}
+	if _, ok := b.ModuleMidpoint(ModuleTray); ok {
+		t.Fatal("an empty tray reported a midpoint")
+	}
 	b.box(ModuleCPU).Store(packBox(120, 200))
 	mid, ok := b.ModuleMidpoint(ModuleCPU)
 	if !ok || mid != 80 {
 		t.Fatalf("scaled midpoint = (%d, %v), want (80, true)", mid, ok)
 	}
+	b.trayGroupBox.Store(packBox(600, 700))
+	trayMid, ok := b.ModuleMidpoint(ModuleTray)
+	if !ok || trayMid != 325 {
+		t.Fatalf("tray midpoint = (%d, %v), want (325, true)", trayMid, ok)
+	}
+}
+
+func TestSetPlacementConcurrentWithHitTesting(t *testing.T) {
+	b := newVerticalBar(t, 1, theme.BarLeft)
+	b.box(ModuleCPU).Store(packBox(40, 80))
+	b.trayGroupBox.Store(packBox(100, 140))
+	hits := []tray.Hit{{Left: 100, Right: 120}}
+	b.trayHits.Store(&hits)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		positions := []theme.BarPosition{theme.BarBottom, theme.BarLeft, theme.BarTop, theme.BarRight}
+		for i := 0; i < 200; i++ {
+			b.SetPlacement(theme.BarPlacement{Position: positions[i%len(positions)]})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 200; i++ {
+			_ = b.CPUContains(10, 60)
+			_ = b.TrayContains(10, 110)
+			_, _ = b.TrayIconHitAt(10, 110)
+			_ = b.Placement()
+		}
+	}()
+	wg.Wait()
 }

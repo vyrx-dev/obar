@@ -180,7 +180,7 @@ type Bar struct {
 	client        *wl.Client
 	outputName    string
 	output        *wl.Output
-	placement     theme.BarPlacement
+	placement     atomic.Pointer[theme.BarPlacement]
 	scale         int32
 	surface       *wl.LayerSurface
 	faces         *render.FaceSet
@@ -386,7 +386,6 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 		client:        client,
 		outputName:    info.DisplayName,
 		output:        output,
-		placement:     placement,
 		scale:         scale,
 		surface:       surface,
 		faces:         faces,
@@ -404,6 +403,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 		media:         clients.Media,
 		tray:          clients.Tray,
 	}
+	b.storePlacement(placement)
 	if clients.WorkspaceStyle == modules.WorkspacePills {
 		b.workspaceStyle.Store(uint32(modules.WorkspacePills))
 	}
@@ -525,17 +525,34 @@ func (b *Bar) EndDrag() {
 // a top/bottom bar stretches 28 px tall, a left/right bar 36 px wide. The
 // previous frame's hit boxes are cleared because their primary axis no longer
 // matches the new surface.
+func (b *Bar) currentPlacement() theme.BarPlacement {
+	if p := b.placement.Load(); p != nil {
+		return *p
+	}
+	return theme.BarPlacement{}
+}
+
+func (b *Bar) storePlacement(placement theme.BarPlacement) {
+	placement = normalizePlacement(placement)
+	b.placement.Store(&placement)
+}
+
 func (b *Bar) SetPlacement(placement theme.BarPlacement) {
 	placement = normalizePlacement(placement)
-	b.placement = placement
-	b.clearHitBoxes()
 	marginTop, marginRight, marginBottom, marginLeft := placement.SurfaceMargins()
 	anchor, width, height := barGeometry(placement)
 	if b.surface != nil {
-		b.surface.SetGeometry(anchor, width, height,
-			marginTop, marginRight, marginBottom, marginLeft, placement.Thickness())
+		b.surface.SetGeometryWith(anchor, width, height,
+			marginTop, marginRight, marginBottom, marginLeft, placement.Thickness(),
+			func() {
+				b.storePlacement(placement)
+				b.clearHitBoxes()
+			})
 		b.surface.SetKeyboardInteractivity(wl.KeyboardNone)
+		return
 	}
+	b.storePlacement(placement)
+	b.clearHitBoxes()
 }
 
 // clearHitBoxes drops every stored primary-axis bound, so a placement change
@@ -559,7 +576,7 @@ func (b *Bar) clearHitBoxes() {
 // same exclusive-zone stack as the bar and a ghost lands exactly where the
 // re-anchored bar will.
 func (b *Bar) ShowDragPreview(edge theme.BarPosition) {
-	if edge == b.placement.Position {
+	if edge == b.currentPlacement().Position {
 		b.HideDragPreview()
 		return
 	}
@@ -593,7 +610,8 @@ func (b *Bar) ensureDragPreview(edge theme.BarPosition) previewSurface {
 	// re-anchored bar will instead of covering it at the raw screen edge. It
 	// carries the bar's margin too, so the ghost sits exactly where the bar
 	// would land.
-	edgePlacement := theme.BarPlacement{Position: edge, Height: b.placement.Height, Margin: b.placement.Margin}
+	cur := b.currentPlacement()
+	edgePlacement := theme.BarPlacement{Position: edge, Height: cur.Height, Margin: cur.Margin}
 	marginTop, marginRight, marginBottom, marginLeft := edgePlacement.SurfaceMargins()
 	anchor, previewWidth, previewHeight := barGeometry(edgePlacement)
 	preview, err := wl.NewLayerSurface(b.client, wl.SurfaceOptions{
@@ -654,18 +672,19 @@ func (b *Bar) ensureDragPreview(edge theme.BarPosition) previewSurface {
 // sits Margin pixels in from its edge.
 func (b *Bar) edgeAt(x, y int32) theme.BarPosition {
 	info := b.output.Snapshot()
-	if b.placement.Position.Vertical() {
+	cur := b.currentPlacement()
+	if cur.Position.Vertical() {
 		width := info.Width / b.scale
 		if width <= 0 {
-			return b.placement.Position
+			return cur.Position
 		}
-		return sideEdgeFor(x, b.placement, width)
+		return sideEdgeFor(x, cur, width)
 	}
 	height := info.Height / b.scale
 	if height <= 0 {
-		return b.placement.Position
+		return cur.Position
 	}
-	return edgeFor(y, b.placement, height)
+	return edgeFor(y, cur, height)
 }
 
 func edgeFor(surfaceY int32, placement theme.BarPlacement, outputHeight int32) theme.BarPosition {
@@ -704,7 +723,7 @@ func (b *Bar) Scale() int32 { return b.scale }
 // Placement reports the edge this bar is anchored to and its gap from that
 // edge so popups can open against the bar's inner edge.
 func (b *Bar) Placement() theme.BarPlacement {
-	return b.placement
+	return b.currentPlacement()
 }
 
 // Faces are the fonts used by this bar.
@@ -963,7 +982,7 @@ func (b *Bar) WorkspaceAt(x, y int32) (niri.Workspace, bool) {
 		if x < 0 || x >= b.thickness() {
 			return niri.Workspace{}, false
 		}
-		index := modules.WorkspaceCellAt(row.start, len(row.workspaces), y*row.scale, row.scale)
+		index := modules.VerticalWorkspaceCellAt(row.start, len(row.workspaces), y*row.scale, row.scale)
 		if index < 0 {
 			return niri.Workspace{}, false
 		}
@@ -1022,11 +1041,12 @@ func (b *Bar) TrayIconHitAt(x, y int32) (tray.Hit, bool) {
 	if hits == nil {
 		return tray.Hit{}, false
 	}
+	cur := b.currentPlacement()
 	primary, cross := x*b.scale, y*b.scale
-	if b.placement.Position.Vertical() {
+	if cur.Position.Vertical() {
 		primary, cross = y*b.scale, x*b.scale
 	}
-	if cross < 0 || cross >= b.thickness()*b.scale {
+	if cross < 0 || cross >= cur.Thickness()*b.scale {
 		return tray.Hit{}, false
 	}
 	for _, hit := range *hits {
@@ -1046,7 +1066,13 @@ func (b *Bar) ModuleMidpoint(id ModuleID) (int32, bool) {
 	if id >= NumModules || b.scale <= 0 {
 		return 0, false
 	}
-	start, end := unpackBox(b.box(id).Load())
+	var packed int64
+	if id == ModuleTray {
+		packed = b.trayGroupBox.Load()
+	} else {
+		packed = b.box(id).Load()
+	}
+	start, end := unpackBox(packed)
 	if end <= start {
 		return 0, false
 	}
@@ -1091,7 +1117,7 @@ func (b *Bar) TrayContains(x, y int32) bool {
 // thickness is the bar's cross-axis size for the current edge, with the
 // production horizontal default normalized away on a side edge.
 func (b *Bar) thickness() int32 {
-	return normalizePlacement(b.placement).Thickness()
+	return normalizePlacement(b.currentPlacement()).Thickness()
 }
 
 // containsBox reports whether a logical surface point falls inside one packed
@@ -1104,13 +1130,14 @@ func (b *Bar) containsBox(packed int64, x, y, scale int32) bool {
 	if end <= start {
 		return false
 	}
+	cur := b.currentPlacement()
 	primary, cross := x, y
-	if b.placement.Position.Vertical() {
+	if cur.Position.Vertical() {
 		primary, cross = y, x
 	}
 	primary, cross = primary*scale, cross*scale
 	return primary >= start && primary < end &&
-		cross >= 0 && cross < b.thickness()*scale
+		cross >= 0 && cross < cur.Thickness()*scale
 }
 
 // drawTray paints the normal icon row or the drawer chevron plus its
@@ -1871,7 +1898,7 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 		measureCanvas: render.Canvas{H: height},
 	}
 	d.workspaceStyle = b.WorkspaceStyle()
-	vertical := b.placement.Position.Vertical()
+	vertical := b.currentPlacement().Position.Vertical()
 	settled := true
 	if enabled[ModuleWorkspaces] {
 		d.workspaceCells, settled = b.workspaceTransition.AdvanceOriented(d.state.workspaces,

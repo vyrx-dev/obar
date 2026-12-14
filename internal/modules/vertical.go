@@ -131,6 +131,21 @@ func DrawVerticalWorkspaces(canvas *render.Canvas, faces *render.FaceSet, worksp
 	return int32(len(workspaces)) * cellHeight
 }
 
+// VerticalWorkspaceCellAt maps a physical bar y coordinate to a workspace cell
+// index in a vertical column drawn starting at columnTop. Every cell is
+// VerticalWorkspacePitch scaled pixels tall with no leading padding, matching
+// DrawVerticalWorkspaces. Returns -1 outside the column.
+func VerticalWorkspaceCellAt(columnTop int32, count int, y int32, scale int32) int {
+	if count <= 0 || scale <= 0 || y < columnTop {
+		return -1
+	}
+	index := (y - columnTop) / (theme.VerticalWorkspacePitch * scale)
+	if index >= int32(count) {
+		return -1
+	}
+	return int(index)
+}
+
 func drawVerticalWorkspaceNumbers(canvas *render.Canvas, faces *render.FaceSet, workspaces []niri.Workspace, scale, top, cellHeight int32) {
 	urgentBar := theme.WorkspaceUrgentBarHeight * scale
 	if urgentBar > cellHeight {
