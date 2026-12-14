@@ -8,6 +8,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/lastupdate"
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/nixupdate"
+	"github.com/vyrx-dev/obar/internal/theme"
 )
 
 func updateTestNow() time.Time {
@@ -21,9 +22,14 @@ func updateTestNixDetail() nixupdate.Detail {
 		RunningRev:      "2786a2a",
 		LockedRev:       "2786a2a",
 		Generation:      3,
-		GenerationCount: 5,
+		GenerationCount: 3,
 		LastRebuild:     time.Date(2026, 12, 5, 9, 30, 0, 0, time.UTC),
 		LastUpdate:      time.Date(2026, 12, 7, 8, 0, 0, 0, time.UTC),
+		Generations: []nixupdate.Generation{
+			{Number: 3, Date: time.Date(2026, 12, 5, 9, 30, 0, 0, time.UTC), Current: true},
+			{Number: 2, Date: time.Date(2026, 12, 1, 21, 0, 0, 0, time.UTC)},
+			{Number: 1, Date: time.Date(2025, 11, 20, 18, 0, 0, 0, time.UTC)},
+		},
 		Inputs: []nixupdate.InputInfo{
 			{Name: "home-manager", Rev: "aaaaaaa1111", LastModified: updateTestNow().Add(-2 * 24 * time.Hour), Days: 2},
 		},
@@ -54,50 +60,52 @@ func updateRow(t *testing.T, items []menu.Item, id string) menu.Item {
 	return menu.Item{}
 }
 
-func TestUpdateMenuNixHero(t *testing.T) {
+func updateItemIndex(t *testing.T, items []menu.Item, id string) int {
+	t.Helper()
+	for index, item := range items {
+		if item.ID == id {
+			return index
+		}
+	}
+	t.Fatalf("row %q not found in %+v", id, items)
+	return -1
+}
+
+func TestUpdateMenuNixIdentityAndDate(t *testing.T) {
 	header, items := updateMenuItems(updateTestNixUniversal(), updateTestNow())
 	if header != (menu.Header{}) {
 		t.Fatalf("header = %+v, want the battery-style empty header", header)
 	}
-	if len(items) < 2 || !items[0].Spacer || items[0].Height != 6 {
-		t.Fatalf("items do not start with the 6 px breath: %+v", items)
+	if len(items) < 2 || !items[0].Spacer || items[0].Height != 6 || !items[0].Pinned {
+		t.Fatalf("items do not start with the pinned 6 px breath: %+v", items)
 	}
-	if last := items[len(items)-1]; !last.Spacer || last.Height != 6 {
-		t.Fatalf("items do not end with the 6 px breath: %+v", last)
-	}
-
-	release := updateRow(t, items, updateHeroReleaseID)
-	if release.Label != "NixOS 26.11" || release.Trailing != "gen #3" {
-		t.Fatalf("release row = %+v", release)
-	}
-	if release.Height != 24 || !release.Static || !release.Box || !release.BoxStart {
-		t.Fatalf("release row geometry = %+v", release)
-	}
-	if release.Icon != '\uf2dc' || !release.TightIcon {
-		t.Fatalf("release row icon = %U tight:%v, want the snowflake beside the label", release.Icon, release.TightIcon)
-	}
-	if !release.BoxAccent {
-		t.Fatal("a current OK system lost its accent rail")
+	if last := items[len(items)-1]; !last.Spacer || last.Height != 6 || last.Pinned {
+		t.Fatalf("items do not end with the scrolling 6 px breath: %+v", last)
 	}
 
-	days := updateRow(t, items, updateHeroDaysID)
-	if days.Label != "nixpkgs 2786a2a" || days.Trailing != "today" {
-		t.Fatalf("days row = %+v", days)
+	identity := updateRow(t, items, updateDistroID)
+	if identity.Label != "NixOS 26.11" || identity.Trailing != "" {
+		t.Fatalf("identity row = %+v", identity)
 	}
-	if days.Height != 20 || !days.Static || !days.Box || !days.BoxEnd {
-		t.Fatalf("days row geometry = %+v", days)
+	if identity.Height != 24 || !identity.Static || !identity.Pinned || !identity.TightIcon {
+		t.Fatalf("identity geometry = %+v", identity)
 	}
-	if days.DetailWarning || days.DetailCritical {
-		t.Fatalf("today row carries %+v", days)
+	if identity.Icon != '\uf2dc' {
+		t.Fatalf("identity icon = %U, want the snowflake beside the label", identity.Icon)
 	}
-	separator := false
-	for _, item := range items {
-		if item.Separator && item.Height == 9 {
-			separator = true
-		}
+	if identity.Box || identity.BoxAccent || identity.BoxStart || identity.BoxEnd {
+		t.Fatalf("identity row kept a box or rail: %+v", identity)
 	}
-	if !separator {
-		t.Fatal("the hero box is not followed by the 9 px hairline")
+
+	date := updateRow(t, items, updateLastID)
+	if date.Label != "nixpkgs" || date.Trailing != "Dec 7, 2026" {
+		t.Fatalf("date row = %+v, want the exact nixpkgs date", date)
+	}
+	if date.Height != 20 || !date.Static || !date.Pinned {
+		t.Fatalf("date row geometry = %+v", date)
+	}
+	if date.DetailWarning || date.DetailCritical {
+		t.Fatalf("today date row carries %+v", date)
 	}
 }
 
@@ -110,81 +118,125 @@ func TestUpdateMenuNixDropsTheFlakeInputSection(t *testing.T) {
 	}
 }
 
-func TestUpdateMenuNixDayTextAndClasses(t *testing.T) {
+func TestUpdateMenuNixDateTones(t *testing.T) {
 	cases := []struct {
-		name       string
-		status     nixupdate.Status
-		want       string
-		warning    bool
-		critical   bool
-		wantAccent bool
-		label      string
+		name     string
+		status   nixupdate.Status
+		warning  bool
+		critical bool
 	}{
-		{"today", nixupdate.Status{Days: 0}, "today", false, false, true, "nixpkgs 2786a2a"},
-		{"yesterday", nixupdate.Status{Days: 1}, "1d ago", false, false, true, "nixpkgs 2786a2a"},
-		{"warning edge", nixupdate.Status{Days: 7}, "7d ago", true, false, false, "nixpkgs 2786a2a"},
-		{"critical edge", nixupdate.Status{Days: 14}, "14d ago", false, true, false, "nixpkgs 2786a2a"},
-		{"missing", nixupdate.Status{Missing: true}, "missing", false, true, false, "flake.lock"},
-		{"pending", nixupdate.Status{Days: 2, RebuildPending: true}, "2d ago", false, false, false, "nixpkgs 2786a2a"},
+		{"today", nixupdate.Status{Days: 0}, false, false},
+		{"six days", nixupdate.Status{Days: 6}, false, false},
+		{"warning edge", nixupdate.Status{Days: 7}, true, false},
+		{"critical edge", nixupdate.Status{Days: 14}, false, true},
+		{"missing", nixupdate.Status{Missing: true}, false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			detail := updateTestNixUniversal()
 			detail.Nix.Status = tc.status
-			detail.Status.Days = tc.status.Days
-			detail.Status.Missing = tc.status.Missing
-			if tc.status.Missing {
-				detail.Nix.RunningRev = ""
-			}
 			_, items := updateMenuItems(detail, updateTestNow())
 
-			days := updateRow(t, items, updateHeroDaysID)
-			if days.Label != tc.label || days.Trailing != tc.want {
-				t.Fatalf("days row = %q/%q, want %q/%q", days.Label, days.Trailing, tc.label, tc.want)
+			date := updateRow(t, items, updateLastID)
+			if date.Label != "nixpkgs" {
+				t.Fatalf("date label = %q, want nixpkgs", date.Label)
 			}
-			if days.DetailWarning != tc.warning || days.DetailCritical != tc.critical {
+			if date.DetailWarning != tc.warning || date.DetailCritical != tc.critical {
 				t.Fatalf("classes = warning:%v critical:%v, want warning:%v critical:%v",
-					days.DetailWarning, days.DetailCritical, tc.warning, tc.critical)
-			}
-			release := updateRow(t, items, updateHeroReleaseID)
-			if release.BoxAccent != tc.wantAccent {
-				t.Fatalf("accent = %v, want %v", release.BoxAccent, tc.wantAccent)
+					date.DetailWarning, date.DetailCritical, tc.warning, tc.critical)
 			}
 		})
 	}
 }
 
-func TestUpdateMenuNixGenerationAndPending(t *testing.T) {
+func TestUpdateMenuNixPendingAndGenerations(t *testing.T) {
 	detail := updateTestNixUniversal()
 	detail.Nix.Status = nixupdate.Status{Days: 19, RebuildPending: true}
 	detail.Nix.LockedRev = "abcdef1"
 	_, items := updateMenuItems(detail, updateTestNow())
 
-	generations := updateRow(t, items, updateGenerationID)
-	if generations.Label != "generations" || generations.Trailing != "5 kept · Dec 5" {
-		t.Fatalf("generation row = %+v", generations)
-	}
-	if generations.Height != 24 || !generations.Static {
-		t.Fatalf("generation row geometry = %+v", generations)
-	}
-
 	pending := updateRow(t, items, updateHeroPendingID)
-	if pending.Label != "rebuild pending" || pending.Trailing != "locked abcdef1" {
+	if pending.Label != "rebuild pending" || pending.Trailing != "●" {
 		t.Fatalf("pending row = %+v", pending)
 	}
-	if pending.Height != 20 || !pending.Static || !pending.Box || !pending.BoxEnd || !pending.DetailWarning {
+	if pending.Height != 20 || !pending.Static || !pending.Pinned || !pending.DetailWarning {
 		t.Fatalf("pending row geometry = %+v", pending)
 	}
 	if pending.DetailCritical {
 		t.Fatal("pending row is critical, want warning only")
 	}
 
-	bare := updateTestNixUniversal()
-	bare.Nix.GenerationCount = 0
-	_, bareItems := updateMenuItems(bare, updateTestNow())
-	for _, item := range bareItems {
-		if item.ID == updateGenerationID {
-			t.Fatal("generation row drawn without a generation count")
+	heading := updateRow(t, items, updateGenerationID)
+	if heading.Label != "generations" || heading.Trailing != "3" {
+		t.Fatalf("generation heading = %+v", heading)
+	}
+	if heading.Height != 20 || !heading.Static || !heading.Pinned || !heading.Heading {
+		t.Fatalf("generation heading geometry = %+v", heading)
+	}
+
+	separator := false
+	for _, item := range items {
+		if item.Separator && item.Height == 9 && item.Pinned {
+			separator = true
+		}
+	}
+	if !separator {
+		t.Fatal("the pinned header is not followed by the 9 px hairline")
+	}
+
+	first := updateRow(t, items, updateGenerationRowIDPrefix+"3")
+	if first.Label != "#3  current" || first.Trailing != "Dec 5" {
+		t.Fatalf("current generation row = %+v", first)
+	}
+	if first.Height != 22 || !first.Static || first.Pinned || first.Disabled {
+		t.Fatalf("current generation geometry = %+v", first)
+	}
+	if first.LeadingDot != theme.ActiveGreen || !first.LeadingDotSlot {
+		t.Fatalf("current generation dot = %+v", first.LeadingDot)
+	}
+	older := updateRow(t, items, updateGenerationRowIDPrefix+"2")
+	if older.Label != "#2" || older.Trailing != "Dec 1" || !older.Disabled ||
+		older.LeadingDot.A != 0 || !older.LeadingDotSlot {
+		t.Fatalf("older generation row = %+v", older)
+	}
+	crossYear := updateRow(t, items, updateGenerationRowIDPrefix+"1")
+	if crossYear.Label != "#1" || crossYear.Trailing != "Nov 20, 2025" {
+		t.Fatalf("cross-year generation row = %+v", crossYear)
+	}
+
+	order := []string{
+		updateGenerationRowIDPrefix + "3",
+		updateGenerationRowIDPrefix + "2",
+		updateGenerationRowIDPrefix + "1",
+	}
+	previous := -1
+	for _, id := range order {
+		index := updateItemIndex(t, items, id)
+		if index <= previous {
+			t.Fatalf("generation rows are not newest-first: %+v", items)
+		}
+		previous = index
+	}
+}
+
+func TestUpdateMenuNixPendingIsConditional(t *testing.T) {
+	detail := updateTestNixUniversal()
+	_, items := updateMenuItems(detail, updateTestNow())
+	for _, item := range items {
+		if item.ID == updateHeroPendingID {
+			t.Fatalf("pending row drawn without a pending rebuild: %+v", item)
+		}
+	}
+}
+
+func TestUpdateMenuNixGenerationListIsOptional(t *testing.T) {
+	detail := updateTestNixUniversal()
+	detail.Nix.Generations = nil
+	detail.Nix.GenerationCount = 0
+	_, items := updateMenuItems(detail, updateTestNow())
+	for _, item := range items {
+		if item.ID == updateGenerationID || strings.HasPrefix(item.ID, updateGenerationRowIDPrefix) {
+			t.Fatalf("generation rows drawn without generations: %+v", item)
 		}
 	}
 }
@@ -214,13 +266,13 @@ func TestUpdateMenuNixMissingHasNoGeneration(t *testing.T) {
 	if header != (menu.Header{}) {
 		t.Fatalf("header = %+v, want the battery-style empty header", header)
 	}
-	release := updateRow(t, items, updateHeroReleaseID)
-	if release.Label != "NixOS" || release.Trailing != "" || release.BoxAccent {
-		t.Fatalf("missing release row = %+v", release)
+	identity := updateRow(t, items, updateDistroID)
+	if identity.Label != "NixOS" || identity.Trailing != "" {
+		t.Fatalf("missing identity row = %+v", identity)
 	}
-	days := updateRow(t, items, updateHeroDaysID)
-	if days.Label != "flake.lock" || days.Trailing != "missing" || !days.DetailCritical {
-		t.Fatalf("missing days row = %+v", days)
+	date := updateRow(t, items, updateLastID)
+	if date.Label != "nixpkgs" || date.Trailing != "unavailable" || !date.DetailCritical {
+		t.Fatalf("missing date row = %+v", date)
 	}
 	for _, item := range items {
 		if item.ID == updateGenerationID {
@@ -234,7 +286,7 @@ func TestUpdateMenuNixMissingHasNoGeneration(t *testing.T) {
 		}
 	}
 	if content != 2 {
-		t.Fatalf("content rows = %d, want only the two hero rows", content)
+		t.Fatalf("content rows = %d, want only the two header rows", content)
 	}
 }
 
@@ -255,10 +307,11 @@ func TestUpdateMenuCompactKnownDate(t *testing.T) {
 	}
 
 	identity := updateRow(t, items, updateDistroID)
-	if identity.Label != "Arch Linux" || identity.Trailing != "3d ago" {
+	if identity.Label != "Arch Linux" || identity.Trailing != "" {
 		t.Fatalf("identity row = %+v", identity)
 	}
-	if identity.Height != 28 || !identity.Static || !identity.TightIcon || identity.Icon != '\uf303' {
+	if identity.Height != 24 || !identity.Static || identity.Pinned || !identity.TightIcon ||
+		identity.Icon != '\uf303' {
 		t.Fatalf("identity geometry = %+v", identity)
 	}
 	if identity.DetailWarning || identity.DetailCritical {
@@ -269,8 +322,11 @@ func TestUpdateMenuCompactKnownDate(t *testing.T) {
 	if lastRow.Label != "last updated" || lastRow.Trailing != "Dec 4, 2026" {
 		t.Fatalf("last row = %+v", lastRow)
 	}
-	if lastRow.Height != 22 || !lastRow.Static {
+	if lastRow.Height != 20 || !lastRow.Static {
 		t.Fatalf("last row geometry = %+v", lastRow)
+	}
+	if lastRow.DetailWarning || lastRow.DetailCritical {
+		t.Fatalf("three-day date row carries %+v", lastRow)
 	}
 }
 
@@ -287,14 +343,14 @@ func TestUpdateMenuCompactTones(t *testing.T) {
 	for _, tc := range cases {
 		detail := lastupdate.Detail{Status: lastupdate.Status{
 			Days:       tc.days,
-			LastUpdate: time.Now().Add(-time.Duration(tc.days) * 24 * time.Hour),
+			LastUpdate: updateTestNow().Add(-time.Duration(tc.days) * 24 * time.Hour),
 			Distro:     lastupdate.Distro{ID: "ubuntu", Family: lastupdate.FamilyApt, DisplayName: "Ubuntu"},
 		}}
 		_, items := updateMenuItems(detail, updateTestNow())
-		identity := updateRow(t, items, updateDistroID)
-		if identity.DetailWarning != tc.warning || identity.DetailCritical != tc.critical {
+		date := updateRow(t, items, updateLastID)
+		if date.DetailWarning != tc.warning || date.DetailCritical != tc.critical {
 			t.Fatalf("%d days tones = warning:%v critical:%v, want %v/%v",
-				tc.days, identity.DetailWarning, identity.DetailCritical, tc.warning, tc.critical)
+				tc.days, date.DetailWarning, date.DetailCritical, tc.warning, tc.critical)
 		}
 	}
 }
@@ -306,17 +362,38 @@ func TestUpdateMenuCompactUnavailable(t *testing.T) {
 	}}
 	_, items := updateMenuItems(detail, updateTestNow())
 	identity := updateRow(t, items, updateDistroID)
-	if identity.Label != "Void Linux" || identity.Trailing != "--" {
+	if identity.Label != "Void Linux" || identity.Trailing != "" {
 		t.Fatalf("unavailable identity = %+v", identity)
 	}
 	if identity.Icon != '\uf32e' {
 		t.Fatalf("void icon = %U, want the verified void glyph", identity.Icon)
 	}
-	if identity.DetailWarning || identity.DetailCritical {
-		t.Fatalf("unavailable age should stay quiet: %+v", identity)
+	date := updateRow(t, items, updateLastID)
+	if date.Label != "last update unavailable" || date.Trailing != "" {
+		t.Fatalf("unavailable date row = %+v", date)
 	}
-	lastRow := updateRow(t, items, updateLastID)
-	if lastRow.Label != "last update unavailable" || lastRow.Trailing != "" {
-		t.Fatalf("unavailable last row = %+v", lastRow)
+	if date.DetailWarning || date.DetailCritical {
+		t.Fatalf("unavailable date should stay quiet: %+v", date)
+	}
+}
+
+// TestUpdateMenuNeverRepeatsRelativeAge keeps the card free of the "4d ago"
+// suffix the bar module already shows.
+func TestUpdateMenuNeverRepeatsRelativeAge(t *testing.T) {
+	universal := updateTestNixUniversal()
+	for _, detail := range []lastupdate.Detail{universal, {Status: lastupdate.Status{
+		Days:       9,
+		LastUpdate: updateTestNow().Add(-9 * 24 * time.Hour),
+		Distro:     lastupdate.Distro{ID: "fedora", Family: lastupdate.FamilyFedora, DisplayName: "Fedora"},
+	}}} {
+		_, items := updateMenuItems(detail, updateTestNow())
+		for _, item := range items {
+			for _, text := range []string{item.Label, item.Trailing, item.Detail} {
+				lower := strings.ToLower(text)
+				if strings.Contains(lower, "ago") || strings.Contains(lower, "today") || lower == "--" {
+					t.Fatalf("row %q repeats the relative age: %+v", item.ID, item)
+				}
+			}
+		}
 	}
 }
