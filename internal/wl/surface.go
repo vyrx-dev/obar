@@ -635,6 +635,66 @@ func (b *LayerSurface) Reanchor(anchor uint32) {
 	b.paintLocked()
 }
 
+// SetGeometry applies a new anchor, requested size, margin and exclusive zone in
+// a single commit. The bar uses it when it moves between a horizontal and a
+// vertical edge, where the anchor and the surface size change together.
+//
+// A changed size cannot paint the old buffer: the compositor answers the size
+// request with a configure, and resizeLocked allocates buffers matching the new
+// surface. A same-size move (top to bottom, left to right) keeps painting
+// immediately, so an edge drag never leaves the bar blank between edges. A
+// hidden surface keeps its committed exclusive zone at -1 and reserves nothing;
+// Show re-sends the stored zone when it maps the surface again.
+func (b *LayerSurface) SetGeometry(anchor uint32, width, height int32, marginTop, marginRight, marginBottom, marginLeft, exclusiveZone int32) {
+	b.client.WlLock()
+	defer b.client.WlUnlock()
+	if b.layerSurf == nil || b.wlSurface == nil {
+		return
+	}
+	previousW, previousH := b.logicalW, b.logicalH
+	b.anchor = anchor
+	b.requestedWidth, b.requestedHeight = width, height
+	b.marginTop, b.marginRight, b.marginBottom, b.marginLeft = marginTop, marginRight, marginBottom, marginLeft
+	b.exclusiveZone = exclusiveZone
+
+	_ = b.layerSurf.SetAnchor(anchor)
+	_ = b.layerSurf.SetSize(uint32(width), uint32(height))
+	_ = b.layerSurf.SetMargin(marginTop, marginRight, marginBottom, marginLeft)
+	b.setExclusiveZoneLocked(committedExclusiveZoneFor(exclusiveZone, !b.hidden))
+
+	// A zero request stretches to the output, so only a fixed request can be
+	// compared with the configured size. The configured size is what the old
+	// buffers still match.
+	sizeKnown := previousW > 0 && previousH > 0 &&
+		(width == 0 || width == previousW) &&
+		(height == 0 || height == previousH)
+
+	b.paused = false
+	if b.hidden {
+		// A hidden surface cannot learn the new size now. Forget the stale
+		// configure so Show re-sends the state and waits for a fresh one
+		// instead of painting an old-orientation buffer when it maps again.
+		if !sizeKnown {
+			b.configured = false
+			b.needsConfigure = true
+		}
+		_ = b.wlSurface.Commit()
+		return
+	}
+	if !b.configured || b.Draw == nil {
+		_ = b.wlSurface.Commit()
+		return
+	}
+	b.dirty = true
+	if sizeKnown {
+		// paint commits the buffer together with the pending layer state, so
+		// the move still costs one commit.
+		b.paintLocked()
+		return
+	}
+	_ = b.wlSurface.Commit()
+}
+
 // SetKeyboardInteractivity changes the layer-surface keyboard mode and commits
 // that state. The bar uses exclusive focus only while a drag is active, so
 // Escape can cancel, then returns to none.

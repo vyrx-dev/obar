@@ -276,12 +276,14 @@ type previewSurface interface {
 	Destroy()
 }
 
-// workspaceRowState is one frame's workspace cell row: its physical left edge,
-// the cells in draw order and the scale they were drawn at.
+// workspaceRowState is one frame's workspace cell run: its physical primary
+// start (left on a horizontal bar, top on a vertical one), the cells in draw
+// order, the scale they were drawn at and whether they run down the column.
 type workspaceRowState struct {
-	left       int32
+	start      int32
 	workspaces []niri.Workspace
 	scale      int32
+	vertical   bool
 }
 
 func packBox(left, right int32) int64 {
@@ -305,6 +307,40 @@ func verticalAnchor(position theme.BarPosition) uint32 {
 	return wl.AnchorBottom
 }
 
+// normalizePlacement keeps an explicit horizontal thickness override but drops
+// the production wiring's 28 px horizontal default when the edge is vertical.
+// The bar's own startup and drag paths always pass theme.BarHeight, so without
+// this a left or right bar would request a 28 px column instead of the 36 px
+// vertical width. A future caller that genuinely wants a different vertical
+// width passes a value other than the horizontal default.
+func normalizePlacement(placement theme.BarPlacement) theme.BarPlacement {
+	if placement.Position.Vertical() && placement.Height == theme.BarHeight {
+		placement.Height = 0
+	}
+	return placement
+}
+
+// barGeometry maps an edge to the layer-shell anchor and requested size. A
+// horizontal bar stretches across the output with its thickness as the fixed
+// height; a vertical bar stretches down the side with its thickness as the
+// fixed width. The exclusive zone always reserves exactly the thickness, so
+// switching orientation swaps which axis the compositor reserves.
+func barGeometry(placement theme.BarPlacement) (anchor uint32, width, height int32) {
+	placement = normalizePlacement(placement)
+	thickness := placement.Thickness()
+	if placement.Position.Vertical() {
+		anchor = wl.AnchorTop | wl.AnchorBottom
+		if placement.Position == theme.BarRight {
+			anchor |= wl.AnchorRight
+		} else {
+			anchor |= wl.AnchorLeft
+		}
+		return anchor, thickness, 0
+	}
+	anchor = verticalAnchor(placement.Position) | wl.AnchorLeft | wl.AnchorRight
+	return anchor, 0, thickness
+}
+
 // barBlurRegion is the bar's blur region: the whole strip only while the base
 // surface is translucent, so any compositor with ext_background_effect_v1 frosts
 // the see-through bar. Opaque returns nil, which the surface turns into an
@@ -320,22 +356,24 @@ func barBlurRegion(width, height, scale int32) []wl.InputRect {
 // means the compositor did not advertise wl_output v4; the bar then shows every
 // workspace rather than silently showing none.
 func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement theme.BarPlacement, faces *render.FaceSet, clients Clients, onFirstFrame func()) (*Bar, error) {
+	placement = normalizePlacement(placement)
 	scale := info.Scale
 	if scale < 1 {
 		scale = 1
 	}
 	marginTop, marginRight, marginBottom, marginLeft := placement.SurfaceMargins()
+	anchor, surfaceWidth, surfaceHeight := barGeometry(placement)
 	surface, err := wl.NewLayerSurface(client, wl.SurfaceOptions{
 		Output:        output,
 		Namespace:     "obar",
-		Anchor:        verticalAnchor(placement.Position) | wl.AnchorLeft | wl.AnchorRight,
-		Width:         0,
-		Height:        placement.Height,
+		Anchor:        anchor,
+		Width:         surfaceWidth,
+		Height:        surfaceHeight,
 		MarginTop:     marginTop,
 		MarginRight:   marginRight,
 		MarginBottom:  marginBottom,
 		MarginLeft:    marginLeft,
-		ExclusiveZone: placement.Height,
+		ExclusiveZone: placement.Thickness(),
 		Layer:         wl.LayerTop,
 		Keyboard:      wl.KeyboardNone,
 		Scale:         scale,
@@ -451,13 +489,14 @@ func (b *Bar) Destroy() {
 // labels, the media label, every drawn module box in any section and the tray
 // group do not start a drag. Modules moved to the left or centre stay inside
 // their section's boxes, so the 14 px gaps between them are part of the module
-// group, not empty background; a gap between sections still drags.
+// group, not empty background; a gap between sections still drags. A vertical
+// bar stores each lane cell's exact span, so its 8 px gaps remain draggable.
 func (b *Bar) DragAllowed(x, y int32) bool {
-	if containsBox(b.moduleBox.Load(), x, y, b.scale) {
+	if b.containsBox(b.moduleBox.Load(), x, y, b.scale) {
 		return false
 	}
 	for id := ModuleID(0); id < NumModules; id++ {
-		if containsBox(b.box(id).Load(), x, y, b.scale) {
+		if b.containsBox(b.box(id).Load(), x, y, b.scale) {
 			return false
 		}
 	}
@@ -481,21 +520,44 @@ func (b *Bar) EndDrag() {
 
 // SetPlacement moves this bar to placement's edge with one anchor commit and
 // resumes painting immediately. The margin moves with it, so the bar keeps its
-// distance from the edge it lands on.
+// distance from the edge it lands on. Switching between a horizontal and a
+// vertical edge also changes the requested surface size and the exclusive zone:
+// a top/bottom bar stretches 28 px tall, a left/right bar 36 px wide. The
+// previous frame's hit boxes are cleared because their primary axis no longer
+// matches the new surface.
 func (b *Bar) SetPlacement(placement theme.BarPlacement) {
+	placement = normalizePlacement(placement)
 	b.placement = placement
+	b.clearHitBoxes()
 	marginTop, marginRight, marginBottom, marginLeft := placement.SurfaceMargins()
-	_ = b.surface.SetMargin(marginTop, marginRight, marginBottom, marginLeft)
-	b.surface.SetKeyboardInteractivity(wl.KeyboardNone)
-	b.surface.Reanchor(verticalAnchor(placement.Position) | wl.AnchorLeft | wl.AnchorRight)
+	anchor, width, height := barGeometry(placement)
+	if b.surface != nil {
+		b.surface.SetGeometry(anchor, width, height,
+			marginTop, marginRight, marginBottom, marginLeft, placement.Thickness())
+		b.surface.SetKeyboardInteractivity(wl.KeyboardNone)
+	}
 }
 
-// ShowDragPreview draws one 28 px strip at edge on this output. The strip has
-// an empty input region so it never takes the implicit pointer grab. Nothing is
-// drawn while edge is the bar's current edge: the bar itself is already there,
-// and the preview only exists to show where it would land. Previews share the
-// bar's layer, so the compositor places them in the same exclusive-zone stack
-// as the bar and a ghost lands exactly where the re-anchored bar will.
+// clearHitBoxes drops every stored primary-axis bound, so a placement change
+// cannot leave a click matching a box from the old orientation.
+func (b *Bar) clearHitBoxes() {
+	for id := ModuleID(0); id < NumModules; id++ {
+		b.box(id).Store(0)
+	}
+	b.moduleBox.Store(0)
+	b.trayGroupBox.Store(0)
+	b.trayHits.Store(nil)
+	b.workspaceRow.Store(nil)
+}
+
+// ShowDragPreview draws one strip at edge on this output. The strip is the
+// bar's own thickness — a 28 px row at the top or bottom, a 36 px column at the
+// left or right — and has an empty input region so it never takes the implicit
+// pointer grab. Nothing is drawn while edge is the bar's current edge: the bar
+// itself is already there, and the preview only exists to show where it would
+// land. Previews share the bar's layer, so the compositor places them in the
+// same exclusive-zone stack as the bar and a ghost lands exactly where the
+// re-anchored bar will.
 func (b *Bar) ShowDragPreview(edge theme.BarPosition) {
 	if edge == b.placement.Position {
 		b.HideDragPreview()
@@ -533,12 +595,13 @@ func (b *Bar) ensureDragPreview(edge theme.BarPosition) previewSurface {
 	// would land.
 	edgePlacement := theme.BarPlacement{Position: edge, Height: b.placement.Height, Margin: b.placement.Margin}
 	marginTop, marginRight, marginBottom, marginLeft := edgePlacement.SurfaceMargins()
+	anchor, previewWidth, previewHeight := barGeometry(edgePlacement)
 	preview, err := wl.NewLayerSurface(b.client, wl.SurfaceOptions{
 		Output:        b.output,
 		Namespace:     "obar-drag-preview",
-		Anchor:        verticalAnchor(edge) | wl.AnchorLeft | wl.AnchorRight,
-		Width:         0,
-		Height:        b.placement.Height,
+		Anchor:        anchor,
+		Width:         previewWidth,
+		Height:        previewHeight,
 		MarginTop:     marginTop,
 		MarginRight:   marginRight,
 		MarginBottom:  marginBottom,
@@ -559,11 +622,19 @@ func (b *Bar) ensureDragPreview(edge theme.BarPosition) previewSurface {
 	preview.Draw = func(pixels []byte, width, height, stride int32, scale int32) {
 		canvas := &render.Canvas{Pix: pixels, W: width, H: height, Stride: stride}
 		canvas.Fill(theme.BarBackground)
-		lineY := int32(0)
-		if edge == theme.BarTop {
-			lineY = height - scale
+		// The marker sits on the strip's inner edge: the bottom of a top bar,
+		// the top of a bottom bar, the right of a left bar and the left of a
+		// right bar.
+		switch edge {
+		case theme.BarTop:
+			canvas.FillRect(0, height-scale, width, scale, theme.WorkspaceActiveBackground)
+		case theme.BarBottom:
+			canvas.FillRect(0, 0, width, scale, theme.WorkspaceActiveBackground)
+		case theme.BarLeft:
+			canvas.FillRect(width-scale, 0, scale, height, theme.WorkspaceActiveBackground)
+		case theme.BarRight:
+			canvas.FillRect(0, 0, scale, height, theme.WorkspaceActiveBackground)
 		}
-		canvas.FillRect(0, lineY, width, scale, theme.WorkspaceActiveBackground)
 	}
 	if err := preview.Realize(); err != nil {
 		preview.Destroy()
@@ -576,27 +647,49 @@ func (b *Bar) ensureDragPreview(edge theme.BarPosition) previewSurface {
 	return preview
 }
 
-// edgeAt maps a surface-local pointer Y to the nearest screen edge. The bar
-// keeps its anchor during a drag, so the surface origin is fixed; it sits
-// Margin pixels in from its edge.
-func (b *Bar) edgeAt(surfaceY int32) theme.BarPosition {
+// edgeAt maps a surface-local pointer position to the nearest screen edge on
+// the bar's own axis. A horizontal bar only moves between top and bottom, a
+// vertical bar only between left and right: a drag never crosses orientation.
+// The bar keeps its anchor during a drag, so the surface origin is fixed; it
+// sits Margin pixels in from its edge.
+func (b *Bar) edgeAt(x, y int32) theme.BarPosition {
 	info := b.output.Snapshot()
+	if b.placement.Position.Vertical() {
+		width := info.Width / b.scale
+		if width <= 0 {
+			return b.placement.Position
+		}
+		return sideEdgeFor(x, b.placement, width)
+	}
 	height := info.Height / b.scale
 	if height <= 0 {
 		return b.placement.Position
 	}
-	return edgeFor(surfaceY, b.placement, height)
+	return edgeFor(y, b.placement, height)
 }
 
 func edgeFor(surfaceY int32, placement theme.BarPlacement, outputHeight int32) theme.BarPosition {
 	origin := placement.Margin
 	if placement.Position == theme.BarBottom {
-		origin = outputHeight - placement.Height - placement.Margin
+		origin = outputHeight - placement.Thickness() - placement.Margin
 	}
 	if origin+surfaceY < outputHeight/2 {
 		return theme.BarTop
 	}
 	return theme.BarBottom
+}
+
+// sideEdgeFor is edgeFor on the horizontal axis: a vertical bar snaps between
+// the left and right screen edges by the pointer's surface X.
+func sideEdgeFor(surfaceX int32, placement theme.BarPlacement, outputWidth int32) theme.BarPosition {
+	origin := placement.Margin
+	if placement.Position == theme.BarRight {
+		origin = outputWidth - placement.Thickness() - placement.Margin
+	}
+	if origin+surfaceX < outputWidth/2 {
+		return theme.BarLeft
+	}
+	return theme.BarRight
 }
 
 // LayerSurface exposes the surface for pointer registration.
@@ -620,51 +713,51 @@ func (b *Bar) Faces() *render.FaceSet { return b.faces }
 // VolumeContains reports whether a logical surface coordinate is inside the
 // volume module box.
 func (b *Bar) VolumeContains(x, y int32) bool {
-	return containsBox(b.box(ModuleVolume).Load(), x, y, b.scale)
+	return b.containsBox(b.box(ModuleVolume).Load(), x, y, b.scale)
 }
 
 func (b *Bar) BatteryContains(x, y int32) bool {
-	return containsBox(b.box(ModuleBattery).Load(), x, y, b.scale)
+	return b.containsBox(b.box(ModuleBattery).Load(), x, y, b.scale)
 }
 
 func (b *Bar) RecordingContains(x, y int32) bool {
-	return containsBox(b.box(ModuleRecording).Load(), x, y, b.scale)
+	return b.containsBox(b.box(ModuleRecording).Load(), x, y, b.scale)
 }
 
 // CPUContains reports whether a logical surface coordinate is inside the CPU
 // module box.
 func (b *Bar) CPUContains(x, y int32) bool {
-	return containsBox(b.box(ModuleCPU).Load(), x, y, b.scale)
+	return b.containsBox(b.box(ModuleCPU).Load(), x, y, b.scale)
 }
 
 // MemoryContains reports whether a logical surface coordinate is inside the
 // memory module box.
 func (b *Bar) MemoryContains(x, y int32) bool {
-	return containsBox(b.box(ModuleMemory).Load(), x, y, b.scale)
+	return b.containsBox(b.box(ModuleMemory).Load(), x, y, b.scale)
 }
 
 // DiskContains reports whether a logical surface coordinate is inside the disk
 // module box.
 func (b *Bar) DiskContains(x, y int32) bool {
-	return containsBox(b.box(ModuleDisk).Load(), x, y, b.scale)
+	return b.containsBox(b.box(ModuleDisk).Load(), x, y, b.scale)
 }
 
 // UpdatesContains reports whether a logical surface coordinate is inside the
 // last-update module box.
 func (b *Bar) UpdatesContains(x, y int32) bool {
-	return containsBox(b.box(ModuleUpdates).Load(), x, y, b.scale)
+	return b.containsBox(b.box(ModuleUpdates).Load(), x, y, b.scale)
 }
 
 // AIContains reports whether a logical surface coordinate is inside the AI
 // usage module box.
 func (b *Bar) AIContains(x, y int32) bool {
-	return containsBox(b.box(ModuleAI).Load(), x, y, b.scale)
+	return b.containsBox(b.box(ModuleAI).Load(), x, y, b.scale)
 }
 
 // GitHubContains reports whether a logical surface coordinate is inside the
 // GitHub module box. The box is empty while the module is hidden.
 func (b *Bar) GitHubContains(x, y int32) bool {
-	return containsBox(b.box(ModuleGitHub).Load(), x, y, b.scale)
+	return b.containsBox(b.box(ModuleGitHub).Load(), x, y, b.scale)
 }
 
 // SetTrayDrawer selects the tray mode on this bar. Every output shares the
@@ -834,37 +927,52 @@ func (b *Bar) frameStep() {
 // WiFiContains reports whether a logical surface coordinate is inside the
 // Wi-Fi module box.
 func (b *Bar) WiFiContains(x, y int32) bool {
-	return containsBox(b.box(ModuleWiFi).Load(), x, y, b.scale)
+	return b.containsBox(b.box(ModuleWiFi).Load(), x, y, b.scale)
 }
 
 // BluetoothContains reports whether a logical surface coordinate is inside the
 // Bluetooth module box. The box is empty while no adapter is present.
 func (b *Bar) BluetoothContains(x, y int32) bool {
-	return containsBox(b.box(ModuleBluetooth).Load(), x, y, b.scale)
+	return b.containsBox(b.box(ModuleBluetooth).Load(), x, y, b.scale)
 }
 
 // ClockContains reports whether a logical surface coordinate is inside the
 // clock's hit box. The clock opens the calendar; middle and right clicks there
 // do nothing.
 func (b *Bar) ClockContains(x, y int32) bool {
-	return containsBox(b.box(ModuleClock).Load(), x, y, b.scale)
+	return b.containsBox(b.box(ModuleClock).Load(), x, y, b.scale)
 }
 
 // MediaContains reports whether a logical surface coordinate is inside the
 // centred media label's hit box.
 func (b *Bar) MediaContains(x, y int32) bool {
-	return containsBox(b.box(ModuleMedia).Load(), x, y, b.scale)
+	return b.containsBox(b.box(ModuleMedia).Load(), x, y, b.scale)
 }
 
 // WorkspaceAt returns the workspace whose cell covers a logical surface
 // coordinate. Only the drawn row counts: its one-pixel lead, the space after
-// the last cell and the rest of the bar are not a workspace.
+// the last cell and the rest of the bar are not a workspace. A vertical bar
+// maps the same cells down the primary Y axis and keeps the bar's 36 px width
+// as the cross-axis bound.
 func (b *Bar) WorkspaceAt(x, y int32) (niri.Workspace, bool) {
 	row := b.workspaceRow.Load()
-	if row == nil || row.scale <= 0 || y < 0 || y >= theme.BarHeight {
+	if row == nil || row.scale <= 0 {
 		return niri.Workspace{}, false
 	}
-	index := modules.WorkspaceCellAt(row.left, len(row.workspaces), x*row.scale, row.scale)
+	if row.vertical {
+		if x < 0 || x >= b.thickness() {
+			return niri.Workspace{}, false
+		}
+		index := modules.WorkspaceCellAt(row.start, len(row.workspaces), y*row.scale, row.scale)
+		if index < 0 {
+			return niri.Workspace{}, false
+		}
+		return row.workspaces[index], true
+	}
+	if y < 0 || y >= theme.BarHeight {
+		return niri.Workspace{}, false
+	}
+	index := modules.WorkspaceCellAt(row.start, len(row.workspaces), x*row.scale, row.scale)
 	if index < 0 {
 		return niri.Workspace{}, false
 	}
@@ -880,37 +988,84 @@ func (b *Bar) Workspaces() []niri.Workspace {
 	return append([]niri.Workspace(nil), row.workspaces...)
 }
 
-// storeWorkspaceRow records the row a section just drew. The bar keeps its own
-// copy because the snapshot slice is rebuilt on the next frame.
+// storeWorkspaceRow records the row a horizontal section just drew. The bar
+// keeps its own copy because the snapshot slice is rebuilt on the next frame.
 func (b *Bar) storeWorkspaceRow(left int32, workspaces []niri.Workspace, scale int32) {
+	b.storeWorkspaceRun(left, workspaces, scale, false)
+}
+
+// storeWorkspaceColumn records the column a vertical bar just drew down its
+// primary Y axis.
+func (b *Bar) storeWorkspaceColumn(top int32, workspaces []niri.Workspace, scale int32) {
+	b.storeWorkspaceRun(top, workspaces, scale, true)
+}
+
+func (b *Bar) storeWorkspaceRun(start int32, workspaces []niri.Workspace, scale int32, vertical bool) {
 	if len(workspaces) == 0 || scale <= 0 {
 		b.workspaceRow.Store(nil)
 		return
 	}
 	b.workspaceRow.Store(&workspaceRowState{
-		left:       left,
+		start:      start,
 		workspaces: append([]niri.Workspace(nil), workspaces...),
 		scale:      scale,
+		vertical:   vertical,
 	})
 }
 
 // TrayIconHitAt returns the drawn tray icon under a logical surface coordinate,
-// including its physical pixel box, so a click can anchor a card on the icon.
+// including its physical primary-axis box, so a click can anchor a card on the
+// icon. On a vertical bar the hit's Left/Right fields hold its Y bounds (see
+// DrawTrayVertical); the cross axis is checked against the bar width.
 func (b *Bar) TrayIconHitAt(x, y int32) (tray.Hit, bool) {
 	hits := b.trayHits.Load()
 	if hits == nil {
 		return tray.Hit{}, false
 	}
-	physicalX, physicalY := x*b.scale, y*b.scale
-	if physicalY < 0 || physicalY >= theme.BarHeight*b.scale {
+	primary, cross := x*b.scale, y*b.scale
+	if b.placement.Position.Vertical() {
+		primary, cross = y*b.scale, x*b.scale
+	}
+	if cross < 0 || cross >= b.thickness()*b.scale {
 		return tray.Hit{}, false
 	}
 	for _, hit := range *hits {
-		if physicalX >= hit.Left && physicalX < hit.Right {
+		if primary >= hit.Left && primary < hit.Right {
 			return hit, true
 		}
 	}
 	return tray.Hit{}, false
+}
+
+// ModuleMidpoint returns the logical primary-axis midpoint of one drawn module
+// box, or (0, false) when the module is not currently drawn. The box already
+// carries the horizontal hit padding; a vertical live module stores its exact
+// lane span. Phase 3C anchors a popup card on this logical coordinate instead
+// of assuming the horizontal X axis.
+func (b *Bar) ModuleMidpoint(id ModuleID) (int32, bool) {
+	if id >= NumModules || b.scale <= 0 {
+		return 0, false
+	}
+	start, end := unpackBox(b.box(id).Load())
+	if end <= start {
+		return 0, false
+	}
+	return int32((int64(start) + int64(end)) / (2 * int64(b.scale))), true
+}
+
+// TrayIconMidpoint returns the logical primary-axis midpoint of one drawn tray
+// icon, or (0, false) when that index is not currently drawn. Phase 3C anchors
+// a tray card on the icon by this value instead of assuming a horizontal row.
+func (b *Bar) TrayIconMidpoint(index int) (int32, bool) {
+	hits := b.trayHits.Load()
+	if hits == nil || index < 0 || index >= len(*hits) || b.scale <= 0 {
+		return 0, false
+	}
+	hit := (*hits)[index]
+	if hit.Right <= hit.Left {
+		return 0, false
+	}
+	return int32((int64(hit.Left) + int64(hit.Right)) / (2 * int64(b.scale))), true
 }
 
 // TrayItemAt returns the tray item under a logical surface coordinate.
@@ -924,7 +1079,7 @@ func (b *Bar) TrayItemAt(x, y int32) (tray.Target, bool) {
 // route a middle press to the mode toggle and to track drawer hover; item
 // actions still go through TrayItemAt.
 func (b *Bar) TrayContains(x, y int32) bool {
-	if containsBox(b.trayGroupBox.Load(), x, y, b.scale) {
+	if b.containsBox(b.trayGroupBox.Load(), x, y, b.scale) {
 		return true
 	}
 	// Before the first draw there is no group box yet; fall back to the
@@ -933,14 +1088,29 @@ func (b *Bar) TrayContains(x, y int32) bool {
 	return ok
 }
 
-func containsBox(packed int64, x, y, scale int32) bool {
-	left, right := unpackBox(packed)
-	if right <= left {
+// thickness is the bar's cross-axis size for the current edge, with the
+// production horizontal default normalized away on a side edge.
+func (b *Bar) thickness() int32 {
+	return normalizePlacement(b.placement).Thickness()
+}
+
+// containsBox reports whether a logical surface point falls inside one packed
+// primary-axis bound. A horizontal bar's primary axis is X and its cross axis
+// is the bar height; a vertical bar's primary axis is Y and its cross axis is
+// the bar width. The packed [start, end) pair always describes the primary
+// axis, so one store serves every module in both orientations.
+func (b *Bar) containsBox(packed int64, x, y, scale int32) bool {
+	start, end := unpackBox(packed)
+	if end <= start {
 		return false
 	}
-	x, y = x*scale, y*scale
-	return x >= left && x < right &&
-		y >= 0 && y < theme.BarHeight*scale
+	primary, cross := x, y
+	if b.placement.Position.Vertical() {
+		primary, cross = y, x
+	}
+	primary, cross = primary*scale, cross*scale
+	return primary >= start && primary < end &&
+		cross >= 0 && cross < b.thickness()*scale
 }
 
 // drawTray paints the normal icon row or the drawer chevron plus its
@@ -965,6 +1135,30 @@ func (b *Bar) drawTray(canvas *render.Canvas, scale, rightLimit int32, entries [
 	return left, true
 }
 
+// drawTrayVertical paints the vertical tray column: normal mode stacks the 12
+// px icons down from top, drawer mode keeps a chevron at the bottom and reveals
+// the icons above it. Icon hits store their Y bounds in Hit.Left/Hit.Right, so
+// the bar's axis-aware hit testing reads the same packed store as a horizontal
+// row.
+func (b *Bar) drawTrayVertical(d *moduleDraw, top int32) (int32, bool) {
+	if !d.state.trayPresent {
+		b.trayHits.Store(&[]tray.Hit{})
+		b.trayGroupBox.Store(0)
+		return 0, false
+	}
+	height := modules.TrayHeight(b.faces, d.state.trayEntries, d.scale, d.state.trayDrawer, d.state.trayExpanded)
+	if height <= 0 {
+		b.trayHits.Store(&[]tray.Hit{})
+		b.trayGroupBox.Store(0)
+		return 0, false
+	}
+	groupTop, hits := modules.DrawTrayVertical(d.canvas, b.faces, d.state.trayEntries, d.scale, top, height,
+		d.state.trayDrawer, d.state.trayExpanded)
+	b.trayHits.Store(&hits)
+	b.trayGroupBox.Store(packBox(groupTop, groupTop+height))
+	return height, true
+}
+
 // moduleSnapshot is every module's state for one frame, sampled before both
 // section drawing and measurement so the two passes see the same data.
 type moduleSnapshot struct {
@@ -987,6 +1181,7 @@ type moduleSnapshot struct {
 	networkState   network.State
 	bluetoothState bluetooth.Snapshot
 	bluetoothLabel string
+	bluetoothCount int
 	aiPercent      int
 	aiLongPercent  int
 	aiOK           bool
@@ -1069,6 +1264,11 @@ func (b *Bar) snapshot(scale int32, enabled [NumModules]bool) moduleSnapshot {
 	}
 	if enabled[ModuleBluetooth] && bluetoothClient != nil {
 		state.bluetoothState = bluetoothClient.Snapshot()
+		for _, device := range state.bluetoothState.Devices {
+			if device.Connected {
+				state.bluetoothCount++
+			}
+		}
 	}
 	if enabled[ModuleBluetooth] && b.bluetoothText != nil {
 		state.bluetoothLabel = b.bluetoothText(state.bluetoothState)
@@ -1455,17 +1655,208 @@ func (b *Bar) drawCenterSection(d *moduleDraw, section []ModuleID, leftBound, ri
 	}
 }
 
+// verticalCell is one measured module in a vertical lane.
+type verticalCell struct {
+	id     ModuleID
+	height int32
+}
+
+// fitVerticalCells keeps the leading modules that fit inside limit, leaving a
+// gap between adjacent visible cells. A module that would overflow is dropped
+// whole, and every later module is dropped with it so the configured order
+// stays intact instead of jumping around the overflow.
+func fitVerticalCells(ids []ModuleID, limit, gap int32, measure func(ModuleID) int32) []verticalCell {
+	if limit <= 0 {
+		return nil
+	}
+	cells := make([]verticalCell, 0, len(ids))
+	total := int32(0)
+	for _, id := range ids {
+		height := measure(id)
+		if height <= 0 {
+			continue
+		}
+		cost := height
+		if len(cells) > 0 {
+			cost += gap
+		}
+		if total+cost > limit {
+			break
+		}
+		cells = append(cells, verticalCell{id: id, height: height})
+		total += cost
+	}
+	return cells
+}
+
+func verticalCellsHeight(cells []verticalCell, gap int32) int32 {
+	if len(cells) == 0 {
+		return 0
+	}
+	total := int32(0)
+	for _, cell := range cells {
+		total += cell.height
+	}
+	return total + gap*int32(len(cells)-1)
+}
+
+// verticalCellHeight measures one module's drawn cell on the primary Y axis.
+// Modules that are hidden (no player, no recording, no adapter, no tray item)
+// report zero, so the lane closes the gap exactly as the horizontal chain does.
+func (d *moduleDraw) verticalCellHeight(id ModuleID) int32 {
+	switch id {
+	case ModuleWorkspaces:
+		if len(d.state.workspaces) == 0 {
+			return 0
+		}
+		return modules.VerticalWorkspacesHeight(len(d.state.workspaces), d.scale)
+	case ModuleTray:
+		if !d.state.trayPresent {
+			return 0
+		}
+		return modules.TrayHeight(d.bar.faces, d.state.trayEntries, d.scale, d.state.trayDrawer, d.state.trayExpanded)
+	case ModuleClock:
+		return modules.VerticalClockHeight(d.scale, d.state.timerText, d.state.timerReference)
+	}
+	// Text and icons are clipped away on the zero-width measure canvas, but the
+	// module still returns the exact cell height it would draw.
+	return d.drawVerticalCell(&d.measureCanvas, id, 0)
+}
+
+// drawVerticalCell paints one module cell whose top edge is y and returns its
+// height. A hidden module returns zero and draws nothing.
+func (d *moduleDraw) drawVerticalCell(canvas *render.Canvas, id ModuleID, y int32) int32 {
+	state := d.state
+	faces := d.bar.faces
+	scale := d.scale
+	mode := d.bar.textMode(id.String())
+	switch id {
+	case ModuleWorkspaces:
+		return modules.DrawVerticalWorkspaces(canvas, faces, state.workspaces, scale, y,
+			d.workspaceStyle, d.workspaceCells)
+	case ModuleMedia:
+		return modules.DrawVerticalMedia(canvas, faces, scale, y, state.mediaVisible, state.mediaPaused)
+	case ModuleRecording:
+		return modules.DrawVerticalRecording(canvas, faces, scale, y, state.system.Recording, mode)
+	case ModuleUpdates:
+		return modules.DrawVerticalUpdates(canvas, faces, scale, y, state.updateStatus, mode)
+	case ModuleCPU:
+		return modules.DrawVerticalCPU(canvas, faces, scale, y, state.system.CPUPercent, state.system.CPUOK, mode)
+	case ModuleMemory:
+		return modules.DrawVerticalMemory(canvas, faces, scale, y, state.system.MemoryGiB, state.system.MemoryOK, mode)
+	case ModuleDisk:
+		return modules.DrawVerticalDisk(canvas, faces, scale, y, state.system.DiskPercent, state.system.DiskOK, mode)
+	case ModuleAI:
+		return modules.DrawVerticalAIUsage(canvas, faces, scale, y, state.aiPercent, state.aiLongPercent, state.aiOK, mode)
+	case ModuleGitHub:
+		return modules.DrawVerticalGitHub(canvas, faces, scale, y, state.githubCount, state.githubOK, state.githubVisible, mode)
+	case ModuleBluetooth:
+		return modules.DrawVerticalBluetooth(canvas, faces, scale, y,
+			state.bluetoothState.Present, state.bluetoothState.Powered, state.bluetoothCount, mode)
+	case ModuleWiFi:
+		return modules.DrawVerticalWiFi(canvas, faces, scale, y, state.networkState.Signal,
+			state.networkState.HasSignal, state.networkState.Disconnected(), state.networkState.Kind != network.KindEthernet,
+			state.networkState.Connectivity, mode)
+	case ModuleVolume:
+		return modules.DrawVerticalVolume(canvas, faces, scale, y, state.volumePercentage, state.volumeMuted, state.volumeOK, mode)
+	case ModuleBattery:
+		return modules.DrawVerticalBattery(canvas, faces, scale, y, state.batteryPercentage, state.batteryState, state.batteryOK, mode)
+	case ModuleClock:
+		return modules.DrawVerticalClock(canvas, faces, scale, y, state.timerText, state.timerReference, state.timerPaused)
+	}
+	return 0
+}
+
+// drawVertical lays out the same layout.json sections as lanes down the
+// column: Left is the top lane, Center is the middle lane and Right is the
+// bottom lane packed against the bottom edge in configured order. The bottom
+// lane is reserved first, the top lane fits in what remains and the middle lane
+// is clamped and centred in the leftover space, so no two cells overlap.
+func (b *Bar) drawVertical(d *moduleDraw, layout Layout) {
+	scale := d.scale
+	height := d.canvas.H
+	gap := theme.VerticalModuleGap * scale
+	top := theme.VerticalEndInset * scale
+	bottom := height - theme.VerticalEndInset*scale
+	if bottom < top {
+		bottom = top
+	}
+
+	bottomCells := fitVerticalCells(layout.Right, bottom-top, gap, d.verticalCellHeight)
+	bottomHeight := verticalCellsHeight(bottomCells, gap)
+	bottomStart := bottom - bottomHeight
+	topLimit := bottomStart - top
+	if bottomHeight > 0 {
+		topLimit -= gap
+	}
+	if topLimit < 0 {
+		topLimit = 0
+	}
+	topCells := fitVerticalCells(layout.Left, topLimit, gap, d.verticalCellHeight)
+	topHeight := verticalCellsHeight(topCells, gap)
+
+	topStart := top
+
+	middleTop := topStart + topHeight
+	if topHeight > 0 {
+		middleTop += gap
+	}
+	middleBottom := bottomStart
+	if bottomHeight > 0 {
+		middleBottom -= gap
+	}
+	middleLimit := middleBottom - middleTop
+	if middleLimit < 0 {
+		middleLimit = 0
+	}
+	middleCells := fitVerticalCells(layout.Center, middleLimit, gap, d.verticalCellHeight)
+	middleHeight := verticalCellsHeight(middleCells, gap)
+	middleStart := middleTop + (middleLimit-middleHeight)/2
+
+	b.drawVerticalCells(d, topCells, topStart, gap)
+	b.drawVerticalCells(d, middleCells, middleStart, gap)
+	b.drawVerticalCells(d, bottomCells, bottomStart, gap)
+}
+
+// drawVerticalCells paints a lane top to bottom in configured order. The
+// height was measured during fitting, so the cell does not measure again.
+func (b *Bar) drawVerticalCells(d *moduleDraw, cells []verticalCell, start, gap int32) {
+	y := start
+	for index, cell := range cells {
+		if index > 0 {
+			y += gap
+		}
+		b.drawVerticalCellSized(d, cell.id, y, cell.height)
+		y += cell.height
+	}
+}
+
+// drawVerticalCellSized draws one lane cell and records its primary-axis hit
+// bounds for axis-aware clicks and midpoints. The tray keeps its own per-icon
+// hits.
+func (b *Bar) drawVerticalCellSized(d *moduleDraw, id ModuleID, top, height int32) {
+	if id == ModuleTray {
+		b.drawTrayVertical(d, top)
+		return
+	}
+	if height <= 0 {
+		return
+	}
+	if id == ModuleWorkspaces {
+		modules.DrawVerticalWorkspaces(d.canvas, b.faces, d.state.workspaces, d.scale, top,
+			d.workspaceStyle, d.workspaceCells)
+		b.storeWorkspaceColumn(top, d.state.workspaces, d.scale)
+	} else {
+		d.drawVerticalCell(d.canvas, id, top)
+	}
+	b.box(id).Store(packBox(top, top+height))
+}
+
 func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	canvas := &render.Canvas{Pix: pixels, W: width, H: height, Stride: stride}
 	canvas.Fill(theme.WithSurfaceOpacity(theme.BarBackground))
 
-	for id := ModuleID(0); id < NumModules; id++ {
-		b.box(id).Store(0)
-	}
-	b.moduleBox.Store(0)
-	b.trayGroupBox.Store(0)
-	b.trayHits.Store(nil)
-	b.workspaceRow.Store(nil)
+	b.clearHitBoxes()
 
 	// One layout load and one fixed-size lookup feed both the snapshot gate and
 	// the section assembly, so the frame cannot see two different layouts.
@@ -1480,15 +1871,21 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 		measureCanvas: render.Canvas{H: height},
 	}
 	d.workspaceStyle = b.WorkspaceStyle()
+	vertical := b.placement.Position.Vertical()
 	settled := true
 	if enabled[ModuleWorkspaces] {
-		d.workspaceCells, settled = b.workspaceTransition.Advance(d.state.workspaces, d.workspaceStyle, time.Now())
+		d.workspaceCells, settled = b.workspaceTransition.AdvanceOriented(d.state.workspaces,
+			d.workspaceStyle, vertical, time.Now())
 	} else {
 		b.workspaceTransition.Reset()
 	}
-	rightLeft := b.drawRightSection(d, layout.Right)
-	leftRight := b.drawLeftSection(d, layout.Left, rightLeft)
-	b.drawCenterSection(d, layout.Center, leftRight, rightLeft)
+	if vertical {
+		b.drawVertical(d, layout)
+	} else {
+		rightLeft := b.drawRightSection(d, layout.Right)
+		leftRight := b.drawLeftSection(d, layout.Left, rightLeft)
+		b.drawCenterSection(d, layout.Center, leftRight, rightLeft)
+	}
 	// Gate animation on actual workspace visibility so a removed or squeezed-out
 	// workspace row never schedules 140 ms of invisible repaints.
 	if b.workspaceRow.Load() == nil {
