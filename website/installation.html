@@ -197,7 +197,7 @@ CGO_ENABLED=1 go build -o obar ./cmd/obar
     <ol class="steps">
       <li>
         <h3>Click a module</h3>
-        <p>Left-click opens the module's card: Wi-Fi, Bluetooth, volume, media, battery, AI usage, GitHub, calendar, notifications, layout editor, wallpaper picker. A module without a card switches workspace, toggles recording, or does nothing by design.</p>
+        <p>Left-click opens the module's card: Wi-Fi, Bluetooth, volume, media, battery, AI usage, GitHub, calendar, notifications, layout editor, wallpaper picker. Middle-click the clock opens the timer card. A module without a card switches workspace, toggles recording, or does nothing by design.</p>
       </li>
       <li>
         <h3>Open the layout editor</h3>
@@ -224,6 +224,7 @@ CGO_ENABLED=1 go build -o obar ./cmd/obar
     <div class="code">
       <div class="code-head"><span>bash · IPC examples</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">obar --menu wifi
+obar --menu timer
 obar --menu layout
 obar --notify history
 obar --notify dnd toggle

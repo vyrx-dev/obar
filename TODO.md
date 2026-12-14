@@ -2,13 +2,14 @@
 
 ## Current state (2026-12-14)
 
-All planned phases plus post-0.6.0 upgrades (PRs #89–#99) are merged on `main` (`4fffd61`).
+All planned phases plus post-0.6.0 upgrades (PRs #89–#100) are merged on `main` (`1f896ca`).
 Latest 60 s idle benchmark (`scripts/measure-idle.sh` on `main`): **23.69 MB PSS**, **28.94 MB 60 s VmRSS**, **10.36 MB private dirty**, **424 kB `wl_shm`**, **0.23% CPU**, **21 threads**.
 
-Recently shipped (PRs #89–#99):
+Recently shipped (PRs #89–#100):
+- **PR #100**: UX consistency polish. `settings.diskPaths` is the single folder source, seeded with five defaults (`~/Downloads`, `~/Desktop`, `~/Music`, `~/Pictures`, `~/Videos`), capped at six, with an explicit `[]` that hides the folders section and skips scanning, six categorical meter tones and a one-pixel floor per slice. The battery card is `216 px` with the human profile name on its heading and stacked rows for unknown profiles. The timer card is one inline field plus `Start` and `Pomodoro · 25/5`, with a muted danger `Cancel` and `Start` submitting the typed value like Enter. The NixOS card caps at `280 px` with its header pinned. Selection, hover, segmented active cells and the Calendar today rail are monochrome neutral; green stays reserved for live operational status.
 - **PR #99**: Pill/dot workspace style toggled via middle-click on workspaces (`settings.workspaceStyle`), `140 ms` `EaseOutCubic` `OnFrame` per-cell transitions with zero idle timers/callbacks at rest, visibility gating, and single-transaction `SaveViewState`.
 - **PR #98**: GitHub 3-tab separation (`Notifications` | `PRs & Issues` | `Social`) with per-group 12-event caps and per-tab clear/dismissal budgets; redesigned NixOS card (exact `nixpkgs` date, conditional `rebuild pending`, scrollable symlink-validated generation list) and shared compact non-NixOS distro update card without relative-age duplication.
-- **PR #97**: Native Timer & 25/5 Pomodoro card (middle-click clock or `obar --menu timer`) with presets (`5m`–`60m`), reusable inline duration input, `CLOCK_BOOTTIME` suspend-aware deadlines, fixed-width clock countdown, zero idle timers when idle/paused, and persistent critical completion alarms with narrow DND bypass.
+- **PR #97**: Native Timer & 25/5 Pomodoro card (middle-click clock or `obar --menu timer`) with one inline duration input (presets removed in #100), `CLOCK_BOOTTIME` suspend-aware deadlines, fixed-width clock countdown, zero idle timers when idle/paused, and persistent critical completion alarms with narrow DND bypass.
 - **PR #96**: Disk Btrfs subvolume pool matching + simplified one-line `34 px` root summary (`used / total` + `<avail> free`), CPU load-line truncation fix (`0.47  0.56  0.55`), AI card 3-provider padding fit (`632 px <= 640 px`), and neutral active frosted surfaces (`MenuBoxActiveFill`) replacing green box left rails.
 - **PR #95**: Synced `README.md`, `website/` (`check.py` clean), and `TODO.md` roadmap.
 - **PR #94**: Configurable `settings.diskPaths` in `layout.json` for arbitrary custom directories and mount points (batched `ReadDir(256)` walk hardened with `O_DIRECTORY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC` + `Fstat`/`Fstatat`, symlink-resolved nested ancestry).
