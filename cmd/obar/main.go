@@ -900,7 +900,7 @@ func main() {
 	startedAt := time.Now()
 
 	showVersion := flag.Bool("version", false, "print version and exit")
-	position := flag.String("position", "bottom", "screen edge for the bar: bottom or top")
+	position := flag.String("position", "bottom", "screen edge for the bar: bottom, top, left or right")
 	margin := flag.Int("margin", 0, "gap in logical pixels another bar leaves between obar and its screen edge")
 	trayShowPassive := flag.Bool("tray-show-passive", false, "show tray items whose StatusNotifierItem status is Passive")
 	githubEnabled := flag.Bool("github", true, "show the read-only GitHub notifications module when gh is available")
@@ -990,13 +990,9 @@ func main() {
 			positionFlagged = true
 		}
 	})
-	flagPosition := theme.BarBottom
-	switch *position {
-	case "bottom":
-	case "top":
-		flagPosition = theme.BarTop
-	default:
-		log.Fatalf("obar: -position must be top or bottom, got %q", *position)
+	flagPosition, ok := theme.ParseBarPosition(*position)
+	if !ok {
+		log.Fatalf("obar: -position must be top, bottom, left or right, got %q", *position)
 	}
 	// The persisted view is read before the first frame. An explicit -position
 	// still wins for this session and is not written back; a later settled
@@ -1031,7 +1027,6 @@ func main() {
 	})
 	barPlacement := theme.BarPlacement{
 		Position: effectivePosition,
-		Height:   theme.BarHeight,
 		Margin:   int32(*margin),
 	}
 
@@ -1422,6 +1417,7 @@ func main() {
 		bar        *bar.Bar
 		target     tray.Target
 		x, y       int32
+		iconLeft   int32
 		iconRight  int32
 		session    *tray.MenuSession
 	}
@@ -2654,6 +2650,9 @@ func main() {
 	settleLayout := func(entries []menu.LayoutEntry) {
 		sendLatestLayout(layoutChanges, layoutChange{entries: entries})
 	}
+	// The editor's four-edge selector reports a settled edge the same way: the
+	// Wayland dispatch only queues it, and the main loop owns the surfaces.
+	barPositionChanges := make(chan theme.BarPosition, 1)
 	openLayoutMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
 			return
@@ -2673,6 +2672,9 @@ func main() {
 			m.SetBarInset(theme.MenuBarSideInset)
 			layoutMenus[b] = m
 		}
+		m.SetLayoutPosition(barPlacement.Position, func(edge theme.BarPosition) {
+			sendLatestBarPosition(barPositionChanges, edge)
+		})
 		entries := layoutEntriesFromModules(layoutModules)
 		if err := m.OpenLayoutPanel(entries, settleLayout); err != nil {
 			log.Printf("obar: layout editor: %v", err)
@@ -2802,7 +2804,7 @@ func main() {
 			wifiMenus[b] = m
 		}
 		header, items := wifiMenuItems(wifiSnapshot)
-		m.SetAnchor(moduleCardAnchor(b, bar.ModuleWiFi))
+		applyModuleCardAnchor(m, b, bar.ModuleWiFi)
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: wifi menu: %v", err)
 			m.Close()
@@ -2955,7 +2957,7 @@ func main() {
 		bluetoothShowUnnamed = false
 		bluetoothScanned = bluetoothSnapshot.Discovering
 		header, items := bluetoothMenuItems(bluetoothSnapshot, bluetoothPending, bluetoothError, bluetoothShowUnnamed, bluetoothScanned)
-		m.SetAnchor(moduleCardAnchor(b, bar.ModuleBluetooth))
+		applyModuleCardAnchor(m, b, bar.ModuleBluetooth)
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: bluetooth menu: %v", err)
 			m.Close()
@@ -3073,7 +3075,7 @@ func main() {
 		if diskMountsLoaded {
 			header, items = diskMenuItems(diskMounts, diskExtraMounts, diskFolders, len(diskPaths) > 0 && !diskFoldersLoaded)
 		}
-		m.SetAnchor(moduleCardAnchor(b, bar.ModuleDisk))
+		applyModuleCardAnchor(m, b, bar.ModuleDisk)
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: disk menu: %v", err)
 			m.Close()
@@ -3139,7 +3141,7 @@ func main() {
 		prepareVolumeOpen(m, volumePage)
 		m.ResetScroll()
 		header, items := volume.build(volumePage, b.Placement().Position, b.Scale(), b.Faces())
-		m.SetAnchor(moduleCardAnchor(b, bar.ModuleVolume))
+		applyModuleCardAnchor(m, b, bar.ModuleVolume)
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: volume menu: %v", err)
 			m.Close()
@@ -3323,7 +3325,7 @@ func main() {
 		mediaPositionState = mediaPosition{length: track.Length, playing: track.Playing}
 		requestMediaArt(track, b.Scale())
 		header, items := media.build(mediaPositionState, b.Placement().Position, mediaArt, time.Now())
-		m.SetAnchor(moduleCardAnchor(b, bar.ModuleMedia))
+		applyModuleCardAnchor(m, b, bar.ModuleMedia)
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: media menu: %v", err)
 			m.Close()
@@ -3480,7 +3482,7 @@ func main() {
 		cpuSampling = true
 		cpuRefreshInFlight = false
 		items := cpuMenuItems(systemClient.Snapshot(), nil, [3]float64{}, false, 0, false, nil, true)
-		m.SetAnchor(moduleCardAnchor(b, bar.ModuleCPU))
+		applyModuleCardAnchor(m, b, bar.ModuleCPU)
 		if err := m.Open(menu.Header{}, items); err != nil {
 			log.Printf("obar: cpu menu: %v", err)
 			m.Close()
@@ -3530,7 +3532,7 @@ func main() {
 			}
 			m.SetCalendarMonth(calendarMonth)
 		}
-		m.SetAnchor(moduleCardAnchor(b, bar.ModuleClock))
+		applyModuleCardAnchor(m, b, bar.ModuleClock)
 		if err := m.OpenCalendar(calendarMonth, onMonth); err != nil {
 			log.Printf("obar: clock calendar: %v", err)
 			m.Close()
@@ -3594,7 +3596,7 @@ func main() {
 		// Open instantly from the last reading (or the quiet placeholder on the
 		// first open); the worker below fills in the current numbers.
 		header, items := memoryMenuItems(memoryDetail, memoryDetailOK)
-		m.SetAnchor(moduleCardAnchor(b, bar.ModuleMemory))
+		applyModuleCardAnchor(m, b, bar.ModuleMemory)
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: memory menu: %v", err)
 			m.Close()
@@ -3692,7 +3694,7 @@ func main() {
 		view := ai.view(time.Now(), aiPanelOrder, aiUsageInFlight)
 		view.scale = b.Scale()
 		header, items := aiMenuItems(view)
-		m.SetAnchor(moduleCardAnchor(b, bar.ModuleAI))
+		applyModuleCardAnchor(m, b, bar.ModuleAI)
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: ai menu: %v", err)
 			m.Close()
@@ -3738,7 +3740,7 @@ func main() {
 			notifyHistoryMenus[b] = m
 		}
 		header, items := notifyCenterItems(notifyManager.CenterEntries(), notifyManager.DND(), time.Now())
-		m.SetAnchor(moduleCardAnchor(b, bar.ModuleClock))
+		applyModuleCardAnchor(m, b, bar.ModuleClock)
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: notification history: %v", err)
 			m.Close()
@@ -3793,7 +3795,7 @@ func main() {
 		}
 		now := time.Now()
 		header, items := updateMenuItems(updateClient.Detail(now), now, b.Faces())
-		m.SetAnchor(moduleCardAnchor(b, bar.ModuleUpdates))
+		applyModuleCardAnchor(m, b, bar.ModuleUpdates)
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: update menu: %v", err)
 			m.Close()
@@ -4053,7 +4055,7 @@ func main() {
 			githubMenus[b] = m
 		}
 		header, items := githubMenuItems(githubView())
-		m.SetAnchor(moduleCardAnchor(b, bar.ModuleGitHub))
+		applyModuleCardAnchor(m, b, bar.ModuleGitHub)
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: github menu: %v", err)
 			m.Close()
@@ -4127,7 +4129,7 @@ func main() {
 			}
 		}
 	}
-	requestTrayMenu := func(b *bar.Bar, target tray.Target, x, y, iconRight int32) {
+	requestTrayMenu := func(b *bar.Bar, target tray.Target, x, y, iconLeft, iconRight int32) {
 		menuEpoch.Add(1)
 		epoch := menuEpoch.Load()
 		trayOpenGeneration++
@@ -4143,6 +4145,7 @@ func main() {
 				target:     target,
 				x:          x,
 				y:          y,
+				iconLeft:   iconLeft,
 				iconRight:  iconRight,
 				session:    session,
 			}
@@ -4327,6 +4330,35 @@ func main() {
 		}
 		reconcileDemand()
 	}
+	// applyBarPosition is the one path every settled edge change takes: a bar
+	// drag, the layout editor's selector and `--bar top|bottom|left|right`.
+	// Choosing the edge already on screen only records an explicit choice (so
+	// a -position override becomes persisted) and tears nothing down.
+	applyBarPosition := func(edge theme.BarPosition) {
+		if edge == barPlacement.Position {
+			settleBarEdge(&barState, edge, barStateSaves)
+			return
+		}
+		doubleClick.Cancel()
+		if drag.Pending() || drag.Dragging() {
+			drag.Cancel()
+		}
+		closeMenus()
+		settleBarEdge(&barState, edge, barStateSaves)
+		barPlacement.Position = edge
+		// The OSD and toasts follow the bar edge while keeping their own auto
+		// or explicit overlay position; a visible capsule or strip is
+		// recreated, a hidden one stays absent.
+		osdGroup.SetPlacement(theme.OverlayPlacement{Bar: barPlacement, Position: osdOverlayPos})
+		notifyGroup.SetPlacement(theme.OverlayPlacement{Bar: barPlacement, Position: notifyOverlayPos})
+		syncAllNotifications()
+		// Every cached menu is destroyed so a reopened card is built with the
+		// new placement and orientation.
+		for _, other := range bars {
+			destroyBarMenus(other)
+			other.SetPlacement(barPlacement)
+		}
+	}
 	refreshBatteryMenu := func() {
 		if batteryMenu == nil || !batteryMenu.IsOpen() || batteryClient == nil {
 			return
@@ -4427,7 +4459,7 @@ func main() {
 		batteryThreshold = batteryClient.Threshold()
 		pct, state, ok := batteryClient.Snapshot()
 		items := batteryMenuItems(profilesCache, currentProfile, pct, state, ok, batteryThreshold, batteryError)
-		m.SetAnchor(moduleCardAnchor(b, bar.ModuleBattery))
+		applyModuleCardAnchor(m, b, bar.ModuleBattery)
 		if err := m.Open(menu.Header{}, items); err != nil {
 			log.Printf("obar: power menu: %v", err)
 			m.Close()
@@ -4565,7 +4597,7 @@ func main() {
 			}, nil)
 			timerMenus[b] = m
 		}
-		m.SetAnchor(moduleCardAnchor(b, bar.ModuleClock))
+		applyModuleCardAnchor(m, b, bar.ModuleClock)
 		if err := m.Open(menu.Header{}, timerMenuItems(timerCtrl.SnapshotNow(), "")); err != nil {
 			log.Printf("obar: timer menu: %v", err)
 			m.Close()
@@ -5575,6 +5607,8 @@ func main() {
 			}
 		case change := <-layoutChanges:
 			settleLayoutNow(change.entries)
+		case edge := <-barPositionChanges:
+			applyBarPosition(edge)
 		case result := <-wallpaperScans:
 			if result.generation != wallpaperGeneration || wallpaperMenu == nil || !wallpaperMenu.IsOpen() {
 				continue
@@ -5862,7 +5896,7 @@ func main() {
 				m.SetBarInset(theme.MenuBarSideInset)
 				trayMenus[result.bar] = m
 			}
-			m.SetAnchorAt(trayCardAnchorLeft(result.iconRight, result.bar.Scale()))
+			applyTrayCardAnchor(m, result.bar, result.iconLeft, result.iconRight)
 			if err := m.Open(menu.Header{}, items); err != nil {
 				log.Printf("obar: tray menu: %v", err)
 				m.Close()
@@ -6069,13 +6103,13 @@ func main() {
 					case trayPressMenu:
 						sameMenu := trayMenu != nil && trayMenuBar == event.bar && trayMenu.IsOpen() &&
 							trayMenuTarget.Service == target.Service && trayMenuTarget.Path == target.Path
-						iconRight := int32(0)
+						iconLeft, iconRight := int32(0), int32(0)
 						if hit, ok := event.bar.TrayIconHitAt(event.x, event.y); ok {
-							iconRight = hit.Right
+							iconLeft, iconRight = hit.Left, hit.Right
 						}
 						closeMenus()
 						if !sameMenu {
-							requestTrayMenu(event.bar, target, event.x, event.y, iconRight)
+							requestTrayMenu(event.bar, target, event.x, event.y, iconLeft, iconRight)
 						}
 					case trayPressNone:
 						// A left press on the drawer chevron or a gap closes an
@@ -6262,19 +6296,7 @@ func main() {
 					continue
 				}
 				if changed {
-					doubleClick.Cancel()
-					settleBarEdge(&barState, edge, barStateSaves)
-					barPlacement.Position = edge
-					// The OSD and toasts follow the bar edge while keeping
-					// their own auto or explicit overlay position; a visible
-					// capsule or strip is recreated, a hidden one stays absent.
-					osdGroup.SetPlacement(theme.OverlayPlacement{Bar: barPlacement, Position: osdOverlayPos})
-					notifyGroup.SetPlacement(theme.OverlayPlacement{Bar: barPlacement, Position: notifyOverlayPos})
-					syncAllNotifications()
-					for _, other := range bars {
-						destroyBarMenus(other)
-						other.SetPlacement(barPlacement)
-					}
+					applyBarPosition(edge)
 				}
 			case pointerCancel:
 				doubleClick.Cancel()
@@ -6431,6 +6453,13 @@ func main() {
 				continue
 			}
 			if request.kind == ipcKindBar {
+				// A four-edge placement is not a visibility verb; it goes
+				// through the same settled-edge path as a drag or the editor.
+				if edge, ok := theme.ParseBarPosition(request.verb); ok {
+					applyBarPosition(edge)
+					request.reply <- "ok " + edge.String()
+					continue
+				}
 				// Bar visibility is idempotent and must never be dropped: the
 				// dispatch runs on the main loop, so applying each request in
 				// order already serializes it. Gating it would answer "busy"
