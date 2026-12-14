@@ -1276,10 +1276,18 @@ table.compact td {
   background: rgba(255, 255, 255, 0.043);
 }
 
-.mc-box.mc-box-accent {
-  border-color: transparent;
-  border-left: 2px solid #4f9c6b;
-  background: rgba(255, 255, 255, 0.055);
+.mc-active-row {
+  padding: 2px 0 4px;
+}
+
+.mc-active-row .mc-row {
+  border-bottom: 0;
+}
+
+.mc-row .left .i.mc-check {
+  width: 10px;
+  height: 10px;
+  color: #e4e4e4;
 }
 
 .mc-row {
@@ -1455,8 +1463,15 @@ table.compact td {
 }
 
 .mc-calendar span.today {
-  background: #2e323d;
-  color: #e8eaf0;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin: 0 auto;
+  padding: 0;
+  border-radius: 50%;
+  background: #e4e4e4;
+  color: #141414;
 }
 
 .mc-lanes {
@@ -2076,7 +2091,7 @@ table.compact td {
 
 /* Modules page battery preview slider */
 .stage-card.battery-card {
-  max-width: 260px;
+  max-width: 280px;
 }
 
 .mc-heading-row {
@@ -2128,13 +2143,13 @@ table.compact td {
 }
 
 .mc-seg button:hover {
-  background: rgba(255, 255, 255, 0.06);
   color: #e4e4e4;
 }
 
-.mc-seg button.on {
-  background: #2b2b2b;
-  color: #f0f0f0;
+.mc-seg button.on,
+.mc-seg button.on:hover {
+  background: #e4e4e4;
+  color: #141414;
 }
 
 /* ==========================================================================

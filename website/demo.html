@@ -67,12 +67,12 @@
 
     <div class="workbench">
       <div class="module-list" aria-label="Menu index">
-        <a class="module-row is-active" href="modules.html#module-wifi" data-preview="wifi" data-preview-default data-title="Wi-Fi" data-note="NetworkManager strength glyph, a connected hero card with band and IP, and an inline password prompt.">
+        <a class="module-row is-active" href="modules.html#module-wifi" data-preview="wifi" data-preview-default data-title="Wi-Fi" data-note="NetworkManager strength glyph, a connected row with a neutral check plus band and IP, and an inline password prompt.">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg>
           <span class="mid"><strong>wifi</strong><span>NetworkManager</span></span>
           <span class="tag">right</span>
         </a>
-        <a class="module-row" href="modules.html#module-bluetooth" data-preview="bluetooth" data-title="Bluetooth" data-note="BlueZ adapter state, connected hero cards, pairing, and a card-scoped agent.">
+        <a class="module-row" href="modules.html#module-bluetooth" data-preview="bluetooth" data-title="Bluetooth" data-note="BlueZ adapter state, connected rows with a neutral check, pairing, and a card-scoped agent.">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#bluetooth"/></svg>
           <span class="mid"><strong>bluetooth</strong><span>BlueZ devices</span></span>
           <span class="tag">right</span>
@@ -82,7 +82,7 @@
           <span class="mid"><strong>volume</strong><span>PipeWire level</span></span>
           <span class="tag">right</span>
         </a>
-        <a class="module-row" href="modules.html#module-battery" data-preview="battery" data-title="Battery" data-note="A 216 px card: live charge meter, profile strip with the active name, and 60/80/100 charge-limit segments.">
+        <a class="module-row" href="modules.html#module-battery" data-preview="battery" data-title="Battery" data-note="A 280 px card: flat charge state plus percentage meter, power mode text buttons, and 60/80/100 charge-limit segments.">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#battery"/></svg>
           <span class="mid"><strong>battery</strong><span>UPower &amp; power profiles</span></span>
           <span class="tag">right</span>
@@ -134,14 +134,13 @@
                 <div class="mc-actions"><span class="mc-switch on"></span><svg class="i" aria-hidden="true"><use href="assets/icons.svg#refresh"/></svg></div>
               </div>
               <div class="mc-body">
-                <div class="mc-box mc-box-accent">
+                <div class="mc-active-row">
                   <div class="mc-row" style="border-bottom:0">
-                    <span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg><strong>Home-5G</strong></span>
-                    <span class="right">82%</span>
+                    <span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg><strong>Home-5G</strong><svg class="i mc-check" aria-hidden="true"><use href="assets/icons.svg#check"/></svg></span>
+                    <span class="right" style="display:flex;gap:6px"><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#power"/></svg><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#trash"/></svg></span>
                   </div>
                   <div class="mc-row" style="border-bottom:0;padding-top:0">
                     <span class="quiet" style="font-size:9.5px">5 GHz · 192.168.1.42 · 82%</span>
-                    <span class="right" style="display:flex;gap:6px"><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#power"/></svg><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#trash"/></svg></span>
                   </div>
                 </div>
                 <p class="mc-heading">available</p>
@@ -155,14 +154,13 @@
                 <div class="mc-actions"><span class="mc-switch on"></span><svg class="i" aria-hidden="true"><use href="assets/icons.svg#refresh"/></svg></div>
               </div>
               <div class="mc-body">
-                <div class="mc-box mc-box-accent">
+                <div class="mc-active-row">
                   <div class="mc-row" style="border-bottom:0">
-                    <span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#headphones"/></svg><strong>WH-1000XM5</strong></span>
-                    <span class="mc-pill">connected</span>
+                    <span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#headphones"/></svg><strong>WH-1000XM5</strong><svg class="i mc-check" aria-hidden="true"><use href="assets/icons.svg#check"/></svg></span>
+                    <span class="right" style="display:flex;gap:6px"><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#power"/></svg><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#trash"/></svg></span>
                   </div>
                   <div class="mc-row" style="border-bottom:0;padding-top:0">
                     <span class="quiet" style="font-size:9.5px">connected · 72%</span>
-                    <span class="right" style="display:flex;gap:6px"><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#power"/></svg><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#trash"/></svg></span>
                   </div>
                 </div>
                 <p class="mc-heading">paired</p>
@@ -204,15 +202,13 @@
                 <div class="mc-actions"><span class="quiet" style="font-size:9px">UPower</span></div>
               </div>
               <div class="mc-body">
-                <div class="mc-box">
-                  <div class="mc-meter-row"><span><svg class="i" style="width:11px;height:11px;vertical-align:-1px" aria-hidden="true"><use href="assets/icons.svg#battery"/></svg> pending charge</span><strong>79%</strong></div>
-                  <div class="mc-meter" style="height:5px;margin-top:8px"><i class="warn" style="width:79%"></i></div>
-                </div>
-                <div class="mc-heading-row"><span>power profile</span></div>
-                <div class="mc-seg" role="group" aria-label="Power profile">
-                  <button type="button" aria-pressed="false" aria-label="Power saver"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#leaf"/></svg></button>
-                  <button type="button" class="on" aria-pressed="true" aria-label="Balanced"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#scale"/></svg></button>
-                  <button type="button" aria-pressed="false" aria-label="Performance"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#gauge"/></svg></button>
+                <div class="mc-meter-row"><span>charging</span><strong>79%</strong></div>
+                <div class="mc-meter" style="height:6px;margin-top:6px"><i style="width:79%"></i></div>
+                <div class="mc-heading-row"><span>power mode</span></div>
+                <div class="mc-seg" role="group" aria-label="Power mode">
+                  <button type="button" aria-pressed="false">Saver</button>
+                  <button type="button" class="on" aria-pressed="true">Balanced</button>
+                  <button type="button" aria-pressed="false">Performance</button>
                 </div>
                 <div class="mc-heading-row"><span>charge limit</span></div>
                 <div class="mc-seg" role="group" aria-label="Charge limit">

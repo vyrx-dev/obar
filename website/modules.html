@@ -73,12 +73,12 @@
 
     <div class="workbench">
       <div class="module-list" aria-label="Menu index">
-        <a class="module-row is-active" href="#module-wifi" data-preview="wifi" data-preview-default data-title="Wi-Fi" data-note="NetworkManager strength glyph, a connected hero card with band and IP, and an inline password prompt.">
+        <a class="module-row is-active" href="#module-wifi" data-preview="wifi" data-preview-default data-title="Wi-Fi" data-note="NetworkManager strength glyph, a connected row with a neutral check plus band and IP, and an inline password prompt.">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg>
           <span class="mid"><strong>wifi</strong><span>NetworkManager</span></span>
           <span class="tag">right</span>
         </a>
-        <a class="module-row" href="#module-bluetooth" data-preview="bluetooth" data-title="Bluetooth" data-note="BlueZ adapter state, connected hero cards, pairing, and a card-scoped agent.">
+        <a class="module-row" href="#module-bluetooth" data-preview="bluetooth" data-title="Bluetooth" data-note="BlueZ adapter state, connected rows with a neutral check, pairing, and a card-scoped agent.">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#bluetooth"/></svg>
           <span class="mid"><strong>bluetooth</strong><span>BlueZ devices</span></span>
           <span class="tag">right</span>
@@ -88,7 +88,7 @@
           <span class="mid"><strong>volume</strong><span>PipeWire level</span></span>
           <span class="tag">right</span>
         </a>
-        <a class="module-row" href="#module-battery" data-preview="battery" data-title="Battery" data-note="A 216 px card: live charge meter, profile strip with the active name, and 60/80/100 charge-limit segments.">
+        <a class="module-row" href="#module-battery" data-preview="battery" data-title="Battery" data-note="A 280 px card: flat charge state plus percentage meter, power mode text buttons, and 60/80/100 charge-limit segments.">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#battery"/></svg>
           <span class="mid"><strong>battery</strong><span>UPower &amp; power profiles</span></span>
           <span class="tag">right</span>
@@ -140,14 +140,13 @@
                 <div class="mc-actions"><span class="mc-switch on"></span><svg class="i" aria-hidden="true"><use href="assets/icons.svg#refresh"/></svg></div>
               </div>
               <div class="mc-body">
-                <div class="mc-box mc-box-accent">
+                <div class="mc-active-row">
                   <div class="mc-row" style="border-bottom:0">
-                    <span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg><strong>Home-5G</strong></span>
-                    <span class="right">82%</span>
+                    <span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg><strong>Home-5G</strong><svg class="i mc-check" aria-hidden="true"><use href="assets/icons.svg#check"/></svg></span>
+                    <span class="right" style="display:flex;gap:6px"><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#power"/></svg><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#trash"/></svg></span>
                   </div>
                   <div class="mc-row" style="border-bottom:0;padding-top:0">
                     <span class="quiet" style="font-size:9.5px">5 GHz · 192.168.1.42 · 82%</span>
-                    <span class="right" style="display:flex;gap:6px"><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#power"/></svg><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#trash"/></svg></span>
                   </div>
                 </div>
                 <p class="mc-heading">available</p>
@@ -161,14 +160,13 @@
                 <div class="mc-actions"><span class="mc-switch on"></span><svg class="i" aria-hidden="true"><use href="assets/icons.svg#refresh"/></svg></div>
               </div>
               <div class="mc-body">
-                <div class="mc-box mc-box-accent">
+                <div class="mc-active-row">
                   <div class="mc-row" style="border-bottom:0">
-                    <span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#headphones"/></svg><strong>WH-1000XM5</strong></span>
-                    <span class="mc-pill">connected</span>
+                    <span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#headphones"/></svg><strong>WH-1000XM5</strong><svg class="i mc-check" aria-hidden="true"><use href="assets/icons.svg#check"/></svg></span>
+                    <span class="right" style="display:flex;gap:6px"><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#power"/></svg><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#trash"/></svg></span>
                   </div>
                   <div class="mc-row" style="border-bottom:0;padding-top:0">
                     <span class="quiet" style="font-size:9.5px">connected · 72%</span>
-                    <span class="right" style="display:flex;gap:6px"><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#power"/></svg><svg class="i" style="width:10px;height:10px" aria-hidden="true"><use href="assets/icons.svg#trash"/></svg></span>
                   </div>
                 </div>
                 <p class="mc-heading">paired</p>
@@ -210,15 +208,13 @@
                 <div class="mc-actions"><span class="quiet" style="font-size:9px">UPower</span></div>
               </div>
               <div class="mc-body">
-                <div class="mc-box">
-                  <div class="mc-meter-row"><span><svg class="i" style="width:11px;height:11px;vertical-align:-1px" aria-hidden="true"><use href="assets/icons.svg#battery"/></svg> pending charge</span><strong>79%</strong></div>
-                  <div class="mc-meter" style="height:5px;margin-top:8px"><i class="warn" style="width:79%"></i></div>
-                </div>
-                <div class="mc-heading-row"><span>power profile</span></div>
-                <div class="mc-seg" role="group" aria-label="Power profile">
-                  <button type="button" aria-pressed="false" aria-label="Power saver"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#leaf"/></svg></button>
-                  <button type="button" class="on" aria-pressed="true" aria-label="Balanced"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#scale"/></svg></button>
-                  <button type="button" aria-pressed="false" aria-label="Performance"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#gauge"/></svg></button>
+                <div class="mc-meter-row"><span>charging</span><strong>79%</strong></div>
+                <div class="mc-meter" style="height:6px;margin-top:6px"><i style="width:79%"></i></div>
+                <div class="mc-heading-row"><span>power mode</span></div>
+                <div class="mc-seg" role="group" aria-label="Power mode">
+                  <button type="button" aria-pressed="false">Saver</button>
+                  <button type="button" class="on" aria-pressed="true">Balanced</button>
+                  <button type="button" aria-pressed="false">Performance</button>
                 </div>
                 <div class="mc-heading-row"><span>charge limit</span></div>
                 <div class="mc-seg" role="group" aria-label="Charge limit">
@@ -416,7 +412,7 @@
           <div><b>actions</b><span>left card · right play/pause · middle compact</span></div>
         </div>
         <p>The centred label follows the selected MPRIS player. By default (<code>mediaCompact: false</code>) it draws the headphones glyph and the song title, capped at 32 runes. Playing text is primary; paused text drops to the same tone at 40% alpha. With no player, the module is hidden. Middle-click toggles compact icon-only mode (<code>mediaCompact: true</code>), where the label is the headphones glyph alone; the choice is persisted as <code>settings.mediaCompact</code>.</p>
-        <p>Left-click opens the media card: local cover art, a seek bar, previous/play-pause/next, and a player picker. The card only reads <code>Position</code> while it is open. Cover art is accepted from <code>file://</code> and <code>data:</code> sources with a 2 MB and 16 MP cap; remote art draws the neutral placeholder instead of adding an HTTP stack. The chosen player is stored in <code>settings.mediaPlayer</code>.</p>
+        <p>Left-click opens the media card: local cover art, a seek bar, previous/play-pause/next, and a player picker. The picker lists each player with its playing or paused status; the selected player carries a neutral check after its name and no selection band. The card only reads <code>Position</code> while it is open. Cover art is accepted from <code>file://</code> and <code>data:</code> sources with a 2 MB and 16 MP cap; remote art draws the neutral placeholder instead of adding an HTTP stack. The chosen player is stored in <code>settings.mediaPlayer</code>.</p>
       </article>
 
       <article class="module-doc" id="module-recording">
@@ -523,7 +519,7 @@
           <div><b>states</b><span>off · powered · connected</span></div>
           <div><b>actions</b><span>left card · middle text mode</span></div>
         </div>
-        <p>The glyph has three states: a dim off icon, a powered icon, and a connected icon. With no adapter the module is hidden entirely and returns when BlueZ appears through <code>NameOwnerChanged</code>. Left-click opens the card: a power switch, a rescan button, connected hero cards with battery level, then <code>paired</code> and <code>available</code> sections. Unnamed nearby devices sit behind a single expandable row rather than disappearing.</p>
+        <p>The glyph has three states: a dim off icon, a powered icon, and a connected icon. With no adapter the module is hidden entirely and returns when BlueZ appears through <code>NameOwnerChanged</code>. Left-click opens the card: a power switch, a rescan button, connected rows with a neutral check after the name and quiet battery metadata, then <code>paired</code> and <code>available</code> sections. Unnamed nearby devices sit behind a single expandable row rather than disappearing.</p>
         <p>Pairing uses an <code>org.bluez.Agent1</code> on its own connection that exists only while the card is open. It never calls <code>RequestDefaultAgent</code>, so it does not steal Noctalia's or another desktop's default pairing prompts. Forgetting a device is available from the row; there is no rfkill or discoverable switch.</p>
       </article>
 
@@ -535,7 +531,7 @@
           <div><b>actions</b><span>left card · middle text mode</span></div>
         </div>
         <p>Wireless strength uses five glyph steps: full at 60% and above, then 50, 40 and 15. A portal or limited connection uses the restricted glyph; disconnected or radio-off uses the off glyph. Ethernet always keeps a text label, <code>eth &lt;ifname&gt;</code>, because a signal glyph would be meaningless.</p>
-        <p>Left-click opens the network card. The header carries the radio switch and a rescan button, with the scan spinner while a scan is running. A connected network gets a pinned hero box showing band, IP and signal, with disconnect and, for a saved profile, forget. Available networks show a saved badge and their signal; choosing a secured network opens the inline password prompt, which uses libxkbcommon to turn compositor keycodes into text. The card never changes radio state on open.</p>
+        <p>Left-click opens the network card. The header carries the radio switch and a rescan button, with the scan spinner while a scan is running. A connected network gets a pinned row with a neutral check after the name, a quiet band/IP/signal line, and disconnect and, for a saved profile, forget. Available networks show a saved badge and their signal; choosing a secured network opens the inline password prompt, which uses libxkbcommon to turn compositor keycodes into text. The card never changes radio state on open.</p>
       </article>
 
       <article class="module-doc" id="module-volume">
@@ -546,7 +542,7 @@
           <div><b>actions</b><span>left card · right mute · scroll level</span></div>
         </div>
         <p>The default glyph follows three equal steps, with a dedicated mute glyph. Text mode shows <code>vol 42%</code>. Scrolling over the module steps the output level and raises the volume OSD; right-click toggles mute.</p>
-        <p>The card is one output box and one input box side by side, each with a level, mute control, device name and a picker page. A full-width app box below lists active playback streams with per-app level and mute. Only the app rows scroll. The card reads cached snapshots, so opening it never runs a state-changing command.</p>
+        <p>The card is one output box and one input box side by side, each with a level, mute control, device name and a picker page. The current default device carries a neutral check after its name and no selection band. A full-width app box below lists active playback streams with per-app level and mute. Only the app rows scroll. The card reads cached snapshots, so opening it never runs a state-changing command.</p>
         <p>When the default sink or source switches, OBAR posts an event-driven native replacement toast (<code>Audio output</code> or <code>Audio input</code>). This also covers switches made outside the bar through <code>wpctl</code>, <code>pactl</code> or Bluetooth, and a rapid pair of changes replaces each toast in place.</p>
       </article>
 
@@ -555,10 +551,10 @@
         <div class="facts">
           <div><b>source</b><span>UPower D-Bus properties and signals</span></div>
           <div><b>states</b><span>charging · discharging · full · critical ≤10%</span></div>
-          <div><b>card</b><span>meter · profile strip · charge-limit segments</span></div>
+          <div><b>card</b><span>flat state + % meter · power mode · charge-limit segments</span></div>
         </div>
         <p>The glyph uses a ten-step array, swapped for the charging array while charging and a full glyph at 100%. Charging takes the sage green; a battery at or below 10% takes the danger red even while plugged in, because the alert wins. Text mode shows <code>bat 76%</code>.</p>
-        <p>The compact <code>216 px</code> card puts everything on one surface. A live charge meter sits above a <code>power profile</code> heading with the active profile name right-aligned, then a horizontal segmented icon strip (leaf, scale, gauge) and a <code>charge limit</code> heading with segmented buttons. Selection and hover use neutral frosted lifts, never green; the sage tone is reserved for live charging and active status. OBAR prefers a writable sysfs threshold, which offers <code>60%</code>, <code>80%</code> and <code>100%</code>; the heading adds the value read back from the hardware only when no segment already shows the selected percentage. When sysfs is not writable, UPower is the fallback: its reported <code>&lt;N&gt;%</code> and <code>100%</code>, or <code>limit</code> / <code>full</code> with an <code>on</code> / <code>off</code> heading when no percentage is reported. A daemon profile with no icon falls back to a stacked text row. Read-only hardware shows heading-only status. Threshold support, PolicyKit and the udev rule are covered in <a href="battery-power.html">Battery &amp; power</a>.</p>
+        <p>The compact <code>280 px</code> card puts everything on one surface. A flat charge state row shows the live state and bold percentage over a 6 px meter, with no inner box. A <code>power mode</code> heading is followed by one segmented text control in <code>Saver</code>, <code>Balanced</code>, <code>Performance</code> order, then a <code>charge limit</code> heading with segmented buttons. If the daemon reports a profile outside those three, the control becomes stacked full-label rows and the current one carries a neutral check after its name. Active segments are a solid light neutral cell with dark text and no bottom rail, and connected rows draw no selection band; the sage tone is reserved for live charging and active status. OBAR prefers a writable sysfs threshold, which offers <code>60%</code>, <code>80%</code> and <code>100%</code>; the heading adds the value read back from the hardware only when no segment already shows the selected percentage. When sysfs is not writable, UPower is the fallback: its reported <code>&lt;N&gt;%</code> and <code>100%</code>, or <code>limit</code> / <code>full</code> with an <code>on</code> / <code>off</code> heading when no percentage is reported. Read-only hardware shows heading-only status. Threshold support, PolicyKit and the udev rule are covered in <a href="battery-power.html">Battery &amp; power</a>.</p>
         <p>Switching the profile posts a native OBAR notification; repeated switches replace the existing toast in place instead of stacking another.</p>
       </article>
 
@@ -570,8 +566,8 @@
           <div><b>right / middle</b><span>Notification Center / Timer</span></div>
         </div>
         <p>The clock wakes at minute boundaries and after <code>systemd-logind</code> reports a resume, so a late timer still paints the current minute. It is the rightmost module in both tray modes.</p>
-        <p>Left-click opens the calendar: a Monday-first six-row grid with month chevrons. Clicking the month or year title jumps back to today. Right-click opens the Notification Center. The calendar and notification center are the same card surface, so only one is open at a time. Do Not Disturb stays in the center's bell and in <code>obar --notify dnd</code>.</p>
-        <p>Middle-click opens the timer card (<code>obar --menu timer</code>). Type a duration (<code>15m</code>, <code>1h30m</code>, <code>05:00</code>, or bare minutes up to 24 h) and press Enter or Start; <code>Pomodoro · 25/5</code> runs a focus half, then an automatic break. Pause, resume or cancel at any point, and a completed break waits for an explicit Start Focus instead of looping. While it runs, the clock draws a fixed-width countdown and the card shows the phase, a progress meter and the actions. Deadlines use <code>CLOCK_BOOTTIME</code>, so suspend time counts and an NTP jump cannot move them. Completion posts a persistent critical notification that bypasses DND until dismissed. A resting or paused timer holds no wakeup.</p>
+        <p>Left-click opens the calendar: a Monday-first six-row grid with month chevrons. Today is a solid light 26 px circle with the date in the card tone. Clicking the month or year title jumps back to today. Right-click opens the Notification Center. The calendar and notification center are the same card surface, so only one is open at a time. Do Not Disturb stays in the center's bell and in <code>obar --notify dnd</code>.</p>
+        <p>Middle-click opens the timer card (<code>obar --menu timer</code>). The inline field takes the keyboard on open and embeds <code>Start</code>, which enables for a valid duration; Enter starts the same value. One-click <code>25m</code>, <code>60m</code> and <code>90m</code> presets start immediately and ignore the field, while a separate <code>Pomodoro · 25/5</code> runs a focus half, then an automatic break. Pause, resume or cancel at any point, and a completed break waits for an explicit Start Focus instead of looping. While it runs, the clock draws a fixed-width countdown and the card shows the phase, a progress meter and the actions. Deadlines use <code>CLOCK_BOOTTIME</code>, so suspend time counts and an NTP jump cannot move them. Completion posts a persistent critical notification that bypasses DND until dismissed. A resting or paused timer holds no wakeup.</p>
       </article>
 
       <article class="module-doc" id="module-wallpaper">
