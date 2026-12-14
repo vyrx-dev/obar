@@ -4,6 +4,9 @@
 // floored used-block percentage of "/". One 2 s ticker drives all three; disk is
 // sampled every fifteenth tick, so no second timer exists. The same tick scans
 // /proc for gpu-screen-recorder to drive the recording dot.
+//
+// Sampling selects which of those reads the shared worker performs, so a bar
+// layout without the matching modules costs no /proc reads at all.
 package system
 
 import (
@@ -44,6 +47,27 @@ const (
 	diskTicks = 15 // 15 * 2 s = the owner's 30 s disk interval
 )
 
+// Sampling chooses which system metrics the shared worker actually reads.
+type Sampling struct {
+	CPU       bool
+	Memory    bool
+	Disk      bool
+	Recording bool
+}
+
+// SamplingAll keeps the original behaviour: New reads every metric.
+var SamplingAll = Sampling{CPU: true, Memory: true, Disk: true, Recording: true}
+
+// readers holds the side-effecting probes. Production uses the package
+// functions; tests replace them so a disabled mask can be proven to make no
+// read at all.
+type readers struct {
+	cpu       func(path string) (idle, total uint64, err error)
+	memory    func(path string) (totalKB, availableKB uint64, err error)
+	disk      func(path string) (unix.Statfs_t, error)
+	recording func(root string, selfPID int) (bool, error)
+}
+
 // Snapshot is the last reading of each module. An OK flag is false until its
 // source has produced a readable value; a later read failure keeps the last
 // good value rather than blanking the label.
@@ -62,7 +86,13 @@ type Client struct {
 	updates chan struct{}
 	stop    chan struct{}
 	done    chan struct{}
-	once    sync.Once
+	// samplingCh carries a newer mask to the worker. It is buffered and
+	// coalesced: the main loop never blocks on it and only the last mask
+	// matters.
+	samplingCh chan Sampling
+	once       sync.Once
+
+	readers readers
 
 	mu       sync.Mutex
 	snapshot Snapshot
@@ -77,25 +107,77 @@ type Client struct {
 	previousValid bool
 }
 
-// New reads the initial memory and disk values and a CPU baseline, then starts
-// the single ticker. A second CPU sample follows 100 ms later so the label does
-// not sit at "cpu --" until the first 2 s tick.
-func New() *Client {
-	c := &Client{
-		updates: make(chan struct{}, 1),
-		stop:    make(chan struct{}),
-		done:    make(chan struct{}),
-	}
-	c.refreshMemory()
-	c.refreshDisk()
-	c.refreshRecording()
-	c.baselineCPU()
-	go c.run()
+// New reads every metric and starts the single ticker, exactly as before
+// sampling existed.
+func New() *Client { return NewWithSampling(SamplingAll) }
+
+// NewWithSampling reads only the metrics the mask enables and starts the single
+// ticker. A second CPU sample follows 100 ms later so the label does not sit at
+// "cpu --" until the first 2 s tick.
+func NewWithSampling(sampling Sampling) *Client {
+	c := newClient()
+	c.start(sampling)
 	return c
+}
+
+// newClient builds the channels every client needs. Tests fill the read hooks
+// before start.
+func newClient() *Client {
+	return &Client{
+		updates:    make(chan struct{}, 1),
+		stop:       make(chan struct{}),
+		done:       make(chan struct{}),
+		samplingCh: make(chan Sampling, 1),
+		readers: readers{
+			cpu:    readCPUStat,
+			memory: readMemInfo,
+			disk: func(path string) (unix.Statfs_t, error) {
+				var stats unix.Statfs_t
+				err := unix.Statfs(path, &stats)
+				return stats, err
+			},
+			recording: recordingRunning,
+		},
+	}
+}
+
+// start takes the startup samples the mask allows, then runs the shared worker.
+func (c *Client) start(sampling Sampling) {
+	if sampling.CPU {
+		c.baselineCPU()
+	}
+	if sampling.Memory {
+		c.refreshMemory()
+	}
+	if sampling.Disk {
+		c.refreshDisk()
+	}
+	if sampling.Recording {
+		c.refreshRecording()
+	}
+	go c.run(sampling)
 }
 
 // Updates fires after each tick.
 func (c *Client) Updates() <-chan struct{} { return c.updates }
+
+// SetSampling switches which metrics the shared worker reads. It is safe to
+// call from the main loop while the worker samples: the mask travels over a
+// coalesced buffered channel, so a newer value simply replaces a pending one.
+// The worker samples a newly enabled metric at once instead of waiting for the
+// next 2 s or 30 s tick.
+func (c *Client) SetSampling(sampling Sampling) {
+	// Drop a pending mask; this one supersedes it. Then offer the newest value
+	// without blocking, even after Close when no worker is left to receive it.
+	select {
+	case <-c.samplingCh:
+	default:
+	}
+	select {
+	case c.samplingCh <- sampling:
+	default:
+	}
+}
 
 // Snapshot returns the last reading.
 func (c *Client) Snapshot() Snapshot {
@@ -111,36 +193,90 @@ func (c *Client) Close() {
 	<-c.done
 }
 
-func (c *Client) run() {
+// run owns the sampling mask. SetSampling only posts to samplingCh, so the
+// mask and the CPU baseline have a single writer and need no locking.
+func (c *Client) run(sampling Sampling) {
 	defer close(c.done)
-
-	if c.previousValid {
-		timer := time.NewTimer(cpuWarmup)
-		select {
-		case <-timer.C:
-			c.refreshCPU()
-			c.publish()
-		case <-c.stop:
-			timer.Stop()
-			return
-		}
-	}
 
 	ticker := time.NewTicker(tickInterval)
 	defer ticker.Stop()
+
+	// The warm-up is a one-shot timer, only armed while CPU sampling is on.
+	var warmup *time.Timer
+	var warmupC <-chan time.Time
+	stopWarmup := func() {
+		if warmup != nil {
+			warmup.Stop()
+			warmup = nil
+			warmupC = nil
+		}
+	}
+	startWarmup := func() {
+		stopWarmup()
+		warmup = time.NewTimer(cpuWarmup)
+		warmupC = warmup.C
+	}
+	// start already took a CPU baseline when the mask enabled it; the delayed
+	// second read is what turns that baseline into a reading.
+	if sampling.CPU && c.previousValid {
+		startWarmup()
+	}
+
 	ticks := 0
 	for {
 		select {
 		case <-ticker.C:
 			ticks++
-			c.refreshCPU()
-			c.refreshMemory()
-			c.refreshRecording()
-			if ticks%diskTicks == 0 {
+			if sampling.CPU && warmupC == nil {
+				c.refreshCPU()
+			}
+			if sampling.Memory {
+				c.refreshMemory()
+			}
+			if sampling.Recording {
+				c.refreshRecording()
+			}
+			if sampling.Disk && ticks%diskTicks == 0 {
 				c.refreshDisk()
 			}
 			c.publish()
+		case <-warmupC:
+			warmup = nil
+			warmupC = nil
+			c.refreshCPU()
+			c.publish()
+		case next := <-c.samplingCh:
+			sampled := false
+			switch {
+			case next.CPU && !sampling.CPU:
+				// A stale baseline would report the whole disabled window as
+				// one busy delta, so start over and take the first reading
+				// after the same 100 ms warm-up a fresh client uses.
+				c.previousValid = false
+				c.baselineCPU()
+				startWarmup()
+			case !next.CPU && sampling.CPU:
+				c.previousValid = false
+				stopWarmup()
+			}
+			if next.Memory && !sampling.Memory {
+				c.refreshMemory()
+				sampled = true
+			}
+			if next.Disk && !sampling.Disk {
+				c.refreshDisk()
+				sampled = true
+			}
+			if next.Recording && !sampling.Recording {
+				c.refreshRecording()
+				sampled = true
+			}
+			sampling = next
+			if sampled {
+				c.publish()
+			}
 		case <-c.stop:
+			stopWarmup()
 			return
 		}
 	}
@@ -156,7 +292,7 @@ func (c *Client) publish() {
 // baselineCPU records the first /proc/stat read. The first usage needs a second
 // read, which run takes after the warmup delay.
 func (c *Client) baselineCPU() {
-	idle, total, err := readCPUStat(procStatPath)
+	idle, total, err := c.readers.cpu(procStatPath)
 	if err != nil {
 		c.logOnce(fmt.Errorf("cpu baseline: %w", err))
 		return
@@ -166,7 +302,7 @@ func (c *Client) baselineCPU() {
 }
 
 func (c *Client) refreshCPU() {
-	idle, total, err := readCPUStat(procStatPath)
+	idle, total, err := c.readers.cpu(procStatPath)
 	if err != nil {
 		// A one-off failure keeps the last good reading on screen; the label
 		// only shows "cpu --" while no read has ever succeeded.
@@ -187,7 +323,7 @@ func (c *Client) refreshCPU() {
 }
 
 func (c *Client) refreshMemory() {
-	totalKB, availableKB, err := readMemInfo(procMemPath)
+	totalKB, availableKB, err := c.readers.memory(procMemPath)
 	if err != nil {
 		c.logOnce(fmt.Errorf("memory: %w", err))
 		return
@@ -197,8 +333,8 @@ func (c *Client) refreshMemory() {
 }
 
 func (c *Client) refreshDisk() {
-	var stats unix.Statfs_t
-	if err := unix.Statfs(diskMountPath, &stats); err != nil {
+	stats, err := c.readers.disk(diskMountPath)
+	if err != nil {
 		c.logOnce(fmt.Errorf("disk: %w", err))
 		return
 	}
@@ -210,7 +346,7 @@ func (c *Client) refreshDisk() {
 // refreshRecording runs on the same 2 s tick as CPU and memory, so the dot
 // appears and disappears within one Waybar interval without a second timer.
 func (c *Client) refreshRecording() {
-	active, err := recordingRunning(procRootPath, os.Getpid())
+	active, err := c.readers.recording(procRootPath, os.Getpid())
 	if err != nil {
 		c.logOnce(fmt.Errorf("recording: %w", err))
 		return
