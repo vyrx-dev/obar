@@ -1,6 +1,7 @@
 package battery
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -503,5 +504,177 @@ func TestStaleGetAllCannotOverwriteNewerSignal(t *testing.T) {
 	}
 	if percentage, state, _ := c.Snapshot(); percentage != 90 || state != 4 {
 		t.Fatalf("snapshot after current reply = %d/%d", percentage, state)
+	}
+}
+
+const fakeBatteryPath = dbus.ObjectPath("/org/freedesktop/UPower/devices/battery_BAT0")
+
+// fakeObject answers the one D-Bus call a test cares about.
+type fakeObject struct {
+	call func(method string) *dbus.Call
+}
+
+func (o fakeObject) Call(method string, _ dbus.Flags, _ ...any) *dbus.Call {
+	return o.call(method)
+}
+
+func (o fakeObject) CallWithContext(_ context.Context, method string, _ dbus.Flags, _ ...any) *dbus.Call {
+	return o.call(method)
+}
+
+func (o fakeObject) Go(method string, _ dbus.Flags, _ chan *dbus.Call, _ ...any) *dbus.Call {
+	return o.call(method)
+}
+
+func (o fakeObject) GoWithContext(_ context.Context, method string, _ dbus.Flags, _ chan *dbus.Call, _ ...any) *dbus.Call {
+	return o.call(method)
+}
+
+func (o fakeObject) AddMatchSignal(string, string, ...dbus.MatchOption) *dbus.Call {
+	return &dbus.Call{}
+}
+func (o fakeObject) RemoveMatchSignal(string, string, ...dbus.MatchOption) *dbus.Call {
+	return &dbus.Call{}
+}
+func (o fakeObject) GetProperty(string) (dbus.Variant, error) { return dbus.Variant{}, nil }
+func (o fakeObject) StoreProperty(string, any) error          { return nil }
+func (o fakeObject) SetProperty(string, any) error            { return nil }
+func (o fakeObject) Destination() string                      { return "org.freedesktop.UPower" }
+func (o fakeObject) Path() dbus.ObjectPath                    { return fakeBatteryPath }
+
+// fakeConn stands in for the dedicated system-bus connection so the failed
+// initialization cleanup can be observed without a live UPower daemon.
+type fakeConn struct {
+	object     func(dest string, path dbus.ObjectPath) dbus.BusObject
+	matchErr   error
+	closeCount int
+}
+
+func (f *fakeConn) Object(dest string, path dbus.ObjectPath) dbus.BusObject {
+	if f.object != nil {
+		return f.object(dest, path)
+	}
+	return fakeObject{call: func(string) *dbus.Call { return &dbus.Call{Err: errors.New("unexpected call")} }}
+}
+
+func (f *fakeConn) AddMatchSignal(...dbus.MatchOption) error { return f.matchErr }
+func (f *fakeConn) Signal(chan<- *dbus.Signal)               {}
+func (f *fakeConn) Close() error                             { f.closeCount++; return nil }
+
+func withFakeBus(t *testing.T, conn *fakeConn) {
+	t.Helper()
+	previous := connectSystemBus
+	connectSystemBus = func() (dbusConn, error) { return conn, nil }
+	t.Cleanup(func() { connectSystemBus = previous })
+}
+
+// batteryObject answers EnumerateDevices with one battery and GetAll with a
+// full reading.
+func batteryObject() func(string, dbus.ObjectPath) dbus.BusObject {
+	return func(string, dbus.ObjectPath) dbus.BusObject {
+		return fakeObject{call: func(method string) *dbus.Call {
+			switch method {
+			case "org.freedesktop.UPower.EnumerateDevices":
+				return &dbus.Call{Body: []any{[]dbus.ObjectPath{fakeBatteryPath}}}
+			case "org.freedesktop.DBus.Properties.GetAll":
+				return &dbus.Call{Body: []any{map[string]dbus.Variant{
+					"Percentage": dbus.MakeVariant(87.0),
+					"State":      dbus.MakeVariant(uint32(2)),
+					"NativePath": dbus.MakeVariant("BAT0"),
+				}}}
+			}
+			return &dbus.Call{Err: fmt.Errorf("unexpected call %s", method)}
+		}}
+	}
+}
+
+func TestFailedInitClosesTheBusConnection(t *testing.T) {
+	tests := []struct {
+		name string
+		conn *fakeConn
+	}{
+		{
+			name: "enumeration fails",
+			conn: &fakeConn{object: func(string, dbus.ObjectPath) dbus.BusObject {
+				return fakeObject{call: func(string) *dbus.Call { return &dbus.Call{Err: errors.New("no upower")} }}
+			}},
+		},
+		{
+			name: "no battery device",
+			conn: &fakeConn{object: func(string, dbus.ObjectPath) dbus.BusObject {
+				return fakeObject{call: func(string) *dbus.Call {
+					return &dbus.Call{Body: []any{[]dbus.ObjectPath{"/org/freedesktop/UPower/devices/line_power_AC"}}}
+				}}
+			}},
+		},
+		{
+			name: "match signal fails",
+			conn: &fakeConn{object: batteryObject(), matchErr: errors.New("match failed")},
+		},
+		{
+			name: "property read fails",
+			conn: &fakeConn{object: func(string, dbus.ObjectPath) dbus.BusObject {
+				return fakeObject{call: func(method string) *dbus.Call {
+					if method == "org.freedesktop.UPower.EnumerateDevices" {
+						return &dbus.Call{Body: []any{[]dbus.ObjectPath{fakeBatteryPath}}}
+					}
+					return &dbus.Call{Err: errors.New("get all failed")}
+				}}
+			}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			withFakeBus(t, tt.conn)
+			c := New()
+			c.Close()
+			if tt.conn.closeCount != 1 {
+				t.Fatalf("close calls = %d, want the failed connection closed exactly once", tt.conn.closeCount)
+			}
+			if c.conn != nil {
+				t.Fatalf("failed client kept a connection: %v", c.conn)
+			}
+		})
+	}
+}
+
+func TestCloseReleasesTheBusConnectionAndJoinsTheWatcher(t *testing.T) {
+	conn := &fakeConn{object: batteryObject()}
+	withFakeBus(t, conn)
+	c := New()
+	if percentage, state, ok := c.Snapshot(); !ok || percentage != 87 || state != 2 {
+		t.Fatalf("live snapshot = %d, %d, %v, want 87, 2, true", percentage, state, ok)
+	}
+	if conn.closeCount != 0 {
+		t.Fatal("a healthy connection was closed before Close")
+	}
+
+	c.Close()
+	c.Close()
+	if conn.closeCount != 1 {
+		t.Fatalf("close calls = %d, want one", conn.closeCount)
+	}
+}
+
+func TestCloseUnblocksTheWatcherWithoutAClosedSignalChannel(t *testing.T) {
+	c := &Client{updates: make(chan struct{}, 1), signals: make(chan *dbus.Signal, 4), done: make(chan struct{})}
+	c.startWatch()
+	c.signals <- batteryPropertiesChanged(map[string]dbus.Variant{
+		"Percentage": dbus.MakeVariant(42.5),
+		"State":      dbus.MakeVariant(uint32(1)),
+	})
+	waitForBattery(t, c, "watcher alive", func(percentage int, state uint32, ok bool) bool {
+		return percentage == 43 && state == 1 && ok
+	})
+
+	// Close must join the watcher even though no connection ever closed the
+	// signal channel. A second Close must return immediately too.
+	c.Close()
+	c.Close()
+
+	c.signals <- batteryPropertiesChanged(map[string]dbus.Variant{"Percentage": dbus.MakeVariant(1.0)})
+	time.Sleep(20 * time.Millisecond)
+	if percentage, _, _ := c.Snapshot(); percentage != 43 {
+		t.Fatalf("snapshot = %d after Close, want the watcher to be gone", percentage)
 	}
 }
