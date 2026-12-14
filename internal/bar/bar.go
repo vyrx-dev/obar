@@ -55,7 +55,7 @@ type Clients struct {
 	// first-read flag and whether the module is shown at all.
 	GitHubUnread func() (count int, ok bool, visible bool)
 	// TimerLine returns the immutable countdown progress snapshot for the
-	// bottom edge line. The zero value hides the line.
+	// desktop-facing edge line. The zero value hides the line.
 	TimerLine      func() TimerLine
 	Media          *mpris.Client
 	Tray           *tray.Client
@@ -176,10 +176,14 @@ func LayoutFromModules(modules []settings.Module) Layout {
 
 // Bar is one output's bar surface plus the state needed to draw it.
 type Bar struct {
-	client        *wl.Client
-	outputName    string
-	output        *wl.Output
-	placement     theme.BarPlacement
+	client     *wl.Client
+	outputName string
+	output     *wl.Output
+	placement  theme.BarPlacement
+	// barAtTop mirrors placement.Position for the draw thread: SetPlacement
+	// updates it atomically before reanchoring, and New initializes it before
+	// the first Realize.
+	barAtTop      atomic.Bool
 	scale         int32
 	surface       *wl.LayerSurface
 	faces         *render.FaceSet
@@ -373,6 +377,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 	if clients.WorkspaceStyle == modules.WorkspacePills {
 		b.workspaceStyle.Store(uint32(modules.WorkspacePills))
 	}
+	b.barAtTop.Store(placement.Position == theme.BarTop)
 	surface.Draw = b.draw
 	surface.BlurRegion = barBlurRegion
 	surface.OnFrame = b.frameStep
@@ -487,7 +492,11 @@ func (b *Bar) EndDrag() {
 // resumes painting immediately. The margin moves with it, so the bar keeps its
 // distance from the edge it lands on.
 func (b *Bar) SetPlacement(placement theme.BarPlacement) {
+	b.barAtTop.Store(placement.Position == theme.BarTop)
 	b.placement = placement
+	if b.surface == nil {
+		return
+	}
 	marginTop, marginRight, marginBottom, marginLeft := placement.SurfaceMargins()
 	_ = b.surface.SetMargin(marginTop, marginRight, marginBottom, marginLeft)
 	b.surface.SetKeyboardInteractivity(wl.KeyboardNone)
@@ -848,8 +857,8 @@ func (b *Bar) BluetoothContains(x, y int32) bool {
 }
 
 // ClockContains reports whether a logical surface coordinate is inside the
-// clock's hit box. The clock opens the calendar; middle and right clicks there
-// do nothing.
+// clock's hit box. Left-click opens the calendar, middle-click opens the timer
+// card, and right-click opens the Notification Center.
 func (b *Bar) ClockContains(x, y int32) bool {
 	return containsBox(b.box(ModuleClock).Load(), x, y, b.scale)
 }
@@ -1219,8 +1228,8 @@ func (d *moduleDraw) mediaLabel(leftBound, rightBound, reserved int32) (string, 
 	return label, width
 }
 
-// drawClock renders the plain HH:MM clock. The timer lives on the bottom
-// progress line instead of shifting the clock or its hit box.
+// drawClock renders the plain HH:MM clock. The timer lives on the
+// desktop-facing progress line instead of shifting the clock or its hit box.
 func (d *moduleDraw) drawClock(canvas *render.Canvas, rightLimit int32) (int32, int32) {
 	return modules.DrawClock(canvas, d.bar.faces, d.scale, rightLimit)
 }

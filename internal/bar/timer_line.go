@@ -56,9 +56,10 @@ func (l TimerLine) Color() color.RGBA {
 }
 
 // drawTimerLine paints the progress line last on the actual bar canvas, after
-// all sections, so it overlays the bottom edge without affecting layout or hit
-// boxes. It restores a numbered urgent workspace underline directly above the
-// line whenever the line covers that cell.
+// all sections, so it overlays the desktop-facing (inner) edge without
+// affecting layout or hit boxes. A bottom bar puts it at y=0; a top bar puts
+// it at the bottom of the bar, where it restores a numbered urgent workspace
+// underline directly above the line whenever the line covers that cell.
 func (b *Bar) drawTimerLine(canvas *render.Canvas, line TimerLine, scale int32, style modules.WorkspaceStyle) {
 	width := line.Width(canvas.W)
 	if width <= 0 {
@@ -74,9 +75,15 @@ func (b *Bar) drawTimerLine(canvas *render.Canvas, line TimerLine, scale int32, 
 	if height <= 0 {
 		return
 	}
-	y := canvas.H - height
+	atTop := b.barAtTop.Load()
+	y := int32(0)
+	if atTop {
+		y = canvas.H - height
+	}
 	canvas.FillRect(0, y, width, height, line.Color())
-	b.drawUrgentAboveTimer(canvas, width, y, style)
+	if atTop {
+		b.drawUrgentAboveTimer(canvas, width, y, style)
+	}
 }
 
 func (b *Bar) drawUrgentAboveTimer(canvas *render.Canvas, timerWidth, timerY int32, style modules.WorkspaceStyle) {

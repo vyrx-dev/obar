@@ -4470,15 +4470,10 @@ func main() {
 		}
 	}
 	// The reusable wakeup exists only while a countdown runs. Paused, idle and
-	// awaiting-next stop and drain it, leaving the idle loop with no timer.
+	// awaiting-next stop it, leaving the idle loop with no timer.
 	stopTimerWake := func() {
 		if timerWake != nil {
-			if !timerWake.Stop() {
-				select {
-				case <-timerWake.C:
-				default:
-				}
-			}
+			timerWake.Stop()
 		}
 		timerWakeC = nil
 	}
@@ -4511,12 +4506,6 @@ func main() {
 		if timerWake == nil {
 			timerWake = time.NewTimer(interval)
 		} else {
-			if !timerWake.Stop() {
-				select {
-				case <-timerWake.C:
-				default:
-				}
-			}
 			timerWake.Reset(interval)
 		}
 		timerWakeC = timerWake.C
@@ -4546,16 +4535,19 @@ func main() {
 		}
 	}
 	// publishTimerSnapshot stores the new line before any bar repaint so the
-	// draw path always observes the state that triggered the invalidation.
-	publishTimerSnapshot := func(snapshot timer.Snapshot, forceMenu bool) {
+	// draw path always observes the state that triggered the invalidation. A
+	// caller that repaints every surface itself passes invalidateLine=false.
+	publishTimerSnapshot := func(snapshot timer.Snapshot, forceMenu, invalidateLine bool) {
 		next := timerLineFromSnapshot(snapshot)
 		previous := timerLine.Swap(next)
 		syncTimerWake(snapshot)
 		refreshTimerMenu(snapshot, forceMenu)
-		invalidateTimerLine(previous, next)
+		if invalidateLine {
+			invalidateTimerLine(previous, next)
+		}
 	}
 	settleTimerChange := func() {
-		publishTimerSnapshot(timerCtrl.SnapshotNow(), true)
+		publishTimerSnapshot(timerCtrl.SnapshotNow(), true, true)
 	}
 	deliverTimerEvent := func(event timer.CompletionEvent) {
 		if !event.Completed {
@@ -5132,7 +5124,7 @@ func main() {
 			timerWakeC = nil
 			event, _ := timerCtrl.TickNow()
 			deliverTimerEvent(event)
-			publishTimerSnapshot(timerCtrl.SnapshotNow(), false)
+			publishTimerSnapshot(timerCtrl.SnapshotNow(), false, true)
 		case <-osdBrightnessStarts:
 			startBrightness()
 		case percent := <-brightnessUpdates:
@@ -5218,7 +5210,7 @@ func main() {
 			// the persistent toast appears immediately.
 			event, _ := timerCtrl.TickNow()
 			deliverTimerEvent(event)
-			publishTimerSnapshot(timerCtrl.SnapshotNow(), false)
+			publishTimerSnapshot(timerCtrl.SnapshotNow(), false, false)
 			invalidateAll()
 		case <-batteryUpdates:
 			if demand.enabled[bar.ModuleBattery] {
