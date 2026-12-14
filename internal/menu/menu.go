@@ -2809,11 +2809,16 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			face := m.cardFace(m.faces.Small)
 			headingAscent, headingDescent, _ := face.Metrics()
 			baseline := top + (rowHeight+int32(headingAscent)-int32(headingDescent))/2
+			labelWidth := int32(face.MeasureString(item.Label))
 			canvas.DrawString(face, contentX, baseline, item.Label, withContent(theme.MenuSecondaryForeground))
 			if item.Trailing != "" {
-				trailingWidth := int32(face.MeasureString(item.Trailing))
-				canvas.DrawString(face, rightEdge-trailingWidth, baseline, item.Trailing,
-					withContent(theme.MenuForeground))
+				avail := rightEdge - (contentX + labelWidth + 8*scale)
+				if avail > 0 {
+					fitted := fitText(face, item.Trailing, avail)
+					trailingWidth := int32(face.MeasureString(fitted))
+					canvas.DrawString(face, rightEdge-trailingWidth, baseline, fitted,
+						withContent(theme.MenuForeground))
+				}
 			}
 			return
 		}
@@ -3046,8 +3051,14 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		} else if item.QuietLabel {
 			labelFace = endFace
 			labelMeasure = func(text string) int32 { return int32(labelFace.MeasureString(text)) }
+			quietColour := theme.MenuSecondaryForeground
+			if item.DetailCritical {
+				quietColour = theme.MenuCriticalForeground
+			} else if item.DetailWarning {
+				quietColour = theme.WarningForeground
+			}
 			labelDraw = func(x, baseline int32, text string, _ color.RGBA) {
-				canvas.DrawString(labelFace, x, baseline, text, withContent(theme.MenuSecondaryForeground))
+				canvas.DrawString(labelFace, x, baseline, text, withContent(quietColour))
 			}
 		}
 		fitted := fitText(labelFace, item.Label, labelWidth)
@@ -4708,17 +4719,46 @@ func drawMeterSegments(canvas *render.Canvas, segments []MeterSegment, x, y, wid
 				if minSlice < 1 {
 					minSlice = 1
 				}
-				for index, colour := range colours {
-					left, right := edges[index], edges[index+1]
-					// A folder share below one device pixel still keeps one
-					// visible pixel, so a tiny folder never vanishes from the
-					// segmented meter or corrupts its neighbours' widths.
-					if right < left+minSlice {
-						right = left + minSlice
-						if right > x+width {
-							right = x + width
+				widths := make([]int32, len(weights))
+				for index := range weights {
+					widths[index] = edges[index+1] - edges[index]
+				}
+				// Guarantee every positive slice at least minSlice non-overlapping
+				// pixels inside filledWidth by borrowing from the widest slices.
+				if filledWidth >= int32(len(widths))*minSlice {
+					var deficit int32
+					for index := range widths {
+						if widths[index] < minSlice {
+							deficit += minSlice - widths[index]
+							widths[index] = minSlice
 						}
 					}
+					for deficit > 0 {
+						widest := -1
+						for index, w := range widths {
+							if w > minSlice && (widest < 0 || w > widths[widest]) {
+								widest = index
+							}
+						}
+						if widest < 0 {
+							break
+						}
+						take := widths[widest] - minSlice
+						if take > deficit {
+							take = deficit
+						}
+						widths[widest] -= take
+						deficit -= take
+					}
+					cursorX := x
+					edges[0] = cursorX
+					for index, w := range widths {
+						cursorX += w
+						edges[index+1] = cursorX
+					}
+				}
+				for index, colour := range colours {
+					left, right := edges[index], edges[index+1]
 					sliceWidth := right - left
 					if sliceWidth <= 0 {
 						continue

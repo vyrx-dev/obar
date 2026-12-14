@@ -843,3 +843,53 @@ func TestMeterSegmentsKeepTinySliceVisible(t *testing.T) {
 		})
 	}
 }
+
+func TestMeterSegmentsKeepConsecutiveTinySlicesBeforeOther(t *testing.T) {
+	for _, scale := range []int32{1, 2} {
+		t.Run(fmt.Sprintf("scale%d", scale), func(t *testing.T) {
+			item := Item{
+				ID:       "storage",
+				Label:    "308G / 459G",
+				Trailing: "146G free",
+				Level:    66,
+				Meter:    true,
+				Static:   true,
+				Height:   34,
+				MeterSegments: []MeterSegment{
+					{Percent: 20, Color: theme.DiskSegmentColors[0]},
+					{Percent: 0.05, Color: theme.DiskSegmentColors[4]},
+					{Percent: 0.02, Color: theme.DiskSegmentColors[5]},
+					{Percent: 45.93, Color: theme.DiskOtherFill},
+				},
+			}
+			m := meterTestMenu(t, []Item{item}, 260)
+			canvas := drawMeterAtScale(m, scale)
+
+			contentX := int32(theme.MenuTextIndent) * scale
+			contentW := int32(260)*scale - 2*contentX
+			trackY := (theme.MenuBorderWidth + int32(34) - meterTrackGap - theme.MeterTrackHeight) * scale
+			midY := trackY + theme.MeterTrackHeight*scale/2
+
+			var rose, teal, other int
+			for x := contentX; x < contentX+contentW; x++ {
+				switch redAt(canvas, x, midY) {
+				case theme.DiskSegmentColors[4].R:
+					rose++
+				case theme.DiskSegmentColors[5].R:
+					teal++
+				case theme.DiskOtherFill.R:
+					other++
+				}
+			}
+			if rose < int(scale) {
+				t.Errorf("dusty rose slice pixels = %d, want >= %d", rose, scale)
+			}
+			if teal < int(scale) {
+				t.Errorf("muted teal slice pixels = %d, want >= %d", teal, scale)
+			}
+			if other < 10*int(scale) {
+				t.Errorf("other slice pixels = %d, want >= %d", other, 10*scale)
+			}
+		})
+	}
+}
