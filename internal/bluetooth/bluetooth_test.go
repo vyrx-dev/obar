@@ -2,7 +2,9 @@ package bluetooth
 
 import (
 	"errors"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -528,5 +530,375 @@ func TestSetWithoutAConnectionReportsUnavailable(t *testing.T) {
 	err := c.set(budsPath, deviceInterface, "Trusted", dbus.MakeVariant(true), propertyTimeout)
 	if !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("set without a connection = %v, want ErrUnavailable", err)
+	}
+}
+
+// fakeScanRunner stands in for the BlueZ discovery calls. A test can gate Start
+// to hold the call in flight and drive the close race deterministically.
+type fakeScanRunner struct {
+	mu        sync.Mutex
+	startErr  error
+	stopErr   error
+	started   chan struct{}
+	release   chan struct{}
+	starts    []dbus.ObjectPath
+	stops     []dbus.ObjectPath
+	refreshes int
+}
+
+func (f *fakeScanRunner) Start(adapter dbus.ObjectPath) error {
+	f.mu.Lock()
+	f.starts = append(f.starts, adapter)
+	started, release, err := f.started, f.release, f.startErr
+	f.mu.Unlock()
+	if started != nil {
+		close(started)
+	}
+	if release != nil {
+		<-release
+	}
+	return err
+}
+
+func (f *fakeScanRunner) Stop(adapter dbus.ObjectPath) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stops = append(f.stops, adapter)
+	return f.stopErr
+}
+
+func (f *fakeScanRunner) Refresh() error {
+	f.mu.Lock()
+	f.refreshes++
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *fakeScanRunner) setStopErr(err error) {
+	f.mu.Lock()
+	f.stopErr = err
+	f.mu.Unlock()
+}
+
+func (f *fakeScanRunner) startCalls() []dbus.ObjectPath {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]dbus.ObjectPath(nil), f.starts...)
+}
+
+func (f *fakeScanRunner) stopCalls() []dbus.ObjectPath {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]dbus.ObjectPath(nil), f.stops...)
+}
+
+func (f *fakeScanRunner) refreshCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.refreshes
+}
+
+func discoveryClient(t *testing.T) (*Client, *fakeScanRunner) {
+	t.Helper()
+	c := testClient()
+	c.adapters[adapterPath] = mergeAdapter(adapter{}, adapterFixture())
+	runner := &fakeScanRunner{}
+	c.runner = runner
+	return c, runner
+}
+
+func waitForCondition(t *testing.T, what string, ready func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !ready() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestStartDiscoveryRequiresAPoweredAdapter(t *testing.T) {
+	c, runner := discoveryClient(t)
+	c.mu.Lock()
+	c.adapters[adapterPath] = mergeAdapter(c.adapters[adapterPath], map[string]dbus.Variant{
+		"Powered": dbus.MakeVariant(false),
+	})
+	c.publishLocked()
+	c.mu.Unlock()
+
+	if err := c.StartDiscovery(); !errors.Is(err, ErrAdapterOff) {
+		t.Fatalf("start on an off adapter = %v, want ErrAdapterOff", err)
+	}
+	if got := runner.startCalls(); len(got) != 0 {
+		t.Fatalf("StartDiscovery reached BlueZ: %v", got)
+	}
+
+	empty := testClient()
+	empty.runner = runner
+	if err := empty.StartDiscovery(); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("start without an adapter = %v, want ErrUnavailable", err)
+	}
+}
+
+// A card that closes while BlueZ's StartDiscovery is still in flight must not
+// leave discovery running: the reply is stale, so obar immediately releases the
+// session it was just handed instead of recording it.
+func TestStopDiscoveryReleasesStartInFlight(t *testing.T) {
+	c, runner := discoveryClient(t)
+	runner.started = make(chan struct{})
+	runner.release = make(chan struct{})
+
+	started := make(chan error, 1)
+	go func() { started <- c.StartDiscovery() }()
+	<-runner.started
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- c.StopDiscovery() }()
+	waitForCondition(t, "stop intent", func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return !c.scanDesired
+	})
+	close(runner.release)
+
+	if err := <-started; err != nil {
+		t.Fatalf("start discovery: %v", err)
+	}
+	if err := <-stopped; err != nil {
+		t.Fatalf("stop discovery: %v", err)
+	}
+	if got := runner.startCalls(); len(got) != 1 || got[0] != adapterPath {
+		t.Fatalf("start calls = %v, want one on %s", got, adapterPath)
+	}
+	if got := runner.stopCalls(); len(got) != 1 || got[0] != adapterPath {
+		t.Fatalf("the stale session was not released: stop calls = %v", got)
+	}
+	if c.Snapshot().ScanOwned {
+		t.Fatal("a stale start claimed discovery ownership")
+	}
+	c.mu.Lock()
+	owned, desired, adapter := c.scanOwned, c.scanDesired, c.scanAdapter
+	c.mu.Unlock()
+	if owned || desired || adapter != "" {
+		t.Fatalf("local discovery state = owned %v desired %v adapter %q", owned, desired, adapter)
+	}
+
+	// The release happened once; a later stop has nothing left to call.
+	if err := c.StopDiscovery(); err != nil {
+		t.Fatalf("second stop discovery: %v", err)
+	}
+	if got := runner.stopCalls(); len(got) != 1 {
+		t.Fatalf("second stop called BlueZ again: %v", got)
+	}
+}
+
+// A radio that powers off while the start is in flight makes that start stale
+// too, so the acquired session is released and no ownership is recorded.
+func TestPowerOffDuringStartReleasesTheSession(t *testing.T) {
+	c, runner := discoveryClient(t)
+	runner.started = make(chan struct{})
+	runner.release = make(chan struct{})
+
+	started := make(chan error, 1)
+	go func() { started <- c.StartDiscovery() }()
+	<-runner.started
+
+	c.handlePropertiesChanged(adapterPath, []interface{}{
+		adapterInterface,
+		map[string]dbus.Variant{"Powered": dbus.MakeVariant(false), "Discovering": dbus.MakeVariant(false)},
+		[]string{},
+	})
+	close(runner.release)
+
+	if err := <-started; err != nil {
+		t.Fatalf("start discovery: %v", err)
+	}
+	if got := runner.stopCalls(); len(got) != 1 || got[0] != adapterPath {
+		t.Fatalf("the stale session was not released: stop calls = %v", got)
+	}
+	if c.Snapshot().ScanOwned {
+		t.Fatal("a start that raced a power-off claimed ownership")
+	}
+}
+
+// An externally running scan already produces the rows the card wants. obar
+// must follow it without acquiring (and later stopping) a second session.
+func TestStartDiscoveryFollowsAnExternalScan(t *testing.T) {
+	c, runner := discoveryClient(t)
+	c.mu.Lock()
+	c.adapters[adapterPath] = mergeAdapter(c.adapters[adapterPath], map[string]dbus.Variant{"Discovering": dbus.MakeVariant(true)})
+	c.publishLocked()
+	c.mu.Unlock()
+
+	if err := c.StartDiscovery(); err != nil {
+		t.Fatalf("start while another client scans: %v", err)
+	}
+	if got := runner.startCalls(); len(got) != 0 {
+		t.Fatalf("StartDiscovery acquired its own session: %v", got)
+	}
+	if c.Snapshot().ScanOwned {
+		t.Fatal("an external scan was adopted")
+	}
+	if err := c.StopDiscovery(); err != nil {
+		t.Fatalf("stop an external scan: %v", err)
+	}
+	if got := runner.stopCalls(); len(got) != 0 {
+		t.Fatalf("StopDiscovery touched an external scan: %v", got)
+	}
+}
+
+// BlueZ answering InProgress means a session already exists that obar did not
+// create. The call stays quiet, refreshes the snapshot and claims nothing.
+func TestStartDiscoveryInProgressClaimsNothing(t *testing.T) {
+	c, runner := discoveryClient(t)
+	busy := dbus.Error{Name: inProgressError, Body: []interface{}{"Operation already in progress"}}
+	runner.startErr = busy
+	if !IsInProgress(busy) {
+		t.Fatal("IsInProgress missed org.bluez.Error.InProgress")
+	}
+	if IsInProgress(errors.New("no discovery")) {
+		t.Fatal("IsInProgress reported a plain error as busy")
+	}
+
+	for i := 0; i < 3; i++ {
+		if err := c.StartDiscovery(); err != nil {
+			t.Fatalf("start %d on a busy adapter: %v", i, err)
+		}
+	}
+	if c.Snapshot().ScanOwned {
+		t.Fatal("InProgress claimed discovery ownership")
+	}
+	if got := runner.stopCalls(); len(got) != 0 {
+		t.Fatalf("InProgress released a session obar never owned: %v", got)
+	}
+	if got := runner.refreshCalls(); got != 3 {
+		t.Fatalf("refresh calls = %d, want the snapshot refreshed after each busy reply", got)
+	}
+}
+
+// Adapter removal and power-off bump the generation, which invalidates a start
+// in flight, and clear every local discovery field.
+func TestAdapterLossInvalidatesDiscovery(t *testing.T) {
+	c, _ := discoveryClient(t)
+	if err := c.StartDiscovery(); err != nil {
+		t.Fatalf("start discovery: %v", err)
+	}
+	c.mu.Lock()
+	generation := c.scanGen
+	c.mu.Unlock()
+	if !c.Snapshot().ScanOwned {
+		t.Fatal("a successful start did not claim ownership")
+	}
+
+	c.handlePropertiesChanged(adapterPath, []interface{}{
+		adapterInterface,
+		map[string]dbus.Variant{"Powered": dbus.MakeVariant(false)},
+		[]string{},
+	})
+	c.mu.Lock()
+	if c.scanOwned || c.scanDesired || c.scanAdapter != "" {
+		t.Fatalf("power-off left discovery state: owned %v desired %v adapter %q", c.scanOwned, c.scanDesired, c.scanAdapter)
+	}
+	if c.scanGen <= generation {
+		t.Fatalf("power-off did not bump the generation: %d -> %d", generation, c.scanGen)
+	}
+	generation = c.scanGen
+	c.mu.Unlock()
+	if c.Snapshot().ScanOwned {
+		t.Fatal("the snapshot kept scanning ownership after power-off")
+	}
+
+	// Power returns and obar owns a fresh session; removing the adapter then
+	// clears the state again.
+	c.mu.Lock()
+	c.adapters[adapterPath] = mergeAdapter(c.adapters[adapterPath], map[string]dbus.Variant{
+		"Powered":     dbus.MakeVariant(true),
+		"Discovering": dbus.MakeVariant(false),
+	})
+	c.publishLocked()
+	c.mu.Unlock()
+	if err := c.StartDiscovery(); err != nil {
+		t.Fatalf("start after power-on: %v", err)
+	}
+	if !c.Snapshot().ScanOwned {
+		t.Fatal("the restart did not claim ownership")
+	}
+
+	c.handleInterfacesRemoved([]interface{}{adapterPath, []string{adapterInterface}})
+	c.mu.Lock()
+	if c.scanOwned || c.scanDesired || c.scanAdapter != "" {
+		t.Fatalf("adapter removal left discovery state: owned %v desired %v adapter %q", c.scanOwned, c.scanDesired, c.scanAdapter)
+	}
+	if c.scanGen <= generation {
+		t.Fatalf("adapter removal did not bump the generation: %d -> %d", generation, c.scanGen)
+	}
+	c.mu.Unlock()
+	if snapshot := c.Snapshot(); snapshot.Present || snapshot.ScanOwned {
+		t.Fatalf("snapshot after adapter removal = %+v", snapshot)
+	}
+}
+
+// A busy stop must not pretend the live session was released: InProgress keeps
+// ownership so a later stop retries, while NotReady/gone means nothing is left.
+func TestStopDiscoveryKeepsOwnershipOnBusy(t *testing.T) {
+	c, runner := discoveryClient(t)
+	if err := c.StartDiscovery(); err != nil {
+		t.Fatalf("start discovery: %v", err)
+	}
+	runner.setStopErr(dbus.Error{Name: inProgressError, Body: []interface{}{"Operation already in progress"}})
+
+	err := c.StopDiscovery()
+	if err == nil {
+		t.Fatal("a busy stop reported success")
+	}
+	if !IsInProgress(err) {
+		t.Fatalf("busy stop error = %v, want InProgress", err)
+	}
+	if !c.Snapshot().ScanOwned {
+		t.Fatal("a busy stop cleared ownership of a live session")
+	}
+	c.mu.Lock()
+	adapter := c.scanAdapter
+	c.mu.Unlock()
+	if adapter != adapterPath {
+		t.Fatalf("busy stop forgot the owning adapter: %q", adapter)
+	}
+
+	// This time BlueZ says there is no discovery to stop; the state goes.
+	runner.setStopErr(dbus.Error{Name: notReadyError})
+	if err := c.StopDiscovery(); err != nil {
+		t.Fatalf("stop with no session left: %v", err)
+	}
+	if c.Snapshot().ScanOwned {
+		t.Fatal("ownership survived a stop BlueZ reported as gone")
+	}
+}
+
+func TestStopDiscoveryClearsWhenBlueZHasNoSession(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"not ready", dbus.Error{Name: notReadyError}},
+		{"does not exist", dbus.Error{Name: doesNotExistError}},
+		{"no discovery started", dbus.Error{Name: failedError, Body: []interface{}{"No discovery started"}}},
+		{"unknown object", dbus.Error{Name: unknownObjectError}},
+		{"service unknown", dbus.Error{Name: serviceUnknownError}},
+		{"bus unavailable", ErrUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, runner := discoveryClient(t)
+			if err := c.StartDiscovery(); err != nil {
+				t.Fatalf("start discovery: %v", err)
+			}
+			runner.setStopErr(tc.err)
+			if err := c.StopDiscovery(); err != nil {
+				t.Fatalf("stop with %v: %v", tc.err, err)
+			}
+			if c.Snapshot().ScanOwned {
+				t.Fatal("ownership survived a stop BlueZ reported as gone")
+			}
+		})
 	}
 }

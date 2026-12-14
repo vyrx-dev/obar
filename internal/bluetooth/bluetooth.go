@@ -29,6 +29,15 @@ const (
 	agentManagerPath       = dbus.ObjectPath("/org/bluez")
 	agentManagerInterface  = "org.bluez.AgentManager1"
 
+	// BlueZ error names discovery has to tell apart: InProgress means another
+	// session is already scanning, the rest mean no session is left to stop.
+	inProgressError     = "org.bluez.Error.InProgress"
+	notReadyError       = "org.bluez.Error.NotReady"
+	doesNotExistError   = "org.bluez.Error.DoesNotExist"
+	failedError         = "org.bluez.Error.Failed"
+	unknownObjectError  = "org.freedesktop.DBus.Error.UnknownObject"
+	serviceUnknownError = "org.freedesktop.DBus.Error.ServiceUnknown"
+
 	pairTimeout       = 30 * time.Second
 	connectTimeout    = 30 * time.Second
 	disconnectTimeout = 10 * time.Second
@@ -40,6 +49,9 @@ var ErrUnavailable = errors.New("bluetooth: BlueZ is not available")
 
 // ErrBusy is returned when an action is already running for the same device.
 var ErrBusy = errors.New("bluetooth: an operation is already running for this device")
+
+// ErrAdapterOff is returned when a scan is requested while the adapter is off.
+var ErrAdapterOff = errors.New("bluetooth: the adapter is powered off")
 
 // Snapshot is the whole state the bar and the card read: the adapter and its
 // devices. A missing adapter means the module is hidden.
@@ -92,13 +104,24 @@ func (s Snapshot) ConnectedDevice() bool {
 
 // Client keeps one system-bus connection and a cached snapshot. Signals mutate
 // the cache in place; Updates fires only when the snapshot actually changed.
+//
+// Discovery has its own lifecycle: scanDesired is the caller's intent,
+// scanOwned says obar holds a BlueZ session, scanAdapter is the adapter that
+// session belongs to, and scanGen invalidates a start still in flight. scanOpMu
+// serializes the BlueZ discovery calls so a start and a stop never interleave,
+// while c.mu is only ever held for the short bookkeeping around them.
 type Client struct {
-	mu         sync.Mutex
-	adapters   map[dbus.ObjectPath]adapter
-	devices    map[dbus.ObjectPath]device
-	snapshot   Snapshot
-	scanOwned  bool
-	operations map[dbus.ObjectPath]bool
+	mu          sync.Mutex
+	scanOpMu    sync.Mutex
+	adapters    map[dbus.ObjectPath]adapter
+	devices     map[dbus.ObjectPath]device
+	snapshot    Snapshot
+	scanDesired bool
+	scanOwned   bool
+	scanAdapter dbus.ObjectPath
+	scanGen     uint64
+	runner      scanRunner
+	operations  map[dbus.ObjectPath]bool
 
 	conn      *dbus.Conn
 	signals   chan *dbus.Signal
@@ -132,6 +155,35 @@ type device struct {
 	hasRSSI    bool
 	battery    int
 	hasBattery bool
+}
+
+// scanRunner performs the BlueZ discovery calls. It exists so a test can hold
+// StartDiscovery open and drive the close race; a production client talks to
+// the system bus.
+type scanRunner interface {
+	Start(adapter dbus.ObjectPath) error
+	Stop(adapter dbus.ObjectPath) error
+	Refresh() error
+}
+
+type busRunner struct{ client *Client }
+
+func (r busRunner) Start(adapter dbus.ObjectPath) error {
+	return r.client.call(adapter, adapterInterface+".StartDiscovery", propertyTimeout)
+}
+
+func (r busRunner) Stop(adapter dbus.ObjectPath) error {
+	return r.client.call(adapter, adapterInterface+".StopDiscovery", propertyTimeout)
+}
+
+func (r busRunner) Refresh() error { return r.client.readAll() }
+
+// scan returns the runner for this client. An unset runner is the bus.
+func (c *Client) scan() scanRunner {
+	if c.runner != nil {
+		return c.runner
+	}
+	return busRunner{client: c}
 }
 
 // New connects to the system bus and reads the current tree. A missing bus or
@@ -250,7 +302,7 @@ func (c *Client) handleOwner(body []interface{}) {
 		c.mu.Lock()
 		c.adapters = make(map[dbus.ObjectPath]adapter)
 		c.devices = make(map[dbus.ObjectPath]device)
-		c.scanOwned = false
+		c.resetDiscoveryLocked()
 		c.publishLocked()
 		c.mu.Unlock()
 	case newOwner != "":
@@ -308,8 +360,10 @@ func (c *Client) handleInterfacesRemoved(body []interface{}) {
 	for _, name := range interfaces {
 		switch name {
 		case adapterInterface:
+			// The target is resolved before the delete so a removed primary is
+			// still recognised as the adapter the current session used.
+			c.invalidateScanLocked(path)
 			delete(c.adapters, path)
-			c.scanOwned = false
 		case deviceInterface:
 			delete(c.devices, path)
 		case batteryInterface:
@@ -349,8 +403,8 @@ func (c *Client) handlePropertiesChanged(path dbus.ObjectPath, body []interface{
 		}
 		current = mergeAdapter(current, changed)
 		c.adapters[path] = current
-		if !current.discovering {
-			c.scanOwned = false
+		if !current.powered || !current.discovering {
+			c.invalidateScanLocked(path)
 		}
 	case deviceInterface:
 		current, exists := c.devices[path]
@@ -408,6 +462,7 @@ func (c *Client) readAll() error {
 
 	c.mu.Lock()
 	c.adapters, c.devices = adapters, devices
+	c.reconcileScanLocked()
 	c.publishLocked()
 	c.mu.Unlock()
 	c.clearLog()
@@ -428,12 +483,7 @@ func (c *Client) publishLocked() {
 		ScanOwned: c.scanOwned,
 	}
 	if len(c.adapters) > 0 {
-		paths := make([]dbus.ObjectPath, 0, len(c.adapters))
-		for path := range c.adapters {
-			paths = append(paths, path)
-		}
-		sort.Slice(paths, func(i, j int) bool { return paths[i] < paths[j] })
-		primary := paths[0]
+		primary := c.primaryAdapterLocked()
 		current := c.adapters[primary]
 		next.AdapterPath = primary
 		next.Powered = current.powered
@@ -521,51 +571,252 @@ func (c *Client) SetPowered(powered bool) error {
 }
 
 // StartDiscovery starts a scan and records that obar owns it. Discovering is
-// adapter-global, so an existing scan is never adopted.
+// adapter-global, so a scan another client already runs is followed, never
+// adopted.
+//
+// The BlueZ call runs outside c.mu but under scanOpMu. Its reply is re-validated
+// against the intent captured before the call: a card that closed, an adapter
+// that changed or a radio that powered off while the call was in flight releases
+// the session BlueZ just handed out instead of leaking it.
 func (c *Client) StartDiscovery() error {
-	adapterPath := c.AdapterPath()
-	if adapterPath == "" {
-		return ErrUnavailable
-	}
-	if err := c.begin(adapterPath); err != nil {
-		return err
-	}
-	defer c.end(adapterPath)
-	if err := c.call(adapterPath, adapterInterface+".StartDiscovery", propertyTimeout); err != nil {
-		return fmt.Errorf("start discovery: %w", err)
-	}
 	c.mu.Lock()
-	c.scanOwned = true
-	c.publishLocked()
+	adapterPath, current, ok := c.adapterStateLocked()
+	switch {
+	case !ok:
+		c.mu.Unlock()
+		return ErrUnavailable
+	case !current.powered:
+		c.mu.Unlock()
+		return ErrAdapterOff
+	case current.discovering && !c.scanOwned:
+		// Another client's scan already produces the live rows the card wants.
+		// Claiming it would make the close path stop a scan obar never started.
+		c.mu.Unlock()
+		return nil
+	case c.scanOwned && c.scanAdapter == adapterPath:
+		// Already held: only the caller's intent has to be refreshed.
+		c.scanDesired = true
+		c.mu.Unlock()
+		return nil
+	}
+	// A session on a different adapter cannot survive the switch.
+	var previous dbus.ObjectPath
+	if c.scanOwned {
+		previous = c.scanAdapter
+		c.scanOwned, c.scanAdapter = false, ""
+	}
+	c.scanGen++
+	gen := c.scanGen
+	c.scanDesired = true
 	c.mu.Unlock()
+
+	// Hold scanOpMu across the release of a superseded session and the new
+	// call so the two BlueZ discovery calls cannot interleave. A stop still
+	// marks this start stale at once, without waiting for the call.
+	c.scanOpMu.Lock()
+	defer c.scanOpMu.Unlock()
+
+	runner := c.scan()
+	if previous != "" {
+		if err := runner.Stop(previous); err != nil && !discoveryStopped(err) {
+			c.logFailure(fmt.Errorf("release previous discovery: %w", err))
+		}
+	}
+
+	c.mu.Lock()
+	if !c.scanWantedLocked(gen, adapterPath) {
+		if c.scanGen == gen {
+			c.scanDesired = false
+		}
+		c.mu.Unlock()
+		return nil
+	}
+	c.mu.Unlock()
+
+	if err := runner.Start(adapterPath); err != nil {
+		c.mu.Lock()
+		if c.scanGen == gen {
+			c.scanDesired = false
+		}
+		c.mu.Unlock()
+		switch {
+		case IsInProgress(err):
+			// BlueZ reports a scan already running. Follow it rather than fail
+			// the button, and never claim a session obar did not start.
+			if refreshErr := runner.Refresh(); refreshErr != nil && !c.closed() {
+				c.logFailure(refreshErr)
+			}
+			return nil
+		case errors.Is(err, ErrUnavailable):
+			return ErrUnavailable
+		default:
+			return fmt.Errorf("start discovery: %w", err)
+		}
+	}
+
+	// The reply is the first moment ownership can be recorded, so re-check the
+	// intent captured before the call. A mismatch means obar already asked to
+	// stop, changed adapter or lost power: release the session now.
+	c.mu.Lock()
+	if c.scanWantedLocked(gen, adapterPath) {
+		c.scanOwned = true
+		c.scanAdapter = adapterPath
+		c.publishLocked()
+		c.mu.Unlock()
+		return nil
+	}
+	if c.scanGen == gen {
+		c.scanDesired = false
+	}
+	c.mu.Unlock()
+
+	if err := runner.Stop(adapterPath); err != nil && !discoveryStopped(err) {
+		return fmt.Errorf("release stale discovery: %w", err)
+	}
 	return nil
 }
 
-// StopDiscovery stops the scan only when obar started it. Another client's scan
-// is left alone.
+// StopDiscovery releases a scan obar owns and leaves another client's alone.
+// The intent is cleared before the D-Bus call so a start still waiting on BlueZ
+// cannot claim its session after the card has closed.
 func (c *Client) StopDiscovery() error {
 	c.mu.Lock()
+	c.scanGen++
+	c.scanDesired = false
+	c.mu.Unlock()
+
+	c.scanOpMu.Lock()
+	defer c.scanOpMu.Unlock()
+
+	// A start serialized ahead of this stop has already released its own
+	// session, so ownership is read again once the call slot is ours.
+	c.mu.Lock()
 	owned := c.scanOwned
-	adapterPath := c.snapshot.AdapterPath
+	adapterPath := c.scanAdapter
 	c.mu.Unlock()
 	if !owned || adapterPath == "" {
 		return nil
 	}
-	if err := c.begin(adapterPath); err != nil {
-		if err == ErrBusy {
-			return nil
-		}
-		return err
-	}
-	defer c.end(adapterPath)
-	if err := c.call(adapterPath, adapterInterface+".StopDiscovery", propertyTimeout); err != nil {
+
+	if err := c.scan().Stop(adapterPath); err != nil && !discoveryStopped(err) {
+		// InProgress and genuine failures leave ownership set so a later stop
+		// retries instead of pretending obar's session was released.
 		return fmt.Errorf("stop discovery: %w", err)
 	}
-	c.mu.Lock()
-	c.scanOwned = false
-	c.publishLocked()
-	c.mu.Unlock()
+	c.clearDiscoveryLocked(adapterPath)
 	return nil
+}
+
+// clearDiscoveryLocked forgets a session only while it still belongs to
+// adapter, so a stop cannot clobber a newer session's ownership.
+func (c *Client) clearDiscoveryLocked(adapter dbus.ObjectPath) {
+	c.mu.Lock()
+	if c.scanAdapter == adapter {
+		c.scanOwned = false
+		c.scanAdapter = ""
+		c.publishLocked()
+	}
+	c.mu.Unlock()
+}
+
+// IsInProgress reports whether BlueZ refused a discovery call because another
+// scan is already running.
+func IsInProgress(err error) bool {
+	var dbusErr dbus.Error
+	return errors.As(err, &dbusErr) && dbusErr.Name == inProgressError
+}
+
+// discoveryStopped reports whether err means no OBAR session is left to stop:
+// the adapter is off or gone, or BlueZ had no discovery running.
+func discoveryStopped(err error) bool {
+	if errors.Is(err, ErrUnavailable) {
+		return true
+	}
+	var dbusErr dbus.Error
+	if !errors.As(err, &dbusErr) {
+		return false
+	}
+	switch dbusErr.Name {
+	case notReadyError, doesNotExistError, unknownObjectError, serviceUnknownError:
+		return true
+	case failedError:
+		// BlueZ answers Failed with "No discovery started" for an idle adapter.
+		return true
+	}
+	return false
+}
+
+// scanWantedLocked reports whether the start captured under gen still matches
+// the caller's intent and a usable adapter. The caller holds c.mu.
+func (c *Client) scanWantedLocked(gen uint64, adapterPath dbus.ObjectPath) bool {
+	if !c.scanDesired || c.scanGen != gen || c.primaryAdapterLocked() != adapterPath {
+		return false
+	}
+	current, ok := c.adapters[adapterPath]
+	return ok && current.powered
+}
+
+// adapterStateLocked returns the primary adapter and its state.
+func (c *Client) adapterStateLocked() (dbus.ObjectPath, adapter, bool) {
+	path := c.primaryAdapterLocked()
+	if path == "" {
+		return "", adapter{}, false
+	}
+	current, ok := c.adapters[path]
+	return path, current, ok
+}
+
+// primaryAdapterLocked returns the sorted-first adapter path, empty without
+// one. The caller holds c.mu.
+func (c *Client) primaryAdapterLocked() dbus.ObjectPath {
+	var primary dbus.ObjectPath
+	for path := range c.adapters {
+		if primary == "" || path < primary {
+			primary = path
+		}
+	}
+	return primary
+}
+
+// invalidateScanLocked forgets discovery state when path is the adapter the
+// current or pending session targets. Another adapter changing is not discovery
+// news. The caller holds c.mu.
+func (c *Client) invalidateScanLocked(path dbus.ObjectPath) {
+	target := c.scanAdapter
+	if target == "" {
+		target = c.primaryAdapterLocked()
+	}
+	if path == target {
+		c.resetDiscoveryLocked()
+	}
+}
+
+// reconcileScanLocked drops a session whose adapter disappeared or lost power
+// in a whole-tree read. The caller holds c.mu.
+func (c *Client) reconcileScanLocked() {
+	if !c.scanDesired && !c.scanOwned {
+		return
+	}
+	target := c.scanAdapter
+	if target == "" {
+		target = c.primaryAdapterLocked()
+	}
+	if target == "" {
+		c.resetDiscoveryLocked()
+		return
+	}
+	if current, ok := c.adapters[target]; !ok || !current.powered {
+		c.resetDiscoveryLocked()
+	}
+}
+
+// resetDiscoveryLocked invalidates any start in flight and forgets the local
+// session. The caller holds c.mu.
+func (c *Client) resetDiscoveryLocked() {
+	c.scanGen++
+	c.scanDesired = false
+	c.scanOwned = false
+	c.scanAdapter = ""
 }
 
 // Pair pairs a device. BlueZ's reply settles the outcome; a confirmation that
