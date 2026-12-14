@@ -2,7 +2,14 @@
 
 ## Current handoff (2026-12-14)
 
-**Review branch** `revert/vertical-bar` starts at #110 (`064909b`). Commit
+**Review branch** `feat/menu-state-consistency` (#112) uses neutral checks for
+active connections and selected devices or players. The timer card has a blank
+duration field, Reset and Start. Its shrinking amber line sits inside the bar
+on the edge facing the desktop. The battery card uses icon segments with the
+existing selection accent. Disk shows available space and the NixOS card labels
+the revision date separately from generation dates. No new settings or dependencies.
+
+**Merged rollback** #111 (`01ecc2d`) reverted #107–#110. Commit
 `34261b6` undoes the four-edge changes from #107–#110. Compare with #106
 using `git diff 090e49d 34261b6 -- cmd internal`. Only the two Wi-Fi password
 callbacks in `cmd/obar/main.go` differ. Both keep their original menu and
@@ -48,8 +55,17 @@ same-edge margins and fallback. The [performance ledger](#performance-ledger)
 records the cold-cache run. No other compositor or manual drag was tested in
 this pass.
 
-Review the rollback before merging. The placement pages already describe
-the restored defaults. Separately check post-release timer, discovery and
+For #112, the full race suite, build, vet, website and formatting checks passed.
+Niri live checks covered the battery, disk and updates cards. Renderer checks
+covered both timer edges and the workspace transition at 1× and 2×.
+The revised build used 0.25% CPU and 22.08 MiB PSS in the 60 s idle test.
+With the same dim layout, two outputs and no active overlays, the median of
+four samples at 40–70 s was 22.74 MiB PSS on the rollback build and 22.58 MiB
+on the revised build. A separate 150 s opaque run showed temporary shared
+memory growth and ended at 24.20 MiB PSS. The cause remains unconfirmed.
+Capture active layers and shared memory descriptors if it recurs.
+
+Separately check post-release timer, discovery and
 backend behavior against the public docs before the next release. Keep the
 multi-compositor workspace backend, screenshot tool and showcase video in
 the backlog. The older phase plans and measurements below are historical.

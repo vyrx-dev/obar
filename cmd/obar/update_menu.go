@@ -44,9 +44,10 @@ func updateMenuIcon(faces *render.FaceSet, distro lastupdate.Distro) rune {
 	return modules.UpdateIcon(faces, distro)
 }
 
-// updateNixMenuItems is the NixOS card: an unboxed identity and nixpkgs date
-// pinned above a smoothly scrolling generation list. The relative day age is
-// deliberately absent; the bar module already shows it.
+// updateNixMenuItems is the NixOS card: an unboxed identity and nixpkgs
+// revision timestamp pinned above a smoothly scrolling generation list. The
+// revision timestamp is distinct from each generation's creation date. The
+// relative day age is deliberately absent; the bar module already shows it.
 func updateNixMenuItems(detail nixupdate.Detail, now time.Time, faces *render.FaceSet) (menu.Header, []menu.Item) {
 	status := detail.Status
 	items := []menu.Item{{Spacer: true, Height: 6, Pinned: true}}
@@ -59,7 +60,7 @@ func updateNixMenuItems(detail nixupdate.Detail, now time.Time, faces *render.Fa
 	crit := status.Class() == nixupdate.ClassCritical
 	items = append(items, updateIdentityAndDateRows(
 		updateMenuIcon(faces, lastupdate.Distro{ID: "nixos", Family: lastupdate.FamilyNixOS}),
-		name, "nixpkgs", detail.LastUpdate, status.Missing, warn, crit, true)...)
+		name, nixUpdateDateLabel(detail), detail.LastUpdate, status.Missing, warn, crit, true)...)
 
 	if status.RebuildPending {
 		items = append(items, menu.Item{
@@ -93,8 +94,22 @@ func updateNixMenuItems(detail nixupdate.Detail, now time.Time, faces *render.Fa
 	return menu.Header{}, items
 }
 
+// nixUpdateDateLabel names where the NixOS card's date row came from.
+func nixUpdateDateLabel(detail nixupdate.Detail) string {
+	switch {
+	case detail.Status.Missing:
+		return "nixpkgs"
+	case detail.RunningRev != "":
+		return "nixpkgs revision"
+	case detail.UsingLockMtime:
+		return "flake.lock modified"
+	default:
+		return "locked nixpkgs"
+	}
+}
+
 // updateIdentityAndDateRows is the shared top of both update cards: one distro
-// identity line and one exact last-update line. The day age is never repeated
+// identity line and one exact timestamp line. The day age is never repeated
 // here because the bar module already carries it.
 func updateIdentityAndDateRows(icon rune, distroName, dateLabel string, date time.Time, missing bool, warn, crit, pinned bool) []menu.Item {
 	identity := menu.Item{
@@ -129,7 +144,7 @@ func updateIdentityAndDateRows(icon rune, distroName, dateLabel string, date tim
 }
 
 // updateGenerationRow is one quiet generation line: the number, a small dot on
-// the running generation, and the date it was switched to.
+// the running generation, and the date its numbered profile link was created.
 func updateGenerationRow(generation nixupdate.Generation, now time.Time) menu.Item {
 	row := menu.Item{
 		ID:             updateGenerationRowIDPrefix + strconv.Itoa(generation.Number),

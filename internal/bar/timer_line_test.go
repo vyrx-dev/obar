@@ -78,7 +78,7 @@ func TestTimerLineWidth(t *testing.T) {
 
 func TestTimerLineColor(t *testing.T) {
 	running := TimerLine{Remaining: time.Minute, Total: 2 * time.Minute}
-	if got := running.Color(); got != (color.RGBA{R: 0x6f, G: 0x97, B: 0xb8, A: 0xff}) {
+	if got := running.Color(); got != (color.RGBA{R: 0xed, G: 0xbd, B: 0x75, A: 0xff}) {
 		t.Fatalf("running color = %+v", got)
 	}
 	paused := running

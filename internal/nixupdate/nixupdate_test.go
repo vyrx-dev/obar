@@ -484,6 +484,9 @@ func TestDetailParsesSystemAndInputs(t *testing.T) {
 	if detail.Release != "26.11" || detail.RunningRev != "2786a2a" || detail.LockedRev != "2786a2a" {
 		t.Fatalf("release/revs = %q/%q/%q", detail.Release, detail.RunningRev, detail.LockedRev)
 	}
+	if detail.UsingLockMtime {
+		t.Fatal("matching lock timestamp was mislabeled as a lock mtime fallback")
+	}
 	if detail.Generation != 3 || detail.GenerationCount != 3 {
 		t.Fatalf("generations = %d/%d, want 3/3", detail.Generation, detail.GenerationCount)
 	}
@@ -540,6 +543,121 @@ func TestCanonicalPendingIsNotHiddenByASecondaryMatchingInput(t *testing.T) {
 	}
 	if !status.RebuildPending {
 		t.Fatal("pending canonical nixpkgs update was hidden by a secondary matching input")
+	}
+}
+
+func TestDetailKeepsRevisionTimestampSeparateFromRebuildDate(t *testing.T) {
+	root := t.TempDir()
+	profiles := filepath.Join(root, "profiles")
+	if err := os.Mkdir(profiles, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(root, "flake.lock")
+	versionPath := filepath.Join(root, "nixos-version")
+	now := time.Now().Truncate(time.Second)
+	lockedAt := now.Add(-4 * 24 * time.Hour)
+	writeVersion(t, versionPath, nixosVersionText("26.11", now.Add(-10*24*time.Hour), "2786a2a"))
+	writeFlakeLock(t, lockPath, "2786a2a1234", lockedAt.Unix(), nil)
+	if err := os.Symlink("/nix/store/system-1", filepath.Join(profiles, "system-1-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("system-1-link", filepath.Join(profiles, "system")); err != nil {
+		t.Fatal(err)
+	}
+
+	c := NewSystem(lockPath, versionPath, profiles)
+	defer c.Close()
+
+	detail := c.Detail(now)
+	if detail.UsingLockMtime {
+		t.Fatal("matching lock timestamp was mislabeled as a lock mtime fallback")
+	}
+	if detail.LastUpdate.Unix() != lockedAt.Unix() {
+		t.Fatalf("LastUpdate = %v, want the nixpkgs revision timestamp %v", detail.LastUpdate, lockedAt)
+	}
+	if detail.Status != (Status{Days: 4}) {
+		t.Fatalf("Status = %+v, want the revision's four days", detail.Status)
+	}
+	if detail.LastRebuild.IsZero() {
+		t.Fatal("LastRebuild = zero, want the generation switch time")
+	}
+	if !detail.LastRebuild.After(detail.LastUpdate) {
+		t.Fatalf("LastRebuild = %v, want it distinct from and after the revision timestamp %v",
+			detail.LastRebuild, detail.LastUpdate)
+	}
+}
+
+func TestDetailUsesRunningVersionDateWithoutMatchingLock(t *testing.T) {
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "flake.lock")
+	versionPath := filepath.Join(dir, "nixos-version")
+	now := time.Now().Truncate(time.Second)
+	runningDate := now.Add(-10 * 24 * time.Hour)
+	version := nixosVersionText("26.11", runningDate, "bbbbbbb")
+	writeVersion(t, versionPath, version)
+	writeFlakeLock(t, lockPath, "cccccccc9999", now.Unix(), nil)
+
+	c := NewSystem(lockPath, versionPath, "")
+	defer c.Close()
+
+	detail := c.Detail(now)
+	want := versionDate(t, version)
+	if detail.UsingLockMtime {
+		t.Fatal("running version date was mislabeled as a lock mtime fallback")
+	}
+	if !detail.LastUpdate.Equal(want) {
+		t.Fatalf("LastUpdate = %v, want the running version date %v", detail.LastUpdate, want)
+	}
+	if detail.Status.Days != daysSince(now, want) || !detail.Status.RebuildPending {
+		t.Fatalf("Status = %+v, want the running version age with rebuild pending", detail.Status)
+	}
+}
+
+func TestDetailLockOnlyUsesLockedTimestamp(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "flake.lock")
+	now := time.Now().Truncate(time.Second)
+	lockedAt := now.Add(-9*24*time.Hour - time.Hour)
+	writeFlakeLock(t, lockPath, "2786a2a1234", lockedAt.Unix(), nil)
+	if err := os.Chtimes(lockPath, now, now); err != nil {
+		t.Fatal(err)
+	}
+
+	c := New(lockPath)
+	defer c.Close()
+
+	detail := c.Detail(now)
+	if detail.UsingLockMtime {
+		t.Fatal("lock-only timestamp was mislabeled as a lock mtime fallback")
+	}
+	if detail.LastUpdate.Unix() != lockedAt.Unix() {
+		t.Fatalf("LastUpdate = %v, want the locked nixpkgs timestamp %v", detail.LastUpdate, lockedAt)
+	}
+	if detail.Status != (Status{Days: 9}) {
+		t.Fatalf("Status = %+v, want nine days from the locked timestamp", detail.Status)
+	}
+}
+
+func TestDetailMtimeFallbackFlagsUsingLockMtime(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "flake.lock")
+	modified := time.Now().Add(-7 * 24 * time.Hour).Truncate(time.Second)
+	writeFlakeLock(t, lockPath, "2786a2a1234", 0, nil)
+	if err := os.Chtimes(lockPath, modified, modified); err != nil {
+		t.Fatal(err)
+	}
+	now := modified.Add(7 * 24 * time.Hour)
+
+	c := New(lockPath)
+	defer c.Close()
+
+	detail := c.Detail(now)
+	if !detail.UsingLockMtime {
+		t.Fatal("flake.lock mtime fallback did not set UsingLockMtime")
+	}
+	if detail.LastUpdate.Unix() != modified.Unix() {
+		t.Fatalf("LastUpdate = %v, want the lock file mtime %v", detail.LastUpdate, modified)
+	}
+	if detail.Status != (Status{Days: 7}) {
+		t.Fatalf("Status = %+v, want seven days from the lock mtime", detail.Status)
 	}
 }
 

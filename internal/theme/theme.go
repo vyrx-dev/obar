@@ -67,8 +67,17 @@ const (
 	CPUMenuWidth     int32 = 280
 	CPUMenuMaxHeight int32 = 400
 	// The battery popover mirrors the memory card's 280 px width: a compact
-	// status meter over text power-mode and charge-limit segmented controls.
+	// status meter over icon power-mode and charge-limit segmented controls.
 	BatteryMenuWidth int32 = 280
+	// Battery-card layout rhythm: a 34 px charge meter, a 13 px separator
+	// before controls, 20 px group headings with a 4 px gap to their segmented
+	// control, 32 px segments and a 10 px gap between groups.
+	BatteryMenuStatusHeight    int32 = 34
+	BatteryMenuSeparatorHeight int32 = 13
+	BatteryMenuHeadingHeight   int32 = 20
+	BatteryMenuHeadingGap      int32 = 4
+	BatteryMenuSegmentHeight   int32 = 32
+	BatteryMenuGroupGap        int32 = 10
 	// The disk card is a compact read-only storage summary with cached
 	// settings.diskPaths folders.
 	DiskMenuWidth     int32 = 280
@@ -78,15 +87,7 @@ const (
 	MemoryMenuWidth     int32 = 280
 	MemoryMenuMaxHeight int32 = 420
 	MenuRowHeight       int32 = 28
-	// The compact utility cards (battery, timer) share one tight rhythm: an
-	// 18 px section heading and a 28 px segmented control, so a stacked card
-	// reads as one calm block without separators.
-	MenuCompactHeadingHeight int32 = 18
-	MenuCompactSegmentHeight int32 = 28
-	// The timer card is a compact countdown panel: one inline duration field,
-	// a Start button and one explicit Pomodoro button fit in 252 px, and the
-	// running page keeps the 36 px readout, phase line, meter and actions
-	// inside 340 px.
+	// The timer card fits the duration field above Reset and Start.
 	TimerMenuWidth     int32 = 252
 	TimerMenuMaxHeight int32 = 340
 	// Every surface is a crisp architectural rectangle by default: the card, its
@@ -599,10 +600,10 @@ var (
 	MenuMeterTrack          = MenuSelectedBackground
 	MenuForeground          = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
 	MenuSecondaryForeground = color.RGBA{R: 0x94, G: 0x94, B: 0x94, A: 0xff}
-	// TimerLineRunningForeground is the muted blue progress line while a
+	// TimerLineRunningForeground is the warm amber progress line while a
 	// countdown runs. A paused timer freezes in the secondary gray and a
 	// Pomodoro break uses the shared active green.
-	TimerLineRunningForeground = color.RGBA{R: 0x6f, G: 0x97, B: 0xb8, A: 0xff}
+	TimerLineRunningForeground = color.RGBA{R: 0xed, G: 0xbd, B: 0x75, A: 0xff}
 	TimerLinePausedForeground  = MenuSecondaryForeground
 	TimerLineBreakForeground   = ActiveGreen
 	// MenuReadForeground is a read feed title: quieter than unread but still

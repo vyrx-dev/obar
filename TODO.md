@@ -2,7 +2,7 @@
 
 ## Current state (2026-12-14)
 
-**`0.7.0` is tagged and released** on `main` (`d30d60a`), covering PRs #89–#101 (tag `0.7.0`, GitHub release published). Settled 60 s idle benchmark (`scripts/measure-idle.sh`): **23.96 MB PSS**, **29.43 MB 60 s VmRSS**, **0.28% CPU**. Post-`0.7.0` merges #102–#106 (`06cbc62..090e49d`) are included; vertical-bar PRs #107–#110 were reverted on branch `revert/vertical-bar` (unmerged). Handoff notes: [PROGRESS.md](PROGRESS.md).
+**`0.7.0` is tagged and released** on `main` (`d30d60a`), covering PRs #89–#101 (tag `0.7.0`, GitHub release published). Settled 60 s idle benchmark (`scripts/measure-idle.sh`): **23.96 MB PSS**, **29.43 MB 60 s VmRSS**, **0.28% CPU**. Post-`0.7.0` merges #102–#106 (`06cbc62..090e49d`) are included; vertical-bar PRs #107–#110 were reverted in #111. Menu and timer refinements are under review in #112. Handoff notes in [PROGRESS.md](PROGRESS.md).
 
 Merged since 0.7.0 (PRs #102–#106):
 - **PR #106**: Disabled-module resource gating: explicit layout/card demand controls optional backends, with lifecycle start/stop and instant resume when re-enabled; selective system sampling avoids probes for hidden modules, GitHub cancels its shared context, and deferred media IPC opens expire cleanly.

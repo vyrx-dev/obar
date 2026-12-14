@@ -343,21 +343,6 @@ func powerProfileLabel(name string) string {
 	}
 }
 
-// batteryProfileSegmentLabel is the known profile's compact segment label.
-// ok is false for a daemon profile the card does not know.
-func batteryProfileSegmentLabel(name string) (label string, ok bool) {
-	switch name {
-	case "power-saver":
-		return "Saver", true
-	case "balanced":
-		return "Balanced", true
-	case "performance":
-		return "Performance", true
-	default:
-		return name, false
-	}
-}
-
 // batteryStateLabel is UPower's Device.State as the card's status word, in
 // plain human language rather than the daemon's transitional names.
 func batteryStateLabel(state uint32) string {
@@ -469,41 +454,44 @@ func orderedBatteryProfiles(profiles []string) []string {
 	return ordered
 }
 
-// batteryProfileSegments builds the known-mode control as equal text cells in
-// Saver, Balanced, Performance order. A profile the daemon reports outside
-// those modes keeps its own name here and triggers the stacked fallback.
+// batteryProfileSegments builds the profile control. The known modes are
+// icon-only cells in power-saver, balanced, performance order; a profile the
+// daemon reports outside those modes keeps its own name here and triggers the
+// stacked fallback.
 func batteryProfileSegments(profiles []string, current string) []menu.Segment {
 	ordered := orderedBatteryProfiles(profiles)
 	segments := make([]menu.Segment, 0, len(ordered))
 	for _, name := range ordered {
-		label, _ := batteryProfileSegmentLabel(name)
-		segments = append(segments, menu.Segment{ID: name, Label: label, Active: name == current})
+		segment := menu.Segment{ID: name, Icon: powerProfileIcon(name), Active: name == current}
+		if segment.Icon == 0 {
+			segment.Label = name
+		}
+		segments = append(segments, segment)
 	}
 	return segments
 }
 
-// batteryProfileControls keeps the known profiles as one compact text
-// segmented control. A daemon profile outside the known modes keeps the
-// existing stacked rows with full labels and the neutral ActiveMark on the
-// current profile.
+// batteryProfileControls keeps the known profiles as one icon segmented
+// control. A daemon profile outside the known modes keeps the existing stacked
+// rows with full labels and the neutral ActiveMark on the current profile.
 func batteryProfileControls(profiles []string, current string) []menu.Item {
 	segments := batteryProfileSegments(profiles, current)
 	knownOnly := true
 	for _, segment := range segments {
-		if _, ok := batteryProfileSegmentLabel(segment.ID); !ok {
+		if segment.Icon == 0 {
 			knownOnly = false
 			break
 		}
 	}
 	if knownOnly {
-		return []menu.Item{{Segments: segments, Height: theme.MenuCompactSegmentHeight}}
+		return []menu.Item{{Segments: segments, Height: theme.BatteryMenuSegmentHeight}}
 	}
 	rows := make([]menu.Item, 0, len(segments))
 	for _, segment := range segments {
 		rows = append(rows, menu.Item{
 			ID:         segment.ID,
 			Label:      powerProfileLabel(segment.ID),
-			Icon:       powerProfileIcon(segment.ID),
+			Icon:       segment.Icon,
 			ActiveMark: segment.Active,
 			Height:     28,
 			KeepOpen:   true,
@@ -587,10 +575,9 @@ func batteryThresholdSegments(threshold battery.ChargeThreshold) []menu.Segment 
 }
 
 // batteryMenuItems is the compact single card: a calm read-only charge row, a
-// direct power-profile segmented control, a direct charge-limit segmented
-// control (only when the hardware supports it), and at most one critical error
-// line. Sections are separated by tight 6/8 px gaps instead of dividers, and a
-// heading is never left without its control.
+// hairline separator when controls follow, direct power-profile and
+// charge-limit segmented controls, and at most one critical error line. A
+// heading only gets its 4 px control gap when a segmented control follows it.
 func batteryMenuItems(profiles []string, current string, percent int, state uint32, hasBattery bool, threshold battery.ChargeThreshold, errorText string) []menu.Item {
 	hasProfile := len(profiles) > 0
 	hasThreshold := threshold.Supported
@@ -606,7 +593,7 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 		items = append(items, menu.Item{
 			Meter:          true,
 			Static:         true,
-			Height:         34,
+			Height:         theme.BatteryMenuStatusHeight,
 			Label:          batteryStateLabel(state),
 			Trailing:       fmt.Sprintf("%d%%", percent),
 			Level:          percent,
@@ -615,20 +602,23 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 		})
 	}
 	if hasBattery && (hasProfile || hasThreshold) {
-		// Keep a clear breath below the charge row before the first control group.
-		items = append(items, menu.Item{Spacer: true, Height: 6})
+		items = append(items, menu.Item{Separator: true, Height: theme.BatteryMenuSeparatorHeight})
 	}
 	if hasProfile {
 		items = append(items, menu.Item{
 			Heading: true,
 			Label:   "power mode",
-			Height:  theme.MenuCompactHeadingHeight,
+			Height:  theme.BatteryMenuHeadingHeight,
 			Static:  true,
 		})
-		items = append(items, batteryProfileControls(profiles, current)...)
+		controls := batteryProfileControls(profiles, current)
+		if len(controls) > 0 && len(controls[0].Segments) > 0 {
+			items = append(items, menu.Item{Spacer: true, Height: theme.BatteryMenuHeadingGap})
+		}
+		items = append(items, controls...)
 	}
 	if hasProfile && hasThreshold {
-		items = append(items, menu.Item{Spacer: true, Height: 8})
+		items = append(items, menu.Item{Spacer: true, Height: theme.BatteryMenuGroupGap})
 	}
 	if hasThreshold {
 		trailing := ""
@@ -639,13 +629,16 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 			Heading:  true,
 			Label:    "charge limit",
 			Trailing: trailing,
-			Height:   theme.MenuCompactHeadingHeight,
+			Height:   theme.BatteryMenuHeadingHeight,
 			Static:   true,
 		})
+		var segments []menu.Segment
 		if threshold.WritableSysfs || threshold.UPowerMethod {
-			if segments := batteryThresholdSegments(threshold); len(segments) > 0 {
-				items = append(items, menu.Item{Segments: segments, Height: theme.MenuCompactSegmentHeight})
-			}
+			segments = batteryThresholdSegments(threshold)
+		}
+		if len(segments) > 0 {
+			items = append(items, menu.Item{Spacer: true, Height: theme.BatteryMenuHeadingGap})
+			items = append(items, menu.Item{Segments: segments, Height: theme.BatteryMenuSegmentHeight})
 		}
 	}
 	if errorText != "" {
@@ -4420,6 +4413,7 @@ func main() {
 				})
 			m.SetWidth(theme.BatteryMenuWidth)
 			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxInset(theme.MenuTextIndent)
 			m.SetBoxFill(theme.MenuBoxFill)
 			batteryMenus[b] = m
 		}

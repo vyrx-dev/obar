@@ -82,7 +82,7 @@
           <span class="mid"><strong>volume</strong><span>PipeWire level</span></span>
           <span class="tag">right</span>
         </a>
-        <a class="module-row" href="modules.html#module-battery" data-preview="battery" data-title="Battery" data-note="A 280 px card: flat charge state plus percentage meter, power mode text buttons, and 60/80/100 charge-limit segments.">
+        <a class="module-row" href="modules.html#module-battery" data-preview="battery" data-title="Battery" data-note="A 280 px card: flat charge state plus percentage meter, icon power-mode segments, and 60/80/100 charge-limit segments.">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#battery"/></svg>
           <span class="mid"><strong>battery</strong><span>UPower &amp; power profiles</span></span>
           <span class="tag">right</span>
@@ -206,9 +206,9 @@
                 <div class="mc-meter" style="height:6px;margin-top:6px"><i style="width:79%"></i></div>
                 <div class="mc-heading-row"><span>power mode</span></div>
                 <div class="mc-seg" role="group" aria-label="Power mode">
-                  <button type="button" aria-pressed="false">Saver</button>
-                  <button type="button" class="on" aria-pressed="true">Balanced</button>
-                  <button type="button" aria-pressed="false">Performance</button>
+                  <button type="button" aria-pressed="false" aria-label="Power saver"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#leaf"/></svg></button>
+                  <button type="button" class="on" aria-pressed="true" aria-label="Balanced"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#scale"/></svg></button>
+                  <button type="button" aria-pressed="false" aria-label="Performance"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#gauge"/></svg></button>
                 </div>
                 <div class="mc-heading-row"><span>charge limit</span></div>
                 <div class="mc-seg" role="group" aria-label="Charge limit">
