@@ -227,7 +227,7 @@ func (c *Client) run(sampling Sampling) {
 		select {
 		case <-ticker.C:
 			ticks++
-			if sampling.CPU {
+			if sampling.CPU && warmupC == nil {
 				c.refreshCPU()
 			}
 			if sampling.Memory {
