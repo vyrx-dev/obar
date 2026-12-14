@@ -62,8 +62,8 @@ func TestTimerMenuIdleLayout(t *testing.T) {
 		t.Fatalf("preset labels = %s", got)
 	}
 	for _, segment := range presets.Segments {
-		if segment.Primary {
-			t.Fatalf("preset segment = %+v, want the quiet secondary tone", segment)
+		if !segment.Primary {
+			t.Fatalf("preset segment = %+v, want the actionable primary tone", segment)
 		}
 	}
 	if !items[4].Spacer || items[4].Height != 6 {

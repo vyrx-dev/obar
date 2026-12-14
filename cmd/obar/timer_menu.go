@@ -59,9 +59,9 @@ func timerIdleItems(inputError string) []menu.Item {
 	return append(items,
 		menu.Item{Spacer: true, Height: 6},
 		menu.Item{Segments: []menu.Segment{
-			{ID: timerPreset25ID, Label: "25m"},
-			{ID: timerPreset60ID, Label: "60m"},
-			{ID: timerPreset90ID, Label: "90m"},
+			{ID: timerPreset25ID, Label: "25m", Primary: true},
+			{ID: timerPreset60ID, Label: "60m", Primary: true},
+			{ID: timerPreset90ID, Label: "90m", Primary: true},
 		}, Height: theme.MenuCompactSegmentHeight},
 		menu.Item{Spacer: true, Height: 6},
 		menu.Item{Segments: []menu.Segment{{ID: timerPomodoroID, Label: "Pomodoro · 25/5"}}, Height: theme.MenuCompactSegmentHeight},

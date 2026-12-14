@@ -4518,6 +4518,9 @@ func main() {
 	}
 	submitTimerInput := func(value string) {
 		if err := applyTimerInput(timerCtrl, value); err != nil {
+			if timerMenu == nil || timerMenu.InputValue() != value {
+				return
+			}
 			timerMenuError = err.Error()
 			timerHintActive.Store(true)
 		} else {

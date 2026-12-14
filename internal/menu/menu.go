@@ -81,8 +81,8 @@ type Segment struct {
 	Label  string
 	Active bool
 	Danger bool
-	// Primary paints a single-cell button's label in the primary foreground at
-	// rest, so a lone Start reads stronger than a quieter secondary action.
+	// Primary paints the segment's label in the primary foreground at rest, so
+	// actionable cells read stronger than quieter secondary actions.
 	Primary bool
 }
 
@@ -2373,7 +2373,7 @@ func (m *Menu) displayItemsLocked() []Item {
 			items[i].InputValue = string(m.inputValue)
 			items[i].InputError = m.inputError
 			if items[i].InputSubmitID != "" {
-				items[i].InputSubmitReady = m.inputValid != nil && m.inputValid(string(m.inputValue))
+				items[i].InputSubmitReady = m.inputValid != nil && m.inputValid(items[i].InputValue)
 			}
 		}
 	}
@@ -5080,8 +5080,8 @@ func (m *Menu) drawConfirm(canvas *render.Canvas, confirmation *confirmDraw, con
 }
 
 // inputSubmitRect is the shared geometry of the field's embedded button. The
-// draw path passes physical pixels and the hit path passes scaled physical
-// pixels, so both always agree at 1x and 2x.
+// draw path passes physical pixels and scale; the hit path passes logical card
+// coordinates with scale 1, so both always agree at 1x and 2x.
 func inputSubmitRect(card rect, top, rowHeight, inset, border, scale int32) (x, y, width, height int32) {
 	margin := theme.MenuInputSubmitInset * scale
 	width = theme.MenuInputSubmitWidth * scale
@@ -5705,16 +5705,8 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 			if item.InputSubmitID == "" || !item.InputSubmitReady {
 				return Item{}, false
 			}
-			scale := m.scale
-			if scale < 1 {
-				scale = 1
-			}
-			physical := rect{x: card.x * scale, y: card.y * scale, w: card.w * scale, h: card.h * scale}
-			buttonX, buttonY, buttonW, buttonH := inputSubmitRect(physical, top*scale,
-				itemHeight(item)*scale, m.boxInsetValue()*scale, theme.MenuBorderWidth*scale, scale)
-			physicalX, physicalY := x*scale, y*scale
-			if physicalX >= buttonX && physicalX < buttonX+buttonW &&
-				physicalY >= buttonY && physicalY < buttonY+buttonH {
+			buttonX, buttonY, buttonW, buttonH := inputSubmitRect(card, top, itemHeight(item), m.boxInsetValue(), theme.MenuBorderWidth, 1)
+			if x >= buttonX && x < buttonX+buttonW && y >= buttonY && y < buttonY+buttonH {
 				return Item{ID: item.InputSubmitID, KeepOpen: true}, true
 			}
 			return Item{}, false
