@@ -57,9 +57,14 @@ func TestAnchorAtKeepsBothSideBordersOnlyAtTheEdges(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			left, right := sideBorders(AnchorAt, test.cardLeft, test.width, outputWidth)
+			geo := cardGeometryFor(cardGeometryInput{
+				Position: theme.BarTop, Anchor: AnchorAt, AnchorLeft: test.cardLeft,
+				ScreenW: outputWidth, ScreenH: 1080,
+				SurfaceW: test.width, SurfaceH: 100, CardW: test.width, CardH: 100,
+			})
+			left, right := geo.Borders.left, geo.Borders.right
 			if left != test.wantLeft || right != test.wantRgt {
-				t.Fatalf("sideBorders = left %v right %v, want left %v right %v",
+				t.Fatalf("card borders = left %v right %v, want left %v right %v",
 					left, right, test.wantLeft, test.wantRgt)
 			}
 		})

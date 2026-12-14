@@ -422,11 +422,17 @@ type drawState struct {
 	// anchor places the card within its surface, which is the output for a
 	// settled card.
 	anchor Anchor
-	// borderLeft and borderRight keep the 1 px side divider off only when the
-	// card actually touches that monitor edge. An AnchorAt card keeps both
-	// borders wherever it rides in the bar.
-	borderLeft  bool
-	borderRight bool
+	// borders says which of the card's four edges carries the 1 px hairline.
+	// An edge is dropped when the card meets the bar or a monitor boundary.
+	borders cardBorders
+}
+
+// cardBorders reports whether each card edge draws its hairline.
+type cardBorders struct {
+	top    bool
+	right  bool
+	bottom bool
+	left   bool
 }
 
 type prompt struct {
@@ -545,18 +551,28 @@ type Menu struct {
 	background color.RGBA
 	// Optional per-card presentation overrides. Zero values keep the shared
 	// defaults so every existing card is unchanged.
-	textIndent     int32
-	boxInset       int32
-	boxFill        color.RGBA
-	anchor         Anchor
-	anchorLeft     int32
-	onSelect       func(Item)
-	onDelete       func(string)
-	onLevel        func(id string, percent int)
-	onLevelPreview func(id string, value int)
-	onLevelStep    func(id string, notches int)
-	onSeek         func(id string, percent int)
-	onClose        func()
+	textIndent int32
+	boxInset   int32
+	boxFill    color.RGBA
+	anchor     Anchor
+	anchorLeft int32
+	// anchorY targets a vertical bar card at the clicked module's logical Y
+	// midpoint. hasAnchorY false keeps the card on its lane: top for
+	// AnchorLeft, bottom for AnchorRight and the middle for AnchorCenter.
+	anchorY    int32
+	hasAnchorY bool
+	// Layout editor bar-position control. The optional control is drawn only
+	// after SetLayoutPosition, so existing callers keep the plain editor.
+	layoutPosition    theme.BarPosition
+	layoutPositionSet bool
+	onLayoutPosition  func(theme.BarPosition)
+	onSelect          func(Item)
+	onDelete          func(string)
+	onLevel           func(id string, percent int)
+	onLevelPreview    func(id string, value int)
+	onLevelStep       func(id string, notches int)
+	onSeek            func(id string, percent int)
+	onClose           func()
 	// onCloseSettled runs once the close transition has finished and the popup
 	// is hidden. onClose fires when the close starts, so a caller that frees
 	// the card's surfaces must wait for this one. It survives a reopen and is
@@ -859,6 +875,28 @@ func (m *Menu) SetAnchor(anchor Anchor) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.anchor = anchor
+	// A section anchor has no clicked midpoint. Callers that follow a module
+	// on a vertical bar call SetAnchorPoint after this and the point wins.
+	m.hasAnchorY = false
+}
+
+// SetAnchorPoint targets a vertical bar card at the clicked module's logical Y
+// midpoint. The card is centred on y and clamped to the output, so the first
+// and last modules still sit fully on screen. Horizontal bars ignore it. Pass
+// the point after SetAnchor; a later SetAnchor clears it.
+func (m *Menu) SetAnchorPoint(y int32) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.anchorY = y
+	m.hasAnchorY = true
+}
+
+// ClearAnchorPoint drops the midpoint target so a vertical card settles on its
+// lane instead: the top, middle or bottom of the output.
+func (m *Menu) ClearAnchorPoint() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.hasAnchorY = false
 }
 
 // SetAnchorAt settles the card's left edge at a screen x, clamped to the
@@ -869,6 +907,7 @@ func (m *Menu) SetAnchorAt(left int32) {
 	defer m.mu.Unlock()
 	m.anchor = AnchorAt
 	m.anchorLeft = left
+	m.hasAnchorY = false
 }
 
 // ResetScroll returns the card to the top of its list. A page change uses it
@@ -1370,22 +1409,17 @@ func (m *Menu) openLocked(header Header, items []Item) error {
 	m.pendingItems = nil
 	m.hasPendingItems = false
 
-	screenWidth := int32(0)
-	if info := m.output.Snapshot(); info.Width > 0 {
-		screenWidth = info.Width / m.scale
-	}
-	x := m.settledLeft(screenWidth)
-	m.popupX = x
 	m.height = m.clampedCardHeightLocked(header, items)
+	geo := m.cardGeometryLockedFor(m.cardWidth, m.height, m.cardWidth, m.height)
+	m.popupX = geo.Screen.x
 	m.publishDrawStateLocked()
 
 	if m.popup == nil {
-		if err := m.createLocked(x, m.height); err != nil {
+		if err := m.createLocked(geo); err != nil {
 			return err
 		}
 	} else {
-		top, bottom := m.popupOffsets()
-		if err := m.popup.SetMargin(top, 0, bottom, x); err != nil {
+		if err := m.popup.SetMargin(geo.MarginTop, geo.MarginRight, geo.MarginBottom, geo.MarginLeft); err != nil {
 			return err
 		}
 		if err := m.popup.SetSize(m.cardWidth, m.height); err != nil {
@@ -1532,8 +1566,10 @@ func (m *Menu) syncSurfaceToCardLocked() {
 	if m.popup == nil {
 		return
 	}
+	geo := m.cardGeometryLockedFor(m.surfaceW, m.surfaceH, m.cardWidth, m.height)
+	_ = m.popup.SetMargin(geo.MarginTop, geo.MarginRight, geo.MarginBottom, geo.MarginLeft)
 	_ = m.popup.SetSize(m.cardWidth, m.height)
-	m.popup.SetInputRect(0, 0, m.cardWidth, m.height)
+	m.popup.SetInputRect(geo.Card.x, geo.Card.y, geo.Card.w, geo.Card.h)
 	m.popup.Invalidate()
 }
 
@@ -1572,13 +1608,6 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 		return
 	}
 	oldW, oldH := m.cardWidth, m.height
-	oldPopupX := m.popupX
-	screenWidth := int32(0)
-	if m.output != nil {
-		if info := m.output.Snapshot(); info.Width > 0 && m.scale > 0 {
-			screenWidth = info.Width / m.scale
-		}
-	}
 	if width >= 80 && width != m.cardWidth {
 		m.cardWidth = width
 	}
@@ -1590,7 +1619,8 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 	m.segmentPressRow, m.segmentPress, m.segmentPressID = 0, 0, ""
 	m.segmentHoverRow, m.segmentHover = 0, 0
 	m.height = m.clampedCardHeightLocked(header, m.displayItemsLocked())
-	m.popupX = m.settledLeft(screenWidth)
+	settled := m.cardGeometryLockedFor(m.cardWidth, m.height, m.cardWidth, m.height)
+	m.popupX = settled.Screen.x
 	m.publishDrawStateLocked()
 
 	popup := m.popup
@@ -1606,27 +1636,15 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 	m.padX.Store(padX)
 	m.padY.Store(padY)
 	if popup != nil {
-		resized := surfaceW != m.surfaceW || surfaceH != m.surfaceH
-		if resized {
+		geo := m.cardGeometryLockedFor(surfaceW, surfaceH, newW, newH)
+		// The margins follow the new card height on a side bar, where a
+		// midpoint or lane anchor depends on it.
+		_ = popup.SetMargin(geo.MarginTop, geo.MarginRight, geo.MarginBottom, geo.MarginLeft)
+		if surfaceW != m.surfaceW || surfaceH != m.surfaceH {
 			// Grow once, before the tween starts; the surface never shrinks
 			// while the card is open, so no page swap commits a resize.
-			surfaceX := m.popupX
-			switch m.anchor {
-			case AnchorCenter:
-				surfaceX = centeredLeft(screenWidth, surfaceW)
-			case AnchorRight:
-				surfaceX = m.popupX - padX
-			}
-			top, bottom := m.popupOffsets()
-			_ = popup.SetMargin(top, 0, bottom, surfaceX)
 			_ = popup.SetSize(surfaceW, surfaceH)
 			m.surfaceW, m.surfaceH = surfaceW, surfaceH
-		}
-		// The tray card keeps its left edge on the icon even when a page swap
-		// changes its width without growing the surface.
-		if m.anchor == AnchorAt && m.popupX != oldPopupX && !resized {
-			top, bottom := m.popupOffsets()
-			_ = popup.SetMargin(top, 0, bottom, m.popupX)
 		}
 		// Only the card is interactive while it is smaller than the surface.
 		popup.SetInputRect(m.inputRectLocked())
@@ -1657,33 +1675,10 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 
 // inputRectLocked is the surface-local input rectangle of the card. The surface
 // can be larger than the card after a page swap; the card keeps its anchor and
-// bar-side edge, so on a top bar the padding is below it.
+// bar-side edge, so the padding stays on the screen-facing side.
 func (m *Menu) inputRectLocked() (x, y, width, height int32) {
-	switch m.anchor {
-	case AnchorCenter:
-		x = m.surfaceW - m.cardWidth
-		if x > 0 {
-			x /= 2
-		} else {
-			x = 0
-		}
-	case AnchorRight:
-		x = m.surfaceW - m.cardWidth
-		if x < 0 {
-			x = 0
-		}
-	case AnchorAt:
-		// The surface shares the card's left edge and pads on the right.
-		x = 0
-	}
-	y = 0
-	if m.placement.Position == theme.BarBottom {
-		y = m.surfaceH - m.height
-		if y < 0 {
-			y = 0
-		}
-	}
-	return x, y, m.cardWidth, m.height
+	geo := m.settledGeometryLocked()
+	return geo.Card.x, geo.Card.y, geo.Card.w, geo.Card.h
 }
 
 // settlePage lands a finished page tween: the surface keeps the largest size
@@ -1699,44 +1694,60 @@ func (m *Menu) settlePage() {
 	m.popup.Invalidate()
 }
 
-// barOffsets returns the strips the bar occupies from the top and bottom screen
-// edges for the catcher's input region. The band is the bar's full reach: the
-// margin another bar leaves plus obar's own height, never twice the margin.
-func (m *Menu) barOffsets() (top, bottom int32) {
+// barOffsets returns the bar's dead band on each screen edge (top, right,
+// bottom, left) for the catcher's input region. The band is the bar's full
+// reach: the margin another bar leaves plus obar's own thickness, never twice
+// the margin.
+func (m *Menu) barOffsets() (top, right, bottom, left int32) {
 	offset := m.placement.Offset()
-	if m.placement.Position == theme.BarTop {
-		return offset, 0
+	switch m.placement.Position {
+	case theme.BarTop:
+		top = offset
+	case theme.BarRight:
+		right = offset
+	case theme.BarLeft:
+		left = offset
+	default:
+		bottom = offset
 	}
-	return 0, offset
+	return top, right, bottom, left
 }
 
-// popupOffsets is the popup's margin on its anchored edge, so its bar-side edge
-// sits exactly on the bar's inner edge: the gap another bar leaves plus obar's
-// height. The popup uses exclusive zone -1, so no other reserved strip (a
-// compositor's margin handling, Noctalia's own zone) can push it a second time;
-// the same offset is used for the catcher's dead band.
-func (m *Menu) popupOffsets() (top, bottom int32) {
-	return m.barOffsets()
-}
-
-// cardTopLocked is the screen Y of the card's top edge, for the catcher's
-// hit test: the bar's inner edge below a top bar, the same edge less the card
-// height above a bottom bar.
+// cardTopLocked is the screen Y of the card's top edge, for the catcher's hit
+// test: the bar's inner edge below a top bar, the same edge less the card
+// height above a bottom bar, and the clamped lane or midpoint top on a side
+// bar.
 func (m *Menu) cardTopLocked(screenHeight, cardHeight int32) int32 {
+	if m.placement.Position.Vertical() {
+		return verticalCardTop(screenHeight, cardHeight, m.anchor, m.anchorY, m.hasAnchorY)
+	}
 	if m.placement.Position == theme.BarBottom {
 		return screenHeight - m.placement.Offset() - cardHeight
 	}
 	return m.placement.Offset()
 }
 
-func (m *Menu) createLocked(x, height int32) error {
+// catcherInputRects is the catcher's pointer region: the output less the bar's
+// full strip. A top or bottom bar keeps the surface's built-in exclusion; a
+// side bar replaces the region with one full-height rectangle so the vertical
+// bar stays clickable while a card is open.
+func catcherInputRects(screenWidth, screenHeight, top, right, bottom, left int32) []wl.InputRect {
+	if left > 0 && left < screenWidth {
+		return []wl.InputRect{{X: left, Y: 0, Width: screenWidth - left, Height: screenHeight}}
+	}
+	if right > 0 && right < screenWidth {
+		return []wl.InputRect{{X: 0, Y: 0, Width: screenWidth - right, Height: screenHeight}}
+	}
+	return nil
+}
+
+func (m *Menu) createLocked(geo cardGeometry) error {
 	info := m.output.Snapshot()
 	screenWidth, screenHeight := info.Width/m.scale, info.Height/m.scale
 	if screenWidth <= 0 || screenHeight <= 0 {
 		return fmt.Errorf("menu: output has no size")
 	}
-	catcherTop, catcherBottom := m.barOffsets()
-	top, bottom := m.popupOffsets()
+	catcherTop, catcherRight, catcherBottom, catcherLeft := m.barOffsets()
 
 	catcher, err := wl.NewLayerSurface(m.client, wl.SurfaceOptions{
 		Output:        m.output,
@@ -1757,25 +1768,23 @@ func (m *Menu) createLocked(x, height int32) error {
 	if err != nil {
 		return err
 	}
+	if rects := catcherInputRects(screenWidth, screenHeight, catcherTop, catcherRight, catcherBottom, catcherLeft); len(rects) > 0 {
+		catcher.SetInputRects(rects)
+	}
 	catcher.Draw = func(pixels []byte, width, height, stride int32, scale int32) {
 		(&render.Canvas{Pix: pixels, W: width, H: height, Stride: stride}).Fill(color.RGBA{})
 	}
 
-	anchor := uint32(wl.AnchorLeft)
-	if m.placement.Position == theme.BarTop {
-		anchor |= wl.AnchorTop
-	} else {
-		anchor |= wl.AnchorBottom
-	}
 	popup, err := wl.NewLayerSurface(m.client, wl.SurfaceOptions{
 		Output:        m.output,
 		Namespace:     "obar-menu",
-		Anchor:        anchor,
+		Anchor:        geo.LayerAnchor,
 		Width:         m.cardWidth,
-		Height:        height,
-		MarginTop:     top,
-		MarginBottom:  bottom,
-		MarginLeft:    x,
+		Height:        geo.Card.h,
+		MarginTop:     geo.MarginTop,
+		MarginRight:   geo.MarginRight,
+		MarginBottom:  geo.MarginBottom,
+		MarginLeft:    geo.MarginLeft,
 		ExclusiveZone: -1,
 		Layer:         wl.LayerOverlay,
 		Keyboard:      wl.KeyboardExclusive,
@@ -1834,14 +1843,18 @@ func (m *Menu) catcherPress(x, y int32, button uint32) bool {
 		m.mu.Unlock()
 		return false
 	}
-	info := m.output.Snapshot()
-	screenHeight := info.Height / m.scale
 	if m.prompt != nil {
 		promptHeight := m.promptCardHeight(m.prompt != nil && m.prompt.error != "")
-		cardTop := m.cardTopLocked(screenHeight, promptHeight)
-		localX := x - m.popupX
-		localY := y - cardTop
-		inside := localX >= 0 && localX < m.cardWidth && localY >= 0 && localY < promptHeight
+		topHeight := promptHeight
+		if m.placement.Position.Vertical() {
+			// A side-bar prompt keeps the card's settled top and only shrinks
+			// its height; a horizontal prompt stays on the bar seam.
+			topHeight = m.height
+		}
+		geo := m.cardGeometryLockedFor(m.cardWidth, topHeight, m.cardWidth, topHeight)
+		localX := x - geo.Screen.x
+		localY := y - geo.Screen.y
+		inside := localX >= 0 && localX < geo.Screen.w && localY >= 0 && localY < promptHeight
 		if inside {
 			if button == wl.BtnLeft {
 				m.mu.Unlock()
@@ -1858,17 +1871,14 @@ func (m *Menu) catcherPress(x, y int32, button uint32) bool {
 		m.mu.Unlock()
 		return false
 	}
-	if x < m.popupX || x >= m.popupX+m.cardWidth {
+	geo := m.cardGeometryLockedFor(m.cardWidth, m.height, m.cardWidth, m.height)
+	if x < geo.Screen.x || x >= geo.Screen.x+geo.Screen.w ||
+		y < geo.Screen.y || y >= geo.Screen.y+geo.Screen.h {
 		m.mu.Unlock()
 		return false
 	}
-	top := m.cardTopLocked(screenHeight, m.height)
-	localY := y - top
-	if localY < 0 || localY >= m.height {
-		m.mu.Unlock()
-		return false
-	}
-	localX := x - m.popupX
+	localX := x - geo.Screen.x
+	localY := y - geo.Screen.y
 	m.mu.Unlock()
 	m.handleClick(localX, localY, wl.BtnLeft, 0)
 	return true
@@ -2459,13 +2469,8 @@ func (m *Menu) publishDrawStateLocked() {
 		// so its label row never sits on the bottom-bar card's top edge.
 		topPad, bottomPad = m.layoutBandsLocked()
 	}
-	screenWidth := int32(0)
-	if m.output != nil {
-		if info := m.output.Snapshot(); info.Width > 0 && m.scale > 0 {
-			screenWidth = info.Width / m.scale
-		}
-	}
-	borderLeft, borderRight := sideBorders(m.anchor, m.popupX, m.cardWidth, screenWidth)
+	cardHeight := m.currentHeightLocked()
+	geo := m.cardGeometryLockedFor(m.cardWidth, cardHeight, m.cardWidth, cardHeight)
 	m.drawState.Store(&drawState{
 		header:          m.header,
 		items:           items,
@@ -2491,12 +2496,11 @@ func (m *Menu) publishDrawStateLocked() {
 		headerHover:     m.headerHover,
 		background:      m.background,
 		cardWidth:       m.cardWidth,
-		cardHeight:      m.currentHeightLocked(),
+		cardHeight:      cardHeight,
 		barTopPad:       topPad,
 		barBottomPad:    bottomPad,
 		anchor:          m.anchor,
-		borderLeft:      borderLeft,
-		borderRight:     borderRight,
+		borders:         geo.Borders,
 	})
 }
 
@@ -2585,7 +2589,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if progress <= 0 || state == nil {
 		return
 	}
-	header, items, position, scroll := state.header, state.items, state.position, state.scroll
+	header, items, scroll := state.header, state.items, state.scroll
 
 	card, plate, ok := m.cardRects(state, width, height, scale, progress)
 	if !ok {
@@ -2621,7 +2625,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	// see-through notch. The base is the only surface fill that takes the
 	// global opacity; the hairline border is drawn as a separate layer at the
 	// very end of draw so no row, divider or grid can overwrite it.
-	tl, tr, br, bl := cardCornerRadii(position, state.borderLeft, state.borderRight, scale)
+	tl, tr, br, bl := cardCornerRadii(state.borders, scale)
 	canvas.FillRoundRectCorners(card.x, card.y, card.w, card.h, tl, tr, br, bl,
 		theme.WithSurfaceOpacity(cardBackground))
 	// Row backgrounds stay inside the border and are clipped to the rounded
@@ -2698,19 +2702,19 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	if state.calendar != nil {
 		cellHeight := calendarCellHeightFor(state.cardHeight, state.barTopPad, state.barBottomPad)
 		m.drawCalendar(canvas, state.calendar, card, top, contentX, cellHeight, scale, withContent)
-		drawCardBorder(canvas, card, position, state.borderLeft, state.borderRight, tl, tr, br, bl, border)
+		drawCardBorder(canvas, card, state.borders, tl, tr, br, bl, border)
 		return
 	}
 
 	if state.layout != nil {
 		m.drawLayout(canvas, state.layout, card, top, scale, withContent)
-		drawCardBorder(canvas, card, position, state.borderLeft, state.borderRight, tl, tr, br, bl, border)
+		drawCardBorder(canvas, card, state.borders, tl, tr, br, bl, border)
 		return
 	}
 
 	if state.wallpaper != nil {
 		m.drawWallpaper(canvas, state.wallpaper, card, top, scale, withContent)
-		drawCardBorder(canvas, card, position, state.borderLeft, state.borderRight, tl, tr, br, bl, border)
+		drawCardBorder(canvas, card, state.borders, tl, tr, br, bl, border)
 		return
 	}
 
@@ -3404,7 +3408,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		confirmTop := card.y + border + topPad
 		m.drawConfirm(canvas, state.confirm, contentX, contentW, rightEdge, confirmTop, scale, withConfirm)
 	}
-	drawCardBorder(canvas, card, position, state.borderLeft, state.borderRight, tl, tr, br, bl, border)
+	drawCardBorder(canvas, card, state.borders, tl, tr, br, bl, border)
 }
 
 // drawSlider paints a compact level row: mute glyph in the icon column, a 6 px
@@ -5853,10 +5857,15 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 			m.mu.Unlock()
 			return
 		}
-		if m.hover != -1 || m.actionHover || m.segmentHoverRow != 0 {
+		positionHover := -1
+		if inside {
+			positionHover = m.layoutPositionAtLocked(x, y)
+		}
+		if m.hover != -1 || m.actionHover || m.segmentHoverRow != 0 || m.layout.positionHover != positionHover {
 			m.hover = -1
 			m.clearActionHoverLocked()
 			m.segmentHoverRow, m.segmentHover = 0, 0
+			m.layout.positionHover = positionHover
 			m.publishDrawStateLocked()
 			if m.popup != nil {
 				m.popup.Invalidate()
@@ -6220,6 +6229,9 @@ func (m *Menu) handleLevelRelease(x, y int32, button uint32, pressID uint64) {
 		m.mu.Unlock()
 		if result.changed && result.onChange != nil {
 			result.onChange(result.entries)
+		}
+		if result.positionChanged && result.onPosition != nil {
+			result.onPosition(result.position)
 		}
 		return
 	}
@@ -7005,7 +7017,7 @@ func (m *Menu) clampedCardHeightLocked(header Header, items []Item) int32 {
 	limit := m.maxHeight
 	if m.output != nil {
 		if info := m.output.Snapshot(); info.Height > 0 && m.scale > 0 {
-			if available := info.Height/m.scale - m.placement.Offset() - 8; available > 0 && available < limit {
+			if available := m.availableCardHeight(info.Height / m.scale); available > 0 && available < limit {
 				limit = available
 			}
 		}
@@ -7091,25 +7103,236 @@ type rect struct {
 	x, y, w, h int32
 }
 
-// slideDelta is the card's bar-normal offset at progress: the full surface
-// height at 0 (fully behind the bar) and 0 at 1 (settled). It is clamped so a
-// first frame still shows one row and keeps the animation frame-synced.
-func slideDelta(progress float64, position theme.BarPosition, height int32) int32 {
-	progress = math.Max(0, math.Min(1, progress))
-	if progress >= 1 || height <= 0 {
+// cardGeometryInput is the pure input for one card's settled placement. Screen
+// is the logical output, Surface the layer surface and Card the settled card.
+type cardGeometryInput struct {
+	Position   theme.BarPosition
+	Offset     int32
+	Anchor     Anchor
+	AnchorLeft int32
+	AnchorY    int32
+	HasAnchorY bool
+	ScreenW    int32
+	ScreenH    int32
+	SurfaceW   int32
+	SurfaceH   int32
+	CardW      int32
+	CardH      int32
+}
+
+// cardGeometry is one card's settled placement: its rectangle inside the layer
+// surface, the same rectangle on screen, the layer-shell anchors and margins,
+// which monitor edges it touches, and the edges that keep a hairline. The
+// painting, blur, input and catcher paths all read this one description.
+type cardGeometry struct {
+	Card         rect
+	Screen       rect
+	LayerAnchor  uint32
+	MarginTop    int32
+	MarginRight  int32
+	MarginBottom int32
+	MarginLeft   int32
+	Edge         theme.BarPosition
+	FlushTop     bool
+	FlushRight   bool
+	FlushBottom  bool
+	FlushLeft    bool
+	Borders      cardBorders
+}
+
+// verticalCardTop settles a side-bar card vertically: a clicked module midpoint
+// wins, otherwise the top, middle or bottom lane. The result always stays on
+// the output, so the first and last modules clamp flush to its edges.
+func verticalCardTop(screenHeight, cardHeight int32, anchor Anchor, anchorY int32, hasAnchorY bool) int32 {
+	maxTop := screenHeight - cardHeight
+	if maxTop < 0 {
+		maxTop = 0
+	}
+	if hasAnchorY {
+		top := anchorY - cardHeight/2
+		if top < 0 {
+			top = 0
+		}
+		if top > maxTop {
+			top = maxTop
+		}
+		return top
+	}
+	switch anchor {
+	case AnchorLeft:
+		return 0
+	case AnchorRight:
+		return maxTop
+	default:
+		return maxTop / 2
+	}
+}
+
+// cardSurfaceX aligns a card inside its layer surface along x. A vertical card
+// is flush to its attached side; a horizontal one follows its layout anchor.
+func cardSurfaceX(position theme.BarPosition, anchor Anchor, surfaceWidth, cardWidth int32) int32 {
+	pad := surfaceWidth - cardWidth
+	if pad < 0 {
+		pad = 0
+	}
+	if position.Vertical() {
+		if position == theme.BarRight {
+			return pad
+		}
 		return 0
 	}
-	offset := int32(math.Round(float64(height) * (1 - progress)))
-	if offset > height-1 {
-		offset = height - 1
+	switch anchor {
+	case AnchorCenter:
+		return pad / 2
+	case AnchorRight:
+		return pad
+	default:
+		return 0
+	}
+}
+
+// cardSurfaceY aligns a card inside its layer surface along y. Only a bottom
+// bar is bar-side at the bottom; every other edge settles at the top.
+func cardSurfaceY(position theme.BarPosition, surfaceHeight, cardHeight int32) int32 {
+	if position == theme.BarBottom && surfaceHeight > cardHeight {
+		return surfaceHeight - cardHeight
+	}
+	return 0
+}
+
+// cardGeometryFor resolves a card's placement and its four-edge borders. It is
+// pure: every caller passes the output, surface and card sizes explicitly.
+func cardGeometryFor(in cardGeometryInput) cardGeometry {
+	geo := cardGeometry{Edge: in.Position}
+	cardWidth, cardHeight := in.CardW, in.CardH
+	if cardWidth < 0 {
+		cardWidth = 0
+	}
+	if cardHeight < 0 {
+		cardHeight = 0
+	}
+	surfaceWidth, surfaceHeight := in.SurfaceW, in.SurfaceH
+	if surfaceWidth < cardWidth {
+		surfaceWidth = cardWidth
+	}
+	if surfaceHeight < cardHeight {
+		surfaceHeight = cardHeight
+	}
+	geo.Card = rect{w: cardWidth, h: cardHeight}
+	surfaceX := int32(0)
+
+	switch in.Position {
+	case theme.BarLeft, theme.BarRight:
+		geo.LayerAnchor = wl.AnchorTop
+		geo.MarginTop = verticalCardTop(in.ScreenH, cardHeight, in.Anchor, in.AnchorY, in.HasAnchorY)
+		geo.Card.y = 0
+		if in.Position == theme.BarLeft {
+			geo.LayerAnchor |= wl.AnchorLeft
+			geo.MarginLeft = in.Offset
+			geo.Card.x = 0
+		} else {
+			geo.LayerAnchor |= wl.AnchorRight
+			geo.MarginRight = in.Offset
+			geo.Card.x = cardSurfaceX(in.Position, in.Anchor, surfaceWidth, cardWidth)
+		}
+	default:
+		geo.LayerAnchor = wl.AnchorLeft
+		if in.Position == theme.BarTop {
+			geo.LayerAnchor |= wl.AnchorTop
+			geo.MarginTop = in.Offset
+		} else {
+			geo.LayerAnchor |= wl.AnchorBottom
+			geo.MarginBottom = in.Offset
+		}
+		switch in.Anchor {
+		case AnchorCenter:
+			surfaceX = centeredLeft(in.ScreenW, surfaceWidth)
+		case AnchorRight:
+			surfaceX = in.ScreenW - surfaceWidth
+			if surfaceX < 0 {
+				surfaceX = 0
+			}
+		case AnchorAt:
+			surfaceX = clampCardLeft(in.AnchorLeft, in.ScreenW, cardWidth)
+		}
+		geo.MarginLeft = surfaceX
+		geo.Card.x = cardSurfaceX(in.Position, in.Anchor, surfaceWidth, cardWidth)
+		geo.Card.y = cardSurfaceY(in.Position, surfaceHeight, cardHeight)
+	}
+
+	geo.Screen = rect{x: surfaceX + geo.Card.x, y: geo.MarginTop + geo.Card.y, w: cardWidth, h: cardHeight}
+	switch in.Position {
+	case theme.BarLeft:
+		geo.Screen.x = in.Offset + geo.Card.x
+	case theme.BarRight:
+		if in.ScreenW > 0 {
+			geo.Screen.x = in.ScreenW - in.Offset - cardWidth
+		} else {
+			geo.Screen.x = geo.Card.x
+		}
+	case theme.BarBottom:
+		geo.Screen.y = in.ScreenH - in.Offset - cardHeight
+	}
+
+	if in.ScreenW > 0 {
+		geo.FlushLeft = geo.Screen.x <= 0
+		geo.FlushRight = geo.Screen.x+cardWidth >= in.ScreenW
+	} else if !in.Position.Vertical() {
+		// A surface without a known output still has an authoritative anchor:
+		// a left or right section card is flush by construction.
+		switch in.Anchor {
+		case AnchorLeft:
+			geo.FlushLeft = true
+		case AnchorRight:
+			geo.FlushRight = true
+		case AnchorAt:
+			geo.FlushLeft = in.AnchorLeft <= 0
+			geo.FlushRight = false
+		}
+	}
+	if in.ScreenH > 0 {
+		geo.FlushTop = geo.Screen.y <= 0
+		geo.FlushBottom = geo.Screen.y+cardHeight >= in.ScreenH
+	}
+	geo.Borders = cardBorders{
+		top:    in.Position != theme.BarTop && !geo.FlushTop,
+		right:  in.Position != theme.BarRight && !geo.FlushRight,
+		bottom: in.Position != theme.BarBottom && !geo.FlushBottom,
+		left:   in.Position != theme.BarLeft && !geo.FlushLeft,
+	}
+	return geo
+}
+
+// slideDelta is the card's displacement at progress: the full bar-normal travel
+// at 0 (fully behind the bar) and zero at 1 (settled). It is clamped so a first
+// frame still shows one pixel and keeps the animation frame-synced.
+func slideDelta(progress float64, position theme.BarPosition, width, height int32) (dx, dy int32) {
+	progress = math.Max(0, math.Min(1, progress))
+	travel := height
+	if position.Vertical() {
+		travel = width
+	}
+	if progress >= 1 || travel <= 0 {
+		return 0, 0
+	}
+	offset := int32(math.Round(float64(travel) * (1 - progress)))
+	if offset > travel-1 {
+		offset = travel - 1
 	}
 	if offset < 1 {
 		offset = 1
 	}
-	if position == theme.BarTop {
-		return -offset
+	switch position {
+	case theme.BarTop:
+		dy = -offset
+	case theme.BarBottom:
+		dy = offset
+	case theme.BarLeft:
+		dx = -offset
+	case theme.BarRight:
+		dx = offset
 	}
-	return offset
+	return dx, dy
 }
 
 // cardRects resolves the painted card and its clip plate in physical pixels for
@@ -7123,17 +7346,15 @@ func (m *Menu) cardRects(state *drawState, width, height, scale int32, progress 
 	// The card is always its final size; only its offset along the bar-normal
 	// axis changes. The surface can be larger than the card after a page swap,
 	// so the card keeps its anchor and bar-side edges.
-	card := rect{x: width - contentWidth, w: contentWidth, h: contentHeight}
-	switch state.anchor {
-	case AnchorCenter:
-		card.x = (width - contentWidth) / 2
-	case AnchorLeft, AnchorAt:
-		card.x = 0
+	dx, dy := slideDelta(progress, state.position, width, height)
+	card := rect{
+		x: cardSurfaceX(state.position, state.anchor, width, contentWidth),
+		y: cardSurfaceY(state.position, height, contentHeight),
+		w: contentWidth,
+		h: contentHeight,
 	}
-	if state.position == theme.BarBottom {
-		card.y = height - contentHeight
-	}
-	card.y += slideDelta(progress, state.position, height)
+	card.x += dx
+	card.y += dy
 
 	if state.prompt != nil || state.confirm != nil {
 		// The focused prompt and the confirmation are compact sub-cards at the
@@ -7153,11 +7374,8 @@ func (m *Menu) cardRects(state *drawState, width, height, scale int32, progress 
 			}
 		}
 		card.h = h
-		card.y = 0
-		if state.position == theme.BarBottom {
-			card.y = height - h
-		}
-		card.y += slideDelta(progress, state.position, height)
+		card.y = cardSurfaceY(state.position, height, h)
+		card.y += dy
 	}
 	if card.w <= 0 || card.h <= 0 {
 		return rect{}, rect{}, false
@@ -7168,17 +7386,14 @@ func (m *Menu) cardRects(state *drawState, width, height, scale int32, progress 
 	plate := card
 	if pageW := int32(m.pageW.Load()); pageW > 0 {
 		pageH := int32(m.pageH.Load())
-		plate = rect{x: width - pageW*scale, w: pageW * scale, h: pageH * scale}
-		switch state.anchor {
-		case AnchorCenter:
-			plate.x = (width - plate.w) / 2
-		case AnchorLeft, AnchorAt:
-			plate.x = 0
+		plate = rect{
+			x: cardSurfaceX(state.position, state.anchor, width, pageW*scale),
+			y: cardSurfaceY(state.position, height, pageH*scale),
+			w: pageW * scale,
+			h: pageH * scale,
 		}
-		if state.position == theme.BarBottom {
-			plate.y = height - plate.h
-		}
-		plate.y += slideDelta(progress, state.position, height)
+		plate.x += dx
+		plate.y += dy
 	}
 	if plate.w <= 0 || plate.h <= 0 {
 		return rect{}, rect{}, false
@@ -7210,70 +7425,76 @@ func (m *Menu) blurRegion(width, height, scale int32) []wl.InputRect {
 	if !ok {
 		return nil
 	}
-	tl, tr, br, bl := cardCornerRadii(state.position, state.borderLeft, state.borderRight, 1)
+	tl, tr, br, bl := cardCornerRadii(state.borders, 1)
 	rects := wl.RoundedBlurRects(logicalCard.X, logicalCard.Y, logicalCard.Width, logicalCard.Height, tl, tr, br, bl)
 	wl.ScaleInputRectsInPlace(rects, scale)
 	return wl.ClipInputRects(rects, plate.x, plate.y, plate.w, plate.h)
 }
 
-// cardCornerRadii returns the per-corner radius for one card. Only the corners
-// free of the bar and of a monitor edge round: the bar-attached edge and a card
-// flush to the screen boundary stay square, so the card meets both with no
+// cardCornerRadii returns the per-corner radius for one card. A corner rounds
+// only when both of its edges are free: the bar-attached edge, and any edge
+// flush with the monitor, stays square so the card meets both with no
 // see-through notch.
-func cardCornerRadii(position theme.BarPosition, borderLeft, borderRight bool, scale int32) (tl, tr, br, bl int32) {
+func cardCornerRadii(borders cardBorders, scale int32) (tl, tr, br, bl int32) {
 	r := theme.MenuCardRadiusValue() * scale
-	if position == theme.BarBottom {
-		if borderLeft {
-			tl = r
-		}
-		if borderRight {
-			tr = r
-		}
-		return
+	if borders.top && borders.left {
+		tl = r
 	}
-	if borderLeft {
-		bl = r
+	if borders.top && borders.right {
+		tr = r
 	}
-	if borderRight {
+	if borders.bottom && borders.right {
 		br = r
+	}
+	if borders.bottom && borders.left {
+		bl = r
 	}
 	return
 }
 
-// drawCardBorder paints the card's 1 px hairline on its visible edges only. The
-// bar-attached edge and a flush monitor edge stay borderless: the stroked
-// rectangle is expanded by the border width on those sides and clipped to the
-// card, so no line falls between the card and the bar or inside the screen
-// boundary. It runs after the content so no row or divider can overwrite it.
-func drawCardBorder(canvas *render.Canvas, card rect, position theme.BarPosition, borderLeft, borderRight bool, tl, tr, br, bl, border int32) {
+// drawCardBorder paints the card's 1 px hairline on its visible edges only. A
+// bar-attached or flush monitor edge stays borderless: the stroked rectangle is
+// expanded by the border width on those sides and clipped away again, so no
+// line falls between the card and the bar or inside the screen boundary. It
+// runs after the content so no row or divider can overwrite it.
+func drawCardBorder(canvas *render.Canvas, card rect, borders cardBorders, tl, tr, br, bl, border int32) {
 	if border <= 0 {
 		return
 	}
 	x, y, w, h := card.x, card.y, card.w, card.h
-	if !borderLeft {
+	if !borders.left {
 		x -= border
 		w += border
 	}
-	if !borderRight {
+	if !borders.right {
 		w += border
 	}
-	if position == theme.BarBottom {
-		h += border
-	} else {
+	if !borders.top {
 		y -= border
 		h += border
 	}
-	// The side strokes must not reach the bar-attached edge: the old card kept
-	// its vertical hairline one pixel off that edge, and clipping the last band
-	// preserves that while the expanded rectangle keeps the edge itself clean.
-	clipY, clipH := card.y, card.h
-	if position == theme.BarBottom {
-		clipH -= border
-	} else {
+	if !borders.bottom {
+		h += border
+	}
+	clipX, clipY, clipW, clipH := card.x, card.y, card.w, card.h
+	if !borders.left {
+		clipX += border
+		clipW -= border
+	}
+	if !borders.right {
+		clipW -= border
+	}
+	if !borders.top {
 		clipY += border
 		clipH -= border
 	}
-	canvas.SetClip(card.x, clipY, card.w, clipH)
+	if !borders.bottom {
+		clipH -= border
+	}
+	if clipW <= 0 || clipH <= 0 {
+		return
+	}
+	canvas.SetClip(clipX, clipY, clipW, clipH)
 	canvas.StrokeRoundRectCorners(x, y, w, h, tl, tr, br, bl, border, theme.MenuDivider)
 }
 
@@ -7314,27 +7535,69 @@ func drawMenuBoxPanel(canvas *render.Canvas, x, top, height, width int32, fill c
 
 // cardRectLocked is the card's rectangle in surface-local logical pixels at the
 // current slide progress. The card is always its final size and keeps the
-// surface's right and bar-side anchoring, which can be larger than the card
+// surface's attached and bar-side edges, which can be larger than the card
 // after a page swap.
 func (m *Menu) cardRectLocked() rect {
-	surfaceHeight := m.surfaceH
+	surfaceWidth, surfaceHeight := m.surfaceW, m.surfaceH
+	if surfaceWidth < m.cardWidth {
+		surfaceWidth = m.cardWidth
+	}
 	if surfaceHeight < m.height {
 		surfaceHeight = m.height
 	}
-	card := rect{w: m.cardWidth, h: m.height}
-	if pad := m.surfaceW - m.cardWidth; pad > 0 {
-		switch m.anchor {
-		case AnchorCenter:
-			card.x = pad / 2
-		case AnchorRight:
-			card.x = pad
-		}
+	geo := m.cardGeometryLockedFor(surfaceWidth, surfaceHeight, m.cardWidth, m.height)
+	dx, dy := slideDelta(m.progressValue(), m.placement.Position, surfaceWidth, surfaceHeight)
+	geo.Card.x += dx
+	geo.Card.y += dy
+	return geo.Card
+}
+
+// screenSizeLocked is the output's logical size. A menu without an output (a
+// unit test) reports zero, which skips monitor-flush border suppression.
+func (m *Menu) screenSizeLocked() (width, height int32) {
+	if m.output == nil || m.scale <= 0 {
+		return 0, 0
 	}
-	if m.placement.Position == theme.BarBottom {
-		card.y = surfaceHeight - m.height
+	info := m.output.Snapshot()
+	return info.Width / m.scale, info.Height / m.scale
+}
+
+// availableCardHeight is the output height a card may use. A side bar runs
+// along the side, so it reserves no vertical strip; a top or bottom bar takes
+// its full reach off the height.
+func (m *Menu) availableCardHeight(outputHeight int32) int32 {
+	if outputHeight <= 0 {
+		return 0
 	}
-	card.y += slideDelta(m.progressValue(), m.placement.Position, surfaceHeight)
-	return card
+	if m.placement.Position.Vertical() {
+		return outputHeight - 8
+	}
+	return outputHeight - m.placement.Offset() - 8
+}
+
+// cardGeometryLockedFor resolves the shared four-edge geometry for an explicit
+// surface and card size. Every positioning path goes through it.
+func (m *Menu) cardGeometryLockedFor(surfaceWidth, surfaceHeight, cardWidth, cardHeight int32) cardGeometry {
+	screenWidth, screenHeight := m.screenSizeLocked()
+	return cardGeometryFor(cardGeometryInput{
+		Position:   m.placement.Position,
+		Offset:     m.placement.Offset(),
+		Anchor:     m.anchor,
+		AnchorLeft: m.anchorLeft,
+		AnchorY:    m.anchorY,
+		HasAnchorY: m.hasAnchorY,
+		ScreenW:    screenWidth,
+		ScreenH:    screenHeight,
+		SurfaceW:   surfaceWidth,
+		SurfaceH:   surfaceHeight,
+		CardW:      cardWidth,
+		CardH:      cardHeight,
+	})
+}
+
+// settledGeometryLocked is the current card's geometry at its final size.
+func (m *Menu) settledGeometryLocked() cardGeometry {
+	return m.cardGeometryLockedFor(m.surfaceW, m.surfaceH, m.cardWidth, m.height)
 }
 
 // anchoredLeft is the card's final left edge for a layout section. Left and
@@ -7373,30 +7636,22 @@ func clampCardLeft(left, screenWidth, cardWidth int32) int32 {
 	return left
 }
 
-// settledLeft is the card's final left edge in logical screen pixels.
+// settledLeft is the card's final left edge in logical screen pixels. A side
+// bar attaches the card flush to the bar's inner edge.
 func (m *Menu) settledLeft(screenWidth int32) int32 {
+	if m.placement.Position == theme.BarLeft {
+		return m.placement.Offset()
+	}
+	if m.placement.Position == theme.BarRight {
+		if screenWidth <= 0 {
+			return 0
+		}
+		return clampCardLeft(screenWidth-m.placement.Offset()-m.cardWidth, screenWidth, m.cardWidth)
+	}
 	if m.anchor == AnchorAt {
 		return clampCardLeft(m.anchorLeft, screenWidth, m.cardWidth)
 	}
 	return anchoredLeft(m.anchor, screenWidth, m.cardWidth)
-}
-
-// sideBorders reports whether the 1 px side dividers are drawn. A card flush
-// with a monitor edge drops that side; an AnchorAt card keeps both unless its
-// clamped left or right edge lands exactly on the output edge.
-func sideBorders(anchor Anchor, cardLeft, cardWidth, screenWidth int32) (left, right bool) {
-	switch anchor {
-	case AnchorLeft:
-		return false, true
-	case AnchorRight:
-		return true, false
-	case AnchorAt:
-		left = cardLeft > 0
-		right = screenWidth <= 0 || cardLeft+cardWidth < screenWidth
-		return left, right
-	default:
-		return true, true
-	}
 }
 
 func centeredLeft(screenWidth, cardWidth int32) int32 {

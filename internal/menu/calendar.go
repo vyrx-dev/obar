@@ -54,6 +54,7 @@ func (m *Menu) OpenCalendar(month time.Time, onMonth func(delta int)) error {
 	m.calendar = &calendarState{month: calendarMonthStart(month), onMonth: onMonth}
 	m.wallpaper = nil
 	m.cardWidth = theme.CalendarMenuWidth
+	m.hasAnchorY = false
 	return m.openLocked(Header{}, nil)
 }
 

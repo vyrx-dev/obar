@@ -557,6 +557,144 @@ func TestLayoutEdgeAutoscrollMovesOneRowPerFrame(t *testing.T) {
 	}
 }
 
+// layoutPositionCellX is the centre of one selector cell.
+func layoutPositionCellX(m *Menu, index int) int32 {
+	card := m.cardRectLocked()
+	top := card.y + m.layoutContentTopLocked()
+	innerX, _, innerW, _ := segmentInnerRect(card, top, layoutPositionBarHeight,
+		theme.LayoutCardInset, theme.MenuBorderWidth, layoutPositionCount)
+	left, right := segmentCellSpan(innerX, innerW, index, layoutPositionCount)
+	return (left + right) / 2
+}
+
+// layoutPositionCellY is the vertical middle of the selector.
+func layoutPositionCellY(m *Menu) int32 {
+	return m.cardRectLocked().y + m.layoutContentTopLocked() + layoutPositionBarHeight/2
+}
+
+// TestLayoutPositionSelectorAddsTheControl pins the optional control: enabling
+// it grows the card by exactly the selector and its gap, and a press on a new
+// edge reports that edge once.
+func TestLayoutPositionSelectorAddsTheControl(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	before := m.height
+	var got []theme.BarPosition
+	m.SetLayoutPosition(theme.BarBottom, func(position theme.BarPosition) {
+		got = append(got, position)
+	})
+	if want := before + layoutPositionBarHeight + layoutPositionBarGap; m.height != want {
+		t.Fatalf("card height = %d, want %d after the selector", m.height, want)
+	}
+	if m.layoutPositionOffset() != layoutPositionBarHeight+layoutPositionBarGap {
+		t.Fatalf("selector offset = %d", m.layoutPositionOffset())
+	}
+
+	// Selecting the left edge is a change from the bottom default.
+	x, y := layoutPositionCellX(m, 2), layoutPositionCellY(m)
+	m.handleClick(x, y, wl.BtnLeft, 11)
+	m.handleLevelRelease(x, y, wl.BtnLeft, 11)
+	if len(got) != 1 || got[0] != theme.BarLeft {
+		t.Fatalf("position callback = %v, want one left edge", got)
+	}
+	if m.layout.position != theme.BarLeft || m.layoutPosition != theme.BarLeft {
+		t.Fatalf("selected edge = %v (menu %v), want left", m.layout.position, m.layoutPosition)
+	}
+
+	// Clicking the active edge again writes nothing.
+	m.handleClick(x, y, wl.BtnLeft, 12)
+	m.handleLevelRelease(x, y, wl.BtnLeft, 12)
+	if len(got) != 1 {
+		t.Fatalf("same-edge press reported %v again", got)
+	}
+
+	// A release outside the control cancels.
+	rightX := layoutPositionCellX(m, 3)
+	m.handleClick(rightX, y, wl.BtnLeft, 13)
+	m.handleLevelRelease(rightX, y+theme.LayoutRowHeight*3, wl.BtnLeft, 13)
+	if len(got) != 1 || m.layout.position != theme.BarLeft {
+		t.Fatalf("release outside the control changed the edge: %v %v", got, m.layout.position)
+	}
+}
+
+// TestLayoutPositionSelectorDrawsTheActiveAccent checks the shared segmented
+// treatment: the active cell carries the 2 px accent at its bottom edge.
+func TestLayoutPositionSelectorDrawsTheActiveAccent(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	m.SetLayoutPosition(theme.BarBottom, nil)
+	canvas := drawSlideTest(m, m.surfaceW, m.surfaceH)
+	card := m.cardRectLocked()
+	top := card.y + m.layoutContentTopLocked()
+	_, innerY, _, innerH := segmentInnerRect(card, top, layoutPositionBarHeight,
+		theme.LayoutCardInset, theme.MenuBorderWidth, layoutPositionCount)
+	accentY := innerY + innerH - 1
+	for index := 0; index < layoutPositionCount; index++ {
+		got := redAt(canvas, layoutPositionCellX(m, index), accentY)
+		wantAccent := theme.BarBottom == layoutPositions[index]
+		if wantAccent && got != theme.MenuSegmentActiveAccent.R {
+			t.Fatalf("active cell %d accent = %#x, want %#x", index, got, theme.MenuSegmentActiveAccent.R)
+		}
+		if !wantAccent && got == theme.MenuSegmentActiveAccent.R {
+			t.Fatalf("inactive cell %d painted the active accent", index)
+		}
+	}
+}
+
+// TestLayoutPositionHeadingsFollowTheEdge pins the top/middle/bottom rename.
+func TestLayoutPositionHeadingsFollowTheEdge(t *testing.T) {
+	if got := [3]string{
+		layoutColumnTitle(false, 0), layoutColumnTitle(false, 1), layoutColumnTitle(false, 2),
+	}; got != [3]string{"Left", "Center", "Right"} {
+		t.Fatalf("horizontal headings = %v", got)
+	}
+	if got := [3]string{
+		layoutColumnTitle(true, 0), layoutColumnTitle(true, 1), layoutColumnTitle(true, 2),
+	}; got != [3]string{"Top", "Middle", "Bottom"} {
+		t.Fatalf("vertical headings = %v", got)
+	}
+}
+
+// TestLayoutPositionControlIsOptOut keeps every existing caller unchanged:
+// without SetLayoutPosition there is no control and no extra height.
+func TestLayoutPositionControlIsOptOut(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	before := m.height
+	if m.layoutPositionOffset() != 0 {
+		t.Fatalf("plain editor grew by %d", m.layoutPositionOffset())
+	}
+	if got := m.layoutPositionAtLocked(layoutPositionCellX(m, 0), layoutPositionCellY(m)); got != -1 {
+		t.Fatalf("plain editor hit selector cell %d", got)
+	}
+	m.handleClick(layoutPositionCellX(m, 2), layoutPositionCellY(m), wl.BtnLeft, 21)
+	m.handleLevelRelease(layoutPositionCellX(m, 2), layoutPositionCellY(m), wl.BtnLeft, 21)
+	if m.height != before {
+		t.Fatalf("plain editor height = %d, want %d", m.height, before)
+	}
+}
+
+// TestSetLayoutPositionBeforeOpen seeds the selector and keeps the editor
+// centred and off any stale module midpoint.
+func TestSetLayoutPositionBeforeOpen(t *testing.T) {
+	m := &Menu{output: &wl.Output{}, scale: 1, maxHeight: theme.MenuMaxCardHeight, anchor: AnchorLeft}
+	m.SetAnchorPoint(300)
+	var got theme.BarPosition
+	m.SetLayoutPosition(theme.BarLeft, func(position theme.BarPosition) { got = position })
+	// A bare test Menu has no Wayland client, so the first surface cannot be
+	// created. The editor state and height are resolved before that step.
+	_ = m.OpenLayoutPanel(layoutTestEntries(), nil)
+	if m.anchor != AnchorCenter || m.hasAnchorY {
+		t.Fatalf("editor anchor = %v midpoint %v, want centred without a midpoint", m.anchor, m.hasAnchorY)
+	}
+	if !m.layout.hasPosition || m.layout.position != theme.BarLeft {
+		t.Fatalf("editor selector = %v/%v, want the seeded left edge", m.layout.hasPosition, m.layout.position)
+	}
+	if want := m.layoutCardHeightLocked(); m.height != want {
+		t.Fatalf("editor height = %d, want %d", m.height, want)
+	}
+	if got != theme.BarBottom {
+		t.Fatalf("callback ran during open: %v", got)
+	}
+}
+
 func TestLayoutShortOutputClampsAndKeepsTheDropHint(t *testing.T) {
 	m := layoutTestMenu(t, theme.BarBottom)
 	entries := make([]LayoutEntry, 20)
