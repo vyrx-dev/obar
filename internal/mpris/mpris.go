@@ -99,6 +99,13 @@ type Client struct {
 	signals   chan *dbus.Signal
 	done      chan struct{}
 	closeOnce sync.Once
+	// ready closes after the first discovery pass (or a failed connect), so a
+	// lazily started client can open a card without flashing "No media player".
+	ready     chan struct{}
+	readyOnce sync.Once
+	// wg joins the signal watcher in Close, so a disable/enable cycle leaves no
+	// goroutine or bus connection behind.
+	wg sync.WaitGroup
 
 	// players and owners are only touched by the owning goroutine.
 	players map[string]*player
@@ -118,14 +125,20 @@ func New() *Client {
 		reselect:   make(chan struct{}, 1),
 		reselected: make(chan struct{}, 1),
 		done:       make(chan struct{}),
+		ready:      make(chan struct{}),
 		players:    make(map[string]*player),
 		owners:     make(map[string]string),
 	}
 	if err := c.connect(); err != nil {
+		c.closeReady()
 		c.logFailure(err)
 		return c
 	}
-	go c.watch()
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		c.watch()
+	}()
 	return c
 }
 
@@ -204,6 +217,7 @@ func (c *Client) watch() {
 	// New returns before any player is queried. Signals sent meanwhile queue
 	// on c.signals and are folded in right after discovery.
 	c.discover()
+	c.closeReady()
 
 	pending := make(map[string]struct{})
 	for {
@@ -660,8 +674,17 @@ func (c *Client) callPlayerArgs(method string, args ...any) error {
 // Updates fires when the label text, visibility or paused state changed.
 func (c *Client) Updates() <-chan struct{} { return c.update }
 
-// Close stops the signal goroutine by closing the session-bus connection. It is
-// safe to call twice.
+// Ready closes after the first discovery pass, so a card opened immediately
+// after a lazy start can wait for the player cache instead of reporting no
+// player. It also closes on a failed connect.
+func (c *Client) Ready() <-chan struct{} { return c.ready }
+
+func (c *Client) closeReady() {
+	c.readyOnce.Do(func() { close(c.ready) })
+}
+
+// Close stops the signal goroutine by closing the session-bus connection and
+// waits for it to exit. It is safe to call twice.
 func (c *Client) Close() {
 	c.closeOnce.Do(func() {
 		close(c.done)
@@ -669,6 +692,8 @@ func (c *Client) Close() {
 			_ = c.conn.Close()
 		}
 	})
+	c.closeReady()
+	c.wg.Wait()
 }
 
 func (c *Client) closed() bool {

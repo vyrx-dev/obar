@@ -128,6 +128,9 @@ type Client struct {
 	done      chan struct{}
 	closeOnce sync.Once
 	update    chan struct{}
+	// wg joins the signal watcher in Close, so repeated disable/enable cycles
+	// leave no goroutine or bus connection behind.
+	wg sync.WaitGroup
 
 	logMu     sync.Mutex
 	lastError string
@@ -208,7 +211,11 @@ func newClient(connect func() (*dbus.Conn, error)) *Client {
 		c.logFailure(err)
 		return c
 	}
-	go c.watch()
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		c.watch()
+	}()
 	return c
 }
 
@@ -267,8 +274,16 @@ func (c *Client) connect(connect func() (*dbus.Conn, error)) error {
 }
 
 func (c *Client) watch() {
-	for signal := range c.signals {
-		c.handle(signal)
+	for {
+		select {
+		case <-c.done:
+			return
+		case signal, ok := <-c.signals:
+			if !ok {
+				return
+			}
+			c.handle(signal)
+		}
 	}
 }
 
@@ -955,7 +970,8 @@ func (c *Client) set(path dbus.ObjectPath, iface, property string, value dbus.Va
 	return object.CallWithContext(ctx, propertiesInterface+".Set", 0, iface, property, value).Err
 }
 
-// Close stops a scan obar owns, drops the signals and closes the connection.
+// Close stops a scan obar owns, drops the signals, closes the connection and
+// joins the watcher goroutine.
 func (c *Client) Close() {
 	c.closeOnce.Do(func() {
 		_ = c.StopDiscovery()
@@ -968,6 +984,7 @@ func (c *Client) Close() {
 		c.conn = nil
 		c.mu.Unlock()
 	})
+	c.wg.Wait()
 }
 
 func (c *Client) closed() bool {

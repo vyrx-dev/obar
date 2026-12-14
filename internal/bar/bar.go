@@ -23,6 +23,17 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
+// Backends are the optional clients main may start or stop as a module's
+// demand changes. They are kept out of Clients so a nil pointer means "not
+// running" and the draw path can hide the module without a stale snapshot.
+type Backends struct {
+	Battery   *battery.Client
+	Updates   *lastupdate.Client
+	Network   *network.Client
+	Bluetooth *bluetooth.Client
+	Media     *mpris.Client
+}
+
 // Clients groups the event sources a bar draws from so New's signature stays
 // readable as modules are added.
 type Clients struct {
@@ -186,6 +197,12 @@ type Bar struct {
 	timerText     func() (text, reference string, paused bool)
 	media         *mpris.Client
 	tray          traySource
+
+	// backendMu guards the optional clients main starts and stops when module
+	// demand changes. Draw runs on the dispatch goroutine while the main loop
+	// applies a new backend set, so snapshot copies the pointers under the
+	// read lock instead of racing.
+	backendMu sync.RWMutex
 
 	// boxes packs each module hit box's physical left and right edges by
 	// ModuleID. Draw runs on the dispatch goroutine while clicks are handled
@@ -367,6 +384,27 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 
 // Invalidate requests a repaint of this bar.
 func (b *Bar) Invalidate() { b.surface.Invalidate() }
+
+// SetBackends swaps the optional clients every existing output draws from. A
+// nil client means the backend is not running, so the affected module hides
+// cleanly until demand starts it again.
+func (b *Bar) SetBackends(backends Backends) {
+	b.backendMu.Lock()
+	changed := b.battery != backends.Battery ||
+		b.updates != backends.Updates ||
+		b.wifi != backends.Network ||
+		b.bluetooth != backends.Bluetooth ||
+		b.media != backends.Media
+	b.battery = backends.Battery
+	b.updates = backends.Updates
+	b.wifi = backends.Network
+	b.bluetooth = backends.Bluetooth
+	b.media = backends.Media
+	b.backendMu.Unlock()
+	if changed {
+		b.invalidate()
+	}
+}
 
 // Visible reports whether the bar is mapped. A bar starts visible.
 func (b *Bar) Visible() bool { return !b.hidden.Load() }
@@ -991,6 +1029,15 @@ const measureAnchor int32 = 1 << 20
 // paying a D-Bus round trip on every paint.
 func (b *Bar) snapshot(scale int32, enabled [NumModules]bool) moduleSnapshot {
 	state := moduleSnapshot{updateStatus: lastupdate.Status{Missing: true}}
+
+	b.backendMu.RLock()
+	batteryClient := b.battery
+	updateClient := b.updates
+	wifiClient := b.wifi
+	bluetoothClient := b.bluetooth
+	mediaClient := b.media
+	b.backendMu.RUnlock()
+
 	if enabled[ModuleWorkspaces] && b.niri != nil {
 		if b.outputName == "" {
 			state.workspaces = b.niri.WorkspacesAll()
@@ -998,8 +1045,8 @@ func (b *Bar) snapshot(scale int32, enabled [NumModules]bool) moduleSnapshot {
 			state.workspaces = b.niri.WorkspacesFor(b.outputName)
 		}
 	}
-	if enabled[ModuleBattery] && b.battery != nil {
-		if percentage, status, ok := b.battery.Snapshot(); ok {
+	if enabled[ModuleBattery] && batteryClient != nil {
+		if percentage, status, ok := batteryClient.Snapshot(); ok {
 			state.batteryPercentage, state.batteryState, state.batteryOK = percentage, status, true
 		}
 	}
@@ -1017,11 +1064,11 @@ func (b *Bar) snapshot(scale int32, enabled [NumModules]bool) moduleSnapshot {
 	if systemEnabled(enabled) && b.system != nil {
 		state.system = b.system.Snapshot()
 	}
-	if enabled[ModuleWiFi] && b.wifi != nil {
-		state.networkState = b.wifi.Snapshot()
+	if enabled[ModuleWiFi] && wifiClient != nil {
+		state.networkState = wifiClient.Snapshot()
 	}
-	if enabled[ModuleBluetooth] && b.bluetooth != nil {
-		state.bluetoothState = b.bluetooth.Snapshot()
+	if enabled[ModuleBluetooth] && bluetoothClient != nil {
+		state.bluetoothState = bluetoothClient.Snapshot()
 	}
 	if enabled[ModuleBluetooth] && b.bluetoothText != nil {
 		state.bluetoothLabel = b.bluetoothText(state.bluetoothState)
@@ -1035,11 +1082,11 @@ func (b *Bar) snapshot(scale int32, enabled [NumModules]bool) moduleSnapshot {
 	if enabled[ModuleClock] && b.timerText != nil {
 		state.timerText, state.timerReference, state.timerPaused = b.timerText()
 	}
-	if enabled[ModuleUpdates] && b.updates != nil {
-		state.updateStatus = b.updates.Snapshot()
+	if enabled[ModuleUpdates] && updateClient != nil {
+		state.updateStatus = updateClient.Snapshot()
 	}
-	if enabled[ModuleMedia] && b.media != nil {
-		media := b.media.Snapshot()
+	if enabled[ModuleMedia] && mediaClient != nil {
+		media := mediaClient.Snapshot()
 		state.mediaVisible, state.mediaText, state.mediaTitle, state.mediaPaused = media.Visible, media.Text, media.Title, media.Paused
 		state.mediaCompact = b.mediaCompact.Load()
 	}
