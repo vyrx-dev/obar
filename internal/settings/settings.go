@@ -3,8 +3,9 @@
 // owner's chosen player in settings.mediaPlayer, the text toggle stores the
 // modules that show their text label in settings.textModules, and the bar keeps
 // its last edge in settings.barPosition, the tray mode in settings.trayMode,
-// the base surface opacity in settings.surfaceOpacity and the media label form
-// in settings.mediaCompact. The Phase 13 layout editor owns only the top-level
+// the base surface opacity in settings.surfaceOpacity, the media label form
+// in settings.mediaCompact and the workspace visual style in
+// settings.workspaceStyle. The Phase 13 layout editor owns only the top-level
 // modules array and preserves every settings key and any unknown keys.
 package settings
 
@@ -65,6 +66,11 @@ const (
 	OverlayPositionAuto   = "auto"
 	OverlayPositionTop    = "top"
 	OverlayPositionBottom = "bottom"
+	// WorkspaceStyle selects the drawn workspace form. "numbers" is the
+	// shipped flush-block style and also the fallback for an absent, empty or
+	// unknown value. "pills" draws the dot and capsule style.
+	WorkspaceStyleNumbers = "numbers"
+	WorkspaceStylePills   = "pills"
 )
 
 // Section names the bar's three layout columns. Order runs left to right
@@ -121,7 +127,10 @@ type Values struct {
 	// Nil or empty keeps the default home folders, so existing configs are
 	// untouched.
 	DiskPaths []string
-	Modules   []Module
+	// WorkspaceStyle is "numbers", "pills" or "" when the file has no valid
+	// value; the default is the numbered flush-block style.
+	WorkspaceStyle string
+	Modules        []Module
 }
 
 // DefaultModules is the owner's current Waybar arrangement: workspaces left,
@@ -291,6 +300,7 @@ func Load() (Values, error) {
 		OSDPosition:    overlayPositionSetting(document, "osdPosition"),
 		BorderRadius:   borderRadiusSetting(document),
 		DiskPaths:      diskPathSetting(document),
+		WorkspaceStyle: workspaceStyleSetting(document),
 		Modules:        moduleSetting(document),
 	}, nil
 }
@@ -321,11 +331,11 @@ func SaveTextModules(ids []string) error {
 	})
 }
 
-// SaveViewState stores the bar edge, tray mode, surface opacity and media label
-// form in one write, preserving every other setting and unknown key. Every
-// value is validated so a typo cannot leave the file with a value the bar would
-// reject on the next start.
-func SaveViewState(position, mode, opacity string, mediaCompact bool) error {
+// SaveViewState stores the bar edge, tray mode, surface opacity, media label
+// form, and optionally workspace style in one atomic write, preserving every
+// other setting and unknown key. Every value is validated so a typo cannot
+// leave the file with a value the bar would reject on the next start.
+func SaveViewState(position, mode, opacity string, mediaCompact bool, workspaceStyle ...string) error {
 	if position != BarPositionTop && position != BarPositionBottom {
 		return fmt.Errorf("settings: bar position %q is not top or bottom", position)
 	}
@@ -335,19 +345,42 @@ func SaveViewState(position, mode, opacity string, mediaCompact bool) error {
 	if opacity != SurfaceOpacityOpaque && opacity != SurfaceOpacityDimmed {
 		return fmt.Errorf("settings: surface opacity %q is not opaque or dim", opacity)
 	}
+	style := ""
+	if len(workspaceStyle) > 0 {
+		style = workspaceStyle[0]
+		if style != WorkspaceStyleNumbers && style != WorkspaceStylePills {
+			return fmt.Errorf("settings: workspace style %q is not numbers or pills", style)
+		}
+	}
 	return updateSettings(func(settings map[string]any) {
 		settings["barPosition"] = position
 		settings["trayMode"] = mode
 		settings["surfaceOpacity"] = opacity
 		settings["mediaCompact"] = mediaCompact
+		if style != "" {
+			settings["workspaceStyle"] = style
+		}
+	})
+}
+
+// SaveWorkspaceStyle updates settings.workspaceStyle and writes the file
+// through the same lock and temp+rename path, preserving every other setting
+// and unknown key. Only the two known style names are accepted, so a typo can
+// never leave a value the bar would silently replace on the next start.
+func SaveWorkspaceStyle(style string) error {
+	if style != WorkspaceStyleNumbers && style != WorkspaceStylePills {
+		return fmt.Errorf("settings: workspace style %q is not numbers or pills", style)
+	}
+	return updateSettings(func(settings map[string]any) {
+		settings["workspaceStyle"] = style
 	})
 }
 
 // SaveModules updates the top-level modules array and writes the file through
 // the same lock and temp+rename path as the settings keys, so a layout change
 // preserves settings.mediaPlayer, settings.textModules, settings.barPosition,
-// settings.trayMode, settings.surfaceOpacity, settings.mediaCompact and
-// unknown keys.
+// settings.trayMode, settings.surfaceOpacity, settings.mediaCompact,
+// settings.workspaceStyle and unknown keys.
 func SaveModules(modules []Module) error {
 	normalized := normalizeModules(modules)
 	return updateDocument(func(document map[string]any) {
@@ -638,6 +671,16 @@ func surfaceOpacitySetting(document map[string]any) string {
 func overlayPositionSetting(document map[string]any, key string) string {
 	value := stringSetting(document, key)
 	if value == OverlayPositionAuto || value == OverlayPositionTop || value == OverlayPositionBottom {
+		return value
+	}
+	return ""
+}
+
+// workspaceStyleSetting reads settings.workspaceStyle. A missing, empty or
+// unknown value returns "" so the caller keeps the numbered default.
+func workspaceStyleSetting(document map[string]any) string {
+	value := stringSetting(document, "workspaceStyle")
+	if value == WorkspaceStyleNumbers || value == WorkspaceStylePills {
 		return value
 	}
 	return ""

@@ -3,6 +3,7 @@ package bar
 import (
 	"testing"
 
+	"github.com/vyrx-dev/obar/internal/modules"
 	"github.com/vyrx-dev/obar/internal/niri"
 )
 
@@ -77,5 +78,48 @@ func TestWorkspaceCellDoesNotStartADrag(t *testing.T) {
 	}
 	if !b.DragAllowed(150, 10) {
 		t.Fatal("the gap after the workspace row is no longer draggable")
+	}
+}
+
+func TestSetWorkspaceStyleStoresAndRepaintsOnce(t *testing.T) {
+	b := &Bar{}
+	repaints := 0
+	b.invalidateFn = func() { repaints++ }
+
+	if b.WorkspaceStyle() != modules.WorkspaceNumbers {
+		t.Fatal("a fresh bar is not in the numbered style")
+	}
+	b.SetWorkspaceStyle(modules.WorkspacePills)
+	if b.WorkspaceStyle() != modules.WorkspacePills || repaints != 1 {
+		t.Fatalf("style = %v, repaints = %d, want pills and one repaint", b.WorkspaceStyle(), repaints)
+	}
+	b.SetWorkspaceStyle(modules.WorkspacePills)
+	if repaints != 1 {
+		t.Fatalf("a same-style set repainted: %d", repaints)
+	}
+	b.SetWorkspaceStyle(modules.WorkspaceStyle(9))
+	if b.WorkspaceStyle() != modules.WorkspaceNumbers || repaints != 2 {
+		t.Fatalf("unknown style = %v, repaints = %d, want the numbered fallback", b.WorkspaceStyle(), repaints)
+	}
+}
+
+func TestFrameStepRequestsFramesOnlyWhileMorphingAndVisible(t *testing.T) {
+	b := &Bar{}
+	repaints := 0
+	b.invalidateFn = func() { repaints++ }
+
+	b.frameStep()
+	if repaints != 0 {
+		t.Fatalf("an idle bar armed %d frames", repaints)
+	}
+	b.workspaceAnimating.Store(true)
+	b.frameStep()
+	if repaints != 1 {
+		t.Fatalf("a running morph armed %d frames, want 1", repaints)
+	}
+	b.hidden.Store(true)
+	b.frameStep()
+	if repaints != 1 {
+		t.Fatalf("a hidden bar armed a frame: %d", repaints)
 	}
 }

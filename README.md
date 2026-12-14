@@ -68,11 +68,11 @@ obar --wall [open|next|prev|random|set <index>]
 
 `updates` also answers to `last-update` and `nix`; `memory` also answers to `ram`.
 
-Key bar gestures: right-click empty bar for the layout editor, middle-click empty bar for wallpapers, hold-drag empty bar to move between top/bottom edges, double-click empty bar to toggle translucency, scroll over workspaces to step, right-click clock for Notification Center, and middle-click clock for Do Not Disturb.
+Key bar gestures: right-click empty bar for the layout editor, middle-click empty bar for wallpapers, hold-drag empty bar to move between top/bottom edges, double-click empty bar to toggle translucency, scroll over workspaces to step, middle-click workspaces to switch between the numbered and pill styles, right-click clock for Notification Center, and middle-click clock for Do Not Disturb.
 
 ## Configuration
 
-All user state persists in `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` (module placement/visibility plus `settings.barPosition`, `settings.notifyPosition`, `settings.osdPosition`, `settings.borderRadius`, `settings.surfaceOpacity`, `settings.trayMode`, `settings.mediaCompact`, `settings.mediaPlayer`, `settings.diskPaths`, and `settings.textModules`). A legacy `"nix"` module ID migrates automatically to `"updates"` in both `modules` and `textModules`. Deleting `layout.json` restores defaults.
+All user state persists in `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` (module placement/visibility plus `settings.barPosition`, `settings.notifyPosition`, `settings.osdPosition`, `settings.borderRadius`, `settings.surfaceOpacity`, `settings.trayMode`, `settings.mediaCompact`, `settings.workspaceStyle`, `settings.mediaPlayer`, `settings.diskPaths`, and `settings.textModules`). A legacy `"nix"` module ID migrates automatically to `"updates"` in both `modules` and `textModules`. Deleting `layout.json` restores defaults.
 
 OBAR intentionally has no theme file or configuration DSL — colors and geometry tokens live in [`internal/theme/theme.go`](internal/theme/theme.go). Core surfaces run on any `zwlr_layer_shell_v1` compositor; workspaces currently connect to Niri's `$NIRI_SOCKET` (multi-compositor workspace backends are tracked in [`TODO.md`](TODO.md)).
 

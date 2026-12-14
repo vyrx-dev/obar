@@ -398,9 +398,10 @@
         <div class="facts">
           <div><b>source</b><span>Niri <code>$NIRI_SOCKET</code> event stream</span></div>
           <div><b>states</b><span>focused · active elsewhere · urgent · inactive</span></div>
-          <div><b>actions</b><span>left-click focus · scroll to step</span></div>
+          <div><b>actions</b><span>left-click focus · scroll to step · middle-click style</span></div>
         </div>
         <p>Full-height sixteen-pixel cells sit flush against the left edge with no animation: the compositor changes focus, and the bar snaps to match. The focused workspace is a cool-tinted block with a semibold numeral; an active workspace on an unfocused monitor is a quieter recessed block; an urgent workspace gets a two-pixel danger bar at the bottom; inactive numerals stay dim.</p>
+        <p>Middle-click switches to the pill form without changing the row's width: a bright capsule marks the focused workspace, an outlined capsule marks an active workspace on an unfocused monitor, a danger dot marks urgent, and muted dots mark the rest. Focus moves morph the two affected cells over 140 ms on compositor frame callbacks, so a resting bar still holds no timer. The choice persists as <code>settings.workspaceStyle</code>.</p>
         <p>Left-click switches to a cell. Scrolling over the row steps to the previous or next workspace on that output. If <code>$NIRI_SOCKET</code> is unset, the row is absent and the rest of the bar is unchanged. Other compositor backends are not implemented yet.</p>
       </article>
 

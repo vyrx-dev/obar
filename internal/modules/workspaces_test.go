@@ -2,7 +2,9 @@ package modules
 
 import (
 	"image/color"
+	"math"
 	"testing"
+	"time"
 
 	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/render"
@@ -122,5 +124,184 @@ func TestDrawWorkspacesUrgentIndicator(t *testing.T) {
 	// Already-focused cell skips the extra urgent bar.
 	if got := workspacePixel(canvas, cell0Center, barY); got == theme.WorkspaceUrgentForeground {
 		t.Fatalf("focused cell drew redundant urgent bar: %+v", got)
+	}
+}
+
+func TestDrawWorkspacePillsStatesAndCells(t *testing.T) {
+	faces := iconFaces(t)
+	workspaces := []niri.Workspace{
+		{ID: 1, Idx: 1, IsActive: true, IsFocused: true},
+		{ID: 2, Idx: 2, IsActive: true},
+		{ID: 3, Idx: 3},
+		{ID: 4, Idx: 4, IsUrgent: true},
+	}
+	canvas := newWorkspaceCanvas()
+	right := DrawWorkspacesStyledAt(canvas, faces, workspaces, 1, 0, WorkspacePills, nil)
+	if want := WorkspacesWidth(faces, workspaces, 1); right != want {
+		t.Fatalf("pill row right = %d, want the numbered row width %d", right, want)
+	}
+
+	// Focused cell: a solid 14x6 capsule centred at y=14.
+	if got := workspacePixel(canvas, 8, 14); got != theme.WorkspaceActiveForeground {
+		t.Fatalf("focused pill middle = %+v, want WorkspaceActiveForeground", got)
+	}
+	if got := workspacePixel(canvas, 8, 11); got != theme.WorkspaceActiveForeground {
+		t.Fatalf("focused pill top edge = %+v, want WorkspaceActiveForeground", got)
+	}
+	if got := workspacePixel(canvas, 1, 14); got != theme.BarBackground {
+		t.Fatalf("focused cell lead pixel = %+v, want BarBackground", got)
+	}
+
+	// Unfocused monitor: a 10x6 outline with a faint fill, never the focused tone.
+	if got := workspacePixel(canvas, 25, 11); got != theme.WorkspaceUnfocusedForeground {
+		t.Fatalf("unfocused capsule outline = %+v, want WorkspaceUnfocusedForeground", got)
+	}
+	if got := workspacePixel(canvas, 25, 14); got == theme.BarBackground {
+		t.Fatal("unfocused capsule has no faint fill inside the outline")
+	}
+	if got := workspacePixel(canvas, 17, 14); got != theme.BarBackground {
+		t.Fatalf("unfocused cell lead pixel = %+v, want BarBackground", got)
+	}
+
+	// Inactive: a muted 5x5 dot.
+	if got := workspacePixel(canvas, 38, 14); got != theme.WorkspaceInactiveForeground {
+		t.Fatalf("inactive dot = %+v, want WorkspaceInactiveForeground", got)
+	}
+	if got := workspacePixel(canvas, 34, 14); got != theme.BarBackground {
+		t.Fatalf("inactive cell lead pixel = %+v, want BarBackground", got)
+	}
+
+	// Urgent: a 6x6 danger dot.
+	if got := workspacePixel(canvas, 56, 14); got != theme.WorkspaceUrgentForeground {
+		t.Fatalf("urgent dot = %+v, want WorkspaceUrgentForeground", got)
+	}
+}
+
+func TestWorkspacePillTargets(t *testing.T) {
+	focused := workspacePillTarget(niri.Workspace{IsFocused: true, IsUrgent: true, IsActive: true})
+	if focused.Width != float64(theme.WorkspacePillFocusedWidth) ||
+		focused.Height != float64(theme.WorkspacePillHeight) ||
+		focused.Color != theme.WorkspaceActiveForeground || focused.Fill != 1 || focused.Outline != 0 {
+		t.Fatalf("focused+urgent target = %+v, want the focused capsule", focused)
+	}
+	urgent := workspacePillTarget(niri.Workspace{IsUrgent: true, IsActive: true})
+	if urgent.Width != float64(theme.WorkspaceUrgentDotSize) ||
+		urgent.Color != theme.WorkspaceUrgentForeground || urgent.Fill != 1 {
+		t.Fatalf("urgent target = %+v, want the danger dot", urgent)
+	}
+	active := workspacePillTarget(niri.Workspace{IsActive: true})
+	if active.Width != float64(theme.WorkspacePillUnfocusedWidth) ||
+		active.Color != theme.WorkspaceUnfocusedForeground ||
+		active.Fill >= 1 || active.Outline != 1 {
+		t.Fatalf("active target = %+v, want the outlined capsule", active)
+	}
+	inactive := workspacePillTarget(niri.Workspace{})
+	if inactive.Width != float64(theme.WorkspaceDotSize) ||
+		inactive.Color != theme.WorkspaceInactiveForeground || inactive.Fill != 1 {
+		t.Fatalf("inactive target = %+v, want the muted dot", inactive)
+	}
+}
+
+func TestWorkspacePillsFocusTransitionMorphsBothCells(t *testing.T) {
+	start := time.Unix(1_700_000_000, 0)
+	var transition WorkspaceTransition
+	first := []niri.Workspace{{ID: 1, IsFocused: true}, {ID: 2}}
+	values, settled := transition.Advance(first, WorkspacePills, start)
+	if !settled {
+		t.Fatal("the first population animated instead of snapping")
+	}
+	if values[0].Width != float64(theme.WorkspacePillFocusedWidth) ||
+		values[1].Width != float64(theme.WorkspaceDotSize) {
+		t.Fatalf("initial widths = %v/%v, want 14/5", values[0].Width, values[1].Width)
+	}
+
+	second := []niri.Workspace{{ID: 1}, {ID: 2, IsFocused: true}}
+	values, settled = transition.Advance(second, WorkspacePills, start.Add(time.Millisecond))
+	if settled {
+		t.Fatal("a focus move settled immediately instead of morphing")
+	}
+	if values[0].Width <= float64(theme.WorkspaceDotSize) ||
+		values[1].Width >= float64(theme.WorkspacePillFocusedWidth) {
+		t.Fatalf("start of the morph = %v/%v, want the previous shapes", values[0].Width, values[1].Width)
+	}
+
+	middle := start.Add(time.Millisecond + theme.WorkspaceTransitionDuration/2)
+	values, settled = transition.Advance(second, WorkspacePills, middle)
+	if settled {
+		t.Fatal("the morph settled at the halfway point")
+	}
+	if values[0].Width <= float64(theme.WorkspaceDotSize) || values[0].Width >= float64(theme.WorkspacePillFocusedWidth) {
+		t.Fatalf("outgoing width = %v, want between 5 and 14", values[0].Width)
+	}
+	if values[1].Width <= float64(theme.WorkspaceDotSize) || values[1].Width >= float64(theme.WorkspacePillFocusedWidth) {
+		t.Fatalf("incoming width = %v, want between 5 and 14", values[1].Width)
+	}
+	if values[1].Width <= values[0].Width {
+		t.Fatalf("incoming width %v is not ahead of outgoing %v", values[1].Width, values[0].Width)
+	}
+
+	end := start.Add(time.Millisecond + theme.WorkspaceTransitionDuration)
+	values, settled = transition.Advance(second, WorkspacePills, end)
+	if !settled {
+		t.Fatal("the morph did not settle at its end time")
+	}
+	if values[0].Width != float64(theme.WorkspaceDotSize) ||
+		values[1].Width != float64(theme.WorkspacePillFocusedWidth) {
+		t.Fatalf("settled widths = %v/%v, want 5/14", values[0].Width, values[1].Width)
+	}
+	if values[1].Color != theme.WorkspaceActiveForeground {
+		t.Fatalf("settled focused colour = %+v, want WorkspaceActiveForeground", values[1].Color)
+	}
+}
+
+func TestWorkspacePillsInterruptedMorphRetargetsFromCurrent(t *testing.T) {
+	start := time.Unix(1_700_000_000, 0)
+	var transition WorkspaceTransition
+	first := []niri.Workspace{{ID: 1, IsFocused: true}, {ID: 2}}
+	second := []niri.Workspace{{ID: 1}, {ID: 2, IsFocused: true}}
+	transition.Advance(first, WorkspacePills, start)
+
+	middle := start.Add(theme.WorkspaceTransitionDuration / 2)
+	values, _ := transition.Advance(second, WorkspacePills, middle)
+	before := values[0].Width
+
+	values, settled := transition.Advance(first, WorkspacePills, middle)
+	if settled {
+		t.Fatal("a mid-flight retarget settled immediately")
+	}
+	if math.Abs(values[0].Width-before) > 0.001 {
+		t.Fatalf("retarget jumped from %v to %v; it must start at the drawn width", before, values[0].Width)
+	}
+
+	values, settled = transition.Advance(first, WorkspacePills, middle.Add(theme.WorkspaceTransitionDuration))
+	if !settled {
+		t.Fatal("the retargeted morph did not settle")
+	}
+	if values[0].Width != float64(theme.WorkspacePillFocusedWidth) {
+		t.Fatalf("retargeted width = %v, want 14", values[0].Width)
+	}
+}
+
+func TestWorkspaceTransitionSnapsOnStyleAndListChanges(t *testing.T) {
+	clock := time.Unix(1_700_000_000, 0)
+	var transition WorkspaceTransition
+	list := []niri.Workspace{{ID: 1, IsFocused: true}, {ID: 2}}
+	if _, settled := transition.Advance(list, WorkspaceNumbers, clock); !settled {
+		t.Fatal("a numbered row requested animation frames")
+	}
+	values, settled := transition.Advance(list, WorkspacePills, clock)
+	if !settled {
+		t.Fatal("the style toggle animated instead of snapping")
+	}
+	if values[0].Width != float64(theme.WorkspacePillFocusedWidth) {
+		t.Fatalf("snapped style width = %v, want 14", values[0].Width)
+	}
+
+	values, settled = transition.Advance(list[:1], WorkspacePills, clock)
+	if !settled || len(values) != 1 {
+		t.Fatalf("a removed workspace animated: settled=%v len=%d", settled, len(values))
+	}
+	if _, settled := transition.Advance([]niri.Workspace{{ID: 9}}, WorkspacePills, clock); !settled {
+		t.Fatal("a replaced workspace ID animated instead of snapping")
 	}
 }

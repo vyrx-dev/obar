@@ -14,6 +14,19 @@ const (
 	// snap immediately on compositor events (zero frame-chasing). Urgent
 	// background workspaces show a 2 px edge bar at the bottom of the cell.
 	WorkspaceUrgentBarHeight int32 = 2
+	// The pill style keeps the same 16 px cell as the numbered style, so the
+	// bar width and WorkspaceCellAt hit-testing are identical in both forms.
+	// Each state morphs between these shapes inside its own cell: a bright
+	// focused capsule, a quiet outlined capsule for an active workspace on an
+	// unfocused monitor, a danger dot for urgent and a muted dot at rest.
+	WorkspacePillFocusedWidth   int32 = 14
+	WorkspacePillUnfocusedWidth int32 = 10
+	WorkspacePillHeight         int32 = 6
+	WorkspaceDotSize            int32 = 5
+	WorkspaceUrgentDotSize      int32 = 6
+	// The focus morph runs strictly on compositor frame callbacks, so a rest
+	// bar arms no timer and requests no wakeups.
+	WorkspaceTransitionDuration = 140 * time.Millisecond
 
 	// One pixel over the reference Waybar's 11 px: an owner-requested
 	// readability bump, still inside the same 28 px bar.

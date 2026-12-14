@@ -5,6 +5,7 @@ import (
 	"log"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/vyrx-dev/obar/internal/audio"
 	"github.com/vyrx-dev/obar/internal/battery"
@@ -45,9 +46,10 @@ type Clients struct {
 	// TimerText returns the compact countdown, its stable width-reservation
 	// mask, and whether it is paused. Empty text hides the countdown, so the
 	// clock draws exactly as before.
-	TimerText func() (text, reference string, paused bool)
-	Media     *mpris.Client
-	Tray      *tray.Client
+	TimerText      func() (text, reference string, paused bool)
+	Media          *mpris.Client
+	Tray           *tray.Client
+	WorkspaceStyle modules.WorkspaceStyle
 }
 
 // traySource is the part of the tray client the bar draws. Keeping it small
@@ -231,6 +233,15 @@ type Bar struct {
 	// value.
 	mediaCompact atomic.Bool
 
+	// workspaceStyle is the persisted workspace form (numbers or pills). The
+	// main loop toggles it while the paint path reads it, so the store is an
+	// atomic. workspaceTransition owns the pill morph; it is advanced only from
+	// the paint path, which serializes on the Wayland lock, and frameStep reads
+	// workspaceAnimating to request exactly the frames the morph still needs.
+	workspaceStyle      atomic.Uint32
+	workspaceTransition modules.WorkspaceTransition
+	workspaceAnimating  atomic.Bool
+
 	// Drag previews are created on the first drag and reused. They are 28 px
 	// layer-top strips with an empty input region, so the bar keeps the pointer
 	// grab and the compositor places them with the bar's own exclusive zones.
@@ -338,8 +349,12 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 		media:         clients.Media,
 		tray:          clients.Tray,
 	}
+	if clients.WorkspaceStyle == modules.WorkspacePills {
+		b.workspaceStyle.Store(uint32(modules.WorkspacePills))
+	}
 	surface.Draw = b.draw
 	surface.BlurRegion = barBlurRegion
+	surface.OnFrame = b.frameStep
 	b.invalidateFn = b.Invalidate
 	surface.OnFirstFrame = onFirstFrame
 
@@ -748,6 +763,36 @@ func (b *Bar) SetMediaCompact(compact bool) {
 	b.mediaCompact.Store(compact)
 }
 
+// WorkspaceStyle reports this bar's drawn workspace form.
+func (b *Bar) WorkspaceStyle() modules.WorkspaceStyle {
+	return modules.WorkspaceStyle(b.workspaceStyle.Load())
+}
+
+// SetWorkspaceStyle selects the numbered or pill workspace form on this bar.
+// The store is atomic because the main loop toggles it while the paint path
+// reads it. A style change is never animated: the transition snaps on the next
+// frame and the bar repaints once when the value actually changed.
+func (b *Bar) SetWorkspaceStyle(style modules.WorkspaceStyle) {
+	if style != modules.WorkspacePills {
+		style = modules.WorkspaceNumbers
+	}
+	if b.workspaceStyle.Swap(uint32(style)) == uint32(style) {
+		return
+	}
+	b.invalidate()
+}
+
+// frameStep advances the workspace morph once per compositor frame. It runs
+// after each committed frame callback, outside the Wayland lock, so it only
+// reads the atomic running flag and asks for exactly one more frame while the
+// morph is unsettled. A settled bar arms nothing and holds no timer.
+func (b *Bar) frameStep() {
+	if b.hidden.Load() || !b.workspaceAnimating.Load() {
+		return
+	}
+	b.invalidate()
+}
+
 // WiFiContains reports whether a logical surface coordinate is inside the
 // Wi-Fi module box.
 func (b *Bar) WiFiContains(x, y int32) bool {
@@ -932,6 +977,10 @@ type moduleDraw struct {
 	scale         int32
 	state         moduleSnapshot
 	measureCanvas render.Canvas
+	// workspaceStyle and workspaceCells are one frame's workspace form and its
+	// interpolated pill shapes, sampled before the sections draw.
+	workspaceStyle modules.WorkspaceStyle
+	workspaceCells []modules.WorkspaceCellAnim
 }
 
 const measureAnchor int32 = 1 << 20
@@ -1009,7 +1058,8 @@ func (d *moduleDraw) drawAtNextLeft(canvas *render.Canvas, id ModuleID, nextLeft
 		if left < 0 {
 			left = 0
 		}
-		return left, modules.DrawWorkspacesAt(canvas, faces, state.workspaces, scale, left)
+		return left, modules.DrawWorkspacesStyledAt(canvas, faces, state.workspaces, scale, left,
+			d.workspaceStyle, d.workspaceCells)
 	case ModuleRecording:
 		return modules.DrawRecording(canvas, faces, scale, nextLeft, state.system.Recording)
 	case ModuleUpdates:
@@ -1202,7 +1252,8 @@ func (b *Bar) drawLeftSection(d *moduleDraw, section []ModuleID, rightBound int3
 				continue
 			}
 			left = cursor
-			right = modules.DrawWorkspacesAt(d.canvas, b.faces, d.state.workspaces, d.scale, cursor)
+			right = modules.DrawWorkspacesStyledAt(d.canvas, b.faces, d.state.workspaces, d.scale, cursor,
+				d.workspaceStyle, d.workspaceCells)
 			b.storeWorkspaceRow(cursor, d.state.workspaces, d.scale)
 			if cursor == 0 {
 				b.box(ModuleWorkspaces).Store(packBox(0, right))
@@ -1311,7 +1362,8 @@ func (b *Bar) drawCenterSection(d *moduleDraw, section []ModuleID, leftBound, ri
 	for _, entry := range items {
 		switch entry.id {
 		case ModuleWorkspaces:
-			right := modules.DrawWorkspacesAt(d.canvas, b.faces, d.state.workspaces, d.scale, x)
+			right := modules.DrawWorkspacesStyledAt(d.canvas, b.faces, d.state.workspaces, d.scale, x,
+				d.workspaceStyle, d.workspaceCells)
 			b.storeWorkspaceRow(x, d.state.workspaces, d.scale)
 			d.storeBox(entry.id, x, right)
 		case ModuleMedia:
@@ -1349,8 +1401,34 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 		state:         b.snapshot(scale),
 		measureCanvas: render.Canvas{H: height},
 	}
+	d.workspaceStyle = b.WorkspaceStyle()
 	layout := b.currentLayout()
+	settled := true
+	if layoutHasModule(layout, ModuleWorkspaces) {
+		d.workspaceCells, settled = b.workspaceTransition.Advance(d.state.workspaces, d.workspaceStyle, time.Now())
+	} else {
+		b.workspaceTransition.Reset()
+	}
 	rightLeft := b.drawRightSection(d, layout.Right)
 	leftRight := b.drawLeftSection(d, layout.Left, rightLeft)
 	b.drawCenterSection(d, layout.Center, leftRight, rightLeft)
+	// Gate animation on actual workspace visibility so a removed or squeezed-out
+	// workspace row never schedules 140 ms of invisible repaints.
+	if b.workspaceRow.Load() == nil {
+		b.workspaceTransition.Reset()
+		b.workspaceAnimating.Store(false)
+	} else {
+		b.workspaceAnimating.Store(!settled)
+	}
+}
+
+func layoutHasModule(layout Layout, target ModuleID) bool {
+	for _, list := range [][]ModuleID{layout.Left, layout.Center, layout.Right} {
+		for _, id := range list {
+			if id == target {
+				return true
+			}
+		}
+	}
+	return false
 }
