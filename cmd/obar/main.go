@@ -1663,12 +1663,17 @@ func main() {
 	var timerMenu *menu.Menu
 	var timerMenuBar *bar.Bar
 	var timerMenuError string
+	// timerHintActive mirrors the parse hint so the menu's onChange callback can
+	// enqueue one clear when an edit follows an error, without reading the main
+	// loop's string from the keyboard thread.
+	var timerHintActive atomic.Bool
 	var timerTicker *time.Ticker
 	var timerTick <-chan time.Time
 	type timerActionEvent struct {
-		id      string
-		input   string
-		isInput bool
+		id         string
+		input      string
+		isInput    bool
+		clearError bool
 	}
 	timerActions := make(chan timerActionEvent, 8)
 
@@ -2214,6 +2219,7 @@ func main() {
 		m := timerMenu
 		timerMenu, timerMenuBar = nil, nil
 		timerMenuError = ""
+		timerHintActive.Store(false)
 		if m != nil {
 			m.Close()
 		}
@@ -4249,6 +4255,7 @@ func main() {
 		if timerMenu == timerCard {
 			timerMenu, timerMenuBar = nil, nil
 			timerMenuError = ""
+			timerHintActive.Store(false)
 		}
 		destroy(timerCard)
 
@@ -4505,14 +4512,17 @@ func main() {
 			return
 		}
 		timerMenuError = ""
+		timerHintActive.Store(false)
 		deliverTimerEvent(event)
 		settleTimerChange()
 	}
 	submitTimerInput := func(value string) {
 		if err := applyTimerInput(timerCtrl, value); err != nil {
 			timerMenuError = err.Error()
+			timerHintActive.Store(true)
 		} else {
 			timerMenuError = ""
+			timerHintActive.Store(false)
 		}
 		settleTimerChange()
 	}
@@ -4528,6 +4538,7 @@ func main() {
 		}
 		closeMenus()
 		timerMenuError = ""
+		timerHintActive.Store(false)
 		m := timerMenus[b]
 		if m == nil {
 			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
@@ -4549,9 +4560,17 @@ func main() {
 			m.SetWidth(theme.TimerMenuWidth)
 			m.SetMaxHeight(theme.TimerMenuMaxHeight)
 			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetInputSubmitValidator(timerInputValid)
 			m.SetTextInput(func(value string) {
 				enqueueTimerAction(timerActionEvent{input: value, isInput: true})
-			}, nil)
+			}, func(string) {
+				// An edit clears a parse hint without waiting for the next
+				// Enter. The atomic keeps the keyboard thread off the main
+				// loop's string, and a clear is only queued while one is shown.
+				if timerHintActive.Load() {
+					enqueueTimerAction(timerActionEvent{clearError: true})
+				}
+			})
 			timerMenus[b] = m
 		}
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleClock))
@@ -5027,9 +5046,16 @@ func main() {
 				invalidateAll()
 			}
 		case action := <-timerActions:
-			if action.isInput {
+			switch {
+			case action.clearError:
+				timerHintActive.Store(false)
+				if timerMenuError != "" {
+					timerMenuError = ""
+					refreshTimerMenu()
+				}
+			case action.isInput:
 				submitTimerInput(action.input)
-			} else {
+			default:
 				applyTimerControl(action.id)
 			}
 		case <-timerTick:

@@ -37,51 +37,21 @@ func TestTimerMenuIdleLayout(t *testing.T) {
 		t.Fatalf("TimerMenuWidth = %d, want the compact 252 px card", theme.TimerMenuWidth)
 	}
 	items := timerMenuItems(timer.Snapshot{State: timer.StateIdle}, "")
-	if len(items) != 10 {
-		t.Fatalf("idle items = %d, want the compact 10-row page: %+v", len(items), items)
+	if len(items) != 6 {
+		t.Fatalf("idle items = %d, want field, presets and Pomodoro: %+v", len(items), items)
 	}
 	if !items[0].Spacer || items[0].Height != 6 {
 		t.Fatalf("top spacer = %+v", items[0])
 	}
-	heading := items[1]
-	if !heading.Heading || heading.Label != "Timer" || !heading.Static || heading.Height != theme.MenuCompactHeadingHeight {
-		t.Fatalf("heading = %+v, want a static 18 px Timer label", heading)
+	input := items[1]
+	if !input.Input || input.Height != 34 || input.InputPlaceholder != "15m, 1h30m, 05:00" ||
+		input.InputSubmitID != timerStartID || input.InputSubmitReady {
+		t.Fatalf("input row = %+v, want a 34 px field with the Start button", input)
 	}
-	if heading.ID != "" || heading.KeepOpen {
-		t.Fatalf("heading = %+v, want no fake clickable action", heading)
+	if !items[2].Spacer || items[2].Height != 6 {
+		t.Fatalf("field gap = %+v", items[2])
 	}
-	if !items[2].Spacer || items[2].Height != 4 {
-		t.Fatalf("heading spacer = %+v", items[2])
-	}
-	input := items[3]
-	if !input.Input || input.Height != 32 || input.InputPlaceholder != "15m, 1h30m, 05:00" {
-		t.Fatalf("input row = %+v", input)
-	}
-	if !items[4].Spacer || items[4].Height != 6 {
-		t.Fatalf("input spacer = %+v", items[4])
-	}
-	start := items[5]
-	if start.Height != 30 || segmentIDList(start) != timerStartID || segmentLabelList(start.Segments) != "Start" {
-		t.Fatalf("start row = %+v, want one Start segment", start)
-	}
-	if !start.Segments[0].Primary {
-		t.Fatalf("start segment = %+v, want the primary foreground", start.Segments[0])
-	}
-	if !items[6].Spacer || items[6].Height != 4 {
-		t.Fatalf("start spacer = %+v", items[6])
-	}
-	pomodoro := items[7]
-	if pomodoro.Height != theme.MenuCompactSegmentHeight || segmentIDList(pomodoro) != timerPomodoroID ||
-		segmentLabelList(pomodoro.Segments) != "Pomodoro · 25/5" {
-		t.Fatalf("pomodoro row = %+v, want one explicit Pomodoro segment", pomodoro)
-	}
-	if pomodoro.Segments[0].Primary {
-		t.Fatalf("pomodoro segment = %+v, want the quieter secondary tone", pomodoro.Segments[0])
-	}
-	if !items[8].Spacer || items[8].Height != 8 {
-		t.Fatalf("preset gap = %+v", items[8])
-	}
-	presets := items[9]
+	presets := items[3]
 	if presets.Height != theme.MenuCompactSegmentHeight || len(presets.Segments) != 3 {
 		t.Fatalf("preset row = %+v, want three compact cells", presets)
 	}
@@ -95,6 +65,17 @@ func TestTimerMenuIdleLayout(t *testing.T) {
 		if segment.Primary {
 			t.Fatalf("preset segment = %+v, want the quiet secondary tone", segment)
 		}
+	}
+	if !items[4].Spacer || items[4].Height != 6 {
+		t.Fatalf("preset gap = %+v", items[4])
+	}
+	pomodoro := items[5]
+	if pomodoro.Height != theme.MenuCompactSegmentHeight || segmentIDList(pomodoro) != timerPomodoroID ||
+		segmentLabelList(pomodoro.Segments) != "Pomodoro · 25/5" {
+		t.Fatalf("pomodoro row = %+v, want the quieter action below presets", pomodoro)
+	}
+	if pomodoro.Segments[0].Primary {
+		t.Fatalf("pomodoro segment = %+v, want the quieter secondary tone", pomodoro.Segments[0])
 	}
 	if last := items[len(items)-1]; last.Spacer {
 		t.Fatalf("bottom spacer = %+v, want the card's own 10 px bar band", last)
@@ -283,8 +264,9 @@ func TestTimerPresetsStartStandardCountdowns(t *testing.T) {
 func TestTimerPresetIgnoresStaleInputAndClearsTheHint(t *testing.T) {
 	ctrl, now := testTimerController()
 	stale := timer.InvalidDurationHint
-	if items := timerMenuItems(ctrl.Snapshot(*now), stale); items[4].Label != stale {
-		t.Fatalf("the stale hint was not drawn under the input: %+v", items[4])
+	items := timerMenuItems(ctrl.Snapshot(*now), stale)
+	if len(items) < 3 || items[1].Input != true || items[2].Label != stale {
+		t.Fatalf("the stale hint was not drawn under the input: %+v", items)
 	}
 
 	if _, ok := applyTimerAction(ctrl, timerPreset60ID); !ok {
@@ -302,6 +284,26 @@ func TestTimerPresetIgnoresStaleInputAndClearsTheHint(t *testing.T) {
 	}
 	if !running[0].Spacer || running[0].Height != 8 {
 		t.Fatalf("running page = %+v, want the active layout", running)
+	}
+}
+
+func TestTimerInputValidatorMatchesEnter(t *testing.T) {
+	for _, raw := range []string{"15m", "1h30m", "05:00"} {
+		if !timerInputValid(raw) {
+			t.Fatalf("validator rejected %q", raw)
+		}
+	}
+	for _, raw := range []string{"", "nope", "1h30"} {
+		if timerInputValid(raw) {
+			t.Fatalf("validator accepted %q", raw)
+		}
+	}
+	ctrl, _ := testTimerController()
+	if err := applyTimerInput(ctrl, "nope"); err != timer.ErrInvalidDuration {
+		t.Fatalf("invalid Enter error = %v", err)
+	}
+	if ctrl.Running() {
+		t.Fatal("invalid Enter started a countdown")
 	}
 }
 

@@ -41,11 +41,10 @@ func timerMenuItems(snapshot timer.Snapshot, inputError string) []menu.Item {
 func timerIdleItems(inputError string) []menu.Item {
 	items := []menu.Item{
 		{Spacer: true, Height: 6},
-		{Label: "Timer", Heading: true, Static: true, Height: theme.MenuCompactHeadingHeight},
-		{Spacer: true, Height: 4},
-		// The one inline field takes the keyboard as soon as the card opens, so
-		// Enter starts the typed duration with no extra click.
-		{Input: true, Height: 32, InputPlaceholder: "15m, 1h30m, 05:00"},
+		// The field takes the keyboard as soon as the card opens, so Enter
+		// starts the typed duration and the embedded Start button submits the
+		// same value with one click.
+		{Input: true, Height: 34, InputPlaceholder: "15m, 1h30m, 05:00", InputSubmitID: timerStartID},
 	}
 	if inputError != "" {
 		items = append(items, menu.Item{
@@ -55,20 +54,25 @@ func timerIdleItems(inputError string) []menu.Item {
 			Height:        18,
 		})
 	}
-	// Start is the card's primary action, so its lone cell reads in the primary
-	// foreground; the Pomodoro button and the presets stay secondary.
+	// Presets are the quick path; Pomodoro sits below them as a quieter
+	// secondary action because it starts a different timed cycle.
 	return append(items,
 		menu.Item{Spacer: true, Height: 6},
-		menu.Item{Segments: []menu.Segment{{ID: timerStartID, Label: "Start", Primary: true}}, Height: 30},
-		menu.Item{Spacer: true, Height: 4},
-		menu.Item{Segments: []menu.Segment{{ID: timerPomodoroID, Label: "Pomodoro · 25/5"}}, Height: theme.MenuCompactSegmentHeight},
-		menu.Item{Spacer: true, Height: 8},
 		menu.Item{Segments: []menu.Segment{
 			{ID: timerPreset25ID, Label: "25m"},
 			{ID: timerPreset60ID, Label: "60m"},
 			{ID: timerPreset90ID, Label: "90m"},
 		}, Height: theme.MenuCompactSegmentHeight},
+		menu.Item{Spacer: true, Height: 6},
+		menu.Item{Segments: []menu.Segment{{ID: timerPomodoroID, Label: "Pomodoro · 25/5"}}, Height: theme.MenuCompactSegmentHeight},
 	)
+}
+
+// timerInputValid is the pure predicate behind the field's embedded Start
+// button. It parses the same syntax Enter submits and never starts anything.
+func timerInputValid(raw string) bool {
+	_, err := timer.ParseDuration(raw)
+	return err == nil
 }
 
 func timerActiveItems(snapshot timer.Snapshot) []menu.Item {

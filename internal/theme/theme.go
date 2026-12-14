@@ -122,6 +122,10 @@ const (
 	MenuBorderWidth int32 = 1
 	// Two icon buttons in the current block sit 6 px apart.
 	MenuActionGap int32 = 6
+	// An inline field's embedded submit button is 56 px wide with a 4 px inset
+	// from the field's top, right and bottom edges.
+	MenuInputSubmitWidth int32 = 56
+	MenuInputSubmitInset int32 = 4
 	// MenuActiveMarkGap separates a row's neutral active check mark from its
 	// ellipsized label.
 	MenuActiveMarkGap int32 = 6

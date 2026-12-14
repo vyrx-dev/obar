@@ -150,6 +150,11 @@ type Item struct {
 	InputPlaceholder string
 	InputValue       string
 	InputError       string
+	// InputSubmitID turns the trailing return glyph into a 56 px text button
+	// that reports this ID. InputSubmitReady dims the button until the menu's
+	// pure validator accepts the typed value.
+	InputSubmitID    string
+	InputSubmitReady bool
 	// Center centres a plain row's label in the card's text column, for a
 	// prominent readout such as the timer countdown.
 	Center bool
@@ -528,6 +533,7 @@ type Menu struct {
 	// are installed once by SetTextInput.
 	inputValue    []rune
 	inputError    string
+	inputValid    func(string) bool
 	onInputSubmit func(string)
 	onInputChange func(string)
 	cardWidth     int32
@@ -805,6 +811,16 @@ func (m *Menu) SetTextInput(onSubmit func(string), onChange func(string)) {
 	defer m.mu.Unlock()
 	m.onInputSubmit = onSubmit
 	m.onInputChange = onChange
+}
+
+// SetInputSubmitValidator installs the pure predicate behind an Input row's
+// embedded submit button. It runs under the menu lock for each displayed
+// snapshot, so it must not call back into the menu. A nil validator keeps the
+// button muted.
+func (m *Menu) SetInputSubmitValidator(valid func(string) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.inputValid = valid
 }
 
 // InputValue returns the page's inline text field value exactly as Enter would
@@ -2356,6 +2372,9 @@ func (m *Menu) displayItemsLocked() []Item {
 		if items[i].Input {
 			items[i].InputValue = string(m.inputValue)
 			items[i].InputError = m.inputError
+			if items[i].InputSubmitID != "" {
+				items[i].InputSubmitReady = m.inputValid != nil && m.inputValid(string(m.inputValue))
+			}
 		}
 	}
 	return items
@@ -5060,10 +5079,23 @@ func (m *Menu) drawConfirm(canvas *render.Canvas, confirmation *confirmDraw, con
 		actionBaseline, cancel, withConfirm(theme.MenuSecondaryForeground))
 }
 
+// inputSubmitRect is the shared geometry of the field's embedded button. The
+// draw path passes physical pixels and the hit path passes scaled physical
+// pixels, so both always agree at 1x and 2x.
+func inputSubmitRect(card rect, top, rowHeight, inset, border, scale int32) (x, y, width, height int32) {
+	margin := theme.MenuInputSubmitInset * scale
+	width = theme.MenuInputSubmitWidth * scale
+	height = rowHeight - 2*margin
+	x = card.x + card.w - inset - border - margin - width
+	y = top + margin
+	return x, y, width, height
+}
+
 // drawInput paints the inline text field: a frosted box with the shared
 // hairline, the placeholder in the dim tone, the typed value in the primary
-// tone, a quiet cursor bar and a trailing return glyph. An error hint replaces
-// the glyph in the warning tone.
+// tone and a quiet cursor bar. Without InputSubmitID a trailing return glyph
+// closes the field; with it a 56 px text button replaces that glyph and stays
+// muted until the validated value is ready.
 func (m *Menu) drawInput(canvas *render.Canvas, item Item, card rect, top, rowHeight, scale int32, withContent func(color.RGBA) color.RGBA) {
 	inset := m.boxInsetValue() * scale
 	border := theme.MenuBorderWidth * scale
@@ -5093,27 +5125,55 @@ func (m *Menu) drawInput(canvas *render.Canvas, item Item, card rect, top, rowHe
 	smallAscent, smallDescent, _ := small.Metrics()
 	smallBaseline := top + (rowHeight+int32(smallAscent)-int32(smallDescent))/2
 
-	const returnGlyph = "\u21b5"
-	trailing := returnGlyph
-	trailingColor := theme.MenuDimForeground
-	if item.InputError != "" {
-		trailing = item.InputError
-		trailingColor = theme.WarningForeground
+	textRight := right
+	if item.InputSubmitID != "" {
+		buttonX, buttonY, buttonW, buttonH := inputSubmitRect(card, top, rowHeight, inset, border, scale)
+		label := "Start"
+		labelFace := m.cardFace(m.faces.Bold)
+		labelWidth := int32(labelFace.MeasureString(label))
+		labelAscent, labelDescent, _ := labelFace.Metrics()
+		labelX := buttonX + (buttonW-labelWidth)/2
+		labelBaseline := buttonY + (buttonH+int32(labelAscent)-int32(labelDescent))/2
+		if item.InputSubmitReady {
+			buttonRadius := theme.MenuPanelRadiusValue()*scale - border
+			if buttonRadius < 0 {
+				buttonRadius = 0
+			}
+			canvas.FillRoundRect(buttonX, buttonY, buttonW, buttonH, buttonRadius,
+				withContent(theme.MenuForeground))
+			canvas.DrawString(labelFace, labelX, labelBaseline, label,
+				withContent(theme.MenuBackground))
+		} else {
+			canvas.DrawString(labelFace, labelX, labelBaseline, label,
+				withContent(theme.MenuDimForeground))
+		}
+		textRight = buttonX - 8*scale
+	} else {
+		const returnGlyph = "\u21b5"
+		trailing := returnGlyph
+		trailingColor := theme.MenuDimForeground
+		if item.InputError != "" {
+			trailing = item.InputError
+			trailingColor = theme.WarningForeground
+		}
+		trailingWidth := int32(small.MeasureString(trailing))
+		maxTrailing := (right - textX) / 2
+		if item.InputValue == "" && item.InputError != "" {
+			maxTrailing = right - textX
+		}
+		if trailingWidth > maxTrailing && maxTrailing > 0 {
+			trailing = fitText(small, trailing, maxTrailing)
+			trailingWidth = int32(small.MeasureString(trailing))
+		}
+		trailingX := right - trailingWidth
+		if trailingX < textX {
+			trailingX = textX
+		}
+		textRight = trailingX - 8*scale
+		canvas.DrawString(small, trailingX, smallBaseline,
+			fitText(small, trailing, right-trailingX),
+			withContent(trailingColor))
 	}
-	trailingWidth := int32(small.MeasureString(trailing))
-	maxTrailing := (right - textX) / 2
-	if item.InputValue == "" && item.InputError != "" {
-		maxTrailing = right - textX
-	}
-	if trailingWidth > maxTrailing && maxTrailing > 0 {
-		trailing = fitText(small, trailing, maxTrailing)
-		trailingWidth = int32(small.MeasureString(trailing))
-	}
-	trailingX := right - trailingWidth
-	if trailingX < textX {
-		trailingX = textX
-	}
-	textRight := trailingX - 8*scale
 	if textRight < textX {
 		textRight = textX
 	}
@@ -5141,10 +5201,6 @@ func (m *Menu) drawInput(canvas *render.Canvas, item Item, card rect, top, rowHe
 			}
 		}
 	}
-
-	canvas.DrawString(small, trailingX, smallBaseline,
-		fitText(small, trailing, right-trailingX),
-		withContent(trailingColor))
 }
 
 // drawPromptRow paints the inline password field directly under its network
@@ -5646,6 +5702,21 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 			return m.actionRowHit(item, card, top, x, y)
 		}
 		if item.Input {
+			if item.InputSubmitID == "" || !item.InputSubmitReady {
+				return Item{}, false
+			}
+			scale := m.scale
+			if scale < 1 {
+				scale = 1
+			}
+			physical := rect{x: card.x * scale, y: card.y * scale, w: card.w * scale, h: card.h * scale}
+			buttonX, buttonY, buttonW, buttonH := inputSubmitRect(physical, top*scale,
+				itemHeight(item)*scale, m.boxInsetValue()*scale, theme.MenuBorderWidth*scale, scale)
+			physicalX, physicalY := x*scale, y*scale
+			if physicalX >= buttonX && physicalX < buttonX+buttonW &&
+				physicalY >= buttonY && physicalY < buttonY+buttonH {
+				return Item{ID: item.InputSubmitID, KeepOpen: true}, true
+			}
 			return Item{}, false
 		}
 		if item.Section || item.Spacer || item.Separator || item.Split {
