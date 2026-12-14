@@ -193,6 +193,54 @@ func TestPlainRowActionsHoverIndependently(t *testing.T) {
 	}
 }
 
+// TestInformationalRowKeepsItsActionButtons pins the connected Wi-Fi/Bluetooth
+// row shape at the menu level: an empty-ID, no-hover body reports no action,
+// while both trailing icon buttons still resolve, hover and click.
+func TestInformationalRowKeepsItsActionButtons(t *testing.T) {
+	m, rowTop := rowActionTestMenu(t, Item{
+		Label: "WH-1000XM5", Height: 46, NoHover: true,
+		Detail: "connected · 84%", DetailQuiet: true,
+		ActionID: "disconnect", ActionIcon: testDisconnectIcon,
+		ActionID2: "forget", ActionIcon2: testForgetIcon,
+	})
+	y := rowTop + 23
+
+	// The body is informational: it resolves to an item with no ID, so a click
+	// hands the owner nothing to act on.
+	body, ok := m.itemAtLocked(120, y)
+	if !ok || body.ID != "" {
+		t.Fatalf("informational body = %+v (ok=%v), want an empty ID", body, ok)
+	}
+	if body.KeepOpen {
+		t.Fatalf("informational body = %+v, want no selection", body)
+	}
+
+	// Each button keeps its own action even though the body has no hover band.
+	for _, point := range []struct {
+		x    int32
+		want string
+		slot int
+	}{
+		{430, "disconnect", 1},
+		{396, "forget", 2},
+	} {
+		item, ok := m.itemAtLocked(point.x, y)
+		if !ok || item.ID != point.want || !item.KeepOpen {
+			t.Fatalf("button at x=%d = %+v (ok=%v)", point.x, item, ok)
+		}
+		m.handleHover(point.x, y, true)
+		if m.actionHoverID != point.want || m.actionHoverSlot != point.slot {
+			t.Fatalf("hover at x=%d = %q slot %d, want %q slot %d",
+				point.x, m.actionHoverID, m.actionHoverSlot, point.want, point.slot)
+		}
+	}
+
+	m.handleHover(120, y, true)
+	if m.actionHoverID != "" {
+		t.Fatalf("body hover reported action %q", m.actionHoverID)
+	}
+}
+
 // TestDisabledPlainRowActionDoesNotFire: a disabled row still reports its
 // actions as disabled and a press on one runs no selection.
 func TestDisabledPlainRowActionDoesNotFire(t *testing.T) {

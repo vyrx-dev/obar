@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 
 	"github.com/vyrx-dev/obar/internal/bluetooth"
 	"github.com/vyrx-dev/obar/internal/menu"
+	"github.com/vyrx-dev/obar/internal/theme"
 )
 
 const (
@@ -17,6 +20,80 @@ const (
 	bluetoothUnnamedID    = "bluetooth:unnamed"
 	bluetoothForgetPrefix = "bluetooth:forget:"
 )
+
+const (
+	// bluetoothDiscoveryTimeout bounds every discovery session obar owns. The
+	// one-shot timer exists only while that session is owned and the card is
+	// open, so a closed or idle card holds none.
+	bluetoothDiscoveryTimeout = 15 * time.Second
+	// bluetoothScanCooldown spaces automatic scans. It is a timestamp check,
+	// never a background timer.
+	bluetoothScanCooldown = 30 * time.Second
+	// bluetoothPinnedConnected keeps the two first connected devices pinned
+	// above the scrolling list. Further connected rows scroll with the rest,
+	// so the card's 372 px cap still protects the paired section.
+	bluetoothPinnedConnected = 2
+)
+
+// bluetoothScanIntent is what a Refresh click asks the client to do.
+type bluetoothScanIntent int
+
+const (
+	// bluetoothScanLeave follows another client's live scan without claiming
+	// ownership or arming a timer.
+	bluetoothScanLeave bluetoothScanIntent = iota
+	// bluetoothScanStart opens a fresh bounded session obar owns.
+	bluetoothScanStart
+	// bluetoothScanStop releases the session obar owns.
+	bluetoothScanStop
+)
+
+// bluetoothManualScan maps a snapshot onto the Refresh click's intent. It reads
+// ScanOwned rather than Discovering alone: a foreign scan is left alone, while
+// obar's own live scan can be stopped immediately.
+func bluetoothManualScan(snapshot bluetooth.Snapshot) bluetoothScanIntent {
+	switch {
+	case snapshot.ScanOwned:
+		return bluetoothScanStop
+	case snapshot.Discovering:
+		return bluetoothScanLeave
+	default:
+		return bluetoothScanStart
+	}
+}
+
+// bluetoothAutoScanAllowed reports whether an automatic scan may start now.
+// Scanning waits while the radio is off or absent, while another client already
+// scans, during the 30 s cooldown after obar's last automatic scan, and while a
+// connected audio device is live so a scan never disturbs A2DP playback.
+func bluetoothAutoScanAllowed(snapshot bluetooth.Snapshot, lastScan, now time.Time) bool {
+	if !snapshot.Present || !snapshot.Powered {
+		return false
+	}
+	if snapshot.Discovering {
+		return false
+	}
+	if bluetoothHasConnectedAudio(snapshot) {
+		return false
+	}
+	return lastScan.IsZero() || now.Sub(lastScan) >= bluetoothScanCooldown
+}
+
+// bluetoothHasConnectedAudio reports whether any connected device is an audio
+// sink: headphones, a headset, earbuds or a speaker. It reuses the card's icon
+// classification, so a new audio glyph only has to be added there.
+func bluetoothHasConnectedAudio(snapshot bluetooth.Snapshot) bool {
+	for _, device := range snapshot.Devices {
+		if !device.Connected {
+			continue
+		}
+		switch bluetoothKindIcon(device) {
+		case bluetoothIconHeadphones, bluetoothIconHeadset, bluetoothIconEarbuds, bluetoothIconSpeaker:
+			return true
+		}
+	}
+	return false
+}
 
 // Row glyphs come from the CaskaydiaCove Nerd Font icon set; the fallback is
 // the plain Bluetooth glyph, so an unknown device kind still reads.
@@ -41,8 +118,9 @@ const (
 // device's row in its operation state while the action runs; errorText is the
 // one critical line a failed action leaves behind. Nearby devices that report
 // no name are real and pairable, so they sit behind one collapsed toggle row
-// instead of being dropped; showUnnamed expands them.
-func bluetoothMenuItems(snapshot bluetooth.Snapshot, pending map[dbus.ObjectPath]string, errorText string, showUnnamed bool) (menu.Header, []menu.Item) {
+// instead of being dropped; showUnnamed expands them. retainScanned keeps the
+// devices an earlier bounded scan found listed after the scan session stops.
+func bluetoothMenuItems(snapshot bluetooth.Snapshot, pending map[dbus.ObjectPath]string, errorText string, showUnnamed, retainScanned bool) (menu.Header, []menu.Item) {
 	header := menu.Header{
 		Title:               "bluetooth",
 		Icon:                bluetoothIconDevice,
@@ -54,7 +132,7 @@ func bluetoothMenuItems(snapshot bluetooth.Snapshot, pending map[dbus.ObjectPath
 		ExtraActionID:       bluetoothRefreshID,
 		ExtraActionIcon:     bluetoothIconRefresh,
 		ExtraActionSpin:     snapshot.Discovering,
-		ExtraActionDisabled: snapshot.Discovering && !snapshot.ScanOwned,
+		ExtraActionDisabled: !snapshot.Present || !snapshot.Powered || (snapshot.Discovering && !snapshot.ScanOwned),
 	}
 	if !snapshot.Present {
 		return header, []menu.Item{{Label: "no adapter", Static: true}}
@@ -69,17 +147,21 @@ func bluetoothMenuItems(snapshot bluetooth.Snapshot, pending map[dbus.ObjectPath
 		return header, items
 	}
 
-	connected, paired, available := bluetoothSections(snapshot)
+	connected, paired, available := bluetoothSections(snapshot, retainScanned)
 	named, unnamed := splitUnnamedDevices(available)
 
 	if len(connected) > 0 {
-		items = append(items, menu.Item{Spacer: true, Height: 8, Pinned: true})
-		for _, device := range connected {
-			items = append(items, bluetoothHeroItems(device, pending)...)
+		// 4 px after the header, 2 px between active rows.
+		items = append(items, menu.Item{Spacer: true, Height: 4, Pinned: true})
+		for index, device := range connected {
+			if index > 0 {
+				items = append(items, menu.Item{Spacer: true, Height: 2, Pinned: index < bluetoothPinnedConnected})
+			}
+			items = append(items, bluetoothConnectedRow(device, pending, index < bluetoothPinnedConnected))
 		}
 	}
 	if len(paired) > 0 {
-		if len(connected) == 0 {
+		if len(items) > 0 {
 			items = append(items, menu.Item{Spacer: true, Height: 6})
 		}
 		items = append(items, menu.Item{Heading: true, Label: "paired", Height: 22, Static: true})
@@ -88,7 +170,7 @@ func bluetoothMenuItems(snapshot bluetooth.Snapshot, pending map[dbus.ObjectPath
 		}
 	}
 	if len(named) > 0 || len(unnamed) > 0 {
-		if len(connected) > 0 || len(paired) > 0 {
+		if len(items) > 0 {
 			items = append(items, menu.Item{Spacer: true, Height: 6})
 		}
 		items = append(items, menu.Item{Heading: true, Label: "available", Height: 22, Static: true})
@@ -124,15 +206,17 @@ func bluetoothMenuItems(snapshot bluetooth.Snapshot, pending map[dbus.ObjectPath
 // bluetoothSections splits the snapshot into the card's three lists. "Known"
 // is Paired || Bonded: a cached discovery entry such as the unpaired gamepad is
 // not a pairing. Every nearby device found while scanning is available, named
-// or not, so a nameless one can still be paired from the card.
-func bluetoothSections(snapshot bluetooth.Snapshot) (connected, paired, available []bluetooth.Device) {
+// or not, so a nameless one can still be paired from the card. retainScanned
+// keeps those nearby rows listed after obar's bounded scan stops, so a finished
+// scan does not make its results vanish.
+func bluetoothSections(snapshot bluetooth.Snapshot, retainScanned bool) (connected, paired, available []bluetooth.Device) {
 	for _, device := range snapshot.Devices {
 		switch {
 		case device.Connected:
 			connected = append(connected, device)
 		case device.Known():
 			paired = append(paired, device)
-		case snapshot.Discovering:
+		case snapshot.Discovering || retainScanned:
 			// A nearby device that advertises no name is still a real,
 			// pairable device, so it stays here; the card groups it behind its
 			// unnamed toggle instead of hiding it.
@@ -180,52 +264,53 @@ func bluetoothConnectedMeta(device bluetooth.Device, pending map[dbus.ObjectPath
 	return "connected"
 }
 
-// bluetoothHeroItems is one connected device's rounded box: a title row with
-// the status dot and a quiet metadata row carrying disconnect and forget.
-func bluetoothHeroItems(device bluetooth.Device, pending map[dbus.ObjectPath]string) []menu.Item {
-	_, busy := pending[device.Path]
-	title := menu.Item{
-		ID:        string(device.Path),
-		Icon:      bluetoothKindIcon(device),
-		TightIcon: true,
-		Label:     device.Name,
-		TitleFace: true,
-		Height:    28,
-		Box:       true,
-		Pinned:    true,
-		KeepOpen:  true,
-		NoHover:   true,
+// bluetoothClickDevice resolves the device a card row reports. A connected
+// row's body is informational and carries no ID, so clicking the name resolves
+// nothing and never disconnects; only the Disconnect/Forget buttons and the
+// paired/available rows report a device.
+func bluetoothClickDevice(snapshot bluetooth.Snapshot, id string) (bluetooth.Device, bool) {
+	if id == "" {
+		return bluetooth.Device{}, false
 	}
-	if busy {
-		title.Disabled = true
-	}
-	meta := menu.Item{
-		ID:         string(device.Path),
-		Label:      bluetoothConnectedMeta(device, pending),
-		QuietLabel: true,
-		Height:     30,
-		Box:        true,
-		Pinned:     true,
-		KeepOpen:   true,
-		NoHover:    true,
-	}
-	if busy {
-		meta.Disabled = true
-	} else {
-		meta.ActionID = string(device.Path)
-		meta.ActionIcon = bluetoothIconDisconnect
-		if device.Known() {
-			meta.ActionID2 = bluetoothForgetPrefix + string(device.Path)
-			meta.ActionIcon2 = bluetoothIconForget
+	for _, device := range snapshot.Devices {
+		if string(device.Path) == id {
+			return device, true
 		}
 	}
-	return []menu.Item{
-		{Spacer: true, Height: 6, Box: true, BoxStart: true, BoxAccent: true, Pinned: true},
-		title,
-		meta,
-		{Spacer: true, Height: 6, Box: true, BoxEnd: true, Pinned: true},
-		{Spacer: true, Height: 6, Pinned: true},
+	return bluetooth.Device{}, false
+}
+
+// bluetoothConnectedRow is one unboxed 46 px active-device row: the kind glyph,
+// the ellipsized name with its live status dot, a quiet metadata line, and the
+// disconnect and forget buttons. The row body is informational (no ID, no
+// hover band), so a click on the name never disconnects the device; the two
+// icon buttons still report their own actions.
+func bluetoothConnectedRow(device bluetooth.Device, pending map[dbus.ObjectPath]string, pinned bool) menu.Item {
+	_, busy := pending[device.Path]
+	row := menu.Item{
+		Icon:        bluetoothKindIcon(device),
+		LargeIcon:   true,
+		Label:       device.Name,
+		LabelDot:    theme.ActiveGreen,
+		Detail:      bluetoothConnectedMeta(device, pending),
+		DetailQuiet: true,
+		Height:      46,
+		Pinned:      pinned,
+		KeepOpen:    true,
+		NoHover:     true,
 	}
+	if busy {
+		// The pending label stays visible and both buttons stay disabled.
+		row.Disabled = true
+		return row
+	}
+	row.ActionID = string(device.Path)
+	row.ActionIcon = bluetoothIconDisconnect
+	if device.Known() {
+		row.ActionID2 = bluetoothForgetPrefix + string(device.Path)
+		row.ActionIcon2 = bluetoothIconForget
+	}
+	return row
 }
 
 func bluetoothDeviceRow(device bluetooth.Device, connected bool, pending map[dbus.ObjectPath]string) menu.Item {
@@ -315,7 +400,7 @@ func bluetoothKindIcon(device bluetooth.Device) rune {
 		return bluetoothIconHeadphones
 	case "audio-headset":
 		return bluetoothIconHeadset
-	case "audio-card", "audio-speakers":
+	case "audio-card", "audio-speakers", "audio-speaker":
 		return bluetoothIconSpeaker
 	case "input-keyboard":
 		return bluetoothIconKeyboard
@@ -360,4 +445,54 @@ func bluetoothServiceName(uuid string) string {
 		return "input device"
 	}
 	return "this service"
+}
+
+// bluetoothScanQueue runs start and stop discovery requests strictly in FIFO
+// submission order without keeping an idle goroutine around. Each Enqueue bumps
+// the generation synchronously on the main loop so a stop queued right after a
+// start always skips the stale start before it touches BlueZ, or runs
+// immediately after an in-flight start returns.
+type bluetoothScanQueue struct {
+	mu      sync.Mutex
+	gen     uint64
+	running bool
+	queue   []func(latestGen func() uint64)
+}
+
+func (q *bluetoothScanQueue) enqueue(fn func(gen uint64, latestGen func() uint64)) uint64 {
+	q.mu.Lock()
+	q.gen++
+	gen := q.gen
+	q.queue = append(q.queue, func(latest func() uint64) { fn(gen, latest) })
+	if !q.running {
+		q.running = true
+		go q.drain()
+	}
+	q.mu.Unlock()
+	return gen
+}
+
+func (q *bluetoothScanQueue) latestGen() uint64 {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.gen
+}
+
+func (q *bluetoothScanQueue) drain() {
+	for {
+		q.mu.Lock()
+		if len(q.queue) == 0 {
+			q.running = false
+			q.mu.Unlock()
+			return
+		}
+		op := q.queue[0]
+		q.queue[0] = nil
+		q.queue = q.queue[1:]
+		if len(q.queue) == 0 {
+			q.queue = q.queue[:0]
+		}
+		q.mu.Unlock()
+		op(q.latestGen)
+	}
 }

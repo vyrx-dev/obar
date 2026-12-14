@@ -3,8 +3,8 @@ package main
 import (
 	"testing"
 
-	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/network"
+	"github.com/vyrx-dev/obar/internal/theme"
 )
 
 func wifiCardSnapshot() network.WiFiSnapshot {
@@ -20,17 +20,6 @@ func wifiCardSnapshot() network.WiFiSnapshot {
 			{SSID: "Locked", Security: "wpa2", Frequency: 2412, Strength: 40, APPath: "/ap/locked"},
 		},
 	}
-}
-
-func wifiMetaRow(t *testing.T, items []menu.Item, id string) menu.Item {
-	t.Helper()
-	for _, item := range items {
-		if item.ID == id && item.QuietLabel {
-			return item
-		}
-	}
-	t.Fatalf("no hero metadata row with ID %q in %+v", id, items)
-	return menu.Item{}
 }
 
 func TestWiFiCardHeaderRunsTheScan(t *testing.T) {
@@ -71,52 +60,44 @@ func TestWiFiCardHeaderRunsTheScan(t *testing.T) {
 	}
 }
 
-func TestWiFiCardHeroAndAvailable(t *testing.T) {
+func TestWiFiCardConnectedRowAndAvailable(t *testing.T) {
 	_, items := wifiMenuItems(wifiCardSnapshot())
-	if len(items) != 10 {
+	if len(items) != 7 {
 		t.Fatalf("rows = %d: %+v", len(items), items)
 	}
 
-	if !items[0].Spacer || items[0].Height != 8 || !items[0].Pinned {
-		t.Fatalf("connected list does not open with an 8 px pinned spacer: %+v", items[0])
-	}
-	if !items[1].Spacer || !items[1].BoxStart || !items[1].BoxAccent || !items[1].Pinned {
-		t.Fatalf("hero box does not start with an accented pinned spacer: %+v", items[1])
+	if !items[0].Spacer || items[0].Height != 4 || !items[0].Pinned {
+		t.Fatalf("connected list does not open with a 4 px pinned spacer: %+v", items[0])
 	}
 
-	title := items[2]
-	if title.ID != "/ap/home" || title.Label != "Home" || title.Icon != '\U000F0928' || !title.TightIcon {
-		t.Fatalf("hero title = %+v", title)
+	active := items[1]
+	if active.ID != "" || active.Label != "Home" || active.Icon != '\U000F0928' || !active.LargeIcon {
+		t.Fatalf("connected row = %+v", active)
 	}
-	if !title.TitleFace || title.EndDot || !title.Box || !title.Pinned || !title.KeepOpen || !title.NoHover {
-		t.Fatalf("hero title shape = %+v", title)
+	if active.Height != 46 || !active.Pinned || !active.KeepOpen || !active.NoHover {
+		t.Fatalf("connected row shape = %+v", active)
 	}
-	if title.Height != 28 {
-		t.Fatalf("hero title height = %d", title.Height)
+	if active.LabelDot != theme.ActiveGreen {
+		t.Fatalf("connected row status dot = %+v, want theme.ActiveGreen", active.LabelDot)
 	}
-
-	meta := items[3]
-	if meta.ID != "/ap/home" || meta.Label != "5 GHz · 192.168.1.8 · 75%" || !meta.QuietLabel {
-		t.Fatalf("hero metadata = %+v", meta)
+	if active.Detail != "5 GHz · 192.168.1.8 · 75%" || !active.DetailQuiet {
+		t.Fatalf("connected row detail = %+v", active)
 	}
-	if !meta.Box || !meta.Pinned || !meta.KeepOpen || !meta.NoHover || meta.Height != 30 {
-		t.Fatalf("hero metadata shape = %+v", meta)
+	if active.Box || active.BoxStart || active.BoxEnd || active.BoxAccent || active.TitleFace || active.QuietLabel {
+		t.Fatalf("connected row is still boxed or split: %+v", active)
 	}
-	if meta.ActionID != network.WiFiDisconnectID || meta.ActionIcon != '\uf011' {
-		t.Fatalf("hero disconnect action = %+v", meta)
+	if active.ActionID != network.WiFiDisconnectID || active.ActionIcon != '\uf011' {
+		t.Fatalf("connected disconnect action = %+v", active)
 	}
-	if meta.ActionID2 != network.WiFiForgetID || meta.ActionIcon2 != network.WiFiForgetIcon {
-		t.Fatalf("hero forget action = %+v", meta)
+	if active.ActionID2 != network.WiFiForgetID || active.ActionIcon2 != network.WiFiForgetIcon {
+		t.Fatalf("connected forget action = %+v", active)
 	}
 
-	if !items[4].Spacer || !items[4].BoxEnd || !items[4].Pinned {
-		t.Fatalf("hero box does not end with a pinned spacer: %+v", items[4])
+	if !items[2].Spacer || items[2].Height != 6 || items[2].Pinned {
+		t.Fatalf("connected row is not followed by a 6 px gap: %+v", items[2])
 	}
-	if !items[5].Spacer || items[5].Height != 6 || items[5].Box {
-		t.Fatalf("hero card is not followed by a 6 px gap: %+v", items[5])
-	}
-	if !items[6].Heading || items[6].Label != "available" || items[6].Height != 22 || !items[6].Static {
-		t.Fatalf("available heading = %+v", items[6])
+	if !items[3].Heading || items[3].Label != "available" || items[3].Height != 22 || !items[3].Static {
+		t.Fatalf("available heading = %+v", items[3])
 	}
 
 	want := []struct {
@@ -133,7 +114,7 @@ func TestWiFiCardHeroAndAvailable(t *testing.T) {
 		{"/ap/locked", "Locked", '\U000F0922', "", "40%", true, true},
 	}
 	for i, expect := range want {
-		row := items[i+7]
+		row := items[i+4]
 		if row.ID != expect.id || row.Label != expect.label || row.Icon != expect.icon {
 			t.Fatalf("available row %d = %+v", i, row)
 		}
@@ -150,9 +131,39 @@ func TestWiFiCardHeroAndAvailable(t *testing.T) {
 
 	// The connected network is never repeated in the list.
 	for i, item := range items {
-		if i > 2 && item.ID == "/ap/home" && !item.QuietLabel {
+		if i > 1 && item.ID == "/ap/home" {
 			t.Fatalf("the current network was repeated at row %d: %+v", i, item)
 		}
+	}
+}
+
+// TestWiFiMultipleActiveRows pins the 2 px rhythm between active networks and
+// that each one stays an unboxed informational row with its own actions.
+func TestWiFiMultipleActiveRows(t *testing.T) {
+	snapshot := wifiCardSnapshot()
+	snapshot.Networks[1].Active = true
+	_, items := wifiMenuItems(snapshot)
+
+	if !items[0].Spacer || items[0].Height != 4 || !items[0].Pinned {
+		t.Fatalf("leading spacer = %+v", items[0])
+	}
+	if items[1].Height != 46 || !items[1].Pinned || items[1].ID != "" {
+		t.Fatalf("first active row = %+v", items[1])
+	}
+	if !items[2].Spacer || items[2].Height != 2 || !items[2].Pinned {
+		t.Fatalf("active rows are not 2 px apart: %+v", items[2])
+	}
+	if items[3].Label != "Saved" || items[3].Height != 46 || !items[3].Pinned {
+		t.Fatalf("second active row = %+v", items[3])
+	}
+	if items[3].ActionID != network.WiFiDisconnectID || items[3].ActionID2 != network.WiFiForgetID {
+		t.Fatalf("second active row actions = %+v", items[3])
+	}
+	if !items[4].Spacer || items[4].Height != 6 {
+		t.Fatalf("active rows are not followed by a 6 px gap: %+v", items[4])
+	}
+	if !items[5].Heading || items[5].Label != "available" {
+		t.Fatalf("available heading = %+v", items[5])
 	}
 }
 
@@ -166,24 +177,23 @@ func TestWiFiForgetOnlyForSavedProfile(t *testing.T) {
 		},
 	}
 	_, items := wifiMenuItems(snapshot)
-	if len(items) != 7 {
+	if len(items) != 3 {
 		t.Fatalf("rows = %+v", items)
 	}
-	title := items[2]
-	if title.ID != "/ap/open" || title.Icon != '\U000F0925' {
-		t.Fatalf("the current network is not the hero title: %+v", title)
+	active := items[1]
+	if active.ID != "" || active.Label != "Open" || active.Icon != '\U000F0925' {
+		t.Fatalf("the current network is not the connected row: %+v", active)
 	}
-	meta := wifiMetaRow(t, items, "/ap/open")
-	if meta.Label != "62%" {
-		t.Fatalf("metadata without band or IP = %q", meta.Label)
+	if active.Detail != "62%" || !active.DetailQuiet {
+		t.Fatalf("detail without band or IP = %q", active.Detail)
 	}
-	if meta.ActionID2 != "" || meta.ActionIcon2 != 0 {
+	if active.ActionID2 != "" || active.ActionIcon2 != 0 {
 		t.Fatal("an unsaved current network must not offer forget")
 	}
-	if meta.ActionID != network.WiFiDisconnectID {
-		t.Fatalf("the unsaved current row lost its disconnect: %+v", meta)
+	if active.ActionID != network.WiFiDisconnectID {
+		t.Fatalf("the unsaved current row lost its disconnect: %+v", active)
 	}
-	if heading := items[6]; heading.Label != "no other networks" || !heading.Disabled || heading.Height != 42 {
+	if heading := items[2]; heading.Label != "no other networks" || !heading.Disabled || heading.Height != 42 {
 		t.Fatalf("the only network left an empty marker: %+v", heading)
 	}
 	for _, item := range items {
