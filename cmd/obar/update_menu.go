@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/vyrx-dev/obar/internal/lastupdate"
@@ -9,17 +10,17 @@ import (
 	"github.com/vyrx-dev/obar/internal/modules"
 	"github.com/vyrx-dev/obar/internal/nixupdate"
 	"github.com/vyrx-dev/obar/internal/render"
+	"github.com/vyrx-dev/obar/internal/theme"
 )
 
 // The card is strictly read-only: every row is static, there is no copy row and
 // no shell action, and a closed card owns no reads or timers.
 const (
-	updateHeroReleaseID = "updates:hero:release"
-	updateHeroDaysID    = "updates:hero:days"
-	updateHeroPendingID = "updates:hero:pending"
-	updateGenerationID  = "updates:generations"
-	updateDistroID      = "updates:distro"
-	updateLastID        = "updates:last"
+	updateDistroID              = "updates:distro"
+	updateLastID                = "updates:last"
+	updateHeroPendingID         = "updates:hero:pending"
+	updateGenerationID          = "updates:generations"
+	updateGenerationRowIDPrefix = "updates:generation:"
 )
 
 // updateMenuItems picks the detailed NixOS card or the compact universal card.
@@ -43,175 +44,143 @@ func updateMenuIcon(faces *render.FaceSet, distro lastupdate.Distro) rune {
 	return modules.UpdateIcon(faces, distro)
 }
 
-// updateNixMenuItems keeps the NixOS card: a frosted status box, a hairline and
-// one generation line. The old flake-input list is deliberately gone because
-// upstream input commit dates are misleading after `nix flake update`.
+// updateNixMenuItems is the NixOS card: an unboxed identity and nixpkgs date
+// pinned above a smoothly scrolling generation list. The relative day age is
+// deliberately absent; the bar module already shows it.
 func updateNixMenuItems(detail nixupdate.Detail, now time.Time, faces *render.FaceSet) (menu.Header, []menu.Item) {
-	items := []menu.Item{{Spacer: true, Height: 6}}
-	items = append(items, updateNixStatusRows(detail, faces)...)
-	if detail.GenerationCount > 0 {
-		items = append(items, menu.Item{Separator: true, Height: 9})
-		items = append(items, updateGenerationRow(detail))
+	status := detail.Status
+	items := []menu.Item{{Spacer: true, Height: 6, Pinned: true}}
+
+	name := "NixOS"
+	if detail.Release != "" {
+		name += " " + detail.Release
 	}
+	warn := status.Class() == nixupdate.ClassWarning
+	crit := status.Class() == nixupdate.ClassCritical
+	items = append(items, updateIdentityAndDateRows(
+		updateMenuIcon(faces, lastupdate.Distro{ID: "nixos", Family: lastupdate.FamilyNixOS}),
+		name, "nixpkgs", detail.LastUpdate, status.Missing, warn, crit, true)...)
+
+	if status.RebuildPending {
+		items = append(items, menu.Item{
+			ID:            updateHeroPendingID,
+			Label:         "rebuild pending",
+			Trailing:      "●",
+			Height:        20,
+			Static:        true,
+			Pinned:        true,
+			DetailWarning: true,
+		})
+	}
+
+	if len(detail.Generations) > 0 {
+		items = append(items, menu.Item{Separator: true, Height: 9, Pinned: true})
+		items = append(items, menu.Item{
+			ID:       updateGenerationID,
+			Label:    "generations",
+			Trailing: strconv.Itoa(detail.GenerationCount),
+			Heading:  true,
+			Static:   true,
+			Pinned:   true,
+			Height:   20,
+		})
+		for _, generation := range detail.Generations {
+			items = append(items, updateGenerationRow(generation, now))
+		}
+	}
+
 	items = append(items, menu.Item{Spacer: true, Height: 6})
 	return menu.Header{}, items
 }
 
-// updateNixStatusRows draws the hero box. The accent rail marks a current
-// system whose nixpkgs input is inside the OK window; a warning, a missing lock
-// or a pending rebuild keeps the plain frosted pane.
-func updateNixStatusRows(detail nixupdate.Detail, faces *render.FaceSet) []menu.Item {
-	status := detail.Status
-	accent := !status.Missing && status.Class() == nixupdate.ClassOK && !status.RebuildPending
-
-	release := "NixOS"
-	if detail.Release != "" {
-		release += " " + detail.Release
-	}
-	generation := ""
-	if detail.Generation > 0 {
-		generation = fmt.Sprintf("gen #%d", detail.Generation)
-	}
-	rows := []menu.Item{{
-		ID:        updateHeroReleaseID,
-		Label:     release,
-		Trailing:  generation,
-		Icon:      updateMenuIcon(faces, lastupdate.Distro{ID: "nixos", Family: lastupdate.FamilyNixOS}),
+// updateIdentityAndDateRows is the shared top of both update cards: one distro
+// identity line and one exact last-update line. The day age is never repeated
+// here because the bar module already carries it.
+func updateIdentityAndDateRows(icon rune, distroName, dateLabel string, date time.Time, missing bool, warn, crit, pinned bool) []menu.Item {
+	identity := menu.Item{
+		ID:        updateDistroID,
+		Label:     distroName,
+		Icon:      icon,
 		TightIcon: true,
 		Height:    24,
 		Static:    true,
-		Box:       true,
-		BoxStart:  true,
-		BoxAccent: accent,
-	}}
+		Pinned:    pinned,
+	}
 
-	label := "flake.lock"
-	if detail.RunningRev != "" {
-		label = "nixpkgs " + detail.RunningRev
+	last := menu.Item{
+		ID:     updateLastID,
+		Label:  dateLabel,
+		Height: 20,
+		Static: true,
+		Pinned: pinned,
 	}
-	days := menu.Item{
-		ID:       updateHeroDaysID,
-		Label:    label,
-		Trailing: updateDayText(status),
-		Height:   20,
-		Static:   true,
-		Box:      true,
+	if missing || date.IsZero() {
+		last.Trailing = "unavailable"
+	} else {
+		last.Trailing = date.Format("Jan 2, 2006")
 	}
-	switch status.Class() {
-	case nixupdate.ClassWarning:
-		days.DetailWarning = true
-	case nixupdate.ClassCritical:
-		days.DetailCritical = true
+	if warn {
+		last.DetailWarning = true
 	}
-	rows = append(rows, days)
-
-	if status.RebuildPending {
-		pending := menu.Item{
-			ID:            updateHeroPendingID,
-			Label:         "rebuild pending",
-			Trailing:      "locked " + detail.LockedRev,
-			Height:        20,
-			Static:        true,
-			Box:           true,
-			DetailWarning: true,
-		}
-		if detail.LockedRev == "" {
-			pending.Trailing = ""
-		}
-		rows = append(rows, pending)
+	if crit {
+		last.DetailCritical = true
 	}
-	rows[len(rows)-1].BoxEnd = true
-	return rows
+	return []menu.Item{identity, last}
 }
 
-// updateDayText is the compact age shown beside the running revision.
-func updateDayText(status nixupdate.Status) string {
-	switch {
-	case status.Missing:
-		return "missing"
-	case status.Days <= 0:
-		return "today"
-	case status.Days == 1:
-		return "1d ago"
-	default:
-		return fmt.Sprintf("%dd ago", status.Days)
+// updateGenerationRow is one quiet generation line: the number, a small dot on
+// the running generation, and the date it was switched to.
+func updateGenerationRow(generation nixupdate.Generation, now time.Time) menu.Item {
+	row := menu.Item{
+		ID:             updateGenerationRowIDPrefix + strconv.Itoa(generation.Number),
+		Label:          fmt.Sprintf("#%d", generation.Number),
+		Trailing:       updateGenerationDate(generation.Date, now),
+		LeadingDotSlot: true,
+		Height:         22,
+		Static:         true,
 	}
+	if generation.Current {
+		row.Label = fmt.Sprintf("#%d  current", generation.Number)
+		row.LeadingDot = theme.ActiveGreen
+	} else {
+		row.Disabled = true
+	}
+	return row
 }
 
-// updateGenerationRow is one quiet metadata line: how many system generations
-// are kept and when the active one was built.
-func updateGenerationRow(detail nixupdate.Detail) menu.Item {
-	trailing := fmt.Sprintf("%d kept", detail.GenerationCount)
-	if !detail.LastRebuild.IsZero() {
-		trailing += " · " + detail.LastRebuild.Format("Jan 2")
+// updateGenerationDate drops the year for the current year and keeps it for an
+// older generation, so the row stays exact without clutter.
+func updateGenerationDate(date time.Time, now time.Time) string {
+	if date.IsZero() {
+		return ""
 	}
-	return menu.Item{
-		ID:       updateGenerationID,
-		Label:    "generations",
-		Trailing: trailing,
-		Height:   24,
-		Static:   true,
+	if date.Year() != now.Year() {
+		return date.Format("Jan 2, 2006")
 	}
+	return date.Format("Jan 2")
 }
 
 // compactUpdateMenuItems is the clean, ultra-compact card for every non-NixOS
-// distribution: one identity row with the age and one date row.
+// distribution: one identity row and one exact date row.
 func compactUpdateMenuItems(detail lastupdate.Detail, faces *render.FaceSet) []menu.Item {
 	status := detail.Status
 	name := status.Distro.DisplayName
 	if name == "" {
 		name = "Linux"
 	}
-	identity := menu.Item{
-		ID:        updateDistroID,
-		Label:     name,
-		Trailing:  updateAgeText(status),
-		Icon:      updateMenuIcon(faces, status.Distro),
-		TightIcon: true,
-		Height:    28,
-		Static:    true,
-	}
+	warn, crit := false, false
 	if !status.Missing {
-		switch status.Class() {
-		case lastupdate.ClassWarning:
-			identity.DetailWarning = true
-		case lastupdate.ClassCritical:
-			identity.DetailCritical = true
-		}
+		warn = status.Class() == lastupdate.ClassWarning
+		crit = status.Class() == lastupdate.ClassCritical
 	}
-
-	last := menu.Item{
-		ID:     updateLastID,
-		Label:  "last updated",
-		Height: 22,
-		Static: true,
-	}
+	rows := []menu.Item{{Spacer: true, Height: 6}}
+	rows = append(rows, updateIdentityAndDateRows(
+		updateMenuIcon(faces, status.Distro),
+		name, "last updated", status.LastUpdate, status.Missing, warn, crit, false)...)
 	if status.Missing || status.LastUpdate.IsZero() {
-		last.Label = "last update unavailable"
-	} else {
-		last.Trailing = status.LastUpdate.Format("Jan 2, 2006")
+		rows[2].Label = "last update unavailable"
+		rows[2].Trailing = ""
 	}
-
-	return []menu.Item{
-		{Spacer: true, Height: 6},
-		identity,
-		last,
-		{Spacer: true, Height: 6},
-	}
-}
-
-// updateAgeText renders the compact "today", "3d ago" or "--" trailing label.
-// Missing is never guessed as zero days.
-func updateAgeText(status lastupdate.Status) string {
-	if status.Missing {
-		return "--"
-	}
-	switch {
-	case status.Days <= 0:
-		return "today"
-	case status.Days == 1:
-		return "1d ago"
-	default:
-		return fmt.Sprintf("%dd ago", status.Days)
-	}
+	rows = append(rows, menu.Item{Spacer: true, Height: 6})
+	return rows
 }

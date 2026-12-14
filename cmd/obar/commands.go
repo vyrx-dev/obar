@@ -29,6 +29,7 @@ const (
 	cardWallpaper
 	cardWiFi
 	cardUpdates
+	cardTimer
 )
 
 func cardActionForName(name string) (cardAction, bool) {
@@ -63,6 +64,8 @@ func cardActionForName(name string) (cardAction, bool) {
 		return cardWiFi, true
 	case "updates", "last-update", "nix":
 		return cardUpdates, true
+	case "timer":
+		return cardTimer, true
 	default:
 		return 0, false
 	}
@@ -90,6 +93,7 @@ var cardCommands = []cardCommand{
 	{name: "media", description: "now playing"},
 	{name: "memory", aliases: []string{"ram"}, description: "RAM usage"},
 	{name: "notifications", aliases: []string{"history"}, description: "notification history"},
+	{name: "timer", description: "countdown and pomodoro timer"},
 	{name: "updates", aliases: []string{"last-update", "nix"}, description: "last package upgrade"},
 	{name: "volume", aliases: []string{"audio"}, description: "output, input and app levels"},
 	{name: "wallpaper", description: "wallpaper carousel"},

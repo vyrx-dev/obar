@@ -102,7 +102,7 @@ func TestMenuCatalogueIsSortedAndAliasesResolve(t *testing.T) {
 	if !sort.StringsAreSorted(names) {
 		t.Fatalf("menu names are not sorted: %v", names)
 	}
-	want := []string{"ai", "battery", "bluetooth", "calendar", "cpu", "disk", "github", "layout", "media", "memory", "notifications", "updates", "volume", "wallpaper", "wifi"}
+	want := []string{"ai", "battery", "bluetooth", "calendar", "cpu", "disk", "github", "layout", "media", "memory", "notifications", "timer", "updates", "volume", "wallpaper", "wifi"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("menu names = %v, want %v", names, want)
 	}

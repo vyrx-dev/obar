@@ -21,10 +21,12 @@ const (
 	githubIcon rune = '\U0000F09B'
 
 	githubTabNotificationsID = "github:tab:notifications"
-	githubTabActivityID      = "github:tab:activity"
+	githubTabWorkID          = "github:tab:work"
+	githubTabSocialID        = "github:tab:social"
 	githubRefreshID          = "github:refresh"
 	githubMarkReadID         = "github:markread"
-	githubClearActivityID    = "github:activity:clear"
+	githubClearWorkID        = "github:activity:clear:work"
+	githubClearSocialID      = "github:activity:clear:social"
 	githubThreadID           = "github:thread:"
 	githubMarkThreadID       = "github:markthread:"
 
@@ -45,7 +47,8 @@ const (
 
 const (
 	githubTabNotifications = iota
-	githubTabActivity
+	githubTabWork
+	githubTabSocial
 )
 
 // githubFailureLog keeps one log line per distinct failure class. The client
@@ -79,9 +82,43 @@ const (
 	githubActivityIssue
 )
 
-// githubActivity is one event in the Activity feed. Followers carry no GitHub
-// timestamp; stars and PR/issue updates use their server timestamps, and the
-// feed always sorts those newest-first.
+// githubActivityScope names one activity tab's slice of the shared feed. The
+// clear action is scoped so wiping PRs & Issues can never touch Social.
+type githubActivityScope uint8
+
+const (
+	githubScopeNone githubActivityScope = iota
+	githubScopeWork
+	githubScopeSocial
+)
+
+// githubActivityKindScope maps an event kind to the tab that shows it.
+func githubActivityKindScope(kind githubActivityKind) githubActivityScope {
+	switch kind {
+	case githubActivityPR, githubActivityIssue:
+		return githubScopeWork
+	case githubActivityStar, githubActivityFollower:
+		return githubScopeSocial
+	default:
+		return githubScopeNone
+	}
+}
+
+// githubTabScope maps a tab to the activity scope it renders.
+func githubTabScope(tab int) githubActivityScope {
+	switch tab {
+	case githubTabWork:
+		return githubScopeWork
+	case githubTabSocial:
+		return githubScopeSocial
+	default:
+		return githubScopeNone
+	}
+}
+
+// githubActivity is one event in the shared activity feed. Followers carry no
+// GitHub timestamp; stars and PR/issue updates use their server timestamps, and
+// the feed always sorts those newest-first.
 type githubActivity struct {
 	ID      string
 	Kind    githubActivityKind
@@ -188,8 +225,8 @@ func githubBarLabel(card githubCard) (count int, ok bool) {
 }
 
 // githubMenuItems builds the card's tab page. The pinned tab header is the only
-// header; Notifications carries the event feed and mark-all-read, Activity the
-// follower/star event feed.
+// header; each tab owns one slice of the same snapshot, so switching never
+// starts another read.
 func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 	if !view.enabled {
 		return menu.Header{Title: "github", Icon: githubIcon}, []menu.Item{{
@@ -217,7 +254,7 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 	}
 
 	tab := view.tab
-	if tab != githubTabActivity {
+	if tab != githubTabWork && tab != githubTabSocial {
 		tab = githubTabNotifications
 	}
 	unread := 0
@@ -234,7 +271,7 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 		ID:              "github:tabs",
 		Pinned:          true,
 		Height:          theme.GitHubTabHeight,
-		Tabs:            []menu.Tab{{Label: notificationsLabel, ID: githubTabNotificationsID}, {Label: "Activity", ID: githubTabActivityID}},
+		Tabs:            []menu.Tab{{Label: notificationsLabel, ID: githubTabNotificationsID}, {Label: "PRs & Issues", ID: githubTabWorkID}, {Label: "Social", ID: githubTabSocialID}},
 		ActiveTab:       tab,
 		ActionID:        githubRefreshID,
 		ActionIcon:      githubRefreshIcon,
@@ -244,12 +281,18 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 		ActionIcon2:     githubMarkReadIcon,
 		ActionDisabled2: unread == 0 || view.markingRead || githubRateLimited(view.rateLimitedUntil, view.now),
 	}
-	// The Activity tab clears its local feed; Notifications keeps the global
-	// mark-all-read action.
-	if tab == githubTabActivity {
-		tabs.ActionID2 = githubClearActivityID
+	// Work and Social clear only their own slice of the feed. Notifications
+	// keeps the global mark-all-read action.
+	work, social := githubActivityGroups(view.activity)
+	switch githubTabScope(tab) {
+	case githubScopeWork:
+		tabs.ActionID2 = githubClearWorkID
 		tabs.ActionIcon2 = githubMarkReadIcon
-		tabs.ActionDisabled2 = len(view.activity) == 0
+		tabs.ActionDisabled2 = len(work) == 0
+	case githubScopeSocial:
+		tabs.ActionID2 = githubClearSocialID
+		tabs.ActionIcon2 = githubMarkReadIcon
+		tabs.ActionDisabled2 = len(social) == 0
 	}
 
 	items := []menu.Item{tabs}
@@ -262,9 +305,12 @@ func githubMenuItems(view githubCardView) (menu.Header, []menu.Item) {
 		})
 	}
 	items = append(items, menu.Item{ID: "github:top-gap", Spacer: true, Height: 6, Pinned: true})
-	if tab == githubTabActivity {
-		items = append(items, githubActivityRows(view)...)
-	} else {
+	switch githubTabScope(tab) {
+	case githubScopeWork:
+		items = append(items, githubActivityRows(view, work)...)
+	case githubScopeSocial:
+		items = append(items, githubActivityRows(view, social)...)
+	default:
 		items = append(items, githubNotificationRows(view)...)
 	}
 	return menu.Header{}, items
@@ -344,11 +390,11 @@ func githubSubjectGlyph(subjectType string) rune {
 	}
 }
 
-// githubActivityRows builds two quiet groups: pull requests and issues first,
-// then stars followed by the timeless recent followers. Empty groups omit
-// their header entirely.
-func githubActivityRows(view githubCardView) []menu.Item {
-	rows := make([]menu.Item, 0, len(view.activity)+4)
+// githubActivityRows renders one tab's events. Each tab is already a dedicated
+// group, so the rows start directly under the pinned tab bar with no inner
+// heading or spacer.
+func githubActivityRows(view githubCardView, events []githubActivity) []menu.Item {
+	rows := make([]menu.Item, 0, len(events)+1)
 	if view.activityErr != nil {
 		rows = append(rows, githubFailureRow(view.activityErr))
 	}
@@ -363,52 +409,28 @@ func githubActivityRows(view githubCardView) []menu.Item {
 		}
 		return rows
 	}
-	if len(view.activity) == 0 {
-		label := "no recent activity"
-		if view.activityOK {
-			label = "all caught up"
-		}
+	if len(events) == 0 {
 		return append(rows, menu.Item{
 			AvatarRow: true,
 			Static:    true,
-			Label:     label,
+			Label:     "all caught up",
 			Height:    theme.GitHubActivityRowHeight,
 		})
 	}
-
-	work, social := githubActivityGroups(view.activity)
-	sections := 0
-	appendGroup := func(label string, events []githubActivity) {
-		if len(events) == 0 {
-			return
-		}
-		if sections > 0 {
-			rows = append(rows, menu.Item{
-				ID: "github:activity:group-gap", Spacer: true, Height: 6,
-			})
-		}
-		rows = append(rows, menu.Item{
-			Label:   label,
-			Section: true,
-			Static:  true,
-			Height:  22,
-		})
-		for _, event := range events {
-			rows = append(rows, githubActivityRow(event, view.now))
-		}
-		sections++
+	for _, event := range events {
+		rows = append(rows, githubActivityRow(event, view.now))
 	}
-	appendGroup("pull requests & issues", work)
-	appendGroup("stars & followers", social)
 	return rows
 }
 
+// githubActivityGroups splits the shared feed into the PRs & Issues and Social
+// tabs, newest first inside each group.
 func githubActivityGroups(events []githubActivity) (work, social []githubActivity) {
 	for _, event := range events {
-		switch event.Kind {
-		case githubActivityPR, githubActivityIssue:
+		switch githubActivityKindScope(event.Kind) {
+		case githubScopeWork:
 			work = append(work, event)
-		case githubActivityStar, githubActivityFollower:
+		case githubScopeSocial:
 			social = append(social, event)
 		}
 	}
@@ -675,8 +697,10 @@ func githubTabForID(id string) (int, bool) {
 	switch id {
 	case githubTabNotificationsID:
 		return githubTabNotifications, true
-	case githubTabActivityID:
-		return githubTabActivity, true
+	case githubTabWorkID:
+		return githubTabWork, true
+	case githubTabSocialID:
+		return githubTabSocial, true
 	default:
 		return 0, false
 	}
@@ -950,10 +974,11 @@ func githubPruneActivityStamps(stamps map[string]time.Time, limit int) {
 	}
 }
 
-// applyGitHubActivityCleared dismisses the current visible feed. The IDs stay
-// hidden across identical snapshots; a PR or issue with a newer UpdatedAt
-// removes its dismissal and reappears.
-func applyGitHubActivityCleared(card *githubCard, now time.Time) bool {
+// applyGitHubActivityCleared dismisses the visible events of one scope. The
+// IDs stay hidden across identical snapshots; a PR or issue with a newer
+// UpdatedAt removes its dismissal and reappears. The other scope's rows are
+// left untouched, so clearing PRs & Issues can never wipe Social.
+func applyGitHubActivityCleared(card *githubCard, scope githubActivityScope, now time.Time) bool {
 	if card == nil || len(card.activity) == 0 {
 		return false
 	}
@@ -966,7 +991,12 @@ func applyGitHubActivityCleared(card *githubCard, now time.Time) bool {
 	if card.activityDismissed == nil {
 		card.activityDismissed = make(map[string]time.Time)
 	}
+	kept := make([]githubActivity, 0, len(card.activity))
 	for _, event := range card.activity {
+		if githubActivityKindScope(event.Kind) != scope {
+			kept = append(kept, event)
+			continue
+		}
 		if event.ID == "" {
 			continue
 		}
@@ -978,15 +1008,56 @@ func applyGitHubActivityCleared(card *githubCard, now time.Time) bool {
 		card.activityUpdated[event.ID] = stamp
 		card.activityDismissed[event.ID] = stamp
 	}
-	githubPruneActivityStamps(card.activityDismissed, githubActivityDismissLimit)
+	if len(kept) == len(card.activity) {
+		return false
+	}
+	githubPruneActivityStampsInScope(card.activityDismissed, scope, githubActivityDismissLimit)
 	githubPruneActivityStamps(card.activityUpdated, githubActivityUpdateLimit)
-	card.activity = nil
+	if len(kept) == 0 {
+		card.activity = nil
+	} else {
+		card.activity = kept
+	}
 	return true
 }
 
-// buildActivityFeed deduplicates by ID and sorts every timestamped event
-// newest-first. Followers carry no GitHub time, so they follow the timely rows
-// and stay capped at three.
+func githubActivityIDScope(id string) githubActivityScope {
+	if strings.HasPrefix(id, "star:") || strings.HasPrefix(id, "follower:") {
+		return githubScopeSocial
+	}
+	return githubScopeWork
+}
+
+func githubPruneActivityStampsInScope(stamps map[string]time.Time, scope githubActivityScope, limit int) {
+	type stamp struct {
+		id   string
+		seen time.Time
+	}
+	entries := make([]stamp, 0, len(stamps))
+	for eventID, seen := range stamps {
+		if githubActivityIDScope(eventID) == scope {
+			entries = append(entries, stamp{id: eventID, seen: seen})
+		}
+	}
+	if len(entries) <= limit {
+		return
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].seen.Equal(entries[j].seen) {
+			return entries[i].id < entries[j].id
+		}
+		return entries[i].seen.Before(entries[j].seen)
+	})
+	for _, entry := range entries[:len(entries)-limit] {
+		delete(stamps, entry.id)
+	}
+}
+
+// buildActivityFeed deduplicates by ID and keeps the newest timestamped events
+// of each group: up to githubActivityEventLimit PR/issue updates and up to
+// githubActivityEventLimit star events, so a burst of stars can never push out
+// a merge. Followers carry no GitHub time, so they follow the timely rows and
+// stay capped at three.
 func buildActivityFeed(events []githubActivity) []githubActivity {
 	indexByID := make(map[string]int, len(events))
 	merged := make([]githubActivity, 0, len(events))
@@ -1004,25 +1075,44 @@ func buildActivityFeed(events []githubActivity) []githubActivity {
 		merged = append(merged, event)
 	}
 
+	work := make([]githubActivity, 0, len(merged))
+	social := make([]githubActivity, 0, len(merged))
 	followers := make([]githubActivity, 0, githubFollowerLimit)
-	timestamped := make([]githubActivity, 0, len(merged))
 	for _, event := range merged {
-		if event.Kind == githubActivityFollower {
-			followers = append(followers, event)
-			continue
+		switch githubActivityKindScope(event.Kind) {
+		case githubScopeWork:
+			work = append(work, event)
+		case githubScopeSocial:
+			if event.Kind == githubActivityFollower {
+				followers = append(followers, event)
+				continue
+			}
+			social = append(social, event)
 		}
-		timestamped = append(timestamped, event)
 	}
-	sort.SliceStable(timestamped, func(i, j int) bool {
-		return timestamped[i].SeenAt.After(timestamped[j].SeenAt)
-	})
-	if len(timestamped) > githubActivityEventLimit {
-		timestamped = timestamped[:githubActivityEventLimit]
+	sortActivityNewestFirst(work)
+	sortActivityNewestFirst(social)
+	if len(work) > githubActivityEventLimit {
+		work = work[:githubActivityEventLimit]
+	}
+	if len(social) > githubActivityEventLimit {
+		social = social[:githubActivityEventLimit]
 	}
 	if len(followers) > githubFollowerLimit {
 		followers = followers[:githubFollowerLimit]
 	}
+
+	timestamped := make([]githubActivity, 0, len(work)+len(social))
+	timestamped = append(timestamped, work...)
+	timestamped = append(timestamped, social...)
+	sortActivityNewestFirst(timestamped)
 	return append(timestamped, followers...)
+}
+
+func sortActivityNewestFirst(events []githubActivity) {
+	sort.SliceStable(events, func(i, j int) bool {
+		return events[i].SeenAt.After(events[j].SeenAt)
+	})
 }
 
 // githubToastContent turns one activity event into the in-shell toast text and

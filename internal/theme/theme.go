@@ -73,6 +73,12 @@ const (
 	MemoryMenuWidth     int32 = 280
 	MemoryMenuMaxHeight int32 = 420
 	MenuRowHeight       int32 = 28
+	// The timer card is a compact countdown panel: three preset pairs, one
+	// inline duration field and a quiet error line fit in 280 px, and the
+	// running page keeps the 36 px readout, phase line, meter and actions
+	// inside 340 px.
+	TimerMenuWidth     int32 = 280
+	TimerMenuMaxHeight int32 = 340
 	// Every surface is a crisp architectural rectangle by default: the card, its
 	// inner frosted-glass panels, the notification center's history cards, the
 	// floating notification popups and the OSD all keep sharp 0 px corners so

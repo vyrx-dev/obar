@@ -43,8 +43,12 @@ type Clients struct {
 	// GitHubUnread reads the shared GitHub module state: the unread count, a
 	// first-read flag and whether the module is shown at all.
 	GitHubUnread func() (count int, ok bool, visible bool)
-	Media        *mpris.Client
-	Tray         *tray.Client
+	// TimerText returns the compact countdown, its stable width-reservation
+	// mask, and whether it is paused. Empty text hides the countdown, so the
+	// clock draws exactly as before.
+	TimerText func() (text, reference string, paused bool)
+	Media     *mpris.Client
+	Tray      *tray.Client
 }
 
 // traySource is the part of the tray client the bar draws. Keeping it small
@@ -178,6 +182,7 @@ type Bar struct {
 	bluetoothText func(bluetooth.Snapshot) string
 	aiUsage       func() (percent int, longPercent int, ok bool)
 	githubUnread  func() (count int, ok bool, visible bool)
+	timerText     func() (text, reference string, paused bool)
 	media         *mpris.Client
 	tray          traySource
 
@@ -339,6 +344,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 		bluetoothText: clients.BluetoothText,
 		aiUsage:       clients.AIUsage,
 		githubUnread:  clients.GitHubUnread,
+		timerText:     clients.TimerText,
 		media:         clients.Media,
 		tray:          clients.Tray,
 	}
@@ -947,6 +953,10 @@ type moduleSnapshot struct {
 	githubVisible  bool
 	updateStatus   lastupdate.Status
 
+	timerText      string
+	timerReference string
+	timerPaused    bool
+
 	mediaVisible bool
 	mediaText    string
 	mediaTitle   string
@@ -1011,6 +1021,9 @@ func (b *Bar) snapshot(scale int32) moduleSnapshot {
 	}
 	if b.githubUnread != nil {
 		state.githubCount, state.githubOK, state.githubVisible = b.githubUnread()
+	}
+	if b.timerText != nil {
+		state.timerText, state.timerReference, state.timerPaused = b.timerText()
 	}
 	if b.updates != nil {
 		state.updateStatus = b.updates.Snapshot()
@@ -1083,7 +1096,7 @@ func (d *moduleDraw) measure(id ModuleID) int32 {
 		return modules.WorkspacesWidth(d.bar.faces, d.state.workspaces, d.scale)
 	}
 	if id == ModuleClock {
-		left, right := modules.DrawClock(&d.measureCanvas, d.bar.faces, d.scale, measureAnchor)
+		left, right := d.drawClock(&d.measureCanvas, measureAnchor)
 		if right <= left {
 			return 0
 		}
@@ -1124,6 +1137,13 @@ func (d *moduleDraw) mediaLabel(leftBound, rightBound, reserved int32) (string, 
 	return label, width
 }
 
+// drawClock renders the clock plus the shared countdown, if one is running.
+// It keeps the timer text out of every section routine.
+func (d *moduleDraw) drawClock(canvas *render.Canvas, rightLimit int32) (int32, int32) {
+	return modules.DrawClockWithTimer(canvas, d.bar.faces, d.scale, rightLimit,
+		d.state.timerText, d.state.timerReference, d.state.timerPaused)
+}
+
 func (d *moduleDraw) storeBox(id ModuleID, left, right int32) {
 	if right <= left {
 		return
@@ -1153,9 +1173,9 @@ func (b *Bar) drawRightSection(d *moduleDraw, section []ModuleID) int32 {
 		case ModuleClock:
 			if drawn {
 				rightLimit := nextLeft - (theme.ModuleTextGap-theme.ClockRightInset)*d.scale
-				left, right = modules.DrawClock(d.canvas, b.faces, d.scale, rightLimit)
+				left, right = d.drawClock(d.canvas, rightLimit)
 			} else {
-				left, right = modules.DrawClock(d.canvas, b.faces, d.scale, nextLeft)
+				left, right = d.drawClock(d.canvas, nextLeft)
 			}
 		case ModuleTray:
 			left, right = b.drawTrayAt(d, nextLeft, false)
@@ -1259,7 +1279,7 @@ func (b *Bar) drawLeftSection(d *moduleDraw, section []ModuleID, rightBound int3
 			if width <= 0 {
 				continue
 			}
-			left, right = modules.DrawClock(d.canvas, b.faces, d.scale, cursor+width+theme.ClockRightInset*d.scale)
+			left, right = d.drawClock(d.canvas, cursor+width+theme.ClockRightInset*d.scale)
 			d.storeBox(id, left, right)
 			right = left + width
 		default:
@@ -1348,7 +1368,7 @@ func (b *Bar) drawCenterSection(d *moduleDraw, section []ModuleID, leftBound, ri
 		case ModuleTray:
 			_, _ = b.drawTrayAt(d, x+entry.width, true)
 		case ModuleClock:
-			left, right := modules.DrawClock(d.canvas, b.faces, d.scale, x+entry.width+theme.ClockRightInset*d.scale)
+			left, right := d.drawClock(d.canvas, x+entry.width+theme.ClockRightInset*d.scale)
 			d.storeBox(entry.id, left, right)
 		default:
 			left, right := d.drawAtNextLeft(d.canvas, entry.id, x+entry.width+gap)

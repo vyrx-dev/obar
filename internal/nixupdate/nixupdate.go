@@ -81,10 +81,20 @@ type Detail struct {
 	LockedRev       string
 	Generation      int
 	GenerationCount int
+	Generations     []Generation
 	LastRebuild     time.Time
 	LastUpdate      time.Time
 	Inputs          []InputInfo
 	TotalInputs     int
+}
+
+// Generation is one kept system generation: its number, the profile symlink's
+// own modification time (the switch that created it) and whether the "system"
+// symlink currently points at it. The list is newest first.
+type Generation struct {
+	Number  int
+	Date    time.Time
+	Current bool
 }
 
 // InputInfo is one direct root input of the flake other than nixpkgs.
@@ -199,7 +209,7 @@ func (c *Client) Detail(now time.Time) Detail {
 		detail.LockedRev = shortRev(nixpkgs.Locked.Rev)
 	}
 	detail.LastUpdate = readLastUpdate(c.path, lock, running, runningOK)
-	detail.Generation, detail.GenerationCount, detail.LastRebuild = readGeneration(c.profilesDir)
+	detail.Generation, detail.GenerationCount, detail.LastRebuild, detail.Generations = readGeneration(c.profilesDir)
 	detail.Inputs, detail.TotalInputs = readInputs(lock, now)
 	return detail
 }
@@ -460,12 +470,16 @@ func shortRev(rev string) string {
 	return rev
 }
 
-// readGeneration reads the active system generation, how many are kept and
-// when the "system" symlink last flipped. Without a profiles directory the
-// client stays isolated from the host and reports nothing.
-func readGeneration(profilesDir string) (generation, count int, rebuilt time.Time) {
+// readGeneration reads the active system generation, how many are kept, when
+// the "system" symlink last flipped, and one entry per kept generation. It runs
+// only when the card opens, so listing the profile directory costs nothing
+// while the card is closed. Each entry uses the symlink's own mtime so a
+// switch time is preserved without following into /nix/store. Without a
+// profiles directory the client stays isolated from the host and reports
+// nothing.
+func readGeneration(profilesDir string) (generation, count int, rebuilt time.Time, generations []Generation) {
 	if profilesDir == "" {
-		return 0, 0, time.Time{}
+		return 0, 0, time.Time{}, nil
 	}
 	if target, err := os.Readlink(filepath.Join(profilesDir, "system")); err == nil {
 		generation = generationNumber(filepath.Base(target))
@@ -473,15 +487,31 @@ func readGeneration(profilesDir string) (generation, count int, rebuilt time.Tim
 	entries, err := os.ReadDir(profilesDir)
 	if err == nil {
 		for _, entry := range entries {
-			if generationNumber(entry.Name()) > 0 {
-				count++
+			number := generationNumber(entry.Name())
+			if number <= 0 {
+				continue
 			}
+			info, err := os.Lstat(filepath.Join(profilesDir, entry.Name()))
+			if err != nil || info.Mode()&os.ModeSymlink == 0 {
+				continue
+			}
+			generations = append(generations, Generation{
+				Number:  number,
+				Date:    info.ModTime(),
+				Current: number == generation,
+			})
 		}
 	}
+	count = len(generations)
+	// Newest first; entry names sort lexicographically, so numeric ordering is
+	// explicit here.
+	sort.SliceStable(generations, func(i, j int) bool {
+		return generations[i].Number > generations[j].Number
+	})
 	if info, err := os.Lstat(filepath.Join(profilesDir, "system")); err == nil {
 		rebuilt = info.ModTime()
 	}
-	return generation, count, rebuilt
+	return generation, count, rebuilt, generations
 }
 
 // generationNumber parses "system-<n>-link".
