@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"image/color"
 	"math"
 	"testing"
@@ -197,21 +198,15 @@ func TestDiskMenuFolderRows(t *testing.T) {
 	if downloads.Trailing != "63G" || downloads.Height != diskRowHeight || !downloads.Static {
 		t.Fatalf("Downloads row = %+v, want a clean 63G line", downloads)
 	}
-	// Only folders at or above one percent of the whole disk get a meter
-	// colour; the rest keep the same text edge through the empty slot.
-	for name, colour := range map[string]color.RGBA{
-		"Downloads": theme.DiskSegmentColors[0],
-		"Desktop":   theme.DiskSegmentColors[1],
-		"Music":     theme.DiskSegmentColors[2],
-	} {
-		if got := diskRowByLabel(t, items, name).LeadingDot; got != colour {
-			t.Errorf("%s dot = %#v, want %#v", name, got, colour)
+	// Every root-pool folder gets its own categorical colour, even a folder
+	// below one percent of the whole disk, so its row dot always matches a
+	// meter slice.
+	for index, name := range want {
+		if got := diskRowByLabel(t, items, name).LeadingDot; got != theme.DiskSegmentColors[index] {
+			t.Errorf("%s dot = %#v, want %#v", name, got, theme.DiskSegmentColors[index])
 		}
-	}
-	for _, name := range []string{"Pictures", "Videos"} {
-		row := diskRowByLabel(t, items, name)
-		if row.LeadingDot.A != 0 || !row.LeadingDotSlot {
-			t.Errorf("%s row = %+v, want an empty aligned dot slot", name, row)
+		if row := diskRowByLabel(t, items, name); row.LeadingDotSlot {
+			t.Errorf("%s row = %+v, want its own dot, not an empty slot", name, row)
 		}
 	}
 }
@@ -225,10 +220,10 @@ func TestDiskStoragePlanSharesAndOtherUsed(t *testing.T) {
 		{Name: "Music", Bytes: 2 << 30},
 	}
 	plan := diskStoragePlan(folders, root)
-	if len(plan.segments) != 4 {
-		t.Fatalf("segments = %+v, want three folder slices and one other-used slice", plan.segments)
+	if len(plan.segments) != 5 {
+		t.Fatalf("segments = %+v, want four folder slices and one other-used slice", plan.segments)
 	}
-	for index, name := range []string{"Downloads", "Desktop", "Games"} {
+	for index, name := range []string{"Downloads", "Desktop", "Games", "Music"} {
 		if plan.colors[name] != theme.DiskSegmentColors[index] {
 			t.Errorf("%s colour = %#v, want %#v", name, plan.colors[name], theme.DiskSegmentColors[index])
 		}
@@ -236,14 +231,11 @@ func TestDiskStoragePlanSharesAndOtherUsed(t *testing.T) {
 			t.Errorf("segment %d = %#v, want the matching folder colour", index, plan.segments[index])
 		}
 	}
-	if _, ok := plan.colors["Music"]; ok {
-		t.Error("Music is below one percent of the disk yet received a colour")
-	}
 	other := plan.segments[len(plan.segments)-1]
 	if other.Color != theme.DiskOtherFill {
 		t.Fatalf("last segment = %#v, want the neutral other-used fill", other)
 	}
-	wantOther := float64(root.UsedBytes-(63+29+13)<<30) / float64(root.TotalBytes) * 100
+	wantOther := float64(root.UsedBytes-(63+29+13+2)<<30) / float64(root.TotalBytes) * 100
 	if math.Abs(other.Percent-wantOther) > 1e-9 {
 		t.Errorf("other share = %f, want %f", other.Percent, wantOther)
 	}
@@ -275,7 +267,7 @@ func TestDiskStoragePlanClampsFolderSumToUsed(t *testing.T) {
 	}
 }
 
-func TestDiskStoragePlanCutoffAfterNormalization(t *testing.T) {
+func TestDiskStoragePlanKeepsTinyFolders(t *testing.T) {
 	root := system.DiskMount{
 		Mount:      "/",
 		TotalBytes: 100 << 30,
@@ -284,24 +276,51 @@ func TestDiskStoragePlanCutoffAfterNormalization(t *testing.T) {
 	}
 	// Reflinked snapshots report 100 GiB of folder blocks on a 10 GiB-used
 	// disk. Normalized against used, the folders are 9.9% and 0.1% of the
-	// whole disk: only the first clears the one-percent cutoff.
+	// whole disk: both keep a colour and a slice, however small.
 	folders := []system.DiskFolder{
 		{Name: "Downloads", Bytes: 99 << 30},
 		{Name: "Games", Bytes: 1 << 30},
 	}
 	plan := diskStoragePlan(folders, root)
 	if len(plan.segments) != 2 {
-		t.Fatalf("segments = %+v, want Downloads plus other-used", plan.segments)
+		t.Fatalf("segments = %+v, want both folder slices and no other-used", plan.segments)
 	}
 	if got := plan.segments[0].Percent; math.Abs(got-9.9) > 1e-9 {
 		t.Fatalf("Downloads share = %f, want 9.9%% after normalization", got)
 	}
-	if _, ok := plan.colors["Games"]; ok {
-		t.Errorf("Games = %f%% after normalization yet still received a colour", plan.segments[1].Percent)
+	if plan.colors["Games"] != theme.DiskSegmentColors[1] {
+		t.Fatalf("Games colour = %#v, want the second categorical tone", plan.colors["Games"])
 	}
-	other := plan.segments[1]
-	if other.Color != theme.DiskOtherFill || math.Abs(other.Percent-0.1) > 1e-9 {
-		t.Fatalf("other-used slice = %+v, want the dropped 0.1%% share", other)
+	if got := plan.segments[1].Percent; math.Abs(got-0.1) > 1e-9 {
+		t.Fatalf("Games share = %f, want its tiny 0.1%% slice", got)
+	}
+}
+
+// TestDiskStoragePlanUsesAllSixSegmentColors: six root-pool folders consume the
+// whole categorical palette, so each row keeps a distinct dot.
+func TestDiskStoragePlanUsesAllSixSegmentColors(t *testing.T) {
+	root := diskTestRoot()
+	folders := make([]system.DiskFolder, 0, 6)
+	for index, gib := range []uint64{100, 60, 50, 30, 25, 14} {
+		folders = append(folders, system.DiskFolder{
+			Name:  fmt.Sprintf("folder%d", index),
+			Bytes: gib << 30,
+		})
+	}
+	plan := diskStoragePlan(folders, root)
+	if len(plan.segments) != 6 {
+		t.Fatalf("segments = %+v, want one slice per folder", plan.segments)
+	}
+	seen := make(map[color.RGBA]bool, 6)
+	for index, folder := range folders {
+		colour := plan.colors[folder.Name]
+		if colour != theme.DiskSegmentColors[index] {
+			t.Fatalf("%s colour = %#v, want %#v", folder.Name, colour, theme.DiskSegmentColors[index])
+		}
+		if seen[colour] {
+			t.Fatalf("%s reused colour %#v", folder.Name, colour)
+		}
+		seen[colour] = true
 	}
 }
 

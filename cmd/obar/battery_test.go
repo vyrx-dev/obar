@@ -7,7 +7,16 @@ import (
 	"github.com/vyrx-dev/obar/internal/battery"
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/notify"
+	"github.com/vyrx-dev/obar/internal/theme"
 )
+
+// TestBatteryMenuCompactWidth pins the card at 216 px: the three icon-only
+// profile cells and the three charge percentages fit with crisp proportions.
+func TestBatteryMenuCompactWidth(t *testing.T) {
+	if theme.BatteryMenuWidth != 216 {
+		t.Fatalf("BatteryMenuWidth = %d, want the compact 216 px card", theme.BatteryMenuWidth)
+	}
+}
 
 // batteryStatusRow returns the card's read-only charge row and its index.
 func batteryStatusRow(t *testing.T, items []menu.Item) (menu.Item, int) {
@@ -152,8 +161,8 @@ func TestBatteryMenuStatusRowAndProfileSegments(t *testing.T) {
 	}
 
 	heading := batteryHeading(t, items, "power profile")
-	if heading.Trailing != "" || heading.Height != 20 || !heading.Static {
-		t.Fatalf("power profile heading = %+v, want no redundant trailing name", heading)
+	if heading.Trailing != "Balanced" || heading.Height != 20 || !heading.Static {
+		t.Fatalf("power profile heading = %+v, want the full human profile name", heading)
 	}
 	rows := batterySegmentRows(items)
 	if len(rows) < 1 {
@@ -426,8 +435,43 @@ func TestBatteryMenuWithoutBattery(t *testing.T) {
 		}
 	}
 	heading := batteryHeading(t, items, "power profile")
-	if heading.Trailing != "" {
-		t.Fatalf("profile heading = %+v, want no redundant trailing name", heading)
+	if heading.Trailing != "Balanced" {
+		t.Fatalf("profile heading = %+v, want the active profile name", heading)
+	}
+}
+
+// TestBatteryProfileControlsFallBackToRows: a daemon profile without a glyph
+// needs a label, which cannot sit beside two more cells in 216 px, so the list
+// becomes stacked rows with the same one-click action and a neutral selection.
+func TestBatteryProfileControlsFallBackToRows(t *testing.T) {
+	items := batteryProfileControls([]string{"performance", "turbo", "balanced"}, "turbo")
+	if len(items) != 3 {
+		t.Fatalf("controls = %+v, want one row per profile", items)
+	}
+	want := []struct {
+		id      string
+		label   string
+		icon    rune
+		current bool
+	}{
+		{"balanced", "Balanced", powerProfileIcon("balanced"), false},
+		{"performance", "Performance", powerProfileIcon("performance"), false},
+		{"turbo", "turbo", 0, true},
+	}
+	for index, expected := range want {
+		row := items[index]
+		if row.ID != expected.id || row.Label != expected.label || row.Icon != expected.icon ||
+			row.Current != expected.current || row.Height != 28 || !row.KeepOpen {
+			t.Fatalf("profile row %d = %+v, want %+v", index, row, expected)
+		}
+		if len(row.Segments) != 0 {
+			t.Fatalf("profile row %d kept a segment control", index)
+		}
+	}
+
+	known := batteryProfileControls([]string{"performance", "balanced", "power-saver"}, "balanced")
+	if len(known) != 1 || known[0].Height != 30 || len(known[0].Segments) != 3 {
+		t.Fatalf("known profiles = %+v, want one icon-only segment row", known)
 	}
 }
 

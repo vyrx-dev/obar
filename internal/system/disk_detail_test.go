@@ -497,84 +497,6 @@ func allocatedTestBytes(t *testing.T, path string) uint64 {
 	return uint64(info.Size())
 }
 
-func TestReadHomeFoldersSkipsMissingAndEmpty(t *testing.T) {
-	home := t.TempDir()
-	writeDiskTestFile(t, filepath.Join(home, "Downloads", "big.bin"), 2<<20)
-	writeDiskTestFile(t, filepath.Join(home, "Documents", "doc.bin"), 1<<20)
-	if err := os.MkdirAll(filepath.Join(home, "Music"), 0o755); err != nil {
-		t.Fatalf("mkdir Music: %v", err)
-	}
-	folders := ReadHomeFolders(home, 5, 5*time.Second)
-	if len(folders) != 2 {
-		t.Fatalf("folders = %+v, want only the two non-empty ones", folders)
-	}
-	if folders[0].Name != "Downloads" || folders[1].Name != "Documents" {
-		t.Fatalf("folders = %+v, want largest first", folders)
-	}
-	if want := allocatedTestBytes(t, filepath.Join(home, "Downloads", "big.bin")); folders[0].Bytes != want {
-		t.Errorf("Downloads = %d bytes, want %d", folders[0].Bytes, want)
-	}
-	if want := allocatedTestBytes(t, filepath.Join(home, "Documents", "doc.bin")); folders[1].Bytes != want {
-		t.Errorf("Documents = %d bytes, want %d", folders[1].Bytes, want)
-	}
-}
-
-func TestReadHomeFoldersIncludesGames(t *testing.T) {
-	home := t.TempDir()
-	writeDiskTestFile(t, filepath.Join(home, "Games", "game.bin"), 2<<20)
-	folders := ReadHomeFolders(home, 6, 5*time.Second)
-	if len(folders) != 1 || folders[0].Name != "Games" {
-		t.Fatalf("folders = %+v, want the non-empty Games folder", folders)
-	}
-	if want := allocatedTestBytes(t, filepath.Join(home, "Games", "game.bin")); folders[0].Bytes != want {
-		t.Errorf("Games = %d bytes, want %d", folders[0].Bytes, want)
-	}
-}
-
-func TestReadHomeFoldersOmitsMissingGames(t *testing.T) {
-	home := t.TempDir()
-	writeDiskTestFile(t, filepath.Join(home, "Downloads", "big.bin"), 1<<20)
-	folders := ReadHomeFolders(home, 6, 5*time.Second)
-	if len(folders) != 1 || folders[0].Name != "Downloads" {
-		t.Fatalf("folders = %+v, want no Games row when the folder is absent", folders)
-	}
-}
-
-func TestReadHomeFoldersCarriesFilesystemID(t *testing.T) {
-	home := t.TempDir()
-	path := filepath.Join(home, "Games")
-	writeDiskTestFile(t, filepath.Join(path, "game.bin"), 1<<20)
-	folders := ReadHomeFolders(home, 6, 5*time.Second)
-	if len(folders) != 1 {
-		t.Fatalf("folders = %+v, want the Games row", folders)
-	}
-	var stats unix.Statfs_t
-	if err := unix.Statfs(path, &stats); err != nil {
-		t.Skipf("statfs %s: %v", path, err)
-	}
-	want := [2]int32{stats.Fsid.Val[0], stats.Fsid.Val[1]}
-	if want == [2]int32{} {
-		t.Skip("this filesystem reports an all-zero fsid")
-	}
-	if folders[0].FSID != want || !folders[0].HasFSID {
-		t.Fatalf("Games fsid = %v (has %v), want %v", folders[0].FSID, folders[0].HasFSID, want)
-	}
-}
-
-func TestReadHomeFoldersLimitsLargestFirst(t *testing.T) {
-	home := t.TempDir()
-	writeDiskTestFile(t, filepath.Join(home, "Downloads", "big.bin"), 3<<20)
-	writeDiskTestFile(t, filepath.Join(home, "Desktop", "mid.bin"), 2<<20)
-	writeDiskTestFile(t, filepath.Join(home, "Documents", "small.bin"), 1<<20)
-	folders := ReadHomeFolders(home, 2, 5*time.Second)
-	if len(folders) != 2 {
-		t.Fatalf("folders = %+v, want the two largest", folders)
-	}
-	if folders[0].Name != "Downloads" || folders[1].Name != "Desktop" {
-		t.Fatalf("folders = %+v, want Downloads then Desktop", folders)
-	}
-}
-
 func TestDiskFolderBytesDeduplicatesHardlinks(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "Videos")
 	file := filepath.Join(dir, "clip.bin")
@@ -597,12 +519,9 @@ func TestDiskFolderBytesDeduplicatesHardlinks(t *testing.T) {
 	}
 }
 
-func TestReadHomeFoldersTimeoutStopsTheWalk(t *testing.T) {
+func TestDiskFolderBytesTimeoutStopsTheWalk(t *testing.T) {
 	home := t.TempDir()
 	writeDiskTestFile(t, filepath.Join(home, "Downloads", "big.bin"), 1<<20)
-	if folders := ReadHomeFolders(home, 5, time.Nanosecond); len(folders) != 0 {
-		t.Fatalf("folders = %+v, want the expired deadline to stop the scan", folders)
-	}
 	dir := filepath.Join(home, "Downloads")
 	info, err := os.Lstat(dir)
 	if err != nil {
@@ -615,35 +534,31 @@ func TestReadHomeFoldersTimeoutStopsTheWalk(t *testing.T) {
 	}
 }
 
-func TestReadHomeFoldersEntryBudgetStopsTheWalk(t *testing.T) {
+func TestDiskFolderBytesEntryBudgetStopsTheWalk(t *testing.T) {
 	home := t.TempDir()
 	writeDiskTestFile(t, filepath.Join(home, "Downloads", "big.bin"), 1<<20)
-	if folders := readHomeFolders(home, 5, time.Minute, 1); len(folders) != 0 {
-		t.Fatalf("folders = %+v, want the entry budget to stop the scan", folders)
+	dir := filepath.Join(home, "Downloads")
+	info, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatalf("lstat %s: %v", dir, err)
 	}
-	if folders := readHomeFolders(home, 5, time.Minute, 0); folders != nil {
-		t.Fatalf("folders = %+v, want nil for a zero budget", folders)
+	stat := info.Sys().(*syscall.Stat_t)
+	budget := 1
+	if got := diskFolderBytes(dir, uint64(stat.Dev), time.Time{}, &budget); got != 0 {
+		t.Fatalf("folder bytes = %d, want the entry budget to stop the scan", got)
+	}
+	zero := 0
+	if got := diskFolderBytes(dir, uint64(stat.Dev), time.Time{}, &zero); got != 0 {
+		t.Fatalf("folder bytes = %d, want 0 for a zero budget", got)
+	}
+	if got := diskFolderBytes(dir, uint64(stat.Dev), time.Time{}, nil); got != 0 {
+		t.Fatalf("folder bytes = %d, want 0 for a nil budget", got)
 	}
 }
 
-func TestReadHomeFoldersSkipsSymlinkedRoot(t *testing.T) {
-	home := t.TempDir()
-	target := filepath.Join(home, "real-downloads")
-	writeDiskTestFile(t, filepath.Join(target, "big.bin"), 1<<20)
-	if err := os.Symlink(target, filepath.Join(home, "Downloads")); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
-	if folders := ReadHomeFolders(home, 5, 5*time.Second); len(folders) != 0 {
-		t.Fatalf("folders = %+v, want the symlinked root skipped", folders)
-	}
-}
-
-func TestReadHomeFoldersEmptyHome(t *testing.T) {
-	if folders := ReadHomeFolders("", 5, time.Second); folders != nil {
-		t.Fatalf("folders = %+v, want nil without a home directory", folders)
-	}
-	if folders := ReadHomeFolders(filepath.Join(t.TempDir(), "missing"), 5, time.Second); folders != nil {
-		t.Fatalf("folders = %+v, want nil when home does not exist", folders)
+func TestDiskFolderBytesMissingRoot(t *testing.T) {
+	if got := diskFolderBytes(filepath.Join(t.TempDir(), "missing"), 1, time.Time{}, new(int)); got != 0 {
+		t.Fatalf("folder bytes = %d, want 0 for a missing root", got)
 	}
 }
 
@@ -720,6 +635,31 @@ func TestReadCustomDiskEntriesSkipsMissingAndUnreadablePaths(t *testing.T) {
 	}
 	if folders[0].Path != valid || folders[0].Bytes == 0 {
 		t.Fatalf("folder = %+v, want %s with measured bytes", folders[0], valid)
+	}
+}
+
+func TestReadCustomDiskEntriesResolvesTildePathsLargestFirst(t *testing.T) {
+	home := t.TempDir()
+	writeDiskTestFile(t, filepath.Join(home, "Downloads", "big.bin"), 3<<20)
+	writeDiskTestFile(t, filepath.Join(home, "Desktop", "mid.bin"), 2<<20)
+	writeDiskTestFile(t, filepath.Join(home, "Music", "small.bin"), 1<<20)
+	if err := os.MkdirAll(filepath.Join(home, "Pictures"), 0o755); err != nil {
+		t.Fatalf("mkdir Pictures: %v", err)
+	}
+
+	paths := []string{"~/Downloads", "~/Desktop", "~/Music", "~/Pictures", "~/Videos"}
+	_, folders := readCustomDiskEntries(paths, nil, home, nil, nil, time.Now(), unix.Statfs)
+	if len(folders) != 3 {
+		t.Fatalf("folders = %+v, want the three non-empty configured folders", folders)
+	}
+	want := []string{"Downloads", "Desktop", "Music"}
+	for index, name := range want {
+		if folders[index].Name != name {
+			t.Fatalf("folders = %+v, want measured-size order %v", folders, want)
+		}
+		if folders[index].Path != filepath.Join(home, name) {
+			t.Fatalf("%s path = %q, want the expanded home path", name, folders[index].Path)
+		}
 	}
 }
 
@@ -985,21 +925,23 @@ func TestReadCustomDiskEntriesCachesForAMinute(t *testing.T) {
 	}
 }
 
-func TestReadCustomDiskEntriesEmptyFallsBackToHomeFolders(t *testing.T) {
+func TestReadCustomDiskEntriesEmptyScansNothing(t *testing.T) {
 	home := t.TempDir()
 	writeDiskTestFile(t, filepath.Join(home, "Downloads", "big.bin"), 3<<20)
-	writeDiskTestFile(t, filepath.Join(home, "Desktop", "mid.bin"), 2<<20)
 	writeDiskTestFile(t, filepath.Join(home, "Games", "game.bin"), 1<<20)
+	cache := &DiskFolderCache{}
+	base := time.Unix(1_700_000_000, 0)
 
-	_, folders := readCustomDiskEntries(nil, nil, home, nil, nil, time.Now(), unix.Statfs)
-	want := ReadHomeFolders(home, diskDefaultFolderLimit, 5*time.Second)
-	if len(folders) != len(want) {
-		t.Fatalf("folders = %+v, want the default home rows %+v", folders, want)
-	}
-	for index := range want {
-		if folders[index].Name != want[index].Name || folders[index].Path != want[index].Path {
-			t.Fatalf("folders = %+v, want the default home rows %+v", folders, want)
+	for _, paths := range [][]string{nil, {}} {
+		extra, folders := readCustomDiskEntries(paths, nil, home, nil, cache, base, unix.Statfs)
+		if len(extra) != 0 || len(folders) != 0 {
+			t.Fatalf("paths %v: extra = %+v folders = %+v, want no scan at all", paths, extra, folders)
 		}
+	}
+	// The empty list must not populate the cache either: a later call with the
+	// same home still scans nothing.
+	if _, folders := readCustomDiskEntries(nil, nil, home, nil, cache, base.Add(30*time.Second), unix.Statfs); len(folders) != 0 {
+		t.Fatalf("cached folders = %+v, want the empty list to stay empty", folders)
 	}
 }
 

@@ -72,12 +72,15 @@ type Tab struct {
 }
 
 // Segment is one cell of a horizontal segmented control. ID is the action
-// reported by a click; Icon and Label may be used alone or together.
+// reported by a click; Icon and Label may be used alone or together. Danger
+// paints the cell's text in the muted danger tone on the normal neutral frosted
+// background, never a red fill, for a destructive choice such as Cancel.
 type Segment struct {
 	ID     string
 	Icon   rune
 	Label  string
 	Active bool
+	Danger bool
 }
 
 // MeterSegment is one coloured slice of a Meter's track. Percent is that
@@ -787,6 +790,16 @@ func (m *Menu) SetTextInput(onSubmit func(string), onChange func(string)) {
 	defer m.mu.Unlock()
 	m.onInputSubmit = onSubmit
 	m.onInputChange = onChange
+}
+
+// InputValue returns the page's inline text field value exactly as Enter would
+// submit it. A button that starts the typed value reads this instead of
+// duplicating the menu's editing state. A closed card or a page without an
+// Input row returns an empty string.
+func (m *Menu) InputValue() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return string(m.inputValue)
 }
 
 // SetInputError replaces the trailing return glyph with one warning hint under
@@ -2796,11 +2809,16 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			face := m.cardFace(m.faces.Small)
 			headingAscent, headingDescent, _ := face.Metrics()
 			baseline := top + (rowHeight+int32(headingAscent)-int32(headingDescent))/2
+			labelWidth := int32(face.MeasureString(item.Label))
 			canvas.DrawString(face, contentX, baseline, item.Label, withContent(theme.MenuSecondaryForeground))
 			if item.Trailing != "" {
-				trailingWidth := int32(face.MeasureString(item.Trailing))
-				canvas.DrawString(face, rightEdge-trailingWidth, baseline, item.Trailing,
-					withContent(theme.MenuForeground))
+				avail := rightEdge - (contentX + labelWidth + 8*scale)
+				if avail > 0 {
+					fitted := fitText(face, item.Trailing, avail)
+					trailingWidth := int32(face.MeasureString(fitted))
+					canvas.DrawString(face, rightEdge-trailingWidth, baseline, fitted,
+						withContent(theme.MenuForeground))
+				}
 			}
 			return
 		}
@@ -3033,8 +3051,14 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		} else if item.QuietLabel {
 			labelFace = endFace
 			labelMeasure = func(text string) int32 { return int32(labelFace.MeasureString(text)) }
+			quietColour := theme.MenuSecondaryForeground
+			if item.DetailCritical {
+				quietColour = theme.MenuCriticalForeground
+			} else if item.DetailWarning {
+				quietColour = theme.WarningForeground
+			}
 			labelDraw = func(x, baseline int32, text string, _ color.RGBA) {
-				canvas.DrawString(labelFace, x, baseline, text, withContent(theme.MenuSecondaryForeground))
+				canvas.DrawString(labelFace, x, baseline, text, withContent(quietColour))
 			}
 		}
 		fitted := fitText(labelFace, item.Label, labelWidth)
@@ -3723,9 +3747,9 @@ func (m *Menu) drawSegmentContent(canvas *render.Canvas, segment Segment, left, 
 
 // drawSegments paints one framed horizontal control: a frosted bar inset like
 // the battery hero box, equal-width cells, one hairline between neighbours, and
-// a lifted active treatment: a translucent sage wash, a crisp 2 px bottom
+// a lifted active treatment: a translucent neutral wash, a crisp 2 px bottom
 // accent, and the brightest foreground so the selection reads over any blurred
-// wallpaper.
+// wallpaper. A Danger cell keeps the neutral background and only tints its text.
 func (m *Menu) drawSegments(canvas *render.Canvas, item Item, card rect, top, rowHeight, index, scale int32,
 	state *drawState, withContent func(color.RGBA) color.RGBA) {
 	count := len(item.Segments)
@@ -3781,6 +3805,9 @@ func (m *Menu) drawSegments(canvas *render.Canvas, item Item, card rect, top, ro
 		case i == hoverIndex || i == pressIndex:
 			fill = theme.MenuSegmentHoverFill
 			colour = theme.MenuForeground
+		}
+		if segment.Danger && !segment.Active {
+			colour = theme.DangerForeground
 		}
 		if fill.A != 0 {
 			tl, tr, br, bl := int32(0), int32(0), int32(0), int32(0)
@@ -4688,6 +4715,48 @@ func drawMeterSegments(canvas *render.Canvas, segments []MeterSegment, x, y, wid
 				// A hairline gap only earns its place between two slices wide
 				// enough to survive it without turning into slivers.
 				const minGapSlice int32 = 3
+				minSlice := scale
+				if minSlice < 1 {
+					minSlice = 1
+				}
+				widths := make([]int32, len(weights))
+				for index := range weights {
+					widths[index] = edges[index+1] - edges[index]
+				}
+				// Guarantee every positive slice at least minSlice non-overlapping
+				// pixels inside filledWidth by borrowing from the widest slices.
+				if filledWidth >= int32(len(widths))*minSlice {
+					var deficit int32
+					for index := range widths {
+						if widths[index] < minSlice {
+							deficit += minSlice - widths[index]
+							widths[index] = minSlice
+						}
+					}
+					for deficit > 0 {
+						widest := -1
+						for index, w := range widths {
+							if w > minSlice && (widest < 0 || w > widths[widest]) {
+								widest = index
+							}
+						}
+						if widest < 0 {
+							break
+						}
+						take := widths[widest] - minSlice
+						if take > deficit {
+							take = deficit
+						}
+						widths[widest] -= take
+						deficit -= take
+					}
+					cursorX := x
+					edges[0] = cursorX
+					for index, w := range widths {
+						cursorX += w
+						edges[index+1] = cursorX
+					}
+				}
 				for index, colour := range colours {
 					left, right := edges[index], edges[index+1]
 					sliceWidth := right - left

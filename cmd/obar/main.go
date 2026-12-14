@@ -330,6 +330,22 @@ func powerProfileIcon(name string) rune {
 	}
 }
 
+// powerProfileLabel is the daemon profile name as the card's full human name,
+// right-aligned on the power-profile heading. An unknown daemon profile keeps
+// its own name rather than inventing one.
+func powerProfileLabel(name string) string {
+	switch name {
+	case "power-saver":
+		return "Power Saver"
+	case "balanced":
+		return "Balanced"
+	case "performance":
+		return "Performance"
+	default:
+		return name
+	}
+}
+
 // batteryStateLabel is UPower's Device.State as the card's status word, in
 // plain human language rather than the daemon's transitional names.
 func batteryStateLabel(state uint32) string {
@@ -479,6 +495,36 @@ func batteryProfileSegments(profiles []string, current string) []menu.Segment {
 	return segments
 }
 
+// batteryProfileControls keeps the known profiles as one compact icon-only
+// segmented control. A daemon profile without a glyph needs a text label, and
+// three or more of those cannot fit horizontally in the 216 px card, so the
+// list falls back to clean stacked rows with the same one-click action.
+func batteryProfileControls(profiles []string, current string) []menu.Item {
+	segments := batteryProfileSegments(profiles, current)
+	iconOnly := true
+	for _, segment := range segments {
+		if segment.Icon == 0 {
+			iconOnly = false
+			break
+		}
+	}
+	if iconOnly {
+		return []menu.Item{{Segments: segments, Height: 30}}
+	}
+	rows := make([]menu.Item, 0, len(segments))
+	for _, segment := range segments {
+		rows = append(rows, menu.Item{
+			ID:       segment.ID,
+			Label:    powerProfileLabel(segment.ID),
+			Icon:     segment.Icon,
+			Current:  segment.Active,
+			Height:   28,
+			KeepOpen: true,
+		})
+	}
+	return rows
+}
+
 // batteryThresholdTrailing is the heading's right-aligned value. It stays
 // truthful when UPower exposes only a boolean limiter with no end percentage.
 func batteryThresholdTrailing(threshold battery.ChargeThreshold) string {
@@ -589,9 +635,9 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 	}
 	if len(profiles) > 0 {
 		items = append(items,
-			menu.Item{Heading: true, Label: "power profile", Height: 20, Static: true},
-			menu.Item{Segments: batteryProfileSegments(profiles, current), Height: 30},
+			menu.Item{Heading: true, Label: "power profile", Trailing: powerProfileLabel(current), Height: 20, Static: true},
 		)
+		items = append(items, batteryProfileControls(profiles, current)...)
 		if threshold.Supported {
 			items = append(items, menu.Item{Spacer: true, Height: 8})
 		}
@@ -951,6 +997,11 @@ func main() {
 	loadedSettings, settingsErr := settings.Load()
 	if settingsErr != nil {
 		log.Printf("obar: settings: %v", settingsErr)
+	} else if err := settings.SeedDiskPaths(); err != nil {
+		// One lightweight one-shot upgrade: an existing layout.json from before
+		// settings.diskPaths learns the shipped folder list so the owner can
+		// edit it. A missing file is left for the first settings save.
+		log.Printf("obar: settings: %v", err)
 	}
 	barState, effectivePosition := initialBarState(loadedSettings, positionFlagged, flagPosition)
 	osdOverlayPos := overlayPosition(loadedSettings.OSDPosition)
@@ -1492,7 +1543,6 @@ func main() {
 	var diskMenuEpoch uint64
 	var diskRefreshInFlight bool
 	var diskRefreshQueued bool
-	diskHome, _ := os.UserHomeDir()
 	diskPaths := loadedSettings.DiskPaths
 
 	var trayMenu *menu.Menu
@@ -2424,20 +2474,19 @@ func main() {
 		openBluetoothMenu(b)
 	}
 	// startDiskProbe reads /proc/mounts and statfs off the main loop, then
-	// walks the home folders unless the cached scan is still fresh. Only one
-	// probe is in flight, so repeated opens never stack work.
+	// walks the configured settings.diskPaths unless the cached scan is still
+	// fresh. Only one probe is in flight, so repeated opens never stack work.
 	startDiskProbe := func() {
 		diskRefreshInFlight = true
 		epoch := diskMenuEpoch
 		scanFolders := !diskFoldersLoaded || time.Since(diskFoldersCachedAt) >= diskFolderCacheTTL
-		home := diskHome
 		customPaths := diskPaths
 		go func() {
 			mounts := system.ReadDiskMounts(diskMenuLimit)
 			var extraMounts []system.DiskMount
 			var folders []system.DiskFolder
 			hasFolders := false
-			if len(customPaths) > 0 && !scanFolders {
+			if !scanFolders {
 				// The folder floor is warm, but the custom cache validates its
 				// own resolved path list: a drive mounted over a previously
 				// scanned directory refreshes here and must reach the card so
@@ -2450,7 +2499,7 @@ func main() {
 				mounts:         mounts,
 				hasMounts:      true,
 				extraMounts:    extraMounts,
-				hasExtraMounts: len(customPaths) > 0,
+				hasExtraMounts: true,
 				folders:        folders,
 				hasFolders:     hasFolders,
 				done:           !scanFolders,
@@ -2458,17 +2507,14 @@ func main() {
 			if !scanFolders {
 				return
 			}
-			if len(customPaths) > 0 {
-				// The custom probe keeps its own 60 s cache, so reopening the
-				// card within a minute is a cache hit, not another walk.
-				extraMounts, folders = system.ReadCustomDiskEntries(customPaths, mounts, &diskCustomCache, time.Now())
-			} else {
-				folders = system.ReadHomeFolders(home, diskFolderLimit, diskFolderScanTimeout)
-			}
+			// settings.diskPaths is the single source of truth: the probe never
+			// guesses a home folder list. An explicit empty array returns nil
+			// at once, so the card hides the whole folder section.
+			extraMounts, folders = system.ReadCustomDiskEntries(customPaths, mounts, &diskCustomCache, time.Now())
 			diskMountResults <- diskProbeResult{
 				epoch:          epoch,
 				extraMounts:    extraMounts,
-				hasExtraMounts: len(customPaths) > 0,
+				hasExtraMounts: true,
 				folders:        folders,
 				hasFolders:     true,
 				foldersScanned: true,
@@ -2511,7 +2557,7 @@ func main() {
 		}
 		header, items := diskMenuLoadingItems()
 		if diskMountsLoaded {
-			header, items = diskMenuItems(diskMounts, diskExtraMounts, diskFolders, !diskFoldersLoaded)
+			header, items = diskMenuItems(diskMounts, diskExtraMounts, diskFolders, len(diskPaths) > 0 && !diskFoldersLoaded)
 		}
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleDisk))
 		if err := m.Open(header, items); err != nil {
@@ -3901,7 +3947,15 @@ func main() {
 		m := timerMenus[b]
 		if m == nil {
 			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
-				func(item menu.Item) { enqueueTimerAction(timerActionEvent{id: item.ID}) },
+				func(item menu.Item) {
+					// Start submits the typed field exactly as Enter would, so
+					// the button and the keyboard can never disagree.
+					if item.ID == timerStartID {
+						enqueueTimerAction(timerActionEvent{input: m.InputValue(), isInput: true})
+						return
+					}
+					enqueueTimerAction(timerActionEvent{id: item.ID})
+				},
 				func() {
 					select {
 					case menuCloses <- struct{}{}:
@@ -4790,7 +4844,7 @@ func main() {
 				}
 				if diskMenu != nil && diskMenu.IsOpen() && diskMenuBar != nil &&
 					bars[diskMenuBar.Output()] == diskMenuBar {
-					header, items := diskMenuItems(diskMounts, diskExtraMounts, diskFolders, !diskFoldersLoaded)
+					header, items := diskMenuItems(diskMounts, diskExtraMounts, diskFolders, len(diskPaths) > 0 && !diskFoldersLoaded)
 					diskMenu.SetItems(header, items)
 				}
 			}

@@ -59,8 +59,8 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 	if got, want := theme.MenuSegmentHoverFill, (color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x10}); got != want {
 		t.Fatalf("MenuSegmentHoverFill = %v, want %v", got, want)
 	}
-	if theme.MenuSegmentActiveAccent != theme.ActiveGreen {
-		t.Fatalf("MenuSegmentActiveAccent = %v, want ActiveGreen", theme.MenuSegmentActiveAccent)
+	if theme.MenuSegmentActiveAccent != theme.MenuForeground {
+		t.Fatalf("MenuSegmentActiveAccent = %v, want the neutral MenuForeground", theme.MenuSegmentActiveAccent)
 	}
 
 	segments := []Segment{
@@ -97,8 +97,8 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 		t.Fatalf("segment divider red = %#x, want the 1 px divider", got)
 	}
 
-	// The active cell carries a crisp 2 px sage accent along its bottom edge,
-	// and the inactive cell stays free of it.
+	// The active cell carries a crisp 2 px neutral accent along its bottom
+	// edge, and the inactive cell stays free of it.
 	accentY := geometry.innerY + geometry.innerH - 1
 	if got := canvasPixel(canvas, activeX, accentY); got != theme.MenuSegmentActiveAccent {
 		t.Fatalf("active accent pixel = %v, want %v", got, theme.MenuSegmentActiveAccent)
@@ -136,8 +136,8 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 	}
 }
 
-// TestSegmentsAccentCoversTwoRowsAndPreservesDivider checks the sage accent is
-// exactly 2*scale rows tall at both scales and never paints over the 1 px
+// TestSegmentsAccentCoversTwoRowsAndPreservesDivider checks the neutral accent
+// is exactly 2*scale rows tall at both scales and never paints over the 1 px
 // divider column between cells.
 func TestSegmentsAccentCoversTwoRowsAndPreservesDivider(t *testing.T) {
 	theme.SetBorderRadius(-1)
@@ -451,5 +451,64 @@ func TestSegmentHitUsesDrawingBoundaries(t *testing.T) {
 	}
 	if left, _ := segmentCellSpan(innerX, innerW, 2, 3); left != 151 {
 		t.Fatalf("2x third cell left = %d, want 151", left)
+	}
+}
+
+// TestSegmentDangerTintsOnlyTheText: a destructive cell keeps the normal
+// neutral frosted background and paints its label in the muted danger tone,
+// never a red fill.
+func TestSegmentDangerTintsOnlyTheText(t *testing.T) {
+	theme.SetBorderRadius(-1)
+	t.Cleanup(func() { theme.SetBorderRadius(-1) })
+
+	segments := []Segment{
+		{ID: "pause", Label: "Pause"},
+		{ID: "cancel", Label: "Cancel", Danger: true},
+	}
+	m := segmentTestMenu(t, segments, 30)
+	geometry := segmentTestGeometry(m, len(segments), 30)
+	canvas := drawSlideTest(m, 260, 200)
+
+	idle := glassOver(theme.MenuBoxFill, theme.MenuBackground)
+	// The danger cell's background is the same frosted wash as its neighbour.
+	dangerX := (geometry.lefts[1] + geometry.rights[1]) / 2
+	if got := canvasPixel(canvas, dangerX, geometry.innerY+2); got != idle {
+		t.Fatalf("danger cell background = %v, want the neutral frosted wash %v", got, idle)
+	}
+
+	foundDanger := false
+	for y := geometry.innerY; y < geometry.innerY+geometry.innerH; y++ {
+		for x := geometry.lefts[1]; x < geometry.rights[1]; x++ {
+			offset := y*canvas.Stride + x*4
+			if canvas.Pix[offset+2] == theme.DangerForeground.R &&
+				canvas.Pix[offset+1] == theme.DangerForeground.G &&
+				canvas.Pix[offset] == theme.DangerForeground.B {
+				foundDanger = true
+			}
+			if canvas.Pix[offset+2] == theme.MenuSecondaryForeground.R &&
+				canvas.Pix[offset+1] == theme.MenuSecondaryForeground.G &&
+				canvas.Pix[offset] == theme.MenuSecondaryForeground.B {
+				t.Fatal("the danger cell kept the secondary neutral text tone")
+			}
+		}
+	}
+	if !foundDanger {
+		t.Fatal("the danger cell drew no danger-toned text")
+	}
+
+	// The neutral neighbour is unchanged.
+	foundNeutral := false
+	for y := geometry.innerY; y < geometry.innerY+geometry.innerH; y++ {
+		for x := geometry.lefts[0]; x < geometry.rights[0]; x++ {
+			offset := y*canvas.Stride + x*4
+			if canvas.Pix[offset+2] == theme.MenuSecondaryForeground.R &&
+				canvas.Pix[offset+1] == theme.MenuSecondaryForeground.G &&
+				canvas.Pix[offset] == theme.MenuSecondaryForeground.B {
+				foundNeutral = true
+			}
+		}
+	}
+	if !foundNeutral {
+		t.Fatal("the neutral cell lost its secondary text tone")
 	}
 }

@@ -114,3 +114,30 @@ func TestInputErrorReplacesTheHint(t *testing.T) {
 	// Drawing an errored input must not panic.
 	drawSlideTest(m, theme.TimerMenuWidth, theme.TimerMenuMaxHeight)
 }
+
+// TestInputValueGetterMatchesEnter: a button that starts the typed duration
+// reads the same value Enter would submit, through the mutex-safe getter.
+func TestInputValueGetterMatchesEnter(t *testing.T) {
+	m := inputTestMenu(t)
+	if got := m.InputValue(); got != "" {
+		t.Fatalf("empty InputValue = %q", got)
+	}
+	for _, r := range []rune{'1', 'h', '3', '0', 'm'} {
+		m.handleKey(wl.KeyEvent{Rune: r})
+	}
+	if got, want := m.InputValue(), "1h30m"; got != want {
+		t.Fatalf("InputValue = %q, want %q", got, want)
+	}
+
+	var submitted string
+	m.SetTextInput(func(value string) { submitted = value }, nil)
+	m.handleKey(wl.KeyEvent{Key: wl.KeyEnter})
+	if submitted != m.InputValue() {
+		t.Fatalf("Enter submitted %q, getter reports %q", submitted, m.InputValue())
+	}
+
+	m.handleKey(wl.KeyEvent{Key: wl.KeyBackspace})
+	if got, want := m.InputValue(), "1h30"; got != want {
+		t.Fatalf("InputValue after backspace = %q, want %q", got, want)
+	}
+}

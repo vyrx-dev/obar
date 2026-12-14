@@ -3,6 +3,7 @@ package menu
 import (
 	"testing"
 
+	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
@@ -115,5 +116,57 @@ func TestFeedCardRadiusOverrideRenders(t *testing.T) {
 	activityY := top + theme.GitHubFeedRowHeight + 3
 	if got := redAt(rounded, boxX+1, activityY+1); got == boxFill.R {
 		t.Fatalf("rounded activity corner red = %#x, want the card surface", got)
+	}
+}
+
+// TestFeedActionHoverStaysMonochrome: the mark-read hover uses the brightest
+// neutral glyph, never the operational green.
+func TestFeedActionHoverStaysMonochrome(t *testing.T) {
+	item := Item{
+		ID:           "github:thread:1",
+		Feed:         true,
+		Label:        "Add the GitHub card",
+		FeedSource:   "vyrx-dev/obar",
+		FeedReason:   "review requested",
+		FeedUnread:   true,
+		Trailing:     "2m",
+		Height:       theme.GitHubFeedRowHeight,
+		ActionID:     "github:markthread:1",
+		ActionIcon:   '\U0000F00C',
+		KeepOpen:     true,
+		FeedTypeIcon: theme.GitHubPRGlyph,
+	}
+	m := feedTestMenu(t, []Item{item})
+	icon, err := render.LoadFace(theme.NerdFontPattern, float64(theme.ModuleIconSize))
+	if err != nil {
+		t.Skipf("icon font unavailable: %v", err)
+	}
+	m.faces.Icon = icon
+	card := m.cardRectLocked()
+	top := m.contentTopLocked()
+	actionLeft, actionTop, actionSize := feedActionBox(m.cardWidth, itemHeight(item))
+
+	// The glyph brightens only while the card row is hovered too; a real
+	// pointer moving onto the button is still inside the row.
+	m.hover = 0
+	m.actionHover = true
+	m.publishDrawStateLocked()
+	canvas := drawSlideTest(m, m.cardWidth, m.height)
+
+	peak := byte(0)
+	for y := card.y + top + actionTop; y < card.y+top+actionTop+actionSize; y++ {
+		for x := card.x + actionLeft; x < card.x+actionLeft+actionSize; x++ {
+			offset := y*canvas.Stride + x*4
+			r, g, b := canvas.Pix[offset+2], canvas.Pix[offset+1], canvas.Pix[offset]
+			if g > r+2 || g > b+2 {
+				t.Fatalf("hovered mark-read action pixel %v picked up a green cast", [3]byte{r, g, b})
+			}
+			if r > peak {
+				peak = r
+			}
+		}
+	}
+	if peak < 200 {
+		t.Fatalf("hovered mark-read action peak red = %d, want the bright neutral ink", peak)
 	}
 }

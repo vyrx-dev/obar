@@ -16,10 +16,8 @@ import (
 // the measured folders. The folder scan is the only slow part, so its result
 // is cached and refreshed at a 60 s floor.
 const (
-	diskMenuLimit         = 6
-	diskFolderLimit       = 6
-	diskFolderScanTimeout = 1500 * time.Millisecond
-	diskFolderCacheTTL    = 60 * time.Second
+	diskMenuLimit      = 6
+	diskFolderCacheTTL = 60 * time.Second
 
 	// diskMenuIcon is the CaskaydiaCove Nerd Font disk mark.
 	diskMenuIcon rune = '\U000F01BC'
@@ -33,10 +31,6 @@ const (
 	// without boxing the card.
 	diskMountRowHeight int32 = 48
 	diskCardGap        int32 = 6
-	// diskSegmentMinShare keeps a folder below one percent of the whole disk
-	// off the meter: its slice would be a sub-pixel sliver even though the
-	// folder still earns a clean row in the list below.
-	diskSegmentMinShare = 1.0
 )
 
 // diskMeterPlan is the hero meter's breakdown. Segments follow the folder list
@@ -150,10 +144,14 @@ func diskMenuItems(mounts, extraMounts []system.DiskMount, folders []system.Disk
 //   - A nested custom directory (both ~/work and ~/work/app configured) is
 //     listed once but counted once: only the top-level folder receives a meter
 //     slice, so the same bytes never appear twice on the bar.
-//   - On btrfs, reflinks, snapshots and compression can make the per-folder
-//     block totals exceed the mount's own used figure. The folder weights are
-//     normalized against used space first, and only then does the one-percent
-//     cutoff decide which folders keep a colour.
+//
+// Every remaining root-pool folder gets its own colour and slice, however small
+// its share: the meter's tiny slices are widened to one visible pixel at paint
+// time instead of disappearing, and the six theme colours cover the six
+// configured paths. Only a seventh folder would run out of categorical tones.
+// On btrfs, reflinks, snapshots and compression can make the per-folder block
+// totals exceed the mount's own used figure, so the folder weights are
+// normalized against used space first.
 func diskStoragePlan(folders []system.DiskFolder, root system.DiskMount) diskMeterPlan {
 	used, total := root.UsedBytes, root.TotalBytes
 	if used == 0 || total == 0 {
@@ -186,9 +184,6 @@ func diskStoragePlan(folders []system.DiskFolder, root system.DiskMount) diskMet
 		}
 		effective := float64(folder.Bytes) * factor
 		share := effective / float64(total) * 100
-		if share < diskSegmentMinShare {
-			continue
-		}
 		segmentColor := theme.DiskSegmentColors[len(plan.segments)]
 		plan.segments = append(plan.segments, menu.MeterSegment{
 			Percent: share,

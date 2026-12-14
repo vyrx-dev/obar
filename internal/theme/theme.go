@@ -61,11 +61,12 @@ const (
 	CPUMenuWidth     int32 = 280
 	CPUMenuMaxHeight int32 = 400
 	// The battery popover pairs a compact status/level box with power-profile
-	// and charge-limit segmented controls. 252 px keeps the three percentages
-	// balanced and matches the other compact cards.
-	BatteryMenuWidth int32 = 252
-	// The disk card is a compact read-only storage summary with cached home
-	// folders.
+	// and charge-limit segmented controls. 216 px fits the three icon-only
+	// profile cells and the three charge percentages with crisp proportions,
+	// and matches the other compact cards.
+	BatteryMenuWidth int32 = 216
+	// The disk card is a compact read-only storage summary with cached
+	// settings.diskPaths folders.
 	DiskMenuWidth     int32 = 280
 	DiskMenuMaxHeight int32 = 420
 	// The memory card is a compact read-only snapshot: a bounded capacity
@@ -73,11 +74,11 @@ const (
 	MemoryMenuWidth     int32 = 280
 	MemoryMenuMaxHeight int32 = 420
 	MenuRowHeight       int32 = 28
-	// The timer card is a compact countdown panel: three preset pairs, one
-	// inline duration field and a quiet error line fit in 280 px, and the
+	// The timer card is a compact countdown panel: one inline duration field,
+	// a Start button and one explicit Pomodoro button fit in 252 px, and the
 	// running page keeps the 36 px readout, phase line, meter and actions
 	// inside 340 px.
-	TimerMenuWidth     int32 = 280
+	TimerMenuWidth     int32 = 252
 	TimerMenuMaxHeight int32 = 340
 	// Every surface is a crisp architectural rectangle by default: the card, its
 	// inner frosted-glass panels, the notification center's history cards, the
@@ -134,9 +135,11 @@ const (
 	AIMenuMaxHeight int32 = 640
 	// The Nix card is a compact, read-only status panel: 280 px keeps the
 	// release/rev hero, generation metadata and up to four flake-input rows on
-	// their own lines without a second column.
+	// their own lines without a second column. The 280 px cap fits the two or
+	// three current generations and scrolls smoothly with a pinned header past
+	// roughly seven or eight.
 	NixMenuWidth     int32 = 280
-	NixMenuMaxHeight int32 = 420
+	NixMenuMaxHeight int32 = 280
 	// The GitHub card is a three-section list in the same right-chain slot, so
 	// it keeps the Wi-Fi/Bluetooth width. 396 px fits the 38 px tab header, a
 	// 6 px top spacer, five 68 px notification cards and the 10 px bar inset
@@ -598,15 +601,18 @@ var (
 	// while the reset line stays quiet.
 	MenuMeterWarningText = WarningForeground
 	MenuMeterWarningFill = WarningForeground
-	// DiskSegmentColors are the four calm, desaturated folder tones on the
-	// disk card's segmented storage meter. They stay muted enough to sit on
-	// obsidian without reading as an alarm palette; the sage first tone matches
-	// ActiveGreen so the card still belongs to the shared theme.
-	DiskSegmentColors = [4]color.RGBA{
+	// DiskSegmentColors are the six calm, desaturated folder tones on the disk
+	// card's segmented storage meter. They stay muted enough to sit on obsidian
+	// without reading as an alarm palette; the sage first tone matches
+	// ActiveGreen so the card still belongs to the shared theme, while the
+	// remaining tones give every root-pool folder its own categorical dot.
+	DiskSegmentColors = [6]color.RGBA{
 		{R: 0x7d, G: 0xa6, B: 0x80, A: 0xff},
 		{R: 0x6f, G: 0x97, B: 0xb8, A: 0xff},
 		{R: 0xc4, G: 0xa2, B: 0x65, A: 0xff},
 		{R: 0x9e, G: 0x82, B: 0xb0, A: 0xff},
+		{R: 0xb7, G: 0x7f, B: 0x89, A: 0xff},
+		{R: 0x66, G: 0xa5, B: 0xa3, A: 0xff},
 	}
 	// DiskOtherFill is the neutral cool-gray segment for used space that the
 	// scanned home folders do not account for. It stays distinct from both the
@@ -627,9 +633,10 @@ var (
 	// opaque row tokens: a neutral frosted-white lift plus a crisp 2 px bottom
 	// accent marks the active cell, matching the notification cards' frosted
 	// glass. Hover uses a gentler version of the same neutral lift, never a
-	// green wash or a dark slab.
+	// green wash or a dark slab. The accent is neutral too: green belongs to
+	// live operational status only, never to a selection.
 	MenuSegmentActiveFill               = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x16}
-	MenuSegmentActiveAccent             = ActiveGreen
+	MenuSegmentActiveAccent             = MenuForeground
 	MenuSegmentActiveAccentHeight int32 = 2
 	MenuSegmentHoverFill                = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x10}
 	// StatusActiveGreen is the quiet sage-green dot on the active AI account.
