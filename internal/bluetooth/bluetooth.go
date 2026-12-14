@@ -403,7 +403,8 @@ func (c *Client) handlePropertiesChanged(path dbus.ObjectPath, body []interface{
 		}
 		current = mergeAdapter(current, changed)
 		c.adapters[path] = current
-		if !current.powered || !current.discovering {
+		_, discoveringChanged := changed["Discovering"]
+		if !current.powered || (discoveringChanged && !current.discovering && c.scanOwned) {
 			c.invalidateScanLocked(path)
 		}
 	case deviceInterface:
@@ -593,34 +594,34 @@ func (c *Client) StartDiscovery() error {
 		// Claiming it would make the close path stop a scan obar never started.
 		c.mu.Unlock()
 		return nil
-	case c.scanOwned && c.scanAdapter == adapterPath:
-		// Already held: only the caller's intent has to be refreshed.
-		c.scanDesired = true
+	case c.scanDesired && c.scanOwned && c.scanAdapter == adapterPath:
+		// Already held with active intent: nothing to do.
 		c.mu.Unlock()
 		return nil
-	}
-	// A session on a different adapter cannot survive the switch.
-	var previous dbus.ObjectPath
-	if c.scanOwned {
-		previous = c.scanAdapter
-		c.scanOwned, c.scanAdapter = false, ""
 	}
 	c.scanGen++
 	gen := c.scanGen
 	c.scanDesired = true
 	c.mu.Unlock()
 
-	// Hold scanOpMu across the release of a superseded session and the new
-	// call so the two BlueZ discovery calls cannot interleave. A stop still
-	// marks this start stale at once, without waiting for the call.
+	// Hold scanOpMu across any superseded-session release and the new start so
+	// BlueZ discovery calls never interleave. A stop still marks this start
+	// stale immediately under c.mu without waiting for the D-Bus call.
 	c.scanOpMu.Lock()
 	defer c.scanOpMu.Unlock()
 
 	runner := c.scan()
+	c.mu.Lock()
+	previous := dbus.ObjectPath("")
+	if c.scanOwned && c.scanAdapter != "" && c.scanAdapter != adapterPath {
+		previous = c.scanAdapter
+	}
+	c.mu.Unlock()
 	if previous != "" {
 		if err := runner.Stop(previous); err != nil && !discoveryStopped(err) {
-			c.logFailure(fmt.Errorf("release previous discovery: %w", err))
+			return fmt.Errorf("release previous discovery: %w", err)
 		}
+		c.clearDiscoveryLocked(previous)
 	}
 
 	c.mu.Lock()
@@ -628,6 +629,10 @@ func (c *Client) StartDiscovery() error {
 		if c.scanGen == gen {
 			c.scanDesired = false
 		}
+		c.mu.Unlock()
+		return nil
+	}
+	if c.scanOwned && c.scanAdapter == adapterPath {
 		c.mu.Unlock()
 		return nil
 	}
@@ -671,6 +676,13 @@ func (c *Client) StartDiscovery() error {
 	c.mu.Unlock()
 
 	if err := runner.Stop(adapterPath); err != nil && !discoveryStopped(err) {
+		// Retain ownership so a waiting StopDiscovery or Close retries cleanup
+		// instead of leaking the newly acquired BlueZ session.
+		c.mu.Lock()
+		c.scanOwned = true
+		c.scanAdapter = adapterPath
+		c.publishLocked()
+		c.mu.Unlock()
 		return fmt.Errorf("release stale discovery: %w", err)
 	}
 	return nil
@@ -689,7 +701,8 @@ func (c *Client) StopDiscovery() error {
 	defer c.scanOpMu.Unlock()
 
 	// A start serialized ahead of this stop has already released its own
-	// session, so ownership is read again once the call slot is ours.
+	// session (or retained ownership if cleanup failed), so ownership is read
+	// again once the call slot is ours.
 	c.mu.Lock()
 	owned := c.scanOwned
 	adapterPath := c.scanAdapter
@@ -727,7 +740,7 @@ func IsInProgress(err error) bool {
 }
 
 // discoveryStopped reports whether err means no OBAR session is left to stop:
-// the adapter is off or gone, or BlueZ had no discovery running.
+// the adapter is off or gone, or BlueZ explicitly reported no discovery started.
 func discoveryStopped(err error) bool {
 	if errors.Is(err, ErrUnavailable) {
 		return true
@@ -740,8 +753,7 @@ func discoveryStopped(err error) bool {
 	case notReadyError, doesNotExistError, unknownObjectError, serviceUnknownError:
 		return true
 	case failedError:
-		// BlueZ answers Failed with "No discovery started" for an idle adapter.
-		return true
+		return strings.Contains(strings.ToLower(dbusErr.Error()), "no discovery")
 	}
 	return false
 }

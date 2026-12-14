@@ -902,3 +902,86 @@ func TestStopDiscoveryClearsWhenBlueZHasNoSession(t *testing.T) {
 		})
 	}
 }
+
+func TestUnrelatedAdapterPropertyDoesNotAbortInFlightStart(t *testing.T) {
+	c, runner := discoveryClient(t)
+	runner.started = make(chan struct{})
+	runner.release = make(chan struct{})
+
+	started := make(chan error, 1)
+	go func() { started <- c.StartDiscovery() }()
+	<-runner.started
+
+	c.handlePropertiesChanged(adapterPath, []interface{}{
+		adapterInterface,
+		map[string]dbus.Variant{"Alias": dbus.MakeVariant("laptop")},
+		[]string{},
+	})
+	close(runner.release)
+
+	if err := <-started; err != nil {
+		t.Fatalf("start discovery: %v", err)
+	}
+	if got := runner.stopCalls(); len(got) != 0 {
+		t.Fatalf("unrelated property caused spurious stop: %v", got)
+	}
+	if !c.Snapshot().ScanOwned {
+		t.Fatal("unrelated property prevented ownership")
+	}
+}
+
+func TestFailedStaleCleanupRetainsOwnershipForWaitingStop(t *testing.T) {
+	c, runner := discoveryClient(t)
+	runner.started = make(chan struct{})
+	runner.release = make(chan struct{})
+	runner.setStopErr(dbus.Error{Name: inProgressError, Body: []interface{}{"Operation already in progress"}})
+
+	started := make(chan error, 1)
+	go func() { started <- c.StartDiscovery() }()
+	<-runner.started
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- c.StopDiscovery() }()
+	// Let StopDiscovery clear scanDesired before releasing StartDiscovery.
+	for {
+		c.mu.Lock()
+		desired := c.scanDesired
+		c.mu.Unlock()
+		if !desired {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(runner.release)
+
+	if err := <-started; err == nil {
+		t.Fatal("stale start cleanup succeeded despite InProgress")
+	}
+	if err := <-stopped; err == nil {
+		t.Fatal("waiting stop succeeded despite InProgress")
+	}
+	if !c.Snapshot().ScanOwned {
+		t.Fatal("failed stale cleanup leaked session by clearing ownership")
+	}
+	runner.setStopErr(nil)
+	if err := c.StopDiscovery(); err != nil {
+		t.Fatalf("retry stop: %v", err)
+	}
+	if c.Snapshot().ScanOwned {
+		t.Fatal("ownership survived confirmed stop")
+	}
+}
+
+func TestGenericFailedStopKeepsOwnership(t *testing.T) {
+	c, runner := discoveryClient(t)
+	if err := c.StartDiscovery(); err != nil {
+		t.Fatalf("start discovery: %v", err)
+	}
+	runner.setStopErr(dbus.Error{Name: failedError, Body: []interface{}{"Controller busy"}})
+	if err := c.StopDiscovery(); err == nil {
+		t.Fatal("generic Failed error was treated as stopped")
+	}
+	if !c.Snapshot().ScanOwned {
+		t.Fatal("generic Failed error cleared ownership")
+	}
+}
