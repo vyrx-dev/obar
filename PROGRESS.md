@@ -1,6 +1,60 @@
 # Progress
 
-## Current status (2026-12-06)
+## Current handoff (2026-12-14)
+
+**Review branch** `revert/vertical-bar` starts at #110 (`064909b`). Commit
+`34261b6` undoes the four-edge changes from #107–#110. Compare with #106
+using `git diff 090e49d 34261b6 -- cmd internal`. Only the two Wi-Fi password
+callbacks in `cmd/obar/main.go` differ. Both keep their original menu and
+prompt token source even if the live menu changes. Preserve that fix from
+`7c97224`. There is no dependency, release or config migration step.
+
+### Work to preserve
+
+- #81–#101 culminated in 0.7.0 (`d30d60a`). See [TODO.md](TODO.md) for the
+  neutral theme, cards, notification center, website, licensing, system
+  modules, audio, updates, timer, workspace styles and release history.
+- #102, #103 and #105 covered discovery ownership and bounded Bluetooth
+  scanning, unboxed connection rows, filled workspace pills, foreground hover
+  feedback and compact battery and timer controls. See `cmd/obar/bluetooth.go`,
+  `internal/bluetooth`, `internal/menu` and `internal/modules/workspaces.go`.
+- #104 and #106 gated system probes and bar snapshots. In
+  `cmd/obar/lifecycle.go` and `main.go`, the layout and open cards jointly
+  determine demand for clock, updates, battery, Wi-Fi, Bluetooth and media.
+  Keep AI and GitHub request handling separate. Preserve deferred media IPC
+  cancellation and the shared audio path for the OSD.
+
+### Placement contract
+
+- `internal/settings/settings.go` accepts top and bottom. Missing or unknown
+  bar positions fall back to bottom. An explicit `-position` wins at startup.
+  `internal/bar/drag.go` handles the two edges. Left, center and right still
+  identify layout columns. The original show, hide and toggle IPC remains.
+- `internal/theme/placement.go` resolves each overlay. Absent or auto means
+  bottom for a top bar and top for a bottom bar. Each of
+  `settings.notifyPosition` and `settings.osdPosition` can independently pin
+  top or bottom. `cmd/obar/main.go` reapplies both choices after a drag.
+  `internal/notify/group.go` and `internal/osd/osd.go` clear the bar height
+  and margin when pinned to its edge. Keep hidden surfaces lazy.
+
+### Verification and follow-up
+
+Formatting, vet, build, the full uncached race suite and diff checks passed.
+On Niri 26.04, temporary settings, private D-Bus notifications and simulated
+audio changes exercised both automatic combinations and both bar edges with
+OSD pinned top and notifications pinned bottom. Both side flags were rejected.
+The placement, settings, OSD and notification tests cover the full pin matrix,
+same-edge margins and fallback. The [performance ledger](#performance-ledger)
+records the cold-cache run. No other compositor or manual drag was tested in
+this pass.
+
+Review the rollback before merging. The placement pages already describe
+the restored defaults. Separately check post-release timer, discovery and
+backend behavior against the public docs before the next release. Keep the
+multi-compositor workspace backend, screenshot tool and showcase video in
+the backlog. The older phase plans and measurements below are historical.
+
+## Archived status (2026-12-06)
 
 All planned implementation phases are complete and merged. `main` is `b2473d5`
 and the bar is version `0.6.0`; no implementation PR is open. Only optional
@@ -782,6 +836,7 @@ Tray drawer note (2026-11-28, not separately sampled): it adds one 18 px Nerd fa
 
 | Phase | RSS idle (MB) | CPU idle (%) | Notes |
 |---|---|---|---|
+| 2026-12-14 rollback `34261b6` | 29.36 | 0.33 | PSS 30,604 / 30,680 / 24,520 KiB at ~5 / 30 / 59 s (23.95 MiB settled). RSS 35,580 → 30,068 KiB, 20 ticks, 4,620 switches, 18 threads, first frame 373,259 µs. Default layout, isolated empty config/cache, Go 1.27.3 normal build, 16,506,792 bytes. NixOS 6.18.66, Ryzen 5 5600H, 15 GiB, Niri 26.04, two 1080p outputs at 1×, 100/144 Hz. Earlier #106 sample 24.78 MiB settled PSS, 29.33 MiB RSS, 0.28% CPU under separately measured conditions. |
 | 10.12 (OSD) | 24.58 | 0.28 | One 60 s sample on the branch build, one bottom bar, every source, OSD hidden: RSS 24,392 kB start → 25,172 kB at 60 s (24.58 MB), 17 CPU ticks/60 s, 1,906 process-wide context switches, 18 threads, 12,903,560 B (12.904 MB) binary, 186.336 ms first frame. `main` on the same machine reads 17 threads, 25,060 kB at 8 s and 12,857,680 B, so the OSD costs +1 thread for the backlight `poll(2)` (the 0.3.0 row's 16 predates the wallpaper warm goroutine), a flat RSS and +45,880 B of binary; no idle timer, no startup OSD, and no `obar-osd` surface in `niri msg layers` while hidden. Live check: muted 54 % puts the capsule at x=810..1110, y=974..1036 (bar top 1052, 16 px gap), track 850..1069 with a 119 px fill, no text, auto-hide between 1.34 s and 1.46 s; a top bar with `-margin 30` put it at y=74..136. Zone 0 let niri's own bar zone push the capsule a second time (measured gap 44 px instead of 16), fixed by exclusive zone -1. |
 | 11 (AI usage, final) | 22.13 | 0.32 | One 60 s sample on the final build, one bar, every source, no card open: RSS 22,112 → 22,664 kB at 60 s (22.13 MB), 19 CPU ticks/60 s, 1,884 process-wide context switches, 16 threads, 11,764,016 B (11.764 MB) binary, 146.7 ms warm first frame. An earlier sample with higher RSS and CPU was discarded as session noise. The final 460 px raised-box layout and its footer-only change add no timer or CLI read. The module spawns `ai-usagebar` only at startup, on card open past the 60 s floor, on the 150th 2 s tick, on logind resume and on the footer button, one read in flight; a closed card owns no timer. |
 | 10.9 (clock calendar) | 23.25 | 0.38 | One 60 s sample on the final local build, one top bar, every source, every menu closed: RSS 23,856 kB start → 23,812 kB at 60 s (23.25 MB), 23 CPU ticks/60 s, 2,650 process-wide context switches, 16 threads, 11,717,960 B (11.718 MB) binary, 142.438 ms first frame. A second sample measured 33.4 MB / 1.18 % while the owner was using the session and was discarded as noise. The calendar adds no timer: the clock gains one hit box and the shared menu one card, and a closed card owns nothing. |

@@ -1,14 +1,19 @@
-# Obar pipeline
+# OBAR pipeline
 
-One phase per session. Start each session with:
+## Current workflow (2026-12-14)
 
-> Read AGENTS.md, PROGRESS.md and TODO.md. Then execute Phase N from PIPELINE.md. Stop at the gate.
+Start with [AGENTS.md](AGENTS.md), the [current handoff](PROGRESS.md) and
+[TODO.md](TODO.md). Version 0.7.0 shipped in #101. The post-release interaction
+and resource changes landed in #102–#106. The rollback in `34261b6` returns to
+top and bottom placement. The old phase numbers below belong to the original
+build and do not assign new work.
 
-Start a fresh session (`/new`) per phase. The project files carry the memory, not the chat.
+Keep planning and final review with the lead. Give each implementation task
+specific files, behavior to preserve, acceptance criteria and focused tests.
+Review the resulting diff, run the repository gates and record measurements
+before opening a PR. Keep the owner in control of merges and releases.
 
-The `@researcher`, `@architect`, `@implementer` and `@reviewer` names in older phase prompts are roles, not project-local agents. Use the harness's `explore` and `general` subagents; if none is available, do the work or the review directly and say so.
-
-## Current status (2026-12-06)
+## Archived workflow and status (2026-12-06)
 
 All planned implementation phases are complete and merged. `main` is `b2473d5`
 and the bar is version `0.6.0`; no implementation PR is open. There is no
