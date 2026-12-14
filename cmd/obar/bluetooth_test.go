@@ -9,7 +9,6 @@ import (
 
 	"github.com/vyrx-dev/obar/internal/bluetooth"
 	"github.com/vyrx-dev/obar/internal/menu"
-	"github.com/vyrx-dev/obar/internal/theme"
 )
 
 const (
@@ -82,7 +81,7 @@ func rowIndexByLabel(items []menu.Item, label string) int {
 func connectedRowByLabel(t *testing.T, items []menu.Item, label string) menu.Item {
 	t.Helper()
 	for _, item := range items {
-		if item.Label == label && item.Height == 46 && item.LabelDot.A > 0 {
+		if item.Label == label && item.Height == 46 && item.ActiveMark {
 			return item
 		}
 	}
@@ -142,10 +141,10 @@ func TestBluetoothCardConnectedRowsAndSections(t *testing.T) {
 		if row.ID != "" || row.Height != 46 || !row.Pinned || !row.KeepOpen || !row.NoHover {
 			t.Fatalf("connected row %d = %+v", index, row)
 		}
-		if row.LabelDot != theme.ActiveGreen || !row.DetailQuiet || !row.LargeIcon {
+		if !row.ActiveMark || !row.DetailQuiet || !row.LargeIcon {
 			t.Fatalf("connected row %d status/detail/icon = %+v", index, row)
 		}
-		if row.Box || row.BoxStart || row.BoxEnd || row.BoxAccent || row.TitleFace || row.QuietLabel || row.Spacer {
+		if row.Box || row.BoxStart || row.BoxEnd || row.TitleFace || row.QuietLabel || row.Spacer {
 			t.Fatalf("connected row %d is still boxed or split: %+v", index, row)
 		}
 	}

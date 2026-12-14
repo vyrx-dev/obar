@@ -124,6 +124,9 @@ const (
 	MenuBorderWidth int32 = 1
 	// Two icon buttons in the current block sit 6 px apart.
 	MenuActionGap int32 = 6
+	// MenuActiveMarkGap separates a row's neutral active check mark from its
+	// ellipsized label.
+	MenuActiveMarkGap int32 = 6
 	// A card taller than this scrolls instead of filling the screen.
 	MenuMaxCardHeight int32 = 560
 	// The Wi-Fi card follows Tide's expanded detail proportions: a wide side
@@ -630,10 +633,6 @@ var (
 	// frosted-glass wash as the volume card's boxes; the default menu box stays
 	// transparent.
 	MenuBoxFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0b}
-	// MenuBoxActiveFill is the active box's neutral raised wash: a touch
-	// stronger than the resting box so an active group reads without a coloured
-	// rail, and still part of the monochrome obsidian palette.
-	MenuBoxActiveFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1c}
 	// Segmented controls keep their selected cell readable over both the opaque
 	// card and a bright blurred wallpaper. They deliberately do not reuse the
 	// opaque row tokens: a neutral frosted-white lift plus a crisp 2 px bottom

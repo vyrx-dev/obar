@@ -256,10 +256,7 @@ func mediaPlayerRows(players []mpris.Player) []menu.Item {
 			KeepOpen: true,
 		}
 		if player.Selected {
-			row.Box = true
-			row.BoxStart = true
-			row.BoxEnd = true
-			row.BoxAccent = true
+			row.ActiveMark = true
 		}
 		items = append(items, row)
 	}

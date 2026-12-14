@@ -208,7 +208,7 @@ func wifiConnectionMeta(current network.WiFiNetwork) string {
 }
 
 // wifiConnectedRow is one unboxed 46 px active-network row: the signal glyph,
-// the ellipsized SSID with its live status dot, a quiet band/IP/signal line,
+// the ellipsized SSID with its neutral active check mark, a quiet band/IP/signal line,
 // and the disconnect and forget buttons. The row body is informational (no ID,
 // no hover band), so a click on the name never disconnects the network; the
 // icon buttons still report their own actions.
@@ -217,7 +217,7 @@ func wifiConnectedRow(current network.WiFiNetwork) menu.Item {
 		Icon:        wifiSignalIcon(current.Strength),
 		LargeIcon:   true,
 		Label:       current.SSID,
-		LabelDot:    theme.ActiveGreen,
+		ActiveMark:  true,
 		Detail:      wifiConnectionMeta(current),
 		DetailQuiet: true,
 		Height:      46,

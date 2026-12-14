@@ -470,8 +470,8 @@ func volumePickerRows(devices []audio.Device, faces *render.FaceSet, empty, sect
 	if len(devices) == 0 {
 		items = append(items, menu.Item{ID: "picker:empty", Label: empty, Height: 34, Disabled: true})
 	} else {
-		// The current default comes first and keeps the active accent block,
-		// the same frosted fill and left rail as Wi-Fi and Bluetooth.
+		// The current default comes first and carries the shared neutral active
+		// check mark, like the connected Wi-Fi and Bluetooth rows.
 		for _, device := range devices {
 			if device.Default {
 				items = append(items, volumePickerRow(device, faces))
@@ -507,10 +507,7 @@ func volumePickerRow(device audio.Device, faces *render.FaceSet) menu.Item {
 		LargeIcon:      true,
 	}
 	if device.Default {
-		row.Box = true
-		row.BoxStart = true
-		row.BoxEnd = true
-		row.BoxAccent = true
+		row.ActiveMark = true
 	}
 	return row
 }

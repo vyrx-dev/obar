@@ -309,14 +309,14 @@ func TestVolumeOutputPicker(t *testing.T) {
 	}
 	current := items[2]
 	if current.ID != deviceSinkPrefix+"pci-sink" || current.Current || current.Suffix != "" ||
-		!current.Box || !current.BoxStart || !current.BoxEnd || !current.BoxAccent ||
+		!current.ActiveMark || current.Box || current.BoxStart || current.BoxEnd ||
 		current.EndMark != "" || current.Detail != "" || current.Secondary != "· Speakers" ||
 		current.Height != theme.VolumePickerRowHeight || !current.LargeIcon {
 		t.Fatalf("current picker row = %+v", current)
 	}
 	other := items[3]
 	if other.ID != deviceSinkPrefix+"usb-sink" || other.Current || other.EndMark != "" ||
-		other.Box || other.BoxStart || other.BoxEnd || other.BoxAccent ||
+		other.ActiveMark || other.Box || other.BoxStart || other.BoxEnd ||
 		other.Detail != "" || other.Secondary != "· USB" ||
 		other.Icon != '\U000F04C3' || !other.MiddleEllipsis {
 		t.Fatalf("other picker row = %+v", other)
@@ -333,12 +333,13 @@ func TestVolumeInputPickerAndEmpty(t *testing.T) {
 		t.Fatalf("input header row = %+v", items[0])
 	}
 	if items[2].ID != deviceSourcePrefix+"usb-mic" || items[2].Current ||
-		items[2].Label != "Audiocular Spark Mono" ||
-		!items[2].Box || !items[2].BoxStart || !items[2].BoxEnd || !items[2].BoxAccent ||
+		items[2].Label != "Audiocular Spark Mono" || !items[2].ActiveMark ||
+		items[2].Box || items[2].BoxStart || items[2].BoxEnd ||
 		items[2].EndMark != "" || items[2].Suffix != "" || items[2].Secondary != "· USB" {
 		t.Fatalf("current input picker row = %+v", items[2])
 	}
-	if items[3].ID != deviceSourcePrefix+"pci-mic" || items[3].Box || items[3].BoxAccent ||
+	if items[3].ID != deviceSourcePrefix+"pci-mic" || items[3].ActiveMark ||
+		items[3].Box || items[3].BoxStart || items[3].BoxEnd ||
 		items[3].EndMark != "" {
 		t.Fatalf("other input picker row = %+v", items[3])
 	}

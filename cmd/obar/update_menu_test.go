@@ -93,7 +93,7 @@ func TestUpdateMenuNixIdentityAndDate(t *testing.T) {
 	if identity.Icon != '\uf2dc' {
 		t.Fatalf("identity icon = %U, want the snowflake beside the label", identity.Icon)
 	}
-	if identity.Box || identity.BoxAccent || identity.BoxStart || identity.BoxEnd {
+	if identity.Box || identity.BoxStart || identity.BoxEnd {
 		t.Fatalf("identity row kept a box or rail: %+v", identity)
 	}
 
