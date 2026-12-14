@@ -20,11 +20,9 @@ func TestOriginCentresOnARotatedOutput(t *testing.T) {
 	if x != 420 {
 		t.Fatalf("rotated OSD x = %d, want 420", x)
 	}
-	// Auto defaults to the bottom edge on every bar edge, and a bottom bar is
-	// the same edge, so the capsule clears the bar's offset.
-	sameEdgeInset := theme.BarHeight + theme.OSDBarGap
-	if want := int32(1920 - sameEdgeInset - theme.OSDHeight); y != want {
-		t.Fatalf("rotated OSD y = %d, want %d", y, want)
+	// Auto sits opposite the bottom bar, so the capsule is at the top edge.
+	if y != theme.OSDEdgeInset {
+		t.Fatalf("rotated OSD y = %d, want %d", y, theme.OSDEdgeInset)
 	}
 
 	topBar := theme.OverlayPlacement{

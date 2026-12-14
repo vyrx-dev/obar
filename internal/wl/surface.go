@@ -134,12 +134,11 @@ type LayerSurface struct {
 	marginBottom int32
 	marginLeft   int32
 
-	configured    bool
-	waitingResize bool
-	presented     bool
-	hidden        bool
-	dirty         bool
-	frameCB       *client.Callback
+	configured bool
+	presented  bool
+	hidden     bool
+	dirty      bool
+	frameCB    *client.Callback
 	// painted is true once a buffer has been committed since the last unmap;
 	// unmapping a painted surface makes the compositor reset the role, so the
 	// next map needs a fresh configure. needsConfigure tracks that.
@@ -237,9 +236,9 @@ func NewLayerSurface(c *Client, opts SurfaceOptions) (*LayerSurface, error) {
 				h = b.outputHeightLocked()
 			}
 		}
-		if !b.acceptConfigureLocked(w, h) {
-			return
-		}
+		b.logicalW, b.logicalH = w, h
+		b.configured = true
+		b.needsConfigure = false
 		if !b.hidden {
 			b.setInputLocked(true)
 			b.resizeLocked()
@@ -248,25 +247,10 @@ func NewLayerSurface(c *Client, opts SurfaceOptions) (*LayerSurface, error) {
 	layer.SetClosedHandler(func(layershell.LayerSurfaceClosedEvent) {
 		c.WlLock()
 		b.configured = false
-		b.waitingResize = false
 		c.WlUnlock()
 	})
 
 	return b, nil
-}
-
-// acceptConfigureLocked records a compositor configure size unless the surface
-// is waiting on a resize configure and this event still carries a stale size
-// from before the SetGeometry request.
-func (b *LayerSurface) acceptConfigureLocked(w, h int32) bool {
-	if b.waitingResize && ((b.requestedWidth > 0 && w != b.requestedWidth) || (b.requestedHeight > 0 && h != b.requestedHeight)) {
-		return false
-	}
-	b.waitingResize = false
-	b.logicalW, b.logicalH = w, h
-	b.configured = true
-	b.needsConfigure = false
-	return true
 }
 
 func (b *LayerSurface) outputWidthLocked() int32 {
@@ -391,20 +375,20 @@ func (b *LayerSurface) Invalidate() {
 	b.paintLocked()
 }
 
-func (b *LayerSurface) paintLocked() bool {
+func (b *LayerSurface) paintLocked() {
 	if b.paused || b.hidden || !b.configured || b.Draw == nil || b.frameCB != nil {
-		return false
+		return
 	}
-	return b.paint()
+	b.paint()
 }
 
-func (b *LayerSurface) paint() bool {
+func (b *LayerSurface) paint() {
 	if b.paused || b.hidden || !b.configured || b.Draw == nil {
-		return false
+		return
 	}
 	buf := b.pickBuffer()
 	if buf == nil {
-		return false
+		return
 	}
 	b.Draw(buf.Data, buf.Width, buf.Height, buf.Stride, b.Scale)
 
@@ -412,11 +396,11 @@ func (b *LayerSurface) paint() bool {
 
 	if err := b.wlSurface.Attach(buf.Buffer, 0, 0); err != nil {
 		fmt.Fprintf(os.Stderr, "obar: attach: %v\n", err)
-		return false
+		return
 	}
 	if err := b.wlSurface.DamageBuffer(0, 0, buf.Width, buf.Height); err != nil {
 		fmt.Fprintf(os.Stderr, "obar: damage_buffer: %v\n", err)
-		return false
+		return
 	}
 
 	cb, err := b.wlSurface.Frame()
@@ -425,9 +409,7 @@ func (b *LayerSurface) paint() bool {
 		cb.SetDoneHandler(func(client.CallbackDoneEvent) {
 			b.client.WlLock()
 			_ = cb.Destroy()
-			if b.frameCB == cb {
-				b.frameCB = nil
-			}
+			b.frameCB = nil
 			if b.dirty {
 				b.paint()
 			}
@@ -440,7 +422,7 @@ func (b *LayerSurface) paint() bool {
 
 	if err := b.wlSurface.Commit(); err != nil {
 		fmt.Fprintf(os.Stderr, "obar: commit: %v\n", err)
-		return false
+		return
 	}
 	buf.MarkBusy()
 	b.dirty = false
@@ -451,7 +433,6 @@ func (b *LayerSurface) paint() bool {
 			b.OnFirstFrame()
 		}
 	}
-	return true
 }
 
 func (b *LayerSurface) pickBuffer() *ShmBuffer {
@@ -654,97 +635,6 @@ func (b *LayerSurface) Reanchor(anchor uint32) {
 	b.paintLocked()
 }
 
-// SetGeometry applies a new anchor, requested size, margin and exclusive zone in
-// a single commit. The bar uses it when it moves between a horizontal and a
-// vertical edge, where the anchor and the surface size change together.
-//
-// A changed size cannot paint the old buffer: the compositor answers the size
-// request with a configure, and resizeLocked allocates buffers matching the new
-// surface. A same-size move (top to bottom, left to right) keeps painting
-// immediately, so an edge drag never leaves the bar blank between edges. A
-// hidden surface keeps its committed exclusive zone at -1 and reserves nothing;
-// Show re-sends the stored zone when it maps the surface again.
-func (b *LayerSurface) SetGeometry(anchor uint32, width, height int32, marginTop, marginRight, marginBottom, marginLeft, exclusiveZone int32) {
-	b.SetGeometryWith(anchor, width, height, marginTop, marginRight, marginBottom, marginLeft, exclusiveZone, nil)
-}
-
-// SetGeometryWith applies SetGeometry and invokes onApply under WlLock before
-// committing or repainting, keeping orientation-dependent caller state (such as
-// Bar.placement and hit boxes) synchronized with the render callback.
-func (b *LayerSurface) SetGeometryWith(anchor uint32, width, height int32, marginTop, marginRight, marginBottom, marginLeft, exclusiveZone int32, onApply func()) {
-	b.client.WlLock()
-	defer b.client.WlUnlock()
-	if onApply != nil {
-		onApply()
-	}
-	if b.layerSurf == nil || b.wlSurface == nil {
-		return
-	}
-	b.anchor = anchor
-	b.requestedWidth, b.requestedHeight = width, height
-	b.marginTop, b.marginRight, b.marginBottom, b.marginLeft = marginTop, marginRight, marginBottom, marginLeft
-	b.exclusiveZone = exclusiveZone
-
-	_ = b.layerSurf.SetAnchor(anchor)
-	_ = b.layerSurf.SetSize(uint32(width), uint32(height))
-	_ = b.layerSurf.SetMargin(marginTop, marginRight, marginBottom, marginLeft)
-	b.setExclusiveZoneLocked(committedExclusiveZoneFor(exclusiveZone, !b.hidden))
-
-	if b.applyGeometryStateLocked(width, height) {
-		// paint commits the buffer together with the pending layer state, so
-		// the move still costs one commit when painting runs now. If painting
-		// is deferred (for example by an outstanding frame callback), commit
-		// the geometry change immediately so the new anchor cannot stall.
-		if b.paintLocked() {
-			return
-		}
-	}
-	_ = b.wlSurface.Commit()
-}
-
-// applyGeometryStateLocked updates configure/dirty/resize-wait state for a new
-// requested size and reports whether the caller should try an immediate paint
-// (true) or just commit the layer-shell geometry and wait for configure (false).
-func (b *LayerSurface) applyGeometryStateLocked(width, height int32) bool {
-	// A zero request stretches to the output, so only a fixed request can be
-	// compared with the configured size. The configured size is what the old
-	// buffers still match.
-	sizeKnown := b.logicalW > 0 && b.logicalH > 0 &&
-		(width == 0 || width == b.logicalW) &&
-		(height == 0 || height == b.logicalH)
-
-	b.paused = false
-	if b.hidden {
-		// A hidden surface cannot learn the new size now. Forget the stale
-		// configure so Show re-sends the state and waits for a fresh one
-		// instead of painting an old-orientation buffer when it maps again.
-		if !sizeKnown {
-			b.configured = false
-			b.needsConfigure = true
-			b.waitingResize = false
-		}
-		return false
-	}
-	if !sizeKnown {
-		// Suppress every repaint path (Invalidate, bufferReleased, frameCB)
-		// until the compositor sends a configure matching the new orientation
-		// and resizeLocked reallocates matching buffers.
-		b.configured = false
-		b.waitingResize = true
-		b.dirty = true
-		if b.frameCB != nil {
-			_ = b.frameCB.Destroy()
-			b.frameCB = nil
-		}
-		return false
-	}
-	if !b.configured || b.Draw == nil {
-		return false
-	}
-	b.dirty = true
-	return true
-}
-
 // SetKeyboardInteractivity changes the layer-surface keyboard mode and commits
 // that state. The bar uses exclusive focus only while a drag is active, so
 // Escape can cancel, then returns to none.
@@ -853,7 +743,6 @@ func (b *LayerSurface) Hide() {
 	}
 	b.hidden = true
 	b.dirty = false
-	b.waitingResize = false
 	// Only a surface that actually had a buffer can trigger the compositor's
 	// role reset on unmap. A surface hidden before its first paint keeps its
 	// configure and can repaint directly next time.

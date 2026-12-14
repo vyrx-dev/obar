@@ -81,7 +81,6 @@ type WorkspaceTransition struct {
 	cells    []workspaceCellState
 	values   []WorkspaceCellAnim
 	style    WorkspaceStyle
-	vertical bool
 	duration time.Duration
 	ready    bool
 }
@@ -99,26 +98,18 @@ func (t *WorkspaceTransition) Reset() {
 // current interpolated shapes, so an interrupted morph never jumps and
 // unrelated cells keep their original deadlines.
 func (t *WorkspaceTransition) Advance(workspaces []niri.Workspace, style WorkspaceStyle, now time.Time) ([]WorkspaceCellAnim, bool) {
-	return t.AdvanceOriented(workspaces, style, false, now)
-}
-
-// AdvanceOriented is Advance for either bar axis. A vertical bar draws the same
-// pill states rotated into upright capsules, so the transition retargets the
-// vertical dimensions and snaps once when the orientation changes instead of
-// stretching a horizontal shape down the column.
-func (t *WorkspaceTransition) AdvanceOriented(workspaces []niri.Workspace, style WorkspaceStyle, vertical bool, now time.Time) ([]WorkspaceCellAnim, bool) {
 	// The numbered style never animates; snapping also covers the toggle back
 	// to pills later.
-	if style != WorkspacePills || !t.ready || t.style != style || t.vertical != vertical ||
+	if style != WorkspacePills || !t.ready || t.style != style ||
 		len(t.cells) != len(workspaces) || !t.sameIDs(workspaces) {
-		t.snapOriented(workspaces, style, vertical)
+		t.snap(workspaces, style)
 		return t.publish(), true
 	}
 
 	anyRunning := false
 	for index, workspace := range workspaces {
 		cell := &t.cells[index]
-		target := workspacePillTargetOriented(workspace, vertical)
+		target := workspacePillTarget(workspace)
 		if cell.target != target {
 			cell.start = t.sample(index, now)
 			cell.target = target
@@ -143,16 +134,12 @@ func (t *WorkspaceTransition) AdvanceOriented(workspaces []niri.Workspace, style
 
 // snap replaces every cell with its settled shape and clears any running morph.
 func (t *WorkspaceTransition) snap(workspaces []niri.Workspace, style WorkspaceStyle) {
-	t.snapOriented(workspaces, style, false)
-}
-
-func (t *WorkspaceTransition) snapOriented(workspaces []niri.Workspace, style WorkspaceStyle, vertical bool) {
 	if t.duration <= 0 {
 		t.duration = theme.WorkspaceTransitionDuration
 	}
 	t.cells = t.cells[:0]
 	for _, workspace := range workspaces {
-		target := workspacePillTargetOriented(workspace, vertical)
+		target := workspacePillTarget(workspace)
 		t.cells = append(t.cells, workspaceCellState{
 			id:      workspace.ID,
 			start:   target,
@@ -161,7 +148,6 @@ func (t *WorkspaceTransition) snapOriented(workspaces []niri.Workspace, style Wo
 		})
 	}
 	t.style = style
-	t.vertical = vertical
 	t.ready = true
 }
 
@@ -202,47 +188,6 @@ func (t *WorkspaceTransition) publish() []WorkspaceCellAnim {
 // focused capsule, a quieter solid capsule for an active workspace on an
 // unfocused monitor, a danger dot for urgent and a muted dot at rest.
 func workspacePillTarget(workspace niri.Workspace) WorkspaceCellAnim {
-	return workspacePillTargetOriented(workspace, false)
-}
-
-// workspacePillTargetOriented is the settled shape for one workspace state on
-// either axis. The vertical bar keeps the same solid-state language but lays
-// each capsule down the column: a 6 x 14 focused capsule, a 6 x 10 active
-// capsule, a 5 x 5 inactive dot and a 6 x 6 urgent dot. Width and height are
-// logical pixels, so the shared transition morphs both axes smoothly.
-func workspacePillTargetOriented(workspace niri.Workspace, vertical bool) WorkspaceCellAnim {
-	if !vertical {
-		return workspacePillTargetHorizontal(workspace)
-	}
-	switch {
-	case workspace.IsFocused:
-		return WorkspaceCellAnim{
-			Width:  float64(theme.WorkspacePillHeight),
-			Height: float64(theme.WorkspacePillFocusedWidth),
-			Color:  theme.WorkspaceActiveForeground,
-		}
-	case workspace.IsUrgent:
-		return WorkspaceCellAnim{
-			Width:  float64(theme.WorkspaceUrgentDotSize),
-			Height: float64(theme.WorkspaceUrgentDotSize),
-			Color:  theme.WorkspaceUrgentForeground,
-		}
-	case workspace.IsActive:
-		return WorkspaceCellAnim{
-			Width:  float64(theme.WorkspacePillHeight),
-			Height: float64(theme.WorkspacePillUnfocusedWidth),
-			Color:  theme.WorkspaceUnfocusedForeground,
-		}
-	default:
-		return WorkspaceCellAnim{
-			Width:  float64(theme.WorkspaceDotSize),
-			Height: float64(theme.WorkspaceDotSize),
-			Color:  theme.WorkspaceInactiveForeground,
-		}
-	}
-}
-
-func workspacePillTargetHorizontal(workspace niri.Workspace) WorkspaceCellAnim {
 	switch {
 	case workspace.IsFocused:
 		return WorkspaceCellAnim{

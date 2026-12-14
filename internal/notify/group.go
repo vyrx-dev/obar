@@ -372,22 +372,15 @@ func (g *Group) logFailure(err error) {
 }
 
 // stripGeometry is the pure part of the layer surface setup: a right anchored
-// strip 16 px in from the strip's own resolved screen edge, with one bounded
-// toast area plus the 16 px settled inset. A strip that shares a horizontal
-// bar's edge also clears the bar's offset. A right vertical bar pushes the
-// whole strip left by the bar's offset on every notification position, so the
-// strip never sits under the column and its own internal 16 px inset is not
-// counted twice. A left vertical bar needs no horizontal shift because the
-// strip already lives on the opposite right edge.
+// strip flush with the output's right edge, 16 px in from the strip's own
+// resolved screen edge, with one bounded toast area plus the 16 px settled
+// inset. A strip that shares the bar's edge also clears the bar's offset.
 func stripGeometry(placement theme.OverlayPlacement) (anchor uint32, marginTop, marginBottom, marginRight int32) {
 	anchor = wl.AnchorRight
 	edge := placement.Edge()
 	inset := theme.NotifyEdgeInset
 	if placement.SameEdgeAsBar() {
 		inset += placement.Bar.Offset()
-	}
-	if placement.Bar.Position == theme.BarRight {
-		marginRight = placement.Bar.Offset()
 	}
 	if edge == theme.BarBottom {
 		anchor |= wl.AnchorBottom

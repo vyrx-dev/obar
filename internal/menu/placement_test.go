@@ -12,37 +12,33 @@ import (
 
 func TestBarOffsetsFollowBarEdge(t *testing.T) {
 	tests := []struct {
-		name                  string
-		placement             theme.BarPlacement
-		top, right, bot, left int32
+		name      string
+		placement theme.BarPlacement
+		top       int32
+		bottom    int32
 	}{
-		{"bottom bar", theme.BarPlacement{Position: theme.BarBottom, Height: 28}, 0, 0, 28, 0},
-		{"top bar", theme.BarPlacement{Position: theme.BarTop, Height: 28}, 28, 0, 0, 0},
-		{"bottom bar with margin", theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 4}, 0, 0, 32, 0},
-		{"top bar with margin", theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 4}, 32, 0, 0, 0},
-		{"bottom bar with margin 30", theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 30}, 0, 0, 58, 0},
-		{"top bar with margin 30", theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 30}, 58, 0, 0, 0},
-		{"left bar", theme.BarPlacement{Position: theme.BarLeft}, 0, 0, 0, theme.BarVerticalWidth},
-		{"right bar", theme.BarPlacement{Position: theme.BarRight}, 0, theme.BarVerticalWidth, 0, 0},
-		{"left bar with margin 30", theme.BarPlacement{Position: theme.BarLeft, Margin: 30}, 0, 0, 0, theme.BarVerticalWidth + 30},
-		{"right bar with margin 30", theme.BarPlacement{Position: theme.BarRight, Margin: 30}, 0, theme.BarVerticalWidth + 30, 0, 0},
+		{"bottom bar", theme.BarPlacement{Position: theme.BarBottom, Height: 28}, 0, 28},
+		{"top bar", theme.BarPlacement{Position: theme.BarTop, Height: 28}, 28, 0},
+		{"bottom bar with margin", theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 4}, 0, 32},
+		{"top bar with margin", theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 4}, 32, 0},
+		{"bottom bar with margin 30", theme.BarPlacement{Position: theme.BarBottom, Height: 28, Margin: 30}, 0, 58},
+		{"top bar with margin 30", theme.BarPlacement{Position: theme.BarTop, Height: 28, Margin: 30}, 58, 0},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			m := &Menu{placement: test.placement}
-			top, right, bottom, left := m.barOffsets()
-			if top != test.top || right != test.right || bottom != test.bot || left != test.left {
-				t.Fatalf("barOffsets() = (%d, %d, %d, %d), want (%d, %d, %d, %d)",
-					top, right, bottom, left, test.top, test.right, test.bot, test.left)
+			top, bottom := m.barOffsets()
+			if top != test.top || bottom != test.bottom {
+				t.Fatalf("barOffsets() = (%d, %d), want (%d, %d)", top, bottom, test.top, test.bottom)
 			}
 		})
 	}
 }
 
-// TestPopupMarginsFollowTheBarMargin pins that the card's bar-side edge lands on
+// TestPopupOffsetsFollowTheBarMargin pins that the card's bar-side edge lands on
 // the bar's inner edge: the supplied margin plus obar's own height, on both
 // edges. A margin of 0 keeps the old 28 px offset, so nothing moves without it.
-func TestPopupMarginsFollowTheBarMargin(t *testing.T) {
+func TestPopupOffsetsFollowTheBarMargin(t *testing.T) {
 	tests := []struct {
 		name      string
 		placement theme.BarPlacement
@@ -57,14 +53,13 @@ func TestPopupMarginsFollowTheBarMargin(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			m := &Menu{placement: test.placement}
-			geo := m.cardGeometryLockedFor(400, 200, 400, 200)
-			if geo.MarginTop != test.top || geo.MarginBottom != test.bottom {
-				t.Fatalf("popup margins = (%d, %d), want (%d, %d)",
-					geo.MarginTop, geo.MarginBottom, test.top, test.bottom)
+			top, bottom := m.popupOffsets()
+			if top != test.top || bottom != test.bottom {
+				t.Fatalf("popupOffsets() = (%d, %d), want (%d, %d)", top, bottom, test.top, test.bottom)
 			}
-			if catcherTop, catcherRight, catcherBottom, catcherLeft := m.barOffsets(); catcherTop != test.top || catcherBottom != test.bottom || catcherRight != 0 || catcherLeft != 0 {
-				t.Fatalf("catcher strips = (%d, %d, %d, %d), card margins = (%d, %d), want the same dead band",
-					catcherTop, catcherRight, catcherBottom, catcherLeft, test.top, test.bottom)
+			if catcherTop, catcherBottom := m.barOffsets(); catcherTop != top || catcherBottom != bottom {
+				t.Fatalf("catcher strips = (%d, %d), card margins = (%d, %d), want the same dead band",
+					catcherTop, catcherBottom, top, bottom)
 			}
 		})
 	}
@@ -216,11 +211,8 @@ func TestSlideTravelIsTheSameOnBothEdges(t *testing.T) {
 			t.Fatalf("progress %v: card size changed between edges: %+v / %+v", progress, top, bottom)
 		}
 	}
-	if dxTop, dyTop := slideDelta(1, theme.BarTop, 300, 300); dxTop != 0 || dyTop != 0 {
-		t.Fatalf("settled top offsets = (%d, %d), want zero", dxTop, dyTop)
-	}
-	if dxBottom, dyBottom := slideDelta(1, theme.BarBottom, 300, 300); dxBottom != 0 || dyBottom != 0 {
-		t.Fatalf("settled bottom offsets = (%d, %d), want zero", dxBottom, dyBottom)
+	if got := slideDelta(1, theme.BarTop, 300); got != slideDelta(1, theme.BarBottom, 300) {
+		t.Fatalf("settled offsets differ: %d", got)
 	}
 }
 

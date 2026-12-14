@@ -7,8 +7,6 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
-
-	"github.com/vyrx-dev/obar/internal/theme"
 )
 
 // cardAction names the opener a `--menu` entry uses. Keeping it an enum lets
@@ -224,9 +222,8 @@ func menuCommandFromArgs(menu *menuFlag, args []string) (name string, list bool,
 	return "", true, nil
 }
 
-// barFlag is the `--bar` flag. A bare --bar toggles, and the explicit actions
-// (visibility or a four-edge placement) are validated after parsing so a bad
-// word gets the same one line.
+// barFlag is the `--bar` flag. A bare --bar toggles, and the three explicit
+// actions are validated after parsing so a bad word gets the same one line.
 type barFlag struct {
 	set      bool
 	explicit bool
@@ -266,12 +263,12 @@ func (b *barFlag) Set(value string) error {
 
 func registerBarFlags(fs *flag.FlagSet) *barFlag {
 	bar := &barFlag{}
-	fs.Var(bar, "bar", "show, hide or toggle the bar, or move it to top, bottom, left or right; bare --bar toggles")
+	fs.Var(bar, "bar", "show, hide or toggle the bar on every output; bare --bar toggles")
 	return bar
 }
 
 // barCommandFromArgs resolves the flag value plus the bare action word. The
-// result is one of toggle, show, hide, top, bottom, left or right.
+// result is one of toggle, show or hide.
 func barCommandFromArgs(bar *barFlag, args []string) (string, error) {
 	action := "toggle"
 	explicit := false
@@ -293,11 +290,9 @@ func barCommandFromArgs(bar *barFlag, args []string) (string, error) {
 	switch action {
 	case "toggle", "show", "hide":
 		return action, nil
+	default:
+		return "", fmt.Errorf("unknown bar command %q (want show, hide or toggle)", action)
 	}
-	if edge, ok := theme.ParseBarPosition(action); ok {
-		return edge.String(), nil
-	}
-	return "", fmt.Errorf("unknown bar command %q (want show, hide, toggle, top, bottom, left or right)", action)
 }
 
 // barVisibility is the part of a bar `--bar` changes. Keeping it an interface
@@ -386,7 +381,7 @@ func writeUsage() {
 	flag.CommandLine.PrintDefaults()
 	fmt.Fprint(out, "\nCommands:\n")
 	fmt.Fprintln(out, "  obar --menu [name]                    open a card on the focused output; bare --menu or `list` prints the names")
-	fmt.Fprintln(out, "  obar --bar [toggle|show|hide|top|bottom|left|right]  show, hide, toggle or move the bar on every output; bare --bar toggles")
+	fmt.Fprintln(out, "  obar --bar [toggle|show|hide]         show, hide or toggle the bar on every output; bare --bar toggles")
 	fmt.Fprintln(out, "  obar --notify [dismiss-all|restore|history|dnd [toggle|on|off]]  control the notification daemon")
 	fmt.Fprintln(out, "  obar --wall [open|next|prev|random|set <index>]  open or change the wallpaper")
 	fmt.Fprint(out, "\nCards:\n")

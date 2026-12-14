@@ -71,14 +71,9 @@ func TestBarCommandFromArgs(t *testing.T) {
 		{args: []string{"--bar", "show"}, action: "show"},
 		{args: []string{"--bar=hide"}, action: "hide"},
 		{args: []string{"--bar=show"}, action: "show"},
-		{args: []string{"--bar", "top"}, action: "top"},
-		{args: []string{"--bar", "bottom"}, action: "bottom"},
-		{args: []string{"--bar", "left"}, action: "left"},
-		{args: []string{"--bar=right"}, action: "right"},
 		{args: []string{"--bar", "bogus"}, err: "unknown bar command"},
 		{args: []string{"--bar", "show", "x"}, err: "unexpected argument"},
 		{args: []string{"--bar=show", "hide"}, err: "conflicting bar commands"},
-		{args: []string{"--bar=left", "right"}, err: "conflicting bar commands"},
 	} {
 		fs := flag.NewFlagSet("obar", flag.ContinueOnError)
 		bar := registerBarFlags(fs)
@@ -223,9 +218,6 @@ func TestBarStateReply(t *testing.T) {
 	if got := barIPCCommand("toggle"); got != "bar toggle" {
 		t.Errorf("toggle line = %q", got)
 	}
-	if got := barIPCCommand("left"); got != "bar left" {
-		t.Errorf("edge line = %q", got)
-	}
 	if got := menuIPCCommand("volume"); got != "menu volume" {
 		t.Errorf("menu line = %q", got)
 	}
@@ -277,14 +269,8 @@ func TestParseMenuAndBarRequests(t *testing.T) {
 		{line: "bar", kind: ipcKindBar, verb: "toggle"},
 		{line: "bar show", kind: ipcKindBar, verb: "show"},
 		{line: "bar hide", kind: ipcKindBar, verb: "hide"},
-		{line: "bar top", kind: ipcKindBar, verb: "top"},
-		{line: "bar bottom", kind: ipcKindBar, verb: "bottom"},
-		{line: "bar left", kind: ipcKindBar, verb: "left"},
-		{line: "bar right", kind: ipcKindBar, verb: "right"},
-		{line: "bar LEFT", kind: ipcKindBar, verb: "left"},
 		{line: "bar bogus", err: "error unknown bar command"},
 		{line: "bar show extra", err: "error too many arguments"},
-		{line: "bar left extra", err: "error too many arguments"},
 	} {
 		request, problem := parseIPCRequest(tc.line)
 		if tc.err != "" {
@@ -414,29 +400,6 @@ func TestRunBarCommandSendsActionAndReportsState(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("the fake listener saw no line")
-	}
-}
-
-func TestRunBarCommandSendsEdgePlacement(t *testing.T) {
-	for _, edge := range []string{"top", "bottom", "left", "right"} {
-		path, lines, closeFn := fakeIPCListener(t, "ok "+edge)
-
-		var stdout, stderr bytes.Buffer
-		if code := runBarCommand(path, edge, &stdout, &stderr); code != 0 {
-			t.Fatalf("%s: exit = %d, stderr = %q", edge, code, stderr.String())
-		}
-		if got, want := stdout.String(), "ok "+edge+"\n"; got != want {
-			t.Errorf("%s: stdout = %q, want %q", edge, got, want)
-		}
-		select {
-		case line := <-lines:
-			if line != "bar "+edge+"\n" {
-				t.Errorf("%s: line = %q", edge, line)
-			}
-		case <-time.After(time.Second):
-			t.Fatalf("%s: the fake listener saw no line", edge)
-		}
-		closeFn()
 	}
 }
 

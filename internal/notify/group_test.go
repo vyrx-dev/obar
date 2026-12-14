@@ -1,7 +1,6 @@
 package notify
 
 import (
-	"fmt"
 	"image/color"
 	"testing"
 	"time"
@@ -275,82 +274,62 @@ func TestGroupRecreatesOnScaleChange(t *testing.T) {
 	}
 }
 
-// TestStripGeometryCoversEveryBarEdgeAndNotificationChoice runs the full four
-// bar edges by three notification positions matrix with both a flush bar and a
-// 30 px margin. Horizontal bars keep the opposite-edge default, vertical bars
-// resolve to top-right, and a right bar shifts the strip left by its offset.
-func TestStripGeometryCoversEveryBarEdgeAndNotificationChoice(t *testing.T) {
-	bars := []theme.BarPosition{theme.BarTop, theme.BarBottom, theme.BarLeft, theme.BarRight}
-	positions := []struct {
+func TestStripGeometryCoversEveryOverlayChoice(t *testing.T) {
+	sameEdgeInset := theme.NotifyEdgeInset + theme.BarHeight
+	tests := []struct {
 		name     string
+		bar      theme.BarPosition
+		position theme.OverlayPosition
+		anchor   uint32
+		top      int32
+		bottom   int32
+	}{
+		{"top bar auto", theme.BarTop, theme.OverlayAuto, wl.AnchorRight | wl.AnchorBottom, 0, theme.NotifyEdgeInset},
+		{"top bar top", theme.BarTop, theme.OverlayTop, wl.AnchorRight | wl.AnchorTop, sameEdgeInset, 0},
+		{"top bar bottom", theme.BarTop, theme.OverlayBottom, wl.AnchorRight | wl.AnchorBottom, 0, theme.NotifyEdgeInset},
+		{"bottom bar auto", theme.BarBottom, theme.OverlayAuto, wl.AnchorRight | wl.AnchorTop, theme.NotifyEdgeInset, 0},
+		{"bottom bar top", theme.BarBottom, theme.OverlayTop, wl.AnchorRight | wl.AnchorTop, theme.NotifyEdgeInset, 0},
+		{"bottom bar bottom", theme.BarBottom, theme.OverlayBottom, wl.AnchorRight | wl.AnchorBottom, 0, sameEdgeInset},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			placement := theme.OverlayPlacement{
+				Bar:      theme.BarPlacement{Position: test.bar, Height: theme.BarHeight},
+				Position: test.position,
+			}
+			anchor, top, bottom, right := stripGeometry(placement)
+			if anchor != test.anchor || top != test.top || bottom != test.bottom || right != 0 {
+				t.Fatalf("geometry = %d %d %d %d, want %d %d %d 0",
+					anchor, top, bottom, right, test.anchor, test.top, test.bottom)
+			}
+		})
+	}
+}
+
+// TestStripSameEdgeClearsTheBarMargin pins the clearance arithmetic: a strip
+// sharing the bar's edge adds the bar's height and its 30 px margin to the
+// 16 px screen floor, counting the margin once.
+func TestStripSameEdgeClearsTheBarMargin(t *testing.T) {
+	want := theme.NotifyEdgeInset + theme.BarHeight + 30
+	for _, test := range []struct {
+		bar      theme.BarPosition
 		position theme.OverlayPosition
 	}{
-		{"auto", theme.OverlayAuto},
-		{"top", theme.OverlayTop},
-		{"bottom", theme.OverlayBottom},
-	}
-	for _, margin := range []int32{0, 30} {
-		for _, bar := range bars {
-			for _, choice := range positions {
-				t.Run(fmt.Sprintf("%s/%s/margin %d", bar.String(), choice.name, margin), func(t *testing.T) {
-					edge := choice.position.Resolve(bar)
-					inset := theme.NotifyEdgeInset
-					if edge == bar {
-						inset += theme.BarHeight + margin
-					}
-					anchor := uint32(wl.AnchorRight | wl.AnchorTop)
-					marginTop, marginBottom := inset, int32(0)
-					if edge == theme.BarBottom {
-						anchor = uint32(wl.AnchorRight | wl.AnchorBottom)
-						marginTop, marginBottom = 0, inset
-					}
-					wantRight := int32(0)
-					if bar == theme.BarRight {
-						wantRight = theme.BarHeight + margin
-					}
-					placement := theme.OverlayPlacement{
-						Bar:      theme.BarPlacement{Position: bar, Height: theme.BarHeight, Margin: margin},
-						Position: choice.position,
-					}
-					gotAnchor, gotTop, gotBottom, gotRight := stripGeometry(placement)
-					if gotAnchor != anchor || gotTop != marginTop || gotBottom != marginBottom || gotRight != wantRight {
-						t.Fatalf("geometry = %d %d %d %d, want %d %d %d %d",
-							gotAnchor, gotTop, gotBottom, gotRight, anchor, marginTop, marginBottom, wantRight)
-					}
-				})
-			}
+		{theme.BarTop, theme.OverlayTop},
+		{theme.BarBottom, theme.OverlayBottom},
+	} {
+		placement := theme.OverlayPlacement{
+			Bar:      theme.BarPlacement{Position: test.bar, Height: theme.BarHeight, Margin: 30},
+			Position: test.position,
 		}
-	}
-}
-
-// TestStripClearanceOnARightBarUsesTheVerticalWidth pins the default-thickness
-// path: a right bar with no explicit Height is 36 px wide, and the strip clears
-// the bar plus its margin once.
-func TestStripClearanceOnARightBarUsesTheVerticalWidth(t *testing.T) {
-	placement := theme.OverlayPlacement{
-		Bar:      theme.BarPlacement{Position: theme.BarRight, Margin: 4},
-		Position: theme.OverlayAuto,
-	}
-	_, top, _, right := stripGeometry(placement)
-	if right != theme.BarVerticalWidth+4 {
-		t.Fatalf("right margin = %d, want %d", right, theme.BarVerticalWidth+4)
-	}
-	if top != theme.NotifyEdgeInset {
-		t.Fatalf("top margin = %d, want %d", top, theme.NotifyEdgeInset)
-	}
-}
-
-// TestStripOnALeftBarStaysOnTheOppositeEdge pins that a left vertical bar needs
-// no horizontal shift: the strip already lives on the right edge, 16 px in.
-func TestStripOnALeftBarStaysOnTheOppositeEdge(t *testing.T) {
-	placement := theme.OverlayPlacement{
-		Bar:      theme.BarPlacement{Position: theme.BarLeft, Margin: 4},
-		Position: theme.OverlayAuto,
-	}
-	anchor, top, bottom, right := stripGeometry(placement)
-	if anchor != wl.AnchorRight|wl.AnchorTop || top != theme.NotifyEdgeInset || bottom != 0 || right != 0 {
-		t.Fatalf("geometry = %d %d %d %d, want %d %d 0 0",
-			anchor, top, bottom, right, wl.AnchorRight|wl.AnchorTop, theme.NotifyEdgeInset)
+		anchor, top, bottom, _ := stripGeometry(placement)
+		if test.bar == theme.BarTop {
+			if anchor != wl.AnchorRight|wl.AnchorTop || top != want || bottom != 0 {
+				t.Fatalf("top same-edge = %d %d %d, want %d %d 0", anchor, top, bottom, wl.AnchorRight|wl.AnchorTop, want)
+			}
+		} else if anchor != wl.AnchorRight|wl.AnchorBottom || bottom != want || top != 0 {
+			t.Fatalf("bottom same-edge = %d %d %d, want %d 0 %d", anchor, top, bottom, wl.AnchorRight|wl.AnchorBottom, want)
+		}
 	}
 }
 
