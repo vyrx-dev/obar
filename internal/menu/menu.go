@@ -5526,7 +5526,7 @@ func (m *Menu) handleClick(x, y int32, button uint32, pressID uint64) {
 // and any part of the surface outside the morphing card.
 func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 	card := m.cardRectLocked()
-	if y < card.y || y >= card.y+card.h {
+	if x < card.x || x >= card.x+card.w || y < card.y || y >= card.y+card.h {
 		return Item{}, false
 	}
 	cardY := y

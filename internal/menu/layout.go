@@ -309,13 +309,19 @@ func layoutRowsOffset() int32 {
 	return theme.LayoutHeaderHeight + theme.LayoutLabelGap + theme.LayoutDividerHeight
 }
 
-// layoutPositionOffset is the vertical room the optional four-edge selector
-// takes above the lane labels. It is zero for a plain editor.
-func (m *Menu) layoutPositionOffset() int32 {
-	if m.layout == nil || !m.layout.hasPosition {
+// layoutPositionOffsetFor returns the vertical room the optional four-edge
+// selector takes above the lane labels.
+func layoutPositionOffsetFor(hasPosition bool) int32 {
+	if !hasPosition {
 		return 0
 	}
 	return layoutPositionBarHeight + layoutPositionBarGap
+}
+
+// layoutPositionOffset is the vertical room the optional four-edge selector
+// takes above the lane labels. It is zero for a plain editor.
+func (m *Menu) layoutPositionOffset() int32 {
+	return layoutPositionOffsetFor(m.layout != nil && m.layout.hasPosition)
 }
 
 // layoutRowsTopOffsetLocked is the first row's offset from the editor's content
@@ -383,15 +389,24 @@ func (m *Menu) layoutHeightLimitLocked() int32 {
 	return limit
 }
 
-// layoutVisibleRows is how many whole rows fit between the column labels and the
-// card's bar-side edge.
-func (m *Menu) layoutVisibleRows(cardHeight int32) int32 {
-	available := cardHeight - theme.MenuBorderWidth - m.layoutPadsLocked() - m.layoutRowsTopOffsetLocked()
+// layoutVisibleRowsFor computes how many whole rows fit using only snapshot
+// geometry so drawLayout never reads mutable layout state.
+func layoutVisibleRowsFor(cardHeight, bottomPad int32, hasPosition bool) int32 {
+	pads := (theme.LayoutScreenEdgeInset - theme.MenuBorderWidth) + bottomPad
+	rowsTop := layoutPositionOffsetFor(hasPosition) + layoutRowsOffset()
+	available := cardHeight - theme.MenuBorderWidth - pads - rowsTop
 	rows := available / theme.LayoutRowHeight
 	if rows < 1 {
 		rows = 1
 	}
 	return rows
+}
+
+// layoutVisibleRows is how many whole rows fit between the column labels and the
+// card's bar-side edge.
+func (m *Menu) layoutVisibleRows(cardHeight int32) int32 {
+	_, bottomPad := m.layoutBandsLocked()
+	return layoutVisibleRowsFor(cardHeight, bottomPad, m.layout != nil && m.layout.hasPosition)
 }
 
 func (m *Menu) layoutMaxScrollLocked() int32 {
@@ -510,7 +525,7 @@ func (m *Menu) layoutHitAtLocked(x, y int32) (layoutHit, bool) {
 		}
 	}
 	rows := m.layoutVisibleRows(m.currentHeightLocked())
-	rowsTop := m.layoutRowsTopOffsetLocked()
+	rowsTop := layoutRowsOffset()
 	rowsBottom := rowsTop + rows*theme.LayoutRowHeight
 	if localY < theme.LayoutHeaderHeight {
 		column := layoutColumnAt(m.cardWidth, localX)
@@ -628,7 +643,7 @@ func (m *Menu) updateLayoutTargetLocked(x, y int32) {
 	}
 	drag.x, drag.y = x, y
 	hit, ok := m.layoutHitAtLocked(x, y)
-	valid := ok
+	valid := ok && hit.zone != layoutZonePosition
 	if valid {
 		drag.valid = true
 		drag.targetSection = hit.section
@@ -1061,12 +1076,12 @@ func (m *Menu) drawLayout(canvas *render.Canvas, state *layoutDraw, card rect, t
 	if state.hasPosition {
 		m.drawLayoutPosition(canvas, state, card, top, scale, withContent)
 	}
-	panelTop := top + m.layoutPositionOffset()*scale
+	panelTop := top + layoutPositionOffsetFor(state.hasPosition)*scale
 	panelBottom := card.y + card.h - state.barBottomPad*scale
 	radius := theme.MenuPanelRadiusValue() * scale
 	border := theme.MenuBorderWidth * scale
 	dividerY := panelTop + (theme.LayoutHeaderHeight+theme.LayoutLabelGap)*scale
-	rows := m.layoutVisibleRows(state.cardHeight)
+	rows := layoutVisibleRowsFor(state.cardHeight, state.barBottomPad, state.hasPosition)
 	rowsTop := panelTop + layoutRowsOffset()*scale
 	rowsBottom := rowsTop + rows*theme.LayoutRowHeight*scale
 

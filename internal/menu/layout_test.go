@@ -695,6 +695,72 @@ func TestSetLayoutPositionBeforeOpen(t *testing.T) {
 	}
 }
 
+// TestLayoutRowsHitCorrectlyWithPositionSelector verifies that enabling the
+// four-edge selector shifts row hit-testing by exactly one selector band so the
+// first row and subsequent rows remain clickable without double-offsetting.
+func TestLayoutRowsHitCorrectlyWithPositionSelector(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	m.SetLayoutPosition(theme.BarBottom, func(theme.BarPosition) {})
+	handler, count := layoutChangeCount(t, m)
+	m.layout.onChange = handler
+
+	firstRowY := m.cardRectLocked().y + m.layoutContentTopLocked() +
+		m.layoutPositionOffset() + layoutRowsOffset() + theme.LayoutRowHeight/2
+	x := layoutCheckboxX(m, 2)
+
+	m.handleClick(x, firstRowY, wl.BtnLeft, 30)
+	m.handleLevelRelease(x, firstRowY, wl.BtnLeft, 30)
+	if *count != 1 {
+		t.Fatalf("first-row toggle callbacks = %d, want 1", *count)
+	}
+	if m.layout.columns[2][0].Enabled {
+		t.Fatal("first row (recording) did not toggle when position selector is enabled")
+	}
+
+	secondRowY := firstRowY + theme.LayoutRowHeight
+	m.handleClick(x, secondRowY, wl.BtnLeft, 31)
+	m.handleLevelRelease(x, secondRowY, wl.BtnLeft, 31)
+	if *count != 2 || m.layout.columns[2][1].Enabled {
+		t.Fatalf("second row (tray) failed to toggle: count=%d enabled=%v",
+			*count, m.layout.columns[2][1].Enabled)
+	}
+}
+
+// TestLayoutDropOntoPositionSelectorCancels ensures dragging a module onto the
+// position selector bar never treats it as lane 0 or fires a position change.
+func TestLayoutDropOntoPositionSelectorCancels(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	var posChanged int
+	m.SetLayoutPosition(theme.BarBottom, func(theme.BarPosition) { posChanged++ })
+	handler, count := layoutChangeCount(t, m)
+	m.layout.onChange = handler
+
+	startX := layoutLabelX(m, 2)
+	startY := m.cardRectLocked().y + m.layoutContentTopLocked() +
+		m.layoutPositionOffset() + layoutRowsOffset() + theme.LayoutRowHeight/2
+	m.handleClick(startX, startY, wl.BtnLeft, 40)
+	m.handleLevelDrag(startX+6, startY, 40)
+
+	selX, selY := layoutPositionCellX(m, 1), layoutPositionCellY(m)
+	m.handleLevelDrag(selX, selY, 40)
+	state := m.drawState.Load().layout
+	if state == nil || !state.dragging || state.targetValid {
+		t.Fatalf("drag over position selector state = %+v, want dragging with targetValid=false", state)
+	}
+
+	m.handleLevelRelease(selX, selY, wl.BtnLeft, 40)
+	if *count != 0 {
+		t.Fatalf("dropping on position selector changed layout (%d callbacks)", *count)
+	}
+	if posChanged != 0 {
+		t.Fatalf("dropping on position selector changed bar position (%d callbacks)", posChanged)
+	}
+	if m.layout.columns[2][0].ID != "recording" || len(m.layout.columns[0]) != 1 {
+		t.Fatalf("cancelled drop mutated columns: col0=%v col2[0]=%v",
+			m.layout.columns[0], m.layout.columns[2][0])
+	}
+}
+
 func TestLayoutShortOutputClampsAndKeepsTheDropHint(t *testing.T) {
 	m := layoutTestMenu(t, theme.BarBottom)
 	entries := make([]LayoutEntry, 20)

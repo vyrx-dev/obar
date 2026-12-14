@@ -449,3 +449,25 @@ func TestBarOffsetsFourEdges(t *testing.T) {
 		})
 	}
 }
+
+// TestHorizontalSlideClickOutsideCardIgnored verifies that during a side-bar
+// X-axis slide, clicks in the transparent unrevealed half of the surface do not
+// hit menu items while clicks inside the revealed portion still hit.
+func TestHorizontalSlideClickOutsideCardIgnored(t *testing.T) {
+	m := slideTestMenu(t, theme.BarLeft, 200, 120)
+	m.items = []Item{{Label: "first"}, {Label: "second"}}
+	m.height = m.clampedCardHeightLocked(Header{}, m.items)
+	m.surfaceH = m.height
+	// Simulate mid-slide where only the left half of the 200 px card is revealed:
+	// card.x = -100, card.w = 200 -> revealed x in [0, 100), unrevealed [100, 200).
+	m.progress.Store(500)
+
+	rowY := m.cardRectLocked().y + m.contentTopLocked() + theme.MenuRowHeight/2
+	if _, ok := m.itemAtLocked(150, rowY); ok {
+		t.Fatal("click in unrevealed X area during horizontal slide hit an item")
+	}
+	item, ok := m.itemAtLocked(50, rowY)
+	if !ok || item.Label != "first" {
+		t.Fatalf("click inside revealed X area = (%+v, %v), want first item", item, ok)
+	}
+}
