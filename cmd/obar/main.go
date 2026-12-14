@@ -627,9 +627,8 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 			DetailWarning:  !charging && percent > 10 && percent <= 25,
 		})
 	}
-	if hasProfile || hasThreshold {
-		// The first control group always keeps a clear breath below the charge
-		// row (or the card edge when there is no battery).
+	if hasBattery && (hasProfile || hasThreshold) {
+		// Keep a clear breath below the charge row before the first control group.
 		items = append(items, menu.Item{Spacer: true, Height: 6})
 	}
 	if hasProfile {
@@ -668,6 +667,8 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 			items = append(items, menu.Item{Spacer: true, Height: 4})
 		}
 		items = append(items, menu.Item{Label: errorText, DetailCritical: true, Static: true, Height: 28})
+	} else if !hasBattery && !hasProfile && !hasThreshold {
+		items = append(items, menu.Item{Label: "No battery or power controls", QuietLabel: true, Static: true, Height: 28})
 	}
 	return items
 }

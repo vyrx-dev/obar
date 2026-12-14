@@ -2993,7 +2993,11 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			trailingColumn += (theme.MenuIconGap + theme.MenuIconColumn) * scale
 		}
 		if item.Inset && item.ActionID != "" {
-			trailingColumn = (28 + 8) * scale
+			if item.ActionID2 != "" {
+				trailingColumn = (2*28 + theme.MenuActionGap + 8) * scale
+			} else {
+				trailingColumn = (28 + 8) * scale
+			}
 		} else if actionColumn > 0 && item.Trailing == "" && item.TrailingDetail == "" {
 			trailingColumn = actionColumn
 		}
@@ -5961,6 +5965,9 @@ func (m *Menu) actionHoverAtLocked(x, y int32) (string, int) {
 	}
 	hit := func(item Item, top int32) (string, int) {
 		if relativeY < top || relativeY >= top+itemHeight(item) {
+			return "", 0
+		}
+		if item.Feed || item.AvatarRow || item.Notification {
 			return "", 0
 		}
 		buttonSize := int32(28)
