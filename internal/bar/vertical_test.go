@@ -455,3 +455,26 @@ func TestSetPlacementConcurrentWithHitTesting(t *testing.T) {
 	}()
 	wg.Wait()
 }
+
+func TestSetLayoutClearsDisabledModuleMidpoints(t *testing.T) {
+	b := newVerticalBar(t, 1, theme.BarLeft)
+	b.box(ModuleCPU).Store(packBox(100, 140))
+	b.box(ModuleClock).Store(packBox(200, 240))
+	b.trayGroupBox.Store(packBox(300, 340))
+	hits := []tray.Hit{{Left: 300, Right: 320}}
+	b.trayHits.Store(&hits)
+
+	b.SetLayout(Layout{Right: []ModuleID{ModuleClock}})
+	if _, ok := b.ModuleMidpoint(ModuleCPU); ok {
+		t.Fatal("disabled CPU kept stale midpoint after SetLayout")
+	}
+	if _, ok := b.ModuleMidpoint(ModuleTray); ok {
+		t.Fatal("disabled Tray kept stale midpoint after SetLayout")
+	}
+	if _, ok := b.TrayIconMidpoint(0); ok {
+		t.Fatal("disabled Tray kept stale icon hits after SetLayout")
+	}
+	if mid, ok := b.ModuleMidpoint(ModuleClock); !ok || mid != 220 {
+		t.Fatalf("enabled Clock midpoint = (%d, %v), want (220, true)", mid, ok)
+	}
+}

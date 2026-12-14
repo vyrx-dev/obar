@@ -842,6 +842,21 @@ func (b *Bar) SetLayout(layout Layout) {
 		Right:  copyModules(layout.Right),
 	}
 	b.layout.Store(&copied)
+	enabled := enabledModules(copied)
+	for id := ModuleID(0); id < NumModules; id++ {
+		if enabled[id] {
+			continue
+		}
+		if id == ModuleTray {
+			b.trayGroupBox.Store(0)
+			b.trayHits.Store(nil)
+			continue
+		}
+		b.box(id).Store(0)
+		if id == ModuleWorkspaces {
+			b.workspaceRow.Store(nil)
+		}
+	}
 }
 
 func copyModules(ids []ModuleID) []ModuleID {
