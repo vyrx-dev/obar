@@ -186,28 +186,32 @@ func TestTimerPresets(t *testing.T) {
 func TestApplyTimerActions(t *testing.T) {
 	ctrl, now := testTimerController()
 
-	if !applyTimerAction(ctrl, "timer:preset:10m") {
+	if _, ok := applyTimerAction(ctrl, "timer:preset:10m"); !ok {
 		t.Fatal("preset action was not handled")
 	}
 	if snapshot := ctrl.Snapshot(*now); !ctrl.Running() || snapshot.Total != 10*time.Minute {
 		t.Fatalf("preset did not start: %+v", snapshot)
 	}
-	if !applyTimerAction(ctrl, timerPauseID) || ctrl.Running() {
-		t.Fatal("pause action did not pause")
+	if event, ok := applyTimerAction(ctrl, timerPauseID); !ok || event.Completed || ctrl.Running() {
+		t.Fatalf("pause action = (%+v, %v), running=%v", event, ok, ctrl.Running())
 	}
-	if !applyTimerAction(ctrl, timerResumeID) || !ctrl.Running() {
+	if _, ok := applyTimerAction(ctrl, timerResumeID); !ok || !ctrl.Running() {
 		t.Fatal("resume action did not resume")
 	}
-	if !applyTimerAction(ctrl, timerCancelID) || ctrl.Running() {
+	if _, ok := applyTimerAction(ctrl, timerCancelID); !ok || ctrl.Running() {
 		t.Fatal("cancel action did not cancel")
 	}
-	if !applyTimerAction(ctrl, timerPomodoroID) {
+	if _, ok := applyTimerAction(ctrl, timerPomodoroID); !ok {
 		t.Fatal("pomodoro action was not handled")
 	}
 	if snapshot := ctrl.Snapshot(*now); snapshot.Mode != timer.ModePomodoro || snapshot.Cycle != 1 {
 		t.Fatalf("pomodoro did not start: %+v", snapshot)
 	}
-	if applyTimerAction(ctrl, "timer:bogus") {
+	*now = now.Add(timer.PomodoroFocus)
+	if event, ok := applyTimerAction(ctrl, timerPauseID); !ok || !event.Completed || event.Phase != timer.PhaseFocus {
+		t.Fatalf("pausing expired focus = (%+v, %v), want focus completion", event, ok)
+	}
+	if _, ok := applyTimerAction(ctrl, "timer:bogus"); ok {
 		t.Fatal("an unknown action was handled")
 	}
 }

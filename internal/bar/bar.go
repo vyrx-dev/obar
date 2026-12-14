@@ -42,9 +42,10 @@ type Clients struct {
 	// GitHubUnread reads the shared GitHub module state: the unread count, a
 	// first-read flag and whether the module is shown at all.
 	GitHubUnread func() (count int, ok bool, visible bool)
-	// TimerText returns the compact countdown and whether it is paused. Empty
-	// text hides the countdown, so the clock draws exactly as before.
-	TimerText func() (text string, paused bool)
+	// TimerText returns the compact countdown, its stable width-reservation
+	// mask, and whether it is paused. Empty text hides the countdown, so the
+	// clock draws exactly as before.
+	TimerText func() (text, reference string, paused bool)
 	Media     *mpris.Client
 	Tray      *tray.Client
 }
@@ -180,7 +181,7 @@ type Bar struct {
 	bluetoothText func(bluetooth.Snapshot) string
 	aiUsage       func() (percent int, longPercent int, ok bool)
 	githubUnread  func() (count int, ok bool, visible bool)
-	timerText     func() (text string, paused bool)
+	timerText     func() (text, reference string, paused bool)
 	media         *mpris.Client
 	tray          traySource
 
@@ -911,8 +912,9 @@ type moduleSnapshot struct {
 	githubVisible  bool
 	updateStatus   lastupdate.Status
 
-	timerText   string
-	timerPaused bool
+	timerText      string
+	timerReference string
+	timerPaused    bool
 
 	mediaVisible bool
 	mediaText    string
@@ -976,7 +978,7 @@ func (b *Bar) snapshot(scale int32) moduleSnapshot {
 		state.githubCount, state.githubOK, state.githubVisible = b.githubUnread()
 	}
 	if b.timerText != nil {
-		state.timerText, state.timerPaused = b.timerText()
+		state.timerText, state.timerReference, state.timerPaused = b.timerText()
 	}
 	if b.updates != nil {
 		state.updateStatus = b.updates.Snapshot()
@@ -1093,7 +1095,7 @@ func (d *moduleDraw) mediaLabel(leftBound, rightBound, reserved int32) (string, 
 // It keeps the timer text out of every section routine.
 func (d *moduleDraw) drawClock(canvas *render.Canvas, rightLimit int32) (int32, int32) {
 	return modules.DrawClockWithTimer(canvas, d.bar.faces, d.scale, rightLimit,
-		d.state.timerText, d.state.timerPaused)
+		d.state.timerText, d.state.timerReference, d.state.timerPaused)
 }
 
 func (d *moduleDraw) storeBox(id ModuleID, left, right int32) {

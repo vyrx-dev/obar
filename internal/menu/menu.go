@@ -5022,45 +5022,62 @@ func (m *Menu) drawInput(canvas *render.Canvas, item Item, card rect, top, rowHe
 	ascent, descent, _ := m.faces.Metrics()
 	baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
 
-	if item.InputValue == "" {
-		if item.InputPlaceholder != "" {
-			canvas.DrawString(m.faces, textX, baseline,
-				fitText(m.faces, item.InputPlaceholder, right-textX),
-				withContent(theme.MenuDimForeground))
-		}
-	} else {
-		canvas.DrawString(m.faces, textX, baseline,
-			fitText(m.faces, item.InputValue, right-textX),
-			withContent(theme.MenuForeground))
-		cursorX := textX + int32(m.faces.MeasureString(item.InputValue)) + 2*scale
-		if cursorX < right {
-			cursorHeight := rowHeight - 16*scale
-			if cursorHeight < 2*scale {
-				cursorHeight = 2 * scale
-			}
-			canvas.FillRect(cursorX, top+(rowHeight-cursorHeight)/2, scale, cursorHeight,
-				withContent(theme.MenuSecondaryForeground))
-		}
-	}
-
 	small := m.cardFace(m.faces.Small)
 	smallAscent, smallDescent, _ := small.Metrics()
 	smallBaseline := top + (rowHeight+int32(smallAscent)-int32(smallDescent))/2
-	if item.InputError != "" {
-		errWidth := int32(small.MeasureString(item.InputError))
-		errX := right - errWidth
-		if errX < textX {
-			errX = textX
-		}
-		canvas.DrawString(small, errX, smallBaseline,
-			fitText(small, item.InputError, right-errX),
-			withContent(theme.WarningForeground))
-		return
-	}
+
 	const returnGlyph = "\u21b5"
-	glyphWidth := int32(small.MeasureString(returnGlyph))
-	canvas.DrawString(small, right-glyphWidth, smallBaseline, returnGlyph,
-		withContent(theme.MenuDimForeground))
+	trailing := returnGlyph
+	trailingColor := theme.MenuDimForeground
+	if item.InputError != "" {
+		trailing = item.InputError
+		trailingColor = theme.WarningForeground
+	}
+	trailingWidth := int32(small.MeasureString(trailing))
+	maxTrailing := (right - textX) / 2
+	if item.InputValue == "" && item.InputError != "" {
+		maxTrailing = right - textX
+	}
+	if trailingWidth > maxTrailing && maxTrailing > 0 {
+		trailing = fitText(small, trailing, maxTrailing)
+		trailingWidth = int32(small.MeasureString(trailing))
+	}
+	trailingX := right - trailingWidth
+	if trailingX < textX {
+		trailingX = textX
+	}
+	textRight := trailingX - 8*scale
+	if textRight < textX {
+		textRight = textX
+	}
+
+	if textRight > textX {
+		if item.InputValue == "" {
+			if item.InputPlaceholder != "" {
+				canvas.DrawString(m.faces, textX, baseline,
+					fitText(m.faces, item.InputPlaceholder, textRight-textX),
+					withContent(theme.MenuDimForeground))
+			}
+		} else {
+			fitted := fitText(m.faces, item.InputValue, textRight-textX)
+			canvas.DrawString(m.faces, textX, baseline,
+				fitted,
+				withContent(theme.MenuForeground))
+			cursorX := textX + int32(m.faces.MeasureString(fitted)) + 2*scale
+			if cursorX+scale <= textRight {
+				cursorHeight := rowHeight - 16*scale
+				if cursorHeight < 2*scale {
+					cursorHeight = 2 * scale
+				}
+				canvas.FillRect(cursorX, top+(rowHeight-cursorHeight)/2, scale, cursorHeight,
+					withContent(theme.MenuSecondaryForeground))
+			}
+		}
+	}
+
+	canvas.DrawString(small, trailingX, smallBaseline,
+		fitText(small, trailing, right-trailingX),
+		withContent(trailingColor))
 }
 
 // drawPromptRow paints the inline password field directly under its network

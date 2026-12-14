@@ -286,3 +286,48 @@ func TestPauseResumeIgnoreWrongStates(t *testing.T) {
 		t.Fatal("Pause restarted a cancelled controller")
 	}
 }
+
+func TestPauseAtOrAfterDeadlineCompletesImmediately(t *testing.T) {
+	start := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	c, now := fixedClock(start)
+
+	c.StartStandard(time.Minute)
+	*now = now.Add(time.Minute + 5*time.Second)
+	event, completed := c.Pause()
+	if !completed || !event.Completed || c.Snapshot(*now).State != StateIdle {
+		t.Fatalf("pause on expired standard timer = (%+v, %v), state=%v", event, completed, c.Snapshot(*now).State)
+	}
+
+	c.StartPomodoro()
+	*now = now.Add(PomodoroFocus)
+	event, completed = c.Pause()
+	if !completed || !event.Completed || event.Phase != PhaseFocus {
+		t.Fatalf("pause on expired pomodoro focus = (%+v, %v)", event, completed)
+	}
+	if snap := c.Snapshot(*now); snap.State != StateRunning || snap.Phase != PhaseBreak {
+		t.Fatalf("state after expired focus pause = %+v, want running break", snap)
+	}
+}
+
+func TestParseDurationRejectsOverflowAndFormatClockCeilsNanoseconds(t *testing.T) {
+	for _, raw := range []string{"307445735", "307445735:00", "1441", "1440:01"} {
+		if d, err := ParseDuration(raw); err == nil {
+			t.Errorf("ParseDuration(%q) = %v, want error", raw, d)
+		}
+	}
+	if d, err := ParseDuration("1440:00"); err != nil || d != MaxDuration {
+		t.Fatalf("ParseDuration(1440:00) = (%v, %v), want 24h", d, err)
+	}
+	if got := FormatClock(time.Nanosecond); got != "00:01" {
+		t.Fatalf("FormatClock(1ns) = %q, want 00:01", got)
+	}
+	if got := ClockReference(25 * time.Minute); got != "00:00" {
+		t.Fatalf("ClockReference(25m) = %q, want 00:00", got)
+	}
+	if got := ClockReference(time.Hour); got != "0:00:00" {
+		t.Fatalf("ClockReference(1h) = %q, want 0:00:00", got)
+	}
+	if got := ClockReference(10 * time.Hour); got != "00:00:00" {
+		t.Fatalf("ClockReference(10h) = %q, want 00:00:00", got)
+	}
+}

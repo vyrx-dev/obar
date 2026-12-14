@@ -15,14 +15,16 @@ import (
 // The clock timer only wakes the bar at minute boundaries; the text itself is
 // sampled at paint time so a late wake always shows the current minute.
 func DrawClock(canvas *render.Canvas, faces *render.FaceSet, scale, rightLimit int32) (left, right int32) {
-	return DrawClockWithTimer(canvas, faces, scale, rightLimit, "", false)
+	return DrawClockWithTimer(canvas, faces, scale, rightLimit, "", "", false)
 }
 
 // DrawClockWithTimer adds a compact countdown after the clock. An empty timer
 // text draws exactly the original clock. The countdown reserves a fixed-width
-// reference ("00:00" or "0:00:00"), so changing digits never move the clock or
-// the modules to its left. A paused countdown uses the secondary tone.
-func DrawClockWithTimer(canvas *render.Canvas, faces *render.FaceSet, scale, rightLimit int32, timerText string, timerPaused bool) (left, right int32) {
+// reference derived from the timer's total duration ("00:00", "0:00:00", or
+// "00:00:00"), so changing digits never move the clock or the modules to its
+// left—even across 10:00:00->9:59:59 or 1:00:00->59:59. A paused countdown
+// uses the secondary tone.
+func DrawClockWithTimer(canvas *render.Canvas, faces *render.FaceSet, scale, rightLimit int32, timerText, timerReference string, timerPaused bool) (left, right int32) {
 	if faces == nil {
 		return 0, 0
 	}
@@ -44,15 +46,16 @@ func DrawClockWithTimer(canvas *render.Canvas, faces *render.FaceSet, scale, rig
 	}
 
 	// Keep the clock's left edge stable while only the trailing digits change.
-	reference := "00:00"
-	if strings.Count(timerText, ":") >= 2 {
-		reference = "0:00:00"
+	reference := timerReference
+	if reference == "" {
+		reference = "00:00"
+		if strings.Count(timerText, ":") >= 2 {
+			reference = "0:00:00"
+		}
 	}
 	reserve := int32(faces.MeasureStringBold(reference))
 	countdownWidth := int32(faces.MeasureStringBold(timerText))
 	if countdownWidth > reserve {
-		// A 10h+ countdown is wider than the H:MM:SS reference; reserve its own
-		// width so the two fields can never overlap.
 		reserve = countdownWidth
 	}
 	const gap int32 = 8

@@ -142,14 +142,16 @@ func timerPresetDuration(id string) (time.Duration, bool) {
 	return d, true
 }
 
-// applyTimerAction runs one card control. It reports whether the ID belonged to
+// applyTimerAction runs one card control. It reports any completion triggered
+// when Pause catches an already-elapsed deadline and whether the ID belonged to
 // the timer so the caller can refresh the card and the ticker.
-func applyTimerAction(ctrl *timer.Controller, id string) bool {
+func applyTimerAction(ctrl *timer.Controller, id string) (timer.CompletionEvent, bool) {
 	switch id {
 	case timerPomodoroID:
 		ctrl.StartPomodoro()
 	case timerPauseID:
-		ctrl.Pause()
+		event, _ := ctrl.Pause()
+		return event, true
 	case timerResumeID:
 		ctrl.Resume()
 	case timerCancelID:
@@ -159,11 +161,11 @@ func applyTimerAction(ctrl *timer.Controller, id string) bool {
 	default:
 		d, ok := timerPresetDuration(id)
 		if !ok {
-			return false
+			return timer.CompletionEvent{}, false
 		}
 		ctrl.StartStandard(d)
 	}
-	return true
+	return timer.CompletionEvent{}, true
 }
 
 // applyTimerInput parses the inline field and starts a standard countdown. It

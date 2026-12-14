@@ -1557,14 +1557,20 @@ func main() {
 
 	// One countdown controller feeds every output's clock and the timer card.
 	// Its ticker exists only while it is running; paused, idle and
-	// awaiting-next each stop it, so the idle loop owns no timer.
-	timerCtrl := timer.New(time.Now)
+	// awaiting-next each stop it, so the idle loop owns no timer. A nil clock
+	// uses CLOCK_BOOTTIME so Linux suspend time counts against the deadline.
+	timerCtrl := timer.New(nil)
 	var timerMenu *menu.Menu
 	var timerMenuBar *bar.Bar
 	var timerMenuError string
 	var timerTicker *time.Ticker
 	var timerTick <-chan time.Time
-	var timerToastID uint32
+	type timerActionEvent struct {
+		id      string
+		input   string
+		isInput bool
+	}
+	timerActions := make(chan timerActionEvent, 8)
 
 	var aiMenu *menu.Menu
 	var aiMenuBar *bar.Bar
@@ -3840,7 +3846,7 @@ func main() {
 		if timerMenu == nil || !timerMenu.IsOpen() {
 			return
 		}
-		timerMenu.SetItems(menu.Header{}, timerMenuItems(timerCtrl.Snapshot(time.Now()), timerMenuError))
+		timerMenu.SetItems(menu.Header{}, timerMenuItems(timerCtrl.SnapshotNow(), timerMenuError))
 	}
 	settleTimerChange := func() {
 		syncTimerTicker()
@@ -3851,13 +3857,17 @@ func main() {
 		if !event.Completed {
 			return
 		}
-		timerToastID = localNotify.post(timerToastID, timerCompletionContent(event))
+		// Never reuse an earlier toast ID: each explicit-dismissal alarm must
+		// stay visible until the user dismisses it.
+		_ = localNotify.post(0, timerCompletionContent(event))
 	}
 	applyTimerControl := func(id string) {
-		if !applyTimerAction(timerCtrl, id) {
+		event, ok := applyTimerAction(timerCtrl, id)
+		if !ok {
 			return
 		}
 		timerMenuError = ""
+		deliverTimerEvent(event)
 		settleTimerChange()
 	}
 	submitTimerInput := func(value string) {
@@ -3868,6 +3878,12 @@ func main() {
 		}
 		settleTimerChange()
 	}
+	enqueueTimerAction := func(action timerActionEvent) {
+		select {
+		case timerActions <- action:
+		default:
+		}
+	}
 	openTimerMenu := func(b *bar.Bar) {
 		if bars[b.Output()] != b {
 			return
@@ -3877,7 +3893,7 @@ func main() {
 		m := timerMenus[b]
 		if m == nil {
 			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
-				func(item menu.Item) { applyTimerControl(item.ID) },
+				func(item menu.Item) { enqueueTimerAction(timerActionEvent{id: item.ID}) },
 				func() {
 					select {
 					case menuCloses <- struct{}{}:
@@ -3887,11 +3903,13 @@ func main() {
 			m.SetWidth(theme.TimerMenuWidth)
 			m.SetMaxHeight(theme.TimerMenuMaxHeight)
 			m.SetBarInset(theme.MenuBarSideInset)
-			m.SetTextInput(submitTimerInput, nil)
+			m.SetTextInput(func(value string) {
+				enqueueTimerAction(timerActionEvent{input: value, isInput: true})
+			}, nil)
 			timerMenus[b] = m
 		}
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleClock))
-		if err := m.Open(menu.Header{}, timerMenuItems(timerCtrl.Snapshot(time.Now()), "")); err != nil {
+		if err := m.Open(menu.Header{}, timerMenuItems(timerCtrl.SnapshotNow(), "")); err != nil {
 			log.Printf("obar: timer menu: %v", err)
 			m.Close()
 			return
@@ -4061,9 +4079,9 @@ func main() {
 			BluetoothText: bluetoothTextLabel,
 			AIUsage:       aiUsageLabel,
 			GitHubUnread:  githubUnreadLabel,
-			TimerText: func() (string, bool) {
-				snapshot := timerCtrl.Snapshot(time.Now())
-				return snapshot.ClockText, snapshot.State == timer.StatePaused
+			TimerText: func() (string, string, bool) {
+				snapshot := timerCtrl.SnapshotNow()
+				return snapshot.ClockText, snapshot.ClockReference, snapshot.State == timer.StatePaused
 			},
 			Media: mediaClient,
 			Tray:  trayClient,
@@ -4337,11 +4355,17 @@ func main() {
 			invalidateAll()
 		case <-clockClient.Updates():
 			invalidateAll()
+		case action := <-timerActions:
+			if action.isInput {
+				submitTimerInput(action.input)
+			} else {
+				applyTimerControl(action.id)
+			}
 		case <-timerTick:
 			// The shared one-second wakeup exists only while a countdown runs.
 			// A completion posts its persistent toast once; every tick also
 			// advances the bar and the open card's meter.
-			event, _ := timerCtrl.Tick(time.Now())
+			event, _ := timerCtrl.TickNow()
 			deliverTimerEvent(event)
 			refreshTimerMenu()
 			invalidateAll()
@@ -4430,7 +4454,7 @@ func main() {
 			// A countdown that elapsed while the machine slept completes on
 			// wake: Tick compares the deadline against the current clock, so
 			// the persistent toast appears immediately.
-			event, _ := timerCtrl.Tick(time.Now())
+			event, _ := timerCtrl.TickNow()
 			deliverTimerEvent(event)
 			refreshTimerMenu()
 			syncTimerTicker()

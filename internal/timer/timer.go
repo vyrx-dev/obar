@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // State is the controller's lifecycle state.
@@ -50,6 +52,7 @@ const (
 	PomodoroBreak = 5 * time.Minute
 	// MaxDuration is the longest accepted countdown.
 	MaxDuration = 24 * time.Hour
+	maxMinutes  = int(MaxDuration / time.Minute)
 )
 
 // InvalidDurationHint is the short, actionable message shown for a duration
@@ -58,6 +61,16 @@ const InvalidDurationHint = "enter e.g. 15m, 1h30m, 90s, or 45"
 
 // ErrInvalidDuration is returned by ParseDuration for every rejected input.
 var ErrInvalidDuration = errors.New(InvalidDurationHint)
+
+// BootNow returns a monotonic timestamp from CLOCK_BOOTTIME so countdowns
+// include Linux suspend time and ignore NTP wall-clock jumps.
+func BootNow() time.Time {
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &ts); err == nil {
+		return time.Unix(ts.Sec, ts.Nsec)
+	}
+	return time.Now().Round(0)
+}
 
 // CompletionEvent is emitted exactly once when a phase reaches its deadline.
 // Standard mode fills Label; Pomodoro fills Mode, Phase and Cycle so the card
@@ -75,7 +88,8 @@ type CompletionEvent struct {
 
 // Snapshot is one immutable view of the controller for the card and the bar.
 // ClockText is empty while idle or awaiting the next focus session so the bar
-// stays uncluttered.
+// stays uncluttered. ClockReference is the stable width-reservation mask derived
+// from Total so the clock never shifts across 10:00:00->9:59:59 or 1:00:00->59:59.
 type Snapshot struct {
 	State           State
 	Mode            Mode
@@ -85,6 +99,7 @@ type Snapshot struct {
 	Remaining       time.Duration
 	ProgressPercent float64
 	ClockText       string
+	ClockReference  string
 }
 
 // Controller owns one timer. Every exported method is safe from a different
@@ -105,12 +120,17 @@ type Controller struct {
 	pausedRemaining time.Duration
 }
 
-// New returns an idle controller. A nil now falls back to time.Now.
+// New returns an idle controller. A nil now falls back to BootNow so countdowns
+// continue across Linux suspend.
 func New(now func() time.Time) *Controller {
 	if now == nil {
-		now = time.Now
+		now = BootNow
 	}
 	return &Controller{now: now}
+}
+
+func (c *Controller) nowTime() time.Time {
+	return c.now().Round(0)
 }
 
 // Running reports whether a countdown is actively counting down. A paused or
@@ -137,7 +157,7 @@ func (c *Controller) startStandardLocked(d time.Duration) {
 	c.mode = ModeStandard
 	c.phase = PhaseFocus
 	c.total = d
-	c.deadline = c.now().Add(d)
+	c.deadline = c.nowTime().Add(d)
 }
 
 // StartPomodoro starts a fresh 25-minute focus session as cycle 1.
@@ -154,7 +174,7 @@ func (c *Controller) startPomodoroLocked() {
 	c.phase = PhaseFocus
 	c.cycle = 1
 	c.total = PomodoroFocus
-	c.deadline = c.now().Add(PomodoroFocus)
+	c.deadline = c.nowTime().Add(PomodoroFocus)
 }
 
 // StartNextFocus continues an awaiting Pomodoro cycle with the next focus
@@ -171,23 +191,26 @@ func (c *Controller) StartNextFocus() {
 	c.cycle++
 	c.total = PomodoroFocus
 	c.pausedRemaining = 0
-	c.deadline = c.now().Add(PomodoroFocus)
+	c.deadline = c.nowTime().Add(PomodoroFocus)
 }
 
-// Pause freezes a running countdown at its exact remaining time.
-func (c *Controller) Pause() {
+// Pause freezes a running countdown at its exact remaining time. If the
+// deadline has already elapsed, it completes the phase immediately instead of
+// freezing at 00:00 and swallowing completion.
+func (c *Controller) Pause() (CompletionEvent, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state != StateRunning {
-		return
+		return CompletionEvent{}, false
 	}
-	remaining := c.deadline.Sub(c.now())
-	if remaining < 0 {
-		remaining = 0
+	now := c.nowTime()
+	if !now.Before(c.deadline) {
+		return c.tickLocked(now)
 	}
-	c.pausedRemaining = remaining
+	c.pausedRemaining = c.deadline.Sub(now)
 	c.state = StatePaused
 	c.deadline = time.Time{}
+	return CompletionEvent{}, false
 }
 
 // Resume turns a paused remaining time back into a deadline.
@@ -198,7 +221,7 @@ func (c *Controller) Resume() {
 		return
 	}
 	c.state = StateRunning
-	c.deadline = c.now().Add(c.pausedRemaining)
+	c.deadline = c.nowTime().Add(c.pausedRemaining)
 	c.pausedRemaining = 0
 }
 
@@ -226,6 +249,11 @@ func (c *Controller) resetLocked() {
 	c.pausedRemaining = 0
 }
 
+// TickNow advances the state machine using the controller's own clock.
+func (c *Controller) TickNow() (CompletionEvent, bool) {
+	return c.Tick(c.nowTime())
+}
+
 // Tick advances the state machine to now. It is called once a second while
 // running and directly on system resume, so a deadline that passed during
 // suspend still completes immediately. A completion is emitted exactly once
@@ -233,6 +261,10 @@ func (c *Controller) resetLocked() {
 func (c *Controller) Tick(now time.Time) (CompletionEvent, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.tickLocked(now.Round(0))
+}
+
+func (c *Controller) tickLocked(now time.Time) (CompletionEvent, bool) {
 	if c.state != StateRunning || now.Before(c.deadline) {
 		return CompletionEvent{}, false
 	}
@@ -283,11 +315,17 @@ func (c *Controller) Tick(now time.Time) (CompletionEvent, bool) {
 	}
 }
 
+// SnapshotNow returns the current state using the controller's own clock.
+func (c *Controller) SnapshotNow() Snapshot {
+	return c.Snapshot(c.nowTime())
+}
+
 // Snapshot returns the current state for the card and the bar. A running
 // remaining value is always derived from the deadline, never from a counter.
 func (c *Controller) Snapshot(now time.Time) Snapshot {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	now = now.Round(0)
 
 	snapshot := Snapshot{
 		State: c.state,
@@ -317,18 +355,35 @@ func (c *Controller) Snapshot(now time.Time) Snapshot {
 	}
 	if c.state != StateIdle && c.state != StateAwaitingNext {
 		snapshot.ClockText = FormatClock(snapshot.Remaining)
+		snapshot.ClockReference = ClockReference(snapshot.Total)
 	}
 	return snapshot
 }
 
-// FormatClock renders d as a fixed-width countdown, rounding up to the next
-// whole second so a freshly started 25m timer shows 25:00 and only reaches
-// 00:00 at the deadline.
-func FormatClock(d time.Duration) string {
-	if d < 0 {
-		d = 0
+// ClockReference returns the widest mask a countdown of total duration needs so
+// neighboring bar modules never shift at hour or 10-hour boundaries.
+func ClockReference(total time.Duration) string {
+	switch {
+	case total >= 10*time.Hour:
+		return "00:00:00"
+	case total >= time.Hour:
+		return "0:00:00"
+	default:
+		return "00:00"
 	}
-	seconds := int64((d + 999*time.Millisecond) / time.Second)
+}
+
+// FormatClock renders d as a fixed-width countdown, rounding any positive
+// sub-second remainder up to the next whole second so a freshly started 25m
+// timer shows 25:00 and only reaches 00:00 at the deadline.
+func FormatClock(d time.Duration) string {
+	if d <= 0 {
+		return "00:00"
+	}
+	seconds := int64(d / time.Second)
+	if d%time.Second != 0 {
+		seconds++
+	}
 	if seconds >= 3600 {
 		return fmt.Sprintf("%d:%02d:%02d", seconds/3600, (seconds%3600)/60, seconds%60)
 	}
@@ -350,11 +405,14 @@ func ParseDuration(raw string) (time.Duration, error) {
 			return 0, ErrInvalidDuration
 		}
 		minutes, err := strconv.Atoi(strings.TrimSpace(parts[0]))
-		if err != nil || minutes < 0 {
+		if err != nil || minutes < 0 || minutes > maxMinutes {
 			return 0, ErrInvalidDuration
 		}
 		seconds, err := strconv.Atoi(strings.TrimSpace(parts[1]))
 		if err != nil || seconds < 0 || seconds >= 60 {
+			return 0, ErrInvalidDuration
+		}
+		if minutes == maxMinutes && seconds > 0 {
 			return 0, ErrInvalidDuration
 		}
 		d = time.Duration(minutes)*time.Minute + time.Duration(seconds)*time.Second
@@ -365,7 +423,7 @@ func ParseDuration(raw string) (time.Duration, error) {
 		}
 		if allDigits(compact) {
 			minutes, err := strconv.Atoi(compact)
-			if err != nil {
+			if err != nil || minutes <= 0 || minutes > maxMinutes {
 				return 0, ErrInvalidDuration
 			}
 			d = time.Duration(minutes) * time.Minute
