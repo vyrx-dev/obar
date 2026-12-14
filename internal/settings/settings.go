@@ -331,11 +331,11 @@ func SaveTextModules(ids []string) error {
 	})
 }
 
-// SaveViewState stores the bar edge, tray mode, surface opacity and media label
-// form in one write, preserving every other setting and unknown key. Every
-// value is validated so a typo cannot leave the file with a value the bar would
-// reject on the next start.
-func SaveViewState(position, mode, opacity string, mediaCompact bool) error {
+// SaveViewState stores the bar edge, tray mode, surface opacity, media label
+// form, and optionally workspace style in one atomic write, preserving every
+// other setting and unknown key. Every value is validated so a typo cannot
+// leave the file with a value the bar would reject on the next start.
+func SaveViewState(position, mode, opacity string, mediaCompact bool, workspaceStyle ...string) error {
 	if position != BarPositionTop && position != BarPositionBottom {
 		return fmt.Errorf("settings: bar position %q is not top or bottom", position)
 	}
@@ -345,11 +345,21 @@ func SaveViewState(position, mode, opacity string, mediaCompact bool) error {
 	if opacity != SurfaceOpacityOpaque && opacity != SurfaceOpacityDimmed {
 		return fmt.Errorf("settings: surface opacity %q is not opaque or dim", opacity)
 	}
+	style := ""
+	if len(workspaceStyle) > 0 {
+		style = workspaceStyle[0]
+		if style != WorkspaceStyleNumbers && style != WorkspaceStylePills {
+			return fmt.Errorf("settings: workspace style %q is not numbers or pills", style)
+		}
+	}
 	return updateSettings(func(settings map[string]any) {
 		settings["barPosition"] = position
 		settings["trayMode"] = mode
 		settings["surfaceOpacity"] = opacity
 		settings["mediaCompact"] = mediaCompact
+		if style != "" {
+			settings["workspaceStyle"] = style
+		}
 	})
 }
 

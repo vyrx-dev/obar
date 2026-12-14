@@ -46,9 +46,10 @@ type Clients struct {
 	// TimerText returns the compact countdown, its stable width-reservation
 	// mask, and whether it is paused. Empty text hides the countdown, so the
 	// clock draws exactly as before.
-	TimerText func() (text, reference string, paused bool)
-	Media     *mpris.Client
-	Tray      *tray.Client
+	TimerText      func() (text, reference string, paused bool)
+	Media          *mpris.Client
+	Tray           *tray.Client
+	WorkspaceStyle modules.WorkspaceStyle
 }
 
 // traySource is the part of the tray client the bar draws. Keeping it small
@@ -347,6 +348,9 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 		timerText:     clients.TimerText,
 		media:         clients.Media,
 		tray:          clients.Tray,
+	}
+	if clients.WorkspaceStyle == modules.WorkspacePills {
+		b.workspaceStyle.Store(uint32(modules.WorkspacePills))
 	}
 	surface.Draw = b.draw
 	surface.BlurRegion = barBlurRegion
@@ -1398,13 +1402,33 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 		measureCanvas: render.Canvas{H: height},
 	}
 	d.workspaceStyle = b.WorkspaceStyle()
-	var settled bool
-	d.workspaceCells, settled = b.workspaceTransition.Advance(d.state.workspaces, d.workspaceStyle, time.Now())
-	// The flag is read by frameStep after this commit's callback fires. A
-	// settled morph draws its final frame here and then stays quiet.
-	b.workspaceAnimating.Store(!settled)
 	layout := b.currentLayout()
+	settled := true
+	if layoutHasModule(layout, ModuleWorkspaces) {
+		d.workspaceCells, settled = b.workspaceTransition.Advance(d.state.workspaces, d.workspaceStyle, time.Now())
+	} else {
+		b.workspaceTransition.Reset()
+	}
 	rightLeft := b.drawRightSection(d, layout.Right)
 	leftRight := b.drawLeftSection(d, layout.Left, rightLeft)
 	b.drawCenterSection(d, layout.Center, leftRight, rightLeft)
+	// Gate animation on actual workspace visibility so a removed or squeezed-out
+	// workspace row never schedules 140 ms of invisible repaints.
+	if b.workspaceRow.Load() == nil {
+		b.workspaceTransition.Reset()
+		b.workspaceAnimating.Store(false)
+	} else {
+		b.workspaceAnimating.Store(!settled)
+	}
+}
+
+func layoutHasModule(layout Layout, target ModuleID) bool {
+	for _, list := range [][]ModuleID{layout.Left, layout.Center, layout.Right} {
+		for _, id := range list {
+			if id == target {
+				return true
+			}
+		}
+	}
+	return false
 }

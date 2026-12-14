@@ -64,12 +64,16 @@ func WorkspaceCellAt(rowLeft int32, count int, x int32, scale int32) int {
 
 // workspaceCellState is one workspace cell's in-flight morph. start is where
 // the current segment began, target is the settled shape for the workspace's
-// current state and current is the last published frame.
+// current state and current is the last published frame. Each cell tracks its
+// own start timestamp so retargeting one workspace never restarts unrelated
+// in-flight cells.
 type workspaceCellState struct {
 	id      uint64
 	start   WorkspaceCellAnim
 	target  WorkspaceCellAnim
 	current WorkspaceCellAnim
+	started time.Time
+	running bool
 }
 
 // WorkspaceTransition owns one bar's pill animation. The zero value is ready to
@@ -79,20 +83,23 @@ type workspaceCellState struct {
 type WorkspaceTransition struct {
 	cells    []workspaceCellState
 	values   []WorkspaceCellAnim
-	targets  []WorkspaceCellAnim
-	started  time.Time
 	style    WorkspaceStyle
 	duration time.Duration
 	ready    bool
-	running  bool
+}
+
+// Reset clears the transition so the next visible draw snaps without animating.
+func (t *WorkspaceTransition) Reset() {
+	t.ready = false
 }
 
 // Advance moves the transition to now and returns the interpolated cells plus
 // whether they have settled. A settled result needs no further compositor
 // frame, so the bar stops arming frame callbacks at that point. The first
 // population, a style change and a workspace count or ID change all snap
-// without animating; a focus move retargets from the current interpolated
-// shape, so an interrupted morph never jumps.
+// without animating; a focus move retargets only the changed cell(s) from their
+// current interpolated shapes, so an interrupted morph never jumps and
+// unrelated cells keep their original deadlines.
 func (t *WorkspaceTransition) Advance(workspaces []niri.Workspace, style WorkspaceStyle, now time.Time) ([]WorkspaceCellAnim, bool) {
 	// The numbered style never animates; snapping also covers the toggle back
 	// to pills later.
@@ -102,38 +109,30 @@ func (t *WorkspaceTransition) Advance(workspaces []niri.Workspace, style Workspa
 		return t.publish(), true
 	}
 
-	t.targets = t.targets[:0]
-	changed := false
-	for _, workspace := range workspaces {
+	anyRunning := false
+	for index, workspace := range workspaces {
+		cell := &t.cells[index]
 		target := workspacePillTarget(workspace)
-		t.targets = append(t.targets, target)
-		if t.cells[len(t.targets)-1].target != target {
-			changed = true
+		if cell.target != target {
+			cell.start = t.sample(index, now)
+			cell.target = target
+			cell.started = now
+			cell.running = true
 		}
-	}
-	if changed {
-		for index := range t.cells {
-			t.cells[index].start = t.sample(index, now)
-			t.cells[index].target = t.targets[index]
+		if !cell.running {
+			cell.current = cell.target
+			continue
 		}
-		t.started = now
-		t.running = true
-	}
-	if !t.running {
-		return t.publish(), true
-	}
-	if !now.Before(t.started.Add(t.duration)) {
-		for index := range t.cells {
-			t.cells[index].current = t.cells[index].target
+		if !now.Before(cell.started.Add(t.duration)) {
+			cell.current = cell.target
+			cell.running = false
+			continue
 		}
-		t.running = false
-		return t.publish(), true
+		progress := render.EaseOutCubic(float64(now.Sub(cell.started)) / float64(t.duration))
+		cell.current = blendWorkspaceCell(cell.start, cell.target, progress)
+		anyRunning = true
 	}
-	progress := render.EaseOutCubic(float64(now.Sub(t.started)) / float64(t.duration))
-	for index := range t.cells {
-		t.cells[index].current = blendWorkspaceCell(t.cells[index].start, t.cells[index].target, progress)
-	}
-	return t.publish(), false
+	return t.publish(), !anyRunning
 }
 
 // snap replaces every cell with its settled shape and clears any running morph.
@@ -153,8 +152,6 @@ func (t *WorkspaceTransition) snap(workspaces []niri.Workspace, style WorkspaceS
 	}
 	t.style = style
 	t.ready = true
-	t.running = false
-	t.started = time.Time{}
 }
 
 // sameIDs reports whether the drawn list still holds the same workspace IDs in
@@ -174,10 +171,10 @@ func (t *WorkspaceTransition) sameIDs(workspaces []niri.Workspace) bool {
 // a retarget starts from exactly what is on screen.
 func (t *WorkspaceTransition) sample(index int, now time.Time) WorkspaceCellAnim {
 	cell := &t.cells[index]
-	if !t.running || t.duration <= 0 {
+	if !cell.running || t.duration <= 0 {
 		return cell.target
 	}
-	progress := render.EaseOutCubic(float64(now.Sub(t.started)) / float64(t.duration))
+	progress := render.EaseOutCubic(float64(now.Sub(cell.started)) / float64(t.duration))
 	return blendWorkspaceCell(cell.start, cell.target, progress)
 }
 

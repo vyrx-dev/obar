@@ -967,10 +967,7 @@ func main() {
 		theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
 	}
 	barStateSaves := newBarStateSaveSequencer(func(state barStateValue) error {
-		if err := settings.SaveViewState(state.positionName(), state.trayModeName(), state.surfaceOpacityName(), state.Compact); err != nil {
-			return err
-		}
-		return settings.SaveWorkspaceStyle(state.workspaceStyleName())
+		return settings.SaveViewState(state.positionName(), state.trayModeName(), state.surfaceOpacityName(), state.Compact, state.workspaceStyleName())
 	}, func(err error) {
 		log.Printf("obar: bar state setting: %v", err)
 	})
@@ -4094,8 +4091,9 @@ func main() {
 				snapshot := timerCtrl.SnapshotNow()
 				return snapshot.ClockText, snapshot.ClockReference, snapshot.State == timer.StatePaused
 			},
-			Media: mediaClient,
-			Tray:  trayClient,
+			Media:          mediaClient,
+			Tray:           trayClient,
+			WorkspaceStyle: workspaceStyle,
 		}, onFirstFrame)
 		if err != nil {
 			return fmt.Errorf("bar for output %q: %w", info.DisplayName, err)
