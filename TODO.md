@@ -2,10 +2,10 @@
 
 ## Current state (2026-12-14)
 
-All planned phases plus post-0.6.0 upgrades (PRs #89–#100) are merged on `main` (`1f896ca`).
-Latest 60 s idle benchmark (`scripts/measure-idle.sh` on `main`): **23.69 MB PSS**, **28.94 MB 60 s VmRSS**, **10.36 MB private dirty**, **424 kB `wl_shm`**, **0.23% CPU**, **21 threads**.
+**`0.7.0` is tagged and released** on `main` (`d30d60a`), covering PRs #89–#101 (tag `0.7.0`, GitHub release published). Settled 60 s idle benchmark (`scripts/measure-idle.sh`): **23.96 MB PSS**, **29.43 MB 60 s VmRSS**, **0.28% CPU**. No release work remains before the post-`0.7.0` roadmap.
 
-Recently shipped (PRs #89–#100):
+Recently shipped (PRs #89–#101):
+- **PR #101**: `0.7.0` release prep: version bump to `0.7.0`, synced `README.md`/website/`AGENTS.md`/`TODO.md`, and clarified historical notes.
 - **PR #100**: UX consistency polish. `settings.diskPaths` is the single folder source, seeded with five defaults (`~/Downloads`, `~/Desktop`, `~/Music`, `~/Pictures`, `~/Videos`), capped at six, with an explicit `[]` that hides the folders section and skips scanning, six categorical meter tones and a one-pixel floor per slice. The battery card is `216 px` with the human profile name on its heading and stacked rows for unknown profiles. The timer card is one inline field plus `Start` and `Pomodoro · 25/5`, with a muted danger `Cancel` and `Start` submitting the typed value like Enter. The NixOS card caps at `280 px` with its header pinned. Selection, hover, segmented active cells and the Calendar today rail are monochrome neutral; green stays reserved for live operational status.
 - **PR #99**: Pill/dot workspace style toggled via middle-click on workspaces (`settings.workspaceStyle`), `140 ms` `EaseOutCubic` `OnFrame` per-cell transitions with zero idle timers/callbacks at rest, visibility gating, and single-transaction `SaveViewState`.
 - **PR #98**: GitHub 3-tab separation (`Notifications` | `PRs & Issues` | `Social`) with per-group 12-event caps and per-tab clear/dismissal budgets; redesigned NixOS card (exact `nixpkgs` date, conditional `rebuild pending`, scrollable symlink-validated generation list) and shared compact non-NixOS distro update card without relative-age duplication.
@@ -61,7 +61,16 @@ Previously shipped on `release/final-cleanup-polish`:
   public `README.md`, `.github/PULL_REQUEST_TEMPLATE.md`, and refactored `AGENTS.md` with
   four focused skills under `agents/skills/`.
 
-Only final release tagging and GitHub release publication remain.
+## Post-0.7.0 Prioritized Roadmap
+
+- **Phase 1 — Visual & Interaction Polish**
+  - Filled inactive-monitor workspace pill (a filled pill for inactive workspaces on unfocused monitors, distinct from the active/focused states).
+  - Hover-background removal audit across every menu card.
+  - Compact Battery card redesign.
+  - Cleaner Wi-Fi/Bluetooth active-connection indicator; evaluate an open-only Bluetooth scan.
+  - Simplified Timer/Pomodoro layout with compact presets (`25`/`60`/`90`).
+- **Phase 2 — Disabled-Module Resource Gating**: stop background tasks, polling and allocations for modules disabled in `layout.json`, with instant resume when re-enabled.
+- **Phase 3 — Vertical Bar (Left & Right edges)**: staged orientation refactor with a bottom-default OSD across all positions unless explicitly overridden (detailed stages in the later roadmap below).
 
 ## Implemented follow-ups
 
@@ -250,10 +259,10 @@ restore re-times), and emits
   - [x] 14.3 Trigger: middle-click on press only, inside those ten module boxes and nowhere else; workspaces, media, recording and clock gain no middle-click; the tray group gained its own normal/drawer mode toggle (2026-11-28, not a text mode); the AI card still opens on left-click. Bluetooth left still opens the card, nix left/right stay actionless, and the empty-background middle-click keeps the Phase 12 wallpaper trigger (2026-11-27; AI added 2026-11-28)
   - [x] 14.4 Persistence: `settings.textModules` in the same `layout.json` in canonical order (cpu, memory, disk, ai, github, wifi, volume, battery, bluetooth, nix); absent or `[]` = icons, unknown ids dropped, `settings.mediaPlayer` and unknown keys preserved; a package-level settings mutex prevents lost updates and writes are temp+rename off the dispatch with a sequence guard; the layout editor preserves both settings keys; no second config file (2026-11-27; AI added 2026-11-28)
   - [x] 14.5 Tests: hit boxes, ten-module isolation, glyph presence, text/icon width and gap, persistence and reload, canonical order, unknown-id dropping, `mediaPlayer` preservation and no change to left-click, right-click, wheel or bar drag; `go test ./...` and `go test -race ./...` pass. Live: all nine toggled/restored, the Bluetooth card still opened/closed, `layout.json` kept `mediaPlayer` and wrote the nine ids; the GitHub tenth is merged and test-covered; screenshot `docs/reference/phase14-text-all.png` (2026-11-27; AI added 2026-11-28, GitHub added 2026-12-05)
-- [ ] 15. Publish prep
+- [x] 15. Publish prep
   - [x] 15.0 Licensing audit: moved wlbar's license to `LICENSES/wlbar-MIT.txt` and updated adapted file headers in `internal/wl` and `internal/render`; aligned `NOTICE` with `LICENSE` (`Copyright (c) 2026 vyrx-dev`); verified protocol notices (`layer_shell.go`, `background_effect.go`), `antigravity_mark.svg` exclusion, and added the Licensing & Attribution section to `README.md`.
   - [x] 15.1 Public documentation & contributor setup: created `README.md` (modules, build/install, flags/IPC, controls, compositor blur rules, architecture, licensing), `.github/PULL_REQUEST_TEMPLATE.md`, and refactored `AGENTS.md` into a concise entrypoint with four scoped skills under `agents/skills/`.
-  - [ ] 15.2 Tag and publish the GitHub release (optional: attach a fresh screenshot and final idle benchmark from a clean checkout in `nix develop`).
+  - [x] 15.2 Tag and publish the GitHub release: `0.7.0` tagged on `main` (`d30d60a`, PR #101) and the GitHub release published.
 
 ## Known issues
 
@@ -267,7 +276,7 @@ restore re-times), and emits
   - Standard Wayland `ext_workspace_v1` (`ext-workspace-v1`) as the compositor-agnostic default
   - Compositor-specific IPC backends where richer metadata or activation is needed: Niri (`$NIRI_SOCKET`), Hyprland (`$HYPRLAND_INSTANCE_SIGNATURE`), Sway/i3 IPC (`$SWAYSOCK`), River (`zriver_status_manager_v1`), and dwl/MangoWC
   - Useful protocol-handling references: Noctalia (`noctalia/src/compositors/`, MIT) and Tide (`CompositorBackend.cpp` — architectural reference only, GPL-3.0, never copy code).
-- [ ] **Vertical bar (left/right edges)**: Staged 4-phase orientation refactor: (1) four-edge placement + orientation-aware thickness/rect geometry; (2) 36 px icon-only vertical rail with vertical workspace cells and stacked `HH`/`MM` clock; (3) inward side-anchored popups centered on trigger module; (4) OSD/notify/drag/layout-editor integration and idle memory gate.
+- [ ] **Vertical bar (left/right edges)** (scheduled as Phase 3 above): Staged 4-phase orientation refactor: (1) four-edge placement + orientation-aware thickness/rect geometry; (2) 36 px icon-only vertical rail with vertical workspace cells and stacked `HH`/`MM` clock; (3) inward side-anchored popups centered on trigger module; (4) OSD/notify/drag/layout-editor integration and idle memory gate.
 - [ ] **Native OBAR screenshot**: Built-in screenshot trigger/card workflow native to OBAR (region/window/output capture, clipboard + file save, and native toast feedback) without heavy background daemons.
 - [ ] **Showcase video**: Record a concise showcase video demonstrating OBAR's bar, interactive cards, layout editor, wallpaper picker, notifications, and OSD.
 - [ ] Compositors without xray: keep 1.0; a client-side wallpaper-snapshot

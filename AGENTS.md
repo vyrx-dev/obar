@@ -72,7 +72,7 @@ Load the matching focused skill before making changes in that area:
 
 ## Verification Gates
 
-Run all four before finishing any code change:
+Run all five before finishing any code change:
 
 ```bash
 gofmt -l cmd internal
