@@ -2,6 +2,7 @@ package osd
 
 import (
 	"errors"
+	"fmt"
 	"image/color"
 	"testing"
 	"time"
@@ -132,72 +133,72 @@ func TestCoalesceDelayIsOneFrame(t *testing.T) {
 	}
 }
 
-func TestLayerGeometryCoversEveryOverlayChoice(t *testing.T) {
-	const width, height = 1920, 1080
-	const centred = (width - theme.OSDWidth) / 2
-	sameTopInset := theme.BarHeight + theme.OSDBarGap
-	sameBottomY := int32(height - sameTopInset - theme.OSDHeight)
-	oppositeBottomY := int32(height - theme.OSDEdgeInset - theme.OSDHeight)
-
-	tests := []struct {
-		name                    string
-		bar                     theme.BarPosition
-		position                theme.OverlayPosition
-		anchor                  uint32
-		marginTop, marginBottom int32
-		y                       int32
-	}{
-		{"top bar auto", theme.BarTop, theme.OverlayAuto, uint32(wl.AnchorLeft | wl.AnchorBottom), 0, theme.OSDEdgeInset, oppositeBottomY},
-		{"top bar top", theme.BarTop, theme.OverlayTop, uint32(wl.AnchorLeft | wl.AnchorTop), sameTopInset, 0, sameTopInset},
-		{"top bar bottom", theme.BarTop, theme.OverlayBottom, uint32(wl.AnchorLeft | wl.AnchorBottom), 0, theme.OSDEdgeInset, oppositeBottomY},
-		{"bottom bar auto", theme.BarBottom, theme.OverlayAuto, uint32(wl.AnchorLeft | wl.AnchorTop), theme.OSDEdgeInset, 0, theme.OSDEdgeInset},
-		{"bottom bar top", theme.BarBottom, theme.OverlayTop, uint32(wl.AnchorLeft | wl.AnchorTop), theme.OSDEdgeInset, 0, theme.OSDEdgeInset},
-		{"bottom bar bottom", theme.BarBottom, theme.OverlayBottom, uint32(wl.AnchorLeft | wl.AnchorBottom), 0, sameTopInset, sameBottomY},
+// TestOSDEdgeDefaultsToTheBottom pins the independent policy: auto and an
+// explicit bottom both land on the bottom edge, while only an explicit top
+// moves the capsule up. The bar's own edge plays no part.
+func TestOSDEdgeDefaultsToTheBottom(t *testing.T) {
+	if got := osdEdge(theme.OverlayTop); got != theme.BarTop {
+		t.Fatalf("osdEdge(top) = %v, want top", got)
 	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			placement := theme.OverlayPlacement{
-				Bar:      theme.BarPlacement{Position: test.bar, Height: theme.BarHeight},
-				Position: test.position,
-			}
-			anchor, marginLeft, marginTop, marginBottom := layerGeometry(width, height, placement)
-			if anchor != test.anchor || marginLeft != centred {
-				t.Fatalf("geometry = anchor %d left %d, want anchor %d left %d", anchor, marginLeft, test.anchor, centred)
-			}
-			if marginTop != test.marginTop || marginBottom != test.marginBottom {
-				t.Fatalf("margins = top %d bottom %d, want top %d bottom %d",
-					marginTop, marginBottom, test.marginTop, test.marginBottom)
-			}
-			x, y := Origin(width, height, placement)
-			if x != centred || y != test.y {
-				t.Fatalf("Origin() = (%d, %d), want (%d, %d)", x, y, centred, test.y)
-			}
-		})
+	for _, position := range []theme.OverlayPosition{theme.OverlayAuto, theme.OverlayBottom, theme.OverlayPosition(99)} {
+		if got := osdEdge(position); got != theme.BarBottom {
+			t.Fatalf("osdEdge(%v) = %v, want the bottom default", position, got)
+		}
 	}
 }
 
-// TestSameEdgeOverlayClearsTheBarMargin pins the clearance arithmetic: an
-// overlay sharing the bar's edge starts at the bar's height plus its margin,
-// with the OSD bar gap on top, so a 30 px margin is counted once.
-func TestSameEdgeOverlayClearsTheBarMargin(t *testing.T) {
-	for _, edge := range []theme.BarPosition{theme.BarTop, theme.BarBottom} {
-		placement := theme.OverlayPlacement{
-			Bar:      theme.BarPlacement{Position: edge, Height: theme.BarHeight, Margin: 30},
-			Position: theme.OverlayAuto,
-		}
-		placement.Position = theme.OverlayTop
-		if edge == theme.BarBottom {
-			placement.Position = theme.OverlayBottom
-		}
-		want := theme.BarHeight + 30 + theme.OSDBarGap
-		anchor, _, marginTop, marginBottom := layerGeometry(1920, 1080, placement)
-		if edge == theme.BarTop {
-			if anchor != uint32(wl.AnchorLeft|wl.AnchorTop) || marginTop != want {
-				t.Fatalf("top same-edge anchor/margin = %d/%d, want top/%d", anchor, marginTop, want)
+// TestLayerGeometryCoversEveryBarEdgeAndOSDChoice runs the full four bar edges
+// by three OSD choices matrix with both a flush bar and a 30 px margin. Auto
+// stays bottom-centre on every bar edge; only a shared horizontal edge adds the
+// bar's offset to the 16 px floor.
+func TestLayerGeometryCoversEveryBarEdgeAndOSDChoice(t *testing.T) {
+	const width, height = 1920, 1080
+	centred := (width - theme.OSDWidth) / 2
+	bars := []theme.BarPosition{theme.BarTop, theme.BarBottom, theme.BarLeft, theme.BarRight}
+	positions := []struct {
+		name     string
+		position theme.OverlayPosition
+		edge     theme.BarPosition
+	}{
+		{"auto", theme.OverlayAuto, theme.BarBottom},
+		{"top", theme.OverlayTop, theme.BarTop},
+		{"bottom", theme.OverlayBottom, theme.BarBottom},
+	}
+	for _, margin := range []int32{0, 30} {
+		for _, bar := range bars {
+			for _, choice := range positions {
+				t.Run(fmt.Sprintf("%s/%s/margin %d", bar.String(), choice.name, margin), func(t *testing.T) {
+					placement := theme.OverlayPlacement{
+						Bar:      theme.BarPlacement{Position: bar, Height: theme.BarHeight, Margin: margin},
+						Position: choice.position,
+					}
+					inset := theme.OSDEdgeInset
+					if choice.edge == bar {
+						inset = theme.BarHeight + margin + theme.OSDBarGap
+					}
+					anchor := uint32(wl.AnchorLeft | wl.AnchorBottom)
+					marginTop, marginBottom := int32(0), inset
+					y := int32(height - inset - theme.OSDHeight)
+					if choice.edge == theme.BarTop {
+						anchor = uint32(wl.AnchorLeft | wl.AnchorTop)
+						marginTop, marginBottom = inset, 0
+						y = inset
+					}
+					gotAnchor, marginLeft, gotTop, gotBottom := layerGeometry(width, height, placement)
+					if gotAnchor != anchor || marginLeft != centred {
+						t.Fatalf("geometry = anchor %d left %d, want anchor %d left %d",
+							gotAnchor, marginLeft, anchor, centred)
+					}
+					if gotTop != marginTop || gotBottom != marginBottom {
+						t.Fatalf("margins = top %d bottom %d, want top %d bottom %d",
+							gotTop, gotBottom, marginTop, marginBottom)
+					}
+					x, gotY := Origin(width, height, placement)
+					if x != centred || gotY != y {
+						t.Fatalf("Origin() = (%d, %d), want (%d, %d)", x, gotY, centred, y)
+					}
+				})
 			}
-		} else if anchor != uint32(wl.AnchorLeft|wl.AnchorBottom) || marginBottom != want {
-			t.Fatalf("bottom same-edge anchor/margin = %d/%d, want bottom/%d", anchor, marginBottom, want)
 		}
 	}
 }

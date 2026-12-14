@@ -83,10 +83,10 @@ func TrackFillWidth(level int) int32 {
 }
 
 // Origin is the capsule's top-left corner in output-logical pixels. It is
-// horizontally centred with a 16 px floor and sits on the overlay's own
-// resolved edge: opposite the bar by default, or on an explicitly chosen top or
-// bottom edge. When it shares the bar's edge it clears the bar's height and
-// margin with the OSDGap breath.
+// horizontally centred with a 16 px floor and sits on the OSD's own resolved
+// edge: bottom-centre by default on every bar edge, or the explicit top or
+// bottom choice. When it shares a horizontal bar's edge it clears the bar's
+// thickness and margin with the OSDGap breath.
 func Origin(outputWidth, outputHeight int32, placement theme.OverlayPlacement) (x, y int32) {
 	x = (outputWidth - theme.OSDWidth) / 2
 	if x < theme.OSDEdgeInset {
@@ -101,13 +101,24 @@ func Origin(outputWidth, outputHeight int32, placement theme.OverlayPlacement) (
 	return x, y
 }
 
+// osdEdge is the capsule's independent screen edge. It defaults to the bottom
+// on every bar edge, so a top, bottom or side bar all keep the OSD at
+// bottom-centre unless settings.osdPosition pins it to the top.
+func osdEdge(position theme.OverlayPosition) theme.BarPosition {
+	if position == theme.OverlayTop {
+		return theme.BarTop
+	}
+	return theme.BarBottom
+}
+
 // overlayInset resolves the capsule's edge and its distance from that screen
-// edge. Auto (and any invalid value) lands opposite the bar; sharing the bar's
-// edge adds the bar's own inner-edge offset to the 16 px screen floor.
+// edge. The OSD's own edge is compared directly against the bar's edge:
+// sharing a horizontal edge adds the bar's inner-edge offset to the 16 px
+// screen floor, while any other bar edge keeps the plain 16 px floor.
 func overlayInset(placement theme.OverlayPlacement) (theme.BarPosition, int32) {
-	edge := placement.Edge()
+	edge := osdEdge(placement.Position)
 	inset := theme.OSDEdgeInset
-	if placement.SameEdgeAsBar() {
+	if edge == placement.Bar.Position {
 		inset = placement.Bar.Offset() + theme.OSDBarGap
 	}
 	return edge, inset
