@@ -207,8 +207,35 @@ func wifiConnectionMeta(current network.WiFiNetwork) string {
 	return strings.Join(parts, " · ")
 }
 
+// wifiConnectedRow is one unboxed 46 px active-network row: the signal glyph,
+// the ellipsized SSID with its live status dot, a quiet band/IP/signal line,
+// and the disconnect and forget buttons. The row body is informational (no ID,
+// no hover band), so a click on the name never disconnects the network; the
+// icon buttons still report their own actions.
+func wifiConnectedRow(current network.WiFiNetwork) menu.Item {
+	row := menu.Item{
+		Icon:        wifiSignalIcon(current.Strength),
+		LargeIcon:   true,
+		Label:       current.SSID,
+		LabelDot:    theme.ActiveGreen,
+		Detail:      wifiConnectionMeta(current),
+		DetailQuiet: true,
+		Height:      46,
+		Pinned:      true,
+		KeepOpen:    true,
+		NoHover:     true,
+		ActionID:    network.WiFiDisconnectID,
+		ActionIcon:  '\uf011',
+	}
+	if current.SavedPath != "" {
+		row.ActionID2 = network.WiFiForgetID
+		row.ActionIcon2 = network.WiFiForgetIcon
+	}
+	return row
+}
+
 // wifiMenuItems builds one card: the header with the radio switch and scan
-// button, a hero box per connected network, then the available list with an
+// button, an unboxed active-network row, then the available list with an
 // explicit section heading.
 func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
 	header := menu.Header{
@@ -236,43 +263,13 @@ func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
 			continue
 		}
 		if !active {
-			items = append(items, menu.Item{Spacer: true, Height: 8, Pinned: true})
+			// 4 px after the header, 2 px between active rows.
+			items = append(items, menu.Item{Spacer: true, Height: 4, Pinned: true})
 			active = true
+		} else {
+			items = append(items, menu.Item{Spacer: true, Height: 2, Pinned: true})
 		}
-		meta := menu.Item{
-			ID:         string(current.APPath),
-			Label:      wifiConnectionMeta(current),
-			QuietLabel: true,
-			ActionID:   network.WiFiDisconnectID,
-			ActionIcon: '\uf011',
-			Height:     30,
-			Box:        true,
-			Pinned:     true,
-			KeepOpen:   true,
-			NoHover:    true,
-		}
-		if current.SavedPath != "" {
-			meta.ActionID2 = network.WiFiForgetID
-			meta.ActionIcon2 = network.WiFiForgetIcon
-		}
-		items = append(items,
-			menu.Item{Spacer: true, Height: 6, Box: true, BoxStart: true, BoxAccent: true, Pinned: true},
-			menu.Item{
-				ID:        string(current.APPath),
-				Icon:      wifiSignalIcon(current.Strength),
-				TightIcon: true,
-				Label:     current.SSID,
-				TitleFace: true,
-				Height:    28,
-				Box:       true,
-				Pinned:    true,
-				KeepOpen:  true,
-				NoHover:   true,
-			},
-			meta,
-			menu.Item{Spacer: true, Height: 6, Box: true, BoxEnd: true, Pinned: true},
-			menu.Item{Spacer: true, Height: 6, Pinned: true},
-		)
+		items = append(items, wifiConnectedRow(current))
 	}
 
 	var available []network.WiFiNetwork
@@ -282,7 +279,7 @@ func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
 		}
 	}
 	if len(available) > 0 {
-		if !active {
+		if len(items) > 0 {
 			items = append(items, menu.Item{Spacer: true, Height: 6})
 		}
 		items = append(items, menu.Item{Heading: true, Label: "available", Height: 22, Static: true})
@@ -1310,9 +1307,10 @@ func main() {
 	}
 	wifiActivations := make(chan wifiActivation, 4)
 	type bluetoothResult struct {
-		path dbus.ObjectPath
-		verb string
-		err  error
+		path   dbus.ObjectPath
+		verb   string
+		err    error
+		manual bool
 	}
 	bluetoothResults := make(chan bluetoothResult, 4)
 	bluetoothAgentRequests := make(chan bluetooth.Request, 4)
@@ -1534,6 +1532,15 @@ func main() {
 	var bluetoothSnapshot bluetooth.Snapshot
 	var bluetoothError string
 	var bluetoothShowUnnamed bool
+	// bluetoothScanTimer is the one-shot bound on obar's own discovery session.
+	// It exists only while that session is owned and the card is open; a
+	// closed, switched-away or powered-off card holds none. bluetoothLastAutoScan
+	// spaces automatic scans without any background timer, and bluetoothScanned
+	// keeps the found rows listed after the bounded session stops.
+	var bluetoothScanTimer *time.Timer
+	var bluetoothScanTimerC <-chan time.Time
+	var bluetoothLastAutoScan time.Time
+	var bluetoothScanned bool
 
 	var diskMenu *menu.Menu
 	var diskMenuBar *bar.Bar
@@ -2069,6 +2076,65 @@ func main() {
 			}
 		}()
 	}
+	// stopBluetoothScanTimer drops the one-shot 15 s bound without touching the
+	// session. Every close, menu switch, output removal and manual stop calls it
+	// so no timer survives an idle or closed card.
+	stopBluetoothScanTimer := func() {
+		if bluetoothScanTimer != nil {
+			bluetoothScanTimer.Stop()
+			bluetoothScanTimer = nil
+		}
+		bluetoothScanTimerC = nil
+	}
+	// stopBluetoothDiscovery cancels the bound and releases obar's session. The
+	// D-Bus stop runs in stopBluetoothScan's goroutine, outside the Wayland
+	// dispatch.
+	stopBluetoothDiscovery := func() {
+		stopBluetoothScanTimer()
+		stopBluetoothScan()
+	}
+	// syncBluetoothScanTimer owns the session's bound: a live owned session on
+	// an open card arms one 15 s timer, and every other state holds none.
+	syncBluetoothScanTimer := func() {
+		if bluetoothSnapshot.ScanOwned && bluetoothMenu != nil && bluetoothMenu.IsOpen() {
+			if bluetoothScanTimer == nil {
+				bluetoothScanTimer = time.NewTimer(bluetoothDiscoveryTimeout)
+				bluetoothScanTimerC = bluetoothScanTimer.C
+			}
+			return
+		}
+		stopBluetoothScanTimer()
+	}
+	// startBluetoothDiscovery opens one bounded, obar-owned session off the
+	// dispatch. The timer is armed when the ownership confirmation arrives, so a
+	// start that BlueZ follows instead of owning never gets a timer. A manual
+	// failure reports inline; an automatic one stays quiet in the card.
+	startBluetoothDiscovery := func(manual bool) {
+		stopBluetoothScanTimer()
+		go func() {
+			err := bluetoothClient.StartDiscovery()
+			select {
+			case bluetoothResults <- bluetoothResult{verb: "scan", err: err, manual: manual}:
+			default:
+			}
+		}()
+	}
+	// maybeAutoStartBluetoothDiscovery is the automatic scan gate. It runs when
+	// the card opens and when the radio's powered confirmation arrives, and does
+	// nothing while audio plays, another client scans, the radio is off, or the
+	// 30 s cooldown is still running.
+	maybeAutoStartBluetoothDiscovery := func() {
+		if bluetoothMenu == nil || !bluetoothMenu.IsOpen() {
+			return
+		}
+		now := time.Now()
+		if !bluetoothAutoScanAllowed(bluetoothSnapshot, bluetoothLastAutoScan, now) {
+			return
+		}
+		bluetoothLastAutoScan = now
+		bluetoothScanned = true
+		startBluetoothDiscovery(false)
+	}
 	// cancelBluetoothPairings aborts the pairings still waiting for an agent
 	// reply. Only the pairing entries count; a radio, scan, connect or forget
 	// action owns its own outcome.
@@ -2095,8 +2161,9 @@ func main() {
 		cancelBluetoothPairings()
 		bluetoothPending = make(map[dbus.ObjectPath]string)
 		bluetoothShowUnnamed = false
+		bluetoothScanned = false
 		stopBluetoothAgent()
-		stopBluetoothScan()
+		stopBluetoothDiscovery()
 		if m != nil {
 			m.Close()
 		}
@@ -2327,7 +2394,7 @@ func main() {
 		if bluetoothMenu == nil || !bluetoothMenu.IsOpen() {
 			return
 		}
-		header, items := bluetoothMenuItems(bluetoothSnapshot, bluetoothPending, bluetoothError, bluetoothShowUnnamed)
+		header, items := bluetoothMenuItems(bluetoothSnapshot, bluetoothPending, bluetoothError, bluetoothShowUnnamed, bluetoothScanned)
 		bluetoothMenu.SetItems(header, items)
 	}
 	runBluetoothAction := func(path dbus.ObjectPath, busyText, verb string, action func() error) {
@@ -2350,26 +2417,19 @@ func main() {
 				return bluetoothClient.SetPowered(powered)
 			})
 		case item.ID == bluetoothRefreshID:
-			// Refresh discovery from the header button. No pending row: the
-			// spinner already reports the scan, and another client's scan is
-			// left alone.
-			if bluetoothSnapshot.Discovering && !bluetoothSnapshot.ScanOwned {
-				return
+			// Refresh discovery from the header button. The spinner already
+			// reports the scan, and another client's scan is left alone.
+			switch bluetoothManualScan(bluetoothSnapshot) {
+			case bluetoothScanStop:
+				bluetoothError = ""
+				refreshBluetoothMenu()
+				stopBluetoothDiscovery()
+			case bluetoothScanStart:
+				bluetoothError = ""
+				bluetoothScanned = true
+				refreshBluetoothMenu()
+				startBluetoothDiscovery(true)
 			}
-			stop := bluetoothSnapshot.Discovering
-			bluetoothError = ""
-			refreshBluetoothMenu()
-			go func() {
-				action := bluetoothClient.StartDiscovery
-				if stop {
-					action = bluetoothClient.StopDiscovery
-				}
-				err := action()
-				select {
-				case bluetoothResults <- bluetoothResult{verb: "scan", err: err}:
-				default:
-				}
-			}()
 		case item.ID == bluetoothUnnamedID:
 			// Expanding or collapsing only changes which available rows are
 			// drawn; no device lookup and no D-Bus work. KeepOpen keeps the
@@ -2395,7 +2455,7 @@ func main() {
 				return
 			}
 		default:
-			device, ok := bluetoothClient.Device(dbus.ObjectPath(item.ID))
+			device, ok := bluetoothClickDevice(bluetoothSnapshot, item.ID)
 			if !ok {
 				return
 			}
@@ -2451,7 +2511,8 @@ func main() {
 		}
 		bluetoothSnapshot = bluetoothClient.Snapshot()
 		bluetoothShowUnnamed = false
-		header, items := bluetoothMenuItems(bluetoothSnapshot, bluetoothPending, bluetoothError, bluetoothShowUnnamed)
+		bluetoothScanned = bluetoothSnapshot.Discovering
+		header, items := bluetoothMenuItems(bluetoothSnapshot, bluetoothPending, bluetoothError, bluetoothShowUnnamed, bluetoothScanned)
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleBluetooth))
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: bluetooth menu: %v", err)
@@ -2459,6 +2520,8 @@ func main() {
 			return
 		}
 		bluetoothMenu, bluetoothMenuBar = m, b
+		syncBluetoothScanTimer()
+		maybeAutoStartBluetoothDiscovery()
 		// Registering the agent connects to the system bus and calls BlueZ,
 		// so it runs off the dispatch; the result lands in the main select.
 		epoch := menuEpoch.Load()
@@ -3620,8 +3683,9 @@ func main() {
 			cancelBluetoothPairings()
 			bluetoothPending = make(map[dbus.ObjectPath]string)
 			bluetoothShowUnnamed = false
+			bluetoothScanned = false
 			stopBluetoothAgent()
-			stopBluetoothScan()
+			stopBluetoothDiscovery()
 		}
 		destroy(bluetoothCard)
 
@@ -4408,6 +4472,11 @@ func main() {
 
 	for {
 		select {
+		case <-bluetoothScanTimerC:
+			// The bounded session reached its 15 s: release obar's discovery
+			// session off the dispatch. The rows the scan found stay visible.
+			stopBluetoothScanTimer()
+			stopBluetoothScan()
 		case <-wallpaperWarmStarts:
 			scales := make([]int32, 0, len(bars))
 			for _, b := range bars {
@@ -4609,7 +4678,30 @@ func main() {
 		case <-networkClient.Updates():
 			invalidateAll()
 		case <-bluetoothClient.Updates():
+			previous := bluetoothSnapshot
 			bluetoothSnapshot = bluetoothClient.Snapshot()
+			if bluetoothMenu != nil && bluetoothMenu.IsOpen() {
+				if bluetoothSnapshot.Discovering {
+					bluetoothScanned = true
+				}
+				switch {
+				case !bluetoothSnapshot.Present:
+					// The adapter went away: release the session and its bound
+					// without waiting for another event.
+					stopBluetoothDiscovery()
+				case !bluetoothSnapshot.Powered:
+					if previous.Powered || bluetoothScanTimer != nil {
+						// A powered-off adapter has no live results to retain.
+						bluetoothScanned = false
+						stopBluetoothDiscovery()
+					}
+				case !previous.Powered:
+					// The radio's powered confirmation arrived while the card
+					// is open; run the same audio/cooldown-aware auto check.
+					maybeAutoStartBluetoothDiscovery()
+				}
+			}
+			syncBluetoothScanTimer()
 			refreshBluetoothMenu()
 			invalidateAll()
 		case <-mediaClient.Updates():
@@ -4693,7 +4785,11 @@ func main() {
 		case result := <-bluetoothResults:
 			delete(bluetoothPending, result.path)
 			if result.err != nil {
-				bluetoothError = bluetoothFailureMessage(result.verb)
+				// An automatic scan failure stays quiet in the card; a manual
+				// refresh reports its own failure.
+				if result.verb != "scan" || result.manual {
+					bluetoothError = bluetoothFailureMessage(result.verb)
+				}
 				logBluetoothOnce(result.err)
 			} else {
 				bluetoothError = ""
