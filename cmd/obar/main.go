@@ -1068,11 +1068,23 @@ func main() {
 	}, theme.OverlayPlacement{Bar: barPlacement, Position: osdOverlayPos})
 	defer osdGroup.Close()
 
+	// Resolve the effective layout before any optional backend starts. A
+	// module disabled in layout.json must not create its client, open a bus
+	// connection or run a startup probe.
+	layoutModules := settings.DefaultModules()
+	barLayout := bar.LayoutFromModules(layoutModules)
+	if settingsErr == nil {
+		layoutModules = loadedSettings.Modules
+		barLayout = bar.LayoutFromModules(layoutModules)
+	}
+	demand := moduleDemand{enabled: enabledModuleSet(barLayout)}
+
 	niriClient := niri.NewClient()
-	clockClient := clock.New()
-	defer clockClient.Close()
 	resumeUpdates := clock.WatchResume()
-	batteryClient := battery.New()
+	var clockClient *clock.Clock
+	var clockUpdates <-chan struct{}
+	var batteryClient *battery.Client
+	var batteryUpdates <-chan struct{}
 	audioClient := audio.New()
 	defer audioClient.Close()
 	var brightnessClient *brightness.Client
@@ -1081,16 +1093,17 @@ func main() {
 			brightnessClient.Close()
 		}
 	}()
-	updateClient := lastupdate.New()
-	defer updateClient.Close()
-	systemClient := system.New()
+	var updateClient *lastupdate.Client
+	var updatesUpdates <-chan struct{}
+	systemClient := system.NewWithSampling(systemSamplingFor(demand))
 	defer systemClient.Close()
-	networkClient := network.New()
-	defer networkClient.Close()
-	bluetoothClient := bluetooth.New()
-	defer bluetoothClient.Close()
-	mediaClient := mpris.New()
-	defer mediaClient.Close()
+	var networkClient *network.Client
+	var networkUpdates <-chan struct{}
+	var bluetoothClient *bluetooth.Client
+	var bluetoothUpdates <-chan struct{}
+	var mediaClient *mpris.Client
+	var mediaUpdates <-chan struct{}
+	var mediaReselections <-chan struct{}
 	aiClient := aiusage.New()
 	aiAvailable := aiClient.Available()
 	if !aiAvailable {
@@ -1100,7 +1113,8 @@ func main() {
 	var aiLabel atomic.Pointer[aiLabelValue]
 	aiLabel.Store(&aiLabelValue{LongPercent: -1})
 	// GitHub is read-only and fully optional. gh is checked once for PATH and
-	// once for an authenticated account; the module stays hidden otherwise.
+	// once for an authenticated account only while the module is wanted; the
+	// module stays hidden otherwise.
 	ghClient := github.New()
 	gh := githubCard{}
 	ghEnabledFlag := *githubEnabled
@@ -1109,12 +1123,11 @@ func main() {
 		log.Printf("obar: github: gh unavailable; module hidden")
 	}
 	ghAuthenticated := false
-	githubAuthResults := make(chan bool, 1)
-	if ghAvailable {
-		go func() {
-			githubAuthResults <- ghClient.Authenticated(context.Background())
-		}()
+	type githubAuthResult struct {
+		authenticated bool
+		generation    uint64
 	}
+	githubAuthResults := make(chan githubAuthResult, 1)
 	var ghLabel atomic.Pointer[githubLabelValue]
 	ghLabel.Store(&githubLabelValue{})
 	textState := newTextModuleState(nil)
@@ -1124,15 +1137,10 @@ func main() {
 	layoutSaves := newLayoutSaveSequencer(settings.SaveModules, func(err error) {
 		log.Printf("obar: layout setting: %v", err)
 	})
-	layoutModules := settings.DefaultModules()
-	barLayout := bar.LayoutFromModules(layoutModules)
+	mediaPreferred := ""
 	if settingsErr == nil {
-		if loadedSettings.MediaPlayer != "" {
-			mediaClient.Select(loadedSettings.MediaPlayer)
-		}
+		mediaPreferred = loadedSettings.MediaPlayer
 		textState = newTextModuleState(loadedSettings.TextModules)
-		layoutModules = loadedSettings.Modules
-		barLayout = bar.LayoutFromModules(layoutModules)
 	}
 	trayClient := tray.New(*trayShowPassive)
 	defer trayClient.Close()
@@ -1163,6 +1171,13 @@ func main() {
 	defer keyboard.Close()
 
 	bars := make(map[*wl.Output]*bar.Bar)
+
+	// Reconcile is filled in once every card and backend variable exists; the
+	// open/close paths and the event loop all funnel through it.
+	var reconcileDemand func()
+	var requestAIUsage func(fromOpen bool)
+	var requestGitHubNotifications func(fromOpen, manual bool)
+	var requestGitHubProfile func(manual bool)
 	// barHidden is the session-only `obar --bar hide` state; new bars inherit
 	// it on hot-plug. interactionGate keeps one menu or bar request in flight.
 	var barHidden bool
@@ -1326,6 +1341,7 @@ func main() {
 	bluetoothAgentOpens := make(chan bluetoothAgentOpen, 4)
 	bluetoothNotices := make(chan bluetooth.Notice, 4)
 	bluetoothPending := make(map[dbus.ObjectPath]string)
+	var bluetoothOpsInFlight int
 	menuCloses := make(chan struct{}, 4)
 	type diskProbeResult struct {
 		epoch          uint64
@@ -1499,6 +1515,8 @@ func main() {
 	var batteryMenuBar *bar.Bar
 	var profilesCache []string
 	var currentProfile string
+	var profilesCachedAt time.Time
+	const profileListTTL = 60 * time.Second
 	var refreshInFlight bool
 	var profileListGen uint64
 	var profileListInFlightGen uint64
@@ -1578,7 +1596,7 @@ func main() {
 
 	var mediaMenu *menu.Menu
 	var mediaMenuBar *bar.Bar
-	media := mediaCard{media: mediaClient}
+	media := mediaCard{}
 	var mediaTrack mpris.NowPlaying
 	var mediaPositionState mediaPosition
 	var mediaPositionGeneration uint64
@@ -1586,6 +1604,11 @@ func main() {
 	var mediaArtURL string
 	var mediaCurrentPage = mediaMainPage
 	var mediaPendingMain bool
+	var mediaReady bool
+	var mediaPendingOpen bool
+	var mediaPendingBar *bar.Bar
+	var mediaReadyCancel chan struct{}
+	mediaReadyUpdates := make(chan *mpris.Client, 1)
 	var mediaSettingFailureOnce sync.Once
 	artLoader := artwork.NewLoader()
 	mediaActionResults := make(chan error, 4)
@@ -1643,6 +1666,8 @@ func main() {
 	var aiMenu *menu.Menu
 	var aiMenuBar *bar.Bar
 	var aiUsageInFlight bool
+	var aiRequestCancel context.CancelFunc
+	var aiRequestGeneration uint64
 	var aiLastSuccess time.Time
 	var aiLastAttempt time.Time
 	var aiPanelOrder []string
@@ -1664,6 +1689,11 @@ func main() {
 	var githubMarkReadInFlight bool
 	var githubLastManual time.Time
 	var githubRateLimitedUntil time.Time
+	var githubCtx context.Context
+	var githubCancel context.CancelFunc
+	var githubGeneration uint64
+	var githubAuthInFlight bool
+	var githubAuthChecked bool
 	githubPollInterval := githubMinPollInterval
 	githubToastURLs := make(map[uint32]string)
 	var githubToastOrder []uint32
@@ -1686,30 +1716,349 @@ func main() {
 	var wallpaperCommandBusy atomic.Bool
 	var notifyCommandBusy atomic.Bool
 	type aiUsageResult struct {
-		report aiusage.Report
-		err    error
+		report     aiusage.Report
+		err        error
+		generation uint64
 	}
 	aiUsageResults := make(chan aiUsageResult, 4)
 	aiRefreshes := make(chan struct{}, 1)
 
 	type githubNotificationsResult struct {
-		result github.NotificationResult
-		err    error
-		manual bool
+		result     github.NotificationResult
+		err        error
+		manual     bool
+		generation uint64
 	}
 	githubNotifications := make(chan githubNotificationsResult, 4)
 	type githubProfileResult struct {
-		snapshot github.ActivitySnapshot
-		err      error
-		manual   bool
+		snapshot   github.ActivitySnapshot
+		err        error
+		manual     bool
+		generation uint64
 	}
 	githubProfiles := make(chan githubProfileResult, 4)
-	githubMarkReads := make(chan error, 4)
+	type githubMarkReadResult struct {
+		err        error
+		generation uint64
+	}
+	githubMarkReads := make(chan githubMarkReadResult, 4)
 	type githubThreadReadResult struct {
-		threadID string
-		err      error
+		threadID   string
+		err        error
+		generation uint64
 	}
 	githubThreadReads := make(chan githubThreadReadResult, 16)
+
+	// applyBackendsToBars hands every existing output the current optional
+	// client set. A nil client hides its module immediately; a newly started
+	// one repaints from the same values the next frame.
+	applyBackendsToBars := func() {
+		backends := bar.Backends{
+			Battery:   batteryClient,
+			Updates:   updateClient,
+			Network:   networkClient,
+			Bluetooth: bluetoothClient,
+			Media:     mediaClient,
+		}
+		for _, b := range bars {
+			b.SetBackends(backends)
+		}
+	}
+
+	startClock := func() {
+		if clockClient != nil {
+			return
+		}
+		clockClient = clock.New()
+		clockUpdates = clockClient.Updates()
+	}
+	stopClock := func() {
+		if clockClient == nil {
+			return
+		}
+		clockClient.Close()
+		clockClient, clockUpdates = nil, nil
+	}
+	startBattery := func() {
+		if batteryClient != nil {
+			return
+		}
+		batteryClient = battery.New()
+		batteryUpdates = batteryClient.Updates()
+		applyBackendsToBars()
+	}
+	stopBattery := func() {
+		if batteryClient == nil {
+			return
+		}
+		batteryClient.Close()
+		batteryClient, batteryUpdates = nil, nil
+		applyBackendsToBars()
+	}
+	startUpdates := func() {
+		if updateClient != nil {
+			return
+		}
+		updateClient = lastupdate.New()
+		updatesUpdates = updateClient.Updates()
+		applyBackendsToBars()
+	}
+	stopUpdates := func() {
+		if updateClient == nil {
+			return
+		}
+		updateClient.Close()
+		updateClient, updatesUpdates = nil, nil
+		applyBackendsToBars()
+	}
+	startNetwork := func() {
+		if networkClient != nil {
+			return
+		}
+		networkClient = network.New()
+		networkUpdates = networkClient.Updates()
+		applyBackendsToBars()
+	}
+	stopNetwork := func() {
+		if networkClient == nil {
+			return
+		}
+		networkClient.Close()
+		networkClient, networkUpdates = nil, nil
+		applyBackendsToBars()
+	}
+	startBluetooth := func() {
+		if bluetoothClient != nil {
+			return
+		}
+		bluetoothClient = bluetooth.New()
+		bluetoothUpdates = bluetoothClient.Updates()
+		applyBackendsToBars()
+	}
+	stopBluetooth := func() {
+		if bluetoothClient == nil {
+			return
+		}
+		bluetoothClient.Close()
+		bluetoothClient, bluetoothUpdates = nil, nil
+		applyBackendsToBars()
+	}
+	startMedia := func() {
+		if mediaClient != nil {
+			return
+		}
+		client := mpris.New()
+		mediaClient = client
+		media.media = client
+		mediaReady = false
+		if mediaPreferred != "" {
+			client.Select(mediaPreferred)
+		}
+		mediaUpdates = client.Updates()
+		mediaReselections = client.Reselections()
+		cancel := make(chan struct{})
+		mediaReadyCancel = cancel
+		applyBackendsToBars()
+		go func() {
+			select {
+			case <-client.Ready():
+				select {
+				case mediaReadyUpdates <- client:
+				case <-cancel:
+				}
+			case <-cancel:
+			}
+		}()
+	}
+	stopMedia := func() {
+		if mediaReadyCancel != nil {
+			close(mediaReadyCancel)
+			mediaReadyCancel = nil
+		}
+		if mediaClient == nil {
+			return
+		}
+		mediaClient.Close()
+		mediaClient, mediaUpdates, mediaReselections = nil, nil, nil
+		media.media = nil
+		mediaReady = false
+		mediaPendingOpen, mediaPendingBar = false, nil
+		applyBackendsToBars()
+	}
+	// startGitHub creates one shared request context and runs the lazy auth
+	// check. Periodic reads use the same context, so disabling the module
+	// cancels every subprocess instead of letting one land on a hidden bar.
+	startGitHub := func() {
+		if !ghEnabledFlag || !ghAvailable {
+			return
+		}
+		if githubCtx == nil {
+			githubCtx, githubCancel = context.WithCancel(context.Background())
+			githubGeneration++
+		}
+		if ghAuthenticated {
+			requestGitHubNotifications(true, false)
+			requestGitHubProfile(false)
+			return
+		}
+		if githubAuthChecked || githubAuthInFlight {
+			return
+		}
+		githubAuthInFlight = true
+		generation := githubGeneration
+		ctx := githubCtx
+		go func() {
+			githubAuthResults <- githubAuthResult{
+				authenticated: ghClient.Authenticated(ctx),
+				generation:    generation,
+			}
+		}()
+	}
+	stopGitHub := func() {
+		if githubCancel != nil {
+			githubCancel()
+			githubCancel = nil
+			githubGeneration++
+		}
+		githubAuthInFlight = false
+		githubInFlight = false
+		githubProfileInFlight = false
+		githubMarkReadInFlight = false
+	}
+	var githubActive, aiActive bool
+	cancelAIRequest := func() {
+		if aiRequestCancel != nil {
+			aiRequestCancel()
+			aiRequestCancel = nil
+		}
+		aiRequestGeneration++
+		aiUsageInFlight = false
+	}
+
+	menuOpen := func(m *menu.Menu) bool { return m != nil && m.IsOpen() }
+	cardDemand := func() moduleSet {
+		var cards moduleSet
+		cards[bar.ModuleBattery] = menuOpen(batteryMenu)
+		cards[bar.ModuleMemory] = menuOpen(memoryMenu)
+		cards[bar.ModuleDisk] = menuOpen(diskMenu)
+		cards[bar.ModuleCPU] = menuOpen(cpuMenu)
+		cards[bar.ModuleAI] = menuOpen(aiMenu)
+		cards[bar.ModuleUpdates] = menuOpen(updateMenu)
+		cards[bar.ModuleGitHub] = menuOpen(githubMenu)
+		cards[bar.ModuleWiFi] = menuOpen(wifiMenu)
+		cards[bar.ModuleBluetooth] = menuOpen(bluetoothMenu) || bluetoothOpsInFlight > 0
+		cards[bar.ModuleMedia] = menuOpen(mediaMenu) || mediaPendingOpen
+		return cards
+	}
+
+	lifecycle := moduleLifecycle{}
+	reconcileDemand = func() {
+		next := moduleDemand{
+			enabled: enabledModuleSet(barLayout),
+			cards:   cardDemand(),
+		}
+		previous := demand
+		demand = next
+
+		if to := systemSamplingFor(next); to != systemSamplingFor(previous) {
+			systemClient.SetSampling(to)
+		}
+
+		var desired moduleSet
+		for _, id := range [...]bar.ModuleID{
+			bar.ModuleClock,
+			bar.ModuleUpdates,
+			bar.ModuleBattery,
+			bar.ModuleWiFi,
+			bar.ModuleBluetooth,
+			bar.ModuleMedia,
+		} {
+			desired[id] = next.wants(id)
+		}
+		start, stop := lifecycle.plan(desired)
+		for _, id := range [...]bar.ModuleID{
+			bar.ModuleClock,
+			bar.ModuleUpdates,
+			bar.ModuleBattery,
+			bar.ModuleWiFi,
+			bar.ModuleBluetooth,
+			bar.ModuleMedia,
+		} {
+			if !stop[id] {
+				continue
+			}
+			switch id {
+			case bar.ModuleClock:
+				stopClock()
+			case bar.ModuleUpdates:
+				stopUpdates()
+			case bar.ModuleBattery:
+				stopBattery()
+			case bar.ModuleWiFi:
+				stopNetwork()
+			case bar.ModuleBluetooth:
+				stopBluetooth()
+			case bar.ModuleMedia:
+				stopMedia()
+			}
+		}
+		for _, id := range [...]bar.ModuleID{
+			bar.ModuleClock,
+			bar.ModuleUpdates,
+			bar.ModuleBattery,
+			bar.ModuleWiFi,
+			bar.ModuleBluetooth,
+			bar.ModuleMedia,
+		} {
+			if !start[id] {
+				continue
+			}
+			switch id {
+			case bar.ModuleClock:
+				startClock()
+			case bar.ModuleUpdates:
+				startUpdates()
+			case bar.ModuleBattery:
+				startBattery()
+			case bar.ModuleWiFi:
+				startNetwork()
+			case bar.ModuleBluetooth:
+				startBluetooth()
+			case bar.ModuleMedia:
+				startMedia()
+			}
+		}
+
+		if next.wants(bar.ModuleAI) {
+			if !aiActive {
+				aiActive = true
+				if requestAIUsage != nil {
+					requestAIUsage(false)
+				}
+			}
+		} else if aiActive {
+			aiActive = false
+			cancelAIRequest()
+		}
+		if next.wants(bar.ModuleGitHub) {
+			if !githubActive {
+				githubActive = true
+				startGitHub()
+			}
+		} else if githubActive {
+			githubActive = false
+			stopGitHub()
+		}
+	}
+	defer func() {
+		stopClock()
+		stopBattery()
+		stopUpdates()
+		stopNetwork()
+		stopBluetooth()
+		stopMedia()
+		stopGitHub()
+	}()
 
 	stopWiFiSession := func() {
 		wifiGeneration++
@@ -1726,6 +2075,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
+		reconcileDemand()
 	}
 	closeMemoryMenu := func() {
 		m := memoryMenu
@@ -1735,6 +2085,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
+		reconcileDemand()
 	}
 	closeWiFiMenu := func() {
 		m := wifiMenu
@@ -1743,6 +2094,7 @@ func main() {
 			m.Close()
 		}
 		stopWiFiSession()
+		reconcileDemand()
 	}
 	closeDiskMenu := func() {
 		m := diskMenu
@@ -1754,6 +2106,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
+		reconcileDemand()
 	}
 	closeTrayMenu := func() {
 		card, session := trayMenu, trayMenuSession
@@ -1793,6 +2146,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
+		reconcileDemand()
 	}
 	// resetCPUSample invalidates a warmup sample in flight and drops the
 	// baseline, so a closed card leaves no process-table state behind.
@@ -1814,6 +2168,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
+		reconcileDemand()
 	}
 	closeCalendarMenu := func() {
 		m := calendarMenu
@@ -1836,6 +2191,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
+		reconcileDemand()
 	}
 	closeUpdateMenu := func() {
 		m := updateMenu
@@ -1843,6 +2199,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
+		reconcileDemand()
 	}
 	closeGitHubMenu := func() {
 		m := githubMenu
@@ -1850,6 +2207,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
+		reconcileDemand()
 	}
 	closeNotifyHistoryMenu := func() {
 		m := notifyHistoryMenu
@@ -2176,6 +2534,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
+		reconcileDemand()
 	}
 	closeMenus = func() {
 		menuEpoch.Add(1)
@@ -2196,6 +2555,8 @@ func main() {
 		closeNotifyHistoryMenu()
 		closeLayoutMenu()
 		closeWallpaperMenu()
+		mediaPendingOpen, mediaPendingBar = false, nil
+		reconcileDemand()
 	}
 	// applyLayoutModules gives every output the same new order and refreshes
 	// the open editor rows. The caller writes the file once, off the dispatch.
@@ -2210,6 +2571,7 @@ func main() {
 		if layoutMenu != nil && layoutMenu.IsOpen() {
 			layoutMenu.SetLayoutEntries(entries)
 		}
+		reconcileDemand()
 	}
 	settleLayoutNow := func(entries []menu.LayoutEntry) {
 		modules, changed := settleLayoutEntries(entries, layoutModules,
@@ -2358,6 +2720,7 @@ func main() {
 		if bars[b.Output()] != b {
 			return
 		}
+		defer reconcileDemand()
 		closeMenus()
 		menuEpoch.Add(1)
 		m := wifiMenus[b]
@@ -2408,8 +2771,10 @@ func main() {
 	}
 	runBluetoothAction := func(path dbus.ObjectPath, busyText, verb string, action func() error) {
 		bluetoothPending[path] = busyText
+		bluetoothOpsInFlight++
 		bluetoothError = ""
 		refreshBluetoothMenu()
+		reconcileDemand()
 		go func() {
 			err := action()
 			select {
@@ -2497,7 +2862,9 @@ func main() {
 		if bars[b.Output()] != b {
 			return
 		}
+		defer reconcileDemand()
 		closeMenus()
+		startBluetooth()
 		menuEpoch.Add(1)
 		m := bluetoothMenus[b]
 		if m == nil {
@@ -2619,6 +2986,7 @@ func main() {
 		if bars[b.Output()] != b {
 			return nil
 		}
+		defer reconcileDemand()
 		closeMenus()
 		m := diskMenus[b]
 		if m == nil {
@@ -2863,17 +3231,10 @@ func main() {
 		default:
 		}
 	}
-	openMediaMenu := func(b *bar.Bar) error {
-		if bars[b.Output()] != b {
-			return errors.New("no bar for output")
-		}
-		track, err := selectedMedia(mediaClient)
-		if err != nil {
-			// No player or a stopped one: a click does nothing rather than
-			// opening an empty card, and `--menu media` reports it.
-			return err
-		}
-		closeMenus()
+	// showMediaMenu opens the card for an already selected track. Callers have
+	// closed any other card; the initial open and the deferred lazy-discovery
+	// open share this path so neither restarts the client.
+	showMediaMenu := func(b *bar.Bar, track mpris.NowPlaying) error {
 		menuEpoch.Add(1)
 		m := mediaMenus[b]
 		if m == nil {
@@ -2904,6 +3265,25 @@ func main() {
 		mediaMenu, mediaMenuBar = m, b
 		requestMediaPosition()
 		return nil
+	}
+	openMediaMenu := func(b *bar.Bar) error {
+		if bars[b.Output()] != b {
+			return errors.New("no bar for output")
+		}
+		defer reconcileDemand()
+		closeMenus()
+		startMedia()
+		if !mediaReady {
+			mediaPendingOpen, mediaPendingBar = true, b
+			return nil
+		}
+		track, err := selectedMedia(mediaClient)
+		if err != nil {
+			// No player or a stopped one: a click does nothing rather than
+			// opening an empty card, and `--menu media` reports it.
+			return err
+		}
+		return showMediaMenu(b, track)
 	}
 	handleMediaClick := func(b *bar.Bar) {
 		if mediaMenu != nil && mediaMenuBar == b && mediaMenu.IsOpen() {
@@ -3004,6 +3384,7 @@ func main() {
 		if bars[b.Output()] != b {
 			return errors.New("no bar for output")
 		}
+		defer reconcileDemand()
 		closeMenus()
 		menuEpoch.Add(1)
 		m := cpuMenus[b]
@@ -3112,6 +3493,7 @@ func main() {
 		if bars[b.Output()] != b {
 			return nil
 		}
+		defer reconcileDemand()
 		closeMenus()
 		menuEpoch.Add(1)
 		memoryMenuEpoch++
@@ -3170,8 +3552,8 @@ func main() {
 	}
 	// requestAIUsage runs one usage read at a time off the dispatch path. The
 	// 5-minute tick, the card open and the footer action funnel through it.
-	requestAIUsage := func(fromOpen bool) {
-		if !aiAvailable || aiUsageInFlight {
+	requestAIUsage = func(fromOpen bool) {
+		if !demand.wants(bar.ModuleAI) || !aiAvailable || aiUsageInFlight {
 			return
 		}
 		now := time.Now()
@@ -3180,10 +3562,14 @@ func main() {
 		}
 		aiUsageInFlight = true
 		aiLastAttempt = now
+		aiRequestGeneration++
+		generation := aiRequestGeneration
+		ctx, cancel := context.WithCancel(context.Background())
+		aiRequestCancel = cancel
 		refreshAIMenu()
 		go func() {
-			report, err := aiClient.Usage(context.Background())
-			aiUsageResults <- aiUsageResult{report: report, err: err}
+			report, err := aiClient.Usage(ctx)
+			aiUsageResults <- aiUsageResult{report: report, err: err, generation: generation}
 		}()
 	}
 	handleAISelect := func(item menu.Item) {
@@ -3198,6 +3584,7 @@ func main() {
 		if bars[b.Output()] != b {
 			return
 		}
+		defer reconcileDemand()
 		closeMenus()
 		menuEpoch.Add(1)
 		m := aiMenus[b]
@@ -3292,7 +3679,7 @@ func main() {
 	// refreshUpdateMenu repaints the open card from a fresh on-demand Detail read.
 	// A closed card owns no reads, no timers and no buffers.
 	refreshUpdateMenu := func() {
-		if updateMenu == nil || !updateMenu.IsOpen() {
+		if updateMenu == nil || !updateMenu.IsOpen() || updateClient == nil || updateMenuBar == nil {
 			return
 		}
 		now := time.Now()
@@ -3303,7 +3690,9 @@ func main() {
 		if bars[b.Output()] != b {
 			return errors.New("no such output")
 		}
+		defer reconcileDemand()
 		closeMenus()
+		startUpdates()
 		menuEpoch.Add(1)
 		m := updateMenus[b]
 		if m == nil {
@@ -3373,8 +3762,8 @@ func main() {
 	}
 	// requestGitHubNotifications runs one notifications read at a time. The
 	// 120 s tick, the card open and the manual refresh all funnel through it.
-	requestGitHubNotifications := func(fromOpen, manual bool) {
-		if !ghEnabledFlag || !ghAvailable || !ghAuthenticated {
+	requestGitHubNotifications = func(fromOpen, manual bool) {
+		if !demand.wants(bar.ModuleGitHub) || !ghEnabledFlag || !ghAvailable || !ghAuthenticated {
 			return
 		}
 		now := time.Now()
@@ -3386,17 +3775,22 @@ func main() {
 		}
 		githubInFlight = true
 		githubLastAttempt = now
+		generation := githubGeneration
+		ctx := githubCtx
+		if ctx == nil {
+			ctx = context.Background()
+		}
 		condition := github.Condition{ETag: gh.etag, LastModified: gh.lastModified}
 		refreshGitHubMenu()
 		go func() {
-			result, err := ghClient.Notifications(context.Background(), condition)
-			githubNotifications <- githubNotificationsResult{result: result, err: err, manual: manual}
+			result, err := ghClient.Notifications(ctx, condition)
+			githubNotifications <- githubNotificationsResult{result: result, err: err, manual: manual, generation: generation}
 		}()
 	}
 	// requestGitHubProfile reads the combined Activity snapshot lazily on the
 	// Activity tab, at most once every 30 minutes unless the manual button asks.
-	requestGitHubProfile := func(manual bool) {
-		if !ghEnabledFlag || !ghAvailable || !ghAuthenticated {
+	requestGitHubProfile = func(manual bool) {
+		if !demand.wants(bar.ModuleGitHub) || !ghEnabledFlag || !ghAvailable || !ghAuthenticated {
 			return
 		}
 		now := time.Now()
@@ -3408,10 +3802,15 @@ func main() {
 		}
 		githubProfileInFlight = true
 		githubProfileAttempt = now
+		generation := githubGeneration
+		ctx := githubCtx
+		if ctx == nil {
+			ctx = context.Background()
+		}
 		refreshGitHubMenu()
 		go func() {
-			snapshot, err := ghClient.Activity(context.Background())
-			githubProfiles <- githubProfileResult{snapshot: snapshot, err: err, manual: manual}
+			snapshot, err := ghClient.Activity(ctx)
+			githubProfiles <- githubProfileResult{snapshot: snapshot, err: err, manual: manual, generation: generation}
 		}()
 	}
 	// postGitHubActivityToasts shows at most one short toast per new follower,
@@ -3449,7 +3848,7 @@ func main() {
 		}
 	}
 	startGitHubMarkRead := func() {
-		if !ghEnabledFlag || !ghAvailable || !ghAuthenticated || githubMarkReadInFlight {
+		if !demand.wants(bar.ModuleGitHub) || !ghEnabledFlag || !ghAvailable || !ghAuthenticated || githubMarkReadInFlight {
 			return
 		}
 		if githubRateLimited(githubRateLimitedUntil, time.Now()) {
@@ -3457,9 +3856,17 @@ func main() {
 		}
 		githubMarkReadInFlight = true
 		gh.markReadErr = nil
+		generation := githubGeneration
+		ctx := githubCtx
+		if ctx == nil {
+			ctx = context.Background()
+		}
 		refreshGitHubMenu()
 		go func() {
-			githubMarkReads <- ghClient.MarkAllRead(context.Background())
+			githubMarkReads <- githubMarkReadResult{
+				err:        ghClient.MarkAllRead(ctx),
+				generation: generation,
+			}
 		}()
 	}
 	// startGitHubMarkThreadRead clears one notification locally first so the
@@ -3478,10 +3885,16 @@ func main() {
 		if githubRateLimited(githubRateLimitedUntil, time.Now()) {
 			return
 		}
+		generation := githubGeneration
+		ctx := githubCtx
+		if ctx == nil {
+			ctx = context.Background()
+		}
 		go func() {
 			githubThreadReads <- githubThreadReadResult{
-				threadID: threadID,
-				err:      ghClient.MarkThreadRead(context.Background(), threadID),
+				threadID:   threadID,
+				err:        ghClient.MarkThreadRead(ctx, threadID),
+				generation: generation,
 			}
 		}()
 	}
@@ -3541,6 +3954,7 @@ func main() {
 		if bars[b.Output()] != b {
 			return
 		}
+		defer reconcileDemand()
 		closeMenus()
 		menuEpoch.Add(1)
 		githubTab = githubTabNotifications
@@ -3828,9 +4242,10 @@ func main() {
 		for closing := range closingSet {
 			destroy(closing)
 		}
+		reconcileDemand()
 	}
 	refreshBatteryMenu := func() {
-		if batteryMenu == nil || !batteryMenu.IsOpen() {
+		if batteryMenu == nil || !batteryMenu.IsOpen() || batteryClient == nil {
 			return
 		}
 		batteryThreshold = batteryClient.Threshold()
@@ -3839,6 +4254,9 @@ func main() {
 		batteryMenu.SetItems(menu.Header{}, items)
 	}
 	handleBatteryAction := func(action batteryAction) {
+		if batteryClient == nil {
+			return
+		}
 		switch action.kind {
 		case batteryActionThreshold, batteryActionThresholdEnabled:
 			if batteryThresholdBusy {
@@ -3890,7 +4308,9 @@ func main() {
 		if bars[b.Output()] != b {
 			return
 		}
+		defer reconcileDemand()
 		closeMenus()
+		startBattery()
 		menuEpoch.Add(1)
 		m := batteryMenus[b]
 		if m == nil {
@@ -3938,6 +4358,12 @@ func main() {
 			profilesResults <- profilesResult{generation: generation, profiles: profiles, current: current, err: err}
 		}()
 	}
+	ensureProfiles := func() {
+		if len(profilesCache) > 0 && time.Since(profilesCachedAt) < profileListTTL {
+			return
+		}
+		refreshProfiles()
+	}
 	handleBatteryClick := func(b *bar.Bar) {
 		if batteryMenu != nil && batteryMenuBar == b && batteryMenu.IsOpen() {
 			// Same battery clicked again: toggle the open menu shut.
@@ -3947,7 +4373,7 @@ func main() {
 		// Open immediately with the battery and threshold data already in hand;
 		// a missing powerprofilesctl must never hide the charge controls.
 		openBatteryMenu(b)
-		refreshProfiles()
+		ensureProfiles()
 	}
 	invalidateAll := func() {
 		for _, b := range bars {
@@ -4385,11 +4811,26 @@ func main() {
 		}
 		volumeBurst.Stop()
 		audioClient.Close()
-		updateClient.Close()
+		if updateClient != nil {
+			updateClient.Close()
+		}
 		systemClient.Close()
-		networkClient.Close()
-		bluetoothClient.Close()
-		mediaClient.Close()
+		if networkClient != nil {
+			networkClient.Close()
+		}
+		if bluetoothClient != nil {
+			bluetoothClient.Close()
+		}
+		if mediaClient != nil {
+			mediaClient.Close()
+		}
+		if batteryClient != nil {
+			batteryClient.Close()
+		}
+		if clockClient != nil {
+			clockClient.Close()
+		}
+		stopGitHub()
 		trayClient.Close()
 		wallpaperManager.Close()
 	}
@@ -4437,7 +4878,7 @@ func main() {
 			openGitHubMenu(b)
 		case cardBattery:
 			openBatteryMenu(b)
-			refreshProfiles()
+			ensureProfiles()
 		case cardLayout:
 			openLayoutMenu(b)
 		case cardWallpaper:
@@ -4454,6 +4895,7 @@ func main() {
 		return nil
 	}
 
+	reconcileDemand()
 	for _, output := range client.OutputsSnapshot() {
 		if err := addBar(output); err != nil {
 			exitWithError(err)
@@ -4475,9 +4917,6 @@ func main() {
 
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
-
-	refreshProfiles()
-	requestAIUsage(true)
 
 	for {
 		select {
@@ -4501,9 +4940,13 @@ func main() {
 			}
 			go restoreWallpaper(wallpaperManager, wallpaperRoots, wallpaperStatePath, outputs, logWallpaperRestoreOnce)
 		case <-niriClient.Updates():
-			invalidateAll()
-		case <-clockClient.Updates():
-			invalidateAll()
+			if demand.enabled[bar.ModuleWorkspaces] {
+				invalidateAll()
+			}
+		case <-clockUpdates:
+			if demand.enabled[bar.ModuleClock] {
+				invalidateAll()
+			}
 		case action := <-timerActions:
 			if action.isInput {
 				submitTimerInput(action.input)
@@ -4607,8 +5050,10 @@ func main() {
 			deliverTimerEvent(event)
 			refreshTimerMenu()
 			syncTimerTicker()
-		case <-batteryClient.Updates():
-			invalidateAll()
+		case <-batteryUpdates:
+			if demand.enabled[bar.ModuleBattery] {
+				invalidateAll()
+			}
 			refreshBatteryMenu()
 		case <-audioClient.Updates():
 			// The snapshot is already the fetched value when Updates fires, so
@@ -4624,7 +5069,9 @@ func main() {
 				// leave an old hover or slider state on the card.
 				volumeMenu.ClearHover()
 			}
-			invalidateAll()
+			if demand.enabled[bar.ModuleVolume] {
+				invalidateAll()
+			}
 			refreshVolumeMenu()
 			volumeBurst.Schedule(func() {
 				select {
@@ -4643,16 +5090,20 @@ func main() {
 					audioOutputToastID, _ = notifyAudioDeviceChanged(localNotify, audioOutputToastID, change)
 				}
 			}
-		case <-updateClient.Updates():
-			invalidateAll()
+		case <-updatesUpdates:
+			if demand.enabled[bar.ModuleUpdates] {
+				invalidateAll()
+			}
 			refreshUpdateMenu()
 		case <-systemClient.Updates():
 			currentSystemDisplay := systemDisplayFrom(systemClient.Snapshot(), enabledSystemModulesFrom(barLayout))
-			if !haveSystemDisplay || currentSystemDisplay != lastSystemDisplay {
+			systemDrawn := demand.enabled[bar.ModuleCPU] || demand.enabled[bar.ModuleMemory] ||
+				demand.enabled[bar.ModuleDisk] || demand.enabled[bar.ModuleRecording]
+			if systemDrawn && (!haveSystemDisplay || currentSystemDisplay != lastSystemDisplay) {
 				invalidateAll()
-				lastSystemDisplay = currentSystemDisplay
-				haveSystemDisplay = true
 			}
+			lastSystemDisplay = currentSystemDisplay
+			haveSystemDisplay = true
 			systemTicks++
 			if aiRefreshTick(systemTicks) {
 				requestAIUsage(false)
@@ -4684,9 +5135,11 @@ func main() {
 			} else if cpuMenu != nil {
 				closeCPUMenu()
 			}
-		case <-networkClient.Updates():
-			invalidateAll()
-		case <-bluetoothClient.Updates():
+		case <-networkUpdates:
+			if demand.enabled[bar.ModuleWiFi] {
+				invalidateAll()
+			}
+		case <-bluetoothUpdates:
 			previous := bluetoothSnapshot
 			bluetoothSnapshot = bluetoothClient.Snapshot()
 			if bluetoothMenu != nil && bluetoothMenu.IsOpen() {
@@ -4712,9 +5165,26 @@ func main() {
 			}
 			syncBluetoothScanTimer()
 			refreshBluetoothMenu()
-			invalidateAll()
-		case <-mediaClient.Updates():
-			invalidateAll()
+			if demand.enabled[bar.ModuleBluetooth] {
+				invalidateAll()
+			}
+		case client := <-mediaReadyUpdates:
+			if client != mediaClient {
+				continue
+			}
+			mediaReady = true
+			if mediaPendingOpen && mediaPendingBar != nil && bars[mediaPendingBar.Output()] == mediaPendingBar {
+				b := mediaPendingBar
+				mediaPendingOpen, mediaPendingBar = false, nil
+				if track, err := selectedMedia(mediaClient); err == nil {
+					_ = showMediaMenu(b, track)
+				}
+				reconcileDemand()
+			}
+		case <-mediaUpdates:
+			if demand.enabled[bar.ModuleMedia] {
+				invalidateAll()
+			}
 			if mediaMenu != nil {
 				if mediaCurrentPage == mediaPlayersPage {
 					mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players()))
@@ -4723,8 +5193,10 @@ func main() {
 				}
 				requestMediaPosition()
 			}
-		case <-mediaClient.Reselections():
-			invalidateAll()
+		case <-mediaReselections:
+			if demand.enabled[bar.ModuleMedia] {
+				invalidateAll()
+			}
 			if mediaPendingMain {
 				mediaPendingMain = false
 				showMediaPage(mediaMainPage)
@@ -4733,7 +5205,9 @@ func main() {
 				mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players()))
 			}
 		case <-trayClient.Updates():
-			invalidateAll()
+			if demand.enabled[bar.ModuleTray] {
+				invalidateAll()
+			}
 		case submit := <-promptSubmits:
 			go func(submit promptSubmit) {
 				activePath, err := network.ActivateWiFiWithPassword(submit.target, submit.password)
@@ -4793,8 +5267,13 @@ func main() {
 			}
 		case result := <-bluetoothResults:
 			delete(bluetoothPending, result.path)
+			if bluetoothOpsInFlight > 0 {
+				bluetoothOpsInFlight--
+			}
 			if result.verb == "scan" || result.verb == "scan-stop" {
-				bluetoothSnapshot = bluetoothClient.Snapshot()
+				if bluetoothClient != nil {
+					bluetoothSnapshot = bluetoothClient.Snapshot()
+				}
 				syncBluetoothScanTimer()
 			}
 			if result.err != nil {
@@ -4808,6 +5287,7 @@ func main() {
 				bluetoothError = ""
 			}
 			refreshBluetoothMenu()
+			reconcileDemand()
 		case result := <-bluetoothAgentOpens:
 			if result.err != nil || result.agent == nil {
 				if result.agent != nil {
@@ -4944,6 +5424,7 @@ func main() {
 			if diskMenu != nil && !diskMenu.IsOpen() {
 				closeDiskMenu()
 			}
+			reconcileDemand()
 		case result := <-diskMountResults:
 			if result.epoch == diskMenuEpoch {
 				if result.hasMounts {
@@ -5034,18 +5515,28 @@ func main() {
 			}
 		case result := <-wallpaperCommandResults:
 			wallpaperNotifyID, _ = notifyWallpaperChange(localNotify, wallpaperNotifyID, result.path, result.changed, nil)
-		case authenticated := <-githubAuthResults:
-			ghAuthenticated = authenticated
-			if !authenticated {
+		case result := <-githubAuthResults:
+			if result.generation != githubGeneration {
+				continue
+			}
+			githubAuthInFlight = false
+			githubAuthChecked = true
+			ghAuthenticated = result.authenticated
+			if !result.authenticated {
 				log.Printf("obar: github: gh is not authenticated; module hidden")
 			}
 			updateGitHubLabel()
-			invalidateAll()
-			if authenticated {
+			if demand.enabled[bar.ModuleGitHub] {
+				invalidateAll()
+			}
+			if result.authenticated && demand.wants(bar.ModuleGitHub) {
 				requestGitHubNotifications(true, false)
 				requestGitHubProfile(false)
 			}
 		case result := <-githubNotifications:
+			if result.generation != githubGeneration {
+				continue
+			}
 			githubInFlight = false
 			now := time.Now()
 			if result.err != nil {
@@ -5064,7 +5555,9 @@ func main() {
 					ghAvailable = false
 				}
 				updateGitHubLabel()
-				invalidateAll()
+				if demand.enabled[bar.ModuleGitHub] {
+					invalidateAll()
+				}
 				logGitHubOnce(result.err)
 			} else {
 				gh.threadsErr = nil
@@ -5083,10 +5576,15 @@ func main() {
 				}
 				githubLastSuccess = now
 				updateGitHubLabel()
-				invalidateAll()
+				if demand.enabled[bar.ModuleGitHub] {
+					invalidateAll()
+				}
 			}
 			refreshGitHubMenu()
 		case result := <-githubProfiles:
+			if result.generation != githubGeneration {
+				continue
+			}
 			githubProfileInFlight = false
 			now := time.Now()
 			if result.err != nil {
@@ -5099,11 +5597,15 @@ func main() {
 				case github.KindAuth:
 					ghAuthenticated = false
 					updateGitHubLabel()
-					invalidateAll()
+					if demand.enabled[bar.ModuleGitHub] {
+						invalidateAll()
+					}
 				case github.KindUnavailable:
 					ghAvailable = false
 					updateGitHubLabel()
-					invalidateAll()
+					if demand.enabled[bar.ModuleGitHub] {
+						invalidateAll()
+					}
 				}
 				// A partial snapshot may still carry usable sections. Apply
 				// those without losing cached state, then restore the real
@@ -5125,24 +5627,32 @@ func main() {
 				githubLastManual = now
 			}
 			refreshGitHubMenu()
-		case err := <-githubMarkReads:
+		case result := <-githubMarkReads:
+			if result.generation != githubGeneration {
+				continue
+			}
 			githubMarkReadInFlight = false
 			now := time.Now()
-			if !applyGitHubMarkReadResult(&gh, err) {
-				if github.KindOf(err) == github.KindRateLimit {
+			if !applyGitHubMarkReadResult(&gh, result.err) {
+				if github.KindOf(result.err) == github.KindRateLimit {
 					githubRateLimitedUntil = githubMergeRateLimit(githubRateLimitedUntil,
-						githubRateLimitUntil(err, now), now)
+						githubRateLimitUntil(result.err, now), now)
 				}
-				logGitHubOnce(err)
+				logGitHubOnce(result.err)
 			} else {
 				githubLastSuccess = now
 				githubRateLimitedUntil = githubClearRateLimitIfExpired(githubRateLimitedUntil, now)
 				updateGitHubLabel()
-				invalidateAll()
+				if demand.enabled[bar.ModuleGitHub] {
+					invalidateAll()
+				}
 				requestGitHubNotifications(false, false)
 			}
 			refreshGitHubMenu()
 		case res := <-githubThreadReads:
+			if res.generation != githubGeneration {
+				continue
+			}
 			if res.err != nil {
 				now := time.Now()
 				logGitHubOnce(res.err)
@@ -5154,7 +5664,16 @@ func main() {
 				refreshGitHubMenu()
 			}
 		case result := <-aiUsageResults:
+			if result.generation != aiRequestGeneration {
+				// A disabled or superseded module owns no result: the cancel
+				// path already cleared the in-flight flag.
+				continue
+			}
 			aiUsageInFlight = false
+			if aiRequestCancel != nil {
+				aiRequestCancel()
+				aiRequestCancel = nil
+			}
 			if result.err != nil {
 				ai.stale = true
 				if errors.Is(result.err, aiusage.ErrNoCLI) {
@@ -5165,7 +5684,9 @@ func main() {
 					ai.stale = false
 					aiPanelOrder = nil
 					updateAILabel()
-					invalidateAll()
+					if demand.enabled[bar.ModuleAI] {
+						invalidateAll()
+					}
 				}
 				logAIFailureOnce(result.err)
 			} else {
@@ -5178,7 +5699,9 @@ func main() {
 					aiPanelOrder = aiInitialOrder(ai.report)
 				}
 				updateAILabel()
-				invalidateAll()
+				if demand.enabled[bar.ModuleAI] {
+					invalidateAll()
+				}
 			}
 			refreshAIMenu()
 		case <-aiRefreshes:
@@ -5340,6 +5863,7 @@ func main() {
 					log.Printf("obar: media player setting: %v", err)
 				})
 			}
+			mediaPreferred = key
 			mediaClient.Select(key)
 			mediaPendingMain = true
 		case err := <-mediaActionResults:
@@ -5678,6 +6202,7 @@ func main() {
 				continue
 			}
 			profilesCache, currentProfile = result.profiles, result.current
+			profilesCachedAt = time.Now()
 			refreshBatteryMenu()
 		case result := <-profileSet:
 			batteryProfileBusy = false
@@ -5691,7 +6216,9 @@ func main() {
 					result.name, result.previous, nil)
 			}
 			refreshBatteryMenu()
-			invalidateAll()
+			if demand.enabled[bar.ModuleBattery] {
+				invalidateAll()
+			}
 		case result := <-batteryThresholdResults:
 			batteryThresholdBusy = false
 			if result.err != nil {
@@ -5703,14 +6230,18 @@ func main() {
 				handleBatteryAction(next)
 				continue
 			}
-			batteryThreshold = batteryClient.Threshold()
+			if batteryClient != nil {
+				batteryThreshold = batteryClient.Threshold()
+			}
 			if result.err != nil {
 				batteryError = batteryThresholdFailure(result.err)
 			} else {
 				batteryError = ""
 			}
 			refreshBatteryMenu()
-			invalidateAll()
+			if demand.enabled[bar.ModuleBattery] {
+				invalidateAll()
+			}
 		case result := <-notifyServer.Images():
 			notifyManager.SetImage(result.ID, result.Created, result.Image)
 			syncAllNotifications()

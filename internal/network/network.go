@@ -102,6 +102,9 @@ type Client struct {
 	signals   chan *dbus.Signal
 	done      chan struct{}
 	closeOnce sync.Once
+	// wg joins the signal watcher in Close, so repeated disable/enable cycles
+	// leave no goroutine or bus connection behind.
+	wg sync.WaitGroup
 
 	logMu     sync.Mutex
 	lastError string
@@ -118,7 +121,11 @@ func New() *Client {
 		c.logFailure(err)
 		return c
 	}
-	go c.watch()
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		c.watch()
+	}()
 	return c
 }
 
@@ -173,8 +180,16 @@ func (c *Client) connect() error {
 }
 
 func (c *Client) watch() {
-	for signal := range c.signals {
-		c.handle(signal)
+	for {
+		select {
+		case <-c.done:
+			return
+		case signal, ok := <-c.signals:
+			if !ok {
+				return
+			}
+			c.handle(signal)
+		}
 	}
 }
 
@@ -486,8 +501,8 @@ func (c *Client) currentAPPath() dbus.ObjectPath {
 // Updates fires when the label changed.
 func (c *Client) Updates() <-chan struct{} { return c.update }
 
-// Close stops the signal goroutine by closing the connection. It is safe to
-// call twice.
+// Close stops the signal goroutine by closing the connection and waits for it
+// to exit. It is safe to call twice.
 func (c *Client) Close() {
 	c.closeOnce.Do(func() {
 		close(c.done)
@@ -495,6 +510,7 @@ func (c *Client) Close() {
 			_ = c.conn.Close()
 		}
 	})
+	c.wg.Wait()
 }
 
 func (c *Client) closed() bool {

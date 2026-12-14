@@ -3,6 +3,7 @@ package bar
 import (
 	"testing"
 
+	"github.com/vyrx-dev/obar/internal/battery"
 	"github.com/vyrx-dev/obar/internal/system"
 	"github.com/vyrx-dev/obar/internal/tray"
 )
@@ -52,6 +53,33 @@ func TestSnapshotSkipsModulesTheLayoutDoesNotDraw(t *testing.T) {
 	}
 	if clockCalls == 0 {
 		t.Fatal("drawn clock was never queried")
+	}
+}
+
+func TestSetBackendsRepaintsOnlyWhenAClientChanges(t *testing.T) {
+	b := newLayoutBar(t)
+	repaints := 0
+	b.invalidateFn = func() { repaints++ }
+
+	b.SetBackends(Backends{})
+	if repaints != 0 {
+		t.Fatalf("unchanged nil backends repainted %d times", repaints)
+	}
+
+	client := new(battery.Client)
+	b.SetBackends(Backends{Battery: client})
+	if repaints != 1 {
+		t.Fatalf("new backend repainted %d times, want 1", repaints)
+	}
+
+	b.SetBackends(Backends{Battery: client})
+	if repaints != 1 {
+		t.Fatalf("same backend repainted again: %d", repaints)
+	}
+
+	b.SetBackends(Backends{})
+	if repaints != 2 {
+		t.Fatalf("removed backend repainted %d times, want 2", repaints)
 	}
 }
 
