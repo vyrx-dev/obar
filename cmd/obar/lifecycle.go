@@ -54,6 +54,12 @@ type moduleLifecycle struct {
 	running moduleSet
 }
 
+func (l *moduleLifecycle) setRunning(id bar.ModuleID, running bool) {
+	if id < bar.NumModules {
+		l.running[id] = running
+	}
+}
+
 func (l *moduleLifecycle) plan(next moduleSet) (start, stop moduleSet) {
 	for id := bar.ModuleID(0); id < bar.NumModules; id++ {
 		switch {

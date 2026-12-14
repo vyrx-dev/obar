@@ -1324,12 +1324,15 @@ func main() {
 	}
 	wifiActivations := make(chan wifiActivation, 4)
 	type bluetoothResult struct {
-		path   dbus.ObjectPath
-		verb   string
-		err    error
-		manual bool
+		path     dbus.ObjectPath
+		verb     string
+		err      error
+		manual   bool
+		countsOp bool
 	}
-	bluetoothResults := make(chan bluetoothResult, 4)
+	bluetoothResults := make(chan bluetoothResult, 16)
+	bluetoothSelects := make(chan menu.Item, 8)
+	bluetoothForgetConfirms := make(chan dbus.ObjectPath, 4)
 	bluetoothAgentRequests := make(chan bluetooth.Request, 4)
 	type bluetoothAgentOpen struct {
 		menu  *menu.Menu
@@ -1607,6 +1610,19 @@ func main() {
 	var mediaReady bool
 	var mediaPendingOpen bool
 	var mediaPendingBar *bar.Bar
+	var mediaPendingReply chan<- string
+	var mediaPendingVerb string
+	replyPendingMedia := func(err error) {
+		if mediaPendingReply == nil {
+			return
+		}
+		if err != nil {
+			mediaPendingReply <- "error " + err.Error()
+		} else {
+			mediaPendingReply <- menuReply(mediaPendingVerb)
+		}
+		mediaPendingReply, mediaPendingVerb = nil, ""
+	}
 	var mediaReadyCancel chan struct{}
 	mediaReadyUpdates := make(chan *mpris.Client, 1)
 	var mediaSettingFailureOnce sync.Once
@@ -1765,19 +1781,24 @@ func main() {
 		}
 	}
 
+	lifecycle := moduleLifecycle{}
+
 	startClock := func() {
 		if clockClient != nil {
 			return
 		}
 		clockClient = clock.New()
 		clockUpdates = clockClient.Updates()
+		lifecycle.setRunning(bar.ModuleClock, true)
 	}
 	stopClock := func() {
 		if clockClient == nil {
 			return
 		}
-		clockClient.Close()
+		c := clockClient
 		clockClient, clockUpdates = nil, nil
+		lifecycle.setRunning(bar.ModuleClock, false)
+		c.Close()
 	}
 	startBattery := func() {
 		if batteryClient != nil {
@@ -1785,15 +1806,18 @@ func main() {
 		}
 		batteryClient = battery.New()
 		batteryUpdates = batteryClient.Updates()
+		lifecycle.setRunning(bar.ModuleBattery, true)
 		applyBackendsToBars()
 	}
 	stopBattery := func() {
 		if batteryClient == nil {
 			return
 		}
-		batteryClient.Close()
+		c := batteryClient
 		batteryClient, batteryUpdates = nil, nil
+		lifecycle.setRunning(bar.ModuleBattery, false)
 		applyBackendsToBars()
+		c.Close()
 	}
 	startUpdates := func() {
 		if updateClient != nil {
@@ -1801,15 +1825,18 @@ func main() {
 		}
 		updateClient = lastupdate.New()
 		updatesUpdates = updateClient.Updates()
+		lifecycle.setRunning(bar.ModuleUpdates, true)
 		applyBackendsToBars()
 	}
 	stopUpdates := func() {
 		if updateClient == nil {
 			return
 		}
-		updateClient.Close()
+		c := updateClient
 		updateClient, updatesUpdates = nil, nil
+		lifecycle.setRunning(bar.ModuleUpdates, false)
 		applyBackendsToBars()
+		c.Close()
 	}
 	startNetwork := func() {
 		if networkClient != nil {
@@ -1817,15 +1844,18 @@ func main() {
 		}
 		networkClient = network.New()
 		networkUpdates = networkClient.Updates()
+		lifecycle.setRunning(bar.ModuleWiFi, true)
 		applyBackendsToBars()
 	}
 	stopNetwork := func() {
 		if networkClient == nil {
 			return
 		}
-		networkClient.Close()
+		c := networkClient
 		networkClient, networkUpdates = nil, nil
+		lifecycle.setRunning(bar.ModuleWiFi, false)
 		applyBackendsToBars()
+		c.Close()
 	}
 	startBluetooth := func() {
 		if bluetoothClient != nil {
@@ -1833,15 +1863,18 @@ func main() {
 		}
 		bluetoothClient = bluetooth.New()
 		bluetoothUpdates = bluetoothClient.Updates()
+		lifecycle.setRunning(bar.ModuleBluetooth, true)
 		applyBackendsToBars()
 	}
 	stopBluetooth := func() {
 		if bluetoothClient == nil {
 			return
 		}
-		bluetoothClient.Close()
+		c := bluetoothClient
 		bluetoothClient, bluetoothUpdates = nil, nil
+		lifecycle.setRunning(bar.ModuleBluetooth, false)
 		applyBackendsToBars()
+		c.Close()
 	}
 	startMedia := func() {
 		if mediaClient != nil {
@@ -1858,6 +1891,7 @@ func main() {
 		mediaReselections = client.Reselections()
 		cancel := make(chan struct{})
 		mediaReadyCancel = cancel
+		lifecycle.setRunning(bar.ModuleMedia, true)
 		applyBackendsToBars()
 		go func() {
 			select {
@@ -1875,15 +1909,19 @@ func main() {
 			close(mediaReadyCancel)
 			mediaReadyCancel = nil
 		}
+		replyPendingMedia(errors.New("cancelled"))
 		if mediaClient == nil {
+			mediaPendingOpen, mediaPendingBar = false, nil
 			return
 		}
-		mediaClient.Close()
+		c := mediaClient
 		mediaClient, mediaUpdates, mediaReselections = nil, nil, nil
 		media.media = nil
 		mediaReady = false
 		mediaPendingOpen, mediaPendingBar = false, nil
+		lifecycle.setRunning(bar.ModuleMedia, false)
 		applyBackendsToBars()
+		c.Close()
 	}
 	// startGitHub creates one shared request context and runs the lazy auth
 	// check. Periodic reads use the same context, so disabling the module
@@ -1918,6 +1956,7 @@ func main() {
 		if githubCancel != nil {
 			githubCancel()
 			githubCancel = nil
+			githubCtx = nil
 			githubGeneration++
 		}
 		githubAuthInFlight = false
@@ -1938,6 +1977,7 @@ func main() {
 	menuOpen := func(m *menu.Menu) bool { return m != nil && m.IsOpen() }
 	cardDemand := func() moduleSet {
 		var cards moduleSet
+		cards[bar.ModuleClock] = menuOpen(calendarMenu)
 		cards[bar.ModuleBattery] = menuOpen(batteryMenu)
 		cards[bar.ModuleMemory] = menuOpen(memoryMenu)
 		cards[bar.ModuleDisk] = menuOpen(diskMenu)
@@ -1951,7 +1991,6 @@ func main() {
 		return cards
 	}
 
-	lifecycle := moduleLifecycle{}
 	reconcileDemand = func() {
 		next := moduleDemand{
 			enabled: enabledModuleSet(barLayout),
@@ -2176,6 +2215,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
+		reconcileDemand()
 	}
 	closeTimerMenu := func() {
 		m := timerMenu
@@ -2432,8 +2472,12 @@ func main() {
 	// Failures route back to the main loop so manual stops show inline errors
 	// and still-owned sessions re-arm the 15 s bound instead of leaking.
 	stopBluetoothScan := func(manual bool) {
+		bt := bluetoothClient
+		if bt == nil {
+			return
+		}
 		bluetoothScanOps.enqueue(func(_ uint64, _ func() uint64) {
-			err := bluetoothClient.StopDiscovery()
+			err := bt.StopDiscovery()
 			if errors.Is(err, bluetooth.ErrUnavailable) {
 				err = nil
 			}
@@ -2475,11 +2519,15 @@ func main() {
 	// start is skipped without touching BlueZ.
 	startBluetoothDiscovery := func(manual bool) {
 		stopBluetoothScanTimer()
+		bt := bluetoothClient
+		if bt == nil {
+			return
+		}
 		bluetoothScanOps.enqueue(func(gen uint64, latestGen func() uint64) {
 			if latestGen() != gen {
 				return
 			}
-			err := bluetoothClient.StartDiscovery()
+			err := bt.StartDiscovery()
 			select {
 			case bluetoothResults <- bluetoothResult{verb: "scan", err: err, manual: manual}:
 			default:
@@ -2506,6 +2554,10 @@ func main() {
 	// reply. Only the pairing entries count; a radio, scan, connect or forget
 	// action owns its own outcome.
 	cancelBluetoothPairings := func() {
+		bt := bluetoothClient
+		if bt == nil {
+			return
+		}
 		var pairing []dbus.ObjectPath
 		for path, busyText := range bluetoothPending {
 			if busyText == "pairing…" {
@@ -2517,7 +2569,7 @@ func main() {
 		}
 		go func() {
 			for _, path := range pairing {
-				bluetoothClient.CancelPairing(path)
+				bt.CancelPairing(path)
 			}
 		}()
 	}
@@ -2555,7 +2607,10 @@ func main() {
 		closeNotifyHistoryMenu()
 		closeLayoutMenu()
 		closeWallpaperMenu()
-		mediaPendingOpen, mediaPendingBar = false, nil
+		if mediaPendingOpen {
+			mediaPendingOpen, mediaPendingBar = false, nil
+			replyPendingMedia(errors.New("cancelled"))
+		}
 		reconcileDemand()
 	}
 	// applyLayoutModules gives every output the same new order and refreshes
@@ -2777,18 +2832,19 @@ func main() {
 		reconcileDemand()
 		go func() {
 			err := action()
-			select {
-			case bluetoothResults <- bluetoothResult{path: path, verb: verb, err: err}:
-			default:
-			}
+			bluetoothResults <- bluetoothResult{path: path, verb: verb, err: err, countsOp: true}
 		}()
 	}
 	handleBluetoothSelect := func(item menu.Item) {
+		bt := bluetoothClient
+		if bt == nil {
+			return
+		}
 		switch {
 		case item.ID == bluetoothToggleID:
 			powered := !bluetoothSnapshot.Powered
-			runBluetoothAction(bluetoothClient.AdapterPath(), "switching…", "radio", func() error {
-				return bluetoothClient.SetPowered(powered)
+			runBluetoothAction(bt.AdapterPath(), "switching…", "radio", func() error {
+				return bt.SetPowered(powered)
 			})
 		case item.ID == bluetoothRefreshID:
 			// Refresh discovery from the header button. The spinner already
@@ -2821,9 +2877,10 @@ func main() {
 				}
 				if bluetoothMenu != nil {
 					bluetoothMenu.ShowConfirm("forget this device?", "forget", func() {
-						runBluetoothAction(path, "forgetting…", "forget", func() error {
-							return bluetoothClient.Forget(path)
-						})
+						select {
+						case bluetoothForgetConfirms <- path:
+						default:
+						}
 					})
 				}
 				return
@@ -2837,23 +2894,23 @@ func main() {
 			switch {
 			case device.Connected:
 				runBluetoothAction(path, "disconnecting…", "disconnect", func() error {
-					return bluetoothClient.Disconnect(path)
+					return bt.Disconnect(path)
 				})
 			case device.Known():
 				runBluetoothAction(path, "connecting…", "connect", func() error {
-					return bluetoothClient.Connect(path)
+					return bt.Connect(path)
 				})
 			default:
 				runBluetoothAction(path, "pairing…", "pair", func() error {
-					if err := bluetoothClient.Pair(path); err != nil {
+					if err := bt.Pair(path); err != nil {
 						return err
 					}
 					// Trusting a freshly paired device is what keeps the
 					// device usable later; a failure there is not fatal.
-					if err := bluetoothClient.SetTrusted(path, true); err != nil {
+					if err := bt.SetTrusted(path, true); err != nil {
 						logBluetoothOnce(err)
 					}
-					return bluetoothClient.Connect(path)
+					return bt.Connect(path)
 				})
 			}
 		}
@@ -2869,7 +2926,12 @@ func main() {
 		m := bluetoothMenus[b]
 		if m == nil {
 			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
-				handleBluetoothSelect,
+				func(item menu.Item) {
+					select {
+					case bluetoothSelects <- item:
+					default:
+					}
+				},
 				func() {
 					// The card closed itself; tear the agent down on the
 					// main loop so no D-Bus work runs in the pointer
@@ -3103,13 +3165,14 @@ func main() {
 	// dispatch path. Only an open card asks for it, so a closed card sends no
 	// D-Bus call at all.
 	requestMediaPosition := func() {
-		if mediaMenu == nil || !mediaMenu.IsOpen() || mediaMenuBar == nil {
+		mc := mediaClient
+		if mc == nil || mediaMenu == nil || !mediaMenu.IsOpen() || mediaMenuBar == nil {
 			return
 		}
 		mediaPositionGeneration++
 		generation := mediaPositionGeneration
 		go func() {
-			position, ok := mediaClient.Position()
+			position, ok := mc.Position()
 			select {
 			case mediaPositions <- mediaPositionResult{generation: generation, position: position, ok: ok}:
 			default:
@@ -3266,24 +3329,25 @@ func main() {
 		requestMediaPosition()
 		return nil
 	}
-	openMediaMenu := func(b *bar.Bar) error {
+	openMediaMenu := func(b *bar.Bar, reply chan<- string, verb string) (error, bool) {
 		if bars[b.Output()] != b {
-			return errors.New("no bar for output")
+			return errors.New("no bar for output"), false
 		}
 		defer reconcileDemand()
 		closeMenus()
 		startMedia()
 		if !mediaReady {
 			mediaPendingOpen, mediaPendingBar = true, b
-			return nil
+			mediaPendingReply, mediaPendingVerb = reply, verb
+			return nil, true
 		}
 		track, err := selectedMedia(mediaClient)
 		if err != nil {
 			// No player or a stopped one: a click does nothing rather than
 			// opening an empty card, and `--menu media` reports it.
-			return err
+			return err, false
 		}
-		return showMediaMenu(b, track)
+		return showMediaMenu(b, track), false
 	}
 	handleMediaClick := func(b *bar.Bar) {
 		if mediaMenu != nil && mediaMenuBar == b && mediaMenu.IsOpen() {
@@ -3291,7 +3355,7 @@ func main() {
 			return
 		}
 		closeMenus()
-		_ = openMediaMenu(b)
+		_, _ = openMediaMenu(b, nil, "")
 	}
 	// startCPUInitialRefresh reads the baseline and, after the one-shot warmup,
 	// the second process sample entirely off the main loop. The card is already
@@ -3429,10 +3493,16 @@ func main() {
 		if bars[b.Output()] != b {
 			return
 		}
+		defer reconcileDemand()
 		closeMenus()
 		m := calendarMenus[b]
 		if m == nil {
-			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, nil, nil)
+			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard, nil, func() {
+				select {
+				case menuCloses <- struct{}{}:
+				default:
+				}
+			})
 			m.SetBarInset(theme.MenuBarSideInset)
 			calendarMenus[b] = m
 		}
@@ -4147,6 +4217,10 @@ func main() {
 
 		mediaCard := mediaMenus[b]
 		delete(mediaMenus, b)
+		if mediaPendingBar == b {
+			mediaPendingOpen, mediaPendingBar = false, nil
+			replyPendingMedia(errors.New("output removed"))
+		}
 		if mediaMenu == mediaCard {
 			mediaMenu, mediaMenuBar = nil, nil
 			mediaPositionGeneration++
@@ -4254,7 +4328,8 @@ func main() {
 		batteryMenu.SetItems(menu.Header{}, items)
 	}
 	handleBatteryAction := func(action batteryAction) {
-		if batteryClient == nil {
+		bc := batteryClient
+		if bc == nil {
 			return
 		}
 		switch action.kind {
@@ -4267,11 +4342,11 @@ func main() {
 			batteryError = ""
 			if action.kind == batteryActionThresholdEnabled {
 				go func(enabled bool) {
-					batteryThresholdResults <- batteryThresholdResult{err: batteryClient.SetChargeThresholdEnabled(enabled)}
+					batteryThresholdResults <- batteryThresholdResult{err: bc.SetChargeThresholdEnabled(enabled)}
 				}(action.enabled)
 			} else {
 				go func(percent int) {
-					batteryThresholdResults <- batteryThresholdResult{err: batteryClient.SetChargeThreshold(percent)}
+					batteryThresholdResults <- batteryThresholdResult{err: bc.SetChargeThreshold(percent)}
 				}(action.percent)
 			}
 		case batteryActionProfile:
@@ -4328,7 +4403,12 @@ func main() {
 					case batteryActions <- action:
 					default:
 					}
-				}, nil)
+				}, func() {
+					select {
+					case menuCloses <- struct{}{}:
+					default:
+					}
+				})
 			m.SetWidth(theme.BatteryMenuWidth)
 			m.SetBarInset(theme.MenuBarSideInset)
 			m.SetBoxFill(theme.MenuBoxFill)
@@ -4821,6 +4901,7 @@ func main() {
 		if bluetoothClient != nil {
 			bluetoothClient.Close()
 		}
+		replyPendingMedia(errors.New("shutting down"))
 		if mediaClient != nil {
 			mediaClient.Close()
 		}
@@ -4843,10 +4924,10 @@ func main() {
 	// A disabled module still opens its card: the layout only hides the bar
 	// slot, not the card. Battery reads the profile list first when startup has
 	// not filled the cache, so the card never opens with zero rows.
-	openMenuByName := func(name string, b *bar.Bar) error {
+	openMenuByName := func(name string, b *bar.Bar, reply chan<- string) (error, bool) {
 		action, ok := cardActionForName(name)
 		if !ok {
-			return fmt.Errorf("unknown menu %q", name)
+			return fmt.Errorf("unknown menu %q", name), false
 		}
 		switch action {
 		case cardWiFi:
@@ -4854,18 +4935,18 @@ func main() {
 		case cardBluetooth:
 			openBluetoothMenu(b)
 		case cardDisk:
-			return openDiskMenu(b)
+			return openDiskMenu(b), false
 		case cardVolume:
 			openVolumeMenu(b)
 		case cardCPU:
-			return openCPUMenu(b)
+			return openCPUMenu(b), false
 		case cardMedia:
-			return openMediaMenu(b)
+			return openMediaMenu(b, reply, name)
 		case cardMemory:
-			return openMemoryMenu(b)
+			return openMemoryMenu(b), false
 		case cardNotifications:
 			_, err := openNotifyHistory(b)
-			return err
+			return err, false
 		case cardCalendar:
 			openCalendarMenu(b)
 		case cardTimer:
@@ -4873,7 +4954,7 @@ func main() {
 		case cardAI:
 			openAIMenu(b)
 		case cardUpdates:
-			return openUpdateMenu(b)
+			return openUpdateMenu(b), false
 		case cardGitHub:
 			openGitHubMenu(b)
 		case cardBattery:
@@ -4883,16 +4964,16 @@ func main() {
 			openLayoutMenu(b)
 		case cardWallpaper:
 			if wallpaperMenu != nil && wallpaperMenu.IsOpen() && wallpaperMenuBar == b {
-				return nil
+				return nil, false
 			}
 			openWallpaperMenu(b)
 			if wallpaperMenu == nil || !wallpaperMenu.IsOpen() {
-				return errors.New("could not open wallpaper")
+				return errors.New("could not open wallpaper"), false
 			}
 		default:
-			return fmt.Errorf("unknown menu %q", name)
+			return fmt.Errorf("unknown menu %q", name), false
 		}
-		return nil
+		return nil, false
 	}
 
 	reconcileDemand()
@@ -5173,11 +5254,17 @@ func main() {
 				continue
 			}
 			mediaReady = true
-			if mediaPendingOpen && mediaPendingBar != nil && bars[mediaPendingBar.Output()] == mediaPendingBar {
+			if mediaPendingOpen {
 				b := mediaPendingBar
 				mediaPendingOpen, mediaPendingBar = false, nil
-				if track, err := selectedMedia(mediaClient); err == nil {
-					_ = showMediaMenu(b, track)
+				if b != nil && bars[b.Output()] == b {
+					track, err := selectedMedia(mediaClient)
+					if err == nil {
+						err = showMediaMenu(b, track)
+					}
+					replyPendingMedia(err)
+				} else {
+					replyPendingMedia(errors.New("output removed"))
 				}
 				reconcileDemand()
 			}
@@ -5265,9 +5352,19 @@ func main() {
 				header, items := wifiMenuItems(wifiSnapshot)
 				wifiMenu.SetItems(header, items)
 			}
+		case item := <-bluetoothSelects:
+			handleBluetoothSelect(item)
+		case path := <-bluetoothForgetConfirms:
+			bt := bluetoothClient
+			if bt == nil {
+				continue
+			}
+			runBluetoothAction(path, "forgetting…", "forget", func() error {
+				return bt.Forget(path)
+			})
 		case result := <-bluetoothResults:
 			delete(bluetoothPending, result.path)
-			if bluetoothOpsInFlight > 0 {
+			if result.countsOp && bluetoothOpsInFlight > 0 {
 				bluetoothOpsInFlight--
 			}
 			if result.verb == "scan" || result.verb == "scan-stop" {
@@ -5405,6 +5502,17 @@ func main() {
 				if session != nil {
 					session.Close()
 				}
+			}
+			if batteryMenu != nil && !batteryMenu.IsOpen() {
+				batteryMenu, batteryMenuBar = nil, nil
+				batteryError = ""
+				batteryThresholdQueued = batteryThresholdQueue{}
+			}
+			if calendarMenu != nil && !calendarMenu.IsOpen() {
+				calendarMenu, calendarMenuBar = nil, nil
+			}
+			if updateMenu != nil && !updateMenu.IsOpen() {
+				updateMenu, updateMenuBar = nil, nil
 			}
 			if aiMenu != nil && !aiMenu.IsOpen() {
 				aiMenu, aiMenuBar = nil, nil
@@ -5823,16 +5931,17 @@ func main() {
 			mediaArt = result.cover
 			refreshMediaMenu()
 		case percent := <-mediaSeeks:
-			if mediaMenu == nil || !mediaMenu.IsOpen() || mediaTrack.Length <= 0 {
+			mc := mediaClient
+			if mc == nil || mediaMenu == nil || !mediaMenu.IsOpen() || mediaTrack.Length <= 0 {
 				continue
 			}
 			track := mediaTrack
 			position := mediaPositionState
 			now := time.Now()
-			go func(track mpris.NowPlaying, percent int, position mediaPosition, now time.Time) {
-				target, err := seekMedia(media.media, track, position, now, percent)
+			go func(mc *mpris.Client, track mpris.NowPlaying, percent int, position mediaPosition, now time.Time) {
+				target, err := seekMedia(mc, track, position, now, percent)
 				mediaSeekResults <- mediaSeekResult{trackID: track.TrackID, target: target, err: err}
-			}(track, percent, position, now)
+			}(mc, track, percent, position, now)
 		case result := <-mediaSeekResults:
 			if result.err != nil {
 				if !errors.Is(result.err, mpris.ErrNoPlayer) && !errors.Is(result.err, errNoMediaPosition) && !errors.Is(result.err, errNoMediaLength) {
@@ -5849,9 +5958,13 @@ func main() {
 			refreshMediaMenu()
 			requestMediaPosition()
 		case command := <-mediaCommands:
-			go func(command mediaCommand) {
-				mediaActionResults <- runMediaCommand(media.media, command)
-			}(command)
+			mc := mediaClient
+			if mc == nil {
+				continue
+			}
+			go func(mc *mpris.Client, command mediaCommand) {
+				mediaActionResults <- runMediaCommand(mc, command)
+			}(mc, command)
 		case page := <-mediaPages:
 			showMediaPage(page)
 		case key := <-mediaPlayerChoices:
@@ -6338,10 +6451,13 @@ func main() {
 					interactionGate.finish()
 					continue
 				}
-				if err := openMenuByName(request.verb, b); err != nil {
-					request.reply <- "error " + err.Error()
-				} else {
-					request.reply <- menuReply(request.verb)
+				err, deferred := openMenuByName(request.verb, b, request.reply)
+				if !deferred {
+					if err != nil {
+						request.reply <- "error " + err.Error()
+					} else {
+						request.reply <- menuReply(request.verb)
+					}
 				}
 				interactionGate.finish()
 				continue

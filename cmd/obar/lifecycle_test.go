@@ -106,3 +106,12 @@ func TestLifecyclePlanStopsAndRestartsExactlyOnce(t *testing.T) {
 		t.Fatalf("re-enable plan start=%v stop=%v", start, stop)
 	}
 }
+
+func TestLifecycleSetRunningReconcilesFailedOpen(t *testing.T) {
+	var lifecycle moduleLifecycle
+	lifecycle.setRunning(bar.ModuleBluetooth, true)
+	start, stop := lifecycle.plan(moduleSet{})
+	if start != (moduleSet{}) || !stop[bar.ModuleBluetooth] {
+		t.Fatalf("failed open reconcile: start=%v stop=%v, want stop[Bluetooth]", start, stop)
+	}
+}
