@@ -1011,7 +1011,7 @@ func applyGitHubActivityCleared(card *githubCard, scope githubActivityScope, now
 	if len(kept) == len(card.activity) {
 		return false
 	}
-	githubPruneActivityStamps(card.activityDismissed, githubActivityDismissLimit)
+	githubPruneActivityStampsInScope(card.activityDismissed, scope, githubActivityDismissLimit)
 	githubPruneActivityStamps(card.activityUpdated, githubActivityUpdateLimit)
 	if len(kept) == 0 {
 		card.activity = nil
@@ -1019,6 +1019,38 @@ func applyGitHubActivityCleared(card *githubCard, scope githubActivityScope, now
 		card.activity = kept
 	}
 	return true
+}
+
+func githubActivityIDScope(id string) githubActivityScope {
+	if strings.HasPrefix(id, "star:") || strings.HasPrefix(id, "follower:") {
+		return githubScopeSocial
+	}
+	return githubScopeWork
+}
+
+func githubPruneActivityStampsInScope(stamps map[string]time.Time, scope githubActivityScope, limit int) {
+	type stamp struct {
+		id   string
+		seen time.Time
+	}
+	entries := make([]stamp, 0, len(stamps))
+	for eventID, seen := range stamps {
+		if githubActivityIDScope(eventID) == scope {
+			entries = append(entries, stamp{id: eventID, seen: seen})
+		}
+	}
+	if len(entries) <= limit {
+		return
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].seen.Equal(entries[j].seen) {
+			return entries[i].id < entries[j].id
+		}
+		return entries[i].seen.Before(entries[j].seen)
+	})
+	for _, entry := range entries[:len(entries)-limit] {
+		delete(stamps, entry.id)
+	}
 }
 
 // buildActivityFeed deduplicates by ID and keeps the newest timestamped events

@@ -957,23 +957,27 @@ func TestGitHubActivityDismissalsAreBounded(t *testing.T) {
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	card := githubCard{activityDismissed: make(map[string]time.Time)}
 	for index := 0; index < githubActivityDismissLimit; index++ {
-		card.activityDismissed[fmt.Sprintf("old:%d", index)] =
+		card.activityDismissed[fmt.Sprintf("star:old:%d", index)] =
 			now.Add(-time.Duration(index+1) * time.Minute)
 	}
+	card.activityDismissed["pr:owner/repo#1"] = now.Add(-1000 * time.Minute)
 	card.activity = []githubActivity{{ID: "follower:new", Kind: githubActivityFollower,
 		Login: "new", URL: "https://github.com/new"}}
 	if !applyGitHubActivityCleared(&card, githubScopeSocial, now) {
 		t.Fatal("clear returned false")
 	}
-	if len(card.activityDismissed) != githubActivityDismissLimit {
-		t.Fatalf("dismissed cache = %d, want %d",
-			len(card.activityDismissed), githubActivityDismissLimit)
+	if len(card.activityDismissed) != githubActivityDismissLimit+1 {
+		t.Fatalf("dismissed cache = %d, want %d (256 social + 1 preserved work)",
+			len(card.activityDismissed), githubActivityDismissLimit+1)
 	}
-	if _, found := card.activityDismissed[fmt.Sprintf("old:%d", githubActivityDismissLimit-1)]; found {
-		t.Fatal("oldest dismissal was not pruned")
+	if _, found := card.activityDismissed[fmt.Sprintf("star:old:%d", githubActivityDismissLimit-1)]; found {
+		t.Fatal("oldest social dismissal was not pruned")
 	}
 	if _, found := card.activityDismissed["follower:new"]; !found {
 		t.Fatal("new dismissal was pruned")
+	}
+	if _, found := card.activityDismissed["pr:owner/repo#1"]; !found {
+		t.Fatal("social clear evicted an older work dismissal")
 	}
 }
 

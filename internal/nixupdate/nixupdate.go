@@ -491,9 +491,8 @@ func readGeneration(profilesDir string) (generation, count int, rebuilt time.Tim
 			if number <= 0 {
 				continue
 			}
-			count++
 			info, err := os.Lstat(filepath.Join(profilesDir, entry.Name()))
-			if err != nil {
+			if err != nil || info.Mode()&os.ModeSymlink == 0 {
 				continue
 			}
 			generations = append(generations, Generation{
@@ -503,6 +502,7 @@ func readGeneration(profilesDir string) (generation, count int, rebuilt time.Tim
 			})
 		}
 	}
+	count = len(generations)
 	// Newest first; entry names sort lexicographically, so numeric ordering is
 	// explicit here.
 	sort.SliceStable(generations, func(i, j int) bool {
