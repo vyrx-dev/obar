@@ -3763,12 +3763,12 @@ func (m *Menu) drawSegmentContent(canvas *render.Canvas, segment Segment, left, 
 	}
 }
 
-// drawSegments paints one framed horizontal control: a frosted bar inset like
-// the battery hero box, equal-width cells, one hairline between neighbours, and
-// a lifted active treatment: a translucent neutral wash, a crisp 2 px bottom
-// accent, and the brightest foreground so the selection reads over any blurred
-// wallpaper. Hover and press are foreground-only. A Danger cell keeps the
-// neutral background and only tints its text.
+// drawSegments paints one framed horizontal control: a frosted bar inset,
+// equal-width cells, and one hairline between neighbours. Only the active cell
+// takes the solid neutral selection: MenuForeground fill with MenuBackground
+// text, clipped to the rounded end cells. Hover and press are foreground-only,
+// never fills. A Danger cell keeps the neutral background and only tints its
+// text.
 func (m *Menu) drawSegments(canvas *render.Canvas, item Item, card rect, top, rowHeight, index, scale int32,
 	state *drawState, withContent func(color.RGBA) color.RGBA) {
 	count := len(item.Segments)
@@ -3819,11 +3819,9 @@ func (m *Menu) drawSegments(canvas *render.Canvas, item Item, card rect, top, ro
 		if segment.Primary {
 			colour = theme.MenuForeground
 		}
-		fill := color.RGBA{}
 		switch {
 		case segment.Active:
-			fill = theme.MenuSegmentActiveFill
-			colour = theme.MenuHoverForeground
+			colour = theme.MenuBackground
 		case i == pressIndex:
 			colour = theme.MenuPressForeground
 		case i == hoverIndex:
@@ -3832,7 +3830,7 @@ func (m *Menu) drawSegments(canvas *render.Canvas, item Item, card rect, top, ro
 		if segment.Danger && !segment.Active {
 			colour = theme.DangerForeground
 		}
-		if fill.A != 0 {
+		if segment.Active {
 			tl, tr, br, bl := int32(0), int32(0), int32(0), int32(0)
 			switch {
 			case count == 1:
@@ -3843,24 +3841,12 @@ func (m *Menu) drawSegments(canvas *render.Canvas, item Item, card rect, top, ro
 				tr, br = innerRadius, innerRadius
 			}
 			canvas.FillRoundRectSegment(innerX, innerY, innerW, innerH, tl, tr, br, bl,
-				left, innerY, cellWidth, innerH, withContent(fill))
-			if segment.Active {
-				accentH := theme.MenuSegmentActiveAccentHeight * scale
-				if accentH > innerH {
-					accentH = innerH
-				}
-				if accentH > 0 {
-					canvas.FillRoundRectSegment(innerX, innerY, innerW, innerH, tl, tr, br, bl,
-						left, innerY+innerH-accentH, cellWidth, accentH,
-						withContent(theme.MenuSegmentActiveAccent))
-				}
-			}
+				left, innerY, cellWidth, innerH, withContent(theme.MenuForeground))
 		}
 		m.drawSegmentContent(canvas, segment, left, right, top, rowHeight, scale, colour, withContent)
 	}
 	// Dividers paint after the fills so neighbouring cells always share one
-	// crisp hairline; the active cell's accent is clipped to its own span and
-	// only loses the 1 px column the divider owns.
+	// crisp hairline over the active cell's edge.
 	for i := 1; i < count; i++ {
 		x, _ := segmentCellSpan(innerX, innerW, i, count)
 		canvas.FillRect(x, innerY, border, innerH, withContent(theme.MenuDivider))

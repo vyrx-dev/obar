@@ -60,11 +60,9 @@ const (
 	// process rows.
 	CPUMenuWidth     int32 = 280
 	CPUMenuMaxHeight int32 = 400
-	// The battery popover pairs a compact status/level box with power-profile
-	// and charge-limit segmented controls. 216 px fits the three icon-only
-	// profile cells and the three charge percentages with crisp proportions,
-	// and matches the other compact cards.
-	BatteryMenuWidth int32 = 216
+	// The battery popover mirrors the memory card's 280 px width: a compact
+	// status meter over text power-mode and charge-limit segmented controls.
+	BatteryMenuWidth int32 = 280
 	// The disk card is a compact read-only storage summary with cached
 	// settings.diskPaths folders.
 	DiskMenuWidth     int32 = 280
@@ -283,6 +281,8 @@ const (
 	// A short output shrinks the six day rows to this floor before the card
 	// stops shrinking, so every row still has room for a legible numeral.
 	CalendarMinCellHeight int32 = 20
+	// CalendarTodayDiameter is today's solid neutral circle behind the date.
+	CalendarTodayDiameter int32 = 26
 	CalendarChevronSize   int32 = 28
 	CalendarChevronGap    int32 = 6
 	// A Meter row is read-only. Without a detail line it is the AI card's
@@ -585,10 +585,6 @@ var (
 	MenuPanelBackground    = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0b}
 	MenuDivider            = color.RGBA{R: 0x2a, G: 0x2a, B: 0x2a, A: 0xff}
 	MenuSelectedBackground = color.RGBA{R: 0x2b, G: 0x2b, B: 0x2b, A: 0xff}
-	// CalendarTodayFill is today's quiet frosted wash. It is a semantic token
-	// of its own: the calendar keeps this subtle block plus its 2 px neutral
-	// rail even though popup rows no longer fill on hover.
-	CalendarTodayFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x10}
 	// MenuMeterTrack is the recessed track behind a read-only meter. It stays
 	// the same dark graphite as a selected row so the fill, not the trough,
 	// carries the metric.
@@ -633,15 +629,6 @@ var (
 	// frosted-glass wash as the volume card's boxes; the default menu box stays
 	// transparent.
 	MenuBoxFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0b}
-	// Segmented controls keep their selected cell readable over both the opaque
-	// card and a bright blurred wallpaper. They deliberately do not reuse the
-	// opaque row tokens: a neutral frosted-white lift plus a crisp 2 px bottom
-	// accent marks the active cell, matching the notification cards' frosted
-	// glass. Hover is foreground-only, never a fill. The accent is neutral too:
-	// green belongs to live operational status only, never to a selection.
-	MenuSegmentActiveFill               = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x16}
-	MenuSegmentActiveAccent             = MenuForeground
-	MenuSegmentActiveAccentHeight int32 = 2
 	// StatusActiveGreen is the quiet sage-green dot on the active AI account.
 	StatusActiveGreen = ActiveGreen
 	MenuScrollThumb   = color.RGBA{R: 0x59, G: 0x59, B: 0x59, A: 0xff}

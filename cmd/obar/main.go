@@ -328,8 +328,8 @@ func powerProfileIcon(name string) rune {
 }
 
 // powerProfileLabel is the daemon profile name as the card's full human name,
-// right-aligned on the power-profile heading. An unknown daemon profile keeps
-// its own name rather than inventing one.
+// used by the stacked fallback rows. An unknown daemon profile keeps its own
+// name rather than inventing one.
 func powerProfileLabel(name string) string {
 	switch name {
 	case "power-saver":
@@ -340,6 +340,21 @@ func powerProfileLabel(name string) string {
 		return "Performance"
 	default:
 		return name
+	}
+}
+
+// batteryProfileSegmentLabel is the known profile's compact segment label.
+// ok is false for a daemon profile the card does not know.
+func batteryProfileSegmentLabel(name string) (label string, ok bool) {
+	switch name {
+	case "power-saver":
+		return "Saver", true
+	case "balanced":
+		return "Balanced", true
+	case "performance":
+		return "Performance", true
+	default:
+		return name, false
 	}
 }
 
@@ -363,27 +378,6 @@ func batteryStateLabel(state uint32) string {
 		return "waiting"
 	default:
 		return "battery"
-	}
-}
-
-// batteryStatusIcon is the bolt while charging and a filled battery body
-// otherwise. The percentage is not clamped here, so a caller may pass the raw
-// reading.
-func batteryStatusIcon(percent int, state uint32) rune {
-	if state == 1 || state == 5 {
-		return '\uf0e7'
-	}
-	switch {
-	case percent >= 88:
-		return '\uf240'
-	case percent >= 63:
-		return '\uf241'
-	case percent >= 38:
-		return '\uf242'
-	case percent >= 13:
-		return '\uf243'
-	default:
-		return '\uf244'
 	}
 }
 
@@ -475,48 +469,44 @@ func orderedBatteryProfiles(profiles []string) []string {
 	return ordered
 }
 
-// batteryProfileSegments builds the icon-only profile control. A name the Nerd
-// font has no glyph for falls back to its text label instead of an empty cell.
+// batteryProfileSegments builds the known-mode control as equal text cells in
+// Saver, Balanced, Performance order. A profile the daemon reports outside
+// those modes keeps its own name here and triggers the stacked fallback.
 func batteryProfileSegments(profiles []string, current string) []menu.Segment {
 	ordered := orderedBatteryProfiles(profiles)
 	segments := make([]menu.Segment, 0, len(ordered))
 	for _, name := range ordered {
-		segment := menu.Segment{ID: name, Active: name == current}
-		if icon := powerProfileIcon(name); icon != 0 {
-			segment.Icon = icon
-		} else {
-			segment.Label = name
-		}
-		segments = append(segments, segment)
+		label, _ := batteryProfileSegmentLabel(name)
+		segments = append(segments, menu.Segment{ID: name, Label: label, Active: name == current})
 	}
 	return segments
 }
 
-// batteryProfileControls keeps the known profiles as one compact icon-only
-// segmented control. A daemon profile without a glyph needs a text label, and
-// three or more of those cannot fit horizontally in the 216 px card, so the
-// list falls back to clean stacked rows with the same one-click action.
+// batteryProfileControls keeps the known profiles as one compact text
+// segmented control. A daemon profile outside the known modes keeps the
+// existing stacked rows with full labels and the neutral ActiveMark on the
+// current profile.
 func batteryProfileControls(profiles []string, current string) []menu.Item {
 	segments := batteryProfileSegments(profiles, current)
-	iconOnly := true
+	knownOnly := true
 	for _, segment := range segments {
-		if segment.Icon == 0 {
-			iconOnly = false
+		if _, ok := batteryProfileSegmentLabel(segment.ID); !ok {
+			knownOnly = false
 			break
 		}
 	}
-	if iconOnly {
+	if knownOnly {
 		return []menu.Item{{Segments: segments, Height: theme.MenuCompactSegmentHeight}}
 	}
 	rows := make([]menu.Item, 0, len(segments))
 	for _, segment := range segments {
 		rows = append(rows, menu.Item{
-			ID:       segment.ID,
-			Label:    powerProfileLabel(segment.ID),
-			Icon:     segment.Icon,
-			Current:  segment.Active,
-			Height:   28,
-			KeepOpen: true,
+			ID:         segment.ID,
+			Label:      powerProfileLabel(segment.ID),
+			Icon:       powerProfileIcon(segment.ID),
+			ActiveMark: segment.Active,
+			Height:     28,
+			KeepOpen:   true,
 		})
 	}
 	return rows
@@ -614,12 +604,12 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 		}
 		charging := state == 1 || state == 5
 		items = append(items, menu.Item{
+			Meter:          true,
 			Static:         true,
-			Height:         28,
-			TightIcon:      true,
-			Icon:           batteryStatusIcon(percent, state),
-			Label:          fmt.Sprintf("%d%%", percent),
-			Trailing:       batteryStateLabel(state),
+			Height:         34,
+			Label:          batteryStateLabel(state),
+			Trailing:       fmt.Sprintf("%d%%", percent),
+			Level:          percent,
 			DetailCritical: percent <= 10,
 			DetailWarning:  !charging && percent > 10 && percent <= 25,
 		})
@@ -630,11 +620,10 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 	}
 	if hasProfile {
 		items = append(items, menu.Item{
-			Heading:  true,
-			Label:    "power profile",
-			Trailing: powerProfileLabel(current),
-			Height:   theme.MenuCompactHeadingHeight,
-			Static:   true,
+			Heading: true,
+			Label:   "power mode",
+			Height:  theme.MenuCompactHeadingHeight,
+			Static:  true,
 		})
 		items = append(items, batteryProfileControls(profiles, current)...)
 	}
