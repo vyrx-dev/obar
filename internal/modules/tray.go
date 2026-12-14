@@ -1,6 +1,8 @@
 package modules
 
 import (
+	"math"
+
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/tray"
@@ -70,11 +72,9 @@ func TrayWidth(faces *render.FaceSet, entries []tray.Entry, scale int32, drawer,
 	return padding*2 + int32(len(entries))*iconSize + int32(len(entries)-1)*gap
 }
 
-// DrawTrayDrawer draws drawer mode: one chevron in the 20 px slot at
-// rightLimit. Expanded keeps the chevron at that right edge and draws the icon
-// row to its left, with a 4 px gap after the chevron ink. The chevron has no
-// hit box.
-func DrawTrayDrawer(canvas *render.Canvas, faces *render.FaceSet, entries []tray.Entry, scale, rightLimit int32, expanded bool) (int32, []tray.Hit) {
+// DrawTrayDrawer moves the chevron left to reveal a stationary row of icons.
+// Clip at the moving gap and publish icon hits only once the drawer is open.
+func DrawTrayDrawer(canvas *render.Canvas, faces *render.FaceSet, entries []tray.Entry, scale, rightLimit, width int32) (int32, []tray.Hit) {
 	if canvas == nil {
 		return 0, nil
 	}
@@ -84,21 +84,38 @@ func DrawTrayDrawer(canvas *render.Canvas, faces *render.FaceSet, entries []tray
 	iconSize := theme.TrayIconSize * scale
 	gap := theme.TrayIconGap * scale
 	padding := theme.TrayPadding * scale
-	chevronInkRight := rightLimit - padding
-	left := rightLimit - (padding*2 + iconSize)
+	left := rightLimit - width
+	collapsedWidth := TrayWidth(faces, entries, scale, true, false)
+	clipRight := rightLimit - padding
+	if len(entries) == 0 || width <= collapsedWidth {
+		drawTrayChevron(canvas, faces, scale, clipRight)
+		return left, nil
+	}
+	fullWidth := TrayWidth(faces, entries, scale, true, true)
+	iconsLeft := clipRight - int32(len(entries))*(iconSize+gap) + gap
+	chevronInkRight := iconsLeft - gap
+	if width < fullWidth {
+		progress := float64(width-collapsedWidth) / float64(fullWidth-collapsedWidth)
+		chevronInkRight = int32(math.Round(float64(clipRight) + float64(chevronInkRight-clipRight)*progress))
+	}
 
 	var hits []tray.Hit
-	if expanded && len(entries) > 0 {
-		iconsWidth := int32(len(entries))*iconSize + int32(len(entries)-1)*gap
-		iconsRight := chevronInkRight - trayChevronInkWidth(faces, scale) - gap
-		iconsLeft := iconsRight - iconsWidth
-		left = iconsLeft - padding
-		x := iconsLeft
+	clipLeft := max(left+padding, chevronInkRight+gap)
+	if clipRight > clipLeft {
 		y := (canvas.H - iconSize) / 2
-		hits = make([]tray.Hit, 0, len(entries))
+		clipped := *canvas
+		clipped.SetClip(clipLeft, 0, clipRight-clipLeft, canvas.H)
+		if width >= fullWidth {
+			hits = make([]tray.Hit, 0, len(entries))
+		}
+		x := iconsLeft
 		for _, entry := range entries {
-			drawTrayEntry(canvas, entry, x, y, iconSize, scale)
-			hits = append(hits, tray.Hit{Left: x, Right: x + iconSize, Target: entry.Target})
+			if x+iconSize > clipLeft {
+				drawTrayEntry(&clipped, entry, x, y, iconSize, scale)
+			}
+			if hits != nil {
+				hits = append(hits, tray.Hit{Left: x, Right: x + iconSize, Target: entry.Target})
+			}
 			x += iconSize + gap
 		}
 	}

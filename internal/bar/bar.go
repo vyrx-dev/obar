@@ -266,6 +266,11 @@ type Bar struct {
 	workspaceStyle      atomic.Uint32
 	workspaceTransition modules.WorkspaceTransition
 	workspaceAnimating  atomic.Bool
+	// trayTransition owns the drawer width morph. It is advanced only from the
+	// draw path, and frameStep reads trayAnimating to request exactly the
+	// compositor frames the morph still needs.
+	trayTransition trayTransition
+	trayAnimating  atomic.Bool
 
 	// Drag previews are created on the first drag and reused. They are 28 px
 	// layer-top strips with an empty input region, so the bar keeps the pointer
@@ -833,12 +838,12 @@ func (b *Bar) SetWorkspaceStyle(style modules.WorkspaceStyle) {
 	b.invalidate()
 }
 
-// frameStep advances the workspace morph once per compositor frame. It runs
-// after each committed frame callback, outside the Wayland lock, so it only
-// reads the atomic running flag and asks for exactly one more frame while the
-// morph is unsettled. A settled bar arms nothing and holds no timer.
+// frameStep asks for one more compositor frame while the workspace or tray
+// morph is unsettled. It runs after each committed frame callback, outside the
+// Wayland lock, so it only reads the atomic running flags. A settled or hidden
+// bar arms nothing and holds no timer.
 func (b *Bar) frameStep() {
-	if b.hidden.Load() || !b.workspaceAnimating.Load() {
+	if b.hidden.Load() || (!b.workspaceAnimating.Load() && !b.trayAnimating.Load()) {
 		return
 	}
 	b.invalidate()
@@ -961,9 +966,9 @@ func containsBox(packed int64, x, y, scale int32) bool {
 
 // drawTray paints the normal icon row or the drawer chevron plus its
 // clip-revealed icons, right-aligned to rightLimit, and stores the group box
-// and per-icon hits. Icon hits are published only in drawer mode when the
-// reveal has settled at fully open.
-func (b *Bar) drawTray(canvas *render.Canvas, scale, rightLimit int32, entries []tray.Entry, present, drawer, expanded bool) (int32, bool) {
+// and per-icon hits. Drawer mode uses the frame's sampled physical width; icon
+// hits are published only when that width has settled fully open.
+func (b *Bar) drawTray(canvas *render.Canvas, scale, rightLimit int32, entries []tray.Entry, present, drawer bool, width int32) (int32, bool) {
 	if !present {
 		b.trayHits.Store(&[]tray.Hit{})
 		b.trayGroupBox.Store(0)
@@ -972,11 +977,15 @@ func (b *Bar) drawTray(canvas *render.Canvas, scale, rightLimit int32, entries [
 	var left int32
 	var hits []tray.Hit
 	if drawer {
-		left, hits = modules.DrawTrayDrawer(canvas, b.faces, entries, scale, rightLimit, expanded)
+		left, hits = modules.DrawTrayDrawer(canvas, b.faces, entries, scale, rightLimit, width)
 	} else {
 		left, hits = modules.DrawTray(canvas, entries, scale, rightLimit)
 	}
-	b.trayHits.Store(&hits)
+	if hits == nil {
+		b.trayHits.Store(nil)
+	} else {
+		b.trayHits.Store(&hits)
+	}
 	b.trayGroupBox.Store(packBox(left, rightLimit))
 	return left, true
 }
@@ -990,10 +999,11 @@ type moduleSnapshot struct {
 	batteryState      uint32
 	batteryOK         bool
 
-	trayEntries  []tray.Entry
-	trayPresent  bool
-	trayDrawer   bool
-	trayExpanded bool
+	trayEntries   []tray.Entry
+	trayPresent   bool
+	trayDrawer    bool
+	trayWidth     int32
+	trayAnimating bool
 
 	volumePercentage int
 	volumeMuted      bool
@@ -1064,13 +1074,27 @@ func (b *Bar) snapshot(scale int32, enabled [NumModules]bool) moduleSnapshot {
 			state.batteryPercentage, state.batteryState, state.batteryOK = percentage, status, true
 		}
 	}
-	if enabled[ModuleTray] {
-		state.trayDrawer = b.trayDrawer.Load()
-		state.trayPresent = b.tray != nil && b.tray.VisibleCount() > 0
-		state.trayExpanded = b.trayExpanded()
-		if state.trayPresent && (!state.trayDrawer || state.trayExpanded) {
+	state.trayPresent = enabled[ModuleTray] && b.tray != nil && b.tray.VisibleCount() > 0
+	state.trayDrawer = b.trayDrawer.Load()
+	switch {
+	case !state.trayPresent:
+		b.trayTransition.Reset()
+	case !state.trayDrawer:
+		b.trayTransition.Reset()
+		state.trayEntries = b.tray.Entries(scale)
+	default:
+		now := time.Now()
+		drawer := trayTransitionState{
+			hovered:   b.trayHovered.Load(),
+			holdOpen:  b.trayHoldOpen.Load(),
+			collapsed: modules.TrayWidth(b.faces, nil, scale, true, false),
+		}
+		// Keep drawing icons during collapse, but skip icon lookups at rest.
+		if drawer.hovered || drawer.holdOpen || b.trayTransition.sampleAt(now) > drawer.collapsed {
 			state.trayEntries = b.tray.Entries(scale)
 		}
+		drawer.expanded = modules.TrayWidth(b.faces, state.trayEntries, scale, true, true)
+		state.trayWidth, state.trayAnimating = b.trayTransition.Advance(now, drawer)
 	}
 	if enabled[ModuleVolume] && b.audio != nil {
 		state.volumePercentage, state.volumeMuted, state.volumeOK = b.audio.Snapshot()
@@ -1181,7 +1205,10 @@ func (d *moduleDraw) drawAtNextLeft(canvas *render.Canvas, id ModuleID, nextLeft
 // is currently hidden.
 func (d *moduleDraw) measure(id ModuleID) int32 {
 	if id == ModuleTray {
-		return modules.TrayWidth(d.bar.faces, d.state.trayEntries, d.scale, d.state.trayDrawer, d.state.trayExpanded)
+		if d.state.trayDrawer {
+			return d.state.trayWidth
+		}
+		return modules.TrayWidth(d.bar.faces, d.state.trayEntries, d.scale, false, false)
 	}
 	if id == ModuleWorkspaces {
 		return modules.WorkspacesWidth(d.bar.faces, d.state.workspaces, d.scale)
@@ -1314,7 +1341,7 @@ func (b *Bar) drawTrayAt(d *moduleDraw, nextLeft int32, leftAligned bool) (int32
 	} else {
 		rightLimit = nextLeft - (theme.ModuleTextGap-theme.TrayPadding)*d.scale
 	}
-	groupLeft, drawn := b.drawTray(d.canvas, d.scale, rightLimit, d.state.trayEntries, d.state.trayPresent, d.state.trayDrawer, d.state.trayExpanded)
+	groupLeft, drawn := b.drawTray(d.canvas, d.scale, rightLimit, d.state.trayEntries, d.state.trayPresent, d.state.trayDrawer, d.state.trayWidth)
 	if !drawn {
 		return 0, 0
 	}
@@ -1514,4 +1541,5 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	} else {
 		b.workspaceAnimating.Store(!settled)
 	}
+	b.trayAnimating.Store(d.state.trayAnimating)
 }

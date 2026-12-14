@@ -147,26 +147,23 @@ func TestBatteryMenuStatusRowAndProfileSegments(t *testing.T) {
 	if status.DetailCritical || status.DetailWarning {
 		t.Fatalf("a healthy charge carries a warning tone: %+v", status)
 	}
-	if index+1 >= len(items) || !items[index+1].Separator || items[index+1].Height != theme.BatteryMenuSeparatorHeight {
-		t.Fatalf("no 13 px separator after the meter: %+v", items)
-	}
-	if theme.BatteryMenuSeparatorHeight != 13 {
-		t.Fatalf("BatteryMenuSeparatorHeight = %d, want 13", theme.BatteryMenuSeparatorHeight)
+	if index+1 >= len(items) || !items[index+1].Separator || items[index+1].Height != theme.MenuSeparatorHeight {
+		t.Fatalf("no 9 px separator after the meter: %+v", items)
 	}
 
 	heading := batteryHeading(t, items, "power mode")
 	if heading.Trailing != "" || heading.Height != theme.BatteryMenuHeadingHeight || !heading.Static {
 		t.Fatalf("power mode heading = %+v, want no duplicated selection at 20 px", heading)
 	}
-	if theme.BatteryMenuHeadingHeight != 20 || theme.BatteryMenuHeadingGap != 4 ||
-		theme.BatteryMenuSegmentHeight != 32 || theme.BatteryMenuGroupGap != 10 {
-		t.Fatalf("battery layout tokens = heading %d gap %d segment %d group %d",
-			theme.BatteryMenuHeadingHeight, theme.BatteryMenuHeadingGap,
+	if theme.MenuSeparatorHeight != 9 || theme.BatteryMenuHeadingHeight != 20 ||
+		theme.BatteryMenuSegmentHeight != 32 || theme.BatteryMenuGroupGap != 6 {
+		t.Fatalf("battery layout tokens = divider %d heading %d segment %d group %d",
+			theme.MenuSeparatorHeight, theme.BatteryMenuHeadingHeight,
 			theme.BatteryMenuSegmentHeight, theme.BatteryMenuGroupGap)
 	}
 	headingIndex := itemIndexByHeading(items, "power mode")
-	if next := itemAfter(items, headingIndex); !next.Spacer || next.Height != theme.BatteryMenuHeadingGap {
-		t.Fatalf("power mode heading gap = %+v, want %d px", next, theme.BatteryMenuHeadingGap)
+	if next := itemAfter(items, headingIndex); next.Spacer || len(next.Segments) == 0 {
+		t.Fatalf("power mode heading spacer = %+v, want its segmented row directly", next)
 	}
 	rows := batterySegmentRows(items)
 	if len(rows) < 1 {
@@ -242,8 +239,8 @@ func TestBatteryMenuWritableThresholdSegments(t *testing.T) {
 		t.Fatalf("charge limit heading = %+v, want no trailing when 80%% is highlighted", heading)
 	}
 	headingIndex := itemIndexByHeading(items, "charge limit")
-	if next := itemAfter(items, headingIndex); !next.Spacer || next.Height != theme.BatteryMenuHeadingGap {
-		t.Fatalf("charge limit heading gap = %+v, want %d px", next, theme.BatteryMenuHeadingGap)
+	if next := itemAfter(items, headingIndex); next.Spacer || len(next.Segments) == 0 {
+		t.Fatalf("charge limit heading spacer = %+v, want its segmented row directly", next)
 	}
 	rows := batterySegmentRows(items)
 	if len(rows) != 1 {
@@ -377,8 +374,8 @@ func TestBatteryMenuReadOnlyThresholdShowsHeadingOnly(t *testing.T) {
 
 func TestBatteryMenuCompactHeights(t *testing.T) {
 	items := batteryMenuItems([]string{"balanced"}, "balanced", 80, 2, true, writableThreshold(80), "failed")
-	if len(items) != 12 {
-		t.Fatalf("card length = %d, want 12: %+v", len(items), items)
+	if len(items) != 10 {
+		t.Fatalf("card length = %d, want 10: %+v", len(items), items)
 	}
 	if !items[0].Spacer || items[0].Height != 6 {
 		t.Fatalf("top spacer = %+v, want 6", items[0])
@@ -386,37 +383,33 @@ func TestBatteryMenuCompactHeights(t *testing.T) {
 	if status := items[1]; !status.Static || status.Height != theme.BatteryMenuStatusHeight || !status.Meter || status.Box {
 		t.Fatalf("status row = %+v, want a 34 px borderless static meter", status)
 	}
-	if separator := items[2]; !separator.Separator || separator.Height != theme.BatteryMenuSeparatorHeight {
-		t.Fatalf("control separator = %+v, want 13 px disk-style divider", separator)
+	if separator := items[2]; !separator.Separator || separator.Height != theme.MenuSeparatorHeight {
+		t.Fatalf("control separator = %+v, want the 9 px standard divider", separator)
 	}
-	if heading := items[3]; !heading.Heading || heading.Label != "power mode" || heading.Trailing != "" || heading.Height != theme.BatteryMenuHeadingHeight {
+	if heading := items[3]; !heading.Heading || heading.Label != "power mode" || heading.Trailing != "" ||
+		heading.Height != theme.BatteryMenuHeadingHeight {
 		t.Fatalf("profile heading = %+v, want power mode with no trailing selection", heading)
 	}
-	if gap := items[4]; !gap.Spacer || gap.Height != theme.BatteryMenuHeadingGap {
-		t.Fatalf("profile heading gap = %+v, want %d", gap, theme.BatteryMenuHeadingGap)
-	}
-	if row := items[5]; len(row.Segments) != 1 || row.Height != theme.BatteryMenuSegmentHeight ||
+	if row := items[4]; len(row.Segments) != 1 || row.Height != theme.BatteryMenuSegmentHeight ||
 		row.Segments[0].ID != "balanced" || row.Segments[0].Icon != powerProfileIcon("balanced") ||
 		row.Segments[0].Label != "" || !row.Segments[0].Active {
 		t.Fatalf("profile segments = %+v, want one active icon-only balanced cell at %d",
 			row, theme.BatteryMenuSegmentHeight)
 	}
-	if spacer := items[6]; !spacer.Spacer || spacer.Height != theme.BatteryMenuGroupGap {
+	if spacer := items[5]; !spacer.Spacer || spacer.Height != theme.BatteryMenuGroupGap {
 		t.Fatalf("profile/threshold gap = %+v, want %d", spacer, theme.BatteryMenuGroupGap)
 	}
-	if heading := items[7]; !heading.Heading || heading.Label != "charge limit" || heading.Height != theme.BatteryMenuHeadingHeight {
+	if heading := items[6]; !heading.Heading || heading.Label != "charge limit" ||
+		heading.Height != theme.BatteryMenuHeadingHeight {
 		t.Fatalf("charge limit heading = %+v, want %d", heading, theme.BatteryMenuHeadingHeight)
 	}
-	if gap := items[8]; !gap.Spacer || gap.Height != theme.BatteryMenuHeadingGap {
-		t.Fatalf("charge limit heading gap = %+v, want %d", gap, theme.BatteryMenuHeadingGap)
-	}
-	if row := items[9]; len(row.Segments) != 3 || row.Height != theme.BatteryMenuSegmentHeight {
+	if row := items[7]; len(row.Segments) != 3 || row.Height != theme.BatteryMenuSegmentHeight {
 		t.Fatalf("charge limit segments = %+v, want %d", row, theme.BatteryMenuSegmentHeight)
 	}
-	if gap := items[10]; !gap.Spacer || gap.Height != 4 {
+	if gap := items[8]; !gap.Spacer || gap.Height != 4 {
 		t.Fatalf("error gap = %+v, want 4", gap)
 	}
-	last := items[11]
+	last := items[9]
 	if last.Label != "failed" || !last.DetailCritical || !last.Static || last.Height != 28 {
 		t.Fatalf("error row = %+v, want 28", last)
 	}
@@ -468,19 +461,14 @@ func TestBatteryMenuErrorRow(t *testing.T) {
 // 4 px spacer is the only separation.
 func TestBatteryMenuProfileErrorUsesSingleSpacer(t *testing.T) {
 	items := batteryMenuItems([]string{"balanced"}, "balanced", 80, 2, true, battery.ChargeThreshold{}, "failed")
-	if len(items) != 8 {
-		t.Fatalf("card length = %d, want 8: %+v", len(items), items)
+	if len(items) != 7 {
+		t.Fatalf("card length = %d, want 7: %+v", len(items), items)
 	}
-	if gap := items[6]; !gap.Spacer || gap.Height != 4 {
+	if gap := items[5]; !gap.Spacer || gap.Height != 4 {
 		t.Fatalf("error gap = %+v, want the single 4 px spacer", gap)
 	}
-	if errorRow := items[7]; errorRow.Label != "failed" || !errorRow.DetailCritical || !errorRow.Static {
+	if errorRow := items[6]; errorRow.Label != "failed" || !errorRow.DetailCritical || !errorRow.Static {
 		t.Fatalf("error row = %+v", errorRow)
-	}
-	for _, item := range items {
-		if item.Spacer && item.Height == theme.BatteryMenuGroupGap {
-			t.Fatalf("a profile error kept the intergroup gap: %+v", items)
-		}
 	}
 	assertCleanBatterySpacers(t, items)
 }
@@ -500,8 +488,8 @@ func TestBatteryMenuWithoutBattery(t *testing.T) {
 		t.Fatalf("profile heading = %+v, want no trailing selection", heading)
 	}
 	headingIndex := itemIndexByHeading(items, "power mode")
-	if next := itemAfter(items, headingIndex); !next.Spacer || next.Height != theme.BatteryMenuHeadingGap {
-		t.Fatalf("power mode heading gap = %+v, want %d px", next, theme.BatteryMenuHeadingGap)
+	if next := itemAfter(items, headingIndex); next.Spacer || len(next.Segments) == 0 {
+		t.Fatalf("power mode heading spacer = %+v, want its segmented row directly", next)
 	}
 	assertCleanBatterySpacers(t, items)
 }
@@ -571,8 +559,8 @@ func TestBatteryMenuNoOrphanSections(t *testing.T) {
 			assertCleanBatterySpacers(t, test.items)
 			for index, item := range test.items {
 				if item.Separator {
-					if item.Height != theme.BatteryMenuSeparatorHeight {
-						t.Fatalf("separator height at %d = %d, want %d", index, item.Height, theme.BatteryMenuSeparatorHeight)
+					if item.Height != theme.MenuSeparatorHeight {
+						t.Fatalf("separator height at %d = %d, want %d", index, item.Height, theme.MenuSeparatorHeight)
 					}
 					if index == 0 || !test.items[index-1].Meter {
 						t.Fatalf("dangling separator at %d in %+v", index, test.items)
@@ -587,23 +575,13 @@ func TestBatteryMenuNoOrphanSections(t *testing.T) {
 				}
 				next := itemAfter(test.items, index)
 				if next.Spacer {
-					if next.Height != theme.BatteryMenuHeadingGap {
-						t.Fatalf("heading %q gap = %+v, want %d px", item.Label, next, theme.BatteryMenuHeadingGap)
-					}
-					next = itemAfter(test.items, index+1)
-					if len(next.Segments) == 0 {
-						t.Fatalf("heading %q has a gap but no segmented control: %+v", item.Label, test.items)
-					}
+					t.Fatalf("heading %q has a blank spacer after it: %+v", item.Label, test.items)
 				}
 				switch {
 				case len(next.Segments) > 0:
 					// The control follows its heading.
 				case next.ID != "" || next.Label != "":
-					// The stacked profile fallback follows its heading without
-					// an extra heading gap.
-					if next.Spacer {
-						t.Fatalf("fallback after %q kept a control gap: %+v", item.Label, test.items)
-					}
+					// The stacked profile fallback follows its heading.
 				case item.Trailing == "":
 					t.Fatalf("heading %q has no control and no value: %+v", item.Label, test.items)
 				}

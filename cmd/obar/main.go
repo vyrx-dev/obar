@@ -48,7 +48,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
-const version = "0.7.0"
+const version = "0.8.0"
 
 // recordingScriptFailureOnce keeps a missing or unexecutable screenrecord
 // script from logging one line per click.
@@ -576,8 +576,7 @@ func batteryThresholdSegments(threshold battery.ChargeThreshold) []menu.Segment 
 
 // batteryMenuItems is the compact single card: a calm read-only charge row, a
 // hairline separator when controls follow, direct power-profile and
-// charge-limit segmented controls, and at most one critical error line. A
-// heading only gets its 4 px control gap when a segmented control follows it.
+// charge-limit segmented controls, and at most one critical error line.
 func batteryMenuItems(profiles []string, current string, percent int, state uint32, hasBattery bool, threshold battery.ChargeThreshold, errorText string) []menu.Item {
 	hasProfile := len(profiles) > 0
 	hasThreshold := threshold.Supported
@@ -602,7 +601,7 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 		})
 	}
 	if hasBattery && (hasProfile || hasThreshold) {
-		items = append(items, menu.Item{Separator: true, Height: theme.BatteryMenuSeparatorHeight})
+		items = append(items, menu.Item{Separator: true, Height: theme.MenuSeparatorHeight})
 	}
 	if hasProfile {
 		items = append(items, menu.Item{
@@ -611,11 +610,7 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 			Height:  theme.BatteryMenuHeadingHeight,
 			Static:  true,
 		})
-		controls := batteryProfileControls(profiles, current)
-		if len(controls) > 0 && len(controls[0].Segments) > 0 {
-			items = append(items, menu.Item{Spacer: true, Height: theme.BatteryMenuHeadingGap})
-		}
-		items = append(items, controls...)
+		items = append(items, batteryProfileControls(profiles, current)...)
 	}
 	if hasProfile && hasThreshold {
 		items = append(items, menu.Item{Spacer: true, Height: theme.BatteryMenuGroupGap})
@@ -632,12 +627,7 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 			Height:   theme.BatteryMenuHeadingHeight,
 			Static:   true,
 		})
-		var segments []menu.Segment
-		if threshold.WritableSysfs || threshold.UPowerMethod {
-			segments = batteryThresholdSegments(threshold)
-		}
-		if len(segments) > 0 {
-			items = append(items, menu.Item{Spacer: true, Height: theme.BatteryMenuHeadingGap})
+		if segments := batteryThresholdSegments(threshold); len(segments) > 0 {
 			items = append(items, menu.Item{Segments: segments, Height: theme.BatteryMenuSegmentHeight})
 		}
 	}
@@ -986,12 +976,14 @@ func main() {
 	loadedSettings, settingsErr := settings.Load()
 	if settingsErr != nil {
 		log.Printf("obar: settings: %v", settingsErr)
-	} else if err := settings.SeedDiskPaths(); err != nil {
+	} else if err := settings.SeedDefaults(); err != nil {
 		// One lightweight one-shot upgrade: an existing layout.json from before
-		// settings.diskPaths learns the shipped folder list so the owner can
-		// edit it. A missing file is left for the first settings save.
+		// settings.diskPaths or settings.timerProgress learns the shipped
+		// defaults so the owner can edit them. A missing file is left for the
+		// first settings save.
 		log.Printf("obar: settings: %v", err)
 	}
+	timerProgress := loadedSettings.TimerProgress
 	barState, effectivePosition := initialBarState(loadedSettings, positionFlagged, flagPosition)
 	osdOverlayPos := overlayPosition(loadedSettings.OSDPosition)
 	notifyOverlayPos := overlayPosition(loadedSettings.NotifyPosition)
@@ -4477,7 +4469,7 @@ func main() {
 		}
 	}()
 	widestTimerBar := func() int32 {
-		if !demand.enabled[bar.ModuleClock] {
+		if !timerProgress || !demand.enabled[bar.ModuleClock] {
 			return 0
 		}
 		var widest int32
@@ -4532,11 +4524,14 @@ func main() {
 	// draw path always observes the state that triggered the invalidation. A
 	// caller that repaints every surface itself passes invalidateLine=false.
 	publishTimerSnapshot := func(snapshot timer.Snapshot, forceMenu, invalidateLine bool) {
-		next := timerLineFromSnapshot(snapshot)
-		previous := timerLine.Swap(next)
+		var previous, next *bar.TimerLine
+		if timerProgress {
+			next = timerLineFromSnapshot(snapshot)
+			previous = timerLine.Swap(next)
+		}
 		syncTimerWake(snapshot)
 		refreshTimerMenu(snapshot, forceMenu)
-		if invalidateLine {
+		if timerProgress && invalidateLine {
 			invalidateTimerLine(previous, next)
 		}
 	}

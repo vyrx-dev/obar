@@ -5,8 +5,9 @@
 // scans the folders in settings.diskPaths, and the bar keeps its last edge in
 // settings.barPosition, the tray mode in settings.trayMode, the base surface
 // opacity in settings.surfaceOpacity, the media label form in
-// settings.mediaCompact and the workspace visual style in
-// settings.workspaceStyle. The Phase 13 layout editor owns only the top-level
+// settings.mediaCompact, the bar timer progress line in settings.timerProgress
+// and the workspace visual style in settings.workspaceStyle. The Phase 13
+// layout editor owns only the top-level
 // modules array and preserves every settings key and any unknown keys.
 package settings
 
@@ -125,6 +126,8 @@ type Values struct {
 	SurfaceOpacity string
 	// MediaCompact is the media label form; the default is the full label.
 	MediaCompact bool
+	// TimerProgress controls the bar's timer progress line; the default is on.
+	TimerProgress bool
 	// NotifyPosition is "auto", "top", "bottom" or "" when the file has no
 	// valid value; the default is opposite the bar.
 	NotifyPosition string
@@ -294,14 +297,14 @@ func Path() (string, error) {
 func Load() (Values, error) {
 	path, err := Path()
 	if err != nil {
-		return Values{}, err
+		return Values{TimerProgress: true}, err
 	}
 	document, err := read(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return Values{Modules: DefaultModules(), DiskPaths: defaultDiskPaths()}, nil
+		return Values{Modules: DefaultModules(), DiskPaths: defaultDiskPaths(), TimerProgress: true}, nil
 	}
 	if err != nil {
-		return Values{}, err
+		return Values{TimerProgress: true}, err
 	}
 	diskPaths, diskPathsSet := diskPathSetting(document)
 	return Values{
@@ -311,6 +314,7 @@ func Load() (Values, error) {
 		TrayMode:       trayModeSetting(document),
 		SurfaceOpacity: surfaceOpacitySetting(document),
 		MediaCompact:   boolSetting(document, "mediaCompact"),
+		TimerProgress:  boolField(settingsObject(document), "timerProgress", true),
 		NotifyPosition: overlayPositionSetting(document, "notifyPosition"),
 		OSDPosition:    overlayPositionSetting(document, "osdPosition"),
 		BorderRadius:   borderRadiusSetting(document),
@@ -396,7 +400,7 @@ func SaveWorkspaceStyle(style string) error {
 // the same lock and temp+rename path as the settings keys, so a layout change
 // preserves settings.mediaPlayer, settings.textModules, settings.barPosition,
 // settings.trayMode, settings.surfaceOpacity, settings.mediaCompact,
-// settings.workspaceStyle and unknown keys.
+// settings.timerProgress, settings.workspaceStyle and unknown keys.
 func SaveModules(modules []Module) error {
 	normalized := normalizeModules(modules)
 	return updateDocument(func(document map[string]any) {
@@ -404,12 +408,13 @@ func SaveModules(modules []Module) error {
 	})
 }
 
-// SeedDiskPaths writes DefaultDiskPaths into an existing layout.json that has
-// no settings.diskPaths key, so the shipped folders are editable. It never
-// creates a missing file and never touches a present array, an explicit empty
-// one included. The first settings save seeds the same list when the file is
-// new.
-func SeedDiskPaths() error {
+// SeedDefaults writes DefaultDiskPaths and the default timerProgress into an
+// existing layout.json that lacks either key, in one atomic write, so the
+// shipped folders and timer line are editable. It never creates a missing
+// file and never touches a present value, an explicit false or an explicit
+// empty diskPaths array included. The first settings save seeds the same
+// defaults when the file is new.
+func SeedDefaults() error {
 	return updateDocumentWhere(
 		func(document map[string]any) bool {
 			raw, present := document["settings"]
@@ -420,11 +425,12 @@ func SeedDiskPaths() error {
 			if !ok {
 				return false
 			}
-			_, present = settings["diskPaths"]
-			return !present
+			_, diskPresent := settings["diskPaths"]
+			_, timerPresent := settings["timerProgress"]
+			return !diskPresent || !timerPresent
 		},
 		func(document map[string]any) {
-			seedDiskPaths(document)
+			seedDefaults(document)
 		})
 }
 
@@ -444,23 +450,29 @@ func updateSettings(update func(map[string]any)) error {
 	})
 }
 
-// seedDiskPaths adds the shipped folder list to a document that has no
-// settings.diskPaths key. A present array, empty included, is never replaced.
-// A present non-object settings block is left for the save path to repair.
-func seedDiskPaths(document map[string]any) {
+// seedDefaults adds the shipped folder list and the default timer progress
+// setting to a document that lacks either key. Present values, explicit false,
+// explicit empty diskPaths included, are never replaced. A present non-object
+// settings block is left for the save path to repair.
+func seedDefaults(document map[string]any) {
 	raw, present := document["settings"]
 	if !present {
-		document["settings"] = map[string]any{"diskPaths": defaultDiskPaths()}
+		document["settings"] = map[string]any{
+			"diskPaths":     defaultDiskPaths(),
+			"timerProgress": true,
+		}
 		return
 	}
 	settings, ok := raw.(map[string]any)
 	if !ok {
 		return
 	}
-	if _, present := settings["diskPaths"]; present {
-		return
+	if _, present := settings["diskPaths"]; !present {
+		settings["diskPaths"] = defaultDiskPaths()
 	}
-	settings["diskPaths"] = defaultDiskPaths()
+	if _, present := settings["timerProgress"]; !present {
+		settings["timerProgress"] = true
+	}
 }
 
 // defaultDiskPaths returns the shipped folder list as a copy, so a caller can
@@ -473,7 +485,7 @@ func defaultDiskPaths() []string {
 // may touch either the settings object or the top-level document.
 func updateDocument(update func(map[string]any)) error {
 	return updateDocumentWhere(nil, func(document map[string]any) {
-		seedDiskPaths(document)
+		seedDefaults(document)
 		update(document)
 	})
 }

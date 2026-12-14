@@ -97,6 +97,31 @@ func TestTimerLineWakeIntervalCaps(t *testing.T) {
 	}
 }
 
+func TestTimerLineDisabledCadencePreservesExpiry(t *testing.T) {
+	// With settings.timerProgress=false, widestTimerBar returns 0 immediately:
+	// the wake cadence stays at most one second and still wakes exactly at
+	// expiry so the open timer menu refreshes on completion.
+	tests := []struct {
+		name      string
+		total     time.Duration
+		remaining time.Duration
+		want      time.Duration
+	}{
+		{"disabled long timer uses one second steps", 25 * time.Minute, 25 * time.Minute, time.Second},
+		{"disabled cadence keeps exact sub-second expiry", 25 * time.Minute, 250 * time.Millisecond, 250 * time.Millisecond},
+		{"disabled cadence keeps exact expiry under one second", 25 * time.Minute, 750 * time.Millisecond, 750 * time.Millisecond},
+		{"disabled cadence keeps exact one-second expiry", 25 * time.Minute, time.Second, time.Second},
+		{"disabled cadence wakes immediately at zero", 25 * time.Minute, 0, 0},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := timerLineWakeInterval(test.total, test.remaining, 0); got != test.want {
+				t.Fatalf("interval = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
 func TestTimerLineChangedSkipsUnchanged(t *testing.T) {
 	full := &bar.TimerLine{Remaining: time.Minute, Total: 2 * time.Minute}
 	if timerLineChanged(nil, nil, 100) {

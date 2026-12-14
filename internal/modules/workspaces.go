@@ -125,8 +125,7 @@ func (t *WorkspaceTransition) Advance(workspaces []niri.Workspace, style Workspa
 			cell.running = false
 			continue
 		}
-		progress := render.EaseOutCubic(float64(now.Sub(cell.started)) / float64(t.duration))
-		cell.current = blendWorkspaceCell(cell.start, cell.target, progress)
+		cell.current = t.sample(index, now)
 		anyRunning = true
 	}
 	return t.publish(), !anyRunning
@@ -171,7 +170,7 @@ func (t *WorkspaceTransition) sample(index int, now time.Time) WorkspaceCellAnim
 	if !cell.running || t.duration <= 0 {
 		return cell.target
 	}
-	progress := render.EaseOutCubic(float64(now.Sub(cell.started)) / float64(t.duration))
+	progress := render.EaseOutQuad(float64(now.Sub(cell.started)) / float64(t.duration))
 	return blendWorkspaceCell(cell.start, cell.target, progress)
 }
 

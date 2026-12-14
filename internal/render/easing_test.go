@@ -5,6 +5,22 @@ import (
 	"testing"
 )
 
+func TestEaseOutQuad(t *testing.T) {
+	tests := []struct{ input, want float64 }{
+		{-0.5, 0},
+		{0, 0},
+		{0.25, 0.4375},
+		{0.5, 0.75},
+		{1, 1},
+		{1.5, 1},
+	}
+	for _, test := range tests {
+		if got := EaseOutQuad(test.input); math.Abs(got-test.want) > 1e-9 {
+			t.Errorf("EaseOutQuad(%v) = %v, want %v", test.input, got, test.want)
+		}
+	}
+}
+
 func TestEaseOutCubic(t *testing.T) {
 	tests := []struct{ input, want float64 }{
 		{-0.5, 0},
@@ -48,7 +64,7 @@ func TestEaseOutQuint(t *testing.T) {
 }
 
 func TestEasingIsMonotonic(t *testing.T) {
-	for _, ease := range []func(float64) float64{EaseOutCubic, EaseOutQuint, EaseInOutQuad} {
+	for _, ease := range []func(float64) float64{EaseOutQuad, EaseOutCubic, EaseOutQuint, EaseInOutQuad} {
 		previous := 0.0
 		for step := 0; step <= 100; step++ {
 			value := ease(float64(step) / 100)

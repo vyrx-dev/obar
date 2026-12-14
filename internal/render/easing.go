@@ -4,6 +4,13 @@ package render
 // returns eased progress; values outside the range are clamped so a late frame
 // cannot overshoot.
 
+// EaseOutQuad starts fast and settles gently: 1 - (1-t)^2.
+func EaseOutQuad(t float64) float64 {
+	t = clamp01(t)
+	remaining := 1 - t
+	return 1 - remaining*remaining
+}
+
 // EaseOutCubic starts fast and settles gently: 1 - (1-t)^3.
 func EaseOutCubic(t float64) float64 {
 	t = clamp01(t)

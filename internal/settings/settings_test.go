@@ -37,6 +37,9 @@ func TestLoadMissingFileReturnsEmpty(t *testing.T) {
 	if values.MediaPlayer != "" {
 		t.Fatalf("Load() = %+v, want no media player", values)
 	}
+	if !values.TimerProgress {
+		t.Fatal("TimerProgress = false, want the true default without a layout file")
+	}
 	if _, err := os.Stat(layoutPath(t)); !os.IsNotExist(err) {
 		t.Fatalf("Load created the file: %v", err)
 	}
@@ -1242,64 +1245,226 @@ func TestExplicitEmptyDiskPathsSurviveEverySave(t *testing.T) {
 	}
 }
 
-// TestSettingsSaveSeedsDefaultDiskPaths: a new file gains the shipped folder
-// list on its first settings write, so the owner can edit it.
-func TestSettingsSaveSeedsDefaultDiskPaths(t *testing.T) {
-	configDir(t)
-	if err := SaveMediaPlayer("brave"); err != nil {
-		t.Fatalf("SaveMediaPlayer() = %v", err)
+// TestSettingsSaveSeedsDefaults: a new file gains the shipped folder list and
+// timer progress default on its first settings write, so the owner can edit
+// both.
+func TestSettingsSaveSeedsDefaults(t *testing.T) {
+	for name, save := range map[string]func() error{
+		"SaveMediaPlayer": func() error { return SaveMediaPlayer("brave") },
+		"SaveModules":     func() error { return SaveModules(DefaultModules()) },
+		"SaveViewState": func() error {
+			return SaveViewState(BarPositionTop, TrayModeNormal, SurfaceOpacityOpaque, false)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			configDir(t)
+			if err := save(); err != nil {
+				t.Fatalf("%s() = %v", name, err)
+			}
+			assertLayoutDiskPaths(t, DefaultDiskPaths)
+			assertLayoutTimerProgress(t, true)
+			values, err := Load()
+			if err != nil {
+				t.Fatalf("Load() = %v", err)
+			}
+			if !values.DiskPathsSet {
+				t.Fatal("DiskPathsSet = false after the seeded save")
+			}
+			assertDiskPathList(t, values.DiskPaths, DefaultDiskPaths)
+			if !values.TimerProgress {
+				t.Fatal("TimerProgress = false after the seeded save")
+			}
+		})
 	}
-	assertLayoutDiskPaths(t, DefaultDiskPaths)
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if !values.DiskPathsSet {
-		t.Fatal("DiskPathsSet = false after the seeded save")
-	}
-	assertDiskPathList(t, values.DiskPaths, DefaultDiskPaths)
 }
 
-// TestSeedDiskPathsAddsTheKeyOnce: the startup seed upgrades an existing file
-// without a diskPaths key and never rewrites a present array.
-func TestSeedDiskPathsAddsTheKeyOnce(t *testing.T) {
+// TestSeedDefaultsAddsMissingKeysOnce: the startup seed upgrades an existing
+// file missing either key in one write, never rewrites a present value, and
+// leaves a complete file untouched.
+func TestSeedDefaultsAddsMissingKeysOnce(t *testing.T) {
 	configDir(t)
-	writeLayout(t, `{"version": 1, "settings": {"mediaPlayer": "mpd"}}`)
-	if err := SeedDiskPaths(); err != nil {
-		t.Fatalf("SeedDiskPaths() = %v", err)
+	writeLayout(t, `{
+  "version": 1,
+  "settings": {"mediaPlayer": "mpd", "future": {"kept": true}},
+  "unknownTop": true
+}`)
+	if err := SeedDefaults(); err != nil {
+		t.Fatalf("SeedDefaults() = %v", err)
 	}
 	assertLayoutDiskPaths(t, DefaultDiskPaths)
-	if err := SeedDiskPaths(); err != nil {
-		t.Fatalf("second SeedDiskPaths() = %v", err)
+	assertLayoutTimerProgress(t, true)
+	assertLayoutSettingsPreserved(t)
+	old := time.Unix(1000, 0)
+	if err := os.Chtimes(layoutPath(t), old, old); err != nil {
+		t.Fatalf("chtimes: %v", err)
 	}
-	assertLayoutDiskPaths(t, DefaultDiskPaths)
+	if err := SeedDefaults(); err != nil {
+		t.Fatalf("second SeedDefaults() = %v", err)
+	}
+	assertLayoutModTime(t, old)
 
 	writeLayout(t, `{"version": 1, "settings": {}}`)
-	if err := SeedDiskPaths(); err != nil {
-		t.Fatalf("SeedDiskPaths() with an empty settings object = %v", err)
+	if err := SeedDefaults(); err != nil {
+		t.Fatalf("SeedDefaults() with an empty settings object = %v", err)
 	}
 	assertLayoutDiskPaths(t, DefaultDiskPaths)
+	assertLayoutTimerProgress(t, true)
 
 	writeLayout(t, `{"version": 1, "settings": {"diskPaths": []}}`)
-	if err := SeedDiskPaths(); err != nil {
-		t.Fatalf("SeedDiskPaths() with an explicit empty list = %v", err)
+	if err := SeedDefaults(); err != nil {
+		t.Fatalf("SeedDefaults() with an explicit empty list = %v", err)
 	}
 	assertLayoutDiskPaths(t, nil)
+	assertLayoutTimerProgress(t, true)
 
-	writeLayout(t, `{"version": 1, "settings": {"diskPaths": ["~/Games"]}}`)
-	if err := SeedDiskPaths(); err != nil {
-		t.Fatalf("SeedDiskPaths() with a custom list = %v", err)
+	writeLayout(t, `{
+  "version": 1,
+  "settings": {"diskPaths": ["~/Games"], "future": {"kept": true}},
+  "unknownTop": true
+}`)
+	if err := SeedDefaults(); err != nil {
+		t.Fatalf("SeedDefaults() with a custom list = %v", err)
 	}
 	assertLayoutDiskPaths(t, []string{"~/Games"})
+	assertLayoutTimerProgress(t, true)
+	assertLayoutSettingsPreserved(t)
+
+	writeLayout(t, `{"version": 1, "settings": {"timerProgress": false}}`)
+	if err := SeedDefaults(); err != nil {
+		t.Fatalf("SeedDefaults() with timerProgress false = %v", err)
+	}
+	assertLayoutDiskPaths(t, DefaultDiskPaths)
+	assertLayoutTimerProgress(t, false)
+
+	writeLayout(t, `{"version": 1, "settings": {"diskPaths": [], "timerProgress": false}}`)
+	old = time.Unix(1000, 0)
+	if err := os.Chtimes(layoutPath(t), old, old); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+	if err := SeedDefaults(); err != nil {
+		t.Fatalf("SeedDefaults() with both keys present = %v", err)
+	}
+	assertLayoutDiskPaths(t, nil)
+	assertLayoutTimerProgress(t, false)
+	assertLayoutModTime(t, old)
 }
 
-func TestSeedDiskPathsLeavesAMissingFileAlone(t *testing.T) {
+func TestSeedDefaultsLeavesMalformedSettingsAlone(t *testing.T) {
+	path := writeLayout(t, `{ not json`)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read layout: %v", err)
+	}
+	if err := SeedDefaults(); err == nil {
+		t.Fatal("SeedDefaults() accepted a malformed file")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read layout: %v", err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("malformed file was modified: %q", after)
+	}
+
+	writeLayout(t, `{"version": 1, "settings": "nope"}`)
+	old := time.Unix(1000, 0)
+	if err := os.Chtimes(layoutPath(t), old, old); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+	if err := SeedDefaults(); err != nil {
+		t.Fatalf("SeedDefaults() with non-object settings = %v", err)
+	}
+	assertLayoutModTime(t, old)
+}
+
+func TestSeedDefaultsLeavesAMissingFileAlone(t *testing.T) {
 	configDir(t)
-	if err := SeedDiskPaths(); err != nil {
-		t.Fatalf("SeedDiskPaths() = %v", err)
+	if err := SeedDefaults(); err != nil {
+		t.Fatalf("SeedDefaults() = %v", err)
 	}
 	if _, err := os.Stat(layoutPath(t)); !os.IsNotExist(err) {
-		t.Fatalf("SeedDiskPaths created the file: %v", err)
+		t.Fatalf("SeedDefaults created the file: %v", err)
+	}
+}
+
+func TestTimerProgressMissingPresentAndBadValues(t *testing.T) {
+	t.Run("missing file", func(t *testing.T) {
+		configDir(t)
+		values, err := Load()
+		if err != nil {
+			t.Fatalf("Load() = %v", err)
+		}
+		if !values.TimerProgress {
+			t.Fatal("TimerProgress = false, want the true default without a layout file")
+		}
+	})
+	for name, test := range map[string]struct {
+		contents string
+		want     bool
+	}{
+		"absent":     {`{"version": 1}`, true},
+		"absent key": {`{"version": 1, "settings": {"mediaPlayer": "mpd"}}`, true},
+		"non-object": {`{"version": 1, "settings": "nope"}`, true},
+		"string":     {`{"version": 1, "settings": {"timerProgress": "false"}}`, true},
+		"number":     {`{"version": 1, "settings": {"timerProgress": 0}}`, true},
+		"null":       {`{"version": 1, "settings": {"timerProgress": null}}`, true},
+		"array":      {`{"version": 1, "settings": {"timerProgress": [false]}}`, true},
+		"true":       {`{"version": 1, "settings": {"timerProgress": true}}`, true},
+		"false":      {`{"version": 1, "settings": {"timerProgress": false}}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeLayout(t, test.contents)
+			values, err := Load()
+			if err != nil {
+				t.Fatalf("Load() = %v", err)
+			}
+			if values.TimerProgress != test.want {
+				t.Fatalf("TimerProgress = %v, want %v", values.TimerProgress, test.want)
+			}
+		})
+	}
+	t.Run("failed load", func(t *testing.T) {
+		writeLayout(t, `{ not json`)
+		values, err := Load()
+		if err == nil {
+			t.Fatal("Load() accepted a malformed file")
+		}
+		if !values.TimerProgress {
+			t.Fatal("TimerProgress = false after a failed load, want true")
+		}
+	})
+}
+
+func TestTimerProgressFalseSurvivesIndependentSaves(t *testing.T) {
+	writeLayout(t, `{
+  "version": 1,
+  "settings": {"timerProgress": false, "diskPaths": [], "future": {"kept": true}},
+  "modules": [{"id": "clock", "enabled": true, "section": "right", "order": 0}],
+  "unknownTop": true
+}`)
+	saves := map[string]func() error{
+		"SaveMediaPlayer":    func() error { return SaveMediaPlayer("brave") },
+		"SaveTextModules":    func() error { return SaveTextModules([]string{"cpu"}) },
+		"SaveModules":        func() error { return SaveModules(DefaultModules()) },
+		"SaveWorkspaceStyle": func() error { return SaveWorkspaceStyle(WorkspaceStylePills) },
+		"SaveViewState": func() error {
+			return SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true)
+		},
+	}
+	for name, save := range saves {
+		if err := save(); err != nil {
+			t.Fatalf("%s() = %v", name, err)
+		}
+		assertLayoutTimerProgress(t, false)
+		assertLayoutDiskPaths(t, nil)
+		assertLayoutSettingsPreserved(t)
+		values, err := Load()
+		if err != nil {
+			t.Fatalf("Load() = %v", err)
+		}
+		if values.TimerProgress {
+			t.Fatalf("%s reset timerProgress to true", name)
+		}
 	}
 }
 
@@ -1312,6 +1477,56 @@ func assertDiskPathList(t *testing.T, got, want []string) {
 		if got[index] != want[index] {
 			t.Fatalf("DiskPaths = %v, want %v", got, want)
 		}
+	}
+}
+
+func assertLayoutTimerProgress(t *testing.T, want bool) {
+	t.Helper()
+	data, err := os.ReadFile(layoutPath(t))
+	if err != nil {
+		t.Fatalf("read layout: %v", err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatalf("layout json: %v", err)
+	}
+	settings, _ := document["settings"].(map[string]any)
+	got, present := settings["timerProgress"].(bool)
+	if !present {
+		t.Fatalf("settings.timerProgress is absent or not a bool, want %v", want)
+	}
+	if got != want {
+		t.Fatalf("settings.timerProgress = %v, want %v", got, want)
+	}
+}
+
+func assertLayoutSettingsPreserved(t *testing.T) {
+	t.Helper()
+	data, err := os.ReadFile(layoutPath(t))
+	if err != nil {
+		t.Fatalf("read layout: %v", err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatalf("layout json: %v", err)
+	}
+	if document["unknownTop"] != true {
+		t.Fatalf("unknownTop = %#v, want true preserved", document["unknownTop"])
+	}
+	settings, _ := document["settings"].(map[string]any)
+	if future, _ := settings["future"].(map[string]any); future["kept"] != true {
+		t.Fatalf("future = %#v, want it preserved", settings["future"])
+	}
+}
+
+func assertLayoutModTime(t *testing.T, want time.Time) {
+	t.Helper()
+	info, err := os.Stat(layoutPath(t))
+	if err != nil {
+		t.Fatalf("stat layout: %v", err)
+	}
+	if !info.ModTime().Equal(want) {
+		t.Fatalf("layout mod time = %v, want untouched %v", info.ModTime(), want)
 	}
 }
 

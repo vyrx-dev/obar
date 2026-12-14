@@ -69,15 +69,13 @@ const (
 	// The battery popover mirrors the memory card's 280 px width: a compact
 	// status meter over icon power-mode and charge-limit segmented controls.
 	BatteryMenuWidth int32 = 280
-	// Battery-card layout rhythm: a 34 px charge meter, a 13 px separator
-	// before controls, 20 px group headings with a 4 px gap to their segmented
-	// control, 32 px segments and a 10 px gap between groups.
-	BatteryMenuStatusHeight    int32 = 34
-	BatteryMenuSeparatorHeight int32 = 13
-	BatteryMenuHeadingHeight   int32 = 20
-	BatteryMenuHeadingGap      int32 = 4
-	BatteryMenuSegmentHeight   int32 = 32
-	BatteryMenuGroupGap        int32 = 10
+	// Battery-card layout rhythm: a 34 px charge meter, a 1 px separator with
+	// 4 px above and below before controls, 20 px group headings directly above
+	// their segmented control, 32 px segments and a 6 px gap between groups.
+	BatteryMenuStatusHeight  int32 = 34
+	BatteryMenuHeadingHeight int32 = 20
+	BatteryMenuSegmentHeight int32 = 32
+	BatteryMenuGroupGap      int32 = 6
 	// The disk card is a compact read-only storage summary with cached
 	// settings.diskPaths folders.
 	DiskMenuWidth     int32 = 280
@@ -328,7 +326,9 @@ const (
 	TrayIconGap  int32 = 4
 	// The drawer chevron uses its own 18 px Nerd face, so its 5x10 ink keeps
 	// an even 2 px stroke inside the same 20 px slot.
-	TrayChevronSize int32 = 18
+	TrayChevronSize         int32 = 18
+	TrayDrawerOpenDuration        = 150 * time.Millisecond
+	TrayDrawerCloseDuration       = 110 * time.Millisecond
 
 	// The OSD is one transient capsule for brightness and volume, in logical
 	// pixels and scaled with the output: a 240x54 capsule with a 156x6 track

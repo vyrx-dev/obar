@@ -203,24 +203,24 @@ func (c *Client) Snapshot() Status {
 // Detail reads the running system and the lock file for the Nix card. It runs
 // only when the card opens, so it costs nothing while the card is closed.
 func (c *Client) Detail(now time.Time) Detail {
-	detail := Detail{Status: readStatus(c.path, c.versionPath, now)}
 	running, runningOK := readRunningVersion(c.versionPath)
+	lock := loadLock(c.path)
+	detail := Detail{}
 	if runningOK {
 		detail.Release = running.Release
 		detail.RunningRev = running.Rev
 	}
-	lock := loadLock(c.path)
 	if nixpkgs, ok := lock.rootInputNode("nixpkgs"); ok {
 		detail.LockedRev = shortRev(nixpkgs.Locked.Rev)
 	}
-	detail.LastUpdate, detail.UsingLockMtime = readLastUpdate(c.path, lock, running, runningOK)
+	detail.Status, detail.LastUpdate, detail.UsingLockMtime = revisionStatus(c.path, lock, running, runningOK, now)
 	detail.Generation, detail.GenerationCount, detail.LastRebuild, detail.Generations = readGeneration(c.profilesDir)
 	detail.Inputs, detail.TotalInputs = readInputs(lock, now)
 	return detail
 }
 
 // readLastUpdate returns the timestamp the day count is measured from, using
-// exactly the same precedence as readStatus. The bool is true only when the
+// exactly the same precedence as revisionStatus. The bool is true only when the
 // lock file's own mtime was used as the last-resort fallback.
 func readLastUpdate(lockPath string, lock *flakeLock, running runningVersion, runningOK bool) (time.Time, bool) {
 	if runningOK {
@@ -300,17 +300,18 @@ type lockLocked struct {
 
 func readStatus(lockPath, versionPath string, now time.Time) Status {
 	lock := loadLock(lockPath)
-	running, versionOK := readRunningVersion(versionPath)
+	running, runningOK := readRunningVersion(versionPath)
+	status, _, _ := revisionStatus(lockPath, lock, running, runningOK, now)
+	return status
+}
 
-	if versionOK {
-		// The running system is authoritative. When the lock holds the same
-		// nixpkgs revision, its own lastModified is the revision timestamp the
-		// age is measured from; the lock file's mtime and unrelated edits never
-		// move it.
-		status := Status{Days: clampDays(daysSince(now, running.Date))}
-		if locked, ok := lock.matchingInput(running.Rev); ok && locked.LastModified > 0 {
-			status.Days = clampDays(daysSince(now, time.Unix(locked.LastModified, 0)))
-		}
+func revisionStatus(lockPath string, lock *flakeLock, running runningVersion, runningOK bool, now time.Time) (Status, time.Time, bool) {
+	date, usingLockMtime := readLastUpdate(lockPath, lock, running, runningOK)
+	if date.IsZero() {
+		return Status{Missing: true}, date, usingLockMtime
+	}
+	status := Status{Days: clampDays(daysSince(now, date))}
+	if runningOK {
 		// Check the canonical nixpkgs input even when the running revision
 		// matched a secondary followed input, so a pending canonical update is
 		// never hidden.
@@ -319,22 +320,8 @@ func readStatus(lockPath, versionPath string, now time.Time) Status {
 			!revMatches(locked.Locked.Rev, running.Rev) {
 			status.RebuildPending = true
 		}
-		return status
 	}
-
-	// No readable nixos-version (unit tests, or not a NixOS host): use the lock
-	// file's own nixpkgs timestamp, then the file's mtime. A missing or invalid
-	// lock file is not evidence of an update, so it reports Missing instead of
-	// trusting an arbitrary mtime.
-	if lock != nil {
-		if locked, ok := lock.rootInputNode("nixpkgs"); ok && locked.Locked.LastModified > 0 {
-			return Status{Days: clampDays(daysSince(now, time.Unix(locked.Locked.LastModified, 0)))}
-		}
-		if info, err := os.Stat(lockPath); err == nil {
-			return Status{Days: clampDays(daysSince(now, info.ModTime()))}
-		}
-	}
-	return Status{Missing: true}
+	return status, date, usingLockMtime
 }
 
 // readRunningVersion parses /run/current-system/nixos-version. The file holds
