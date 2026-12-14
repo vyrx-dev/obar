@@ -1612,16 +1612,20 @@ func main() {
 	var mediaPendingBar *bar.Bar
 	var mediaPendingReply chan<- string
 	var mediaPendingVerb string
+	var mediaPendingDeadline time.Time
 	replyPendingMedia := func(err error) {
 		if mediaPendingReply == nil {
 			return
 		}
+		msg := menuReply(mediaPendingVerb)
 		if err != nil {
-			mediaPendingReply <- "error " + err.Error()
-		} else {
-			mediaPendingReply <- menuReply(mediaPendingVerb)
+			msg = "error " + err.Error()
 		}
-		mediaPendingReply, mediaPendingVerb = nil, ""
+		select {
+		case mediaPendingReply <- msg:
+		default:
+		}
+		mediaPendingReply, mediaPendingVerb, mediaPendingDeadline = nil, "", time.Time{}
 	}
 	var mediaReadyCancel chan struct{}
 	mediaReadyUpdates := make(chan *mpris.Client, 1)
@@ -3339,6 +3343,11 @@ func main() {
 		if !mediaReady {
 			mediaPendingOpen, mediaPendingBar = true, b
 			mediaPendingReply, mediaPendingVerb = reply, verb
+			if reply != nil {
+				mediaPendingDeadline = time.Now().Add(ipcReplyTimeout)
+			} else {
+				mediaPendingDeadline = time.Time{}
+			}
 			return nil, true
 		}
 		track, err := selectedMedia(mediaClient)
@@ -5256,14 +5265,18 @@ func main() {
 			mediaReady = true
 			if mediaPendingOpen {
 				b := mediaPendingBar
+				expired := !mediaPendingDeadline.IsZero() && time.Now().After(mediaPendingDeadline)
 				mediaPendingOpen, mediaPendingBar = false, nil
-				if b != nil && bars[b.Output()] == b {
+				switch {
+				case expired:
+					replyPendingMedia(errors.New("timed out"))
+				case b != nil && bars[b.Output()] == b:
 					track, err := selectedMedia(mediaClient)
 					if err == nil {
 						err = showMediaMenu(b, track)
 					}
 					replyPendingMedia(err)
-				} else {
+				default:
 					replyPendingMedia(errors.New("output removed"))
 				}
 				reconcileDemand()
