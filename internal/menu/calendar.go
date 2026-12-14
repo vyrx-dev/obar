@@ -232,10 +232,6 @@ func (m *Menu) drawCalendar(canvas *render.Canvas, state *calendarDraw, card rec
 	drawChevron := func(index int, left int32, glyph rune) {
 		buttonX := card.x + left*scale
 		hovered := state.hover == index
-		if hovered {
-			canvas.FillRoundRect(buttonX, chevronTop, chevronSize, chevronSize, 4*scale,
-				withContent(theme.MenuHoverBackground))
-		}
 		colour := theme.MenuSecondaryForeground
 		if hovered {
 			colour = theme.MenuHoverForeground
@@ -281,12 +277,11 @@ func (m *Menu) drawCalendar(canvas *render.Canvas, state *calendarDraw, card rec
 		cellY := gridTop + int32(row)*cellHeight
 		colour := theme.MenuForeground
 		if calendarIsToday(month, day, now) {
-			// Today is the same quiet active treatment as a connected Wi-Fi,
-			// Bluetooth or Battery row: a neutral frosted wash with one crisp
-			// neutral rail and no opaque slab. Green stays reserved for live
-			// operational status.
+			// Today is a persistent calendar treatment, not a hover state: a
+			// subtle neutral wash with one crisp neutral rail and no opaque
+			// slab. Green stays reserved for live operational status.
 			canvas.FillRoundRect(cellX, cellY, cellWidth, cellHeight,
-				cellRadius, withContent(theme.MenuBoxHoverFill))
+				cellRadius, withContent(theme.CalendarTodayFill))
 			accentHeight := 2 * scale
 			if accentHeight > cellHeight {
 				accentHeight = cellHeight

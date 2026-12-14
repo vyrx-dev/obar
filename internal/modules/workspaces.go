@@ -22,15 +22,12 @@ const (
 )
 
 // WorkspaceCellAnim is one cell's interpolated pill shape and tone. Width and
-// height are logical pixels. Fill and Outline are 0..1 weights over the cell's
-// colour, so a state change cross-fades between a solid fill and an outline
-// instead of popping.
+// height are logical pixels. Every state is a solid capsule, so a state change
+// cross-fades shape and colour instead of popping between a fill and an outline.
 type WorkspaceCellAnim struct {
-	Width   float64
-	Height  float64
-	Color   color.RGBA
-	Fill    float64
-	Outline float64
+	Width  float64
+	Height float64
+	Color  color.RGBA
 }
 
 // WorkspacesWidth is the ink width of the whole cell row: the one-pixel lead
@@ -188,7 +185,7 @@ func (t *WorkspaceTransition) publish() []WorkspaceCellAnim {
 }
 
 // workspacePillTarget is the settled shape for one workspace state: a bright
-// focused capsule, a quiet outlined capsule for an active workspace on an
+// focused capsule, a quieter solid capsule for an active workspace on an
 // unfocused monitor, a danger dot for urgent and a muted dot at rest.
 func workspacePillTarget(workspace niri.Workspace) WorkspaceCellAnim {
 	switch {
@@ -197,40 +194,33 @@ func workspacePillTarget(workspace niri.Workspace) WorkspaceCellAnim {
 			Width:  float64(theme.WorkspacePillFocusedWidth),
 			Height: float64(theme.WorkspacePillHeight),
 			Color:  theme.WorkspaceActiveForeground,
-			Fill:   1,
 		}
 	case workspace.IsUrgent:
 		return WorkspaceCellAnim{
 			Width:  float64(theme.WorkspaceUrgentDotSize),
 			Height: float64(theme.WorkspaceUrgentDotSize),
 			Color:  theme.WorkspaceUrgentForeground,
-			Fill:   1,
 		}
 	case workspace.IsActive:
 		return WorkspaceCellAnim{
-			Width:   float64(theme.WorkspacePillUnfocusedWidth),
-			Height:  float64(theme.WorkspacePillHeight),
-			Color:   theme.WorkspaceUnfocusedForeground,
-			Fill:    0.16,
-			Outline: 1,
+			Width:  float64(theme.WorkspacePillUnfocusedWidth),
+			Height: float64(theme.WorkspacePillHeight),
+			Color:  theme.WorkspaceUnfocusedForeground,
 		}
 	default:
 		return WorkspaceCellAnim{
 			Width:  float64(theme.WorkspaceDotSize),
 			Height: float64(theme.WorkspaceDotSize),
 			Color:  theme.WorkspaceInactiveForeground,
-			Fill:   1,
 		}
 	}
 }
 
 func blendWorkspaceCell(from, to WorkspaceCellAnim, progress float64) WorkspaceCellAnim {
 	return WorkspaceCellAnim{
-		Width:   from.Width + (to.Width-from.Width)*progress,
-		Height:  from.Height + (to.Height-from.Height)*progress,
-		Color:   blendWorkspaceColor(from.Color, to.Color, progress),
-		Fill:    from.Fill + (to.Fill-from.Fill)*progress,
-		Outline: from.Outline + (to.Outline-from.Outline)*progress,
+		Width:  from.Width + (to.Width-from.Width)*progress,
+		Height: from.Height + (to.Height-from.Height)*progress,
+		Color:  blendWorkspaceColor(from.Color, to.Color, progress),
 	}
 }
 
@@ -274,9 +264,9 @@ func DrawWorkspacesAt(canvas *render.Canvas, faces *render.FaceSet, workspaces [
 //   - inactive: uncluttered muted label on the bar surface
 //
 // The pill style keeps every workspace in its exact 16 px cell and draws a
-// vertically centred shape instead: a bright focused capsule, a quiet outlined
-// capsule for an active workspace on an unfocused monitor, a danger dot for
-// urgent and a muted dot at rest. anim carries the interpolated cells from a
+// vertically centred solid shape instead: a bright focused capsule, a quieter
+// solid capsule for an active workspace on an unfocused monitor, a danger dot
+// for urgent and a muted dot at rest. anim carries the interpolated cells from a
 // WorkspaceTransition; nil or a length mismatch falls back to each workspace's
 // settled shape. The numbered style ignores anim.
 func DrawWorkspacesStyledAt(canvas *render.Canvas, faces *render.FaceSet, workspaces []niri.Workspace, scale int32, left int32, style WorkspaceStyle, anim []WorkspaceCellAnim) int32 {
@@ -368,25 +358,7 @@ func drawWorkspacePill(canvas *render.Canvas, cellX, cellWidth, centerY int32, c
 	if radius < 1 {
 		radius = 1
 	}
-	if cell.Fill > 0 {
-		canvas.FillRoundRect(x, y, width, height, radius, workspaceTone(cell.Color, cell.Fill))
-	}
-	if cell.Outline > 0 && scale > 0 {
-		canvas.StrokeRoundRectCorners(x, y, width, height, radius, radius, radius, radius, scale, workspaceTone(cell.Color, cell.Outline))
-	}
-}
-
-// workspaceTone scales a token's alpha by a 0..1 weight, so the fill and the
-// outline cross-fade instead of one popping in as the other pops out.
-func workspaceTone(col color.RGBA, weight float64) color.RGBA {
-	if weight >= 1 {
-		return col
-	}
-	if weight <= 0 {
-		return color.RGBA{}
-	}
-	col.A = uint8(math.Round(float64(col.A) * weight))
-	return col
+	canvas.FillRoundRect(x, y, width, height, radius, cell.Color)
 }
 
 func drawWorkspaceLabel(canvas *render.Canvas, faces *render.FaceSet, cellX, baseline, cellWidth int32, label string, bold bool, col color.RGBA) {

@@ -470,7 +470,7 @@ func TestCalendarDrawsTheTodayBlockAndLeavesBlanksEmpty(t *testing.T) {
 
 	// Today carries the same neutral frosted wash as an active Wi-Fi, Bluetooth
 	// or Battery row, not an opaque selected slab.
-	fill := glassOver(theme.MenuBoxHoverFill, theme.MenuBackground)
+	fill := glassOver(theme.CalendarTodayFill, theme.MenuBackground)
 	if got := redAt(canvas, todayX+3, todayY+3); got != fill.R {
 		t.Fatalf("today block red = %#x, want the frosted fill %#x", got, fill.R)
 	}
@@ -530,7 +530,7 @@ func TestCalendarTodayAccentIsFullHeightAt1xAnd2x(t *testing.T) {
 				t.Fatalf("accent is taller than %d px", accentHeight)
 			}
 
-			fill := glassOver(theme.MenuBoxHoverFill, theme.MenuBackground)
+			fill := glassOver(theme.CalendarTodayFill, theme.MenuBackground)
 			if got := redAt(pixels.canvas, todayX+2*test.scale, todayY+2*test.scale); got != fill.R {
 				t.Fatalf("today fill = %#x, want the frosted fill %#x", got, fill.R)
 			}
@@ -595,7 +595,7 @@ func TestCalendarTodayAccentHonoursContentFade(t *testing.T) {
 	rail := theme.MenuForeground
 	rail.A = uint8(float64(rail.A)*0.5 + 0.5)
 
-	wash := theme.MenuBoxHoverFill
+	wash := theme.CalendarTodayFill
 	wash.A = uint8(float64(wash.A)*0.5 + 0.5)
 	if got, want := pixelAt(pixels.canvas, todayX+2, todayY+2),
 		glassOver(wash, theme.MenuBackground); got != want {

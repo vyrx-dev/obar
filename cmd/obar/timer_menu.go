@@ -3,9 +3,11 @@ package main
 import (
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/notify"
+	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/timer"
 )
 
@@ -19,6 +21,11 @@ const (
 	timerResumeID    = "timer:resume"
 	timerCancelID    = "timer:cancel"
 	timerStartNextID = "timer:start-next"
+	// The three one-click presets start a standard countdown immediately and
+	// ignore whatever text the inline field still holds.
+	timerPreset25ID = "timer:preset:25"
+	timerPreset60ID = "timer:preset:60"
+	timerPreset90ID = "timer:preset:90"
 )
 
 // timerMenuItems builds the whole card for a snapshot. inputError is the hint
@@ -34,7 +41,7 @@ func timerMenuItems(snapshot timer.Snapshot, inputError string) []menu.Item {
 func timerIdleItems(inputError string) []menu.Item {
 	items := []menu.Item{
 		{Spacer: true, Height: 6},
-		{Label: "Timer", Heading: true, Static: true, Height: 20},
+		{Label: "Timer", Heading: true, Static: true, Height: theme.MenuCompactHeadingHeight},
 		{Spacer: true, Height: 4},
 		// The one inline field takes the keyboard as soon as the card opens, so
 		// Enter starts the typed duration with no extra click.
@@ -48,13 +55,19 @@ func timerIdleItems(inputError string) []menu.Item {
 			Height:        18,
 		})
 	}
+	// Start is the card's primary action, so its lone cell reads in the primary
+	// foreground; the Pomodoro button and the presets stay secondary.
 	return append(items,
 		menu.Item{Spacer: true, Height: 6},
-		// Start submits exactly what the field holds, the same path as Enter.
-		menu.Item{Segments: []menu.Segment{{ID: timerStartID, Label: "Start"}}, Height: 30},
-		menu.Item{Spacer: true, Height: 6},
-		menu.Item{Segments: []menu.Segment{{ID: timerPomodoroID, Label: "Pomodoro · 25/5"}}, Height: 30},
-		menu.Item{Spacer: true, Height: 6},
+		menu.Item{Segments: []menu.Segment{{ID: timerStartID, Label: "Start", Primary: true}}, Height: 30},
+		menu.Item{Spacer: true, Height: 4},
+		menu.Item{Segments: []menu.Segment{{ID: timerPomodoroID, Label: "Pomodoro · 25/5"}}, Height: theme.MenuCompactSegmentHeight},
+		menu.Item{Spacer: true, Height: 8},
+		menu.Item{Segments: []menu.Segment{
+			{ID: timerPreset25ID, Label: "25m"},
+			{ID: timerPreset60ID, Label: "60m"},
+			{ID: timerPreset90ID, Label: "90m"},
+		}, Height: theme.MenuCompactSegmentHeight},
 	)
 }
 
@@ -125,6 +138,12 @@ func applyTimerAction(ctrl *timer.Controller, id string) (timer.CompletionEvent,
 	switch id {
 	case timerPomodoroID:
 		ctrl.StartPomodoro()
+	case timerPreset25ID:
+		ctrl.StartStandard(25 * time.Minute)
+	case timerPreset60ID:
+		ctrl.StartStandard(60 * time.Minute)
+	case timerPreset90ID:
+		ctrl.StartStandard(90 * time.Minute)
 	case timerPauseID:
 		event, _ := ctrl.Pause()
 		return event, true

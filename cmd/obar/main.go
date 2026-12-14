@@ -509,7 +509,7 @@ func batteryProfileControls(profiles []string, current string) []menu.Item {
 		}
 	}
 	if iconOnly {
-		return []menu.Item{{Segments: segments, Height: 30}}
+		return []menu.Item{{Segments: segments, Height: theme.MenuCompactSegmentHeight}}
 	}
 	rows := make([]menu.Item, 0, len(segments))
 	for _, segment := range segments {
@@ -602,10 +602,12 @@ func batteryThresholdSegments(threshold battery.ChargeThreshold) []menu.Segment 
 // batteryMenuItems is the compact single card: a calm read-only charge row, a
 // direct power-profile segmented control, a direct charge-limit segmented
 // control (only when the hardware supports it), and at most one critical error
-// line.
+// line. Sections are separated by tight 6/8 px gaps instead of dividers, and a
+// heading is never left without its control.
 func batteryMenuItems(profiles []string, current string, percent int, state uint32, hasBattery bool, threshold battery.ChargeThreshold, errorText string) []menu.Item {
-	var items []menu.Item
-	controls := len(profiles) > 0 || threshold.Supported || errorText != ""
+	hasProfile := len(profiles) > 0
+	hasThreshold := threshold.Supported
+	items := []menu.Item{{Spacer: true, Height: 6}}
 	if hasBattery {
 		if percent < 0 {
 			percent = 0
@@ -614,53 +616,59 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 			percent = 100
 		}
 		charging := state == 1 || state == 5
-		items = append(items,
-			menu.Item{Spacer: true, Height: 6},
-			menu.Item{
-				Static:         true,
-				Height:         30,
-				TightIcon:      true,
-				Icon:           batteryStatusIcon(percent, state),
-				Label:          fmt.Sprintf("%d%%", percent),
-				Trailing:       batteryStateLabel(state),
-				DetailCritical: percent <= 10,
-				DetailWarning:  !charging && percent > 10 && percent <= 25,
-			},
-		)
-		if controls {
-			items = append(items, menu.Item{Separator: true, Height: 9})
-		}
-	} else if controls {
+		items = append(items, menu.Item{
+			Static:         true,
+			Height:         28,
+			TightIcon:      true,
+			Icon:           batteryStatusIcon(percent, state),
+			Label:          fmt.Sprintf("%d%%", percent),
+			Trailing:       batteryStateLabel(state),
+			DetailCritical: percent <= 10,
+			DetailWarning:  !charging && percent > 10 && percent <= 25,
+		})
+	}
+	if hasBattery && (hasProfile || hasThreshold) {
+		// Keep a clear breath below the charge row before the first control group.
 		items = append(items, menu.Item{Spacer: true, Height: 6})
 	}
-	if len(profiles) > 0 {
-		items = append(items,
-			menu.Item{Heading: true, Label: "power profile", Trailing: powerProfileLabel(current), Height: 20, Static: true},
-		)
+	if hasProfile {
+		items = append(items, menu.Item{
+			Heading:  true,
+			Label:    "power profile",
+			Trailing: powerProfileLabel(current),
+			Height:   theme.MenuCompactHeadingHeight,
+			Static:   true,
+		})
 		items = append(items, batteryProfileControls(profiles, current)...)
-		if threshold.Supported {
-			items = append(items, menu.Item{Spacer: true, Height: 8})
-		}
 	}
-	if threshold.Supported {
+	if hasProfile && hasThreshold {
+		items = append(items, menu.Item{Spacer: true, Height: 8})
+	}
+	if hasThreshold {
 		trailing := ""
 		if !batteryThresholdShowsPercentageChoice(threshold) {
 			trailing = batteryThresholdTrailing(threshold)
 		}
-		items = append(items,
-			menu.Item{Heading: true, Label: "charge limit", Trailing: trailing, Height: 20, Static: true},
-		)
+		items = append(items, menu.Item{
+			Heading:  true,
+			Label:    "charge limit",
+			Trailing: trailing,
+			Height:   theme.MenuCompactHeadingHeight,
+			Static:   true,
+		})
 		if threshold.WritableSysfs || threshold.UPowerMethod {
 			if segments := batteryThresholdSegments(threshold); len(segments) > 0 {
-				items = append(items, menu.Item{Segments: segments, Height: 30})
+				items = append(items, menu.Item{Segments: segments, Height: theme.MenuCompactSegmentHeight})
 			}
 		}
 	}
 	if errorText != "" {
-		if len(items) > 0 {
+		if hasBattery || hasProfile || hasThreshold {
 			items = append(items, menu.Item{Spacer: true, Height: 4})
 		}
 		items = append(items, menu.Item{Label: errorText, DetailCritical: true, Static: true, Height: 28})
+	} else if !hasBattery && !hasProfile && !hasThreshold {
+		items = append(items, menu.Item{Label: "No battery or power controls", QuietLabel: true, Static: true, Height: 28})
 	}
 	return items
 }
@@ -2614,7 +2622,6 @@ func main() {
 				})
 			m.SetWidth(theme.VolumeMenuWidth)
 			m.SetIconColumn(theme.VolumeIconColumn)
-			m.SetQuietHover(true)
 			m.SetMaxHeight(theme.VolumeMenuMaxHeight)
 			m.SetLevelHandler(func(id string, percent int) { card.setLevel(id, percent) })
 			m.SetLevelStepHandler(func(id string, notches int) { card.stepLevel(id, notches) })

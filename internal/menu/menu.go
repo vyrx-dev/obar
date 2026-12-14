@@ -81,6 +81,9 @@ type Segment struct {
 	Label  string
 	Active bool
 	Danger bool
+	// Primary paints a single-cell button's label in the primary foreground at
+	// rest, so a lone Start reads stronger than a quieter secondary action.
+	Primary bool
 }
 
 // MeterSegment is one coloured slice of a Meter's track. Percent is that
@@ -275,6 +278,11 @@ type Item struct {
 	// name shares one left edge.
 	LeadingDot     color.RGBA
 	LeadingDotSlot bool
+	// LabelDot draws a 6 px inline status dot immediately after the row's
+	// measured, ellipsized label, 6 px past the text. The label column reserves
+	// the gap and dot first, so a long device name never collides with it or
+	// with the right-hand action icons.
+	LabelDot color.RGBA
 	// Image draws a raster icon in the icon column instead of Icon. TightIcon
 	// hugs the label 6 px after the image's advance.
 	Image *image.NRGBA
@@ -359,15 +367,22 @@ type PanelContent struct {
 }
 
 type drawState struct {
-	header      Header
-	items       []Item
-	position    theme.BarPosition
-	scroll      int32
-	hover       int32
-	actionHover bool
-	closing     bool
-	prompt      *promptDraw
-	confirm     *confirmDraw
+	header   Header
+	items    []Item
+	position theme.BarPosition
+	scroll   int32
+	// hover is the row under the pointer, or -1.
+	hover int32
+	// actionHover reports a footer, notification-delete or feed mark-read
+	// button under the pointer. actionHoverID and actionHoverSlot narrow it to
+	// one button on a row with two icon actions: slot 0 none, 1 primary
+	// (rightmost) and 2 secondary, so only the hovered glyph brightens.
+	actionHover     bool
+	actionHoverID   string
+	actionHoverSlot int
+	closing         bool
+	prompt          *promptDraw
+	confirm         *confirmDraw
 	// calendar is the clock month page. When it is non-nil the card draws the
 	// grid instead of the item list.
 	calendar *calendarDraw
@@ -504,9 +519,14 @@ type Menu struct {
 	popupX         int32
 	hover          int32
 	actionHover    bool
-	promptToken    uint64
-	prompt         *prompt
-	confirm        *confirm
+	// actionHoverID/actionHoverSlot narrow a multi-button row's hover to one
+	// glyph: slot 0 none, 1 primary (rightmost) and 2 secondary. Painting
+	// compares the action ID, so hovering Forget brightens only Forget.
+	actionHoverID   string
+	actionHoverSlot int
+	promptToken     uint64
+	prompt          *prompt
+	confirm         *confirm
 	// inputValue/inputError back the page's inline text field. The menu owns
 	// them so typing survives a SetItems refresh. onInputSubmit/onInputChange
 	// are installed once by SetTextInput.
@@ -530,7 +550,6 @@ type Menu struct {
 	boxFill        color.RGBA
 	anchor         Anchor
 	anchorLeft     int32
-	quietHover     bool
 	onSelect       func(Item)
 	onDelete       func(string)
 	onLevel        func(id string, percent int)
@@ -872,12 +891,13 @@ func (m *Menu) ResetScroll() {
 // stale row from staying brightened or active.
 func (m *Menu) ClearHover() {
 	m.mu.Lock()
-	if m.hover == -1 && !m.actionHover && m.transportHover == -1 && !m.cornerHover &&
+	if m.hover == -1 && !m.actionHover && m.actionHoverID == "" && m.transportHover == -1 && !m.cornerHover &&
 		m.headerHover == 0 && m.calendarHover == -1 && m.segmentHoverRow == 0 && m.segmentHover == 0 {
 		m.mu.Unlock()
 		return
 	}
 	m.hover, m.actionHover, m.transportHover, m.cornerHover = -1, false, -1, false
+	m.actionHoverID, m.actionHoverSlot = "", 0
 	m.headerHover, m.calendarHover = 0, -1
 	m.segmentHoverRow, m.segmentHover = 0, 0
 	m.publishDrawStateLocked()
@@ -891,11 +911,12 @@ func (m *Menu) ClearHover() {
 // volume refresh cannot keep the slider frozen at the dragged value.
 func (m *Menu) ClearInteraction() {
 	m.mu.Lock()
-	if m.hover == -1 && !m.actionHover && !m.levelDrag && m.segmentPressRow == 0 && m.segmentHoverRow == 0 {
+	if m.hover == -1 && !m.actionHover && m.actionHoverID == "" && !m.levelDrag && m.segmentPressRow == 0 && m.segmentHoverRow == 0 {
 		m.mu.Unlock()
 		return
 	}
 	m.hover, m.actionHover, m.levelDrag = -1, false, false
+	m.actionHoverID, m.actionHoverSlot = "", 0
 	m.segmentPressRow, m.segmentPress, m.segmentPressID = 0, 0, ""
 	m.segmentHoverRow, m.segmentHover = 0, 0
 	m.publishDrawStateLocked()
@@ -905,12 +926,10 @@ func (m *Menu) ClearInteraction() {
 	m.mu.Unlock()
 }
 
-// SetQuietHover swaps the row fill for a text brighten on hover. The audio
-// card uses it so a hovered row does not compete with the pane borders.
-func (m *Menu) SetQuietHover(quiet bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.quietHover = quiet
+// clearActionHoverLocked drops every action-button hover marker.
+func (m *Menu) clearActionHoverLocked() {
+	m.actionHover = false
+	m.actionHoverID, m.actionHoverSlot = "", 0
 }
 
 // SetIconColumn changes the leading icon column width. It is meant to be called
@@ -1074,7 +1093,7 @@ func (m *Menu) showPromptLocked(next prompt) {
 	next.savedScroll = m.scroll
 	m.prompt = &next
 	m.hover = -1
-	m.actionHover = false
+	m.clearActionHoverLocked()
 	m.promptProgress.Store(0)
 	m.publishDrawStateLocked()
 	if m.popup != nil {
@@ -1122,7 +1141,7 @@ func (m *Menu) showConfirmLocked(next confirm) {
 	}
 	m.confirm = &next
 	m.hover = -1
-	m.actionHover = false
+	m.clearActionHoverLocked()
 	m.promptProgress.Store(0)
 	m.publishDrawStateLocked()
 	if m.popup != nil {
@@ -1259,7 +1278,7 @@ func (m *Menu) finishPromptCollapse() {
 	scroll := m.prompt.savedScroll
 	m.prompt = nil
 	m.hover = -1
-	m.actionHover = false
+	m.clearActionHoverLocked()
 	m.promptProgress.Store(0)
 	m.scroll = scroll
 	m.clampScrollLocked()
@@ -1324,7 +1343,7 @@ func (m *Menu) openLocked(header Header, items []Item) error {
 	m.resetInputLocked(items)
 	m.header, m.items = header, items
 	m.scroll = 0
-	m.actionHover = false
+	m.clearActionHoverLocked()
 	m.levelDrag = false
 	m.levelRow = -1
 	m.levelID = ""
@@ -1566,7 +1585,8 @@ func (m *Menu) SetPage(header Header, items []Item, width int32) {
 	m.header, m.items = header, items
 	m.syncSpinLocked()
 	m.scroll = 0
-	m.hover, m.actionHover = -1, false
+	m.hover = -1
+	m.clearActionHoverLocked()
 	m.segmentPressRow, m.segmentPress, m.segmentPressID = 0, 0, ""
 	m.segmentHoverRow, m.segmentHover = 0, 0
 	m.height = m.clampedCardHeightLocked(header, m.displayItemsLocked())
@@ -2453,6 +2473,8 @@ func (m *Menu) publishDrawStateLocked() {
 		scroll:          m.scroll,
 		hover:           m.hover,
 		actionHover:     m.actionHover,
+		actionHoverID:   m.actionHoverID,
+		actionHoverSlot: m.actionHoverSlot,
 		closing:         !m.open,
 		prompt:          prompt,
 		confirm:         confirmation,
@@ -2515,23 +2537,17 @@ func (m *Menu) headerExtraButton() (left, top int32) {
 }
 
 // drawHeaderIconButton paints one 28 px header icon button. Activation is a
-// colour-only state: only hover draws a pill fill, so an enabled DND bell never
-// gains a permanent background box.
+// colour-only state and hover is foreground-only: an enabled DND bell never
+// gains a background box, it just brightens its glyph.
 func (m *Menu) drawHeaderIconButton(canvas *render.Canvas, icon rune, buttonX, buttonY, buttonSize, scale int32,
 	disabled, active, hovered, spin bool, withContent func(color.RGBA) color.RGBA) {
 	glyph := theme.MenuSecondaryForeground
 	switch {
 	case disabled:
 		glyph = theme.MenuDimForeground
-	case active && hovered:
-		canvas.FillRoundRect(buttonX, buttonY, buttonSize, buttonSize, theme.MenuButtonRadiusValue()*scale,
-			withContent(theme.MenuHoverBackground))
-		glyph = theme.WarningForeground
 	case active:
 		glyph = theme.WarningForeground
 	case hovered:
-		canvas.FillRoundRect(buttonX, buttonY, buttonSize, buttonSize, theme.MenuButtonRadiusValue()*scale,
-			withContent(theme.MenuHoverBackground))
 		glyph = theme.MenuHoverForeground
 	}
 	colour := withContent(glyph)
@@ -2753,19 +2769,6 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				radius, radius, radius, radius, theme.MenuBorderWidth*scale,
 				withContent(theme.MenuPanelBackground), withContent(theme.MenuDivider))
 		}
-		if item.Box {
-			inset := m.boxInsetValue() * scale
-			border := theme.MenuBorderWidth * scale
-			boxX := card.x + inset
-			innerX := boxX + border
-			innerW := card.w - 2*inset - 2*border
-			if index == state.hover && !item.Disabled && !item.Static && !item.NoHover && !item.Slider && !item.Spacer && !m.quietHover {
-				pad := theme.MenuBoxPadding * scale
-				if pad > 0 && innerW > 2*pad {
-					canvas.FillRect(innerX+pad, top, innerW-2*pad, rowHeight, withContent(theme.MenuHoverBackground))
-				}
-			}
-		}
 		if item.Spacer {
 			return
 		}
@@ -2792,7 +2795,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 		if item.Feed {
 			hovered := index == state.hover && !item.Static && !item.NoHover
-			actionHovered := hovered && state.actionHover
+			actionHovered := hovered && state.actionHoverID == item.ActionID
 			m.drawFeedRow(canvas, item, hovered, actionHovered, card, top, rowHeight, scale, withContent, fillRow)
 			return
 		}
@@ -2857,12 +2860,12 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 		if item.Notification {
 			hovered := index == state.hover && !item.Static
-			deleteHovered := hovered && state.actionHover
+			deleteHovered := hovered && state.actionHoverID == item.ID
 			m.drawNotificationRow(canvas, item, hovered, deleteHovered, card, top, rowHeight, scale, withContent, fillRow)
 			return
 		}
 
-		hovered := index == state.hover && !item.Disabled && !item.Static
+		hovered := index == state.hover && !item.Disabled && !item.Static && !item.NoHover
 		labelColour := theme.MenuForeground
 		detailColour := theme.MenuSecondaryForeground
 		if item.DetailCritical {
@@ -2889,7 +2892,10 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			// secondary tone instead of competing with interactive content.
 			labelColour = theme.MenuSecondaryForeground
 		}
-		if m.quietHover && hovered {
+		// Hover is foreground-only: the row's label steps one tone brighter and
+		// its detail follows, while danger and warning messages keep their own
+		// semantic colour.
+		if hovered && !item.DetailCritical && !item.DetailWarning {
 			labelColour = theme.MenuHoverForeground
 			detailColour = theme.MenuForeground
 		}
@@ -2898,14 +2904,6 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			fillRow(top, rowHeight, withContent(theme.MenuSelectedBackground))
 			if item.Inset {
 				canvas.FillRect(card.x+border, top, 2*scale, rowHeight, withContent(theme.MenuForeground))
-			}
-		} else if index == state.hover && !item.Disabled && !item.Static && !item.NoHover && !item.Box && !m.quietHover {
-			if item.Panel != "" {
-				inset := theme.MenuTextIndent * scale
-				canvas.FillRect(card.x+inset, top, card.w-2*inset, rowHeight,
-					withContent(theme.MenuHoverBackground))
-			} else {
-				fillRow(top, rowHeight, withContent(theme.MenuHoverBackground))
 			}
 		}
 
@@ -2928,8 +2926,8 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			if item.Current && !item.LargeIcon {
 				iconColour = labelColour
 			}
-			if m.quietHover && hovered {
-				iconColour = theme.MenuForeground
+			if hovered {
+				iconColour = theme.MenuHoverForeground
 			}
 			iconFace := m.faces
 			iconBaseline := top + (rowHeight+int32(ascent)-int32(descent))/2
@@ -2995,7 +2993,11 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			trailingColumn += (theme.MenuIconGap + theme.MenuIconColumn) * scale
 		}
 		if item.Inset && item.ActionID != "" {
-			trailingColumn = (28 + 8) * scale
+			if item.ActionID2 != "" {
+				trailingColumn = (2*28 + theme.MenuActionGap + 8) * scale
+			} else {
+				trailingColumn = (28 + 8) * scale
+			}
 		} else if actionColumn > 0 && item.Trailing == "" && item.TrailingDetail == "" {
 			trailingColumn = actionColumn
 		}
@@ -3037,6 +3039,16 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			}
 			quietGap = 6 * scale
 		}
+		// An inline status dot reserves its 6 px gap plus its 6 px diameter
+		// before the label is fitted, so a long name ellipsizes instead of
+		// running under the dot or the action icons.
+		labelDot := item.LabelDot.A > 0
+		if labelDot {
+			labelWidth -= 12 * scale
+			if labelWidth < 0 {
+				labelWidth = 0
+			}
+		}
 		labelFace := m.faces
 		labelMeasure := func(text string) int32 { return int32(m.faces.MeasureStringBold(text)) }
 		labelDraw := func(x, baseline int32, text string, colour color.RGBA) {
@@ -3073,8 +3085,13 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 		labelDraw(labelX, labelBaseline, fitted, labelColour)
 		textEnd := labelX + labelMeasure(fitted)
+		if labelDot {
+			canvas.FillCircle(textEnd+9*scale, top+rowHeight/2, 3*scale,
+				withContent(item.LabelDot))
+			textEnd += 12 * scale
+		}
 		secondaryColour := theme.MenuSecondaryForeground
-		if m.quietHover && hovered {
+		if hovered {
 			secondaryColour = theme.MenuForeground
 		}
 		if item.Secondary != "" {
@@ -3126,7 +3143,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 		if item.EndMark != "" {
 			markColour := theme.MenuForeground
-			if m.quietHover && hovered {
+			if hovered {
 				markColour = theme.MenuHoverForeground
 			}
 			markWidth := int32(m.faces.MeasureStringBold(item.EndMark))
@@ -3140,8 +3157,8 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		if item.Submenu {
 			chevron := "\uf054"
 			chevronColour := theme.MenuSecondaryForeground
-			if m.quietHover && hovered {
-				chevronColour = theme.MenuForeground
+			if hovered {
+				chevronColour = theme.MenuHoverForeground
 			}
 			chevronWidth := int32(m.faces.MeasureString(chevron))
 			canvas.DrawString(m.faces, rightEdge-chevronWidth, labelBaseline, chevron,
@@ -3161,9 +3178,14 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			}
 		}
 		if item.Inset && item.ActionID != "" {
-			actionColour := theme.MenuSecondaryForeground
-			if state.actionHover {
-				actionColour = theme.MenuForeground
+			// Keep only the button under the pointer bright: each 28 px box
+			// compares its own action ID, so Forget and Disconnect never light
+			// together.
+			actionColour := func(id string) color.RGBA {
+				if id != "" && state.actionHoverID == id {
+					return theme.MenuHoverForeground
+				}
+				return theme.MenuSecondaryForeground
 			}
 			buttonSize := 28 * scale
 			buttonX := card.x + card.w - theme.MenuTextIndent*scale - buttonSize
@@ -3177,10 +3199,10 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				if m.faces.Large != nil {
 					large := &render.FaceSet{Primary: m.faces.Large}
 					iconWidth := int32(large.MeasureString(string(item.ActionIcon2)))
-					canvas.DrawString(large, iconX+(iconSize-iconWidth)/2, iconBase, string(item.ActionIcon2), withContent(actionColour))
+					canvas.DrawString(large, iconX+(iconSize-iconWidth)/2, iconBase, string(item.ActionIcon2), withContent(actionColour(item.ActionID2)))
 				} else {
 					iconWidth := int32(m.faces.MeasureString(string(item.ActionIcon2)))
-					canvas.DrawString(m.faces, iconX+(iconSize-iconWidth)/2, iconBase, string(item.ActionIcon2), withContent(actionColour))
+					canvas.DrawString(m.faces, iconX+(iconSize-iconWidth)/2, iconBase, string(item.ActionIcon2), withContent(actionColour(item.ActionID2)))
 				}
 			}
 			if item.ActionIcon != 0 {
@@ -3191,19 +3213,23 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				if m.faces.Large != nil {
 					large := &render.FaceSet{Primary: m.faces.Large}
 					iconWidth := int32(large.MeasureString(string(item.ActionIcon)))
-					canvas.DrawString(large, iconX+(iconSize-iconWidth)/2, iconBase, string(item.ActionIcon), withContent(actionColour))
+					canvas.DrawString(large, iconX+(iconSize-iconWidth)/2, iconBase, string(item.ActionIcon), withContent(actionColour(item.ActionID)))
 				} else {
 					iconWidth := int32(m.faces.MeasureString(string(item.ActionIcon)))
-					canvas.DrawString(m.faces, iconX+(iconSize-iconWidth)/2, iconBase, string(item.ActionIcon), withContent(actionColour))
+					canvas.DrawString(m.faces, iconX+(iconSize-iconWidth)/2, iconBase, string(item.ActionIcon), withContent(actionColour(item.ActionID)))
 				}
 			} else if item.ActionLabel != "" {
 				actionWidth := int32(m.faces.MeasureStringBold(item.ActionLabel))
 				canvas.DrawStringBold(m.faces, rightEdge-actionWidth, detailBaseline, item.ActionLabel, withContent(theme.MenuCriticalForeground))
 			}
 		} else if len(actions) > 0 {
-			actionColour := theme.MenuSecondaryForeground
-			if state.actionHover {
-				actionColour = theme.MenuForeground
+			// Each row's two buttons report their own action ID, so the dark
+			// trash icon brightens only while the pointer is on it.
+			actionColour := func(id string) color.RGBA {
+				if id != "" && state.actionHoverID == id {
+					return theme.MenuHoverForeground
+				}
+				return theme.MenuSecondaryForeground
 			}
 			buttonSize := rowActionButton * scale
 			buttonY := top + (rowHeight-buttonSize)/2
@@ -3217,10 +3243,10 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				if m.faces.Large != nil {
 					large := &render.FaceSet{Primary: m.faces.Large, Fallback: m.faces.Fallback}
 					iconWidth := int32(large.MeasureString(glyph))
-					canvas.DrawString(large, iconX+(iconSize-iconWidth)/2, iconBase, glyph, withContent(actionColour))
+					canvas.DrawString(large, iconX+(iconSize-iconWidth)/2, iconBase, glyph, withContent(actionColour(action.id)))
 				} else {
 					iconWidth := int32(m.faces.MeasureString(glyph))
-					canvas.DrawString(m.faces, iconX+(iconSize-iconWidth)/2, iconBase, glyph, withContent(actionColour))
+					canvas.DrawString(m.faces, iconX+(iconSize-iconWidth)/2, iconBase, glyph, withContent(actionColour(action.id)))
 				}
 			}
 		}
@@ -3749,7 +3775,8 @@ func (m *Menu) drawSegmentContent(canvas *render.Canvas, segment Segment, left, 
 // the battery hero box, equal-width cells, one hairline between neighbours, and
 // a lifted active treatment: a translucent neutral wash, a crisp 2 px bottom
 // accent, and the brightest foreground so the selection reads over any blurred
-// wallpaper. A Danger cell keeps the neutral background and only tints its text.
+// wallpaper. Hover and press are foreground-only. A Danger cell keeps the
+// neutral background and only tints its text.
 func (m *Menu) drawSegments(canvas *render.Canvas, item Item, card rect, top, rowHeight, index, scale int32,
 	state *drawState, withContent func(color.RGBA) color.RGBA) {
 	count := len(item.Segments)
@@ -3797,14 +3824,18 @@ func (m *Menu) drawSegments(canvas *render.Canvas, item Item, card rect, top, ro
 			continue
 		}
 		colour := theme.MenuSecondaryForeground
+		if segment.Primary {
+			colour = theme.MenuForeground
+		}
 		fill := color.RGBA{}
 		switch {
 		case segment.Active:
 			fill = theme.MenuSegmentActiveFill
 			colour = theme.MenuHoverForeground
-		case i == hoverIndex || i == pressIndex:
-			fill = theme.MenuSegmentHoverFill
-			colour = theme.MenuForeground
+		case i == pressIndex:
+			colour = theme.MenuPressForeground
+		case i == hoverIndex:
+			colour = theme.MenuHoverForeground
 		}
 		if segment.Danger && !segment.Active {
 			colour = theme.DangerForeground
@@ -4044,13 +4075,10 @@ func (m *Menu) drawSplit(canvas *render.Canvas, item Item, card rect, top, index
 		nameTop := top + padY + labelH
 		nameBase := nameTop + (nameH+int32(ascent)-int32(descent))/2
 		hovered := index >= 0 && hoverSide == side
-		if hovered && !m.quietHover && !column.Disabled {
-			canvas.FillRect(x, nameTop, columnW, nameH, withContent(theme.MenuHoverBackground))
-		}
 		nameColour := theme.MenuForeground
 		if column.Disabled {
 			nameColour = theme.MenuSecondaryForeground
-		} else if hovered && m.quietHover {
+		} else if hovered {
 			nameColour = theme.MenuHoverForeground
 		}
 		chevronW := int32(0)
@@ -4065,8 +4093,8 @@ func (m *Menu) drawSplit(canvas *render.Canvas, item Item, card rect, top, index
 			withContent(nameColour))
 		if chevronW > 0 {
 			chevronColour := theme.MenuSecondaryForeground
-			if hovered && m.quietHover {
-				chevronColour = theme.MenuForeground
+			if hovered {
+				chevronColour = theme.MenuHoverForeground
 			}
 			canvas.DrawString(m.faces, x+columnW-chevronW, nameBase, "\uf054",
 				withContent(chevronColour))
@@ -4095,8 +4123,8 @@ func (m *Menu) drawSplit(canvas *render.Canvas, item Item, card rect, top, index
 			}
 			glyphWidth := int32(iconFace.MeasureString(string(column.MuteIcon)))
 			glyphColour := theme.MenuSecondaryForeground
-			if hovered && m.quietHover {
-				glyphColour = theme.MenuForeground
+			if hovered {
+				glyphColour = theme.MenuHoverForeground
 			}
 			canvas.DrawString(iconFace, x+(glyphBox-glyphWidth)/2, iconBase,
 				string(column.MuteIcon), withContent(glyphColour))
@@ -4381,9 +4409,6 @@ func (m *Menu) drawTrack(canvas *render.Canvas, item Item, card rect, top, rowHe
 		hovered := false
 		if state := m.drawState.Load(); state != nil {
 			hovered = state.cornerHover
-		}
-		if hovered {
-			canvas.FillRect(boxX, top, size, size, withContent(theme.MenuSelectedBackground))
 		}
 		face := m.faces
 		if m.faces.Large != nil {
@@ -4848,8 +4873,9 @@ func (m *Menu) meterInlineLayout(item Item, smallFace, titleFace *render.FaceSet
 }
 
 // drawFooter paints a 28 px footer line: a 12 px regular label on the left and
-// the action glyph in its own 28 px box on the right. While FooterSpin is set,
-// the shared rotating ring replaces the glyph.
+// the action glyph in its own 28 px box on the right. Hover brightens the glyph
+// without a fill. While FooterSpin is set, the shared rotating ring replaces the
+// glyph.
 func (m *Menu) drawFooter(canvas *render.Canvas, item Item, top, rowHeight, contentX, _ int32, scale int32, withContent func(color.RGBA) color.RGBA) {
 	labelFace := m.faces
 	labelAscent, labelDescent, _ := labelFace.Metrics()
@@ -4876,10 +4902,7 @@ func (m *Menu) drawFooter(canvas *render.Canvas, item Item, top, rowHeight, cont
 	}
 	hovered := false
 	if state := m.drawState.Load(); state != nil {
-		hovered = state.actionHover
-	}
-	if hovered {
-		canvas.FillRect(buttonX, top, buttonPixels, rowHeight, withContent(theme.MenuSelectedBackground))
+		hovered = state.actionHover && state.actionHoverID == item.ActionID
 	}
 	iconFace := m.faces
 	if m.faces.Action != nil {
@@ -4891,7 +4914,7 @@ func (m *Menu) drawFooter(canvas *render.Canvas, item Item, top, rowHeight, cont
 	glyphWidth := int32(iconFace.MeasureString(glyph))
 	colour := theme.MenuSecondaryForeground
 	if hovered {
-		colour = theme.MenuForeground
+		colour = theme.MenuHoverForeground
 	}
 	canvas.DrawString(iconFace, buttonX+(buttonPixels-glyphWidth)/2, iconBaseline, glyph, withContent(colour))
 }
@@ -4904,8 +4927,8 @@ func (m *Menu) footerActionBox() (left, size int32) {
 }
 
 // drawTransport paints the centred cluster: three 32 px boxes, previous and
-// next in the secondary colour and play/pause in the primary one. Hover fills
-// the box with the selected tone and brightens the glyph; press only dims it.
+// next in the secondary colour and play/pause in the primary one. Hover
+// brightens the glyph only and press dims it; no box ever fills.
 func (m *Menu) drawTransport(canvas *render.Canvas, item Item, card rect, top, scale int32, withContent func(color.RGBA) color.RGBA) {
 	state := m.drawState.Load()
 	hover, press := int32(-1), int32(-1)
@@ -4926,9 +4949,6 @@ func (m *Menu) drawTransport(canvas *render.Canvas, item Item, card rect, top, s
 			continue
 		}
 		boxX := card.x + (left+int32(index)*(box+gap))*scale
-		if int32(index) == hover {
-			canvas.FillRect(boxX, boxTop, boxSize, boxSize, withContent(theme.MenuSelectedBackground))
-		}
 		colour := theme.MenuSecondaryForeground
 		if index == 1 {
 			colour = theme.MenuForeground
@@ -5834,7 +5854,8 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 			return
 		}
 		if m.hover != -1 || m.actionHover || m.segmentHoverRow != 0 {
-			m.hover, m.actionHover = -1, false
+			m.hover = -1
+			m.clearActionHoverLocked()
 			m.segmentHoverRow, m.segmentHover = 0, 0
 			m.publishDrawStateLocked()
 			if m.popup != nil {
@@ -5844,7 +5865,11 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 		m.mu.Unlock()
 		return
 	}
-	action := inside && m.actionHoverAtLocked(x, y)
+	actionID, actionSlot := "", 0
+	if inside {
+		actionID, actionSlot = m.actionHoverAtLocked(x, y)
+	}
+	action := actionID != ""
 	index := int32(-1)
 	transportHover := int32(-1)
 	cornerHover := false
@@ -5875,20 +5900,22 @@ func (m *Menu) handleHover(x, y int32, inside bool) {
 		}
 	}
 	if inside && action {
-		// A dismiss button is part of its notification card, so keep the row
-		// hovered too. The card then paints its hover surface while the × gets
-		// its own active treatment.
-		if item, ok := m.itemAtLocked(x, y); ok && item.Delete {
+		// A dismiss or mark-read button is part of its card, so keep the row
+		// hovered too. The card then brightens its title while the button gets
+		// its own foreground treatment.
+		if item, ok := m.itemAtLocked(x, y); ok && (item.Delete || item.FeedAction) {
 			index = m.hoverIndexAtLocked(x, y)
 		}
 	}
-	if index == m.hover && action == m.actionHover && transportHover == m.transportHover && cornerHover == m.cornerHover && splitHover == m.splitHover && headerHover == m.headerHover && calendarHover == m.calendarHover &&
+	if index == m.hover && action == m.actionHover && actionID == m.actionHoverID && actionSlot == m.actionHoverSlot &&
+		transportHover == m.transportHover && cornerHover == m.cornerHover && splitHover == m.splitHover && headerHover == m.headerHover && calendarHover == m.calendarHover &&
 		segmentHover == m.segmentHover && segmentHoverRow == m.segmentHoverRow {
 		m.mu.Unlock()
 		return
 	}
 	m.hover = index
 	m.actionHover = action
+	m.actionHoverID, m.actionHoverSlot = actionID, actionSlot
 	m.transportHover = transportHover
 	m.cornerHover = cornerHover
 	m.headerHover = headerHover
@@ -5919,43 +5946,77 @@ func (m *Menu) cornerHoverAtLocked(x, y int32) bool {
 	return ok && item.Corner
 }
 
-// actionHoverAtLocked reports whether the pointer is over a block's 28x28
-// action button or a notification's dismiss button.
-func (m *Menu) actionHoverAtLocked(x, y int32) bool {
+// actionHoverAtLocked identifies the action button under the pointer. It
+// returns the button's action ID and its slot on the row (1 = primary,
+// rightmost; 2 = secondary), or an empty ID when the pointer is on the row body.
+// The scan mirrors itemAtLocked's row walk so scrolled rows keep working.
+func (m *Menu) actionHoverAtLocked(x, y int32) (string, int) {
 	if item, ok := m.itemAtLocked(x, y); ok && (item.Footer || item.Delete || item.FeedAction) {
-		return true
+		return item.ID, 1
 	}
 	card := m.cardRectLocked()
 	if y < card.y || y >= card.y+card.h {
-		return false
+		return "", 0
 	}
 	relativeY := y - card.y
 	top := m.contentTopLocked()
 	if m.header.Title != "" {
 		top += theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
 	}
-	prefix := pinnedCount(m.items)
-	for _, item := range m.items[:prefix] {
-		height := itemHeight(item)
+	hit := func(item Item, top int32) (string, int) {
+		if relativeY < top || relativeY >= top+itemHeight(item) {
+			return "", 0
+		}
+		if item.Feed || item.AvatarRow || item.Notification {
+			return "", 0
+		}
+		buttonSize := int32(28)
+		buttonY := top + (itemHeight(item)-buttonSize)/2
+		if relativeY < buttonY || relativeY >= buttonY+buttonSize {
+			return "", 0
+		}
 		if item.Inset && item.ActionID != "" {
-			buttonSize := int32(28)
 			buttonX := m.cardWidth - theme.MenuTextIndent - buttonSize
-			buttonY := top + (height-buttonSize)/2
-			if relativeY >= buttonY && relativeY < buttonY+buttonSize {
-				if x >= card.x+buttonX && x < card.x+buttonX+buttonSize {
-					return true
+			if x >= card.x+buttonX && x < card.x+buttonX+buttonSize {
+				return item.ActionID, 1
+			}
+			if item.ActionID2 != "" {
+				secondX := buttonX - buttonSize - theme.MenuActionGap
+				if x >= card.x+secondX && x < card.x+secondX+buttonSize {
+					return item.ActionID2, 2
 				}
-				if item.ActionID2 != "" {
-					secondX := buttonX - buttonSize - theme.MenuActionGap
-					if x >= card.x+secondX && x < card.x+secondX+buttonSize {
-						return true
-					}
+			}
+			return "", 0
+		}
+		if !item.Inset && !item.Disabled {
+			for index, action := range plainRowActions(item) {
+				buttonX := card.x + rowActionLeft(m.cardWidth, int32(index))
+				if x >= buttonX && x < buttonX+buttonSize {
+					return action.id, index + 1
 				}
 			}
 		}
-		top += height
+		return "", 0
 	}
-	return false
+	items := m.displayItemsLocked()
+	prefix := pinnedCount(items)
+	for _, item := range items[:prefix] {
+		if id, slot := hit(item, top); id != "" {
+			return id, slot
+		}
+		top += itemHeight(item)
+	}
+	start := prefix + m.scroll
+	if start > int32(len(items)) {
+		start = int32(len(items))
+	}
+	for _, item := range items[start:] {
+		if id, slot := hit(item, top); id != "" {
+			return id, slot
+		}
+		top += itemHeight(item)
+	}
+	return "", 0
 }
 
 // headerHoverAtLocked reports which enabled header button is under the

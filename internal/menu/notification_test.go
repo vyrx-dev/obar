@@ -197,6 +197,7 @@ func TestNotificationDeleteGlyphColours(t *testing.T) {
 		t.Fatal("close glyph did not brighten with its card")
 	}
 	m.actionHover = true
+	m.actionHoverID = "history:1"
 	m.publishDrawStateLocked()
 	if !scan(theme.NotifyUrgencyCritical) {
 		t.Fatal("close glyph is not red when its button is hovered")

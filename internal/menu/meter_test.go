@@ -303,7 +303,7 @@ func TestMeterIsPointerInert(t *testing.T) {
 }
 
 // TestFooterRefreshHitBox checks the footer's right action box reports its ID
-// and takes the action hover fill without making the whole row clickable.
+// and takes the action hover brightening without making the whole row clickable.
 func TestFooterRefreshHitBox(t *testing.T) {
 	m := meterTestMenu(t, []Item{{
 		ID:         "ai:footer",

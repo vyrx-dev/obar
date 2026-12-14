@@ -42,13 +42,11 @@ func (m *Menu) drawNotificationRow(canvas *render.Canvas, item Item, hovered, de
 	boxW := card.w - 2*boxInset
 	boxH := rowHeight - 2*boxGapY
 	radius := theme.NotifyHistoryCardRadiusValue() * scale
-	background := theme.MenuBoxFill
-	if hovered {
-		background = theme.MenuBoxHoverFill
-	}
+	// The resting frosted card stays unchanged on hover; only the title and the
+	// dismiss glyph brighten.
 	canvas.FillAndStrokeRoundRect(boxX, boxY, boxW, boxH,
 		radius, radius, radius, radius, theme.MenuBorderWidth*scale,
-		withContent(background), withContent(theme.MenuDivider))
+		withContent(theme.MenuBoxFill), withContent(theme.MenuDivider))
 	if item.Critical {
 		canvas.FillRoundRectSegment(boxX, boxY, boxW, boxH,
 			radius, radius, radius, radius,
@@ -79,6 +77,10 @@ func (m *Menu) drawNotificationRow(canvas *render.Canvas, item Item, hovered, de
 	if titleText == "" {
 		titleText = "notification"
 	}
+	titleColour := theme.MenuForeground
+	if hovered {
+		titleColour = theme.MenuHoverForeground
+	}
 	timeText := item.Trailing
 	timeWidth := int32(0)
 	if timeText != "" {
@@ -93,7 +95,7 @@ func (m *Menu) drawNotificationRow(canvas *render.Canvas, item Item, hovered, de
 		lineHeight := theme.NotifyTitleLine * scale
 		lineTop := boxY + (boxH-lineHeight)/2
 		drawLine(title, left, lineTop, lineHeight,
-			fitText(title, titleText, titleWidth), theme.MenuForeground)
+			fitText(title, titleText, titleWidth), titleColour)
 		if timeText != "" {
 			drawLine(tiny, textRight-timeWidth, lineTop, lineHeight,
 				timeText, theme.MenuSecondaryForeground)
@@ -110,7 +112,7 @@ func (m *Menu) drawNotificationRow(canvas *render.Canvas, item Item, hovered, de
 	titleTop := textTop
 	bodyTop := titleTop + (titleLine+gap)*scale
 	drawLine(title, left, titleTop, titleLine*scale,
-		fitText(title, titleText, titleWidth), theme.MenuForeground)
+		fitText(title, titleText, titleWidth), titleColour)
 	drawLine(body, left, bodyTop, bodyLine*scale,
 		fitText(body, item.Detail, textRight-left), theme.NotifyBodyForeground)
 	if timeText != "" {
@@ -131,8 +133,9 @@ func notificationCloseRune(faces *render.FaceSet) rune {
 }
 
 // drawNotificationClose paints the card's dismiss button: quiet at rest, a
-// little brighter while its card is hovered, and a filled critical box when the
-// button itself is under the pointer.
+// little brighter while its card is hovered, and the danger red glyph when the
+// button itself is under the pointer. The danger tone never turns gray and the
+// button never fills.
 func drawNotificationClose(canvas *render.Canvas, faces *render.FaceSet, left, top, size, scale int32,
 	cardHovered, hovered bool, withContent func(color.RGBA) color.RGBA) {
 	if faces == nil || faces.Icon == nil {
@@ -142,8 +145,6 @@ func drawNotificationClose(canvas *render.Canvas, faces *render.FaceSet, left, t
 	colour := theme.MenuDimForeground
 	switch {
 	case hovered:
-		canvas.FillRoundRect(left, top, size, size, theme.MenuButtonRadiusValue()*scale,
-			withContent(theme.MenuSelectedBackground))
 		colour = theme.NotifyUrgencyCritical
 	case cardHovered:
 		colour = theme.MenuSecondaryForeground
