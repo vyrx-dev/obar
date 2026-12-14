@@ -6,12 +6,53 @@ type BarPosition int
 const (
 	BarBottom BarPosition = iota
 	BarTop
+	BarLeft
+	BarRight
 )
+
+// Vertical reports whether the edge runs down a screen side, so the bar is a
+// column rather than a row.
+func (p BarPosition) Vertical() bool {
+	return p == BarLeft || p == BarRight
+}
+
+// String is the persisted name of an edge. It matches settings.barPosition.
+func (p BarPosition) String() string {
+	switch p {
+	case BarTop:
+		return "top"
+	case BarLeft:
+		return "left"
+	case BarRight:
+		return "right"
+	default:
+		return "bottom"
+	}
+}
+
+// ParseBarPosition turns a persisted edge name into a BarPosition. An unknown
+// value reports false and the bottom edge, matching the bar's fallback.
+func ParseBarPosition(value string) (BarPosition, bool) {
+	switch value {
+	case "bottom":
+		return BarBottom, true
+	case "top":
+		return BarTop, true
+	case "left":
+		return BarLeft, true
+	case "right":
+		return BarRight, true
+	default:
+		return BarBottom, false
+	}
+}
 
 // BarPlacement describes where a bar sits on its output so popups can open
 // against the bar instead of the screen edge. Margin is the gap between the bar
 // and its screen edge when another bar occupies that edge; obar cannot query
-// that from the compositor, so it is supplied as a flag.
+// that from the compositor, so it is supplied as a flag. Height is the bar's
+// cross-axis thickness when a caller overrides it; otherwise Thickness falls
+// back to the horizontal bar height or the vertical bar width.
 type BarPlacement struct {
 	Position BarPosition
 	Height   int32
@@ -29,7 +70,8 @@ const (
 )
 
 // Resolve turns an overlay choice into the screen edge it occupies. Auto, and
-// any unknown value, resolves opposite the bar; an explicit choice wins.
+// any unknown value, resolves opposite the bar; an explicit choice wins. A
+// vertical bar has no opposite horizontal edge, so auto resolves to the top.
 func (p OverlayPosition) Resolve(bar BarPosition) BarPosition {
 	switch p {
 	case OverlayTop:
@@ -37,10 +79,14 @@ func (p OverlayPosition) Resolve(bar BarPosition) BarPosition {
 	case OverlayBottom:
 		return BarBottom
 	default:
-		if bar == BarTop {
+		switch bar {
+		case BarTop:
 			return BarBottom
+		case BarBottom:
+			return BarTop
+		default:
+			return BarTop
 		}
-		return BarTop
 	}
 }
 
@@ -63,17 +109,36 @@ func (p OverlayPlacement) SameEdgeAsBar() bool {
 	return p.Edge() == p.Bar.Position
 }
 
+// Thickness is the bar's cross-axis size: an explicit Height when one is set,
+// otherwise the vertical width on a side edge and the horizontal height on the
+// top or bottom edge.
+func (p BarPlacement) Thickness() int32 {
+	if p.Height > 0 {
+		return p.Height
+	}
+	if p.Position.Vertical() {
+		return BarVerticalWidth
+	}
+	return BarHeight
+}
+
 // Offset is the distance from the anchored screen edge to the bar's inner edge.
 func (p BarPlacement) Offset() int32 {
-	return p.Height + p.Margin
+	return p.Thickness() + p.Margin
 }
 
 // SurfaceMargins is the layer-shell margin for the bar's anchored edge. The
 // margin and exclusive zone are separate: the margin moves the bar in from the
-// screen edge, while the exclusive zone still reserves only its own height.
+// screen edge, while the exclusive zone still reserves only its own thickness.
 func (p BarPlacement) SurfaceMargins() (top, right, bottom, left int32) {
-	if p.Position == BarTop {
+	switch p.Position {
+	case BarTop:
 		return p.Margin, 0, 0, 0
+	case BarLeft:
+		return 0, 0, 0, p.Margin
+	case BarRight:
+		return 0, p.Margin, 0, 0
+	default:
+		return 0, 0, p.Margin, 0
 	}
-	return 0, 0, p.Margin, 0
 }

@@ -68,6 +68,8 @@ var TextModuleIDs = [...]string{"cpu", "memory", "disk", "ai", "github", "wifi",
 const (
 	BarPositionTop       = "top"
 	BarPositionBottom    = "bottom"
+	BarPositionLeft      = "left"
+	BarPositionRight     = "right"
 	TrayModeNormal       = "normal"
 	TrayModeDrawer       = "drawer"
 	SurfaceOpacityOpaque = "opaque"
@@ -116,7 +118,8 @@ type Module struct {
 type Values struct {
 	MediaPlayer string
 	TextModules []string
-	// BarPosition is "top", "bottom" or "" when the file has no valid value.
+	// BarPosition is "top", "bottom", "left", "right" or "" when the file has
+	// no valid value.
 	BarPosition string
 	// TrayMode is "normal", "drawer" or "" when the file has no valid value.
 	TrayMode string
@@ -188,6 +191,18 @@ func ValidModule(id string) bool {
 
 func validSection(section Section) bool {
 	return section == SectionLeft || section == SectionCenter || section == SectionRight
+}
+
+// ValidBarPosition reports whether position names one of the four bar edges.
+// The bar position is stored as a name rather than an enum so a hand-edited
+// layout.json stays readable.
+func ValidBarPosition(position string) bool {
+	switch position {
+	case BarPositionTop, BarPositionBottom, BarPositionLeft, BarPositionRight:
+		return true
+	default:
+		return false
+	}
 }
 
 func defaultSection(id string) Section {
@@ -352,8 +367,8 @@ func SaveTextModules(ids []string) error {
 // other setting and unknown key. Every value is validated so a typo cannot
 // leave the file with a value the bar would reject on the next start.
 func SaveViewState(position, mode, opacity string, mediaCompact bool, workspaceStyle ...string) error {
-	if position != BarPositionTop && position != BarPositionBottom {
-		return fmt.Errorf("settings: bar position %q is not top or bottom", position)
+	if !ValidBarPosition(position) {
+		return fmt.Errorf("settings: bar position %q is not top, bottom, left or right", position)
 	}
 	if mode != TrayModeNormal && mode != TrayModeDrawer {
 		return fmt.Errorf("settings: tray mode %q is not normal or drawer", mode)
@@ -724,7 +739,7 @@ func canonicalDiskPaths(paths []string) []string {
 // returns "" so the caller keeps its current default (the bottom edge).
 func barPositionSetting(document map[string]any) string {
 	value := stringSetting(document, "barPosition")
-	if value == BarPositionTop || value == BarPositionBottom {
+	if ValidBarPosition(value) {
 		return value
 	}
 	return ""
