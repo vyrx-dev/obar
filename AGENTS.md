@@ -2,6 +2,8 @@
 
 OBAR is a lightweight, native Go Wayland status bar (`wl_shm` ARGB8888 + FreeType + `zwlr_layer_shell_v1`). It has zero GTK, Qt, QML, EGL, or web runtime dependencies.
 
+Read [PROGRESS.md](PROGRESS.md) for the latest handoff and [TODO.md](TODO.md) for outstanding work. The older phase prompts in PIPELINE.md are historical.
+
 ## Priorities
 
 1. **Practicality > Readability > Aesthetics** — ship clean, obvious Go code that a stranger can maintain.
@@ -48,6 +50,8 @@ OBAR is a lightweight, native Go Wayland status bar (`wl_shm` ARGB8888 + FreeTyp
 ## Core Invariants
 
 - **No config DSL or theme file**: Only `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` exists (`modules` plus `settings.{barPosition,trayMode,surfaceOpacity,mediaCompact,mediaPlayer,textModules,notifyPosition,osdPosition,borderRadius,diskPaths,workspaceStyle}`). Machine-specific overrides use CLI flags; visual tokens belong in `internal/theme/theme.go`.
+- **Placement**: Only top and bottom are valid bar edges. Keep left, center and right as module sections. Resolve notifications and OSD independently through `theme.OverlayPlacement`. Auto follows the opposite edge on every move. A pinned overlay on the bar edge clears its height and margin.
+- **Backend demand**: Check `cmd/obar/lifecycle.go` before adding a backend. A hidden module may still have an open IPC card. Preserve shared services such as volume OSD when hiding their module.
 - **Theme is the single source of truth**: Never hardcode colors, radii, paddings, or durations in renderers or cards.
 - **Wayland thread safety**: Every `go-wayland` request and proxy lookup must hold `Client.WlLock()`; `ReadMsg()` stays outside the lock. FreeType calls serialize on `ftMu`.
 - **Event-driven idle contract**: Use D-Bus signals, inotify, `poll(2)`, or compositor events. Never add per-module polling loops or idle timers. Closed cards, hidden OSDs, and empty notification strips must hold zero timers and zero buffers. Unchanged snapshots must skip repaints.
@@ -81,6 +85,8 @@ nix develop --command go build ./...
 nix develop --command go test -race -count=1 ./...
 nix develop --command ./scripts/measure-idle.sh  # after feature additions (target <= 25 MB PSS)
 ```
+
+The idle script reports RSS. Sample `Pss:` from the benchmark process's `/proc/<pid>/smaps_rollup` separately near the end of the interval. See the testing skill for isolation and live-session restoration.
 
 ## Git & PR Conventions
 

@@ -33,9 +33,9 @@ func initialBarState(values settings.Values, positionFlagged bool, flagPosition 
 		Compact:  values.MediaCompact,
 		Style:    settings.WorkspaceStyleNumbers,
 	}
-	// ParseBarPosition maps an absent or unknown persisted edge to the bottom
-	// default and accepts every one of the four edges.
-	state.Position, _ = theme.ParseBarPosition(values.BarPosition)
+	if values.BarPosition == settings.BarPositionTop {
+		state.Position = theme.BarTop
+	}
 	if values.TrayMode == settings.TrayModeDrawer {
 		state.Drawer = true
 	}
@@ -66,10 +66,11 @@ func overlayPosition(raw string) theme.OverlayPosition {
 	}
 }
 
-// positionName is the persisted edge name. It serializes all four edges so a
-// stored left or right is never downgraded by an unrelated settings save.
 func (s barStateValue) positionName() string {
-	return s.Position.String()
+	if s.Position == theme.BarTop {
+		return settings.BarPositionTop
+	}
+	return settings.BarPositionBottom
 }
 
 func (s barStateValue) trayModeName() string {
@@ -95,9 +96,9 @@ func (s barStateValue) workspaceStyleName() string {
 	return settings.WorkspaceStyleNumbers
 }
 
-// settleBarEdge records a settled edge from a drag, the editor's selector or a
-// `--bar` command and writes once only when it changed. Choosing the edge
-// already persisted never reaches a write, so nothing is rewritten.
+// settleBarEdge records a committed drag edge and writes once only when it
+// changed. A cancelled or same-edge drag never reaches this, so it writes
+// nothing.
 func settleBarEdge(state *barStateValue, edge theme.BarPosition, saves *barStateSaveSequencer) bool {
 	if state.Position == edge {
 		return false
@@ -105,24 +106,6 @@ func settleBarEdge(state *barStateValue, edge theme.BarPosition, saves *barState
 	state.Position = edge
 	saves.persist(*state)
 	return true
-}
-
-// sendLatestBarPosition queues a settled edge without blocking the Wayland
-// dispatch. The channel holds one pending edge, so a newer choice replaces an
-// older one and the main loop always applies the last.
-func sendLatestBarPosition(changes chan theme.BarPosition, edge theme.BarPosition) {
-	select {
-	case changes <- edge:
-	default:
-		select {
-		case <-changes:
-		default:
-		}
-		select {
-		case changes <- edge:
-		default:
-		}
-	}
 }
 
 // settleTrayMode records a tray mode toggle and writes once. It is called only

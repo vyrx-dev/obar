@@ -790,39 +790,6 @@ func TestBarStateRoundTrip(t *testing.T) {
 	}
 }
 
-// TestBarPositionRoundTripsEveryEdge covers the four persisted bar edges. Each
-// save rewrites settings.barPosition, Load reads it back unchanged, and the
-// file itself carries the same name.
-func TestBarPositionRoundTripsEveryEdge(t *testing.T) {
-	configDir(t)
-	for _, position := range []string{BarPositionTop, BarPositionBottom, BarPositionLeft, BarPositionRight} {
-		t.Run(position, func(t *testing.T) {
-			if err := SaveViewState(position, TrayModeNormal, SurfaceOpacityOpaque, false); err != nil {
-				t.Fatalf("SaveViewState(%q) = %v", position, err)
-			}
-			values, err := Load()
-			if err != nil {
-				t.Fatalf("Load() = %v", err)
-			}
-			if values.BarPosition != position {
-				t.Fatalf("BarPosition = %q, want %q", values.BarPosition, position)
-			}
-			data, err := os.ReadFile(layoutPath(t))
-			if err != nil {
-				t.Fatalf("read layout: %v", err)
-			}
-			var document map[string]any
-			if err := json.Unmarshal(data, &document); err != nil {
-				t.Fatalf("layout json: %v", err)
-			}
-			settings, _ := document["settings"].(map[string]any)
-			if settings["barPosition"] != position {
-				t.Fatalf("settings.barPosition = %#v, want %q", settings["barPosition"], position)
-			}
-		})
-	}
-}
-
 func TestLoadViewStateDefaultsForAbsentOrInvalidValues(t *testing.T) {
 	for name, contents := range map[string]string{
 		"absent":  `{"version": 1, "settings": {}}`,

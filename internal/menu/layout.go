@@ -17,26 +17,16 @@ import (
 // reports a change to the caller.
 const (
 	layoutColumnCount    = 3
-	layoutPositionCount  = 4
 	layoutHoldDelay      = 200 * time.Millisecond
 	layoutMoveSlop       = 4
 	layoutCheckboxPad    = 2
 	layoutGripRightInset = 6
-	// The optional bar-position control sits above the column labels: a 26 px
-	// segmented box and a 10 px breath before the lanes.
-	layoutPositionBarHeight int32 = 26
-	layoutPositionBarGap    int32 = 10
 )
 
 var (
-	layoutColumnTitles   = [layoutColumnCount]string{"Left", "Center", "Right"}
-	layoutVerticalTitles = [layoutColumnCount]string{"Top", "Middle", "Bottom"}
-	layoutPositionTitles = [layoutPositionCount]string{"Top", "Bottom", "Left", "Right"}
-	layoutPositions      = [layoutPositionCount]theme.BarPosition{
-		theme.BarTop, theme.BarBottom, theme.BarLeft, theme.BarRight,
-	}
-	layoutCheckGlyph = '\uf00c'
-	layoutGripGlyph  = '\uf0c9'
+	layoutColumnTitles = [layoutColumnCount]string{"left", "center", "right"}
+	layoutCheckGlyph   = '\uf00c'
+	layoutGripGlyph    = '\uf0c9'
 )
 
 // LayoutSection names the bar's three columns. The zero value is left, so a
@@ -71,16 +61,14 @@ const (
 	layoutPressNone layoutPressKind = iota
 	layoutPressCheckbox
 	layoutPressRow
-	layoutPressPosition
 )
 
 type layoutPress struct {
-	kind     layoutPressKind
-	section  int
-	index    int
-	position int
-	id       string
-	x, y     int32
+	kind    layoutPressKind
+	section int
+	index   int
+	id      string
+	x, y    int32
 }
 
 type layoutDrag struct {
@@ -100,17 +88,6 @@ type layoutDrag struct {
 type layoutState struct {
 	columns [layoutColumnCount][]LayoutEntry
 	scroll  int32
-
-	// position and hasPosition drive the optional four-edge selector. A plain
-	// editor opened without SetLayoutPosition keeps hasPosition false, so no
-	// control is drawn and the old geometry is byte-for-byte unchanged.
-	position    theme.BarPosition
-	hasPosition bool
-	onPosition  func(theme.BarPosition)
-	// positionHover is the cell under the pointer (-1 none) and positionPress
-	// is the held cell (-1 none).
-	positionHover int
-	positionPress int
 
 	onChange func([]LayoutEntry)
 
@@ -136,10 +113,6 @@ type layoutDraw struct {
 	targetSection int
 	targetIndex   int
 	targetValid   bool
-	position      theme.BarPosition
-	hasPosition   bool
-	positionHover int
-	positionPress int
 }
 
 // OpenLayoutPanel opens the editor on the shared card. The panel is always
@@ -152,46 +125,15 @@ func (m *Menu) OpenLayoutPanel(entries []LayoutEntry, onChange func([]LayoutEntr
 	if m.destroyed {
 		return fmt.Errorf("menu: destroyed")
 	}
-	state := &layoutState{
-		onChange:      onChange,
-		position:      m.layoutPosition,
-		hasPosition:   m.layoutPositionSet,
-		onPosition:    m.onLayoutPosition,
-		positionHover: -1,
-		positionPress: -1,
-	}
+	state := &layoutState{onChange: onChange}
 	state.setEntries(entries)
 	m.stopLayoutInteractionLocked()
 	m.layout = state
 	m.calendar = nil
 	m.wallpaper = nil
 	m.anchor = AnchorCenter
-	m.hasAnchorY = false
 	m.cardWidth = theme.LayoutMenuWidth
 	return m.openLocked(Header{}, nil)
-}
-
-// SetLayoutPosition enables the editor's four-edge selector above the module
-// lanes and installs the callback that reports a settled change. The control is
-// optional: without this call the editor keeps its old height and headings.
-// It may be called before OpenLayoutPanel or on an open editor.
-func (m *Menu) SetLayoutPosition(position theme.BarPosition, onPosition func(theme.BarPosition)) {
-	m.mu.Lock()
-	m.layoutPosition = position
-	m.layoutPositionSet = true
-	m.onLayoutPosition = onPosition
-	if m.layout != nil && m.open && !m.destroyed {
-		m.layout.position = position
-		m.layout.hasPosition = true
-		m.layout.onPosition = onPosition
-		m.layout.positionHover = -1
-		m.layout.positionPress = -1
-		m.height = m.clampedCardHeightLocked(m.header, nil)
-		m.clampScrollLocked()
-		m.publishDrawStateLocked()
-		m.syncSurfaceToCardLocked()
-	}
-	m.mu.Unlock()
 }
 
 // SetLayoutEntries refreshes an open editor after the caller applied a change.
@@ -208,7 +150,10 @@ func (m *Menu) SetLayoutEntries(entries []LayoutEntry) {
 	m.layout.scroll = m.clampLayoutScrollLocked(m.layout.scroll)
 	m.height = m.clampedCardHeightLocked(m.header, nil)
 	m.publishDrawStateLocked()
-	m.syncSurfaceToCardLocked()
+	if m.popup != nil {
+		_ = m.popup.SetSize(m.cardWidth, m.height)
+		m.popup.Invalidate()
+	}
 }
 
 // LayoutEntries returns the current lanes flattened section by section. It is
@@ -309,28 +254,6 @@ func layoutRowsOffset() int32 {
 	return theme.LayoutHeaderHeight + theme.LayoutLabelGap + theme.LayoutDividerHeight
 }
 
-// layoutPositionOffsetFor returns the vertical room the optional four-edge
-// selector takes above the lane labels.
-func layoutPositionOffsetFor(hasPosition bool) int32 {
-	if !hasPosition {
-		return 0
-	}
-	return layoutPositionBarHeight + layoutPositionBarGap
-}
-
-// layoutPositionOffset is the vertical room the optional four-edge selector
-// takes above the lane labels. It is zero for a plain editor.
-func (m *Menu) layoutPositionOffset() int32 {
-	return layoutPositionOffsetFor(m.layout != nil && m.layout.hasPosition)
-}
-
-// layoutRowsTopOffsetLocked is the first row's offset from the editor's content
-// top: the optional position bar, the column labels, the breath under them and
-// their divider.
-func (m *Menu) layoutRowsTopOffsetLocked() int32 {
-	return m.layoutPositionOffset() + layoutRowsOffset()
-}
-
 // layoutBandsLocked splits the editor's vertical padding the way every card
 // does: a 12 px band above the column labels and the shared 10 px band at the
 // bottom of the card in both placements, so a top bar does not mirror it. The
@@ -355,7 +278,7 @@ func (m *Menu) layoutContentTopLocked() int32 {
 }
 
 func (m *Menu) layoutCardHeightLocked() int32 {
-	base := theme.MenuBorderWidth + m.layoutPadsLocked() + m.layoutRowsTopOffsetLocked()
+	base := theme.MenuBorderWidth + m.layoutPadsLocked() + layoutRowsOffset()
 	rows := layoutRowCount(m.layout.columns)
 	height := base + rows*theme.LayoutRowHeight
 	limit := m.layoutHeightLimitLocked()
@@ -376,12 +299,12 @@ func (m *Menu) layoutHeightLimitLocked() int32 {
 	}
 	if m.output != nil {
 		if info := m.output.Snapshot(); info.Height > 0 && m.scale > 0 {
-			if available := m.availableCardHeight(info.Height / m.scale); available > 0 && available < limit {
+			if available := info.Height/m.scale - m.placement.Offset() - 8; available > 0 && available < limit {
 				limit = available
 			}
 		}
 	}
-	minimum := theme.MenuBorderWidth + m.layoutPadsLocked() + m.layoutRowsTopOffsetLocked() +
+	minimum := theme.MenuBorderWidth + m.layoutPadsLocked() + layoutRowsOffset() +
 		theme.LayoutRowHeight
 	if limit < minimum {
 		limit = minimum
@@ -389,24 +312,15 @@ func (m *Menu) layoutHeightLimitLocked() int32 {
 	return limit
 }
 
-// layoutVisibleRowsFor computes how many whole rows fit using only snapshot
-// geometry so drawLayout never reads mutable layout state.
-func layoutVisibleRowsFor(cardHeight, bottomPad int32, hasPosition bool) int32 {
-	pads := (theme.LayoutScreenEdgeInset - theme.MenuBorderWidth) + bottomPad
-	rowsTop := layoutPositionOffsetFor(hasPosition) + layoutRowsOffset()
-	available := cardHeight - theme.MenuBorderWidth - pads - rowsTop
+// layoutVisibleRows is how many whole rows fit between the column labels and the
+// card's bar-side edge.
+func (m *Menu) layoutVisibleRows(cardHeight int32) int32 {
+	available := cardHeight - theme.MenuBorderWidth - m.layoutPadsLocked() - layoutRowsOffset()
 	rows := available / theme.LayoutRowHeight
 	if rows < 1 {
 		rows = 1
 	}
 	return rows
-}
-
-// layoutVisibleRows is how many whole rows fit between the column labels and the
-// card's bar-side edge.
-func (m *Menu) layoutVisibleRows(cardHeight int32) int32 {
-	_, bottomPad := m.layoutBandsLocked()
-	return layoutVisibleRowsFor(cardHeight, bottomPad, m.layout != nil && m.layout.hasPosition)
 }
 
 func (m *Menu) layoutMaxScrollLocked() int32 {
@@ -436,7 +350,6 @@ const (
 	layoutZoneRow
 	layoutZoneGrip
 	layoutZoneLane
-	layoutZonePosition
 )
 
 type layoutHit struct {
@@ -457,47 +370,6 @@ func layoutColumnAt(cardWidth, x int32) int {
 	return -1
 }
 
-// layoutPositionAtLocked maps a surface-local point to the selector cell, or
-// -1 when it is outside the control. It walks the same spans the renderer
-// paints, so a non-divisible width never activates a neighbour.
-func (m *Menu) layoutPositionAtLocked(x, y int32) int {
-	if m.layout == nil || !m.layout.hasPosition {
-		return -1
-	}
-	card := m.cardRectLocked()
-	if x < card.x || x >= card.x+card.w || y < card.y || y >= card.y+card.h {
-		return -1
-	}
-	top := card.y + m.layoutContentTopLocked()
-	innerX, innerY, innerW, innerH := segmentInnerRect(card, top, layoutPositionBarHeight,
-		theme.LayoutCardInset, theme.MenuBorderWidth, layoutPositionCount)
-	if innerW <= 0 || innerH <= 0 {
-		return -1
-	}
-	if x < innerX || x >= innerX+innerW || y < innerY || y >= innerY+innerH {
-		return -1
-	}
-	for index := 0; index < layoutPositionCount; index++ {
-		left, right := segmentCellSpan(innerX, innerW, index, layoutPositionCount)
-		if x >= left && x < right {
-			return index
-		}
-	}
-	return -1
-}
-
-// layoutColumnTitle is the lane heading for the current edge. A side bar reads
-// as top/middle/bottom instead of left/center/right.
-func layoutColumnTitle(vertical bool, column int) string {
-	if column < 0 || column >= layoutColumnCount {
-		column = 0
-	}
-	if vertical {
-		return layoutVerticalTitles[column]
-	}
-	return layoutColumnTitles[column]
-}
-
 func (m *Menu) layoutHitAtLocked(x, y int32) (layoutHit, bool) {
 	if m.layout == nil {
 		return layoutHit{}, false
@@ -510,19 +382,6 @@ func (m *Menu) layoutHitAtLocked(x, y int32) (layoutHit, bool) {
 	localY := y - card.y - m.layoutContentTopLocked()
 	if localY < 0 {
 		return layoutHit{}, false
-	}
-	if m.layout.hasPosition {
-		if localY < layoutPositionBarHeight {
-			index := m.layoutPositionAtLocked(x, y)
-			if index < 0 {
-				return layoutHit{}, false
-			}
-			return layoutHit{index: index, zone: layoutZonePosition}, true
-		}
-		localY -= layoutPositionBarHeight + layoutPositionBarGap
-		if localY < 0 {
-			return layoutHit{}, false
-		}
 	}
 	rows := m.layoutVisibleRows(m.currentHeightLocked())
 	rowsTop := layoutRowsOffset()
@@ -563,7 +422,7 @@ func (m *Menu) layoutHitAtLocked(x, y int32) (layoutHit, bool) {
 // list; moveDragged adjusts for removing it.
 func (m *Menu) layoutSlotAtLocked(section int, y int32) int {
 	card := m.cardRectLocked()
-	top := card.y + m.layoutContentTopLocked() + m.layoutRowsTopOffsetLocked()
+	top := card.y + m.layoutContentTopLocked() + layoutRowsOffset()
 	slot := int(math.Round(float64(y-top) / float64(theme.LayoutRowHeight)))
 	slot += int(m.layout.scroll)
 	if slot < 0 {
@@ -624,7 +483,7 @@ func (m *Menu) layoutNearEdgeLocked() bool {
 	}
 	card := m.cardRectLocked()
 	rows := m.layoutVisibleRows(m.currentHeightLocked())
-	rowsTop := card.y + m.layoutContentTopLocked() + m.layoutRowsTopOffsetLocked()
+	rowsTop := card.y + m.layoutContentTopLocked() + layoutRowsOffset()
 	rowsBottom := rowsTop + rows*theme.LayoutRowHeight
 	y := m.layout.drag.y
 	max := m.layoutMaxScrollLocked()
@@ -643,7 +502,7 @@ func (m *Menu) updateLayoutTargetLocked(x, y int32) {
 	}
 	drag.x, drag.y = x, y
 	hit, ok := m.layoutHitAtLocked(x, y)
-	valid := ok && hit.zone != layoutZonePosition
+	valid := ok
 	if valid {
 		drag.valid = true
 		drag.targetSection = hit.section
@@ -718,7 +577,6 @@ func (m *Menu) stopLayoutInteractionLocked() {
 	m.layout.stopHold()
 	m.layout.press = layoutPress{}
 	m.layout.drag = nil
-	m.layout.positionPress = -1
 	m.layoutScrollOn.Store(false)
 }
 
@@ -738,7 +596,7 @@ func (m *Menu) layoutScrollStep() {
 	}
 	card := m.cardRectLocked()
 	rows := m.layoutVisibleRows(m.currentHeightLocked())
-	rowsTop := card.y + m.layoutContentTopLocked() + m.layoutRowsTopOffsetLocked()
+	rowsTop := card.y + m.layoutContentTopLocked() + layoutRowsOffset()
 	rowsBottom := rowsTop + rows*theme.LayoutRowHeight
 	y := m.layout.drag.y
 	old := m.layout.scroll
@@ -775,18 +633,7 @@ func (m *Menu) layoutPressLocked(x, y int32, button uint32, pressID uint64) bool
 		return true
 	}
 	switch hit.zone {
-	case layoutZonePosition:
-		m.layout.positionPress = hit.index
-		m.layout.positionHover = hit.index
-		m.layout.press = layoutPress{
-			kind:     layoutPressPosition,
-			position: hit.index,
-			x:        x,
-			y:        y,
-		}
-		m.layout.pressID = pressID
 	case layoutZoneCheckbox, layoutZoneRow, layoutZoneGrip:
-		m.layout.positionPress = -1
 		m.layout.press = layoutPress{
 			kind:    layoutPressRow,
 			section: hit.section,
@@ -828,17 +675,6 @@ func (m *Menu) layoutMotionLocked(x, y int32, pressID uint64) bool {
 		}
 		return true
 	}
-	if state.press.kind == layoutPressPosition && state.pressID == pressID {
-		hover := m.layoutPositionAtLocked(x, y)
-		if hover != state.positionHover {
-			state.positionHover = hover
-			m.publishDrawStateLocked()
-			if m.popup != nil {
-				m.popup.Invalidate()
-			}
-		}
-		return true
-	}
 	if state.press.kind != layoutPressRow || state.pressID != pressID {
 		return true
 	}
@@ -859,12 +695,9 @@ func (m *Menu) layoutMotionLocked(x, y int32, pressID uint64) bool {
 
 // layoutReleaseResult is a settled editor release outside the lock.
 type layoutReleaseResult struct {
-	entries         []LayoutEntry
-	changed         bool
-	onChange        func([]LayoutEntry)
-	position        theme.BarPosition
-	positionChanged bool
-	onPosition      func(theme.BarPosition)
+	entries  []LayoutEntry
+	changed  bool
+	onChange func([]LayoutEntry)
 }
 
 // layoutReleaseLocked settles a drag or checkbox press.
@@ -907,28 +740,6 @@ func (m *Menu) layoutReleaseLocked(x, y int32, pressID uint64) layoutReleaseResu
 		if m.popup != nil {
 			m.popup.Invalidate()
 		}
-	} else if state.press.kind == layoutPressPosition {
-		index := m.layoutPositionAtLocked(x, y)
-		settled := index >= 0 && index == state.press.position
-		if settled {
-			next := layoutPositions[index]
-			if next != state.position {
-				state.position = next
-				m.layoutPosition = next
-				m.layoutPositionSet = true
-				result.position = next
-				result.positionChanged = true
-				result.onPosition = state.onPosition
-			}
-		}
-		state.press = layoutPress{}
-		state.pressID = 0
-		state.positionPress = -1
-		state.positionHover = index
-		m.publishDrawStateLocked()
-		if m.popup != nil {
-			m.popup.Invalidate()
-		}
 	} else {
 		state.press = layoutPress{}
 	}
@@ -963,13 +774,9 @@ func (m *Menu) layoutDrawLocked() *layoutDraw {
 	}
 	_, listBottomPad := m.layoutBandsLocked()
 	draw := &layoutDraw{
-		scroll:        m.layout.scroll,
-		cardHeight:    m.currentHeightLocked(),
-		barBottomPad:  listBottomPad,
-		position:      m.layout.position,
-		hasPosition:   m.layout.hasPosition,
-		positionHover: m.layout.positionHover,
-		positionPress: m.layout.positionPress,
+		scroll:       m.layout.scroll,
+		cardHeight:   m.currentHeightLocked(),
+		barBottomPad: listBottomPad,
 	}
 	for column := 0; column < layoutColumnCount; column++ {
 		draw.columns[column] = make([]layoutEntryDraw, len(m.layout.columns[column]))
@@ -998,74 +805,6 @@ func layoutLaneRect(card rect, scale, panelTop, panelBottom int32, section int) 
 	return rect{x: left, y: panelTop, w: width * scale, h: panelBottom - panelTop}
 }
 
-// drawLayoutPosition paints the optional four-edge selector above the lanes.
-// It uses the shared segmented-control treatment: one frosted box, equal cells,
-// a neutral active wash with a 2 px accent, and foreground-only hover/press.
-func (m *Menu) drawLayoutPosition(canvas *render.Canvas, state *layoutDraw, card rect, top, scale int32, withContent func(color.RGBA) color.RGBA) {
-	border := theme.MenuBorderWidth * scale
-	if border < 1 {
-		border = 1
-	}
-	inset := theme.LayoutCardInset * scale
-	height := layoutPositionBarHeight * scale
-	boxX := card.x + inset
-	boxW := card.w - 2*inset
-	innerX, innerY, innerW, innerH := segmentInnerRect(card, top, height, inset, border, layoutPositionCount)
-	if boxW <= 2*border || innerW <= 0 || innerH <= 0 {
-		return
-	}
-	radius := theme.MenuPanelRadiusValue() * scale
-	canvas.FillAndStrokeRoundRect(boxX, top, boxW, height,
-		radius, radius, radius, radius, border,
-		withContent(theme.MenuBoxFill), withContent(theme.MenuDivider))
-	innerRadius := radius - border
-	if innerRadius < 0 {
-		innerRadius = 0
-	}
-	for index, position := range layoutPositions {
-		left, right := segmentCellSpan(innerX, innerW, index, layoutPositionCount)
-		cellWidth := right - left
-		if cellWidth <= 0 {
-			continue
-		}
-		colour := theme.MenuSecondaryForeground
-		active := state.hasPosition && position == state.position
-		if active {
-			colour = theme.MenuHoverForeground
-		} else if index == state.positionPress {
-			colour = theme.MenuPressForeground
-		} else if index == state.positionHover {
-			colour = theme.MenuHoverForeground
-		}
-		if active {
-			tl, tr, br, bl := int32(0), int32(0), int32(0), int32(0)
-			switch {
-			case index == 0:
-				tl, bl = innerRadius, innerRadius
-			case index == layoutPositionCount-1:
-				tr, br = innerRadius, innerRadius
-			}
-			canvas.FillRoundRectSegment(innerX, innerY, innerW, innerH, tl, tr, br, bl,
-				left, innerY, cellWidth, innerH, withContent(theme.MenuSegmentActiveFill))
-			accent := theme.MenuSegmentActiveAccentHeight * scale
-			if accent > innerH {
-				accent = innerH
-			}
-			if accent > 0 {
-				canvas.FillRoundRectSegment(innerX, innerY, innerW, innerH, tl, tr, br, bl,
-					left, innerY+innerH-accent, cellWidth, accent,
-					withContent(theme.MenuSegmentActiveAccent))
-			}
-		}
-		segment := Segment{Label: layoutPositionTitles[index]}
-		m.drawSegmentContent(canvas, segment, left, right, top, height, scale, colour, withContent)
-	}
-	for index := 1; index < layoutPositionCount; index++ {
-		x, _ := segmentCellSpan(innerX, innerW, index, layoutPositionCount)
-		canvas.FillRect(x, innerY, border, innerH, withContent(theme.MenuDivider))
-	}
-}
-
 // drawLayout paints three rounded inset lane panels with their labels, then
 // the module rows with rounded checkboxes, grips, the drag target fill and the
 // insertion marker.
@@ -1073,22 +812,14 @@ func (m *Menu) drawLayout(canvas *render.Canvas, state *layoutDraw, card rect, t
 	labelFace := m.faces
 	labelAscent, labelDescent, _ := labelFace.Metrics()
 	columnWidth := layoutColumnWidth(m.cardWidth)
-	if state.hasPosition {
-		m.drawLayoutPosition(canvas, state, card, top, scale, withContent)
-	}
-	panelTop := top + layoutPositionOffsetFor(state.hasPosition)*scale
+	panelTop := top
 	panelBottom := card.y + card.h - state.barBottomPad*scale
 	radius := theme.MenuPanelRadiusValue() * scale
 	border := theme.MenuBorderWidth * scale
 	dividerY := panelTop + (theme.LayoutHeaderHeight+theme.LayoutLabelGap)*scale
-	rows := layoutVisibleRowsFor(state.cardHeight, state.barBottomPad, state.hasPosition)
+	rows := m.layoutVisibleRows(state.cardHeight)
 	rowsTop := panelTop + layoutRowsOffset()*scale
 	rowsBottom := rowsTop + rows*theme.LayoutRowHeight*scale
-
-	verticalTitles := m.placement.Position.Vertical()
-	if state.hasPosition {
-		verticalTitles = state.position.Vertical()
-	}
 
 	headerFace := m.cardFace(m.faces.Small)
 	headerAscent, headerDescent, _ := headerFace.Metrics()
@@ -1109,7 +840,7 @@ func (m *Menu) drawLayout(canvas *render.Canvas, state *layoutDraw, card rect, t
 		}
 		canvas.FillRect(lane.x+8*scale, dividerY, lane.w-16*scale,
 			theme.LayoutDividerHeight*scale, withContent(theme.MenuDivider))
-		title := layoutColumnTitle(verticalTitles, column)
+		title := layoutColumnTitles[column]
 		titleWidth := int32(headerFace.MeasureString(title))
 		titleColour := theme.MenuSecondaryForeground
 		if target {

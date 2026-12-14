@@ -7,19 +7,9 @@ import (
 )
 
 const (
-	BarHeight int32 = 28
-	// A vertical bar is a 36 px column on a screen side. Its modules stack down
-	// the same calm rhythm as the horizontal chain: an 8 px gap, a 14 px line,
-	// a 3 px inset inside the bar and an 8 px end inset, with a 16 px workspace
-	// pitch so the numbered cells stay square down the column.
-	BarVerticalWidth       int32 = 36
-	VerticalModuleGap      int32 = 8
-	VerticalLineHeight     int32 = 14
-	VerticalModuleInset    int32 = 3
-	VerticalEndInset       int32 = 8
-	VerticalWorkspacePitch int32 = 16
-	WorkspaceCellWidth     int32 = 16
-	WorkspaceLeftPadding   int32 = 1
+	BarHeight            int32 = 28
+	WorkspaceCellWidth   int32 = 16
+	WorkspaceLeftPadding int32 = 1
 	// Active workspaces fill the full 28 px bar height flush to the edges and
 	// snap immediately on compositor events (zero frame-chasing). Urgent
 	// background workspaces show a 2 px edge bar at the bottom of the cell.

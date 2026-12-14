@@ -141,7 +141,7 @@ func (d *Drag) start() {
 	d.pending = false
 	d.active = true
 	d.bar.BeginDrag()
-	d.candidate = d.bar.edgeAt(d.lastX, d.lastY)
+	d.candidate = d.bar.edgeAt(d.lastY)
 	d.bar.ShowDragPreview(d.candidate)
 }
 
@@ -149,7 +149,7 @@ func (d *Drag) updateCandidate() {
 	if d.bar == nil {
 		return
 	}
-	edge := d.bar.edgeAt(d.lastX, d.lastY)
+	edge := d.bar.edgeAt(d.lastY)
 	if edge == d.candidate {
 		return
 	}

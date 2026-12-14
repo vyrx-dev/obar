@@ -16,8 +16,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"github.com/vyrx-dev/obar/internal/theme"
 )
 
 // ipcRequest is one parsed command from the CLI. reply carries the one line the
@@ -261,11 +259,9 @@ func parseIPCRequest(line string) (ipcRequest, string) {
 		switch action {
 		case "toggle", "show", "hide":
 			return ipcRequest{kind: ipcKindBar, verb: action, reply: make(chan string, 1)}, ""
+		default:
+			return ipcRequest{}, fmt.Sprintf("error unknown bar command %q (want toggle, show or hide)", fields[1])
 		}
-		if edge, ok := theme.ParseBarPosition(action); ok {
-			return ipcRequest{kind: ipcKindBar, verb: edge.String(), reply: make(chan string, 1)}, ""
-		}
-		return ipcRequest{}, fmt.Sprintf("error unknown bar command %q (want toggle, show, hide, top, bottom, left or right)", fields[1])
 	}
 	if fields[0] != ipcWallpaperVerb {
 		return ipcRequest{}, fmt.Sprintf("error unknown command %q", line)
@@ -511,9 +507,8 @@ func menuIPCCommand(name string) string {
 	return ipcMenuVerb + " " + name
 }
 
-// barIPCCommand builds the line for one bar action: a visibility verb or a
-// four-edge placement. The bar answers with the resulting state, so toggle is
-// sent explicitly too.
+// barIPCCommand builds the line for one visibility action. The bar answers with
+// the resulting state, so toggle is sent explicitly too.
 func barIPCCommand(action string) string {
 	if action == "" {
 		action = "toggle"
@@ -558,7 +553,7 @@ func runMenuCommand(path, name string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// runBarCommand is the CLI branch for `--bar show|hide|toggle|top|bottom|left|right`.
+// runBarCommand is the CLI branch for `--bar show|hide|toggle`.
 func runBarCommand(path, action string, stdout, stderr io.Writer) int {
 	ack, err := sendIPCCommand(path, barIPCCommand(action), ipcReplyTimeout)
 	if err != nil {
