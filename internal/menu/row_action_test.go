@@ -138,6 +138,61 @@ func TestPlainRowWithOnlyTheSecondAction(t *testing.T) {
 	}
 }
 
+// TestPlainRowActionsHoverIndependently pins per-button hover tracking: the
+// pointer on Forget brightens only Forget, and the pointer on Disconnect
+// brightens only Disconnect, leaving the row body unhighlighted.
+func TestPlainRowActionsHoverIndependently(t *testing.T) {
+	m, rowTop := rowActionTestMenu(t, Item{
+		ID: "current", Label: "Home", Height: 42, Trailing: "75%",
+		ActionID: "disconnect", ActionIcon: testDisconnectIcon,
+		ActionID2: "forget", ActionIcon2: testForgetIcon,
+	})
+	y := rowTop + 21
+
+	peak := func(canvas *render.Canvas, left, top int32) byte {
+		max := byte(0)
+		for row := top + 2; row < top+26; row++ {
+			for x := left + 2; x < left+26; x++ {
+				if value := redAt(canvas, x, row); value > max {
+					max = value
+				}
+			}
+		}
+		return max
+	}
+
+	m.handleHover(396, y, true)
+	if m.actionHoverID != "forget" || m.actionHoverSlot != 2 {
+		t.Fatalf("forget hover = %q slot %d, want forget/slot 2", m.actionHoverID, m.actionHoverSlot)
+	}
+	if m.hover != -1 {
+		t.Fatalf("row body hover = %d, want -1 while an action button is hovered", m.hover)
+	}
+	canvas := drawSlideTest(m, 460, 120)
+	forget := peak(canvas, 382, rowTop)
+	disconnect := peak(canvas, 416, rowTop)
+	if forget <= disconnect {
+		t.Fatalf("forget peak %d <= disconnect peak %d, want only Forget brightened", forget, disconnect)
+	}
+	if disconnect > theme.MenuSecondaryForeground.R {
+		t.Fatalf("disconnect peak = %d, want the resting secondary ink", disconnect)
+	}
+
+	m.handleHover(430, y, true)
+	if m.actionHoverID != "disconnect" || m.actionHoverSlot != 1 {
+		t.Fatalf("disconnect hover = %q slot %d, want disconnect/slot 1", m.actionHoverID, m.actionHoverSlot)
+	}
+	canvas = drawSlideTest(m, 460, 120)
+	if disconnect = peak(canvas, 416, rowTop); disconnect <= peak(canvas, 382, rowTop) {
+		t.Fatal("disconnect did not brighten while Forget stayed at rest")
+	}
+
+	m.handleHover(120, y, true)
+	if m.actionHoverID != "" || m.actionHover || m.hover != 0 {
+		t.Fatalf("row hover = %d action %q/%v, want the row body only", m.hover, m.actionHoverID, m.actionHover)
+	}
+}
+
 // TestDisabledPlainRowActionDoesNotFire: a disabled row still reports its
 // actions as disabled and a press on one runs no selection.
 func TestDisabledPlainRowActionDoesNotFire(t *testing.T) {

@@ -52,16 +52,25 @@ func TestActiveHeaderIconHasNoBackgroundBox(t *testing.T) {
 	}
 }
 
-// TestHoveredHeaderIconStillFills keeps the hover affordance for the same
-// colour-only active state.
-func TestHoveredHeaderIconStillFills(t *testing.T) {
+// TestHoveredHeaderIconHasNoBackgroundBox keeps the active DND bell colour-only
+// on hover too: the glyph stays amber and the button never gains a fill.
+func TestHoveredHeaderIconHasNoBackgroundBox(t *testing.T) {
 	const bell rune = '\U000F009A'
-	canvas := drawIconButton(t, true, true, bell)
-	if got := canvasPixel(canvas, 0, 0); got != theme.MenuHoverBackground {
-		t.Fatalf("hovered header button corner = %+v, want the hover fill", got)
+	for _, active := range []bool{false, true} {
+		canvas := drawIconButton(t, active, true, bell)
+		if got := canvasPixel(canvas, 0, 0); got != theme.MenuBackground {
+			t.Fatalf("hovered header button (active=%v) corner = %+v, want the card background with no fill", active, got)
+		}
 	}
-	if !canvasHasColour(canvas, theme.WarningForeground) {
+	if !canvasHasColour(drawIconButton(t, true, true, bell), theme.WarningForeground) {
 		t.Fatal("hovered active DND bell did not stay amber")
+	}
+	rest := drawIconButton(t, false, false, bell)
+	if canvasHasColour(rest, theme.MenuHoverForeground) {
+		t.Fatal("a resting header glyph drew the hover foreground")
+	}
+	if !canvasHasColour(drawIconButton(t, false, true, bell), theme.MenuHoverForeground) {
+		t.Fatal("a hovered header glyph did not brighten its foreground")
 	}
 }
 

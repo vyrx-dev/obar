@@ -16,8 +16,8 @@ const (
 	WorkspaceUrgentBarHeight int32 = 2
 	// The pill style keeps the same 16 px cell as the numbered style, so the
 	// bar width and WorkspaceCellAt hit-testing are identical in both forms.
-	// Each state morphs between these shapes inside its own cell: a bright
-	// focused capsule, a quiet outlined capsule for an active workspace on an
+	// Every state is a solid capsule that morphs inside its own cell: a bright
+	// focused capsule, a quieter solid capsule for an active workspace on an
 	// unfocused monitor, a danger dot for urgent and a muted dot at rest.
 	WorkspacePillFocusedWidth   int32 = 14
 	WorkspacePillUnfocusedWidth int32 = 10
@@ -74,6 +74,11 @@ const (
 	MemoryMenuWidth     int32 = 280
 	MemoryMenuMaxHeight int32 = 420
 	MenuRowHeight       int32 = 28
+	// The compact utility cards (battery, timer) share one tight rhythm: an
+	// 18 px section heading and a 28 px segmented control, so a stacked card
+	// reads as one calm block without separators.
+	MenuCompactHeadingHeight int32 = 18
+	MenuCompactSegmentHeight int32 = 28
 	// The timer card is a compact countdown panel: one inline duration field,
 	// a Start button and one explicit Pomodoro button fit in 252 px, and the
 	// running page keeps the 36 px readout, phase line, meter and actions
@@ -288,9 +293,8 @@ const (
 	MenuCoreBarGap    int32 = 1
 	// A dbusmenu separator is a thin divider row, not a full menu row.
 	MenuSeparatorHeight int32 = 9
-	// A TUI pane is inset 8 px from the card edge and padded 6 px vertically.
-	MenuBoxInset   int32 = 8
-	MenuBoxPadding int32 = 6
+	// A TUI pane is inset 8 px from the card edge.
+	MenuBoxInset int32 = 8
 
 	// One motion table for every Phase 10 card. A card is full size from its
 	// first frame and slides out from behind the bar (a top bar slides the
@@ -493,8 +497,8 @@ func OSDCapsuleRadiusValue() int32 {
 	return OSDCapsuleRadius
 }
 
-// MenuButtonRadiusValue is the small hover and active pill radius inside a
-// menu: sharp by default, softly rounded up to 4 px when borderRadius is set.
+// MenuButtonRadiusValue is the small interactive pill radius inside a menu:
+// sharp by default, softly rounded up to 4 px when borderRadius is set.
 func MenuButtonRadiusValue() int32 {
 	value := MenuPanelRadiusValue()
 	if value > 4 {
@@ -578,6 +582,10 @@ var (
 	MenuPanelBackground    = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0b}
 	MenuDivider            = color.RGBA{R: 0x2a, G: 0x2a, B: 0x2a, A: 0xff}
 	MenuSelectedBackground = color.RGBA{R: 0x2b, G: 0x2b, B: 0x2b, A: 0xff}
+	// CalendarTodayFill is today's quiet frosted wash. It is a semantic token
+	// of its own: the calendar keeps this subtle block plus its 2 px neutral
+	// rail even though popup rows no longer fill on hover.
+	CalendarTodayFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x10}
 	// MenuMeterTrack is the recessed track behind a read-only meter. It stays
 	// the same dark graphite as a selected row so the fill, not the trough,
 	// carries the metric.
@@ -620,31 +628,32 @@ var (
 	DiskOtherFill = color.RGBA{R: 0x8a, G: 0x8f, B: 0x98, A: 0xff}
 	// MenuBoxFill is the AI account box's inner surface, the same translucent
 	// frosted-glass wash as the volume card's boxes; the default menu box stays
-	// transparent. MenuBoxHoverFill is its slightly brighter hovered wash, used
-	// by the inset notification cards so a hovered card stays frosted glass too.
-	MenuBoxFill      = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0b}
-	MenuBoxHoverFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x16}
+	// transparent.
+	MenuBoxFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0b}
 	// MenuBoxActiveFill is the active box's neutral raised wash: a touch
-	// stronger than hover so an active group reads without a coloured rail,
-	// and still part of the monochrome obsidian palette.
+	// stronger than the resting box so an active group reads without a coloured
+	// rail, and still part of the monochrome obsidian palette.
 	MenuBoxActiveFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1c}
 	// Segmented controls keep their selected cell readable over both the opaque
 	// card and a bright blurred wallpaper. They deliberately do not reuse the
 	// opaque row tokens: a neutral frosted-white lift plus a crisp 2 px bottom
 	// accent marks the active cell, matching the notification cards' frosted
-	// glass. Hover uses a gentler version of the same neutral lift, never a
-	// green wash or a dark slab. The accent is neutral too: green belongs to
-	// live operational status only, never to a selection.
+	// glass. Hover is foreground-only, never a fill. The accent is neutral too:
+	// green belongs to live operational status only, never to a selection.
 	MenuSegmentActiveFill               = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x16}
 	MenuSegmentActiveAccent             = MenuForeground
 	MenuSegmentActiveAccentHeight int32 = 2
-	MenuSegmentHoverFill                = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x10}
 	// StatusActiveGreen is the quiet sage-green dot on the active AI account.
-	StatusActiveGreen   = ActiveGreen
-	MenuScrollThumb     = color.RGBA{R: 0x59, G: 0x59, B: 0x59, A: 0xff}
+	StatusActiveGreen = ActiveGreen
+	MenuScrollThumb   = color.RGBA{R: 0x59, G: 0x59, B: 0x59, A: 0xff}
+	// MenuHoverBackground is only for the floating notification strip's "+N
+	// more" affordance; popup menus brighten their foreground instead of
+	// filling a hover band.
 	MenuHoverBackground = color.RGBA{R: 0x22, G: 0x22, B: 0x22, A: 0xff}
-	// Quiet hover brightens the text of an interactive audio row instead of
-	// filling it.
+	// Menu hover is a foreground-only lift: a primary label steps from
+	// MenuForeground (#e4e4e4) to this brightest neutral, a secondary label
+	// from MenuSecondaryForeground (#949494) to MenuForeground, and an icon or
+	// chevron from #949494 straight to this tone.
 	MenuHoverForeground = color.RGBA{R: 0xf5, G: 0xf5, B: 0xf5, A: 0xff}
 	// The media cover placeholder is a neutral dark block, never a coloured
 	// random square.

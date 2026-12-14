@@ -150,6 +150,7 @@ func TestFeedActionHoverStaysMonochrome(t *testing.T) {
 	// pointer moving onto the button is still inside the row.
 	m.hover = 0
 	m.actionHover = true
+	m.actionHoverID = item.ActionID
 	m.publishDrawStateLocked()
 	canvas := drawSlideTest(m, m.cardWidth, m.height)
 

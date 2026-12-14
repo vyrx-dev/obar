@@ -37,15 +37,15 @@ func TestTimerMenuIdleLayout(t *testing.T) {
 		t.Fatalf("TimerMenuWidth = %d, want the compact 252 px card", theme.TimerMenuWidth)
 	}
 	items := timerMenuItems(timer.Snapshot{State: timer.StateIdle}, "")
-	if len(items) != 9 {
-		t.Fatalf("idle items = %d, want the simplified 9-row page: %+v", len(items), items)
+	if len(items) != 10 {
+		t.Fatalf("idle items = %d, want the compact 10-row page: %+v", len(items), items)
 	}
 	if !items[0].Spacer || items[0].Height != 6 {
 		t.Fatalf("top spacer = %+v", items[0])
 	}
 	heading := items[1]
-	if !heading.Heading || heading.Label != "Timer" || !heading.Static || heading.Height != 20 {
-		t.Fatalf("heading = %+v, want a static 20 px Timer label", heading)
+	if !heading.Heading || heading.Label != "Timer" || !heading.Static || heading.Height != theme.MenuCompactHeadingHeight {
+		t.Fatalf("heading = %+v, want a static 18 px Timer label", heading)
 	}
 	if heading.ID != "" || heading.KeepOpen {
 		t.Fatalf("heading = %+v, want no fake clickable action", heading)
@@ -64,23 +64,40 @@ func TestTimerMenuIdleLayout(t *testing.T) {
 	if start.Height != 30 || segmentIDList(start) != timerStartID || segmentLabelList(start.Segments) != "Start" {
 		t.Fatalf("start row = %+v, want one Start segment", start)
 	}
-	if !items[6].Spacer || items[6].Height != 6 {
+	if !start.Segments[0].Primary {
+		t.Fatalf("start segment = %+v, want the primary foreground", start.Segments[0])
+	}
+	if !items[6].Spacer || items[6].Height != 4 {
 		t.Fatalf("start spacer = %+v", items[6])
 	}
 	pomodoro := items[7]
-	if pomodoro.Height != 30 || segmentIDList(pomodoro) != timerPomodoroID ||
+	if pomodoro.Height != theme.MenuCompactSegmentHeight || segmentIDList(pomodoro) != timerPomodoroID ||
 		segmentLabelList(pomodoro.Segments) != "Pomodoro · 25/5" {
 		t.Fatalf("pomodoro row = %+v, want one explicit Pomodoro segment", pomodoro)
 	}
-	if last := items[len(items)-1]; !last.Spacer || last.Height != 6 {
-		t.Fatalf("bottom spacer = %+v", last)
+	if pomodoro.Segments[0].Primary {
+		t.Fatalf("pomodoro segment = %+v, want the quieter secondary tone", pomodoro.Segments[0])
 	}
-	for _, item := range items {
-		for _, segment := range item.Segments {
-			if strings.HasPrefix(segment.ID, "timer:preset") {
-				t.Fatalf("preset segment = %+v, want the presets removed", segment)
-			}
+	if !items[8].Spacer || items[8].Height != 8 {
+		t.Fatalf("preset gap = %+v", items[8])
+	}
+	presets := items[9]
+	if presets.Height != theme.MenuCompactSegmentHeight || len(presets.Segments) != 3 {
+		t.Fatalf("preset row = %+v, want three compact cells", presets)
+	}
+	if got := segmentIDList(presets); got != timerPreset25ID+","+timerPreset60ID+","+timerPreset90ID {
+		t.Fatalf("preset IDs = %s", got)
+	}
+	if got := segmentLabelList(presets.Segments); got != "25m,60m,90m" {
+		t.Fatalf("preset labels = %s", got)
+	}
+	for _, segment := range presets.Segments {
+		if segment.Primary {
+			t.Fatalf("preset segment = %+v, want the quiet secondary tone", segment)
 		}
+	}
+	if last := items[len(items)-1]; last.Spacer {
+		t.Fatalf("bottom spacer = %+v, want the card's own 10 px bar band", last)
 	}
 }
 
@@ -236,6 +253,55 @@ func TestApplyTimerActions(t *testing.T) {
 	}
 	if _, ok := applyTimerAction(ctrl, "timer:bogus"); ok {
 		t.Fatal("an unknown action was handled")
+	}
+}
+
+func TestTimerPresetsStartStandardCountdowns(t *testing.T) {
+	for _, test := range []struct {
+		id       string
+		duration time.Duration
+	}{
+		{timerPreset25ID, 25 * time.Minute},
+		{timerPreset60ID, 60 * time.Minute},
+		{timerPreset90ID, 90 * time.Minute},
+	} {
+		ctrl, now := testTimerController()
+		if _, ok := applyTimerAction(ctrl, test.id); !ok {
+			t.Fatalf("%s was not handled", test.id)
+		}
+		snapshot := ctrl.Snapshot(*now)
+		if !ctrl.Running() || snapshot.Mode != timer.ModeStandard || snapshot.Total != test.duration {
+			t.Fatalf("%s snapshot = %+v, want a running %v standard countdown",
+				test.id, snapshot, test.duration)
+		}
+	}
+}
+
+// TestTimerPresetIgnoresStaleInputAndClearsTheHint pins the card's action path:
+// a preset starts immediately even when the field still holds rejected text, and
+// the resulting running page never carries the idle error row.
+func TestTimerPresetIgnoresStaleInputAndClearsTheHint(t *testing.T) {
+	ctrl, now := testTimerController()
+	stale := timer.InvalidDurationHint
+	if items := timerMenuItems(ctrl.Snapshot(*now), stale); items[4].Label != stale {
+		t.Fatalf("the stale hint was not drawn under the input: %+v", items[4])
+	}
+
+	if _, ok := applyTimerAction(ctrl, timerPreset60ID); !ok {
+		t.Fatal("the preset action was not handled")
+	}
+	snapshot := ctrl.Snapshot(*now)
+	if snapshot.Total != 60*time.Minute || snapshot.Mode != timer.ModeStandard {
+		t.Fatalf("preset snapshot = %+v, want the ignored field and a 60m countdown", snapshot)
+	}
+	running := timerMenuItems(snapshot, stale)
+	for _, item := range running {
+		if item.DetailWarning || item.Label == stale {
+			t.Fatalf("the running page kept the stale hint: %+v", running)
+		}
+	}
+	if !running[0].Spacer || running[0].Height != 8 {
+		t.Fatalf("running page = %+v, want the active layout", running)
 	}
 }
 

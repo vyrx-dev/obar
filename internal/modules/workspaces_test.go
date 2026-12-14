@@ -152,12 +152,13 @@ func TestDrawWorkspacePillsStatesAndCells(t *testing.T) {
 		t.Fatalf("focused cell lead pixel = %+v, want BarBackground", got)
 	}
 
-	// Unfocused monitor: a 10x6 outline with a faint fill, never the focused tone.
-	if got := workspacePixel(canvas, 25, 11); got != theme.WorkspaceUnfocusedForeground {
-		t.Fatalf("unfocused capsule outline = %+v, want WorkspaceUnfocusedForeground", got)
+	// Unfocused monitor: a solid 10x6 capsule at a quieter tone, never a hollow
+	// outline and never the focused tone.
+	if got := workspacePixel(canvas, 25, 14); got != theme.WorkspaceUnfocusedForeground {
+		t.Fatalf("unfocused capsule centre = %+v, want the solid WorkspaceUnfocusedForeground", got)
 	}
-	if got := workspacePixel(canvas, 25, 14); got == theme.BarBackground {
-		t.Fatal("unfocused capsule has no faint fill inside the outline")
+	if got := workspacePixel(canvas, 21, 14); got != theme.WorkspaceUnfocusedForeground {
+		t.Fatalf("unfocused capsule inner edge = %+v, want the same solid fill", got)
 	}
 	if got := workspacePixel(canvas, 17, 14); got != theme.BarBackground {
 		t.Fatalf("unfocused cell lead pixel = %+v, want BarBackground", got)
@@ -181,23 +182,28 @@ func TestWorkspacePillTargets(t *testing.T) {
 	focused := workspacePillTarget(niri.Workspace{IsFocused: true, IsUrgent: true, IsActive: true})
 	if focused.Width != float64(theme.WorkspacePillFocusedWidth) ||
 		focused.Height != float64(theme.WorkspacePillHeight) ||
-		focused.Color != theme.WorkspaceActiveForeground || focused.Fill != 1 || focused.Outline != 0 {
+		focused.Color != theme.WorkspaceActiveForeground {
 		t.Fatalf("focused+urgent target = %+v, want the focused capsule", focused)
 	}
 	urgent := workspacePillTarget(niri.Workspace{IsUrgent: true, IsActive: true})
 	if urgent.Width != float64(theme.WorkspaceUrgentDotSize) ||
-		urgent.Color != theme.WorkspaceUrgentForeground || urgent.Fill != 1 {
+		urgent.Height != float64(theme.WorkspaceUrgentDotSize) ||
+		urgent.Color != theme.WorkspaceUrgentForeground {
 		t.Fatalf("urgent target = %+v, want the danger dot", urgent)
 	}
 	active := workspacePillTarget(niri.Workspace{IsActive: true})
 	if active.Width != float64(theme.WorkspacePillUnfocusedWidth) ||
-		active.Color != theme.WorkspaceUnfocusedForeground ||
-		active.Fill >= 1 || active.Outline != 1 {
-		t.Fatalf("active target = %+v, want the outlined capsule", active)
+		active.Height != float64(theme.WorkspacePillHeight) ||
+		active.Color != theme.WorkspaceUnfocusedForeground {
+		t.Fatalf("active target = %+v, want the solid unfocused capsule", active)
+	}
+	if active.Color.A != 0xff {
+		t.Fatalf("active target alpha = %d, want a fully opaque solid capsule", active.Color.A)
 	}
 	inactive := workspacePillTarget(niri.Workspace{})
 	if inactive.Width != float64(theme.WorkspaceDotSize) ||
-		inactive.Color != theme.WorkspaceInactiveForeground || inactive.Fill != 1 {
+		inactive.Height != float64(theme.WorkspaceDotSize) ||
+		inactive.Color != theme.WorkspaceInactiveForeground {
 		t.Fatalf("inactive target = %+v, want the muted dot", inactive)
 	}
 }

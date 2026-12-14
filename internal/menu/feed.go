@@ -46,9 +46,6 @@ func (m *Menu) drawFeedRow(canvas *render.Canvas, item Item, hovered, actionHove
 	boxH := rowHeight - 2*boxGapY
 	radius := theme.MenuPanelRadiusValue() * scale
 	background := theme.MenuBoxFill
-	if hovered {
-		background = theme.MenuBoxHoverFill
-	}
 	canvas.FillAndStrokeRoundRect(boxX, boxY, boxW, boxH,
 		radius, radius, radius, radius, theme.MenuBorderWidth*scale,
 		withContent(background), withContent(theme.MenuDivider))
@@ -130,6 +127,9 @@ func (m *Menu) drawFeedRow(canvas *render.Canvas, item Item, hovered, actionHove
 		title = m.cardFace(m.faces.Primary)
 		titleColour = theme.MenuReadForeground
 	}
+	if hovered {
+		titleColour = theme.MenuHoverForeground
+	}
 	drawLine(title, left, titleTop, titleLine,
 		fitText(title, item.Label, textRight-left), titleColour)
 
@@ -137,6 +137,9 @@ func (m *Menu) drawFeedRow(canvas *render.Canvas, item Item, hovered, actionHove
 	reasonColour := theme.MenuSecondaryForeground
 	if item.FeedRead {
 		reasonColour = theme.MenuDimForeground
+	}
+	if hovered {
+		reasonColour = theme.MenuForeground
 	}
 	drawLine(reason, left, reasonTop, reasonLine,
 		fitText(reason, item.FeedReason, textRight-left), reasonColour)
@@ -148,9 +151,9 @@ func (m *Menu) drawFeedRow(canvas *render.Canvas, item Item, hovered, actionHove
 }
 
 // drawFeedAction paints one feed card's mark-read button: quiet at rest, a
-// little brighter while its card is hovered, and a filled selected pill with the
-// brightest neutral glyph when the button itself is under the pointer. Hover
-// stays monochrome: green belongs to live operational status only.
+// little brighter while its card is hovered, and the brightest neutral glyph
+// when the button itself is under the pointer. There is no hover fill and the
+// treatment stays monochrome: green belongs to live operational status only.
 func (m *Menu) drawFeedAction(canvas *render.Canvas, item Item, cardHovered, hovered bool,
 	left, top, size, scale int32, withContent func(color.RGBA) color.RGBA) {
 	if m.faces == nil {
@@ -168,8 +171,6 @@ func (m *Menu) drawFeedAction(canvas *render.Canvas, item Item, cardHovered, hov
 		colour = theme.MenuSecondaryForeground
 	}
 	if hovered {
-		canvas.FillRoundRect(left, top, size, size,
-			theme.MenuButtonRadiusValue()*scale, withContent(theme.MenuSelectedBackground))
 		colour = theme.MenuHoverForeground
 	}
 	set := &render.FaceSet{Primary: face, Fallback: m.faces.Fallback}
@@ -210,9 +211,6 @@ func (m *Menu) drawAvatarRow(canvas *render.Canvas, item Item, hovered bool, car
 	boxH := rowHeight - 2*boxGapY
 	radius := theme.MenuPanelRadiusValue() * scale
 	background := theme.MenuBoxFill
-	if hovered {
-		background = theme.MenuBoxHoverFill
-	}
 	canvas.FillAndStrokeRoundRect(boxX, boxY, boxW, boxH,
 		radius, radius, radius, radius, theme.MenuBorderWidth*scale,
 		withContent(background), withContent(theme.MenuDivider))
@@ -265,8 +263,14 @@ func (m *Menu) drawAvatarRow(canvas *render.Canvas, item Item, hovered bool, car
 			theme.MenuSecondaryForeground)
 		labelWidth -= timeWidth + 8*scale
 	}
+	loginColour := theme.MenuForeground
+	actionColour := theme.MenuSecondaryForeground
+	if hovered {
+		loginColour = theme.MenuHoverForeground
+		actionColour = theme.MenuForeground
+	}
 	drawLine(login, textLeft, textTop, loginLine,
-		fitText(login, item.Label, labelWidth), theme.MenuForeground)
+		fitText(login, item.Label, labelWidth), loginColour)
 
 	actionLeft := textLeft
 	if item.AvatarGlyph != 0 {
@@ -277,11 +281,10 @@ func (m *Menu) drawAvatarRow(canvas *render.Canvas, item Item, hovered bool, car
 		if glyphFace != nil {
 			glyph := string(item.AvatarGlyph)
 			glyphWidth := int32(glyphFace.MeasureString(glyph))
-			drawLine(glyphFace, actionLeft, actionTop, actionLine, glyph,
-				theme.MenuSecondaryForeground)
+			drawLine(glyphFace, actionLeft, actionTop, actionLine, glyph, actionColour)
 			actionLeft += glyphWidth + 9*scale
 		}
 	}
 	drawLine(action, actionLeft, actionTop, actionLine,
-		fitText(action, item.AvatarAction, textRight-actionLeft), theme.MenuSecondaryForeground)
+		fitText(action, item.AvatarAction, textRight-actionLeft), actionColour)
 }

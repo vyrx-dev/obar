@@ -56,9 +56,6 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 	if got, want := theme.MenuSegmentActiveFill, (color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x16}); got != want {
 		t.Fatalf("MenuSegmentActiveFill = %v, want %v", got, want)
 	}
-	if got, want := theme.MenuSegmentHoverFill, (color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x10}); got != want {
-		t.Fatalf("MenuSegmentHoverFill = %v, want %v", got, want)
-	}
 	if theme.MenuSegmentActiveAccent != theme.MenuForeground {
 		t.Fatalf("MenuSegmentActiveAccent = %v, want the neutral MenuForeground", theme.MenuSegmentActiveAccent)
 	}
@@ -80,9 +77,6 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 	idleX := (geometry.lefts[1] + geometry.rights[1]) / 2
 	if got := canvasPixel(canvas, activeX, pixelY); got != active {
 		t.Fatalf("active segment pixel = %v, want the neutral frosted lift %v", got, active)
-	}
-	if want := glassOver(theme.MenuBoxHoverFill, idle); active != want {
-		t.Fatalf("active segment fill = %v, want the frosted hover wash %v", active, want)
 	}
 	if active.R != active.G || active.G != active.B {
 		t.Fatalf("active segment fill %v carries a colour wash", active)
@@ -119,15 +113,24 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 		t.Fatalf("segment hover = row %d cell %d, want row 1 cell 2", m.segmentHoverRow, m.segmentHover)
 	}
 	canvas = drawSlideTest(m, 260, 200)
-	hover := glassOver(theme.MenuSegmentHoverFill, idle)
-	if got := canvasPixel(canvas, idleX, pixelY); got != hover {
-		t.Fatalf("hovered segment pixel = %v, want the frosted lift %v", got, hover)
+	// Hover is foreground-only: the cell keeps the same frosted fill and the
+	// label steps up to the brightest neutral.
+	if got := canvasPixel(canvas, idleX, pixelY); got != idle {
+		t.Fatalf("hovered segment fill = %v, want the resting %v", got, idle)
 	}
-	if hover.R <= idle.R {
-		t.Fatalf("hover lift red = %#x, want it brighter than the base %#x", hover.R, idle.R)
+	hoverLabel := false
+	for y := geometry.innerY; y < geometry.innerY+geometry.innerH; y++ {
+		for x := geometry.lefts[1]; x < geometry.rights[1]; x++ {
+			offset := y*canvas.Stride + x*4
+			if canvas.Pix[offset+2] == theme.MenuHoverForeground.R &&
+				canvas.Pix[offset+1] == theme.MenuHoverForeground.G &&
+				canvas.Pix[offset] == theme.MenuHoverForeground.B {
+				hoverLabel = true
+			}
+		}
 	}
-	if hover.R >= active.R {
-		t.Fatalf("hover lift red = %#x, want it gentler than the active lift %#x", hover.R, active.R)
+	if !hoverLabel {
+		t.Fatal("the hovered segment did not brighten its label")
 	}
 
 	m.handleHover(idleX, 199, false)
