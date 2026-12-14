@@ -93,7 +93,7 @@ var cardCommands = []cardCommand{
 	{name: "media", description: "now playing"},
 	{name: "memory", aliases: []string{"ram"}, description: "RAM usage"},
 	{name: "notifications", aliases: []string{"history"}, description: "notification history"},
-	{name: "timer", description: "countdown and pomodoro timer"},
+	{name: "timer", description: "countdown timer"},
 	{name: "updates", aliases: []string{"last-update", "nix"}, description: "last package upgrade"},
 	{name: "volume", aliases: []string{"audio"}, description: "output, input and app levels"},
 	{name: "wallpaper", description: "wallpaper carousel"},

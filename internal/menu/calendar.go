@@ -257,6 +257,7 @@ func (m *Menu) drawCalendar(canvas *render.Canvas, state *calendarDraw, card rec
 	weekdayAscent, weekdayDescent, _ := weekdayFace.Metrics()
 	weekdayBaseline := weekdayTop + (theme.CalendarWeekdayHeight*scale+int32(weekdayAscent)-int32(weekdayDescent))/2
 	cellWidth := theme.CalendarCellWidth * scale
+	cellRadius := theme.MenuPanelRadiusValue() * scale
 	for index, label := range calendarWeekdayLabels {
 		labelWidth := int32(weekdayFace.MeasureString(label))
 		labelX := contentX + int32(index)*cellWidth + (cellWidth-labelWidth)/2
@@ -276,19 +277,22 @@ func (m *Menu) drawCalendar(canvas *render.Canvas, state *calendarDraw, card rec
 		cellY := gridTop + int32(row)*cellHeight
 		colour := theme.MenuForeground
 		if calendarIsToday(month, day, now) {
-			// Today matches the active segment selection: a solid neutral
-			// circle behind the date, with the date in the card background
-			// tone and no rail. Green stays reserved for live status.
-			diameter := theme.CalendarTodayDiameter * scale
-			if diameter > cellWidth {
-				diameter = cellWidth
+			// Today is a persistent calendar treatment, not a hover state: a
+			// subtle neutral wash with one crisp neutral rail and no opaque
+			// slab. Green stays reserved for live operational status.
+			canvas.FillRoundRect(cellX, cellY, cellWidth, cellHeight,
+				cellRadius, withContent(theme.CalendarTodayFill))
+			accentHeight := 2 * scale
+			if accentHeight > cellHeight {
+				accentHeight = cellHeight
 			}
-			if diameter > cellHeight {
-				diameter = cellHeight
-			}
-			canvas.FillCircle(cellX+cellWidth/2, cellY+cellHeight/2, diameter/2,
+			// Clip the rail to the cell's rounded silhouette so it never bleeds
+			// past the bottom corner cutouts.
+			canvas.FillRoundRectSegment(cellX, cellY, cellWidth, cellHeight,
+				cellRadius, cellRadius, cellRadius, cellRadius,
+				cellX, cellY+cellHeight-accentHeight, cellWidth, accentHeight,
 				withContent(theme.MenuForeground))
-			colour = theme.MenuBackground
+			colour = theme.MenuHoverForeground
 		}
 		text := strconv.Itoa(day)
 		textWidth := int32(face.MeasureString(text))

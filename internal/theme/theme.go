@@ -14,7 +14,8 @@ const (
 	// snap immediately on compositor events (zero frame-chasing). Urgent
 	// background workspaces show a 2 px edge bar at the bottom of the cell.
 	WorkspaceUrgentBarHeight int32 = 2
-	// The timer progress line hugs the bottom edge of the bar at 2 logical px.
+	// The timer progress line hugs the desktop-facing (inner) edge of the bar
+	// at 2 logical px: top on a bottom bar, bottom on a top bar.
 	TimerLineHeight int32 = 2
 	// A running countdown animates the line at up to 24 fps; narrower/slower
 	// refreshes are chosen from the duration per physical bar pixel.
@@ -127,10 +128,6 @@ const (
 	MenuBorderWidth int32 = 1
 	// Two icon buttons in the current block sit 6 px apart.
 	MenuActionGap int32 = 6
-	// An inline field's embedded submit button is 56 px wide with a 4 px inset
-	// from the field's top, right and bottom edges.
-	MenuInputSubmitWidth int32 = 56
-	MenuInputSubmitInset int32 = 4
 	// MenuActiveMarkGap separates a row's neutral active check mark from its
 	// ellipsized label.
 	MenuActiveMarkGap int32 = 6
@@ -290,8 +287,6 @@ const (
 	// A short output shrinks the six day rows to this floor before the card
 	// stops shrinking, so every row still has room for a legible numeral.
 	CalendarMinCellHeight int32 = 20
-	// CalendarTodayDiameter is today's solid neutral circle behind the date.
-	CalendarTodayDiameter int32 = 26
 	CalendarChevronSize   int32 = 28
 	CalendarChevronGap    int32 = 6
 	// A Meter row is read-only. Without a detail line it is the AI card's
@@ -594,6 +589,10 @@ var (
 	MenuPanelBackground    = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0b}
 	MenuDivider            = color.RGBA{R: 0x2a, G: 0x2a, B: 0x2a, A: 0xff}
 	MenuSelectedBackground = color.RGBA{R: 0x2b, G: 0x2b, B: 0x2b, A: 0xff}
+	// CalendarTodayFill is today's quiet frosted wash. It is a semantic token
+	// of its own: the calendar keeps this subtle block plus its 2 px neutral
+	// rail even though popup rows no longer fill on hover.
+	CalendarTodayFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x10}
 	// MenuMeterTrack is the recessed track behind a read-only meter. It stays
 	// the same dark graphite as a selected row so the fill, not the trough,
 	// carries the metric.
@@ -644,6 +643,15 @@ var (
 	// frosted-glass wash as the volume card's boxes; the default menu box stays
 	// transparent.
 	MenuBoxFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0b}
+	// Segmented controls keep their selected cell readable over both the opaque
+	// card and a bright blurred wallpaper. They deliberately do not reuse the
+	// opaque row tokens: a neutral frosted-white lift plus a crisp 2 px bottom
+	// accent marks the active cell, matching the notification cards' frosted
+	// glass. Hover is foreground-only, never a fill. The accent is neutral too:
+	// green belongs to live operational status only, never to a selection.
+	MenuSegmentActiveFill               = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x16}
+	MenuSegmentActiveAccent             = MenuForeground
+	MenuSegmentActiveAccentHeight int32 = 2
 	// StatusActiveGreen is the quiet sage-green dot on the active AI account.
 	StatusActiveGreen = ActiveGreen
 	MenuScrollThumb   = color.RGBA{R: 0x59, G: 0x59, B: 0x59, A: 0xff}

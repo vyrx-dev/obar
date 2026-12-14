@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
@@ -99,95 +98,55 @@ func TestInputRowIsPointerInertAndSeedsValue(t *testing.T) {
 	}
 }
 
-func inputSubmitTestMenu(t *testing.T) *Menu {
-	t.Helper()
-	m := slideTestMenu(t, theme.BarBottom, theme.TimerMenuWidth, theme.TimerMenuMaxHeight)
-	m.items = []Item{{Input: true, Height: 34, InputSubmitID: "timer:start"}}
+func TestClearInputClearsValueErrorAndNotifiesEvenWhenEmpty(t *testing.T) {
+	m := inputTestMenu(t)
+	var changes []string
+	m.SetTextInput(nil, func(value string) {
+		// Callbacks run outside the menu lock, so re-entering is safe.
+		_ = m.InputValue()
+		changes = append(changes, value)
+	})
+	for _, r := range []rune{'1', '5'} {
+		m.handleKey(wl.KeyEvent{Rune: r})
+	}
+	changes = nil
+	m.SetInputError("bad")
+	m.ClearInput()
+	if got := m.InputValue(); got != "" {
+		t.Fatalf("after ClearInput value = %q, want empty", got)
+	}
+	if m.inputError != "" {
+		t.Fatalf("after ClearInput error = %q, want empty", m.inputError)
+	}
+	if len(changes) != 1 || changes[0] != "" {
+		t.Fatalf("ClearInput changes = %q, want one empty notification", changes)
+	}
+	m.ClearInput()
+	if len(changes) != 2 || changes[1] != "" {
+		t.Fatalf("empty ClearInput changes = %q, want another empty notification", changes)
+	}
+	if !m.IsOpen() {
+		t.Fatal("ClearInput closed the card")
+	}
+}
+
+func TestInputDrawsNonBlinkingCaretWhenEmptyWithoutTrailingGlyph(t *testing.T) {
+	m := inputTestMenu(t)
+	m.items = []Item{{Input: true, Height: 34}}
 	m.resetInputLocked(m.items)
-	m.SetInputSubmitValidator(func(value string) bool { return value == "15m" })
 	m.publishDrawStateLocked()
-	return m
-}
-
-// inputSubmitPoint returns the logical centre of the embedded button.
-func inputSubmitPoint(m *Menu) (int32, int32) {
-	scale := m.scale
-	if scale < 1 {
-		scale = 1
+	canvas := drawSlideTest(m, theme.TimerMenuWidth, theme.TimerMenuMaxHeight)
+	top := m.cardRectLocked().y + m.contentTopLocked()
+	left := m.cardRectLocked().x + m.boxInsetValue() + theme.MenuBorderWidth
+	textX := left + 10
+	cursorY := top + 34/2
+	if got := pixelAt(canvas, textX, cursorY); got != theme.MenuSecondaryForeground {
+		t.Fatalf("empty caret pixel = %+v, want %+v", got, theme.MenuSecondaryForeground)
 	}
-	card := m.cardRectLocked()
-	top := m.contentTopLocked()
-	x, y, w, h := inputSubmitRect(rect{x: card.x * scale, w: card.w * scale}, top*scale,
-		itemHeight(m.items[0])*scale, m.boxInsetValue()*scale, theme.MenuBorderWidth*scale, scale)
-	return (x + w/2) / scale, card.y + (y+h/2)/scale
-}
-
-func TestInputSubmitButtonValidityAndClick(t *testing.T) {
-	for _, scale := range []int32{1, 2} {
-		m := inputSubmitTestMenu(t)
-		m.scale = scale
-		m.publishDrawStateLocked()
-		var selected []string
-		m.onSelect = func(item Item) { selected = append(selected, item.ID) }
-		x, y := inputSubmitPoint(m)
-
-		if _, ok := m.itemAtLocked(x, y); ok {
-			t.Fatalf("scale %d: empty field exposed a submit hit", scale)
-		}
-		m.handleClick(x, y, wl.BtnLeft, 1)
-		if len(selected) != 0 {
-			t.Fatalf("scale %d: empty field dispatched %v", scale, selected)
-		}
-
-		for _, r := range []rune{'1', '5', 'm'} {
-			m.handleKey(wl.KeyEvent{Rune: r})
-		}
-		if item := m.displayItemsLocked()[0]; !item.InputSubmitReady {
-			t.Fatalf("scale %d: valid value left the button disabled", scale)
-		}
-		card := m.cardRectLocked()
-		if _, ok := m.itemAtLocked(card.x+30, y); ok {
-			t.Fatalf("scale %d: field text area became clickable", scale)
-		}
-		valid, ok := m.itemAtLocked(x, y)
-		if !ok || valid.ID != "timer:start" || !valid.KeepOpen {
-			t.Fatalf("scale %d: button hit = (%+v, %v)", scale, valid, ok)
-		}
-		m.handleClick(x, y, wl.BtnLeft, 2)
-		if len(selected) != 1 || selected[0] != "timer:start" {
-			t.Fatalf("scale %d: button click dispatched %v", scale, selected)
-		}
-		if !m.IsOpen() {
-			t.Fatalf("scale %d: submit closed the card", scale)
-		}
-	}
-}
-
-func TestInputSubmitButtonDrawStates(t *testing.T) {
-	for _, scale := range []int32{1, 2} {
-		m := inputSubmitTestMenu(t)
-		m.scale = scale
-		m.publishDrawStateLocked()
-		canvas := &render.Canvas{
-			Pix:    make([]byte, m.surfaceW*scale*m.surfaceH*scale*4),
-			W:      m.surfaceW * scale,
-			H:      m.surfaceH * scale,
-			Stride: m.surfaceW * scale * 4,
-		}
-		x, y := inputSubmitPoint(m)
-		px, py := x*scale+4*scale, (y-m.cardRectLocked().y)*scale+4*scale
-		m.draw(canvas.Pix, canvas.W, canvas.H, canvas.Stride, scale)
-		disabled := redAt(canvas, px, py)
-
-		m.handleKey(wl.KeyEvent{Rune: '1'})
-		m.handleKey(wl.KeyEvent{Rune: '5'})
-		m.handleKey(wl.KeyEvent{Rune: 'm'})
-		m.publishDrawStateLocked()
-		m.draw(canvas.Pix, canvas.W, canvas.H, canvas.Stride, scale)
-		valid := redAt(canvas, px, py)
-		if valid < theme.MenuForeground.R-8 || disabled >= valid/2 {
-			t.Fatalf("scale %d: disabled/valid button red = %#x/%#x", scale, disabled, valid)
-		}
+	// No return glyph or error text occupies the trailing edge of the box.
+	rightX := m.cardRectLocked().x + m.cardWidth - m.boxInsetValue() - theme.MenuBorderWidth - 12
+	if got := pixelAt(canvas, rightX, cursorY); got.R > theme.MenuBoxFill.R {
+		t.Fatalf("trailing glyph pixel at %d = %+v, want plain box fill", rightX, got)
 	}
 }
 

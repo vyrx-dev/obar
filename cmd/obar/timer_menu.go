@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"math"
-	"time"
 
 	"github.com/vyrx-dev/obar/internal/menu"
 	"github.com/vyrx-dev/obar/internal/notify"
@@ -15,17 +14,12 @@ import (
 // active. Every control reports a KeepOpen ID so the card never closes under a
 // running timer.
 const (
-	timerPomodoroID  = "timer:pomodoro"
+	timerResetID     = "timer:reset"
 	timerStartID     = "timer:start"
 	timerPauseID     = "timer:pause"
 	timerResumeID    = "timer:resume"
 	timerCancelID    = "timer:cancel"
 	timerStartNextID = "timer:start-next"
-	// The three one-click presets start a standard countdown immediately and
-	// ignore whatever text the inline field still holds.
-	timerPreset25ID = "timer:preset:25"
-	timerPreset60ID = "timer:preset:60"
-	timerPreset90ID = "timer:preset:90"
 )
 
 // timerMenuItems builds the whole card for a snapshot. inputError is the hint
@@ -40,11 +34,11 @@ func timerMenuItems(snapshot timer.Snapshot, inputError string) []menu.Item {
 
 func timerIdleItems(inputError string) []menu.Item {
 	items := []menu.Item{
-		{Spacer: true, Height: 6},
-		// The field takes the keyboard as soon as the card opens, so Enter
-		// starts the typed duration and the embedded Start button submits the
-		// same value with one click.
-		{Input: true, Height: 34, InputPlaceholder: "15m, 1h30m, 05:00", InputSubmitID: timerStartID},
+		{Spacer: true, Height: theme.MenuActionGap},
+		// The field takes the keyboard as soon as the card opens. It starts
+		// empty with a quiet caret; Enter and the Start segment submit the
+		// same value.
+		{Input: true, Height: 34},
 	}
 	if inputError != "" {
 		items = append(items, menu.Item{
@@ -54,25 +48,13 @@ func timerIdleItems(inputError string) []menu.Item {
 			Height:        18,
 		})
 	}
-	// Presets are the quick path; Pomodoro sits below them as a quieter
-	// secondary action because it starts a different timed cycle.
 	return append(items,
-		menu.Item{Spacer: true, Height: 6},
-		menu.Item{Segments: []menu.Segment{
-			{ID: timerPreset25ID, Label: "25m", Primary: true},
-			{ID: timerPreset60ID, Label: "60m", Primary: true},
-			{ID: timerPreset90ID, Label: "90m", Primary: true},
-		}, Height: theme.MenuCompactSegmentHeight},
-		menu.Item{Spacer: true, Height: 6},
-		menu.Item{Segments: []menu.Segment{{ID: timerPomodoroID, Label: "Pomodoro · 25/5"}}, Height: theme.MenuCompactSegmentHeight},
+		menu.Item{Spacer: true, Height: theme.MenuActionGap},
+		timerActionSegments(
+			menu.Segment{ID: timerResetID, Label: "Reset"},
+			menu.Segment{ID: timerStartID, Label: "Start", Primary: true},
+		),
 	)
-}
-
-// timerInputValid is the pure predicate behind the field's embedded Start
-// button. It parses the same syntax Enter submits and never starts anything.
-func timerInputValid(raw string) bool {
-	_, err := timer.ParseDuration(raw)
-	return err == nil
 }
 
 func timerActiveItems(snapshot timer.Snapshot) []menu.Item {
@@ -140,14 +122,6 @@ func timerPhaseLabel(snapshot timer.Snapshot) string {
 // the timer so the caller can refresh the card and the wakeup.
 func applyTimerAction(ctrl *timer.Controller, id string) (timer.CompletionEvent, bool) {
 	switch id {
-	case timerPomodoroID:
-		ctrl.StartPomodoro()
-	case timerPreset25ID:
-		ctrl.StartStandard(25 * time.Minute)
-	case timerPreset60ID:
-		ctrl.StartStandard(60 * time.Minute)
-	case timerPreset90ID:
-		ctrl.StartStandard(90 * time.Minute)
 	case timerPauseID:
 		event, _ := ctrl.Pause()
 		return event, true

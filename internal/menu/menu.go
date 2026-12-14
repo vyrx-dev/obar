@@ -144,17 +144,12 @@ type Item struct {
 	Prompt bool
 	// Input draws an inline text field in the shared frosted box. The menu owns
 	// the typed value while the page is open; InputValue seeds it when the card
-	// opens and InputError replaces the trailing return glyph with a warning
-	// hint. A page with one Input row takes printable keys immediately.
+	// opens and InputError keeps the rejected state for a caller-drawn hint. A
+	// page with one Input row takes printable keys immediately.
 	Input            bool
 	InputPlaceholder string
 	InputValue       string
 	InputError       string
-	// InputSubmitID turns the trailing return glyph into a 56 px text button
-	// that reports this ID. InputSubmitReady dims the button until the menu's
-	// pure validator accepts the typed value.
-	InputSubmitID    string
-	InputSubmitReady bool
 	// Center centres a plain row's label in the card's text column, for a
 	// prominent readout such as the timer countdown.
 	Center bool
@@ -533,7 +528,6 @@ type Menu struct {
 	// are installed once by SetTextInput.
 	inputValue    []rune
 	inputError    string
-	inputValid    func(string) bool
 	onInputSubmit func(string)
 	onInputChange func(string)
 	cardWidth     int32
@@ -813,16 +807,6 @@ func (m *Menu) SetTextInput(onSubmit func(string), onChange func(string)) {
 	m.onInputChange = onChange
 }
 
-// SetInputSubmitValidator installs the pure predicate behind an Input row's
-// embedded submit button. It runs under the menu lock for each displayed
-// snapshot, so it must not call back into the menu. A nil validator keeps the
-// button muted.
-func (m *Menu) SetInputSubmitValidator(valid func(string) bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.inputValid = valid
-}
-
 // InputValue returns the page's inline text field value exactly as Enter would
 // submit it. A button that starts the typed value reads this instead of
 // duplicating the menu's editing state. A closed card or a page without an
@@ -833,8 +817,27 @@ func (m *Menu) InputValue() string {
 	return string(m.inputValue)
 }
 
-// SetInputError replaces the trailing return glyph with one warning hint under
-// the typed value. An empty string clears it.
+// ClearInput clears the inline text field and any input error, then notifies
+// the page's onChange callback with an empty value even when the field was
+// already empty. The callback runs outside the menu lock so it may safely call
+// back into the menu.
+func (m *Menu) ClearInput() {
+	m.mu.Lock()
+	m.inputValue = nil
+	m.inputError = ""
+	change := m.onInputChange
+	m.publishDrawStateLocked()
+	if m.popup != nil {
+		m.popup.Invalidate()
+	}
+	m.mu.Unlock()
+	if change != nil {
+		change("")
+	}
+}
+
+// SetInputError sets the inline field's rejected state. An empty string clears
+// it.
 func (m *Menu) SetInputError(text string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -2372,9 +2375,6 @@ func (m *Menu) displayItemsLocked() []Item {
 		if items[i].Input {
 			items[i].InputValue = string(m.inputValue)
 			items[i].InputError = m.inputError
-			if items[i].InputSubmitID != "" {
-				items[i].InputSubmitReady = m.inputValid != nil && m.inputValid(items[i].InputValue)
-			}
 		}
 	}
 	return items
@@ -3782,12 +3782,12 @@ func (m *Menu) drawSegmentContent(canvas *render.Canvas, segment Segment, left, 
 	}
 }
 
-// drawSegments paints one framed horizontal control: a frosted bar inset,
-// equal-width cells, and one hairline between neighbours. Only the active cell
-// takes the solid neutral selection: MenuForeground fill with MenuBackground
-// text, clipped to the rounded end cells. Hover and press are foreground-only,
-// never fills. A Danger cell keeps the neutral background and only tints its
-// text.
+// drawSegments paints one framed horizontal control: a frosted bar inset like
+// the battery hero box, equal-width cells, one hairline between neighbours, and
+// a lifted active treatment: a translucent neutral wash, a crisp 2 px bottom
+// accent, and the brightest foreground so the selection reads over any blurred
+// wallpaper. Hover and press are foreground-only. A Danger cell keeps the
+// neutral background and only tints its text.
 func (m *Menu) drawSegments(canvas *render.Canvas, item Item, card rect, top, rowHeight, index, scale int32,
 	state *drawState, withContent func(color.RGBA) color.RGBA) {
 	count := len(item.Segments)
@@ -3838,9 +3838,11 @@ func (m *Menu) drawSegments(canvas *render.Canvas, item Item, card rect, top, ro
 		if segment.Primary {
 			colour = theme.MenuForeground
 		}
+		fill := color.RGBA{}
 		switch {
 		case segment.Active:
-			colour = theme.MenuBackground
+			fill = theme.MenuSegmentActiveFill
+			colour = theme.MenuHoverForeground
 		case i == pressIndex:
 			colour = theme.MenuPressForeground
 		case i == hoverIndex:
@@ -3849,7 +3851,7 @@ func (m *Menu) drawSegments(canvas *render.Canvas, item Item, card rect, top, ro
 		if segment.Danger && !segment.Active {
 			colour = theme.DangerForeground
 		}
-		if segment.Active {
+		if fill.A != 0 {
 			tl, tr, br, bl := int32(0), int32(0), int32(0), int32(0)
 			switch {
 			case count == 1:
@@ -3860,12 +3862,24 @@ func (m *Menu) drawSegments(canvas *render.Canvas, item Item, card rect, top, ro
 				tr, br = innerRadius, innerRadius
 			}
 			canvas.FillRoundRectSegment(innerX, innerY, innerW, innerH, tl, tr, br, bl,
-				left, innerY, cellWidth, innerH, withContent(theme.MenuForeground))
+				left, innerY, cellWidth, innerH, withContent(fill))
+			if segment.Active {
+				accentH := theme.MenuSegmentActiveAccentHeight * scale
+				if accentH > innerH {
+					accentH = innerH
+				}
+				if accentH > 0 {
+					canvas.FillRoundRectSegment(innerX, innerY, innerW, innerH, tl, tr, br, bl,
+						left, innerY+innerH-accentH, cellWidth, accentH,
+						withContent(theme.MenuSegmentActiveAccent))
+				}
+			}
 		}
 		m.drawSegmentContent(canvas, segment, left, right, top, rowHeight, scale, colour, withContent)
 	}
 	// Dividers paint after the fills so neighbouring cells always share one
-	// crisp hairline over the active cell's edge.
+	// crisp hairline; the active cell's accent is clipped to its own span and
+	// only loses the 1 px column the divider owns.
 	for i := 1; i < count; i++ {
 		x, _ := segmentCellSpan(innerX, innerW, i, count)
 		canvas.FillRect(x, innerY, border, innerH, withContent(theme.MenuDivider))
@@ -5079,23 +5093,10 @@ func (m *Menu) drawConfirm(canvas *render.Canvas, confirmation *confirmDraw, con
 		actionBaseline, cancel, withConfirm(theme.MenuSecondaryForeground))
 }
 
-// inputSubmitRect is the shared geometry of the field's embedded button. The
-// draw path passes physical pixels and scale; the hit path passes logical card
-// coordinates with scale 1, so both always agree at 1x and 2x.
-func inputSubmitRect(card rect, top, rowHeight, inset, border, scale int32) (x, y, width, height int32) {
-	margin := theme.MenuInputSubmitInset * scale
-	width = theme.MenuInputSubmitWidth * scale
-	height = rowHeight - 2*margin
-	x = card.x + card.w - inset - border - margin - width
-	y = top + margin
-	return x, y, width, height
-}
-
 // drawInput paints the inline text field: a frosted box with the shared
-// hairline, the placeholder in the dim tone, the typed value in the primary
-// tone and a quiet cursor bar. Without InputSubmitID a trailing return glyph
-// closes the field; with it a 56 px text button replaces that glyph and stays
-// muted until the validated value is ready.
+// hairline, the optional placeholder in the dim tone, the typed value in the
+// primary tone and a quiet non-blinking caret even while the field is empty.
+// There is no trailing glyph.
 func (m *Menu) drawInput(canvas *render.Canvas, item Item, card rect, top, rowHeight, scale int32, withContent func(color.RGBA) color.RGBA) {
 	inset := m.boxInsetValue() * scale
 	border := theme.MenuBorderWidth * scale
@@ -5121,85 +5122,27 @@ func (m *Menu) drawInput(canvas *render.Canvas, item Item, card rect, top, rowHe
 	ascent, descent, _ := m.faces.Metrics()
 	baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
 
-	small := m.cardFace(m.faces.Small)
-	smallAscent, smallDescent, _ := small.Metrics()
-	smallBaseline := top + (rowHeight+int32(smallAscent)-int32(smallDescent))/2
-
-	textRight := right
-	if item.InputSubmitID != "" {
-		buttonX, buttonY, buttonW, buttonH := inputSubmitRect(card, top, rowHeight, inset, border, scale)
-		label := "Start"
-		labelFace := m.cardFace(m.faces.Bold)
-		labelWidth := int32(labelFace.MeasureString(label))
-		labelAscent, labelDescent, _ := labelFace.Metrics()
-		labelX := buttonX + (buttonW-labelWidth)/2
-		labelBaseline := buttonY + (buttonH+int32(labelAscent)-int32(labelDescent))/2
-		if item.InputSubmitReady {
-			buttonRadius := theme.MenuPanelRadiusValue()*scale - border
-			if buttonRadius < 0 {
-				buttonRadius = 0
-			}
-			canvas.FillRoundRect(buttonX, buttonY, buttonW, buttonH, buttonRadius,
-				withContent(theme.MenuForeground))
-			canvas.DrawString(labelFace, labelX, labelBaseline, label,
-				withContent(theme.MenuBackground))
-		} else {
-			canvas.DrawString(labelFace, labelX, labelBaseline, label,
+	cursorX := textX
+	if item.InputValue == "" {
+		if item.InputPlaceholder != "" {
+			canvas.DrawString(m.faces, textX, baseline,
+				fitText(m.faces, item.InputPlaceholder, right-textX),
 				withContent(theme.MenuDimForeground))
 		}
-		textRight = buttonX - 8*scale
 	} else {
-		const returnGlyph = "\u21b5"
-		trailing := returnGlyph
-		trailingColor := theme.MenuDimForeground
-		if item.InputError != "" {
-			trailing = item.InputError
-			trailingColor = theme.WarningForeground
-		}
-		trailingWidth := int32(small.MeasureString(trailing))
-		maxTrailing := (right - textX) / 2
-		if item.InputValue == "" && item.InputError != "" {
-			maxTrailing = right - textX
-		}
-		if trailingWidth > maxTrailing && maxTrailing > 0 {
-			trailing = fitText(small, trailing, maxTrailing)
-			trailingWidth = int32(small.MeasureString(trailing))
-		}
-		trailingX := right - trailingWidth
-		if trailingX < textX {
-			trailingX = textX
-		}
-		textRight = trailingX - 8*scale
-		canvas.DrawString(small, trailingX, smallBaseline,
-			fitText(small, trailing, right-trailingX),
-			withContent(trailingColor))
+		fitted := fitText(m.faces, item.InputValue, right-textX)
+		canvas.DrawString(m.faces, textX, baseline,
+			fitted,
+			withContent(theme.MenuForeground))
+		cursorX = textX + int32(m.faces.MeasureString(fitted)) + 2*scale
 	}
-	if textRight < textX {
-		textRight = textX
-	}
-
-	if textRight > textX {
-		if item.InputValue == "" {
-			if item.InputPlaceholder != "" {
-				canvas.DrawString(m.faces, textX, baseline,
-					fitText(m.faces, item.InputPlaceholder, textRight-textX),
-					withContent(theme.MenuDimForeground))
-			}
-		} else {
-			fitted := fitText(m.faces, item.InputValue, textRight-textX)
-			canvas.DrawString(m.faces, textX, baseline,
-				fitted,
-				withContent(theme.MenuForeground))
-			cursorX := textX + int32(m.faces.MeasureString(fitted)) + 2*scale
-			if cursorX+scale <= textRight {
-				cursorHeight := rowHeight - 16*scale
-				if cursorHeight < 2*scale {
-					cursorHeight = 2 * scale
-				}
-				canvas.FillRect(cursorX, top+(rowHeight-cursorHeight)/2, scale, cursorHeight,
-					withContent(theme.MenuSecondaryForeground))
-			}
+	if cursorX+scale <= right {
+		cursorHeight := rowHeight - 16*scale
+		if cursorHeight < 2*scale {
+			cursorHeight = 2 * scale
 		}
+		canvas.FillRect(cursorX, top+(rowHeight-cursorHeight)/2, scale, cursorHeight,
+			withContent(theme.MenuSecondaryForeground))
 	}
 }
 
@@ -5702,13 +5645,6 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 			return m.actionRowHit(item, card, top, x, y)
 		}
 		if item.Input {
-			if item.InputSubmitID == "" || !item.InputSubmitReady {
-				return Item{}, false
-			}
-			buttonX, buttonY, buttonW, buttonH := inputSubmitRect(card, top, itemHeight(item), m.boxInsetValue(), theme.MenuBorderWidth, 1)
-			if x >= buttonX && x < buttonX+buttonW && y >= buttonY && y < buttonY+buttonH {
-				return Item{ID: item.InputSubmitID, KeepOpen: true}, true
-			}
 			return Item{}, false
 		}
 		if item.Section || item.Spacer || item.Separator || item.Split {

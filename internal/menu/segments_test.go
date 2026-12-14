@@ -1,6 +1,7 @@
 package menu
 
 import (
+	"image/color"
 	"testing"
 
 	"github.com/vyrx-dev/obar/internal/render"
@@ -50,6 +51,15 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 	theme.SetBorderRadius(-1)
 	t.Cleanup(func() { theme.SetBorderRadius(-1) })
 
+	// The active and hover lifts are neutral frosted white, matching the
+	// frosted-glass cards, never a green wash.
+	if got, want := theme.MenuSegmentActiveFill, (color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x16}); got != want {
+		t.Fatalf("MenuSegmentActiveFill = %v, want %v", got, want)
+	}
+	if theme.MenuSegmentActiveAccent != theme.MenuForeground {
+		t.Fatalf("MenuSegmentActiveAccent = %v, want the neutral MenuForeground", theme.MenuSegmentActiveAccent)
+	}
+
 	segments := []Segment{
 		{ID: "active", Label: "active", Active: true},
 		{ID: "idle", Label: "idle"},
@@ -58,12 +68,21 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 	geometry := segmentTestGeometry(m, len(segments), 36)
 	canvas := drawSlideTest(m, 260, 200)
 
+	// Every cell starts as the frosted container wash over the card surface.
 	idle := glassOver(theme.MenuBoxFill, theme.MenuBackground)
+	active := glassOver(theme.MenuSegmentActiveFill, idle)
+
 	pixelY := geometry.innerY + 3
 	activeX := (geometry.lefts[0] + geometry.rights[0]) / 2
 	idleX := (geometry.lefts[1] + geometry.rights[1]) / 2
-	if got := canvasPixel(canvas, activeX, pixelY); got != theme.MenuForeground {
-		t.Fatalf("active segment pixel = %v, want solid MenuForeground %v", got, theme.MenuForeground)
+	if got := canvasPixel(canvas, activeX, pixelY); got != active {
+		t.Fatalf("active segment pixel = %v, want the neutral frosted lift %v", got, active)
+	}
+	if active.R != active.G || active.G != active.B {
+		t.Fatalf("active segment fill %v carries a colour wash", active)
+	}
+	if active == (color.RGBA{R: theme.MenuSelectedBackground.R, G: theme.MenuSelectedBackground.G, B: theme.MenuSelectedBackground.B, A: 0xff}) {
+		t.Fatal("active segment must not reuse the opaque dark selection fill")
 	}
 	if got := redAt(canvas, idleX, pixelY); got != idle.R {
 		t.Fatalf("idle segment red = %#x, want the frosted box fill %#x", got, idle.R)
@@ -72,25 +91,17 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 		t.Fatalf("segment divider red = %#x, want the 1 px divider", got)
 	}
 
-	// The active cell is solid edge to edge (no bottom accent rail) with the
-	// dark card background as its text tone.
-	bottom := geometry.innerY + geometry.innerH - 1
-	if got := canvasPixel(canvas, activeX, bottom); got != theme.MenuForeground {
-		t.Fatalf("active segment bottom = %v, want solid fill", got)
+	// The active cell carries a crisp 2 px neutral accent along its bottom
+	// edge, and the inactive cell stays free of it.
+	accentY := geometry.innerY + geometry.innerH - 1
+	if got := canvasPixel(canvas, activeX, accentY); got != theme.MenuSegmentActiveAccent {
+		t.Fatalf("active accent pixel = %v, want %v", got, theme.MenuSegmentActiveAccent)
 	}
-	if got := canvasPixel(canvas, idleX, bottom); got != idle {
-		t.Fatalf("inactive segment bottom = %v, want no fill", got)
+	if got := redAt(canvas, activeX, accentY-theme.MenuSegmentActiveAccentHeight); got == theme.MenuSegmentActiveAccent.R {
+		t.Fatal("the active accent bar is taller than 2 px")
 	}
-	activeLabel := false
-	for y := geometry.innerY; y <= bottom; y++ {
-		for x := geometry.lefts[0]; x < geometry.rights[0]; x++ {
-			if canvasPixel(canvas, x, y) == theme.MenuBackground {
-				activeLabel = true
-			}
-		}
-	}
-	if !activeLabel {
-		t.Fatal("the active segment did not draw MenuBackground text")
+	if got := canvasPixel(canvas, idleX, accentY); got != idle {
+		t.Fatalf("inactive segment bottom = %v, want no accent bar", got)
 	}
 
 	// The row is not a normal hover/selection row; only the segment cell reacts.
@@ -128,12 +139,15 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 	}
 }
 
-// TestSegmentsActiveCellSolidAndPreservesDividerAt1xAnd2x checks the selected
-// cell is solid MenuForeground with MenuBackground text at both scales, keeps
-// the 1 px divider column, and has no hover fill.
-func TestSegmentsActiveCellSolidAndPreservesDividerAt1xAnd2x(t *testing.T) {
+// TestSegmentsAccentCoversTwoRowsAndPreservesDivider checks the neutral accent
+// is exactly 2*scale rows tall at both scales and never paints over the 1 px
+// divider column between cells.
+func TestSegmentsAccentCoversTwoRowsAndPreservesDivider(t *testing.T) {
 	theme.SetBorderRadius(-1)
 	t.Cleanup(func() { theme.SetBorderRadius(-1) })
+	if theme.MenuSegmentActiveAccentHeight != 2 {
+		t.Fatalf("accent height = %d, want 2 logical px", theme.MenuSegmentActiveAccentHeight)
+	}
 	for _, test := range []struct {
 		name  string
 		scale int32
@@ -166,93 +180,43 @@ func TestSegmentsActiveCellSolidAndPreservesDividerAt1xAnd2x(t *testing.T) {
 				m.boxInsetValue()*test.scale, theme.MenuBorderWidth*test.scale, 2)
 			left, right := segmentCellSpan(innerX, innerW, 0, 2)
 			midX := (left + right) / 2
+			accentH := theme.MenuSegmentActiveAccentHeight * test.scale
 			lastY := innerY + innerH - 1
-			for _, y := range []int32{innerY + test.scale, innerY + innerH/2, lastY} {
-				if got := canvasPixel(canvas, midX, y); got != theme.MenuForeground {
-					t.Fatalf("active fill (%d,%d) = %v, want MenuForeground", midX, y, got)
+
+			for row := int32(0); row < accentH; row++ {
+				if got := redAt(canvas, midX, lastY-row); got != theme.MenuSegmentActiveAccent.R {
+					t.Fatalf("accent row %d red = %#x, want %#x", row, got, theme.MenuSegmentActiveAccent.R)
 				}
 				for column := int32(0); column < theme.MenuBorderWidth*test.scale; column++ {
-					if got := canvasPixel(canvas, right+column, y); got != theme.MenuDivider {
-						t.Fatalf("divider column %d at y=%d = %v, want MenuDivider", column, y, got)
+					if got := redAt(canvas, right+column, lastY-row); got != theme.MenuDivider.R {
+						t.Fatalf("divider column %d red at accent row %d = %#x, want %#x", column, row, got, theme.MenuDivider.R)
 					}
 				}
 			}
-			labelInk := false
-			for y := innerY; y <= lastY; y++ {
-				for x := left; x < right; x++ {
-					if canvasPixel(canvas, x, y) == theme.MenuBackground {
-						labelInk = true
-					}
-				}
-			}
-			if !labelInk {
-				t.Fatal("active segment did not draw MenuBackground text")
-			}
-
-			// Hovering the active cell never changes its solid fill.
-			m.handleHover(midX, innerY+innerH/2, true)
-			m.publishDrawStateLocked()
-			hoverCanvas := &render.Canvas{Pix: make([]byte, width*height*4), W: width, H: height, Stride: width * 4}
-			m.draw(hoverCanvas.Pix, width, height, hoverCanvas.Stride, test.scale)
-			if got := canvasPixel(hoverCanvas, midX, innerY+test.scale); got != theme.MenuForeground {
-				t.Fatalf("hovered active fill = %v, want unchanged MenuForeground", got)
+			if got := redAt(canvas, midX, lastY-accentH); got == theme.MenuSegmentActiveAccent.R {
+				t.Fatalf("accent is taller than %d px", accentH)
 			}
 		})
 	}
 }
 
-// TestSegmentsActiveCellClipsRoundedEndCorners: the solid selection follows the
-// cell's rounded end shape at 1x and 2x, so it never fills a clipped corner.
-func TestSegmentsActiveCellClipsRoundedEndCorners(t *testing.T) {
+// TestSegmentsAccentClipsRoundedBottomCorners: the active accent follows the
+// cell's rounded shape, so it never fills a clipped corner.
+func TestSegmentsAccentClipsRoundedBottomCorners(t *testing.T) {
 	theme.SetBorderRadius(8)
 	t.Cleanup(func() { theme.SetBorderRadius(-1) })
-	for _, scale := range []int32{1, 2} {
-		for _, activeIndex := range []int{0, 1} {
-			m := slideTestMenu(t, theme.BarBottom, 260, 200)
-			m.scale = scale
-			m.items = []Item{{
-				Segments: []Segment{
-					{ID: "first", Label: "first", Active: activeIndex == 0},
-					{ID: "last", Label: "last", Active: activeIndex == 1},
-				},
-				Height: 36,
-			}}
-			m.hover = -1
-			m.height = 200
-			m.surfaceH = 200
-			m.publishDrawStateLocked()
-			width, height := int32(260)*scale, int32(200)*scale
-			canvas := &render.Canvas{Pix: make([]byte, width*height*4), W: width, H: height, Stride: width * 4}
-			m.draw(canvas.Pix, width, height, canvas.Stride, scale)
+	m := segmentTestMenu(t, []Segment{{ID: "only", Label: "only", Active: true}}, 36)
+	geometry := segmentTestGeometry(m, 1, 36)
+	canvas := drawSlideTest(m, 260, 200)
 
-			card := m.cardRectLocked()
-			top := card.y + m.contentTopLocked()
-			physical := rect{x: card.x * scale, y: card.y * scale, w: card.w * scale, h: card.h * scale}
-			innerX, innerY, innerW, innerH := segmentInnerRect(physical, top*scale, 36*scale,
-				m.boxInsetValue()*scale, theme.MenuBorderWidth*scale, 2)
-			left, right := segmentCellSpan(innerX, innerW, activeIndex, 2)
-			sampleX := left + (right-left)/4
-			bottom := innerY + innerH - 1
-			if got := canvasPixel(canvas, sampleX, innerY+innerH/2); got != theme.MenuForeground {
-				t.Fatalf("scale %d active %d fill = %v, want MenuForeground", scale, activeIndex, got)
-			}
-			cornerX := left
-			innerXOfCell := right - 1
-			if activeIndex == 1 {
-				cornerX = right - 1
-				innerXOfCell = left + theme.MenuBorderWidth*scale
-			}
-			for _, corner := range [][2]int32{
-				{cornerX, innerY}, {cornerX, bottom},
-			} {
-				if got := canvasPixel(canvas, corner[0], corner[1]); got == theme.MenuForeground {
-					t.Fatalf("scale %d active %d bled into outer corner (%d,%d)", scale, activeIndex, corner[0], corner[1])
-				}
-			}
-			// The cell boundary between neighbours stays square and filled.
-			if got := canvasPixel(canvas, innerXOfCell, innerY); got != theme.MenuForeground {
-				t.Fatalf("scale %d active %d inner boundary = %v, want MenuForeground", scale, activeIndex, got)
-			}
+	bottom := geometry.innerY + geometry.innerH - 1
+	midX := (geometry.lefts[0] + geometry.rights[0]) / 2
+	if got := redAt(canvas, midX, bottom); got != theme.MenuSegmentActiveAccent.R {
+		t.Fatalf("centre accent red = %#x, want %#x", got, theme.MenuSegmentActiveAccent.R)
+	}
+	for _, x := range []int32{geometry.innerX, geometry.innerX + geometry.innerW - 1} {
+		if got := redAt(canvas, x, bottom); got == theme.MenuSegmentActiveAccent.R {
+			t.Fatalf("accent bled into the rounded bottom corner at x=%d", x)
 		}
 	}
 }
@@ -298,7 +262,7 @@ func TestSegmentsCentersIconInk(t *testing.T) {
 			for x := geometry.lefts[0] + borderGuard; x < geometry.rights[0]-borderGuard; x++ {
 				offset := y*canvas.Stride + x*4
 				r, g, b := canvas.Pix[offset+2], canvas.Pix[offset+1], canvas.Pix[offset]
-				if r != theme.MenuBackground.R || g != theme.MenuBackground.G || b != theme.MenuBackground.B {
+				if r != theme.MenuHoverForeground.R || g != theme.MenuHoverForeground.G || b != theme.MenuHoverForeground.B {
 					continue
 				}
 				if minX == -1 || x < minX {
@@ -434,15 +398,14 @@ func TestSegmentsIconLabelCluster(t *testing.T) {
 	geometry := segmentTestGeometry(m, 1, 34)
 	canvas := drawSlideTest(m, 260, 200)
 
-	// The icon and label both paint in the dark card tone over the solid fill,
-	// with the icon left of the label.
+	// The icon and label both paint, with the icon left of the label.
 	foundIcon, foundLabel := false, false
 	for y := geometry.innerY; y < geometry.innerY+geometry.innerH; y++ {
 		for x := geometry.lefts[0]; x < geometry.rights[0]; x++ {
 			offset := y*canvas.Stride + x*4
-			if canvas.Pix[offset+2] == theme.MenuBackground.R &&
-				canvas.Pix[offset+1] == theme.MenuBackground.G &&
-				canvas.Pix[offset] == theme.MenuBackground.B {
+			if canvas.Pix[offset+2] == theme.MenuHoverForeground.R &&
+				canvas.Pix[offset+1] == theme.MenuHoverForeground.G &&
+				canvas.Pix[offset] == theme.MenuHoverForeground.B {
 				if x < (geometry.lefts[0]+geometry.rights[0])/2 {
 					foundIcon = true
 				} else {

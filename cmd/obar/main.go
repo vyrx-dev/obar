@@ -4597,8 +4597,13 @@ func main() {
 		if m == nil {
 			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
 				func(item menu.Item) {
-					// Start submits the typed field exactly as Enter would, so
-					// the button and the keyboard can never disagree.
+					// Reset clears the field and any stale hint without closing
+					// the card or touching a running timer. Start submits the
+					// typed field exactly as Enter would.
+					if item.ID == timerResetID {
+						m.ClearInput()
+						return
+					}
 					if item.ID == timerStartID {
 						enqueueTimerAction(timerActionEvent{input: m.InputValue(), isInput: true})
 						return
@@ -4614,7 +4619,6 @@ func main() {
 			m.SetWidth(theme.TimerMenuWidth)
 			m.SetMaxHeight(theme.TimerMenuMaxHeight)
 			m.SetBarInset(theme.MenuBarSideInset)
-			m.SetInputSubmitValidator(timerInputValid)
 			m.SetTextInput(func(value string) {
 				enqueueTimerAction(timerActionEvent{input: value, isInput: true})
 			}, func(string) {
