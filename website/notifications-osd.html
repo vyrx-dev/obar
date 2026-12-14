@@ -98,7 +98,7 @@
 
     <ul>
       <li><strong>Newest first.</strong> Every active toast and retained history entry is listed with no truncation. Up to thirty entries are retained; five rows are visible at once, and the rest scroll smoothly.</li>
-      <li><strong>Do Not Disturb.</strong> The right-side bell toggles DND. While DND is on the bell becomes a slash and takes the warm amber tone; new toasts are suppressed but still recorded.</li>
+      <li><strong>Do Not Disturb.</strong> The right-side bell toggles DND. While DND is on the bell becomes a slash and takes the warm amber tone; new toasts are suppressed but still recorded. A finished timer alarm still surfaces.</li>
       <li><strong>Clear all.</strong> The header checkmark dismisses every entry. It is disabled when the inbox is empty.</li>
       <li><strong>Dismiss one.</strong> Each row has its own quiet <code>×</code> control; clicking the row itself leaves it in place.</li>
       <li><strong>Critical rows.</strong> A critical entry keeps its red accent inside the center so urgency is not lost when the toast is gone.</li>
@@ -112,6 +112,7 @@
       <li><strong>Audio output and input.</strong> When the default sink or source switches, the bar posts a 3-second <code>Audio output</code> or <code>Audio input</code> toast naming the new device. It is event-driven, so external <code>wpctl</code>, <code>pactl</code> and Bluetooth switches appear too.</li>
       <li><strong>Power profile.</strong> A successful switch between <code>power-saver</code>, <code>balanced</code> and <code>performance</code> posts a 3-second toast naming the new profile. Failures and no-op clicks post nothing.</li>
       <li><strong>Wallpaper.</strong> A successful apply from the picker or from <code>obar --wall</code> posts a 3-second toast with the selected file.</li>
+      <li><strong>Timer.</strong> A finished countdown or Pomodoro half posts a persistent critical toast naming the timer or phase. It bypasses DND, never auto-expires, and stays until dismissed.</li>
     </ul>
     <p>These use replace-in-place deduplication: a subsequent device switch, profile switch or wallpaper change replaces the matching active toast while it is still visible rather than adding another card to the stack. Output and input toasts replace independently. The toast still follows the DND and placement rules above, and it appears in the Notification Center like any other notification.</p>
 
@@ -203,7 +204,7 @@ obar --notify dnd off</code></pre>
 
     <div class="note">
       <span class="note-label">Binding it</span>
-      <p><code>obar --menu notifications</code> and <code>obar --notify history</code> open the same center. Middle-clicking the clock is the pointer shortcut for DND; right-click is the center. Both are safe to bind in your compositor.</p>
+      <p><code>obar --menu notifications</code> and <code>obar --notify history</code> open the same center. Right-clicking the clock is the pointer shortcut for the center; DND lives in its bell and in <code>obar --notify dnd</code>. Middle-clicking the clock opens the timer card. All are safe to bind in your compositor.</p>
     </div>
 
     <nav class="pager" aria-label="Previous and next">

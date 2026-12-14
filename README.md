@@ -22,8 +22,9 @@ Full guides and references are published at [vyrx-dev.github.io/obar](https://vy
 ## Highlights
 
 - **15 built-in modules**: `workspaces` (Niri IPC + scroll-step), `media` (MPRIS), `recording`, `tray` (StatusNotifierItem + dbusmenu), `updates` (universal **last update** across NixOS, Arch/CachyOS/EndeavourOS/Manjaro/Garuda/Artix/Archcraft, Ubuntu/Debian/Pop!_OS/Mint/Kali/Zorin/elementary, Fedora/Nobara/AlmaLinux/Rocky, Void, and openSUSE with native Nerd Font distro logos), `cpu`, `memory`, `disk`, `ai`, `github`, `bluetooth`, `wifi`, `volume` (PipeWire/WirePlumber), `battery`, and `clock`.
-- **Interactive cards**: Frosted-glass obsidian surfaces with sharp `0 px` corners by default (configurable via `settings.borderRadius`), including Wi-Fi and Bluetooth cards with left-rail active accents, a GitHub card with grouped PR/issue and star/follower Activity plus one-click clear, and a compact Battery card with power-profile icons and native UPower/sysfs `60% | 80% | 100%` charge-limit controls.
-- **Detailed system cards**: CPU (per-core vertical bar strip, load, temperature, top 5 processes), Memory (RAM and swap progress bars, top 5 processes), Disk (segmented `/` storage bar, `~/Games` plus custom `settings.diskPaths` directories and mounts), and Last Update (detailed NixOS card or compact non-NixOS card).
+- **Interactive cards**: Frosted-glass obsidian surfaces with sharp `0 px` corners by default (configurable via `settings.borderRadius`), including Wi-Fi and Bluetooth cards, a three-tab GitHub card (`Notifications`, `PRs & Issues`, `Social`) with per-tab clear, and a compact `216 px` Battery card with power-profile icons, the active profile name, and native UPower/sysfs `60% | 80% | 100%` charge-limit controls.
+- **Timer card**: Middle-click the clock (or run `obar --menu timer`) for a countdown with a typed duration (`15m`, `1h30m`, `05:00`, or bare minutes up to 24 h), `Start`, and a `Pomodoro · 25/5` cycle with an automatic break and a manual next focus. `Pause`, `Resume` and `Cancel` stay on the card; the clock draws a fixed-width readout from `CLOCK_BOOTTIME`, so suspend time counts and a late wake cannot drift. Completion posts a persistent critical toast that bypasses DND.
+- **Detailed system cards**: CPU (per-core vertical bar strip, clean load averages, temperature, top 5 processes), Memory (RAM and swap progress bars, top 5 processes), Disk (segmented `/` storage bar over up to six `settings.diskPaths` folders sorted by size, plus mount meters and a one-line `used / total` header), and Last Update (detailed NixOS card or compact non-NixOS card).
 - **Notifications & OSD**: Native `org.freedesktop.Notifications` daemon (up to 4 simultaneous sharp toasts + `+N more` overflow pill, plus event-driven native replacement toasts on audio output/input switches, power-profile changes, and wallpaper changes), Notification Center with amber-only DND toggle, and a `240×54` transient brightness/volume OSD with a percentage readout and a warm amber amplification tone above `100%` when unmuted. Independent `notifyPosition` and `osdPosition` settings (`auto`, `top`, `bottom`).
 - **Wallpaper picker & layout editor**: Built-in 5-preview `swaybg` wallpaper carousel with filename search, plus a 3-lane drag-and-drop module editor.
 - **Compositor-agnostic blur**: Double-click empty bar space to toggle `1.0` opaque ↔ `0.85` translucent mode with `ext_background_effect_v1` blur regions.
@@ -60,7 +61,7 @@ See [`DEPENDENCIES.md`](DEPENDENCIES.md) and [Installation](website/installation
 obar [-position bottom|top] [-margin N] [-github=false] [-tray-show-passive] [-wallpaper-dir DIR]
 
 # Control a running instance over $XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock
-obar --menu <ai|battery|bluetooth|calendar|cpu|disk|github|layout|media|memory|notifications|updates|volume|wallpaper|wifi>
+obar --menu <ai|battery|bluetooth|calendar|cpu|disk|github|layout|media|memory|notifications|timer|updates|volume|wallpaper|wifi>
 obar --bar [toggle|show|hide]
 obar --notify <dismiss-all|restore|history|dnd [toggle|on|off]>
 obar --wall [open|next|prev|random|set <index>]
@@ -68,7 +69,7 @@ obar --wall [open|next|prev|random|set <index>]
 
 `updates` also answers to `last-update` and `nix`; `memory` also answers to `ram`.
 
-Key bar gestures: right-click empty bar for the layout editor, middle-click empty bar for wallpapers, hold-drag empty bar to move between top/bottom edges, double-click empty bar to toggle translucency, scroll over workspaces to step, middle-click workspaces to switch between the numbered and pill styles, right-click clock for Notification Center, and middle-click clock for Do Not Disturb.
+Key bar gestures: right-click empty bar for the layout editor, middle-click empty bar for wallpapers, hold-drag empty bar to move between top/bottom edges, double-click empty bar to toggle translucency, scroll over workspaces to step, middle-click workspaces to switch between the numbered and pill styles, right-click clock for Notification Center, and middle-click clock for the timer card. Do Not Disturb lives in the Notification Center and `obar --notify dnd`.
 
 ## Configuration
 

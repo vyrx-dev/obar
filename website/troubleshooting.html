@@ -118,7 +118,7 @@ systemctl --user status mako.service 2>/dev/null</code></pre>
 obar --notify history</code></pre>
     </div>
 
-    <p>If notifications arrive but are silent or suppressed, check Do Not Disturb: middle-click the clock, or run <code>obar --notify dnd</code>. See <a href="notifications-osd.html#daemon">Notifications &amp; OSD</a>.</p>
+    <p>If notifications arrive but are silent or suppressed, check Do Not Disturb in the Notification Center's bell, or run <code>obar --notify dnd</code>. See <a href="notifications-osd.html#daemon">Notifications &amp; OSD</a>.</p>
 
     <h2 id="blur-halo">Blur halo, blurry menus, or a frosted full screen</h2>
     <p>Almost always a layer rule that is too broad, or compositor-level opacity. Blur only <code>obar</code>, <code>obar-menu</code>, <code>obar-osd</code> and <code>obar-notify</code>. A rule such as <code>^obar</code> also matches <code>obar-menu-catcher</code>, the invisible full-screen click catcher, and <code>obar-drag-preview</code>, the drag ghost.</p>

@@ -88,12 +88,12 @@
           <span class="mid"><strong>volume</strong><span>PipeWire level</span></span>
           <span class="tag">right</span>
         </a>
-        <a class="module-row" href="#module-battery" data-preview="battery" data-title="Battery" data-note="A 260 px card: live charge meter, profile strip, and 60/80/100 charge-limit segments.">
+        <a class="module-row" href="#module-battery" data-preview="battery" data-title="Battery" data-note="A 216 px card: live charge meter, profile strip with the active name, and 60/80/100 charge-limit segments.">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#battery"/></svg>
           <span class="mid"><strong>battery</strong><span>UPower &amp; power profiles</span></span>
           <span class="tag">right</span>
         </a>
-        <a class="module-row" href="#module-github" data-preview="github" data-title="GitHub" data-note="Unread notifications plus a chronological activity feed of PRs, issues, stars and followers.">
+        <a class="module-row" href="#module-github" data-preview="github" data-title="GitHub" data-note="Three tabs: unread notifications, PRs and issues, and social activity.">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#github"/></svg>
           <span class="mid"><strong>github</strong><span>gh notifications</span></span>
           <span class="tag">right</span>
@@ -108,9 +108,9 @@
           <span class="mid"><strong>ai</strong><span>ai-usagebar meters</span></span>
           <span class="tag">right</span>
         </a>
-        <a class="module-row" href="#module-clock" data-preview="calendar" data-title="Clock" data-note="Minute-boundary HH:MM. Left-click opens the Monday-first calendar; right-click opens notifications.">
+        <a class="module-row" href="#module-clock" data-preview="calendar" data-title="Clock" data-note="Minute-boundary HH:MM. Left-click opens the calendar, right-click notifications, middle-click the timer.">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#clock"/></svg>
-          <span class="mid"><strong>clock</strong><span>time &amp; calendar</span></span>
+          <span class="mid"><strong>clock</strong><span>time, calendar &amp; timer</span></span>
           <span class="tag">right</span>
         </a>
         <a class="module-row" href="notifications-osd.html#center" data-preview="notifications" data-title="Notification Center" data-note="Newest-first cards, five visible, with DND, clear-all, and individual dismiss. Also on right-click clock.">
@@ -236,7 +236,8 @@
               <div data-tabs>
                 <div class="mc-tabs" role="tablist" aria-label="GitHub card pages">
                   <button type="button" role="tab" id="gh-tab-notifications" aria-controls="gh-notifications" aria-selected="true">Notifications 2</button>
-                  <button type="button" role="tab" id="gh-tab-activity" aria-controls="gh-activity" aria-selected="false">Activity</button>
+                  <button type="button" role="tab" id="gh-tab-work" aria-controls="gh-work" aria-selected="false">PRs &amp; Issues</button>
+                  <button type="button" role="tab" id="gh-tab-social" aria-controls="gh-social" aria-selected="false">Social</button>
                 </div>
                 <div id="gh-notifications" role="tabpanel" aria-labelledby="gh-tab-notifications">
                   <div class="mc-body" style="padding-top:6px">
@@ -250,16 +251,18 @@
                     </div>
                   </div>
                 </div>
-                <div id="gh-activity" role="tabpanel" aria-labelledby="gh-tab-activity" hidden>
+                <div id="gh-work" role="tabpanel" aria-labelledby="gh-tab-work" hidden>
                   <div class="mc-body" style="padding-top:6px">
-                    <p class="mc-heading">pull requests &amp; issues</p>
                     <div class="mc-row"><span class="left"><span class="mc-pill">pr</span><strong>vyrx-dev/obar</strong></span><span class="right">2m</span></div>
                     <div class="mc-row" style="border-bottom:0;padding-top:0"><span style="color:#e4e4e4">settings: keep disabled rows in place</span></div>
                     <div class="mc-row"><span class="left"><span class="mc-pill">issue</span><strong>vyrx-dev/obar</strong></span><span class="right">18m</span></div>
                     <div class="mc-row" style="border-bottom:0;padding-top:0"><span style="color:#e4e4e4">notify: replace power and wallpaper toasts</span></div>
-                    <p class="mc-heading">stars &amp; followers</p>
+                  </div>
+                </div>
+                <div id="gh-social" role="tabpanel" aria-labelledby="gh-tab-social" hidden>
+                  <div class="mc-body" style="padding-top:6px">
                     <div class="mc-row"><span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#spark"/></svg>starred obar</span><span class="right">1h</span></div>
-                    <div class="mc-row"><span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#github"/></svg>new follower</span></div>
+                    <div class="mc-row"><span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#github"/></svg>new follower</span><span class="right">3h</span></div>
                   </div>
                 </div>
               </div>
@@ -400,8 +403,8 @@
           <div><b>states</b><span>focused · active elsewhere · urgent · inactive</span></div>
           <div><b>actions</b><span>left-click focus · scroll to step · middle-click style</span></div>
         </div>
-        <p>Full-height sixteen-pixel cells sit flush against the left edge with no animation: the compositor changes focus, and the bar snaps to match. The focused workspace is a cool-tinted block with a semibold numeral; an active workspace on an unfocused monitor is a quieter recessed block; an urgent workspace gets a two-pixel danger bar at the bottom; inactive numerals stay dim.</p>
-        <p>Middle-click switches to the pill form without changing the row's width: a bright capsule marks the focused workspace, an outlined capsule marks an active workspace on an unfocused monitor, a danger dot marks urgent, and muted dots mark the rest. Focus moves morph the two affected cells over 140 ms on compositor frame callbacks, so a resting bar still holds no timer. The choice persists as <code>settings.workspaceStyle</code>.</p>
+        <p>Full-height sixteen-pixel cells sit flush against the left edge. The focused workspace is a raised neutral block with a semibold numeral; an active workspace on an unfocused monitor is a quieter recessed block; an urgent workspace gets a two-pixel danger bar at the bottom; inactive numerals stay dim.</p>
+        <p>Middle-click switches to the pill form without changing the row's width: a bright capsule marks the focused workspace, an outlined capsule marks an active workspace on an unfocused monitor, a danger dot marks urgent, and muted dots mark the rest. Focus moves morph the two affected cells over <code>140 ms</code> on compositor frame callbacks, so a resting bar still holds no timer and an idle loop holds no callback. The choice persists as <code>settings.workspaceStyle</code>.</p>
         <p>Left-click switches to a cell. Scrolling over the row steps to the previous or next workspace on that output. If <code>$NIRI_SOCKET</code> is unset, the row is absent and the rest of the bar is unchanged. Other compositor backends are not implemented yet.</p>
       </article>
 
@@ -444,7 +447,7 @@
           <div><b>thresholds</b><span>ok &lt;7d · warning 7–13d · critical ≥14d</span></div>
           <div><b>text mode</b><span>yes · <code>update 8d</code></span></div>
         </div>
-        <p>The universal last-update module shows how many whole days have passed since the host's last package upgrade (or, on NixOS, the age of the running <code>nixpkgs</code> revision with <code>flake.lock</code> fallback). It appears as <code>updates</code>, is labelled <code>last update</code> in the layout editor, and migrates a legacy <code>nix</code> ID automatically. NixOS keeps its detailed card: the release, the current generation number, the running <code>nixpkgs</code> revision and its age, a <code>rebuild pending</code> row when the lock is ahead of the running system, and the kept system generations. Every other distribution gets a compact card with its distro logo, name, day age and last-updated date.</p>
+        <p>The universal last-update module shows how many whole days have passed since the host's last package upgrade (or, on NixOS, the age of the running <code>nixpkgs</code> revision with <code>flake.lock</code> fallback). It appears as <code>updates</code>, is labelled <code>last update</code> in the layout editor, and migrates a legacy <code>nix</code> ID automatically.</p>
         <p>Each family reads the log that records real upgrades, not repository synchronisation:</p>
         <ul>
           <li><strong>NixOS</strong>: <code>/etc/nixos/flake.lock</code> plus the running system revision and <code>/nix/var/nix/profiles</code> generations.</li>
@@ -455,6 +458,7 @@
           <li><strong>openSUSE</strong>: Tumbleweed and Leap through upgrade transactions in <code>zypp/history</code>.</li>
         </ul>
         <p>The bar draws a native Nerd Font distro logo with a fallback chain, then the day count. An unknown or unreadable source shows <code>--</code> rather than a misleading zero. One inotify descriptor covers the family's log location, and there is no idle disk polling.</p>
+        <p>The cards show exact dates and never repeat the bar's relative day age. NixOS keeps its detailed card: a pinned release identity, the exact <code>nixpkgs</code> date, a <code>rebuild pending</code> row only when the lock is ahead of the running system, and a generation history that scrolls inside a dynamic height capped at <code>280 px</code> with the header pinned. Every other distribution gets a compact card with its distro logo, name and last-updated date.</p>
       </article>
 
       <article class="module-doc" id="module-cpu">
@@ -465,7 +469,7 @@
           <div><b>actions</b><span>left card · middle text mode</span></div>
         </div>
         <p>The percentage is sampled on the same two-second tick the memory and disk modules ride; there is no per-module polling loop. At 92% or above the value takes the shared danger red. Middle-click switches between the CPU glyph with its percentage and the text label, and the bar repaints only when the displayed state changes.</p>
-        <p>Left-click opens the read-only CPU card (<code>obar --menu cpu</code>): a total usage meter, a compact btop-style per-core vertical bar strip (up to 32 columns with max-bucketing when there are more cores), the load average, the sysfs hwmon package temperature with warning and critical tones, and the top five CPU processes.</p>
+        <p>Left-click opens the read-only CPU card (<code>obar --menu cpu</code>): a total usage meter, a compact btop-style per-core vertical bar strip (up to 32 columns with max-bucketing when there are more cores), the 1/5/15-minute load averages as one clean run of values (for example <code>0.47  0.56  0.55</code>), the sysfs hwmon package temperature with warning and critical tones, and the top five CPU processes.</p>
       </article>
 
       <article class="module-doc" id="module-memory">
@@ -487,7 +491,7 @@
           <div><b>actions</b><span>left card · middle text mode</span></div>
         </div>
         <p>The root filesystem percentage is refreshed every thirty seconds, not every two. Like memory, it has no automatic danger color; a full disk is visible because the number moves, not because the bar starts shouting.</p>
-        <p>Left-click opens the read-only Disk card (<code>obar --menu disk</code>): a segmented <code>/</code> storage meter built from the cached folder scan (four muted folder tones, a neutral other-used segment and a free track, with a solid amber or red override when space runs low), a <code>/boot low</code> alert only when it matters, and the home folders including <code>~/Games</code> (up to six by default). <code>settings.diskPaths</code> adds arbitrary custom directories and renders mount points as separate meters.</p>
+        <p>Left-click opens the read-only Disk card (<code>obar --menu disk</code>). A one-line header reads <code>used / total</code> with <code>&lt;avail&gt; free</code> on the right, above a segmented <code>/</code> meter: one calm tone per root-pool folder, a neutral other-used slice and a dark free track, with a solid amber or red override when space runs low. <code>settings.diskPaths</code> is the single folder list. It is seeded with <code>~/Downloads</code>, <code>~/Desktop</code>, <code>~/Music</code>, <code>~/Pictures</code> and <code>~/Videos</code>; up to six entries are scanned, sorted largest first, and a folder on another filesystem still gets a row without joining the root pool. Btrfs subvolumes of one pool are grouped by backing device, and nested paths are counted once. An explicit <code>[]</code> hides the folders section and skips the scan. A configured mount point gets its own meter below the root, and <code>/boot low</code> appears only when it matters.</p>
       </article>
 
       <article class="module-doc" id="module-ai">
@@ -498,18 +502,18 @@
           <div><b>actions</b><span>left card · middle text mode</span></div>
         </div>
         <p>The bar shows the automatic account's shortest positive window as a percentage. The glyph, not the number, is tinted by the account's long-horizon metric, so a monthly limit at 92% reads as critical even when the five-hour window is low. Text mode draws the label without the glyph.</p>
-        <p>Left-click opens the multi-account card: one frosted box per account, model-pool headings, meters with reset lines, and a footer refresh. OBAR only runs the CLI; it does not read provider credentials, call OAuth, or make HTTP requests. One read is in flight at a time. Refresh happens at startup, when the card has been open past sixty seconds, on the shared five-minute tick, after logind resume, and from the footer button. Without the CLI the bar shows <code>ai --</code>.</p>
+        <p>Left-click opens the multi-account card: one frosted box per account, model-pool headings, meters with reset lines, and a footer refresh. Three providers fit inside the <code>640 px</code> cap without scrolling. OBAR only runs the CLI; it does not read provider credentials, call OAuth, or make HTTP requests. One read is in flight at a time. Refresh happens at startup, when the card has been open past sixty seconds, on the shared five-minute tick, after logind resume, and from the footer button. Without the CLI the bar shows <code>ai --</code>.</p>
       </article>
 
       <article class="module-doc" id="module-github">
         <h3><code>github</code> <span class="slot">right · default</span></h3>
         <div class="facts">
           <div><b>source</b><span>authenticated <code>gh api</code></span></div>
-          <div><b>views</b><span>Notifications · Activity</span></div>
+          <div><b>views</b><span>Notifications · PRs &amp; Issues · Social</span></div>
           <div><b>actions</b><span>left card · middle text mode</span></div>
         </div>
-        <p>The module shows the unread notification count. Zero dims the glyph and number without hiding the slot; a missing CLI, a failed <code>gh auth status</code>, or <code>-github=false</code> hides the module. One <code>gh api</code> command runs at a time: thirty seconds for notifications, fifteen for followers and stars. A rate-limit response backs off instead of retrying in a loop.</p>
-        <p>The card has two tabs. <strong>Notifications</strong> lists threads with per-thread mark-read checks and a mark-all-read button. <strong>Activity</strong> groups <code>pull requests &amp; issues</code> first and <code>stars &amp; followers</code> second; there is no follower-count footer. Both groups come from one GraphQL <code>Activity</code> query with a 15-second timeout (<code>internal/github/activity.go</code>). The header checkmark sends PUT/PATCH requests to mark notification threads read on GitHub. On Activity it clears the visible feed locally until new events or newer PR/issue updates arrive. Clicking a notification row passes one client-validated <code>https://github.com/...</code> URL to <code>xdg-open</code> with a ten-second timeout. OBAR never reads, passes or logs the token.</p>
+        <p>The module shows the unread notification count. Zero dims the glyph and number without hiding the slot; a missing CLI, a failed <code>gh auth status</code>, or <code>-github=false</code> hides the module. One <code>gh api</code> command runs at a time: thirty seconds for notifications, fifteen for PRs, issues, stars and followers. A rate-limit response backs off instead of retrying in a loop.</p>
+        <p>The card has three independent tabs. <strong>Notifications</strong> lists threads with per-thread mark-read checks and a mark-all-read button. <strong>PRs &amp; Issues</strong> lists pull requests and issues; <strong>Social</strong> lists stars and followers. Each tab keeps its own clear action: work caps at twelve events, social caps stars at twelve and followers at three. Clearing one tab never touches another. PR and issue rows come from one GraphQL <code>Activity</code> query with a 15-second timeout (<code>internal/github/activity.go</code>). The header checkmark sends PUT/PATCH requests to mark notification threads read on GitHub. On the work or social tab it clears only that visible feed locally until new events or newer updates arrive. Clicking a notification row passes one client-validated <code>https://github.com/...</code> URL to <code>xdg-open</code> with a ten-second timeout. OBAR never reads, passes or logs the token.</p>
       </article>
 
       <article class="module-doc" id="module-bluetooth">
@@ -554,7 +558,7 @@
           <div><b>card</b><span>meter · profile strip · charge-limit segments</span></div>
         </div>
         <p>The glyph uses a ten-step array, swapped for the charging array while charging and a full glyph at 100%. Charging takes the sage green; a battery at or below 10% takes the danger red even while plugged in, because the alert wins. Text mode shows <code>bat 76%</code>.</p>
-        <p>The compact 260 px card puts everything on one surface. A live charge meter sits above a <code>power profile</code> heading with a horizontal segmented icon strip (leaf, scale, gauge) and a <code>charge limit</code> heading with segmented buttons. OBAR prefers a writable sysfs threshold, which offers <code>60%</code>, <code>80%</code> and <code>100%</code>; the heading adds the value read back from the hardware only when no segment already shows the selected percentage. When sysfs is not writable, UPower is the fallback: its reported <code>&lt;N&gt;%</code> and <code>100%</code>, or <code>limit</code> / <code>full</code> with an <code>on</code> / <code>off</code> heading when no percentage is reported. Read-only hardware shows heading-only status. Threshold support, PolicyKit and the udev rule are covered in <a href="battery-power.html">Battery &amp; power</a>.</p>
+        <p>The compact <code>216 px</code> card puts everything on one surface. A live charge meter sits above a <code>power profile</code> heading with the active profile name right-aligned, then a horizontal segmented icon strip (leaf, scale, gauge) and a <code>charge limit</code> heading with segmented buttons. Selection and hover use neutral frosted lifts, never green; the sage tone is reserved for live charging and active status. OBAR prefers a writable sysfs threshold, which offers <code>60%</code>, <code>80%</code> and <code>100%</code>; the heading adds the value read back from the hardware only when no segment already shows the selected percentage. When sysfs is not writable, UPower is the fallback: its reported <code>&lt;N&gt;%</code> and <code>100%</code>, or <code>limit</code> / <code>full</code> with an <code>on</code> / <code>off</code> heading when no percentage is reported. A daemon profile with no icon falls back to a stacked text row. Read-only hardware shows heading-only status. Threshold support, PolicyKit and the udev rule are covered in <a href="battery-power.html">Battery &amp; power</a>.</p>
         <p>Switching the profile posts a native OBAR notification; repeated switches replace the existing toast in place instead of stacking another.</p>
       </article>
 
@@ -563,10 +567,11 @@
         <div class="facts">
           <div><b>source</b><span>local time at the minute boundary</span></div>
           <div><b>left-click</b><span>Monday-first month calendar</span></div>
-          <div><b>right / middle</b><span>Notification Center / DND</span></div>
+          <div><b>right / middle</b><span>Notification Center / Timer</span></div>
         </div>
         <p>The clock wakes at minute boundaries and after <code>systemd-logind</code> reports a resume, so a late timer still paints the current minute. It is the rightmost module in both tray modes.</p>
-        <p>Left-click opens the calendar: a Monday-first six-row grid with month chevrons. Clicking the month or year title jumps back to today. Right-click opens the Notification Center; middle-click toggles Do Not Disturb. The calendar and notification center are the same card surface, so only one is open at a time.</p>
+        <p>Left-click opens the calendar: a Monday-first six-row grid with month chevrons. Clicking the month or year title jumps back to today. Right-click opens the Notification Center. The calendar and notification center are the same card surface, so only one is open at a time. Do Not Disturb stays in the center's bell and in <code>obar --notify dnd</code>.</p>
+        <p>Middle-click opens the timer card (<code>obar --menu timer</code>). Type a duration (<code>15m</code>, <code>1h30m</code>, <code>05:00</code>, or bare minutes up to 24 h) and press Enter or Start; <code>Pomodoro · 25/5</code> runs a focus half, then an automatic break. Pause, resume or cancel at any point, and a completed break waits for an explicit Start Focus instead of looping. While it runs, the clock draws a fixed-width countdown and the card shows the phase, a progress meter and the actions. Deadlines use <code>CLOCK_BOOTTIME</code>, so suspend time counts and an NTP jump cannot move them. Completion posts a persistent critical notification that bypasses DND until dismissed. A resting or paused timer holds no wakeup.</p>
       </article>
 
       <article class="module-doc" id="module-wallpaper">

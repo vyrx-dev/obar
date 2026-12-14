@@ -16,10 +16,10 @@ OBAR is a lightweight, native Go Wayland status bar (`wl_shm` ARGB8888 + FreeTyp
 | `internal/wl/` | Wayland client, `wl_shm` buffers, `LayerSurface`, seat/pointer/keyboard routing, `RoundedBlurRects` (`ext_background_effect_v1`) |
 | `internal/wl/proto/` | Committed generated bindings: `layershell` (`zwlr_layer_shell_v1`) and `backgroundeffect` (`ext_background_effect_v1`) |
 | `internal/render/` | ARGB8888 software canvas, FreeType + fontconfig text, supersampled rounded rects/strokes, easing, `Ellipsize` |
-| `internal/theme/` | Single source of truth for cool-charcoal palette, radii, spacing, motion, `SurfaceOpacity`, and `antigravity_mark.svg` |
+| `internal/theme/` | Single source of truth for the neutral obsidian palette, radii, spacing, motion, `SurfaceOpacity`, and `antigravity_mark.svg` |
 | `internal/bar/` | Per-output bar surface, 3-section layout, atomic hit boxes, top/bottom drag gesture, double-click opacity toggle |
 | `internal/modules/` | One renderer file per bar module (`workspaces`, `media`, `recording`, `tray`, `update`, `cpu`, `memory`, `disk`, `aiusage`, `github`, `bluetooth`, `wifi`, `volume`, `battery`, `clock`) |
-| `internal/menu/` | Reusable popup surface, row-list cards, calendar grid, 3-column layout editor, wallpaper carousel |
+| `internal/menu/` | Reusable popup surface, row-list cards, calendar grid, timer card, 3-column layout editor, wallpaper carousel |
 | `internal/osd/` | Lazy `obar-osd` overlay capsule (`240×54`, percentage readout, up to `200%` amber amplification) for brightness and volume, burst coalescing, auto-hide timer |
 | `internal/notify/` | Built-in `org.freedesktop.Notifications` daemon, bounded toast model, lazy per-output `obar-notify` strips |
 | `internal/settings/` | Atomic, size-bounded reader/writer for `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` |

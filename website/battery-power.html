@@ -87,7 +87,7 @@
     </div>
 
     <h2 id="popover">The power popover</h2>
-    <p>Left-click the battery module. The card is a compact 260 px surface with three stacked pieces, no subpages:</p>
+    <p>Left-click the battery module. The card is a compact <code>216 px</code> surface with three stacked pieces, no subpages:</p>
     <ul>
       <li><strong>Charge hero box.</strong> One row with the live state: <code>charging</code>, <code>discharging</code>, <code>pending charge</code> or <code>fully charged</code>; a bold percentage; and a 5 px track. The meter is critical at ≤10% and warning at 11–25% while discharging.</li>
       <li><strong><code>power profile</code>.</strong> A heading with the active profile name right-aligned, then a horizontal segmented icon strip: <code>power-saver</code> leaf, <code>balanced</code> scale, <code>performance</code> gauge. One click sets the profile.</li>
@@ -96,7 +96,7 @@
     </ul>
 
     <h2 id="profiles">Power profiles</h2>
-    <p>Profiles come from <code>power-profiles-daemon</code> through <code>powerprofilesctl list</code>, with the active one from <code>powerprofilesctl get</code>. The three canonical names are <code>performance</code>, <code>balanced</code> and <code>power-saver</code>; a machine that exposes fewer shows only the segments it has. Selecting a segment calls <code>powerprofilesctl set</code>. The active segment is marked and the heading carries its name on the right.</p>
+    <p>Profiles come from <code>power-profiles-daemon</code> through <code>powerprofilesctl list</code>, with the active one from <code>powerprofilesctl get</code>. The three canonical names are <code>performance</code>, <code>balanced</code> and <code>power-saver</code>; a machine that exposes fewer shows only the segments it has. Selecting a segment calls <code>powerprofilesctl set</code>. The active segment is a neutral frosted lift, and the heading carries its human name on the right. Green stays reserved for live charging and status.</p>
 
     <div class="code">
       <div class="code-head"><span>bash · check the daemon</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>

@@ -82,12 +82,12 @@
           <span class="mid"><strong>volume</strong><span>PipeWire level</span></span>
           <span class="tag">right</span>
         </a>
-        <a class="module-row" href="modules.html#module-battery" data-preview="battery" data-title="Battery" data-note="A 260 px card: live charge meter, profile strip, and 60/80/100 charge-limit segments.">
+        <a class="module-row" href="modules.html#module-battery" data-preview="battery" data-title="Battery" data-note="A 216 px card: live charge meter, profile strip with the active name, and 60/80/100 charge-limit segments.">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#battery"/></svg>
           <span class="mid"><strong>battery</strong><span>UPower &amp; power profiles</span></span>
           <span class="tag">right</span>
         </a>
-        <a class="module-row" href="modules.html#module-github" data-preview="github" data-title="GitHub" data-note="Unread notifications plus a chronological activity feed of PRs, issues, stars and followers.">
+        <a class="module-row" href="modules.html#module-github" data-preview="github" data-title="GitHub" data-note="Three tabs: unread notifications, PRs and issues, and social activity.">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#github"/></svg>
           <span class="mid"><strong>github</strong><span>gh notifications</span></span>
           <span class="tag">right</span>
@@ -102,9 +102,9 @@
           <span class="mid"><strong>ai</strong><span>ai-usagebar meters</span></span>
           <span class="tag">right</span>
         </a>
-        <a class="module-row" href="modules.html#module-clock" data-preview="calendar" data-title="Clock" data-note="Minute-boundary HH:MM. Left-click opens the Monday-first calendar; right-click opens notifications.">
+        <a class="module-row" href="modules.html#module-clock" data-preview="calendar" data-title="Clock" data-note="Minute-boundary HH:MM. Left-click opens the calendar, right-click notifications, middle-click the timer.">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#clock"/></svg>
-          <span class="mid"><strong>clock</strong><span>time &amp; calendar</span></span>
+          <span class="mid"><strong>clock</strong><span>time, calendar &amp; timer</span></span>
           <span class="tag">right</span>
         </a>
         <a class="module-row" href="notifications-osd.html#center" data-preview="notifications" data-title="Notification Center" data-note="Newest-first cards, five visible, with DND, clear-all, and individual dismiss. Also on right-click clock.">
@@ -230,7 +230,8 @@
               <div data-tabs>
                 <div class="mc-tabs" role="tablist" aria-label="GitHub card pages">
                   <button type="button" role="tab" id="gh-tab-notifications" aria-controls="gh-notifications" aria-selected="true">Notifications 2</button>
-                  <button type="button" role="tab" id="gh-tab-activity" aria-controls="gh-activity" aria-selected="false">Activity</button>
+                  <button type="button" role="tab" id="gh-tab-work" aria-controls="gh-work" aria-selected="false">PRs &amp; Issues</button>
+                  <button type="button" role="tab" id="gh-tab-social" aria-controls="gh-social" aria-selected="false">Social</button>
                 </div>
                 <div id="gh-notifications" role="tabpanel" aria-labelledby="gh-tab-notifications">
                   <div class="mc-body" style="padding-top:6px">
@@ -244,16 +245,18 @@
                     </div>
                   </div>
                 </div>
-                <div id="gh-activity" role="tabpanel" aria-labelledby="gh-tab-activity" hidden>
+                <div id="gh-work" role="tabpanel" aria-labelledby="gh-tab-work" hidden>
                   <div class="mc-body" style="padding-top:6px">
-                    <p class="mc-heading">pull requests &amp; issues</p>
                     <div class="mc-row"><span class="left"><span class="mc-pill">pr</span><strong>vyrx-dev/obar</strong></span><span class="right">2m</span></div>
                     <div class="mc-row" style="border-bottom:0;padding-top:0"><span style="color:#e4e4e4">settings: keep disabled rows in place</span></div>
                     <div class="mc-row"><span class="left"><span class="mc-pill">issue</span><strong>vyrx-dev/obar</strong></span><span class="right">18m</span></div>
                     <div class="mc-row" style="border-bottom:0;padding-top:0"><span style="color:#e4e4e4">notify: replace power and wallpaper toasts</span></div>
-                    <p class="mc-heading">stars &amp; followers</p>
+                  </div>
+                </div>
+                <div id="gh-social" role="tabpanel" aria-labelledby="gh-tab-social" hidden>
+                  <div class="mc-body" style="padding-top:6px">
                     <div class="mc-row"><span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#spark"/></svg>starred obar</span><span class="right">1h</span></div>
-                    <div class="mc-row"><span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#github"/></svg>new follower</span></div>
+                    <div class="mc-row"><span class="left"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#github"/></svg>new follower</span><span class="right">3h</span></div>
                   </div>
                 </div>
               </div>

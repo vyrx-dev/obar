@@ -164,7 +164,7 @@
           <tr><td><code>mediaCompact</code></td><td>bool</td><td><code>false</code></td><td><code>false</code> draws the headphones glyph plus the song title, capped at 32 runes. Middle-click sets <code>true</code>, which collapses the label to the headphones glyph alone.</td></tr>
           <tr><td><code>workspaceStyle</code></td><td><code>numbers</code> · <code>pills</code></td><td><code>numbers</code></td><td>Numbered draws the flush sixteen-pixel numeral cells. Pills keeps the same cell width and draws a focused capsule, an outlined capsule for an active workspace on an unfocused monitor, a danger dot for urgent and muted dots at rest; focus moves morph over 140 ms on compositor frames. Middle-click the workspace row to toggle it.</td></tr>
           <tr><td><code>mediaPlayer</code></td><td>string</td><td><em>automatic</em></td><td>The player chosen in the media card. An empty value removes the key and returns to automatic selection.</td></tr>
-          <tr><td><code>diskPaths</code></td><td>array of strings</td><td><em>omitted</em></td><td>Custom directories or mount points for the Disk card. Supports <code>~</code> and has no arbitrary count limit. Mount points render as separate storage meters below <code>/</code>; nested directories are listed without double-counting; missing or inaccessible paths are skipped.</td></tr>
+          <tr><td><code>diskPaths</code></td><td>array of strings</td><td><em>seeded defaults</em></td><td>The single folder list for the Disk card. When the key is omitted, an existing <code>layout.json</code> is seeded with <code>~/Downloads</code>, <code>~/Desktop</code>, <code>~/Music</code>, <code>~/Pictures</code> and <code>~/Videos</code>. Up to six entries are scanned and sorted by size. An explicit <code>[]</code> hides the folders section and skips the scan. Supports <code>~</code>; mount points render as separate storage meters below <code>/</code>; nested directories are listed without double-counting; missing or inaccessible paths are skipped.</td></tr>
           <tr><td><code>textModules</code></td><td>array of IDs</td><td><em>empty</em></td><td>Modules drawn with their text label instead of the glyph. Canonical order is <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code>, <code>updates</code>. A legacy <code>nix</code> entry migrates to <code>updates</code> automatically. Unknown and duplicate IDs are dropped.</td></tr>
           <tr><td><code>notifyPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code></td><td>Where notification popups sit. <code>auto</code> is opposite the bar edge. A pinned overlay that would share the bar's edge clears the bar automatically.</td></tr>
           <tr><td><code>osdPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code></td><td>Same choice, independently, for the brightness and volume OSD.</td></tr>
@@ -213,6 +213,7 @@
           <tr><td>Middle-click an icon module</td><td>Switch that module between its glyph and its text label.</td></tr>
           <tr><td>Middle-click media</td><td>Toggle between the headphones + title label and the headphones alone.</td></tr>
           <tr><td>Middle-click tray</td><td>Toggle normal icon row and hover drawer.</td></tr>
+          <tr><td>Middle-click clock</td><td>Open the timer card. Right-click opens the Notification Center; DND lives there and in <code>obar --notify dnd</code>.</td></tr>
         </tbody>
       </table>
     </div>
@@ -233,18 +234,21 @@
           <tr><td>Divider</td><td><code>#2a2a2a</code></td><td>1 px card borders, hairlines and inner frames.</td></tr>
           <tr><td>Selected / track</td><td><code>#2b2b2b</code></td><td>Selected row, sliders, meters, OSD track.</td></tr>
           <tr><td>Hover</td><td><code>#222222</code></td><td>Row and control hover fill.</td></tr>
+          <tr><td>Selection lift</td><td><code>rgba(255,255,255,0.063)</code> to <code>rgba(255,255,255,0.11)</code></td><td>Active box, segmented cell, hovered feed card and Calendar today rail; the 2 px rail is <code>#e4e4e4</code>, never green.</td></tr>
           <tr><td>Inner panel wash</td><td><code>rgba(255,255,255,0.043)</code></td><td>Frosted-glass boxes inside volume, AI and hero cards.</td></tr>
           <tr><td>Primary text</td><td><code>#e4e4e4</code></td><td>Module values, card titles, transport glyphs.</td></tr>
           <tr><td>Secondary / dim</td><td><code>#949494</code> / <code>#666666</code></td><td>Metadata, disabled rows, zero counts, off states.</td></tr>
           <tr><td>Focused workspace</td><td><code>#323232</code> on <code>#f0f0f0</code></td><td>The focused workspace cell.</td></tr>
           <tr><td>Active elsewhere</td><td><code>#202020</code> on <code>#a8a8a8</code></td><td>The active workspace on an unfocused monitor.</td></tr>
           <tr><td>Inactive workspace</td><td><code>#666666</code></td><td>Workspace numbers with no focus or activity.</td></tr>
-          <tr><td>Active / success</td><td><code>#7da680</code></td><td>Sage dot, charging battery, active account.</td></tr>
+          <tr><td>Active / success</td><td><code>#7da680</code></td><td>Sage dot, charging battery, active AI account, current Nix generation. Never a selection or hover state.</td></tr>
           <tr><td>Warning</td><td><code>#cca86e</code></td><td>Last update 7–13 days, AI at or above 75%.</td></tr>
           <tr><td>Danger</td><td><code>#d88484</code></td><td>CPU at or above 92%, battery at or below 10%, critical rows.</td></tr>
         </tbody>
       </table>
     </div>
+
+    <p>Selection, hover, segmented active cells and the Calendar today rail stay monochrome neutral. The sage green is reserved for live operational status, so a selected control can never be mistaken for a running state.</p>
 
     <p>If you need a different palette, change <code>internal/theme/theme.go</code> and rebuild. That keeps the token set honest: there is no runtime theme that can drift away from the renderer.</p>
 
@@ -257,7 +261,7 @@
           <tr><td><code>-position</code></td><td><code>bottom</code></td><td>Screen edge: <code>bottom</code> or <code>top</code>. An explicit flag wins for the session and is not written back to <code>layout.json</code>.</td></tr>
           <tr><td><code>-margin</code></td><td><code>0</code></td><td>Gap in logical pixels between OBAR and its screen edge, for coexisting with another reserved strip.</td></tr>
           <tr><td><code>-tray-show-passive</code></td><td><code>false</code></td><td>Show tray items whose <code>StatusNotifierItem</code> status is <code>Passive</code>.</td></tr>
-          <tr><td><code>-github</code></td><td><code>true</code></td><td>Enable the GitHub module when authenticated <code>gh</code> is available. Notifications can mark threads read on GitHub; the Activity checkmark clears the visible feed locally. <code>-github=false</code> disables it.</td></tr>
+          <tr><td><code>-github</code></td><td><code>true</code></td><td>Enable the GitHub module when authenticated <code>gh</code> is available. Notifications can mark threads read on GitHub; the work and social tabs clear their own visible feed locally. <code>-github=false</code> disables it.</td></tr>
           <tr><td><code>-wallpaper-dir</code></td><td><em>XDG list</em></td><td>Directory to scan for wallpapers. Repeatable; replaces the default XDG directory search list.</td></tr>
         </tbody>
       </table>
@@ -286,6 +290,7 @@ obar --menu layout
 obar --menu media
 obar --menu memory        # alias: ram
 obar --menu notifications # alias: history
+obar --menu timer
 obar --menu updates       # aliases: last-update, nix
 obar --menu volume        # alias: audio
 obar --menu wallpaper
