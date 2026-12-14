@@ -990,7 +990,7 @@ func main() {
 			positionFlagged = true
 		}
 	})
-	flagPosition, ok := theme.ParseBarPosition(*position)
+	flagPosition, ok := theme.ParseBarPosition(strings.ToLower(strings.TrimSpace(*position)))
 	if !ok {
 		log.Fatalf("obar: -position must be top, bottom, left or right, got %q", *position)
 	}
@@ -1259,7 +1259,9 @@ func main() {
 		pressID uint64
 		button  uint32
 		target  clickTarget
+		gen     uint64
 	}
+	var placementGen atomic.Uint64
 	type scrollTarget int
 	const (
 		scrollVolume scrollTarget = iota
@@ -2756,11 +2758,11 @@ func main() {
 				return
 			}
 			if !candidate.CanActivate() {
-				if wifiMenu != nil {
+				if m := wifiMenu; m != nil {
 					target := candidate
-					wifiMenu.ShowPrompt(string(target.APPath), target.SSID, func(password string) {
+					m.ShowPrompt(string(target.APPath), target.SSID, func(password string) {
 						select {
-						case promptSubmits <- promptSubmit{menu: wifiMenu, token: wifiMenu.PromptToken(), target: target, password: password}:
+						case promptSubmits <- promptSubmit{menu: m, token: m.PromptToken(), target: target, password: password}:
 						default:
 						}
 					})
@@ -4339,6 +4341,7 @@ func main() {
 			settleBarEdge(&barState, edge, barStateSaves)
 			return
 		}
+		placementGen.Add(1)
 		doubleClick.Cancel()
 		if drag.Pending() || drag.Dragging() {
 			drag.Cancel()
@@ -4791,12 +4794,14 @@ func main() {
 					pointerEvents <- pointerEvent{
 						kind: pointerPress, bar: b, x: x, y: y,
 						pressID: pressID, button: button, target: pressTargetFor(b, x, y),
+						gen: placementGen.Load(),
 					}
 				},
 				Motion: func(x, y int32, pressID uint64) {
 					select {
 					case pointerEvents <- pointerEvent{
 						kind: pointerMotion, bar: b, x: x, y: y, pressID: pressID,
+						gen: placementGen.Load(),
 					}:
 					default:
 					}
@@ -4805,10 +4810,14 @@ func main() {
 					pointerEvents <- pointerEvent{
 						kind: pointerRelease, bar: b, x: x, y: y,
 						pressID: pressID, button: button,
+						gen: placementGen.Load(),
 					}
 				},
 				Cancel: func(pressID uint64) {
-					pointerEvents <- pointerEvent{kind: pointerCancel, bar: b, pressID: pressID}
+					pointerEvents <- pointerEvent{
+						kind: pointerCancel, bar: b, pressID: pressID,
+						gen: placementGen.Load(),
+					}
 				},
 			})
 			// The wheel steps volume over the volume module and moves through
@@ -5366,14 +5375,15 @@ func main() {
 			}
 			log.Printf("obar: wifi connect: %v", activation.err)
 			if errors.Is(activation.err, network.ErrWrongPassword) && wifiMenu != nil && wifiMenu.IsOpen() {
+				m := wifiMenu
 				target := activation.network
-				wifiMenu.ShowPrompt(string(target.APPath), target.SSID, func(password string) {
+				m.ShowPrompt(string(target.APPath), target.SSID, func(password string) {
 					select {
-					case promptSubmits <- promptSubmit{menu: wifiMenu, token: wifiMenu.PromptToken(), target: target, password: password}:
+					case promptSubmits <- promptSubmit{menu: m, token: m.PromptToken(), target: target, password: password}:
 					default:
 					}
 				})
-				wifiMenu.PromptError("wrong password")
+				m.PromptError("wrong password")
 			}
 		case forget := <-wifiForgets:
 			go func(target network.WiFiNetwork) {
@@ -6065,6 +6075,9 @@ func main() {
 			cpuMenu.SetItems(menu.Header{}, cpuMenuItems(systemClient.Snapshot(),
 				result.cores, result.load, result.loadOK, result.tempC, result.tempOK, result.procs, false))
 		case event := <-pointerEvents:
+			if event.gen != placementGen.Load() {
+				continue
+			}
 			switch event.kind {
 			case pointerPress:
 				if bars[event.bar.Output()] != event.bar || !event.bar.Visible() {
