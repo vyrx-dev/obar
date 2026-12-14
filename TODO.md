@@ -17,7 +17,7 @@ Recently shipped (PRs #89–#100):
 - **PR #92**: Universal **Last Update** (`updates`) module across NixOS, Arch/CachyOS/derivatives, Ubuntu/Debian/derivatives, Fedora (DNF4+DNF5), Void, and openSUSE with native Nerd Font logos, automatic legacy `nix` migration, detailed NixOS card, and compact non-NixOS card.
 - **PR #91**: Event-driven audio output/input switch replacement toasts (`pactl subscribe`, zero polling) + Media bar default `🎧 Title` with middle-click icon-only toggle.
 - **PR #90**: CPU hwmon symlink temp fix, compact per-core vertical bar strip (up to 32 columns), Memory borderless swap bar, and top 5 processes on both CPU and Memory cards.
-- **PR #89**: Disk segmented `/` storage bar (reusing cached folder scan data) + `~/Games` default folder.
+- **PR #89**: Disk segmented `/` storage bar (reusing cached folder scan data) + `~/Games` default folder *(superseded by PR #100's 5 seeded `settings.diskPaths` defaults)*.
 
 Previously shipped on `release/final-cleanup-polish`:
 - **Visual neutral obsidian refresh**: pure neutral `#141414` graphite palette
@@ -51,10 +51,11 @@ Previously shipped on `release/final-cleanup-polish`:
   `settings.osdPosition` (`auto`, `top`, `bottom`) in `layout.json`.
 - **Menu redesigns & power-user gestures**: pinned connected hero cards in Wi-Fi (band,
   IP, signal, forget/disconnect, tiered signal icons, `saved` badges) and Bluetooth
-  (`paired`/`available` sections), compact `248 px` Battery power popover with live
-  charge meter, three rounded-lane Layout Editor cards, click-to-today on the Calendar
-  month header, right-click Clock → Notification Center, middle-click Clock → toggle DND,
-  and scroll over Workspaces → step prev/next workspace.
+  (`paired`/`available` sections), compact Battery power popover with live charge meter
+  (now `216 px` as of PR #100), three rounded-lane Layout Editor cards, click-to-today on
+  the Calendar month header, right-click Clock → Notification Center, middle-click Clock
+  → Timer (originally DND, moved to Notification Center + `--notify dnd` in PR #97), and
+  scroll over Workspaces → step prev/next workspace.
 - **Licensing & documentation**: consolidated third-party license and protocol notices
   under `LICENSES/` (keeping OBAR's own `LICENSE` at repo root), aligned `NOTICE`, added
   public `README.md`, `.github/PULL_REQUEST_TEMPLATE.md`, and refactored `AGENTS.md` with
