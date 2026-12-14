@@ -25,6 +25,7 @@ OBAR is a lightweight, native Go Wayland status bar (`wl_shm` ARGB8888 + FreeTyp
 | `internal/settings/` | Atomic, size-bounded reader/writer for `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` |
 | `internal/niri/` | Niri `$NIRI_SOCKET` workspace event stream and one-shot `FocusWorkspace` |
 | `internal/clock/` | Minute-boundary timer and `systemd-logind` `PrepareForSleep` resume watch |
+| `internal/timer/` | Pure-Go countdown & 25/5 Pomodoro controller (`CLOCK_BOOTTIME` suspend-aware deadlines, zero idle timers) |
 | `internal/system/` | Shared 2 s tick for `/proc/stat` CPU (aggregate + per-core), hwmon temp, memory + swap, 30 s disk + custom `diskPaths`, and `/proc` recording scan |
 | `internal/lastupdate/` | Universal distro update tracker (NixOS, Arch family, Ubuntu/Debian family, Fedora DNF4/DNF5, Void, openSUSE) with single inotify fd and 30 min day rollover |
 | `internal/nixupdate/` | NixOS `/etc/nixos/flake.lock` + running revision + generations backend used by `internal/lastupdate` |
@@ -46,7 +47,7 @@ OBAR is a lightweight, native Go Wayland status bar (`wl_shm` ARGB8888 + FreeTyp
 
 ## Core Invariants
 
-- **No config DSL or theme file**: Only `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` exists (`modules` plus `settings.{barPosition,trayMode,surfaceOpacity,mediaCompact,mediaPlayer,textModules,notifyPosition,osdPosition,borderRadius,diskPaths}`). Machine-specific overrides use CLI flags; visual tokens belong in `internal/theme/theme.go`.
+- **No config DSL or theme file**: Only `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` exists (`modules` plus `settings.{barPosition,trayMode,surfaceOpacity,mediaCompact,mediaPlayer,textModules,notifyPosition,osdPosition,borderRadius,diskPaths,workspaceStyle}`). Machine-specific overrides use CLI flags; visual tokens belong in `internal/theme/theme.go`.
 - **Theme is the single source of truth**: Never hardcode colors, radii, paddings, or durations in renderers or cards.
 - **Wayland thread safety**: Every `go-wayland` request and proxy lookup must hold `Client.WlLock()`; `ReadMsg()` stays outside the lock. FreeType calls serialize on `ftMu`.
 - **Event-driven idle contract**: Use D-Bus signals, inotify, `poll(2)`, or compositor events. Never add per-module polling loops or idle timers. Closed cards, hidden OSDs, and empty notification strips must hold zero timers and zero buffers. Unchanged snapshots must skip repaints.

@@ -2,17 +2,21 @@
 
 ## Current state (2026-12-14)
 
-All planned phases plus post-0.6.0 upgrades (PRs #89–#95) are merged on `main` (`e647e9e`).
-Latest 60 s idle benchmark (`scripts/measure-idle.sh` on `main`): **24.84 MB PSS**, **29.51 MB cold VmRSS** (settles ~20 MB), **10.46 MB private dirty**, **424 kB `wl_shm`**, **0.45% CPU**, **19 threads**.
+All planned phases plus post-0.6.0 upgrades (PRs #89–#99) are merged on `main` (`4fffd61`).
+Latest 60 s idle benchmark (`scripts/measure-idle.sh` on `main`): **23.69 MB PSS**, **28.94 MB 60 s VmRSS**, **10.36 MB private dirty**, **424 kB `wl_shm`**, **0.23% CPU**, **21 threads**.
 
-Recently shipped (PRs #89–#95):
-- **PR #89**: Disk segmented `/` storage bar (reusing cached folder scan data) + `~/Games` default folder.
-- **PR #90**: CPU hwmon symlink temp fix, compact per-core vertical bar strip (up to 32 columns), Memory borderless swap bar, and top 5 processes on both CPU and Memory cards.
-- **PR #91**: Event-driven audio output/input switch replacement toasts (`pactl subscribe`, zero polling) + Media bar default `🎧 Title` with middle-click icon-only toggle.
-- **PR #92**: Universal **Last Update** (`updates`) module across NixOS, Arch/CachyOS/derivatives, Ubuntu/Debian/derivatives, Fedora (DNF4+DNF5), Void, and openSUSE with native Nerd Font logos, automatic legacy `nix` migration, detailed NixOS card, and compact non-NixOS card.
-- **PR #93**: Multi-monitor tray drawer sync fix (`PointerRouter.enter` + `Bar.SetTrayDrawer`), decoupled urgent vs structural audio workers for immediate volume OSD, and `240×54` OSD with percentage readout up to `200%` and unmuted amber amplification tone.
-- **PR #94**: Configurable `settings.diskPaths` in `layout.json` for arbitrary custom directories and mount points (batched `ReadDir(256)` walk hardened with `O_DIRECTORY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC` + `Fstat`/`Fstatat`, symlink-resolved nested ancestry).
+Recently shipped (PRs #89–#99):
+- **PR #99**: Pill/dot workspace style toggled via middle-click on workspaces (`settings.workspaceStyle`), `140 ms` `EaseOutCubic` `OnFrame` per-cell transitions with zero idle timers/callbacks at rest, visibility gating, and single-transaction `SaveViewState`.
+- **PR #98**: GitHub 3-tab separation (`Notifications` | `PRs & Issues` | `Social`) with per-group 12-event caps and per-tab clear/dismissal budgets; redesigned NixOS card (exact `nixpkgs` date, conditional `rebuild pending`, scrollable symlink-validated generation list) and shared compact non-NixOS distro update card without relative-age duplication.
+- **PR #97**: Native Timer & 25/5 Pomodoro card (middle-click clock or `obar --menu timer`) with presets (`5m`–`60m`), reusable inline duration input, `CLOCK_BOOTTIME` suspend-aware deadlines, fixed-width clock countdown, zero idle timers when idle/paused, and persistent critical completion alarms with narrow DND bypass.
+- **PR #96**: Disk Btrfs subvolume pool matching + simplified one-line `34 px` root summary (`used / total` + `<avail> free`), CPU load-line truncation fix (`0.47  0.56  0.55`), AI card 3-provider padding fit (`632 px <= 640 px`), and neutral active frosted surfaces (`MenuBoxActiveFill`) replacing green box left rails.
 - **PR #95**: Synced `README.md`, `website/` (`check.py` clean), and `TODO.md` roadmap.
+- **PR #94**: Configurable `settings.diskPaths` in `layout.json` for arbitrary custom directories and mount points (batched `ReadDir(256)` walk hardened with `O_DIRECTORY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC` + `Fstat`/`Fstatat`, symlink-resolved nested ancestry).
+- **PR #93**: Multi-monitor tray drawer sync fix (`PointerRouter.enter` + `Bar.SetTrayDrawer`), decoupled urgent vs structural audio workers for immediate volume OSD, and `240×54` OSD with percentage readout up to `200%` and unmuted amber amplification tone.
+- **PR #92**: Universal **Last Update** (`updates`) module across NixOS, Arch/CachyOS/derivatives, Ubuntu/Debian/derivatives, Fedora (DNF4+DNF5), Void, and openSUSE with native Nerd Font logos, automatic legacy `nix` migration, detailed NixOS card, and compact non-NixOS card.
+- **PR #91**: Event-driven audio output/input switch replacement toasts (`pactl subscribe`, zero polling) + Media bar default `🎧 Title` with middle-click icon-only toggle.
+- **PR #90**: CPU hwmon symlink temp fix, compact per-core vertical bar strip (up to 32 columns), Memory borderless swap bar, and top 5 processes on both CPU and Memory cards.
+- **PR #89**: Disk segmented `/` storage bar (reusing cached folder scan data) + `~/Games` default folder.
 
 Previously shipped on `release/final-cleanup-polish`:
 - **Visual neutral obsidian refresh**: pure neutral `#141414` graphite palette
