@@ -163,6 +163,7 @@ func (m *Menu) OpenWallpaperPicker(cards []WallpaperCard, emptyText string, scan
 	m.calendar = nil
 	m.wallpaper = newWallpaperState(cards, emptyText, scanning, random, onApply, onVisible)
 	m.anchor = AnchorCenter
+	m.hasAnchorY = false
 	m.cardWidth = m.wallpaperCardWidthLocked()
 	m.stopWallpaperAnimationLocked()
 	err := m.openLocked(Header{}, nil)

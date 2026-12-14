@@ -84,6 +84,116 @@ func translucentSurface(t *testing.T) {
 	t.Cleanup(func() { theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque)) })
 }
 
+// TestBlurRegionSideBars pins the exact region for a left and a right card at
+// rest and mid-slide, so the frost always matches the painted rectangle.
+func TestBlurRegionSideBars(t *testing.T) {
+	translucentSurface(t)
+	theme.SetBorderRadius(0)
+	t.Cleanup(func() { theme.SetBorderRadius(-1) })
+
+	for _, test := range []struct {
+		name     string
+		position theme.BarPosition
+		progress int64
+		want     wl.InputRect
+	}{
+		{"left settled", theme.BarLeft, 1000, wl.InputRect{X: 0, Y: 0, Width: 200, Height: 120}},
+		{"right settled", theme.BarRight, 1000, wl.InputRect{X: 0, Y: 0, Width: 200, Height: 120}},
+		{"left halfway", theme.BarLeft, 500, wl.InputRect{X: -100, Y: 0, Width: 200, Height: 120}},
+		{"right halfway", theme.BarRight, 500, wl.InputRect{X: 100, Y: 0, Width: 200, Height: 120}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m := slideTestMenu(t, test.position, 200, 120)
+			m.progress.Store(test.progress)
+			rects := m.blurRegion(200, 120, 1)
+			if len(rects) != 1 || rects[0] != test.want {
+				t.Fatalf("rects = %+v, want exactly %+v", rects, test.want)
+			}
+		})
+	}
+}
+
+// TestBlurRegionSideBarRoundedCorners uses the same four-edge radii as draw:
+// the attached side stays square and the two right corners of a left card
+// round.
+func TestBlurRegionSideBarRoundedCorners(t *testing.T) {
+	translucentSurface(t)
+	theme.SetBorderRadius(16)
+	t.Cleanup(func() { theme.SetBorderRadius(-1) })
+
+	for _, test := range []struct {
+		name     string
+		position theme.BarPosition
+		wantTL   int32
+		wantTR   int32
+		wantBR   int32
+		wantBL   int32
+	}{
+		{"left", theme.BarLeft, 0, 16, 16, 0},
+		{"right", theme.BarRight, 16, 0, 0, 16},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m := slideTestMenu(t, test.position, 200, 120)
+			m.progress.Store(500)
+			rects := m.blurRegion(200, 120, 1)
+			x0, y0, x1, y1, ok := blurBounds(rects)
+			if !ok {
+				t.Fatalf("rects = %v, want a card region", rects)
+			}
+			wantX := int32(0)
+			if test.position == theme.BarRight {
+				wantX = 100
+			} else {
+				wantX = -100
+			}
+			if x0 != wantX || y0 != 0 || x1-x0 != 200 || y1-y0 != 120 {
+				t.Fatalf("bounds = %d,%d %dx%d, want %d,0 200x120", x0, y0, x1-x0, y1-y0, wantX)
+			}
+			assertBlurCorners(t, rects, x0, y0, x1, y1,
+				test.wantTL, test.wantTR, test.wantBR, test.wantBL)
+		})
+	}
+}
+
+// TestBlurRegionSideBarScales keeps the side-card frost correct at 2x.
+func TestBlurRegionSideBarScales(t *testing.T) {
+	translucentSurface(t)
+	theme.SetBorderRadius(0)
+	t.Cleanup(func() { theme.SetBorderRadius(-1) })
+
+	for _, test := range []struct {
+		name     string
+		position theme.BarPosition
+		wantX    int32
+	}{
+		{"left", theme.BarLeft, 0},
+		{"right", theme.BarRight, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m := slideTestMenu(t, test.position, 200, 120)
+			rects := m.blurRegion(400, 240, 2)
+			if len(rects) != 1 || rects[0] != (wl.InputRect{X: test.wantX, Y: 0, Width: 400, Height: 240}) {
+				t.Fatalf("rects = %+v, want one physical 400x240 card", rects)
+			}
+		})
+	}
+}
+
+// TestBlurRegionSideBarEmptyWhenHidden mirrors the horizontal hidden-card rule.
+func TestBlurRegionSideBarEmptyWhenHidden(t *testing.T) {
+	translucentSurface(t)
+	m := slideTestMenu(t, theme.BarLeft, 200, 120)
+	m.progress.Store(0)
+	if rects := m.blurRegion(200, 120, 1); len(rects) != 0 {
+		t.Fatalf("rects = %v, want none for a hidden side card", rects)
+	}
+	m.progress.Store(1000)
+	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
+	if rects := m.blurRegion(200, 120, 1); len(rects) != 0 {
+		t.Fatalf("rects = %v, want none for an opaque side card", rects)
+	}
+}
+
 // TestBlurRegionFollowsTheSlide pins the frost to the card, not the surface: at
 // half progress the region is the same card rectangle draw() paints, offset by
 // slideDelta, so the blur travels with the card.
@@ -114,7 +224,7 @@ func TestBlurRegionFollowsTheSlide(t *testing.T) {
 			// Each corner follows its radius: free corners are rounded away,
 			// square bar-side and flush-edge corners stay inside the region.
 			state := m.drawState.Load()
-			tl, tr, br, bl := cardCornerRadii(state.position, state.borderLeft, state.borderRight, 1)
+			tl, tr, br, bl := cardCornerRadii(state.borders, 1)
 			assertBlurCorners(t, rects, want.x, want.y, want.x+want.w, want.y+want.h, tl, tr, br, bl)
 		})
 	}
@@ -134,7 +244,7 @@ func TestBlurRegionIsTheCardAtRest(t *testing.T) {
 		t.Fatalf("bounds = %d,%d %dx%d, want the settled 460x200 card", x0, y0, x1-x0, y1-y0)
 	}
 	state := m.drawState.Load()
-	tl, tr, br, bl := cardCornerRadii(state.position, state.borderLeft, state.borderRight, 1)
+	tl, tr, br, bl := cardCornerRadii(state.borders, 1)
 	assertBlurCorners(t, rects, x0, y0, x1, y1, tl, tr, br, bl)
 	if !blurCovers(rects, 230, 100) {
 		t.Fatalf("rects = %v, want the card covered", rects)
@@ -164,7 +274,7 @@ func TestBlurRegionCoversThePromptSubCard(t *testing.T) {
 	if y0 != 200-wantHeight {
 		t.Fatalf("prompt y = %d, want %d at the bottom seam", y0, 200-wantHeight)
 	}
-	tl, tr, br, bl := cardCornerRadii(state.position, state.borderLeft, state.borderRight, 1)
+	tl, tr, br, bl := cardCornerRadii(state.borders, 1)
 	assertBlurCorners(t, rects, x0, y0, x1, y1, tl, tr, br, bl)
 }
 
@@ -182,7 +292,7 @@ func TestBlurRegionScales(t *testing.T) {
 		t.Fatalf("bounds = %d,%d %dx%d, want the physical 920x400 card", x0, y0, x1-x0, y1-y0)
 	}
 	state := m.drawState.Load()
-	tl, tr, br, bl := cardCornerRadii(state.position, state.borderLeft, state.borderRight, 2)
+	tl, tr, br, bl := cardCornerRadii(state.borders, 2)
 	assertBlurCorners(t, rects, x0, y0, x1, y1, tl, tr, br, bl)
 	for _, r := range rects {
 		if r.X%2 != 0 || r.Y%2 != 0 || r.Width%2 != 0 || r.Height%2 != 0 {
