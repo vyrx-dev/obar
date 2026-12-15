@@ -1,35 +1,57 @@
 # Progress
 
-## Current handoff (2026-12-14)
+## Current state (0.8.0)
 
-**Review branch** `feat/menu-state-consistency` (#112) uses neutral checks for
-active connections and selected devices or players. The timer card has a blank
-duration field, Reset and Start. Its shrinking amber line sits inside the bar
-on the edge facing the desktop. The battery card uses icon segments with the
-existing selection accent. Disk shows available space and the NixOS card labels
-the revision date separately from generation dates. No new settings or dependencies.
+**Changes for 0.8.0** (version `0.8.0` in `cmd/obar/main.go`):
 
-**Merged rollback** #111 (`01ecc2d`) reverted #107–#110. Commit
-`34261b6` undoes the four-edge changes from #107–#110. Compare with #106
-using `git diff 090e49d 34261b6 -- cmd internal`. Only the two Wi-Fi password
-callbacks in `cmd/obar/main.go` differ. Both keep their original menu and
-prompt token source even if the live menu changes. Preserve that fix from
-`7c97224`. There is no dependency, release or config migration step.
+- Menu selection uses neutral checks after the name for connected Wi-Fi and
+  Bluetooth rows, the current media player and the default audio device, with
+  no selection band. Active segments and calendar today keep the original faint
+  translucent neutral accents with a 2 px neutral bottom line, and draw no hover
+  fill or selection rails.
+- The timer card has a blank duration field with a static caret, `Reset` and
+  `Start`, and no presets. A running timer draws an optional 2 px warm amber
+  line inside the bar on the edge facing the desktop (top of a bottom bar,
+  bottom of a top bar), shrinking toward the left; paused is gray and a
+  Pomodoro break uses active green. `settings.timerProgress` defaults to `true`,
+  is seeded at startup for an existing valid layout and on first save for new
+  files; `false` hides the line and its fast line cadence while the timer card
+  and completion alarms still work.
+- The battery card is `280 px`: a flat 34 px charge state row with percentage
+  meter, 20 px headings directly above 32 px segments, a 6 px intergroup gap,
+  controls aligned to the summary text inset, and no selection slide. Known
+  power modes stay icon-only; an unknown daemon profile switches to stacked
+  full-label rows with a neutral check.
+- Workspace pills keep the `14×6` focused and `10×6` unfocused geometry, the
+  `5 px`/`6 px` dots and the untouched left cell edge; focus morphs run over
+  `140 ms` with a quadratic ease-out on compositor frames and no idle timer.
+- The tray drawer is per output: the chevron moves left to reveal a stationary
+  right-anchored icon row, only settled icons are clickable, and the reveal uses
+  the bar's existing compositor frame callback at `150 ms` open / `110 ms`
+  close with no timers or moving hit boxes.
+- Disk shows `available` from statfs `Bavail` (writable space) with binary
+  units. The NixOS card labels the revision date separately from generation
+  dates and reads the running version and lock file once per snapshot.
 
-### Work to preserve
+### Included and rollback
 
 - #81–#101 culminated in 0.7.0 (`d30d60a`). See [TODO.md](TODO.md) for the
   neutral theme, cards, notification center, website, licensing, system
   modules, audio, updates, timer, workspace styles and release history.
-- #102, #103 and #105 covered discovery ownership and bounded Bluetooth
-  scanning, unboxed connection rows, filled workspace pills, foreground hover
-  feedback and compact battery and timer controls. See `cmd/obar/bluetooth.go`,
-  `internal/bluetooth`, `internal/menu` and `internal/modules/workspaces.go`.
-- #104 and #106 gated system probes and bar snapshots. In
-  `cmd/obar/lifecycle.go` and `main.go`, the layout and open cards jointly
-  determine demand for clock, updates, battery, Wi-Fi, Bluetooth and media.
-  Keep AI and GitHub request handling separate. Preserve deferred media IPC
-  cancellation and the shared audio path for the OSD.
+- #102–#106 remain in this line: #102/#105 cover discovery ownership and bounded
+  Bluetooth scanning, unboxed connection rows, filled workspace pills,
+  foreground-only hover and compact battery and timer controls; #104/#106 gate
+  system probes and bar snapshots. In `cmd/obar/lifecycle.go` and `main.go`,
+  the layout and open cards jointly determine demand for clock, updates,
+  battery, Wi-Fi, Bluetooth and media. Keep AI and GitHub request handling
+  separate. Preserve deferred media IPC cancellation and the shared audio path
+  for the OSD.
+- #111 (`01ecc2d`) reverted #107–#110, restoring only top and bottom bar edges.
+  The comparison with #106 remains `git diff 090e49d 34261b6 -- cmd internal`;
+  only the two Wi-Fi password callbacks in `cmd/obar/main.go` differ. Both keep
+  their original menu and prompt token source even if the live menu changes.
+  Preserve that fix from `7c97224`. No dependencies changed and there is no
+  other config migration step.
 
 ### Placement contract
 
@@ -47,28 +69,18 @@ prompt token source even if the live menu changes. Preserve that fix from
 ### Verification and follow-up
 
 Formatting, vet, build, the full uncached race suite and diff checks passed.
-On Niri 26.04, temporary settings, private D-Bus notifications and simulated
-audio changes exercised both automatic combinations and both bar edges with
-OSD pinned top and notifications pinned bottom. Both side flags were rejected.
-The placement, settings, OSD and notification tests cover the full pin matrix,
-same-edge margins and fallback. The [performance ledger](#performance-ledger)
-records the cold-cache run. No other compositor or manual drag was tested in
-this pass.
+Renderer tests cover the timer line with `settings.timerProgress` true and
+false, both tray scales, suppression of moving hit boxes and zero allocations at
+mid-width. Migration of an existing valid layout seeded only
+`timerProgress: true`. The isolated 60 s idle run measured 22.09 MiB PSS,
+27.93 MiB RSS, 0.25% CPU, 29 fds, 16 threads, two bar layers and no overlays.
+No physical device switches, real timer start or real pointer automation were
+exercised in this pass.
 
-For #112, the full race suite, build, vet, website and formatting checks passed.
-Niri live checks covered the battery, disk and updates cards. Renderer checks
-covered both timer edges and the workspace transition at 1× and 2×.
-The revised build used 0.25% CPU and 22.08 MiB PSS in the 60 s idle test.
-With the same dim layout, two outputs and no active overlays, the median of
-four samples at 40–70 s was 22.74 MiB PSS on the rollback build and 22.58 MiB
-on the revised build. A separate 150 s opaque run showed temporary shared
-memory growth and ended at 24.20 MiB PSS. The cause remains unconfirmed.
-Capture active layers and shared memory descriptors if it recurs.
-
-Separately check post-release timer, discovery and
-backend behavior against the public docs before the next release. Keep the
-multi-compositor workspace backend, screenshot tool and showcase video in
-the backlog. The older phase plans and measurements below are historical.
+The wiki covers the timer option, Bluetooth scan behavior, hardware fallbacks
+and mobile settings reference. Keep the multi-compositor workspace backend, screenshot
+tool and showcase video in the backlog. The older phase plans and measurements
+below are historical.
 
 ## Archived status (2026-12-06)
 

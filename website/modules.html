@@ -400,7 +400,7 @@
           <div><b>actions</b><span>left-click focus · scroll to step · middle-click style</span></div>
         </div>
         <p>Full-height sixteen-pixel cells sit flush against the left edge. The focused workspace is a raised neutral block with a semibold numeral; an active workspace on an unfocused monitor is a quieter recessed block; an urgent workspace gets a two-pixel danger bar at the bottom; inactive numerals stay dim.</p>
-        <p>Middle-click switches to the pill form without changing the row's width: a bright capsule marks the focused workspace, a quieter solid capsule marks an active workspace on an unfocused monitor, a danger dot marks urgent, and muted dots mark the rest. Focus moves morph the two affected cells over a <code>140 ms</code> quadratic ease-out on compositor frame callbacks, so a resting bar still holds no timer and an idle loop holds no callback. The choice persists as <code>settings.workspaceStyle</code>.</p>
+        <p>Middle-click switches to the pill form without changing the row's width: a bright capsule marks the focused workspace, a quieter solid capsule marks an active workspace on an unfocused monitor, a danger dot marks urgent, and muted dots mark the rest. Focus moves morph the two affected cells with a <code>140 ms</code> glide. The choice persists as <code>settings.workspaceStyle</code>.</p>
         <p>Left-click switches to a cell. Scrolling over the row steps to the previous or next workspace on that output. If <code>$NIRI_SOCKET</code> is unset, the row is absent and the rest of the bar is unchanged. Other compositor backends are not implemented yet.</p>
       </article>
 
@@ -446,7 +446,7 @@
         <p>The universal last-update module shows how many whole days have passed since the host's last package upgrade (or, on NixOS, the age of the running <code>nixpkgs</code> revision with <code>flake.lock</code> fallback). It appears as <code>updates</code>, is labelled <code>last update</code> in the layout editor, and migrates a legacy <code>nix</code> ID automatically.</p>
         <p>Each family reads the log that records real upgrades, not repository synchronisation:</p>
         <ul>
-          <li><strong>NixOS</strong>: <code>/etc/nixos/flake.lock</code> plus the running system revision and <code>/nix/var/nix/profiles</code> generations.</li>
+          <li><strong>NixOS</strong>: running system revision and <code>/nix/var/nix/profiles</code> generations, with optional <code>/etc/nixos/flake.lock</code> fallback.</li>
           <li><strong>Arch family</strong>: CachyOS, EndeavourOS, Manjaro, Garuda, Artix and Archcraft through full-upgrade transactions in <code>pacman.log</code>.</li>
           <li><strong>Ubuntu/Debian family</strong>: Pop!_OS, Linux Mint, Kubuntu, KDE neon, elementary, Zorin, Kali and MX through <code>Upgrade:</code> stanzas in APT <code>history.log</code>.</li>
           <li><strong>Fedora family</strong>: Nobara, AlmaLinux and Rocky through DNF4 <code>dnf.rpm.log</code> and DNF5 <code>dnf history list --json</code>.</li>
@@ -454,7 +454,7 @@
           <li><strong>openSUSE</strong>: Tumbleweed and Leap through upgrade transactions in <code>zypp/history</code>.</li>
         </ul>
         <p>The bar draws a native Nerd Font distro logo with a fallback chain, then the day count. An unknown or unreadable source shows <code>--</code> rather than a misleading zero. One inotify descriptor covers the family's log location, and there is no idle disk polling.</p>
-        <p>The cards show exact dates and never repeat the bar's relative day age. NixOS keeps its detailed card: a pinned release identity, a timestamp row whose label names the source (<code>nixpkgs revision</code> when the running system version is readable, <code>locked nixpkgs</code> when only <code>flake.lock</code> supplies a timestamp, or <code>flake.lock modified</code> when the lock file's mtime is the last-resort fallback), a <code>rebuild pending</code> row only when the lock is ahead of the running system, and a generation history that scrolls inside a dynamic height capped at <code>280 px</code> with the header pinned. The revision date comes from the matching nixpkgs input’s <code>lastModified</code> timestamp or the date in the running NixOS version. Each generation shows when its numbered profile link was created. Switching back to an older generation preserves that date. Every other distribution gets a compact card with its distro logo, name and last-updated date.</p>
+        <p>On NixOS, the card shows the running <code>nixpkgs revision</code> date and the creation dates of numbered generations. Fallback labels are <code>locked nixpkgs</code> and <code>flake.lock modified</code>. <code>rebuild pending</code> means the locked canonical nixpkgs revision differs from the running revision, not necessarily that it is newer. Other distributions show a compact last-updated date.</p>
       </article>
 
       <article class="module-doc" id="module-cpu">
@@ -519,8 +519,9 @@
           <div><b>states</b><span>off · powered · connected</span></div>
           <div><b>actions</b><span>left card · middle text mode</span></div>
         </div>
-        <p>The glyph has three states: a dim off icon, a powered icon, and a connected icon. With no adapter the module is hidden entirely and returns when BlueZ appears through <code>NameOwnerChanged</code>. Left-click opens the card: a power switch, a rescan button, connected rows with a neutral check after the name and quiet battery metadata, then <code>paired</code> and <code>available</code> sections. Unnamed nearby devices sit behind a single expandable row rather than disappearing.</p>
-        <p>Pairing uses an <code>org.bluez.Agent1</code> on its own connection that exists only while the card is open. It never calls <code>RequestDefaultAgent</code>, so it does not steal Noctalia's or another desktop's default pairing prompts. Forgetting a device is available from the row; there is no rfkill or discoverable switch.</p>
+        <p>Left-click the Bluetooth icon to turn Bluetooth on or off, pair a device or manage saved devices. A check marks each connected device. Expand the unnamed devices row to see nearby devices without names. The icon disappears when there is no adapter.</p>
+        <p>Use Refresh to start or stop an OBAR scan. Scans last up to 15 seconds. Opening the menu skips automatic scanning when Bluetooth audio is connected or the last scan was less than 30 seconds ago. Refresh is disabled during another app’s scan.</p>
+        <p>Keep the menu open while pairing. OBAR handles its own pairing prompts and leaves the system’s default pairing agent in place.</p>
       </article>
 
       <article class="module-doc" id="module-wifi">
@@ -554,7 +555,7 @@
           <div><b>card</b><span>flat state + % meter · power mode · charge-limit segments</span></div>
         </div>
         <p>The glyph uses a ten-step array, swapped for the charging array while charging and a full glyph at 100%. Charging takes the sage green; a battery at or below 10% takes the danger red even while plugged in, because the alert wins. Text mode shows <code>bat 76%</code>.</p>
-        <p>The compact <code>280 px</code> card puts everything on one surface. A flat charge state row shows the live state and bold percentage over a 6 px meter in a 34 px row, with no inner box. When controls follow, a 1 px divider with 4 px above and below separates them from the meter. Group headings sit directly above their segmented control, with 6 px between the power mode and charge limit groups. A <code>power mode</code> heading is followed by one segmented icon control in <code>power-saver</code> (leaf), <code>balanced</code> (scale), <code>performance</code> (gauge) order, then a <code>charge limit</code> heading with segmented buttons. The segmented controls align with the summary's text inset. If the daemon reports a profile outside those three, the control becomes stacked full-label rows and the current one carries a neutral check after its name. Active segments use a faint neutral wash with a 2 px neutral bottom line and primary foreground text; hover draws no fill, and connected rows draw no selection band. The sage tone is reserved for live charging and active status. OBAR prefers a writable sysfs threshold, which offers <code>60%</code>, <code>80%</code> and <code>100%</code>; the heading adds the value read back from the hardware only when no segment already shows the selected percentage. When sysfs is not writable, UPower is the fallback: its reported <code>&lt;N&gt;%</code> and <code>100%</code>, or <code>limit</code> / <code>full</code> with an <code>on</code> / <code>off</code> heading when no percentage is reported. Read-only hardware shows heading-only status. Threshold support, PolicyKit and the udev rule are covered in <a href="battery-power.html">Battery &amp; power</a>.</p>
+        <p>Left-click the battery to see its charge and controls. Select leaf for power saver, scale for balanced, or gauge for performance. Available charge-limit buttons depend on the hardware and permissions. See <a href="battery-power.html">Battery &amp; power</a> for setup and fallback controls.</p>
         <p>Switching the profile posts a native OBAR notification; repeated switches replace the existing toast in place instead of stacking another.</p>
       </article>
 
@@ -565,10 +566,10 @@
           <div><b>left-click</b><span>Monday-first month calendar</span></div>
           <div><b>right / middle</b><span>Notification Center / Timer</span></div>
         </div>
-        <p>The clock wakes at minute boundaries and after <code>systemd-logind</code> reports a resume, so a late timer still paints the current minute. It is the rightmost module in both tray modes.</p>
+        <p>The clock wakes at minute boundaries and after <code>systemd-logind</code> reports a resume, so a late timer still paints the current minute. It is rightmost by default in both tray modes and can be reordered.</p>
         <p>Left-click opens the calendar: a Monday-first six-row grid with month chevrons. Today is a faint neutral wash with a 2 px neutral bottom line and bright foreground text. Clicking the month or year title jumps back to today. Right-click opens the Notification Center. The calendar and notification center are the same card surface, so only one is open at a time. Do Not Disturb stays in the center's bell and in <code>obar --notify dnd</code>.</p>
         <p>Middle-click the clock or run <code>obar --menu timer</code>. Type a duration up to 24 hours and press Enter or Start. A bare number is minutes. You can also enter <code>1h30m</code> or <code>05:00</code> (minutes and seconds). Reset clears the field and any error.</p>
-        <p>A warm amber 2 px line shrinks toward the left along the edge facing the desktop. It sits at the top of a bottom bar or the bottom of a top bar. Middle-click the clock again to see the exact time, pause, resume or cancel. Pausing freezes the line in gray. Suspend time counts toward the deadline. The completion alert stays visible until dismissed, even during Do Not Disturb. Set <code>settings.timerProgress</code> to <code>false</code> in <a href="configuration.html#view-settings">view settings</a> to hide the line while the timer card and completion alert still work.</p>
+        <p>A warm amber 2 px line shrinks toward the left along the edge facing the desktop. It sits at the top of a bottom bar or the bottom of a top bar. Middle-click the clock again to see the exact time, pause, resume or cancel. Pausing freezes the line in gray. Suspend time counts toward the deadline. The completion alert stays visible until dismissed, even during Do Not Disturb. Set <code>settings.timerProgress</code> to <code>false</code> in <a href="configuration.html#view-settings">view settings</a> to hide the line while alarms still work.</p>
       </article>
 
       <article class="module-doc" id="module-wallpaper">

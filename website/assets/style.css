@@ -860,6 +860,11 @@ td:first-child {
   color: var(--fg);
 }
 
+td code,
+th code {
+  font-size: 13px;
+}
+
 td code {
   white-space: nowrap;
 }
@@ -2488,13 +2493,28 @@ table.compact td {
 @media (max-width: 720px) {
   p code,
   li code,
-  td code,
-  th code,
   h2 code,
   h3 code {
     white-space: normal;
     overflow-wrap: anywhere;
   }
+}
+
+@media (max-width: 720px) {
+  .view-settings table, .view-settings tbody, .view-settings tr, .view-settings td { display: block; }
+  .view-settings thead {
+    position: absolute;
+    width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }
+  .view-settings tr { border-bottom: 1px solid var(--border); padding: 10px 13px; }
+  .view-settings tr:last-child { border-bottom: 0; }
+  .view-settings td { padding: 3px 0; border: 0; overflow-wrap: anywhere; }
+  .view-settings td code { white-space: normal; overflow-wrap: anywhere; }
+  .view-settings td::before { color: var(--dim); font-weight: 600; margin-right: 0.5em; }
+  .view-settings td:first-child { font-weight: 700; }
+  .view-settings td:nth-child(2)::before { content: "Values: "; }
+  .view-settings td:nth-child(3)::before { content: "Default: "; }
 }
 
 /* Homepage supporters */
@@ -2571,4 +2591,3 @@ table.compact td {
   border-color: transparent;
   color: var(--dim);
 }
-

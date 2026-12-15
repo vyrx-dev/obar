@@ -87,16 +87,11 @@
     </div>
 
     <h2 id="popover">The power popover</h2>
-    <p>Left-click the battery module. The card is a compact <code>280 px</code> surface with three stacked pieces, no subpages:</p>
-    <ul>
-      <li><strong>Charge state row.</strong> One flat row with the live state: <code>charging</code>, <code>on battery</code>, <code>empty</code>, <code>full</code>, <code>paused</code> or <code>waiting</code>; a bold percentage; and a 6 px meter in a 34 px row. There is no inner box. The meter is critical at ≤10% and warning at 11–25% while discharging.</li>
-      <li><strong><code>power mode</code>.</strong> A heading with no duplicated value, then one horizontal segmented icon control: leaf for <code>power-saver</code>, scale for <code>balanced</code> and gauge for <code>performance</code>. One click sets the profile. When the daemon reports a profile outside those three, the control becomes stacked full-label rows and the current one carries a neutral check after its name.</li>
-      <li><strong><code>charge limit</code>.</strong> The heading shows the limit only when the selected button cannot convey it, then up to three segmented buttons. A writable sysfs threshold offers <code>60%</code>, <code>80%</code> and <code>100%</code>. A UPower-only machine offers its reported <code>&lt;N&gt;%</code> and <code>100%</code>, or <code>limit</code> / <code>full</code> with an <code>on</code> / <code>off</code> heading when no percentage is reported. Read-only hardware shows the current limit as heading-only status; unsupported hardware hides the section.</li>
-      <li><strong>One error line.</strong> A failed action leaves a single critical row rather than a growing log inside the card.</li>
-    </ul>
+    <p>Left-click the battery module to see charge and controls. Select the leaf for power saver, scale for balanced, or gauge for performance. If other profiles are available, select their labeled rows.</p>
+    <p>Writable hardware offers 60%, 80% and 100% charge limits. UPower may offer a limit and full charge instead. Read-only hardware shows status, and unsupported hardware hides the control.</p>
 
     <h2 id="profiles">Power profiles</h2>
-    <p>Profiles come from <code>power-profiles-daemon</code> through <code>powerprofilesctl list</code>, with the active one from <code>powerprofilesctl get</code>. The three canonical names are <code>performance</code>, <code>balanced</code> and <code>power-saver</code>; a machine that exposes fewer shows only the segments it has. Selecting a segment calls <code>powerprofilesctl set</code>. The active segment uses a faint neutral wash with a 2 px neutral bottom line and primary foreground text; hover draws no fill, and the heading carries no duplicated value. Green stays reserved for live charging and status. When controls are present, a 1 px divider with 4 px above and below separates them from the charge meter. Group headings sit directly above their segmented control with 6 px between groups, and the segmented controls align with the summary text inset.</p>
+    <p>Profiles come from <code>power-profiles-daemon</code>. Only profiles available on your machine are shown. Select one to switch it.</p>
 
     <div class="code">
       <div class="code-head"><span>bash · check the daemon</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>

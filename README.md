@@ -73,7 +73,7 @@ Key bar gestures: right-click empty bar for the layout editor, middle-click empt
 
 ## Configuration
 
-All user state persists in `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` (module placement/visibility plus `settings.barPosition`, `settings.notifyPosition`, `settings.osdPosition`, `settings.borderRadius`, `settings.surfaceOpacity`, `settings.trayMode`, `settings.mediaCompact`, `settings.workspaceStyle`, `settings.mediaPlayer`, `settings.diskPaths`, and `settings.textModules`). A legacy `"nix"` module ID migrates automatically to `"updates"` in both `modules` and `textModules`. Deleting `layout.json` restores defaults.
+All user state persists in `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` (module placement/visibility plus `settings.barPosition`, `settings.notifyPosition`, `settings.osdPosition`, `settings.borderRadius`, `settings.surfaceOpacity`, `settings.trayMode`, `settings.mediaCompact`, `settings.workspaceStyle`, `settings.mediaPlayer`, `settings.diskPaths`, `settings.timerProgress`, and `settings.textModules`). A legacy `"nix"` module ID migrates automatically to `"updates"` in both `modules` and `textModules`. Deleting `layout.json` restores defaults.
 
 OBAR intentionally has no theme file or configuration DSL — colors and geometry tokens live in [`internal/theme/theme.go`](internal/theme/theme.go). Core surfaces run on any `zwlr_layer_shell_v1` compositor; workspaces currently connect to Niri's `$NIRI_SOCKET` (multi-compositor workspace backends are tracked in [`TODO.md`](TODO.md)).
 

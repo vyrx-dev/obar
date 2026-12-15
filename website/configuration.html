@@ -75,7 +75,8 @@
       <pre><code class="language-plain">${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json</code></pre>
     </div>
 
-    <p>If the file is missing, OBAR starts with the default layout. If it is malformed, the loader returns an error and the bar keeps its in-memory defaults; the file is not rewritten until you make a change. Reads are capped at 1 MiB, and every save writes a temporary file in the same directory, fsyncs it, renames it over the old file, then syncs the directory.</p>
+    <p>If the file is missing, OBAR uses defaults and creates it on the first saved change. The layout editor applies changes immediately. After editing JSON by hand, restart OBAR. If the JSON is invalid, OBAR uses defaults and cannot save changes until you fix the file.</p>
+    <p>See <a href="#view-settings">view settings and defaults</a>, the <a href="#reference">full key reference</a>, or the <a href="#flags">startup flags</a> and <a href="#ipc">runtime commands</a>.</p>
 
     <div class="note">
       <span class="note-label">Unknown keys survive</span>
@@ -83,7 +84,7 @@
     </div>
 
     <h2 id="example">A complete example</h2>
-    <p>This is the default arrangement written out explicitly, plus a rounded-surface preference. The order of rows is the order they draw within each section.</p>
+    <p>This customized example uses the default module arrangement, but selects Spotify, text labels and rounded surfaces. Rows draw in order within each section. See the reference below for defaults.</p>
 
     <div class="code">
       <div class="code-head"><span>json · layout.json</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
@@ -117,7 +118,8 @@
     "textModules": ["cpu", "memory", "disk"],
     "notifyPosition": "auto",
     "osdPosition": "auto",
-    "borderRadius": 8
+    "borderRadius": 8,
+    "diskPaths": ["~/Downloads", "~/Desktop", "~/Music", "~/Pictures", "~/Videos"]
   }
 }</code></pre>
     </div>
@@ -155,34 +157,24 @@
     <p>The loader also normalizes the array: the first duplicate wins, missing known modules are appended enabled at the end of their default section, and the result is sorted by section then order. That is why an old file keeps working after a new module is added.</p>
 
     <h3 id="view-settings">View settings</h3>
-    <div class="table-wrap">
+    <div class="table-wrap view-settings">
       <table>
         <thead><tr><th>Key</th><th>Values</th><th>Default</th><th>Effect</th></tr></thead>
         <tbody>
           <tr><td><code>barPosition</code></td><td><code>bottom</code> · <code>top</code></td><td><code>bottom</code></td><td>Screen edge for the bar. Dragging the bar or using <code>-position</code> changes the session; a settled drag writes this key.</td></tr>
-          <tr><td><code>trayMode</code></td><td><code>normal</code> · <code>drawer</code></td><td><code>normal</code></td><td>Normal is the inline icon row. Drawer keeps a chevron and expands the icons on hover.</td></tr>
+          <tr><td><code>trayMode</code></td><td><code>normal</code> · <code>drawer</code></td><td><code>normal</code></td><td>Normal is the inline icon row. Hover over the drawer chevron to move it left and reveal stationary icons on its right.</td></tr>
           <tr><td><code>surfaceOpacity</code></td><td><code>opaque</code> · <code>dim</code></td><td><code>opaque</code></td><td>Base surface alpha <code>1.0</code> or <code>0.85</code>. Text, icons, borders and panels stay opaque.</td></tr>
-          <tr><td><code>mediaCompact</code></td><td>bool</td><td><code>false</code></td><td><code>false</code> draws the headphones glyph plus the song title, capped at 32 runes. Middle-click sets <code>true</code>, which collapses the label to the headphones glyph alone.</td></tr>
-          <tr><td><code>timerProgress</code></td><td>bool</td><td><code>true</code></td><td>Set to <code>false</code> to hide the timer line. The timer menu and alarms still work. Restart OBAR after editing. Generated on first save and added to existing valid layouts on startup when missing.</td></tr>
-          <tr><td><code>workspaceStyle</code></td><td><code>numbers</code> · <code>pills</code></td><td><code>numbers</code></td><td>Numbered draws the flush sixteen-pixel numeral cells. Pills keeps the same cell width and draws a focused capsule, a quieter solid capsule for an active workspace on an unfocused monitor, a danger dot for urgent and muted dots at rest; focus moves morph over 140 ms on compositor frames. Middle-click the workspace row to toggle it.</td></tr>
+          <tr><td><code>mediaCompact</code></td><td>bool</td><td><code>false</code></td><td>Set to <code>true</code> to show only the headphones icon. By default the title appears beside it (up to 32 characters). Middle-click to switch modes.</td></tr>
+          <tr><td><code>timerProgress</code></td><td>bool</td><td><code>true</code></td><td>Set to <code>false</code> and restart OBAR to hide the line. The timer and alarms still work. OBAR adds this key on first save or when it opens an existing layout without it.</td></tr>
+          <tr><td><code>workspaceStyle</code></td><td><code>numbers</code> · <code>pills</code></td><td><code>numbers</code></td><td>Choose numbered cells or pills; middle-click the workspace row to toggle. Pills distinguish focused, active and urgent workspaces.</td></tr>
           <tr><td><code>mediaPlayer</code></td><td>string</td><td><em>automatic</em></td><td>The player chosen in the media card. An empty value removes the key and returns to automatic selection.</td></tr>
-          <tr><td><code>diskPaths</code></td><td>array of strings</td><td><em>seeded defaults</em></td><td>The single folder list for the Disk card. When the key is omitted, an existing <code>layout.json</code> is seeded with <code>~/Downloads</code>, <code>~/Desktop</code>, <code>~/Music</code>, <code>~/Pictures</code> and <code>~/Videos</code>. Up to six entries are scanned and sorted by size. An explicit <code>[]</code> hides the folders section and skips the scan. Supports <code>~</code>; mount points render as separate storage meters below <code>/</code>; nested directories are listed without double-counting; missing or inaccessible paths are skipped.</td></tr>
+          <tr><td><code>diskPaths</code></td><td>array of strings</td><td><em>seeded defaults</em></td><td>Disk card folders default to <code>~/Downloads</code>, <code>~/Desktop</code>, <code>~/Music</code>, <code>~/Pictures</code> and <code>~/Videos</code>. Up to six paths are scanned and sorted by size; <code>[]</code> skips the scan and hides folders. Supports <code>~</code>; mount points get separate meters, nested paths are not double-counted, and inaccessible paths are skipped.</td></tr>
           <tr><td><code>textModules</code></td><td>array of IDs</td><td><em>empty</em></td><td>Modules drawn with their text label instead of the glyph. Canonical order is <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code>, <code>updates</code>. A legacy <code>nix</code> entry migrates to <code>updates</code> automatically. Unknown and duplicate IDs are dropped.</td></tr>
           <tr><td><code>notifyPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code></td><td>Where notification popups sit. <code>auto</code> is opposite the bar edge. A pinned overlay that would share the bar's edge clears the bar automatically.</td></tr>
           <tr><td><code>osdPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code></td><td>Same choice, independently, for the brightness and volume OSD.</td></tr>
-          <tr><td><code>borderRadius</code></td><td>integer 0–16</td><td><em>omitted</em></td><td>Optional rounding for menus, panels, floating popups, and the OSD; the bar stays square. Values above 16 are clamped. Negative, fractional and non-numeric values are ignored. <code>8</code> gives 8 px outer cards and 6 px inner panels; <code>4</code> gives 4 px and 2 px; <code>0</code> is sharp everywhere.</td></tr>
+          <tr><td><code>borderRadius</code></td><td>integer 0–16</td><td><code>0</code></td><td>Rounds menus, panels, popups and the OSD; the bar stays square. Values above 16 are clamped; negative, fractional and non-numeric values are ignored.</td></tr>
         </tbody>
       </table>
-    </div>
-
-    <div class="note warn">
-      <span class="note-label">Current schema</span>
-      <p>There is no <code>transparent</code>, <code>blur</code>, or <code>opacity</code> key in the current build. Translucency is <code>settings.surfaceOpacity</code> (<code>opaque</code> or <code>dim</code>, 0.85); blur is configured on the compositor side with <code>ext_background_effect_v1</code>. <code>borderRadius</code> is the only runtime visual override.</p>
-    </div>
-
-    <div class="note">
-      <span class="note-label">What “omitted” means for corners</span>
-      <p>The bar is an edge-to-edge rectangular surface and always stays square. Without <code>borderRadius</code>, menus, inner panels, Notification Center cards, floating notification popups and the OSD capsule stay crisp at 0 px. Setting <code>borderRadius</code> rounds those menus, panels, popups and OSDs through the theme's runtime getters; setting <code>0</code> is the same as omitting it.</p>
     </div>
 
     <h2 id="layout-editor">The layout editor</h2>
@@ -222,37 +214,8 @@
 
     <p>Gestures only start on genuinely empty bar space. Every drawn module hit box, and the tray's per-icon boxes, is excluded, so a click on a module always belongs to that module.</p>
 
-    <h2 id="theming">Theming philosophy</h2>
-    <p>OBAR has no theme file and no configuration DSL. Colors, type sizes, paddings, radii, easing and opacity are compiled-in constants in <code>internal/theme/theme.go</code>. There is no runtime palette, no per-module CSS, and no way to point the bar at someone else's theme. That is a deliberate trade: one source of truth, no parser, no mismatched fallbacks.</p>
-
-    <p>The palette is neutral obsidian and graphite. Every neutral keeps <code>R == G == B</code> so no cool-blue cast leaks into the chrome; the workspace states use the same neutral family.</p>
-
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Token family</th><th>Value</th><th>Used for</th></tr></thead>
-        <tbody>
-          <tr><td>Bar / menu / OSD base</td><td><code>#141414</code></td><td>Edge-to-edge bar, cards, OSD capsule and toast surfaces.</td></tr>
-          <tr><td>Prompt background</td><td><code>#1a1a1a</code></td><td>Compact password and confirmation sub-cards.</td></tr>
-          <tr><td>Divider</td><td><code>#2a2a2a</code></td><td>1 px card borders, hairlines and inner frames.</td></tr>
-          <tr><td>Selected / track</td><td><code>#2b2b2b</code></td><td>Selected row, sliders, meters, OSD track.</td></tr>
-          <tr><td>Hover</td><td><code>#222222</code></td><td>Row and control hover fill.</td></tr>
-          <tr><td>Selection lift</td><td><code>rgba(255,255,255,0.063)</code> to <code>rgba(255,255,255,0.11)</code></td><td>Active box, segmented cell, hovered feed card and Calendar today rail; the 2 px rail is <code>#e4e4e4</code>, never green.</td></tr>
-          <tr><td>Inner panel wash</td><td><code>rgba(255,255,255,0.043)</code></td><td>Frosted-glass boxes inside volume, AI and hero cards.</td></tr>
-          <tr><td>Primary text</td><td><code>#e4e4e4</code></td><td>Module values, card titles, transport glyphs.</td></tr>
-          <tr><td>Secondary / dim</td><td><code>#949494</code> / <code>#666666</code></td><td>Metadata, disabled rows, zero counts, off states.</td></tr>
-          <tr><td>Focused workspace</td><td><code>#323232</code> on <code>#f0f0f0</code></td><td>The focused workspace cell.</td></tr>
-          <tr><td>Active elsewhere</td><td><code>#202020</code> on <code>#a8a8a8</code></td><td>The active workspace on an unfocused monitor.</td></tr>
-          <tr><td>Inactive workspace</td><td><code>#666666</code></td><td>Workspace numbers with no focus or activity.</td></tr>
-          <tr><td>Active / success</td><td><code>#7da680</code></td><td>Sage dot, charging battery, active AI account, current Nix generation. Never a selection or hover state.</td></tr>
-          <tr><td>Warning</td><td><code>#cca86e</code></td><td>Last update 7–13 days, AI at or above 75%.</td></tr>
-          <tr><td>Danger</td><td><code>#d88484</code></td><td>CPU at or above 92%, battery at or below 10%, critical rows.</td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <p>Selection, hover, segmented active cells and the Calendar today rail stay monochrome neutral. The sage green is reserved for live operational status, so a selected control can never be mistaken for a running state.</p>
-
-    <p>If you need a different palette, change <code>internal/theme/theme.go</code> and rebuild. That keeps the token set honest: there is no runtime theme that can drift away from the renderer.</p>
+    <h2 id="theming">Appearance</h2>
+    <p>Set <code>settings.surfaceOpacity</code> and <code>settings.borderRadius</code> in view settings, and configure <a href="blur.html">compositor blur</a> for translucency. To change other visual tokens, edit <code>internal/theme/theme.go</code> and rebuild OBAR.</p>
 
     <h2 id="flags">Startup flags</h2>
     <div class="table-wrap">
@@ -269,13 +232,8 @@
       </table>
     </div>
 
-    <div class="note">
-      <span class="note-label">Flag set</span>
-      <p>These six flags are the complete current set. There is no <code>-layout</code>, <code>--reload</code>, or <code>--quit</code> flag. The layout editor opens from <code>obar --menu layout</code> or a right-click on empty bar space; manual JSON edits take effect on the next start.</p>
-    </div>
-
     <h2 id="ipc">Runtime IPC commands</h2>
-    <p>A running instance listens on <code>$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock</code>. Commands talk to that bar and exit; they never start a second instance. <code>--menu</code>, <code>--bar</code>, <code>--notify</code> and <code>--wall</code> are mutually exclusive.</p>
+    <p>A running instance listens on <code>$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock</code>. If <code>WAYLAND_DISPLAY</code> is a path, its basename is used in the socket name. These four IPC command families are separate from the six startup flags. Commands talk to that bar and exit; they never start a second instance. <code>--menu</code>, <code>--bar</code>, <code>--notify</code> and <code>--wall</code> are mutually exclusive.</p>
 
     <h3>Cards</h3>
     <div class="code">
@@ -299,7 +257,7 @@ obar --menu wallpaper
 obar --menu wifi</code></pre>
     </div>
 
-    <p>The tray is not a card; it is one surface per item. A module without a card has no menu name.</p>
+    <p>Open a tray menu by clicking its icon.</p>
 
     <h3>Bar, notifications and wallpaper</h3>
     <div class="table-wrap">
@@ -349,7 +307,7 @@ obar --menu wifi</code></pre>
       <a class="sub" href="#view-settings">View settings</a>
       <a href="#layout-editor">The layout editor</a>
       <a href="#gestures">Empty-bar gestures</a>
-      <a href="#theming">Theming philosophy</a>
+      <a href="#theming">Appearance</a>
       <a href="#flags">Startup flags</a>
       <a href="#ipc">Runtime IPC</a>
     </nav>
