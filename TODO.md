@@ -1,12 +1,11 @@
 # TODO
 
-## Branch work (feat/live-layout-and-tray)
+## 0.8.1
 
-Current branch notes; the 0.8.0 notes below are historical.
 
-See [PROGRESS.md](PROGRESS.md) for the current branch work and the Later / Post-release roadmap below for the backlog.
+See [PROGRESS.md](PROGRESS.md) for the 0.8.1 changes and the Later / Post-release roadmap below for the backlog.
 
-## Current state (0.8.0)
+## Released baseline (0.8.0)
 
 **Changes for 0.8.0** (version `0.8.0` in `cmd/obar/main.go`):
 - **Menu consistency**: connected Wi-Fi/Bluetooth rows, the current media player and the default audio device use a neutral check after the name with no selection band; active segments and calendar today keep the original faint translucent neutral accents with a 2 px neutral bottom line and no hover fill or selection rails.
