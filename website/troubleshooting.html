@@ -195,7 +195,7 @@ niri msg layers</code></pre>
     <p>If an item is intentionally passive, it is hidden by default. Restart OBAR with <code>-tray-show-passive</code> to show those items. If two watchers fight over the name, stop the other one; OBAR does not try to take a name that is already owned. A tray item that supplies only an SVG is rasterised in-process, so missing <code>rsvg-convert</code> is not the cause; a missing image still draws a dim placeholder rather than disappearing.</p>
 
     <h2 id="reset">Reset the layout</h2>
-    <p>Delete the config file and restart the bar. This restores the default module arrangement and default view settings. The file is recreated on the next settled change.</p>
+    <p>Delete the config file and restart the bar. At startup OBAR creates a fresh file with <code>"version": 1</code>, the default fifteen module rows and all twelve settings explicit. A running bar keeps its previous live state when the file is deleted until it restarts.</p>
 
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
@@ -204,7 +204,8 @@ pkill -x obar
 obar &amp;</code></pre>
     </div>
 
-    <p>To keep your settings but reset only the module array, remove the <code>modules</code> key from the JSON and restart. The loader appends every known module enabled at its default section. Back up the file first if you have hand-written keys you care about.</p>
+    <p>To reset without restarting, save <code>{}</code> to <code>layout.json</code>: external edits reload automatically and defaults apply to the live bar. To keep your settings but reset only the module array, remove the <code>modules</code> key; the default rows return on reload or restart. The next OBAR save fills all absent defaults back into the file. Back up the file first if you have hand-written keys you care about.</p>
+    <p>If an external edit does not apply, check the JSON and the log line starting <code>obar: settings reload:</code>. Malformed JSON or an invalid known setting is rejected and the previous live state is kept until the file is corrected; there is no <code>--reload</code> command. A <code>-position</code> flag also keeps overriding <code>barPosition</code> on screen for that session.</p>
 
     <h2 id="diagnostics">Collecting a useful report</h2>
     <p>If none of the above fits, these outputs make a bug report actionable without exposing notification contents or tokens:</p>

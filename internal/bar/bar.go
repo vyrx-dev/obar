@@ -32,6 +32,7 @@ type Backends struct {
 	Network   *network.Client
 	Bluetooth *bluetooth.Client
 	Media     *mpris.Client
+	Tray      *tray.Client
 }
 
 // Clients groups the event sources a bar draws from so New's signature stays
@@ -67,6 +68,16 @@ type Clients struct {
 type traySource interface {
 	VisibleCount() int
 	Entries(scale int32) []tray.Entry
+}
+
+// traySourceFrom maps a disabled nil client to a nil interface. Assigning the
+// typed pointer directly would leave a non-nil interface whose method calls
+// panic.
+func traySourceFrom(client *tray.Client) traySource {
+	if client == nil {
+		return nil
+	}
+	return client
 }
 
 // ModuleID indexes one bar module. The order matches settings.ModuleIDs and
@@ -377,7 +388,7 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 		githubUnread:  clients.GitHubUnread,
 		timerLine:     clients.TimerLine,
 		media:         clients.Media,
-		tray:          clients.Tray,
+		tray:          traySourceFrom(clients.Tray),
 	}
 	if clients.WorkspaceStyle == modules.WorkspacePills {
 		b.workspaceStyle.Store(uint32(modules.WorkspacePills))
@@ -403,17 +414,20 @@ func (b *Bar) Invalidate() { b.surface.Invalidate() }
 // nil client means the backend is not running, so the affected module hides
 // cleanly until demand starts it again.
 func (b *Bar) SetBackends(backends Backends) {
+	trayClient := traySourceFrom(backends.Tray)
 	b.backendMu.Lock()
 	changed := b.battery != backends.Battery ||
 		b.updates != backends.Updates ||
 		b.wifi != backends.Network ||
 		b.bluetooth != backends.Bluetooth ||
-		b.media != backends.Media
+		b.media != backends.Media ||
+		b.tray != trayClient
 	b.battery = backends.Battery
 	b.updates = backends.Updates
 	b.wifi = backends.Network
 	b.bluetooth = backends.Bluetooth
 	b.media = backends.Media
+	b.tray = trayClient
 	b.backendMu.Unlock()
 	if changed {
 		b.invalidate()
@@ -1060,6 +1074,7 @@ func (b *Bar) snapshot(scale int32, enabled [NumModules]bool) moduleSnapshot {
 	wifiClient := b.wifi
 	bluetoothClient := b.bluetooth
 	mediaClient := b.media
+	trayClient := b.tray
 	b.backendMu.RUnlock()
 
 	if enabled[ModuleWorkspaces] && b.niri != nil {
@@ -1074,14 +1089,14 @@ func (b *Bar) snapshot(scale int32, enabled [NumModules]bool) moduleSnapshot {
 			state.batteryPercentage, state.batteryState, state.batteryOK = percentage, status, true
 		}
 	}
-	state.trayPresent = enabled[ModuleTray] && b.tray != nil && b.tray.VisibleCount() > 0
+	state.trayPresent = enabled[ModuleTray] && trayClient != nil && trayClient.VisibleCount() > 0
 	state.trayDrawer = b.trayDrawer.Load()
 	switch {
 	case !state.trayPresent:
 		b.trayTransition.Reset()
 	case !state.trayDrawer:
 		b.trayTransition.Reset()
-		state.trayEntries = b.tray.Entries(scale)
+		state.trayEntries = trayClient.Entries(scale)
 	default:
 		now := time.Now()
 		drawer := trayTransitionState{
@@ -1091,7 +1106,7 @@ func (b *Bar) snapshot(scale int32, enabled [NumModules]bool) moduleSnapshot {
 		}
 		// Keep drawing icons during collapse, but skip icon lookups at rest.
 		if drawer.hovered || drawer.holdOpen || b.trayTransition.sampleAt(now) > drawer.collapsed {
-			state.trayEntries = b.tray.Entries(scale)
+			state.trayEntries = trayClient.Entries(scale)
 		}
 		drawer.expanded = modules.TrayWidth(b.faces, state.trayEntries, scale, true, true)
 		state.trayWidth, state.trayAnimating = b.trayTransition.Advance(now, drawer)

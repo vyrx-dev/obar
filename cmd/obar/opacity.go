@@ -3,7 +3,7 @@ package main
 import (
 	"github.com/vyrx-dev/obar/internal/bar"
 	"github.com/vyrx-dev/obar/internal/menu"
-	"github.com/vyrx-dev/obar/internal/osd"
+	"github.com/vyrx-dev/obar/internal/settings"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
@@ -16,9 +16,6 @@ func opacityClickCandidate(button uint32, target clickTarget, dragAllowed bool) 
 	return button == wl.BtnLeft && target == targetElsewhere && dragAllowed
 }
 
-// toggleSurfaceOpacity flips the base alpha and repaints every surface that is
-// on screen now. The caller records the settled value in settings; this function
-// writes no file and arms no timer.
 // opacityMenuList flattens every card map the opacity toggle must repaint.
 // GitHub is included here so an open GitHub card follows the global alpha.
 func opacityMenuList(groups ...map[*bar.Bar]*menu.Menu) []*menu.Menu {
@@ -35,26 +32,13 @@ func opacityMenuList(groups ...map[*bar.Bar]*menu.Menu) []*menu.Menu {
 	return menus
 }
 
-// toggleSurfaceOpacity flips the base alpha and repaints every surface that is
-// on screen now. The caller records the settled value in settings; this function
-// writes no file and arms no timer.
-func toggleSurfaceOpacity(bars []*bar.Bar, menus []*menu.Menu, osdGroup *osd.Group) {
+// toggleSurfaceOpacity returns the setting to persist. The caller repaints
+// through the same path used by live configuration changes.
+func toggleSurfaceOpacity() string {
 	if theme.SurfaceOpacity.Load() == uint32(theme.SurfaceOpacityOpaque) {
 		theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
-	} else {
-		theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
+		return settings.SurfaceOpacityDimmed
 	}
-	for _, b := range bars {
-		if b != nil {
-			b.Invalidate()
-		}
-	}
-	for _, m := range menus {
-		if m != nil {
-			m.Invalidate()
-		}
-	}
-	if osdGroup != nil {
-		osdGroup.Repaint()
-	}
+	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
+	return settings.SurfaceOpacityOpaque
 }

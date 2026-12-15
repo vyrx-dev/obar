@@ -51,11 +51,11 @@ func TestToggleSurfaceOpacityFlipsAndWritesNoSettings(t *testing.T) {
 	}
 
 	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
-	toggleSurfaceOpacity(nil, nil, nil)
+	toggleSurfaceOpacity()
 	if got := theme.SurfaceOpacity.Load(); got != uint32(theme.SurfaceOpacityDimmed) {
 		t.Fatalf("first toggle = %d, want %d", got, theme.SurfaceOpacityDimmed)
 	}
-	toggleSurfaceOpacity(nil, nil, nil)
+	toggleSurfaceOpacity()
 	if got := theme.SurfaceOpacity.Load(); got != uint32(theme.SurfaceOpacityOpaque) {
 		t.Fatalf("second toggle = %d, want %d", got, theme.SurfaceOpacityOpaque)
 	}

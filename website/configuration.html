@@ -69,72 +69,66 @@
     </header>
 
     <h2 id="file">The config file</h2>
-    <p>OBAR reads and writes exactly one file:</p>
+    <p>OBAR stores the layout and settings in one JSON file.</p>
     <div class="code">
       <div class="code-head"><span>path</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-plain">${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json</code></pre>
     </div>
 
-    <p>If the file is missing, OBAR uses defaults and creates it on the first saved change. The layout editor applies changes immediately. After editing JSON by hand, restart OBAR. If the JSON is invalid, OBAR uses defaults and cannot save changes until you fix the file.</p>
-    <p>See <a href="#view-settings">view settings and defaults</a>, the <a href="#reference">full key reference</a>, or the <a href="#flags">startup flags</a> and <a href="#ipc">runtime commands</a>.</p>
+    <p>At startup, OBAR creates a missing file and fills absent keys with defaults without changing current values. Save <code>layout.json</code> to apply edits; see <a href="#live-reload">live reload</a>.</p>
 
-    <div class="note">
-      <span class="note-label">Unknown keys survive</span>
-      <p>The layout editor owns only the top-level <code>modules</code> array. A save preserves every <code>settings</code> key and any unknown top-level keys, so hand-written annotations are not silently discarded.</p>
-    </div>
-
-    <h2 id="example">A complete example</h2>
-    <p>This customized example uses the default module arrangement, but selects Spotify, text labels and rounded surfaces. Rows draw in order within each section. See the reference below for defaults.</p>
+    <h2 id="example">Default layout.json</h2>
+    <p>A new file is created at startup with these defaults. All fifteen module rows and all twelve settings are explicit. Rows draw in order within each section; an empty <code>mediaPlayer</code> selects automatically and an empty <code>textModules</code> keeps icon mode.</p>
 
     <div class="code">
       <div class="code-head"><span>json · layout.json</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-json">{
   "version": 1,
   "modules": [
-    { "id": "workspaces", "enabled": true, "section": "left", "order": 0 },
-    { "id": "media", "enabled": true, "section": "center", "order": 0 },
-    { "id": "recording", "enabled": true, "section": "right", "order": 0 },
-    { "id": "tray", "enabled": true, "section": "right", "order": 1 },
-    { "id": "updates", "enabled": true, "section": "right", "order": 2 },
-    { "id": "cpu", "enabled": true, "section": "right", "order": 3 },
-    { "id": "memory", "enabled": true, "section": "right", "order": 4 },
-    { "id": "disk", "enabled": true, "section": "right", "order": 5 },
-    { "id": "ai", "enabled": true, "section": "right", "order": 6 },
-    { "id": "github", "enabled": true, "section": "right", "order": 7 },
-    { "id": "bluetooth", "enabled": true, "section": "right", "order": 8 },
-    { "id": "wifi", "enabled": true, "section": "right", "order": 9 },
-    { "id": "volume", "enabled": true, "section": "right", "order": 10 },
-    { "id": "battery", "enabled": true, "section": "right", "order": 11 },
-    { "id": "clock", "enabled": true, "section": "right", "order": 12 }
+    {"id": "workspaces", "enabled": true, "section": "left", "order": 0},
+    {"id": "media", "enabled": true, "section": "center", "order": 0},
+    {"id": "recording", "enabled": true, "section": "right", "order": 0},
+    {"id": "tray", "enabled": true, "section": "right", "order": 1},
+    {"id": "updates", "enabled": true, "section": "right", "order": 2},
+    {"id": "cpu", "enabled": true, "section": "right", "order": 3},
+    {"id": "memory", "enabled": true, "section": "right", "order": 4},
+    {"id": "disk", "enabled": true, "section": "right", "order": 5},
+    {"id": "ai", "enabled": true, "section": "right", "order": 6},
+    {"id": "github", "enabled": true, "section": "right", "order": 7},
+    {"id": "bluetooth", "enabled": true, "section": "right", "order": 8},
+    {"id": "wifi", "enabled": true, "section": "right", "order": 9},
+    {"id": "volume", "enabled": true, "section": "right", "order": 10},
+    {"id": "battery", "enabled": true, "section": "right", "order": 11},
+    {"id": "clock", "enabled": true, "section": "right", "order": 12}
   ],
   "settings": {
     "barPosition": "bottom",
-    "trayMode": "normal",
-    "surfaceOpacity": "opaque",
+    "borderRadius": 0,
+    "diskPaths": ["~/Downloads", "~/Desktop", "~/Music", "~/Pictures", "~/Videos"],
     "mediaCompact": false,
-    "timerProgress": true,
-    "mediaPlayer": "spotify",
-    "workspaceStyle": "numbers",
-    "textModules": ["cpu", "memory", "disk"],
+    "mediaPlayer": "",
     "notifyPosition": "auto",
     "osdPosition": "auto",
-    "borderRadius": 8,
-    "diskPaths": ["~/Downloads", "~/Desktop", "~/Music", "~/Pictures", "~/Videos"]
+    "surfaceOpacity": "opaque",
+    "textModules": [],
+    "timerProgress": true,
+    "trayMode": "normal",
+    "workspaceStyle": "numbers"
   }
 }</code></pre>
     </div>
 
     <h2 id="reference">Key reference</h2>
-    <p>All keys are optional. An absent or unknown value falls back to the default rather than failing the load.</p>
+    <p>All keys are optional. Absent values use their defaults.</p>
 
     <h3 id="top-level">Top level</h3>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Key</th><th>Type</th><th>Behavior</th></tr></thead>
         <tbody>
-          <tr><td><code>version</code></td><td>number</td><td>Schema marker. A save writes <code>1</code> when the key is absent. The current loader does not interpret the number.</td></tr>
-          <tr><td><code>modules</code></td><td>array</td><td>The ordered module layout. See below.</td></tr>
-          <tr><td><code>settings</code></td><td>object</td><td>View preferences. A non-object value logs once and is treated as empty.</td></tr>
+          <tr><td><code>version</code></td><td>number</td><td>Schema marker. Creation and saves write <code>1</code> when the key is absent. The current loader does not interpret the number.</td></tr>
+          <tr><td><code>modules</code></td><td>array</td><td>The ordered module layout. Missing arrays use the default rows, written by startup or the next save. See below.</td></tr>
+          <tr><td><code>settings</code></td><td>object</td><td>View preferences. Missing settings default, written by startup or the next save. A non-object value logs once and is treated as empty on load; a save repairs it.</td></tr>
         </tbody>
       </table>
     </div>
@@ -144,7 +138,7 @@
       <table>
         <thead><tr><th>Field</th><th>Type</th><th>Behavior</th></tr></thead>
         <tbody>
-          <tr><td><code>id</code></td><td>string</td><td>One of the fifteen module IDs. Unknown IDs are dropped.</td></tr>
+          <tr><td><code>id</code></td><td>string</td><td>One of the fifteen module IDs. Unknown IDs are dropped on load.</td></tr>
           <tr><td><code>enabled</code></td><td>bool</td><td>Defaults to <code>true</code> when absent. A disabled row keeps its section and order, so re-enabling returns it to the same place.</td></tr>
           <tr><td><code>section</code></td><td>string</td><td><code>left</code>, <code>center</code> or <code>right</code>. A bad value falls back to the module's default section.</td></tr>
           <tr><td><code>order</code></td><td>number</td><td>Position within the section. Sections are renumbered stably on load, disabled rows included.</td></tr>
@@ -161,21 +155,25 @@
       <table>
         <thead><tr><th>Key</th><th>Values</th><th>Default</th><th>Effect</th></tr></thead>
         <tbody>
-          <tr><td><code>barPosition</code></td><td><code>bottom</code> · <code>top</code></td><td><code>bottom</code></td><td>Screen edge for the bar. Dragging the bar or using <code>-position</code> changes the session; a settled drag writes this key.</td></tr>
-          <tr><td><code>trayMode</code></td><td><code>normal</code> · <code>drawer</code></td><td><code>normal</code></td><td>Normal is the inline icon row. Hover over the drawer chevron to move it left and reveal stationary icons on its right.</td></tr>
+          <tr><td><code>barPosition</code></td><td><code>bottom</code> · <code>top</code></td><td><code>bottom</code></td><td>Screen edge for the bar. Dragging the bar saves the new edge. An explicit <code>-position</code> flag wins on screen for the session and is not written back.</td></tr>
+          <tr><td><code>trayMode</code></td><td><code>normal</code> · <code>drawer</code></td><td><code>normal</code></td><td>Normal shows all icons. In drawer mode, hover over the chevron to reveal the icons together. Click an icon once the drawer opens.</td></tr>
           <tr><td><code>surfaceOpacity</code></td><td><code>opaque</code> · <code>dim</code></td><td><code>opaque</code></td><td>Base surface alpha <code>1.0</code> or <code>0.85</code>. Text, icons, borders and panels stay opaque.</td></tr>
           <tr><td><code>mediaCompact</code></td><td>bool</td><td><code>false</code></td><td>Set to <code>true</code> to show only the headphones icon. By default the title appears beside it (up to 32 characters). Middle-click to switch modes.</td></tr>
-          <tr><td><code>timerProgress</code></td><td>bool</td><td><code>true</code></td><td>Set to <code>false</code> and restart OBAR to hide the line. The timer and alarms still work. OBAR adds this key on first save or when it opens an existing layout without it.</td></tr>
+          <tr><td><code>timerProgress</code></td><td>bool</td><td><code>true</code></td><td>Set to <code>false</code> to hide the line. The timer and alarms still work.</td></tr>
           <tr><td><code>workspaceStyle</code></td><td><code>numbers</code> · <code>pills</code></td><td><code>numbers</code></td><td>Choose numbered cells or pills; middle-click the workspace row to toggle. Pills distinguish focused, active and urgent workspaces.</td></tr>
-          <tr><td><code>mediaPlayer</code></td><td>string</td><td><em>automatic</em></td><td>The player chosen in the media card. An empty value removes the key and returns to automatic selection.</td></tr>
-          <tr><td><code>diskPaths</code></td><td>array of strings</td><td><em>seeded defaults</em></td><td>Disk card folders default to <code>~/Downloads</code>, <code>~/Desktop</code>, <code>~/Music</code>, <code>~/Pictures</code> and <code>~/Videos</code>. Up to six paths are scanned and sorted by size; <code>[]</code> skips the scan and hides folders. Supports <code>~</code>; mount points get separate meters, nested paths are not double-counted, and inaccessible paths are skipped.</td></tr>
-          <tr><td><code>textModules</code></td><td>array of IDs</td><td><em>empty</em></td><td>Modules drawn with their text label instead of the glyph. Canonical order is <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code>, <code>updates</code>. A legacy <code>nix</code> entry migrates to <code>updates</code> automatically. Unknown and duplicate IDs are dropped.</td></tr>
+          <tr><td><code>mediaPlayer</code></td><td>string</td><td><code>""</code> (automatic)</td><td>The player chosen in the media card. An empty string is stored explicitly and returns to automatic selection.</td></tr>
+          <tr><td><code>diskPaths</code></td><td>array of strings, max 6</td><td><code>5 folders</code></td><td>Folders <code>~/Downloads</code>, <code>~/Desktop</code>, <code>~/Music</code>, <code>~/Pictures</code>, <code>~/Videos</code>. Missing keys fall back to these five and startup or save writes them explicitly. Up to six paths are scanned and sorted by size; <code>[]</code> skips the scan and hides folders. Supports <code>~</code>; mount points get separate meters, nested paths are not double-counted, and inaccessible paths are skipped.</td></tr>
+          <tr><td><code>textModules</code></td><td>array of IDs</td><td><code>[]</code></td><td>Modules drawn with their text label instead of the glyph; <code>[]</code> is icon mode. Canonical order is <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code>, <code>updates</code>. A legacy <code>nix</code> entry migrates to <code>updates</code> automatically. Unknown and duplicate IDs are dropped.</td></tr>
           <tr><td><code>notifyPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code></td><td>Where notification popups sit. <code>auto</code> is opposite the bar edge. A pinned overlay that would share the bar's edge clears the bar automatically.</td></tr>
           <tr><td><code>osdPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code></td><td>Same choice, independently, for the brightness and volume OSD.</td></tr>
-          <tr><td><code>borderRadius</code></td><td>integer 0–16</td><td><code>0</code></td><td>Rounds menus, panels, popups and the OSD; the bar stays square. Values above 16 are clamped; negative, fractional and non-numeric values are ignored.</td></tr>
+          <tr><td><code>borderRadius</code></td><td>integer 0–16</td><td><code>0</code></td><td>Rounds menus, panels, popups and the OSD; the bar stays square. Values above 16 are clamped; negative, fractional or non-numeric values are ignored.</td></tr>
         </tbody>
       </table>
     </div>
+
+    <h2 id="live-reload">Live reload</h2>
+    <p>Save <code>layout.json</code> to apply changes automatically. Remove a setting to restore its default. OBAR fills missing keys on startup or its next save and preserves unknown settings.</p>
+    <p>If a save contains invalid JSON or a bad setting, OBAR keeps the last working layout. Check the log for <code>obar: settings reload:</code> and save the corrected file. An explicit <code>-position</code> flag takes priority over <code>barPosition</code>.</p>
 
     <h2 id="layout-editor">The layout editor</h2>
     <p>Right-click an empty part of the bar to toggle the editor. It is a three-lane drag-and-drop card, not a separate configuration program.</p>
@@ -193,7 +191,7 @@
       </div>
     </div>
 
-    <p>Because disabled rows keep their section and order, unchecking <code>disk</code> and re-checking it later puts it back where it was. The editor also preserves <code>mediaPlayer</code>, <code>textModules</code>, every other settings key, and unknown keys in the document.</p>
+    <p>Because disabled rows keep their section and order, unchecking <code>disk</code> and re-checking it later puts it back where it was. The editor also preserves <code>mediaPlayer</code>, <code>textModules</code>, every other settings key, and unknown keys in the document. External edits to <code>layout.json</code> reload automatically and update open editor rows.</p>
 
     <h2 id="gestures">Empty-bar gestures</h2>
     <div class="table-wrap">
@@ -223,7 +221,7 @@
         <thead><tr><th>Flag</th><th>Default</th><th>Description</th></tr></thead>
         <tbody>
           <tr><td><code>-version</code></td><td><code>false</code></td><td>Print the version and exit.</td></tr>
-          <tr><td><code>-position</code></td><td><code>bottom</code></td><td>Screen edge: <code>bottom</code> or <code>top</code>. An explicit flag wins for the session and is not written back to <code>layout.json</code>.</td></tr>
+          <tr><td><code>-position</code></td><td><code>bottom</code></td><td>Screen edge: <code>bottom</code> or <code>top</code>. An explicit flag wins on screen for the session and is not written back to <code>layout.json</code>.</td></tr>
           <tr><td><code>-margin</code></td><td><code>0</code></td><td>Gap in logical pixels between OBAR and its screen edge, for coexisting with another reserved strip.</td></tr>
           <tr><td><code>-tray-show-passive</code></td><td><code>false</code></td><td>Show tray items whose <code>StatusNotifierItem</code> status is <code>Passive</code>.</td></tr>
           <tr><td><code>-github</code></td><td><code>true</code></td><td>Enable the GitHub module when authenticated <code>gh</code> is available. Notifications can mark threads read on GitHub; the work and social tabs clear their own visible feed locally. <code>-github=false</code> disables it.</td></tr>
@@ -233,7 +231,7 @@
     </div>
 
     <h2 id="ipc">Runtime IPC commands</h2>
-    <p>A running instance listens on <code>$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock</code>. If <code>WAYLAND_DISPLAY</code> is a path, its basename is used in the socket name. These four IPC command families are separate from the six startup flags. Commands talk to that bar and exit; they never start a second instance. <code>--menu</code>, <code>--bar</code>, <code>--notify</code> and <code>--wall</code> are mutually exclusive.</p>
+    <p>A running instance listens on <code>$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock</code>. If <code>WAYLAND_DISPLAY</code> is a path, its basename is used in the socket name. These four IPC command families are separate from the six startup flags. Each invocation is a one-shot request to that running bar and exits; it never starts a second instance. Card commands open their card and start its backend on demand even when that module is hidden in the layout, then stop the backend when the card closes. <code>--menu</code>, <code>--bar</code>, <code>--notify</code> and <code>--wall</code> are mutually exclusive.</p>
 
     <h3>Cards</h3>
     <div class="code">
@@ -276,12 +274,12 @@ obar --menu wifi</code></pre>
 
     <div class="note">
       <span class="note-label">No reload command</span>
-      <p>There is no <code>--reload</code> or <code>--quit</code> IPC command in the current build. Restart OBAR to reload a hand-edited <code>layout.json</code>; the layout editor writes and applies changes immediately.</p>
+      <p>There is no <code>--reload</code> or <code>--quit</code> IPC command.</p>
     </div>
 
     <div class="note">
       <span class="note-label">Reset the layout</span>
-      <p>Deleting <code>layout.json</code>, or removing its <code>modules</code> key, restores the default arrangement. The bar rebuilds defaults in memory and writes them on the next settled change.</p>
+      <p>Deleting <code>layout.json</code> and restarting OBAR creates a fresh default file at startup. While the bar is running, saving <code>{}</code> resets the live state to defaults, and removing <code>modules</code> restores the default module rows; the next OBAR save writes all absent defaults back.</p>
     </div>
 
     <nav class="pager" aria-label="Previous and next">
@@ -300,11 +298,12 @@ obar --menu wifi</code></pre>
     <p class="toc-label">On this page</p>
     <nav>
       <a href="#file">The config file</a>
-      <a href="#example">A complete example</a>
+      <a href="#example">Default layout.json</a>
       <a href="#reference">Key reference</a>
       <a class="sub" href="#top-level">Top level</a>
       <a class="sub" href="#module-rows">Module rows</a>
       <a class="sub" href="#view-settings">View settings</a>
+      <a href="#live-reload">Live reload</a>
       <a href="#layout-editor">The layout editor</a>
       <a href="#gestures">Empty-bar gestures</a>
       <a href="#theming">Appearance</a>

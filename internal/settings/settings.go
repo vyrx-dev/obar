@@ -46,6 +46,26 @@ const MaxDiskPaths = 6
 // remove entries, and an explicit empty array stays empty.
 var DefaultDiskPaths = []string{"~/Downloads", "~/Desktop", "~/Music", "~/Pictures", "~/Videos"}
 
+// defaultSettings returns a fresh map of the shipped settings values on every
+// call, including fresh slices, so seeding and saves never share mutable state.
+// Values already present in the file, including false, [] and "", are kept.
+func defaultSettings() map[string]any {
+	return map[string]any{
+		"mediaPlayer":    "",
+		"textModules":    []string{},
+		"barPosition":    BarPositionBottom,
+		"trayMode":       TrayModeNormal,
+		"surfaceOpacity": SurfaceOpacityOpaque,
+		"mediaCompact":   false,
+		"timerProgress":  true,
+		"notifyPosition": OverlayPositionAuto,
+		"osdPosition":    OverlayPositionAuto,
+		"borderRadius":   0,
+		"diskPaths":      defaultDiskPaths(),
+		"workspaceStyle": WorkspaceStyleNumbers,
+	}
+}
+
 // updateMu serializes the read/modify/write of the whole file. mediaPlayer is
 // saved on the main loop while textModules is saved off it, so without one lock
 // the last writer could drop the other's key.
@@ -301,10 +321,19 @@ func Load() (Values, error) {
 	}
 	document, err := read(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return Values{Modules: DefaultModules(), DiskPaths: defaultDiskPaths(), TimerProgress: true}, nil
+		return valuesFromDocument(map[string]any{}), nil
 	}
 	if err != nil {
 		return Values{TimerProgress: true}, err
+	}
+	return valuesFromDocument(document), nil
+}
+
+// valuesFromDocument decodes a parsed layout document with the same rules as
+// Load, so a file watcher can reuse the decoding without rereading through Load.
+func valuesFromDocument(document map[string]any) Values {
+	if document == nil {
+		document = map[string]any{}
 	}
 	diskPaths, diskPathsSet := diskPathSetting(document)
 	return Values{
@@ -322,7 +351,7 @@ func Load() (Values, error) {
 		DiskPathsSet:   diskPathsSet,
 		WorkspaceStyle: workspaceStyleSetting(document),
 		Modules:        moduleSetting(document),
-	}, nil
+	}
 }
 
 // SaveMediaPlayer updates settings.mediaPlayer in place and writes the file
@@ -330,11 +359,7 @@ func Load() (Values, error) {
 // top-level keys and unknown settings keys are preserved.
 func SaveMediaPlayer(player string) error {
 	return updateSettings(func(settings map[string]any) {
-		if player == "" {
-			delete(settings, "mediaPlayer")
-		} else {
-			settings["mediaPlayer"] = player
-		}
+		settings["mediaPlayer"] = player
 	})
 }
 
@@ -343,11 +368,7 @@ func SaveMediaPlayer(player string) error {
 func SaveTextModules(ids []string) error {
 	list := canonicalTextModules(ids)
 	return updateSettings(func(settings map[string]any) {
-		if len(list) == 0 {
-			delete(settings, "textModules")
-		} else {
-			settings["textModules"] = list
-		}
+		settings["textModules"] = list
 	})
 }
 
@@ -408,71 +429,76 @@ func SaveModules(modules []Module) error {
 	})
 }
 
-// SeedDefaults writes DefaultDiskPaths and the default timerProgress into an
-// existing layout.json that lacks either key, in one atomic write, so the
-// shipped folders and timer line are editable. It never creates a missing
-// file and never touches a present value, an explicit false or an explicit
-// empty diskPaths array included. The first settings save seeds the same
-// defaults when the file is new.
+// SeedDefaults creates a missing layout.json with the version, default module
+// layout and all twelve default settings. On an existing valid file it fills
+// only absent keys in one atomic write, preserving present values (false and []
+// included), unknown keys and the file mode. A complete file is not rewritten,
+// and malformed files, non-object settings and symlinks are left untouched.
 func SeedDefaults() error {
-	return updateDocumentWhere(
-		func(document map[string]any) bool {
-			raw, present := document["settings"]
-			if !present {
-				return true
-			}
-			settings, ok := raw.(map[string]any)
-			if !ok {
-				return false
-			}
-			_, diskPresent := settings["diskPaths"]
-			_, timerPresent := settings["timerProgress"]
-			return !diskPresent || !timerPresent
-		},
-		func(document map[string]any) {
-			seedDefaults(document)
-		})
+	return updateDocumentWhere(func(path string, document map[string]any) bool {
+		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+		return seedDefaults(document)
+	})
 }
 
 func updateSettings(update func(map[string]any)) error {
 	return updateDocument(func(document map[string]any) {
-		settings, ok := document["settings"].(map[string]any)
-		if !ok {
-			if _, present := document["settings"]; present {
-				nonObjectSettingsOnce.Do(func() {
-					log.Printf("obar: settings is not an object; using defaults")
-				})
-			}
-			settings = map[string]any{}
-			document["settings"] = settings
-		}
-		update(settings)
+		update(ensureSettingsObject(document))
 	})
 }
 
-// seedDefaults adds the shipped folder list and the default timer progress
-// setting to a document that lacks either key. Present values, explicit false,
-// explicit empty diskPaths included, are never replaced. A present non-object
-// settings block is left for the save path to repair.
-func seedDefaults(document map[string]any) {
-	raw, present := document["settings"]
-	if !present {
-		document["settings"] = map[string]any{
-			"diskPaths":     defaultDiskPaths(),
-			"timerProgress": true,
+// ensureSettingsObject returns the settings object, repairing a present
+// non-object value to an empty object for a save.
+func ensureSettingsObject(document map[string]any) map[string]any {
+	if settings, ok := document["settings"].(map[string]any); ok {
+		return settings
+	}
+	if _, present := document["settings"]; present {
+		nonObjectSettingsOnce.Do(func() {
+			log.Printf("obar: settings is not an object; using defaults")
+		})
+	}
+	settings := map[string]any{}
+	document["settings"] = settings
+	return settings
+}
+
+// seedDefaults fills every absent key with its shipped default and reports
+// whether anything changed. Present values, explicit false, explicit empty
+// arrays and unknown keys are never replaced. A present non-object settings
+// block is left untouched.
+func seedDefaults(document map[string]any) bool {
+	raw, settingsPresent := document["settings"]
+	var settings map[string]any
+	if settingsPresent {
+		var ok bool
+		settings, ok = raw.(map[string]any)
+		if !ok {
+			return false
 		}
-		return
 	}
-	settings, ok := raw.(map[string]any)
-	if !ok {
-		return
+	changed := false
+	if _, present := document["version"]; !present {
+		document["version"] = 1
+		changed = true
 	}
-	if _, present := settings["diskPaths"]; !present {
-		settings["diskPaths"] = defaultDiskPaths()
+	if _, present := document["modules"]; !present {
+		document["modules"] = encodeModules(DefaultModules())
+		changed = true
 	}
-	if _, present := settings["timerProgress"]; !present {
-		settings["timerProgress"] = true
+	if !settingsPresent {
+		document["settings"] = defaultSettings()
+		return true
 	}
+	for key, value := range defaultSettings() {
+		if _, present := settings[key]; !present {
+			settings[key] = value
+			changed = true
+		}
+	}
+	return changed
 }
 
 // defaultDiskPaths returns the shipped folder list as a copy, so a caller can
@@ -484,17 +510,19 @@ func defaultDiskPaths() []string {
 // updateDocument serializes one read/modify/write of the whole file. The caller
 // may touch either the settings object or the top-level document.
 func updateDocument(update func(map[string]any)) error {
-	return updateDocumentWhere(nil, func(document map[string]any) {
-		seedDefaults(document)
+	return updateDocumentWhere(func(_ string, document map[string]any) bool {
+		ensureSettingsObject(document)
 		update(document)
+		seedDefaults(document)
+		return true
 	})
 }
 
-// updateDocumentWhere is updateDocument with an optional precondition. A keep
-// callback that returns false leaves the file untouched; a nil keep always
-// writes. A keep callback also makes a missing file a no-op, so a one-shot seed
-// never creates the config.
-func updateDocumentWhere(keep func(map[string]any) bool, update func(map[string]any)) error {
+// updateDocumentWhere serializes one read/modify/write of the whole file. The
+// update callback receives the resolved path and parsed document and reports
+// whether to write; false leaves the file untouched. A missing file starts as a
+// fresh versioned document.
+func updateDocumentWhere(update func(path string, document map[string]any) bool) error {
 	updateMu.Lock()
 	defer updateMu.Unlock()
 
@@ -504,18 +532,17 @@ func updateDocumentWhere(keep func(map[string]any) bool, update func(map[string]
 	}
 	document, err := read(path)
 	if errors.Is(err, os.ErrNotExist) {
-		if keep != nil {
-			return nil
-		}
 		document = map[string]any{"version": 1}
 	} else if err != nil {
 		return err
 	}
-	if keep != nil && !keep(document) {
+	if document == nil {
+		return fmt.Errorf("settings: parse layout: layout must be a JSON object")
+	}
+	if !update(path, document) {
 		return nil
 	}
 
-	update(document)
 	if _, ok := document["version"]; !ok {
 		document["version"] = 1
 	}
@@ -608,9 +635,8 @@ func read(path string) (map[string]any, error) {
 	if err := json.Unmarshal(data, &document); err != nil {
 		return nil, fmt.Errorf("settings: parse layout: %w", err)
 	}
-	if document == nil {
-		document = map[string]any{}
-	}
+	// A top-level JSON null leaves document nil; Load treats it as an empty
+	// document like before, while write paths refuse to replace it.
 	return document, nil
 }
 

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -151,9 +152,9 @@ func (c *readCounts) all() (cpu, memory, disk, recording int64) {
 	return c.cpu.Load(), c.memory.Load(), c.disk.Load(), c.recording.Load()
 }
 
-// startCountingClient builds a client whose probes only count. CPU counters
+// newCountingClient builds a client whose probes only count. CPU counters
 // advance on every read, so the second read always yields a 50 % delta.
-func startCountingClient(t *testing.T, sampling Sampling) (*Client, *readCounts) {
+func newCountingClient(t *testing.T) (*Client, *readCounts) {
 	t.Helper()
 	counts := &readCounts{}
 	c := newClient()
@@ -175,6 +176,13 @@ func startCountingClient(t *testing.T, sampling Sampling) (*Client, *readCounts)
 			return true, nil
 		},
 	}
+	return c, counts
+}
+
+// startCountingClient starts a client with the default tick timings.
+func startCountingClient(t *testing.T, sampling Sampling) (*Client, *readCounts) {
+	t.Helper()
+	c, counts := newCountingClient(t)
 	c.start(sampling)
 	t.Cleanup(c.Close)
 	return c, counts
@@ -191,6 +199,241 @@ func waitForSnapshot(t *testing.T, c *Client, what string, want func(Snapshot) b
 	}
 	t.Fatalf("%s: snapshot = %+v", what, c.Snapshot())
 	return Snapshot{}
+}
+
+func drainUpdates(c *Client) {
+	for {
+		select {
+		case <-c.Updates():
+		default:
+			return
+		}
+	}
+}
+
+func expectUpdate(t *testing.T, c *Client, what string) {
+	t.Helper()
+	synctest.Wait()
+	select {
+	case <-c.Updates():
+	default:
+		t.Fatalf("%s: no update", what)
+	}
+}
+
+func expectNoUpdate(t *testing.T, c *Client, what string) {
+	t.Helper()
+	synctest.Wait()
+	select {
+	case <-c.Updates():
+		t.Fatalf("%s: unexpected update", what)
+	default:
+	}
+}
+
+func TestHeartbeatOnlyTicksWithoutProbes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, counts := newCountingClient(t)
+		c.start(Sampling{Heartbeat: true})
+		defer c.Close()
+
+		expectNoUpdate(t, c, "heartbeat startup")
+		time.Sleep(tickInterval - time.Millisecond)
+		synctest.Wait()
+		expectNoUpdate(t, c, "heartbeat before 2 s")
+		if cpu, memory, disk, recording := counts.all(); cpu != 0 || memory != 0 || disk != 0 || recording != 0 {
+			t.Fatalf("heartbeat reads = cpu %d memory %d disk %d recording %d, want none", cpu, memory, disk, recording)
+		}
+
+		time.Sleep(time.Millisecond)
+		expectUpdate(t, c, "heartbeat at 2 s")
+		time.Sleep(tickInterval)
+		expectUpdate(t, c, "heartbeat at 4 s")
+		if cpu, memory, disk, recording := counts.all(); cpu != 0 || memory != 0 || disk != 0 || recording != 0 {
+			t.Fatalf("heartbeat reads = cpu %d memory %d disk %d recording %d, want none", cpu, memory, disk, recording)
+		}
+	})
+}
+
+func TestSamplingTransitionsStopAndRestartCleanly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, counts := newCountingClient(t)
+		c.start(Sampling{})
+		defer c.Close()
+
+		expectNoUpdate(t, c, "empty startup")
+		time.Sleep(3 * tickInterval)
+		expectNoUpdate(t, c, "empty idle")
+		if cpu, memory, disk, recording := counts.all(); cpu != 0 || memory != 0 || disk != 0 || recording != 0 {
+			t.Fatalf("empty reads = cpu %d memory %d disk %d recording %d, want none", cpu, memory, disk, recording)
+		}
+
+		for cycle := int64(1); cycle <= 2; cycle++ {
+			c.SetSampling(SamplingAll)
+			expectUpdate(t, c, "active immediate sample")
+			cpu, memory, disk, recording := counts.all()
+			if cpu != 2*cycle-1 || memory != cycle || disk != cycle || recording != cycle {
+				t.Fatalf("cycle %d immediate reads = cpu %d memory %d disk %d recording %d", cycle, cpu, memory, disk, recording)
+			}
+
+			time.Sleep(cpuWarmup)
+			expectUpdate(t, c, "cpu warm-up")
+			if snapshot := c.Snapshot(); !snapshot.CPUOK || snapshot.CPUPercent != 50 {
+				t.Fatalf("cycle %d snapshot = %+v, want CPU 50%%", cycle, snapshot)
+			}
+
+			c.SetSampling(Sampling{})
+			synctest.Wait()
+			drainUpdates(c)
+			beforeCPU, beforeMemory, beforeDisk, beforeRecording := counts.all()
+			time.Sleep(3 * tickInterval)
+			expectNoUpdate(t, c, "disabled after active")
+			if cpu, memory, disk, recording := counts.all(); cpu != beforeCPU || memory != beforeMemory || disk != beforeDisk || recording != beforeRecording {
+				t.Fatalf("cycle %d reads after disabling = cpu %d memory %d disk %d recording %d, want %d/%d/%d/%d",
+					cycle, cpu, memory, disk, recording, beforeCPU, beforeMemory, beforeDisk, beforeRecording)
+			}
+		}
+
+		c.Close()
+		select {
+		case <-c.done:
+		default:
+			t.Fatal("Close returned with the idle worker still running")
+		}
+	})
+}
+
+func TestCPUReEnableHasNoStaleBaseline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, counts := newCountingClient(t)
+		c.readers.cpu = func(string) (uint64, uint64, error) {
+			switch counts.cpu.Add(1) {
+			case 1:
+				return 100, 200, nil
+			case 2:
+				return 110, 210, nil
+			case 3:
+				// Fresh baseline after a long busy disabled window.
+				return 110, 10000, nil
+			default:
+				return 120, 10100, nil
+			}
+		}
+		c.start(Sampling{CPU: true})
+		defer c.Close()
+
+		synctest.Wait()
+		if counts.cpu.Load() != 1 {
+			t.Fatalf("startup cpu reads = %d, want baseline", counts.cpu.Load())
+		}
+		time.Sleep(cpuWarmup)
+		expectUpdate(t, c, "initial warm-up")
+		if snapshot := c.Snapshot(); !snapshot.CPUOK || snapshot.CPUPercent != 0 {
+			t.Fatalf("initial snapshot = %+v, want CPU 0%%", snapshot)
+		}
+
+		c.SetSampling(Sampling{})
+		synctest.Wait()
+		drainUpdates(c)
+		time.Sleep(10 * tickInterval)
+		synctest.Wait()
+		if counts.cpu.Load() != 2 {
+			t.Fatalf("cpu reads while disabled = %d, want 2", counts.cpu.Load())
+		}
+
+		c.SetSampling(Sampling{CPU: true})
+		synctest.Wait()
+		if counts.cpu.Load() != 3 {
+			t.Fatalf("cpu reads after re-enable = %d, want fresh baseline", counts.cpu.Load())
+		}
+		time.Sleep(cpuWarmup)
+		expectUpdate(t, c, "re-enabled warm-up")
+		if counts.cpu.Load() != 4 {
+			t.Fatalf("cpu reads after warm-up = %d, want 4", counts.cpu.Load())
+		}
+		if snapshot := c.Snapshot(); !snapshot.CPUOK || snapshot.CPUPercent != 90 {
+			t.Fatalf("re-enabled snapshot = %+v, want fresh 90%% CPU, not stale 99%%", snapshot)
+		}
+	})
+}
+
+func TestDiskOnlyUses30sCadence(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, counts := newCountingClient(t)
+		c.start(Sampling{Disk: true})
+		defer c.Close()
+
+		synctest.Wait()
+		if counts.disk.Load() != 1 {
+			t.Fatalf("startup disk reads = %d, want 1", counts.disk.Load())
+		}
+		if snapshot := c.Snapshot(); !snapshot.DiskOK {
+			t.Fatalf("disk snapshot = %+v, want OK", snapshot)
+		}
+		time.Sleep(diskInterval - time.Millisecond)
+		synctest.Wait()
+		expectNoUpdate(t, c, "disk before 30 s")
+		if counts.disk.Load() != 1 {
+			t.Fatalf("disk reads before 30 s = %d, want 1", counts.disk.Load())
+		}
+
+		time.Sleep(time.Millisecond)
+		expectUpdate(t, c, "disk at 30 s")
+		if counts.disk.Load() != 2 {
+			t.Fatalf("disk reads at 30 s = %d, want 2", counts.disk.Load())
+		}
+		time.Sleep(diskInterval)
+		expectUpdate(t, c, "disk at 60 s")
+		if counts.disk.Load() != 3 {
+			t.Fatalf("disk reads at 60 s = %d, want 3", counts.disk.Load())
+		}
+		if cpu, memory, _, recording := counts.all(); cpu != 0 || memory != 0 || recording != 0 {
+			t.Fatalf("disk-only reads = cpu %d memory %d recording %d, want none", cpu, memory, recording)
+		}
+	})
+}
+
+func TestMixedSamplingSamplesDiskOnDeadlineAcrossDemandChanges(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, counts := newCountingClient(t)
+		c.start(Sampling{Memory: true, Disk: true})
+		defer c.Close()
+
+		synctest.Wait()
+		time.Sleep(10 * tickInterval) // t = 20 s
+		synctest.Wait()
+		if memory, disk := counts.memory.Load(), counts.disk.Load(); memory != 11 || disk != 1 {
+			t.Fatalf("at 20 s memory=%d disk=%d, want 11/1", memory, disk)
+		}
+
+		// Toggling demand changes the ticker interval but must keep the 30 s
+		// disk deadline intact instead of restarting it.
+		c.SetSampling(Sampling{Disk: true})
+		synctest.Wait()
+		drainUpdates(c)
+		time.Sleep(tickInterval) // t = 22 s
+		expectNoUpdate(t, c, "disk-only after mixed")
+		if counts.disk.Load() != 1 {
+			t.Fatalf("disk reads during toggle = %d, want 1", counts.disk.Load())
+		}
+
+		c.SetSampling(Sampling{Memory: true, Disk: true})
+		expectUpdate(t, c, "memory re-enabled")
+		time.Sleep(4 * tickInterval) // t = 30 s
+		expectUpdate(t, c, "disk deadline")
+		if memory, disk := counts.memory.Load(), counts.disk.Load(); memory != 16 || disk != 2 {
+			t.Fatalf("at 30 s memory=%d disk=%d, want 16/2", memory, disk)
+		}
+
+		time.Sleep(15 * tickInterval) // t = 60 s
+		expectUpdate(t, c, "next disk deadline")
+		if memory, disk := counts.memory.Load(), counts.disk.Load(); memory != 31 || disk != 3 {
+			t.Fatalf("at 60 s memory=%d disk=%d, want 31/3", memory, disk)
+		}
+		if cpu, _, _, recording := counts.all(); cpu != 0 || recording != 0 {
+			t.Fatalf("mixed reads = cpu %d recording %d, want none", cpu, recording)
+		}
+	})
 }
 
 func TestSamplingAllKeepsTheOriginalReads(t *testing.T) {
@@ -211,10 +454,17 @@ func TestSamplingAllKeepsTheOriginalReads(t *testing.T) {
 }
 
 func TestDisabledSamplingReadsNothing(t *testing.T) {
-	_, counts := startCountingClient(t, Sampling{})
+	c, counts := startCountingClient(t, Sampling{})
+	// Re-posting an empty mask (for example when demand is reconciled again)
+	// must keep the worker dormant too.
+	c.SetSampling(Sampling{})
 	// One full 2 s tick proves the periodic path honours the mask too, not
-	// just startup.
-	time.Sleep(tickInterval + 300*time.Millisecond)
+	// just startup, and that an idle client never publishes.
+	select {
+	case <-c.Updates():
+		t.Fatal("disabled sampling published an update")
+	case <-time.After(tickInterval + 300*time.Millisecond):
+	}
 	if cpu, memory, disk, recording := counts.all(); cpu != 0 || memory != 0 || disk != 0 || recording != 0 {
 		t.Fatalf("disabled reads = cpu %d memory %d disk %d recording %d, want none", cpu, memory, disk, recording)
 	}

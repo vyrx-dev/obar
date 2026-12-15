@@ -46,6 +46,17 @@ func systemSamplingFor(d moduleDemand) system.Sampling {
 	}
 }
 
+// samplingWithHeartbeat adds the shared 2 s Updates signal for periodic
+// consumers that need no /proc probe: an available AI/GitHub module and an open
+// media card (whose position advances while the card is visible).
+func samplingWithHeartbeat(d moduleDemand, aiAvailable, githubReady bool) system.Sampling {
+	sampling := systemSamplingFor(d)
+	sampling.Heartbeat = (d.wants(bar.ModuleAI) && aiAvailable) ||
+		(d.wants(bar.ModuleGitHub) && githubReady) ||
+		d.cards[bar.ModuleMedia]
+	return sampling
+}
+
 // moduleLifecycle tracks which optional backends the main loop owns. plan
 // compares the next demand set with the running one, so an ordering-only layout
 // change starts and stops nothing and a disable/enable cycle owns exactly one
