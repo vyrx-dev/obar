@@ -72,8 +72,10 @@ func TrayWidth(faces *render.FaceSet, entries []tray.Entry, scale int32, drawer,
 	return padding*2 + int32(len(entries))*iconSize + int32(len(entries)-1)*gap
 }
 
-// DrawTrayDrawer moves the chevron left to reveal a stationary row of icons.
-// Clip at the moving gap and publish icon hits only once the drawer is open.
+// DrawTrayDrawer moves the chevron left across the group. Intermediate widths
+// reveal every icon at once to the right of the moving chevron: icons share a
+// common square size and their original row centers map proportionally into the
+// available span. Publish icon hits only once the drawer is fully open.
 func DrawTrayDrawer(canvas *render.Canvas, faces *render.FaceSet, entries []tray.Entry, scale, rightLimit, width int32) (int32, []tray.Hit) {
 	if canvas == nil {
 		return 0, nil
@@ -97,6 +99,9 @@ func DrawTrayDrawer(canvas *render.Canvas, faces *render.FaceSet, entries []tray
 	if width < fullWidth {
 		progress := float64(width-collapsedWidth) / float64(fullWidth-collapsedWidth)
 		chevronInkRight = int32(math.Round(float64(clipRight) + float64(chevronInkRight-clipRight)*progress))
+		drawTrayGroupReveal(canvas, entries, scale, left, clipRight, chevronInkRight, progress)
+		drawTrayChevron(canvas, faces, scale, chevronInkRight)
+		return left, nil
 	}
 
 	var hits []tray.Hit
@@ -105,17 +110,13 @@ func DrawTrayDrawer(canvas *render.Canvas, faces *render.FaceSet, entries []tray
 		y := (canvas.H - iconSize) / 2
 		clipped := *canvas
 		clipped.SetClip(clipLeft, 0, clipRight-clipLeft, canvas.H)
-		if width >= fullWidth {
-			hits = make([]tray.Hit, 0, len(entries))
-		}
+		hits = make([]tray.Hit, 0, len(entries))
 		x := iconsLeft
 		for _, entry := range entries {
 			if x+iconSize > clipLeft {
 				drawTrayEntry(&clipped, entry, x, y, iconSize, scale)
 			}
-			if hits != nil {
-				hits = append(hits, tray.Hit{Left: x, Right: x + iconSize, Target: entry.Target})
-			}
+			hits = append(hits, tray.Hit{Left: x, Right: x + iconSize, Target: entry.Target})
 			x += iconSize + gap
 		}
 	}
@@ -123,9 +124,63 @@ func DrawTrayDrawer(canvas *render.Canvas, faces *render.FaceSet, entries []tray
 	return left, hits
 }
 
-func drawTrayEntry(canvas *render.Canvas, entry tray.Entry, x, y, iconSize, scale int32) {
+// drawTrayGroupReveal draws the intermediate-width icon group right of the
+// moving chevron. The available span starts after the chevron plus the gap
+// scaled by progress, but never before the left group padding. Every entry
+// gets the same square size, min(iconSize, available/count), and its center is
+// the proportional image of its settled row center.
+func drawTrayGroupReveal(canvas *render.Canvas, entries []tray.Entry, scale, left, clipRight, chevronInkRight int32, progress float64) {
+	count := int32(len(entries))
+	if count <= 0 {
+		return
+	}
+	iconSize := theme.TrayIconSize * scale
+	gap := theme.TrayIconGap * scale
+	padding := theme.TrayPadding * scale
+	gapProgress := int32(math.Round(float64(gap) * progress))
+	availableLeft := left + padding
+	if handleRight := chevronInkRight + gapProgress; handleRight > availableLeft {
+		availableLeft = handleRight
+	}
+	available := clipRight - availableLeft
+	if available <= 0 {
+		return
+	}
+	size := available / count
+	if size > iconSize {
+		size = iconSize
+	}
+	if size < 1 {
+		return
+	}
+	y := (canvas.H - size) / 2
+	span := available - size
+	for i := int32(0); i < count; i++ {
+		var x int32
+		if count == 1 {
+			x = availableLeft + (available-size)/2
+		} else {
+			x = availableLeft + trayRoundScale(i, span, count-1)
+		}
+		drawTrayEntrySized(canvas, entries[i], x, y, size, iconSize, scale)
+	}
+}
+
+func trayRoundScale(value, factor, denominator int32) int32 {
+	if value <= 0 || factor <= 0 || denominator <= 0 {
+		return 0
+	}
+	total := int64(value) * int64(factor)
+	return int32((total + int64(denominator)/2) / int64(denominator))
+}
+
+func drawTrayEntrySized(canvas *render.Canvas, entry tray.Entry, x, y, size, iconSize, scale int32) {
 	if entry.Icon != nil {
-		canvas.DrawImage(entry.Icon, x, y)
+		if size >= iconSize {
+			canvas.DrawImage(entry.Icon, x, y)
+		} else {
+			canvas.DrawImageScaled(entry.Icon, x, y, size, size)
+		}
 		return
 	}
 	if entry.Placeholder {
@@ -133,9 +188,22 @@ func drawTrayEntry(canvas *render.Canvas, entry tray.Entry, x, y, iconSize, scal
 		if placeholder < 1 {
 			placeholder = 1
 		}
-		canvas.FillRect(x+(iconSize-placeholder)/2, (canvas.H-placeholder)/2,
+		if size < iconSize {
+			placeholder = 8 * scale * size / iconSize
+			if placeholder < 1 {
+				placeholder = 1
+			}
+		}
+		if placeholder > size {
+			placeholder = size
+		}
+		canvas.FillRect(x+(size-placeholder)/2, (canvas.H-placeholder)/2,
 			placeholder, placeholder, theme.TrayPlaceholderForeground)
 	}
+}
+
+func drawTrayEntry(canvas *render.Canvas, entry tray.Entry, x, y, iconSize, scale int32) {
+	drawTrayEntrySized(canvas, entry, x, y, iconSize, iconSize, scale)
 }
 
 // trayChevronInkWidth reports the drawn chevron ink width for layout: the 18 px

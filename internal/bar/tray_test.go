@@ -57,6 +57,87 @@ func newTrayBar(t *testing.T, entries []tray.Entry) *Bar {
 	}
 }
 
+func TestTraySourceFromNilClientIsNilInterface(t *testing.T) {
+	if source := traySourceFrom(nil); source != nil {
+		t.Fatalf("nil tray client produced %#v, want a nil interface", source)
+	}
+	client := new(tray.Client)
+	if source := traySourceFrom(client); source != client {
+		t.Fatalf("tray client source = %#v, want the client", source)
+	}
+}
+
+func TestNilTrayBackendIsDisabledWithoutRepaintOrHits(t *testing.T) {
+	b := newLayoutBar(t)
+	repaints := 0
+	b.invalidateFn = func() { repaints++ }
+	b.SetBackends(Backends{Tray: nil})
+	if repaints != 0 {
+		t.Fatalf("nil tray backend repainted %d times", repaints)
+	}
+	if b.tray != nil {
+		t.Fatalf("nil tray backend stored as %T", b.tray)
+	}
+	drawTrayBar(t, b)
+	if hits := b.trayHits.Load(); hits != nil && len(*hits) != 0 {
+		t.Fatalf("disabled tray had hits: %+v", *hits)
+	}
+	if b.trayGroupBox.Load() != 0 || b.TrayContains(1900, 14) {
+		t.Fatal("disabled tray kept a hit region")
+	}
+}
+
+func TestTrayHitsClearOnRepaintAndReattach(t *testing.T) {
+	b := newTrayBar(t, trayEntries(2))
+	drawTrayBar(t, b)
+	hits := b.trayHits.Load()
+	if hits == nil || len(*hits) != 2 {
+		t.Fatalf("initial tray hits = %v, want two icons", hits)
+	}
+	oldHit := (*hits)[0]
+	oldX := (oldHit.Left + oldHit.Right) / (2 * b.scale)
+	if _, ok := b.TrayItemAt(oldX, 14); !ok {
+		t.Fatal("initial tray item has no hit target")
+	}
+
+	// Detaching the backend repaints away the old icon hits.
+	repaints := 0
+	b.invalidateFn = func() { repaints++ }
+	b.SetBackends(Backends{})
+	if repaints != 1 || b.tray != nil {
+		t.Fatalf("detach = repaints %d, tray %#v; want one repaint and nil", repaints, b.tray)
+	}
+	drawTrayBar(t, b)
+	if hits := b.trayHits.Load(); hits != nil && len(*hits) != 0 {
+		t.Fatalf("detached tray kept hits: %+v", *hits)
+	}
+	if b.trayGroupBox.Load() != 0 {
+		t.Fatalf("detached tray group box = %#x, want 0", b.trayGroupBox.Load())
+	}
+
+	// Reattaching a fake renderer source refreshes the frame without reviving
+	// stale hits or panicking on a typed nil backend.
+	reattached := &fakeTray{entries: trayEntries(1)}
+	reattached.entries[0].Target.Service = "fresh"
+	b.backendMu.Lock()
+	b.tray = reattached
+	b.backendMu.Unlock()
+	drawTrayBar(t, b)
+	hits = b.trayHits.Load()
+	if hits == nil || len(*hits) != 1 || (*hits)[0].Target.Service != "fresh" {
+		t.Fatalf("reattached tray hits = %v, want one fresh icon", hits)
+	}
+	hit := (*hits)[0]
+	x := (hit.Left + hit.Right) / (2 * b.scale)
+	target, ok := b.TrayItemAt(x, 14)
+	if !ok || target.Service != "fresh" {
+		t.Fatalf("reattached tray target = (%+v, %v), want fresh", target, ok)
+	}
+	if _, ok := b.TrayItemAt(oldX, 14); ok && oldX != x {
+		t.Fatal("reattached tray kept the stale hit position")
+	}
+}
+
 func drawTrayBar(t *testing.T, b *Bar) *render.Canvas {
 	t.Helper()
 	width := int32(1920)

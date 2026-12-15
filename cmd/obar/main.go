@@ -970,6 +970,16 @@ func main() {
 	default:
 		log.Fatalf("obar: -position must be top or bottom, got %q", *position)
 	}
+	// Register the directory watch before the startup read so an edit that
+	// lands between Load and the event loop is never missed. The watcher only
+	// posts a wakeup; every read and runtime change stays on the main loop.
+	settingsUpdates, stopSettingsWatch, watchErr := settings.Watch()
+	if watchErr != nil {
+		log.Printf("obar: settings watch: %v", watchErr)
+		stopSettingsWatch = func() {}
+	}
+	defer stopSettingsWatch()
+
 	// The persisted view is read before the first frame. An explicit -position
 	// still wins for this session and is not written back; a later settled
 	// drag, tray, opacity or media press writes the new choice.
@@ -977,18 +987,16 @@ func main() {
 	if settingsErr != nil {
 		log.Printf("obar: settings: %v", settingsErr)
 	} else if err := settings.SeedDefaults(); err != nil {
-		// One lightweight one-shot upgrade: an existing layout.json from before
-		// settings.diskPaths or settings.timerProgress learns the shipped
-		// defaults so the owner can edit them. A missing file is left for the
-		// first settings save.
 		log.Printf("obar: settings: %v", err)
 	}
 	timerProgress := loadedSettings.TimerProgress
 	barState, effectivePosition := initialBarState(loadedSettings, positionFlagged, flagPosition)
 	osdOverlayPos := overlayPosition(loadedSettings.OSDPosition)
 	notifyOverlayPos := overlayPosition(loadedSettings.NotifyPosition)
+	borderRadius := int32(0)
 	if loadedSettings.BorderRadius != nil {
-		theme.SetBorderRadius(int32(*loadedSettings.BorderRadius))
+		borderRadius = int32(*loadedSettings.BorderRadius)
+		theme.SetBorderRadius(borderRadius)
 	}
 	trayDrawer = barState.Drawer
 	mediaCompact = barState.Compact
@@ -1025,6 +1033,7 @@ func main() {
 
 	client, err := wl.Connect()
 	if err != nil {
+		stopSettingsWatch()
 		log.Fatalf("obar: %v", err)
 	}
 	defer client.Close()
@@ -1079,11 +1088,20 @@ func main() {
 	var mediaUpdates <-chan struct{}
 	var mediaReselections <-chan struct{}
 	aiClient := aiusage.New()
-	aiAvailable := aiClient.Available()
-	if !aiAvailable {
-		log.Printf("obar: ai-usagebar unavailable; ai --")
+	aiAvailable := false
+	aiAvailabilityChecked := false
+	ai := aiCard{unavailable: true}
+	ensureAIAvailable := func() bool {
+		if !aiAvailabilityChecked {
+			aiAvailabilityChecked = true
+			aiAvailable = aiClient.Available()
+			ai.unavailable = !aiAvailable
+			if !aiAvailable {
+				log.Printf("obar: ai-usagebar unavailable; ai --")
+			}
+		}
+		return aiAvailable
 	}
-	ai := aiCard{unavailable: !aiAvailable}
 	var aiLabel atomic.Pointer[aiLabelValue]
 	aiLabel.Store(&aiLabelValue{LongPercent: -1})
 	// GitHub is read-only and fully optional. gh is checked once for PATH and
@@ -1092,11 +1110,31 @@ func main() {
 	ghClient := github.New()
 	gh := githubCard{}
 	ghEnabledFlag := *githubEnabled
-	ghAvailable := ghEnabledFlag && ghClient.Available()
-	if ghEnabledFlag && !ghAvailable {
-		log.Printf("obar: github: gh unavailable; module hidden")
-	}
+	ghAvailable := false
+	ghAvailabilityChecked := false
 	ghAuthenticated := false
+	ensureGitHubAvailable := func() bool {
+		if !ghEnabledFlag {
+			return false
+		}
+		if !ghAvailabilityChecked {
+			ghAvailabilityChecked = true
+			ghAvailable = ghClient.Available()
+			if !ghAvailable {
+				log.Printf("obar: github: gh unavailable; module hidden")
+			}
+		}
+		return ghAvailable
+	}
+	lastAppliedSampling := systemSamplingFor(demand)
+	syncSystemSampling := func() {
+		next := samplingWithHeartbeat(demand, aiAvailable, ghAvailable && ghEnabledFlag && ghAuthenticated)
+		if next == lastAppliedSampling {
+			return
+		}
+		lastAppliedSampling = next
+		systemClient.SetSampling(next)
+	}
 	type githubAuthResult struct {
 		authenticated bool
 		generation    uint64
@@ -1116,8 +1154,8 @@ func main() {
 		mediaPreferred = loadedSettings.MediaPlayer
 		textState = newTextModuleState(loadedSettings.TextModules)
 	}
-	trayClient := tray.New(*trayShowPassive)
-	defer trayClient.Close()
+	var trayClient *tray.Client
+	var trayUpdates <-chan struct{}
 	wallpaperRoots := wallpaper.Resolve(wallpaperDirFlags)
 	wallpaperCache := wallpaper.NewCache()
 	wallpaperManager := wallpaper.NewManager()
@@ -1402,8 +1440,9 @@ func main() {
 	trayMenuOpens := make(chan trayMenuOpen, 4)
 	trayMenuUpdates := make(chan *tray.MenuSession, 4)
 	type trayMenuChoice struct {
-		back bool
-		id   int32
+		epoch uint64
+		back  bool
+		id    int32
 	}
 	trayMenuChoices := make(chan trayMenuChoice, 8)
 	// menuEpoch invalidates a tray menu read whose fallback would otherwise
@@ -1467,17 +1506,24 @@ func main() {
 	localNotify := localNotifier{add: notifyManager.Add, sync: syncAllNotifications}
 
 	// repaintAllSurfaces redraws every bar, every card the session has created,
-	// a visible OSD and any visible toast after the global surface opacity
-	// changes. Cards that are opened later read the same atomic at paint time.
+	// a visible OSD and any visible toast after the global surface opacity or
+	// border radius changes. Cards that are opened later read the same atomics
+	// at paint time.
 	repaintAllSurfaces := func() {
-		list := make([]*bar.Bar, 0, len(bars))
-		for _, b := range bars {
-			list = append(list, b)
-		}
 		menus := opacityMenuList(batteryMenus, memoryMenus, wifiMenus, bluetoothMenus, diskMenus, trayMenus,
 			volumeMenus, mediaMenus, cpuMenus, calendarMenus, timerMenus, aiMenus, updateMenus, githubMenus,
 			notifyHistoryMenus, layoutMenus, wallpaperMenus)
-		toggleSurfaceOpacity(list, menus, osdGroup)
+		for _, b := range bars {
+			if b != nil {
+				b.Invalidate()
+			}
+		}
+		for _, m := range menus {
+			if m != nil {
+				m.Invalidate()
+			}
+		}
+		osdGroup.Repaint()
 		notifyGroup.Repaint()
 	}
 
@@ -1563,7 +1609,7 @@ func main() {
 	var trayMenuSession *tray.MenuSession
 	var trayMenuPath []int32
 	var trayMenuLoading bool
-	var trayOpenGeneration uint64
+	var trayOpenGeneration atomic.Uint64
 
 	var volumeMenu *menu.Menu
 	var volumeMenuBar *bar.Bar
@@ -1760,6 +1806,7 @@ func main() {
 			Network:   networkClient,
 			Bluetooth: bluetoothClient,
 			Media:     mediaClient,
+			Tray:      trayClient,
 		}
 		for _, b := range bars {
 			b.SetBackends(backends)
@@ -1908,11 +1955,32 @@ func main() {
 		applyBackendsToBars()
 		c.Close()
 	}
+	startTray := func() {
+		if trayClient != nil {
+			return
+		}
+		client := tray.New(*trayShowPassive)
+		trayClient = client
+		trayUpdates = client.Updates()
+		lifecycle.setRunning(bar.ModuleTray, true)
+		applyBackendsToBars()
+	}
+	stopTray := func() {
+		if trayClient == nil {
+			return
+		}
+		client := trayClient
+		trayClient, trayUpdates = nil, nil
+		trayOpenGeneration.Add(1)
+		lifecycle.setRunning(bar.ModuleTray, false)
+		applyBackendsToBars()
+		client.Close()
+	}
 	// startGitHub creates one shared request context and runs the lazy auth
 	// check. Periodic reads use the same context, so disabling the module
 	// cancels every subprocess instead of letting one land on a hidden bar.
 	startGitHub := func() {
-		if !ghEnabledFlag || !ghAvailable {
+		if !ensureGitHubAvailable() {
 			return
 		}
 		if githubCtx == nil {
@@ -1973,6 +2041,7 @@ func main() {
 		cards[bar.ModuleWiFi] = menuOpen(wifiMenu)
 		cards[bar.ModuleBluetooth] = menuOpen(bluetoothMenu) || bluetoothOpsInFlight > 0
 		cards[bar.ModuleMedia] = menuOpen(mediaMenu) || mediaPendingOpen
+		cards[bar.ModuleTray] = menuOpen(trayMenu)
 		return cards
 	}
 
@@ -1981,12 +2050,15 @@ func main() {
 			enabled: enabledModuleSet(barLayout),
 			cards:   cardDemand(),
 		}
-		previous := demand
 		demand = next
 
-		if to := systemSamplingFor(next); to != systemSamplingFor(previous) {
-			systemClient.SetSampling(to)
+		if next.wants(bar.ModuleAI) {
+			ensureAIAvailable()
 		}
+		if next.wants(bar.ModuleGitHub) {
+			ensureGitHubAvailable()
+		}
+		syncSystemSampling()
 
 		var desired moduleSet
 		for _, id := range [...]bar.ModuleID{
@@ -1996,6 +2068,7 @@ func main() {
 			bar.ModuleWiFi,
 			bar.ModuleBluetooth,
 			bar.ModuleMedia,
+			bar.ModuleTray,
 		} {
 			desired[id] = next.wants(id)
 		}
@@ -2007,6 +2080,7 @@ func main() {
 			bar.ModuleWiFi,
 			bar.ModuleBluetooth,
 			bar.ModuleMedia,
+			bar.ModuleTray,
 		} {
 			if !stop[id] {
 				continue
@@ -2024,6 +2098,8 @@ func main() {
 				stopBluetooth()
 			case bar.ModuleMedia:
 				stopMedia()
+			case bar.ModuleTray:
+				stopTray()
 			}
 		}
 		for _, id := range [...]bar.ModuleID{
@@ -2033,6 +2109,7 @@ func main() {
 			bar.ModuleWiFi,
 			bar.ModuleBluetooth,
 			bar.ModuleMedia,
+			bar.ModuleTray,
 		} {
 			if !start[id] {
 				continue
@@ -2050,6 +2127,8 @@ func main() {
 				startBluetooth()
 			case bar.ModuleMedia:
 				startMedia()
+			case bar.ModuleTray:
+				startTray()
 			}
 		}
 
@@ -2081,6 +2160,7 @@ func main() {
 		stopNetwork()
 		stopBluetooth()
 		stopMedia()
+		stopTray()
 		stopGitHub()
 	}()
 
@@ -2138,6 +2218,7 @@ func main() {
 		trayMenu, trayMenuBar, trayMenuSession, trayMenuPath = nil, nil, nil, nil
 		trayMenuTarget = tray.Target{}
 		trayMenuLoading = false
+		trayOpenGeneration.Add(1)
 		if card != nil {
 			card.Close()
 		}
@@ -2147,6 +2228,7 @@ func main() {
 		if bar != nil {
 			bar.SetTrayHoldOpen(false)
 		}
+		reconcileDemand()
 	}
 	closeVolumeMenu := func() {
 		m := volumeMenu
@@ -2600,9 +2682,14 @@ func main() {
 		}
 		reconcileDemand()
 	}
+	// syncTimerPresentation is assigned once the timer closures exist below;
+	// a layout change that adds or removes the clock updates the line and wake
+	// cadence without restarting the timer controller.
+	var syncTimerPresentation func()
 	// applyLayoutModules gives every output the same new order and refreshes
 	// the open editor rows. The caller writes the file once, off the dispatch.
 	applyLayoutModules := func(modules []settings.Module, entries []menu.LayoutEntry) {
+		clockEnabled := demand.enabled[bar.ModuleClock]
 		layoutModules = modules
 		barLayout = bar.LayoutFromModules(modules)
 		targets := make([]layoutTarget, 0, len(bars))
@@ -2614,6 +2701,9 @@ func main() {
 			layoutMenu.SetLayoutEntries(entries)
 		}
 		reconcileDemand()
+		if syncTimerPresentation != nil && clockEnabled != demand.enabled[bar.ModuleClock] {
+			syncTimerPresentation()
+		}
 	}
 	settleLayoutNow := func(entries []menu.LayoutEntry) {
 		modules, changed := settleLayoutEntries(entries, layoutModules,
@@ -3615,7 +3705,10 @@ func main() {
 	// requestAIUsage runs one usage read at a time off the dispatch path. The
 	// 5-minute tick, the card open and the footer action funnel through it.
 	requestAIUsage = func(fromOpen bool) {
-		if !demand.wants(bar.ModuleAI) || !aiAvailable || aiUsageInFlight {
+		if !demand.wants(bar.ModuleAI) || aiUsageInFlight {
+			return
+		}
+		if !ensureAIAvailable() {
 			return
 		}
 		now := time.Now()
@@ -3648,6 +3741,7 @@ func main() {
 		}
 		defer reconcileDemand()
 		closeMenus()
+		ensureAIAvailable()
 		menuEpoch.Add(1)
 		m := aiMenus[b]
 		if m == nil {
@@ -3825,7 +3919,7 @@ func main() {
 	// requestGitHubNotifications runs one notifications read at a time. The
 	// 120 s tick, the card open and the manual refresh all funnel through it.
 	requestGitHubNotifications = func(fromOpen, manual bool) {
-		if !demand.wants(bar.ModuleGitHub) || !ghEnabledFlag || !ghAvailable || !ghAuthenticated {
+		if !demand.wants(bar.ModuleGitHub) || !ensureGitHubAvailable() || !ghAuthenticated {
 			return
 		}
 		now := time.Now()
@@ -3852,7 +3946,7 @@ func main() {
 	// requestGitHubProfile reads the combined Activity snapshot lazily on the
 	// Activity tab, at most once every 30 minutes unless the manual button asks.
 	requestGitHubProfile = func(manual bool) {
-		if !demand.wants(bar.ModuleGitHub) || !ghEnabledFlag || !ghAvailable || !ghAuthenticated {
+		if !demand.wants(bar.ModuleGitHub) || !ensureGitHubAvailable() || !ghAuthenticated {
 			return
 		}
 		now := time.Now()
@@ -4018,6 +4112,7 @@ func main() {
 		}
 		defer reconcileDemand()
 		closeMenus()
+		ensureGitHubAvailable()
 		menuEpoch.Add(1)
 		githubTab = githubTabNotifications
 		m := githubMenus[b]
@@ -4084,7 +4179,7 @@ func main() {
 		trayMenu.SetItems(menu.Header{}, items)
 	}
 	handleTraySelect := func(item menu.Item) {
-		choice := trayMenuChoice{back: item.ID == trayMenuBackID}
+		choice := trayMenuChoice{epoch: menuEpoch.Load(), back: item.ID == trayMenuBackID}
 		if !choice.back {
 			id, ok := tray.ParseMenuRowID(item.ID)
 			if !ok {
@@ -4111,13 +4206,16 @@ func main() {
 		}
 	}
 	requestTrayMenu := func(b *bar.Bar, target tray.Target, x, y, iconRight int32) {
+		client := trayClient
+		if client == nil || b == nil {
+			return
+		}
 		menuEpoch.Add(1)
 		epoch := menuEpoch.Load()
-		trayOpenGeneration++
-		generation := trayOpenGeneration
+		generation := trayOpenGeneration.Add(1)
 		go func() {
-			session := trayClient.OpenMenu(target, x, y, func() bool {
-				return menuEpoch.Load() == epoch
+			session := client.OpenMenu(target, x, y, func() bool {
+				return menuEpoch.Load() == epoch && trayOpenGeneration.Load() == generation
 			})
 			trayMenuOpens <- trayMenuOpen{
 				generation: generation,
@@ -4191,6 +4289,8 @@ func main() {
 			session := trayMenuSession
 			trayMenu, trayMenuBar, trayMenuSession, trayMenuPath = nil, nil, nil, nil
 			trayMenuTarget = tray.Target{}
+			trayMenuLoading = false
+			trayOpenGeneration.Add(1)
 			b.SetTrayHoldOpen(false)
 			if session != nil {
 				session.Close()
@@ -4534,6 +4634,19 @@ func main() {
 		if timerProgress && invalidateLine {
 			invalidateTimerLine(previous, next)
 		}
+	}
+	// syncTimerPresentation applies a timerProgress or clock-layout change
+	// without restarting the controller: it clears or restores the progress line
+	// from the current snapshot and recalculates the wake cadence.
+	syncTimerPresentation = func() {
+		snapshot := timerCtrl.SnapshotNow()
+		var next *bar.TimerLine
+		if timerProgress {
+			next = timerLineFromSnapshot(snapshot)
+		}
+		previous := timerLine.Swap(next)
+		invalidateTimerLine(previous, next)
+		syncTimerWake(snapshot)
 	}
 	settleTimerChange := func() {
 		publishTimerSnapshot(timerCtrl.SnapshotNow(), true, true)
@@ -4946,6 +5059,7 @@ func main() {
 	// os.Exit skips the deferred Closes, so every fatal path runs this first:
 	// the audio child must never outlive the bar.
 	shutdown := func() {
+		stopSettingsWatch()
 		closeIPC()
 		closeMenus()
 		warmCancel()
@@ -4981,7 +5095,7 @@ func main() {
 			clockClient.Close()
 		}
 		stopGitHub()
-		trayClient.Close()
+		stopTray()
 		wallpaperManager.Close()
 	}
 	exitWithError := func(err error) {
@@ -5045,6 +5159,151 @@ func main() {
 		return nil, false
 	}
 
+	currentReloadLive := func() layoutReloadState {
+		return layoutReloadState{
+			BarState:      barState,
+			Edge:          barPlacement.Position,
+			OSDOverlay:    osdOverlayPos,
+			NotifyOverlay: notifyOverlayPos,
+			BorderRadius:  borderRadius,
+			TimerProgress: timerProgress,
+			DiskPaths:     diskPaths,
+			MediaPlayer:   mediaPreferred,
+			TextModules:   textState.list(),
+			Modules:       layoutModules,
+		}
+	}
+	settingsPrevious := currentReloadLive()
+	applySettingsReload := func(values settings.Values) {
+		live := currentReloadLive()
+		next := layoutReloadSettingsState(values)
+		plan := planLayoutReload(settingsPrevious, live, next, positionFlagged, flagPosition)
+		settingsPrevious = plan.Next
+		changes := plan.Changes
+		if !changes.any() {
+			return
+		}
+		if changes.BarPosition {
+			barState.Position = next.BarState.Position
+		}
+		if changes.TimerProgress {
+			timerProgress = next.TimerProgress
+		}
+		if changes.MediaPlayer {
+			mediaPreferred = next.MediaPlayer
+		}
+		repaintAll := false
+		if changes.Opacity {
+			barState.Opacity = next.BarState.Opacity
+			if next.BarState.Opacity == settings.SurfaceOpacityDimmed {
+				theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
+			} else {
+				theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
+			}
+			repaintAll = true
+		}
+		if changes.BorderRadius {
+			if values.BorderRadius != nil {
+				theme.SetBorderRadius(next.BorderRadius)
+			} else {
+				theme.SetBorderRadius(-1)
+			}
+			borderRadius = next.BorderRadius
+			repaintAll = true
+		}
+		if changes.Drawer {
+			barState.Drawer = next.BarState.Drawer
+			trayDrawer = next.BarState.Drawer
+			applyTrayMode()
+		}
+		if changes.MediaCompact {
+			barState.Compact = next.BarState.Compact
+			mediaCompact = next.BarState.Compact
+			targets := make([]mediaCompactBar, 0, len(bars))
+			for _, b := range bars {
+				targets = append(targets, b)
+			}
+			applyMediaCompactMode(targets, mediaCompact)
+		}
+		if changes.WorkspaceStyle {
+			barState.Style = next.BarState.Style
+			workspaceStyle = workspaceStyleFromName(next.BarState.Style)
+			targets := make([]workspaceStyleBar, 0, len(bars))
+			for _, b := range bars {
+				targets = append(targets, b)
+			}
+			applyWorkspaceStyle(targets, workspaceStyle)
+		}
+		if changes.TextModules {
+			ids := next.TextModules
+			if ids == nil {
+				ids = []string{}
+			}
+			textState = newTextModuleState(ids)
+			list := textState.list()
+			for _, b := range bars {
+				b.SetTextModules(list)
+				b.Invalidate()
+			}
+		}
+		if changes.DiskPaths {
+			diskPaths = next.DiskPaths
+			diskExtraMounts = nil
+			diskFolders = nil
+			diskFoldersLoaded = false
+			diskFoldersCachedAt = time.Time{}
+			diskMenuEpoch++
+			if diskMenu != nil && diskMenu.IsOpen() && diskMenuBar != nil &&
+				bars[diskMenuBar.Output()] == diskMenuBar {
+				if diskMountsLoaded {
+					header, items := diskMenuItems(diskMounts, diskExtraMounts, diskFolders, len(diskPaths) > 0 && !diskFoldersLoaded)
+					diskMenu.SetItems(header, items)
+				} else {
+					header, items := diskMenuLoadingItems()
+					diskMenu.SetItems(header, items)
+				}
+				requestDiskProbe()
+			}
+		}
+		if changes.OSDOverlay {
+			osdOverlayPos = next.OSDOverlay
+		}
+		if changes.NotifyOverlay {
+			notifyOverlayPos = next.NotifyOverlay
+		}
+		movedEdge := changes.Edge
+		if movedEdge {
+			drag.Cancel()
+			doubleClick.Cancel()
+			barPlacement.Position = plan.TargetEdge
+		}
+		if changes.OSDOverlay || movedEdge {
+			osdGroup.SetPlacement(theme.OverlayPlacement{Bar: barPlacement, Position: osdOverlayPos})
+		}
+		if changes.NotifyOverlay || movedEdge {
+			notifyGroup.SetPlacement(theme.OverlayPlacement{Bar: barPlacement, Position: notifyOverlayPos})
+			syncAllNotifications()
+		}
+		if movedEdge {
+			for _, other := range bars {
+				destroyBarMenus(other)
+				other.SetPlacement(barPlacement)
+			}
+		}
+		if changes.Modules {
+			applyLayoutModules(next.Modules, layoutEntriesFromModules(next.Modules))
+		}
+		if changes.MediaPlayer && mediaClient != nil {
+			mediaClient.Select(mediaPreferred)
+		}
+		if changes.TimerProgress && syncTimerPresentation != nil {
+			syncTimerPresentation()
+		}
+		if repaintAll {
+			repaintAllSurfaces()
+		}
+	}
+
 	reconcileDemand()
 	for _, output := range client.OutputsSnapshot() {
 		if err := addBar(output); err != nil {
@@ -5070,6 +5329,17 @@ func main() {
 
 	for {
 		select {
+		case _, ok := <-settingsUpdates:
+			if !ok {
+				settingsUpdates = nil
+				continue
+			}
+			values, err := settings.LoadReload()
+			if err != nil {
+				log.Printf("obar: settings reload: %v", err)
+				continue
+			}
+			applySettingsReload(values)
 		case <-bluetoothScanTimerC:
 			// The bounded session reached its 15 s: release obar's discovery
 			// session off the dispatch. The rows the scan found stay visible.
@@ -5369,7 +5639,7 @@ func main() {
 			if mediaMenu != nil && mediaMenu.IsOpen() && mediaCurrentPage == mediaPlayersPage {
 				mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players()))
 			}
-		case <-trayClient.Updates():
+		case <-trayUpdates:
 			if demand.enabled[bar.ModuleTray] {
 				invalidateAll()
 			}
@@ -5571,16 +5841,7 @@ func main() {
 				diskMenu, diskMenuBar = nil, nil
 			}
 			if trayMenu != nil && !trayMenu.IsOpen() {
-				session := trayMenuSession
-				bar := trayMenuBar
-				trayMenu, trayMenuBar, trayMenuSession, trayMenuPath = nil, nil, nil, nil
-				trayMenuTarget = tray.Target{}
-				if bar != nil {
-					bar.SetTrayHoldOpen(false)
-				}
-				if session != nil {
-					session.Close()
-				}
+				closeTrayMenu()
 			}
 			if batteryMenu != nil && !batteryMenu.IsOpen() {
 				batteryMenu, batteryMenuBar = nil, nil
@@ -5709,10 +5970,12 @@ func main() {
 			githubAuthInFlight = false
 			githubAuthChecked = true
 			ghAuthenticated = result.authenticated
+			syncSystemSampling()
 			if !result.authenticated {
 				log.Printf("obar: github: gh is not authenticated; module hidden")
 			}
 			updateGitHubLabel()
+			refreshGitHubMenu()
 			if demand.enabled[bar.ModuleGitHub] {
 				invalidateAll()
 			}
@@ -5738,8 +6001,10 @@ func main() {
 				switch github.KindOf(result.err) {
 				case github.KindAuth:
 					ghAuthenticated = false
+					syncSystemSampling()
 				case github.KindUnavailable:
 					ghAvailable = false
+					syncSystemSampling()
 				}
 				updateGitHubLabel()
 				if demand.enabled[bar.ModuleGitHub] {
@@ -5783,12 +6048,14 @@ func main() {
 						githubRateLimitUntil(result.err, now), now)
 				case github.KindAuth:
 					ghAuthenticated = false
+					syncSystemSampling()
 					updateGitHubLabel()
 					if demand.enabled[bar.ModuleGitHub] {
 						invalidateAll()
 					}
 				case github.KindUnavailable:
 					ghAvailable = false
+					syncSystemSampling()
 					updateGitHubLabel()
 					if demand.enabled[bar.ModuleGitHub] {
 						invalidateAll()
@@ -5868,8 +6135,10 @@ func main() {
 					// bar read unavailable rather than stale numbers.
 					ai.report = aiusage.Report{}
 					ai.unavailable = true
+					aiAvailable = false
 					ai.stale = false
 					aiPanelOrder = nil
+					syncSystemSampling()
 					updateAILabel()
 					if demand.enabled[bar.ModuleAI] {
 						invalidateAll()
@@ -5899,7 +6168,8 @@ func main() {
 			if result.session == nil {
 				continue
 			}
-			if result.generation != trayOpenGeneration ||
+			if result.bar == nil || trayClient == nil ||
+				result.generation != trayOpenGeneration.Load() ||
 				result.epoch != menuEpoch.Load() ||
 				bars[result.bar.Output()] != result.bar {
 				result.session.Close()
@@ -5941,13 +6211,13 @@ func main() {
 			result.bar.SetTrayHoldOpen(true)
 			go forwardTrayUpdates(result.session)
 		case session := <-trayMenuUpdates:
-			if session != trayMenuSession || trayMenu == nil || !trayMenu.IsOpen() {
+			if trayClient == nil || session != trayMenuSession || trayMenu == nil || !trayMenu.IsOpen() {
 				continue
 			}
 			trayMenuLoading = false
 			showTrayPage(false)
 		case choice := <-trayMenuChoices:
-			if trayMenuSession == nil || trayMenu == nil {
+			if trayClient == nil || choice.epoch != menuEpoch.Load() || trayMenuSession == nil || trayMenu == nil {
 				continue
 			}
 			if choice.back {
@@ -5978,13 +6248,18 @@ func main() {
 			// connection first.
 			session := trayMenuSession
 			card := trayMenu
+			if trayMenuBar != nil {
+				trayMenuBar.SetTrayHoldOpen(false)
+			}
 			trayMenu, trayMenuBar, trayMenuSession, trayMenuPath = nil, nil, nil, nil
 			trayMenuTarget = tray.Target{}
 			trayMenuLoading = false
+			trayOpenGeneration.Add(1)
 			session.Click(node.ID)
 			if card != nil {
 				card.Close()
 			}
+			reconcileDemand()
 		case action := <-volumeChoices:
 			if volumeMenu == nil || !volumeMenu.IsOpen() || volumeMenuBar == nil {
 				continue
@@ -6122,6 +6397,9 @@ func main() {
 				}
 				switch event.target {
 				case targetTray:
+					if trayClient == nil {
+						continue
+					}
 					target, ok := event.bar.TrayItemAt(event.x, event.y)
 					switch trayPressActionFor(event.button, target, ok) {
 					case trayPressToggleMode:
@@ -6131,7 +6409,9 @@ func main() {
 						applyTrayMode()
 					case trayPressActivate:
 						closeMenus()
-						trayClient.Activate(target, event.x, event.y)
+						if client := trayClient; client != nil {
+							client.Activate(target, event.x, event.y)
+						}
 					case trayPressMenu:
 						sameMenu := trayMenu != nil && trayMenuBar == event.bar && trayMenu.IsOpen() &&
 							trayMenuTarget.Service == target.Service && trayMenuTarget.Path == target.Path
@@ -6318,10 +6598,7 @@ func main() {
 					// with the previous one; the second release toggles.
 					if event.button == wl.BtnLeft &&
 						doubleClick.Click(event.bar, event.x, event.y, time.Now()) {
-						opacity := settings.SurfaceOpacityOpaque
-						if theme.SurfaceOpacity.Load() == uint32(theme.SurfaceOpacityOpaque) {
-							opacity = settings.SurfaceOpacityDimmed
-						}
+						opacity := toggleSurfaceOpacity()
 						repaintAllSurfaces()
 						settleSurfaceOpacity(&barState, opacity, barStateSaves)
 					}

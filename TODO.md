@@ -1,5 +1,11 @@
 # TODO
 
+## Branch work (feat/live-layout-and-tray)
+
+Current branch notes; the 0.8.0 notes below are historical.
+
+See [PROGRESS.md](PROGRESS.md) for the current branch work and the Later / Post-release roadmap below for the backlog.
+
 ## Current state (0.8.0)
 
 **Changes for 0.8.0** (version `0.8.0` in `cmd/obar/main.go`):

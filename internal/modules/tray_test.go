@@ -171,84 +171,147 @@ func TestDrawTrayDrawerMovesChevronLeftAndPutsIconsRight(t *testing.T) {
 	}
 }
 
-func TestDrawTrayDrawerMidWidthsRevealAnchoredIcons(t *testing.T) {
+func TestDrawTrayDrawerMidWidthsRevealGroup(t *testing.T) {
 	faces := iconFaces(t)
 	if !faces.HasChevronIcon(trayChevronIcon) {
 		t.Skipf("18 px chevron face has no %U", trayChevronIcon)
 	}
 	const rightLimit = int32(1900)
 	for _, scale := range []int32{1, 2} {
-		entries, colors := coloredTrayEntries(scale, 2)
+		entries, colors := coloredTrayEntries(scale, 3)
 		padding := theme.TrayPadding * scale
 		gap := theme.TrayIconGap * scale
+		iconSize := theme.TrayIconSize * scale
 		inkWidth := trayChevronInkWidth(faces, scale)
 		collapsed := TrayWidth(faces, entries, scale, true, false)
 		full := TrayWidth(faces, entries, scale, true, true)
+		clipRight := rightLimit - padding
+		rowWidth := int32(len(entries))*iconSize + int32(len(entries)-1)*gap
+		wantIconsLeft := clipRight - rowWidth
+
+		// Collapsed endpoint: chevron only, no icons or hits.
+		collapsedCanvas := newIconCanvas()
+		collapsedLeft, collapsedHits := DrawTrayDrawer(collapsedCanvas, faces, entries, scale, rightLimit, collapsed)
+		if collapsedLeft != rightLimit-collapsed || collapsedHits != nil {
+			t.Fatalf("scale %d collapsed = (%d, %v), want left %d and no hits",
+				scale, collapsedLeft, collapsedHits, rightLimit-collapsed)
+		}
+		for _, c := range colors {
+			if hasInkColor(collapsedCanvas, collapsedLeft, rightLimit, c) {
+				t.Fatalf("scale %d collapsed drawer drew an icon", scale)
+			}
+		}
+
+		// Full-open endpoint keeps the exact full-size row, hits and chevron.
 		fullCanvas := newIconCanvas()
 		fullLeft, fullHits := DrawTrayDrawer(fullCanvas, faces, entries, scale, rightLimit, full)
 		if fullLeft != rightLimit-full || len(fullHits) != len(entries) {
-			t.Fatalf("scale %d full baseline = left %d, hits %+v", scale, fullLeft, fullHits)
+			t.Fatalf("scale %d full = left %d, hits %+v", scale, fullLeft, fullHits)
+		}
+		for i, hit := range fullHits {
+			wantLeft := wantIconsLeft + int32(i)*(iconSize+gap)
+			if hit.Left != wantLeft || hit.Right != wantLeft+iconSize || hit.Target.Service != entries[i].Target.Service {
+				t.Fatalf("scale %d full hit %d = %+v, want %s at %d..%d",
+					scale, i, hit, entries[i].Target.Service, wantLeft, wantLeft+iconSize)
+			}
+			minX, minY, maxX, maxY, ok := trayColorBounds(fullCanvas, colors[i])
+			wantY := (fullCanvas.H - iconSize) / 2
+			if !ok || minX != wantLeft || maxX+1 != wantLeft+iconSize || minY != wantY || maxY+1 != wantY+iconSize {
+				t.Fatalf("scale %d full icon %d ink = %d..%d x %d..%d, want %d..%d x %d..%d",
+					scale, i, minX, maxX+1, minY, maxY+1, wantLeft, wantLeft+iconSize, wantY, wantY+iconSize)
+			}
 		}
 
-		from := rightLimit - padding
-		to := rightLimit - full + padding + inkWidth
 		span := full - collapsed
 		samples := []int32{
 			collapsed + 1,
+			collapsed + span/8,
 			collapsed + span/4,
 			collapsed + span/2,
 			collapsed + 3*span/4,
 			full - 1,
 		}
+		from := clipRight
+		to := wantIconsLeft - gap
 		prevChevronRight := from
+		sawIcons := false
 		for _, width := range samples {
+			progress := float64(width-collapsed) / float64(span)
 			canvas := newIconCanvas()
 			left, hits := DrawTrayDrawer(canvas, faces, entries, scale, rightLimit, width)
 			if left != rightLimit-width || hits != nil {
 				t.Fatalf("scale %d width %d = left %d, hits %+v, want left %d and no hits",
 					scale, width, left, hits, rightLimit-width)
 			}
-			wantChevronRight := int32(math.Round(float64(from) + float64(to-from)*float64(width-collapsed)/float64(span)))
+			wantChevronRight := int32(math.Round(float64(from) + float64(to-from)*progress))
 			if wantChevronRight >= prevChevronRight {
 				t.Fatalf("scale %d width %d chevron right = %d did not travel left from %d",
 					scale, width, wantChevronRight, prevChevronRight)
 			}
 			prevChevronRight = wantChevronRight
 			wantChevronLeft := wantChevronRight - inkWidth
-			clipLeft := left + padding
-			if handleRight := wantChevronRight + gap; handleRight > clipLeft {
-				clipLeft = handleRight
-			}
-			clipRight := rightLimit - padding
-			if _, _, _, _, ok := inkBounds(canvas, wantChevronRight, wantChevronRight+gap); ok {
-				t.Fatalf("scale %d width %d bled ink into the chevron gap", scale, width)
-			}
-			chevronMin, _, chevronMax, _, ok := inkBounds(canvas, left, clipLeft)
+			chevronMin, _, chevronMax, _, ok := inkBounds(canvas, left, wantChevronRight)
 			if !ok || chevronMin != wantChevronLeft || chevronMax+1 != wantChevronRight {
 				t.Fatalf("scale %d width %d chevron ink = %d..%d, want %d..%d",
 					scale, width, chevronMin, chevronMax+1, wantChevronLeft, wantChevronRight)
 			}
-			for _, c := range colors {
-				if hasInkColor(canvas, 0, clipLeft, c) || hasInkColor(canvas, clipRight, canvas.W, c) {
-					t.Fatalf("scale %d width %d drew an icon outside the clip %d..%d",
-						scale, width, clipLeft, clipRight)
+
+			availableLeft := left + padding
+			gapProgress := int32(math.Round(float64(gap) * progress))
+			if handleRight := wantChevronRight + gapProgress; handleRight > availableLeft {
+				availableLeft = handleRight
+			}
+			available := clipRight - availableLeft
+			size := int32(0)
+			if available > 0 {
+				size = available / int32(len(entries))
+				if size > iconSize {
+					size = iconSize
 				}
 			}
-			if clipLeft < clipRight {
-				if !canvasRegionEqual(canvas, fullCanvas, clipLeft, clipRight) {
-					t.Fatalf("scale %d width %d changed anchored icon pixels in %d..%d",
-						scale, width, clipLeft, clipRight)
+			for _, c := range colors {
+				if hasInkColor(canvas, 0, availableLeft, c) || hasInkColor(canvas, clipRight, canvas.W, c) {
+					t.Fatalf("scale %d width %d drew an icon outside the span %d..%d",
+						scale, width, availableLeft, clipRight)
 				}
-				if !hasInkColor(canvas, clipLeft, clipRight, colors[len(colors)-1]) {
-					t.Fatalf("scale %d width %d revealed no icon ink", scale, width)
-				}
-			} else {
+			}
+			if size < 1 {
 				for _, c := range colors {
 					if hasInkColor(canvas, 0, canvas.W, c) {
-						t.Fatalf("scale %d width %d drew an icon before the chevron revealed it", scale, width)
+						t.Fatalf("scale %d width %d drew an icon smaller than 1 px", scale, width)
 					}
 				}
+				continue
 			}
+			sawIcons = true
+			usable := available - size
+			wantY := (canvas.H - size) / 2
+			prevRight := int32(0)
+			for i := range entries {
+				var x int32
+				if len(entries) == 1 {
+					x = availableLeft + (available-size)/2
+				} else {
+					x = availableLeft + int32(math.Round(float64(i)*float64(usable)/float64(len(entries)-1)))
+				}
+				if x < availableLeft || x+size > clipRight {
+					t.Fatalf("scale %d width %d icon %d at %d..%d spills span %d..%d",
+						scale, width, i, x, x+size, availableLeft, clipRight)
+				}
+				if i > 0 && x < prevRight {
+					t.Fatalf("scale %d width %d icon %d at %d overlaps previous right %d",
+						scale, width, i, x, prevRight)
+				}
+				prevRight = x + size
+				minX, minY, maxX, maxY, ok := trayColorBounds(canvas, colors[i])
+				if !ok || minX != x || maxX+1 != x+size || minY != wantY || maxY+1 != wantY+size {
+					t.Fatalf("scale %d width %d icon %d ink = %d..%d x %d..%d (ok %v), want %d..%d x %d..%d",
+						scale, width, i, minX, maxX+1, minY, maxY+1, ok, x, x+size, wantY, wantY+size)
+				}
+			}
+		}
+		if !sawIcons {
+			t.Fatalf("scale %d intermediate widths never drew any icon", scale)
 		}
 	}
 }
@@ -278,6 +341,28 @@ func TestDrawTrayDrawerHandlesTinyWidthsCountChangesAndNoEntries(t *testing.T) {
 			if hasInkColor(canvas, 0, canvas.W, c) {
 				t.Fatalf("tiny width %d drew an icon", width)
 			}
+		}
+	}
+
+	// One pixel past collapsed is intermediate, but available/count is below
+	// 1 px: only the moved chevron is drawn and there are no hits.
+	full2 := TrayWidth(faces, entries, 1, true, true)
+	span := full2 - collapsed
+	tinyCanvas := newIconCanvas()
+	tinyWidth := collapsed + 1
+	tinyLeft, tinyHits := DrawTrayDrawer(tinyCanvas, faces, entries, 1, rightLimit, tinyWidth)
+	if tinyLeft != rightLimit-tinyWidth || tinyHits != nil {
+		t.Fatalf("intermediate tiny width %d = left %d, hits %+v", tinyWidth, tinyLeft, tinyHits)
+	}
+	from := rightLimit - padding
+	to := rightLimit - full2 + padding + trayChevronInkWidth(faces, 1)
+	wantTinyChevron := int32(math.Round(float64(from) + float64(to-from)*float64(tinyWidth-collapsed)/float64(span)))
+	if _, _, maxX, _, ok := inkBounds(tinyCanvas, 0, rightLimit-padding); !ok || maxX+1 != wantTinyChevron {
+		t.Fatalf("intermediate tiny chevron right = %d, want %d", maxX+1, wantTinyChevron)
+	}
+	for _, c := range colors {
+		if hasInkColor(tinyCanvas, 0, tinyCanvas.W, c) {
+			t.Fatalf("intermediate tiny width %d drew a sub-1 px icon", tinyWidth)
 		}
 	}
 
@@ -316,7 +401,8 @@ func TestDrawTrayDrawerHandlesTinyWidthsCountChangesAndNoEntries(t *testing.T) {
 	}
 
 	// Growing the entry count at an old expanded width is an in-between width
-	// for the new row: no hits yet, and icons stay clipped right of the handle.
+	// for the new row: all icons appear at once in the group reveal, with no
+	// hits until the drawer settles fully open.
 	entries3, colors3 := coloredTrayEntries(1, 3)
 	full3 := TrayWidth(faces, entries3, 1, true, true)
 	if width2 >= full3 || width2 <= collapsed {
@@ -327,21 +413,45 @@ func TestDrawTrayDrawerHandlesTinyWidthsCountChangesAndNoEntries(t *testing.T) {
 	if left != rightLimit-width2 || hits != nil {
 		t.Fatalf("grown entries = left %d, hits %+v", left, hits)
 	}
-	from := rightLimit - padding
-	to := rightLimit - full3 + padding + trayChevronInkWidth(faces, 1)
-	wantChevronRight = int32(math.Round(float64(from) + float64(to-from)*float64(width2-collapsed)/float64(full3-collapsed)))
-	clipLeft := left + padding
-	if handleRight := wantChevronRight + gap; handleRight > clipLeft {
-		clipLeft = handleRight
+	from = rightLimit - padding
+	to = rightLimit - full3 + padding + trayChevronInkWidth(faces, 1)
+	progress := float64(width2-collapsed) / float64(full3-collapsed)
+	wantChevronRight = int32(math.Round(float64(from) + float64(to-from)*progress))
+	gapProgress := int32(math.Round(float64(gap) * progress))
+	availableLeft := left + padding
+	if handleRight := wantChevronRight + gapProgress; handleRight > availableLeft {
+		availableLeft = handleRight
 	}
 	clipRight := rightLimit - padding
+	available := clipRight - availableLeft
+	size := available / int32(len(entries3))
+	if size > iconSize {
+		size = iconSize
+	}
+	if size < 1 {
+		t.Fatalf("grown entries test setup size = %d, want at least 1 px", size)
+	}
 	for _, c := range colors3 {
-		if hasInkColor(canvas, 0, clipLeft, c) || hasInkColor(canvas, clipRight, canvas.W, c) {
-			t.Fatalf("grown entries drew an icon outside the clip %d..%d", clipLeft, clipRight)
+		if hasInkColor(canvas, 0, availableLeft, c) || hasInkColor(canvas, clipRight, canvas.W, c) {
+			t.Fatalf("grown entries drew an icon outside the span %d..%d", availableLeft, clipRight)
+		}
+		if !hasInkColor(canvas, availableLeft, clipRight, c) {
+			t.Fatalf("grown entries did not reveal all icons at once")
 		}
 	}
-	if clipLeft >= clipRight || !hasInkColor(canvas, clipLeft, clipRight, colors3[len(colors3)-1]) {
-		t.Fatalf("grown entries clip %d..%d revealed no anchored icon ink", clipLeft, clipRight)
+	usable := available - size
+	prevRight := int32(0)
+	for i := range entries3 {
+		x := availableLeft + int32(math.Round(float64(i)*float64(usable)/float64(len(entries3)-1)))
+		if i > 0 && x < prevRight {
+			t.Fatalf("grown entries icon %d at %d overlaps previous right %d", i, x, prevRight)
+		}
+		prevRight = x + size
+		minX, _, maxX, _, ok := trayColorBounds(canvas, colors3[i])
+		if !ok || minX != x || maxX+1 != x+size {
+			t.Fatalf("grown entries icon %d ink = %d..%d (ok %v), want %d..%d",
+				i, minX, maxX+1, ok, x, x+size)
+		}
 	}
 }
 
@@ -382,6 +492,200 @@ func TestDrawTrayDrawerFallsBackToTheIconFaceThenText(t *testing.T) {
 	if inkInColourRegion(canvas, rightLimit-theme.TrayPadding, rightLimit) {
 		t.Fatal("text fallback overran the right padding into the nix gap")
 	}
+}
+
+func TestDrawTrayDrawerMidWidthsScalePlaceholders(t *testing.T) {
+	faces := iconFaces(t)
+	if !faces.HasChevronIcon(trayChevronIcon) {
+		t.Skipf("18 px chevron face has no %U", trayChevronIcon)
+	}
+	const rightLimit = int32(1900)
+	for _, scale := range []int32{1, 2} {
+		entries, colors := coloredTrayEntries(scale, 3)
+		entries[0] = tray.Entry{Placeholder: true, Target: entries[0].Target}
+		entries[2] = tray.Entry{Placeholder: true, Target: entries[2].Target}
+		padding := theme.TrayPadding * scale
+		gap := theme.TrayIconGap * scale
+		iconSize := theme.TrayIconSize * scale
+		inkWidth := trayChevronInkWidth(faces, scale)
+		collapsed := TrayWidth(faces, entries, scale, true, false)
+		full := TrayWidth(faces, entries, scale, true, true)
+		width := collapsed + (full-collapsed)/2
+		canvas := newIconCanvas()
+		left, hits := DrawTrayDrawer(canvas, faces, entries, scale, rightLimit, width)
+		if left != rightLimit-width || hits != nil {
+			t.Fatalf("scale %d placeholder width %d = left %d, hits %+v", scale, width, left, hits)
+		}
+		progress := float64(width-collapsed) / float64(full-collapsed)
+		from := rightLimit - padding
+		to := rightLimit - full + padding + inkWidth
+		chevronRight := int32(math.Round(float64(from) + float64(to-from)*progress))
+		availableLeft := left + padding
+		if handleRight := chevronRight + int32(math.Round(float64(gap)*progress)); handleRight > availableLeft {
+			availableLeft = handleRight
+		}
+		clipRight := rightLimit - padding
+		available := clipRight - availableLeft
+		size := min(iconSize, available/int32(len(entries)))
+		if size < 1 || size >= iconSize {
+			t.Fatalf("scale %d placeholder test setup size = %d, want 1..%d", scale, size, iconSize-1)
+		}
+		placeholder := 8 * scale * size / iconSize
+		if placeholder < 1 {
+			placeholder = 1
+		}
+		y := (canvas.H - size) / 2
+		placeholderY := (canvas.H - placeholder) / 2
+		usable := available - size
+		rects := make([][4]int32, len(entries))
+		for i := range entries {
+			x := availableLeft + int32(math.Round(float64(i)*float64(usable)/float64(len(entries)-1)))
+			if x < availableLeft || x+size > clipRight {
+				t.Fatalf("scale %d placeholder entry %d spills span %d..%d", scale, i, availableLeft, clipRight)
+			}
+			rects[i] = [4]int32{x, y, size, size}
+		}
+		// The lone icon stays full-size in its scaled cell.
+		minX, minY, maxX, maxY, ok := trayColorBounds(canvas, colors[1])
+		wantX := rects[1][0]
+		if !ok || minX != wantX || maxX+1 != wantX+size || minY != y || maxY+1 != y+size {
+			t.Fatalf("scale %d placeholder mix icon ink = %d..%d x %d..%d, want %d..%d x %d..%d",
+				scale, minX, maxX+1, minY, maxY+1, wantX, wantX+size, y, y+size)
+		}
+		// Both placeholders are scaled squares inside their mapped cells, with
+		// no pixel spilling outside those cells.
+		placeholderColor := theme.TrayPlaceholderForeground
+		placeholderPixels := int32(0)
+		insidePlaceholder := func(x, yy int32) bool {
+			for _, i := range []int{0, 2} {
+				cellX := rects[i][0] + (size-placeholder)/2
+				if x >= cellX && x < cellX+placeholder && yy >= placeholderY && yy < placeholderY+placeholder {
+					return true
+				}
+			}
+			return false
+		}
+		for yy := int32(0); yy < canvas.H; yy++ {
+			for x := int32(0); x < canvas.W; x++ {
+				offset := int(yy)*int(canvas.Stride) + int(x)*4
+				if canvas.Pix[offset] != placeholderColor.B || canvas.Pix[offset+1] != placeholderColor.G ||
+					canvas.Pix[offset+2] != placeholderColor.R || canvas.Pix[offset+3] != placeholderColor.A {
+					continue
+				}
+				if !insidePlaceholder(x, yy) {
+					t.Fatalf("scale %d placeholder pixel at (%d,%d) spilled outside its scaled cell", scale, x, yy)
+				}
+				placeholderPixels++
+			}
+		}
+		if want := 2 * placeholder * placeholder; placeholderPixels != want {
+			t.Fatalf("scale %d placeholder pixels = %d, want %d", scale, placeholderPixels, want)
+		}
+		for _, i := range []int{0, 2} {
+			cellX := rects[i][0] + (size-placeholder)/2
+			if !hasInkColor(canvas, cellX, cellX+placeholder, placeholderColor) {
+				t.Fatalf("scale %d placeholder entry %d missing from its cell", scale, i)
+			}
+		}
+	}
+}
+
+func TestDrawTrayDrawerIntermediateHasNoAllocations(t *testing.T) {
+	faces := iconFaces(t)
+	if !faces.HasChevronIcon(trayChevronIcon) {
+		t.Skipf("18 px chevron face has no %U", trayChevronIcon)
+	}
+	const rightLimit = int32(1900)
+	entries, _ := coloredTrayEntries(1, 3)
+	collapsed := TrayWidth(faces, entries, 1, true, false)
+	full := TrayWidth(faces, entries, 1, true, true)
+	width := collapsed + (full-collapsed)/2
+	canvas := newIconCanvas()
+	if _, hits := DrawTrayDrawer(canvas, faces, entries, 1, rightLimit, width); hits != nil {
+		t.Fatalf("intermediate drawer exposed hits: %+v", hits)
+	}
+	allocs := testing.AllocsPerRun(100, func() {
+		DrawTrayDrawer(canvas, faces, entries, 1, rightLimit, width)
+	})
+	if allocs != 0 {
+		t.Fatalf("intermediate DrawTrayDrawer allocations = %v, want 0", allocs)
+	}
+}
+
+func BenchmarkDrawTrayDrawerIntermediate(b *testing.B) {
+	faces := trayBenchmarkFaces(b)
+	const rightLimit = int32(1900)
+	entries, _ := coloredTrayEntries(1, 3)
+	collapsed := TrayWidth(faces, entries, 1, true, false)
+	full := TrayWidth(faces, entries, 1, true, true)
+	width := collapsed + (full-collapsed)/2
+	canvas := newIconCanvas()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		DrawTrayDrawer(canvas, faces, entries, 1, rightLimit, width)
+	}
+}
+
+func trayBenchmarkFaces(b *testing.B) *render.FaceSet {
+	b.Helper()
+	primary, err := render.LoadFace(theme.WorkspaceFontPattern, float64(theme.FontSize))
+	if err != nil {
+		b.Skipf("font unavailable: %v", err)
+	}
+	bold, err := render.LoadFace(theme.ModuleFontPattern, float64(theme.FontSize))
+	if err != nil {
+		b.Skipf("font unavailable: %v", err)
+	}
+	fallback, err := render.LoadFace(theme.NerdFontPattern, float64(theme.FontSize))
+	if err != nil {
+		b.Skipf("icon font unavailable: %v", err)
+	}
+	icon, err := render.LoadFace(theme.NerdFontPattern, float64(theme.ModuleIconSize))
+	if err != nil {
+		b.Skipf("icon font unavailable: %v", err)
+	}
+	chevron, err := render.LoadFace(theme.NerdFontPattern, float64(theme.TrayChevronSize))
+	if err != nil {
+		b.Skipf("icon font unavailable: %v", err)
+	}
+	faces := &render.FaceSet{Primary: primary, Bold: bold, Fallback: fallback, Icon: icon, Chevron: chevron}
+	if !faces.HasIcon(cpuIcon) {
+		b.Skipf("icon font %q has no cpu glyph", theme.NerdFontPattern)
+	}
+	if !faces.HasChevronIcon(trayChevronIcon) {
+		b.Skipf("18 px chevron face has no %U", trayChevronIcon)
+	}
+	return faces
+}
+
+func trayColorBounds(canvas *render.Canvas, want color.RGBA) (minX, minY, maxX, maxY int32, ok bool) {
+	for y := int32(0); y < canvas.H; y++ {
+		for x := int32(0); x < canvas.W; x++ {
+			offset := int(y)*int(canvas.Stride) + int(x)*4
+			b, g, r, a := canvas.Pix[offset], canvas.Pix[offset+1], canvas.Pix[offset+2], canvas.Pix[offset+3]
+			if b != want.B || g != want.G || r != want.R || a != want.A {
+				continue
+			}
+			if !ok {
+				minX, minY, maxX, maxY, ok = x, y, x, y, true
+				continue
+			}
+			if x < minX {
+				minX = x
+			}
+			if y < minY {
+				minY = y
+			}
+			if x > maxX {
+				maxX = x
+			}
+			if y > maxY {
+				maxY = y
+			}
+		}
+	}
+	return minX, minY, maxX, maxY, ok
 }
 
 func trayTestIcon(size int32, c color.RGBA) *image.NRGBA {

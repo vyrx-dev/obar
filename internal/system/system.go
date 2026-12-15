@@ -1,9 +1,11 @@
 // Package system reads CPU, memory and disk usage with the same calculations
 // the owner's Waybar uses: CPU from the aggregate /proc/stat line over a delta,
 // memory as Waybar's rounded GiB of MemTotal minus MemAvailable, and disk as the
-// floored used-block percentage of "/". One 2 s ticker drives all three; disk is
-// sampled every fifteenth tick, so no second timer exists. The same tick scans
-// /proc for gpu-screen-recorder to drive the recording dot.
+// floored used-block percentage of "/". One shared ticker drives the enabled
+// metrics: it runs at 2 s when CPU, memory, recording or a heartbeat is wanted,
+// at the 30 s disk interval for disk-only demand, and is stopped when nothing is
+// wanted. Disk is sampled every fifteenth 2 s tick, so no second timer exists.
+// The same tick scans /proc for gpu-screen-recorder to drive the recording dot.
 //
 // Sampling selects which of those reads the shared worker performs, so a bar
 // layout without the matching modules costs no /proc reads at all.
@@ -39,24 +41,35 @@ const (
 	recordingCommPrefix = "gpu-screen-rec"
 
 	tickInterval = 2 * time.Second
+	diskTicks    = 15 // 15 * 2 s = the owner's 30 s disk interval
+	diskInterval = diskTicks * tickInterval
 	// Waybar's CPU module takes a second sample 100 ms after its baseline so the
 	// first delta is never a 2 s placeholder. This is a one-shot timer, not a
 	// recurring one.
 	cpuWarmup = 100 * time.Millisecond
-
-	diskTicks = 15 // 15 * 2 s = the owner's 30 s disk interval
 )
 
 // Sampling chooses which system metrics the shared worker actually reads.
+// Heartbeat asks for the shared 2 s tick and Updates signal without probing any
+// metric, for periodic consumers such as AI/GitHub refresh and media position.
 type Sampling struct {
 	CPU       bool
 	Memory    bool
 	Disk      bool
 	Recording bool
+	Heartbeat bool
 }
 
 // SamplingAll keeps the original behaviour: New reads every metric.
 var SamplingAll = Sampling{CPU: true, Memory: true, Disk: true, Recording: true}
+
+func (s Sampling) any() bool {
+	return s.CPU || s.Memory || s.Disk || s.Recording || s.Heartbeat
+}
+
+func (s Sampling) diskOnly() bool {
+	return s.Disk && !s.CPU && !s.Memory && !s.Recording && !s.Heartbeat
+}
 
 // readers holds the side-effecting probes. Production uses the package
 // functions; tests replace them so a disabled mask can be proven to make no
@@ -194,12 +207,49 @@ func (c *Client) Close() {
 }
 
 // run owns the sampling mask. SetSampling only posts to samplingCh, so the
-// mask and the CPU baseline have a single writer and need no locking.
+// mask and the CPU baseline have a single writer and need no locking. With no
+// demand the ticker is stopped and its channel nil, leaving the worker blocked
+// on stop and samplingCh with no timer or wakeups at all.
 func (c *Client) run(sampling Sampling) {
 	defer close(c.done)
 
-	ticker := time.NewTicker(tickInterval)
-	defer ticker.Stop()
+	var ticker *time.Ticker
+	var tickC <-chan time.Time
+	var tickerEvery time.Duration
+	defer func() {
+		if ticker != nil {
+			ticker.Stop()
+		}
+	}()
+	setTicker := func(next time.Duration) {
+		if next == tickerEvery {
+			return
+		}
+		switch {
+		case next == 0:
+			if ticker != nil {
+				ticker.Stop()
+				ticker = nil
+				tickC = nil
+			}
+		case ticker == nil:
+			ticker = time.NewTicker(next)
+			tickC = ticker.C
+		default:
+			ticker.Reset(next)
+		}
+		tickerEvery = next
+	}
+	intervalFor := func(s Sampling) time.Duration {
+		switch {
+		case !s.any():
+			return 0
+		case s.diskOnly():
+			return diskInterval
+		default:
+			return tickInterval
+		}
+	}
 
 	// The warm-up is a one-shot timer, only armed while CPU sampling is on.
 	var warmup *time.Timer
@@ -221,12 +271,16 @@ func (c *Client) run(sampling Sampling) {
 	if sampling.CPU && c.previousValid {
 		startWarmup()
 	}
+	// start already sampled disk when the mask enabled it.
+	var nextDisk time.Time
+	if sampling.Disk {
+		nextDisk = time.Now().Add(diskInterval)
+	}
+	setTicker(intervalFor(sampling))
 
-	ticks := 0
 	for {
 		select {
-		case <-ticker.C:
-			ticks++
+		case now := <-tickC:
 			if sampling.CPU && warmupC == nil {
 				c.refreshCPU()
 			}
@@ -236,42 +290,57 @@ func (c *Client) run(sampling Sampling) {
 			if sampling.Recording {
 				c.refreshRecording()
 			}
-			if sampling.Disk && ticks%diskTicks == 0 {
+			if sampling.Disk && (nextDisk.IsZero() || !now.Before(nextDisk)) {
 				c.refreshDisk()
+				nextDisk = now.Add(diskInterval)
 			}
 			c.publish()
 		case <-warmupC:
 			warmup = nil
 			warmupC = nil
-			c.refreshCPU()
-			c.publish()
+			if sampling.CPU {
+				c.refreshCPU()
+				c.publish()
+			}
 		case next := <-c.samplingCh:
-			sampled := false
-			switch {
-			case next.CPU && !sampling.CPU:
+			if next == sampling {
+				continue
+			}
+			old := sampling
+			now := time.Now()
+			if next.CPU && !old.CPU {
 				// A stale baseline would report the whole disabled window as
 				// one busy delta, so start over and take the first reading
 				// after the same 100 ms warm-up a fresh client uses.
 				c.previousValid = false
 				c.baselineCPU()
-				startWarmup()
-			case !next.CPU && sampling.CPU:
+				if c.previousValid {
+					startWarmup()
+				}
+			}
+			if !next.CPU {
 				c.previousValid = false
 				stopWarmup()
 			}
-			if next.Memory && !sampling.Memory {
+			sampled := false
+			if next.Memory && !old.Memory {
 				c.refreshMemory()
 				sampled = true
 			}
-			if next.Disk && !sampling.Disk {
+			if next.Disk && (!old.Disk || nextDisk.IsZero() || !now.Before(nextDisk)) {
 				c.refreshDisk()
+				nextDisk = now.Add(diskInterval)
 				sampled = true
 			}
-			if next.Recording && !sampling.Recording {
+			if !next.Disk {
+				nextDisk = time.Time{}
+			}
+			if next.Recording && !old.Recording {
 				c.refreshRecording()
 				sampled = true
 			}
 			sampling = next
+			setTicker(intervalFor(sampling))
 			if sampled {
 				c.publish()
 			}

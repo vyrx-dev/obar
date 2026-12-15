@@ -401,7 +401,7 @@
         </div>
         <p>Full-height sixteen-pixel cells sit flush against the left edge. The focused workspace is a raised neutral block with a semibold numeral; an active workspace on an unfocused monitor is a quieter recessed block; an urgent workspace gets a two-pixel danger bar at the bottom; inactive numerals stay dim.</p>
         <p>Middle-click switches to the pill form without changing the row's width: a bright capsule marks the focused workspace, a quieter solid capsule marks an active workspace on an unfocused monitor, a danger dot marks urgent, and muted dots mark the rest. Focus moves morph the two affected cells with a <code>140 ms</code> glide. The choice persists as <code>settings.workspaceStyle</code>.</p>
-        <p>Left-click switches to a cell. Scrolling over the row steps to the previous or next workspace on that output. If <code>$NIRI_SOCKET</code> is unset, the row is absent and the rest of the bar is unchanged. Other compositor backends are not implemented yet.</p>
+        <p>Left-click switches to a cell. Scrolling over the row steps to the previous or next workspace on that output. Niri is optional: its socket supplies workspace events and focused-output hints only. If <code>$NIRI_SOCKET</code> is unset, the row is absent and the rest of the bar works on any <code>zwlr_layer_shell_v1</code> compositor. Other workspace backends are not implemented yet.</p>
       </article>
 
       <article class="module-doc" id="module-media">
@@ -433,7 +433,7 @@
           <div><b>actions</b><span>left item menu · middle toggle mode</span></div>
         </div>
         <p>OBAR is both a StatusNotifierItem host and a watcher. If no watcher owns the name, it acquires it; if another watcher is running, it registers with that one and acts only as host. Icons are cached and SVG items are rasterised in-process, so no <code>rsvg-convert</code> or <code>gdk-pixbuf</code> is required. A missing icon draws a dim placeholder block rather than a hole.</p>
-        <p>Each icon has its own hit box. Left-click opens the item's <code>dbusmenu</code> card, including nested submenus, anchored to the clicked icon. Middle-click toggles the row between normal and hover-drawer mode, stored as <code>settings.trayMode</code>. In drawer mode, hover over the chevron: it moves left, revealing a stationary row of icons on its right. Items become clickable once the drawer is fully expanded. The drawer collapses when the pointer leaves, except while a tray menu is open. Passive items stay hidden unless the bar was started with <code>-tray-show-passive</code>.</p>
+        <p>Each icon has its own hit box. Left-click opens the item's <code>dbusmenu</code> card, including nested submenus, anchored to the clicked icon. Middle-click toggles the row between normal and hover-drawer mode, stored as <code>settings.trayMode</code>. In drawer mode, hover over the chevron: it moves left while the whole icon group appears together to its right, scaling as one group until the drawer settles. No icon has a hit box until the drawer is fully open, so an incomplete reveal cannot be clicked. The drawer collapses when the pointer leaves, except while a tray menu is open. Passive items stay hidden unless the bar was started with <code>-tray-show-passive</code>.</p>
       </article>
 
       <article class="module-doc" id="module-updates">
@@ -464,7 +464,7 @@
           <div><b>threshold</b><span>danger at ≥92%</span></div>
           <div><b>actions</b><span>left card · middle text mode</span></div>
         </div>
-        <p>The percentage is sampled on the same two-second tick the memory and disk modules ride; there is no per-module polling loop. At 92% or above the value takes the shared danger red. Middle-click switches between the CPU glyph with its percentage and the text label, and the bar repaints only when the displayed state changes.</p>
+        <p>CPU, memory and recording refresh every 2 seconds. Disk refreshes every 30 seconds. Hiding a module stops its probes unless its card is open. AI, GitHub and the open media card can still use the shared timer without reading system metrics. At 92% or above CPU takes the shared danger red. Middle-click switches between the CPU glyph with its percentage and the text label, and the bar repaints only when the displayed state changes.</p>
         <p>Left-click opens the read-only CPU card (<code>obar --menu cpu</code>): a total usage meter, a compact btop-style per-core vertical bar strip (up to 32 columns with max-bucketing when there are more cores), the 1/5/15-minute load averages as one clean run of values (for example <code>0.47  0.56  0.55</code>), the sysfs hwmon package temperature with warning and critical tones, and the top five CPU processes.</p>
       </article>
 
@@ -542,7 +542,7 @@
           <div><b>states</b><span>0–32 · 33–65 · 66–100 · mute</span></div>
           <div><b>actions</b><span>left card · right mute · scroll level</span></div>
         </div>
-        <p>The default glyph follows three equal steps, with a dedicated mute glyph. Text mode shows <code>vol 42%</code>. Scrolling over the module steps the output level and raises the volume OSD; right-click toggles mute.</p>
+        <p>The default glyph follows three equal steps, with a dedicated mute glyph. Text mode shows <code>vol 42%</code>. Scrolling over the module steps the output level and raises the volume OSD; right-click toggles mute. The audio backend is shared with the OSD and device-switch toasts, so volume changes still show the OSD even when the volume module is hidden.</p>
         <p>The card is one output box and one input box side by side, each with a level, mute control, device name and a picker page. The current default device carries a neutral check after its name and no selection band. A full-width app box below lists active playback streams with per-app level and mute. Only the app rows scroll. The card reads cached snapshots, so opening it never runs a state-changing command.</p>
         <p>When the default sink or source switches, OBAR posts an event-driven native replacement toast (<code>Audio output</code> or <code>Audio input</code>). This also covers switches made outside the bar through <code>wpctl</code>, <code>pactl</code> or Bluetooth, and a rapid pair of changes replaces each toast in place.</p>
       </article>
