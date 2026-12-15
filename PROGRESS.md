@@ -1,15 +1,14 @@
 # Progress
 
-## Branch work (feat/live-layout-and-tray)
+## 0.8.1
 
-Current branch notes; the 0.8.0 section below is the historical released baseline.
 
 - Startup creates a missing `layout.json` with `version: 1`, the default module rows and all twelve settings explicit. Existing files gain absent defaults on startup or any OBAR save while keeping present values, unknown keys and file mode; malformed files and symlinks are left untouched.
 - `internal/settings/watch.go` watches the config directory for close-write and atomic replace and validates known settings and module rows strictly. `cmd/obar/layout_reload.go` plans and applies live changes, retaining the previous live state on invalid edits. Omitted fields reset to defaults, `{}` resets the live state, delete plus restart recreates defaults, and an explicit `-position` still wins for the session.
 - The tray drawer moves the chevron left while drawing the whole icon group to its right, scaling together during the reveal; only the fully open row publishes per-icon hit boxes, and the tray backend starts on demand.
 - The shared system ticker stops when no system module or card demands it, runs every 30 s for disk-only demand, and supports a probe-free 2 s heartbeat for periodic consumers. The volume OSD keeps the shared audio backend when its module is hidden, Niri supplies workspace and focused-output events only, and IPC card commands start backends on demand.
 
-### Branch verification
+### Verification
 
 Formatting, vet, build, the uncached race suite and website checks passed.
 Four 60 s idle runs on one output with Waybar running compared fresh starts
