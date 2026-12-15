@@ -87,8 +87,17 @@ func TestDiskMenuRootSummaryIsCalmAndUnboxed(t *testing.T) {
 	if root.Detail != "" {
 		t.Errorf("root detail = %q, want no second line", root.Detail)
 	}
-	if root.Trailing != "176G free" || root.Level != 60 {
-		t.Errorf("root free = trailing %q level %d, want 176G free at level 60", root.Trailing, root.Level)
+	if root.Trailing != "176G available" || root.Level != 60 {
+		t.Errorf("root available = trailing %q level %d, want 176G available at level 60", root.Trailing, root.Level)
+	}
+	// available (statfs Bavail) is writable space, not total - used: the 4G
+	// difference is filesystem overhead/reserved blocks, not rounding.
+	fixture := diskTestRoot()
+	if fixture.UsedBytes+fixture.AvailBytes == fixture.TotalBytes {
+		t.Fatal("root fixture must keep used and available intentionally below total")
+	}
+	if got := fixture.UsedBytes + fixture.AvailBytes; got != 455<<30 {
+		t.Errorf("root used + available = %d, want 455 GiB below the 459 GiB total", got)
 	}
 	if root.DetailWarning || root.DetailCritical {
 		t.Errorf("root flags = warning %v critical %v, want clean", root.DetailWarning, root.DetailCritical)
@@ -139,8 +148,8 @@ func TestDiskMenuShowsBootOnlyWhenLow(t *testing.T) {
 	}
 	_, items = diskMenuItems(warning, nil, nil, false)
 	row := diskRowByLabel(t, items, "/boot low")
-	if row.Trailing != "120M free" || !row.DetailWarning || row.DetailCritical {
-		t.Fatalf("warning row = %+v, want an amber 120M free line", row)
+	if row.Trailing != "120M available" || !row.DetailWarning || row.DetailCritical {
+		t.Fatalf("warning row = %+v, want an amber 120M available line", row)
 	}
 
 	critical := []system.DiskMount{
@@ -149,8 +158,8 @@ func TestDiskMenuShowsBootOnlyWhenLow(t *testing.T) {
 	}
 	_, items = diskMenuItems(critical, nil, nil, false)
 	row = diskRowByLabel(t, items, "/boot low")
-	if row.Trailing != "60M free" || !row.DetailCritical {
-		t.Fatalf("critical row = %+v, want a red 60M free line", row)
+	if row.Trailing != "60M available" || !row.DetailCritical {
+		t.Fatalf("critical row = %+v, want a red 60M available line", row)
 	}
 }
 
@@ -484,7 +493,7 @@ func TestDiskMenuCustomMountMeters(t *testing.T) {
 			Mount:      "/mnt/games",
 			TotalBytes: 2 << 40,
 			UsedBytes:  3 << 39,
-			AvailBytes: 1 << 39,
+			AvailBytes: 1<<39 - 4<<30,
 			Percent:    75,
 			Warning:    true,
 		},
@@ -507,8 +516,12 @@ func TestDiskMenuCustomMountMeters(t *testing.T) {
 	if games.Trailing != "75%" || games.Level != 75 {
 		t.Errorf("games meter = trailing %q level %d, want 75", games.Trailing, games.Level)
 	}
-	if games.Detail != "1.5T / 2T · 512G free" {
-		t.Errorf("games detail = %q, want used / total and free", games.Detail)
+	if games.Detail != "1.5T / 2T · 508G available" {
+		t.Errorf("games detail = %q, want used / total and available", games.Detail)
+	}
+	gamesMount := extra[0]
+	if gamesMount.UsedBytes+gamesMount.AvailBytes == gamesMount.TotalBytes {
+		t.Fatal("custom mount fixture must keep used and available intentionally below total")
 	}
 	if !games.DetailWarning || games.DetailCritical {
 		t.Errorf("games flags = warning %v critical %v, want amber", games.DetailWarning, games.DetailCritical)

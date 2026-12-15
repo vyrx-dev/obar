@@ -14,6 +14,12 @@ const (
 	// snap immediately on compositor events (zero frame-chasing). Urgent
 	// background workspaces show a 2 px edge bar at the bottom of the cell.
 	WorkspaceUrgentBarHeight int32 = 2
+	// The timer progress line hugs the desktop-facing (inner) edge of the bar
+	// at 2 logical px: top on a bottom bar, bottom on a top bar.
+	TimerLineHeight int32 = 2
+	// A running countdown animates the line at up to 24 fps; narrower/slower
+	// refreshes are chosen from the duration per physical bar pixel.
+	TimerLineMinInterval = time.Second / 24
 	// The pill style keeps the same 16 px cell as the numbered style, so the
 	// bar width and WorkspaceCellAt hit-testing are identical in both forms.
 	// Every state is a solid capsule that morphs inside its own cell: a bright
@@ -60,11 +66,16 @@ const (
 	// process rows.
 	CPUMenuWidth     int32 = 280
 	CPUMenuMaxHeight int32 = 400
-	// The battery popover pairs a compact status/level box with power-profile
-	// and charge-limit segmented controls. 216 px fits the three icon-only
-	// profile cells and the three charge percentages with crisp proportions,
-	// and matches the other compact cards.
-	BatteryMenuWidth int32 = 216
+	// The battery popover mirrors the memory card's 280 px width: a compact
+	// status meter over icon power-mode and charge-limit segmented controls.
+	BatteryMenuWidth int32 = 280
+	// Battery-card layout rhythm: a 34 px charge meter, a 1 px separator with
+	// 4 px above and below before controls, 20 px group headings directly above
+	// their segmented control, 32 px segments and a 6 px gap between groups.
+	BatteryMenuStatusHeight  int32 = 34
+	BatteryMenuHeadingHeight int32 = 20
+	BatteryMenuSegmentHeight int32 = 32
+	BatteryMenuGroupGap      int32 = 6
 	// The disk card is a compact read-only storage summary with cached
 	// settings.diskPaths folders.
 	DiskMenuWidth     int32 = 280
@@ -74,15 +85,7 @@ const (
 	MemoryMenuWidth     int32 = 280
 	MemoryMenuMaxHeight int32 = 420
 	MenuRowHeight       int32 = 28
-	// The compact utility cards (battery, timer) share one tight rhythm: an
-	// 18 px section heading and a 28 px segmented control, so a stacked card
-	// reads as one calm block without separators.
-	MenuCompactHeadingHeight int32 = 18
-	MenuCompactSegmentHeight int32 = 28
-	// The timer card is a compact countdown panel: one inline duration field,
-	// a Start button and one explicit Pomodoro button fit in 252 px, and the
-	// running page keeps the 36 px readout, phase line, meter and actions
-	// inside 340 px.
+	// The timer card fits the duration field above Reset and Start.
 	TimerMenuWidth     int32 = 252
 	TimerMenuMaxHeight int32 = 340
 	// Every surface is a crisp architectural rectangle by default: the card, its
@@ -124,6 +127,9 @@ const (
 	MenuBorderWidth int32 = 1
 	// Two icon buttons in the current block sit 6 px apart.
 	MenuActionGap int32 = 6
+	// MenuActiveMarkGap separates a row's neutral active check mark from its
+	// ellipsized label.
+	MenuActiveMarkGap int32 = 6
 	// A card taller than this scrolls instead of filling the screen.
 	MenuMaxCardHeight int32 = 560
 	// The Wi-Fi card follows Tide's expanded detail proportions: a wide side
@@ -320,7 +326,9 @@ const (
 	TrayIconGap  int32 = 4
 	// The drawer chevron uses its own 18 px Nerd face, so its 5x10 ink keeps
 	// an even 2 px stroke inside the same 20 px slot.
-	TrayChevronSize int32 = 18
+	TrayChevronSize         int32 = 18
+	TrayDrawerOpenDuration        = 150 * time.Millisecond
+	TrayDrawerCloseDuration       = 110 * time.Millisecond
 
 	// The OSD is one transient capsule for brightness and volume, in logical
 	// pixels and scaled with the output: a 240x54 capsule with a 156x6 track
@@ -592,6 +600,12 @@ var (
 	MenuMeterTrack          = MenuSelectedBackground
 	MenuForeground          = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
 	MenuSecondaryForeground = color.RGBA{R: 0x94, G: 0x94, B: 0x94, A: 0xff}
+	// TimerLineRunningForeground is the warm amber progress line while a
+	// countdown runs. A paused timer freezes in the secondary gray and a
+	// Pomodoro break uses the shared active green.
+	TimerLineRunningForeground = color.RGBA{R: 0xed, G: 0xbd, B: 0x75, A: 0xff}
+	TimerLinePausedForeground  = MenuSecondaryForeground
+	TimerLineBreakForeground   = ActiveGreen
 	// MenuReadForeground is a read feed title: quieter than unread but still
 	// legible on the card surface.
 	MenuReadForeground = color.RGBA{R: 0xa8, G: 0xa8, B: 0xa8, A: 0xff}
@@ -630,10 +644,6 @@ var (
 	// frosted-glass wash as the volume card's boxes; the default menu box stays
 	// transparent.
 	MenuBoxFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x0b}
-	// MenuBoxActiveFill is the active box's neutral raised wash: a touch
-	// stronger than the resting box so an active group reads without a coloured
-	// rail, and still part of the monochrome obsidian palette.
-	MenuBoxActiveFill = color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1c}
 	// Segmented controls keep their selected cell readable over both the opaque
 	// card and a bright blurred wallpaper. They deliberately do not reuse the
 	// opaque row tokens: a neutral frosted-white lift plus a crisp 2 px bottom

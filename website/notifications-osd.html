@@ -112,7 +112,7 @@
       <li><strong>Audio output and input.</strong> When the default sink or source switches, the bar posts a 3-second <code>Audio output</code> or <code>Audio input</code> toast naming the new device. It is event-driven, so external <code>wpctl</code>, <code>pactl</code> and Bluetooth switches appear too.</li>
       <li><strong>Power profile.</strong> A successful switch between <code>power-saver</code>, <code>balanced</code> and <code>performance</code> posts a 3-second toast naming the new profile. Failures and no-op clicks post nothing.</li>
       <li><strong>Wallpaper.</strong> A successful apply from the picker or from <code>obar --wall</code> posts a 3-second toast with the selected file.</li>
-      <li><strong>Timer.</strong> A finished countdown or Pomodoro half posts a persistent critical toast naming the timer or phase. It bypasses DND, never auto-expires, and stays until dismissed.</li>
+      <li><strong>Timer.</strong> A finished countdown posts a persistent critical toast naming the timer. It bypasses DND, never auto-expires, and stays until dismissed.</li>
     </ul>
     <p>These use replace-in-place deduplication: a subsequent device switch, profile switch or wallpaper change replaces the matching active toast while it is still visible rather than adding another card to the stack. Output and input toasts replace independently. The toast still follows the DND and placement rules above, and it appears in the Notification Center like any other notification.</p>
 
@@ -144,7 +144,7 @@
     </div>
 
     <p>Both capsules carry a right-aligned percentage readout. Volume supports levels up to <code>200%</code>: the track fill caps at <code>100%</code>, while the label shows the real number and above <code>100%</code> (when unmuted) both fill and label switch to the warm amber <code>OSDAmplifiedForeground</code> tone; muted state still takes precedence.</p>
-    <p>With no readable backlight device, the brightness OSD never appears and the volume OSD is unaffected. The capsule follows the same surface opacity and blur rules as the rest of the bar; in opaque mode it is a solid <code>#141414</code> plate.</p>
+    <p>Use an external control such as <code>brightnessctl</code> in your brightness keybinds; OBAR only observes backlight changes. <code>ddcutil</code> can control compatible external monitors, but their DDC brightness is not reported by this OSD. With no readable backlight device, the brightness OSD never appears and the volume OSD is unaffected. The capsule follows the same surface opacity and blur rules as the rest of the bar; in opaque mode it is a solid <code>#141414</code> plate.</p>
 
     <h2 id="placement">Placement</h2>
     <p>Notifications and the OSD are positioned independently. Both default to <code>auto</code>, which places them opposite the bar edge. A pinned edge that would collide with the bar clears the bar automatically so the overlay is never hidden behind it.</p>

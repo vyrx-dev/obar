@@ -149,7 +149,7 @@ var TextModuleIDs = [...]string{
     <h2 id="bar">3. Wire the bar</h2>
     <p>In <code>internal/bar/bar.go</code>, add the enum constant to <code>ModuleID</code> and the matching string to <code>moduleIDs</code>, in exactly the same order as <code>settings.ModuleIDs</code> and before <code>NumModules</code>. Add the backend client or getter closure to <code>bar.Clients</code> and <code>Bar</code>.</p>
 
-    <p>Sample the module once per frame in <code>Bar.snapshot(scale)</code> into <code>moduleSnapshot</code>, so measurement and drawing see identical state. Then draw it in <code>moduleDraw.drawAtNextLeft</code>, or special-case <code>drawSection</code> only for non-standard placement such as workspaces, media, tray or clock.</p>
+    <p>Sample the module once per frame in <code>Bar.snapshot(scale, enabled)</code> into <code>moduleSnapshot</code>, so measurement and drawing see identical state. Then draw it in <code>moduleDraw.drawAtNextLeft</code>, or special-case <code>drawLeftSection</code> and the corresponding center and right section functions only for non-standard placement such as workspaces, media, tray or clock.</p>
 
     <p>Every frame updates a hit box per module: <code>Bar.boxes[id]</code>, an <code>atomic.Int64</code> packed by <code>packBox</code>/<code>unpackBox</code>. This is what keeps a click on the module from also starting an empty-bar drag. If <code>cmd/obar</code> needs to route a click, expose a helper:</p>
 
@@ -237,7 +237,7 @@ var cardCommands = []cardCommand{
 
     <div class="note">
       <span class="note-label">Scope</span>
-      <p>The four scoped skills under <code>agents/skills/</code> are the detailed references: <code>adding-modules</code>, <code>ui-cards-theme</code>, <code>wayland-rendering-blur</code> and <code>testing-and-performance</code>. Read the matching one before editing that area.</p>
+      <p>The five scoped skills under <code>agents/skills/</code> are the detailed references: <code>adding-modules</code>, <code>ui-cards-theme</code>, <code>wayland-rendering-blur</code>, <code>testing-and-performance</code> and <code>website-and-docs</code>. Read the matching one before editing that area.</p>
     </div>
 
     <nav class="pager" aria-label="Previous and next">

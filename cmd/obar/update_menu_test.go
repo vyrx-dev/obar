@@ -93,13 +93,13 @@ func TestUpdateMenuNixIdentityAndDate(t *testing.T) {
 	if identity.Icon != '\uf2dc' {
 		t.Fatalf("identity icon = %U, want the snowflake beside the label", identity.Icon)
 	}
-	if identity.Box || identity.BoxAccent || identity.BoxStart || identity.BoxEnd {
+	if identity.Box || identity.BoxStart || identity.BoxEnd {
 		t.Fatalf("identity row kept a box or rail: %+v", identity)
 	}
 
 	date := updateRow(t, items, updateLastID)
-	if date.Label != "nixpkgs" || date.Trailing != "Dec 7, 2026" {
-		t.Fatalf("date row = %+v, want the exact nixpkgs date", date)
+	if date.Label != "nixpkgs revision" || date.Trailing != "Dec 7, 2026" {
+		t.Fatalf("date row = %+v, want the exact running nixpkgs revision date", date)
 	}
 	if date.Height != 20 || !date.Static || !date.Pinned {
 		t.Fatalf("date row geometry = %+v", date)
@@ -138,9 +138,6 @@ func TestUpdateMenuNixDateTones(t *testing.T) {
 			_, items := updateMenuItems(detail, updateTestNow())
 
 			date := updateRow(t, items, updateLastID)
-			if date.Label != "nixpkgs" {
-				t.Fatalf("date label = %q, want nixpkgs", date.Label)
-			}
 			if date.DetailWarning != tc.warning || date.DetailCritical != tc.critical {
 				t.Fatalf("classes = warning:%v critical:%v, want warning:%v critical:%v",
 					date.DetailWarning, date.DetailCritical, tc.warning, tc.critical)
@@ -287,6 +284,68 @@ func TestUpdateMenuNixMissingHasNoGeneration(t *testing.T) {
 	}
 	if content != 2 {
 		t.Fatalf("content rows = %d, want only the two header rows", content)
+	}
+}
+
+func TestUpdateMenuNixDateLabels(t *testing.T) {
+	date := time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name     string
+		detail   nixupdate.Detail
+		label    string
+		trailing string
+	}{
+		{
+			name:     "running revision",
+			detail:   nixupdate.Detail{Status: nixupdate.Status{Days: 10}, Release: "26.11", RunningRev: "bbbbbbb", LastUpdate: date},
+			label:    "nixpkgs revision",
+			trailing: "Nov 27, 2026",
+		},
+		{
+			name:     "lock only",
+			detail:   nixupdate.Detail{Status: nixupdate.Status{Days: 4}, Release: "26.11", LockedRev: "aaaaaaa", LastUpdate: date},
+			label:    "locked nixpkgs",
+			trailing: "Nov 27, 2026",
+		},
+		{
+			name:     "lock mtime fallback",
+			detail:   nixupdate.Detail{Status: nixupdate.Status{Days: 4}, Release: "26.11", LastUpdate: date, UsingLockMtime: true},
+			label:    "flake.lock modified",
+			trailing: "Nov 27, 2026",
+		},
+		{
+			name:     "missing",
+			detail:   nixupdate.Detail{Status: nixupdate.Status{Missing: true}},
+			label:    "nixpkgs",
+			trailing: "unavailable",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, items := updateMenuItems(lastupdate.Detail{Status: lastupdate.Status{
+				Days:       tc.detail.Status.Days,
+				Missing:    tc.detail.Status.Missing,
+				LastUpdate: tc.detail.LastUpdate,
+				Distro:     lastupdate.Distro{ID: "nixos", Family: lastupdate.FamilyNixOS, DisplayName: "NixOS"},
+			}, Nix: &tc.detail}, updateTestNow())
+			row := updateRow(t, items, updateLastID)
+			if row.Label != tc.label || row.Trailing != tc.trailing {
+				t.Fatalf("date row = %+v, want label %q trailing %q", row, tc.label, tc.trailing)
+			}
+			if tc.detail.Status.Missing != row.DetailCritical {
+				t.Fatalf("missing critical = %v, want %v", row.DetailCritical, tc.detail.Status.Missing)
+			}
+		})
+	}
+}
+
+func TestUpdateMenuNixShowsRevisionDateSeparatelyFromGenerationDates(t *testing.T) {
+	_, items := updateMenuItems(updateTestNixUniversal(), updateTestNow())
+	revision := updateRow(t, items, updateLastID)
+	generation := updateRow(t, items, updateGenerationRowIDPrefix+"3")
+	if revision.Trailing != "Dec 7, 2026" || generation.Trailing != "Dec 5" {
+		t.Fatalf("revision date = %q, generation date = %q, want distinct exact dates",
+			revision.Trailing, generation.Trailing)
 	}
 }
 

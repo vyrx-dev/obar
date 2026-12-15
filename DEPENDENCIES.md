@@ -7,7 +7,7 @@ Grouped by what obar needs them for. `[optional]` means the bar still starts and
 - Go 1.27+ with cgo.
 - A C toolchain and `pkg-config`.
 - FreeType 2 and fontconfig development files.
-- Wayland development files, `wayland-scanner` and `wlr-protocols`, only to regenerate the committed layer-shell binding.
+- For regenerating the committed bindings: `wayland-scanner`, `wlr-protocols` and `wayland-protocols` (including the stable xdg-shell XML). The background-effect XML is vendored in the repository.
 
 The repo's `flake.nix` provides all of these: build and test inside `nix develop`. On another distribution install the development packages for the same libraries (`freetype`, `fontconfig`, `wayland`, `wayland-protocols`, `wlr-protocols`, `pkg-config`, `gcc`).
 

@@ -81,8 +81,8 @@ type Segment struct {
 	Label  string
 	Active bool
 	Danger bool
-	// Primary paints a single-cell button's label in the primary foreground at
-	// rest, so a lone Start reads stronger than a quieter secondary action.
+	// Primary paints the segment's label in the primary foreground at rest, so
+	// actionable cells read stronger than quieter secondary actions.
 	Primary bool
 }
 
@@ -144,8 +144,8 @@ type Item struct {
 	Prompt bool
 	// Input draws an inline text field in the shared frosted box. The menu owns
 	// the typed value while the page is open; InputValue seeds it when the card
-	// opens and InputError replaces the trailing return glyph with a warning
-	// hint. A page with one Input row takes printable keys immediately.
+	// opens and InputError keeps the rejected state for a caller-drawn hint. A
+	// page with one Input row takes printable keys immediately.
 	Input            bool
 	InputPlaceholder string
 	InputValue       string
@@ -245,9 +245,6 @@ type Item struct {
 	Box      bool
 	BoxStart bool
 	BoxEnd   bool
-	// BoxAccent turns a BoxStart..BoxEnd group into an active block: a neutral
-	// raised wash with no coloured rail and no outline.
-	BoxAccent bool
 	// EndMark is a right-aligned text glyph, such as the picker's current
 	// marker. It reserves only its own width.
 	EndMark string
@@ -278,11 +275,10 @@ type Item struct {
 	// name shares one left edge.
 	LeadingDot     color.RGBA
 	LeadingDotSlot bool
-	// LabelDot draws a 6 px inline status dot immediately after the row's
-	// measured, ellipsized label, 6 px past the text. The label column reserves
-	// the gap and dot first, so a long device name never collides with it or
-	// with the right-hand action icons.
-	LabelDot color.RGBA
+	// ActiveMark draws a single neutral check mark immediately after the row's
+	// measured, ellipsized label. The label column reserves the gap and mark
+	// first, so a long name never collides with it or the right-hand actions.
+	ActiveMark bool
 	// Image draws a raster icon in the icon column instead of Icon. TightIcon
 	// hugs the label 6 px after the image's advance.
 	Image *image.NRGBA
@@ -821,8 +817,27 @@ func (m *Menu) InputValue() string {
 	return string(m.inputValue)
 }
 
-// SetInputError replaces the trailing return glyph with one warning hint under
-// the typed value. An empty string clears it.
+// ClearInput clears the inline text field and any input error, then notifies
+// the page's onChange callback with an empty value even when the field was
+// already empty. The callback runs outside the menu lock so it may safely call
+// back into the menu.
+func (m *Menu) ClearInput() {
+	m.mu.Lock()
+	m.inputValue = nil
+	m.inputError = ""
+	change := m.onInputChange
+	m.publishDrawStateLocked()
+	if m.popup != nil {
+		m.popup.Invalidate()
+	}
+	m.mu.Unlock()
+	if change != nil {
+		change("")
+	}
+}
+
+// SetInputError sets the inline field's rejected state. An empty string clears
+// it.
 func (m *Menu) SetInputError(text string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -3039,12 +3054,13 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			}
 			quietGap = 6 * scale
 		}
-		// An inline status dot reserves its 6 px gap plus its 6 px diameter
-		// before the label is fitted, so a long name ellipsizes instead of
-		// running under the dot or the action icons.
-		labelDot := item.LabelDot.A > 0
-		if labelDot {
-			labelWidth -= 12 * scale
+		// A neutral active mark reserves its measured glyph advance plus the
+		// themed gap before the label is fitted, so a long name ellipsizes
+		// instead of running under the mark or the trailing actions.
+		markReserve := int32(0)
+		if item.ActiveMark {
+			markReserve = activeMarkWidth(m.faces, scale) + theme.MenuActiveMarkGap*scale
+			labelWidth -= markReserve
 			if labelWidth < 0 {
 				labelWidth = 0
 			}
@@ -3085,17 +3101,18 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		}
 		labelDraw(labelX, labelBaseline, fitted, labelColour)
 		textEnd := labelX + labelMeasure(fitted)
-		if labelDot {
-			canvas.FillCircle(textEnd+9*scale, top+rowHeight/2, 3*scale,
-				withContent(item.LabelDot))
-			textEnd += 12 * scale
+		if item.ActiveMark {
+			markX := textEnd + theme.MenuActiveMarkGap*scale
+			drawActiveMark(canvas, m.faces, markX, labelBaseline, scale,
+				withContent(theme.MenuForeground))
+			textEnd += markReserve
 		}
 		secondaryColour := theme.MenuSecondaryForeground
 		if hovered {
 			secondaryColour = theme.MenuForeground
 		}
 		if item.Secondary != "" {
-			remaining := textWidth - labelMeasure(fitted) - secondaryGap
+			remaining := textWidth - labelMeasure(fitted) - markReserve - secondaryGap
 			if remaining > 0 {
 				secondary := fitText(m.faces, item.Secondary, remaining)
 				secondaryX := textEnd + secondaryGap
@@ -3109,7 +3126,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				item.Suffix, withContent(secondaryColour))
 		}
 		if item.QuietSecondary != "" {
-			remaining := textWidth - labelMeasure(fitted) - quietGap
+			remaining := textWidth - labelMeasure(fitted) - markReserve - quietGap
 			if remaining > 0 {
 				quiet := fitText(endFace, item.QuietSecondary, remaining)
 				quietAscent, quietDescent, _ := endFace.Metrics()
@@ -3262,19 +3279,17 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 	type boxPanel struct {
 		top, height        int32
 		roundTop, roundEnd bool
-		accent             bool
 	}
 	var boxPanels []boxPanel
 	boxOpen := false
 	boxRoundTop := false
-	boxAccent := false
 	boxPanelTop, boxPanelHeight := int32(0), int32(0)
 	boxCursor := top
 	collectBox := func(item Item) {
 		height := itemHeight(item) * scale
 		if !item.Box {
 			if boxOpen {
-				boxPanels = append(boxPanels, boxPanel{boxPanelTop, boxPanelHeight, boxRoundTop, false, boxAccent})
+				boxPanels = append(boxPanels, boxPanel{boxPanelTop, boxPanelHeight, boxRoundTop, false})
 				boxOpen = false
 			}
 			boxCursor += height
@@ -3284,17 +3299,13 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			boxOpen = true
 			boxPanelTop = boxCursor
 			boxPanelHeight = 0
-			boxAccent = false
 			// A group cut by the scroll offset starts mid-pane: its top edge is
 			// not the box's real top, so it must stay square.
 			boxRoundTop = item.BoxStart
 		}
-		if item.BoxAccent {
-			boxAccent = true
-		}
 		boxPanelHeight += height
 		if item.BoxEnd {
-			boxPanels = append(boxPanels, boxPanel{boxPanelTop, boxPanelHeight, boxRoundTop, true, boxAccent})
+			boxPanels = append(boxPanels, boxPanel{boxPanelTop, boxPanelHeight, boxRoundTop, true})
 			boxOpen = false
 		}
 		boxCursor += height
@@ -3313,7 +3324,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		collectBox(item)
 	}
 	if boxOpen {
-		boxPanels = append(boxPanels, boxPanel{boxPanelTop, boxPanelHeight, boxRoundTop, false, boxAccent})
+		boxPanels = append(boxPanels, boxPanel{boxPanelTop, boxPanelHeight, boxRoundTop, false})
 	}
 	clipBottom := plate.y + plate.h
 	if bottomPad > 0 && card.y+card.h-bottomPad < clipBottom {
@@ -3326,7 +3337,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				continue
 			}
 			drawMenuBoxPanel(canvas, card.x+boxInset, panel.top+rowRise, panel.height, boxWidth,
-				m.boxFill, scale, panel.roundTop, panel.roundEnd, panel.accent, withContent)
+				m.boxFill, scale, panel.roundTop, panel.roundEnd, withContent)
 		}
 
 		for index, item := range items[:prefix] {
@@ -4047,9 +4058,9 @@ func (m *Menu) drawSplit(canvas *render.Canvas, item Item, card rect, top, index
 	panelWidth := splitPanelWidth(m.cardWidth) * scale
 	gap := theme.MenuPanelGap * scale
 	drawMenuBoxPanel(canvas, card.x+boxInset, top, boxHeight, panelWidth,
-		theme.MenuPanelBackground, scale, true, true, false, withContent)
+		theme.MenuPanelBackground, scale, true, true, withContent)
 	drawMenuBoxPanel(canvas, card.x+boxInset+panelWidth+gap, top, boxHeight, panelWidth,
-		theme.MenuPanelBackground, scale, true, true, false, withContent)
+		theme.MenuPanelBackground, scale, true, true, withContent)
 	padY := theme.MenuPanelPadY * scale
 	columnW := splitColumnWidth(m.cardWidth) * scale
 	labelH := theme.MenuSplitLabelHeight * scale
@@ -5083,9 +5094,9 @@ func (m *Menu) drawConfirm(canvas *render.Canvas, confirmation *confirmDraw, con
 }
 
 // drawInput paints the inline text field: a frosted box with the shared
-// hairline, the placeholder in the dim tone, the typed value in the primary
-// tone, a quiet cursor bar and a trailing return glyph. An error hint replaces
-// the glyph in the warning tone.
+// hairline, the optional placeholder in the dim tone, the typed value in the
+// primary tone and a quiet non-blinking caret even while the field is empty.
+// There is no trailing glyph.
 func (m *Menu) drawInput(canvas *render.Canvas, item Item, card rect, top, rowHeight, scale int32, withContent func(color.RGBA) color.RGBA) {
 	inset := m.boxInsetValue() * scale
 	border := theme.MenuBorderWidth * scale
@@ -5111,62 +5122,28 @@ func (m *Menu) drawInput(canvas *render.Canvas, item Item, card rect, top, rowHe
 	ascent, descent, _ := m.faces.Metrics()
 	baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
 
-	small := m.cardFace(m.faces.Small)
-	smallAscent, smallDescent, _ := small.Metrics()
-	smallBaseline := top + (rowHeight+int32(smallAscent)-int32(smallDescent))/2
-
-	const returnGlyph = "\u21b5"
-	trailing := returnGlyph
-	trailingColor := theme.MenuDimForeground
-	if item.InputError != "" {
-		trailing = item.InputError
-		trailingColor = theme.WarningForeground
-	}
-	trailingWidth := int32(small.MeasureString(trailing))
-	maxTrailing := (right - textX) / 2
-	if item.InputValue == "" && item.InputError != "" {
-		maxTrailing = right - textX
-	}
-	if trailingWidth > maxTrailing && maxTrailing > 0 {
-		trailing = fitText(small, trailing, maxTrailing)
-		trailingWidth = int32(small.MeasureString(trailing))
-	}
-	trailingX := right - trailingWidth
-	if trailingX < textX {
-		trailingX = textX
-	}
-	textRight := trailingX - 8*scale
-	if textRight < textX {
-		textRight = textX
-	}
-
-	if textRight > textX {
-		if item.InputValue == "" {
-			if item.InputPlaceholder != "" {
-				canvas.DrawString(m.faces, textX, baseline,
-					fitText(m.faces, item.InputPlaceholder, textRight-textX),
-					withContent(theme.MenuDimForeground))
-			}
-		} else {
-			fitted := fitText(m.faces, item.InputValue, textRight-textX)
+	cursorX := textX
+	if item.InputValue == "" {
+		if item.InputPlaceholder != "" {
 			canvas.DrawString(m.faces, textX, baseline,
-				fitted,
-				withContent(theme.MenuForeground))
-			cursorX := textX + int32(m.faces.MeasureString(fitted)) + 2*scale
-			if cursorX+scale <= textRight {
-				cursorHeight := rowHeight - 16*scale
-				if cursorHeight < 2*scale {
-					cursorHeight = 2 * scale
-				}
-				canvas.FillRect(cursorX, top+(rowHeight-cursorHeight)/2, scale, cursorHeight,
-					withContent(theme.MenuSecondaryForeground))
-			}
+				fitText(m.faces, item.InputPlaceholder, right-textX),
+				withContent(theme.MenuDimForeground))
 		}
+	} else {
+		fitted := fitText(m.faces, item.InputValue, right-textX)
+		canvas.DrawString(m.faces, textX, baseline,
+			fitted,
+			withContent(theme.MenuForeground))
+		cursorX = textX + int32(m.faces.MeasureString(fitted)) + 2*scale
 	}
-
-	canvas.DrawString(small, trailingX, smallBaseline,
-		fitText(small, trailing, right-trailingX),
-		withContent(trailingColor))
+	if cursorX+scale <= right {
+		cursorHeight := rowHeight - 16*scale
+		if cursorHeight < 2*scale {
+			cursorHeight = 2 * scale
+		}
+		canvas.FillRect(cursorX, top+(rowHeight-cursorHeight)/2, scale, cursorHeight,
+			withContent(theme.MenuSecondaryForeground))
+	}
 }
 
 // drawPromptRow paints the inline password field directly under its network
@@ -5223,6 +5200,36 @@ func (m *Menu) drawPromptRow(canvas *render.Canvas, prompt *promptDraw, top, row
 	if prompt.error != "" {
 		errorBaseline := top + 43*scale
 		canvas.DrawStringBold(m.faces, fieldX, errorBaseline, fitText(m.faces, prompt.error, fieldWidth), withContent(theme.MenuCriticalForeground))
+	}
+}
+
+// activeMarkGlyph is the single neutral check mark shared by connected,
+// selected and default rows. The loaded label/fallback face is preferred;
+// activeMarkWidth and drawActiveMark fall back to a small vector mark when no
+// loaded face has the glyph.
+const activeMarkGlyph = '\u2713'
+
+// activeMarkWidth returns the advance the active mark reserves in pixels.
+func activeMarkWidth(faces *render.FaceSet, scale int32) int32 {
+	if faces != nil && faces.HasRune(activeMarkGlyph) {
+		return int32(faces.MeasureStringBold(string(activeMarkGlyph)))
+	}
+	return 6 * scale
+}
+
+// drawActiveMark paints the check mark at penX on the primary label baseline.
+func drawActiveMark(canvas *render.Canvas, faces *render.FaceSet, penX, baseline, scale int32, colour color.RGBA) {
+	if faces != nil && faces.HasRune(activeMarkGlyph) {
+		canvas.DrawStringBold(faces, penX, baseline, string(activeMarkGlyph), colour)
+		return
+	}
+	// Minimal 6x6 logical pixel check for environments without a glyph face.
+	cells := [][2]int32{
+		{0, -5}, {1, -4}, {2, -3}, {3, -2}, {4, -3}, {5, -4},
+		{2, -2}, {3, -2}, {3, -3}, {4, -4},
+	}
+	for _, cell := range cells {
+		canvas.FillRect(penX+cell[0]*scale, baseline+cell[1]*scale, scale, scale, colour)
 	}
 }
 
@@ -7281,7 +7288,7 @@ func drawCardBorder(canvas *render.Canvas, card rect, position theme.BarPosition
 // group is drawn before its rows so a multi-row box has one seamless perimeter.
 // roundTop/roundEnd square an edge that is cut by the scroll offset or left
 // open at the end of the list.
-func drawMenuBoxPanel(canvas *render.Canvas, x, top, height, width int32, fill color.RGBA, scale int32, roundTop, roundEnd, accent bool, withContent func(color.RGBA) color.RGBA) {
+func drawMenuBoxPanel(canvas *render.Canvas, x, top, height, width int32, fill color.RGBA, scale int32, roundTop, roundEnd bool, withContent func(color.RGBA) color.RGBA) {
 	if width <= 0 || height <= 0 {
 		return
 	}
@@ -7292,14 +7299,6 @@ func drawMenuBoxPanel(canvas *render.Canvas, x, top, height, width int32, fill c
 	}
 	if !roundEnd {
 		br, bl = 0, 0
-	}
-	if accent {
-		// Active block: one neutral raised wash with no left rail and no
-		// outline, so the active state stays a calm surface in the monochrome
-		// palette rather than a coloured sidebar.
-		canvas.FillRoundRectCorners(x, top, width, height, tl, tr, br, bl,
-			withContent(theme.MenuBoxActiveFill))
-		return
 	}
 	if fill.A != 0 {
 		// A translucent glass fill and its hairline resolve in one pass so the

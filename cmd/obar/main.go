@@ -48,7 +48,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
-const version = "0.7.0"
+const version = "0.8.0"
 
 // recordingScriptFailureOnce keeps a missing or unexecutable screenrecord
 // script from logging one line per click.
@@ -208,7 +208,7 @@ func wifiConnectionMeta(current network.WiFiNetwork) string {
 }
 
 // wifiConnectedRow is one unboxed 46 px active-network row: the signal glyph,
-// the ellipsized SSID with its live status dot, a quiet band/IP/signal line,
+// the ellipsized SSID with its neutral active check mark, a quiet band/IP/signal line,
 // and the disconnect and forget buttons. The row body is informational (no ID,
 // no hover band), so a click on the name never disconnects the network; the
 // icon buttons still report their own actions.
@@ -217,7 +217,7 @@ func wifiConnectedRow(current network.WiFiNetwork) menu.Item {
 		Icon:        wifiSignalIcon(current.Strength),
 		LargeIcon:   true,
 		Label:       current.SSID,
-		LabelDot:    theme.ActiveGreen,
+		ActiveMark:  true,
 		Detail:      wifiConnectionMeta(current),
 		DetailQuiet: true,
 		Height:      46,
@@ -328,8 +328,8 @@ func powerProfileIcon(name string) rune {
 }
 
 // powerProfileLabel is the daemon profile name as the card's full human name,
-// right-aligned on the power-profile heading. An unknown daemon profile keeps
-// its own name rather than inventing one.
+// used by the stacked fallback rows. An unknown daemon profile keeps its own
+// name rather than inventing one.
 func powerProfileLabel(name string) string {
 	switch name {
 	case "power-saver":
@@ -363,27 +363,6 @@ func batteryStateLabel(state uint32) string {
 		return "waiting"
 	default:
 		return "battery"
-	}
-}
-
-// batteryStatusIcon is the bolt while charging and a filled battery body
-// otherwise. The percentage is not clamped here, so a caller may pass the raw
-// reading.
-func batteryStatusIcon(percent int, state uint32) rune {
-	if state == 1 || state == 5 {
-		return '\uf0e7'
-	}
-	switch {
-	case percent >= 88:
-		return '\uf240'
-	case percent >= 63:
-		return '\uf241'
-	case percent >= 38:
-		return '\uf242'
-	case percent >= 13:
-		return '\uf243'
-	default:
-		return '\uf244'
 	}
 }
 
@@ -475,16 +454,16 @@ func orderedBatteryProfiles(profiles []string) []string {
 	return ordered
 }
 
-// batteryProfileSegments builds the icon-only profile control. A name the Nerd
-// font has no glyph for falls back to its text label instead of an empty cell.
+// batteryProfileSegments builds the profile control. The known modes are
+// icon-only cells in power-saver, balanced, performance order; a profile the
+// daemon reports outside those modes keeps its own name here and triggers the
+// stacked fallback.
 func batteryProfileSegments(profiles []string, current string) []menu.Segment {
 	ordered := orderedBatteryProfiles(profiles)
 	segments := make([]menu.Segment, 0, len(ordered))
 	for _, name := range ordered {
-		segment := menu.Segment{ID: name, Active: name == current}
-		if icon := powerProfileIcon(name); icon != 0 {
-			segment.Icon = icon
-		} else {
+		segment := menu.Segment{ID: name, Icon: powerProfileIcon(name), Active: name == current}
+		if segment.Icon == 0 {
 			segment.Label = name
 		}
 		segments = append(segments, segment)
@@ -492,31 +471,30 @@ func batteryProfileSegments(profiles []string, current string) []menu.Segment {
 	return segments
 }
 
-// batteryProfileControls keeps the known profiles as one compact icon-only
-// segmented control. A daemon profile without a glyph needs a text label, and
-// three or more of those cannot fit horizontally in the 216 px card, so the
-// list falls back to clean stacked rows with the same one-click action.
+// batteryProfileControls keeps the known profiles as one icon segmented
+// control. A daemon profile outside the known modes keeps the existing stacked
+// rows with full labels and the neutral ActiveMark on the current profile.
 func batteryProfileControls(profiles []string, current string) []menu.Item {
 	segments := batteryProfileSegments(profiles, current)
-	iconOnly := true
+	knownOnly := true
 	for _, segment := range segments {
 		if segment.Icon == 0 {
-			iconOnly = false
+			knownOnly = false
 			break
 		}
 	}
-	if iconOnly {
-		return []menu.Item{{Segments: segments, Height: theme.MenuCompactSegmentHeight}}
+	if knownOnly {
+		return []menu.Item{{Segments: segments, Height: theme.BatteryMenuSegmentHeight}}
 	}
 	rows := make([]menu.Item, 0, len(segments))
 	for _, segment := range segments {
 		rows = append(rows, menu.Item{
-			ID:       segment.ID,
-			Label:    powerProfileLabel(segment.ID),
-			Icon:     segment.Icon,
-			Current:  segment.Active,
-			Height:   28,
-			KeepOpen: true,
+			ID:         segment.ID,
+			Label:      powerProfileLabel(segment.ID),
+			Icon:       segment.Icon,
+			ActiveMark: segment.Active,
+			Height:     28,
+			KeepOpen:   true,
 		})
 	}
 	return rows
@@ -597,10 +575,8 @@ func batteryThresholdSegments(threshold battery.ChargeThreshold) []menu.Segment 
 }
 
 // batteryMenuItems is the compact single card: a calm read-only charge row, a
-// direct power-profile segmented control, a direct charge-limit segmented
-// control (only when the hardware supports it), and at most one critical error
-// line. Sections are separated by tight 6/8 px gaps instead of dividers, and a
-// heading is never left without its control.
+// hairline separator when controls follow, direct power-profile and
+// charge-limit segmented controls, and at most one critical error line.
 func batteryMenuItems(profiles []string, current string, percent int, state uint32, hasBattery bool, threshold battery.ChargeThreshold, errorText string) []menu.Item {
 	hasProfile := len(profiles) > 0
 	hasThreshold := threshold.Supported
@@ -614,32 +590,30 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 		}
 		charging := state == 1 || state == 5
 		items = append(items, menu.Item{
+			Meter:          true,
 			Static:         true,
-			Height:         28,
-			TightIcon:      true,
-			Icon:           batteryStatusIcon(percent, state),
-			Label:          fmt.Sprintf("%d%%", percent),
-			Trailing:       batteryStateLabel(state),
+			Height:         theme.BatteryMenuStatusHeight,
+			Label:          batteryStateLabel(state),
+			Trailing:       fmt.Sprintf("%d%%", percent),
+			Level:          percent,
 			DetailCritical: percent <= 10,
 			DetailWarning:  !charging && percent > 10 && percent <= 25,
 		})
 	}
 	if hasBattery && (hasProfile || hasThreshold) {
-		// Keep a clear breath below the charge row before the first control group.
-		items = append(items, menu.Item{Spacer: true, Height: 6})
+		items = append(items, menu.Item{Separator: true, Height: theme.MenuSeparatorHeight})
 	}
 	if hasProfile {
 		items = append(items, menu.Item{
-			Heading:  true,
-			Label:    "power profile",
-			Trailing: powerProfileLabel(current),
-			Height:   theme.MenuCompactHeadingHeight,
-			Static:   true,
+			Heading: true,
+			Label:   "power mode",
+			Height:  theme.BatteryMenuHeadingHeight,
+			Static:  true,
 		})
 		items = append(items, batteryProfileControls(profiles, current)...)
 	}
 	if hasProfile && hasThreshold {
-		items = append(items, menu.Item{Spacer: true, Height: 8})
+		items = append(items, menu.Item{Spacer: true, Height: theme.BatteryMenuGroupGap})
 	}
 	if hasThreshold {
 		trailing := ""
@@ -650,13 +624,11 @@ func batteryMenuItems(profiles []string, current string, percent int, state uint
 			Heading:  true,
 			Label:    "charge limit",
 			Trailing: trailing,
-			Height:   theme.MenuCompactHeadingHeight,
+			Height:   theme.BatteryMenuHeadingHeight,
 			Static:   true,
 		})
-		if threshold.WritableSysfs || threshold.UPowerMethod {
-			if segments := batteryThresholdSegments(threshold); len(segments) > 0 {
-				items = append(items, menu.Item{Segments: segments, Height: theme.MenuCompactSegmentHeight})
-			}
+		if segments := batteryThresholdSegments(threshold); len(segments) > 0 {
+			items = append(items, menu.Item{Segments: segments, Height: theme.BatteryMenuSegmentHeight})
 		}
 	}
 	if errorText != "" {
@@ -1004,12 +976,14 @@ func main() {
 	loadedSettings, settingsErr := settings.Load()
 	if settingsErr != nil {
 		log.Printf("obar: settings: %v", settingsErr)
-	} else if err := settings.SeedDiskPaths(); err != nil {
+	} else if err := settings.SeedDefaults(); err != nil {
 		// One lightweight one-shot upgrade: an existing layout.json from before
-		// settings.diskPaths learns the shipped folder list so the owner can
-		// edit it. A missing file is left for the first settings save.
+		// settings.diskPaths or settings.timerProgress learns the shipped
+		// defaults so the owner can edit them. A missing file is left for the
+		// first settings save.
 		log.Printf("obar: settings: %v", err)
 	}
+	timerProgress := loadedSettings.TimerProgress
 	barState, effectivePosition := initialBarState(loadedSettings, positionFlagged, flagPosition)
 	osdOverlayPos := overlayPosition(loadedSettings.OSDPosition)
 	notifyOverlayPos := overlayPosition(loadedSettings.NotifyPosition)
@@ -1666,20 +1640,27 @@ func main() {
 	var calendarMenu *menu.Menu
 	var calendarMenuBar *bar.Bar
 
-	// One countdown controller feeds every output's clock and the timer card.
-	// Its ticker exists only while it is running; paused, idle and
-	// awaiting-next each stop it, so the idle loop owns no timer. A nil clock
-	// uses CLOCK_BOOTTIME so Linux suspend time counts against the deadline.
+	// One countdown controller feeds the timer card and every output's bottom
+	// progress line. A nil clock uses CLOCK_BOOTTIME so Linux suspend time
+	// counts against the deadline.
 	timerCtrl := timer.New(nil)
+	var timerLine atomic.Pointer[bar.TimerLine]
 	var timerMenu *menu.Menu
 	var timerMenuBar *bar.Bar
 	var timerMenuError string
-	var timerTicker *time.Ticker
-	var timerTick <-chan time.Time
+	var timerMenuShown timer.Snapshot
+	var timerMenuShownValid bool
+	// timerHintActive mirrors the parse hint so the menu's onChange callback can
+	// enqueue one clear when an edit follows an error, without reading the main
+	// loop's string from the keyboard thread.
+	var timerHintActive atomic.Bool
+	var timerWake *time.Timer
+	var timerWakeC <-chan time.Time
 	type timerActionEvent struct {
-		id      string
-		input   string
-		isInput bool
+		id         string
+		input      string
+		isInput    bool
+		clearError bool
 	}
 	timerActions := make(chan timerActionEvent, 8)
 
@@ -2225,6 +2206,8 @@ func main() {
 		m := timerMenu
 		timerMenu, timerMenuBar = nil, nil
 		timerMenuError = ""
+		timerMenuShownValid = false
+		timerHintActive.Store(false)
 		if m != nil {
 			m.Close()
 		}
@@ -4260,6 +4243,8 @@ func main() {
 		if timerMenu == timerCard {
 			timerMenu, timerMenuBar = nil, nil
 			timerMenuError = ""
+			timerMenuShownValid = false
+			timerHintActive.Store(false)
 		}
 		destroy(timerCard)
 
@@ -4420,6 +4405,7 @@ func main() {
 				})
 			m.SetWidth(theme.BatteryMenuWidth)
 			m.SetBarInset(theme.MenuBarSideInset)
+			m.SetBoxInset(theme.MenuTextIndent)
 			m.SetBoxFill(theme.MenuBoxFill)
 			batteryMenus[b] = m
 		}
@@ -4469,38 +4455,88 @@ func main() {
 			b.Invalidate()
 		}
 	}
-	// syncTimerTicker keeps exactly one one-second wakeup alive while a
-	// countdown runs. Paused, idle and awaiting-next all leave timerTick nil, so
-	// the main select blocks on real events and the idle loop owns no timer.
-	syncTimerTicker := func() {
-		if timerCtrl.Running() {
-			if timerTicker == nil {
-				timerTicker = time.NewTicker(time.Second)
-				timerTick = timerTicker.C
-			}
-			return
+	// The reusable wakeup exists only while a countdown runs. Paused, idle and
+	// awaiting-next stop it, leaving the idle loop with no timer.
+	stopTimerWake := func() {
+		if timerWake != nil {
+			timerWake.Stop()
 		}
-		if timerTicker != nil {
-			timerTicker.Stop()
-			timerTicker = nil
-		}
-		timerTick = nil
+		timerWakeC = nil
 	}
 	defer func() {
-		if timerTicker != nil {
-			timerTicker.Stop()
+		if timerWake != nil {
+			timerWake.Stop()
 		}
 	}()
-	refreshTimerMenu := func() {
+	widestTimerBar := func() int32 {
+		if !timerProgress || !demand.enabled[bar.ModuleClock] {
+			return 0
+		}
+		var widest int32
+		for _, b := range bars {
+			if !b.Visible() {
+				continue
+			}
+			if width := b.PhysicalWidth(); width > widest {
+				widest = width
+			}
+		}
+		return widest
+	}
+	syncTimerWake := func(snapshot timer.Snapshot) {
+		if snapshot.State != timer.StateRunning {
+			stopTimerWake()
+			return
+		}
+		interval := timerLineWakeInterval(snapshot.Total, snapshot.Remaining, widestTimerBar())
+		if timerWake == nil {
+			timerWake = time.NewTimer(interval)
+		} else {
+			timerWake.Reset(interval)
+		}
+		timerWakeC = timerWake.C
+	}
+	refreshTimerMenu := func(snapshot timer.Snapshot, force bool) {
 		if timerMenu == nil || !timerMenu.IsOpen() {
 			return
 		}
-		timerMenu.SetItems(menu.Header{}, timerMenuItems(timerCtrl.SnapshotNow(), timerMenuError))
+		if !force && timerMenuShownValid && !timerMenuSnapshotChanged(timerMenuShown, snapshot) {
+			return
+		}
+		timerMenu.SetItems(menu.Header{}, timerMenuItems(snapshot, timerMenuError))
+		timerMenuShown = snapshot
+		timerMenuShownValid = true
+	}
+	invalidateTimerLine := func(previous, next *bar.TimerLine) {
+		if !demand.enabled[bar.ModuleClock] {
+			return
+		}
+		for _, b := range bars {
+			if !b.Visible() {
+				continue
+			}
+			if timerLineChanged(previous, next, b.PhysicalWidth()) {
+				b.Invalidate()
+			}
+		}
+	}
+	// publishTimerSnapshot stores the new line before any bar repaint so the
+	// draw path always observes the state that triggered the invalidation. A
+	// caller that repaints every surface itself passes invalidateLine=false.
+	publishTimerSnapshot := func(snapshot timer.Snapshot, forceMenu, invalidateLine bool) {
+		var previous, next *bar.TimerLine
+		if timerProgress {
+			next = timerLineFromSnapshot(snapshot)
+			previous = timerLine.Swap(next)
+		}
+		syncTimerWake(snapshot)
+		refreshTimerMenu(snapshot, forceMenu)
+		if timerProgress && invalidateLine {
+			invalidateTimerLine(previous, next)
+		}
 	}
 	settleTimerChange := func() {
-		syncTimerTicker()
-		refreshTimerMenu()
-		invalidateAll()
+		publishTimerSnapshot(timerCtrl.SnapshotNow(), true, true)
 	}
 	deliverTimerEvent := func(event timer.CompletionEvent) {
 		if !event.Completed {
@@ -4516,14 +4552,20 @@ func main() {
 			return
 		}
 		timerMenuError = ""
+		timerHintActive.Store(false)
 		deliverTimerEvent(event)
 		settleTimerChange()
 	}
 	submitTimerInput := func(value string) {
 		if err := applyTimerInput(timerCtrl, value); err != nil {
+			if timerMenu == nil || timerMenu.InputValue() != value {
+				return
+			}
 			timerMenuError = err.Error()
+			timerHintActive.Store(true)
 		} else {
 			timerMenuError = ""
+			timerHintActive.Store(false)
 		}
 		settleTimerChange()
 	}
@@ -4539,12 +4581,18 @@ func main() {
 		}
 		closeMenus()
 		timerMenuError = ""
+		timerHintActive.Store(false)
 		m := timerMenus[b]
 		if m == nil {
 			m = menu.New(client, b.Output(), b.Scale(), b.Placement(), b.Faces(), pointer, keyboard,
 				func(item menu.Item) {
-					// Start submits the typed field exactly as Enter would, so
-					// the button and the keyboard can never disagree.
+					// Reset clears the field and any stale hint without closing
+					// the card or touching a running timer. Start submits the
+					// typed field exactly as Enter would.
+					if item.ID == timerResetID {
+						m.ClearInput()
+						return
+					}
 					if item.ID == timerStartID {
 						enqueueTimerAction(timerActionEvent{input: m.InputValue(), isInput: true})
 						return
@@ -4562,16 +4610,26 @@ func main() {
 			m.SetBarInset(theme.MenuBarSideInset)
 			m.SetTextInput(func(value string) {
 				enqueueTimerAction(timerActionEvent{input: value, isInput: true})
-			}, nil)
+			}, func(string) {
+				// An edit clears a parse hint without waiting for the next
+				// Enter. The atomic keeps the keyboard thread off the main
+				// loop's string, and a clear is only queued while one is shown.
+				if timerHintActive.Load() {
+					enqueueTimerAction(timerActionEvent{clearError: true})
+				}
+			})
 			timerMenus[b] = m
 		}
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleClock))
-		if err := m.Open(menu.Header{}, timerMenuItems(timerCtrl.SnapshotNow(), "")); err != nil {
+		snapshot := timerCtrl.SnapshotNow()
+		if err := m.Open(menu.Header{}, timerMenuItems(snapshot, "")); err != nil {
 			log.Printf("obar: timer menu: %v", err)
 			m.Close()
 			return
 		}
 		timerMenu, timerMenuBar = m, b
+		timerMenuShown = snapshot
+		timerMenuShownValid = true
 	}
 	handleTimerClick := func(b *bar.Bar) {
 		if timerMenu != nil && timerMenuBar == b && timerMenu.IsOpen() {
@@ -4736,9 +4794,11 @@ func main() {
 			BluetoothText: bluetoothTextLabel,
 			AIUsage:       aiUsageLabel,
 			GitHubUnread:  githubUnreadLabel,
-			TimerText: func() (string, string, bool) {
-				snapshot := timerCtrl.SnapshotNow()
-				return snapshot.ClockText, snapshot.ClockReference, snapshot.State == timer.StatePaused
+			TimerLine: func() bar.TimerLine {
+				if line := timerLine.Load(); line != nil {
+					return *line
+				}
+				return bar.TimerLine{}
 			},
 			Media:          mediaClient,
 			Tray:           trayClient,
@@ -5038,20 +5098,26 @@ func main() {
 				invalidateAll()
 			}
 		case action := <-timerActions:
-			if action.isInput {
+			switch {
+			case action.clearError:
+				timerHintActive.Store(false)
+				if timerMenuError != "" {
+					timerMenuError = ""
+					refreshTimerMenu(timerCtrl.SnapshotNow(), true)
+				}
+			case action.isInput:
 				submitTimerInput(action.input)
-			} else {
+			default:
 				applyTimerControl(action.id)
 			}
-		case <-timerTick:
-			// The shared one-second wakeup exists only while a countdown runs.
-			// A completion posts its persistent toast once; every tick also
-			// advances the bar and the open card's meter.
+		case <-timerWakeC:
+			// The reusable wakeup exists only while a countdown runs. Advance
+			// the state machine once, publish the new progress line before any
+			// repaint, and rebuild the open card only when its view changed.
+			timerWakeC = nil
 			event, _ := timerCtrl.TickNow()
 			deliverTimerEvent(event)
-			refreshTimerMenu()
-			invalidateAll()
-			syncTimerTicker()
+			publishTimerSnapshot(timerCtrl.SnapshotNow(), false, true)
 		case <-osdBrightnessStarts:
 			startBrightness()
 		case percent := <-brightnessUpdates:
@@ -5128,7 +5194,6 @@ func main() {
 				}
 			}
 		case <-resumeUpdates:
-			invalidateAll()
 			// A suspend can stretch the usage report past the 5-minute tick;
 			// refresh it once on resume through the normal one-in-flight and
 			// 60 s floor path.
@@ -5138,8 +5203,8 @@ func main() {
 			// the persistent toast appears immediately.
 			event, _ := timerCtrl.TickNow()
 			deliverTimerEvent(event)
-			refreshTimerMenu()
-			syncTimerTicker()
+			publishTimerSnapshot(timerCtrl.SnapshotNow(), false, false)
+			invalidateAll()
 		case <-batteryUpdates:
 			if demand.enabled[bar.ModuleBattery] {
 				invalidateAll()

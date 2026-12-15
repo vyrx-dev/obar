@@ -37,63 +37,42 @@ func TestTimerMenuIdleLayout(t *testing.T) {
 		t.Fatalf("TimerMenuWidth = %d, want the compact 252 px card", theme.TimerMenuWidth)
 	}
 	items := timerMenuItems(timer.Snapshot{State: timer.StateIdle}, "")
-	if len(items) != 10 {
-		t.Fatalf("idle items = %d, want the compact 10-row page: %+v", len(items), items)
+	if len(items) != 4 {
+		t.Fatalf("idle items = %d, want field and Reset/Start only: %+v", len(items), items)
 	}
-	if !items[0].Spacer || items[0].Height != 6 {
+	if !items[0].Spacer || items[0].Height != theme.MenuActionGap {
 		t.Fatalf("top spacer = %+v", items[0])
 	}
-	heading := items[1]
-	if !heading.Heading || heading.Label != "Timer" || !heading.Static || heading.Height != theme.MenuCompactHeadingHeight {
-		t.Fatalf("heading = %+v, want a static 18 px Timer label", heading)
+	input := items[1]
+	if !input.Input || input.Height != 34 || input.InputPlaceholder != "" {
+		t.Fatalf("input row = %+v, want one empty 34 px field", input)
 	}
-	if heading.ID != "" || heading.KeepOpen {
-		t.Fatalf("heading = %+v, want no fake clickable action", heading)
+	if !items[2].Spacer || items[2].Height != theme.MenuActionGap {
+		t.Fatalf("field gap = %+v", items[2])
 	}
-	if !items[2].Spacer || items[2].Height != 4 {
-		t.Fatalf("heading spacer = %+v", items[2])
+	actions := items[3]
+	if actions.Height != 30 || len(actions.Segments) != 2 {
+		t.Fatalf("idle actions = %+v, want two equal normal segments", actions)
 	}
-	input := items[3]
-	if !input.Input || input.Height != 32 || input.InputPlaceholder != "15m, 1h30m, 05:00" {
-		t.Fatalf("input row = %+v", input)
+	if got := segmentIDList(actions); got != timerResetID+","+timerStartID {
+		t.Fatalf("idle action IDs = %s", got)
 	}
-	if !items[4].Spacer || items[4].Height != 6 {
-		t.Fatalf("input spacer = %+v", items[4])
+	if got := segmentLabelList(actions.Segments); got != "Reset,Start" {
+		t.Fatalf("idle action labels = %s", got)
 	}
-	start := items[5]
-	if start.Height != 30 || segmentIDList(start) != timerStartID || segmentLabelList(start.Segments) != "Start" {
-		t.Fatalf("start row = %+v, want one Start segment", start)
+	if actions.Segments[0].Primary || !actions.Segments[1].Primary {
+		t.Fatalf("idle action tones = %+v, want quiet Reset and primary Start", actions.Segments)
 	}
-	if !start.Segments[0].Primary {
-		t.Fatalf("start segment = %+v, want the primary foreground", start.Segments[0])
-	}
-	if !items[6].Spacer || items[6].Height != 4 {
-		t.Fatalf("start spacer = %+v", items[6])
-	}
-	pomodoro := items[7]
-	if pomodoro.Height != theme.MenuCompactSegmentHeight || segmentIDList(pomodoro) != timerPomodoroID ||
-		segmentLabelList(pomodoro.Segments) != "Pomodoro · 25/5" {
-		t.Fatalf("pomodoro row = %+v, want one explicit Pomodoro segment", pomodoro)
-	}
-	if pomodoro.Segments[0].Primary {
-		t.Fatalf("pomodoro segment = %+v, want the quieter secondary tone", pomodoro.Segments[0])
-	}
-	if !items[8].Spacer || items[8].Height != 8 {
-		t.Fatalf("preset gap = %+v", items[8])
-	}
-	presets := items[9]
-	if presets.Height != theme.MenuCompactSegmentHeight || len(presets.Segments) != 3 {
-		t.Fatalf("preset row = %+v, want three compact cells", presets)
-	}
-	if got := segmentIDList(presets); got != timerPreset25ID+","+timerPreset60ID+","+timerPreset90ID {
-		t.Fatalf("preset IDs = %s", got)
-	}
-	if got := segmentLabelList(presets.Segments); got != "25m,60m,90m" {
-		t.Fatalf("preset labels = %s", got)
-	}
-	for _, segment := range presets.Segments {
-		if segment.Primary {
-			t.Fatalf("preset segment = %+v, want the quiet secondary tone", segment)
+	for _, item := range items {
+		for _, segment := range item.Segments {
+			switch segment.ID {
+			case "timer:pomodoro", "timer:preset:25", "timer:preset:60", "timer:preset:90":
+				t.Fatalf("old timer action %q is still in the idle page", segment.ID)
+			}
+			switch segment.Label {
+			case "Pomodoro · 25/5", "25m", "60m", "90m", "Start Focus":
+				t.Fatalf("old timer label %q is still in the idle page", segment.Label)
+			}
 		}
 	}
 	if last := items[len(items)-1]; last.Spacer {
@@ -101,21 +80,20 @@ func TestTimerMenuIdleLayout(t *testing.T) {
 	}
 }
 
-func TestTimerMenuErrorRowAppearsAfterTheInput(t *testing.T) {
-	items := timerMenuItems(timer.Snapshot{State: timer.StateIdle}, timer.InvalidDurationHint)
-	foundInput, foundError := false, false
-	for index, item := range items {
-		if item.Input {
-			foundInput = true
-			if index+1 >= len(items) {
-				continue
-			}
-			next := items[index+1]
-			foundError = next.Label == timer.InvalidDurationHint && next.Static && next.DetailWarning && next.Height == 18
-		}
+func TestTimerMenuErrorRowAppearsOnlyAfterInvalidSubmit(t *testing.T) {
+	if items := timerMenuItems(timer.Snapshot{State: timer.StateIdle}, ""); len(items) != 4 {
+		t.Fatalf("resting idle items = %d, want no validation row: %+v", len(items), items)
 	}
-	if !foundInput || !foundError {
-		t.Fatalf("error row missing from %+v", items)
+	items := timerMenuItems(timer.Snapshot{State: timer.StateIdle}, timer.InvalidDurationHint)
+	if len(items) != 5 {
+		t.Fatalf("invalid idle items = %d, want the validation row: %+v", len(items), items)
+	}
+	if !items[1].Input || items[2].Label != timer.InvalidDurationHint ||
+		!items[2].Static || !items[2].DetailWarning || items[2].Height != 18 {
+		t.Fatalf("validation row = %+v, want it directly under the field", items)
+	}
+	if !items[3].Spacer || items[3].Height != theme.MenuActionGap || len(items[4].Segments) != 2 {
+		t.Fatalf("actions moved after the validation row: %+v", items)
 	}
 }
 
@@ -209,17 +187,18 @@ func TestTimerPhaseLabels(t *testing.T) {
 	}
 }
 
-func TestTimerStartIsSubmittedAsInputNotAnAction(t *testing.T) {
+func TestTimerIdleControlsAreInputAndResetNotControllerActions(t *testing.T) {
 	ctrl, now := testTimerController()
-	if _, ok := applyTimerAction(ctrl, timerStartID); ok {
-		t.Fatal("the Start button resolved as a plain timer action; it must submit the field")
+	for _, id := range []string{timerStartID, timerResetID} {
+		if _, ok := applyTimerAction(ctrl, id); ok {
+			t.Fatalf("%s resolved as a plain timer action", id)
+		}
 	}
 	if ctrl.Running() {
-		t.Fatal("Start action began a countdown without an input value")
+		t.Fatal("idle controls began a countdown without an input value")
 	}
 
-	// The same value that Enter submits starts the countdown when the button
-	// hands over the field's current contents.
+	// Start click and Enter both submit the typed field through applyTimerInput.
 	if err := applyTimerInput(ctrl, "15m"); err != nil {
 		t.Fatalf("Start input = %v", err)
 	}
@@ -241,9 +220,9 @@ func TestApplyTimerActions(t *testing.T) {
 	if _, ok := applyTimerAction(ctrl, timerCancelID); !ok || ctrl.Running() {
 		t.Fatal("cancel action did not cancel")
 	}
-	if _, ok := applyTimerAction(ctrl, timerPomodoroID); !ok {
-		t.Fatal("pomodoro action was not handled")
-	}
+	// Pomodoro remains supported by the controller backend even without an
+	// idle-card action.
+	ctrl.StartPomodoro()
 	if snapshot := ctrl.Snapshot(*now); snapshot.Mode != timer.ModePomodoro || snapshot.Cycle != 1 {
 		t.Fatalf("pomodoro did not start: %+v", snapshot)
 	}
@@ -256,52 +235,22 @@ func TestApplyTimerActions(t *testing.T) {
 	}
 }
 
-func TestTimerPresetsStartStandardCountdowns(t *testing.T) {
+func TestApplyTimerInputAcceptsTypedSyntax(t *testing.T) {
 	for _, test := range []struct {
-		id       string
-		duration time.Duration
+		raw  string
+		want time.Duration
 	}{
-		{timerPreset25ID, 25 * time.Minute},
-		{timerPreset60ID, 60 * time.Minute},
-		{timerPreset90ID, 90 * time.Minute},
+		{"15", 15 * time.Minute},
+		{"05:00", 5 * time.Minute},
+		{"1h30m", 90 * time.Minute},
 	} {
 		ctrl, now := testTimerController()
-		if _, ok := applyTimerAction(ctrl, test.id); !ok {
-			t.Fatalf("%s was not handled", test.id)
+		if err := applyTimerInput(ctrl, test.raw); err != nil {
+			t.Fatalf("valid input %q error = %v", test.raw, err)
 		}
-		snapshot := ctrl.Snapshot(*now)
-		if !ctrl.Running() || snapshot.Mode != timer.ModeStandard || snapshot.Total != test.duration {
-			t.Fatalf("%s snapshot = %+v, want a running %v standard countdown",
-				test.id, snapshot, test.duration)
+		if snapshot := ctrl.Snapshot(*now); snapshot.Total != test.want || !ctrl.Running() {
+			t.Fatalf("valid input %q snapshot = %+v", test.raw, snapshot)
 		}
-	}
-}
-
-// TestTimerPresetIgnoresStaleInputAndClearsTheHint pins the card's action path:
-// a preset starts immediately even when the field still holds rejected text, and
-// the resulting running page never carries the idle error row.
-func TestTimerPresetIgnoresStaleInputAndClearsTheHint(t *testing.T) {
-	ctrl, now := testTimerController()
-	stale := timer.InvalidDurationHint
-	if items := timerMenuItems(ctrl.Snapshot(*now), stale); items[4].Label != stale {
-		t.Fatalf("the stale hint was not drawn under the input: %+v", items[4])
-	}
-
-	if _, ok := applyTimerAction(ctrl, timerPreset60ID); !ok {
-		t.Fatal("the preset action was not handled")
-	}
-	snapshot := ctrl.Snapshot(*now)
-	if snapshot.Total != 60*time.Minute || snapshot.Mode != timer.ModeStandard {
-		t.Fatalf("preset snapshot = %+v, want the ignored field and a 60m countdown", snapshot)
-	}
-	running := timerMenuItems(snapshot, stale)
-	for _, item := range running {
-		if item.DetailWarning || item.Label == stale {
-			t.Fatalf("the running page kept the stale hint: %+v", running)
-		}
-	}
-	if !running[0].Spacer || running[0].Height != 8 {
-		t.Fatalf("running page = %+v, want the active layout", running)
 	}
 }
 
@@ -318,6 +267,11 @@ func TestApplyTimerInput(t *testing.T) {
 	}
 	if snapshot := ctrl.Snapshot(*now); snapshot.Total != 90*time.Minute {
 		t.Fatalf("invalid input changed the timer: %+v", snapshot)
+	}
+	for _, item := range timerMenuItems(ctrl.Snapshot(*now), timer.InvalidDurationHint) {
+		if item.DetailWarning || item.Label == timer.InvalidDurationHint {
+			t.Fatalf("running page kept the idle hint: %+v", item)
+		}
 	}
 }
 

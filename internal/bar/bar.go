@@ -54,10 +54,9 @@ type Clients struct {
 	// GitHubUnread reads the shared GitHub module state: the unread count, a
 	// first-read flag and whether the module is shown at all.
 	GitHubUnread func() (count int, ok bool, visible bool)
-	// TimerText returns the compact countdown, its stable width-reservation
-	// mask, and whether it is paused. Empty text hides the countdown, so the
-	// clock draws exactly as before.
-	TimerText      func() (text, reference string, paused bool)
+	// TimerLine returns the immutable countdown progress snapshot for the
+	// desktop-facing edge line. The zero value hides the line.
+	TimerLine      func() TimerLine
 	Media          *mpris.Client
 	Tray           *tray.Client
 	WorkspaceStyle modules.WorkspaceStyle
@@ -177,10 +176,14 @@ func LayoutFromModules(modules []settings.Module) Layout {
 
 // Bar is one output's bar surface plus the state needed to draw it.
 type Bar struct {
-	client        *wl.Client
-	outputName    string
-	output        *wl.Output
-	placement     theme.BarPlacement
+	client     *wl.Client
+	outputName string
+	output     *wl.Output
+	placement  theme.BarPlacement
+	// barAtTop mirrors placement.Position for the draw thread: SetPlacement
+	// updates it atomically before reanchoring, and New initializes it before
+	// the first Realize.
+	barAtTop      atomic.Bool
 	scale         int32
 	surface       *wl.LayerSurface
 	faces         *render.FaceSet
@@ -194,7 +197,7 @@ type Bar struct {
 	bluetoothText func(bluetooth.Snapshot) string
 	aiUsage       func() (percent int, longPercent int, ok bool)
 	githubUnread  func() (count int, ok bool, visible bool)
-	timerText     func() (text, reference string, paused bool)
+	timerLine     func() TimerLine
 	media         *mpris.Client
 	tray          traySource
 
@@ -219,6 +222,11 @@ type Bar struct {
 	// reads one whole frame through the atomic pointer, never a half update.
 	// nil means no workspace row is drawn.
 	workspaceRow atomic.Pointer[workspaceRowState]
+
+	// physicalWidth is the last actual bar canvas width in physical pixels,
+	// stored on every draw so main can schedule timer progress wakes from the
+	// widest visible output without touching Wayland state.
+	physicalWidth atomic.Int32
 
 	// layout is the Phase 13 per-section order. Main hands every output the
 	// same value and a nil pointer means the built-in default, so a bar
@@ -258,6 +266,11 @@ type Bar struct {
 	workspaceStyle      atomic.Uint32
 	workspaceTransition modules.WorkspaceTransition
 	workspaceAnimating  atomic.Bool
+	// trayTransition owns the drawer width morph. It is advanced only from the
+	// draw path, and frameStep reads trayAnimating to request exactly the
+	// compositor frames the morph still needs.
+	trayTransition trayTransition
+	trayAnimating  atomic.Bool
 
 	// Drag previews are created on the first drag and reused. They are 28 px
 	// layer-top strips with an empty input region, so the bar keeps the pointer
@@ -362,13 +375,14 @@ func New(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement the
 		bluetoothText: clients.BluetoothText,
 		aiUsage:       clients.AIUsage,
 		githubUnread:  clients.GitHubUnread,
-		timerText:     clients.TimerText,
+		timerLine:     clients.TimerLine,
 		media:         clients.Media,
 		tray:          clients.Tray,
 	}
 	if clients.WorkspaceStyle == modules.WorkspacePills {
 		b.workspaceStyle.Store(uint32(modules.WorkspacePills))
 	}
+	b.barAtTop.Store(placement.Position == theme.BarTop)
 	surface.Draw = b.draw
 	surface.BlurRegion = barBlurRegion
 	surface.OnFrame = b.frameStep
@@ -483,7 +497,11 @@ func (b *Bar) EndDrag() {
 // resumes painting immediately. The margin moves with it, so the bar keeps its
 // distance from the edge it lands on.
 func (b *Bar) SetPlacement(placement theme.BarPlacement) {
+	b.barAtTop.Store(placement.Position == theme.BarTop)
 	b.placement = placement
+	if b.surface == nil {
+		return
+	}
 	marginTop, marginRight, marginBottom, marginLeft := placement.SurfaceMargins()
 	_ = b.surface.SetMargin(marginTop, marginRight, marginBottom, marginLeft)
 	b.surface.SetKeyboardInteractivity(wl.KeyboardNone)
@@ -820,12 +838,12 @@ func (b *Bar) SetWorkspaceStyle(style modules.WorkspaceStyle) {
 	b.invalidate()
 }
 
-// frameStep advances the workspace morph once per compositor frame. It runs
-// after each committed frame callback, outside the Wayland lock, so it only
-// reads the atomic running flag and asks for exactly one more frame while the
-// morph is unsettled. A settled bar arms nothing and holds no timer.
+// frameStep asks for one more compositor frame while the workspace or tray
+// morph is unsettled. It runs after each committed frame callback, outside the
+// Wayland lock, so it only reads the atomic running flags. A settled or hidden
+// bar arms nothing and holds no timer.
 func (b *Bar) frameStep() {
-	if b.hidden.Load() || !b.workspaceAnimating.Load() {
+	if b.hidden.Load() || (!b.workspaceAnimating.Load() && !b.trayAnimating.Load()) {
 		return
 	}
 	b.invalidate()
@@ -844,11 +862,14 @@ func (b *Bar) BluetoothContains(x, y int32) bool {
 }
 
 // ClockContains reports whether a logical surface coordinate is inside the
-// clock's hit box. The clock opens the calendar; middle and right clicks there
-// do nothing.
+// clock's hit box. Left-click opens the calendar, middle-click opens the timer
+// card, and right-click opens the Notification Center.
 func (b *Bar) ClockContains(x, y int32) bool {
 	return containsBox(b.box(ModuleClock).Load(), x, y, b.scale)
 }
+
+// PhysicalWidth reports the last actual bar canvas width in physical pixels.
+func (b *Bar) PhysicalWidth() int32 { return b.physicalWidth.Load() }
 
 // MediaContains reports whether a logical surface coordinate is inside the
 // centred media label's hit box.
@@ -945,9 +966,9 @@ func containsBox(packed int64, x, y, scale int32) bool {
 
 // drawTray paints the normal icon row or the drawer chevron plus its
 // clip-revealed icons, right-aligned to rightLimit, and stores the group box
-// and per-icon hits. Icon hits are published only in drawer mode when the
-// reveal has settled at fully open.
-func (b *Bar) drawTray(canvas *render.Canvas, scale, rightLimit int32, entries []tray.Entry, present, drawer, expanded bool) (int32, bool) {
+// and per-icon hits. Drawer mode uses the frame's sampled physical width; icon
+// hits are published only when that width has settled fully open.
+func (b *Bar) drawTray(canvas *render.Canvas, scale, rightLimit int32, entries []tray.Entry, present, drawer bool, width int32) (int32, bool) {
 	if !present {
 		b.trayHits.Store(&[]tray.Hit{})
 		b.trayGroupBox.Store(0)
@@ -956,11 +977,15 @@ func (b *Bar) drawTray(canvas *render.Canvas, scale, rightLimit int32, entries [
 	var left int32
 	var hits []tray.Hit
 	if drawer {
-		left, hits = modules.DrawTrayDrawer(canvas, b.faces, entries, scale, rightLimit, expanded)
+		left, hits = modules.DrawTrayDrawer(canvas, b.faces, entries, scale, rightLimit, width)
 	} else {
 		left, hits = modules.DrawTray(canvas, entries, scale, rightLimit)
 	}
-	b.trayHits.Store(&hits)
+	if hits == nil {
+		b.trayHits.Store(nil)
+	} else {
+		b.trayHits.Store(&hits)
+	}
 	b.trayGroupBox.Store(packBox(left, rightLimit))
 	return left, true
 }
@@ -974,10 +999,11 @@ type moduleSnapshot struct {
 	batteryState      uint32
 	batteryOK         bool
 
-	trayEntries  []tray.Entry
-	trayPresent  bool
-	trayDrawer   bool
-	trayExpanded bool
+	trayEntries   []tray.Entry
+	trayPresent   bool
+	trayDrawer    bool
+	trayWidth     int32
+	trayAnimating bool
 
 	volumePercentage int
 	volumeMuted      bool
@@ -995,9 +1021,7 @@ type moduleSnapshot struct {
 	githubVisible  bool
 	updateStatus   lastupdate.Status
 
-	timerText      string
-	timerReference string
-	timerPaused    bool
+	timerLine TimerLine
 
 	mediaVisible bool
 	mediaText    string
@@ -1050,13 +1074,27 @@ func (b *Bar) snapshot(scale int32, enabled [NumModules]bool) moduleSnapshot {
 			state.batteryPercentage, state.batteryState, state.batteryOK = percentage, status, true
 		}
 	}
-	if enabled[ModuleTray] {
-		state.trayDrawer = b.trayDrawer.Load()
-		state.trayPresent = b.tray != nil && b.tray.VisibleCount() > 0
-		state.trayExpanded = b.trayExpanded()
-		if state.trayPresent && (!state.trayDrawer || state.trayExpanded) {
+	state.trayPresent = enabled[ModuleTray] && b.tray != nil && b.tray.VisibleCount() > 0
+	state.trayDrawer = b.trayDrawer.Load()
+	switch {
+	case !state.trayPresent:
+		b.trayTransition.Reset()
+	case !state.trayDrawer:
+		b.trayTransition.Reset()
+		state.trayEntries = b.tray.Entries(scale)
+	default:
+		now := time.Now()
+		drawer := trayTransitionState{
+			hovered:   b.trayHovered.Load(),
+			holdOpen:  b.trayHoldOpen.Load(),
+			collapsed: modules.TrayWidth(b.faces, nil, scale, true, false),
+		}
+		// Keep drawing icons during collapse, but skip icon lookups at rest.
+		if drawer.hovered || drawer.holdOpen || b.trayTransition.sampleAt(now) > drawer.collapsed {
 			state.trayEntries = b.tray.Entries(scale)
 		}
+		drawer.expanded = modules.TrayWidth(b.faces, state.trayEntries, scale, true, true)
+		state.trayWidth, state.trayAnimating = b.trayTransition.Advance(now, drawer)
 	}
 	if enabled[ModuleVolume] && b.audio != nil {
 		state.volumePercentage, state.volumeMuted, state.volumeOK = b.audio.Snapshot()
@@ -1079,8 +1117,8 @@ func (b *Bar) snapshot(scale int32, enabled [NumModules]bool) moduleSnapshot {
 	if enabled[ModuleGitHub] && b.githubUnread != nil {
 		state.githubCount, state.githubOK, state.githubVisible = b.githubUnread()
 	}
-	if enabled[ModuleClock] && b.timerText != nil {
-		state.timerText, state.timerReference, state.timerPaused = b.timerText()
+	if enabled[ModuleClock] && b.timerLine != nil {
+		state.timerLine = b.timerLine()
 	}
 	if enabled[ModuleUpdates] && updateClient != nil {
 		state.updateStatus = updateClient.Snapshot()
@@ -1167,7 +1205,10 @@ func (d *moduleDraw) drawAtNextLeft(canvas *render.Canvas, id ModuleID, nextLeft
 // is currently hidden.
 func (d *moduleDraw) measure(id ModuleID) int32 {
 	if id == ModuleTray {
-		return modules.TrayWidth(d.bar.faces, d.state.trayEntries, d.scale, d.state.trayDrawer, d.state.trayExpanded)
+		if d.state.trayDrawer {
+			return d.state.trayWidth
+		}
+		return modules.TrayWidth(d.bar.faces, d.state.trayEntries, d.scale, false, false)
 	}
 	if id == ModuleWorkspaces {
 		return modules.WorkspacesWidth(d.bar.faces, d.state.workspaces, d.scale)
@@ -1214,11 +1255,10 @@ func (d *moduleDraw) mediaLabel(leftBound, rightBound, reserved int32) (string, 
 	return label, width
 }
 
-// drawClock renders the clock plus the shared countdown, if one is running.
-// It keeps the timer text out of every section routine.
+// drawClock renders the plain HH:MM clock. The timer lives on the
+// desktop-facing progress line instead of shifting the clock or its hit box.
 func (d *moduleDraw) drawClock(canvas *render.Canvas, rightLimit int32) (int32, int32) {
-	return modules.DrawClockWithTimer(canvas, d.bar.faces, d.scale, rightLimit,
-		d.state.timerText, d.state.timerReference, d.state.timerPaused)
+	return modules.DrawClock(canvas, d.bar.faces, d.scale, rightLimit)
 }
 
 func (d *moduleDraw) storeBox(id ModuleID, left, right int32) {
@@ -1301,7 +1341,7 @@ func (b *Bar) drawTrayAt(d *moduleDraw, nextLeft int32, leftAligned bool) (int32
 	} else {
 		rightLimit = nextLeft - (theme.ModuleTextGap-theme.TrayPadding)*d.scale
 	}
-	groupLeft, drawn := b.drawTray(d.canvas, d.scale, rightLimit, d.state.trayEntries, d.state.trayPresent, d.state.trayDrawer, d.state.trayExpanded)
+	groupLeft, drawn := b.drawTray(d.canvas, d.scale, rightLimit, d.state.trayEntries, d.state.trayPresent, d.state.trayDrawer, d.state.trayWidth)
 	if !drawn {
 		return 0, 0
 	}
@@ -1457,6 +1497,7 @@ func (b *Bar) drawCenterSection(d *moduleDraw, section []ModuleID, leftBound, ri
 
 func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	canvas := &render.Canvas{Pix: pixels, W: width, H: height, Stride: stride}
+	b.physicalWidth.Store(width)
 	canvas.Fill(theme.WithSurfaceOpacity(theme.BarBackground))
 
 	for id := ModuleID(0); id < NumModules; id++ {
@@ -1489,6 +1530,9 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	rightLeft := b.drawRightSection(d, layout.Right)
 	leftRight := b.drawLeftSection(d, layout.Left, rightLeft)
 	b.drawCenterSection(d, layout.Center, leftRight, rightLeft)
+	if enabled[ModuleClock] {
+		b.drawTimerLine(canvas, d.state.timerLine, scale, d.workspaceStyle)
+	}
 	// Gate animation on actual workspace visibility so a removed or squeezed-out
 	// workspace row never schedules 140 ms of invisible repaints.
 	if b.workspaceRow.Load() == nil {
@@ -1497,4 +1541,5 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	} else {
 		b.workspaceAnimating.Store(!settled)
 	}
+	b.trayAnimating.Store(d.state.trayAnimating)
 }

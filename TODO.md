@@ -1,15 +1,21 @@
 # TODO
 
-## Current state (2026-12-14)
+## Current state (0.8.0)
 
-**`0.7.0` is tagged and released** on `main` (`d30d60a`), covering PRs #89–#101 (tag `0.7.0`, GitHub release published). Settled 60 s idle benchmark (`scripts/measure-idle.sh`): **23.96 MB PSS**, **29.43 MB 60 s VmRSS**, **0.28% CPU**. Post-`0.7.0` merges #102–#106 (`06cbc62..090e49d`) are included; vertical-bar PRs #107–#110 were reverted on branch `revert/vertical-bar` (unmerged). Handoff notes: [PROGRESS.md](PROGRESS.md).
+**Changes for 0.8.0** (version `0.8.0` in `cmd/obar/main.go`):
+- **Menu consistency**: connected Wi-Fi/Bluetooth rows, the current media player and the default audio device use a neutral check after the name with no selection band; active segments and calendar today keep the original faint translucent neutral accents with a 2 px neutral bottom line and no hover fill or selection rails.
+- **Timer**: blank duration field with `Reset` and `Start`, no presets. The optional 2 px amber line sits inside the bar on the edge facing the desktop (top for a bottom bar, bottom for a top bar), shrinks toward the left, and is gray while paused. `settings.timerProgress` defaults to `true`, is seeded at startup for an existing valid layout and on first save for new files; `false` hides the line and its fast cadence while preserving the timer card and completion alarms.
+- **Battery card**: `280 px`, flat 34 px charge state row with meter, 20 px headings, 32 px segments, 6 px group gap, summary-aligned controls, icon-only known power modes and neutral-check stacked rows for unknown profiles; no selection slide.
+- **Workspaces and tray**: pill geometry (`14×6` focused / `10×6` unfocused, `5 px`/`6 px` dots) and the left edge stay fixed; focus morph is a `140 ms` quadratic ease-out on compositor frames. The per-output tray drawer moves its chevron left to reveal stationary right-anchored icons, makes only settled icons clickable, and runs `150 ms` open / `110 ms` close on compositor frames with no timers or moving hit boxes.
+- **Disk and NixOS**: Disk shows statfs `Bavail` available space in binary units; the NixOS card separates the revision date from generation dates and reads the running version and lock file once per snapshot.
 
-Merged since 0.7.0 (PRs #102–#106):
-- **PR #106**: Disabled-module resource gating: explicit layout/card demand controls optional backends, with lifecycle start/stop and instant resume when re-enabled; selective system sampling avoids probes for hidden modules, GitHub cancels its shared context, and deferred media IPC opens expire cleanly.
-- **PR #105**: Unboxed `46 px` Wi-Fi and Bluetooth active-connection rows (glyph, ellipsized name with inline `LabelDot`, quiet metadata, Disconnect/Forget actions; row body never disconnects), serialized Bluetooth scan start/stop with stop errors and timer resync, and bounded card-scoped auto-discovery (`15 s` one-shot timer while the card is open, `30 s` cooldown, audio-connection guard, retained rows, inline Refresh errors).
-- **PR #104**: Phase 2A resource gates: selective `/proc` sampling for CPU/memory/disk/recording, hidden-module bar snapshot skips, deterministic battery `Close`, and a `100 ms` CPU warm-up guard with near-immediate first CPU value.
-- **PR #103**: Inactive-monitor workspace pills as solid capsules; foreground-only popup-menu hover across labels/icons/chevrons/segments/actions with per-action tracking; inline `LabelDot`; compact separator-free battery card; compact Timer/Pomodoro card with primary Start and one-click `25m`/`60m`/`90m` standard-countdown presets that start immediately from the idle card.
-- **PR #102**: Bluetooth discovery ownership race fixes: serialized discovery lifecycle, caller-intent revalidation after `StartDiscovery`, external-scan adoption, `InProgress` handling, and retryable stop ownership.
+Included since 0.7.0 (PRs #102–#106):
+- **PR #102** serialized Bluetooth discovery ownership with retryable stop ownership; **PR #105** added unboxed `46 px` Wi-Fi/Bluetooth active rows, bounded card-scoped Bluetooth discovery (`15 s` one-shot timer while open, `30 s` cooldown, audio-connection guard, retained rows, inline Refresh errors), and serialized scan start/stop with resync.
+- **PR #103** made inactive-monitor workspace pills solid and menu hover foreground-only; added the compact separator-free battery card and compact Timer/Pomodoro controls.
+- **PR #104** added selective `/proc` sampling, hidden-module snapshot skips, deterministic battery `Close` and a `100 ms` CPU warm-up guard with near-immediate first CPU value; **PR #106** gated optional backends on layout/card demand with lifecycle start/stop and instant resume, canceled shared GitHub contexts, and expired deferred media IPC opens cleanly.
+- **PR #111** (`01ecc2d`) reverted #107–#110 (vertical bars), restoring top/bottom placement and opposite-edge auto overlays.
+
+The previous release is `0.7.0` (`d30d60a`) covering PRs #89–#101. Handoff notes in [PROGRESS.md](PROGRESS.md).
 
 Recently shipped (PRs #89–#101):
 - **PR #101**: `0.7.0` release prep: version bump to `0.7.0`, synced `README.md`/website/`AGENTS.md`/`TODO.md`, and clarified historical notes.
@@ -68,11 +74,12 @@ Previously shipped on `release/final-cleanup-polish`:
   public `README.md`, `.github/PULL_REQUEST_TEMPLATE.md`, and refactored `AGENTS.md` with
   four focused skills under `agents/skills/`.
 
-## Post-0.7.0 decisions
+## 0.8.0 decisions
 
-- **Phase 1 — Visual & Interaction Polish**: merged in PRs #102, #103 and #105 (solid inactive-monitor workspace pills, foreground-only menu hover, compact battery card, unboxed Wi-Fi/Bluetooth active rows with bounded card-scoped Bluetooth discovery, compact Timer/Pomodoro presets).
-- **Phase 2 — Disabled-Module Resource Gating**: merged in PRs #104 and #106 (selective system sampling, hidden-module snapshot skip, explicit layout/card backend demand with lifecycle start/stop and instant resume).
-- **Vertical bar (left/right edges)**: #107–#110 reverted on branch `revert/vertical-bar` (not merged); the bar remains top/bottom only, and OSD/notifications default opposite the bar with independent `settings.osdPosition` and `settings.notifyPosition` overrides.
+- **Phase 1 — Visual & Interaction Polish** (#102, #103 and #105): solid inactive-monitor workspace pills, foreground-only menu hover, compact battery card, unboxed Wi-Fi/Bluetooth active rows with bounded card-scoped Bluetooth discovery, compact Timer/Pomodoro card.
+- **Phase 2 — Disabled-Module Resource Gating** (#104 and #106): selective system sampling, hidden-module snapshot skip, explicit layout/card backend demand with lifecycle start/stop and instant resume.
+- **Rollback**: #111 (`01ecc2d`) reverted #107–#110; the bar remains top/bottom only, and OSD/notifications default opposite the bar with independent `settings.osdPosition` and `settings.notifyPosition` overrides.
+- **0.8.0 refinements** are listed in the current state above.
 - Remaining work is tracked in the Later / Post-release roadmap below.
 
 ## Implemented follow-ups

@@ -60,7 +60,7 @@
     <header class="page-head">
       <p class="eyebrow">08 · power</p>
       <h1>Battery &amp; power management</h1>
-      <p class="lead">The battery module is a thin, event-driven view over UPower. Left-click opens a compact power popover with a live charge meter, the system power profile, and, when the hardware and permissions allow it, a charge limit.</p>
+      <p class="lead">The battery module is a thin, event-driven view over UPower. Left-click opens a compact power popover with a flat charge state and percentage meter, the system power mode, and, when the hardware and permissions allow it, a charge limit.</p>
       <div class="page-meta">
         <span class="chip">UPower</span>
         <span class="chip">power-profiles-daemon</span>
@@ -87,16 +87,11 @@
     </div>
 
     <h2 id="popover">The power popover</h2>
-    <p>Left-click the battery module. The card is a compact <code>216 px</code> surface with three stacked pieces, no subpages:</p>
-    <ul>
-      <li><strong>Charge hero box.</strong> One row with the live state: <code>charging</code>, <code>discharging</code>, <code>pending charge</code> or <code>fully charged</code>; a bold percentage; and a 5 px track. The meter is critical at ≤10% and warning at 11–25% while discharging.</li>
-      <li><strong><code>power profile</code>.</strong> A heading with the active profile name right-aligned, then a horizontal segmented icon strip: <code>power-saver</code> leaf, <code>balanced</code> scale, <code>performance</code> gauge. One click sets the profile.</li>
-      <li><strong><code>charge limit</code>.</strong> A heading with the selected limit, then up to three segmented buttons. A writable sysfs threshold offers <code>60%</code>, <code>80%</code> and <code>100%</code>. A UPower-only machine offers its reported <code>&lt;N&gt;%</code> and <code>100%</code>, or <code>limit</code> / <code>full</code> with an <code>on</code> / <code>off</code> heading when no percentage is reported. Read-only hardware shows the current limit as heading-only status; unsupported hardware hides the section.</li>
-      <li><strong>One error line.</strong> A failed action leaves a single critical row rather than a growing log inside the card.</li>
-    </ul>
+    <p>Left-click the battery module to see charge and controls. Select the leaf for power saver, scale for balanced, or gauge for performance. If other profiles are available, select their labeled rows.</p>
+    <p>Writable hardware offers 60%, 80% and 100% charge limits. UPower may offer a limit and full charge instead. Read-only hardware shows status, and unsupported hardware hides the control.</p>
 
     <h2 id="profiles">Power profiles</h2>
-    <p>Profiles come from <code>power-profiles-daemon</code> through <code>powerprofilesctl list</code>, with the active one from <code>powerprofilesctl get</code>. The three canonical names are <code>performance</code>, <code>balanced</code> and <code>power-saver</code>; a machine that exposes fewer shows only the segments it has. Selecting a segment calls <code>powerprofilesctl set</code>. The active segment is a neutral frosted lift, and the heading carries its human name on the right. Green stays reserved for live charging and status.</p>
+    <p>Profiles come from <code>power-profiles-daemon</code>. Only profiles available on your machine are shown. Select one to switch it.</p>
 
     <div class="code">
       <div class="code-head"><span>bash · check the daemon</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
@@ -201,7 +196,7 @@ SUBSYSTEM=="power_supply", KERNEL=="BAT*", ACTION=="add", \
       <table>
         <thead><tr><th>Situation</th><th>What the card shows</th></tr></thead>
         <tbody>
-          <tr><td>Desktop, no battery</td><td>No charge hero. Power profiles still appear if the daemon is present. The charge limit is hidden because <code>Supported</code> is false.</td></tr>
+          <tr><td>Desktop, no battery</td><td>No charge row. Power modes still appear if the daemon is present. The charge limit is hidden because <code>Supported</code> is false.</td></tr>
           <tr><td>Laptop without threshold support</td><td>The charge-limit section is hidden; profiles and the meter remain.</td></tr>
           <tr><td>Readable but not writable sysfs, no UPower method</td><td>Heading-only status with the current threshold and a quiet <code>read-only</code> suffix; no buttons.</td></tr>
           <tr><td>UPower-only control</td><td>Segments for the reported <code>&lt;N&gt;%</code> and <code>100%</code>, or <code>limit</code> / <code>full</code> with an <code>on</code> / <code>off</code> heading. The method is called with a boolean.</td></tr>

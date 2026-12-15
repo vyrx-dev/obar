@@ -27,7 +27,7 @@ const (
 	diskStatusHeight int32 = 34
 	diskRowHeight    int32 = 24
 	// A custom mount point keeps the wider two-line row: its path labels the
-	// row and its used / total / free detail explains it, so several fit
+	// row and its used / total / available detail explains it, so several fit
 	// without boxing the card.
 	diskMountRowHeight int32 = 48
 	diskCardGap        int32 = 6
@@ -62,7 +62,7 @@ func diskMenuItems(mounts, extraMounts []system.DiskMount, folders []system.Disk
 			Meter:          true,
 			Height:         diskStatusHeight,
 			Label:          string(diskMenuIcon) + "  " + fmt.Sprintf("%s / %s", formatDiskBytes(root.UsedBytes), formatDiskBytes(root.TotalBytes)),
-			Trailing:       fmt.Sprintf("%s free", formatDiskBytes(root.AvailBytes)),
+			Trailing:       fmt.Sprintf("%s available", formatDiskBytes(root.AvailBytes)),
 			Level:          root.Percent,
 			DetailWarning:  root.Warning,
 			DetailCritical: root.Critical,
@@ -77,7 +77,7 @@ func diskMenuItems(mounts, extraMounts []system.DiskMount, folders []system.Disk
 			Meter:          true,
 			Height:         diskMountRowHeight,
 			Label:          mount.Mount,
-			Detail:         fmt.Sprintf("%s / %s · %s free", formatDiskBytes(mount.UsedBytes), formatDiskBytes(mount.TotalBytes), formatDiskBytes(mount.AvailBytes)),
+			Detail:         fmt.Sprintf("%s / %s · %s available", formatDiskBytes(mount.UsedBytes), formatDiskBytes(mount.TotalBytes), formatDiskBytes(mount.AvailBytes)),
 			Trailing:       fmt.Sprintf("%d%%", mount.Percent),
 			Level:          mount.Percent,
 			DetailWarning:  mount.Warning,
@@ -91,7 +91,7 @@ func diskMenuItems(mounts, extraMounts []system.DiskMount, folders []system.Disk
 			Static:         true,
 			Height:         diskRowHeight,
 			Label:          "/boot low",
-			Trailing:       fmt.Sprintf("%s free", formatDiskBytes(boot.AvailBytes)),
+			Trailing:       fmt.Sprintf("%s available", formatDiskBytes(boot.AvailBytes)),
 			DetailWarning:  boot.Warning,
 			DetailCritical: boot.Critical,
 		})

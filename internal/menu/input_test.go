@@ -98,6 +98,58 @@ func TestInputRowIsPointerInertAndSeedsValue(t *testing.T) {
 	}
 }
 
+func TestClearInputClearsValueErrorAndNotifiesEvenWhenEmpty(t *testing.T) {
+	m := inputTestMenu(t)
+	var changes []string
+	m.SetTextInput(nil, func(value string) {
+		// Callbacks run outside the menu lock, so re-entering is safe.
+		_ = m.InputValue()
+		changes = append(changes, value)
+	})
+	for _, r := range []rune{'1', '5'} {
+		m.handleKey(wl.KeyEvent{Rune: r})
+	}
+	changes = nil
+	m.SetInputError("bad")
+	m.ClearInput()
+	if got := m.InputValue(); got != "" {
+		t.Fatalf("after ClearInput value = %q, want empty", got)
+	}
+	if m.inputError != "" {
+		t.Fatalf("after ClearInput error = %q, want empty", m.inputError)
+	}
+	if len(changes) != 1 || changes[0] != "" {
+		t.Fatalf("ClearInput changes = %q, want one empty notification", changes)
+	}
+	m.ClearInput()
+	if len(changes) != 2 || changes[1] != "" {
+		t.Fatalf("empty ClearInput changes = %q, want another empty notification", changes)
+	}
+	if !m.IsOpen() {
+		t.Fatal("ClearInput closed the card")
+	}
+}
+
+func TestInputDrawsNonBlinkingCaretWhenEmptyWithoutTrailingGlyph(t *testing.T) {
+	m := inputTestMenu(t)
+	m.items = []Item{{Input: true, Height: 34}}
+	m.resetInputLocked(m.items)
+	m.publishDrawStateLocked()
+	canvas := drawSlideTest(m, theme.TimerMenuWidth, theme.TimerMenuMaxHeight)
+	top := m.cardRectLocked().y + m.contentTopLocked()
+	left := m.cardRectLocked().x + m.boxInsetValue() + theme.MenuBorderWidth
+	textX := left + 10
+	cursorY := top + 34/2
+	if got := pixelAt(canvas, textX, cursorY); got != theme.MenuSecondaryForeground {
+		t.Fatalf("empty caret pixel = %+v, want %+v", got, theme.MenuSecondaryForeground)
+	}
+	// No return glyph or error text occupies the trailing edge of the box.
+	rightX := m.cardRectLocked().x + m.cardWidth - m.boxInsetValue() - theme.MenuBorderWidth - 12
+	if got := pixelAt(canvas, rightX, cursorY); got.R > theme.MenuBoxFill.R {
+		t.Fatalf("trailing glyph pixel at %d = %+v, want plain box fill", rightX, got)
+	}
+}
+
 func TestInputErrorReplacesTheHint(t *testing.T) {
 	m := inputTestMenu(t)
 	m.SetInputError("bad")

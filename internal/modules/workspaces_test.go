@@ -236,14 +236,11 @@ func TestWorkspacePillsFocusTransitionMorphsBothCells(t *testing.T) {
 	if settled {
 		t.Fatal("the morph settled at the halfway point")
 	}
-	if values[0].Width <= float64(theme.WorkspaceDotSize) || values[0].Width >= float64(theme.WorkspacePillFocusedWidth) {
-		t.Fatalf("outgoing width = %v, want between 5 and 14", values[0].Width)
+	if math.Abs(values[0].Width-7.25) > 1e-9 {
+		t.Fatalf("outgoing midpoint width = %v, want 7.25", values[0].Width)
 	}
-	if values[1].Width <= float64(theme.WorkspaceDotSize) || values[1].Width >= float64(theme.WorkspacePillFocusedWidth) {
-		t.Fatalf("incoming width = %v, want between 5 and 14", values[1].Width)
-	}
-	if values[1].Width <= values[0].Width {
-		t.Fatalf("incoming width %v is not ahead of outgoing %v", values[1].Width, values[0].Width)
+	if math.Abs(values[1].Width-11.75) > 1e-9 {
+		t.Fatalf("incoming midpoint width = %v, want 11.75", values[1].Width)
 	}
 
 	end := start.Add(time.Millisecond + theme.WorkspaceTransitionDuration)

@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/vyrx-dev/obar/internal/network"
-	"github.com/vyrx-dev/obar/internal/theme"
 )
 
 func wifiCardSnapshot() network.WiFiSnapshot {
@@ -77,13 +76,13 @@ func TestWiFiCardConnectedRowAndAvailable(t *testing.T) {
 	if active.Height != 46 || !active.Pinned || !active.KeepOpen || !active.NoHover {
 		t.Fatalf("connected row shape = %+v", active)
 	}
-	if active.LabelDot != theme.ActiveGreen {
-		t.Fatalf("connected row status dot = %+v, want theme.ActiveGreen", active.LabelDot)
+	if !active.ActiveMark {
+		t.Fatal("connected row is missing the neutral active mark")
 	}
 	if active.Detail != "5 GHz · 192.168.1.8 · 75%" || !active.DetailQuiet {
 		t.Fatalf("connected row detail = %+v", active)
 	}
-	if active.Box || active.BoxStart || active.BoxEnd || active.BoxAccent || active.TitleFace || active.QuietLabel {
+	if active.Box || active.BoxStart || active.BoxEnd || active.TitleFace || active.QuietLabel {
 		t.Fatalf("connected row is still boxed or split: %+v", active)
 	}
 	if active.ActionID != network.WiFiDisconnectID || active.ActionIcon != '\uf011' {

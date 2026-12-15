@@ -3,7 +3,9 @@ package bar
 import (
 	"image"
 	"testing"
+	"time"
 
+	"github.com/vyrx-dev/obar/internal/modules"
 	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
@@ -62,6 +64,15 @@ func drawTrayBar(t *testing.T, b *Bar) *render.Canvas {
 	canvas := &render.Canvas{Pix: make([]byte, width*height*4), W: width, H: height, Stride: width * 4}
 	b.draw(canvas.Pix, width, height, canvas.Stride, 1)
 	return canvas
+}
+
+// finishTray draws once to start a new tray segment, backdates its start past
+// any drawer duration, then draws the settled frame.
+func finishTray(t *testing.T, b *Bar) *render.Canvas {
+	t.Helper()
+	drawTrayBar(t, b)
+	b.trayTransition.started = b.trayTransition.started.Add(-time.Second)
+	return drawTrayBar(t, b)
 }
 
 func inkInRegion(canvas *render.Canvas, x0, x1 int32) bool {
@@ -259,18 +270,22 @@ func TestDrawerTrayCollapsedShowsOnlyTheChevron(t *testing.T) {
 	}
 }
 
-func TestDrawerTrayHoverShowsIconsInstantly(t *testing.T) {
+func TestDrawerTrayHoverExpandsToIcons(t *testing.T) {
 	b := newTrayBar(t, solidTrayEntries(2))
 	b.SetTrayDrawer(true)
 	canvas := drawTrayBar(t, b)
 	collapsedLeft, collapsedRight := unpackBox(b.trayGroupBox.Load())
+	collapsedChevronLeft, ok := inkMinX(canvas, collapsedLeft, collapsedRight)
+	if !ok {
+		t.Fatal("collapsed drawer drew no chevron")
+	}
 	collapsedChevronRight, ok := inkMaxX(canvas, collapsedLeft, collapsedRight)
 	if !ok {
 		t.Fatal("collapsed drawer drew no chevron")
 	}
 
 	b.SetTrayHovered(true)
-	canvas = drawTrayBar(t, b)
+	canvas = finishTray(t, b)
 	left, right := unpackBox(b.trayGroupBox.Load())
 	if right != collapsedRight {
 		t.Fatalf("expand moved the group right edge: %d -> %d", collapsedRight, right)
@@ -282,34 +297,63 @@ func TestDrawerTrayHoverShowsIconsInstantly(t *testing.T) {
 	if hits == nil || len(*hits) != 2 {
 		t.Fatalf("expanded drawer hits = %v, want two icons", hits)
 	}
-	if want := left + theme.TrayPadding*b.scale; (*hits)[0].Left != want {
-		t.Fatalf("first icon left = %d, want %d", (*hits)[0].Left, want)
+	padding := theme.TrayPadding * b.scale
+	gap := theme.TrayIconGap * b.scale
+	iconSize := theme.TrayIconSize * b.scale
+	wantIconsLeft := right - padding - (2*iconSize + gap)
+	if (*hits)[0].Left != wantIconsLeft {
+		t.Fatalf("first icon left = %d, want right-anchored %d", (*hits)[0].Left, wantIconsLeft)
+	}
+	if (*hits)[1].Left-(*hits)[0].Right != gap {
+		t.Fatalf("icon gap = %d, want %d", (*hits)[1].Left-(*hits)[0].Right, gap)
 	}
 	last := (*hits)[1]
-	chevronLeft, ok := inkMinX(canvas, last.Right, right)
+	if last.Right != right-padding {
+		t.Fatalf("last icon right = %d, want groupRight-padding %d", last.Right, right-padding)
+	}
+	chevronLeft, ok := inkMinX(canvas, left, (*hits)[0].Left)
 	if !ok {
 		t.Fatal("expanded drawer drew no chevron")
 	}
-	if last.Right+theme.TrayIconGap*b.scale != chevronLeft {
-		t.Fatalf("last icon right = %d, chevron ink left = %d, want a %d px gap", last.Right, chevronLeft, theme.TrayIconGap)
+	if chevronLeft != left+padding {
+		t.Fatalf("expanded chevron ink left = %d, want groupLeft+padding %d", chevronLeft, left+padding)
 	}
-	chevronRight, ok := inkMaxX(canvas, last.Right, right)
-	if !ok || chevronRight != collapsedChevronRight {
-		t.Fatalf("chevron moved when expanded: %d -> %d", collapsedChevronRight, chevronRight)
+	chevronRight, ok := inkMaxX(canvas, left, (*hits)[0].Left)
+	if !ok {
+		t.Fatal("expanded drawer drew no chevron")
 	}
-	if gap := nixInkLeft(b) - (chevronRight + 1); gap != theme.ModuleTextGap*b.scale {
-		t.Fatalf("chevron ink to nix ink = %d, want %d", gap, theme.ModuleTextGap*b.scale)
+	if chevronRight+1+gap != (*hits)[0].Left {
+		t.Fatalf("chevron ink right = %d, first icon left = %d, want a %d px gap", chevronRight+1, (*hits)[0].Left, gap)
+	}
+	if chevronLeft >= collapsedChevronLeft || chevronRight >= collapsedChevronRight {
+		t.Fatalf("chevron did not travel left: collapsed %d..%d, expanded %d..%d",
+			collapsedChevronLeft, collapsedChevronRight+1, chevronLeft, chevronRight+1)
+	}
+	if _, ok := inkMinX(canvas, chevronRight+1, (*hits)[0].Left); ok {
+		t.Fatal("ink leaked into the chevron-to-icon gap")
+	}
+	if inkInRegion(canvas, last.Right, right) {
+		t.Fatal("icons bled into the right group padding")
+	}
+	if gapToNix := nixInkLeft(b) - last.Right; gapToNix != theme.ModuleTextGap*b.scale {
+		t.Fatalf("last icon ink to nix ink = %d, want %d", gapToNix, theme.ModuleTextGap*b.scale)
 	}
 }
 
 func TestDrawerHoldOpenShowsIcons(t *testing.T) {
-	b := newTrayBar(t, trayEntries(1))
+	entries := solidTrayEntries(1)
+	b := newTrayBar(t, entries)
 	b.SetTrayDrawer(true)
 	b.SetTrayHoldOpen(true)
 	drawTrayBar(t, b)
 	hits := b.trayHits.Load()
 	if hits == nil || len(*hits) != 1 {
 		t.Fatalf("holdOpen hits = %v, want one icon", hits)
+	}
+	full := modules.TrayWidth(b.faces, entries, 1, true, true)
+	left, right := unpackBox(b.trayGroupBox.Load())
+	if right-left != full || b.trayAnimating.Load() {
+		t.Fatalf("holdOpen group = %d..%d (width %d, want %d), animating %v", left, right, right-left, full, b.trayAnimating.Load())
 	}
 }
 
@@ -353,7 +397,7 @@ func TestTrayHoverRegionCoversChevronAndIcons(t *testing.T) {
 	}
 
 	b.SetTrayHovered(true)
-	drawTrayBar(t, b)
+	finishTray(t, b)
 	left, _ := unpackBox(b.trayGroupBox.Load())
 	if left >= collapsedLeft {
 		t.Fatalf("expanded hover region did not grow: %d -> %d", collapsedLeft, left)
@@ -402,7 +446,7 @@ func TestModeSwitchCollapsesAStoredHoverUntilThePointerMoves(t *testing.T) {
 
 	// A fresh motion over the tray expands it again.
 	b.SetTrayHovered(true)
-	drawTrayBar(t, b)
+	finishTray(t, b)
 	hits = b.trayHits.Load()
 	if hits == nil || len(*hits) != 2 {
 		t.Fatalf("drawer after a fresh hover hits = %v, want two icons", hits)
@@ -555,5 +599,257 @@ func TestTrayIconHitAtReturnsThePressedIconBox(t *testing.T) {
 	}
 	if _, ok := b.TrayIconHitAt(916, 40); ok {
 		t.Fatal("a click below the bar returned a box")
+	}
+}
+
+type mutableTray struct {
+	entries    []tray.Entry
+	entryCalls int
+}
+
+func (m *mutableTray) VisibleCount() int { return len(m.entries) }
+
+func (m *mutableTray) Entries(int32) []tray.Entry {
+	m.entryCalls++
+	return m.entries
+}
+
+func TestTrayDrawerAnimatesMidWidthWithoutMovingHits(t *testing.T) {
+	entries := solidTrayEntries(2)
+	entries[0].Target.Service = "one"
+	entries[1].Target.Service = "two"
+	b := newTrayBar(t, entries)
+	b.SetTrayDrawer(true)
+	drawTrayBar(t, b)
+	collapsed := modules.TrayWidth(b.faces, nil, 1, true, false)
+	full := modules.TrayWidth(b.faces, entries, 1, true, true)
+	if left, right := unpackBox(b.trayGroupBox.Load()); right-left != collapsed {
+		t.Fatalf("collapsed width = %d, want %d", right-left, collapsed)
+	}
+
+	b.SetTrayHovered(true)
+	drawTrayBar(t, b)
+	b.trayTransition.started = b.trayTransition.started.Add(-theme.TrayDrawerOpenDuration / 2)
+	drawTrayBar(t, b)
+	midLeft, midRight := unpackBox(b.trayGroupBox.Load())
+	midWidth := midRight - midLeft
+	if midWidth <= collapsed || midWidth >= full {
+		t.Fatalf("mid-open width = %d, want between %d and %d", midWidth, collapsed, full)
+	}
+	if !b.trayAnimating.Load() {
+		t.Fatal("mid-open did not arm tray animation")
+	}
+	hits := b.trayHits.Load()
+	if hits != nil && len(*hits) != 0 {
+		t.Fatalf("mid-open exposed hits: %+v", *hits)
+	}
+	if _, ok := b.TrayItemAt(midLeft+theme.TrayPadding, 14); ok {
+		t.Fatal("mid-open click hit a moving icon")
+	}
+	padding := theme.TrayPadding * b.scale
+	gap := theme.TrayIconGap * b.scale
+	iconSize := theme.TrayIconSize * b.scale
+	iconRowWidth := int32(len(entries))*iconSize + int32(len(entries)-1)*gap
+	firstIconLeft := midRight - padding - iconRowWidth
+	if _, ok := b.TrayItemAt(firstIconLeft+iconSize/2, 14); ok {
+		t.Fatal("mid-open click hit an un-settled anchored icon")
+	}
+	if !b.TrayContains(midLeft+1, 14) || b.TrayContains(midLeft-1, 14) {
+		t.Fatal("mid-open hover region does not track the actual group width")
+	}
+
+	b.trayTransition.started = b.trayTransition.started.Add(-time.Second)
+	drawTrayBar(t, b)
+	if left, right := unpackBox(b.trayGroupBox.Load()); right-left != full {
+		t.Fatalf("full-open width = %d, want %d", right-left, full)
+	}
+	hits = b.trayHits.Load()
+	if hits == nil || len(*hits) != 2 || (*hits)[0].Target.Service != "one" || (*hits)[1].Target.Service != "two" {
+		t.Fatalf("full-open hits lost identity: %v", hits)
+	}
+	if (*hits)[0].Left != firstIconLeft || (*hits)[1].Right != midRight-padding {
+		t.Fatalf("full-open hits = %+v, want right-anchored %d..%d", hits, firstIconLeft, midRight-padding)
+	}
+	if _, ok := b.TrayItemAt((*hits)[0].Left+theme.TrayIconSize/2, 14); !ok {
+		t.Fatal("fully expanded first item has no click target")
+	}
+
+	b.SetTrayHovered(false)
+	drawTrayBar(t, b)
+	b.trayTransition.started = b.trayTransition.started.Add(-theme.TrayDrawerCloseDuration / 2)
+	drawTrayBar(t, b)
+	closeLeft, closeRight := unpackBox(b.trayGroupBox.Load())
+	closeWidth := closeRight - closeLeft
+	if closeWidth <= collapsed || closeWidth >= full {
+		t.Fatalf("mid-close width = %d, want between %d and %d", closeWidth, collapsed, full)
+	}
+	hits = b.trayHits.Load()
+	if hits != nil && len(*hits) != 0 {
+		t.Fatalf("mid-close exposed hits: %+v", *hits)
+	}
+	if _, ok := b.TrayItemAt(closeRight-padding-iconRowWidth+iconSize/2, 14); ok {
+		t.Fatal("mid-close click hit an un-settled anchored icon")
+	}
+	b.trayTransition.started = b.trayTransition.started.Add(-time.Second)
+	drawTrayBar(t, b)
+	if left, right := unpackBox(b.trayGroupBox.Load()); right-left != collapsed || b.trayAnimating.Load() {
+		t.Fatalf("settled close = width %d, animating %v", right-left, b.trayAnimating.Load())
+	}
+}
+
+func TestTrayEntriesFetchOnlyWhileOpenOrCollapsing(t *testing.T) {
+	source := &mutableTray{entries: trayEntries(2)}
+	b := &Bar{scale: 1, faces: barTestFaces(t), niri: &niri.Client{}, tray: source}
+	b.SetTrayDrawer(true)
+	drawTrayBar(t, b)
+	if source.entryCalls != 0 {
+		t.Fatalf("settled collapsed drawer fetched entries %d times", source.entryCalls)
+	}
+
+	b.SetTrayHovered(true)
+	drawTrayBar(t, b)
+	if source.entryCalls != 1 {
+		t.Fatalf("opening drawer entry calls = %d, want 1", source.entryCalls)
+	}
+	drawTrayBar(t, b)
+	b.trayTransition.started = b.trayTransition.started.Add(-theme.TrayDrawerOpenDuration)
+	drawTrayBar(t, b)
+	if source.entryCalls != 3 || b.trayAnimating.Load() {
+		t.Fatalf("open drawer = entries %d, animating %v", source.entryCalls, b.trayAnimating.Load())
+	}
+
+	b.SetTrayHovered(false)
+	drawTrayBar(t, b)
+	b.trayTransition.started = b.trayTransition.started.Add(-theme.TrayDrawerCloseDuration / 2)
+	drawTrayBar(t, b)
+	if source.entryCalls != 5 || !b.trayAnimating.Load() {
+		t.Fatalf("collapsing drawer = entries %d, animating %v", source.entryCalls, b.trayAnimating.Load())
+	}
+	b.trayTransition.started = b.trayTransition.started.Add(-time.Second)
+	drawTrayBar(t, b)
+	if source.entryCalls != 5 || b.trayAnimating.Load() {
+		t.Fatalf("settled collapse fetched entries: calls %d, animating %v", source.entryCalls, b.trayAnimating.Load())
+	}
+
+	b.SetTrayHovered(true)
+	drawTrayBar(t, b)
+	b.trayTransition.started = b.trayTransition.started.Add(-time.Second)
+	drawTrayBar(t, b)
+	calls := source.entryCalls
+	source.entries = nil
+	drawTrayBar(t, b)
+	if source.entryCalls != calls || b.trayAnimating.Load() || b.trayGroupBox.Load() != 0 {
+		t.Fatalf("removed tray = entries %d (was %d), animating %v, box %#x", source.entryCalls, calls, b.trayAnimating.Load(), b.trayGroupBox.Load())
+	}
+}
+
+func TestTrayDrawerLayoutMatchesWidthInEverySection(t *testing.T) {
+	entries := solidTrayEntries(2)
+	layouts := map[string]Layout{
+		"left":   {Left: []ModuleID{ModuleTray}, Right: []ModuleID{ModuleClock}},
+		"center": {Center: []ModuleID{ModuleTray}, Right: []ModuleID{ModuleClock}},
+		"right":  {Right: []ModuleID{ModuleTray}},
+	}
+	for name, layout := range layouts {
+		b := newTrayBar(t, entries)
+		b.SetLayout(layout)
+		b.SetTrayDrawer(true)
+		b.SetTrayHovered(true)
+		drawTrayBar(t, b)
+		b.trayTransition.started = b.trayTransition.started.Add(-time.Second)
+		drawTrayBar(t, b)
+		full := modules.TrayWidth(b.faces, entries, 1, true, true)
+		left, right := unpackBox(b.trayGroupBox.Load())
+		if right-left != full {
+			t.Fatalf("%s tray group width = %d, want %d", name, right-left, full)
+		}
+		switch name {
+		case "left":
+			if left != 0 {
+				t.Fatalf("left tray group starts at %d, want 0", left)
+			}
+		case "center":
+			if want := (int32(1920) - full) / 2; left != want {
+				t.Fatalf("center tray group starts at %d, want %d", left, want)
+			}
+		case "right":
+			if right != int32(1920)-(theme.ModuleTextGap-theme.TrayPadding) {
+				t.Fatalf("right tray group ends at %d, want %d", right, 1920-(theme.ModuleTextGap-theme.TrayPadding))
+			}
+		}
+	}
+}
+
+func TestEmptyTrayLeavesNoWidthInLeftAndCenter(t *testing.T) {
+	for _, layout := range []Layout{
+		{Left: []ModuleID{ModuleTray, ModuleClock}},
+		{Center: []ModuleID{ModuleTray}},
+	} {
+		b := newTrayBar(t, nil)
+		b.SetLayout(layout)
+		b.SetTrayDrawer(true)
+		drawTrayBar(t, b)
+		if b.trayGroupBox.Load() != 0 || b.trayAnimating.Load() {
+			t.Fatalf("empty tray layout %+v box=%#x animating=%v", layout, b.trayGroupBox.Load(), b.trayAnimating.Load())
+		}
+		if hits := b.trayHits.Load(); hits != nil && len(*hits) != 0 {
+			t.Fatalf("empty tray layout hits: %+v", *hits)
+		}
+	}
+}
+
+func TestTrayTransitionsAreIndependentPerOutput(t *testing.T) {
+	first := newTrayBar(t, solidTrayEntries(2))
+	second := newTrayBar(t, solidTrayEntries(2))
+	first.SetTrayDrawer(true)
+	second.SetTrayDrawer(true)
+	drawTrayBar(t, first)
+	drawTrayBar(t, second)
+
+	first.SetTrayHovered(true)
+	finishTray(t, first)
+	drawTrayBar(t, second)
+	firstLeft, firstRight := unpackBox(first.trayGroupBox.Load())
+	secondLeft, secondRight := unpackBox(second.trayGroupBox.Load())
+	if firstRight-firstLeft <= secondRight-secondLeft {
+		t.Fatalf("per-output widths = %d and %d, want first expanded", firstRight-firstLeft, secondRight-secondLeft)
+	}
+	if first.trayAnimating.Load() || second.trayAnimating.Load() {
+		t.Fatal("settled outputs kept tray animation armed")
+	}
+	if hits := second.trayHits.Load(); hits != nil && len(*hits) != 0 {
+		t.Fatalf("second output expanded from first output's hover: %+v", *hits)
+	}
+}
+
+func TestFrameStepCombinedTrayAndWorkspaceAtRest(t *testing.T) {
+	b := &Bar{}
+	repaints := 0
+	b.invalidateFn = func() { repaints++ }
+	b.frameStep()
+	if repaints != 0 {
+		t.Fatal("idle frameStep armed a frame")
+	}
+	b.trayAnimating.Store(true)
+	b.frameStep()
+	if repaints != 1 {
+		t.Fatalf("tray animation armed %d frames, want 1", repaints)
+	}
+	b.workspaceAnimating.Store(true)
+	b.frameStep()
+	if repaints != 2 {
+		t.Fatalf("combined animation armed %d frames, want one per callback", repaints)
+	}
+	b.hidden.Store(true)
+	b.frameStep()
+	if repaints != 2 {
+		t.Fatalf("hidden bar armed a frame: %d", repaints)
+	}
+	b.hidden.Store(false)
+	b.trayAnimating.Store(false)
+	b.workspaceAnimating.Store(false)
+	b.frameStep()
+	if repaints != 2 {
+		t.Fatalf("settled bar armed a frame: %d", repaints)
 	}
 }
