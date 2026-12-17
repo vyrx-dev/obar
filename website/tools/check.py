@@ -355,6 +355,7 @@ def check_required_files() -> None:
         "assets/fjord.svg",
         "assets/site.js",
         "assets/icons.svg",
+        "assets/favicon.svg",
         "assets/obar-og.png",
         "assets/obar.mp4",
         "assets/obar.vtt",
