@@ -777,7 +777,7 @@
     '<svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"></use></svg></button>' +
     '<p class="sponsor-kicker">Sponsorship</p>' +
     '<h2 id="sponsor-title">Support Obar</h2>' +
-    '<p class="sponsor-note">If OBAR earned a place on your desktop, you can support its development.</p>' +
+    '<p class="sponsor-note">You can also <a href="contributing.html">help with development</a> by reporting bugs, testing fixes, or reducing memory and CPU use.</p>' +
     '<div class="sponsor-list">' +
     FUNDING.map(function (platform) {
       return (

@@ -352,6 +352,7 @@ def check_required_files() -> None:
         "contributing.html",
         "README.md",
         "assets/style.css",
+        "assets/fjord.svg",
         "assets/site.js",
         "assets/icons.svg",
         "assets/obar-og.png",
