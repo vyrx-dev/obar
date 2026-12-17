@@ -41,13 +41,22 @@
         <a href="index.html" aria-current="page"><span>Overview</span></a>
         <a href="installation.html"><span>Installation</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html"><span>Configuration</span></a>
+        <details class="config-nav">
+          <summary>Configuration</summary>
+          <a href="configuration.html"><span>Settings</span></a>
+          <a href="builder.html"><span>Layout builder</span></a>
+          <a href="configuration.html#layout-editor"><span>Arrange modules</span></a>
+          <a href="configuration.html#gestures"><span>Mouse shortcuts</span></a>
+          <a href="configuration.html#live-reload"><span>Reload and reset</span></a>
+          <a href="commands.html"><span>Command line</span></a>
+        </details>
         <a href="modules.html"><span>Modules</span></a>
         <a href="blur.html"><span>Blur &amp; transparency</span></a>
         <a href="notifications-osd.html"><span>Notifications &amp; OSD</span></a>
         <a href="battery-power.html"><span>Battery &amp; power</span></a>
         <p class="side-label">Help</p>
         <a href="troubleshooting.html"><span>Troubleshooting</span></a>
+        <a href="index.html#planned"><span>Planned</span></a>
         <p class="side-label">Develop</p>
         <a href="extending.html"><span>Extending OBAR</span></a>
         <a href="contributing.html"><span>Contributing</span></a>
@@ -59,71 +68,48 @@
   <main class="content" id="main">
     <section class="zed-hero" aria-labelledby="hero-title">
       <div class="hero-grid" aria-hidden="true"></div>
-      <h1 id="hero-title">Obar <span class="thin">for Wayland</span></h1>
-      <p class="hero-desc">A lightweight status bar with built-in menus, notifications and media controls. Written in Go and drawn directly on Wayland.</p>
+      <h1 id="hero-title">A quiet bar for a <span class="thin">sharp desktop.</span></h1>
+      <p class="hero-desc">A Wayland status bar written in Go. About <strong>25 MiB at idle</strong> (PSS). No GTK, Qt, QML, EGL or web runtime. Just <code>wl_shm</code> and FreeType for rendering.</p>
       <div class="btn-row">
         <a class="btn primary" href="installation.html">Install <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></a>
-        <a class="btn" href="configuration.html">Configure <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></a>
-        <a class="btn" id="watch-film" href="assets/obar.mp4"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2l10 6-10 6z" fill="currentColor"/></svg> Watch demo</a>
+        <a class="btn" href="builder.html">Build a layout <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></a>
       </div>
     </section>
 
-    <dialog class="film" aria-label="Obar walkthrough">
-      <form method="dialog">
-        <span>Obar for Wayland · 1:36</span>
-        <button class="icon-btn" aria-label="Close video">×</button>
-      </form>
-      <video controls playsinline preload="none" width="1440" height="1440" aria-label="Obar features and gestures">
+    <figure id="demo" class="film">
+      <video controls playsinline preload="none" width="1440" height="1440" aria-label="Obar walkthrough" poster="assets/poster.webp" src="assets/obar.mp4">
         <track kind="captions" src="assets/obar.vtt" srclang="en" label="English">
+        <a href="assets/obar.mp4">Watch the walkthrough</a>
       </video>
-    </dialog>
+    </figure>
 
-    <section class="glance" id="why-obar" aria-labelledby="why-title">
-      <div class="stage-heading">
-        <h2 id="why-title">Explore Obar</h2>
-      </div>
-      <div class="guides">
-        <a href="configuration.html#placement">
-          <svg aria-hidden="true" viewBox="0 0 156 84"><rect x="15" y="8" width="126" height="68" rx="5"/><path d="M15 22H141M24 15h12m83 0h12M60 63h36" stroke-width="3"/><rect x="95" y="29" width="39" height="15" rx="2"/></svg>
-          <strong>Place the bar</strong><span>Try top and bottom positions and see where popups land.</span>
-        </a>
-        <a href="modules.html#workbench">
-          <svg aria-hidden="true" viewBox="0 0 156 84"><rect x="29" y="8" width="98" height="68" rx="5"/><path d="M30 30H126M42 19h27m-27 24h72M42 63h72"/><path stroke-width="5" d="M42 43h46m-46 20h27"/><circle cx="88" cy="43" r="4"/><circle cx="69" cy="63" r="4"/></svg>
-          <strong>Browse menus</strong><span>Preview the controls for sound, Wi-Fi, power and more.</span>
-        </a>
-        <a href="configuration.html#layout-editor">
-          <svg aria-hidden="true" viewBox="0 0 156 84"><path d="M55 8v68m46-68v68" stroke-dasharray="3 5"/><rect x="14" y="15" width="31" height="12" rx="2"/><rect x="64" y="15" width="28" height="12" rx="2"/><rect x="111" y="15" width="31" height="12" rx="2"/><rect x="111" y="34" width="31" height="12" rx="2"/><path d="M125 56C125 75 78 72 78 42m-7 8 7-8 7 8"/></svg>
-          <strong>Arrange modules</strong><span>Move a module or hide it without losing its place.</span>
-        </a>
-      </div>
+    <section id="resources">
+      <h2>What stays running?</h2>
+      <p>Obar loads modules on demand. Hide CPU, memory and disk and close their menus to stop those checks. The volume indicator still works when you hide the speaker icon.</p>
+      <aside class="note"><strong>Memory varies by setup.</strong> We measured 22 MiB of idle PSS on one display with all modules enabled. More displays and higher scaling need larger drawing buffers. RSS counts shared pages in full, so it can look higher.</aside>
+    </section>
+
+    <section id="planned">
+      <h2>Planned</h2>
+      <ul class="roadmap">
+        <li>Workspace support
+          <ul><li>Sway</li><li>Hyprland</li><li>MangoWC</li><li>labwc</li></ul>
+        </li>
+        <li>Lower memory and CPU use</li>
+        <li>Native screenshots and annotations</li>
+        <li>Drag the bar to the left or right edge</li>
+        <li>View and manage Google Calendar events</li>
+        <li>UI improvements</li>
+      </ul>
     </section>
 
     <section class="supporters-section" id="supporters" aria-labelledby="supporters-title">
-      <div class="supporters-head">
-        <h2 id="supporters-title">Supporters</h2>
-        <p>Support Obar and, as a thank-you, your avatar or project will appear here.</p>
+      <h2 id="supporters-title">Support Obar</h2>
+      <p>I build Obar for my own desktop. If it’s found a home on yours, a coffee helps me spend more time on it. Thanks for being here :)</p>
+      <div class="btn-row">
+        <a class="btn primary" href="https://ko-fi.com/vyrxx">Buy me a coffee</a>
+        <button type="button" class="btn" data-sponsor-open>Other ways to sponsor</button>
       </div>
-      <div class="supporters-grid">
-        <div class="supporter-slot">
-          <span class="supporter-avatar" aria-hidden="true"></span>
-          <span class="supporter-slot-copy"><strong>Open slot</strong><span>Avatar, name and link</span></span>
-        </div>
-        <div class="supporter-slot">
-          <span class="supporter-avatar" aria-hidden="true"></span>
-          <span class="supporter-slot-copy"><strong>Open slot</strong><span>Avatar, name and link</span></span>
-        </div>
-      </div>
-
-      <!-- SUPPORTER_SLOT TEMPLATE
-           Replace a .supporter-slot with a real supporter:
-
-           <a class="supporter-slot supporter-filled" href="https://example.com"
-              target="_blank" rel="noopener noreferrer">
-             <img class="supporter-avatar" src="assets/screenshots/supporter.png"
-                  alt="" width="36" height="36">
-             <span class="supporter-slot-copy"><strong>Name</strong><span>Tagline</span></span>
-           </a>
-      -->
     </section>
 
     <nav class="pager" aria-label="Next page">
@@ -137,8 +123,10 @@
   <aside class="toc" aria-label="On this page">
     <p class="toc-label">On this page</p>
     <nav>
-      <a href="#why-obar">Explore Obar</a>
-      <a href="#supporters">Supporters</a>
+      <a href="#demo">Walkthrough</a>
+      <a href="#resources">Resources</a>
+      <a href="#planned">Planned</a>
+      <a href="#supporters">Support Obar</a>
     </nav>
   </aside>
 </div>

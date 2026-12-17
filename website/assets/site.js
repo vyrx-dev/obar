@@ -121,7 +121,6 @@
     syncInertState();
 
     if (open) {
-      sponsorPromptElapsed = 0;
       hideSponsorPrompt(false);
       if (drawerClose) drawerClose.focus();
       return;
@@ -704,7 +703,7 @@
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   var sponsorPromptDismissed = false;
-  var sponsorPromptTimer = null;
+
 
   try {
     sponsorPromptDismissed =
@@ -724,10 +723,7 @@
     } catch (err) {
       /* Private mode: the in-memory flag still stops the prompt. */
     }
-    if (sponsorPromptTimer !== null) {
-      window.clearInterval(sponsorPromptTimer);
-      sponsorPromptTimer = null;
-    }
+
   }
 
   var headerActions = document.querySelector(".topbar-actions");
@@ -807,8 +803,8 @@
   sponsorPrompt.hidden = true;
   sponsorPrompt.setAttribute("aria-label", "Support OBAR");
   sponsorPrompt.innerHTML =
-    "<h2>Enjoying OBAR?</h2>" +
-    "<p>If you find the project useful, consider supporting its development.</p>" +
+    "<h2>Want to support Obar?</h2>" +
+    "<p>If Obar makes your desktop a little nicer, you can help me keep building it :)</p>" +
     '<div class="sponsor-prompt-actions">' +
     '<button class="sponsor-prompt-open" type="button">Sponsor</button>' +
     '<button class="sponsor-prompt-later" type="button">Maybe later</button>' +
@@ -817,39 +813,8 @@
   document.body.appendChild(sponsorPrompt);
 
   var sponsorLastFocus = null;
-  var sponsorPromptElapsed = 0;
   var sponsorPromptVisible = false;
   var sponsorPromptHideTimer = null;
-
-  var film = document.querySelector("dialog.film");
-  var watch = document.getElementById("watch-film");
-  if (watch && film && film.showModal) {
-    var video = film.querySelector("video");
-    watch.setAttribute("aria-haspopup", "dialog");
-    watch.addEventListener("click", function (event) {
-      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      hideSponsorPrompt(false);
-      overlayState.modal = true;
-      syncScrollLock();
-      film.showModal();
-      video.src = watch.href;
-      video.play().catch(function () {
-        // Native controls remain available if playback requires another tap.
-      });
-    });
-    film.addEventListener("click", function (event) {
-      if (event.target === film) film.close();
-    });
-    film.addEventListener("close", function () {
-      video.pause();
-      video.removeAttribute("src");
-      video.load();
-      overlayState.modal = false;
-      sponsorPromptElapsed = 0;
-      syncScrollLock();
-    });
-  }
 
   function sponsorFocusables() {
     return Array.prototype.slice.call(
@@ -867,7 +832,6 @@
         document.querySelector("[data-sponsor-open]") || trigger;
     }
     sponsorLastFocus = trigger;
-    sponsorPromptElapsed = 0;
     hideSponsorPrompt(false);
     sponsorModal.hidden = false;
     overlayState.modal = true;
@@ -884,7 +848,6 @@
     overlayState.modal = false;
     syncScrollLock();
     syncInertState();
-    sponsorPromptElapsed = 0;
 
     var focusTarget = sponsorLastFocus;
     if (
@@ -991,21 +954,24 @@
       hideSponsorPrompt(true);
     });
 
-  if (document.getElementById("supporters") && !sponsorDismissed()) {
-    sponsorPromptTimer = window.setInterval(function () {
-      if (
-        document.hidden ||
-        sponsorDismissed() ||
-        !sponsorModal.hidden ||
-        overlayState.drawer ||
-        overlayState.modal
-      ) {
-        return;
-      }
-      if (sponsorPromptVisible) return;
-      sponsorPromptElapsed += 500;
-      if (sponsorPromptElapsed >= 10000) showSponsorPrompt();
-    }, 500);
+  // Offer once per tab. Keep playback and active controls unobstructed.
+  function offerSupport() {
+    if (window.scrollY < 220 || overlayState.drawer || overlayState.modal) return;
+    var movie = document.querySelector("video");
+    if (movie && !movie.paused) return;
+    if (document.activeElement.matches("input, textarea, select")) return;
+    window.removeEventListener("scroll", offerSupport);
+    try {
+      if (sessionStorage.getItem("obar-offered")) return;
+      sessionStorage.setItem("obar-offered", "1");
+    } catch (err) { /* Storage may be disabled. */ }
+    showSponsorPrompt();
   }
-
+  if (!sponsorDismissed()) {
+    window.addEventListener("scroll", offerSupport, { passive: true });
+  }
+  var walkthrough = document.querySelector("video");
+  if (walkthrough) walkthrough.addEventListener("play", function () {
+    hideSponsorPrompt(false);
+  });
 })();

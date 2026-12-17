@@ -1,93 +1,125 @@
 WEBVTT
 
-00:00.000 --> 00:04.000
+00:00.000 --> 00:02.000
 [Instrumental music builds]
 Obar, a lightweight Wayland status bar.
 
-00:04.000 --> 00:07.900
-Double-click empty space to toggle transparency.
-Blur depends on your compositor.
+00:04.000 --> 00:07.500
+Double-click empty space to toggle transparency
+across the bar and menus.
 
-00:08.500 --> 00:12.100
-Middle-click the workspace numbers for Glide.
+00:08.500 --> 00:11.500
+Middle-click the numbers for Glide.
 Click a dot to switch workspaces.
 
-00:12.600 --> 00:16.300
-Right-click empty space to open the layout editor.
+00:12.500 --> 00:16.000
+Right-click empty space to edit the layout.
 Drag the clock to the center.
 
-00:16.500 --> 00:19.900
-Check modules to add them on the right.
+00:16.500 --> 00:20.000
+Check the modules you want on the right.
 
-00:20.300 --> 00:25.000
-Open Volume and switch from speakers
-to headphones.
+00:20.500 --> 00:22.000
+Set the volume for each app.
 
-00:25.500 --> 00:29.400
-Select the headset microphone as the input.
+00:22.000 --> 00:25.000
+Switch from speakers to headphones.
 
-00:29.900 --> 00:32.800
-Check AI usage across three subscriptions.
-Antigravity is at 96% of its weekly limit.
+00:26.000 --> 00:28.500
+Compare subscription limits.
+Antigravity is at 96% for the week.
 
-00:33.000 --> 00:35.400
-CPU shows the five busiest processes.
+00:29.000 --> 00:31.500
+See the five busiest processes.
 
-00:35.500 --> 00:37.800
-Memory shows the five largest processes.
+00:31.500 --> 00:34.000
+Check the five biggest memory users.
 
-00:38.000 --> 00:40.000
+00:34.000 --> 00:36.000
 Disk tracks Downloads and Desktop.
 
-00:40.100 --> 00:44.600
-Add Music, Pictures and Videos
-to settings.diskPaths in layout.json.
+00:36.000 --> 00:40.500
+Add Music, Pictures and Videos to
+settings.diskPaths in layout.json.
 
-00:44.700 --> 00:46.700
-Save to see all five folders.
+00:40.500 --> 00:42.500
+The menu updates on save.
 
-00:47.000 --> 00:48.900
-Last Update shows recent NixOS generations.
+00:43.000 --> 00:44.250
+Last Update shows NixOS generations.
 
-00:49.000 --> 00:51.200
-GitHub shows an unread review request.
+00:44.250 --> 00:46.750
+Obar detects Arch Linux and
+shows the last update date.
 
-00:51.700 --> 00:55.900
+00:47.000 --> 00:48.300
+View an unread GitHub notification.
+
+00:48.300 --> 00:49.700
+Browse pull requests and issues.
+
+00:49.700 --> 00:51.500
+See new stars and followers.
+
+00:52.500 --> 00:56.250
 Middle-click empty space to browse wallpapers.
 Click the center preview to apply it.
 
-00:56.700 --> 01:00.100
-Middle-click the clock and start a timer.
+00:56.250 --> 00:59.500
+The desktop switches from Fjord to Aurora.
 
-01:00.200 --> 01:03.900
-The amber line shrinks as the timer counts down.
+01:00.500 --> 01:04.000
+Middle-click the clock to start a timer.
 
-01:04.000 --> 01:05.950
-[Chime] A notification appears at the bottom.
+01:04.000 --> 01:08.000
+The amber line shrinks as time runs out.
 
-01:06.000 --> 01:08.500
-Right-click the clock to see past notifications.
+01:08.000 --> 01:11.500
+[Chimes] Four notifications stack
+at the bottom of the desktop.
 
-01:09.000 --> 01:13.300
+01:12.000 --> 01:14.500
+Right-click the clock to see notifications.
+
+01:15.000 --> 01:19.300
 Hold and drag the bar to either edge.
 
-01:13.800 --> 01:15.400
-Native Go, without Quickshell, Qt or GTK.
+01:19.500 --> 01:21.500
+No GTK, Qt, QML, EGL or web runtime.
+Just wl_shm and FreeType for rendering.
 
-01:15.500 --> 01:17.600
-Idle PSS averaged 22 MiB in a local test
-with all modules enabled.
+01:21.500 --> 01:23.500
+22 MiB idle PSS in a single-display test.
+Memory use varies with scale and display count.
 
-01:18.000 --> 01:22.400
-For a simpler layout, uncheck the extra modules.
+01:24.000 --> 01:25.500
+Want a simpler layout?
 
-01:22.800 --> 01:25.200
-Middle-click Glide to bring back the numbers.
+01:25.500 --> 01:28.500
+Hide the system meters and close their menus
+to stop their checks.
 
-01:25.700 --> 01:31.300
-Middle-click icons to see text labels.
+01:29.000 --> 01:31.000
+Middle-click Glide to restore the numbers.
+
+01:31.500 --> 01:37.000
+Middle-click icons for text labels.
 Middle-click again to restore the icons.
 
-01:31.600 --> 01:35.900
+01:37.000 --> 01:39.000
 Numbered workspaces, a centered clock
 and the essentials on the right.
+
+01:39.500 --> 01:42.500
+Use the layout builder in the wiki.
+Preview your settings in the browser.
+
+01:42.500 --> 01:45.500
+Try transparency and rounded popup corners.
+
+01:45.500 --> 01:47.000
+Copy the file and save it as
+~/.config/obar/layout.json.
+
+01:47.000 --> 01:49.950
+The CPU menu now has rounded corners.

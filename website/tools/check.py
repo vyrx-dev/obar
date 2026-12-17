@@ -300,10 +300,10 @@ def check_icons(pages: dict[str, Page]) -> None:
                 )
 
 
-def check_css() -> None:
-    path = ROOT / "assets" / "style.css"
+def check_css(name: str) -> None:
+    path = ROOT / "assets" / name
     if not path.exists():
-        fail("assets/style.css is missing")
+        fail(f"assets/{name} is missing")
         return
     source = path.read_text(encoding="utf-8")
     # Strip comments and quoted strings before balancing braces.
@@ -312,7 +312,7 @@ def check_css() -> None:
     cleaned = re.sub(r"'(?:\\.|[^'\\])*'", "''", cleaned)
     if cleaned.count("{") != cleaned.count("}"):
         fail(
-            "assets/style.css: unbalanced braces "
+            f"assets/{name}: unbalanced braces "
             f"({cleaned.count('{')} open, {cleaned.count('}')} close)"
         )
 
@@ -322,7 +322,7 @@ def check_js() -> None:
     if not node:
         warn("node not found; skipped JavaScript syntax check")
         return
-    for name in ("site.js",):
+    for name in ("site.js", "builder.js"):
         path = ROOT / "assets" / name
         if not path.exists():
             fail(f"assets/{name} is missing")
@@ -341,6 +341,8 @@ def check_required_files() -> None:
         "index.html",
         "installation.html",
         "configuration.html",
+        "commands.html",
+        "builder.html",
         "modules.html",
         "blur.html",
         "notifications-osd.html",
@@ -366,7 +368,8 @@ def main() -> int:
         fail("no HTML pages found")
     check_links(pages)
     check_icons(pages)
-    check_css()
+    check_css("style.css")
+    check_css("builder.css")
     check_js()
 
     for message in warnings:

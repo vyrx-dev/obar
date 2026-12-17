@@ -41,13 +41,22 @@
         <a href="index.html"><span>Overview</span></a>
         <a href="installation.html"><span>Installation</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html" aria-current="page"><span>Configuration</span></a>
+        <details class="config-nav" open>
+          <summary>Configuration</summary>
+          <a href="configuration.html" aria-current="page"><span>Settings</span></a>
+          <a href="builder.html"><span>Layout builder</span></a>
+          <a href="configuration.html#layout-editor"><span>Arrange modules</span></a>
+          <a href="configuration.html#gestures"><span>Mouse shortcuts</span></a>
+          <a href="configuration.html#live-reload"><span>Reload and reset</span></a>
+          <a href="commands.html"><span>Command line</span></a>
+        </details>
         <a href="modules.html"><span>Modules</span></a>
         <a href="blur.html"><span>Blur &amp; transparency</span></a>
         <a href="notifications-osd.html"><span>Notifications &amp; OSD</span></a>
         <a href="battery-power.html"><span>Battery &amp; power</span></a>
         <p class="side-label">Help</p>
         <a href="troubleshooting.html"><span>Troubleshooting</span></a>
+        <a href="index.html#planned"><span>Planned</span></a>
         <p class="side-label">Develop</p>
         <a href="extending.html"><span>Extending OBAR</span></a>
         <a href="contributing.html"><span>Contributing</span></a>
@@ -60,9 +69,9 @@
     <header class="page-head" id="file">
       <h1>Configuration</h1>
       <p>Edit <code>~/.config/obar/layout.json</code> and save to apply changes. If you set <code>XDG_CONFIG_HOME</code>, the file is in <code>$XDG_CONFIG_HOME/obar/</code>.</p>
-      <p>Right-click empty bar space to <a href="#layout-editor">move or hide modules</a>.</p>
+      <p><a href="builder.html">Build a layout in your browser</a> or right-click empty space on the bar to <a href="#layout-editor">move and hide modules</a>.</p>
       <nav class="quick-links" aria-label="Configuration shortcuts">
-        <a href="#reference">Settings</a><a href="#placement">Placement preview</a><a href="#module-rows">Modules</a><a href="#example">Default file</a><a href="#flags">Flags</a><a href="#ipc">Commands</a>
+        <a href="#reference">Settings</a><a href="#placement">Placement preview</a><a href="#module-rows">Modules</a><a href="#example">Default file</a><a href="commands.html">Command line</a>
       </nav>
     </header>
 
@@ -122,7 +131,7 @@
         <div class="level-sample">60%</div>
       </div>
     </div>
-    <p>Merge these keys into your existing <code>settings</code> object.</p>
+    <p>Merge these keys into <code>settings</code>. To export the whole file, use the <a href="builder.html">layout builder</a>.</p>
     <div class="code" id="placement-code">
       <div class="code-head"><span>json · settings</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-json">{
@@ -134,6 +143,18 @@
 
     <h2 id="layout-editor">Layout editor</h2>
     <p>Right-click empty bar space or run <code>obar --menu layout</code>. Drag a module within a column to reorder it or across columns to move it. Uncheck a module to hide it without losing its place. OBAR saves each drop or toggle.</p>
+    <svg class="lane-sketch" viewBox="0 0 560 122" role="img" aria-label="Drag the clock from the right column to the center. The other modules keep their order.">
+      <g stroke="currentColor" fill="none" opacity=".6">
+        <path d="M7 8H553V46H7Z M187 8V46M373 8V46"/>
+        <path d="M7 77H553V115H7Z M187 77V115M373 77V115"/>
+      </g>
+      <g fill="currentColor" font-size="16">
+        <text x="24" y="33">1　2　3</text><text x="24" y="102">1　2　3</text>
+        <text x="396" y="33">wifi　vol</text><text x="450" y="102">wifi　vol</text>
+      </g>
+      <g fill="var(--accent-ink)" font-size="17" font-weight="600"><text x="486" y="33">10:24</text><text x="257" y="102">10:24</text></g>
+      <path d="M508 40C500 77 331 38 284 83M288 70L282 84L298 81" stroke="var(--accent-ink)" stroke-width="2.2" stroke-linecap="round" fill="none"/>
+    </svg>
     <h3 id="module-rows">Module rows</h3>
     <p>To hide Disk by hand, find its row in <code>modules</code> and set <code>enabled</code> to <code>false</code>. Deleting the row brings Disk back.</p>
     <div class="code">
@@ -205,60 +226,16 @@
     </div>
     </details>
 
-    <h2 id="flags">Command-line options</h2>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Flag</th><th>Default</th><th>Description</th></tr></thead>
-        <tbody>
-          <tr><td><code>-version</code></td><td><code>false</code></td><td>Print the version and exit.</td></tr>
-          <tr><td><code>--wiki</code></td><td><code>false</code></td><td>Open the OBAR documentation in your default browser and exit.</td></tr>
-          <tr><td><code>--support</code></td><td><code>false</code></td><td>Open the project’s Ko-fi page in your default browser and exit.</td></tr>
-          <tr><td><code>-position</code></td><td><code>bottom</code></td><td>Override the bar position for this session with <code>top</code> or <code>bottom</code>.</td></tr>
-          <tr><td><code>-margin</code></td><td><code>0</code></td><td>Gap in logical pixels between OBAR and its screen edge, for coexisting with another reserved strip.</td></tr>
-          <tr><td><code>-tray-show-passive</code></td><td><code>false</code></td><td>Show tray items whose <code>StatusNotifierItem</code> status is <code>Passive</code>.</td></tr>
-          <tr><td><code>-github</code></td><td><code>true</code></td><td>Use <code>-github=false</code> to disable the <a href="modules.html#module-github">GitHub module</a>.</td></tr>
-          <tr><td><code>-wallpaper-dir</code></td><td><em>XDG list</em></td><td>Directory to scan for wallpapers. Repeatable; replaces the default XDG directory search list.</td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <h2 id="ipc">Commands for a running bar</h2>
-    <p>Run one command at a time. You can open a menu even if its module is hidden. The browser shortcuts <code>--wiki</code> and <code>--support</code> work without a running bar.</p>
-    <h3>Open a menu</h3>
-    <p>Use <code>obar --menu</code> to list names or <code>obar --menu wifi</code> to open Wi-Fi. Click a tray icon to open its own menu.</p>
-    <div class="table-wrap"><table>
-      <thead><tr><th>Menu names</th><th>Aliases</th></tr></thead>
-      <tbody>
-        <tr><td><code>calendar</code>, <code>timer</code>, <code>notifications</code></td><td><code>clock</code> for calendar, <code>history</code> for notifications</td></tr>
-        <tr><td><code>wifi</code>, <code>bluetooth</code>, <code>media</code>, <code>volume</code></td><td><code>audio</code> for volume</td></tr>
-        <tr><td><code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>battery</code></td><td><code>ram</code> for memory, <code>power</code> for battery</td></tr>
-        <tr><td><code>ai</code>, <code>github</code>, <code>updates</code></td><td><code>last-update</code> or <code>nix</code> for updates</td></tr>
-        <tr><td><code>layout</code>, <code>wallpaper</code></td><td>None</td></tr>
-      </tbody>
-    </table></div>
-    <h3>Bar, notifications and wallpaper</h3>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Command</th><th>Effect</th></tr></thead>
-        <tbody>
-          <tr><td><code>obar --bar [toggle|show|hide]</code></td><td>Show, hide or toggle the bar on every output. Bare <code>--bar</code> toggles. Session-only; the choice is not persisted.</td></tr>
-          <tr><td><code>obar --notify dismiss-all</code></td><td>Dismiss the current toasts.</td></tr>
-          <tr><td><code>obar --notify restore</code></td><td>Restore history entries to the toast strip.</td></tr>
-          <tr><td><code>obar --notify history</code></td><td>Open the Notification Center.</td></tr>
-          <tr><td><code>obar --notify dnd [toggle|on|off]</code></td><td>Toggle or set Do Not Disturb. Bare <code>dnd</code> prints <code>on</code> or <code>off</code>.</td></tr>
-          <tr><td><code>obar --wall [open|next|prev|random|set &lt;index&gt;]</code></td><td>Open the picker or change the wallpaper directly. Bare <code>--wall</code> opens the picker.</td></tr>
-        </tbody>
-      </table>
-    </div>
+    <p>See <a id="flags" href="commands.html#flags">startup options</a> or <a id="ipc" href="commands.html#ipc">commands for a running bar</a>.</p>
 
     <nav class="pager" aria-label="Previous and next">
       <a class="prev" href="installation.html">
         <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
         <span class="pager-title">Installation &amp; getting started</span>
       </a>
-      <a class="next" href="modules.html">
+      <a class="next" href="commands.html">
         <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
-        <span class="pager-title">Modules</span>
+        <span class="pager-title">Command line</span>
       </a>
     </nav>
   </main>
@@ -276,8 +253,6 @@
       <a class="sub" href="#gestures">Mouse shortcuts</a>
       <a href="#live-reload">Reload and reset</a>
       <a class="sub" href="#example">Default layout.json</a>
-      <a href="#flags">Command-line options</a>
-      <a href="#ipc">Commands for a running bar</a>
     </nav>
   </aside>
 </div>

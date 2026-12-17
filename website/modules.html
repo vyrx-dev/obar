@@ -41,13 +41,22 @@
         <a href="index.html"><span>Overview</span></a>
         <a href="installation.html"><span>Installation</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html"><span>Configuration</span></a>
+        <details class="config-nav">
+          <summary>Configuration</summary>
+          <a href="configuration.html"><span>Settings</span></a>
+          <a href="builder.html"><span>Layout builder</span></a>
+          <a href="configuration.html#layout-editor"><span>Arrange modules</span></a>
+          <a href="configuration.html#gestures"><span>Mouse shortcuts</span></a>
+          <a href="configuration.html#live-reload"><span>Reload and reset</span></a>
+          <a href="commands.html"><span>Command line</span></a>
+        </details>
         <a href="modules.html" aria-current="page"><span>Modules</span></a>
         <a href="blur.html"><span>Blur &amp; transparency</span></a>
         <a href="notifications-osd.html"><span>Notifications &amp; OSD</span></a>
         <a href="battery-power.html"><span>Battery &amp; power</span></a>
         <p class="side-label">Help</p>
         <a href="troubleshooting.html"><span>Troubleshooting</span></a>
+        <a href="index.html#planned"><span>Planned</span></a>
         <p class="side-label">Develop</p>
         <a href="extending.html"><span>Extending OBAR</span></a>
         <a href="contributing.html"><span>Contributing</span></a>
@@ -390,72 +399,89 @@
         <h3><code>workspaces</code> <span class="slot">left · default</span></h3>
         <div class="facts">
           <div><b>source</b><span>Niri <code>$NIRI_SOCKET</code> event stream</span></div>
+          <div><b>requires</b><span>Niri with <code>$NIRI_SOCKET</code> set in the session</span></div>
           <div><b>states</b><span>focused · active elsewhere · urgent · inactive</span></div>
           <div><b>actions</b><span>left-click focus · scroll to step · middle-click style</span></div>
+          <div><b>style</b><span>numbers or pills · persisted as <code>workspaceStyle</code></span></div>
+          <div><b>fallback</b><span>No workspace row when the socket is unset or unreachable; other modules run</span></div>
         </div>
-        <p>Click a workspace to focus it or scroll to step through workspaces on that monitor. This row only appears when OBAR can connect to Niri.</p>
-        <p>Middle-click to switch between numbers and pills. The bright pill marks the focused workspace. A dimmer pill marks the active workspace on another monitor. A red dot signals urgency.</p>
+        <p>Left-click an inactive workspace to focus it, or scroll to step through workspaces on that monitor. The row appears only when Niri supplies workspaces over the socket.</p>
+        <p>Middle-click switches between numbers and pills. The bright pill marks the focused workspace. A dimmer pill marks the active workspace on another monitor. A red dot signals urgency.</p>
       </article>
 
       <article class="module-doc" id="module-media">
         <h3><code>media</code> <span class="slot">center · default</span></h3>
         <div class="facts">
-          <div><b>source</b><span>MPRIS over the session bus</span></div>
+          <div><b>source</b><span>MPRIS over the session D-Bus</span></div>
+          <div><b>requires</b><span>Session D-Bus and an MPRIS player publishing artist or title while playing or paused</span></div>
           <div><b>label</b><span>headphones + title, 32-rune cap</span></div>
           <div><b>actions</b><span>left card · right play/pause · middle compact</span></div>
+          <div><b>art</b><span>local <code>file://</code> and <code>data:</code> only (2 MB, 16 MP); remote art uses a placeholder</span></div>
+          <div><b>fallback</b><span>Label hidden with no eligible player; card shows <code>no media</code></span></div>
         </div>
-        <p>Click the track title to seek, change tracks or choose a player. A check marks the selected player. Right-click the bar label to play or pause.</p>
-        <p>Middle-click to hide the title and keep the headphones icon. The module disappears when no player is available.</p>
+        <p>Left-click opens the card to seek, change tracks, play or pause, or choose a player; a check marks the selected player. Right-click the bar label toggles play/pause. Middle-click hides the title and keeps the headphones icon.</p>
       </article>
 
       <article class="module-doc" id="module-recording">
         <h3><code>recording</code> <span class="slot">right · default</span></h3>
         <div class="facts">
-          <div><b>source</b><span><code>/proc</code> scan for gpu-screen-recorder</span></div>
+          <div><b>source</b><span><code>/proc</code> scan for <code>gpu-screen-recorder</code></span></div>
+          <div><b>requires</b><span>Running <code>gpu-screen-recorder</code> for the dot; executable <code>~/Scripts/screenrecord</code> for click toggle</span></div>
           <div><b>state</b><span>red dot while recording · hidden otherwise</span></div>
           <div><b>action</b><span>left-click runs <code>~/Scripts/screenrecord</code></span></div>
+          <div><b>cadence</b><span>shared 2-second system tick; no dedicated timer</span></div>
+          <div><b>fallback</b><span>No recorder: dot hidden. Missing script: click logs once and does nothing.</span></div>
         </div>
-        <p>The dot appears only while a <code>gpu-screen-recorder</code> process is running. Clicking it runs the owner's toggle script at <code>~/Scripts/screenrecord</code>; if the script is missing or not executable, one line is logged and the bar keeps running. The module never starts the recorder itself and never polls with a dedicated timer.</p>
+        <p>The dot appears only while a <code>gpu-screen-recorder</code> process is running. Clicking it runs the toggle script at <code>~/Scripts/screenrecord</code>; if the script is missing or not executable, one line is logged and the bar keeps running. The module never starts the recorder itself.</p>
       </article>
 
       <article class="module-doc" id="module-tray">
         <h3><code>tray</code> <span class="slot">right · default</span></h3>
         <div class="facts">
           <div><b>source</b><span>StatusNotifierItem + <code>com.canonical.dbusmenu</code></span></div>
+          <div><b>requires</b><span>Session D-Bus and StatusNotifierItem applications; OBAR provides the watcher when the name is free</span></div>
+          <div><b>watcher</b><span>registers with an existing watcher, or acquires the name and acts as host</span></div>
           <div><b>modes</b><span>normal icon row · hover drawer</span></div>
-          <div><b>actions</b><span>left item menu · middle toggle mode</span></div>
+          <div><b>actions</b><span>left activate · right menu · middle toggle mode</span></div>
+          <div><b>fallback</b><span>No items, no tray row; passive items hidden unless <code>-tray-show-passive</code>; missing icon uses a placeholder</span></div>
         </div>
-        <p>Click an icon to open its menu. Middle-click the tray to switch between a row of icons and a drawer. Hover over the arrow to expand the drawer. It stays open while you use a menu.</p>
+        <p>Left-click activates an icon, or opens its menu when the item sets <code>ItemIsMenu</code>. Right-click opens the context menu. Middle-click the tray to switch between a row of icons and a drawer. Hover over the arrow to expand the drawer. It stays open while you use a menu.</p>
         <p>Missing an icon? Check <a href="troubleshooting.html#tray">passive tray items and watchers</a>.</p>
       </article>
 
       <article class="module-doc" id="module-updates">
         <h3><span id="module-nix"></span><code>updates</code> <span class="slot">last update · right · default</span></h3>
         <div class="facts">
-          <div><b>source</b><span>each distribution's authoritative package-manager log</span></div>
+          <div><b>source</b><span>auto-detected distro upgrade log, or NixOS revision and generations</span></div>
+          <div><b>requires</b><span>Readable <code>/etc/os-release</code> and the detected family's log or revision source; NixOS paths below</span></div>
+          <div><b>card</b><span>NixOS revision and generation dates, or a compact last-updated date for other distros</span></div>
           <div><b>thresholds</b><span>ok &lt;7d · warning 7–13d · critical ≥14d</span></div>
           <div><b>text mode</b><span>yes · <code>update 8d</code></span></div>
+          <div><b>fallback</b><span>Unknown or unreadable source shows <code>--</code> in the critical tone; inotify falls back to the 30-minute tick</span></div>
         </div>
-        <p>The universal last-update module shows how many whole days have passed since the host's last package upgrade (or, on NixOS, the age of the running <code>nixpkgs</code> revision with <code>flake.lock</code> fallback). It appears as <code>updates</code>, is labelled <code>last update</code> in the layout editor, and migrates a legacy <code>nix</code> ID automatically.</p>
-        <p>Each family reads the log that records real upgrades, not repository synchronisation:</p>
+        <p>The universal last-update module auto-detects the distribution and shows whole days since the host's last real package upgrade. On NixOS it instead shows the age of the running <code>nixpkgs</code> revision, with <code>flake.lock</code> fallback. It appears as <code>updates</code>, is labelled <code>last update</code> in the layout editor, and migrates a legacy <code>nix</code> ID automatically.</p>
+        <p>Detection reads <code>/etc/os-release</code> (exact <code>ID</code> plus <code>ID_LIKE</code> hints). Repository synchronisation never counts as an upgrade.</p>
         <ul>
-          <li><strong>NixOS</strong>: running system revision and <code>/nix/var/nix/profiles</code> generations, with optional <code>/etc/nixos/flake.lock</code> fallback.</li>
-          <li><strong>Arch family</strong>: CachyOS, EndeavourOS, Manjaro, Garuda, Artix and Archcraft through full-upgrade transactions in <code>pacman.log</code>.</li>
-          <li><strong>Ubuntu/Debian family</strong>: Pop!_OS, Linux Mint, Kubuntu, KDE neon, elementary, Zorin, Kali and MX through <code>Upgrade:</code> stanzas in APT <code>history.log</code>.</li>
-          <li><strong>Fedora family</strong>: Nobara, AlmaLinux and Rocky through DNF4 <code>dnf.rpm.log</code> and DNF5 <code>dnf history list --json</code>.</li>
-          <li><strong>Void Linux</strong>: upgrade lines in <code>/var/log/socklog/xbps</code>.</li>
-          <li><strong>openSUSE</strong>: Tumbleweed and Leap through upgrade transactions in <code>zypp/history</code>.</li>
+          <li><strong>NixOS:</strong> running system revision and date from <code>/run/current-system/nixos-version</code> (a matching locked input in <code>/etc/nixos/flake.lock</code> supplies its timestamp); if no running version is readable, the root <code>nixpkgs</code> lock timestamp is used, then the lock file's mtime. Numbered generation dates come from <code>/nix/var/nix/profiles</code>.</li>
+          <li><strong>Arch family:</strong> Arch, CachyOS, EndeavourOS, Manjaro, Garuda, Artix and Archcraft through completed full-upgrade transactions in <code>pacman.log</code>.</li>
+          <li><strong>Ubuntu/Debian family:</strong> Ubuntu, Debian, Pop!_OS, Linux Mint, Kubuntu, KDE neon, elementary, Zorin, Kali and MX through successful <code>Upgrade:</code> stanzas in APT <code>history.log</code> and its rotated copies.</li>
+          <li><strong>Fedora family:</strong> Fedora, Nobara, AlmaLinux and Rocky through DNF4 <code>dnf.rpm.log</code>, DNF5 <code>dnf</code>/<code>dnf5 history list</code> and <code>dnf5.log</code>.</li>
+          <li><strong>Void Linux:</strong> <code>updated successfully</code> lines in <code>/var/log/socklog/xbps</code>.</li>
+          <li><strong>openSUSE:</strong> Tumbleweed and Leap through upgrade transactions with installs in <code>/var/log/zypp/history</code>.</li>
         </ul>
-        <p>The bar draws a native Nerd Font distro logo with a fallback chain, then the day count. An unknown or unreadable source shows <code>--</code> rather than a misleading zero. One inotify descriptor covers the family's log location, and there is no idle disk polling.</p>
-        <p>On NixOS, the card shows the running <code>nixpkgs revision</code> date and the creation dates of numbered generations. Fallback labels are <code>locked nixpkgs</code> and <code>flake.lock modified</code>. <code>rebuild pending</code> means the locked canonical nixpkgs revision differs from the running revision, not necessarily that it is newer. Other distributions show a compact last-updated date.</p>
+        <p>The bar draws a native Nerd Font distro logo with a family and generic fallback chain, then the day count. If no logo is available it falls back to the <code>update 8d</code> label; text mode always uses that label. One inotify descriptor covers the family sources, and the day count rolls over without disk reads; if inotify is unavailable, the 30-minute tick still refreshes.</p>
+        <p>On NixOS, the card labels the date source as <code>nixpkgs revision</code>, <code>locked nixpkgs</code> or <code>flake.lock modified</code>, and lists the creation dates of kept numbered generations. <code>rebuild pending</code> means the locked canonical nixpkgs revision differs from the running revision, not necessarily that it is newer. Other distributions show a compact last-updated card; missing or unknown sources show <code>--</code> and an unavailable date.</p>
       </article>
 
       <article class="module-doc" id="module-cpu">
         <h3><code>cpu</code> <span class="slot">right · default</span></h3>
         <div class="facts">
           <div><b>source</b><span><code>/proc/stat</code> on the shared 2 s tick</span></div>
+          <div><b>requires</b><span><code>/proc</code> for usage, load and processes; optional <code>/sys/class/hwmon</code> temperature</span></div>
           <div><b>threshold</b><span>danger at ≥92%</span></div>
+          <div><b>card</b><span>total meter · per-core strip · load and temperature · top five processes</span></div>
           <div><b>actions</b><span>left card · middle text mode</span></div>
+          <div><b>fallback</b><span>Unreadable usage shows <code>--</code> or <code>cpu --</code>; missing hwmon omits temperature</span></div>
         </div>
         <p>CPU, memory and recording refresh every 2 seconds. Disk refreshes every 30 seconds. Hiding a module stops its probes unless its card is open. AI, GitHub and the open media card can still use the shared timer without reading system metrics. At 92% or above CPU takes the shared danger red. Middle-click switches between the CPU glyph with its percentage and the text label, and the bar repaints only when the displayed state changes.</p>
         <p>Left-click opens the read-only CPU card (<code>obar --menu cpu</code>): a total usage meter, a compact btop-style per-core vertical bar strip (up to 32 columns with max-bucketing when there are more cores), the 1/5/15-minute load averages as one clean run of values (for example <code>0.47  0.56  0.55</code>), the sysfs hwmon package temperature with warning and critical tones, and the top five CPU processes.</p>
@@ -464,11 +490,14 @@
       <article class="module-doc" id="module-memory">
         <h3><code>memory</code> <span class="slot">right · default</span></h3>
         <div class="facts">
-          <div><b>source</b><span><code>MemTotal − MemAvailable</code></span></div>
+          <div><b>source</b><span><code>MemTotal − MemAvailable</code> from <code>/proc/meminfo</code></span></div>
+          <div><b>requires</b><span><code>/proc/meminfo</code>; <code>/proc</code> process data for the card</span></div>
           <div><b>format</b><span>one decimal, <code>gb</code> suffix</span></div>
+          <div><b>card</b><span>RAM and configured swap meters · top five processes</span></div>
           <div><b>actions</b><span>left card · middle text mode</span></div>
+          <div><b>fallback</b><span>Unreadable memory shows <code>--</code> (<code>mem --</code> in text mode); card says <code>memory unavailable</code></span></div>
         </div>
-        <p>Used memory is derived from <code>/proc/meminfo</code> on the shared tick and rounded to one decimal GiB. There is no color threshold; the module is meant to be read, not alarmed. Middle-click toggles the glyph and text forms.</p>
+        <p>Used memory is derived from <code>/proc/meminfo</code> on the shared tick and rounded to one decimal GiB. The bar has no color threshold. Middle-click toggles the glyph and text forms.</p>
         <p>Left-click opens the read-only Memory card (<code>obar --menu memory</code> or <code>ram</code>): a RAM meter, a borderless swap progress bar whenever swap is configured, and the top five memory processes.</p>
       </article>
 
@@ -476,10 +505,13 @@
         <h3><code>disk</code> <span class="slot">right · default</span></h3>
         <div class="facts">
           <div><b>source</b><span>root filesystem <code>/</code> usage</span></div>
+          <div><b>requires</b><span><code>statfs</code> on <code>/</code>; <code>/proc/mounts</code> and configured folders for card details</span></div>
           <div><b>cadence</b><span>sampled every 30 s on the shared tick</span></div>
+          <div><b>card</b><span>segmented root meter · folder pool slices · mount meters</span></div>
           <div><b>actions</b><span>left card · middle text mode</span></div>
+          <div><b>fallback</b><span>Unreadable root shows <code>--</code> (<code>disk --</code> in text mode); a missing mount table yields no mount rows</span></div>
         </div>
-        <p>The root filesystem percentage is refreshed every thirty seconds, not every two. Like memory, it has no automatic danger color; a full disk is visible because the number moves, not because the bar starts shouting.</p>
+        <p>The root filesystem percentage is refreshed every thirty seconds, not every two. Like memory, the bar has no automatic danger color; a full disk is visible because the number moves, not because the bar starts shouting.</p>
         <p>Left-click opens the read-only Disk card (<code>obar --menu disk</code>). A one-line header reads <code>used / total</code> with <code>&lt;avail&gt; available</code> on the right, above a segmented <code>/</code> meter: one calm tone per root-pool folder, a neutral other-used slice and a dark remaining track, with a solid amber or red override when space runs low. Sizes use binary units (<code>1024</code>-based <code>K</code>, <code>M</code>, <code>G</code>, <code>T</code>, with one decimal below 100). <code>available</code> is the space writable by unprivileged users (statfs <code>Bavail</code>), not raw unused blocks: filesystem metadata, snapshots and reserved blocks mean <code>used + available</code> can be intentionally smaller than <code>total</code>. <code>settings.diskPaths</code> is the single folder list. It is seeded with <code>~/Downloads</code>, <code>~/Desktop</code>, <code>~/Music</code>, <code>~/Pictures</code> and <code>~/Videos</code>; up to six entries are scanned, sorted largest first, and a folder on another filesystem still gets a row without joining the root pool. Btrfs subvolumes of one pool are grouped by backing device, and nested paths are counted once. An explicit <code>[]</code> hides the folders section and skips the scan. A configured mount point gets its own meter below the root with <code>used / total · available</code>, and <code>/boot low</code> shows <code>&lt;avail&gt; available</code> only when it matters.</p>
       </article>
 
@@ -487,21 +519,27 @@
         <h3><code>ai</code> <span class="slot">right · default</span></h3>
         <div class="facts">
           <div><b>source</b><span><code>ai-usagebar usage --json</code>, schema v1</span></div>
+          <div><b>requires</b><span><code>ai-usagebar</code> on <code>PATH</code> with provider accounts configured and reachable in that CLI; OBAR never reads credentials or calls providers</span></div>
           <div><b>thresholds</b><span>warning ≥75% · critical ≥92%</span></div>
+          <div><b>refresh</b><span>startup · card open past 60 s · 5-minute tick · resume · footer; one read in flight</span></div>
           <div><b>actions</b><span>left card · middle text mode</span></div>
+          <div><b>fallback</b><span>Missing CLI: <code>ai --</code> and card <code>ai-usagebar unavailable</code>. Failed read keeps stale numbers; no ready accounts shows <code>no accounts ready</code>.</span></div>
         </div>
-        <p>The bar shows the automatic account's shortest positive window as a percentage. The glyph, not the number, is tinted by the account's long-horizon metric, so a monthly limit at 92% reads as critical even when the five-hour window is low. Text mode draws the label without the glyph.</p>
-        <p>Left-click opens the multi-account card: one frosted box per account, model-pool headings, meters with reset lines, and a footer refresh. Three providers fit inside the <code>640 px</code> cap without scrolling. OBAR only runs the CLI; it does not read provider credentials, call OAuth, or make HTTP requests. One read is in flight at a time. Refresh happens at startup, when the card has been open past sixty seconds, on the shared five-minute tick, after logind resume, and from the footer button. Without the CLI the bar shows <code>ai --</code>.</p>
+        <p>The bar shows the automatic account's shortest positive window as a percentage, falling back to the first metric. The glyph, not the number, is tinted by the account's long-horizon metric, so a monthly limit at 92% reads as critical even when the five-hour window is low. Text mode draws the label without the glyph.</p>
+        <p>Configure accounts in <code>ai-usagebar</code> and run <code>ai-usagebar usage --json</code>. Obar shows accounts the CLI reports as ready, including Claude, Codex and Antigravity. The CLI handles credentials and network requests. Open the menu to compare limits and reset times.</p>
       </article>
 
       <article class="module-doc" id="module-github">
         <h3><code>github</code> <span class="slot">right · default</span></h3>
         <div class="facts">
           <div><b>source</b><span>authenticated <code>gh api</code></span></div>
+          <div><b>requires</b><span><code>gh</code> on <code>PATH</code>, authenticated with <code>gh auth login</code> and notification access; network access; optional <code>xdg-open</code> for row clicks</span></div>
+          <div><b>reads</b><span>one <code>gh api</code> at a time · 30 s notifications · 15 s PRs, issues, stars and followers</span></div>
           <div><b>views</b><span>Notifications · PRs &amp; Issues · Social</span></div>
           <div><b>actions</b><span>left card · middle text mode</span></div>
+          <div><b>fallback</b><span>Missing or unauthenticated CLI, or <code>-github=false</code>, hides the module; card explains unavailable or not signed in; before first read <code>gh --</code>; without <code>xdg-open</code> a row click logs once</span></div>
         </div>
-        <p>The module shows the unread notification count. Zero dims the glyph and number without hiding the slot; a missing CLI, a failed <code>gh auth status</code>, or <code>-github=false</code> hides the module. One <code>gh api</code> command runs at a time: thirty seconds for notifications, fifteen for PRs, issues, stars and followers. A rate-limit response backs off instead of retrying in a loop.</p>
+        <p>The module shows the unread notification count. Zero dims the glyph and number without hiding the slot; a missing CLI, a failed <code>gh auth status</code>, or <code>-github=false</code> hides the module. A rate-limit response backs off instead of retrying in a loop.</p>
         <p>The card has three independent tabs. <strong>Notifications</strong> lists threads with per-thread mark-read checks and a mark-all-read button. <strong>PRs &amp; Issues</strong> lists pull requests and issues; <strong>Social</strong> lists stars and followers. Each tab keeps its own clear action: work caps at twelve events, social caps stars at twelve and followers at three. Clearing one tab never touches another. PR and issue rows come from one GraphQL <code>Activity</code> query with a 15-second timeout (<code>internal/github/activity.go</code>). The header checkmark sends PUT/PATCH requests to mark notification threads read on GitHub. On the work or social tab it clears only that visible feed locally until new events or newer updates arrive. Clicking a notification row passes one client-validated <code>https://github.com/...</code> URL to <code>xdg-open</code> with a ten-second timeout. OBAR never reads, passes or logs the token.</p>
       </article>
 
@@ -509,33 +547,41 @@
         <h3><code>bluetooth</code> <span class="slot">right · default</span></h3>
         <div class="facts">
           <div><b>source</b><span>BlueZ over the system D-Bus</span></div>
+          <div><b>requires</b><span>BlueZ (<code>bluetoothd</code>) on the system D-Bus and a Bluetooth adapter</span></div>
+          <div><b>scan</b><span>Refresh scan up to 15 s; auto scan skips connected audio or a 30 s cooldown; disabled during another app's scan</span></div>
           <div><b>states</b><span>off · powered · connected</span></div>
           <div><b>actions</b><span>left card · middle text mode</span></div>
+          <div><b>fallback</b><span>Glyph hidden without BlueZ or adapter; one line logged; <code>NameOwnerChanged</code> restores it when BlueZ returns</span></div>
         </div>
-        <p>Left-click the Bluetooth icon to turn Bluetooth on or off, pair a device or manage saved devices. A check marks each connected device. Expand the unnamed devices row to see nearby devices without names. The icon disappears when there is no adapter.</p>
-        <p>Use Refresh to start or stop an OBAR scan. Scans last up to 15 seconds. Opening the menu skips automatic scanning when Bluetooth audio is connected or the last scan was less than 30 seconds ago. Refresh is disabled during another app’s scan.</p>
-        <p>Keep the menu open while pairing. OBAR handles its own pairing prompts and leaves the system’s default pairing agent in place.</p>
+        <p>Left-click opens the Bluetooth card to turn Bluetooth on or off, pair a device or manage saved devices. A check marks each connected device. Expand the unnamed devices row to see nearby devices without names.</p>
+        <p>Keep the menu open while pairing. OBAR handles its own pairing prompts and leaves the system's default pairing agent in place.</p>
       </article>
 
       <article class="module-doc" id="module-wifi">
         <h3><code>wifi</code> <span class="slot">right · default</span></h3>
         <div class="facts">
           <div><b>source</b><span>NetworkManager over D-Bus</span></div>
+          <div><b>requires</b><span>NetworkManager on the system D-Bus; <code>libxkbcommon</code> for the password prompt</span></div>
+          <div><b>prompt</b><span>inline WPA/WPA2/WPA3 password prompt via libxkbcommon; unsaved WEP and enterprise not configured</span></div>
           <div><b>states</b><span>five signal steps · restricted · off · ethernet</span></div>
           <div><b>actions</b><span>left card · middle text mode</span></div>
+          <div><b>fallback</b><span>No NetworkManager or device: bar shows the off glyph or <code>wifi --</code>; card reports the problem</span></div>
         </div>
         <p>Wireless strength uses five glyph steps: full at 60% and above, then 50, 40 and 15. A portal or limited connection uses the restricted glyph; disconnected or radio-off uses the off glyph. Ethernet always keeps a text label, <code>eth &lt;ifname&gt;</code>, because a signal glyph would be meaningless.</p>
-        <p>Left-click opens the network card. The header carries the radio switch and a rescan button, with the scan spinner while a scan is running. A connected network gets a pinned row with a neutral check after the name, a quiet band/IP/signal line, and disconnect and, for a saved profile, forget. Available networks show a saved badge and their signal; choosing a secured network opens the inline password prompt, which uses libxkbcommon to turn compositor keycodes into text. The card never changes radio state on open.</p>
+        <p>Left-click opens the network card. The header carries the radio switch and a rescan button, with the scan spinner while a scan is running. A connected network gets a pinned row with a neutral check after the name, a quiet band/IP/signal line, and disconnect and, for a saved profile, forget. Available networks show a saved badge and their signal; open and saved networks activate directly. The card never changes radio state on open.</p>
       </article>
 
       <article class="module-doc" id="module-volume">
         <h3><code>volume</code> <span class="slot">right · default</span></h3>
         <div class="facts">
           <div><b>source</b><span>PipeWire / WirePlumber via <code>wpctl</code> and <code>pactl</code></span></div>
+          <div><b>requires</b><span>PipeWire + WirePlumber providing <code>wpctl</code> for level/mute and <code>pactl</code> for subscriptions, devices, app streams and default switches</span></div>
           <div><b>states</b><span>0–32 · 33–65 · 66–100 · mute</span></div>
+          <div><b>shared</b><span>backend shared with OSD and device-switch toasts; OSD still works with the module hidden</span></div>
           <div><b>actions</b><span>left card · right mute · scroll level</span></div>
+          <div><b>fallback</b><span>Bar shows <code>vol --</code>; card shows <code>loading…</code> then <code>audio unavailable</code></span></div>
         </div>
-        <p>The default glyph follows three equal steps, with a dedicated mute glyph. Text mode shows <code>vol 42%</code>. Scrolling over the module steps the output level and raises the volume OSD; right-click toggles mute. The audio backend is shared with the OSD and device-switch toasts, so volume changes still show the OSD even when the volume module is hidden.</p>
+        <p>The default glyph follows three equal steps, with a dedicated mute glyph. Text mode shows <code>vol 42%</code>. Scrolling over the module steps the output level and raises the volume OSD; right-click toggles mute.</p>
         <p>The card is one output box and one input box side by side, each with a level, mute control, device name and a picker page. The current default device carries a neutral check after its name and no selection band. A full-width app box below lists active playback streams with per-app level and mute. Only the app rows scroll. The card reads cached snapshots, so opening it never runs a state-changing command.</p>
         <p>When the default sink or source switches, OBAR posts an event-driven native replacement toast (<code>Audio output</code> or <code>Audio input</code>). This also covers switches made outside the bar through <code>wpctl</code>, <code>pactl</code> or Bluetooth, and a rapid pair of changes replaces each toast in place.</p>
       </article>
@@ -544,10 +590,13 @@
         <h3><code>battery</code> <span class="slot">right · default</span></h3>
         <div class="facts">
           <div><b>source</b><span>UPower D-Bus properties and signals</span></div>
+          <div><b>requires</b><span>UPower on the system D-Bus for charge state and the battery device path</span></div>
+          <div><b>controls</b><span><code>powerprofilesctl</code> for power modes; writable sysfs charge attribute or UPower threshold method for charge limit</span></div>
           <div><b>states</b><span>charging · discharging · full · critical ≤10%</span></div>
           <div><b>card</b><span>flat state + % meter · power mode · charge-limit segments</span></div>
+          <div><b>fallback</b><span>No UPower: <code>bat --</code>. Missing profile daemon omits power modes; unsupported charge limit hides it, read-only shows status only</span></div>
         </div>
-        <p>Click to see your charge and available controls. Choose the leaf for power saver, the scales for balanced or the gauge for performance. OBAR confirms the change with a notification.</p>
+        <p>Left-click opens the card for charge and available controls. Choose the leaf for power saver, the scales for balanced or the gauge for performance. OBAR confirms the change with a notification.</p>
         <p>If the charge limit is missing or read-only, check <a href="battery-power.html">battery support and permissions</a>.</p>
       </article>
 
@@ -555,8 +604,11 @@
         <h3><code>clock</code> <span class="slot">right · default</span></h3>
         <div class="facts">
           <div><b>source</b><span>local time at the minute boundary</span></div>
+          <div><b>requires</b><span>Local system clock; <code>systemd-logind</code> optional for immediate resume repaint</span></div>
+          <div><b>timer</b><span>countdown up to 24 h · <code>CLOCK_BOOTTIME</code> counts suspend · optional progress line</span></div>
           <div><b>left-click</b><span>Monday-first month calendar</span></div>
           <div><b>right / middle</b><span>Notification Center / Timer</span></div>
+          <div><b>fallback</b><span>Clock always renders local time; without logind it catches up at the next minute boundary</span></div>
         </div>
         <p>The clock wakes at minute boundaries and after <code>systemd-logind</code> reports a resume, so a late timer still paints the current minute. It is rightmost by default in both tray modes and can be reordered.</p>
         <p>Left-click opens the calendar: a Monday-first six-row grid with month chevrons. Today is a faint neutral wash with a 2 px neutral bottom line and bright foreground text. Clicking the month or year title jumps back to today. Right-click opens the Notification Center. The calendar and notification center are the same card surface, so only one is open at a time. Do Not Disturb stays in the center's bell and in <code>obar --notify dnd</code>.</p>
@@ -568,11 +620,17 @@
         <h3><code>wallpaper</code> <span class="slot">built-in picker · not a bar module</span></h3>
         <div class="facts">
           <div><b>open</b><span><code>obar --wall</code> or middle-click empty bar</span></div>
-          <div><b>source</b><span>XDG picture directories, or <code>-wallpaper-dir</code></span></div>
-          <div><b>apply</b><span><code>swaybg -o &lt;connector&gt; -i &lt;path&gt; -m fill</code></span></div>
+          <div><b>paths</b><span><code>-wallpaper-dir</code> (repeatable) replaces defaults; otherwise <code>&lt;Pictures&gt;/Wallpapers</code> when non-empty, then XDG and system wallpaper directories</span></div>
+          <div><b>previews</b><span>optional ImageMagick <code>magick</code>/<code>convert</code>; without it sources up to 8 MP decode in-process, larger skipped</span></div>
+          <div><b>apply</b><span><code>swaybg -o &lt;connector&gt; -i &lt;path&gt; -m fill</code>; required only to apply</span></div>
+          <div><b>commands</b><span><code>--wall open|next|prev|random|set &lt;index&gt;</code></span></div>
+          <div><b>fallback</b><span>Without <code>swaybg</code> the picker opens but apply shows one error row; restore logs once; <code>--wall next|prev|random|set</code> fails</span></div>
         </div>
-        <p>The picker is a five-preview carousel with one large centred image and four dim side previews. Typing filters by file name immediately; the search field is part of the card, not a separate dialog. Only the centred image applies. Applying a wallpaper posts a native OBAR notification; repeated changes replace the same toast. The last applied path is cached in <code>$XDG_CACHE_HOME/obar/wallpaper.json</code> and re-applied after the next first frame, because the <code>swaybg</code> children die with the bar.</p>
-        <p>Large sources are rendered through one generation-guarded ImageMagick child at a time into a 204×115 JPEG, cached on disk; without ImageMagick, sources up to 8 MP decode in-process and larger files are skipped. The scan caps at 24 MP. Without <code>swaybg</code>, the picker still opens but applying shows one error row. Direct commands are <code>--wall open</code>, <code>next</code>, <code>prev</code>, <code>random</code> and <code>set &lt;index&gt;</code>.</p>
+        <p>Put images in <code>~/Pictures/Wallpapers</code> or launch with <code>obar -wallpaper-dir /path/to/images</code>. Middle-click empty space on the bar. Type to filter, click a side preview to center it, then click the center image or press Enter to apply.</p>
+        <p>You can browse without <code>swaybg</code>. Install it on your <code>PATH</code> to apply and restore wallpapers. Without ImageMagick, the built-in decoder handles images up to 8 MP. The scanner skips images over 24 MP, symlinks and subdirectories.</p>
+        <details class="defaults"><summary>Where Obar looks for wallpapers</summary>
+        <p>Without <code>-wallpaper-dir</code>, OBAR resolves the Pictures directory from <code>$XDG_PICTURES_DIR</code>, the optional <code>xdg-user-dir PICTURES</code> helper, <code>~/.config/user-dirs.dirs</code>, then <code>~/Pictures</code>. <code>&lt;Pictures&gt;/Wallpapers</code> wins only when it holds a supported regular file. Otherwise the scan uses <code>$XDG_DATA_HOME/wallpapers</code> (default <code>~/.local/share/wallpapers</code>), <code>~/.local/share/wallpapers</code>, <code>/usr/share/wallpapers</code>, <code>/usr/share/backgrounds</code> and <code>$XDG_DATA_DIRS</code> entries ending in <code>/wallpapers</code> or <code>/backgrounds</code>. Only direct regular files are scanned; symlinks and subdirectories are ignored, and sources over 24 MP are skipped.</p>
+        </details>
       </article>
     </section>
 
@@ -582,9 +640,9 @@
     </div>
 
     <nav class="pager" aria-label="Previous and next">
-      <a class="prev" href="configuration.html">
+      <a class="prev" href="commands.html">
         <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
-        <span class="pager-title">Configuration</span>
+        <span class="pager-title">Command line</span>
       </a>
       <a class="next" href="blur.html">
         <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
