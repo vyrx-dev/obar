@@ -37,19 +37,31 @@
   var codeEl = document.getElementById("layout-json");
   var statusEl = document.getElementById("builder-status");
   var modulesList = document.getElementById("modules-list");
+  var dialogEl = document.getElementById("builder-dialog");
+  var openButton = document.getElementById("open-builder");
+  var closeButton = document.getElementById("close-builder");
 
   var defaultLayout = clone(JSON.parse(codeEl.textContent));
   defaultLayout.modules = normalizeModules(defaultLayout.modules);
   var state = clone(defaultLayout);
   var currentJson = "";
   var copyTimer = null;
+  var statusTimer = null;
+  var draggingId = null;
 
   function clone(value) {
     return JSON.parse(JSON.stringify(value));
   }
 
   function setStatus(text) {
-    if (statusEl) statusEl.textContent = text;
+    window.clearTimeout(statusTimer);
+    if (!statusEl) return;
+    statusEl.textContent = text;
+    if (text) {
+      statusTimer = window.setTimeout(function () {
+        if (statusEl.textContent === text) statusEl.textContent = "";
+      }, 3600);
+    }
   }
 
   function validModule(id) {
@@ -342,14 +354,23 @@
     document.getElementById("set-mediaPlayer").value = typeof s.mediaPlayer === "string" ? s.mediaPlayer : "";
   }
 
-  function buildModuleRow(item, index, count, section, textSet) {
+  function buildModuleRow(item, index, count, section, textSet, inDisabledTray, preserveOpenId) {
     var row = document.createElement("div");
-    row.className = "b-module-row" + (item.enabled ? "" : " is-disabled");
+    row.className = "b-row" + (item.enabled ? "" : " is-disabled");
     row.dataset.module = item.id;
+    row.dataset.enabled = item.enabled ? "true" : "false";
+    row.draggable = true;
+    row.setAttribute("role", "listitem");
+
+    var grip = document.createElement("span");
+    grip.className = "b-grip";
+    grip.setAttribute("aria-hidden", "true");
+    row.appendChild(grip);
 
     var nameLabel = document.createElement("label");
-    nameLabel.className = "b-mod-title";
+    nameLabel.className = "b-row-name";
     nameLabel.setAttribute("for", "module-enabled-" + item.id);
+    nameLabel.title = "Enable or disable this module";
     var enabled = document.createElement("input");
     enabled.type = "checkbox";
     enabled.id = "module-enabled-" + item.id;
@@ -362,7 +383,70 @@
     idSpan.textContent = item.id;
     nameLabel.appendChild(enabled);
     nameLabel.appendChild(idSpan);
+    row.appendChild(nameLabel);
 
+    var textCell = document.createElement("div");
+    textCell.className = "b-row-text-cell";
+    if (TEXT_MODULE_IDS.indexOf(item.id) !== -1) {
+      var textLabel = document.createElement("label");
+      textLabel.className = "b-text-toggle";
+      textLabel.setAttribute("for", "module-text-" + item.id);
+      textLabel.title = "Show a text label instead of the icon";
+      var textInput = document.createElement("input");
+      textInput.type = "checkbox";
+      textInput.id = "module-text-" + item.id;
+      textInput.checked = textSet.indexOf(item.id) !== -1;
+      textInput.dataset.setting = "textModules";
+      textInput.dataset.value = item.id;
+      textInput.setAttribute("aria-label", "Use text label for " + item.id);
+      var textSpan = document.createElement("span");
+      textSpan.textContent = "Text";
+      textLabel.appendChild(textInput);
+      textLabel.appendChild(textSpan);
+      textCell.appendChild(textLabel);
+    }
+    row.appendChild(textCell);
+
+    var details = document.createElement("details");
+    details.className = "b-row-more";
+    if (preserveOpenId === item.id) details.open = true;
+
+    var summary = document.createElement("summary");
+    summary.className = "b-more-toggle";
+    summary.setAttribute("aria-label", "Move or change section for " + item.id);
+    summary.textContent = "Move";
+    details.appendChild(summary);
+
+    var panel = document.createElement("div");
+    panel.className = "b-more-panel";
+
+    var up = document.createElement("button");
+    up.type = "button";
+    up.className = "b-mini";
+    up.id = "module-up-" + item.id;
+    up.dataset.module = item.id;
+    up.dataset.field = "up";
+    up.textContent = "↑ Earlier";
+    up.title = "Move earlier in " + section;
+    up.setAttribute("aria-label", "Move " + item.id + " earlier in " + section);
+    up.disabled = inDisabledTray || index === 0;
+
+    var down = document.createElement("button");
+    down.type = "button";
+    down.className = "b-mini";
+    down.id = "module-down-" + item.id;
+    down.dataset.module = item.id;
+    down.dataset.field = "down";
+    down.textContent = "↓ Later";
+    down.title = "Move later in " + section;
+    down.setAttribute("aria-label", "Move " + item.id + " later in " + section);
+    down.disabled = inDisabledTray || index === count - 1;
+
+    var sectionLabel = document.createElement("label");
+    sectionLabel.className = "b-more-section";
+    sectionLabel.setAttribute("for", "module-section-" + item.id);
+    var sectionSpan = document.createElement("span");
+    sectionSpan.textContent = "Section";
     var sectionSelect = document.createElement("select");
     sectionSelect.className = "b-small b-mod-section";
     sectionSelect.id = "module-section-" + item.id;
@@ -376,62 +460,14 @@
       sectionSelect.appendChild(option);
     });
     sectionSelect.value = item.section;
+    sectionLabel.appendChild(sectionSpan);
+    sectionLabel.appendChild(sectionSelect);
 
-    var textCell = document.createElement("div");
-    textCell.className = "b-mod-text-cell";
-    if (TEXT_MODULE_IDS.indexOf(item.id) !== -1) {
-      var textLabel = document.createElement("label");
-      textLabel.className = "b-text-toggle";
-      textLabel.setAttribute("for", "module-text-" + item.id);
-      var textInput = document.createElement("input");
-      textInput.type = "checkbox";
-      textInput.id = "module-text-" + item.id;
-      textInput.checked = textSet.indexOf(item.id) !== -1;
-      textInput.dataset.setting = "textModules";
-      textInput.dataset.value = item.id;
-      textInput.setAttribute("aria-label", "Text label for " + item.id);
-      var textSpan = document.createElement("span");
-      textSpan.textContent = "Text";
-      textLabel.appendChild(textInput);
-      textLabel.appendChild(textSpan);
-      textCell.appendChild(textLabel);
-    } else {
-      var na = document.createElement("span");
-      na.className = "b-na";
-      na.textContent = "icon";
-      na.title = "This module always uses its glyph";
-      textCell.appendChild(na);
-    }
-
-    var orderCell = document.createElement("div");
-    orderCell.className = "b-order";
-    var up = document.createElement("button");
-    up.type = "button";
-    up.className = "b-move";
-    up.id = "module-up-" + item.id;
-    up.dataset.module = item.id;
-    up.dataset.field = "up";
-    up.textContent = "↑";
-    up.disabled = index === 0;
-    up.title = "Move earlier";
-    up.setAttribute("aria-label", "Move " + item.id + " earlier in " + section);
-    var down = document.createElement("button");
-    down.type = "button";
-    down.className = "b-move";
-    down.id = "module-down-" + item.id;
-    down.dataset.module = item.id;
-    down.dataset.field = "down";
-    down.textContent = "↓";
-    down.disabled = index === count - 1;
-    down.title = "Move later";
-    down.setAttribute("aria-label", "Move " + item.id + " later in " + section);
-    orderCell.appendChild(up);
-    orderCell.appendChild(down);
-
-    row.appendChild(nameLabel);
-    row.appendChild(sectionSelect);
-    row.appendChild(textCell);
-    row.appendChild(orderCell);
+    panel.appendChild(up);
+    panel.appendChild(down);
+    panel.appendChild(sectionLabel);
+    details.appendChild(panel);
+    row.appendChild(details);
     return row;
   }
 
@@ -439,28 +475,112 @@
     state.modules = normalizeModules(state.modules);
     var active = document.activeElement;
     var activeId = active && active.id ? active.id : null;
+    var oldRow = active && active.closest ? active.closest(".b-row") : null;
+    var oldModuleId = oldRow ? oldRow.dataset.module : null;
+    var openDetails = modulesList.querySelector(".b-row-more[open]");
+    var openRow = openDetails && openDetails.closest ? openDetails.closest(".b-row") : null;
+    var preserveOpenId = openRow ? openRow.dataset.module : null;
     var textSet = canonicalTextModules(state.settings.textModules);
     modulesList.textContent = "";
 
+    var board = document.createElement("div");
+    board.className = "b-board";
+
     SECTIONS.forEach(function (section) {
-      var group = document.createElement("div");
-      group.className = "b-module-group";
-      var label = document.createElement("span");
-      label.textContent = section;
-      group.appendChild(label);
-      modulesList.appendChild(group);
+      var column = document.createElement("section");
+      column.className = "b-column";
+      column.dataset.section = section;
+      var headingId = "column-title-" + section;
+      column.setAttribute("aria-labelledby", headingId);
 
       var items = state.modules.filter(function (item) {
-        return item.section === section;
+        return item.enabled && item.section === section;
       });
+
+      var head = document.createElement("header");
+      head.className = "b-column-head";
+      var heading = document.createElement("h3");
+      heading.id = headingId;
+      heading.textContent = section.charAt(0).toUpperCase() + section.slice(1);
+      var count = document.createElement("span");
+      count.className = "b-count";
+      count.textContent = items.length === 1 ? "1 module" : items.length + " modules";
+      head.appendChild(heading);
+      head.appendChild(count);
+
+      var list = document.createElement("div");
+      list.className = "b-column-list";
+      list.dataset.section = section;
+      list.setAttribute("role", "list");
       items.forEach(function (item, index) {
-        modulesList.appendChild(buildModuleRow(item, index, items.length, section, textSet));
+        list.appendChild(buildModuleRow(item, index, items.length, section, textSet, false, preserveOpenId));
       });
+
+      var empty = document.createElement("p");
+      empty.className = "b-col-empty";
+      empty.textContent = "Drop a module here";
+      empty.hidden = items.length > 0;
+      list.appendChild(empty);
+
+      column.appendChild(head);
+      column.appendChild(list);
+      board.appendChild(column);
     });
+    modulesList.appendChild(board);
+
+    var disabledItems = state.modules.filter(function (item) {
+      return !item.enabled;
+    });
+    var tray = document.createElement("section");
+    tray.className = "b-disabled";
+    tray.dataset.droppable = "disabled";
+    tray.setAttribute("aria-labelledby", "disabled-title");
+
+    var trayHead = document.createElement("header");
+    trayHead.className = "b-disabled-head";
+    var trayTitle = document.createElement("div");
+    trayTitle.className = "b-disabled-title";
+    var trayHeading = document.createElement("h3");
+    trayHeading.id = "disabled-title";
+    trayHeading.textContent = "Disabled";
+    var trayCount = document.createElement("span");
+    trayCount.className = "b-count";
+    trayCount.textContent = disabledItems.length === 1 ? "1 module" : disabledItems.length + " modules";
+    trayTitle.appendChild(trayHeading);
+    trayTitle.appendChild(trayCount);
+    var trayHint = document.createElement("p");
+    trayHint.className = "b-disabled-hint";
+    trayHint.textContent = "Uncheck a module or drop it here. It keeps its place in its section.";
+    trayHead.appendChild(trayTitle);
+    trayHead.appendChild(trayHint);
+
+    var trayList = document.createElement("div");
+    trayList.className = "b-disabled-list";
+    trayList.dataset.droppable = "disabled";
+    trayList.setAttribute("role", "list");
+    disabledItems.forEach(function (item, index) {
+      trayList.appendChild(buildModuleRow(item, index, disabledItems.length, item.section, textSet, true, preserveOpenId));
+    });
+    var trayEmpty = document.createElement("p");
+    trayEmpty.className = "b-disabled-empty";
+    trayEmpty.textContent = "Every module is enabled.";
+    trayEmpty.hidden = disabledItems.length > 0;
+    trayList.appendChild(trayEmpty);
+    tray.appendChild(trayHead);
+    tray.appendChild(trayList);
+    modulesList.appendChild(tray);
 
     if (activeId) {
       var restore = document.getElementById(activeId);
-      if (restore && !restore.disabled) restore.focus();
+      if (restore && !restore.disabled) {
+        restore.focus();
+        return;
+      }
+    }
+    if (oldModuleId) {
+      var newRow = modulesList.querySelector('.b-row[data-module="' + oldModuleId + '"]');
+      var summary = newRow ? newRow.querySelector("summary") : null;
+      if (summary) summary.focus();
     }
   }
 
@@ -539,63 +659,115 @@
     if (next) next.focus();
   }
 
-  function setModuleEnabled(id, enabled) {
-    state.modules = normalizeModules(state.modules);
-    var item = null;
-    state.modules.forEach(function (candidate) {
-      if (candidate.id === id) item = candidate;
+  function findModule(modules, id) {
+    for (var i = 0; i < modules.length; i++) {
+      if (modules[i].id === id) return modules[i];
+    }
+    return null;
+  }
+
+  function rebuildFromSections(lists) {
+    var combined = [];
+    SECTIONS.forEach(function (section) {
+      lists[section].forEach(function (item, index) {
+        item.section = section;
+        item.order = index;
+        combined.push(item);
+      });
     });
-    if (!item) return;
+    state.modules = normalizeModules(combined);
+  }
+
+  function setModuleEnabled(id, enabled) {
+    var modules = normalizeModules(state.modules);
+    var item = findModule(modules, id);
+    if (!item) return false;
+    if (item.enabled === !!enabled) return false;
     item.enabled = !!enabled;
-    var row = modulesList.querySelector('.b-module-row[data-module="' + id + '"]');
-    if (row) row.classList.toggle("is-disabled", !item.enabled);
+    state.modules = normalizeModules(modules);
+    renderModules();
     refresh();
+    return true;
+  }
+
+  function moveModule(id, targetSection, targetIndex) {
+    if (!validSection(targetSection)) return false;
+    var modules = normalizeModules(state.modules);
+    var item = findModule(modules, id);
+    if (!item) return false;
+
+    var lists = { left: [], center: [], right: [] };
+    modules.forEach(function (candidate) {
+      lists[candidate.section].push(candidate);
+    });
+    var sourceList = lists[item.section];
+    var pos = sourceList.indexOf(item);
+    if (pos !== -1) sourceList.splice(pos, 1);
+
+    var targetList = lists[targetSection];
+    var visible = targetList.filter(function (candidate) {
+      return candidate.enabled;
+    });
+    var index = typeof targetIndex === "number" && isFinite(targetIndex) ? targetIndex : visible.length;
+    if (index < 0) index = 0;
+    if (index > visible.length) index = visible.length;
+
+    var insertAt;
+    if (!visible.length) {
+      insertAt = targetList.length;
+    } else if (index < visible.length) {
+      insertAt = targetList.indexOf(visible[index]);
+    } else {
+      insertAt = targetList.indexOf(visible[visible.length - 1]) + 1;
+    }
+
+    item.enabled = true;
+    item.section = targetSection;
+    targetList.splice(insertAt, 0, item);
+    rebuildFromSections(lists);
+    renderModules();
+    refresh();
+    return true;
   }
 
   function moveModuleToSection(id, targetSection) {
-    if (!validSection(targetSection)) return;
+    if (!validSection(targetSection)) return false;
     var modules = normalizeModules(state.modules);
-    var item = null;
+    var item = findModule(modules, id);
+    if (!item || item.section === targetSection) return false;
+
+    if (item.enabled) {
+      var moved = moveModule(id, targetSection);
+      if (moved) setStatus("Moved " + id + " to " + targetSection + ".");
+      return moved;
+    }
+
+    var lists = { left: [], center: [], right: [] };
     modules.forEach(function (candidate) {
-      if (candidate.id === id) item = candidate;
+      lists[candidate.section].push(candidate);
     });
-    if (!item || item.section === targetSection) return;
-    var others = modules.filter(function (candidate) {
-      return candidate.id !== id;
-    });
-    var maxOrder = -1;
-    others.forEach(function (candidate) {
-      if (candidate.section === targetSection && candidate.order > maxOrder) {
-        maxOrder = candidate.order;
-      }
-    });
-    item.section = targetSection;
-    item.order = maxOrder + 1;
-    state.modules = normalizeModules(others.concat([item]));
+    var sourceList = lists[item.section];
+    var pos = sourceList.indexOf(item);
+    if (pos !== -1) sourceList.splice(pos, 1);
+    lists[targetSection].push(item);
+    rebuildFromSections(lists);
     renderModules();
     refresh();
+    setStatus("Changed " + id + " section to " + targetSection + ".");
+    return true;
   }
 
   function moveModuleBy(id, delta) {
     var modules = normalizeModules(state.modules);
-    var item = null;
-    modules.forEach(function (candidate) {
-      if (candidate.id === id) item = candidate;
+    var item = findModule(modules, id);
+    if (!item || !item.enabled) return false;
+    var items = modules.filter(function (candidate) {
+      return candidate.enabled && candidate.section === item.section;
     });
-    if (!item) return;
-    var sectionItems = modules.filter(function (candidate) {
-      return candidate.section === item.section;
-    });
-    var index = sectionItems.indexOf(item);
+    var index = items.indexOf(item);
     var targetIndex = index + delta;
-    if (targetIndex < 0 || targetIndex >= sectionItems.length) return;
-    var other = sectionItems[targetIndex];
-    var swap = item.order;
-    item.order = other.order;
-    other.order = swap;
-    state.modules = normalizeModules(modules);
-    renderModules();
-    refresh();
+    if (targetIndex < 0 || targetIndex >= items.length) return false;
+    return moveModule(id, item.section, targetIndex);
   }
 
   function handleSettingChange(el) {
@@ -656,7 +828,8 @@
     area.style.top = "0";
     area.style.left = "-9999px";
     area.style.opacity = "0";
-    document.body.appendChild(area);
+    var previous = document.activeElement;
+    dialogEl.appendChild(area);
     area.select();
     var ok = false;
     try {
@@ -664,7 +837,8 @@
     } catch (err) {
       ok = false;
     }
-    document.body.removeChild(area);
+    area.remove();
+    previous.focus({ preventScroll: true });
     return ok;
   }
 
@@ -674,9 +848,9 @@
     window.clearTimeout(copyTimer);
     label.textContent = copied ? "Copied" : "Copy failed";
     button.classList.toggle("is-copied", copied);
-    setStatus(copied ? "Copied layout.json to the clipboard." : "Could not copy. Open the generated JSON and copy it manually.");
+    setStatus(copied ? "Copied layout.json to the clipboard." : "Could not copy. Open JSON and copy it manually.");
     copyTimer = window.setTimeout(function () {
-      label.textContent = "Copy layout.json";
+      label.textContent = "Copy JSON";
       button.classList.remove("is-copied");
     }, 1600);
   }
@@ -712,10 +886,195 @@
   function resetDefaults() {
     state = clone(defaultLayout);
     state.modules = normalizeModules(state.modules);
+    modulesList.querySelectorAll(".b-row-more[open]").forEach(function (details) {
+      details.open = false;
+    });
     renderAll();
     setStatus("Restored the default layout.");
   }
 
+  /* ------------------------------------------------------------- tabs */
+  var tabs = Array.prototype.slice.call(document.querySelectorAll(".b-tab"));
+
+  function selectTab(tab, focus) {
+    tabs.forEach(function (candidate) {
+      var selected = candidate === tab;
+      candidate.setAttribute("aria-selected", selected ? "true" : "false");
+      candidate.tabIndex = selected ? 0 : -1;
+      var panel = document.getElementById(candidate.getAttribute("aria-controls"));
+      if (panel) panel.hidden = !selected;
+    });
+    dialogEl.querySelector(".b-workspace").scrollTop = 0;
+    if (focus) tab.focus();
+  }
+
+  tabs.forEach(function (tab, index) {
+    tab.addEventListener("click", function () {
+      selectTab(tab, false);
+    });
+    tab.addEventListener("keydown", function (event) {
+      var next = null;
+      if (event.key === "ArrowRight") next = tabs[(index + 1) % tabs.length];
+      else if (event.key === "ArrowLeft") next = tabs[(index - 1 + tabs.length) % tabs.length];
+      else if (event.key === "Home") next = tabs[0];
+      else if (event.key === "End") next = tabs[tabs.length - 1];
+      if (next) {
+        event.preventDefault();
+        selectTab(next, true);
+      }
+    });
+  });
+
+  /* ------------------------------------------------------------ dialog */
+  function openBuilder() {
+    if (!dialogEl) return;
+    if (typeof dialogEl.showModal === "function") {
+      if (!dialogEl.open) dialogEl.showModal();
+    } else {
+      dialogEl.setAttribute("open", "");
+    }
+    document.body.classList.add("b-modal-open");
+  }
+
+  function handleBuilderClosed() {
+    document.body.classList.remove("b-modal-open");
+    if (openButton) openButton.focus();
+  }
+
+  function closeBuilder() {
+    if (!dialogEl) return;
+    if (typeof dialogEl.close === "function" && dialogEl.open) {
+      dialogEl.close();
+    } else {
+      dialogEl.removeAttribute("open");
+      handleBuilderClosed();
+    }
+  }
+
+  if (dialogEl) {
+    dialogEl.addEventListener("close", handleBuilderClosed);
+  }
+  if (closeButton) closeButton.addEventListener("click", closeBuilder);
+  if (openButton) openButton.addEventListener("click", openBuilder);
+
+  /* ------------------------------------------------------- drag & drop */
+  function clearDropHints() {
+    modulesList.querySelectorAll(".is-drop-target, .is-drop-empty, .drop-before, .drop-after").forEach(function (el) {
+      el.classList.remove("is-drop-target", "is-drop-empty", "drop-before", "drop-after");
+    });
+  }
+
+  function clearDrag() {
+    draggingId = null;
+    clearDropHints();
+    modulesList.querySelectorAll(".b-row.is-dragging").forEach(function (row) {
+      row.classList.remove("is-dragging");
+    });
+    document.documentElement.classList.remove("b-dragging");
+  }
+
+  function insertionIndex(list, clientY) {
+    var rows = Array.prototype.slice.call(list.querySelectorAll(".b-row:not(.is-dragging)"));
+    var index = rows.length;
+    for (var i = 0; i < rows.length; i++) {
+      var rect = rows[i].getBoundingClientRect();
+      if (clientY < rect.top + rect.height / 2) {
+        index = i;
+        break;
+      }
+    }
+    return { index: index, rows: rows };
+  }
+
+  function markDropList(list, clientY) {
+    var info = insertionIndex(list, clientY);
+    if (!info.rows.length) {
+      list.classList.add("is-drop-empty");
+    } else if (info.index < info.rows.length) {
+      info.rows[info.index].classList.add("drop-before");
+    } else {
+      info.rows[info.rows.length - 1].classList.add("drop-after");
+    }
+    return info;
+  }
+
+  modulesList.addEventListener("dragstart", function (event) {
+    var row = event.target && event.target.closest ? event.target.closest(".b-row") : null;
+    if (!row) return;
+    draggingId = row.dataset.module;
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      try {
+        event.dataTransfer.setData("text/plain", draggingId);
+      } catch (err) {
+        /* Some browsers restrict custom drag data; draggingId still works. */
+      }
+    }
+    row.classList.add("is-dragging");
+    document.documentElement.classList.add("b-dragging");
+  });
+
+  modulesList.addEventListener("dragenter", function (event) {
+    if (!draggingId || !event.target || !event.target.closest) return;
+    var column = event.target.closest(".b-column");
+    var tray = event.target.closest(".b-disabled");
+    if (column || tray) event.preventDefault();
+  });
+
+  modulesList.addEventListener("dragover", function (event) {
+    if (!draggingId || !event.target || !event.target.closest) return;
+    var column = event.target.closest(".b-column");
+    if (column) {
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+      clearDropHints();
+      column.classList.add("is-drop-target");
+      var list = column.querySelector(".b-column-list");
+      if (list) markDropList(list, event.clientY);
+      return;
+    }
+    var tray = event.target.closest(".b-disabled");
+    if (tray) {
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+      clearDropHints();
+      tray.classList.add("is-drop-target");
+    }
+  });
+
+  modulesList.addEventListener("dragleave", function (event) {
+    if (!draggingId) return;
+    if (!modulesList.contains(event.relatedTarget)) clearDropHints();
+  });
+
+  modulesList.addEventListener("drop", function (event) {
+    if (!draggingId || !event.target || !event.target.closest) return;
+    var column = event.target.closest(".b-column");
+    var tray = event.target.closest(".b-disabled");
+    if (!column && !tray) return;
+    event.preventDefault();
+    var id = draggingId;
+    if (column) {
+      var section = column.dataset.section;
+      var list = column.querySelector(".b-column-list");
+      var info = list ? insertionIndex(list, event.clientY) : { index: 0 };
+      clearDrag();
+      if (moveModule(id, section, info.index)) {
+        setStatus("Moved " + id + " to " + section + ".");
+      }
+      return;
+    }
+    clearDrag();
+    if (setModuleEnabled(id, false)) {
+      setStatus("Moved " + id + " to disabled.");
+    }
+  });
+
+  modulesList.addEventListener("dragend", function () {
+    clearDrag();
+  });
+
+  /* -------------------------------------------------------- delegation */
   document.addEventListener("change", function (event) {
     var el = event.target;
     if (el.dataset && el.dataset.setting) {
@@ -723,7 +1082,9 @@
       return;
     }
     if (el.dataset && el.dataset.module && el.dataset.field === "enabled") {
-      setModuleEnabled(el.dataset.module, el.checked);
+      if (setModuleEnabled(el.dataset.module, el.checked)) {
+        setStatus(el.checked ? "Enabled " + el.dataset.module + "." : "Moved " + el.dataset.module + " to disabled.");
+      }
       return;
     }
     if (el.dataset && el.dataset.module && el.dataset.field === "section") {
@@ -766,13 +1127,18 @@
       return;
     }
     if (target.dataset && target.dataset.module && target.dataset.field === "up") {
-      moveModuleBy(target.dataset.module, -1);
+      if (moveModuleBy(target.dataset.module, -1)) {
+        setStatus("Moved " + target.dataset.module + " earlier.");
+      }
       return;
     }
     if (target.dataset && target.dataset.module && target.dataset.field === "down") {
-      moveModuleBy(target.dataset.module, 1);
+      if (moveModuleBy(target.dataset.module, 1)) {
+        setStatus("Moved " + target.dataset.module + " later.");
+      }
     }
   });
 
   renderAll();
+  openBuilder();
 })();

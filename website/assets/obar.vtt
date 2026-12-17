@@ -45,10 +45,10 @@ settings.diskPaths in layout.json.
 00:40.500 --> 00:42.500
 The menu updates on save.
 
-00:43.000 --> 00:44.250
-Last Update shows NixOS generations.
+00:43.000 --> 00:45.000
+Last Update shows Fedora’s last upgrade.
 
-00:44.250 --> 00:46.750
+00:45.000 --> 00:46.750
 Obar detects Arch Linux and
 shows the last update date.
 
@@ -85,12 +85,11 @@ Right-click the clock to see notifications.
 Hold and drag the bar to either edge.
 
 01:19.500 --> 01:21.500
-No GTK, Qt, QML, EGL or web runtime.
-Just wl_shm and FreeType for rendering.
+Native Go. No Quickshell, Qt, or GTK.
 
 01:21.500 --> 01:23.500
-22 MiB idle PSS in a single-display test.
-Memory use varies with scale and display count.
+~25 MiB idle PSS. A small footprint
+doesn’t have to mean fewer features.
 
 01:24.000 --> 01:25.500
 Want a simpler layout?

@@ -803,10 +803,10 @@
   sponsorPrompt.hidden = true;
   sponsorPrompt.setAttribute("aria-label", "Support OBAR");
   sponsorPrompt.innerHTML =
-    "<h2>Want to support Obar?</h2>" +
-    "<p>If Obar makes your desktop a little nicer, you can help me keep building it :)</p>" +
+    "<h2>Enjoying obar?</h2>" +
+    "<p>A coffee helps me keep working on obar :)</p>" +
     '<div class="sponsor-prompt-actions">' +
-    '<button class="sponsor-prompt-open" type="button">Sponsor</button>' +
+    '<button class="sponsor-prompt-open" type="button">Buy me a coffee</button>' +
     '<button class="sponsor-prompt-later" type="button">Maybe later</button>' +
     '<button class="sponsor-prompt-dismiss" type="button" aria-label="Dismiss sponsorship prompt">×</button>' +
     "</div>";
@@ -905,7 +905,7 @@
         document.querySelector(".sponsor-btn[data-sponsor-open]") ||
         document.querySelector("[data-sponsor-open]") ||
         document.querySelector(".brand");
-      if (target) target.focus();
+      if (target) target.focus({ preventScroll: true });
     }
   }
 
@@ -945,7 +945,7 @@
   sponsorPrompt
     .querySelector(".sponsor-prompt-later")
     .addEventListener("click", function () {
-      hideSponsorPrompt(true);
+      hideSponsorPrompt(false);
     });
 
   sponsorPrompt
@@ -957,6 +957,7 @@
   // Offer once per tab. Keep playback and active controls unobstructed.
   function offerSupport() {
     if (window.scrollY < 220 || overlayState.drawer || overlayState.modal) return;
+    if (document.querySelector("dialog[open]")) return;
     var movie = document.querySelector("video");
     if (movie && !movie.paused) return;
     if (document.activeElement.matches("input, textarea, select")) return;
