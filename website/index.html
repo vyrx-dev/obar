@@ -3,8 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OBAR · a native Wayland status bar in Go</title>
-<meta name="description" content="OBAR is a lightweight native Wayland status bar written in Go. wl_shm, FreeType and zwlr_layer_shell_v1. Install it, configure the layout, and read the module reference.">
+<title>obar</title>
+<meta name="description" content="A very lightweight bar for minimalists.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://vyrx-dev.github.io/obar/">
+<meta property="og:title" content="obar">
+<meta property="og:description" content="A very lightweight bar for minimalists.">
+<meta property="og:image" content="https://vyrx-dev.github.io/obar/assets/obar-og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="obar logo above a Wayland bar with workspaces, clock and system controls">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
 <script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
@@ -68,8 +77,8 @@
   <main class="content" id="main">
     <section class="zed-hero" aria-labelledby="hero-title">
       <div class="hero-grid" aria-hidden="true"></div>
-      <h1 id="hero-title">A quiet bar for a <span class="thin">sharp desktop.</span></h1>
-      <p class="hero-desc">A Wayland status bar written in Go. About <strong>25 MiB at idle</strong> (PSS). No GTK, Qt, QML, EGL or web runtime. Just <code>wl_shm</code> and FreeType for rendering.</p>
+      <h1 id="hero-title">A Wayland bar <span class="thin">for minimalists.</span></h1>
+      <p class="hero-desc">Written in Go. <strong>~25 MiB idle PSS.</strong> No GTK, Qt, QML, EGL or web runtime. Just <code>wl_shm</code> and FreeType for rendering.</p>
       <div class="btn-row">
         <a class="btn primary" href="installation.html">Install <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></a>
         <a class="btn" href="builder.html">Build a layout <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></a>
@@ -77,7 +86,7 @@
     </section>
 
     <figure id="demo" class="film">
-      <video controls playsinline preload="none" width="1440" height="1440" aria-label="Obar walkthrough" poster="assets/poster.webp" src="assets/obar.mp4">
+      <video controls playsinline preload="none" width="1440" height="1080" aria-label="Obar walkthrough" poster="assets/poster.webp" src="assets/obar.mp4">
         <track kind="captions" src="assets/obar.vtt" srclang="en" label="English">
         <a href="assets/obar.mp4">Watch the walkthrough</a>
       </video>
@@ -86,7 +95,7 @@
     <section id="resources">
       <h2>What stays running?</h2>
       <p>Obar loads modules on demand. Hide CPU, memory and disk and close their menus to stop those checks. The volume indicator still works when you hide the speaker icon.</p>
-      <aside class="note"><strong>Memory varies by setup.</strong> We measured 22 MiB of idle PSS on one display with all modules enabled. More displays and higher scaling need larger drawing buffers. RSS counts shared pages in full, so it can look higher.</aside>
+      <aside class="note"><strong>Memory varies by setup.</strong> Our idle benchmark averaged 22 MiB of proportional set size (PSS) with all modules enabled. Larger surfaces and higher scaling need more buffer memory. RSS counts shared pages in full, so it can look higher.</aside>
     </section>
 
     <section id="planned">
@@ -96,6 +105,7 @@
           <ul><li>Sway</li><li>Hyprland</li><li>MangoWC</li><li>labwc</li></ul>
         </li>
         <li>Lower memory and CPU use</li>
+        <li>Automatically suspend below a battery level you choose. Run a command with custom arguments before suspend, for example to lock the screen with <code>swaylock</code>.</li>
         <li>Native screenshots and annotations</li>
         <li>Drag the bar to the left or right edge</li>
         <li>View and manage Google Calendar events</li>

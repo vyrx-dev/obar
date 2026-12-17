@@ -354,6 +354,10 @@ def check_required_files() -> None:
         "assets/style.css",
         "assets/site.js",
         "assets/icons.svg",
+        "assets/obar-og.png",
+        "assets/obar.mp4",
+        "assets/obar.vtt",
+        "assets/poster.webp",
         "assets/screenshots/README.md",
     ]
     for name in required:

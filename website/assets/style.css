@@ -629,7 +629,7 @@ html[data-theme="light"] .theme-toggle .moon {
 }
 
 .film {
-  width: min(100%, 580px, 74vh);
+  width: min(100%, 800px, 100vh);
   margin: 32px auto;
 }
 .film video { display: block; width: 100%; height: auto; background: #efeee9; }
@@ -2253,8 +2253,8 @@ table.compact td {
   right: 16px;
   bottom: 16px;
   z-index: 90;
-  width: min(340px, calc(100vw - 32px));
-  padding: 15px;
+  width: min(310px, calc(100vw - 32px));
+  padding: 14px;
   border: 1px solid var(--border);
   background: var(--surface);
   box-shadow: var(--shadow);
