@@ -38,19 +38,19 @@
       </div>
       <nav class="side-nav" aria-label="Wiki">
         <p class="side-label">Start</p>
-        <a href="index.html"><span>Overview</span><span class="num">01</span></a>
-        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
-        <a href="installation.html"><span>Installation</span><span class="num">03</span></a>
+        <a href="index.html"><span>Overview</span></a>
+        <a href="installation.html"><span>Installation</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html"><span>Configuration</span><span class="num">04</span></a>
-        <a href="modules.html"><span>Modules</span><span class="num">05</span></a>
-        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">06</span></a>
-        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
-        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
+        <a href="configuration.html"><span>Configuration</span></a>
+        <a href="modules.html"><span>Modules</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span></a>
+        <p class="side-label">Help</p>
+        <a href="troubleshooting.html" aria-current="page"><span>Troubleshooting</span></a>
         <p class="side-label">Develop</p>
-        <a href="extending.html"><span>Extending OBAR</span><span class="num">09</span></a>
-        <a href="troubleshooting.html" aria-current="page"><span>Troubleshooting</span><span class="num">10</span></a>
-        <a href="contributing.html"><span>Contributing</span><span class="num">11</span></a>
+        <a href="extending.html"><span>Extending OBAR</span></a>
+        <a href="contributing.html"><span>Contributing</span></a>
       </nav>
     </div>
   </aside>
@@ -58,13 +58,8 @@
 
   <main class="content" id="main">
     <header class="page-head">
-      <p class="eyebrow">10 · troubleshooting</p>
       <h1>Troubleshooting</h1>
-      <p class="lead">OBAR is designed to keep running when an optional service is missing. Most problems are therefore quiet: a module is hidden, a placeholder is drawn, or one line is logged. These are the checks that usually find the cause.</p>
-      <div class="page-meta">
-        <span class="chip">9 common issues</span>
-        <span class="chip">copyable diagnostics</span>
-      </div>
+      <p class="lead">Find the symptom below. If a module is missing, first check that it’s enabled in the <a href="configuration.html#layout-editor">layout editor</a>.</p>
     </header>
 
     <div class="note">
@@ -227,13 +222,13 @@ fc-match "CaskaydiaCove Nerd Font"</code></pre>
     <p>Include the compositor and version, whether the issue survives an opaque/translucent toggle, and which module is affected. Do not paste <code>gh</code> tokens, notification bodies or <code>~/.config/gh/hosts.yml</code>.</p>
 
     <nav class="pager" aria-label="Previous and next">
-      <a class="prev" href="extending.html">
+      <a class="prev" href="battery-power.html">
         <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
-        <span class="pager-title">Extending OBAR</span>
+        <span class="pager-title">Battery &amp; power management</span>
       </a>
-      <a class="next" href="contributing.html">
+      <a class="next" href="extending.html">
         <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
-        <span class="pager-title">Contributing &amp; development</span>
+        <span class="pager-title">Extending OBAR</span>
       </a>
     </nav>
   </main>

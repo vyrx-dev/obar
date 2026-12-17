@@ -10,6 +10,7 @@ Exits non-zero if any check fails.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -36,7 +37,6 @@ VOID = {
     "wbr",
 }
 SKIP_SCHEMES = ("http://", "https://", "mailto:", "tel:", "data:", "javascript:")
-
 errors: list[str] = []
 warnings: list[str] = []
 
@@ -68,6 +68,7 @@ class Page(HTMLParser):
         self.has_css = False
         self.has_site_js = False
         self.line = 1
+        self.json_block: list[str] | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.tags.append(tag)
@@ -94,6 +95,9 @@ class Page(HTMLParser):
                 self.has_css = True
         if tag == "script" and values.get("src") == "assets/site.js":
             self.has_site_js = True
+
+        if tag == "code" and "language-json" in (values.get("class") or "").split():
+            self.json_block = []
 
         element_id = values.get("id")
         if element_id:
@@ -129,8 +133,18 @@ class Page(HTMLParser):
         if self.stack and self.stack[-1][0] == tag:
             self.stack.pop()
 
+    def handle_data(self, data: str) -> None:
+        if self.json_block is not None:
+            self.json_block.append(data)
+
     def handle_endtag(self, tag: str) -> None:
         line = self.getpos()[0]
+        if tag == "code" and self.json_block is not None:
+            try:
+                json.loads("".join(self.json_block))
+            except json.JSONDecodeError as exc:
+                fail(f"{self.path.name}:{line}: invalid JSON example: {exc}")
+            self.json_block = None
         if tag == "a" and self.anchor_depth > 0:
             self.anchor_depth -= 1
         if tag in VOID:
@@ -325,7 +339,6 @@ def check_js() -> None:
 def check_required_files() -> None:
     required = [
         "index.html",
-        "demo.html",
         "installation.html",
         "configuration.html",
         "modules.html",

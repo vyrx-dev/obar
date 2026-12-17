@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Configuration, layout &amp; appearance · OBAR</title>
-<meta name="description" content="The single OBAR layout.json file, every verified settings key, the drag-and-drop layout editor, compiled-in theme tokens, startup flags and runtime IPC commands.">
+<title>Configuration · OBAR</title>
+<meta name="description" content="Edit layout.json, preview bar and popup placement, move modules, and look up OBAR settings, defaults and commands.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
 <script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
@@ -38,49 +38,135 @@
       </div>
       <nav class="side-nav" aria-label="Wiki">
         <p class="side-label">Start</p>
-        <a href="index.html"><span>Overview</span><span class="num">01</span></a>
-        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
-        <a href="installation.html"><span>Installation</span><span class="num">03</span></a>
+        <a href="index.html"><span>Overview</span></a>
+        <a href="installation.html"><span>Installation</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html" aria-current="page"><span>Configuration</span><span class="num">04</span></a>
-        <a href="modules.html"><span>Modules</span><span class="num">05</span></a>
-        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">06</span></a>
-        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
-        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
+        <a href="configuration.html" aria-current="page"><span>Configuration</span></a>
+        <a href="modules.html"><span>Modules</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span></a>
+        <p class="side-label">Help</p>
+        <a href="troubleshooting.html"><span>Troubleshooting</span></a>
         <p class="side-label">Develop</p>
-        <a href="extending.html"><span>Extending OBAR</span><span class="num">09</span></a>
-        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">10</span></a>
-        <a href="contributing.html"><span>Contributing</span><span class="num">11</span></a>
+        <a href="extending.html"><span>Extending OBAR</span></a>
+        <a href="contributing.html"><span>Contributing</span></a>
       </nav>
     </div>
   </aside>
   <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
 
   <main class="content" id="main">
-    <header class="page-head">
-      <p class="eyebrow">04 · configuration</p>
-      <h1>Configuration, layout &amp; appearance</h1>
-      <p class="lead">There is one config file. It stores which modules are visible, where they sit, and a handful of view preferences. Everything else (palette, spacing, type, motion) is compiled in on purpose. This page documents each key, the layout editor, and every startup flag and IPC command.</p>
-      <div class="page-meta">
-        <span class="chip">layout.json</span>
-        <span class="chip">atomic writes</span>
-        <span class="chip">no theme DSL</span>
-      </div>
+    <header class="page-head" id="file">
+      <h1>Configuration</h1>
+      <p>Edit <code>~/.config/obar/layout.json</code> and save to apply changes. If you set <code>XDG_CONFIG_HOME</code>, the file is in <code>$XDG_CONFIG_HOME/obar/</code>.</p>
+      <p>Right-click empty bar space to <a href="#layout-editor">move or hide modules</a>.</p>
+      <nav class="quick-links" aria-label="Configuration shortcuts">
+        <a href="#reference">Settings</a><a href="#placement">Placement preview</a><a href="#module-rows">Modules</a><a href="#example">Default file</a><a href="#flags">Flags</a><a href="#ipc">Commands</a>
+      </nav>
     </header>
 
-    <h2 id="file">The config file</h2>
-    <p>OBAR stores the layout and settings in one JSON file.</p>
-    <div class="code">
-      <div class="code-head"><span>path</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-plain">${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json</code></pre>
+    <h2 id="reference">Settings</h2>
+    <p id="view-settings">Edit the keys under <code>settings</code>. Remove a key to restore its default.</p>
+
+    <h3 id="theming">Bar and popups</h3>
+    <div class="table-wrap view-settings">
+      <table>
+        <thead><tr><th>Key</th><th>Values</th><th>Default</th><th>Effect</th></tr></thead>
+        <tbody>
+          <tr><td><code>barPosition</code></td><td><code>bottom</code> · <code>top</code></td><td><code>bottom</code></td><td>Drag the bar to either edge. The <code>-position</code> flag takes priority for this session.</td></tr>
+          <tr><td><code>notifyPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code></td><td>With <code>auto</code>, notifications appear opposite the bar.</td></tr>
+          <tr><td><code>osdPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code></td><td>Place the volume and brightness indicators independently of notifications.</td></tr>
+          <tr><td><code>surfaceOpacity</code></td><td><code>opaque</code> · <code>dim</code></td><td><code>opaque</code></td><td>Double-click empty space to switch to 85% opacity. See <a href="blur.html">compositor blur</a>.</td></tr>
+          <tr><td><code>borderRadius</code></td><td>integer 0–16</td><td><code>0</code></td><td>Round popup corners in logical pixels. The bar stays square.</td></tr>
+        </tbody>
+      </table>
     </div>
 
-    <p>At startup, OBAR creates a missing file and fills absent keys with defaults without changing current values. Save <code>layout.json</code> to apply edits; see <a href="#live-reload">live reload</a>.</p>
+    <h3 id="module-settings">Workspaces, tray and labels</h3>
+    <div class="table-wrap view-settings">
+      <table>
+        <thead><tr><th>Key</th><th>Values</th><th>Default</th><th>Effect</th></tr></thead>
+        <tbody>
+          <tr><td><code>workspaceStyle</code></td><td><code>numbers</code> · <code>pills</code></td><td><code>numbers</code></td><td>Middle-click the workspace row to switch styles. Requires Niri.</td></tr>
+          <tr><td><code>trayMode</code></td><td><code>normal</code> · <code>drawer</code></td><td><code>normal</code></td><td>Show all icons or reveal them when you hover over the arrow.</td></tr>
+          <tr><td><code>textModules</code></td><td>array of IDs</td><td><code>[]</code></td><td>Replace icons with labels. Use <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code> or <code>updates</code>.</td></tr>
+        </tbody>
+      </table>
+    </div>
 
-    <h2 id="example">Default layout.json</h2>
-    <p>A new file is created at startup with these defaults. All fifteen module rows and all twelve settings are explicit. Rows draw in order within each section; an empty <code>mediaPlayer</code> selects automatically and an empty <code>textModules</code> keeps icon mode.</p>
+    <h3 id="media-settings">Media, timer and storage</h3>
+    <div class="table-wrap view-settings">
+      <table>
+        <thead><tr><th>Key</th><th>Values</th><th>Default</th><th>Effect</th></tr></thead>
+        <tbody>
+          <tr><td><code>mediaCompact</code></td><td><code>false</code> · <code>true</code></td><td><code>false</code></td><td>Show just the headphones icon when enabled.</td></tr>
+          <tr><td><code>mediaPlayer</code></td><td>player ID</td><td><code>""</code></td><td>Choose a player in the media menu. An empty string restores automatic selection.</td></tr>
+          <tr><td><code>timerProgress</code></td><td><code>true</code> · <code>false</code></td><td><code>true</code></td><td>Set to <code>false</code> to hide the countdown line. The timer still alerts you.</td></tr>
+          <tr><td><code>diskPaths</code></td><td>0–6 paths</td><td><code>5 folders</code></td><td>Scan <code>~/Downloads</code>, <code>~/Desktop</code>, <code>~/Music</code>, <code>~/Pictures</code> and <code>~/Videos</code> by default. Use <code>[]</code> to skip the folder scan.</td></tr>
+        </tbody>
+      </table>
+    </div>
 
+    <h2 id="placement">Placement preview</h2>
+    <p>With both overlays set to <code>auto</code>, moving the bar also moves notifications and the volume indicator. Pin either overlay to keep it on one edge. If it shares the bar’s edge, OBAR leaves room for the bar.</p>
+    <div class="placement" hidden>
+      <div class="placement-fields">
+        <label>Bar<select name="barPosition"><option>bottom</option><option>top</option></select></label>
+        <label>Notifications<select name="notifyPosition"><option>auto</option><option>top</option><option>bottom</option></select></label>
+        <label>Volume and brightness<select name="osdPosition"><option>auto</option><option>top</option><option>bottom</option></select></label>
+      </div>
+      <div class="screen" aria-hidden="true">
+        <div class="strip"><span>1　2　3</span><span>10:24</span></div>
+        <div class="toast-sample"><svg class="i"><use href="assets/icons.svg#bell"/></svg><span>Notification</span></div>
+        <div class="level-sample">60%</div>
+      </div>
+    </div>
+    <p>Merge these keys into your existing <code>settings</code> object.</p>
+    <div class="code" id="placement-code">
+      <div class="code-head"><span>json · settings</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-json">{
+  "barPosition": "bottom",
+  "notifyPosition": "auto",
+  "osdPosition": "auto"
+}</code></pre>
+    </div>
+
+    <h2 id="layout-editor">Layout editor</h2>
+    <p>Right-click empty bar space or run <code>obar --menu layout</code>. Drag a module within a column to reorder it or across columns to move it. Uncheck a module to hide it without losing its place. OBAR saves each drop or toggle.</p>
+    <h3 id="module-rows">Module rows</h3>
+    <p>To hide Disk by hand, find its row in <code>modules</code> and set <code>enabled</code> to <code>false</code>. Deleting the row brings Disk back.</p>
     <div class="code">
+      <div class="code-head"><span>json · one module row</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-json">{"id": "disk", "enabled": false, "section": "right", "order": 5}</code></pre>
+    </div>
+    <p>Use one row per <a href="modules.html#reference">module ID</a>. Set <code>section</code> to <code>left</code>, <code>center</code> or <code>right</code>. Within a section, <code>order</code> starts at zero and includes hidden modules. Missing modules return enabled in their default section.</p>
+    <h3 id="gestures">Mouse shortcuts</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Gesture</th><th>Action</th></tr></thead>
+        <tbody>
+          <tr><td>Right-click empty bar</td><td>Toggle the three-lane layout editor.</td></tr>
+          <tr><td>Middle-click empty bar</td><td>Open the wallpaper picker carousel.</td></tr>
+          <tr><td>Left-click, hold and drag</td><td>Move the bar between the bottom and top edges. A settled drop saves <code>barPosition</code>.</td></tr>
+          <tr><td>Double-click empty bar</td><td>Toggle base surface opacity between <code>1.0</code> and <code>0.85</code>.</td></tr>
+          <tr><td>Middle-click an icon module</td><td>Switch that module between its glyph and its text label.</td></tr>
+          <tr><td>Middle-click media</td><td>Toggle between the headphones + title label and the headphones alone.</td></tr>
+          <tr><td>Middle-click tray</td><td>Toggle normal icon row and hover drawer.</td></tr>
+          <tr><td>Middle-click clock</td><td>Open the timer card. Right-click opens the Notification Center; DND lives there and in <code>obar --notify dnd</code>.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="live-reload">Reload and reset</h2>
+    <p>OBAR creates the file on first launch. A save applies immediately. OBAR fills in missing defaults when it starts or next writes the file.</p>
+    <aside class="note"><strong>Changes missing?</strong> Invalid JSON or an invalid setting such as <code>"borderRadius": 20</code> stops the whole edit from loading. OBAR keeps your last working layout. Check the log for <code>obar: settings reload:</code>, fix the value and save again.</aside>
+    <p>Remove <code>modules</code> to reset the layout only. Save <code>{}</code> to reset everything. Back up the file first if you want to keep your changes.</p>
+    <h3 id="example">Default layout.json</h3>
+    <p id="top-level">The generated file contains a version number, 15 module rows and 12 settings. Use plain JSON without comments or trailing commas.</p>
+    <details class="defaults">
+      <summary>Complete default file</summary>
+      <div class="code">
       <div class="code-head"><span>json · layout.json</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-json">{
   "version": 1,
@@ -117,105 +203,9 @@
   }
 }</code></pre>
     </div>
+    </details>
 
-    <h2 id="reference">Key reference</h2>
-    <p>All keys are optional. Absent values use their defaults.</p>
-
-    <h3 id="top-level">Top level</h3>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Key</th><th>Type</th><th>Behavior</th></tr></thead>
-        <tbody>
-          <tr><td><code>version</code></td><td>number</td><td>Schema marker. Creation and saves write <code>1</code> when the key is absent. The current loader does not interpret the number.</td></tr>
-          <tr><td><code>modules</code></td><td>array</td><td>The ordered module layout. Missing arrays use the default rows, written by startup or the next save. See below.</td></tr>
-          <tr><td><code>settings</code></td><td>object</td><td>View preferences. Missing settings default, written by startup or the next save. A non-object value logs once and is treated as empty on load; a save repairs it.</td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <h3 id="module-rows">Module rows</h3>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Field</th><th>Type</th><th>Behavior</th></tr></thead>
-        <tbody>
-          <tr><td><code>id</code></td><td>string</td><td>One of the fifteen module IDs. Unknown IDs are dropped on load.</td></tr>
-          <tr><td><code>enabled</code></td><td>bool</td><td>Defaults to <code>true</code> when absent. A disabled row keeps its section and order, so re-enabling returns it to the same place.</td></tr>
-          <tr><td><code>section</code></td><td>string</td><td><code>left</code>, <code>center</code> or <code>right</code>. A bad value falls back to the module's default section.</td></tr>
-          <tr><td><code>order</code></td><td>number</td><td>Position within the section. Sections are renumbered stably on load, disabled rows included.</td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <p>Known IDs: <code>workspaces</code>, <code>media</code>, <code>recording</code>, <code>tray</code>, <code>updates</code>, <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>bluetooth</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>clock</code>. A legacy <code>"nix"</code> ID is migrated automatically to <code>"updates"</code> in both <code>modules</code> and <code>textModules</code>, keeping its section, order, enabled state and text mode.</p>
-
-    <p>The loader also normalizes the array: the first duplicate wins, missing known modules are appended enabled at the end of their default section, and the result is sorted by section then order. That is why an old file keeps working after a new module is added.</p>
-
-    <h3 id="view-settings">View settings</h3>
-    <div class="table-wrap view-settings">
-      <table>
-        <thead><tr><th>Key</th><th>Values</th><th>Default</th><th>Effect</th></tr></thead>
-        <tbody>
-          <tr><td><code>barPosition</code></td><td><code>bottom</code> · <code>top</code></td><td><code>bottom</code></td><td>Screen edge for the bar. Dragging the bar saves the new edge. An explicit <code>-position</code> flag wins on screen for the session and is not written back.</td></tr>
-          <tr><td><code>trayMode</code></td><td><code>normal</code> · <code>drawer</code></td><td><code>normal</code></td><td>Normal shows all icons. In drawer mode, hover over the chevron to reveal the icons together. Click an icon once the drawer opens.</td></tr>
-          <tr><td><code>surfaceOpacity</code></td><td><code>opaque</code> · <code>dim</code></td><td><code>opaque</code></td><td>Base surface alpha <code>1.0</code> or <code>0.85</code>. Text, icons, borders and panels stay opaque.</td></tr>
-          <tr><td><code>mediaCompact</code></td><td>bool</td><td><code>false</code></td><td>Set to <code>true</code> to show only the headphones icon. By default the title appears beside it (up to 32 characters). Middle-click to switch modes.</td></tr>
-          <tr><td><code>timerProgress</code></td><td>bool</td><td><code>true</code></td><td>Set to <code>false</code> to hide the line. The timer and alarms still work.</td></tr>
-          <tr><td><code>workspaceStyle</code></td><td><code>numbers</code> · <code>pills</code></td><td><code>numbers</code></td><td>Choose numbered cells or pills; middle-click the workspace row to toggle. Pills distinguish focused, active and urgent workspaces.</td></tr>
-          <tr><td><code>mediaPlayer</code></td><td>string</td><td><code>""</code> (automatic)</td><td>The player chosen in the media card. An empty string is stored explicitly and returns to automatic selection.</td></tr>
-          <tr><td><code>diskPaths</code></td><td>array of strings, max 6</td><td><code>5 folders</code></td><td>Folders <code>~/Downloads</code>, <code>~/Desktop</code>, <code>~/Music</code>, <code>~/Pictures</code>, <code>~/Videos</code>. Missing keys fall back to these five and startup or save writes them explicitly. Up to six paths are scanned and sorted by size; <code>[]</code> skips the scan and hides folders. Supports <code>~</code>; mount points get separate meters, nested paths are not double-counted, and inaccessible paths are skipped.</td></tr>
-          <tr><td><code>textModules</code></td><td>array of IDs</td><td><code>[]</code></td><td>Modules drawn with their text label instead of the glyph; <code>[]</code> is icon mode. Canonical order is <code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code>, <code>updates</code>. A legacy <code>nix</code> entry migrates to <code>updates</code> automatically. Unknown and duplicate IDs are dropped.</td></tr>
-          <tr><td><code>notifyPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code></td><td>Where notification popups sit. <code>auto</code> is opposite the bar edge. A pinned overlay that would share the bar's edge clears the bar automatically.</td></tr>
-          <tr><td><code>osdPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code></td><td>Same choice, independently, for the brightness and volume OSD.</td></tr>
-          <tr><td><code>borderRadius</code></td><td>integer 0–16</td><td><code>0</code></td><td>Rounds menus, panels, popups and the OSD; the bar stays square. Values above 16 are clamped; negative, fractional or non-numeric values are ignored.</td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <h2 id="live-reload">Live reload</h2>
-    <p>Save <code>layout.json</code> to apply changes automatically. Remove a setting to restore its default. OBAR fills missing keys on startup or its next save and preserves unknown settings.</p>
-    <p>If a save contains invalid JSON or a bad setting, OBAR keeps the last working layout. Check the log for <code>obar: settings reload:</code> and save the corrected file. An explicit <code>-position</code> flag takes priority over <code>barPosition</code>.</p>
-
-    <h2 id="layout-editor">The layout editor</h2>
-    <p>Right-click an empty part of the bar to toggle the editor. It is a three-lane drag-and-drop card, not a separate configuration program.</p>
-
-    <div class="grid two">
-      <div class="card">
-        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#layout"/></svg>
-        <h3>Three lanes</h3>
-        <p><code>left</code>, <code>center</code> and <code>right</code> are equal columns. Every module appears once, in its current lane, with its drag grip and a checkbox.</p>
-      </div>
-      <div class="card">
-        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#check"/></svg>
-        <h3>Only settled changes save</h3>
-        <p>Dragging a module across lanes or reordering it commits on a settled drop. The checkbox toggles visibility. Intermediate hover positions never touch the file.</p>
-      </div>
-    </div>
-
-    <p>Because disabled rows keep their section and order, unchecking <code>disk</code> and re-checking it later puts it back where it was. The editor also preserves <code>mediaPlayer</code>, <code>textModules</code>, every other settings key, and unknown keys in the document. External edits to <code>layout.json</code> reload automatically and update open editor rows.</p>
-
-    <h2 id="gestures">Empty-bar gestures</h2>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Gesture</th><th>Action</th></tr></thead>
-        <tbody>
-          <tr><td>Right-click empty bar</td><td>Toggle the three-lane layout editor.</td></tr>
-          <tr><td>Middle-click empty bar</td><td>Open the wallpaper picker carousel.</td></tr>
-          <tr><td>Left-click, hold and drag</td><td>Move the bar between the bottom and top edges. A settled drop saves <code>barPosition</code>.</td></tr>
-          <tr><td>Double-click empty bar</td><td>Toggle base surface opacity between <code>1.0</code> and <code>0.85</code>.</td></tr>
-          <tr><td>Middle-click an icon module</td><td>Switch that module between its glyph and its text label.</td></tr>
-          <tr><td>Middle-click media</td><td>Toggle between the headphones + title label and the headphones alone.</td></tr>
-          <tr><td>Middle-click tray</td><td>Toggle normal icon row and hover drawer.</td></tr>
-          <tr><td>Middle-click clock</td><td>Open the timer card. Right-click opens the Notification Center; DND lives there and in <code>obar --notify dnd</code>.</td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <p>Gestures only start on genuinely empty bar space. Every drawn module hit box, and the tray's per-icon boxes, is excluded, so a click on a module always belongs to that module.</p>
-
-    <h2 id="theming">Appearance</h2>
-    <p>Set <code>settings.surfaceOpacity</code> and <code>settings.borderRadius</code> in view settings, and configure <a href="blur.html">compositor blur</a> for translucency. To change other visual tokens, edit <code>internal/theme/theme.go</code> and rebuild OBAR.</p>
-
-    <h2 id="flags">Startup flags</h2>
+    <h2 id="flags">Command-line options</h2>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Flag</th><th>Default</th><th>Description</th></tr></thead>
@@ -223,42 +213,29 @@
           <tr><td><code>-version</code></td><td><code>false</code></td><td>Print the version and exit.</td></tr>
           <tr><td><code>--wiki</code></td><td><code>false</code></td><td>Open the OBAR documentation in your default browser and exit.</td></tr>
           <tr><td><code>--support</code></td><td><code>false</code></td><td>Open the project’s Ko-fi page in your default browser and exit.</td></tr>
-          <tr><td><code>-position</code></td><td><code>bottom</code></td><td>Screen edge: <code>bottom</code> or <code>top</code>. An explicit flag wins on screen for the session and is not written back to <code>layout.json</code>.</td></tr>
+          <tr><td><code>-position</code></td><td><code>bottom</code></td><td>Override the bar position for this session with <code>top</code> or <code>bottom</code>.</td></tr>
           <tr><td><code>-margin</code></td><td><code>0</code></td><td>Gap in logical pixels between OBAR and its screen edge, for coexisting with another reserved strip.</td></tr>
           <tr><td><code>-tray-show-passive</code></td><td><code>false</code></td><td>Show tray items whose <code>StatusNotifierItem</code> status is <code>Passive</code>.</td></tr>
-          <tr><td><code>-github</code></td><td><code>true</code></td><td>Enable the GitHub module when authenticated <code>gh</code> is available. Notifications can mark threads read on GitHub; the work and social tabs clear their own visible feed locally. <code>-github=false</code> disables it.</td></tr>
+          <tr><td><code>-github</code></td><td><code>true</code></td><td>Use <code>-github=false</code> to disable the <a href="modules.html#module-github">GitHub module</a>.</td></tr>
           <tr><td><code>-wallpaper-dir</code></td><td><em>XDG list</em></td><td>Directory to scan for wallpapers. Repeatable; replaces the default XDG directory search list.</td></tr>
         </tbody>
       </table>
     </div>
 
-    <h2 id="ipc">Runtime IPC commands</h2>
-    <p>A running instance listens on <code>$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock</code>. If <code>WAYLAND_DISPLAY</code> is a path, its basename is used in the socket name. These four IPC command families are separate from the eight startup flags. Each invocation is a one-shot request to that running bar and exits; it never starts a second instance. Card commands open their card and start its backend on demand even when that module is hidden in the layout, then stop the backend when the card closes. <code>--menu</code>, <code>--bar</code>, <code>--notify</code> and <code>--wall</code> are mutually exclusive, and the browser shortcuts <code>--wiki</code> and <code>--support</code> conflict with each other and with those IPC commands.</p>
-
-    <h3>Cards</h3>
-    <div class="code">
-      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">obar --menu              # print every card name
-obar --menu ai
-obar --menu battery       # alias: power
-obar --menu bluetooth
-obar --menu calendar      # alias: clock
-obar --menu cpu
-obar --menu disk
-obar --menu github
-obar --menu layout
-obar --menu media
-obar --menu memory        # alias: ram
-obar --menu notifications # alias: history
-obar --menu timer
-obar --menu updates       # aliases: last-update, nix
-obar --menu volume        # alias: audio
-obar --menu wallpaper
-obar --menu wifi</code></pre>
-    </div>
-
-    <p>Open a tray menu by clicking its icon.</p>
-
+    <h2 id="ipc">Commands for a running bar</h2>
+    <p>Run one command at a time. You can open a menu even if its module is hidden. The browser shortcuts <code>--wiki</code> and <code>--support</code> work without a running bar.</p>
+    <h3>Open a menu</h3>
+    <p>Use <code>obar --menu</code> to list names or <code>obar --menu wifi</code> to open Wi-Fi. Click a tray icon to open its own menu.</p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Menu names</th><th>Aliases</th></tr></thead>
+      <tbody>
+        <tr><td><code>calendar</code>, <code>timer</code>, <code>notifications</code></td><td><code>clock</code> for calendar, <code>history</code> for notifications</td></tr>
+        <tr><td><code>wifi</code>, <code>bluetooth</code>, <code>media</code>, <code>volume</code></td><td><code>audio</code> for volume</td></tr>
+        <tr><td><code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>battery</code></td><td><code>ram</code> for memory, <code>power</code> for battery</td></tr>
+        <tr><td><code>ai</code>, <code>github</code>, <code>updates</code></td><td><code>last-update</code> or <code>nix</code> for updates</td></tr>
+        <tr><td><code>layout</code>, <code>wallpaper</code></td><td>None</td></tr>
+      </tbody>
+    </table></div>
     <h3>Bar, notifications and wallpaper</h3>
     <div class="table-wrap">
       <table>
@@ -272,16 +249,6 @@ obar --menu wifi</code></pre>
           <tr><td><code>obar --wall [open|next|prev|random|set &lt;index&gt;]</code></td><td>Open the picker or change the wallpaper directly. Bare <code>--wall</code> opens the picker.</td></tr>
         </tbody>
       </table>
-    </div>
-
-    <div class="note">
-      <span class="note-label">No reload command</span>
-      <p>There is no <code>--reload</code> or <code>--quit</code> IPC command.</p>
-    </div>
-
-    <div class="note">
-      <span class="note-label">Reset the layout</span>
-      <p>Deleting <code>layout.json</code> and restarting OBAR creates a fresh default file at startup. While the bar is running, saving <code>{}</code> resets the live state to defaults, and removing <code>modules</code> restores the default module rows; the next OBAR save writes all absent defaults back.</p>
     </div>
 
     <nav class="pager" aria-label="Previous and next">
@@ -299,18 +266,18 @@ obar --menu wifi</code></pre>
   <aside class="toc" aria-label="On this page">
     <p class="toc-label">On this page</p>
     <nav>
-      <a href="#file">The config file</a>
-      <a href="#example">Default layout.json</a>
-      <a href="#reference">Key reference</a>
-      <a class="sub" href="#top-level">Top level</a>
+      <a href="#reference">Settings</a>
+      <a class="sub" href="#theming">Bar and popups</a>
+      <a class="sub" href="#module-settings">Workspaces, tray and labels</a>
+      <a class="sub" href="#media-settings">Media, timer and storage</a>
+      <a href="#placement">Placement preview</a>
+      <a href="#layout-editor">Layout editor</a>
       <a class="sub" href="#module-rows">Module rows</a>
-      <a class="sub" href="#view-settings">View settings</a>
-      <a href="#live-reload">Live reload</a>
-      <a href="#layout-editor">The layout editor</a>
-      <a href="#gestures">Empty-bar gestures</a>
-      <a href="#theming">Appearance</a>
-      <a href="#flags">Startup flags</a>
-      <a href="#ipc">Runtime IPC</a>
+      <a class="sub" href="#gestures">Mouse shortcuts</a>
+      <a href="#live-reload">Reload and reset</a>
+      <a class="sub" href="#example">Default layout.json</a>
+      <a href="#flags">Command-line options</a>
+      <a href="#ipc">Commands for a running bar</a>
     </nav>
   </aside>
 </div>

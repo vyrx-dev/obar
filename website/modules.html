@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Modules · OBAR</title>
-<meta name="description" content="All fifteen OBAR bar modules and the wallpaper picker: data sources, visual states, thresholds, click and scroll actions, and interactive cards. Includes a live preview stage.">
+<meta name="description" content="All fifteen OBAR bar modules and the wallpaper picker: data sources, visual states, thresholds, click and scroll actions, and interactive cards. Includes menu previews of eleven popup cards.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
 <script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
@@ -38,19 +38,19 @@
       </div>
       <nav class="side-nav" aria-label="Wiki">
         <p class="side-label">Start</p>
-        <a href="index.html"><span>Overview</span><span class="num">01</span></a>
-        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
-        <a href="installation.html"><span>Installation</span><span class="num">03</span></a>
+        <a href="index.html"><span>Overview</span></a>
+        <a href="installation.html"><span>Installation</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html"><span>Configuration</span><span class="num">04</span></a>
-        <a href="modules.html" aria-current="page"><span>Modules</span><span class="num">05</span></a>
-        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">06</span></a>
-        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
-        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
+        <a href="configuration.html"><span>Configuration</span></a>
+        <a href="modules.html" aria-current="page"><span>Modules</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span></a>
+        <p class="side-label">Help</p>
+        <a href="troubleshooting.html"><span>Troubleshooting</span></a>
         <p class="side-label">Develop</p>
-        <a href="extending.html"><span>Extending OBAR</span><span class="num">09</span></a>
-        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">10</span></a>
-        <a href="contributing.html"><span>Contributing</span><span class="num">11</span></a>
+        <a href="extending.html"><span>Extending OBAR</span></a>
+        <a href="contributing.html"><span>Contributing</span></a>
       </nav>
     </div>
   </aside>
@@ -58,81 +58,78 @@
 
   <main class="content" id="main">
     <header class="page-head">
-      <p class="eyebrow">05 · modules</p>
       <h1>Modules</h1>
-      <p class="lead">Fifteen modules are compiled into the bar, arranged across <code>left</code>, <code>center</code> and <code>right</code>. Each has a data source, a small set of visual states, and often a card. The wallpaper picker is a built-in surface rather than a module, and it is documented at the end.</p>
-      <div class="page-meta">
-        <span class="chip">15 modules</span>
-        <span class="chip">3 sections</span>
-        <span class="chip">middle-click text mode</span>
-      </div>
+      <p class="lead">Try the battery controls or GitHub tabs in the previews. Jump to the <a href="#reference">module reference</a> for controls and requirements.</p>
     </header>
 
-    <h2 id="workbench">Live preview</h2>
-    <p>Hover or focus a menu to see its card. The preview is a static rendering of the real layout language: obsidian surfaces, sage accents, frosted inner boxes, not a screenshot.</p>
+    <h2 id="workbench">Menu previews</h2>
+    <p class="preview-tip">Hover over a row or focus it with Tab. Follow the link for instructions.</p>
 
     <div class="workbench">
       <div class="module-list" aria-label="Menu index">
-        <a class="module-row is-active" href="#module-wifi" data-preview="wifi" data-preview-default data-title="Wi-Fi" data-note="NetworkManager strength glyph, a connected row with a neutral check plus band and IP, and an inline password prompt.">
+        <a class="module-row is-active" href="#module-wifi" data-preview="wifi" data-preview-default data-title="Wi-Fi">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg>
           <span class="mid"><strong>wifi</strong><span>NetworkManager</span></span>
           <span class="tag">right</span>
         </a>
-        <a class="module-row" href="#module-bluetooth" data-preview="bluetooth" data-title="Bluetooth" data-note="BlueZ adapter state, connected rows with a neutral check, pairing, and a card-scoped agent.">
+        <a class="module-row" href="#module-bluetooth" data-preview="bluetooth" data-title="Bluetooth">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#bluetooth"/></svg>
           <span class="mid"><strong>bluetooth</strong><span>BlueZ devices</span></span>
           <span class="tag">right</span>
         </a>
-        <a class="module-row" href="#module-volume" data-preview="volume" data-title="Volume" data-note="PipeWire level and mute state, with output, input and per-app boxes in one card.">
+        <a class="module-row" href="#module-volume" data-preview="volume" data-title="Volume">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#volume"/></svg>
           <span class="mid"><strong>volume</strong><span>PipeWire level</span></span>
           <span class="tag">right</span>
         </a>
-        <a class="module-row" href="#module-battery" data-preview="battery" data-title="Battery" data-note="A 280 px card: flat charge state plus percentage meter, icon power-mode segments, and 60/80/100 charge-limit segments.">
+        <a class="module-row" href="#module-battery" data-preview="battery" data-title="Battery">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#battery"/></svg>
           <span class="mid"><strong>battery</strong><span>UPower &amp; power profiles</span></span>
           <span class="tag">right</span>
         </a>
-        <a class="module-row" href="#module-github" data-preview="github" data-title="GitHub" data-note="Three tabs: unread notifications, PRs and issues, and social activity.">
+        <a class="module-row" href="#module-github" data-preview="github" data-title="GitHub">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#github"/></svg>
           <span class="mid"><strong>github</strong><span>gh notifications</span></span>
           <span class="tag">right</span>
         </a>
-        <a class="module-row" href="#module-media" data-preview="media" data-title="Media" data-note="MPRIS now playing. Left-click opens the card; right-click toggles playback.">
+        <a class="module-row" href="#module-media" data-preview="media" data-title="Media">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#media"/></svg>
           <span class="mid"><strong>media</strong><span>MPRIS now playing</span></span>
           <span class="tag">center</span>
         </a>
-        <a class="module-row" href="#module-ai" data-preview="ai" data-title="AI usage" data-note="Read-only account meters from ai-usagebar, with model-pool headings.">
+        <a class="module-row" href="#module-ai" data-preview="ai" data-title="AI usage">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#spark"/></svg>
           <span class="mid"><strong>ai</strong><span>ai-usagebar meters</span></span>
           <span class="tag">right</span>
         </a>
-        <a class="module-row" href="#module-clock" data-preview="calendar" data-title="Clock" data-note="Minute-boundary HH:MM. Left-click opens the calendar, right-click notifications, middle-click the timer.">
+        <a class="module-row" href="#module-clock" data-preview="calendar" data-title="Clock">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#clock"/></svg>
           <span class="mid"><strong>clock</strong><span>time, calendar &amp; timer</span></span>
           <span class="tag">right</span>
         </a>
-        <a class="module-row" href="notifications-osd.html#center" data-preview="notifications" data-title="Notification Center" data-note="Newest-first cards, five visible, with DND, clear-all, and individual dismiss. Also on right-click clock.">
+        <a class="module-row" href="notifications-osd.html#center" data-preview="notifications" data-title="Notification Center">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#bell"/></svg>
           <span class="mid"><strong>notifications</strong><span>center &amp; DND</span></span>
           <span class="tag">surface</span>
         </a>
-        <a class="module-row" href="configuration.html#layout-editor" data-preview="layout" data-title="Layout editor" data-note="Right-click empty bar to arrange all modules across three lanes. Only settled drops are saved.">
+        <a class="module-row" href="configuration.html#layout-editor" data-preview="layout" data-title="Layout editor">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#layout"/></svg>
           <span class="mid"><strong>layout editor</strong><span>three-lane drag &amp; drop</span></span>
           <span class="tag">surface</span>
         </a>
-        <a class="module-row" href="#module-wallpaper" data-preview="wallpaper" data-title="Wallpaper picker" data-note="Five-preview carousel, filename search, cached thumbnails, per-output apply through swaybg.">
+        <a class="module-row" href="#module-wallpaper" data-preview="wallpaper" data-title="Wallpaper picker">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#image"/></svg>
           <span class="mid"><strong>wallpaper</strong><span>picker &amp; swaybg</span></span>
           <span class="tag">surface</span>
         </a>
       </div>
 
-      <aside class="stage" data-stage aria-label="Interactive menu preview">
+      <aside class="stage" data-stage aria-label="Menu previews">
         <div class="stage-frame">
-          <p class="stage-hint">hover a menu <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arr"/></svg></p>
+          <div class="stage-picker" data-preview-picker hidden>
+            <label for="stage-preview-select">Menu</label>
+            <select id="stage-preview-select" data-preview-select></select>
+          </div>
           <div class="stage-body">
             <div class="stage-card" data-preview-card="wifi">
               <div class="mc-head">
@@ -203,16 +200,12 @@
               </div>
             </div>
             <div class="stage-card battery-card" data-preview-card="battery" hidden>
-              <div class="mc-head">
-                <div class="mc-title"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#battery"/></svg>battery</div>
-                <div class="mc-actions"><span class="quiet" style="font-size:9px">UPower</span></div>
-              </div>
               <div class="mc-body">
                 <div class="mc-meter-row"><span>charging</span><strong>79%</strong></div>
                 <div class="mc-meter" style="height:6px;margin-top:6px"><i style="width:79%"></i></div>
                 <div class="mc-heading-row"><span>power mode</span></div>
                 <div class="mc-seg" role="group" aria-label="Power mode">
-                  <button type="button" aria-pressed="false" aria-label="Power saver"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#leaf"/></svg></button>
+                  <button type="button" aria-pressed="false" aria-label="Power Saver"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#leaf"/></svg></button>
                   <button type="button" class="on" aria-pressed="true" aria-label="Balanced"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#scale"/></svg></button>
                   <button type="button" aria-pressed="false" aria-label="Performance"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#gauge"/></svg></button>
                 </div>
@@ -375,13 +368,14 @@
               </div>
             </div>
           </div>
+          <a class="stage-link" data-preview-link href="#module-wifi" hidden>Open Wi-Fi</a>
         </div>
       </aside>
     </div>
 
     <div class="note">
       <span class="note-label">Text mode</span>
-      <p>Ten modules (<code>cpu</code>, <code>memory</code>, <code>disk</code>, <code>ai</code>, <code>github</code>, <code>wifi</code>, <code>volume</code>, <code>battery</code>, <code>bluetooth</code> and <code>updates</code>) switch between glyph and text with a middle-click. The choice is stored in <code>settings.textModules</code>; a legacy <code>nix</code> entry migrates to <code>updates</code> automatically. The text label is always the fallback when the Nerd Font lacks a codepoint.</p>
+      <p>Middle-click a supported module to switch between an icon and a label. See <a href="configuration.html#module-settings">textModules</a> for the list.</p>
     </div>
 
     <svg class="rule" aria-hidden="true"><use href="assets/icons.svg#rule1"/></svg>
@@ -399,9 +393,8 @@
           <div><b>states</b><span>focused · active elsewhere · urgent · inactive</span></div>
           <div><b>actions</b><span>left-click focus · scroll to step · middle-click style</span></div>
         </div>
-        <p>Full-height sixteen-pixel cells sit flush against the left edge. The focused workspace is a raised neutral block with a semibold numeral; an active workspace on an unfocused monitor is a quieter recessed block; an urgent workspace gets a two-pixel danger bar at the bottom; inactive numerals stay dim.</p>
-        <p>Middle-click switches to the pill form without changing the row's width: a bright capsule marks the focused workspace, a quieter solid capsule marks an active workspace on an unfocused monitor, a danger dot marks urgent, and muted dots mark the rest. Focus moves morph the two affected cells with a <code>140 ms</code> glide. The choice persists as <code>settings.workspaceStyle</code>.</p>
-        <p>Left-click switches to a cell. Scrolling over the row steps to the previous or next workspace on that output. Niri is optional: its socket supplies workspace events and focused-output hints only. If <code>$NIRI_SOCKET</code> is unset, the row is absent and the rest of the bar works on any <code>zwlr_layer_shell_v1</code> compositor. Other workspace backends are not implemented yet.</p>
+        <p>Click a workspace to focus it or scroll to step through workspaces on that monitor. This row only appears when OBAR can connect to Niri.</p>
+        <p>Middle-click to switch between numbers and pills. The bright pill marks the focused workspace. A dimmer pill marks the active workspace on another monitor. A red dot signals urgency.</p>
       </article>
 
       <article class="module-doc" id="module-media">
@@ -411,8 +404,8 @@
           <div><b>label</b><span>headphones + title, 32-rune cap</span></div>
           <div><b>actions</b><span>left card · right play/pause · middle compact</span></div>
         </div>
-        <p>The centred label follows the selected MPRIS player. By default (<code>mediaCompact: false</code>) it draws the headphones glyph and the song title, capped at 32 runes. Playing text is primary; paused text drops to the same tone at 40% alpha. With no player, the module is hidden. Middle-click toggles compact icon-only mode (<code>mediaCompact: true</code>), where the label is the headphones glyph alone; the choice is persisted as <code>settings.mediaCompact</code>.</p>
-        <p>Left-click opens the media card: local cover art, a seek bar, previous/play-pause/next, and a player picker. The picker lists each player with its playing or paused status; the selected player carries a neutral check after its name and no selection band. The card only reads <code>Position</code> while it is open. Cover art is accepted from <code>file://</code> and <code>data:</code> sources with a 2 MB and 16 MP cap; remote art draws the neutral placeholder instead of adding an HTTP stack. The chosen player is stored in <code>settings.mediaPlayer</code>.</p>
+        <p>Click the track title to seek, change tracks or choose a player. A check marks the selected player. Right-click the bar label to play or pause.</p>
+        <p>Middle-click to hide the title and keep the headphones icon. The module disappears when no player is available.</p>
       </article>
 
       <article class="module-doc" id="module-recording">
@@ -432,8 +425,8 @@
           <div><b>modes</b><span>normal icon row · hover drawer</span></div>
           <div><b>actions</b><span>left item menu · middle toggle mode</span></div>
         </div>
-        <p>OBAR is both a StatusNotifierItem host and a watcher. If no watcher owns the name, it acquires it; if another watcher is running, it registers with that one and acts only as host. Icons are cached and SVG items are rasterised in-process, so no <code>rsvg-convert</code> or <code>gdk-pixbuf</code> is required. A missing icon draws a dim placeholder block rather than a hole.</p>
-        <p>Each icon has its own hit box. Left-click opens the item's <code>dbusmenu</code> card, including nested submenus, anchored to the clicked icon. Middle-click toggles the row between normal and hover-drawer mode, stored as <code>settings.trayMode</code>. In drawer mode, hover over the chevron: it moves left while the whole icon group appears together to its right, scaling as one group until the drawer settles. No icon has a hit box until the drawer is fully open, so an incomplete reveal cannot be clicked. The drawer collapses when the pointer leaves, except while a tray menu is open. Passive items stay hidden unless the bar was started with <code>-tray-show-passive</code>.</p>
+        <p>Click an icon to open its menu. Middle-click the tray to switch between a row of icons and a drawer. Hover over the arrow to expand the drawer. It stays open while you use a menu.</p>
+        <p>Missing an icon? Check <a href="troubleshooting.html#tray">passive tray items and watchers</a>.</p>
       </article>
 
       <article class="module-doc" id="module-updates">
@@ -554,9 +547,8 @@
           <div><b>states</b><span>charging · discharging · full · critical ≤10%</span></div>
           <div><b>card</b><span>flat state + % meter · power mode · charge-limit segments</span></div>
         </div>
-        <p>The glyph uses a ten-step array, swapped for the charging array while charging and a full glyph at 100%. Charging takes the sage green; a battery at or below 10% takes the danger red even while plugged in, because the alert wins. Text mode shows <code>bat 76%</code>.</p>
-        <p>Left-click the battery to see its charge and controls. Select leaf for power saver, scale for balanced, or gauge for performance. Available charge-limit buttons depend on the hardware and permissions. See <a href="battery-power.html">Battery &amp; power</a> for setup and fallback controls.</p>
-        <p>Switching the profile posts a native OBAR notification; repeated switches replace the existing toast in place instead of stacking another.</p>
+        <p>Click to see your charge and available controls. Choose the leaf for power saver, the scales for balanced or the gauge for performance. OBAR confirms the change with a notification.</p>
+        <p>If the charge limit is missing or read-only, check <a href="battery-power.html">battery support and permissions</a>.</p>
       </article>
 
       <article class="module-doc" id="module-clock">
@@ -592,7 +584,7 @@
     <nav class="pager" aria-label="Previous and next">
       <a class="prev" href="configuration.html">
         <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
-        <span class="pager-title">Configuration, layout &amp; appearance</span>
+        <span class="pager-title">Configuration</span>
       </a>
       <a class="next" href="blur.html">
         <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
@@ -604,7 +596,7 @@
   <aside class="toc" aria-label="On this page">
     <p class="toc-label">On this page</p>
     <nav>
-      <a href="#workbench">Live preview</a>
+      <a href="#workbench">Menu previews</a>
       <a href="#reference">Module reference</a>
       <a class="sub" href="#module-workspaces">workspaces</a>
       <a class="sub" href="#module-media">media</a>

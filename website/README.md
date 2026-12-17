@@ -19,11 +19,10 @@ checks, though a local server is closer to deployment.
 
 | File | Page |
 |---|---|
-| `index.html` | Overview, video stage, what you get, bottom supporters |
-| `demo.html` | Interactive hover previews of the eleven popup menus |
+| `index.html` | Overview, what you get, bottom supporters |
 | `installation.html` | Installation and first-run guide |
 | `configuration.html` | `layout.json`, layout editor, flags, IPC |
-| `modules.html` | All modules, with the same popup menu previews |
+| `modules.html` | All modules, with interactive popup menu previews |
 | `blur.html` | Translucency, blur regions, compositor rules |
 | `notifications-osd.html` | Notification daemon, center, toasts, OSD |
 | `battery-power.html` | UPower, power profiles, charge-limit segments, udev |
@@ -33,6 +32,13 @@ checks, though a local server is closer to deployment.
 
 Shared chrome lives in every page: the top bar, sidebar, page TOC, pager and
 footer. Shared visual tokens live in `assets/style.css`.
+
+## Homepage video
+
+**Watch demo** opens the 96-second walkthrough. The browser fetches
+`assets/obar.mp4` on demand. Without JavaScript the link opens the MP4
+directly. Keep the English captions in `assets/obar.vtt` and the duration
+in `index.html` in sync when replacing it.
 
 ## Add screenshots
 
@@ -46,25 +52,18 @@ Suggested captures:
 
 - `bar.png`: full bar strip at 100% scale.
 - `card-wifi.png`: the Wi-Fi hero card.
-- `card-battery.png`: the 216 px battery card with the 60/80/100 charge-limit segments.
+- `card-battery.png`: the battery card with the 60/80/100 charge-limit segments.
 - `osd.png`: the 240×54 volume OSD.
 - `blur.png`: translucent mode with a wallpaper behind it.
 
 Keep screenshots lossless (PNG) and reasonably sized. The site has no image
 pipeline; what you commit is what ships.
 
-## Add a demo video
-
-The overview has a pure-black 16:9 stage with a commented YouTube slot in
-`index.html` (`<!-- YOUTUBE_EMBED -->`). Replace the placeholder block with the
-iframe from that comment. There is no local video picker or upload path; the
-site stays static and makes no third-party requests until you add the embed.
-
 ## Sponsorship
 
 The header Sponsor button, modal, and bottom-right prompt are injected by
 `assets/site.js`. The four destinations mirror `.github/FUNDING.yml`. Edit the
-`FUNDING` array in `site.js` when the funding destinations change. The prompt
+`FUNDING` array in `site.js` when the funding destinations change. On the overview, the prompt
 waits for about ten seconds of active browsing and stores dismissal in
 `localStorage` under `obar-sponsor-dismissed`.
 
@@ -74,17 +73,19 @@ add invented supporters. The supporters block appears only on the homepage.
 
 ## Interactive menu previews
 
-`demo.html` and the top of `modules.html` share the `[data-stage]` workbench in
-`assets/site.js`. It lists only the eleven modules and surfaces that open a
-popup card. Hover or focus a row to swap the preview; click a row to open its
-reference. The stage shows the card alone, with no miniature bar strip. Bar-only
-modules stay documented in the full reference below.
+The top of `modules.html` uses the `[data-stage]` workbench in
+`assets/site.js`. It shows eleven example menus. At 940 px or below, a selector replaces
+the list when JavaScript is available. Test the battery options and GitHub tabs.
+
+In Configuration, try all three position controls. The clipboard must match the
+visible JSON. The complete generated file is under the reset instructions.
 
 ## Verify links and structure
 
 A small standard-library checker parses every page, verifies local `href` and
-`src` targets, resolves fragments, checks duplicate IDs and nested anchors, validates the
-icon sprite references, and reports missing required landmarks:
+`src` targets, resolves fragments, checks duplicate IDs and nested anchors,
+parses JSON examples, validates the icon sprite references and CSS/JS syntax,
+and reports missing required landmarks:
 
 ```bash
 python3 website/tools/check.py
