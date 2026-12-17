@@ -48,7 +48,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
-const version = "0.8.1"
+const version = "0.8.2"
 
 // recordingScriptFailureOnce keeps a missing or unexecutable screenrecord
 // script from logging one line per click.
@@ -872,6 +872,8 @@ func main() {
 	startedAt := time.Now()
 
 	showVersion := flag.Bool("version", false, "print version and exit")
+	openDocumentation := flag.Bool("wiki", false, "open the documentation wiki at "+wikiURL+" in your default browser")
+	openSupportPage := flag.Bool("support", false, "open the Ko-fi support page at "+supportURL+" in your default browser")
 	position := flag.String("position", "bottom", "screen edge for the bar: bottom or top")
 	margin := flag.Int("margin", 0, "gap in logical pixels another bar leaves between obar and its screen edge")
 	trayShowPassive := flag.Bool("tray-show-passive", false, "show tray items whose StatusNotifierItem status is Passive")
@@ -888,9 +890,24 @@ func main() {
 		fmt.Println("obar", version)
 		return
 	}
-	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set, notifyCommand.set); conflict != "" {
+	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set, notifyCommand.set, *openDocumentation, *openSupportPage); conflict != "" {
 		fmt.Fprintf(os.Stderr, "obar: %s\n", conflict)
 		os.Exit(2)
+	}
+	if *openDocumentation || *openSupportPage {
+		if len(flag.Args()) > 0 {
+			fmt.Fprintf(os.Stderr, "obar: unexpected argument %q\n", flag.Args()[0])
+			os.Exit(2)
+		}
+		name, target := "wiki", wikiURL
+		if *openSupportPage {
+			name, target = "support", supportURL
+		}
+		if err := openExternalURL(target); err != nil {
+			fmt.Fprintf(os.Stderr, "obar: %s: open %s: %v\n", name, target, err)
+			os.Exit(1)
+		}
+		return
 	}
 	if menuCommand.set {
 		name, list, err := menuCommandFromArgs(menuCommand, flag.Args())

@@ -132,7 +132,7 @@
           <tr><td>IPC socket</td><td>4096-byte line cap, at most 16 concurrent handlers, read and write deadlines.</td></tr>
           <tr><td><code>layout.json</code></td><td>1 MiB read/write cap, temp file + <code>fsync</code> + rename + parent-dir sync, serialized by <code>updateMu</code>.</td></tr>
           <tr><td>Subprocesses</td><td>Always <code>exec.CommandContext</code> with a timeout or deadline; never poll through a shell.</td></tr>
-          <tr><td>External URLs</td><td>Only validated <code>https://github.com/...</code> URLs reach <code>xdg-open</code>.</td></tr>
+          <tr><td>External URLs</td><td>Only validated <code>https://github.com/...</code> URLs, the fixed wiki URL <code>https://vyrx-dev.github.io/obar/</code> and the fixed Ko-fi URL <code>https://ko-fi.com/vyrxx</code> reach <code>xdg-open</code> through one bounded helper. CLI browser flags take no URL argument.</td></tr>
           <tr><td>Image tools</td><td>Absolute paths to ImageMagick, bounded concurrent decodes, tray icon cache capped at 128.</td></tr>
         </tbody>
       </table>

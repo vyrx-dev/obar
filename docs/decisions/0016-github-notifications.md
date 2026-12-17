@@ -87,7 +87,7 @@ per-thread mark-read, PATCH, DELETE, subscription, follow or star call.
 
 ## URL and failure rules
 
-Only a strict `https://github.com/...` page is allowed to reach `xdg-open`.
+Only a strict `https://github.com/...` page, the fixed documentation wiki URL (from `--wiki`) or the fixed Ko-fi URL `https://ko-fi.com/vyrxx` (from `--support`) is allowed to reach `xdg-open`.
 API subject URLs are mapped per subject type; a release opens the repo's
 release list, a null subject opens the repo, and anything unrecognised is a
 static row. Credentials, response bodies, stderr, titles and logins are never

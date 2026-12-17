@@ -152,7 +152,7 @@ CGO_ENABLED=1 go build -o obar ./cmd/obar
           <tr><td><code>imagemagick</code> (<code>magick</code> or <code>convert</code>)</td><td>204×115 previews for large wallpaper sources, cached on disk.</td><td>Sources up to 8 MP decode in-process; larger files are skipped.</td></tr>
           <tr><td><code>gh</code></td><td>GitHub notifications, followers and stars.</td><td>The GitHub module is hidden and one line is logged. <code>-github=false</code> hides it deliberately.</td></tr>
           <tr><td><code>ai-usagebar</code></td><td>AI usage via <code>ai-usagebar usage --json</code>.</td><td>The bar shows <code>ai --</code>; the card says the CLI is unavailable.</td></tr>
-          <tr><td><code>xdg-open</code></td><td>Opens a GitHub notification URL.</td><td>The card opens; clicking a row does nothing visible and logs once.</td></tr>
+          <tr><td><code>xdg-open</code></td><td>Opens the fixed documentation wiki and Ko-fi URLs from <code>obar --wiki</code> and <code>obar --support</code>, plus GitHub notification URLs.</td><td>The CLI commands print the URL and exit nonzero; the GitHub card still opens and clicking a row does nothing visible and logs once.</td></tr>
           <tr><td><code>gpu-screen-recorder</code> + <code>~/Scripts/screenrecord</code></td><td>The recording dot and its click action.</td><td>The dot never appears.</td></tr>
           <tr><td>BlueZ</td><td>The Bluetooth glyph, device list and pairing card.</td><td>The glyph is hidden; <code>NameOwnerChanged</code> brings it back when BlueZ returns.</td></tr>
           <tr><td>MPRIS player</td><td>The centred now-playing label and media card.</td><td>The label is hidden. mpv needs <code>mpv-mpris</code> to be visible.</td></tr>
@@ -229,7 +229,9 @@ obar --menu layout
 obar --notify history
 obar --notify dnd toggle
 obar --wall open
-obar --bar toggle</code></pre>
+obar --bar toggle
+obar --wiki
+obar --support</code></pre>
     </div>
 
     <p>The full command reference lives in <a href="configuration.html#ipc">Configuration</a>. Notification-specific commands are in <a href="notifications-osd.html#ipc">Notifications &amp; OSD</a>.</p>
