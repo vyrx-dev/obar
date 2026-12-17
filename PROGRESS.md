@@ -1,5 +1,12 @@
 # Progress
 
+## 0.8.3
+
+The wiki includes a browser layout editor with a desktop preview, drag-and-drop
+module placement and a complete `layout.json` export. The updated walkthrough
+covers bar gestures, menus and on-screen displays. The only executable change
+since 0.8.2 is the version number.
+
 ## 0.8.2
 
 `obar --wiki` opens the documentation and `obar --support` opens Ko-fi.
