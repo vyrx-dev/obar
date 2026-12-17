@@ -160,10 +160,10 @@ The four destinations mirror `.github/FUNDING.yml` exactly:
 Each modal option shows only the icon, the platform name, and the external
 arrow. There are no subtitle lines.
 
-The prompt appears on scroll, at most once per tab. Avoid interrupting video
-playback, menus or input. Dismissal persists in local storage. Respect reduced
-motion. Keep the homepage Ko-fi link and the FUNDING array in site.js aligned
-with .github/FUNDING.yml.
+Offer the prompt once per tab, after ten seconds and 220 pixels of scrolling.
+Keep it off Overview and avoid interrupting menus or input. Dismissal persists
+in local storage. Respect reduced motion. Keep the homepage Ko-fi link and the
+FUNDING array in site.js aligned with .github/FUNDING.yml.
 
 ## Keep Docs Aligned With Go
 

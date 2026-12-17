@@ -1736,18 +1736,26 @@ table.compact td {
   width: 100%;
   max-width: 1440px;
   margin: 0 auto;
-  padding: 22px clamp(14px, 2.4vw, 28px) 28px;
-  color: var(--muted);
-  font: 400 11.5px/1.7 var(--mono);
+  padding: 14px clamp(14px, 2.4vw, 28px) 20px;
+  color: var(--dim);
+  font: 400 14px/1.6 var(--sans);
+}
+
+.footer-inner span:last-child {
+  margin-left: auto;
 }
 
 .footer-inner a {
-  color: var(--dim);
+  display: inline-block;
+  padding: 8px 0;
+  color: var(--fg);
+  font-weight: 550;
   text-decoration: none;
 }
 
 .footer-inner a:hover {
-  color: var(--fg);
+  color: var(--accent-ink);
+  text-decoration: underline;
 }
 
 /* Scrim for the mobile drawer */
@@ -1904,11 +1912,6 @@ table.compact td {
     text-align: left;
     align-items: flex-start;
     margin-left: 0;
-  }
-
-  .footer-inner {
-    flex-direction: column;
-    align-items: flex-start;
   }
 }
 
@@ -2263,17 +2266,6 @@ table.compact td {
   transition: opacity 0.2s ease, transform 0.2s ease;
 }
 
-.sponsor-prompt {
-  border-radius: 12px;
-  border-top: 3px solid #d8937b;
-  background: color-mix(in srgb, #d8937b 7%, var(--surface));
-}
-.sponsor-prompt .sponsor-prompt-open {
-  background: #ffb697;
-  color: #28110b;
-  border-radius: 6px;
-  font-weight: 600;
-}
 .sponsor-prompt.is-visible {
   opacity: 1;
   transform: none;
@@ -2309,6 +2301,12 @@ table.compact td {
   letter-spacing: 0;
   text-transform: none;
   cursor: pointer;
+}
+
+.sponsor-prompt-actions .sponsor-prompt-open {
+  color: var(--accent-ink);
+  background: var(--accent-wash);
+  font-weight: 600;
 }
 
 .sponsor-prompt-actions button:hover {

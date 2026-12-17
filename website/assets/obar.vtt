@@ -25,104 +25,104 @@ Set the volume for each app.
 00:22.000 --> 00:25.000
 Switch from speakers to headphones.
 
-00:26.000 --> 00:28.500
+00:25.500 --> 00:27.500
+Volume rises from 42% to 72%.
+
+00:27.500 --> 00:29.500
+Brightness rises from 50% to 80%.
+
+00:30.000 --> 00:32.500
 Compare subscription limits.
 Antigravity is at 96% for the week.
 
-00:29.000 --> 00:31.500
+00:33.000 --> 00:35.500
 See the five busiest processes.
 
-00:31.500 --> 00:34.000
+00:35.500 --> 00:38.000
 Check the five biggest memory users.
 
-00:34.000 --> 00:36.000
+00:38.000 --> 00:40.000
 Disk tracks Downloads and Desktop.
 
-00:36.000 --> 00:40.500
+00:40.000 --> 00:44.500
 Add Music, Pictures and Videos to
 settings.diskPaths in layout.json.
 
-00:40.500 --> 00:42.500
+00:44.500 --> 00:46.500
 The menu updates on save.
 
-00:43.000 --> 00:45.000
+00:47.000 --> 00:49.000
 Last Update shows Fedora’s last upgrade.
 
-00:45.000 --> 00:46.750
+00:49.000 --> 00:50.750
 Obar detects Arch Linux and
 shows the last update date.
 
-00:47.000 --> 00:48.300
+00:51.000 --> 00:52.300
 View an unread GitHub notification.
 
-00:48.300 --> 00:49.700
+00:52.300 --> 00:53.700
 Browse pull requests and issues.
 
-00:49.700 --> 00:51.500
+00:53.700 --> 00:55.500
 See new stars and followers.
 
-00:52.500 --> 00:56.250
+00:56.500 --> 01:00.250
 Middle-click empty space to browse wallpapers.
 Click the center preview to apply it.
 
-00:56.250 --> 00:59.500
+01:00.250 --> 01:03.500
 The desktop switches from Fjord to Aurora.
 
-01:00.500 --> 01:04.000
+01:04.500 --> 01:08.000
 Middle-click the clock to start a timer.
 
-01:04.000 --> 01:08.000
+01:08.000 --> 01:12.000
 The amber line shrinks as time runs out.
 
-01:08.000 --> 01:11.500
+01:12.000 --> 01:15.500
 [Chimes] Four notifications stack
 at the bottom of the desktop.
 
-01:12.000 --> 01:14.500
+01:16.000 --> 01:18.500
 Right-click the clock to see notifications.
 
-01:15.000 --> 01:19.300
+01:19.000 --> 01:23.300
 Hold and drag the bar to either edge.
 
-01:19.500 --> 01:21.500
+01:23.500 --> 01:25.500
 Native Go. No Quickshell, Qt, or GTK.
 
-01:21.500 --> 01:23.500
-~25 MiB idle PSS. A small footprint
-doesn’t have to mean fewer features.
+01:25.500 --> 01:28.000
+~25 MiB idle PSS. I don't think functionality and optimization
+have to come at the expense of each other.
 
-01:24.000 --> 01:25.500
+01:28.000 --> 01:29.500
 Want a simpler layout?
 
-01:25.500 --> 01:28.500
+01:29.500 --> 01:32.500
 Hide the system meters and close their menus
 to stop their checks.
 
-01:29.000 --> 01:31.000
+01:33.000 --> 01:35.000
 Middle-click Glide to restore the numbers.
 
-01:31.500 --> 01:37.000
+01:35.500 --> 01:41.000
 Middle-click icons for text labels.
 Middle-click again to restore the icons.
 
-01:37.000 --> 01:39.000
+01:41.000 --> 01:43.000
 Numbered workspaces, a centered clock
 and the essentials on the right.
 
-01:39.500 --> 01:42.500
-Use the layout builder in the wiki.
-Preview your settings in the browser.
+01:43.500 --> 01:46.450
+Need a hand? Run obar --wiki.
 
-01:42.500 --> 01:45.500
-Try transparency and rounded popup corners.
+01:46.500 --> 01:48.500
+Open the website and choose Build a layout.
 
-01:45.500 --> 01:47.000
-Copy the file and save it as
-~/.config/obar/layout.json.
+01:48.500 --> 01:53.825
+Drag a module to move it. The bar updates as you go.
 
-01:47.000 --> 01:49.950
-The CPU menu uses the saved transparency
-and corner radius.
-
-01:50.000 --> 01:55.900
+01:54.000 --> 01:59.900
 An all-in-one bar for minimalists.

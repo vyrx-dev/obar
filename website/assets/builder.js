@@ -28,7 +28,6 @@
   };
 
   var preview = document.getElementById("preview");
-  var previewCaption = document.getElementById("preview-caption");
   var previewSections = {
     left: document.getElementById("preview-left"),
     center: document.getElementById("preview-center"),
@@ -48,6 +47,7 @@
   var copyTimer = null;
   var statusTimer = null;
   var draggingId = null;
+  var pickedId = null;
 
   function clone(value) {
     return JSON.parse(JSON.stringify(value));
@@ -201,11 +201,6 @@
     };
   }
 
-  function resolveOverlay(position, barPosition) {
-    if (position === "top" || position === "bottom") return position;
-    return barPosition === "top" ? "bottom" : "top";
-  }
-
   function svgIcon(name) {
     var svg = document.createElementNS(SVG_NS, "svg");
     svg.setAttribute("class", "i");
@@ -297,14 +292,12 @@
     var s = layout.settings;
     preview.dataset.bar = s.barPosition;
     preview.dataset.opacity = s.surfaceOpacity;
-    preview.style.setProperty("--bp-radius", s.borderRadius + "px");
+    document.getElementById("borderRadius-value").style.borderRadius = s.borderRadius + "px";
 
-    var notifyEdge = resolveOverlay(s.notifyPosition, s.barPosition);
-    var osdEdge = resolveOverlay(s.osdPosition, s.barPosition);
-    preview.dataset.notifyEdge = notifyEdge;
-    preview.dataset.notifySame = notifyEdge === s.barPosition ? "true" : "false";
-    preview.dataset.osdEdge = osdEdge;
-    preview.dataset.osdSame = osdEdge === s.barPosition ? "true" : "false";
+    var autoEdge = s.barPosition === "top" ? "bottom" : "top";
+    ["notifyPosition", "osdPosition"].forEach(function (key) {
+      document.getElementById("set-" + key).options[0].textContent = "Auto (" + autoEdge + ")";
+    });
 
     previewSections.left.textContent = "";
     previewSections.center.textContent = "";
@@ -313,15 +306,6 @@
       if (!item.enabled) return;
       previewSections[item.section].appendChild(buildPreviewModule(item.id, s));
     });
-
-    var notifyText = s.notifyPosition === "auto" ? "auto (" + notifyEdge + ")" : s.notifyPosition;
-    var osdText = s.osdPosition === "auto" ? "auto (" + osdEdge + ")" : s.osdPosition;
-    previewCaption.textContent =
-      "Bar " + s.barPosition +
-      " · " + (s.surfaceOpacity === "dim" ? "dim 85%" : "opaque") +
-      " · radius " + s.borderRadius + " px" +
-      " · notifications " + notifyText +
-      " · OSD " + osdText;
   }
 
   function refresh() {
@@ -331,30 +315,47 @@
     renderPreview(layout);
   }
 
-  function syncTextCheckboxes() {
-    var canonical = canonicalTextModules(state.settings.textModules);
-    document.querySelectorAll('input[data-setting="textModules"]').forEach(function (input) {
-      input.checked = canonical.indexOf(input.dataset.value) !== -1;
-    });
+  function setSwitchState(id, text) {
+    var el = document.getElementById(id);
+    if (el) el.textContent = text;
   }
 
   function syncStaticControls() {
     var s = state.settings || {};
-    document.getElementById("set-barPosition").value = pick(s.barPosition, ["bottom", "top"], "bottom");
-    document.getElementById("set-surfaceOpacity").value = pick(s.surfaceOpacity, ["opaque", "dim"], "opaque");
+    var barPosition = pick(s.barPosition, ["bottom", "top"], "bottom");
+    var surfaceOpacity = pick(s.surfaceOpacity, ["opaque", "dim"], "opaque");
     var radius = canonicalBorderRadius(s.borderRadius);
+    var notifyPosition = pick(s.notifyPosition, ["auto", "top", "bottom"], "auto");
+    var osdPosition = pick(s.osdPosition, ["auto", "top", "bottom"], "auto");
+    var workspaceStyle = pick(s.workspaceStyle, ["numbers", "pills"], "numbers");
+    var trayMode = pick(s.trayMode, ["normal", "drawer"], "normal");
+    var timerProgress = typeof s.timerProgress === "boolean" ? s.timerProgress : true;
+    var textModules = canonicalTextModules(s.textModules);
+
+    document.getElementById("set-barPosition").value = barPosition;
+    var opacityInput = document.getElementById("set-surfaceOpacity");
+    opacityInput.checked = surfaceOpacity === "dim";
+    setSwitchState("surfaceOpacity-state", surfaceOpacity === "dim" ? "On" : "Off");
+
     document.getElementById("set-borderRadius").value = String(radius);
     document.getElementById("borderRadius-value").textContent = radius + " px";
-    document.getElementById("set-notifyPosition").value = pick(s.notifyPosition, ["auto", "top", "bottom"], "auto");
-    document.getElementById("set-osdPosition").value = pick(s.osdPosition, ["auto", "top", "bottom"], "auto");
-    document.getElementById("set-workspaceStyle").value = pick(s.workspaceStyle, ["numbers", "pills"], "numbers");
-    document.getElementById("set-trayMode").value = pick(s.trayMode, ["normal", "drawer"], "normal");
-    document.getElementById("set-mediaCompact").checked = !!s.mediaCompact;
-    document.getElementById("set-timerProgress").checked = typeof s.timerProgress === "boolean" ? s.timerProgress : true;
+
+    document.getElementById("set-notifyPosition").value = notifyPosition;
+    document.getElementById("set-osdPosition").value = osdPosition;
+    document.getElementById("set-workspaceStyle").value = workspaceStyle;
+    document.getElementById("set-trayMode").value = trayMode;
+    document.getElementById("set-mediaDisplay").value = s.mediaCompact ? "icon" : "title";
+    document.getElementById("set-textModules").value =
+      textModules.length === TEXT_MODULE_IDS.length ? "yes" : "no";
+
+    var timerInput = document.getElementById("set-timerProgress");
+    timerInput.checked = timerProgress;
+    setSwitchState("timerProgress-state", timerProgress ? "On" : "Off");
+
     document.getElementById("set-mediaPlayer").value = typeof s.mediaPlayer === "string" ? s.mediaPlayer : "";
   }
 
-  function buildModuleRow(item, index, count, section, textSet, inDisabledTray, preserveOpenId) {
+  function buildModuleRow(item, inDisabledTray) {
     var row = document.createElement("div");
     row.className = "b-row" + (item.enabled ? "" : " is-disabled");
     row.dataset.module = item.id;
@@ -362,125 +363,55 @@
     row.draggable = true;
     row.setAttribute("role", "listitem");
 
-    var grip = document.createElement("span");
-    grip.className = "b-grip";
-    grip.setAttribute("aria-hidden", "true");
-    row.appendChild(grip);
-
-    var nameLabel = document.createElement("label");
-    nameLabel.className = "b-row-name";
-    nameLabel.setAttribute("for", "module-enabled-" + item.id);
-    nameLabel.title = "Enable or disable this module";
     var enabled = document.createElement("input");
     enabled.type = "checkbox";
+    enabled.className = "b-row-check";
     enabled.id = "module-enabled-" + item.id;
     enabled.checked = item.enabled;
     enabled.dataset.module = item.id;
     enabled.dataset.field = "enabled";
     enabled.setAttribute("aria-label", "Enable " + item.id + " module");
+    row.appendChild(enabled);
+
+    if (inDisabledTray) {
+      var staticName = document.createElement("span");
+      staticName.className = "b-row-name b-row-static";
+      var staticId = document.createElement("span");
+      staticId.className = "b-mod-id";
+      staticId.textContent = item.id;
+      staticName.appendChild(staticId);
+      row.appendChild(staticName);
+      return row;
+    }
+
+    var pickButton = document.createElement("button");
+    pickButton.type = "button";
+    pickButton.className = "b-row-name";
+    pickButton.id = "module-pick-" + item.id;
+    pickButton.dataset.module = item.id;
+    pickButton.setAttribute("aria-pressed", pickedId === item.id ? "true" : "false");
+    pickButton.setAttribute("aria-label", "Move " + item.id + ". Press Space or Enter to pick up.");
+    pickButton.title = "Drag, or click to pick up";
+
+    var grip = document.createElement("span");
+    grip.className = "b-grip";
+    grip.setAttribute("aria-hidden", "true");
+
     var idSpan = document.createElement("span");
     idSpan.className = "b-mod-id";
     idSpan.textContent = item.id;
-    nameLabel.appendChild(enabled);
-    nameLabel.appendChild(idSpan);
-    row.appendChild(nameLabel);
 
-    var textCell = document.createElement("div");
-    textCell.className = "b-row-text-cell";
-    if (TEXT_MODULE_IDS.indexOf(item.id) !== -1) {
-      var textLabel = document.createElement("label");
-      textLabel.className = "b-text-toggle";
-      textLabel.setAttribute("for", "module-text-" + item.id);
-      textLabel.title = "Show a text label instead of the icon";
-      var textInput = document.createElement("input");
-      textInput.type = "checkbox";
-      textInput.id = "module-text-" + item.id;
-      textInput.checked = textSet.indexOf(item.id) !== -1;
-      textInput.dataset.setting = "textModules";
-      textInput.dataset.value = item.id;
-      textInput.setAttribute("aria-label", "Use text label for " + item.id);
-      var textSpan = document.createElement("span");
-      textSpan.textContent = "Text";
-      textLabel.appendChild(textInput);
-      textLabel.appendChild(textSpan);
-      textCell.appendChild(textLabel);
-    }
-    row.appendChild(textCell);
-
-    var details = document.createElement("details");
-    details.className = "b-row-more";
-    if (preserveOpenId === item.id) details.open = true;
-
-    var summary = document.createElement("summary");
-    summary.className = "b-more-toggle";
-    summary.setAttribute("aria-label", "Move or change section for " + item.id);
-    summary.textContent = "Move";
-    details.appendChild(summary);
-
-    var panel = document.createElement("div");
-    panel.className = "b-more-panel";
-
-    var up = document.createElement("button");
-    up.type = "button";
-    up.className = "b-mini";
-    up.id = "module-up-" + item.id;
-    up.dataset.module = item.id;
-    up.dataset.field = "up";
-    up.textContent = "↑ Earlier";
-    up.title = "Move earlier in " + section;
-    up.setAttribute("aria-label", "Move " + item.id + " earlier in " + section);
-    up.disabled = inDisabledTray || index === 0;
-
-    var down = document.createElement("button");
-    down.type = "button";
-    down.className = "b-mini";
-    down.id = "module-down-" + item.id;
-    down.dataset.module = item.id;
-    down.dataset.field = "down";
-    down.textContent = "↓ Later";
-    down.title = "Move later in " + section;
-    down.setAttribute("aria-label", "Move " + item.id + " later in " + section);
-    down.disabled = inDisabledTray || index === count - 1;
-
-    var sectionLabel = document.createElement("label");
-    sectionLabel.className = "b-more-section";
-    sectionLabel.setAttribute("for", "module-section-" + item.id);
-    var sectionSpan = document.createElement("span");
-    sectionSpan.textContent = "Section";
-    var sectionSelect = document.createElement("select");
-    sectionSelect.className = "b-small b-mod-section";
-    sectionSelect.id = "module-section-" + item.id;
-    sectionSelect.dataset.module = item.id;
-    sectionSelect.dataset.field = "section";
-    sectionSelect.setAttribute("aria-label", "Section for " + item.id);
-    SECTIONS.forEach(function (name) {
-      var option = document.createElement("option");
-      option.value = name;
-      option.textContent = name;
-      sectionSelect.appendChild(option);
-    });
-    sectionSelect.value = item.section;
-    sectionLabel.appendChild(sectionSpan);
-    sectionLabel.appendChild(sectionSelect);
-
-    panel.appendChild(up);
-    panel.appendChild(down);
-    panel.appendChild(sectionLabel);
-    details.appendChild(panel);
-    row.appendChild(details);
+    pickButton.appendChild(grip);
+    pickButton.appendChild(idSpan);
+    row.appendChild(pickButton);
     return row;
   }
 
-  function renderModules() {
+  function renderModules(focusModuleId) {
     state.modules = normalizeModules(state.modules);
     var active = document.activeElement;
-    var activeId = active && active.id ? active.id : null;
-    var oldRow = active && active.closest ? active.closest(".b-row") : null;
-    var oldModuleId = oldRow ? oldRow.dataset.module : null;
-    var openDetails = modulesList.querySelector(".b-row-more[open]");
-    var openRow = openDetails && openDetails.closest ? openDetails.closest(".b-row") : null;
-    var preserveOpenId = openRow ? openRow.dataset.module : null;
-    var textSet = canonicalTextModules(state.settings.textModules);
+    var activeInList = !!(active && modulesList.contains(active));
+    var activeId = activeInList && active.id ? active.id : null;
     modulesList.textContent = "";
 
     var board = document.createElement("div");
@@ -490,21 +421,24 @@
       var column = document.createElement("section");
       column.className = "b-column";
       column.dataset.section = section;
+      column.tabIndex = 0;
       var headingId = "column-title-" + section;
-      column.setAttribute("aria-labelledby", headingId);
+      var headingText = section.charAt(0).toUpperCase() + section.slice(1);
 
       var items = state.modules.filter(function (item) {
         return item.enabled && item.section === section;
       });
+      var countText = items.length === 1 ? "1 module" : items.length + " modules";
+      column.setAttribute("aria-labelledby", headingId);
 
       var head = document.createElement("header");
       head.className = "b-column-head";
       var heading = document.createElement("h3");
       heading.id = headingId;
-      heading.textContent = section.charAt(0).toUpperCase() + section.slice(1);
+      heading.textContent = headingText;
       var count = document.createElement("span");
       count.className = "b-count";
-      count.textContent = items.length === 1 ? "1 module" : items.length + " modules";
+      count.textContent = countText;
       head.appendChild(heading);
       head.appendChild(count);
 
@@ -512,8 +446,8 @@
       list.className = "b-column-list";
       list.dataset.section = section;
       list.setAttribute("role", "list");
-      items.forEach(function (item, index) {
-        list.appendChild(buildModuleRow(item, index, items.length, section, textSet, false, preserveOpenId));
+      items.forEach(function (item) {
+        list.appendChild(buildModuleRow(item, false));
       });
 
       var empty = document.createElement("p");
@@ -550,7 +484,7 @@
     trayTitle.appendChild(trayCount);
     var trayHint = document.createElement("p");
     trayHint.className = "b-disabled-hint";
-    trayHint.textContent = "Uncheck a module or drop it here. It keeps its place in its section.";
+    trayHint.textContent = "Check a module to enable it. Drop it here to hide it.";
     trayHead.appendChild(trayTitle);
     trayHead.appendChild(trayHint);
 
@@ -558,8 +492,8 @@
     trayList.className = "b-disabled-list";
     trayList.dataset.droppable = "disabled";
     trayList.setAttribute("role", "list");
-    disabledItems.forEach(function (item, index) {
-      trayList.appendChild(buildModuleRow(item, index, disabledItems.length, item.section, textSet, true, preserveOpenId));
+    disabledItems.forEach(function (item) {
+      trayList.appendChild(buildModuleRow(item, true));
     });
     var trayEmpty = document.createElement("p");
     trayEmpty.className = "b-disabled-empty";
@@ -570,17 +504,39 @@
     tray.appendChild(trayList);
     modulesList.appendChild(tray);
 
-    if (activeId) {
-      var restore = document.getElementById(activeId);
-      if (restore && !restore.disabled) {
-        restore.focus();
+    updatePickUI();
+
+    if (focusModuleId) {
+      var movedButton = modulesList.querySelector(
+        '.b-column .b-row[data-module="' + focusModuleId + '"] button.b-row-name'
+      );
+      if (movedButton) {
+        movedButton.focus();
         return;
       }
     }
-    if (oldModuleId) {
-      var newRow = modulesList.querySelector('.b-row[data-module="' + oldModuleId + '"]');
-      var summary = newRow ? newRow.querySelector("summary") : null;
-      if (summary) summary.focus();
+    if (activeId) {
+      var restore = document.getElementById(activeId);
+      if (restore && modulesList.contains(restore) && !restore.disabled) {
+        restore.focus();
+      }
+    }
+  }
+
+  function updatePickUI() {
+    if (!modulesList) return;
+    modulesList.classList.toggle("is-picking", !!pickedId);
+    var rows = modulesList.querySelectorAll(".b-row");
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var inTray = !!row.closest(".b-disabled");
+      var picked = !!pickedId && row.dataset.module === pickedId && !inTray;
+      row.classList.toggle("is-picked", picked);
+      var button = row.querySelector("button.b-row-name");
+      if (button) {
+        button.setAttribute("aria-pressed", picked ? "true" : "false");
+        button.title = picked ? "Picked. Click a row or column to drop." : "Drag, or click to pick up";
+      }
     }
   }
 
@@ -633,7 +589,6 @@
     syncStaticControls();
     renderDiskPaths();
     renderModules();
-    syncTextCheckboxes();
     refresh();
   }
 
@@ -685,6 +640,7 @@
     if (item.enabled === !!enabled) return false;
     item.enabled = !!enabled;
     state.modules = normalizeModules(modules);
+    pickedId = null;
     renderModules();
     refresh();
     return true;
@@ -725,61 +681,94 @@
     item.section = targetSection;
     targetList.splice(insertAt, 0, item);
     rebuildFromSections(lists);
-    renderModules();
+    pickedId = null;
+    renderModules(id);
     refresh();
     return true;
   }
 
-  function moveModuleToSection(id, targetSection) {
-    if (!validSection(targetSection)) return false;
-    var modules = normalizeModules(state.modules);
-    var item = findModule(modules, id);
-    if (!item || item.section === targetSection) return false;
+  function cancelPick(silent) {
+    if (!pickedId) return false;
+    pickedId = null;
+    updatePickUI();
+    if (!silent) setStatus("Move cancelled.");
+    return true;
+  }
 
-    if (item.enabled) {
-      var moved = moveModule(id, targetSection);
-      if (moved) setStatus("Moved " + id + " to " + targetSection + ".");
-      return moved;
+  function pickup(id) {
+    var item = findModule(normalizeModules(state.modules), id);
+    if (!item || !item.enabled) return;
+    pickedId = id;
+    updatePickUI();
+    setStatus("Picked " + id + ". Click a row or column to drop, or press Escape to cancel.");
+    var row = modulesList.querySelector('.b-column .b-row[data-module="' + id + '"]');
+    var button = row ? row.querySelector("button.b-row-name") : null;
+    if (button) button.focus({ preventScroll: true });
+  }
+
+  function dropOnRow(targetRow) {
+    if (!pickedId || !targetRow) return false;
+    var column = targetRow.closest(".b-column");
+    if (!column) return false;
+    var targetId = targetRow.dataset.module;
+    if (targetId === pickedId) {
+      cancelPick(false);
+      return true;
     }
-
-    var lists = { left: [], center: [], right: [] };
-    modules.forEach(function (candidate) {
-      lists[candidate.section].push(candidate);
+    var id = pickedId;
+    var section = column.dataset.section;
+    var list = targetRow.parentElement;
+    var rows = Array.prototype.slice.call(list.querySelectorAll(".b-row")).filter(function (row) {
+      return row.dataset.module !== id;
     });
-    var sourceList = lists[item.section];
-    var pos = sourceList.indexOf(item);
-    if (pos !== -1) sourceList.splice(pos, 1);
-    lists[targetSection].push(item);
-    rebuildFromSections(lists);
-    renderModules();
-    refresh();
-    setStatus("Changed " + id + " section to " + targetSection + ".");
-    return true;
+    var index = rows.indexOf(targetRow);
+    if (index < 0) index = rows.length;
+    var moved = moveModule(id, section, index);
+    if (moved) setStatus("Moved " + id + " to " + section + " before " + targetId + ".");
+    return moved;
   }
 
-  function moveModuleBy(id, delta) {
-    var modules = normalizeModules(state.modules);
-    var item = findModule(modules, id);
-    if (!item || !item.enabled) return false;
-    var items = modules.filter(function (candidate) {
-      return candidate.enabled && candidate.section === item.section;
-    });
-    var index = items.indexOf(item);
-    var targetIndex = index + delta;
-    if (targetIndex < 0 || targetIndex >= items.length) return false;
-    return moveModule(id, item.section, targetIndex);
+  function dropOnColumn(column) {
+    if (!pickedId || !column) return false;
+    var id = pickedId;
+    var section = column.dataset.section;
+    if (!validSection(section)) return false;
+    var moved = moveModule(id, section);
+    if (moved) setStatus("Moved " + id + " to " + section + ".");
+    return moved;
+  }
+
+  function dropOnTray() {
+    if (!pickedId) return false;
+    var id = pickedId;
+    if (setModuleEnabled(id, false)) {
+      setStatus("Moved " + id + " to disabled.");
+      return true;
+    }
+    return false;
   }
 
   function handleSettingChange(el) {
     var key = el.dataset.setting;
+    if (key === "surfaceOpacity") {
+      state.settings.surfaceOpacity = el.checked ? "dim" : "opaque";
+      setSwitchState("surfaceOpacity-state", el.checked ? "On" : "Off");
+      refresh();
+      return;
+    }
+    if (key === "mediaDisplay") {
+      state.settings.mediaCompact = el.value === "icon";
+      refresh();
+      return;
+    }
     if (key === "textModules") {
-      var list = Array.isArray(state.settings.textModules) ? state.settings.textModules.slice() : [];
-      var id = el.dataset.value;
-      var index = list.indexOf(id);
-      if (el.checked && index === -1) list.push(id);
-      if (!el.checked && index !== -1) list.splice(index, 1);
-      state.settings.textModules = canonicalTextModules(list);
-      syncTextCheckboxes();
+      state.settings.textModules = el.value === "yes" ? TEXT_MODULE_IDS.slice() : [];
+      refresh();
+      return;
+    }
+    if (key === "timerProgress") {
+      state.settings.timerProgress = el.checked;
+      setSwitchState("timerProgress-state", el.checked ? "On" : "Off");
       refresh();
       return;
     }
@@ -884,46 +873,13 @@
   }
 
   function resetDefaults() {
+    pickedId = null;
+    draggingId = null;
     state = clone(defaultLayout);
     state.modules = normalizeModules(state.modules);
-    modulesList.querySelectorAll(".b-row-more[open]").forEach(function (details) {
-      details.open = false;
-    });
     renderAll();
     setStatus("Restored the default layout.");
   }
-
-  /* ------------------------------------------------------------- tabs */
-  var tabs = Array.prototype.slice.call(document.querySelectorAll(".b-tab"));
-
-  function selectTab(tab, focus) {
-    tabs.forEach(function (candidate) {
-      var selected = candidate === tab;
-      candidate.setAttribute("aria-selected", selected ? "true" : "false");
-      candidate.tabIndex = selected ? 0 : -1;
-      var panel = document.getElementById(candidate.getAttribute("aria-controls"));
-      if (panel) panel.hidden = !selected;
-    });
-    dialogEl.querySelector(".b-workspace").scrollTop = 0;
-    if (focus) tab.focus();
-  }
-
-  tabs.forEach(function (tab, index) {
-    tab.addEventListener("click", function () {
-      selectTab(tab, false);
-    });
-    tab.addEventListener("keydown", function (event) {
-      var next = null;
-      if (event.key === "ArrowRight") next = tabs[(index + 1) % tabs.length];
-      else if (event.key === "ArrowLeft") next = tabs[(index - 1 + tabs.length) % tabs.length];
-      else if (event.key === "Home") next = tabs[0];
-      else if (event.key === "End") next = tabs[tabs.length - 1];
-      if (next) {
-        event.preventDefault();
-        selectTab(next, true);
-      }
-    });
-  });
 
   /* ------------------------------------------------------------ dialog */
   function openBuilder() {
@@ -938,6 +894,7 @@
 
   function handleBuilderClosed() {
     document.body.classList.remove("b-modal-open");
+    if (pickedId) cancelPick(true);
     if (openButton) openButton.focus();
   }
 
@@ -952,6 +909,12 @@
   }
 
   if (dialogEl) {
+    dialogEl.addEventListener("cancel", function (event) {
+      if (pickedId) {
+        event.preventDefault();
+        cancelPick(false);
+      }
+    });
     dialogEl.addEventListener("close", handleBuilderClosed);
   }
   if (closeButton) closeButton.addEventListener("click", closeBuilder);
@@ -1001,6 +964,10 @@
   modulesList.addEventListener("dragstart", function (event) {
     var row = event.target && event.target.closest ? event.target.closest(".b-row") : null;
     if (!row) return;
+    if (pickedId) {
+      pickedId = null;
+      updatePickUI();
+    }
     draggingId = row.dataset.module;
     if (event.dataTransfer) {
       event.dataTransfer.effectAllowed = "move";
@@ -1074,6 +1041,57 @@
     clearDrag();
   });
 
+  /* ------------------------------------------------- click & keyboard move */
+  modulesList.addEventListener("click", function (event) {
+    var target = event.target;
+    if (!target || !target.closest) return;
+    if (target.closest("input, select, textarea")) return;
+    var row = target.closest(".b-row");
+    var column = target.closest(".b-column");
+    var tray = target.closest(".b-disabled");
+
+    if (pickedId) {
+      if (column && row) {
+        event.preventDefault();
+        dropOnRow(row);
+        return;
+      }
+      if (column) {
+        event.preventDefault();
+        dropOnColumn(column);
+        return;
+      }
+      if (tray) {
+        event.preventDefault();
+        dropOnTray(tray);
+      }
+      return;
+    }
+
+    if (row && column && target.closest(".b-row-name")) {
+      event.preventDefault();
+      pickup(row.dataset.module);
+    }
+  });
+
+  modulesList.addEventListener("keydown", function (event) {
+    if (!pickedId) return;
+    if (event.key !== " " && event.key !== "Enter" && event.key !== "Spacebar") return;
+    var target = event.target;
+    if (target && target.classList && target.classList.contains("b-column")) {
+      event.preventDefault();
+      dropOnColumn(target);
+    }
+  });
+
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && pickedId) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelPick(false);
+    }
+  }, true);
+
   /* -------------------------------------------------------- delegation */
   document.addEventListener("change", function (event) {
     var el = event.target;
@@ -1085,10 +1103,6 @@
       if (setModuleEnabled(el.dataset.module, el.checked)) {
         setStatus(el.checked ? "Enabled " + el.dataset.module + "." : "Moved " + el.dataset.module + " to disabled.");
       }
-      return;
-    }
-    if (el.dataset && el.dataset.module && el.dataset.field === "section") {
-      moveModuleToSection(el.dataset.module, el.value);
     }
   });
 
@@ -1124,18 +1138,6 @@
     }
     if (target.dataset && target.dataset.removePath !== undefined) {
       removeDiskPath(parseInt(target.dataset.removePath, 10));
-      return;
-    }
-    if (target.dataset && target.dataset.module && target.dataset.field === "up") {
-      if (moveModuleBy(target.dataset.module, -1)) {
-        setStatus("Moved " + target.dataset.module + " earlier.");
-      }
-      return;
-    }
-    if (target.dataset && target.dataset.module && target.dataset.field === "down") {
-      if (moveModuleBy(target.dataset.module, 1)) {
-        setStatus("Moved " + target.dataset.module + " later.");
-      }
     }
   });
 
