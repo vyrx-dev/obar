@@ -37,8 +37,11 @@ footer. Shared visual tokens live in `assets/style.css`.
 
 ## Homepage video
 
-The native video player loads `assets/obar.mp4` on demand and works without
-JavaScript. Keep the English captions in `assets/obar.vtt` and the poster
+The player works without JavaScript. It requests metadata before playback
+so the browser can read the duration and prepare the first frame. Export
+`assets/obar.mp4` with the MP4 index at the start (`-movflags +faststart`)
+and keep keyframes at most two seconds apart for seeking.
+Keep the English captions in `assets/obar.vtt` and the poster
 in `assets/poster.webp` in sync with the 4:3 website cut. Keep the square social cut local.
 The homepage link preview uses the absolute Pages URL for the 1200 × 630
 image at `assets/obar-og.png`.
