@@ -121,4 +121,8 @@ Copy the file and save it as
 ~/.config/obar/layout.json.
 
 01:47.000 --> 01:49.950
-The CPU menu now has rounded corners.
+The CPU menu uses the saved transparency
+and corner radius.
+
+01:50.000 --> 01:55.900
+An all-in-one bar for minimalists.
