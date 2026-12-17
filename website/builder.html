@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Layout builder · OBAR</title>
+<meta name="description" content="Build, preview and export a complete OBAR layout.json with all settings and modules.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.6' y='7.4' width='18.8' height='9.2' fill='none' stroke='%237da680' stroke-width='1.6'/%3E%3Cpath d='M8.6 7.4v9.2M15.4 7.4v9.2' stroke='%237da680' stroke-width='1.6'/%3E%3Crect x='8.9' y='9.6' width='3.6' height='4.8' fill='%237da680'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+<link rel="stylesheet" href="assets/builder.css">
+<script>(function(){try{var t=localStorage.getItem("obar-wiki-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
+    <div class="topbar-actions">
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode">
+        <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
+        <svg class="i moon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
+      </button>
+      <button class="icon-btn menu-toggle" type="button" data-drawer-toggle aria-expanded="false" aria-controls="wiki-sidebar" aria-label="Open documentation menu">
+        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#menu"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<div class="shell">
+  <aside class="sidebar" id="wiki-sidebar">
+    <div class="side-inner">
+      <div class="side-head">
+        <span class="mono">documentation</span>
+        <button class="icon-btn" type="button" data-drawer-close aria-label="Close documentation menu">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"/></svg>
+        </button>
+      </div>
+      <nav class="side-nav" aria-label="Wiki">
+        <p class="side-label">Start</p>
+        <a href="index.html"><span>Overview</span></a>
+        <a href="installation.html"><span>Installation</span></a>
+        <p class="side-label">Customize</p>
+        <details class="config-nav" open>
+          <summary>Configuration</summary>
+          <a href="configuration.html"><span>Settings</span></a>
+          <a href="builder.html" aria-current="page"><span>Layout builder</span></a>
+          <a href="configuration.html#layout-editor"><span>Arrange modules</span></a>
+          <a href="configuration.html#gestures"><span>Mouse shortcuts</span></a>
+          <a href="configuration.html#live-reload"><span>Reload and reset</span></a>
+          <a href="commands.html"><span>Command line</span></a>
+        </details>
+        <a href="modules.html"><span>Modules</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span></a>
+        <p class="side-label">Help</p>
+        <a href="troubleshooting.html"><span>Troubleshooting</span></a>
+        <a href="index.html#planned"><span>Planned</span></a>
+        <p class="side-label">Develop</p>
+        <a href="extending.html"><span>Extending OBAR</span></a>
+        <a href="contributing.html"><span>Contributing</span></a>
+      </nav>
+    </div>
+  </aside>
+  <button class="scrim" type="button" data-scrim aria-label="Close documentation menu" hidden></button>
+
+  <main class="content" id="main">
+    <header class="page-head" id="file">
+      <h1>Layout builder</h1>
+      <p class="lead">Back up your current <code>~/.config/obar/layout.json</code> before replacing it with the generated file.</p>
+    </header>
+
+    <figure class="b-preview" id="preview" data-bar="bottom" data-opacity="opaque" data-notify-edge="top" data-notify-same="false" data-osd-edge="top" data-osd-same="false">
+      <div class="b-scene" aria-hidden="true">
+        <div class="b-bar">
+          <div class="b-bar-inner">
+            <div class="b-section" data-section="left" id="preview-left"></div>
+            <div class="b-section" data-section="center" id="preview-center"></div>
+            <div class="b-section" data-section="right" id="preview-right"></div>
+          </div>
+        </div>
+        <div class="b-popup">
+          <span class="b-popup-title">menu</span>
+          <span class="b-popup-line"></span>
+          <span class="b-popup-line short"></span>
+        </div>
+        <div class="b-toast">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#bell"/></svg>
+          <span><strong>Notification</strong><small>OBAR daemon</small></span>
+        </div>
+        <div class="b-osd">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#volume"/></svg>
+          <span class="b-osd-track"><i></i></span>
+          <span>60%</span>
+        </div>
+      </div>
+      <figcaption id="preview-caption">Live preview of the bar, popups and overlays.</figcaption>
+    </figure>
+
+    <div class="b-placement" id="placement" role="group" aria-label="Placement and surface controls">
+      <div class="b-field">
+        <label for="set-barPosition">Bar edge <code>barPosition</code></label>
+        <select id="set-barPosition" data-setting="barPosition">
+          <option value="bottom">bottom</option>
+          <option value="top">top</option>
+        </select>
+      </div>
+      <div class="b-field">
+        <label for="set-surfaceOpacity">Surface opacity <code>surfaceOpacity</code></label>
+        <select id="set-surfaceOpacity" data-setting="surfaceOpacity">
+          <option value="opaque">opaque</option>
+          <option value="dim">dim (85%)</option>
+        </select>
+      </div>
+      <div class="b-field b-field-range">
+        <div class="b-field-row">
+          <label for="set-borderRadius">Corner radius <code>borderRadius</code></label>
+          <output id="borderRadius-value" for="set-borderRadius">0 px</output>
+        </div>
+        <input class="b-range" type="range" id="set-borderRadius" data-setting="borderRadius" min="0" max="16" step="1" value="0" aria-describedby="borderRadius-help">
+        <span class="b-hint" id="borderRadius-help">0 to 16 px for popups and overlays; the bar stays square.</span>
+      </div>
+      <div class="b-actions">
+        <button class="b-btn primary" type="button" id="copy-json">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg>
+          <span id="copy-json-label">Copy layout.json</span>
+        </button>
+        <button class="b-btn" type="button" id="download-json">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#download"/></svg>
+          <span>Download</span>
+        </button>
+        <button class="b-btn" type="button" id="reset-defaults">
+          <svg class="i" aria-hidden="true"><use href="assets/icons.svg#refresh"/></svg>
+          <span>Reset</span>
+        </button>
+      </div>
+    </div>
+    <p class="b-status" id="builder-status" role="status" aria-live="polite"></p>
+
+    <details class="b-json" id="json-details">
+      <summary><span>Generated layout.json</span><span class="b-json-meta">complete file</span></summary>
+      <div class="b-json-body">
+        <pre><code class="language-json" id="layout-json">{
+  "version": 1,
+  "modules": [
+    {"id": "workspaces", "enabled": true, "section": "left", "order": 0},
+    {"id": "media", "enabled": true, "section": "center", "order": 0},
+    {"id": "recording", "enabled": true, "section": "right", "order": 0},
+    {"id": "tray", "enabled": true, "section": "right", "order": 1},
+    {"id": "updates", "enabled": true, "section": "right", "order": 2},
+    {"id": "cpu", "enabled": true, "section": "right", "order": 3},
+    {"id": "memory", "enabled": true, "section": "right", "order": 4},
+    {"id": "disk", "enabled": true, "section": "right", "order": 5},
+    {"id": "ai", "enabled": true, "section": "right", "order": 6},
+    {"id": "github", "enabled": true, "section": "right", "order": 7},
+    {"id": "bluetooth", "enabled": true, "section": "right", "order": 8},
+    {"id": "wifi", "enabled": true, "section": "right", "order": 9},
+    {"id": "volume", "enabled": true, "section": "right", "order": 10},
+    {"id": "battery", "enabled": true, "section": "right", "order": 11},
+    {"id": "clock", "enabled": true, "section": "right", "order": 12}
+  ],
+  "settings": {
+    "barPosition": "bottom",
+    "borderRadius": 0,
+    "diskPaths": ["~/Downloads", "~/Desktop", "~/Music", "~/Pictures", "~/Videos"],
+    "mediaCompact": false,
+    "mediaPlayer": "",
+    "notifyPosition": "auto",
+    "osdPosition": "auto",
+    "surfaceOpacity": "opaque",
+    "textModules": [],
+    "timerProgress": true,
+    "trayMode": "normal",
+    "workspaceStyle": "numbers"
+  }
+}</code></pre>
+      </div>
+    </details>
+
+    <h2 id="settings">Settings</h2>
+    <p>Every key under <code>settings</code>, with the same defaults and limits OBAR uses. Changes update the preview and JSON immediately.</p>
+    <div class="b-settings-grid">
+      <fieldset class="b-card">
+        <legend>Overlays and media</legend>
+        <div class="b-field">
+          <label for="set-notifyPosition">Notifications <code>notifyPosition</code></label>
+          <select id="set-notifyPosition" data-setting="notifyPosition" aria-describedby="notifyPosition-help">
+            <option value="auto">auto</option>
+            <option value="top">top</option>
+            <option value="bottom">bottom</option>
+          </select>
+          <span class="b-hint" id="notifyPosition-help"><code>auto</code> follows the opposite edge from the bar.</span>
+        </div>
+        <div class="b-field">
+          <label for="set-osdPosition">Volume and brightness OSD <code>osdPosition</code></label>
+          <select id="set-osdPosition" data-setting="osdPosition" aria-describedby="osdPosition-help">
+            <option value="auto">auto</option>
+            <option value="top">top</option>
+            <option value="bottom">bottom</option>
+          </select>
+          <span class="b-hint" id="osdPosition-help"><code>auto</code> follows the opposite edge from the bar.</span>
+        </div>
+        <div class="b-field">
+          <label for="set-mediaPlayer">Media player <code>mediaPlayer</code></label>
+          <input type="text" id="set-mediaPlayer" data-setting="mediaPlayer" value="" placeholder="automatic" autocomplete="off" spellcheck="false" aria-describedby="mediaPlayer-help">
+          <span class="b-hint" id="mediaPlayer-help">Empty selects automatically. Enter an MPRIS player ID such as <code>brave</code> or <code>mpd</code>.</span>
+        </div>
+      </fieldset>
+
+      <fieldset class="b-card">
+        <legend>Bar behavior</legend>
+        <div class="b-field">
+          <label for="set-workspaceStyle">Workspace style <code>workspaceStyle</code></label>
+          <select id="set-workspaceStyle" data-setting="workspaceStyle">
+            <option value="numbers">numbers</option>
+            <option value="pills">pills</option>
+          </select>
+        </div>
+        <div class="b-field">
+          <label for="set-trayMode">Tray mode <code>trayMode</code></label>
+          <select id="set-trayMode" data-setting="trayMode">
+            <option value="normal">normal</option>
+            <option value="drawer">drawer</option>
+          </select>
+        </div>
+        <label class="b-check" for="set-mediaCompact">
+          <input type="checkbox" id="set-mediaCompact" data-setting="mediaCompact">
+          <span><strong>Compact media</strong> <code>mediaCompact</code><small>Headphones icon only; hides the track title.</small></span>
+        </label>
+        <label class="b-check" for="set-timerProgress">
+          <input type="checkbox" id="set-timerProgress" data-setting="timerProgress" checked>
+          <span><strong>Timer progress line</strong> <code>timerProgress</code><small>Set false to hide the countdown line. Alerts still fire.</small></span>
+        </label>
+      </fieldset>
+
+      <fieldset class="b-card wide" id="disk-paths">
+        <legend>Disk paths <code>diskPaths</code></legend>
+        <p class="b-hint" id="diskPaths-help">Scan up to six folders or mount points, in order. Blank, duplicate, or extra paths are dropped on export. An empty list skips the folder scan.</p>
+        <div class="b-paths" id="disk-paths-list"></div>
+        <div class="b-paths-foot">
+          <button class="b-btn b-btn-small" type="button" id="add-disk-path">Add path</button>
+          <span class="b-hint" id="disk-paths-count">5 of 6 paths</span>
+        </div>
+      </fieldset>
+
+      <fieldset class="b-card wide" id="text-labels">
+        <legend>Text labels <code>textModules</code></legend>
+        <p class="b-hint">Replace the glyph with the text label for the ten supported modules. The exported list is saved in canonical order.</p>
+        <div class="b-checks" id="text-modules-checks">
+          <label class="b-check-inline" for="set-textModules-cpu"><input type="checkbox" id="set-textModules-cpu" data-setting="textModules" data-value="cpu"><span><code>cpu</code></span></label>
+          <label class="b-check-inline" for="set-textModules-memory"><input type="checkbox" id="set-textModules-memory" data-setting="textModules" data-value="memory"><span><code>memory</code></span></label>
+          <label class="b-check-inline" for="set-textModules-disk"><input type="checkbox" id="set-textModules-disk" data-setting="textModules" data-value="disk"><span><code>disk</code></span></label>
+          <label class="b-check-inline" for="set-textModules-ai"><input type="checkbox" id="set-textModules-ai" data-setting="textModules" data-value="ai"><span><code>ai</code></span></label>
+          <label class="b-check-inline" for="set-textModules-github"><input type="checkbox" id="set-textModules-github" data-setting="textModules" data-value="github"><span><code>github</code></span></label>
+          <label class="b-check-inline" for="set-textModules-wifi"><input type="checkbox" id="set-textModules-wifi" data-setting="textModules" data-value="wifi"><span><code>wifi</code></span></label>
+          <label class="b-check-inline" for="set-textModules-volume"><input type="checkbox" id="set-textModules-volume" data-setting="textModules" data-value="volume"><span><code>volume</code></span></label>
+          <label class="b-check-inline" for="set-textModules-battery"><input type="checkbox" id="set-textModules-battery" data-setting="textModules" data-value="battery"><span><code>battery</code></span></label>
+          <label class="b-check-inline" for="set-textModules-bluetooth"><input type="checkbox" id="set-textModules-bluetooth" data-setting="textModules" data-value="bluetooth"><span><code>bluetooth</code></span></label>
+          <label class="b-check-inline" for="set-textModules-updates"><input type="checkbox" id="set-textModules-updates" data-setting="textModules" data-value="updates"><span><code>updates</code></span></label>
+        </div>
+      </fieldset>
+    </div>
+
+    <h2 id="modules">Modules</h2>
+    <p>Enable, move between sections, and reorder all fifteen modules. Disabled modules keep their place. OBAR returns missing modules enabled in their default section.</p>
+    <div class="b-modules">
+      <div class="b-modules-head" aria-hidden="true">
+        <span>Module</span><span>Section</span><span>Text</span><span>Order</span>
+      </div>
+      <div id="modules-list"></div>
+    </div>
+
+    <nav class="pager" aria-label="Previous and next">
+      <a class="prev" href="configuration.html">
+        <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
+        <span class="pager-title">Configuration</span>
+      </a>
+    </nav>
+  </main>
+
+  <aside class="toc" aria-label="On this page">
+    <p class="toc-label">On this page</p>
+    <nav>
+      <a href="#preview">Preview</a>
+      <a href="#settings">Settings</a>
+      <a href="#disk-paths">Disk paths</a>
+      <a href="#text-labels">Text labels</a>
+      <a href="#modules">Modules</a>
+      <a href="#json-details">JSON output</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <span>Built by <a href="https://heyamit.dev">Amit</a></span>
+    <span><a href="https://github.com/vyrx-dev/obar/blob/main/LICENSE">MIT License</a></span>
+  </div>
+</footer>
+
+<script src="assets/site.js"></script>
+<script src="assets/builder.js"></script>
+</body>
+</html>

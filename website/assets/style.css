@@ -32,7 +32,7 @@
   --row-hover: rgba(255, 255, 255, 0.035);
   --shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
 
-  --sans: "Inter", "Inter var", ui-sans-serif, system-ui, -apple-system,
+  --sans: -apple-system, BlinkMacSystemFont, system-ui, "Noto Sans",
     "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, SFMono-Regular,
     Menlo, Consolas, "Liberation Mono", monospace;
@@ -629,25 +629,33 @@ html[data-theme="light"] .theme-toggle .moon {
 }
 
 .film {
-  margin: auto;
-  padding: 0;
-  width: min(94vw, 800px, calc(96vh - 48px));
-  width: min(94vw, 800px, calc(96dvh - 48px));
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--fg);
+  width: min(100%, 580px, 74vh);
+  margin: 32px auto;
 }
-
-.film::backdrop { background: rgba(0, 0, 0, 0.76); }
-.film video { display: block; width: 100%; height: auto; }
-.film form {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 5px 4px 15px;
-  font-size: 14px;
+.film video { display: block; width: 100%; height: auto; background: #efeee9; }
+.hero-desc strong { color: var(--fg); font-weight: 600; }
+.roadmap, .roadmap ul { padding: 0; list-style: none; }
+.roadmap ul { margin: 6px 0 12px 24px; }
+.roadmap li::before {
+  content: ""; display: inline-block; width: 12px; height: 12px;
+  border: 1px solid var(--muted); border-radius: 3px; margin-right: 12px;
 }
-.film .icon-btn { font-size: 22px; }
+.roadmap ul li { margin: 4px 0; font-size: 15px; }
+.side-nav details { margin: 0; padding: 0; border: 0; background: none; }
+.side-nav summary {
+  list-style: none; cursor: pointer; display: flex; align-items: center;
+  justify-content: space-between; color: var(--dim); font: inherit;
+  min-height: 34px; font-size: 14px; padding: 0;
+}
+.side-nav summary::-webkit-details-marker { display: none; }
+.side-nav summary::after {
+  content: ""; width: 6px; height: 6px; border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); margin-right: 4px;
+}
+.side-nav details[open] summary::after { transform: rotate(135deg); }
+.side-nav summary:hover, .side-nav details[open] summary { color: var(--fg); }
+.side-nav details a { margin-left: 0; padding-left: 15px; }
+@media (max-width: 940px) { .side-nav summary { min-height: 42px; } }
 
 .grid {
   display: grid;
@@ -2094,18 +2102,6 @@ table.compact td {
    Sponsorship
    ========================================================================== */
 
-.planned-badge {
-  display: inline-flex;
-  margin-left: 6px;
-  padding: 1px 5px;
-  border: 1px dashed var(--border);
-  color: var(--dim);
-  font: 500 8px/1.4 var(--mono);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  vertical-align: middle;
-}
-
 .sponsor-btn {
   display: inline-flex;
   align-items: center;
@@ -2267,6 +2263,17 @@ table.compact td {
   transition: opacity 0.2s ease, transform 0.2s ease;
 }
 
+.sponsor-prompt {
+  border-radius: 12px;
+  border-top: 3px solid #d8937b;
+  background: color-mix(in srgb, #d8937b 7%, var(--surface));
+}
+.sponsor-prompt .sponsor-prompt-open {
+  background: #ffb697;
+  color: #28110b;
+  border-radius: 6px;
+  font-weight: 600;
+}
 .sponsor-prompt.is-visible {
   opacity: 1;
   transform: none;
@@ -2281,7 +2288,7 @@ table.compact td {
 .sponsor-prompt p {
   margin: 6px 0 0;
   color: var(--dim);
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.55;
 }
 
@@ -2424,83 +2431,13 @@ table.compact td {
   .view-settings td:nth-child(3)::before { content: "Default: "; }
 }
 
-/* Homepage supporters */
-.supporters-section {
-  margin-top: 38px;
-}
-
-.supporters-head h2 {
-  margin: 0;
-  font-size: 18px;
-}
-
-.supporters-head p {
-  max-width: none;
-  margin: 5px 0 0;
-  color: var(--dim);
-  font-size: 13.5px;
-  line-height: 1.55;
-}
-
-.supporters-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px;
-  margin-top: 14px;
-  border: 1px solid var(--border);
-  background: var(--border);
-}
-
-.supporter-slot {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 84px;
-  padding: 16px 18px;
-  background: var(--surface);
-  color: var(--dim);
-  text-decoration: none;
-}
-
-.supporter-avatar {
-  flex: none;
-  width: 36px;
-  height: 36px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  object-fit: cover;
-}
-
-.supporter-slot-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.supporter-slot-copy strong {
-  color: var(--dim);
-  font-size: 13.5px;
-  font-weight: 500;
-}
-
-.supporter-slot-copy span {
-  color: var(--dim);
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-.supporter-slot.supporter-filled:hover {
-  background: var(--panel);
-}
-
 .sponsor-prompt-actions .sponsor-prompt-later {
   border-color: transparent;
   color: var(--dim);
 }
 
-/* Illustrated links and the event path */
-.guides, .flow {
+/* Event path */
+.flow {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 0;
@@ -2509,28 +2446,14 @@ table.compact td {
   border: 1px solid var(--border);
   background: var(--border);
 }
-.guides a, .flow li {
+.flow li {
   background: var(--surface);
   padding: 18px;
   margin: 0;
   color: var(--fg);
   font-size: 15px;
 }
-.guides a { text-decoration: none; }
-.guides a:is(:hover, :focus-visible) strong { text-decoration: underline; }
-.guides a:hover { background: var(--panel); color: var(--accent-ink); }
-.guides svg {
-  width: 100%;
-  height: 84px;
-  display: block;
-  margin-bottom: 14px;
-  fill: none;
-  stroke: var(--accent-ink);
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.7;
-}
-.guides span, .flow span {
+.flow span {
   display: block;
   margin-top: 4px;
   color: var(--dim);
@@ -2612,10 +2535,11 @@ table.compact td {
   .preview-tip { display: none; }
 }
 @media (max-width: 720px) {
-  .guides, .flow, .placement:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
-  .guides svg { float: left; width: 26%; margin: 0 12px 0 0; }
+  .flow, .placement:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
   .flow .i { float: left; margin: 0 14px 0 0; }
   .flow li:not(:last-child)::after { top: auto; bottom: -16px; right: 23px; transform: rotate(90deg); }
   .view-settings td:last-child { min-width: 0; }
   .view-settings td:first-child code { font-size: 14px; }
 }
+
+.lane-sketch { display: block; margin: 24px auto; width: min(100%, 560px); color: var(--dim); }

@@ -13,9 +13,11 @@ CDN font, or build step. Deploy by copying the directory.
 
 | Path | Responsibility |
 |---|---|
-| `website/index.html` | Overview: hero, what you get, bottom supporters |
+| `website/index.html` | Overview, inline walkthrough, resources, roadmap and support |
 | `website/installation.html` | Build, runtime services, launching, first gestures |
-| `website/configuration.html` | `layout.json`, layout editor, flags, IPC |
+| `website/configuration.html` | `layout.json`, layout editor and gestures |
+| `website/builder.html` | Layout builder with builder.js and builder.css |
+| `website/commands.html` | Flags and IPC |
 | `website/modules.html` | Module reference and interactive popup menu previews |
 | `website/blur.html` | Translucency, `ext_background_effect_v1`, compositor rules |
 | `website/notifications-osd.html` | Daemon, Notification Center, native state toasts, OSD |
@@ -104,10 +106,9 @@ The pager is a plain hairline-separated flex row: no boxes, no fills. Left is
   binary”, buzzwords, and filler.
 - No em-dashes (`—`) in website prose or titles. Use periods, commas, colons, or
   direct phrasing.
-- The overview order is: hero, what you get, supporters. The hero offers only
-  `Install` (to `installation.html`) and `Configure` (to `configuration.html`).
-  No install block on the overview; installation commands live only on
-  `installation.html`.
+- Keep Install and Build a layout in the hero. Follow with the inline
+  walkthrough, resource notes, planned features and support. Installation
+  commands belong on the installation page.
 
 ## Menu Previews
 
@@ -159,19 +160,10 @@ The four destinations mirror `.github/FUNDING.yml` exactly:
 Each modal option shows only the icon, the platform name, and the external
 arrow. There are no subtitle lines.
 
-All links use `target="_blank"` and `rel="noopener noreferrer"`. On the overview the prompt waits
-about ten seconds of active browsing, pauses while `document.hidden`, never opens
-over the modal, and offers `Sponsor`, `Maybe later`, and `×`. Dismissal is stored
-in `localStorage["obar-sponsor-dismissed"]`. Respect `prefers-reduced-motion`.
-Update the `FUNDING` array in `site.js` when the repository funding file changes.
-
-The homepage ends with a spacious two-column hairline supporters grid: heading
-`Supporters`, the line “Support Obar and, as a thank-you, your avatar or project
-will appear here.”, and two minimal `Open slot` cells with avatar placeholders.
-There is no Sponsor button inside this block; the header Sponsor button handles
-that. Supporters appear only on the homepage. There is no right-rail supporter
-block and no shared `SUPPORTERS` array. Add real entries only through the
-commented `SUPPORTER_SLOT_TEMPLATE` in `index.html`; never invent supporters.
+The prompt appears on scroll, at most once per tab. Avoid interrupting video
+playback, menus or input. Dismissal persists in local storage. Respect reduced
+motion. Keep the homepage Ko-fi link and the FUNDING array in site.js aligned
+with .github/FUNDING.yml.
 
 ## Keep Docs Aligned With Go
 
