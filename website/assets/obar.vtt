@@ -2,7 +2,7 @@ WEBVTT
 
 00:00.000 --> 00:02.000
 [Instrumental music builds]
-Obar, a lightweight Wayland status bar.
+Obar · Wayland status bar · ~25 MiB idle
 
 00:04.000 --> 00:07.500
 Double-click empty space to toggle transparency
@@ -93,8 +93,11 @@ Hold and drag the bar to either edge.
 01:23.500 --> 01:26.840
 Why obar? Native Go. No Quickshell, Qt, or GTK.
 
-01:26.840 --> 01:32.000
-~25 MiB idle PSS. I don't think functionality and optimization
+01:26.840 --> 01:27.865
+~25 MiB idle PSS.
+
+01:27.865 --> 01:32.000
+I don't think functionality and optimization
 have to come at the expense of each other.
 
 01:32.000 --> 01:33.500
