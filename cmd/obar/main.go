@@ -48,7 +48,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
-const version = "0.8.2"
+const version = "0.8.3"
 
 // recordingScriptFailureOnce keeps a missing or unexecutable screenrecord
 // script from logging one line per click.
