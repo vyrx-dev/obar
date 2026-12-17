@@ -38,19 +38,19 @@
       </div>
       <nav class="side-nav" aria-label="Wiki">
         <p class="side-label">Start</p>
-        <a href="index.html"><span>Overview</span><span class="num">01</span></a>
-        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
-        <a href="installation.html"><span>Installation</span><span class="num">03</span></a>
+        <a href="index.html"><span>Overview</span></a>
+        <a href="installation.html"><span>Installation</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html"><span>Configuration</span><span class="num">04</span></a>
-        <a href="modules.html"><span>Modules</span><span class="num">05</span></a>
-        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">06</span></a>
-        <a href="notifications-osd.html" aria-current="page"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
-        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
+        <a href="configuration.html"><span>Configuration</span></a>
+        <a href="modules.html"><span>Modules</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span></a>
+        <a href="notifications-osd.html" aria-current="page"><span>Notifications &amp; OSD</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span></a>
+        <p class="side-label">Help</p>
+        <a href="troubleshooting.html"><span>Troubleshooting</span></a>
         <p class="side-label">Develop</p>
-        <a href="extending.html"><span>Extending OBAR</span><span class="num">09</span></a>
-        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">10</span></a>
-        <a href="contributing.html"><span>Contributing</span><span class="num">11</span></a>
+        <a href="extending.html"><span>Extending OBAR</span></a>
+        <a href="contributing.html"><span>Contributing</span></a>
       </nav>
     </div>
   </aside>
@@ -58,14 +58,8 @@
 
   <main class="content" id="main">
     <header class="page-head">
-      <p class="eyebrow">07 · notifications</p>
       <h1>Notifications &amp; OSD</h1>
-      <p class="lead">OBAR owns <code>org.freedesktop.Notifications</code> itself. Toasts appear as a right-aligned strip, the Notification Center keeps the inbox, and brightness or volume changes raise a small transient capsule. All three are lazy: hidden surfaces hold no buffers and no timers.</p>
-      <div class="page-meta">
-        <span class="chip">4 visible toasts</span>
-        <span class="chip">5 center rows</span>
-        <span class="chip">240 × 54 OSD</span>
-      </div>
+      <p class="lead">Right-click the clock to see notification history or turn on Do Not Disturb. <a href="configuration.html#placement">Preview placement</a> before moving popups or volume indicators.</p>
     </header>
 
     <h2 id="daemon">The notification daemon</h2>
@@ -147,31 +141,7 @@
     <p>Use an external control such as <code>brightnessctl</code> in your brightness keybinds; OBAR only observes backlight changes. <code>ddcutil</code> can control compatible external monitors, but their DDC brightness is not reported by this OSD. With no readable backlight device, the brightness OSD never appears and the volume OSD is unaffected. The capsule follows the same surface opacity and blur rules as the rest of the bar; in opaque mode it is a solid <code>#141414</code> plate.</p>
 
     <h2 id="placement">Placement</h2>
-    <p>Notifications and the OSD are positioned independently. Both default to <code>auto</code>, which places them opposite the bar edge. A pinned edge that would collide with the bar clears the bar automatically so the overlay is never hidden behind it.</p>
-
-    <div class="code">
-      <div class="code-head"><span>json · layout.json</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-json">{
-  "settings": {
-    "notifyPosition": "auto",
-    "osdPosition": "top",
-    "borderRadius": 8
-  }
-}</code></pre>
-    </div>
-
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Key</th><th>Values</th><th>Default</th></tr></thead>
-        <tbody>
-          <tr><td><code>notifyPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code> (opposite the bar)</td></tr>
-          <tr><td><code>osdPosition</code></td><td><code>auto</code> · <code>top</code> · <code>bottom</code></td><td><code>auto</code> (opposite the bar)</td></tr>
-          <tr><td><code>borderRadius</code></td><td>integer 0–16</td><td><em>omitted</em>: menus, popups, and OSD stay sharp at 0 px; the bar stays square</td></tr>
-        </tbody>
-      </table>
-    </div>
-
-    <p>When <code>borderRadius</code> is set, it overrides the OSD capsule, floating toast and Notification Center radii together. The bar itself stays square. <code>0</code> keeps those surfaces sharp by default; <code>8</code> rounds cards to 8 px and inner panels to 6 px. See <a href="configuration.html#reference">Configuration</a> for the full key table.</p>
+    <p>By default, both appear opposite the bar. To keep the volume indicator at the top while notifications follow the bar, set <code>osdPosition</code> to <code>"top"</code> and leave <code>notifyPosition</code> on <code>"auto"</code>. <a href="configuration.html#placement">Preview and copy the settings</a>.</p>
 
     <h2 id="ipc">IPC commands</h2>
     <p>The running bar answers on <code>$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock</code>. <code>--notify</code> is one of four mutually exclusive command families.</p>

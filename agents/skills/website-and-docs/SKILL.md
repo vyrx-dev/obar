@@ -13,11 +13,10 @@ CDN font, or build step. Deploy by copying the directory.
 
 | Path | Responsibility |
 |---|---|
-| `website/index.html` | Overview: hero, video stage, what you get, bottom supporters |
-| `website/demo.html` | Interactive hover previews of the eleven popup menus |
+| `website/index.html` | Overview: hero, what you get, bottom supporters |
 | `website/installation.html` | Build, runtime services, launching, first gestures |
 | `website/configuration.html` | `layout.json`, layout editor, flags, IPC |
-| `website/modules.html` | Module reference and the same popup menu previews |
+| `website/modules.html` | Module reference and interactive popup menu previews |
 | `website/blur.html` | Translucency, `ext_background_effect_v1`, compositor rules |
 | `website/notifications-osd.html` | Daemon, Notification Center, native state toasts, OSD |
 | `website/battery-power.html` | UPower, profiles, charge-limit segments, udev |
@@ -27,7 +26,7 @@ CDN font, or build step. Deploy by copying the directory.
 | `website/assets/style.css` | Every visual token and layout rule |
 | `website/assets/site.js` | Theme, drawer, copy, highlighting, instant TOC, menu previews, sponsorship |
 | `website/assets/icons.svg` | Shared monochrome icon sprite |
-| `website/tools/check.py` | Link, fragment, ID, icon, CSS and JS validation |
+| `website/tools/check.py` | Link, fragment, ID, icon, CSS, JS and JSON example validation |
 | `website/README.md` | Local preview and maintenance notes |
 
 ## Typography & Spacing
@@ -67,8 +66,8 @@ display headings, card fills around the pager, or a second accent colour.
   not a resize handler.
 - Tap targets are at least 36px. Tables live in `.table-wrap` with
   `overflow-x: auto`. The shell uses `overflow-x: clip`.
-- Hide the modules preview stage at `<= 720px`; do not ship heavy desktop-only
-  widgets on phones.
+- At `<= 940px`, show a menu picker above the preview. Keep the original links
+  available when JavaScript is disabled.
 
 ## Header, Footer & Links
 
@@ -105,23 +104,19 @@ The pager is a plain hairline-separated flex row: no boxes, no fills. Left is
   binary”, buzzwords, and filler.
 - No em-dashes (`—`) in website prose or titles. Use periods, commas, colons, or
   direct phrasing.
-- The overview order is: hero, demo video, what you get, supporters. The hero
-  offers only `Install` (to `installation.html`) and `Demo` (to `demo.html`). No
-  install block on the overview; installation commands live only on
+- The overview order is: hero, what you get, supporters. The hero offers only
+  `Install` (to `installation.html`) and `Configure` (to `configuration.html`).
+  No install block on the overview; installation commands live only on
   `installation.html`.
-- The video stage is pure black 16:9 with only `Demo video coming soon` visible.
-  Keep the iframe snippet in a quiet HTML comment; no visible meta caption.
 
-## Demo & Menu Previews
+## Menu Previews
 
-`website/demo.html` reuses the `[data-stage]` workbench from `assets/site.js`.
-Show only the eleven modules and surfaces that open a popup: `wifi`,
+`website/modules.html` uses the `[data-stage]` workbench from `assets/site.js`.
+The eleven example menus are `wifi`,
 `bluetooth`, `volume`, `battery`, `github`, `media`, `ai`, `clock` (calendar),
-`notifications`, `layout editor`, and `wallpaper`. Do not add bar-only rows
-(`workspaces`, `recording`, `tray`, `updates`, `cpu`, `memory`, `disk`), `.stage-bar`,
-or `.stage-simple`. The right stage shows only the hovered card, never a
+`notifications`, `layout editor`, and `wallpaper`. The right stage shows only the hovered card, never a
 miniature bar. Hover and focus switch the preview; clicking a row opens its
-reference. Keep the `modules.html` workbench on the same eleven rows while
+reference. Keep the `modules.html` workbench on those eleven rows while
 retaining the full fifteen-module reference below it.
 
 ## Installation Page
@@ -164,7 +159,7 @@ The four destinations mirror `.github/FUNDING.yml` exactly:
 Each modal option shows only the icon, the platform name, and the external
 arrow. There are no subtitle lines.
 
-All links use `target="_blank"` and `rel="noopener noreferrer"`. The prompt waits
+All links use `target="_blank"` and `rel="noopener noreferrer"`. On the overview the prompt waits
 about ten seconds of active browsing, pauses while `document.hidden`, never opens
 over the modal, and offers `Sponsor`, `Maybe later`, and `×`. Dismissal is stored
 in `localStorage["obar-sponsor-dismissed"]`. Respect `prefers-reduced-motion`.
@@ -231,5 +226,3 @@ not reference a deleted file.
 - External links need a small `class="i ext-i"` icon with explicit
   `width="12" height="12"`; never let an inline SVG default to 300×150.
 - Add screenshots under `assets/screenshots/` and reference them relatively.
-- The overview video is a pure-black 16:9 stage with a commented YouTube iframe
-  slot in `index.html`. There is no local video upload path.

@@ -38,19 +38,19 @@
       </div>
       <nav class="side-nav" aria-label="Wiki">
         <p class="side-label">Start</p>
-        <a href="index.html"><span>Overview</span><span class="num">01</span></a>
-        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
-        <a href="installation.html" aria-current="page"><span>Installation</span><span class="num">03</span></a>
+        <a href="index.html"><span>Overview</span></a>
+        <a href="installation.html" aria-current="page"><span>Installation</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html"><span>Configuration</span><span class="num">04</span></a>
-        <a href="modules.html"><span>Modules</span><span class="num">05</span></a>
-        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">06</span></a>
-        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
-        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
+        <a href="configuration.html"><span>Configuration</span></a>
+        <a href="modules.html"><span>Modules</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span></a>
+        <p class="side-label">Help</p>
+        <a href="troubleshooting.html"><span>Troubleshooting</span></a>
         <p class="side-label">Develop</p>
-        <a href="extending.html"><span>Extending OBAR</span><span class="num">09</span></a>
-        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">10</span></a>
-        <a href="contributing.html"><span>Contributing</span><span class="num">11</span></a>
+        <a href="extending.html"><span>Extending OBAR</span></a>
+        <a href="contributing.html"><span>Contributing</span></a>
       </nav>
     </div>
   </aside>
@@ -58,24 +58,12 @@
 
   <main class="content" id="main">
     <header class="page-head">
-      <p class="eyebrow">03 · installation</p>
       <h1>Installation &amp; getting started</h1>
-      <p class="lead">OBAR builds with Go or Nix. AUR is planned but not yet published. This page covers the build, the runtime services, and the first gestures.</p>
-      <div class="page-meta">
-        <span class="chip">Go 1.27+</span>
-        <span class="chip">CGO_ENABLED=1</span>
-        <span class="chip">zwlr_layer_shell_v1</span>
-        <span class="chip">wl_shm</span>
-      </div>
+      <p class="lead">Build OBAR with <a href="#go">Go</a> or <a href="#nix">Nix</a>. You need a Wayland compositor that supports layer shell.</p>
     </header>
 
-    <div class="note">
-      <span class="note-label">Before you start</span>
-      <p>You need a Wayland session. OBAR does not run under X11 and does not include a compositor. If another bar such as Waybar is already running, stop it first so you are not inspecting two reserved strips at once.</p>
-    </div>
-
     <h2 id="requirements">System requirements</h2>
-    <p>OBAR needs a Wayland compositor that implements <code>zwlr_layer_shell_v1</code> and <code>wl_shm</code>. The bar, cards, OSD, notifications and wallpaper picker work across layer-shell compositors. The workspace module currently reads Niri's <code>$NIRI_SOCKET</code>; without it, the row is absent and the rest of the bar is unchanged.</p>
+    <p>Workspaces require Niri. The rest of the bar works on any compositor that supports the protocols below.</p>
 
     <div class="table-wrap">
       <table>
@@ -94,8 +82,8 @@
 
     <p class="small dim">The Wayland development files, <code>wayland-scanner</code> and <code>wlr-protocols</code> are only needed if you regenerate the committed layer-shell and background-effect bindings. A normal build uses the generated files in the repository.</p>
 
-    <h2 id="go">Go (available)</h2>
-    <p>Install FreeType 2, fontconfig, libxkbcommon, pkg-config and a C compiler. Wayland headers are only needed to regenerate the committed bindings.</p>
+    <h2 id="go">Go</h2>
+    <p>Install the development packages for FreeType, fontconfig and libxkbcommon before building.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">git clone https://github.com/vyrx-dev/obar
@@ -104,19 +92,20 @@ CGO_ENABLED=1 go build -o obar ./cmd/obar
 ./obar -version</code></pre>
     </div>
 
-    <h2 id="nix">Nix (available)</h2>
+    <h2 id="nix">Nix</h2>
     <p>The flake provides Go, the C toolchain, the fonts and the optional image tools.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">nix develop --command go build -o obar ./cmd/obar
+      <pre><code class="language-bash">git clone https://github.com/vyrx-dev/obar
+cd obar
+nix develop --command go build -o obar ./cmd/obar
 ./obar -version</code></pre>
     </div>
 
     <h2 id="aur">AUR <span class="planned-badge">planned</span></h2>
-    <p>Not yet published. Once the package is released:</p>
-    <div class="planned-command"><code>yay -S obar</code><span>planned</span></div>
+    <p>The AUR package is planned. For now, use Go or Nix.</p>
 
-    <p>Put the binary on <code>$PATH</code>. OBAR has no install step and writes only to its config, cache and runtime paths.</p>
+    <p>Run <code>./obar</code> to try it in your Wayland session. For autostart, put the binary on <code>$PATH</code> or use its absolute path.</p>
 
     <div class="note">
       <span class="note-label">Generated bindings</span>
@@ -184,55 +173,14 @@ CGO_ENABLED=1 go build -o obar ./cmd/obar
       <div class="code-head"><span>ini · hyprland.conf</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-ini">exec-once = obar</code></pre>
     </div>
-    <p class="small dim">If you launch OBAR from a shell inside the session, it works too; the socket name is derived from <code>$XDG_RUNTIME_DIR</code> and <code>$WAYLAND_DISPLAY</code>.</p>
-
-    <div class="note">
-      <span class="note-label">Single instance</span>
-      <p>A running bar listens on <code>$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock</code>. One-shot commands talk to that instance and exit instead of starting a second bar. <code>--menu</code>, <code>--bar</code>, <code>--notify</code> and <code>--wall</code> are mutually exclusive.</p>
-    </div>
-
-    <h2 id="first-60">First sixty seconds</h2>
-    <p>Once the strip appears, most of OBAR is discovered by clicking it. These are the gestures worth learning first.</p>
-
-    <ol class="steps">
-      <li>
-        <h3>Click a module</h3>
-        <p>Left-click opens a module's card: updates, CPU, memory, disk, AI usage, GitHub, Bluetooth, Wi-Fi, volume, media, battery, and calendar. Right-click the clock for notifications, middle-click the clock for the timer card, and middle-click empty bar space for the wallpaper picker.</p>
-      </li>
-      <li>
-        <h3>Open the layout editor</h3>
-        <p>Right-click an empty part of the bar. Three lanes (<code>left</code>, <code>center</code>, <code>right</code>) hold every module. Drag a row between lanes or up and down to reorder; toggle the checkbox to disable a module without losing its slot.</p>
-      </li>
-      <li>
-        <h3>Toggle the translucent surface</h3>
-        <p>Double-click empty bar space to switch the base surface between opaque <code>1.0</code> and translucent <code>0.85</code>. Text, icons, borders and inner panels stay opaque. Pair it with compositor blur rules from <a href="blur.html">Blur &amp; transparency</a>.</p>
-      </li>
-      <li>
-        <h3>Try the wallpaper picker</h3>
-        <p>Middle-click empty bar space, or run <code>obar --wall</code>. Search by file name, page the five-preview carousel, and apply the centred image per output through <code>swaybg</code>.</p>
-      </li>
-      <li>
-        <h3>Move the bar</h3>
-        <p>Left-click, hold and drag empty bar space towards the other screen edge. The bar commits to the top or bottom and writes <code>settings.barPosition</code>.</p>
-      </li>
-      <li>
-        <h3>Drive it from the shell</h3>
-        <p>Cards and surfaces have IPC commands, so you can bind them in Niri, Hyprland or a keyboard shortcut.</p>
-      </li>
-    </ol>
-
-    <div class="code">
-      <div class="code-head"><span>bash · IPC examples</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">obar --menu wifi
-obar --menu timer
-obar --menu layout
-obar --notify history
-obar --notify dnd toggle
-obar --wall open
-obar --bar toggle
-obar --wiki
-obar --support</code></pre>
-    </div>
+    <h2 id="first-60">First steps</h2>
+    <ul>
+      <li>Click the clock for the calendar, middle-click for a timer or right-click for notifications.</li>
+      <li>Right-click empty bar space to <a href="configuration.html#layout-editor">arrange modules</a>. Middle-click to choose a wallpaper.</li>
+      <li>Double-click empty space for <a href="blur.html">translucency</a> or drag the bar to the opposite edge.</li>
+    </ul>
+    <p>To open a menu from a keyboard shortcut, bind a command such as <code>obar --menu wifi</code>. Run <code>obar --menu</code> for the full list.</p>
+    <p>Use <code>obar --wiki</code> to open this guide or <code>obar --support</code> to visit Ko-fi. Both use your default browser.</p>
 
     <p>The full command reference lives in <a href="configuration.html#ipc">Configuration</a>. Notification-specific commands are in <a href="notifications-osd.html#ipc">Notifications &amp; OSD</a>.</p>
 
@@ -243,7 +191,7 @@ obar --support</code></pre>
       </a>
       <a class="next" href="configuration.html">
         <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
-        <span class="pager-title">Configuration, layout &amp; appearance</span>
+        <span class="pager-title">Configuration</span>
       </a>
     </nav>
   </main>
@@ -252,12 +200,12 @@ obar --support</code></pre>
     <p class="toc-label">On this page</p>
     <nav>
       <a href="#requirements">System requirements</a>
-      <a href="#go">Go (available)</a>
-      <a href="#nix">Nix (available)</a>
+      <a href="#go">Go</a>
+      <a href="#nix">Nix</a>
       <a href="#aur">AUR (planned)</a>
       <a href="#services">Runtime services</a>
       <a href="#launching">Launching OBAR</a>
-      <a href="#first-60">First sixty seconds</a>
+      <a href="#first-60">First steps</a>
     </nav>
   </aside>
 </div>

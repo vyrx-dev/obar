@@ -38,19 +38,19 @@
       </div>
       <nav class="side-nav" aria-label="Wiki">
         <p class="side-label">Start</p>
-        <a href="index.html"><span>Overview</span><span class="num">01</span></a>
-        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
-        <a href="installation.html"><span>Installation</span><span class="num">03</span></a>
+        <a href="index.html"><span>Overview</span></a>
+        <a href="installation.html"><span>Installation</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html"><span>Configuration</span><span class="num">04</span></a>
-        <a href="modules.html"><span>Modules</span><span class="num">05</span></a>
-        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">06</span></a>
-        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
-        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
+        <a href="configuration.html"><span>Configuration</span></a>
+        <a href="modules.html"><span>Modules</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span></a>
+        <p class="side-label">Help</p>
+        <a href="troubleshooting.html"><span>Troubleshooting</span></a>
         <p class="side-label">Develop</p>
-        <a href="extending.html"><span>Extending OBAR</span><span class="num">09</span></a>
-        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">10</span></a>
-        <a href="contributing.html" aria-current="page"><span>Contributing</span><span class="num">11</span></a>
+        <a href="extending.html"><span>Extending OBAR</span></a>
+        <a href="contributing.html" aria-current="page"><span>Contributing</span></a>
       </nav>
     </div>
   </aside>
@@ -58,20 +58,20 @@
 
   <main class="content" id="main">
     <header class="page-head">
-      <p class="eyebrow">11 · contributing</p>
       <h1>Contributing &amp; development</h1>
-      <p class="lead">OBAR is a small, event-driven Go program. The contribution rules are mostly consequences of that: no idle timers, no UI toolkit, no theme parser, and no unbounded work on the render path. This page maps the repository, states the invariants, and lists the gates a change must pass.</p>
-      <div class="page-meta">
-        <span class="chip">Go 1.27+</span>
-        <span class="chip">MIT</span>
-        <span class="chip">-race</span>
-        <span class="chip">measure idle</span>
-      </div>
+      <p class="lead">Use the <a href="#packages">package map</a> to find the code you need, then <a href="#verification">run the checks</a> before opening a pull request.</p>
     </header>
 
-    <h2 id="architecture">Architecture map</h2>
-    <p>Rendering is software: an ARGB8888 canvas committed to a <code>wl_shm</code> buffer, text through FreeType, rounded shapes through a small supersampled rasteriser. There is no EGL, GPU pipeline, web view or UI toolkit in the process.</p>
+    <h2 id="architecture">How OBAR draws a frame</h2>
+    <ol class="flow" aria-label="From an event to the screen">
+      <li><svg class="i" aria-hidden="true"><use href="assets/icons.svg#wifi"/></svg><strong>Event</strong><span>Input, D-Bus or a file change</span></li>
+      <li><svg class="i" aria-hidden="true"><use href="assets/icons.svg#cpu"/></svg><strong>Main loop</strong><span>Update state and check what changed</span></li>
+      <li><svg class="i" aria-hidden="true"><use href="assets/icons.svg#layout"/></svg><strong>Renderer</strong><span>Draw pixels and text into shared memory</span></li>
+      <li><svg class="i" aria-hidden="true"><use href="assets/icons.svg#check"/></svg><strong>Wayland</strong><span>Commit the surface to the compositor</span></li>
+    </ol>
+    <p>When NetworkManager reports a change, the main loop requests a redraw if Wi-Fi is visible. The renderer draws the bar into a <code>wl_shm</code> buffer and uses FreeType for text.</p>
 
+    <h3 id="packages">Package map</h3>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Path</th><th>Responsibility</th></tr></thead>
@@ -138,35 +138,8 @@
       </table>
     </div>
 
-    <h2 id="skills">Scoped skills</h2>
-    <p>Four focused guides live under <code>agents/skills/</code>. Load the matching one before editing that area; each contains the exact file list, helpers and tests for its slice.</p>
-
-    <div class="grid two">
-      <article class="card">
-        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#layout"/></svg>
-        <h3>adding-modules</h3>
-        <p>Renderer contract, settings schema, bar enum and hit boxes, card registration, text mode, and test expectations. See also <a href="extending.html">Extending OBAR</a>.</p>
-        <a class="card-foot" href="https://github.com/vyrx-dev/obar/blob/main/agents/skills/adding-modules/SKILL.md">read the skill <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
-      </article>
-      <article class="card">
-        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#image"/></svg>
-        <h3>wayland-rendering-blur</h3>
-        <p>Wayland locking, <code>wl_shm</code> lifecycle, layer namespaces, per-shape blur regions, canvas and FreeType rules. See also <a href="blur.html">Blur &amp; transparency</a>.</p>
-        <a class="card-foot" href="https://github.com/vyrx-dev/obar/blob/main/agents/skills/wayland-rendering-blur/SKILL.md">read the skill <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
-      </article>
-      <article class="card">
-        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#mark"/></svg>
-        <h3>ui-cards-theme</h3>
-        <p>Palette tokens, radii, spacing rhythm, motion curves, card anchoring, workspace states, OSD and toast styling. See also <a href="configuration.html#theming">Configuration</a>.</p>
-        <a class="card-foot" href="https://github.com/vyrx-dev/obar/blob/main/agents/skills/ui-cards-theme/SKILL.md">read the skill <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
-      </article>
-      <article class="card">
-        <svg class="i" aria-hidden="true"><use href="assets/icons.svg#gauge"/></svg>
-        <h3>testing-and-performance</h3>
-        <p>Hermetic tests, private D-Bus, fake CLI shims, deterministic rendering, idle benchmarks, and safe live Wayland checks.</p>
-        <a class="card-foot" href="https://github.com/vyrx-dev/obar/blob/main/agents/skills/testing-and-performance/SKILL.md">read the skill <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>
-      </article>
-    </div>
+    <h2 id="skills">Development guides</h2>
+    <p>See <code>AGENTS.md</code> for the guides to modules, rendering, menus, performance tests and the website. Each lives under <code>agents/skills/</code>.</p>
 
     <h2 id="verification">Verification gates</h2>
     <p>Run all four before finishing any code change. The <code>nix develop</code> prefix uses the repository's pinned toolchain and libraries.</p>
@@ -226,7 +199,6 @@ XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
 
     <h2 id="workflow">Workflow</h2>
     <ol class="steps">
-      <li><h3>Read the scoped skill</h3><p>Use the table above. For a module, read <code>adding-modules</code>; for rendering or blur, read <code>wayland-rendering-blur</code>; for visuals, read <code>ui-cards-theme</code>; for tests or benchmarks, read <code>testing-and-performance</code>.</p></li>
       <li><h3>Work on a feature or fix branch</h3><p>Keep the change focused. Use plain imperative commit messages; do not add generated-by or co-author trailers.</p></li>
       <li><h3>Update the record</h3><p>Keep <code>DEPENDENCIES.md</code> current. Add or update tests next to the code. If behavior visible to users changes, update the README or this wiki.</p></li>
       <li><h3>Run the gates</h3><p><code>gofmt</code>, <code>go vet</code>, <code>go build</code>, <code>go test -race -count=1</code>. Then measure idle if the change can wake the process.</p></li>
@@ -239,9 +211,9 @@ XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
     </div>
 
     <nav class="pager" aria-label="Previous and next">
-      <a class="prev" href="troubleshooting.html">
+      <a class="prev" href="extending.html">
         <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
-        <span class="pager-title">Troubleshooting</span>
+        <span class="pager-title">Extending OBAR</span>
       </a>
       <a class="next" href="index.html">
         <span class="pager-label">Back to <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
@@ -253,14 +225,15 @@ XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
   <aside class="toc" aria-label="On this page">
     <p class="toc-label">On this page</p>
     <nav>
-      <a href="#architecture">Architecture map</a>
+      <a href="#architecture">How OBAR works</a>
+      <a class="sub" href="#packages">Package map</a>
       <a href="#invariants">Engineering invariants</a>
       <a class="sub" href="#theme-invariant">Theme source</a>
       <a class="sub" href="#event-invariant">Event-driven idle</a>
       <a class="sub" href="#wayland-invariant">Wayland locking</a>
       <a class="sub" href="#resilience-invariant">Resilience</a>
       <a class="sub" href="#bounds-invariant">Bounds</a>
-      <a href="#skills">Scoped skills</a>
+      <a href="#skills">Development guides</a>
       <a href="#verification">Verification gates</a>
       <a href="#testing">Testing rules</a>
       <a href="#licensing">Licensing</a>

@@ -38,19 +38,19 @@
       </div>
       <nav class="side-nav" aria-label="Wiki">
         <p class="side-label">Start</p>
-        <a href="index.html"><span>Overview</span><span class="num">01</span></a>
-        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
-        <a href="installation.html"><span>Installation</span><span class="num">03</span></a>
+        <a href="index.html"><span>Overview</span></a>
+        <a href="installation.html"><span>Installation</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html"><span>Configuration</span><span class="num">04</span></a>
-        <a href="modules.html"><span>Modules</span><span class="num">05</span></a>
-        <a href="blur.html" aria-current="page"><span>Blur &amp; transparency</span><span class="num">06</span></a>
-        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
-        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
+        <a href="configuration.html"><span>Configuration</span></a>
+        <a href="modules.html"><span>Modules</span></a>
+        <a href="blur.html" aria-current="page"><span>Blur &amp; transparency</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span></a>
+        <p class="side-label">Help</p>
+        <a href="troubleshooting.html"><span>Troubleshooting</span></a>
         <p class="side-label">Develop</p>
-        <a href="extending.html"><span>Extending OBAR</span><span class="num">09</span></a>
-        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">10</span></a>
-        <a href="contributing.html"><span>Contributing</span><span class="num">11</span></a>
+        <a href="extending.html"><span>Extending OBAR</span></a>
+        <a href="contributing.html"><span>Contributing</span></a>
       </nav>
     </div>
   </aside>
@@ -58,14 +58,8 @@
 
   <main class="content" id="main">
     <header class="page-head">
-      <p class="eyebrow">06 · transparency</p>
       <h1>Blur &amp; transparency</h1>
-      <p class="lead">OBAR is opaque by default. Toggling translucent mode drops the base surface to 0.85 and advertises blur regions that match the exact shapes of the bar, cards, OSD and toasts. The compositor decides whether to honour them. The bar itself never pays for a blur it cannot see.</p>
-      <div class="page-meta">
-        <span class="chip">surfaceOpacity</span>
-        <span class="chip">ext_background_effect_v1</span>
-        <span class="chip">4 blur namespaces</span>
-      </div>
+      <p class="lead">Double-click empty bar space to switch between opaque and translucent surfaces. Your compositor controls blur.</p>
     </header>
 
     <h2 id="dim-mode">Translucent mode</h2>

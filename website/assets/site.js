@@ -355,6 +355,32 @@
     return out;
   }
 
+  // Keep the rendered example and the clipboard in sync.
+  var placement = document.querySelector(".placement");
+  if (placement) {
+    var screenExample = placement.querySelector(".screen");
+    var example = document.querySelector("#placement-code code");
+
+    function updatePlacement() {
+      var settings = {};
+      placement.querySelectorAll("select").forEach(function (field) {
+        settings[field.name] = field.value;
+      });
+      var bar = settings.barPosition;
+      var opposite = bar === "top" ? "bottom" : "top";
+      screenExample.dataset.bar = bar;
+      screenExample.dataset.toast = settings.notifyPosition === "auto" ? opposite : settings.notifyPosition;
+      screenExample.dataset.osd = settings.osdPosition === "auto" ? opposite : settings.osdPosition;
+      var raw = JSON.stringify(settings, null, 2);
+      example.dataset.raw = raw;
+      example.innerHTML = colourise(raw, "json");
+    }
+
+    placement.hidden = false;
+    placement.addEventListener("change", updatePlacement);
+    updatePlacement();
+  }
+
   document.querySelectorAll(".code").forEach(function (block) {
     var code = block.querySelector("code");
     if (!code) return;
@@ -539,14 +565,60 @@
   if (stage) {
     var rows = Array.prototype.slice.call(document.querySelectorAll("[data-preview]"));
     var cards = Array.prototype.slice.call(stage.querySelectorAll("[data-preview-card]"));
+    var workbench = stage.closest ? stage.closest(".workbench") : null;
+    var picker = stage.querySelector("[data-preview-picker]");
+    var previewSelect = stage.querySelector("[data-preview-select]");
+    var previewLink = stage.querySelector("[data-preview-link]");
+
+    stage.querySelectorAll(".mc-seg").forEach(function (group) {
+      var choices = group.querySelectorAll("button");
+      choices.forEach(function (button) {
+        button.addEventListener("click", function () {
+          choices.forEach(function (item) {
+            item.classList.toggle("on", item === button);
+            item.setAttribute("aria-pressed", String(item === button));
+          });
+        });
+      });
+    });
 
     function activatePreview(name) {
       cards.forEach(function (card) {
         card.hidden = card.getAttribute("data-preview-card") !== name;
       });
 
+      var activeRow = null;
       rows.forEach(function (row) {
-        row.classList.toggle("is-active", row.getAttribute("data-preview") === name);
+        var active = row.getAttribute("data-preview") === name;
+        row.classList.toggle("is-active", active);
+        if (active) activeRow = row;
+      });
+
+      if (previewSelect && previewSelect.value !== name) {
+        previewSelect.value = name;
+      }
+
+      if (previewLink && activeRow) {
+        var href = activeRow.getAttribute("href");
+        if (href) previewLink.setAttribute("href", href);
+        var title = activeRow.getAttribute("data-title") || name;
+        previewLink.textContent = "Open " + title;
+        previewLink.hidden = false;
+      }
+    }
+
+    if (workbench && picker && previewSelect) {
+      rows.forEach(function (row) {
+        var option = document.createElement("option");
+        option.value = row.getAttribute("data-preview");
+        option.textContent = row.getAttribute("data-title") || option.value;
+        previewSelect.appendChild(option);
+      });
+
+      picker.hidden = false;
+      workbench.classList.add("has-preview-select");
+      previewSelect.addEventListener("change", function () {
+        activatePreview(previewSelect.value);
       });
     }
 
@@ -889,7 +961,7 @@
       hideSponsorPrompt(true);
     });
 
-  if (!sponsorDismissed()) {
+  if (document.getElementById("supporters") && !sponsorDismissed()) {
     sponsorPromptTimer = window.setInterval(function () {
       if (
         document.hidden ||

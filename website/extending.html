@@ -38,19 +38,19 @@
       </div>
       <nav class="side-nav" aria-label="Wiki">
         <p class="side-label">Start</p>
-        <a href="index.html"><span>Overview</span><span class="num">01</span></a>
-        <a href="demo.html"><span>Demo</span><span class="num">02</span></a>
-        <a href="installation.html"><span>Installation</span><span class="num">03</span></a>
+        <a href="index.html"><span>Overview</span></a>
+        <a href="installation.html"><span>Installation</span></a>
         <p class="side-label">Customize</p>
-        <a href="configuration.html"><span>Configuration</span><span class="num">04</span></a>
-        <a href="modules.html"><span>Modules</span><span class="num">05</span></a>
-        <a href="blur.html"><span>Blur &amp; transparency</span><span class="num">06</span></a>
-        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span><span class="num">07</span></a>
-        <a href="battery-power.html"><span>Battery &amp; power</span><span class="num">08</span></a>
+        <a href="configuration.html"><span>Configuration</span></a>
+        <a href="modules.html"><span>Modules</span></a>
+        <a href="blur.html"><span>Blur &amp; transparency</span></a>
+        <a href="notifications-osd.html"><span>Notifications &amp; OSD</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span></a>
+        <p class="side-label">Help</p>
+        <a href="troubleshooting.html"><span>Troubleshooting</span></a>
         <p class="side-label">Develop</p>
-        <a href="extending.html" aria-current="page"><span>Extending OBAR</span><span class="num">09</span></a>
-        <a href="troubleshooting.html"><span>Troubleshooting</span><span class="num">10</span></a>
-        <a href="contributing.html"><span>Contributing</span><span class="num">11</span></a>
+        <a href="extending.html" aria-current="page"><span>Extending OBAR</span></a>
+        <a href="contributing.html"><span>Contributing</span></a>
       </nav>
     </div>
   </aside>
@@ -58,14 +58,8 @@
 
   <main class="content" id="main">
     <header class="page-head">
-      <p class="eyebrow">09 · extending</p>
       <h1>Extending OBAR</h1>
-      <p class="lead">There is no runtime plugin API. OBAR does not embed Lua, JavaScript or a WASM host, and there is no directory of drop-in modules. A new module is a Go package and a rebuild. That is the whole trade: a small compiled program and near-zero idle cost in exchange for compiling your changes.</p>
-      <div class="page-meta">
-        <span class="chip">compiled in</span>
-        <span class="chip">four packages</span>
-        <span class="chip">no scripting host</span>
-      </div>
+      <p class="lead">Modules are compiled into OBAR. Add a Go renderer, register the module and rebuild the bar.</p>
     </header>
 
     <div class="note">
@@ -241,13 +235,13 @@ var cardCommands = []cardCommand{
     </div>
 
     <nav class="pager" aria-label="Previous and next">
-      <a class="prev" href="battery-power.html">
+      <a class="prev" href="troubleshooting.html">
         <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
-        <span class="pager-title">Battery &amp; power management</span>
-      </a>
-      <a class="next" href="troubleshooting.html">
-        <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
         <span class="pager-title">Troubleshooting</span>
+      </a>
+      <a class="next" href="contributing.html">
+        <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
+        <span class="pager-title">Contributing &amp; development</span>
       </a>
     </nav>
   </main>
