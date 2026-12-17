@@ -1,141 +1,147 @@
 WEBVTT
 
-00:00.000 --> 00:02.000
+00:00.000 --> 00:02.350
 [Instrumental music builds]
-Obar · Wayland status bar · ~25 MiB idle
+~25 MiB at idle. What does that get you?
 
-00:04.000 --> 00:07.500
+00:04.000 --> 00:07.800
 Double-click empty space to toggle transparency
 across the bar and menus.
 
-00:08.500 --> 00:11.500
+00:08.850 --> 00:11.500
 Middle-click the numbers for Glide.
 Click a dot to switch workspaces.
 
-00:12.500 --> 00:16.000
+00:12.650 --> 00:16.000
 Right-click empty space to edit the layout.
 Drag the clock to the center.
 
 00:16.500 --> 00:20.000
 Check the modules you want on the right.
 
-00:20.250 --> 00:23.800
-Switch to the saved 5 GHz Wi-Fi network.
+00:20.850 --> 00:23.700
+Switch from Balanced to Power Saver.
+The charge limit stays at 80%.
 
-00:24.000 --> 00:28.250
-Connect Studio Headphones over Bluetooth.
-
-00:28.500 --> 00:30.000
+00:24.000 --> 00:25.500
 Set the volume for each app.
 
-00:30.000 --> 00:33.000
-Switch from speakers to headphones.
+00:25.500 --> 00:28.750
+Switch from laptop speakers to USB headphones.
 
-00:33.500 --> 00:37.400
-Switch from Balanced to Power Saver.
-The battery charge limit stays at 80%.
+00:29.000 --> 00:32.250
+Switch to the saved 5 GHz Wi-Fi network.
 
-00:38.000 --> 00:40.500
-Compare subscription limits.
-Antigravity is at 96% for the week.
+00:32.500 --> 00:36.150
+Connect headphones over Bluetooth.
 
-00:41.000 --> 00:43.500
-See the five busiest processes.
+00:36.500 --> 00:39.350
+Hover over the arrow to reveal the tray.
+Move away to collapse it.
 
-00:43.500 --> 00:46.000
-Check the five biggest memory users.
+00:39.850 --> 00:41.250
+Open GitHub notifications.
 
-00:46.000 --> 00:48.000
+00:41.250 --> 00:42.750
+Browse pull requests and issues.
+
+00:42.750 --> 00:44.225
+See new stars and followers.
+
+00:44.500 --> 00:46.325
+Last Update detects Fedora.
+
+00:46.325 --> 00:48.150
+On Arch Linux it shows the last upgrade.
+
+00:48.500 --> 00:50.500
 Disk tracks Downloads and Desktop.
 
-00:48.000 --> 00:52.500
+00:50.500 --> 00:55.000
 Add Music, Pictures and Videos to
 settings.diskPaths in layout.json.
 
-00:52.500 --> 00:54.500
-The menu updates on save.
+00:55.000 --> 00:56.825
+Save to update the menu.
 
-00:55.000 --> 00:57.000
-Last Update shows Fedora’s last upgrade.
+00:57.000 --> 00:59.750
+See which five processes use the most memory.
 
-00:57.000 --> 00:58.750
-Obar detects Arch Linux and
-shows the last update date.
+01:00.000 --> 01:02.750
+See the five busiest processes by CPU usage.
 
-00:59.000 --> 01:00.300
-View an unread GitHub notification.
+01:03.000 --> 01:07.500
+Compare AI usage across subscriptions.
+Antigravity is at 96% for the week.
 
-01:00.300 --> 01:01.700
-Browse pull requests and issues.
-
-01:01.700 --> 01:03.500
-See new stars and followers.
-
-01:04.500 --> 01:08.250
+01:08.925 --> 01:12.250
 Middle-click empty space to browse wallpapers.
 Click the center preview to apply it.
 
-01:08.250 --> 01:11.500
+01:12.250 --> 01:15.500
 The desktop switches from Fjord to Aurora.
 
-01:12.500 --> 01:16.000
+01:16.500 --> 01:19.000
 Middle-click the clock to start a timer.
 
-01:16.000 --> 01:20.000
+01:19.000 --> 01:23.000
 The amber line shrinks as time runs out.
 
-01:20.000 --> 01:23.500
+01:23.500 --> 01:27.500
 [Chimes] Four notifications stack
 at the bottom of the desktop.
 
-01:23.500 --> 01:25.350
+01:27.500 --> 01:29.350
 Volume rises from 42% to 72%.
 
-01:25.350 --> 01:27.500
+01:29.350 --> 01:31.500
 Brightness rises from 50% to 80%.
 
-01:28.000 --> 01:30.500
+01:31.700 --> 01:34.500
 Right-click the clock to see notifications.
 
-01:31.000 --> 01:35.300
+01:35.000 --> 01:39.000
 Hold and drag the bar to either edge.
 
-01:35.500 --> 01:38.840
-Why obar? Native Go. No Quickshell, Qt, or GTK.
+01:39.500 --> 01:42.700
+Why so light? Native Go. No Quickshell, Qt, or GTK.
 
-01:38.840 --> 01:39.865
-~25 MiB idle PSS.
-
-01:39.865 --> 01:44.000
+01:42.750 --> 01:47.800
 I don't think functionality and optimization
 have to come at the expense of each other.
 
-01:44.000 --> 01:45.500
+01:48.000 --> 01:49.500
 Want a simpler layout?
 
-01:45.500 --> 01:48.500
+01:49.500 --> 01:52.500
 Hide the system meters and close their menus
 to stop their checks.
 
-01:49.000 --> 01:51.000
+01:53.000 --> 01:55.000
 Middle-click Glide to restore the numbers.
 
-01:51.500 --> 01:57.000
+01:55.500 --> 02:01.000
 Middle-click icons for text labels.
 Middle-click again to restore the icons.
 
-01:57.000 --> 01:59.000
+02:01.000 --> 02:03.000
 Numbered workspaces, a centered clock
 and the essentials on the right.
 
-01:59.500 --> 02:02.450
+02:03.500 --> 02:06.450
 Need a hand? Run obar --wiki.
 
-02:02.500 --> 02:04.500
+02:06.500 --> 02:08.500
 Open the website and choose Build a layout.
 
-02:04.500 --> 02:09.825
-Drag a module to move it. The bar updates as you go.
+02:08.500 --> 02:12.700
+Drag CPU to the left. The preview updates as you go.
 
-02:10.000 --> 02:15.900
+02:12.750 --> 02:14.800
+Click Copy JSON.
+
+02:14.800 --> 02:17.875
+Paste into ~/.config/obar/layout.json and save.
+
+02:18.000 --> 02:23.900
 An all-in-one bar for minimalists.
