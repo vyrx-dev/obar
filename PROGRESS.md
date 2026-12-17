@@ -1,7 +1,11 @@
 # Progress
 
-## 0.8.1
+## 0.8.2
 
+`obar --wiki` opens the documentation and `obar --support` opens Ko-fi.
+Both use the desktop browser via `xdg-open` before Wayland or IPC startup.
+
+## 0.8.1
 
 - Startup creates a missing `layout.json` with `version: 1`, the default module rows and all twelve settings explicit. Existing files gain absent defaults on startup or any OBAR save while keeping present values, unknown keys and file mode; malformed files and symlinks are left untouched.
 - `internal/settings/watch.go` watches the config directory for close-write and atomic replace and validates known settings and module rows strictly. `cmd/obar/layout_reload.go` plans and applies live changes, retaining the previous live state on invalid edits. Omitted fields reset to defaults, `{}` resets the live state, delete plus restart recreates defaults, and an explicit `-position` still wins for the session.

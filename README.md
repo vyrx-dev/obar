@@ -59,6 +59,8 @@ See [`DEPENDENCIES.md`](DEPENDENCIES.md) and [Installation](website/installation
 
 ```bash
 obar [-position bottom|top] [-margin N] [-github=false] [-tray-show-passive] [-wallpaper-dir DIR]
+obar --wiki
+obar --support
 
 # Control a running instance over $XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock
 obar --menu <ai|battery|bluetooth|calendar|cpu|disk|github|layout|media|memory|notifications|timer|updates|volume|wallpaper|wifi>
@@ -66,6 +68,8 @@ obar --bar [toggle|show|hide]
 obar --notify <dismiss-all|restore|history|dnd [toggle|on|off]>
 obar --wall [open|next|prev|random|set <index>]
 ```
+
+`obar --wiki` opens the [documentation](https://vyrx-dev.github.io/obar/). `obar --support` opens [Ko-fi](https://ko-fi.com/vyrxx). Both use your default browser through `xdg-open` and work even when the bar is closed.
 
 `updates` also answers to `last-update` and `nix`; `memory` also answers to `ram`.
 

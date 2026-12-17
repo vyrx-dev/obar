@@ -306,20 +306,27 @@ func TestCommandGateAllowsOneInFlight(t *testing.T) {
 
 func TestCommandConflict(t *testing.T) {
 	for _, tc := range []struct {
-		menu, bar, wall, notify bool
-		want                    string
+		menu, bar, wall, notify, wiki, support bool
+		want                                   string
 	}{
-		{true, false, false, false, ""},
-		{true, true, false, false, "cannot combine --menu and --bar"},
-		{true, false, true, false, "cannot combine --menu and --wall"},
-		{false, true, true, false, "cannot combine --bar and --wall"},
-		{false, false, false, true, ""},
-		{true, false, false, true, "cannot combine --notify and --menu"},
-		{false, true, false, true, "cannot combine --notify and --bar"},
-		{false, false, true, true, "cannot combine --notify and --wall"},
+		{menu: true},
+		{menu: true, bar: true, want: "cannot combine --menu and --bar"},
+		{menu: true, wall: true, want: "cannot combine --menu and --wall"},
+		{bar: true, wall: true, want: "cannot combine --bar and --wall"},
+		{notify: true},
+		{notify: true, menu: true, want: "cannot combine --notify and --menu"},
+		{notify: true, bar: true, want: "cannot combine --notify and --bar"},
+		{notify: true, wall: true, want: "cannot combine --notify and --wall"},
+		{wiki: true},
+		{support: true},
+		{wiki: true, support: true, want: "cannot combine --wiki and --support"},
+		{wiki: true, menu: true, want: "cannot combine --wiki and --menu"},
+		{support: true, bar: true, want: "cannot combine --support and --bar"},
+		{support: true, notify: true, want: "cannot combine --support and --notify"},
+		{wiki: true, wall: true, want: "cannot combine --wiki and --wall"},
 	} {
-		if got := commandConflict(tc.menu, tc.bar, tc.wall, tc.notify); got != tc.want {
-			t.Errorf("commandConflict(%v,%v,%v,%v) = %q, want %q", tc.menu, tc.bar, tc.wall, tc.notify, got, tc.want)
+		if got := commandConflict(tc.menu, tc.bar, tc.wall, tc.notify, tc.wiki, tc.support); got != tc.want {
+			t.Errorf("commandConflict(%v,%v,%v,%v,%v,%v) = %q, want %q", tc.menu, tc.bar, tc.wall, tc.notify, tc.wiki, tc.support, got, tc.want)
 		}
 	}
 }

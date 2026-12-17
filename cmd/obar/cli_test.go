@@ -1,0 +1,153 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestCLIBrowserCommands(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "obar")
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	build := exec.CommandContext(ctx, "go", "build", "-o", exe, ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("building obar: %v\n%s", err, out)
+	}
+
+	stubDir := filepath.Join(dir, "bin")
+	if err := os.Mkdir(stubDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	successScript := "#!/bin/sh\n{ printf '%s\\n' \"$#\"; printf '%s\\n' \"$@\"; } > \"$OBAR_ARGS\"\n"
+	if err := os.WriteFile(filepath.Join(stubDir, "xdg-open"), []byte(successScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	failDir := filepath.Join(dir, "fail-bin")
+	if err := os.Mkdir(failDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	failScript := "#!/bin/sh\n{ printf '%s\\n' \"$#\"; printf '%s\\n' \"$@\"; } > \"$OBAR_ARGS\"\nexit 7\n"
+	if err := os.WriteFile(filepath.Join(failDir, "xdg-open"), []byte(failScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	missingDir := filepath.Join(dir, "missing-bin")
+	if err := os.Mkdir(missingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	runs := 0
+	run := func(pathEnv string, args ...string) (stdout, stderr string, exitCode int, argsContent string) {
+		t.Helper()
+		runs++
+		argsPath := filepath.Join(dir, fmt.Sprintf("args-%d", runs))
+		cmd := exec.CommandContext(ctx, exe, args...)
+		cmd.Env = append(os.Environ(), "WAYLAND_DISPLAY=", "XDG_CONFIG_HOME="+dir, "PATH="+pathEnv, "OBAR_ARGS="+argsPath)
+		var outBuf, errBuf bytes.Buffer
+		cmd.Stdout = &outBuf
+		cmd.Stderr = &errBuf
+		err := cmd.Run()
+		exitCode = 0
+		if err != nil {
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				exitCode = exitErr.ExitCode()
+			} else {
+				t.Fatalf("running obar %v: %v", args, err)
+			}
+		}
+		if data, err := os.ReadFile(argsPath); err == nil {
+			argsContent = string(data)
+		}
+		return outBuf.String(), errBuf.String(), exitCode, argsContent
+	}
+
+	for _, tc := range []struct {
+		flag string
+		url  string
+	}{
+		{"--wiki", wikiURL},
+		{"--support", supportURL},
+	} {
+		stdout, stderr, code, args := run(stubDir, tc.flag)
+		if code != 0 || stdout != "" || stderr != "" {
+			t.Errorf("%s: code=%d stdout=%q stderr=%q, want clean exit 0", tc.flag, code, stdout, stderr)
+		}
+		if want := "1\n" + tc.url + "\n"; args != want {
+			t.Errorf("%s xdg-open invocation = %q, want %q", tc.flag, args, want)
+		}
+
+		_, stderr, code, args = run(failDir, tc.flag)
+		if code != 1 {
+			t.Errorf("%s failing xdg-open exit = %d, want 1", tc.flag, code)
+		}
+		if !strings.Contains(stderr, tc.url) || !strings.Contains(stderr, "exit status 7") {
+			t.Errorf("%s failing xdg-open stderr = %q, want URL and exit status", tc.flag, stderr)
+		}
+		if want := "1\n" + tc.url + "\n"; args != want {
+			t.Errorf("%s failing xdg-open invocation = %q, want %q", tc.flag, args, want)
+		}
+
+		_, stderr, code, _ = run(missingDir, tc.flag)
+		if code != 1 || !strings.Contains(stderr, tc.url) {
+			t.Errorf("%s missing xdg-open: code=%d stderr=%q, want exit 1 with URL", tc.flag, code, stderr)
+		}
+
+		_, stderr, code, args = run(stubDir, tc.flag, "https://evil.example/")
+		if code != 2 || !strings.Contains(stderr, "unexpected argument") {
+			t.Errorf("%s arbitrary URL: code=%d stderr=%q, want exit 2 rejection", tc.flag, code, stderr)
+		}
+		if args != "" {
+			t.Errorf("%s arbitrary URL invoked xdg-open with %q", tc.flag, args)
+		}
+	}
+
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--wiki", "--support"}, "cannot combine --wiki and --support"},
+		{[]string{"--support", "--wiki"}, "cannot combine --wiki and --support"},
+		{[]string{"--wiki", "--menu", "wifi"}, "cannot combine --wiki and --menu"},
+		{[]string{"--support", "--bar"}, "cannot combine --support and --bar"},
+	} {
+		_, stderr, code, args := run(stubDir, tc.args...)
+		if code != 2 || !strings.Contains(stderr, tc.want) {
+			t.Errorf("%v: code=%d stderr=%q, want exit 2 with %q", tc.args, code, stderr, tc.want)
+		}
+		if args != "" {
+			t.Errorf("%v invoked xdg-open with %q despite conflict", tc.args, args)
+		}
+	}
+
+	stdout, stderr, code, _ := run(stubDir, "--help")
+	help := stdout + stderr
+	if code != 0 {
+		t.Errorf("--help exit = %d, want 0", code)
+	}
+	for _, want := range []string{
+		"obar --wiki",
+		"obar --support",
+		"Ko-fi support page",
+		"documentation wiki",
+		"https://ko-fi.com/vyrxx",
+		"https://vyrx-dev.github.io/obar/",
+	} {
+		if !strings.Contains(help, want) {
+			t.Errorf("--help missing %q:\n%s", want, help)
+		}
+	}
+
+	stdout, stderr, code, _ = run(stubDir, "--version")
+	if code != 0 || stderr != "" || stdout != "obar "+version+"\n" {
+		t.Errorf("--version: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}

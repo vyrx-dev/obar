@@ -1,11 +1,9 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log"
-	"os/exec"
 	"sort"
 	"strings"
 	"sync"
@@ -1193,13 +1191,11 @@ func githubInitial(login string) string {
 	return "?"
 }
 
-// openGitHubPage opens one already-validated github.com page with xdg-open.
-// The child is one-shot and bounded; failures log once per class.
+// openGitHubPage opens one already-validated github.com page through the
+// shared bounded xdg-open helper; failures log once per class.
 func openGitHubPage(page string) {
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := exec.CommandContext(ctx, "xdg-open", page).Run(); err != nil {
+		if err := openExternalURL(page); err != nil {
 			logGitHubOnce(fmt.Errorf("open page: %w", err))
 		}
 	}()

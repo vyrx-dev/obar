@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
+	"os/exec"
 	"sort"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 // cardAction names the opener a `--menu` entry uses. Keeping it an enum lets
@@ -350,26 +353,40 @@ func (g *commandGate) begin() bool { return g.busy.CompareAndSwap(false, true) }
 func (g *commandGate) finish()     { g.busy.Store(false) }
 
 // commandConflict rejects combining two one-shot CLI commands in one call.
-func commandConflict(menu, bar, wallpaper, notifications bool) string {
-	if menu && bar {
-		return "cannot combine --menu and --bar"
-	}
-	if menu && wallpaper {
-		return "cannot combine --menu and --wall"
-	}
-	if bar && wallpaper {
-		return "cannot combine --bar and --wall"
-	}
-	if notifications && menu {
-		return "cannot combine --notify and --menu"
-	}
-	if notifications && bar {
-		return "cannot combine --notify and --bar"
-	}
-	if notifications && wallpaper {
-		return "cannot combine --notify and --wall"
+func commandConflict(menu, bar, wallpaper, notifications, wiki, support bool) string {
+	var first string
+	for _, command := range []struct {
+		name string
+		set  bool
+	}{
+		{"--wiki", wiki},
+		{"--support", support},
+		{"--notify", notifications},
+		{"--menu", menu},
+		{"--bar", bar},
+		{"--wall", wallpaper},
+	} {
+		if !command.set {
+			continue
+		}
+		if first != "" {
+			return "cannot combine " + first + " and " + command.name
+		}
+		first = command.name
 	}
 	return ""
+}
+
+const (
+	wikiURL    = "https://vyrx-dev.github.io/obar/"
+	supportURL = "https://ko-fi.com/vyrxx"
+)
+
+// Callers supply a fixed project link or a page validated by internal/github.
+func openExternalURL(target string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "xdg-open", target).Run()
 }
 
 // writeUsage is the custom flag usage: the usual flag list plus the one-shot
@@ -380,6 +397,8 @@ func writeUsage() {
 	fmt.Fprint(out, "Usage: obar [flags]\n\nFlags:\n")
 	flag.CommandLine.PrintDefaults()
 	fmt.Fprint(out, "\nCommands:\n")
+	fmt.Fprintln(out, "  obar --wiki                           open the documentation wiki (vyrx-dev.github.io/obar) in your browser and exit")
+	fmt.Fprintln(out, "  obar --support                        open the Ko-fi support page (ko-fi.com/vyrxx) in your browser and exit")
 	fmt.Fprintln(out, "  obar --menu [name]                    open a card on the focused output; bare --menu or `list` prints the names")
 	fmt.Fprintln(out, "  obar --bar [toggle|show|hide]         show, hide or toggle the bar on every output; bare --bar toggles")
 	fmt.Fprintln(out, "  obar --notify [dismiss-all|restore|history|dnd [toggle|on|off]]  control the notification daemon")
