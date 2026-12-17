@@ -628,6 +628,27 @@ html[data-theme="light"] .theme-toggle .moon {
   border-color: var(--accent-ink);
 }
 
+.film {
+  margin: auto;
+  padding: 0;
+  width: min(94vw, 800px, calc(96vh - 48px));
+  width: min(94vw, 800px, calc(96dvh - 48px));
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+}
+
+.film::backdrop { background: rgba(0, 0, 0, 0.76); }
+.film video { display: block; width: 100%; height: auto; }
+.film form {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 5px 4px 15px;
+  font-size: 14px;
+}
+.film .icon-btn { font-size: 22px; }
+
 .grid {
   display: grid;
   gap: 1px;

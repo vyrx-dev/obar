@@ -33,6 +33,13 @@ checks, though a local server is closer to deployment.
 Shared chrome lives in every page: the top bar, sidebar, page TOC, pager and
 footer. Shared visual tokens live in `assets/style.css`.
 
+## Homepage video
+
+**Watch demo** opens the 96-second walkthrough. The browser fetches
+`assets/obar.mp4` on demand. Without JavaScript the link opens the MP4
+directly. Keep the English captions in `assets/obar.vtt` and the duration
+in `index.html` in sync when replacing it.
+
 ## Add screenshots
 
 Drop images under `assets/screenshots/` and reference them with a relative path:

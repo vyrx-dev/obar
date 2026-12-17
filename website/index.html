@@ -64,8 +64,19 @@
       <div class="btn-row">
         <a class="btn primary" href="installation.html">Install <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></a>
         <a class="btn" href="configuration.html">Configure <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></a>
+        <a class="btn" id="watch-film" href="assets/obar.mp4"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2l10 6-10 6z" fill="currentColor"/></svg> Watch demo</a>
       </div>
     </section>
+
+    <dialog class="film" aria-label="Obar walkthrough">
+      <form method="dialog">
+        <span>Obar for Wayland · 1:36</span>
+        <button class="icon-btn" aria-label="Close video">×</button>
+      </form>
+      <video controls playsinline preload="none" width="1440" height="1440" aria-label="Obar features and gestures">
+        <track kind="captions" src="assets/obar.vtt" srclang="en" label="English">
+      </video>
+    </dialog>
 
     <section class="glance" id="why-obar" aria-labelledby="why-title">
       <div class="stage-heading">

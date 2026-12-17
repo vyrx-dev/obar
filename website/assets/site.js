@@ -821,6 +821,36 @@
   var sponsorPromptVisible = false;
   var sponsorPromptHideTimer = null;
 
+  var film = document.querySelector("dialog.film");
+  var watch = document.getElementById("watch-film");
+  if (watch && film && film.showModal) {
+    var video = film.querySelector("video");
+    watch.setAttribute("aria-haspopup", "dialog");
+    watch.addEventListener("click", function (event) {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      hideSponsorPrompt(false);
+      overlayState.modal = true;
+      syncScrollLock();
+      film.showModal();
+      video.src = watch.href;
+      video.play().catch(function () {
+        // Native controls remain available if playback requires another tap.
+      });
+    });
+    film.addEventListener("click", function (event) {
+      if (event.target === film) film.close();
+    });
+    film.addEventListener("close", function () {
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+      overlayState.modal = false;
+      sponsorPromptElapsed = 0;
+      syncScrollLock();
+    });
+  }
+
   function sponsorFocusables() {
     return Array.prototype.slice.call(
       sponsorModal.querySelectorAll(
