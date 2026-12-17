@@ -145,12 +145,13 @@ html[data-theme="light"] .b-icon-btn.theme-toggle .moon {
 }
 
 .b-workspace {
+  --preview-height: clamp(96px, 19vh, 184px);
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0 clamp(14px, 2.2vw, 28px) 32px;
-  scroll-padding-top: 54px;
+  scroll-padding-top: calc(var(--preview-height) + 16px);
 }
 
 .b-inner {
@@ -284,12 +285,13 @@ html[data-theme="light"] .b-icon-btn.theme-toggle .moon {
 
 .b-scene {
   position: relative;
-  height: var(--bp-bar-h);
+  height: var(--preview-height);
   overflow: hidden;
+  /* Keep the sun circular as the panorama stretches across the viewport. */
+  --sun: clamp(5px, calc((var(--preview-height) - 76px) / 3), 16px);
   background:
-    radial-gradient(circle at 78% 22%, rgba(125, 166, 128, 0.24), transparent 34%),
-    radial-gradient(circle at 18% 80%, rgba(125, 166, 128, 0.12), transparent 36%),
-    linear-gradient(155deg, #1b2623 0%, #13171a 50%, #211d24 100%);
+    radial-gradient(circle at 64% 48%, #fff9e9 var(--sun), transparent calc(var(--sun) + 1px)),
+    #507a93 url("fjord.svg") center / 100% 100% no-repeat;
 }
 
 .b-bar {
@@ -1144,6 +1146,7 @@ button.b-row-name:focus-visible {
   }
 
   .b-workspace {
+    --preview-height: clamp(96px, 14vh, 124px);
     padding: 0 12px 28px;
   }
 
@@ -1244,6 +1247,10 @@ button.b-row-name:focus-visible {
 }
 
 @media (max-height: 620px) {
+  .b-workspace {
+    --preview-height: 96px;
+  }
+
   .b-inner {
     padding-top: 8px;
   }
