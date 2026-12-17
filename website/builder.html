@@ -133,7 +133,7 @@
 
     <div class="b-workspace">
       <div class="b-inner">
-        <figure class="b-preview" id="preview" data-bar="bottom" data-opacity="opaque" data-notify-edge="top" data-notify-same="false" data-osd-edge="top" data-osd-same="false">
+        <figure class="b-preview" id="preview" data-bar="bottom" data-opacity="opaque">
           <div class="b-scene">
             <div class="b-bar" tabindex="0" role="group" aria-label="Bar preview">
               <div class="b-bar-inner">
@@ -142,176 +142,138 @@
                 <div class="b-section" data-section="right" id="preview-right"></div>
               </div>
             </div>
-            <div class="b-popup" aria-hidden="true">
-              <span class="b-popup-title">menu</span>
-              <span class="b-popup-line"></span>
-              <span class="b-popup-line short"></span>
-            </div>
-            <div class="b-toast">
-              <svg class="i" aria-hidden="true"><use href="assets/icons.svg#bell"/></svg>
-              <span><strong>Notification</strong><small>OBAR daemon</small></span>
-            </div>
-            <div class="b-osd">
-              <svg class="i" aria-hidden="true"><use href="assets/icons.svg#volume"/></svg>
-              <span class="b-osd-track"><i></i></span>
-              <span>60%</span>
-            </div>
           </div>
-          <figcaption id="preview-caption">Live preview of the bar, popups and overlays.</figcaption>
         </figure>
 
-        <div class="b-tabs" role="tablist" aria-label="Builder sections">
-          <button class="b-tab" type="button" id="tab-arrange" role="tab" aria-selected="true" aria-controls="panel-arrange" tabindex="0">Arrange</button>
-          <button class="b-tab" type="button" id="tab-settings" role="tab" aria-selected="false" aria-controls="panel-settings" tabindex="-1">Display</button>
-          <button class="b-tab" type="button" id="tab-paths" role="tab" aria-selected="false" aria-controls="panel-paths" tabindex="-1">Paths &amp; labels</button>
-          <button class="b-tab" type="button" id="tab-json" role="tab" aria-selected="false" aria-controls="panel-json" tabindex="-1">JSON</button>
-        </div>
+        <div class="b-main">
+          <section class="b-arrange" aria-labelledby="modules">
+            <div class="b-panel-head">
+              <h2 id="modules">Arrange</h2>
+              <p>Drag a module or select it and choose a destination. Uncheck to hide it.</p>
+            </div>
+            <div class="b-modules" id="modules-list"></div>
+          </section>
 
-        <section class="b-panel" id="panel-arrange" role="tabpanel" aria-labelledby="tab-arrange" tabindex="0">
-          <div class="b-panel-head">
-            <h2 id="modules">Arrange modules</h2>
-            <p>Drag a module or choose <strong>Move</strong>. Uncheck it to hide it.</p>
-          </div>
-          <div class="b-modules" id="modules-list"></div>
-        </section>
-
-        <section class="b-panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" tabindex="0" hidden>
-          <div class="b-panel-head">
-            <h2 id="settings">Display and behavior</h2>
-            <p>Choose where the bar and overlays appear.</p>
-          </div>
-          <div class="b-settings-grid">
-            <fieldset class="b-card" id="placement">
-              <legend>Bar and surfaces</legend>
-              <div class="b-field-pair">
-                <div class="b-field">
-                  <label for="set-barPosition">Bar edge</label>
+          <aside class="b-settings" aria-labelledby="settings">
+            <div class="b-panel-head">
+              <h2 id="settings">Display</h2>
+            </div>
+            <div class="b-settings-stack">
+              <fieldset class="b-card" id="placement">
+                <legend>Bar</legend>
+                <div class="b-setting-row">
+                  <label for="set-barPosition">Position</label>
                   <select id="set-barPosition" data-setting="barPosition">
-                    <option value="bottom">bottom</option>
-                    <option value="top">top</option>
+                    <option value="bottom">Bottom</option>
+                    <option value="top">Top</option>
                   </select>
                 </div>
-                <div class="b-field">
-                  <label for="set-surfaceOpacity">Surface opacity</label>
-                  <select id="set-surfaceOpacity" data-setting="surfaceOpacity">
-                    <option value="opaque">opaque</option>
-                    <option value="dim">dim (85%)</option>
-                  </select>
+                <div class="b-setting-row">
+                  <span class="b-setting-label" id="surfaceOpacity-label">Transparency</span>
+                  <label class="b-switch">
+                    <input type="checkbox" id="set-surfaceOpacity" data-setting="surfaceOpacity" role="switch" aria-labelledby="surfaceOpacity-label" aria-describedby="surfaceOpacity-help">
+                    <span class="b-switch-track" aria-hidden="true"></span>
+                    <span class="b-switch-state" id="surfaceOpacity-state" aria-hidden="true">Off</span>
+                  </label>
                 </div>
-              </div>
-              <div class="b-field b-field-range">
-                <div class="b-field-row">
-                  <label for="set-borderRadius">Corner radius</label>
-                  <output id="borderRadius-value" for="set-borderRadius">0 px</output>
-                </div>
-                <input class="b-range" type="range" id="set-borderRadius" data-setting="borderRadius" min="0" max="16" step="1" value="0" aria-describedby="borderRadius-help">
-                <span class="b-hint" id="borderRadius-help">Rounds menus and overlays. The bar stays square.</span>
-              </div>
-            </fieldset>
+                <p class="b-hint b-setting-hint" id="surfaceOpacity-help">On sets the bar and menus to 85% opacity.</p>
+              </fieldset>
 
-            <fieldset class="b-card">
-              <legend>Overlays and media</legend>
-              <div class="b-field-pair">
-                <div class="b-field">
-                  <label for="set-notifyPosition">Notifications</label>
-                  <select id="set-notifyPosition" data-setting="notifyPosition" aria-describedby="notifyPosition-help">
-                    <option value="auto">auto</option>
-                    <option value="top">top</option>
-                    <option value="bottom">bottom</option>
-                  </select>
-                  <span class="b-hint" id="notifyPosition-help"><code>auto</code> follows the opposite edge from the bar.</span>
+              <fieldset class="b-card" id="corner-radius">
+                <legend>Corner radius</legend>
+                <div class="b-field b-field-range">
+                  <div class="b-field-row">
+                    <label for="set-borderRadius">Menus and overlays</label>
+                    <output id="borderRadius-value" for="set-borderRadius">0 px</output>
+                  </div>
+                  <input class="b-range" type="range" id="set-borderRadius" data-setting="borderRadius" min="0" max="16" step="1" value="0">
                 </div>
-                <div class="b-field">
-                  <label for="set-osdPosition">Volume and brightness</label>
-                  <select id="set-osdPosition" data-setting="osdPosition" aria-describedby="osdPosition-help">
-                    <option value="auto">auto</option>
-                    <option value="top">top</option>
-                    <option value="bottom">bottom</option>
-                  </select>
-                  <span class="b-hint" id="osdPosition-help"><code>auto</code> follows the opposite edge from the bar.</span>
-                </div>
-              </div>
-              <div class="b-field">
-                <label for="set-mediaPlayer">Media player</label>
-                <input type="text" id="set-mediaPlayer" data-setting="mediaPlayer" value="" placeholder="automatic" autocomplete="off" spellcheck="false" aria-describedby="mediaPlayer-help">
-                <span class="b-hint" id="mediaPlayer-help">Leave blank for automatic selection or enter a player ID such as <code>brave</code> or <code>mpd</code>.</span>
-              </div>
-              <label class="b-check" for="set-mediaCompact">
-                <input type="checkbox" id="set-mediaCompact" data-setting="mediaCompact">
-                <span><strong>Compact media</strong><small>Headphones icon only; hides the track title.</small></span>
-              </label>
-              <label class="b-check" for="set-timerProgress">
-                <input type="checkbox" id="set-timerProgress" data-setting="timerProgress" checked>
-                <span><strong>Timer progress line</strong><small>Set false to hide the countdown line. Alerts still fire.</small></span>
-              </label>
-            </fieldset>
+              </fieldset>
 
-            <fieldset class="b-card wide">
-              <legend>Workspace and tray</legend>
-              <div class="b-field-pair">
-                <div class="b-field">
+              <fieldset class="b-card b-compact-list">
+                <legend>Layout</legend>
+                <div class="b-setting-row">
                   <label for="set-workspaceStyle">Workspace style</label>
                   <select id="set-workspaceStyle" data-setting="workspaceStyle">
-                    <option value="numbers">numbers</option>
-                    <option value="pills">pills</option>
+                    <option value="numbers">Numbers</option>
+                    <option value="pills">Pills</option>
                   </select>
                 </div>
-                <div class="b-field">
+                <div class="b-setting-row">
                   <label for="set-trayMode">Tray mode</label>
                   <select id="set-trayMode" data-setting="trayMode">
-                    <option value="normal">normal</option>
-                    <option value="drawer">drawer</option>
+                    <option value="normal">Normal</option>
+                    <option value="drawer">Drawer</option>
                   </select>
                 </div>
-              </div>
-            </fieldset>
-          </div>
-        </section>
+                <div class="b-setting-row">
+                  <label for="set-mediaDisplay">Media display</label>
+                  <select id="set-mediaDisplay" data-setting="mediaDisplay">
+                    <option value="title">Track title</option>
+                    <option value="icon">Icon only</option>
+                  </select>
+                </div>
+                <div class="b-setting-row">
+                  <label for="set-notifyPosition">Notifications</label>
+                  <select id="set-notifyPosition" data-setting="notifyPosition">
+                    <option value="auto">Auto</option>
+                    <option value="top">Top</option>
+                    <option value="bottom">Bottom</option>
+                  </select>
+                </div>
+                <div class="b-setting-row">
+                  <label for="set-osdPosition">Volume &amp; brightness</label>
+                  <select id="set-osdPosition" data-setting="osdPosition">
+                    <option value="auto">Auto</option>
+                    <option value="top">Top</option>
+                    <option value="bottom">Bottom</option>
+                  </select>
+                </div>
 
-        <section class="b-panel" id="panel-paths" role="tabpanel" aria-labelledby="tab-paths" tabindex="0" hidden>
-          <div class="b-panel-head">
-            <h2 id="paths-title">Paths and labels</h2>
-            <p>Folder scan targets and text-label overrides. Both lists are canonicalized on export.</p>
-          </div>
-          <div class="b-settings-grid">
-            <fieldset class="b-card" id="disk-paths">
-              <legend>Disk paths <code>diskPaths</code></legend>
-              <p class="b-hint" id="diskPaths-help">Scan up to six folders or mount points, in order. Blank, duplicate, or extra paths are dropped on export. An empty list skips the folder scan.</p>
-              <div class="b-paths" id="disk-paths-list"></div>
-              <div class="b-paths-foot">
-                <button class="b-btn b-btn-small" type="button" id="add-disk-path">Add path</button>
-                <span class="b-hint" id="disk-paths-count">5 of 6 paths</span>
-              </div>
-            </fieldset>
+                <div class="b-setting-row">
+                  <label for="set-textModules">Show icons as text</label>
+                  <select id="set-textModules" data-setting="textModules">
+                    <option value="no">No</option>
+                    <option value="yes">Yes</option>
+                  </select>
+                </div>
+                <div class="b-setting-row">
+                  <span class="b-setting-label" id="timerProgress-label">Timer progress</span>
+                  <label class="b-switch">
+                    <input type="checkbox" id="set-timerProgress" data-setting="timerProgress" role="switch" checked aria-labelledby="timerProgress-label">
+                    <span class="b-switch-track" aria-hidden="true"></span>
+                    <span class="b-switch-state" id="timerProgress-state" aria-hidden="true">On</span>
+                  </label>
+                </div>
+              </fieldset>
 
-            <fieldset class="b-card" id="text-labels">
-              <legend>Text labels <code>textModules</code></legend>
-              <p class="b-hint">Replace the glyph with the text label for the ten supported modules. The exported list is saved in canonical order.</p>
-              <div class="b-checks" id="text-modules-checks">
-                <label class="b-check-inline" for="set-textModules-cpu"><input type="checkbox" id="set-textModules-cpu" data-setting="textModules" data-value="cpu"><span><code>cpu</code></span></label>
-                <label class="b-check-inline" for="set-textModules-memory"><input type="checkbox" id="set-textModules-memory" data-setting="textModules" data-value="memory"><span><code>memory</code></span></label>
-                <label class="b-check-inline" for="set-textModules-disk"><input type="checkbox" id="set-textModules-disk" data-setting="textModules" data-value="disk"><span><code>disk</code></span></label>
-                <label class="b-check-inline" for="set-textModules-ai"><input type="checkbox" id="set-textModules-ai" data-setting="textModules" data-value="ai"><span><code>ai</code></span></label>
-                <label class="b-check-inline" for="set-textModules-github"><input type="checkbox" id="set-textModules-github" data-setting="textModules" data-value="github"><span><code>github</code></span></label>
-                <label class="b-check-inline" for="set-textModules-wifi"><input type="checkbox" id="set-textModules-wifi" data-setting="textModules" data-value="wifi"><span><code>wifi</code></span></label>
-                <label class="b-check-inline" for="set-textModules-volume"><input type="checkbox" id="set-textModules-volume" data-setting="textModules" data-value="volume"><span><code>volume</code></span></label>
-                <label class="b-check-inline" for="set-textModules-battery"><input type="checkbox" id="set-textModules-battery" data-setting="textModules" data-value="battery"><span><code>battery</code></span></label>
-                <label class="b-check-inline" for="set-textModules-bluetooth"><input type="checkbox" id="set-textModules-bluetooth" data-setting="textModules" data-value="bluetooth"><span><code>bluetooth</code></span></label>
-                <label class="b-check-inline" for="set-textModules-updates"><input type="checkbox" id="set-textModules-updates" data-setting="textModules" data-value="updates"><span><code>updates</code></span></label>
-              </div>
-            </fieldset>
-          </div>
-        </section>
+              <details class="b-card b-advanced" id="advanced-details">
+                <summary><span>Folders and media player</span></summary>
+                <div class="b-advanced-body">
+                  <fieldset class="b-subgroup" id="disk-paths">
+                    <legend>Disk folders</legend>
+                    <p class="b-hint" id="diskPaths-help">Choose up to six folders or mount points. Remove all paths to skip the scan.</p>
+                    <div class="b-paths" id="disk-paths-list"></div>
+                    <div class="b-paths-foot">
+                      <button class="b-btn b-btn-small" type="button" id="add-disk-path">Add path</button>
+                      <span class="b-hint" id="disk-paths-count">5 of 6 paths</span>
+                    </div>
+                  </fieldset>
+                  <div class="b-field" id="media-player-field">
+                    <label for="set-mediaPlayer">Media player (MPRIS ID)</label>
+                    <input type="text" id="set-mediaPlayer" data-setting="mediaPlayer" value="" placeholder="automatic" autocomplete="off" spellcheck="false" aria-describedby="mediaPlayer-help">
+                    <span class="b-hint" id="mediaPlayer-help">Leave blank for automatic selection or enter a player ID such as <code>brave</code> or <code>mpd</code>.</span>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </aside>
+        </div>
 
-        <section class="b-panel" id="panel-json" role="tabpanel" aria-labelledby="tab-json" tabindex="0" hidden>
-          <div class="b-panel-head">
-            <h2 id="json">Generated layout.json</h2>
-            <p>The complete file for <code>~/.config/obar/layout.json</code>. Copy or download it from the toolbar.</p>
-          </div>
-          <details class="b-json" id="json-details" open>
-            <summary><span>layout.json</span><span class="b-json-meta">complete file</span></summary>
-            <div class="b-json-body">
-              <pre><code class="language-json" id="layout-json">{
+        <details class="b-json" id="json-details">
+          <summary><span>Generated layout.json</span></summary>
+          <div class="b-json-body">
+            <pre><code class="language-json" id="layout-json">{
   "version": 1,
   "modules": [
     {"id": "workspaces", "enabled": true, "section": "left", "order": 0},
@@ -345,9 +307,8 @@
     "workspaceStyle": "numbers"
   }
 }</code></pre>
-            </div>
-          </details>
-        </section>
+          </div>
+        </details>
 
         <p class="b-status" id="builder-status" role="status" aria-live="polite"></p>
       </div>

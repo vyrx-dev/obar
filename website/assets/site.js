@@ -954,25 +954,30 @@
       hideSponsorPrompt(true);
     });
 
-  // Offer once per tab. Keep playback and active controls unobstructed.
+  // Wait for both reading time and a little scrolling. Never interrupt Overview.
   function offerSupport() {
     if (window.scrollY < 220 || overlayState.drawer || overlayState.modal) return;
-    if (document.querySelector("dialog[open]")) return;
-    var movie = document.querySelector("video");
-    if (movie && !movie.paused) return;
+    if (document.hidden || document.querySelector("dialog[open]")) return;
     if (document.activeElement.matches("input, textarea, select")) return;
     window.removeEventListener("scroll", offerSupport);
     try {
       if (sessionStorage.getItem("obar-offered")) return;
       sessionStorage.setItem("obar-offered", "1");
-    } catch (err) { /* Storage may be disabled. */ }
+    } catch (err) {
+      return; // Without session storage we cannot prevent repeat prompts.
+    }
     showSponsorPrompt();
+    window.addEventListener("pagehide", function () {
+      sponsorPrompt.hidden = true;
+      sponsorPromptVisible = false;
+    }, { once: true });
   }
-  if (!sponsorDismissed()) {
-    window.addEventListener("scroll", offerSupport, { passive: true });
+
+  var overview = document.querySelector('.side-nav a[href="index.html"][aria-current="page"]');
+  if (!overview && !sponsorDismissed()) {
+    window.setTimeout(function () {
+      window.addEventListener("scroll", offerSupport, { passive: true });
+      offerSupport();
+    }, 10000);
   }
-  var walkthrough = document.querySelector("video");
-  if (walkthrough) walkthrough.addEventListener("play", function () {
-    hideSponsorPrompt(false);
-  });
 })();
