@@ -288,23 +288,11 @@
     return mod;
   }
 
-  function resolveOverlay(position, barPosition) {
-    if (position === "top" || position === "bottom") return position;
-    return barPosition === "top" ? "bottom" : "top";
-  }
-
   function renderPreview(layout) {
     var s = layout.settings;
     preview.dataset.bar = s.barPosition;
     preview.dataset.opacity = s.surfaceOpacity;
-    preview.style.setProperty("--bp-radius", s.borderRadius + "px");
-
-    var notifyEdge = resolveOverlay(s.notifyPosition, s.barPosition);
-    var osdEdge = resolveOverlay(s.osdPosition, s.barPosition);
-    preview.dataset.notifyEdge = notifyEdge;
-    preview.dataset.notifySame = notifyEdge === s.barPosition ? "true" : "false";
-    preview.dataset.osdEdge = osdEdge;
-    preview.dataset.osdSame = osdEdge === s.barPosition ? "true" : "false";
+    document.getElementById("borderRadius-value").style.borderRadius = s.borderRadius + "px";
 
     var autoEdge = s.barPosition === "top" ? "bottom" : "top";
     ["notifyPosition", "osdPosition"].forEach(function (key) {
