@@ -12,7 +12,7 @@ import (
 // Surface is one output's capsule. Show draws and maps it, Hide unmaps it and
 // releases its buffer, and Destroy tears the layer surface down on removal.
 type Surface interface {
-	Show(level int, muted bool)
+	Show(level Level)
 	Hide()
 	Destroy()
 	// Repaint redraws a visible capsule in place, used when the global surface
@@ -23,7 +23,7 @@ type Surface interface {
 // Factory creates one output's capsule with the level it must draw even if the
 // compositor configures the surface before Show returns. The production factory
 // is NewLayer; tests inject fakes so the group's lifecycle runs without Wayland.
-type Factory func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, level int, muted bool) (Surface, error)
+type Factory func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, level Level) (Surface, error)
 
 // Target is the output and its snapshot at show time.
 type Target struct {
@@ -40,8 +40,7 @@ type Group struct {
 	surfaces  map[*wl.Output]Surface
 	targets   []Target
 	visible   bool
-	level     int
-	muted     bool
+	level     Level
 	closed    bool
 
 	hideDelay time.Duration
@@ -72,17 +71,13 @@ func (g *Group) SetOnHide(callback func(uint64)) { g.onHide.Store(&callback) }
 // Show draws the capsule on every target, hides surfaces that are no longer
 // targets, and restarts the shared 1300 ms window. No surface is created at
 // startup; the first call is the first OSD.
-func (g *Group) Show(targets []Target, level int, muted bool) {
+func (g *Group) Show(targets []Target, level Level) {
 	if g.closed {
 		return
 	}
-	if level < 0 {
-		level = 0
-	} else if level > 200 {
-		level = 200
-	}
+	level = level.clamped()
 	g.targets = append(g.targets[:0], targets...)
-	g.level, g.muted = level, muted
+	g.level = level
 
 	wanted := make(map[*wl.Output]bool, len(targets))
 	for _, target := range targets {
@@ -103,7 +98,7 @@ func (g *Group) Show(targets []Target, level int, muted bool) {
 		}
 		surface := g.surfaces[target.Output]
 		if surface == nil {
-			created, err := g.factory(target.Output, target.Info, g.placement, level, muted)
+			created, err := g.factory(target.Output, target.Info, g.placement, level)
 			if err != nil {
 				g.logFailure(err)
 				continue
@@ -111,7 +106,7 @@ func (g *Group) Show(targets []Target, level int, muted bool) {
 			g.surfaces[target.Output] = created
 			surface = created
 		}
-		surface.Show(level, muted)
+		surface.Show(level)
 		drawn = true
 	}
 	if !drawn {
@@ -154,7 +149,7 @@ func (g *Group) SetPlacement(placement theme.OverlayPlacement) {
 	g.destroySurfaces()
 	g.visible = false
 	if wasVisible {
-		g.Show(g.targets, g.level, g.muted)
+		g.Show(g.targets, g.level)
 	}
 }
 

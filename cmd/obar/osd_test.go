@@ -105,3 +105,21 @@ func TestOSDTargetsPicksOneBar(t *testing.T) {
 		t.Fatalf("an unnamed output produced %+v", targets)
 	}
 }
+
+func TestOSDLevelHelpersCarryTheSource(t *testing.T) {
+	brightness := osdBrightnessLevel(50)
+	volume := osdVolumeLevel(50, false)
+	if brightness != (osd.Level{Percent: 50, Source: osd.SourceBrightness}) {
+		t.Fatalf("brightness level = %+v", brightness)
+	}
+	if volume != (osd.Level{Percent: 50, Source: osd.SourceVolume}) {
+		t.Fatalf("volume level = %+v", volume)
+	}
+	if brightness == volume {
+		t.Fatal("same percent brightness and volume levels compare equal")
+	}
+	muted := osdVolumeLevel(50, true)
+	if muted.Source != osd.SourceVolume || !muted.Muted || muted == volume {
+		t.Fatalf("muted volume level = %+v, want distinct muted volume source", muted)
+	}
+}

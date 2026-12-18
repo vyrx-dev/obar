@@ -2,7 +2,7 @@ package osd
 
 import (
 	"fmt"
-	"sync/atomic"
+	"sync"
 
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
@@ -13,17 +13,17 @@ import (
 // created lazily and reused while hidden.
 type layer struct {
 	surface *wl.LayerSurface
-	level   atomic.Int32
-	muted   atomic.Bool
+	mu      sync.Mutex // protects the complete level across the main loop and Wayland draws
+	level   Level
 }
 
 // NewLayer creates one capsule surface seeded with the first level, so a
 // configure dispatched between Realize and the caller's next Show cannot paint
 // a 0 % frame. It is an overlay layer with an empty input region and no
 // keyboard focus, so it never takes the pointer or a key, and it reserves no
-// exclusive zone. faces draws the percentage label; nil keeps the capsule
-// track-only.
-func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, level int, muted bool, faces *render.FaceSet) (Surface, error) {
+// exclusive zone. faces draws the source glyph and percentage label; nil keeps
+// the capsule track-only.
+func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, level Level, faces *render.FaceSet) (Surface, error) {
 	scale := info.Scale
 	if scale < 1 {
 		scale = 1
@@ -62,11 +62,12 @@ func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placemen
 		return nil, err
 	}
 
-	capsule := &layer{surface: surface}
-	capsule.level.Store(int32(level))
-	capsule.muted.Store(muted)
+	capsule := &layer{surface: surface, level: level}
 	surface.Draw = func(pixels []byte, width, height, stride, drawScale int32) {
-		Draw(pixels, width, height, stride, drawScale, int(capsule.level.Load()), capsule.muted.Load(), faces)
+		capsule.mu.Lock()
+		state := capsule.level
+		capsule.mu.Unlock()
+		Draw(pixels, width, height, stride, drawScale, state, faces)
 	}
 	// The blur region follows the configured surface size and current surface
 	// opacity on every commit: opaque sends an empty region, dimmed sends the
@@ -79,9 +80,10 @@ func NewLayer(client *wl.Client, output *wl.Output, info wl.OutputInfo, placemen
 	return capsule, nil
 }
 
-func (l *layer) Show(level int, muted bool) {
-	l.level.Store(int32(level))
-	l.muted.Store(muted)
+func (l *layer) Show(level Level) {
+	l.mu.Lock()
+	l.level = level
+	l.mu.Unlock()
 	l.surface.Show()
 }
 

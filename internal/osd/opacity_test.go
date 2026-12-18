@@ -15,19 +15,19 @@ func TestCapsuleBaseTakesTheGlobalOpacity(t *testing.T) {
 	pixels := make([]byte, width*height*4)
 
 	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
-	Draw(pixels, width, height, width*4, 1, 50, false, nil)
+	Draw(pixels, width, height, width*4, 1, volumeLevel(50, false), nil)
 	if got := pixels[(27*width+10)*4+3]; got != 0xff {
 		t.Fatalf("opaque capsule alpha = %d, want 255", got)
 	}
 
 	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
-	Draw(pixels, width, height, width*4, 1, 50, false, nil)
+	Draw(pixels, width, height, width*4, 1, volumeLevel(50, false), nil)
 	if got := pixels[(27*width+10)*4+3]; got != theme.SurfaceOpacityDimmed {
 		t.Fatalf("dimmed capsule alpha = %d, want %d", got, theme.SurfaceOpacityDimmed)
 	}
 	// The track and fill are content, not base: they stay opaque so a dimmed
 	// capsule never stacks a second translucent layer.
-	if got := pixels[(27*width+30)*4+3]; got != 0xff {
+	if got := pixels[(27*width+theme.OSDTrackLeftInset+10)*4+3]; got != 0xff {
 		t.Fatalf("track fill alpha = %d, want opaque", got)
 	}
 	if got := pixels[(27*width+150)*4+3]; got != 0xff {
@@ -45,7 +45,7 @@ func TestDimmedCapsuleNeverExceedsItsAlpha(t *testing.T) {
 
 	width, height := int32(theme.OSDWidth), int32(theme.OSDHeight)
 	pixels := make([]byte, width*height*4)
-	Draw(pixels, width, height, width*4, 1, 100, false, nil)
+	Draw(pixels, width, height, width*4, 1, volumeLevel(100, false), nil)
 
 	trackTop := (height-theme.OSDTrackHeight)/2 - 1
 	trackBottom := trackTop + theme.OSDTrackHeight + 2
@@ -88,7 +88,7 @@ func TestGroupRepaintSkipsHiddenSurfaces(t *testing.T) {
 		t.Fatal("a hidden group created a surface")
 	}
 
-	group.Show(target, 40, false)
+	group.Show(target, volumeLevel(40, false))
 	group.Repaint()
 	if got := factory.surfaces[0].repaints; got != 1 {
 		t.Fatalf("visible repaint count = %d, want 1", got)
