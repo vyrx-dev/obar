@@ -120,7 +120,7 @@
     <p>These use replace-in-place deduplication: a subsequent device switch, profile switch or wallpaper change replaces the matching active toast while it is still visible rather than adding another card to the stack. Output and input toasts replace independently. The toast still follows the DND and placement rules above, and it appears in the Notification Center like any other notification.</p>
 
     <h2 id="osd">Brightness &amp; volume OSD</h2>
-    <p>The OSD is a separate overlay surface, not a menu. It appears only when the value it shows changes, and it disappears on its own.</p>
+    <p>The on-screen display (OSD) shows the brightness or volume on the focused output, then hides automatically.</p>
 
     <div class="grid two">
       <div class="card">
@@ -140,14 +140,24 @@
       <table>
         <thead><tr><th>Surface</th><th>Source</th></tr></thead>
         <tbody>
-          <tr><td>Brightness</td><td><code>/sys/class/backlight/*/actual_brightness</code>, watched with <code>poll(2)</code> through <code>golang.org/x/sys/unix</code>. No root, udev rule, subprocess or DDC library.</td></tr>
+          <tr><td>Brightness</td><td>Obar watches <code>actual_brightness</code> in <code>/sys/class/backlight</code>. It shows the requested level from <code>brightness</code> when available, so the percentage matches <code>brightnessctl</code> even on nonlinear panels.</td></tr>
           <tr><td>Volume</td><td>The existing PipeWire/WirePlumber path: <code>pactl subscribe</code> events and <code>wpctl</code>/<code>pactl</code> values. A decoupled audio level worker answers immediately, so the volume capsule never waits on slower device reads. The OSD does not add a second audio client.</td></tr>
         </tbody>
       </table>
     </div>
 
     <p>Both capsules carry a right-aligned percentage readout. Volume supports levels up to <code>200%</code>: the track fill caps at <code>100%</code>, while the label shows the real number and above <code>100%</code> (when unmuted) both fill and label switch to the warm amber <code>OSDAmplifiedForeground</code> tone; muted state still takes precedence.</p>
-    <p>Use an external control such as <code>brightnessctl</code> in your brightness keybinds; OBAR only observes backlight changes. <code>ddcutil</code> can control compatible external monitors, but their DDC brightness is not reported by this OSD. With no readable backlight device, the brightness OSD never appears and the volume OSD is unaffected. The capsule follows the same surface opacity and blur rules as the rest of the bar; in opaque mode it is a solid <code>#141414</code> plate.</p>
+    <h3 id="external-brightness">External monitor brightness</h3>
+    <p>Laptop backlight changes appear automatically. External monitors controlled by <code>ddcutil</code> usually bypass the kernel backlight interface. Run <code>obar --osd brightness 75</code> to display 75% without changing the monitor.</p>
+    <p>Use this shell command in your brightness-up shortcut. Change <code>+ 10</code> to <code>- 10</code> for brightness down. The shortcut reads the new value only after a successful change.</p>
+    <div class="code">
+      <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <pre><code class="language-bash">ddcutil setvcp 10 + 10 &amp;&amp;
+  ddcutil -t getvcp 10 |
+  awk '$1 == "VCP" &amp;&amp; $2 == "10" &amp;&amp; $3 == "C" &amp;&amp; $5 &gt; 0 {print int(100 * $4 / $5 + 0.5)}' |
+  xargs -r obar --osd brightness</code></pre>
+    </div>
+    <p>For multiple monitors, pass the same <code>--display</code> number to both <code>ddcutil</code> commands. The OSD follows focus. Obar never polls the monitor.</p>
 
     <h2 id="placement">Placement</h2>
     <p>By default, both appear opposite the bar. To keep the volume indicator at the top while notifications follow the bar, set <code>osdPosition</code> to <code>"top"</code> and leave <code>notifyPosition</code> on <code>"auto"</code>. <a href="configuration.html#placement">Preview and copy the settings</a>.</p>
