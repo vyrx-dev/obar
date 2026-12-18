@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +14,7 @@ import (
 	"time"
 )
 
-func TestCLIBrowserCommands(t *testing.T) {
+func TestCLICommands(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "obar")
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
@@ -136,6 +137,7 @@ func TestCLIBrowserCommands(t *testing.T) {
 	for _, want := range []string{
 		"obar --wiki",
 		"obar --support",
+		"obar --osd brightness <percent>",
 		"Ko-fi support page",
 		"documentation wiki",
 		"https://ko-fi.com/vyrxx",
@@ -149,5 +151,51 @@ func TestCLIBrowserCommands(t *testing.T) {
 	stdout, stderr, code, _ = run(stubDir, "--version")
 	if code != 0 || stderr != "" || stdout != "obar "+version+"\n" {
 		t.Errorf("--version: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--osd="}, "osd needs a command"},
+		{[]string{"--osd", "", "brightness", "75"}, "osd needs a command"},
+		{[]string{"--osd", "bogus", "75"}, "unknown osd command"},
+		{[]string{"--osd", "brightness"}, "needs a percentage"},
+		{[]string{"--osd", "brightness", "101"}, "0 to 100"},
+		{[]string{"--osd", "brightness", "75.5"}, "0 to 100"},
+		{[]string{"--osd", "brightness", "75", "extra"}, "unexpected argument"},
+		{[]string{"--menu=wifi", "--osd", "brightness", "75"}, "cannot combine --menu and --osd"},
+		{[]string{"--bar", "--osd", "brightness", "75"}, "cannot combine --bar and --osd"},
+		{[]string{"--wiki", "--osd", "brightness", "75"}, "cannot combine --wiki and --osd"},
+	} {
+		_, stderr, code, args := run(stubDir, tc.args...)
+		if code != 2 || !strings.Contains(stderr, tc.want) {
+			t.Errorf("%v: code=%d stderr=%q, want exit 2 with %q", tc.args, code, stderr, tc.want)
+		}
+		if args != "" {
+			t.Errorf("%v invoked xdg-open with %q despite invalid input", tc.args, args)
+		}
+	}
+
+	socketPath, ipcLines, closeFn := fakeIPCListener(t, "ok brightness 75")
+	defer closeFn()
+	runtimeDir := filepath.Dir(socketPath)
+	cmd := exec.CommandContext(ctx, exe, "--osd", "brightness", "75")
+	cmd.Env = append(os.Environ(), "WAYLAND_DISPLAY=test", "XDG_RUNTIME_DIR="+runtimeDir, "XDG_CONFIG_HOME="+dir)
+	var osdOut, osdErr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &osdOut, &osdErr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("--osd brightness 75: %v (stderr %q)", err, osdErr.String())
+	}
+	if got, want := osdOut.String(), "ok brightness 75\n"; got != want || osdErr.Len() != 0 {
+		t.Errorf("--osd brightness 75: stdout=%q stderr=%q, want %q", got, osdErr.String(), want)
+	}
+	select {
+	case line := <-ipcLines:
+		if line != "osd brightness 75\n" {
+			t.Errorf("--osd sent %q, want %q", line, "osd brightness 75\n")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the OSD socket saw no line")
 	}
 }

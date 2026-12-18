@@ -167,6 +167,52 @@ func TestReadPercentEmptyFile(t *testing.T) {
 	}
 }
 
+func TestReadPercentUsesRequestedLevelOnNonlinearPanel(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "actual_brightness")
+	writeFile(t, path, "20303")
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	for _, tc := range []struct {
+		level string
+		want  int
+	}{{"32774", 50}, {"34740", 53}, {"0", 0}, {"invalid", 31}, {"65536", 31}} {
+		writeFile(t, filepath.Join(dir, "brightness"), tc.level)
+		if got, err := readPercent(file, 65535); err != nil || got != tc.want {
+			t.Errorf("level %q: got %d, %v, want %d", tc.level, got, err, tc.want)
+		}
+	}
+}
+
+func TestPollReadyTreatsSysfsNotifyWithPollerrAsReady(t *testing.T) {
+	// kernfs_generic_poll reports a moved event counter as POLLERR|POLLPRI,
+	// which is a notification, not an unplugged attribute.
+	cases := []struct {
+		name      string
+		revents   int16
+		wantReady bool
+		wantGone  bool
+	}{
+		{"sysfs notify", unix.POLLPRI | unix.POLLERR, true, false},
+		{"hangup with priority", unix.POLLHUP | unix.POLLPRI, false, true},
+		{"pollpri alone", unix.POLLPRI, true, false},
+		{"pollerr alone", unix.POLLERR, false, true},
+		{"pollhup alone", unix.POLLHUP, false, true},
+		{"pollnval alone", unix.POLLNVAL, false, true},
+		{"nothing", 0, false, false},
+	}
+	for _, tc := range cases {
+		ready, gone := pollReady(tc.revents)
+		if ready != tc.wantReady || gone != tc.wantGone {
+			t.Errorf("%s: pollReady(%#x) = (%v, %v), want (%v, %v)",
+				tc.name, tc.revents, ready, gone, tc.wantReady, tc.wantGone)
+		}
+	}
+}
+
 func TestCloseAfterRunClosedPipeDoesNotWrite(t *testing.T) {
 	var pipe [2]int
 	if err := unix.Pipe2(pipe[:], unix.O_CLOEXEC|unix.O_NONBLOCK); err != nil {

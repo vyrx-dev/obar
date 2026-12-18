@@ -7,6 +7,7 @@ import (
 	"io"
 	"os/exec"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -353,7 +354,7 @@ func (g *commandGate) begin() bool { return g.busy.CompareAndSwap(false, true) }
 func (g *commandGate) finish()     { g.busy.Store(false) }
 
 // commandConflict rejects combining two one-shot CLI commands in one call.
-func commandConflict(menu, bar, wallpaper, notifications, wiki, support bool) string {
+func commandConflict(menu, bar, wallpaper, notifications, wiki, support, osd bool) string {
 	var first string
 	for _, command := range []struct {
 		name string
@@ -365,6 +366,7 @@ func commandConflict(menu, bar, wallpaper, notifications, wiki, support bool) st
 		{"--menu", menu},
 		{"--bar", bar},
 		{"--wall", wallpaper},
+		{"--osd", osd},
 	} {
 		if !command.set {
 			continue
@@ -403,6 +405,7 @@ func writeUsage() {
 	fmt.Fprintln(out, "  obar --bar [toggle|show|hide]         show, hide or toggle the bar on every output; bare --bar toggles")
 	fmt.Fprintln(out, "  obar --notify [dismiss-all|restore|history|dnd [toggle|on|off]]  control the notification daemon")
 	fmt.Fprintln(out, "  obar --wall [open|next|prev|random|set <index>]  open or change the wallpaper")
+	fmt.Fprintln(out, "  obar --osd brightness <percent>       show the brightness OSD on the running bar (0..100)")
 	fmt.Fprint(out, "\nCards:\n")
 	printMenuNames(out)
 }
@@ -529,4 +532,25 @@ func printNotifyCommands(w io.Writer) {
 	fmt.Fprintln(w, "  restore          show the newest toast from history")
 	fmt.Fprintln(w, "  history          open the notification history card")
 	fmt.Fprintln(w, "  dnd [toggle|on|off]  do not draw new toasts; bare dnd prints on|off")
+}
+
+// The CLI and the socket accept the same display-only command.
+func osdCommandFromArgs(args []string) (int, error) {
+	if len(args) == 0 || args[0] == "" {
+		return 0, fmt.Errorf("osd needs a command (want brightness)")
+	}
+	if args[0] != ipcOSDBrightness {
+		return 0, fmt.Errorf("unknown osd command %q (want brightness)", args[0])
+	}
+	if len(args) < 2 {
+		return 0, fmt.Errorf("brightness needs a percentage")
+	}
+	if len(args) > 2 {
+		return 0, fmt.Errorf("unexpected argument %q after brightness", args[2])
+	}
+	percent, err := strconv.ParseUint(args[1], 10, 8)
+	if err != nil || percent > 100 {
+		return 0, fmt.Errorf("brightness percentage must be a decimal integer from 0 to 100")
+	}
+	return int(percent), nil
 }

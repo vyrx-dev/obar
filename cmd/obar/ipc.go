@@ -21,10 +21,11 @@ import (
 // ipcRequest is one parsed command from the CLI. reply carries the one line the
 // bar sends back; it is buffered because the client may have timed out already.
 type ipcRequest struct {
-	kind  string
-	verb  string
-	arg   string
-	reply chan string
+	kind    string
+	verb    string
+	arg     string
+	percent int
+	reply   chan string
 }
 
 const (
@@ -32,11 +33,14 @@ const (
 	ipcKindMenu      = "menu"
 	ipcKindBar       = "bar"
 	ipcKindNotify    = "notify"
+	ipcKindOSD       = "osd"
 
 	ipcWallpaperVerb = "wallpaper"
 	ipcMenuVerb      = "menu"
 	ipcBarVerb       = "bar"
 	ipcNotifyVerb    = "notify"
+	ipcOSDVerb       = "osd"
+	ipcOSDBrightness = "brightness"
 	// ipcReplyTimeout covers an open or a rejected request. A change scans the
 	// directory and restarts swaybg, so it gets the longer budget.
 	ipcReplyTimeout  = 2 * time.Second
@@ -262,6 +266,12 @@ func parseIPCRequest(line string) (ipcRequest, string) {
 		default:
 			return ipcRequest{}, fmt.Sprintf("error unknown bar command %q (want toggle, show or hide)", fields[1])
 		}
+	case ipcOSDVerb:
+		percent, err := osdCommandFromArgs(fields[1:])
+		if err != nil {
+			return ipcRequest{}, "error " + err.Error()
+		}
+		return ipcRequest{kind: ipcKindOSD, percent: percent, reply: make(chan string, 1)}, ""
 	}
 	if fields[0] != ipcWallpaperVerb {
 		return ipcRequest{}, fmt.Sprintf("error unknown command %q", line)
@@ -570,6 +580,17 @@ func runWallpaperCommand(path, verb, arg string, stdout, stderr io.Writer) int {
 	ack, err := sendWallpaperCommand(path, verb, arg)
 	if err != nil {
 		fmt.Fprintf(stderr, "obar: wallpaper: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, ack)
+	return 0
+}
+
+func runOSDCommand(path string, percent int, stdout, stderr io.Writer) int {
+	line := ipcOSDVerb + " " + ipcOSDBrightness + " " + strconv.Itoa(percent)
+	ack, err := sendIPCCommand(path, line, ipcReplyTimeout)
+	if err != nil {
+		fmt.Fprintf(stderr, "obar: osd: %v\n", err)
 		return 1
 	}
 	fmt.Fprintln(stdout, ack)

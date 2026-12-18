@@ -1,5 +1,13 @@
 # Progress
 
+## 0.8.4
+
+The brightness watcher now keeps listening when a sysfs change reports both
+`POLLPRI` and `POLLERR`. It shows the requested backlight percentage on
+nonlinear panels. External brightness shortcuts can report the result with
+`obar --osd brightness 75`. This uses the existing focused-output OSD and
+adds no idle work.
+
 ## 0.8.3
 
 The wiki includes a browser layout editor with a desktop preview, drag-and-drop

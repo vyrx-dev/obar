@@ -101,8 +101,9 @@ func parseValue(data []byte) (int64, error) {
 	return strconv.ParseInt(fields[0], 10, 64)
 }
 
-// readPercent reads the watched attribute at offset 0. The read both returns
-// the current value and clears the pending sysfs notification.
+// Always read the watched attribute to clear the sysfs notification. Some
+// drivers map the requested level to a nonlinear hardware value, so use
+// brightness for the percentage when available, matching brightnessctl.
 func readPercent(file *os.File, max int64) (int, error) {
 	buf := make([]byte, 64)
 	n, err := file.ReadAt(buf, 0)
@@ -112,6 +113,11 @@ func readPercent(file *os.File, max int64) (int, error) {
 	value, err := parseValue(buf[:n])
 	if err != nil {
 		return 0, err
+	}
+	if filepath.Base(file.Name()) == "actual_brightness" {
+		if level, err := readValue(filepath.Join(filepath.Dir(file.Name()), "brightness")); err == nil && level >= 0 && level <= max {
+			value = level
+		}
 	}
 	return Percent(value, max), nil
 }
@@ -226,6 +232,17 @@ func (c *Client) closeStopPipe() {
 	}
 }
 
+// On sysfs a normal value change sets both POLLPRI and POLLERR.
+func pollReady(events int16) (ready, gone bool) {
+	if events&(unix.POLLHUP|unix.POLLNVAL) != 0 {
+		return false, true
+	}
+	if events&unix.POLLPRI != 0 {
+		return true, false
+	}
+	return false, events&unix.POLLERR != 0
+}
+
 func (c *Client) run(file *os.File, max int64, baseline int) {
 	defer close(c.done)
 	defer close(c.updates)
@@ -249,11 +266,12 @@ func (c *Client) run(file *os.File, max int64, baseline int) {
 		if polled[1].Revents != 0 {
 			return
 		}
-		if polled[0].Revents&(unix.POLLERR|unix.POLLHUP|unix.POLLNVAL) != 0 {
+		ready, gone := pollReady(polled[0].Revents)
+		if gone {
 			c.logError(errors.New("backlight device went away"))
 			return
 		}
-		if polled[0].Revents&unix.POLLPRI == 0 {
+		if !ready {
 			continue
 		}
 		percent, err := readPercent(file, max)

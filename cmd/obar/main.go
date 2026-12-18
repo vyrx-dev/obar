@@ -48,7 +48,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
-const version = "0.8.3"
+const version = "0.8.4"
 
 // recordingScriptFailureOnce keeps a missing or unexecutable screenrecord
 // script from logging one line per click.
@@ -884,13 +884,23 @@ func main() {
 	menuCommand := registerMenuFlags(flag.CommandLine)
 	barCommand := registerBarFlags(flag.CommandLine)
 	notifyCommand := registerNotifyFlags(flag.CommandLine)
+	osdCommand := flag.String("osd", "", "show a bar OSD: brightness <percent 0..100>")
 	flag.Usage = writeUsage
 	flag.Parse()
+	osdSet, positionFlagged := false, false
+	flag.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "position":
+			positionFlagged = true
+		case "osd":
+			osdSet = true
+		}
+	})
 	if *showVersion {
 		fmt.Println("obar", version)
 		return
 	}
-	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set, notifyCommand.set, *openDocumentation, *openSupportPage); conflict != "" {
+	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set, notifyCommand.set, *openDocumentation, *openSupportPage, osdSet); conflict != "" {
 		fmt.Fprintf(os.Stderr, "obar: %s\n", conflict)
 		os.Exit(2)
 	}
@@ -970,15 +980,22 @@ func main() {
 		}
 		os.Exit(runWallpaperCommand(path, verb, arg, os.Stdout, os.Stderr))
 	}
+	if osdSet {
+		percent, err := osdCommandFromArgs(append([]string{*osdCommand}, flag.Args()...))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "obar: osd: %v\n", err)
+			os.Exit(2)
+		}
+		path, err := commandSocketPath()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "obar: osd: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(runOSDCommand(path, percent, os.Stdout, os.Stderr))
+	}
 	if *margin < 0 {
 		log.Fatalf("obar: -margin must not be negative, got %d", *margin)
 	}
-	positionFlagged := false
-	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "position" {
-			positionFlagged = true
-		}
-	})
 	flagPosition := theme.BarBottom
 	switch *position {
 	case "bottom":
@@ -5060,7 +5077,7 @@ func main() {
 	}
 	// showOSD resolves the one focused output and draws the capsule there. No
 	// answer means no OSD; it is never copied to every output.
-	showOSD := func(percent int, muted bool) {
+	showOSD := func(percent int, muted bool) bool {
 		available := make([]osd.Target, 0, len(bars))
 		for output := range bars {
 			available = append(available, osd.Target{Output: output, Info: output.Snapshot()})
@@ -5069,9 +5086,10 @@ func main() {
 		lastEntered, _ := lastPointerOutput.Load().(string)
 		targets := osdTargets(available, focused, lastEntered)
 		if len(targets) == 0 {
-			return
+			return false
 		}
 		osdGroup.Show(targets, percent, muted)
+		return true
 	}
 	// os.Exit skips the deferred Closes, so every fatal path runs this first:
 	// the audio child must never outlive the bar.
@@ -6833,6 +6851,14 @@ func main() {
 					}
 				}
 				interactionGate.finish()
+				continue
+			}
+			if request.kind == ipcKindOSD {
+				if showOSD(request.percent, false) {
+					request.reply <- fmt.Sprintf("ok brightness %d", request.percent)
+				} else {
+					request.reply <- "error no outputs"
+				}
 				continue
 			}
 			if request.verb != "open" {
