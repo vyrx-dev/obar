@@ -100,10 +100,6 @@ func layoutLabelX(m *Menu, column int) int32 {
 	return layoutColumnX(m, column) + theme.LayoutCheckboxHit + 16
 }
 
-func layoutGripX(m *Menu, column int) int32 {
-	return layoutColumnX(m, column) + layoutColumnWidth(m.cardWidth) - theme.LayoutGripSize/2
-}
-
 func layoutChangeCount(t *testing.T, m *Menu) (func([]LayoutEntry), *int) {
 	t.Helper()
 	count := 0

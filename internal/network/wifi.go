@@ -290,7 +290,6 @@ func (s *WiFiSession) run() {
 		<-debounce.C
 	}
 	defer debounce.Stop()
-	pending := false
 
 	for {
 		select {
@@ -321,14 +320,8 @@ func (s *WiFiSession) run() {
 				completeScan()
 				continue
 			}
-			if !pending {
-				pending = true
-				debounce.Reset(300 * time.Millisecond)
-			} else {
-				debounce.Reset(300 * time.Millisecond)
-			}
+			debounce.Reset(300 * time.Millisecond)
 		case <-debounce.C:
-			pending = false
 			published = s.scanAndPublish(conn, scanning)
 		}
 	}
@@ -805,10 +798,9 @@ func ipv4Address(conn *dbus.Conn, deviceProperties map[string]dbus.Variant) stri
 }
 
 // ActivateWiFiWithPassword builds the minimal PSK settings and asks
-// NetworkManager to add and activate a profile for the access point. This
-// mirrors Noctalia's minimal settings: NM fills the SSID from the AP object,
-// and only the key management and psk are supplied. The password is used once
-// and never stored in this package.
+// NetworkManager to add and activate a profile for the access point. NM fills
+// the SSID from the AP object, and only the key management and psk are
+// supplied. The password is used once and never stored in this package.
 func ActivateWiFiWithPassword(network WiFiNetwork, password string) (dbus.ObjectPath, error) {
 	return activateWiFiWithPassword(systemBus, network, password)
 }
@@ -851,9 +843,9 @@ func activateWiFiWithPassword(connect func() (*dbus.Conn, error), network WiFiNe
 }
 
 // WaitWiFiActivation follows the ActiveConnection returned by an activation
-// until NM reports activated or deactivated. This is Noctalia's pending
-// activation idea, cut down to one path and one signal: it is how a wrong PSK
-// becomes an inline error after AddAndActivateConnection accepted the request.
+// until NM reports activated or deactivated. This follows one path and one
+// signal: it is how a wrong PSK becomes an inline error after
+// AddAndActivateConnection accepted the request.
 func WaitWiFiActivation(active dbus.ObjectPath) error {
 	return waitWiFiActivation(systemBus, active)
 }

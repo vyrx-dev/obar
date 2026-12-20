@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"sort"
 
 	"github.com/vyrx-dev/obar/internal/bar"
@@ -91,18 +92,6 @@ func layoutModulesFromEntries(entries []menu.LayoutEntry) []settings.Module {
 	return modules
 }
 
-func sameLayoutModules(left, right []settings.Module) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for index := range left {
-		if left[index] != right[index] {
-			return false
-		}
-	}
-	return true
-}
-
 // layoutEditorPress reports whether a bar press opens the editor. Only a right
 // press on empty background qualifies; module boxes, the left-hold bar drag and
 // the future middle-click wallpaper trigger keep their own actions.
@@ -173,7 +162,7 @@ func applyLayoutToTargets(layout bar.Layout, targets []layoutTarget) {
 // never reaches the layout writer.
 func settleLayoutEntries(entries []menu.LayoutEntry, current []settings.Module, apply func([]settings.Module), persist func([]settings.Module)) ([]settings.Module, bool) {
 	modules := layoutModulesFromEntries(entries)
-	if sameLayoutModules(modules, current) {
+	if slices.Equal(modules, current) {
 		return current, false
 	}
 	apply(modules)

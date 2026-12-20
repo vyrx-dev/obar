@@ -821,7 +821,7 @@ func historyKey(content Content) string {
 	}
 	builder.WriteString(content.AppName)
 	builder.WriteByte(0)
-	builder.WriteString(fmt.Sprintf("%d:%p", content.Urgency, content.Image))
+	fmt.Fprintf(&builder, "%d:%p", content.Urgency, content.Image)
 	return builder.String()
 }
 

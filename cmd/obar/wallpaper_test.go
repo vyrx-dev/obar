@@ -312,37 +312,6 @@ type assertWallpaperError string
 
 func (e assertWallpaperError) Error() string { return string(e) }
 
-func TestWallpaperRestoreDoesNotPostNotification(t *testing.T) {
-	root := t.TempDir()
-	path := writeTestWallpaper(t, root, "restore.png")
-	statePath := filepath.Join(t.TempDir(), "state.json")
-	if err := wallpaper.SaveState(statePath, wallpaper.State{Path: path}); err != nil {
-		t.Fatal(err)
-	}
-	manager := &fakeWallpaperApplier{}
-	posted := 0
-	notifier := localNotifier{
-		add: func(uint32, notify.Content, time.Time) uint32 {
-			posted++
-			return 1
-		},
-		sync: func() {},
-	}
-
-	restoreWallpaper(manager, []string{root}, statePath, []string{"eDP-1"}, func(string, ...any) {})
-	if len(manager.calls) != 1 {
-		t.Fatalf("restore applied %d times, want 1", len(manager.calls))
-	}
-	// The restore path is a refresh, not a user change: its completion reports
-	// changed=false and must not post.
-	if _, ok := notifyWallpaperChange(notifier, 0, path, false, nil); ok {
-		t.Fatal("startup restore completion posted a notification")
-	}
-	if posted != 0 {
-		t.Fatalf("startup restore posted %d notifications", posted)
-	}
-}
-
 func TestWallpaperCommandSuccessPostsAfterApply(t *testing.T) {
 	root := t.TempDir()
 	path := writeTestWallpaper(t, root, "command.png")

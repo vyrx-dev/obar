@@ -79,8 +79,8 @@ type Notice struct {
 }
 
 // Agent exports org.bluez.Agent1 on its own system-bus connection while a card
-// is open. It never calls RequestDefaultAgent, so a default agent such as
-// Noctalia keeps inbound pairing and stays intact.
+// is open. It never calls RequestDefaultAgent, so any default agent keeps
+// inbound pairing and stays intact.
 type Agent struct {
 	conn      *dbus.Conn
 	done      chan struct{}

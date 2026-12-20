@@ -65,41 +65,6 @@ func parsePacmanBackward(path string, chunkSize, maxScan int64) (time.Time, bool
 	return best, found
 }
 
-// parsePacmanLog is the forward parser used by the unit tests and by callers
-// that already have a bounded buffer. Only a transaction opened by
-// `starting full system upgrade` and closed by `transaction completed` counts.
-func parsePacmanLog(data []byte) (time.Time, bool) {
-	var best time.Time
-	found := false
-	inTransaction := false
-	upgradedInTransaction := false
-
-	scanLines(data, func(line string) {
-		timestamp, message, ok := splitPacmanLine(line)
-		if !ok {
-			return
-		}
-		switch {
-		case strings.Contains(message, "[PACMAN] Running "):
-			inTransaction = false
-			upgradedInTransaction = false
-		case strings.Contains(message, "[PACMAN] starting full system upgrade"):
-			inTransaction = true
-			upgradedInTransaction = false
-		case inTransaction && strings.Contains(message, "[ALPM] upgraded "):
-			upgradedInTransaction = true
-		case inTransaction && strings.Contains(message, "[ALPM] transaction completed"):
-			if upgradedInTransaction {
-				best = timestamp
-				found = true
-			}
-			inTransaction = false
-			upgradedInTransaction = false
-		}
-	})
-	return best, found
-}
-
 // splitPacmanLine splits `[timestamp] [SECTION] message`.
 func splitPacmanLine(line string) (time.Time, string, bool) {
 	line = strings.TrimSpace(line)

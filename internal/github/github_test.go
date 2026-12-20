@@ -366,47 +366,6 @@ func TestMissingBinaryAndMalformedOutput(t *testing.T) {
 	}
 }
 
-func TestFollowersAndStars(t *testing.T) {
-	client := newWithRunner(func(_ context.Context, args ...string) ([]byte, error) {
-		joined := strings.Join(args, " ")
-		switch {
-		case strings.Contains(joined, "followers(first"):
-			return response(200, nil, fixture(t, "followers_graphql.json")), nil
-		case strings.Contains(joined, "repositories(first"):
-			return response(200, nil, fixture(t, "stargazers_graphql.json")), nil
-		default:
-			t.Fatalf("unexpected args %v", args)
-			return nil, nil
-		}
-	})
-
-	followers, err := client.Followers(context.Background())
-	if err != nil {
-		t.Fatalf("Followers() = %v", err)
-	}
-	if followers.Total != 160 || strings.Join(followers.Logins[:3], ",") != "Atnatewoss,devilcheng,k3rn3lbr3ach3r" {
-		t.Fatalf("followers = %+v", followers)
-	}
-
-	stars, err := client.Stars(context.Background())
-	if err != nil {
-		t.Fatalf("Stars() = %v", err)
-	}
-	var tarang Star
-	for _, star := range stars {
-		if star.Repo == "vyrx-dev/tarang" {
-			tarang = star
-		}
-	}
-	if tarang.Repo == "" || tarang.Total != 53 || len(tarang.Recent) != 5 {
-		t.Fatalf("tarang = %+v", tarang)
-	}
-	if tarang.Recent[0].Login != "MJPCLAVE-DEV" || tarang.Recent[4].Login != "Wilnux" ||
-		!tarang.Recent[0].StarredAt.After(tarang.Recent[1].StarredAt) {
-		t.Fatalf("tarang recent = %+v", tarang.Recent)
-	}
-}
-
 func TestAvailableUsesPath(t *testing.T) {
 	directory := t.TempDir()
 	t.Setenv("PATH", directory)
@@ -490,10 +449,6 @@ func TestDefaultTimeouts(t *testing.T) {
 			_, err := c.Notifications(context.Background(), Condition{})
 			return err
 		}, 25 * time.Second, 31 * time.Second},
-		{"followers", func(c *Client) error {
-			_, err := c.Followers(context.Background())
-			return err
-		}, 10 * time.Second, 16 * time.Second},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -506,11 +461,7 @@ func TestDefaultTimeouts(t *testing.T) {
 				if remaining < test.least || remaining > test.most {
 					return nil, fmt.Errorf("deadline %v outside %v..%v", remaining, test.least, test.most)
 				}
-				body := []byte("[]")
-				if strings.HasPrefix(args[len(args)-1], "query=") {
-					body = fixture(t, "followers_graphql.json")
-				}
-				return response(200, nil, body), nil
+				return response(200, nil, []byte("[]")), nil
 			})
 			if err := test.run(client); err != nil {
 				t.Fatalf("%s = %v", test.name, err)
@@ -589,18 +540,6 @@ func TestLiveReadOnly(t *testing.T) {
 		}
 		t.Logf("conditional read: not-modified=%v unread=%d", second.NotModified, len(second.Threads))
 	}
-
-	followers, err := client.Followers(ctx)
-	if err != nil {
-		t.Fatalf("live Followers() = %v (kind %d)", err, KindOf(err))
-	}
-	t.Logf("followers: total=%d recent=%d", followers.Total, len(followers.Logins))
-
-	stars, err := client.Stars(ctx)
-	if err != nil {
-		t.Fatalf("live Stars() = %v (kind %d)", err, KindOf(err))
-	}
-	t.Logf("stars: repos=%d", len(stars))
 }
 
 func TestNotificationsSendsIfModifiedSince(t *testing.T) {
@@ -640,27 +579,13 @@ func TestOnlyMarkAllReadIsAWrite(t *testing.T) {
 	client := newWithRunner(func(_ context.Context, args ...string) ([]byte, error) {
 		calls = append(calls, args)
 		endpoint := args[len(args)-1]
-		switch {
-		case strings.HasPrefix(endpoint, "notifications"):
+		if strings.HasPrefix(endpoint, "notifications") {
 			return response(200, nil, []byte("[]")), nil
-		case strings.Contains(strings.Join(args, " "), "repositories(first"):
-			return response(200, nil, fixture(t, "stargazers_graphql.json")), nil
-		case strings.HasPrefix(endpoint, "query="):
-			return response(200, nil, fixture(t, "followers_graphql.json")), nil
-		case strings.HasPrefix(endpoint, "user/repos"):
-			return response(200, nil, []byte("[]")), nil
-		default:
-			return response(205, nil, nil), nil
 		}
+		return response(205, nil, nil), nil
 	})
 
 	if _, err := client.Notifications(context.Background(), Condition{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := client.Followers(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := client.Stars(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.MarkAllRead(context.Background()); err != nil {
@@ -676,11 +601,6 @@ func TestOnlyMarkAllReadIsAWrite(t *testing.T) {
 		for index, arg := range args {
 			if arg == "--method" && index+1 < len(args) {
 				method = args[index+1]
-			}
-			if arg == "graphql" {
-				// The GraphQL follower query is a read even though gh sends
-				// it as its standard POST request.
-				method = "GET"
 			}
 		}
 		switch method {
@@ -1059,19 +979,6 @@ func TestActivityCompleteEmptySectionsAreAuthoritative(t *testing.T) {
 	}
 }
 
-func TestFollowersGraphQLErrorIsClassified(t *testing.T) {
-	client := newWithRunner(func(_ context.Context, _ ...string) ([]byte, error) {
-		return response(200, nil, []byte(`{"errors":[{"message":"Resource not accessible by integration"}]}`)), nil
-	})
-	followers, err := client.Followers(context.Background())
-	if err == nil || KindOf(err) != KindOther {
-		t.Fatalf("Followers() = %+v, %v", followers, err)
-	}
-	if followers.Total != 0 || len(followers.Logins) != 0 {
-		t.Fatalf("error invented followers: %+v", followers)
-	}
-}
-
 func TestMarkAllReadThroughThePathShim(t *testing.T) {
 	directory := t.TempDir()
 	logPath := filepath.Join(directory, "calls.log")
@@ -1093,71 +1000,6 @@ printf 'HTTP/2.0 205 Reset Content\r\n\r\n'
 	}
 	if got := string(data); got != "argv=api -i --method PUT notifications\n" {
 		t.Fatalf("calls = %q", got)
-	}
-}
-
-func TestFollowersReadsOneRecentPage(t *testing.T) {
-	var calls []string
-	client := newWithRunner(func(_ context.Context, args ...string) ([]byte, error) {
-		calls = append(calls, strings.Join(args, " "))
-		return response(200, nil, fixture(t, "followers_graphql.json")), nil
-	})
-	followers, err := client.Followers(context.Background())
-	if err != nil {
-		t.Fatalf("Followers() = %v", err)
-	}
-	if len(calls) != 1 {
-		t.Fatalf("calls = %v, want one GraphQL page", calls)
-	}
-	if !strings.Contains(calls[0], "followers(first: 20)") ||
-		strings.Contains(calls[0], "cursor=") {
-		t.Fatalf("query = %q, want one 20-item page", calls[0])
-	}
-	if followers.Total != 160 || len(followers.Logins) != 10 ||
-		followers.Logins[0] != "Atnatewoss" {
-		t.Fatalf("followers = %+v", followers)
-	}
-}
-
-func TestStarsStopPaginationAtZeroStarRepository(t *testing.T) {
-	calls := 0
-	client := newWithRunner(func(_ context.Context, _ ...string) ([]byte, error) {
-		calls++
-		return response(200, nil, []byte(`{"data":{"viewer":{"repositories":{"nodes":[
-			{"nameWithOwner":"vyrx-dev/abar","stargazerCount":0,"stargazers":{"edges":[]}}
-		],"pageInfo":{"hasNextPage":true,"endCursor":"c1"}}}}}`)), nil
-	})
-	stars, err := client.Stars(context.Background())
-	if err != nil {
-		t.Fatalf("Stars() = %v", err)
-	}
-	if calls != 1 {
-		t.Fatalf("calls = %d, want one page after the zero-star repo", calls)
-	}
-	if len(stars) != 0 {
-		t.Fatalf("stars = %+v, want none", stars)
-	}
-}
-
-func TestStarsUseGraphQLOrderByAndSkipOldPageOne(t *testing.T) {
-	var query string
-	client := newWithRunner(func(_ context.Context, args ...string) ([]byte, error) {
-		query = strings.Join(args, " ")
-		return response(200, nil, fixture(t, "stargazers_graphql.json")), nil
-	})
-	stars, err := client.Stars(context.Background())
-	if err != nil {
-		t.Fatalf("Stars() = %v", err)
-	}
-	if !strings.Contains(query, "repositories(first: 100") ||
-		!strings.Contains(query, "ownerAffiliations: OWNER") ||
-		!strings.Contains(query, "isFork: false") ||
-		!strings.Contains(query, "field: STARGAZERS, direction: DESC") ||
-		!strings.Contains(query, "orderBy: {field: STARRED_AT, direction: DESC}") {
-		t.Fatalf("query = %q", query)
-	}
-	if len(stars) != 3 {
-		t.Fatalf("stars = %+v, want three repos with recent events", stars)
 	}
 }
 

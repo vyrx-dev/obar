@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -32,7 +33,7 @@ func TestLayoutEntriesRoundTripTheDefault(t *testing.T) {
 		t.Fatalf("last row = %q, want clock", entries[len(entries)-1].ID)
 	}
 	roundTrip := layoutModulesFromEntries(entries)
-	if !sameLayoutModules(roundTrip, modules) {
+	if !slices.Equal(roundTrip, modules) {
 		t.Fatalf("round trip = %+v, want the shipped default", roundTrip)
 	}
 }

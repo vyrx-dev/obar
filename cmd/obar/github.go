@@ -609,21 +609,6 @@ func githubFailureText(err error) (label, detail string) {
 	}
 }
 
-// githubThreadURL finds the strict page URL for a row id in the current
-// snapshot, so a click never opens a stale or unvalidated link.
-func githubThreadURL(threads []github.Thread, id string) (string, bool) {
-	if !strings.HasPrefix(id, githubThreadID) {
-		return "", false
-	}
-	threadID := strings.TrimPrefix(id, githubThreadID)
-	for _, thread := range threads {
-		if thread.ID == threadID && thread.URL != "" {
-			return thread.URL, true
-		}
-	}
-	return "", false
-}
-
 // githubMarkThreadTarget extracts the thread id encoded in a per-card
 // mark-read action id.
 func githubMarkThreadTarget(id string) (string, bool) {
@@ -805,13 +790,6 @@ func githubWorkItemActivity(item github.WorkItem) githubActivity {
 		URL:     item.URL,
 		SeenAt:  item.UpdatedAt,
 	}
-}
-
-// applyGitHubActivity keeps the legacy followers+stars path compiling for
-// cmd/obar/main.go until it is wired to Activity(). It uses the same baseline,
-// deduplication and chronological merge as the snapshot path.
-func applyGitHubActivity(card *githubCard, followers github.Followers, stars []github.Star, now time.Time) []githubActivity {
-	return applyGitHubActivityEvents(card, githubActivityEvents(followers, stars), "", now)
 }
 
 // applyGitHubActivitySnapshot applies one combined Activity snapshot. A
@@ -1201,14 +1179,6 @@ func openGitHubPage(page string) {
 	}()
 }
 
-// githubRefreshTick reports whether a shared 2 s tick is the fixed 120 s
-// notifications poll. The event loop uses githubNotificationsDue instead so a
-// larger X-Poll-Interval can stretch the cadence.
-func githubRefreshTick(tick int) bool {
-	const notificationsTicks = 60
-	return tick > 0 && tick%notificationsTicks == 0
-}
-
 // githubPollIntervalFloor keeps notifications at least two minutes apart even
 // when GitHub asks for a faster poll.
 func githubPollIntervalFloor(interval time.Duration) time.Duration {
@@ -1365,21 +1335,6 @@ func githubRateLimitUntil(err error, now time.Time) time.Time {
 		return failure.Reset
 	}
 	return now.Add(60 * time.Second)
-}
-
-// applyFollowers keeps the follower total when the recent-list call failed.
-func applyFollowers(card *githubCard, result github.Followers, err error) {
-	if err == nil {
-		card.followers = result
-		card.followersOK = true
-		card.followersErr = nil
-		return
-	}
-	card.followersErr = err
-	if result.Total > 0 {
-		card.followers.Total = result.Total
-		card.followersOK = true
-	}
 }
 
 // applyGitHubMarkReadResult applies the server PUT result: a failure keeps the

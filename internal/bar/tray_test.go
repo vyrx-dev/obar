@@ -167,7 +167,7 @@ func inkInRegion(canvas *render.Canvas, x0, x1 int32) bool {
 		for x := x0; x < x1; x++ {
 			offset := int(y)*int(canvas.Stride) + int(x)*4
 			b, g, r := canvas.Pix[offset], canvas.Pix[offset+1], canvas.Pix[offset+2]
-			if !(r == theme.BarBackground.R && g == theme.BarBackground.G && b == theme.BarBackground.B) {
+			if r != theme.BarBackground.R || g != theme.BarBackground.G || b != theme.BarBackground.B {
 				return true
 			}
 		}
@@ -566,7 +566,7 @@ func TestSetTrayDrawerCollapsesEveryOutputSymmetrically(t *testing.T) {
 
 	// Both bars are now in drawer mode and collapsed.
 	for i, b := range []*Bar{hovered, idle} {
-		if b.trayExpanded() {
+		if !b.trayDrawer.Load() || b.trayHovered.Load() || b.trayHoldOpen.Load() {
 			t.Fatalf("bar %d stayed expanded after the switch", i)
 		}
 	}

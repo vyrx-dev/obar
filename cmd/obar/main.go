@@ -323,8 +323,8 @@ func wifiMenuItems(snapshot network.WiFiSnapshot) (menu.Header, []menu.Item) {
 	return header, items
 }
 
-// powerProfileIcon follows Noctalia's semantic mapping, drawn from the
-// verified Nerd Font equivalents: gauge, balance scale and leaf.
+// powerProfileIcon maps the three semantic profiles to verified Nerd Font
+// glyphs: gauge, balance scale and leaf.
 func powerProfileIcon(name string) rune {
 	switch name {
 	case "performance":

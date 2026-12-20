@@ -154,13 +154,6 @@ type Client struct {
 	closeOnce sync.Once
 }
 
-// New reads the file once and starts watching its directory. path is normally
-// /etc/nixos/flake.lock. It watches the lock file alone; NewSystem adds the
-// running system's version file and profile directory.
-func New(path string) *Client {
-	return NewSystem(path, "", "")
-}
-
 // NewSystem reads the lock once and watches both the lock directory and, when
 // profilesDir is non-empty, the system profile directory. versionPath is
 // normally /run/current-system/nixos-version.

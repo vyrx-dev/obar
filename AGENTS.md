@@ -22,7 +22,7 @@ Read [PROGRESS.md](PROGRESS.md) for the latest handoff and [TODO.md](TODO.md) fo
 | `internal/bar/` | Per-output bar surface, 3-section layout, atomic hit boxes, top/bottom drag gesture, double-click opacity toggle |
 | `internal/modules/` | One renderer file per bar module (`workspaces`, `media`, `recording`, `tray`, `update`, `cpu`, `memory`, `disk`, `aiusage`, `github`, `bluetooth`, `wifi`, `volume`, `battery`, `clock`) |
 | `internal/menu/` | Reusable popup surface, row-list cards, calendar grid, timer card, 3-column layout editor, wallpaper carousel |
-| `internal/osd/` | Lazy `obar-osd` overlay capsule (`240×54`, percentage readout, up to `200%` amber amplification) for brightness and volume, burst coalescing, auto-hide timer |
+| `internal/osd/` | Lazy `obar-osd` overlay capsule (`240×54`, source icon, `130×6` track at `44 px`, percentage readout, muted gray `OSDForegroundMuted`, red `OSDAmplifiedForeground` above `100%` when unmuted) for brightness and volume, burst coalescing, auto-hide timer |
 | `internal/notify/` | Built-in `org.freedesktop.Notifications` daemon, bounded toast model, lazy per-output `obar-notify` strips |
 | `internal/settings/` | Atomic, size-bounded reader/writer for `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` |
 | `internal/niri/` | Niri `$NIRI_SOCKET` workspace event stream and one-shot `FocusWorkspace` |

@@ -26,6 +26,15 @@ const archFullUpgrade = `[2026-12-05T10:20:30+0530] [PACMAN] Running 'pacman -Sy
 [2026-12-05T10:20:42+0530] [ALPM] transaction completed
 `
 
+func parsePacmanLog(t *testing.T, data []byte) (time.Time, bool) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "pacman.log")
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return parsePacmanBackward(path, 128, 1<<20)
+}
+
 func TestParsePacmanLog(t *testing.T) {
 	cases := []struct {
 		name string
@@ -44,7 +53,7 @@ func TestParsePacmanLog(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := parsePacmanLog([]byte(tc.log))
+			got, ok := parsePacmanLog(t, []byte(tc.log))
 			if ok != tc.ok || !got.Equal(tc.want) {
 				t.Fatalf("parsePacmanLog() = %v/%v, want %v/%v", got, ok, tc.want, tc.ok)
 			}
@@ -57,7 +66,7 @@ func TestParsePacmanLogTakesTheNewestTransaction(t *testing.T) {
 [2026-12-06T09:00:01+0530] [ALPM] upgraded foo (1.0-1 -> 1.1-1)
 [2026-12-06T09:00:02+0530] [ALPM] transaction completed
 `
-	got, ok := parsePacmanLog([]byte(log))
+	got, ok := parsePacmanLog(t, []byte(log))
 	if !ok {
 		t.Fatal("newest transaction was not detected")
 	}
@@ -73,7 +82,7 @@ func TestParsePacmanLegacyTimestamp(t *testing.T) {
 [2026-12-05 10:21] [ALPM] upgraded foo (1.0-1 -> 1.1-1)
 [2026-12-05 10:22] [ALPM] transaction completed
 `
-	got, ok := parsePacmanLog([]byte(log))
+	got, ok := parsePacmanLog(t, []byte(log))
 	if !ok {
 		t.Fatal("legacy timestamp transaction was not detected")
 	}
@@ -87,7 +96,7 @@ func TestParsePacmanRejectsAnUnfinishedTransaction(t *testing.T) {
 	log := `[2026-12-05T10:20:33+0530] [PACMAN] starting full system upgrade
 [2026-12-05T10:20:40+0530] [ALPM] upgraded foo (1.0-1 -> 1.1-1)
 `
-	if timestamp, ok := parsePacmanLog([]byte(log)); ok {
+	if timestamp, ok := parsePacmanLog(t, []byte(log)); ok {
 		t.Fatalf("unfinished transaction = %v/%v, want missing", timestamp, ok)
 	}
 }
@@ -100,7 +109,7 @@ func TestParsePacmanNoOpUpgradeDoesNotAdoptASingleInstall(t *testing.T) {
 [2026-12-05T10:21:01+0530] [ALPM] upgraded foo (1.0-1 -> 1.1-1)
 [2026-12-05T10:21:02+0530] [ALPM] transaction completed
 `
-	if timestamp, ok := parsePacmanLog([]byte(log)); ok {
+	if timestamp, ok := parsePacmanLog(t, []byte(log)); ok {
 		t.Fatalf("single-package install = %v/%v, want missing", timestamp, ok)
 	}
 }

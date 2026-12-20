@@ -488,7 +488,7 @@ func TestDNDReplaceSuppressesVisibleToast(t *testing.T) {
 	if old := manager.byID[id]; old.Summary == "updated" {
 		t.Fatal("visible toast was refreshed under DND")
 	}
-	if entries := manager.HistoryEntries(); len(entries) != 1 || entries[0].Content.Summary != "updated" {
+	if entries := manager.HistoryEntries(); len(entries) != 1 || entries[0].Summary != "updated" {
 		t.Fatalf("history = %+v, want the suppressed replacement", entries)
 	}
 }

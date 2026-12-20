@@ -745,12 +745,10 @@ func aiTitleLabel(label string) string {
 }
 
 func aiShortWindow(seconds int64) string {
-	switch {
-	case seconds%3600 == 0:
+	if seconds%3600 == 0 {
 		return fmt.Sprintf("%dh", seconds/3600)
-	default:
-		return fmt.Sprintf("%dm", seconds/60)
 	}
+	return fmt.Sprintf("%dm", seconds/60)
 }
 
 // aiRefreshTick reports whether a shared 2 s tick is the 5-minute refresh.

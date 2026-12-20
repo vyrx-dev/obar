@@ -252,19 +252,6 @@ func (s iconSearch) loadNamed(name string, size int) *image.NRGBA {
 	return s.loadFromDisk(name, "", size)
 }
 
-func (s iconSearch) load(it *item, size int) *image.NRGBA {
-	pixmaps, name, themePath := it.chosenIcon()
-	if len(pixmaps) > 0 {
-		if sprite := scalePixmap(largestPixmap(pixmaps), size); sprite != nil {
-			return sprite
-		}
-	}
-	if name == "" {
-		return nil
-	}
-	return s.loadFromDisk(name, themePath, size)
-}
-
 // loadFromDisk searches the icon theme for name and decodes the first usable
 // candidate. All reads go through readRegularIconFile, so a FIFO, device or
 // socket on the search path is skipped instead of blocking or being decoded.

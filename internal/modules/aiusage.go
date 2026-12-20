@@ -33,9 +33,10 @@ func DrawAIUsage(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft i
 }
 
 // aiUsageZoneForeground maps the long-horizon percent to the module's zones.
-// The warning tone is the nix-update green; critical uses the readable
-// AIUsageCriticalForeground rather than a second red. CPU, battery and
-// recording now share this readable tone too.
+// The warning tone is the shared muted amber WarningForeground
+// (AIUsageWarningForeground); critical uses the shared readable
+// DangerForeground (AIUsageCriticalForeground). CPU, battery and recording
+// share that same readable red.
 func aiUsageZoneForeground(percent int) color.RGBA {
 	switch {
 	case percent >= theme.AIUsageCriticalUsage:

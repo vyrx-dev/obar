@@ -107,7 +107,7 @@ func parseValue(data []byte) (int64, error) {
 func readPercent(file *os.File, max int64) (int, error) {
 	buf := make([]byte, 64)
 	n, err := file.ReadAt(buf, 0)
-	if err != nil && !(errors.Is(err, io.EOF) && n > 0) {
+	if err != nil && (!errors.Is(err, io.EOF) || n <= 0) {
 		return 0, err
 	}
 	value, err := parseValue(buf[:n])

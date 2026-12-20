@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Measures obar while idle: RSS, process-wide CPU ticks, context switches and
-# time to first frame. Run inside the dev shell:
+# Measures obar while idle: RSS, process-wide CPU ticks, reaped child CPU
+# ticks, context switches, threads and time to first frame. Run inside the dev
+# shell:
 #   nix develop --command scripts/measure-idle.sh
 set -euo pipefail
 
@@ -18,7 +19,7 @@ if pgrep -x obar >/dev/null 2>&1; then
 fi
 
 interval_seconds=${OBAR_BENCH_INTERVAL:-60}
-settle_seconds=${OBAR_BENCH_SETTLE:-4}
+settle_seconds=${OBAR_BENCH_SETTLE:-12}
 log=$(mktemp /tmp/obar-measure.XXXXXX)
 pid=""
 
@@ -62,14 +63,32 @@ read_smaps_field_kb() {
   awk -v key="${field}:" '$1 == key {print $2; exit}' "/proc/$pid/smaps_rollup" 2>/dev/null || echo 0
 }
 
+# read_cpu_ticks reads kernel-aggregated process-wide utime+stime from
+# /proc/$pid/stat. Splitting after the final ") " keeps process names with
+# spaces or parentheses from shifting the field indices; fields 12 and 13
+# (0-based 11 and 12 after the split) are utime and stime.
 read_cpu_ticks() {
-  local total=0 file ticks
-  for file in "/proc/$pid/task/"*/stat; do
-    [ -r "$file" ] || continue
-    ticks=$(awk '{print $14 + $15}' "$file" 2>/dev/null) || continue
-    total=$((total + ticks))
-  done
-  echo "$total"
+  local stat rest
+  local -a fields
+  stat=$(cat "/proc/$pid/stat" 2>/dev/null) || { echo 0; return; }
+  rest=${stat##*) }
+  read -r -a fields <<< "$rest"
+  echo $(( ${fields[11]:-0} + ${fields[12]:-0} ))
+}
+
+# read_child_cpu_ticks reads reaped child utime+stime (cutime+cstime, fields 14
+# and 15 after the ") " split) so child work during the window stays visible.
+read_child_cpu_ticks() {
+  local stat rest
+  local -a fields
+  stat=$(cat "/proc/$pid/stat" 2>/dev/null) || { echo 0; return; }
+  rest=${stat##*) }
+  read -r -a fields <<< "$rest"
+  echo $(( ${fields[13]:-0} + ${fields[14]:-0} ))
+}
+
+read_threads() {
+  find "/proc/$pid/task" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l
 }
 
 read_context_switches() {
@@ -86,7 +105,9 @@ read_context_switches() {
 clock_ticks=$(getconf CLK_TCK)
 rss_kb_start=$(read_rss_kb)
 cpu_start=$(read_cpu_ticks)
+child_cpu_start=$(read_child_cpu_ticks)
 ctxt_start=$(read_context_switches)
+threads_start=$(read_threads)
 
 sleep "$interval_seconds"
 
@@ -102,14 +123,16 @@ pss_anon_kb=$(read_smaps_field_kb Pss_Anon)
 pss_file_kb=$(read_smaps_field_kb Pss_File)
 pss_shmem_kb=$(read_smaps_field_kb Pss_Shmem)
 cpu_end=$(read_cpu_ticks)
+child_cpu_end=$(read_child_cpu_ticks)
 ctxt_end=$(read_context_switches)
 cpu_delta=$((cpu_end - cpu_start))
+child_cpu_delta=$((child_cpu_end - child_cpu_start))
 ctxt_delta=$((ctxt_end - ctxt_start))
 cpu_percent=$(awk -v ticks="$cpu_delta" -v hz="$clock_ticks" -v seconds="$interval_seconds" \
   'BEGIN { printf "%.2f", 100 * ticks / (hz * seconds) }')
 rss_mb=$(awk -v kb="$rss_kb_end" 'BEGIN { printf "%.2f", kb / 1024 }')
 pss_mb=$(awk -v kb="$pss_kb" 'BEGIN { printf "%.2f", kb / 1024 }')
-threads=$(find "/proc/$pid/task" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
+threads=$(read_threads)
 binary_bytes=$(stat -c %s ./obar)
 wallpaper_warm_logged=0
 if grep -q "wallpaper warm:" "$log" 2>/dev/null; then
@@ -127,7 +150,9 @@ echo "pss_file_kb=$pss_file_kb"
 echo "pss_shmem_kb=$pss_shmem_kb"
 echo "cpu_percent=$cpu_percent"
 echo "cpu_ticks_60s=$cpu_delta"
+echo "child_cpu_ticks_60s=$child_cpu_delta"
 echo "context_switches_60s=$ctxt_delta"
+echo "threads_start=$threads_start"
 echo "threads=$threads"
 echo "binary_bytes=$binary_bytes"
 echo "settle_seconds=$settle_seconds"

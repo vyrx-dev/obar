@@ -249,19 +249,6 @@ func (g *Group) SyncWithOverflow(targets []Target, visible []Toast, hidden int, 
 	}
 }
 
-// SetHover records the toast and action under the pointer and repaints every
-// strip, so the hover band and the paused deadline agree on every output.
-func (g *Group) SetHover(id uint32, action string) bool {
-	return g.SetHoverState(id, action, false)
-}
-
-// SetHoverState records the toast and overflow pill under the pointer without
-// a strip owner. Production hover events use SetHoverStateAt so destroying the
-// owning strip can clear the paused deadline.
-func (g *Group) SetHoverState(id uint32, action string, overflow bool) bool {
-	return g.setHover(nil, id, action, overflow)
-}
-
 // SetHoverStateAt records the toast, action and overflow pill under the pointer
 // and names the strip that owns the hover. It repaints every strip so the hover
 // band and the paused deadline agree on every output.

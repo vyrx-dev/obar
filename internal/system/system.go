@@ -120,10 +120,6 @@ type Client struct {
 	previousValid bool
 }
 
-// New reads every metric and starts the single ticker, exactly as before
-// sampling existed.
-func New() *Client { return NewWithSampling(SamplingAll) }
-
 // NewWithSampling reads only the metrics the mask enables and starts the single
 // ticker. A second CPU sample follows 100 ms later so the label does not sit at
 // "cpu --" until the first 2 s tick.

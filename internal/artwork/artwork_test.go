@@ -36,8 +36,7 @@ func TestLoadFileURI(t *testing.T) {
 		t.Fatalf("write cover: %v", err)
 	}
 
-	loader := NewLoader()
-	cover, ok := loader.Load("file://"+path, 96)
+	cover, ok := load("file://"+path, 96)
 	if !ok || cover == nil {
 		t.Fatal("file:// cover did not load")
 	}
@@ -48,7 +47,7 @@ func TestLoadFileURI(t *testing.T) {
 
 func TestLoadDataURI(t *testing.T) {
 	payload := base64.StdEncoding.EncodeToString(encodePNG(t, 64, 64))
-	cover, ok := NewLoader().Load("data:image/png;base64,"+payload, 96)
+	cover, ok := load("data:image/png;base64,"+payload, 96)
 	if !ok || cover == nil || cover.Bounds().Dx() != 96 {
 		t.Fatalf("data URI cover = %v (ok=%v)", cover, ok)
 	}
@@ -56,7 +55,7 @@ func TestLoadDataURI(t *testing.T) {
 
 func TestLoadAcceptsAnEmptyDataURIHeader(t *testing.T) {
 	payload := base64.StdEncoding.EncodeToString(encodePNG(t, 32, 32))
-	cover, ok := NewLoader().Load("data:;base64,"+payload, 96)
+	cover, ok := load("data:;base64,"+payload, 96)
 	if !ok || cover == nil {
 		t.Fatal("a data URI without a MIME type did not load")
 	}
@@ -73,7 +72,6 @@ func TestBrokenArtFallsBack(t *testing.T) {
 		t.Fatalf("write huge cover: %v", err)
 	}
 
-	loader := NewLoader()
 	tests := []struct {
 		name string
 		uri  string
@@ -88,9 +86,9 @@ func TestBrokenArtFallsBack(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			cover, ok := loader.Load(test.uri, 96)
+			cover, ok := load(test.uri, 96)
 			if ok || cover != nil {
-				t.Fatalf("Load(%q) = %v (ok=%v), want the placeholder", test.uri, cover, ok)
+				t.Fatalf("load(%q) = %v (ok=%v), want the placeholder", test.uri, cover, ok)
 			}
 		})
 	}
@@ -132,11 +130,30 @@ func TestLoaderCachesUntilRelease(t *testing.T) {
 	if err := os.WriteFile(path, encodeSolidPNG(t, color.NRGBA{R: 0xff, A: 0xff}), 0o600); err != nil {
 		t.Fatalf("write red cover: %v", err)
 	}
+	uri := "file://" + path
 	loader := NewLoader()
-	first, ok := loader.Load("file://"+path, 96)
-	if !ok || first == nil {
-		t.Fatal("first cover did not load")
+	request := func() *image.NRGBA {
+		t.Helper()
+		done := make(chan *image.NRGBA, 1)
+		loader.Request(uri, 96, func(_ string, cover *image.NRGBA, ok bool) {
+			if !ok {
+				done <- nil
+				return
+			}
+			done <- cover
+		})
+		select {
+		case cover := <-done:
+			if cover == nil {
+				t.Fatal("cover did not load")
+			}
+			return cover
+		case <-time.After(2 * time.Second):
+			t.Fatal("request never completed")
+			return nil
+		}
 	}
+	first := request()
 	if pixel := first.NRGBAAt(48, 48); pixel.R != 0xff || pixel.B != 0 {
 		t.Fatalf("first cover pixel = %+v, want red", pixel)
 	}
@@ -145,16 +162,13 @@ func TestLoaderCachesUntilRelease(t *testing.T) {
 	if err := os.WriteFile(path, encodeSolidPNG(t, color.NRGBA{B: 0xff, A: 0xff}), 0o600); err != nil {
 		t.Fatalf("write blue cover: %v", err)
 	}
-	cached, ok := loader.Load("file://"+path, 96)
-	if !ok || cached != first {
+	cached := request()
+	if cached != first {
 		t.Fatal("a cache hit read the file again")
 	}
 
 	loader.Release()
-	reloaded, ok := loader.Load("file://"+path, 96)
-	if !ok {
-		t.Fatal("cover after Release did not load")
-	}
+	reloaded := request()
 	if pixel := reloaded.NRGBAAt(48, 48); pixel.B != 0xff || pixel.R != 0 {
 		t.Fatalf("cover after Release = %+v, want the new blue file", pixel)
 	}
@@ -165,14 +179,14 @@ func TestLoaderRejectsAnOversizedLocalFile(t *testing.T) {
 	if err := os.WriteFile(path, bytes.Repeat([]byte{0xff}, maxSourceBytes+1), 0o600); err != nil {
 		t.Fatalf("write huge file: %v", err)
 	}
-	if cover, ok := NewLoader().Load("file://"+path, 96); ok || cover != nil {
+	if cover, ok := load("file://"+path, 96); ok || cover != nil {
 		t.Fatal("an oversized local file produced a cover")
 	}
 }
 
 func TestDataURIEncodedLengthIsRejectedBeforeDecoding(t *testing.T) {
 	payload := strings.Repeat("A", maxEncodedDataBytes+1)
-	if cover, ok := NewLoader().Load("data:image/png;base64,"+payload, 96); ok || cover != nil {
+	if cover, ok := load("data:image/png;base64,"+payload, 96); ok || cover != nil {
 		t.Fatal("an oversized encoded data URI produced a cover")
 	}
 }
@@ -183,7 +197,7 @@ func TestLoadRejectsFIFOQuickly(t *testing.T) {
 		t.Skipf("mkfifo: %v", err)
 	}
 	started := time.Now()
-	cover, ok := NewLoader().Load("file://"+path, 96)
+	cover, ok := load("file://"+path, 96)
 	if ok || cover != nil {
 		t.Fatal("a FIFO produced a cover")
 	}

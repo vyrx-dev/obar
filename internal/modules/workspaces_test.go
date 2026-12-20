@@ -65,10 +65,10 @@ func TestDrawWorkspacesFocusedAndUnfocusedBlocks(t *testing.T) {
 		{ID: 3, Idx: 3},
 	}
 	canvas := newWorkspaceCanvas()
-	right := DrawWorkspacesAt(canvas, faces, workspaces, 1, 0)
+	right := DrawWorkspacesStyledAt(canvas, faces, workspaces, 1, 0, WorkspaceNumbers, nil)
 	wantRight := WorkspacesWidth(faces, workspaces, 1)
 	if right != wantRight {
-		t.Fatalf("DrawWorkspacesAt right = %d, want %d", right, wantRight)
+		t.Fatalf("DrawWorkspacesStyledAt right = %d, want %d", right, wantRight)
 	}
 
 	cell0X := theme.WorkspaceLeftPadding
@@ -111,7 +111,7 @@ func TestDrawWorkspacesUrgentIndicator(t *testing.T) {
 		{ID: 2, Idx: 2, IsUrgent: true},
 	}
 	canvas := newWorkspaceCanvas()
-	DrawWorkspacesAt(canvas, faces, workspaces, 1, 0)
+	DrawWorkspacesStyledAt(canvas, faces, workspaces, 1, 0, WorkspaceNumbers, nil)
 
 	barY := theme.BarHeight - theme.WorkspaceUrgentBarHeight
 	cell0Center := theme.WorkspaceLeftPadding + theme.WorkspaceCellWidth/2

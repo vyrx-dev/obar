@@ -53,7 +53,7 @@ func TestClass(t *testing.T) {
 
 func TestMissingFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "flake.lock")
-	c := New(path)
+	c := NewSystem(path, "", "")
 	defer c.Close()
 
 	if got := c.Snapshot(); !got.Missing {
@@ -67,7 +67,7 @@ func TestMissingFile(t *testing.T) {
 func TestWatchPicksUpNewFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "flake.lock")
-	c := New(path)
+	c := NewSystem(path, "", "")
 	defer c.Close()
 
 	modified := time.Now().Add(-8*24*time.Hour - time.Hour)
@@ -83,7 +83,7 @@ func TestWatchPicksUpMtimeChange(t *testing.T) {
 	modified := time.Now().Add(-3 * 24 * time.Hour)
 	writeLock(t, path, modified)
 
-	c := New(path)
+	c := NewSystem(path, "", "")
 	defer c.Close()
 	waitForStatus(t, c, Status{Days: daysSince(time.Now(), modified)})
 
@@ -102,7 +102,7 @@ func TestSameDayMtimeChangeDoesNotSignal(t *testing.T) {
 	modified := time.Now().Add(-8*24*time.Hour - time.Hour)
 	writeLock(t, path, modified)
 
-	c := New(path)
+	c := NewSystem(path, "", "")
 	defer c.Close()
 	waitForStatus(t, c, Status{Days: daysSince(time.Now(), modified)})
 	drain(c)
@@ -127,7 +127,7 @@ func TestSameDayMtimeChangeDoesNotSignal(t *testing.T) {
 func TestWatchPicksUpRename(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "flake.lock")
-	c := New(path)
+	c := NewSystem(path, "", "")
 	defer c.Close()
 
 	replacement := filepath.Join(dir, "flake.lock.tmp")
@@ -147,7 +147,7 @@ func TestWatchIgnoresOtherFiles(t *testing.T) {
 	modified := time.Now().Add(-8 * 24 * time.Hour)
 	writeLock(t, path, modified)
 
-	c := New(path)
+	c := NewSystem(path, "", "")
 	defer c.Close()
 	waitForStatus(t, c, Status{Days: daysSince(time.Now(), modified)})
 	drain(c)
@@ -172,7 +172,7 @@ func TestWatchRecoversAfterDirectoryReplacement(t *testing.T) {
 	initial := time.Now().Add(-3 * 24 * time.Hour)
 	writeLock(t, path, initial)
 
-	c := New(path)
+	c := NewSystem(path, "", "")
 	defer c.Close()
 	waitForStatus(t, c, Status{Days: daysSince(time.Now(), initial)})
 
@@ -194,7 +194,7 @@ func TestWatchArmsAfterDirectoryAppears(t *testing.T) {
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "nixos")
 	path := filepath.Join(dir, "flake.lock")
-	c := New(path)
+	c := NewSystem(path, "", "")
 	defer c.Close()
 
 	// The initial watch had no directory to attach to; the short first tick has
@@ -209,7 +209,7 @@ func TestWatchArmsAfterDirectoryAppears(t *testing.T) {
 }
 
 func TestCloseIsIdempotent(t *testing.T) {
-	c := New(filepath.Join(t.TempDir(), "flake.lock"))
+	c := NewSystem(filepath.Join(t.TempDir(), "flake.lock"), "", "")
 	c.Close()
 	c.Close()
 
@@ -622,7 +622,7 @@ func TestDetailLockOnlyUsesLockedTimestamp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	c := New(lockPath)
+	c := NewSystem(lockPath, "", "")
 	defer c.Close()
 
 	detail := c.Detail(now)
@@ -646,7 +646,7 @@ func TestDetailMtimeFallbackFlagsUsingLockMtime(t *testing.T) {
 	}
 	now := modified.Add(7 * 24 * time.Hour)
 
-	c := New(lockPath)
+	c := NewSystem(lockPath, "", "")
 	defer c.Close()
 
 	detail := c.Detail(now)
@@ -671,7 +671,7 @@ func TestInvalidLockDoesNotFallBackToMtime(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	c := New(path)
+	c := NewSystem(path, "", "")
 	defer c.Close()
 	if status := c.Snapshot(); !status.Missing {
 		t.Fatalf("invalid lock = %+v, want Missing", status)
@@ -704,7 +704,7 @@ func TestLockTimestampWinsWithoutVersionFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	c := New(lockPath)
+	c := NewSystem(lockPath, "", "")
 	defer c.Close()
 
 	if got, want := c.Snapshot(), (Status{Days: 9}); got != want {
@@ -812,13 +812,14 @@ func TestReadInputsTieBreaksByName(t *testing.T) {
 	}
 }
 
-// TestDetailWithoutProfilesDirStaysIsolated keeps New(tempLock) off the host
-// profile directory: an empty profilesDir reports no generations at all.
+// TestDetailWithoutProfilesDirStaysIsolated keeps NewSystem(lockPath, "", "")
+// off the host profile directory: an empty profilesDir reports no generations
+// at all.
 func TestDetailWithoutProfilesDirStaysIsolated(t *testing.T) {
 	lockPath := filepath.Join(t.TempDir(), "flake.lock")
 	writeFlakeLock(t, lockPath, "2786a2a1234", time.Now().Add(-3*24*time.Hour).Unix(), nil)
 
-	c := New(lockPath)
+	c := NewSystem(lockPath, "", "")
 	defer c.Close()
 
 	detail := c.Detail(time.Now())

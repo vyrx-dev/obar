@@ -897,9 +897,6 @@ func (c *Canvas) blitGlyph(g *glyph, penX, baselineY int32, fg color.RGBA) {
 	dstX1 := penX + int32(g.bounds.Max.X)
 	dstY1 := baselineY + int32(g.bounds.Max.Y)
 
-	srcOriginX := int32(g.maskOff.X)
-	srcOriginY := int32(g.maskOff.Y)
-
 	cx0 := clampInt32(dstX0, 0, c.W)
 	cy0 := clampInt32(dstY0, 0, c.H)
 	cx1 := clampInt32(dstX1, 0, c.W)
@@ -908,8 +905,8 @@ func (c *Canvas) blitGlyph(g *glyph, penX, baselineY int32, fg color.RGBA) {
 	if cx0 >= cx1 || cy0 >= cy1 {
 		return
 	}
-	sx0 := srcOriginX + (cx0 - dstX0)
-	sy0 := srcOriginY + (cy0 - dstY0)
+	sx0 := cx0 - dstX0
+	sy0 := cy0 - dstY0
 
 	mask := g.mask
 	mStride := mask.Stride

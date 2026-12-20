@@ -296,7 +296,7 @@ func TestCapsuleHairlineMatchesTheCardBorderLanguage(t *testing.T) {
 		t.Fatalf("capsule corner alpha = %d, want the sharp opaque corner", a)
 	}
 	withSurfaceOpacity(t, theme.SurfaceOpacityDimmed)
-	rects := BlurRects()
+	rects := BlurRectsForSize(theme.OSDWidth, theme.OSDHeight, 1)
 	if !coversRect(rects, 0, 0) {
 		t.Fatalf("rects = %+v, want the sharp corner covered", rects)
 	}
@@ -312,7 +312,7 @@ func TestCapsuleHairlineMatchesTheCardBorderLanguage(t *testing.T) {
 		t.Fatalf("inside the rounded capsule alpha = %d, want opaque", a)
 	}
 	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityDimmed))
-	rects = BlurRects()
+	rects = BlurRectsForSize(theme.OSDWidth, theme.OSDHeight, 1)
 	if coversRect(rects, 0, 0) {
 		t.Fatalf("rects = %+v, want the rounded corner excluded", rects)
 	}

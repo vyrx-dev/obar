@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/vyrx-dev/obar/internal/notify"
 	"github.com/vyrx-dev/obar/internal/wallpaper"
 )
 
@@ -142,6 +144,23 @@ func TestRestoreWallpaper(t *testing.T) {
 	}
 	if len(logged) != 0 {
 		t.Fatalf("restore logged %v on success", logged)
+	}
+
+	// The restore path is a refresh, not a user change: its completion reports
+	// changed=false and must not post.
+	posted := 0
+	notifier := localNotifier{
+		add: func(uint32, notify.Content, time.Time) uint32 {
+			posted++
+			return 1
+		},
+		sync: func() {},
+	}
+	if _, ok := notifyWallpaperChange(notifier, 0, a, false, nil); ok {
+		t.Fatal("startup restore completion posted a notification")
+	}
+	if posted != 0 {
+		t.Fatalf("startup restore posted %d notifications", posted)
 	}
 
 	// A deleted file is not restored and logs once.

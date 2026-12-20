@@ -159,19 +159,19 @@ func (c *Client) resolveGlobals() error {
 		switch g.iface {
 		case "wl_compositor":
 			p := client.NewCompositor(c.ctx)
-			if err := bind(c.ctx, c.registry, g.name, g.iface, min32(g.version, 4), p); err != nil {
+			if err := bind(c.ctx, c.registry, g.name, g.iface, min(g.version, 4), p); err != nil {
 				return fmt.Errorf("bind wl_compositor: %w", err)
 			}
 			c.Globals.Compositor = p
 		case "wl_shm":
 			p := client.NewShm(c.ctx)
-			if err := bind(c.ctx, c.registry, g.name, g.iface, min32(g.version, 2), p); err != nil {
+			if err := bind(c.ctx, c.registry, g.name, g.iface, min(g.version, 2), p); err != nil {
 				return fmt.Errorf("bind wl_shm: %w", err)
 			}
 			c.Globals.Shm = p
 		case "wl_seat":
 			p := client.NewSeat(c.ctx)
-			if err := bind(c.ctx, c.registry, g.name, g.iface, min32(g.version, 7), p); err != nil {
+			if err := bind(c.ctx, c.registry, g.name, g.iface, min(g.version, 7), p); err != nil {
 				return fmt.Errorf("bind wl_seat: %w", err)
 			}
 			p.SetCapabilitiesHandler(func(e client.SeatCapabilitiesEvent) {
@@ -184,7 +184,7 @@ func (c *Client) resolveGlobals() error {
 			}
 		case "zwlr_layer_shell_v1":
 			p := layershell.NewLayerShell(c.ctx)
-			version := min32(g.version, 4)
+			version := min(g.version, 4)
 			if err := bind(c.ctx, c.registry, g.name, g.iface, version, p); err != nil {
 				return fmt.Errorf("bind layer_shell: %w", err)
 			}
@@ -192,7 +192,7 @@ func (c *Client) resolveGlobals() error {
 			c.Globals.LayerShellVersion = version
 		case "ext_background_effect_manager_v1":
 			p := backgroundeffect.NewExtBackgroundEffectManagerV1(c.ctx)
-			if err := bind(c.ctx, c.registry, g.name, g.iface, min32(g.version, 1), p); err != nil {
+			if err := bind(c.ctx, c.registry, g.name, g.iface, min(g.version, 1), p); err != nil {
 				// The protocol is an enhancement, not a requirement: keep the
 				// bar running with the layer-rule fallback.
 				fmt.Fprintf(os.Stderr, "obar: bind ext_background_effect_manager_v1: %v\n", err)
@@ -217,7 +217,7 @@ func (c *Client) resolveGlobals() error {
 
 func (c *Client) bindOutputLocked(g global) (*Output, error) {
 	p := client.NewOutput(c.ctx)
-	if err := bind(c.ctx, c.registry, g.name, g.iface, min32(g.version, 4), p); err != nil {
+	if err := bind(c.ctx, c.registry, g.name, g.iface, min(g.version, 4), p); err != nil {
 		return nil, fmt.Errorf("bind wl_output: %w", err)
 	}
 	out := &Output{WL: p, Name: g.name, scale: 1}
@@ -329,11 +329,4 @@ func (c *Client) emitOutputEvent(ev OutputEvent) {
 	default:
 		fmt.Fprintf(os.Stderr, "obar: output event channel full, dropping event for %q\n", ev.Output.Snapshot().DisplayName)
 	}
-}
-
-func min32(a, b uint32) uint32 {
-	if a < b {
-		return a
-	}
-	return b
 }

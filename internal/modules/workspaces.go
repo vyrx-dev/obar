@@ -243,12 +243,6 @@ func blendWorkspaceChannel(from, to uint8, progress float64) uint8 {
 	return uint8(math.Round(value))
 }
 
-// DrawWorkspacesAt draws the numbered cell row starting at left. It is the
-// backward-compatible entry point for callers that do not choose a style.
-func DrawWorkspacesAt(canvas *render.Canvas, faces *render.FaceSet, workspaces []niri.Workspace, scale int32, left int32) int32 {
-	return DrawWorkspacesStyledAt(canvas, faces, workspaces, scale, left, WorkspaceNumbers, nil)
-}
-
 // DrawWorkspacesStyledAt draws the cell row in style starting at left, so the
 // Phase 13 layout editor can place workspaces in the centre or the right
 // section too. left is the row's own left edge; the usual one-pixel lead is

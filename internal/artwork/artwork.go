@@ -43,9 +43,8 @@ var (
 	errTooLarge    = errors.New("artwork: image over the size cap")
 )
 
-// Loader caches one cover. Load is blocking and meant to run off the Wayland
-// dispatch path; Release drops the cache when the card closes or the track
-// changes. Request is the asynchronous, coalesced form the card uses: one
+// Loader caches one cover. Release drops the cache when the card closes or the
+// track changes. Request is the asynchronous, coalesced form the card uses: one
 // worker and one pending slot, so a rapid track change never spawns one
 // goroutine per URL.
 type Loader struct {
@@ -54,10 +53,6 @@ type Loader struct {
 	image      *image.NRGBA
 	ok         bool
 	generation uint64
-	// loadMu serialises decoding, so a fast-changing art URL cannot start
-	// concurrent 16 MP decodes. A queued request whose generation was
-	// superseded returns without decoding.
-	loadMu sync.Mutex
 	// pending is the one in-flight request waiting behind the running worker;
 	// a newer Request overwrites it.
 	pending *artRequest
@@ -74,51 +69,6 @@ type artRequest struct {
 }
 
 func NewLoader() *Loader { return &Loader{} }
-
-// Load returns a square thumbnail for uri. It reports false for an absent,
-// unsupported, oversized or undecodable image, which the card draws as its
-// neutral placeholder.
-func (l *Loader) Load(uri string, size int) (*image.NRGBA, bool) {
-	if strings.TrimSpace(uri) == "" {
-		return nil, false
-	}
-	if size <= 0 {
-		size = ThumbnailSize
-	}
-	key := uri + "@" + strconv.Itoa(size)
-
-	l.mu.Lock()
-	if l.key == key {
-		image, ok := l.image, l.ok
-		l.mu.Unlock()
-		return image, ok
-	}
-	l.generation++
-	generation := l.generation
-	l.mu.Unlock()
-
-	l.loadMu.Lock()
-	defer l.loadMu.Unlock()
-
-	// A newer URL or a Release may have arrived while this request waited.
-	l.mu.Lock()
-	if l.generation != generation {
-		l.mu.Unlock()
-		return nil, false
-	}
-	l.mu.Unlock()
-
-	thumbnail, ok := load(uri, size)
-
-	l.mu.Lock()
-	if l.generation != generation {
-		l.mu.Unlock()
-		return nil, false
-	}
-	l.key, l.image, l.ok = key, thumbnail, ok
-	l.mu.Unlock()
-	return thumbnail, ok
-}
 
 // Release drops the cached cover and invalidates any load still in flight, so
 // it cannot repopulate the slot afterwards.

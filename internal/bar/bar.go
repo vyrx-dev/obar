@@ -559,8 +559,8 @@ func (b *Bar) ensureDragPreview(edge theme.BarPosition) previewSurface {
 		return preview
 	}
 	// The preview reserves no space but does move with other exclusive zones
-	// (0, not -1), so a ghost at the top lands below Noctalia just like the
-	// re-anchored bar will instead of covering it at the raw screen edge. It
+	// (0, not -1), so a ghost at the top lands below the existing bar just like
+	// the re-anchored bar will instead of covering it at the raw screen edge. It
 	// carries the bar's margin too, so the ghost sits exactly where the bar
 	// would land.
 	edgePlacement := theme.BarPlacement{Position: edge, Height: b.placement.Height, Margin: b.placement.Margin}
@@ -737,10 +737,6 @@ func (b *Bar) SetTrayHoldOpen(hold bool) {
 		return
 	}
 	b.invalidate()
-}
-
-func (b *Bar) trayExpanded() bool {
-	return b.trayDrawer.Load() && (b.trayHovered.Load() || b.trayHoldOpen.Load())
 }
 
 func (b *Bar) invalidate() {
