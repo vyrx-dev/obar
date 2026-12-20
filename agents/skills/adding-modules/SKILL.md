@@ -26,7 +26,7 @@ OBAR has no runtime plugin system. Every bar module is compiled in and wired acr
 - Do **not** add new config files or unnecessary `settings.*` keys.
 
 ### 3. Bar Layout & Hit Boxes (`internal/bar/bar.go`)
-- Add the enum constant to `ModuleID` and its string to `moduleIDs` in the exact same order as `settings.ModuleIDs` (before `NumModules`).
+- Add the enum constant to `ModuleID` in the exact same order as `settings.ModuleIDs` (before `NumModules`); `bar` reuses `settings.ModuleIDs` directly as the single ID catalogue.
 - Add the backend client or getter closure to `bar.Clients` and `Bar`.
 - Sample all data once per frame in `Bar.snapshot(scale)` into `moduleSnapshot` so measurement (`measureCanvas`) and drawing observe identical state.
 - Handle drawing in `moduleDraw.drawAtNextLeft` (or special-case in `drawSection` only if the module has non-standard placement like `workspaces`, `media`, `tray`, or `clock`).
@@ -41,11 +41,11 @@ OBAR has no runtime plugin system. Every bar module is compiled in and wired acr
 - If the module opens a card:
   - Use section-based anchoring (`moduleCardAnchor` / `cardAnchor` in `cmd/obar/card_anchor.go`).
   - Register it in `destroyBarMenus` (`cmd/obar/main.go`) so output removal/teardown cleans it up.
-  - Add it to `cardAction`, `cardActionForName`, and `cardCommands` in `cmd/obar/commands.go` so `obar --menu <name>` works.
+  - Add it to `cardAction` and `cardCommands` in `cmd/obar/commands.go` (the single source of truth for aliases and descriptions) so `obar --menu <name>` works.
 
 ## Event & Performance Invariants
 
-- **No per-module polling timers**: Prefer D-Bus signals (`godbus/dbus/v5`), inotify, or `poll(2)`. If periodic sampling is unavoidable, ride the shared 2 s tick in `internal/system` (`systemTicks % N == 0`).
+- **No per-module polling timers**: Prefer D-Bus signals (`godbus/dbus/v5`), inotify, or `poll(2)`. If periodic sampling is unavoidable, ride the shared `internal/system` ticker (2 s fast cadence, 30 s disk-only cadence, or deadline-aware `WakeAt` scheduling for slow consumers).
 - **Skip unchanged repaints**: Follow the `systemDisplayFrom` pattern in `cmd/obar/main.go` — compare the rendered display state before calling `invalidateAll()` so idle ticks do zero Wayland commits.
 - **Graceful failure**: If an optional tool/service is absent (e.g., `gh`, `ai-usagebar`, BlueZ, `$NIRI_SOCKET`), hide the module or render a placeholder (`--` / `?`) and log once with `sync.Once` or `sync.Map`.
 - **Keep `internal/bar/layout_test.go` and `internal/settings/settings_test.go` updated** when `ModuleIDs` or `TextModuleIDs` changes.

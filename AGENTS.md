@@ -40,16 +40,16 @@ Read [PROGRESS.md](PROGRESS.md) for the latest handoff and [TODO.md](TODO.md) fo
 | `internal/mpris/` | Session-bus MPRIS player discovery, metadata, and selection |
 | `internal/artwork/` | Local `file://` and `data:` cover decoding with 2 MB / 16 MP caps |
 | `internal/aiusage/` | `ai-usagebar usage --json` client (schema v1, one call in flight) |
-| `internal/github/` | `gh api` notifications/followers/stars client with ETag and rate-limit backoff |
+| `internal/github/` | `gh api` notifications and activity client with ETag and rate-limit backoff |
 | `internal/tray/` | Hand-written `StatusNotifierItem` watcher/host, `com.canonical.dbusmenu` sessions, bounded icon cache |
-| `internal/wallpaper/` | XDG directory scan, ImageMagick thumbnail cache, startup warm, `swaybg` manager |
+| `internal/wallpaper/` | Configured/XDG directory scan, ImageMagick thumbnail cache, startup warm, `swaybg` manager |
 | `internal/svgicon/` | Shared `oksvg`/`rasterx` helper for tray SVGs and the Antigravity mark |
-| `scripts/measure-idle.sh` | 60 s idle RSS, CPU ticks, context switches, threads, and first-frame benchmark (always run after feature additions; keep idle PSS ≤ 25 MB) |
+| `scripts/measure-idle.sh` | 60 s idle PSS/RSS, CPU ticks (self + children), context switches, threads, and first-frame benchmark (always run after feature additions; keep idle PSS < 25 MiB) |
 | `LICENSES/` & `NOTICE` | Verbatim third-party licenses (`wlbar-MIT.txt`) and attribution index |
 
 ## Core Invariants
 
-- **No config DSL or theme file**: Only `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` exists (`modules` plus `settings.{barPosition,trayMode,surfaceOpacity,mediaCompact,mediaPlayer,textModules,notifyPosition,osdPosition,borderRadius,diskPaths,workspaceStyle,timerProgress}`). `timerProgress` defaults to true and is seeded on first save or on startup for an existing layout when absent; setting it to false hides the timer line without disabling alarms. Machine-specific overrides use CLI flags; visual tokens belong in `internal/theme/theme.go`.
+- **No config DSL or theme file**: Only `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` exists (`modules` plus `settings.{barPosition,trayMode,surfaceOpacity,mediaCompact,mediaPlayer,wallpaperDir,textModules,notifyPosition,osdPosition,borderRadius,diskPaths,workspaceStyle,timerProgress}`). `wallpaperDir` defaults to `<XDG Pictures>/Wallpapers` (`~/Pictures/Wallpapers`) and scans only that configured directory (overridden by `-wallpaper-dir`). `timerProgress` defaults to true and is seeded on first save or on startup for an existing layout when absent; setting it to false hides the timer line without disabling alarms. Machine-specific overrides use CLI flags; visual tokens belong in `internal/theme/theme.go`.
 - **Placement**: Only top and bottom are valid bar edges. Keep left, center and right as module sections. Resolve notifications and OSD independently through `theme.OverlayPlacement`. Auto follows the opposite edge on every move. A pinned overlay on the bar edge clears its height and margin.
 - **Backend demand**: Check `cmd/obar/lifecycle.go` before adding a backend. A hidden module may still have an open IPC card. Preserve shared services such as volume OSD when hiding their module.
 - **Theme is the single source of truth**: Never hardcode colors, radii, paddings, or durations in renderers or cards.
@@ -76,17 +76,18 @@ Load the matching focused skill before making changes in that area:
 
 ## Verification Gates
 
-Run all five before finishing any code change:
+Run all six before finishing any code change:
 
 ```bash
 gofmt -l cmd internal
 nix develop --command go vet ./...
 nix develop --command go build ./...
 nix develop --command go test -race -count=1 ./...
-nix develop --command ./scripts/measure-idle.sh  # after feature additions (target <= 25 MB PSS)
+nix develop --command golangci-lint run ./...
+nix develop --command ./scripts/measure-idle.sh  # after feature/perf changes (target < 25 MiB PSS)
 ```
 
-The idle script reports RSS. Sample `Pss:` from the benchmark process's `/proc/<pid>/smaps_rollup` separately near the end of the interval. See the testing skill for isolation and live-session restoration.
+`scripts/measure-idle.sh` reports `pss_mb` (from `/proc/<pid>/smaps_rollup`), `rss_mb`, `cpu_ticks_60s`, `child_cpu_ticks_60s`, `context_switches_60s`, `threads_start`/`threads`, and defaults to `OBAR_BENCH_SETTLE=12` so startup wallpaper cache warming settles before the 60 s window. See the testing skill for config/cache isolation and live-session restoration.
 
 ## Git & PR Conventions
 
