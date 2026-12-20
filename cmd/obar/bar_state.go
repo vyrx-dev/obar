@@ -99,7 +99,7 @@ func (s barStateValue) workspaceStyleName() string {
 // settleBarEdge records a committed drag edge and writes once only when it
 // changed. A cancelled or same-edge drag never reaches this, so it writes
 // nothing.
-func settleBarEdge(state *barStateValue, edge theme.BarPosition, saves *barStateSaveSequencer) bool {
+func settleBarEdge(state *barStateValue, edge theme.BarPosition, saves *saveSequencer[barStateValue]) bool {
 	if state.Position == edge {
 		return false
 	}
@@ -110,7 +110,7 @@ func settleBarEdge(state *barStateValue, edge theme.BarPosition, saves *barState
 
 // settleTrayMode records a tray mode toggle and writes once. It is called only
 // from the settled middle press, so motion and hover never write.
-func settleTrayMode(state *barStateValue, drawer bool, saves *barStateSaveSequencer) bool {
+func settleTrayMode(state *barStateValue, drawer bool, saves *saveSequencer[barStateValue]) bool {
 	if state.Drawer == drawer {
 		return false
 	}
@@ -121,7 +121,7 @@ func settleTrayMode(state *barStateValue, drawer bool, saves *barStateSaveSequen
 
 // settleSurfaceOpacity records a double-click opacity toggle and writes once.
 // It is called only from the settled second release.
-func settleSurfaceOpacity(state *barStateValue, opacity string, saves *barStateSaveSequencer) bool {
+func settleSurfaceOpacity(state *barStateValue, opacity string, saves *saveSequencer[barStateValue]) bool {
 	if state.Opacity == opacity {
 		return false
 	}
@@ -132,7 +132,7 @@ func settleSurfaceOpacity(state *barStateValue, opacity string, saves *barStateS
 
 // settleMediaCompact records a media label toggle and writes once. It is called
 // only from the settled middle press.
-func settleMediaCompact(state *barStateValue, compact bool, saves *barStateSaveSequencer) bool {
+func settleMediaCompact(state *barStateValue, compact bool, saves *saveSequencer[barStateValue]) bool {
 	if state.Compact == compact {
 		return false
 	}
@@ -143,7 +143,7 @@ func settleMediaCompact(state *barStateValue, compact bool, saves *barStateSaveS
 
 // settleWorkspaceStyle records a workspace style toggle and writes once. It is
 // called only from the settled middle press.
-func settleWorkspaceStyle(state *barStateValue, style string, saves *barStateSaveSequencer) bool {
+func settleWorkspaceStyle(state *barStateValue, style string, saves *saveSequencer[barStateValue]) bool {
 	if style != settings.WorkspaceStylePills {
 		style = settings.WorkspaceStyleNumbers
 	}
@@ -155,30 +155,29 @@ func settleWorkspaceStyle(state *barStateValue, style string, saves *barStateSav
 	return true
 }
 
-// barStateSaveSequencer serializes view-state writes and drops a queued write
-// that a newer settled change has already superseded, so a rapid drag, tray,
-// opacity or media toggle cannot leave an older state on disk.
-type barStateSaveSequencer struct {
+// saveSequencer serializes writes and skips queued snapshots superseded
+// by a newer change. Each settings group has its own sequence.
+type saveSequencer[T any] struct {
 	mu          sync.Mutex
 	seq         atomic.Uint64
 	failureOnce sync.Once
-	save        func(barStateValue) error
+	save        func(T) error
 	onError     func(error)
 }
 
-func newBarStateSaveSequencer(save func(barStateValue) error, onError func(error)) *barStateSaveSequencer {
-	return &barStateSaveSequencer{save: save, onError: onError}
+func newSaveSequencer[T any](save func(T) error, onError func(error)) *saveSequencer[T] {
+	return &saveSequencer[T]{save: save, onError: onError}
 }
 
 // persist schedules one write off the dispatch goroutine.
-func (s *barStateSaveSequencer) persist(state barStateValue) {
+func (s *saveSequencer[T]) persist(state T) {
 	seq := s.seq.Add(1)
 	go s.write(state, seq)
 }
 
 // write runs one queued state if seq is still the newest. The first failure
 // logs once; every failed write leaves the in-memory state alone.
-func (s *barStateSaveSequencer) write(state barStateValue, seq uint64) {
+func (s *saveSequencer[T]) write(state T, seq uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.seq.Load() != seq {

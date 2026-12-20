@@ -10,10 +10,10 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-func recordingBarSaves(t *testing.T) (*barStateSaveSequencer, <-chan barStateValue) {
+func recordingBarSaves(t *testing.T) (*saveSequencer[barStateValue], <-chan barStateValue) {
 	t.Helper()
 	writes := make(chan barStateValue, 8)
-	saves := newBarStateSaveSequencer(func(state barStateValue) error {
+	saves := newSaveSequencer(func(state barStateValue) error {
 		writes <- state
 		return nil
 	}, func(err error) {

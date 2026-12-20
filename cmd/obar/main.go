@@ -1051,7 +1051,7 @@ func main() {
 	} else {
 		theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
 	}
-	barStateSaves := newBarStateSaveSequencer(func(state barStateValue) error {
+	barStateSaves := newSaveSequencer(func(state barStateValue) error {
 		return settings.SaveViewState(state.positionName(), state.trayModeName(), state.surfaceOpacityName(), state.Compact, state.workspaceStyleName())
 	}, func(err error) {
 		log.Printf("obar: bar state setting: %v", err)
@@ -1105,7 +1105,7 @@ func main() {
 		layoutModules = loadedSettings.Modules
 		barLayout = bar.LayoutFromModules(layoutModules)
 	}
-	demand := moduleDemand{enabled: enabledModuleSet(barLayout)}
+	demand := moduleDemand{enabled: bar.EnabledModules(barLayout)}
 
 	niriClient := niri.NewClient()
 	resumeUpdates := clock.WatchResume()
@@ -1188,10 +1188,10 @@ func main() {
 	var ghLabel atomic.Pointer[githubLabelValue]
 	ghLabel.Store(&githubLabelValue{})
 	textState := newTextModuleState(nil)
-	textSaves := newTextSaveSequencer(settings.SaveTextModules, func(err error) {
+	textSaves := newSaveSequencer(settings.SaveTextModules, func(err error) {
 		log.Printf("obar: text module setting: %v", err)
 	})
-	layoutSaves := newLayoutSaveSequencer(settings.SaveModules, func(err error) {
+	layoutSaves := newSaveSequencer(settings.SaveModules, func(err error) {
 		log.Printf("obar: layout setting: %v", err)
 	})
 	mediaPreferred := ""
@@ -2090,94 +2090,46 @@ func main() {
 		return cards
 	}
 
+	optionalBackends := [...]struct {
+		id          bar.ModuleID
+		start, stop func()
+	}{
+		{bar.ModuleClock, startClock, stopClock},
+		{bar.ModuleUpdates, startUpdates, stopUpdates},
+		{bar.ModuleBattery, startBattery, stopBattery},
+		{bar.ModuleWiFi, startNetwork, stopNetwork},
+		{bar.ModuleBluetooth, startBluetooth, stopBluetooth},
+		{bar.ModuleMedia, startMedia, stopMedia},
+		{bar.ModuleTray, startTray, stopTray},
+	}
 	reconcileDemand = func() {
-		next := moduleDemand{
-			enabled: enabledModuleSet(barLayout),
-			cards:   cardDemand(),
-		}
-		demand = next
+		demand.cards = cardDemand()
 
-		if next.wants(bar.ModuleAI) {
+		if demand.wants(bar.ModuleAI) {
 			ensureAIAvailable()
 		}
-		if next.wants(bar.ModuleGitHub) {
+		if demand.wants(bar.ModuleGitHub) {
 			ensureGitHubAvailable()
 		}
 		syncSystemSampling()
 
 		var desired moduleSet
-		for _, id := range [...]bar.ModuleID{
-			bar.ModuleClock,
-			bar.ModuleUpdates,
-			bar.ModuleBattery,
-			bar.ModuleWiFi,
-			bar.ModuleBluetooth,
-			bar.ModuleMedia,
-			bar.ModuleTray,
-		} {
-			desired[id] = next.wants(id)
+		for _, backend := range optionalBackends {
+			desired[backend.id] = demand.wants(backend.id)
 		}
 		start, stop := lifecycle.plan(desired)
-		for _, id := range [...]bar.ModuleID{
-			bar.ModuleClock,
-			bar.ModuleUpdates,
-			bar.ModuleBattery,
-			bar.ModuleWiFi,
-			bar.ModuleBluetooth,
-			bar.ModuleMedia,
-			bar.ModuleTray,
-		} {
-			if !stop[id] {
-				continue
-			}
-			switch id {
-			case bar.ModuleClock:
-				stopClock()
-			case bar.ModuleUpdates:
-				stopUpdates()
-			case bar.ModuleBattery:
-				stopBattery()
-			case bar.ModuleWiFi:
-				stopNetwork()
-			case bar.ModuleBluetooth:
-				stopBluetooth()
-			case bar.ModuleMedia:
-				stopMedia()
-			case bar.ModuleTray:
-				stopTray()
+		for _, backend := range optionalBackends {
+			if stop[backend.id] {
+				backend.stop()
 			}
 		}
-		for _, id := range [...]bar.ModuleID{
-			bar.ModuleClock,
-			bar.ModuleUpdates,
-			bar.ModuleBattery,
-			bar.ModuleWiFi,
-			bar.ModuleBluetooth,
-			bar.ModuleMedia,
-			bar.ModuleTray,
-		} {
-			if !start[id] {
-				continue
-			}
-			switch id {
-			case bar.ModuleClock:
-				startClock()
-			case bar.ModuleUpdates:
-				startUpdates()
-			case bar.ModuleBattery:
-				startBattery()
-			case bar.ModuleWiFi:
-				startNetwork()
-			case bar.ModuleBluetooth:
-				startBluetooth()
-			case bar.ModuleMedia:
-				startMedia()
-			case bar.ModuleTray:
-				startTray()
+		for _, backend := range optionalBackends {
+			if start[backend.id] {
+				backend.start()
 			}
 		}
 
-		if next.wants(bar.ModuleAI) {
+		if demand.wants(bar.ModuleAI) {
 			if !aiActive {
 				aiActive = true
 				if requestAIUsage != nil {
@@ -2188,7 +2140,7 @@ func main() {
 			aiActive = false
 			cancelAIRequest()
 		}
-		if next.wants(bar.ModuleGitHub) {
+		if demand.wants(bar.ModuleGitHub) {
 			if !githubActive {
 				githubActive = true
 				startGitHub()
@@ -2199,13 +2151,9 @@ func main() {
 		}
 	}
 	defer func() {
-		stopClock()
-		stopBattery()
-		stopUpdates()
-		stopNetwork()
-		stopBluetooth()
-		stopMedia()
-		stopTray()
+		for _, backend := range optionalBackends {
+			backend.stop()
+		}
 		stopGitHub()
 	}()
 
@@ -2216,6 +2164,14 @@ func main() {
 			wifiSession = nil
 		}
 	}
+	// Individual closes update demand immediately. A batch waits until all
+	// card resources and pending opens have been cleared.
+	closingMenus := false
+	reconcileAfterClose := func() {
+		if !closingMenus {
+			reconcileDemand()
+		}
+	}
 	closeBatteryMenu := func() {
 		m := batteryMenu
 		batteryMenu, batteryMenuBar = nil, nil
@@ -2224,7 +2180,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
-		reconcileDemand()
+		reconcileAfterClose()
 	}
 	closeMemoryMenu := func() {
 		m := memoryMenu
@@ -2234,7 +2190,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
-		reconcileDemand()
+		reconcileAfterClose()
 	}
 	closeWiFiMenu := func() {
 		m := wifiMenu
@@ -2243,7 +2199,7 @@ func main() {
 			m.Close()
 		}
 		stopWiFiSession()
-		reconcileDemand()
+		reconcileAfterClose()
 	}
 	closeDiskMenu := func() {
 		m := diskMenu
@@ -2255,7 +2211,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
-		reconcileDemand()
+		reconcileAfterClose()
 	}
 	closeTrayMenu := func() {
 		card, session := trayMenu, trayMenuSession
@@ -2273,7 +2229,7 @@ func main() {
 		if bar != nil {
 			bar.SetTrayHoldOpen(false)
 		}
-		reconcileDemand()
+		reconcileAfterClose()
 	}
 	closeVolumeMenu := func() {
 		m := volumeMenu
@@ -2297,7 +2253,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
-		reconcileDemand()
+		reconcileAfterClose()
 	}
 	// resetCPUSample invalidates a warmup sample in flight and drops the
 	// baseline, so a closed card leaves no process-table state behind.
@@ -2319,7 +2275,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
-		reconcileDemand()
+		reconcileAfterClose()
 	}
 	closeCalendarMenu := func() {
 		m := calendarMenu
@@ -2327,7 +2283,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
-		reconcileDemand()
+		reconcileAfterClose()
 	}
 	closeTimerMenu := func() {
 		m := timerMenu
@@ -2345,7 +2301,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
-		reconcileDemand()
+		reconcileAfterClose()
 	}
 	closeUpdateMenu := func() {
 		m := updateMenu
@@ -2353,7 +2309,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
-		reconcileDemand()
+		reconcileAfterClose()
 	}
 	closeGitHubMenu := func() {
 		m := githubMenu
@@ -2361,7 +2317,7 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
-		reconcileDemand()
+		reconcileAfterClose()
 	}
 	closeNotifyHistoryMenu := func() {
 		m := notifyHistoryMenu
@@ -2700,27 +2656,41 @@ func main() {
 		if m != nil {
 			m.Close()
 		}
-		reconcileDemand()
+		reconcileAfterClose()
+	}
+	closeMenuBatch := func(all bool) {
+		closingMenus = true
+		for _, entry := range [...]struct {
+			current *menu.Menu
+			close   func()
+		}{
+			{batteryMenu, closeBatteryMenu},
+			{memoryMenu, closeMemoryMenu},
+			{wifiMenu, closeWiFiMenu},
+			{bluetoothMenu, closeBluetoothMenu},
+			{diskMenu, closeDiskMenu},
+			{trayMenu, closeTrayMenu},
+			{volumeMenu, closeVolumeMenu},
+			{mediaMenu, closeMediaMenu},
+			{cpuMenu, closeCPUMenu},
+			{calendarMenu, closeCalendarMenu},
+			{timerMenu, closeTimerMenu},
+			{aiMenu, closeAIMenu},
+			{updateMenu, closeUpdateMenu},
+			{githubMenu, closeGitHubMenu},
+			{notifyHistoryMenu, closeNotifyHistoryMenu},
+			{layoutMenu, closeLayoutMenu},
+			{wallpaperMenu, closeWallpaperMenu},
+		} {
+			if all || (entry.current != nil && !entry.current.IsOpen()) {
+				entry.close()
+			}
+		}
+		closingMenus = false
 	}
 	closeMenus = func() {
 		menuEpoch.Add(1)
-		closeBatteryMenu()
-		closeMemoryMenu()
-		closeWiFiMenu()
-		closeBluetoothMenu()
-		closeDiskMenu()
-		closeTrayMenu()
-		closeVolumeMenu()
-		closeMediaMenu()
-		closeCPUMenu()
-		closeCalendarMenu()
-		closeTimerMenu()
-		closeAIMenu()
-		closeUpdateMenu()
-		closeGitHubMenu()
-		closeNotifyHistoryMenu()
-		closeLayoutMenu()
-		closeWallpaperMenu()
+		closeMenuBatch(true)
 		if mediaPendingOpen {
 			mediaPendingOpen, mediaPendingBar = false, nil
 			replyPendingMedia(errors.New("cancelled"))
@@ -2737,6 +2707,7 @@ func main() {
 		clockEnabled := demand.enabled[bar.ModuleClock]
 		layoutModules = modules
 		barLayout = bar.LayoutFromModules(modules)
+		demand.enabled = bar.EnabledModules(barLayout)
 		targets := make([]layoutTarget, 0, len(bars))
 		for _, b := range bars {
 			targets = append(targets, b)
@@ -5864,60 +5835,8 @@ func main() {
 			header, items := memoryMenuItems(memoryDetail, memoryDetailOK)
 			memoryMenu.SetItems(header, items)
 		case <-menuCloses:
-			// A card closed itself. Only the Wi-Fi card holds a bus
-			// subscription, so stop it unless that card is still open.
-			if wifiMenu == nil || !wifiMenu.IsOpen() {
-				stopWiFiSession()
-			}
-			if volumeMenu != nil && !volumeMenu.IsOpen() {
-				volumeMenu, volumeMenuBar = nil, nil
-				volumePage = volumeMainPage
-				audioClient.WatchCard(false)
-			}
-			if mediaMenu != nil && !mediaMenu.IsOpen() {
-				closeMediaMenu()
-			}
-			if cpuMenu != nil && !cpuMenu.IsOpen() {
-				closeCPUMenu()
-			}
-			if bluetoothMenu != nil && !bluetoothMenu.IsOpen() {
-				closeBluetoothMenu()
-			}
-			if diskMenu != nil && !diskMenu.IsOpen() {
-				diskMenu, diskMenuBar = nil, nil
-			}
-			if trayMenu != nil && !trayMenu.IsOpen() {
-				closeTrayMenu()
-			}
-			if batteryMenu != nil && !batteryMenu.IsOpen() {
-				batteryMenu, batteryMenuBar = nil, nil
-				batteryError = ""
-				batteryThresholdQueued = batteryThresholdQueue{}
-			}
-			if calendarMenu != nil && !calendarMenu.IsOpen() {
-				calendarMenu, calendarMenuBar = nil, nil
-			}
-			if updateMenu != nil && !updateMenu.IsOpen() {
-				updateMenu, updateMenuBar = nil, nil
-			}
-			if aiMenu != nil && !aiMenu.IsOpen() {
-				aiMenu, aiMenuBar = nil, nil
-			}
-			if memoryMenu != nil && !memoryMenu.IsOpen() {
-				memoryMenu, memoryMenuBar = nil, nil
-			}
-			if githubMenu != nil && !githubMenu.IsOpen() {
-				githubMenu, githubMenuBar = nil, nil
-			}
-			if layoutMenu != nil && !layoutMenu.IsOpen() {
-				layoutMenu = nil
-			}
-			if wallpaperMenu != nil && !wallpaperMenu.IsOpen() {
-				closeWallpaperMenu()
-			}
-			if diskMenu != nil && !diskMenu.IsOpen() {
-				closeDiskMenu()
-			}
+			// Close events can coalesce or arrive after a card has reopened.
+			closeMenuBatch(false)
 			reconcileDemand()
 		case result := <-diskMountResults:
 			if result.epoch == diskMenuEpoch {

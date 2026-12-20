@@ -23,6 +23,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/vyrx-dev/obar/internal/theme"
 )
 
 // layoutRelativePath is the file's location under the XDG config directory.
@@ -34,7 +36,7 @@ const maxLayoutFileBytes = 1 << 20
 
 // BorderRadiusMax is the largest settings.borderRadius the menu chrome accepts;
 // a larger integer is clamped rather than rejected.
-const BorderRadiusMax = 16
+const BorderRadiusMax = int(theme.BorderRadiusMax)
 
 // MaxDiskPaths is the most settings.diskPaths entries the disk card scans. The
 // card's six categorical meter colours match one folder each.

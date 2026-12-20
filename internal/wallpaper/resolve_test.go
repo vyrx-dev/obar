@@ -90,6 +90,20 @@ func TestResolvePicturesDirectoryOrder(t *testing.T) {
 	}
 }
 
+func TestResolveUnsetPictures(t *testing.T) {
+	home := t.TempDir()
+	env, _ := newTestEnvironment(t, home, nil)
+	env.lookPath = func(string) (string, error) { return "/bin/xdg-user-dir", nil }
+	env.run = func(string, ...string) ([]byte, error) { return []byte(home + "/.\n"), nil }
+	for _, name := range []string{"wallpapers", "Wallpapers"} {
+		dir := mkdir(t, filepath.Join(home, "Pictures", name))
+		addWallpaperFile(t, dir, "sample.png")
+		if got := resolve(env, nil); !reflect.DeepEqual(got, []string{dir}) {
+			t.Fatalf("resolved %v, want [%s]", got, dir)
+		}
+	}
+}
+
 func TestResolveFallbackOrderAndDedupe(t *testing.T) {
 	root := t.TempDir()
 	home := mkdir(t, filepath.Join(root, "home"))

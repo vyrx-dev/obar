@@ -94,15 +94,15 @@ func TestSystemSnapshotSkipsWhenNoSystemModuleIsDrawn(t *testing.T) {
 	b := newLayoutBar(t)
 	b.system = client
 	b.SetLayout(layoutWithout(defaultLayout(), ModuleCPU, ModuleMemory, ModuleDisk, ModuleRecording))
-	if enabled := enabledModules(b.currentLayout()); systemEnabled(enabled) {
+	if enabled := b.currentLayout().enabled; systemEnabled(enabled) {
 		t.Fatal("layout without system modules reported one enabled")
 	}
-	if state := b.snapshot(1, enabledModules(b.currentLayout())); state.system.MemoryOK {
+	if state := b.snapshot(1, b.currentLayout().enabled); state.system.MemoryOK {
 		t.Fatalf("hidden system module still read the client: %+v", state.system)
 	}
 
 	b.SetLayout(defaultLayout())
-	if state := b.snapshot(1, enabledModules(b.currentLayout())); !state.system.MemoryOK {
+	if state := b.snapshot(1, b.currentLayout().enabled); !state.system.MemoryOK {
 		t.Fatalf("drawn system module did not read the client: %+v", state.system)
 	}
 }

@@ -2789,12 +2789,12 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		if item.Feed {
 			hovered := index == state.hover && !item.Static && !item.NoHover
 			actionHovered := hovered && state.actionHoverID == item.ActionID
-			m.drawFeedRow(canvas, item, hovered, actionHovered, card, top, rowHeight, scale, withContent, fillRow)
+			m.drawFeedRow(canvas, item, hovered, actionHovered, card, top, rowHeight, scale, withContent)
 			return
 		}
 		if item.AvatarRow {
 			hovered := index == state.hover && !item.Static && !item.NoHover
-			m.drawAvatarRow(canvas, item, hovered, card, top, rowHeight, scale, withContent, fillRow)
+			m.drawAvatarRow(canvas, item, hovered, card, top, rowHeight, scale, withContent)
 			return
 		}
 		if item.ActionRow {
@@ -2854,7 +2854,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 		if item.Notification {
 			hovered := index == state.hover && !item.Static
 			deleteHovered := hovered && state.actionHoverID == item.ID
-			m.drawNotificationRow(canvas, item, hovered, deleteHovered, card, top, rowHeight, scale, withContent, fillRow)
+			m.drawNotificationRow(canvas, item, hovered, deleteHovered, card, top, rowHeight, scale, withContent)
 			return
 		}
 
@@ -3411,24 +3411,19 @@ func (m *Menu) rowPositionLocked(y int32) (int32, int32, bool) {
 	if m.header.Title != "" {
 		top += theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
 	}
-	items := m.displayItemsLocked()
-	prefix := pinnedCount(items)
-	for index := int32(0); index < prefix; index++ {
-		height := itemHeight(items[index])
-		if relative < top+height {
-			return index, top, true
+	if relative < top {
+		return 0, 0, false
+	}
+	// Input text changes only the displayed value, never the row height.
+	prefix := pinnedCount(m.items)
+	for index := int32(0); index < int32(len(m.items)); index++ {
+		if index == prefix {
+			index += min(max(m.scroll, 0), int32(len(m.items))-prefix)
+			if index >= int32(len(m.items)) {
+				break
+			}
 		}
-		top += height
-	}
-	start := prefix + m.scroll
-	if start > int32(len(items)) {
-		start = int32(len(items))
-	}
-	if start < prefix {
-		start = prefix
-	}
-	for index := start; index < int32(len(items)); index++ {
-		height := itemHeight(items[index])
+		height := itemHeight(m.items[index])
 		if relative < top+height {
 			return index, top, true
 		}
@@ -3526,11 +3521,10 @@ func (m *Menu) splitAtLocked(x, y int32) (splitHit, bool) {
 	if !ok {
 		return splitHit{}, false
 	}
-	items := m.displayItemsLocked()
-	if int(index) >= len(items) || !items[index].Split {
+	item := m.items[index]
+	if !item.Split {
 		return splitHit{}, false
 	}
-	item := items[index]
 	card := m.cardRectLocked()
 	relative := y - card.y
 	width := splitColumnWidth(card.w)
@@ -3688,11 +3682,8 @@ func (m *Menu) segmentAtLocked(x, y int32) (row int32, index int, segment Segmen
 	if !ok {
 		return 0, 0, Segment{}, false
 	}
-	items := m.displayItemsLocked()
-	if row < 0 || int(row) >= len(items) {
-		return 0, 0, Segment{}, false
-	}
-	index, segment, ok = segmentHit(items[row], m.cardRectLocked(), top, x, y-m.cardRectLocked().y,
+	card := m.cardRectLocked()
+	index, segment, ok = segmentHit(m.items[row], card, top, x, y-card.y,
 		m.boxInsetValue(), theme.MenuBorderWidth, m.scale)
 	if !ok {
 		return 0, 0, Segment{}, false
@@ -5471,258 +5462,196 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 				}, true
 			}
 		}
-		top += theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
 	}
-	if y < top {
+	index, top, ok := m.rowPositionLocked(cardY)
+	if !ok {
 		return Item{}, false
 	}
-	items := m.displayItemsLocked()
-	prefix := pinnedCount(items)
-	check := func(item Item, top int32) (Item, bool) {
-		if item.Notification {
-			if item.Static {
-				return Item{}, false
-			}
-			deleteLeft, deleteTop, deleteSize := notificationDeleteBox(m.cardWidth, itemHeight(item))
-			deleteX := card.x + deleteLeft
-			deleteY := card.y + top + deleteTop
-			if x >= deleteX && x < deleteX+deleteSize && cardY >= deleteY && cardY < deleteY+deleteSize {
-				return Item{ID: item.ID, Delete: true}, true
-			}
-			return Item{ID: item.ID}, true
-		}
-		if item.Feed {
-			if item.Static {
-				return Item{}, false
-			}
-			if item.ActionID != "" {
-				actionLeft, actionTop, actionSize := feedActionBox(m.cardWidth, itemHeight(item))
-				actionX := card.x + actionLeft
-				actionY := card.y + top + actionTop
-				if x >= actionX && x < actionX+actionSize && cardY >= actionY && cardY < actionY+actionSize {
-					return Item{ID: item.ActionID, FeedAction: true, KeepOpen: true}, true
-				}
-			}
-			return item, true
-		}
-		if item.Track {
-			if item.CornerID != "" {
-				left, size := cornerButton(m.cardWidth)
-				boxX := card.x + left
-				if x >= boxX && x < boxX+size && y >= top && y < top+size {
-					return Item{ID: item.CornerID, Corner: true, KeepOpen: true}, true
-				}
-			}
+	item := m.items[index]
+	if item.Notification {
+		if item.Static {
 			return Item{}, false
 		}
-		if len(item.Tabs) > 0 {
-			return m.tabsHit(item, card, top, x, y)
+		deleteLeft, deleteTop, deleteSize := notificationDeleteBox(m.cardWidth, itemHeight(item))
+		deleteX := card.x + deleteLeft
+		deleteY := card.y + top + deleteTop
+		if x >= deleteX && x < deleteX+deleteSize && cardY >= deleteY && cardY < deleteY+deleteSize {
+			return Item{ID: item.ID, Delete: true}, true
 		}
-		if len(item.Segments) > 0 {
-			if _, segment, ok := segmentHit(item, card, top, x, y,
-				m.boxInsetValue(), theme.MenuBorderWidth, m.scale); ok {
-				return Item{ID: segment.ID, KeepOpen: true}, true
-			}
+		return Item{ID: item.ID}, true
+	}
+	if item.Feed {
+		if item.Static {
 			return Item{}, false
 		}
-		if item.ActionRow {
-			return m.actionRowHit(item, card, top, x, y)
+		if item.ActionID != "" {
+			actionLeft, actionTop, actionSize := feedActionBox(m.cardWidth, itemHeight(item))
+			actionX := card.x + actionLeft
+			actionY := card.y + top + actionTop
+			if x >= actionX && x < actionX+actionSize && cardY >= actionY && cardY < actionY+actionSize {
+				return Item{ID: item.ActionID, FeedAction: true, KeepOpen: true}, true
+			}
 		}
-		if item.Input {
+		return item, true
+	}
+	if item.Track {
+		if item.CornerID != "" {
+			left, size := cornerButton(m.cardWidth)
+			boxX := card.x + left
+			if x >= boxX && x < boxX+size && y >= top && y < top+size {
+				return Item{ID: item.CornerID, Corner: true, KeepOpen: true}, true
+			}
+		}
+		return Item{}, false
+	}
+	if len(item.Tabs) > 0 {
+		return m.tabsHit(item, card, top, x, y)
+	}
+	if len(item.Segments) > 0 {
+		if _, segment, ok := segmentHit(item, card, top, x, y,
+			m.boxInsetValue(), theme.MenuBorderWidth, m.scale); ok {
+			return Item{ID: segment.ID, KeepOpen: true}, true
+		}
+		return Item{}, false
+	}
+	if item.ActionRow {
+		return m.actionRowHit(item, card, top, x, y)
+	}
+	if item.Input {
+		return Item{}, false
+	}
+	if item.Section || item.Spacer || item.Separator || item.Split {
+		return Item{}, false
+	}
+	if item.Meter {
+		return Item{}, false
+	}
+	if item.Footer {
+		left, size := m.footerActionBox()
+		buttonX := card.x + left
+		if x >= buttonX && x < buttonX+size {
+			return Item{ID: item.ActionID, Footer: true, KeepOpen: true}, true
+		}
+		return Item{}, false
+	}
+	if item.Transport {
+		boxTop := top + 12
+		if y < boxTop || y >= boxTop+theme.MediaTransportBox {
 			return Item{}, false
 		}
-		if item.Section || item.Spacer || item.Separator || item.Split {
+		left, box, gap := transportCluster(m.cardWidth)
+		for index := int32(0); index < 3; index++ {
+			boxLeft := card.x + left + index*(box+gap)
+			if x >= boxLeft && x < boxLeft+box {
+				ids := [3]string{item.PreviousID, item.PlayPauseID, item.NextID}
+				return Item{ID: ids[index], Transport: true, KeepOpen: true, Level: int(index)}, true
+			}
+		}
+		return Item{}, false
+	}
+	if item.Progress {
+		if !item.Seekable {
 			return Item{}, false
 		}
-		if item.Meter {
-			return Item{}, false
+		left, width := progressTrack(m.cardWidth)
+		if x >= card.x+left && x < card.x+left+width {
+			return Item{
+				ID:       item.ID,
+				Progress: true,
+				Seekable: true,
+				Level:    progressFromX(x-card.x, m.cardWidth),
+			}, true
 		}
-		if item.Footer {
-			left, size := m.footerActionBox()
-			buttonX := card.x + left
-			if x >= buttonX && x < buttonX+size {
-				return Item{ID: item.ActionID, Footer: true, KeepOpen: true}, true
+		return Item{}, false
+	}
+	if item.Slider {
+		if len(item.SliderMarks) > 0 {
+			value, left, width := m.markedSliderValueAtLocked(item, card, x)
+			scale := m.scale
+			if scale < 1 {
+				scale = 1
 			}
-			return Item{}, false
-		}
-		if item.Transport {
-			boxTop := top + 12
-			if y < boxTop || y >= boxTop+theme.MediaTransportBox {
-				return Item{}, false
-			}
-			left, box, gap := transportCluster(m.cardWidth)
-			for index := int32(0); index < 3; index++ {
-				boxLeft := card.x + left + index*(box+gap)
-				if x >= boxLeft && x < boxLeft+box {
-					ids := [3]string{item.PreviousID, item.PlayPauseID, item.NextID}
-					return Item{ID: ids[index], Transport: true, KeepOpen: true, Level: int(index)}, true
-				}
-			}
-			return Item{}, false
-		}
-		if item.Progress {
-			if !item.Seekable {
-				return Item{}, false
-			}
-			left, width := progressTrack(m.cardWidth)
-			if x >= card.x+left && x < card.x+left+width {
-				return Item{
-					ID:       item.ID,
-					Progress: true,
-					Seekable: true,
-					Level:    progressFromX(x-card.x, m.cardWidth),
-				}, true
-			}
-			return Item{}, false
-		}
-		if item.Slider {
-			if len(item.SliderMarks) > 0 {
-				value, left, width := m.markedSliderValueAtLocked(item, card, x)
-				scale := m.scale
-				if scale < 1 {
-					scale = 1
-				}
-				physicalX := x * scale
-				leftX := card.x*scale + left
-				thumbRadius := 6 * scale
-				if physicalX >= leftX-thumbRadius && physicalX < leftX+width+thumbRadius {
-					return Item{
-						ID:       item.ID,
-						Slider:   true,
-						Level:    value,
-						Disabled: item.Disabled,
-					}, true
-				}
-				return Item{}, false
-			}
-			percentWidth := m.trailingWidth(item)
-			muteX, trackX, trackWidth := sliderTrackX(m.cardWidth, percentWidth, m.iconColumn)
-			if x >= card.x+muteX && x < card.x+muteX+m.iconColumn && item.ActionID != "" {
-				return Item{ID: item.ActionID, KeepOpen: true, Disabled: item.Disabled}, true
-			}
-			if x >= card.x+trackX && x < card.x+trackX+trackWidth {
+			physicalX := x * scale
+			leftX := card.x*scale + left
+			thumbRadius := 6 * scale
+			if physicalX >= leftX-thumbRadius && physicalX < leftX+width+thumbRadius {
 				return Item{
 					ID:       item.ID,
 					Slider:   true,
-					Level:    levelFromX(x, card.x+trackX, trackWidth),
+					Level:    value,
 					Disabled: item.Disabled,
 				}, true
 			}
 			return Item{}, false
 		}
-		if item.TitleRow && item.ActionID != "" {
-			switchWidth, switchHeight := theme.MenuSwitchWidth, theme.MenuSwitchHeight
-			switchX := m.cardWidth - theme.MenuTextIndent - switchWidth
-			switchY := top + (itemHeight(item)-switchHeight)/2
-			if x >= card.x+switchX && x < card.x+switchX+switchWidth && cardY >= card.y+switchY && cardY < card.y+switchY+switchHeight {
-				return Item{ID: item.ActionID, KeepOpen: true}, true
-			}
-			return Item{}, false
+		percentWidth := m.trailingWidth(item)
+		muteX, trackX, trackWidth := sliderTrackX(m.cardWidth, percentWidth, m.iconColumn)
+		if x >= card.x+muteX && x < card.x+muteX+m.iconColumn && item.ActionID != "" {
+			return Item{ID: item.ActionID, KeepOpen: true, Disabled: item.Disabled}, true
 		}
-		if item.Inset && item.ActionID != "" {
-			buttonSize := int32(28)
-			buttonX := m.cardWidth - theme.MenuTextIndent - buttonSize
+		if x >= card.x+trackX && x < card.x+trackX+trackWidth {
+			return Item{
+				ID:       item.ID,
+				Slider:   true,
+				Level:    levelFromX(x, card.x+trackX, trackWidth),
+				Disabled: item.Disabled,
+			}, true
+		}
+		return Item{}, false
+	}
+	if item.TitleRow && item.ActionID != "" {
+		switchWidth, switchHeight := theme.MenuSwitchWidth, theme.MenuSwitchHeight
+		switchX := m.cardWidth - theme.MenuTextIndent - switchWidth
+		switchY := top + (itemHeight(item)-switchHeight)/2
+		if x >= card.x+switchX && x < card.x+switchX+switchWidth && cardY >= card.y+switchY && cardY < card.y+switchY+switchHeight {
+			return Item{ID: item.ActionID, KeepOpen: true}, true
+		}
+		return Item{}, false
+	}
+	if item.Inset && item.ActionID != "" {
+		buttonSize := int32(28)
+		buttonX := m.cardWidth - theme.MenuTextIndent - buttonSize
+		buttonY := top + (itemHeight(item)-buttonSize)/2
+		if x >= card.x+buttonX && x < card.x+buttonX+buttonSize && cardY >= card.y+buttonY && cardY < card.y+buttonY+buttonSize {
+			return Item{ID: item.ActionID, Label: item.ActionLabel}, true
+		}
+		if item.ActionID2 != "" {
+			secondX := buttonX - buttonSize - theme.MenuActionGap
+			if x >= card.x+secondX && x < card.x+secondX+buttonSize && cardY >= card.y+buttonY && cardY < card.y+buttonY+buttonSize {
+				return Item{ID: item.ActionID2, KeepOpen: true}, true
+			}
+		}
+	}
+	if !item.Inset {
+		if actions := plainRowActions(item); len(actions) > 0 {
+			buttonSize := rowActionButton
 			buttonY := top + (itemHeight(item)-buttonSize)/2
-			if x >= card.x+buttonX && x < card.x+buttonX+buttonSize && cardY >= card.y+buttonY && cardY < card.y+buttonY+buttonSize {
-				return Item{ID: item.ActionID, Label: item.ActionLabel}, true
-			}
-			if item.ActionID2 != "" {
-				secondX := buttonX - buttonSize - theme.MenuActionGap
-				if x >= card.x+secondX && x < card.x+secondX+buttonSize && cardY >= card.y+buttonY && cardY < card.y+buttonY+buttonSize {
-					return Item{ID: item.ActionID2, KeepOpen: true}, true
-				}
-			}
-		}
-		if !item.Inset {
-			if actions := plainRowActions(item); len(actions) > 0 {
-				buttonSize := rowActionButton
-				buttonY := top + (itemHeight(item)-buttonSize)/2
-				if cardY >= card.y+buttonY && cardY < card.y+buttonY+buttonSize {
-					for index, action := range actions {
-						buttonX := card.x + rowActionLeft(m.cardWidth, int32(index))
-						if x >= buttonX && x < buttonX+buttonSize {
-							return Item{ID: action.id, KeepOpen: true, Disabled: item.Disabled}, true
-						}
+			if cardY >= card.y+buttonY && cardY < card.y+buttonY+buttonSize {
+				for index, action := range actions {
+					buttonX := card.x + rowActionLeft(m.cardWidth, int32(index))
+					if x >= buttonX && x < buttonX+buttonSize {
+						return Item{ID: action.id, KeepOpen: true, Disabled: item.Disabled}, true
 					}
 				}
 			}
 		}
-		return item, true
 	}
-	for _, item := range items[:prefix] {
-		height := itemHeight(item)
-		if y < top+height {
-			return check(item, top)
-		}
-		top += height
-	}
-	start := prefix + m.scroll
-	if start > int32(len(items)) {
-		start = int32(len(items))
-	}
-	for _, item := range items[start:] {
-		height := itemHeight(item)
-		if y < top+height {
-			return check(item, top)
-		}
-		top += height
-	}
-	return Item{}, false
+	return item, true
 }
 
 // hoverIndexAtLocked is the row under the pointer, or -1 for a non-row area.
 func (m *Menu) hoverIndexAtLocked(x, y int32) int32 {
-	card := m.cardRectLocked()
-	if y < card.y || y >= card.y+card.h {
+	index, _, ok := m.rowPositionLocked(y)
+	if !ok {
 		return -1
 	}
-	y -= card.y
-	top := m.contentTopLocked()
-	if m.header.Title != "" {
-		top += theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
-	}
-	if y < top {
+	item := m.items[index]
+	if item.Spacer || item.Section || item.Inset || item.Separator || item.Slider ||
+		item.Progress || item.Transport || item.Track || item.Meter || item.Footer ||
+		len(item.Segments) > 0 {
 		return -1
 	}
-	items := m.displayItemsLocked()
-	prefix := pinnedCount(items)
-	consider := func(item Item, index int32) (int32, bool) {
-		if item.Spacer || item.Section || item.Inset || item.Separator || item.Slider ||
-			item.Progress || item.Transport || item.Track || item.Meter || item.Footer ||
-			len(item.Segments) > 0 {
-			return -1, false
-		}
-		return index, true
-	}
-	for index, item := range m.items[:prefix] {
-		height := itemHeight(item)
-		if y < top+height {
-			return func() int32 {
-				i, ok := consider(item, int32(index))
-				if ok {
-					return i
-				}
-				return -1
-			}()
-		}
-		top += height
-	}
-	start := prefix + m.scroll
-	if start > int32(len(m.items)) {
-		start = int32(len(m.items))
-	}
-	for offset, item := range m.items[start:] {
-		height := itemHeight(item)
-		if y < top+height {
-			i, ok := consider(item, start+int32(offset))
-			if ok {
-				return i
-			}
-			return -1
-		}
-		top += height
-	}
-	return -1
+	return index
 }
 
 func (m *Menu) handleHover(x, y int32, inside bool) {
@@ -5834,72 +5763,45 @@ func (m *Menu) cornerHoverAtLocked(x, y int32) bool {
 // actionHoverAtLocked identifies the action button under the pointer. It
 // returns the button's action ID and its slot on the row (1 = primary,
 // rightmost; 2 = secondary), or an empty ID when the pointer is on the row body.
-// The scan mirrors itemAtLocked's row walk so scrolled rows keep working.
 func (m *Menu) actionHoverAtLocked(x, y int32) (string, int) {
 	if item, ok := m.itemAtLocked(x, y); ok && (item.Footer || item.Delete || item.FeedAction) {
 		return item.ID, 1
 	}
+	index, top, ok := m.rowPositionLocked(y)
+	if !ok {
+		return "", 0
+	}
+	item := m.items[index]
 	card := m.cardRectLocked()
-	if y < card.y || y >= card.y+card.h {
-		return "", 0
-	}
 	relativeY := y - card.y
-	top := m.contentTopLocked()
-	if m.header.Title != "" {
-		top += theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
+	if item.Feed || item.AvatarRow || item.Notification {
+		return "", 0
 	}
-	hit := func(item Item, top int32) (string, int) {
-		if relativeY < top || relativeY >= top+itemHeight(item) {
-			return "", 0
+	buttonSize := int32(28)
+	buttonY := top + (itemHeight(item)-buttonSize)/2
+	if relativeY < buttonY || relativeY >= buttonY+buttonSize {
+		return "", 0
+	}
+	if item.Inset && item.ActionID != "" {
+		buttonX := m.cardWidth - theme.MenuTextIndent - buttonSize
+		if x >= card.x+buttonX && x < card.x+buttonX+buttonSize {
+			return item.ActionID, 1
 		}
-		if item.Feed || item.AvatarRow || item.Notification {
-			return "", 0
-		}
-		buttonSize := int32(28)
-		buttonY := top + (itemHeight(item)-buttonSize)/2
-		if relativeY < buttonY || relativeY >= buttonY+buttonSize {
-			return "", 0
-		}
-		if item.Inset && item.ActionID != "" {
-			buttonX := m.cardWidth - theme.MenuTextIndent - buttonSize
-			if x >= card.x+buttonX && x < card.x+buttonX+buttonSize {
-				return item.ActionID, 1
-			}
-			if item.ActionID2 != "" {
-				secondX := buttonX - buttonSize - theme.MenuActionGap
-				if x >= card.x+secondX && x < card.x+secondX+buttonSize {
-					return item.ActionID2, 2
-				}
-			}
-			return "", 0
-		}
-		if !item.Inset && !item.Disabled {
-			for index, action := range plainRowActions(item) {
-				buttonX := card.x + rowActionLeft(m.cardWidth, int32(index))
-				if x >= buttonX && x < buttonX+buttonSize {
-					return action.id, index + 1
-				}
+		if item.ActionID2 != "" {
+			secondX := buttonX - buttonSize - theme.MenuActionGap
+			if x >= card.x+secondX && x < card.x+secondX+buttonSize {
+				return item.ActionID2, 2
 			}
 		}
 		return "", 0
 	}
-	items := m.displayItemsLocked()
-	prefix := pinnedCount(items)
-	for _, item := range items[:prefix] {
-		if id, slot := hit(item, top); id != "" {
-			return id, slot
+	if !item.Inset && !item.Disabled {
+		for index, action := range plainRowActions(item) {
+			buttonX := card.x + rowActionLeft(m.cardWidth, int32(index))
+			if x >= buttonX && x < buttonX+buttonSize {
+				return action.id, index + 1
+			}
 		}
-		top += itemHeight(item)
-	}
-	start := prefix + m.scroll
-	if start > int32(len(items)) {
-		start = int32(len(items))
-	}
-	for _, item := range items[start:] {
-		if id, slot := hit(item, top); id != "" {
-			return id, slot
-		}
-		top += itemHeight(item)
 	}
 	return "", 0
 }
@@ -6377,39 +6279,11 @@ func (m *Menu) handleScroll(x, y int32, notches int) {
 // rowAtLocked is the row under a surface-local y, ignoring x. Slider rows use it
 // so a wheel notch anywhere on the row steps that device instead of scrolling.
 func (m *Menu) rowAtLocked(y int32) (Item, bool) {
-	card := m.cardRectLocked()
-	if y < card.y || y >= card.y+card.h {
+	index, _, ok := m.rowPositionLocked(y)
+	if !ok {
 		return Item{}, false
 	}
-	y -= card.y
-	top := m.contentTopLocked()
-	if m.header.Title != "" {
-		top += theme.MenuTitleHeight + theme.MenuBorderWidth + theme.MenuHeaderGap
-	}
-	if y < top {
-		return Item{}, false
-	}
-	items := m.displayItemsLocked()
-	prefix := pinnedCount(items)
-	for _, item := range items[:prefix] {
-		height := itemHeight(item)
-		if y < top+height {
-			return item, true
-		}
-		top += height
-	}
-	start := prefix + m.scroll
-	if start > int32(len(items)) {
-		start = int32(len(items))
-	}
-	for _, item := range items[start:] {
-		height := itemHeight(item)
-		if y < top+height {
-			return item, true
-		}
-		top += height
-	}
-	return Item{}, false
+	return m.items[index], true
 }
 
 func (m *Menu) confirmContainsLocked(x, y int32) bool {
