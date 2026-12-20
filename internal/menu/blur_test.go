@@ -147,7 +147,7 @@ func TestBlurRegionIsTheCardAtRest(t *testing.T) {
 func TestBlurRegionCoversThePromptSubCard(t *testing.T) {
 	translucentSurface(t)
 	m := slideTestMenu(t, theme.BarBottom, 460, 200)
-	m.prompt = &prompt{ssid: "home", rowID: "wifi"}
+	m.prompt = &prompt{ssid: "home"}
 	m.promptProgress.Store(1000)
 	m.publishDrawStateLocked()
 

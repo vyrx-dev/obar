@@ -1,6 +1,8 @@
 package menu
 
 import (
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/vyrx-dev/obar/internal/theme"
@@ -252,5 +254,127 @@ func TestShowPinPromptEscapeCancels(t *testing.T) {
 	m.handleKey(wl.KeyEvent{Key: wl.KeyEscape})
 	if !canceled {
 		t.Fatal("Escape did not reject the pending pairing")
+	}
+}
+
+func TestDismissedConfirmCannotAcceptEnter(t *testing.T) {
+	for _, dismissal := range []string{"outside", "escape", "close"} {
+		t.Run(dismissal, func(t *testing.T) {
+			m := closeTestMenu(t)
+			t.Cleanup(m.Destroy)
+			yes, no := 0, 0
+			m.ShowConfirmDetail("pair?", "123456", "pair", func() { yes++ }, func() {
+				// Re-enter the menu to verify the callback runs unlocked.
+				m.IsOpen()
+				no++
+			})
+			switch dismissal {
+			case "outside":
+				m.handleClick(-1, -1, wl.BtnLeft, 0)
+			case "escape":
+				m.handleKey(wl.KeyEvent{Key: wl.KeyEscape})
+				if !m.IsOpen() || no != 1 {
+					t.Fatal("Escape should cancel just the confirmation")
+				}
+				m.handleKey(wl.KeyEvent{Key: wl.KeyEnter}) // still collapsing
+				m.Close()
+			case "close":
+				m.Close()
+			}
+			if m.IsOpen() || m.ConfirmActive() || no != 1 {
+				t.Fatalf("dismissal left open=%v active=%v cancellations=%d", m.IsOpen(), m.ConfirmActive(), no)
+			}
+			m.handleKey(wl.KeyEvent{Key: wl.KeyEnter})
+			m.Close()
+			reopenTestCard(t, m)
+			m.handleKey(wl.KeyEvent{Key: wl.KeyEnter})
+			if yes != 0 || no != 1 {
+				t.Fatalf("accepted %d times, canceled %d times", yes, no)
+			}
+		})
+	}
+}
+
+func TestConfirmConcurrentCloseAndEscape(t *testing.T) {
+	m := closeTestMenu(t)
+	t.Cleanup(m.Destroy)
+	var canceled atomic.Int32
+	m.ShowConfirmDetail("pair?", "", "pair", nil, func() {
+		m.IsOpen()
+		canceled.Add(1)
+	})
+	var wg sync.WaitGroup
+	wg.Go(m.Close)
+	wg.Go(m.CancelConfirm)
+	wg.Go(func() { m.handleKey(wl.KeyEvent{Key: wl.KeyEscape}) })
+	wg.Wait()
+	if canceled.Load() != 1 || m.ConfirmActive() {
+		t.Fatalf("cancellations=%d active=%v", canceled.Load(), m.ConfirmActive())
+	}
+}
+
+func TestConfirmAcceptedOnlyOnce(t *testing.T) {
+	m := closeTestMenu(t)
+	t.Cleanup(m.Destroy)
+	yes, no := 0, 0
+	m.ShowConfirmDetail("pair?", "", "pair", func() { yes++ }, func() { no++ })
+	m.handleKey(wl.KeyEvent{Key: wl.KeyEnter})
+	m.handleKey(wl.KeyEvent{Key: wl.KeyEnter})
+	m.Close()
+	if yes != 1 || no != 0 {
+		t.Fatalf("accepted %d times, canceled %d times", yes, no)
+	}
+}
+
+func TestMaskedPromptSnapshotOmitsPlaintext(t *testing.T) {
+	m := closeTestMenu(t)
+	t.Cleanup(m.Destroy)
+	m.ShowPrompt("wifi", "home", nil)
+	for _, r := range "a界" {
+		m.handleKey(wl.KeyEvent{Rune: r})
+	}
+	masked := m.drawState.Load().prompt
+	if masked.plain != "" || masked.masked != "••" {
+		t.Fatal("masked snapshot must contain only one bullet per rune")
+	}
+	x, y := m.cardWidth-theme.MenuTextIndent-10, m.height-m.promptCardHeight(false)+50
+	m.handleClick(x, y, wl.BtnLeft, 0)
+	if m.drawState.Load().prompt.plain != "a界" || masked.plain != "" {
+		t.Fatal("reveal must expose text only in the new snapshot")
+	}
+	m.handleClick(x, y, wl.BtnLeft, 0)
+	if m.drawState.Load().prompt.plain != "" {
+		t.Fatal("re-masked snapshot retained plaintext")
+	}
+	m.ShowPinPrompt("pair", 6, nil, nil)
+	m.handleKey(wl.KeyEvent{Rune: '7'})
+	if m.drawState.Load().prompt.plain != "7" {
+		t.Fatal("unmasked PIN snapshot lost its text")
+	}
+}
+
+func TestReopenRetiresConfirmationAndSupersedesOldCollapse(t *testing.T) {
+	m := closeTestMenu(t)
+	t.Cleanup(m.Destroy)
+	accepted := 0
+	m.ShowConfirm("old?", "yes", func() { accepted++ })
+	reopenTestCard(t, m)
+	m.handleKey(wl.KeyEvent{Key: wl.KeyEnter})
+	if accepted != 0 {
+		t.Fatal("replacing the open card left its confirmation actionable")
+	}
+
+	m.ShowConfirm("cancel?", "yes", nil)
+	m.handleKey(wl.KeyEvent{Key: wl.KeyEscape})
+	m.animMu.Lock()
+	start := m.promptAnim.start
+	m.animMu.Unlock()
+	m.Close()
+	reopenTestCard(t, m)
+	m.ShowConfirm("new?", "yes", func() { accepted++ })
+	m.finishPromptCollapse(start)
+	m.handleKey(wl.KeyEvent{Key: wl.KeyEnter})
+	if accepted != 1 {
+		t.Fatal("a late collapse dismissed the new confirmation")
 	}
 }

@@ -67,7 +67,7 @@ func TestSeparatorAndToggleMetrics(t *testing.T) {
 }
 
 func TestResetScrollClearsPosition(t *testing.T) {
-	m := &Menu{scroll: 4, items: []Item{{ID: "row"}}}
+	m := &Menu{open: true, scroll: 4, items: []Item{{ID: "row"}}}
 	m.ResetScroll()
 	if m.scroll != 0 {
 		t.Fatalf("scroll = %d, want 0", m.scroll)

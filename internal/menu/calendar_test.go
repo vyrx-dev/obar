@@ -356,11 +356,12 @@ func TestCalendarClosedIgnoresUpdatesAndScroll(t *testing.T) {
 	if m.IsOpen() {
 		t.Fatal("Escape did not close the calendar")
 	}
-	state := m.drawState.Load()
-	oldMonth := state.calendar.month
+	if m.calendar != nil || m.drawState.Load() != nil {
+		t.Fatal("closed card retained the calendar")
+	}
 	m.SetCalendarMonth(time.Date(2026, time.December, 1, 0, 0, 0, 0, time.Local))
-	if got := m.drawState.Load().calendar.month; !got.Equal(oldMonth) {
-		t.Fatalf("closed card updated its month to %v", got)
+	if m.calendar != nil || m.drawState.Load() != nil {
+		t.Fatal("month update recreated the closed calendar")
 	}
 	m.handleScroll(20, 20, 1)
 	if m.scroll != 0 {

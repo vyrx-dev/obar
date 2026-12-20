@@ -16,7 +16,7 @@ func TestStalledFrameCallbackCannotStallTheClose(t *testing.T) {
 
 	m.mu.Lock()
 	m.open = false
-	if !m.startCloseAnimationLocked(false) {
+	if !m.startCloseAnimationLocked() {
 		m.mu.Unlock()
 		t.Fatal("the close found no transition to run")
 	}

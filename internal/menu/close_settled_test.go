@@ -33,7 +33,7 @@ func TestCloseSettledRunsOnceAfterTheTransition(t *testing.T) {
 
 	m.mu.Lock()
 	m.open = false
-	started := m.startCloseAnimationLocked(false)
+	started := m.startCloseAnimationLocked()
 	m.mu.Unlock()
 	if !started {
 		t.Fatal("the close found no transition to run")
@@ -75,7 +75,7 @@ func TestCloseSettledSurvivesASupersededClose(t *testing.T) {
 
 	m.mu.Lock()
 	m.open = false
-	if !m.startCloseAnimationLocked(false) {
+	if !m.startCloseAnimationLocked() {
 		m.mu.Unlock()
 		t.Fatal("the close found no transition to run")
 	}
@@ -130,7 +130,7 @@ func TestCloseSettledDestroyIsIdempotentAndLeavesNoFrame(t *testing.T) {
 
 	m.mu.Lock()
 	m.open = false
-	started := m.startCloseAnimationLocked(false)
+	started := m.startCloseAnimationLocked()
 	destroyedEarly := m.destroyed
 	m.mu.Unlock()
 	if !started || destroyedEarly {
@@ -153,7 +153,7 @@ func TestWallpaperCloseKeepsItsPreviewUntilTheCardSettles(t *testing.T) {
 
 	m.mu.Lock()
 	m.open = false
-	if !m.startCloseAnimationLocked(true) {
+	if !m.startCloseAnimationLocked() {
 		m.mu.Unlock()
 		t.Fatal("the close found no transition to run")
 	}
@@ -167,5 +167,106 @@ func TestWallpaperCloseKeepsItsPreviewUntilTheCardSettles(t *testing.T) {
 	}
 	if !m.destroyed {
 		t.Fatal("the settled picker kept its surfaces")
+	}
+}
+
+// reopenTestCard exercises Open through first-frame publication. An unsized
+// output stops it before Wayland calls, so simulate the successful map here.
+func reopenTestCard(t *testing.T, m *Menu) {
+	t.Helper()
+	m.output = &wl.Output{}
+	if err := m.Open(Header{Title: "new"}, []Item{{ID: "fresh"}}); err == nil {
+		t.Fatal("unexpected surface creation on an unsized output")
+	}
+	m.mu.Lock()
+	m.open = true
+	m.mu.Unlock()
+	state := m.drawState.Load()
+	if state == nil || state.header.Title != "new" || len(state.items) != 1 || state.items[0].ID != "fresh" ||
+		state.confirm != nil || state.prompt != nil || m.ConfirmActive() || m.PromptActive() {
+		t.Fatal("reopen did not publish a fresh list")
+	}
+}
+
+func TestSettledCloseReleasesReusableCardContent(t *testing.T) {
+	m := closeTestMenu(t)
+	t.Cleanup(m.Destroy)
+	m.SetAnchor(AnchorLeft)
+	width, placement := m.cardWidth, m.placement
+	m.header = Header{Title: "old"}
+	m.levelStartItem = m.items[0]
+	m.pendingHeader, m.pendingItems, m.hasPendingItems = m.header, m.items, true
+	m.inputValue, m.inputError = []rune("old"), "invalid"
+	m.seekDraw.Store(&seekDrawState{id: "old"})
+	submitted := ""
+	m.SetTextInput(func(value string) { submitted = value }, nil)
+	m.ShowPrompt("wifi", "home", nil)
+	m.handleKey(wl.KeyEvent{Rune: 'x'})
+	m.mu.Lock()
+	m.beginCloseLocked()
+	started := m.startCloseAnimationLocked()
+	m.mu.Unlock()
+	if !started || m.drawState.Load().prompt == nil {
+		t.Fatal("the closing frame lost its prompt")
+	}
+	finishTransition(m)
+	m.ResetScroll()
+	if m.items != nil || m.header != (Header{}) || m.pendingItems != nil || m.pendingHeader != (Header{}) ||
+		m.hasPendingItems || m.levelStartItem.ID != "" || m.inputValue != nil || m.inputError != "" ||
+		m.prompt != nil || m.confirm != nil || m.drawState.Load() != nil || m.seekDraw.Load() != nil {
+		t.Fatal("settled card retained transient content")
+	}
+	reopenTestCard(t, m)
+	if m.cardWidth != width || m.placement != placement || m.anchor != AnchorLeft {
+		t.Fatal("close changed reusable card geometry")
+	}
+	m.SetItems(Header{}, []Item{{Input: true}})
+	m.handleKey(wl.KeyEvent{Rune: '1'})
+	m.handleKey(wl.KeyEvent{Key: wl.KeyEnter})
+	if submitted != "1" {
+		t.Fatalf("reopened input submitted %q", submitted)
+	}
+}
+
+func TestInterruptedCloseKeepsNewCardAndRejectsStaleEnter(t *testing.T) {
+	m := closeTestMenu(t)
+	t.Cleanup(m.Destroy)
+	yes, no := 0, 0
+	m.ShowConfirmDetail("pair?", "", "pair", func() { yes++ }, func() { no++ })
+	frame := m.drawState.Load()
+	m.mu.Lock()
+	cancel := m.beginCloseLocked()
+	started := m.startCloseAnimationLocked()
+	m.mu.Unlock()
+	if !started || cancel == nil || m.ConfirmActive() {
+		t.Fatal("close did not retire the live confirmation")
+	}
+	cancel()
+	m.animMu.Lock()
+	old := m.anim
+	m.animMu.Unlock()
+	m.ClearHover()
+	if m.drawState.Load() != frame || frame.confirm == nil {
+		t.Fatal("close replaced the visible confirmation")
+	}
+	reopenTestCard(t, m)
+	m.handleKey(wl.KeyEvent{Key: wl.KeyEnter})
+	if yes != 0 || no != 1 {
+		t.Fatalf("accepted %d times, canceled %d times", yes, no)
+	}
+	// A late completion must also be harmless during another close, when
+	// m.open alone cannot distinguish the two generations.
+	fresh := m.drawState.Load()
+	m.mu.Lock()
+	m.beginCloseLocked()
+	m.startCloseAnimationLocked()
+	m.mu.Unlock()
+	old.done(old.generation)
+	if m.drawState.Load() != fresh {
+		t.Fatal("superseded close released the new frame")
+	}
+	finishTransition(m)
+	if m.drawState.Load() != nil {
+		t.Fatal("current close did not release its frame")
 	}
 }

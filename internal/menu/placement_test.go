@@ -408,7 +408,6 @@ func TestPromptKeyHandling(t *testing.T) {
 		open:   true,
 		height: theme.WifiMenuMaxHeight,
 		prompt: &prompt{
-			rowID:    "net",
 			ssid:     "home",
 			onSubmit: func(password string) { submitted = password },
 		},
@@ -427,12 +426,12 @@ func TestPromptKeyHandling(t *testing.T) {
 		t.Fatal("password buffer was not cleared after submit")
 	}
 
-	m2 := &Menu{open: true, height: theme.WifiMenuMaxHeight, prompt: &prompt{rowID: "net"}}
+	m2 := &Menu{open: true, height: theme.WifiMenuMaxHeight, prompt: &prompt{}}
 	m2.handleKey(wl.KeyEvent{Key: wl.KeyEscape})
 	if m2.prompt == nil || !m2.promptAnim.active {
 		t.Fatal("Escape did not start the prompt collapse")
 	}
-	m2.finishPromptCollapse()
+	m2.finishPromptCollapse(m2.promptAnim.start)
 	if m2.prompt != nil {
 		t.Fatal("collapse did not clear the prompt")
 	}
