@@ -68,7 +68,7 @@ func updateLabel(faces *render.FaceSet, status lastupdate.Status, mode Mode) str
 }
 
 // updateForeground maps the status class to the bar colours: default
-// #d0d0d0, warning #7a8b6e, critical #d08a8a, and a missing source is critical.
+// #e4e4e4, warning #cca86e, critical #d88484, and a missing source is critical.
 func updateForeground(status lastupdate.Status) color.RGBA {
 	switch status.Class() {
 	case lastupdate.ClassOK:

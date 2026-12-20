@@ -56,12 +56,12 @@ func TestResolvePicturesDirectoryOrder(t *testing.T) {
 	picturesWallpapers := mkdir(t, filepath.Join(pictures, "Wallpapers"))
 	addWallpaperFile(t, picturesWallpapers, "sample.png")
 
-	env, fake := newTestEnvironment(t, home, map[string]string{"XDG_PICTURES_DIR": pictures})
+	env, _ := newTestEnvironment(t, home, map[string]string{"XDG_PICTURES_DIR": pictures})
 	if got := resolve(env, nil); len(got) == 0 || got[0] != picturesWallpapers {
 		t.Fatalf("environment did not win: %v", got)
 	}
 
-	env, fake = newTestEnvironment(t, home, map[string]string{})
+	env, fake := newTestEnvironment(t, home, map[string]string{})
 	env.lookPath = func(string) (string, error) { return "/bin/true", nil }
 	fake.run = func(string, ...string) ([]byte, error) { return []byte(pictures + "\n"), nil }
 	env.run = fake.run

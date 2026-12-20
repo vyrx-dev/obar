@@ -29,7 +29,6 @@ import (
 type glyph struct {
 	bounds  image.Rectangle
 	mask    *image.Alpha
-	maskOff image.Point
 	advance fixed.Int26_6
 	ok      bool
 }
@@ -145,7 +144,7 @@ func (f *Face) renderLocked(r rune) *glyph {
 	if idx == 0 {
 		return &glyph{ok: false}
 	}
-	if e := C.FT_Load_Glyph(f.face, idx, C.FT_Int32(C.rb_load_flags())); e != 0 {
+	if e := C.FT_Load_Glyph(f.face, idx, C.rb_load_flags()); e != 0 {
 		return &glyph{ok: false}
 	}
 	slot := f.face.glyph
@@ -193,7 +192,6 @@ func (f *Face) renderLocked(r rune) *glyph {
 	return &glyph{
 		bounds:  image.Rect(left, -top, left+w, -top+h),
 		mask:    mask,
-		maskOff: image.Point{},
 		advance: adv,
 		ok:      true,
 	}

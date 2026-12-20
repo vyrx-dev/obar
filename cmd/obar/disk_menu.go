@@ -214,7 +214,7 @@ func diskFolderOnRootPool(folder system.DiskFolder, root system.DiskMount) bool 
 	if root.Source != "" && folder.Source != "" {
 		return folder.Source == root.Source
 	}
-	return !(root.HasFSID && folder.HasFSID && folder.FSID != root.FSID)
+	return !root.HasFSID || !folder.HasFSID || folder.FSID == root.FSID
 }
 
 // diskTopLevelFolders drops any folder whose resolved path is a strict

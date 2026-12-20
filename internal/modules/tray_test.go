@@ -720,28 +720,6 @@ func coloredTrayEntries(scale int32, count int) ([]tray.Entry, []color.RGBA) {
 	return entries, colors
 }
 
-func canvasRegionEqual(a, b *render.Canvas, x0, x1 int32) bool {
-	if x0 < 0 {
-		x0 = 0
-	}
-	if x1 > a.W {
-		x1 = a.W
-	}
-	for y := int32(0); y < a.H; y++ {
-		for x := x0; x < x1; x++ {
-			offset := int(y)*int(a.Stride) + int(x)*4
-			other := int(y)*int(b.Stride) + int(x)*4
-			if a.Pix[offset] != b.Pix[other] ||
-				a.Pix[offset+1] != b.Pix[other+1] ||
-				a.Pix[offset+2] != b.Pix[other+2] ||
-				a.Pix[offset+3] != b.Pix[other+3] {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 func inkInColourRegion(canvas *render.Canvas, x0, x1 int32) bool {
 	if x0 < 0 {
 		x0 = 0
@@ -753,7 +731,7 @@ func inkInColourRegion(canvas *render.Canvas, x0, x1 int32) bool {
 		for x := x0; x < x1; x++ {
 			offset := int(y)*int(canvas.Stride) + int(x)*4
 			b, g, r := canvas.Pix[offset], canvas.Pix[offset+1], canvas.Pix[offset+2]
-			if !(r == theme.BarBackground.R && g == theme.BarBackground.G && b == theme.BarBackground.B) {
+			if r != theme.BarBackground.R || g != theme.BarBackground.G || b != theme.BarBackground.B {
 				return true
 			}
 		}

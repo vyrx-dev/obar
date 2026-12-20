@@ -248,7 +248,7 @@ func TestGroupLifecycle(t *testing.T) {
 		t.Fatalf("configures = %d, toasts = %d", created[0].configures, len(created[0].state.Toasts))
 	}
 
-	if !group.SetHover(2, "") || group.SetHover(2, "") {
+	if !group.SetHoverStateAt(nil, 2, "", false) || group.SetHoverStateAt(nil, 2, "", false) {
 		t.Fatal("hover change was not idempotent")
 	}
 
@@ -479,10 +479,9 @@ func TestCriticalAccentIsClippedToTheRoundedToast(t *testing.T) {
 	t.Cleanup(func() { theme.SetBorderRadius(-1) })
 	for _, scale := range []int32{1, 2} {
 		toast := Toast{ID: 1, Summary: "critical", Urgency: UrgencyCritical, Created: time.Unix(0, 0)}
-		layout := layoutToast(nil, scale, toast)
 		settled := time.Unix(0, 0).Add(-theme.NotifyEnterDuration)
 		state := buildStripState(nil, scale, theme.BarBottom, []Toast{toast}, 0, map[uint32]time.Time{1: settled})
-		layout = state.Toasts[0]
+		layout := state.Toasts[0]
 		const width int32 = 720
 		height := int32(200)
 		stride := int(width) * 4

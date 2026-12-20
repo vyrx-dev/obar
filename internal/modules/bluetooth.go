@@ -38,8 +38,8 @@ func DrawBluetooth(canvas *render.Canvas, faces *render.FaceSet, scale, nextLeft
 	return drawRightAlignedModule(canvas, faces, scale, nextLeft, "bluetooth", foreground)
 }
 
-// bluetoothIconFor follows Omarchy and Noctalia: connected wins over powered,
-// and a powered-off adapter keeps the dim off glyph.
+// bluetoothIconFor maps power and connection state: connected wins over
+// powered, and a powered-off adapter keeps the dim off glyph.
 func bluetoothIconFor(powered, connected bool) (rune, color.RGBA) {
 	switch {
 	case !powered:

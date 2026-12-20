@@ -49,38 +49,34 @@ func hintsFrom(raw map[string]dbus.Variant) hintValues {
 		hints.Urgency = urgencyValue(variant.Value())
 	}
 	if variant, ok := raw["category"]; ok {
-		hints.Category, _ = variantValue(variant).(string)
+		hints.Category, _ = variant.Value().(string)
 	}
 	if variant, ok := raw["resident"]; ok {
-		hints.Resident, _ = variantValue(variant).(bool)
+		hints.Resident, _ = variant.Value().(bool)
 	}
 	if variant, ok := raw["transient"]; ok {
-		hints.Transient, _ = variantValue(variant).(bool)
+		hints.Transient, _ = variant.Value().(bool)
 	}
 	if variant, ok := raw["image-path"]; ok {
-		hints.ImagePath, _ = variantValue(variant).(string)
+		hints.ImagePath, _ = variant.Value().(string)
 	}
 	if hints.ImagePath == "" {
 		if variant, ok := raw["image_path"]; ok {
-			hints.ImagePath, _ = variantValue(variant).(string)
+			hints.ImagePath, _ = variant.Value().(string)
 		}
 	}
 	if variant, ok := raw["desktop-entry"]; ok {
-		hints.DesktopEntry, _ = variantValue(variant).(string)
+		hints.DesktopEntry, _ = variant.Value().(string)
 	}
 	if variant, ok := raw["image-data"]; ok {
-		hints.ImageData = variantValue(variant)
+		hints.ImageData = variant.Value()
 	}
 	if hints.ImageData == nil {
 		if variant, ok := raw["icon_data"]; ok {
-			hints.ImageData = variantValue(variant)
+			hints.ImageData = variant.Value()
 		}
 	}
 	return hints
-}
-
-func variantValue(variant dbus.Variant) any {
-	return variant.Value()
 }
 
 func urgencyValue(value any) Urgency {

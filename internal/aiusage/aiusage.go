@@ -180,10 +180,6 @@ func commandError(err error) error {
 	if errors.As(err, &exit) {
 		return &ExitError{Code: exit.ExitCode()}
 	}
-	var reported *ExitError
-	if errors.As(err, &reported) {
-		return reported
-	}
 	return fmt.Errorf("run ai-usagebar: %w", err)
 }
 

@@ -15,25 +15,12 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
-// BlurRects is the capsule's background-effect region in surface-local logical
-// pixels for a capsule-sized surface. An opaque capsule sends an empty region,
-// because the surface is then a solid 240x54 block and any blur would only show
-// through the transparent corner triangles (none while the radius is sharp). A
-// dimmed capsule blurs the capsule itself, never its bounding box beyond its
-// corners. Both results are non-nil so the compositor clears the region instead
-// of falling back to its whole-surface layer rule.
-func BlurRects() []wl.InputRect {
-	if theme.SurfaceOpacity.Load() >= uint32(theme.SurfaceOpacityOpaque) {
-		return []wl.InputRect{}
-	}
-	return wl.RoundedBlurRects(0, 0, theme.OSDWidth, theme.OSDHeight,
-		theme.OSDCapsuleRadiusValue(), theme.OSDCapsuleRadiusValue(),
-		theme.OSDCapsuleRadiusValue(), theme.OSDCapsuleRadiusValue())
-}
-
 // BlurRectsForSize returns the capsule's blur region in physical surface pixels
 // for the configured surface dimensions, matching the centered rectangle Draw
-// paints.
+// paints. An opaque capsule sends an empty region because the surface is then a
+// solid 240x54 block; a dimmed capsule blurs the capsule itself, never its
+// bounding box beyond its corners. Both results are non-nil so the compositor
+// clears the region instead of falling back to its whole-surface layer rule.
 func BlurRectsForSize(width, height, scale int32) []wl.InputRect {
 	if theme.SurfaceOpacity.Load() >= uint32(theme.SurfaceOpacityOpaque) {
 		return []wl.InputRect{}

@@ -684,8 +684,8 @@ func startFakeNetworkManager(t *testing.T) *fakeNetworkManager {
 			"Strength":  {Value: uint8(80), Writable: true, Emit: prop.EmitTrue},
 			"Frequency": {Value: uint32(5180), Writable: false},
 			"Flags":     {Value: apFlagPrivacy, Writable: false},
-			"WpaFlags":  {Value: uint32(0x8 | keyMgmtPSK), Writable: false},
-			"RsnFlags":  {Value: uint32(0x8 | keyMgmtPSK), Writable: false},
+			"WpaFlags":  {Value: 0x8 | keyMgmtPSK, Writable: false},
+			"RsnFlags":  {Value: 0x8 | keyMgmtPSK, Writable: false},
 		},
 	})
 	if err != nil {

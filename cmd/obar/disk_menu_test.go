@@ -546,7 +546,7 @@ func TestDiskMenuCustomMountMeters(t *testing.T) {
 			foldersIndex = index
 		}
 	}
-	if !(rootIndex >= 0 && rootIndex < gamesIndex && gamesIndex < dataIndex && dataIndex < foldersIndex) {
+	if rootIndex < 0 || rootIndex >= gamesIndex || gamesIndex >= dataIndex || dataIndex >= foldersIndex {
 		t.Fatalf("row order = root %d games %d data %d folders %d, want custom meters between root and folders",
 			rootIndex, gamesIndex, dataIndex, foldersIndex)
 	}

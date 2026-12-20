@@ -418,7 +418,6 @@ func wallpaperCommandFromArgs(wall *wallpaperFlag, args []string) (verb, arg str
 				return "", "", fmt.Errorf("conflicting wallpaper commands %q and %q", wall.verb, args[0])
 			}
 			verb = args[0]
-			explicit = true
 			args = args[1:]
 		} else if !explicit {
 			return "", "", fmt.Errorf("unknown wallpaper command %q (want open, next, prev, random or set)", args[0])

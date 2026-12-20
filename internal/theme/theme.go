@@ -161,12 +161,11 @@ const (
 	// notification row holds a 62 px frosted card with a 3 px top/bottom breath
 	// and three clean text lines; the 60 px activity row holds a 54 px card for
 	// its two lines.
-	GitHubTabHeight             int32 = 38
-	GitHubFeedRowHeight         int32 = 68
-	GitHubActivityRowHeight     int32 = 60
-	GitHubAvatarSize            int32 = 28
-	GitHubActionSize            int32 = 22
-	GitHubNotificationRowHeight int32 = 60
+	GitHubTabHeight         int32 = 38
+	GitHubFeedRowHeight     int32 = 68
+	GitHubActivityRowHeight int32 = 60
+	GitHubAvatarSize        int32 = 28
+	GitHubActionSize        int32 = 22
 	// Verified CaskaydiaCove Nerd Font Octicons for the notification subject
 	// type drawn on each feed card's metadata line.
 	GitHubPRGlyph         rune = '\U0000F407'

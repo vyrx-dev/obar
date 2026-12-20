@@ -62,7 +62,7 @@ func TestNamedPNGIcon(t *testing.T) {
 	writeTestPNG(t, filepath.Join(icons, "hicolor", "48x48", "apps", "test-icon.png"), color.NRGBA{R: 255, A: 255})
 
 	search := newIconSearch()
-	sprite := search.load(&item{iconName: "test-icon"}, 12)
+	sprite := search.loadNamed("test-icon", 12)
 	if sprite == nil {
 		t.Fatal("named PNG icon did not load")
 	}
@@ -79,7 +79,7 @@ func TestNamedSVGIcon(t *testing.T) {
 	writeTestSVG(t, filepath.Join(icons, "hicolor", "scalable", "apps", "test-svg.svg"))
 
 	search := newIconSearch()
-	sprite := search.load(&item{iconName: "test-svg"}, 12)
+	sprite := search.loadNamed("test-svg", 12)
 	if sprite == nil {
 		t.Fatal("named SVG icon did not load")
 	}
@@ -97,12 +97,14 @@ func TestIconPixmapWinsOverName(t *testing.T) {
 		red[index+0] = 255
 		red[index+1] = 255
 	}
-	search := newIconSearch()
-	sprite := search.load(&item{
+	cache := newIconCache()
+	it := &item{
 		iconName:   "blue",
 		iconPixmap: []Pixmap{{Width: 8, Height: 8, Data: red}},
-	}, 12)
-	if sprite == nil {
+	}
+	it.iconKey = it.computeIconKey()
+	sprite, placeholder := cache.icon(it, 12, nil)
+	if sprite == nil || placeholder {
 		t.Fatal("pixmap icon did not load")
 	}
 	redValue, _, blueValue, _ := sprite.At(6, 6).RGBA()
@@ -117,10 +119,10 @@ func TestIconThemePathAndMissingIcon(t *testing.T) {
 	writeTestPNG(t, filepath.Join(themePath, "48x48", "apps", "private.png"), color.NRGBA{G: 255, A: 255})
 
 	search := newIconSearch()
-	if sprite := search.load(&item{iconName: "private", iconThemePath: themePath}, 12); sprite == nil {
+	if sprite := search.loadFromDisk("private", themePath, 12); sprite == nil {
 		t.Fatal("IconThemePath icon did not load")
 	}
-	if sprite := search.load(&item{iconName: "does-not-exist"}, 12); sprite != nil {
+	if sprite := search.loadFromDisk("does-not-exist", "", 12); sprite != nil {
 		t.Fatal("missing icon returned a sprite")
 	}
 }

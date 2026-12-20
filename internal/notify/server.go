@@ -153,7 +153,7 @@ func (s *Server) connect() error {
 }
 
 // claim asks for the well-known name without queueing. A non-primary reply is
-// expected while Noctalia or another daemon is still starting; the watch takes
+// expected while another notification daemon is still starting; the watch takes
 // over as soon as the owner disappears.
 func (s *Server) claim() bool {
 	if s.conn == nil {

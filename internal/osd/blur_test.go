@@ -55,7 +55,7 @@ func insideCapsule(fx, fy float64) bool {
 // whole-surface layer rule over the transparent corner cutouts.
 func TestBlurRectsIsEmptyWhenTheCapsuleIsOpaque(t *testing.T) {
 	withSurfaceOpacity(t, theme.SurfaceOpacityOpaque)
-	rects := BlurRects()
+	rects := BlurRectsForSize(theme.OSDWidth, theme.OSDHeight, 1)
 	if rects == nil {
 		t.Fatal("rects = nil, want an empty non-nil region")
 	}
@@ -72,7 +72,7 @@ func TestBlurRectsFollowsTheDimmedCapsule(t *testing.T) {
 	t.Cleanup(func() { theme.SetBorderRadius(-1) })
 	withSurfaceOpacity(t, theme.SurfaceOpacityDimmed)
 
-	sharp := BlurRects()
+	sharp := BlurRectsForSize(theme.OSDWidth, theme.OSDHeight, 1)
 	if len(sharp) == 0 {
 		t.Fatal("no rectangles for a dimmed sharp capsule")
 	}
@@ -88,7 +88,7 @@ func TestBlurRectsFollowsTheDimmedCapsule(t *testing.T) {
 	}
 
 	theme.SetBorderRadius(8)
-	rects := BlurRects()
+	rects := BlurRectsForSize(theme.OSDWidth, theme.OSDHeight, 1)
 	if len(rects) == 0 {
 		t.Fatal("no rectangles for a dimmed rounded capsule")
 	}
@@ -125,7 +125,7 @@ func TestBlurRectsFollowsTheDimmedCapsule(t *testing.T) {
 // capsule-sized surface and centered placement on a compositor-resized surface.
 func TestBlurRectsForSizeMatchesCenteredCapsule(t *testing.T) {
 	withSurfaceOpacity(t, theme.SurfaceOpacityDimmed)
-	logicalRects := BlurRects()
+	logicalRects := BlurRectsForSize(theme.OSDWidth, theme.OSDHeight, 1)
 	for _, scale := range []int32{1, 2, 3} {
 		scaled := BlurRectsForSize(theme.OSDWidth*scale, theme.OSDHeight*scale, scale)
 		if len(scaled) != len(logicalRects) {

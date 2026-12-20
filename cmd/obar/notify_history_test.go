@@ -177,7 +177,7 @@ func TestApplyNotificationEventOverflowAndHover(t *testing.T) {
 	applyNotificationEvent(manager, group, hover, nil, nil)
 	// Applying the same hover again must report no change, proving the first
 	// call stored the overflow state.
-	if group.SetHoverState(0, "", true) {
+	if group.SetHoverStateAt(nil, 0, "", true) {
 		t.Fatal("the overflow hover state was not applied")
 	}
 }

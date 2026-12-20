@@ -20,21 +20,6 @@ const (
 	FamilyOpenSUSE
 )
 
-// DistroKind is an alias for callers that name the backend kind.
-type DistroKind = Family
-
-// DistroKind-prefixed aliases mirror the Family values.
-const (
-	DistroUnknown  = FamilyUnknown
-	DistroNixOS    = FamilyNixOS
-	DistroArch     = FamilyArch
-	DistroUbuntu   = FamilyApt
-	DistroDebian   = FamilyApt
-	DistroFedora   = FamilyFedora
-	DistroVoid     = FamilyVoid
-	DistroOpenSUSE = FamilyOpenSUSE
-)
-
 // The verified Nerd Font glyphs. Every codepoint was checked against
 // CaskaydiaCove Nerd Font 3.5.0.
 const (
@@ -299,11 +284,6 @@ func fileExists(path string) bool {
 	}
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
-}
-
-// Detect classifies the running host without starting a watcher.
-func Detect() Distro {
-	return detectDistro(defaultPaths())
 }
 
 // detectDistro classifies one host. Base distributions are trusted from
