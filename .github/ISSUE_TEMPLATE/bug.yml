@@ -1,0 +1,59 @@
+name: Bug report
+description: Report a reproducible problem with OBAR.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please search existing issues
+        first and include enough detail to reproduce the problem.
+  - type: input
+    id: distro
+    attributes:
+      label: Distribution and compositor
+      description: Linux distribution, version, and Wayland compositor (for example niri, sway, Hyprland).
+      placeholder: Arch Linux, niri 25.08
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: OBAR version or commit
+      description: Output of `obar --version`, or the commit SHA if built from source.
+      placeholder: obar 0.8.4 / abc1234
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the exact steps that trigger the problem.
+      placeholder: |
+        1. Start obar with ...
+        2. Click ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant output from running obar in a terminal, or journal logs. Remove any sensitive data.
+      render: text
+    validations:
+      required: false

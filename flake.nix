@@ -7,8 +7,36 @@
     let
       system = "x86_64-linux";
       pkgs = import nixpkgs { inherit system; };
+      obar = (pkgs.buildGoModule.override { go = pkgs.go_1_27; }) {
+        pname = "obar";
+        version = "0.8.4";
+        src = ./.;
+        vendorHash = "sha256-bvzmVPOGLZzgxvBbDxunO3qaYYL6a5UtX1pB+aGIp9Y=";
+        subPackages = [ "cmd/obar" ];
+        nativeBuildInputs = with pkgs; [ pkg-config ];
+        buildInputs = with pkgs; [
+          freetype
+          fontconfig
+          libxkbcommon
+          wayland
+        ];
+        env.CGO_ENABLED = 1;
+        ldflags = [ "-s" "-w" ];
+        meta = {
+          description = "Lightweight native Wayland status bar";
+          homepage = "https://github.com/vyrx-dev/obar";
+          license = pkgs.lib.licenses.mit;
+          mainProgram = "obar";
+          platforms = pkgs.lib.platforms.linux;
+        };
+      };
     in
     {
+      packages.${system} = {
+        default = obar;
+        inherit obar;
+      };
+
       devShells.${system}.default = pkgs.mkShell {
         packages = with pkgs; [
           go_1_27
