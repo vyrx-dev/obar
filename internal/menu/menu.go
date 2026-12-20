@@ -11,6 +11,7 @@ import (
 	"math"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -140,8 +141,6 @@ type Item struct {
 	Heading bool
 	// KeepOpen invokes the selection without closing the card (password flow).
 	KeepOpen bool
-	// Prompt is the inline password field inserted under its network row.
-	Prompt bool
 	// Input draws an inline text field in the shared frosted box. The menu owns
 	// the typed value while the page is open; InputValue seeds it when the card
 	// opens and InputError keeps the rejected state for a caller-drawn hint. A
@@ -426,7 +425,6 @@ type drawState struct {
 }
 
 type prompt struct {
-	rowID       string
 	savedScroll int32
 	ssid        string
 	title       string
@@ -459,7 +457,6 @@ type confirmDraw struct {
 }
 
 type promptDraw struct {
-	rowID      string
 	title      string
 	unmasked   bool
 	action     string
@@ -1067,11 +1064,10 @@ func (m *Menu) SetMaxHeight(height int32) {
 
 // ShowPrompt replaces the card body with the Wi-Fi password prompt and takes
 // keyboard focus for it. The list height is restored when the prompt closes.
-func (m *Menu) ShowPrompt(rowID, ssid string, onSubmit func(string)) {
+func (m *Menu) ShowPrompt(_ string, ssid string, onSubmit func(string)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.showPromptLocked(prompt{
-		rowID:     rowID,
 		ssid:      ssid,
 		title:     ssid,
 		maxLength: 63,
@@ -1169,30 +1165,26 @@ func (m *Menu) showConfirmLocked(next confirm) {
 // CancelConfirm closes the confirmation without acting.
 func (m *Menu) CancelConfirm() {
 	m.mu.Lock()
-	onNo := m.takeConfirmCancelLocked()
+	onNo := m.takeConfirmActionLocked(false)
 	m.mu.Unlock()
 	if onNo != nil {
 		onNo()
 	}
 }
 
-// takeConfirmCancelLocked clears the cancel hook and returns it, so the caller
-// can run it outside the lock exactly once.
-func (m *Menu) takeConfirmCancelLocked() func() {
+// takeConfirmActionLocked leaves only the visual content during collapse.
+// The caller runs the chosen hook after releasing m.mu.
+func (m *Menu) takeConfirmActionLocked(accept bool) func() {
 	if m.confirm == nil {
 		return nil
 	}
-	onNo := m.confirm.onNo
-	m.confirm.onNo = nil
-	m.cancelConfirmLocked()
-	return onNo
-}
-
-func (m *Menu) cancelConfirmLocked() {
-	if m.confirm == nil {
-		return
+	action := m.confirm.onNo
+	if accept {
+		action = m.confirm.onYes
 	}
+	m.confirm.onYes, m.confirm.onNo = nil, nil
 	m.startPromptAnimationLocked(m.promptProgressValue(), 0)
+	return action
 }
 
 // ConfirmActive reports whether the confirmation is showing.
@@ -1275,9 +1267,16 @@ func (m *Menu) startPromptAnimationLocked(from, to float64) {
 	m.kickWatchdog()
 }
 
-func (m *Menu) finishPromptCollapse() {
+func (m *Menu) finishPromptCollapse(start time.Time) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// A close or a new modal can supersede the frame while it waits for m.mu.
+	m.animMu.Lock()
+	current := m.promptAnim.start.Equal(start)
+	m.animMu.Unlock()
+	if !current || !m.open {
+		return
+	}
 	if m.confirm != nil {
 		m.confirm = nil
 		m.promptProgress.Store(0)
@@ -1345,19 +1344,18 @@ func (m *Menu) Open(header Header, items []Item) error {
 	return m.openLocked(header, items)
 }
 
-// openLocked shows a prepared card. The caller holds m.mu and has validated the
-// mode-specific content, so the calendar may pass an empty item list.
-func (m *Menu) openLocked(header Header, items []Item) error {
-	fromProgress := m.progressValue()
-	// A menu always opens on its list view; a prompt from a previous open
-	// must never leak into the new card.
-	m.stopLayoutInteractionLocked()
-	m.stopWallpaperAnimationLocked()
-	m.prompt = nil
+// resetContentLocked starts a fresh page without changing the card's
+// configuration, surface proxies or registered handlers.
+func (m *Menu) resetContentLocked(header Header, items []Item) {
+	m.animMu.Lock()
+	m.promptAnim = promptAnimation{}
+	m.animMu.Unlock()
+	m.prompt, m.confirm = nil, nil
 	m.promptProgress.Store(1000)
 	m.resetInputLocked(items)
 	m.header, m.items = header, items
 	m.scroll = 0
+	m.hover = -1
 	m.clearActionHoverLocked()
 	m.levelDrag = false
 	m.levelRow = -1
@@ -1380,10 +1378,28 @@ func (m *Menu) openLocked(header Header, items []Item) error {
 	m.calendarHover = -1
 	m.splitHover = -1
 	m.splitDrag = false
+	m.splitLevelID = ""
 	m.levelStartItem = Item{}
 	m.pendingHeader = Header{}
 	m.pendingItems = nil
 	m.hasPendingItems = false
+}
+
+func (m *Menu) releaseContentLocked() {
+	m.resetContentLocked(Header{}, nil)
+	m.calendar, m.layout, m.wallpaper = nil, nil, nil
+	m.drawState.Store(nil)
+}
+
+// openLocked shows a prepared card. The caller holds m.mu and has validated the
+// mode-specific content, so the calendar may pass an empty item list.
+func (m *Menu) openLocked(header Header, items []Item) error {
+	fromProgress := m.progressValue()
+	// A menu always opens on its list view; a prompt from a previous open
+	// must never leak into the new card.
+	m.stopLayoutInteractionLocked()
+	m.stopWallpaperAnimationLocked()
+	m.resetContentLocked(header, items)
 
 	screenWidth := int32(0)
 	if info := m.output.Snapshot(); info.Width > 0 {
@@ -1392,7 +1408,7 @@ func (m *Menu) openLocked(header Header, items []Item) error {
 	x := m.settledLeft(screenWidth)
 	m.popupX = x
 	m.height = m.clampedCardHeightLocked(header, items)
-	m.publishDrawStateLocked()
+	m.storeDrawStateLocked()
 
 	if m.popup == nil {
 		if err := m.createLocked(x, m.height); err != nil {
@@ -1895,7 +1911,42 @@ func (m *Menu) Close() {
 		m.mu.Unlock()
 		return
 	}
-	wasWallpaper := m.wallpaper != nil
+	onNo := m.beginCloseLocked()
+	var onClose, settled func()
+	if m.popup != nil {
+		onClose = m.onClose
+	}
+	if m.popup == nil || !m.startCloseAnimationLocked() {
+		m.stopAnimationLocked()
+		m.releaseContentLocked()
+		settled = m.onCloseSettled
+		m.onCloseSettled = nil
+	}
+	m.mu.Unlock()
+
+	if onNo != nil {
+		onNo()
+	}
+	if settled != nil {
+		settled()
+	}
+	if onClose != nil {
+		onClose()
+	}
+}
+
+// beginCloseLocked stops interaction and returns the cancellation hook to
+// run outside m.mu. Only the final frame may release the published content.
+func (m *Menu) beginCloseLocked() func() {
+	// The published frame already holds the modal's visual content. Freeze
+	// it for the slide out, but retire the actions before unlocking.
+	var onNo func()
+	if m.confirm != nil {
+		onNo = m.confirm.onNo
+	}
+	m.animMu.Lock()
+	m.promptAnim = promptAnimation{}
+	m.animMu.Unlock()
 	m.open = false
 	m.stopSpinLocked()
 	m.stopLayoutInteractionLocked()
@@ -1916,42 +1967,14 @@ func (m *Menu) Close() {
 	m.cornerHover = false
 	m.headerHover = 0
 	m.calendarHover = -1
-	if m.prompt != nil && m.popup != nil {
+	if m.popup != nil && (m.prompt != nil || m.confirm != nil) {
 		m.popup.SetKeyboardInteractivity(wl.KeyboardNone)
 	}
+	m.prompt, m.confirm = nil, nil
 	if m.catcher != nil {
 		m.catcher.Hide()
 	}
-	onClose := m.onClose
-	settled := m.onCloseSettled
-	if m.popup == nil {
-		m.onCloseSettled = nil
-		if wasWallpaper {
-			m.drawState.Store(nil)
-		}
-		m.mu.Unlock()
-		if settled != nil {
-			settled()
-		}
-		return
-	}
-	if !m.startCloseAnimationLocked(wasWallpaper) {
-		// The card never left the bar, so there is no transition to wait for.
-		m.onCloseSettled = nil
-		m.mu.Unlock()
-		if settled != nil {
-			settled()
-		}
-		if onClose != nil {
-			onClose()
-		}
-		return
-	}
-	m.mu.Unlock()
-
-	if onClose != nil {
-		onClose()
-	}
+	return onNo
 }
 
 // IsOpen reports whether the menu is currently showing.
@@ -2009,42 +2032,16 @@ func (m *Menu) hideLocked() {
 	m.stopAnimationLocked()
 	m.stopLayoutInteractionLocked()
 	m.stopWallpaperAnimationLocked()
-	m.wallpaper = nil
 	m.onCloseSettled = nil
-	m.drawState.Store(nil)
-	if m.prompt != nil {
-		m.prompt = nil
-		if m.popup != nil {
-			m.popup.SetKeyboardInteractivity(wl.KeyboardNone)
-		}
-	}
+	m.releaseContentLocked()
 	if m.popup != nil {
+		m.popup.SetKeyboardInteractivity(wl.KeyboardNone)
 		m.popup.Hide()
 	}
 	if m.catcher != nil {
 		m.catcher.Hide()
 	}
 	m.open = false
-	m.levelDrag = false
-	m.levelSet = false
-	m.seekDrag = false
-	m.seekHold = false
-	m.seekDraw.Store(nil)
-	m.transportPress = -1
-	m.transportID = ""
-	m.transportHover = -1
-	m.segmentPressRow = 0
-	m.segmentPress = 0
-	m.segmentPressID = ""
-	m.segmentHoverRow = 0
-	m.segmentHover = 0
-	m.cornerHover = false
-	m.headerHover = 0
-	m.calendarHover = -1
-	m.levelStartItem = Item{}
-	m.pendingHeader = Header{}
-	m.pendingItems = nil
-	m.hasPendingItems = false
 	m.progress.Store(0)
 }
 
@@ -2173,14 +2170,14 @@ func (m *Menu) frameStep() {
 			wallpaperOffset = int32(math.Round(wallpaperAnim.from + (wallpaperAnim.to-wallpaperAnim.from)*t))
 		}
 	}
+	if promptAnim.active || promptFinished {
+		m.promptProgress.Store(int64(promptProgress*1000 + 0.5))
+	}
 	m.animMu.Unlock()
 
 	if menuActive {
 		m.progress.Store(int64(progress*1000 + 0.5))
 		m.content.Store(int64(content*1000 + 0.5))
-	}
-	if promptAnim.active || promptFinished {
-		m.promptProgress.Store(int64(promptProgress*1000 + 0.5))
 	}
 	if pageActive {
 		if pageFinished {
@@ -2232,7 +2229,7 @@ func (m *Menu) frameStep() {
 	}
 	if promptFinished {
 		if promptAnim.to == 0 {
-			m.finishPromptCollapse()
+			m.finishPromptCollapse(promptAnim.start)
 			return
 		}
 	}
@@ -2297,13 +2294,10 @@ func (m *Menu) watchdogStep() {
 	}
 }
 
-func (m *Menu) startCloseAnimationLocked(releaseDraw bool) bool {
+func (m *Menu) startCloseAnimationLocked() bool {
 	from := m.progressValue()
 	if from <= 0 {
 		m.popup.Hide()
-		if releaseDraw {
-			m.drawState.Store(nil)
-		}
 		return false
 	}
 	m.startAnimationLocked(m.popup, from, 0, theme.MenuCloseDuration, render.EaseInOutQuad,
@@ -2313,17 +2307,11 @@ func (m *Menu) startCloseAnimationLocked(releaseDraw bool) bool {
 				m.mu.Unlock()
 				return
 			}
-			m.prompt = nil
-			m.promptProgress.Store(1000)
 			if m.popup != nil {
 				m.popup.SetKeyboardInteractivity(wl.KeyboardNone)
 				m.popup.Hide()
 			}
-			// Release the picker's last preview references once the card is
-			// fully hidden, so a closed picker returns its memory.
-			if releaseDraw {
-				m.drawState.Store(nil)
-			}
+			m.releaseContentLocked()
 			settled := m.onCloseSettled
 			m.onCloseSettled = nil
 			m.mu.Unlock()
@@ -2363,8 +2351,6 @@ func (m *Menu) popupSurface() *wl.LayerSurface {
 	}
 	return m.popup
 }
-
-const promptItemID = "menu:password-prompt"
 
 func (m *Menu) displayItemsLocked() []Item {
 	if !hasInputRow(m.items) {
@@ -2406,18 +2392,15 @@ func (m *Menu) resetInputLocked(items []Item) {
 }
 
 func (m *Menu) publishDrawStateLocked() {
-	items := m.displayItemsLocked()
-	if m.prompt != nil {
-		height := int32(float64(theme.MenuPromptRowHeight) * m.promptProgressValue())
-		if height < 1 {
-			height = 1
-		}
-		for i := range items {
-			if items[i].Prompt {
-				items[i].Height = height
-			}
-		}
+	// Late interaction updates must neither replace a closing frame nor
+	// recreate a snapshot after settlement. Open stores its first frame directly.
+	if m.open {
+		m.storeDrawStateLocked()
 	}
+}
+
+func (m *Menu) storeDrawStateLocked() {
+	items := m.displayItemsLocked()
 	var calendar *calendarDraw
 	if m.calendar != nil {
 		calendar = &calendarDraw{month: m.calendar.month, hover: m.calendarHover}
@@ -2438,11 +2421,11 @@ func (m *Menu) publishDrawStateLocked() {
 	}
 	var prompt *promptDraw
 	if m.prompt != nil {
-		masked := ""
-		if !m.prompt.unmasked {
-			for range m.prompt.password {
-				masked += "•"
-			}
+		var plain, masked string
+		if m.prompt.revealed || m.prompt.unmasked {
+			plain = string(m.prompt.password)
+		} else {
+			masked = strings.Repeat("•", len(m.prompt.password))
 		}
 		title := m.prompt.title
 		if title == "" {
@@ -2456,8 +2439,7 @@ func (m *Menu) publishDrawStateLocked() {
 			revealed:   m.prompt.revealed,
 			unmasked:   m.prompt.unmasked,
 			action:     action,
-			plain:      string(m.prompt.password),
-			rowID:      m.prompt.rowID,
+			plain:      plain,
 			title:      title,
 			masked:     masked,
 			error:      m.prompt.error,
@@ -2579,7 +2561,7 @@ func (m *Menu) drawHeaderIconButton(canvas *render.Canvas, icon rune, buttonX, b
 	if m.faces.Large != nil {
 		face = &render.FaceSet{Primary: m.faces.Large, Fallback: m.faces.Fallback}
 	}
-	glyphX := buttonX
+	var glyphX int32
 	if bounds, ok := face.InkBounds(icon); ok {
 		glyphX = buttonX + (buttonSize-int32(bounds.Dx()))/2 - int32(bounds.Min.X)
 	} else {
@@ -2796,10 +2778,6 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			m.drawInput(canvas, item, card, top, rowHeight, scale, withContent)
 			return
 		}
-		if item.Prompt {
-			m.drawPromptRow(canvas, state.prompt, top, rowHeight, contentX, contentW, rightEdge, scale, ascent, descent, withContent)
-			return
-		}
 		if len(item.Tabs) > 0 {
 			m.drawTabs(canvas, item, card, top, rowHeight, scale, tl, tr, br, bl, withContent)
 			return
@@ -2915,7 +2893,7 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 			detailColour = theme.MenuForeground
 		}
 
-		if item.Inset || item.Current || (state.prompt != nil && item.ID == state.prompt.rowID) {
+		if item.Inset || item.Current {
 			fillRow(top, rowHeight, withContent(theme.MenuSelectedBackground))
 			if item.Inset {
 				canvas.FillRect(card.x+border, top, 2*scale, rowHeight, withContent(theme.MenuForeground))
@@ -3133,7 +3111,6 @@ func (m *Menu) draw(pixels []byte, width, height, stride int32, scale int32) {
 				quietBaseline := top + (rowHeight+int32(quietAscent)-int32(quietDescent))/2
 				canvas.DrawString(endFace, textEnd+quietGap, quietBaseline, quiet,
 					withContent(theme.MenuSecondaryForeground))
-				textEnd += quietGap + int32(endFace.MeasureString(quiet))
 			}
 		}
 
@@ -3602,6 +3579,8 @@ func (m *Menu) setSplitLevelLocked(index int32, side, percent int) {
 	if index < 0 || int(index) >= len(m.items) {
 		return
 	}
+	// As in setLevelLocked, the last published frame still owns its slice.
+	m.items = append([]Item(nil), m.items...)
 	column := &m.items[index].Left
 	if side == 1 {
 		column = &m.items[index].Right
@@ -4305,9 +4284,10 @@ func (m *Menu) drawMarkedSlider(canvas *render.Canvas, item Item, card rect, top
 		label := fmt.Sprintf("%d%%", mark)
 		labelWidth := int32(labelFace.MeasureString(label))
 		labelX := markX - labelWidth/2
-		if mark == min {
+		switch mark {
+		case min:
 			labelX = markX
-		} else if mark == max {
+		case max:
 			labelX = markX - labelWidth
 		}
 		if labelX < frameX+4*scale {
@@ -5146,63 +5126,6 @@ func (m *Menu) drawInput(canvas *render.Canvas, item Item, card rect, top, rowHe
 	}
 }
 
-// drawPromptRow paints the inline password field directly under its network
-// row. The rest of the list stays visible.
-func (m *Menu) drawPromptRow(canvas *render.Canvas, prompt *promptDraw, top, rowHeight, contentX, contentW, rightEdge, scale int32, ascent, descent int, withContent func(color.RGBA) color.RGBA) {
-	if prompt == nil {
-		return
-	}
-	indent := 18 * scale
-	canvas.FillRect(contentX, top, 2*scale, rowHeight, withContent(theme.MenuDivider))
-	if rowHeight < 16*scale {
-		return
-	}
-	lockX := contentX + indent - 10*scale
-	lockBaseline := top + (rowHeight+int32(ascent)-int32(descent))/2
-	canvas.DrawString(m.faces, lockX, lockBaseline, "\uf023", withContent(theme.MenuSecondaryForeground))
-
-	fieldTop := top + 5*scale
-	fieldHeight := 26 * scale
-	if fieldHeight > rowHeight-8*scale {
-		fieldHeight = rowHeight - 8*scale
-	}
-	if fieldHeight < 8*scale {
-		return
-	}
-	actionsWidth := 140 * scale
-	fieldX := contentX + indent
-	fieldWidth := contentW - indent - actionsWidth
-	if fieldWidth < 40*scale {
-		fieldWidth = 40 * scale
-	}
-	canvas.FillRect(fieldX, fieldTop, fieldWidth, fieldHeight, withContent(theme.MenuDivider))
-	canvas.FillRect(fieldX+scale, fieldTop+scale, fieldWidth-2*scale, fieldHeight-2*scale, withContent(theme.BarBackground))
-
-	fieldBaseline := fieldTop + (fieldHeight+int32(ascent)-int32(descent))/2
-	bulletX := fieldX + 10*scale
-	canvas.DrawStringBold(m.faces, bulletX, fieldBaseline, prompt.masked, withContent(theme.MenuForeground))
-	cursorX := bulletX + int32(m.faces.MeasureStringBold(prompt.masked)) + scale
-	canvas.FillRect(cursorX, fieldBaseline-10*scale, scale, 14*scale, withContent(theme.MenuForeground))
-
-	if rowHeight < 30*scale {
-		return
-	}
-	actionBaseline := fieldTop + (fieldHeight+int32(ascent)-int32(descent))/2
-	connect := "connect"
-	connectWidth := int32(m.faces.MeasureStringBold(connect))
-	connectX := rightEdge - connectWidth
-	canvas.DrawStringBold(m.faces, connectX, actionBaseline, connect, withContent(theme.MenuForeground))
-	cancel := "cancel"
-	cancelWidth := int32(m.faces.MeasureStringBold(cancel))
-	cancelX := connectX - 16*scale - cancelWidth
-	canvas.DrawStringBold(m.faces, cancelX, actionBaseline, cancel, withContent(theme.MenuSecondaryForeground))
-
-	if prompt.error != "" {
-		errorBaseline := top + 43*scale
-		canvas.DrawStringBold(m.faces, fieldX, errorBaseline, fitText(m.faces, prompt.error, fieldWidth), withContent(theme.MenuCriticalForeground))
-	}
-}
-
 // activeMarkGlyph is the single neutral check mark shared by connected,
 // selected and default rows. The loaded label/fallback face is preferred;
 // activeMarkWidth and drawActiveMark fall back to a small vector mark when no
@@ -5331,21 +5254,16 @@ func (m *Menu) handleClick(x, y int32, button uint32, pressID uint64) {
 	}
 	if m.confirm != nil {
 		action := m.confirmActionAtLocked(x, y)
-		var onYes, onNo func()
+		var callback func()
 		switch action {
 		case "confirm:cancel":
-			onNo = m.takeConfirmCancelLocked()
+			callback = m.takeConfirmActionLocked(false)
 		case "confirm:yes":
-			onYes = m.confirm.onYes
-			m.confirm.onNo = nil
-			m.cancelConfirmLocked()
+			callback = m.takeConfirmActionLocked(true)
 		}
 		m.mu.Unlock()
-		if onNo != nil {
-			onNo()
-		}
-		if onYes != nil {
-			onYes()
+		if callback != nil {
+			callback()
 		}
 		return
 	}
@@ -5429,21 +5347,6 @@ func (m *Menu) handleClick(x, y int32, button uint32, pressID uint64) {
 		return
 	}
 	item, ok := m.itemAtLocked(x, y)
-	if ok && (item.ID == "prompt:connect" || item.ID == "prompt:cancel") {
-		var submit func(string)
-		var submitValue string
-		switch item.ID {
-		case "prompt:connect":
-			submit, submitValue = m.submitPromptLocked()
-		case "prompt:cancel":
-			m.cancelPromptLocked()
-		}
-		m.mu.Unlock()
-		if submit != nil {
-			submit(submitValue)
-		}
-		return
-	}
 	deleteHandler := m.onDelete
 	m.mu.Unlock()
 	if !ok || item.Disabled || item.Static {
@@ -5575,25 +5478,6 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 	}
 	items := m.displayItemsLocked()
 	prefix := pinnedCount(items)
-	promptRow := func(item Item, x, y, top int32) (Item, bool) {
-		fieldTop := top + 5
-		fieldHeight := int32(26)
-		if y >= fieldTop && y < fieldTop+fieldHeight {
-			connectWidth := int32(m.faces.MeasureStringBold("connect")) / m.scale
-			connectRight := m.cardWidth - theme.MenuTextIndent
-			connectLeft := connectRight - connectWidth
-			if x >= connectLeft-6 && x <= connectRight+6 {
-				return Item{ID: "prompt:connect"}, true
-			}
-			cancelWidth := int32(m.faces.MeasureStringBold("cancel")) / m.scale
-			cancelRight := connectLeft - 16
-			cancelLeft := cancelRight - cancelWidth
-			if x >= cancelLeft-6 && x <= cancelRight {
-				return Item{ID: "prompt:cancel"}, true
-			}
-		}
-		return Item{ID: promptItemID, Static: true}, true
-	}
 	check := func(item Item, top int32) (Item, bool) {
 		if item.Notification {
 			if item.Static {
@@ -5768,9 +5652,6 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 	for _, item := range items[:prefix] {
 		height := itemHeight(item)
 		if y < top+height {
-			if item.Prompt {
-				return promptRow(item, x, y, top)
-			}
 			return check(item, top)
 		}
 		top += height
@@ -5782,9 +5663,6 @@ func (m *Menu) itemAtLocked(x, y int32) (Item, bool) {
 	for _, item := range items[start:] {
 		height := itemHeight(item)
 		if y < top+height {
-			if item.Prompt {
-				return promptRow(item, x, y, top)
-			}
 			return check(item, top)
 		}
 		top += height
@@ -6598,22 +6476,21 @@ func (m *Menu) promptContainsLocked(x, y int32) bool {
 
 func (m *Menu) handleKey(event wl.KeyEvent) {
 	m.mu.Lock()
+	if !m.open {
+		m.mu.Unlock()
+		return
+	}
 	if m.confirm != nil {
-		var onYes, onNo func()
+		var callback func()
 		switch event.Key {
 		case wl.KeyEscape:
-			onNo = m.takeConfirmCancelLocked()
+			callback = m.takeConfirmActionLocked(false)
 		case wl.KeyEnter:
-			onYes = m.confirm.onYes
-			m.confirm.onNo = nil
-			m.cancelConfirmLocked()
+			callback = m.takeConfirmActionLocked(true)
 		}
 		m.mu.Unlock()
-		if onNo != nil {
-			onNo()
-		}
-		if onYes != nil {
-			onYes()
+		if callback != nil {
+			callback()
 		}
 		return
 	}

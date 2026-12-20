@@ -338,7 +338,7 @@ func TestConfirmIsOpaqueAndReportsItsActions(t *testing.T) {
 		t.Fatal("confirmation was not active")
 	}
 	m.CancelConfirm()
-	if m.confirm.onYes == nil || called {
+	if m.confirm.onYes != nil || called {
 		t.Fatal("cancel must not run the action")
 	}
 }

@@ -1,6 +1,7 @@
 package menu
 
 import (
+	"reflect"
 	"strconv"
 	"testing"
 
@@ -227,5 +228,33 @@ func TestSplitDisabledColumnsIgnoreClicks(t *testing.T) {
 	}
 	if m.levelDrag || m.splitDrag {
 		t.Fatal("disabled column started a drag")
+	}
+}
+
+func TestSplitPressAndDragPreservePublishedSnapshots(t *testing.T) {
+	for side, name := range []string{"output", "input"} {
+		t.Run(name, func(t *testing.T) {
+			items := []Item{splitTestItem()}
+			m := sliderTestMenu(items)
+			before := m.drawState.Load()
+			x, width := m.splitTrackX(m.cardWidth, side, "50%")
+			m.handleClick(x+width/4, splitLevelY(), wl.BtnLeft, 1)
+			pressed := m.drawState.Load()
+			wantPress := append([]Item(nil), pressed.items...)
+			if !m.splitDrag || m.splitSide != side || reflect.DeepEqual(wantPress, []Item{splitTestItem()}) {
+				t.Fatal("press did not change the selected column")
+			}
+			m.handleLevelDrag(x+width+50, splitLevelY(), 1)
+			dragged := m.drawState.Load()
+			if reflect.DeepEqual(dragged.items, wantPress) {
+				t.Fatal("drag did not update the level")
+			}
+			if !reflect.DeepEqual(before.items, []Item{splitTestItem()}) || !reflect.DeepEqual(items, before.items) {
+				t.Fatal("press or drag changed the original frame or caller's rows")
+			}
+			if !reflect.DeepEqual(pressed.items, wantPress) {
+				t.Fatal("drag changed the published press frame")
+			}
+		})
 	}
 }
