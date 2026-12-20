@@ -428,11 +428,11 @@
           <div><b>source</b><span><code>/proc</code> scan for <code>gpu-screen-recorder</code>, <code>wf-recorder</code> and <code>wl-screenrec</code></span></div>
           <div><b>requires</b><span>Running <code>gpu-screen-recorder</code>, <code>wf-recorder</code> or <code>wl-screenrec</code> for the dot; optional <code>OBAR_RECORD_CMD</code> override</span></div>
           <div><b>state</b><span>red dot while recording · hidden otherwise</span></div>
-          <div><b>action</b><span>left-click stops the recorder with <code>SIGINT</code> (escalating to <code>SIGKILL</code> after 5 s) or runs <code>OBAR_RECORD_CMD</code></span></div>
+          <div><b>action</b><span>left-click stops all matching owned recorders with <code>SIGINT</code> (escalating to <code>SIGKILL</code> after 5 s) or runs <code>OBAR_RECORD_CMD</code></span></div>
           <div><b>cadence</b><span>shared 2-second system tick; no dedicated timer</span></div>
           <div><b>fallback</b><span>No recorder: dot hidden. Stop or override errors: logged once and ignored.</span></div>
         </div>
-        <p>The dot appears only while one of the supported recorder processes is running. By default clicking it sends <code>SIGINT</code> to the recorder owned by the same user, waits up to 5 seconds for it to finalize, then escalates to <code>SIGKILL</code> only if the same process is still running. Set <code>OBAR_RECORD_CMD</code> to run a custom command instead. The module never starts a recorder by itself.</p>
+        <p>The dot appears only while a supported recorder owned by the current user is running. By default clicking it sends <code>SIGINT</code> to every matching owned recorder, waits up to 5 seconds for each to finalize, then escalates to <code>SIGKILL</code> only for those still running. Set <code>OBAR_RECORD_CMD</code> to run a custom command instead. The module never starts a recorder by itself.</p>
       </article>
 
       <article class="module-doc" id="module-tray">

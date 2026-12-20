@@ -52,9 +52,9 @@ import (
 // version is overridden at release build time via -ldflags "-X main.version=...".
 var version = "0.8.4"
 
-// recordingScriptFailureOnce keeps a missing or failing user recording command
-// from logging one line per click.
-var recordingScriptFailureOnce sync.Once
+// recordingFailureOnce keeps a missing or failing recording command or stop
+// call from logging one line per click.
+var recordingFailureOnce sync.Once
 
 // recordingStopInFlight prevents rapid clicks on the recording dot from
 // stacking concurrent stop loops.
@@ -86,7 +86,7 @@ func notifyNamedIcon(name string, size int32) (*image.NRGBA, bool) {
 	return icon, icon != nil
 }
 
-// stopOrRunRecording stops the active recorder natively unless the user
+// stopOrRunRecording stops active owned recorders natively unless the user
 // supplied OBAR_RECORD_CMD, in which case that command runs instead. The
 // recording probe observes the result independently.
 func stopOrRunRecording() {
@@ -104,8 +104,16 @@ func stopOrRunRecording() {
 		} else {
 			cmd = exec.CommandContext(ctx, "sh", "-c", command)
 		}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.Cancel = func() error {
+			if cmd.Process == nil {
+				return nil
+			}
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		cmd.WaitDelay = time.Second
 		if err := cmd.Run(); err != nil {
-			recordingScriptFailureOnce.Do(func() {
+			recordingFailureOnce.Do(func() {
 				log.Printf("obar: screen recording: %v", err)
 			})
 		}
@@ -115,7 +123,7 @@ func stopOrRunRecording() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := recordingStop(ctx); err != nil {
-		recordingScriptFailureOnce.Do(func() {
+		recordingFailureOnce.Do(func() {
 			log.Printf("obar: screen recording: %v", err)
 		})
 	}

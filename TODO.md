@@ -30,10 +30,9 @@ Active roadmap for **OBAR**. Current architecture, invariants, and benchmark bas
 ## Maintainability (Deferred Post-v0.1.0)
 
 - [ ] **Incrementally split the two large Go files**
-  - Splitting `cmd/obar/main.go` (6,954 LOC) and `internal/menu/menu.go`
-    (7,409 LOC) is intentionally deferred until after the public `v0.1.0`
-    release: a broad pre-launch refactor has high regression risk for low
-    immediate user benefit.
+  - Splitting `cmd/obar/main.go` and `internal/menu/menu.go` is intentionally
+    deferred until after the public `v0.1.0` release: a broad pre-launch
+    refactor has high regression risk for low immediate user benefit.
   - After `v0.1.0`, extract in small, test-backed steps in this order:
     - `internal/menu/menu.go` → `internal/menu/segments.go`,
       `internal/menu/sliders.go`, `internal/menu/switches.go`,

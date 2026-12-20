@@ -15,16 +15,17 @@ item in Section 1 is checked off.
    - Confirm a green GitHub Actions CI run on `main` (formatting, vet, build,
      `go test -race -count=1 ./...`, `golangci-lint`, and website validation).
 
-2. [ ] **Reset versions, releases, and tags before going public**
+2. [ ] **Reset versions, releases, and tags before going public (requires explicit approval)**
+   - First check any personal NixOS flake/script pins to old tags (`0.8.x` /
+     `v0.8.4`) and migrate them to `main` or `v0.1.0` before deleting anything.
    - Align version strings in `cmd/obar/main.go` (`var version`) and
      `flake.nix` (`version`), currently `0.8.4`, to the public launch version
      `0.1.0` (Go modules require the `v` prefix for tags).
-   - Delete the **18** pre-release GitHub releases and **24** pre-release/archive
-     tags (`0.1.0`..`0.8.3`, `v0.8.4`, and `archive/*`) **before** flipping the
+   - Once approved, delete the **18** pre-release GitHub releases and pre-release
+     tags (`0.1.0`..`0.8.3`, `v0.8.4`), plus any stale `archive/*` tags you no
+     longer want public (6 exist; discretionary), **before** flipping the
      repository public. Once public, `proxy.golang.org` may index tags and Go
      module tags become effectively immutable.
-   - Check any personal NixOS flake/script pins to old tags (`0.8.x` /
-     `v0.8.4`) and migrate them to `main` or `v0.1.0`.
 
 3. [ ] **Optional `.git` history shrink before public launch**
    - Prune roughly **232 MiB** of historical `website/assets/obar.mp4` blobs
