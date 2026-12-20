@@ -72,6 +72,7 @@ func reloadStatesEqual(left, right layoutReloadState) bool {
 		left.TimerProgress == right.TimerProgress &&
 		slices.Equal(left.DiskPaths, right.DiskPaths) &&
 		left.MediaPlayer == right.MediaPlayer &&
+		left.WallpaperDir == right.WallpaperDir &&
 		slices.Equal(left.TextModules, right.TextModules) &&
 		slices.Equal(left.Modules, right.Modules)
 }
@@ -79,7 +80,13 @@ func reloadStatesEqual(left, right layoutReloadState) bool {
 func TestLayoutReloadMissingSeedExplicitDefaultsNoOp(t *testing.T) {
 	reloadConfigDir(t)
 
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_PICTURES_DIR", filepath.Join(home, "Bilder"))
 	initial := loadReloadState(t)
+	if want := "~/Bilder/Wallpapers"; initial.WallpaperDir != want {
+		t.Fatalf("WallpaperDir = %q, want %q", initial.WallpaperDir, want)
+	}
 	if err := settings.SeedDefaults(); err != nil {
 		t.Fatalf("SeedDefaults() = %v", err)
 	}
@@ -99,6 +106,7 @@ func TestLayoutReloadEffectiveStateAppliesAllSettings(t *testing.T) {
   "version": 1,
   "settings": {
     "mediaPlayer": "mpd",
+    "wallpaperDir": " ~/Art ",
     "textModules": ["battery", "nix", "ghost", "cpu", "battery"],
     "barPosition": "top",
     "trayMode": "drawer",
@@ -131,7 +139,7 @@ func TestLayoutReloadEffectiveStateAppliesAllSettings(t *testing.T) {
 	if state.OSDOverlay != theme.OverlayTop || state.NotifyOverlay != theme.OverlayBottom {
 		t.Fatalf("overlays = osd:%v notify:%v", state.OSDOverlay, state.NotifyOverlay)
 	}
-	if state.BorderRadius != 8 || state.TimerProgress || state.MediaPlayer != "mpd" {
+	if state.BorderRadius != 8 || state.TimerProgress || state.MediaPlayer != "mpd" || state.WallpaperDir != "~/Art" {
 		t.Fatalf("state = %+v", state)
 	}
 	if !slices.Equal(state.DiskPaths, []string{"~/Projects", "/mnt/data"}) {
@@ -174,6 +182,7 @@ func TestLayoutReloadEffectiveStateAppliesAllSettings(t *testing.T) {
 		TimerProgress:  true,
 		DiskPaths:      true,
 		MediaPlayer:    true,
+		WallpaperDir:   true,
 		TextModules:    true,
 		Modules:        true,
 	}
@@ -243,6 +252,11 @@ func TestLayoutReloadEffectiveTransitions(t *testing.T) {
 			name:   "disk paths",
 			mutate: func(state *layoutReloadState) { state.DiskPaths = []string{"/mnt/data"} },
 			want:   layoutReloadChanges{DiskPaths: true},
+		},
+		{
+			name:   "wallpaper directory",
+			mutate: func(state *layoutReloadState) { state.WallpaperDir = "~/Art" },
+			want:   layoutReloadChanges{WallpaperDir: true},
 		},
 		{
 			name:   "media player",
@@ -405,5 +419,26 @@ func TestLayoutReloadOmittedStateNormalizesDefaults(t *testing.T) {
 	empty := loadReloadState(t)
 	if len(empty.DiskPaths) != 0 {
 		t.Fatalf("explicit empty DiskPaths = %v, want none", empty.DiskPaths)
+	}
+}
+
+func TestResolveWallpaperRootsPrecedence(t *testing.T) {
+	pictures, configured, flagDir := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("XDG_PICTURES_DIR", pictures)
+	primary := filepath.Join(pictures, "Wallpapers")
+	if err := os.Mkdir(primary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveWallpaperRoots(nil, " "); !slices.Equal(got, []string{primary}) {
+		t.Fatalf("default roots = %v", got)
+	}
+	if got := resolveWallpaperRoots(nil, configured); !slices.Equal(got, []string{configured}) {
+		t.Fatalf("configured roots = %v", got)
+	}
+	if got := resolveWallpaperRoots([]string{flagDir, primary}, configured); !slices.Equal(got, []string{flagDir, primary}) {
+		t.Fatalf("flag roots = %v", got)
+	}
+	if got := resolveWallpaperRoots([]string{filepath.Join(flagDir, "missing")}, configured); len(got) != 0 {
+		t.Fatalf("missing flag directory resolved to %v", got)
 	}
 }

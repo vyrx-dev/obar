@@ -171,7 +171,7 @@ func validateReloadSettings(settings map[string]any) error {
 	document := map[string]any{"settings": settings}
 	for key, raw := range settings {
 		switch key {
-		case "mediaPlayer":
+		case "mediaPlayer", "wallpaperDir":
 			if _, ok := raw.(string); !ok {
 				return fmt.Errorf("settings: settings.%s is not a string", key)
 			}

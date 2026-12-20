@@ -5,6 +5,7 @@ import (
 
 	"github.com/vyrx-dev/obar/internal/settings"
 	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/wallpaper"
 )
 
 // layoutReloadState is the normalized, effective view of every setting the
@@ -19,6 +20,7 @@ type layoutReloadState struct {
 	TimerProgress bool
 	DiskPaths     []string
 	MediaPlayer   string
+	WallpaperDir  string
 	TextModules   []string
 	Modules       []settings.Module
 }
@@ -40,6 +42,7 @@ type layoutReloadChanges struct {
 	TimerProgress  bool
 	DiskPaths      bool
 	MediaPlayer    bool
+	WallpaperDir   bool
 	TextModules    bool
 	Modules        bool
 }
@@ -66,6 +69,9 @@ func layoutReloadSettingsState(values settings.Values) layoutReloadState {
 	if values.BorderRadius != nil {
 		radius = int32(*values.BorderRadius)
 	}
+	if values.WallpaperDir == "" {
+		values.WallpaperDir = wallpaper.DefaultConfigDir()
+	}
 	return layoutReloadState{
 		BarState:      state,
 		Edge:          state.Position,
@@ -75,6 +81,7 @@ func layoutReloadSettingsState(values settings.Values) layoutReloadState {
 		TimerProgress: values.TimerProgress,
 		DiskPaths:     values.DiskPaths,
 		MediaPlayer:   values.MediaPlayer,
+		WallpaperDir:  values.WallpaperDir,
 		TextModules:   values.TextModules,
 		Modules:       values.Modules,
 	}
@@ -118,6 +125,7 @@ func planLayoutReload(previous, live, next layoutReloadState, positionFlagged bo
 			TimerProgress:  changed(previous.TimerProgress, live.TimerProgress, next.TimerProgress),
 			DiskPaths:      !slices.Equal(next.DiskPaths, previous.DiskPaths) && !slices.Equal(next.DiskPaths, live.DiskPaths),
 			MediaPlayer:    changed(previous.MediaPlayer, live.MediaPlayer, next.MediaPlayer),
+			WallpaperDir:   changed(previous.WallpaperDir, live.WallpaperDir, next.WallpaperDir),
 			TextModules:    !slices.Equal(next.TextModules, previous.TextModules) && !slices.Equal(next.TextModules, live.TextModules),
 			Modules:        !slices.Equal(next.Modules, previous.Modules) && !slices.Equal(next.Modules, live.Modules),
 		},

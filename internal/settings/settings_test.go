@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/vyrx-dev/obar/internal/wallpaper"
 )
 
 func configDir(t *testing.T) string {
@@ -1326,6 +1328,11 @@ func TestSeedDefaultsAddsMissingKeysOnce(t *testing.T) {
 			contents: `{"version": 1, "settings": {"future": {"kept": true}}, "unknownTop": true}`,
 		},
 		{
+			name:      "explicit empty wallpaper directory",
+			contents:  `{"version": 1, "settings": {"wallpaperDir": "", "future": {"kept": true}}, "unknownTop": true}`,
+			overrides: map[string]any{"wallpaperDir": ""},
+		},
+		{
 			name:      "explicit empty list",
 			contents:  `{"version": 1, "settings": {"diskPaths": [], "future": {"kept": true}}, "unknownTop": true}`,
 			overrides: map[string]any{"diskPaths": []any{}},
@@ -1371,7 +1378,7 @@ func TestSeedDefaultsAddsMissingKeysOnce(t *testing.T) {
 }
 
 // TestSeedDefaultsCreatesMissingConfig: startup creates version, default
-// modules and all twelve settings on a missing file, with no metadata block
+// modules and all thirteen settings on a missing file, with no metadata block
 // and no second write on the next run.
 func TestSeedDefaultsCreatesMissingConfig(t *testing.T) {
 	configDir(t)
@@ -1416,6 +1423,7 @@ func TestSeedDefaultsLeavesCompleteValidConfigUntouched(t *testing.T) {
   "version": 1,
   "settings": {
     "mediaPlayer": "",
+    "wallpaperDir": " ~/Art ",
     "textModules": [],
     "barPosition": "top",
     "trayMode": "drawer",
@@ -1462,7 +1470,8 @@ func TestSeedDefaultsLeavesCompleteValidConfigUntouched(t *testing.T) {
 	settings, _ := document["settings"].(map[string]any)
 	want := map[string]any{
 		"mediaPlayer": "", "textModules": []any{}, "barPosition": BarPositionTop,
-		"trayMode": TrayModeDrawer, "surfaceOpacity": SurfaceOpacityDimmed,
+		"wallpaperDir": " ~/Art ",
+		"trayMode":     TrayModeDrawer, "surfaceOpacity": SurfaceOpacityDimmed,
 		"mediaCompact": true, "timerProgress": false, "notifyPosition": OverlayPositionTop,
 		"osdPosition": OverlayPositionBottom, "borderRadius": float64(8),
 		"diskPaths": []any{}, "workspaceStyle": WorkspaceStylePills,
@@ -1475,6 +1484,9 @@ func TestSeedDefaultsLeavesCompleteValidConfigUntouched(t *testing.T) {
 	values, err := Load()
 	if err != nil {
 		t.Fatalf("Load() = %v", err)
+	}
+	if values.WallpaperDir != "~/Art" {
+		t.Fatalf("WallpaperDir = %q", values.WallpaperDir)
 	}
 	if updated := moduleByID(t, values.Modules, "updates"); updated.Enabled || updated.Section != SectionLeft || updated.Order != 0 {
 		t.Fatalf("migrated updates = %+v, want legacy nix row", updated)
@@ -1883,6 +1895,7 @@ func assertDefaultSettings(t *testing.T, raw any, overrides map[string]any) {
 		"mediaCompact": false, "timerProgress": true, "notifyPosition": OverlayPositionAuto,
 		"osdPosition": OverlayPositionAuto, "borderRadius": float64(0),
 		"diskPaths": diskPaths, "workspaceStyle": WorkspaceStyleNumbers,
+		"wallpaperDir": wallpaper.DefaultConfigDir(),
 	}
 	for key, value := range overrides {
 		want[key] = value
