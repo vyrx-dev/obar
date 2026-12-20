@@ -2,7 +2,7 @@
 
 OBAR is a lightweight, native Go Wayland status bar (`wl_shm` ARGB8888 + FreeType + `zwlr_layer_shell_v1`). It has zero GTK, Qt, QML, EGL, or web runtime dependencies.
 
-Read [PROGRESS.md](PROGRESS.md) for the latest handoff and [TODO.md](TODO.md) for outstanding work. The older phase prompts in PIPELINE.md are historical.
+Read [PROGRESS.md](PROGRESS.md) for current status and invariants, [TODO.md](TODO.md) for active roadmap work, and [check-later.md](check-later.md) for deferred release, packaging, and ops items.
 
 ## Priorities
 
@@ -60,7 +60,7 @@ Read [PROGRESS.md](PROGRESS.md) for the latest handoff and [TODO.md](TODO.md) fo
   - IPC socket (`$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock`): 4096 B max line, max 16 concurrent handlers, read/write deadlines.
   - `layout.json`: 1 MiB read/write cap, temp file + `fsync` + rename + parent-dir sync, serialized via `updateMu` and save sequencers.
   - Subprocesses: always pass `exec.CommandContext` with timeouts/deadlines (never poll via shell-out), validate external URLs (`https://github.com/...`), pass absolute paths to ImageMagick, and bound concurrent image decodes and caches (tray cache cap: 128).
-- **Licensing policy**: Root `LICENSE` is OBAR's own MIT (`Copyright (c) 2026 vyrx-dev`). Adapted third-party code gets its own verbatim `LICENSES/<project>-<license>.txt` indexed in `NOTICE`; never fold upstream notices into `LICENSE`. Never copy GPL-3.0 code (e.g., Tide) — architectural reference only.
+- **Licensing policy**: Root `LICENSE` is OBAR's own MIT (`Copyright (c) 2026 vyrx-dev`). Adapted third-party code gets its own verbatim `LICENSES/<project>-<license>.txt` indexed in `NOTICE`; never fold upstream notices into `LICENSE`. Never copy GPL-3.0 code — architectural reference only.
 
 ## Skill Dispatch Table
 

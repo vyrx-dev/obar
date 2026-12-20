@@ -2,6 +2,7 @@
 /obar
 /build/
 /build-*/
+/dist/
 /result
 /result-*
 

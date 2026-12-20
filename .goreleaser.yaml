@@ -1,0 +1,126 @@
+version: 2
+
+project_name: obar
+
+builds:
+  - id: obar
+    main: ./cmd/obar
+    binary: obar
+    env:
+      - CGO_ENABLED=1
+    goos:
+      - linux
+    goarch:
+      - amd64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+
+archives:
+  - id: obar
+    ids:
+      - obar
+    formats:
+      - tar.gz
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - NOTICE
+      - README.md
+      - src: LICENSES/*
+        dst: LICENSES
+
+nfpms:
+  - id: obar
+    package_name: obar
+    ids:
+      - obar
+    vendor: vyrx-dev
+    homepage: https://github.com/vyrx-dev/obar
+    maintainer: vyrx-dev <dev@vyrx.dev>
+    description: Lightweight native Go Wayland status bar with interactive cards, notifications, and OSD
+    license: MIT
+    section: x11
+    priority: optional
+    formats:
+      - deb
+      - rpm
+      - archlinux
+    bindir: /usr/bin
+    contents:
+      - src: LICENSE
+        dst: /usr/share/licenses/obar/LICENSE
+      - src: NOTICE
+        dst: /usr/share/licenses/obar/NOTICE
+      - src: LICENSES/*
+        dst: /usr/share/licenses/obar/
+    overrides:
+      deb:
+        dependencies:
+          - libfreetype6
+          - libfontconfig1
+          - libxkbcommon0
+        recommends:
+          - swaybg
+          - imagemagick
+      rpm:
+        dependencies:
+          - freetype
+          - fontconfig
+          - libxkbcommon
+        recommends:
+          - swaybg
+          - ImageMagick
+      archlinux:
+        dependencies:
+          - freetype2
+          - fontconfig
+          - libxkbcommon
+
+aurs:
+  - name: obar-bin
+    ids:
+      - obar
+    homepage: https://github.com/vyrx-dev/obar
+    description: Lightweight native Go Wayland status bar with interactive cards, notifications, and OSD
+    maintainers:
+      - "vyrx-dev <dev@vyrx.dev>"
+    license: MIT
+    provides:
+      - obar
+    conflicts:
+      - obar
+    depends:
+      - freetype2
+      - fontconfig
+      - libxkbcommon
+    optdepends:
+      - "swaybg: apply wallpapers from the wallpaper picker"
+      - "imagemagick: fast thumbnail caching for the wallpaper picker"
+      - "wireplumber: volume control and audio device switcher"
+      - "power-profiles-daemon: power mode switcher in the battery card"
+      - "networkmanager: Wi-Fi status and network switcher"
+      - "bluez: Bluetooth status and device switcher"
+      - "upower: battery percentage and charging status"
+      - "github-cli: GitHub notifications and activity module"
+    private_key: '{{ index .Env "AUR_KEY" }}'
+    git_url: "ssh://aur@aur.archlinux.org/obar-bin.git"
+    skip_upload: '{{ if or .Prerelease (not (index .Env "AUR_KEY")) }}true{{ else }}false{{ end }}'
+    package: |-
+      install -Dm755 "./obar" "${pkgdir}/usr/bin/obar"
+      install -Dm644 "./LICENSE" "${pkgdir}/usr/share/licenses/obar/LICENSE"
+      install -Dm644 "./NOTICE" "${pkgdir}/usr/share/licenses/obar/NOTICE"
+      install -Dm644 ./LICENSES/* -t "${pkgdir}/usr/share/licenses/obar/"
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github-native
+
+release:
+  github:
+    owner: vyrx-dev
+    name: obar
+  make_latest: true
