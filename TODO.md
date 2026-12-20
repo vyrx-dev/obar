@@ -287,9 +287,11 @@ restore re-times), and emits
 
 ## Later / Post-release roadmap
 
+- [ ] **Umbriel workspace support**: Add native workspace integration for the Umbriel compositor (as part of or alongside the multi-compositor workspace backend).
+- [ ] **Right-click text visibility toggle for icon+text modules**: Allow right-clicking modules that render both an icon and text (e.g. `cpu`, `memory`, `disk`, `ai`, `github`, `updates`) to toggle their text value visibility on/off cleanly without interfering with existing middle-click icon↔text-label toggling or modules that already bind right-click actions.
 - [ ] **Multi-compositor workspace backend support**: Replace the Niri-only workspace client (`internal/niri`) with a pluggable compositor backend interface (producing normalized workspace snapshots with focused, unfocused-monitor-active, urgent, and inactive states plus a `FocusWorkspace` action) supporting:
   - Standard Wayland `ext_workspace_v1` (`ext-workspace-v1`) as the compositor-agnostic default
-  - Compositor-specific IPC backends where richer metadata or activation is needed: Niri (`$NIRI_SOCKET`), Hyprland (`$HYPRLAND_INSTANCE_SIGNATURE`), Sway/i3 IPC (`$SWAYSOCK`), River (`zriver_status_manager_v1`), and dwl/MangoWC
+  - Compositor-specific IPC backends where richer metadata or activation is needed: Niri (`$NIRI_SOCKET`), Umbriel, Hyprland (`$HYPRLAND_INSTANCE_SIGNATURE`), Sway/i3 IPC (`$SWAYSOCK`), River (`zriver_status_manager_v1`), and dwl/MangoWC
   - Useful protocol-handling references: Noctalia (`noctalia/src/compositors/`, MIT) and Tide (`CompositorBackend.cpp` — architectural reference only, GPL-3.0, never copy code).
 - [ ] **Native OBAR screenshot**: Built-in screenshot trigger/card workflow native to OBAR (region/window/output capture, clipboard + file save, and native toast feedback) without heavy background daemons.
 - [ ] **Showcase video**: Record a concise showcase video demonstrating OBAR's bar, interactive cards, layout editor, wallpaper picker, notifications, and OSD.
