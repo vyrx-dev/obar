@@ -36,13 +36,13 @@ func TestEnabledModuleSetIgnoresOrder(t *testing.T) {
 		Center: []bar.ModuleID{bar.ModuleCPU},
 		Right:  []bar.ModuleID{bar.ModuleMedia, bar.ModuleWorkspaces},
 	}
-	if enabledModuleSet(first) != enabledModuleSet(second) {
+	if bar.EnabledModules(first) != bar.EnabledModules(second) {
 		t.Fatal("reordered layout changed the enabled set")
 	}
 }
 
 func TestSystemSamplingFollowsDemand(t *testing.T) {
-	demand := moduleDemand{enabled: enabledModuleSet(bar.Layout{
+	demand := moduleDemand{enabled: bar.EnabledModules(bar.Layout{
 		Right: []bar.ModuleID{bar.ModuleRecording},
 	})}
 	got := systemSamplingFor(demand)
@@ -55,7 +55,7 @@ func TestSystemSamplingFollowsDemand(t *testing.T) {
 }
 
 func TestHiddenCardTemporarilyDemandsSampler(t *testing.T) {
-	demand := moduleDemand{enabled: enabledModuleSet(bar.Layout{})}
+	demand := moduleDemand{enabled: bar.EnabledModules(bar.Layout{})}
 	if sampling := systemSamplingFor(demand); sampling.CPU {
 		t.Fatal("hidden cpu card sampled before opening")
 	}
@@ -70,7 +70,7 @@ func TestHiddenCardTemporarilyDemandsSampler(t *testing.T) {
 }
 
 func TestSamplingWithHeartbeatAvailability(t *testing.T) {
-	ai := moduleDemand{enabled: enabledModuleSet(bar.Layout{
+	ai := moduleDemand{enabled: bar.EnabledModules(bar.Layout{
 		Center: []bar.ModuleID{bar.ModuleAI},
 	})}
 	if samplingWithHeartbeat(ai, false, false).Heartbeat {
@@ -83,7 +83,7 @@ func TestSamplingWithHeartbeatAvailability(t *testing.T) {
 		t.Fatal("hidden modules requested a heartbeat")
 	}
 
-	github := moduleDemand{enabled: enabledModuleSet(bar.Layout{
+	github := moduleDemand{enabled: bar.EnabledModules(bar.Layout{
 		Right: []bar.ModuleID{bar.ModuleGitHub},
 	})}
 	if samplingWithHeartbeat(github, false, false).Heartbeat {
@@ -95,7 +95,7 @@ func TestSamplingWithHeartbeatAvailability(t *testing.T) {
 }
 
 func TestSamplingWithHeartbeatMediaCardAndProbes(t *testing.T) {
-	media := moduleDemand{enabled: enabledModuleSet(bar.Layout{
+	media := moduleDemand{enabled: bar.EnabledModules(bar.Layout{
 		Center: []bar.ModuleID{bar.ModuleMedia},
 	})}
 	if samplingWithHeartbeat(media, false, false).Heartbeat {
@@ -109,7 +109,7 @@ func TestSamplingWithHeartbeatMediaCardAndProbes(t *testing.T) {
 	}
 
 	// Heartbeat wraps systemSamplingFor without disturbing its probes.
-	mixed := moduleDemand{enabled: enabledModuleSet(bar.Layout{
+	mixed := moduleDemand{enabled: bar.EnabledModules(bar.Layout{
 		Center: []bar.ModuleID{bar.ModuleAI, bar.ModuleCPU},
 	})}
 	got := samplingWithHeartbeat(mixed, true, false)
@@ -120,7 +120,7 @@ func TestSamplingWithHeartbeatMediaCardAndProbes(t *testing.T) {
 
 func TestLifecyclePlanDoesNotRestartOnReorder(t *testing.T) {
 	var lifecycle moduleLifecycle
-	first := enabledModuleSet(bar.Layout{
+	first := bar.EnabledModules(bar.Layout{
 		Right: []bar.ModuleID{bar.ModuleCPU, bar.ModuleBattery, bar.ModuleClock},
 	})
 	start, stop := lifecycle.plan(first)
@@ -131,7 +131,7 @@ func TestLifecyclePlanDoesNotRestartOnReorder(t *testing.T) {
 		t.Fatalf("initial stop = %v, want none", stop)
 	}
 
-	second := enabledModuleSet(bar.Layout{
+	second := bar.EnabledModules(bar.Layout{
 		Left:   []bar.ModuleID{bar.ModuleClock},
 		Center: []bar.ModuleID{bar.ModuleCPU},
 		Right:  []bar.ModuleID{bar.ModuleBattery},
@@ -144,7 +144,7 @@ func TestLifecyclePlanDoesNotRestartOnReorder(t *testing.T) {
 
 func TestLifecyclePlanStopsAndRestartsExactlyOnce(t *testing.T) {
 	var lifecycle moduleLifecycle
-	enabled := enabledModuleSet(bar.Layout{Right: []bar.ModuleID{bar.ModuleBattery}})
+	enabled := bar.EnabledModules(bar.Layout{Right: []bar.ModuleID{bar.ModuleBattery}})
 	if start, _ := lifecycle.plan(enabled); !start[bar.ModuleBattery] {
 		t.Fatal("battery did not start")
 	}

@@ -14,7 +14,7 @@ func TestTrayLifecycleFollowsVisibleModuleAndOpenCard(t *testing.T) {
 		return desired
 	}
 
-	visible := moduleDemand{enabled: enabledModuleSet(bar.Layout{
+	visible := moduleDemand{enabled: bar.EnabledModules(bar.Layout{
 		Right: []bar.ModuleID{bar.ModuleTray},
 	})}
 	start, stop := lifecycle.plan(desiredFor(visible))

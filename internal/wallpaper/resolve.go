@@ -64,9 +64,12 @@ func resolve(env environment, override []string) []string {
 	if len(override) > 0 {
 		return existingDirs(env, override)
 	}
-	primary := filepath.Join(picturesDir(env), "Wallpapers")
-	if dirHasWallpaper(primary) {
-		return existingDirs(env, []string{primary})
+	pictures := picturesDir(env)
+	for _, name := range []string{"Wallpapers", "wallpapers"} {
+		primary := filepath.Join(pictures, name)
+		if dirHasWallpaper(primary) {
+			return existingDirs(env, []string{primary})
+		}
 	}
 	return existingDirs(env, fallbackDirs(env))
 }
@@ -98,7 +101,9 @@ func picturesDir(env environment) string {
 	}
 	if _, err := env.lookPath("xdg-user-dir"); err == nil {
 		if out, err := env.run("xdg-user-dir", "PICTURES"); err == nil {
-			if value := strings.TrimSpace(string(out)); value != "" {
+			// xdg-user-dir returns HOME when PICTURES is unset.
+			value := strings.TrimSpace(string(out))
+			if value != "" && filepath.Clean(value) != filepath.Clean(env.home) {
 				return value
 			}
 		}

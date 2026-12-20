@@ -22,19 +22,6 @@ func (d moduleDemand) wants(id bar.ModuleID) bool {
 	return d.enabled[id] || d.cards[id]
 }
 
-// enabledModuleSet turns a layout into the demand lookup the bar already uses.
-func enabledModuleSet(layout bar.Layout) moduleSet {
-	var set moduleSet
-	for _, section := range [3][]bar.ModuleID{layout.Left, layout.Center, layout.Right} {
-		for _, id := range section {
-			if id < bar.NumModules {
-				set[id] = true
-			}
-		}
-	}
-	return set
-}
-
 // systemSamplingFor maps demand onto the shared system client. A module that is
 // neither drawn nor carded costs zero /proc probes.
 func systemSamplingFor(d moduleDemand) system.Sampling {

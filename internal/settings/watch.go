@@ -252,7 +252,7 @@ func validateReloadBorderRadius(raw any) error {
 	if math.IsNaN(value) || math.IsInf(value, 0) || math.Trunc(value) != value {
 		return fmt.Errorf("settings: settings.borderRadius is not an integer")
 	}
-	if value < 0 || value > BorderRadiusMax {
+	if value < 0 || value > float64(BorderRadiusMax) {
 		return fmt.Errorf("settings: settings.borderRadius is out of range 0..%d", BorderRadiusMax)
 	}
 	return nil

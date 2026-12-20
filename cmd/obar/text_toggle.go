@@ -1,9 +1,6 @@
 package main
 
 import (
-	"sync"
-	"sync/atomic"
-
 	"github.com/vyrx-dev/obar/internal/settings"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
@@ -100,40 +97,4 @@ func (s *textModuleState) list() []string {
 		}
 	}
 	return ids
-}
-
-// textSaveSequencer serializes textModules writes and drops any queued write
-// that a newer toggle has already superseded, so a rapid double click cannot
-// leave an older state on disk.
-type textSaveSequencer struct {
-	mu          sync.Mutex
-	seq         atomic.Uint64
-	failureOnce sync.Once
-	save        func([]string) error
-	onError     func(error)
-}
-
-func newTextSaveSequencer(save func([]string) error, onError func(error)) *textSaveSequencer {
-	return &textSaveSequencer{save: save, onError: onError}
-}
-
-// persist schedules one write off the caller's goroutine.
-func (s *textSaveSequencer) persist(ids []string) {
-	seq := s.seq.Add(1)
-	go s.write(ids, seq)
-}
-
-// write runs one queued state if seq is still the newest. The first failure
-// logs once; every failed write leaves the caller's in-memory state alone.
-func (s *textSaveSequencer) write(ids []string, seq uint64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.seq.Load() != seq {
-		return
-	}
-	if err := s.save(ids); err != nil {
-		s.failureOnce.Do(func() {
-			s.onError(err)
-		})
-	}
 }

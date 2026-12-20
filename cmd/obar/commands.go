@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,48 +37,10 @@ const (
 	cardTimer
 )
 
-func cardActionForName(name string) (cardAction, bool) {
-	switch name {
-	case "ai":
-		return cardAI, true
-	case "battery":
-		return cardBattery, true
-	case "bluetooth":
-		return cardBluetooth, true
-	case "calendar":
-		return cardCalendar, true
-	case "cpu":
-		return cardCPU, true
-	case "disk":
-		return cardDisk, true
-	case "github":
-		return cardGitHub, true
-	case "layout":
-		return cardLayout, true
-	case "media":
-		return cardMedia, true
-	case "memory", "ram":
-		return cardMemory, true
-	case "notifications":
-		return cardNotifications, true
-	case "volume":
-		return cardVolume, true
-	case "wallpaper":
-		return cardWallpaper, true
-	case "wifi":
-		return cardWiFi, true
-	case "updates", "last-update", "nix":
-		return cardUpdates, true
-	case "timer":
-		return cardTimer, true
-	default:
-		return 0, false
-	}
-}
-
 // cardCommand is one in-bar card the CLI can open. Aliases are accepted on the
 // command line but never listed as separate cards.
 type cardCommand struct {
+	action      cardAction
 	name        string
 	aliases     []string
 	description string
@@ -86,39 +49,42 @@ type cardCommand struct {
 // cardCommands is the complete set of `obar --menu` names. The tray is not a
 // card (it is per item), and a module without a card has no row here.
 var cardCommands = []cardCommand{
-	{name: "ai", description: "AI usage accounts"},
-	{name: "battery", aliases: []string{"power"}, description: "power profiles"},
-	{name: "bluetooth", description: "Bluetooth devices"},
-	{name: "calendar", aliases: []string{"clock"}, description: "month calendar"},
-	{name: "cpu", description: "usage, load, temperature and top processes"},
-	{name: "disk", description: "root storage and home folders"},
-	{name: "github", description: "notifications, followers and stars"},
-	{name: "layout", description: "module layout editor"},
-	{name: "media", description: "now playing"},
-	{name: "memory", aliases: []string{"ram"}, description: "RAM usage"},
-	{name: "notifications", aliases: []string{"history"}, description: "notification history"},
-	{name: "timer", description: "countdown timer"},
-	{name: "updates", aliases: []string{"last-update", "nix"}, description: "last package upgrade"},
-	{name: "volume", aliases: []string{"audio"}, description: "output, input and app levels"},
-	{name: "wallpaper", description: "wallpaper carousel"},
-	{name: "wifi", description: "Wi-Fi networks"},
+	{action: cardAI, name: "ai", description: "AI usage accounts"},
+	{action: cardBattery, name: "battery", aliases: []string{"power"}, description: "power profiles"},
+	{action: cardBluetooth, name: "bluetooth", description: "Bluetooth devices"},
+	{action: cardCalendar, name: "calendar", aliases: []string{"clock"}, description: "month calendar"},
+	{action: cardCPU, name: "cpu", description: "usage, load, temperature and top processes"},
+	{action: cardDisk, name: "disk", description: "root storage and home folders"},
+	{action: cardGitHub, name: "github", description: "notifications, followers and stars"},
+	{action: cardLayout, name: "layout", description: "module layout editor"},
+	{action: cardMedia, name: "media", description: "now playing"},
+	{action: cardMemory, name: "memory", aliases: []string{"ram"}, description: "RAM usage"},
+	{action: cardNotifications, name: "notifications", aliases: []string{"history"}, description: "notification history"},
+	{action: cardTimer, name: "timer", description: "countdown timer"},
+	{action: cardUpdates, name: "updates", aliases: []string{"last-update", "nix"}, description: "last package upgrade"},
+	{action: cardVolume, name: "volume", aliases: []string{"audio"}, description: "output, input and app levels"},
+	{action: cardWallpaper, name: "wallpaper", description: "wallpaper carousel"},
+	{action: cardWiFi, name: "wifi", description: "Wi-Fi networks"},
 }
 
-// canonicalMenuName resolves a name or alias. Matching is case-insensitive so
-// a shell aliased command still works.
-func canonicalMenuName(name string) (string, bool) {
+func lookupCard(name string) (cardCommand, bool) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	for _, command := range cardCommands {
-		if command.name == name {
-			return command.name, true
-		}
-		for _, alias := range command.aliases {
-			if alias == name {
-				return command.name, true
-			}
+		if command.name == name || slices.Contains(command.aliases, name) {
+			return command, true
 		}
 	}
-	return "", false
+	return cardCommand{}, false
+}
+
+func canonicalMenuName(name string) (string, bool) {
+	command, ok := lookupCard(name)
+	return command.name, ok
+}
+
+func cardActionForName(name string) (cardAction, bool) {
+	command, ok := lookupCard(name)
+	return command.action, ok
 }
 
 func menuNames() []string {

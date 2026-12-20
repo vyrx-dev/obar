@@ -7,13 +7,55 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
+// drawFrostedRow paints the shared empty state or inset panel and returns
+// the panel bounds and the left edge of its content.
+func (m *Menu) drawFrostedRow(canvas *render.Canvas, item Item, card rect,
+	top, rowHeight, scale int32, withContent func(color.RGBA) color.RGBA) (rect, int32) {
+	if item.Static {
+		set := m.cardFace(m.faces.Small)
+		label := fitText(set, item.Label, card.w-2*theme.MenuBoxInset*scale)
+		x := card.x + (card.w-int32(set.MeasureString(label)))/2
+		drawCardLine(canvas, set, x, top, rowHeight, label, withContent(theme.MenuSecondaryForeground))
+		return rect{}, 0
+	}
+	inset, gap := theme.MenuBoxInset*scale, 3*scale
+	box := rect{x: card.x + inset, y: top + gap, w: card.w - 2*inset, h: rowHeight - 2*gap}
+	radius := theme.MenuPanelRadiusValue() * scale
+	accent, accented := theme.MenuForeground, item.FeedUnread
+	if item.Notification {
+		radius = theme.NotifyHistoryCardRadiusValue() * scale
+		accent, accented = theme.NotifyUrgencyCritical, item.Critical
+	}
+	border := theme.MenuBorderWidth * scale
+	canvas.FillAndStrokeRoundRect(box.x, box.y, box.w, box.h,
+		radius, radius, radius, radius, border,
+		withContent(theme.MenuBoxFill), withContent(theme.MenuDivider))
+	left := box.x + 12*scale
+	if accented {
+		canvas.FillRoundRectSegment(box.x, box.y, box.w, box.h,
+			radius, radius, radius, radius,
+			box.x+border, box.y, theme.NotifyAccentWidth*scale, box.h, withContent(accent))
+		left = box.x + 14*scale
+	}
+	return box, left
+}
+
+func drawCardLine(canvas *render.Canvas, face *render.FaceSet, x, top, height int32, text string, colour color.RGBA) {
+	if face == nil {
+		return
+	}
+	ascent, descent, _ := face.Metrics()
+	canvas.DrawString(face, x, top+(height+int32(ascent)-int32(descent))/2, text, colour)
+}
+
 // feedActionBox is the per-card mark-read button's box relative to the card's
 // top-left corner. It stays inside the inset card at the row's right edge.
 func feedActionBox(cardWidth, rowHeight int32) (left, top, size int32) {
-	size = theme.GitHubActionSize
-	left = cardWidth - theme.MenuBoxInset - 10 - size
-	top = (rowHeight - size) / 2
-	return left, top, size
+	return cardActionBox(cardWidth, rowHeight, theme.GitHubActionSize)
+}
+
+func cardActionBox(cardWidth, rowHeight, size int32) (int32, int32, int32) {
+	return cardWidth - theme.MenuBoxInset - 10 - size, (rowHeight - size) / 2, size
 }
 
 // drawFeedRow paints one GitHub notification as an inset frosted-glass card:
@@ -22,47 +64,12 @@ func feedActionBox(cardWidth, rowHeight int32) (left, top, size int32) {
 // keep a crisp 2 px accent along their inside left edge and a per-card
 // mark-read button at the right. Static rows are the calm centred empty state.
 func (m *Menu) drawFeedRow(canvas *render.Canvas, item Item, hovered, actionHovered bool, card rect,
-	top, rowHeight, scale int32, withContent func(color.RGBA) color.RGBA,
-	fillRow func(top, height int32, col color.RGBA)) {
-	set := m.cardFace(m.faces.Small)
+	top, rowHeight, scale int32, withContent func(color.RGBA) color.RGBA) {
+	box, left := m.drawFrostedRow(canvas, item, card, top, rowHeight, scale, withContent)
 	if item.Static {
-		if set == nil {
-			return
-		}
-		ascent, descent, _ := set.Metrics()
-		label := fitText(set, item.Label, card.w-2*theme.MenuBoxInset*scale)
-		labelWidth := int32(set.MeasureString(label))
-		baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
-		canvas.DrawString(set, card.x+(card.w-labelWidth)/2, baseline,
-			label, withContent(theme.MenuSecondaryForeground))
 		return
 	}
-
-	boxInset := theme.MenuBoxInset * scale
-	boxGapY := 3 * scale
-	boxX := card.x + boxInset
-	boxY := top + boxGapY
-	boxW := card.w - 2*boxInset
-	boxH := rowHeight - 2*boxGapY
-	radius := theme.MenuPanelRadiusValue() * scale
-	background := theme.MenuBoxFill
-	canvas.FillAndStrokeRoundRect(boxX, boxY, boxW, boxH,
-		radius, radius, radius, radius, theme.MenuBorderWidth*scale,
-		withContent(background), withContent(theme.MenuDivider))
-
-	if item.FeedUnread {
-		border := theme.MenuBorderWidth * scale
-		canvas.FillRoundRectSegment(boxX, boxY, boxW, boxH,
-			radius, radius, radius, radius,
-			boxX+border, boxY, theme.NotifyAccentWidth*scale, boxH,
-			withContent(theme.MenuForeground))
-	}
-
-	left := boxX + 12*scale
-	if item.FeedUnread {
-		left = boxX + 14*scale
-	}
-	textRight := boxX + boxW - 12*scale
+	textRight := box.x + box.w - 12*scale
 	actionLeft, actionTop, actionSize := int32(0), int32(0), int32(0)
 	hasAction := item.ActionID != "" && item.ActionIcon != 0
 	if hasAction {
@@ -75,19 +82,10 @@ func (m *Menu) drawFeedRow(canvas *render.Canvas, item Item, hovered, actionHove
 	reasonLine := 14 * scale
 	gapTitle := 3 * scale
 	gapReason := 2 * scale
-	textTop := boxY + (boxH-(metaLine+gapTitle+titleLine+gapReason+reasonLine))/2
+	textTop := box.y + (box.h-(metaLine+gapTitle+titleLine+gapReason+reasonLine))/2
 	metaTop := textTop
 	titleTop := metaTop + metaLine + gapTitle
 	reasonTop := titleTop + titleLine + gapReason
-
-	drawLine := func(face *render.FaceSet, x, lineTop, lineHeight int32, text string, colour color.RGBA) {
-		if face == nil {
-			return
-		}
-		ascent, descent, _ := face.Metrics()
-		baseline := lineTop + (lineHeight+int32(ascent)-int32(descent))/2
-		canvas.DrawString(face, x, baseline, text, withContent(colour))
-	}
 
 	source := m.cardFace(m.faces.Tiny)
 	if source == nil {
@@ -98,8 +96,7 @@ func (m *Menu) drawFeedRow(canvas *render.Canvas, item Item, hovered, actionHove
 	if source != nil {
 		if item.Trailing != "" {
 			timeWidth := int32(source.MeasureString(item.Trailing))
-			drawLine(source, textRight-timeWidth, metaTop, metaLine, item.Trailing,
-				theme.MenuSecondaryForeground)
+			drawCardLine(canvas, source, textRight-timeWidth, metaTop, metaLine, item.Trailing, withContent(theme.MenuSecondaryForeground))
 			metaMax -= timeWidth + 8*scale
 		}
 		if item.FeedTypeIcon != 0 {
@@ -113,12 +110,12 @@ func (m *Menu) drawFeedRow(canvas *render.Canvas, item Item, hovered, actionHove
 			if item.FeedUnread {
 				glyphColour = theme.MenuForeground
 			}
-			drawLine(glyphFace, metaLeft, metaTop, metaLine, glyph, glyphColour)
+			drawCardLine(canvas, glyphFace, metaLeft, metaTop, metaLine, glyph, withContent(glyphColour))
 			metaLeft += glyphWidth + 9*scale
 			metaMax -= glyphWidth + 9*scale
 		}
-		drawLine(source, metaLeft, metaTop, metaLine,
-			fitText(source, item.FeedSource, metaMax), theme.MenuSecondaryForeground)
+		drawCardLine(canvas, source, metaLeft, metaTop, metaLine,
+			fitText(source, item.FeedSource, metaMax), withContent(theme.MenuSecondaryForeground))
 	}
 
 	title := m.cardFace(m.faces.Title)
@@ -130,8 +127,8 @@ func (m *Menu) drawFeedRow(canvas *render.Canvas, item Item, hovered, actionHove
 	if hovered {
 		titleColour = theme.MenuHoverForeground
 	}
-	drawLine(title, left, titleTop, titleLine,
-		fitText(title, item.Label, textRight-left), titleColour)
+	drawCardLine(canvas, title, left, titleTop, titleLine,
+		fitText(title, item.Label, textRight-left), withContent(titleColour))
 
 	reason := m.cardFace(m.faces.Small)
 	reasonColour := theme.MenuSecondaryForeground
@@ -141,8 +138,8 @@ func (m *Menu) drawFeedRow(canvas *render.Canvas, item Item, hovered, actionHove
 	if hovered {
 		reasonColour = theme.MenuForeground
 	}
-	drawLine(reason, left, reasonTop, reasonLine,
-		fitText(reason, item.FeedReason, textRight-left), reasonColour)
+	drawCardLine(canvas, reason, left, reasonTop, reasonLine,
+		fitText(reason, item.FeedReason, textRight-left), withContent(reasonColour))
 
 	if hasAction {
 		m.drawFeedAction(canvas, item, hovered, actionHovered,
@@ -187,38 +184,14 @@ func (m *Menu) drawFeedAction(canvas *render.Canvas, item Item, cardHovered, hov
 // time at the right, and the action on the second line. Static rows are the calm
 // centred empty state.
 func (m *Menu) drawAvatarRow(canvas *render.Canvas, item Item, hovered bool, card rect,
-	top, rowHeight, scale int32, withContent func(color.RGBA) color.RGBA,
-	fillRow func(top, height int32, col color.RGBA)) {
-	set := m.cardFace(m.faces.Small)
+	top, rowHeight, scale int32, withContent func(color.RGBA) color.RGBA) {
+	box, avatarX := m.drawFrostedRow(canvas, item, card, top, rowHeight, scale, withContent)
 	if item.Static {
-		if set == nil {
-			return
-		}
-		ascent, descent, _ := set.Metrics()
-		label := fitText(set, item.Label, card.w-2*theme.MenuBoxInset*scale)
-		labelWidth := int32(set.MeasureString(label))
-		baseline := top + (rowHeight+int32(ascent)-int32(descent))/2
-		canvas.DrawString(set, card.x+(card.w-labelWidth)/2, baseline,
-			label, withContent(theme.MenuSecondaryForeground))
 		return
 	}
-
-	boxInset := theme.MenuBoxInset * scale
-	boxGapY := 3 * scale
-	boxX := card.x + boxInset
-	boxY := top + boxGapY
-	boxW := card.w - 2*boxInset
-	boxH := rowHeight - 2*boxGapY
-	radius := theme.MenuPanelRadiusValue() * scale
-	background := theme.MenuBoxFill
-	canvas.FillAndStrokeRoundRect(boxX, boxY, boxW, boxH,
-		radius, radius, radius, radius, theme.MenuBorderWidth*scale,
-		withContent(background), withContent(theme.MenuDivider))
-
 	avatarSize := theme.GitHubAvatarSize * scale
-	avatarX := boxX + 12*scale
 	centreX := avatarX + avatarSize/2
-	centreY := boxY + boxH/2
+	centreY := box.y + box.h/2
 	canvas.FillCircle(centreX, centreY, avatarSize/2, withContent(theme.MenuSelectedBackground))
 
 	initialFace := m.cardFace(m.faces.Primary)
@@ -236,7 +209,7 @@ func (m *Menu) drawAvatarRow(canvas *render.Canvas, item Item, hovered bool, car
 	}
 
 	textLeft := avatarX + avatarSize + 10*scale
-	textRight := boxX + boxW - 12*scale
+	textRight := box.x + box.w - 12*scale
 	login := m.cardFace(m.faces.Title)
 	timeFace := m.cardFace(m.faces.Tiny)
 	action := m.cardFace(m.faces.Small)
@@ -244,23 +217,13 @@ func (m *Menu) drawAvatarRow(canvas *render.Canvas, item Item, hovered bool, car
 	loginLine := 18 * scale
 	actionLine := 14 * scale
 	gap := 2 * scale
-	textTop := boxY + (boxH-(loginLine+gap+actionLine))/2
+	textTop := box.y + (box.h-(loginLine+gap+actionLine))/2
 	actionTop := textTop + loginLine + gap
-
-	drawLine := func(face *render.FaceSet, x, lineTop, lineHeight int32, text string, colour color.RGBA) {
-		if face == nil {
-			return
-		}
-		ascent, descent, _ := face.Metrics()
-		canvas.DrawString(face, x, lineTop+(lineHeight+int32(ascent)-int32(descent))/2,
-			text, withContent(colour))
-	}
 
 	labelWidth := textRight - textLeft
 	if item.Trailing != "" && timeFace != nil {
 		timeWidth := int32(timeFace.MeasureString(item.Trailing))
-		drawLine(timeFace, textRight-timeWidth, textTop, loginLine, item.Trailing,
-			theme.MenuSecondaryForeground)
+		drawCardLine(canvas, timeFace, textRight-timeWidth, textTop, loginLine, item.Trailing, withContent(theme.MenuSecondaryForeground))
 		labelWidth -= timeWidth + 8*scale
 	}
 	loginColour := theme.MenuForeground
@@ -269,8 +232,8 @@ func (m *Menu) drawAvatarRow(canvas *render.Canvas, item Item, hovered bool, car
 		loginColour = theme.MenuHoverForeground
 		actionColour = theme.MenuForeground
 	}
-	drawLine(login, textLeft, textTop, loginLine,
-		fitText(login, item.Label, labelWidth), loginColour)
+	drawCardLine(canvas, login, textLeft, textTop, loginLine,
+		fitText(login, item.Label, labelWidth), withContent(loginColour))
 
 	actionLeft := textLeft
 	if item.AvatarGlyph != 0 {
@@ -281,10 +244,10 @@ func (m *Menu) drawAvatarRow(canvas *render.Canvas, item Item, hovered bool, car
 		if glyphFace != nil {
 			glyph := string(item.AvatarGlyph)
 			glyphWidth := int32(glyphFace.MeasureString(glyph))
-			drawLine(glyphFace, actionLeft, actionTop, actionLine, glyph, actionColour)
+			drawCardLine(canvas, glyphFace, actionLeft, actionTop, actionLine, glyph, withContent(actionColour))
 			actionLeft += glyphWidth + 9*scale
 		}
 	}
-	drawLine(action, actionLeft, actionTop, actionLine,
-		fitText(action, item.AvatarAction, textRight-actionLeft), actionColour)
+	drawCardLine(canvas, action, actionLeft, actionTop, actionLine,
+		fitText(action, item.AvatarAction, textRight-actionLeft), withContent(actionColour))
 }

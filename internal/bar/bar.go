@@ -103,22 +103,16 @@ const (
 	NumModules
 )
 
-var moduleIDs = [NumModules]string{
-	"workspaces", "media", "recording", "tray", "updates",
-	"cpu", "memory", "disk", "ai", "github",
-	"bluetooth", "wifi", "volume", "battery", "clock",
-}
-
 // String returns the layout-file id for the module.
 func (id ModuleID) String() string {
 	if id >= NumModules {
 		return ""
 	}
-	return moduleIDs[id]
+	return settings.ModuleIDs[id]
 }
 
 func moduleID(name string) (ModuleID, bool) {
-	for id, candidate := range moduleIDs {
+	for id, candidate := range settings.ModuleIDs {
 		if candidate == name {
 			return ModuleID(id), true
 		}
@@ -137,28 +131,20 @@ type Layout struct {
 // defaultLayout mirrors settings.DefaultModules for a bar built without an
 // explicit SetLayout, as the tests and a missing config file do.
 func defaultLayout() Layout {
-	layout := Layout{}
-	for _, module := range settings.DefaultModules() {
-		if !module.Enabled {
-			continue
-		}
-		id, ok := moduleID(module.ID)
-		if !ok {
-			continue
-		}
-		switch module.Section {
-		case settings.SectionLeft:
-			layout.Left = append(layout.Left, id)
-		case settings.SectionCenter:
-			layout.Center = append(layout.Center, id)
-		default:
-			layout.Right = append(layout.Right, id)
-		}
-	}
-	return layout
+	return LayoutFromModules(settings.DefaultModules())
 }
 
-var defaultBarLayout = defaultLayout()
+// Publish the order and its mask together so each frame sees one layout.
+type barLayout struct {
+	Layout
+	enabled [NumModules]bool
+}
+
+func newBarLayout(layout Layout) *barLayout {
+	return &barLayout{Layout: layout, enabled: EnabledModules(layout)}
+}
+
+var defaultBarLayout = newBarLayout(defaultLayout())
 
 // LayoutFromModules converts the settings rows into the bar's per-section
 // order. Disabled rows keep their slot in the file but are not drawn, so the
@@ -242,7 +228,7 @@ type Bar struct {
 	// layout is the Phase 13 per-section order. Main hands every output the
 	// same value and a nil pointer means the built-in default, so a bar
 	// constructed directly still draws the current bar.
-	layout atomic.Pointer[Layout]
+	layout atomic.Pointer[barLayout]
 
 	// The session-only tray mode and hover state. Normal is the icon row;
 	// drawer is the chevron plus the hover-expanded icon row. Hover is per bar
@@ -757,7 +743,7 @@ func (b *Bar) SetLayout(layout Layout) {
 		Center: copyModules(layout.Center),
 		Right:  copyModules(layout.Right),
 	}
-	b.layout.Store(&copied)
+	b.layout.Store(newBarLayout(copied))
 }
 
 func copyModules(ids []ModuleID) []ModuleID {
@@ -765,7 +751,7 @@ func copyModules(ids []ModuleID) []ModuleID {
 		return nil
 	}
 	copied := make([]ModuleID, 0, len(ids))
-	seen := make(map[ModuleID]bool, len(ids))
+	var seen [NumModules]bool
 	for _, id := range ids {
 		if id >= NumModules || seen[id] {
 			continue
@@ -776,9 +762,9 @@ func copyModules(ids []ModuleID) []ModuleID {
 	return copied
 }
 
-func (b *Bar) currentLayout() Layout {
+func (b *Bar) currentLayout() *barLayout {
 	if layout := b.layout.Load(); layout != nil {
-		return *layout
+		return layout
 	}
 	return defaultBarLayout
 }
@@ -1142,9 +1128,9 @@ func (b *Bar) snapshot(scale int32, enabled [NumModules]bool) moduleSnapshot {
 	return state
 }
 
-// enabledModules turns a layout into a fixed lookup. It is a value, not a map,
+// EnabledModules turns a layout into a fixed lookup. It is a value, not a map,
 // so a paint allocates nothing and every check is a bounds check.
-func enabledModules(layout Layout) [NumModules]bool {
+func EnabledModules(layout Layout) [NumModules]bool {
 	var enabled [NumModules]bool
 	for _, section := range [3][]ModuleID{layout.Left, layout.Center, layout.Right} {
 		for _, id := range section {
@@ -1434,75 +1420,58 @@ func (b *Bar) drawLeftSection(d *moduleDraw, section []ModuleID, rightBound int3
 // sections. A lone media label keeps its exact previous width and position.
 func (b *Bar) drawCenterSection(d *moduleDraw, section []ModuleID, leftBound, rightBound int32) {
 	gap := theme.ModuleTextGap * d.scale
-	type item struct {
-		id    ModuleID
-		width int32
-		label string
-	}
-	// Measure the other centre modules first: the media title has to leave
-	// their widths and the group's gaps free, or a centred group would spill
-	// into the left or right section.
-	reserved := int32(0)
-	centreModules := 0
+	// Reserve space for visible siblings before fitting the media title.
+	var widths [NumModules]int32
+	var total, count int32
+	hasMedia := false
 	for _, id := range section {
 		if id == ModuleMedia {
-			centreModules++
+			hasMedia = true
 			continue
 		}
 		if width := d.measure(id); width > 0 {
-			reserved += width
-			centreModules++
+			widths[id] = width
+			total += width
+			count++
 		}
 	}
-	if centreModules > 1 {
-		reserved += gap * int32(centreModules-1)
-	}
-	items := make([]item, 0, len(section))
-	total := int32(0)
-	for _, id := range section {
-		switch id {
-		case ModuleMedia:
-			label, width := d.mediaLabel(leftBound, rightBound, reserved)
-			if width <= 0 {
-				continue
-			}
-			items = append(items, item{id: id, width: width, label: label})
-		default:
-			width := d.measure(id)
-			if width <= 0 {
-				continue
-			}
-			items = append(items, item{id: id, width: width})
+	var label string
+	if hasMedia {
+		label, widths[ModuleMedia] = d.mediaLabel(leftBound, rightBound, total+count*gap)
+		if widths[ModuleMedia] > 0 {
+			total += widths[ModuleMedia]
+			count++
 		}
-		if len(items) > 1 {
-			total += gap
-		}
-		total += items[len(items)-1].width
 	}
-	if len(items) == 0 {
+	if count == 0 {
 		return
 	}
+	total += (count - 1) * gap
 	x := (d.canvas.W - total) / 2
-	for _, entry := range items {
-		switch entry.id {
+	for _, id := range section {
+		width := widths[id]
+		if width <= 0 {
+			continue
+		}
+		switch id {
 		case ModuleWorkspaces:
 			right := modules.DrawWorkspacesStyledAt(d.canvas, b.faces, d.state.workspaces, d.scale, x,
 				d.workspaceStyle, d.workspaceCells)
 			b.storeWorkspaceRow(x, d.state.workspaces, d.scale)
-			d.storeBox(entry.id, x, right)
+			d.storeBox(id, x, right)
 		case ModuleMedia:
-			modules.DrawMediaText(d.canvas, b.faces, d.scale, x, entry.label, d.state.mediaPaused)
-			b.box(ModuleMedia).Store(packBox(x-6*d.scale, x+entry.width+8*d.scale))
+			modules.DrawMediaText(d.canvas, b.faces, d.scale, x, label, d.state.mediaPaused)
+			b.box(ModuleMedia).Store(packBox(x-6*d.scale, x+width+8*d.scale))
 		case ModuleTray:
-			_, _ = b.drawTrayAt(d, x+entry.width, true)
+			_, _ = b.drawTrayAt(d, x+width, true)
 		case ModuleClock:
-			left, right := d.drawClock(d.canvas, x+entry.width+theme.ClockRightInset*d.scale)
-			d.storeBox(entry.id, left, right)
+			left, right := d.drawClock(d.canvas, x+width+theme.ClockRightInset*d.scale)
+			d.storeBox(id, left, right)
 		default:
-			left, right := d.drawAtNextLeft(d.canvas, entry.id, x+entry.width+gap)
-			d.storeBox(entry.id, left, right)
+			left, right := d.drawAtNextLeft(d.canvas, id, x+width+gap)
+			d.storeBox(id, left, right)
 		}
-		x += entry.width + gap
+		x += width + gap
 	}
 }
 
@@ -1522,7 +1491,7 @@ func (b *Bar) draw(pixels []byte, width, height, stride int32, scale int32) {
 	// One layout load and one fixed-size lookup feed both the snapshot gate and
 	// the section assembly, so the frame cannot see two different layouts.
 	layout := b.currentLayout()
-	enabled := enabledModules(layout)
+	enabled := layout.enabled
 
 	d := &moduleDraw{
 		bar:           b,

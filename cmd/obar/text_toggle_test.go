@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -135,70 +134,5 @@ func TestTextSettingsFileKeepsUnknownKeys(t *testing.T) {
 	settingsMap, _ := document["settings"].(map[string]any)
 	if settingsMap["aiProvider"] != "opencode-go" {
 		t.Fatalf("settings = %#v, want aiProvider preserved", settingsMap)
-	}
-}
-
-func TestTextSaveSequencerDropsOlderWrites(t *testing.T) {
-	var saved [][]string
-	sequencer := newTextSaveSequencer(func(ids []string) error {
-		saved = append(saved, ids)
-		return nil
-	}, func(error) { t.Fatal("a successful write reported a failure") })
-
-	sequencer.seq.Store(2)
-	sequencer.write([]string{"old"}, 1)
-	if len(saved) != 0 {
-		t.Fatalf("stale write ran: %v", saved)
-	}
-	sequencer.write([]string{"new"}, 2)
-	if len(saved) != 1 || saved[0][0] != "new" {
-		t.Fatalf("newest write = %v, want [new]", saved)
-	}
-}
-
-func TestTextSaveSequencerNewestWins(t *testing.T) {
-	var saved [][]string
-	sequencer := newTextSaveSequencer(func(ids []string) error {
-		saved = append(saved, ids)
-		return nil
-	}, func(error) { t.Fatal("a successful write reported a failure") })
-
-	sequencer.seq.Store(1)
-	sequencer.write([]string{"first"}, 1)
-	sequencer.seq.Store(2)
-	sequencer.write([]string{"second"}, 2)
-	if len(saved) != 2 || saved[1][0] != "second" {
-		t.Fatalf("writes = %v, want the newest last", saved)
-	}
-}
-
-func TestFailedSaveKeepsTheInMemoryStateAndLogsOnce(t *testing.T) {
-	state := newTextModuleState(nil)
-	ids := state.toggle("disk")
-	if len(ids) != 1 || ids[0] != "disk" {
-		t.Fatalf("toggle = %v, want [disk]", ids)
-	}
-
-	saveErr := errors.New("layout is read-only")
-	failures := 0
-	sequencer := newTextSaveSequencer(func([]string) error {
-		return saveErr
-	}, func(err error) {
-		if !errors.Is(err, saveErr) {
-			t.Fatalf("reported failure = %v, want the save error", err)
-		}
-		failures++
-	})
-
-	sequencer.seq.Store(1)
-	sequencer.write(ids, 1)
-	sequencer.seq.Store(2)
-	sequencer.write(ids, 2)
-
-	if got := state.list(); len(got) != 1 || got[0] != "disk" {
-		t.Fatalf("state after failed writes = %v, want [disk]", got)
-	}
-	if failures != 1 {
-		t.Fatalf("reported %d failures, want one log line", failures)
 	}
 }
