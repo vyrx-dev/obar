@@ -126,7 +126,7 @@
       <div class="card">
         <svg class="i" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
         <h3>Brightness and volume</h3>
-        <p>A sun marks brightness and a speaker marks volume. A red crossed-out speaker means the output is muted, even if the volume is above zero.</p>
+        <p>A sun marks brightness and a speaker marks volume. A dimmed crossed-out speaker means the output is muted, even if the volume is above zero.</p>
       </div>
       <div class="card">
         <svg class="i" aria-hidden="true"><use href="assets/icons.svg#volume"/></svg>
@@ -146,7 +146,7 @@
       </table>
     </div>
 
-    <p>Volume can reach <code>200%</code>. Above <code>100%</code>, the meter stays full and turns amber. The percentage shows the actual level. Muting always takes precedence.</p>
+    <p>Volume can reach <code>200%</code>. Above <code>100%</code>, the meter stays full and turns red. The percentage shows the actual level. Muting always takes precedence.</p>
     <h3 id="external-brightness">External monitor brightness</h3>
     <p>Laptop backlight changes appear automatically. External monitors controlled by <code>ddcutil</code> usually bypass the kernel backlight interface. Run <code>obar --osd brightness 75</code> to display 75% without changing the monitor.</p>
     <p>Use this shell command in your brightness-up shortcut. Change <code>+ 10</code> to <code>- 10</code> for brightness down. The shortcut reads the new value only after a successful change.</p>

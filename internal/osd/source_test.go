@@ -54,8 +54,8 @@ func TestDrawSourceIconsAtBothScales(t *testing.T) {
 		}{
 			{Level{Percent: 50, Source: SourceBrightness}, theme.OSDForeground},
 			{volumeLevel(50, false), theme.OSDForeground},
-			{volumeLevel(150, false), theme.OSDAmplifiedForeground},
-			{volumeLevel(150, true), theme.DangerForeground},
+			{volumeLevel(150, false), theme.DangerForeground},
+			{volumeLevel(150, true), blendOver(theme.OSDCapsuleBackground, theme.OSDForegroundMuted)},
 		} {
 			pixels := render(tc.level)
 			if !hasColour(pixels, w, h, left, right, tc.ink) {

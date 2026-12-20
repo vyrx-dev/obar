@@ -688,13 +688,14 @@ var (
 	// hole in the right chain.
 	TrayPlaceholderForeground = color.RGBA{R: 0x59, G: 0x59, B: 0x59, A: 0xff}
 
-	// Only the background follows surface opacity. Mute takes precedence
-	// over the amber warning for amplified audio.
+	// Only the background follows surface opacity. Mute uses muted gray (0.4
+	// alpha) and takes precedence over the red danger tone for amplified audio
+	// above 100 %.
 	OSDCapsuleBackground   = color.RGBA{R: 0x14, G: 0x14, B: 0x14, A: 0xff}
 	OSDTrackBackground     = color.RGBA{R: 0x2b, G: 0x2b, B: 0x2b, A: 0xff}
 	OSDForeground          = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
-	OSDForegroundMuted     = DangerForeground
-	OSDAmplifiedForeground = WarningForeground
+	OSDForegroundMuted     = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0x66}
+	OSDAmplifiedForeground = DangerForeground
 
 	// Only a critical notification gets a 2 px danger accent; low and normal
 	// have no accent. The body line uses the read-tone gray.

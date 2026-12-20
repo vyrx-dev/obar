@@ -322,12 +322,13 @@ func TestCapsuleHairlineMatchesTheCardBorderLanguage(t *testing.T) {
 }
 
 func TestDrawMutedFill(t *testing.T) {
+	want := blendOver(theme.OSDTrackBackground, theme.OSDForegroundMuted)
 	for _, percent := range []int{60, 150} {
 		buffer := make([]byte, theme.OSDWidth*theme.OSDHeight*4)
 		Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, volumeLevel(percent, true), nil)
 		b, g, r, a := pixel(buffer, theme.OSDWidth, theme.OSDTrackLeftInset+20, theme.OSDHeight/2)
-		if got := (color.RGBA{R: r, G: g, B: b, A: a}); got != theme.DangerForeground {
-			t.Fatalf("muted fill at %d%% = %v, want red", percent, got)
+		if got := (color.RGBA{R: r, G: g, B: b, A: a}); got != want {
+			t.Fatalf("muted fill at %d%% = %v, want muted gray %v", percent, got, want)
 		}
 	}
 }
@@ -394,6 +395,18 @@ func hasColour(pixels []byte, width, height, x0, x1 int32, want color.RGBA) bool
 	return false
 }
 
+// blendOver is the source-over result of fg at its alpha on an opaque bg.
+func blendOver(bg, fg color.RGBA) color.RGBA {
+	sa := uint32(fg.A)
+	inv := 255 - sa
+	return color.RGBA{
+		R: byte((uint32(fg.R)*sa + uint32(bg.R)*inv) / 255),
+		G: byte((uint32(fg.G)*sa + uint32(bg.G)*inv) / 255),
+		B: byte((uint32(fg.B)*sa + uint32(bg.B)*inv) / 255),
+		A: 0xff,
+	}
+}
+
 func TestDrawShowsThePercentageLabelClearOfTheTrack(t *testing.T) {
 	for _, scale := range []int32{1, 2} {
 		faces := osdTestFacesAt(t, scale)
@@ -437,9 +450,9 @@ func TestDrawMutedPercentageUsesTheMutedTone(t *testing.T) {
 	if hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset, theme.OSDForeground) {
 		t.Fatal("muted label used the full foreground tone")
 	}
-	want := theme.OSDForegroundMuted
+	want := blendOver(theme.OSDCapsuleBackground, theme.OSDForegroundMuted)
 	if !hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset, want) {
-		t.Fatal("muted label is missing its red text")
+		t.Fatal("muted label is missing its 0.4 alpha muted gray text pixels")
 	}
 }
 
@@ -450,16 +463,19 @@ func TestDrawAmplifiedLevelWarnsOnBarAndText(t *testing.T) {
 	buffer := make([]byte, width*height*4)
 	Draw(buffer, width, height, width*4, 1, volumeLevel(120, false), faces)
 
-	// The bar fills the whole track above 100 %, in the amber warning tone.
+	// The bar fills the whole track above 100 %, in the red danger tone.
+	if theme.OSDAmplifiedForeground != theme.DangerForeground {
+		t.Fatalf("OSDAmplifiedForeground = %v, want DangerForeground %v", theme.OSDAmplifiedForeground, theme.DangerForeground)
+	}
 	fillX := theme.OSDTrackLeftInset + 30
-	if b, g, r, a := pixel(buffer, width, fillX, height/2); b != theme.OSDAmplifiedForeground.B ||
-		g != theme.OSDAmplifiedForeground.G || r != theme.OSDAmplifiedForeground.R || a != 0xff {
+	if b, g, r, a := pixel(buffer, width, fillX, height/2); b != theme.DangerForeground.B ||
+		g != theme.DangerForeground.G || r != theme.DangerForeground.R || a != 0xff {
 		t.Fatalf("amplified fill = %02x%02x%02x%02x, want %02x%02x%02x%02x",
-			b, g, r, a, theme.OSDAmplifiedForeground.B, theme.OSDAmplifiedForeground.G, theme.OSDAmplifiedForeground.R, theme.OSDAmplifiedForeground.A)
+			b, g, r, a, theme.DangerForeground.B, theme.DangerForeground.G, theme.DangerForeground.R, theme.DangerForeground.A)
 	}
 	trackRight := theme.OSDTrackLeftInset + theme.OSDTrackWidth
-	if !hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset, theme.OSDAmplifiedForeground) {
-		t.Fatal("amplified label is not in the warning tone")
+	if !hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset, theme.DangerForeground) {
+		t.Fatal("amplified label is not in the red danger tone")
 	}
 	if hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset, theme.OSDForeground) {
 		t.Fatal("amplified label kept the normal foreground tone")
