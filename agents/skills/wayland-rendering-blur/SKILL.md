@@ -38,7 +38,7 @@ Bound optionally in `internal/wl/registry.go` (`Globals.BackgroundEffect`, bindi
 - **Per-surface contracts**:
   - `barBlurRegion` (`internal/bar/bar.go`): full strip when dimmed, `nil` when opaque.
   - `Menu.blurRegion` (`internal/menu/menu.go`): animated card/prompt plate clipped to the card rect with `cardCornerRadii`.
-  - `osd.BlurRectsForSize` (`internal/osd/osd.go`): `240×48` capsule sharing `capsuleRect` with `osd.Draw` and `OSDCapsuleRadius` (`8 px`).
+  - `osd.BlurRectsForSize` (`internal/osd/osd.go`): `240×54` capsule sharing `capsuleRect` with `osd.Draw` and `OSDCapsuleRadiusValue()` (`0` sharp default or `settings.borderRadius`).
   - `notify.toastBlurRects` (`internal/notify/draw.go`): per-toast rounded rects using the exact `drawState`/`drawTime` captured by `Draw`, clipped square at the sliding right edge so transparent strip padding is never frosted.
 
 ## Software Canvas & FreeType (`internal/render/`)

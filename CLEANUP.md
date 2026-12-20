@@ -34,8 +34,9 @@ None of the six evaluated skills were blindly installed; each was read directly 
 | Post-PR #131 (`efb3f73`) | **Warm idle** (`settle=12s`, fixed `measure-idle.sh`) | `360,766` | **22.89 MiB** (`23,441 kB`) | `9,236` / `13,781` / `424 kB` | `28.11 MiB` | `0.52%` | `31` | `0` | `2,776` | `16` | `16.63 MB` |
 | Post-PR #133 (`3f7c7a5`) | **Warm idle** (`settle=12s`, live desktop + warm scan active) | `381,078` | **23.57 MiB** (`24,132 kB`) | `10,292` / `13,416` / `424 kB` | `29.27 MiB` | `0.60%` | `36` | `0` | `3,379` | `19` | `16.70 MB` (`12 MB` stripped Nix build) |
 | Post-PR #133 (`3f7c7a5`, live bar) | Live session snapshot (`PID 147946`, post-warm) | `259,887` | **23.13 MiB** (`23,690 kB`) | `9,920` / `13,346` / `424 kB` | `28.15 MiB` | — | — | — | — | — | `16.70 MB` |
+| **Post-PR #142 (`f9aae41`, final)** | **Warm idle** (`settle=12s`, warm cache copy, quiet host) | `599,414` | **22.09 MiB** (`22,619 kB`) | `9,240` / `13,167` / `212 kB` | `27.00 MiB` | `0.72%` | `43` | `0` | `2,275` | `17` | `16.70 MB` (`12 MB` stripped Nix build) |
 
-*(Note: After PR #132 fixed the `xdg-user-dir` `$HOME` sentinel bug, isolated benchmark runs now properly discover `~/Pictures/Wallpapers` and run startup cache warming during the settle window. `Pss_File` dropped by ~365–435 kB after PR #133 deduplicated the 12 px Nerd Font face, and idle PSS remains below the 25 MiB target.)*
+*(Note: Final warm-idle PSS is **22.09 MiB** — 715 kB below the 22.79 MiB warm baseline and **2.91 MiB under the 25 MiB target**, with `Pss_File` down to `13,167 kB`, `0` child ticks, flat `17 -> 17` threads, and `wallpaper_warm_logged=1` settling cleanly inside the 12 s settle window.)*
 
 ---
 
@@ -51,11 +52,11 @@ Every finding below was verified by reading source files, tracing callers, and r
 - [x] **P1.1 — Disk/timer/notification self-dismissal cleanup gap** (`cmd/obar/main.go`): Fixed in PR #132 (`5dc4069`) via unified `closeMenuBatch`.
 - [x] **P1.2 — Closed reusable cards retain `m.items`, cover art & plaintext prompt data** (`internal/menu/menu.go`): Fixed in PR #130 (`7eabfa4`); settled close releases transient card content and masked prompt draw snapshots never store plaintext.
 - [x] **P1.3 — `closeMenus()` reconciles demand 13 times per close** (`cmd/obar/main.go`): Fixed in PR #132 (`5dc4069`); `closeMenuBatch` reconciles demand once and consolidates the 7 optional backends into one table.
-- [ ] **P1.4 — Duplicated inotify watcher (~250 LOC)** (`internal/lastupdate/lastupdate.go` vs `internal/nixupdate/nixupdate.go`): Deferred — keep separate unless a clean, zero-bloat consolidation is warranted later.
+- [ ] **P1.4 — Duplicated inotify watcher (~250 LOC)** (`internal/lastupdate/lastupdate.go` vs `internal/nixupdate/nixupdate.go`): Intentionally kept separate — avoids adding a forced abstraction package for two distinct, stable watchers with different semantics.
 - [x] **P1.5 — Dead GitHub profile & legacy `cmd/obar/github.go` code + fixtures**: Removed in PR #131 (`efb3f73`).
 - [x] **P1.6 — Obsolete inline password prompt in `internal/menu/menu.go`**: Removed in PR #130 (`7eabfa4`).
 - [x] **P1.7 — Multi-source-of-truth catalogues**: Unified in PR #132 (`5dc4069`) across `cmd/obar/commands.go`, `internal/bar/bar.go`, `cmd/obar/lifecycle.go`, and `internal/settings/settings.go`.
-- [x] **P1.8 — Benchmark accuracy & settle window**: Fixed in PR #129 (`cb5e440`), PR #131 (`efb3f73`), and PR #134 (`smaps_rollup` PSS, `/proc/$pid/stat` process-wide + child CPU ticks, `OBAR_BENCH_SETTLE=12`, accurate warm log check).
+- [x] **P1.8 — Benchmark accuracy & settle window**: Fixed in PR #129 (`cb5e440`), PR #131 (`efb3f73`), and PR #134 (`a543272`: `smaps_rollup` PSS, `/proc/$pid/stat` process-wide + child CPU ticks, `OBAR_BENCH_SETTLE=12`, accurate warm log check).
 
 ### P2 — Dead Symbols, Helper Duplication, Cross-Distro Polish & Static Lint
 - [x] **P2.1 — Dead production symbols & unused test helpers**: Removed in PR #131 (`efb3f73`, **-877 net LOC**, 0 new files, 2 dead JSON fixtures deleted).
@@ -63,11 +64,11 @@ Every finding below was verified by reading source files, tracing callers, and r
 - [x] **P2.3 — High-value helper deduplication**: Completed in PR #132 (`5dc4069`, **-522 net LOC**): generic `saveSequencer[T]` replacing 3 identical sequencers (deleted `cmd/obar/layout_save.go`), shared frosted-card row helpers across `internal/menu/feed.go` and `notification.go`, unified row-geometry traversal in `internal/menu/menu.go`, cached layout masks & single-pass center measurement in `internal/bar/bar.go`. *(Remaining small helpers like `dbusutil`/`logFailure` intentionally left separate where abstraction adds more ceremony than clarity.)*
 - [ ] **P2.4 — Optional god-file file splits** (`menu.go`, `main.go`, `bar.go`): Deferred to avoid file-count bloat while paused; hot-spot geometry and lifecycle logic already simplified in place.
 - [x] **P2.5 — Idle CPU & Memory optimizations**: Completed in PR #133 (`3f7c7a5`): per-scale font face deduplication (`Fallback`/`EventIcon`), narrowed `tray` D-Bus `PropertiesChanged` matches (`WithMatchArg(0, iface)`), unchanged volume/niri repaint suppression, cached-PID batched `/proc` recording scan with reused scratch buffer, and deadline-aware slow-consumer `WakeAt` scheduling.
-- [x] **P2.6 — Stale docs, comments & duplicate tests**: Cleaned in PR #131 (`efb3f73`).
-- [x] **P2.7 — Cross-Linux-distro compatibility audit**:
-  - Fixed `xdg-user-dir PICTURES` `$HOME` sentinel & lowercase `Pictures/wallpapers` in PR #132 (`5dc4069`).
+- [x] **P2.6 — Stale docs, comments & duplicate tests**: Cleaned in PR #131 (`efb3f73`), followed by agent context/skills and final `README.md`/`DEPENDENCIES.md` passes.
+- [x] **P2.7 — Cross-Linux-distro compatibility**:
   - Added optional `OBAR_RECORD_CMD` override in PR #133 (`3f7c7a5`) so non-personal setups don't depend on `~/Scripts/screenrecord`.
-  - Planned in `TODO.md`: explicit `wallpaperDir` + optional provider selection in the single config file (scanning only the configured dir, defaulting to `swaybg` without bloated fallback chains).
+  - Added configurable `settings.wallpaperDir` (seeded to `<XDG Pictures>/Wallpapers` / `~/Pictures/Wallpapers`, resolved in-process from `XDG_PICTURES_DIR` -> `${XDG_CONFIG_HOME:-~/.config}/user-dirs.dirs` -> `~/Pictures` with `$HOME` sentinel handling and zero subprocess forks) and removed unnecessary multi-directory fallback scanning in PR #142 (`f9aae41`, `-29` net LOC).
+  - Kept `swaybg` as default provider; pluggable wallpaper providers and evaluating a single-file `layout.json` -> `config.json` rename stay tracked in `TODO.md`.
 
 ---
 
@@ -81,10 +82,11 @@ Every finding below was verified by reading source files, tracing callers, and r
 | **PR #131** | `refactor/dead-code-and-lint-pr3` | Remove dead code & fixtures (P1.5, P2.1), fix all lint issues (P2.2), stale docs/comments (P2.6), sharpen `scripts/measure-idle.sh` | **`-877`** | **Merged (`efb3f73`)** |
 | **PR #132** | `refactor/lifecycle-and-dedup` | Cross-distro wallpaper dir fix, P1.1 self-dismissal, P1.3 `closeMenuBatch`, P1.7 catalogues, P2.3 generic `saveSequencer[T]`, shared menu helpers, `bar.go` single-pass layout | **`-522`** | **Merged (`5dc4069`)** |
 | **PR #133** | `perf/idle-cpu-and-memory` | Font face dedup, narrowed tray D-Bus matches, unchanged audio/niri repaint suppression, batched/cached `/proc` scan, deadline-aware slow scheduling, `OBAR_RECORD_CMD` | `+129` | **Merged (`3f7c7a5`)** |
-| **PR #134** | `chore/repo-readiness-and-docs` | `.golangci.yml`, `.github/` issue/security/dependabot templates, `flake.nix` package (`nix build` verified, `12 MB` stripped), `CLEANUP.md` & `TODO.md` updates | — | **In progress** |
+| **PR #134** | `chore/repo-readiness-and-docs` | `.golangci.yml`, `.github/` issue/security/dependabot templates, `flake.nix` package (`nix build` verified, `12 MB` stripped), `CLEANUP.md` & `TODO.md` updates | — | **Merged (`a543272`)** |
+| **PR #142** | `feat/wallpaper-dir-setting` | Configurable `settings.wallpaperDir` defaulting to `<XDG Pictures>/Wallpapers`, hot-reload, in-process XDG parsing, remove multi-dir fallback scans | **`-29`** | **Merged (`f9aae41`)** |
 | **Local branch** | `ci/workflows-and-repo-readiness` | `.github/workflows/ci.yml` + `.github/workflows/release.yml` (ready locally; requires `workflow` OAuth scope or SSH push to upload) | — | **Ready to push** |
 
-*(Cumulative code PRs #130–#133 net change across Go codebase: **-1,139 LOC**, with `0` golangci-lint issues and full `-race` test suite green.)*
+*(Cumulative code PRs #130–#133 + #142 net change across Go codebase: **-1,168 LOC**, with `0` golangci-lint issues, full `-race` test suite green, and **22.09 MiB** warm-idle PSS.)*
 
 ---
 
@@ -94,6 +96,11 @@ Every finding below was verified by reading source files, tracing callers, and r
 - **Landed in PR #134:** `.golangci.yml` (v2, `0 issues`), `.github/ISSUE_TEMPLATE/bug.yml`, `.github/ISSUE_TEMPLATE/config.yml`, `.github/SECURITY.md`, `.github/dependabot.yml`, and `flake.nix` `packages.x86_64-linux.default` (verified locally with `nix build .#default` -> `12 MB` stripped binary).
 - **Ready on local branch `ci/workflows-and-repo-readiness`:** `.github/workflows/ci.yml` and `.github/workflows/release.yml` (not pushed because the current `gh` OAuth token lacks the `workflow` scope; push via SSH or after `gh auth refresh -s workflow`).
 - **Automated idle benchmarks in CI:** GitHub-hosted runners lack a live Wayland compositor (`niri` / `zwlr_layer_shell_v1` + D-Bus desktop services), so keep `scripts/measure-idle.sh` as the standardized local Wayland gate.
+
+### CodeRabbit Free / OSS Tier Evaluation
+- **Private repos (Free plan):** PR summaries only (1/dev/hr) — no inline PR reviews or PR chat. Since `vyrx-dev/obar` is currently private, enabling it now adds almost no review value.
+- **Public repos (Open Source tier):** Full AI PR reviews + built-in linters, but repos under 10 stars require manual `@coderabbitai review` triggers, pushes consume hourly rate limits, and automated comments overlap with our existing `golangci-lint` + `go test -race` + agent review gates.
+- **Decision:** Skip adding CodeRabbit (and avoid `.coderabbit.yaml` config bloat) for now. Revisit only after going public if external contributor PR volume justifies automated first-pass triage.
 
 ### Versioning & Release Strategy Evaluation (Pending User Approval — No Tags/Releases Deleted)
 Current state verified on 2026-12-20:

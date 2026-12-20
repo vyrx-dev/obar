@@ -1,5 +1,12 @@
 # Progress
 
+## Pre-release cleanup (PRs #128–#142)
+
+- **OSD & menu safety (`#128`, `#130`)**: Muted gray `OSDForegroundMuted` and red `OSDAmplifiedForeground` (`>100%` unmuted); retired `Menu.confirm` callbacks safely on close/reopen, added copy-on-write cloning for split-slider snapshots, released transient card content on settled close, prevented masked prompts from storing plaintext in draw snapshots, and removed the obsolete inline prompt.
+- **Dead-code removal, lint & deduplication (`#131`, `#132`)**: Removed dead GitHub profile code, unused helpers, and dead JSON fixtures (`-877` LOC), fixed all `golangci-lint` issues (`0 issues`), unified `closeMenuBatch` (fixing disk/timer/notification self-dismissal cleanup and reconciling demand once per close), consolidated catalogues (`commands.go`, `bar.go`, `lifecycle.go`, `settings.go`), replaced 3 save sequencers with generic `saveSequencer[T]`, shared menu frosted-card/row helpers, and cached layout masks with single-pass center measurement (`-522` LOC).
+- **Idle performance & cross-distro support (`#133`, `#134`, `#142`)**: Deduplicated per-scale 12 px Nerd Font faces, narrowed `tray` D-Bus `PropertiesChanged` matches, suppressed unchanged volume/niri bar repaints, switched `/proc` recording scan to cached-PID batched reads with reused buffers, moved slow consumers to deadline-aware `WakeAt` scheduling, added `OBAR_RECORD_CMD` override, added `.golangci.yml` / `.github/` templates / `flake.nix` default package (`12 MB` stripped binary), and added configurable `settings.wallpaperDir` (seeded to `<XDG Pictures>/Wallpapers`, resolved in-process from XDG user-dirs with hot-reload and `-wallpaper-dir` override, scanning only the configured directory; `-29` LOC).
+- **Verification**: Cumulative Go code change across PRs #130–#133 + #142 is **`-1,168` net LOC**, `gofmt`/`go vet`/`go build`/`go test -race -count=1 ./...` pass, `golangci-lint run ./...` reports `0 issues.`, and warm-idle `scripts/measure-idle.sh` (`OBAR_BENCH_SETTLE=12`, isolated copy of user layout + warm cache) measured **22.09 MiB PSS** (`27.00 MiB` RSS, `0` child ticks, flat `17` threads, `wallpaper_warm_logged=1`). See [CLEANUP.md](CLEANUP.md) for the full audit and benchmark ledger.
+
 ## 0.8.4
 
 The brightness watcher now keeps listening when a sysfs change reports both
