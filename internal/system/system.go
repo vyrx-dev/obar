@@ -12,6 +12,7 @@ package system
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -33,11 +34,6 @@ const (
 	procRootPath  = "/proc"
 	diskMountPath = "/"
 
-	// The owner's screenrecording-indicator script looks for this process
-	// with pgrep, so both a script launch and a direct run are detected.
-	recordingProcess    = "gpu-screen-recorder"
-	recordingCommPrefix = "gpu-screen-rec"
-
 	tickInterval = 2 * time.Second
 	diskInterval = 30 * time.Second
 	// Waybar's CPU module takes a second sample 100 ms after its baseline so the
@@ -45,6 +41,17 @@ const (
 	// recurring one.
 	cpuWarmup = 100 * time.Millisecond
 )
+
+// recordingProcesses lists the Linux Wayland screen recorders the bar detects
+// and can stop. Linux truncates comm to 15 bytes, hence the shorter prefixes.
+var recordingProcesses = []struct {
+	name       []byte
+	commPrefix []byte
+}{
+	{name: []byte("gpu-screen-recorder"), commPrefix: []byte("gpu-screen-rec")},
+	{name: []byte("wf-recorder"), commPrefix: []byte("wf-recorder")},
+	{name: []byte("wl-screenrec"), commPrefix: []byte("wl-screenrec")},
+}
 
 // Sampling chooses which system metrics the shared worker actually reads.
 // Heartbeat asks for the shared 2 s tick and Updates signal without probing any
@@ -436,12 +443,7 @@ func (c *Client) recordingRunning(root string, selfPID int) (bool, error) {
 		c.procBuffer = make([]byte, 4096)
 	}
 	self := strconv.Itoa(selfPID)
-	matches := func(pid string) bool {
-		// Reading argv is expensive. Only fetch it for a plausible comm.
-		return bytes.Contains(readProcFile(root+"/"+pid+"/comm", c.procBuffer), []byte(recordingCommPrefix)) &&
-			cmdlineHasRecorder(readProcFile(root+"/"+pid+"/cmdline", c.procBuffer))
-	}
-	if pid := c.recorderPID; pid != "" && pid != self && matches(pid) {
+	if pid := c.recorderPID; pid != "" && pid != self && procIsRecorder(root, pid, c.procBuffer) {
 		return true, nil
 	}
 	c.recorderPID = ""
@@ -454,7 +456,7 @@ func (c *Client) recordingRunning(root string, selfPID int) (bool, error) {
 	for {
 		names, err := directory.Readdirnames(64)
 		for _, name := range names {
-			if name != self && isPID(name) && matches(name) {
+			if name != self && isPID(name) && procIsRecorder(root, name, c.procBuffer) {
 				c.recorderPID = name
 				return true, nil
 			}
@@ -466,6 +468,151 @@ func (c *Client) recordingRunning(root string, selfPID int) (bool, error) {
 			return false, err
 		}
 	}
+}
+
+// procIsRecorder checks comm first because reading argv is more expensive; a
+// cmdline read only happens for a plausible recorder name.
+func procIsRecorder(root, pid string, buffer []byte) bool {
+	comm := readProcFile(root+"/"+pid+"/comm", buffer)
+	for _, recorder := range recordingProcesses {
+		if bytes.Contains(comm, recorder.commPrefix) {
+			return bytes.Contains(readProcFile(root+"/"+pid+"/cmdline", buffer), recorder.name)
+		}
+	}
+	return false
+}
+
+// StopRecording asks every running screen recorder owned by the current user
+// to stop gracefully with SIGINT, escalating to SIGKILL after a grace period.
+func StopRecording(ctx context.Context) error {
+	return stopRecording(ctx, procRootPath, os.Getpid(), os.Getuid(), unix.Kill, 100*time.Millisecond, 5*time.Second)
+}
+
+// stopRecording is the testable core of StopRecording. It only signals
+// recorder processes whose real UID matches selfUID and pauses between polls
+// so the recorder can finalize and save its file before a forced kill.
+func stopRecording(ctx context.Context, procRoot string, selfPID, selfUID int, signalFn func(int, unix.Signal) error, pollInterval, gracePeriod time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	pids, err := recorderPIDs(procRoot, selfPID, selfUID)
+	if err != nil {
+		return err
+	}
+	if len(pids) == 0 {
+		return nil
+	}
+
+	var signalErr error
+	recordSignalErr := func(err error) {
+		if err != nil && !errors.Is(err, unix.ESRCH) && signalErr == nil {
+			signalErr = err
+		}
+	}
+	for _, pid := range pids {
+		recordSignalErr(signalFn(pid, unix.SIGINT))
+	}
+
+	buffer := make([]byte, 4096)
+	remaining := pids
+	timer := time.NewTimer(gracePeriod)
+	defer timer.Stop()
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+	for {
+		remaining = filterAlive(procRoot, remaining)
+		if len(remaining) == 0 {
+			return signalErr
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			for _, pid := range remaining {
+				pidText := strconv.Itoa(pid)
+				// Recheck ownership and identity before SIGKILL so a reused PID
+				// can never be killed as a stale recorder.
+				if !procIsRecorder(procRoot, pidText, buffer) {
+					continue
+				}
+				status := readProcFile(procRoot+"/"+pidText+"/status", buffer)
+				if uid, ok := procUID(status); !ok || uid != selfUID {
+					continue
+				}
+				recordSignalErr(signalFn(pid, unix.SIGKILL))
+			}
+			return signalErr
+		case <-ticker.C:
+		}
+	}
+}
+
+// recorderPIDs scans procRoot for recorder processes owned by selfUID, skipping
+// selfPID so obar never signals itself.
+func recorderPIDs(procRoot string, selfPID, selfUID int) ([]int, error) {
+	directory, err := os.Open(procRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer directory.Close()
+	self := strconv.Itoa(selfPID)
+	buffer := make([]byte, 4096)
+	var pids []int
+	for {
+		names, err := directory.Readdirnames(64)
+		for _, name := range names {
+			if name == self || !isPID(name) {
+				continue
+			}
+			if !procIsRecorder(procRoot, name, buffer) {
+				continue
+			}
+			status := readProcFile(procRoot+"/"+name+"/status", buffer)
+			if uid, ok := procUID(status); !ok || uid != selfUID {
+				continue
+			}
+			pid, convErr := strconv.Atoi(name)
+			if convErr != nil {
+				continue
+			}
+			pids = append(pids, pid)
+		}
+		if err == io.EOF {
+			return pids, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+func filterAlive(procRoot string, pids []int) []int {
+	alive := pids[:0]
+	for _, pid := range pids {
+		if _, err := os.Stat(procRoot + "/" + strconv.Itoa(pid)); err == nil || !os.IsNotExist(err) {
+			alive = append(alive, pid)
+		}
+	}
+	return alive
+}
+
+// procUID returns the real UID from the first Uid: line of /proc/<pid>/status.
+func procUID(status []byte) (int, bool) {
+	for _, line := range bytes.Split(status, []byte{'\n'}) {
+		if !bytes.HasPrefix(line, []byte("Uid:")) {
+			continue
+		}
+		fields := strings.Fields(string(line))
+		if len(fields) < 2 {
+			return 0, false
+		}
+		uid, err := strconv.Atoi(fields[1])
+		if err != nil {
+			return 0, false
+		}
+		return uid, true
+	}
+	return 0, false
 }
 
 func isPID(name string) bool {
@@ -493,11 +640,15 @@ func readProcFile(path string, buffer []byte) []byte {
 	return buffer[:n]
 }
 
-// cmdlineHasRecorder matches any argument, mirroring pgrep -f: a wrapper such
-// as "bash -c 'gpu-screen-recorder ...'" counts as much as the binary itself.
+// cmdlineHasRecorder matches any argument across the known recorder binaries.
 func cmdlineHasRecorder(cmdline []byte) bool {
-	// The needle contains no NUL, so a match cannot span arguments.
-	return bytes.Contains(cmdline, []byte(recordingProcess))
+	for _, recorder := range recordingProcesses {
+		// The needle contains no NUL, so a match cannot span arguments.
+		if bytes.Contains(cmdline, recorder.name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Client) setCPU(percentage int, ok bool) {

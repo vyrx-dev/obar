@@ -125,7 +125,7 @@ nix develop --command go install ./cmd/obar</code></pre>
           <tr><td>Wallpapers</td><td>Put images in <code>~/Pictures/Wallpapers</code>. ImageMagick handles large previews. Install <code>swaybg</code> to apply a wallpaper.</td></tr>
           <tr><td>GitHub</td><td>Install <code>gh</code> and run <code>gh auth login</code> with notification access.</td></tr>
           <tr><td>AI usage</td><td>Configure your accounts in <code>ai-usagebar</code>. Verify them with <code>ai-usagebar usage --json</code>.</td></tr>
-          <tr><td>Recording</td><td><code>gpu-screen-recorder</code> for detection. Clicking the dot runs <code>~/Scripts/screenrecord</code>.</td></tr>
+          <tr><td>Recording</td><td>One of <code>gpu-screen-recorder</code>, <code>wf-recorder</code> or <code>wl-screenrec</code>. OBAR detects it and clicking the dot stops it natively; set <code>OBAR_RECORD_CMD</code> to override the click action.</td></tr>
           <tr><td>Links</td><td><code>xdg-open</code> from <code>xdg-utils</code> opens the wiki, sponsorship page and GitHub links.</td></tr>
         </tbody>
       </table>

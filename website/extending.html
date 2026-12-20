@@ -221,7 +221,7 @@ var cardCommands = []cardCommand{
       <li>Update <code>internal/settings/settings_test.go</code> and <code>internal/bar/layout_test.go</code> whenever <code>ModuleIDs</code> or <code>TextModuleIDs</code> changes.</li>
       <li>Unit-test the renderer on an in-memory <code>[]byte</code> buffer. Assert the returned ink bounds and the hidden <code>(0, 0)</code> case at scale 1 and 2.</li>
       <li>For D-Bus backends, start a private <code>dbus-daemon</code> and set <code>DBUS_SESSION_BUS_ADDRESS</code>. Never touch the real session or system bus.</li>
-      <li>For CLI backends, write an executable fake into <code>t.TempDir()</code>, prepend it to <code>PATH</code>, and feed golden JSON. Never run the real <code>gh</code> or the owner's recording script.</li>
+      <li>For CLI backends, write an executable fake into <code>t.TempDir()</code>, prepend it to <code>PATH</code>, and feed golden JSON. Never run the real <code>gh</code> or stop a live recorder process.</li>
       <li>Use <code>testutil.ShortTempDir(t)</code> for Unix sockets; <code>sun_path</code> is capped at 108 bytes.</li>
       <li>Run under <code>-race</code>, stop every goroutine and timer in <code>t.Cleanup</code>, and run <code>scripts/measure-idle.sh</code> if the change adds rendering, ticks, buffers, surfaces or background work.</li>
     </ul>

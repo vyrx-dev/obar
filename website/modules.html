@@ -425,14 +425,14 @@
       <article class="module-doc" id="module-recording">
         <h3><code>recording</code> <span class="slot">right · default</span></h3>
         <div class="facts">
-          <div><b>source</b><span><code>/proc</code> scan for <code>gpu-screen-recorder</code></span></div>
-          <div><b>requires</b><span>Running <code>gpu-screen-recorder</code> for the dot; executable <code>~/Scripts/screenrecord</code> for click toggle</span></div>
+          <div><b>source</b><span><code>/proc</code> scan for <code>gpu-screen-recorder</code>, <code>wf-recorder</code> and <code>wl-screenrec</code></span></div>
+          <div><b>requires</b><span>Running <code>gpu-screen-recorder</code>, <code>wf-recorder</code> or <code>wl-screenrec</code> for the dot; optional <code>OBAR_RECORD_CMD</code> override</span></div>
           <div><b>state</b><span>red dot while recording · hidden otherwise</span></div>
-          <div><b>action</b><span>left-click runs <code>~/Scripts/screenrecord</code></span></div>
+          <div><b>action</b><span>left-click stops the recorder with <code>SIGINT</code> (escalating to <code>SIGKILL</code> after 5 s) or runs <code>OBAR_RECORD_CMD</code></span></div>
           <div><b>cadence</b><span>shared 2-second system tick; no dedicated timer</span></div>
-          <div><b>fallback</b><span>No recorder: dot hidden. Missing script: click logs once and does nothing.</span></div>
+          <div><b>fallback</b><span>No recorder: dot hidden. Stop or override errors: logged once and ignored.</span></div>
         </div>
-        <p>The dot appears only while a <code>gpu-screen-recorder</code> process is running. Clicking it runs the toggle script at <code>~/Scripts/screenrecord</code>; if the script is missing or not executable, one line is logged and the bar keeps running. The module never starts the recorder itself.</p>
+        <p>The dot appears only while one of the supported recorder processes is running. By default clicking it sends <code>SIGINT</code> to the recorder owned by the same user, waits up to 5 seconds for it to finalize, then escalates to <code>SIGKILL</code> only if the same process is still running. Set <code>OBAR_RECORD_CMD</code> to run a custom command instead. The module never starts a recorder by itself.</p>
       </article>
 
       <article class="module-doc" id="module-tray">

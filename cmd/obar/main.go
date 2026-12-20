@@ -52,9 +52,16 @@ import (
 // version is overridden at release build time via -ldflags "-X main.version=...".
 var version = "0.8.4"
 
-// recordingScriptFailureOnce keeps a missing or unexecutable screenrecord
-// script from logging one line per click.
+// recordingScriptFailureOnce keeps a missing or failing user recording command
+// from logging one line per click.
 var recordingScriptFailureOnce sync.Once
+
+// recordingStopInFlight prevents rapid clicks on the recording dot from
+// stacking concurrent stop loops.
+var recordingStopInFlight atomic.Bool
+
+// recordingStop is a seam for tests; production uses the native stop helper.
+var recordingStop = system.StopRecording
 
 // errNoMediaPlayer is the clean `--menu media` failure when nothing is shown.
 var errNoMediaPlayer = errors.New("no player")
@@ -79,37 +86,39 @@ func notifyNamedIcon(name string, size int32) (*image.NRGBA, bool) {
 	return icon, icon != nil
 }
 
-// runRecordingScript runs a user-supplied toggle command or the original
-// screenrecord script. The recording probe observes the result independently.
-func runRecordingScript() {
-	var cmd *exec.Cmd
+// stopOrRunRecording stops the active recorder natively unless the user
+// supplied OBAR_RECORD_CMD, in which case that command runs instead. The
+// recording probe observes the result independently.
+func stopOrRunRecording() {
+	if !recordingStopInFlight.CompareAndSwap(false, true) {
+		return
+	}
+	defer recordingStopInFlight.Store(false)
+
 	if command := strings.TrimSpace(os.Getenv("OBAR_RECORD_CMD")); command != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		var cmd *exec.Cmd
 		if path, err := exec.LookPath(command); err == nil {
-			cmd = exec.Command(path)
+			cmd = exec.CommandContext(ctx, path)
 		} else {
-			cmd = exec.Command("sh", "-c", command)
+			cmd = exec.CommandContext(ctx, "sh", "-c", command)
 		}
-	} else {
-		home, err := os.UserHomeDir()
-		if err != nil {
+		if err := cmd.Run(); err != nil {
+			recordingScriptFailureOnce.Do(func() {
+				log.Printf("obar: screen recording: %v", err)
+			})
+		}
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := recordingStop(ctx); err != nil {
+		recordingScriptFailureOnce.Do(func() {
 			log.Printf("obar: screen recording: %v", err)
-			return
-		}
-		cmd = exec.Command(filepath.Join(home, "Scripts", "screenrecord"))
+		})
 	}
-	err := cmd.Run()
-	if err == nil {
-		return
-	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		// The script reports its own failures with notify-send. It also ends
-		// with a pkill aimed at Waybar, which exits 1 on this host.
-		return
-	}
-	recordingScriptFailureOnce.Do(func() {
-		log.Printf("obar: screen recording: %v", err)
-	})
 }
 
 // A missing sink shows a placeholder. Only unmuted text mode displays
@@ -6513,7 +6522,7 @@ func main() {
 				case targetRecording:
 					if event.button == wl.BtnLeft {
 						closeMenus()
-						go runRecordingScript()
+						go stopOrRunRecording()
 					}
 				case targetMemory:
 					if event.button == wl.BtnLeft {

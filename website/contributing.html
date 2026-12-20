@@ -187,7 +187,7 @@ XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
 
     <h2 id="testing">Testing rules</h2>
     <ul>
-      <li><strong>No host side effects.</strong> Tests never talk to the real session or system bus, the real <code>gh</code>, the real <code>ai-usagebar</code>, <code>~/Scripts/screenrecord</code>, or apply real wallpapers through <code>swaybg</code>.</li>
+      <li><strong>No host side effects.</strong> Tests never talk to the real session or system bus, the real <code>gh</code>, the real <code>ai-usagebar</code>, a real screen recorder, or apply real wallpapers through <code>swaybg</code>.</li>
       <li><strong>Private D-Bus.</strong> The <code>internal/mpris</code>, <code>internal/bluetooth</code>, <code>internal/tray</code> and <code>internal/notify</code> packages spin up an isolated <code>dbus-daemon</code> per test and set <code>DBUS_SESSION_BUS_ADDRESS</code>. Reuse that pattern.</li>
       <li><strong>Fake CLI shims.</strong> For <code>internal/github</code>, <code>internal/aiusage</code> and <code>internal/wallpaper</code>, write an executable shell script into <code>t.TempDir()</code>, prepend it to <code>PATH</code>, and feed golden JSON or image fixtures.</li>
       <li><strong>Short socket paths.</strong> Linux <code>sun_path</code> is capped at 108 bytes. Use <code>testutil.ShortTempDir(t)</code> from <code>internal/testutil</code> for IPC, <code>$NIRI_SOCKET</code> and private D-Bus sockets.</li>

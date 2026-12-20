@@ -27,6 +27,21 @@ Active roadmap for **OBAR**. Current architecture, invariants, and benchmark bas
 - [ ] **Native OBAR screenshot (`obar --screenshot`)**
   - Built-in region/output/fullscreen capture and annotation workflow using Wayland `wlr-screencopy` + existing `internal/wl`/`internal/render` surfaces, clipboard + file save, and native toast feedback without heavy external GUI daemons. See [docs/research/screenshot.md](docs/research/screenshot.md).
 
+## Maintainability (Deferred Post-v0.1.0)
+
+- [ ] **Incrementally split the two large Go files**
+  - Splitting `cmd/obar/main.go` (6,954 LOC) and `internal/menu/menu.go`
+    (7,409 LOC) is intentionally deferred until after the public `v0.1.0`
+    release: a broad pre-launch refactor has high regression risk for low
+    immediate user benefit.
+  - After `v0.1.0`, extract in small, test-backed steps in this order:
+    - `internal/menu/menu.go` → `internal/menu/segments.go`,
+      `internal/menu/sliders.go`, `internal/menu/switches.go`,
+      `internal/menu/placement.go`, `internal/menu/surface.go`
+    - `cmd/obar/main.go` → `cmd/obar/settings_apply.go`,
+      `cmd/obar/battery_menu.go`, `cmd/obar/input_dispatch.go`,
+      `cmd/obar/outputs.go`
+
 ## Explicitly Out of Scope (Unless Requested)
 
 - **Client-side wallpaper blur fallback**: Compositors without `xray` blur (`niri` 26.04 and Hyprland support `xray`; stock Sway/labwc/river lack blur and KWin lacks `xray`) keep opaque `1.0` as the clean default rather than taking heavy client-side wallpaper snapshots.
