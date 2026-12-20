@@ -46,18 +46,22 @@ func overlayPlacement(position theme.BarPosition, margin int32) theme.OverlayPla
 	}
 }
 
+// volumeLevel is the common test snapshot: volume source, given percent/mute.
+func volumeLevel(percent int, muted bool) Level {
+	return Level{Percent: percent, Muted: muted, Source: SourceVolume}
+}
+
 type fakeSurface struct {
 	shown    int
 	hides    int
 	destroys int
 	repaints int
-	level    int
-	muted    bool
+	level    Level
 }
 
-func (s *fakeSurface) Show(level int, muted bool) {
+func (s *fakeSurface) Show(level Level) {
 	s.shown++
-	s.level, s.muted = level, muted
+	s.level = level
 }
 
 func (s *fakeSurface) Hide() { s.hides++ }
@@ -69,13 +73,12 @@ func (s *fakeSurface) Repaint() { s.repaints++ }
 type fakeFactory struct {
 	surfaces   []*fakeSurface
 	placements []theme.OverlayPlacement
-	levels     []int
-	mutes      []bool
+	levels     []Level
 	targets    []Target
 	err        error
 }
 
-func (f *fakeFactory) make(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, level int, muted bool) (Surface, error) {
+func (f *fakeFactory) make(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, level Level) (Surface, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -83,7 +86,6 @@ func (f *fakeFactory) make(output *wl.Output, info wl.OutputInfo, placement them
 	f.surfaces = append(f.surfaces, surface)
 	f.placements = append(f.placements, placement)
 	f.levels = append(f.levels, level)
-	f.mutes = append(f.mutes, muted)
 	f.targets = append(f.targets, Target{Output: output, Info: info})
 	return surface, nil
 }
@@ -95,13 +97,13 @@ func TestTrackFillWidth(t *testing.T) {
 	}{
 		{-10, 0},
 		{0, 0},
-		{1, 2},
-		{7, 11},
-		{33, 51},
-		{50, 78},
-		{99, 154},
-		{100, 156},
-		{150, 156},
+		{1, 1},
+		{7, 9},
+		{33, 43},
+		{50, 65},
+		{99, 129},
+		{100, 130},
+		{150, 130},
 	}
 	for _, tc := range cases {
 		if got := TrackFillWidth(tc.level); got != tc.want {
@@ -114,11 +116,15 @@ func TestCapsuleGeometry(t *testing.T) {
 	if theme.OSDWidth != 240 || theme.OSDHeight != 54 {
 		t.Fatalf("capsule = %dx%d, want 240x54", theme.OSDWidth, theme.OSDHeight)
 	}
-	if theme.OSDTrackWidth != 156 || theme.OSDTrackHeight != 6 || theme.OSDTrackInset != 18 {
-		t.Fatalf("track = %dx%d inset %d, want 156x6 inset 18",
-			theme.OSDTrackWidth, theme.OSDTrackHeight, theme.OSDTrackInset)
+	if theme.OSDTrackWidth != 130 || theme.OSDTrackHeight != 6 || theme.OSDTrackInset != 18 || theme.OSDTrackLeftInset != 44 {
+		t.Fatalf("track = %dx%d insets %d/%d, want 130x6 with left 44 and right 18",
+			theme.OSDTrackWidth, theme.OSDTrackHeight, theme.OSDTrackLeftInset, theme.OSDTrackInset)
 	}
-	if theme.OSDTrackInset+theme.OSDTrackWidth+theme.OSDTrackTextGap+theme.OSDTrackInset >= theme.OSDWidth {
+	if theme.OSDTrackLeftInset != theme.OSDTrackInset+26 {
+		t.Fatalf("track left inset = %d, want 26 px more than the outer padding %d",
+			theme.OSDTrackLeftInset, theme.OSDTrackInset)
+	}
+	if theme.OSDTrackLeftInset+theme.OSDTrackWidth+theme.OSDTrackTextGap+theme.OSDTrackInset >= theme.OSDWidth {
 		t.Fatalf("capsule %d px leaves no room for a label after the track", theme.OSDWidth)
 	}
 	if theme.OSDCapsuleRadius != 0 {
@@ -224,7 +230,7 @@ func TestDrawCapsuleTrackAndFill(t *testing.T) {
 	buffer := make([]byte, theme.OSDWidth*theme.OSDHeight*4)
 	width, height, stride := theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4
 
-	Draw(buffer, width, height, stride, 1, 0, false, nil)
+	Draw(buffer, width, height, stride, 1, volumeLevel(0, false), nil)
 	// The default capsule is a sharp 0 px block: its corner is the opaque
 	// hairline, not a cut-away curve.
 	if b, g, r, a := pixel(buffer, width, 0, 0); a != 0xff || b != theme.MenuDivider.B || g != theme.MenuDivider.G || r != theme.MenuDivider.R {
@@ -239,6 +245,14 @@ func TestDrawCapsuleTrackAndFill(t *testing.T) {
 	if b, g, r, a := pixel(buffer, width, 150, 27); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R || a != 0xff {
 		t.Fatalf("track = %02x%02x%02x%02x, want the track background", b, g, r, a)
 	}
+	// The track keeps the original right end at 174 px and starts at 44 px,
+	// leaving the 18..44 px icon slot clear.
+	if b, g, r, _ := pixel(buffer, width, 43, 27); b != theme.OSDCapsuleBackground.B || g != theme.OSDCapsuleBackground.G || r != theme.OSDCapsuleBackground.R {
+		t.Fatalf("pixel left of the shortened track = %02x%02x%02x, want the capsule background", b, g, r)
+	}
+	if b, g, r, _ := pixel(buffer, width, 45, 27); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
+		t.Fatalf("shortened track left edge = %02x%02x%02x, want the track background", b, g, r)
+	}
 	// The 6 px track is vertically centred in the 54 px capsule: y=24..29.
 	if b, g, r, _ := pixel(buffer, width, 150, 24); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
 		t.Fatalf("track top row = %02x%02x%02x, want the track background", b, g, r)
@@ -250,18 +264,18 @@ func TestDrawCapsuleTrackAndFill(t *testing.T) {
 		t.Fatalf("pixel above track alpha = %d, want capsule 0xff", a)
 	}
 
-	// 50 % of the 156 px track is 78 px: x=18..95, and x=96 is still track.
-	Draw(buffer, width, height, stride, 1, 50, false, nil)
-	if b, g, r, a := pixel(buffer, width, 95, 27); b != theme.OSDForeground.B || g != theme.OSDForeground.G || r != theme.OSDForeground.R || a != 0xff {
+	// 50 % of the 130 px track is 65 px: x=44..108, and x=109 is still track.
+	Draw(buffer, width, height, stride, 1, volumeLevel(50, false), nil)
+	if b, g, r, a := pixel(buffer, width, 108, 27); b != theme.OSDForeground.B || g != theme.OSDForeground.G || r != theme.OSDForeground.R || a != 0xff {
 		t.Fatalf("fill right edge = %02x%02x%02x%02x, want the OSD foreground", b, g, r, a)
 	}
-	if b, g, r, _ := pixel(buffer, width, 96, 27); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
+	if b, g, r, _ := pixel(buffer, width, 109, 27); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
 		t.Fatalf("pixel past 50%% fill = %02x%02x%02x, want the track background", b, g, r)
 	}
 
 	// A redraw at level 0 must clear the previous wider fill.
-	Draw(buffer, width, height, stride, 1, 0, false, nil)
-	if b, g, r, _ := pixel(buffer, width, 95, 27); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
+	Draw(buffer, width, height, stride, 1, volumeLevel(0, false), nil)
+	if b, g, r, _ := pixel(buffer, width, 108, 27); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
 		t.Fatalf("stale fill at level 0 = %02x%02x%02x", b, g, r)
 	}
 }
@@ -271,7 +285,7 @@ func TestCapsuleHairlineMatchesTheCardBorderLanguage(t *testing.T) {
 	t.Cleanup(func() { theme.SetBorderRadius(-1) })
 
 	buffer := make([]byte, theme.OSDWidth*theme.OSDHeight*4)
-	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 50, false, nil)
+	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, volumeLevel(50, false), nil)
 
 	if b, g, r, a := pixel(buffer, theme.OSDWidth, theme.OSDWidth/2, 0); b != theme.MenuDivider.B || g != theme.MenuDivider.G || r != theme.MenuDivider.R || a != 0xff {
 		t.Fatalf("capsule top hairline = %02x%02x%02x%02x, want the card divider", b, g, r, a)
@@ -290,7 +304,7 @@ func TestCapsuleHairlineMatchesTheCardBorderLanguage(t *testing.T) {
 	// An explicit borderRadius still rounds draw and blur together.
 	theme.SetBorderRadius(8)
 	theme.SurfaceOpacity.Store(uint32(theme.SurfaceOpacityOpaque))
-	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 50, false, nil)
+	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, volumeLevel(50, false), nil)
 	if _, _, _, a := pixel(buffer, theme.OSDWidth, 0, 0); a != 0 {
 		t.Fatalf("rounded capsule corner alpha = %d, want the corner cut away", a)
 	}
@@ -308,14 +322,14 @@ func TestCapsuleHairlineMatchesTheCardBorderLanguage(t *testing.T) {
 }
 
 func TestDrawMutedFill(t *testing.T) {
-	buffer := make([]byte, theme.OSDWidth*theme.OSDHeight*4)
-	Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, 100, true, nil)
-	_, _, r, _ := pixel(buffer, theme.OSDWidth, 150, 27)
-	if r >= theme.OSDForeground.R {
-		t.Fatalf("muted fill red = %d, want dimmer than the foreground", r)
-	}
-	if r <= theme.OSDTrackBackground.R {
-		t.Fatalf("muted fill red = %d, want brighter than the track", r)
+	want := blendOver(theme.OSDTrackBackground, theme.OSDForegroundMuted)
+	for _, percent := range []int{60, 150} {
+		buffer := make([]byte, theme.OSDWidth*theme.OSDHeight*4)
+		Draw(buffer, theme.OSDWidth, theme.OSDHeight, theme.OSDWidth*4, 1, volumeLevel(percent, true), nil)
+		b, g, r, a := pixel(buffer, theme.OSDWidth, theme.OSDTrackLeftInset+20, theme.OSDHeight/2)
+		if got := (color.RGBA{R: r, G: g, B: b, A: a}); got != want {
+			t.Fatalf("muted fill at %d%% = %v, want muted gray %v", percent, got, want)
+		}
 	}
 }
 
@@ -336,15 +350,20 @@ func osdTestFacesAt(t *testing.T, scale int32) *render.FaceSet {
 	if err != nil {
 		t.Skipf("font unavailable: %v", err)
 	}
-	return &render.FaceSet{Primary: primary, Bold: bold}
+	icon, err := render.LoadFace(theme.NerdFontPattern, float64(theme.ModuleIconSize*scale))
+	if err != nil {
+		t.Skipf("icon font unavailable: %v", err)
+	}
+	return &render.FaceSet{Primary: primary, Bold: bold, Icon: icon}
 }
 
 // labelDiffBounds returns the full-buffer horizontal ink span introduced by
-// drawing the percentage label (comparing against a track-only render so any
-// clipping past the right inset or overlap into the track is caught).
-func labelDiffBounds(withLabel, trackOnly []byte, width, height int32) (minX, maxX int32, found bool) {
+// drawing the percentage label at or after startX (comparing against a
+// track-only render so any clipping past the right inset or overlap into the
+// track is caught while the left source icon is ignored).
+func labelDiffBounds(withLabel, trackOnly []byte, width, height, startX int32) (minX, maxX int32, found bool) {
 	for y := int32(0); y < height; y++ {
-		for x := int32(0); x < width; x++ {
+		for x := startX; x < width; x++ {
 			offset := (y*width + x) * 4
 			if withLabel[offset] == trackOnly[offset] &&
 				withLabel[offset+1] == trackOnly[offset+1] &&
@@ -395,10 +414,10 @@ func TestDrawShowsThePercentageLabelClearOfTheTrack(t *testing.T) {
 			width, height := theme.OSDWidth*scale, theme.OSDHeight*scale
 			buffer := make([]byte, width*height*4)
 			trackOnly := make([]byte, width*height*4)
-			Draw(buffer, width, height, width*4, scale, level, false, faces)
-			Draw(trackOnly, width, height, width*4, scale, level, false, nil)
+			Draw(buffer, width, height, width*4, scale, volumeLevel(level, false), faces)
+			Draw(trackOnly, width, height, width*4, scale, volumeLevel(level, false), nil)
 
-			trackRight := (theme.OSDTrackInset + theme.OSDTrackWidth) * scale
+			trackRight := (theme.OSDTrackLeftInset + theme.OSDTrackWidth) * scale
 			want := theme.OSDForeground
 			if level > 100 {
 				want = theme.OSDAmplifiedForeground
@@ -406,7 +425,7 @@ func TestDrawShowsThePercentageLabelClearOfTheTrack(t *testing.T) {
 			if !hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset*scale, want) {
 				t.Fatalf("level %d scale %d: the right column has no label pixels", level, scale)
 			}
-			minX, maxX, found := labelDiffBounds(buffer, trackOnly, width, height)
+			minX, maxX, found := labelDiffBounds(buffer, trackOnly, width, height, theme.OSDTrackLeftInset*scale)
 			if !found {
 				t.Fatalf("level %d scale %d: the label drew no ink", level, scale)
 			}
@@ -425,15 +444,15 @@ func TestDrawMutedPercentageUsesTheMutedTone(t *testing.T) {
 	faces := osdTestFaces(t)
 	width, height := theme.OSDWidth, theme.OSDHeight
 	buffer := make([]byte, width*height*4)
-	Draw(buffer, width, height, width*4, 1, 50, true, faces)
+	Draw(buffer, width, height, width*4, 1, volumeLevel(50, true), faces)
 
-	trackRight := theme.OSDTrackInset + theme.OSDTrackWidth
+	trackRight := theme.OSDTrackLeftInset + theme.OSDTrackWidth
 	if hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset, theme.OSDForeground) {
 		t.Fatal("muted label used the full foreground tone")
 	}
 	want := blendOver(theme.OSDCapsuleBackground, theme.OSDForegroundMuted)
 	if !hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset, want) {
-		t.Fatal("muted label is missing its 0.4 alpha text pixels")
+		t.Fatal("muted label is missing its 0.4 alpha muted gray text pixels")
 	}
 }
 
@@ -442,18 +461,21 @@ func TestDrawAmplifiedLevelWarnsOnBarAndText(t *testing.T) {
 	faces := osdTestFaces(t)
 	width, height := theme.OSDWidth, theme.OSDHeight
 	buffer := make([]byte, width*height*4)
-	Draw(buffer, width, height, width*4, 1, 120, false, faces)
+	Draw(buffer, width, height, width*4, 1, volumeLevel(120, false), faces)
 
-	// The bar fills the whole track above 100 %, in the amber warning tone.
-	fillX := theme.OSDTrackInset + 30
-	if b, g, r, a := pixel(buffer, width, fillX, height/2); b != theme.OSDAmplifiedForeground.B ||
-		g != theme.OSDAmplifiedForeground.G || r != theme.OSDAmplifiedForeground.R || a != 0xff {
-		t.Fatalf("amplified fill = %02x%02x%02x%02x, want %02x%02x%02x%02x",
-			b, g, r, a, theme.OSDAmplifiedForeground.B, theme.OSDAmplifiedForeground.G, theme.OSDAmplifiedForeground.R, theme.OSDAmplifiedForeground.A)
+	// The bar fills the whole track above 100 %, in the red danger tone.
+	if theme.OSDAmplifiedForeground != theme.DangerForeground {
+		t.Fatalf("OSDAmplifiedForeground = %v, want DangerForeground %v", theme.OSDAmplifiedForeground, theme.DangerForeground)
 	}
-	trackRight := theme.OSDTrackInset + theme.OSDTrackWidth
-	if !hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset, theme.OSDAmplifiedForeground) {
-		t.Fatal("amplified label is not in the warning tone")
+	fillX := theme.OSDTrackLeftInset + 30
+	if b, g, r, a := pixel(buffer, width, fillX, height/2); b != theme.DangerForeground.B ||
+		g != theme.DangerForeground.G || r != theme.DangerForeground.R || a != 0xff {
+		t.Fatalf("amplified fill = %02x%02x%02x%02x, want %02x%02x%02x%02x",
+			b, g, r, a, theme.DangerForeground.B, theme.DangerForeground.G, theme.DangerForeground.R, theme.DangerForeground.A)
+	}
+	trackRight := theme.OSDTrackLeftInset + theme.OSDTrackWidth
+	if !hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset, theme.DangerForeground) {
+		t.Fatal("amplified label is not in the red danger tone")
 	}
 	if hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset, theme.OSDForeground) {
 		t.Fatal("amplified label kept the normal foreground tone")
@@ -463,8 +485,8 @@ func TestDrawAmplifiedLevelWarnsOnBarAndText(t *testing.T) {
 func TestDrawAmplifiedTrackNeverOverflows(t *testing.T) {
 	width, height := theme.OSDWidth, theme.OSDHeight
 	buffer := make([]byte, width*height*4)
-	Draw(buffer, width, height, width*4, 1, 200, false, nil)
-	trackRight := theme.OSDTrackInset + theme.OSDTrackWidth
+	Draw(buffer, width, height, width*4, 1, volumeLevel(200, false), nil)
+	trackRight := theme.OSDTrackLeftInset + theme.OSDTrackWidth
 	if b, g, r, _ := pixel(buffer, width, trackRight-1, height/2); b != theme.OSDAmplifiedForeground.B ||
 		g != theme.OSDAmplifiedForeground.G || r != theme.OSDAmplifiedForeground.R {
 		t.Fatalf("track end = %02x%02x%02x, want the fill", b, g, r)
@@ -477,19 +499,19 @@ func TestDrawAmplifiedTrackNeverOverflows(t *testing.T) {
 
 func TestTriggerKeepsAmplifiedLevelsAndClampsTheEnds(t *testing.T) {
 	var trigger Trigger
-	if _, show := trigger.Apply(0, false, true); show {
+	if _, show := trigger.Apply(volumeLevel(0, false), true); show {
 		t.Fatal("startup baseline was shown")
 	}
 	for _, want := range []int{105, 120, 115} {
-		level, show := trigger.Apply(want, false, true)
-		if !show || level.Percent != want {
+		level, show := trigger.Apply(volumeLevel(want, false), true)
+		if !show || level.Percent != want || level.Source != SourceVolume {
 			t.Fatalf("Apply(%d) = %+v, show %v; want the real amplified percent", want, level, show)
 		}
 	}
-	if level, show := trigger.Apply(-8, false, true); !show || level.Percent != 0 {
+	if level, show := trigger.Apply(volumeLevel(-8, false), true); !show || level.Percent != 0 {
 		t.Fatalf("negative level = %+v, show %v; want 0", level, show)
 	}
-	if level, show := trigger.Apply(240, false, true); !show || level.Percent != 200 {
+	if level, show := trigger.Apply(volumeLevel(240, false), true); !show || level.Percent != 200 {
 		t.Fatalf("over-amplified level = %+v, show %v; want 200", level, show)
 	}
 }
@@ -502,7 +524,7 @@ func TestDrawScalesBuffer(t *testing.T) {
 
 	width, height := theme.OSDWidth*2, theme.OSDHeight*2
 	buffer := make([]byte, width*height*4)
-	Draw(buffer, width, height, width*4, 2, 100, false, nil)
+	Draw(buffer, width, height, width*4, 2, volumeLevel(100, false), nil)
 	if _, _, _, a := pixel(buffer, width, 0, 0); a != 0 {
 		t.Fatalf("2x capsule corner alpha = %d, want 0", a)
 	}
@@ -518,24 +540,24 @@ func TestDrawScalesBuffer(t *testing.T) {
 
 func TestTriggerSuppressesFirstSameAndUnavailable(t *testing.T) {
 	var trigger Trigger
-	if _, show := trigger.Apply(50, false, true); show {
+	if _, show := trigger.Apply(volumeLevel(50, false), true); show {
 		t.Fatal("first valid snapshot was shown")
 	}
-	if _, show := trigger.Apply(50, false, true); show {
+	if _, show := trigger.Apply(volumeLevel(50, false), true); show {
 		t.Fatal("same value was shown")
 	}
-	if _, show := trigger.Apply(50, false, false); show {
+	if _, show := trigger.Apply(volumeLevel(50, false), false); show {
 		t.Fatal("an unavailable snapshot was shown")
 	}
-	level, show := trigger.Apply(60, false, true)
+	level, show := trigger.Apply(volumeLevel(60, false), true)
 	if !show || level.Percent != 60 || level.Muted {
 		t.Fatalf("percent change = %+v, show %v; want 60, true", level, show)
 	}
-	level, show = trigger.Apply(60, true, true)
+	level, show = trigger.Apply(volumeLevel(60, true), true)
 	if !show || !level.Muted {
 		t.Fatalf("mute change = %+v, show %v; want muted, true", level, show)
 	}
-	level, show = trigger.Apply(150, true, true)
+	level, show = trigger.Apply(volumeLevel(150, true), true)
 	if !show || level.Percent != 150 {
 		t.Fatalf("amplified level = %+v, show %v; want 150, true", level, show)
 	}
@@ -546,12 +568,12 @@ func TestTriggerSuppressesFirstSameAndUnavailable(t *testing.T) {
 // call with no timer in between.
 func TestTriggerReturnsFirstRealChangeImmediately(t *testing.T) {
 	var trigger Trigger
-	if _, show := trigger.Apply(40, false, true); show {
+	if _, show := trigger.Apply(volumeLevel(40, false), true); show {
 		t.Fatal("startup baseline was shown")
 	}
-	level, show := trigger.Apply(45, false, true)
-	if !show || level.Percent != 45 || level.Muted {
-		t.Fatalf("first real change = %+v, show %v; want 45 unmuted, true", level, show)
+	level, show := trigger.Apply(volumeLevel(45, false), true)
+	if !show || level.Percent != 45 || level.Muted || level.Source != SourceVolume {
+		t.Fatalf("first real change = %+v, show %v; want 45 unmuted volume, true", level, show)
 	}
 }
 
@@ -603,18 +625,18 @@ func TestGroupShowsTwoTargetsTogether(t *testing.T) {
 		{Output: first, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}},
 		{Output: second, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}},
 	}
-	group.Show(targets, 40, false)
+	group.Show(targets, volumeLevel(40, false))
 	if len(factory.surfaces) != 2 {
 		t.Fatalf("surfaces = %d, want both targets", len(factory.surfaces))
 	}
 	for i, surface := range factory.surfaces {
-		if surface.shown != 1 || surface.level != 40 {
+		if surface.shown != 1 || surface.level != volumeLevel(40, false) {
 			t.Fatalf("surface %d = %+v, want one show at 40", i, surface)
 		}
 	}
-	group.Show(targets, 70, true)
+	group.Show(targets, volumeLevel(70, true))
 	for i, surface := range factory.surfaces {
-		if surface.shown != 2 || surface.level != 70 || !surface.muted {
+		if surface.shown != 2 || surface.level != volumeLevel(70, true) {
 			t.Fatalf("surface %d = %+v, want two shows ending muted at 70", i, surface)
 		}
 		if surface.hides != 0 {
@@ -636,7 +658,7 @@ func TestGroupRemoveUnknownOutputKeepsTheCapsule(t *testing.T) {
 	group.SetOnHide(func(uint64) { hidden++ })
 
 	output := &wl.Output{}
-	group.Show([]Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 30, false)
+	group.Show([]Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, volumeLevel(30, false))
 	group.Remove(&wl.Output{})
 	if len(factory.surfaces) != 1 || factory.surfaces[0].destroys != 0 {
 		t.Fatalf("removing an unknown output touched the capsule: %+v", factory.surfaces)
@@ -656,7 +678,7 @@ func TestGroupSetOnHideAfterShow(t *testing.T) {
 	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
 
-	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 30, false)
+	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, volumeLevel(30, false))
 	hidden := 0
 	group.SetOnHide(func(uint64) { hidden++ })
 	clock.last().fire()
@@ -669,12 +691,12 @@ func TestGroupClearsTheFailureAfterASuccessfulShow(t *testing.T) {
 	factory := &fakeFactory{err: errors.New("no buffer")}
 	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	target := []Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}
-	group.Show(target, 20, false)
+	group.Show(target, volumeLevel(20, false))
 	if group.lastFailure == "" {
 		t.Fatal("a failed show did not record the failure")
 	}
 	factory.err = nil
-	group.Show(target, 20, false)
+	group.Show(target, volumeLevel(20, false))
 	if group.lastFailure != "" {
 		t.Fatalf("a successful show left lastFailure = %q", group.lastFailure)
 	}
@@ -689,17 +711,17 @@ func TestGroupShowDrawsAndHideReleases(t *testing.T) {
 	hidden := 0
 	group.SetOnHide(func(uint64) { hidden++ })
 	output := &wl.Output{}
-	group.Show([]Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 42, true)
+	group.Show([]Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, volumeLevel(42, true))
 
 	if len(factory.surfaces) != 1 {
 		t.Fatalf("surfaces = %d, want 1", len(factory.surfaces))
 	}
 	surface := factory.surfaces[0]
-	if surface.shown != 1 || surface.level != 42 || !surface.muted {
+	if surface.shown != 1 || surface.level != volumeLevel(42, true) {
 		t.Fatalf("surface = %+v, want one muted show at 42", surface)
 	}
-	if factory.levels[0] != 42 || !factory.mutes[0] {
-		t.Fatalf("factory seed = (%d, %v), want (42, true)", factory.levels[0], factory.mutes[0])
+	if factory.levels[0] != volumeLevel(42, true) {
+		t.Fatalf("factory seed = %+v, want volume 42 muted", factory.levels[0])
 	}
 	if !group.visible {
 		t.Fatal("group is not visible after Show")
@@ -735,13 +757,13 @@ func TestGroupTimerResetsAndIgnoresTheOldCallback(t *testing.T) {
 
 	output := &wl.Output{}
 	target := []Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}
-	group.Show(target, 10, false)
+	group.Show(target, volumeLevel(10, false))
 	first := clock.last()
-	group.Show(target, 20, false)
+	group.Show(target, volumeLevel(20, false))
 	if !first.stopped {
 		t.Fatal("the first timer was not stopped on a second change")
 	}
-	if len(factory.surfaces) != 1 || factory.surfaces[0].shown != 2 || factory.surfaces[0].level != 20 {
+	if len(factory.surfaces) != 1 || factory.surfaces[0].shown != 2 || factory.surfaces[0].level != volumeLevel(20, false) {
 		t.Fatalf("surface = %+v, want one surface shown twice at 20", factory.surfaces)
 	}
 
@@ -765,12 +787,12 @@ func TestGroupUpdatesVisibleCapsuleInPlace(t *testing.T) {
 
 	output := &wl.Output{}
 	target := []Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}
-	group.Show(target, 30, false)
+	group.Show(target, volumeLevel(30, false))
 	firstTimer := clock.last()
 
 	// A second volume step inside the window must redraw the same surface
 	// and restart the timer, not hide and recreate it.
-	group.Show(target, 60, false)
+	group.Show(target, volumeLevel(60, false))
 	if !firstTimer.stopped {
 		t.Fatal("the first timer was not stopped by a later volume change")
 	}
@@ -778,7 +800,7 @@ func TestGroupUpdatesVisibleCapsuleInPlace(t *testing.T) {
 		t.Fatalf("surfaces = %d, want the one capsule updated in place", len(factory.surfaces))
 	}
 	surface := factory.surfaces[0]
-	if surface.shown != 2 || surface.level != 60 || surface.muted {
+	if surface.shown != 2 || surface.level != volumeLevel(60, false) {
 		t.Fatalf("surface = %+v, want two shows ending at 60 unmuted", surface)
 	}
 	if surface.hides != 0 || surface.destroys != 0 {
@@ -787,11 +809,11 @@ func TestGroupUpdatesVisibleCapsuleInPlace(t *testing.T) {
 
 	// A mute toggle at the same percent is a new value and must redraw too.
 	secondTimer := clock.last()
-	group.Show(target, 60, true)
+	group.Show(target, volumeLevel(60, true))
 	if !secondTimer.stopped {
 		t.Fatal("the second timer was not stopped by the mute change")
 	}
-	if surface.shown != 3 || surface.level != 60 || !surface.muted {
+	if surface.shown != 3 || surface.level != volumeLevel(60, true) {
 		t.Fatalf("surface = %+v, want three shows ending muted at 60", surface)
 	}
 	if surface.hides != 0 || len(factory.surfaces) != 1 {
@@ -812,9 +834,9 @@ func TestGroupHideIfCurrentRejectsAStaleWindow(t *testing.T) {
 
 	output := &wl.Output{}
 	target := []Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}
-	group.Show(target, 10, false)
+	group.Show(target, volumeLevel(10, false))
 	stale := group.sequence.Load()
-	group.Show(target, 20, false)
+	group.Show(target, volumeLevel(20, false))
 	group.HideIfCurrent(stale)
 	if !group.visible {
 		t.Fatal("a stale auto-hide hid the newer capsule")
@@ -833,12 +855,12 @@ func TestGroupFocusMoveHidesTheOldOutput(t *testing.T) {
 
 	first := &wl.Output{}
 	second := &wl.Output{}
-	group.Show([]Target{{Output: first, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 20, false)
-	group.Show([]Target{{Output: second, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 30, false)
+	group.Show([]Target{{Output: first, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, volumeLevel(20, false))
+	group.Show([]Target{{Output: second, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, volumeLevel(30, false))
 	if factory.surfaces[0].hides != 1 {
 		t.Fatalf("old output hides = %d, want 1", factory.surfaces[0].hides)
 	}
-	if factory.surfaces[1].shown != 1 || factory.surfaces[1].level != 30 {
+	if factory.surfaces[1].shown != 1 || factory.surfaces[1].level != volumeLevel(30, false) {
 		t.Fatalf("new surface = %+v, want one show at 30", factory.surfaces[1])
 	}
 }
@@ -852,7 +874,7 @@ func TestGroupRemoveDestroysAndStops(t *testing.T) {
 	group.SetOnHide(func(uint64) { hidden++ })
 
 	output := &wl.Output{}
-	group.Show([]Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 50, false)
+	group.Show([]Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, volumeLevel(50, false))
 	group.Remove(output)
 	if factory.surfaces[0].destroys != 1 {
 		t.Fatalf("destroy calls = %d, want 1", factory.surfaces[0].destroys)
@@ -878,7 +900,8 @@ func TestGroupPlacementRecreatesAVisibleCapsule(t *testing.T) {
 	group.afterFunc = clock.afterFunc
 
 	output := &wl.Output{}
-	group.Show([]Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 60, false)
+	brightness := Level{Percent: 60, Source: SourceBrightness}
+	group.Show([]Target{{Output: output, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, brightness)
 	old := factory.surfaces[0]
 
 	top := overlayPlacement(theme.BarTop, 0)
@@ -889,8 +912,8 @@ func TestGroupPlacementRecreatesAVisibleCapsule(t *testing.T) {
 	if len(factory.surfaces) != 2 || len(factory.placements) != 2 || factory.placements[1] != top {
 		t.Fatalf("factory placements = %+v, want bottom then top", factory.placements)
 	}
-	if factory.surfaces[1].shown != 1 || factory.surfaces[1].level != 60 {
-		t.Fatalf("recreated surface = %+v, want one show at 60", factory.surfaces[1])
+	if factory.surfaces[1].shown != 1 || factory.surfaces[1].level != brightness || factory.levels[1] != brightness {
+		t.Fatalf("recreated surface = %+v factory seed = %+v, want one brightness show at 60", factory.surfaces[1], factory.levels[1])
 	}
 	if !group.visible {
 		t.Fatal("group is not visible after reanchoring a visible OSD")
@@ -901,7 +924,7 @@ func TestGroupPlacementKeepsAHiddenCapsuleHidden(t *testing.T) {
 	factory := &fakeFactory{}
 	bottom := overlayPlacement(theme.BarBottom, 0)
 	group := NewGroup(factory.make, bottom)
-	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 60, false)
+	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, volumeLevel(60, false))
 	group.Hide()
 	group.SetPlacement(overlayPlacement(theme.BarTop, 0))
 	if group.visible {
@@ -917,7 +940,7 @@ func TestGroupFactoryFailureLeavesTheGroupHidden(t *testing.T) {
 	factory := &fakeFactory{err: errors.New("no buffer")}
 	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
 	group.afterFunc = clock.afterFunc
-	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 20, false)
+	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, volumeLevel(20, false))
 	if group.visible {
 		t.Fatal("a failed surface left the group visible")
 	}
@@ -929,12 +952,12 @@ func TestGroupFactoryFailureLeavesTheGroupHidden(t *testing.T) {
 func TestGroupCloseDestroysEverySurface(t *testing.T) {
 	factory := &fakeFactory{}
 	group := NewGroup(factory.make, overlayPlacement(theme.BarBottom, 0))
-	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 20, false)
+	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, volumeLevel(20, false))
 	group.Close()
 	if factory.surfaces[0].destroys != 1 {
 		t.Fatalf("destroy calls = %d, want 1", factory.surfaces[0].destroys)
 	}
-	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, 30, false)
+	group.Show([]Target{{Output: &wl.Output{}, Info: wl.OutputInfo{Width: 1920, Height: 1080, Scale: 1}}}, volumeLevel(30, false))
 	if len(factory.surfaces) != 1 {
 		t.Fatal("a closed group created another surface")
 	}

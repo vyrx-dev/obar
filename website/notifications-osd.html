@@ -125,13 +125,13 @@
     <div class="grid two">
       <div class="card">
         <svg class="i" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
-        <h3>240 × 54 capsule</h3>
-        <p>A compact transient overlay with a 156 × 6 px track inset 18 px from the left and a right-aligned percentage readout. It is scaled with the output and centred on the active monitor.</p>
+        <h3>Brightness and volume</h3>
+        <p>A sun marks brightness and a speaker marks volume. A dimmed crossed-out speaker means the output is muted, even if the volume is above zero.</p>
       </div>
       <div class="card">
         <svg class="i" aria-hidden="true"><use href="assets/icons.svg#volume"/></svg>
-        <h3>Zero idle cost</h3>
-        <p>While hidden, the OSD holds no shm buffer and no timer. Brightness events are coalesced over a short window so a held key produces one animation, not a queue.</p>
+        <h3>While hidden</h3>
+        <p>The overlay releases its drawing buffers and stops its timer when it disappears.</p>
       </div>
     </div>
 
@@ -146,7 +146,7 @@
       </table>
     </div>
 
-    <p>Both capsules carry a right-aligned percentage readout. Volume supports levels up to <code>200%</code>: the track fill caps at <code>100%</code>, while the label shows the real number and above <code>100%</code> (when unmuted) both fill and label switch to the warm amber <code>OSDAmplifiedForeground</code> tone; muted state still takes precedence.</p>
+    <p>Volume can reach <code>200%</code>. Above <code>100%</code>, the meter stays full and turns red. The percentage shows the actual level. Muting always takes precedence.</p>
     <h3 id="external-brightness">External monitor brightness</h3>
     <p>Laptop backlight changes appear automatically. External monitors controlled by <code>ddcutil</code> usually bypass the kernel backlight interface. Run <code>obar --osd brightness 75</code> to display 75% without changing the monitor.</p>
     <p>Use this shell command in your brightness-up shortcut. Change <code>+ 10</code> to <code>- 10</code> for brightness down. The shortcut reads the new value only after a successful change.</p>

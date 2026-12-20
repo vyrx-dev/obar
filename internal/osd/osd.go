@@ -64,13 +64,35 @@ func capsuleRect(width, height, scale int32) (x, y, w, h int32) {
 	return x, y, w, h
 }
 
-// Level is the value one capsule shows.
+// Source identifies which control the capsule reports. It is shown as a small
+// glyph in the left icon slot; an unknown source draws no glyph.
+type Source uint8
+
+const (
+	SourceUnknown Source = iota
+	SourceBrightness
+	SourceVolume
+)
+
+// Level is the value one capsule shows: its percentage, mute state and source.
+// It is comparable so the trigger, group, factory and layer can compare and
+// forward one small value without splitting the fields apart.
 type Level struct {
 	Percent int
 	Muted   bool
+	Source  Source
 }
 
-// TrackFillWidth is the logical fill width for a level: round(156 * level / 100),
+func (l Level) clamped() Level {
+	if l.Percent < 0 {
+		l.Percent = 0
+	} else if l.Percent > 200 {
+		l.Percent = 200
+	}
+	return l
+}
+
+// TrackFillWidth is the logical fill width for a level: round(130 * level / 100),
 // clamped to the track. A level above 100 % fills the whole track; the label
 // still shows the real, amplified number.
 func TrackFillWidth(level int) int32 {
@@ -132,19 +154,16 @@ func layerGeometry(outputWidth, outputHeight int32, placement theme.OverlayPlace
 
 // Draw paints one capsule into an ARGB8888 buffer. Every pixel outside the
 // capsule is transparent; the buffer is cleared first because a reused surface
-// may still hold the previous, possibly wider, fill. The percentage label is
-// drawn whenever faces is non-nil, so track-only tests can pass nil.
-func Draw(pixels []byte, width, height, stride, scale int32, level int, muted bool, faces *render.FaceSet) {
+// may still hold the previous, possibly wider, fill. The source glyph and
+// percentage label are drawn whenever faces is non-nil, so track-only tests can
+// pass nil.
+func Draw(pixels []byte, width, height, stride, scale int32, level Level, faces *render.FaceSet) {
 	canvas := &render.Canvas{Pix: pixels, W: width, H: height, Stride: stride}
 	canvas.Fill(color.RGBA{})
 	if scale < 1 {
 		scale = 1
 	}
-	if level < 0 {
-		level = 0
-	} else if level > 200 {
-		level = 200
-	}
+	level = level.clamped()
 
 	x, y, capsuleWidth, capsuleHeight := capsuleRect(width, height, scale)
 	radius := theme.OSDCapsuleRadiusValue() * scale
@@ -156,18 +175,18 @@ func Draw(pixels []byte, width, height, stride, scale int32, level int, muted bo
 
 	trackWidth := theme.OSDTrackWidth * scale
 	trackHeight := theme.OSDTrackHeight * scale
-	trackX := x + theme.OSDTrackInset*scale
+	trackX := x + theme.OSDTrackLeftInset*scale
 	trackY := y + (capsuleHeight-trackHeight)/2
 	canvas.FillRoundRect(trackX, trackY, trackWidth, trackHeight, trackHeight/2, theme.OSDTrackBackground)
 
 	foreground := theme.OSDForeground
 	switch {
-	case muted:
+	case level.Muted:
 		foreground = theme.OSDForegroundMuted
-	case level > 100:
+	case level.Percent > 100:
 		foreground = theme.OSDAmplifiedForeground
 	}
-	fillWidth := TrackFillWidth(level) * scale
+	fillWidth := TrackFillWidth(level.Percent) * scale
 	if fillWidth > 0 {
 		// The left end follows the track's cap; the right end is square.
 		canvas.FillRoundRectCorners(trackX, trackY, fillWidth, trackHeight,
@@ -177,7 +196,14 @@ func Draw(pixels []byte, width, height, stride, scale int32, level int, muted bo
 	if faces == nil || faces.Primary == nil {
 		return
 	}
-	label := strconv.Itoa(level) + "%"
+	if glyph := sourceGlyph(level); glyph != 0 {
+		if bounds, ok := faces.IconBounds(glyph); ok {
+			iconX := x + theme.OSDTrackInset*scale - int32(bounds.Min.X)
+			iconY := y + (capsuleHeight-int32(bounds.Dy()))/2 - int32(bounds.Min.Y)
+			canvas.DrawStringIcon(faces, iconX, iconY, string(glyph), foreground)
+		}
+	}
+	label := strconv.Itoa(level.Percent) + "%"
 	textWidth := int32(faces.MeasureStringBold(label))
 	textX := x + capsuleWidth - theme.OSDTrackInset*scale - textWidth - scale
 	// Keep the label clear of the fill even if a fallback font is wider than
@@ -187,6 +213,20 @@ func Draw(pixels []byte, width, height, stride, scale int32, level int, muted bo
 	}
 	textY := capsuleBaseline(faces, y, capsuleHeight, label)
 	canvas.DrawStringBold(faces, textX, textY, label, foreground)
+}
+
+func sourceGlyph(level Level) rune {
+	switch level.Source {
+	case SourceBrightness:
+		return theme.OSDBrightnessGlyph
+	case SourceVolume:
+		if level.Muted {
+			return theme.OSDMuteGlyph
+		}
+		return theme.OSDVolumeGlyph
+	default:
+		return 0
+	}
 }
 
 // capsuleBaseline centres the label's ink in the capsule, using the same
@@ -199,37 +239,34 @@ func capsuleBaseline(faces *render.FaceSet, top, height int32, sample string) in
 	return top + (height+int32(ascent)-int32(descent))/2
 }
 
-// Trigger decides whether a volume snapshot is worth a capsule. It suppresses
-// the first valid snapshot after startup, every unavailable snapshot, and every
-// snapshot whose level and mute state match the last one it acted on.
+// Trigger decides whether a snapshot is worth a capsule. It suppresses the
+// first valid snapshot after startup, every unavailable snapshot, and every
+// snapshot whose percentage, mute state and source match the last one it acted
+// on.
 type Trigger struct {
-	seen    bool
-	percent int
-	muted   bool
+	seen  bool
+	level Level
 }
 
 // Apply reports a level to draw. ok=false leaves the trigger state untouched.
 // Amplified volume reaches 200 %, so a 100 -> 105 change is a real change
-// instead of being flattened to the same 100 %.
-func (t *Trigger) Apply(percent int, muted, ok bool) (Level, bool) {
+// instead of being flattened to the same 100 %. A source change at the same
+// percentage is also a new value.
+func (t *Trigger) Apply(level Level, ok bool) (Level, bool) {
 	if !ok {
 		return Level{}, false
 	}
-	if percent < 0 {
-		percent = 0
-	} else if percent > 200 {
-		percent = 200
-	}
+	level = level.clamped()
 	if !t.seen {
 		t.seen = true
-		t.percent, t.muted = percent, muted
+		t.level = level
 		return Level{}, false
 	}
-	if percent == t.percent && muted == t.muted {
+	if level == t.level {
 		return Level{}, false
 	}
-	t.percent, t.muted = percent, muted
-	return Level{Percent: percent, Muted: muted}, true
+	t.level = level
+	return level, true
 }
 
 type stoppableTimer interface {

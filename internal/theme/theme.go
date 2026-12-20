@@ -331,23 +331,29 @@ const (
 	TrayDrawerCloseDuration       = 110 * time.Millisecond
 
 	// The OSD is one transient capsule for brightness and volume, in logical
-	// pixels and scaled with the output: a 240x54 capsule with a 156x6 track
-	// inset 18 px on the left and a right-aligned percentage in the remaining
-	// 48 px, plus 16 px of clearance beyond the bar's inner edge. It stays on
-	// screen with a 16 px edge floor on very narrow outputs.
-	OSDWidth         int32 = 240
-	OSDHeight        int32 = 54
-	OSDCapsuleRadius int32 = 0
-	OSDTrackWidth    int32 = 156
-	OSDTrackHeight   int32 = 6
-	OSDTrackInset    int32 = 18
+	// pixels and scaled with the output: a 240x54 capsule with a 130x6 track
+	// starting at 44 px (18 px outer padding plus a 26 px source-icon slot)
+	// and ending at the original 174 px right edge, a right-aligned percentage
+	// in the remaining space, plus 16 px of clearance beyond the bar's inner
+	// edge. It stays on screen with a 16 px edge floor on very narrow outputs.
+	OSDWidth          int32 = 240
+	OSDHeight         int32 = 54
+	OSDCapsuleRadius  int32 = 0
+	OSDTrackWidth     int32 = 130
+	OSDTrackHeight    int32 = 6
+	OSDTrackInset     int32 = 18
+	OSDTrackLeftInset int32 = 44
 	// OSDTrackTextGap is the clear space the percentage label keeps from the
 	// track's right end, so even "150%" never touches the fill.
-	OSDTrackTextGap  int32 = 10
-	OSDEdgeInset     int32 = 16
-	OSDBarGap        int32 = 16
-	OSDHideDelay           = 1300 * time.Millisecond
-	OSDCoalesceDelay       = 16 * time.Millisecond
+	OSDTrackTextGap int32 = 10
+	// Reuse the bar's icon face for all three OSD states.
+	OSDBrightnessGlyph rune  = '\U000F05A8'
+	OSDVolumeGlyph     rune  = '\U0000F028'
+	OSDMuteGlyph       rune  = '\U000F075F'
+	OSDEdgeInset       int32 = 16
+	OSDBarGap          int32 = 16
+	OSDHideDelay             = 1300 * time.Millisecond
+	OSDCoalesceDelay         = 16 * time.Millisecond
 
 	// Notifications are one right-aligned strip opposite the bar. Toasts are
 	// content-measured between 200 and 340 px, right edges aligned, with a
@@ -682,15 +688,14 @@ var (
 	// hole in the right chain.
 	TrayPlaceholderForeground = color.RGBA{R: 0x59, G: 0x59, B: 0x59, A: 0xff}
 
-	// The OSD capsule base alpha follows the global surface opacity. The track
-	// reuses the selected-row tone and the fill the bar's primary text tone; a
-	// muted volume keeps the level at 0.4 alpha, and a level above 100 % warns
-	// with the shared amber instead of reading as a normal level.
+	// Only the background follows surface opacity. Mute uses muted gray (0.4
+	// alpha) and takes precedence over the red danger tone for amplified audio
+	// above 100 %.
 	OSDCapsuleBackground   = color.RGBA{R: 0x14, G: 0x14, B: 0x14, A: 0xff}
 	OSDTrackBackground     = color.RGBA{R: 0x2b, G: 0x2b, B: 0x2b, A: 0xff}
 	OSDForeground          = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0xff}
 	OSDForegroundMuted     = color.RGBA{R: 0xe4, G: 0xe4, B: 0xe4, A: 0x66}
-	OSDAmplifiedForeground = WarningForeground
+	OSDAmplifiedForeground = DangerForeground
 
 	// Only a critical notification gets a 2 px danger accent; low and normal
 	// have no accent. The body line uses the read-tone gray.

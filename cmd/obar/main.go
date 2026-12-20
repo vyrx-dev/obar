@@ -57,6 +57,17 @@ var recordingScriptFailureOnce sync.Once
 // errNoMediaPlayer is the clean `--menu media` failure when nothing is shown.
 var errNoMediaPlayer = errors.New("no player")
 
+// osdBrightnessLevel and osdVolumeLevel make the OSD source explicit at every
+// caller: brightness comes from sysfs or the IPC command, and every volume
+// path reports the volume source with its mute state.
+func osdBrightnessLevel(percent int) osd.Level {
+	return osd.Level{Percent: percent, Source: osd.SourceBrightness}
+}
+
+func osdVolumeLevel(percent int, muted bool) osd.Level {
+	return osd.Level{Percent: percent, Muted: muted, Source: osd.SourceVolume}
+}
+
 // notifyNamedIcon resolves a freedesktop icon name for the notification server.
 // tray.NamedIcon's second return value reports "missing" rather than "found",
 // so it is inverted here into the resolver's (icon, ok) convention; wiring
@@ -1076,12 +1087,12 @@ func main() {
 	// startup and the group owns no timer until it shows. facesFor is filled
 	// in below, before the first output or capsule can be created.
 	var facesFor func(scale int32) (*render.FaceSet, error)
-	osdGroup := osd.NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, level int, muted bool) (osd.Surface, error) {
+	osdGroup := osd.NewGroup(func(output *wl.Output, info wl.OutputInfo, placement theme.OverlayPlacement, level osd.Level) (osd.Surface, error) {
 		faces, err := facesFor(info.Scale)
 		if err != nil {
 			return nil, err
 		}
-		return osd.NewLayer(client, output, info, placement, level, muted, faces)
+		return osd.NewLayer(client, output, info, placement, level, faces)
 	}, theme.OverlayPlacement{Bar: barPlacement, Position: osdOverlayPos})
 	defer osdGroup.Close()
 
@@ -5077,7 +5088,7 @@ func main() {
 	}
 	// showOSD resolves the one focused output and draws the capsule there. No
 	// answer means no OSD; it is never copied to every output.
-	showOSD := func(percent int, muted bool) bool {
+	showOSD := func(level osd.Level) bool {
 		available := make([]osd.Target, 0, len(bars))
 		for output := range bars {
 			available = append(available, osd.Target{Output: output, Info: output.Snapshot()})
@@ -5088,7 +5099,7 @@ func main() {
 		if len(targets) == 0 {
 			return false
 		}
-		osdGroup.Show(targets, percent, muted)
+		osdGroup.Show(targets, level)
 		return true
 	}
 	// os.Exit skips the deferred Closes, so every fatal path runs this first:
@@ -5426,11 +5437,11 @@ func main() {
 		case <-osdBrightnessStarts:
 			startBrightness()
 		case percent := <-brightnessUpdates:
-			showOSD(percent, false)
+			showOSD(osdBrightnessLevel(percent))
 		case <-osdVolumeReady:
 			percent, muted, ok := audioClient.Snapshot()
-			if level, changed := volumeTrigger.Apply(percent, muted, ok); changed {
-				showOSD(level.Percent, level.Muted)
+			if level, changed := volumeTrigger.Apply(osdVolumeLevel(percent, muted), ok); changed {
+				showOSD(level)
 			}
 		case sequence := <-osdHides:
 			osdGroup.HideIfCurrent(sequence)
@@ -5521,8 +5532,8 @@ func main() {
 			// delay. The 16 ms burst below still folds any extra events into
 			// at most one more in-place repaint (usually a no-op).
 			percent, muted, ok := audioClient.Snapshot()
-			if level, changed := volumeTrigger.Apply(percent, muted, ok); changed {
-				showOSD(level.Percent, level.Muted)
+			if level, changed := volumeTrigger.Apply(osdVolumeLevel(percent, muted), ok); changed {
+				showOSD(level)
 			}
 			if volumeMenu != nil {
 				// A sink change triggered by the wheel over the bar must not
@@ -6854,7 +6865,7 @@ func main() {
 				continue
 			}
 			if request.kind == ipcKindOSD {
-				if showOSD(request.percent, false) {
+				if showOSD(osdBrightnessLevel(request.percent)) {
 					request.reply <- fmt.Sprintf("ok brightness %d", request.percent)
 				} else {
 					request.reply <- "error no outputs"
