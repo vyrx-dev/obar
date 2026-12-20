@@ -907,6 +907,16 @@ func trayMenuRows(nodes []tray.MenuItem, nested, loading bool) []menu.Item {
 	return items
 }
 
+func resolveWallpaperRoots(flags []string, configuredDir string) []string {
+	if len(flags) > 0 {
+		return wallpaper.Resolve(flags)
+	}
+	if dir := strings.TrimSpace(configuredDir); dir != "" {
+		return wallpaper.Resolve([]string{dir})
+	}
+	return wallpaper.Resolve(nil)
+}
+
 func main() {
 	startedAt := time.Now()
 
@@ -918,7 +928,7 @@ func main() {
 	trayShowPassive := flag.Bool("tray-show-passive", false, "show tray items whose StatusNotifierItem status is Passive")
 	githubEnabled := flag.Bool("github", true, "show the read-only GitHub notifications module when gh is available")
 	var wallpaperDirFlags wallpaperDirs
-	flag.Var(&wallpaperDirFlags, "wallpaper-dir", "directory to scan for wallpapers (repeatable; replaces the XDG list)")
+	flag.Var(&wallpaperDirFlags, "wallpaper-dir", "directory to scan for wallpapers (repeatable; overrides settings.wallpaperDir)")
 	wall := registerWallpaperFlags(flag.CommandLine)
 	menuCommand := registerMenuFlags(flag.CommandLine)
 	barCommand := registerBarFlags(flag.CommandLine)
@@ -1221,7 +1231,17 @@ func main() {
 	}
 	var trayClient *tray.Client
 	var trayUpdates <-chan struct{}
-	wallpaperRoots := wallpaper.Resolve(wallpaperDirFlags)
+	wallpaperDir := wallpaper.DefaultConfigDir()
+	if settingsErr == nil && loadedSettings.WallpaperDir != "" {
+		wallpaperDir = loadedSettings.WallpaperDir
+	}
+	wallpaperRoots := resolveWallpaperRoots(wallpaperDirFlags, wallpaperDir)
+	// A missing directory may have been created since startup or reload.
+	ensureWallpaperRoots := func() {
+		if len(wallpaperRoots) == 0 {
+			wallpaperRoots = resolveWallpaperRoots(wallpaperDirFlags, wallpaperDir)
+		}
+	}
 	wallpaperCache := wallpaper.NewCache()
 	wallpaperManager := wallpaper.NewManager()
 	defer wallpaperManager.Close()
@@ -2476,6 +2496,7 @@ func main() {
 				wallpaperWorker.request(generation, need)
 			}
 		}
+		ensureWallpaperRoots()
 		if len(wallpaperRoots) == 0 {
 			err := m.OpenWallpaperPicker(nil, "wallpaper directory missing", false, randomWallpaperIndex, onApply, onVisible)
 			if err != nil {
@@ -5223,6 +5244,7 @@ func main() {
 			TimerProgress: timerProgress,
 			DiskPaths:     diskPaths,
 			MediaPlayer:   mediaPreferred,
+			WallpaperDir:  wallpaperDir,
 			TextModules:   textState.list(),
 			Modules:       layoutModules,
 		}
@@ -5242,6 +5264,12 @@ func main() {
 		}
 		if changes.TimerProgress {
 			timerProgress = next.TimerProgress
+		}
+		if changes.WallpaperDir {
+			wallpaperDir = next.WallpaperDir
+			if len(wallpaperDirFlags) == 0 {
+				wallpaperRoots = resolveWallpaperRoots(nil, wallpaperDir)
+			}
 		}
 		if changes.MediaPlayer {
 			mediaPreferred = next.MediaPlayer
@@ -6869,10 +6897,11 @@ func main() {
 						outputs = append(outputs, name)
 					}
 				}
-				go func(request ipcRequest, outputs []string) {
+				ensureWallpaperRoots()
+				go func(request ipcRequest, outputs, roots []string) {
 					defer wallpaperCommandBusy.Store(false)
 					previous := wallpaper.LoadState(wallpaperStatePath).Path
-					chosen, err := runWallpaperChange(wallpaperManager, wallpaperRoots, wallpaperStatePath, outputs, request.verb, request.arg)
+					chosen, err := runWallpaperChange(wallpaperManager, roots, wallpaperStatePath, outputs, request.verb, request.arg)
 					if err != nil {
 						request.reply <- "error " + err.Error()
 						return
@@ -6882,7 +6911,7 @@ func main() {
 					case <-warmCtx.Done():
 					}
 					request.reply <- "ok " + chosen
-				}(request, outputs)
+				}(request, outputs, wallpaperRoots)
 				continue
 			}
 			b, name, ok := focusedBar()

@@ -25,6 +25,7 @@ import (
 	"sync"
 
 	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/wallpaper"
 )
 
 // layoutRelativePath is the file's location under the XDG config directory.
@@ -54,6 +55,7 @@ var DefaultDiskPaths = []string{"~/Downloads", "~/Desktop", "~/Music", "~/Pictur
 func defaultSettings() map[string]any {
 	return map[string]any{
 		"mediaPlayer":    "",
+		"wallpaperDir":   wallpaper.DefaultConfigDir(),
 		"textModules":    []string{},
 		"barPosition":    BarPositionBottom,
 		"trayMode":       TrayModeNormal,
@@ -137,8 +139,9 @@ type Module struct {
 
 // Values is the subset of settings the bar reads.
 type Values struct {
-	MediaPlayer string
-	TextModules []string
+	MediaPlayer  string
+	WallpaperDir string
+	TextModules  []string
 	// BarPosition is "top", "bottom" or "" when the file has no valid value.
 	BarPosition string
 	// TrayMode is "normal", "drawer" or "" when the file has no valid value.
@@ -340,6 +343,7 @@ func valuesFromDocument(document map[string]any) Values {
 	diskPaths, diskPathsSet := diskPathSetting(document)
 	return Values{
 		MediaPlayer:    stringSetting(document, "mediaPlayer"),
+		WallpaperDir:   strings.TrimSpace(stringSetting(document, "wallpaperDir")),
 		TextModules:    textModuleSetting(document),
 		BarPosition:    barPositionSetting(document),
 		TrayMode:       trayModeSetting(document),
@@ -432,7 +436,7 @@ func SaveModules(modules []Module) error {
 }
 
 // SeedDefaults creates a missing layout.json with the version, default module
-// layout and all twelve default settings. On an existing valid file it fills
+// layout and all thirteen default settings. On an existing valid file it fills
 // only absent keys in one atomic write, preserving present values (false and []
 // included), unknown keys and the file mode. A complete file is not rewritten,
 // and malformed files, non-object settings and symlinks are left untouched.

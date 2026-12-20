@@ -4,145 +4,69 @@
 package wallpaper
 
 import (
-	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
-// environment holds the small set of host facts the resolver needs. It exists
-// so tests can drive the resolution order without touching the real session.
 type environment struct {
-	getenv       func(string) string
-	home         string
-	lookPath     func(string) (string, error)
-	run          func(string, ...string) ([]byte, error)
-	readFile     func(string) ([]byte, error)
-	stat         func(string) (os.FileInfo, error)
-	evalSymlinks func(string) (string, error)
-	// systemFallbacks are the distribution-wide directories. Tests leave them
-	// empty so a host that happens to ship wallpaper directories does not
-	// change the expected list.
-	systemFallbacks []string
+	home, config, pictures string
 }
 
 func systemEnvironment() environment {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = os.Getenv("HOME")
+	home, _ := os.UserHomeDir()
+	config := os.Getenv("XDG_CONFIG_HOME")
+	if config == "" {
+		config = filepath.Join(home, ".config")
 	}
-	return environment{
-		getenv:   os.Getenv,
-		home:     home,
-		lookPath: exec.LookPath,
-		run: func(name string, args ...string) ([]byte, error) {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, name, args...)
-			cmd.WaitDelay = 500 * time.Millisecond
-			return cmd.Output()
-		},
-		readFile:     os.ReadFile,
-		stat:         os.Stat,
-		evalSymlinks: filepath.EvalSymlinks,
-		systemFallbacks: []string{
-			"/usr/share/wallpapers",
-			"/usr/share/backgrounds",
-		},
-	}
+	return environment{home: home, config: config, pictures: strings.TrimSpace(os.Getenv("XDG_PICTURES_DIR"))}
 }
 
-// Resolve returns the absolute, existing, de-duplicated directories to scan.
-// Override replaces the whole default list, in the order given.
+// DefaultDir returns the wallpaper directory even when it doesn't exist yet.
+func DefaultDir() string {
+	return defaultDir(systemEnvironment())
+}
+
+func defaultDir(env environment) string {
+	dir := filepath.Join(picturesDir(env), "Wallpapers")
+	if abs, err := filepath.Abs(dir); err == nil {
+		return abs
+	}
+	return dir
+}
+
+// DefaultConfigDir abbreviates paths under the user's home for layout.json.
+func DefaultConfigDir() string {
+	env := systemEnvironment()
+	dir := defaultDir(env)
+	if rel, err := filepath.Rel(env.home, dir); err == nil && filepath.IsLocal(rel) {
+		return filepath.Join("~", rel)
+	}
+	return dir
+}
+
+// Resolve returns existing, unique absolute directories in the order given.
+// Only an absent override selects the default, even if no directories exist.
 func Resolve(override []string) []string {
-	return resolve(systemEnvironment(), override)
+	env := systemEnvironment()
+	if len(override) == 0 {
+		override = []string{defaultDir(env)}
+	}
+	return existingDirs(env, override)
 }
 
-func resolve(env environment, override []string) []string {
-	if len(override) > 0 {
-		return existingDirs(env, override)
-	}
-	pictures := picturesDir(env)
-	for _, name := range []string{"Wallpapers", "wallpapers"} {
-		primary := filepath.Join(pictures, name)
-		if dirHasWallpaper(primary) {
-			return existingDirs(env, []string{primary})
-		}
-	}
-	return existingDirs(env, fallbackDirs(env))
-}
-
-// dirHasWallpaper reports whether dir exists and holds at least one accepted
-// regular file. Only then does the primary directory win; a missing or empty
-// primary falls through to the fallback list.
-func dirHasWallpaper(dir string) bool {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return false
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
-			continue
-		}
-		if supportedExtensions[strings.ToLower(filepath.Ext(entry.Name()))] {
-			return true
-		}
-	}
-	return false
-}
-
-// picturesDir follows the XDG order: environment, xdg-user-dir, user-dirs.dirs,
-// then ~/Pictures. A missing helper binary is normal and not an error.
+// XDG uses the home directory to indicate a disabled Pictures directory.
 func picturesDir(env environment) string {
-	if value := strings.TrimSpace(env.getenv("XDG_PICTURES_DIR")); value != "" {
-		return value
+	home := filepath.Clean(env.home)
+	if env.pictures != "" && filepath.Clean(env.pictures) != home {
+		return env.pictures
 	}
-	if _, err := env.lookPath("xdg-user-dir"); err == nil {
-		if out, err := env.run("xdg-user-dir", "PICTURES"); err == nil {
-			// xdg-user-dir returns HOME when PICTURES is unset.
-			value := strings.TrimSpace(string(out))
-			if value != "" && filepath.Clean(value) != filepath.Clean(env.home) {
-				return value
-			}
-		}
-	}
-	configPath := filepath.Join(env.home, ".config", "user-dirs.dirs")
-	if data, err := env.readFile(configPath); err == nil {
-		if value := parseUserDir(data, "XDG_PICTURES_DIR", env.home); value != "" {
-			return value
+	if data, err := os.ReadFile(filepath.Join(env.config, "user-dirs.dirs")); err == nil {
+		if dir := parseUserDir(data, "XDG_PICTURES_DIR", env.home); dir != "" && filepath.Clean(dir) != home {
+			return dir
 		}
 	}
 	return filepath.Join(env.home, "Pictures")
-}
-
-func fallbackDirs(env environment) []string {
-	dataHome := strings.TrimSpace(env.getenv("XDG_DATA_HOME"))
-	if dataHome == "" {
-		dataHome = filepath.Join(env.home, ".local", "share")
-	}
-	dirs := []string{
-		filepath.Join(dataHome, "wallpapers"),
-		filepath.Join(env.home, ".local", "share", "wallpapers"),
-	}
-	dirs = append(dirs, env.systemFallbacks...)
-
-	dataDirs := strings.TrimSpace(env.getenv("XDG_DATA_DIRS"))
-	if dataDirs == "" {
-		dataDirs = "/usr/local/share:/usr/share"
-	}
-	for _, entry := range strings.Split(dataDirs, ":") {
-		entry = strings.TrimSpace(entry)
-		if entry == "" {
-			continue
-		}
-		entry = filepath.Clean(entry)
-		if strings.HasSuffix(entry, "/backgrounds") || strings.HasSuffix(entry, "/wallpapers") {
-			dirs = append(dirs, entry)
-		}
-	}
-	return dirs
 }
 
 // parseUserDir reads one KEY="value" assignment from user-dirs.dirs.
@@ -171,12 +95,6 @@ func expandUserDir(value, home string) string {
 			value = value[1 : len(value)-1]
 		}
 	}
-	if value == "~" {
-		return home
-	}
-	if strings.HasPrefix(value, "~/") {
-		return filepath.Join(home, value[2:])
-	}
 	if expand {
 		value = os.Expand(value, func(name string) string {
 			if name == "HOME" {
@@ -185,7 +103,17 @@ func expandUserDir(value, home string) string {
 			return ""
 		})
 	}
-	return value
+	return expandHome(value, home)
+}
+
+func expandHome(path, home string) string {
+	if path == "~" {
+		return home
+	}
+	if strings.HasPrefix(path, "~/") {
+		return filepath.Join(home, path[2:])
+	}
+	return path
 }
 
 func existingDirs(env environment, candidates []string) []string {
@@ -196,16 +124,16 @@ func existingDirs(env environment, candidates []string) []string {
 		if candidate == "" {
 			continue
 		}
-		abs, err := filepath.Abs(candidate)
+		abs, err := filepath.Abs(expandHome(candidate, env.home))
 		if err != nil {
 			continue
 		}
-		info, err := env.stat(abs)
+		info, err := os.Stat(abs)
 		if err != nil || !info.IsDir() {
 			continue
 		}
 		real := abs
-		if resolved, err := env.evalSymlinks(abs); err == nil {
+		if resolved, err := filepath.EvalSymlinks(abs); err == nil {
 			real = resolved
 		}
 		if seen[real] {

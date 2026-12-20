@@ -221,6 +221,7 @@ func TestLoadReloadRejectsInvalidKnownSettings(t *testing.T) {
 		"workspaceStyle enum":       `{"version": 1, "settings": {"workspaceStyle": "dots"}}`,
 		"mediaCompact bool":         `{"version": 1, "settings": {"mediaCompact": "yes"}}`,
 		"timerProgress bool":        `{"version": 1, "settings": {"timerProgress": "false"}}`,
+		"wallpaperDir string":       `{"version":1,"settings":{"wallpaperDir":[]}}`,
 		"mediaPlayer string":        `{"version": 1, "settings": {"mediaPlayer": 3}}`,
 		"textModules array":         `{"version": 1, "settings": {"textModules": "cpu"}}`,
 		"textModules entry string":  `{"version": 1, "settings": {"textModules": ["cpu", 3]}}`,
@@ -264,6 +265,7 @@ func TestLoadReloadUnknownKeysNormalizationAndLegacyNix(t *testing.T) {
   "futureKey": {"kept": true},
   "settings": {
     "mediaPlayer": "mpd",
+    "wallpaperDir": " ~/Art ",
     "textModules": ["cpu", "nix", "ghost", "cpu"],
     "barPosition": "top",
     "trayMode": "drawer",
@@ -288,7 +290,7 @@ func TestLoadReloadUnknownKeysNormalizationAndLegacyNix(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadReload() = %v", err)
 	}
-	if values.MediaPlayer != "mpd" || values.BarPosition != BarPositionTop ||
+	if values.MediaPlayer != "mpd" || values.WallpaperDir != "~/Art" || values.BarPosition != BarPositionTop ||
 		values.TrayMode != TrayModeDrawer || values.SurfaceOpacity != SurfaceOpacityDimmed ||
 		values.NotifyPosition != OverlayPositionAuto || values.OSDPosition != OverlayPositionBottom ||
 		values.WorkspaceStyle != WorkspaceStylePills {
@@ -346,7 +348,7 @@ func TestLoadReloadOmissionsResetDefaults(t *testing.T) {
 			if name == "partial settings" {
 				wantPlayer = "mpd"
 			}
-			if values.MediaPlayer != wantPlayer || values.BarPosition != "" || values.TrayMode != "" ||
+			if values.MediaPlayer != wantPlayer || values.WallpaperDir != "" || values.BarPosition != "" || values.TrayMode != "" ||
 				values.SurfaceOpacity != "" || values.NotifyPosition != "" || values.OSDPosition != "" ||
 				values.WorkspaceStyle != "" {
 				t.Fatalf("omitted settings = %+v", values)

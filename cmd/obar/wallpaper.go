@@ -19,8 +19,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
-// wallpaperDirs is the repeatable -wallpaper-dir flag. When it is empty the
-// picker resolves the XDG list; when it is set it replaces that list whole.
+// wallpaperDirs collects repeatable -wallpaper-dir overrides for settings.wallpaperDir.
 type wallpaperDirs []string
 
 func (d *wallpaperDirs) String() string {
