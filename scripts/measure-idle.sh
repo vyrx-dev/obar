@@ -17,8 +17,8 @@ if pgrep -x obar >/dev/null 2>&1; then
   exit 1
 fi
 
-interval_seconds=60
-settle_seconds=4
+interval_seconds=${OBAR_BENCH_INTERVAL:-60}
+settle_seconds=${OBAR_BENCH_SETTLE:-4}
 log=$(mktemp /tmp/obar-measure.XXXXXX)
 pid=""
 
@@ -57,6 +57,11 @@ read_rss_kb() {
   awk '/^VmRSS:/{print $2; exit}' "/proc/$pid/status" 2>/dev/null || echo 0
 }
 
+read_smaps_field_kb() {
+  local field=$1
+  awk -v key="${field}:" '$1 == key {print $2; exit}' "/proc/$pid/smaps_rollup" 2>/dev/null || echo 0
+}
+
 read_cpu_ticks() {
   local total=0 file ticks
   for file in "/proc/$pid/task/"*/stat; do
@@ -92,6 +97,10 @@ if ! kill -0 "$pid" 2>/dev/null; then
 fi
 
 rss_kb_end=$(read_rss_kb)
+pss_kb=$(read_smaps_field_kb Pss)
+pss_anon_kb=$(read_smaps_field_kb Pss_Anon)
+pss_file_kb=$(read_smaps_field_kb Pss_File)
+pss_shmem_kb=$(read_smaps_field_kb Pss_Shmem)
 cpu_end=$(read_cpu_ticks)
 ctxt_end=$(read_context_switches)
 cpu_delta=$((cpu_end - cpu_start))
@@ -99,16 +108,28 @@ ctxt_delta=$((ctxt_end - ctxt_start))
 cpu_percent=$(awk -v ticks="$cpu_delta" -v hz="$clock_ticks" -v seconds="$interval_seconds" \
   'BEGIN { printf "%.2f", 100 * ticks / (hz * seconds) }')
 rss_mb=$(awk -v kb="$rss_kb_end" 'BEGIN { printf "%.2f", kb / 1024 }')
+pss_mb=$(awk -v kb="$pss_kb" 'BEGIN { printf "%.2f", kb / 1024 }')
 threads=$(find "/proc/$pid/task" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l)
 binary_bytes=$(stat -c %s ./obar)
+wallpaper_warm_logged=0
+if grep -q "wallpaper warm:" "$log" 2>/dev/null; then
+  wallpaper_warm_logged=1
+fi
 
 echo "first_frame_us=$first_frame_us"
 echo "rss_kb=$rss_kb_end"
 echo "rss_mb=$rss_mb"
 echo "rss_kb_start=$rss_kb_start"
+echo "pss_kb=$pss_kb"
+echo "pss_mb=$pss_mb"
+echo "pss_anon_kb=$pss_anon_kb"
+echo "pss_file_kb=$pss_file_kb"
+echo "pss_shmem_kb=$pss_shmem_kb"
 echo "cpu_percent=$cpu_percent"
 echo "cpu_ticks_60s=$cpu_delta"
 echo "context_switches_60s=$ctxt_delta"
 echo "threads=$threads"
 echo "binary_bytes=$binary_bytes"
+echo "settle_seconds=$settle_seconds"
 echo "interval_seconds=$interval_seconds"
+echo "wallpaper_warm_logged=$wallpaper_warm_logged"
