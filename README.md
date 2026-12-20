@@ -43,6 +43,11 @@ CGO_ENABLED=1 go build -o obar ./cmd/obar
 ### Nix
 
 ```bash
+# Build the packaged binary directly (./result/bin/obar)
+nix build
+./result/bin/obar
+
+# Or build inside the development shell
 nix develop --command go build -o obar ./cmd/obar
 ./obar
 ```
@@ -59,6 +64,7 @@ See [`DEPENDENCIES.md`](DEPENDENCIES.md) and [Installation](website/installation
 
 ```bash
 obar [-position bottom|top] [-margin N] [-github=false] [-tray-show-passive] [-wallpaper-dir DIR]
+obar --version
 obar --wiki
 obar --support
 
@@ -67,6 +73,7 @@ obar --menu <ai|battery|bluetooth|calendar|cpu|disk|github|layout|media|memory|n
 obar --bar [toggle|show|hide]
 obar --notify <dismiss-all|restore|history|dnd [toggle|on|off]>
 obar --wall [open|next|prev|random|set <index>]
+obar --osd brightness <0..100>
 ```
 
 `obar --wiki` opens the [documentation](https://vyrx-dev.github.io/obar/). `obar --support` opens [Ko-fi](https://ko-fi.com/vyrxx). Both use your default browser through `xdg-open` and work even when the bar is closed.
@@ -79,7 +86,7 @@ Key bar gestures: right-click empty bar for the layout editor, middle-click empt
 
 ## Configuration
 
-OBAR creates `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` at startup with all 12 settings and the default module layout. Save changes to apply them live. Remove a setting to restore its default. If an edit is invalid, OBAR logs the error and keeps the last working layout. See the [configuration reference](https://vyrx-dev.github.io/obar/configuration.html#view-settings) for allowed values.
+OBAR creates `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` at startup with all 13 settings (including `settings.wallpaperDir`, defaulting to `<XDG Pictures>/Wallpapers`, e.g. `~/Pictures/Wallpapers`) and the default module layout. Save changes to apply them live. Remove a setting to restore its default. If an edit is invalid, OBAR logs the error and keeps the last working layout. Only the configured wallpaper directory is scanned (overridden per session by `-wallpaper-dir`). Set `OBAR_RECORD_CMD` to override the command invoked when clicking the recording indicator. See the [configuration reference](https://vyrx-dev.github.io/obar/configuration.html#view-settings) for allowed values.
 
 OBAR intentionally has no theme file or configuration DSL — colors and geometry tokens live in [`internal/theme/theme.go`](internal/theme/theme.go). Core surfaces run on any `zwlr_layer_shell_v1` compositor; Niri's `$NIRI_SOCKET` supplies workspace events and focused-output hints only, with other modules independent of the compositor (multi-compositor workspace backends are tracked in [`TODO.md`](TODO.md)).
 
@@ -90,7 +97,9 @@ OBAR has no runtime plugin API; new modules are compiled Go packages wired throu
 ```bash
 gofmt -l cmd internal
 nix develop --command go vet ./...
+nix develop --command go build ./...
 nix develop --command go test -race -count=1 ./...
+nix develop --command golangci-lint run ./...
 nix develop --command scripts/measure-idle.sh
 ```
 
