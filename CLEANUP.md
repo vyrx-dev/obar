@@ -27,12 +27,15 @@ None of the six evaluated skills were blindly installed; each was read directly 
 **Target:** Idle PSS **< 25 MiB** with zero feature or responsiveness regressions.
 **Standardized measurement conditions:** Quiet host, `nix develop`, isolated temp `XDG_CONFIG_HOME` populated with a read-only copy of `~/.config/obar/layout.json` (never modifying the user's real config or flipping the bar to bottom) and isolated temp `XDG_CACHE_HOME` populated with a read-only copy of `~/.cache/obar`, `OBAR_BENCH_SETTLE=12` (so startup `wallpaper.Warm` finishes before the 60 s idle window), `OBAR_BENCH_INTERVAL=60`.
 
-| Stage / Revision | Mode | `first_frame_us` | **Idle PSS** | `Pss_Anon` / `File` / `Shmem` | `VmRSS` | CPU % (60s) | Ticks (60s) | Ctx Sw (60s) | Threads | Binary Size |
-|---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|
-| Baseline `1351a05` (`main`) | Startup-inclusive (`settle=4s`, empty cache) | `264,366` | **23.27 MiB** (`23,825 kB`) | `9,596` / `13,805` / `424 kB` | `28.20 MiB` | `0.83%` | `50` | `13,985` | `18` | `16.63 MB` |
-| Baseline `1351a05` (`main`) | **Warm idle** (`settle=12s`, warm cache copy) | `261,189` | **22.79 MiB** (`23,334 kB`) | `9,420` / `13,490` / `424 kB` | `27.84 MiB` | `0.32%` | `19` | `1,526` | `16` | `16.63 MB` |
+| Stage / Revision | Mode | `first_frame_us` | **Idle PSS** | `Pss_Anon` / `File` / `Shmem` | `VmRSS` | CPU % (60s) | Ticks (60s) | Child Ticks | Ctx Sw (60s) | Threads | Binary Size |
+|---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| Baseline `1351a05` (`main`) | Startup-inclusive (`settle=4s`, empty cache) | `264,366` | **23.27 MiB** (`23,825 kB`) | `9,596` / `13,805` / `424 kB` | `28.20 MiB` | `0.83%` | `50` | `—` | `13,985` | `18` | `16.63 MB` |
+| Baseline `1351a05` (`main`) | **Warm idle** (`settle=12s`, warm cache copy) | `261,189` | **22.79 MiB** (`23,334 kB`) | `9,420` / `13,490` / `424 kB` | `27.84 MiB` | `0.32%` | `19` | `—` | `1,526` | `16` | `16.63 MB` |
+| Post-PR #131 (`efb3f73`) | **Warm idle** (`settle=12s`, fixed `measure-idle.sh`) | `360,766` | **22.89 MiB** (`23,441 kB`) | `9,236` / `13,781` / `424 kB` | `28.11 MiB` | `0.52%` | `31` | `0` | `2,776` | `16` | `16.63 MB` |
+| Post-PR #133 (`3f7c7a5`) | **Warm idle** (`settle=12s`, live desktop + warm scan active) | `381,078` | **23.57 MiB** (`24,132 kB`) | `10,292` / `13,416` / `424 kB` | `29.27 MiB` | `0.60%` | `36` | `0` | `3,379` | `19` | `16.70 MB` (`12 MB` stripped Nix build) |
+| Post-PR #133 (`3f7c7a5`, live bar) | Live session snapshot (`PID 147946`, post-warm) | `259,887` | **23.13 MiB** (`23,690 kB`) | `9,920` / `13,346` / `424 kB` | `28.15 MiB` | — | — | — | — | — | `16.70 MB` |
 
-*(Subsequent PR rows will be appended here after before/after verification under identical warm-idle conditions.)*
+*(Note: After PR #132 fixed the `xdg-user-dir` `$HOME` sentinel bug, isolated benchmark runs now properly discover `~/Pictures/Wallpapers` and run startup cache warming during the settle window. `Pss_File` dropped by ~365–435 kB after PR #133 deduplicated the 12 px Nerd Font face, and idle PSS remains below the 25 MiB target.)*
 
 ---
 
@@ -41,86 +44,56 @@ None of the six evaluated skills were blindly installed; each was read directly 
 Every finding below was verified by reading source files, tracing callers, and running `deadcode` + `golangci-lint` across `cmd/` and `internal/` (109,954 Go LOC: 58,136 prod + 51,818 test).
 
 ### P0 — Correctness & Concurrency Bugs
-- [ ] **P0.1 — Confirmation dialog survives close/reopen** (`internal/menu/menu.go:1153–1167, 1892–1955, 2300–2336, 1350–1395, 6601–6618`): `Close()` and reopen clear `m.prompt` but leave `m.confirm` intact; reopening and pressing Enter can invoke a stale confirmation callback (Wi-Fi forget, Bluetooth forget, pairing).
-- [ ] **P0.2 — Published split-slider snapshot mutated in-place** (`internal/menu/menu.go:2369–2372, 2484–2487, 3601–3613`): Ordinary sliders clone `m.items` before mutation (`:6383–6396`), but split sliders (used by Volume card) mutate `m.items` in-place after publishing to atomic draw state.
+- [x] **P0.1 — Confirmation dialog survives close/reopen** (`internal/menu/menu.go`): Fixed in PR #130 (`7eabfa4`); `m.confirm` retired safely on Close/reopen and cancel callbacks run at most once outside `m.mu`.
+- [x] **P0.2 — Published split-slider snapshot mutated in-place** (`internal/menu/menu.go`): Fixed in PR #130 (`7eabfa4`); copy-on-write cloning applied before split-slider mutations.
 
 ### P1 — Resource Retention, Lifecycle Bugs & High-Impact Dead Code / Duplication
-- [ ] **P1.1 — Disk/timer/notification self-dismissal cleanup gap** (`cmd/obar/main.go:2248–2258, 5886–5888, 5918–5920`): Self-dismissal clears active pointers before checking them, preventing `closeDiskMenu()` from invalidating the probe epoch/queued refresh; timer and notification history also lack matching self-dismissal cleanup branches.
-- [ ] **P1.2 — Closed reusable cards retain `m.items`, cover art & plaintext prompt data** (`internal/menu/menu.go:2300–2326, 2455–2460`): Only wallpaper close sets `releaseDraw=true`; ordinary cached cards (e.g., Media with cover artwork) retain items and draw snapshots after close, and prompt snapshots construct plaintext text even while masked.
-- [ ] **P1.3 — `closeMenus()` reconciles demand 13 times per close** (`cmd/obar/main.go:2705–2729, 2075–2200`): Each of 12 close helpers calls `reconcileDemand()`, followed by another `reconcileDemand()`, and the 7 optional backend IDs are repeated 3 times (`:2109–2158`).
-- [ ] **P1.4 — Duplicated inotify watcher (~250 LOC)** (`internal/lastupdate/lastupdate.go:354–669` vs `internal/nixupdate/nixupdate.go:584–895`): Near byte-identical stop-pipe/poll inotify loop, `daysSince`/`clampDays`/`trimNul`, and `Class` thresholds.
-- [ ] **P1.5 — Dead GitHub profile & legacy `cmd/obar/github.go` code + fixtures**:
-  - `internal/github/profile.go:35–212`: `Followers`, `Stars`, `decodeFollowers`, `decodeStars`, `followersQuery`, `starsQuery`, `maxProfilePages`, `followersPayload`, `starsPayload` + `testdata/followers_graphql.json`, `testdata/stargazers_graphql.json` (superseded by GraphQL `Activity()`).
-  - `cmd/obar/github.go:614, 813, 1207, 1371`: `githubThreadURL`, `applyGitHubActivity`, `githubRefreshTick`, `applyFollowers` + dead test clusters in `cmd/obar/github_test.go`.
-- [ ] **P1.6 — Obsolete inline password prompt in `internal/menu/menu.go`**: `Item.Prompt`, `drawPromptRow` (`:5149–5212`), inline hit-testing (`:5578–5596, 5771–5787`), zero production callers (compact prompt card replaced it).
-- [ ] **P1.7 — Multi-source-of-truth catalogues**: `cmd/obar/commands.go` duplicates card list across `cardCommands` (`:88`) and `cardActionForName` (`:39`); `internal/bar/bar.go:106` duplicates `settings.ModuleIDs`; `cmd/obar/lifecycle.go:26` duplicates `bar.enabledModules`; `BorderRadiusMax` duplicated in `theme.go:101` and `settings.go:37`.
-- [ ] **P1.8 — Benchmark contamination**: `scripts/measure-idle.sh` settled 4s while `wallpaper.Warm` fired at 5s. *(Fixed in PR 1 via `OBAR_BENCH_SETTLE` + native `smaps_rollup` PSS reporting.)*
+- [x] **P1.1 — Disk/timer/notification self-dismissal cleanup gap** (`cmd/obar/main.go`): Fixed in PR #132 (`5dc4069`) via unified `closeMenuBatch`.
+- [x] **P1.2 — Closed reusable cards retain `m.items`, cover art & plaintext prompt data** (`internal/menu/menu.go`): Fixed in PR #130 (`7eabfa4`); settled close releases transient card content and masked prompt draw snapshots never store plaintext.
+- [x] **P1.3 — `closeMenus()` reconciles demand 13 times per close** (`cmd/obar/main.go`): Fixed in PR #132 (`5dc4069`); `closeMenuBatch` reconciles demand once and consolidates the 7 optional backends into one table.
+- [ ] **P1.4 — Duplicated inotify watcher (~250 LOC)** (`internal/lastupdate/lastupdate.go` vs `internal/nixupdate/nixupdate.go`): Deferred — keep separate unless a clean, zero-bloat consolidation is warranted later.
+- [x] **P1.5 — Dead GitHub profile & legacy `cmd/obar/github.go` code + fixtures**: Removed in PR #131 (`efb3f73`).
+- [x] **P1.6 — Obsolete inline password prompt in `internal/menu/menu.go`**: Removed in PR #130 (`7eabfa4`).
+- [x] **P1.7 — Multi-source-of-truth catalogues**: Unified in PR #132 (`5dc4069`) across `cmd/obar/commands.go`, `internal/bar/bar.go`, `cmd/obar/lifecycle.go`, and `internal/settings/settings.go`.
+- [x] **P1.8 — Benchmark accuracy & settle window**: Fixed in PR #129 (`cb5e440`), PR #131 (`efb3f73`), and PR #134 (`smaps_rollup` PSS, `/proc/$pid/stat` process-wide + child CPU ticks, `OBAR_BENCH_SETTLE=12`, accurate warm log check).
 
-### P2 — Dead Symbols, Helper Duplication, God-Files & Static Lint
-- [ ] **P2.1 — Dead production symbols (verified via `deadcode` & grep)**:
-  - `internal/artwork/artwork.go:60, 81–121`: `Loader.Load` + `loadMu` (production uses only async `Request`).
-  - `internal/osd/osd.go:25–32`: `BlurRects()` (production uses `BlurRectsForSize`).
-  - `internal/notify/group.go:252–270`: `SetHover`, `SetHoverState` (production uses `SetHoverStateAt`).
-  - `internal/lastupdate/arch.go:71`: `parsePacmanLog` (production uses `parsePacmanBackward`).
-  - `internal/lastupdate/distro.go:24–36, 305`: `Detect()`, `DistroKind`, `Distro*` aliases.
-  - `internal/tray/icons.go:255`: `iconSearch.load` (production uses `iconCache.icon`).
-  - `internal/modules/workspaces.go:248`: `DrawWorkspacesAt` (production uses `DrawWorkspacesStyledAt`).
-  - `internal/theme/theme.go:169`: unused `GitHubNotificationRowHeight`.
-  - `internal/bar/bar.go:742`: test-only `Bar.trayExpanded`.
-  - `internal/system/system.go:125`: unused `system.New`; `internal/nixupdate/nixupdate.go:160`: unused `nixupdate.New` (production uses `NewWithMask`/`NewSystem`).
-  - `internal/render/font.go:32, 196`: vestigial `glyph.maskOff` (always zero).
-  - `internal/wl/registry.go:334`: `min32` -> Go builtin `min`; `internal/notify/image.go:82`: `variantValue` wrapper; `internal/aiusage/aiusage.go:183`: unreachable `*ExitError` branch; `internal/network/wifi.go:324`: redundant `if/else`; `cmd/obar/layout_editor.go:94`: `sameLayoutModules` -> `slices.Equal`.
-  - Unused test helpers: `cmd/obar/github_test.go:1541` (`githubItemIndex`), `internal/menu/layout_test.go:103` (`layoutGripX`), `internal/modules/tray_test.go:723` (`canvasRegionEqual`).
-- [ ] **P2.2 — `golangci-lint` issues (non-generated files)**:
-  - `ineffassign`: `cmd/obar/ipc.go:421`, `internal/menu/menu.go:2582, 3136`, `internal/notify/group_test.go:482`.
-  - `staticcheck`: `cmd/obar/aiusage.go:748`, `cmd/obar/disk_menu.go:217`, `cmd/obar/disk_menu_test.go:549`, `internal/bar/tray_test.go:170`, `internal/menu/menu.go:4308`, `internal/notify/model.go:824`, `internal/notify/model_test.go:491`, `internal/wallpaper/resolve_test.go:59`.
-  - `unconvert`: `internal/render/font.go:148`.
-- [ ] **P2.3 — Copy-pasted helpers**:
-  - Three identical save sequencers (`barStateSaveSequencer`, `layoutSaveSequencer`, `textSaveSequencer`) -> one generic `saveSequencer[T]`.
-  - Menu frosted-card row boilerplate duplicated across `internal/menu/feed.go` and `notification.go` (`drawLine`, inset box, action box, close/action draw).
-  - Bounded `commandBuffer` + runner duplicated between `internal/github` and `internal/aiusage`.
-  - D-Bus typed property accessors & `dbusErrorName` duplicated across `bluetooth`, `network`, `mpris`, `tray`.
-  - `logFailure` once-per-error dedup duplicated across `internal/osd/group.go`, `internal/notify/group.go`, `internal/notify/server.go`.
-- [ ] **P2.4 — God-file decomposition & unified row geometry**:
-  - `internal/menu/menu.go` (7,658 LOC) -> cohesive package-local files (`menu.go`, `surface.go`, `animation.go`, `rows.go`, `draw.go`, `controls.go`, `interaction.go`, `prompt.go`) + unified row geometry helper (`rowPositionLocked`/`itemAtLocked`/`rowAtLocked`).
-  - `cmd/obar/main.go` (6,938 LOC) -> extract cohesive files (`wifi.go`, `battery.go`, `fonts.go`, `outputs.go`, `github_controller.go`, `media_controller.go`).
-  - `internal/bar/bar.go` (1,560 LOC) -> extract `layout.go`, `snapshot.go`, `sections.go`; cache validated module mask and eliminate double center-section measurement.
-- [ ] **P2.5 — Idle CPU & Memory optimization candidates (measure before/after)**:
-  - Share duplicate 12 px Nerd Font face (`Fallback` & `EventIcon` in `fonts.go`) and deduplicate loaded faces by `(pattern, px)` per scale.
-  - Narrow `internal/tray/tray.go:117–125` D-Bus `PropertiesChanged` match rules to SNI interfaces (avoid waking up on unrelated session-bus signals).
-  - Suppress unchanged `audio` sink-display and `niri` workspace repaints.
-  - Optimize `recordingRunning` `/proc` scan (`internal/system/system.go:431–471`): bounded `Readdirnames` batches, reused scratch buffers, cached positive recorder PID.
-  - Deadline-aware slow-consumer scheduling when no 2 s fast consumer is active.
-  - Evaluate release binary stripping (`-trimpath -ldflags="-s -w"`) for distribution size & `Pss_File`.
-- [ ] **P2.6 — Stale docs, comments & test scaffolding**:
-  - Fix stale OSD amber comments (`README.md:28`, `AGENTS.md:25`, `agents/skills/ui-cards-theme/SKILL.md:66`) and stale color/Noctalia/Phase-N comments in Go files.
-  - Consolidate duplicate `restoreWallpaper` tests and deduplicate pixel-scanning test helpers in `internal/menu/`.
+### P2 — Dead Symbols, Helper Duplication, Cross-Distro Polish & Static Lint
+- [x] **P2.1 — Dead production symbols & unused test helpers**: Removed in PR #131 (`efb3f73`, **-877 net LOC**, 0 new files, 2 dead JSON fixtures deleted).
+- [x] **P2.2 — `golangci-lint` issues (non-generated files)**: Resolved in PR #130 & PR #131 (`golangci-lint run ./...` -> **`0 issues.`** with `.golangci.yml`).
+- [x] **P2.3 — High-value helper deduplication**: Completed in PR #132 (`5dc4069`, **-522 net LOC**): generic `saveSequencer[T]` replacing 3 identical sequencers (deleted `cmd/obar/layout_save.go`), shared frosted-card row helpers across `internal/menu/feed.go` and `notification.go`, unified row-geometry traversal in `internal/menu/menu.go`, cached layout masks & single-pass center measurement in `internal/bar/bar.go`. *(Remaining small helpers like `dbusutil`/`logFailure` intentionally left separate where abstraction adds more ceremony than clarity.)*
+- [ ] **P2.4 — Optional god-file file splits** (`menu.go`, `main.go`, `bar.go`): Deferred to avoid file-count bloat while paused; hot-spot geometry and lifecycle logic already simplified in place.
+- [x] **P2.5 — Idle CPU & Memory optimizations**: Completed in PR #133 (`3f7c7a5`): per-scale font face deduplication (`Fallback`/`EventIcon`), narrowed `tray` D-Bus `PropertiesChanged` matches (`WithMatchArg(0, iface)`), unchanged volume/niri repaint suppression, cached-PID batched `/proc` recording scan with reused scratch buffer, and deadline-aware slow-consumer `WakeAt` scheduling.
+- [x] **P2.6 — Stale docs, comments & duplicate tests**: Cleaned in PR #131 (`efb3f73`).
+- [x] **P2.7 — Cross-Linux-distro compatibility audit**:
+  - Fixed `xdg-user-dir PICTURES` `$HOME` sentinel & lowercase `Pictures/wallpapers` in PR #132 (`5dc4069`).
+  - Added optional `OBAR_RECORD_CMD` override in PR #133 (`3f7c7a5`) so non-personal setups don't depend on `~/Scripts/screenrecord`.
+  - Planned in `TODO.md`: explicit `wallpaperDir` + optional provider selection in the single config file (scanning only the configured dir, defaulting to `swaybg` without bloated fallback chains).
 
 ---
 
 ## 4. Incremental PR Execution Plan
 
-| PR | Branch | Scope | Status |
-|---|---|---|---|
-| **PR 1** | `chore/cleanup-plan-and-bench` | Add `CLEANUP.md`, add Umbriel & right-click text toggle to `TODO.md`, add `smaps_rollup` PSS + `OBAR_BENCH_SETTLE` to `scripts/measure-idle.sh` | **In progress** |
-| **PR 2** | `fix/menu-modal-and-snapshot-safety` | Fix P0.1 (`m.confirm` survives close/reopen), P0.2 (split-slider snapshot mutation), P1.2 (release settled closed-card content & avoid masked plaintext draw state) | Pending |
-| **PR 3** | `refactor/dead-code-and-lint` | Remove verified dead code (P1.5, P1.6, P2.1), fix all `golangci-lint` issues (P2.2), clean stale comments/docs (P2.6) | Pending |
-| **PR 4** | `refactor/deduplicate-helpers` | Deduplicate catalogues (P1.7), generic `saveSequencer[T]`, shared menu row helpers, shared `dbusutil`, shared bounded exec runner, shared `inotifywatch` (P1.4, P2.3) | Pending |
-| **PR 5** | `refactor/decompose-god-files` | Fix P1.1/P1.3 lifecycle bugs; cohesively split `menu.go` (+ unified row geometry), `main.go`, and `bar.go` (+ single-pass center measurement & cached mask) | Pending |
-| **PR 6** | `perf/idle-cpu-and-memory` | Share duplicate font faces, narrow tray D-Bus matches, suppress unchanged audio/niri repaints, optimize `/proc` recording scan, deadline-aware slow scheduling; benchmark before/after | Pending |
-| **PR 7** | `ci/workflows-and-repo-readiness` | Practical GitHub Actions CI (`gofmt`, `go vet`, `go build`, `go test -race`, `golangci-lint`, website check), tag-triggered release workflow, issue/security/dependabot templates, `flake.nix` package output | Pending |
+| PR | Branch | Scope | Net LOC | Status |
+|---|---|---|---:|---|
+| **PR #128** | `feat/osd-source-icons` | Muted gray mute + red >100% amplified OSD | — | **Merged (`1351a05`)** |
+| **PR #129** | `chore/cleanup-plan-and-bench` | Add `CLEANUP.md`, roadmap items in `TODO.md`, PSS & settle controls in `scripts/measure-idle.sh` | `+217` | **Merged (`cb5e440`)** |
+| **PR #130** | `fix/menu-modal-and-snapshot-safety` | Fix P0.1 (`m.confirm`), P0.2 (split-slider CoW), P1.2 (settled close release & masked prompt), P1.6 (inline prompt removal) | `+131` (`-111` prod `menu.go`) | **Merged (`7eabfa4`)** |
+| **PR #131** | `refactor/dead-code-and-lint-pr3` | Remove dead code & fixtures (P1.5, P2.1), fix all lint issues (P2.2), stale docs/comments (P2.6), sharpen `scripts/measure-idle.sh` | **`-877`** | **Merged (`efb3f73`)** |
+| **PR #132** | `refactor/lifecycle-and-dedup` | Cross-distro wallpaper dir fix, P1.1 self-dismissal, P1.3 `closeMenuBatch`, P1.7 catalogues, P2.3 generic `saveSequencer[T]`, shared menu helpers, `bar.go` single-pass layout | **`-522`** | **Merged (`5dc4069`)** |
+| **PR #133** | `perf/idle-cpu-and-memory` | Font face dedup, narrowed tray D-Bus matches, unchanged audio/niri repaint suppression, batched/cached `/proc` scan, deadline-aware slow scheduling, `OBAR_RECORD_CMD` | `+129` | **Merged (`3f7c7a5`)** |
+| **PR #134** | `chore/repo-readiness-and-docs` | `.golangci.yml`, `.github/` issue/security/dependabot templates, `flake.nix` package (`nix build` verified, `12 MB` stripped), `CLEANUP.md` & `TODO.md` updates | — | **In progress** |
+| **Local branch** | `ci/workflows-and-repo-readiness` | `.github/workflows/ci.yml` + `.github/workflows/release.yml` (ready locally; requires `workflow` OAuth scope or SSH push to upload) | — | **Ready to push** |
+
+*(Cumulative code PRs #130–#133 net change across Go codebase: **-1,139 LOC**, with `0` golangci-lint issues and full `-race` test suite green.)*
 
 ---
 
 ## 5. CI, Repository Readiness & Versioning Notes
 
-### CI & Repository Infrastructure (PR 7)
-- Currently `.github/workflows/` only contains `pages.yml` (website validation & deploy); there is no Go CI or release workflow.
-- Planned practical, low-ceremony setup (inspired by clean OSS setups like Omarchy without heavy VM/QEMU machinery):
-  - **`.github/workflows/ci.yml`**: Ubuntu runner with `libfreetype-dev`, `libfontconfig1-dev`, `libxkbcommon-dev`, `dbus` (`dbus-daemon`), running `gofmt`, `go vet ./...`, `go build ./...`, `go test -race -count=1 ./...`, `golangci-lint`, and `website/tools/check.py` (when `website/` changes).
-  - **`.github/workflows/release.yml`**: Tag-triggered (`v*`) stripped Linux release build (`-trimpath -ldflags="-s -w"`), SHA256 checksums, and GitHub Release upload.
-  - **`.github/` community files**: `ISSUE_TEMPLATE/bug.yml`, `ISSUE_TEMPLATE/config.yml`, `SECURITY.md`, `dependabot.yml` (weekly with 7-day cooldown for GitHub Actions & Go modules).
-  - **Automated idle benchmarks in CI**: GitHub-hosted runners lack a live Wayland compositor (`niri` / `zwlr_layer_shell_v1` + D-Bus desktop services), so full idle PSS (`scripts/measure-idle.sh`) cannot produce realistic Wayland numbers in headless CI. Instead, keep Go microbenchmarks (`go test -bench` on hot paths like `/proc` scan, canvas/bar layout) runnable in CI and keep `scripts/measure-idle.sh` as the standardized local Wayland gate.
+### CI & Repository Infrastructure
+- **Landed in PR #134:** `.golangci.yml` (v2, `0 issues`), `.github/ISSUE_TEMPLATE/bug.yml`, `.github/ISSUE_TEMPLATE/config.yml`, `.github/SECURITY.md`, `.github/dependabot.yml`, and `flake.nix` `packages.x86_64-linux.default` (verified locally with `nix build .#default` -> `12 MB` stripped binary).
+- **Ready on local branch `ci/workflows-and-repo-readiness`:** `.github/workflows/ci.yml` and `.github/workflows/release.yml` (not pushed because the current `gh` OAuth token lacks the `workflow` scope; push via SSH or after `gh auth refresh -s workflow`).
+- **Automated idle benchmarks in CI:** GitHub-hosted runners lack a live Wayland compositor (`niri` / `zwlr_layer_shell_v1` + D-Bus desktop services), so keep `scripts/measure-idle.sh` as the standardized local Wayland gate.
 
 ### Versioning & Release Strategy Evaluation (Pending User Approval — No Tags/Releases Deleted)
 Current state verified on 2026-12-20:

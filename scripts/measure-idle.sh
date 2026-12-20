@@ -135,7 +135,7 @@ pss_mb=$(awk -v kb="$pss_kb" 'BEGIN { printf "%.2f", kb / 1024 }')
 threads=$(read_threads)
 binary_bytes=$(stat -c %s ./obar)
 wallpaper_warm_logged=0
-if grep -q "wallpaper warm:" "$log" 2>/dev/null; then
+if grep -q "wallpaper: preview cache warm:" "$log" 2>/dev/null; then
   wallpaper_warm_logged=1
 fi
 
