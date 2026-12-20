@@ -166,18 +166,21 @@ func Draw(pixels []byte, width, height, stride, scale int32, level Level, faces 
 	trackY := y + (capsuleHeight-trackHeight)/2
 	canvas.FillRoundRect(trackX, trackY, trackWidth, trackHeight, trackHeight/2, theme.OSDTrackBackground)
 
+	barColour := theme.AccentForeground
 	foreground := theme.OSDForeground
 	switch {
 	case level.Muted:
+		barColour = theme.OSDForegroundMuted
 		foreground = theme.OSDForegroundMuted
 	case level.Percent > 100:
+		barColour = theme.OSDAmplifiedForeground
 		foreground = theme.OSDAmplifiedForeground
 	}
 	fillWidth := TrackFillWidth(level.Percent) * scale
 	if fillWidth > 0 {
 		// The left end follows the track's cap; the right end is square.
 		canvas.FillRoundRectCorners(trackX, trackY, fillWidth, trackHeight,
-			trackHeight/2, 0, 0, trackHeight/2, foreground)
+			trackHeight/2, 0, 0, trackHeight/2, barColour)
 	}
 
 	if faces == nil || faces.Primary == nil {

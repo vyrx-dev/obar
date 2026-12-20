@@ -469,19 +469,24 @@ func TestCalendarDrawsTheTodayBlockAndLeavesBlanksEmpty(t *testing.T) {
 	todayX := card.x + theme.MenuTextIndent + int32(todayIndex%calendarGridColumns)*theme.CalendarCellWidth
 	todayY := gridTop + int32(todayIndex/calendarGridColumns)*theme.CalendarCellHeight
 
-	// Today carries the same neutral frosted wash as an active Wi-Fi, Bluetooth
-	// or Battery row, not an opaque selected slab.
+	// Today carries the quiet sage-tinted AccentSurface fill, not an opaque
+	// selected slab and not a bottom rail.
 	fill := glassOver(theme.CalendarTodayFill, theme.MenuBackground)
-	if got := redAt(canvas, todayX+3, todayY+3); got != fill.R {
-		t.Fatalf("today block red = %#x, want the frosted fill %#x", got, fill.R)
+	if fill.G <= fill.R {
+		t.Fatalf("today fill = %+v, want a sage-tinted wash", fill)
+	}
+	if got := pixelAt(canvas, todayX+3, todayY+3); got != fill {
+		t.Fatalf("today block = %+v, want the sage wash %+v", got, fill)
 	}
 	if got := alphaAt(canvas, todayX+3, todayY+3); got != 0xff {
 		t.Fatalf("today block alpha = %d, want opaque over the card", got)
 	}
-	// The 2 px neutral rail closes the bottom edge of today's cell.
-	for row := todayY + theme.CalendarCellHeight - 2; row < todayY+theme.CalendarCellHeight; row++ {
-		if got := redAt(canvas, todayX+theme.CalendarCellWidth/2, row); got != theme.MenuForeground.R {
-			t.Fatalf("today accent row %d = %#x, want MenuForeground %#x", row, got, theme.MenuForeground.R)
+	for _, row := range []int32{todayY + theme.CalendarCellHeight - 1, todayY + theme.CalendarCellHeight - 2} {
+		if got := pixelAt(canvas, todayX+theme.CalendarCellWidth/2, row); got != fill {
+			t.Fatalf("today bottom row %d = %+v, want the same fill with no rail %+v", row, got, fill)
+		}
+		if got := redAt(canvas, todayX+theme.CalendarCellWidth/2, row); got == theme.MenuForeground.R {
+			t.Fatalf("today bottom row %d drew a neutral rail", row)
 		}
 	}
 
@@ -492,12 +497,12 @@ func TestCalendarDrawsTheTodayBlockAndLeavesBlanksEmpty(t *testing.T) {
 	if got := redAt(canvas, blankX+3, blankY+3); got == fill.R {
 		t.Fatal("a trailing blank cell was painted as today")
 	}
-	if got := redAt(canvas, blankX+theme.CalendarCellWidth/2, blankY+theme.CalendarCellHeight-1); got == theme.MenuForeground.R {
-		t.Fatal("a trailing blank cell drew the today accent")
+	if got := pixelAt(canvas, blankX+theme.CalendarCellWidth/2, blankY+theme.CalendarCellHeight-1); got == fill {
+		t.Fatal("a trailing blank cell drew the today fill")
 	}
 }
 
-func TestCalendarTodayAccentIsFullHeightAt1xAnd2x(t *testing.T) {
+func TestCalendarTodayFillIsCleanAt1xAnd2x(t *testing.T) {
 	now := calendarTestNow(t, calendarTestToday())
 	for _, test := range []struct {
 		name  string
@@ -514,26 +519,22 @@ func TestCalendarTodayAccentIsFullHeightAt1xAnd2x(t *testing.T) {
 
 			todayIndex := calendarTestDayIndex(t, now, true)
 			todayX, todayY := pixels.cell(todayIndex)
-			accentHeight := 2 * test.scale
 			centreX := todayX + pixels.cellW/2
+			fill := glassOver(theme.CalendarTodayFill, theme.MenuBackground)
 
-			// The rail fills exactly 2 * scale device rows at the cell bottom,
-			// edge to edge on the sharp default cell.
-			for row := todayY + pixels.cellH - accentHeight; row < todayY+pixels.cellH; row++ {
-				for _, x := range []int32{todayX, centreX, todayX + pixels.cellW - 1} {
-					if got := redAt(pixels.canvas, x, row); got != theme.MenuForeground.R {
-						t.Fatalf("accent pixel (%d,%d) = %#x, want MenuForeground %#x",
-							x, row, got, theme.MenuForeground.R)
+			// The sage fill covers the whole sharp cell, including the bottom
+			// rows, with no separate rail colour.
+			for _, row := range []int32{todayY, todayY + pixels.cellH/2, todayY + pixels.cellH - 1} {
+				for _, x := range []int32{todayX + 2*test.scale, centreX, todayX + pixels.cellW - 1 - 2*test.scale} {
+					if got := pixelAt(pixels.canvas, x, row); got != fill {
+						t.Fatalf("today fill pixel (%d,%d) = %+v, want %+v", x, row, got, fill)
 					}
 				}
 			}
-			if got := redAt(pixels.canvas, centreX, todayY+pixels.cellH-accentHeight-1); got == theme.MenuForeground.R {
-				t.Fatalf("accent is taller than %d px", accentHeight)
-			}
-
-			fill := glassOver(theme.CalendarTodayFill, theme.MenuBackground)
-			if got := redAt(pixels.canvas, todayX+2*test.scale, todayY+2*test.scale); got != fill.R {
-				t.Fatalf("today fill = %#x, want the frosted fill %#x", got, fill.R)
+			for row := todayY + pixels.cellH - 2*test.scale; row < todayY+pixels.cellH; row++ {
+				if got := redAt(pixels.canvas, centreX, row); got == theme.MenuForeground.R {
+					t.Fatalf("today bottom row %d drew a neutral rail", row)
+				}
 			}
 
 			// Today's numeral is the bright hover ink; every other day keeps the
@@ -542,13 +543,13 @@ func TestCalendarTodayAccentIsFullHeightAt1xAnd2x(t *testing.T) {
 				t.Fatalf("today numeral ink = %#x, want MenuHoverForeground %#x", got, theme.MenuHoverForeground.R)
 			}
 
-			// Every other day keeps the plain card surface and no rail.
+			// Every other day keeps the plain card surface with no fill or rail.
 			otherX, otherY := pixels.cell(calendarTestDayIndex(t, now, false))
 			if got := redAt(pixels.canvas, otherX+pixels.cellW/2, otherY+pixels.cellH-1); got == theme.MenuForeground.R {
-				t.Fatalf("non-today cell at %d,%d drew the accent", otherX, otherY)
+				t.Fatalf("non-today cell at %d,%d drew a rail", otherX, otherY)
 			}
-			if got := redAt(pixels.canvas, otherX+2*test.scale, otherY+2*test.scale); got == fill.R {
-				t.Fatalf("non-today cell at %d,%d drew the frosted fill", otherX, otherY)
+			if got := pixelAt(pixels.canvas, otherX+2*test.scale, otherY+2*test.scale); got == fill {
+				t.Fatalf("non-today cell at %d,%d drew the today fill", otherX, otherY)
 			}
 			if got := calendarTestInkPeak(pixels, otherX, otherY); got != theme.MenuForeground.R {
 				t.Fatalf("non-today numeral ink = %#x, want MenuForeground %#x", got, theme.MenuForeground.R)
@@ -557,11 +558,12 @@ func TestCalendarTodayAccentIsFullHeightAt1xAnd2x(t *testing.T) {
 	}
 }
 
-func TestCalendarTodayAccentClipsTheRoundedBottomCorners(t *testing.T) {
+func TestCalendarTodayFillClipsRoundedCorners(t *testing.T) {
 	theme.SetBorderRadius(8)
 	t.Cleanup(func() { theme.SetBorderRadius(-1) })
 	now := calendarTestNow(t, calendarTestToday())
 	background := theme.WithSurfaceOpacity(theme.MenuBackground)
+	fill := glassOver(theme.CalendarTodayFill, theme.MenuBackground)
 	for _, scale := range []int32{1, 2} {
 		m := calendarTestMenu(t, theme.BarBottom)
 		m.SetCalendarMonth(now)
@@ -570,7 +572,7 @@ func TestCalendarTodayAccentClipsTheRoundedBottomCorners(t *testing.T) {
 
 		todayX, todayY := pixels.cell(calendarTestDayIndex(t, now, true))
 		bottom := todayY + pixels.cellH - 1
-		// The rail is clipped to the rounded silhouette, so both cutout pixels
+		// The fill is clipped to the rounded silhouette, so both cutout pixels
 		// are exactly the card surface in every channel.
 		for _, x := range []int32{todayX, todayX + pixels.cellW - 1} {
 			if got := pixelAt(pixels.canvas, x, bottom); got != background {
@@ -578,13 +580,16 @@ func TestCalendarTodayAccentClipsTheRoundedBottomCorners(t *testing.T) {
 					scale, x, bottom, got, background)
 			}
 		}
-		if got := pixelAt(pixels.canvas, todayX+pixels.cellW/2, bottom); got != theme.MenuForeground {
-			t.Fatalf("scale %d straight accent = %+v, want MenuForeground %+v", scale, got, theme.MenuForeground)
+		if got := pixelAt(pixels.canvas, todayX+pixels.cellW/2, bottom); got != fill {
+			t.Fatalf("scale %d straight fill = %+v, want the sage wash %+v", scale, got, fill)
+		}
+		if got := redAt(pixels.canvas, todayX+pixels.cellW/2, bottom); got == theme.MenuForeground.R {
+			t.Fatalf("scale %d bottom edge drew a neutral rail", scale)
 		}
 	}
 }
 
-func TestCalendarTodayAccentHonoursContentFade(t *testing.T) {
+func TestCalendarTodayFillHonoursContentFade(t *testing.T) {
 	now := calendarTestNow(t, calendarTestToday())
 	m := calendarTestMenu(t, theme.BarBottom)
 	m.SetCalendarMonth(now)
@@ -593,22 +598,16 @@ func TestCalendarTodayAccentHonoursContentFade(t *testing.T) {
 
 	todayX, todayY := pixels.cell(calendarTestDayIndex(t, now, true))
 
-	rail := theme.MenuForeground
-	rail.A = uint8(float64(rail.A)*0.5 + 0.5)
-
 	wash := theme.CalendarTodayFill
 	wash.A = uint8(float64(wash.A)*0.5 + 0.5)
-	if got, want := pixelAt(pixels.canvas, todayX+2, todayY+2),
-		glassOver(wash, theme.MenuBackground); got != want {
-		t.Fatalf("half-faded fill = %+v, want %+v", got, want)
-	}
-
-	// The rail blends over the washed fill, so it fades with the same content
-	// value instead of staying at full strength.
-	fadedWash := glassOver(wash, theme.MenuBackground)
-	if got, want := pixelAt(pixels.canvas, todayX+pixels.cellW/2, todayY+pixels.cellH-1),
-		glassOver(rail, fadedWash); got != want {
-		t.Fatalf("half-faded rail = %+v, want %+v", got, want)
+	want := glassOver(wash, theme.MenuBackground)
+	for _, y := range []int32{todayY + 2, todayY + pixels.cellH - 1} {
+		if got := pixelAt(pixels.canvas, todayX+pixels.cellW/2, y); got != want {
+			t.Fatalf("half-faded fill row %d = %+v, want %+v", y, got, want)
+		}
+		if got := redAt(pixels.canvas, todayX+pixels.cellW/2, y); got == theme.MenuForeground.R {
+			t.Fatalf("half-faded fill row %d drew a rail", y)
+		}
 	}
 }
 

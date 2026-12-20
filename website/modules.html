@@ -419,7 +419,7 @@
           <div><b>art</b><span>local <code>file://</code> and <code>data:</code> only (2 MB, 16 MP); remote art uses a placeholder</span></div>
           <div><b>fallback</b><span>Label hidden with no eligible player; card shows <code>no media</code></span></div>
         </div>
-        <p>Left-click opens the card to seek, change tracks, play or pause, or choose a player; a check marks the selected player. Right-click the bar label toggles play/pause. Middle-click hides the title and keeps the headphones icon.</p>
+        <p>Left-click opens the card to seek, change tracks, play or pause, or pin a player; a check marks the saved selection, and choosing <strong>Automatic</strong> clears the pin (a disconnected pin falls back to the active player until it returns). Right-click the bar label toggles play/pause. Middle-click hides the title and keeps the headphones icon.</p>
       </article>
 
       <article class="module-doc" id="module-recording">
@@ -568,7 +568,7 @@
           <div><b>fallback</b><span>No NetworkManager or device: bar shows the off glyph or <code>wifi --</code>; card reports the problem</span></div>
         </div>
         <p>Wireless strength uses five glyph steps: full at 60% and above, then 50, 40 and 15. A portal or limited connection uses the restricted glyph; disconnected or radio-off uses the off glyph. Ethernet always keeps a text label, <code>eth &lt;ifname&gt;</code>, because a signal glyph would be meaningless.</p>
-        <p>Left-click opens the network card. The header carries the radio switch and a rescan button, with the scan spinner while a scan is running. A connected network gets a pinned row with a neutral check after the name, a quiet band/IP/signal line, and disconnect and, for a saved profile, forget. Available networks show a saved badge and their signal; open and saved networks activate directly. The card never changes radio state on open.</p>
+        <p>Left-click opens the network card. The header carries the radio switch and a rescan button, with the scan spinner while a scan is running. A connected network gets a pinned row with a sage check after the name, a quiet band/IP/signal line, and disconnect and, for a saved profile, forget. Available networks show a saved badge and their signal; open and saved networks activate directly. The card never changes radio state on open.</p>
       </article>
 
       <article class="module-doc" id="module-volume">
@@ -582,7 +582,7 @@
           <div><b>fallback</b><span>Bar shows <code>vol --</code>; card shows <code>loading…</code> then <code>audio unavailable</code></span></div>
         </div>
         <p>The default glyph follows three equal steps, with a dedicated mute glyph. Text mode shows <code>vol 42%</code>. Scrolling over the module steps the output level and raises the volume OSD; right-click toggles mute.</p>
-        <p>The card is one output box and one input box side by side, each with a level, mute control, device name and a picker page. The current default device carries a neutral check after its name and no selection band. A full-width app box below lists active playback streams with per-app level and mute. Only the app rows scroll. The card reads cached snapshots, so opening it never runs a state-changing command.</p>
+        <p>The card is one output box and one input box side by side, each with a level, mute control, device name and a picker page. The current default device carries a sage check after its name and no selection band. A full-width app box below lists active playback streams with per-app level and mute. Only the app rows scroll. The card reads cached snapshots, so opening it never runs a state-changing command.</p>
         <p>When the default sink or source switches, OBAR posts an event-driven native replacement toast (<code>Audio output</code> or <code>Audio input</code>). This also covers switches made outside the bar through <code>wpctl</code>, <code>pactl</code> or Bluetooth, and a rapid pair of changes replaces each toast in place.</p>
       </article>
 
@@ -596,7 +596,7 @@
           <div><b>card</b><span>flat state + % meter · power mode · charge-limit segments</span></div>
           <div><b>fallback</b><span>No UPower: <code>bat --</code>. Missing profile daemon omits power modes; unsupported charge limit hides it, read-only shows status only</span></div>
         </div>
-        <p>Left-click opens the card for charge and available controls. Choose the leaf for power saver, the scales for balanced or the gauge for performance. OBAR confirms the change with a notification.</p>
+        <p>Left-click opens the card for charge and available controls. Choose the leaf for power saver, the scales for balanced or the gauge for performance; the selected segment uses a quiet sage-tinted fill with no bottom rail. OBAR confirms the change with a notification.</p>
         <p>If the charge limit is missing or read-only, check <a href="battery-power.html">battery support and permissions</a>.</p>
       </article>
 
@@ -611,7 +611,7 @@
           <div><b>fallback</b><span>Clock always renders local time; without logind it catches up at the next minute boundary</span></div>
         </div>
         <p>The clock wakes at minute boundaries and after <code>systemd-logind</code> reports a resume, so a late timer still paints the current minute. It is rightmost by default in both tray modes and can be reordered.</p>
-        <p>Left-click opens the calendar: a Monday-first six-row grid with month chevrons. Today is a faint neutral wash with a 2 px neutral bottom line and bright foreground text. Clicking the month or year title jumps back to today. Right-click opens the Notification Center. The calendar and notification center are the same card surface, so only one is open at a time. Do Not Disturb stays in the center's bell and in <code>obar --notify dnd</code>.</p>
+        <p>Left-click opens the calendar: a Monday-first six-row grid with month chevrons. Today is a quiet sage-tinted cell fill with no bottom rail and bright foreground text. Clicking the month or year title jumps back to today. Right-click opens the Notification Center. The calendar and notification center are the same card surface, so only one is open at a time. Do Not Disturb stays in the center's bell and in <code>obar --notify dnd</code>.</p>
         <p>Middle-click the clock or run <code>obar --menu timer</code>. Type a duration up to 24 hours and press Enter or Start. A bare number is minutes. You can also enter <code>1h30m</code> or <code>05:00</code> (minutes and seconds). Reset clears the field and any error.</p>
         <p>A warm amber 2 px line shrinks toward the left along the edge facing the desktop. It sits at the top of a bottom bar or the bottom of a top bar. Middle-click the clock again to see the exact time, pause, resume or cancel. Pausing freezes the line in gray. Suspend time counts toward the deadline. The completion alert stays visible until dismissed, even during Do Not Disturb. Set <code>settings.timerProgress</code> to <code>false</code> in <a href="configuration.html#view-settings">view settings</a> to hide the line while alarms still work.</p>
       </article>

@@ -280,7 +280,7 @@ func bluetoothClickDevice(snapshot bluetooth.Snapshot, id string) (bluetooth.Dev
 }
 
 // bluetoothConnectedRow is one unboxed 46 px active-device row: the kind glyph,
-// the ellipsized name with its neutral active check mark, a quiet metadata line, and the
+// the ellipsized name with its sage active check mark, a quiet metadata line, and the
 // disconnect and forget buttons. The row body is informational (no ID, no
 // hover band), so a click on the name never disconnects the device; the two
 // icon buttons still report their own actions.

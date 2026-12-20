@@ -278,20 +278,10 @@ func (m *Menu) drawCalendar(canvas *render.Canvas, state *calendarDraw, card rec
 		colour := theme.MenuForeground
 		if calendarIsToday(month, day, now) {
 			// Today is a persistent calendar treatment, not a hover state: a
-			// subtle neutral wash with one crisp neutral rail and no opaque
-			// slab. Green stays reserved for live operational status.
+			// quiet sage-tinted cell fill with no opaque slab and no bottom
+			// rail, paired with the bright hover foreground numeral.
 			canvas.FillRoundRect(cellX, cellY, cellWidth, cellHeight,
 				cellRadius, withContent(theme.CalendarTodayFill))
-			accentHeight := 2 * scale
-			if accentHeight > cellHeight {
-				accentHeight = cellHeight
-			}
-			// Clip the rail to the cell's rounded silhouette so it never bleeds
-			// past the bottom corner cutouts.
-			canvas.FillRoundRectSegment(cellX, cellY, cellWidth, cellHeight,
-				cellRadius, cellRadius, cellRadius, cellRadius,
-				cellX, cellY+cellHeight-accentHeight, cellWidth, accentHeight,
-				withContent(theme.MenuForeground))
 			colour = theme.MenuHoverForeground
 		}
 		text := strconv.Itoa(day)

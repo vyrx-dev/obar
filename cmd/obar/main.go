@@ -265,7 +265,7 @@ func wifiConnectionMeta(current network.WiFiNetwork) string {
 }
 
 // wifiConnectedRow is one unboxed 46 px active-network row: the signal glyph,
-// the ellipsized SSID with its neutral active check mark, a quiet band/IP/signal line,
+// the ellipsized SSID with its sage active check mark, a quiet band/IP/signal line,
 // and the disconnect and forget buttons. The row body is informational (no ID,
 // no hover band), so a click on the name never disconnects the network; the
 // icon buttons still report their own actions.
@@ -3357,7 +3357,7 @@ func main() {
 		}
 		if mediaCurrentPage == mediaPlayersPage {
 			// A position or art result must not replace the open picker.
-			mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players()))
+			mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players(), mediaPreferred))
 			return
 		}
 		track, ok := mediaClient.NowPlaying()
@@ -3392,7 +3392,7 @@ func main() {
 		mediaCurrentPage = page
 		mediaMenu.ResetScroll()
 		if page == mediaPlayersPage {
-			mediaMenu.SetPage(menu.Header{}, mediaPlayerRows(mediaClient.Players()), theme.MediaMenuWidth)
+			mediaMenu.SetPage(menu.Header{}, mediaPlayerRows(mediaClient.Players(), mediaPreferred), theme.MediaMenuWidth)
 			return
 		}
 		track, ok := mediaClient.NowPlaying()
@@ -3410,22 +3410,23 @@ func main() {
 		mediaMenu.SetPage(header, items, theme.MediaMenuWidth)
 	}
 	handleMediaSelect := func(item menu.Item) {
-		switch {
-		case item.ID == mediaPlayersID:
+		switch item.ID {
+		case mediaPlayersID:
 			select {
 			case mediaPages <- mediaPlayersPage:
 			default:
 			}
 			return
-		case item.ID == mediaBackID:
+		case mediaBackID:
 			select {
 			case mediaPages <- mediaMainPage:
 			default:
 			}
 			return
-		case strings.HasPrefix(item.ID, mediaPlayerIDPrefix):
+		}
+		if key, ok := mediaPlayerSelectionKey(item.ID); ok {
 			select {
-			case mediaPlayerChoices <- strings.TrimPrefix(item.ID, mediaPlayerIDPrefix):
+			case mediaPlayerChoices <- key:
 			default:
 			}
 			return
@@ -5758,7 +5759,7 @@ func main() {
 			}
 			if mediaMenu != nil {
 				if mediaCurrentPage == mediaPlayersPage {
-					mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players()))
+					mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players(), mediaPreferred))
 				} else {
 					refreshMediaMenu()
 				}
@@ -5773,7 +5774,7 @@ func main() {
 				showMediaPage(mediaMainPage)
 			}
 			if mediaMenu != nil && mediaMenu.IsOpen() && mediaCurrentPage == mediaPlayersPage {
-				mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players()))
+				mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players(), mediaPreferred))
 			}
 		case <-trayUpdates:
 			if demand.enabled[bar.ModuleTray] {

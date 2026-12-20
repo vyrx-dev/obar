@@ -266,8 +266,8 @@ func TestDrawCapsuleTrackAndFill(t *testing.T) {
 
 	// 50 % of the 130 px track is 65 px: x=44..108, and x=109 is still track.
 	Draw(buffer, width, height, stride, 1, volumeLevel(50, false), nil)
-	if b, g, r, a := pixel(buffer, width, 108, 27); b != theme.OSDForeground.B || g != theme.OSDForeground.G || r != theme.OSDForeground.R || a != 0xff {
-		t.Fatalf("fill right edge = %02x%02x%02x%02x, want the OSD foreground", b, g, r, a)
+	if b, g, r, a := pixel(buffer, width, 108, 27); b != theme.AccentForeground.B || g != theme.AccentForeground.G || r != theme.AccentForeground.R || a != 0xff {
+		t.Fatalf("fill right edge = %02x%02x%02x%02x, want the sage accent", b, g, r, a)
 	}
 	if b, g, r, _ := pixel(buffer, width, 109, 27); b != theme.OSDTrackBackground.B || g != theme.OSDTrackBackground.G || r != theme.OSDTrackBackground.R {
 		t.Fatalf("pixel past 50%% fill = %02x%02x%02x, want the track background", b, g, r)
@@ -419,11 +419,18 @@ func TestDrawShowsThePercentageLabelClearOfTheTrack(t *testing.T) {
 
 			trackRight := (theme.OSDTrackLeftInset + theme.OSDTrackWidth) * scale
 			want := theme.OSDForeground
+			barWant := theme.AccentForeground
 			if level > 100 {
 				want = theme.OSDAmplifiedForeground
+				barWant = theme.OSDAmplifiedForeground
 			}
 			if !hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset*scale, want) {
 				t.Fatalf("level %d scale %d: the right column has no label pixels", level, scale)
+			}
+			fillX := (theme.OSDTrackLeftInset + 2) * scale
+			if b, g, r, a := pixel(buffer, width, fillX, height/2); b != barWant.B || g != barWant.G || r != barWant.R || a != 0xff {
+				t.Fatalf("level %d scale %d: bar fill = %02x%02x%02x%02x, want %02x%02x%02x%02x",
+					level, scale, b, g, r, a, barWant.B, barWant.G, barWant.R, barWant.A)
 			}
 			minX, maxX, found := labelDiffBounds(buffer, trackOnly, width, height, theme.OSDTrackLeftInset*scale)
 			if !found {
@@ -449,6 +456,9 @@ func TestDrawMutedPercentageUsesTheMutedTone(t *testing.T) {
 	trackRight := theme.OSDTrackLeftInset + theme.OSDTrackWidth
 	if hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset, theme.OSDForeground) {
 		t.Fatal("muted label used the full foreground tone")
+	}
+	if hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset, theme.AccentForeground) {
+		t.Fatal("muted label used the sage accent tone")
 	}
 	want := blendOver(theme.OSDCapsuleBackground, theme.OSDForegroundMuted)
 	if !hasColour(buffer, width, height, trackRight+1, width-theme.OSDTrackInset, want) {
@@ -533,8 +543,8 @@ func TestDrawScalesBuffer(t *testing.T) {
 	if _, _, _, a := pixel(buffer, width, 30, 2); a != 0xff {
 		t.Fatalf("2x capsule top edge alpha at 30,2 = %d, want 0xff", a)
 	}
-	if b, g, r, a := pixel(buffer, width, 300, 54); b != theme.OSDForeground.B || g != theme.OSDForeground.G || r != theme.OSDForeground.R || a != 0xff {
-		t.Fatalf("2x fill = %02x%02x%02x%02x, want the OSD foreground", b, g, r, a)
+	if b, g, r, a := pixel(buffer, width, 300, 54); b != theme.AccentForeground.B || g != theme.AccentForeground.G || r != theme.AccentForeground.R || a != 0xff {
+		t.Fatalf("2x fill = %02x%02x%02x%02x, want the sage accent", b, g, r, a)
 	}
 }
 

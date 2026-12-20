@@ -51,13 +51,13 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 	theme.SetBorderRadius(-1)
 	t.Cleanup(func() { theme.SetBorderRadius(-1) })
 
-	// The active and hover lifts are neutral frosted white, matching the
-	// frosted-glass cards, never a green wash.
-	if got, want := theme.MenuSegmentActiveFill, (color.RGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x16}); got != want {
+	// The active lift is a restrained sage wash anchored to ActiveGreen, not
+	// the old neutral frosted white and not an opaque selection fill.
+	if got, want := theme.MenuSegmentActiveFill, (color.RGBA{R: 0x7d, G: 0xa6, B: 0x80, A: 0x38}); got != want {
 		t.Fatalf("MenuSegmentActiveFill = %v, want %v", got, want)
 	}
-	if theme.MenuSegmentActiveAccent != theme.MenuForeground {
-		t.Fatalf("MenuSegmentActiveAccent = %v, want the neutral MenuForeground", theme.MenuSegmentActiveAccent)
+	if theme.MenuSegmentActiveFill != theme.AccentSurface {
+		t.Fatalf("MenuSegmentActiveFill = %v, want AccentSurface %v", theme.MenuSegmentActiveFill, theme.AccentSurface)
 	}
 
 	segments := []Segment{
@@ -71,44 +71,53 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 	// Every cell starts as the frosted container wash over the card surface.
 	idle := glassOver(theme.MenuBoxFill, theme.MenuBackground)
 	active := glassOver(theme.MenuSegmentActiveFill, idle)
+	if active.G <= active.R {
+		t.Fatalf("active segment fill %v is not sage-tinted", active)
+	}
 
 	pixelY := geometry.innerY + 3
-	activeX := (geometry.lefts[0] + geometry.rights[0]) / 2
-	idleX := (geometry.lefts[1] + geometry.rights[1]) / 2
+	activeX := geometry.lefts[0] + 6
+	idleX := geometry.lefts[1] + 6
+	activeCentre := (geometry.lefts[0] + geometry.rights[0]) / 2
+	idleCentre := (geometry.lefts[1] + geometry.rights[1]) / 2
 	if got := canvasPixel(canvas, activeX, pixelY); got != active {
-		t.Fatalf("active segment pixel = %v, want the neutral frosted lift %v", got, active)
+		t.Fatalf("active segment pixel = %v, want the sage AccentSurface lift %v", got, active)
 	}
-	if active.R != active.G || active.G != active.B {
-		t.Fatalf("active segment fill %v carries a colour wash", active)
-	}
-	if active == (color.RGBA{R: theme.MenuSelectedBackground.R, G: theme.MenuSelectedBackground.G, B: theme.MenuSelectedBackground.B, A: 0xff}) {
+	if active == theme.MenuSelectedBackground {
 		t.Fatal("active segment must not reuse the opaque dark selection fill")
 	}
-	if got := redAt(canvas, idleX, pixelY); got != idle.R {
-		t.Fatalf("idle segment red = %#x, want the frosted box fill %#x", got, idle.R)
+	if got := canvasPixel(canvas, idleX, pixelY); got != idle {
+		t.Fatalf("idle segment pixel = %v, want the frosted box fill %v", got, idle)
 	}
 	if got := redAt(canvas, geometry.rights[0], pixelY); got != theme.MenuDivider.R {
 		t.Fatalf("segment divider red = %#x, want the 1 px divider", got)
 	}
 
-	// The active cell carries a crisp 2 px neutral accent along its bottom
-	// edge, and the inactive cell stays free of it.
-	accentY := geometry.innerY + geometry.innerH - 1
-	if got := canvasPixel(canvas, activeX, accentY); got != theme.MenuSegmentActiveAccent {
-		t.Fatalf("active accent pixel = %v, want %v", got, theme.MenuSegmentActiveAccent)
+	// The active cell keeps the same clean fill down to the bottom edge with no
+	// 2 px rail; the inactive cell stays free of it too.
+	bottomY := geometry.innerY + geometry.innerH - 1
+	for _, y := range []int32{pixelY, geometry.innerY + geometry.innerH/2, bottomY} {
+		if got := canvasPixel(canvas, activeX, y); got != active {
+			t.Fatalf("active segment row %d = %v, want the clean sage fill %v", y, got, active)
+		}
+		if got := redAt(canvas, activeCentre, y); got == theme.MenuForeground.R && y == bottomY {
+			t.Fatalf("active segment bottom row %d drew a neutral rail", y)
+		}
 	}
-	if got := redAt(canvas, activeX, accentY-theme.MenuSegmentActiveAccentHeight); got == theme.MenuSegmentActiveAccent.R {
-		t.Fatal("the active accent bar is taller than 2 px")
+	for row := bottomY - 1; row <= bottomY; row++ {
+		if got := canvasPixel(canvas, activeX, row); got != active {
+			t.Fatalf("active segment bottom row %d = %v, want no separate rail", row, got)
+		}
 	}
-	if got := canvasPixel(canvas, idleX, accentY); got != idle {
-		t.Fatalf("inactive segment bottom = %v, want no accent bar", got)
+	if got := canvasPixel(canvas, idleX, bottomY); got != idle {
+		t.Fatalf("inactive segment bottom = %v, want no accent or rail", got)
 	}
 
 	// The row is not a normal hover/selection row; only the segment cell reacts.
-	if got := m.hoverIndexAtLocked(idleX, geometry.innerY+3); got != -1 {
+	if got := m.hoverIndexAtLocked(idleCentre, geometry.innerY+3); got != -1 {
 		t.Fatalf("segment row hover index = %d, want -1", got)
 	}
-	m.handleHover(idleX, geometry.innerY+3, true)
+	m.handleHover(idleCentre, geometry.innerY+3, true)
 	if m.segmentHoverRow != 1 || m.segmentHover != 2 {
 		t.Fatalf("segment hover = row %d cell %d, want row 1 cell 2", m.segmentHoverRow, m.segmentHover)
 	}
@@ -133,21 +142,18 @@ func TestSegmentsDrawActiveInactiveAndHover(t *testing.T) {
 		t.Fatal("the hovered segment did not brighten its label")
 	}
 
-	m.handleHover(idleX, 199, false)
+	m.handleHover(idleCentre, 199, false)
 	if m.segmentHoverRow != 0 || m.segmentHover != 0 {
 		t.Fatalf("segment hover after leaving = %d/%d, want 0/0", m.segmentHoverRow, m.segmentHover)
 	}
 }
 
-// TestSegmentsAccentCoversTwoRowsAndPreservesDivider checks the neutral accent
-// is exactly 2*scale rows tall at both scales and never paints over the 1 px
-// divider column between cells.
-func TestSegmentsAccentCoversTwoRowsAndPreservesDivider(t *testing.T) {
+// TestSegmentsFillAndNoRailPreserveDividerAtBothScales checks the sage fill is
+// clean edge to edge at 1x and 2x with no 2 px bottom rail, and the 1 px
+// divider column between cells is never overwritten.
+func TestSegmentsFillAndNoRailPreserveDividerAtBothScales(t *testing.T) {
 	theme.SetBorderRadius(-1)
 	t.Cleanup(func() { theme.SetBorderRadius(-1) })
-	if theme.MenuSegmentActiveAccentHeight != 2 {
-		t.Fatalf("accent height = %d, want 2 logical px", theme.MenuSegmentActiveAccentHeight)
-	}
 	for _, test := range []struct {
 		name  string
 		scale int32
@@ -179,44 +185,79 @@ func TestSegmentsAccentCoversTwoRowsAndPreservesDivider(t *testing.T) {
 			innerX, innerY, innerW, innerH := segmentInnerRect(physical, top*test.scale, 36*test.scale,
 				m.boxInsetValue()*test.scale, theme.MenuBorderWidth*test.scale, 2)
 			left, right := segmentCellSpan(innerX, innerW, 0, 2)
-			midX := (left + right) / 2
-			accentH := theme.MenuSegmentActiveAccentHeight * test.scale
-			lastY := innerY + innerH - 1
+			fillX := left + 6*test.scale
+			idle := glassOver(theme.MenuBoxFill, theme.MenuBackground)
+			active := glassOver(theme.MenuSegmentActiveFill, idle)
 
-			for row := int32(0); row < accentH; row++ {
-				if got := redAt(canvas, midX, lastY-row); got != theme.MenuSegmentActiveAccent.R {
-					t.Fatalf("accent row %d red = %#x, want %#x", row, got, theme.MenuSegmentActiveAccent.R)
+			lastY := innerY + innerH - 1
+			for _, y := range []int32{innerY + 2*test.scale, innerY + innerH/2, lastY} {
+				if got := canvasPixel(canvas, fillX, y); got != active {
+					t.Fatalf("active fill at row %d = %v, want %v", y, got, active)
 				}
 				for column := int32(0); column < theme.MenuBorderWidth*test.scale; column++ {
-					if got := redAt(canvas, right+column, lastY-row); got != theme.MenuDivider.R {
-						t.Fatalf("divider column %d red at accent row %d = %#x, want %#x", column, row, got, theme.MenuDivider.R)
+					if got := canvasPixel(canvas, right+column, y); got != theme.MenuDivider {
+						t.Fatalf("divider column %d at row %d = %v, want %v", column, y, got, theme.MenuDivider)
 					}
 				}
 			}
-			if got := redAt(canvas, midX, lastY-accentH); got == theme.MenuSegmentActiveAccent.R {
-				t.Fatalf("accent is taller than %d px", accentH)
+			for row := int32(0); row < 2*test.scale; row++ {
+				y := lastY - row
+				if got := canvasPixel(canvas, fillX, y); got != active {
+					t.Fatalf("bottom row %d = %v, want the same clean fill %v", row, got, active)
+				}
+				if got := redAt(canvas, fillX, y); got == theme.MenuForeground.R {
+					t.Fatalf("bottom row %d drew a neutral rail", row)
+				}
 			}
 		})
 	}
 }
 
-// TestSegmentsAccentClipsRoundedBottomCorners: the active accent follows the
-// cell's rounded shape, so it never fills a clipped corner.
-func TestSegmentsAccentClipsRoundedBottomCorners(t *testing.T) {
+// TestSegmentsActiveFillClipsRoundedCorners: the active sage fill follows the
+// cell's rounded shape, so it never fills a clipped corner, and it still
+// extends cleanly to the bottom edge with no rail.
+func TestSegmentsActiveFillClipsRoundedCorners(t *testing.T) {
 	theme.SetBorderRadius(8)
 	t.Cleanup(func() { theme.SetBorderRadius(-1) })
 	m := segmentTestMenu(t, []Segment{{ID: "only", Label: "only", Active: true}}, 36)
 	geometry := segmentTestGeometry(m, 1, 36)
 	canvas := drawSlideTest(m, 260, 200)
 
+	idle := glassOver(theme.MenuBoxFill, theme.MenuBackground)
+	active := glassOver(theme.MenuSegmentActiveFill, idle)
 	bottom := geometry.innerY + geometry.innerH - 1
 	midX := (geometry.lefts[0] + geometry.rights[0]) / 2
-	if got := redAt(canvas, midX, bottom); got != theme.MenuSegmentActiveAccent.R {
-		t.Fatalf("centre accent red = %#x, want %#x", got, theme.MenuSegmentActiveAccent.R)
+	if got := canvasPixel(canvas, midX, bottom); got != active {
+		t.Fatalf("centre bottom fill = %v, want the sage wash %v", got, active)
 	}
 	for _, x := range []int32{geometry.innerX, geometry.innerX + geometry.innerW - 1} {
-		if got := redAt(canvas, x, bottom); got == theme.MenuSegmentActiveAccent.R {
-			t.Fatalf("accent bled into the rounded bottom corner at x=%d", x)
+		if got := canvasPixel(canvas, x, bottom); got == active {
+			t.Fatalf("active fill bled into the rounded bottom corner at x=%d", x)
+		}
+	}
+}
+
+func TestSegmentsActiveFillHonoursContentFade(t *testing.T) {
+	theme.SetBorderRadius(-1)
+	t.Cleanup(func() { theme.SetBorderRadius(-1) })
+	m := segmentTestMenu(t, []Segment{
+		{ID: "active", Label: "active", Active: true},
+		{ID: "idle", Label: "idle"},
+	}, 36)
+	m.content.Store(500)
+	geometry := segmentTestGeometry(m, 2, 36)
+	canvas := drawSlideTest(m, 260, 200)
+
+	fade := func(c color.RGBA) color.RGBA {
+		c.A = uint8(float64(c.A)*0.5 + 0.5)
+		return c
+	}
+	base := glassOver(fade(theme.MenuBoxFill), theme.MenuBackground)
+	want := glassOver(fade(theme.MenuSegmentActiveFill), base)
+	fillX := geometry.lefts[0] + 6
+	for _, y := range []int32{geometry.innerY + 3, geometry.innerY + geometry.innerH - 1} {
+		if got := canvasPixel(canvas, fillX, y); got != want {
+			t.Fatalf("half-faded active fill row %d = %v, want %v", y, got, want)
 		}
 	}
 }

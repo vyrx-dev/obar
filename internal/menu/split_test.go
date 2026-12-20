@@ -258,3 +258,39 @@ func TestSplitPressAndDragPreservePublishedSnapshots(t *testing.T) {
 		})
 	}
 }
+
+// TestSplitFillUsesSageAccentAndDisabledLevelStaysNeutral pins the audio
+// output/input level bars: enabled fills are sage accent over a neutral track,
+// while a disabled column keeps the neutral track with no accent fill.
+func TestSplitFillUsesSageAccentAndDisabledLevelStaysNeutral(t *testing.T) {
+	m := slideTestMenu(t, theme.BarTop, theme.VolumeMenuWidth, 200)
+	m.iconColumn = theme.VolumeIconColumn
+	item := splitTestItem()
+	m.items = []Item{item}
+	m.height = 200
+	m.surfaceH = 200
+	m.publishDrawStateLocked()
+	canvas := drawSlideTest(m, m.surfaceW, m.surfaceH)
+
+	card := m.cardRectLocked()
+	top := card.y + m.contentTopLocked()
+	levelTop := top + theme.MenuPanelPadY + theme.MenuSplitLabelHeight + theme.MenuSplitNameHeight
+	trackY := levelTop + (theme.MenuSplitLevelHeight-theme.MenuSliderTrackHeight)/2 + theme.MenuSliderTrackHeight/2
+	trackX, trackWidth := m.splitTrackX(m.cardWidth, 0, item.Left.Percent)
+	fillX := card.x + trackX + 4
+	endX := card.x + trackX + trackWidth - 4
+	if got := canvasPixel(canvas, fillX, trackY); got != theme.AccentForeground {
+		t.Fatalf("split fill = %+v, want AccentForeground %+v", got, theme.AccentForeground)
+	}
+	if got := canvasPixel(canvas, endX, trackY); got != theme.MenuSelectedBackground {
+		t.Fatalf("split track = %+v, want neutral track %+v", got, theme.MenuSelectedBackground)
+	}
+
+	item.Left.LevelDisabled = true
+	m.items = []Item{item}
+	m.publishDrawStateLocked()
+	canvas = drawSlideTest(m, m.surfaceW, m.surfaceH)
+	if got := canvasPixel(canvas, fillX, trackY); got != theme.MenuSelectedBackground {
+		t.Fatalf("disabled split level = %+v, want unfilled neutral track %+v", got, theme.MenuSelectedBackground)
+	}
+}

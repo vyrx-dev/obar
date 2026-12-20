@@ -135,7 +135,7 @@ func markInkColorIn(canvas *render.Canvas, x0, y0, x1, y1 int32, want color.RGBA
 	return false
 }
 
-// TestActiveMarkReservesMeasuredGlyphAndGapAt1xAnd2x pins the inline neutral
+// TestActiveMarkReservesMeasuredGlyphAndGapAt1xAnd2x pins the inline sage
 // check: it follows the ellipsized label after the themed gap, stays on the
 // primary label baseline on two-line rows, and keeps the same foreground tone.
 func TestActiveMarkReservesMeasuredGlyphAndGapAt1xAnd2x(t *testing.T) {
@@ -196,8 +196,8 @@ func TestActiveMarkReservesMeasuredGlyphAndGapAt1xAnd2x(t *testing.T) {
 			t.Fatalf("scale %d mark bottom y=%d does not align with label baseline %d", scale, maxY, labelBaseline)
 		}
 		if !markInkColorIn(canvas, markX-2*scale, labelBaseline-int32(ascent)-2*scale,
-			markX+markWidth+2*scale, labelBaseline+int32(descent)+2*scale, theme.MenuForeground) {
-			t.Fatalf("scale %d active mark did not use theme.MenuForeground", scale)
+			markX+markWidth+2*scale, labelBaseline+int32(descent)+2*scale, theme.AccentForeground) {
+			t.Fatalf("scale %d active mark did not use theme.AccentForeground", scale)
 		}
 		// No row fill appears behind the mark row.
 		pixel := canvasPixel(canvas, card.x+4*scale, rowTop+rowHeight/2)
@@ -383,7 +383,7 @@ func TestActiveMarkLongAudioDetailStaysInTextColumn(t *testing.T) {
 }
 
 // TestActiveMarkKeepsCheckToneOnHoverAndNoRowFill: hover brightens the label
-// only; the row has no hover band and the mark stays theme.MenuForeground.
+// only; the row has no hover band and the mark stays theme.AccentForeground.
 func TestActiveMarkKeepsCheckToneOnHoverAndNoRowFill(t *testing.T) {
 	item := Item{
 		ID:         "selected",
@@ -403,16 +403,16 @@ func TestActiveMarkKeepsCheckToneOnHoverAndNoRowFill(t *testing.T) {
 	ascent, descent, _ := m.faces.Metrics()
 	baseline := rowTop + (int32(theme.MenuRowHeight)+int32(ascent)-int32(descent))/2
 	if !markInkColorIn(canvas, markX-2, baseline-int32(ascent)-2, markX+markWidth+2,
-		baseline+int32(descent)+2, theme.MenuForeground) {
-		t.Fatal("resting active mark does not use theme.MenuForeground")
+		baseline+int32(descent)+2, theme.AccentForeground) {
+		t.Fatal("resting active mark does not use theme.AccentForeground")
 	}
 
 	m.hover = 0
 	m.publishDrawStateLocked()
 	canvas = drawActiveMarkTest(m)
 	if !markInkColorIn(canvas, markX-2, baseline-int32(ascent)-2, markX+markWidth+2,
-		baseline+int32(descent)+2, theme.MenuForeground) {
-		t.Fatal("hovered active mark changed away from theme.MenuForeground")
+		baseline+int32(descent)+2, theme.AccentForeground) {
+		t.Fatal("hovered active mark changed away from theme.AccentForeground")
 	}
 	if got := canvasPixel(canvas, card.x+4, rowTop+int32(theme.MenuRowHeight)/2); got != theme.MenuBackground {
 		t.Fatalf("hovered active-mark row painted a fill: %+v", got)
@@ -428,7 +428,7 @@ func TestActiveMarkVectorFallbackWhenGlyphMissing(t *testing.T) {
 	}
 	canvas := &render.Canvas{Pix: make([]byte, 20*20*4), W: 20, H: 20, Stride: 20 * 4}
 	canvas.Fill(theme.MenuBackground)
-	drawActiveMark(canvas, empty, 4, 15, 1, theme.MenuForeground)
+	drawActiveMark(canvas, empty, 4, 15, 1, theme.AccentForeground)
 	minX, minY, maxX, maxY, ok := markInkBounds(canvas, 0, 0, 20, 20)
 	if !ok {
 		t.Fatal("vector fallback check drew no ink")

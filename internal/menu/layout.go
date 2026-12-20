@@ -880,13 +880,13 @@ func (m *Menu) drawLayout(canvas *render.Canvas, state *layoutDraw, card rect, t
 			if entry.Enabled {
 				canvas.FillAndStrokeRoundRect(boxX, boxY, checkboxSize, checkboxSize,
 					checkboxRadius, checkboxRadius, checkboxRadius, checkboxRadius, scale,
-					withContent(theme.MenuSelectedBackground),
-					withContent(theme.MenuSecondaryForeground))
+					withContent(theme.AccentSurface),
+					withContent(theme.AccentForeground))
 				glyph := string(layoutCheckGlyph)
 				glyphWidth := int32(labelFace.MeasureStringBold(glyph))
 				canvas.DrawStringBold(labelFace, boxX+(checkboxSize-glyphWidth)/2,
 					boxY+(checkboxSize+int32(labelAscent)-int32(labelDescent))/2,
-					glyph, withContent(theme.MenuForeground))
+					glyph, withContent(theme.AccentForeground))
 			} else {
 				canvas.StrokeRoundRectCorners(boxX, boxY, checkboxSize, checkboxSize,
 					checkboxRadius, checkboxRadius, checkboxRadius, checkboxRadius, scale,

@@ -599,3 +599,58 @@ func TestLayoutShortOutputClampsAndKeepsTheDropHint(t *testing.T) {
 		t.Fatal("a scrolled empty lane lost its drop-here hint")
 	}
 }
+
+// TestLayoutCheckboxUsesSageAccentWhenChecked: an enabled checkbox uses the
+// sage surface fill, sage stroke and sage check glyph; a disabled checkbox
+// stays neutral with only the subtle LayoutCheckboxBorder outline.
+func TestLayoutCheckboxUsesSageAccentWhenChecked(t *testing.T) {
+	m := layoutTestMenu(t, theme.BarBottom)
+	canvas := drawSlideTest(m, m.surfaceW, m.surfaceH)
+	checkboxSize := theme.LayoutCheckboxSize
+	checkboxLeft := (theme.LayoutCheckboxHit-theme.LayoutCheckboxSize)/2 + layoutCheckboxPad
+	boxX := layoutColumnX(m, 0) + checkboxLeft
+	boxY := layoutRowsTop(m) + (theme.LayoutRowHeight-checkboxSize)/2
+
+	foundFill, foundSage := false, false
+	base := glassOver(theme.MenuPanelBackground, theme.MenuBackground)
+	wantFill := glassOver(theme.AccentSurface, base)
+	for y := boxY; y < boxY+checkboxSize; y++ {
+		for x := boxX; x < boxX+checkboxSize; x++ {
+			pixel := pixelAt(canvas, x, y)
+			if pixel == wantFill {
+				foundFill = true
+			}
+			if pixel == theme.AccentForeground {
+				foundSage = true
+			}
+		}
+	}
+	if !foundFill || !foundSage {
+		t.Fatalf("enabled checkbox fill=%v sageInk=%v, want AccentSurface fill and AccentForeground stroke/glyph", foundFill, foundSage)
+	}
+
+	m.layout.columns[0][0].Enabled = false
+	m.publishDrawStateLocked()
+	canvas = drawSlideTest(m, m.surfaceW, m.surfaceH)
+	foundFill, foundSage, foundBorder := false, false, false
+	for y := boxY; y < boxY+checkboxSize; y++ {
+		for x := boxX; x < boxX+checkboxSize; x++ {
+			pixel := pixelAt(canvas, x, y)
+			if pixel == wantFill {
+				foundFill = true
+			}
+			if pixel == theme.AccentForeground {
+				foundSage = true
+			}
+			if pixel == theme.LayoutCheckboxBorder {
+				foundBorder = true
+			}
+		}
+	}
+	if foundFill || foundSage {
+		t.Fatalf("disabled checkbox kept the sage accent: fill=%v sage=%v", foundFill, foundSage)
+	}
+	if !foundBorder {
+		t.Fatal("disabled checkbox lost its LayoutCheckboxBorder stroke")
+	}
+}

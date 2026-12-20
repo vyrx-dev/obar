@@ -28,6 +28,7 @@ const (
 const (
 	mediaPlayersID      = "media:players"
 	mediaBackID         = "media:back"
+	mediaAutomaticID    = "media:automatic"
 	mediaPlayerIDPrefix = "media:player:"
 
 	mediaTitleID     = "media:title"
@@ -221,17 +222,41 @@ func mediaTrackChanged(previous, current mpris.NowPlaying) bool {
 		previous.Album != current.Album || len(previous.Artists) != len(current.Artists)
 }
 
-// mediaPlayerRows is the picker page: a back row, a "players" label and one
-// row per displayable player, with the player the bar currently shows marked by
-// the active accent block. Paused players are included; selecting a row only
-// changes what is displayed.
-func mediaPlayerRows(players []mpris.Player) []menu.Item {
+// mediaPlayerSelectionKey maps a player-picker row ID to the key Select
+// receives. The Automatic row clears the pinned preference with an empty key;
+// every other player row strips the shared prefix. Any other ID is ignored.
+func mediaPlayerSelectionKey(id string) (string, bool) {
+	switch {
+	case id == mediaAutomaticID:
+		return "", true
+	case strings.HasPrefix(id, mediaPlayerIDPrefix):
+		return strings.TrimPrefix(id, mediaPlayerIDPrefix), true
+	default:
+		return "", false
+	}
+}
+
+// mediaPlayerRows is the picker page: a back row, an Automatic row and one row
+// per displayable player. The active check reflects the saved selection mode
+// (Automatic when unpinned, or the pinned player matched by key or bus name)
+// rather than MPRIS's transient fallback. When a pin is saved and all players
+// disappear, Automatic stays reachable so the pin can still be cleared.
+func mediaPlayerRows(players []mpris.Player, selected string) []menu.Item {
 	// The back chevron is icon-only; the whole 36 px row is the hit box. The
 	// 10.4b pass will bring this pattern to the audio device pickers.
+	selected = strings.TrimSpace(selected)
 	items := []menu.Item{
 		{ID: mediaBackID, Icon: mediaBackIcon, LargeIcon: true, Height: theme.VolumePickerRowHeight, KeepOpen: true},
 	}
 	if len(players) == 0 {
+		if selected != "" {
+			items = append(items, menu.Item{
+				ID:       mediaAutomaticID,
+				Label:    "Automatic",
+				Height:   theme.VolumePickerRowHeight,
+				KeepOpen: true,
+			})
+		}
 		return append(items, menu.Item{
 			ID:       "media:players:none",
 			Label:    "no players",
@@ -239,6 +264,13 @@ func mediaPlayerRows(players []mpris.Player) []menu.Item {
 			Disabled: true,
 		})
 	}
+	items = append(items, menu.Item{
+		ID:         mediaAutomaticID,
+		Label:      "Automatic",
+		Height:     theme.VolumePickerRowHeight,
+		KeepOpen:   true,
+		ActiveMark: selected == "",
+	})
 	for _, player := range players {
 		label := strings.TrimSpace(player.Identity)
 		if label == "" {
@@ -249,14 +281,12 @@ func mediaPlayerRows(players []mpris.Player) []menu.Item {
 			status = "playing"
 		}
 		row := menu.Item{
-			ID:       mediaPlayerIDPrefix + player.Key,
-			Label:    label,
-			Trailing: status,
-			Height:   theme.VolumePickerRowHeight,
-			KeepOpen: true,
-		}
-		if player.Selected {
-			row.ActiveMark = true
+			ID:         mediaPlayerIDPrefix + player.Key,
+			Label:      label,
+			Trailing:   status,
+			Height:     theme.VolumePickerRowHeight,
+			KeepOpen:   true,
+			ActiveMark: selected != "" && (player.Key == selected || player.BusName == selected),
 		}
 		items = append(items, row)
 	}
