@@ -30,7 +30,8 @@ nix develop --extra-experimental-features 'nix-command flakes' \
 
 `wayland-scanner` generates the layer-shell client header and private code at
 build time. The generated header uses `namespace` as a parameter name, which is a
-C++ keyword, so the Makefile renames it to `ns` (same issue Noctalia documented).
+C++ keyword, so the Makefile renames it to `ns` (a common issue with the
+generated header).
 Generated files are excluded from the line count.
 
 Cold build (`make clean` then `make`, in the dev shell): **2.003 s**.

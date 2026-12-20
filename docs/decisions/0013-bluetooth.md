@@ -15,16 +15,17 @@ first proposed. Sections 1, 2, 4 and 5 stand as built.
 
 The owner's Waybar config has no Bluetooth module and the bar is a replica of it,
 so Bluetooth is a new owner-requested extra like the AI usage bar. The owner
-wants the same thing from a developer bar that Tide, Noctalia and Omarchy offer:
+wants the same thing from a developer bar that other desktop-shell bars offer:
 see the radio state at a glance, turn it on, connect a known device, pair a new
-one, forget one, and read the battery when the device exposes it. All three
-references keep Bluetooth out of the bar text and do the work in a card, and two
-of three make the bar icon itself stateful.
+one, forget one, and read the battery when the device exposes it. Those bars
+keep Bluetooth out of the bar text and do the work in a card, and some make the
+bar icon itself stateful.
 
-The machine has real hardware: one `hci0` adapter (`50:5A:65:C8:AE:80`, powered,
-pairable, not discoverable), a connected OnePlus Buds 4 at 30 % battery through
+The machine has real hardware: one `hci0` adapter (powered, pairable, not
+discoverable), a connected OnePlus Buds 4 at 30 % battery through
 `org.bluez.Battery1`, and an unpaired Xbox gamepad cached in the object tree.
-BlueZ 5.87 is running and Noctalia is live as its default pairing agent.
+BlueZ 5.87 is running and another desktop shell is live as its default pairing
+agent.
 
 ## Decision
 
@@ -121,11 +122,11 @@ one static `no devices found` row; a failed action → one critical row plus one
 log line. No dialog, toast, TUI or external launcher.
 
 Forget disconnects first when the device is connected, then `RemoveDevice`,
-matching the Wi-Fi card's forget and Omarchy. After a successful pair, set
-`Trusted = true` then `Connect`, matching all three references; trust is not a
-separate UI toggle in v1. Live evidence: card x=1323 y=28, 460x93 with one
-connected row; 460x129 collapsed and 460x301 expanded for the unnamed devices;
-screenshots `docs/reference/phase10.13-bluetooth-*.png`.
+matching the Wi-Fi card's forget behaviour. After a successful pair, set
+`Trusted = true` then `Connect`, a common pattern in other desktop-shell bars;
+trust is not a separate UI toggle in v1. Live evidence: card x=1323 y=28, 460x93
+with one connected row; 460x129 collapsed and 460x301 expanded for the unnamed
+devices.
 
 ### 4. Pairing is card-scoped
 
@@ -157,13 +158,13 @@ after a click on a row, so an inbound pairing never opens an obar surface. The
 compact prompt/confirm gain one optional detail/code line and an unmasked input
 mode; the outer card style, palette and motion do not change.
 
-On this machine Noctalia is the default agent. A non-default obar agent may
-therefore not receive the confirmation request for a pair obar starts; the card
-must then show the device in its `pairing…` state without inventing a prompt,
-and the live check in Phase 10.13 decides whether that is acceptable or whether
-the owner approves a different coexistence rule. Taking the default agent and
-releasing it again is **not** part of this design because it can leave Noctalia
-without a default agent until it re-registers.
+On this machine another desktop shell is the default agent. A non-default obar
+agent may therefore not receive the confirmation request for a pair obar starts;
+the card must then show the device in its `pairing…` state without inventing a
+prompt, and the live check in Phase 10.13 decides whether that is acceptable or
+whether the owner approves a different coexistence rule. Taking the default agent
+and releasing it again is **not** part of this design because it can leave the
+other shell without a default agent until it re-registers.
 
 ### 5. Scan ownership
 
@@ -193,25 +194,25 @@ wanted later, it runs only while the card is open.
 
 ## Alternatives considered
 
-- **Shell out to `bluetoothctl`** (Omarchy's helper scripts). Rejected: pairing
+- **Shell out to `bluetoothctl`** (helper-script approach). Rejected: pairing
   needs an interactive agent, the output has to be parsed, and there is no
   signal stream; obar already links godbus and every other module is a direct
   D-Bus client. `bluetoothctl` also owns its own agent, which would collide with
-  Noctalia's more visibly than a scoped one.
-- **Use Noctalia's agent and only drive BlueZ.** Rejected as the primary design:
-  the bar cannot guarantee a confirmation UI for a pair started from its own
-  card, and it would couple obar to another shell being present.
+  another shell's agent more visibly than a scoped one.
+- **Use another shell's agent and only drive BlueZ.** Rejected as the primary
+  design: the bar cannot guarantee a confirmation UI for a pair started from its
+  own card, and it would couple obar to another shell being present.
 - **`RequestDefaultAgent` while the card is open.** Rejected: it steals pairing
-  prompts from Noctalia and can leave no default agent after close.
+  prompts from another shell and can leave no default agent after close.
 - **Poll `GetManagedObjects` on the 2 s tick.** Rejected: BlueZ already emits
   `InterfacesAdded`/`Removed` and `PropertiesChanged`; polling would break the
   idle contract and add work for a closed card.
 - **A pinned current block like Wi-Fi.** Rejected: connected devices are already
   the first section, and repeating one would duplicate a row. The Wi-Fi block
   exists because the current network is special and not repeated in its list.
-- **Copy Tide's toast and Noctalia's auto-reconnect/notification settings.**
-  Rejected: the owner asked for a bar module and a card, not island toasts or a
-  second policy layer. Trust is set automatically, as all three do.
+- **Copy another shell's toast and auto-reconnect/notification settings.**
+  Rejected: the owner asked for a bar module and a card, not toasts or a second
+  policy layer. Trust is set automatically, as the other bars do.
 
 ## Consequences and open questions
 
@@ -230,8 +231,9 @@ wanted later, it runs only while the card is open.
   the unnamed expand/collapse, and Escape after each. Pairing, forgetting,
   connecting and the power toggle were **not** exercised on the owner's adapter;
   the private-bus fake `org.bluez` covers those paths.
-- Open: BlueZ routes a confirmation to Noctalia's default agent on this host, so
-  a pair obar starts may show no prompt in obar; obar will not take the default.
+- Open: BlueZ routes a confirmation to the other shell's default agent on this
+  host, so a pair obar starts may show no prompt in obar; obar will not take the
+  default.
   Also open whether "off" should survive a reboot (an rfkill path), whether a
   discoverable toggle is wanted, and whether the available list's churn needs a
   stable sort. There is no `layout.json` field and no persisted selection.

@@ -5,8 +5,8 @@ not merged.
 
 ## Why
 
-Noctalia owned the desktop notification daemon and was removed by the owner on
-2026-11-30, so `org.freedesktop.Notifications` is unowned. The owner wants the
+The previous desktop notification daemon was removed by the owner on 2026-11-30,
+so `org.freedesktop.Notifications` is unowned. The owner wants the
 notification path inside obar rather than mako (about 20-30 MB) or swaync/fnott.
 This decision records the shipped subset, the toast UI, the history/DND commands
 and the lifecycle limits.

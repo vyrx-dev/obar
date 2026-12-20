@@ -9,7 +9,7 @@
 
 ## Context
 
-Obar must reproduce the owner's Waybar exactly (28 px, bottom edge, `#121212`, Inter 11 px weight 600, module order and gaps from `waybar-env.md`) and then add Tide Island-style interactive menus. The stated priorities are low memory and CPU, few dependencies, code a stranger can read, event-driven updates, and incremental delivery of menus. Qt/QML and Rust are excluded by the owner; C++ and Go are open.
+Obar must reproduce the owner's Waybar exactly (28 px, bottom edge, `#121212`, Inter 11 px weight 600, module order and gaps from the measured Waybar config) and then add interactive menus. The stated priorities are low memory and CPU, few dependencies, code a stranger can read, event-driven updates, and incremental delivery of menus. Qt/QML and Rust are excluded by the owner; C++ and Go are open.
 
 Three throwaway spikes were built and measured on the live niri 26.04 session (HDMI-A-1, 1920x1080, scale 1) on 2026-11-08/09. Each drew a 28 px full-width bar with three labels and a 220x140 popup with a 200 ms scale/fade. All numbers below are from `docs/research/phase-0-spikes/REMEASURED.md`, which supersedes the first-build numbers in the spike notes. "Pure Go" here means a Go application with no GTK/Qt toolkit; text is FreeType through cgo.
 
@@ -23,13 +23,13 @@ Kept for the spike: gotk4 + gtk4-layer-shell; pure Go + go-wayland; C++20 + wayl
 
 Eliminated outright:
 
-- Qt/QML (Tide Island's stack): rejected by the owner; the QML runtime and Qt dependency tree are what Obar replaces.
+- Qt/QML: rejected by the owner; the QML runtime and Qt dependency tree are what Obar replaces.
 - Rust: excluded by the owner. Not evaluated.
 - Toolkits without `wlr-layer-shell`: Fyne; `puregotk` (experimental, no layer-shell in its GIR set); `go-wlroots` (compositor binding, not a client). Without layer-shell there is no bar.
 - `lys-ui`: one day old at review, 245,786 lines, requires a Go version not then installed, zero importers. Unproven.
 - GNOME is out of scope for every candidate: it has no layer-shell.
 
-The C++ spike deliberately uses a lighter stack than Noctalia: C++20 + wayland-client + layer-shell + cairo/Pango, not Noctalia's C++23 + GLES/EGL custom scene graph. This keeps the comparison to "C++ without a toolkit". Adopting Noctalia's exact shell layer would add tens of thousands of lines (its `src/shell` alone is ~162k lines) and is not a realistic baseline for a bar.
+The C++ spike deliberately uses a lighter stack: C++20 + wayland-client + layer-shell + cairo/Pango, not a C++23 + GLES/EGL custom scene graph. This keeps the comparison to "C++ without a toolkit". Adopting a full custom shell layer would add tens of thousands of lines (its shell layer alone is ~162k lines) and is not a realistic baseline for a bar.
 
 ## Measured comparison
 
@@ -59,11 +59,11 @@ Sources: `docs/research/phase-0-spikes/measurements/gotk4-cairo-run2.txt`, `docs
 | Animation | `Widget.AddTickCallback` and `gdk.FrameClock`, with `GtkRevealer`/opacity helpers available; five cycles cost 60-80 ms CPU. | `wl_surface.frame` callbacks plus a hand-written cubic ease; five cycles cost 40 ms CPU. Every transition is our code; the spike scales with nearest-neighbour sampling, so the figure is indicative. | Same frame-callback mechanism; five cycles cost 150 ms because the spike re-lays out Pango text each frame. Caching layouts would close most of that gap. |
 | Popup positioning | Second layer window at x=12..231, y=912..1051. GTK popovers are advertised by gtk4-layer-shell but were never tested. | Second layer surface at x=107, y=912, margin computed from the clicked label. No compositor flip or clamp; outside click not implemented. | Second layer surface at x=24..243, y=912..1051, kept mapped and transparent when closed (niri remap shortcut). |
 | Menus and styling | Widgets, CSS, focus and autohide come from GTK. CSS installed at priority 900 to override the user theme; leakage not visible in screenshots but not a true reset. | Drawn rows plus hit test; colours and sizes are code constants. No CSS; the Waybar stylesheet is translated into drawing values. | Same as pure Go, with cairo paths and Pango layout as the primitives. |
-| System integration | `godbus` for MPRIS/UPower/NM/profiles; audio through `pactl subscribe`/`wpctl` events or libpulse; SNI host and dbusmenu parsing hand-written; gdk-pixbuf decodes tray icons. | Same `godbus` clients; audio through `pactl subscribe`/`wpctl` events; SNI host and dbusmenu hand-written; icon decode through `x/image`. | `sdbus-c++` or GDBus; audio can link libpulse/PipeWire directly or use the same event stream; SNI host and dbusmenu hand-written (Noctalia's is ~6,000 lines, full-featured). |
+| System integration | `godbus` for MPRIS/UPower/NM/profiles; audio through `pactl subscribe`/`wpctl` events or libpulse; SNI host and dbusmenu parsing hand-written; gdk-pixbuf decodes tray icons. | Same `godbus` clients; audio through `pactl subscribe`/`wpctl` events; SNI host and dbusmenu hand-written; icon decode through `x/image`. | `sdbus-c++` or GDBus; audio can link libpulse/PipeWire directly or use the same event stream; SNI host and dbusmenu hand-written (a full-featured implementation is ~6,000 lines). |
 | Dependency footprint | GTK4 + gtk4-layer-shell + gobject-introspection + fontconfig/Inter, 108 libs; gotk4 is MPL-2.0. | Go + FreeType + fontconfig/Inter (+ zlib/png/bz2/brotli), 12 libs; permissive throughout (godbus BSD-2, go-wayland MIT, x/image BSD-3). | libwayland, cairo, Pango/glib/HarfBuzz/FreeType/fontconfig/Inter, 44 libs; LGPL/MPL/MIT. |
 | Build and cross-distro | cgo + GTK dev headers + gobject-introspection; Debian trixie ships gtk4-layer-shell 1.0.4 against nixpkgs 1.3.0. Cold build 640 s. | cgo only for FreeType; Go toolchain + `freetype2` pkg-config. Easiest to package and build on a clean machine. | gcc + wayland/cairo/pango dev + wlr-protocols XML; 2 s build; more packages than Go but no toolkit stack. |
 | Maintainability | Least code. gotk4 is maintained (`v0.4.1`, 2026-08-09); its layer-shell binding is the weak link (last commit 2024-01-09), and a GTK major change is out of our control. | Largest code, and we own the Wayland/input/render layer on an archived client (last upstream commit 2023-01-30; `PutString` worked around for two requests). | Middle: protocol and text layers are the reference implementations, but bar, menus and input are ours and C++ costs more review attention. |
-| Contributors | Highest: widgets and CSS are widely known. | Moderate: module code is plain Go; `internal/wl` needs Wayland protocol knowledge. | Moderate: Waybar/Noctalia precedent, but the domain is niche and the language less forgiving. |
+| Contributors | Highest: widgets and CSS are widely known. | Moderate: module code is plain Go; `internal/wl` needs Wayland protocol knowledge. | Moderate: Waybar precedent, but the domain is niche and the language less forgiving. |
 
 Bluetooth has no bar module in the brief. If a Bluetooth menu is added in Phase 10, all three options use the same BlueZ D-Bus API, so it does not separate them.
 
@@ -75,7 +75,7 @@ Verdicts:
 
 ## Custom code for the full bar
 
-Estimates for the two Go options are from `docs/research/go-feasibility.md` §§2.8 and 3.8. The C++ figure is derived from Noctalia's measured 632-line layer-shell wrapper and the 149-line spike, so treat it as a range, not a measurement. All three include the same D-Bus work: MPRIS 250-350 lines, UPower 150-250, NetworkManager 250-400, power profiles 50-100, SNI host plus dbusmenu 600-1,000.
+Estimates for the two Go options are from `docs/research/go-feasibility.md` §§2.8 and 3.8. The C++ figure is derived from a measured 632-line layer-shell wrapper and the 149-line spike, so treat it as a range, not a measurement. All three include the same D-Bus work: MPRIS 250-350 lines, UPower 150-250, NetworkManager 250-400, power profiles 50-100, SNI host plus dbusmenu 600-1,000.
 
 | Option | Full bar estimate | Files | Hand-written |
 |---|---|---|---|
@@ -89,7 +89,7 @@ In total lines, the recommended option is roughly 1.6x the C++ estimate and 1.8x
 
 **Text shaping.** The pure Go spike draws with FreeType per glyph and sums advances: no kerning, no shaping. That is correct for `ws 1`, `cpu 11%`, `disk 55%`, `21:27` and `wifi <ssid>`. The Nix glyph `U+F2DC` needs a fallback face, which wlbar's `FaceSet` already provides. It is not correct for arbitrary scripts, and the Phase 8 media title (`artist • title`) can contain them. A correct stack exists: `go-text/typesetting` ships a pure-Go HarfBuzz port (shaping plus fallback splitting) and costs roughly 700-1,000 lines including a glyph atlas. That is reasonable if non-Latin titles matter, and over-engineering for Latin status labels alone. Plan: ship Latin plus fallback in Phases 1-7, add go-text only when a real title needs it.
 
-**Popup placement.** Hand-written in both Go and C++: a second layer surface with margins and no `xdg_positioner`, so no compositor edge-flip. For our case the arithmetic is small (open above the bar, horizontally aligned to the clicked module, clamped to an 8 px screen margin), on the order of 100-200 lines. That is not Noctalia's 3,260-line panel manager, which handles multiple bars, concave corners, shadow bleed and drag. Outside-click dismissal is the fiddly part and is implemented in no spike: it needs an input-region trick or a transparent click-shield surface, which is what Noctalia uses.
+**Popup placement.** Hand-written in both Go and C++: a second layer surface with margins and no `xdg_positioner`, so no compositor edge-flip. For our case the arithmetic is small (open above the bar, horizontally aligned to the clicked module, clamped to an 8 px screen margin), on the order of 100-200 lines. That is not a 3,260-line panel manager, which handles multiple bars, concave corners, shadow bleed and drag. Outside-click dismissal is the fiddly part and is implemented in no spike: it needs an input-region trick or a transparent click-shield surface, which is the common approach.
 
 **Menus.** Also hand-written in Go and C++, so this is not a Go-specific tax; GTK is the only option where menus are widgets. One row-list component (label, value, hover, click, Escape, close on outside click) is reusable by every menu and is work Phase 3 and Phase 10 require anyway. A few hundred lines once, not per menu.
 
@@ -105,7 +105,7 @@ Mitigations:
 
 1. Treat `internal/wl` and `internal/render` as vendored code: wlbar MIT notice, commit hash recorded, no edits without a note, and strip wlbar's River-specific code so only generic Wayland plumbing remains. Never call a generated string-bearing request directly; route every bind through the hand-encoded helpers.
 2. Pin the protocol set and generate it once: compositor, shm, seat, output, layer-shell. No xdg-shell, no EGL.
-3. Keep the idle contract testable: after every phase, measure process-wide context switches and confirm the bar does not redraw. A timer that `waybar-env.md` does not require is a bug.
+3. Keep the idle contract testable: after every phase, measure process-wide context switches and confirm the bar does not redraw. A timer the measured Waybar config does not require is a bug.
 4. Build the popup and the row-list menu once in Phase 3 and reuse them; clamp to the output rect there, not in each menu.
 5. Add `wp_fractional_scale_v1` and `wp_viewporter`, and test at 1.25 scale, before publish prep in Phase 15. The spike is scale 1 only.
 6. Re-check this decision at the Phase 3 gate, the first popup. If the Wayland layer has blocked a phase, moving to C++ + cairo/Pango is still cheap there; after Phase 6 it is not.
@@ -120,7 +120,7 @@ Mitigations:
 
 ## Limits of the evidence
 
-- Geometry was verified, not fidelity. Each spike placed a 28 px full-width `#121212` bar at y=1052 with `#d0d0d0` Inter 11 px/600 labels and 14 px gaps. None was compared pixel-by-pixel with `docs/reference/waybar.png`, and no test covered more than three labels.
+- Geometry was verified, not fidelity. Each spike placed a 28 px full-width `#121212` bar at y=1052 with `#d0d0d0` Inter 11 px/600 labels and 14 px gaps. None was compared pixel-by-pixel with the reference Waybar screenshot, and no test covered more than three labels.
 - No real module ran in any spike: no D-Bus, no workspaces, no tray, no MPRIS, no per-output bars. Integration estimates come from the research reports, not working code.
 - Animation was checked as "it runs and costs N ms". No frame-time distribution was recorded, so smoothness is inferred from mechanism (GTK tick callback versus `wl_surface.frame`) and CPU, not measured.
 - Pointer input was live-tested only in the pure Go spike (`wlrctl`). The GTK gesture and the C++ hit test were compiled but toggled through SIGUSR1.
@@ -135,8 +135,5 @@ Mitigations:
 ## References
 
 - `docs/brief.md` - owner priorities and constraints
-- `docs/research/waybar-env.md` - measured Waybar config, CSS, intervals, module formats
-- `docs/research/tide-island.md` - menu inventory and animation ledger
-- `docs/research/noctalia.md` - C++ layer-shell, panels, MPRIS, tray, power profiles
 - `docs/research/go-feasibility.md` - library API checks and code estimates
 - `docs/research/phase-0-spikes/REMEASURED.md` - authoritative numbers; per-spike notes and raw runs in `docs/research/phase-0-spikes/`

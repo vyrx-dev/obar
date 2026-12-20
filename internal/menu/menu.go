@@ -1744,7 +1744,7 @@ func (m *Menu) barOffsets() (top, bottom int32) {
 // popupOffsets is the popup's margin on its anchored edge, so its bar-side edge
 // sits exactly on the bar's inner edge: the gap another bar leaves plus obar's
 // height. The popup uses exclusive zone -1, so no other reserved strip (a
-// compositor's margin handling, Noctalia's own zone) can push it a second time;
+// compositor's margin handling or another bar's zone) can push it a second time;
 // the same offset is used for the catcher's dead band.
 func (m *Menu) popupOffsets() (top, bottom int32) {
 	return m.barOffsets()
@@ -4492,9 +4492,9 @@ func (m *Menu) drawMeter(canvas *render.Canvas, item Item, top, rowHeight, conte
 	smallFace := m.cardFace(m.faces.Small)
 	titleFace := m.cardFace(m.faces.Title)
 	if item.Detail == "" {
-		// The AI metric block is one Noctalia-style line: the label on the
-		// left, the bare reset countdown before the right-edge percent, then
-		// an 8 px gap and the 6 px track.
+		// The AI metric block is a single header line: the label on the left,
+		// the bare reset countdown before the right-edge percent, then an 8 px
+		// gap and the 6 px track.
 		lineHeight := textArea - 8*scale
 		if lineHeight < 0 {
 			lineHeight = 0

@@ -8,9 +8,9 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// aiUsageIcon is Omarchy's exact md-robot_excited glyph, verified in the
-// installed CaskaydiaCove 3.5.0 font. The bar shows only the glyph and the
-// automatic account's shortest-window percentage; the card carries the detail.
+// aiUsageIcon is the md-robot_excited glyph, verified in CaskaydiaCove 3.5.0.
+// The bar shows only the glyph and the automatic account's shortest-window
+// percentage; the card carries the detail.
 const aiUsageIcon rune = '\U000F16A3'
 
 // DrawAIUsage draws the AI usage module to the left of the disk module and

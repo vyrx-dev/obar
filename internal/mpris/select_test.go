@@ -109,7 +109,7 @@ func TestIsPlayerName(t *testing.T) {
 		{"org.mpris.MediaPlayer2.mpd", true},
 		{"org.mpris.MediaPlayer2.kdeconnect.phone", true},
 		{"org.mpris.MediaPlayer2.playerctld", false},
-		{"dev.noctalia.Mpris", false},
+		{"org.example.Mpris", false},
 	}
 	for _, test := range tests {
 		if got := isPlayerName(test.name); got != test.want {

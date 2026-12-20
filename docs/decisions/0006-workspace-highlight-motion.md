@@ -5,7 +5,7 @@
 | Status | Planned, Phase 10.11 |
 | Date | 2026-11-09 |
 | Phase | 10.11, the last item in the Phase 10 menu and animation work |
-| Inputs | Owner request (2026-11-09), `docs/research/phase-12-14-references.md`, `PROGRESS.md` performance ledger, `internal/modules/workspaces.go`, `internal/render`, `internal/theme` |
+| Inputs | Owner request (2026-11-09), `PROGRESS.md` performance ledger, `internal/modules/workspaces.go`, `internal/render`, `internal/theme` |
 
 ## Context
 
@@ -19,10 +19,10 @@ polish item inside Phase 10, after the per-module menus.
 
 The relevant precedents:
 
-- Noctalia animates a workspace pill's width and opacity over 200 ms
+- One desktop shell animates a workspace pill's width and opacity over 200 ms
   `EaseOutCubic` on a structural change, with an active width about 2.2× the
   inactive width.
-- Tide slides a workspace label over 300 ms `InOutQuad`.
+- Another slides a workspace label over 300 ms `InOutQuad`.
 - Obar has no easing helper in `internal/render` today. niri coalesces workspace
   bursts in `internal/niri/niri.go`, so a burst must not become an animation
   storm.
@@ -116,7 +116,7 @@ Out of scope:
 
 - sliding blocks, morphing pills, spring physics or a moving highlight between
   cells;
-- width animation or a 2.2× active pill (the Noctalia model);
+- width animation or a 2.2× active pill (the wider-pill model);
 - per-window or per-output workspace animations;
 - a persistent animation setting or config key;
 - animation while idle, on startup, on resume or on unrelated niri events;
@@ -130,14 +130,11 @@ Out of scope:
   only the active label? The proposed default is active label only, to keep the
   repaint surface small.
 - If the owner later wants a wider active block, is the 20 px option 1 width the
-  right step, or should it match Noctalia's 2.2× ratio? This decision keeps 16 px
+  right step, or should it match the 2.2× ratio? This decision keeps 16 px
   in option 3 and uses 20 px only in fallback option 1.
 
 ## References
 
-- `docs/research/phase-12-14-references.md` - Noctalia and Tide citations and the
-  current workspace code facts
-- `docs/research/phase-10-menu-references.md` - Phase 10 palette and motion
 - `docs/decisions/0001-stack.md` - low-cost, no-toolkit constraints
 - `internal/modules/workspaces.go` - current fixed-width drawing
 - `internal/render` - where the easing helper would live

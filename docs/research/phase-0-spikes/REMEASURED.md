@@ -82,6 +82,5 @@ animation CPU.
   GTK 4.22.4) because the top-level flake was broken at the time. The flake
   build was rebuilt warm afterwards; its cold build is expected to be in the
   same 10-minute class because the cost is gotk4 cgo generation.
-- The C++ spike is a lighter cairo/Pango stack, not Noctalia's C++23
-  GLES/EGL scene graph. The comparison is "C++ without a toolkit", not
-  "Noctalia's shell".
+- The C++ spike is a lighter cairo/Pango stack, not a C++23 GLES/EGL scene
+  graph. The comparison is "C++ without a toolkit", not a full shell.

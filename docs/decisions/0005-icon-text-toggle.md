@@ -5,7 +5,7 @@
 | Status | Implemented 2026-11-27, AI added 2026-11-28, GitHub added 2026-12-05 on PR #74: icons are the default and ten modules toggle to text |
 | Date | 2026-11-09 |
 | Phase | 14, implemented 2026-11-27 before 10.9 and the Phase 13 layout editor |
-| Inputs | Owner request (2026-11-09), `docs/research/phase-12-14-references.md`, `AGENTS.md` Layout and Conventions, `docs/decisions/0002-module-layout-editor.md`, `docs/decisions/0004-wallpaper-picker.md` |
+| Inputs | Owner request (2026-11-09), `AGENTS.md` Layout and Conventions, `docs/decisions/0002-module-layout-editor.md`, `docs/decisions/0004-wallpaper-picker.md` |
 
 ## Context
 
@@ -116,11 +116,11 @@ font size and module action stay the same.
 | Nix update | `nix` | `nix 8d`, `nix ?` | Nix logo | `U+F2DC` |
 
 These are Nerd Font private-use codepoints, chosen because the existing
-CaskaydiaCove fallback already draws `❄` and the recording glyph. Tide's
-`IslandSystemState.qml` uses the same family of glyphs; the table above is the
-live set, and the earlier `U+F1C0`/`U+F1EB`/`U+F057E`/`U+F244` values are
-superseded. Noctalia's Tabler alternatives exist, but using them would add a
-second icon font or rasterised assets; this feature adds neither.
+CaskaydiaCove fallback already draws `❄` and the recording glyph. Another bar
+implementation uses the same family of glyphs; the table above is the live set,
+and the earlier `U+F1C0`/`U+F1EB`/`U+F057E`/`U+F244` values are superseded.
+Tabler icon alternatives exist, but using them would add a second icon font or
+rasterised assets; this feature adds neither.
 
 Charging uses the charging array and keeps the existing `#8fa3ad` rule; the
 ten-step vertical array covers the resting levels, so there is no separate flash
@@ -280,8 +280,6 @@ Out of scope, deliberately:
 
 ## References
 
-- `docs/research/phase-12-14-references.md` - glyph table, Tide and Noctalia
-  sources, and the current `Bar` hit-box facts
 - `docs/decisions/0002-module-layout-editor.md` - Phase 13, which owns the file
   and must preserve both settings keys
 - `docs/decisions/0004-wallpaper-picker.md` - Phase 12, which owns the

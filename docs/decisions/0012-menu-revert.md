@@ -7,7 +7,7 @@ only and is not planned.
 ## Context
 
 Phase 10.4b (PR #33, commits `8cd6080`, `a2625fc`, `76749a1`) restyled every
-menu as a Tide-inspired card: one Graphite surface (`#1A1B1E`), a shared 4 px
+menu as a card inspired by a horizontal slide-in design: one Graphite surface (`#1A1B1E`), a shared 4 px
 outer radius, 12 px padding and 36 px rows, a slide-from-behind-the-bar
 entrance, a 0.8 surface alpha toggle, a Wi-Fi forget action, and an `#B37070`
 critical colour. After living with it the owner asked for the pre-10.4b menus

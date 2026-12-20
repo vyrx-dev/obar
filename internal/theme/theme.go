@@ -132,8 +132,8 @@ const (
 	MenuActiveMarkGap int32 = 6
 	// A card taller than this scrolls instead of filling the screen.
 	MenuMaxCardHeight int32 = 560
-	// The Wi-Fi card follows Tide's expanded detail proportions: a wide side
-	// card, sized to its list and not to the screen.
+	// The Wi-Fi card is a wide side card, sized to its list rather than the
+	// screen.
 	WifiMenuWidth     int32 = 460
 	WifiMenuMaxHeight int32 = 372
 	// The Bluetooth card is a device list, so it keeps the Wi-Fi card's width
@@ -194,7 +194,7 @@ const (
 	// bar-side band, so the label row never sits against the card's top edge on
 	// a bottom bar. A top bar mirrors the two bands.
 	LayoutScreenEdgeInset int32 = 12
-	// The wallpaper picker is a Tide-style carousel: one 960 px card (clamped
+	// The wallpaper picker is a horizontal carousel: one 960 px card (clamped
 	// to the output width minus 24 px) with a 204x115 centre preview and 159x90
 	// side previews on a 187 px pitch. Five previews are visible at rest; the
 	// centre keeps a 2 px selected border plus a 1 px card-coloured gap. The

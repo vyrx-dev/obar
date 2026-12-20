@@ -104,7 +104,7 @@ layerrule = ignorealpha, 0.1, ^obar-osd$
 
 `xray true`/`xray 1` on all three means obar's translucent base shows and blurs
 the wallpaper only, never the windows behind it; terminal or window text cannot
-bleed through the 0.85 surface. Noctalia and Omarchy deliberately use `xray
+bleed through the 0.85 surface. Other desktop-shell bars deliberately use `xray
 false` because they want to blur windows; obar rejects that. `xray true` also
 lets the compositor blur the wallpaper once and reuse it. Do not use the
 layer-rule `opacity` property: it fades text and icons too and stacks with the
@@ -142,10 +142,9 @@ implemented, and none is planned unless the owner asks.
   `settings.surfaceOpacity` once and startup restores it.
 - Live check on HDMI-A-1 (bottom bar): a synthetic double click toggles the bar
   from `#121212` (18,18,18) to the 0.85 blend (19,19,19 over the dark terminal
-  window). Screenshots: `docs/reference/phase10.14-opacity-bar-1.0.png` and
-  `...-bar-0.85.png`; the calendar card at both values (`...-card-*.png`); the
-  wallpaper picker at both values (`...-picker-*.png`); the OSD capsule at both
-  values (`...-osd-*.png`). The screenshots were taken with no compositor rule,
+  window). Screenshots were captured for the bar at 1.0 and 0.85, the calendar
+  card at both values, the wallpaper picker at both values, and the OSD capsule
+  at both values. The screenshots were taken with no compositor rule,
   so they show the documented no-blur fallback where the dark window composites
   directly; with the xray rules above the same alpha samples and blurs only the
   wallpaper, so window text cannot appear through the base. Card text stayed

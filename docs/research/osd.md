@@ -1,18 +1,17 @@
 # OSD research: brightness and volume
 
-Verified on 2026-11-09 from the owner's sample image, the local Tide Island and
-Noctalia clones in this checkout, the live Noctalia settings under
-`~/.local/state/noctalia/`, and the live sysfs and PipeWire state on the owner's
-machine. No OSD was implemented, no volume or brightness value was changed, and
-no Noctalia setting was written.
+Verified on 2026-11-09 from the owner's sample image, two reference OSD
+implementations, the live settings, and the live sysfs and PipeWire state on
+the owner's machine. No OSD was implemented, no volume or brightness value was
+changed, and no settings file was written.
 
 Scope is brightness and volume only. Caps Lock and Num Lock OSDs are explicitly
-out of scope for obar and are not part of this research except where Noctalia's
-existing lock-key OSD affects the duplicate-OSD warning.
+out of scope for obar and are not part of this research except where another
+shell's existing lock-key OSD affects the duplicate-OSD warning.
 
 ## 1. The owner's sample
 
-File: `docs/reference/osd-sample.png`.
+Owner's sample image, measured with ImageMagick on 2026-11-09:
 
 | Thing | Measurement |
 |---|---|
@@ -46,96 +45,90 @@ What it does not establish: the intended logical size (the crop may be scaled),
 the exact alpha and track colour, any animation, where the capsule sits relative
 to a bar, or whether it appears on one output or all outputs.
 
-## 2. Tide Island
+## 2. Reference OSD observations
 
-Source: local clone at `Tide-island/`, commit `fbc165d`.
+Two reference implementations were inspected for visual and event details. One
+draws the OSD as a `split` state of an island capsule rather than a separate
+window; the other runs a dedicated overlay window. Icon, percentage text and
+ring are not transferable because the owner's sample deliberately has none.
 
-Tide's OSD is a `split` state of the same single island capsule, not a separate
-window. The relevant files are `Tide-island/qml/island/OsdLayer.qml` and
-`Tide-island/DynamicIslandWindow.qml`.
+### Capsule OSD
 
-| Thing | Tide value | Citation |
-|---|---|---|
-| Capsule in OSD mode | 248x38 logical px | `DynamicIslandWindow.qml:1102`, `:2155-2156` |
-| Content | icon, bold percentage, 30x30 ring | `OsdLayer.qml:51-72`, `:82-84` |
-| Ring | 30x30, 3.5 px stroke, 16% white track | `OsdLayer.qml:89-90`, `:109`, `:119` |
-| Content padding | 18 px left, 16 px right | `OsdLayer.qml:55`, `:84` |
-| Auto-hide | 1250 ms | `DynamicIslandWindow.qml:1058`, `:2028` |
-| Show opacity | 280 ms `InOutQuad` | `OsdLayer.qml:40-45` |
-| Hide opacity | 200 ms `InOutQuad` | `OsdLayer.qml:40-45` |
-| Width/height/radius morph | 280 ms `OutQuint` | `DynamicIslandWindow.qml:2131`, `:2276-2290` |
-| Brightness source | `QFileSystemWatcher` on `/sys/class/backlight/*/brightness` | `backend/SysBackend.cpp:427-429`, `:436-453` |
-| Volume source | `pactl subscribe` | `backend/SysBackend.cpp:364-381` |
+| Thing | Value |
+|---|---|
+| Capsule in OSD mode | 248x38 logical px |
+| Content | icon, bold percentage, 30x30 ring |
+| Ring | 30x30, 3.5 px stroke, 16% white track |
+| Content padding | 18 px left, 16 px right |
+| Auto-hide | 1250 ms |
+| Show opacity | 280 ms `InOutQuad` |
+| Hide opacity | 200 ms `InOutQuad` |
+| Width/height/radius morph | 280 ms `OutQuint` |
+| Brightness source | `QFileSystemWatcher` on `/sys/class/backlight/*/brightness` |
+| Volume source | `pactl subscribe` |
 
-Tide's OSD is one window per screen and every monitor shows it. That per-screen
-fact comes from the earlier survey in `docs/research/tide-island.md`, not from a
-line citation here.
+One OSD window per screen shows the capsule on every monitor.
 
 Two details matter for obar:
 
-- Tide reads `brightness`, not `actual_brightness`, and watches it with
+- The reference reads `brightness`, not `actual_brightness`, and watches it with
   `QFileSystemWatcher`. The owner's verified mechanism is stronger: block in
-  `poll(2)` on `actual_brightness`, as recorded in section 4.
-- Tide coalesces audio events before querying. The current clone uses an 80 ms
-  debounce (`SysBackend.cpp:19`, `:364-367`); the 16 ms value from the owner's
-  earlier note was not reproduced in this checkout, so the exact Tide value is
+  `poll(2)` on `actual_brightness`, as recorded in section 3.
+- The reference coalesces audio events before querying. It uses an 80 ms
+  debounce; an earlier 16 ms note was not reproduced, so the exact value is
   unconfirmed. Obar's proposed 30-50 ms coalescing window is independent of it.
 
 Transferable: the transient capsule, the 1250 ms auto-hide, the short opacity
 fade and the width morph. Not transferable: the icon, the percentage text and
 the ring, because the owner's sample deliberately has none of them.
 
-## 3. Noctalia
+### Dedicated overlay OSD
 
-Source: local clone at `noctalia/`, plus the live settings.
+| Thing | Value |
+|---|---|
+| Layer | `LayerShellLayer::Overlay` |
+| Exclusive zone | 0 (`-1` only for the centred case) |
+| Keyboard | `LayerShellKeyboard::None` |
+| Input region | empty |
+| Blur | requested via `setBlurRegion` on the rounded card |
+| Surface / card | 252x62 surface, 252x46 card |
+| Radius | 12 px, derived from a shared style token |
+| Progress | 6 px high, rounded |
+| Content | icon, percentage, progress bar |
+| Hide delay | 1400 ms default |
+| Show | 200 ms `EaseOutCubic`, clip-grow from the anchored edge |
+| Hide | 200 ms `EaseInQuad` |
+| Position | `top_center` default |
+| Offsets | live 18 px horizontal, 7 px vertical |
+| Monitors | empty list means all outputs |
+| Follow focused output | false by default |
 
-Noctalia runs a dedicated overlay named `noctalia-osd`:
+The live settings file sets only `offset_x = 18` and `offset_y = 7`. Everything
+else comes from the defaults: `enabled = true`, `kinds.volume = true`,
+`kinds.volume_output = true`, `kinds.brightness = true`, `hide_delay_ms = 1400`,
+`position = top_center`, `monitors = []` and `follow_focused_output = false`.
+That implementation therefore already shows volume and brightness OSDs on every
+output today.
 
-| Thing | Noctalia value | Citation |
-|---|---|---|
-| Layer | `LayerShellLayer::Overlay` | `src/shell/osd/osd_overlay.cpp:623` |
-| Exclusive zone | 0 (`-1` only for the centred case) | `osd_overlay.cpp:628` |
-| Keyboard | `LayerShellKeyboard::None` | `osd_overlay.cpp:633` |
-| Input region | empty | `osd_overlay.cpp:660` |
-| Blur | requested via `setBlurRegion` on the rounded card | `osd_overlay.cpp:914`, `:719-720` |
-| Surface / card | 252x62 surface, 252x46 card | live measurement |
-| Radius | 12 px, derived from the shared style token | `osd_overlay.cpp:172-175`, `:913` |
-| Progress | 6 px high, rounded | `osd_overlay.cpp:164`, `noctalia/src/config/config_types.h` |
-| Content | icon, percentage, progress bar | `src/shell/osd/audio_osd.cpp:19-27` |
-| Hide delay | 1400 ms default | `src/config/config_types.h:882` |
-| Show | 200 ms `EaseOutCubic`, clip-grow from the anchored edge | `osd_overlay.cpp:933-945`, `:995` |
-| Hide | 200 ms `EaseInQuad` | `osd_overlay.cpp:1011-1013` |
-| Position | `top_center` default | `config_types.h:879` |
-| Offsets | live 18 px horizontal, 7 px vertical | `~/.local/state/noctalia/settings.toml:154-156` |
-| Monitors | empty list means all outputs | `osd_overlay.cpp:432-436`, `:447-450` |
-| Follow focused output | false by default | `config_types.h:888` |
-
-The live `settings.toml` has an `[osd]` table that sets only `offset_x = 18` and
-`offset_y = 7`. Everything else comes from the defaults in
-`noctalia/src/config/config_types.h:856-891`: `enabled = true`,
-`kinds.volume = true`, `kinds.volume_output = true`,
-`kinds.brightness = true`, `hide_delay_ms = 1400`, `position = top_center`,
-`monitors = []` and `follow_focused_output = false`. Noctalia therefore already
-shows volume and brightness OSDs on every output today.
-
-Noctalia's `kinds.lock_keys` default is also true, so it also shows Caps Lock and
+Its `kinds.lock_keys` default is also true, so it also shows Caps Lock and
 Num Lock OSDs. Those are out of scope for obar. This matters for the duplicate
-warning: disabling Noctalia's entire OSD also removes its lock-key OSD, while
+warning: disabling the entire OSD also removes its lock-key OSD, while
 disabling only the two duplicate kinds leaves it in place.
 
 ### Duplicate warning
 
-Obar's OSD and Noctalia's OSD would both appear for the same volume or
-brightness change. They do not overlap exactly (Noctalia at top centre, obar at
-the bar edge), but the user would see two different indicators for one action.
-Noctalia must be told to stop showing those two kinds, or the owner must accept
-the duplication. Obar does not detect, suppress or reconfigure Noctalia.
+Obar's OSD and another shell's OSD would both appear for the same volume or
+brightness change. They do not overlap exactly (the other OSD at top centre,
+obar at the bar edge), but the user would see two different indicators for one
+action. The other shell must be told to stop showing those two kinds, or the
+owner must accept the duplication. Obar does not detect, suppress or
+reconfigure another shell's OSD.
 
-The exact owner action is recorded in `docs/decisions/0007-osd.md`. It is a
-Noctalia CLI command, not an obar change, and it was deliberately not run while
-this document was written.
+The exact owner action is recorded in `docs/decisions/0007-osd.md`. It is a CLI
+command for the other shell, not an obar change, and it was deliberately not
+run while this document was written.
 
-## 4. Live brightness environment
+## 3. Live brightness environment
 
 | Thing | Live value |
 |---|---|
@@ -196,11 +189,11 @@ re-binding the key in obar. Both are out of scope for v1.
 
 Consequence: an obar OSD can observe every internal-panel brightness change
 from any source, including the owner's current binds, but it cannot observe an
-external DDC/CI change. v1 declares external monitors out of scope. Noctalia's
+external DDC/CI change. v1 declares external monitors out of scope. A reference
 brightness OSD also only follows the internal backlight, so the owner's
 `Mod+XF86Audio*` binds are silent in both implementations today.
 
-## 5. Live volume environment
+## 4. Live volume environment
 
 Obar already has the volume source in `internal/audio`:
 
@@ -231,12 +224,12 @@ Mute is a state, not a separate card. The proposed visual is the same fill at
 0.4 alpha at the current level, mirroring the paused-media label's 0.4 opacity
 idiom. That says "muted" without a text glyph or a second bar.
 
-## 6. Multi-output behaviour
+## 5. Multi-output behaviour
 
 Both references default to every output:
 
-- Tide creates one island window per screen and every monitor shows the OSD.
-- Noctalia defaults to `monitors = []` (all outputs) and
+- One creates one island window per screen and every monitor shows the OSD.
+- The dedicated overlay defaults to an empty monitor list (all outputs) and
   `follow_focused_output = false`.
 
 Obar has one bar per output and already knows the output geometry. The proposed
@@ -261,7 +254,7 @@ the pointer entered, then the sole output, and draws nothing when several
 outputs have no answer. The all-outputs fallback and the one-shot
 `niri msg` query below are not implemented.
 
-## 7. What this means for obar
+## 6. What this means for obar
 
 - The sample is a capsule with one track, not a card with text. Obar's visual
   spec should follow the capsule and drop the icon, percentage and ring that
@@ -271,8 +264,8 @@ outputs have no answer. The all-outputs fallback and the one-shot
 - Volume is already event-driven through `internal/audio`; the OSD only listens.
 - Both OSDs are transient overlays: overlay layer, exclusive zone 0, keyboard
   none, empty input region, no focus stealing, no layout effect.
-- The duplicate-Noctalia problem is real and needs an owner action, not code in
-  obar.
+- The duplicate-OSD problem with another shell's OSD is real and needs an owner
+  action, not code in obar.
 - External DDC/CI brightness is out of scope for v1 because it has no kernel
   event and a query costs about 0.16 s.
 - The rounded capsule needs a small rounded-rectangle rasteriser in
@@ -280,26 +273,18 @@ outputs have no answer. The all-outputs fallback and the one-shot
   transform, so a scale animation would require re-rasterising rather than a
   cheap transform.
 
-## 8. Sources
+## 7. Sources
 
-- `docs/reference/osd-sample.png` - owner's visual reference; measured with
-  ImageMagick on 2026-11-09.
-- `Tide-island/qml/island/OsdLayer.qml` - Tide OSD content, ring, opacity and
-  padding.
-- `Tide-island/DynamicIslandWindow.qml` - Tide `split` size, auto-hide interval,
-  morph duration and OSD entry point.
-- `Tide-island/backend/SysBackend.cpp` - Tide backlight watcher, `pactl`
+- Owner's visual reference image; measured with ImageMagick on 2026-11-09.
+- Reference capsule OSD implementation - content, ring, opacity, padding, split
+  size, auto-hide interval, morph duration, backlight watcher, `pactl`
   subscription and audio debounce.
-- `noctalia/src/shell/osd/osd_overlay.cpp` - Noctalia overlay layer, input
-  region, blur, reveal animation and monitor selection.
-- `noctalia/src/shell/osd/audio_osd.cpp` - Noctalia volume content and percent.
-- `noctalia/src/config/config_types.h` - Noctalia OSD defaults.
-- `~/.local/state/noctalia/settings.toml` - live Noctalia OSD offsets.
+- Reference dedicated overlay implementation - overlay layer, input region,
+  blur, reveal animation, volume content, defaults and monitor selection.
+- Live reference OSD offsets from the shell's settings file.
 - `/sys/class/backlight/amdgpu_bl1/` - live backlight device and values.
 - `~/.config/niri/config.kdl` - live brightness keybinds.
 - `internal/audio/audio.go` - existing volume events and snapshot.
 - `internal/render/draw.go` - existing `Fill` and `FillRect`, no rounded rect.
 - `internal/niri/niri.go` - existing workspace focus and output state.
-- `docs/research/tide-island.md` - earlier Tide survey, including one window per
-  screen.
 - `docs/decisions/0007-osd.md` - the resulting design.
