@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"sort"
@@ -165,8 +166,7 @@ func (c *Client) handle(line []byte) {
 			Workspaces []Workspace `json:"workspaces"`
 		}
 		if json.Unmarshal(raw, &p) == nil {
-			c.replaceWorkspacesLocked(p.Workspaces)
-			changed = true
+			changed = c.replaceWorkspacesLocked(p.Workspaces)
 		}
 	}
 	if raw, ok := ev["WorkspaceActivated"]; ok {
@@ -175,8 +175,7 @@ func (c *Client) handle(line []byte) {
 			Focused bool   `json:"focused"`
 		}
 		if json.Unmarshal(raw, &p) == nil {
-			c.activateLocked(p.ID, p.Focused)
-			changed = true
+			changed = c.activateLocked(p.ID, p.Focused) || changed
 		}
 	}
 	if raw, ok := ev["WorkspaceUrgencyChanged"]; ok {
@@ -198,21 +197,34 @@ func (c *Client) handle(line []byte) {
 	}
 }
 
-func (c *Client) replaceWorkspacesLocked(workspaces []Workspace) {
-	c.workspaces = make(map[uint64]Workspace, len(workspaces))
+func (c *Client) replaceWorkspacesLocked(workspaces []Workspace) bool {
+	next := make(map[uint64]Workspace, len(workspaces))
 	for _, w := range workspaces {
-		c.workspaces[w.ID] = w
+		next[w.ID] = w
 	}
+	if maps.EqualFunc(c.workspaces, next, func(a, b Workspace) bool {
+		// JSON decoding gives equal names distinct pointers.
+		if a.Name != nil && b.Name != nil && *a.Name == *b.Name {
+			a.Name = b.Name
+		}
+		return a == b
+	}) {
+		return false
+	}
+	c.workspaces = next
+	return true
 }
 
 // activateLocked makes id the active workspace on its output. With focused
 // set, it also becomes the single globally-focused workspace.
-func (c *Client) activateLocked(id uint64, focused bool) {
+func (c *Client) activateLocked(id uint64, focused bool) bool {
 	target, ok := c.workspaces[id]
 	if !ok {
-		return
+		return false
 	}
+	changed := false
 	for wid, w := range c.workspaces {
+		previous := w
 		if w.Output == target.Output {
 			w.IsActive = wid == id
 		}
@@ -221,8 +233,12 @@ func (c *Client) activateLocked(id uint64, focused bool) {
 		} else if wid == id {
 			w.IsFocused = false
 		}
-		c.workspaces[wid] = w
+		if w != previous {
+			c.workspaces[wid] = w
+			changed = true
+		}
 	}
+	return changed
 }
 
 func (c *Client) setUrgentLocked(id uint64, urgent bool) bool {

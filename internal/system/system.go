@@ -1,11 +1,9 @@
 // Package system reads CPU, memory and disk usage with the same calculations
 // the owner's Waybar uses: CPU from the aggregate /proc/stat line over a delta,
 // memory as Waybar's rounded GiB of MemTotal minus MemAvailable, and disk as the
-// floored used-block percentage of "/". One shared ticker drives the enabled
-// metrics: it runs at 2 s when CPU, memory, recording or a heartbeat is wanted,
-// at the 30 s disk interval for disk-only demand, and is stopped when nothing is
-// wanted. Disk is sampled every fifteenth 2 s tick, so no second timer exists.
-// The same tick scans /proc for gpu-screen-recorder to drive the recording dot.
+// floored used-block percentage of "/". One worker samples CPU, memory and recording
+// every 2 s, disk every 30 s, and wakes for scheduled refreshes. Without fast
+// consumers it sleeps until the earliest deadline.
 //
 // Sampling selects which of those reads the shared worker performs, so a bar
 // layout without the matching modules costs no /proc reads at all.
@@ -41,8 +39,7 @@ const (
 	recordingCommPrefix = "gpu-screen-rec"
 
 	tickInterval = 2 * time.Second
-	diskTicks    = 15 // 15 * 2 s = the owner's 30 s disk interval
-	diskInterval = diskTicks * tickInterval
+	diskInterval = 30 * time.Second
 	// Waybar's CPU module takes a second sample 100 ms after its baseline so the
 	// first delta is never a 2 s placeholder. This is a one-shot timer, not a
 	// recurring one.
@@ -51,24 +48,21 @@ const (
 
 // Sampling chooses which system metrics the shared worker actually reads.
 // Heartbeat asks for the shared 2 s tick and Updates signal without probing any
-// metric, for periodic consumers such as AI/GitHub refresh and media position.
+// metric, for open cards. WakeAt requests a single update for slower consumers.
 type Sampling struct {
 	CPU       bool
 	Memory    bool
 	Disk      bool
 	Recording bool
 	Heartbeat bool
+	WakeAt    time.Time
 }
 
 // SamplingAll keeps the original behaviour: New reads every metric.
 var SamplingAll = Sampling{CPU: true, Memory: true, Disk: true, Recording: true}
 
-func (s Sampling) any() bool {
-	return s.CPU || s.Memory || s.Disk || s.Recording || s.Heartbeat
-}
-
-func (s Sampling) diskOnly() bool {
-	return s.Disk && !s.CPU && !s.Memory && !s.Recording && !s.Heartbeat
+func (s Sampling) fast() bool {
+	return s.CPU || s.Memory || s.Recording || s.Heartbeat
 }
 
 // readers holds the side-effecting probes. Production uses the package
@@ -118,10 +112,14 @@ type Client struct {
 	previousIdle  uint64
 	previousTotal uint64
 	previousValid bool
+
+	// Owned by the same worker and allocated only on recording demand.
+	recorderPID string
+	procBuffer  []byte
 }
 
-// NewWithSampling reads only the metrics the mask enables and starts the single
-// ticker. A second CPU sample follows 100 ms later so the label does not sit at
+// NewWithSampling reads only the metrics the mask enables and starts the shared
+// worker. A second CPU sample follows 100 ms later so the label does not sit at
 // "cpu --" until the first 2 s tick.
 func NewWithSampling(sampling Sampling) *Client {
 	c := newClient()
@@ -132,7 +130,7 @@ func NewWithSampling(sampling Sampling) *Client {
 // newClient builds the channels every client needs. Tests fill the read hooks
 // before start.
 func newClient() *Client {
-	return &Client{
+	c := &Client{
 		updates:    make(chan struct{}, 1),
 		stop:       make(chan struct{}),
 		done:       make(chan struct{}),
@@ -145,9 +143,10 @@ func newClient() *Client {
 				err := unix.Statfs(path, &stats)
 				return stats, err
 			},
-			recording: recordingRunning,
 		},
 	}
+	c.readers.recording = c.recordingRunning
+	return c
 }
 
 // start takes the startup samples the mask allows, then runs the shared worker.
@@ -195,7 +194,7 @@ func (c *Client) Snapshot() Snapshot {
 	return c.snapshot
 }
 
-// Close stops the ticker and waits for the goroutine to exit. Safe to call more
+// Close stops sampling and waits for the goroutine to exit. Safe to call more
 // than once.
 func (c *Client) Close() {
 	c.once.Do(func() { close(c.stop) })
@@ -204,47 +203,42 @@ func (c *Client) Close() {
 
 // run owns the sampling mask. SetSampling only posts to samplingCh, so the
 // mask and the CPU baseline have a single writer and need no locking. With no
-// demand the ticker is stopped and its channel nil, leaving the worker blocked
+// demand the timer is stopped and its channel nil, leaving the worker blocked
 // on stop and samplingCh with no timer or wakeups at all.
 func (c *Client) run(sampling Sampling) {
 	defer close(c.done)
 
-	var ticker *time.Ticker
+	var timer *time.Timer
 	var tickC <-chan time.Time
-	var tickerEvery time.Duration
+	var nextFast, nextDisk time.Time
 	defer func() {
-		if ticker != nil {
-			ticker.Stop()
+		if timer != nil {
+			timer.Stop()
 		}
 	}()
-	setTicker := func(next time.Duration) {
-		if next == tickerEvery {
-			return
+	schedule := func() {
+		// Fast consumers already wake every 2 s. Fold slow reads into that
+		// tick, but retain their deadlines when fast demand disappears.
+		next := nextFast
+		if next.IsZero() {
+			next = nextDisk
+			if wake := sampling.WakeAt; !wake.IsZero() && (next.IsZero() || wake.Before(next)) {
+				next = wake
+			}
 		}
-		switch {
-		case next == 0:
-			if ticker != nil {
-				ticker.Stop()
-				ticker = nil
+		if next.IsZero() {
+			if timer != nil {
+				timer.Stop()
 				tickC = nil
 			}
-		case ticker == nil:
-			ticker = time.NewTicker(next)
-			tickC = ticker.C
-		default:
-			ticker.Reset(next)
+			return
 		}
-		tickerEvery = next
-	}
-	intervalFor := func(s Sampling) time.Duration {
-		switch {
-		case !s.any():
-			return 0
-		case s.diskOnly():
-			return diskInterval
-		default:
-			return tickInterval
+		if timer == nil {
+			timer = time.NewTimer(time.Until(next))
+		} else {
+			timer.Reset(time.Until(next))
 		}
+		tickC = timer.C
 	}
 
 	// The warm-up is a one-shot timer, only armed while CPU sampling is on.
@@ -268,15 +262,25 @@ func (c *Client) run(sampling Sampling) {
 		startWarmup()
 	}
 	// start already sampled disk when the mask enabled it.
-	var nextDisk time.Time
-	if sampling.Disk {
-		nextDisk = time.Now().Add(diskInterval)
+	now := time.Now()
+	if sampling.fast() {
+		nextFast = now.Add(tickInterval)
 	}
-	setTicker(intervalFor(sampling))
+	if sampling.Disk {
+		nextDisk = now.Add(diskInterval)
+	}
+	schedule()
 
 	for {
 		select {
-		case now := <-tickC:
+		case <-tickC:
+			now := time.Now()
+			if sampling.fast() {
+				nextFast = now.Add(tickInterval)
+			}
+			if !now.Before(sampling.WakeAt) {
+				sampling.WakeAt = time.Time{}
+			}
 			if sampling.CPU && warmupC == nil {
 				c.refreshCPU()
 			}
@@ -290,6 +294,7 @@ func (c *Client) run(sampling Sampling) {
 				c.refreshDisk()
 				nextDisk = now.Add(diskInterval)
 			}
+			schedule()
 			c.publish()
 		case <-warmupC:
 			warmup = nil
@@ -335,8 +340,13 @@ func (c *Client) run(sampling Sampling) {
 				c.refreshRecording()
 				sampled = true
 			}
+			if !next.fast() {
+				nextFast = time.Time{}
+			} else if !old.fast() {
+				nextFast = now.Add(tickInterval)
+			}
 			sampling = next
-			setTicker(intervalFor(sampling))
+			schedule()
 			if sampled {
 				c.publish()
 			}
@@ -419,35 +429,52 @@ func (c *Client) refreshRecording() {
 	c.setRecording(active)
 }
 
-// recordingRunning looks for the recorder process the owner's pgrep check
-// finds. obar's own pid is skipped because the scan belongs to obar. It reads
-// /proc/<pid>/comm first and only opens the full cmdline for a name that could
-// be the recorder; reading every cmdline makes the 2 s scan noticeably more
-// expensive because procfs has to copy another process's argv.
-func recordingRunning(root string, selfPID int) (bool, error) {
+// recordingRunning checks the last match first. Recheck both files because
+// the process may have exited or its PID may now belong to another program.
+func (c *Client) recordingRunning(root string, selfPID int) (bool, error) {
+	if c.procBuffer == nil {
+		c.procBuffer = make([]byte, 4096)
+	}
+	self := strconv.Itoa(selfPID)
+	matches := func(pid string) bool {
+		// Reading argv is expensive. Only fetch it for a plausible comm.
+		return bytes.Contains(readProcFile(root+"/"+pid+"/comm", c.procBuffer), []byte(recordingCommPrefix)) &&
+			cmdlineHasRecorder(readProcFile(root+"/"+pid+"/cmdline", c.procBuffer))
+	}
+	if pid := c.recorderPID; pid != "" && pid != self && matches(pid) {
+		return true, nil
+	}
+	c.recorderPID = ""
+
 	directory, err := os.Open(root)
 	if err != nil {
 		return false, err
 	}
 	defer directory.Close()
-	names, err := directory.Readdirnames(-1)
-	if err != nil {
-		return false, err
-	}
-	buffer := make([]byte, 4096)
-	for _, name := range names {
-		pid, err := strconv.Atoi(name)
-		if err != nil || pid == selfPID {
-			continue
+	for {
+		names, err := directory.Readdirnames(64)
+		for _, name := range names {
+			if name != self && isPID(name) && matches(name) {
+				c.recorderPID = name
+				return true, nil
+			}
 		}
-		if !bytes.Contains(readProcFile(root+"/"+name+"/comm", buffer), []byte(recordingCommPrefix)) {
-			continue
+		if err == io.EOF {
+			return false, nil
 		}
-		if cmdlineHasRecorder(readProcFile(root+"/"+name+"/cmdline", buffer)) {
-			return true, nil
+		if err != nil {
+			return false, err
 		}
 	}
-	return false, nil
+}
+
+func isPID(name string) bool {
+	for i := 0; i < len(name); i++ {
+		if name[i] < '0' || name[i] > '9' {
+			return false
+		}
+	}
+	return name != ""
 }
 
 // readProcFile reads the first buffer-sized chunk of path. Processes come and
@@ -469,12 +496,8 @@ func readProcFile(path string, buffer []byte) []byte {
 // cmdlineHasRecorder matches any argument, mirroring pgrep -f: a wrapper such
 // as "bash -c 'gpu-screen-recorder ...'" counts as much as the binary itself.
 func cmdlineHasRecorder(cmdline []byte) bool {
-	for _, argument := range bytes.Split(cmdline, []byte{0}) {
-		if bytes.Contains(argument, []byte(recordingProcess)) {
-			return true
-		}
-	}
-	return false
+	// The needle contains no NUL, so a match cannot span arguments.
+	return bytes.Contains(cmdline, []byte(recordingProcess))
 }
 
 func (c *Client) setCPU(percentage int, ok bool) {

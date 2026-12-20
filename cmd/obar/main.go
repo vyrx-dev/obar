@@ -32,6 +32,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/github"
 	"github.com/vyrx-dev/obar/internal/lastupdate"
 	"github.com/vyrx-dev/obar/internal/menu"
+	"github.com/vyrx-dev/obar/internal/modules"
 	"github.com/vyrx-dev/obar/internal/mpris"
 	"github.com/vyrx-dev/obar/internal/network"
 	"github.com/vyrx-dev/obar/internal/niri"
@@ -77,16 +78,25 @@ func notifyNamedIcon(name string, size int32) (*image.NRGBA, bool) {
 	return icon, icon != nil
 }
 
-// runRecordingScript toggles the owner's recorder through the script the
-// Waybar on-click used. It runs once per click off the dispatch path; the 2 s
-// system tick notices the process starting or stopping.
+// runRecordingScript runs a user-supplied toggle command or the original
+// screenrecord script. The recording probe observes the result independently.
 func runRecordingScript() {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		log.Printf("obar: screen recording: %v", err)
-		return
+	var cmd *exec.Cmd
+	if command := strings.TrimSpace(os.Getenv("OBAR_RECORD_CMD")); command != "" {
+		if path, err := exec.LookPath(command); err == nil {
+			cmd = exec.Command(path)
+		} else {
+			cmd = exec.Command("sh", "-c", command)
+		}
+	} else {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			log.Printf("obar: screen recording: %v", err)
+			return
+		}
+		cmd = exec.Command(filepath.Join(home, "Scripts", "screenrecord"))
 	}
-	err = exec.Command(filepath.Join(home, "Scripts", "screenrecord")).Run()
+	err := cmd.Run()
 	if err == nil {
 		return
 	}
@@ -99,6 +109,24 @@ func runRecordingScript() {
 	recordingScriptFailureOnce.Do(func() {
 		log.Printf("obar: screen recording: %v", err)
 	})
+}
+
+// A missing sink shows a placeholder. Only unmuted text mode displays
+// the exact percentage, while icon mode changes at the renderer's thresholds.
+type volumeDisplayState struct {
+	icon    rune
+	percent int
+}
+
+func volumeDisplayFrom(percent int, muted, ok, text bool) volumeDisplayState {
+	if !ok {
+		return volumeDisplayState{}
+	}
+	state := volumeDisplayState{icon: modules.VolumeIconFor(percent, muted)}
+	if text && !muted {
+		state.percent = percent
+	}
+	return state
 }
 
 // systemDisplayState is only what the bar actually paints from the system
@@ -1123,7 +1151,8 @@ func main() {
 	}()
 	var updateClient *lastupdate.Client
 	var updatesUpdates <-chan struct{}
-	systemClient := system.NewWithSampling(systemSamplingFor(demand))
+	lastAppliedSampling := systemSamplingFor(demand)
+	systemClient := system.NewWithSampling(lastAppliedSampling)
 	defer systemClient.Close()
 	var networkClient *network.Client
 	var networkUpdates <-chan struct{}
@@ -1170,15 +1199,6 @@ func main() {
 			}
 		}
 		return ghAvailable
-	}
-	lastAppliedSampling := systemSamplingFor(demand)
-	syncSystemSampling := func() {
-		next := samplingWithHeartbeat(demand, aiAvailable, ghAvailable && ghEnabledFlag && ghAuthenticated)
-		if next == lastAppliedSampling {
-			return
-		}
-		lastAppliedSampling = next
-		systemClient.SetSampling(next)
 	}
 	type githubAuthResult struct {
 		authenticated bool
@@ -1576,6 +1596,7 @@ func main() {
 		postOSDHide(osdHides, sequence)
 	})
 	volumeTrigger := &osd.Trigger{}
+	lastSinkPercent, lastSinkMuted, lastSinkOK := audioClient.Snapshot()
 	volumeBurst := osd.NewBurst(theme.OSDCoalesceDelay)
 	defer volumeBurst.Stop()
 
@@ -1765,7 +1786,6 @@ func main() {
 	var aiPanelOrder []string
 	var updateMenu *menu.Menu
 	var updateMenuBar *bar.Bar
-	var systemTicks int
 	var lastSystemDisplay systemDisplayState
 	var haveSystemDisplay bool
 
@@ -2111,7 +2131,6 @@ func main() {
 		if demand.wants(bar.ModuleGitHub) {
 			ensureGitHubAvailable()
 		}
-		syncSystemSampling()
 
 		var desired moduleSet
 		for _, backend := range optionalBackends {
@@ -4816,28 +4835,46 @@ func main() {
 		if faces, ok := facesByScale[scale]; ok {
 			return faces, nil
 		}
-		primary, err := render.LoadFace(theme.WorkspaceFontPattern, float64(theme.FontSize*scale))
+		// FreeType cleanup is a finalizer on each *Face, so shared slots
+		// also share a single teardown.
+		type faceKey struct {
+			pattern string
+			pixels  int32
+		}
+		loaded := make(map[faceKey]*render.Face)
+		load := func(pattern string, size int32) (*render.Face, error) {
+			key := faceKey{pattern, size * scale}
+			if face := loaded[key]; face != nil {
+				return face, nil
+			}
+			face, err := render.LoadFace(pattern, float64(key.pixels))
+			if err == nil {
+				loaded[key] = face
+			}
+			return face, err
+		}
+		primary, err := load(theme.WorkspaceFontPattern, theme.FontSize)
 		if err != nil {
 			return nil, fmt.Errorf("load workspace font: %w", err)
 		}
-		bold, err := render.LoadFace(theme.ModuleFontPattern, float64(theme.FontSize*scale))
+		bold, err := load(theme.ModuleFontPattern, theme.FontSize)
 		if err != nil {
 			log.Printf("obar: clock font: %v (using regular weight)", err)
 			bold = nil
 		}
 		faces := &render.FaceSet{Primary: primary, Bold: bold}
-		fallback, err := render.LoadFace(theme.NerdFontPattern, float64(theme.FontSize*scale))
+		fallback, err := load(theme.NerdFontPattern, theme.FontSize)
 		if err != nil {
 			log.Printf("obar: nerd font fallback: %v (the update glyph will be blank)", err)
 		} else {
 			faces.Fallback = fallback
-			if large, err := render.LoadFace(theme.NerdFontPattern, float64(16*scale)); err == nil {
+			if large, err := load(theme.NerdFontPattern, 16); err == nil {
 				faces.Large = large
 			}
 		}
 		// The six module glyphs share a 13 px icon face; the values stay on
 		// the 12 px bold face.
-		if icon, err := render.LoadFace(theme.NerdFontPattern, float64(theme.ModuleIconSize*scale)); err == nil {
+		if icon, err := load(theme.NerdFontPattern, theme.ModuleIconSize); err == nil {
 			faces.Icon = icon
 		} else {
 			log.Printf("obar: module icon font: %v (using the 12 px fallback)", err)
@@ -4845,47 +4882,47 @@ func main() {
 		// The media card sets its track text apart from the bar: a 13 px title,
 		// an 11 px album line and 10 px times. A failed load leaves the field
 		// nil and the card falls back to the 12 px face.
-		if title, err := render.LoadFace(theme.ModuleFontPattern, float64(13*scale)); err == nil {
+		if title, err := load(theme.ModuleFontPattern, 13); err == nil {
 			faces.Title = title
 		} else {
 			log.Printf("obar: media title font: %v (using 12 px)", err)
 		}
-		if title, err := render.LoadFace(theme.WorkspaceFontPattern, float64(13*scale)); err == nil {
+		if title, err := load(theme.WorkspaceFontPattern, 13); err == nil {
 			faces.TitleRegular = title
 		} else {
 			log.Printf("obar: 13 px regular font: %v (using 12 px)", err)
 		}
-		if small, err := render.LoadFace(theme.WorkspaceFontPattern, float64(11*scale)); err == nil {
+		if small, err := load(theme.WorkspaceFontPattern, 11); err == nil {
 			faces.Small = small
 		} else {
 			log.Printf("obar: media album font: %v (using 12 px)", err)
 		}
-		if smallBold, err := render.LoadFace(theme.ModuleFontPattern, float64(11*scale)); err == nil {
+		if smallBold, err := load(theme.ModuleFontPattern, 11); err == nil {
 			faces.SmallBold = smallBold
 		} else {
 			log.Printf("obar: wallpaper filename font: %v (using 12 px)", err)
 		}
-		if tiny, err := render.LoadFace(theme.WorkspaceFontPattern, float64(10*scale)); err == nil {
+		if tiny, err := load(theme.WorkspaceFontPattern, 10); err == nil {
 			faces.Tiny = tiny
 		} else {
 			log.Printf("obar: media time font: %v (using 12 px)", err)
 		}
-		if action, err := render.LoadFace(theme.NerdFontPattern, float64(14*scale)); err == nil {
+		if action, err := load(theme.NerdFontPattern, 14); err == nil {
 			faces.Action = action
 		} else {
 			log.Printf("obar: card action font: %v (using 13 px)", err)
 		}
-		if event, err := render.LoadFace(theme.NerdFontPattern, float64(12*scale)); err == nil {
+		if event, err := load(theme.NerdFontPattern, 12); err == nil {
 			faces.EventIcon = event
 		} else {
 			log.Printf("obar: event icon font: %v (using 13 px)", err)
 		}
-		if chevron, err := render.LoadFace(theme.NerdFontPattern, float64(theme.TrayChevronSize*scale)); err == nil {
+		if chevron, err := load(theme.NerdFontPattern, theme.TrayChevronSize); err == nil {
 			faces.Chevron = chevron
 		} else {
 			log.Printf("obar: tray chevron font: %v (using 13 px)", err)
 		}
-		if placeholder, err := render.LoadFace(theme.NerdFontPattern, float64(24*scale)); err == nil {
+		if placeholder, err := load(theme.NerdFontPattern, 24); err == nil {
 			faces.Placeholder = placeholder
 		} else {
 			log.Printf("obar: media placeholder font: %v (using 16 px)", err)
@@ -5344,7 +5381,37 @@ func main() {
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
 
+	// Recompute after demand, request or rate-limit changes. Only send a
+	// changed schedule, so unrelated events never restart the worker timer.
+	syncSystemSampling := func() {
+		next := systemSamplingFor(demand)
+		if demand.wants(bar.ModuleAI) && aiAvailable && !aiUsageInFlight {
+			next.WakeAt = aiLastAttempt.Add(aiRefreshInterval)
+		}
+		if demand.wants(bar.ModuleGitHub) && ghAvailable && ghEnabledFlag && ghAuthenticated {
+			scheduleGitHub := func(at time.Time) {
+				if at.Before(githubRateLimitedUntil) {
+					at = githubRateLimitedUntil
+				}
+				if next.WakeAt.IsZero() || at.Before(next.WakeAt) {
+					next.WakeAt = at
+				}
+			}
+			if !githubInFlight {
+				scheduleGitHub(githubNextPoll(githubLastAttempt, githubLastSuccess, githubPollInterval))
+			}
+			if !githubProfileInFlight {
+				scheduleGitHub(githubNextPoll(githubProfileAttempt, githubProfileSuccess, githubProfileInterval))
+			}
+		}
+		if next != lastAppliedSampling {
+			systemClient.SetSampling(next)
+			lastAppliedSampling = next
+		}
+	}
+
 	for {
+		syncSystemSampling()
 		select {
 		case _, ok := <-settingsUpdates:
 			if !ok {
@@ -5511,9 +5578,15 @@ func main() {
 				// leave an old hover or slider state on the card.
 				volumeMenu.ClearHover()
 			}
+			// Source, device and stream updates affect the card independently.
 			if demand.enabled[bar.ModuleVolume] {
-				invalidateAll()
+				text := textState.enabled["volume"]
+				previous := volumeDisplayFrom(lastSinkPercent, lastSinkMuted, lastSinkOK, text)
+				if volumeDisplayFrom(percent, muted, ok, text) != previous {
+					invalidateAll()
+				}
 			}
+			lastSinkPercent, lastSinkMuted, lastSinkOK = percent, muted, ok
 			refreshVolumeMenu()
 			volumeBurst.Schedule(func() {
 				select {
@@ -5546,14 +5619,14 @@ func main() {
 			}
 			lastSystemDisplay = currentSystemDisplay
 			haveSystemDisplay = true
-			systemTicks++
-			if aiRefreshTick(systemTicks) {
+			now := time.Now()
+			if now.Sub(aiLastAttempt) >= aiRefreshInterval {
 				requestAIUsage(false)
 			}
-			if githubNotificationsDue(githubLastAttempt, githubLastSuccess, time.Now(), githubPollInterval) {
+			if githubNotificationsDue(githubLastAttempt, githubLastSuccess, now, githubPollInterval) {
 				requestGitHubNotifications(false, false)
 			}
-			if githubProfileTick(systemTicks) {
+			if githubProfileDue(githubProfileAttempt, githubProfileSuccess, now) {
 				requestGitHubProfile(false)
 			}
 			// An open AI card follows the existing 2 s tick so its reset
@@ -5935,7 +6008,6 @@ func main() {
 			githubAuthInFlight = false
 			githubAuthChecked = true
 			ghAuthenticated = result.authenticated
-			syncSystemSampling()
 			if !result.authenticated {
 				log.Printf("obar: github: gh is not authenticated; module hidden")
 			}
@@ -5966,10 +6038,8 @@ func main() {
 				switch github.KindOf(result.err) {
 				case github.KindAuth:
 					ghAuthenticated = false
-					syncSystemSampling()
 				case github.KindUnavailable:
 					ghAvailable = false
-					syncSystemSampling()
 				}
 				updateGitHubLabel()
 				if demand.enabled[bar.ModuleGitHub] {
@@ -6013,14 +6083,12 @@ func main() {
 						githubRateLimitUntil(result.err, now), now)
 				case github.KindAuth:
 					ghAuthenticated = false
-					syncSystemSampling()
 					updateGitHubLabel()
 					if demand.enabled[bar.ModuleGitHub] {
 						invalidateAll()
 					}
 				case github.KindUnavailable:
 					ghAvailable = false
-					syncSystemSampling()
 					updateGitHubLabel()
 					if demand.enabled[bar.ModuleGitHub] {
 						invalidateAll()
@@ -6103,7 +6171,6 @@ func main() {
 					aiAvailable = false
 					ai.stale = false
 					aiPanelOrder = nil
-					syncSystemSampling()
 					updateAILabel()
 					if demand.enabled[bar.ModuleAI] {
 						invalidateAll()

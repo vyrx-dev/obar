@@ -497,3 +497,17 @@ func TestDeviceRowIDsRoundTrip(t *testing.T) {
 		t.Fatal("a non-device row parsed as a device")
 	}
 }
+
+func TestVolumeDisplayChanges(t *testing.T) {
+	icon := volumeDisplayFrom(32, false, true, false)
+	if icon != volumeDisplayFrom(31, false, true, false) || icon == volumeDisplayFrom(33, false, true, false) {
+		t.Fatal("icon display did not follow volume thresholds")
+	}
+	text := volumeDisplayFrom(32, false, true, true)
+	if text == volumeDisplayFrom(31, false, true, true) || text == volumeDisplayFrom(32, true, true, true) || text == volumeDisplayFrom(32, false, false, true) {
+		t.Fatal("text display missed a level, mute or availability change")
+	}
+	if volumeDisplayFrom(31, true, true, true) != volumeDisplayFrom(32, true, true, true) {
+		t.Fatal("muted text changed with volume")
+	}
+}

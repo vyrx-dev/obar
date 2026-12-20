@@ -1325,19 +1325,6 @@ func TestGitHubActivityURLLookup(t *testing.T) {
 	}
 }
 
-func TestGitHubProfileTick(t *testing.T) {
-	for _, tick := range []int{900, 1800} {
-		if !githubProfileTick(tick) {
-			t.Fatalf("tick %d is not the 30 min profile poll", tick)
-		}
-	}
-	for _, tick := range []int{0, 1, 60, 899, 901} {
-		if githubProfileTick(tick) {
-			t.Fatalf("tick %d triggered the profile poll", tick)
-		}
-	}
-}
-
 func TestGitHubMarkReadShowsTheEmptyState(t *testing.T) {
 	card := githubTestCard()
 	applyGitHubMarkedRead(&card)

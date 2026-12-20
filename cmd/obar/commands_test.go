@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -510,5 +511,25 @@ func TestRunNotifyCommandPrintsDNDStateOnly(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("the fake listener saw no line")
+	}
+}
+
+func TestRecordingCommand(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.Mkdir(filepath.Join(home, "Scripts"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Scripts/screenrecord", "custom recorder"} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte("#!/bin/sh\nprintf '%s' \"${0##*/}\" >> \"$HOME/log\"\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, command := range []string{"", filepath.Join(home, "custom recorder"), `printf ' with args' >> "$HOME/log"`} {
+		t.Setenv("OBAR_RECORD_CMD", command)
+		runRecordingScript()
+	}
+	if got, err := os.ReadFile(filepath.Join(home, "log")); err != nil || string(got) != "screenrecordcustom recorder with args" {
+		t.Fatalf("recorder log = %q, err = %v", got, err)
 	}
 }

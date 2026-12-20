@@ -294,8 +294,8 @@ func TestVolumeStateGlyphs(t *testing.T) {
 		{"high", 100, false, true, volumeHighIcon},
 	}
 	for _, tt := range tests {
-		if got := volumeIconFor(tt.percentage, tt.muted); got != tt.want {
-			t.Errorf("%s: volumeIconFor() = %U, want %U", tt.name, got, tt.want)
+		if got := VolumeIconFor(tt.percentage, tt.muted); got != tt.want {
+			t.Errorf("%s: VolumeIconFor() = %U, want %U", tt.name, got, tt.want)
 		}
 	}
 
