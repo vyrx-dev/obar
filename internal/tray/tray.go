@@ -114,14 +114,15 @@ func (c *Client) connect() error {
 		conn.Close()
 		return fmt.Errorf("match NameOwnerChanged: %w", err)
 	}
-	if err := conn.AddMatchSignal(
-		dbus.WithMatchInterface(propertiesIface),
-		dbus.WithMatchMember("PropertiesChanged"),
-	); err != nil {
-		conn.Close()
-		return fmt.Errorf("match PropertiesChanged: %w", err)
-	}
 	for _, iface := range []string{itemInterface, itemFallback} {
+		if err := conn.AddMatchSignal(
+			dbus.WithMatchInterface(propertiesIface),
+			dbus.WithMatchMember("PropertiesChanged"),
+			dbus.WithMatchArg(0, iface),
+		); err != nil {
+			conn.Close()
+			return fmt.Errorf("match PropertiesChanged for %s: %w", iface, err)
+		}
 		if err := conn.AddMatchSignal(dbus.WithMatchInterface(iface)); err != nil {
 			conn.Close()
 			return fmt.Errorf("match %s: %w", iface, err)

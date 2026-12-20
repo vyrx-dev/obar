@@ -41,6 +41,7 @@ const (
 	// githubMinPollInterval is the fastest notifications cadence the bar will
 	// run, even when GitHub asks for a shorter X-Poll-Interval.
 	githubMinPollInterval = 120 * time.Second
+	githubProfileInterval = 30 * time.Minute
 )
 
 const (
@@ -1197,26 +1198,16 @@ func githubPollIntervalNext(current, advertised time.Duration) time.Duration {
 	return githubPollIntervalFloor(advertised)
 }
 
-// githubNotificationsDue reports whether the shared tick may start another
-// notifications read. It measures from the newest attempt or success, so a
-// failed read waits for the whole interval instead of retrying every tick.
-func githubNotificationsDue(lastAttempt, lastSuccess, now time.Time, interval time.Duration) bool {
-	interval = githubPollIntervalFloor(interval)
-	last := lastAttempt
-	if lastSuccess.After(last) {
-		last = lastSuccess
+// A failed read waits a full interval, just like a successful one.
+func githubNextPoll(lastAttempt, lastSuccess time.Time, interval time.Duration) time.Time {
+	if lastSuccess.After(lastAttempt) {
+		return lastSuccess.Add(interval)
 	}
-	if last.IsZero() {
-		return true
-	}
-	return now.Sub(last) >= interval
+	return lastAttempt.Add(interval)
 }
 
-// githubProfileTick reports whether a shared 2 s tick is the 30-minute profile
-// poll that seeds the new-activity toasts.
-func githubProfileTick(tick int) bool {
-	const profileTicks = 900
-	return tick > 0 && tick%profileTicks == 0
+func githubNotificationsDue(lastAttempt, lastSuccess, now time.Time, interval time.Duration) bool {
+	return !now.Before(githubNextPoll(lastAttempt, lastSuccess, githubPollIntervalFloor(interval)))
 }
 
 // githubOpenFloor is the card-open floor: never less than 60 s, and at least
@@ -1260,13 +1251,7 @@ func githubManualStamp(previous time.Time, result github.NotificationResult, man
 // githubProfileDue is the 30-minute lazy Activity floor. A failed pass waits
 // for the next 30-minute window instead of retrying on every click.
 func githubProfileDue(lastAttempt, lastSuccess, now time.Time) bool {
-	if lastAttempt.After(lastSuccess) && now.Sub(lastAttempt) < 30*time.Minute {
-		return false
-	}
-	if !lastSuccess.IsZero() && now.Sub(lastSuccess) < 30*time.Minute {
-		return false
-	}
-	return true
+	return !now.Before(githubNextPoll(lastAttempt, lastSuccess, githubProfileInterval))
 }
 
 // githubReadGate is the shared one-in-flight, rate-limit and manual-floor

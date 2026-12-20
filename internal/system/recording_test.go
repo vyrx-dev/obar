@@ -15,6 +15,7 @@ func TestCmdlineHasRecorder(t *testing.T) {
 		{"copied binary", "/tmp/gpu-screen-recorder\x00", true},
 		{"wrapper argument", "bash\x00-c\x00gpu-screen-recorder -w portal\x00", true},
 		{"sleep", "sleep\x0010\x00", false},
+		{"split across arguments", "gpu-screen-\x00recorder", false},
 		{"empty", "", false},
 		{"only trailing separators", "\x00\x00", false},
 	}
@@ -30,7 +31,7 @@ func TestRecordingRunningSkipsSelf(t *testing.T) {
 	writeProcFiles(t, root, "100", "gpu-screen-reco\n", "/usr/bin/gpu-screen-recorder\x00")
 	writeProcFiles(t, root, "200", "sleep\n", "sleep\x0010\x00")
 
-	active, err := recordingRunning(root, 100)
+	active, err := newClient().recordingRunning(root, 100)
 	if err != nil {
 		t.Fatalf("recordingRunning() error = %v", err)
 	}
@@ -44,7 +45,7 @@ func TestRecordingRunningFindsOtherProcess(t *testing.T) {
 	writeProcFiles(t, root, "100", "gpu-screen-reco\n", "/usr/bin/gpu-screen-recorder\x00")
 	writeProcFiles(t, root, "200", "sleep\n", "sleep\x0010\x00")
 
-	active, err := recordingRunning(root, 200)
+	active, err := newClient().recordingRunning(root, 200)
 	if err != nil {
 		t.Fatalf("recordingRunning() error = %v", err)
 	}
@@ -53,12 +54,32 @@ func TestRecordingRunningFindsOtherProcess(t *testing.T) {
 	}
 }
 
+func TestRecordingRevalidatesCachedPID(t *testing.T) {
+	root := t.TempDir()
+	c := newClient()
+	check := func(wantPID string) {
+		t.Helper()
+		active, err := c.recordingRunning(root, 999)
+		if err != nil || active != (wantPID != "") || c.recorderPID != wantPID {
+			t.Fatalf("active=%v pid=%q err=%v, want pid %q", active, c.recorderPID, err, wantPID)
+		}
+	}
+	writeProcFiles(t, root, "100", "gpu-screen-reco", recordingProcess)
+	check("100")
+	check("100")
+	writeProcFiles(t, root, "100", "gpu-screen-reco", "other")
+	writeProcFiles(t, root, "200", "gpu-screen-reco", recordingProcess)
+	check("200")
+	writeProcFiles(t, root, "200", "sleep", recordingProcess)
+	check("")
+}
+
 func TestRecordingRunningNeedsBothNames(t *testing.T) {
 	root := t.TempDir()
 	writeProcFiles(t, root, "100", "bash\n", "/usr/bin/gpu-screen-recorder\x00")
 	writeProcFiles(t, root, "200", "gpu-screen-reco\n", "bash\x00-c\x00true\x00")
 
-	active, err := recordingRunning(root, 999)
+	active, err := newClient().recordingRunning(root, 999)
 	if err != nil {
 		t.Fatalf("recordingRunning() error = %v", err)
 	}
@@ -69,7 +90,7 @@ func TestRecordingRunningNeedsBothNames(t *testing.T) {
 
 func TestRecordingRunningHealthyProc(t *testing.T) {
 	// The real /proc read is cheap and checks the path the ticker uses.
-	if _, err := recordingRunning(procRootPath, os.Getpid()); err != nil {
+	if _, err := newClient().recordingRunning(procRootPath, os.Getpid()); err != nil {
 		t.Fatalf("recordingRunning(%q) error = %v", procRootPath, err)
 	}
 }
@@ -89,8 +110,9 @@ func writeProcFiles(t *testing.T, root, pid, comm, cmdline string) {
 }
 
 func BenchmarkRecordingRunning(b *testing.B) {
-	for i := 0; i < b.N; i++ {
-		if _, err := recordingRunning(procRootPath, os.Getpid()); err != nil {
+	c := newClient()
+	for b.Loop() {
+		if _, err := c.recordingRunning(procRootPath, os.Getpid()); err != nil {
 			b.Fatal(err)
 		}
 	}

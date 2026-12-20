@@ -61,9 +61,7 @@ const (
 	aiBoxSpacing     int32 = 12
 	aiFooterGap      int32 = 14
 
-	// aiRefreshTicks refreshes the report every 150th shared 2 s tick, which is
-	// 5 minutes, the CLI's recommended vendor poll floor.
-	aiRefreshTicks = 150
+	aiRefreshInterval = 5 * time.Minute
 	// aiOpenRefreshFloor keeps a card open from re-running the CLI more often
 	// than once a minute.
 	aiOpenRefreshFloor = 60 * time.Second
@@ -749,11 +747,6 @@ func aiShortWindow(seconds int64) string {
 		return fmt.Sprintf("%dh", seconds/3600)
 	}
 	return fmt.Sprintf("%dm", seconds/60)
-}
-
-// aiRefreshTick reports whether a shared 2 s tick is the 5-minute refresh.
-func aiRefreshTick(tick int) bool {
-	return tick > 0 && tick%aiRefreshTicks == 0
 }
 
 // aiShouldRefreshOnOpen applies the 60 s floor to the card-open read and never

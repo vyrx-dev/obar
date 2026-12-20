@@ -393,6 +393,37 @@ func TestDiskOnlyUses30sCadence(t *testing.T) {
 	})
 }
 
+func TestSlowDeadlinesSurviveFastSampling(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, counts := newCountingClient(t)
+		s := Sampling{Disk: true, Memory: true, WakeAt: time.Now().Add(45 * time.Second)}
+		c.start(s)
+		defer c.Close()
+		synctest.Wait()
+		time.Sleep(10 * time.Second)
+		s.Memory = false
+		c.SetSampling(s)
+		synctest.Wait()
+		drainUpdates(c)
+		time.Sleep(20*time.Second - time.Millisecond)
+		expectNoUpdate(t, c, "before original disk deadline")
+		time.Sleep(time.Millisecond)
+		expectUpdate(t, c, "disk at 30 s")
+		time.Sleep(15*time.Second - time.Millisecond)
+		expectNoUpdate(t, c, "before scheduled wake")
+		time.Sleep(time.Millisecond)
+		expectUpdate(t, c, "scheduled wake at 45 s")
+		if counts.disk.Load() != 2 {
+			t.Fatal("scheduled wake sampled disk early")
+		}
+		time.Sleep(15 * time.Second)
+		expectUpdate(t, c, "disk at 60 s")
+		if counts.disk.Load() != 3 {
+			t.Fatal("scheduled wake moved the disk deadline")
+		}
+	})
+}
+
 func TestMixedSamplingSamplesDiskOnDeadlineAcrossDemandChanges(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, counts := newCountingClient(t)

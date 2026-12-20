@@ -924,20 +924,9 @@ func TestAIUsageNoTabsOrProviders(t *testing.T) {
 }
 
 func TestAIRefreshCadence(t *testing.T) {
-	if aiRefreshTicks != 150 {
-		t.Fatalf("refresh cadence = %d ticks, want 150", aiRefreshTicks)
+	if aiRefreshInterval != 5*time.Minute {
+		t.Fatalf("refresh interval = %v, want 5 minutes", aiRefreshInterval)
 	}
-	for _, tick := range []int{0, 1, 149, 151, 299} {
-		if aiRefreshTick(tick) {
-			t.Fatalf("tick %d triggered the 5-minute refresh", tick)
-		}
-	}
-	for _, tick := range []int{150, 300, 450} {
-		if !aiRefreshTick(tick) {
-			t.Fatalf("tick %d did not trigger the 5-minute refresh", tick)
-		}
-	}
-
 	now := aiTestNow()
 	if !aiShouldRefreshOnOpen(time.Time{}, time.Time{}, now) {
 		t.Fatal("the first card open did not read")

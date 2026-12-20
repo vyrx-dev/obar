@@ -168,3 +168,24 @@ func TestWindowEventsDoNotSignalUpdates(t *testing.T) {
 	default:
 	}
 }
+
+func TestRepeatedWorkspaceEvents(t *testing.T) {
+	c := &Client{updates: make(chan struct{}, 1)}
+	const snapshot = `{"WorkspacesChanged":{"workspaces":[{"id":1,"name":"web","is_active":true,"is_focused":true}]}}`
+	c.handle([]byte(snapshot))
+	<-c.Updates()
+	c.handle([]byte(snapshot))
+	c.handle([]byte(`{"WorkspaceActivated":{"id":1,"focused":true}}`))
+	c.handle([]byte(`{"WorkspaceActivated":{"id":99,"focused":true}}`))
+	select {
+	case <-c.Updates():
+		t.Fatal("unchanged workspaces triggered a repaint")
+	default:
+	}
+	c.handle([]byte(`{"WorkspacesChanged":{"workspaces":[{"id":1,"name":"code","is_active":true,"is_focused":true}]}}`))
+	select {
+	case <-c.Updates():
+	default:
+		t.Fatal("workspace rename did not trigger an update")
+	}
+}

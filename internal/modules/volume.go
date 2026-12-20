@@ -20,7 +20,7 @@ func DrawVolume(canvas *render.Canvas, faces *render.FaceSet, scale, batteryLeft
 	if !ok {
 		return drawRightAlignedModule(canvas, faces, scale, batteryLeft, "vol --", theme.VolumeForeground)
 	}
-	icon := volumeIconFor(percentage, muted)
+	icon := VolumeIconFor(percentage, muted)
 	if hasModuleIcon(faces, icon) {
 		return drawRightAlignedIconModule(canvas, faces, scale, batteryLeft, icon, "", theme.VolumeForeground)
 	}
@@ -37,9 +37,9 @@ func volumeLabel(percentage int, muted, ok bool) string {
 	return fmt.Sprintf("vol %d%%", percentage)
 }
 
-// volumeIconFor follows Waybar's equal thirds for the three-icon array. A
+// VolumeIconFor follows Waybar's equal thirds for the three-icon array. A
 // muted sink uses the dedicated mute glyph instead of the level.
-func volumeIconFor(percentage int, muted bool) rune {
+func VolumeIconFor(percentage int, muted bool) rune {
 	if muted {
 		return volumeMuteIcon
 	}

@@ -69,52 +69,20 @@ func TestHiddenCardTemporarilyDemandsSampler(t *testing.T) {
 	}
 }
 
-func TestSamplingWithHeartbeatAvailability(t *testing.T) {
-	ai := moduleDemand{enabled: bar.EnabledModules(bar.Layout{
-		Center: []bar.ModuleID{bar.ModuleAI},
-	})}
-	if samplingWithHeartbeat(ai, false, false).Heartbeat {
-		t.Fatal("unavailable ai module requested a heartbeat")
+func TestOnlyLiveCardsNeedHeartbeat(t *testing.T) {
+	var d moduleDemand
+	d.enabled[bar.ModuleAI] = true
+	d.enabled[bar.ModuleGitHub] = true
+	d.enabled[bar.ModuleMedia] = true
+	if systemSamplingFor(d).Heartbeat {
+		t.Fatal("closed cards requested a 2 s heartbeat")
 	}
-	if !samplingWithHeartbeat(ai, true, false).Heartbeat {
-		t.Fatal("available ai module did not request a heartbeat")
-	}
-	if samplingWithHeartbeat(moduleDemand{}, true, true).Heartbeat {
-		t.Fatal("hidden modules requested a heartbeat")
-	}
-
-	github := moduleDemand{enabled: bar.EnabledModules(bar.Layout{
-		Right: []bar.ModuleID{bar.ModuleGitHub},
-	})}
-	if samplingWithHeartbeat(github, false, false).Heartbeat {
-		t.Fatal("unready github module requested a heartbeat")
-	}
-	if !samplingWithHeartbeat(github, false, true).Heartbeat {
-		t.Fatal("ready github module did not request a heartbeat")
-	}
-}
-
-func TestSamplingWithHeartbeatMediaCardAndProbes(t *testing.T) {
-	media := moduleDemand{enabled: bar.EnabledModules(bar.Layout{
-		Center: []bar.ModuleID{bar.ModuleMedia},
-	})}
-	if samplingWithHeartbeat(media, false, false).Heartbeat {
-		t.Fatal("enabled media module alone requested a heartbeat")
-	}
-
-	var carded moduleDemand
-	carded.cards[bar.ModuleMedia] = true
-	if !samplingWithHeartbeat(carded, false, false).Heartbeat {
-		t.Fatal("open media card did not request a heartbeat")
-	}
-
-	// Heartbeat wraps systemSamplingFor without disturbing its probes.
-	mixed := moduleDemand{enabled: bar.EnabledModules(bar.Layout{
-		Center: []bar.ModuleID{bar.ModuleAI, bar.ModuleCPU},
-	})}
-	got := samplingWithHeartbeat(mixed, true, false)
-	if got != (system.Sampling{CPU: true, Heartbeat: true}) {
-		t.Fatalf("sampling = %+v, want cpu plus heartbeat", got)
+	for _, id := range []bar.ModuleID{bar.ModuleMedia, bar.ModuleAI} {
+		d.cards[id] = true
+		if !systemSamplingFor(d).Heartbeat {
+			t.Fatalf("open card %v did not request a heartbeat", id)
+		}
+		d.cards[id] = false
 	}
 }
 
