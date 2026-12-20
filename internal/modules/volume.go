@@ -7,12 +7,10 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// DrawVolume draws Omarchy's FA volume glyph, or the existing text label in
-// text mode, to the left of the battery and returns the text's left and right
-// edges. The default three-icon array from Omarchy's waybar config
-// (config/waybar/config.jsonc at c0e099fed, lines 125-136) is F026/F027/F028;
-// Waybar splits it into 0-32, 33-65 and 66-100. Mute uses F075F from the earlier
-// Omarchy waybar config (a66e8ebeb, line 131). No number is drawn in icon mode.
+// DrawVolume draws the Font Awesome volume glyph, or the text label in text
+// mode, to the left of the battery and returns the left and right edges. The
+// three-step icon array (F026/F027/F028) splits across 0–32, 33–65, and 66–100;
+// mute uses F075F. No number is drawn in icon mode.
 func DrawVolume(canvas *render.Canvas, faces *render.FaceSet, scale, batteryLeft int32, percentage int, muted, ok bool, mode Mode) (int32, int32) {
 	if mode == ModeText {
 		return drawRightAlignedModule(canvas, faces, scale, batteryLeft, volumeLabel(percentage, muted, ok), theme.VolumeForeground)

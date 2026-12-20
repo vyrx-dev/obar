@@ -431,7 +431,7 @@ Out of scope, deliberately:
 - module-specific settings (volume step, CPU threshold, media length, tray icon
   size) - those stay constants in `internal/theme` and the module files;
 - drag-reordering live modules on the bar;
-- animations, morphing or Tide-style transitions in the editor;
+- animations, morphing or slide/spring transitions in the editor;
 - a config file for anything other than this layout.
 
 This feature is no longer the last one. It is Phase 13; the icon/text toggle in

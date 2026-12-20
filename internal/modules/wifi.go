@@ -7,12 +7,9 @@ import (
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// DrawWiFi draws Omarchy's MDI Wi-Fi glyph, or the existing text label in text
-// mode, to the left of the volume module and returns the text's left and right
-// edges. The five-step array and cut-offs come from Omarchy's network panel
-// (shell/plugins/panels/network/Model.js, lines 24-28 and 68-71); the off glyph
-// F092E is the `format-disconnected` value in config/waybar/config.jsonc at
-// c0e099fed, line 88. No SSID and no number are drawn in icon mode; ethernet
+// DrawWiFi draws the MDI Wi-Fi glyph, or the text label in text mode, to the
+// left of the volume module and returns the left and right edges. Disconnected
+// state uses F092E. No SSID and no number are drawn in icon mode; ethernet
 // always keeps its text label.
 func DrawWiFi(canvas *render.Canvas, faces *render.FaceSet, scale, volumeLeft int32, label string, strength uint8, hasStrength, disconnected, wireless bool, connectivity uint32, mode Mode) (int32, int32) {
 	foreground := wifiForeground(disconnected)
@@ -25,9 +22,10 @@ func DrawWiFi(canvas *render.Canvas, faces *render.FaceSet, scale, volumeLeft in
 	return drawRightAlignedModule(canvas, faces, scale, volumeLeft, label, foreground)
 }
 
-// wifiIconFor copies Omarchy's strength ladder: full at 60 %+, then 50, 40
-// and 15; anything lower uses the outline glyph. A portal or limited
-// connection takes the restricted glyph, and disconnected/off takes F092E.
+// wifiIconFor maps signal strength onto the five-step ladder: full at 60 %+,
+// then 50, 40 and 15; anything lower uses the outline glyph. A portal or
+// limited connection takes the restricted glyph, and disconnected/off takes
+// F092E.
 func wifiIconFor(strength uint8, hasStrength, disconnected bool, connectivity uint32) rune {
 	if disconnected {
 		return wifiOffIcon

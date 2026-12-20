@@ -5,25 +5,20 @@ Read-only findings for the planned `obar --screenshot` mode, gathered on
 
 ## What the owner uses today
 
-Three niri binds in `~/.config/niri/config.kdl` call Noctalia, not grim or slurp:
+Three niri binds in `~/.config/niri/config.kdl` call an external shell's
+screenshot actions, not grim or slurp: `Mod+P` for fullscreen, `Mod+Shift+P`
+for region, and `Mod+Alt+P` for annotate.
 
-```kdl
-Mod+P        spawn-sh "noctalia msg screenshot-fullscreen"
-Mod+Shift+P  spawn-sh "noctalia msg screenshot-region"
-Mod+Alt+P    spawn-sh "noctalia msg screenshot-annotate"
-```
-
-Noctalia 5.6.0 (`noctalia v5.6.0`) captures and annotates in its own process.
-There is no standalone screenshot binary and no grim/slurp/`wl-copy` step in the
-owner's path; `screenshot-path null` in niri is unrelated to it.
+That shell captures and annotates in its own process. There is no standalone
+screenshot binary and no grim/slurp/`wl-copy` step in the owner's path;
+`screenshot-path null` in niri is unrelated to it.
 
 ## Owner decision
 
-Take the native Noctalia approach: capture, freeze, select a region, draw
+Take the in-process approach: capture, freeze, select a region, draw
 annotations, then copy or save, all in one fast in-bar-equivalent flow. Ship it
 as `obar --screenshot [region|output|all|annotate]`, a mode entered before the
-bar starts, so the three Noctalia binds can eventually point at obar and
-Noctalia can be removed.
+bar starts, so the three existing binds can eventually point at obar.
 
 Rejected alternative: compose the existing CLI stack (`grim` + `slurp` +
 `satty`). All three are installed, but `satty` is GTK4 and its Nix closure is
@@ -32,12 +27,12 @@ than an in-process overlay. The owner rejected it on both counts. It also adds
 an external dependency contract and a second palette, which the project's
 stack decision avoids.
 
-## How Noctalia does it
+## Reference capture architecture
 
-Source: the latest checkout at `87c63f1cc` (`src/capture/`), 83 commits past
-the `v5.6.0` tag, which is the installed release build.
+Source observations from a C++ screenshot/annotation implementation (83 commits
+past its installed release at the time of research).
 
-- C++23, no Qt and no Quickshell. Development license MIT.
+- C++23, no Qt and no Quickshell.
 - `src/capture/` is ~11.8k LOC (15 `.cpp`, 17 `.h`): 11,785 `.cpp` lines,
   13,278 with headers.
   - `screenshot_service.cpp` 2,520 lines - orchestration, targets, save/copy.
@@ -50,19 +45,18 @@ the `v5.6.0` tag, which is the installed release build.
     capture, backdrop, image, thumbnails).
   - `screenshot_region_gesture.cpp` 140 + `screenshot_geometry.h` 67 - drag
     geometry and the Space move/resize modifier for a selected region.
-- Annotation tools are still the same 12: move, brush, highlighter, line,
-  arrow, rectangle, circle, text, numbering, blur, eraser, crop.
+- Annotation tools are 12: move, brush, highlighter, line, arrow, rectangle,
+  circle, text, numbering, blur, eraser, crop.
 - Capture: `zwlr_screencopy_manager_v1` (protocol XML vendored under
   `protocols/wlr-screencopy-unstable-v1.xml`) with an `ext_image_copy_capture`
   path also present in `src/shell/wayland/capture_globals.cpp`.
 - Drawing: cairo for the annotation raster and overlay geometry, Pango for text;
   optional `libwebp` and `libjxl` encoders, `stb_image_write` for PNG.
-- Licence: root MIT (`(c) 2026 noctalia-dev`), no per-file headers.
-- CLI flags are unchanged: `screenshot-fullscreen`, `screenshot-region`,
-  `screenshot-annotate`, and the newer `color-pick` is an extra command.
+- CLI commands: `screenshot-fullscreen`, `screenshot-region`,
+  `screenshot-annotate`, plus `color-pick`.
 
-**Not separable.** The capture code does not stand alone: it is wired into
-Noctalia's `WaylandConnection`, `RenderContext`, `PanelManager` and its
+**Not separable.** The reference capture code does not stand alone: it is wired
+into its shell's `WaylandConnection`, `RenderContext`, `PanelManager` and
 clipboard. Extracting files would mean re-implementing those interfaces, so the
 port is of behaviour and structure, not a lift-and-paste.
 
@@ -111,7 +105,7 @@ port is of behaviour and structure, not a lift-and-paste.
    before the bar starts; `region` opens the selector, `output`/`all` capture
    directly, `annotate` captures then opens the overlay.
 8. Optional: a `--color-pick` mode that samples one pixel and copies its hex,
-   matching Noctalia's `color-pick` IPC command.
+   matching the reference `color-pick` command.
 
 Rough size: **2-3k LOC**, split across the capture binding, the overlay, the
 document model and the toolbar; the colour picker is optional and adds little.
@@ -132,16 +126,9 @@ Most of the risk is not in the drawing.
 - **One live session.** Testing must stay on the single niri session; never
   start a nested compositor or a second Wayland session for the overlay.
 
-## Licensing
-
-If any Noctalia code is adapted (rather than re-implemented from behaviour), keep
-the MIT notice and the `(c) 2026 noctalia-dev` line, and note the adaptation in
-the README and in the file headers. Re-implementing the drawing from scratch
-avoids this, and is the likely path for the canvas primitives.
-
 ## Decision
 
 The screenshot tool is the **second-last phase**, after GitHub notifications
 (11.5) and before publish prep (15). `obar --screenshot` replaces the three
-Noctalia binds once it ships. No Qt, Quickshell, capture daemon or new clipboard
+existing binds once it ships. No Qt, Quickshell, capture daemon or new clipboard
 library is added in v1; `wl-copy` is the only optional external process.

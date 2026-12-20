@@ -9,9 +9,7 @@
 
 ## Context
 
-The owner wants AI provider usage in the bar and one click card. The installed
-Noctalia setup already runs the `ai-usagebar` CLI, so obar can show the same
-numbers without reimplementing provider authentication or vendor APIs.
+The owner wants AI provider usage in the bar and one click card. The existing desktop setup already runs the `ai-usagebar` CLI, so obar can show the same numbers without reimplementing provider authentication or vendor APIs.
 
 The first design proposed a two-tab card (usage and providers), a manual
 provider picker and `settings.aiProvider` in `layout.json`. After the first live
@@ -42,7 +40,7 @@ provider credentials, call a vendor endpoint, or mutate the CLI's configuration.
 ### Bar label
 
 - Placement: right chain after `disk`, before bluetooth/GitHub.
-- Glyph: the Omarchy `md-robot_excited` glyph `U+F16A3` at the shared 13 px
+- Glyph: the `md-robot_excited` glyph `U+F16A3` at the shared 13 px
   CaskaydiaCove icon face, verified in the installed 3.5.0 font.
 - Text: the glyph plus the auto-active account's shortest positive-window
   percent, for example `4%` (rolling 5 h even when monthly is 65 %; the first
@@ -76,11 +74,11 @@ The active account is computed from the report on each read:
   or no zone when every metric has a real window. This keeps the colour off the
   number it sits beside.
 
-This follows the Omarchy reference: its agents bar widget draws one glyph with no
-percentage and lights that glyph when the fullest limit window is at or above
-90 %, so the bar state is a single long-horizon alarm rather than a recolour of
-a displayed number. obar keeps two zones (75 % warning, 92 % critical) and
-applies them to the glyph only.
+This follows a common agent-widget pattern: draw one glyph with no percentage
+and light that glyph when the fullest limit window is at or above 90 %, so the
+bar state is a single long-horizon alarm rather than a recolour of a displayed
+number. obar keeps two zones (75 % warning, 92 % critical) and applies them to
+the glyph only.
 
 There is no manual selection, no tab strip, no providers page, no
 `settings.aiProvider` and no `-ai-provider` flag. The card marks the active
@@ -204,7 +202,7 @@ credential paths are never rendered, logged or kept.
   passed. An absent reset draws nothing. While the card is open the value
   refreshes on the existing 2 s tick; a closed card adds no timer.
 - No burn-rate comparison is derived: the row carries the provider's percent, the reset value
-  and the meter only, as the Noctalia reference does.
+  and the meter only, keeping each row to a single value and meter.
 - `window_secs` classifies the label: `<= 86400` is rolling/session/hour,
   `604800` is weekly, `2419200`-`2678400` is monthly; otherwise the provider's
   own label is used, or `Usage` when it has none. The active account uses the
@@ -301,7 +299,6 @@ Out of scope, deliberately, and removed from the earlier plan:
 - `AGENTS.md` - visual spec, Menu card palette and layout order
 - `DEPENDENCIES.md` - the optional `ai-usagebar` CLI
 - `PROGRESS.md` - phase order, performance ledger and decision log
-- `docs/reference/phase11-ai-usage.png` - final card screenshot (460x387,
-  2026-11-28): OpenCode Go active with 11/13/66 %, Codex `ChatGPT Plus` at 0/0 %,
-  footer `updated 1m ago`; live geometry x=1259
-  y=28 and the bar label read 4 % (rolling 5 h)
+- Final card screenshot (460x387, 2026-11-28): OpenCode Go active with
+  11/13/66 %, Codex `ChatGPT Plus` at 0/0 %, footer `updated 1m ago`; live
+  geometry x=1259 y=28 and the bar label read 4 % (rolling 5 h)

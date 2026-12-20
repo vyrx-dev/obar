@@ -1,36 +1,30 @@
 # AI usage bar research
 
-Verified on 2026-11-09 from the installed Noctalia plugin, its settings entry
-and the owner's NixOS flake, and rechecked for the final Phase 11 build on
-2026-11-28 against the installed CLI. No provider call was made for this document
-and no credential file was read; the live numbers below are cache observations
-that the installed setup had already produced.
+Verified on 2026-11-09 from the installed plugin, its settings entry and the
+owner's NixOS flake, and rechecked for the final Phase 11 build on 2026-11-28
+against the installed CLI. No provider call was made for this document and no
+credential file was read; the live numbers below are cache observations that
+the installed setup had already produced.
 
-## Installed Noctalia plugin
+## Upstream widget
 
 - Plugin: `felipeartur/ai-usagebar`, version `2.13.1`, MIT licensed, pure Luau.
-- Materialised path:
-  `~/.local/state/noctalia/plugins/materialized/community/ai-usagebar/`.
 - `plugin.toml` depends on the `ai-usagebar` CLI and on `xdg-open`.
-- Enabled in `~/.local/state/noctalia/settings.toml` at line 159.
 - The bar widget uses `vendor = "opencode-go"`.
 - The plugin makes no network calls of its own. It runs the CLI.
 
-## Omarchy reference
+## Prior bar-widget behaviour
 
-Checked 2026-11-28 in the installed Omarchy checkout (`~/testing/obar/omarchy`,
-commit `cbd0029`, 2026-11-09). Omarchy now uses its own Quickshell bar, not a
-Waybar AI module.
+An earlier reference bar widget draws one glyph `󱚣` and no percentage. Its
+`active` alarm is true when any account's fullest window (`bindingWindow`: the
+highest percent across session, weekly and monthly) is >= 90 %, or a prepaid
+balance is down to its last 10 %. Its meters use one `urgent` tone at >= 90 %
+and the foreground tone otherwise; there is no 75 % warning tier and no
+per-window colour.
 
-- The `omarchy.agents` bar widget (`shell/plugins/agents/Panel.qml`) draws one
-  glyph `󱚣` and no percentage. Its `active` alarm is true when any account's
-  fullest window (`bindingWindow`: the highest percent across session, weekly
-  and monthly) is >= 90 %, or a prepaid balance is down to its last 10 %.
-- The panel meters use one `urgent` tone at >= 90 % and the foreground tone
-  otherwise; there is no 75 % warning tier and no per-window colour.
-- The separate installed Noctalia `ai-usagebar` 2.13.1 plugin draws 5 h and
-  weekly gauge bars tinted by the CLI severity (`critical` -> error, `high` ->
-  secondary, else calm) and can pin one `quota_window` (session/weekly/monthly).
+The separate upstream `ai-usagebar` 2.13.1 plugin draws 5 h and weekly gauge
+bars tinted by the CLI severity (`critical` -> error, `high` -> secondary, else
+calm) and can pin one `quota_window` (session/weekly/monthly).
 
 obar follows the single long-horizon bar alarm rather than recolouring the
 displayed number, keeping the two owner-chosen zones at 75 % and 92 %.
@@ -87,8 +81,7 @@ Cached report observed during the first live card:
 - `openai`: free tier, 0 % on a 30-day window;
 - `antigravity`: stale, with the cached message `no local server found`.
 
-The final card screenshot (`docs/reference/phase11-ai-usage.png`, 460x387,
-2026-11-28) reads:
+The final card measurement (2026-11-28, 460x387) reads:
 
 - `OpenCode Go` active: 11 % rolling (5 h), 13 % weekly (7 d), 66 % monthly;
 - `Codex` with the `ChatGPT Plus` plan: 0 % rolling and 0 % weekly;
@@ -150,7 +143,7 @@ are not decoded at all.
   (`3h 15m`), `Mon 15:04` beyond 24 h, or the local time once the reset has
   passed. An absent reset draws nothing.
 - No burn-rate comparison is derived or drawn: the row carries the provider's percent, the reset
-  value and the meter only, following the Noctalia reference.
+  value and the meter only, following the reference layout.
 - The active account uses the shortest positive `window_secs` (rolling 5 h over
   weekly/monthly), falling back to the first metric when none is positive.
 - Colour zones: the bar value (shortest positive window) is always `#d0d0d0`.
@@ -177,7 +170,7 @@ are not decoded at all.
 
 ## Refresh behaviour
 
-- The Noctalia plugin's default refresh is 5 minutes.
+- The upstream widget's default refresh is 5 minutes.
 - The CLI cache TTL is 60 s.
 - 300 s is the recommended vendor poll floor.
 - obar therefore reuses its existing 2 s tick: every 150th tick is 5 minutes and
@@ -214,10 +207,8 @@ meter; a chart would need derived or invented numbers, which the design forbids.
 
 ## Citations
 
-- Plugin path and version:
-  `~/.local/state/noctalia/plugins/materialized/community/ai-usagebar/`
-  (`plugin.toml`, plugin metadata).
-- Enabled state: `~/.local/state/noctalia/settings.toml:159`.
+- Plugin path, version and enabled state: the installed upstream plugin and
+  its settings entry (`plugin.toml`, plugin metadata).
 - CLI identity: the `ai-usagebar` input in `/etc/nixos/flake.nix`; version
   `1.53.0` for the final Phase 11 build (`1.47.0` in the original research).
 - Report fields, provider ids, cache values and plugin refresh default: the

@@ -108,7 +108,7 @@ func iconInkWidth(t *testing.T, faces *render.FaceSet, icon rune) int32 {
 	return int32(bounds.Dx())
 }
 
-func allOmarchyIcons() []rune {
+func allModuleIcons() []rune {
 	icons := []rune{
 		cpuIcon, memoryIcon, diskIcon,
 		wifiStrength0, wifiStrength1, wifiStrength2, wifiStrength3, wifiStrength4,
@@ -118,9 +118,9 @@ func allOmarchyIcons() []rune {
 	return append(icons, batteryIcons[:]...)
 }
 
-func TestOmarchyIconGlyphsExist(t *testing.T) {
+func TestModuleIconGlyphsExist(t *testing.T) {
 	faces := iconFaces(t)
-	for _, icon := range allOmarchyIcons() {
+	for _, icon := range allModuleIcons() {
 		if !faces.HasIcon(icon) {
 			t.Errorf("glyph %U is missing from the 13 px icon face", icon)
 		}

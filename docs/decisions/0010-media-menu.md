@@ -11,7 +11,7 @@ bar-side band (`AGENTS.md`).
 Phase 8 made the centred media label display-only on purpose. The optional Phase
 10.4 menu turns that label into the last missing Phase 10 module interaction:
 left-click opens a card and right-click is a one-shot play/pause. The owner
-asked for a Tide-like card in Obar's palette, including cover art, a working
+asked for a cover-art card in Obar's palette, including cover art, a working
 seek slider and a transport row, while the rest of the bar keeps its flat square
 menus.
 
@@ -217,17 +217,13 @@ does not add a second config file or a config format.
 
 ## Evidence
 
-- `docs/reference/phase10.4-media-bottom.png`: bottom bar, card 460x200 at
-  x=730..1189, bottom row y=1051 against the bar at y=1052, square bottom
-  corners, `#121212` fill and no bottom border.
-- `docs/reference/phase10.4-media-top.png`: top bar with `-margin 30`, card
-  y=58..257 below the bar at y=57, square top corners and no top border.
-- `docs/reference/phase10.4-media-junction.png`: close-up of the bottom
-  junction, no border line or notch.
-- `docs/reference/phase10.4-media-corner.png`: 10x zoom of the top-left corner,
-  showing the blended edge pixels rather than stair steps.
-- `docs/reference/phase10.4-media-players.png`: the heading-free player page with
-  the icon-only back chevron, the current tick, `playing`/`paused` statuses and
-  the paused players included.
-- `docs/reference/phase10.4-media-selected.png`: a manual MPD selection showing
-  its paused track, album line and cover while the bar label follows it.
+- Bottom bar: card 460x200 at x=730..1189, bottom row y=1051 against the bar at
+  y=1052, square bottom corners, `#121212` fill and no bottom border.
+- Top bar with `-margin 30`: card y=58..257 below the bar at y=57, square top
+  corners and no top border.
+- Bottom-junction close-up: no border line or notch.
+- 10x top-left corner zoom: blended edge pixels rather than stair steps.
+- Player page: heading-free with the icon-only back chevron, the current tick,
+  `playing`/`paused` statuses and the paused players included.
+- Manual MPD selection: paused track, album line and cover while the bar label
+  follows it.

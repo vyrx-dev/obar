@@ -14,10 +14,10 @@ import (
 	xdraw "golang.org/x/image/draw"
 )
 
-// The Phase 12 picker is a custom card page like the calendar and the editor:
-// a Tide-style horizontal carousel with one large centre preview and four dim
-// side previews. Paging and recentring never leave the card, and only the
-// centre preview applies a wallpaper.
+// The wallpaper picker is a custom card page like the calendar and the editor:
+// a horizontal carousel with one large centre preview and four dim side
+// previews. Paging and recentring never leave the card, and only the centre
+// preview applies a wallpaper.
 const (
 	wallpaperVisibleCards = 5
 	wallpaperSlotRange    = 3
@@ -728,8 +728,8 @@ func (m *Menu) drawWallpaper(canvas *render.Canvas, state *wallpaperDraw, card r
 			canvas.DrawImage(thumb, left, previewTop)
 		}
 		if slot != 0 {
-			// Fading the preview towards the card surface is the 0.65 opacity
-			// Tide gives its off-centre cards, without a second image copy.
+			// Fading the preview towards the card surface gives off-centre
+			// cards a 0.65 opacity look without a second image copy.
 			canvas.FillRect(left, previewTop, width, height, sideDim)
 		} else {
 			// A 2 px #d0d0d0 selection edge with a 1 px card-coloured gap

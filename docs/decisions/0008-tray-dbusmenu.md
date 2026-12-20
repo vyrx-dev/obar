@@ -70,8 +70,8 @@ morph and behaviour as the Wi-Fi and battery cards.
   marks are drawn as Nerd Font glyphs in the leading column and item icons are
   not shown. Inline PNG payloads are kept only as opaque data.
 - The card shows one page at a time; opening a submenu collapses the top-level
-  rows rather than keeping them visible beside it. This follows Tide's card
-  shape and keeps the 260 px width readable.
+  rows rather than keeping them visible beside it. This follows the one-page
+  card shape and keeps the 260 px width readable.
 - Deeply nested or huge menus are truncated. A provider that changes its tree
   without emitting either signal leaves the open card showing the last read.
 - There is no keyboard navigation inside an application menu yet: pointer

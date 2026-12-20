@@ -18,7 +18,7 @@ func EaseOutCubic(t float64) float64 {
 	return 1 - remaining*remaining*remaining
 }
 
-// EaseOutQuint is Tide's capsule morph curve: very fast start, long settle.
+// EaseOutQuint starts very fast with a long gentle settle: 1 - (1-t)^5.
 func EaseOutQuint(t float64) float64 {
 	t = clamp01(t)
 	remaining := 1 - t

@@ -5,7 +5,7 @@
 | Status | Implemented on `phase-12-wallpaper-picker`, 2026-11-28; live visibility check pending |
 | Date | 2026-11-09 |
 | Phase | 12, after the AI usage bar in Phase 11 and before the module layout editor in Phase 13 |
-| Inputs | Owner request (2026-11-09), `docs/research/phase-12-14-references.md`, `AGENTS.md` Layout and Conventions, `docs/decisions/0002-module-layout-editor.md` |
+| Inputs | Owner request (2026-11-09), `AGENTS.md` Layout and Conventions, `docs/decisions/0002-module-layout-editor.md` |
 
 ## Context
 
@@ -14,9 +14,9 @@ than a separate application or a terminal command, opened directly from the bar.
 
 The owner made three choices explicit:
 
-- the selector layout should follow Tide Island's wallpaper picker;
-- the wallpaper is applied with `swaybg`, not Noctalia's wallpaper service and
-  not `swww`;
+- the selector layout should be a horizontal preview carousel;
+- the wallpaper is applied with `swaybg`, not another shell's wallpaper service
+  and not `swww`;
 - the picker opens on middle-click over empty bar background.
 
 The picker is implemented on `phase-12-wallpaper-picker` (2026-11-28): a 960 px
@@ -25,17 +25,18 @@ visible previews, a borderless search row, a uniformly random initial file, a
 bounded memory and disk preview cache, and an apply-on-result flow that closes
 only after swaybg starts. This decision records the trigger, the card, the scan
 and cache limits, the apply path, the multi-output behaviour and the known
-Noctalia conflict.
+background-layer coexistence risk.
 
 ## Decision
 
 Add one in-bar wallpaper picker, opened by middle-click on empty bar background.
-It shows a Tide-style horizontal carousel of preview cards in a card against the
+It shows a horizontal carousel of preview cards in a card against the
 bar's inner edge and applies the selected file with `swaybg` on the output where
 the picker was opened.
 
-Tide's selector layout is reimplemented from its published behaviour. Tide is
-GPL-3.0, so none of its QML, Python or assets are copied into obar.
+The selector layout is reimplemented from published behaviour. The reference
+implementation is GPL-3.0, so none of its QML, Python or assets are copied into
+obar.
 
 ## Trigger
 
@@ -64,11 +65,11 @@ selects the output.
 
 | Element | Value |
 |---|---|
-| Card | 960 px wide, clamped to the output width minus 24 px, against the bar's inner edge; the owner matched the Tide reference on 2026-11-28 |
-| Carousel | 5 preview cards in one horizontal row on a 187 px pitch, Tide-style |
+| Card | 960 px wide, clamped to the output width minus 24 px, against the bar's inner edge; the owner matched the reference layout on 2026-11-28 |
+| Carousel | 5 preview cards in one horizontal row on a 187 px pitch, carousel-style |
 | Preview | 204×115 centre, 159×90 sides at 0.78 scale and 0.65 opacity |
 | Filename | 4 px under each preview, 22 px line: centre 11/600 `#d0d0d0`, sides 10/400 `#8a8a8a`, middle-elided |
-| Selected card | 2 px `#d0d0d0` border with a 1 px `#121212` inner gap; Tide's `#60a5fa` blue is not copied |
+| Selected card | 2 px `#d0d0d0` border with a 1 px `#121212` inner gap; the reference `#60a5fa` blue is not copied |
 | Search | borderless 34 px row 8 px above the carousel; 14 px magnifier at x≈26, centred placeholder `search wallpapers...` at 11/400 `#8a8a8a`, left-aligned query after the glyph; whole picker auto-focuses, filename filter is case-insensitive, Backspace edits, Escape clears first |
 | Paging | wheel 3 cards, PageUp/PageDown 3, ←/→ 1, all with wrap; held repeats continue one snap from the live offset |
 | Start | a uniformly random file per open (`math/rand/v2`, injected in tests) |
@@ -78,11 +79,10 @@ selects the output.
 The card shows no scrollbar because the carousel pages in fixed steps and wraps.
 Opening the picker does not start a slideshow, a shuffle or a timer.
 
-Tide's measured layout facts are recorded in
-`docs/research/phase-12-14-references.md`: card slot×1.15, 0.58 aspect, 200 ms
+The measured layout facts are: card slot×1.15, 0.58 aspect, 200 ms
 OutCubic scale/opacity, a 2.5 px selected border, five visible and four cached
-cards, and a filename under each card. Obar keeps the layout idea, not Tide's
-colours or animation code.
+cards, and a filename under each card. Obar keeps the layout idea, not the
+reference colours or animation code.
 
 ## Scan
 
@@ -133,7 +133,7 @@ If no directory in the final list exists, the card shows one error row and the
 module logs once; the bar keeps running.
 
 Accepted extensions: jpg, jpeg, png, webp, gif, avif, tiff and bmp. The extension
-set follows Tide's scanner. Skipped entries:
+set follows the reference scanner. Skipped entries:
 
 - non-regular files and symlinks;
 - images whose header reports more than 24 MP;
@@ -220,22 +220,21 @@ re-parented or migrated; the next apply starts a child for the connected outputs
 Per-output wallpaper memory is not kept across restarts. A future "remember last
 wallpaper per output" would need a settings field and is out of scope here.
 
-## Noctalia conflict and open risk
+## Background-layer conflict and open risk
 
-Noctalia currently draws a `noctalia-wallpaper` background surface on both
-outputs (`niri msg layers`). `swaybg` exists at
-`/run/current-system/sw/bin/swaybg`, but no swaybg, awww or hyprpaper process is
-running.
+Another desktop shell may draw its own background surface on every output.
+`swaybg` exists at `/run/current-system/sw/bin/swaybg`, but no swaybg, awww or
+hyprpaper process is running.
 
-This is an open risk: swaybg may be hidden underneath Noctalia's background, or
-the two may fight over the output. The owner explicitly wants swaybg, so Phase 12
-must resolve the conflict as part of the feature:
+This is an open risk: swaybg may be hidden underneath another wallpaper layer,
+or the two may fight over the output. The owner explicitly wants swaybg, so
+Phase 12 must resolve the conflict as part of the feature:
 
-1. Verify visibility live on the owner's session with Noctalia running.
-2. Either stop/disable Noctalia's wallpaper layer, or document the exact Noctalia
+1. Verify visibility live on the owner's session while another background layer is running.
+2. Either stop/disable the other shell's wallpaper layer, or document the exact
    setting the owner must change.
-3. Do not kill Noctalia. Only the wallpaper layer or its configuration may be
-   changed, and only with the owner's knowledge.
+3. Do not kill the other desktop shell. Only the wallpaper layer or its
+   configuration may be changed, and only with the owner's knowledge.
 4. Do not claim the wallpaper works before this check. A card that updates while
    the screen does not change is a failure, not a success.
 
@@ -257,9 +256,9 @@ reopen the card or pick another file.
 
 ## Licensing
 
-- Tide Island is GPL-3.0. Its `WallpaperPickerLayer.qml`, embedded Python scanner
-  and assets are not copied. Only the observed layout behaviour is reimplemented.
-- Noctalia is MIT; any adapted Noctalia pattern needs its notice.
+- The reference picker is GPL-3.0. Its QML, embedded Python scanner and assets
+  are not copied. Only the observed layout behaviour is reimplemented.
+- The other desktop-shell reference is MIT; any adapted pattern from it needs its notice.
 - Tabler icons are MIT, but this feature uses no Tabler assets.
 - CaskaydiaCove Nerd Font is OFL-1.1 and is already a runtime font dependency; the
   wallpaper picker adds no glyph.
@@ -282,14 +281,14 @@ Out of scope for v1:
 - an AVIF decoder beyond the extension list;
 - copying, editing or deleting the user's wallpaper files;
 - a second config file, per-output wallpaper memory or a wallpaper history;
-- applying through Noctalia, `swww` or any other wallpaper daemon;
+- applying through another shell's wallpaper service, `swww` or any other wallpaper daemon;
 - a TUI, external launcher or separate picker window.
 
 ## Open questions
 
-- **Noctalia conflict:** can swaybg be visible while Noctalia still draws its
-  background, or must the owner disable Noctalia's wallpaper layer? Phase 12 must
-  answer this live.
+- **Background-layer conflict:** can swaybg be visible while another shell still
+  draws its background, or must the owner disable that wallpaper layer? Phase 12
+  must answer this live.
 - **Default selection:** should the picker preselect the wallpaper currently on
   screen? swaybg has no IPC, so obar cannot ask it which file it is showing; a
   remembered path would need persistence. Resolved: no preselection; each open
@@ -306,8 +305,6 @@ Out of scope for v1:
 
 ## References
 
-- `docs/research/phase-12-14-references.md` - Tide and Noctalia citations, live
-  wallpaper counts and the conflict evidence
 - `docs/decisions/0002-module-layout-editor.md` - Phase 13, the next feature
 - `docs/decisions/0003-ai-usage-bar.md` - Phase 11, the preceding feature
 - `AGENTS.md` - layout, gesture regions, menu palette and safety rules
@@ -315,7 +312,7 @@ Out of scope for v1:
 
 ## Addendum: commands, state and restore (2026-11-30)
 
-Next/previous/random existed only in Noctalia and vanished with it; the shell
+Next/previous/random vanished with the previous desktop shell; the shell
 scripts (`~/Scripts/set-wallpaper*`) `shuf`, `pkill` and restart `swaybg` with no
 remembered state. This addendum keeps one wallpaper manager and one IPC socket
 and adds the missing verbs on top.
