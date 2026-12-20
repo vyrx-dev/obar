@@ -49,7 +49,8 @@ import (
 	"github.com/vyrx-dev/obar/internal/wl"
 )
 
-const version = "0.8.4"
+// version is overridden at release build time via -ldflags "-X main.version=...".
+var version = "0.8.4"
 
 // recordingScriptFailureOnce keeps a missing or unexecutable screenrecord
 // script from logging one line per click.
