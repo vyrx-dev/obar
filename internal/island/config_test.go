@@ -123,8 +123,8 @@ func TestWorkspacePillWidthDynamicAndCompactClock(t *testing.T) {
 			t.Fatalf("WorkspacePillWidthFor(%d, %v) = %.1f, want %.1f", tc.count, tc.recording, got, tc.want)
 		}
 	}
-	if CompactExclusiveZone != TopMargin+int32(CompactPillHeight)+4 {
-		t.Fatalf("CompactExclusiveZone = %d, want %d", CompactExclusiveZone, TopMargin+int32(CompactPillHeight)+4)
+	if CompactExclusiveZone != TopMargin+int32(CompactPillHeight) {
+		t.Fatalf("CompactExclusiveZone = %d, want %d", CompactExclusiveZone, TopMargin+int32(CompactPillHeight))
 	}
 
 	g := NewGeometry()

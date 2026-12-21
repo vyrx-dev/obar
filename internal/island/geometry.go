@@ -23,10 +23,12 @@ const (
 	TopMargin int32 = 6
 	// CompactExclusiveZone is the top logical screen height reserved via
 	// zwlr_layer_surface_v1.set_exclusive_zone when exclusive_zone is enabled:
-	// TopMargin (6) + CompactPillHeight (28) + 4 px bottom clearance so windows
-	// respect the floating pill without wasting space, and never reflow when
-	// the pill temporarily expands.
-	CompactExclusiveZone int32 = 38
+	// TopMargin (6) + CompactPillHeight (28) = 34 px flush with the pill's
+	// bottom border. Compositors add their own outer window gap below the
+	// exclusive zone, so 34 px avoids double-stacking gaps while still keeping
+	// windows cleanly clear of the pill even at 0 px gaps and preventing window
+	// reflow when the pill temporarily expands.
+	CompactExclusiveZone int32 = TopMargin + int32(CompactPillHeight)
 	// MorphDuration is the EaseOutQuint pill morph duration.
 	MorphDuration = 220 * time.Millisecond
 	// WorkspaceMorphDuration is the EaseOutQuint dot-to-capsule morph duration

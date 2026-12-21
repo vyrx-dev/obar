@@ -5,12 +5,16 @@ Active roadmap for **OBAR**. Current architecture, invariants, and benchmark bas
 ## Active Priority 1: `opill` Island Refinement & Multi-Resolution Scaling
 
 - [x] **Floating pill proportions, exclusive zone, workspace morph & auto-seeded TOML config**
-  - Compact floating pill (`28 px` height, `TopMargin = 6`, default `38 px` Wayland layer-shell exclusive zone so windows never extend underneath the pill or reflow on expand): narrow resting clock (`76×28`, resting in Clock even when media is paused), dynamic workspace width (`58–78×28` for 1–5 workspaces, `+18 px` only while recording) with `180 ms` `EaseOutQuint` dot-to-capsule focus animation (no outer halo), and clean expanded header without redundant `ws` text.
+  - Compact floating pill (`28 px` height, `TopMargin = 6`, default `34 px` Wayland layer-shell exclusive zone flush with the pill bottom so compositor outer gaps never double-stack and windows never overlap or reflow on expand): narrow resting clock (`76×28`, resting in Clock even when media is paused), dynamic workspace width (`58–78×28` for 1–5 workspaces, `+18 px` only while recording) with `180 ms` `EaseOutQuint` dot-to-capsule focus animation (no outer halo), and clean expanded header without redundant `ws` text.
   - Auto-seeds `${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml` with inline comments (`surface_opacity`, `exclusive_zone`, `output`, `media.player`) on first run (never overwriting user edits) alongside CLI overrides (`-opacity`, `-output`, `-config`).
 - [ ] **Cross-resolution & refresh-rate performance verification (`obar` + `opill`)**
   - Ensure both `obar` and `opill` perform smoothly across common display scales and resolutions (`1080p 1×`, `1440p 1×/1.5×`, `4K 2×`, `3×`, ultrawide) and refresh rates (`60`, `120`, `144`, `240 Hz`), measuring PSS/RSS, CPU, and draw-time headroom after every meaningful addition.
-- [ ] **Future `opill` companion expansion (post-release)**
-  - Attached top-edge notch style with concave outer corners (revisit design & curve polish in a future release), multi-output / hot-plug tracking, notification preview morph (`internal/notify`), local MPRIS cover art in expanded mode (`internal/artwork`), rounded corner input regions, and optional `flake.nix` package output. See [docs/research/opill-feasibility.md](docs/research/opill-feasibility.md).
+- [ ] **Post-`v0.1.0` `opill` interactive & media polish (references saved in `docs/research/references/`)**
+  - **Click-outside-to-dismiss** expanded pill via a lazy transparent click-catcher layer surface mapped only while expanded (zero idle overhead).
+  - **Compact playing media pill** (`opill-compact-media-eq-reference.png`): local rounded album cover art (`internal/artwork`, `file://`/`data:` only) on the left instead of a generic icon, track title centered, and a subtle animated 5-bar equalizer on the right while actively playing.
+  - **Cleaner expanded media card** (`opill-expanded-media-reference.png`): rounded album cover art, bold title + muted artist, compact equalizer, clickable seek/progress bar with elapsed/total timestamps, and centered transport controls.
+  - **Right-click quick settings & wallpaper carousel** (`opill-wallpaper-carousel-reference.png`, `pond-annotated-diagram-inspiration.png`): priority-ordered quick settings menu (Wi-Fi, Bluetooth, Volume, Power/Battery, etc.) plus shared rounded wallpaper selector carousel reusing `internal/wallpaper` (shared config, thumbnail cache, and detached persistent wallpaper state with `obar`).
+  - **Later companion additions**: attached top-edge notch style with concave outer corners, multi-output / hot-plug tracking, notification preview morph (`internal/notify`), rounded corner input regions, and optional `flake.nix` package output. See [docs/research/opill-feasibility.md](docs/research/opill-feasibility.md).
 
 ## Active Priority 2: Configuration Architecture & Wallpaper
 
