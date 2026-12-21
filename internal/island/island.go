@@ -75,12 +75,12 @@ type Island struct {
 	timerDeadline time.Time
 	expiries      chan struct{}
 
-	externalPacing  atomic.Bool
-	measure         atomic.Bool
-	drawFrames      atomic.Uint64
-	presentedFrames atomic.Uint64
-	drawTotalNs     atomic.Uint64
-	drawMaxNs       atomic.Uint64
+	externalPacing atomic.Bool
+	measure        atomic.Bool
+	drawFrames     atomic.Uint64
+	frameCallbacks atomic.Uint64
+	drawTotalNs    atomic.Uint64
+	drawMaxNs      atomic.Uint64
 }
 
 // New creates the top-anchored opill layer surface, registers Draw, InputRegion,
@@ -532,24 +532,24 @@ func (i *Island) SetExternalPacing(enabled bool) { i.externalPacing.Store(enable
 // SetDrawMetrics enables or disables Draw timing for -bench-morph.
 func (i *Island) SetDrawMetrics(enabled bool) { i.measure.Store(enabled) }
 
-// ResetDrawMetrics clears the drawn/presented frame counters and timings.
+// ResetDrawMetrics clears the drawn frame and wl_surface.frame callback counters and timings.
 func (i *Island) ResetDrawMetrics() {
 	i.drawFrames.Store(0)
-	i.presentedFrames.Store(0)
+	i.frameCallbacks.Store(0)
 	i.drawTotalNs.Store(0)
 	i.drawMaxNs.Store(0)
 }
 
-// DrawMetrics returns measured Draw() invocations, compositor-acknowledged
-// presented frame callbacks, and average/maximum Draw durations.
-func (i *Island) DrawMetrics() (drawn, presented uint64, average, maximum time.Duration) {
+// DrawMetrics returns measured Draw() invocations, compositor wl_surface.frame
+// callbacks, and average/maximum Draw durations.
+func (i *Island) DrawMetrics() (drawn, frameCallbacks uint64, average, maximum time.Duration) {
 	drawn = i.drawFrames.Load()
-	presented = i.presentedFrames.Load()
+	frameCallbacks = i.frameCallbacks.Load()
 	if drawn == 0 {
-		return 0, presented, 0, 0
+		return 0, frameCallbacks, 0, 0
 	}
 	total := i.drawTotalNs.Load()
-	return drawn, presented, time.Duration(total / drawn), time.Duration(i.drawMaxNs.Load())
+	return drawn, frameCallbacks, time.Duration(total / drawn), time.Duration(i.drawMaxNs.Load())
 }
 
 func (i *Island) recordDraw(duration time.Duration) {
@@ -626,7 +626,7 @@ func (i *Island) inputRegion(width, height, scale int32) []wl.InputRect {
 
 func (i *Island) onFrame() {
 	if i.measure.Load() {
-		i.presentedFrames.Add(1)
+		i.frameCallbacks.Add(1)
 	}
 	if i.externalPacing.Load() {
 		return

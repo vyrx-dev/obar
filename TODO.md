@@ -26,6 +26,9 @@ Active roadmap for **OBAR**. Current architecture, invariants, and benchmark bas
   - Allow right-clicking modules that render both an icon and a value (e.g. `cpu`, `memory`, `disk`, `ai`, `github`, `updates`) to toggle text value visibility cleanly without interfering with existing middle-click icon↔text-label toggling or modules that already bind right-click actions.
 - [ ] **Native OBAR screenshot (`obar --screenshot`)**
   - Built-in region/output/fullscreen capture and annotation workflow using Wayland `wlr-screencopy` + existing `internal/wl`/`internal/render` surfaces, clipboard + file save, and native toast feedback without heavy external GUI daemons. See [docs/research/screenshot.md](docs/research/screenshot.md).
+- [ ] **`opill` companion expansion (post-feasibility)**
+  - Feasibility prototype (`cmd/opill` + `internal/island`) verified at `13.60 MiB` idle PSS and `143.5 µs` avg draw @ native `144 Hz` (`1.90%` CPU). See [docs/research/opill-feasibility.md](docs/research/opill-feasibility.md).
+  - Potential next steps if promoted: multi-output / hot-plug tracking, notification preview morph (`internal/notify`), local MPRIS cover art in expanded mode (`internal/artwork`), rounded corner input regions, and optional `flake.nix` package output.
 
 ## Maintainability (Deferred Post-v0.1.0)
 

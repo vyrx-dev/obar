@@ -391,11 +391,22 @@ func NewKeyboard(c *Client) (*KeyboardRouter, error) {
 	}
 	keyboard.SetKeymapHandler(func(e client.KeyboardKeymapEvent) {
 		if e.Fd >= 0 {
-			r.xkb.setKeymap(readKeymap(e.Fd, e.Size))
+			data := readKeymap(e.Fd, e.Size)
+			r.mu.Lock()
+			xkb := r.xkb
+			r.mu.Unlock()
+			if xkb != nil {
+				xkb.setKeymap(data)
+			}
 		}
 	})
 	keyboard.SetModifiersHandler(func(e client.KeyboardModifiersEvent) {
-		r.xkb.updateModifiers(e.ModsDepressed, e.ModsLatched, e.ModsLocked)
+		r.mu.Lock()
+		xkb := r.xkb
+		r.mu.Unlock()
+		if xkb != nil {
+			xkb.updateModifiers(e.ModsDepressed, e.ModsLatched, e.ModsLocked)
+		}
 	})
 	keyboard.SetEnterHandler(func(e client.KeyboardEnterEvent) {
 		r.mu.Lock()
@@ -419,9 +430,14 @@ func NewKeyboard(c *Client) (*KeyboardRouter, error) {
 		if focused != nil {
 			handler = r.handlers[focused]
 		}
+		xkb := r.xkb
 		r.mu.Unlock()
 		if handler != nil {
-			handler(KeyEvent{Key: e.Key, Rune: r.xkb.runeFor(e.Key)})
+			var ch rune
+			if xkb != nil {
+				ch = xkb.runeFor(e.Key)
+			}
+			handler(KeyEvent{Key: e.Key, Rune: ch})
 		}
 	})
 	return r, nil
@@ -478,8 +494,11 @@ func (r *KeyboardRouter) Close() {
 		_ = r.keyboard.Release()
 		r.keyboard = nil
 	}
-	if r.xkb != nil {
-		r.xkb.close()
-		r.xkb = nil
+	r.mu.Lock()
+	xkb := r.xkb
+	r.xkb = nil
+	r.mu.Unlock()
+	if xkb != nil {
+		xkb.close()
 	}
 }

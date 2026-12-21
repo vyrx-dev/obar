@@ -275,9 +275,9 @@ func main() {
 		case <-marcoC:
 			driveBenchCycle(time.Now())
 		case <-deadlineC:
-			drawn, presented, average, maximum := instance.DrawMetrics()
-			fmt.Printf("requested_hz=%d drawn_frames=%d presented_frames=%d avg_draw_us=%.1f max_draw_us=%d\n",
-				*benchHz, drawn, presented, float64(average.Nanoseconds())/1000.0, maximum.Microseconds())
+			drawn, frameCallbacks, average, maximum := instance.DrawMetrics()
+			fmt.Printf("requested_hz=%d drawn_frames=%d frame_callbacks=%d avg_draw_us=%.1f max_draw_us=%d\n",
+				*benchHz, drawn, frameCallbacks, float64(average.Nanoseconds())/1000.0, maximum.Microseconds())
 			exiting = true
 		case <-instance.Expiries():
 			instance.Tick(time.Now())
