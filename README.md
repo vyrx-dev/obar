@@ -12,15 +12,14 @@ Both render directly to `wl_shm` ARGB8888 surfaces using FreeType and `zwlr_laye
 Full guides and references are published at [vyrx-dev.github.io/obar](https://vyrx-dev.github.io/obar/) and live in [`website/`](website/index.html) (preview locally with `python3 -m http.server -d website 8080`):
 
 - [Overview](website/index.html)
-- [Installation & Dependencies](website/installation.html) (and [`DEPENDENCIES.md`](DEPENDENCIES.md))
-- [Configuration, Flags & IPC](website/configuration.html)
-- [Modules & Cards Reference](website/modules.html)
+- [Installation](website/installation.html) (and [`DEPENDENCIES.md`](DEPENDENCIES.md))
+- [Configuration](website/configuration.html) (TOML, layout editor, gestures, placement, translucency and `opill`)
+- [Modules](website/modules.html) (bar anatomy, all modules, battery and power profiles)
+- [Commands](website/commands.html) (flags, IPC, shell switching and bindings)
 - [Notifications & OSD](website/notifications-osd.html)
-- [Battery, Power Profiles & Charge Limit](website/battery-power.html)
-- [Translucent Mode & Compositor Blur](website/blur.html)
-- [Extending OBAR (Compiled Go Modules)](website/extending.html)
 - [Troubleshooting](website/troubleshooting.html)
-- [Architecture & Contributing](website/contributing.html)
+- [Contributing](website/contributing.html) (architecture, extending, testing, performance and licensing)
+- [Markdown export](website/docs.md) (generated from the canonical pages)
 
 ## Highlights
 
