@@ -374,7 +374,7 @@ Shipped defaults are `island.surface_opacity = "opaque"`, `island.exclusive_zone
 
 **Earlier compact and expanded pill views**
 
-These captures show the earlier media controls. The current pill also supports local album artwork, an animated equalizer and seeking when the player allows it. It also supports public HTTPS and WebP artwork, smooth 30 FPS equalizer motion and compact swipe gestures.
+These captures show the earlier media controls. The current pill also supports local album artwork, an animated equalizer and seeking when the player allows it. It also supports public HTTPS and WebP artwork, smooth 30 FPS equalizer motion, immediate press-to-expand and one-flick horizontal scroll view switching.
 
 ![Earlier compact floating pill showing headphones and the title Night Drive on a softly blurred alpine dusk wallpaper.](assets/screenshots/pill-media.png)
 
@@ -386,13 +386,12 @@ Earlier expanded media panel capture at 1:1 scale.
 
 The compact pill reserves 34 logical pixels by default: a 6 px top margin plus the 28 px pill, with `exclusive_zone = true` so tiled windows never sit under it. With `exclusive_zone = false`, windows may extend beneath the floating pill. Set `island.output` to a connector name such as `eDP-1`; an empty value targets the focused or primary output. The pill renders on one selected output, uses `output` at startup rather than following focus continuously, exits cleanly if that selected output disappears, and does not own a built-in `org.freedesktop.Notifications` daemon.
 
-Current compact playing media includes local or public HTTPS album artwork (including Spotify image URLs and WebP covers), the track title and a five-bar continuous synthetic equalizer paced at up to 30 FPS; paused media returns to the compact clock. Horizontal pointer drags on the compact pill switch views: drag right on compact playing media to show the Clock and drag left to return to Media (touchpad horizontal scrolling does not switch compact views). A normal left-click still expands Media; in settled compact Clock and Media views expansion happens on release, while Workspace and OSD clicks keep their press behavior. The Clock preference persists until playback or track changes, or until a successful previous/next/seek interaction restores Media. The expanded media panel includes a seekable timeline with timestamps, capability-aware transport controls and a Date/Info fallback when no player is present. Middle-click opens the five-preview wallpaper carousel in a wide tier with exclusive keyboard focus while open, lazy thumbnail previews and filename search. `recording_indicator` shows an integrated red `REC` timer beside a supported recorder; the expanded Media or Date/Info card exposes a guarded Stop button targeting the displayed recorder instance, or runs `OBAR_RECORD_CMD` after revalidating identity. The elapsed time is recorder process age from `/proc/<pid>/stat` and `CLOCK_BOOTTIME`, not the exact first captured frame, so recorder startup or pause/resume can differ from footage duration. Wallpaper changes apply across all outputs.
+Current compact playing media includes local or guarded public HTTPS album artwork (including Spotify image URLs rewritten to `i.scdn.co` and WebP covers), the track title and a five-bar continuous synthetic equalizer paced at up to 30 FPS; paused media returns to the compact clock. A left press on the compact pill opens the media panel immediately. One horizontal scroll gesture chooses one resting destination from its first completed notch: scrolling right selects Clock, scrolling left returns to playing Media, repeated choices are no-ops, and later notches in the same gesture are ignored. The Clock preference persists until playback or track changes, or until a fresh successful previous/next/seek interaction restores Media. The compact workspace row shows up to 11 indicators centered on the active workspace and trims its far edge during narrow morphs so the active capsule stays visible. The expanded media panel includes a seekable timeline with timestamps, capability-aware transport controls and a Date/Info fallback when no player is present. Middle-click opens the five-preview wallpaper carousel in a wide tier with exclusive keyboard focus while open, lazy thumbnail previews and filename search. `recording_indicator` shows a single red dot on compact Clock, Media, Workspace and OSD views while a supported recorder is active; clicking the dot targets only the displayed recorder instance after identity revalidation, or runs `OBAR_RECORD_CMD`. There is no elapsed timer and expanded Media and Date/Info cards stay identical with recording on or off; `opill --recording stop` keeps its global stop behavior. Wallpaper changes apply across all outputs.
 
 | Pill gesture | Current action |
 | --- | --- |
-| Left-click the compact pill in settled Clock/Media views | Open the media panel on release; a short drag past the click threshold is consumed instead. Workspace/OSD views retain their existing press behavior. |
-| Drag right on compact playing media | Pointer drag to show the compact Clock while playback continues; Clock remains preferred until playback or track changes, or a successful previous/next/seek interaction restores Media. Touchpad horizontal scroll is ignored. |
-| Drag left on compact Clock while playing | Pointer drag to return to compact Media. Paused media stays on Clock. |
+| Left-press the compact pill | Open the media panel immediately on press (no release wait or drag gesture). |
+| First horizontal scroll notch on the compact pill | Scrolling right selects the compact Clock view; scrolling left selects playing Media. One gesture chooses one destination; repeating the current view is a no-op. Later notches in the same gesture and horizontal scroll while covered or in another mode are ignored. |
 | Middle-click the compact or expanded pill | Open the wallpaper carousel; middle-click again to close it. Outside clicks close, and left-clicks on the carousel background are consumed. |
 | Left-click an empty expanded media area or outside it | Collapse the panel. |
 | Scroll on the compact pill | Step Niri workspaces. |
@@ -402,7 +401,7 @@ Current compact playing media includes local or public HTTPS album artwork (incl
 | Scroll while the brightness OSD is visible | No adjustment. The brightness OSD is display-only. |
 | Click an enabled playback control | Dispatch the corresponding MPRIS command to the selected player. |
 | Click or drag an enabled timeline | Seek in the selected player. |
-| Click Stop in the expanded Media or Date/Info card | Request a targeted stop of the displayed recorder instance, or run `OBAR_RECORD_CMD` after identity revalidation. Compact `REC` is status-only; `opill --recording stop` keeps its global stop behavior. |
+| Click the compact red recording dot | Request a targeted stop of the displayed recorder instance after identity revalidation, or run `OBAR_RECORD_CMD`. The dot appears only on compact Clock, Media, Workspace and OSD views; there is no elapsed timer and no expanded Stop button. `opill --recording stop` keeps its global stop behavior. |
 | Right-click | No enabled Quick Settings panel yet. |
 
 Commands for the pill live in [Commands](https://vyrx-dev.github.io/obar/commands.html#opill). See [OPILL_TODO.md](https://github.com/vyrx-dev/obar/blob/main/OPILL_TODO.md) for the companion roadmap and current limitations.
@@ -756,6 +755,9 @@ opill --pill toggle
 opill --pill expand
 opill --pill collapse
 opill --pill wallpaper
+opill --pill clock
+opill --pill media
+opill --pill player
 opill --media play-pause
 opill --media next
 opill --media prev
@@ -775,13 +777,15 @@ opill --recording stop
 | Command | Effect |
 | --- | --- |
 | `opill --pill [toggle\|expand\|collapse\|wallpaper]` | Toggle, expand or collapse the pill, or idempotently open its wallpaper carousel. Bare `--pill` toggles. Expand and collapse are idempotent and preserve any higher-priority active OSD. |
+| `opill --pill clock`, `opill --pill media` | Choose the resting compact Clock or Media view and reply `ok clock` or `ok media`. Choosing Clock while nothing plays succeeds without pinning future tracks; choosing Media requires visible playing media with a label and otherwise replies `error no playing media`. A covering panel, OSD or workspace pulse stays visible until it ends, then reveals the chosen view. |
+| `opill --pill player` | Open the media card directly and reply `ok expanded`, including the Date/Info fallback when no player is present. Use `--pill media` to choose the compact Media resting view instead. |
 | `opill --media <play-pause\|next\|prev>` | Send transport control to the selected MPRIS player. `playpause` is accepted as an alias. Reports a clear error when no player is active. |
 | `opill --media seek <±seconds\|percent>` | Seek relative to the current position by signed whole seconds or jump to an absolute percentage from 0% to 100% when the player allows it. |
 | `opill --wall [open\|next\|prev\|random\|set <index>]` | Open the wallpaper carousel or change the shared wallpaper across outputs. Bare `--wall` and `--wall open` both idempotently open; `next`, `prev`, `random` and `set` apply without creating thumbnail caches or workers. |
 | `opill --osd brightness <0..100>` | Show the brightness OSD on the pill's single selected startup output, matching `obar --osd brightness`. It displays the level without changing monitor brightness. |
 | `opill --recording stop` | Stop an active screen recording through the native stop path or `OBAR_RECORD_CMD`. Only acts when a recording is active and is single-flight. |
 
-Set `OBAR_RECORD_CMD` to override the recording module's click action and `opill --recording stop` with a custom command. Without it, both use the native stop helper for `gpu-screen-recorder`, `wf-recorder` and `wl-screenrec`.
+Set `OBAR_RECORD_CMD` to override the recording module's click action, the compact pill dot's targeted stop and `opill --recording stop` with a custom command. Without it, they use the native stop helper for `gpu-screen-recorder`, `wf-recorder` and `wl-screenrec`; the compact dot targets only the displayed recorder instance after identity revalidation, while the bar click and `--recording stop` stop matching owned recorders globally.
 
 ### Developer benchmarking
 
