@@ -11,13 +11,17 @@ import (
 )
 
 // Surface tiers. Every compact morph animates inside the 320x40 surface with
-// zero buffer reallocations; only an explicit expand upgrades to 360x124, and
-// collapse returns to Compact only after the shrink morph has settled.
+// zero buffer reallocations; explicit panels upgrade to the matching tier, and
+// shrink back only after the shrink morph has settled.
 const (
 	CompactWidth   int32 = 320
 	CompactHeight  int32 = 40
-	ExpandedWidth  int32 = 360
-	ExpandedHeight int32 = 124
+	ExpandedWidth  int32 = theme.IslandMediaWidth + theme.IslandTierPadX
+	ExpandedHeight int32 = theme.IslandMediaHeight + theme.IslandTierPadY
+	PanelWidth     int32 = theme.IslandPanelWidth + theme.IslandTierPadX
+	PanelHeight    int32 = theme.IslandPanelHeight + theme.IslandTierPadY
+	WideWidth      int32 = theme.IslandWideWidth + theme.IslandTierPadX
+	WideHeight     int32 = theme.IslandWideHeight + theme.IslandTierPadY
 	// TopMargin is the pill's logical top inset inside its tier surface. Both
 	// compact (6 + 28 + 6) and expanded (6 + 112 + 6) tiers are symmetric.
 	TopMargin int32 = 6
@@ -44,12 +48,14 @@ const (
 	WorkspacePillWidth float64 = 68 // canonical 4-workspace width (38 + 10*(4-1))
 	MediaPillWidth     float64 = 220
 	OSDPillWidth       float64 = 232
-	ExpandedPillWidth  float64 = 344
+	ExpandedPillWidth  float64 = float64(theme.IslandMediaWidth)
 
 	CompactPillHeight  float64 = 28
 	CompactPillRadius  float64 = 14
-	ExpandedPillHeight float64 = 112
-	ExpandedPillRadius float64 = 28
+	ExpandedPillHeight float64 = float64(theme.IslandMediaHeight)
+	ExpandedPillRadius float64 = float64(theme.IslandPanelRadius)
+	PanelPillHeight    float64 = float64(theme.IslandPanelHeight)
+	WidePillHeight     float64 = float64(theme.IslandWideHeight)
 
 	compactRecordingExtraWidth float64 = 18
 
@@ -138,6 +144,38 @@ func targetPill(mode Mode) pillSize {
 }
 
 func targetPillFor(mode Mode, workspaceCount int, recording bool) pillSize {
+	panel := PanelNone
+	if mode == ModeExpanded {
+		panel = PanelMedia
+	}
+	return targetPillForPanel(mode, panel, workspaceCount, recording, 0)
+}
+
+func targetPillForPanel(mode Mode, panel PanelKind, workspaceCount int, recording bool, maxLogicalWidth float64) pillSize {
+	if mode == ModeExpanded {
+		switch panel {
+		case PanelQuick, PanelNotifications:
+			return pillSize{
+				w: float64(theme.IslandPanelWidth),
+				h: PanelPillHeight,
+				r: float64(theme.IslandPanelRadius),
+			}
+		case PanelWallpaper:
+			w := float64(theme.IslandWideWidth)
+			if maxLogicalWidth > 0 && maxLogicalWidth < float64(WideWidth) {
+				clamped := maxLogicalWidth - 2*float64(theme.IslandWideGutter)
+				if clamped < 0 {
+					clamped = 0
+				}
+				if clamped < w {
+					w = clamped
+				}
+			}
+			return pillSize{w: w, h: WidePillHeight, r: float64(theme.IslandPanelRadius)}
+		default:
+			return pillSize{w: ExpandedPillWidth, h: ExpandedPillHeight, r: ExpandedPillRadius}
+		}
+	}
 	switch mode {
 	case ModeWorkspace:
 		return pillSize{w: WorkspacePillWidthFor(workspaceCount, recording), h: CompactPillHeight, r: CompactPillRadius}
@@ -153,8 +191,6 @@ func targetPillFor(mode Mode, workspaceCount int, recording bool) pillSize {
 			w += compactRecordingExtraWidth
 		}
 		return pillSize{w: w, h: CompactPillHeight, r: CompactPillRadius}
-	case ModeExpanded:
-		return pillSize{w: ExpandedPillWidth, h: ExpandedPillHeight, r: ExpandedPillRadius}
 	default:
 		w := ClockPillWidth
 		if recording {
@@ -170,17 +206,19 @@ func targetPillFor(mode Mode, workspaceCount int, recording bool) pillSize {
 // share the exact same interpolation.
 type Geometry struct {
 	Mode              Mode
+	Panel             PanelKind
 	W, H              float64
 	Radius            float64
 	WorkspaceDots     [maxCompactWorkspaces]WorkspaceDot
 	WorkspaceDotCount int
 
-	from      pillSize
-	to        pillSize
-	started   time.Time
-	duration  time.Duration
-	animating bool
-	ready     bool
+	from            pillSize
+	to              pillSize
+	started         time.Time
+	duration        time.Duration
+	animating       bool
+	ready           bool
+	maxLogicalWidth float64
 
 	wsAnims     [maxCompactWorkspaces]workspaceDotAnim
 	wsStarted   time.Time
@@ -208,15 +246,37 @@ func (g *Geometry) SetMode(mode Mode, now time.Time) bool {
 	return g.SetTarget(mode, 4, false, now)
 }
 
+// SetMaxWidth records the output logical width for clamping wide panels. A
+// non-positive value clears the clamp.
+func (g *Geometry) SetMaxWidth(logicalWidth float64) {
+	if logicalWidth < 0 {
+		logicalWidth = 0
+	}
+	g.maxLogicalWidth = logicalWidth
+}
+
 // SetTarget retargets the pill to mode with content-aware width (workspace
 // count and optional recording dot). The first call snaps without animating; a
 // retarget mid-morph starts from the interpolated current shape so the pill
 // never jumps. It reports whether a new morph was started.
 func (g *Geometry) SetTarget(mode Mode, workspaceCount int, recording bool, now time.Time) bool {
+	panel := PanelNone
+	if mode == ModeExpanded {
+		panel = PanelMedia
+	}
+	return g.SetTargetPanel(mode, panel, workspaceCount, recording, now)
+}
+
+// SetTargetPanel retargets the pill to mode and panel kind. Switching between
+// panels with identical geometry still reports true so callers invalidate the
+// frame. The first call snaps without animating; later calls start a morph
+// from the interpolated current shape.
+func (g *Geometry) SetTargetPanel(mode Mode, panel PanelKind, workspaceCount int, recording bool, now time.Time) bool {
 	g.ensureDuration()
-	target := targetPillFor(mode, workspaceCount, recording)
+	target := targetPillForPanel(mode, panel, workspaceCount, recording, g.maxLogicalWidth)
 	if !g.ready {
 		g.Mode = mode
+		g.Panel = panel
 		g.from, g.to = target, target
 		g.W, g.H, g.Radius = target.w, target.h, target.r
 		g.started = now
@@ -224,11 +284,12 @@ func (g *Geometry) SetTarget(mode Mode, workspaceCount int, recording bool, now 
 		g.ready = true
 		return false
 	}
-	if g.Mode == mode && g.to == target {
+	if g.Mode == mode && g.Panel == panel && g.to == target {
 		return false
 	}
 	current := g.sample(now)
 	g.Mode = mode
+	g.Panel = panel
 	g.from = current
 	g.to = target
 	g.started = now

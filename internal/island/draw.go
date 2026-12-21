@@ -30,6 +30,7 @@ const (
 type HitRects struct {
 	Pill         wl.InputRect
 	Mode         Mode
+	Panel        PanelKind
 	Recording    wl.InputRect
 	HasRecording bool
 	Prev         wl.InputRect
@@ -69,6 +70,7 @@ func containsPoint(rect wl.InputRect, x, y int32) bool {
 // Frame is the immutable input to Draw. Geometry values are logical pixels.
 type Frame struct {
 	Mode              Mode
+	Panel             PanelKind
 	Now               time.Time
 	Recording         bool
 	OSD               OSDLevel
@@ -214,7 +216,7 @@ func Draw(pixels []byte, width, height, stride, scale int32, frame Frame, faces 
 		scale = 1
 	}
 	if frame.PillW <= 0 || frame.PillH <= 0 {
-		target := targetPillFor(frame.Mode, len(frame.Workspaces), frame.Recording)
+		target := targetPillForPanel(frame.Mode, effectivePanel(frame), len(frame.Workspaces), frame.Recording, 0)
 		frame.PillW, frame.PillH, frame.PillRadius = target.w, target.h, target.r
 	}
 	m := metricsFor(frame, width, scale)
@@ -241,7 +243,13 @@ func Draw(pixels []byte, width, height, stride, scale int32, frame Frame, faces 
 	case ModeOSD:
 		drawCompactOSD(canvas, faces, scale, m, frame)
 	case ModeExpanded:
-		drawExpanded(canvas, faces, scale, m, frame)
+		panel := effectivePanel(frame)
+		switch panel {
+		case PanelQuick, PanelWallpaper, PanelNotifications:
+			drawPlaceholderPanel(canvas, faces, scale, m, frame, panel)
+		default:
+			drawExpanded(canvas, faces, scale, m, frame)
+		}
 	default:
 		drawCompactClock(canvas, faces, scale, m, frame)
 	}
@@ -251,20 +259,31 @@ func Draw(pixels []byte, width, height, stride, scale int32, frame Frame, faces 
 	return hits
 }
 
+// effectivePanel resolves the drawn panel: ModeExpanded with no explicit panel
+// keeps the historical Media default for existing callers and tests.
+func effectivePanel(frame Frame) PanelKind {
+	if frame.Mode == ModeExpanded && frame.Panel == PanelNone {
+		return PanelMedia
+	}
+	return frame.Panel
+}
+
 func computeHits(m pillMetrics, frame Frame, physicalPill wl.InputRect, scale int32) HitRects {
-	hits := HitRects{Mode: frame.Mode}
+	hits := HitRects{Mode: frame.Mode, Panel: frame.Panel}
 	if pill, ok := wl.OutwardLogicalRect(physicalPill.X, physicalPill.Y, physicalPill.Width, physicalPill.Height, scale); ok {
 		hits.Pill = pill
 	}
 	if frame.Mode == ModeExpanded {
-		layout := layoutExpanded(m)
-		hits.HasTransport = true
-		hits.Prev = layout.prev.logical()
-		hits.PlayPause = layout.playPause.logical()
-		hits.Next = layout.next.logical()
-		if frame.Recording {
-			hits.HasRecording = true
-			hits.Recording = layout.stop.logical()
+		if effectivePanel(frame) == PanelMedia {
+			layout := layoutExpanded(m)
+			hits.HasTransport = true
+			hits.Prev = layout.prev.logical()
+			hits.PlayPause = layout.playPause.logical()
+			hits.Next = layout.next.logical()
+			if frame.Recording {
+				hits.HasRecording = true
+				hits.Recording = layout.stop.logical()
+			}
 		}
 		return hits
 	}
@@ -452,6 +471,39 @@ func drawCompactOSD(canvas *render.Canvas, faces *render.FaceSet, scale int32, m
 	}
 	baseline := centeredBaseline(faces, px(m.pillY, scale), px(m.pillH, scale), label)
 	canvas.DrawStringBold(faces, textX, baseline, label, foreground)
+}
+
+func panelPlaceholderTitle(panel PanelKind) string {
+	switch panel {
+	case PanelQuick:
+		return "Quick"
+	case PanelWallpaper:
+		return "Wallpaper"
+	case PanelNotifications:
+		return "Notifications"
+	default:
+		return ""
+	}
+}
+
+// drawPlaceholderPanel paints the minimal shared card for panels that are not
+// enabled yet: the clock top-left plus a centered title, with no transport hit
+// rects so clicks cannot reach unimplemented controls.
+func drawPlaceholderPanel(canvas *render.Canvas, faces *render.FaceSet, scale int32, m pillMetrics, frame Frame, panel PanelKind) {
+	top := px(m.pillY+expandedTopInset, scale)
+	rowHeight := px(expandedTopRowHeight, scale)
+	clock := clockText(frame.Now)
+	clockX := px(m.pillX+expandedPadX, scale)
+	clockBaseline := centeredBaseline(faces, top, rowHeight, clock)
+	canvas.DrawStringBold(faces, clockX, clockBaseline, clock, theme.ClockForeground)
+
+	title := panelPlaceholderTitle(panel)
+	maxWidth := px(m.pillW-2*expandedPadX, scale)
+	title = ellipsizeBold(faces, title, maxWidth)
+	centerX := px(m.pillX+m.pillW/2, scale)
+	titleWidth := int32(faces.MeasureStringBold(title))
+	baseline := centeredBaseline(faces, px(m.pillY, scale), px(m.pillH, scale), title)
+	canvas.DrawStringBold(faces, centerX-titleWidth/2, baseline, title, theme.MenuSecondaryForeground)
 }
 
 func drawExpanded(canvas *render.Canvas, faces *render.FaceSet, scale int32, m pillMetrics, frame Frame) {

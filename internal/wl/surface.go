@@ -725,6 +725,41 @@ func (b *LayerSurface) SetKeyboardInteractivity(mode uint32) {
 	_ = b.wlSurface.Commit()
 }
 
+// SupportsSetLayer reports whether the bound wlr-layer-shell global supports
+// changing a surface's layer after creation (protocol version >= 2).
+func (c *Client) SupportsSetLayer() bool {
+	if c == nil {
+		return false
+	}
+	return c.Globals.LayerShellVersion >= 2
+}
+
+// SetLayer changes the layer-surface stacking layer and commits that state
+// when wlr-layer-shell v2+ is available. When hidden, the requested layer is
+// stored for the next Show remap without disturbing the parked state.
+func (b *LayerSurface) SetLayer(layer uint32) error {
+	b.client.WlLock()
+	defer b.client.WlUnlock()
+	if b.layerSurf == nil || b.wlSurface == nil || b.layer == layer {
+		return nil
+	}
+	if b.client.Globals.LayerShellVersion < 2 {
+		return nil
+	}
+	if b.hidden {
+		b.layer = layer
+		return nil
+	}
+	if err := b.layerSurf.SetLayer(layer); err != nil {
+		return err
+	}
+	if err := b.wlSurface.Commit(); err != nil {
+		return err
+	}
+	b.layer = layer
+	return nil
+}
+
 // Show maps the surface again after Hide.
 //
 // Unmapping a painted layer surface discards its role state: the compositor
