@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/vyrx-dev/obar/internal/island"
 	"github.com/vyrx-dev/obar/internal/wallpaper"
@@ -61,42 +62,34 @@ type wallpaperMutationResult struct {
 }
 
 // validateInteractiveWallpaperRequest revalidates the current session and
-// selected path at main-loop dispatch time.
-func validateInteractiveWallpaperRequest(instance *island.Island, request wallpaperApplyRequest) (bool, string) {
+// selected path at main-loop dispatch time without touching the filesystem.
+func validateInteractiveWallpaperRequest(instance *island.Island, request wallpaperApplyRequest) (island.WallpaperItem, bool, string) {
 	if instance == nil {
-		return false, "wallpaper unavailable"
+		return island.WallpaperItem{}, false, "wallpaper unavailable"
 	}
 	demand := instance.WallpaperDemand()
 	if !demand.Open || demand.Session != request.Session {
-		return false, ""
+		return island.WallpaperItem{}, false, ""
 	}
-	session, _, selected, open := instance.WallpaperSelection()
-	if !open || session != request.Session || selected != request.Path || request.Path == "" {
-		return false, "wallpaper selection changed"
+	session, _, item, open := instance.WallpaperSelectionItem()
+	if !open || session != request.Session || item.Path != request.Path || request.Path == "" {
+		return island.WallpaperItem{}, false, "wallpaper selection changed"
 	}
-	return true, ""
-}
-
-func validateWallpaperApplyOutputs(outputs []string, roots []string, path string) error {
-	if len(outputs) == 0 {
-		return errors.New("no outputs")
-	}
-	if !wallpaper.InRoots(path, roots) {
-		return errors.New("wallpaper file is no longer available")
-	}
-	return nil
+	return item, true, ""
 }
 
 // executeInteractiveWallpaperApply runs the shared ApplyAndSave pipeline under
-// the existing cross-process mutation lock off the event loop.
-func executeInteractiveWallpaperApply(manager wallpaper.Applier, statePath string, outputs []string, path string) (applyErr, stateErr error) {
+// the existing cross-process mutation lock off the event loop. Source path,
+// symlink and metadata validation happen inside that lock immediately before
+// the backend executes.
+func executeInteractiveWallpaperApply(manager wallpaper.Applier, statePath string, outputs []string, path string, roots []string, size, modTime int64) (applyErr, stateErr error) {
 	if manager == nil {
 		return errors.New("wallpaper unavailable"), nil
 	}
 	if len(outputs) == 0 {
 		return errors.New("no outputs"), nil
 	}
-	return wallpaper.ApplyAndSave(manager, statePath, outputs, path)
+	return wallpaper.ApplyAndSaveValidated(manager, statePath, outputs, path, roots, size, modTime)
 }
 
 // executeWallpaperChange runs the shared Change pipeline off the event loop.
@@ -126,7 +119,11 @@ func conciseWallpaperError(err error) string {
 	}
 	const limit = 96
 	if len(msg) > limit {
-		msg = msg[:limit] + "…"
+		cut := limit
+		for cut > 0 && !utf8.RuneStart(msg[cut]) {
+			cut--
+		}
+		msg = msg[:cut] + "…"
 	}
 	return msg
 }

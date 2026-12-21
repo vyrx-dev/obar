@@ -9,7 +9,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"github.com/vyrx-dev/obar/internal/island"
 	"github.com/vyrx-dev/obar/internal/wallpaper"
 )
 
@@ -62,7 +64,7 @@ func TestWallpaperMutationGateSingleFlightAndContention(t *testing.T) {
 }
 
 func TestValidateInteractiveWallpaperApplyOutputsAndErrors(t *testing.T) {
-	if ok, _ := validateInteractiveWallpaperRequest(nil, wallpaperApplyRequest{Session: 1, ID: 2, Path: "/w/a.png"}); ok {
+	if _, ok, _ := validateInteractiveWallpaperRequest(nil, wallpaperApplyRequest{Session: 1, ID: 2, Path: "/w/a.png"}); ok {
 		t.Fatal("nil island accepted interactive request")
 	}
 	dir := t.TempDir()
@@ -70,20 +72,33 @@ func TestValidateInteractiveWallpaperApplyOutputsAndErrors(t *testing.T) {
 	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := validateWallpaperApplyOutputs(nil, []string{dir}, path); err == nil || !strings.Contains(err.Error(), "no outputs") {
-		t.Fatalf("empty outputs error = %v", err)
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := validateWallpaperApplyOutputs([]string{"eDP-1"}, []string{dir}, filepath.Join(dir, "missing.png")); err == nil {
+	if err := wallpaper.ValidateSource(path, []string{dir}, info.Size(), info.ModTime().UnixNano()); err != nil {
+		t.Fatalf("valid source rejected: %v", err)
+	}
+	if err := wallpaper.ValidateSource(filepath.Join(dir, "missing.png"), []string{dir}, info.Size(), info.ModTime().UnixNano()); err == nil {
 		t.Fatal("missing file validated")
 	}
-	if err := validateWallpaperApplyOutputs([]string{"eDP-1"}, []string{dir}, path); err != nil {
-		t.Fatalf("valid output/path rejected: %v", err)
+	if err := wallpaper.ValidateSource(path, []string{dir}, info.Size()+1, info.ModTime().UnixNano()); err == nil {
+		t.Fatal("metadata mismatch accepted")
+	}
+	if err := wallpaper.ValidateSource(path, []string{t.TempDir()}, info.Size(), info.ModTime().UnixNano()); err == nil {
+		t.Fatal("outside-root file accepted")
 	}
 	if got := conciseWallpaperError(context.DeadlineExceeded); got != "wallpaper change timed out" {
 		t.Fatalf("timeout message = %q", got)
 	}
 	if got := conciseWallpaperError(errors.New("wallpaper: swaybg: not found")); !strings.Contains(got, "swaybg") {
 		t.Fatalf("concise error = %q", got)
+	}
+	// Truncation never splits a UTF-8 sequence.
+	long := "wallpaper: " + strings.Repeat("é", 80)
+	got := conciseWallpaperError(errors.New(long))
+	if !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
+		t.Fatalf("truncated UTF-8 error = %q valid=%v", got, utf8.ValidString(got))
 	}
 }
 
@@ -93,9 +108,13 @@ func TestExecuteInteractiveWallpaperApplySharedPipeline(t *testing.T) {
 	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	statePath := filepath.Join(t.TempDir(), "wallpaper.json")
 	applier := &fakeWallpaperApplier{}
-	if applyErr, stateErr := executeInteractiveWallpaperApply(applier, statePath, []string{"eDP-1", "HDMI-A-1"}, path); applyErr != nil || stateErr != nil {
+	if applyErr, stateErr := executeInteractiveWallpaperApply(applier, statePath, []string{"eDP-1", "HDMI-A-1"}, path, []string{dir}, info.Size(), info.ModTime().UnixNano()); applyErr != nil || stateErr != nil {
 		t.Fatalf("apply = %v / state %v", applyErr, stateErr)
 	}
 	if len(applier.calls) != 2 || applier.paths[0] != path || applier.paths[1] != path {
@@ -107,11 +126,31 @@ func TestExecuteInteractiveWallpaperApplySharedPipeline(t *testing.T) {
 
 	// Empty outputs fail before touching the applier.
 	applier = &fakeWallpaperApplier{}
-	if applyErr, _ := executeInteractiveWallpaperApply(applier, statePath, nil, path); applyErr == nil {
+	if applyErr, _ := executeInteractiveWallpaperApply(applier, statePath, nil, path, []string{dir}, info.Size(), info.ModTime().UnixNano()); applyErr == nil {
 		t.Fatal("empty output list succeeded")
 	}
 	if len(applier.calls) != 0 {
 		t.Fatal("empty output list called applier")
+	}
+	// Changed source metadata fails under the mutation lock before the applier.
+	applier = &fakeWallpaperApplier{}
+	if applyErr, _ := executeInteractiveWallpaperApply(applier, statePath, []string{"eDP-1"}, path, []string{dir}, info.Size()+1, info.ModTime().UnixNano()); applyErr == nil {
+		t.Fatal("changed metadata succeeded")
+	}
+	if len(applier.calls) != 0 {
+		t.Fatal("changed metadata called applier")
+	}
+	// Symlink replacement is rejected.
+	link := filepath.Join(dir, "link.png")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	applier = &fakeWallpaperApplier{}
+	if applyErr, _ := executeInteractiveWallpaperApply(applier, statePath, []string{"eDP-1"}, link, []string{dir}, info.Size(), info.ModTime().UnixNano()); applyErr == nil {
+		t.Fatal("symlink source accepted")
+	}
+	if len(applier.calls) != 0 {
+		t.Fatal("symlink source called applier")
 	}
 }
 
@@ -119,6 +158,10 @@ func TestExecuteInteractiveWallpaperApplyStateSaveFailureStillApplied(t *testing
 	dir := t.TempDir()
 	path := filepath.Join(dir, "a.png")
 	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
 		t.Fatal(err)
 	}
 	stateDir := t.TempDir()
@@ -131,7 +174,7 @@ func TestExecuteInteractiveWallpaperApplyStateSaveFailureStillApplied(t *testing
 	}
 	defer os.Chmod(stateDir, 0o755)
 	applier := &fakeWallpaperApplier{}
-	applyErr, stateErr := executeInteractiveWallpaperApply(applier, statePath, []string{"eDP-1"}, path)
+	applyErr, stateErr := executeInteractiveWallpaperApply(applier, statePath, []string{"eDP-1"}, path, []string{dir}, info.Size(), info.ModTime().UnixNano())
 	if applyErr != nil {
 		t.Fatalf("apply failed when only state save was unwritable: %v", applyErr)
 	}
@@ -152,12 +195,16 @@ func TestExecuteInteractiveWallpaperApplyPartialOutputFailureKeepsState(t *testi
 			t.Fatal(err)
 		}
 	}
+	info, err := os.Lstat(newPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	statePath := filepath.Join(t.TempDir(), "wallpaper.json")
 	if err := wallpaper.SaveState(statePath, wallpaper.State{Path: oldPath}); err != nil {
 		t.Fatal(err)
 	}
 	applier := &fakeWallpaperApplier{fail: map[string]error{"HDMI-A-1": errors.New("output rejected")}}
-	applyErr, stateErr := executeInteractiveWallpaperApply(applier, statePath, []string{"eDP-1", "HDMI-A-1"}, newPath)
+	applyErr, stateErr := executeInteractiveWallpaperApply(applier, statePath, []string{"eDP-1", "HDMI-A-1"}, newPath, []string{dir}, info.Size(), info.ModTime().UnixNano())
 	if applyErr == nil || !strings.Contains(applyErr.Error(), "output rejected") {
 		t.Fatalf("partial failure applyErr = %v", applyErr)
 	}
@@ -222,6 +269,45 @@ func TestExecuteWallpaperChangeRoutesIPCResultAndLateCompletionGate(t *testing.T
 		gate.end()
 	case <-time.After(time.Second):
 		t.Fatal("late completion did not arrive")
+	}
+}
+
+func TestCompleteWallpaperApplyAtomicallyClosesOnlyMatchingReopenedSession(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	instance := island.NewHeadless(now)
+	if got := instance.SetPanel(island.PanelWallpaper, now); got != island.PanelWallpaper {
+		t.Fatalf("opening wallpaper = %v", got)
+	}
+	first := instance.WallpaperDemand()
+	if !first.Open || first.Session == 0 {
+		t.Fatalf("first session demand = %+v", first)
+	}
+	if !instance.CompleteWallpaperApply(first.Session, 0, "/w/first.png", "", now.Add(time.Second)) {
+		t.Fatal("matching apply completion was rejected")
+	}
+	if instance.Panel() != island.PanelNone {
+		t.Fatalf("matching completion left panel %v", instance.Panel())
+	}
+	// Reopen a fresh session before an older completion arrives.
+	reopenAt := now.Add(2 * time.Second)
+	if got := instance.SetPanel(island.PanelWallpaper, reopenAt); got != island.PanelWallpaper {
+		t.Fatalf("reopening wallpaper = %v", got)
+	}
+	second := instance.WallpaperDemand()
+	if second.Session == first.Session {
+		t.Fatalf("reopen reused session %d", first.Session)
+	}
+	if instance.CompleteWallpaperApply(first.Session, 0, "/w/stale.png", "", reopenAt.Add(time.Second)) {
+		t.Fatal("stale completion accepted for reopened session")
+	}
+	if instance.Panel() != island.PanelWallpaper || instance.WallpaperDemand().Session != second.Session {
+		t.Fatalf("stale completion touched reopened session: panel=%v demand=%+v", instance.Panel(), instance.WallpaperDemand())
+	}
+	if !instance.CompleteWallpaperApply(second.Session, 0, "/w/second.png", "", reopenAt.Add(2*time.Second)) {
+		t.Fatal("matching completion for reopened session rejected")
+	}
+	if instance.Panel() != island.PanelNone {
+		t.Fatalf("matching reopened completion left panel %v", instance.Panel())
 	}
 }
 

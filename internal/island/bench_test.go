@@ -168,6 +168,54 @@ func BenchmarkMorphCompactToExpanded144Hz2x(b *testing.B) {
 	benchmarkMorph(b, 2, ModeExpanded, time.Second/144)
 }
 
+func BenchmarkWallpaperSettled1x(b *testing.B) {
+	benchmarkWallpaperDraw(b, 1, false)
+}
+
+func BenchmarkWallpaperSettled2x(b *testing.B) {
+	benchmarkWallpaperDraw(b, 2, false)
+}
+
+func BenchmarkWallpaperScrolling1x(b *testing.B) {
+	benchmarkWallpaperDraw(b, 1, true)
+}
+
+func BenchmarkWallpaperScrolling2x(b *testing.B) {
+	benchmarkWallpaperDraw(b, 2, true)
+}
+
+func benchmarkWallpaperDraw(b *testing.B, scale int32, scrolling bool) {
+	b.Helper()
+	faces := testFaces(b, scale)
+	items := make([]WallpaperItem, 10)
+	for i := range items {
+		name := "wallpaper-benchmark-file-" + string(rune('a'+i)) + ".png"
+		items[i] = WallpaperItem{Path: "/pictures/" + name, Name: name, Size: int64(100 + i), ModTime: int64(1000 + i)}
+	}
+	state := newWallpaperState(1)
+	state.scanning = false
+	state.setItems(items, items[0].Path)
+	state.updateCaptions(faces, scale, int32(theme.IslandWallpaperFocalWidth), int32(theme.IslandWallpaperSideWidth))
+	preview := makeWallpaperTestPreview(scale)
+	for _, item := range items {
+		state.previews[wallPaperKeyFor(item, scale)] = preview
+	}
+	if scrolling {
+		state.animation = wallpaperAnimation{active: true, from: 1.4, started: testBase}
+	}
+	snap := state.snapshot(testBase, scale, false, "")
+	snap.Visible = true
+	frame := wallpaperTestFrame(scale, snap)
+	width, height := WideWidth*scale, WideHeight*scale
+	stride := width * 4
+	pixels := make([]byte, int(stride*height))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for iteration := 0; iteration < b.N; iteration++ {
+		benchSinkHits = Draw(pixels, width, height, stride, scale, frame, faces)
+	}
+}
+
 func BenchmarkMorphCompactToExpanded240Hz2x(b *testing.B) {
 	benchmarkMorph(b, 2, ModeExpanded, time.Second/240)
 }

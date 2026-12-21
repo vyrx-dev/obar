@@ -140,16 +140,65 @@ func Change(ctx context.Context, manager Applier, roots []string, statePath stri
 	return result, nil
 }
 
+// ValidateSource checks path is still a regular direct child of one of roots
+// without following a final symlink, and that its size and modification time
+// match the scanned entry. Callers run it immediately before applying while
+// holding the shared mutation lock.
+func ValidateSource(path string, roots []string, size, modTime int64) error {
+	if path == "" {
+		return errors.New("wallpaper file is no longer available")
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("wallpaper file is no longer available")
+	}
+	dir := filepath.Clean(filepath.Dir(path))
+	inRoots := false
+	for _, root := range roots {
+		if filepath.Clean(root) == dir {
+			inRoots = true
+			break
+		}
+	}
+	if !inRoots {
+		return errors.New("wallpaper file is outside the wallpaper directories")
+	}
+	if info.Size() != size || info.ModTime().UnixNano() != modTime {
+		return errors.New("wallpaper file changed since it was scanned")
+	}
+	return nil
+}
+
 // ApplyAndSave serializes an explicit wallpaper apply (such as from an
 // interactive picker) with Change and Restore so saved state never disagrees
 // with the live wallpaper.
 func ApplyAndSave(manager Applier, statePath string, outputs []string, path string) (applyErr, stateErr error) {
+	return applyAndSave(manager, statePath, outputs, path, nil)
+}
+
+// ApplyAndSaveValidated revalidates the source inside the shared mutation lock
+// immediately before applying it, comparing against the scanned metadata.
+func ApplyAndSaveValidated(manager Applier, statePath string, outputs []string, path string, roots []string, size, modTime int64) (applyErr, stateErr error) {
+	return applyAndSave(manager, statePath, outputs, path, func() error {
+		return ValidateSource(path, roots, size, modTime)
+	})
+}
+
+func applyAndSave(manager Applier, statePath string, outputs []string, path string, validate func() error) (applyErr, stateErr error) {
+	if len(outputs) == 0 {
+		return errors.New("no outputs"), nil
+	}
 	lock, err := lockMutation(statePath)
 	if err != nil {
 		return fmt.Errorf("wallpaper: lock state: %w", err), nil
 	}
 	defer unlockMutation(lock)
 
+	if validate != nil {
+		if err := validate(); err != nil {
+			return err, nil
+		}
+	}
 	if err := ApplyAll(manager, outputs, path); err != nil {
 		return err, nil
 	}

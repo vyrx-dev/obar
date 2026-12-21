@@ -1,6 +1,7 @@
 package island
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -21,10 +22,11 @@ func TestWallpaperFilteringSearchAndInitialSelection(t *testing.T) {
 	if state.index != 1 {
 		t.Fatalf("active initial index = %d, want 1", state.index)
 	}
-	// Missing active path falls back to the first filtered match.
-	state.setItems(items, "/w/missing.png")
-	if state.index != 0 || state.selectedPath() != "/w/alpha.png" {
-		t.Fatalf("fallback initial selection = index %d path %q", state.index, state.selectedPath())
+	// Missing active path falls back to the first filtered match on an initial scan.
+	fresh := newWallpaperState(1)
+	fresh.setItems(items, "/w/missing.png")
+	if fresh.index != 0 || fresh.selectedPath() != "/w/alpha.png" {
+		t.Fatalf("fallback initial selection = index %d path %q", fresh.index, fresh.selectedPath())
 	}
 	// Case-insensitive substring over complete filename.
 	state.setQuery("amm")
@@ -230,6 +232,123 @@ func TestWallpaperDemandKeysPriorityAndBound(t *testing.T) {
 	keys, count = state.demandKeys(1)
 	if count != 2 || keys[0].Path != "/w/a.png" || keys[1].Path != "/w/b.png" {
 		t.Fatalf("short demand = %d %+v", count, keys)
+	}
+}
+
+func TestWallpaperCircularSlotMappingForShortAndLongLists(t *testing.T) {
+	type mappingCase struct {
+		count    int
+		expected map[int]int // slot -> match index; missing slots are absent
+		steady   int
+		animated int
+	}
+	short := map[int]map[int]int{
+		1: {0: 0},
+		2: {0: 0, 1: 1},
+		3: {0: 0, 1: 1, -1: 2},
+		4: {0: 0, 1: 1, -1: 3, 2: 2},
+	}
+	cases := []mappingCase{
+		{count: 1, expected: short[1], steady: 1, animated: 1},
+		{count: 2, expected: short[2], steady: 2, animated: 2},
+		{count: 3, expected: short[3], steady: 3, animated: 3},
+		{count: 4, expected: short[4], steady: 4, animated: 4},
+		{count: 5, expected: nil, steady: 5, animated: 5},
+		{count: 10, expected: nil, steady: 7, animated: 9},
+	}
+	for _, tc := range cases {
+		items := make([]WallpaperItem, tc.count)
+		for i := range items {
+			name := fmt.Sprintf("%02d.png", i)
+			items[i] = WallpaperItem{Path: "/w/" + name, Name: name, Size: int64(i + 1), ModTime: int64(i + 1)}
+		}
+		state := newWallpaperState(1)
+		state.setItems(items, "")
+		if state.index != 0 {
+			t.Fatalf("count %d initial index = %d", tc.count, state.index)
+		}
+		seen := make(map[string]int)
+		for slot := -wallpaperSlotRange; slot <= wallpaperSlotRange; slot++ {
+			item, matchIndex, ok := state.slotItem(slot)
+			wantIndex, wantPresent := tc.expected[slot]
+			if tc.expected == nil {
+				wantPresent = true
+				wantIndex = wrapWallpaperIndex(0, slot, tc.count)
+			}
+			if ok != wantPresent || (ok && matchIndex != wantIndex) || (ok && item.Path != items[wantIndex].Path) {
+				t.Fatalf("count %d slot %d = %q/%d ok=%v, want index %d present=%v",
+					tc.count, slot, item.Path, matchIndex, ok, wantIndex, wantPresent)
+			}
+			if ok && tc.count < wallpaperVisibleSlots {
+				seen[item.Path]++
+				if seen[item.Path] > 1 {
+					t.Fatalf("count %d duplicated short-list entry %q", tc.count, item.Path)
+				}
+			}
+		}
+		keys, count := state.demandKeys(1)
+		if count != tc.steady {
+			t.Fatalf("count %d steady demand = %d, want %d (%+v)", tc.count, count, tc.steady, keys[:count])
+		}
+		state.animation = wallpaperAnimation{active: true, from: 1, started: testBase}
+		keys, count = state.demandKeys(1)
+		if count != tc.animated {
+			t.Fatalf("count %d animated demand = %d, want %d (%+v)", tc.count, count, tc.animated, keys[:count])
+		}
+		// Visible five slots of circular lists stay distinct.
+		if tc.count >= wallpaperVisibleSlots {
+			visible := make(map[string]struct{})
+			for slot := -2; slot <= 2; slot++ {
+				item, _, ok := state.slotItem(slot)
+				if !ok {
+					t.Fatalf("count %d visible slot %d missing", tc.count, slot)
+				}
+				visible[item.Path] = struct{}{}
+			}
+			if len(visible) != wallpaperVisibleSlots {
+				t.Fatalf("count %d visible slots distinct = %d, want %d", tc.count, len(visible), wallpaperVisibleSlots)
+			}
+		}
+	}
+	// Wrapping left from item 0 exposes item n-1 on the left and item 1 on the right.
+	items := make([]WallpaperItem, 5)
+	for i := range items {
+		items[i] = WallpaperItem{Path: fmt.Sprintf("/w/%d.png", i), Name: fmt.Sprintf("%d.png", i)}
+	}
+	state := newWallpaperState(1)
+	state.setItems(items, "")
+	if !state.moveBy(-1, testBase, true) || state.index != 4 {
+		t.Fatalf("left wrap selection = %d, want 4", state.index)
+	}
+	left, _, leftOK := state.slotItem(-1)
+	right, _, rightOK := state.slotItem(1)
+	if !leftOK || left.Path != items[3].Path || !rightOK || right.Path != items[0].Path {
+		t.Fatalf("wrapped slots left=%+v/%v right=%+v/%v", left, leftOK, right, rightOK)
+	}
+}
+
+func TestWallpaperRescanPreservesFilteredSelection(t *testing.T) {
+	initial := []WallpaperItem{
+		{Path: "/w/xray.png", Name: "xray.png"},
+		{Path: "/w/xylophone.png", Name: "xylophone.png"},
+		{Path: "/w/zebra.png", Name: "zebra.png"},
+	}
+	state := newWallpaperState(1)
+	state.setItems(initial, "/w/xylophone.png")
+	state.setQuery("x")
+	if state.selectedPath() != "/w/xylophone.png" || state.index != 1 {
+		t.Fatalf("filtered selection = %q index %d", state.selectedPath(), state.index)
+	}
+	// A rescan whose newly active wallpaper is excluded by the current query
+	// must not jump back to the first match.
+	state.setItems(initial, "/w/zebra.png")
+	if state.selectedPath() != "/w/xylophone.png" || state.index != 1 {
+		t.Fatalf("rescan reset filtered selection to %q index %d", state.selectedPath(), state.index)
+	}
+	// An active path that matches still wins over the previous selection.
+	state.setItems(initial, "/w/xray.png")
+	if state.selectedPath() != "/w/xray.png" || state.index != 0 {
+		t.Fatalf("rescan active selection = %q index %d", state.selectedPath(), state.index)
 	}
 }
 

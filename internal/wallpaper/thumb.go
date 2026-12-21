@@ -65,14 +65,21 @@ func ResizePreview(source *image.RGBA, width, height int) *image.RGBA {
 		return nil
 	}
 	bounds := source.Bounds()
-	target := image.NewRGBA(image.Rect(0, 0, width, height))
 	if bounds.Dx() == width && bounds.Dy() == height {
+		if bounds.Min.X == 0 && bounds.Min.Y == 0 && source.Stride == width*4 {
+			// The canonical source is immutable; reuse it at 1x instead of
+			// allocating and copying the whole thumbnail again.
+			return source
+		}
+		target := image.NewRGBA(image.Rect(0, 0, width, height))
 		for y := 0; y < height; y++ {
-			copy(target.Pix[y*target.Stride:y*target.Stride+width*4],
-				source.Pix[(bounds.Min.Y+y)*source.Stride+bounds.Min.X*4:])
+			srcOffset := source.PixOffset(bounds.Min.X, bounds.Min.Y+y)
+			dstOffset := y * target.Stride
+			copy(target.Pix[dstOffset:dstOffset+width*4], source.Pix[srcOffset:srcOffset+width*4])
 		}
 		return target
 	}
+	target := image.NewRGBA(image.Rect(0, 0, width, height))
 	draw.ApproxBiLinear.Scale(target, target.Bounds(), source, bounds, draw.Src, nil)
 	return target
 }

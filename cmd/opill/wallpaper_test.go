@@ -83,6 +83,15 @@ func openDemand(session, revision uint64, scale int32, keys ...island.WallpaperK
 			break
 		}
 		demand.Keys[i] = key
+		demand.Present[i] = true
+	}
+	return demand
+}
+
+func openMissingDemand(session, revision uint64, scale int32, keys ...island.WallpaperKey) island.WallpaperDemand {
+	demand := openDemand(session, revision, scale, keys...)
+	for i := range demand.Present {
+		demand.Present[i] = false
 	}
 	return demand
 }
@@ -148,7 +157,7 @@ func TestWallpaperCoordinatorInitialWindowWithRealScan(t *testing.T) {
 	dir := t.TempDir()
 	data := tinyPNGBytes(t, 8, 5)
 	var files []string
-	for i := 0; i < 20; i++ {
+	for i := 0; i < 500; i++ {
 		name := filepath.Join(dir, "img-"+time.Duration(i+1000).String()+".png")
 		writeTinyPNG(t, name, data)
 		files = append(files, name)
@@ -555,6 +564,231 @@ func TestPrepareWallpaperPreviewShapesAndMask(t *testing.T) {
 		if preview.Small.Pix[4] != 0xd4 || preview.Small.Pix[5] != 0x90 || preview.Small.Pix[6] != 0x60 {
 			t.Fatalf("scale %d small RGB = %v", scale, preview.Small.Pix[4:7])
 		}
+	}
+}
+
+func TestWallpaperCoordinatorZeroMatchRecoveryAndRevisionRepublish(t *testing.T) {
+	var decodeCalls int32
+	coordinator := newWallpaperCoordinator(wallpaperCoordinatorOptions{
+		rootsFn:   func() []string { return []string{"/virtual"} },
+		statePath: "",
+		scale:     1,
+		newCache:  func() *wallpaper.Cache { return wallpaper.NewCacheAt(t.TempDir()) },
+		newTool:   func() *wallpaper.PreviewTool { return nil },
+		scanFn: func(context.Context, []string, int, func([]wallpaper.File) bool) (wallpaper.ScanStats, error) {
+			return wallpaper.ScanStats{}, nil
+		},
+		decodeFn: func(ctx context.Context, cache *wallpaper.Cache, tool *wallpaper.PreviewTool, key island.WallpaperKey) (*island.WallpaperPreview, error) {
+			atomic.AddInt32(&decodeCalls, 1)
+			return syntheticWallpaperPreview(), nil
+		},
+		logf: func(string, ...any) {},
+	})
+	defer coordinator.Close()
+	key := island.WallpaperKey{Path: "/w/a.png", Size: 10, ModTime: 20, Scale: 1}
+
+	coordinator.Reconcile(openMissingDemand(1, 1, 1, key))
+	first := nextCoordinatorUpdate(t, coordinator, 3*time.Second, func(u wallpaperUpdate) bool {
+		return u.kind == wallpaperUpdatePreview && u.key == key
+	})
+	if first.failed || first.preview == nil || first.revision != 1 {
+		t.Fatalf("first preview update = %+v", first)
+	}
+	if atomic.LoadInt32(&decodeCalls) != 1 {
+		t.Fatalf("initial decode calls = %d, want 1", decodeCalls)
+	}
+
+	// A visible zero-match search clears retained prepared previews so clearing
+	// the query re-prepares instead of leaving permanent placeholders.
+	coordinator.Reconcile(island.WallpaperDemand{Session: 1, Revision: 2, Open: true, Visible: true, Scale: 1})
+	coordinator.mu.Lock()
+	preparedAfterZero := len(coordinator.session.prepared)
+	coordinator.mu.Unlock()
+	if preparedAfterZero != 0 {
+		t.Fatalf("zero-match search retained %d prepared previews", preparedAfterZero)
+	}
+	coordinator.Reconcile(openMissingDemand(1, 3, 1, key))
+	recovered := nextCoordinatorUpdate(t, coordinator, 3*time.Second, func(u wallpaperUpdate) bool {
+		return u.kind == wallpaperUpdatePreview && u.key == key && u.revision == 3
+	})
+	if recovered.failed || recovered.preview == nil {
+		t.Fatalf("recovered preview update = %+v", recovered)
+	}
+	if atomic.LoadInt32(&decodeCalls) != 2 {
+		t.Fatalf("decode calls after zero-match recovery = %d, want 2", decodeCalls)
+	}
+
+	// Revision change between publication and consumption republishes the
+	// retained prepared preview for the new revision without decoding again.
+	coordinator.Reconcile(openMissingDemand(1, 4, 1, key))
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		coordinator.mu.Lock()
+		queued := false
+		for _, update := range coordinator.pendingUpdates {
+			if update.kind == wallpaperUpdatePreview && update.key == key && update.revision == 4 {
+				queued = true
+				break
+			}
+		}
+		coordinator.mu.Unlock()
+		if queued {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for revision 4 preview publication")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	coordinator.Reconcile(openMissingDemand(1, 5, 1, key))
+	var sawRev4, sawRev5 *island.WallpaperPreview
+	deadline = time.Now().Add(3 * time.Second)
+	for (sawRev4 == nil || sawRev5 == nil) && time.Now().Before(deadline) {
+		update, ok := coordinator.TakeUpdate()
+		if !ok {
+			time.Sleep(time.Millisecond)
+			continue
+		}
+		if update.kind != wallpaperUpdatePreview || update.key != key {
+			continue
+		}
+		switch update.revision {
+		case 4:
+			sawRev4 = update.preview
+		case 5:
+			sawRev5 = update.preview
+		}
+	}
+	if sawRev4 == nil || sawRev5 == nil || sawRev4 != sawRev5 {
+		t.Fatalf("revision republish = rev4 %p rev5 %p, want same retained preview", sawRev4, sawRev5)
+	}
+	if atomic.LoadInt32(&decodeCalls) != 2 {
+		t.Fatalf("revision change retriggered decode: %d calls", decodeCalls)
+	}
+}
+
+func TestWallpaperCoordinatorClearsVacatedReferences(t *testing.T) {
+	coordinator := newWallpaperCoordinator(wallpaperCoordinatorOptions{
+		rootsFn:   func() []string { return nil },
+		statePath: "",
+		scale:     1,
+		newCache:  func() *wallpaper.Cache { return wallpaper.NewCacheAt(t.TempDir()) },
+		newTool:   func() *wallpaper.PreviewTool { return nil },
+		logf:      func(string, ...any) {},
+	})
+	preview := syntheticWallpaperPreview()
+	files := []island.WallpaperItem{{Path: "/w/a.png", Name: "a.png"}}
+	coordinator.mu.Lock()
+	coordinator.queueUpdateLocked(wallpaperUpdate{session: 1, kind: wallpaperUpdatePreview, preview: preview})
+	coordinator.queueUpdateLocked(wallpaperUpdate{session: 2, kind: wallpaperUpdateScan, files: files})
+	coordinator.mu.Unlock()
+
+	first, ok := coordinator.TakeUpdate()
+	if !ok || first.preview != preview {
+		t.Fatalf("first update = %+v ok=%v", first, ok)
+	}
+	coordinator.mu.Lock()
+	backing := coordinator.pendingUpdates[:cap(coordinator.pendingUpdates)]
+	if len(backing) < 2 {
+		coordinator.mu.Unlock()
+		t.Fatalf("pending slice capacity = %d, want at least 2", len(backing))
+	}
+	if backing[1].preview != nil || backing[1].files != nil {
+		coordinator.mu.Unlock()
+		t.Fatalf("vacated update slot retained references: %+v", backing[1])
+	}
+	coordinator.mu.Unlock()
+	second, ok := coordinator.TakeUpdate()
+	if !ok || second.session != 2 {
+		t.Fatalf("second update = %+v ok=%v", second, ok)
+	}
+	coordinator.mu.Lock()
+	if coordinator.pendingUpdates != nil {
+		coordinator.mu.Unlock()
+		t.Fatal("empty pending update queue retained backing slice")
+	}
+	coordinator.mu.Unlock()
+
+	// Retirement clears discarded tail slots and obsolete pending demand when
+	// no newer session owns it.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	session := &wallpaperSession{
+		id:        1,
+		ctx:       ctx,
+		cancel:    cancel,
+		prepared:  map[island.WallpaperKey]*island.WallpaperPreview{{Path: "/w/a.png"}: preview},
+		failed:    map[island.WallpaperKey]struct{}{},
+		known:     map[string]struct{}{},
+		demandSet: true,
+		demand:    openMissingDemand(1, 1, 1, island.WallpaperKey{Path: "/w/a.png"}),
+	}
+	coordinator.mu.Lock()
+	coordinator.session = &wallpaperSession{id: 2}
+	coordinator.retiring = 1
+	coordinator.hasPending = false
+	coordinator.pendingDemand = session.demand
+	coordinator.retireWG.Add(1)
+	coordinator.pendingUpdates = []wallpaperUpdate{
+		{session: 1, preview: preview, files: files},
+		{session: 2, files: files},
+	}
+	coordinator.mu.Unlock()
+	coordinator.retireSession(session)
+	coordinator.mu.Lock()
+	defer coordinator.mu.Unlock()
+	if session.prepared != nil || session.failed != nil || session.known != nil || session.demand.Count != 0 {
+		t.Fatalf("retired session retained state: %+v", session)
+	}
+	if coordinator.pendingDemand.Count != 0 || coordinator.pendingDemand.Session != 0 {
+		t.Fatalf("obsolete pending demand retained: %+v", coordinator.pendingDemand)
+	}
+	if len(coordinator.pendingUpdates) != 1 || coordinator.pendingUpdates[0].session != 2 {
+		t.Fatalf("pending updates after retirement = %+v", coordinator.pendingUpdates)
+	}
+	retireBacking := coordinator.pendingUpdates[:cap(coordinator.pendingUpdates)]
+	if len(retireBacking) > 1 && (retireBacking[1].preview != nil || retireBacking[1].files != nil) {
+		t.Fatalf("retirement left removed update in backing array: %+v", retireBacking[1])
+	}
+}
+
+func TestWallpaperCoordinatorDiscoversToolOutsideMutexAndScan(t *testing.T) {
+	var coordinator *wallpaperCoordinator
+	toolCalled := make(chan struct{}, 1)
+	var unlockedDuringDiscovery atomic.Bool
+	coordinator = newWallpaperCoordinator(wallpaperCoordinatorOptions{
+		rootsFn:   func() []string { return []string{"/virtual"} },
+		statePath: "",
+		scale:     1,
+		newCache:  func() *wallpaper.Cache { return wallpaper.NewCacheAt(t.TempDir()) },
+		newTool: func() *wallpaper.PreviewTool {
+			// Calling newTool while the coordinator mutex is held would deadlock.
+			coordinator.mu.Lock()
+			unlockedDuringDiscovery.Store(true)
+			coordinator.mu.Unlock()
+			toolCalled <- struct{}{}
+			return nil
+		},
+		scanFn: func(context.Context, []string, int, func([]wallpaper.File) bool) (wallpaper.ScanStats, error) {
+			return wallpaper.ScanStats{}, nil
+		},
+		logf: func(string, ...any) {},
+	})
+	defer coordinator.Close()
+	coordinator.Reconcile(openDemand(1, 1, 1))
+	select {
+	case <-toolCalled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("tool discovery did not run off-lock")
+	}
+	if !unlockedDuringDiscovery.Load() {
+		t.Fatal("tool discovery did not observe the unlock probe")
+	}
+	scan := nextCoordinatorUpdate(t, coordinator, 3*time.Second, func(u wallpaperUpdate) bool {
+		return u.kind == wallpaperUpdateScan
+	})
+	if scan.session != 1 {
+		t.Fatalf("scan session = %d, want 1", scan.session)
 	}
 }
 

@@ -43,16 +43,19 @@ type WallpaperKey struct {
 type wallpaperKey = WallpaperKey
 
 const (
-	wallpaperVisibleSlots = 5
-	wallpaperWindowSize   = 7
-	wallpaperMaxSlot      = 4
-	wallpaperSearchLimit  = 64
-	wallpaperSlotRange    = 4
+	wallpaperVisibleSlots   = 5
+	wallpaperWindowSize     = 7
+	wallpaperDemandCapacity = wallpaperWindowSize + 2
+	wallpaperMaxSlot        = 4
+	wallpaperSearchLimit    = 64
+	wallpaperSlotRange      = 4
 )
 
 var (
-	wallpaperRequestOffsets = [wallpaperWindowSize]int{0, -1, 1, -2, 2, -3, 3}
-	wallpaperSnapshotSlots  = [wallpaperSlotRange*2 + 1]int{-4, -3, -2, -1, 0, 1, 2, 3, 4}
+	wallpaperRequestOffsets    = [wallpaperWindowSize]int{0, -1, 1, -2, 2, -3, 3}
+	wallpaperTransitionOffsets = [wallpaperDemandCapacity - wallpaperWindowSize]int{-4, 4}
+	wallpaperSnapshotSlots     = [wallpaperSlotRange*2 + 1]int{-4, -3, -2, -1, 0, 1, 2, 3, 4}
+	wallpaperShortSlotOrder    = [wallpaperSlotRange*2 + 1]int{0, 1, -1, 2, -2, 3, -3, 4, -4}
 )
 
 const (
@@ -76,7 +79,11 @@ type WallpaperDemand struct {
 	Visible  bool
 	Scale    int32
 	Count    int
-	Keys     [wallpaperWindowSize]WallpaperKey
+	Keys     [wallpaperDemandCapacity]WallpaperKey
+	// Present reports whether the island already holds each requested key's
+	// decoded preview or recorded failure. Missing prepared keys are
+	// republished by the coordinator under the current revision.
+	Present [wallpaperDemandCapacity]bool
 }
 
 // wallpaperCaption holds pre-fitted captions for one item at the current
@@ -111,6 +118,7 @@ type wallpaperFrame struct {
 	Visible   bool
 	Session   uint64
 	Revision  uint64
+	Keyboard  bool
 	Searching bool
 	Loading   bool
 	Scanning  bool
@@ -275,9 +283,11 @@ func backspaceWallpaperQuery(query string) (string, bool) {
 	return query[:len(query)-size], true
 }
 
-// setItems replaces the scanned file list, preserving activePath selection
-// when present in the filtered list and otherwise selecting the first match.
+// setItems replaces the scanned file list, preferring the active path when it
+// is in the filtered list, then the previously selected path on a rescan, and
+// otherwise selecting the first match.
 func (s *wallpaperState) setItems(files []WallpaperItem, activePath string) {
+	previous := s.selectedPath()
 	s.items = append(s.items[:0], files...)
 	if cap(s.folded) < len(files) {
 		s.folded = make([]string, 0, len(files))
@@ -293,6 +303,14 @@ func (s *wallpaperState) setItems(files []WallpaperItem, activePath string) {
 	s.index = 0
 	if activePath != "" {
 		if found := s.matchIndexForPath(activePath); found >= 0 {
+			s.index = found
+		} else if previous != "" {
+			if found := s.matchIndexForPath(previous); found >= 0 {
+				s.index = found
+			}
+		}
+	} else if previous != "" {
+		if found := s.matchIndexForPath(previous); found >= 0 {
 			s.index = found
 		}
 	}
@@ -372,15 +390,33 @@ func (s *wallpaperState) setQuery(query string) bool {
 // path and whether the wallpaper panel still owns the island. It lets the main
 // loop revalidate interactive apply requests before dispatch.
 func (i *Island) WallpaperSelection() (session, revision uint64, path string, open bool) {
+	session, revision, item, open := i.WallpaperSelectionItem()
+	return session, revision, item.Path, open
+}
+
+// WallpaperSelectionItem returns the current open session, revision and
+// selected item metadata so the main loop can revalidate apply requests and
+// the worker can verify the source file still matches the scanned entry.
+func (i *Island) WallpaperSelectionItem() (session, revision uint64, item WallpaperItem, open bool) {
 	if i == nil {
-		return 0, 0, "", false
+		return 0, 0, WallpaperItem{}, false
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if i.closed || i.state == nil || i.wallpaper == nil || i.state.Panel() != PanelWallpaper {
-		return i.wallpaperSession, 0, "", false
+		return i.wallpaperSession, 0, WallpaperItem{}, false
 	}
-	return i.wallpaper.session, i.wallpaper.revision, i.wallpaper.selectedPath(), true
+	state := i.wallpaper
+	path := state.selectedPath()
+	if path == "" {
+		return state.session, state.revision, WallpaperItem{}, false
+	}
+	for _, match := range state.matches {
+		if state.items[match].Path == path {
+			return state.session, state.revision, state.items[match], true
+		}
+	}
+	return state.session, state.revision, WallpaperItem{Path: path}, true
 }
 
 func (s *wallpaperState) selectedPath() string {
@@ -391,15 +427,47 @@ func (s *wallpaperState) selectedPath() string {
 	return item.Path
 }
 
-// slotItem maps a relative slot around the selected match to an item. Short
-// lists place every distinct match at its natural offset, so a two-item list
-// shows the other file on the right when the first is selected.
-func (s *wallpaperState) slotItem(slot int) (WallpaperItem, int, bool) {
+// slotMatch maps a relative slot around the selected match to a match index.
+// Longer lists wrap circularly through every slot so both neighbours populate
+// and wrapping is continuous. Short lists (1-4) assign every distinct match to
+// a single nearest slot, preferring the right-hand slot on a tie.
+func (s *wallpaperState) slotMatch(slot int) (int, bool) {
 	if s == nil || len(s.matches) == 0 {
-		return WallpaperItem{}, -1, false
+		return -1, false
 	}
-	matchIndex := s.index + slot
-	if matchIndex < 0 || matchIndex >= len(s.matches) {
+	count := len(s.matches)
+	if count >= wallpaperVisibleSlots {
+		return wrapWallpaperIndex(s.index, slot, count), true
+	}
+	var seen [wallpaperVisibleSlots - 1]int
+	seenCount := 0
+	for _, candidate := range wallpaperShortSlotOrder {
+		matchIndex := wrapWallpaperIndex(s.index, candidate, count)
+		duplicate := false
+		for i := 0; i < seenCount; i++ {
+			if seen[i] == matchIndex {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate {
+			continue
+		}
+		if candidate == slot {
+			return matchIndex, true
+		}
+		seen[seenCount] = matchIndex
+		seenCount++
+		if seenCount == count {
+			break
+		}
+	}
+	return -1, false
+}
+
+func (s *wallpaperState) slotItem(slot int) (WallpaperItem, int, bool) {
+	matchIndex, ok := s.slotMatch(slot)
+	if !ok {
 		return WallpaperItem{}, -1, false
 	}
 	return s.items[s.matches[matchIndex]], matchIndex, true
@@ -417,16 +485,32 @@ func (s *wallpaperState) slotMatchForPath(path string) int {
 	return -1
 }
 
-func (s *wallpaperState) demandKeys(scale int32) ([wallpaperWindowSize]WallpaperKey, int) {
-	var keys [wallpaperWindowSize]WallpaperKey
+func (s *wallpaperState) demandKeys(scale int32) ([wallpaperDemandCapacity]WallpaperKey, int) {
+	var keys [wallpaperDemandCapacity]WallpaperKey
 	count := 0
-	for _, slot := range wallpaperRequestOffsets {
+	add := func(slot int) {
 		item, _, ok := s.slotItem(slot)
 		if !ok {
-			continue
+			return
 		}
-		keys[count] = wallPaperKeyFor(item, scale)
-		count++
+		key := wallPaperKeyFor(item, scale)
+		for i := 0; i < count; i++ {
+			if keys[i] == key {
+				return
+			}
+		}
+		if count < len(keys) {
+			keys[count] = key
+			count++
+		}
+	}
+	for _, slot := range wallpaperRequestOffsets {
+		add(slot)
+	}
+	if s.animation.active {
+		for _, slot := range wallpaperTransitionOffsets {
+			add(slot)
+		}
 	}
 	return keys, count
 }

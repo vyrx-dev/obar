@@ -25,6 +25,23 @@ type xkbState struct {
 	ctx    *C.struct_xkb_context
 	keymap *C.struct_xkb_keymap
 	state  *C.struct_xkb_state
+	// Modifier indices are resolved once when the keymap is installed.
+	ctrl []C.xkb_mod_index_t
+	alt  []C.xkb_mod_index_t
+	logo []C.xkb_mod_index_t
+}
+
+func (s *xkbState) modIndicesLocked(keymap *C.struct_xkb_keymap, names ...string) []C.xkb_mod_index_t {
+	indices := make([]C.xkb_mod_index_t, 0, len(names))
+	for _, name := range names {
+		cname := C.CString(name)
+		index := C.xkb_keymap_mod_get_index(keymap, cname)
+		C.free(unsafe.Pointer(cname))
+		if index != C.xkb_mod_index_t(^uint32(0)) {
+			indices = append(indices, index)
+		}
+	}
+	return indices
 }
 
 func newXKBState() *xkbState {
@@ -58,6 +75,9 @@ func (s *xkbState) setKeymap(text []byte) {
 		C.xkb_keymap_unref(s.keymap)
 	}
 	s.keymap, s.state = keymap, state
+	s.ctrl = s.modIndicesLocked(keymap, "Control", "Ctrl")
+	s.alt = s.modIndicesLocked(keymap, "Mod1", "Alt")
+	s.logo = s.modIndicesLocked(keymap, "Mod4", "Super", "Logo")
 }
 
 func (s *xkbState) updateModifiers(depressed, latched, locked, group uint32) {
@@ -71,10 +91,13 @@ func (s *xkbState) updateModifiers(depressed, latched, locked, group uint32) {
 		0, 0, C.xkb_layout_index_t(group))
 }
 
-func (s *xkbState) modActiveLocked(name string) bool {
-	cname := C.CString(name)
-	defer C.free(unsafe.Pointer(cname))
-	return C.xkb_state_mod_name_is_active(s.state, cname, C.XKB_STATE_MODS_EFFECTIVE) > 0
+func (s *xkbState) modActiveLocked(indices []C.xkb_mod_index_t) bool {
+	for _, index := range indices {
+		if C.xkb_state_mod_index_is_active(s.state, index, C.XKB_STATE_MODS_EFFECTIVE) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // resolveKey returns the layout text and effective modifiers for one evdev
@@ -95,9 +118,9 @@ func (s *xkbState) resolveKey(key uint32) (ch rune, ctrl, alt, logo bool) {
 			ch, _ = utf8.DecodeRuneInString(text)
 		}
 	}
-	ctrl = s.modActiveLocked("Control") || s.modActiveLocked("Ctrl")
-	alt = s.modActiveLocked("Mod1") || s.modActiveLocked("Alt")
-	logo = s.modActiveLocked("Mod4") || s.modActiveLocked("Super") || s.modActiveLocked("Logo")
+	ctrl = s.modActiveLocked(s.ctrl)
+	alt = s.modActiveLocked(s.alt)
+	logo = s.modActiveLocked(s.logo)
 	return ch, ctrl, alt, logo
 }
 
@@ -112,6 +135,7 @@ func (s *xkbState) close() {
 		C.xkb_keymap_unref(s.keymap)
 		s.keymap = nil
 	}
+	s.ctrl, s.alt, s.logo = nil, nil, nil
 	if s.ctx != nil {
 		C.xkb_context_unref(s.ctx)
 		s.ctx = nil

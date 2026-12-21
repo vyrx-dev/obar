@@ -3,6 +3,7 @@ package island
 import (
 	"image/color"
 	"math"
+	"unicode/utf8"
 
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
@@ -32,6 +33,43 @@ type wallpaperCardGeom struct {
 }
 
 var wallpaperDrawOrder = [5]int{-2, 2, -1, 1, 0}
+
+// wallpaperOrderedSlots returns all transition candidate slots from farthest
+// to nearest around the live offset, so focal cards paint last and ±3/±4
+// neighbours participate while moving.
+func wallpaperOrderedSlots(offset float64) [wallpaperSlotRange*2 + 1]int {
+	var order [wallpaperSlotRange*2 + 1]int
+	count := 0
+	for slot := -wallpaperSlotRange; slot <= wallpaperSlotRange; slot++ {
+		index := count
+		for index > 0 && wallpaperSlotBefore(slot, order[index-1], offset) {
+			order[index] = order[index-1]
+			index--
+		}
+		order[index] = slot
+		count++
+	}
+	return order
+}
+
+func wallpaperSlotBefore(a, b int, offset float64) bool {
+	distanceA := math.Abs(float64(a) + offset)
+	distanceB := math.Abs(float64(b) + offset)
+	if math.Abs(distanceA-distanceB) > 1e-9 {
+		return distanceA > distanceB
+	}
+	absA, absB := a, b
+	if absA < 0 {
+		absA = -absA
+	}
+	if absB < 0 {
+		absB = -absB
+	}
+	if absA != absB {
+		return absA > absB
+	}
+	return a < b
+}
 
 func layoutWallpaperPill(pillWidth float64) wallpaperLayout {
 	if pillWidth < 1 {
@@ -327,7 +365,7 @@ func drawWallpaperPanel(canvas *render.Canvas, faces *render.FaceSet, scale int3
 		return
 	}
 	if wall.ErrorText != "" && !wall.HasMatch {
-		drawWallpaperMessage(&cards, faces, scale, layout, originX, originY, carouselRect, wall.ErrorText, theme.DangerForeground)
+		drawWallpaperError(&cards, faces, scale, layout, originX, originY, carouselRect, wall.ErrorText, theme.DangerForeground)
 		return
 	}
 	if !wall.HasMatch {
@@ -339,7 +377,8 @@ func drawWallpaperPanel(canvas *render.Canvas, faces *render.FaceSet, scale int3
 		return
 	}
 
-	for _, slot := range wallpaperDrawOrder {
+	order := wallpaperOrderedSlots(offset)
+	for _, slot := range order {
 		index := slot + wallpaperSlotRange
 		if index < 0 || index >= len(wall.Slots) {
 			continue
@@ -359,7 +398,7 @@ func drawWallpaperPanel(canvas *render.Canvas, faces *render.FaceSet, scale int3
 		drawWallpaperCard(&cards, faces, scale, view, geom, card, originX, originY, layout, carouselRect)
 	}
 	if wall.ErrorText != "" {
-		drawWallpaperMessage(&cards, faces, scale, layout, originX, originY, carouselRect, wall.ErrorText, theme.DangerForeground)
+		drawWallpaperError(&cards, faces, scale, layout, originX, originY, carouselRect, wall.ErrorText, theme.DangerForeground)
 	}
 }
 
@@ -398,6 +437,7 @@ func drawWallpaperSearch(canvas *render.Canvas, faces *render.FaceSet, scale int
 		textHeight = interior.Height
 	}
 	baseline := centeredBaselineSet(primary, textTop, textHeight, "Search")
+	caretX := textLeft
 	if wall.Query == "" {
 		placeholder := wallpaperPlaceholderText
 		if !wall.Searching {
@@ -411,19 +451,15 @@ func drawWallpaperSearch(canvas *render.Canvas, faces *render.FaceSet, scale int
 		if maxWidth < 0 {
 			maxWidth = 0
 		}
-		text := render.Ellipsize(func(r rune) int32 { return int32(faces.Primary.Advance(r)) }, wall.Query, maxWidth)
-		canvas.DrawString(primary, textLeft, baseline, text, theme.MenuForeground)
-	}
-	if wall.Searching {
-		caretX := textLeft
-		if wall.Query != "" {
-			maxWidth := textRight - textLeft
-			if maxWidth < 0 {
-				maxWidth = 0
-			}
-			text := render.Ellipsize(func(r rune) int32 { return int32(faces.Primary.Advance(r)) }, wall.Query, maxWidth)
-			caretX = textLeft + int32(primary.MeasureString(text)) + maxInt32(scale, 1)
+		measure := func(r rune) int32 { return int32(faces.Primary.Advance(r)) }
+		fitted := fitWallpaperQueryText(measure, wall.Query, maxWidth, wall.Searching)
+		canvas.DrawString(primary, textLeft, baseline, fitted, theme.MenuForeground)
+		caretX = textLeft + int32(primary.MeasureString(fitted)) + maxInt32(scale, 1)
+		if caretX > textRight {
+			caretX = textRight
 		}
+	}
+	if wall.Searching && wall.Keyboard {
 		caretTop := textTop + px(8, scale)
 		caretHeight := textHeight - px(16, scale)
 		if caretHeight < maxInt32(scale, 1) {
@@ -435,6 +471,109 @@ func drawWallpaperSearch(canvas *render.Canvas, faces *render.FaceSet, scale int
 		clear := wallpaperPhysicalRect(layout.clearHit, originX, originY, scale)
 		drawGlyphInRect(canvas, faces, clear, wallpaperClearGlyph, theme.MenuSecondaryForeground)
 	}
+}
+
+// fitWallpaperQueryText fits a potentially long search query into maxWidth.
+// While editing, an overflowing query keeps its visible suffix (the recently
+// typed characters) with a leading ellipsis; inactive fields keep the start.
+func fitWallpaperQueryText(measure func(rune) int32, text string, maxWidth int32, showSuffix bool) string {
+	if text == "" || maxWidth <= 0 {
+		return ""
+	}
+	total := int64(0)
+	for _, r := range text {
+		total += int64(measure(r))
+	}
+	if total <= int64(maxWidth) {
+		return text
+	}
+	if !showSuffix {
+		return render.Ellipsize(measure, text, maxWidth)
+	}
+	const ellipsis = '…'
+	ellipsisWidth := int64(measure(ellipsis))
+	if ellipsisWidth > int64(maxWidth) {
+		return ""
+	}
+	budget := int64(maxWidth) - ellipsisWidth
+	tailWidth := int64(0)
+	start := len(text)
+	for start > 0 {
+		r, size := utf8.DecodeLastRuneInString(text[:start])
+		width := int64(measure(r))
+		if tailWidth+width > budget {
+			break
+		}
+		tailWidth += width
+		start -= size
+	}
+	if start == 0 {
+		return text
+	}
+	return string(ellipsis) + text[start:]
+}
+
+func fitWallpaperErrorMessage(measure func(rune) int32, text string, maxWidth int32) (string, int32) {
+	if text == "" || maxWidth <= 0 {
+		return "", 0
+	}
+	fitted := render.Ellipsize(measure, text, maxWidth)
+	if fitted == "" {
+		return "", 0
+	}
+	width := int32(0)
+	for _, r := range fitted {
+		width += measure(r)
+	}
+	return fitted, width
+}
+
+// drawWallpaperError paints an error inside a bounded contrasting pill fitted
+// to the carousel width so arbitrary wallpaper pixels never hide the message.
+func drawWallpaperError(canvas *render.Canvas, faces *render.FaceSet, scale int32, layout wallpaperLayout, originX, originY float64, clipRect wl.InputRect, text string, fg color.RGBA) {
+	if text == "" || faces == nil || faces.Primary == nil || clipRect.Width <= 0 || clipRect.Height <= 0 {
+		return
+	}
+	set := &render.FaceSet{Primary: faces.Primary, Fallback: faces.Fallback}
+	edge := px(float64(theme.IslandWallpaperErrorClipInset), scale)
+	pillPadding := px(float64(theme.IslandWallpaperErrorTextInset), scale)
+	maxPillWidth := clipRect.Width - 2*edge
+	if maxPillWidth <= 0 {
+		maxPillWidth = clipRect.Width
+	}
+	maxTextWidth := maxPillWidth - 2*pillPadding
+	if maxTextWidth <= 0 {
+		return
+	}
+	measure := func(r rune) int32 { return int32(set.Primary.Advance(r)) }
+	fitted, textWidth := fitWallpaperErrorMessage(measure, text, maxTextWidth)
+	if fitted == "" {
+		return
+	}
+	pillWidth := textWidth + 2*pillPadding
+	if pillWidth > clipRect.Width {
+		pillWidth = clipRect.Width
+	}
+	if pillWidth < 2*pillPadding {
+		pillWidth = 2 * pillPadding
+	}
+	pillHeight := px(float64(theme.IslandWallpaperErrorPillHeight), scale)
+	if pillHeight > clipRect.Height {
+		pillHeight = clipRect.Height
+	}
+	pillX := clipRect.X + (clipRect.Width-pillWidth)/2
+	pillY := clipRect.Y + clipRect.Height - pillHeight - edge
+	if pillY < clipRect.Y {
+		pillY = clipRect.Y
+	}
+	canvas.FillRoundRect(pillX, pillY, pillWidth, pillHeight,
+		px(float64(theme.IslandWallpaperErrorPillRadius), scale), theme.MenuBackground)
+	textX := pillX + (pillWidth-textWidth)/2
+	if textX < pillX+pillPadding {
+		textX = pillX + pillPadding
+	}
+	baseline := centeredBaselineSet(set, pillY, pillHeight, fitted)
+	canvas.DrawString(set, textX, baseline, fitted, fg)
 }
 
 func drawWallpaperMessage(canvas *render.Canvas, faces *render.FaceSet, scale int32, layout wallpaperLayout, originX, originY float64, clipRect wl.InputRect, text string, fg color.RGBA) {

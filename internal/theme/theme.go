@@ -836,4 +836,8 @@ const (
 	IslandWallpaperAppliedBadgeSize        int32 = 20
 	IslandWallpaperAppliedBadgeInset       int32 = 6
 	IslandWallpaperAppliedBadgeRadius      int32 = 10
+	IslandWallpaperErrorClipInset          int32 = 10
+	IslandWallpaperErrorPillHeight         int32 = 26
+	IslandWallpaperErrorPillRadius         int32 = 13
+	IslandWallpaperErrorTextInset          int32 = 10
 )

@@ -1,11 +1,14 @@
 package island
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/theme"
@@ -332,6 +335,73 @@ func TestWallpaperImmediateRevealMorphAndNoEscapingPixels(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestWallpaperCircularWrapAroundHits(t *testing.T) {
+	faces := testFaces(t, 1)
+	items := make([]WallpaperItem, 10)
+	for i := range items {
+		name := fmt.Sprintf("%02d.png", i)
+		items[i] = WallpaperItem{Path: "/pictures/" + name, Name: name, Size: int64(i + 1), ModTime: int64(1000 + i)}
+	}
+	snap := wallpaperSnapshotForTest(faces, 1, items, items[0].Path)
+	frame := wallpaperTestFrame(1, snap)
+	width, height := WideWidth, WideHeight
+	stride := width * 4
+	pixels := make([]byte, int(stride*height))
+	hits := Draw(pixels, width, height, stride, 1, frame, faces)
+	if !hits.HasWallpaperSearch || hits.WallpaperCards[0].Width == 0 || hits.WallpaperCards[4].Width == 0 {
+		t.Fatalf("wrap-around hits missing: %+v", hits.WallpaperCards)
+	}
+	want := []string{
+		items[8].Path, items[9].Path, items[0].Path, items[1].Path, items[2].Path,
+	}
+	for index, path := range want {
+		if hits.WallpaperPaths[index] != path {
+			t.Fatalf("card %d path = %q, want %q", index, hits.WallpaperPaths[index], path)
+		}
+	}
+}
+
+func TestWallpaperQuerySuffixAndBoundedErrorPill(t *testing.T) {
+	measure := func(r rune) int32 { return 10 }
+	if got := fitWallpaperQueryText(measure, "abcdef", 35, true); got != "…ef" {
+		t.Fatalf("editing suffix fit = %q, want …ef", got)
+	}
+	if got := fitWallpaperQueryText(measure, "abcdef", 35, false); got != "ab…" {
+		t.Fatalf("inactive prefix fit = %q, want ab…", got)
+	}
+	multi := "abécd"
+	suffix := fitWallpaperQueryText(measure, multi, 35, true)
+	if !utf8.ValidString(suffix) || !strings.HasPrefix(suffix, "…") {
+		t.Fatalf("utf-8 suffix fit = %q", suffix)
+	}
+	fitted, width := fitWallpaperErrorMessage(measure, "abécd", 45)
+	if fitted != "abé…" || !utf8.ValidString(fitted) || width > 45 {
+		t.Fatalf("error fit = %q width %d", fitted, width)
+	}
+	// The error backdrop is a bounded contrasting pill inside the carousel clip.
+	faces := testFaces(t, 1)
+	items := wallpaperTestItems()
+	snap := wallpaperSnapshotForTest(faces, 1, items, "")
+	snap.ErrorText = strings.Repeat("错误信息", 40)
+	frame := wallpaperTestFrame(1, snap)
+	pwidth, pheight := WideWidth, WideHeight
+	stride := pwidth * 4
+	pixels := make([]byte, int(stride*pheight))
+	hits := Draw(pixels, pwidth, pheight, stride, 1, frame, faces)
+	if !hits.HasWallpaperSearch || hits.WallpaperCards[2].Width == 0 {
+		t.Fatalf("error over cards hid hits: %+v", hits)
+	}
+	// At scale 1 the carousel clip starts at physical (20,60); the error pill
+	// sits at the bottom inset with an opaque dark backdrop.
+	pillX := int32(20 + 10)
+	pillY := int32(60 + 150 - 26 - 10 + 13)
+	off := int(pillY)*int(stride) + int(pillX+2)*4
+	if pixels[off] != theme.MenuBackground.R || pixels[off+1] != theme.MenuBackground.G ||
+		pixels[off+2] != theme.MenuBackground.B || pixels[off+3] != theme.MenuBackground.A {
+		t.Fatalf("error pill backdrop pixel = %v, want %v", pixels[off:off+4], theme.MenuBackground)
 	}
 }
 

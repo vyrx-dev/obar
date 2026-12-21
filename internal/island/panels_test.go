@@ -467,6 +467,7 @@ func newGestureIsland(t *testing.T, mask PanelMask) (*Island, *gestureCounters) 
 	island := newHeadlessIsland(testBase)
 	stopHeadlessIsland(t, island)
 	island.enabledPanels = mask
+	island.keyboardAttached = true
 	island.setSizeFn = func(int32, int32) error { return nil }
 	island.invalidateFn = func() {}
 	island.hits = gestureHits(PanelNone, false, false)
@@ -1498,6 +1499,21 @@ func TestWallpaperCarouselStatePreservedAcrossOSDRestoreAndApplyPause(t *testing
 	rig.island.mu.Unlock()
 	if paused {
 		t.Fatal("apply completion left panel paused")
+	}
+}
+
+func TestIslandCloseResetsLogicalKeyboardMode(t *testing.T) {
+	island := newHeadlessIsland(testBase)
+	island.enabledPanels = PanelMaskAll
+	island.keyboardAttached = true
+	island.setKeyboardFn = func(uint32) {}
+	island.SetPanel(PanelWallpaper, testBase)
+	if got := island.KeyboardMode(); got != wl.KeyboardOnDemand {
+		t.Fatalf("open wallpaper keyboard mode = %d, want on-demand", got)
+	}
+	island.Close()
+	if got := island.KeyboardMode(); got != wl.KeyboardNone {
+		t.Fatalf("Close keyboard mode = %d, want none", got)
 	}
 }
 

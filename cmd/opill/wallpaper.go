@@ -53,14 +53,15 @@ type wallpaperDecodeResult struct {
 }
 
 type wallpaperSession struct {
-	id     uint64
-	ctx    context.Context
-	cancel context.CancelFunc
-	cache  *wallpaper.Cache
-	tool   *wallpaper.PreviewTool
-	wg     sync.WaitGroup
+	id       uint64
+	ctx      context.Context
+	cancel   context.CancelFunc
+	cache    *wallpaper.Cache
+	initDone chan struct{}
+	wg       sync.WaitGroup
 
 	// All fields below are guarded by wallpaperCoordinator.mu.
+	tool          *wallpaper.PreviewTool
 	demand        island.WallpaperDemand
 	demandSet     bool
 	prepared      map[island.WallpaperKey]*island.WallpaperPreview
@@ -179,19 +180,27 @@ func (c *wallpaperCoordinator) Retired() <-chan struct{} {
 	return c.retired
 }
 
-// TakeUpdate pops one completed worker update for the main loop.
+// TakeUpdate pops one completed worker update for the main loop, clearing the
+// vacated backing slot so the garbage collector can release its image and file
+// references immediately.
 func (c *wallpaperCoordinator) TakeUpdate() (wallpaperUpdate, bool) {
 	if c == nil {
 		return wallpaperUpdate{}, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.pendingUpdates) == 0 {
+	n := len(c.pendingUpdates)
+	if n == 0 {
 		return wallpaperUpdate{}, false
 	}
 	update := c.pendingUpdates[0]
 	copy(c.pendingUpdates, c.pendingUpdates[1:])
-	c.pendingUpdates = c.pendingUpdates[:len(c.pendingUpdates)-1]
+	c.pendingUpdates[n-1] = wallpaperUpdate{}
+	if n == 1 {
+		c.pendingUpdates = nil
+	} else {
+		c.pendingUpdates = c.pendingUpdates[:n-1]
+	}
 	return update, true
 }
 
@@ -264,7 +273,6 @@ func (c *wallpaperCoordinator) Reconcile(demand island.WallpaperDemand) {
 		return
 	}
 	var retire *wallpaperSession
-	var startNew *wallpaperSession
 	var wakeSession *wallpaperSession
 	c.mu.Lock()
 	if c.closed {
@@ -276,6 +284,7 @@ func (c *wallpaperCoordinator) Reconcile(demand island.WallpaperDemand) {
 	}
 	if !demand.Open || demand.Session == 0 {
 		c.hasPending = false
+		c.pendingDemand = island.WallpaperDemand{}
 		if c.session != nil {
 			retire = c.session
 			c.session = nil
@@ -306,13 +315,16 @@ func (c *wallpaperCoordinator) Reconcile(demand island.WallpaperDemand) {
 			}
 			return
 		}
-		startNew = c.createSessionLocked(demand.Session)
+		c.createSessionLocked(demand.Session)
 	}
 	if c.session != nil {
+		c.hasPending = false
+		c.pendingDemand = island.WallpaperDemand{}
 		wakeSession = c.session
 		wakeSession.demand = demand
 		wakeSession.demandSet = true
 		c.prunePreparedLocked(wakeSession, demand)
+		c.republishMissingLocked(wakeSession, demand)
 		select {
 		case wakeSession.previewWake <- struct{}{}:
 		default:
@@ -322,12 +334,10 @@ func (c *wallpaperCoordinator) Reconcile(demand island.WallpaperDemand) {
 	if retire != nil {
 		go c.retireSession(retire)
 	}
-	_ = startNew
 }
 
 func (c *wallpaperCoordinator) createSessionLocked(sessionID uint64) *wallpaperSession {
 	cache := c.newCache()
-	tool := c.newTool()
 	c.cacheCreations++
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &wallpaperSession{
@@ -335,17 +345,36 @@ func (c *wallpaperCoordinator) createSessionLocked(sessionID uint64) *wallpaperS
 		ctx:         ctx,
 		cancel:      cancel,
 		cache:       cache,
-		tool:        tool,
+		initDone:    make(chan struct{}),
 		prepared:    make(map[island.WallpaperKey]*island.WallpaperPreview),
 		failed:      make(map[island.WallpaperKey]struct{}),
 		known:       make(map[string]struct{}),
 		previewWake: make(chan struct{}, 1),
 	}
 	c.session = s
-	s.wg.Add(1)
+	s.wg.Add(2)
+	go c.runInit(s)
 	go c.runPreviewWorker(s)
 	c.startScanLocked(s)
 	return s
+}
+
+// runInit discovers the preview tool off the main loop and without the
+// coordinator mutex held. Cancellation discards the result without publishing.
+func (c *wallpaperCoordinator) runInit(s *wallpaperSession) {
+	defer s.wg.Done()
+	defer close(s.initDone)
+	var tool *wallpaper.PreviewTool
+	if s.ctx.Err() == nil && c.newTool != nil {
+		tool = c.newTool()
+	}
+	c.mu.Lock()
+	if c.closed || c.session != s || s.ctx.Err() != nil {
+		c.mu.Unlock()
+		return
+	}
+	s.tool = tool
+	c.mu.Unlock()
 }
 
 func (c *wallpaperCoordinator) startScanLocked(s *wallpaperSession) {
@@ -359,7 +388,13 @@ func (c *wallpaperCoordinator) startScanLocked(s *wallpaperSession) {
 }
 
 func (c *wallpaperCoordinator) prunePreparedLocked(s *wallpaperSession, demand island.WallpaperDemand) {
-	if s == nil || !demand.Visible || demand.Count == 0 {
+	if s == nil || !demand.Visible {
+		return
+	}
+	if demand.Count == 0 {
+		// An effectively visible zero-match search has no cards; drop retained
+		// views so clearing the query genuinely re-requests them.
+		clear(s.prepared)
 		return
 	}
 	keep := make(map[island.WallpaperKey]struct{}, demand.Count)
@@ -375,8 +410,62 @@ func (c *wallpaperCoordinator) prunePreparedLocked(s *wallpaperSession, demand i
 	}
 }
 
+func (c *wallpaperCoordinator) previewQueuedLocked(session, revision uint64, key island.WallpaperKey) bool {
+	for index := range c.pendingUpdates {
+		update := c.pendingUpdates[index]
+		if update.kind == wallpaperUpdatePreview && update.session == session &&
+			update.revision == revision && update.key == key {
+			return true
+		}
+	}
+	return false
+}
+
+// republishMissingLocked requeues already prepared previews (or recorded
+// genuine failures) that the island has not accepted under the current
+// revision. Queued delivery is never treated as acceptance; only the island's
+// Present flags confirm retention.
+func (c *wallpaperCoordinator) republishMissingLocked(s *wallpaperSession, demand island.WallpaperDemand) {
+	if s == nil || !demand.Visible {
+		return
+	}
+	for i := 0; i < demand.Count && i < len(demand.Keys) && i < len(demand.Present); i++ {
+		if demand.Present[i] {
+			continue
+		}
+		key := demand.Keys[i]
+		if key.Path == "" || c.previewQueuedLocked(s.id, demand.Revision, key) {
+			continue
+		}
+		if preview := s.prepared[key]; preview != nil {
+			c.queueUpdateLocked(wallpaperUpdate{
+				kind:     wallpaperUpdatePreview,
+				session:  s.id,
+				revision: demand.Revision,
+				key:      key,
+				preview:  preview,
+			})
+			continue
+		}
+		if _, failed := s.failed[key]; failed {
+			c.queueUpdateLocked(wallpaperUpdate{
+				kind:     wallpaperUpdatePreview,
+				session:  s.id,
+				revision: demand.Revision,
+				key:      key,
+				failed:   true,
+			})
+		}
+	}
+}
+
 func (c *wallpaperCoordinator) runScan(s *wallpaperSession) {
 	defer s.wg.Done()
+	select {
+	case <-s.ctx.Done():
+		return
+	case <-s.initDone:
+	}
 	select {
 	case <-s.ctx.Done():
 		return
@@ -385,6 +474,9 @@ func (c *wallpaperCoordinator) runScan(s *wallpaperSession) {
 	roots := []string(nil)
 	if c.rootsFn != nil {
 		roots = c.rootsFn()
+	}
+	if s.ctx.Err() != nil {
+		return
 	}
 	remembered := ""
 	if c.statePath != "" && c.stateLoadFn != nil {
@@ -458,6 +550,7 @@ func (c *wallpaperCoordinator) runScan(s *wallpaperSession) {
 func (c *wallpaperCoordinator) queueUpdateLocked(update wallpaperUpdate) {
 	if len(c.pendingUpdates) >= maxPendingWallpaperUpdates {
 		copy(c.pendingUpdates, c.pendingUpdates[1:])
+		c.pendingUpdates[len(c.pendingUpdates)-1] = wallpaperUpdate{}
 		c.pendingUpdates = c.pendingUpdates[:len(c.pendingUpdates)-1]
 	}
 	c.pendingUpdates = append(c.pendingUpdates, update)
@@ -526,10 +619,13 @@ func (c *wallpaperCoordinator) decodePreview(ctx context.Context, s *wallpaperSe
 	if s.cache == nil {
 		return nil, errors.New("wallpaper: cache unavailable")
 	}
+	c.mu.Lock()
+	tool := s.tool
+	c.mu.Unlock()
 	if c.decodeHook != nil {
-		return c.decodeHook(ctx, s.cache, s.tool, key)
+		return c.decodeHook(ctx, s.cache, tool, key)
 	}
-	canonical, err := s.cache.PreviewCanonical(ctx, key.Path, s.tool)
+	canonical, err := s.cache.PreviewCanonicalChecked(ctx, key.Path, key.Size, key.ModTime, tool)
 	if err != nil {
 		return nil, err
 	}
@@ -548,6 +644,11 @@ func (c *wallpaperCoordinator) decodePreview(ctx context.Context, s *wallpaperSe
 
 func (c *wallpaperCoordinator) runPreviewWorker(s *wallpaperSession) {
 	defer s.wg.Done()
+	select {
+	case <-s.ctx.Done():
+		return
+	case <-s.initDone:
+	}
 	for {
 		if s.ctx.Err() != nil {
 			return
@@ -676,17 +777,30 @@ func (c *wallpaperCoordinator) publishPreview(s *wallpaperSession, key island.Wa
 func (c *wallpaperCoordinator) retireSession(s *wallpaperSession) {
 	defer c.retireWG.Done()
 	c.mu.Lock()
-	filtered := c.pendingUpdates[:0]
-	for _, update := range c.pendingUpdates {
+	pending := c.pendingUpdates
+	filtered := pending[:0]
+	for index := range pending {
+		update := pending[index]
 		if update.session != s.id {
 			filtered = append(filtered, update)
 		}
 	}
-	c.pendingUpdates = filtered
+	for index := len(filtered); index < len(pending); index++ {
+		pending[index] = wallpaperUpdate{}
+	}
+	if len(filtered) == 0 {
+		c.pendingUpdates = nil
+	} else {
+		c.pendingUpdates = filtered
+	}
+	if !c.hasPending {
+		c.pendingDemand = island.WallpaperDemand{}
+	}
 	s.prepared = nil
 	s.failed = nil
 	s.known = nil
 	s.demandSet = false
+	s.demand = island.WallpaperDemand{}
 	cache := s.cache
 	c.mu.Unlock()
 
@@ -721,6 +835,7 @@ func (c *wallpaperCoordinator) Close() {
 	}
 	c.closed = true
 	c.hasPending = false
+	c.pendingDemand = island.WallpaperDemand{}
 	var active *wallpaperSession
 	if c.session != nil {
 		active = c.session
@@ -734,6 +849,13 @@ func (c *wallpaperCoordinator) Close() {
 		go c.retireSession(active)
 	}
 	c.retireWG.Wait()
+	c.mu.Lock()
+	for index := range c.pendingUpdates {
+		c.pendingUpdates[index] = wallpaperUpdate{}
+	}
+	c.pendingUpdates = nil
+	c.pendingDemand = island.WallpaperDemand{}
+	c.mu.Unlock()
 }
 
 // prepareWallpaperPreview builds one immutable backing allocation containing

@@ -40,6 +40,13 @@ func (c *Cache) PreviewCanonical(ctx context.Context, path string, tool *Preview
 	return c.Preview(ctx, path, WarmWidth, WarmHeight, tool)
 }
 
+// PreviewCanonicalChecked requests the shared canonical preview only when the
+// source still matches the scanned size and modification time, and remains a
+// regular non-symlink file.
+func (c *Cache) PreviewCanonicalChecked(ctx context.Context, path string, size, modTime int64, tool *PreviewTool) (*image.RGBA, error) {
+	return c.preview(ctx, path, WarmWidth, WarmHeight, &sourceMeta{size: size, modTime: modTime}, tool)
+}
+
 // PreviewTool renders one 16:9 JPEG preview out of process. The child owns the
 // full-size decode, so the bar only ever decodes the small JPEG.
 type PreviewTool struct {

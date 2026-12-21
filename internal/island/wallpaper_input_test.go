@@ -1,6 +1,7 @@
 package island
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -39,6 +40,7 @@ func newWallpaperTestRig(t *testing.T, scale int32, activePath string) *wallpape
 	rig.pixels = make([]byte, int(rig.stride*rig.height))
 	island.nowFn = rig.clock.Now
 	island.faces = rig.faces
+	island.keyboardAttached = true
 	island.outputLogicalWidth = WideWidth
 	island.enabledPanels = PanelMaskAll
 	island.setSizeFn = func(int32, int32) error { return nil }
@@ -351,6 +353,273 @@ func TestWallpaperWheelAndHorizontalScrollNavigation(t *testing.T) {
 	rig.island.onScroll(center.X+10, center.Y+10, 17)
 	if wp.index != 4 { // 2 + 17 = 19 mod 5 = 4
 		t.Fatalf("burst selection = %d, want 4", wp.index)
+	}
+}
+
+func TestWallpaperDemandAdvertisesMissingAndPresentKeys(t *testing.T) {
+	rig := newWallpaperTestRig(t, 1, "/pictures/charlie.png")
+	demand := rig.island.WallpaperDemand()
+	if demand.Count == 0 || !demand.Open || !demand.Visible {
+		t.Fatalf("initial demand = %+v", demand)
+	}
+	if demand.Present[0] {
+		t.Fatal("initial demand advertised an unloaded preview as present")
+	}
+	preview := makeWallpaperTestPreview(1)
+	key := demand.Keys[0]
+	if !rig.island.SetWallpaperPreview(demand.Session, demand.Revision, key, preview, false) {
+		t.Fatal("SetWallpaperPreview rejected requested key")
+	}
+	demand = rig.island.WallpaperDemand()
+	if !demand.Present[0] {
+		t.Fatal("demand did not advertise accepted preview as present")
+	}
+	rig.typeText("zzz")
+	zero := rig.island.WallpaperDemand()
+	if zero.Count != 0 || !zero.Open || !zero.Visible {
+		t.Fatalf("zero-match demand = %+v", zero)
+	}
+}
+
+func TestWallpaperHoverBothSideCards(t *testing.T) {
+	rig := newWallpaperTestRig(t, 1, "/pictures/charlie.png")
+	hits := rig.draw()
+	wp := rig.wallpaper()
+	for _, tc := range []struct {
+		card int
+		slot int
+	}{
+		{card: 1, slot: -1},
+		{card: 3, slot: 1},
+		{card: 4, slot: 2},
+	} {
+		rect := hits.WallpaperCards[tc.card]
+		if rect.Width == 0 {
+			t.Fatalf("card %d missing hit rect", tc.card)
+		}
+		rig.island.onHover(rect.X+rect.Width/2, rect.Y+rect.Height/2, true)
+		if !wp.hasHover || wp.hoverSlot != tc.slot {
+			t.Fatalf("card %d hover = %v/%d, want %d", tc.card, wp.hasHover, wp.hoverSlot, tc.slot)
+		}
+	}
+	rig.island.onHover(0, 0, false)
+	if wp.hasHover {
+		t.Fatal("pointer leave retained wallpaper hover")
+	}
+}
+
+func TestWallpaperConcurrentVerticalScrollPreviewAndCollapse(t *testing.T) {
+	rig := newWallpaperTestRig(t, 1, "/pictures/charlie.png")
+	hits := rig.draw()
+	center := hits.WallpaperCards[2]
+	x, y := center.X+10, center.Y+10
+	preview := makeWallpaperTestPreview(1)
+	now := rig.clock.now
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < 300; i++ {
+			rig.island.onScroll(x, y, 1)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < 300; i++ {
+			demand := rig.island.WallpaperDemand()
+			if demand.Open && demand.Count > 0 && demand.Keys[0].Path != "" {
+				rig.island.SetWallpaperPreview(demand.Session, demand.Revision, demand.Keys[0], preview, false)
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		for i := 0; i < 60; i++ {
+			rig.island.SetPanel(PanelNone, now)
+			rig.island.SetPanel(PanelWallpaper, now)
+		}
+	}()
+	close(start)
+	wg.Wait()
+}
+
+func TestWallpaperNonvisualUpdatePreservesFinalSettledFrame(t *testing.T) {
+	rig := newWallpaperTestRig(t, 1, "/pictures/charlie.png")
+	rig.key(wl.KeyEvent{Key: wl.KeyRight})
+	if !rig.wallpaper().animation.active {
+		t.Fatal("Right key did not start snap")
+	}
+	rig.clock.now = rig.clock.now.Add(theme.IslandWallpaperSnapDuration - 10*time.Millisecond)
+	rig.island.Advance(rig.clock.now)
+	if !rig.wallpaper().animation.active {
+		t.Fatal("snap completed before penultimate frame")
+	}
+	rig.island.draw(rig.pixels, rig.width, rig.height, rig.stride, rig.scale)
+	if rig.island.hits.WallpaperCards[2].Width != 0 {
+		t.Fatal("penultimate snap frame published hit rects")
+	}
+	rig.invalidations = 0
+	rig.clock.now = rig.clock.now.Add(30 * time.Millisecond)
+	// A nonvisual media update lands after the snap deadline but before the
+	// final compositor callback.
+	rig.island.SetMedia(MediaInfo{Title: "Updated", Artist: "Artist", Visible: true}, rig.clock.now)
+	if rig.invalidations == 0 {
+		t.Fatal("nonvisual update swallowed final snap frame invalidation")
+	}
+	rig.island.draw(rig.pixels, rig.width, rig.height, rig.stride, rig.scale)
+	if rig.island.hits.WallpaperCards[2].Width == 0 {
+		t.Fatal("final settled frame did not restore hit rects")
+	}
+}
+
+func TestWallpaperPointerOnlyModeDisablesSearchButKeepsPointerActions(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		attached    bool
+		unsupported bool
+	}{
+		{name: "no keyboard router", attached: false},
+		{name: "compositor lacks on-demand", attached: true, unsupported: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newWallpaperTestRig(t, 1, "/pictures/charlie.png")
+			rig.island.keyboardAttached = tc.attached
+			rig.island.keyboardOnDemandUnavailable = tc.unsupported
+			rig.island.reconcileKeyboardLocked(PanelWallpaper)
+			if got := rig.island.KeyboardMode(); got != wl.KeyboardNone {
+				t.Fatalf("pointer-only keyboard mode = %d, want none", got)
+			}
+			wp := rig.wallpaper()
+			hits := rig.draw()
+			toggle := hits.WallpaperToggle
+			rig.island.onPress(toggle.X+toggle.Width/2, toggle.Y+toggle.Height/2, wl.BtnLeft, 1)
+			field := hits.WallpaperField
+			rig.island.onPress(field.X+field.Width/2, field.Y+field.Height/2, wl.BtnLeft, 2)
+			if wp.searching {
+				t.Fatal("pointer-only mode activated search")
+			}
+			rig.island.mu.Lock()
+			paused := rig.island.state.panelPaused
+			rig.island.mu.Unlock()
+			if paused {
+				t.Fatal("pointer-only mode paused inactivity for unavailable search")
+			}
+			rig.key(wl.KeyEvent{Key: wl.KeyRight})
+			if wp.index != 2 {
+				t.Fatalf("pointer-only keyboard event moved selection to %d", wp.index)
+			}
+			// Pointer wheel scrolling still navigates.
+			center := hits.WallpaperCards[2]
+			rig.island.onScroll(center.X+10, center.Y+10, 1)
+			if wp.index != 3 || !wp.animation.active {
+				t.Fatalf("pointer-only wheel = index %d active=%v", wp.index, wp.animation.active)
+			}
+			rig.advance(theme.IslandWallpaperSnapDuration)
+			hits = rig.draw()
+			// Side-card recentering still works.
+			right := hits.WallpaperCards[3]
+			rig.island.onPress(right.X+right.Width/2, right.Y+right.Height/2, wl.BtnLeft, 3)
+			if wp.index != 4 {
+				t.Fatalf("pointer-only side press index = %d, want 4", wp.index)
+			}
+			rig.advance(theme.IslandWallpaperSnapDuration)
+			// Centre-card apply still works.
+			hits = rig.draw()
+			type applied struct {
+				session, id uint64
+				path        string
+			}
+			applies := make(chan applied, 1)
+			rig.island.callbacks.OnWallpaperApply = func(session, revision, id uint64, path string) {
+				applies <- applied{session: session, id: id, path: path}
+			}
+			center = hits.WallpaperCards[2]
+			rig.island.onPress(center.X+center.Width/2, center.Y+10, wl.BtnLeft, 4)
+			select {
+			case got := <-applies:
+				if got.path != "/pictures/echo.png" || got.id == 0 {
+					t.Fatalf("pointer-only apply = %+v", got)
+				}
+			default:
+				t.Fatal("pointer-only centre press did not request apply")
+			}
+		})
+	}
+}
+
+func TestWallpaperPointerOnlyDrawSuppressesCaret(t *testing.T) {
+	faces := testFaces(t, 1)
+	items := wallpaperTestItems()
+	frameFor := func(keyboard bool) Frame {
+		state := newWallpaperState(3)
+		state.setItems(items, "")
+		snap := state.snapshot(testBase, 1, true, "")
+		snap.Visible = true
+		frame := wallpaperTestFrame(1, snap)
+		frame.Wallpaper.Query = "alpha"
+		frame.Wallpaper.Searching = true
+		frame.Wallpaper.Keyboard = keyboard
+		return frame
+	}
+	width, height := WideWidth, WideHeight
+	stride := width * 4
+	withCaret := make([]byte, int(stride*height))
+	withoutCaret := make([]byte, int(stride*height))
+	Draw(withCaret, width, height, stride, 1, frameFor(true), faces)
+	Draw(withoutCaret, width, height, stride, 1, frameFor(false), faces)
+	if countDifferentPixels(withCaret, withoutCaret) == 0 {
+		t.Fatal("keyboard availability did not control caret rendering")
+	}
+}
+
+func TestWallpaperCompleteApplyAtomicSessionClose(t *testing.T) {
+	rig := newWallpaperTestRig(t, 1, "/pictures/charlie.png")
+	type applied struct {
+		session, id uint64
+		path        string
+	}
+	applies := make(chan applied, 2)
+	rig.island.callbacks.OnWallpaperApply = func(session, revision, id uint64, path string) {
+		applies <- applied{session: session, id: id, path: path}
+	}
+	hits := rig.draw()
+	center := hits.WallpaperCards[2]
+	rig.island.onPress(center.X+center.Width/2, center.Y+10, wl.BtnLeft, 1)
+	first := <-applies
+	// Close and reopen a new session before the older apply completes.
+	rig.island.SetPanel(PanelNone, rig.clock.now)
+	rig.clock.now = rig.clock.now.Add(time.Second)
+	rig.island.SetPanel(PanelWallpaper, rig.clock.now)
+	rig.clock.now = rig.clock.now.Add(MorphDuration)
+	rig.island.Advance(rig.clock.now)
+	reopened := rig.wallpaper()
+	if reopened == nil || reopened.session == first.session {
+		t.Fatalf("reopen state = %+v, want new session after %d", reopened, first.session)
+	}
+	if rig.island.CompleteWallpaperApply(first.session, first.id, first.path, "", rig.clock.now) {
+		t.Fatal("late completion accepted for reopened session")
+	}
+	if rig.island.Panel() != PanelWallpaper || rig.wallpaper() == nil || rig.wallpaper().session != reopened.session {
+		t.Fatal("late completion closed or mutated the reopened session")
+	}
+	// A matching completion for the reopened session closes it atomically.
+	demand := rig.island.WallpaperDemand()
+	if !rig.island.SetWallpaperFiles(demand.Session, wallpaperTestItems(), "/pictures/charlie.png", nil) {
+		t.Fatal("SetWallpaperFiles rejected reopened session")
+	}
+	hits = rig.draw()
+	center = hits.WallpaperCards[2]
+	rig.island.onPress(center.X+center.Width/2, center.Y+10, wl.BtnLeft, 2)
+	second := <-applies
+	if !rig.island.CompleteWallpaperApply(second.session, second.id, second.path, "", rig.clock.now) {
+		t.Fatal("matching apply completion rejected")
+	}
+	if rig.island.Panel() != PanelNone || rig.wallpaper() != nil {
+		t.Fatalf("matching completion left panel=%v wallpaper=%v", rig.island.Panel(), rig.wallpaper())
 	}
 }
 

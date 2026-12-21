@@ -108,7 +108,11 @@ type Island struct {
 	pointer      *wl.PointerRouter
 	keyboard     *wl.KeyboardRouter
 	ownsKeyboard bool
-	faces        *render.FaceSet
+	// keyboardAttached tracks a real input router; keyboardOnDemandUnavailable
+	// is a test seam for compositors without layer-shell on-demand support.
+	keyboardAttached            bool
+	keyboardOnDemandUnavailable bool
+	faces                       *render.FaceSet
 
 	// Optional hooks for unit testing surface resize / invalidation races and
 	// panel lifecycle without a Wayland compositor.
@@ -292,6 +296,27 @@ func NewWithOptions(client *wl.Client, output *wl.Output, info wl.OutputInfo, fa
 	return instance, nil
 }
 
+// NewHeadless constructs an offscreen Island with deterministic resting state
+// for integration tests and tooling that exercise state transitions without a
+// Wayland compositor.
+func NewHeadless(now time.Time) *Island {
+	state := NewState()
+	state.Tick(now)
+	geometry := NewGeometry()
+	geometry.SetMode(ModeClock, now)
+	return &Island{
+		state:                state,
+		geom:                 geometry,
+		tier:                 TierCompact,
+		appliedTier:          TierCompact,
+		enabledPanels:        PanelMaskAll,
+		expiries:             make(chan struct{}, 1),
+		mediaViewChanges:     make(chan struct{}, 1),
+		wallpaperViewChanges: make(chan struct{}, 1),
+		paintScale:           1,
+	}
+}
+
 // AttachPointer registers press, scroll and hover handlers on the surface.
 func (i *Island) AttachPointer(router *wl.PointerRouter) {
 	if i == nil || router == nil || i.surface == nil {
@@ -331,6 +356,9 @@ func (i *Island) AttachKeyboard(routers ...*wl.KeyboardRouter) {
 		owned = created != nil
 	}
 	if router == nil {
+		i.mu.Lock()
+		i.keyboardAttached = false
+		i.mu.Unlock()
 		i.keyboardFailureOnce.Do(func() {
 			log.Printf("opill: keyboard unavailable; wallpaper search will ignore text input")
 		})
@@ -339,11 +367,15 @@ func (i *Island) AttachKeyboard(routers ...*wl.KeyboardRouter) {
 	i.mu.Lock()
 	i.keyboard = router
 	i.ownsKeyboard = owned
+	i.keyboardAttached = true
 	i.mu.Unlock()
 	router.On(i.surface.Surface(), i.onKey)
 }
 
 func (i *Island) keyboardOnDemandSupported() bool {
+	if i.keyboardOnDemandUnavailable {
+		return false
+	}
 	if i.setKeyboardFn != nil {
 		return true
 	}
@@ -353,6 +385,12 @@ func (i *Island) keyboardOnDemandSupported() bool {
 	// Headless tests have no Wayland client; expose the logical lifecycle so
 	// keyboard mode reconciliation remains testable.
 	return i.surface == nil
+}
+
+// keyboardAvailableLocked reports whether text entry can actually work, which
+// requires both an attached router and compositor on-demand keyboard support.
+func (i *Island) keyboardAvailableLocked() bool {
+	return i.keyboardAttached && i.keyboardOnDemandSupported()
 }
 
 // KeyboardMode returns the last requested layer-surface keyboard mode.
@@ -367,8 +405,9 @@ func (i *Island) KeyboardMode() uint32 {
 
 func (i *Island) reconcileKeyboardLocked(panel PanelKind) {
 	desired := uint32(wl.KeyboardNone)
+	available := i.keyboardAvailableLocked()
 	if panel == PanelWallpaper {
-		if i.keyboardOnDemandSupported() {
+		if available {
 			desired = wl.KeyboardOnDemand
 		} else {
 			i.keyboardFailureOnce.Do(func() {
@@ -436,6 +475,8 @@ func (i *Island) Close() {
 	i.mediaCardSession++
 	i.discardWallpaperLocked()
 	i.notifyWallpaperDemandLocked()
+	i.keyboardMode = wl.KeyboardNone
+	i.keyboardAttached = false
 	surface := i.surface
 	pointer := i.pointer
 	keyboard := i.keyboard
@@ -626,8 +667,9 @@ func (i *Island) cleanupScrubLocked(now time.Time) bool {
 func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
 	i.syncWallpaperPanelLocked()
 	i.reconcileWallpaperPauseLocked(now)
+	wallWas, wallActive := false, false
 	if i.wallpaper != nil {
-		i.wallpaper.stepAnimation(now)
+		wallWas, wallActive = i.wallpaper.stepAnimation(now)
 	}
 	pillMoved := i.geom.SetTargetPanel(i.state.Mode, i.state.Panel(), len(i.state.Workspaces), i.state.Recording, now)
 	wsMoved := false
@@ -658,7 +700,7 @@ func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
 	}
 	i.scheduleTimerLocked(now)
 	return islandAction{
-		invalidate: force || pillMoved || wsMoved || syncTier || scrubChanged,
+		invalidate: force || pillMoved || wsMoved || syncTier || scrubChanged || wallWas || wallActive,
 		syncTier:   syncTier,
 	}
 }
@@ -1714,6 +1756,7 @@ func (i *Island) Advance(now time.Time) bool {
 		wallWas, wallActive = i.wallpaper.stepAnimation(now)
 	}
 	syncTier := i.resolveTierLocked(animating)
+	i.notifyWallpaperDemandLocked()
 	action := islandAction{
 		invalidate: animating || wasAnimating || wallWas || wallActive || syncTier,
 		syncTier:   syncTier,
@@ -1862,6 +1905,7 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 			int32(math.Round(layout.focalW)), int32(math.Round(float64(theme.IslandWallpaperSideWidth))))
 		wallpaperFrameValue = i.wallpaper.snapshot(now, operationScale, i.wallpaper.searching, "")
 		wallpaperFrameValue.Visible = i.wallpaperEffectivelyVisibleLocked()
+		wallpaperFrameValue.Keyboard = i.keyboardAvailableLocked()
 	}
 	i.notifyWallpaperDemandLocked()
 	mediaPosition, mediaPositionKnown := i.resolvedMediaPositionLocked(now)
@@ -1951,6 +1995,7 @@ func (i *Island) onFrame() {
 		wallWas, wallActive = i.wallpaper.stepAnimation(now)
 	}
 	syncTier := i.resolveTierLocked(animating)
+	i.notifyWallpaperDemandLocked()
 	action := islandAction{
 		invalidate: animating || wasAnimating || wallWas || wallActive || syncTier,
 		syncTier:   syncTier,
@@ -2353,9 +2398,7 @@ func (i *Island) onScroll(x, y int32, notches int) {
 		case PanelQuick:
 			// Quick panel sliders are wired in a later phase; consume scroll.
 		case PanelWallpaper:
-			i.mu.Unlock()
-			i.applyAction(i.scrollWallpaperLocked(notches, now))
-			return
+			action = i.scrollWallpaperLocked(notches, now)
 		case PanelNotifications:
 			i.state.TouchPanel(now)
 			action = i.finishUpdateLocked(now, false)

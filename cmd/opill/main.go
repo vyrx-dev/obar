@@ -184,8 +184,12 @@ func main() {
 	var wallpaperManager *wallpaper.Manager
 	var wallpaperRoots []string
 	var wallpaperStatePath string
+	wallpaperConfigDir := cfg.WallpaperDir
+	resolveConfiguredRoots := func() []string {
+		return resolveWallpaperRoots(wallpaperConfigDir)
+	}
 	if *benchMorph == 0 {
-		wallpaperRoots = resolveWallpaperRoots(cfg.WallpaperDir)
+		wallpaperRoots = resolveConfiguredRoots()
 		if path, stateErr := wallpaper.StatePath(); stateErr != nil {
 			log.Printf("opill: wallpaper state: %v", stateErr)
 		} else {
@@ -250,16 +254,10 @@ func main() {
 	volumeSteps := make(chan int, 8)
 	wallpaperApplyRequests := make(chan wallpaperApplyRequest, actionQueueSize)
 	wallpaperMutations := make(chan wallpaperMutationResult, 8)
-	currentWallpaperRoots := func() []string {
-		if len(wallpaperRoots) > 0 {
-			return append([]string(nil), wallpaperRoots...)
-		}
-		return resolveWallpaperRoots(cfg.WallpaperDir)
-	}
 	var wallpaperCoordinator *wallpaperCoordinator
 	if *benchMorph == 0 {
 		wallpaperCoordinator = newWallpaperCoordinator(wallpaperCoordinatorOptions{
-			rootsFn:   currentWallpaperRoots,
+			rootsFn:   resolveConfiguredRoots,
 			statePath: wallpaperStatePath,
 			scale:     scale,
 		})
@@ -600,7 +598,7 @@ func main() {
 				return
 			}
 			verb, arg := request.verb, request.arg
-			roots := currentWallpaperRoots()
+			configDir := wallpaperConfigDir
 			wallpaperMutationSeq++
 			sequence := wallpaperMutationSeq
 			reqCopy := request
@@ -609,7 +607,14 @@ func main() {
 				defer wallpaperMutationWG.Done()
 				ctx, cancel := context.WithTimeout(runCtx, wallpaperChangeTimeout)
 				defer cancel()
-				result, err := executeWallpaperChange(ctx, wallpaperManager, roots, wallpaperStatePath, outputs, verb, arg)
+				roots := resolveWallpaperRoots(configDir)
+				var result wallpaper.ChangeResult
+				var err error
+				if ctx.Err() != nil {
+					err = ctx.Err()
+				} else {
+					result, err = executeWallpaperChange(ctx, wallpaperManager, roots, wallpaperStatePath, outputs, verb, arg)
+				}
 				mutation := wallpaperMutationResult{
 					path:     result.Path,
 					previous: result.Previous,
@@ -674,9 +679,7 @@ func main() {
 			}
 		}
 		if result.interactive {
-			if instance.SetWallpaperApplyResult(result.session, result.applyID, result.path, "", now) {
-				instance.SetPanel(island.PanelNone, now)
-			}
+			instance.CompleteWallpaperApply(result.session, result.applyID, result.path, "", now)
 		}
 		if result.request != nil {
 			result.request.reply <- "ok " + result.path
@@ -686,7 +689,7 @@ func main() {
 
 	dispatchInteractiveWallpaperApply := func(request wallpaperApplyRequest) {
 		now := time.Now()
-		ok, message := validateInteractiveWallpaperRequest(instance, request)
+		item, ok, message := validateInteractiveWallpaperRequest(instance, request)
 		if !ok {
 			if message != "" {
 				instance.SetWallpaperApplyResult(request.Session, request.ID, "", message, now)
@@ -703,18 +706,14 @@ func main() {
 			return
 		}
 		outputs := allNamedOutputs(client)
-		roots := currentWallpaperRoots()
-		if err := validateWallpaperApplyOutputs(outputs, roots, request.Path); err != nil {
-			wallpaperGate.end()
-			instance.SetWallpaperApplyResult(request.Session, request.ID, "", conciseWallpaperError(err), now)
-			return
-		}
+		configDir := wallpaperConfigDir
 		wallpaperMutationSeq++
 		sequence := wallpaperMutationSeq
 		wallpaperMutationWG.Add(1)
 		go func() {
 			defer wallpaperMutationWG.Done()
-			applyErr, stateErr := executeInteractiveWallpaperApply(wallpaperManager, wallpaperStatePath, outputs, request.Path)
+			roots := resolveWallpaperRoots(configDir)
+			applyErr, stateErr := executeInteractiveWallpaperApply(wallpaperManager, wallpaperStatePath, outputs, request.Path, roots, item.Size, item.ModTime)
 			mutation := wallpaperMutationResult{
 				interactive: true,
 				session:     request.Session,

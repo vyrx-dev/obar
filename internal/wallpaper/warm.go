@@ -190,7 +190,7 @@ func Warm(ctx context.Context, options WarmOptions) WarmStats {
 			}
 		}
 	}
-	options.Cache.Prune(expectedKeys, maxDiskCacheBytes)
+	options.Cache.PruneShared(expectedKeys, maxDiskCacheBytes)
 	logf("wallpaper: preview cache warm: %d files, %d new, %d cached, %d skipped, %d failed in %s",
 		stats.Files, stats.Warmed, stats.Cached, stats.Skipped, stats.Failed, time.Since(startedAt).Round(time.Second))
 	return stats

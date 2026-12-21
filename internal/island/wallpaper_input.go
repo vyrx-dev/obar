@@ -76,7 +76,7 @@ func (i *Island) reconcileWallpaperPauseLocked(now time.Time) {
 	if i.state == nil || i.state.Panel() != PanelWallpaper || i.wallpaper == nil {
 		return
 	}
-	paused := i.wallpaper.searching || i.wallpaper.applying
+	paused := (i.wallpaper.searching && i.keyboardAvailableLocked()) || i.wallpaper.applying
 	i.state.SetPanelIdlePaused(paused, now)
 }
 
@@ -104,6 +104,19 @@ func (i *Island) wallpaperDemandLocked() WallpaperDemand {
 	keys, count := i.wallpaper.demandKeys(scale)
 	demand.Keys = keys
 	demand.Count = count
+	for index := 0; index < count && index < len(demand.Present); index++ {
+		key := keys[index]
+		if key.Path == "" {
+			continue
+		}
+		if i.wallpaper.previews[key] != nil {
+			demand.Present[index] = true
+			continue
+		}
+		if _, failed := i.wallpaper.failed[key]; failed {
+			demand.Present[index] = true
+		}
+	}
 	return demand
 }
 
@@ -205,8 +218,20 @@ func (i *Island) SetWallpaperActive(session uint64, path string) bool {
 	return false
 }
 
-// SetWallpaperApplyResult reconciles one matching interactive apply result.
+// SetWallpaperApplyResult reconciles one matching interactive apply result
+// without changing panel ownership.
 func (i *Island) SetWallpaperApplyResult(session, applyID uint64, path, errText string, now time.Time) bool {
+	return i.finishWallpaperApply(session, applyID, path, errText, false, now)
+}
+
+// CompleteWallpaperApply atomically validates the matching session and apply
+// ID, clears applying state and, on success, closes the matching wallpaper
+// panel under one lock acquisition before performing the Wayland action.
+func (i *Island) CompleteWallpaperApply(session, applyID uint64, path, errText string, now time.Time) bool {
+	return i.finishWallpaperApply(session, applyID, path, errText, true, now)
+}
+
+func (i *Island) finishWallpaperApply(session, applyID uint64, path, errText string, closeOnSuccess bool, now time.Time) bool {
 	if i == nil {
 		return false
 	}
@@ -227,6 +252,10 @@ func (i *Island) SetWallpaperApplyResult(session, applyID uint64, path, errText 
 		}
 	}
 	force := i.wallpaperEffectivelyVisibleLocked()
+	if closeOnSuccess && errText == "" && i.state.Panel() == PanelWallpaper {
+		i.state.SetPanel(PanelNone, now)
+		force = true
+	}
 	action := i.finishUpdateLocked(now, force)
 	i.mu.Unlock()
 	i.applyAction(action)
@@ -282,20 +311,27 @@ func (s *wallpaperState) keyRequestedForScale(key WallpaperKey, scale int32) boo
 	if s == nil || scale < 1 || key.Scale != scale {
 		return false
 	}
-	for _, slot := range wallpaperRequestOffsets {
+	matchesSlot := func(slot int) bool {
 		item, _, ok := s.slotItem(slot)
-		if !ok {
-			continue
-		}
-		if wallPaperKeyFor(item, scale) == key {
+		return ok && wallPaperKeyFor(item, scale) == key
+	}
+	for _, slot := range wallpaperRequestOffsets {
+		if matchesSlot(slot) {
 			return true
+		}
+	}
+	if s.animation.active {
+		for _, slot := range wallpaperTransitionOffsets {
+			if matchesSlot(slot) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
 func (i *Island) enterWallpaperSearchLocked(now time.Time) bool {
-	if i.wallpaper == nil || i.wallpaper.searching {
+	if i.wallpaper == nil || i.wallpaper.searching || !i.keyboardAvailableLocked() {
 		return false
 	}
 	i.wallpaper.searching = true
@@ -335,7 +371,8 @@ func (i *Island) onKey(event wl.KeyEvent) {
 	now := i.currentTime()
 	i.mu.Lock()
 	if i.closed || i.state == nil || !i.wallpaperInteractiveLocked() ||
-		i.state.Mode != ModeExpanded || i.wallpaper == nil {
+		i.state.Mode != ModeExpanded || i.wallpaper == nil ||
+		!i.keyboardAvailableLocked() {
 		i.mu.Unlock()
 		return
 	}
@@ -485,10 +522,16 @@ func (i *Island) wallpaperPressLocked(target HitTarget, x, y int32, now time.Tim
 	wp := i.wallpaper
 	switch target {
 	case HitWallpaperToggle:
+		if !i.keyboardAvailableLocked() {
+			return true, islandAction{}, nil
+		}
 		wp.searching = !wp.searching
 		i.reconcileWallpaperPauseLocked(now)
 		return true, i.finishUpdateLocked(now, true), nil
 	case HitWallpaperField:
+		if !i.keyboardAvailableLocked() {
+			return true, islandAction{}, nil
+		}
 		if !wp.searching {
 			wp.searching = true
 			i.reconcileWallpaperPauseLocked(now)
@@ -496,6 +539,9 @@ func (i *Island) wallpaperPressLocked(target HitTarget, x, y int32, now time.Tim
 		}
 		return true, islandAction{}, nil
 	case HitWallpaperClear:
+		if !i.keyboardAvailableLocked() {
+			return true, islandAction{}, nil
+		}
 		if wp.query != "" || !wp.searching {
 			i.setWallpaperQueryLocked("", now)
 			wp.searching = true
@@ -554,14 +600,11 @@ func (i *Island) wallpaperHoverLocked(x, y int32, inside bool) (changed bool) {
 	newHas := false
 	if inside && i.state.Mode == ModeExpanded && i.hits.WallpaperMode && i.hits.HasWallpaperSearch &&
 		i.hits.WallpaperSession == wp.session && i.hits.WallpaperRevision == wp.revision {
-		if index := i.hits.WallpaperCardAt(x, y); index >= 0 {
-			slot := index - 2
-			viewIndex := slot + wallpaperSlotRange
-			if viewIndex >= 0 && viewIndex < len(i.hits.WallpaperPaths) {
-				if wp.slotMatchForPath(i.hits.WallpaperPaths[index]) >= 0 {
-					newSlot = slot
-					newHas = true
-				}
+		if index := i.hits.WallpaperCardAt(x, y); index >= 0 && index < len(i.hits.WallpaperPaths) {
+			path := i.hits.WallpaperPaths[index]
+			if path != "" && wp.slotMatchForPath(path) >= 0 {
+				newSlot = index - 2
+				newHas = true
 			}
 		}
 	}
