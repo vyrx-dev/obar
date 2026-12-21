@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -501,5 +502,214 @@ func BenchmarkRecordingRunning(b *testing.B) {
 		if _, err := c.recordingRunning(procRootPath, os.Getpid()); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestRecordingStartBootTickRatesAndOverflowBounds(t *testing.T) {
+	for _, ticks := range []int64{100, 250, 1000} {
+		startTicks := uint64(123456)
+		got, ok := recordingStartBoot(startTicks, ticks)
+		if !ok {
+			t.Fatalf("recordingStartBoot(%d, %d) rejected", startTicks, ticks)
+		}
+		seconds := startTicks / uint64(ticks)
+		remainder := startTicks % uint64(ticks)
+		want := time.Duration(seconds)*time.Second + time.Duration(remainder*1_000_000_000/uint64(ticks))
+		if got != want {
+			t.Fatalf("ticks %d: startBoot = %v, want %v", ticks, got, want)
+		}
+	}
+	for _, ticks := range []int64{0, -100, int64(maxClockTicksPerSecond) + 1} {
+		if _, ok := recordingStartBoot(100, ticks); ok {
+			t.Fatalf("recordingStartBoot accepted invalid tick rate %d", ticks)
+		}
+	}
+	if _, ok := recordingStartBoot(^uint64(0), 100); ok {
+		t.Fatal("recordingStartBoot accepted overflowing tick count")
+	}
+}
+
+func TestClockTicksPerSecondReadsAuxvOnceAndValidates(t *testing.T) {
+	oldAuxv := auxvReader
+	defer func() {
+		auxvReader = oldAuxv
+		resetClockTicksCache()
+	}()
+	calls := 0
+	auxvReader = func() ([][2]uintptr, error) {
+		calls++
+		return [][2]uintptr{{uintptr(unix.AT_CLKTCK), 250}}, nil
+	}
+	resetClockTicksCache()
+	if ticks, ok := clockTicksPerSecond(); !ok || ticks != 250 {
+		t.Fatalf("clockTicksPerSecond = (%d, %v), want (250, true)", ticks, ok)
+	}
+	if ticks, ok := clockTicksPerSecond(); !ok || ticks != 250 || calls != 1 {
+		t.Fatalf("cached clockTicksPerSecond = (%d, %v) calls=%d", ticks, ok, calls)
+	}
+
+	auxvReader = func() ([][2]uintptr, error) { return [][2]uintptr{}, nil }
+	resetClockTicksCache()
+	if _, ok := clockTicksPerSecond(); ok {
+		t.Fatal("missing AT_CLKTCK reported known")
+	}
+	auxvReader = func() ([][2]uintptr, error) { return nil, errors.New("auxv unavailable") }
+	resetClockTicksCache()
+	if _, ok := clockTicksPerSecond(); ok {
+		t.Fatal("auxv error reported known tick rate")
+	}
+}
+
+func TestRecordingDetailIdentityStartTimeReplacementAndUnknownTicks(t *testing.T) {
+	oldAuxv := auxvReader
+	defer func() {
+		auxvReader = oldAuxv
+		resetClockTicksCache()
+	}()
+	auxvReader = func() ([][2]uintptr, error) {
+		return [][2]uintptr{{uintptr(unix.AT_CLKTCK), 100}}, nil
+	}
+	resetClockTicksCache()
+
+	root := t.TempDir()
+	writeRecorderProc(t, root, "100", "wf-recorder\n", "/usr/bin/wf-recorder\x00", 1000, "S (sleeping)", "12345")
+	writeRecorderProc(t, root, "200", "gpu-screen-reco\n", "/usr/bin/gpu-screen-recorder\x00", 1000, "S (sleeping)", "99999")
+	c := newClient()
+	info, active, err := c.recordingDetailForUID(root, 999, 1000)
+	if err != nil || !active {
+		t.Fatalf("recordingDetailForUID active=%v err=%v", active, err)
+	}
+	if info.PID != 100 && info.PID != 200 {
+		t.Fatalf("detail PID = %d", info.PID)
+	}
+	if !info.StartKnown || info.StartTicks == 0 || info.StartBoot <= 0 {
+		t.Fatalf("detail start info = %+v, want known", info)
+	}
+	// Same cached PID with a new start time replaces identity (PID reuse by a
+	// new recorder instance).
+	pidText := strconv.Itoa(info.PID)
+	comm := "wf-recorder\n"
+	cmdline := "/usr/bin/wf-recorder\x00"
+	if info.PID == 200 {
+		comm = "gpu-screen-reco\n"
+		cmdline = "/usr/bin/gpu-screen-recorder\x00"
+	}
+	writeRecorderProc(t, root, pidText, comm, cmdline, 1000, "S (sleeping)", "54321")
+	info2, active, err := c.recordingDetailForUID(root, 999, 1000)
+	if err != nil || !active || info2.PID != info.PID || info2.StartTicks != 54321 || info2.StartBoot == info.StartBoot {
+		t.Fatalf("reused identity = %+v active=%v err=%v, old=%+v", info2, active, err, info)
+	}
+	// Malformed stat preserves active recording with unknown start time.
+	if err := os.WriteFile(root+"/"+pidText+"/stat", []byte("broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info3, active, err := c.recordingDetailForUID(root, 999, 1000)
+	if err != nil || !active || info3.PID != info.PID || info3.StartKnown {
+		t.Fatalf("malformed stat detail = %+v active=%v err=%v", info3, active, err)
+	}
+	// Snapshot publishes recording and detail together.
+	c.setRecording(true, info2)
+	if snap := c.Snapshot(); !snap.Recording || snap.RecordingInfo != info2 {
+		t.Fatalf("snapshot = %+v, want recording %+v", snap, info2)
+	}
+
+	// Unknown AT_CLKTCK leaves StartKnown false but keeps the active flag.
+	auxvReader = func() ([][2]uintptr, error) { return [][2]uintptr{}, nil }
+	resetClockTicksCache()
+	writeRecorderProc(t, root, pidText, comm, cmdline, 1000, "S (sleeping)", "54321")
+	info4, active, err := c.recordingDetailForUID(root, 999, 1000)
+	if err != nil || !active || info4.PID != info.PID || info4.StartKnown {
+		t.Fatalf("unknown ticks detail = %+v active=%v err=%v", info4, active, err)
+	}
+}
+
+func TestStopRecordingTargetOnlySignalsDisplayedInstance(t *testing.T) {
+	root := t.TempDir()
+	writeRecorderProc(t, root, "100", "wf-recorder\n", "/usr/bin/wf-recorder\x00", 1000, "S (sleeping)", "111")
+	writeRecorderProc(t, root, "200", "gpu-screen-reco\n", "/usr/bin/gpu-screen-recorder\x00", 1000, "S (sleeping)", "222")
+
+	var signals []recordedSignal
+	opener := fakeOpener(func(pid int, sig unix.Signal) error {
+		signals = append(signals, recordedSignal{pid, sig})
+		if sig == unix.SIGINT && pid == 100 {
+			if err := os.RemoveAll(root + "/100"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return nil
+	})
+	if err := stopRecordingTarget(context.Background(), root, 999, 1000, 100, 111, opener, time.Millisecond, 50*time.Millisecond); err != nil {
+		t.Fatalf("stopRecordingTarget error = %v", err)
+	}
+	if len(signals) != 1 || signals[0] != (recordedSignal{100, unix.SIGINT}) {
+		t.Fatalf("signals = %v, want only SIGINT to displayed pid 100", signals)
+	}
+	// PID 200 was never signaled.
+	for _, sig := range signals {
+		if sig.pid == 200 {
+			t.Fatal("targeted stop signaled another recorder")
+		}
+	}
+
+	// Wrong expected start ticks rejects without signaling.
+	signals = nil
+	if err := stopRecordingTarget(context.Background(), root, 999, 1000, 200, 111, opener, time.Millisecond, 20*time.Millisecond); err != nil {
+		t.Fatalf("mismatched identity error = %v", err)
+	}
+	if len(signals) != 0 {
+		t.Fatalf("mismatched identity signaled: %v", signals)
+	}
+
+	// Identity change between open and revalidation prevents signaling.
+	signals = nil
+	mutatingOpener := func(procRoot string, pid, selfUID int, buffer []byte) (recordingTarget, error) {
+		target, err := opener(procRoot, pid, selfUID, buffer)
+		if err != nil || target == nil {
+			return target, err
+		}
+		writeRecorderProc(t, procRoot, strconv.Itoa(pid), "gpu-screen-reco\n", "/usr/bin/gpu-screen-recorder\x00", 1000, "S (sleeping)", "303")
+		return target, nil
+	}
+	if err := stopRecordingTarget(context.Background(), procRootWithPid(t, "200", "222"), 999, 1000, 200, 222, mutatingOpener, time.Millisecond, 20*time.Millisecond); err != nil {
+		t.Fatalf("post-open identity change error = %v", err)
+	}
+	if len(signals) != 0 {
+		t.Fatalf("post-open identity change signaled: %v", signals)
+	}
+
+	// Failure to obtain a pidfd propagates instead of falling back to a numeric PID.
+	fdErr := stopRecordingTarget(context.Background(), root, 999, 1000, 200, 222, func(string, int, int, []byte) (recordingTarget, error) {
+		return nil, unix.ENOSYS
+	}, time.Millisecond, 20*time.Millisecond)
+	if !errors.Is(fdErr, unix.ENOSYS) {
+		t.Fatalf("pidfd open failure = %v, want ENOSYS", fdErr)
+	}
+	// Missing identity fails closed.
+	if err := stopRecordingTarget(context.Background(), root, 999, 1000, 200, 0, opener, time.Millisecond, 20*time.Millisecond); !errors.Is(err, ErrRecordingIdentityUnavailable) {
+		t.Fatalf("missing start ticks error = %v, want identity unavailable", err)
+	}
+}
+
+func procRootWithPid(t *testing.T, pid, startTime string) string {
+	t.Helper()
+	root := t.TempDir()
+	name := "gpu-screen-reco\n"
+	cmdline := "/usr/bin/gpu-screen-recorder\x00"
+	if pid == "100" {
+		name = "wf-recorder\n"
+		cmdline = "/usr/bin/wf-recorder\x00"
+	}
+	writeRecorderProc(t, root, pid, name, cmdline, 1000, "S (sleeping)", startTime)
+	return root
+}
+
+func TestStopOrRunRecordingTargetRevalidatesOverrideIdentity(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ran")
+	t.Setenv("OBAR_RECORD_CMD", "touch "+marker)
+	if err := StopOrRunRecordingTarget(context.Background(), 999999, 12345); err != nil {
+		t.Fatalf("StopOrRunRecordingTarget error = %v", err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("override ran without matching recorder identity: %v", err)
 	}
 }

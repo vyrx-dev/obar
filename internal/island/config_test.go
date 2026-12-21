@@ -153,7 +153,7 @@ func TestWorkspacePillWidthDynamicAndCompactClock(t *testing.T) {
 		{4, false, 68},
 		{5, false, 78},
 		{8, false, 78}, // clamped to 5
-		{4, true, 86},
+		{4, true, 148},
 	}
 	for _, tc := range cases {
 		if got := WorkspacePillWidthFor(tc.count, tc.recording); got != tc.want {
@@ -171,8 +171,8 @@ func TestWorkspacePillWidthDynamicAndCompactClock(t *testing.T) {
 	}
 	g.SetTarget(ModeClock, 4, true, testBase)
 	g.StepAt(testBase.Add(MorphDuration))
-	if g.W != 94 {
-		t.Fatalf("recording clock pill width = %.1f, want 94", g.W)
+	if g.W != 156 {
+		t.Fatalf("recording clock pill width = %.1f, want 156", g.W)
 	}
 }
 

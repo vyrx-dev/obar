@@ -374,7 +374,7 @@ Shipped defaults are `island.surface_opacity = "opaque"`, `island.exclusive_zone
 
 **Earlier compact and expanded pill views**
 
-These captures show the earlier media controls. The current pill also supports local album artwork, an animated equalizer and seeking when the player allows it.
+These captures show the earlier media controls. The current pill also supports local album artwork, an animated equalizer and seeking when the player allows it. It also supports public HTTPS and WebP artwork, smooth 30 FPS equalizer motion and compact swipe gestures.
 
 ![Earlier compact floating pill showing headphones and the title Night Drive on a softly blurred alpine dusk wallpaper.](assets/screenshots/pill-media.png)
 
@@ -386,11 +386,13 @@ Earlier expanded media panel capture at 1:1 scale.
 
 The compact pill reserves 34 logical pixels by default: a 6 px top margin plus the 28 px pill, with `exclusive_zone = true` so tiled windows never sit under it. With `exclusive_zone = false`, windows may extend beneath the floating pill. Set `island.output` to a connector name such as `eDP-1`; an empty value targets the focused or primary output. The pill renders on one selected output, uses `output` at startup rather than following focus continuously, exits cleanly if that selected output disappears, and does not own a built-in `org.freedesktop.Notifications` daemon.
 
-Current compact playing media includes local album artwork, the track title and a five-bar synthetic equalizer paced at 15 to 20 Hz; paused media returns to the compact clock. The expanded media panel includes a seekable timeline with timestamps, capability-aware transport controls and a Date/Info fallback when no player is present. Middle-click opens the five-preview wallpaper carousel in a wide tier with exclusive keyboard focus while open, lazy thumbnail previews and filename search. `recording_indicator` shows a red dot while a supported recorder runs, and clicking the dot requests the native stop action or runs `OBAR_RECORD_CMD`. Wallpaper changes apply across all outputs.
+Current compact playing media includes local or public HTTPS album artwork (including Spotify image URLs and WebP covers), the track title and a five-bar continuous synthetic equalizer paced at up to 30 FPS; paused media returns to the compact clock. Horizontal pointer drags on the compact pill switch views: drag right on compact playing media to show the Clock and drag left to return to Media (touchpad horizontal scrolling does not switch compact views). A normal left-click still expands Media; in settled compact Clock and Media views expansion happens on release, while Workspace and OSD clicks keep their press behavior. The Clock preference persists until playback or track changes, or until a successful previous/next/seek interaction restores Media. The expanded media panel includes a seekable timeline with timestamps, capability-aware transport controls and a Date/Info fallback when no player is present. Middle-click opens the five-preview wallpaper carousel in a wide tier with exclusive keyboard focus while open, lazy thumbnail previews and filename search. `recording_indicator` shows an integrated red `REC` timer beside a supported recorder; the expanded Media or Date/Info card exposes a guarded Stop button targeting the displayed recorder instance, or runs `OBAR_RECORD_CMD` after revalidating identity. The elapsed time is recorder process age from `/proc/<pid>/stat` and `CLOCK_BOOTTIME`, not the exact first captured frame, so recorder startup or pause/resume can differ from footage duration. Wallpaper changes apply across all outputs.
 
 | Pill gesture | Current action |
 | --- | --- |
-| Left-click the compact pill | Open the media panel. |
+| Left-click the compact pill in settled Clock/Media views | Open the media panel on release; a short drag past the click threshold is consumed instead. Workspace/OSD views retain their existing press behavior. |
+| Drag right on compact playing media | Pointer drag to show the compact Clock while playback continues; Clock remains preferred until playback or track changes, or a successful previous/next/seek interaction restores Media. Touchpad horizontal scroll is ignored. |
+| Drag left on compact Clock while playing | Pointer drag to return to compact Media. Paused media stays on Clock. |
 | Middle-click the compact or expanded pill | Open the wallpaper carousel; middle-click again to close it. Outside clicks close, and left-clicks on the carousel background are consumed. |
 | Left-click an empty expanded media area or outside it | Collapse the panel. |
 | Scroll on the compact pill | Step Niri workspaces. |
@@ -400,7 +402,7 @@ Current compact playing media includes local album artwork, the track title and 
 | Scroll while the brightness OSD is visible | No adjustment. The brightness OSD is display-only. |
 | Click an enabled playback control | Dispatch the corresponding MPRIS command to the selected player. |
 | Click or drag an enabled timeline | Seek in the selected player. |
-| Click the recording indicator | Request a recording stop through the native path or `OBAR_RECORD_CMD`. |
+| Click Stop in the expanded Media or Date/Info card | Request a targeted stop of the displayed recorder instance, or run `OBAR_RECORD_CMD` after identity revalidation. Compact `REC` is status-only; `opill --recording stop` keeps its global stop behavior. |
 | Right-click | No enabled Quick Settings panel yet. |
 
 Commands for the pill live in [Commands](https://vyrx-dev.github.io/obar/commands.html#opill). See [OPILL_TODO.md](https://github.com/vyrx-dev/obar/blob/main/OPILL_TODO.md) for the companion roadmap and current limitations.
@@ -467,7 +469,7 @@ Workspaces read Niri's JSON event stream from `$NIRI_SOCKET`, so workspace integ
 
 Media reads MPRIS over the session bus and shows the headphones glyph plus the track title, capped at 32 runes. Left-click opens the card to seek, change tracks, play or pause, or pin a player; right-click the bar label toggles play or pause, and middle-click hides the title while keeping the headphones icon, persisted as `media.compact`. A check marks the saved player selection; choosing Automatic clears the pin, and a disconnected pin falls back to the active player until it returns.
 
-Cover art accepts local `file://` and `data:` URLs only, capped at 2 MB and 16 megapixels; remote art falls back to a neutral placeholder. A player must publish artist or title to appear. The label hides when no eligible player is present, and the card says `no media`.
+Cover art accepts local `file://` and `data:` URLs, public HTTPS images including WebP and legacy `open.spotify.com/image/...` URLs rewritten to Spotify's public CDN, capped at 2 MB. Local/data images are capped at 16 megapixels, while remote HTTPS images are capped at 4 megapixels and 4096 px per side; HTTPS only, with private/loopback/link-local destinations blocked at dial time. Remote failures cool down without retry timers, and unavailable art falls back to a neutral placeholder. A player must publish artist or title to appear. The label hides when no eligible player is present, and the card says `no media`.
 
 ![Native media menu showing Night Drive by Violet Arc with cover art, progress bar and transport controls.](assets/screenshots/menu-media.png)
 
@@ -1594,7 +1596,7 @@ Backend demand comes from both visible layout modules and open cards. A closed m
 | `internal/lastupdate/` and `internal/nixupdate/` | Universal last-upgrade age across tracked distributions, plus NixOS flake lock and system profile tracking. |
 | `internal/network/` and `internal/bluetooth/` | NetworkManager Wi-Fi scan, connect and forget; BlueZ adapter and device state with a card-scoped pairing agent. |
 | `internal/brightness/`, `internal/battery/`, `internal/audio/`, `internal/powerprofile/` | Sysfs backlight watch, UPower and charge thresholds, PipeWire control and events, power profile CLI wrapper. |
-| `internal/mpris/`, `internal/artwork/`, `internal/github/`, `internal/aiusage/` | Player discovery and metadata, local cover decoding, `gh api` client with ETag and backoff, `ai-usagebar` client. |
+| `internal/mpris/`, `internal/artwork/`, `internal/github/`, `internal/aiusage/` | Player discovery and metadata, shared local/data/secure-HTTPS cover decoding with WebP and bounded caches, `gh api` client with ETag and backoff, `ai-usagebar` client. |
 | `internal/tray/`, `internal/wallpaper/`, `internal/svgicon/` | StatusNotifierItem watcher and host, wallpaper scan and `swaybg` manager, shared SVG rasteriser. |
 | `scripts/measure-idle.sh` and `scripts/render-website.sh` | Idle resource measurement and deterministic website capture generation. |
 

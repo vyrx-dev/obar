@@ -339,6 +339,115 @@ func (r roundedRect) contains(fx, fy float64) bool {
 		float64(r.topLeft), float64(r.topRight), float64(r.bottomRight), float64(r.bottomLeft))
 }
 
+// FillVerticalCapsuleF paints a vertical stadium with continuous fractional
+// top and bottom bounds in physical pixels. x, width and radius are physical
+// horizontal pixels; top and bottom are continuous vertical coordinates. The
+// two rounded caps are resolved with four horizontal subpixel samples per
+// column and every affected pixel is blended at most once, so fractional
+// heights move smoothly without stepping or double-blending.
+func (c *Canvas) FillVerticalCapsuleF(x, top, bottom, width, radius float64, col color.RGBA) {
+	if c == nil || width <= 0 || bottom <= top || col.A == 0 {
+		return
+	}
+	if x < 0 {
+		width += x
+		x = 0
+	}
+	if x+width > float64(c.W) {
+		width = float64(c.W) - x
+	}
+	if width <= 0 {
+		return
+	}
+	half := width / 2
+	capR := radius
+	if capR < 0 {
+		capR = 0
+	}
+	if capR > half {
+		capR = half
+	}
+	straight := half - capR
+	centreX := x + half
+
+	y0 := int32(math.Floor(top))
+	y1 := int32(math.Ceil(bottom))
+	if y0 < 0 {
+		y0 = 0
+	}
+	if y1 > c.H {
+		y1 = c.H
+	}
+	if y1 <= y0 {
+		return
+	}
+	x0 := int32(math.Floor(x))
+	x1 := int32(math.Ceil(x + width))
+	var dSamples [4]float64
+	var validSamples [4]bool
+	for px := x0; px < x1; px++ {
+		active := 0
+		for sample := 0; sample < 4; sample++ {
+			sx := float64(px) + (float64(sample)+0.5)/4
+			if sx < x || sx > x+width {
+				validSamples[sample] = false
+				continue
+			}
+			d := 0.0
+			if capR > 0 {
+				u := math.Abs(sx-centreX) - straight
+				if u > 0 {
+					rem := capR*capR - u*u
+					if rem < 0 {
+						rem = 0
+					}
+					d = capR - math.Sqrt(rem)
+				}
+			}
+			dSamples[sample] = d
+			validSamples[sample] = true
+			active++
+		}
+		if active == 0 {
+			continue
+		}
+		for py := y0; py < y1; py++ {
+			rowTop := float64(py)
+			rowBottom := rowTop + 1
+			sum := 0.0
+			for sample := 0; sample < 4; sample++ {
+				if !validSamples[sample] {
+					continue
+				}
+				d := dSamples[sample]
+				lo := rowTop
+				if top+d > lo {
+					lo = top + d
+				}
+				hi := rowBottom
+				if bottom-d < hi {
+					hi = bottom - d
+				}
+				if hi > lo {
+					sum += hi - lo
+				}
+			}
+			if sum <= 0 {
+				continue
+			}
+			coverage := sum / 4
+			if coverage > 1 {
+				coverage = 1
+			}
+			alpha := uint8(math.Round(float64(col.A) * coverage))
+			if alpha == 0 {
+				continue
+			}
+			c.blendPixel(px, py, color.RGBA{R: col.R, G: col.G, B: col.B, A: alpha})
+		}
+	}
+}
+
 // premulColor stores premultiplied 8-bit BGRA channels matching Canvas.Pix.
 type premulColor struct {
 	b, g, r, a uint32

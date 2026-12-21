@@ -15,39 +15,78 @@ type fakeClock struct {
 
 func (c *fakeClock) Now() time.Time { return c.now }
 
-func TestEQWaveDeterministicPacedAndPaused(t *testing.T) {
-	got := eqHeights(0, false, true)
-	want := [5]int32{4, 12, 10, 12, 6}
-	if got != want {
-		t.Fatalf("compact eq(0) = %v, want %v", got, want)
-	}
-	expanded := eqHeights(0, true, true)
-	wantExpanded := [5]int32{6, 14, 12, 14, 8}
-	if expanded != wantExpanded {
-		t.Fatalf("expanded eq(0) = %v, want %v", expanded, wantExpanded)
-	}
-	if again := eqHeights(int64(len(eqWave)), false, true); again != want {
-		t.Fatalf("wrapped eq = %v, want %v", again, want)
-	}
-	for _, phase := range []int64{0, 1, 7, 133} {
-		if paused := eqHeights(phase, true, false); paused != eqPausedExpanded {
-			t.Fatalf("paused eq(%d) = %v, want %v", phase, paused, eqPausedExpanded)
+func TestEQContinuousBoundsVelocityIndependenceAndPaused(t *testing.T) {
+	// Paused heights are static and independent of elapsed time.
+	wantPaused := [5]float64{4, 6, 4, 6, 4}
+	for _, elapsed := range []time.Duration{0, 123 * time.Millisecond, 10 * time.Second} {
+		if got := eqHeights(elapsed, true, false); got != wantPaused {
+			t.Fatalf("paused eqHeights(%v) = %v, want %v", elapsed, got, wantPaused)
 		}
 	}
 
-	origin := testBase
-	if got := eqPhase(origin, origin.Add(themeIslandEQInterval()-time.Nanosecond)); got != 0 {
-		t.Fatalf("phase before 50ms = %d, want 0", got)
+	// Sampling at 30 Hz stays inside the compact (4..14) and expanded (6..16)
+	// bounds, with adjacent samples differing by at most 0.41 logical px.
+	prev := eqHeights(0, false, true)
+	prevExpanded := eqHeights(0, true, true)
+	var trajectories [5][]float64
+	for step := 0; step <= 60*30; step++ {
+		elapsed := time.Duration(step) * theme.IslandEQInterval
+		compact := eqHeights(elapsed, false, true)
+		expanded := eqHeights(elapsed, true, true)
+		if again := eqHeights(elapsed, false, true); again != compact {
+			t.Fatalf("eqHeights is not deterministic at %v: %v vs %v", elapsed, compact, again)
+		}
+		for i := 0; i < 5; i++ {
+			if compact[i] < 4 || compact[i] > 14 {
+				t.Fatalf("bar %d compact height %v outside 4..14 at %v", i, compact[i], elapsed)
+			}
+			if expanded[i] < 6 || expanded[i] > 16 {
+				t.Fatalf("bar %d expanded height %v outside 6..16 at %v", i, expanded[i], elapsed)
+			}
+			if diff := expanded[i] - compact[i]; diff < 1.999 || diff > 2.001 {
+				t.Fatalf("bar %d expanded offset = %v, want 2", i, diff)
+			}
+			if step > 0 {
+				if delta := math.Abs(compact[i] - prev[i]); delta > 0.41 {
+					t.Fatalf("bar %d 30 Hz delta = %v, want <= 0.41", i, delta)
+				}
+				if delta := math.Abs(expanded[i] - prevExpanded[i]); delta > 0.41 {
+					t.Fatalf("bar %d expanded 30 Hz delta = %v, want <= 0.41", i, delta)
+				}
+			}
+			trajectories[i] = append(trajectories[i], compact[i])
+		}
+		prev, prevExpanded = compact, expanded
 	}
-	if got := eqPhase(origin, origin.Add(themeIslandEQInterval())); got != 1 {
-		t.Fatalf("phase at 50ms = %d, want 1", got)
+	// No two bars share an identical trajectory.
+	for i := 0; i < 5; i++ {
+		for j := i + 1; j < 5; j++ {
+			same := true
+			for step := range trajectories[i] {
+				if math.Abs(trajectories[i][step]-trajectories[j][step]) > 1e-9 {
+					same = false
+					break
+				}
+			}
+			if same {
+				t.Fatalf("bars %d and %d have identical trajectories", i, j)
+			}
+		}
 	}
-	if got := eqPhase(origin, origin.Add(10*themeIslandEQInterval()+17*time.Millisecond)); got != 10 {
-		t.Fatalf("phase after missed samples = %d, want 10", got)
+
+	if got := eqElapsed(testBase, testBase.Add(1500*time.Millisecond)); got != 1500*time.Millisecond {
+		t.Fatalf("eqElapsed = %v, want 1.5s", got)
+	}
+	if got := eqElapsed(testBase, testBase.Add(-time.Second)); got != 0 {
+		t.Fatalf("eqElapsed before origin = %v, want 0", got)
+	}
+	if got := eqElapsed(time.Time{}, testBase); got != 0 {
+		t.Fatalf("eqElapsed with zero origin = %v, want 0", got)
+	}
+	if theme.IslandEQInterval != time.Second/30 {
+		t.Fatalf("IslandEQInterval = %v, want 1/30s", theme.IslandEQInterval)
 	}
 }
-
-func themeIslandEQInterval() time.Duration { return 50 * time.Millisecond }
 
 func TestMediaTimelineArithmeticRatesClampingAndUnknownLength(t *testing.T) {
 	sampled := testBase
@@ -197,7 +236,7 @@ func TestMediaFrameScheduling50msNoCatchUpAndHiddenPauseZeroWork(t *testing.T) {
 		t.Fatalf("media paint state pending=%v lastPaint=%v, want true/%v", pending, lastPaint, clock.now)
 	}
 
-	// The compositor callback arms the next 50 ms deadline.
+	// The compositor callback arms the next 30 ms deadline.
 	clock.now = clock.now.Add(10 * time.Millisecond)
 	island.onFrame()
 	island.mu.Lock()
@@ -205,7 +244,7 @@ func TestMediaFrameScheduling50msNoCatchUpAndHiddenPauseZeroWork(t *testing.T) {
 	timer := island.timer
 	timerDeadline := island.timerDeadline
 	island.mu.Unlock()
-	wantDeadline := lastPaint.Add(50 * time.Millisecond)
+	wantDeadline := lastPaint.Add(theme.IslandEQInterval)
 	if !deadline.Equal(wantDeadline) {
 		t.Fatalf("media deadline = %v, want %v", deadline, wantDeadline)
 	}
@@ -620,12 +659,12 @@ func TestMediaFramePacingSequenceAndInterveningRepaints(t *testing.T) {
 
 		// Wayland paints dirty content (B) before invoking callback A on the
 		// same tick. Callback A must not invalidate immediately; it arms one
-		// deadline 50 ms from B, and callback B must not duplicate or shift it.
+		// deadline 30 ms from B, and callback B must not duplicate or shift it.
 		clock.now = t0.Add(10 * time.Millisecond)
 		island.draw(pixels, width, height, width*4, 1)
 		*invalidations = 0
 		island.onFrame()
-		wantDeadlineB := t0.Add(10*time.Millisecond + 50*time.Millisecond)
+		wantDeadlineB := t0.Add(10*time.Millisecond + theme.IslandEQInterval)
 		island.mu.Lock()
 		deadlineAfterA := island.mediaDeadline
 		island.mu.Unlock()
@@ -636,7 +675,7 @@ func TestMediaFramePacingSequenceAndInterveningRepaints(t *testing.T) {
 			t.Fatalf("deadline after callback A = %v, want %v", deadlineAfterA, wantDeadlineB)
 		}
 
-		// Callback B arrives before the 50 ms deadline and leaves it intact.
+		// Callback B arrives before the 30 ms deadline and leaves it intact.
 		clock.now = clock.now.Add(5 * time.Millisecond)
 		island.onFrame()
 		island.mu.Lock()
@@ -680,7 +719,7 @@ func TestMediaFramePacingSequenceAndInterveningRepaints(t *testing.T) {
 		island.mu.Lock()
 		deadlineC := island.mediaDeadline
 		island.mu.Unlock()
-		wantDeadlineC := t0.Add(20*time.Millisecond + 50*time.Millisecond)
+		wantDeadlineC := t0.Add(20*time.Millisecond + theme.IslandEQInterval)
 		if !deadlineC.Equal(wantDeadlineC) {
 			t.Fatalf("deadline after callback C = %v, want %v", deadlineC, wantDeadlineC)
 		}
@@ -699,11 +738,11 @@ func TestMediaFramePacingSequenceAndInterveningRepaints(t *testing.T) {
 		clock.now = t0.Add(10 * time.Millisecond)
 		island.draw(pixels, width, height, width*4, 1)
 
-		// Single surviving callback B arrives and must arm the 50 ms deadline.
+		// Single surviving callback B arrives and must arm the 30 ms deadline.
 		*invalidations = 0
 		clock.now = t0.Add(25 * time.Millisecond)
 		island.onFrame()
-		wantDeadline := t0.Add(10*time.Millisecond + 50*time.Millisecond)
+		wantDeadline := t0.Add(10*time.Millisecond + theme.IslandEQInterval)
 		island.mu.Lock()
 		gotDeadline := island.mediaDeadline
 		pending := island.mediaFramePending
@@ -919,7 +958,7 @@ func TestMediaSettledPositionAndTimelineRev(t *testing.T) {
 		}
 
 		// A later seek at seekEpoch=4 installs cleanly once its outcome arrives.
-		if !island.CompleteMediaSeek(generation, NextMediaSeekOpID(), 4, 80*time.Second, true, base.Add(40*time.Millisecond), base.Add(50*time.Millisecond)) {
+		if !island.CompleteMediaSeek(generation, NextMediaSeekOpID(), 4, 80*time.Second, true, base.Add(40*time.Millisecond), base.Add(theme.IslandEQInterval)) {
 			t.Fatal("newer seekEpoch=4 completion rejected")
 		}
 		anchor = island.MediaPositionAnchor()
@@ -1073,4 +1112,109 @@ func TestMediaMorphPaintsContentBeforeSettling(t *testing.T) {
 			t.Fatalf("compact media drew an empty pill at %.0fx%.0f", frame.PillW, frame.PillH)
 		}
 	})
+}
+
+func TestEQSamplerAndWarmedMediaDrawZeroAllocations(t *testing.T) {
+	elapsed := 3 * time.Second
+	allocs := testing.AllocsPerRun(200, func() {
+		_ = eqHeights(elapsed, false, true)
+		_ = eqHeights(elapsed, true, true)
+		elapsed += time.Duration(theme.IslandEQInterval)
+	})
+	if allocs != 0 {
+		t.Fatalf("eqHeights allocations = %v, want 0", allocs)
+	}
+
+	faces := testFaces(t, 1)
+	// Warm the single-entry presentation text cache and then verify steady
+	// state draws allocate nothing.
+	compactFrame := targetFrame(ModeMedia, testBase)
+	compactFrame.Media = MediaInfo{
+		Title: "Island feasibility benchmark track title", Artist: "Artist", Album: "Album",
+		Playing: true, Visible: true, TrackGeneration: 1,
+	}
+	compactFrame.Artwork = nil
+	compactFrame.EQElapsed = time.Second
+	compactPixels := make([]byte, int(CompactWidth*CompactHeight*4))
+	compactAllocs := testing.AllocsPerRun(20, func() {
+		benchSinkHits = Draw(compactPixels, CompactWidth, CompactHeight, CompactWidth*4, 1, compactFrame, faces)
+	})
+	if compactAllocs != 0 {
+		t.Fatalf("warmed compact media Draw allocations = %v, want 0", compactAllocs)
+	}
+
+	expandedFrame := targetFrame(ModeExpanded, testBase)
+	expandedFrame.Media = MediaInfo{
+		Title: "Island feasibility benchmark track title", Artist: "OBAR Systems", Album: "Bench",
+		Playing: true, Visible: true, Length: 5 * time.Minute,
+		CanControl: true, CanPlay: true, CanPause: true, CanGoNext: true, CanGoPrevious: true, CanSeek: true,
+		TrackGeneration: 1,
+	}
+	expandedFrame.MediaPosKnown = true
+	expandedFrame.MediaPosition = 93 * time.Second
+	expandedFrame.EQElapsed = time.Second
+	expandedPixels := make([]byte, int(ExpandedWidth*ExpandedHeight*4))
+	expandedAllocs := testing.AllocsPerRun(10, func() {
+		benchSinkHits = Draw(expandedPixels, ExpandedWidth, ExpandedHeight, ExpandedWidth*4, 1, expandedFrame, faces)
+	})
+	if expandedAllocs != 0 {
+		t.Fatalf("warmed expanded media Draw allocations = %v, want 0", expandedAllocs)
+	}
+
+	// Artist-only tracks exercise the fallback label cleanup path; prepared
+	// title state must keep both compact and expanded frames allocation-free.
+	artistOnly := MediaInfo{
+		Title: "", Artist: " Brad Sucks , , nero remix ", Album: "",
+		Playing: true, Visible: true, TrackGeneration: 2,
+	}
+	artistCompact := targetFrame(ModeMedia, testBase)
+	artistCompact.Media = artistOnly
+	artistCompact.EQElapsed = time.Second
+	artistCompactAllocs := testing.AllocsPerRun(20, func() {
+		benchSinkHits = Draw(compactPixels, CompactWidth, CompactHeight, CompactWidth*4, 1, artistCompact, faces)
+	})
+	if artistCompactAllocs != 0 {
+		t.Fatalf("artist-only compact media Draw allocations = %v, want 0", artistCompactAllocs)
+	}
+	artistExpanded := targetFrame(ModeExpanded, testBase)
+	artistExpanded.Media = artistOnly
+	artistExpanded.Media.Length = 5 * time.Minute
+	artistExpanded.MediaPosKnown = true
+	artistExpanded.MediaPosition = 93 * time.Second
+	artistExpanded.EQElapsed = time.Second
+	artistExpandedAllocs := testing.AllocsPerRun(10, func() {
+		benchSinkHits = Draw(expandedPixels, ExpandedWidth, ExpandedHeight, ExpandedWidth*4, 1, artistExpanded, faces)
+	})
+	if artistExpandedAllocs != 0 {
+		t.Fatalf("artist-only expanded media Draw allocations = %v, want 0", artistExpandedAllocs)
+	}
+}
+
+func TestPrepareMediaTextSetsTitleEmptyFlag(t *testing.T) {
+	faces := testFaces(t, 1)
+
+	var cache mediaTextCache
+	emptyCompact := targetFrame(ModeMedia, testBase)
+	emptyCompact.Media = MediaInfo{Playing: true, Visible: true, TrackGeneration: 1}
+	prepareMediaFrameText(&cache, faces, &emptyCompact, CompactWidth, 1)
+	if !emptyCompact.PreparedTitleEmpty || emptyCompact.PreparedCompactTitle != "No media" {
+		t.Fatalf("empty compact prepared = (empty=%v, title=%q), want (true, %q)",
+			emptyCompact.PreparedTitleEmpty, emptyCompact.PreparedCompactTitle, "No media")
+	}
+
+	emptyExpanded := targetFrame(ModeExpanded, testBase)
+	emptyExpanded.Media = MediaInfo{Playing: true, Visible: true, TrackGeneration: 1}
+	prepareMediaFrameText(&cache, faces, &emptyExpanded, ExpandedWidth, 1)
+	if !emptyExpanded.PreparedTitleEmpty || emptyExpanded.PreparedCardTitle != "No media" {
+		t.Fatalf("empty expanded prepared = (empty=%v, title=%q), want (true, %q)",
+			emptyExpanded.PreparedTitleEmpty, emptyExpanded.PreparedCardTitle, "No media")
+	}
+
+	artistCompact := targetFrame(ModeMedia, testBase)
+	artistCompact.Media = MediaInfo{Artist: "Brad Sucks", Playing: true, Visible: true, TrackGeneration: 2}
+	prepareMediaFrameText(&cache, faces, &artistCompact, CompactWidth, 1)
+	if artistCompact.PreparedTitleEmpty || artistCompact.PreparedCompactTitle != "Brad Sucks" {
+		t.Fatalf("artist compact prepared = (empty=%v, title=%q), want (false, %q)",
+			artistCompact.PreparedTitleEmpty, artistCompact.PreparedCompactTitle, "Brad Sucks")
+	}
 }

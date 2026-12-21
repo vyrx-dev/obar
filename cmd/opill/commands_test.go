@@ -1051,3 +1051,42 @@ func TestHandleIPCRequestCapturesDeadlineAndContextAtIngress(t *testing.T) {
 		t.Fatal("handler did not return reply")
 	}
 }
+
+func TestRecordingInstanceStopCompletesOnSuccessAndFailure(t *testing.T) {
+	completions := make(chan recordingStopCompletion, 4)
+	target := recordingStopTarget{pid: 42, startTicks: 777}
+	// Success still posts an identity-tagged completion so a successful
+	// override that exits without terminating the recorder cannot leave the
+	// Stop button permanently busy.
+	if err := runRecordingInstanceStop(context.Background(), target, completions,
+		func(ctx context.Context, pid int, ticks uint64) error {
+			if pid != 42 || ticks != 777 {
+				t.Fatalf("stop target = (%d, %d), want (42, 777)", pid, ticks)
+			}
+			return nil
+		}); err != nil {
+		t.Fatalf("success stop error = %v", err)
+	}
+	select {
+	case got := <-completions:
+		if got.pid != target.pid || got.startTicks != target.startTicks {
+			t.Fatalf("completion = %+v, want target %+v", got, target)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("successful stop posted no completion")
+	}
+	// Failure also posts completion so busy clears for retry.
+	wantErr := errors.New("stop failed")
+	if err := runRecordingInstanceStop(context.Background(), target, completions,
+		func(ctx context.Context, pid int, ticks uint64) error { return wantErr }); !errors.Is(err, wantErr) {
+		t.Fatalf("failure stop error = %v, want %v", err, wantErr)
+	}
+	select {
+	case got := <-completions:
+		if got.pid != target.pid || got.startTicks != target.startTicks {
+			t.Fatalf("failure completion = %+v, want target %+v", got, target)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("failed stop posted no completion")
+	}
+}

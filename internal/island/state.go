@@ -161,17 +161,31 @@ func (m PanelMask) Allows(kind PanelKind) bool {
 	}
 }
 
+// RecordingState is the island's independent recording presentation value.
+// It mirrors the system backend identity without importing it into the
+// renderer state machine.
+type RecordingState struct {
+	Active     bool
+	PID        int
+	StartTicks uint64
+	StartBoot  time.Duration
+	StartKnown bool
+}
+
 // State is the deterministic priority state machine. Every mutator takes an
 // explicit time.Time so tests and benchmarks never depend on wall time. The
 // zero value is ready except for Now, which the first event or Tick sets.
 type State struct {
-	Now        time.Time
-	Mode       Mode
-	Recording  bool
-	OSD        OSDLevel
-	Workspaces []Workspace
-	Media      MediaInfo
+	Now           time.Time
+	Mode          Mode
+	Recording     bool
+	RecordingInfo RecordingState
+	OSD           OSDLevel
+	Workspaces    []Workspace
+	Media         MediaInfo
 
+	mediaSuppressed       bool
+	mediaSuppressedAt     time.Time
 	osdActive             bool
 	osdUntil              time.Time
 	osdSeen               [2]bool
@@ -218,11 +232,90 @@ func (s *State) computeMode() Mode {
 		return ModeExpanded
 	case s.workspaceActive:
 		return ModeWorkspace
-	case s.Media.Visible && s.Media.Playing && mediaPrimaryLabel(s.Media) != "":
+	case !s.mediaSuppressed && s.compactMediaEligible():
 		return ModeMedia
 	default:
 		return ModeClock
 	}
+}
+
+func (s *State) compactMediaEligible() bool {
+	return s.Media.Visible &&
+		s.Media.Playing &&
+		!s.Media.Paused &&
+		mediaPrimaryLabel(s.Media) != ""
+}
+
+// PreferClock suppresses compact playing Media in favour of the Clock view. It
+// succeeds only from actively playing compact Media and reports whether the
+// visible mode transitioned.
+func (s *State) PreferClock(now time.Time) bool {
+	s.Tick(now)
+	old := s.Mode
+	if s.Mode != ModeMedia || !s.compactMediaEligible() || s.mediaSuppressed {
+		return false
+	}
+	s.mediaSuppressed = true
+	s.mediaSuppressedAt = now
+	s.Mode = s.computeMode()
+	return s.Mode != old
+}
+
+// RestoreMedia clears a Clock preference while compact playing media exists
+// and reports whether the visible mode transitioned.
+func (s *State) RestoreMedia(now time.Time) bool {
+	s.Tick(now)
+	old := s.Mode
+	if s.Mode != ModeClock || !s.compactMediaEligible() || !s.mediaSuppressed {
+		return false
+	}
+	s.mediaSuppressed = false
+	s.mediaSuppressedAt = time.Time{}
+	s.Mode = s.computeMode()
+	return s.Mode != old
+}
+
+// MediaInteracted clears the Clock preference even behind a higher-priority
+// hold and recomputes the effective mode. It reports whether the visible mode
+// changed.
+func (s *State) MediaInteracted(now time.Time) bool {
+	s.Tick(now)
+	old := s.Mode
+	wasSuppressed := s.mediaSuppressed
+	s.mediaSuppressed = false
+	s.mediaSuppressedAt = time.Time{}
+	if !wasSuppressed {
+		return false
+	}
+	s.Mode = s.computeMode()
+	return s.Mode != old
+}
+
+// MediaInteractedAt clears the preference only when the authoritative action
+// still targets the selected track generation and occurred after the latest
+// manual Clock preference. Seeks use this to reject delayed completions.
+func (s *State) MediaInteractedAt(generation uint64, at, now time.Time) bool {
+	s.Tick(now)
+	if !s.mediaSuppressed || s.Media.TrackGeneration != generation {
+		return false
+	}
+	if at.Before(s.mediaSuppressedAt) {
+		return false
+	}
+	old := s.Mode
+	s.mediaSuppressed = false
+	s.mediaSuppressedAt = time.Time{}
+	s.Mode = s.computeMode()
+	return s.Mode != old
+}
+
+// CurrentClockPreferenceAt returns when the active manual Clock preference was
+// established, or the zero time when no preference is active.
+func (s *State) CurrentClockPreferenceAt() time.Time {
+	if !s.mediaSuppressed {
+		return time.Time{}
+	}
+	return s.mediaSuppressedAt
 }
 
 // Panel returns the active panel kind, or PanelNone while resting.
@@ -349,11 +442,24 @@ func workspacesEqual(a, b []Workspace) bool {
 }
 
 // SetMedia replaces the transient media snapshot and reports whether it
-// changed.
+// changed. Playback state, track identity or player changes clear a manual
+// Clock preference; ordinary metadata, position, artwork and capability
+// updates leave it intact.
 func (s *State) SetMedia(media MediaInfo, now time.Time) bool {
 	oldMode := s.Mode
 	s.Tick(now)
+	// Drop a Clock preference before installing the new snapshot when
+	// playback or track identity changed. Pause/resume therefore never flashes
+	// Clock -> Media -> Clock while waiting for the authoritative snapshot.
+	if !media.Visible ||
+		media.TrackGeneration != s.Media.TrackGeneration ||
+		media.Playing != s.Media.Playing ||
+		media.Paused != s.Media.Paused {
+		s.mediaSuppressed = false
+		s.mediaSuppressedAt = time.Time{}
+	}
 	if s.Media == media {
+		s.Mode = s.computeMode()
 		return s.Mode != oldMode
 	}
 	s.Media = media
@@ -368,6 +474,37 @@ func (s *State) SetRecording(recording bool) bool {
 		return false
 	}
 	s.Recording = recording
+	if !recording {
+		s.RecordingInfo = RecordingState{}
+	} else if !s.RecordingInfo.Active {
+		s.RecordingInfo = RecordingState{Active: true}
+	}
+	return true
+}
+
+// SetRecordingState installs one detailed recording observation while keeping
+// the boolean Recording field compatible. An established known start time is
+// retained across a single auxiliary read failure for the same PID and
+// identity changes replace it immediately.
+func (s *State) SetRecordingState(info RecordingState, _ time.Time) bool {
+	if !info.Active {
+		info = RecordingState{}
+	} else {
+		info.Active = true
+		old := s.RecordingInfo
+		if old.Active && old.StartKnown && old.PID > 0 && old.StartTicks > 0 &&
+			!info.StartKnown && info.PID > 0 && info.StartTicks > 0 &&
+			info.PID == old.PID && info.StartTicks == old.StartTicks {
+			info.StartTicks = old.StartTicks
+			info.StartBoot = old.StartBoot
+			info.StartKnown = true
+		}
+	}
+	if s.RecordingInfo == info && s.Recording == info.Active {
+		return false
+	}
+	s.RecordingInfo = info
+	s.Recording = info.Active
 	return true
 }
 

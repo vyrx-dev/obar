@@ -45,6 +45,7 @@ type ipcRequest struct {
 	percent    int
 	generation uint64
 	seekOpID   uint64
+	issuedAt   time.Time
 	reply      chan string
 	deadline   time.Time
 	ctx        context.Context
@@ -171,7 +172,9 @@ func handleIPCRequest(line string, requests chan<- ipcRequest) string {
 		return problem
 	}
 	timeout := ipcRequestTimeout(request)
-	request.deadline = time.Now().Add(timeout)
+	now := time.Now()
+	request.issuedAt = now
+	request.deadline = now.Add(timeout)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	request.ctx = ctx
@@ -201,6 +204,40 @@ func ipcListenerHandler(requests chan<- ipcRequest) ipc.Handler {
 	return func(line string) string {
 		return handleIPCRequest(line, requests)
 	}
+}
+
+// recordingStopTarget is one displayed recorder instance captured by an
+// expanded Stop press; recordingStopCompletion is delivered for both success
+// and failure so the UI busy state clears when the operation finishes.
+type recordingStopTarget struct {
+	pid        int
+	startTicks uint64
+}
+
+type recordingStopCompletion struct {
+	pid        int
+	startTicks uint64
+}
+
+func notifyRecordingStopCompletion(ch chan<- recordingStopCompletion, target recordingStopTarget) {
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- recordingStopCompletion(target):
+	default:
+	}
+}
+
+func runRecordingInstanceStop(ctx context.Context, target recordingStopTarget, completions chan<- recordingStopCompletion,
+	stop func(context.Context, int, uint64) error,
+) error {
+	var err error
+	if stop != nil {
+		err = stop(ctx, target.pid, target.startTicks)
+	}
+	notifyRecordingStopCompletion(completions, target)
+	return err
 }
 
 // requestRecordingStop guards the recording stop action: it checks single-flight

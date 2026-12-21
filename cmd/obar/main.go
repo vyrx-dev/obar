@@ -1516,11 +1516,7 @@ func main() {
 		ok         bool
 	}
 	mediaPositions := make(chan mediaPositionResult, 4)
-	type mediaArtResult struct {
-		url   string
-		cover *image.NRGBA
-	}
-	mediaArts := make(chan mediaArtResult, 4)
+	mediaArts := make(chan mediaArtCompletion, 4)
 	type mediaSeekResult struct {
 		trackID string
 		target  time.Duration
@@ -1745,8 +1741,6 @@ func main() {
 	var mediaTrack mpris.NowPlaying
 	var mediaPositionState mediaPosition
 	var mediaPositionGeneration uint64
-	var mediaArt *image.NRGBA
-	var mediaArtURL string
 	var mediaCurrentPage = mediaMainPage
 	var mediaPendingMain bool
 	var mediaReady bool
@@ -1772,7 +1766,7 @@ func main() {
 	var mediaReadyCancel chan struct{}
 	mediaReadyUpdates := make(chan *mpris.Client, 1)
 	var mediaSettingFailureOnce sync.Once
-	artLoader := artwork.NewLoader()
+	mediaArt := newMediaArtState(artwork.NewLoader())
 	mediaActionResults := make(chan error, 4)
 
 	var cpuMenu *menu.Menu
@@ -2322,9 +2316,8 @@ func main() {
 		mediaPositionGeneration++
 		mediaPositionState = mediaPosition{}
 		mediaTrack = mpris.NowPlaying{}
-		mediaArt, mediaArtURL = nil, ""
 		mediaCurrentPage, mediaPendingMain = mediaMainPage, false
-		artLoader.Release()
+		mediaArt.Release()
 		if m != nil {
 			m.Close()
 		}
@@ -3348,23 +3341,15 @@ func main() {
 			}
 		}()
 	}
-	// requestMediaArt loads the current cover once per URL, off the dispatch
-	// path. A failed or missing cover leaves the placeholder and is not retried
-	// until the track or the card changes.
-	requestMediaArt := func(track mpris.NowPlaying, scale int32) {
-		if track.ArtURL == mediaArtURL {
-			return
-		}
-		mediaArt, mediaArtURL = nil, track.ArtURL
-		artLoader.Release()
-		if track.ArtURL == "" {
-			return
-		}
-		url := track.ArtURL
-		size := int(theme.MediaArtSize * scale)
-		artLoader.Request(url, size, func(loadedURL string, cover *image.NRGBA, _ bool) {
+	// requestMediaArt loads the current cover off the dispatch path. Requests
+	// are keyed by track generation, normalized URI and physical thumbnail
+	// size: remote requests keep the shared loader's positive cache and
+	// supersede stale work, local reused files release before reload, and
+	// completions carry their request generation for card-session gating.
+	requestMediaArt := func(track mpris.NowPlaying, scale int32, visible bool) {
+		mediaArt.Request(track, scale, visible, func(result mediaArtCompletion) {
 			select {
-			case mediaArts <- mediaArtResult{url: loadedURL, cover: cover}:
+			case mediaArts <- result:
 			default:
 			}
 		})
@@ -3399,8 +3384,8 @@ func main() {
 			mediaPositionState.playing = track.Playing
 			mediaPositionState.length = track.Length
 		}
-		requestMediaArt(track, mediaMenuBar.Scale())
-		header, items := media.build(mediaPositionState, mediaMenuBar.Placement().Position, mediaArt, time.Now())
+		requestMediaArt(track, mediaMenuBar.Scale(), true)
+		header, items := media.build(mediaPositionState, mediaMenuBar.Placement().Position, mediaArt.Art(), time.Now())
 		mediaMenu.SetItems(header, items)
 	}
 	showMediaPage := func(page mediaPage) {
@@ -3418,13 +3403,14 @@ func main() {
 			closeMediaMenu()
 			return
 		}
-		if mediaTrackChanged(mediaTrack, track) {
-			mediaTrack = track
+		previous := mediaTrack
+		mediaTrack = track
+		if mediaTrackChanged(previous, track) {
 			mediaPositionState = mediaPosition{length: track.Length, playing: track.Playing}
-			requestMediaArt(track, mediaMenuBar.Scale())
 			requestMediaPosition()
 		}
-		header, items := media.build(mediaPositionState, mediaMenuBar.Placement().Position, mediaArt, time.Now())
+		requestMediaArt(track, mediaMenuBar.Scale(), true)
+		header, items := media.build(mediaPositionState, mediaMenuBar.Placement().Position, mediaArt.Art(), time.Now())
 		mediaMenu.SetPage(header, items, theme.MediaMenuWidth)
 	}
 	handleMediaSelect := func(item menu.Item) {
@@ -3487,12 +3473,13 @@ func main() {
 		mediaCurrentPage = mediaMainPage
 		mediaTrack = track
 		mediaPositionState = mediaPosition{length: track.Length, playing: track.Playing}
-		requestMediaArt(track, b.Scale())
-		header, items := media.build(mediaPositionState, b.Placement().Position, mediaArt, time.Now())
+		requestMediaArt(track, b.Scale(), true)
+		header, items := media.build(mediaPositionState, b.Placement().Position, mediaArt.Art(), time.Now())
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleMedia))
 		if err := m.Open(header, items); err != nil {
 			log.Printf("obar: media menu: %v", err)
 			m.Close()
+			mediaArt.Release()
 			return err
 		}
 		mediaMenu, mediaMenuBar = m, b
@@ -4411,8 +4398,7 @@ func main() {
 			mediaPositionGeneration++
 			mediaPositionState = mediaPosition{}
 			mediaTrack = mpris.NowPlaying{}
-			mediaArt, mediaArtURL = nil, ""
-			artLoader.Release()
+			mediaArt.Release()
 		}
 		destroy(mediaCard)
 
@@ -6376,10 +6362,12 @@ func main() {
 			mediaPositionState = sampleMediaPosition(result.position, result.ok, mediaTrack, time.Now())
 			refreshMediaMenu()
 		case result := <-mediaArts:
-			if result.url != mediaArtURL || mediaMenu == nil || !mediaMenu.IsOpen() {
+			if mediaMenu == nil || !mediaMenu.IsOpen() || mediaMenuBar == nil {
 				continue
 			}
-			mediaArt = result.cover
+			if !mediaArt.Accept(result, mediaTrack, mediaMenuBar.Scale(), true) {
+				continue
+			}
 			refreshMediaMenu()
 		case percent := <-mediaSeeks:
 			mc := mediaClient

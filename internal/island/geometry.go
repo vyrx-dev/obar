@@ -57,7 +57,7 @@ const (
 	PanelPillHeight    float64 = float64(theme.IslandPanelHeight)
 	WidePillHeight     float64 = float64(theme.IslandWideHeight)
 
-	compactRecordingExtraWidth float64 = 18
+	compactRecordingExtraWidth float64 = float64(theme.IslandCompactRecordingWidth)
 
 	maxCompactWorkspaces = 5
 	wsActiveWidth        = 14.0

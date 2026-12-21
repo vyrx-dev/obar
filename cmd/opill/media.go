@@ -57,6 +57,7 @@ type mediaJob struct {
 	kind        mediaJobKind
 	verb        string
 	generation  uint64
+	issuedAt    time.Time
 	seekOpID    uint64
 	anchorEpoch uint64
 	seconds     time.Duration
@@ -79,12 +80,46 @@ type mediaSeekOutcome struct {
 	err          error
 }
 
+// mediaInteraction reports one successfully completed manual media action so
+// the main loop can clear a compact Clock preference only when it still
+// targets the selected track generation and occurred after the preference.
+type mediaInteraction struct {
+	generation uint64
+	kind       mediaJobKind
+	issuedAt   time.Time
+}
+
 type mediaWorker struct {
 	client        mediaClient
 	timeout       time.Duration
 	outcomes      chan<- mediaSeekOutcome
+	interactions  chan<- mediaInteraction
 	timelineRevFn func() uint64
 	seekEpoch     atomic.Uint64
+}
+
+// SetInteractionSink installs the bounded main-loop notification channel for
+// successful manual media actions. Must be called before Run.
+func (w *mediaWorker) SetInteractionSink(ch chan<- mediaInteraction) {
+	if w == nil {
+		return
+	}
+	w.interactions = ch
+}
+
+func (w *mediaWorker) notifyInteraction(job mediaJob) {
+	if w == nil || w.interactions == nil {
+		return
+	}
+	issuedAt := job.issuedAt
+	if issuedAt.IsZero() {
+		issuedAt = time.Now()
+	}
+	interaction := mediaInteraction{generation: job.generation, kind: job.kind, issuedAt: issuedAt}
+	select {
+	case w.interactions <- interaction:
+	default:
+	}
 }
 
 // SetTimelineRevSource configures the monotonic Island timeline revision reader
@@ -180,9 +215,15 @@ func (w *mediaWorker) handle(ctx context.Context, job mediaJob) {
 	switch job.kind {
 	case mediaJobPlayPause, mediaJobPrevious, mediaJobNext:
 		err := w.runTransport(jobCtx, job)
+		if err == nil {
+			w.notifyInteraction(job)
+		}
 		w.finishJob(job, err)
 	case mediaJobSeekSeconds, mediaJobSeekPercent, mediaJobSeekAbsolute:
 		outcome := w.runSeek(jobCtx, job)
+		if outcome.err == nil {
+			w.notifyInteraction(job)
+		}
 		w.finishJob(job, outcome.err)
 		w.leftoverOutcome(ctx, outcome)
 	}
@@ -1023,6 +1064,7 @@ func mediaJobForIPC(request ipcRequest, timeout time.Duration, anchor island.Med
 	job := mediaJob{
 		verb:       request.verb,
 		generation: request.generation,
+		issuedAt:   request.issuedAt,
 		anchor:     anchor,
 		hasAnchor:  hasAnchor,
 		reply:      request.reply,
