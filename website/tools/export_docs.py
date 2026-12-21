@@ -282,6 +282,7 @@ class MarkdownExtractor(HTMLParser):
                     parts[-1] = parts[-1].rstrip()
                 parts.append(f"]({href})")
                 text = re.sub(r"\s+", " ", "".join(parts)).strip()
+                text = re.sub(r"^\[\s+", "[", text)
                 self.buffers.pop()
                 self.buffer_kinds.pop()
                 if text:

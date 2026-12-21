@@ -2,9 +2,9 @@
 
 **obar** is a full Wayland status bar. **opill** is its floating pill companion. Both are written in Go and draw directly to Wayland with FreeType, without GTK, Qt or a web runtime.
 
-[ Install obar](https://vyrx-dev.github.io/obar/installation.html)
+[Install obar](https://vyrx-dev.github.io/obar/installation.html)
 
-[ Explore modules](https://vyrx-dev.github.io/obar/modules.html#anatomy)
+[Explore modules](https://vyrx-dev.github.io/obar/modules.html#anatomy)
 
 [Watch the obar walkthrough](https://vyrx-dev.github.io/obar/assets/obar.mp4)
 
@@ -54,7 +54,7 @@ Workspaces currently require Niri through `$NIRI_SOCKET`. The rest of the bar an
 
 ## Build with Go
 
-From an available checkout, build both binaries directly. The same commands work with `go install` when the checkout is not needed.
+From an available checkout, build both binaries directly:
 
 ```bash
 git clone https://github.com/vyrx-dev/obar
@@ -276,13 +276,15 @@ Automatic overlays follow the opposite bar edge on every move. A pinned overlay 
 
 `bar.surface_opacity = "opaque"` is the default. Setting `"dim"` lowers the base fill of the bar, menu cards, OSD capsule and notification toasts to `217/255` alpha, while text, icons, strokes and inner panels stay opaque. Compositor blur uses `ext_background_effect_v1` where supported; compositors without layer blur still draw the translucent surface.
 
-The full explanation, blur-region rules and compositor snippets live in [Blur & transparency](https://vyrx-dev.github.io/obar/blur.html#dim-mode). Those four guides are linked here for old bookmarks:
+The full explanation, blur-region rules and compositor snippets live in [Blur & transparency](https://vyrx-dev.github.io/obar/blur.html#dim-mode). These references are linked here for old bookmarks:
 
 - [Layer namespaces](https://vyrx-dev.github.io/obar/blur.html#namespaces): blur only `obar`, `obar-menu`, `obar-osd` and `obar-notify`; never `obar-menu-catcher` or `obar-drag-preview`.
 
 - [Niri rules](https://vyrx-dev.github.io/obar/blur.html#niri): verified `layer-rule` KDL with `blur true` and `xray true`.
 
-- [Hyprland rules](https://vyrx-dev.github.io/obar/blur.html#hyprland): anchored `layerrule` examples for compositors with layer blur; adjust to your version if the syntax moved.
+- [Hyprland rules](https://vyrx-dev.github.io/obar/blur.html#hyprland): `layerrule` examples for compositors with layer blur, not locally tested; adjust to your version if the syntax moved.
+
+- [Translucency diagram](https://vyrx-dev.github.io/obar/blur.html#translucency-diagram): three flat layers showing the compositor blur region behind the bar and why native text stays sharp.
 
 ## Reload, reset and migration
 
@@ -507,11 +509,11 @@ Disk samples the root filesystem `/` every 30 seconds on the shared tick, not ev
 
 AI usage is a read-only client for `ai-usagebar usage --json`, schema v1, and requires `ai-usagebar` on `PATH` with configured accounts. The bar shows the automatic account's shortest positive window as a percentage, falling back to the first metric. The glyph, not the number, takes the tone of the account's long-horizon metric, so a monthly limit at 92% reads as critical even when the five-hour window is low. Thresholds are warning at 75% or above and critical at 92% or above; text mode draws the label without the glyph.
 
-It refreshes at startup, when the card stays open past 60 seconds, on a five-minute tick, after system resume and from the footer refresh control, with one read in flight. obar never reads credentials or calls providers; `ai-usagebar` handles accounts and network requests. Missing CLI shows `ai --` and a card message; failed reads keep stale numbers.
+AI usage refreshes when the module starts or first gains demand, on a five-minute tick, after system resume, when you open the card, and from the footer refresh control, with one read in flight. Card-open and resume reads share a 60-second floor measured from the last successful read; keeping the card open does not independently trigger a 60-second refresh, and a failed attempt waits for the five-minute tick. obar never reads credentials or calls providers; `ai-usagebar` handles accounts and network requests. Missing CLI shows `ai --` and a card message; failed reads keep stale numbers.
 
 ### `github` right by default
 
-GitHub uses authenticated `gh api` and requires `gh` on `PATH` signed in with notification access. It runs one `gh api` command at a time, notifications every 30 seconds and activity every 15 seconds, and never reads, passes or logs the token. The module shows the unread notification count. Zero dims the glyph and number without hiding the slot; a missing CLI, failed `gh auth status` or `-github=false` hides the module. A rate-limit response backs off instead of retrying in a loop.
+GitHub uses authenticated `gh api` and requires `gh` on `PATH` signed in with notification access. It runs one `gh api` command at a time: notifications poll at a minimum interval of 120 seconds (adopting a longer GitHub `X-Poll-Interval` when advertised), and Activity refreshes every 30 minutes. Each subprocess is bounded by a 30-second timeout for notifications and 15 seconds for profile and activity reads. obar never reads, passes or logs the token. The module shows the unread notification count. Zero dims the glyph and number without hiding the slot; a missing CLI, failed `gh auth status` or `-github=false` hides the module. A rate-limit response backs off instead of retrying in a loop.
 
 The card has three independent tabs: Notifications, PRs & Issues, and Social. Notifications lists threads with per-thread mark-read checks and a mark-all-read control; mark-all-read sends a PUT request, while per-thread mark-read sends PATCH requests so threads are marked read on the account. PRs & Issues and Social clear only their visible feed locally until new events or newer updates arrive, and clearing one tab never touches another. Activity groups pull requests and issues and then stars and followers using one GraphQL query with a 15-second timeout. Clicking a notification row opens one client-validated `https://github.com/...` URL through `xdg-open` with a ten-second timeout.
 
@@ -533,7 +535,7 @@ Native Wi-Fi menu at 1:1 scale, border_radius = 14, with dim surfaces.
 
 ### `volume` right by default
 
-Volume uses PipeWire and WirePlumber through `wpctl` and `pactl`, and shares its backend with the OSD and device-switch toasts, so the OSD still works when the module is hidden. The default glyph follows four equal steps including a dedicated mute glyph; text mode shows `vol 42%`. Scrolling over the module steps the output level and raises the volume OSD; right-click toggles mute.
+Volume uses PipeWire and WirePlumber through `wpctl` and `pactl`, and shares its backend with the OSD and device-switch toasts, so the OSD still works when the module is hidden. The default glyph uses three level ranges (below 33%, 33 to 65%, and 66% or above) plus an independent dedicated mute glyph; text mode shows `vol 42%`. Scrolling over the module steps the output level and raises the volume OSD; right-click toggles mute.
 
 Left-click opens the card: one output box and one input box side by side, each with a level, mute control, device name and picker page, over a full-width applications box listing active playback streams with per-app level and mute. The current default device carries a silver check after its name with no selection band. Only app rows scroll, and opening the card reads cached snapshots without running a state-changing command.
 
@@ -550,7 +552,7 @@ Native Volume menu at 1:1 scale, border_radius = 14, with dim surfaces.
 
 ### `battery` right by default
 
-Battery subscribes to UPower `PropertiesChanged` on the battery device and re-reads only the displayed values: `Percentage`, `State`, `NativePath` and the charge-threshold properties. There is no polling loop. The glyph uses a ten-step array from 0 to 90% plus a full glyph and a charging array; charging takes sage green, and at 10% or below the danger red wins even while plugged in. Text mode shows `bat 76%`. A desktop with no battery has no reading and no charge-limit control. Left-click opens the Battery card; middle-click toggles text mode.
+Battery subscribes to UPower `PropertiesChanged` on the battery device and re-reads only the displayed values: `Percentage`, `State`, `NativePath` and the charge-threshold properties. There is no polling loop. The glyph uses a ten-step array from 0 to 90% plus a full glyph and a charging array; the `Charging` state takes sage green, while pending charge stays on the normal glyph and foreground, and at 10% or below the danger red wins even while plugged in. Text mode shows `bat 76%`. A desktop with no battery has no reading and no charge-limit control. Left-click opens the Battery card; middle-click toggles text mode.
 
 ![obar along the top of a blurred alpine dusk wallpaper with the Battery menu open showing 78 percent charge, Balanced power mode and an 80 percent charge limit.](assets/screenshots/hero-battery.png)
 
@@ -584,7 +586,15 @@ Without ImageMagick the built-in decoder handles sources up to 8 megapixels, whi
 
 **Where obar looks for wallpapers**
 
-Without `-wallpaper-dir` or a configured `wallpaper.dir`, obar resolves the Pictures directory from `$XDG_PICTURES_DIR`, the optional `xdg-user-dir PICTURES` helper, `~/.config/user-dirs.dirs`, then `~/Pictures`. `<Pictures>/Wallpapers` wins when it holds a supported regular file. Otherwise the scan uses `$XDG_DATA_HOME/wallpapers` (default `~/.local/share/wallpapers`), `~/.local/share/wallpapers`, `/usr/share/wallpapers`, `/usr/share/backgrounds` and `$XDG_DATA_DIRS` entries ending in `/wallpapers` or `/backgrounds`.
+Wallpaper discovery is resolved in-process and scans only the directories it resolves; there is no system-wide wallpaper scan. Precedence:
+
+- **CLI:** repeatable `-wallpaper-dir PATH` overrides configuration and the default for that session. Each non-empty path is expanded (`~` supported) and only existing directories are kept.
+
+- **Configuration:** otherwise a non-empty `wallpaper.dir` is the single directory that is scanned.
+
+- **Default:** otherwise `<Pictures>/Wallpapers`, where Pictures resolves from a non-empty `$XDG_PICTURES_DIR`, then the `XDG_PICTURES_DIR` assignment in `${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs`, then `~/Pictures`. A value that resolves to your home directory disables that Pictures setting and falls through.
+
+Only existing resolved directories are scanned; missing paths are skipped and symlinked duplicates are collapsed.
 
 Every module is compiled in and wired through four packages. There is no runtime plugin API; the step-by-step path is in [Extending obar](https://vyrx-dev.github.io/obar/extending.html#why). Middle-click any text-capable module to switch icons and labels; set `modules.text` in [Configuration](https://vyrx-dev.github.io/obar/configuration.html#module-settings) to make it persistent.
 
@@ -731,7 +741,7 @@ obar --osd brightness 75
 opill --osd brightness 70
 ```
 
-`--osd brightness <0..100>` accepts an integer from 0 through 100 and displays the supplied reading on the focused output without changing monitor brightness. It is the only OSD command; there is no `--osd volume`. The volume OSD is raised by scrolling the volume module, scrolling the expanded pill media panel or scrolling a visible volume OSD. See [external monitor brightness](https://vyrx-dev.github.io/obar/notifications-osd.html#external-brightness).
+`--osd brightness <0..100>` accepts an integer from 0 through 100 and does not change monitor brightness. With `obar`, it displays the supplied reading on the focused output: Niri's focused output, then the last pointer-entered output, then the sole output when there are several and no focused or entered output is known. With `opill`, it displays on the pill's single selected startup output. It is the only OSD command; there is no `--osd volume`. The volume OSD is raised by scrolling the volume module, scrolling the expanded pill media panel or scrolling a visible volume OSD. See [external monitor brightness](https://vyrx-dev.github.io/obar/notifications-osd.html#external-brightness).
 
 ### Companion pill commands
 
@@ -762,7 +772,7 @@ opill --recording stop
 | `opill --media <play-pause\|next\|prev>` | Send transport control to the selected MPRIS player. `playpause` is accepted as an alias. Reports a clear error when no player is active. |
 | `opill --media seek <±seconds\|percent>` | Seek relative to the current position by signed whole seconds or jump to an absolute percentage from 0% to 100% when the player allows it. |
 | `opill --wall <next\|prev\|random\|set <index>>` | Change the shared wallpaper across outputs without opening thumbnail caches. |
-| `opill --osd brightness <0..100>` | Show the brightness OSD on the running pill, matching `obar --osd brightness`. It displays the level without changing monitor brightness. |
+| `opill --osd brightness <0..100>` | Show the brightness OSD on the pill's single selected startup output, matching `obar --osd brightness`. It displays the level without changing monitor brightness. |
 | `opill --recording stop` | Stop an active screen recording through the native stop path or `OBAR_RECORD_CMD`. Only acts when a recording is active and is single-flight. |
 
 Set `OBAR_RECORD_CMD` to override the recording module's click action and `opill --recording stop` with a custom command. Without it, both use the native stop helper for `gpu-screen-recorder`, `wf-recorder` and `wl-screenrec`.
@@ -971,7 +981,7 @@ Output and input toasts replace independently. A later matching device switch, p
 
 ## Brightness and volume OSD
 
-The on-screen display shows the brightness or volume on the focused output, then hides automatically. It is one 240 by 54 logical pixel capsule with a source icon, a 130 by 6 track starting at 44 px, and a percentage readout. Volume can reach 200%. Only one OSD appears at a time.
+On `obar`, the on-screen display shows the brightness or volume on the focused output; on `opill` it shows on the pill's selected startup output. It then hides automatically. It is one 240 by 54 logical pixel capsule with a source icon, a 130 by 6 track starting at 44 px, and a percentage readout. Volume can reach 200%. Only one OSD appears at a time.
 
 ![Five native 240 by 54 OSD capsules stacked below the top bar: volume 60 percent, brightness 60 percent, muted volume 60 percent, unmuted volume 0 percent and amplified volume 200 percent.](assets/screenshots/osd-states.png)
 
@@ -1037,19 +1047,20 @@ Understand exactly which battery and power controls your machine supports, from 
 
 obar subscribes to UPower `PropertiesChanged` on the battery device and re-reads only the values it displays: `Percentage`, `State`, `NativePath` and the charge-threshold properties. There is no polling loop and no timer. A desktop with no battery simply has no reading; nothing wakes up to discover that.
 
-The glyph uses a ten-step array from 0 to 90% plus a dedicated full glyph and a charging array. Charging takes the sage green; discharging uses the normal foreground matching the charge step. At or below 10% the danger red wins even while plugged in. Text mode shows `bat 76%`. The bar module and card are described in [Modules: battery](https://vyrx-dev.github.io/obar/modules.html#module-battery).
+The glyph uses a ten-step array from 0 to 90% plus a dedicated full glyph and a charging array. Only UPower's `Charging` state selects the charging array and sage green; pending charge stays on the normal glyph and foreground. Discharging uses the normal foreground matching the charge step. At or below 10% the danger red wins even while plugged in. Text mode shows `bat 76%`. The bar module and card are described in [Modules: battery](https://vyrx-dev.github.io/obar/modules.html#module-battery).
 
 | UPower state | Bar treatment |
 | --- | --- |
-| Charging or pending charge | Charging glyph, sage green. |
-| Discharging | Normal foreground, matching the charge step. |
-| Full | Full charger glyph. |
-| Empty | Normal foreground until the 10% alert applies. |
-| No battery or no UPower | No usable reading; the charge-limit control is hidden. |
+| Charging | Charging array glyph, sage green. |
+| Pending charge | Normal battery glyph and foreground; pending charge does not activate the charging glyph. |
+| Discharging | Normal battery glyph and foreground, matching the charge step. |
+| Full | Full charger glyph, normal foreground. |
+| Empty | Normal battery glyph; danger red applies at 10% or below. |
+| No battery or no UPower | No UPower charge reading. Sysfs threshold detection still checks the default `BAT0` attribute independently; the charge-limit control hides only when neither UPower nor sysfs supports it. |
 
 ## The Battery card and available backends
 
-Left-click the battery module to see charge, power mode and, when the hardware supports it, a charge limit. Writable hardware offers 60%, 80% and 100% segments; UPower may instead offer a hardware limit and 100%, or neutral `limit` and `full` labels. Selected segments use a quiet sage-tinted fill with no bottom rail.
+Left-click the battery module to see charge, power mode and, when the hardware supports it, a charge limit. Writable hardware offers 60%, 80% and 100% segments; UPower may instead offer a hardware limit and 100%, or neutral `limit` and `full` labels. Selected segments use a quiet neutral silver surface with no bottom rail.
 
 ![Native Battery menu card showing on battery at 78 percent, Balanced power mode and an 80 percent charge limit.](assets/screenshots/menu-battery.png)
 
@@ -1090,7 +1101,7 @@ Many laptops expose `/sys/class/power_supply/BAT*/charge_control_end_threshold`.
 
 | Segment | Label | Use |
 | --- | --- | --- |
-| `60%` | max lifespan | Most time off the charger. |
+| `60%` | max lifespan | Predominantly plugged in for desk or AC use. |
 | `80%` | balanced | Daily compromise between capacity and longevity. |
 | `100%` | full charge | Disables the limit for travel or a full day away. |
 
@@ -1165,12 +1176,12 @@ This rule overrides whatever the firmware or embedded controller stored. Keep it
 
 | Situation | What the card shows |
 | --- | --- |
-| Desktop, no battery | No charge row. Power modes still appear if the daemon is present. The charge limit is hidden because support is false. |
+| Desktop, no battery | No charge row. Power modes still appear if the daemon is present. The charge limit is hidden unless a threshold attribute or UPower support is present. |
 | Laptop without threshold support | The charge-limit section is hidden; profiles and the meter remain. |
 | Readable but not writable sysfs, no UPower method | Heading-only status with the current threshold and a quiet `read-only` suffix; no buttons. |
 | UPower-only control | Segments for the reported hardware limit and 100%, or `limit` and `full` with an `on` or `off` heading. The method is called with a boolean. |
 | PolicyKit denies the change | One critical row: `charge limit needs permission`. |
-| No UPower at all | The battery module has no reading; the rest of the bar is unchanged. |
+| No UPower at all | The battery module has no UPower charge reading; sysfs threshold detection still works independently when the `BAT0` attribute exists, and the rest of the bar is unchanged. |
 
 **Limits stay bounded.** obar accepts charge limits only between 20% and 100%. It never writes a threshold from a background loop, and a failed action leaves the last known state untouched.
 
@@ -1548,7 +1559,7 @@ Keep verified native captures and their manifest intact, keep prose free of em-d
 
 ## When work happens
 
-A visible module or open card creates backend demand on one shared backend. An unchanged snapshot skips the repaint, and a closed card holds zero timers and buffers.
+A visible module or open card creates backend demand on one shared backend. Only changed snapshots repaint; an unchanged snapshot skips the repaint, and a closed card holds zero timers and buffers.
 
 Demand-driven module lifecycle. The volume OSD shares the audio backend, so hiding the volume module keeps audio demand alive for the OSD.
 
@@ -1642,6 +1653,8 @@ CGO_ENABLED=1 go build -o opill ./cmd/opill
 ./obar --version
 ./opill --version
 ```
+
+## Development guides
 
 See `AGENTS.md` for repository rules and the scoped guides under `agents/skills/`: `adding-modules`, `ui-cards-theme`, `wayland-rendering-blur`, `testing-and-performance` and `website-and-docs`.
 

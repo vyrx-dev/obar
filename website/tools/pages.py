@@ -44,8 +44,8 @@ REQUIRED_FRAGMENTS = {
         "file", "reference", "view-settings", "theming", "module-settings",
         "media-settings", "layout-editor", "layout-figure", "module-rows",
         "gestures", "placement", "placement-diagram", "translucency",
-        "namespaces", "niri", "hyprland", "live-reload", "example",
-        "top-level", "opill-config", "flags", "ipc",
+        "dim-mode", "translucency-diagram", "namespaces", "niri", "hyprland",
+        "live-reload", "example", "top-level", "opill-config", "flags", "ipc",
     ],
     "modules.html": [
         "anatomy", "anatomy-figure", "reference",
@@ -88,7 +88,7 @@ REQUIRED_FRAGMENTS = {
         "extending", "extending-anatomy", "extending-renderer",
         "extending-schema", "extending-bar", "extending-input",
         "extending-backend", "extending-tests", "extending-checklist",
-        "invariants", "build", "verification", "benchmarks", "testing",
+        "invariants", "build", "skills", "verification", "benchmarks", "testing",
         "licensing", "workflow",
     ],
 }

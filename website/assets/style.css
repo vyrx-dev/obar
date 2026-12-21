@@ -737,7 +737,7 @@ html[data-theme="light"] .theme-toggle .moon {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 7px 12px;
   border-bottom: 1px solid var(--hairline-soft);
   background: var(--code-head);
@@ -745,8 +745,15 @@ html[data-theme="light"] .theme-toggle .moon {
   font: 500 12px/1.4 var(--mono);
 }
 
+.code-head > span:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .copy {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 5px;
   padding: 4px 7px;
@@ -755,6 +762,7 @@ html[data-theme="light"] .theme-toggle .moon {
   background: transparent;
   color: var(--secondary);
   font: 500 12px/1 var(--sans);
+  white-space: nowrap;
   cursor: pointer;
 }
 

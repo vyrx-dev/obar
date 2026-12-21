@@ -419,13 +419,15 @@
         area.style.opacity = "0";
         document.body.appendChild(area);
         area.select();
+        var copied = false;
         try {
-          document.execCommand("copy");
-          flash("copied");
+          copied = document.execCommand("copy") === true;
         } catch (err) {
-          flash("select");
+          copied = false;
         }
         document.body.removeChild(area);
+        button.focus();
+        flash(copied ? "copied" : "select");
       }
 
       if (navigator.clipboard && window.isSecureContext) {
@@ -447,6 +449,27 @@
     var topbar = document.querySelector(".topbar");
     var height = topbar ? topbar.getBoundingClientRect().height : 64;
     return (height || 64) + 18;
+  }
+
+  function focusScrollTarget(id) {
+    var target = document.getElementById(id);
+    if (!target) return false;
+    var top = target.getBoundingClientRect().top + window.scrollY - headerOffset();
+    if (top < 0) top = 0;
+    try {
+      window.scrollTo({ top: top, behavior: "instant" });
+    } catch (err) {
+      window.scrollTo(0, top);
+    }
+    if (!target.hasAttribute("tabindex")) {
+      target.setAttribute("tabindex", "-1");
+    }
+    try {
+      target.focus({ preventScroll: true });
+    } catch (err) {
+      target.focus();
+    }
+    return true;
   }
 
   if (tocLinks.length) {
@@ -520,8 +543,7 @@
     tocLinks.forEach(function (link) {
       link.addEventListener("click", function (event) {
         var id = decodeURIComponent(link.getAttribute("href").slice(1));
-        var target = document.getElementById(id);
-        if (!target) return;
+        if (!document.getElementById(id)) return;
 
         event.preventDefault();
         tocLocked = true;
@@ -534,22 +556,7 @@
           /* file:// previews can refuse history updates. */
         }
 
-        var top = target.getBoundingClientRect().top + window.scrollY - headerOffset();
-        if (top < 0) top = 0;
-        try {
-          window.scrollTo({ top: top, behavior: "instant" });
-        } catch (err) {
-          window.scrollTo(0, top);
-        }
-
-        if (!target.hasAttribute("tabindex")) {
-          target.setAttribute("tabindex", "-1");
-        }
-        try {
-          target.focus({ preventScroll: true });
-        } catch (err) {
-          target.focus();
-        }
+        focusScrollTarget(id);
       });
     });
 
@@ -612,13 +619,23 @@
     );
   }
 
+  var narrowSponsorQuery = window.matchMedia("(max-width: 380px)");
+
+  function syncSponsorLabel(button) {
+    if (!button) return;
+    if (narrowSponsorQuery.matches) {
+      button.setAttribute("aria-label", "Support obar");
+    } else {
+      button.removeAttribute("aria-label");
+    }
+  }
+
   var headerActions = document.querySelector(".topbar-actions");
   if (headerActions && !headerActions.querySelector("[data-sponsor-open]")) {
     var sponsorButton = document.createElement("button");
     sponsorButton.type = "button";
     sponsorButton.className = "sponsor-btn";
     sponsorButton.setAttribute("data-sponsor-open", "");
-    sponsorButton.setAttribute("aria-label", "Support obar");
     sponsorButton.setAttribute("title", "Support obar");
     sponsorButton.setAttribute("aria-haspopup", "dialog");
     sponsorButton.setAttribute("aria-controls", "sponsor-dialog");
@@ -652,6 +669,17 @@
     headerActions.insertBefore(xLink, insertRef);
     headerActions.insertBefore(githubLink, xLink);
     headerActions.insertBefore(sponsorButton, githubLink);
+
+    syncSponsorLabel(sponsorButton);
+    if (narrowSponsorQuery.addEventListener) {
+      narrowSponsorQuery.addEventListener("change", function () {
+        syncSponsorLabel(sponsorButton);
+      });
+    } else if (narrowSponsorQuery.addListener) {
+      narrowSponsorQuery.addListener(function () {
+        syncSponsorLabel(sponsorButton);
+      });
+    }
   }
 
   var koFi = FUNDING.filter(function (platform) {
@@ -670,7 +698,7 @@
     '<button class="sponsor-close" type="button" data-sponsor-close aria-label="Close support dialog">' +
     '<svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"></use></svg></button>' +
     '<h2 id="sponsor-title" tabindex="-1">There are many ways to support obar.</h2>' +
-    "<p>Reporting a bug, helping optimise performance, contributing a fix, or making the wiki a little easier for someone new to understand all make a difference.</p>" +
+    "<p>Sharing an idea, reporting a bug, sending a performance report, contributing a fix, or making the wiki a little easier for someone new to understand all make a difference.</p>" +
     "<p>You don't have to be a developer to contribute. Sometimes, simply pointing out something confusing is just as helpful.</p>" +
     '<ul class="support-actions">' +
     "<li>" +
@@ -773,7 +801,44 @@
   sponsorModal.addEventListener("click", function (event) {
     if (event.target.closest("[data-sponsor-close]")) {
       closeSponsor();
+      return;
     }
+    var link = event.target.closest("a[href]");
+    if (!link || !sponsorModal.contains(link)) return;
+    if (
+      link.target === "_blank" ||
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    var url;
+    try {
+      url = new URL(link.href, window.location.href);
+    } catch (err) {
+      return;
+    }
+    if (url.origin !== window.location.origin || url.pathname !== window.location.pathname) {
+      return;
+    }
+    event.preventDefault();
+    closeSponsor();
+    if (!url.hash) return;
+    var id = decodeURIComponent(url.hash.slice(1));
+    try {
+      history.pushState(null, "", "#" + id);
+    } catch (err) {
+      try {
+        window.location.hash = id;
+      } catch (hashErr) {
+        /* file:// previews can refuse hash updates. */
+      }
+    }
+    focusScrollTarget(id);
   });
 
   sponsorModal.addEventListener("keydown", function (event) {

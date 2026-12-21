@@ -544,6 +544,17 @@ def check_navigation(pages: dict[str, Page]) -> None:
                     actual_groups.append(("link", html_unescape(match.group(2)).strip()))
             if actual_groups != expected_groups:
                 fail(f"{name}: sidebar group and link order does not match the five canonical groups")
+        footer_match = re.search(r'<footer class="site-footer">(.*?)</footer>', page.raw_source, flags=re.S)
+        footer_html = footer_match.group(1) if footer_match else ""
+        if (
+            page.footer_links != ["https://heyamit.dev", "https://github.com/vyrx-dev/obar/blob/main/LICENSE"]
+            or "Built by" not in footer_html
+            or "https://heyamit.dev" not in footer_html
+            or "MIT License" not in footer_html
+        ):
+            fail(f"{name}: footer must keep only Built by Amit and MIT License links")
+        if page.topbar_actions[:2] != ["theme-toggle", "menu-toggle"]:
+            fail(f"{name}: topbar action order must start with theme toggle then menu toggle")
         if name == "index.html":
             if page.has_toc:
                 fail("index.html: overview must not include a TOC")
@@ -571,10 +582,6 @@ def check_navigation(pages: dict[str, Page]) -> None:
             individual = [href for href in page.toc_links if href.startswith("#module-")]
             if individual:
                 fail(f"modules.html: module index and TOC duplicate individual module destinations: {individual}")
-        if page.footer_links != ["https://heyamit.dev", "https://github.com/vyrx-dev/obar/blob/main/LICENSE"]:
-            fail(f"{name}: footer must keep only Built by Amit and MIT License links")
-        if page.topbar_actions[:2] != ["theme-toggle", "menu-toggle"]:
-            fail(f"{name}: topbar action order must start with theme toggle then menu toggle")
 
 
 def check_required_fragments(pages: dict[str, Page]) -> None:
@@ -722,9 +729,20 @@ def figure_block(source: str, figure_id: str) -> str:
     return match.group(0) if match else ""
 
 
-def check_coords(block: str, var: str, expected: list[float]) -> bool:
-    values = sorted({round(float(v), 2) for v in re.findall(rf"--{var}:\s*([0-9]+(?:\.[0-9]+)?)%", block)})
-    return values == sorted(round(v, 2) for v in expected)
+def annotation_entries(block: str, axis: str) -> list[tuple[str, float]]:
+    dl = re.search(r'<dl class="pond-(?:notes|columns)">(.*?)</dl>', block, flags=re.S)
+    if not dl:
+        return []
+    entries: list[tuple[str, float]] = []
+    for div in re.finditer(r"<div\b([^>]*)>(.*?)</div>", dl.group(1), flags=re.S):
+        attrs, inner = div.group(1), div.group(2)
+        coord = re.search(rf"--{axis}:\s*([0-9]+(?:\.[0-9]+)?)%", attrs)
+        dt = re.search(r"<dt[^>]*>(.*?)</dt>", inner, flags=re.S)
+        if not coord or not dt:
+            continue
+        label = html_unescape(re.sub(r"<[^>]+>", "", dt.group(1))).strip()
+        entries.append((label, round(float(coord.group(1)), 2)))
+    return entries
 
 
 def check_figures(pages: dict[str, Page]) -> None:
@@ -765,15 +783,18 @@ def check_figures(pages: dict[str, Page]) -> None:
         if 'class="blur-region"' not in blur_source:
             fail("blur.html: translucency diagram needs the dashed sage blur region")
 
-    label_rules = [
-        ("modules.html", "anatomy-figure", "x", [4.49, 50, 90.03], ["Workspaces", "Media", "System"]),
-        ("configuration.html", "layout-figure", "x", [19.92, 50, 80.08], ["Left", "Center", "Right"]),
-        ("battery-power.html", "battery-popover-figure", "y", [24.3, 53.27, 80.37], ["Charge", "Power mode", "Charge limit"]),
-        ("modules.html", "volume-figure", "y", [27.78, 51.74], ["Output", "Input", "Applications"]),
-        ("notifications-osd.html", "osd-figure", "y", [20.29, 37.14, 54, 70.86, 87.71],
-         ["Volume 60%", "Brightness 60%", "Muted volume 60%", "Volume 0%", "Amplified volume 200%"]),
+    annotation_rules = [
+        ("modules.html", "anatomy-figure", "x", [("Workspaces", 4.49), ("Media", 50.0), ("System", 90.03)]),
+        ("configuration.html", "layout-figure", "x", [("Left", 19.92), ("Center", 50.0), ("Right", 80.08)]),
+        ("battery-power.html", "battery-popover-figure", "y",
+         [("Charge", 24.3), ("Power mode", 53.27), ("Charge limit", 80.37)]),
+        ("modules.html", "volume-figure", "y",
+         [("Output", 27.78), ("Input", 27.78), ("Applications", 51.74)]),
+        ("notifications-osd.html", "osd-figure", "y",
+         [("Volume 60%", 20.29), ("Brightness 60%", 37.14), ("Muted volume 60%", 54.0),
+          ("Volume 0%", 70.86), ("Amplified volume 200%", 87.71)]),
     ]
-    for page_name, figure_id, axis, coords, labels in label_rules:
+    for page_name, figure_id, axis, expected_pairs in annotation_rules:
         page = pages.get(page_name)
         if not page:
             continue
@@ -781,11 +802,28 @@ def check_figures(pages: dict[str, Page]) -> None:
         if not block:
             fail(f"{page_name}: missing annotated figure #{figure_id}")
             continue
-        if not check_coords(block, axis, coords):
-            fail(f"{page_name}: #{figure_id} {axis} annotation coordinates do not match the manifest anchors {coords}")
-        for label in labels:
-            if label not in block:
-                fail(f"{page_name}: #{figure_id} missing annotation label {label!r}")
+        entries = annotation_entries(block, axis)
+
+        def label_matches(text: str, label: str) -> bool:
+            if text == label:
+                return True
+            return label in [part.strip() for part in text.split("/")]
+
+        for label, expected_coord in expected_pairs:
+            matches = [(text, coord) for text, coord in entries if label_matches(text, label)]
+            if len(matches) != 1:
+                fail(
+                    f"{page_name}: #{figure_id} annotation label {label!r} must be paired with "
+                    f"{axis}={expected_coord}, found {matches or 'none'}"
+                )
+            elif abs(matches[0][1] - expected_coord) > 0.02:
+                fail(
+                    f"{page_name}: #{figure_id} annotation {label!r} is paired with "
+                    f"{axis}={matches[0][1]}, want {expected_coord}"
+                )
+        for text, coord in entries:
+            if not any(label_matches(text, label) for label, _ in expected_pairs):
+                fail(f"{page_name}: #{figure_id} has unexpected annotation label {text!r} at {axis}={coord}")
         if 'class="figure-scroll"' not in block and not re.search(r'class="[^"]*\bfigure-scroll\b', block):
             fail(f"{page_name}: #{figure_id} needs a local keyboard-focusable .figure-scroll region")
         if 'role="region"' not in block or 'aria-label="' not in block:
@@ -1351,11 +1389,32 @@ def check_css_js(pages: dict[str, Page]) -> None:
         "Maybe later", "offerSupport", "sponsorPrompt", "showSponsorPrompt",
         "hideSponsorPrompt", "sessionStorage", "pagehide",
         "data-stage", "data-preview", "data-tabs", "workbench", "mc-seg",
-        "lane-sketch", "10000",
+        "lane-sketch", "10000", "visibilitychange", "IntersectionObserver",
+        "DOMContentLoaded", ".click()",
     ]
     for needle in forbidden_js:
         if needle in js:
             fail(f"assets/site.js: obsolete prompt or preview runtime remains: {needle}")
+    if len(re.findall(r"\b(?:setTimeout|setInterval)\s*\(", js)) != 1:
+        fail("assets/site.js: only the copy feedback timeout may exist; no sponsor auto-open timer is allowed")
+    if len(re.findall(r"\bopenSponsor\s*\(", js)) != 1:
+        fail("assets/site.js: openSponsor must only be declared once and triggered explicitly by a click")
+    if js.count("sponsorModal.hidden = false") != 1:
+        fail("assets/site.js: sponsor modal reveal must happen only inside openSponsor")
+    sponsor_marker = "/* ---------------------------------------------------------- sponsorship */"
+    if sponsor_marker not in js:
+        fail("assets/site.js: missing sponsorship section marker")
+    else:
+        sponsor_js = js.split(sponsor_marker, 1)[1]
+        for needle in (
+            "setTimeout", "setInterval", "requestAnimationFrame",
+            'addEventListener("scroll"', "addEventListener('scroll'",
+            'addEventListener("wheel"', 'addEventListener("touchstart"',
+            "localStorage", "sessionStorage", "visibilitychange",
+            "IntersectionObserver", "pageshow", "DOMContentLoaded",
+        ):
+            if needle in sponsor_js:
+                fail(f"assets/site.js: sponsorship must never auto-open from scroll, timers or storage: {needle!r}")
     sites = re.findall(r'url:\s*"(https://[^"]+)"', js)
     if sites != FUNDING_URLS:
         fail(f"assets/site.js: FUNDING destinations {sites} do not match FUNDING.yml")
@@ -1378,6 +1437,8 @@ def check_css_js(pages: dict[str, Page]) -> None:
         'aria-labelledby="sponsor-title"',
         'tabindex="-1"',
         "There are many ways to support obar.",
+        "Sharing an idea",
+        "performance report",
         "Report a bug",
         "Improve the wiki and docs",
         "contributing.html#documentation",
@@ -1403,7 +1464,7 @@ def check_css_js(pages: dict[str, Page]) -> None:
         fail("assets/site.js: non-financial contribution links must come before financial support")
     if js.find("support-coffee") > js.find("Buy me a coffee on Ko-fi"):
         fail("assets/site.js: financial support must remain in the closing optional section")
-    if "helping optimise performance" not in js or "You don't have to be a developer to contribute." not in js:
+    if "Sharing an idea, reporting a bug, sending a performance report" not in js or "You don't have to be a developer to contribute." not in js:
         fail("assets/site.js: support dialog copy is incomplete")
     if "It's entirely optional" not in js:
         fail("assets/site.js: financial support must be described as entirely optional")
@@ -1482,16 +1543,52 @@ def check_commands_reference(pages: dict[str, Page]) -> None:
     lowered = source.lower()
     if "weather" in lowered or "wx --" in lowered:
         fail("commands.html: hypothetical weather module must not appear in the shipped command reference")
-    for card in (
-        "ai", "battery", "bluetooth", "calendar", "cpu", "disk", "github",
-        "layout", "media", "memory", "notifications", "timer", "updates",
-        "volume", "wallpaper", "wifi",
-    ):
-        if f"<code>{card}</code>" not in source:
-            fail(f"commands.html: missing menu card catalogue entry {card}")
-    for alias in ("power", "clock", "ram", "history", "last-update", "nix", "audio"):
-        if f"<code>{alias}</code>" not in source:
-            fail(f"commands.html: missing menu card alias {alias}")
+    expected_menu_cards = {
+        "ai": [],
+        "battery": ["power"],
+        "bluetooth": [],
+        "calendar": ["clock"],
+        "cpu": [],
+        "disk": [],
+        "github": [],
+        "layout": [],
+        "media": [],
+        "memory": ["ram"],
+        "notifications": ["history"],
+        "timer": [],
+        "updates": ["last-update", "nix"],
+        "volume": ["audio"],
+        "wallpaper": [],
+        "wifi": [],
+    }
+    menu_section = re.search(r'<h3 id="open-menu">(.*?)(?=<h[234]\b)', source, flags=re.S)
+    if not menu_section:
+        fail("commands.html: missing #open-menu section")
+    else:
+        menu_table = re.search(r"<table>(.*?)</table>", menu_section.group(1), flags=re.S)
+        if not menu_table:
+            fail("commands.html: missing menu card catalogue table")
+        else:
+            parsed_rows: dict[str, list[str]] = {}
+            for row in re.findall(r"<tr>(.*?)</tr>", menu_table.group(1), flags=re.S):
+                codes = [html_unescape(code).strip() for code in re.findall(r"<code>(.*?)</code>", row, flags=re.S)]
+                if not codes:
+                    continue
+                parsed_rows[codes[0]] = codes[1:]
+            if list(parsed_rows.keys()) != list(expected_menu_cards.keys()):
+                fail(
+                    "commands.html: menu card names or order do not match the catalogue: "
+                    f"found {list(parsed_rows.keys())}"
+                )
+            for card, expected_aliases in expected_menu_cards.items():
+                if parsed_rows.get(card) != expected_aliases:
+                    fail(
+                        f"commands.html: menu card {card!r} aliases {parsed_rows.get(card)} "
+                        f"do not match row aliases {expected_aliases}"
+                    )
+            for card, aliases in parsed_rows.items():
+                if card not in expected_menu_cards:
+                    fail(f"commands.html: unexpected menu card row {card!r} with aliases {aliases}")
     for needle in (
         "obar --menu",
         "obar --bar toggle",

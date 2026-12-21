@@ -90,7 +90,7 @@
     <h2 id="documentation">Improve the documentation</h2>
     <p>The website is plain semantic HTML5, one stylesheet and one small vanilla script under <code>website/</code>. There is no framework, build step or third-party request. Update the canonical page you are changing, keep configuration examples aligned with the real defaults in <code>internal/settings</code> and <code>internal/island/config.go</code>, then regenerate the Markdown export and run the website checks.</p>
     <div class="code">
-      <div class="code-head"><span>bash · websites checks</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
+      <div class="code-head"><span>bash · website checks</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">python3 website/tools/export_docs.py
 python3 website/tools/export_docs.py --check
 python3 website/tools/check.py
@@ -104,7 +104,7 @@ git diff --check</code></pre>
       <div class="diagram-wide">
         <svg viewBox="0 0 720 240" role="img" aria-labelledby="lifecycle-title lifecycle-desc">
           <title id="lifecycle-title">obar's demand-driven lifecycle</title>
-          <desc id="lifecycle-desc">A visible bar module or an open card creates backend demand on one shared backend, which paints a native repaint only after it produces an unchanged or changed snapshot. An unchanged snapshot skips the repaint, and a closed card holds zero timers and buffers.</desc>
+          <desc id="lifecycle-desc">A visible bar module or an open card creates backend demand on one shared backend, which paints a native repaint only when the snapshot changes. An unchanged snapshot skips the repaint, and a closed card holds zero timers and buffers.</desc>
           <g class="sketch">
             <path d="M58 52 C82 51.7 118 52.3 142 52 C143.2 52 144 53 144 54.2 L143.6 72.5 C143.6 73.5 142.8 74.2 141.6 74.2 L59.4 74 C58.2 74 58 73.2 58 72 L58.3 54 C58.3 53 58.8 52 59.5 52"/>
             <path d="M67 59 L87 59 L107 59 M67 66 L95 66 L123 66" class="sage-stroke"/>
@@ -128,14 +128,14 @@ git diff --check</code></pre>
           <text class="diagram-label" x="350" y="84" text-anchor="middle">Shared backend</text>
           <text class="diagram-label" x="350" y="164" text-anchor="middle">backend demand</text>
           <text class="diagram-label" x="650" y="78" text-anchor="middle">Native repaint</text>
-          <text class="diagram-label" x="486" y="150" text-anchor="middle">unchanged snapshot: skip repaint</text>
+          <text class="diagram-label" x="545" y="150" text-anchor="middle">unchanged snapshot: skip repaint</text>
           <text class="diagram-label" x="500" y="198" text-anchor="middle">closed card: zero timers and buffers</text>
         </svg>
       </div>
       <div class="diagram-narrow">
         <svg viewBox="0 0 300 470" role="img" aria-labelledby="lifecycle-narrow-title lifecycle-narrow-desc">
           <title id="lifecycle-narrow-title">obar's demand-driven lifecycle</title>
-          <desc id="lifecycle-narrow-desc">Vertical lifecycle: visible module or open card creates backend demand, the shared backend produces a native repaint unless the snapshot is unchanged, and a closed card holds zero timers and buffers.</desc>
+          <desc id="lifecycle-narrow-desc">Vertical lifecycle: visible module or open card creates backend demand, the shared backend paints a native repaint only when the snapshot changes, and a closed card holds zero timers and buffers.</desc>
           <g class="sketch">
             <path d="M78 30 C108 29.7 162 30.3 190 30 C191.4 30 192 31 192 32.2 L191.6 52.5 C191.6 53.5 190.8 54.2 189.6 54.2 L79.4 54 C78.2 54 78 53.2 78 52 L78.3 32 C78.3 31 78.8 30 79.5 30"/>
             <path d="M88 38 L110 38 L132 38 M88 46 L118 46" class="sage-stroke"/>
@@ -163,7 +163,7 @@ git diff --check</code></pre>
           <text class="diagram-label" x="150" y="460" text-anchor="middle">closed card: zero timers and buffers</text>
         </svg>
       </div>
-      <p class="diagram-alternative">A visible module or open card creates backend demand on one shared backend. An unchanged snapshot skips the repaint, and a closed card holds zero timers and buffers.</p>
+      <p class="diagram-alternative">A visible module or open card creates backend demand on one shared backend. Only changed snapshots repaint; an unchanged snapshot skips the repaint, and a closed card holds zero timers and buffers.</p>
       <figcaption>Demand-driven module lifecycle. The volume OSD shares the audio backend, so hiding the volume module keeps audio demand alive for the OSD.</figcaption>
     </figure>
     <p>Backend demand comes from both visible layout modules and open cards. A closed menu releases its card-scoped backend, and an unchanged snapshot skips the Wayland commit entirely. The shared audio backend keeps answering the volume OSD even when the volume module is hidden, because the OSD is still a visible consumer.</p>
@@ -248,6 +248,8 @@ CGO_ENABLED=1 go build -o opill ./cmd/opill
 ./obar --version
 ./opill --version</code></pre>
     </div>
+
+    <h2 id="skills">Development guides</h2>
     <p>See <code>AGENTS.md</code> for repository rules and the scoped guides under <code>agents/skills/</code>: <code>adding-modules</code>, <code>ui-cards-theme</code>, <code>wayland-rendering-blur</code>, <code>testing-and-performance</code> and <code>website-and-docs</code>.</p>
 
     <h2 id="verification">Verification gates</h2>
@@ -346,6 +348,7 @@ XDG_CONFIG_HOME="$tmp/cfg" XDG_CACHE_HOME="$tmp/cache" \
       <a href="#extending">Extending obar</a>
       <a href="#invariants">Engineering invariants</a>
       <a href="#build">Build from source</a>
+      <a href="#skills">Development guides</a>
       <a href="#verification">Verification gates</a>
       <a href="#benchmarks">Measured resource evidence</a>
       <a href="#testing">Testing rules</a>

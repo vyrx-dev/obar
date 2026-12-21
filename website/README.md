@@ -29,7 +29,7 @@ pages form the pager in the same order:
 | `configuration.html` | Customize | `config.toml`, layout editor, mouse shortcuts, settings reference, overlay placement, transparency summary, reload, default file and companion pill |
 | `modules.html` | Customize | Annotated bar anatomy, compact module index, all 15 modules grouped by purpose and the wallpaper picker |
 | `commands.html` | Customize | `obar` and `opill` flags, IPC, shell switching, exact menu card catalogue, notifications, wallpaper, OSD, media seek, developer benchmarks and compositor bindings |
-| `blur.html` | Features | Opaque and dim modes, translucent diagram, per-shape blur regions, exact namespaces, verified Niri and Hyprland rules and checklist |
+| `blur.html` | Features | Opaque and dim modes, translucent diagram, per-shape blur regions, exact namespaces, verified Niri rules, locally untested Hyprland examples and checklist |
 | `notifications-osd.html` | Features | Notification daemon, toast behavior, Notification Center, native state changes, five-state OSD comparison, external brightness and placement |
 | `battery-power.html` | Features | Event-driven monitoring, annotated Battery card, backend comparison, power profiles, charge threshold, UPower fallback, udev, boot persistence and verification |
 | `troubleshooting.html` | Help | Symptom-first diagnostics, fonts, workspaces, notification ownership, blur halos, charge limits, GitHub, AI usage, tray, outputs and reset |

@@ -226,7 +226,7 @@ obar --wall set 3</code></pre>
       <pre><code class="language-bash">obar --osd brightness 75
 opill --osd brightness 70</code></pre>
     </div>
-    <p><code>--osd brightness &lt;0..100&gt;</code> accepts an integer from 0 through 100 and displays the supplied reading on the focused output without changing monitor brightness. It is the only OSD command; there is no <code>--osd volume</code>. The volume OSD is raised by scrolling the volume module, scrolling the expanded pill media panel or scrolling a visible volume OSD. See <a href="notifications-osd.html#external-brightness">external monitor brightness</a>.</p>
+    <p><code>--osd brightness &lt;0..100&gt;</code> accepts an integer from 0 through 100 and does not change monitor brightness. With <code>obar</code>, it displays the supplied reading on the focused output: Niri's focused output, then the last pointer-entered output, then the sole output when there are several and no focused or entered output is known. With <code>opill</code>, it displays on the pill's single selected startup output. It is the only OSD command; there is no <code>--osd volume</code>. The volume OSD is raised by scrolling the volume module, scrolling the expanded pill media panel or scrolling a visible volume OSD. See <a href="notifications-osd.html#external-brightness">external monitor brightness</a>.</p>
     </div>
 
     <h3 id="opill">Companion pill commands</h3>
@@ -258,7 +258,7 @@ opill --recording stop</code></pre>
           <tr><td><code>opill --media &lt;play-pause|next|prev&gt;</code></td><td>Send transport control to the selected MPRIS player. <code>playpause</code> is accepted as an alias. Reports a clear error when no player is active.</td></tr>
           <tr><td><code>opill --media seek &lt;±seconds|percent&gt;</code></td><td>Seek relative to the current position by signed whole seconds or jump to an absolute percentage from 0% to 100% when the player allows it.</td></tr>
           <tr><td><code>opill --wall &lt;next|prev|random|set &lt;index&gt;&gt;</code></td><td>Change the shared wallpaper across outputs without opening thumbnail caches.</td></tr>
-          <tr><td><code>opill --osd brightness &lt;0..100&gt;</code></td><td>Show the brightness OSD on the running pill, matching <code>obar --osd brightness</code>. It displays the level without changing monitor brightness.</td></tr>
+          <tr><td><code>opill --osd brightness &lt;0..100&gt;</code></td><td>Show the brightness OSD on the pill's single selected startup output, matching <code>obar --osd brightness</code>. It displays the level without changing monitor brightness.</td></tr>
           <tr><td><code>opill --recording stop</code></td><td>Stop an active screen recording through the native stop path or <code>OBAR_RECORD_CMD</code>. Only acts when a recording is active and is single-flight.</td></tr>
         </tbody>
       </table>

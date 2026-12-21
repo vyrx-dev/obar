@@ -80,23 +80,24 @@
 
     <h2 id="monitoring">Event-driven monitoring</h2>
     <p>obar subscribes to UPower <code>PropertiesChanged</code> on the battery device and re-reads only the values it displays: <code>Percentage</code>, <code>State</code>, <code>NativePath</code> and the charge-threshold properties. There is no polling loop and no timer. A desktop with no battery simply has no reading; nothing wakes up to discover that.</p>
-    <p>The glyph uses a ten-step array from 0 to 90% plus a dedicated full glyph and a charging array. Charging takes the sage green; discharging uses the normal foreground matching the charge step. At or below 10% the danger red wins even while plugged in. Text mode shows <code>bat 76%</code>. The bar module and card are described in <a href="modules.html#module-battery">Modules: battery</a>.</p>
+    <p>The glyph uses a ten-step array from 0 to 90% plus a dedicated full glyph and a charging array. Only UPower's <code>Charging</code> state selects the charging array and sage green; pending charge stays on the normal glyph and foreground. Discharging uses the normal foreground matching the charge step. At or below 10% the danger red wins even while plugged in. Text mode shows <code>bat 76%</code>. The bar module and card are described in <a href="modules.html#module-battery">Modules: battery</a>.</p>
 
     <div class="table-wrap">
       <table>
         <thead><tr><th>UPower state</th><th>Bar treatment</th></tr></thead>
         <tbody>
-          <tr><td>Charging or pending charge</td><td>Charging glyph, sage green.</td></tr>
-          <tr><td>Discharging</td><td>Normal foreground, matching the charge step.</td></tr>
-          <tr><td>Full</td><td>Full charger glyph.</td></tr>
-          <tr><td>Empty</td><td>Normal foreground until the 10% alert applies.</td></tr>
-          <tr><td>No battery or no UPower</td><td>No usable reading; the charge-limit control is hidden.</td></tr>
+          <tr><td>Charging</td><td>Charging array glyph, sage green.</td></tr>
+          <tr><td>Pending charge</td><td>Normal battery glyph and foreground; pending charge does not activate the charging glyph.</td></tr>
+          <tr><td>Discharging</td><td>Normal battery glyph and foreground, matching the charge step.</td></tr>
+          <tr><td>Full</td><td>Full charger glyph, normal foreground.</td></tr>
+          <tr><td>Empty</td><td>Normal battery glyph; danger red applies at 10% or below.</td></tr>
+          <tr><td>No battery or no UPower</td><td>No UPower charge reading. Sysfs threshold detection still checks the default <code>BAT0</code> attribute independently; the charge-limit control hides only when neither UPower nor sysfs supports it.</td></tr>
         </tbody>
       </table>
     </div>
 
     <h2 id="popover">The Battery card and available backends</h2>
-    <p>Left-click the battery module to see charge, power mode and, when the hardware supports it, a charge limit. Writable hardware offers 60%, 80% and 100% segments; UPower may instead offer a hardware limit and 100%, or neutral <code>limit</code> and <code>full</code> labels. Selected segments use a quiet sage-tinted fill with no bottom rail.</p>
+    <p>Left-click the battery module to see charge, power mode and, when the hardware supports it, a charge limit. Writable hardware offers 60%, 80% and 100% segments; UPower may instead offer a hardware limit and 100%, or neutral <code>limit</code> and <code>full</code> labels. Selected segments use a quiet neutral silver surface with no bottom rail.</p>
 
     <figure class="pond" id="battery-popover-figure" data-width="312">
       <div class="pond-stage">
@@ -152,7 +153,7 @@ powerprofilesctl list</code></pre>
       <table>
         <thead><tr><th>Segment</th><th>Label</th><th>Use</th></tr></thead>
         <tbody>
-          <tr><td><code>60%</code></td><td>max lifespan</td><td>Most time off the charger.</td></tr>
+          <tr><td><code>60%</code></td><td>max lifespan</td><td>Predominantly plugged in for desk or AC use.</td></tr>
           <tr><td><code>80%</code></td><td>balanced</td><td>Daily compromise between capacity and longevity.</td></tr>
           <tr><td><code>100%</code></td><td>full charge</td><td>Disables the limit for travel or a full day away.</td></tr>
         </tbody>
@@ -226,12 +227,12 @@ SUBSYSTEM=="power_supply", KERNEL=="BAT*", ACTION=="add", \
       <table>
         <thead><tr><th>Situation</th><th>What the card shows</th></tr></thead>
         <tbody>
-          <tr><td>Desktop, no battery</td><td>No charge row. Power modes still appear if the daemon is present. The charge limit is hidden because support is false.</td></tr>
+          <tr><td>Desktop, no battery</td><td>No charge row. Power modes still appear if the daemon is present. The charge limit is hidden unless a threshold attribute or UPower support is present.</td></tr>
           <tr><td>Laptop without threshold support</td><td>The charge-limit section is hidden; profiles and the meter remain.</td></tr>
           <tr><td>Readable but not writable sysfs, no UPower method</td><td>Heading-only status with the current threshold and a quiet <code>read-only</code> suffix; no buttons.</td></tr>
           <tr><td>UPower-only control</td><td>Segments for the reported hardware limit and 100%, or <code>limit</code> and <code>full</code> with an <code>on</code> or <code>off</code> heading. The method is called with a boolean.</td></tr>
           <tr><td>PolicyKit denies the change</td><td>One critical row: <code>charge limit needs permission</code>.</td></tr>
-          <tr><td>No UPower at all</td><td>The battery module has no reading; the rest of the bar is unchanged.</td></tr>
+          <tr><td>No UPower at all</td><td>The battery module has no UPower charge reading; sysfs threshold detection still works independently when the <code>BAT0</code> attribute exists, and the rest of the bar is unchanged.</td></tr>
         </tbody>
       </table>
     </div>

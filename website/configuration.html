@@ -265,12 +265,13 @@ osd_position = "auto"</code></pre>
     <p>Automatic overlays follow the opposite bar edge on every move. A pinned overlay that shares the bar's edge clears the bar height and margin with the native gap. The bar's exclusive zone and its external margin stay independent: the zone reserves the bar height, while <code>-margin</code> moves the bar inward from the edge.</p>
 
     <h2 id="translucency">Transparency and blur summary</h2>
-    <p><code>bar.surface_opacity = "opaque"</code> is the default. Setting <code>"dim"</code> lowers the base fill of the bar, menu cards, OSD capsule and notification toasts to <code>217/255</code> alpha, while text, icons, strokes and inner panels stay opaque. Compositor blur uses <code>ext_background_effect_v1</code> where supported; compositors without layer blur still draw the translucent surface.</p>
-    <p>The full explanation, blur-region rules and compositor snippets live in <a href="blur.html#dim-mode">Blur &amp; transparency</a>. Those four guides are linked here for old bookmarks:</p>
+    <p id="dim-mode"><code>bar.surface_opacity = "opaque"</code> is the default. Setting <code>"dim"</code> lowers the base fill of the bar, menu cards, OSD capsule and notification toasts to <code>217/255</code> alpha, while text, icons, strokes and inner panels stay opaque. Compositor blur uses <code>ext_background_effect_v1</code> where supported; compositors without layer blur still draw the translucent surface.</p>
+    <p>The full explanation, blur-region rules and compositor snippets live in <a href="blur.html#dim-mode">Blur &amp; transparency</a>. These references are linked here for old bookmarks:</p>
     <ul class="cross-refs">
       <li id="namespaces"><a href="blur.html#namespaces">Layer namespaces</a>: blur only <code>obar</code>, <code>obar-menu</code>, <code>obar-osd</code> and <code>obar-notify</code>; never <code>obar-menu-catcher</code> or <code>obar-drag-preview</code>.</li>
       <li id="niri"><a href="blur.html#niri">Niri rules</a>: verified <code>layer-rule</code> KDL with <code>blur true</code> and <code>xray true</code>.</li>
-      <li id="hyprland"><a href="blur.html#hyprland">Hyprland rules</a>: anchored <code>layerrule</code> examples for compositors with layer blur; adjust to your version if the syntax moved.</li>
+      <li id="hyprland"><a href="blur.html#hyprland">Hyprland rules</a>: <code>layerrule</code> examples for compositors with layer blur, not locally tested; adjust to your version if the syntax moved.</li>
+      <li id="translucency-diagram"><a href="blur.html#translucency-diagram">Translucency diagram</a>: three flat layers showing the compositor blur region behind the bar and why native text stays sharp.</li>
     </ul>
 
     <h2 id="live-reload">Reload, reset and migration</h2>
