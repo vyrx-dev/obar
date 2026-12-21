@@ -67,8 +67,12 @@ var (
 	timerPrefixRunning = [...]byte{'T', 'i', 'm', 'e', 'r', ' '}
 	timerPrefixPaused  = [...]byte{'P', 'a', 'u', 's', 'e', 'd', ' '}
 	timerIdleBytes     = [...]byte{'T', 'i', 'm', 'e', 'r'}
+	timerIdleShort     = [...]byte{'T', 'm', 'r'}
+	timerIdleTiny      = [...]byte{'T'}
 	timerDoneBytes     = [...]byte{'T', 'i', 'm', 'e', 'r', ' ', 'd', 'o', 'n', 'e'}
 	timerHeaderDone    = [...]byte{'D', 'o', 'n', 'e'}
+	timerDoneShort     = [...]byte{'E', 'n', 'd'}
+	timerDoneTiny      = [...]byte{'!'}
 )
 
 func init() {
@@ -328,20 +332,32 @@ func copyTimerBytes(dst *[20]byte, pos int, src []byte) int {
 	return pos
 }
 
-func formatTimerHoursBuf(seconds int64) ([20]byte, uint8) {
+func formatTimerShortBuf(seconds int64) ([20]byte, uint8) {
 	var buf [20]byte
-	hours := seconds / 3600
-	if hours < 1 {
-		hours = 1
+	if seconds < 0 {
+		seconds = 0
+	}
+	var value int64
+	var unit byte
+	switch {
+	case seconds >= 3600:
+		value = seconds / 3600
+		unit = 'h'
+	case seconds >= 60:
+		value = seconds / 60
+		unit = 'm'
+	default:
+		value = seconds
+		unit = 's'
 	}
 	pos := 0
-	if hours >= 10 {
-		buf[pos] = byte('0' + hours/10)
+	if value >= 10 {
+		buf[pos] = byte('0' + value/10)
 		pos++
 	}
-	buf[pos] = byte('0' + hours%10)
+	buf[pos] = byte('0' + value%10)
 	pos++
-	buf[pos] = 'h'
+	buf[pos] = unit
 	pos++
 	return buf, uint8(pos)
 }
@@ -362,6 +378,14 @@ func formatTimerText(faces *render.FaceSet, frame *Frame, panelTimer bool, avail
 			return out, uint8(pos), false
 		}
 		pos = copyTimerBytes(&out, 0, timerHeaderDone[:])
+		if tabularBytesWidth(faces, out[:pos], cell) <= availPx {
+			return out, uint8(pos), false
+		}
+		pos = copyTimerBytes(&out, 0, timerDoneShort[:])
+		if tabularBytesWidth(faces, out[:pos], cell) <= availPx {
+			return out, uint8(pos), false
+		}
+		pos = copyTimerBytes(&out, 0, timerDoneTiny[:])
 		return out, uint8(pos), false
 	}
 	seconds := timerDisplaySeconds(frame.Timer.Remaining)
@@ -381,6 +405,14 @@ func formatTimerText(faces *render.FaceSet, frame *Frame, panelTimer bool, avail
 	}
 	if frame.Timer.Phase == TimerIdle {
 		pos := copyTimerBytes(&out, 0, timerIdleBytes[:])
+		if availPx <= 0 || tabularBytesWidth(faces, out[:pos], cell) <= availPx {
+			return out, uint8(pos), false
+		}
+		pos = copyTimerBytes(&out, 0, timerIdleShort[:])
+		if tabularBytesWidth(faces, out[:pos], cell) <= availPx {
+			return out, uint8(pos), false
+		}
+		pos = copyTimerBytes(&out, 0, timerIdleTiny[:])
 		return out, uint8(pos), false
 	}
 	if frame.Timer.Phase == TimerPaused {
@@ -399,18 +431,18 @@ func formatTimerText(faces *render.FaceSet, frame *Frame, panelTimer bool, avail
 			pos = copyTimerBytes(&out, 0, clock)
 			return out, uint8(pos), false
 		}
-		if seconds >= 3600 {
-			hoursBuf, hoursLen := formatTimerHoursBuf(seconds)
-			hours := hoursBuf[:hoursLen]
-			hoursW := tabularBytesWidth(faces, hours, cell)
-			pos = copyTimerBytes(&out, 0, hours)
-			if barsAndGap+hoursW <= availPx {
-				return out, uint8(pos), true
-			}
+		shortBuf, shortLen := formatTimerShortBuf(seconds)
+		short := shortBuf[:shortLen]
+		shortW := tabularBytesWidth(faces, short, cell)
+		if barsAndGap+shortW <= availPx {
+			pos = copyTimerBytes(&out, 0, short)
+			return out, uint8(pos), true
+		}
+		if shortW <= availPx {
+			pos = copyTimerBytes(&out, 0, short)
 			return out, uint8(pos), false
 		}
-		pos = copyTimerBytes(&out, 0, clock)
-		return out, uint8(pos), false
+		return out, 0, true
 	}
 	pos := copyTimerBytes(&out, 0, timerPrefixRunning[:])
 	pos = copyTimerBytes(&out, pos, clock)
@@ -422,12 +454,13 @@ func formatTimerText(faces *render.FaceSet, frame *Frame, panelTimer bool, avail
 		pos = copyTimerBytes(&out, 0, clock)
 		return out, uint8(pos), false
 	}
-	if seconds >= 3600 {
-		hoursBuf, hoursLen := formatTimerHoursBuf(seconds)
-		pos = copyTimerBytes(&out, 0, hoursBuf[:hoursLen])
+	shortBuf, shortLen := formatTimerShortBuf(seconds)
+	short := shortBuf[:shortLen]
+	if tabularBytesWidth(faces, short, cell) <= availPx {
+		pos = copyTimerBytes(&out, 0, short)
 		return out, uint8(pos), false
 	}
-	pos = copyTimerBytes(&out, 0, clock)
+	pos = copyTimerBytes(&out, 0, timerIdleTiny[:])
 	return out, uint8(pos), false
 }
 

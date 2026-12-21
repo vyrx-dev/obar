@@ -1604,18 +1604,39 @@ func (i *Island) TimerViewChanges() <-chan struct{} {
 }
 
 // TimerPanelSession returns the current Timer panel session token and whether
-// the Timer panel is open. Pointer intents carry this token to reject stale
-// queued actions after close, switch or reopen.
+// the Timer panel is open at the island's current time. Pointer intents carry
+// this token to reject stale queued actions after close, expiry, switch or
+// reopen.
 func (i *Island) TimerPanelSession() (uint64, bool) {
 	if i == nil {
 		return 0, false
 	}
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	if i.closed || i.state == nil || i.state.Panel() != PanelTimer {
+	return i.TimerPanelSessionAt(i.currentTime())
+}
+
+// TimerPanelSessionAt returns the current Timer panel session token and whether
+// the Timer panel is open and unexpired at now. If PanelTimer has reached its
+// inactivity deadline at now, it expires and reconciles the panel first so
+// queued intents cannot act on an expired session.
+func (i *Island) TimerPanelSessionAt(now time.Time) (uint64, bool) {
+	if i == nil {
 		return 0, false
 	}
-	return i.timerSession, true
+	i.mu.Lock()
+	if i.closed || i.state == nil || i.state.Panel() != PanelTimer {
+		i.mu.Unlock()
+		return 0, false
+	}
+	if i.timerPanelExpiredAtLocked(now) {
+		expired := i.syncExpiredTimerPanelLocked(now)
+		action := i.finishUpdateLocked(now, expired)
+		i.mu.Unlock()
+		i.applyAction(action)
+		return 0, false
+	}
+	session := i.timerSession
+	i.mu.Unlock()
+	return session, true
 }
 
 // Panel returns the active panel kind, or PanelNone while resting.
@@ -1646,10 +1667,10 @@ func (i *Island) SetPanel(kind PanelKind, now time.Time) PanelKind {
 		i.mu.Unlock()
 		return p
 	}
-	i.state.Tick(now)
+	expired := i.syncExpiredTimerPanelLocked(now)
 	previous := i.state.Panel()
 	next := i.state.SetPanel(kind, now)
-	action := i.finishUpdateLocked(now, previous != next)
+	action := i.finishUpdateLocked(now, expired || previous != next)
 	i.mu.Unlock()
 	i.applyAction(action)
 	return next
@@ -1667,10 +1688,16 @@ func (i *Island) TogglePanel(kind PanelKind, now time.Time) PanelKind {
 		i.mu.Unlock()
 		return p
 	}
-	i.state.Tick(now)
+	expired := i.syncExpiredTimerPanelLocked(now)
 	current := i.state.Panel()
 	opening := kind != PanelNone && current != kind
 	if opening && !i.panelEnabled(kind) {
+		if expired {
+			action := i.finishUpdateLocked(now, true)
+			i.mu.Unlock()
+			i.applyAction(action)
+			return current
+		}
 		i.mu.Unlock()
 		return current
 	}
@@ -1691,8 +1718,9 @@ func (i *Island) TouchPanel(now time.Time) bool {
 		i.mu.Unlock()
 		return false
 	}
+	expired := i.syncExpiredTimerPanelLocked(now)
 	changed := i.state.TouchPanel(now)
-	action := i.finishUpdateLocked(now, false)
+	action := i.finishUpdateLocked(now, expired)
 	i.mu.Unlock()
 	i.applyAction(action)
 	return changed
@@ -1709,8 +1737,9 @@ func (i *Island) SetPanelIdlePaused(paused bool, now time.Time) bool {
 		i.mu.Unlock()
 		return false
 	}
+	expired := i.syncExpiredTimerPanelLocked(now)
 	changed := i.state.SetPanelIdlePaused(paused, now)
-	action := i.finishUpdateLocked(now, false)
+	action := i.finishUpdateLocked(now, expired)
 	i.mu.Unlock()
 	i.applyAction(action)
 	return changed
@@ -1726,12 +1755,18 @@ func (i *Island) ToggleExpanded(now time.Time) bool {
 		i.mu.Unlock()
 		return false
 	}
-	i.state.Tick(now)
+	expired := i.syncExpiredTimerPanelLocked(now)
 	defaultPanel := PanelMedia
 	if i.state.TimerSelected() || i.state.Mode == ModeTimer {
 		defaultPanel = PanelTimer
 	}
 	if i.state.Panel() == PanelNone && !i.panelEnabled(defaultPanel) {
+		if expired {
+			action := i.finishUpdateLocked(now, true)
+			i.mu.Unlock()
+			i.applyAction(action)
+			return false
+		}
 		i.mu.Unlock()
 		return false
 	}
@@ -1753,18 +1788,24 @@ func (i *Island) SetExpanded(expanded bool, now time.Time) bool {
 		i.mu.Unlock()
 		return false
 	}
-	i.state.Tick(now)
+	expired := i.syncExpiredTimerPanelLocked(now)
 	defaultPanel := PanelMedia
 	if i.state.TimerSelected() || i.state.Mode == ModeTimer {
 		defaultPanel = PanelTimer
 	}
 	if expanded && i.state.Panel() == PanelNone && !i.panelEnabled(defaultPanel) {
+		if expired {
+			action := i.finishUpdateLocked(now, true)
+			i.mu.Unlock()
+			i.applyAction(action)
+			return false
+		}
 		i.mu.Unlock()
 		return false
 	}
 	wasExpanded := i.state.Expanded()
 	nowExpanded := i.state.SetExpanded(expanded, now)
-	action := i.finishUpdateLocked(now, wasExpanded != nowExpanded)
+	action := i.finishUpdateLocked(now, expired || wasExpanded != nowExpanded)
 	i.mu.Unlock()
 	i.applyAction(action)
 	return nowExpanded
@@ -2605,7 +2646,7 @@ func (i *Island) onHover(x, y int32, inside bool) {
 	}
 	if i.timerArm.active {
 		arm := i.timerArm
-		if !inside || !i.timerArmValidLocked(arm, x, y) {
+		if !inside || !i.timerArmValidLocked(arm, x, y, i.currentTime()) {
 			i.cancelTimerArmLocked()
 		}
 	}
@@ -2877,7 +2918,7 @@ func (i *Island) onMotion(x, y int32, pressID uint64) {
 	}
 	if i.timerArm.active {
 		arm := i.timerArm
-		if pressID != arm.pressID || !i.timerArmValidLocked(arm, x, y) {
+		if pressID != arm.pressID || !i.timerArmValidLocked(arm, x, y, now) {
 			i.cancelTimerArmLocked()
 		}
 	}
@@ -2921,7 +2962,14 @@ func (i *Island) onRelease(x, y int32, button uint32, pressID uint64) {
 			i.mu.Unlock()
 			return
 		}
-		commit := i.timerArmValidLocked(arm, x, y)
+		if i.timerPanelExpiredAtLocked(now) {
+			expired := i.syncExpiredTimerPanelLocked(now)
+			action := i.finishUpdateLocked(now, expired)
+			i.mu.Unlock()
+			i.applyAction(action)
+			return
+		}
+		commit := i.timerArmValidLocked(arm, x, y, now)
 		i.mu.Unlock()
 		if commit {
 			switch arm.action {

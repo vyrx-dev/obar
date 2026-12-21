@@ -533,7 +533,7 @@ func TestTimerCoordinatorPointerIntentsSerializeAndRejectStaleSessions(t *testin
 	if rig.island.TimerDone() {
 		t.Fatal("opening timer panel did not acknowledge done")
 	}
-	session, ok := rig.island.TimerPanelSession()
+	session, ok := rig.island.TimerPanelSessionAt(rig.clock.Now())
 	if !ok {
 		t.Fatal("timer panel session unavailable")
 	}
@@ -593,7 +593,8 @@ func TestTimerCoordinatorPointerIntentsSerializeAndRejectStaleSessions(t *testin
 	// Closing and reopening invalidates queued intents from the old session.
 	rig.island.SetPanel(island.PanelNone, rig.base.Add(time.Second))
 	rig.island.SetPanel(island.PanelTimer, rig.base.Add(2*time.Second))
-	newSession, ok := rig.island.TimerPanelSession()
+	rig.clock.Advance(2 * time.Second)
+	newSession, ok := rig.island.TimerPanelSessionAt(rig.clock.Now())
 	if !ok || newSession == session {
 		t.Fatalf("reopen session=%d ok=%v old=%d", newSession, ok, session)
 	}
@@ -608,6 +609,76 @@ func TestTimerCoordinatorPointerIntentsSerializeAndRejectStaleSessions(t *testin
 	}
 	if got, _ := rig.island.TimerSnapshot(); got.Phase != island.TimerIdle {
 		t.Fatalf("cancel intent phase=%v", got.Phase)
+	}
+}
+
+func TestTimerCoordinatorQueuedCancelAtDeadlinePreservesCompletion(t *testing.T) {
+	rig := newTimerCoordRig(t)
+	if got := rig.island.SetPanel(island.PanelTimer, rig.clock.Now()); got != island.PanelTimer {
+		t.Fatalf("open timer panel=%v", got)
+	}
+	if err := rig.coord.Start(5 * time.Second); err != nil {
+		t.Fatalf("start 5s: %v", err)
+	}
+	session, ok := rig.island.TimerPanelSessionAt(rig.clock.Now())
+	if !ok {
+		t.Fatal("timer panel session unavailable")
+	}
+	info, _ := rig.island.TimerSnapshot()
+	runningGen := info.Generation
+
+	// Advance to the exact completion deadline and run a queued Cancel intent
+	// before OnWake arrives: completion must latch and Cancel must fail stale
+	// rather than clearing TimerDone.
+	rig.clock.Advance(5 * time.Second)
+	err := rig.coord.HandleIntent(timerIntent{
+		kind:       timerIntentCancel,
+		session:    session,
+		generation: runningGen,
+	})
+	if !errors.Is(err, errTimerStale) {
+		t.Fatalf("queued cancel at deadline error=%v, want errTimerStale", err)
+	}
+	afterInfo, done := rig.island.TimerSnapshot()
+	if !done || afterInfo.Phase != island.TimerIdle || afterInfo.Generation <= runningGen {
+		t.Fatalf("queued cancel at deadline erased completion: info=%+v done=%v", afterInfo, done)
+	}
+	if err := rig.coord.OnWake(); err != nil {
+		t.Fatalf("OnWake after deadline intent: %v", err)
+	}
+	if !rig.island.TimerDone() {
+		t.Fatal("OnWake cleared latched completion")
+	}
+}
+
+func TestTimerCoordinatorExpiredPanelSessionRejectsIntent(t *testing.T) {
+	rig := newTimerCoordRig(t)
+	if got := rig.island.SetPanel(island.PanelTimer, rig.clock.Now()); got != island.PanelTimer {
+		t.Fatalf("open timer panel=%v", got)
+	}
+	session, ok := rig.island.TimerPanelSessionAt(rig.clock.Now())
+	if !ok {
+		t.Fatal("timer panel session unavailable")
+	}
+	info, _ := rig.island.TimerSnapshot()
+
+	// Advance directly to PanelTimer's 8 s inactivity deadline without calling
+	// Island.Tick: queued intent must be rejected and the panel must collapse.
+	rig.clock.Advance(island.ExpandedIdleDuration)
+	err := rig.coord.HandleIntent(timerIntent{
+		kind:       timerIntentPreset,
+		duration:   5 * time.Minute,
+		session:    session,
+		generation: info.Generation,
+	})
+	if !errors.Is(err, errTimerStale) {
+		t.Fatalf("expired panel intent error=%v, want errTimerStale", err)
+	}
+	if rig.island.Panel() != island.PanelNone {
+		t.Fatalf("expired panel remained open: %v", rig.island.Panel())
+	}
+	if got, _ := rig.island.TimerSnapshot(); got.Phase != island.TimerIdle {
+		t.Fatalf("expired panel intent started timer: %+v", got)
 	}
 }
 
@@ -714,6 +785,9 @@ func TestTimerCLIAndIPCParsingValidation(t *testing.T) {
 		{args: []string{"--timer", "start", "90s"}, verb: "start", arg: "90s"},
 		{args: []string{"--timer=start", "1h30m"}, verb: "start", arg: "1h30m"},
 		{args: []string{"--timer", "start", "1h 30m"}, verb: "start", arg: "1h30m"},
+		{args: []string{"--timer", "start", "1\t:30"}, verb: "start", arg: "1:30"},
+		{args: []string{"--timer", "start", "1\u00a0:30"}, verb: "start", arg: "1:30"},
+		{args: []string{"--timer", "start", "\u00a05m\t"}, verb: "start", arg: "5m"},
 		{args: []string{"--timer", "start", "15"}, verb: "start", arg: "15"},
 		{args: []string{"--timer", "pause"}, verb: "pause"},
 		{args: []string{"--timer", "resume"}, verb: "resume"},

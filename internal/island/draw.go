@@ -76,6 +76,7 @@ type HitRects struct {
 	TimerPanel         bool
 	TimerGeneration    uint64
 	TimerPhase         TimerPhase
+	TimerDone          bool
 	TimerPreset5       wl.InputRect
 	TimerPreset15      wl.InputRect
 	TimerPreset25      wl.InputRect

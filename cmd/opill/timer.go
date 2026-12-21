@@ -341,17 +341,16 @@ func (co *timerCoordinator) Start(d time.Duration) error {
 	}
 	co.mu.Lock()
 	defer co.mu.Unlock()
-	return co.startLocked(d)
+	return co.startLocked(d, co.clock().Round(0))
 }
 
-func (co *timerCoordinator) startLocked(d time.Duration) error {
+func (co *timerCoordinator) startLocked(d time.Duration, now time.Time) error {
 	if co.closed {
 		return errTimerClosed
 	}
 	if d <= 0 {
 		return errTimerDuration
 	}
-	now := co.clock().Round(0)
 	co.tickLocked(now)
 	snapshot := co.ctrl.Snapshot(now)
 	if snapshot.State == timer.StateRunning || snapshot.State == timer.StatePaused {
@@ -387,14 +386,13 @@ func (co *timerCoordinator) Pause() error {
 	}
 	co.mu.Lock()
 	defer co.mu.Unlock()
-	return co.pauseLocked()
+	return co.pauseLocked(co.clock().Round(0))
 }
 
-func (co *timerCoordinator) pauseLocked() error {
+func (co *timerCoordinator) pauseLocked(now time.Time) error {
 	if co.closed {
 		return errTimerClosed
 	}
-	now := co.clock().Round(0)
 	if co.tickLocked(now) {
 		return errTimerNotRunning
 	}
@@ -421,14 +419,13 @@ func (co *timerCoordinator) Resume() error {
 	}
 	co.mu.Lock()
 	defer co.mu.Unlock()
-	return co.resumeLocked()
+	return co.resumeLocked(co.clock().Round(0))
 }
 
-func (co *timerCoordinator) resumeLocked() error {
+func (co *timerCoordinator) resumeLocked(now time.Time) error {
 	if co.closed {
 		return errTimerClosed
 	}
-	now := co.clock().Round(0)
 	co.tickLocked(now)
 	snapshot := co.ctrl.Snapshot(now)
 	if snapshot.State != timer.StatePaused {
@@ -459,14 +456,13 @@ func (co *timerCoordinator) Cancel() error {
 	}
 	co.mu.Lock()
 	defer co.mu.Unlock()
-	return co.cancelLocked()
+	return co.cancelLocked(co.clock().Round(0), true)
 }
 
-func (co *timerCoordinator) cancelLocked() error {
+func (co *timerCoordinator) cancelLocked(now time.Time, allowClearDone bool) error {
 	if co.closed {
 		return errTimerClosed
 	}
-	now := co.clock().Round(0)
 	co.tickLocked(now)
 	snapshot := co.ctrl.Snapshot(now)
 	if snapshot.State == timer.StateRunning || snapshot.State == timer.StatePaused {
@@ -476,7 +472,7 @@ func (co *timerCoordinator) cancelLocked() error {
 		co.publishLocked(now)
 		return nil
 	}
-	if co.island != nil && co.island.TimerDone() {
+	if allowClearDone && co.island != nil && co.island.TimerDone() {
 		co.disarmLocked()
 		co.generation++
 		co.hasPublished = true
@@ -485,6 +481,9 @@ func (co *timerCoordinator) cancelLocked() error {
 		co.island.ClearTimerDone(nowIsland)
 		co.island.SetTimer(island.TimerInfo{Phase: island.TimerIdle, Generation: co.generation}, nowIsland)
 		return nil
+	}
+	if !allowClearDone {
+		return errTimerStale
 	}
 	return errTimerIdle
 }
@@ -580,8 +579,8 @@ type timerIntent struct {
 }
 
 // HandleIntent serializes one Timer card pointer intent atomically under co.mu
-// and rejects stale panel sessions, superseded generations, or invalid
-// transitions.
+// and rejects stale panel sessions, expired panels, superseded generations, or
+// invalid transitions.
 func (co *timerCoordinator) HandleIntent(intent timerIntent) error {
 	if co == nil || co.island == nil {
 		return errTimerStale
@@ -591,19 +590,21 @@ func (co *timerCoordinator) HandleIntent(intent timerIntent) error {
 	if co.closed {
 		return errTimerClosed
 	}
-	session, ok := co.island.TimerPanelSession()
+	now := co.clock().Round(0)
+	co.tickLocked(now)
+	session, ok := co.island.TimerPanelSessionAt(co.islandNow())
 	if !ok || session != intent.session || intent.generation != co.generation {
 		return errTimerStale
 	}
 	switch intent.kind {
 	case timerIntentPreset:
-		return co.startLocked(intent.duration)
+		return co.startLocked(intent.duration, now)
 	case timerIntentPause:
-		return co.pauseLocked()
+		return co.pauseLocked(now)
 	case timerIntentResume:
-		return co.resumeLocked()
+		return co.resumeLocked(now)
 	case timerIntentCancel:
-		return co.cancelLocked()
+		return co.cancelLocked(now, false)
 	default:
 		return errTimerStale
 	}

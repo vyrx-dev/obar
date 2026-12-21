@@ -57,7 +57,7 @@ func compactTimerBounds(m pillMetrics, layout compactLayout, scale int32) (leftL
 }
 
 func drawCompactTimer(canvas *render.Canvas, faces *render.FaceSet, scale int32, m pillMetrics, layout compactLayout, frame Frame) {
-	if frame.PreparedTimerTextLen == 0 {
+	if frame.PreparedTimerTextLen == 0 && !frame.PreparedTimerPauseBars {
 		return
 	}
 	top := px(m.pillY, scale)
@@ -68,39 +68,84 @@ func drawCompactTimer(canvas *render.Canvas, faces *render.FaceSet, scale int32,
 	textW := tabularBytesWidth(faces, text, cell)
 	fg := timerTextColor(frame.Timer.Phase, frame.TimerDone)
 	leftLimit, rightLimit := compactTimerBounds(m, layout, scale)
-	if rightLimit <= leftLimit {
+	avail := rightLimit - leftLimit
+	if avail <= 0 {
 		return
 	}
 	centerX := px(m.pillX+layout.primaryWidth/2, scale)
+	centerY := px(m.pillY+m.pillH/2, scale)
 	if frame.PreparedTimerPauseBars {
 		barsW := timerPauseBarsWidth(scale)
-		gap := px(float64(theme.IslandTimerPauseTextGap), scale)
-		total := barsW + gap + textW
-		if total <= rightLimit-leftLimit {
-			x := centerX - total/2
+		if frame.PreparedTimerTextLen > 0 {
+			gap := px(float64(theme.IslandTimerPauseTextGap), scale)
+			total := barsW + gap + textW
+			if total <= avail {
+				x := centerX - total/2
+				if x < leftLimit {
+					x = leftLimit
+				}
+				if x+total > rightLimit {
+					x = rightLimit - total
+				}
+				drawTimerPauseBars(canvas, scale, x, centerY, fg)
+				drawTabularBoldBytes(canvas, faces, x+barsW+gap, baseline, text, fg, cell)
+				return
+			}
+		} else if barsW <= avail {
+			x := centerX - barsW/2
 			if x < leftLimit {
 				x = leftLimit
 			}
-			if x+total > rightLimit {
-				x = rightLimit - total
+			if x+barsW > rightLimit {
+				x = rightLimit - barsW
 			}
-			centerY := px(m.pillY+m.pillH/2, scale)
 			drawTimerPauseBars(canvas, scale, x, centerY, fg)
-			drawTabularBoldBytes(canvas, faces, x+barsW+gap, baseline, text, fg, cell)
 			return
 		}
 	}
-	if textW > rightLimit-leftLimit {
+	if frame.PreparedTimerTextLen > 0 && textW <= avail {
+		x := centerX - textW/2
+		if x < leftLimit {
+			x = leftLimit
+		}
+		if x+textW > rightLimit {
+			x = rightLimit - textW
+		}
+		drawTabularBoldBytes(canvas, faces, x, baseline, text, fg, cell)
 		return
 	}
-	x := centerX - textW/2
-	if x < leftLimit {
-		x = leftLimit
+	if frame.Timer.Phase == TimerPaused {
+		barsW := timerPauseBarsWidth(scale)
+		if barsW <= avail {
+			x := centerX - barsW/2
+			if x < leftLimit {
+				x = leftLimit
+			}
+			if x+barsW > rightLimit {
+				x = rightLimit - barsW
+			}
+			drawTimerPauseBars(canvas, scale, x, centerY, fg)
+			return
+		}
 	}
-	if x+textW > rightLimit {
-		x = rightLimit - textW
+	dotSize := px(4, scale)
+	if dotSize < 2 {
+		dotSize = 2
 	}
-	drawTabularBoldBytes(canvas, faces, x, baseline, text, fg, cell)
+	if dotSize <= avail {
+		x := centerX - dotSize/2
+		if x < leftLimit {
+			x = leftLimit
+		}
+		if x+dotSize > rightLimit {
+			x = rightLimit - dotSize
+		}
+		radius := dotSize / 2
+		if radius < 1 {
+			radius = 1
+		}
+		canvas.FillRoundRect(x, centerY-dotSize/2, dotSize, dotSize, radius, fg)
+	}
 }
 
 func drawTimerDoneCue(canvas *render.Canvas, scale int32, m pillMetrics) {

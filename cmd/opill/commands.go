@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/vyrx-dev/obar/internal/timer"
 )
@@ -251,7 +252,13 @@ func timerCommandFromArgs(command string, args []string) (verb, arg string, err 
 		if _, err := timer.ParseDuration(duration); err != nil {
 			return "", "", err
 		}
-		return "start", strings.ReplaceAll(duration, " ", ""), nil
+		normalized := strings.Map(func(r rune) rune {
+			if unicode.IsSpace(r) {
+				return -1
+			}
+			return r
+		}, duration)
+		return "start", normalized, nil
 	case "":
 		return "", "", fmt.Errorf("timer needs open, start <duration>, pause, resume or cancel")
 	default:

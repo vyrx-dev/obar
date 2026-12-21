@@ -194,6 +194,7 @@ func computeTimerHits(hits *HitRects, frame Frame, m pillMetrics, width, height,
 	hits.TimerPanel = true
 	hits.TimerGeneration = frame.Timer.Generation
 	hits.TimerPhase = frame.Timer.Phase
+	hits.TimerDone = frame.TimerDone
 	for index := 0; index < layout.count; index++ {
 		action := layout.actions[index]
 		rect := wallpaperLogicalRect(layout.buttons[index], originX, originY)
@@ -251,12 +252,18 @@ func (i *Island) cancelTimerArmLocked() {
 	i.timerArm = timerActionArm{}
 }
 
+func (i *Island) timerPanelExpiredAtLocked(now time.Time) bool {
+	return i.state != nil && i.state.Panel() == PanelTimer &&
+		!i.state.panelPaused && !now.Before(i.state.panelUntil)
+}
+
 func (i *Island) timerPanelHitsActiveLocked() bool {
 	return i.state != nil && !i.closed && i.state.Mode == ModeExpanded &&
 		i.state.Panel() == PanelTimer && i.hits.Mode == ModeExpanded &&
 		i.hits.Panel == PanelTimer && i.hits.TimerPanel &&
 		i.hits.TimerGeneration == i.state.Timer.Generation &&
 		i.hits.TimerPhase == i.state.Timer.Phase &&
+		i.hits.TimerDone == i.state.timerDone &&
 		i.timerPanelSettledLocked()
 }
 
@@ -279,6 +286,9 @@ func (i *Island) timerActionForTargetLocked(target HitTarget) timerAction {
 }
 
 func (i *Island) beginTimerActionLocked(target HitTarget, x, y int32, pressID uint64, now time.Time) bool {
+	if i.timerPanelExpiredAtLocked(now) {
+		return false
+	}
 	action := i.timerActionForTargetLocked(target)
 	if action == timerActionNone || i.state == nil {
 		return false
@@ -306,8 +316,8 @@ func (i *Island) beginTimerActionLocked(target HitTarget, x, y int32, pressID ui
 	return true
 }
 
-func (i *Island) timerArmValidLocked(arm timerActionArm, x, y int32) bool {
-	if arm.action == timerActionNone || i.state == nil || i.closed {
+func (i *Island) timerArmValidLocked(arm timerActionArm, x, y int32, now time.Time) bool {
+	if arm.action == timerActionNone || i.state == nil || i.closed || i.timerPanelExpiredAtLocked(now) {
 		return false
 	}
 	if i.state.Mode != ModeExpanded || i.state.Panel() != PanelTimer ||
@@ -326,12 +336,17 @@ func (i *Island) timerArmValidLocked(arm timerActionArm, x, y int32) bool {
 }
 
 // handleTimerPressLocked consumes every left press while the Timer card is the
-// active panel. Button presses arm release-committed actions; background
-// presses refresh the 8 s idle deadline (and acknowledge a latched Done clue)
-// without collapsing the card.
+// active panel. Button presses arm release-committed actions; stale/unsettled
+// button presses are ignored without mutating state; background presses
+// refresh the 8 s idle deadline (and acknowledge a painted Done cue) without
+// collapsing the card.
 func (i *Island) handleTimerPressLocked(target HitTarget, x, y int32, pressID uint64, now time.Time) islandAction {
 	if i.state == nil || i.closed {
 		return islandAction{}
+	}
+	if i.timerPanelExpiredAtLocked(now) {
+		expired := i.syncExpiredTimerPanelLocked(now)
+		return i.finishUpdateLocked(now, expired)
 	}
 	if i.state.Mode != ModeExpanded {
 		// OSD coverage consumes the press without mutating timer state.
@@ -342,9 +357,10 @@ func (i *Island) handleTimerPressLocked(target HitTarget, x, y int32, pressID ui
 		if i.beginTimerActionLocked(target, x, y, pressID, now) {
 			return i.finishUpdateLocked(now, false)
 		}
+		return islandAction{}
 	}
 	force := false
-	if i.state.TimerDone() {
+	if i.state.TimerDone() && i.timerPanelHitsActiveLocked() && i.hits.TimerDone {
 		if i.state.ClearTimerDone(now) {
 			force = true
 		}

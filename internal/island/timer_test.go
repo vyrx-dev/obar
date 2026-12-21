@@ -1042,6 +1042,10 @@ func TestTimerCompletionSimultaneousWithPanelExpiry(t *testing.T) {
 }
 
 func TestTimerNarrowMorphNeverRendersBlank(t *testing.T) {
+	recStartW := WorkspacePillWidthFor(2, true)
+	if recStartW != 58 {
+		t.Fatalf("WorkspacePillWidthFor(2, true) = %.1f, want 58", recStartW)
+	}
 	cases := []struct {
 		name      string
 		startW    float64
@@ -1051,19 +1055,24 @@ func TestTimerNarrowMorphNeverRendersBlank(t *testing.T) {
 		remaining time.Duration
 		done      bool
 	}{
-		{"rec_paused_23h59m", 76, 138, true, TimerPaused, 23*time.Hour + 59*time.Minute, false},
-		{"rec_running_23h59m", 76, 138, true, TimerRunning, 23*time.Hour + 59*time.Minute, false},
-		{"rec_done", 76, 138, true, TimerIdle, 0, true},
-		{"norec_paused_23h59m", 58, 124, false, TimerPaused, 23*time.Hour + 59*time.Minute, false},
-		{"norec_running_23h59m", 58, 124, false, TimerRunning, 23*time.Hour + 59*time.Minute, false},
+		{"rec_idle", recStartW, 138, true, TimerIdle, 0, false},
+		{"rec_done", recStartW, 138, true, TimerIdle, 0, true},
+		{"rec_running_5m", recStartW, 138, true, TimerRunning, 5 * time.Minute, false},
+		{"rec_running_59m59s", recStartW, 138, true, TimerRunning, 59*time.Minute + 59*time.Second, false},
+		{"rec_running_23h59m", recStartW, 138, true, TimerRunning, 23*time.Hour + 59*time.Minute, false},
+		{"rec_paused_5m", recStartW, 138, true, TimerPaused, 5 * time.Minute, false},
+		{"rec_paused_23h59m", recStartW, 138, true, TimerPaused, 23*time.Hour + 59*time.Minute, false},
+		{"norec_idle", 58, 124, false, TimerIdle, 0, false},
 		{"norec_done", 58, 124, false, TimerIdle, 0, true},
+		{"norec_running_23h59m", 58, 124, false, TimerRunning, 23*time.Hour + 59*time.Minute, false},
+		{"norec_paused_23h59m", 58, 124, false, TimerPaused, 23*time.Hour + 59*time.Minute, false},
 	}
 	for _, scale := range []int32{1, 2, 3} {
 		faces := testFaces(t, scale)
 		width, height := CompactWidth*scale, CompactHeight*scale
 		stride := width * 4
 		pixels := make([]byte, int(stride*height))
-		bg := theme.WithSurfaceOpacity(theme.OSDCapsuleBackground)
+		baseline := make([]byte, int(stride*height))
 		for _, tc := range cases {
 			var cache mediaTextCache
 			const steps = 24
@@ -1080,35 +1089,44 @@ func TestTimerNarrowMorphNeverRendersBlank(t *testing.T) {
 					PillH:      CompactPillHeight,
 					PillRadius: CompactPillRadius,
 				}
+				// Baseline paints the identical pill shell, border stroke, and
+				// recording dot with empty timer content so border pixels can
+				// never mask a blank primary region.
+				emptyFrame := frame
+				emptyFrame.PreparedMediaText = true
+				emptyFrame.PreparedTimerTextLen = 0
+				emptyFrame.PreparedTimerPauseBars = false
+				Draw(baseline, width, height, stride, scale, emptyFrame, faces)
 				drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
+
 				m := metricsFor(frame, width, scale)
 				layout := compactLayoutForMetrics(ModeTimer, m, frameCompactStatus(frame))
 				leftLimit, rightLimit := compactTimerBounds(m, layout, scale)
-				y0 := px(m.pillY+3, scale)
-				y1 := px(m.pillY+m.pillH-3, scale)
+				y0 := px(m.pillY+1, scale)
+				y1 := px(m.pillY+m.pillH-1, scale)
 				fgPixels := 0
 				for y := y0; y < y1; y++ {
 					for x := leftLimit; x < rightLimit; x++ {
 						off := int(y*stride + x*4)
-						b, g, r := pixels[off], pixels[off+1], pixels[off+2]
-						if int(r)+int(g)+int(b) > int(bg.R)+int(bg.G)+int(bg.B)+40 {
+						if pixels[off] != baseline[off] || pixels[off+1] != baseline[off+1] ||
+							pixels[off+2] != baseline[off+2] || pixels[off+3] != baseline[off+3] {
 							fgPixels++
 						}
 					}
 				}
 				if fgPixels == 0 {
 					t.Fatalf("scale=%d case=%s step=%d pillW=%.2f rendered blank primary region (prepared=%q bars=%v)",
-						scale, tc.name, step, pillW, string(frame.PreparedTimerTextBuf[:frame.PreparedTimerTextLen]), frame.PreparedTimerPauseBars)
+						scale, tc.name, step, pillW, string(cache.timerBuf[:cache.timerLen]), cache.timerPauseBars)
 				}
 				if tc.recording {
-					// Ensure zero foreground bleed into the 7 px clearance before the recording dot.
-					gapLeft := px(m.pillX+layout.primaryWidth, scale) + scale
-					gapRight := px(m.pillX+layout.dotLocalX-float64(theme.IslandCompactRecordingDotRadius), scale) - scale
+					// Ensure zero pixel delta in the 7 px clearance before the recording dot.
+					gapLeft := px(m.pillX+layout.primaryWidth, scale)
+					gapRight := px(m.pillX+layout.dotLocalX-float64(theme.IslandCompactRecordingDotRadius), scale)
 					for y := y0; y < y1; y++ {
 						for x := gapLeft; x < gapRight; x++ {
 							off := int(y*stride + x*4)
-							b, g, r := pixels[off], pixels[off+1], pixels[off+2]
-							if int(r)+int(g)+int(b) > int(bg.R)+int(bg.G)+int(bg.B)+40 {
+							if pixels[off] != baseline[off] || pixels[off+1] != baseline[off+1] ||
+								pixels[off+2] != baseline[off+2] || pixels[off+3] != baseline[off+3] {
 								t.Fatalf("scale=%d case=%s step=%d pillW=%.2f bled into recording clearance at x=%d y=%d",
 									scale, tc.name, step, pillW, x, y)
 							}
@@ -1151,5 +1169,144 @@ func TestTimerCompactPressRejectsStalePaintedMode(t *testing.T) {
 	island.onRelease(cx, cy, wl.BtnLeft, 2)
 	if island.Panel() != PanelTimer {
 		t.Fatalf("painted Timer click opened panel %v, want PanelTimer", island.Panel())
+	}
+}
+
+func TestTimerStalePaintedControlsDoNotAcknowledgeDone(t *testing.T) {
+	rig := newTimerRig(t, 1)
+	rig.island.SetTimer(TimerInfo{Phase: TimerRunning, Remaining: 5 * time.Second, Total: 5 * time.Second, Generation: 1}, rig.clock.now)
+	hits := rig.openPanel()
+	if !hits.TimerPanel || hits.TimerPhase != TimerRunning || hits.TimerDone {
+		t.Fatalf("initial running hits=%+v", hits)
+	}
+
+	// Timer completes while PanelTimer is open, before a repaint occurs.
+	rig.clock.now = rig.clock.now.Add(5 * time.Second)
+	rig.island.CompleteTimerGeneration(2, rig.clock.now)
+	if !rig.island.TimerDone() {
+		t.Fatal("completion did not latch Done")
+	}
+
+	// Clicking the stale Pause button, stale Cancel button, or card background
+	// before Done is painted must NOT clear TimerDone or arm any callback.
+	px, py := centerOf(hits.TimerPrimary)
+	rig.island.onPress(px, py, wl.BtnLeft, 1)
+	rig.island.onRelease(px, py, wl.BtnLeft, 1)
+	cx, cy := centerOf(hits.TimerCancel)
+	rig.island.onPress(cx, cy, wl.BtnLeft, 2)
+	rig.island.onRelease(cx, cy, wl.BtnLeft, 2)
+	bgX := hits.Pill.X + 4
+	bgY := hits.Pill.Y + 4
+	rig.island.onPress(bgX, bgY, wl.BtnLeft, 3)
+	rig.island.onRelease(bgX, bgY, wl.BtnLeft, 3)
+	if !rig.island.TimerDone() {
+		t.Fatal("pre-repaint stale hit silently cleared unseen TimerDone")
+	}
+	if rig.pauses != 0 || rig.resumes != 0 || rig.cancel != 0 || len(rig.presets) != 0 {
+		t.Fatalf("pre-repaint hits fired callbacks: pauses=%d resumes=%d cancel=%d presets=%v",
+			rig.pauses, rig.resumes, rig.cancel, rig.presets)
+	}
+
+	// Once Done is painted, clicking card background acknowledges it cleanly.
+	hits = rig.draw()
+	if !hits.TimerDone || hits.TimerGeneration != 2 {
+		t.Fatalf("repainted Done hits=%+v", hits)
+	}
+	rig.island.onPress(hits.Pill.X+4, hits.Pill.Y+4, wl.BtnLeft, 4)
+	rig.island.onRelease(hits.Pill.X+4, hits.Pill.Y+4, wl.BtnLeft, 4)
+	if rig.island.TimerDone() {
+		t.Fatal("post-repaint background click did not acknowledge TimerDone")
+	}
+}
+
+func TestTimerPanelExpiryAndReopenRotatesSessionAndDisarms(t *testing.T) {
+	reopeners := []struct {
+		name string
+		open func(i *Island, at time.Time) PanelKind
+	}{
+		{"SetPanel", func(i *Island, at time.Time) PanelKind { return i.SetPanel(PanelTimer, at) }},
+		{"TogglePanel", func(i *Island, at time.Time) PanelKind { return i.TogglePanel(PanelTimer, at) }},
+		{"ToggleExpanded", func(i *Island, at time.Time) PanelKind {
+			i.ToggleExpanded(at)
+			return i.Panel()
+		}},
+		{"SetExpanded", func(i *Island, at time.Time) PanelKind {
+			i.SetExpanded(true, at)
+			return i.Panel()
+		}},
+	}
+	for _, tc := range reopeners {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newTimerRig(t, 1)
+			rig.island.SelectCompactMode(ModeTimer, rig.clock.now)
+			hits := rig.openPanel()
+			oldSession, ok := rig.island.TimerPanelSessionAt(rig.clock.now)
+			if !ok {
+				t.Fatal("initial TimerPanelSessionAt returned false")
+			}
+			// Arm preset 5m just before expiry (and latch Done after arming).
+			p5x, p5y := centerOf(hits.TimerPreset5)
+			rig.island.onPress(p5x, p5y, wl.BtnLeft, 10)
+			if !rig.island.timerArm.active {
+				t.Fatal("preset 5m press did not arm")
+			}
+			// TouchPanel moved deadline to rig.clock.now + ExpandedIdleDuration.
+			expireAt := rig.clock.now.Add(ExpandedIdleDuration)
+			rig.island.CompleteTimerGeneration(2, rig.clock.now.Add(time.Second))
+			if !rig.island.TimerDone() {
+				t.Fatal("completion did not latch before expiry")
+			}
+
+			// Reopen at exact expiry without a prior Tick: session must rotate,
+			// prior arm must disarm, and Done must be acknowledged on reopen.
+			rig.clock.now = expireAt
+			if got := tc.open(rig.island, expireAt); got != PanelTimer {
+				t.Fatalf("%s at expiry panel=%v, want PanelTimer", tc.name, got)
+			}
+			newSession, ok := rig.island.TimerPanelSessionAt(expireAt)
+			if !ok || newSession == oldSession {
+				t.Fatalf("%s at expiry session=%d ok=%v old=%d, want rotated", tc.name, newSession, ok, oldSession)
+			}
+			if rig.island.timerArm.active {
+				t.Fatalf("%s at expiry preserved old timerArm", tc.name)
+			}
+			if rig.island.TimerDone() {
+				t.Fatalf("%s at expiry did not acknowledge latched Done", tc.name)
+			}
+		})
+	}
+
+	// Pressing or releasing at exact expiry without prior Tick expires the
+	// panel and never commits a button action.
+	rig := newTimerRig(t, 1)
+	hits := rig.openPanel()
+	p5x, p5y := centerOf(hits.TimerPreset5)
+	rig.island.onPress(p5x, p5y, wl.BtnLeft, 20)
+	if !rig.island.timerArm.active {
+		t.Fatal("preset 5m press did not arm")
+	}
+	rig.clock.now = rig.clock.now.Add(ExpandedIdleDuration)
+	rig.island.onRelease(p5x, p5y, wl.BtnLeft, 20)
+	if len(rig.presets) != 0 {
+		t.Fatalf("release at expiry fired presets=%v", rig.presets)
+	}
+	if rig.island.Panel() != PanelNone {
+		t.Fatalf("release at expiry left panel open: %v", rig.island.Panel())
+	}
+
+	// Fresh button press at expiry expires PanelTimer without arming or committing.
+	rig2 := newTimerRig(t, 1)
+	openAt := rig2.clock.now
+	hits2 := rig2.openPanel()
+	expireAt := openAt.Add(ExpandedIdleDuration)
+	rig2.clock.now = expireAt
+	p5x2, p5y2 := centerOf(hits2.TimerPreset5)
+	rig2.island.onPress(p5x2, p5y2, wl.BtnLeft, 21)
+	rig2.island.onRelease(p5x2, p5y2, wl.BtnLeft, 21)
+	if rig2.island.Panel() != PanelNone {
+		t.Fatalf("press at expiry left panel open: %v", rig2.island.Panel())
+	}
+	if rig2.island.timerArm.active || len(rig2.presets) != 0 {
+		t.Fatalf("press at expiry armed or fired preset: arm=%v presets=%v", rig2.island.timerArm.active, rig2.presets)
 	}
 }
