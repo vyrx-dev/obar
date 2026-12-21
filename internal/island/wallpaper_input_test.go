@@ -477,77 +477,105 @@ func TestWallpaperNonvisualUpdatePreservesFinalSettledFrame(t *testing.T) {
 }
 
 func TestWallpaperPointerOnlyModeDisablesSearchButKeepsPointerActions(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		attached    bool
-		unsupported bool
-	}{
-		{name: "no keyboard router", attached: false},
-		{name: "compositor lacks on-demand", attached: true, unsupported: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rig := newWallpaperTestRig(t, 1, "/pictures/charlie.png")
-			rig.island.keyboardAttached = tc.attached
-			rig.island.keyboardOnDemandUnavailable = tc.unsupported
-			rig.island.reconcileKeyboardLocked(PanelWallpaper)
-			if got := rig.island.KeyboardMode(); got != wl.KeyboardNone {
-				t.Fatalf("pointer-only keyboard mode = %d, want none", got)
+	t.Run("no keyboard router", func(t *testing.T) {
+		rig := newWallpaperTestRig(t, 1, "/pictures/charlie.png")
+		rig.island.mu.Lock()
+		rig.island.keyboardAttached = false
+		rig.island.mu.Unlock()
+		rig.island.reconcileKeyboardLocked(PanelWallpaper)
+		if got := rig.island.KeyboardMode(); got != wl.KeyboardNone {
+			t.Fatalf("pointer-only keyboard mode = %d, want none", got)
+		}
+		wp := rig.wallpaper()
+		hits := rig.draw()
+		toggle := hits.WallpaperToggle
+		rig.island.onPress(toggle.X+toggle.Width/2, toggle.Y+toggle.Height/2, wl.BtnLeft, 1)
+		field := hits.WallpaperField
+		rig.island.onPress(field.X+field.Width/2, field.Y+field.Height/2, wl.BtnLeft, 2)
+		if wp.searching {
+			t.Fatal("pointer-only mode activated search")
+		}
+		rig.island.mu.Lock()
+		paused := rig.island.state.panelPaused
+		rig.island.mu.Unlock()
+		if paused {
+			t.Fatal("pointer-only mode paused inactivity for unavailable search")
+		}
+		rig.key(wl.KeyEvent{Key: wl.KeyRight})
+		if wp.index != 2 {
+			t.Fatalf("pointer-only keyboard event moved selection to %d", wp.index)
+		}
+		// Pointer wheel scrolling still navigates.
+		center := hits.WallpaperCards[2]
+		rig.island.onScroll(center.X+10, center.Y+10, 1)
+		if wp.index != 3 || !wp.animation.active {
+			t.Fatalf("pointer-only wheel = index %d active=%v", wp.index, wp.animation.active)
+		}
+		rig.advance(theme.IslandWallpaperSnapDuration)
+		hits = rig.draw()
+		// Side-card recentering still works.
+		right := hits.WallpaperCards[3]
+		rig.island.onPress(right.X+right.Width/2, right.Y+right.Height/2, wl.BtnLeft, 3)
+		if wp.index != 4 {
+			t.Fatalf("pointer-only side press index = %d, want 4", wp.index)
+		}
+		rig.advance(theme.IslandWallpaperSnapDuration)
+		// Centre-card apply still works.
+		hits = rig.draw()
+		type applied struct {
+			session, id uint64
+			path        string
+		}
+		applies := make(chan applied, 1)
+		rig.island.callbacks.OnWallpaperApply = func(session, revision, id uint64, path string) {
+			applies <- applied{session: session, id: id, path: path}
+		}
+		center = hits.WallpaperCards[2]
+		rig.island.onPress(center.X+center.Width/2, center.Y+10, wl.BtnLeft, 4)
+		select {
+		case got := <-applies:
+			if got.path != "/pictures/echo.png" || got.id == 0 {
+				t.Fatalf("pointer-only apply = %+v", got)
 			}
-			wp := rig.wallpaper()
-			hits := rig.draw()
-			toggle := hits.WallpaperToggle
-			rig.island.onPress(toggle.X+toggle.Width/2, toggle.Y+toggle.Height/2, wl.BtnLeft, 1)
-			field := hits.WallpaperField
-			rig.island.onPress(field.X+field.Width/2, field.Y+field.Height/2, wl.BtnLeft, 2)
-			if wp.searching {
-				t.Fatal("pointer-only mode activated search")
-			}
-			rig.island.mu.Lock()
-			paused := rig.island.state.panelPaused
-			rig.island.mu.Unlock()
-			if paused {
-				t.Fatal("pointer-only mode paused inactivity for unavailable search")
-			}
-			rig.key(wl.KeyEvent{Key: wl.KeyRight})
-			if wp.index != 2 {
-				t.Fatalf("pointer-only keyboard event moved selection to %d", wp.index)
-			}
-			// Pointer wheel scrolling still navigates.
-			center := hits.WallpaperCards[2]
-			rig.island.onScroll(center.X+10, center.Y+10, 1)
-			if wp.index != 3 || !wp.animation.active {
-				t.Fatalf("pointer-only wheel = index %d active=%v", wp.index, wp.animation.active)
-			}
-			rig.advance(theme.IslandWallpaperSnapDuration)
-			hits = rig.draw()
-			// Side-card recentering still works.
-			right := hits.WallpaperCards[3]
-			rig.island.onPress(right.X+right.Width/2, right.Y+right.Height/2, wl.BtnLeft, 3)
-			if wp.index != 4 {
-				t.Fatalf("pointer-only side press index = %d, want 4", wp.index)
-			}
-			rig.advance(theme.IslandWallpaperSnapDuration)
-			// Centre-card apply still works.
-			hits = rig.draw()
-			type applied struct {
-				session, id uint64
-				path        string
-			}
-			applies := make(chan applied, 1)
-			rig.island.callbacks.OnWallpaperApply = func(session, revision, id uint64, path string) {
-				applies <- applied{session: session, id: id, path: path}
-			}
-			center = hits.WallpaperCards[2]
-			rig.island.onPress(center.X+center.Width/2, center.Y+10, wl.BtnLeft, 4)
-			select {
-			case got := <-applies:
-				if got.path != "/pictures/echo.png" || got.id == 0 {
-					t.Fatalf("pointer-only apply = %+v", got)
-				}
-			default:
-				t.Fatal("pointer-only centre press did not request apply")
-			}
-		})
+		default:
+			t.Fatal("pointer-only centre press did not request apply")
+		}
+	})
+}
+
+func TestWallpaperArrowKeysWorkImmediatelyOnOpen(t *testing.T) {
+	clock := &fakeClock{now: testBase}
+	island := newHeadlessIsland(clock.now)
+	island.nowFn = clock.Now
+	island.faces = testFaces(t, 1)
+	island.keyboardAttached = true
+	island.outputLogicalWidth = WideWidth
+	island.enabledPanels = PanelMaskAll
+	island.setSizeFn = func(int32, int32) error { return nil }
+	island.setKeyboardFn = func(uint32) {}
+	island.SetPanel(PanelWallpaper, clock.now)
+	if got := island.KeyboardMode(); got != wl.KeyboardExclusive {
+		t.Fatalf("keyboard mode on open = %d, want exclusive", got)
+	}
+	demand := island.WallpaperDemand()
+	if !island.SetWallpaperFiles(demand.Session, wallpaperTestItems(), "/pictures/charlie.png", nil) {
+		t.Fatal("SetWallpaperFiles rejected current session")
+	}
+	// Do not advance past MorphDuration: arrow navigation must still work
+	// immediately while the carousel morphs open.
+	island.onKey(wl.KeyEvent{Key: wl.KeyRight})
+	island.mu.Lock()
+	gotRight := island.wallpaper.index
+	island.mu.Unlock()
+	if gotRight != 3 {
+		t.Fatalf("immediate Right index = %d, want 3", gotRight)
+	}
+	island.onKey(wl.KeyEvent{Key: wl.KeyLeft})
+	island.mu.Lock()
+	gotLeft := island.wallpaper.index
+	island.mu.Unlock()
+	if gotLeft != 2 {
+		t.Fatalf("immediate Left index = %d, want 2", gotLeft)
 	}
 }
 

@@ -1393,8 +1393,8 @@ func TestWallpaperPanelMaskMiddleClickKeyboardAndOSD(t *testing.T) {
 	if island.Panel() != PanelWallpaper {
 		t.Fatalf("middle-click resting opened %v, want wallpaper", island.Panel())
 	}
-	if got := island.KeyboardMode(); got != wl.KeyboardOnDemand {
-		t.Fatalf("open wallpaper keyboard mode = %d, want on-demand", got)
+	if got := island.KeyboardMode(); got != wl.KeyboardExclusive {
+		t.Fatalf("open wallpaper keyboard mode = %d, want exclusive", got)
 	}
 	// Expand while open preserves the carousel state, collapse closes it.
 	if !island.SetExpanded(true, testBase.Add(time.Second)) || island.Panel() != PanelWallpaper {
@@ -1402,10 +1402,10 @@ func TestWallpaperPanelMaskMiddleClickKeyboardAndOSD(t *testing.T) {
 	}
 	island.SetPanel(PanelMedia, testBase.Add(2*time.Second))
 	if island.KeyboardMode() != wl.KeyboardNone {
-		t.Fatal("switch to Media retained on-demand keyboard")
+		t.Fatal("switch to Media retained exclusive keyboard")
 	}
 	pressPill(island, wl.BtnMiddle)
-	if island.Panel() != PanelWallpaper || island.KeyboardMode() != wl.KeyboardOnDemand {
+	if island.Panel() != PanelWallpaper || island.KeyboardMode() != wl.KeyboardExclusive {
 		t.Fatalf("Media middle-click switch = panel %v keyboard %d", island.Panel(), island.KeyboardMode())
 	}
 	// OSD coverage preserves the underlying wallpaper panel and keyboard mode.
@@ -1413,7 +1413,7 @@ func TestWallpaperPanelMaskMiddleClickKeyboardAndOSD(t *testing.T) {
 	if island.Mode() != ModeOSD || island.Panel() != PanelWallpaper {
 		t.Fatalf("OSD over wallpaper = mode %v panel %v", island.Mode(), island.Panel())
 	}
-	if island.KeyboardMode() != wl.KeyboardOnDemand {
+	if island.KeyboardMode() != wl.KeyboardExclusive {
 		t.Fatal("OSD coverage released wallpaper keyboard eligibility")
 	}
 	demand := island.WallpaperDemand()
@@ -1424,7 +1424,7 @@ func TestWallpaperPanelMaskMiddleClickKeyboardAndOSD(t *testing.T) {
 	if island.Panel() != PanelNone || island.KeyboardMode() != wl.KeyboardNone {
 		t.Fatalf("middle-click closed while OSD covered: panel=%v keyboard=%d", island.Panel(), island.KeyboardMode())
 	}
-	if len(modes) == 0 || modes[0] != wl.KeyboardOnDemand {
+	if len(modes) == 0 || modes[0] != wl.KeyboardExclusive {
 		t.Fatalf("keyboard modes = %v", modes)
 	}
 }
@@ -1508,8 +1508,8 @@ func TestIslandCloseResetsLogicalKeyboardMode(t *testing.T) {
 	island.keyboardAttached = true
 	island.setKeyboardFn = func(uint32) {}
 	island.SetPanel(PanelWallpaper, testBase)
-	if got := island.KeyboardMode(); got != wl.KeyboardOnDemand {
-		t.Fatalf("open wallpaper keyboard mode = %d, want on-demand", got)
+	if got := island.KeyboardMode(); got != wl.KeyboardExclusive {
+		t.Fatalf("open wallpaper keyboard mode = %d, want exclusive", got)
 	}
 	island.Close()
 	if got := island.KeyboardMode(); got != wl.KeyboardNone {

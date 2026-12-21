@@ -363,14 +363,14 @@ func (i *Island) beginWallpaperApplyLocked(now time.Time, session, revision, app
 }
 
 // onKey routes keyboard navigation and search editing while the wallpaper
-// picker is effectively visible and the shell has settled.
+// picker is effectively visible.
 func (i *Island) onKey(event wl.KeyEvent) {
 	if i == nil {
 		return
 	}
 	now := i.currentTime()
 	i.mu.Lock()
-	if i.closed || i.state == nil || !i.wallpaperInteractiveLocked() ||
+	if i.closed || i.state == nil || !i.wallpaperEffectivelyVisibleLocked() ||
 		i.state.Mode != ModeExpanded || i.wallpaper == nil ||
 		!i.keyboardAvailableLocked() {
 		i.mu.Unlock()

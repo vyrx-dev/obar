@@ -108,11 +108,9 @@ type Island struct {
 	pointer      *wl.PointerRouter
 	keyboard     *wl.KeyboardRouter
 	ownsKeyboard bool
-	// keyboardAttached tracks a real input router; keyboardOnDemandUnavailable
-	// is a test seam for compositors without layer-shell on-demand support.
-	keyboardAttached            bool
-	keyboardOnDemandUnavailable bool
-	faces                       *render.FaceSet
+	// keyboardAttached tracks a real wl.KeyboardRouter attached to the pill.
+	keyboardAttached bool
+	faces            *render.FaceSet
 
 	// Optional hooks for unit testing surface resize / invalidation races and
 	// panel lifecycle without a Wayland compositor.
@@ -372,25 +370,10 @@ func (i *Island) AttachKeyboard(routers ...*wl.KeyboardRouter) {
 	router.On(i.surface.Surface(), i.onKey)
 }
 
-func (i *Island) keyboardOnDemandSupported() bool {
-	if i.keyboardOnDemandUnavailable {
-		return false
-	}
-	if i.setKeyboardFn != nil {
-		return true
-	}
-	if i.client != nil {
-		return i.client.SupportsKeyboardOnDemand()
-	}
-	// Headless tests have no Wayland client; expose the logical lifecycle so
-	// keyboard mode reconciliation remains testable.
-	return i.surface == nil
-}
-
-// keyboardAvailableLocked reports whether text entry can actually work, which
-// requires both an attached router and compositor on-demand keyboard support.
+// keyboardAvailableLocked reports whether keyboard navigation and search entry
+// can work, which requires an attached wl.KeyboardRouter.
 func (i *Island) keyboardAvailableLocked() bool {
-	return i.keyboardAttached && i.keyboardOnDemandSupported()
+	return i.keyboardAttached
 }
 
 // KeyboardMode returns the last requested layer-surface keyboard mode.
@@ -404,21 +387,19 @@ func (i *Island) KeyboardMode() uint32 {
 }
 
 func (i *Island) reconcileKeyboardLocked(panel PanelKind) {
+	i.mu.Lock()
 	desired := uint32(wl.KeyboardNone)
-	available := i.keyboardAvailableLocked()
 	if panel == PanelWallpaper {
-		if available {
-			desired = wl.KeyboardOnDemand
+		if i.keyboardAvailableLocked() {
+			desired = wl.KeyboardExclusive
 		} else {
 			i.keyboardFailureOnce.Do(func() {
-				log.Printf("opill: layer-shell on-demand keyboard unavailable; pointer-only wallpaper picker")
+				log.Printf("opill: keyboard unavailable; pointer-only wallpaper picker")
 			})
 		}
 	}
-	i.mu.Lock()
 	current := i.keyboardMode
 	i.keyboardMode = desired
-	keyboard := i.keyboard
 	i.mu.Unlock()
 	if current == desired {
 		return
@@ -430,7 +411,6 @@ func (i *Island) reconcileKeyboardLocked(panel PanelKind) {
 	if i.surface != nil {
 		i.surface.SetKeyboardInteractivity(desired)
 	}
-	_ = keyboard
 }
 
 // Expiries fires when the single hold timer reaches its NextExpiry deadline.
