@@ -7,16 +7,18 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/vyrx-dev/obar/internal/timer"
 )
 
 // pillCommandHelp is the shared human-readable verb list used by CLI errors,
 // flag help and the IPC parser.
-const pillCommandHelp = "toggle, expand, collapse, wallpaper, clock, media or player"
+const pillCommandHelp = "toggle, expand, collapse, wallpaper, clock, media, player or timer"
 
 // validPillCommand is the single validator shared by the CLI and IPC parser.
 func validPillCommand(action string) bool {
 	switch action {
-	case "toggle", "expand", "collapse", "wallpaper", "clock", "media", "player":
+	case "toggle", "expand", "collapse", "wallpaper", "clock", "media", "player", "timer":
 		return true
 	default:
 		return false
@@ -217,6 +219,46 @@ func mediaCommandFromArgs(command string, args []string) (verb, arg string, err 
 	return verb, "", nil
 }
 
+// timerCommandFromArgs validates the `--timer` value and accepts the shared
+// open/start/pause/resume/cancel verbs.
+func timerCommandFromArgs(command string, args []string) (verb, arg string, err error) {
+	word := strings.ToLower(strings.TrimSpace(command))
+	if word == "" && len(args) > 0 {
+		word = strings.ToLower(strings.TrimSpace(args[0]))
+		args = args[1:]
+	}
+	if fields := strings.Fields(word); len(fields) > 1 {
+		if fields[0] != "start" {
+			return "", "", fmt.Errorf("unexpected argument %q after timer", fields[1])
+		}
+		word = "start"
+		args = append(fields[1:], args...)
+	}
+	switch word {
+	case "open", "pause", "resume", "cancel":
+		if len(args) > 0 {
+			return "", "", fmt.Errorf("unexpected argument %q after timer %s", args[0], word)
+		}
+		return word, "", nil
+	case "start":
+		if len(args) == 0 || strings.TrimSpace(args[0]) == "" {
+			return "", "", fmt.Errorf("timer start needs a duration")
+		}
+		if len(args) > 1 {
+			return "", "", fmt.Errorf("unexpected argument %q after timer start", args[1])
+		}
+		duration := strings.TrimSpace(args[0])
+		if _, err := timer.ParseDuration(duration); err != nil {
+			return "", "", err
+		}
+		return "start", duration, nil
+	case "":
+		return "", "", fmt.Errorf("timer needs open, start <duration>, pause, resume or cancel")
+	default:
+		return "", "", fmt.Errorf("unknown timer command %q (want open, start <duration>, pause, resume or cancel)", command)
+	}
+}
+
 // recordingCommandFromArgs validates the `--recording` value.
 func recordingCommandFromArgs(command string, args []string) (string, error) {
 	word := strings.ToLower(strings.TrimSpace(command))
@@ -397,6 +439,7 @@ func explicitFlags(args []string) map[string]bool {
 		"media":       true,
 		"osd":         true,
 		"recording":   true,
+		"timer":       true,
 		"config":      true,
 		"opacity":     true,
 		"output":      true,
@@ -440,7 +483,7 @@ func explicitFlags(args []string) map[string]bool {
 
 // commandConflict rejects combining one-shot commands with each other or with
 // daemon flags. Daemon flags may combine freely with each other.
-func commandConflict(pill, media, wall, osd, recording, switchCmd, config, opacity, output, benchMorph, benchHz bool) string {
+func commandConflict(pill, media, wall, osd, recording, timerCmd, switchCmd, config, opacity, output, benchMorph, benchHz bool) string {
 	first := ""
 	for _, command := range []struct {
 		name string
@@ -451,6 +494,7 @@ func commandConflict(pill, media, wall, osd, recording, switchCmd, config, opaci
 		{"--wall", wall},
 		{"--osd", osd},
 		{"--recording", recording},
+		{"--timer", timerCmd},
 		{"--switch", switchCmd},
 	} {
 		if !command.set {
@@ -489,10 +533,12 @@ func writeUsage() {
 	flag.CommandLine.PrintDefaults()
 	fmt.Fprint(out, "\nCommands:\n")
 	fmt.Fprint(out, "  opill --pill [")
-	fmt.Fprint(out, "toggle|expand|collapse|wallpaper|clock|media|player")
+	fmt.Fprint(out, "toggle|expand|collapse|wallpaper|clock|media|player|timer")
 	fmt.Fprintln(out, "]")
 	fmt.Fprintln(out, "    Control the pill, open its wallpaper carousel or choose the resting compact view.")
-	fmt.Fprintln(out, "    bare --pill toggles; clock/media choose the resting view; player opens the media card")
+	fmt.Fprintln(out, "    bare --pill toggles; clock/media/timer choose the resting view; player opens the media card")
+	fmt.Fprintln(out, "  opill --timer <open|start <duration>|pause|resume|cancel>")
+	fmt.Fprintln(out, "    Open the timer control card or control a countdown, e.g. 5m, 90s, 1h30m or 15.")
 	fmt.Fprintln(out, "  opill --media <play-pause|next|prev|seek ±seconds|percent>  Control the selected MPRIS player.")
 	fmt.Fprintln(out, "    e.g. opill --media seek +10 | opill --media seek -10 | opill --media seek 50%")
 	fmt.Fprintln(out, "  opill --wall [open|next|prev|random|set <index>]  Open the wallpaper carousel or change all named outputs.")

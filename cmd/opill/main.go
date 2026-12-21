@@ -25,6 +25,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/shellswitch"
 	"github.com/vyrx-dev/obar/internal/system"
 	"github.com/vyrx-dev/obar/internal/theme"
+	"github.com/vyrx-dev/obar/internal/timer"
 	"github.com/vyrx-dev/obar/internal/wallpaper"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
@@ -59,6 +60,7 @@ func main() {
 	wallCommand := registerWallpaperFlags(flag.CommandLine)
 	osdCommand := flag.String("osd", "", "show a brightness OSD on the running pill: brightness <percent 0..100>")
 	recordingCommand := flag.String("recording", "", "control screen recording: stop")
+	timerCommand := flag.String("timer", "", "control the pill timer: open, start <duration>, pause, resume or cancel")
 	flag.Usage = writeUsage
 	rawArgs := os.Args[1:]
 	parseArgs := normalizeMediaSeekArgs(rawArgs)
@@ -71,7 +73,7 @@ func main() {
 		return
 	}
 	if conflict := commandConflict(
-		setFlags["pill"], setFlags["media"], setFlags["wall"], setFlags["osd"], setFlags["recording"], setFlags["switch"],
+		setFlags["pill"], setFlags["media"], setFlags["wall"], setFlags["osd"], setFlags["recording"], setFlags["timer"], setFlags["switch"],
 		setFlags["config"], setFlags["opacity"], setFlags["output"], setFlags["bench-morph"], setFlags["bench-hz"],
 	); conflict != "" {
 		fmt.Fprintf(os.Stderr, "opill: %s\n", conflict)
@@ -128,6 +130,14 @@ func main() {
 			os.Exit(2)
 		}
 		os.Exit(runRecordingCLI(verb, os.Stdout, os.Stderr))
+	}
+	if setFlags["timer"] {
+		verb, arg, err := timerCommandFromArgs(*timerCommand, flag.Args())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "opill: timer: %v\n", err)
+			os.Exit(2)
+		}
+		os.Exit(runTimerCLI(verb, arg, os.Stdout, os.Stderr))
 	}
 	if *benchMorph < 0 {
 		fmt.Fprintf(os.Stderr, "opill: -bench-morph must not be negative\n")
@@ -252,6 +262,7 @@ func main() {
 	positionSampler.SetSeekEpochSource(mediaWorker.SeekEpoch)
 	workspaceSteps := make(chan int, 8)
 	volumeSteps := make(chan int, 8)
+	timerIntents := make(chan timerIntent, actionQueueSize)
 	wallpaperApplyRequests := make(chan wallpaperApplyRequest, actionQueueSize)
 	wallpaperMutations := make(chan wallpaperMutationResult, 8)
 	var wallpaperCoordinator *wallpaperCoordinator
@@ -313,6 +324,24 @@ func main() {
 			default:
 			}
 		},
+		OnTimerPreset: func(duration time.Duration, session uint64) {
+			select {
+			case timerIntents <- timerIntent{kind: timerIntentPreset, duration: duration, session: session}:
+			default:
+			}
+		},
+		OnTimerPauseResume: func(session uint64) {
+			select {
+			case timerIntents <- timerIntent{kind: timerIntentPauseResume, session: session}:
+			default:
+			}
+		},
+		OnTimerCancel: func(session uint64) {
+			select {
+			case timerIntents <- timerIntent{kind: timerIntentCancel, session: session}:
+			default:
+			}
+		},
 		OnWallpaperApply: func(session, revision, applyID uint64, path string) {
 			_ = revision
 			request := wallpaperApplyRequest{Session: session, ID: applyID, Path: path}
@@ -338,11 +367,19 @@ func main() {
 	}
 	instance, err = island.NewWithOptions(client, output, info, faces, callbacks, onFirstFrame, island.Options{
 		ExclusiveZone: cfg.ExclusiveZone,
-		EnabledPanels: island.PanelMaskMedia | island.PanelMaskWallpaper,
+		EnabledPanels: island.PanelMaskMedia | island.PanelMaskTimer | island.PanelMaskWallpaper,
 	})
 	if err != nil {
 		closeClients(clockClient, audioClient, brightnessClient, mprisClient, systemClient, pointer, keyboard, client)
 		log.Fatalf("opill: create surface: %v", err)
+	}
+	timerCoord := newTimerCoordinator(instance)
+	defer timerCoord.Close()
+	var timerWakeFailureOnce sync.Once
+	logTimerWakeFailure := func(err error) {
+		timerWakeFailureOnce.Do(func() {
+			log.Printf("opill: timer: %v", err)
+		})
 	}
 	mediaWorker.SetTimelineRevSource(instance.MediaTimelineRev)
 	instance.AttachPointer(pointer)
@@ -563,6 +600,12 @@ func main() {
 				} else {
 					request.reply <- "error no playing media"
 				}
+			case "timer":
+				instance.SelectCompactMode(island.ModeTimer, now)
+				if err := timerCoord.Reconcile(); err != nil {
+					logTimerWakeFailure(err)
+				}
+				request.reply <- "ok timer"
 			case "player":
 				instance.SetPanel(island.PanelMedia, now)
 				request.reply <- "ok expanded"
@@ -662,6 +705,43 @@ func main() {
 				return
 			}
 			request.reply <- requestRecordingStop(runCtx, system.IsRecording, &recordingStopInFlight, &recordingWG, stopRecording, logRecordingFailure)
+		case ipcKindTimer:
+			if request.verb == "open" {
+				now := time.Now()
+				if instance.Panel() == island.PanelTimer && instance.TimerDone() {
+					instance.ClearTimerDone(now)
+				}
+				instance.SetPanel(island.PanelTimer, now)
+				if err := timerCoord.Reconcile(); err != nil {
+					logTimerWakeFailure(err)
+				}
+				request.reply <- "ok open"
+				return
+			}
+			var opErr error
+			switch request.verb {
+			case "start":
+				duration, err := timer.ParseDuration(request.arg)
+				if err != nil {
+					request.reply <- "error " + err.Error()
+					return
+				}
+				opErr = timerCoord.Start(duration)
+			case "pause":
+				opErr = timerCoord.Pause()
+			case "resume":
+				opErr = timerCoord.Resume()
+			case "cancel":
+				opErr = timerCoord.Cancel()
+			default:
+				request.reply <- fmt.Sprintf("error unknown timer command %q", request.verb)
+				return
+			}
+			if opErr != nil {
+				request.reply <- "error " + opErr.Error()
+				return
+			}
+			request.reply <- "ok " + request.verb
 		default:
 			request.reply <- "error unknown command"
 		}
@@ -827,6 +907,27 @@ func main() {
 			if *benchMorph == 0 {
 				mediaSync.OnViewChange(time.Now())
 			}
+		case <-instance.TimerViewChanges():
+			if *benchMorph == 0 {
+				if err := timerCoord.Reconcile(); err != nil {
+					logTimerWakeFailure(err)
+				}
+			}
+		case <-timerCoord.Wake():
+			if *benchMorph == 0 {
+				if err := timerCoord.OnWake(); err != nil {
+					logTimerWakeFailure(err)
+				}
+			}
+		case intent := <-timerIntents:
+			if *benchMorph == 0 {
+				if err := timerCoord.HandleIntent(intent); err != nil &&
+					!errors.Is(err, errTimerStale) && !errors.Is(err, errTimerIdle) &&
+					!errors.Is(err, errTimerActive) && !errors.Is(err, errTimerNotRunning) &&
+					!errors.Is(err, errTimerNotPaused) {
+					logTimerWakeFailure(err)
+				}
+			}
 		case <-artCoordinator.Wake():
 			if *benchMorph == 0 {
 				mediaSync.OnArtworkWake(time.Now())
@@ -978,6 +1079,7 @@ func main() {
 	if benchDeadline != nil {
 		benchDeadline.Stop()
 	}
+	timerCoord.Close()
 	runCancel()
 	if ipcServer != nil {
 		ipcServer.Close()

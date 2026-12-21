@@ -5,9 +5,9 @@ package island
 
 import "time"
 
-// Mode is one visual pill state. Priority runs from lowest to highest in the
-// order Clock < Media < Workspace < Expanded < OSD, so the effective mode is
-// always the highest-priority active hold.
+// Mode is one visual pill state. Effective priority runs from lowest to
+// highest in the order Clock/Media < Timer < Workspace < Expanded < OSD, so
+// the effective mode is always the highest-priority active hold.
 type Mode uint8
 
 const (
@@ -16,6 +16,7 @@ const (
 	ModeWorkspace
 	ModeExpanded
 	ModeOSD
+	ModeTimer
 )
 
 // String returns the stable lowercase mode name used by tests and diagnostics.
@@ -31,6 +32,8 @@ func (m Mode) String() string {
 		return "expanded"
 	case ModeOSD:
 		return "osd"
+	case ModeTimer:
+		return "timer"
 	default:
 		return "unknown"
 	}
@@ -111,6 +114,7 @@ const (
 	PanelQuick
 	PanelWallpaper
 	PanelNotifications
+	PanelTimer
 )
 
 // String returns the stable lowercase panel name used by tests and diagnostics.
@@ -126,6 +130,8 @@ func (p PanelKind) String() string {
 		return "wallpaper"
 	case PanelNotifications:
 		return "notifications"
+	case PanelTimer:
+		return "timer"
 	default:
 		return "unknown"
 	}
@@ -140,7 +146,8 @@ const (
 	PanelMaskQuick
 	PanelMaskWallpaper
 	PanelMaskNotifications
-	PanelMaskAll = PanelMaskMedia | PanelMaskQuick | PanelMaskWallpaper | PanelMaskNotifications
+	PanelMaskTimer
+	PanelMaskAll = PanelMaskMedia | PanelMaskQuick | PanelMaskWallpaper | PanelMaskNotifications | PanelMaskTimer
 )
 
 // Allows reports whether mask permits opening kind. PanelNone is always allowed.
@@ -156,9 +163,29 @@ func (m PanelMask) Allows(kind PanelKind) bool {
 		return m&PanelMaskWallpaper != 0
 	case PanelNotifications:
 		return m&PanelMaskNotifications != 0
+	case PanelTimer:
+		return m&PanelMaskTimer != 0
 	default:
 		return false
 	}
+}
+
+// TimerPhase is the island's timer presentation state. TimerIdle with the
+// completion latch set is rendered as finished rather than idle.
+type TimerPhase uint8
+
+const (
+	TimerIdle TimerPhase = iota
+	TimerRunning
+	TimerPaused
+)
+
+// TimerInfo is the comparable countdown snapshot published by the timer
+// coordinator. Remaining is the exact remaining duration at the sampling time.
+type TimerInfo struct {
+	Phase     TimerPhase
+	Remaining time.Duration
+	Total     time.Duration
 }
 
 // RecordingState is the island's independent recording presentation value:
@@ -183,6 +210,10 @@ type State struct {
 	OSD           OSDLevel
 	Workspaces    []Workspace
 	Media         MediaInfo
+	Timer         TimerInfo
+
+	timerSelected bool
+	timerDone     bool
 
 	clockPreferenceAt     time.Time
 	osdActive             bool
@@ -231,6 +262,8 @@ func (s *State) computeMode() Mode {
 		return ModeExpanded
 	case s.workspaceActive:
 		return ModeWorkspace
+	case s.timerSelected:
+		return ModeTimer
 	case s.clockPreferenceAt.IsZero() && s.compactMediaEligible():
 		return ModeMedia
 	default:
@@ -248,39 +281,92 @@ func (s *State) compactMediaEligible() bool {
 // SelectCompact applies one directional compact preference choice. Choosing
 // ModeClock shows the Clock view while compact playing Media exists; when
 // nothing plays it succeeds without pinning future tracks. Choosing ModeMedia
-// requires eligible visible playing media and clears a Clock preference. It
-// returns whether the choice was accepted separately from whether the effective
-// mode visibly changed.
+// requires eligible visible playing media and clears a Clock preference.
+// Choosing ModeTimer selects the compact countdown view beneath any covering
+// hold. It returns whether the choice was accepted separately from whether the
+// effective mode visibly changed.
 func (s *State) SelectCompact(mode Mode, now time.Time) (accepted, changed bool) {
 	s.Tick(now)
 	old := s.Mode
 	switch mode {
 	case ModeClock:
+		wasTimer := s.timerSelected
+		s.timerSelected = false
 		if !s.compactMediaEligible() {
-			if !s.clockPreferenceAt.IsZero() {
-				s.clockPreferenceAt = time.Time{}
-			}
-			s.Mode = s.computeMode()
-			return true, s.Mode != old
-		}
-		if s.clockPreferenceAt.IsZero() {
+			s.clockPreferenceAt = time.Time{}
+		} else if wasTimer || s.clockPreferenceAt.IsZero() {
 			s.clockPreferenceAt = now
-			s.Mode = s.computeMode()
 		}
+		s.Mode = s.computeMode()
 		return true, s.Mode != old
 	case ModeMedia:
 		if !s.compactMediaEligible() {
 			return false, false
 		}
-		if !s.clockPreferenceAt.IsZero() {
-			s.clockPreferenceAt = time.Time{}
-			s.Mode = s.computeMode()
-		}
+		s.timerSelected = false
+		s.clockPreferenceAt = time.Time{}
+		s.Mode = s.computeMode()
+		return true, s.Mode != old
+	case ModeTimer:
+		s.timerSelected = true
+		s.Mode = s.computeMode()
 		return true, s.Mode != old
 	default:
 		return false, false
 	}
 }
+
+// SetTimer installs the latest countdown snapshot. Starting or resuming an
+// active timer clears the completion latch; ordinary state transitions leave
+// the explicit compact Timer selection intact.
+func (s *State) SetTimer(info TimerInfo, now time.Time) bool {
+	s.Tick(now)
+	if info.Remaining < 0 {
+		info.Remaining = 0
+	}
+	oldInfo, oldDone, oldMode := s.Timer, s.timerDone, s.Mode
+	if info.Phase == TimerIdle {
+		info.Remaining = 0
+		info.Total = 0
+	}
+	if info.Phase == TimerRunning || info.Phase == TimerPaused {
+		s.timerDone = false
+	}
+	changed := oldInfo != info || oldDone != s.timerDone
+	s.Timer = info
+	if changed {
+		s.Mode = s.computeMode()
+	}
+	return changed || s.Mode != oldMode
+}
+
+// CompleteTimer records one finished countdown and latches the visual
+// completion cue until explicitly acknowledged, cancelled, or restarted.
+func (s *State) CompleteTimer(now time.Time) bool {
+	s.Tick(now)
+	oldMode := s.Mode
+	changed := s.Timer.Phase != TimerIdle || !s.timerDone
+	s.Timer = TimerInfo{Phase: TimerIdle}
+	s.timerDone = true
+	s.Mode = s.computeMode()
+	return changed || s.Mode != oldMode
+}
+
+// ClearTimerDone acknowledges and clears a latched completion cue.
+func (s *State) ClearTimerDone(now time.Time) bool {
+	s.Tick(now)
+	if !s.timerDone {
+		return false
+	}
+	s.timerDone = false
+	return true
+}
+
+// TimerDone reports whether an unacknowledged completion cue is latched.
+func (s *State) TimerDone() bool { return s.timerDone }
+
+// TimerSelected reports whether the compact Timer view was explicitly chosen.
+func (s *State) TimerSelected() bool { return s.timerSelected }
 
 // MediaInteractedAt clears the Clock preference only when the authoritative
 // action still targets the selected track generation and occurred at or after
@@ -524,27 +610,36 @@ func (s *State) SetPanelIdlePaused(paused bool, now time.Time) bool {
 	return true
 }
 
-// ToggleExpanded toggles the expanded hold. Opening uses the Media panel and
-// closing collapses any open panel immediately.
+func (s *State) defaultPanelForExpand() PanelKind {
+	if s.timerSelected || s.Mode == ModeTimer {
+		return PanelTimer
+	}
+	return PanelMedia
+}
+
+// ToggleExpanded toggles the expanded hold. Opening uses the Timer panel while
+// resting on compact Timer and Media otherwise; closing collapses any open
+// panel immediately.
 func (s *State) ToggleExpanded(now time.Time) bool {
 	s.Tick(now)
 	if s.panel != PanelNone {
 		s.setPanelLocked(PanelNone, now)
 		return false
 	}
-	s.setPanelLocked(PanelMedia, now)
+	s.setPanelLocked(s.defaultPanelForExpand(), now)
 	return true
 }
 
 // SetExpanded idempotently opens or closes the expanded panel hold at now and
 // returns the resulting expanded state. Expanding preserves the active panel
-// (defaulting to Media) and refreshes the 8 s deadline; collapsing closes it.
+// (defaulting to Timer while resting on Timer, else Media) and refreshes the
+// 8 s deadline; collapsing closes it.
 func (s *State) SetExpanded(expanded bool, now time.Time) bool {
 	s.Tick(now)
 	if expanded {
 		kind := s.panel
 		if kind == PanelNone {
-			kind = PanelMedia
+			kind = s.defaultPanelForExpand()
 		}
 		s.setPanelLocked(kind, now)
 	} else {

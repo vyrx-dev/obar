@@ -640,7 +640,7 @@ Startup flags override saved configuration for one session. One-shot commands su
 
 These are one-shot IPC requests. `obar` listens on `$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock` and `opill` listens on `$XDG_RUNTIME_DIR/opill-$WAYLAND_DISPLAY.sock`. Each socket enforces a 4096-byte line cap, at most 16 concurrent handlers and read/write deadlines. Opening a card works even when its module is hidden, and closing the card releases backends used only by that card. The browser shortcuts `--wiki` and `--support` work without a running bar.
 
-Only `--osd brightness` exists; there is no `--osd volume` command. `--menu`, `--bar`, `--notify`, `--wiki` and `--support` belong to `obar`. `--pill`, `--media` and `--recording stop` belong to `opill`. Shell switching, the shared wallpaper change verbs (`next`, `prev`, `random`, `set <index>`) and `--osd brightness` work with either shell.
+Only `--osd brightness` exists; there is no `--osd volume` command. `--menu`, `--bar`, `--notify`, `--wiki` and `--support` belong to `obar`. `--pill`, `--timer`, `--media` and `--recording stop` belong to `opill`. Shell switching, the shared wallpaper change verbs (`next`, `prev`, `random`, `set <index>`) and `--osd brightness` work with either shell.
 
 ### Switch between obar and opill
 
@@ -748,7 +748,7 @@ opill --osd brightness 70
 
 ### Companion pill commands
 
-These commands control a running pill over its IPC socket. `opill --wall [open|next|prev|random|set <index>]` and `opill --osd brightness <0..100>` are shared with `obar` and fall back only when the primary shell is unavailable before delivery. `--pill`, `--media` and `--recording stop` are pill-only.
+These commands control a running pill over its IPC socket. `opill --wall [open|next|prev|random|set <index>]` and `opill --osd brightness <0..100>` are shared with `obar` and fall back only when the primary shell is unavailable before delivery. `--pill`, `--timer`, `--media` and `--recording stop` are pill-only.
 
 ```bash
 opill --pill toggle
@@ -758,6 +758,12 @@ opill --pill wallpaper
 opill --pill clock
 opill --pill media
 opill --pill player
+opill --pill timer
+opill --timer open
+opill --timer start 5m
+opill --timer pause
+opill --timer resume
+opill --timer cancel
 opill --media play-pause
 opill --media next
 opill --media prev
@@ -774,11 +780,18 @@ opill --recording stop
 
 `opill --media seek` accepts either a signed base-10 integer number of seconds with an explicit `+` or `-` sign and no trailing `s`, such as `+10` or `-10`, or an unsigned integer percentage from `0%` through `100%` with a mandatory `%` suffix, such as `50%`. A bare number, a fractional value, a signed percentage or a value above 100% is rejected. Negative operands work without a `--` separator. `playpause` is accepted as an alias for `play-pause`.
 
+#### Timer
+
+`opill --timer start <duration>` uses the shared countdown grammar: a bare minute count such as `15`, Go durations such as `5m`, `90s`, or `1h30m`, or `MM:SS`. Starting selects the compact Timer view beneath any active OSD, workspace pulse or panel and rejects replacing an already running or paused timer with `error timer already active`. `pause` requires a running timer, `resume` requires a paused timer, and `cancel` stops a running or paused timer or clears a latched completion; idle cancel replies `error timer idle`. The timer is session-local to `opill`. Its compact pill is `124×28` (`138×28` with the recording dot) and shows `Timer`, `Timer 05:00`, `Paused 05:00`, or `Timer done`. One horizontal flick moves one adjacent step with no wrap: Media to Clock, Clock to Timer, and Clock back to eligible playing Media, or Timer back to Clock. The timer card is `252×108` with `5m`, `15m`, and `25m` presets, `Pause`/`Resume` and `Cancel` controls, and an 8 s idle expiry refreshed only by explicit pointer interaction. Completion latches once: `Timer done` appears on compact Timer, or an `18×2` amber cue above the bottom edge on Clock or Media. Opening the timer card acknowledges a prior latch; if the card is already open when the countdown finishes it shows `Done` above the presets until acknowledged, closed, or restarted.
+
 | Command | Effect |
 | --- | --- |
-| `opill --pill [toggle\|expand\|collapse\|wallpaper]` | Toggle, expand or collapse the pill, or idempotently open its wallpaper carousel. Bare `--pill` toggles. Expand and collapse are idempotent and preserve any higher-priority active OSD. |
-| `opill --pill clock`, `opill --pill media` | Choose the resting compact Clock or Media view and reply `ok clock` or `ok media`. Choosing Clock while nothing plays succeeds without pinning future tracks; choosing Media requires visible playing media with a label and otherwise replies `error no playing media`. A covering panel, OSD or workspace pulse stays visible until it ends, then reveals the chosen view. |
+| `opill --pill [toggle\|expand\|collapse\|wallpaper]` | Toggle, expand or collapse the pill, or idempotently open its wallpaper carousel. Bare `--pill` toggles. Expand and collapse are idempotent and preserve any higher-priority active OSD; expanding while resting on Timer opens the timer card instead of Media. |
+| `opill --pill clock`, `opill --pill media`, `opill --pill timer` | Choose the resting compact Clock, Media, or Timer view and reply `ok clock`, `ok media`, or `ok timer`. Choosing Clock while nothing plays succeeds without pinning future tracks; choosing Media requires visible playing media with a label and otherwise replies `error no playing media`. A covering panel, OSD or workspace pulse stays visible until it ends, then reveals the chosen view. Only explicit Clock or accepted Media clears an explicitly selected Timer. |
 | `opill --pill player` | Open the media card directly and reply `ok expanded`, including the Date/Info fallback when no player is present. Use `--pill media` to choose the compact Media resting view instead. |
+| `opill --timer open` | Open the timer control card and reply `ok open`. Opening after a finished countdown acknowledges its latched cue and shows the presets. |
+| `opill --timer start <duration>` | Start a standard countdown (`5m`, `90s`, `1h30m`, `15`, or `MM:SS`), select compact Timer beneath covers, and reply `ok start`. Rejects replacing an active timer. |
+| `opill --timer pause`, `resume`, `cancel` | Pause a running timer, resume a paused timer, or cancel an active timer or latched completion, replying `ok pause`, `ok resume`, or `ok cancel`; invalid transitions reply with a clear error. |
 | `opill --media <play-pause\|next\|prev>` | Send transport control to the selected MPRIS player. `playpause` is accepted as an alias. Reports a clear error when no player is active. |
 | `opill --media seek <±seconds\|percent>` | Seek relative to the current position by signed whole seconds or jump to an absolute percentage from 0% to 100% when the player allows it. |
 | `opill --wall [open\|next\|prev\|random\|set <index>]` | Open the wallpaper carousel or change the shared wallpaper across outputs. Bare `--wall` and `--wall open` both idempotently open; `next`, `prev`, `random` and `set` apply without creating thumbnail caches or workers. |
