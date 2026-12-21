@@ -60,6 +60,10 @@ type Client struct {
 	updates       chan struct{}
 	deviceChanges chan struct{}
 
+	// disableDeviceTracking keeps lightweight clients to the default sink level
+	// path: no device worker, no structural pactl reads and no default switches.
+	disableDeviceTracking bool
+
 	// The last default names the worker read. Only the worker touches them, so
 	// they need no lock; defaultInit marks the first successful device read as
 	// the silent baseline that must never toast.
@@ -116,19 +120,33 @@ type Client struct {
 	lastStreams   string
 }
 
+// Options configures optional Client behaviour.
+type Options struct {
+	// DisableDeviceTracking skips the structural device worker, device list and
+	// default-device tracking while preserving sink volume queries and actions.
+	DisableDeviceTracking bool
+}
+
 // New starts the worker, the initial query and the subscription watcher. The
 // query runs off the startup path so a wpctl exec never delays the first
 // frame. Failure leaves the client usable but with no reading: the bar shows
 // `vol --` until a query succeeds.
 func New() *Client {
+	return NewWithOptions(Options{})
+}
+
+// NewWithOptions is New with optional behaviour such as disabling structural
+// device tracking.
+func NewWithOptions(opts Options) *Client {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Client{
-		updates:       make(chan struct{}, 1),
-		deviceChanges: make(chan struct{}, 1),
-		wake:          make(chan struct{}, 1),
-		deviceWake:    make(chan struct{}, 1),
-		ctx:           ctx,
-		cancel:        cancel,
+		updates:               make(chan struct{}, 1),
+		deviceChanges:         make(chan struct{}, 1),
+		wake:                  make(chan struct{}, 1),
+		deviceWake:            make(chan struct{}, 1),
+		disableDeviceTracking: opts.DisableDeviceTracking,
+		ctx:                   ctx,
+		cancel:                cancel,
 	}
 	c.startWorkers()
 	go c.watch()
@@ -136,12 +154,15 @@ func New() *Client {
 	return c
 }
 
-// startWorkers runs the urgent level worker and the structural device worker.
-// They share the pending queue under pendingMu but never wait on each other's
-// subprocesses: a slow pactl list can never delay a wpctl volume roundtrip.
+// startWorkers runs the urgent level worker and, unless disabled, the
+// structural device worker. They share the pending queue under pendingMu but
+// never wait on each other's subprocesses: a slow pactl list can never delay a
+// wpctl volume roundtrip.
 func (c *Client) startWorkers() {
 	go c.worker()
-	go c.deviceWorker()
+	if !c.disableDeviceTracking {
+		go c.deviceWorker()
+	}
 }
 
 // Updates fires when the cached volume or mute state changed.
@@ -208,6 +229,9 @@ func (c *Client) DeviceSnapshot() Devices {
 // RequestDevices asks the worker for one pactl device read. The card calls it
 // when it opens and when a structural event arrives while it is open.
 func (c *Client) RequestDevices() {
+	if c.disableDeviceTracking {
+		return
+	}
 	c.pendingMu.Lock()
 	c.pendingList = true
 	c.pendingMu.Unlock()
@@ -218,6 +242,9 @@ func (c *Client) RequestDevices() {
 // open. Turning it on reads the device and stream lists once; turning it off
 // stops that work so a closed card costs nothing.
 func (c *Client) WatchCard(watch bool) {
+	if c.disableDeviceTracking {
+		return
+	}
 	c.pendingMu.Lock()
 	changed := c.devicesWatched != watch
 	c.devicesWatched = watch
@@ -231,6 +258,9 @@ func (c *Client) WatchCard(watch bool) {
 
 // RequestStreams asks the worker for one pactl sink-input read.
 func (c *Client) RequestStreams() {
+	if c.disableDeviceTracking {
+		return
+	}
 	c.pendingMu.Lock()
 	c.pendingStreamList = true
 	c.pendingMu.Unlock()
@@ -240,6 +270,9 @@ func (c *Client) RequestStreams() {
 // SetStreamVolume queues an absolute per-application level. Bursts collapse to
 // one pactl call per stream index.
 func (c *Client) SetStreamVolume(index, percent int) {
+	if c.disableDeviceTracking {
+		return
+	}
 	c.pendingMu.Lock()
 	if c.pendingStreams == nil {
 		c.pendingStreams = make(map[int]pendingStreamAction)
@@ -253,7 +286,7 @@ func (c *Client) SetStreamVolume(index, percent int) {
 
 // StepStreamVolume applies a wheel step to the cached per-stream level.
 func (c *Client) StepStreamVolume(index, notches int) {
-	if notches == 0 {
+	if notches == 0 || c.disableDeviceTracking {
 		return
 	}
 	base, ok := c.cachedStreamVolume(index)
@@ -279,6 +312,9 @@ func (c *Client) StepStreamVolume(index, notches int) {
 // SetStreamMute sets one application stream's mute state explicitly, because a
 // toggle against a stale snapshot could invert the wrong way.
 func (c *Client) SetStreamMute(index int, muted bool) {
+	if c.disableDeviceTracking {
+		return
+	}
 	c.pendingMu.Lock()
 	if c.pendingStreams == nil {
 		c.pendingStreams = make(map[int]pendingStreamAction)
@@ -309,7 +345,7 @@ func (c *Client) watchingDevices() bool {
 
 // SetDefaultDevice selects the default sink or source by its stable node name.
 func (c *Client) SetDefaultDevice(name string, kind DeviceKind) {
-	if name == "" {
+	if name == "" || c.disableDeviceTracking {
 		return
 	}
 	c.pendingMu.Lock()
@@ -448,6 +484,9 @@ func (c *Client) requestRefresh() {
 // change event is the only thing that switches a default outside the bar, and
 // it fires for a default change, never for a volume adjustment.
 func (c *Client) requestDefaultCheck() {
+	if c.disableDeviceTracking {
+		return
+	}
 	c.pendingMu.Lock()
 	c.pendingDefaultCheck = true
 	c.pendingMu.Unlock()
@@ -482,6 +521,9 @@ func (c *Client) signalWorker() {
 }
 
 func (c *Client) signalDeviceWorker() {
+	if c.disableDeviceTracking {
+		return
+	}
 	select {
 	case c.deviceWake <- struct{}{}:
 	default:
@@ -917,7 +959,9 @@ func (c *Client) subscribe() error {
 	// query ran before PipeWire was ready. This is also the silent baseline
 	// device read: the first successful list never posts a toast.
 	c.requestRefresh()
-	c.requestDefaultCheck()
+	if !c.disableDeviceTracking {
+		c.requestDefaultCheck()
+	}
 
 	scanner := bufio.NewScanner(stdout)
 	for scanner.Scan() {
@@ -945,8 +989,10 @@ func (c *Client) subscribe() error {
 // its node appears. Volume and stream events only refresh the level or the open
 // card's lists and never read the device list.
 func (c *Client) handleSubscriptionLine(line string) {
-	if isServerChange(line) || (c.unresolvedDefault() && isDefaultResolveEvent(line)) {
-		c.requestDefaultCheck()
+	if !c.disableDeviceTracking {
+		if isServerChange(line) || (c.unresolvedDefault() && isDefaultResolveEvent(line)) {
+			c.requestDefaultCheck()
+		}
 	}
 	if shouldRefreshLevel(line, c.watchingDevices()) {
 		c.requestRefresh()

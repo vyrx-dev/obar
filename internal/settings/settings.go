@@ -292,6 +292,102 @@ func Load() (Values, error) {
 	return valuesFromTOML(map[string]any{}), nil
 }
 
+// LoadAndSeed reads config.toml once for startup and seeds any missing defaults
+// in the same locked pass. A complete config is only read and never rewritten;
+// a missing config is created from the legacy layout.json when present or from
+// the shipped defaults otherwise. A valid config whose default seeding fails
+// still returns its loaded values with loadErr nil and the write failure as
+// seedErr, so the caller can keep the settings it read. Symlinks and malformed
+// files are left untouched.
+func LoadAndSeed() (values Values, loadErr error, seedErr error) {
+	updateMu.Lock()
+	defer updateMu.Unlock()
+
+	path, err := Path()
+	if err != nil {
+		return Values{TimerProgress: true}, err, nil
+	}
+	info, lstatErr := os.Lstat(path)
+	if lstatErr != nil && !errors.Is(lstatErr, os.ErrNotExist) {
+		return Values{TimerProgress: true}, lstatErr, nil
+	}
+	if lstatErr == nil && info.Mode()&os.ModeSymlink != 0 {
+		raw, err := readRawFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return loadLegacyOrDefaults()
+		}
+		if err != nil {
+			return Values{TimerProgress: true}, err, nil
+		}
+		doc, err := parseTOMLMap(raw)
+		if err != nil {
+			return Values{TimerProgress: true}, err, nil
+		}
+		return valuesFromTOML(doc), nil, nil
+	}
+
+	if lstatErr == nil {
+		raw, err := readRawFile(path)
+		if err != nil {
+			return Values{TimerProgress: true}, err, nil
+		}
+		doc, err := parseTOMLMap(raw)
+		if err != nil {
+			return Values{TimerProgress: true}, err, nil
+		}
+		values := valuesFromTOML(doc)
+		patches := missingDefaultPatches(doc)
+		if len(patches) == 0 {
+			return values, nil, nil
+		}
+		updated := patchTOML(string(raw), patches)
+		if _, err := parseTOMLMap([]byte(updated)); err != nil {
+			return values, nil, fmt.Errorf("settings: verify patched config.toml: %w", err)
+		}
+		if err := writeAtomic(path, []byte(updated)); err != nil {
+			return values, nil, err
+		}
+		return values, nil, nil
+	}
+
+	content := DefaultConfigTOML()
+	values = valuesFromTOML(map[string]any{})
+	migrated := false
+	if legacyPath, legErr := LegacyPath(); legErr == nil {
+		legacyVals, legReadErr := readLegacyJSON(legacyPath)
+		if legReadErr == nil {
+			content = renderTOML(legacyVals)
+			values = legacyVals
+			migrated = true
+		} else if !errors.Is(legReadErr, os.ErrNotExist) {
+			return Values{TimerProgress: true}, legReadErr, nil
+		}
+	}
+	writeErr := writeAtomic(path, []byte(content))
+	if writeErr != nil {
+		return values, nil, writeErr
+	}
+	if migrated {
+		legacyMigrateLogOnce.Do(func() {
+			log.Printf("obar: migrated settings from layout.json to config.toml (legacy file kept)")
+		})
+	}
+	return values, nil, nil
+}
+
+// loadLegacyOrDefaults reads legacy layout.json for a dangling config.toml
+// symlink fallback without creating or modifying the symlink path.
+func loadLegacyOrDefaults() (Values, error, error) {
+	if legacyPath, legErr := LegacyPath(); legErr == nil {
+		if values, err := readLegacyJSON(legacyPath); err == nil {
+			return values, nil, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return Values{TimerProgress: true}, err, nil
+		}
+	}
+	return valuesFromTOML(map[string]any{}), nil, nil
+}
+
 // SaveMediaPlayer updates media.player in config.toml while preserving comments
 // and unrelated keys.
 func SaveMediaPlayer(player string) error {

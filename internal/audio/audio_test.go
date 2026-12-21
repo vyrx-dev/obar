@@ -374,3 +374,87 @@ func TestIsDeviceChange(t *testing.T) {
 		}
 	}
 }
+
+func TestNewWithOptionsDisableDeviceTracking(t *testing.T) {
+	dir := t.TempDir()
+	logPath := dir + "/calls.log"
+	wpctl := "#!/bin/sh\n" +
+		"printf 'wpctl %s\\n' \"$*\" >> " + logPath + "\n" +
+		"case \"$1\" in\n" +
+		"  get-volume) printf 'Volume: 0.42\\n' ;;\n" +
+		"esac\n"
+	pactl := "#!/bin/sh\n" +
+		"printf 'pactl %s\\n' \"$*\" >> " + logPath + "\n" +
+		"case \"$1\" in\n" +
+		"  subscribe)\n" +
+		"    printf \"Event 'change' on server #0\\n\"\n" +
+		"    printf \"Event 'new' on sink #99\\n\"\n" +
+		"    exec sleep 30\n" +
+		"    ;;\n" +
+		"  *) exit 1 ;;\n" +
+		"esac\n"
+	for name, body := range map[string]string{"pactl": pactl, "wpctl": wpctl} {
+		if err := os.WriteFile(dir+"/"+name, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+
+	c := NewWithOptions(Options{DisableDeviceTracking: true})
+	defer c.Close()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		volume, muted, ok := c.Snapshot()
+		if ok && volume == 42 && !muted {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("snapshot never became ready: volume=%d muted=%v ok=%v", volume, muted, ok)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	c.StepVolume(1)
+	waitForLog(t, logPath, "set-volume @DEFAULT_AUDIO_SINK@ 5%+")
+	c.SetVolume(30)
+	waitForLog(t, logPath, "set-volume @DEFAULT_AUDIO_SINK@ 30%")
+	c.ToggleMute()
+	waitForLog(t, logPath, "set-mute @DEFAULT_AUDIO_SINK@ toggle")
+
+	c.WatchCard(true)
+	c.RequestDevices()
+	c.RequestStreams()
+	c.requestDefaultCheck()
+	c.SetDefaultDevice("usb-sink", SinkDevice)
+	c.SetStreamVolume(3177, 60)
+	c.handleSubscriptionLine("Event 'change' on server #0")
+	c.handleSubscriptionLine("Event 'new' on sink #99")
+
+	c.pendingMu.Lock()
+	structuralPending := c.pendingDefaultCheck || c.pendingList || c.pendingStreamList ||
+		len(c.pendingStreams) != 0 || c.pendingDefault != "" || c.devicesWatched
+	c.pendingMu.Unlock()
+	if structuralPending {
+		t.Fatal("lightweight client queued structural device tracking")
+	}
+	select {
+	case <-c.deviceWake:
+		t.Fatal("lightweight client signaled the device worker")
+	default:
+	}
+
+	time.Sleep(50 * time.Millisecond)
+	log := readLog(t, logPath)
+	for _, forbidden := range []string{"pactl list", "pactl get-default", "pactl set-default", "set-sink-input"} {
+		if strings.Contains(log, forbidden) {
+			t.Fatalf("lightweight client ran %q: %q", forbidden, log)
+		}
+	}
+	if volume, muted, ok := c.Snapshot(); !ok || volume != 42 || muted {
+		t.Fatalf("snapshot after actions = %d/%v/%v, want 42/false/true", volume, muted, ok)
+	}
+
+	c.Close()
+	c.Close()
+}

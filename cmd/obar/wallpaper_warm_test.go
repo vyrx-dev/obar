@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,7 +11,7 @@ import (
 func TestStartWallpaperWarmWithoutToolIsSilent(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
-		startWallpaperWarm(context.Background(), nil, nil, []string{t.TempDir()}, &atomic.Bool{}, []int32{1})
+		startWallpaperWarm(context.Background(), nil, nil, []string{t.TempDir()}, wallpaper.NewPauseGate(), []int32{1})
 		close(done)
 	}()
 	select {

@@ -858,3 +858,188 @@ func TestClosePreventsTimerRearm(t *testing.T) {
 		t.Fatal("mutators after Close() rearmed the hold timer")
 	}
 }
+
+func newInstrumentedHeadlessIsland(base time.Time) (*Island, *int) {
+	island := newHeadlessIsland(base)
+	invalidations := 0
+	island.setSizeFn = func(width, height int32) error { return nil }
+	island.invalidateFn = func() { invalidations++ }
+	return island, &invalidations
+}
+
+func TestRefreshForcesRepaintOnlyWhenClockVisible(t *testing.T) {
+	tests := []struct {
+		name string
+		mode Mode
+		set  func(island *Island, now time.Time)
+	}{
+		{
+			name: "clock",
+			mode: ModeClock,
+		},
+		{
+			name: "media",
+			mode: ModeMedia,
+			set: func(island *Island, now time.Time) {
+				island.SetMedia(MediaInfo{Title: "Track", Artist: "Artist", Playing: true, Visible: true}, now)
+			},
+		},
+		{
+			name: "osd",
+			mode: ModeOSD,
+			set: func(island *Island, now time.Time) {
+				island.ShowOSD(OSDLevel{Kind: OSDVolume, Percent: 60}, now)
+			},
+		},
+		{
+			name: "workspace",
+			mode: ModeWorkspace,
+			set: func(island *Island, now time.Time) {
+				island.SetWorkspaces([]Workspace{{ID: 1, Idx: 1, Label: "1", Focused: true}}, now)
+				island.SetWorkspaces([]Workspace{
+					{ID: 1, Idx: 1, Label: "1"},
+					{ID: 2, Idx: 2, Label: "2", Focused: true, Active: true},
+				}, now.Add(10*time.Millisecond))
+			},
+		},
+		{
+			name: "expanded",
+			mode: ModeExpanded,
+			set: func(island *Island, now time.Time) {
+				island.ToggleExpanded(now)
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			island, invalidations := newInstrumentedHeadlessIsland(testBase)
+			stopHeadlessIsland(t, island)
+			if test.set != nil {
+				test.set(island, testBase)
+			}
+			if got := island.Mode(); got != test.mode {
+				t.Fatalf("mode = %v, want %v", got, test.mode)
+			}
+			*invalidations = 0
+
+			island.Refresh(testBase.Add(20 * time.Millisecond))
+
+			want := 0
+			if test.mode == ModeClock || test.mode == ModeExpanded {
+				want = 1
+			}
+			if *invalidations != want {
+				t.Fatalf("Refresh in %v invalidated %d times, want %d", test.mode, *invalidations, want)
+			}
+		})
+	}
+}
+
+func TestSetWorkspacesHiddenSnapsWithoutAnimationOrInvalidate(t *testing.T) {
+	tests := []struct {
+		name string
+		mode Mode
+		set  func(island *Island, now time.Time)
+	}{
+		{
+			name: "osd",
+			mode: ModeOSD,
+			set: func(island *Island, now time.Time) {
+				island.ShowOSD(OSDLevel{Kind: OSDVolume, Percent: 60}, now)
+			},
+		},
+		{
+			name: "expanded",
+			mode: ModeExpanded,
+			set: func(island *Island, now time.Time) {
+				island.ToggleExpanded(now)
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			island, invalidations := newInstrumentedHeadlessIsland(testBase)
+			stopHeadlessIsland(t, island)
+			test.set(island, testBase)
+			island.Advance(testBase.Add(MorphDuration))
+			if island.Mode() != test.mode {
+				t.Fatalf("mode = %v, want %v", island.Mode(), test.mode)
+			}
+			if island.Animating() {
+				t.Fatal("setup left the pill animating")
+			}
+
+			island.SetWorkspaces([]Workspace{{ID: 1, Idx: 1, Label: "1", Focused: true, Active: true}},
+				testBase.Add(MorphDuration+10*time.Millisecond))
+			*invalidations = 0
+
+			next := []Workspace{
+				{ID: 1, Idx: 1, Label: "1"},
+				{ID: 2, Idx: 2, Label: "2", Focused: true, Active: true},
+			}
+			if !island.SetWorkspaces(next, testBase.Add(MorphDuration+20*time.Millisecond)) {
+				t.Fatal("changed workspace snapshot was not reported")
+			}
+			if island.Mode() != test.mode {
+				t.Fatalf("mode after hidden workspace update = %v, want %v", island.Mode(), test.mode)
+			}
+			if island.Animating() {
+				t.Fatal("hidden workspace update started an animation")
+			}
+			if *invalidations != 0 {
+				t.Fatalf("hidden workspace update invalidated %d times", *invalidations)
+			}
+			island.mu.Lock()
+			defer island.mu.Unlock()
+			if island.geom.wsAnimating {
+				t.Fatal("hidden workspace update left wsAnimating set")
+			}
+			for index, workspace := range next {
+				if got, want := island.geom.WorkspaceDots[index], workspaceDotTarget(workspace); got != want {
+					t.Fatalf("dot %d = %+v, want snapped target %+v", index, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestSetMediaHiddenUnderOSDDefersRepaintUntilExpiry(t *testing.T) {
+	island, invalidations := newInstrumentedHeadlessIsland(testBase)
+	stopHeadlessIsland(t, island)
+	showAt := testBase
+	island.ShowOSD(OSDLevel{Kind: OSDVolume, Percent: 50}, showAt)
+	island.Advance(showAt.Add(MorphDuration))
+	if island.Mode() != ModeOSD {
+		t.Fatalf("mode = %v, want osd", island.Mode())
+	}
+	if island.Animating() {
+		t.Fatal("setup left the pill animating")
+	}
+	*invalidations = 0
+
+	media := MediaInfo{Title: "Updated Track", Artist: "Artist", Playing: true, Visible: true}
+	updateAt := showAt.Add(MorphDuration + 10*time.Millisecond)
+	if !island.SetMedia(media, updateAt) {
+		t.Fatal("media change was not reported")
+	}
+	if island.Mode() != ModeOSD {
+		t.Fatalf("mode after hidden media update = %v, want osd", island.Mode())
+	}
+	if *invalidations != 0 {
+		t.Fatalf("hidden media update invalidated %d times", *invalidations)
+	}
+
+	island.Tick(showAt.Add(OSDHoldDuration))
+	if island.Mode() != ModeMedia {
+		t.Fatalf("mode after OSD expiry = %v, want media", island.Mode())
+	}
+	if *invalidations == 0 {
+		t.Fatal("OSD expiry did not repaint the revealed media")
+	}
+	island.mu.Lock()
+	got := island.state.Media
+	island.mu.Unlock()
+	if got != media {
+		t.Fatalf("revealed media = %+v, want %+v", got, media)
+	}
+}

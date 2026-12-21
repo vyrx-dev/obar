@@ -215,13 +215,16 @@ func main() {
 	}
 
 	clockClient := clock.New()
-	audioClient := audio.New()
+	audioClient := audio.NewWithOptions(audio.Options{DisableDeviceTracking: true})
 	brightnessClient := brightness.New()
 	mprisClient := mpris.New()
 	if cfg.MediaPlayer != "" {
 		mprisClient.Select(cfg.MediaPlayer)
 	}
-	systemClient := system.NewWithSampling(system.Sampling{Recording: true})
+	var systemClient *system.Client
+	if *benchMorph == 0 && cfg.RecordingIndicator {
+		systemClient = system.NewWithSampling(system.Sampling{Recording: true})
+	}
 
 	pointer, pointerErr := wl.NewPointer(client)
 	if pointerErr != nil {
@@ -319,6 +322,7 @@ func main() {
 	defer signal.Stop(signals)
 
 	outputName := info.DisplayName
+	var workspaceTracker workspaceStepTracker
 	syncWorkspaces := func(now time.Time) {
 		var workspaces []niri.Workspace
 		if outputName != "" {
@@ -330,6 +334,7 @@ func main() {
 		if len(workspaces) == 0 {
 			return
 		}
+		workspaceTracker.observe(workspaces)
 		converted := make([]island.Workspace, len(workspaces))
 		for index, workspace := range workspaces {
 			converted[index] = island.Workspace{
@@ -362,12 +367,27 @@ func main() {
 		now := time.Now()
 		syncWorkspaces(now)
 		syncMedia(now)
-		instance.SetRecording(systemClient.Snapshot().Recording, now)
+		if systemClient != nil {
+			instance.SetRecording(systemClient.Snapshot().Recording, now)
+		}
 	}
 
 	brightnessUpdates := brightnessClient.Updates()
 	runCtx, runCancel := context.WithCancel(context.Background())
 	defer runCancel()
+	var systemUpdates <-chan struct{}
+	if systemClient != nil {
+		systemUpdates = systemClient.Updates()
+	}
+	var workerWG sync.WaitGroup
+	mediaJobs := make(chan string, actionQueueSize)
+	focusJobs := make(chan uint64, actionQueueSize)
+	startActionWorker(runCtx, mediaJobs, func(command string) {
+		runMediaCommand(mprisClient, command)
+	}, &workerWG)
+	startActionWorker(runCtx, focusJobs, func(id uint64) {
+		_ = niri.FocusWorkspace(id)
+	}, &workerWG)
 	var recordingFailureOnce sync.Once
 	var recordingStopInFlight atomic.Bool
 	var recordingWG sync.WaitGroup
@@ -579,7 +599,11 @@ func main() {
 			if *benchMorph == 0 {
 				syncWorkspaces(time.Now())
 			}
-		case <-mprisClient.Updates():
+		case <-mprisClient.CardUpdates():
+			if *benchMorph == 0 {
+				syncMedia(time.Now())
+			}
+		case <-mprisClient.Reselections():
 			if *benchMorph == 0 {
 				syncMedia(time.Now())
 			}
@@ -603,8 +627,8 @@ func main() {
 					Percent: percent,
 				}, time.Now())
 			}
-		case <-systemClient.Updates():
-			if *benchMorph == 0 {
+		case <-systemUpdates:
+			if *benchMorph == 0 && systemClient != nil {
 				instance.SetRecording(systemClient.Snapshot().Recording, time.Now())
 			}
 		case <-recordingStops:
@@ -613,7 +637,7 @@ func main() {
 			}
 		case command := <-mediaCommands:
 			if *benchMorph == 0 {
-				runMediaCommand(mprisClient, command)
+				postAction(mediaJobs, command)
 			}
 		case notches := <-workspaceSteps:
 			if *benchMorph == 0 {
@@ -621,9 +645,9 @@ func main() {
 				if len(workspaces) == 0 {
 					workspaces = niriClient.WorkspacesAll()
 				}
-				if id, ok := workspaceStepID(workspaces, notches); ok {
-					_ = niri.FocusWorkspace(id)
-				}
+				_, _ = workspaceTracker.step(workspaces, notches, time.Now(), func(id uint64) bool {
+					return postAction(focusJobs, id)
+				})
 			}
 		case notches := <-volumeSteps:
 			if *benchMorph == 0 {
@@ -664,8 +688,49 @@ func main() {
 	_ = client.Close()
 	<-dispatchDone
 	instance.Close()
+	close(mediaJobs)
+	close(focusJobs)
+	workerWG.Wait()
 	closeClients(clockClient, audioClient, brightnessClient, mprisClient, systemClient, pointer, nil)
 	recordingWG.Wait()
+}
+
+const actionQueueSize = 8
+
+// postAction enqueues a job without blocking the caller when the worker queue
+// is full.
+func postAction[T any](jobs chan<- T, job T) bool {
+	select {
+	case jobs <- job:
+		return true
+	default:
+		return false
+	}
+}
+
+// startActionWorker runs a single goroutine that drains jobs until ctx is
+// canceled or jobs is closed.
+func startActionWorker[T any](ctx context.Context, jobs <-chan T, handle func(T), wg *sync.WaitGroup) {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			default:
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case job, ok := <-jobs:
+				if !ok {
+					return
+				}
+				handle(job)
+			}
+		}
+	}()
 }
 
 func postMedia(ch chan string, command string) {
@@ -728,31 +793,133 @@ func benchWorkspaces(high bool) []island.Workspace {
 	}
 }
 
-func workspaceStepID(workspaces []niri.Workspace, notches int) (uint64, bool) {
+const workspaceStepTTL = 500 * time.Millisecond
+
+func workspaceActiveID(workspaces []niri.Workspace) (uint64, bool) {
+	for _, workspace := range workspaces {
+		if workspace.IsActive {
+			return workspace.ID, true
+		}
+	}
+	return 0, false
+}
+
+func workspaceHasID(workspaces []niri.Workspace, id uint64) bool {
+	for _, workspace := range workspaces {
+		if workspace.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func workspaceStepIDFrom(workspaces []niri.Workspace, startID uint64, notches int) (uint64, bool) {
 	if notches == 0 || len(workspaces) == 0 {
 		return 0, false
 	}
-	active := -1
+	start := -1
 	for index, workspace := range workspaces {
-		if workspace.IsActive {
-			active = index
+		if workspace.ID == startID {
+			start = index
 			break
 		}
 	}
-	if active < 0 {
+	if start < 0 {
 		return 0, false
 	}
-	next := active + notches
+	next := start + notches
 	if next < 0 {
 		next = 0
 	}
 	if next >= len(workspaces) {
 		next = len(workspaces) - 1
 	}
-	if next == active {
+	if next == start {
 		return 0, false
 	}
 	return workspaces[next].ID, true
+}
+
+// workspaceStepTracker remembers the last active workspace Niri reported and
+// the accepted pending target queue so rapid scroll notches advance smoothly
+// across intermediate Niri acknowledgements without losing steps.
+type workspaceStepTracker struct {
+	lastObservedID uint64
+	observed       bool
+	pending        []uint64
+	pendingAt      time.Time
+}
+
+func (t *workspaceStepTracker) clearPending() {
+	t.pending = t.pending[:0]
+	t.pendingAt = time.Time{}
+}
+
+func (t *workspaceStepTracker) hasPending() bool {
+	return len(t.pending) > 0
+}
+
+func (t *workspaceStepTracker) observe(workspaces []niri.Workspace) {
+	activeID, ok := workspaceActiveID(workspaces)
+	if !ok {
+		return
+	}
+	if !t.observed {
+		t.lastObservedID = activeID
+		t.observed = true
+		t.clearPending()
+		return
+	}
+	if activeID == t.lastObservedID {
+		return
+	}
+	t.lastObservedID = activeID
+	for index, id := range t.pending {
+		if id == activeID {
+			remaining := copy(t.pending, t.pending[index+1:])
+			t.pending = t.pending[:remaining]
+			if remaining == 0 {
+				t.pendingAt = time.Time{}
+			}
+			return
+		}
+	}
+	// External focus change outside our queued targets resets optimistic state.
+	t.clearPending()
+}
+
+func (t *workspaceStepTracker) step(workspaces []niri.Workspace, notches int, now time.Time, enqueue func(uint64) bool) (uint64, bool) {
+	if notches == 0 || len(workspaces) == 0 {
+		return 0, false
+	}
+	activeID, ok := workspaceActiveID(workspaces)
+	if !ok {
+		return 0, false
+	}
+	t.observe(workspaces)
+
+	startID := activeID
+	if len(t.pending) > 0 {
+		lastTarget := t.pending[len(t.pending)-1]
+		switch {
+		case now.Sub(t.pendingAt) >= workspaceStepTTL:
+			t.clearPending()
+		case !workspaceHasID(workspaces, lastTarget):
+			t.clearPending()
+		default:
+			startID = lastTarget
+		}
+	}
+	nextID, ok := workspaceStepIDFrom(workspaces, startID, notches)
+	if !ok {
+		return 0, false
+	}
+	if enqueue != nil && !enqueue(nextID) {
+		return 0, false
+	}
+	t.pending = append(t.pending, nextID)
+	t.pendingAt = now
+	return nextID, true
 }
 
 func resolveWallpaperRoots(configuredDir string) []string {

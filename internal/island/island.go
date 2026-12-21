@@ -256,7 +256,12 @@ func (i *Island) resolveTierLocked(animating bool) bool {
 
 func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
 	pillMoved := i.geom.SetTarget(i.state.Mode, len(i.state.Workspaces), i.state.Recording, now)
-	wsMoved := i.geom.SetWorkspaces(i.state.Workspaces, now)
+	wsMoved := false
+	if i.state.Mode == ModeWorkspace {
+		wsMoved = i.geom.SetWorkspaces(i.state.Workspaces, now)
+	} else {
+		i.geom.SetWorkspacesAnimated(i.state.Workspaces, false, now)
+	}
 	animating := i.geom.StepAt(now)
 	syncTier := i.resolveTierLocked(animating)
 	i.scheduleTimerLocked(now)
@@ -347,7 +352,9 @@ func (i *Island) Tick(now time.Time) {
 	i.applyAction(action)
 }
 
-// Refresh forces a repaint at now, used by minute-boundary clock updates.
+// Refresh forces a repaint at now while the clock is visible, used by
+// minute-boundary clock updates. A covering hold keeps Refresh silent; an
+// expired hold still repaints through the geometry change detected below.
 func (i *Island) Refresh(now time.Time) {
 	if i == nil {
 		return
@@ -358,7 +365,8 @@ func (i *Island) Refresh(now time.Time) {
 		return
 	}
 	i.state.Tick(now)
-	action := i.finishUpdateLocked(now, true)
+	force := i.state.Mode == ModeClock || i.state.Mode == ModeExpanded
+	action := i.finishUpdateLocked(now, force)
 	i.mu.Unlock()
 	i.applyAction(action)
 }
@@ -402,6 +410,8 @@ func (i *Island) ShowOSD(level OSDLevel, now time.Time) bool {
 }
 
 // SetWorkspaces replaces the workspace snapshot, pulsing on a focus change.
+// Updates hidden under a higher-priority hold snap the dots without animating
+// or repainting until that hold expires.
 func (i *Island) SetWorkspaces(workspaces []Workspace, now time.Time) bool {
 	if i == nil {
 		return false
@@ -411,16 +421,19 @@ func (i *Island) SetWorkspaces(workspaces []Workspace, now time.Time) bool {
 		i.mu.Unlock()
 		return false
 	}
+	oldMode := i.state.Mode
 	i.state.Tick(now)
 	changed := i.state.SetWorkspaces(workspaces, now)
-	action := i.finishUpdateLocked(now, changed)
+	force := i.state.Mode != oldMode || (i.state.Mode == ModeWorkspace && changed)
+	action := i.finishUpdateLocked(now, force)
 	i.mu.Unlock()
 	i.applyAction(action)
 	return changed
 }
 
 // SetMedia replaces the media snapshot, switching between Media and Clock
-// resting modes when no higher-priority hold is active.
+// resting modes when no higher-priority hold is active. Hidden updates wait
+// for the covering hold to expire instead of forcing a repaint.
 func (i *Island) SetMedia(media MediaInfo, now time.Time) bool {
 	if i == nil {
 		return false
@@ -430,9 +443,12 @@ func (i *Island) SetMedia(media MediaInfo, now time.Time) bool {
 		i.mu.Unlock()
 		return false
 	}
+	oldMode := i.state.Mode
 	i.state.Tick(now)
 	changed := i.state.SetMedia(media, now)
-	action := i.finishUpdateLocked(now, changed)
+	force := i.state.Mode != oldMode ||
+		(changed && (i.state.Mode == ModeMedia || i.state.Mode == ModeExpanded))
+	action := i.finishUpdateLocked(now, force)
 	i.mu.Unlock()
 	i.applyAction(action)
 	return changed

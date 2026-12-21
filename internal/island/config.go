@@ -36,6 +36,8 @@ surface_opacity = "opaque"
 exclusive_zone = true
 # Target output connector name, e.g. "eDP-1" (empty = focused/primary output)
 output = ""
+# Show the recording indicator while a screen recorder is running (true or false)
+recording_indicator = true
 
 [media]
 # Preferred MPRIS player key or bus name (empty = automatic)
@@ -49,18 +51,20 @@ dir = ""
 // Config holds opill's declarative configuration loaded from
 // ${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml.
 type Config struct {
-	SurfaceOpacity string
-	ExclusiveZone  bool
-	Output         string
-	MediaPlayer    string
-	WallpaperDir   string
+	SurfaceOpacity     string
+	ExclusiveZone      bool
+	RecordingIndicator bool
+	Output             string
+	MediaPlayer        string
+	WallpaperDir       string
 }
 
 // DefaultConfig returns opill's shipped defaults when no config file exists.
 func DefaultConfig() Config {
 	return Config{
-		SurfaceOpacity: SurfaceOpacityOpaque,
-		ExclusiveZone:  true,
+		SurfaceOpacity:     SurfaceOpacityOpaque,
+		ExclusiveZone:      true,
+		RecordingIndicator: true,
 	}
 }
 
@@ -121,9 +125,10 @@ func EnsureDefaultConfig(path string) (string, error) {
 
 type rawConfig struct {
 	Island struct {
-		SurfaceOpacity string `toml:"surface_opacity"`
-		ExclusiveZone  *bool  `toml:"exclusive_zone"`
-		Output         string `toml:"output"`
+		SurfaceOpacity     string `toml:"surface_opacity"`
+		ExclusiveZone      *bool  `toml:"exclusive_zone"`
+		RecordingIndicator *bool  `toml:"recording_indicator"`
+		Output             string `toml:"output"`
 	} `toml:"island"`
 	Media struct {
 		Player string `toml:"player"`
@@ -182,6 +187,9 @@ func ParseConfig(data []byte) (Config, error) {
 	}
 	if raw.Island.ExclusiveZone != nil {
 		cfg.ExclusiveZone = *raw.Island.ExclusiveZone
+	}
+	if raw.Island.RecordingIndicator != nil {
+		cfg.RecordingIndicator = *raw.Island.RecordingIndicator
 	}
 	cfg.Output = strings.TrimSpace(raw.Island.Output)
 	cfg.MediaPlayer = strings.TrimSpace(raw.Media.Player)

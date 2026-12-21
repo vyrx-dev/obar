@@ -132,6 +132,7 @@ func (s *Server) connect() error {
 		dbus.WithMatchObjectPath(dbus.ObjectPath("/org/freedesktop/DBus")),
 		dbus.WithMatchInterface("org.freedesktop.DBus"),
 		dbus.WithMatchMember("NameOwnerChanged"),
+		dbus.WithMatchArg(0, notificationsBus),
 	); err != nil {
 		conn.Close()
 		return fmt.Errorf("match NameOwnerChanged: %w", err)
