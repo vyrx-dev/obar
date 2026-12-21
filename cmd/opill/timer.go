@@ -26,7 +26,7 @@ var (
 // implementation owns one CLOCK_BOOTTIME timerfd, a wake pipe and one reader
 // goroutine only while a countdown is running.
 type timerWake interface {
-	Arm(delay time.Duration) error
+	Arm(deadline time.Time) error
 	Close()
 }
 
@@ -60,22 +60,17 @@ func newTimerfdWake(events chan<- struct{}) (timerWake, error) {
 	return w, nil
 }
 
-func (w *timerfdWake) Arm(delay time.Duration) error {
+func (w *timerfdWake) Arm(deadline time.Time) error {
 	if w == nil || w.fd < 0 {
 		return errors.New("timerfd closed")
 	}
-	if delay < 0 {
-		delay = 0
-	}
-	var now unix.Timespec
-	if err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &now); err != nil {
-		return err
-	}
-	seconds := now.Sec + int64(delay/time.Second)
-	nanos := now.Nsec + int64(delay%time.Second)
-	if nanos >= 1_000_000_000 {
-		seconds++
-		nanos -= 1_000_000_000
+	seconds := deadline.Unix()
+	nanos := int64(deadline.Nanosecond())
+	// timerfd_settime treats {0, 0} as disarm, so clamp non-positive absolute
+	// deadlines to 1 ns to guarantee an immediate expiry.
+	if seconds < 0 || (seconds == 0 && nanos <= 0) {
+		seconds = 0
+		nanos = 1
 	}
 	spec := unix.ItimerSpec{
 		Value: unix.Timespec{Sec: seconds, Nsec: nanos},
@@ -142,25 +137,27 @@ func (w *timerfdWake) Close() {
 }
 
 type timerPublishKey struct {
-	phase   island.TimerPhase
-	seconds int64
+	phase      island.TimerPhase
+	seconds    int64
+	generation uint64
 }
 
 type timerCoordinator struct {
-	mu           sync.Mutex
-	ctrl         *timer.Controller
-	island       *island.Island
-	clock        func() time.Time
-	islandNow    func() time.Time
-	newWake      func(chan<- struct{}) (timerWake, error)
-	wakeCh       chan struct{}
-	wake         timerWake
-	armedDelay   time.Duration
-	armedVisible bool
-	armedValid   bool
-	hasPublished bool
-	published    timerPublishKey
-	closed       bool
+	mu            sync.Mutex
+	ctrl          *timer.Controller
+	island        *island.Island
+	clock         func() time.Time
+	islandNow     func() time.Time
+	newWake       func(chan<- struct{}) (timerWake, error)
+	wakeCh        chan struct{}
+	wake          timerWake
+	armedDeadline time.Time
+	armedVisible  bool
+	armedValid    bool
+	generation    uint64
+	hasPublished  bool
+	published     timerPublishKey
+	closed        bool
 }
 
 func newTimerCoordinator(inst *island.Island) *timerCoordinator {
@@ -197,7 +194,7 @@ func (co *timerCoordinator) Wake() <-chan struct{} {
 	return co.wakeCh
 }
 
-func timerInfoFromSnapshot(snapshot timer.Snapshot) island.TimerInfo {
+func timerInfoFromSnapshot(snapshot timer.Snapshot, generation uint64) island.TimerInfo {
 	phase := island.TimerIdle
 	switch snapshot.State {
 	case timer.StateRunning:
@@ -206,9 +203,10 @@ func timerInfoFromSnapshot(snapshot timer.Snapshot) island.TimerInfo {
 		phase = island.TimerPaused
 	}
 	return island.TimerInfo{
-		Phase:     phase,
-		Remaining: snapshot.Remaining,
-		Total:     snapshot.Total,
+		Phase:      phase,
+		Remaining:  snapshot.Remaining,
+		Total:      snapshot.Total,
+		Generation: generation,
 	}
 }
 
@@ -228,24 +226,19 @@ func timerPublishKeyFor(info island.TimerInfo) timerPublishKey {
 	if info.Phase != island.TimerIdle {
 		seconds = timerDisplaySecondsFor(info.Remaining)
 	}
-	return timerPublishKey{phase: info.Phase, seconds: seconds}
+	return timerPublishKey{phase: info.Phase, seconds: seconds, generation: info.Generation}
 }
 
-func timerWakeDelay(remaining time.Duration, visible bool) time.Duration {
-	if remaining <= 0 {
-		return 0
+func timerWakeDeadline(deadline, now time.Time, visible bool) time.Time {
+	remaining := deadline.Sub(now)
+	if remaining <= 0 || !visible {
+		return deadline
 	}
-	if !visible {
-		return remaining
+	displaySec := timerDisplaySecondsFor(remaining)
+	if displaySec <= 1 {
+		return deadline
 	}
-	delay := remaining % time.Second
-	if delay <= 0 {
-		delay = time.Second
-	}
-	if delay > remaining {
-		delay = remaining
-	}
-	return delay
+	return deadline.Add(-time.Duration(displaySec-1) * time.Second)
 }
 
 func (co *timerCoordinator) disarmLocked() {
@@ -253,7 +246,7 @@ func (co *timerCoordinator) disarmLocked() {
 		co.wake.Close()
 		co.wake = nil
 	}
-	co.armedDelay = 0
+	co.armedDeadline = time.Time{}
 	co.armedVisible = false
 	co.armedValid = false
 	if co.wakeCh != nil {
@@ -266,10 +259,11 @@ func (co *timerCoordinator) disarmLocked() {
 
 func (co *timerCoordinator) markCompleteLocked() {
 	co.disarmLocked()
+	co.generation++
 	co.hasPublished = true
-	co.published = timerPublishKey{phase: island.TimerIdle}
+	co.published = timerPublishKey{phase: island.TimerIdle, generation: co.generation}
 	if co.island != nil {
-		co.island.CompleteTimer(co.islandNow())
+		co.island.CompleteTimerGeneration(co.generation, co.islandNow())
 	}
 }
 
@@ -283,7 +277,7 @@ func (co *timerCoordinator) tickLocked(now time.Time) bool {
 
 func (co *timerCoordinator) publishLocked(now time.Time) bool {
 	snapshot := co.ctrl.Snapshot(now)
-	info := timerInfoFromSnapshot(snapshot)
+	info := timerInfoFromSnapshot(snapshot, co.generation)
 	key := timerPublishKeyFor(info)
 	if co.hasPublished && key == co.published {
 		return false
@@ -296,33 +290,42 @@ func (co *timerCoordinator) publishLocked(now time.Time) bool {
 	return true
 }
 
-func (co *timerCoordinator) createArmedWakeLocked(delay time.Duration) (timerWake, error) {
+func (co *timerCoordinator) createArmedWakeLocked(deadline time.Time) (timerWake, error) {
 	wake, err := co.newWake(co.wakeCh)
 	if err != nil {
 		return nil, fmt.Errorf("timer wake: %w", err)
 	}
-	if err := wake.Arm(delay); err != nil {
+	if err := wake.Arm(deadline); err != nil {
 		wake.Close()
 		return nil, fmt.Errorf("timer wake: %w", err)
 	}
 	return wake, nil
 }
 
-func (co *timerCoordinator) armWakeLocked(delay time.Duration, visible bool) error {
+func (co *timerCoordinator) armWakeLocked(deadline time.Time, visible bool) error {
 	if co.wake == nil {
-		wake, err := co.createArmedWakeLocked(delay)
+		wake, err := co.createArmedWakeLocked(deadline)
 		if err != nil {
 			return err
 		}
 		co.wake = wake
-	} else if err := co.wake.Arm(delay); err != nil {
+	} else if err := co.wake.Arm(deadline); err != nil {
 		co.disarmLocked()
 		return fmt.Errorf("timer wake: %w", err)
 	}
-	co.armedDelay = delay
+	co.armedDeadline = deadline
 	co.armedVisible = visible
 	co.armedValid = true
 	return nil
+}
+
+func (co *timerCoordinator) pauseOnWakeErrorLocked(now time.Time) {
+	if _, completed := co.ctrl.PauseAt(now); completed {
+		co.markCompleteLocked()
+		return
+	}
+	co.generation++
+	co.publishLocked(now)
 }
 
 func (co *timerCoordinator) visibleLocked() bool {
@@ -331,13 +334,17 @@ func (co *timerCoordinator) visibleLocked() bool {
 
 // Start parses no input and starts one plain countdown of d. It rejects
 // replacing an active timer, selects the compact Timer view beneath any cover,
-// and rolls back cleanly if the wake cannot be created or armed.
+// and leaves controller and UI untouched if the wake cannot be created or armed.
 func (co *timerCoordinator) Start(d time.Duration) error {
 	if co == nil {
 		return errTimerClosed
 	}
 	co.mu.Lock()
 	defer co.mu.Unlock()
+	return co.startLocked(d)
+}
+
+func (co *timerCoordinator) startLocked(d time.Duration) error {
 	if co.closed {
 		return errTimerClosed
 	}
@@ -352,27 +359,22 @@ func (co *timerCoordinator) Start(d time.Duration) error {
 	}
 	co.disarmLocked()
 	visible := co.island != nil && co.island.TimerVisibleOnSelect()
-	wake, err := co.newWake(co.wakeCh)
+	deadline := now.Add(d)
+	target := timerWakeDeadline(deadline, now, visible)
+	wake, err := co.createArmedWakeLocked(target)
 	if err != nil {
-		return fmt.Errorf("timer wake: %w", err)
+		return err
 	}
-	co.ctrl.StartStandard(d)
-	now = co.clock().Round(0)
-	delay := timerWakeDelay(co.ctrl.Snapshot(now).Remaining, visible)
-	if err := wake.Arm(delay); err != nil {
-		co.ctrl.Reset()
-		wake.Close()
-		return fmt.Errorf("timer wake: %w", err)
-	}
+	co.ctrl.StartStandardAt(d, now)
+	co.generation++
+	co.wake = wake
+	co.armedDeadline = target
+	co.armedVisible = visible
+	co.armedValid = true
 	if co.island != nil {
 		co.island.SelectCompactMode(island.ModeTimer, co.islandNow())
 	}
-	now = co.clock().Round(0)
 	co.publishLocked(now)
-	co.wake = wake
-	co.armedDelay = delay
-	co.armedVisible = visible
-	co.armedValid = true
 	return nil
 }
 
@@ -385,6 +387,10 @@ func (co *timerCoordinator) Pause() error {
 	}
 	co.mu.Lock()
 	defer co.mu.Unlock()
+	return co.pauseLocked()
+}
+
+func (co *timerCoordinator) pauseLocked() error {
 	if co.closed {
 		return errTimerClosed
 	}
@@ -396,24 +402,29 @@ func (co *timerCoordinator) Pause() error {
 	if snapshot.State != timer.StateRunning {
 		return errTimerNotRunning
 	}
-	if _, completed := co.ctrl.Pause(); completed {
+	if _, completed := co.ctrl.PauseAt(now); completed {
 		co.markCompleteLocked()
 		return errTimerNotRunning
 	}
 	co.disarmLocked()
-	now = co.clock().Round(0)
+	co.generation++
 	co.publishLocked(now)
 	return nil
 }
 
 // Resume restarts a paused countdown after arming the next wake. A failed arm
-// leaves the controller paused with no timerfd or reader goroutine.
+// leaves the controller paused with its exact remaining time intact and no
+// timerfd or reader goroutine.
 func (co *timerCoordinator) Resume() error {
 	if co == nil {
 		return errTimerClosed
 	}
 	co.mu.Lock()
 	defer co.mu.Unlock()
+	return co.resumeLocked()
+}
+
+func (co *timerCoordinator) resumeLocked() error {
 	if co.closed {
 		return errTimerClosed
 	}
@@ -424,25 +435,19 @@ func (co *timerCoordinator) Resume() error {
 		return errTimerNotPaused
 	}
 	visible := co.visibleLocked()
-	wake, err := co.newWake(co.wakeCh)
+	deadline := now.Add(snapshot.Remaining)
+	target := timerWakeDeadline(deadline, now, visible)
+	wake, err := co.createArmedWakeLocked(target)
 	if err != nil {
-		return fmt.Errorf("timer wake: %w", err)
+		return err
 	}
-	co.ctrl.Resume()
-	now = co.clock().Round(0)
-	delay := timerWakeDelay(co.ctrl.Snapshot(now).Remaining, visible)
-	if err := wake.Arm(delay); err != nil {
-		if _, completed := co.ctrl.Pause(); completed {
-			co.markCompleteLocked()
-		}
-		wake.Close()
-		return fmt.Errorf("timer wake: %w", err)
-	}
-	co.publishLocked(now)
+	co.ctrl.ResumeAt(now)
+	co.generation++
 	co.wake = wake
-	co.armedDelay = delay
+	co.armedDeadline = target
 	co.armedVisible = visible
 	co.armedValid = true
+	co.publishLocked(now)
 	return nil
 }
 
@@ -454,6 +459,10 @@ func (co *timerCoordinator) Cancel() error {
 	}
 	co.mu.Lock()
 	defer co.mu.Unlock()
+	return co.cancelLocked()
+}
+
+func (co *timerCoordinator) cancelLocked() error {
 	if co.closed {
 		return errTimerClosed
 	}
@@ -463,15 +472,18 @@ func (co *timerCoordinator) Cancel() error {
 	if snapshot.State == timer.StateRunning || snapshot.State == timer.StatePaused {
 		co.ctrl.Cancel()
 		co.disarmLocked()
-		now = co.clock().Round(0)
+		co.generation++
 		co.publishLocked(now)
 		return nil
 	}
 	if co.island != nil && co.island.TimerDone() {
 		co.disarmLocked()
+		co.generation++
 		co.hasPublished = true
-		co.published = timerPublishKey{phase: island.TimerIdle}
-		co.island.ClearTimerDone(co.islandNow())
+		co.published = timerPublishKey{phase: island.TimerIdle, generation: co.generation}
+		nowIsland := co.islandNow()
+		co.island.ClearTimerDone(nowIsland)
+		co.island.SetTimer(island.TimerInfo{Phase: island.TimerIdle, Generation: co.generation}, nowIsland)
 		return nil
 	}
 	return errTimerIdle
@@ -479,7 +491,9 @@ func (co *timerCoordinator) Cancel() error {
 
 // OnWake consumes one timerfd wake: it ticks before any rearm, latches
 // completion, publishes a changed displayed second, and recomputes the next
-// visible boundary or hidden completion deadline from current visibility.
+// visible boundary or hidden completion deadline from current visibility. If
+// rearming fails, the countdown pauses cleanly instead of stranding in running
+// state without a wake.
 func (co *timerCoordinator) OnWake() error {
 	if co == nil {
 		return nil
@@ -493,19 +507,25 @@ func (co *timerCoordinator) OnWake() error {
 	if co.tickLocked(now) {
 		return nil
 	}
-	if !co.ctrl.Running() {
+	deadline, running := co.ctrl.Deadline()
+	if !running {
 		co.disarmLocked()
 		return nil
 	}
 	co.publishLocked(now)
-	snapshot := co.ctrl.Snapshot(now)
 	visible := co.visibleLocked()
-	delay := timerWakeDelay(snapshot.Remaining, visible)
-	return co.armWakeLocked(delay, visible)
+	target := timerWakeDeadline(deadline, now, visible)
+	if err := co.armWakeLocked(target, visible); err != nil {
+		co.pauseOnWakeErrorLocked(now)
+		return err
+	}
+	return nil
 }
 
 // Reconcile recomputes the wake for the current Timer visibility and catches
-// up any elapsed display second after reveal, hide or suspend jump.
+// up any elapsed display second after reveal, hide or suspend jump. If
+// rearming fails, the countdown pauses cleanly instead of stranding in running
+// state without a wake.
 func (co *timerCoordinator) Reconcile() error {
 	if co == nil {
 		return nil
@@ -523,14 +543,22 @@ func (co *timerCoordinator) Reconcile() error {
 	if co.tickLocked(now) {
 		return nil
 	}
-	co.publishLocked(now)
-	snapshot := co.ctrl.Snapshot(now)
-	visible := co.visibleLocked()
-	delay := timerWakeDelay(snapshot.Remaining, visible)
-	if co.wake != nil && co.armedValid && co.armedDelay == delay && co.armedVisible == visible {
+	deadline, running := co.ctrl.Deadline()
+	if !running {
+		co.disarmLocked()
 		return nil
 	}
-	return co.armWakeLocked(delay, visible)
+	co.publishLocked(now)
+	visible := co.visibleLocked()
+	target := timerWakeDeadline(deadline, now, visible)
+	if co.wake != nil && co.armedValid && co.armedDeadline.Equal(target) && co.armedVisible == visible {
+		return nil
+	}
+	if err := co.armWakeLocked(target, visible); err != nil {
+		co.pauseOnWakeErrorLocked(now)
+		return err
+	}
+	return nil
 }
 
 // timerIntentKind classifies bounded pointer intents posted from the Timer
@@ -539,49 +567,43 @@ type timerIntentKind uint8
 
 const (
 	timerIntentPreset timerIntentKind = iota
-	timerIntentPauseResume
+	timerIntentPause
+	timerIntentResume
 	timerIntentCancel
 )
 
 type timerIntent struct {
-	kind     timerIntentKind
-	duration time.Duration
-	session  uint64
+	kind       timerIntentKind
+	duration   time.Duration
+	session    uint64
+	generation uint64
 }
 
-// HandleIntent serializes one Timer card pointer intent and rejects stale
-// panel sessions or invalid transitions.
+// HandleIntent serializes one Timer card pointer intent atomically under co.mu
+// and rejects stale panel sessions, superseded generations, or invalid
+// transitions.
 func (co *timerCoordinator) HandleIntent(intent timerIntent) error {
 	if co == nil || co.island == nil {
 		return errTimerStale
 	}
+	co.mu.Lock()
+	defer co.mu.Unlock()
+	if co.closed {
+		return errTimerClosed
+	}
 	session, ok := co.island.TimerPanelSession()
-	if !ok || session != intent.session {
+	if !ok || session != intent.session || intent.generation != co.generation {
 		return errTimerStale
 	}
 	switch intent.kind {
 	case timerIntentPreset:
-		return co.Start(intent.duration)
-	case timerIntentPauseResume:
-		co.mu.Lock()
-		if co.closed {
-			co.mu.Unlock()
-			return errTimerClosed
-		}
-		now := co.clock().Round(0)
-		co.tickLocked(now)
-		state := co.ctrl.Snapshot(now).State
-		co.mu.Unlock()
-		switch state {
-		case timer.StateRunning:
-			return co.Pause()
-		case timer.StatePaused:
-			return co.Resume()
-		default:
-			return errTimerIdle
-		}
+		return co.startLocked(intent.duration)
+	case timerIntentPause:
+		return co.pauseLocked()
+	case timerIntentResume:
+		return co.resumeLocked()
 	case timerIntentCancel:
-		return co.Cancel()
+		return co.cancelLocked()
 	default:
 		return errTimerStale
 	}

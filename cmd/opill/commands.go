@@ -251,7 +251,7 @@ func timerCommandFromArgs(command string, args []string) (verb, arg string, err 
 		if _, err := timer.ParseDuration(duration); err != nil {
 			return "", "", err
 		}
-		return "start", duration, nil
+		return "start", strings.ReplaceAll(duration, " ", ""), nil
 	case "":
 		return "", "", fmt.Errorf("timer needs open, start <duration>, pause, resume or cancel")
 	default:

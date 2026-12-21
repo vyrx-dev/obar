@@ -74,6 +74,8 @@ type HitRects struct {
 	// Expanded timer control hits. TimerPanel is true only while the settled
 	// timer card exposes actionable buttons in this frame.
 	TimerPanel         bool
+	TimerGeneration    uint64
+	TimerPhase         TimerPhase
 	TimerPreset5       wl.InputRect
 	TimerPreset15      wl.InputRect
 	TimerPreset25      wl.InputRect

@@ -139,14 +139,31 @@ func (c *Controller) Running() bool {
 	return c.state == StateRunning
 }
 
+// Deadline returns the active countdown's absolute deadline while running.
+func (c *Controller) Deadline() (time.Time, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state != StateRunning {
+		return time.Time{}, false
+	}
+	return c.deadline, true
+}
+
 // StartStandard starts a plain countdown of d.
 func (c *Controller) StartStandard(d time.Duration) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.startStandardLocked(d)
+	c.startStandardAtLocked(d, c.nowTime())
 }
 
-func (c *Controller) startStandardLocked(d time.Duration) {
+// StartStandardAt starts a plain countdown of d anchored to now.
+func (c *Controller) StartStandardAt(d time.Duration, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.startStandardAtLocked(d, now.Round(0))
+}
+
+func (c *Controller) startStandardAtLocked(d time.Duration, now time.Time) {
 	if d <= 0 {
 		return
 	}
@@ -155,7 +172,7 @@ func (c *Controller) startStandardLocked(d time.Duration) {
 	c.mode = ModeStandard
 	c.phase = PhaseFocus
 	c.total = d
-	c.deadline = c.nowTime().Add(d)
+	c.deadline = now.Add(d)
 }
 
 // StartPomodoro starts a fresh 25-minute focus session as cycle 1.
@@ -198,10 +215,20 @@ func (c *Controller) StartNextFocus() {
 func (c *Controller) Pause() (CompletionEvent, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.pauseAtLocked(c.nowTime())
+}
+
+// PauseAt freezes a running countdown using the caller-supplied clock sample.
+func (c *Controller) PauseAt(now time.Time) (CompletionEvent, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.pauseAtLocked(now.Round(0))
+}
+
+func (c *Controller) pauseAtLocked(now time.Time) (CompletionEvent, bool) {
 	if c.state != StateRunning {
 		return CompletionEvent{}, false
 	}
-	now := c.nowTime()
 	if !now.Before(c.deadline) {
 		return c.tickLocked(now)
 	}
@@ -215,12 +242,24 @@ func (c *Controller) Pause() (CompletionEvent, bool) {
 func (c *Controller) Resume() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.resumeAtLocked(c.nowTime())
+}
+
+// ResumeAt turns a paused remaining time back into a deadline anchored to now.
+func (c *Controller) ResumeAt(now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.resumeAtLocked(now.Round(0))
+}
+
+func (c *Controller) resumeAtLocked(now time.Time) bool {
 	if c.state != StatePaused {
-		return
+		return false
 	}
 	c.state = StateRunning
-	c.deadline = c.nowTime().Add(c.pausedRemaining)
+	c.deadline = now.Add(c.pausedRemaining)
 	c.pausedRemaining = 0
+	return true
 }
 
 // Cancel stops the timer and returns to idle.

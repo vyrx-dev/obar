@@ -49,6 +49,13 @@ func drawTimerPauseBars(canvas *render.Canvas, scale int32, left, centerY int32,
 	canvas.FillRoundRect(left+barW+gap, y, barW, barH, radius, fg)
 }
 
+func compactTimerBounds(m pillMetrics, layout compactLayout, scale int32) (leftLimit, rightLimit int32) {
+	inset := px(float64(theme.IslandTimerTextInsetX), scale)
+	leftLimit = px(m.pillX, scale) + inset
+	rightLimit = px(m.pillX+layout.primaryWidth, scale) - inset
+	return leftLimit, rightLimit
+}
+
 func drawCompactTimer(canvas *render.Canvas, faces *render.FaceSet, scale int32, m pillMetrics, layout compactLayout, frame Frame) {
 	if frame.PreparedTimerTextLen == 0 {
 		return
@@ -60,9 +67,7 @@ func drawCompactTimer(canvas *render.Canvas, faces *render.FaceSet, scale int32,
 	text := frame.PreparedTimerTextBuf[:frame.PreparedTimerTextLen]
 	textW := tabularBytesWidth(faces, text, cell)
 	fg := timerTextColor(frame.Timer.Phase, frame.TimerDone)
-	inset := px(float64(theme.IslandTimerTextInsetX), scale)
-	leftLimit := px(m.pillX, scale) + inset
-	rightLimit := px(m.pillX+layout.primaryWidth, scale) - inset
+	leftLimit, rightLimit := compactTimerBounds(m, layout, scale)
 	if rightLimit <= leftLimit {
 		return
 	}
@@ -71,20 +76,19 @@ func drawCompactTimer(canvas *render.Canvas, faces *render.FaceSet, scale int32,
 		barsW := timerPauseBarsWidth(scale)
 		gap := px(float64(theme.IslandTimerPauseTextGap), scale)
 		total := barsW + gap + textW
-		if total > rightLimit-leftLimit {
+		if total <= rightLimit-leftLimit {
+			x := centerX - total/2
+			if x < leftLimit {
+				x = leftLimit
+			}
+			if x+total > rightLimit {
+				x = rightLimit - total
+			}
+			centerY := px(m.pillY+m.pillH/2, scale)
+			drawTimerPauseBars(canvas, scale, x, centerY, fg)
+			drawTabularBoldBytes(canvas, faces, x+barsW+gap, baseline, text, fg, cell)
 			return
 		}
-		x := centerX - total/2
-		if x < leftLimit {
-			x = leftLimit
-		}
-		if x+total > rightLimit {
-			return
-		}
-		centerY := px(m.pillY+m.pillH/2, scale)
-		drawTimerPauseBars(canvas, scale, x, centerY, fg)
-		drawTabularBoldBytes(canvas, faces, x+barsW+gap, baseline, text, fg, cell)
-		return
 	}
 	if textW > rightLimit-leftLimit {
 		return
@@ -94,7 +98,7 @@ func drawCompactTimer(canvas *render.Canvas, faces *render.FaceSet, scale int32,
 		x = leftLimit
 	}
 	if x+textW > rightLimit {
-		return
+		x = rightLimit - textW
 	}
 	drawTabularBoldBytes(canvas, faces, x, baseline, text, fg, cell)
 }

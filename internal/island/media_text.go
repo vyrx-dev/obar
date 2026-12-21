@@ -150,11 +150,10 @@ func prepareMediaFrameText(cache *mediaTextCache, faces *render.FaceSet, frame *
 	if timerFrame {
 		if frame.Mode == ModeTimer {
 			layout := compactLayoutForMetrics(frame.Mode, m, frameCompactStatus(*frame))
-			availLogical := layout.primaryWidth - 2*float64(theme.IslandTimerTextInsetX)
-			if availLogical < 0 {
-				availLogical = 0
+			leftLimit, rightLimit := compactTimerBounds(m, layout, scale)
+			if rightLimit > leftLimit {
+				timerAvail = rightLimit - leftLimit
 			}
-			timerAvail = px(availLogical, scale)
 		} else {
 			availLogical := float64(theme.IslandTimerCardWidth) - 2*float64(theme.IslandTimerButtonMarginX)
 			timerAvail = px(availLogical, scale)
@@ -218,7 +217,7 @@ func prepareMediaFrameText(cache *mediaTextCache, faces *render.FaceSet, frame *
 		}
 		if timerFrame {
 			if faces != nil && (faces.Primary != nil || faces.Bold != nil) {
-				next.timerBuf, next.timerLen, next.timerPauseBars = formatTimerText(faces, frame, panel == PanelTimer, timerAvail)
+				next.timerBuf, next.timerLen, next.timerPauseBars = formatTimerText(faces, frame, panel == PanelTimer, timerAvail, scale)
 			}
 		}
 		if faces != nil && (faces.Primary != nil || faces.Bold != nil) {
@@ -329,22 +328,44 @@ func copyTimerBytes(dst *[20]byte, pos int, src []byte) int {
 	return pos
 }
 
-func formatTimerText(faces *render.FaceSet, frame *Frame, panelTimer bool, availPx int32) ([20]byte, uint8, bool) {
+func formatTimerHoursBuf(seconds int64) ([20]byte, uint8) {
+	var buf [20]byte
+	hours := seconds / 3600
+	if hours < 1 {
+		hours = 1
+	}
+	pos := 0
+	if hours >= 10 {
+		buf[pos] = byte('0' + hours/10)
+		pos++
+	}
+	buf[pos] = byte('0' + hours%10)
+	pos++
+	buf[pos] = 'h'
+	pos++
+	return buf, uint8(pos)
+}
+
+func formatTimerText(faces *render.FaceSet, frame *Frame, panelTimer bool, availPx, scale int32) ([20]byte, uint8, bool) {
 	var out [20]byte
 	if frame == nil {
 		return out, 0, false
 	}
+	cell := tabularDigitCell(faces)
 	if frame.TimerDone {
-		var src []byte
 		if panelTimer {
-			src = timerHeaderDone[:]
-		} else {
-			src = timerDoneBytes[:]
+			pos := copyTimerBytes(&out, 0, timerHeaderDone[:])
+			return out, uint8(pos), false
 		}
-		pos := copyTimerBytes(&out, 0, src)
+		pos := copyTimerBytes(&out, 0, timerDoneBytes[:])
+		if availPx <= 0 || tabularBytesWidth(faces, out[:pos], cell) <= availPx {
+			return out, uint8(pos), false
+		}
+		pos = copyTimerBytes(&out, 0, timerHeaderDone[:])
 		return out, uint8(pos), false
 	}
-	clockBuf, clockLen := formatTimerClockBuf(timerDisplaySeconds(frame.Timer.Remaining))
+	seconds := timerDisplaySeconds(frame.Timer.Remaining)
+	clockBuf, clockLen := formatTimerClockBuf(seconds)
 	clock := clockBuf[:clockLen]
 	if panelTimer {
 		if frame.Timer.Phase == TimerIdle {
@@ -362,19 +383,48 @@ func formatTimerText(faces *render.FaceSet, frame *Frame, panelTimer bool, avail
 		pos := copyTimerBytes(&out, 0, timerIdleBytes[:])
 		return out, uint8(pos), false
 	}
-	cell := tabularDigitCell(faces)
 	if frame.Timer.Phase == TimerPaused {
 		pos := copyTimerBytes(&out, 0, timerPrefixPaused[:])
 		pos = copyTimerBytes(&out, pos, clock)
 		if availPx > 0 && tabularBytesWidth(faces, out[:pos], cell) <= availPx {
 			return out, uint8(pos), false
 		}
+		barsAndGap := timerPauseBarsWidth(scale) + px(float64(theme.IslandTimerPauseTextGap), scale)
+		clockW := tabularBytesWidth(faces, clock, cell)
+		if availPx <= 0 || barsAndGap+clockW <= availPx {
+			pos = copyTimerBytes(&out, 0, clock)
+			return out, uint8(pos), true
+		}
+		if clockW <= availPx {
+			pos = copyTimerBytes(&out, 0, clock)
+			return out, uint8(pos), false
+		}
+		if seconds >= 3600 {
+			hoursBuf, hoursLen := formatTimerHoursBuf(seconds)
+			hours := hoursBuf[:hoursLen]
+			hoursW := tabularBytesWidth(faces, hours, cell)
+			pos = copyTimerBytes(&out, 0, hours)
+			if barsAndGap+hoursW <= availPx {
+				return out, uint8(pos), true
+			}
+			return out, uint8(pos), false
+		}
 		pos = copyTimerBytes(&out, 0, clock)
-		return out, uint8(pos), true
+		return out, uint8(pos), false
 	}
 	pos := copyTimerBytes(&out, 0, timerPrefixRunning[:])
 	pos = copyTimerBytes(&out, pos, clock)
 	if availPx > 0 && tabularBytesWidth(faces, out[:pos], cell) <= availPx {
+		return out, uint8(pos), false
+	}
+	clockW := tabularBytesWidth(faces, clock, cell)
+	if availPx <= 0 || clockW <= availPx {
+		pos = copyTimerBytes(&out, 0, clock)
+		return out, uint8(pos), false
+	}
+	if seconds >= 3600 {
+		hoursBuf, hoursLen := formatTimerHoursBuf(seconds)
+		pos = copyTimerBytes(&out, 0, hoursBuf[:hoursLen])
 		return out, uint8(pos), false
 	}
 	pos = copyTimerBytes(&out, 0, clock)

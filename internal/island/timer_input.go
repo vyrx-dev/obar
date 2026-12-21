@@ -192,6 +192,8 @@ func computeTimerHits(hits *HitRects, frame Frame, m pillMetrics, width, height,
 		return
 	}
 	hits.TimerPanel = true
+	hits.TimerGeneration = frame.Timer.Generation
+	hits.TimerPhase = frame.Timer.Phase
 	for index := 0; index < layout.count; index++ {
 		action := layout.actions[index]
 		rect := wallpaperLogicalRect(layout.buttons[index], originX, originY)
@@ -219,17 +221,18 @@ func computeTimerHits(hits *HitRects, frame Frame, m pillMetrics, width, height,
 // timerActionArm is one pending expanded Timer button press awaiting a matched
 // left release inside the unchanged, settled control.
 type timerActionArm struct {
-	active    bool
-	pressID   uint64
-	action    timerAction
-	phase     TimerPhase
-	done      bool
-	hit       wl.InputRect
-	geomEpoch uint64
-	surfaceW  int32
-	surfaceH  int32
-	scale     int32
-	session   uint64
+	active     bool
+	pressID    uint64
+	action     timerAction
+	phase      TimerPhase
+	done       bool
+	generation uint64
+	hit        wl.InputRect
+	geomEpoch  uint64
+	surfaceW   int32
+	surfaceH   int32
+	scale      int32
+	session    uint64
 }
 
 func (i *Island) timerPanelSettledLocked() bool {
@@ -252,6 +255,8 @@ func (i *Island) timerPanelHitsActiveLocked() bool {
 	return i.state != nil && !i.closed && i.state.Mode == ModeExpanded &&
 		i.state.Panel() == PanelTimer && i.hits.Mode == ModeExpanded &&
 		i.hits.Panel == PanelTimer && i.hits.TimerPanel &&
+		i.hits.TimerGeneration == i.state.Timer.Generation &&
+		i.hits.TimerPhase == i.state.Timer.Phase &&
 		i.timerPanelSettledLocked()
 }
 
@@ -284,17 +289,18 @@ func (i *Island) beginTimerActionLocked(target HitTarget, x, y int32, pressID ui
 		return false
 	}
 	i.timerArm = timerActionArm{
-		active:    true,
-		pressID:   pressID,
-		action:    action,
-		phase:     i.state.Timer.Phase,
-		done:      i.state.timerDone,
-		hit:       rect,
-		geomEpoch: i.geomEpoch,
-		surfaceW:  i.paintedWidth,
-		surfaceH:  i.paintedHeight,
-		scale:     i.paintScale,
-		session:   i.timerSession,
+		active:     true,
+		pressID:    pressID,
+		action:     action,
+		phase:      i.state.Timer.Phase,
+		done:       i.state.timerDone,
+		generation: i.state.Timer.Generation,
+		hit:        rect,
+		geomEpoch:  i.geomEpoch,
+		surfaceW:   i.paintedWidth,
+		surfaceH:   i.paintedHeight,
+		scale:      i.paintScale,
+		session:    i.timerSession,
 	}
 	i.state.TouchPanel(now)
 	return true
@@ -306,6 +312,7 @@ func (i *Island) timerArmValidLocked(arm timerActionArm, x, y int32) bool {
 	}
 	if i.state.Mode != ModeExpanded || i.state.Panel() != PanelTimer ||
 		i.state.Timer.Phase != arm.phase || i.state.timerDone != arm.done ||
+		i.state.Timer.Generation != arm.generation ||
 		i.timerSession != arm.session || i.geomEpoch != arm.geomEpoch ||
 		i.paintedWidth != arm.surfaceW || i.paintedHeight != arm.surfaceH ||
 		i.paintScale != arm.scale || i.geom.Animating() || !i.timerPanelSettledLocked() {

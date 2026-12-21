@@ -181,11 +181,13 @@ const (
 )
 
 // TimerInfo is the comparable countdown snapshot published by the timer
-// coordinator. Remaining is the exact remaining duration at the sampling time.
+// coordinator. Remaining is the exact remaining duration at the sampling time
+// and Generation monotonically identifies the countdown lifecycle instance.
 type TimerInfo struct {
-	Phase     TimerPhase
-	Remaining time.Duration
-	Total     time.Duration
+	Phase      TimerPhase
+	Remaining  time.Duration
+	Total      time.Duration
+	Generation uint64
 }
 
 // RecordingState is the island's independent recording presentation value:
@@ -343,10 +345,17 @@ func (s *State) SetTimer(info TimerInfo, now time.Time) bool {
 // CompleteTimer records one finished countdown and latches the visual
 // completion cue until explicitly acknowledged, cancelled, or restarted.
 func (s *State) CompleteTimer(now time.Time) bool {
+	return s.CompleteTimerGeneration(s.Timer.Generation, now)
+}
+
+// CompleteTimerGeneration records one finished countdown with an explicit
+// coordinator lifecycle generation and latches the visual completion cue.
+func (s *State) CompleteTimerGeneration(generation uint64, now time.Time) bool {
 	s.Tick(now)
 	oldMode := s.Mode
-	changed := s.Timer.Phase != TimerIdle || !s.timerDone
-	s.Timer = TimerInfo{Phase: TimerIdle}
+	next := TimerInfo{Phase: TimerIdle, Generation: generation}
+	changed := s.Timer != next || !s.timerDone
+	s.Timer = next
 	s.timerDone = true
 	s.Mode = s.computeMode()
 	return changed || s.Mode != oldMode

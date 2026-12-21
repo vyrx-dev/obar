@@ -34,22 +34,26 @@ func (c *timerTestClock) Advance(d time.Duration) {
 }
 
 type fakeTimerWake struct {
-	mu     sync.Mutex
-	delays []time.Duration
-	armErr error
-	closed bool
+	mu        sync.Mutex
+	deadlines []time.Time
+	armErr    error
+	onArm     func(time.Time)
+	closed    bool
 }
 
-func (w *fakeTimerWake) Arm(delay time.Duration) error {
+func (w *fakeTimerWake) Arm(deadline time.Time) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed {
 		return errors.New("closed timer wake")
 	}
+	if w.onArm != nil {
+		w.onArm(deadline)
+	}
 	if w.armErr != nil {
 		return w.armErr
 	}
-	w.delays = append(w.delays, delay)
+	w.deadlines = append(w.deadlines, deadline)
 	return nil
 }
 
@@ -59,11 +63,11 @@ func (w *fakeTimerWake) Close() {
 	w.mu.Unlock()
 }
 
-func (w *fakeTimerWake) delayList() []time.Duration {
+func (w *fakeTimerWake) deadlineList() []time.Time {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	out := make([]time.Duration, len(w.delays))
-	copy(out, w.delays)
+	out := make([]time.Time, len(w.deadlines))
+	copy(out, w.deadlines)
 	return out
 }
 
@@ -78,6 +82,7 @@ type fakeWakeFactory struct {
 	wakes     []*fakeTimerWake
 	createErr error
 	armErr    error
+	onArm     func(time.Time)
 }
 
 func (f *fakeWakeFactory) newWake(_ chan<- struct{}) (timerWake, error) {
@@ -86,7 +91,7 @@ func (f *fakeWakeFactory) newWake(_ chan<- struct{}) (timerWake, error) {
 	if f.createErr != nil {
 		return nil, f.createErr
 	}
-	wake := &fakeTimerWake{armErr: f.armErr}
+	wake := &fakeTimerWake{armErr: f.armErr, onArm: f.onArm}
 	f.wakes = append(f.wakes, wake)
 	return wake, nil
 }
@@ -139,8 +144,8 @@ func TestTimerCoordinatorVisibilityRearmsSecondAlignedVsCompletionOnly(t *testin
 	if wake == nil {
 		t.Fatal("start hidden created no wake")
 	}
-	if delays := wake.delayList(); len(delays) != 1 || delays[0] != 5*time.Minute {
-		t.Fatalf("hidden start delays=%v, want [5m]", delays)
+	if deadlines := wake.deadlineList(); len(deadlines) != 1 || !deadlines[0].Equal(rig.base.Add(5*time.Minute)) {
+		t.Fatalf("hidden start deadlines=%v, want [%v]", deadlines, rig.base.Add(5*time.Minute))
 	}
 	if info, _ := rig.island.TimerSnapshot(); info.Phase != island.TimerRunning {
 		t.Fatalf("hidden timer snapshot phase=%v", info.Phase)
@@ -150,27 +155,27 @@ func TestTimerCoordinatorVisibilityRearmsSecondAlignedVsCompletionOnly(t *testin
 	if err := rig.coord.Reconcile(); err != nil {
 		t.Fatalf("reveal reconcile: %v", err)
 	}
-	delays := wake.delayList()
-	if len(delays) != 2 || delays[1] != time.Second {
-		t.Fatalf("visible reveal delays=%v, want ...1s", delays)
+	deadlines := wake.deadlineList()
+	if len(deadlines) != 2 || !deadlines[1].Equal(rig.base.Add(time.Second)) {
+		t.Fatalf("visible reveal deadlines=%v, want ...%v", deadlines, rig.base.Add(time.Second))
 	}
 	// Hiding again returns to completion-only.
 	rig.island.SetPanel(island.PanelMedia, rig.clock.Now())
 	if err := rig.coord.Reconcile(); err != nil {
 		t.Fatalf("hide reconcile: %v", err)
 	}
-	delays = wake.delayList()
-	if len(delays) != 3 || delays[2] != 5*time.Minute {
-		t.Fatalf("hide rearm delays=%v, want ...5m", delays)
+	deadlines = wake.deadlineList()
+	if len(deadlines) != 3 || !deadlines[2].Equal(rig.base.Add(5*time.Minute)) {
+		t.Fatalf("hide rearm deadlines=%v, want ...%v", deadlines, rig.base.Add(5*time.Minute))
 	}
-	// Revealing via Uncovered Timer panel is also visible.
+	// Revealing via uncovered Timer view is also visible.
 	rig.island.SetPanel(island.PanelNone, rig.clock.Now())
 	if err := rig.coord.Reconcile(); err != nil {
 		t.Fatalf("reveal2 reconcile: %v", err)
 	}
-	delays = wake.delayList()
-	if len(delays) != 4 || delays[3] != time.Second {
-		t.Fatalf("panel reveal delays=%v, want ...1s", delays)
+	deadlines = wake.deadlineList()
+	if len(deadlines) != 4 || !deadlines[3].Equal(rig.base.Add(time.Second)) {
+		t.Fatalf("panel reveal deadlines=%v, want ...%v", deadlines, rig.base.Add(time.Second))
 	}
 
 	// OSD coverage hides compact Timer on start as well.
@@ -179,8 +184,8 @@ func TestTimerCoordinatorVisibilityRearmsSecondAlignedVsCompletionOnly(t *testin
 	if err := rig2.coord.Start(2 * time.Minute); err != nil {
 		t.Fatalf("start under OSD: %v", err)
 	}
-	if delays := rig2.factory.last().delayList(); len(delays) != 1 || delays[0] != 2*time.Minute {
-		t.Fatalf("OSD-hidden start delays=%v, want [2m]", delays)
+	if deadlines := rig2.factory.last().deadlineList(); len(deadlines) != 1 || !deadlines[0].Equal(rig2.base.Add(2*time.Minute)) {
+		t.Fatalf("OSD-hidden start deadlines=%v, want [%v]", deadlines, rig2.base.Add(2*time.Minute))
 	}
 
 	// An open Timer control card is visible even when compact selection was
@@ -190,8 +195,8 @@ func TestTimerCoordinatorVisibilityRearmsSecondAlignedVsCompletionOnly(t *testin
 	if err := rig3.coord.Start(5 * time.Minute); err != nil {
 		t.Fatalf("start with timer panel: %v", err)
 	}
-	if delays := rig3.factory.last().delayList(); len(delays) != 1 || delays[0] != time.Second {
-		t.Fatalf("Timer-panel visible start delays=%v, want [1s]", delays)
+	if deadlines := rig3.factory.last().deadlineList(); len(deadlines) != 1 || !deadlines[0].Equal(rig3.base.Add(time.Second)) {
+		t.Fatalf("Timer-panel visible start deadlines=%v, want [%v]", deadlines, rig3.base.Add(time.Second))
 	}
 }
 
@@ -532,26 +537,58 @@ func TestTimerCoordinatorPointerIntentsSerializeAndRejectStaleSessions(t *testin
 	if !ok {
 		t.Fatal("timer panel session unavailable")
 	}
-	if err := rig.coord.HandleIntent(timerIntent{kind: timerIntentPauseResume, session: session}); !errors.Is(err, errTimerIdle) {
-		t.Fatalf("pause/resume from idle error=%v, want errTimerIdle", err)
+	info, _ := rig.island.TimerSnapshot()
+	if err := rig.coord.HandleIntent(timerIntent{kind: timerIntentPause, session: session, generation: info.Generation}); !errors.Is(err, errTimerNotRunning) {
+		t.Fatalf("pause from idle error=%v, want errTimerNotRunning", err)
 	}
-	if err := rig.coord.HandleIntent(timerIntent{kind: timerIntentPreset, duration: 15 * time.Minute, session: session}); err != nil {
+	if err := rig.coord.HandleIntent(timerIntent{kind: timerIntentResume, session: session, generation: info.Generation}); !errors.Is(err, errTimerNotPaused) {
+		t.Fatalf("resume from idle error=%v, want errTimerNotPaused", err)
+	}
+	if err := rig.coord.HandleIntent(timerIntent{kind: timerIntentPreset, duration: 15 * time.Minute, session: session, generation: info.Generation}); err != nil {
 		t.Fatalf("preset 15m intent: %v", err)
 	}
-	if info, _ := rig.island.TimerSnapshot(); info.Phase != island.TimerRunning || info.Total != 15*time.Minute {
+	info, _ = rig.island.TimerSnapshot()
+	if info.Phase != island.TimerRunning || info.Total != 15*time.Minute {
 		t.Fatalf("preset intent snapshot=%+v", info)
 	}
-	if err := rig.coord.HandleIntent(timerIntent{kind: timerIntentPauseResume, session: session}); err != nil {
+	genRunning := info.Generation
+	if err := rig.coord.HandleIntent(timerIntent{kind: timerIntentPause, session: session, generation: genRunning}); err != nil {
 		t.Fatalf("pause intent: %v", err)
 	}
-	if info, _ := rig.island.TimerSnapshot(); info.Phase != island.TimerPaused {
+	info, _ = rig.island.TimerSnapshot()
+	if info.Phase != island.TimerPaused {
 		t.Fatalf("pause intent phase=%v", info.Phase)
 	}
-	if err := rig.coord.HandleIntent(timerIntent{kind: timerIntentPauseResume, session: session}); err != nil {
+	// A duplicate/queued Pause for the prior running generation is rejected and
+	// never resumes the paused timer.
+	if err := rig.coord.HandleIntent(timerIntent{kind: timerIntentPause, session: session, generation: genRunning}); !errors.Is(err, errTimerStale) {
+		t.Fatalf("stale pause intent error=%v, want errTimerStale", err)
+	}
+	if got, _ := rig.island.TimerSnapshot(); got.Phase != island.TimerPaused {
+		t.Fatalf("stale pause intent mutated phase to %v", got.Phase)
+	}
+	if err := rig.coord.HandleIntent(timerIntent{kind: timerIntentResume, session: session, generation: info.Generation}); err != nil {
 		t.Fatalf("resume intent: %v", err)
 	}
-	if info, _ := rig.island.TimerSnapshot(); info.Phase != island.TimerRunning {
+	info, _ = rig.island.TimerSnapshot()
+	if info.Phase != island.TimerRunning {
 		t.Fatalf("resume intent phase=%v", info.Phase)
+	}
+	// Replacing a countdown while PanelTimer stays open invalidates queued Cancel
+	// intents captured for the superseded countdown generation.
+	genBeforeReplace := info.Generation
+	if err := rig.coord.Cancel(); err != nil {
+		t.Fatalf("ipc cancel: %v", err)
+	}
+	if err := rig.coord.Start(25 * time.Minute); err != nil {
+		t.Fatalf("ipc replacement start: %v", err)
+	}
+	if err := rig.coord.HandleIntent(timerIntent{kind: timerIntentCancel, session: session, generation: genBeforeReplace}); !errors.Is(err, errTimerStale) {
+		t.Fatalf("stale replacement cancel error=%v, want errTimerStale", err)
+	}
+	info, _ = rig.island.TimerSnapshot()
+	if info.Phase != island.TimerRunning || info.Total != 25*time.Minute {
+		t.Fatalf("stale cancel affected replacement timer: %+v", info)
 	}
 	// Closing and reopening invalidates queued intents from the old session.
 	rig.island.SetPanel(island.PanelNone, rig.base.Add(time.Second))
@@ -560,17 +597,107 @@ func TestTimerCoordinatorPointerIntentsSerializeAndRejectStaleSessions(t *testin
 	if !ok || newSession == session {
 		t.Fatalf("reopen session=%d ok=%v old=%d", newSession, ok, session)
 	}
-	if err := rig.coord.HandleIntent(timerIntent{kind: timerIntentCancel, session: session}); !errors.Is(err, errTimerStale) {
-		t.Fatalf("stale intent error=%v, want errTimerStale", err)
+	if err := rig.coord.HandleIntent(timerIntent{kind: timerIntentCancel, session: session, generation: info.Generation}); !errors.Is(err, errTimerStale) {
+		t.Fatalf("stale session intent error=%v, want errTimerStale", err)
 	}
-	if info, _ := rig.island.TimerSnapshot(); info.Phase != island.TimerRunning {
+	if got, _ := rig.island.TimerSnapshot(); got.Phase != island.TimerRunning {
 		t.Fatal("stale intent cancelled active timer")
 	}
-	if err := rig.coord.HandleIntent(timerIntent{kind: timerIntentCancel, session: newSession}); err != nil {
+	if err := rig.coord.HandleIntent(timerIntent{kind: timerIntentCancel, session: newSession, generation: info.Generation}); err != nil {
 		t.Fatalf("cancel intent: %v", err)
 	}
-	if info, _ := rig.island.TimerSnapshot(); info.Phase != island.TimerIdle {
-		t.Fatalf("cancel intent phase=%v", info.Phase)
+	if got, _ := rig.island.TimerSnapshot(); got.Phase != island.TimerIdle {
+		t.Fatalf("cancel intent phase=%v", got.Phase)
+	}
+}
+
+func TestTimerCoordinatorAbsoluteDeadlineAndRearmFailureRecovery(t *testing.T) {
+	// Clock advance during Arm must not push the absolute completion deadline later.
+	rig := newTimerCoordRig(t)
+	rig.island.SetPanel(island.PanelMedia, rig.base)
+	rig.factory.onArm = func(time.Time) {
+		rig.clock.Advance(250 * time.Millisecond)
+	}
+	if err := rig.coord.Start(5 * time.Second); err != nil {
+		t.Fatalf("start with arm delay: %v", err)
+	}
+	wantDeadline := rig.base.Add(5 * time.Second)
+	if deadlines := rig.factory.last().deadlineList(); len(deadlines) != 1 || !deadlines[0].Equal(wantDeadline) {
+		t.Fatalf("armed deadlines=%v, want exact [%v]", deadlines, wantDeadline)
+	}
+	// Reconcile within the same hidden visibility and deadline is a no-op (no redundant Arm).
+	rig.factory.onArm = nil
+	rig.clock.Advance(100 * time.Millisecond)
+	if err := rig.coord.Reconcile(); err != nil {
+		t.Fatalf("idempotent reconcile: %v", err)
+	}
+	if deadlines := rig.factory.last().deadlineList(); len(deadlines) != 1 {
+		t.Fatalf("idempotent reconcile rearmed unnecessarily: %v", deadlines)
+	}
+
+	// Failed Resume with clock advance during Arm preserves exact paused remaining time.
+	rig2 := newTimerCoordRig(t)
+	if err := rig2.coord.Start(10 * time.Second); err != nil {
+		t.Fatalf("start for resume rollback: %v", err)
+	}
+	rig2.clock.Advance(2 * time.Second)
+	if err := rig2.coord.Pause(); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	beforeSnap := rig2.coord.ctrl.Snapshot(rig2.clock.Now())
+	if beforeSnap.Remaining != 8*time.Second {
+		t.Fatalf("paused remaining before=%v, want 8s", beforeSnap.Remaining)
+	}
+	rig2.factory.armErr = errors.New("resume arm fail")
+	rig2.factory.onArm = func(time.Time) {
+		rig2.clock.Advance(3 * time.Second)
+	}
+	if err := rig2.coord.Resume(); err == nil || !strings.Contains(err.Error(), "resume arm fail") {
+		t.Fatalf("resume arm fail err=%v", err)
+	}
+	afterSnap := rig2.coord.ctrl.Snapshot(rig2.clock.Now())
+	if afterSnap.State != beforeSnap.State || afterSnap.Remaining != beforeSnap.Remaining {
+		t.Fatalf("failed resume lost paused time: after=%+v before=%+v", afterSnap, beforeSnap)
+	}
+	if rig2.coord.wake != nil {
+		t.Fatal("failed resume retained wake")
+	}
+
+	// Rearm failure during OnWake pauses cleanly instead of stranding a running countdown.
+	rig3 := newTimerCoordRig(t)
+	if err := rig3.coord.Start(10 * time.Second); err != nil {
+		t.Fatalf("start for wake rearm failure: %v", err)
+	}
+	rig3.clock.Advance(time.Second)
+	rig3.factory.last().armErr = errors.New("rearm boom")
+	if err := rig3.coord.OnWake(); err == nil || !strings.Contains(err.Error(), "rearm boom") {
+		t.Fatalf("OnWake rearm failure err=%v", err)
+	}
+	if rig3.coord.ctrl.Running() || rig3.coord.wake != nil {
+		t.Fatalf("OnWake rearm failure stranded running timer: running=%v wake=%v", rig3.coord.ctrl.Running(), rig3.coord.wake)
+	}
+	if info, done := rig3.island.TimerSnapshot(); info.Phase != island.TimerPaused || done || info.Remaining != 9*time.Second {
+		t.Fatalf("OnWake rearm failure island snapshot=%+v done=%v, want paused 9s", info, done)
+	}
+	// Recovery: once wake works again, Resume continues from 9s cleanly.
+	if err := rig3.coord.Resume(); err != nil {
+		t.Fatalf("resume after rearm failure: %v", err)
+	}
+	if !rig3.coord.ctrl.Running() {
+		t.Fatal("resume after rearm failure did not restart countdown")
+	}
+
+	// Rearm failure during Reconcile also pauses cleanly instead of stranding.
+	rig3.island.SetPanel(island.PanelMedia, rig3.clock.Now())
+	rig3.factory.last().armErr = errors.New("reconcile boom")
+	if err := rig3.coord.Reconcile(); err == nil || !strings.Contains(err.Error(), "reconcile boom") {
+		t.Fatalf("Reconcile rearm failure err=%v", err)
+	}
+	if rig3.coord.ctrl.Running() || rig3.coord.wake != nil {
+		t.Fatalf("Reconcile rearm failure stranded running timer: running=%v wake=%v", rig3.coord.ctrl.Running(), rig3.coord.wake)
+	}
+	if info, _ := rig3.island.TimerSnapshot(); info.Phase != island.TimerPaused {
+		t.Fatalf("Reconcile rearm failure phase=%v, want paused", info.Phase)
 	}
 }
 
@@ -586,6 +713,7 @@ func TestTimerCLIAndIPCParsingValidation(t *testing.T) {
 		{args: []string{"--timer", "start", "5m"}, verb: "start", arg: "5m"},
 		{args: []string{"--timer", "start", "90s"}, verb: "start", arg: "90s"},
 		{args: []string{"--timer=start", "1h30m"}, verb: "start", arg: "1h30m"},
+		{args: []string{"--timer", "start", "1h 30m"}, verb: "start", arg: "1h30m"},
 		{args: []string{"--timer", "start", "15"}, verb: "start", arg: "15"},
 		{args: []string{"--timer", "pause"}, verb: "pause"},
 		{args: []string{"--timer", "resume"}, verb: "resume"},
@@ -614,6 +742,11 @@ func TestTimerCLIAndIPCParsingValidation(t *testing.T) {
 		}
 		if err != nil || verb != tc.verb || arg != tc.arg {
 			t.Errorf("%v = %q/%q/%v, want %q/%q", tc.args, verb, arg, err, tc.verb, tc.arg)
+		}
+		if wire := timerIPCCommand(verb, arg); wire != "" {
+			if _, problem := parseIPCRequest(wire); problem != "" {
+				t.Errorf("%v wire %q rejected by parseIPCRequest: %s", tc.args, wire, problem)
+			}
 		}
 	}
 

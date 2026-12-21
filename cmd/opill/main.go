@@ -324,21 +324,27 @@ func main() {
 			default:
 			}
 		},
-		OnTimerPreset: func(duration time.Duration, session uint64) {
+		OnTimerPreset: func(duration time.Duration, session, generation uint64) {
 			select {
-			case timerIntents <- timerIntent{kind: timerIntentPreset, duration: duration, session: session}:
+			case timerIntents <- timerIntent{kind: timerIntentPreset, duration: duration, session: session, generation: generation}:
 			default:
 			}
 		},
-		OnTimerPauseResume: func(session uint64) {
+		OnTimerPause: func(session, generation uint64) {
 			select {
-			case timerIntents <- timerIntent{kind: timerIntentPauseResume, session: session}:
+			case timerIntents <- timerIntent{kind: timerIntentPause, session: session, generation: generation}:
 			default:
 			}
 		},
-		OnTimerCancel: func(session uint64) {
+		OnTimerResume: func(session, generation uint64) {
 			select {
-			case timerIntents <- timerIntent{kind: timerIntentCancel, session: session}:
+			case timerIntents <- timerIntent{kind: timerIntentResume, session: session, generation: generation}:
+			default:
+			}
+		},
+		OnTimerCancel: func(session, generation uint64) {
+			select {
+			case timerIntents <- timerIntent{kind: timerIntentCancel, session: session, generation: generation}:
 			default:
 			}
 		},

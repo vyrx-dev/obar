@@ -41,9 +41,10 @@ type Callbacks struct {
 	OnWallpaperStep         func(notches int)
 	OnWallpaperApply        func(session, revision, applyID uint64, path string)
 	OnNotificationScroll    func(notches int)
-	OnTimerPreset           func(duration time.Duration, session uint64)
-	OnTimerPauseResume      func(session uint64)
-	OnTimerCancel           func(session uint64)
+	OnTimerPreset           func(duration time.Duration, session, generation uint64)
+	OnTimerPause            func(session, generation uint64)
+	OnTimerResume           func(session, generation uint64)
+	OnTimerCancel           func(session, generation uint64)
 	OnPanelChange           func(previous, current PanelKind)
 }
 
@@ -1417,6 +1418,19 @@ func (i *Island) SetRecording(info RecordingState, now time.Time) bool {
 	return changed
 }
 
+func (i *Island) syncExpiredTimerPanelLocked(now time.Time) bool {
+	if i.state == nil {
+		return false
+	}
+	prevMode, prevPanel := i.state.Mode, i.state.Panel()
+	i.state.Tick(now)
+	changed := i.state.Mode != prevMode || i.state.Panel() != prevPanel
+	if i.syncTimerPanelLocked(now) {
+		changed = true
+	}
+	return changed
+}
+
 // SetTimer installs one countdown snapshot from the timer coordinator. Repaints
 // only when the timer is effectively visible (including the compact completion
 // cue); hidden updates stay stored without forcing a frame.
@@ -1429,9 +1443,10 @@ func (i *Island) SetTimer(info TimerInfo, now time.Time) bool {
 		i.mu.Unlock()
 		return false
 	}
+	expired := i.syncExpiredTimerPanelLocked(now)
 	oldMode := i.state.Mode
 	changed := i.state.SetTimer(info, now)
-	force := changed && (i.timerUiVisibleLocked() || oldMode == ModeTimer)
+	force := expired || (changed && (i.timerUiVisibleLocked() || oldMode == ModeTimer))
 	action := i.finishUpdateLocked(now, force)
 	i.mu.Unlock()
 	i.applyAction(action)
@@ -1448,12 +1463,34 @@ func (i *Island) CompleteTimer(now time.Time) bool {
 		i.mu.Unlock()
 		return false
 	}
-	changed := i.state.CompleteTimer(now)
-	force := changed && i.timerUiVisibleLocked()
-	action := i.finishUpdateLocked(now, force)
+	changed, action := i.completeTimerLocked(i.state.Timer.Generation, now)
 	i.mu.Unlock()
 	i.applyAction(action)
 	return changed
+}
+
+// CompleteTimerGeneration latches one finished countdown with an explicit
+// coordinator lifecycle generation.
+func (i *Island) CompleteTimerGeneration(generation uint64, now time.Time) bool {
+	if i == nil {
+		return false
+	}
+	i.mu.Lock()
+	if i.closed || i.state == nil {
+		i.mu.Unlock()
+		return false
+	}
+	changed, action := i.completeTimerLocked(generation, now)
+	i.mu.Unlock()
+	i.applyAction(action)
+	return changed
+}
+
+func (i *Island) completeTimerLocked(generation uint64, now time.Time) (bool, islandAction) {
+	expired := i.syncExpiredTimerPanelLocked(now)
+	changed := i.state.CompleteTimerGeneration(generation, now)
+	force := expired || (changed && i.timerUiVisibleLocked())
+	return changed, i.finishUpdateLocked(now, force)
 }
 
 // ClearTimerDone acknowledges and clears the latched completion cue.
@@ -1466,8 +1503,9 @@ func (i *Island) ClearTimerDone(now time.Time) bool {
 		i.mu.Unlock()
 		return false
 	}
+	expired := i.syncExpiredTimerPanelLocked(now)
 	changed := i.state.ClearTimerDone(now)
-	force := changed && i.timerUiVisibleLocked()
+	force := expired || (changed && i.timerUiVisibleLocked())
 	action := i.finishUpdateLocked(now, force)
 	i.mu.Unlock()
 	i.applyAction(action)
@@ -2716,6 +2754,9 @@ func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
 					}
 				}
 			case HitPill:
+				if i.hits.Panel != PanelNone || i.hits.Mode != i.state.Mode {
+					break
+				}
 				if i.state.Mode == ModeTimer {
 					if i.panelEnabled(PanelTimer) {
 						i.state.SetPanel(PanelTimer, now)
@@ -2886,15 +2927,19 @@ func (i *Island) onRelease(x, y int32, button uint32, pressID uint64) {
 			switch arm.action {
 			case timerActionPreset5, timerActionPreset15, timerActionPreset25:
 				if cb := i.callbacks.OnTimerPreset; cb != nil {
-					cb(arm.action.presetDuration(), arm.session)
+					cb(arm.action.presetDuration(), arm.session, arm.generation)
 				}
-			case timerActionPause, timerActionResume:
-				if cb := i.callbacks.OnTimerPauseResume; cb != nil {
-					cb(arm.session)
+			case timerActionPause:
+				if cb := i.callbacks.OnTimerPause; cb != nil {
+					cb(arm.session, arm.generation)
+				}
+			case timerActionResume:
+				if cb := i.callbacks.OnTimerResume; cb != nil {
+					cb(arm.session, arm.generation)
 				}
 			case timerActionCancel:
 				if cb := i.callbacks.OnTimerCancel; cb != nil {
-					cb(arm.session)
+					cb(arm.session, arm.generation)
 				}
 			}
 		}
