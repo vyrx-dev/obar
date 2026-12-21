@@ -1,9 +1,7 @@
 package settings
 
 import (
-	"encoding/json"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -22,7 +20,7 @@ func configDir(t *testing.T) string {
 	return directory
 }
 
-func layoutPath(t *testing.T) string {
+func configPath(t *testing.T) string {
 	t.Helper()
 	path, err := Path()
 	if err != nil {
@@ -31,7 +29,37 @@ func layoutPath(t *testing.T) string {
 	return path
 }
 
-func TestLoadMissingFileReturnsEmpty(t *testing.T) {
+func writeConfigFile(t *testing.T, content string) string {
+	t.Helper()
+	path := configPath(t)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	return path
+}
+
+func assertDiskPathList(t *testing.T, got, want []string) {
+	t.Helper()
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("DiskPaths = %v, want %v", got, want)
+	}
+}
+
+func moduleByID(t *testing.T, modules []Module, id string) Module {
+	t.Helper()
+	for _, m := range modules {
+		if m.ID == id {
+			return m
+		}
+	}
+	t.Fatalf("module %q not found in %+v", id, modules)
+	return Module{}
+}
+
+func TestLoadMissingFileReturnsDefaults(t *testing.T) {
 	configDir(t)
 	values, err := Load()
 	if err != nil {
@@ -41,14 +69,21 @@ func TestLoadMissingFileReturnsEmpty(t *testing.T) {
 		t.Fatalf("Load() = %+v, want no media player", values)
 	}
 	if !values.TimerProgress {
-		t.Fatal("TimerProgress = false, want the true default without a layout file")
+		t.Fatal("TimerProgress = false, want true default")
 	}
-	if _, err := os.Stat(layoutPath(t)); !os.IsNotExist(err) {
+	if values.DiskPathsSet {
+		t.Fatal("DiskPathsSet = true, want false")
+	}
+	assertDiskPathList(t, values.DiskPaths, DefaultDiskPaths)
+	if !reflect.DeepEqual(values.Modules, DefaultModules()) {
+		t.Fatalf("Modules = %+v, want DefaultModules()", values.Modules)
+	}
+	if _, err := os.Stat(configPath(t)); !os.IsNotExist(err) {
 		t.Fatalf("Load created the file: %v", err)
 	}
 }
 
-func TestSaveCreatesTheApprovedFile(t *testing.T) {
+func TestSaveCreatesCommentedConfigTOML(t *testing.T) {
 	configDir(t)
 	if err := SaveMediaPlayer("brave"); err != nil {
 		t.Fatalf("SaveMediaPlayer() = %v", err)
@@ -60,88 +95,131 @@ func TestSaveCreatesTheApprovedFile(t *testing.T) {
 	if values.MediaPlayer != "brave" {
 		t.Fatalf("MediaPlayer = %q, want brave", values.MediaPlayer)
 	}
-
-	data, err := os.ReadFile(layoutPath(t))
+	data, err := os.ReadFile(configPath(t))
 	if err != nil {
-		t.Fatalf("read layout: %v", err)
+		t.Fatalf("read config: %v", err)
 	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("layout json: %v", err)
+	text := string(data)
+	if !strings.Contains(text, "# obar configuration") {
+		t.Fatalf("missing header comment:\n%s", text)
 	}
-	if document["version"] != float64(1) {
-		t.Fatalf("version = %v, want 1", document["version"])
-	}
-	settings, _ := document["settings"].(map[string]any)
-	if settings["mediaPlayer"] != "brave" {
-		t.Fatalf("settings = %#v", settings)
+	if !strings.Contains(text, "[media]") || !strings.Contains(text, `player = "brave"`) {
+		t.Fatalf("missing patched [media] player:\n%s", text)
 	}
 }
 
-func TestSavePreservesUnknownKeys(t *testing.T) {
-	directory := configDir(t)
-	path := filepath.Join(directory, "obar", "layout.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	original := `{
-  "version": 1,
-  "settings": {"aiProvider": "opencode-go", "iconModules": ["cpu"]},
-  "modules": [{"id": "clock", "enabled": true, "section": "right", "order": 0}],
-  "futureKey": {"kept": true}
-}`
-	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
-		t.Fatalf("write original: %v", err)
-	}
+func TestSavePreservesCommentsUnknownKeysAndMultilineArrays(t *testing.T) {
+	configDir(t)
+	original := `# My custom obar config!
+future_top = "keep-me"
+
+[bar]
+# Position comment stays intact
+position = "bottom" # inline position comment
+custom_bar = 42
+
+[modules]
+left = [
+  "workspaces",
+  "clock",
+] # keep inline comment
+text = ["cpu"]
+
+[media]
+player = "spotify" # my favorite player
+custom_media = true
+
+[[custom_array]]
+name = "should-not-be-touched"
+
+[future_section]
+enabled = true
+`
+	path := writeConfigFile(t, original)
+
 	if err := SaveMediaPlayer("mpd"); err != nil {
 		t.Fatalf("SaveMediaPlayer() = %v", err)
 	}
+	if err := SaveWorkspaceStyle(WorkspaceStylePills); err != nil {
+		t.Fatalf("SaveWorkspaceStyle() = %v", err)
+	}
+	if err := SaveTextModules([]string{"battery", "cpu"}); err != nil {
+		t.Fatalf("SaveTextModules() = %v", err)
+	}
 
-	data, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("read layout: %v", err)
+		t.Fatalf("read config: %v", err)
 	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("layout json: %v", err)
+	text := string(raw)
+	for _, want := range []string{
+		"# My custom obar config!",
+		`future_top = "keep-me"`,
+		"# Position comment stays intact",
+		`position = "bottom" # inline position comment`,
+		"custom_bar = 42",
+		`workspace_style = "pills"`,
+		`player = "mpd" # my favorite player`,
+		"custom_media = true",
+		"[[custom_array]]",
+		`name = "should-not-be-touched"`,
+		"[future_section]",
+		"enabled = true",
+		`text = ["cpu", "battery"]`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("expected %q to be preserved/written in:\n%s", want, text)
+		}
 	}
-	settings, _ := document["settings"].(map[string]any)
-	if settings["mediaPlayer"] != "mpd" || settings["aiProvider"] != "opencode-go" {
-		t.Fatalf("settings = %#v", settings)
+
+	// Verify replacing a multi-line array preserves its trailing comment and stays valid TOML.
+	mods := DefaultModules()
+	if err := SaveModules(mods); err != nil {
+		t.Fatalf("SaveModules() = %v", err)
 	}
-	modules, _ := document["modules"].([]any)
-	if len(modules) != 1 {
-		t.Fatalf("modules = %#v, want the original list", document["modules"])
+	raw, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read config after SaveModules: %v", err)
 	}
-	future, _ := document["futureKey"].(map[string]any)
-	if future["kept"] != true {
-		t.Fatalf("futureKey = %#v, want it preserved", document["futureKey"])
+	if !strings.Contains(string(raw), "# keep inline comment") {
+		t.Fatalf("inline comment on multiline array lost:\n%s", raw)
+	}
+	if _, err := LoadReload(); err != nil {
+		t.Fatalf("LoadReload() after saves = %v\n%s", err, raw)
 	}
 }
 
-func TestSaveRejectsAMalformedFile(t *testing.T) {
-	directory := configDir(t)
-	path := filepath.Join(directory, "obar", "layout.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	original := []byte("{ not json")
-	if err := os.WriteFile(path, original, 0o644); err != nil {
-		t.Fatalf("write original: %v", err)
-	}
+func TestSaveRejectsMalformedFile(t *testing.T) {
+	configDir(t)
+	original := "[bar\nposition = broken"
+	path := writeConfigFile(t, original)
+
 	if err := SaveMediaPlayer("mpd"); err == nil {
-		t.Fatal("SaveMediaPlayer() accepted a malformed file")
+		t.Fatal("SaveMediaPlayer() accepted malformed TOML")
 	}
+	if err := SaveTextModules([]string{"cpu"}); err == nil {
+		t.Fatal("SaveTextModules() accepted malformed TOML")
+	}
+	if err := SaveModules(DefaultModules()); err == nil {
+		t.Fatal("SaveModules() accepted malformed TOML")
+	}
+	if err := SaveViewState(BarPositionTop, TrayModeNormal, SurfaceOpacityOpaque, false); err == nil {
+		t.Fatal("SaveViewState() accepted malformed TOML")
+	}
+	if err := SaveWorkspaceStyle(WorkspaceStylePills); err == nil {
+		t.Fatal("SaveWorkspaceStyle() accepted malformed TOML")
+	}
+
 	data, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("read layout: %v", err)
+		t.Fatalf("read config: %v", err)
 	}
-	if string(data) != string(original) {
+	if string(data) != original {
 		t.Fatalf("malformed file was modified: %q", data)
 	}
 }
 
-func TestSaveEmptyClearsTheChoice(t *testing.T) {
+func TestSaveEmptyClearsMediaPlayer(t *testing.T) {
 	configDir(t)
 	if err := SaveMediaPlayer("mpd"); err != nil {
 		t.Fatalf("SaveMediaPlayer(mpd) = %v", err)
@@ -154,20 +232,7 @@ func TestSaveEmptyClearsTheChoice(t *testing.T) {
 		t.Fatalf("Load() = %v", err)
 	}
 	if values.MediaPlayer != "" {
-		t.Fatalf("MediaPlayer = %q, want automatic", values.MediaPlayer)
-	}
-	data, err := os.ReadFile(layoutPath(t))
-	if err != nil {
-		t.Fatalf("read layout: %v", err)
-	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("layout json: %v", err)
-	}
-	settings, _ := document["settings"].(map[string]any)
-	player, ok := settings["mediaPlayer"].(string)
-	if !ok || player != "" {
-		t.Fatalf("settings.mediaPlayer = %#v, want explicit empty string", settings["mediaPlayer"])
+		t.Fatalf("MediaPlayer = %q, want empty", values.MediaPlayer)
 	}
 }
 
@@ -180,17 +245,17 @@ func TestNoTemporaryFileIsLeft(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read dir: %v", err)
 	}
-	if len(entries) != 1 || entries[0].Name() != "layout.json" {
-		t.Fatalf("config directory = %v, want only layout.json", entries)
+	if len(entries) != 1 || entries[0].Name() != "config.toml" {
+		t.Fatalf("config directory = %v, want only config.toml", entries)
 	}
 }
 
-func TestTextModulesRoundTrip(t *testing.T) {
+func TestTextModulesRoundTripAndNormalization(t *testing.T) {
 	configDir(t)
 	if err := SaveMediaPlayer("mpd"); err != nil {
 		t.Fatalf("SaveMediaPlayer() = %v", err)
 	}
-	if err := SaveTextModules([]string{"battery", "cpu"}); err != nil {
+	if err := SaveTextModules([]string{"battery", "cpu", "ghost", "cpu", "nix"}); err != nil {
 		t.Fatalf("SaveTextModules() = %v", err)
 	}
 	values, err := Load()
@@ -198,1929 +263,528 @@ func TestTextModulesRoundTrip(t *testing.T) {
 		t.Fatalf("Load() = %v", err)
 	}
 	if values.MediaPlayer != "mpd" {
-		t.Fatalf("MediaPlayer = %q, want mpd preserved", values.MediaPlayer)
+		t.Fatalf("MediaPlayer = %q, want mpd", values.MediaPlayer)
 	}
-	if len(values.TextModules) != 2 || values.TextModules[0] != "cpu" || values.TextModules[1] != "battery" {
-		t.Fatalf("TextModules = %v, want [cpu battery] in bar order", values.TextModules)
+	want := []string{"cpu", "battery", "updates"}
+	if !reflect.DeepEqual(values.TextModules, want) {
+		t.Fatalf("TextModules = %v, want %v", values.TextModules, want)
 	}
 
-	data, err := os.ReadFile(layoutPath(t))
-	if err != nil {
-		t.Fatalf("read layout: %v", err)
-	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("layout json: %v", err)
-	}
-	settings, _ := document["settings"].(map[string]any)
-	list, _ := settings["textModules"].([]any)
-	if len(list) != 2 || list[0] != "cpu" || list[1] != "battery" {
-		t.Fatalf("settings.textModules = %#v", settings["textModules"])
-	}
-}
-
-func TestLoadTextModulesIgnoresUnknownAndDuplicateIDs(t *testing.T) {
-	directory := configDir(t)
-	path := filepath.Join(directory, "obar", "layout.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	original := `{"version": 1, "settings": {"textModules": ["cpu", "ghost", "cpu", "battery"]}}`
-	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
-		t.Fatalf("write original: %v", err)
-	}
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if len(values.TextModules) != 2 || values.TextModules[0] != "cpu" || values.TextModules[1] != "battery" {
-		t.Fatalf("TextModules = %v, want [cpu battery]", values.TextModules)
-	}
-}
-
-func TestLoadTextModulesIgnoresANonArray(t *testing.T) {
-	directory := configDir(t)
-	path := filepath.Join(directory, "obar", "layout.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	original := `{"version": 1, "settings": {"textModules": "cpu"}}`
-	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
-		t.Fatalf("write original: %v", err)
-	}
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if len(values.TextModules) != 0 {
-		t.Fatalf("TextModules = %v, want icons", values.TextModules)
-	}
-}
-
-func TestSaveTextModulesPreservesUnknownKeys(t *testing.T) {
-	directory := configDir(t)
-	path := filepath.Join(directory, "obar", "layout.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	original := `{
-  "version": 1,
-  "settings": {"mediaPlayer": "brave", "aiProvider": "opencode-go", "future": [1]},
-  "modules": [{"id": "clock", "enabled": true, "section": "right", "order": 0}],
-  "futureKey": {"kept": true}
-}`
-	if err := os.WriteFile(path, []byte(original), 0o644); err != nil {
-		t.Fatalf("write original: %v", err)
-	}
-	if err := SaveTextModules([]string{"wifi", "unknown"}); err != nil {
-		t.Fatalf("SaveTextModules() = %v", err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read layout: %v", err)
-	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("layout json: %v", err)
-	}
-	settings, _ := document["settings"].(map[string]any)
-	if settings["mediaPlayer"] != "brave" || settings["aiProvider"] != "opencode-go" {
-		t.Fatalf("settings = %#v", settings)
-	}
-	list, _ := settings["textModules"].([]any)
-	if len(list) != 1 || list[0] != "wifi" {
-		t.Fatalf("settings.textModules = %#v, want [wifi]", settings["textModules"])
-	}
-	if future, _ := settings["future"].([]any); len(future) != 1 {
-		t.Fatalf("unknown settings key = %#v, want it preserved", settings["future"])
-	}
-	if modules, _ := document["modules"].([]any); len(modules) != 1 {
-		t.Fatalf("modules = %#v, want the original list", document["modules"])
-	}
-	future, _ := document["futureKey"].(map[string]any)
-	if future["kept"] != true {
-		t.Fatalf("futureKey = %#v, want it preserved", document["futureKey"])
-	}
-}
-
-func TestSaveEmptyTextModulesReturnsToIcons(t *testing.T) {
-	configDir(t)
-	if err := SaveTextModules([]string{"cpu"}); err != nil {
-		t.Fatalf("SaveTextModules(cpu) = %v", err)
-	}
 	if err := SaveTextModules(nil); err != nil {
-		t.Fatalf("SaveTextModules(empty) = %v", err)
-	}
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if len(values.TextModules) != 0 {
-		t.Fatalf("TextModules = %v, want icons", values.TextModules)
-	}
-	data, err := os.ReadFile(layoutPath(t))
-	if err != nil {
-		t.Fatalf("read layout: %v", err)
-	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("layout json: %v", err)
-	}
-	settings, _ := document["settings"].(map[string]any)
-	list, ok := settings["textModules"].([]any)
-	if !ok || len(list) != 0 {
-		t.Fatalf("settings.textModules = %#v, want explicit empty array", settings["textModules"])
-	}
-}
-
-func TestSaveTextModulesRejectsAMalformedFile(t *testing.T) {
-	directory := configDir(t)
-	path := filepath.Join(directory, "obar", "layout.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	original := []byte("{ not json")
-	if err := os.WriteFile(path, original, 0o644); err != nil {
-		t.Fatalf("write original: %v", err)
-	}
-	if err := SaveTextModules([]string{"cpu"}); err == nil {
-		t.Fatal("SaveTextModules() accepted a malformed file")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read layout: %v", err)
-	}
-	if string(data) != string(original) {
-		t.Fatalf("malformed file was modified: %q", data)
-	}
-}
-
-// Both save paths must queue behind the one file lock, because mediaPlayer is
-// written on the main loop and textModules off it.
-func TestBothSavePathsUseTheSameLock(t *testing.T) {
-	configDir(t)
-	updateMu.Lock()
-	done := make(chan error, 2)
-	go func() { done <- SaveMediaPlayer("mpd") }()
-	go func() { done <- SaveTextModules([]string{"cpu"}) }()
-	select {
-	case err := <-done:
-		updateMu.Unlock()
-		t.Fatalf("a save completed while the file lock was held: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
-	updateMu.Unlock()
-	for i := 0; i < 2; i++ {
-		if err := <-done; err != nil {
-			t.Fatalf("save = %v", err)
-		}
-	}
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if values.MediaPlayer != "mpd" {
-		t.Fatalf("MediaPlayer = %q, want mpd", values.MediaPlayer)
-	}
-	if len(values.TextModules) != 1 || values.TextModules[0] != "cpu" {
-		t.Fatalf("TextModules = %v, want [cpu]", values.TextModules)
-	}
-}
-
-func TestConcurrentSavesPreserveBothKeys(t *testing.T) {
-	configDir(t)
-	var wait sync.WaitGroup
-	for i := 0; i < 20; i++ {
-		wait.Add(2)
-		go func(player string) {
-			defer wait.Done()
-			if err := SaveMediaPlayer(player); err != nil {
-				t.Errorf("SaveMediaPlayer(%q) = %v", player, err)
-			}
-		}(fmt.Sprintf("player-%d", i))
-		go func() {
-			defer wait.Done()
-			if err := SaveTextModules([]string{"cpu", "battery"}); err != nil {
-				t.Errorf("SaveTextModules() = %v", err)
-			}
-		}()
-	}
-	wait.Wait()
-
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if values.MediaPlayer == "" {
-		t.Fatal("concurrent saves dropped mediaPlayer")
-	}
-	if len(values.TextModules) != 2 || values.TextModules[0] != "cpu" || values.TextModules[1] != "battery" {
-		t.Fatalf("concurrent saves dropped textModules: %v", values.TextModules)
-	}
-}
-
-func TestAllTenTextModulesRoundTrip(t *testing.T) {
-	configDir(t)
-	ids := []string{"cpu", "memory", "disk", "ai", "github", "wifi", "volume", "battery", "bluetooth", "updates"}
-	if err := SaveTextModules(ids); err != nil {
-		t.Fatalf("SaveTextModules() = %v", err)
-	}
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if len(values.TextModules) != len(ids) {
-		t.Fatalf("TextModules = %v, want all ten", values.TextModules)
-	}
-	for i, id := range ids {
-		if values.TextModules[i] != id {
-			t.Fatalf("TextModules[%d] = %q, want %q", i, values.TextModules[i], id)
-		}
-	}
-}
-
-func moduleByID(t *testing.T, modules []Module, id string) Module {
-	t.Helper()
-	for _, module := range modules {
-		if module.ID == id {
-			return module
-		}
-	}
-	t.Fatalf("module %q missing from %v", id, modules)
-	return Module{}
-}
-
-func writeLayout(t *testing.T, contents string) string {
-	t.Helper()
-	directory := configDir(t)
-	path := filepath.Join(directory, "obar", "layout.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
-		t.Fatalf("write layout: %v", err)
-	}
-	return path
-}
-
-func TestLoadMissingFileReturnsTheDefaultLayout(t *testing.T) {
-	configDir(t)
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if len(values.Modules) != len(ModuleIDs) {
-		t.Fatalf("Modules = %d rows, want %d", len(values.Modules), len(ModuleIDs))
-	}
-	if got := moduleByID(t, values.Modules, "workspaces"); got.Section != SectionLeft || got.Order != 0 || !got.Enabled {
-		t.Fatalf("workspaces = %+v", got)
-	}
-	if got := moduleByID(t, values.Modules, "media"); got.Section != SectionCenter {
-		t.Fatalf("media = %+v", got)
-	}
-	right := []string{"recording", "tray", "updates", "cpu", "memory", "disk", "ai", "github", "bluetooth", "wifi", "volume", "battery", "clock"}
-	for order, id := range right {
-		got := moduleByID(t, values.Modules, id)
-		if got.Section != SectionRight || got.Order != order || !got.Enabled {
-			t.Fatalf("%s = %+v, want right order %d", id, got, order)
-		}
-	}
-	if _, err := os.Stat(layoutPath(t)); !os.IsNotExist(err) {
-		t.Fatalf("Load created the file: %v", err)
-	}
-}
-
-func TestModulesRoundTripPreservesSettingsAndUnknownKeys(t *testing.T) {
-	path := writeLayout(t, `{
-  "version": 1,
-  "settings": {"mediaPlayer": "brave", "textModules": ["cpu"], "aiProvider": "opencode-go"},
-  "futureKey": {"kept": true}
-}`)
-	modules := DefaultModules()
-	modules[0] = Module{ID: "media", Enabled: true, Section: SectionLeft, Order: 0}
-	modules[1] = Module{ID: "workspaces", Enabled: true, Section: SectionLeft, Order: 1}
-	if err := SaveModules(modules); err != nil {
-		t.Fatalf("SaveModules() = %v", err)
-	}
-
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if values.MediaPlayer != "brave" {
-		t.Fatalf("mediaPlayer = %q, want brave", values.MediaPlayer)
-	}
-	if len(values.TextModules) != 1 || values.TextModules[0] != "cpu" {
-		t.Fatalf("textModules = %v, want [cpu]", values.TextModules)
-	}
-	if got := moduleByID(t, values.Modules, "media"); got.Section != SectionLeft || got.Order != 0 {
-		t.Fatalf("reordered media = %+v, want left first", got)
-	}
-	if got := moduleByID(t, values.Modules, "workspaces"); got.Section != SectionLeft || got.Order != 1 {
-		t.Fatalf("reordered workspaces = %+v, want left second", got)
-	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read layout: %v", err)
-	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("layout json: %v", err)
-	}
-	settings, _ := document["settings"].(map[string]any)
-	if settings["mediaPlayer"] != "brave" || settings["aiProvider"] != "opencode-go" {
-		t.Fatalf("settings = %#v", settings)
-	}
-	if future, _ := document["futureKey"].(map[string]any); future["kept"] != true {
-		t.Fatalf("futureKey = %#v", document["futureKey"])
-	}
-	if modules, _ := document["modules"].([]any); len(modules) != len(ModuleIDs) {
-		t.Fatalf("modules = %d rows, want %d", len(modules), len(ModuleIDs))
-	}
-}
-
-func TestModuleMigrationDropsUnknownDuplicatesAndBadSections(t *testing.T) {
-	writeLayout(t, `{
-  "version": 1,
-  "modules": [
-    {"id": "clock", "enabled": true, "section": "right", "order": 9},
-    {"id": "ghost", "enabled": true, "section": "right", "order": 0},
-    {"id": "clock", "enabled": false, "section": "left", "order": 0},
-    {"id": "cpu", "enabled": false, "section": "middle", "order": 3},
-    {"id": "media", "enabled": false, "section": "left", "order": 0},
-    {"id": "updates", "enabled": true, "section": "right", "order": -2}
-  ]
-}`)
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if len(values.Modules) != len(ModuleIDs) {
-		t.Fatalf("Modules = %d rows, want %d", len(values.Modules), len(ModuleIDs))
-	}
-	if _, found := func() (Module, bool) {
-		for _, module := range values.Modules {
-			if module.ID == "ghost" {
-				return module, true
-			}
-		}
-		return Module{}, false
-	}(); found {
-		t.Fatal("unknown id survived the load")
-	}
-	if clock := moduleByID(t, values.Modules, "clock"); !clock.Enabled || clock.Section != SectionRight {
-		t.Fatalf("duplicate clock = %+v, want first entry enabled on the right", clock)
-	}
-	if cpu := moduleByID(t, values.Modules, "cpu"); cpu.Enabled || cpu.Section != SectionRight {
-		t.Fatalf("bad section cpu = %+v, want the right default and still disabled", cpu)
-	}
-	if media := moduleByID(t, values.Modules, "media"); media.Section != SectionLeft || media.Enabled {
-		t.Fatalf("media = %+v", media)
-	}
-	if update := moduleByID(t, values.Modules, "updates"); update.Order != 0 {
-		t.Fatalf("negative order update = %+v, want renumbered first", update)
-	}
-}
-
-func TestLoadMigratesLegacyNixModuleToUpdates(t *testing.T) {
-	writeLayout(t, `{
-  "version": 1,
-  "settings": {"textModules": ["cpu", "nix"]},
-  "modules": [
-    {"id": "clock", "enabled": true, "section": "right", "order": 0},
-    {"id": "nix", "enabled": false, "section": "left", "order": 0},
-    {"id": "cpu", "enabled": true, "section": "right", "order": 1}
-  ]
-}`)
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	update := moduleByID(t, values.Modules, "updates")
-	if update.Enabled || update.Section != SectionLeft || update.Order != 0 {
-		t.Fatalf("migrated updates = %+v, want the legacy row's disabled left slot", update)
-	}
-	if len(values.TextModules) != 2 || values.TextModules[0] != "cpu" || values.TextModules[1] != "updates" {
-		t.Fatalf("textModules = %v, want [cpu updates]", values.TextModules)
-	}
-}
-
-func TestMissingModulesAreAppendedEnabledInTheirDefaultSection(t *testing.T) {
-	writeLayout(t, `{
-  "version": 1,
-  "modules": [
-    {"id": "media", "enabled": false, "section": "center", "order": 0},
-    {"id": "clock", "enabled": true, "section": "right", "order": 0}
-  ]
-}`)
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	clock := moduleByID(t, values.Modules, "clock")
-	battery := moduleByID(t, values.Modules, "battery")
-	if clock.Order != 0 || battery.Order <= clock.Order {
-		t.Fatalf("clock=%d battery=%d, want battery appended after clock", clock.Order, battery.Order)
-	}
-	if !battery.Enabled {
-		t.Fatal("a missing module was appended disabled")
-	}
-	if media := moduleByID(t, values.Modules, "media"); media.Enabled || media.Section != SectionCenter {
-		t.Fatalf("disabled media slot = %+v, want it kept and disabled", media)
-	}
-	if workspaces := moduleByID(t, values.Modules, "workspaces"); workspaces.Section != SectionLeft || !workspaces.Enabled {
-		t.Fatalf("workspaces = %+v, want appended on the left", workspaces)
-	}
-}
-
-func TestSaveModulesDropsUnknownAndRenumbers(t *testing.T) {
-	configDir(t)
-	input := []Module{
-		{ID: "clock", Enabled: true, Section: SectionRight, Order: 12},
-		{ID: "ghost", Enabled: true, Section: SectionRight, Order: 0},
-		{ID: "clock", Enabled: false, Section: SectionLeft, Order: 0},
-		{ID: "cpu", Enabled: false, Section: SectionRight, Order: 12},
-		{ID: "workspaces", Enabled: true, Section: SectionLeft, Order: 5},
-		{ID: "media", Enabled: true, Section: SectionCenter, Order: 5},
-	}
-	if err := SaveModules(input); err != nil {
-		t.Fatalf("SaveModules() = %v", err)
-	}
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	orders := map[Section]int{}
-	for _, module := range values.Modules {
-		if module.ID == "ghost" {
-			t.Fatal("SaveModules kept an unknown id")
-		}
-		if module.Order != orders[module.Section] {
-			t.Fatalf("%s order = %d, want %d", module.ID, module.Order, orders[module.Section])
-		}
-		orders[module.Section]++
-	}
-	if clock := moduleByID(t, values.Modules, "clock"); !clock.Enabled {
-		t.Fatal("the duplicate clock replaced the first entry")
-	}
-	if cpu := moduleByID(t, values.Modules, "cpu"); cpu.Enabled {
-		t.Fatal("the disabled slot was lost")
-	}
-}
-
-func TestSaveModulesRejectsAMalformedFile(t *testing.T) {
-	path := writeLayout(t, `{ not json`)
-	if err := SaveModules(DefaultModules()); err == nil {
-		t.Fatal("SaveModules() accepted a malformed file")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read layout: %v", err)
-	}
-	if string(data) != "{ not json" {
-		t.Fatalf("malformed file was modified: %q", data)
-	}
-}
-
-func TestAllThreeSavePathsShareTheLock(t *testing.T) {
-	configDir(t)
-	updateMu.Lock()
-	done := make(chan error, 3)
-	go func() { done <- SaveMediaPlayer("mpd") }()
-	go func() { done <- SaveTextModules([]string{"cpu"}) }()
-	go func() { done <- SaveModules(DefaultModules()) }()
-	select {
-	case err := <-done:
-		updateMu.Unlock()
-		t.Fatalf("a save completed while the file lock was held: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
-	updateMu.Unlock()
-	for i := 0; i < 3; i++ {
-		if err := <-done; err != nil {
-			t.Fatalf("save = %v", err)
-		}
-	}
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if values.MediaPlayer != "mpd" || len(values.TextModules) != 1 || len(values.Modules) != len(ModuleIDs) {
-		t.Fatalf("concurrent saves lost a key: %+v", values)
-	}
-}
-
-func TestConcurrentModuleAndSettingsSavesPreserveAllKeys(t *testing.T) {
-	configDir(t)
-	var wait sync.WaitGroup
-	for i := 0; i < 20; i++ {
-		wait.Add(3)
-		go func(player string) {
-			defer wait.Done()
-			if err := SaveMediaPlayer(player); err != nil {
-				t.Errorf("SaveMediaPlayer(%q) = %v", player, err)
-			}
-		}(fmt.Sprintf("player-%d", i))
-		go func() {
-			defer wait.Done()
-			if err := SaveTextModules([]string{"cpu", "battery"}); err != nil {
-				t.Errorf("SaveTextModules() = %v", err)
-			}
-		}()
-		go func() {
-			defer wait.Done()
-			if err := SaveModules(DefaultModules()); err != nil {
-				t.Errorf("SaveModules() = %v", err)
-			}
-		}()
-	}
-	wait.Wait()
-
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if values.MediaPlayer == "" {
-		t.Fatal("concurrent saves dropped mediaPlayer")
-	}
-	if len(values.TextModules) != 2 {
-		t.Fatalf("concurrent saves dropped textModules: %v", values.TextModules)
-	}
-	if len(values.Modules) != len(ModuleIDs) {
-		t.Fatalf("concurrent saves dropped modules: %d rows", len(values.Modules))
-	}
-}
-
-func TestMissingModulesKeyUsesDefaults(t *testing.T) {
-	directory := configDir(t)
-	path := filepath.Join(directory, "obar", "layout.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(`{"version":1,"settings":{"mediaPlayer":"mpd"}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if values.MediaPlayer != "mpd" {
-		t.Fatalf("MediaPlayer = %q, want mpd", values.MediaPlayer)
-	}
-	want := DefaultModules()
-	if len(values.Modules) != len(want) {
-		t.Fatalf("modules = %d rows, want the %d shipped defaults", len(values.Modules), len(want))
-	}
-	for index := range want {
-		if values.Modules[index] != want[index] {
-			t.Fatalf("modules[%d] = %+v, want %+v", index, values.Modules[index], want[index])
-		}
-	}
-}
-
-func TestBarStateRoundTrip(t *testing.T) {
-	configDir(t)
-	if err := SaveMediaPlayer("mpd"); err != nil {
-		t.Fatalf("SaveMediaPlayer() = %v", err)
-	}
-	if err := SaveTextModules([]string{"cpu"}); err != nil {
-		t.Fatalf("SaveTextModules() = %v", err)
-	}
-	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true); err != nil {
-		t.Fatalf("SaveBarState() = %v", err)
-	}
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if values.BarPosition != BarPositionTop || values.TrayMode != TrayModeDrawer {
-		t.Fatalf("bar state = %q/%q, want top/drawer", values.BarPosition, values.TrayMode)
-	}
-	if values.SurfaceOpacity != SurfaceOpacityDimmed || !values.MediaCompact {
-		t.Fatalf("appearance = %q/%v, want dim/compact", values.SurfaceOpacity, values.MediaCompact)
-	}
-	if values.MediaPlayer != "mpd" {
-		t.Fatalf("MediaPlayer = %q, want mpd preserved", values.MediaPlayer)
-	}
-	if len(values.TextModules) != 1 || values.TextModules[0] != "cpu" {
-		t.Fatalf("TextModules = %v, want [cpu] preserved", values.TextModules)
-	}
-
-	if err := SaveViewState(BarPositionBottom, TrayModeNormal, SurfaceOpacityOpaque, false); err != nil {
-		t.Fatalf("SaveBarState() = %v", err)
+		t.Fatalf("SaveTextModules(nil) = %v", err)
 	}
 	values, err = Load()
 	if err != nil {
 		t.Fatalf("Load() = %v", err)
 	}
-	if values.BarPosition != BarPositionBottom || values.TrayMode != TrayModeNormal {
-		t.Fatalf("bar state = %q/%q, want bottom/normal", values.BarPosition, values.TrayMode)
-	}
-	if values.SurfaceOpacity != SurfaceOpacityOpaque || values.MediaCompact {
-		t.Fatalf("appearance = %q/%v, want opaque/full", values.SurfaceOpacity, values.MediaCompact)
+	if len(values.TextModules) != 0 {
+		t.Fatalf("TextModules = %v, want empty", values.TextModules)
 	}
 }
 
-func TestLoadViewStateDefaultsForAbsentOrInvalidValues(t *testing.T) {
-	for name, contents := range map[string]string{
-		"absent":  `{"version": 1, "settings": {}}`,
-		"invalid": `{"version": 1, "settings": {"barPosition": "middle", "trayMode": "wide", "surfaceOpacity": "hazy", "mediaCompact": "yes"}}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			writeLayout(t, contents)
-			values, err := Load()
-			if err != nil {
-				t.Fatalf("Load() = %v", err)
-			}
-			if values.BarPosition != "" || values.TrayMode != "" {
-				t.Fatalf("bar state = %q/%q, want empty defaults", values.BarPosition, values.TrayMode)
-			}
-			if values.SurfaceOpacity != "" || values.MediaCompact {
-				t.Fatalf("appearance = %q/%v, want empty/full defaults", values.SurfaceOpacity, values.MediaCompact)
-			}
-		})
-	}
-}
-
-func TestLoadOverlayPositionsDefaultsForAbsentOrInvalidValues(t *testing.T) {
-	for name, contents := range map[string]string{
-		"absent":     `{"version": 1, "settings": {}}`,
-		"invalid":    `{"version": 1, "settings": {"notifyPosition": "middle", "osdPosition": 3}}`,
-		"non-string": `{"version": 1, "settings": {"notifyPosition": true, "osdPosition": ["top"]}}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			writeLayout(t, contents)
-			values, err := Load()
-			if err != nil {
-				t.Fatalf("Load() = %v", err)
-			}
-			if values.NotifyPosition != "" || values.OSDPosition != "" {
-				t.Fatalf("positions = %q/%q, want empty defaults", values.NotifyPosition, values.OSDPosition)
-			}
-		})
-	}
-}
-
-func TestLoadOverlayPositionsAreIndependent(t *testing.T) {
-	for _, position := range []string{OverlayPositionAuto, OverlayPositionTop, OverlayPositionBottom} {
-		t.Run(position, func(t *testing.T) {
-			writeLayout(t, `{"version": 1, "settings": {"notifyPosition": "`+position+`", "osdPosition": "`+position+`"}}`)
-			values, err := Load()
-			if err != nil {
-				t.Fatalf("Load() = %v", err)
-			}
-			if values.NotifyPosition != position || values.OSDPosition != position {
-				t.Fatalf("positions = %q/%q, want %q for both", values.NotifyPosition, values.OSDPosition, position)
-			}
-		})
-	}
-
-	writeLayout(t, `{"version": 1, "settings": {"notifyPosition": "top", "osdPosition": "bottom"}}`)
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if values.NotifyPosition != OverlayPositionTop || values.OSDPosition != OverlayPositionBottom {
-		t.Fatalf("positions = %q/%q, want top/bottom independently", values.NotifyPosition, values.OSDPosition)
-	}
-}
-
-func TestSaveViewStatePreservesOverlayPositions(t *testing.T) {
-	path := writeLayout(t, `{
-  "version": 1,
-  "settings": {"notifyPosition": "top", "osdPosition": "bottom"}
-}`)
-	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true); err != nil {
-		t.Fatalf("SaveViewState() = %v", err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read layout: %v", err)
-	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("layout json: %v", err)
-	}
-	settings, _ := document["settings"].(map[string]any)
-	if settings["notifyPosition"] != OverlayPositionTop || settings["osdPosition"] != OverlayPositionBottom {
-		t.Fatalf("overlay positions = %#v, want top/bottom preserved", settings)
-	}
-
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if values.NotifyPosition != OverlayPositionTop || values.OSDPosition != OverlayPositionBottom {
-		t.Fatalf("loaded positions = %q/%q, want top/bottom preserved", values.NotifyPosition, values.OSDPosition)
-	}
-}
-
-func TestSaveModulesPreservesOverlayPositions(t *testing.T) {
-	path := writeLayout(t, `{
-  "version": 1,
-  "settings": {"notifyPosition": "bottom", "osdPosition": "top"}
-}`)
-	if err := SaveModules(DefaultModules()); err != nil {
-		t.Fatalf("SaveModules() = %v", err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read layout: %v", err)
-	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("layout json: %v", err)
-	}
-	settings, _ := document["settings"].(map[string]any)
-	if settings["notifyPosition"] != OverlayPositionBottom || settings["osdPosition"] != OverlayPositionTop {
-		t.Fatalf("overlay positions = %#v, want bottom/top preserved", settings)
-	}
-}
-
-func TestSaveViewStatePreservesSettingsAndUnknownKeys(t *testing.T) {
-	path := writeLayout(t, `{
-  "version": 1,
-  "settings": {"mediaPlayer": "brave", "textModules": ["wifi"], "aiProvider": "opencode-go", "future": [1]},
-  "modules": [{"id": "clock", "enabled": true, "section": "right", "order": 0}],
-  "futureKey": {"kept": true}
-}`)
-	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true); err != nil {
-		t.Fatalf("SaveBarState() = %v", err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read layout: %v", err)
-	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("layout json: %v", err)
-	}
-	settings, _ := document["settings"].(map[string]any)
-	if settings["mediaPlayer"] != "brave" || settings["aiProvider"] != "opencode-go" {
-		t.Fatalf("settings = %#v", settings)
-	}
-	if list, _ := settings["textModules"].([]any); len(list) != 1 || list[0] != "wifi" {
-		t.Fatalf("settings.textModules = %#v", settings["textModules"])
-	}
-	if settings["barPosition"] != BarPositionTop || settings["trayMode"] != TrayModeDrawer {
-		t.Fatalf("bar state = %#v", settings)
-	}
-	if settings["surfaceOpacity"] != SurfaceOpacityDimmed || settings["mediaCompact"] != true {
-		t.Fatalf("appearance = %#v", settings)
-	}
-	if modules, _ := document["modules"].([]any); len(modules) != 1 {
-		t.Fatalf("modules = %#v, want the original list", document["modules"])
-	}
-	if future, _ := document["futureKey"].(map[string]any); future["kept"] != true {
-		t.Fatalf("futureKey = %#v, want it preserved", document["futureKey"])
-	}
-}
-
-func TestSaveViewStateRejectsAMalformedFile(t *testing.T) {
-	path := writeLayout(t, `{ not json`)
-	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true); err == nil {
-		t.Fatal("SaveBarState() accepted a malformed file")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read layout: %v", err)
-	}
-	if string(data) != "{ not json" {
-		t.Fatalf("malformed file was modified: %q", data)
-	}
-}
-
-func TestLoadRejectsAnOversizedFile(t *testing.T) {
-	directory := configDir(t)
-	path := filepath.Join(directory, "obar", "layout.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	data := `{"version": 1, "settings": {"mediaPlayer": "mpd"}}` + strings.Repeat(" ", maxLayoutFileBytes)
-	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "too large") {
-		t.Fatalf("Load() = %v, want a too-large error", err)
-	}
-}
-
-func TestSaveViewStateRejectsInvalidValues(t *testing.T) {
+func TestAllTenTextModulesRoundTrip(t *testing.T) {
 	configDir(t)
-	if err := SaveViewState("middle", TrayModeNormal, SurfaceOpacityOpaque, false); err == nil {
-		t.Fatal("SaveViewState accepted an invalid position")
+	all := []string{"updates", "bluetooth", "battery", "volume", "wifi", "github", "ai", "disk", "memory", "cpu"}
+	if err := SaveTextModules(all); err != nil {
+		t.Fatalf("SaveTextModules() = %v", err)
 	}
-	if err := SaveViewState(BarPositionTop, "wide", SurfaceOpacityOpaque, false); err == nil {
-		t.Fatal("SaveViewState accepted an invalid tray mode")
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
 	}
-	if err := SaveViewState(BarPositionTop, TrayModeNormal, "hazy", false); err == nil {
-		t.Fatal("SaveViewState accepted an invalid surface opacity")
+	if !reflect.DeepEqual(values.TextModules, TextModuleIDs[:]) {
+		t.Fatalf("TextModules = %v, want %v", values.TextModules, TextModuleIDs)
 	}
 }
 
-func TestNewFileDefaultsTo0600(t *testing.T) {
+func TestModulesRoundTripAndCustomHiddenSection(t *testing.T) {
 	configDir(t)
 	if err := SaveMediaPlayer("mpd"); err != nil {
 		t.Fatalf("SaveMediaPlayer() = %v", err)
 	}
-	info, err := os.Stat(layoutPath(t))
-	if err != nil {
-		t.Fatalf("stat layout: %v", err)
+	mods := DefaultModules()
+	for i := range mods {
+		switch mods[i].ID {
+		case "workspaces":
+			mods[i].Order = 1
+		case "clock":
+			mods[i].Section = SectionLeft
+			mods[i].Order = 0
+		case "cpu":
+			mods[i].Enabled = false
+			mods[i].Section = SectionCenter
+		case "github":
+			mods[i].Enabled = false
+		}
 	}
-	if got := info.Mode().Perm(); got != 0o600 {
-		t.Fatalf("new file mode = %o, want 0600", got)
-	}
-}
-
-func TestSavePreservesExistingMode(t *testing.T) {
-	for _, mode := range []os.FileMode{0o600, 0o640} {
-		t.Run(fmt.Sprintf("%o", mode), func(t *testing.T) {
-			directory := configDir(t)
-			path := filepath.Join(directory, "obar", "layout.json")
-			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-				t.Fatalf("mkdir: %v", err)
-			}
-			if err := os.WriteFile(path, []byte(`{"version": 1}`), mode); err != nil {
-				t.Fatalf("write: %v", err)
-			}
-			if err := SaveMediaPlayer("mpd"); err != nil {
-				t.Fatalf("SaveMediaPlayer() = %v", err)
-			}
-			info, err := os.Stat(path)
-			if err != nil {
-				t.Fatalf("stat: %v", err)
-			}
-			if got := info.Mode().Perm(); got != mode {
-				t.Fatalf("mode after save = %o, want %o preserved", got, mode)
-			}
-		})
-	}
-}
-
-func TestBorderRadiusSettingValidation(t *testing.T) {
-	tests := []struct {
-		name string
-		body string
-		want *int
-	}{
-		{name: "absent", body: `{"version": 1, "settings": {}}`, want: nil},
-		{name: "zero", body: `{"version": 1, "settings": {"borderRadius": 0}}`, want: intPointer(0)},
-		{name: "eight", body: `{"version": 1, "settings": {"borderRadius": 8}}`, want: intPointer(8)},
-		{name: "clamped", body: `{"version": 1, "settings": {"borderRadius": 99}}`, want: intPointer(BorderRadiusMax)},
-		{name: "negative", body: `{"version": 1, "settings": {"borderRadius": -4}}`, want: nil},
-		{name: "fractional", body: `{"version": 1, "settings": {"borderRadius": 4.5}}`, want: nil},
-		{name: "string", body: `{"version": 1, "settings": {"borderRadius": "8"}}`, want: nil},
-		{name: "bool", body: `{"version": 1, "settings": {"borderRadius": true}}`, want: nil},
-		{name: "object", body: `{"version": 1, "settings": {"borderRadius": {"v": 8}}}`, want: nil},
-		{name: "array", body: `{"version": 1, "settings": {"borderRadius": [8]}}`, want: nil},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			writeLayout(t, test.body)
-			values, err := Load()
-			if err != nil {
-				t.Fatalf("Load() = %v", err)
-			}
-			switch {
-			case test.want == nil && values.BorderRadius != nil:
-				t.Fatalf("BorderRadius = %d, want nil", *values.BorderRadius)
-			case test.want != nil && values.BorderRadius == nil:
-				t.Fatalf("BorderRadius = nil, want %d", *test.want)
-			case test.want != nil && *values.BorderRadius != *test.want:
-				t.Fatalf("BorderRadius = %d, want %d", *values.BorderRadius, *test.want)
-			}
-		})
-	}
-}
-
-func TestBorderRadiusSurvivesViewStateAndModuleSaves(t *testing.T) {
-	writeLayout(t, `{
-  "version": 1,
-  "settings": {"borderRadius": 8, "mediaPlayer": "mpd"},
-  "modules": [{"id": "clock", "enabled": true, "section": "right", "order": 0}]
-}`)
-	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true); err != nil {
-		t.Fatalf("SaveViewState() = %v", err)
-	}
-	if got := layoutBorderRadius(t); got != 8 {
-		t.Fatalf("borderRadius after SaveViewState = %v, want 8", got)
-	}
-	if err := SaveMediaPlayer("brave"); err != nil {
-		t.Fatalf("SaveMediaPlayer() = %v", err)
-	}
-	if got := layoutBorderRadius(t); got != 8 {
-		t.Fatalf("borderRadius after SaveMediaPlayer = %v, want 8", got)
-	}
-	if err := SaveTextModules([]string{"cpu"}); err != nil {
-		t.Fatalf("SaveTextModules() = %v", err)
-	}
-	if got := layoutBorderRadius(t); got != 8 {
-		t.Fatalf("borderRadius after SaveTextModules = %v, want 8", got)
-	}
-	if err := SaveModules([]Module{{ID: "clock", Enabled: true, Section: SectionRight, Order: 0}}); err != nil {
+	if err := SaveModules(mods); err != nil {
 		t.Fatalf("SaveModules() = %v", err)
 	}
-	if got := layoutBorderRadius(t); got != 8 {
-		t.Fatalf("borderRadius after SaveModules = %v, want 8", got)
-	}
 	values, err := Load()
 	if err != nil {
 		t.Fatalf("Load() = %v", err)
 	}
-	if values.BorderRadius == nil || *values.BorderRadius != 8 {
-		t.Fatalf("reloaded BorderRadius = %v, want 8", values.BorderRadius)
+	if values.MediaPlayer != "mpd" {
+		t.Fatalf("MediaPlayer = %q, want mpd", values.MediaPlayer)
+	}
+	if clock := moduleByID(t, values.Modules, "clock"); !clock.Enabled || clock.Section != SectionLeft || clock.Order != 0 {
+		t.Fatalf("clock = %+v, want enabled left first", clock)
+	}
+	if cpu := moduleByID(t, values.Modules, "cpu"); cpu.Enabled || cpu.Section != SectionCenter {
+		t.Fatalf("cpu = %+v, want disabled in custom center section", cpu)
+	}
+	if gh := moduleByID(t, values.Modules, "github"); gh.Enabled || gh.Section != SectionRight {
+		t.Fatalf("github = %+v, want disabled in default right section", gh)
 	}
 }
 
-func TestDiskPathsDefaultWhenOmitted(t *testing.T) {
-	for name, contents := range map[string]string{
-		"absent":        `{"version": 1, "settings": {}}`,
-		"no settings":   `{"version": 1}`,
-		"non-object":    `{"version": 1, "settings": "nope"}`,
-		"non-array key": `{"version": 1, "settings": {"diskPaths": "/mnt/data"}}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			writeLayout(t, contents)
-			values, err := Load()
-			if err != nil {
-				t.Fatalf("Load() = %v", err)
-			}
-			if values.DiskPathsSet {
-				t.Fatal("DiskPathsSet = true, want false for a missing or non-array key")
-			}
-			assertDiskPathList(t, values.DiskPaths, DefaultDiskPaths)
-		})
-	}
-}
-
-func TestDiskPathsMissingFileUsesDefaults(t *testing.T) {
-	configDir(t)
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if values.DiskPathsSet {
-		t.Fatal("DiskPathsSet = true, want false without a layout file")
-	}
-	assertDiskPathList(t, values.DiskPaths, DefaultDiskPaths)
-}
-
-func TestDiskPathsExplicitEmptyStaysEmpty(t *testing.T) {
-	for name, contents := range map[string]string{
-		"empty": `{"version": 1, "settings": {"diskPaths": []}}`,
-		"blank": `{"version": 1, "settings": {"diskPaths": ["", "   "]}}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			writeLayout(t, contents)
-			values, err := Load()
-			if err != nil {
-				t.Fatalf("Load() = %v", err)
-			}
-			if !values.DiskPathsSet {
-				t.Fatal("DiskPathsSet = false, want true for a present array")
-			}
-			if len(values.DiskPaths) != 0 {
-				t.Fatalf("DiskPaths = %v, want an explicit empty list", values.DiskPaths)
-			}
-		})
-	}
-}
-
-func TestDiskPathsNormalizeAndDeduplicate(t *testing.T) {
-	writeLayout(t, `{
-  "version": 1,
-  "settings": {"diskPaths": [" ~/Projects ", "", "~/Projects", "/mnt/data", 7, "   ", "/data/games"]}
-}`)
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if !values.DiskPathsSet {
-		t.Fatal("DiskPathsSet = false, want true for a present array")
-	}
-	assertDiskPathList(t, values.DiskPaths, []string{"~/Projects", "/mnt/data", "/data/games"})
-}
-
-func TestDiskPathsCapAtMaxDiskPaths(t *testing.T) {
-	writeLayout(t, `{
-  "version": 1,
-  "settings": {"diskPaths": ["~/a", "~/b", "~/b", "~/c", "~/d", "~/e", "~/f", "~/g"]}
-}`)
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	want := []string{"~/a", "~/b", "~/c", "~/d", "~/e", "~/f"}
-	if MaxDiskPaths != 6 {
-		t.Fatalf("MaxDiskPaths = %d, want 6", MaxDiskPaths)
-	}
-	assertDiskPathList(t, values.DiskPaths, want)
-}
-
-func TestDiskPathsSurviveEverySettingsSave(t *testing.T) {
-	writeLayout(t, `{
-  "version": 1,
-  "settings": {"diskPaths": ["~/Projects", "/mnt/games"], "mediaPlayer": "mpd"},
-  "modules": [{"id": "clock", "enabled": true, "section": "right", "order": 0}]
-}`)
-	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true); err != nil {
-		t.Fatalf("SaveViewState() = %v", err)
-	}
-	assertLayoutDiskPaths(t, []string{"~/Projects", "/mnt/games"})
-	if err := SaveMediaPlayer("brave"); err != nil {
-		t.Fatalf("SaveMediaPlayer() = %v", err)
-	}
-	assertLayoutDiskPaths(t, []string{"~/Projects", "/mnt/games"})
-	if err := SaveTextModules([]string{"cpu"}); err != nil {
-		t.Fatalf("SaveTextModules() = %v", err)
-	}
-	assertLayoutDiskPaths(t, []string{"~/Projects", "/mnt/games"})
-	if err := SaveModules([]Module{{ID: "clock", Enabled: true, Section: SectionRight, Order: 0}}); err != nil {
-		t.Fatalf("SaveModules() = %v", err)
-	}
-	assertLayoutDiskPaths(t, []string{"~/Projects", "/mnt/games"})
-
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if len(values.DiskPaths) != 2 || values.DiskPaths[0] != "~/Projects" || values.DiskPaths[1] != "/mnt/games" {
-		t.Fatalf("reloaded DiskPaths = %v, want the configured paths", values.DiskPaths)
-	}
-}
-
-func TestExplicitEmptyDiskPathsSurviveEverySave(t *testing.T) {
-	writeLayout(t, `{
-  "version": 1,
-  "settings": {"diskPaths": []},
-  "modules": [{"id": "clock", "enabled": true, "section": "right", "order": 0}]
-}`)
-	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true); err != nil {
-		t.Fatalf("SaveViewState() = %v", err)
-	}
-	assertLayoutDiskPaths(t, nil)
-	if err := SaveModules([]Module{{ID: "clock", Enabled: true, Section: SectionRight, Order: 0}}); err != nil {
-		t.Fatalf("SaveModules() = %v", err)
-	}
-	assertLayoutDiskPaths(t, nil)
-
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if !values.DiskPathsSet || len(values.DiskPaths) != 0 {
-		t.Fatalf("reloaded DiskPaths = %v (set %v), want the explicit empty list", values.DiskPaths, values.DiskPathsSet)
-	}
-}
-
-// TestSettingsSaveSeedsDefaults: every settings save fills absent shipped
-// defaults so the owner can edit them, while preserving saved values.
-func TestSettingsSaveSeedsDefaults(t *testing.T) {
-	saves := map[string]struct {
-		save      func() error
-		overrides map[string]any
-	}{
-		"SaveMediaPlayer":    {func() error { return SaveMediaPlayer("brave") }, map[string]any{"mediaPlayer": "brave"}},
-		"SaveTextModules":    {func() error { return SaveTextModules([]string{"cpu"}) }, map[string]any{"textModules": []any{"cpu"}}},
-		"SaveModules":        {func() error { return SaveModules(DefaultModules()) }, nil},
-		"SaveWorkspaceStyle": {func() error { return SaveWorkspaceStyle(WorkspaceStylePills) }, map[string]any{"workspaceStyle": WorkspaceStylePills}},
-		"SaveViewState":      {func() error { return SaveViewState(BarPositionTop, TrayModeNormal, SurfaceOpacityOpaque, false) }, map[string]any{"barPosition": BarPositionTop}},
-	}
-	for name, test := range saves {
-		t.Run(name, func(t *testing.T) {
-			configDir(t)
-			if err := test.save(); err != nil {
-				t.Fatalf("%s() = %v", name, err)
-			}
-			document := layoutDocument(t)
-			assertDefaultSettings(t, document["settings"], test.overrides)
-			assertDefaultModules(t, document)
-			values, err := Load()
-			if err != nil {
-				t.Fatalf("Load() = %v", err)
-			}
-			if !values.DiskPathsSet || !values.TimerProgress {
-				t.Fatalf("seeded values = set:%v timer:%v, want true/true", values.DiskPathsSet, values.TimerProgress)
-			}
-			assertDiskPathList(t, values.DiskPaths, DefaultDiskPaths)
-		})
-	}
-}
-
-// TestSeedDefaultsAddsMissingKeysOnce: the startup seed upgrades an existing
-// file with all absent settings and top-level keys in one write, never rewrites
-// a present value or unknown key, and leaves the complete file untouched.
-func TestSeedDefaultsAddsMissingKeysOnce(t *testing.T) {
-	tests := []struct {
-		name      string
-		contents  string
-		overrides map[string]any
-		options   map[string]any
-	}{
-		{
-			name:      "partial",
-			contents:  `{"version": 1, "settings": {"mediaPlayer": "mpd", "future": {"kept": true}}, "unknownTop": true}`,
-			overrides: map[string]any{"mediaPlayer": "mpd"},
-		},
-		{
-			name:     "empty settings",
-			contents: `{"version": 1, "settings": {"future": {"kept": true}}, "unknownTop": true}`,
-		},
-		{
-			name:      "explicit empty wallpaper directory",
-			contents:  `{"version": 1, "settings": {"wallpaperDir": "", "future": {"kept": true}}, "unknownTop": true}`,
-			overrides: map[string]any{"wallpaperDir": ""},
-		},
-		{
-			name:      "explicit empty list",
-			contents:  `{"version": 1, "settings": {"diskPaths": [], "future": {"kept": true}}, "unknownTop": true}`,
-			overrides: map[string]any{"diskPaths": []any{}},
-		},
-		{
-			name:      "custom list",
-			contents:  `{"version": 1, "settings": {"diskPaths": ["~/Games"], "future": {"kept": true}}, "unknownTop": true}`,
-			overrides: map[string]any{"diskPaths": []any{"~/Games"}},
-		},
-		{
-			name:      "timer false",
-			contents:  `{"version": 1, "settings": {"timerProgress": false, "future": {"kept": true}}, "unknownTop": true}`,
-			overrides: map[string]any{"timerProgress": false},
-		},
-		{
-			name:     "keeps options",
-			contents: `{"version": 1, "_options": {"custom": true}, "settings": {"future": {"kept": true}}, "unknownTop": true}`,
-			options:  map[string]any{"custom": true},
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			writeLayout(t, test.contents)
-			if err := SeedDefaults(); err != nil {
-				t.Fatalf("SeedDefaults() = %v", err)
-			}
-			document := layoutDocument(t)
-			assertDefaultSettings(t, document["settings"], test.overrides)
-			assertLayoutSettingsPreserved(t)
-			if test.options != nil && !reflect.DeepEqual(document["_options"], test.options) {
-				t.Fatalf("_options = %#v, want %#v preserved", document["_options"], test.options)
-			}
-			old := time.Unix(1000, 0)
-			if err := os.Chtimes(layoutPath(t), old, old); err != nil {
-				t.Fatalf("chtimes: %v", err)
-			}
-			if err := SeedDefaults(); err != nil {
-				t.Fatalf("second SeedDefaults() = %v", err)
-			}
-			assertLayoutModTime(t, old)
-		})
-	}
-}
-
-// TestSeedDefaultsCreatesMissingConfig: startup creates version, default
-// modules and all thirteen settings on a missing file, with no metadata block
-// and no second write on the next run.
-func TestSeedDefaultsCreatesMissingConfig(t *testing.T) {
+func TestConcurrentSavesPreserveAllKeys(t *testing.T) {
 	configDir(t)
 	if err := SeedDefaults(); err != nil {
 		t.Fatalf("SeedDefaults() = %v", err)
 	}
-	document := layoutDocument(t)
-	if document["version"] != float64(1) {
-		t.Fatalf("version = %#v, want 1", document["version"])
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		errs <- SaveMediaPlayer("mpd")
+	}()
+	go func() {
+		defer wg.Done()
+		errs <- SaveTextModules([]string{"cpu", "memory"})
+	}()
+	go func() {
+		defer wg.Done()
+		errs <- SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true, WorkspaceStylePills)
+	}()
+	go func() {
+		defer wg.Done()
+		mods := DefaultModules()
+		for i := range mods {
+			if mods[i].ID == "github" {
+				mods[i].Enabled = false
+			}
+		}
+		errs <- SaveModules(mods)
+	}()
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent save failed: %v", err)
+		}
 	}
-	assertDefaultModules(t, document)
-	assertDefaultSettings(t, document["settings"], nil)
-	settings, _ := document["settings"].(map[string]any)
-	if len(settings) != len(defaultSettings()) {
-		t.Fatalf("settings has %d keys, want all defaults", len(settings))
-	}
-	if _, ok := document["_options"]; ok {
-		t.Fatalf("SeedDefaults generated _options: %#v", document["_options"])
-	}
-	info, err := os.Stat(layoutPath(t))
+
+	values, err := Load()
 	if err != nil {
-		t.Fatalf("stat layout: %v", err)
+		t.Fatalf("Load() = %v", err)
 	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("new file mode = %o, want 0600", info.Mode().Perm())
+	if values.MediaPlayer != "mpd" || values.BarPosition != BarPositionTop || values.TrayMode != TrayModeDrawer ||
+		values.SurfaceOpacity != SurfaceOpacityDimmed || !values.MediaCompact || values.WorkspaceStyle != WorkspaceStylePills {
+		t.Fatalf("values = %+v", values)
 	}
-	old := time.Unix(1000, 0)
-	if err := os.Chtimes(layoutPath(t), old, old); err != nil {
-		t.Fatalf("chtimes: %v", err)
+	if !reflect.DeepEqual(values.TextModules, []string{"cpu", "memory"}) {
+		t.Fatalf("TextModules = %v", values.TextModules)
 	}
+	if gh := moduleByID(t, values.Modules, "github"); gh.Enabled {
+		t.Fatalf("github = %+v, want disabled", gh)
+	}
+}
+
+func TestViewStateValidationAndOverlayPreservation(t *testing.T) {
+	configDir(t)
+	writeConfigFile(t, `[bar]
+position = "bottom"
+border_radius = 10
+
+[overlays]
+notify_position = "top"
+osd_position = "bottom"
+
+[timer]
+progress = false
+
+[disk]
+paths = []
+`)
+	if err := SaveViewState("middle", TrayModeNormal, SurfaceOpacityOpaque, false); err == nil {
+		t.Fatal("accepted invalid bar position")
+	}
+	if err := SaveViewState(BarPositionTop, "wide", SurfaceOpacityOpaque, false); err == nil {
+		t.Fatal("accepted invalid tray mode")
+	}
+	if err := SaveViewState(BarPositionTop, TrayModeNormal, "hazy", false); err == nil {
+		t.Fatal("accepted invalid opacity")
+	}
+	if err := SaveViewState(BarPositionTop, TrayModeNormal, SurfaceOpacityOpaque, false, "dots"); err == nil {
+		t.Fatal("accepted invalid workspace style")
+	}
+	if err := SaveWorkspaceStyle("dots"); err == nil {
+		t.Fatal("SaveWorkspaceStyle accepted invalid style")
+	}
+
+	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true, WorkspaceStylePills); err != nil {
+		t.Fatalf("SaveViewState() = %v", err)
+	}
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.BarPosition != BarPositionTop || values.TrayMode != TrayModeDrawer ||
+		values.SurfaceOpacity != SurfaceOpacityDimmed || !values.MediaCompact ||
+		values.WorkspaceStyle != WorkspaceStylePills {
+		t.Fatalf("view state = %+v", values)
+	}
+	if values.NotifyPosition != OverlayPositionTop || values.OSDPosition != OverlayPositionBottom {
+		t.Fatalf("overlays not preserved: %+v", values)
+	}
+	if values.BorderRadius == nil || *values.BorderRadius != 10 {
+		t.Fatalf("BorderRadius = %v, want 10", values.BorderRadius)
+	}
+	if values.TimerProgress {
+		t.Fatal("TimerProgress became true, want false preserved")
+	}
+	if !values.DiskPathsSet || len(values.DiskPaths) != 0 {
+		t.Fatalf("explicit empty disk paths lost: set=%v paths=%v", values.DiskPathsSet, values.DiskPaths)
+	}
+}
+
+func TestBorderRadiusClampingAndDiskPaths(t *testing.T) {
+	configDir(t)
+	writeConfigFile(t, `[bar]
+border_radius = 99
+
+[disk]
+paths = [" ~/a ", "", "~/a", "/b", "/c", "/d", "/e", "/f", "/g", "/h"]
+`)
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.BorderRadius == nil || *values.BorderRadius != BorderRadiusMax {
+		t.Fatalf("BorderRadius = %v, want %d", values.BorderRadius, BorderRadiusMax)
+	}
+	assertDiskPathList(t, values.DiskPaths, []string{"~/a", "/b", "/c", "/d", "/e", "/f"})
+
+	writeConfigFile(t, "[bar]\nborder_radius = -5\n")
+	values, err = Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.BorderRadius != nil {
+		t.Fatalf("negative border_radius = %v, want nil", *values.BorderRadius)
+	}
+}
+
+func TestSeedDefaultsCreatesMissingAndFillsOnlyAbsentKeys(t *testing.T) {
+	configDir(t)
+	if err := SeedDefaults(); err != nil {
+		t.Fatalf("SeedDefaults() = %v", err)
+	}
+	path := configPath(t)
+	first, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read seeded config: %v", err)
+	}
+	values, err := Load()
+	if err != nil {
+		t.Fatalf("Load() = %v", err)
+	}
+	if values.BarPosition != BarPositionBottom || values.WallpaperDir != wallpaper.DefaultConfigDir() ||
+		values.BorderRadius == nil || *values.BorderRadius != 0 || !values.TimerProgress {
+		t.Fatalf("seeded values = %+v", values)
+	}
+	if _, err := LoadReload(); err != nil {
+		t.Fatalf("LoadReload() on seeded config = %v", err)
+	}
+
+	// Second SeedDefaults on a complete valid config must not rewrite the file.
+	infoBefore, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	time.Sleep(15 * time.Millisecond)
 	if err := SeedDefaults(); err != nil {
 		t.Fatalf("second SeedDefaults() = %v", err)
 	}
-	assertLayoutModTime(t, old)
-}
+	infoAfter, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat after: %v", err)
+	}
+	if !infoAfter.ModTime().Equal(infoBefore.ModTime()) {
+		t.Fatalf("SeedDefaults rewrote complete config.toml")
+	}
+	after, _ := os.ReadFile(path)
+	if string(after) != string(first) {
+		t.Fatalf("SeedDefaults changed complete config.toml")
+	}
 
-// TestSeedDefaultsLeavesCompleteValidConfigUntouched verifies explicit values,
-// unknown keys and existing modes survive an unchanged valid config, and a
-// legacy nix row still migrates on load.
-func TestSeedDefaultsLeavesCompleteValidConfigUntouched(t *testing.T) {
-	path := writeLayout(t, `{
-  "version": 1,
-  "settings": {
-    "mediaPlayer": "",
-    "wallpaperDir": " ~/Art ",
-    "textModules": [],
-    "barPosition": "top",
-    "trayMode": "drawer",
-    "surfaceOpacity": "dim",
-    "mediaCompact": true,
-    "timerProgress": false,
-    "notifyPosition": "top",
-    "osdPosition": "bottom",
-    "borderRadius": 8,
-    "diskPaths": [],
-    "workspaceStyle": "pills",
-    "future": {"kept": true}
-  },
-  "modules": [
-    {"id": "nix", "enabled": false, "section": "left", "order": 0},
-    {"id": "clock", "enabled": true, "section": "right", "order": 0}
-  ],
-  "_options": {"kept": true},
-  "unknownTop": true
-}`)
-	if err := os.Chmod(path, 0o640); err != nil {
-		t.Fatalf("chmod: %v", err)
-	}
-	old := time.Unix(1000, 0)
-	if err := os.Chtimes(path, old, old); err != nil {
-		t.Fatalf("chtimes: %v", err)
-	}
+	// Partial config: SeedDefaults fills missing keys while preserving comments and present values.
+	partial := "# keep comment\n[bar]\nposition = \"top\"\n"
+	writeConfigFile(t, partial)
 	if err := SeedDefaults(); err != nil {
-		t.Fatalf("SeedDefaults() = %v", err)
+		t.Fatalf("SeedDefaults(partial) = %v", err)
 	}
-	assertLayoutModTime(t, old)
-	info, err := os.Stat(path)
+	seeded, _ := os.ReadFile(path)
+	if !strings.Contains(string(seeded), "# keep comment") {
+		t.Fatalf("SeedDefaults dropped comment:\n%s", seeded)
+	}
+	values, err = Load()
 	if err != nil {
-		t.Fatalf("stat layout: %v", err)
+		t.Fatalf("Load(partial) = %v", err)
 	}
-	if info.Mode().Perm() != 0o640 {
-		t.Fatalf("mode = %o, want 0640 preserved", info.Mode().Perm())
+	if values.BarPosition != BarPositionTop {
+		t.Fatalf("BarPosition = %q, want top preserved", values.BarPosition)
 	}
-	document := layoutDocument(t)
-	assertLayoutSettingsPreserved(t)
-	if !reflect.DeepEqual(document["_options"], map[string]any{"kept": true}) {
-		t.Fatalf("_options = %#v, want it preserved", document["_options"])
-	}
-	settings, _ := document["settings"].(map[string]any)
-	want := map[string]any{
-		"mediaPlayer": "", "textModules": []any{}, "barPosition": BarPositionTop,
-		"wallpaperDir": " ~/Art ",
-		"trayMode":     TrayModeDrawer, "surfaceOpacity": SurfaceOpacityDimmed,
-		"mediaCompact": true, "timerProgress": false, "notifyPosition": OverlayPositionTop,
-		"osdPosition": OverlayPositionBottom, "borderRadius": float64(8),
-		"diskPaths": []any{}, "workspaceStyle": WorkspaceStylePills,
-	}
-	for key, value := range want {
-		if !reflect.DeepEqual(settings[key], value) {
-			t.Fatalf("settings.%s = %#v, want %#v preserved", key, settings[key], value)
-		}
-	}
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if values.WallpaperDir != "~/Art" {
-		t.Fatalf("WallpaperDir = %q", values.WallpaperDir)
-	}
-	if updated := moduleByID(t, values.Modules, "updates"); updated.Enabled || updated.Section != SectionLeft || updated.Order != 0 {
-		t.Fatalf("migrated updates = %+v, want legacy nix row", updated)
+	if values.SurfaceOpacity != SurfaceOpacityOpaque || values.WallpaperDir != wallpaper.DefaultConfigDir() {
+		t.Fatalf("missing keys were not seeded: %+v", values)
 	}
 }
 
-func TestSeedDefaultsLeavesMalformedSettingsAlone(t *testing.T) {
-	for name, contents := range map[string]string{
-		"invalid json": `{ not json`,
-		"null top":     `null`,
-		"array top":    `[]`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			path := writeLayout(t, contents)
-			if err := SeedDefaults(); err == nil {
-				t.Fatal("SeedDefaults() accepted a malformed file")
-			}
-			if err := SaveMediaPlayer("mpd"); err == nil {
-				t.Fatal("SaveMediaPlayer() accepted a malformed file")
-			}
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatalf("read layout: %v", err)
-			}
-			if string(data) != contents {
-				t.Fatalf("malformed file was modified: %q", data)
-			}
-		})
-	}
-
-	for name, contents := range map[string]string{
-		"non-object settings": `{"version": 1, "settings": "nope"}`,
-		"null settings":       `{"version": 1, "settings": null}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			writeLayout(t, contents)
-			old := time.Unix(1000, 0)
-			if err := os.Chtimes(layoutPath(t), old, old); err != nil {
-				t.Fatalf("chtimes: %v", err)
-			}
-			if err := SeedDefaults(); err != nil {
-				t.Fatalf("SeedDefaults() with %s = %v", name, err)
-			}
-			assertLayoutModTime(t, old)
-		})
-	}
-}
-
-func TestSeedDefaultsLeavesSymlinkAlone(t *testing.T) {
-	directory := configDir(t)
-	target := filepath.Join(directory, "dots-layout.json")
-	contents := `{"version": 1, "settings": {"mediaPlayer": "mpd"}}`
-	if err := os.WriteFile(target, []byte(contents), 0o644); err != nil {
+func TestSeedDefaultsLeavesSymlinkAndMalformedAlone(t *testing.T) {
+	dir := configDir(t)
+	target := filepath.Join(dir, "dots-config.toml")
+	original := "# nixos managed\n[bar]\nposition = \"top\"\n"
+	if err := os.WriteFile(target, []byte(original), 0o644); err != nil {
 		t.Fatalf("write target: %v", err)
 	}
-	path := filepath.Join(directory, "obar", "layout.json")
+	path := configPath(t)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
 	if err := os.Symlink(target, path); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
-	old := time.Unix(1000, 0)
-	if err := os.Chtimes(target, old, old); err != nil {
-		t.Fatalf("chtimes: %v", err)
-	}
 	if err := SeedDefaults(); err != nil {
-		t.Fatalf("SeedDefaults() = %v", err)
+		t.Fatalf("SeedDefaults(symlink) = %v", err)
 	}
 	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("layout symlink was replaced: %v, %v", info, err)
+		t.Fatalf("SeedDefaults replaced symlink: %v", err)
 	}
-	data, err := os.ReadFile(target)
-	if err != nil || string(data) != contents {
-		t.Fatalf("symlink target changed: %q, %v", data, err)
+	if got, _ := os.ReadFile(target); string(got) != original {
+		t.Fatalf("symlink target modified: %q", got)
 	}
-	if info, err := os.Stat(target); err != nil || !info.ModTime().Equal(old) {
-		t.Fatalf("symlink target mod time changed: %v, %v", info, err)
+
+	// Malformed file must remain untouched.
+	_ = os.Remove(path)
+	broken := "[bar\nposition = broken"
+	writeConfigFile(t, broken)
+	if err := SeedDefaults(); err == nil {
+		t.Fatal("SeedDefaults(malformed) succeeded")
+	}
+	if got, _ := os.ReadFile(path); string(got) != broken {
+		t.Fatalf("malformed file modified: %q", got)
 	}
 }
 
-func TestSaveRepairsNonObjectSettingsAndSeedsDefaults(t *testing.T) {
-	tests := []struct {
-		name      string
-		contents  string
-		save      func() error
-		overrides map[string]any
-	}{
-		{
-			name:      "SaveMediaPlayer string settings",
-			contents:  `{"version": 1, "settings": "nope", "unknownTop": true}`,
-			save:      func() error { return SaveMediaPlayer("mpd") },
-			overrides: map[string]any{"mediaPlayer": "mpd"},
-		},
-		{
-			name:      "SaveMediaPlayer null settings",
-			contents:  `{"version": 1, "settings": null, "unknownTop": true}`,
-			save:      func() error { return SaveMediaPlayer("mpd") },
-			overrides: map[string]any{"mediaPlayer": "mpd"},
-		},
-		{
-			name:     "SaveModules non-object settings",
-			contents: `{"version": 1, "settings": "nope", "unknownTop": true}`,
-			save:     func() error { return SaveModules(DefaultModules()) },
-		},
+func TestLegacyLayoutJSONFallbackAndMigration(t *testing.T) {
+	dir := configDir(t)
+	legacyPath := filepath.Join(dir, "obar", "layout.json")
+	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			writeLayout(t, test.contents)
-			if err := test.save(); err != nil {
-				t.Fatalf("%s = %v", test.name, err)
-			}
-			document := layoutDocument(t)
-			assertDefaultSettings(t, document["settings"], test.overrides)
-			if document["unknownTop"] != true {
-				t.Fatalf("unknownTop = %#v, want true preserved", document["unknownTop"])
-			}
-		})
-	}
-}
-
-func TestLoadMatchesValuesFromDocument(t *testing.T) {
-	path := writeLayout(t, `{
+	legacyJSON := `{
   "version": 1,
-  "_options": {"barPosition": "broken", "unknown": 42},
   "settings": {
-    "mediaPlayer": "mpd",
-    "textModules": ["battery", "cpu"],
+    "mediaPlayer": "spotify",
+    "wallpaperDir": "~/Art",
+    "textModules": ["cpu", "nix"],
     "barPosition": "top",
     "trayMode": "drawer",
     "surfaceOpacity": "dim",
     "mediaCompact": true,
     "timerProgress": false,
     "notifyPosition": "bottom",
-    "osdPosition": "auto",
-    "borderRadius": 8,
-    "diskPaths": ["~/Projects"],
+    "osdPosition": "top",
+    "borderRadius": 6,
+    "diskPaths": ["/", "/home"],
     "workspaceStyle": "pills"
   },
-  "modules": [{"id": "nix", "enabled": false, "section": "left", "order": 0}]
-}`)
+  "modules": [
+    {"id": "workspaces", "enabled": true, "section": "left", "order": 0},
+    {"id": "clock", "enabled": true, "section": "right", "order": 0},
+    {"id": "github", "enabled": false, "section": "right", "order": 1},
+    {"id": "nix", "enabled": true, "section": "right", "order": 2}
+  ]
+}`
+	if err := os.WriteFile(legacyPath, []byte(legacyJSON), 0o644); err != nil {
+		t.Fatalf("write legacy layout.json: %v", err)
+	}
+
+	// Load() reads legacy layout.json seamlessly before config.toml exists.
 	loaded, err := Load()
 	if err != nil {
-		t.Fatalf("Load() = %v", err)
+		t.Fatalf("Load() from legacy = %v", err)
 	}
-	document, err := read(path)
-	if err != nil {
-		t.Fatalf("read() = %v", err)
-	}
-	if got := valuesFromDocument(document); !reflect.DeepEqual(got, loaded) {
-		t.Fatalf("valuesFromDocument() = %+v, want Load() %+v", got, loaded)
-	}
-	if loaded.MediaPlayer != "mpd" || loaded.BarPosition != BarPositionTop ||
+	if loaded.MediaPlayer != "spotify" || loaded.WallpaperDir != "~/Art" || loaded.BarPosition != BarPositionTop ||
 		loaded.TrayMode != TrayModeDrawer || loaded.SurfaceOpacity != SurfaceOpacityDimmed ||
 		!loaded.MediaCompact || loaded.TimerProgress || loaded.NotifyPosition != OverlayPositionBottom ||
-		loaded.OSDPosition != OverlayPositionAuto || loaded.WorkspaceStyle != WorkspaceStylePills {
-		t.Fatalf("Load() = %+v", loaded)
+		loaded.OSDPosition != OverlayPositionTop || loaded.WorkspaceStyle != WorkspaceStylePills {
+		t.Fatalf("legacy loaded = %+v", loaded)
 	}
-	if len(loaded.TextModules) != 2 || loaded.TextModules[0] != "cpu" || loaded.TextModules[1] != "battery" {
-		t.Fatalf("TextModules = %v, want canonical [cpu battery]", loaded.TextModules)
+	if loaded.BorderRadius == nil || *loaded.BorderRadius != 6 {
+		t.Fatalf("legacy BorderRadius = %v, want 6", loaded.BorderRadius)
 	}
-	if loaded.BorderRadius == nil || *loaded.BorderRadius != 8 {
-		t.Fatalf("BorderRadius = %v, want 8", loaded.BorderRadius)
+	assertDiskPathList(t, loaded.DiskPaths, []string{"/", "/home"})
+	if !reflect.DeepEqual(loaded.TextModules, []string{"cpu", "updates"}) {
+		t.Fatalf("legacy TextModules = %v", loaded.TextModules)
 	}
-	if !loaded.DiskPathsSet || len(loaded.DiskPaths) != 1 || loaded.DiskPaths[0] != "~/Projects" {
-		t.Fatalf("DiskPaths = %v (set %v), want [~/Projects]", loaded.DiskPaths, loaded.DiskPathsSet)
-	}
-	if updated := moduleByID(t, loaded.Modules, "updates"); updated.Enabled || updated.Section != SectionLeft {
-		t.Fatalf("migrated updates = %+v", updated)
+	if gh := moduleByID(t, loaded.Modules, "github"); gh.Enabled {
+		t.Fatalf("legacy github = %+v, want disabled", gh)
 	}
 
-	writeLayout(t, `{"version": 1}`)
-	loaded, err = Load()
+	// SeedDefaults() migrates legacy layout.json -> config.toml and keeps layout.json intact.
+	if err := SeedDefaults(); err != nil {
+		t.Fatalf("SeedDefaults() migration = %v", err)
+	}
+	if _, err := os.Stat(legacyPath); err != nil {
+		t.Fatalf("legacy layout.json was removed: %v", err)
+	}
+	migrated, err := LoadReload()
 	if err != nil {
-		t.Fatalf("Load() omitted = %v", err)
+		t.Fatalf("LoadReload() after migration = %v", err)
 	}
-	document, err = read(layoutPath(t))
-	if err != nil {
-		t.Fatalf("read() omitted = %v", err)
+	if migrated.MediaPlayer != "spotify" || migrated.BarPosition != BarPositionTop ||
+		migrated.WorkspaceStyle != WorkspaceStylePills || migrated.TimerProgress ||
+		migrated.BorderRadius == nil || *migrated.BorderRadius != 6 {
+		t.Fatalf("migrated = %+v", migrated)
 	}
-	if got := valuesFromDocument(document); !reflect.DeepEqual(got, loaded) {
-		t.Fatalf("valuesFromDocument() omitted = %+v, want %+v", got, loaded)
-	}
-	if loaded.DiskPathsSet || len(loaded.TextModules) != 0 || loaded.MediaPlayer != "" ||
-		loaded.BorderRadius != nil || !loaded.TimerProgress || len(loaded.Modules) != len(ModuleIDs) {
-		t.Fatalf("omitted-key Load() = %+v", loaded)
-	}
-	assertDiskPathList(t, loaded.DiskPaths, DefaultDiskPaths)
-
-	writeLayout(t, `null`)
-	loaded, err = Load()
-	if err != nil {
-		t.Fatalf("Load() null = %v, want empty-document defaults", err)
-	}
-	if loaded.MediaPlayer != "" || !loaded.TimerProgress || loaded.DiskPathsSet || len(loaded.Modules) != len(ModuleIDs) {
-		t.Fatalf("null Load() = %+v", loaded)
+	if gh := moduleByID(t, migrated.Modules, "github"); gh.Enabled {
+		t.Fatalf("migrated github = %+v, want disabled", gh)
 	}
 }
 
-func TestTimerProgressMissingPresentAndBadValues(t *testing.T) {
-	t.Run("missing file", func(t *testing.T) {
-		configDir(t)
-		values, err := Load()
-		if err != nil {
-			t.Fatalf("Load() = %v", err)
-		}
-		if !values.TimerProgress {
-			t.Fatal("TimerProgress = false, want the true default without a layout file")
-		}
-	})
-	for name, test := range map[string]struct {
-		contents string
-		want     bool
-	}{
-		"absent":     {`{"version": 1}`, true},
-		"absent key": {`{"version": 1, "settings": {"mediaPlayer": "mpd"}}`, true},
-		"non-object": {`{"version": 1, "settings": "nope"}`, true},
-		"string":     {`{"version": 1, "settings": {"timerProgress": "false"}}`, true},
-		"number":     {`{"version": 1, "settings": {"timerProgress": 0}}`, true},
-		"null":       {`{"version": 1, "settings": {"timerProgress": null}}`, true},
-		"array":      {`{"version": 1, "settings": {"timerProgress": [false]}}`, true},
-		"true":       {`{"version": 1, "settings": {"timerProgress": true}}`, true},
-		"false":      {`{"version": 1, "settings": {"timerProgress": false}}`, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			writeLayout(t, test.contents)
-			values, err := Load()
-			if err != nil {
-				t.Fatalf("Load() = %v", err)
-			}
-			if values.TimerProgress != test.want {
-				t.Fatalf("TimerProgress = %v, want %v", values.TimerProgress, test.want)
-			}
-		})
-	}
-	t.Run("failed load", func(t *testing.T) {
-		writeLayout(t, `{ not json`)
-		values, err := Load()
-		if err == nil {
-			t.Fatal("Load() accepted a malformed file")
-		}
-		if !values.TimerProgress {
-			t.Fatal("TimerProgress = false after a failed load, want true")
-		}
-	})
-}
-
-func TestTimerProgressFalseSurvivesIndependentSaves(t *testing.T) {
-	writeLayout(t, `{
-  "version": 1,
-  "settings": {"timerProgress": false, "diskPaths": [], "future": {"kept": true}},
-  "modules": [{"id": "clock", "enabled": true, "section": "right", "order": 0}],
-  "unknownTop": true
-}`)
-	saves := map[string]func() error{
-		"SaveMediaPlayer":    func() error { return SaveMediaPlayer("brave") },
-		"SaveTextModules":    func() error { return SaveTextModules([]string{"cpu"}) },
-		"SaveModules":        func() error { return SaveModules(DefaultModules()) },
-		"SaveWorkspaceStyle": func() error { return SaveWorkspaceStyle(WorkspaceStylePills) },
-		"SaveViewState": func() error {
-			return SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true)
-		},
-	}
-	for name, save := range saves {
-		if err := save(); err != nil {
-			t.Fatalf("%s() = %v", name, err)
-		}
-		assertLayoutTimerProgress(t, false)
-		assertLayoutDiskPaths(t, nil)
-		assertLayoutSettingsPreserved(t)
-		values, err := Load()
-		if err != nil {
-			t.Fatalf("Load() = %v", err)
-		}
-		if values.TimerProgress {
-			t.Fatalf("%s reset timerProgress to true", name)
-		}
-	}
-}
-
-func assertDiskPathList(t *testing.T, got, want []string) {
-	t.Helper()
-	if len(got) != len(want) {
-		t.Fatalf("DiskPaths = %v, want %v", got, want)
-	}
-	for index := range want {
-		if got[index] != want[index] {
-			t.Fatalf("DiskPaths = %v, want %v", got, want)
-		}
-	}
-}
-
-func assertLayoutTimerProgress(t *testing.T, want bool) {
-	t.Helper()
-	data, err := os.ReadFile(layoutPath(t))
-	if err != nil {
-		t.Fatalf("read layout: %v", err)
-	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("layout json: %v", err)
-	}
-	settings, _ := document["settings"].(map[string]any)
-	got, present := settings["timerProgress"].(bool)
-	if !present {
-		t.Fatalf("settings.timerProgress is absent or not a bool, want %v", want)
-	}
-	if got != want {
-		t.Fatalf("settings.timerProgress = %v, want %v", got, want)
-	}
-}
-
-func assertLayoutSettingsPreserved(t *testing.T) {
-	t.Helper()
-	data, err := os.ReadFile(layoutPath(t))
-	if err != nil {
-		t.Fatalf("read layout: %v", err)
-	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("layout json: %v", err)
-	}
-	if document["unknownTop"] != true {
-		t.Fatalf("unknownTop = %#v, want true preserved", document["unknownTop"])
-	}
-	settings, _ := document["settings"].(map[string]any)
-	if future, _ := settings["future"].(map[string]any); future["kept"] != true {
-		t.Fatalf("future = %#v, want it preserved", settings["future"])
-	}
-}
-
-func assertLayoutModTime(t *testing.T, want time.Time) {
-	t.Helper()
-	info, err := os.Stat(layoutPath(t))
-	if err != nil {
-		t.Fatalf("stat layout: %v", err)
-	}
-	if !info.ModTime().Equal(want) {
-		t.Fatalf("layout mod time = %v, want untouched %v", info.ModTime(), want)
-	}
-}
-
-func assertLayoutDiskPaths(t *testing.T, want []string) {
-	t.Helper()
-	data, err := os.ReadFile(layoutPath(t))
-	if err != nil {
-		t.Fatalf("read layout: %v", err)
-	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("layout json: %v", err)
-	}
-	settings, _ := document["settings"].(map[string]any)
-	raw, present := settings["diskPaths"]
-	if !present {
-		t.Fatalf("settings.diskPaths is absent, want %v", want)
-	}
-	list, _ := raw.([]any)
-	if len(list) != len(want) {
-		t.Fatalf("settings.diskPaths = %#v, want %v", settings["diskPaths"], want)
-	}
-	for index, path := range want {
-		if list[index] != path {
-			t.Fatalf("settings.diskPaths = %#v, want %v", settings["diskPaths"], want)
-		}
-	}
-}
-
-func layoutDocument(t *testing.T) map[string]any {
-	t.Helper()
-	data, err := os.ReadFile(layoutPath(t))
-	if err != nil {
-		t.Fatalf("read layout: %v", err)
-	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("layout json: %v", err)
-	}
-	return document
-}
-
-func assertDefaultModules(t *testing.T, document map[string]any) {
-	t.Helper()
-	rows, ok := document["modules"].([]any)
-	if !ok || len(rows) != len(ModuleIDs) {
-		t.Fatalf("modules = %#v, want %d default rows", document["modules"], len(ModuleIDs))
-	}
-	if got := moduleSetting(document); !reflect.DeepEqual(got, DefaultModules()) {
-		t.Fatalf("modules = %+v, want default layout", got)
-	}
-}
-
-func assertDefaultSettings(t *testing.T, raw any, overrides map[string]any) {
-	t.Helper()
-	settings, ok := raw.(map[string]any)
-	if !ok {
-		t.Fatalf("settings = %#v, want an object", raw)
-	}
-	diskPaths := make([]any, len(DefaultDiskPaths))
-	for index, path := range DefaultDiskPaths {
-		diskPaths[index] = path
-	}
-	want := map[string]any{
-		"mediaPlayer": "", "textModules": []any{}, "barPosition": BarPositionBottom,
-		"trayMode": TrayModeNormal, "surfaceOpacity": SurfaceOpacityOpaque,
-		"mediaCompact": false, "timerProgress": true, "notifyPosition": OverlayPositionAuto,
-		"osdPosition": OverlayPositionAuto, "borderRadius": float64(0),
-		"diskPaths": diskPaths, "workspaceStyle": WorkspaceStyleNumbers,
-		"wallpaperDir": wallpaper.DefaultConfigDir(),
-	}
-	for key, value := range overrides {
-		want[key] = value
-	}
-	for key, value := range want {
-		got, present := settings[key]
-		if !present || !reflect.DeepEqual(got, value) {
-			t.Fatalf("settings.%s = %#v (present %v), want %#v", key, got, present, value)
-		}
-	}
-}
-
-func intPointer(value int) *int { return &value }
-
-func TestBorderRadiusSettingRejectsNonFinite(t *testing.T) {
-	for _, value := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		document := map[string]any{"settings": map[string]any{"borderRadius": value}}
-		if got := borderRadiusSetting(document); got != nil {
-			t.Fatalf("borderRadiusSetting(%v) = %d, want nil", value, *got)
-		}
-	}
-}
-
-func layoutBorderRadius(t *testing.T) float64 {
-	t.Helper()
-	data, err := os.ReadFile(layoutPath(t))
-	if err != nil {
-		t.Fatalf("read layout: %v", err)
-	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("layout json: %v", err)
-	}
-	settings, _ := document["settings"].(map[string]any)
-	value, _ := settings["borderRadius"].(float64)
-	return value
-}
-
-func layoutWorkspaceStyle(t *testing.T) string {
-	t.Helper()
-	data, err := os.ReadFile(layoutPath(t))
-	if err != nil {
-		t.Fatalf("read layout: %v", err)
-	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("layout json: %v", err)
-	}
-	settingsObject, _ := document["settings"].(map[string]any)
-	value, _ := settingsObject["workspaceStyle"].(string)
-	return value
-}
-
-func TestWorkspaceStyleRoundTrip(t *testing.T) {
+func TestLoadRejectsOversizedFile(t *testing.T) {
 	configDir(t)
-	if err := SaveWorkspaceStyle(WorkspaceStylePills); err != nil {
-		t.Fatalf("SaveWorkspaceStyle() = %v", err)
-	}
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if values.WorkspaceStyle != WorkspaceStylePills {
-		t.Fatalf("WorkspaceStyle = %q, want pills", values.WorkspaceStyle)
-	}
-	if got := layoutWorkspaceStyle(t); got != WorkspaceStylePills {
-		t.Fatalf("settings.workspaceStyle = %q, want pills", got)
-	}
-
-	if err := SaveWorkspaceStyle(WorkspaceStyleNumbers); err != nil {
-		t.Fatalf("SaveWorkspaceStyle() = %v", err)
-	}
-	values, err = Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if values.WorkspaceStyle != WorkspaceStyleNumbers {
-		t.Fatalf("WorkspaceStyle = %q, want numbers", values.WorkspaceStyle)
+	huge := "# " + strings.Repeat("a", maxConfigFileBytes+16) + "\n"
+	writeConfigFile(t, huge)
+	if _, err := Load(); err == nil {
+		t.Fatal("Load() accepted oversized file")
 	}
 }
 
-func TestLoadWorkspaceStyleDefaultsForAbsentEmptyOrInvalid(t *testing.T) {
-	for name, contents := range map[string]string{
-		"absent":     `{"version": 1, "settings": {}}`,
-		"empty":      `{"version": 1, "settings": {"workspaceStyle": ""}}`,
-		"unknown":    `{"version": 1, "settings": {"workspaceStyle": "grid"}}`,
-		"non-string": `{"version": 1, "settings": {"workspaceStyle": 3}}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			writeLayout(t, contents)
-			values, err := Load()
-			if err != nil {
-				t.Fatalf("Load() = %v", err)
-			}
-			if values.WorkspaceStyle != "" {
-				t.Fatalf("WorkspaceStyle = %q, want the empty numbered fallback", values.WorkspaceStyle)
-			}
-		})
-	}
-	writeLayout(t, `{"version": 1, "settings": {"workspaceStyle": "pills"}}`)
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
-	}
-	if values.WorkspaceStyle != WorkspaceStylePills {
-		t.Fatalf("WorkspaceStyle = %q, want pills", values.WorkspaceStyle)
-	}
-}
-
-func TestSaveWorkspaceStyleRejectsUnknownNames(t *testing.T) {
+func TestFilePermissionsDefault0600AndPreserveExisting(t *testing.T) {
 	configDir(t)
-	for _, style := range []string{"", "grid", "Pills"} {
-		if err := SaveWorkspaceStyle(style); err == nil {
-			t.Fatalf("SaveWorkspaceStyle(%q) accepted an unknown style", style)
-		}
-	}
-	if _, err := os.Stat(layoutPath(t)); !os.IsNotExist(err) {
-		t.Fatalf("a rejected save created the file: %v", err)
-	}
-}
-
-func TestWorkspaceStyleSurvivesEverySettingsSave(t *testing.T) {
-	writeLayout(t, `{
-  "version": 1,
-  "settings": {"workspaceStyle": "pills", "mediaPlayer": "mpd"},
-  "modules": [{"id": "clock", "enabled": true, "section": "right", "order": 0}]
-}`)
-	if err := SaveViewState(BarPositionTop, TrayModeDrawer, SurfaceOpacityDimmed, true); err != nil {
-		t.Fatalf("SaveViewState() = %v", err)
-	}
-	if got := layoutWorkspaceStyle(t); got != WorkspaceStylePills {
-		t.Fatalf("workspaceStyle after SaveViewState = %q, want pills", got)
-	}
-	if err := SaveMediaPlayer("brave"); err != nil {
+	if err := SaveMediaPlayer("mpd"); err != nil {
 		t.Fatalf("SaveMediaPlayer() = %v", err)
 	}
-	if got := layoutWorkspaceStyle(t); got != WorkspaceStylePills {
-		t.Fatalf("workspaceStyle after SaveMediaPlayer = %q, want pills", got)
-	}
-	if err := SaveTextModules([]string{"cpu"}); err != nil {
-		t.Fatalf("SaveTextModules() = %v", err)
-	}
-	if got := layoutWorkspaceStyle(t); got != WorkspaceStylePills {
-		t.Fatalf("workspaceStyle after SaveTextModules = %q, want pills", got)
-	}
-	if err := SaveModules([]Module{{ID: "clock", Enabled: true, Section: SectionRight, Order: 0}}); err != nil {
-		t.Fatalf("SaveModules() = %v", err)
-	}
-	if got := layoutWorkspaceStyle(t); got != WorkspaceStylePills {
-		t.Fatalf("workspaceStyle after SaveModules = %q, want pills", got)
-	}
-	values, err := Load()
+	info, err := os.Stat(configPath(t))
 	if err != nil {
-		t.Fatalf("Load() = %v", err)
+		t.Fatalf("stat: %v", err)
 	}
-	if values.WorkspaceStyle != WorkspaceStylePills {
-		t.Fatalf("reloaded WorkspaceStyle = %q, want pills", values.WorkspaceStyle)
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("new file perm = %o, want 0600", got)
+	}
+
+	for _, wantMode := range []os.FileMode{0o640, 0o644} {
+		t.Run(fmt.Sprintf("%o", wantMode), func(t *testing.T) {
+			configDir(t)
+			path := writeConfigFile(t, "[media]\nplayer = \"a\"\n")
+			if err := os.Chmod(path, wantMode); err != nil {
+				t.Fatalf("chmod: %v", err)
+			}
+			if err := SaveMediaPlayer("b"); err != nil {
+				t.Fatalf("SaveMediaPlayer() = %v", err)
+			}
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatalf("stat: %v", err)
+			}
+			if got := info.Mode().Perm(); got != wantMode {
+				t.Fatalf("perm = %o, want %o preserved", got, wantMode)
+			}
+		})
 	}
 }
 
-func TestSaveWorkspaceStylePreservesEveryOtherSetting(t *testing.T) {
-	writeLayout(t, `{
-  "version": 1,
-  "settings": {
-    "mediaPlayer": "mpd",
-    "textModules": ["cpu", "disk"],
-    "barPosition": "top",
-    "trayMode": "drawer",
-    "surfaceOpacity": "dim",
-    "mediaCompact": true,
-    "notifyPosition": "top",
-    "osdPosition": "bottom",
-    "borderRadius": 8,
-    "diskPaths": ["~/Projects", "/mnt/data"],
-    "workspaceStyle": "numbers",
-    "futureKey": {"nested": 1}
-  },
-  "modules": [{"id": "clock", "enabled": true, "section": "right", "order": 0}],
-  "unknownTop": true
-}`)
-	if err := SaveWorkspaceStyle(WorkspaceStylePills); err != nil {
-		t.Fatalf("SaveWorkspaceStyle() = %v", err)
+func TestSaveRefusesSymlinkConfig(t *testing.T) {
+	dir := configDir(t)
+	target := filepath.Join(dir, "managed.toml")
+	original := "[media]\nplayer = \"spotify\"\n"
+	if err := os.WriteFile(target, []byte(original), 0o644); err != nil {
+		t.Fatalf("write target: %v", err)
 	}
-	values, err := Load()
-	if err != nil {
-		t.Fatalf("Load() = %v", err)
+	path := configPath(t)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
 	}
-	if values.WorkspaceStyle != WorkspaceStylePills {
-		t.Fatalf("WorkspaceStyle = %q, want pills", values.WorkspaceStyle)
-	}
-	if values.MediaPlayer != "mpd" {
-		t.Fatalf("MediaPlayer = %q, want mpd", values.MediaPlayer)
-	}
-	if len(values.TextModules) != 2 || values.TextModules[0] != "cpu" || values.TextModules[1] != "disk" {
-		t.Fatalf("TextModules = %v, want [cpu disk]", values.TextModules)
-	}
-	if values.BarPosition != BarPositionTop || values.TrayMode != TrayModeDrawer {
-		t.Fatalf("bar state = %q/%q, want top/drawer", values.BarPosition, values.TrayMode)
-	}
-	if values.SurfaceOpacity != SurfaceOpacityDimmed || !values.MediaCompact {
-		t.Fatalf("appearance = %q/%v, want dim/compact", values.SurfaceOpacity, values.MediaCompact)
-	}
-	if values.NotifyPosition != OverlayPositionTop || values.OSDPosition != OverlayPositionBottom {
-		t.Fatalf("overlay positions = %q/%q, want top/bottom", values.NotifyPosition, values.OSDPosition)
-	}
-	if values.BorderRadius == nil || *values.BorderRadius != 8 {
-		t.Fatalf("BorderRadius = %v, want 8", values.BorderRadius)
-	}
-	if len(values.DiskPaths) != 2 || values.DiskPaths[0] != "~/Projects" || values.DiskPaths[1] != "/mnt/data" {
-		t.Fatalf("DiskPaths = %v, want the configured paths", values.DiskPaths)
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatalf("symlink: %v", err)
 	}
 
-	data, err := os.ReadFile(layoutPath(t))
+	if err := SaveMediaPlayer("mpd"); err == nil {
+		t.Fatal("SaveMediaPlayer() overwrote symlink")
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("config.toml is no longer a symlink: %v", err)
+	}
+	if got, _ := os.ReadFile(target); string(got) != original {
+		t.Fatalf("symlink target was modified: %q", got)
+	}
+}
+
+func TestPatchTOMLHandlesMultilineStringsAndQuotedKeys(t *testing.T) {
+	configDir(t)
+	original := `["notes"]
+basic = """
+[bar]
+position = "fake-basic"
+"""
+literal = '''
+[bar]
+position = "fake-literal"
+'''
+
+["bar"]
+"position" = "top" # keep inline
+`
+	path := writeConfigFile(t, original)
+
+	if err := SaveViewState(BarPositionBottom, TrayModeNormal, SurfaceOpacityOpaque, false, WorkspaceStylePills); err != nil {
+		t.Fatalf("SaveViewState() = %v", err)
+	}
+	raw, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("read layout: %v", err)
+		t.Fatalf("read config: %v", err)
 	}
-	var document map[string]any
-	if err := json.Unmarshal(data, &document); err != nil {
-		t.Fatalf("layout json: %v", err)
+	text := string(raw)
+	if !strings.Contains(text, `position = "fake-basic"`) || !strings.Contains(text, `position = "fake-literal"`) {
+		t.Fatalf("multiline string contents were corrupted:\n%s", text)
 	}
-	if document["unknownTop"] != true {
-		t.Fatalf("unknown top-level key was dropped: %#v", document["unknownTop"])
+	if !strings.Contains(text, `"position" = "bottom" # keep inline`) {
+		t.Fatalf("quoted key inside quoted section was not patched in place:\n%s", text)
 	}
-	settingsObject, _ := document["settings"].(map[string]any)
-	if settingsObject["futureKey"] == nil {
-		t.Fatal("unknown settings key was dropped")
+	values, err := LoadReload()
+	if err != nil {
+		t.Fatalf("LoadReload() = %v\n%s", err, text)
+	}
+	if values.BarPosition != BarPositionBottom || values.WorkspaceStyle != WorkspaceStylePills {
+		t.Fatalf("values = %+v, want bottom/pills", values)
+	}
+}
+
+func TestMalformedLegacyJSONPropagatesError(t *testing.T) {
+	dir := configDir(t)
+	legacyPath := filepath.Join(dir, "obar", "layout.json")
+	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(legacyPath, []byte("{not valid json"), 0o644); err != nil {
+		t.Fatalf("write malformed legacy: %v", err)
+	}
+
+	if err := SeedDefaults(); err == nil {
+		t.Fatal("SeedDefaults() shadowed malformed legacy layout.json with defaults")
+	}
+	if _, err := os.Stat(configPath(t)); !os.IsNotExist(err) {
+		t.Fatalf("SeedDefaults() created config.toml despite malformed layout.json: %v", err)
+	}
+	if err := SaveMediaPlayer("mpd"); err == nil {
+		t.Fatal("SaveMediaPlayer() shadowed malformed legacy layout.json with defaults")
+	}
+	if _, err := os.Stat(configPath(t)); !os.IsNotExist(err) {
+		t.Fatalf("SaveMediaPlayer() created config.toml despite malformed layout.json: %v", err)
 	}
 }

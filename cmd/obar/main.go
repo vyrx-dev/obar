@@ -40,6 +40,7 @@ import (
 	"github.com/vyrx-dev/obar/internal/powerprofile"
 	"github.com/vyrx-dev/obar/internal/render"
 	"github.com/vyrx-dev/obar/internal/settings"
+	"github.com/vyrx-dev/obar/internal/shellswitch"
 	"github.com/vyrx-dev/obar/internal/system"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/timer"
@@ -49,7 +50,7 @@ import (
 )
 
 // version is overridden at release build time via -ldflags "-X main.version=...".
-var version = "0.8.4"
+var version = "0.1.0"
 
 // recordingFailureOnce keeps a missing or failing recording command or stop
 // call from logging one line per click.
@@ -918,7 +919,9 @@ func main() {
 	trayShowPassive := flag.Bool("tray-show-passive", false, "show tray items whose StatusNotifierItem status is Passive")
 	githubEnabled := flag.Bool("github", true, "show the read-only GitHub notifications module when gh is available")
 	var wallpaperDirFlags wallpaperDirs
-	flag.Var(&wallpaperDirFlags, "wallpaper-dir", "directory to scan for wallpapers (repeatable; overrides settings.wallpaperDir)")
+	flag.Var(&wallpaperDirFlags, "wallpaper-dir", "directory to scan for wallpapers (repeatable; overrides wallpaper.dir in config.toml)")
+	var switchCommand shellswitch.Flag
+	flag.Var(&switchCommand, "switch", "seamlessly switch between obar and opill: toggle (default), obar, or opill")
 	wall := registerWallpaperFlags(flag.CommandLine)
 	menuCommand := registerMenuFlags(flag.CommandLine)
 	barCommand := registerBarFlags(flag.CommandLine)
@@ -939,9 +942,21 @@ func main() {
 		fmt.Println("obar", version)
 		return
 	}
-	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set, notifyCommand.set, *openDocumentation, *openSupportPage, osdSet); conflict != "" {
+	if conflict := commandConflict(menuCommand.set, barCommand.set, wall.set, notifyCommand.set, *openDocumentation, *openSupportPage, osdSet, switchCommand.SetFlag); conflict != "" {
 		fmt.Fprintf(os.Stderr, "obar: %s\n", conflict)
 		os.Exit(2)
+	}
+	if switchCommand.SetFlag {
+		target, err := switchCommand.ResolveTarget(flag.Args())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "obar: switch: %v\n", err)
+			os.Exit(2)
+		}
+		if _, err := shellswitch.Switch(shellswitch.ShellObar, target); err != nil {
+			fmt.Fprintf(os.Stderr, "obar: switch: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if *openDocumentation || *openSupportPage {
 		if len(flag.Args()) > 0 {
@@ -1043,6 +1058,20 @@ func main() {
 	default:
 		log.Fatalf("obar: -position must be top or bottom, got %q", *position)
 	}
+
+	if *margin == 0 {
+		switchHandle, lockErr := shellswitch.Register(shellswitch.ShellObar)
+		if errors.Is(lockErr, shellswitch.ErrAlreadyRunning) {
+			fmt.Fprintf(os.Stderr, "obar: another instance is already running\n")
+			os.Exit(1)
+		}
+		if lockErr != nil {
+			log.Printf("obar: session lock: %v", lockErr)
+		} else {
+			defer switchHandle.Close()
+		}
+	}
+
 	// Register the directory watch before the startup read so an edit that
 	// lands between Load and the event loop is never missed. The watcher only
 	// posts a wakeup; every read and runtime change stays on the main loop.
@@ -1125,7 +1154,7 @@ func main() {
 	defer osdGroup.Close()
 
 	// Resolve the effective layout before any optional backend starts. A
-	// module disabled in layout.json must not create its client, open a bus
+	// module disabled in config.toml must not create its client, open a bus
 	// connection or run a startup probe.
 	layoutModules := settings.DefaultModules()
 	barLayout := bar.LayoutFromModules(layoutModules)

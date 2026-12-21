@@ -40,6 +40,10 @@ output = ""
 [media]
 # Preferred MPRIS player key or bus name (empty = automatic)
 player = ""
+
+[wallpaper]
+# Directory scanned by the wallpaper picker (empty = XDG Pictures/Wallpapers)
+dir = ""
 `
 
 // Config holds opill's declarative configuration loaded from
@@ -49,6 +53,7 @@ type Config struct {
 	ExclusiveZone  bool
 	Output         string
 	MediaPlayer    string
+	WallpaperDir   string
 }
 
 // DefaultConfig returns opill's shipped defaults when no config file exists.
@@ -123,6 +128,9 @@ type rawConfig struct {
 	Media struct {
 		Player string `toml:"player"`
 	} `toml:"media"`
+	Wallpaper struct {
+		Dir string `toml:"dir"`
+	} `toml:"wallpaper"`
 }
 
 // LoadConfig reads path (or DefaultConfigPath when path is empty) and returns
@@ -177,5 +185,6 @@ func ParseConfig(data []byte) (Config, error) {
 	}
 	cfg.Output = strings.TrimSpace(raw.Island.Output)
 	cfg.MediaPlayer = strings.TrimSpace(raw.Media.Player)
+	cfg.WallpaperDir = strings.TrimSpace(raw.Wallpaper.Dir)
 	return cfg, nil
 }

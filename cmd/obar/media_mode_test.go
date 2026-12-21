@@ -78,7 +78,7 @@ func TestMediaCompactNeverWritesTheLayout(t *testing.T) {
 
 	applyMediaCompactMode([]mediaCompactBar{&fakeMediaCompactBar{}}, toggleMediaCompact())
 
-	path := filepath.Join(directory, "obar", "layout.json")
+	path := filepath.Join(directory, "obar", "config.toml")
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the session-only toggle wrote %s: %v", path, err)
 	}

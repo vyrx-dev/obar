@@ -335,10 +335,10 @@ func saveWallpaperState(statePath, applied string, logf func(string, ...any)) {
 
 var wallpaperStateFailureOnce sync.Once
 
-// restoreWallpaper re-applies the remembered path after the bar's first frame.
-// The manager kills its swaybg children on shutdown, so without this a bar
-// restart would leave the desktop bare. A missing file, a path outside the
-// scan roots or a missing swaybg logs once and leaves the bar untouched.
+// restoreWallpaper re-applies the remembered path after the bar's first frame
+// for any output that does not already have a live detached swaybg showing the
+// same file. A missing file, a path outside the scan roots or a missing swaybg
+// logs once and leaves the bar untouched.
 func restoreWallpaper(manager wallpaperApplier, roots []string, statePath string, outputs []string, logf func(string, ...any)) {
 	if statePath == "" || len(outputs) == 0 {
 		return
@@ -351,7 +351,22 @@ func restoreWallpaper(manager wallpaperApplier, roots []string, statePath string
 		logf("obar: wallpaper restore: %s is gone or outside the wallpaper directories", state.Path)
 		return
 	}
-	if err := applyWallpaperEverywhere(manager, outputs, state.Path); err != nil {
+	pending := outputs
+	if activeChecker, ok := manager.(interface {
+		IsActive(output, path string) bool
+	}); ok {
+		filtered := make([]string, 0, len(outputs))
+		for _, output := range outputs {
+			if !activeChecker.IsActive(output, state.Path) {
+				filtered = append(filtered, output)
+			}
+		}
+		pending = filtered
+	}
+	if len(pending) == 0 {
+		return
+	}
+	if err := applyWallpaperEverywhere(manager, pending, state.Path); err != nil {
 		logf("obar: wallpaper restore: %v", err)
 	}
 }

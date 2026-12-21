@@ -18,10 +18,12 @@ Active roadmap for **OBAR**. Current architecture, invariants, and benchmark bas
 
 ## Active Priority 2: Configuration Architecture & Wallpaper
 
-- [ ] **Migrate configuration to TOML (`config.toml`) with separate `obar` & `opill` files**
+- [x] **Migrate configuration to TOML (`config.toml`), shared detached wallpaper management & seamless switching**
   - See [docs/decisions/0017-config-architecture.md](docs/decisions/0017-config-architecture.md).
-  - Separate files with consistent conventions: `~/.config/obar/config.toml` and `~/.config/opill/config.toml` (no unnecessary multi-file inheritance or cross-daemon write contention).
-  - Support `#` comments with a comment-preserving surgical TOML key patcher for `obar`'s interactive saves (drag edge, opacity toggle, media player pick, text-mode toggle, layout editor) plus automatic backward-compatible import from legacy `layout.json`.
+  - Separate sibling XDG configs with shared conventions: `~/.config/obar/config.toml` and `~/.config/opill/config.toml`.
+  - Comment-preserving surgical TOML key patcher for `obar` interactive saves + automatic backward-compatible import from legacy `layout.json`.
+  - Detached `swaybg` wallpaper management (`internal/wallpaper`, `Setsid` + shared `pidfd`-verified runtime registry) so switching shells never drops or flickers the wallpaper.
+  - Built-in seamless shell switcher (`obar --switch` / `opill --switch` via `internal/shellswitch`, flock session locks + race-free `pidfd` shutdown) so `obar` and `opill` never overlap or leave stale exclusive zones.
 - [ ] **Configurable wallpaper provider**
   - Keep `swaybg` as the default wallpaper provider (avoiding unnecessary fallback chains).
   - Allow users to explicitly select a wallpaper provider in `[wallpaper]` config (e.g. `swaybg`, `awww`/`swww`, `hyprpaper`, `wpaperd`, `mpvpaper`, `wbg`).

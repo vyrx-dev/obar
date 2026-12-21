@@ -309,8 +309,8 @@ func TestCommandGateAllowsOneInFlight(t *testing.T) {
 
 func TestCommandConflict(t *testing.T) {
 	for _, tc := range []struct {
-		menu, bar, wall, notify, wiki, support, osd bool
-		want                                        string
+		menu, bar, wall, notify, wiki, support, osd, switchCmd bool
+		want                                                   string
 	}{
 		{menu: true},
 		{menu: true, bar: true, want: "cannot combine --menu and --bar"},
@@ -334,9 +334,12 @@ func TestCommandConflict(t *testing.T) {
 		{wiki: true, wall: true, want: "cannot combine --wiki and --wall"},
 		{wiki: true, osd: true, want: "cannot combine --wiki and --osd"},
 		{support: true, osd: true, want: "cannot combine --support and --osd"},
+		{switchCmd: true},
+		{switchCmd: true, menu: true, want: "cannot combine --switch and --menu"},
+		{wiki: true, switchCmd: true, want: "cannot combine --wiki and --switch"},
 	} {
-		if got := commandConflict(tc.menu, tc.bar, tc.wall, tc.notify, tc.wiki, tc.support, tc.osd); got != tc.want {
-			t.Errorf("commandConflict(%v,%v,%v,%v,%v,%v,%v) = %q, want %q", tc.menu, tc.bar, tc.wall, tc.notify, tc.wiki, tc.support, tc.osd, got, tc.want)
+		if got := commandConflict(tc.menu, tc.bar, tc.wall, tc.notify, tc.wiki, tc.support, tc.osd, tc.switchCmd); got != tc.want {
+			t.Errorf("commandConflict(%v,%v,%v,%v,%v,%v,%v,%v) = %q, want %q", tc.menu, tc.bar, tc.wall, tc.notify, tc.wiki, tc.support, tc.osd, tc.switchCmd, got, tc.want)
 		}
 	}
 }

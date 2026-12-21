@@ -1,6 +1,6 @@
 # ADR 0017: Configuration Format and `obar` / `opill` Configuration Architecture
 
-- **Status:** Proposed (ready for implementation before public `v0.1.0`)
+- **Status:** Accepted (implemented for `v0.1.0`)
 - **Date:** 2026-12-21
 - **Scope:** Configuration format (`JSON` vs `TOML` vs alternatives) and multi-binary configuration layout for `obar` and `opill`.
 
@@ -8,11 +8,11 @@
 
 ## 1. Context & Problem Statement
 
-OBAR currently stores its configuration in `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` using Go's `encoding/json`. As the project prepares for its first public release (`v0.1.0`) and introduces the decoupled sibling Dynamic Island binary (`opill`), three limitations of the current setup have become clear:
+OBAR previously stored its configuration in `${XDG_CONFIG_HOME:-$HOME/.config}/obar/layout.json` using Go's `encoding/json`. As the project prepares for its first public release (`v0.1.0`) and introduces the decoupled sibling Dynamic Island binary (`opill`), three limitations of the current setup have become clear:
 
 1. **No comments & high editing friction**: Users cannot annotate settings or temporarily comment out modules/paths in JSON, trailing commas fail parsing, and `modules` takes ~90 lines of repetitive `{ "id", "enabled", "section", "order" }` objects.
 2. **Misleading filename**: `layout.json` now stores bar placement, tray mode, opacity, wallpaper directory, disk paths, border radius, workspace style, overlay positions, and media preferences — far beyond module layout.
-3. **Second binary (`opill`)**: `opill` needs a clean configuration story (starting with `style = "floating" | "notch"`, `surface_opacity`, optional `output` and `media.player`) without coupling it to `obar` or creating a complex multi-file inheritance system.
+3. **Second binary (`opill`)**: `opill` needs a clean configuration story (`surface_opacity`, `exclusive_zone`, `output`, `media.player`, `wallpaper.dir`) without coupling it to `obar` or creating a complex multi-file inheritance system.
 
 Because the repository is still private, this is the best moment to establish the long-term configuration architecture once.
 
@@ -46,7 +46,7 @@ TOML provides the best balance of readability, comments, low cognitive load, tin
 
 We evaluated three topologies:
 
-1. **Separate configuration files with consistent conventions** *(Recommended)*
+1. **Separate configuration files with consistent conventions** *(Accepted)*
    - `${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml`
    - `${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml`
 2. **Unified single config file (`~/.config/obar/config.toml` with `[obar]` and `[opill]` sections)**
@@ -58,8 +58,8 @@ We evaluated three topologies:
 
 - `obar` owns `${XDG_CONFIG_HOME:-$HOME/.config}/obar/config.toml`.
 - `opill` owns `${XDG_CONFIG_HOME:-$HOME/.config}/opill/config.toml`.
-- Both share the same TOML naming style (`snake_case` keys, flat predictable `[sections]`, identical enum values like `surface_opacity = "opaque" | "dim"`), and can share a small internal file/patch helper (`internal/configfile`) without sharing application schemas.
-- Both binaries work out of the box with sensible defaults (`opill` auto-seeds a commented `config.toml` on first run) and accept CLI overrides for quick testing (e.g. `opill -opacity dim`).
+- Both share the same TOML naming style (`snake_case` keys, flat predictable `[sections]`, identical enum values like `surface_opacity = "opaque" | "dim"` and `[wallpaper] dir`), and share detached persistent wallpaper management (`internal/wallpaper`) plus seamless built-in switching (`obar --switch` / `opill --switch` via `internal/shellswitch`).
+- Both binaries work out of the box with sensible defaults (`obar` and `opill` both auto-seed a commented `config.toml` on first run) and accept CLI overrides for quick testing (e.g. `opill -opacity dim`).
 
 ---
 
@@ -84,6 +84,10 @@ output = ""
 [media]
 # Preferred MPRIS player key or bus name (empty = automatic)
 player = ""
+
+[wallpaper]
+# Directory scanned by the wallpaper picker (empty = XDG Pictures/Wallpapers)
+dir = ""
 ```
 
 ### `obar`: `~/.config/obar/config.toml`

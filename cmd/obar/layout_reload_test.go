@@ -102,29 +102,37 @@ func TestLayoutReloadMissingSeedExplicitDefaultsNoOp(t *testing.T) {
 
 func TestLayoutReloadEffectiveStateAppliesAllSettings(t *testing.T) {
 	reloadConfigDir(t)
-	writeReloadConfig(t, `{
-  "version": 1,
-  "settings": {
-    "mediaPlayer": "mpd",
-    "wallpaperDir": " ~/Art ",
-    "textModules": ["battery", "nix", "ghost", "cpu", "battery"],
-    "barPosition": "top",
-    "trayMode": "drawer",
-    "surfaceOpacity": "dim",
-    "mediaCompact": true,
-    "timerProgress": false,
-    "notifyPosition": "bottom",
-    "osdPosition": "top",
-    "borderRadius": 8,
-    "diskPaths": [" ~/Projects ", "", "~/Projects", "/mnt/data", "   "],
-    "workspaceStyle": "pills"
-  },
-  "modules": [
-    {"id": "nix", "enabled": false, "section": "left", "order": 5},
-    {"id": "clock", "enabled": true, "section": "right", "order": 0},
-    {"id": "cpu", "enabled": false, "section": "right", "order": 3}
-  ]
-}`)
+	writeReloadConfig(t, `[bar]
+position = "top"
+tray_mode = "drawer"
+surface_opacity = "dim"
+border_radius = 8
+workspace_style = "pills"
+
+[overlays]
+notify_position = "bottom"
+osd_position = "top"
+
+[media]
+player = "mpd"
+compact = true
+
+[timer]
+progress = false
+
+[disk]
+paths = [" ~/Projects ", "", "~/Projects", "/mnt/data", "   "]
+
+[wallpaper]
+dir = " ~/Art "
+
+[modules]
+left = []
+center = []
+right = ["clock"]
+text = ["battery", "nix", "ghost", "cpu", "battery"]
+hidden = ["left:nix"]
+`)
 	values := loadReloadValues(t)
 	state := layoutReloadSettingsState(values)
 	if state.BarState != (barStateValue{
@@ -162,7 +170,7 @@ func TestLayoutReloadEffectiveStateAppliesAllSettings(t *testing.T) {
 	}
 
 	// Removing every key resets each setting and module row to its default.
-	writeReloadConfig(t, `{}`)
+	writeReloadConfig(t, "")
 	omitted := layoutReloadSettingsState(loadReloadValues(t))
 	defaults := reloadDefaultsState(t)
 	if !reloadStatesEqual(omitted, defaults) {
@@ -415,7 +423,7 @@ func TestLayoutReloadOmittedStateNormalizesDefaults(t *testing.T) {
 	}
 
 	reloadConfigDir(t)
-	writeReloadConfig(t, `{"settings":{"diskPaths":[]}}`)
+	writeReloadConfig(t, "[disk]\npaths = []\n")
 	empty := loadReloadState(t)
 	if len(empty.DiskPaths) != 0 {
 		t.Fatalf("explicit empty DiskPaths = %v, want none", empty.DiskPaths)

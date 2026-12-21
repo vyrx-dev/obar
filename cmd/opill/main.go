@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -20,10 +21,14 @@ import (
 	"github.com/vyrx-dev/obar/internal/mpris"
 	"github.com/vyrx-dev/obar/internal/niri"
 	"github.com/vyrx-dev/obar/internal/render"
+	"github.com/vyrx-dev/obar/internal/shellswitch"
 	"github.com/vyrx-dev/obar/internal/system"
 	"github.com/vyrx-dev/obar/internal/theme"
 	"github.com/vyrx-dev/obar/internal/wl"
 )
+
+// version is overridden at release build time via -ldflags "-X main.version=...".
+var version = "0.1.0"
 
 // benchmark cycle timings: Clock -> OSD -> Workspace -> Expanded -> Clock.
 // Workspace is armed while OSD is still up so OSD expiry morphs directly into
@@ -37,12 +42,45 @@ const (
 
 func main() {
 	startedAt := time.Now()
+	showVersion := flag.Bool("version", false, "print version and exit")
+	var switchCommand shellswitch.Flag
+	flag.Var(&switchCommand, "switch", "seamlessly switch between obar and opill: toggle (default), obar, or opill")
 	configPath := flag.String("config", "", "path to opill config.toml (default: ${XDG_CONFIG_HOME:-~/.config}/opill/config.toml)")
 	opacityFlag := flag.String("opacity", "", "override surface opacity: opaque or dim")
 	outputFlag := flag.String("output", "", "override target output name (e.g. eDP-1)")
 	benchMorph := flag.Duration("bench-morph", 0, "drive synthetic morph cycles for this duration (0 = interactive daemon)")
 	benchHz := flag.Int("bench-hz", 60, "pacing rate in Hz for -bench-morph (30-360)")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("opill", version)
+		return
+	}
+	if switchCommand.SetFlag {
+		var conflict string
+		flag.Visit(func(f *flag.Flag) {
+			if conflict != "" {
+				return
+			}
+			switch f.Name {
+			case "bench-morph", "bench-hz", "opacity", "output", "config":
+				conflict = f.Name
+			}
+		})
+		if conflict != "" {
+			fmt.Fprintf(os.Stderr, "opill: -switch cannot be combined with -%s\n", conflict)
+			os.Exit(2)
+		}
+		target, err := switchCommand.ResolveTarget(flag.Args())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "opill: switch: %v\n", err)
+			os.Exit(2)
+		}
+		if _, err := shellswitch.Switch(shellswitch.ShellOpill, target); err != nil {
+			fmt.Fprintf(os.Stderr, "opill: switch: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *benchMorph < 0 {
 		fmt.Fprintf(os.Stderr, "opill: -bench-morph must not be negative\n")
 		os.Exit(2)
@@ -54,6 +92,19 @@ func main() {
 	if *benchMorph == 0 && *benchHz != 60 {
 		flag.Usage()
 		os.Exit(2)
+	}
+
+	if *benchMorph == 0 {
+		switchHandle, lockErr := shellswitch.Register(shellswitch.ShellOpill)
+		if errors.Is(lockErr, shellswitch.ErrAlreadyRunning) {
+			fmt.Fprintf(os.Stderr, "opill: another instance is already running\n")
+			os.Exit(1)
+		}
+		if lockErr != nil {
+			log.Printf("opill: session lock: %v", lockErr)
+		} else {
+			defer switchHandle.Close()
+		}
 	}
 
 	if strings.TrimSpace(*configPath) == "" {

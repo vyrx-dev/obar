@@ -92,7 +92,7 @@ const (
 	// inner frosted-glass panels, the notification center's history cards, the
 	// floating notification popups and the OSD all keep sharp 0 px corners so
 	// they read as hard architectural planes under the bar. An explicit
-	// settings.borderRadius in layout.json overrides every menu radius through
+	// bar.border_radius in config.toml overrides every menu radius through
 	// the *Value getters below.
 	MenuCardRadius  int32 = 0
 	MenuPanelRadius int32 = 0

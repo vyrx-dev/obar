@@ -23,6 +23,9 @@ output = "eDP-1"
 
 [media]
 player = "spotify"
+
+[wallpaper]
+dir = " ~/Art "
 `
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
@@ -31,8 +34,8 @@ player = "spotify"
 	if err != nil {
 		t.Fatalf("LoadConfig error = %v", err)
 	}
-	if cfg.SurfaceOpacity != SurfaceOpacityDimmed || !cfg.ExclusiveZone || cfg.Output != "eDP-1" || cfg.MediaPlayer != "spotify" {
-		t.Fatalf("unexpected config = %+v (want ExclusiveZone=true when omitted)", cfg)
+	if cfg.SurfaceOpacity != SurfaceOpacityDimmed || !cfg.ExclusiveZone || cfg.Output != "eDP-1" || cfg.MediaPlayer != "spotify" || cfg.WallpaperDir != "~/Art" {
+		t.Fatalf("unexpected config = %+v (want ExclusiveZone=true, WallpaperDir=~/Art)", cfg)
 	}
 
 	// Explicit exclusive_zone = false disables reservation.

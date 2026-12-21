@@ -13,10 +13,10 @@ func watchTempPath(t *testing.T) string {
 	t.Helper()
 	directory := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", directory)
-	return filepath.Join(directory, "obar", "layout.json")
+	return filepath.Join(directory, "obar", "config.toml")
 }
 
-func writeReloadLayout(t *testing.T, contents string) string {
+func writeReloadConfig(t *testing.T, contents string) string {
 	t.Helper()
 	path := watchTempPath(t)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -35,7 +35,7 @@ func writeWatchFile(t *testing.T, path, contents string) {
 
 func writeWatchAtomic(t *testing.T, path, contents string) {
 	t.Helper()
-	temp := filepath.Join(filepath.Dir(path), ".layout-watch-tmp.json")
+	temp := filepath.Join(filepath.Dir(path), ".config-watch-tmp.toml")
 	writeWatchFile(t, temp, contents)
 	if err := os.Rename(temp, path); err != nil {
 		t.Fatalf("rename temp: %v", err)
@@ -58,7 +58,7 @@ func waitWatchSignal(t *testing.T, updates <-chan struct{}) {
 	select {
 	case <-updates:
 	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for a layout reload signal")
+		t.Fatal("timed out waiting for a config reload signal")
 	}
 }
 
@@ -66,7 +66,7 @@ func expectNoWatchSignal(t *testing.T, updates <-chan struct{}, wait time.Durati
 	t.Helper()
 	select {
 	case <-updates:
-		t.Fatal("unexpected layout reload signal")
+		t.Fatal("unexpected config reload signal")
 	case <-time.After(wait):
 	}
 }
@@ -84,10 +84,10 @@ func TestWatchCloseWriteCreatesConfigDirectoryAndClosesCleanly(t *testing.T) {
 		t.Fatalf("config directory %s was not created: %v", configDir, err)
 	}
 
-	writeWatchFile(t, path, `{"version": 1, "settings": {"mediaPlayer": "mpd"}}`)
+	writeWatchFile(t, path, "[media]\nplayer = \"mpd\"\n")
 	waitWatchSignal(t, updates)
 	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("layout file missing: %v", err)
+		t.Fatalf("config file missing: %v", err)
 	}
 
 	finished := make(chan struct{})
@@ -107,27 +107,28 @@ func TestWatchIgnoresUnrelatedAndTemporaryFiles(t *testing.T) {
 	updates, path, _ := startTestWatch(t)
 
 	dir := filepath.Dir(path)
-	writeWatchFile(t, filepath.Join(dir, "other.json"), `{"version": 1}`)
-	writeWatchFile(t, filepath.Join(dir, ".layout-temp.json"), `{"version": 1}`)
-	writeWatchFile(t, path+".tmp", `{"version": 1}`)
-	writeWatchAtomic(t, filepath.Join(dir, "renamed.json"), `{"version": 1}`)
+	writeWatchFile(t, filepath.Join(dir, "other.toml"), "[bar]\nposition = \"top\"\n")
+	writeWatchFile(t, filepath.Join(dir, ".config-temp.toml"), "[bar]\nposition = \"top\"\n")
+	writeWatchFile(t, path+".tmp", "[bar]\nposition = \"top\"\n")
+	writeWatchAtomic(t, filepath.Join(dir, "renamed.toml"), "[bar]\nposition = \"top\"\n")
+	writeWatchFile(t, filepath.Join(dir, "layout.json"), `{"version": 1}`)
 	expectNoWatchSignal(t, updates, 180*time.Millisecond)
 
-	writeWatchFile(t, path, `{"version": 1}`)
+	writeWatchFile(t, path, "[bar]\nposition = \"top\"\n")
 	waitWatchSignal(t, updates)
 }
 
 func TestWatchAtomicRenameRepeatedAndCoalesced(t *testing.T) {
 	updates, path, _ := startTestWatch(t)
 
-	writeWatchAtomic(t, path, `{"version": 1, "settings": {"mediaPlayer": "first"}}`)
+	writeWatchAtomic(t, path, "[media]\nplayer = \"first\"\n")
 	waitWatchSignal(t, updates)
 
-	writeWatchAtomic(t, path, `{"version": 1, "settings": {"mediaPlayer": "second"}}`)
+	writeWatchAtomic(t, path, "[media]\nplayer = \"second\"\n")
 	waitWatchSignal(t, updates)
 
 	for index := 0; index < 4; index++ {
-		writeWatchAtomic(t, path, fmt.Sprintf(`{"version": 1, "settings": {"mediaPlayer": "burst-%d"}}`, index))
+		writeWatchAtomic(t, path, fmt.Sprintf("[media]\nplayer = \"burst-%d\"\n", index))
 	}
 	waitWatchSignal(t, updates)
 	expectNoWatchSignal(t, updates, 200*time.Millisecond)
@@ -136,7 +137,7 @@ func TestWatchAtomicRenameRepeatedAndCoalesced(t *testing.T) {
 func TestWatchUnreadSignalsDoNotBlockClose(t *testing.T) {
 	_, path, closeWatch := startTestWatch(t)
 	for index := 0; index < 3; index++ {
-		writeWatchFile(t, path, fmt.Sprintf(`{"version": 1, "settings": {"mediaPlayer": "p%d"}}`, index))
+		writeWatchFile(t, path, fmt.Sprintf("[media]\nplayer = \"p%d\"\n", index))
 		time.Sleep(watchDebounce + 30*time.Millisecond)
 	}
 	finished := make(chan struct{})
@@ -154,19 +155,19 @@ func TestWatchUnreadSignalsDoNotBlockClose(t *testing.T) {
 func TestWatchLoadReloadInvalidThenFixed(t *testing.T) {
 	updates, path, _ := startTestWatch(t)
 
-	writeWatchFile(t, path, `{ not json`)
+	writeWatchFile(t, path, "[bar\nposition = broken")
 	waitWatchSignal(t, updates)
 	if _, err := LoadReload(); err == nil {
-		t.Fatal("LoadReload() accepted malformed JSON")
+		t.Fatal("LoadReload() accepted malformed TOML")
 	}
 
-	writeWatchFile(t, path, `{"version": 1, "settings": {"barPosition": "middle"}}`)
+	writeWatchFile(t, path, "[bar]\nposition = \"middle\"\n")
 	waitWatchSignal(t, updates)
 	if _, err := LoadReload(); err == nil {
-		t.Fatal("LoadReload() accepted an invalid barPosition")
+		t.Fatal("LoadReload() accepted an invalid bar.position")
 	}
 
-	writeWatchFile(t, path, `{"version": 1, "settings": {"barPosition": "top", "mediaPlayer": "mpd"}}`)
+	writeWatchFile(t, path, "[bar]\nposition = \"top\"\n\n[media]\nplayer = \"mpd\"\n")
 	waitWatchSignal(t, updates)
 	values, err := LoadReload()
 	if err != nil {
@@ -188,18 +189,18 @@ func TestLoadReloadMissingAndMalformedReturnErrors(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	writeWatchFile(t, path, `{ not json`)
+	writeWatchFile(t, path, "not = [valid")
 	if _, err := LoadReload(); err == nil {
-		t.Fatal("LoadReload() accepted malformed JSON")
+		t.Fatal("LoadReload() accepted malformed TOML")
 	}
 
-	writeWatchFile(t, path, `{"version": 1, "settings": {"mediaPlayer": "mpd"}}`)
+	writeWatchFile(t, path, "[media]\nplayer = \"mpd\"\n")
 	if values, err := LoadReload(); err != nil || values.MediaPlayer != "mpd" {
 		t.Fatalf("LoadReload() = %+v, %v; want mpd", values, err)
 	}
 
 	if err := os.Remove(path); err != nil {
-		t.Fatalf("remove layout: %v", err)
+		t.Fatalf("remove config: %v", err)
 	}
 	if _, err := LoadReload(); err == nil {
 		t.Fatal("LoadReload() after removal succeeded")
@@ -208,50 +209,42 @@ func TestLoadReloadMissingAndMalformedReturnErrors(t *testing.T) {
 
 func TestLoadReloadRejectsInvalidKnownSettings(t *testing.T) {
 	cases := map[string]string{
-		"document array":            `[]`,
-		"document null":             `null`,
-		"settings string":           `{"version": 1, "settings": "nope"}`,
-		"settings array":            `{"version": 1, "settings": []}`,
-		"settings null":             `{"version": 1, "settings": null}`,
-		"barPosition enum":          `{"version": 1, "settings": {"barPosition": "middle"}}`,
-		"trayMode enum":             `{"version": 1, "settings": {"trayMode": "wide"}}`,
-		"surfaceOpacity enum":       `{"version": 1, "settings": {"surfaceOpacity": "hazy"}}`,
-		"notifyPosition enum":       `{"version": 1, "settings": {"notifyPosition": "left"}}`,
-		"osdPosition enum":          `{"version": 1, "settings": {"osdPosition": "left"}}`,
-		"workspaceStyle enum":       `{"version": 1, "settings": {"workspaceStyle": "dots"}}`,
-		"mediaCompact bool":         `{"version": 1, "settings": {"mediaCompact": "yes"}}`,
-		"timerProgress bool":        `{"version": 1, "settings": {"timerProgress": "false"}}`,
-		"wallpaperDir string":       `{"version":1,"settings":{"wallpaperDir":[]}}`,
-		"mediaPlayer string":        `{"version": 1, "settings": {"mediaPlayer": 3}}`,
-		"textModules array":         `{"version": 1, "settings": {"textModules": "cpu"}}`,
-		"textModules entry string":  `{"version": 1, "settings": {"textModules": ["cpu", 3]}}`,
-		"textModules null":          `{"version": 1, "settings": {"textModules": null}}`,
-		"diskPaths array":           `{"version": 1, "settings": {"diskPaths": "/mnt/data"}}`,
-		"diskPaths entry string":    `{"version": 1, "settings": {"diskPaths": ["/mnt/data", 1]}}`,
-		"diskPaths null":            `{"version": 1, "settings": {"diskPaths": null}}`,
-		"diskPaths too many":        `{"version": 1, "settings": {"diskPaths": ["a", "b", "c", "d", "e", "f", "g"]}}`,
-		"borderRadius type":         `{"version": 1, "settings": {"borderRadius": "8"}}`,
-		"borderRadius fractional":   `{"version": 1, "settings": {"borderRadius": 4.5}}`,
-		"borderRadius negative":     `{"version": 1, "settings": {"borderRadius": -1}}`,
-		"borderRadius above max":    `{"version": 1, "settings": {"borderRadius": 17}}`,
-		"modules array":             `{"version": 1, "modules": {"id": "clock"}}`,
-		"modules null":              `{"version": 1, "modules": null}`,
-		"module row object":         `{"version": 1, "modules": ["clock"]}`,
-		"module row null":           `{"version": 1, "modules": [null]}`,
-		"module id missing":         `{"version": 1, "modules": [{"enabled": true}]}`,
-		"module id string":          `{"version": 1, "modules": [{"id": 3}]}`,
-		"module id unknown":         `{"version": 1, "modules": [{"id": "ghost"}]}`,
-		"module enabled bool":       `{"version": 1, "modules": [{"id": "clock", "enabled": "yes"}]}`,
-		"module section string":     `{"version": 1, "modules": [{"id": "clock", "section": 3}]}`,
-		"module section enum":       `{"version": 1, "modules": [{"id": "clock", "section": "middle"}]}`,
-		"module order type":         `{"version": 1, "modules": [{"id": "clock", "order": "1"}]}`,
-		"module order fractional":   `{"version": 1, "modules": [{"id": "clock", "order": 1.5}]}`,
-		"module order negative":     `{"version": 1, "modules": [{"id": "clock", "order": -1}]}`,
-		"module order out of range": `{"version": 1, "modules": [{"id": "clock", "order": 1e20}]}`,
+		"bar not table":            `bar = "nope"`,
+		"bar.position enum":        "[bar]\nposition = \"middle\"\n",
+		"bar.tray_mode enum":       "[bar]\ntray_mode = \"wide\"\n",
+		"bar.surface_opacity enum": "[bar]\nsurface_opacity = \"hazy\"\n",
+		"bar.workspace_style enum": "[bar]\nworkspace_style = \"dots\"\n",
+		"bar.border_radius type":   "[bar]\nborder_radius = \"8\"\n",
+		"bar.border_radius float":  "[bar]\nborder_radius = 4.5\n",
+		"bar.border_radius neg":    "[bar]\nborder_radius = -1\n",
+		"bar.border_radius high":   "[bar]\nborder_radius = 17\n",
+		"overlays not table":       `overlays = []`,
+		"overlays.notify enum":     "[overlays]\nnotify_position = \"left\"\n",
+		"overlays.osd enum":        "[overlays]\nosd_position = \"left\"\n",
+		"modules not table":        `modules = "clock"`,
+		"modules.left non-array":   "[modules]\nleft = \"workspaces\"\n",
+		"modules.left bad entry":   "[modules]\nleft = [\"workspaces\", 3]\n",
+		"modules.left unknown id":  "[modules]\nleft = [\"ghost\"]\n",
+		"modules.center unknown":   "[modules]\ncenter = [\"ghost\"]\n",
+		"modules.right unknown":    "[modules]\nright = [\"ghost\"]\n",
+		"modules.text non-array":   "[modules]\ntext = \"cpu\"\n",
+		"modules.text bad entry":   "[modules]\ntext = [\"cpu\", 3]\n",
+		"modules.hidden non-array": "[modules]\nhidden = \"cpu\"\n",
+		"media not table":          `media = true`,
+		"media.player non-string":  "[media]\nplayer = 3\n",
+		"media.compact non-bool":   "[media]\ncompact = \"yes\"\n",
+		"timer not table":          `timer = false`,
+		"timer.progress non-bool":  "[timer]\nprogress = \"false\"\n",
+		"disk not table":           `disk = "/mnt"`,
+		"disk.paths non-array":     "[disk]\npaths = \"/mnt/data\"\n",
+		"disk.paths bad entry":     "[disk]\npaths = [\"/mnt/data\", 1]\n",
+		"disk.paths too many":      "[disk]\npaths = [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\"]\n",
+		"wallpaper not table":      `wallpaper = "~/Pics"`,
+		"wallpaper.dir non-string": "[wallpaper]\ndir = []\n",
 	}
 	for name, contents := range cases {
 		t.Run(name, func(t *testing.T) {
-			writeReloadLayout(t, contents)
+			writeReloadConfig(t, contents)
 			if values, err := LoadReload(); err == nil {
 				t.Fatalf("LoadReload() = %+v, nil; want an error", values)
 			}
@@ -260,32 +253,44 @@ func TestLoadReloadRejectsInvalidKnownSettings(t *testing.T) {
 }
 
 func TestLoadReloadUnknownKeysNormalizationAndLegacyNix(t *testing.T) {
-	writeReloadLayout(t, `{
-  "version": 1,
-  "futureKey": {"kept": true},
-  "settings": {
-    "mediaPlayer": "mpd",
-    "wallpaperDir": " ~/Art ",
-    "textModules": ["cpu", "nix", "ghost", "cpu"],
-    "barPosition": "top",
-    "trayMode": "drawer",
-    "surfaceOpacity": "dim",
-    "mediaCompact": true,
-    "timerProgress": false,
-    "notifyPosition": "auto",
-    "osdPosition": "bottom",
-    "borderRadius": 8,
-    "diskPaths": [" ~/Projects ", "", "~/Projects", "/mnt/data", "   "],
-    "workspaceStyle": "pills",
-    "future": {"nested": [1]}
-  },
-  "modules": [
-    {"id": "nix", "enabled": false, "section": "left", "order": 5, "extra": "kept"},
-    {"id": "clock", "enabled": true, "section": "right", "order": 0},
-    {"id": "clock", "enabled": false, "section": "left", "order": 0},
-    {"id": "cpu", "enabled": false, "section": "right", "order": 3}
-  ]
-}`)
+	writeReloadConfig(t, `# user header comment
+future_top = true
+
+[future_section]
+nested = [1, 2]
+
+[bar]
+position = "top" # inline comment
+tray_mode = "drawer"
+surface_opacity = "dim"
+border_radius = 8
+workspace_style = "pills"
+future_bar_key = "kept"
+
+[overlays]
+notify_position = "auto"
+osd_position = "bottom"
+
+[media]
+player = "mpd"
+compact = true
+
+[timer]
+progress = false
+
+[disk]
+paths = [" ~/Projects ", "", "~/Projects", "/mnt/data", "   "]
+
+[wallpaper]
+dir = " ~/Art "
+
+[modules]
+left = ["workspaces"]
+center = []
+right = ["clock", "clock", "nix"]
+text = ["cpu", "nix", "ghost", "cpu"]
+hidden = ["left:cpu"]
+`)
 	values, err := LoadReload()
 	if err != nil {
 		t.Fatalf("LoadReload() = %v", err)
@@ -312,34 +317,30 @@ func TestLoadReloadUnknownKeysNormalizationAndLegacyNix(t *testing.T) {
 	if len(values.Modules) != len(ModuleIDs) {
 		t.Fatalf("Modules = %d rows, want %d", len(values.Modules), len(ModuleIDs))
 	}
-	var foundLegacy bool
 	for _, module := range values.Modules {
 		if module.ID == "nix" {
-			foundLegacy = true
+			t.Fatal("legacy nix module id survived reload")
 		}
-	}
-	if foundLegacy {
-		t.Fatal("legacy nix module id survived reload")
-	}
-	if update := moduleByID(t, values.Modules, "updates"); update.Enabled || update.Section != SectionLeft || update.Order != 0 {
-		t.Fatalf("migrated updates = %+v, want disabled left first", update)
 	}
 	if clock := moduleByID(t, values.Modules, "clock"); !clock.Enabled || clock.Section != SectionRight || clock.Order != 0 {
 		t.Fatalf("clock = %+v, want enabled right first", clock)
 	}
-	if cpu := moduleByID(t, values.Modules, "cpu"); cpu.Enabled || cpu.Section != SectionRight || cpu.Order != 1 {
-		t.Fatalf("cpu = %+v, want disabled right second", cpu)
+	if updates := moduleByID(t, values.Modules, "updates"); !updates.Enabled || updates.Section != SectionRight || updates.Order != 1 {
+		t.Fatalf("migrated updates = %+v, want enabled right second", updates)
+	}
+	if cpu := moduleByID(t, values.Modules, "cpu"); cpu.Enabled || cpu.Section != SectionLeft {
+		t.Fatalf("cpu = %+v, want disabled in custom left section", cpu)
 	}
 }
 
 func TestLoadReloadOmissionsResetDefaults(t *testing.T) {
 	for name, contents := range map[string]string{
-		"empty document":   `{}`,
-		"only version":     `{"version": 1}`,
-		"partial settings": `{"version": 1, "settings": {"mediaPlayer": "mpd"}}`,
+		"empty document":   "",
+		"comments only":    "# just a comment\n",
+		"partial settings": "[media]\nplayer = \"mpd\"\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			writeReloadLayout(t, contents)
+			writeReloadConfig(t, contents)
 			values, err := LoadReload()
 			if err != nil {
 				t.Fatalf("LoadReload() = %v", err)

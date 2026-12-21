@@ -35,7 +35,7 @@ func defaultDir(env environment) string {
 	return dir
 }
 
-// DefaultConfigDir abbreviates paths under the user's home for layout.json.
+// DefaultConfigDir abbreviates paths under the user's home for config.toml.
 func DefaultConfigDir() string {
 	env := systemEnvironment()
 	dir := defaultDir(env)
