@@ -1,6 +1,6 @@
-/* OBAR wiki: small, dependency-free enhancements.
-   Theme switching, mobile drawer, copy buttons, code colouring, TOC spy,
-   module preview switching, tabs, and sponsorship UI. */
+/* Obar documentation: small, dependency-free enhancements.
+   Theme switching, mobile drawer, copy buttons, code colouring, instant TOC
+   navigation and sponsorship UI. */
 (function () {
   "use strict";
 
@@ -26,8 +26,10 @@
   }
 
   var saved = storedTheme();
-  if (saved === "light" || saved === "dark") {
-    root.setAttribute("data-theme", saved);
+  if (saved === "dark") {
+    root.setAttribute("data-theme", "dark");
+  } else if (saved === "light") {
+    root.removeAttribute("data-theme");
   }
 
   function themeButtons() {
@@ -35,7 +37,7 @@
   }
 
   function syncThemeButtons() {
-    var light = root.getAttribute("data-theme") === "light";
+    var light = root.getAttribute("data-theme") !== "dark";
     themeButtons().forEach(function (button) {
       button.setAttribute("aria-pressed", light ? "true" : "false");
       button.setAttribute("aria-label", light ? "Switch to dark mode" : "Switch to light mode");
@@ -45,13 +47,14 @@
 
   themeButtons().forEach(function (button) {
     button.addEventListener("click", function () {
-      var next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
-      if (next === "dark") {
+      var dark = root.getAttribute("data-theme") === "dark";
+      if (dark) {
         root.removeAttribute("data-theme");
+        storeTheme("light");
       } else {
-        root.setAttribute("data-theme", "light");
+        root.setAttribute("data-theme", "dark");
+        storeTheme("dark");
       }
-      storeTheme(next);
       syncThemeButtons();
     });
   });
@@ -218,17 +221,19 @@
       json: false,
       inline: [
         ["\\$\\{?[A-Za-z_][A-Za-z0-9_]*\\}?", "o"],
-        ["\\b(?:if|then|else|elif|fi|for|in|do|done|case|esac|while|until|function|export|local|source|return|set|echo|cd|sudo|nix|go|git|systemctl|mkdir|cp|mv|rm|chmod|chown|curl|wget|env|pkill|pgrep|mktemp)\\b", "k"],
+        ["\\b(?:if|then|else|elif|fi|for|in|do|done|case|esac|while|until|function|export|local|source|return|set|echo|cd|sudo|nix|go|git|systemctl|mkdir|cp|mv|rm|chmod|chown|curl|wget|env|pkill|pgrep|mktemp|ddcutil|awk|xargs|tr|grep|head|cat|ls|test|tar)\\b", "k"],
         ["(?:^|[ \\t])--?[A-Za-z][A-Za-z0-9-]*", "o"],
         ["\\b(?:true|false)\\b", "n"],
         ["\\b\\d+(?:\\.\\d+)?\\b", "n"]
       ]
     },
-    json: {
-      master: new RegExp("(" + STRINGS + ")", "gm"),
-      json: true,
+    toml: {
+      master: new RegExp("(" + HASH_COMMENT + ")|(" + STRINGS + ")", "gm"),
+      json: false,
       inline: [
-        ["\\b(?:true|false|null)\\b", "n"],
+        ["^[ \\t]*\\[[^\\]\\n]+\\]", "k"],
+        ["^[ \\t]*[A-Za-z_][A-Za-z0-9_.-]*(?=[ \\t]*=)", "k"],
+        ["\\b(?:true|false)\\b", "n"],
         ["\\b\\d+(?:\\.\\d+)?\\b", "n"]
       ]
     },
@@ -269,6 +274,15 @@
         ["^[ \\t]*[A-Z][A-Z0-9_]*(?==)", "k"],
         ["(?:==|!=|\\+=|-=|:=)", "o"],
         ["\\b(?:true|false)\\b", "n"],
+        ["\\b\\d+(?:\\.\\d+)?\\b", "n"]
+      ]
+    },
+    nix: {
+      master: new RegExp("(" + HASH_COMMENT + ")|(" + STRINGS + ")", "gm"),
+      json: false,
+      inline: [
+        ["\\b(?:inherit|with|let|in|rec|if|then|else|true|false|null)\\b", "k"],
+        ["\\b[A-Za-z_][A-Za-z0-9_-]*(?=[ \\t]*=)", "attr"],
         ["\\b\\d+(?:\\.\\d+)?\\b", "n"]
       ]
     },
@@ -341,8 +355,6 @@
 
       if (isComment) {
         out += span("c", token);
-      } else if (spec.json && /^\s*:/.test(raw.slice(regex.lastIndex))) {
-        out += span("k", token);
       } else {
         out += span("s", token);
       }
@@ -352,34 +364,6 @@
 
     out += inlineTokens(raw.slice(last), lang);
     return out;
-  }
-
-  // Keep the rendered example and the clipboard in sync.
-  var placement = document.querySelector(".placement");
-  if (placement) {
-    var screenExample = placement.querySelector(".screen");
-    var example = document.querySelector("#placement-code code");
-
-    function updatePlacement() {
-      var settings = {};
-      placement.querySelectorAll("select").forEach(function (field) {
-        settings[field.name] = field.value;
-      });
-      var bar = settings.position;
-      var opposite = bar === "top" ? "bottom" : "top";
-      screenExample.dataset.bar = bar;
-      screenExample.dataset.toast = settings.notify_position === "auto" ? opposite : settings.notify_position;
-      screenExample.dataset.osd = settings.osd_position === "auto" ? opposite : settings.osd_position;
-      var raw = "[bar]\nposition = \"" + settings.position + "\"\n\n" +
-        "[overlays]\nnotify_position = \"" + settings.notify_position + "\"\n" +
-        "osd_position = \"" + settings.osd_position + "\"";
-      example.dataset.raw = raw;
-      example.innerHTML = colourise(raw, "ini");
-    }
-
-    placement.hidden = false;
-    placement.addEventListener("change", updatePlacement);
-    updatePlacement();
   }
 
   document.querySelectorAll(".code").forEach(function (block) {
@@ -524,8 +508,7 @@
           /* file:// previews can refuse history updates. */
         }
 
-        var top =
-          target.getBoundingClientRect().top + window.scrollY - 82;
+        var top = target.getBoundingClientRect().top + window.scrollY - 82;
         if (top < 0) top = 0;
         try {
           window.scrollTo({ top: top, behavior: "instant" });
@@ -560,122 +543,6 @@
     markToc();
   }
 
-  /* --------------------------------------------------- module previews */
-  var stage = document.querySelector("[data-stage]");
-
-  if (stage) {
-    var rows = Array.prototype.slice.call(document.querySelectorAll("[data-preview]"));
-    var cards = Array.prototype.slice.call(stage.querySelectorAll("[data-preview-card]"));
-    var workbench = stage.closest ? stage.closest(".workbench") : null;
-    var picker = stage.querySelector("[data-preview-picker]");
-    var previewSelect = stage.querySelector("[data-preview-select]");
-    var previewLink = stage.querySelector("[data-preview-link]");
-
-    stage.querySelectorAll(".mc-seg").forEach(function (group) {
-      var choices = group.querySelectorAll("button");
-      choices.forEach(function (button) {
-        button.addEventListener("click", function () {
-          choices.forEach(function (item) {
-            item.classList.toggle("on", item === button);
-            item.setAttribute("aria-pressed", String(item === button));
-          });
-        });
-      });
-    });
-
-    function activatePreview(name) {
-      cards.forEach(function (card) {
-        card.hidden = card.getAttribute("data-preview-card") !== name;
-      });
-
-      var activeRow = null;
-      rows.forEach(function (row) {
-        var active = row.getAttribute("data-preview") === name;
-        row.classList.toggle("is-active", active);
-        if (active) activeRow = row;
-      });
-
-      if (previewSelect && previewSelect.value !== name) {
-        previewSelect.value = name;
-      }
-
-      if (previewLink && activeRow) {
-        var href = activeRow.getAttribute("href");
-        if (href) previewLink.setAttribute("href", href);
-        var title = activeRow.getAttribute("data-title") || name;
-        previewLink.textContent = "Open " + title;
-        previewLink.hidden = false;
-      }
-    }
-
-    if (workbench && picker && previewSelect) {
-      rows.forEach(function (row) {
-        var option = document.createElement("option");
-        option.value = row.getAttribute("data-preview");
-        option.textContent = row.getAttribute("data-title") || option.value;
-        previewSelect.appendChild(option);
-      });
-
-      picker.hidden = false;
-      workbench.classList.add("has-preview-select");
-      previewSelect.addEventListener("change", function () {
-        activatePreview(previewSelect.value);
-      });
-    }
-
-    rows.forEach(function (row) {
-      function show() {
-        activatePreview(row.getAttribute("data-preview"));
-      }
-      row.addEventListener("mouseenter", show);
-      row.addEventListener("focus", show);
-      row.addEventListener("click", show);
-    });
-
-    var first =
-      rows.filter(function (row) {
-        return row.hasAttribute("data-preview-default");
-      })[0] || rows[0];
-    if (first) {
-      activatePreview(first.getAttribute("data-preview"));
-    }
-  }
-
-  /* --------------------------------------------------------------- tabs */
-  document.querySelectorAll("[data-tabs]").forEach(function (group) {
-    var tabs = Array.prototype.slice.call(group.querySelectorAll('[role="tab"]'));
-    if (!tabs.length) return;
-
-    function select(tab) {
-      tabs.forEach(function (candidate) {
-        var on = candidate === tab;
-        candidate.setAttribute("aria-selected", on ? "true" : "false");
-        candidate.setAttribute("tabindex", on ? "0" : "-1");
-        var panel = document.getElementById(candidate.getAttribute("aria-controls"));
-        if (panel) panel.hidden = !on;
-      });
-    }
-
-    tabs.forEach(function (tab, index) {
-      tab.addEventListener("click", function () {
-        select(tab);
-      });
-      tab.addEventListener("keydown", function (event) {
-        var next = null;
-        if (event.key === "ArrowRight") next = tabs[(index + 1) % tabs.length];
-        if (event.key === "ArrowLeft") next = tabs[(index - 1 + tabs.length) % tabs.length];
-        if (event.key === "Home") next = tabs[0];
-        if (event.key === "End") next = tabs[tabs.length - 1];
-        if (next) {
-          event.preventDefault();
-          next.focus();
-          select(next);
-        }
-      });
-    });
-
-    select(tabs[0]);
-  });
   /* ---------------------------------------------------------- sponsorship */
   var FUNDING = [
     {
@@ -706,7 +573,6 @@
 
   var sponsorPromptDismissed = false;
 
-
   try {
     sponsorPromptDismissed =
       localStorage.getItem(SPONSOR_DISMISSED_KEY) === "1";
@@ -725,7 +591,6 @@
     } catch (err) {
       /* Private mode: the in-memory flag still stops the prompt. */
     }
-
   }
 
   var headerActions = document.querySelector(".topbar-actions");
@@ -803,7 +668,7 @@
   var sponsorPrompt = document.createElement("aside");
   sponsorPrompt.className = "sponsor-prompt";
   sponsorPrompt.hidden = true;
-  sponsorPrompt.setAttribute("aria-label", "Support OBAR");
+  sponsorPrompt.setAttribute("aria-label", "Support Obar");
   sponsorPrompt.innerHTML =
     "<h2>Enjoying obar?</h2>" +
     "<p>A coffee helps me keep working on obar :)</p>" +
@@ -830,8 +695,7 @@
     if (!sponsorModal.hidden) return;
     var trigger = document.activeElement;
     if (trigger && trigger.closest && trigger.closest(".sponsor-prompt")) {
-      trigger =
-        document.querySelector("[data-sponsor-open]") || trigger;
+      trigger = document.querySelector("[data-sponsor-open]") || trigger;
     }
     sponsorLastFocus = trigger;
     hideSponsorPrompt(false);
@@ -896,12 +760,9 @@
     sponsorPrompt.classList.remove("is-visible");
     sponsorPromptVisible = false;
     window.clearTimeout(sponsorPromptHideTimer);
-    sponsorPromptHideTimer = window.setTimeout(
-      function () {
-        if (!sponsorPromptVisible) sponsorPrompt.hidden = true;
-      },
-      sponsorReducedMotion ? 0 : 220
-    );
+    sponsorPromptHideTimer = window.setTimeout(function () {
+      if (!sponsorPromptVisible) sponsorPrompt.hidden = true;
+    }, sponsorReducedMotion ? 0 : 220);
     if (hadFocus || (persist && document.activeElement === document.body)) {
       var target =
         document.querySelector(".sponsor-btn[data-sponsor-open]") ||
@@ -969,13 +830,19 @@
       return; // Without session storage we cannot prevent repeat prompts.
     }
     showSponsorPrompt();
-    window.addEventListener("pagehide", function () {
-      sponsorPrompt.hidden = true;
-      sponsorPromptVisible = false;
-    }, { once: true });
+    window.addEventListener(
+      "pagehide",
+      function () {
+        sponsorPrompt.hidden = true;
+        sponsorPromptVisible = false;
+      },
+      { once: true }
+    );
   }
 
-  var overview = document.querySelector('.side-nav a[href="index.html"][aria-current="page"]');
+  var overview = document.querySelector(
+    '.side-nav a[href="index.html"][aria-current="page"]'
+  );
   if (!overview && !sponsorDismissed()) {
     window.setTimeout(function () {
       window.addEventListener("scroll", offerSupport, { passive: true });
