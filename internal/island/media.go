@@ -326,13 +326,10 @@ func layoutCompactMedia(m pillMetrics) compactMediaLayout {
 		fits:         fits,
 		titleMaxPx:   titleW,
 		contentWidth: m.pillW,
+		showArtwork:  art.x+art.w <= m.pillX+m.pillW && art.y+art.h <= m.pillY+m.pillH,
+		showEQ:       eq.x+eq.w <= m.pillX+m.pillW && eq.y+eq.h <= m.pillY+m.pillH,
+		showTitle:    title.w >= 8 && m.pillH >= float64(theme.IslandCompactArtY+theme.IslandCompactArtSize),
 	}
-	if !fits {
-		return layout
-	}
-	layout.showArtwork = art.x+art.w <= m.pillX+m.pillW && art.y+art.h <= m.pillY+m.pillH
-	layout.showEQ = eq.x+eq.w <= m.pillX+m.pillW && eq.y+eq.h <= m.pillY+m.pillH
-	layout.showTitle = title.w >= 8
 	return layout
 }
 
