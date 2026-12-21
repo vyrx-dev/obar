@@ -645,6 +645,13 @@ func (i *Island) cleanupScrubLocked(now time.Time) bool {
 }
 
 func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
+	if i.state != nil {
+		prevMode, prevPanel := i.state.Mode, i.state.Panel()
+		i.state.Tick(now)
+		if i.state.Mode != prevMode || i.state.Panel() != prevPanel {
+			force = true
+		}
+	}
 	i.syncWallpaperPanelLocked()
 	i.reconcileWallpaperPauseLocked(now)
 	wallWas, wallActive := false, false

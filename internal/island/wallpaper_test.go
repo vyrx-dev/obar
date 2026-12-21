@@ -254,7 +254,7 @@ func TestWallpaperCircularSlotMappingForShortAndLongLists(t *testing.T) {
 		{count: 3, expected: short[3], steady: 3, animated: 3},
 		{count: 4, expected: short[4], steady: 4, animated: 4},
 		{count: 5, expected: nil, steady: 5, animated: 5},
-		{count: 10, expected: nil, steady: 7, animated: 9},
+		{count: 10, expected: nil, steady: 7, animated: 7},
 	}
 	for _, tc := range cases {
 		items := make([]WallpaperItem, tc.count)
@@ -294,6 +294,13 @@ func TestWallpaperCircularSlotMappingForShortAndLongLists(t *testing.T) {
 		keys, count = state.demandKeys(1)
 		if count != tc.animated {
 			t.Fatalf("count %d animated demand = %d, want %d (%+v)", tc.count, count, tc.animated, keys[:count])
+		}
+		if tc.count == 10 {
+			state.animation = wallpaperAnimation{active: true, from: 2, started: testBase}
+			keys, count = state.demandKeys(1)
+			if count != 8 {
+				t.Fatalf("count %d two-step animated demand = %d, want 8 (%+v)", tc.count, count, keys[:count])
+			}
 		}
 		// Visible five slots of circular lists stay distinct.
 		if tc.count >= wallpaperVisibleSlots {

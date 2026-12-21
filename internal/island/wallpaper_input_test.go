@@ -1,6 +1,7 @@
 package island
 
 import (
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -672,5 +673,96 @@ func TestWallpaperSnapFinalFrameInvalidationAndNoFurtherRequests(t *testing.T) {
 	rig.island.onFrame()
 	if rig.invalidations != 0 {
 		t.Fatalf("post-settle compositor frame requested %d extra frames", rig.invalidations)
+	}
+}
+
+func TestWallpaperLatePreviewPastExpiryDiscardsSession(t *testing.T) {
+	rig := newWallpaperTestRig(t, 1, "/pictures/charlie.png")
+	demand := rig.island.WallpaperDemand()
+	expiredSession := demand.Session
+	if demand.Count == 0 {
+		t.Fatal("expected initial preview demand")
+	}
+	// Advance clock past idle expiry WITHOUT calling Island.Tick() first.
+	rig.clock.now = rig.clock.now.Add(ExpandedIdleDuration + time.Second)
+	rig.island.SetWallpaperPreview(demand.Session, demand.Revision, demand.Keys[0], makeWallpaperTestPreview(1), false)
+	if rig.island.Panel() != PanelNone {
+		t.Fatalf("panel after late preview past expiry = %v, want none", rig.island.Panel())
+	}
+	if rig.wallpaper() != nil {
+		t.Fatal("late preview past expiry retained closed wallpaper state")
+	}
+	after := rig.island.WallpaperDemand()
+	if after.Open || after.Session == expiredSession {
+		t.Fatalf("demand after expiry = open:%v session:%d (old %d)", after.Open, after.Session, expiredSession)
+	}
+	// Immediate reopen must allocate a fresh session rather than reusing the expired one.
+	if got := rig.island.SetPanel(PanelWallpaper, rig.clock.now); got != PanelWallpaper {
+		t.Fatalf("reopen panel = %v, want wallpaper", got)
+	}
+	reopened := rig.wallpaper()
+	if reopened == nil || reopened.session == expiredSession {
+		t.Fatalf("reopened session = %+v, want fresh session after %d", reopened, expiredSession)
+	}
+}
+
+func TestWallpaperWrappedSideClickAnimatesSmoothly(t *testing.T) {
+	rig := newWallpaperTestRig(t, 1, "/pictures/alpha.png")
+	wp := rig.wallpaper()
+	if wp.index != 0 {
+		t.Fatalf("initial index = %d, want 0", wp.index)
+	}
+	hits := rig.draw()
+	leftNeighbor := hits.WallpaperCards[1]
+	if leftNeighbor.Width == 0 {
+		t.Fatal("left neighbor card hit missing at index 0")
+	}
+	rig.island.onPress(leftNeighbor.X+leftNeighbor.Width/2, leftNeighbor.Y+10, wl.BtnLeft, 1)
+	if wp.index != 4 {
+		t.Fatalf("wrapped left click index = %d, want 4", wp.index)
+	}
+	if !wp.animation.active || wp.animation.from != -1 {
+		t.Fatalf("wrapped left click animation active=%v from=%v, want active with from=-1", wp.animation.active, wp.animation.from)
+	}
+}
+
+func TestWallpaperTransitionDemandReservesOuterSlots(t *testing.T) {
+	rig := newWallpaperTestRig(t, 1, "")
+	items := make([]WallpaperItem, 10)
+	for i := range items {
+		items[i] = WallpaperItem{
+			Path:    fmt.Sprintf("/pictures/wall-%02d.png", i),
+			Name:    fmt.Sprintf("wall-%02d.png", i),
+			Size:    100,
+			ModTime: int64(i + 1),
+		}
+	}
+	demand := rig.island.WallpaperDemand()
+	if !rig.island.SetWallpaperFiles(demand.Session, items, items[5].Path, nil) {
+		t.Fatal("SetWallpaperFiles rejected")
+	}
+	// Single-step snap (from == 1) must not demand ±4 slots.
+	rig.key(wl.KeyEvent{Key: wl.KeyRight})
+	d1 := rig.island.WallpaperDemand()
+	if d1.Count != wallpaperWindowSize {
+		t.Fatalf("single-step snap demand count = %d, want %d (no ±4)", d1.Count, wallpaperWindowSize)
+	}
+	rig.advance(theme.IslandWallpaperSnapDuration)
+	hits := rig.draw()
+	// Two-step right click (from == +2) needs only -4 (count == 8, not 9).
+	outerRight := hits.WallpaperCards[4]
+	rig.island.onPress(outerRight.X+outerRight.Width/2, outerRight.Y+10, wl.BtnLeft, 2)
+	d2 := rig.island.WallpaperDemand()
+	if d2.Count != wallpaperWindowSize+1 {
+		t.Fatalf("two-step right snap demand count = %d, want %d (only -4)", d2.Count, wallpaperWindowSize+1)
+	}
+	rig.advance(theme.IslandWallpaperSnapDuration)
+	hits = rig.draw()
+	// Two-step left click (from == -2) needs only +4 (count == 8, not 9).
+	outerLeft := hits.WallpaperCards[0]
+	rig.island.onPress(outerLeft.X+outerLeft.Width/2, outerLeft.Y+10, wl.BtnLeft, 3)
+	d3 := rig.island.WallpaperDemand()
+	if d3.Count != wallpaperWindowSize+1 {
+		t.Fatalf("two-step left snap demand count = %d, want %d (only +4)", d3.Count, wallpaperWindowSize+1)
 	}
 }

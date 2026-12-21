@@ -322,7 +322,7 @@ func (s *wallpaperState) keyRequestedForScale(key WallpaperKey, scale int32) boo
 	}
 	if s.animation.active {
 		for _, slot := range wallpaperTransitionOffsets {
-			if matchesSlot(slot) {
+			if s.transitionSlotNeeded(slot) && matchesSlot(slot) {
 				return true
 			}
 		}
@@ -577,7 +577,7 @@ func (i *Island) wallpaperPressLocked(target HitTarget, x, y int32, now time.Tim
 			}
 			return true, islandAction{}, nil
 		}
-		step := float64(targetIndex - wp.index)
+		step := float64(index - 2)
 		if wp.selectIndex(targetIndex, step, now, math.Abs(step) <= 2) {
 			i.state.TouchPanel(now)
 			i.notifyWallpaperDemandLocked()

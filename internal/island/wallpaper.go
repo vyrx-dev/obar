@@ -485,6 +485,20 @@ func (s *wallpaperState) slotMatchForPath(path string) int {
 	return -1
 }
 
+func (s *wallpaperState) transitionSlotNeeded(slot int) bool {
+	if s == nil || !s.animation.active {
+		return false
+	}
+	switch slot {
+	case -4:
+		return s.animation.from > 1.0
+	case 4:
+		return s.animation.from < -1.0
+	default:
+		return false
+	}
+}
+
 func (s *wallpaperState) demandKeys(scale int32) ([wallpaperDemandCapacity]WallpaperKey, int) {
 	var keys [wallpaperDemandCapacity]WallpaperKey
 	count := 0
@@ -509,7 +523,9 @@ func (s *wallpaperState) demandKeys(scale int32) ([wallpaperDemandCapacity]Wallp
 	}
 	if s.animation.active {
 		for _, slot := range wallpaperTransitionOffsets {
-			add(slot)
+			if s.transitionSlotNeeded(slot) {
+				add(slot)
+			}
 		}
 	}
 	return keys, count
@@ -519,21 +535,25 @@ func (s *wallpaperState) prunePreviews() {
 	if s == nil {
 		return
 	}
-	limit := 3
-	if s.animation.active {
-		limit = wallpaperSlotRange
-	}
 	type itemID struct {
 		path          string
 		size, modTime int64
 	}
-	allowed := make(map[itemID]struct{}, limit*2+1)
-	for slot := -limit; slot <= limit; slot++ {
+	allowed := make(map[itemID]struct{}, wallpaperDemandCapacity)
+	addAllowed := func(slot int) {
 		item, _, ok := s.slotItem(slot)
 		if !ok {
-			continue
+			return
 		}
 		allowed[itemID{path: item.Path, size: item.Size, modTime: item.ModTime}] = struct{}{}
+	}
+	for slot := -3; slot <= 3; slot++ {
+		addAllowed(slot)
+	}
+	for _, slot := range wallpaperTransitionOffsets {
+		if s.transitionSlotNeeded(slot) {
+			addAllowed(slot)
+		}
 	}
 	for key := range s.previews {
 		if _, ok := allowed[itemID{path: key.Path, size: key.Size, modTime: key.ModTime}]; !ok {
