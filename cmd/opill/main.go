@@ -840,14 +840,6 @@ func workspaceStepIDFrom(workspaces []niri.Workspace, startID uint64, notches in
 	return workspaces[next].ID, true
 }
 
-func workspaceStepID(workspaces []niri.Workspace, notches int) (uint64, bool) {
-	activeID, ok := workspaceActiveID(workspaces)
-	if !ok {
-		return 0, false
-	}
-	return workspaceStepIDFrom(workspaces, activeID, notches)
-}
-
 // workspaceStepTracker remembers the last active workspace Niri reported and
 // the accepted pending target queue so rapid scroll notches advance smoothly
 // across intermediate Niri acknowledgements without losing steps.
