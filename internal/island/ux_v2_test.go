@@ -996,3 +996,298 @@ func TestRecordingElapsedWakeSchedulingAndDisarming(t *testing.T) {
 	}
 	island.mu.Unlock()
 }
+
+func TestRecordingStopCancelsOnSurfaceResizeAndSurvivesHiddenWorkspaceUpdates(t *testing.T) {
+	type stopCall struct {
+		pid   int
+		ticks uint64
+	}
+	boot := &fakeBootClock{now: 100 * time.Second}
+	island, clock, _ := newUXIsland(t, boot)
+	var calls []stopCall
+	island.callbacks = Callbacks{OnStopRecordingInstance: func(pid int, ticks uint64) {
+		calls = append(calls, stopCall{pid, ticks})
+	}}
+	info := RecordingState{Active: true, PID: 77, StartTicks: 999, StartBoot: 40 * time.Second, StartKnown: true}
+	island.SetRecording(info, clock.now)
+	clock.now = clock.now.Add(MorphDuration)
+	island.Advance(clock.now)
+
+	drawAt := func(w, h, scale int32) HitRects {
+		pixels := make([]byte, int(w*h*4))
+		island.draw(pixels, w, h, w*4, scale)
+		island.mu.Lock()
+		defer island.mu.Unlock()
+		return island.hits
+	}
+
+	// Surface resize (320 -> 328 px) shifts the recording dot by 4 px between
+	// press and release and must disarm the stop.
+	hits := drawAt(CompactWidth, CompactHeight, 1)
+	dotX := hits.Recording.X + hits.Recording.Width/2
+	dotY := hits.Recording.Y + hits.Recording.Height/2
+	island.onPress(dotX, dotY, wl.BtnLeft, 1)
+	resizedHits := drawAt(CompactWidth+8, CompactHeight, 1)
+	if resizedHits.Recording.X == hits.Recording.X {
+		t.Fatalf("expected surface resize to move recording hit: before=%+v after=%+v", hits.Recording, resizedHits.Recording)
+	}
+	island.onRelease(dotX, dotY, wl.BtnLeft, 1)
+	if len(calls) != 0 {
+		t.Fatalf("surface resize allowed stop to commit: %+v", calls)
+	}
+
+	// Scale change (1 -> 2) between press and release must also disarm the stop.
+	hits = drawAt(CompactWidth, CompactHeight, 1)
+	dotX = hits.Recording.X + hits.Recording.Width/2
+	dotY = hits.Recording.Y + hits.Recording.Height/2
+	island.onPress(dotX, dotY, wl.BtnLeft, 2)
+	drawAt(CompactWidth*2, CompactHeight*2, 2)
+	island.onRelease(dotX, dotY, wl.BtnLeft, 2)
+	if len(calls) != 0 {
+		t.Fatalf("scale change allowed stop to commit: %+v", calls)
+	}
+
+	// Unrelated hidden workspace updates + repaint while on Clock must NOT
+	// cancel a valid Clock-dot click when the pill shell and dot hit are unchanged.
+	hits = drawAt(CompactWidth, CompactHeight, 1)
+	dotX = hits.Recording.X + hits.Recording.Width/2
+	dotY = hits.Recording.Y + hits.Recording.Height/2
+	island.onPress(dotX, dotY, wl.BtnLeft, 3)
+	ws := focusWorkspace(workspaceSet(5), 0)
+	island.mu.Lock()
+	island.geom.SetWorkspacesAnimated(ws, false, clock.now)
+	island.mu.Unlock()
+	boot.now += time.Second
+	clock.now = clock.now.Add(time.Second)
+	drawAt(CompactWidth, CompactHeight, 1)
+	island.onRelease(dotX, dotY, wl.BtnLeft, 3)
+	if len(calls) != 1 || calls[0] != (stopCall{77, 999}) {
+		t.Fatalf("hidden workspace update cancelled valid Clock-dot stop: calls=%+v", calls)
+	}
+}
+
+func TestNarrowMorphClockAndOSDStayUnclippedAndNonOverlapping(t *testing.T) {
+	for _, scale := range []int32{1, 2, 3} {
+		faces := testFaces(t, scale)
+		width, height := CompactWidth*scale, CompactHeight*scale
+		stride := width * 4
+		pixels := make([]byte, int(stride*height))
+
+		// At 58 px recording width, primary clip ends at 36 px. Clock text must
+		// omit cleanly rather than clip digits mid-glyph.
+		clockFrame := Frame{
+			Mode:                  ModeClock,
+			Now:                   testBase,
+			Recording:             true,
+			RecordingElapsedKnown: true,
+			RecordingElapsed:      12*time.Minute + 34*time.Second,
+			PillW:                 58,
+			PillH:                 CompactPillHeight,
+			PillRadius:            CompactPillRadius,
+		}
+		Draw(pixels, width, height, stride, scale, clockFrame, faces)
+		pill := pillPhysicalRect(clockFrame.PillW, clockFrame.PillH, width, height, scale)
+		clipX := pill.X + (58-theme.IslandCompactPrimaryClearance)*scale
+		// Check the boundary column immediately inside the primary clip: no
+		// bright ClockForeground pixels should be cut right at the clip edge.
+		for y := pill.Y + 4*scale; y < pill.Y+pill.Height-4*scale; y++ {
+			offset := int(y*stride + (clipX-1)*4)
+			b, g, r := pixels[offset], pixels[offset+1], pixels[offset+2]
+			if r > 180 && g > 180 && b > 180 {
+				t.Fatalf("scale %dx: 58 px recording Clock clipped text at primary boundary x=%d y=%d rgb=(%d,%d,%d)",
+					scale, clipX-1, y, r, g, b)
+			}
+		}
+
+		// At 76 px OSD width with "200%", percentage text must not overlap the
+		// volume icon. Compare icon-only reference against full draw in the
+		// icon bounding box to confirm zero extra foreground ink over the icon.
+		osdFrame := Frame{
+			Mode:       ModeOSD,
+			Now:        testBase,
+			Recording:  true,
+			OSD:        OSDLevel{Kind: OSDVolume, Percent: 200},
+			PillW:      76,
+			PillH:      float64(CompactPillHeight),
+			PillRadius: float64(CompactPillRadius),
+		}
+		Draw(pixels, width, height, stride, scale, osdFrame, faces)
+		osdPill := pillPhysicalRect(osdFrame.PillW, osdFrame.PillH, width, height, scale)
+		bounds, ok := faces.IconBounds(osdVolumeGlyph.r)
+		if !ok {
+			t.Fatalf("scale %dx: missing volume icon bounds", scale)
+		}
+		iconLeft := px(metricsFor(osdFrame, width, scale).pillX+float64(theme.OSDTrackInset), scale)
+		iconRight := iconLeft + int32(bounds.Dx())
+		// Right of iconRight up to primary clip must have zero amplified-amber
+		// text pixels because "200%" does not fit beside the icon at 76 px.
+		primaryEnd := osdPill.X + osdPill.Width - int32(theme.IslandCompactPrimaryClearance)*scale
+		for y := osdPill.Y + 4*scale; y < osdPill.Y+osdPill.Height-4*scale; y++ {
+			for x := iconRight + 2*scale; x < primaryEnd; x++ {
+				offset := int(y*stride + x*4)
+				b, g, r := pixels[offset], pixels[offset+1], pixels[offset+2]
+				if r > 180 && g > 120 && b < 120 {
+					t.Fatalf("scale %dx: 76 px OSD drew overlapping amplified text/track at x=%d y=%d rgb=(%d,%d,%d)",
+						scale, x, y, r, g, b)
+				}
+			}
+		}
+	}
+}
+
+func TestWorkspaceReentrySnapsInterruptedAnimationAndClearsSnapNext(t *testing.T) {
+	now := testBase
+	g := NewGeometry()
+	ws1 := focusWorkspace(workspaceSet(5), 0)
+	ws2 := focusWorkspace(workspaceSet(5), 1)
+	ws3 := focusWorkspace(workspaceSet(5), 2)
+
+	g.SetTargetPanelStatus(ModeWorkspace, PanelNone, len(ws1), CompactStatus{}, now)
+	g.SetWorkspaces(ws1, now)
+	now = now.Add(MorphDuration)
+	g.StepAt(now)
+
+	// Start a settled adjacent move 0 -> 1 and advance partway so dot 1 is mid-morph.
+	if !g.SetWorkspaces(ws2, now) {
+		t.Fatal("expected settled adjacent workspace morph to start")
+	}
+	now = now.Add(30 * time.Millisecond)
+	g.StepAt(now)
+	if !g.wsAnimating || g.WorkspaceDots[1].W >= wsActiveWidth-0.5 {
+		t.Fatalf("expected mid-morph dot before interrupt: animating=%v w=%.2f", g.wsAnimating, g.WorkspaceDots[1].W)
+	}
+
+	// Open a panel (hidden workspace update with identical snapshot): must snap
+	// the interrupted animation immediately rather than freezing it.
+	g.SetTargetPanelStatus(ModeExpanded, PanelMedia, len(ws2), CompactStatus{}, now)
+	g.SetWorkspacesAnimated(ws2, false, now)
+	if g.wsAnimating {
+		t.Fatal("hidden workspace update left interrupted animation active")
+	}
+	if g.WorkspaceDots[1].W != wsActiveWidth || g.WorkspaceDots[0].W != wsInactiveDiameter {
+		t.Fatalf("hidden interrupt did not snap dots: dot0=%.2f dot1=%.2f", g.WorkspaceDots[0].W, g.WorkspaceDots[1].W)
+	}
+
+	// Re-enter ModeWorkspace with the identical snapshot: must stay snapped AND
+	// consume wsSnapNext so the next settled adjacent move morphs cleanly.
+	g.SetTargetPanelStatus(ModeWorkspace, PanelNone, len(ws2), CompactStatus{}, now)
+	g.SetWorkspaces(ws2, now)
+	if g.wsAnimating || g.wsSnapNext {
+		t.Fatalf("re-entry with identical snapshot left animating=%v snapNext=%v", g.wsAnimating, g.wsSnapNext)
+	}
+	now = now.Add(MorphDuration)
+	g.StepAt(now)
+	if !g.SetWorkspaces(ws3, now) {
+		t.Fatal("settled adjacent move after re-entry failed to animate (wsSnapNext leaked)")
+	}
+}
+
+func TestRecordingHourRolloverInsideDrawRetargetsWidth(t *testing.T) {
+	boot := &fakeBootClock{now: 100*time.Second + 59*time.Minute + 59*time.Second}
+	island, clock, _ := newUXIsland(t, boot)
+	info := RecordingState{Active: true, PID: 77, StartTicks: 999, StartBoot: 100 * time.Second, StartKnown: true}
+	island.SetRecording(info, clock.now)
+	clock.now = clock.now.Add(MorphDuration)
+	island.Advance(clock.now)
+	_, _, pill := islandDraw(t, island, 1)
+	if pill.Width != int32(theme.IslandCompactElapsedWidth) {
+		t.Fatalf("pre-rollover pill width = %d, want %d", pill.Width, theme.IslandCompactElapsedWidth)
+	}
+
+	// Cross 59:59 -> 1:00:00 and invoke draw() directly without HandleExpiry/Tick.
+	boot.now += 2 * time.Second
+	clock.now = clock.now.Add(2 * time.Second)
+	islandDraw(t, island, 1)
+	island.mu.Lock()
+	targetW := island.geom.to.w
+	animating := island.geom.Animating()
+	island.mu.Unlock()
+	if targetW != float64(theme.IslandCompactElapsedHourWidth) || !animating {
+		t.Fatalf("draw() rollover did not retarget width: to.w=%.0f animating=%v", targetW, animating)
+	}
+
+	// Settling via onFrame reaches 152 px and paints the hour elapsed text.
+	clock.now = clock.now.Add(MorphDuration)
+	island.onFrame()
+	pixels, _, settledPill := islandDraw(t, island, 1)
+	if settledPill.Width != int32(theme.IslandCompactElapsedHourWidth) {
+		t.Fatalf("post-rollover settled pill width = %d, want %d", settledPill.Width, theme.IslandCompactElapsedHourWidth)
+	}
+	// Verify elapsed text region (x in [pill.X+64, pill.X+130]) has lit text pixels.
+	lit := 0
+	stride := CompactWidth * 4
+	for y := settledPill.Y + 6; y < settledPill.Y+settledPill.Height-6; y++ {
+		for x := settledPill.X + 64; x < settledPill.X+130; x++ {
+			offset := int(y*stride + x*4)
+			if pixels[offset] > 100 || pixels[offset+1] > 100 || pixels[offset+2] > 100 {
+				lit++
+			}
+		}
+	}
+	if lit == 0 {
+		t.Fatal("post-rollover 152 px Clock left elapsed text blank")
+	}
+}
+
+func TestRecordingElapsed100HoursSchedulesHourlyWake(t *testing.T) {
+	boot := &fakeBootClock{now: 100*time.Hour + 250*time.Millisecond + 40*time.Second}
+	island, clock, _ := newUXIsland(t, boot)
+	info := RecordingState{Active: true, PID: 77, StartTicks: 999, StartBoot: 40 * time.Second, StartKnown: true}
+	island.SetRecording(info, clock.now)
+
+	island.mu.Lock()
+	deadline := island.timerDeadline
+	island.mu.Unlock()
+	wantDeadline := clock.now.Add(time.Hour - 250*time.Millisecond)
+	if !deadline.Equal(wantDeadline) {
+		t.Fatalf("100h+ timer deadline = %v, want hourly %v", deadline, wantDeadline)
+	}
+
+	// Advancing by 1 second inside the 100h bucket must not report a display change.
+	boot.now += time.Second
+	island.mu.Lock()
+	changed := island.updateRecordingElapsedLocked()
+	island.mu.Unlock()
+	if changed {
+		t.Fatal("100h+ 1-second tick falsely reported an elapsed display change")
+	}
+
+	// Crossing into 101h must report a change.
+	boot.now += time.Hour
+	island.mu.Lock()
+	changed = island.updateRecordingElapsedLocked()
+	island.mu.Unlock()
+	if !changed {
+		t.Fatal("100h -> 101h hour boundary did not report an elapsed display change")
+	}
+}
+
+func TestNarrowOverflowRawFrameWithoutSelectionDrawsNoActiveCapsule(t *testing.T) {
+	faces := testFaces(t, 1)
+	width, height := CompactWidth, CompactHeight
+	stride := width * 4
+	pixels := make([]byte, int(stride*height))
+	workspaces := make([]Workspace, 15)
+	for i := range workspaces {
+		workspaces[i] = Workspace{ID: uint64(i + 1), Idx: i + 1}
+	}
+	frame := Frame{
+		Mode:       ModeWorkspace,
+		Now:        testBase,
+		Workspaces: workspaces,
+		PillW:      58,
+		PillH:      CompactPillHeight,
+		PillRadius: CompactPillRadius,
+	}
+	Draw(pixels, width, height, stride, 1, frame, faces)
+	pill := pillPhysicalRect(frame.PillW, frame.PillH, width, height, 1)
+	for y := pill.Y; y < pill.Y+pill.Height; y++ {
+		for x := pill.X; x < pill.X+pill.Width; x++ {
+			offset := int(y*stride + x*4)
+			b, g, r, a := pixels[offset], pixels[offset+1], pixels[offset+2], pixels[offset+3]
+			if a == 255 && r == theme.AccentForeground.R && g == theme.AccentForeground.G && b == theme.AccentForeground.B {
+				t.Fatalf("narrow unselected overflow raw frame painted false active accent pixel at (%d,%d)", x, y)
+			}
+		}
+	}
+}

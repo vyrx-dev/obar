@@ -346,6 +346,59 @@ func BenchmarkMorphCompactToExpanded240Hz2x(b *testing.B) {
 	benchmarkMorph(b, 2, ModeExpanded, time.Second/240)
 }
 
+func BenchmarkDrawClockElapsedTicking1x(b *testing.B) { benchmarkDrawClockElapsedTicking(b, 1) }
+func BenchmarkDrawClockElapsedTicking2x(b *testing.B) { benchmarkDrawClockElapsedTicking(b, 2) }
+
+func benchmarkDrawClockElapsedTicking(b *testing.B, scale int32) {
+	faces := testFaces(b, scale)
+	pixels, width, height, stride := benchBuffer(scale, ModeClock)
+	frame := clockElapsedBenchFrame()
+	var cache mediaTextCache
+	benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for iteration := 0; iteration < b.N; iteration++ {
+		frame.RecordingElapsed = time.Duration(iteration%3500) * time.Second
+		benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
+	}
+}
+
+func BenchmarkDrawOSDChangingPercent1x(b *testing.B) { benchmarkDrawOSDChangingPercent(b, 1) }
+func BenchmarkDrawOSDChangingPercent2x(b *testing.B) { benchmarkDrawOSDChangingPercent(b, 2) }
+
+func benchmarkDrawOSDChangingPercent(b *testing.B, scale int32) {
+	faces := testFaces(b, scale)
+	pixels, width, height, stride := benchBuffer(scale, ModeOSD)
+	status := CompactStatus{Recording: true}
+	target := targetPillForPanelStatus(ModeOSD, PanelNone, 0, status, 0)
+	frame := Frame{
+		Mode:      ModeOSD,
+		Now:       testBase,
+		Recording: true,
+		OSD:       OSDLevel{Kind: OSDVolume, Percent: 100},
+		PillW:     target.w, PillH: target.h, PillRadius: target.r,
+	}
+	var cache mediaTextCache
+	for _, sample := range []int{100, 23, 45, 67, 89} {
+		frame.OSD.Percent = sample
+		benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for iteration := 0; iteration < b.N; iteration++ {
+		frame.OSD.Percent = iteration % 201
+		benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
+	}
+}
+
+func BenchmarkMorphClockToMedia144Hz1x(b *testing.B) {
+	benchmarkMorph(b, 1, ModeMedia, time.Second/144)
+}
+
+func BenchmarkMorphClockToMedia144Hz2x(b *testing.B) {
+	benchmarkMorph(b, 2, ModeMedia, time.Second/144)
+}
+
 func benchmarkMorph(b *testing.B, scale int32, target Mode, interval time.Duration) {
 	faces := testFaces(b, scale)
 	pixels, width, height, stride := benchBuffer(scale, target)

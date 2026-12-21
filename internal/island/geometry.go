@@ -605,9 +605,12 @@ func (g *Geometry) SetWorkspacesAnimated(workspaces []Workspace, animate bool, n
 	prevAnims := g.wsAnims
 	prevMeta := g.WorkspaceWindow
 
-	// Repeated identical snapshots never restart or rebase an in-flight morph.
+	// Repeated identical snapshots never restart or rebase an in-flight morph
+	// while visible, but hidden updates (!animate) and entry snaps (wsSnapNext)
+	// must still settle any interrupted animation and clear wsSnapNext.
+	same := false
 	if g.wsReady && prevMeta == meta && prevCount == count {
-		same := true
+		same = true
 		for i := 0; i < count; i++ {
 			target := targetFor(i)
 			if prevAnims[i].id != window[i].ID || prevAnims[i].to != target {
@@ -615,9 +618,20 @@ func (g *Geometry) SetWorkspacesAnimated(workspaces []Workspace, animate bool, n
 				break
 			}
 		}
-		if same {
-			return false
+	}
+	if !animate {
+		if !g.wsReady || !same || g.wsAnimating {
+			g.snapWorkspacesAt(window, meta, targetFor, now)
 		}
+		g.wsSnapNext = false
+		return false
+	}
+	if same {
+		if g.wsSnapNext {
+			g.snapWorkspacesAt(window, meta, targetFor, now)
+			g.wsSnapNext = false
+		}
+		return false
 	}
 
 	idsSame := prevCount == count
