@@ -1516,7 +1516,6 @@ func main() {
 		ok         bool
 	}
 	mediaPositions := make(chan mediaPositionResult, 4)
-	mediaArts := make(chan mediaArtCompletion, 4)
 	type mediaSeekResult struct {
 		trackID string
 		target  time.Duration
@@ -3341,25 +3340,21 @@ func main() {
 			}
 		}()
 	}
-	// requestMediaArt loads the current cover off the dispatch path. Requests
-	// are keyed by track generation, normalized URI and physical thumbnail
-	// size: remote requests keep the shared loader's positive cache and
-	// supersede stale work, local reused files release before reload, and
-	// completions carry their request generation for card-session gating.
+	// requestMediaArt reconciles the current cover off the dispatch path. The
+	// coordinator keys requests by track generation, canonical URI and physical
+	// thumbnail size, reuses same-remote covers and keeps the shared loader's
+	// positive cache and failure cooldown.
 	requestMediaArt := func(track mpris.NowPlaying, scale int32, visible bool) {
-		mediaArt.Request(track, scale, visible, func(result mediaArtCompletion) {
-			select {
-			case mediaArts <- result:
-			default:
-			}
-		})
+		mediaArt.Request(track, scale, visible)
 	}
 	refreshMediaMenu := func() {
 		if mediaMenu == nil || !mediaMenu.IsOpen() || mediaMenuBar == nil {
 			return
 		}
 		if mediaCurrentPage == mediaPlayersPage {
-			// A position or art result must not replace the open picker.
+			// A position or art result must not replace the open picker; hide
+			// and cancel main-page artwork work while the picker is up.
+			requestMediaArt(mediaTrack, mediaMenuBar.Scale(), mediaCurrentPage == mediaMainPage)
 			mediaMenu.SetItems(menu.Header{}, mediaPlayerRows(mediaClient.Players(), mediaPreferred))
 			return
 		}
@@ -3384,7 +3379,7 @@ func main() {
 			mediaPositionState.playing = track.Playing
 			mediaPositionState.length = track.Length
 		}
-		requestMediaArt(track, mediaMenuBar.Scale(), true)
+		requestMediaArt(track, mediaMenuBar.Scale(), mediaCurrentPage == mediaMainPage)
 		header, items := media.build(mediaPositionState, mediaMenuBar.Placement().Position, mediaArt.Art(), time.Now())
 		mediaMenu.SetItems(header, items)
 	}
@@ -3395,6 +3390,7 @@ func main() {
 		mediaCurrentPage = page
 		mediaMenu.ResetScroll()
 		if page == mediaPlayersPage {
+			requestMediaArt(mediaTrack, mediaMenuBar.Scale(), mediaCurrentPage == mediaMainPage)
 			mediaMenu.SetPage(menu.Header{}, mediaPlayerRows(mediaClient.Players(), mediaPreferred), theme.MediaMenuWidth)
 			return
 		}
@@ -3409,7 +3405,7 @@ func main() {
 			mediaPositionState = mediaPosition{length: track.Length, playing: track.Playing}
 			requestMediaPosition()
 		}
-		requestMediaArt(track, mediaMenuBar.Scale(), true)
+		requestMediaArt(track, mediaMenuBar.Scale(), mediaCurrentPage == mediaMainPage)
 		header, items := media.build(mediaPositionState, mediaMenuBar.Placement().Position, mediaArt.Art(), time.Now())
 		mediaMenu.SetPage(header, items, theme.MediaMenuWidth)
 	}
@@ -3473,7 +3469,7 @@ func main() {
 		mediaCurrentPage = mediaMainPage
 		mediaTrack = track
 		mediaPositionState = mediaPosition{length: track.Length, playing: track.Playing}
-		requestMediaArt(track, b.Scale(), true)
+		requestMediaArt(track, b.Scale(), mediaCurrentPage == mediaMainPage)
 		header, items := media.build(mediaPositionState, b.Placement().Position, mediaArt.Art(), time.Now())
 		m.SetAnchor(moduleCardAnchor(b, bar.ModuleMedia))
 		if err := m.Open(header, items); err != nil {
@@ -6361,11 +6357,17 @@ func main() {
 			}
 			mediaPositionState = sampleMediaPosition(result.position, result.ok, mediaTrack, time.Now())
 			refreshMediaMenu()
-		case result := <-mediaArts:
+		case <-mediaArt.Wake():
+			result, ok := mediaArt.Take()
+			if !ok {
+				continue
+			}
 			if mediaMenu == nil || !mediaMenu.IsOpen() || mediaMenuBar == nil {
 				continue
 			}
-			if !mediaArt.Accept(result, mediaTrack, mediaMenuBar.Scale(), true) {
+			visible := mediaCurrentPage == mediaMainPage
+			accepted, changed := mediaArt.Accept(result, mediaTrack.TrackGeneration, mediaMenuBar.Scale(), visible)
+			if !accepted || !changed {
 				continue
 			}
 			refreshMediaMenu()

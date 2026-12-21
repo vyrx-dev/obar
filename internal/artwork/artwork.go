@@ -121,13 +121,7 @@ func normalizeSize(size int) int {
 // entry, failure cooldown and source reference.
 func (l *Loader) Release() {
 	l.mu.Lock()
-	l.generation++
-	if l.activeCancel != nil {
-		l.activeCancel()
-		l.activeCancel = nil
-	}
-	l.active = nil
-	l.pending = nil
+	l.cancelOutstandingLocked()
 	l.cache = nil
 	l.failures = nil
 	l.networkCooldownEnd = time.Time{}
@@ -138,13 +132,7 @@ func (l *Loader) Release() {
 // completed cache entries.
 func (l *Loader) Cancel() {
 	l.mu.Lock()
-	l.generation++
-	if l.activeCancel != nil {
-		l.activeCancel()
-		l.activeCancel = nil
-	}
-	l.active = nil
-	l.pending = nil
+	l.cancelOutstandingLocked()
 	l.mu.Unlock()
 }
 
@@ -199,6 +187,20 @@ func (l *Loader) removeFailureLocked(key cacheKey) {
 	l.failures = keep
 }
 
+// retryAtLocked combines a matching failure cooldown with the shared remote
+// network cooldown. Expired entries are not retained and no timer is created.
+func (l *Loader) retryAtLocked(key cacheKey, remote bool, now time.Time) time.Time {
+	l.pruneFailuresLocked(now)
+	var deadline time.Time
+	if retryAt, found := l.failureForLocked(key); found && retryAt.After(now) {
+		deadline = retryAt
+	}
+	if remote && l.networkCooldownEnd.After(now) && l.networkCooldownEnd.After(deadline) {
+		deadline = l.networkCooldownEnd
+	}
+	return deadline
+}
+
 // RetryAt returns the failure cooldown deadline for a matching normalized key
 // (or 0 when eligible). Expired entries are not retained and no timer is
 // created.
@@ -210,16 +212,7 @@ func (l *Loader) RetryAt(uri string, size int) time.Time {
 	key := cacheKey{uri: normalized, size: normalizeSize(size)}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	now := l.clock()
-	l.pruneFailuresLocked(now)
-	var deadline time.Time
-	if retryAt, found := l.failureForLocked(key); found && retryAt.After(now) {
-		deadline = retryAt
-	}
-	if isRemoteURI(normalized) && l.networkCooldownEnd.After(now) && l.networkCooldownEnd.After(deadline) {
-		deadline = l.networkCooldownEnd
-	}
-	return deadline
+	return l.retryAtLocked(key, isRemoteURI(normalized), l.clock())
 }
 
 // cancelOutstandingLocked invalidates the active and pending loader work
@@ -243,16 +236,11 @@ func (l *Loader) Request(uri string, size int, onDone func(uri string, cover *im
 	normalized, ok := NormalizeURI(uri)
 	if !ok {
 		l.mu.Lock()
-		l.generation++
-		if l.activeCancel != nil {
-			l.activeCancel()
-			l.activeCancel = nil
-		}
-		l.active = nil
-		l.pending = nil
+		l.cancelOutstandingLocked()
+		callback, original := onDone, uri
 		l.mu.Unlock()
-		if onDone != nil {
-			onDone(uri, nil, false)
+		if callback != nil {
+			callback(original, nil, false)
 		}
 		return
 	}
@@ -267,30 +255,21 @@ func (l *Loader) Request(uri string, size int, onDone func(uri string, cover *im
 		if l.active != nil || l.pending != nil || l.running {
 			l.cancelOutstandingLocked()
 		}
+		callback, original := onDone, uri
 		l.mu.Unlock()
-		if onDone != nil {
-			onDone(uri, cover, true)
+		if callback != nil {
+			callback(original, cover, true)
 		}
 		return
 	}
-	l.pruneFailuresLocked(now)
-	if isRemoteURI(normalized) {
-		if retryAt, found := l.failureForLocked(key); found && now.Before(retryAt) {
-			l.cancelOutstandingLocked()
-			l.mu.Unlock()
-			if onDone != nil {
-				onDone(uri, nil, false)
-			}
-			return
+	if isRemoteURI(normalized) && !l.retryAtLocked(key, true, now).IsZero() {
+		l.cancelOutstandingLocked()
+		callback, original := onDone, uri
+		l.mu.Unlock()
+		if callback != nil {
+			callback(original, nil, false)
 		}
-		if l.networkCooldownEnd.After(now) {
-			l.cancelOutstandingLocked()
-			l.mu.Unlock()
-			if onDone != nil {
-				onDone(uri, nil, false)
-			}
-			return
-		}
+		return
 	}
 	if l.active != nil && l.active.key == key {
 		l.generation++
@@ -342,11 +321,12 @@ func (l *Loader) runWorker(ctx context.Context, req *artRequest) {
 
 		l.mu.Lock()
 		current := l.active == req && req.generation == l.generation
-		deliverURI := ""
 		var deliver func(string, *image.NRGBA, bool)
-		deliverCover := cover
+		var deliverCover *image.NRGBA
+		deliverURI := req.original
 		deliverOK := false
 		if current {
+			deliver = req.onDone
 			if err == nil && cover != nil {
 				if l.cache == nil {
 					l.cache = &cacheEntry{key: req.key, image: cover}
@@ -355,8 +335,7 @@ func (l *Loader) runWorker(ctx context.Context, req *artRequest) {
 					l.cache.image = cover
 				}
 				l.removeFailureLocked(req.key)
-				deliverURI = req.original
-				deliver = req.onDone
+				deliverCover = cover
 				deliverOK = true
 			} else {
 				if err == nil {
@@ -373,10 +352,6 @@ func (l *Loader) runWorker(ctx context.Context, req *artRequest) {
 						}
 					}
 				}
-				deliverURI = req.original
-				deliver = req.onDone
-				deliverOK = false
-				deliverCover = nil
 			}
 		}
 		next := l.pending
@@ -477,30 +452,10 @@ func (l *Loader) loadWithContext(ctx context.Context, normalized string, size in
 	return decodeThumbnail(ctx, data, size, remote)
 }
 
-func load(ctx context.Context, uri string, size int) (*image.NRGBA, error) {
-	normalized, ok := NormalizeURI(uri)
-	if !ok {
-		return nil, errUnsupported
-	}
-	size = normalizeSize(size)
-	var data []byte
-	var err error
-	remote := isRemoteURI(normalized)
-	if remote {
-		data, err = fetchHTTPS(ctx, normalized)
-	} else {
-		data, err = read(ctx, normalized)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return decodeThumbnail(ctx, data, size, remote)
-}
-
 // decodeThumbnail validates encoded bytes and dimensions before decoding,
 // crops/scales to size×size, and retains only the output thumbnail. The
 // optional remote flag applies the tighter remote pixel and dimension limits.
-func decodeThumbnail(ctx context.Context, data []byte, size int, remote ...bool) (*image.NRGBA, error) {
+func decodeThumbnail(ctx context.Context, data []byte, size int, remote bool) (*image.NRGBA, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -514,9 +469,8 @@ func decodeThumbnail(ctx context.Context, data []byte, size int, remote ...bool)
 	if err != nil || config.Width <= 0 || config.Height <= 0 {
 		return nil, errInvalidImage
 	}
-	remoteLimits := len(remote) > 0 && remote[0]
 	maxPixels := maxSourcePixels
-	if remoteLimits {
+	if remote {
 		maxPixels = maxRemotePixels
 		if config.Width > maxRemoteDimension || config.Height > maxRemoteDimension {
 			return nil, errTooLarge
@@ -546,16 +500,12 @@ func read(ctx context.Context, uri string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	normalized, ok := NormalizeURI(uri)
-	if !ok || isRemoteURI(normalized) {
-		return nil, errUnsupported
-	}
 	var data []byte
 	var err error
-	if len(normalized) >= 5 && normalized[:5] == "data:" {
-		data, err = readDataURI(normalized)
+	if strings.HasPrefix(uri, "data:") {
+		data, err = readDataURI(uri)
 	} else {
-		data, err = readFileURI(ctx, normalized)
+		data, err = readFileURI(ctx, uri)
 	}
 	if err != nil {
 		return nil, err

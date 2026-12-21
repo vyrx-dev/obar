@@ -157,7 +157,7 @@ func (c mediaCard) build(position mediaPosition, _ theme.BarPosition, art *image
 		}}
 	}
 
-	artists := strings.Join(cleanMediaArtists(track.Artists), ", ")
+	artists := strings.Join(mpris.CleanArtists(track.Artists), ", ")
 	title := strings.TrimSpace(track.Title)
 	if title == "" {
 		title = artists
@@ -365,16 +365,6 @@ func formatMediaDuration(duration time.Duration) string {
 		return fmt.Sprintf("%d:%02d:%02d", hours, minutes, remaining)
 	}
 	return fmt.Sprintf("%d:%02d", minutes, remaining)
-}
-
-func cleanMediaArtists(artists []string) []string {
-	cleaned := make([]string, 0, len(artists))
-	for _, artist := range artists {
-		if artist = strings.TrimSpace(artist); artist != "" {
-			cleaned = append(cleaned, artist)
-		}
-	}
-	return cleaned
 }
 
 // sampleMediaPosition stamps a position read against the selected track. The

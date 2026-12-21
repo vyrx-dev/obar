@@ -61,6 +61,10 @@ func waitCoordinatorResult(t *testing.T, coordinator *mediaArtCoordinator, timeo
 	}
 }
 
+func testIslandArtKey(generation uint64, uri string, scale int32) artwork.RequestKey {
+	return artwork.NewRequestKey(generation, uri, int(theme.IslandMediaArtSize), int(scale))
+}
+
 func TestMediaArtCoordinatorLocalFileDataRoundedMaskAndDimensions(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "cover.png")
@@ -87,7 +91,6 @@ func TestMediaArtCoordinatorLocalFileDataRoundedMaskAndDimensions(t *testing.T) 
 		art.Small.Stride != smallSide*4 {
 		t.Fatalf("small view bounds=%v stride=%d, want %dx%d tightly packed", art.Small.Bounds(), art.Small.Stride, smallSide, smallSide)
 	}
-	// Rounded masks clear the corners and preserve the centre and edge mids.
 	for name, view := range map[string]*image.NRGBA{"large": art.Large, "small": art.Small} {
 		side := view.Bounds().Dx()
 		if alpha := view.Pix[3]; alpha != 0 {
@@ -101,25 +104,29 @@ func TestMediaArtCoordinatorLocalFileDataRoundedMaskAndDimensions(t *testing.T) 
 		if view.Pix[midEdge] != 0xff {
 			t.Fatalf("%s left edge midpoint alpha = %d, want 255", name, view.Pix[midEdge])
 		}
-		// The compact view is derived from the unmasked larger thumbnail and
-		// independently masked, so its corners and centre follow the same rule.
 		if view.Pix[0] != 0xd4 || view.Pix[1] != 0x90 || view.Pix[2] != 0x60 {
 			t.Fatalf("%s RGB = %v, want source colour", name, view.Pix[:3])
 		}
 	}
 
-	// Retaining the current key across pause/collapse/OSD does not clear or
-	// retrigger a decode.
+	// Retaining the current key across pause/collapse keeps the completed cover
+	// without scheduling a second decode; revealing republishes it for reinstall.
 	if coordinator.Sync(1, uri, false) {
 		t.Fatal("visibility loss changed the key and cleared artwork")
 	}
-	if coordinator.Sync(1, uri, true) {
-		t.Fatal("visibility restore changed the key and cleared artwork")
+	coordinator.mu.Lock()
+	if coordinator.current != art || coordinator.latest != nil {
+		coordinator.mu.Unlock()
+		t.Fatal("visibility loss dropped completed art or published while hidden")
 	}
-	select {
-	case <-coordinator.Wake():
-		t.Fatal("cached current-track key requested a second decode")
-	default:
+	coordinator.mu.Unlock()
+	if coordinator.Sync(1, uri, true) {
+		t.Fatal("visibility restore reported a key clear")
+	}
+	waitCoordinatorResult(t, coordinator, time.Second)
+	reinstalled, accepted, ok := coordinator.Accept(1)
+	if !accepted || !ok || reinstalled != art {
+		t.Fatalf("reveal republish = (%p, %v, %v), want same art %p", reinstalled, accepted, ok, art)
 	}
 
 	// Data URI success with a different colour and generation.
@@ -132,13 +139,13 @@ func TestMediaArtCoordinatorLocalFileDataRoundedMaskAndDimensions(t *testing.T) 
 	if !accepted || !ok || art2 == nil || art2.Large == nil {
 		t.Fatalf("data URI Accept = %v/%v/%v", art2, accepted, ok)
 	}
-	center := ((largeSide/2)*art2.Large.Stride + (largeSide/2)*4)
+	center := ((largeSide / 2) * art2.Large.Stride) + (largeSide/2)*4
 	if art2.Large.Pix[center] != 0x20 || art2.Large.Pix[center+2] != 0xd4 {
 		t.Fatalf("data URI artwork colour = %v, want source RGB", art2.Large.Pix[center:center+3])
 	}
 }
 
-func TestMediaArtCoordinatorRejectsInvalidURIsAndCachesFailure(t *testing.T) {
+func TestMediaArtCoordinatorRejectsInvalidURIsAndTerminalFailure(t *testing.T) {
 	for _, uri := range []string{
 		"http://example.com/cover.jpg",
 		"https://localhost/cover.jpg",
@@ -178,27 +185,23 @@ func TestMediaArtCoordinatorRejectsInvalidURIsAndCachesFailure(t *testing.T) {
 	case <-time.After(30 * time.Millisecond):
 	}
 	coordinator.mu.Lock()
-	failed := coordinator.failed
-	loaded := coordinator.loaded
-	coordinator.mu.Unlock()
-	if !failed || !loaded {
-		t.Fatalf("unsupported URI failure cache failed=%v loaded=%v, want both true", failed, loaded)
+	if !coordinator.failed || coordinator.pending || coordinator.current != nil ||
+		!coordinator.retryAt.IsZero() || coordinator.key.URI != "" {
+		coordinator.mu.Unlock()
+		t.Fatalf("unsupported URI state = failed:%v pending:%v current:%v retryAt:%v key:%+v",
+			coordinator.failed, coordinator.pending, coordinator.current, coordinator.retryAt, coordinator.key)
 	}
-	// Failure is cached for the current key and retried only on key change.
+	token := coordinator.token
+	coordinator.mu.Unlock()
+	// Terminal local failure is not retried on every visible refresh.
 	if coordinator.Sync(5, badURI, true) {
 		t.Fatal("failed current key was cleared on retry")
 	}
 	coordinator.mu.Lock()
-	generation := coordinator.requestGeneration
+	after := coordinator.token
 	coordinator.mu.Unlock()
-	if coordinator.Sync(5, badURI, true) {
-		t.Fatal("failed current key retried")
-	}
-	coordinator.mu.Lock()
-	after := coordinator.requestGeneration
-	coordinator.mu.Unlock()
-	if after != generation {
-		t.Fatalf("failed key change bumped request generation %d -> %d", generation, after)
+	if after != token {
+		t.Fatalf("terminal failure retried: token %d -> %d", token, after)
 	}
 
 	// A key change retries and succeeds with a local file.
@@ -214,7 +217,7 @@ func TestMediaArtCoordinatorRejectsInvalidURIsAndCachesFailure(t *testing.T) {
 		t.Fatalf("recovered Accept = %v/%v/%v", art, accepted, ok)
 	}
 
-	// Missing local file is a negative cached result too.
+	// Missing local file is a terminal failure too.
 	missing := "file://" + filepath.Join(dir, "missing.png")
 	if !coordinator.Sync(7, missing, true) {
 		t.Fatal("missing file key did not clear")
@@ -242,11 +245,9 @@ func TestMediaArtCoordinatorRapidReplacementStaleCompletionAndShutdown(t *testin
 		t.Fatal("second rapid key did not clear")
 	}
 	waitCoordinatorResult(t, coordinator, 2*time.Second)
-	// A stale first-track result can never be accepted or replace track 2.
 	if _, accepted, _ := coordinator.Accept(1); accepted {
 		t.Fatal("stale track generation accepted")
 	}
-	// If track 2's result is still in flight, wait for it; otherwise accept now.
 	art, accepted, ok := coordinator.Accept(2)
 	if !accepted {
 		waitCoordinatorResult(t, coordinator, 2*time.Second)
@@ -255,42 +256,60 @@ func TestMediaArtCoordinatorRapidReplacementStaleCompletionAndShutdown(t *testin
 	if !accepted || !ok || art == nil || art.Large == nil {
 		t.Fatalf("latest rapid artwork = (%v, %v, %v)", art, accepted, ok)
 	}
-	center := ((int(theme.IslandMediaArtSize)/2)*art.Large.Stride + (int(theme.IslandMediaArtSize)/2)*4)
+	center := ((int(theme.IslandMediaArtSize) / 2) * art.Large.Stride) + (int(theme.IslandMediaArtSize)/2)*4
 	if art.Large.Pix[center+2] <= art.Large.Pix[center] {
 		t.Fatalf("latest artwork colour = %v, want blue-dominant second image", art.Large.Pix[center:center+3])
 	}
 
-	// A completion after Reset/Release is discarded.
+	// A completed generation A cover is reused through A→B→A without a new
+	// decode while the token stays monotonic.
+	coordinator.mu.Lock()
+	tokenBefore := coordinator.token
+	coordinator.mu.Unlock()
 	if !coordinator.Sync(3, firstURI, true) {
 		t.Fatal("third key did not clear")
 	}
+	waitCoordinatorResult(t, coordinator, 2*time.Second)
+	coordinator.mu.Lock()
+	tokenAfter := coordinator.token
+	coordinator.mu.Unlock()
+	if tokenAfter <= tokenBefore {
+		t.Fatalf("A→B→A token did not advance: %d -> %d", tokenBefore, tokenAfter)
+	}
+	if _, accepted, _ := coordinator.Accept(3); !accepted {
+		t.Fatal("third key result rejected")
+	}
+
+	// A completion after Reset is discarded.
+	if !coordinator.Sync(4, secondURI, true) {
+		t.Fatal("pre-reset key did not clear")
+	}
 	coordinator.Reset()
-	if _, accepted, _ := coordinator.Accept(3); accepted {
+	if _, accepted, _ := coordinator.Accept(4); accepted {
 		t.Fatal("result accepted after Reset")
 	}
 	select {
 	case <-coordinator.Wake():
-		// A stale wake is harmless; Accept below must still reject.
-		if _, accepted, _ := coordinator.Accept(3); accepted {
+		if _, accepted, _ := coordinator.Accept(4); accepted {
 			t.Fatal("stale completion accepted after Reset")
 		}
 	case <-time.After(50 * time.Millisecond):
 	}
 
 	// Shutdown invalidates requests and rejects later Sync/Accept calls.
-	if !coordinator.Sync(4, secondURI, true) {
+	if !coordinator.Sync(5, firstURI, true) {
 		t.Fatal("pre-shutdown key did not clear")
 	}
 	coordinator.Close()
-	if coordinator.Sync(5, firstURI, true) {
+	if coordinator.Sync(6, secondURI, true) {
 		t.Fatal("Sync after Close reported a clear")
 	}
-	if _, accepted, _ := coordinator.Accept(4); accepted {
+	if _, accepted, _ := coordinator.Accept(5); accepted {
 		t.Fatal("Accept after Close accepted a result")
 	}
 	select {
 	case <-coordinator.Wake():
-		if _, accepted, _ := coordinator.Accept(4); accepted {
+		if _, accepted, _ := coordinator.Accept(5); accepted {
 			t.Fatal("stale result accepted after Close")
 		}
 	case <-time.After(50 * time.Millisecond):
@@ -341,13 +360,10 @@ func TestPrepareArtworkAllocatesTightlyPackedSharedViewsAtAllScales(t *testing.T
 		if cap(art.Large.Pix) < len(art.Large.Pix)+len(art.Small.Pix) {
 			t.Fatalf("scale %d views do not share one backing allocation", scale)
 		}
-		// Backing is one contiguous allocation: extending large's Pix reaches
-		// small's first byte.
 		backing := art.Large.Pix[:len(art.Large.Pix)+len(art.Small.Pix)]
 		if &backing[len(art.Large.Pix)] != &art.Small.Pix[0] {
 			t.Fatalf("scale %d small view is not tightly adjacent in shared backing", scale)
 		}
-		// Rounded corner alpha is partial or zero, center stays opaque.
 		if art.Large.Pix[3] != 0 {
 			t.Fatalf("scale %d large corner alpha = %d, want 0", scale, art.Large.Pix[3])
 		}
@@ -367,13 +383,13 @@ func TestMediaArtCoordinatorBoundsOversizedURIAndClearsStateOnClose(t *testing.T
 		t.Fatal("oversized URI key change did not clear")
 	}
 	coordinator.mu.Lock()
-	if coordinator.key.uri != "" {
+	if coordinator.key.URI != "" {
 		coordinator.mu.Unlock()
-		t.Fatalf("oversized URI retained in key (len=%d)", len(coordinator.key.uri))
+		t.Fatalf("oversized URI retained in key (len=%d)", len(coordinator.key.URI))
 	}
-	if !coordinator.hasKey || !coordinator.failed || !coordinator.loaded {
+	if !coordinator.hasKey || !coordinator.failed || coordinator.pending || coordinator.latest != nil {
 		coordinator.mu.Unlock()
-		t.Fatalf("oversized URI state hasKey=%v failed=%v loaded=%v", coordinator.hasKey, coordinator.failed, coordinator.loaded)
+		t.Fatalf("oversized URI state hasKey=%v failed=%v pending=%v", coordinator.hasKey, coordinator.failed, coordinator.pending)
 	}
 	coordinator.mu.Unlock()
 	select {
@@ -382,28 +398,26 @@ func TestMediaArtCoordinatorBoundsOversizedURIAndClearsStateOnClose(t *testing.T
 	case <-time.After(30 * time.Millisecond):
 	}
 
-	// Start a valid decode and leave its result pending, then Close must clear
-	// the key, pending result and cached state.
 	uri := testDataPNG(t, 32, color.NRGBA{R: 0x40, G: 0xa0, B: 0x60, A: 0xff})
 	if !coordinator.Sync(2, uri, true) {
 		t.Fatal("valid key change did not clear")
 	}
 	waitCoordinatorResult(t, coordinator, 2*time.Second)
 	coordinator.mu.Lock()
-	if coordinator.result == nil {
+	if coordinator.latest == nil {
 		coordinator.mu.Unlock()
-		t.Fatal("expected a pending result before Close")
+		t.Fatal("expected a queued result before Close")
 	}
 	coordinator.mu.Unlock()
 
 	coordinator.Close()
 	coordinator.mu.Lock()
-	if !coordinator.closed || coordinator.hasKey || coordinator.key != (mediaArtKey{}) ||
-		coordinator.result != nil || coordinator.requesting || coordinator.loaded || coordinator.failed {
+	if !coordinator.closed || coordinator.hasKey || coordinator.key != (artwork.RequestKey{}) ||
+		coordinator.latest != nil || coordinator.pending || coordinator.failed || coordinator.current != nil {
 		coordinator.mu.Unlock()
-		t.Fatalf("Close left coordinator state: closed=%v hasKey=%v key=%+v result=%+v requesting=%v loaded=%v failed=%v",
-			coordinator.closed, coordinator.hasKey, coordinator.key, coordinator.result,
-			coordinator.requesting, coordinator.loaded, coordinator.failed)
+		t.Fatalf("Close left coordinator state: closed=%v hasKey=%v key=%+v latest=%+v pending=%v failed=%v current=%v",
+			coordinator.closed, coordinator.hasKey, coordinator.key, coordinator.latest,
+			coordinator.pending, coordinator.failed, coordinator.current)
 	}
 	coordinator.mu.Unlock()
 	if _, accepted, _ := coordinator.Accept(2); accepted {
@@ -425,8 +439,6 @@ func TestSyncMediaArtworkLoadsOnVisibilityTransitions(t *testing.T) {
 			applied = append(applied, art)
 			return true
 		}
-		// Resting clock (paused media) has no visible artwork view: key is
-		// recorded and the old cover cleared, but no decode starts.
 		syncMediaArtwork(coordinator, track, true, island.MediaView{}, now, apply)
 		if len(applied) != 1 || applied[0] != nil {
 			t.Fatalf("clock transition apply = %+v, want one nil clear", applied)
@@ -437,7 +449,6 @@ func TestSyncMediaArtworkLoadsOnVisibilityTransitions(t *testing.T) {
 		case <-time.After(30 * time.Millisecond):
 		}
 
-		// Expanding the card reconciles artwork for the current track.
 		syncMediaArtwork(coordinator, track, true, island.MediaView{Card: true}, now.Add(time.Second), apply)
 		waitCoordinatorResult(t, coordinator, 2*time.Second)
 		art, accepted, ok := coordinator.Accept(21)
@@ -469,8 +480,6 @@ func TestSyncMediaArtworkLoadsOnVisibilityTransitions(t *testing.T) {
 			t.Fatalf("first track Accept = (%v, %v, %v)", art, accepted, ok)
 		}
 
-		// Track changes while OSD/workspace cover the media view: key changes
-		// and the old cover clears, but the new track waits for visibility.
 		syncMediaArtwork(coordinator, second, true, island.MediaView{}, now.Add(time.Second), apply)
 		if len(applied) != 2 || applied[1] != nil {
 			t.Fatalf("covered track change apply = %+v, want nil clear", applied)
@@ -481,7 +490,6 @@ func TestSyncMediaArtworkLoadsOnVisibilityTransitions(t *testing.T) {
 		case <-time.After(30 * time.Millisecond):
 		}
 
-		// Restoring media visibility reconciles and starts the new decode.
 		syncMediaArtwork(coordinator, second, true, island.MediaView{Card: true}, now.Add(2*time.Second), apply)
 		waitCoordinatorResult(t, coordinator, 2*time.Second)
 		art, accepted, ok := coordinator.Accept(31)
@@ -492,50 +500,74 @@ func TestSyncMediaArtworkLoadsOnVisibilityTransitions(t *testing.T) {
 }
 
 func TestMediaArtCoordinatorSameRemoteURITrackReusesPreparedCover(t *testing.T) {
-	coordinator := newMediaArtCoordinator(1)
-	defer coordinator.Close()
-	source := image.NewNRGBA(image.Rect(0, 0, 52, 52))
-	for i := range source.Pix {
-		source.Pix[i] = 0xff
-	}
-	prepared, ok := prepareArtwork(source, 1)
-	if !ok {
-		t.Fatal("prepareArtwork failed")
+	makePrepared := func() *island.Artwork {
+		source := image.NewNRGBA(image.Rect(0, 0, 52, 52))
+		for i := range source.Pix {
+			source.Pix[i] = 0xff
+		}
+		prepared, ok := prepareArtwork(source, 1)
+		if !ok {
+			t.Fatal("prepareArtwork failed")
+		}
+		return prepared
 	}
 	uri := "https://i.scdn.co/image/abcdef123"
-	coordinator.mu.Lock()
-	coordinator.key = mediaArtKey{trackGeneration: 1, uri: uri, scale: 1}
-	coordinator.hasKey = true
-	coordinator.loaded = true
-	coordinator.current = prepared
-	coordinator.requestGeneration = 7
-	coordinator.mu.Unlock()
 
-	// Same normalized URL on the next track generation reuses the prepared
-	// cover without clearing the loader cache or starting a new fetch.
-	if !coordinator.Sync(2, uri, true) {
-		t.Fatal("track generation change did not report clear for rebinding")
-	}
-	select {
-	case <-coordinator.Wake():
-	case <-time.After(time.Second):
-		t.Fatal("reused prepared cover did not wake coordinator")
-	}
-	art, accepted, ok := coordinator.Accept(2)
-	if !accepted || !ok || art != prepared {
-		t.Fatalf("Accept reused art = (%v, %v, %v), want same prepared art", art, accepted, ok)
-	}
-	coordinator.mu.Lock()
-	key := coordinator.key
-	loaded := coordinator.loaded
-	current := coordinator.current
-	coordinator.mu.Unlock()
-	if key.trackGeneration != 2 || key.uri != uri || !loaded || current != prepared {
-		t.Fatalf("after reuse key=%+v loaded=%v current=%v", key, loaded, current)
-	}
+	t.Run("completed current cover", func(t *testing.T) {
+		coordinator := newMediaArtCoordinator(1)
+		defer coordinator.Close()
+		prepared := makePrepared()
+		coordinator.mu.Lock()
+		coordinator.key = testIslandArtKey(1, uri, 1)
+		coordinator.hasKey = true
+		coordinator.visible = true
+		coordinator.token = 7
+		coordinator.current = prepared
+		coordinator.mu.Unlock()
+
+		if !coordinator.Sync(2, uri, true) {
+			t.Fatal("track generation change did not report clear for rebinding")
+		}
+		waitCoordinatorResult(t, coordinator, time.Second)
+		art, accepted, ok := coordinator.Accept(2)
+		if !accepted || !ok || art != prepared {
+			t.Fatalf("Accept reused art = (%v, %v, %v), want same prepared art", art, accepted, ok)
+		}
+		coordinator.mu.Lock()
+		key := coordinator.key
+		pending := coordinator.pending
+		current := coordinator.current
+		coordinator.mu.Unlock()
+		if key.TrackGeneration != 2 || key.URI != uri || pending || current != prepared {
+			t.Fatalf("after reuse key=%+v pending=%v current=%v", key, pending, current)
+		}
+	})
+
+	t.Run("queued valid result", func(t *testing.T) {
+		coordinator := newMediaArtCoordinator(1)
+		defer coordinator.Close()
+		prepared := makePrepared()
+		coordinator.mu.Lock()
+		coordinator.key = testIslandArtKey(1, uri, 1)
+		coordinator.hasKey = true
+		coordinator.visible = true
+		coordinator.token = 3
+		coordinator.latest = &mediaArtResult{token: 3, key: coordinator.key, artwork: prepared, ok: true}
+		coordinator.mu.Unlock()
+
+		if !coordinator.Sync(2, uri, true) {
+			t.Fatal("queued result reuse did not report clear")
+		}
+		waitCoordinatorResult(t, coordinator, time.Second)
+		art, accepted, ok := coordinator.Accept(2)
+		if !accepted || !ok || art != prepared {
+			t.Fatalf("queued reuse Accept = (%v, %v, %v), want same art", art, accepted, ok)
+		}
+	})
 }
 
-func TestMediaArtCoordinatorHiddenCancelsRebindAndDropsLateCompletions(t *testing.T) {
+func TestMediaArtCoordinatorHiddenCancelsRebindAndRepublishesRetainedCover(t *testing.T) {
+	uri := "https://i.scdn.co/image/abcdef123"
 	makePrepared := func() *island.Artwork {
 		source := image.NewNRGBA(image.Rect(0, 0, 52, 52))
 		for i := range source.Pix {
@@ -548,106 +580,98 @@ func TestMediaArtCoordinatorHiddenCancelsRebindAndDropsLateCompletions(t *testin
 		return prepared
 	}
 
-	t.Run("hidden same-remote in-flight track change cancels instead of rebinding", func(t *testing.T) {
+	t.Run("hidden oversized/change cancels pending instead of rebinding", func(t *testing.T) {
 		coordinator := newMediaArtCoordinator(1)
 		defer coordinator.Close()
-		uri := "https://i.scdn.co/image/abcdef123"
-		oldKey := mediaArtKey{trackGeneration: 1, uri: uri, scale: 1}
+		oldKey := testIslandArtKey(1, uri, 1)
 		coordinator.mu.Lock()
 		coordinator.key = oldKey
 		coordinator.hasKey = true
-		coordinator.requesting = true
-		coordinator.requestGeneration = 9
+		coordinator.visible = true
+		coordinator.pending = true
+		coordinator.token = 9
 		coordinator.mu.Unlock()
 
 		if !coordinator.Sync(2, uri, false) {
 			t.Fatal("hidden track change did not report key clear")
 		}
 		coordinator.mu.Lock()
-		requesting := coordinator.requesting
-		generation := coordinator.requestGeneration
-		result := coordinator.result
+		pending := coordinator.pending
+		token := coordinator.token
+		latest := coordinator.latest
 		coordinator.mu.Unlock()
-		if requesting {
-			t.Fatal("hidden in-flight same-remote change rebound an active request")
+		if pending {
+			t.Fatal("hidden in-flight same-remote change left pending")
 		}
-		if generation <= 9 {
-			t.Fatalf("hidden cancel did not invalidate request generation: %d", generation)
+		if token <= 9 {
+			t.Fatalf("hidden cancel did not invalidate request token: %d", token)
 		}
-		if result != nil {
-			t.Fatalf("hidden key change published result %+v", result)
+		if latest != nil {
+			t.Fatalf("hidden key change published result %+v", latest)
 		}
 		select {
 		case <-coordinator.Wake():
 			t.Fatal("hidden in-flight track change woke the main loop")
 		case <-time.After(30 * time.Millisecond):
 		}
-		// A late completion from the invalidated generation must be dropped.
 		coordinator.publishResult(9, oldKey, makePrepared(), true)
 		coordinator.mu.Lock()
-		late := coordinator.result
+		late := coordinator.latest
 		coordinator.mu.Unlock()
 		if late != nil {
 			t.Fatalf("late completion accepted after hidden cancel: %+v", late)
 		}
-		select {
-		case <-coordinator.Wake():
-			t.Fatal("late completion after hidden cancel woke the main loop")
-		case <-time.After(30 * time.Millisecond):
-		}
 	})
 
-	t.Run("visibility loss cancels pending work and drops queued completion", func(t *testing.T) {
+	t.Run("visibility loss moves queued completion to retained cover and drops stale results", func(t *testing.T) {
 		coordinator := newMediaArtCoordinator(1)
 		defer coordinator.Close()
-		uri := "https://i.scdn.co/image/abcdef123"
-		key := mediaArtKey{trackGeneration: 5, uri: uri, scale: 1}
+		key := testIslandArtKey(5, uri, 1)
 		prepared := makePrepared()
 		coordinator.mu.Lock()
 		coordinator.key = key
 		coordinator.hasKey = true
-		coordinator.requesting = true
-		coordinator.requestGeneration = 14
-		coordinator.result = &mediaArtResult{
-			requestGeneration: 14, trackGeneration: 5, key: key, artwork: prepared, ok: true,
-		}
+		coordinator.visible = true
+		coordinator.pending = true
+		coordinator.token = 14
+		coordinator.latest = &mediaArtResult{token: 14, key: key, artwork: prepared, ok: true}
 		coordinator.mu.Unlock()
 
 		if coordinator.Sync(5, uri, false) {
 			t.Fatal("same-key visibility loss reported key clear")
 		}
 		coordinator.mu.Lock()
-		requesting := coordinator.requesting
-		generation := coordinator.requestGeneration
-		result := coordinator.result
+		pending := coordinator.pending
+		token := coordinator.token
+		latest := coordinator.latest
 		current := coordinator.current
-		loaded := coordinator.loaded
 		coordinator.mu.Unlock()
-		if requesting || result != nil {
-			t.Fatalf("visibility loss left requesting=%v result=%+v", requesting, result)
+		if pending || latest != nil {
+			t.Fatalf("visibility loss left pending=%v latest=%+v", pending, latest)
 		}
-		if generation <= 14 {
-			t.Fatalf("visibility loss did not invalidate pending generation: %d", generation)
+		if token <= 14 {
+			t.Fatalf("visibility loss did not invalidate pending token: %d", token)
 		}
-		if current != prepared || loaded {
-			t.Fatalf("visibility loss retained current=%v loaded=%v, want prepared retained and loaded false", current, loaded)
+		if current != prepared {
+			t.Fatalf("visibility loss retained current=%v, want completed prepared cover", current)
 		}
 		select {
 		case <-coordinator.Wake():
 			t.Fatal("visibility loss woke main loop with a late completion")
 		case <-time.After(30 * time.Millisecond):
 		}
+		coordinator.publishResult(14, key, nil, false)
+		coordinator.mu.Lock()
+		late := coordinator.latest
+		coordinator.mu.Unlock()
+		if late != nil {
+			t.Fatalf("stale failure accepted after hidden cancel: %+v", late)
+		}
 
-		// Returning to visibility republishes the retained prepared cover
-		// without touching the loader/network.
 		if coordinator.Sync(5, uri, true) {
 			t.Fatal("visible restore reported key clear")
 		}
-		select {
-		case <-coordinator.Wake():
-		case <-time.After(time.Second):
-			t.Fatal("visible restore did not republish retained prepared cover")
-		}
+		waitCoordinatorResult(t, coordinator, time.Second)
 		art, accepted, ok := coordinator.Accept(5)
 		if !accepted || !ok || art != prepared {
 			t.Fatalf("Accept after restore = (%v, %v, %v), want retained prepared cover", art, accepted, ok)
@@ -657,14 +681,13 @@ func TestMediaArtCoordinatorHiddenCancelsRebindAndDropsLateCompletions(t *testin
 	t.Run("hidden same-remote completed cover retained without wake", func(t *testing.T) {
 		coordinator := newMediaArtCoordinator(1)
 		defer coordinator.Close()
-		uri := "https://i.scdn.co/image/abcdef123"
 		prepared := makePrepared()
 		coordinator.mu.Lock()
-		coordinator.key = mediaArtKey{trackGeneration: 10, uri: uri, scale: 1}
+		coordinator.key = testIslandArtKey(10, uri, 1)
 		coordinator.hasKey = true
-		coordinator.loaded = true
+		coordinator.visible = true
+		coordinator.token = 20
 		coordinator.current = prepared
-		coordinator.requestGeneration = 20
 		coordinator.mu.Unlock()
 
 		if !coordinator.Sync(11, uri, false) {
@@ -675,11 +698,10 @@ func TestMediaArtCoordinatorHiddenCancelsRebindAndDropsLateCompletions(t *testin
 		}
 		coordinator.mu.Lock()
 		current := coordinator.current
-		loaded := coordinator.loaded
-		result := coordinator.result
+		latest := coordinator.latest
 		coordinator.mu.Unlock()
-		if current != prepared || loaded || result != nil {
-			t.Fatalf("hidden reuse state current=%v loaded=%v result=%+v", current, loaded, result)
+		if current != prepared || latest != nil {
+			t.Fatalf("hidden reuse state current=%v latest=%+v", current, latest)
 		}
 		select {
 		case <-coordinator.Wake():
@@ -689,14 +711,120 @@ func TestMediaArtCoordinatorHiddenCancelsRebindAndDropsLateCompletions(t *testin
 		if coordinator.Sync(12, uri, true) {
 			t.Fatal("visible restore reported key clear")
 		}
-		select {
-		case <-coordinator.Wake():
-		case <-time.After(time.Second):
-			t.Fatal("visible restore did not publish retained cover")
-		}
+		waitCoordinatorResult(t, coordinator, time.Second)
 		art, accepted, ok := coordinator.Accept(12)
 		if !accepted || !ok || art != prepared {
 			t.Fatalf("Accept = (%v, %v, %v), want retained cover", art, accepted, ok)
 		}
 	})
+}
+
+func TestMediaArtCoordinatorRemoteCooldownWaitsThenRetriesOnVisibleRefresh(t *testing.T) {
+	coordinator := newMediaArtCoordinator(1)
+	defer coordinator.Close()
+	uri := "https://203.0.113.1/blocked.png"
+	if !coordinator.Sync(1, uri, true) {
+		t.Fatal("blocked remote key did not clear")
+	}
+	waitCoordinatorResult(t, coordinator, 2*time.Second)
+	if _, accepted, ok := coordinator.Accept(1); !accepted || ok {
+		t.Fatalf("blocked remote Accept accepted=%v ok=%v, want accepted failure", accepted, ok)
+	}
+	coordinator.mu.Lock()
+	retryAt := coordinator.retryAt
+	failed := coordinator.failed
+	coordinator.mu.Unlock()
+	if !failed || retryAt.IsZero() {
+		t.Fatalf("blocked remote failure = failed:%v retryAt:%v, want cooldown deadline", failed, retryAt)
+	}
+	// Same-key visible refresh before the deadline does not re-request.
+	if coordinator.Sync(1, uri, true) {
+		t.Fatal("premature retry reported key change")
+	}
+	select {
+	case <-coordinator.Wake():
+		t.Fatal("premature retry woke main loop")
+	case <-time.After(30 * time.Millisecond):
+	}
+	// Once the recorded retry deadline has passed, the next visible refresh
+	// starts one new request with a fresh token.
+	coordinator.mu.Lock()
+	before := coordinator.token
+	coordinator.retryAt = time.Now().Add(-time.Second)
+	coordinator.mu.Unlock()
+	if coordinator.Sync(1, uri, true) {
+		t.Fatal("retry reported key change")
+	}
+	waitCoordinatorResult(t, coordinator, 2*time.Second)
+	coordinator.mu.Lock()
+	after := coordinator.token
+	coordinator.mu.Unlock()
+	if after <= before {
+		t.Fatalf("cooldown retry token = %d, want > %d", after, before)
+	}
+	if _, accepted, ok := coordinator.Accept(1); !accepted || ok {
+		t.Fatalf("cooldown retry Accept = accepted:%v ok:%v, want accepted failure", accepted, ok)
+	}
+}
+
+func TestMediaArtCoordinatorReusedLocalPathReloadsAndDataCacheHitIsSynchronous(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "reused.png")
+	writeTestPNG(t, path, 64, color.NRGBA{R: 0xd0, G: 0x20, B: 0x20, A: 0xff})
+	uri := "file://" + path
+	coordinator := newMediaArtCoordinator(1)
+	defer coordinator.Close()
+
+	if !coordinator.Sync(1, uri, true) {
+		t.Fatal("first local key did not clear")
+	}
+	waitCoordinatorResult(t, coordinator, 2*time.Second)
+	art1, accepted, ok := coordinator.Accept(1)
+	if !accepted || !ok || art1 == nil {
+		t.Fatalf("first local Accept = (%v, %v, %v)", art1, accepted, ok)
+	}
+	center := ((int(theme.IslandMediaArtSize) / 2) * art1.Large.Stride) + (int(theme.IslandMediaArtSize)/2)*4
+	if art1.Large.Pix[center] != 0xd0 || art1.Large.Pix[center+2] != 0x20 {
+		t.Fatalf("first local colour = %v, want red", art1.Large.Pix[center:center+3])
+	}
+
+	// Overwrite the same local path at a new track generation: the loader
+	// cache must be released so the reload sees the new blue pixels.
+	writeTestPNG(t, path, 64, color.NRGBA{R: 0x20, G: 0x20, B: 0xd0, A: 0xff})
+	if !coordinator.Sync(2, uri, true) {
+		t.Fatal("reused local path did not clear")
+	}
+	waitCoordinatorResult(t, coordinator, 2*time.Second)
+	art2, accepted, ok := coordinator.Accept(2)
+	if !accepted || !ok || art2 == nil {
+		t.Fatalf("reused local Accept = (%v, %v, %v)", art2, accepted, ok)
+	}
+	center = ((int(theme.IslandMediaArtSize) / 2) * art2.Large.Stride) + (int(theme.IslandMediaArtSize)/2)*4
+	if art2.Large.Pix[center] != 0x20 || art2.Large.Pix[center+2] != 0xd0 {
+		t.Fatalf("reused local colour = %v, want blue", art2.Large.Pix[center:center+3])
+	}
+
+	// Data URI cache hits complete synchronously from Loader.Request; the
+	// coordinator must publish them without deadlocking on its own lock.
+	dataURI := testDataPNG(t, 32, color.NRGBA{R: 0x30, G: 0xb0, B: 0x40, A: 0xff})
+	if !coordinator.Sync(3, dataURI, true) {
+		t.Fatal("first data key did not clear")
+	}
+	waitCoordinatorResult(t, coordinator, 2*time.Second)
+	if _, accepted, ok := coordinator.Accept(3); !accepted || !ok {
+		t.Fatal("first data result rejected")
+	}
+	if !coordinator.Sync(4, dataURI, true) {
+		t.Fatal("second data-generation key did not clear")
+	}
+	coordinator.mu.Lock()
+	publishedSynchronously := coordinator.latest != nil
+	coordinator.mu.Unlock()
+	if !publishedSynchronously {
+		t.Fatal("data URI cache hit did not publish synchronously")
+	}
+	art4, accepted, ok := coordinator.Accept(4)
+	if !accepted || !ok || art4 == nil {
+		t.Fatalf("synchronous data cache hit Accept = (%v, %v, %v)", art4, accepted, ok)
+	}
 }

@@ -21,43 +21,44 @@ func NormalizeURI(raw string) (string, bool) {
 	if raw == "" || len(raw) > maxArtURILength {
 		return "", false
 	}
-	colon := strings.IndexByte(raw, ':')
-	if colon <= 0 || colon > 32 {
+	if matchASCIIFoldPrefix(raw, "data:") {
+		if strings.IndexByte(raw[len("data:"):], ',') < 0 {
+			return "", false
+		}
+		if strings.HasPrefix(raw, "data:") {
+			return raw, true
+		}
+		return "data:" + raw[len("data:"):], true
+	}
+	if len(raw) > maxRemoteURILength {
 		return "", false
 	}
-	schemeRaw := raw[:colon]
-	for i := 0; i < len(schemeRaw); i++ {
-		c := schemeRaw[i]
-		if i == 0 {
-			if !isASCIIAlpha(c) {
-				return "", false
-			}
-			continue
-		}
-		if !isASCIIAlpha(c) && (c < '0' || c > '9') && c != '+' && c != '-' && c != '.' {
-			return "", false
-		}
-	}
-	scheme := lowerASCII(schemeRaw)
-	switch scheme {
-	case "data":
-		if strings.IndexByte(raw[colon+1:], ',') < 0 {
-			return "", false
-		}
-		return "data:" + raw[colon+1:], true
-	case "file":
-		if len(raw) > maxRemoteURILength {
-			return "", false
-		}
+	switch {
+	case matchASCIIFoldPrefix(raw, "file:"):
 		return normalizeFileURI(raw)
-	case "https":
-		if len(raw) > maxRemoteURILength {
-			return "", false
-		}
+	case matchASCIIFoldPrefix(raw, "https:"):
 		return normalizeHTTPSRaw(raw)
 	default:
 		return "", false
 	}
+}
+
+// matchASCIIFoldPrefix reports whether raw starts with the lowercase ASCII
+// prefix, comparing the leading bytes case-insensitively.
+func matchASCIIFoldPrefix(raw, prefix string) bool {
+	if len(raw) < len(prefix) {
+		return false
+	}
+	for i := 0; i < len(prefix); i++ {
+		c := raw[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != prefix[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func isRemoteURI(uri string) bool {

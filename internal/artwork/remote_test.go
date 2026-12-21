@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -213,7 +214,7 @@ func TestFetchHTTPSResponseCapsAndMalformedImages(t *testing.T) {
 		switch r.URL.Path {
 		case "/declared":
 			w.Header().Set("Content-Type", "image/png")
-			w.Header().Set("Content-Length", strconv.Itoa(maxRemoteBytes+1))
+			w.Header().Set("Content-Length", strconv.Itoa(maxSourceBytes+1))
 			w.WriteHeader(http.StatusOK)
 		case "/chunked":
 			w.Header().Set("Content-Type", "image/png")
@@ -240,7 +241,7 @@ func TestFetchHTTPSResponseCapsAndMalformedImages(t *testing.T) {
 	if _, err := decodeThumbnail(context.Background(), unit, 96, true); !errors.Is(err, errTooLarge) {
 		t.Fatalf("oversized remote dimension error = %v, want errTooLarge", err)
 	}
-	if _, err := decodeThumbnail(context.Background(), unit, 96); !errors.Is(err, errTooLarge) {
+	if _, err := decodeThumbnail(context.Background(), unit, 96, false); !errors.Is(err, errTooLarge) {
 		t.Fatalf("oversized local pixel error = %v, want errTooLarge", err)
 	}
 	if _, err := decodeThumbnail(context.Background(), pngHeaderOnly(3000, 2000), 96, true); !errors.Is(err, errTooLarge) {
@@ -522,6 +523,9 @@ func TestTLSProviderHeadersAndStatusRetryAfter(t *testing.T) {
 			retryAfter = "7"
 			w.Header().Set("Retry-After", retryAfter)
 			w.WriteHeader(http.StatusTooManyRequests)
+		case "/429-huge":
+			w.Header().Set("Retry-After", "9223372036")
+			w.WriteHeader(http.StatusTooManyRequests)
 		case "/404":
 			w.WriteHeader(http.StatusNotFound)
 		case "/500":
@@ -536,6 +540,10 @@ func TestTLSProviderHeadersAndStatusRetryAfter(t *testing.T) {
 	if cooldown, network := classifyArtFailure(err); cooldown != 7*time.Second || network {
 		t.Fatalf("429 Retry-After cooldown = %v network=%v", cooldown, network)
 	}
+	_, err = fetchHTTPSWithDeps(context.Background(), "https://example.com/429-huge", fixture.deps)
+	if cooldown, network := classifyArtFailure(err); cooldown != 5*time.Minute || network {
+		t.Fatalf("huge 429 Retry-After cooldown = %v network=%v err=%v", cooldown, network, err)
+	}
 	_, err = fetchHTTPSWithDeps(context.Background(), "https://example.com/404", fixture.deps)
 	if cooldown, network := classifyArtFailure(err); cooldown != 5*time.Minute || network {
 		t.Fatalf("404 cooldown = %v network=%v err=%v", cooldown, network, err)
@@ -545,4 +553,104 @@ func TestTLSProviderHeadersAndStatusRetryAfter(t *testing.T) {
 		t.Fatalf("500 cooldown = %v network=%v err=%v", cooldown, network, err)
 	}
 	_, _ = fetchHTTPSWithDeps(context.Background(), "https://[::1]/x", fixture.deps)
+}
+
+func TestParseRetryAfterClampsSecondsBeforeMultiplication(t *testing.T) {
+	max := 5 * time.Minute
+	for _, value := range []string{"300", "301", "9223372036", "9223372036854775807", "99999999999999999999"} {
+		got := parseRetryAfter(value)
+		if value == "99999999999999999999" {
+			if got != 0 {
+				t.Fatalf("parseRetryAfter(%q) = %v, want 0 for non-int overflow", value, got)
+			}
+			continue
+		}
+		if got != max {
+			t.Fatalf("parseRetryAfter(%q) = %v, want clamped %v", value, got, max)
+		}
+	}
+	if got := parseRetryAfter("7"); got != 7*time.Second {
+		t.Fatalf("parseRetryAfter(7) = %v, want 7s", got)
+	}
+	if got := parseRetryAfter("0"); got != 0 {
+		t.Fatalf("parseRetryAfter(0) = %v, want 0", got)
+	}
+}
+
+func TestRepeatedTLSCancelAndFetchReturnsFDsToBaseline(t *testing.T) {
+	pngData := pngBytes(t, 16, 16)
+	entered := make(chan struct{}, 1)
+	fixture := newTestHTTPSFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cover.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(pngData)
+		case "/slow":
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	countFDs := func() int {
+		entries, err := os.ReadDir("/proc/self/fd")
+		if err != nil {
+			t.Skipf("cannot inspect /proc/self/fd: %v", err)
+		}
+		return len(entries)
+	}
+	// Warm the test server and TLS client once before taking the baseline.
+	if _, err := fetchHTTPSWithDeps(context.Background(), "https://example.com/cover.png", fixture.deps); err != nil {
+		t.Fatalf("warm fetch: %v", err)
+	}
+	baseline := countFDs()
+	for i := 0; i < 8; i++ {
+		if _, err := fetchHTTPSWithDeps(context.Background(), "https://example.com/cover.png", fixture.deps); err != nil {
+			t.Fatalf("repeat fetch %d: %v", i, err)
+		}
+	}
+	for i := 0; i < 6; i++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			_, err := fetchHTTPSWithDeps(ctx, "https://example.com/slow", fixture.deps)
+			done <- err
+		}()
+		select {
+		case <-entered:
+		case <-time.After(time.Second):
+			cancel()
+			t.Fatal("slow request did not reach handler")
+		}
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				cancel()
+				t.Fatalf("cancelled request %d error = %v, want context.Canceled", i, err)
+			}
+		case <-time.After(time.Second):
+			cancel()
+			t.Fatal("cancelled request did not return")
+		}
+	}
+	deadline := time.Now().Add(time.Second)
+	for {
+		if count := countFDs(); count <= baseline {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("open FDs after repeated fetch/cancel = %d, baseline %d", countFDs(), baseline)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// Repeated loader Cancel/Release calls with no work are harmless.
+	loader := NewLoader()
+	for i := 0; i < 10; i++ {
+		loader.Cancel()
+		loader.Release()
+	}
 }
