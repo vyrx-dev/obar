@@ -18,6 +18,7 @@ import struct
 import subprocess
 import sys
 import tomllib
+from html import unescape as html_unescape
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -26,9 +27,11 @@ from pages import (
     BASE_URL,
     CANONICAL_PAGES,
     COMPAT_PAGES,
+    DEMO_ASSETS,
     DOC_PAGES,
     FUNDING_URLS,
     MODULE_IDS,
+    REQUIRED_FRAGMENTS,
     SCREENSHOTS,
     TEXT_MODULE_IDS,
 )
@@ -85,11 +88,15 @@ class Page(HTMLParser):
         self.anchor_depth = 0
         self.tags: list[str] = []
         self.title = False
+        self.title_text = ""
+        self.title_buf: list[str] = []
+        self.meta_description = ""
         self.h1 = 0
         self.has_main = False
         self.lang = ""
         self.has_css = False
         self.has_site_js = False
+        self.external_assets: list[str] = []
         self.line = 1
         self.headings: list[tuple[str, str, int]] = []
         self.heading_buf: list[str] = []
@@ -103,6 +110,8 @@ class Page(HTMLParser):
         self.footer_links: list[str] = []
         self.topbar_actions: list[str] = []
         self.imgs: list[dict[str, str]] = []
+        self.videos: list[dict[str, object]] = []
+        self.tracks: list[dict[str, str]] = []
         self.code_blocks: list[dict[str, object]] = []
         self.language_classes: set[str] = set()
         self.diagram_figures: list[str] = []
@@ -145,11 +154,19 @@ class Page(HTMLParser):
             self.h1 += 1
         if tag == "main":
             self.has_main = True
+        if tag == "meta" and values.get("name", "").lower() == "description":
+            self.meta_description = values.get("content", "").strip()
         if tag == "link" and values.get("rel") == "stylesheet":
             if values.get("href") == "assets/style.css":
                 self.has_css = True
-        if tag == "script" and values.get("src") == "assets/site.js":
-            self.has_site_js = True
+            elif str(values.get("href", "")).startswith(("http://", "https://", "//")):
+                self.external_assets.append(values.get("href", ""))
+        if tag == "script":
+            src = values.get("src", "")
+            if src == "assets/site.js":
+                self.has_site_js = True
+            elif src.startswith(("http://", "https://", "//")):
+                self.external_assets.append(src)
         if tag == "aside" and "toc" in classes:
             self.has_toc = True
 
@@ -220,13 +237,36 @@ class Page(HTMLParser):
                 "loading": values.get("loading", ""),
                 "class": values.get("class", ""),
             })
+            if str(values.get("src", "")).startswith(("http://", "https://", "//")):
+                self.external_assets.append(values.get("src", ""))
+
+        if tag == "video":
+            self.videos.append({
+                "line": self.line,
+                "controls": "controls" in values,
+                "playsinline": "playsinline" in values,
+                "autoplay": "autoplay" in values,
+                "preload": values.get("preload", ""),
+                "poster": values.get("poster", ""),
+                "src": values.get("src", ""),
+                "width": values.get("width", ""),
+                "height": values.get("height", ""),
+                "aria_label": values.get("aria-label", ""),
+            })
+        if tag == "track":
+            self.tracks.append({
+                "line": self.line,
+                "kind": values.get("kind", ""),
+                "src": values.get("src", ""),
+                "srclang": values.get("srclang", ""),
+                "label": values.get("label", ""),
+            })
 
         if tag == "figure":
+            if element_id:
+                self.figure_ids.append(element_id)
             if "diagram" in classes:
                 self.diagram_figures.append(element_id or "")
-                self.figure_ids.append(element_id or "")
-            elif "pond" in classes:
-                self.figure_ids.append(element_id or "")
 
         if tag == "svg":
             self.svg_stack.append({
@@ -253,6 +293,8 @@ class Page(HTMLParser):
                 pass
             else:
                 self.refs.append((key, value, self.line))
+        if tag == "video" and values.get("poster"):
+            self.refs.append(("poster", values["poster"], self.line))
 
         for key in ("aria-controls", "aria-labelledby", "aria-describedby"):
             value = values.get(key)
@@ -270,6 +312,8 @@ class Page(HTMLParser):
             self.handle_endtag(tag)
 
     def handle_data(self, data: str) -> None:
+        if self.title:
+            self.title_buf.append(data)
         if self.heading_level:
             self.heading_buf.append(data)
         if self.pre_depth and self.code_active:
@@ -280,6 +324,10 @@ class Page(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         line = self.getpos()[0]
+        if tag == "title":
+            self.title_text = re.sub(r"\s+", " ", "".join(self.title_buf)).strip()
+            self.title = False
+            self.title_buf = []
         if tag == "code" and self.code_active:
             raw = "".join(self.code_buf)
             self.code_blocks.append({
@@ -358,7 +406,7 @@ def parse_pages() -> dict[str, Page]:
             fail(f"{path.name}: missing <!doctype html>")
         if page.lang != "en":
             fail(f"{path.name}: <html> must declare lang=\"en\"")
-        if not page.title:
+        if not page.title_text:
             fail(f"{path.name}: missing <title>")
         if page.h1 != 1:
             fail(f"{path.name}: expected exactly one <h1>, found {page.h1}")
@@ -368,6 +416,18 @@ def parse_pages() -> dict[str, Page]:
             fail(f"{path.name}: does not link assets/style.css")
         if not page.has_site_js:
             fail(f"{path.name}: does not include assets/site.js")
+        if page.external_assets:
+            fail(f"{path.name}: remote script, stylesheet or image request: {page.external_assets[0]}")
+        for snippet in (
+            'root.classList.add("js");',
+            'localStorage.getItem("obar-wiki-theme")',
+            'if (theme === "light" || theme === "dark")',
+            'root.setAttribute("data-theme", theme);',
+        ):
+            if snippet not in source:
+                fail(f"{path.name}: theme initialization is missing {snippet!r}")
+        if "data-theme\",\"dark\"))" in source or 't==="dark")document' in source:
+            fail(f"{path.name}: obsolete dark-only theme initialization remains")
         if page.stack:
             unclosed = ", ".join(f"<{name}> at line {line}" for name, line in page.stack)
             fail(f"{path.name}: unclosed tags: {unclosed}")
@@ -449,6 +509,15 @@ def check_links(pages: dict[str, Page]) -> None:
 def check_navigation(pages: dict[str, Page]) -> None:
     canonical_names = [name for name, _, _ in CANONICAL_PAGES]
     label_map = {name: label for name, label, _ in CANONICAL_PAGES}
+    if len(CANONICAL_PAGES) != 11 or len(DOC_PAGES) != 10:
+        fail(f"expected 11 canonical pages and a 10-page documentation pager, found {len(CANONICAL_PAGES)} and {len(DOC_PAGES)}")
+    expected_groups: list[tuple[str, str]] = []
+    current_group = None
+    for name, label, group in CANONICAL_PAGES:
+        if group != current_group:
+            expected_groups.append(("group", group))
+            current_group = group
+        expected_groups.append(("link", label))
     for name, label, group in CANONICAL_PAGES:
         page = pages.get(name)
         if not page:
@@ -457,6 +526,24 @@ def check_navigation(pages: dict[str, Page]) -> None:
             fail(f"{name}: sidebar links do not match canonical order")
         if page.sidebar_current != [name]:
             fail(f"{name}: sidebar must mark only {name} with aria-current=\"page\"")
+        nav_match = re.search(r'<nav class="side-nav"[^>]*>(.*?)</nav>', page.raw_source, flags=re.S)
+        if not nav_match:
+            fail(f"{name}: missing .side-nav")
+        else:
+            nav = nav_match.group(1)
+            if "<details" in nav or "<summary" in nav:
+                fail(f"{name}: sidebar must stay flat, without accordions")
+            actual_groups: list[tuple[str, str]] = []
+            for match in re.finditer(
+                r'<p class="side-label">([^<]+)</p>|<a href="[^"]+"[^>]*><span>([^<]+)</span></a>',
+                nav,
+            ):
+                if match.group(1) is not None:
+                    actual_groups.append(("group", html_unescape(match.group(1)).strip()))
+                else:
+                    actual_groups.append(("link", html_unescape(match.group(2)).strip()))
+            if actual_groups != expected_groups:
+                fail(f"{name}: sidebar group and link order does not match the five canonical groups")
         if name == "index.html":
             if page.has_toc:
                 fail("index.html: overview must not include a TOC")
@@ -480,38 +567,30 @@ def check_navigation(pages: dict[str, Page]) -> None:
             expected_pager.append(("next", doc_names[index + 1]))
         if page.pager_links != expected_pager:
             fail(f"{name}: pager {page.pager_links} does not match {expected_pager}")
+        if name == "modules.html":
+            individual = [href for href in page.toc_links if href.startswith("#module-")]
+            if individual:
+                fail(f"modules.html: module index and TOC duplicate individual module destinations: {individual}")
         if page.footer_links != ["https://heyamit.dev", "https://github.com/vyrx-dev/obar/blob/main/LICENSE"]:
             fail(f"{name}: footer must keep only Built by Amit and MIT License links")
         if page.topbar_actions[:2] != ["theme-toggle", "menu-toggle"]:
             fail(f"{name}: topbar action order must start with theme toggle then menu toggle")
 
 
-def check_compat_pages(pages: dict[str, Page]) -> None:
-    for name, spec in COMPAT_PAGES.items():
+def check_required_fragments(pages: dict[str, Page]) -> None:
+    if COMPAT_PAGES:
+        fail("compatibility redirect routes must be folded into canonical pages")
+    for name, fragments in REQUIRED_FRAGMENTS.items():
         page = pages.get(name)
         if not page:
+            fail(f"required fragments reference missing page {name}")
             continue
-        source = page.raw_source
-        canonical = f'<link rel="canonical" href="{BASE_URL}{spec["target"]}">'
-        if canonical not in source:
-            fail(f"{name}: missing canonical link to {BASE_URL}{spec['target']}")
-        if f'<a href="{spec["target"]}">' not in source:
-            fail(f"{name}: missing accessible static fallback link")
-        if "<noscript><meta http-equiv=\"refresh\"" not in source:
-            fail(f"{name}: missing no-script forwarding")
-        if page.sidebar_links:
-            fail(f"{name}: compatibility page must stay outside navigation")
-        if page.pager_links or page.has_toc or page.md_links:
-            fail(f"{name}: compatibility page must stay outside pager, TOC and Markdown")
-        for old, target in spec["fragments"].items():
-            if f'"{old}": "{target}"' not in source:
-                fail(f"{name}: fragment mapping missing {old} -> {target}")
-            target_name, _, frag = target.partition("#")
-            if target_name not in pages or frag not in pages[target_name].ids:
-                fail(f"{name}: mapped target {target} is not a valid page fragment")
-        # The redirect script must be parseable unstructured JS and run before body.
-        if "location.replace" not in source:
-            fail(f"{name}: missing fragment-aware redirect")
+        for fragment in fragments:
+            if fragment not in page.ids:
+                fail(f"{name}: missing required fragment #{fragment}")
+    for name in [p[0] for p in CANONICAL_PAGES]:
+        if name not in REQUIRED_FRAGMENTS:
+            fail(f"{name}: no REQUIRED_FRAGMENTS entry")
 
 
 def check_overview(pages: dict[str, Page]) -> None:
@@ -519,55 +598,199 @@ def check_overview(pages: dict[str, Page]) -> None:
     if not page:
         return
     source = page.raw_source
+    expected_title = "obar · Tastefully designed shells for minimalists"
+    expected_desc = "A native Wayland status bar and floating pill companion written in Go. Install obar or opill and switch between them with one command."
+    if page.title_text != expected_title:
+        fail(f"index.html: title {page.title_text!r} does not match the Overview metadata")
+    if page.meta_description != expected_desc:
+        fail("index.html: meta description does not match the Overview metadata")
+    h1_texts = [text for tag, text, _ in page.headings if tag == "h1"]
+    if h1_texts != ["Tastefully designed shells for minimalists."]:
+        fail(f"index.html: unexpected H1 text {h1_texts}")
     required = [
-        "<h1>A quieter Wayland bar.</h1>",
-        "Switch workspaces, control your music and adjust your desktop without leaving the bar.",
-        ">Install ",
-        "Make it yours.",
-        "Right-click an empty space to rearrange the bar.",
-        "Your music, one click away.",
-        "Click the track to open your player's controls.",
-        "assets/screenshots/menu-layout.png",
-        "assets/screenshots/menu-media.png",
-        "https://ko-fi.com/vyrxx",
+        '<h1 id="hero-title">',
+        '<span class="thin">for minimalists.</span>',
+        "<strong>obar</strong> is a full Wayland status bar.",
+        "<strong>opill</strong> is its floating pill companion.",
+        "Both are written in Go and draw directly to Wayland",
+        "with FreeType, without GTK, Qt or a web runtime.",
+        'class="btn primary" href="installation.html"',
+        "Install obar",
+        'class="hero-link" href="modules.html#anatomy"',
+        "Explore modules",
+        "Hide CPU, memory and disk, then close their menus.",
+        "24.06 MiB",
+        "12.38 MiB",
+        "with recording detection enabled",
+        "obar --switch opill",
+        "opill --switch obar",
+        "A few things I’d like to bring to obar and opill.",
+        "Workspace support beyond Niri.",
+        "Fractional display scaling.",
+        "Quick settings and a wallpaper picker for opill.",
+        "Native screenshot and annotation tools.",
+        '<h2 id="supporters-title">Support obar</h2>',
+        "If something feels confusing, slow or broken, I’d love to hear about it.",
+        "Thanks for giving obar a little space on your desktop. :)",
+        '<button class="text-link" type="button" data-sponsor-open>Other ways to help</button>',
     ]
     for needle in required:
         if needle not in source:
             fail(f"index.html: missing overview content: {needle}")
     if source.count('class="btn primary"') != 1:
         fail("index.html: overview must have exactly one primary Install action")
-    if "osd-volume.png" in source:
-        fail("index.html: overview must not use osd-volume.png")
+    if source.count('class="hero-link"') != 1:
+        fail("index.html: overview must have exactly one Explore modules secondary action")
     main = source.split('<main class="content" id="main">', 1)[-1].split("</main>", 1)[0]
-    if "hero-battery.png" not in main or "hero-battery-mobile.png" not in main:
-        fail("index.html: overview hero must include wide and narrow Battery captures")
     if len(re.findall(r'class="btn(?:\s|")', main)) != 1:
-        fail("index.html: overview main must not add secondary actions")
+        fail("index.html: overview main must not add extra button actions")
+    if "assets/screenshots/" in source:
+        fail("index.html: Overview must not show PNG screenshots or a screenshot showcase")
+    if 'class="diagram"' in source or "<svg viewBox" in source:
+        fail("index.html: Overview must not include a technical diagram")
+    if page.videos and len(page.videos) == 1:
+        video = page.videos[0]
+        expectations = {
+            "controls": True,
+            "playsinline": True,
+            "autoplay": False,
+            "preload": "metadata",
+            "poster": "assets/poster.webp",
+            "src": "assets/obar.mp4",
+            "width": "1440",
+            "height": "1080",
+            "aria_label": "obar walkthrough",
+        }
+        for key, wanted in expectations.items():
+            if video.get(key) != wanted:
+                fail(f"index.html: video {key}={video.get(key)!r}, want {wanted!r}")
+    else:
+        fail(f"index.html: overview needs exactly one walkthrough video, found {len(page.videos)}")
+    if len(page.tracks) != 1:
+        fail(f"index.html: walkthrough needs exactly one caption track, found {len(page.tracks)}")
+    else:
+        track = page.tracks[0]
+        for key, wanted in {
+            "kind": "captions",
+            "src": "assets/obar.vtt",
+            "srclang": "en",
+            "label": "English",
+        }.items():
+            if track.get(key) != wanted:
+                fail(f"index.html: caption track {key}={track.get(key)!r}, want {wanted!r}")
+    if '<a href="assets/obar.mp4">Watch the walkthrough</a>' not in source:
+        fail("index.html: video needs its fallback link")
+    for needle in (
+        'id="demo" class="walkthrough"',
+        "A 2 minute 24 second tour of obar.",
+        "The web editor shown near the end has since been replaced",
+        'href="configuration.html#layout-editor"',
+        "native layout editor",
+    ):
+        if needle not in source:
+            fail(f"index.html: missing walkthrough markup or caption: {needle}")
+    markers = [
+        '<header class="overview-head">',
+        '<figure id="demo" class="walkthrough">',
+        '<section id="resources"',
+        '<section id="planned"',
+        '<section id="supporters"',
+    ]
+    positions = [source.find(marker) for marker in markers]
+    if any(pos < 0 for pos in positions) or positions != sorted(positions):
+        fail("index.html: Overview sections are not in the specified order")
+    h2_texts = [text for tag, text, _ in page.headings if tag == "h2"]
+    if h2_texts != ["What stays running?", "Planned", "Support obar"]:
+        fail(f"index.html: unexpected Overview H2 order {h2_texts}")
+    for asset, expected_hash in DEMO_ASSETS.items():
+        path = ROOT / asset
+        if not path.exists():
+            fail(f"index.html: missing restored walkthrough asset {asset}")
+        elif sha256_file(path) != expected_hash:
+            fail(f"{asset}: SHA-256 does not match the original walkthrough asset")
+    css = (ROOT / "assets" / "style.css").read_text(encoding="utf-8")
+    if "aspect-ratio: 4 / 3;" not in css or "width: min(100%, 760px);" not in css:
+        fail("assets/style.css: walkthrough video needs 4:3 presentation at max 760px")
+
+
+def figure_block(source: str, figure_id: str) -> str:
+    match = re.search(
+        rf'<figure\b[^>]*\bid="{re.escape(figure_id)}"[^>]*>.*?</figure>',
+        source,
+        flags=re.S,
+    )
+    return match.group(0) if match else ""
+
+
+def check_coords(block: str, var: str, expected: list[float]) -> bool:
+    values = sorted({round(float(v), 2) for v in re.findall(rf"--{var}:\s*([0-9]+(?:\.[0-9]+)?)%", block)})
+    return values == sorted(round(v, 2) for v in expected)
 
 
 def check_figures(pages: dict[str, Page]) -> None:
     diagram_count = sum(len(p.diagram_figures) for p in pages.values())
     if diagram_count != 3:
         fail(f"expected exactly 3 hand-drawn technical diagrams, found {diagram_count}")
-    for name in ("index.html", "installation.html", "configuration.html", "commands.html", "contributing.html"):
-        pass
-    # Diagram alternatives must accompany each diagram figure.
+    expected_diagrams = {
+        "configuration.html": ("placement-diagram", ["0 0 720 214", "0 0 280 400"]),
+        "blur.html": ("translucency-diagram", ["0 0 720 230", "0 0 280 440"]),
+        "contributing.html": ("lifecycle-diagram", ["0 0 720 240", "0 0 300 470"]),
+    }
+    for name, (figure_id, viewboxes) in expected_diagrams.items():
+        page = pages.get(name)
+        if not page:
+            continue
+        block = figure_block(page.raw_source, figure_id)
+        if not block:
+            fail(f"{name}: missing diagram figure #{figure_id}")
+            continue
+        for box in viewboxes:
+            if f'viewBox="{box}"' not in block:
+                fail(f"{name}: diagram #{figure_id} missing viewBox {box}")
+        if 'class="diagram-alternative"' not in block:
+            fail(f"{name}: diagram #{figure_id} needs a visible textual equivalent")
+        if block.count("<title") < 1 or block.count("<desc") < 1:
+            fail(f"{name}: diagram #{figure_id} needs accessible title and desc")
+        if 'aria-labelledby="' not in block:
+            fail(f"{name}: diagram #{figure_id} needs aria-labelledby")
     for name, page in pages.items():
+        if page.diagram_figures and name not in expected_diagrams:
+            fail(f"{name}: unexpected technical diagram")
         if page.diagram_figures:
             if page.raw_source.count('class="diagram-alternative"') != len(page.diagram_figures):
                 fail(f"{name}: every diagram figure needs a textual equivalent")
-    labels_required = {
-        "modules.html": ["Workspaces", "Media", "System", "Charge", "Power mode", "Charge limit",
-                          "Output", "Input", "Applications"],
-        "configuration.html": ["Left", "Center", "Right"],
-        "notifications-osd.html": ["Volume 60%", "Brightness 60%", "Muted volume 60%",
-                                    "Volume 0%", "Amplified volume 200%"],
-    }
-    for name, labels in labels_required.items():
-        source = pages[name].raw_source if name in pages else ""
+
+    if "blur.html" in pages:
+        blur_source = pages["blur.html"].raw_source
+        if 'class="blur-region"' not in blur_source:
+            fail("blur.html: translucency diagram needs the dashed sage blur region")
+
+    label_rules = [
+        ("modules.html", "anatomy-figure", "x", [4.49, 50, 90.03], ["Workspaces", "Media", "System"]),
+        ("configuration.html", "layout-figure", "x", [19.92, 50, 80.08], ["Left", "Center", "Right"]),
+        ("battery-power.html", "battery-popover-figure", "y", [24.3, 53.27, 80.37], ["Charge", "Power mode", "Charge limit"]),
+        ("modules.html", "volume-figure", "y", [27.78, 51.74], ["Output", "Input", "Applications"]),
+        ("notifications-osd.html", "osd-figure", "y", [20.29, 37.14, 54, 70.86, 87.71],
+         ["Volume 60%", "Brightness 60%", "Muted volume 60%", "Volume 0%", "Amplified volume 200%"]),
+    ]
+    for page_name, figure_id, axis, coords, labels in label_rules:
+        page = pages.get(page_name)
+        if not page:
+            continue
+        block = figure_block(page.raw_source, figure_id)
+        if not block:
+            fail(f"{page_name}: missing annotated figure #{figure_id}")
+            continue
+        if not check_coords(block, axis, coords):
+            fail(f"{page_name}: #{figure_id} {axis} annotation coordinates do not match the manifest anchors {coords}")
         for label in labels:
-            if label not in source:
-                fail(f"{name}: missing Pond annotation label {label!r}")
+            if label not in block:
+                fail(f"{page_name}: #{figure_id} missing annotation label {label!r}")
+        if 'class="figure-scroll"' not in block and not re.search(r'class="[^"]*\bfigure-scroll\b', block):
+            fail(f"{page_name}: #{figure_id} needs a local keyboard-focusable .figure-scroll region")
+        if 'role="region"' not in block or 'aria-label="' not in block:
+            fail(f"{page_name}: #{figure_id} scroll region needs role=region and an aria-label")
+
     for name, page in pages.items():
         for figure_id in page.figure_ids:
             if not figure_id:
@@ -575,6 +798,100 @@ def check_figures(pages: dict[str, Page]) -> None:
     ids = [fid for p in pages.values() for fid in p.figure_ids if fid]
     if len(ids) != len(set(ids)):
         fail("figure ids are not unique across pages")
+
+    expected_shots_by_page = {
+        "modules.html": {
+            "bar.png", "bar-left.png", "bar-center.png", "bar-right.png",
+            "menu-media.png", "menu-wifi.png", "menu-volume.png",
+            "hero-battery.png", "hero-battery-mobile.png",
+        },
+        "configuration.html": {"menu-layout.png", "pill-media.png", "pill-expanded.png"},
+        "notifications-osd.html": {"notification-strip.png", "osd-states.png"},
+        "battery-power.html": {"menu-battery.png"},
+    }
+    seen_shots: dict[str, int] = {}
+    for name, page in pages.items():
+        actual = {
+            Path(img["src"]).name
+            for img in page.imgs
+            if img["src"].startswith("assets/screenshots/")
+        }
+        expected = expected_shots_by_page.get(name, set())
+        if actual != expected:
+            fail(f"{name}: screenshot placement {sorted(actual)} does not match {sorted(expected)}")
+        for img in page.imgs:
+            if img["src"].startswith("assets/screenshots/"):
+                shot = Path(img["src"]).name
+                seen_shots[shot] = seen_shots.get(shot, 0) + 1
+    for shot in SCREENSHOTS:
+        if seen_shots.get(shot, 0) != 1:
+            fail(f"{shot}: expected exactly one reference in canonical HTML, found {seen_shots.get(shot, 0)}")
+    for shot, count in seen_shots.items():
+        if shot not in SCREENSHOTS:
+            fail(f"unexpected screenshot reference {shot}")
+
+    if "configuration.html" in pages:
+        source = pages["configuration.html"].raw_source
+        disclosure = re.search(
+            r'<details class="disclosure" id="pill-captures">(.*?)</details>',
+            source,
+            flags=re.S,
+        )
+        if not disclosure:
+            fail("configuration.html: pill captures need an explicitly labelled disclosure")
+        else:
+            block = disclosure.group(1)
+            if "Earlier compact and expanded pill views" not in block:
+                fail("configuration.html: pill disclosure needs its summary label")
+            for needle in (
+                "These captures show the earlier media controls.",
+                "The current pill also supports local album artwork, an animated equalizer and seeking when the player allows it.",
+                "pill-media.png",
+                "pill-expanded.png",
+            ):
+                if needle not in block:
+                    fail(f"configuration.html: pill disclosure missing {needle!r}")
+
+    if "notifications-osd.html" in pages:
+        source = pages["notifications-osd.html"].raw_source
+        intro = source.find('<h3 id="toast-behavior">')
+        figure = source.find('id="toast-figure"')
+        if intro < 0 or figure < 0 or figure < intro:
+            fail("notifications-osd.html: notification strip figure must follow the toast behavior introduction")
+        osd_block = figure_block(source, "osd-figure")
+        for needle in ("Five comparison states", "Only one OSD appears at a time"):
+            if needle not in osd_block:
+                fail(f"notifications-osd.html: OSD figure must state {needle!r}")
+        for label in ("Volume 60%", "Brightness 60%", "Muted volume 60%", "Volume 0%", "Amplified volume 200%"):
+            if label not in osd_block:
+                fail(f"notifications-osd.html: OSD annotation missing {label!r}")
+
+    for name, page in pages.items():
+        for match in re.finditer(r'<figure\b[^>]*>(.*?)</figure>', page.raw_source, flags=re.S):
+            block = match.group(1)
+            if "assets/screenshots/" not in block:
+                continue
+            if not re.search(r'class="[^"]*\bfigure-scroll\b', block):
+                fail(f"{name}: screenshot figure missing .figure-scroll")
+            elif 'tabindex="0"' not in block or 'role="region"' not in block or 'aria-label="' not in block:
+                fail(f"{name}: screenshot .figure-scroll needs tabindex, role=region and aria-label")
+    if "modules.html" in pages:
+        source = pages["modules.html"].raw_source
+        if 'id="battery-profiles"' not in source or 'battery-power.html#profiles' not in source:
+            fail("modules.html: battery cross-reference fragments must point to battery-power.html")
+    if "battery-power.html" in pages:
+        source = pages["battery-power.html"].raw_source
+        for needle in (
+            "Writable sysfs threshold",
+            "UPower with a known hardware limit",
+            "UPower with an unknown hardware limit",
+            "Readable threshold without a writable backend",
+            "Unsupported hardware",
+            "60%, 80%, 100%",
+            "does not set a fixed boot charge limit",
+        ):
+            if needle not in source:
+                fail(f"battery-power.html: missing required backend guidance {needle!r}")
 
 
 def check_code_examples(pages: dict[str, Page]) -> None:
@@ -909,30 +1226,114 @@ def check_css_js(pages: dict[str, Page]) -> None:
     if cleaned.count("{") != cleaned.count("}"):
         fail(f"assets/style.css: unbalanced braces ({cleaned.count('{')} open, {cleaned.count('}')} close)")
     required_css = [
-        'font-family: "Newsreader"',
-        "fonts/newsreader-latin-400.woff2",
-        "font-display: swap",
-        "#f6f4ee",
-        "#141414",
-        "#7da680",
-        "#365d40",
-        "#a5c7a7",
-        "--measure: 760px",
+        "--page: #000000;",
+        "--surface: #101010;",
+        "--panel: #141414;",
+        "--ink: #ededed;",
+        "--secondary: #a3a3a3;",
+        "--muted: #909090;",
+        "--hairline: #262626;",
+        "--hairline-soft: #1d1d1d;",
+        "--accent: #7da680;",
+        "--accent-ink: #a9c9ac;",
+        "--accent-wash: rgba(125, 166, 128, 0.1);",
+        "--focus: #a5c7a7;",
+        "--leader: #858585;",
+        "--code-bg: #0a0a0a;",
+        "--code-head: #101010;",
+        "--warning: #cca86e;",
+        "--danger: #d88484;",
+        "--row-hover: rgba(255, 255, 255, 0.04);",
+        "--scrim: rgba(0, 0, 0, 0.72);",
+        'html[data-theme="light"]',
+        "--page: #ffffff;",
+        "--surface: #f7f8f7;",
+        "--panel: #ffffff;",
+        "--ink: #141414;",
+        "--secondary: #555b56;",
+        "--muted: #626862;",
+        "--hairline: #dce1dc;",
+        "--accent: #2e6b40;",
+        "--accent-ink: #245534;",
+        "--focus: #365d40;",
+        "--sage: var(--accent);",
+        "--link: var(--accent-ink);",
+        "--header-h: 64px;",
+        "--measure: 760px;",
+        "--tok-c: #999999;",
+        "--tok-c: #626862;",
+        "Inter, -apple-system, BlinkMacSystemFont",
+        '"JetBrains Mono", ui-monospace',
+        "grid-template-columns: 208px minmax(0, 1fr) 176px;",
+        "max-width: 1320px;",
+        "max-width: 1200px;",
+        "container: content / inline-size;",
+        "max-width: calc(var(--measure) + 80px);",
+        "padding: 48px 40px 80px;",
+        "border-left: 2px solid transparent;",
+        "width: min(100%, 760px);",
+        "aspect-ratio: 4 / 3;",
+        "background: #efeee9;",
+        "overflow-x: auto;",
+        "overscroll-behavior-inline: contain;",
+        "min-width: 0;",
+        "margin: 28px 0;",
         "@container pond (max-width: 711px)",
+        "@container content (min-width: 712px)",
+        "@container content (max-width: 711px)",
+        "@media (prefers-reduced-motion: reduce)",
+        ".sponsor-modal",
+        ".sponsor-dialog",
+        "width: min(100%, 520px);",
+        "border-radius: 10px;",
+        "max-height: calc(100dvh - 32px);",
+        "padding: 32px;",
+        ".support-actions",
+        ".support-coffee",
+        ".coffee-link",
+        ".support-alternatives",
+        "140ms",
+        ".sponsor-close",
     ]
     for needle in required_css:
         if needle.lower() not in css.lower():
             fail(f"assets/style.css: missing required token or rule {needle!r}")
+    active_rule = re.search(
+        r'\.side-nav a\[aria-current="page"\]\s*\{([^}]*)\}',
+        css,
+        flags=re.S,
+    )
+    if not active_rule:
+        fail("assets/style.css: missing active sidebar navigation rule")
+    else:
+        body = active_rule.group(1)
+        for needle in (
+            "border-left-color: var(--accent);",
+            "background: var(--accent-wash);",
+            "color: var(--accent-ink);",
+            "font-weight: 600;",
+        ):
+            if needle not in body:
+                fail(f"assets/style.css: active sidebar rule missing {needle!r}")
+    for needle in ("Newsreader", "@font-face", "fonts/", ".woff2", ".woff", "#f6f4ee", "#365d40"):
+        if needle.lower() in css.lower():
+            if needle == "#365d40":
+                continue  # valid light-mode focus token
+            fail(f"assets/style.css: obsolete serif/warm-paper token remains: {needle!r}")
     if re.search(r"\.figure-scroll\s+img\s*\{[^}]*max-width:\s*none", css, flags=re.S) is None:
         fail("assets/style.css: .figure-scroll img must disable max-width shrinking for 1:1 captures")
     if re.search(r"transform:\s*scale|zoom\s*:", css):
         fail("assets/style.css: screenshots must never be scaled down with CSS transforms")
+    if re.search(r"overflow-x:\s*(?:hidden|clip)", css):
+        fail("assets/style.css: page-level overflow clipping must not conceal layout defects")
     forbidden_css = [
         r"\.workbench\b", r"\.module-row\b", r"\.module-list\b", r"\.stage\b",
         r"\.stage-", r"\.mc-", r"\.preview", r"\.film\b", r"\.hero-grid\b",
         r"\.zed-hero\b", r"\.roadmap\b", r"\.placement\b", r"\.lane-sketch\b",
         r"\.screen\b", r"\.strip\b", r"\.note\b", r"\.card\b", r"\.grid\.two",
         r"\.toast-sample\b", r"\.level-sample\b", r"\.config-nav\b", r"\.glance\b",
+        r"\.sponsor-prompt\b", r"\.sponsor-platform\b", r"\.sponsor-list\b",
+        r"\.sponsor-kicker\b", r"\.sponsor-note\b",
     ]
     for pattern in forbidden_css:
         if re.search(pattern, css):
@@ -945,28 +1346,67 @@ def check_css_js(pages: dict[str, Page]) -> None:
         fail("assets/site.js is missing")
         return
     js = js_path.read_text(encoding="utf-8")
-    forbidden_js = ["data-stage", "data-preview", "data-tabs", "workbench", "mc-seg", "lane-sketch"]
+    forbidden_js = [
+        "sponsor-prompt", "obar-sponsor-dismissed", "obar-offered",
+        "Maybe later", "offerSupport", "sponsorPrompt", "showSponsorPrompt",
+        "hideSponsorPrompt", "sessionStorage", "pagehide",
+        "data-stage", "data-preview", "data-tabs", "workbench", "mc-seg",
+        "lane-sketch", "10000",
+    ]
     for needle in forbidden_js:
         if needle in js:
-            fail(f"assets/site.js: obsolete preview runtime remains: {needle}")
+            fail(f"assets/site.js: obsolete prompt or preview runtime remains: {needle}")
     sites = re.findall(r'url:\s*"(https://[^"]+)"', js)
     if sites != FUNDING_URLS:
         fail(f"assets/site.js: FUNDING destinations {sites} do not match FUNDING.yml")
     required_js = [
         "theme-toggle",
+        'THEME_KEY = "obar-wiki-theme"',
+        "isLightTheme",
         "inert = sidebarBlocked",
+        "drawerFocusables",
         "insertBefore(xLink, insertRef)",
         "insertBefore(githubLink, xLink)",
         "insertBefore(sponsorButton, githubLink)",
-        "behavior: \"instant\"",
-        "aria-modal=\"true\"",
-        "sponsor-platform",
+        'aria-label", "Support obar"',
+        "function headerOffset()",
+        'behavior: "instant"',
+        'setAttribute("aria-current", "location")',
+        'role="dialog"',
+        'aria-modal="true"',
+        'id="sponsor-dialog"',
+        'aria-labelledby="sponsor-title"',
+        'tabindex="-1"',
+        "There are many ways to support obar.",
+        "Report a bug",
+        "Improve the wiki and docs",
+        "contributing.html#documentation",
+        "support-coffee",
+        "Buy me a coffee on Ko-fi",
+        "ko-fi.com/vyrxx",
+        "support-alternatives",
+        "GitHub Sponsors",
+        "Buy Me a Coffee",
+        "PayPal",
+        "sponsorFocusables",
+        "sponsorLastFocus",
+        "Close support dialog",
         "toml: {",
         "nix: {",
     ]
     for needle in required_js:
         if needle not in js:
             fail(f"assets/site.js: missing retained behavior marker {needle!r}")
+    if 'aria-label", "Close sponsor dialog"' in js or "Close sponsor dialog" in js:
+        fail("assets/site.js: support dialog close control must use the accessible label from v2")
+    if js.find("Report a bug") > js.find("support-coffee") or js.find("Improve the wiki and docs") > js.find("support-coffee"):
+        fail("assets/site.js: non-financial contribution links must come before financial support")
+    if js.find("support-coffee") > js.find("Buy me a coffee on Ko-fi"):
+        fail("assets/site.js: financial support must remain in the closing optional section")
+    if "helping optimise performance" not in js or "You don't have to be a developer to contribute." not in js:
+        fail("assets/site.js: support dialog copy is incomplete")
+    if "It's entirely optional" not in js:
+        fail("assets/site.js: financial support must be described as entirely optional")
     for lang in ALLOWED_CODE_LANGS - {"plain"}:
         if not re.search(rf"\b{lang}:\s*\{{", js):
             fail(f"assets/site.js: missing syntax highlighter for {lang}")
@@ -1000,19 +1440,110 @@ def check_funding_config() -> None:
 
 
 def check_forbidden_markup(pages: dict[str, Page]) -> None:
+    video_assets = ("<video", "obar.mp4", "obar.vtt", "poster.webp")
     forbidden_html = [
         "data-stage", "data-preview", "data-tabs", "class=\"workbench\"",
         "class=\"placement\"", "stage-card", "mc-head", "lane-sketch",
         "class=\"note", "class=\"card", "zed-hero", "class=\"roadmap",
-        "<video", "obar.mp4", "obar.vtt", "poster.webp", "fjord.svg",
-        "assets/screenshots/osd-volume.png", "language-json",
+        "fjord.svg", "assets/screenshots/osd-volume.png", "language-json",
+        "sponsor-prompt", "obar-sponsor-dismissed", "obar-offered",
+        "window.location.replace", "http-equiv=\"refresh\"", "compat-page",
+        "class=\"config-nav\"", "data-layout", "simulated menu",
+        "placement workbench",
     ]
     for name, page in pages.items():
         for needle in forbidden_html:
             if needle in page.raw_source:
                 fail(f"{name}: forbidden retired markup or asset reference: {needle}")
+        if name != "index.html":
+            for needle in video_assets:
+                if needle in page.raw_source:
+                    fail(f"{name}: walkthrough video assets are permitted only on index.html: {needle}")
         if "\u2014" in page.raw_source:
             fail(f"{name}: em-dash found in page prose, title, metadata or caption")
+    # The walkthrough video is only allowed on Overview.
+    index = pages.get("index.html")
+    if index is not None:
+        for needle in video_assets:
+            if needle not in index.raw_source:
+                fail(f"index.html: restored walkthrough asset reference missing: {needle}")
+
+
+def check_commands_reference(pages: dict[str, Page]) -> None:
+    modules = pages.get("modules.html")
+    if modules:
+        lowered = modules.raw_source.lower()
+        if "weather" in lowered or "wx --" in lowered:
+            fail("modules.html: hypothetical weather module must not appear in the shipped module reference")
+    commands = pages.get("commands.html")
+    if not commands:
+        return
+    source = commands.raw_source
+    lowered = source.lower()
+    if "weather" in lowered or "wx --" in lowered:
+        fail("commands.html: hypothetical weather module must not appear in the shipped command reference")
+    for card in (
+        "ai", "battery", "bluetooth", "calendar", "cpu", "disk", "github",
+        "layout", "media", "memory", "notifications", "timer", "updates",
+        "volume", "wallpaper", "wifi",
+    ):
+        if f"<code>{card}</code>" not in source:
+            fail(f"commands.html: missing menu card catalogue entry {card}")
+    for alias in ("power", "clock", "ram", "history", "last-update", "nix", "audio"):
+        if f"<code>{alias}</code>" not in source:
+            fail(f"commands.html: missing menu card alias {alias}")
+    for needle in (
+        "obar --menu",
+        "obar --bar toggle",
+        "obar --notify dismiss-all",
+        "obar --wall next",
+        "obar --osd brightness 75",
+        "opill --pill toggle",
+        "opill --media seek +10",
+        "opill --media seek -10",
+        "opill --media seek 50%",
+        "opill --recording stop",
+        "-bench-morph",
+        "-bench-hz",
+        "signed base-10 integer number of seconds",
+        "unsigned integer percentage",
+        "no <code>--osd volume</code> command",
+        "never replayed after delivery",
+        "workspaces</code>, <code>recording</code> and <code>tray</code> do not have standalone cards",
+    ):
+        if needle not in source:
+            fail(f"commands.html: missing required command reference detail: {needle!r}")
+    malformed = [
+        "configuration.html",
+        "extending.html",
+    ]
+    for other in malformed:
+        page = pages.get(other)
+        if not page:
+            continue
+        if other == "configuration.html":
+            for needle in (
+                "no <code>transparent</code>, <code>opacity</code> or <code>blur</code> TOML keys",
+                "no public <code>--reload</code> or <code>--quit</code> commands",
+                "opill</code> to apply changes; it does not hot-reload",
+            ):
+                if needle not in page.raw_source:
+                    fail(f"configuration.html: missing reference safeguard {needle!r}")
+        if other == "extending.html":
+            for needle in (
+                "ModuleID.String()",
+                "settings.ModuleIDs",
+                "do not maintain a separate string catalogue",
+                "cardAction",
+                "cardCommands",
+                "cardActionForName",
+                "openMenuByName",
+                "cardDemand()",
+                "moduleLifecycle.plan",
+                "hypothetical",
+            ):
+                if needle not in page.raw_source:
+                    fail(f"extending.html: missing required implementation detail {needle!r}")
 
 
 def check_required_files() -> None:
@@ -1024,8 +1555,9 @@ def check_required_files() -> None:
         "assets/icons.svg",
         "assets/favicon.svg",
         "assets/obar-og.png",
-        "assets/fonts/newsreader-latin-400.woff2",
-        "assets/fonts/OFL.txt",
+        "assets/obar.mp4",
+        "assets/obar.vtt",
+        "assets/poster.webp",
         "assets/screenshots/README.md",
         "assets/screenshots/manifest.json",
         "tools/export_docs.py",
@@ -1035,27 +1567,33 @@ def check_required_files() -> None:
     for name in required:
         if not (ROOT / name).exists():
             fail(f"missing required file: {name}")
-    removed = ["assets/fjord.svg", "assets/obar.mp4", "assets/obar.vtt", "assets/poster.webp", "anatomy.html", "opill.html"]
+    removed = [
+        "assets/fjord.svg",
+        "assets/fonts/newsreader-latin-400.woff2",
+        "assets/fonts/OFL.txt",
+        "assets/fonts",
+        "anatomy.html",
+        "opill.html",
+    ]
     for name in removed:
         if (ROOT / name).exists():
             fail(f"obsolete file must be removed: {name}")
-    font = ROOT / "assets" / "fonts" / "newsreader-latin-400.woff2"
-    if font.exists():
-        size = font.stat().st_size
-        if not (15000 <= size <= 40000):
-            fail(f"fonts/newsreader-latin-400.woff2 size {size} is outside the expected ~22 KB range")
-    ofl = ROOT / "assets" / "fonts" / "OFL.txt"
-    if ofl.exists():
-        source = ofl.read_text(encoding="utf-8")
-        for needle in ("SIL Open Font License", "Version 1.1", "Newsreader", "Production Type"):
-            if needle not in source:
-                fail(f"fonts/OFL.txt: missing {needle!r}")
+    demo_sizes = {
+        "assets/obar.mp4": 19382952,
+        "assets/obar.vtt": 3238,
+        "assets/poster.webp": 11408,
+    }
+    for asset, expected_hash in DEMO_ASSETS.items():
+        path = ROOT / asset
+        if not path.exists():
+            continue
+        if sha256_file(path) != expected_hash:
+            fail(f"{asset}: SHA-256 does not match the original walkthrough asset")
+        if path.stat().st_size != demo_sizes[asset]:
+            fail(f"{asset}: size {path.stat().st_size} does not match original {demo_sizes[asset]}")
     og = ROOT / "assets" / "obar-og.png"
     if og.exists() and png_size(og) != (1200, 630):
         fail(f"assets/obar-og.png must be 1200x630, found {png_size(og)}")
-    extra_fonts = sorted(p.name for p in (ROOT / "assets" / "fonts").glob("*")) if (ROOT / "assets" / "fonts").exists() else []
-    if extra_fonts != ["OFL.txt", "newsreader-latin-400.woff2"]:
-        fail(f"assets/fonts contains unexpected files: {extra_fonts}")
 
 
 def check_docs_export() -> None:
@@ -1065,6 +1603,8 @@ def check_docs_export() -> None:
     except Exception as exc:
         fail(f"tools/export_docs.py cannot be imported: {exc}")
         return
+    if "eleven" not in (export_docs.__doc__ or "").lower():
+        fail("tools/export_docs.py docstring must describe eleven canonical pages")
     expected = export_docs.render_docs()
     docs_path = ROOT / "docs.md"
     if not docs_path.exists():
@@ -1075,11 +1615,74 @@ def check_docs_export() -> None:
         fail("docs.md is stale; run python3 website/tools/export_docs.py")
     if "\u2014" in current:
         fail("docs.md: em-dash found in exported documentation")
-    for _, label, _ in CANONICAL_PAGES:
-        if f"# {label}" not in current and label not in ("Overview",):
-            pass
     if "Blur and transparency moved" in current or "Battery and power moved" in current or "Extending Obar moved" in current:
         fail("docs.md must not include compatibility redirect pages")
+    overview_heading = "# Tastefully designed shells for minimalists."
+    if len(re.findall(rf"^{re.escape(overview_heading)}$", current, flags=re.M)) != 1:
+        fail("docs.md: Overview heading expected once")
+    overview_match = re.search(rf"^{re.escape(overview_heading)}$", current, flags=re.M)
+    last_pos = overview_match.start() if overview_match else -1
+    for filename, label, _ in CANONICAL_PAGES:
+        if filename == "index.html":
+            continue
+        heading = f"# {label}"
+        matches = list(re.finditer(rf"^{re.escape(heading)}$", current, flags=re.M))
+        if len(matches) != 1:
+            fail(f"docs.md: page heading {heading!r} expected once, found {len(matches)}")
+            continue
+        pos = matches[0].start()
+        if pos <= last_pos:
+            fail(f"docs.md: canonical page {label!r} is out of order")
+        last_pos = pos
+    walkthrough = "[Watch the obar walkthrough](https://vyrx-dev.github.io/obar/assets/obar.mp4)"
+    if current.count(walkthrough) != 1:
+        fail(f"docs.md: walkthrough link expected once, found {current.count(walkthrough)}")
+    if "[Watch the walkthrough]" in current or "assets/obar.mp4" in current.replace(walkthrough, ""):
+        fail("docs.md: video fallback link must not be emitted twice")
+    for needle in (
+        "A 2 minute 24 second tour of obar.",
+        "[native layout editor](https://vyrx-dev.github.io/obar/configuration.html#layout-editor)",
+        "The compositor blurs the wallpaper inside a rounded region behind the bar and cards.",
+        "Left, or top in the narrow diagram",
+        "A visible module or open card creates backend demand on one shared backend.",
+        "Charge",
+        "Power mode",
+        "Charge limit",
+        "Output",
+        "Input",
+        "Applications",
+        "```toml",
+        "```bash",
+        "```kdl",
+        "```go",
+    ):
+        if needle not in current:
+            fail(f"docs.md: missing exported content {needle!r}")
+    for skipped in (
+        "bar-left.png", "bar-center.png", "bar-right.png",
+        "hero-battery-mobile.png", "scroll-hint", "View as Markdown",
+        "On this page", "There are many ways to support obar",
+        "Close support dialog", "role=\"dialog\"", "data-copy-label",
+        "sponsor-prompt", "class=\"diagram-narrow\"",
+    ):
+        if skipped in current:
+            fail(f"docs.md: responsive duplicate, navigation or UI control leaked into Markdown: {skipped!r}")
+    image_targets = set(re.findall(r"!\[[^\]]*\]\((assets/screenshots/[^)]+)\)", current))
+    expected_images = {
+        "assets/screenshots/bar.png",
+        "assets/screenshots/menu-media.png",
+        "assets/screenshots/menu-wifi.png",
+        "assets/screenshots/menu-volume.png",
+        "assets/screenshots/hero-battery.png",
+        "assets/screenshots/menu-layout.png",
+        "assets/screenshots/pill-media.png",
+        "assets/screenshots/pill-expanded.png",
+        "assets/screenshots/notification-strip.png",
+        "assets/screenshots/osd-states.png",
+        "assets/screenshots/menu-battery.png",
+    }
+    if image_targets != expected_images:
+        fail(f"docs.md: exported screenshot set {sorted(image_targets)} does not match wide captures")
     for match in re.finditer(r"\[[^\]]*\]\(([^)]+)\)", current):
         target = match.group(1)
         if target.startswith(("http://", "https://", "#")):
@@ -1097,21 +1700,32 @@ def check_root_readme() -> None:
     if not readme.exists():
         return
     source = readme.read_text(encoding="utf-8")
-    for retired in ("website/blur.html", "website/battery-power.html", "website/extending.html", "website/anatomy.html", "website/opill.html"):
+    for filename, _, _ in CANONICAL_PAGES:
+        if f"website/{filename}" not in source:
+            fail(f"README.md does not link to canonical page website/{filename}")
+    for retired in ("website/anatomy.html", "website/opill.html", "website/assets/fonts"):
         if retired in source:
-            fail(f"README.md still links to retired page {retired}")
-    for canonical in ("website/index.html", "website/installation.html", "website/configuration.html",
-                      "website/modules.html", "website/commands.html", "website/notifications-osd.html",
-                      "website/troubleshooting.html", "website/contributing.html"):
-        if canonical not in source:
-            fail(f"README.md does not link to canonical page {canonical}")
+            fail(f"README.md still links to retired path {retired}")
+    if "sage accent progress fill" in source:
+        fail("README.md still describes the retired sage OSD progress fill")
+    if "silver" not in source.lower():
+        fail("README.md must describe the verified native silver OSD treatment")
 
 
 def check_pages_em_dash() -> None:
-    for path in sorted(ROOT.glob("*.html")) + [ROOT / "docs.md", ROOT / "assets" / "site.js", ROOT / "assets" / "style.css"]:
+    paths = (
+        sorted(ROOT.glob("*.html"))
+        + [
+            ROOT / "docs.md",
+            ROOT / "assets" / "site.js",
+            ROOT / "assets" / "style.css",
+            ROOT / "README.md",
+            ROOT / "assets" / "screenshots" / "README.md",
+        ]
+    )
+    for path in paths:
         if path.exists() and "\u2014" in path.read_text(encoding="utf-8"):
-            if path.name not in {p.name for p in ROOT.glob("*.html")}:
-                fail(f"{path.relative_to(ROOT)}: em-dash found")
+            fail(f"{path.relative_to(ROOT)}: em-dash found")
 
 
 def main() -> int:
@@ -1122,7 +1736,7 @@ def main() -> int:
         fail("no HTML pages found")
     check_links(pages)
     check_navigation(pages)
-    check_compat_pages(pages)
+    check_required_fragments(pages)
     check_overview(pages)
     check_figures(pages)
     check_code_examples(pages)
@@ -1130,6 +1744,7 @@ def main() -> int:
     check_icons(pages)
     check_css_js(pages)
     check_forbidden_markup(pages)
+    check_commands_reference(pages)
     check_pages_em_dash()
     check_docs_export()
     check_root_readme()

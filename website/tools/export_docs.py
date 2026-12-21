@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export the eight canonical website pages to website/docs.md.
+"""Export the eleven canonical website pages to website/docs.md.
 
 Usage:
     python3 website/tools/export_docs.py          # write website/docs.md
@@ -23,7 +23,7 @@ VOID = {
     "link", "meta", "param", "source", "track", "wbr",
 }
 SKIP_TAGS = {"script", "style", "nav", "button", "svg"}
-SKIP_CLASSES = {"md-link", "code-head", "hero-narrow", "bar-details", "diagram-narrow"}
+SKIP_CLASSES = {"md-link", "md-skip", "code-head", "hero-narrow", "bar-details", "diagram-narrow", "scroll-hint"}
 
 
 def qualify_url(href: str, page_name: str) -> str:
@@ -72,6 +72,8 @@ class MarkdownExtractor(HTMLParser):
         self.dl_items: list[str] = []
         self.dt_buffer: list[str] = []
         self.dd_buffer: list[str] = []
+        self.video_depth = 0
+        self.video_src = ""
 
     # ------------------------------------------------------------- helpers
     def emit(self, text: str) -> None:
@@ -106,6 +108,10 @@ class MarkdownExtractor(HTMLParser):
             return
         if not self.in_main:
             return
+        if self.video_depth:
+            if tag == "video":
+                self.video_depth += 1
+            return
         if self.skip_depth:
             if tag not in VOID:
                 self.skip_depth += 1
@@ -113,6 +119,10 @@ class MarkdownExtractor(HTMLParser):
         if tag in SKIP_TAGS or (classes & SKIP_CLASSES):
             if tag not in VOID:
                 self.skip_depth = 1
+            return
+        if tag == "video":
+            self.video_depth = 1
+            self.video_src = values.get("src", "").strip()
             return
         if tag in VOID:
             pass
@@ -214,6 +224,15 @@ class MarkdownExtractor(HTMLParser):
                     self.in_main = False
             return
         if not self.in_main:
+            return
+        if self.video_depth:
+            if tag == "video":
+                self.video_depth -= 1
+                if self.video_depth == 0:
+                    href = qualify_url(self.video_src, self.page_name)
+                    if href:
+                        self.emit(f"[Watch the obar walkthrough]({href})")
+                    self.video_src = ""
             return
         if self.skip_depth:
             if tag not in VOID:
@@ -342,7 +361,7 @@ class MarkdownExtractor(HTMLParser):
             self.dl_items = []
 
     def handle_data(self, data: str) -> None:
-        if not self.in_main or self.skip_depth:
+        if not self.in_main or self.skip_depth or self.video_depth:
             return
         if self.pre_depth:
             self.pre_buffer.append(data)

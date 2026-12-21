@@ -3,29 +3,42 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Obar · A quieter Wayland bar</title>
-<meta name="description" content="A native Wayland bar in Go. Switch workspaces, control your music and adjust your desktop without leaving the bar.">
+<title>obar · Tastefully designed shells for minimalists</title>
+<meta name="description" content="A native Wayland status bar and floating pill companion written in Go. Install obar or opill and switch between them with one command.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://vyrx-dev.github.io/obar/">
-<meta property="og:title" content="Obar · A quieter Wayland bar">
-<meta property="og:description" content="A native Wayland bar in Go. Switch workspaces, control your music and adjust your desktop without leaving the bar.">
+<meta property="og:title" content="obar · Tastefully designed shells for minimalists">
+<meta property="og:description" content="A native Wayland status bar and floating pill companion written in Go. Install obar or opill and switch between them with one command.">
 <meta property="og:image" content="https://vyrx-dev.github.io/obar/assets/obar-og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Obar title above a native Wayland bar with the Battery menu open on a softly blurred alpine dusk wallpaper">
+<meta property="og:image:alt" content="obar title above a native Wayland bar with the Battery menu open on a softly blurred alpine dusk wallpaper">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
-<script>(function(){document.documentElement.classList.add("js");try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
+<script>
+(function () {
+  var root = document.documentElement;
+  root.classList.add("js");
+
+  try {
+    var theme = localStorage.getItem("obar-wiki-theme");
+
+    if (theme === "light" || theme === "dark") {
+      root.setAttribute("data-theme", theme);
+    }
+  } catch (error) {}
+})();
+</script>
 </head>
 <body class="page-overview">
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
+    <a class="brand" href="index.html" aria-label="obar home">obar</a>
     <div class="topbar-actions">
-      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to dark mode">
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode" title="Switch to light mode">
         <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
         <svg class="i moon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
       </button>
@@ -49,14 +62,18 @@
         <p class="side-label">Start</p>
         <a href="index.html" aria-current="page"><span>Overview</span></a>
         <a href="installation.html"><span>Installation</span></a>
-        <p class="side-label">Use</p>
+        <p class="side-label">Customize</p>
         <a href="configuration.html"><span>Configuration</span></a>
         <a href="modules.html"><span>Modules</span></a>
         <a href="commands.html"><span>Commands</span></a>
+        <p class="side-label">Features</p>
+        <a href="blur.html"><span>Blur &amp; transparency</span></a>
         <a href="notifications-osd.html"><span>Notifications &amp; OSD</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span></a>
         <p class="side-label">Help</p>
         <a href="troubleshooting.html"><span>Troubleshooting</span></a>
         <p class="side-label">Develop</p>
+        <a href="extending.html"><span>Extending obar</span></a>
         <a href="contributing.html"><span>Contributing</span></a>
       </nav>
     </div>
@@ -65,45 +82,80 @@
 
   <main class="content" id="main">
     <header class="overview-head">
-      <h1>A quieter Wayland bar.</h1>
-      <p>Switch workspaces, control your music and adjust your desktop without leaving the bar.</p>
+      <h1 id="hero-title">
+        Tastefully designed shells
+        <span class="thin">for minimalists.</span>
+      </h1>
+
+      <p class="hero-desc">
+        <strong>obar</strong> is a full Wayland status bar.
+        <strong>opill</strong> is its floating pill companion.
+        Both are written in Go and draw directly to Wayland
+        with FreeType, without GTK, Qt or a web runtime.
+      </p>
+
       <div class="btn-row">
-        <a class="btn primary" href="installation.html">Install <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></a>
+        <a class="btn primary" href="installation.html">
+          Install obar
+        </a>
+        <a class="hero-link" href="modules.html#anatomy">
+          Explore modules
+        </a>
       </div>
     </header>
 
-    <figure class="overview-hero">
-      <img class="hero-wide" src="assets/screenshots/hero-battery.png" width="712" height="214" loading="eager" fetchpriority="high" decoding="async" alt="Obar top bar across a softly blurred alpine dusk wallpaper with the Battery menu open showing 78 percent charge, Balanced power mode and an 80 percent charge limit.">
-      <img class="hero-narrow" src="assets/screenshots/hero-battery-mobile.png" width="288" height="214" loading="eager" fetchpriority="high" decoding="async" alt="Obar right-side bar controls with the Battery menu open at 78 percent charge and Balanced power mode.">
+    <figure id="demo" class="walkthrough">
+      <video
+        controls
+        playsinline
+        preload="metadata"
+        width="1440"
+        height="1080"
+        aria-label="obar walkthrough"
+        poster="assets/poster.webp"
+        src="assets/obar.mp4">
+        <track
+          kind="captions"
+          src="assets/obar.vtt"
+          srclang="en"
+          label="English">
+        <a href="assets/obar.mp4">Watch the walkthrough</a>
+      </video>
+
+      <figcaption>
+        A 2 minute 24 second tour of obar.
+        The web editor shown near the end has since been replaced
+        by the
+        <a href="configuration.html#layout-editor">native layout editor</a>.
+      </figcaption>
     </figure>
 
-    <section class="overview-highlights" aria-label="Visual highlights">
-      <div class="highlight">
-        <div class="highlight-copy">
-          <h2>Make it yours.</h2>
-          <p>Right-click an empty space to rearrange the bar.</p>
-        </div>
-        <figure class="shot">
-          <div class="figure-scroll" tabindex="0" role="region" aria-label="Native layout editor capture, scroll horizontally if needed">
-            <img src="assets/screenshots/menu-layout.png" width="492" height="457" loading="lazy" decoding="async" alt="Native layout editor card with left, center and right columns of module rows.">
-          </div>
-        </figure>
-      </div>
-
-      <div class="highlight">
-        <div class="highlight-copy">
-          <h2>Your music, one click away.</h2>
-          <p>Click the track to open your player's controls.</p>
-        </div>
-        <figure class="shot">
-          <div class="figure-scroll" tabindex="0" role="region" aria-label="Native media menu capture, scroll horizontally if needed">
-            <img src="assets/screenshots/menu-media.png" width="492" height="244" loading="lazy" decoding="async" alt="Native media menu showing Night Drive by Violet Arc with cover art, a progress bar and transport controls.">
-          </div>
-        </figure>
-      </div>
+    <section id="resources" class="overview-section">
+      <h2>What stays running?</h2>
+      <p>Hide CPU, memory and disk, then close their menus. obar stops those checks until you need them again. The volume indicator still works when you hide the speaker icon.</p>
+      <p>In separate idle tests, obar used <strong>24.06 MiB</strong> of proportional memory. opill used <strong>12.38 MiB</strong> with recording detection enabled. Memory use varies with your display, settings and workload.</p>
+      <p><a href="contributing.html#benchmarks">See the measurements</a></p>
+      <p>Want a smaller desktop? Run <code>obar --switch opill</code>. Use <code>opill --switch obar</code> to bring the full bar back. Your wallpaper stays in place.</p>
     </section>
 
-    <p class="overview-support">Enjoying Obar? You can support its development on <a href="https://ko-fi.com/vyrxx">Ko-fi</a>.</p>
+    <section id="planned" class="overview-section">
+      <h2>Planned</h2>
+      <p>A few things I’d like to bring to obar and opill.</p>
+      <ul class="planned-list">
+        <li>Workspace support beyond Niri.</li>
+        <li>Fractional display scaling.</li>
+        <li>Quick settings and a wallpaper picker for opill.</li>
+        <li>Native screenshot and annotation tools.</li>
+      </ul>
+      <p><a href="https://github.com/vyrx-dev/obar/blob/main/TODO.md">Follow the obar roadmap <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> or <a href="https://github.com/vyrx-dev/obar/blob/main/OPILL_TODO.md">see what’s planned for opill <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a>.</p>
+    </section>
+
+    <section id="supporters" class="overview-section" aria-labelledby="supporters-title">
+      <h2 id="supporters-title">Support obar</h2>
+      <p>If something feels confusing, slow or broken, I’d love to hear about it. A bug report, a small fix or a clearer explanation in the wiki all help.</p>
+      <p><a href="https://github.com/vyrx-dev/obar/issues">Report a bug <svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"/></svg></a> · <a href="contributing.html#documentation">Improve the docs</a><span class="md-skip"> · </span><button class="text-link" type="button" data-sponsor-open>Other ways to help</button></p>
+      <p>Thanks for giving obar a little space on your desktop. :)</p>
+    </section>
   </main>
 </div>
 

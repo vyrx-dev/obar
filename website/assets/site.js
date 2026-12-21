@@ -1,6 +1,6 @@
 /* Obar documentation: small, dependency-free enhancements.
    Theme switching, mobile drawer, copy buttons, code colouring, instant TOC
-   navigation and sponsorship UI. */
+   navigation and the intentional support dialog. */
 (function () {
   "use strict";
 
@@ -26,10 +26,14 @@
   }
 
   var saved = storedTheme();
-  if (saved === "dark") {
+  if (saved === "light") {
+    root.setAttribute("data-theme", "light");
+  } else if (saved === "dark") {
     root.setAttribute("data-theme", "dark");
-  } else if (saved === "light") {
-    root.removeAttribute("data-theme");
+  }
+
+  function isLightTheme() {
+    return root.getAttribute("data-theme") === "light";
   }
 
   function themeButtons() {
@@ -37,7 +41,7 @@
   }
 
   function syncThemeButtons() {
-    var light = root.getAttribute("data-theme") !== "dark";
+    var light = isLightTheme();
     themeButtons().forEach(function (button) {
       button.setAttribute("aria-pressed", light ? "true" : "false");
       button.setAttribute("aria-label", light ? "Switch to dark mode" : "Switch to light mode");
@@ -47,13 +51,12 @@
 
   themeButtons().forEach(function (button) {
     button.addEventListener("click", function () {
-      var dark = root.getAttribute("data-theme") === "dark";
-      if (dark) {
-        root.removeAttribute("data-theme");
-        storeTheme("light");
-      } else {
+      if (isLightTheme()) {
         root.setAttribute("data-theme", "dark");
         storeTheme("dark");
+      } else {
+        root.setAttribute("data-theme", "light");
+        storeTheme("light");
       }
       syncThemeButtons();
     });
@@ -93,7 +96,6 @@
     [".skip", ".topbar", "main", ".toc", ".site-footer"].forEach(function (selector) {
       setPageInert(selector, pageBlocked);
     });
-    setPageInert(".sponsor-prompt", pageBlocked);
     setPageInert(".scrim", modal);
 
     if (sidebar) {
@@ -111,6 +113,15 @@
     return sidebar && sidebar.classList.contains("is-open");
   }
 
+  function drawerFocusables() {
+    if (!sidebar) return [];
+    return Array.prototype.slice
+      .call(sidebar.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+      .filter(function (element) {
+        return !element.hidden && element.closest("[hidden]") === null;
+      });
+  }
+
   function setDrawer(open, restoreFocus) {
     if (!sidebar) return;
 
@@ -124,7 +135,6 @@
     syncInertState();
 
     if (open) {
-      hideSponsorPrompt(false);
       if (drawerClose) drawerClose.focus();
       return;
     }
@@ -181,25 +191,32 @@
         if (drawerOpen()) setDrawer(false, false);
       });
     });
-  }
 
-  window.addEventListener("keydown", function (event) {
-    if (event.key !== "Escape") return;
-    if (sponsorModal && !sponsorModal.hidden) {
-      event.preventDefault();
-      closeSponsor();
-      return;
-    }
-    if (drawerOpen()) {
-      event.preventDefault();
-      setDrawer(false, true);
-      return;
-    }
-    if (sponsorPromptVisible) {
-      event.preventDefault();
-      hideSponsorPrompt(true);
-    }
-  });
+    sidebar.addEventListener("keydown", function (event) {
+      if (event.key !== "Tab" || !drawerOpen()) return;
+      var focusable = drawerFocusables();
+      if (!focusable.length) {
+        event.preventDefault();
+        return;
+      }
+      var first = focusable[0];
+      var last = focusable[focusable.length - 1];
+      var active = document.activeElement;
+
+      if (!sidebar.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
+      if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    });
+  }
 
   if (mobileQuery.addEventListener) {
     mobileQuery.addEventListener("change", syncDrawerMode);
@@ -426,6 +443,12 @@
     document.querySelectorAll('.toc a[href^="#"]')
   );
 
+  function headerOffset() {
+    var topbar = document.querySelector(".topbar");
+    var height = topbar ? topbar.getBoundingClientRect().height : 64;
+    return (height || 64) + 18;
+  }
+
   if (tocLinks.length) {
     var headingById = {};
     var headings = [];
@@ -442,10 +465,21 @@
     var tocLocked = false;
     var tocIgnoreScrollUntil = 0;
 
+    function setCurrentToc(link) {
+      tocLinks.forEach(function (candidate) {
+        candidate.classList.remove("active");
+        candidate.removeAttribute("aria-current");
+      });
+      if (link) {
+        link.classList.add("active");
+        link.setAttribute("aria-current", "location");
+      }
+    }
+
     function markToc() {
       ticking = false;
       if (tocLocked || !headings.length) return;
-      var line = window.scrollY + 110;
+      var line = window.scrollY + headerOffset() + 2;
       var current = headings[0];
 
       for (var i = 0; i < headings.length; i++) {
@@ -460,11 +494,7 @@
 
       if (atBottom) current = headings[headings.length - 1];
 
-      tocLinks.forEach(function (link) {
-        link.classList.remove("active");
-      });
-      var active = headingById[current.id];
-      if (active) active.classList.add("active");
+      setCurrentToc(headingById[current.id]);
     }
 
     function onScroll() {
@@ -496,11 +526,7 @@
         event.preventDefault();
         tocLocked = true;
         tocIgnoreScrollUntil = performance.now() + 300;
-
-        tocLinks.forEach(function (candidate) {
-          candidate.classList.remove("active");
-        });
-        link.classList.add("active");
+        setCurrentToc(link);
 
         try {
           history.pushState(null, "", "#" + id);
@@ -508,7 +534,7 @@
           /* file:// previews can refuse history updates. */
         }
 
-        var top = target.getBoundingClientRect().top + window.scrollY - 82;
+        var top = target.getBoundingClientRect().top + window.scrollY - headerOffset();
         if (top < 0) top = 0;
         try {
           window.scrollTo({ top: top, behavior: "instant" });
@@ -529,6 +555,14 @@
 
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", onScroll);
+    window.addEventListener("hashchange", function () {
+      tocLocked = false;
+      onScroll();
+    });
+    window.addEventListener("popstate", function () {
+      tocLocked = false;
+      onScroll();
+    });
     window.addEventListener("wheel", unlockToc, { passive: true });
     window.addEventListener("touchstart", unlockToc, { passive: true });
     window.addEventListener("keydown", function (event) {
@@ -547,50 +581,35 @@
   var FUNDING = [
     {
       name: "GitHub Sponsors",
-      url: "https://github.com/sponsors/vyrx-dev",
-      icon: "github"
+      url: "https://github.com/sponsors/vyrx-dev"
     },
     {
       name: "Ko-fi",
-      url: "https://ko-fi.com/vyrxx",
-      icon: "coffee"
+      url: "https://ko-fi.com/vyrxx"
     },
     {
       name: "Buy Me a Coffee",
-      url: "https://buymeacoffee.com/vyrx",
-      icon: "heart"
+      url: "https://buymeacoffee.com/vyrx"
     },
     {
       name: "PayPal",
-      url: "https://paypal.me/vyrxxx",
-      icon: "card"
+      url: "https://paypal.me/vyrxxx"
     }
   ];
-  var SPONSOR_DISMISSED_KEY = "obar-sponsor-dismissed";
-  var sponsorReducedMotion =
-    window.matchMedia &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  var sponsorPromptDismissed = false;
+  var EXTERNAL_ICON =
+    '<svg class="i ext-i" width="12" height="12" aria-hidden="true">' +
+    '<use href="assets/icons.svg#external"></use></svg>';
 
-  try {
-    sponsorPromptDismissed =
-      localStorage.getItem(SPONSOR_DISMISSED_KEY) === "1";
-  } catch (err) {
-    sponsorPromptDismissed = false;
-  }
-
-  function sponsorDismissed() {
-    return sponsorPromptDismissed;
-  }
-
-  function persistSponsorDismissal() {
-    sponsorPromptDismissed = true;
-    try {
-      localStorage.setItem(SPONSOR_DISMISSED_KEY, "1");
-    } catch (err) {
-      /* Private mode: the in-memory flag still stops the prompt. */
-    }
+  function externalAnchor(url, label) {
+    return (
+      '<a href="' +
+      url +
+      '" target="_blank" rel="noopener noreferrer">' +
+      label +
+      EXTERNAL_ICON +
+      "</a>"
+    );
   }
 
   var headerActions = document.querySelector(".topbar-actions");
@@ -599,7 +618,8 @@
     sponsorButton.type = "button";
     sponsorButton.className = "sponsor-btn";
     sponsorButton.setAttribute("data-sponsor-open", "");
-    sponsorButton.setAttribute("aria-label", "Sponsor Obar");
+    sponsorButton.setAttribute("aria-label", "Support obar");
+    sponsorButton.setAttribute("title", "Support obar");
     sponsorButton.setAttribute("aria-haspopup", "dialog");
     sponsorButton.setAttribute("aria-controls", "sponsor-dialog");
     sponsorButton.innerHTML =
@@ -634,78 +654,91 @@
     headerActions.insertBefore(sponsorButton, githubLink);
   }
 
+  var koFi = FUNDING.filter(function (platform) {
+    return platform.url === "https://ko-fi.com/vyrxx";
+  })[0];
+  var otherFunding = FUNDING.filter(function (platform) {
+    return platform !== koFi;
+  });
+
   var sponsorModal = document.createElement("div");
   sponsorModal.className = "sponsor-modal";
   sponsorModal.hidden = true;
   sponsorModal.innerHTML =
     '<div class="sponsor-backdrop" data-sponsor-close></div>' +
-    '<div class="sponsor-dialog" id="sponsor-dialog" role="dialog" aria-modal="true" aria-labelledby="sponsor-title">' +
-    '<button class="sponsor-close" type="button" data-sponsor-close aria-label="Close sponsor dialog">' +
+    '<section class="sponsor-dialog" id="sponsor-dialog" role="dialog" aria-modal="true" aria-labelledby="sponsor-title">' +
+    '<button class="sponsor-close" type="button" data-sponsor-close aria-label="Close support dialog">' +
     '<svg class="i" aria-hidden="true"><use href="assets/icons.svg#close"></use></svg></button>' +
-    '<p class="sponsor-kicker">Sponsorship</p>' +
-    '<h2 id="sponsor-title">Support Obar</h2>' +
-    '<p class="sponsor-note">You can also <a href="contributing.html">help with development</a> by reporting bugs, testing fixes, or reducing memory and CPU use.</p>' +
-    '<div class="sponsor-list">' +
-    FUNDING.map(function (platform) {
-      return (
-        '<a class="sponsor-platform" href="' +
-        platform.url +
-        '" target="_blank" rel="noopener noreferrer">' +
-        '<svg class="i" aria-hidden="true"><use href="assets/icons.svg#' +
-        platform.icon +
-        '"></use></svg>' +
-        '<span class="sponsor-platform-copy"><strong>' +
-        platform.name +
-        "</strong></span>" +
-        '<svg class="i ext-i" width="12" height="12" aria-hidden="true"><use href="assets/icons.svg#external"></use></svg>' +
-        "</a>"
-      );
-    }).join("") +
+    '<h2 id="sponsor-title" tabindex="-1">There are many ways to support obar.</h2>' +
+    "<p>Reporting a bug, helping optimise performance, contributing a fix, or making the wiki a little easier for someone new to understand all make a difference.</p>" +
+    "<p>You don't have to be a developer to contribute. Sometimes, simply pointing out something confusing is just as helpful.</p>" +
+    '<ul class="support-actions">' +
+    "<li>" +
+    '<a href="https://github.com/vyrx-dev/obar/issues" target="_blank" rel="noopener noreferrer">Report a bug' +
+    EXTERNAL_ICON +
+    "</a>" +
+    "</li>" +
+    "<li>" +
+    '<a href="contributing.html#documentation">Improve the wiki and docs</a>' +
+    "</li>" +
+    "</ul>" +
+    '<div class="support-coffee">' +
+    "<p>And if you really enjoy using obar and would like to support my work financially, you can always buy me a coffee. It's entirely optional, and I'm just as happy knowing that someone finds the project useful. :)</p>" +
+    '<a class="coffee-link" href="' +
+    koFi.url +
+    '" target="_blank" rel="noopener noreferrer">Buy me a coffee on Ko-fi' +
+    EXTERNAL_ICON +
+    "</a>" +
+    '<ul class="support-alternatives">' +
+    otherFunding
+      .map(function (platform) {
+        return "<li>" + externalAnchor(platform.url, platform.name) + "</li>";
+      })
+      .join("") +
+    "</ul>" +
     "</div>" +
-    "</div>";
+    "</section>";
   document.body.appendChild(sponsorModal);
 
-  var sponsorPrompt = document.createElement("aside");
-  sponsorPrompt.className = "sponsor-prompt";
-  sponsorPrompt.hidden = true;
-  sponsorPrompt.setAttribute("aria-label", "Support Obar");
-  sponsorPrompt.innerHTML =
-    "<h2>Enjoying obar?</h2>" +
-    "<p>A coffee helps me keep working on obar :)</p>" +
-    '<div class="sponsor-prompt-actions">' +
-    '<button class="sponsor-prompt-open" type="button">Buy me a coffee</button>' +
-    '<button class="sponsor-prompt-later" type="button">Maybe later</button>' +
-    '<button class="sponsor-prompt-dismiss" type="button" aria-label="Dismiss sponsorship prompt">×</button>' +
-    "</div>";
-  document.body.appendChild(sponsorPrompt);
-
   var sponsorLastFocus = null;
-  var sponsorPromptVisible = false;
-  var sponsorPromptHideTimer = null;
 
   function sponsorFocusables() {
-    return Array.prototype.slice.call(
-      sponsorModal.querySelectorAll(
-        'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    return Array.prototype.slice
+      .call(
+        sponsorModal.querySelectorAll(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
       )
-    );
+      .filter(function (element) {
+        return !element.hidden && element.closest("[hidden]") === null;
+      });
   }
 
-  function openSponsor() {
+  function openSponsor(event) {
     if (!sponsorModal.hidden) return;
-    var trigger = document.activeElement;
-    if (trigger && trigger.closest && trigger.closest(".sponsor-prompt")) {
-      trigger = document.querySelector("[data-sponsor-open]") || trigger;
-    }
-    sponsorLastFocus = trigger;
-    hideSponsorPrompt(false);
+    var invoker =
+      event && event.currentTarget && typeof event.currentTarget.focus === "function"
+        ? event.currentTarget
+        : document.activeElement;
+
+    if (drawerOpen()) setDrawer(false, false);
+    sponsorLastFocus = invoker;
+
     sponsorModal.hidden = false;
     overlayState.modal = true;
+    var dialog = sponsorModal.querySelector(".sponsor-dialog");
+    if (dialog) dialog.scrollTop = 0;
     syncScrollLock();
     syncInertState();
-    var close = sponsorModal.querySelector(".sponsor-close");
-    (close || sponsorFocusables()[0] || sponsorModal).focus();
-    if (sponsorPromptVisible) sponsorPromptVisible = false;
+
+    var title = sponsorModal.querySelector("#sponsor-title");
+    if (title) {
+      try {
+        title.focus({ preventScroll: true });
+      } catch (err) {
+        title.focus();
+      }
+    }
   }
 
   function closeSponsor() {
@@ -717,59 +750,20 @@
 
     var focusTarget = sponsorLastFocus;
     if (
-      focusTarget &&
-      focusTarget.closest &&
-      focusTarget.closest("[inert]")
+      !focusTarget ||
+      !focusTarget.isConnected ||
+      typeof focusTarget.focus !== "function" ||
+      (focusTarget.closest && focusTarget.closest("[inert]"))
     ) {
-      focusTarget = null;
-    }
-    if (!focusTarget) {
-      focusTarget = drawerOpen() ? drawerClose : document.querySelector(".brand");
+      focusTarget =
+        document.querySelector(".sponsor-btn[data-sponsor-open]") ||
+        document.querySelector("[data-sponsor-open]") ||
+        document.querySelector(".brand");
     }
     if (focusTarget && typeof focusTarget.focus === "function") {
       focusTarget.focus();
     }
     sponsorLastFocus = null;
-  }
-
-  function showSponsorPrompt() {
-    if (
-      sponsorDismissed() ||
-      sponsorPromptVisible ||
-      !sponsorModal.hidden ||
-      overlayState.drawer ||
-      overlayState.modal
-    ) {
-      return;
-    }
-    window.clearTimeout(sponsorPromptHideTimer);
-    sponsorPrompt.hidden = false;
-    sponsorPromptVisible = true;
-    if (sponsorReducedMotion) {
-      sponsorPrompt.classList.add("is-visible");
-      return;
-    }
-    window.requestAnimationFrame(function () {
-      sponsorPrompt.classList.add("is-visible");
-    });
-  }
-
-  function hideSponsorPrompt(persist) {
-    if (persist) persistSponsorDismissal();
-    var hadFocus = sponsorPrompt.contains(document.activeElement);
-    sponsorPrompt.classList.remove("is-visible");
-    sponsorPromptVisible = false;
-    window.clearTimeout(sponsorPromptHideTimer);
-    sponsorPromptHideTimer = window.setTimeout(function () {
-      if (!sponsorPromptVisible) sponsorPrompt.hidden = true;
-    }, sponsorReducedMotion ? 0 : 220);
-    if (hadFocus || (persist && document.activeElement === document.body)) {
-      var target =
-        document.querySelector(".sponsor-btn[data-sponsor-open]") ||
-        document.querySelector("[data-sponsor-open]") ||
-        document.querySelector(".brand");
-      if (target) target.focus({ preventScroll: true });
-    }
   }
 
   document.querySelectorAll("[data-sponsor-open]").forEach(function (button) {
@@ -785,68 +779,39 @@
   sponsorModal.addEventListener("keydown", function (event) {
     if (event.key !== "Tab") return;
     var focusable = sponsorFocusables();
-    if (!focusable.length) return;
+    if (!focusable.length) {
+      event.preventDefault();
+      return;
+    }
     var first = focusable[0];
     var last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
+    var active = document.activeElement;
+    var title = sponsorModal.querySelector("#sponsor-title");
+
+    if (active === title || !sponsorModal.contains(active)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+      return;
+    }
+    if (event.shiftKey && active === first) {
       event.preventDefault();
       last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
+    } else if (!event.shiftKey && active === last) {
       event.preventDefault();
       first.focus();
     }
   });
 
-  sponsorPrompt
-    .querySelector(".sponsor-prompt-open")
-    .addEventListener("click", function () {
-      persistSponsorDismissal();
-      hideSponsorPrompt(false);
-      openSponsor();
-    });
-
-  sponsorPrompt
-    .querySelector(".sponsor-prompt-later")
-    .addEventListener("click", function () {
-      hideSponsorPrompt(false);
-    });
-
-  sponsorPrompt
-    .querySelector(".sponsor-prompt-dismiss")
-    .addEventListener("click", function () {
-      hideSponsorPrompt(true);
-    });
-
-  // Wait for both reading time and a little scrolling. Never interrupt Overview.
-  function offerSupport() {
-    if (window.scrollY < 220 || overlayState.drawer || overlayState.modal) return;
-    if (document.hidden || document.querySelector("dialog[open]")) return;
-    if (document.activeElement.matches("input, textarea, select")) return;
-    window.removeEventListener("scroll", offerSupport);
-    try {
-      if (sessionStorage.getItem("obar-offered")) return;
-      sessionStorage.setItem("obar-offered", "1");
-    } catch (err) {
-      return; // Without session storage we cannot prevent repeat prompts.
+  window.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape") return;
+    if (sponsorModal && !sponsorModal.hidden) {
+      event.preventDefault();
+      closeSponsor();
+      return;
     }
-    showSponsorPrompt();
-    window.addEventListener(
-      "pagehide",
-      function () {
-        sponsorPrompt.hidden = true;
-        sponsorPromptVisible = false;
-      },
-      { once: true }
-    );
-  }
-
-  var overview = document.querySelector(
-    '.side-nav a[href="index.html"][aria-current="page"]'
-  );
-  if (!overview && !sponsorDismissed()) {
-    window.setTimeout(function () {
-      window.addEventListener("scroll", offerSupport, { passive: true });
-      offerSupport();
-    }, 10000);
-  }
+    if (drawerOpen()) {
+      event.preventDefault();
+      setDrawer(false, true);
+    }
+  });
 })();

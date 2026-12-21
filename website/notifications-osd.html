@@ -3,20 +3,33 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Notifications &amp; OSD · Obar</title>
-<meta name="description" content="Obar's built-in org.freedesktop.Notifications daemon, Notification Center, Do Not Disturb and the transient brightness and volume OSD.">
+<title>Notifications &amp; OSD · obar</title>
+<meta name="description" content="obar's built-in org.freedesktop.Notifications daemon, Notification Center, Do Not Disturb and the transient brightness and volume OSD.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" sizes="any">
 <link rel="stylesheet" href="assets/style.css">
-<script>(function(){document.documentElement.classList.add("js");try{var t=localStorage.getItem("obar-wiki-theme");if(t==="dark")document.documentElement.setAttribute("data-theme","dark");}catch(e){}})();</script>
+<script>
+(function () {
+  var root = document.documentElement;
+  root.classList.add("js");
+
+  try {
+    var theme = localStorage.getItem("obar-wiki-theme");
+
+    if (theme === "light" || theme === "dark") {
+      root.setAttribute("data-theme", theme);
+    }
+  } catch (error) {}
+})();
+</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="index.html" aria-label="Obar home">Obar</a>
+    <a class="brand" href="index.html" aria-label="obar home">obar</a>
     <div class="topbar-actions">
-      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to dark mode">
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to light mode" title="Switch to light mode">
         <svg class="i sun" aria-hidden="true"><use href="assets/icons.svg#sun"/></svg>
         <svg class="i moon" aria-hidden="true"><use href="assets/icons.svg#moon"/></svg>
       </button>
@@ -40,14 +53,18 @@
         <p class="side-label">Start</p>
         <a href="index.html"><span>Overview</span></a>
         <a href="installation.html"><span>Installation</span></a>
-        <p class="side-label">Use</p>
+        <p class="side-label">Customize</p>
         <a href="configuration.html"><span>Configuration</span></a>
         <a href="modules.html"><span>Modules</span></a>
         <a href="commands.html"><span>Commands</span></a>
+        <p class="side-label">Features</p>
+        <a href="blur.html"><span>Blur &amp; transparency</span></a>
         <a href="notifications-osd.html" aria-current="page"><span>Notifications &amp; OSD</span></a>
+        <a href="battery-power.html"><span>Battery &amp; power</span></a>
         <p class="side-label">Help</p>
         <a href="troubleshooting.html"><span>Troubleshooting</span></a>
         <p class="side-label">Develop</p>
+        <a href="extending.html"><span>Extending obar</span></a>
         <a href="contributing.html"><span>Contributing</span></a>
       </nav>
     </div>
@@ -57,42 +74,45 @@
   <main class="content" id="main">
     <header class="page-head">
       <h1>Notifications &amp; OSD</h1>
-      <p class="lead">Obar owns desktop notifications in-process and shows brightness and volume as one transient capsule. Right-click the clock for history or Do Not Disturb.</p>
+      <p class="lead">obar owns desktop notifications in-process and shows brightness and volume as one transient capsule. Right-click the clock for history or Do Not Disturb.</p>
       <p class="md-link"><a href="docs.md">View as Markdown</a></p>
     </header>
 
-    <figure class="shot" id="toast-figure">
+    <h2 id="daemon">The notification daemon</h2>
+    <p>obar implements the freedesktop notification server in-process as <code>org.freedesktop.Notifications</code>. There is no separate daemon to install and no <code>notify-send</code> dependency. Browsers, scripts and command line clients talk to the same session bus name.</p>
+    <p>Only one process can own <code>org.freedesktop.Notifications</code> at a time. If <code>dunst</code>, <code>mako</code>, <code>swaync</code> or another server already owns the name, obar waits without queueing notifications rather than taking the name by force. Stop the other daemon to hand ownership to obar. The companion pill does not own the name; run <code>obar</code> or a standalone notification daemon if you need notifications alongside <code>opill</code>.</p>
+
+    <h3 id="toast-behavior">Toast behavior</h3>
+    <p>Toasts appear in a lazy strip on the opposite edge by default. The model allows at most four visible toasts, twenty active entries and thirty retained history entries, and only the visible strip is buffered.</p>
+
+    <figure class="shot" id="toast-figure" data-width="372">
       <div class="figure-scroll" tabindex="0" role="region" aria-label="Native notification strip capture, scroll horizontally if needed">
         <img src="assets/screenshots/notification-strip.png" width="372" height="206" loading="lazy" decoding="async" alt="Two settled native notifications below the top bar: Documentation bundle ready and Added to queue.">
       </div>
+      <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
       <figcaption>Two settled native notifications at 1:1 scale, border_radius = 14, with dim surfaces.</figcaption>
     </figure>
 
-    <h2 id="daemon">The notification daemon</h2>
-    <p>Obar implements the freedesktop notification server in-process as <code>org.freedesktop.Notifications</code>. There is no separate daemon to install and no <code>notify-send</code> dependency. Browsers, scripts and command line clients talk to the same session bus name.</p>
-    <p>Only one process can own <code>org.freedesktop.Notifications</code> at a time. If <code>dunst</code>, <code>mako</code>, <code>swaync</code> or another server already owns the name, Obar waits without queueing notifications rather than taking the name by force. Stop the other daemon to hand ownership to Obar. The companion pill in this build does not own the name yet; run <code>obar</code> or a standalone notification daemon if you need notifications alongside <code>opill</code>.</p>
-
-    <h3 id="toast-behavior">Toast behavior</h3>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Behavior</th><th>Detail</th></tr></thead>
         <tbody>
-          <tr><td>Simultaneous toasts</td><td>At most four. Further arrivals are counted behind a clickable <code>+N more</code> pill; clicking it opens the Notification Center to reveal the rest.</td></tr>
+          <tr><td>Simultaneous toasts</td><td>At most four. Further arrivals are counted behind a clickable <code>+N more</code> pill; clicking it opens the Notification Center to reveal the rest. The model holds at most twenty active entries.</td></tr>
           <tr><td>Width and image</td><td>Content-measured between 200 and 340 px, right-aligned. A 28 px image column appears only when the client sends an image.</td></tr>
-          <tr><td>Timeout</td><td>Low urgency is dismissed after 3 s; the default is 5 s. Client timeouts are clamped to 100 ms to 30 s. A toast with no expiry stays until dismissed.</td></tr>
+          <tr><td>Timeout</td><td>Low urgency is dismissed after 3 seconds by default; normal urgency after 5 seconds. Critical notifications are sticky by default. Explicit positive client timeouts are handled separately and clamped to 100 ms through 30 seconds; a toast with no expiry stays until dismissed.</td></tr>
           <tr><td>Hover</td><td>Hovering a toast pauses its deadline; leaving resumes the remaining time. Hover also highlights action buttons.</td></tr>
           <tr><td>Actions</td><td>Action buttons are drawn when the client sends them, with a per-action hit box and hover treatment.</td></tr>
           <tr><td>Critical</td><td>A critical toast carries a 2 px danger-red accent strip on its left edge. Low and normal urgencies have no accent.</td></tr>
-          <tr><td>Replace in place</td><td>A repeated state change can update its existing toast instead of stacking another. Obar uses this for audio output and input switches, power-profile changes and wallpaper changes.</td></tr>
+          <tr><td>Replace in place</td><td>A repeated state change can update its existing toast instead of stacking another. obar uses this for audio output and input switches, power-profile changes and wallpaper changes.</td></tr>
           <tr><td>Motion</td><td>Toasts slide in from the right over 240 ms and close over 160 ms, matching the card motion table. Only the visible strip is buffered.</td></tr>
         </tbody>
       </table>
     </div>
 
     <h2 id="center">The Notification Center</h2>
-    <p>Open it by right-clicking the clock, running <code>obar --menu notifications</code>, or running <code>obar --notify history</code>. The center is a card, not a second notification list: only one card is open at a time.</p>
+    <p>Open it by right-clicking the clock, running <code>obar --menu notifications</code>, or running <code>obar --notify history</code>. The center is a card, not a second notification list: only one card is open at a time. It retains up to thirty history entries in addition to active notifications, with five history rows visible at once.</p>
     <ul>
-      <li><strong>Newest first.</strong> Every active toast and retained history entry is listed newest first. Active notifications appear in addition to up to thirty retained history entries; five rows are visible at once and the rest scroll smoothly.</li>
+      <li><strong>Newest first.</strong> Every active toast and retained history entry is listed newest first. The rest scroll smoothly beyond the five visible rows.</li>
       <li><strong>Do Not Disturb.</strong> The right-side bell toggles DND. While DND is on the bell becomes a slash and takes the warm amber tone; new toasts are suppressed but still recorded in history. A finished timer alarm still surfaces.</li>
       <li><strong>Clear all.</strong> The header checkmark dismisses every entry and is disabled when the inbox is empty.</li>
       <li><strong>Dismiss one and row actions.</strong> Each row has its own quiet close control that removes it without keeping a copy. Clicking an active row invokes its default action when it has one, otherwise dismisses it; clicking a history row restores that toast.</li>
@@ -101,19 +121,19 @@
     <p>When the center is empty and DND is off it reads <code>no notifications</code>; with DND on it reads <code>do not disturb is on</code>. Closing the card releases its surface and leaves no timer behind.</p>
 
     <h2 id="native">Native state changes</h2>
-    <p>Obar uses its own daemon for a few state changes so the bar can confirm an action without a second notification service:</p>
+    <p>obar uses its own daemon for a few state changes so the bar can confirm an action without a second notification service:</p>
     <ul>
       <li><strong>Audio output and input.</strong> When the default sink or source switches, the bar posts a 3-second <code>Audio output</code> or <code>Audio input</code> toast naming the new device. It is event-driven, so external <code>wpctl</code>, <code>pactl</code> and Bluetooth switches appear too.</li>
       <li><strong>Power profile.</strong> A successful switch between <code>power-saver</code>, <code>balanced</code> and <code>performance</code> posts a 3-second toast naming the new profile. Failures and no-op clicks post nothing.</li>
       <li><strong>Wallpaper.</strong> A successful apply from the picker or <code>obar --wall</code> posts a 3-second toast with the selected file.</li>
-      <li><strong>Timer.</strong> A finished countdown posts a persistent critical toast naming the timer. It bypasses DND, never auto-expires and stays until dismissed.</li>
+      <li><strong>Timer.</strong> A finished countdown posts a persistent critical toast naming the timer. It bypasses DND, never auto-expires and stays until dismissed even during Do Not Disturb.</li>
     </ul>
     <p>Output and input toasts replace independently. A later matching device switch, profile switch or wallpaper change replaces the active toast while it is still visible instead of stacking another card. These toasts still follow the DND and placement rules and appear in the Notification Center like any other notification.</p>
 
     <h2 id="osd">Brightness and volume OSD</h2>
-    <p>The on-screen display shows the brightness or volume on the focused output, then hides automatically. It is one 240 by 54 logical pixel capsule with a source icon, a 130 by 6 track starting at 44 px, and a percentage readout. Volume can reach 200%.</p>
+    <p>The on-screen display shows the brightness or volume on the focused output, then hides automatically. It is one 240 by 54 logical pixel capsule with a source icon, a 130 by 6 track starting at 44 px, and a percentage readout. Volume can reach 200%. Only one OSD appears at a time.</p>
 
-    <figure class="pond" id="osd-figure">
+    <figure class="pond" id="osd-figure" data-width="288">
       <div class="pond-stage">
         <div class="pond-shot">
           <div class="figure-scroll" tabindex="0" role="region" aria-label="Five-state OSD comparison capture, scroll horizontally if needed">
@@ -132,27 +152,28 @@
           <div class="pond-note" style="--y: 37.14%"><dt>Brightness 60%</dt><dd>Sun glyph and the same silver track.</dd></div>
           <div class="pond-note" style="--y: 54%"><dt>Muted volume 60%</dt><dd>Crossed speaker and muted gray tones.</dd></div>
           <div class="pond-note" style="--y: 70.86%"><dt>Volume 0%</dt><dd>Empty track while unmuted.</dd></div>
-          <div class="pond-note" style="--y: 87.71%"><dt>Amplified volume 200%</dt><dd>Full track and red above 100%.</dd></div>
+          <div class="pond-note" style="--y: 87.71%"><dt>Amplified volume 200%</dt><dd>Full red track and red readout above 100%.</dd></div>
         </dl>
       </div>
-      <figcaption>Native 240 by 54 OSD capsules at 1:1 scale, border_radius = 14, with dim surfaces. The first capsule sits at its real pinned position under the bar; the four below compare the remaining states and are not simultaneous overlays.</figcaption>
+      <span class="scroll-hint">Scroll horizontally to view the full capture.</span>
+      <figcaption>Five comparison states of the native 240 by 54 OSD capsules at 1:1 scale, border_radius = 14, with dim surfaces. Only one OSD appears at a time; the first capsule sits at its real pinned position under the bar and the four below compare the remaining states.</figcaption>
     </figure>
 
-    <p>The normal state uses a monochrome silver track while the icon and percentage stay neutral. Above 100% the track stays full and the track, icon and percentage take the danger red; the readout shows the real amplified value. Muting always wins over amplification and uses muted gray for the icon, track and percentage. A sun marks brightness, a speaker marks volume and a dimmed crossed speaker means the output is muted even if its level is above zero. While hidden, the overlay releases its drawing buffers and stops its timer.</p>
+    <p>The normal state uses a monochrome silver track while the icon and percentage stay neutral. Above 100% the track stays full and the track, icon and percentage take the danger red; the readout shows the real amplified value. Muting always takes precedence over amplification and uses muted gray for the icon, track and percentage. A sun marks brightness, a speaker marks volume and a dimmed crossed speaker means the output is muted even if its level is above zero. While hidden, the overlay releases its drawing buffers and stops its timer.</p>
 
     <h3>Where the values come from</h3>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Source</th><th>Reading</th></tr></thead>
         <tbody>
-          <tr><td>Brightness</td><td>Obar watches <code>actual_brightness</code> in <code>/sys/class/backlight</code> and shows the requested level from <code>brightness</code> when available, so the percentage matches <code>brightnessctl</code> even on nonlinear panels.</td></tr>
+          <tr><td>Brightness</td><td>obar watches <code>actual_brightness</code> in <code>/sys/class/backlight</code> and shows the requested level from <code>brightness</code> when available, so the percentage matches <code>brightnessctl</code> even on nonlinear panels.</td></tr>
           <tr><td>Volume</td><td>The shared PipeWire and WirePlumber path: <code>pactl subscribe</code> events and <code>wpctl</code> or <code>pactl</code> values. A decoupled audio level worker answers immediately, so the capsule never waits on slower device reads and no second audio client is added.</td></tr>
         </tbody>
       </table>
     </div>
 
     <h3 id="external-brightness">External monitor brightness</h3>
-    <p>Laptop backlight changes appear automatically. External monitors controlled by <code>ddcutil</code> usually bypass the kernel backlight interface. Run <code>obar --osd brightness 75</code> to display a level without changing the monitor, or use this shell command in a brightness-up shortcut and change <code>+ 10</code> to <code>- 10</code> for brightness down. The OSD follows focus and Obar never polls the monitor.</p>
+    <p>Laptop backlight changes appear automatically. External monitors controlled by <code>ddcutil</code> usually bypass the kernel backlight interface. Run <code>obar --osd brightness 75</code> to display a level without changing the monitor, or use this shell command in a brightness-up shortcut and change <code>+ 10</code> to <code>- 10</code> for brightness down. The OSD follows focus and obar never polls the monitor.</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
       <pre><code class="language-bash">ddcutil setvcp 10 + 10 &amp;&amp;
@@ -172,41 +193,25 @@ osd_position = "top"</code></pre>
     </div>
 
     <h2 id="ipc">Commands</h2>
-    <p>The running bar answers on <code>$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock</code>. <code>--notify</code> is one of the one-shot command families.</p>
+    <p>The running bar answers on <code>$XDG_RUNTIME_DIR/obar-$WAYLAND_DISPLAY.sock</code>. Notification-specific examples:</p>
     <div class="code">
       <div class="code-head"><span>bash</span><button class="copy" type="button"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span data-copy-label>copy</span></button></div>
-      <pre><code class="language-bash">obar --notify                  # print the available commands
-obar --notify dismiss-all      # dismiss the current toasts
-obar --notify restore          # restore the newest retained notification to the toast strip
-obar --notify history          # open the Notification Center
-obar --notify dnd              # print on or off
-obar --notify dnd toggle
+      <pre><code class="language-bash">obar --notify history
+obar --notify dismiss-all
+obar --notify restore
 obar --notify dnd on
-obar --notify dnd off</code></pre>
+obar --notify dnd toggle</code></pre>
     </div>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>Command</th><th>Effect</th></tr></thead>
-        <tbody>
-          <tr><td><code>obar --notify</code></td><td>Print the local command list.</td></tr>
-          <tr><td><code>obar --notify dismiss-all</code></td><td>Close every active toast.</td></tr>
-          <tr><td><code>obar --notify restore</code></td><td>Restore the newest retained history entry to the toast strip. Each invocation restores one notification.</td></tr>
-          <tr><td><code>obar --notify history</code></td><td>Open the Notification Center on the focused output.</td></tr>
-          <tr><td><code>obar --notify dnd</code></td><td>Print <code>on</code> or <code>off</code>.</td></tr>
-          <tr><td><code>obar --notify dnd toggle|on|off</code></td><td>Toggle or set Do Not Disturb.</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <p><code>obar --menu notifications</code> and <code>obar --notify history</code> open the same center. Right-clicking the clock is the pointer shortcut; DND lives in its bell and in <code>obar --notify dnd</code>, and all of these are safe to bind in your compositor.</p>
+    <p><code>obar --notify history</code> opens the Notification Center, <code>dismiss-all</code> closes active toasts, <code>restore</code> returns one retained entry to the strip, and <code>dnd</code> toggles or reports Do Not Disturb. <code>obar --menu notifications</code> opens the same center. The complete command catalogue lives in <a href="commands.html#notifications">Commands: Notifications</a>.</p>
 
     <nav class="pager" aria-label="Previous and next">
-      <a class="prev" href="commands.html">
+      <a class="prev" href="blur.html">
         <span class="pager-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-left"/></svg> Previous</span>
-        <span class="pager-title">Commands</span>
+        <span class="pager-title">Blur &amp; transparency</span>
       </a>
-      <a class="next" href="troubleshooting.html">
+      <a class="next" href="battery-power.html">
         <span class="pager-label">Next <svg class="i" aria-hidden="true"><use href="assets/icons.svg#arrow-right"/></svg></span>
-        <span class="pager-title">Troubleshooting</span>
+        <span class="pager-title">Battery &amp; power</span>
       </a>
     </nav>
   </main>
@@ -215,7 +220,7 @@ obar --notify dnd off</code></pre>
     <p class="toc-label">On this page</p>
     <nav>
       <a href="#daemon">The notification daemon</a>
-      <a class="sub" href="#toast-behavior">Toast behavior</a>
+      <a href="#toast-behavior">Toast behavior</a>
       <a href="#center">The Notification Center</a>
       <a href="#native">Native state changes</a>
       <a href="#osd">Brightness and volume OSD</a>
