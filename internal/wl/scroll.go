@@ -10,7 +10,8 @@ const WheelNotchUnits = 15
 // carries across the events of one gesture and is dropped when the gesture
 // ends, so a slow swipe cannot leave a stale half notch behind.
 type scrollAccumulator struct {
-	remainder float64
+	remainder      float64
+	firstDelivered bool
 }
 
 // add folds one axis value in and returns the whole notches it completed.
@@ -30,6 +31,19 @@ func (a *scrollAccumulator) add(value float64) int {
 	return notches
 }
 
+// addFirst is add for a horizontal gesture: along with the completed notches
+// it reports whether this delivery is the first nonzero delivery of the
+// current gesture. The flag is consumed once and cleared by reset.
+func (a *scrollAccumulator) addFirst(value float64) (int, bool) {
+	notches := a.add(value)
+	if notches == 0 || a.firstDelivered {
+		return notches, false
+	}
+	a.firstDelivered = true
+	return notches, true
+}
+
 func (a *scrollAccumulator) reset() {
 	a.remainder = 0
+	a.firstDelivered = false
 }

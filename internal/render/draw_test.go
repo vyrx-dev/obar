@@ -582,3 +582,56 @@ func TestFillVerticalCapsuleFFractionalMonotonicSymmetricAndClipped(t *testing.T
 		t.Fatalf("FillVerticalCapsuleF allocations = %v, want 0", allocs)
 	}
 }
+
+func TestFillVerticalCapsuleFCroppedReferenceParity(t *testing.T) {
+	const (
+		canvasW  = 48
+		canvasH  = 64
+		surfaceW = 96
+		surfaceH = 96
+		scale    = 2
+	)
+	col := color.RGBA{R: 0xd4, G: 0xd4, B: 0xd4, A: 0xff}
+	// Draw the capsule at fractional horizontal bounds in a large reference
+	// canvas and in canvases cropped exactly at each edge. Cropped canvases
+	// must reproduce the reference pixels in the overlap.
+	capsuleX := 4.35
+	capsuleW := 18.0
+	top := 20.0
+	bottom := 70.0
+	reference := &Canvas{Pix: make([]byte, surfaceW*surfaceH*4), W: surfaceW, H: surfaceH, Stride: surfaceW * 4}
+	reference.FillVerticalCapsuleF(capsuleX, top, bottom, capsuleW, capsuleW/2, col)
+
+	for _, crop := range []struct {
+		name          string
+		offsetX, offY int32
+	}{
+		{"left edge", 2, 0},
+		{"right edge", 16, 0},
+		{"top edge", 0, 2},
+		{"bottom edge", 0, 16},
+	} {
+		t.Run(crop.name, func(t *testing.T) {
+			cropped := &Canvas{
+				Pix:    make([]byte, int(canvasW-crop.offsetX)*int(canvasH-crop.offY)*4),
+				W:      int32(canvasW) - crop.offsetX,
+				H:      int32(canvasH) - crop.offY,
+				Stride: (int32(canvasW) - crop.offsetX) * 4,
+			}
+			cropped.FillVerticalCapsuleF(capsuleX-float64(crop.offsetX), top-float64(crop.offY),
+				bottom-float64(crop.offY), capsuleW, capsuleW/2, col)
+			for y := int32(0); y < cropped.H; y++ {
+				for x := int32(0); x < cropped.W; x++ {
+					coff := int(y)*int(cropped.Stride) + int(x)*4
+					roff := int(y+crop.offY)*int(reference.Stride) + int(x+crop.offsetX)*4
+					for c := 0; c < 4; c++ {
+						if cropped.Pix[coff+c] != reference.Pix[roff+c] {
+							t.Fatalf("%s pixel (%d,%d) channel %d = %d, want reference %d",
+								crop.name, x, y, c, cropped.Pix[coff+c], reference.Pix[roff+c])
+						}
+					}
+				}
+			}
+		})
+	}
+}

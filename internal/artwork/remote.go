@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"io"
 	"mime"
 	"net"
 	"net/http"
@@ -23,7 +22,6 @@ const (
 	responseHeaderTimeout  = 3 * time.Second
 	maxRedirects           = 3
 	maxResponseHeaderBytes = 32 << 10
-	maxRemoteBytes         = 2 << 20
 	networkCooldown        = 10 * time.Second
 	maxDialAttempts        = 4
 )
@@ -35,10 +33,9 @@ var (
 )
 
 type remoteDeps struct {
-	lookup        func(context.Context, string) ([]netip.Addr, error)
-	dial          func(context.Context, string, string) (net.Conn, error)
-	tls           *tls.Config
-	transportHook func(*http.Transport)
+	lookup func(context.Context, string) ([]netip.Addr, error)
+	dial   func(context.Context, string, string) (net.Conn, error)
+	tls    *tls.Config
 }
 
 func rawDial(ctx context.Context, network, address string) (net.Conn, error) {
@@ -50,10 +47,7 @@ func defaultLookup(ctx context.Context, host string) ([]netip.Addr, error) {
 	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 }
 
-var (
-	publicDialDeps    = remoteDeps{lookup: defaultLookup, dial: rawDial}
-	defaultRemoteDeps = remoteDeps{lookup: defaultLookup, dial: dialPublic}
-)
+var defaultRemoteDeps = remoteDeps{lookup: defaultLookup, dial: rawDial}
 
 type httpStatusError struct {
 	code       int
@@ -61,9 +55,6 @@ type httpStatusError struct {
 }
 
 func (e *httpStatusError) Error() string {
-	if e.code == http.StatusTooManyRequests {
-		return "artwork: http status 429"
-	}
 	return fmt.Sprintf("artwork: http status %d", e.code)
 }
 
@@ -81,8 +72,6 @@ func (e *blockedDestinationError) Error() string {
 	}
 	return "artwork: blocked destination"
 }
-
-func (e *blockedDestinationError) Is(target error) bool { return target == errBlockedDestination }
 
 func (e *blockedDestinationError) Unwrap() error { return errBlockedDestination }
 
@@ -202,14 +191,12 @@ func guardedDialer(fetchCtx context.Context, deps remoteDeps) func(context.Conte
 		if len(addrs) == 0 {
 			return nil, &networkFailureError{err: errors.New("no addresses")}
 		}
-		approved := make([]netip.Addr, 0, len(addrs))
 		for _, candidate := range addrs {
 			if !candidate.IsValid() || candidate.Zone() != "" || !publicAddress(candidate) {
 				return nil, &blockedDestinationError{addr: candidate}
 			}
-			approved = append(approved, candidate)
 		}
-		attempts := len(approved)
+		attempts := len(addrs)
 		if attempts > maxDialAttempts {
 			attempts = maxDialAttempts
 		}
@@ -218,7 +205,7 @@ func guardedDialer(fetchCtx context.Context, deps remoteDeps) func(context.Conte
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			ip := approved[attempt]
+			ip := addrs[attempt]
 			conn, dialErr := deps.dial(ctx, network, net.JoinHostPort(ip.String(), port))
 			if dialErr == nil {
 				return conn, nil
@@ -232,10 +219,11 @@ func guardedDialer(fetchCtx context.Context, deps remoteDeps) func(context.Conte
 	}
 }
 
-// dialPublic resolves hostname with DNS validated at dial time for every
-// candidate and connects to a previously approved numeric address only.
-func dialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
-	return guardedDialer(ctx, publicDialDeps)(ctx, network, addr)
+func setArtworkHeaders(req *http.Request) {
+	headers := make(http.Header)
+	headers.Set("Accept", "image/*")
+	headers.Set("User-Agent", "obar-artwork/1.0")
+	req.Header = headers
 }
 
 // checkRedirect enforces the HTTPS-only, bounded redirect policy and rebuilds
@@ -258,10 +246,7 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 	req.URL = parsed
 	req.Host = ""
 	req.RequestURI = ""
-	headers := make(http.Header)
-	headers.Set("Accept", "image/*")
-	headers.Set("User-Agent", "obar-artwork/1.0")
-	req.Header = headers
+	setArtworkHeaders(req)
 	req.Close = true
 	return nil
 }
@@ -281,9 +266,6 @@ func newRemoteTransport(fetchCtx context.Context, deps remoteDeps) *http.Transpo
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
 	transport.Protocols = &protocols
-	if deps.transportHook != nil {
-		deps.transportHook(transport)
-	}
 	return transport
 }
 
@@ -314,8 +296,7 @@ func fetchHTTPSWithDeps(ctx context.Context, uri string, deps remoteDeps) ([]byt
 		return nil, errUnsupported
 	}
 	request.Close = true
-	request.Header.Set("Accept", "image/*")
-	request.Header.Set("User-Agent", "obar-artwork/1.0")
+	setArtworkHeaders(request)
 
 	response, err := client.Do(request)
 	if err != nil {
@@ -338,7 +319,7 @@ func fetchHTTPSWithDeps(ctx context.Context, uri string, deps remoteDeps) ([]byt
 		}
 		return nil, &httpStatusError{code: response.StatusCode, retryAfter: retryAfter}
 	}
-	if response.ContentLength > maxRemoteBytes {
+	if response.ContentLength > maxSourceBytes {
 		return nil, errTooLarge
 	}
 	if encoding := strings.ToLower(strings.TrimSpace(response.Header.Get("Content-Encoding"))); encoding != "" && encoding != "identity" {
@@ -354,18 +335,15 @@ func fetchHTTPSWithDeps(ctx context.Context, uri string, deps remoteDeps) ([]byt
 			return nil, errInvalidResponse
 		}
 	}
-	data, readErr := io.ReadAll(io.LimitReader(response.Body, maxRemoteBytes+1))
+	data, readErr := readLimited(response.Body)
 	if readErr != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		if errors.Is(readErr, context.DeadlineExceeded) || errors.Is(readErr, context.Canceled) {
-			return nil, &networkFailureError{err: readErr}
+		if errors.Is(readErr, errTooLarge) {
+			return nil, errTooLarge
 		}
 		return nil, &networkFailureError{err: readErr}
-	}
-	if len(data) > maxRemoteBytes {
-		return nil, errTooLarge
 	}
 	if len(data) == 0 {
 		return nil, errInvalidResponse
@@ -382,11 +360,11 @@ func parseRetryAfter(value string) time.Duration {
 		if seconds <= 0 {
 			return 0
 		}
-		duration := time.Duration(seconds) * time.Second
-		if duration > 5*time.Minute {
-			duration = 5 * time.Minute
+		const maxRetrySeconds = int(5 * time.Minute / time.Second)
+		if seconds > maxRetrySeconds {
+			seconds = maxRetrySeconds
 		}
-		return duration
+		return time.Duration(seconds) * time.Second
 	}
 	if when, err := http.ParseTime(value); err == nil {
 		duration := time.Until(when)

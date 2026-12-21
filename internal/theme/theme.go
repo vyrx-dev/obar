@@ -523,7 +523,7 @@ func MenuButtonRadiusValue() int32 {
 var (
 	// IslandEQPeriods and IslandEQPhases are the per-bar secondary equalizer
 	// periods and phases.
-	IslandEQPeriods        = [5]float64{3.7, 4.3, 5.1, 4.7, 3.9}
+	IslandEQPeriods        = [5]float64{0.73, 0.91, 0.67, 0.83, 1.03}
 	IslandEQPhases         = [5]float64{0.10, 1.55, 3.05, 4.25, 5.80}
 	IslandEQPausedExpanded = [5]float64{4, 6, 4, 6, 4}
 )
@@ -785,10 +785,6 @@ const (
 	IslandMediaTransportY      int32 = 102
 	IslandMediaTransportWidth  int32 = 40
 	IslandMediaTransportHeight int32 = 36
-	IslandMediaStopX           int32 = 268
-	IslandMediaStopY           int32 = 109
-	IslandMediaStopWidth       int32 = 64
-	IslandMediaStopHeight      int32 = 22
 	IslandEQBarWidth           int32 = 2
 	IslandEQBarGapCompact      int32 = 2
 	IslandEQBarGapExpanded     int32 = 3
@@ -801,38 +797,19 @@ const (
 	// Continuous five-bar synthetic equalizer motion (island section). The
 	// primary travelling wave keeps the bars coherent left to right while each
 	// bar adds a slower independent secondary wave.
-	IslandEQPrimaryPeriod  = 2.40
+	IslandEQPrimaryPeriod  = 0.50
 	IslandEQPrimaryOffset  = 0.35
 	IslandEQPrimarySlope   = 1.08
-	IslandEQPrimaryAmp     = 4.0
-	IslandEQSecondaryAmp   = 1.0
+	IslandEQPrimaryAmp     = 3.5
+	IslandEQSecondaryAmp   = 1.5
 	IslandEQBaseHeight     = 9.0
 	IslandEQExpandedOffset = 2.0
 
-	// Compact pill horizontal swipe thresholds in logical pixels.
-	IslandSwipeSlop        = 6.0
-	IslandSwipeDistance    = 22.0
-	IslandSwipeMaxVertical = 12.0
-	IslandSwipeDominance   = 2.0
-
-	// Integrated compact recording section geometry (logical pill-local px).
-	IslandCompactRecordingWidth    int32 = 80
-	IslandCompactRecordingDividerX int32 = 0 // relative to the section origin
-	IslandCompactRecordingDividerY int32 = 8
-	IslandCompactRecordingDividerW int32 = 1
-	IslandCompactRecordingDividerH int32 = 12
-	IslandCompactRecordingLabelX   int32 = 6
-	IslandCompactRecordingLabelW   int32 = 22
-	IslandCompactRecordingElapsedX int32 = 31
-	IslandCompactRecordingElapsedW int32 = 41
-	IslandCompactRecordingInset    int32 = 8
-	IslandCompactRecordingTextH    int32 = 28
-
-	// Expanded media/Date-info recording status box and stop button.
-	IslandRecordingInfoX      int32 = 16
-	IslandRecordingInfoY      int32 = 102
-	IslandRecordingInfoWidth  int32 = 76
-	IslandRecordingInfoHeight int32 = 36
+	// Compact recording dot geometry (logical pill-local px).
+	IslandCompactRecordingSlot      int32 = 18
+	IslandCompactRecordingInset     int32 = 12
+	IslandCompactRecordingDotRadius int32 = 3
+	IslandCompactRecordingHitSize   int32 = 20
 
 	IslandDateInfoTimeX      int32 = 20
 	IslandDateInfoTimeY      int32 = 25

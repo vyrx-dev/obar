@@ -12,12 +12,12 @@ Companion-specific roadmap, IPC contract, visual polish, and architectural decis
 
 Everything required so `opill` ships as a stable, independently usable, keyboard-bindable companion alongside `obar` in `v0.1.0`:
 
-- [x] **Core floating pill & exclusive zone**: `28 px` floating pill (`TopMargin = 6`, default `34 px` layer-shell exclusive zone flush with pill bottom), narrow `76×28` resting clock (returns to clock when media is paused), dynamic workspace pulse (`58–78×28`, `180 ms` `EaseOutQuint` dot-to-capsule focus morph), monochrome silver accent (`#E2E2E6`) with semantic recording/warning/amplified colors preserved, and auto-seeded `${XDG_CONFIG_HOME:-~/.config}/opill/config.toml`.
+- [x] **Core floating pill & exclusive zone**: `28 px` floating pill (`TopMargin = 6`, default `34 px` layer-shell exclusive zone flush with pill bottom), narrow `76×28` resting clock (returns to clock when media is paused), dynamic active-centered workspace pulse (`58–138×28`, up to 11 visible dots with sliding window beyond 11, `180 ms` `EaseOutQuint` dot-to-capsule focus morph), monochrome silver accent (`#E2E2E6`) with semantic recording/warning/amplified colors preserved, and auto-seeded `${XDG_CONFIG_HOME:-~/.config}/opill/config.toml`.
 - [x] **Built-in seamless shell switching**: `opill --switch [toggle|obar|opill]` and `obar --switch [toggle|obar|opill]` via `internal/shellswitch` with display-scoped advisory `flock(2)` locks, race-free `pidfd` teardown, and startup readiness acknowledgement.
 - [x] **IPC server & consistent one-shot CLI commands** (`$XDG_RUNTIME_DIR/opill-$WAYLAND_DISPLAY.sock` over shared `internal/ipc`):
-  - `opill --pill [toggle|expand|collapse]` (idempotent expand/collapse preserving any higher-priority active OSD).
-  - `opill --media <play-pause|next|prev>` (routes to the selected MPRIS player with clear errors when none is active).
-  - `opill --wall <next|prev|random|set <index>>` (reuses shared `internal/wallpaper` engine across all named outputs without loading thumbnail caches or warmers).
+  - `opill --pill [toggle|expand|collapse|wallpaper|clock|media|player]` (idempotent expand/collapse/clock/media/player/wallpaper verbs preserving any higher-priority active OSD).
+  - `opill --media <play-pause|next|prev|seek <±N|N%>>` (e.g. `+10`, `-10`, `50%`; routes to the selected MPRIS player with clear errors when none is active).
+  - `opill --wall <open|next|prev|random|set <index>>` (reuses shared `internal/wallpaper` engine across all named outputs without loading thumbnail caches or warmers).
   - `opill --osd brightness <0..100>` (external brightness OSD trigger matching `obar --osd brightness`).
   - `opill --recording stop` (guarded: revalidates live recorder presence before triggering native stop / `OBAR_RECORD_CMD`, single-flight).
   - Clean, discoverable `opill --help` listing all flags, subcommands, and compositor keybinding examples.
@@ -35,9 +35,9 @@ Everything required so `opill` ships as a stable, independently usable, keyboard
 Based on the visual references saved locally in `docs/research/references/`:
 
 ### Compact Playing Media Pill (`opill-compact-media-eq-reference.png`)
-- [x] **Rounded local album artwork**: Render local MPRIS cover art (`internal/artwork`, `file://` and `data:` only — never remote HTTP/TLS) inside a rounded square on the left instead of a generic music note glyph.
+- [x] **Rounded album artwork**: Render MPRIS cover art (`internal/artwork`, local `file://`, `data:`, and SSRF-guarded HTTPS/WebP including Spotify CDN) inside a rounded square on the left instead of a generic music note glyph.
 - [x] **Centered track title**: Clean centered single-line truncation with balanced left/right visual weight.
-- [x] **Animated 5-bar equalizer**: Subtle, low-CPU 5-bar audio visualizer on the right while actively playing, paced strictly through the Wayland frame callback when visible and paused immediately when resting or paused.
+- [x] **Animated 5-bar equalizer**: Smooth 30 FPS 5-bar audio visualizer on the right while actively playing, paced strictly through the Wayland frame callback when visible and paused immediately when resting or paused.
 - [x] **Paused resting behavior**: Keep returning to the compact resting clock when media is paused (expandable via click or `opill --pill expand`).
 
 ### Expanded Media Card (`opill-expanded-media-reference.png`)
@@ -59,8 +59,8 @@ Features worth bringing over from `obar` without duplicating underlying backends
   - Exclusive keyboard focus (`wl.KeyboardExclusive`) acquired **only** while the carousel is open and released back to `wl.KeyboardNone` immediately on close, switch, or shutdown, with immediate arrow/key input during the open morph.
   - Exposed via middle-click, `opill --wall open` (and bare `opill --wall`), and `opill --pill wallpaper`, matching `obar --wall`.
   - Shares canonical `204×115` thumbnail disk cache keys with `obar` and calls `ClearMemory()` on close (`0` FD/shmem leaks across open/close cycles; `12.33–12.59 MiB` cold idle PSS / `0.00%` CPU).
-- [x] **Compact pill polish & shared Spotify/HTTPS artwork (`#156`, `d094b35`)**:
-  - Smooth Tide-inspired 30 FPS continuous 5-bar equalizer (`Canvas.FillVerticalCapsuleF`, `0 allocs/op` on warmed draws, `1.07–1.10%` CPU live with Spotify playing vs `1.53%` previously), compact pill drag-to-swipe gestures (L→R Clock, R→L Media, auto-return on playback/seek interaction), integrated `REC mm:ss` elapsed timer (`AT_CLKTCK` + `CLOCK_BOOTTIME`, painted/captured/live `(PID, StartTicks)` pidfd-pinned Stop, removing the top-corner dot), and shared SSRF-guarded Spotify/HTTPS + WebP artwork loading in `internal/artwork` for both `obar` and `opill` (`0` leaked TLS FDs).
+- [x] **Compact pill polish & shared Spotify/HTTPS artwork (`#156`, refined in follow-up UX cleanup)**:
+  - Responsive 30 FPS continuous 5-bar equalizer (`Canvas.FillVerticalCapsuleF`, `0 allocs/op` on warmed draws), instant press-to-expand on Clock/Media, horizontal touchpad scroll (`first` notch per flick: right → Clock, left → Media) plus `opill --pill clock|media|player` IPC, active-centered 11-dot workspace row (`58–138×28`), compact clickable red recording dot pinned to `(PID, StartTicks)` via pidfd (without expanded-panel clutter), and shared SSRF-guarded Spotify/HTTPS + WebP artwork loading in `internal/artwork` for both `obar` and `opill` (`0` leaked TLS FDs).
 - [ ] **Quick settings overview (`pond-annotated-diagram-inspiration.png`, `344×216`, right-click)**:
   - Priority-ordered compact quick-controls panel reusing existing `internal/network`, `internal/bluetooth`, `internal/audio`, `internal/brightness` (adding `Snapshot`/`SetPercent`/`Step`), `internal/battery`, `internal/aiusage` (mandatory AI Usage row via shared helpers extracted from `cmd/obar/aiusage.go`), and `internal/system` (single-line `CPU · RAM · Disk` telemetry via demand mask only while open — zero idle polling/RSS growth).
   - Expose via `opill --menu <settings|wallpaper|media>` or `opill --pill <settings|wallpaper>` consistently with `obar --menu`.

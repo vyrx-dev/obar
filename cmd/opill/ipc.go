@@ -67,14 +67,13 @@ func parseIPCRequest(line string) (ipcRequest, string) {
 		if len(fields) == 2 {
 			action = strings.ToLower(fields[1])
 		}
-		switch action {
-		case "toggle", "expand", "collapse":
-			return ipcRequest{kind: ipcKindPill, verb: action, reply: make(chan string, 1)}, ""
-		case "wallpaper":
+		if action == "wallpaper" {
 			return ipcRequest{kind: ipcKindWallpaper, verb: "open", reply: make(chan string, 1)}, ""
-		default:
-			return ipcRequest{}, fmt.Sprintf("error unknown pill command %q (want toggle, expand, collapse or wallpaper)", fields[1])
 		}
+		if validPillCommand(action) {
+			return ipcRequest{kind: ipcKindPill, verb: action, reply: make(chan string, 1)}, ""
+		}
+		return ipcRequest{}, fmt.Sprintf("error unknown pill command %q (want %s)", fields[1], pillCommandHelp)
 	case ipcMediaVerb:
 		if len(fields) < 2 {
 			return ipcRequest{}, "error media needs play-pause, next, prev or seek"
@@ -206,38 +205,11 @@ func ipcListenerHandler(requests chan<- ipcRequest) ipc.Handler {
 	}
 }
 
-// recordingStopTarget is one displayed recorder instance captured by an
-// expanded Stop press; recordingStopCompletion is delivered for both success
-// and failure so the UI busy state clears when the operation finishes.
+// recordingStopTarget is one displayed recorder instance captured by a compact
+// recording dot press so stop stays pinned to that exact process identity.
 type recordingStopTarget struct {
 	pid        int
 	startTicks uint64
-}
-
-type recordingStopCompletion struct {
-	pid        int
-	startTicks uint64
-}
-
-func notifyRecordingStopCompletion(ch chan<- recordingStopCompletion, target recordingStopTarget) {
-	if ch == nil {
-		return
-	}
-	select {
-	case ch <- recordingStopCompletion(target):
-	default:
-	}
-}
-
-func runRecordingInstanceStop(ctx context.Context, target recordingStopTarget, completions chan<- recordingStopCompletion,
-	stop func(context.Context, int, uint64) error,
-) error {
-	var err error
-	if stop != nil {
-		err = stop(ctx, target.pid, target.startTicks)
-	}
-	notifyRecordingStopCompletion(completions, target)
-	return err
 }
 
 // requestRecordingStop guards the recording stop action: it checks single-flight

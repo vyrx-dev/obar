@@ -3,151 +3,273 @@ package main
 import (
 	"image"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/vyrx-dev/obar/internal/artwork"
 	"github.com/vyrx-dev/obar/internal/mpris"
 	"github.com/vyrx-dev/obar/internal/theme"
 )
 
-// mediaArtRequestKey identifies one artwork request generation plus the
-// displayed track identity, normalized URI and physical thumbnail size.
-type mediaArtRequestKey struct {
-	trackGeneration uint64
-	uri             string
-	scale           int32
-}
-
-// mediaArtCompletion carries the identity of the request that produced it so
-// obsolete card sessions, track generations and output scales are rejected.
+// mediaArtCompletion carries the token and request key that produced it so
+// obsolete completions are rejected before publication and on acceptance.
 type mediaArtCompletion struct {
-	requestGeneration uint64
-	key               mediaArtRequestKey
-	cover             *image.NRGBA
-	ok                bool
+	token uint64
+	key   artwork.RequestKey
+	cover *image.NRGBA
+	ok    bool
 }
 
-// mediaArtState owns obar's current media-card cover request state around the
-// shared artwork loader.
+// mediaArtState owns obar's media-card cover request state around the shared
+// artwork loader. Worker callbacks publish into one locked latest-result slot
+// and wake the main loop with a capacity-one signal; presentation stays owned
+// by the main loop.
 type mediaArtState struct {
-	loader            *artwork.Loader
-	requestGeneration uint64
-	key               mediaArtRequestKey
-	hasKey            bool
-	art               *image.NRGBA
+	loader *artwork.Loader
+
+	mu      sync.Mutex
+	token   uint64
+	key     artwork.RequestKey
+	hasKey  bool
+	pending bool
+	art     *image.NRGBA
+	failed  bool
+	retryAt time.Time
+	latest  *mediaArtCompletion
+	wake    chan struct{}
 }
 
 func newMediaArtState(loader *artwork.Loader) *mediaArtState {
 	if loader == nil {
 		loader = artwork.NewLoader()
 	}
-	return &mediaArtState{loader: loader}
+	return &mediaArtState{loader: loader, wake: make(chan struct{}, 1)}
 }
 
 func (s *mediaArtState) Art() *image.NRGBA {
 	if s == nil {
 		return nil
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.art
 }
 
-// Release cancels outstanding work, invalidates any queued completion and
-// drops the current cover for card teardown or output removal.
+func (s *mediaArtState) Wake() <-chan struct{} { return s.wake }
+
+func (s *mediaArtState) Take() (mediaArtCompletion, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.latest == nil {
+		return mediaArtCompletion{}, false
+	}
+	result := *s.latest
+	s.latest = nil
+	return result, true
+}
+
+func (s *mediaArtState) publishResult(token uint64, key artwork.RequestKey, cover *image.NRGBA, ok bool) {
+	s.mu.Lock()
+	if token != s.token || !s.hasKey || s.key != key {
+		s.mu.Unlock()
+		return
+	}
+	s.latest = &mediaArtCompletion{token: token, key: key, cover: cover, ok: ok}
+	wake := s.wake
+	s.mu.Unlock()
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *mediaArtState) resetLocked() {
+	s.token++
+	s.hasKey = false
+	s.key = artwork.RequestKey{}
+	s.pending = false
+	s.art = nil
+	s.failed = false
+	s.retryAt = time.Time{}
+	s.latest = nil
+}
+
+// Release cancels outstanding work, invalidates queued completions and drops
+// the current cover for card teardown, output removal or a failed open.
 func (s *mediaArtState) Release() {
 	if s == nil {
 		return
 	}
-	s.requestGeneration++
-	s.hasKey = false
-	s.key = mediaArtRequestKey{}
-	s.art = nil
+	s.mu.Lock()
+	s.resetLocked()
+	s.mu.Unlock()
 	if s.loader != nil {
 		s.loader.Release()
 	}
 }
 
-// Request reconciles artwork for the open card. Identical track generation,
-// normalized URI and scale keep the existing request. Local file/data keys
-// release the loader on a key change so overwritten temp files reload, while
-// remote key changes keep the shared positive cache and let Request supersede
-// stale work. Hidden views start no new request.
-func (s *mediaArtState) Request(track mpris.NowPlaying, scale int32, visible bool, publish func(mediaArtCompletion)) bool {
-	if s == nil || !visible {
-		return false
-	}
-	if scale < 1 {
-		scale = 1
-	}
-	normalized, valid := artwork.NormalizeURI(track.ArtURL)
-	if !valid {
-		normalized = ""
-	}
-	key := mediaArtRequestKey{trackGeneration: track.TrackGeneration, uri: normalized, scale: scale}
-	if s.hasKey && s.key == key {
-		return false
-	}
-	remote := strings.HasPrefix(normalized, "https://")
-	sameRemote := s.hasKey && s.key.uri == normalized && s.key.uri != "" &&
-		s.key.scale == scale && remote
-	oldKey := s.key
-	hadKey := s.hasKey
-	s.key = key
-	s.hasKey = true
-	s.requestGeneration++
-	requestGeneration := s.requestGeneration
-	if !sameRemote {
-		s.art = nil
-	}
-	if normalized == "" {
-		s.art = nil
-		oldRemote := hadKey && strings.HasPrefix(oldKey.uri, "https://")
-		if strings.TrimSpace(track.ArtURL) == "" || !oldRemote {
-			s.loader.Release()
-		} else {
-			s.loader.Cancel()
-		}
-		return true
-	}
-	if !remote {
-		// Local file:// (and immutable data:) sources release on a key change
-		// so reused temp paths are reread and obsolete work is cancelled.
+func (s *mediaArtState) beginRequest(key artwork.RequestKey, token uint64) {
+	if strings.HasPrefix(key.URI, "file://") && s.loader != nil {
 		s.loader.Release()
 	}
-	size := int(theme.MediaArtSize * scale)
-	s.loader.Request(track.ArtURL, size, func(_ string, cover *image.NRGBA, ok bool) {
-		if publish != nil {
-			publish(mediaArtCompletion{
-				requestGeneration: requestGeneration,
-				key:               key,
-				cover:             cover,
-				ok:                ok,
-			})
-		}
+	if s.loader == nil {
+		s.publishResult(token, key, nil, false)
+		return
+	}
+	s.loader.Request(key.URI, key.Size, func(uri string, cover *image.NRGBA, ok bool) {
+		s.publishResult(token, key, cover, ok)
 	})
-	return true
 }
 
-// Accept installs a completion only when its request generation, track
-// generation, URI, scale and card visibility still match the current state.
-func (s *mediaArtState) Accept(completion mediaArtCompletion, track mpris.NowPlaying, scale int32, visible bool) bool {
-	if s == nil || !visible || !s.hasKey {
+// Request reconciles artwork for the visible main media page. Identical track
+// generation, canonical URI and physical size keep the existing request; local
+// file keys reload on a key change while remote keys keep the shared loader's
+// positive cache and failure cooldown. Hidden views cancel in-flight work and
+// retain completed art for reveal.
+func (s *mediaArtState) Request(track mpris.NowPlaying, scale int32, visible bool) bool {
+	if s == nil {
 		return false
 	}
-	if scale < 1 {
-		scale = 1
+	key := artwork.NewRequestKey(track.TrackGeneration, track.ArtURL, int(theme.MediaArtSize), int(scale))
+	now := time.Now()
+	s.mu.Lock()
+	wasPending := s.pending
+	if !s.hasKey || s.key != key {
+		oldKey := s.key
+		hadKey := s.hasKey
+		sameRemote := hadKey && oldKey.SameRemote(key)
+		if sameRemote && s.art != nil {
+			s.key = key
+			s.hasKey = true
+			s.token++
+			s.pending = false
+			s.failed = false
+			s.retryAt = time.Time{}
+			s.latest = nil
+			s.mu.Unlock()
+			if wasPending && s.loader != nil {
+				s.loader.Cancel()
+			}
+			return false
+		}
+		s.key = key
+		s.hasKey = true
+		s.token++
+		token := s.token
+		s.pending = false
+		s.failed = false
+		s.retryAt = time.Time{}
+		s.latest = nil
+		s.art = nil
+		if !key.Valid() {
+			s.failed = true
+			s.mu.Unlock()
+			if wasPending || hadKey {
+				if s.loader != nil {
+					s.loader.Cancel()
+				}
+			}
+			return true
+		}
+		if !visible {
+			s.mu.Unlock()
+			if s.loader != nil {
+				if strings.HasPrefix(key.URI, "file://") {
+					s.loader.Release()
+				} else if wasPending {
+					s.loader.Cancel()
+				}
+			}
+			return true
+		}
+		s.pending = true
+		s.mu.Unlock()
+		s.beginRequest(key, token)
+		return true
 	}
-	normalized, valid := artwork.NormalizeURI(track.ArtURL)
-	if !valid {
-		normalized = ""
-	}
-	key := mediaArtRequestKey{trackGeneration: track.TrackGeneration, uri: normalized, scale: scale}
-	if completion.requestGeneration != s.requestGeneration ||
-		completion.key != s.key || completion.key != key {
+
+	if !visible {
+		if s.latest != nil && s.latest.token == s.token && s.latest.key == s.key {
+			if s.latest.ok && s.latest.cover != nil {
+				s.art = s.latest.cover
+				s.failed = false
+				s.retryAt = time.Time{}
+			} else {
+				s.art = nil
+				s.failed = true
+				if s.key.Remote() && s.loader != nil {
+					s.retryAt = s.loader.RetryAt(s.key.URI, s.key.Size)
+				} else {
+					s.retryAt = time.Time{}
+				}
+			}
+		}
+		s.latest = nil
+		if s.pending {
+			s.token++
+			s.pending = false
+		}
+		s.mu.Unlock()
+		if wasPending && s.loader != nil {
+			s.loader.Cancel()
+		}
 		return false
 	}
-	if completion.ok && completion.cover != nil {
-		s.art = completion.cover
+
+	if s.pending {
+		s.mu.Unlock()
+		return false
+	}
+	if s.art != nil {
+		s.mu.Unlock()
+		return false
+	}
+	if s.failed {
+		if !s.key.Remote() || (!s.retryAt.IsZero() && now.Before(s.retryAt)) {
+			s.mu.Unlock()
+			return false
+		}
+		s.failed = false
+		s.retryAt = time.Time{}
+	}
+	s.token++
+	token := s.token
+	s.pending = true
+	s.latest = nil
+	key = s.key
+	s.mu.Unlock()
+	s.beginRequest(key, token)
+	return false
+}
+
+// Accept installs a completion only when its token, request key, current track
+// generation, physical scale and visibility still match. It reports whether
+// the result was accepted and whether the displayed cover actually changed.
+func (s *mediaArtState) Accept(result mediaArtCompletion, trackGeneration uint64, scale int32, visible bool) (accepted, changed bool) {
+	if s == nil || !visible {
+		return false, false
+	}
+	expectedSize := artwork.NormalizeSize(int(theme.MediaArtSize), int(scale))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if result.token != s.token || !s.hasKey || result.key != s.key ||
+		result.key.TrackGeneration != trackGeneration || result.key.Size != expectedSize {
+		return false, false
+	}
+	s.pending = false
+	oldArt := s.art
+	if result.ok && result.cover != nil {
+		s.art = result.cover
+		s.failed = false
+		s.retryAt = time.Time{}
 	} else {
 		s.art = nil
+		s.failed = true
+		if result.key.Remote() && s.loader != nil {
+			s.retryAt = s.loader.RetryAt(result.key.URI, result.key.Size)
+		} else {
+			s.retryAt = time.Time{}
+		}
 	}
-	return true
+	return true, s.art != oldArt
 }

@@ -57,9 +57,9 @@ const (
 	PanelPillHeight    float64 = float64(theme.IslandPanelHeight)
 	WidePillHeight     float64 = float64(theme.IslandWideHeight)
 
-	compactRecordingExtraWidth float64 = float64(theme.IslandCompactRecordingWidth)
+	compactRecordingExtraWidth float64 = float64(theme.IslandCompactRecordingSlot)
 
-	maxCompactWorkspaces = 5
+	maxCompactWorkspaces = 11
 	wsActiveWidth        = 14.0
 	wsActiveHeight       = 6.0
 	wsInactiveDiameter   = 4.0
@@ -92,6 +92,59 @@ func workspaceDotTarget(workspace Workspace) WorkspaceDot {
 	return WorkspaceDot{W: wsInactiveDiameter, H: wsInactiveDiameter, Color: col}
 }
 
+// workspaceDotTargetFor renders only the selected slot as the active capsule
+// even when a multi-output snapshot carries several Active flags.
+func workspaceDotTargetFor(workspace Workspace, selected bool) WorkspaceDot {
+	if selected && workspaceIsActive(workspace) {
+		return WorkspaceDot{W: wsActiveWidth, H: wsActiveHeight, Color: theme.AccentForeground}
+	}
+	inactive := workspace
+	inactive.Active = false
+	inactive.Focused = false
+	return workspaceDotTarget(inactive)
+}
+
+// selectedWorkspaceIndex finds the first Focused workspace, else the first
+// Active one, else -1 without inventing a focus.
+func selectedWorkspaceIndex(workspaces []Workspace) int {
+	for index := range workspaces {
+		if workspaces[index].Focused {
+			return index
+		}
+	}
+	for index := range workspaces {
+		if workspaces[index].Active {
+			return index
+		}
+	}
+	return -1
+}
+
+// workspaceWindow returns the at most 11 workspace subslice centered around
+// the selected workspace plus the selected slot inside that window. It never
+// allocates and anchors at the start when no workspace is selected.
+func workspaceWindow(workspaces []Workspace) ([]Workspace, int) {
+	count := len(workspaces)
+	if count == 0 {
+		return workspaces[:0], -1
+	}
+	index := selectedWorkspaceIndex(workspaces)
+	if index < 0 {
+		index = 0
+	}
+	if count <= maxCompactWorkspaces {
+		return workspaces, index
+	}
+	start := index - maxCompactWorkspaces/2
+	if start < 0 {
+		start = 0
+	}
+	if maxStart := count - maxCompactWorkspaces; start > maxStart {
+		start = maxStart
+	}
+	return workspaces[start : start+maxCompactWorkspaces], index - start
+}
+
 func lerpByte(a, b uint8, t float64) uint8 {
 	v := math.Round(float64(a) + (float64(b)-float64(a))*t)
 	if v < 0 {
@@ -121,7 +174,7 @@ type pillSize struct {
 }
 
 // WorkspacePillWidthFor computes a tight logical pill width for count
-// workspaces (clamped to 1..5): 12 px padding each side, one 14 px active
+// workspaces (clamped to 1..11): 12 px padding each side, one 14 px active
 // capsule, 4 px inactive dots, and 6 px edge-to-edge gaps, floored at 58 px.
 func WorkspacePillWidthFor(count int, recording bool) float64 {
 	if count < 1 {
@@ -211,6 +264,7 @@ type Geometry struct {
 	Radius            float64
 	WorkspaceDots     [maxCompactWorkspaces]WorkspaceDot
 	WorkspaceDotCount int
+	WorkspaceSelected int
 
 	from            pillSize
 	to              pillSize
@@ -312,35 +366,26 @@ func (g *Geometry) SetWorkspaces(workspaces []Workspace, now time.Time) bool {
 // request morph frames. It reports whether a workspace morph started.
 func (g *Geometry) SetWorkspacesAnimated(workspaces []Workspace, animate bool, now time.Time) bool {
 	g.ensureDuration()
-	count := len(workspaces)
-	if count > maxCompactWorkspaces {
-		count = maxCompactWorkspaces
-	}
+	window, selected := workspaceWindow(workspaces)
+	count := len(window)
 	if count == 0 {
 		g.WorkspaceDotCount = 0
+		g.WorkspaceSelected = 0
 		g.wsAnimating = false
 		g.wsReady = false
 		return false
 	}
-	if !animate {
-		for i := 0; i < count; i++ {
-			target := workspaceDotTarget(workspaces[i])
-			g.wsAnims[i] = workspaceDotAnim{id: workspaces[i].ID, from: target, to: target, cur: target}
-			g.WorkspaceDots[i] = target
-		}
-		g.WorkspaceDotCount = count
-		g.wsStarted = now
-		g.wsAnimating = false
-		g.wsReady = true
-		return false
+	targetFor := func(index int) WorkspaceDot {
+		return workspaceDotTargetFor(window[index], index == selected)
 	}
-	if !g.wsReady {
+	if !animate || !g.wsReady {
 		for i := 0; i < count; i++ {
-			target := workspaceDotTarget(workspaces[i])
-			g.wsAnims[i] = workspaceDotAnim{id: workspaces[i].ID, from: target, to: target, cur: target}
+			target := targetFor(i)
+			g.wsAnims[i] = workspaceDotAnim{id: window[i].ID, from: target, to: target, cur: target}
 			g.WorkspaceDots[i] = target
 		}
 		g.WorkspaceDotCount = count
+		g.WorkspaceSelected = selected
 		g.wsStarted = now
 		g.wsAnimating = false
 		g.wsReady = true
@@ -352,22 +397,18 @@ func (g *Geometry) SetWorkspacesAnimated(workspaces []Workspace, animate bool, n
 	prevCount := g.WorkspaceDotCount
 	prev := g.wsAnims
 
-	changed := count != prevCount
+	changed := count != prevCount || selected != g.WorkspaceSelected
+	var next [maxCompactWorkspaces]workspaceDotAnim
 	anyMorph := false
 	for i := 0; i < count; i++ {
-		ws := workspaces[i]
-		target := workspaceDotTarget(ws)
-		start := target
-		matched := false
+		ws := window[i]
+		target := targetFor(i)
+		start := workspaceDotTargetFor(ws, false)
 		for j := 0; j < prevCount; j++ {
 			if prev[j].id == ws.ID {
 				start = prev[j].cur
-				matched = true
 				break
 			}
-		}
-		if !matched && i < prevCount {
-			start = prev[i].cur
 		}
 		if i >= prevCount || prev[i].id != ws.ID || prev[i].to != target {
 			changed = true
@@ -375,13 +416,17 @@ func (g *Geometry) SetWorkspacesAnimated(workspaces []Workspace, animate bool, n
 		if start != target {
 			anyMorph = true
 		}
-		g.wsAnims[i] = workspaceDotAnim{id: ws.ID, from: start, to: target, cur: start}
-		g.WorkspaceDots[i] = start
+		next[i] = workspaceDotAnim{id: ws.ID, from: start, to: target, cur: start}
 	}
-	g.WorkspaceDotCount = count
 	if !changed {
 		return false
 	}
+	for i := 0; i < count; i++ {
+		g.wsAnims[i] = next[i]
+		g.WorkspaceDots[i] = next[i].cur
+	}
+	g.WorkspaceDotCount = count
+	g.WorkspaceSelected = selected
 	g.wsStarted = now
 	g.wsAnimating = anyMorph
 	return anyMorph

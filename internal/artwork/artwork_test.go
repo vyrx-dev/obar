@@ -19,26 +19,15 @@ func loadTest(t *testing.T, uri string, size int) (*image.NRGBA, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	return load(ctx, uri, size)
-}
-
-func encodePNG(t *testing.T, width, height int) []byte {
-	t.Helper()
-	source := image.NewNRGBA(image.Rect(0, 0, width, height))
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
-			source.SetNRGBA(x, y, color.NRGBA{R: uint8(x), G: uint8(y), B: 0x80, A: 0xff})
-		}
+	normalized, ok := NormalizeURI(uri)
+	if !ok {
+		return nil, errUnsupported
 	}
-	var buffer bytes.Buffer
-	if err := png.Encode(&buffer, source); err != nil {
-		t.Fatalf("encode png: %v", err)
-	}
-	return buffer.Bytes()
+	return (&Loader{}).loadWithContext(ctx, normalized, normalizeSize(size))
 }
 
 func TestLoadFileURI(t *testing.T) {
-	data := encodePNG(t, 200, 120)
+	data := pngBytes(t, 200, 120)
 	path := filepath.Join(t.TempDir(), "cover.png")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatalf("write cover: %v", err)
@@ -54,7 +43,7 @@ func TestLoadFileURI(t *testing.T) {
 }
 
 func TestLoadDataURI(t *testing.T) {
-	payload := base64.StdEncoding.EncodeToString(encodePNG(t, 64, 64))
+	payload := base64.StdEncoding.EncodeToString(pngBytes(t, 64, 64))
 	cover, err := loadTest(t, "data:image/png;base64,"+payload, 96)
 	if err != nil || cover == nil || cover.Bounds().Dx() != 96 {
 		t.Fatalf("data URI cover = %v (err=%v)", cover, err)
@@ -62,7 +51,7 @@ func TestLoadDataURI(t *testing.T) {
 }
 
 func TestLoadAcceptsAnEmptyDataURIHeader(t *testing.T) {
-	payload := base64.StdEncoding.EncodeToString(encodePNG(t, 32, 32))
+	payload := base64.StdEncoding.EncodeToString(pngBytes(t, 32, 32))
 	cover, err := loadTest(t, "data:;base64,"+payload, 96)
 	if err != nil || cover == nil {
 		t.Fatal("a data URI without a MIME type did not load")
@@ -76,7 +65,7 @@ func TestBrokenArtFallsBack(t *testing.T) {
 		t.Fatalf("write broken cover: %v", err)
 	}
 	oversized := filepath.Join(directory, "huge.png")
-	if err := os.WriteFile(oversized, encodePNG(t, 5000, 5000), 0o600); err != nil {
+	if err := os.WriteFile(oversized, pngBytes(t, 5000, 5000), 0o600); err != nil {
 		t.Fatalf("write huge cover: %v", err)
 	}
 

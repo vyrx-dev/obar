@@ -1664,17 +1664,15 @@ func TestMediaWorkerSameEpochMutationsRejectStaleAnchors(t *testing.T) {
 	})
 }
 
-func TestMediaWorkerPublishesInteractionsOnlyOnSuccess(t *testing.T) {
+func TestMediaWorkerOutcomesCarryKindIssuedAtOnSuccessFailureAndLostPlayer(t *testing.T) {
 	client := &fakeMediaClient{}
 	track := baseMediaTrack()
 	client.setTrack(track, true, ":1.7")
-	outcomes := make(chan mediaSeekOutcome, 8)
-	interactions := make(chan mediaInteraction, 8)
+	outcomes := make(chan mediaSeekOutcome, 16)
 	worker := newMediaWorker(client, time.Second, outcomes)
-	worker.SetInteractionSink(interactions)
 	issued := time.Unix(1700000000, 123)
 
-	// Successful transport dispatch publishes generation, kind and issue time.
+	// Successful next/prev outcomes carry job kind, generation and issue time.
 	nextReply := make(chan string, 1)
 	worker.handle(context.Background(), mediaJob{
 		kind: mediaJobNext, verb: "next", generation: 9, issuedAt: issued, reply: nextReply,
@@ -1682,16 +1680,27 @@ func TestMediaWorkerPublishesInteractionsOnlyOnSuccess(t *testing.T) {
 	if reply := <-nextReply; reply != "ok next" {
 		t.Fatalf("next reply = %q", reply)
 	}
-	select {
-	case interaction := <-interactions:
-		if interaction.generation != 9 || interaction.kind != mediaJobNext || !interaction.issuedAt.Equal(issued) {
-			t.Fatalf("interaction = %+v, want gen9 next %v", interaction, issued)
-		}
-	default:
-		t.Fatal("successful transport published no interaction")
+	next := <-outcomes
+	if next.kind != mediaJobNext || next.generation != 9 || !next.issuedAt.Equal(issued) || next.err != nil {
+		t.Fatalf("next outcome = %+v", next)
 	}
 
-	// Unsupported control fails without publishing an interaction.
+	// Play/pause succeeds without publishing an outcome; the authoritative
+	// playback snapshot clears any compact preference instead.
+	playReply := make(chan string, 1)
+	worker.handle(context.Background(), mediaJob{
+		kind: mediaJobPlayPause, verb: "play-pause", generation: 9, issuedAt: issued, reply: playReply,
+	})
+	if reply := <-playReply; reply != "ok play-pause" {
+		t.Fatalf("play-pause reply = %q", reply)
+	}
+	select {
+	case outcome := <-outcomes:
+		t.Fatalf("play-pause published outcome %+v", outcome)
+	default:
+	}
+
+	// Unsupported control fails without publishing an outcome.
 	disabled := baseMediaTrack()
 	disabled.CanGoPrevious = false
 	client.setTrack(disabled, true, ":1.7")
@@ -1703,12 +1712,14 @@ func TestMediaWorkerPublishesInteractionsOnlyOnSuccess(t *testing.T) {
 		t.Fatalf("disabled prev succeeded: %q", reply)
 	}
 	select {
-	case interaction := <-interactions:
-		t.Fatalf("failed transport published interaction %+v", interaction)
+	case outcome := <-outcomes:
+		t.Fatalf("failed transport published outcome %+v", outcome)
 	default:
 	}
 
-	// Successful seek completion publishes one interaction.
+	// Successful seek carries target and issue time; failed seek still carries
+	// kind and issue time so the island can clear previews without touching the
+	// preference.
 	client.setTrack(track, true, ":1.7")
 	seekReply := make(chan string, 1)
 	worker.handle(context.Background(), mediaJob{
@@ -1718,29 +1729,332 @@ func TestMediaWorkerPublishesInteractionsOnlyOnSuccess(t *testing.T) {
 	if reply := <-seekReply; reply != "ok seek" {
 		t.Fatalf("seek reply = %q", reply)
 	}
-	select {
-	case interaction := <-interactions:
-		if interaction.generation != 9 || interaction.kind != mediaJobSeekAbsolute || !interaction.issuedAt.Equal(issued) {
-			t.Fatalf("seek interaction = %+v", interaction)
-		}
-	default:
-		t.Fatal("successful seek published no interaction")
+	seek := <-outcomes
+	if seek.kind != mediaJobSeekAbsolute || seek.generation != 9 || !seek.issuedAt.Equal(issued) ||
+		seek.err != nil || !seek.hasTarget || seek.target != 30*time.Second {
+		t.Fatalf("seek outcome = %+v", seek)
 	}
-	// Play/pause is published too; the island deliberately lets the
-	// authoritative playback snapshot clear suppression instead.
-	playPauseReply := make(chan string, 1)
+
+	noSeek := baseMediaTrack()
+	noSeek.CanSeek = false
+	client.setTrack(noSeek, true, ":1.7")
+	failReply := make(chan string, 1)
 	worker.handle(context.Background(), mediaJob{
-		kind: mediaJobPlayPause, verb: "play-pause", generation: 9, issuedAt: issued, reply: playPauseReply,
+		kind: mediaJobSeekPercent, verb: "seek", generation: 9, issuedAt: issued,
+		percent: 50, reply: failReply,
 	})
-	if reply := <-playPauseReply; reply != "ok play-pause" {
-		t.Fatalf("play-pause reply = %q", reply)
+	if reply := <-failReply; reply != "error seeking not supported" {
+		t.Fatalf("unsupported seek reply = %q", reply)
 	}
+	failed := <-outcomes
+	if failed.kind != mediaJobSeekPercent || failed.generation != 9 ||
+		!failed.issuedAt.Equal(issued) || failed.err == nil {
+		t.Fatalf("failed seek outcome = %+v", failed)
+	}
+
+	// An expired queued seek still reports kind and issue time with an error.
+	expiredReply := make(chan string, 1)
+	worker.handle(context.Background(), mediaJob{
+		kind: mediaJobSeekAbsolute, verb: "seek", generation: 9, issuedAt: issued,
+		target: 40 * time.Second, deadline: time.Now().Add(-time.Second), reply: expiredReply,
+	})
+	if reply := <-expiredReply; reply != "error timeout" {
+		t.Fatalf("expired seek reply = %q", reply)
+	}
+	expired := <-outcomes
+	if expired.kind != mediaJobSeekAbsolute || expired.generation != 9 ||
+		!expired.issuedAt.Equal(issued) || !errors.Is(expired.err, context.DeadlineExceeded) {
+		t.Fatalf("expired seek outcome = %+v", expired)
+	}
+
+	// A vanished player fails the seek with its issue time intact.
+	client.setTrack(mpris.NowPlaying{}, false, "")
+	lostReply := make(chan string, 1)
+	worker.handle(context.Background(), mediaJob{
+		kind: mediaJobSeekAbsolute, verb: "seek", generation: 9, issuedAt: issued,
+		target: 50 * time.Second, reply: lostReply,
+	})
+	if reply := <-lostReply; reply != "error no media player" {
+		t.Fatalf("lost-player seek reply = %q", reply)
+	}
+	lost := <-outcomes
+	if lost.kind != mediaJobSeekAbsolute || lost.generation != 9 ||
+		!lost.issuedAt.Equal(issued) || !errors.Is(lost.err, mpris.ErrNoPlayer) {
+		t.Fatalf("lost-player seek outcome = %+v", lost)
+	}
+}
+
+func TestLateMediaOutcomeCannotUndoNewerClockChoiceAndFailurePreservesIt(t *testing.T) {
+	base := time.Unix(1_700_000_000, 0)
+	islandInstance := island.NewHeadless(base)
+	media := island.MediaInfo{
+		Title: "Track", Artist: "Artist", Playing: true, Visible: true,
+		Length: 100 * time.Second, CanControl: true, CanPlay: true, CanPause: true,
+		CanSeek: true, TrackGeneration: 9,
+	}
+	islandInstance.SetMedia(media, base)
+	if islandInstance.Mode() != island.ModeMedia {
+		t.Fatalf("initial mode = %v, want media", islandInstance.Mode())
+	}
+	preferenceAt := base.Add(2 * time.Second)
+	if !islandInstance.SelectCompactMode(island.ModeClock, preferenceAt) {
+		t.Fatal("Clock preference rejected")
+	}
+	if islandInstance.Mode() != island.ModeClock {
+		t.Fatalf("mode after Clock choice = %v, want clock", islandInstance.Mode())
+	}
+	// A seek issued before the Clock choice and completed later must not undo it.
+	if islandInstance.ApplyMediaInteraction(9, base.Add(time.Second), base.Add(3*time.Second)) {
+		t.Fatal("stale-issued seek completion cleared newer Clock preference")
+	}
+	if islandInstance.Mode() != island.ModeClock {
+		t.Fatalf("late completion mode = %v, want clock", islandInstance.Mode())
+	}
+	// A fresh successful seek completion clears the preference; the completion
+	// itself applies the target timeline anchor.
+	newIssued := base.Add(4 * time.Second)
+	if !islandInstance.ApplyMediaInteraction(9, newIssued, base.Add(5*time.Second)) {
+		t.Fatal("fresh seek completion did not clear preference")
+	}
+	if islandInstance.Mode() != island.ModeMedia {
+		t.Fatalf("fresh completion mode = %v, want media", islandInstance.Mode())
+	}
+	if !islandInstance.CompleteMediaSeek(9, island.NextMediaSeekOpID(), 2, 40*time.Second, true, newIssued, base.Add(5*time.Second)) {
+		t.Fatal("fresh seek target completion rejected")
+	}
+	anchor := islandInstance.MediaPositionAnchor()
+	if !anchor.Known || anchor.Position != 40*time.Second || anchor.SeekEpoch != 2 {
+		t.Fatalf("seek completion anchor = %+v, want 40s epoch 2", anchor)
+	}
+	// A failed seek outcome clears previews only and must not clear a fresh
+	// Clock preference.
+	if !islandInstance.SelectCompactMode(island.ModeClock, base.Add(6*time.Second)) {
+		t.Fatal("second Clock choice rejected")
+	}
+	if islandInstance.FailMediaSeek(9, island.NextMediaSeekOpID(), base.Add(7*time.Second)) {
+		t.Fatal("FailMediaSeek without a matching preview requested resync")
+	}
+	if islandInstance.Mode() != island.ModeClock {
+		t.Fatalf("failed seek changed mode to %v, want clock", islandInstance.Mode())
+	}
+	// A vanished player clears the preference and stale outcomes stay stale.
+	islandInstance.SetMedia(island.MediaInfo{}, base.Add(8*time.Second))
+	if islandInstance.Mode() != island.ModeClock {
+		t.Fatalf("player loss mode = %v, want clock", islandInstance.Mode())
+	}
+	if islandInstance.ApplyMediaInteraction(9, base.Add(9*time.Second), base.Add(10*time.Second)) {
+		t.Fatal("outcome for lost player cleared state")
+	}
+}
+
+func TestMediaWorkerCorrelatesLocalSeekEchoPreservingClockPreference(t *testing.T) {
+	base := time.Now()
+	islandInstance := island.NewHeadless(base)
+	defer islandInstance.Close()
+	media := island.MediaInfo{
+		Title: "Track", Artist: "Artist", Playing: true, Visible: true,
+		Length: 100 * time.Second, CanControl: true, CanPlay: true, CanPause: true,
+		CanSeek: true, TrackGeneration: 9,
+	}
+	islandInstance.SetMedia(media, base)
+
+	client := &fakeMediaClient{
+		track: mpris.NowPlaying{
+			Title: "Track", Artists: []string{"Artist"}, TrackID: "/track/1",
+			Playing: true, Length: 100 * time.Second,
+			CanControl: true, CanPlay: true, CanPause: true, CanSeek: true,
+			TrackGeneration: 9,
+		},
+		ok:    true,
+		owner: ":1.55",
+	}
+	outcomes := make(chan mediaSeekOutcome, 2)
+	worker := newMediaWorker(client, time.Second, outcomes)
+
+	// Queue a seek issued BEFORE the user switches to Clock, then dispatch it
+	// AFTER the Clock choice. Its MPRIS Seeked echo must correlate to the
+	// original issuedAt and preserve Clock; a subsequent external Seeked must
+	// switch back to Media.
+	oldIssued := base.Add(-2 * time.Second)
+	prefAt := base.Add(-time.Second)
+	if !islandInstance.SelectCompactMode(island.ModeClock, prefAt) {
+		t.Fatal("Clock choice rejected")
+	}
+	outcome := worker.runSeek(context.Background(), mediaJob{
+		kind:       mediaJobSeekAbsolute,
+		verb:       "seek",
+		generation: 9,
+		issuedAt:   oldIssued,
+		target:     40 * time.Second,
+	})
+	if outcome.err != nil {
+		t.Fatalf("runSeek error: %v", outcome.err)
+	}
+	echoAt := time.Now()
+	intentAt := worker.SeekedIntentTime(9, 40*time.Second, echoAt)
+	if !intentAt.Equal(oldIssued) {
+		t.Fatalf("SeekedIntentTime(echo) = %v, want oldIssued %v", intentAt, oldIssued)
+	}
+	islandInstance.ApplyMediaSeekedWithIntent(9, 40*time.Second, echoAt, intentAt, echoAt)
+	if islandInstance.Mode() != island.ModeClock {
+		t.Fatalf("mode after local seek echo = %v, want clock", islandInstance.Mode())
+	}
+
+	// An external Seeked afterwards uses its own receipt time and switches to Media.
+	externalAt := echoAt.Add(10 * time.Millisecond)
+	extIntent := worker.SeekedIntentTime(9, 65*time.Second, externalAt)
+	if !extIntent.Equal(externalAt) {
+		t.Fatalf("SeekedIntentTime(external) = %v, want externalAt %v", extIntent, externalAt)
+	}
+	islandInstance.ApplyMediaSeekedWithIntent(9, 65*time.Second, externalAt, extIntent, externalAt)
+	if islandInstance.Mode() != island.ModeMedia {
+		t.Fatalf("mode after external Seeked = %v, want media", islandInstance.Mode())
+	}
+}
+
+func TestMediaWorkerCorrelatesMultipleQueuedSeeksPreservingClockPreference(t *testing.T) {
+	base := time.Now()
+	islandInstance := island.NewHeadless(base)
+	defer islandInstance.Close()
+	media := island.MediaInfo{
+		Title: "Track", Artist: "Artist", Playing: true, Visible: true,
+		Length: 100 * time.Second, CanControl: true, CanPlay: true, CanPause: true,
+		CanSeek: true, TrackGeneration: 9,
+	}
+	islandInstance.SetMedia(media, base)
+
+	client := &fakeMediaClient{
+		track: mpris.NowPlaying{
+			Title: "Track", Artists: []string{"Artist"}, TrackID: "/track/1",
+			Playing: true, Length: 100 * time.Second,
+			CanControl: true, CanPlay: true, CanPause: true, CanSeek: true,
+			TrackGeneration: 9,
+		},
+		ok:    true,
+		owner: ":1.55",
+	}
+	outcomes := make(chan mediaSeekOutcome, 4)
+	worker := newMediaWorker(client, time.Second, outcomes)
+
+	issued1 := base.Add(-3 * time.Second)
+	issued2 := base.Add(-2 * time.Second)
+	prefAt := base.Add(-time.Second)
+	if !islandInstance.SelectCompactMode(island.ModeClock, prefAt) {
+		t.Fatal("Clock choice rejected")
+	}
+
+	// Both queued seeks dispatch before the first seek's MPRIS Seeked echo arrives.
+	if out := worker.runSeek(context.Background(), mediaJob{
+		kind: mediaJobSeekAbsolute, verb: "seek", generation: 9, issuedAt: issued1, target: 40 * time.Second,
+	}); out.err != nil {
+		t.Fatalf("first runSeek error: %v", out.err)
+	}
+	if out := worker.runSeek(context.Background(), mediaJob{
+		kind: mediaJobSeekAbsolute, verb: "seek", generation: 9, issuedAt: issued2, target: 70 * time.Second,
+	}); out.err != nil {
+		t.Fatalf("second runSeek error: %v", out.err)
+	}
+
+	echo1At := time.Now()
+	intent1 := worker.SeekedIntentTime(9, 40*time.Second, echo1At)
+	if !intent1.Equal(issued1) {
+		t.Fatalf("SeekedIntentTime(first echo) = %v, want issued1 %v", intent1, issued1)
+	}
+	islandInstance.ApplyMediaSeekedWithIntent(9, 40*time.Second, echo1At, intent1, echo1At)
+	if islandInstance.Mode() != island.ModeClock {
+		t.Fatalf("mode after first queued seek echo = %v, want clock", islandInstance.Mode())
+	}
+
+	echo2At := echo1At.Add(5 * time.Millisecond)
+	intent2 := worker.SeekedIntentTime(9, 70*time.Second, echo2At)
+	if !intent2.Equal(issued2) {
+		t.Fatalf("SeekedIntentTime(second echo) = %v, want issued2 %v", intent2, issued2)
+	}
+	islandInstance.ApplyMediaSeekedWithIntent(9, 70*time.Second, echo2At, intent2, echo2At)
+	if islandInstance.Mode() != island.ModeClock {
+		t.Fatalf("mode after second queued seek echo = %v, want clock", islandInstance.Mode())
+	}
+
+	externalAt := echo2At.Add(10 * time.Millisecond)
+	extIntent := worker.SeekedIntentTime(9, 15*time.Second, externalAt)
+	if !extIntent.Equal(externalAt) {
+		t.Fatalf("SeekedIntentTime(external) = %v, want externalAt %v", extIntent, externalAt)
+	}
+	islandInstance.ApplyMediaSeekedWithIntent(9, 15*time.Second, externalAt, extIntent, externalAt)
+	if islandInstance.Mode() != island.ModeMedia {
+		t.Fatalf("mode after external Seeked = %v, want media", islandInstance.Mode())
+	}
+}
+
+func TestMediaWorkerUnanchoredRelativeSeekDoesNotMisclassifyExternalSeeked(t *testing.T) {
+	base := time.Now()
+	islandInstance := island.NewHeadless(base)
+	defer islandInstance.Close()
+	media := island.MediaInfo{
+		Title: "Track", Artist: "Artist", Playing: true, Visible: true,
+		Length: 100 * time.Second, CanControl: true, CanPlay: true, CanPause: true,
+		CanSeek: true, TrackGeneration: 9,
+	}
+	islandInstance.SetMedia(media, base)
+
+	blockCall := make(chan struct{})
+	onEnter := make(chan struct{}, 1)
+	client := &fakeMediaClient{
+		track: mpris.NowPlaying{
+			Title: "Track", Artists: []string{"Artist"}, TrackID: "/track/1",
+			Playing: true, Length: 100 * time.Second,
+			CanControl: true, CanPlay: true, CanPause: true, CanSeek: true,
+			TrackGeneration: 9,
+		},
+		ok:          true,
+		owner:       ":1.55",
+		blockCall:   blockCall,
+		onCallEnter: onEnter,
+	}
+	outcomes := make(chan mediaSeekOutcome, 2)
+	worker := newMediaWorker(client, time.Second, outcomes)
+
+	oldIssued := base.Add(-2 * time.Second)
+	prefAt := base.Add(-time.Second)
+	if !islandInstance.SelectCompactMode(island.ModeClock, prefAt) {
+		t.Fatal("Clock choice rejected")
+	}
+
+	done := make(chan mediaSeekOutcome, 1)
+	go func() {
+		done <- worker.runSeek(context.Background(), mediaJob{
+			kind:       mediaJobSeekSeconds,
+			verb:       "seek",
+			generation: 9,
+			issuedAt:   oldIssued,
+			seconds:    10 * time.Second,
+		})
+	}()
 	select {
-	case interaction := <-interactions:
-		if interaction.kind != mediaJobPlayPause {
-			t.Fatalf("play-pause interaction kind = %v", interaction.kind)
-		}
-	default:
-		t.Fatal("successful play-pause published no interaction")
+	case <-onEnter:
+	case <-time.After(time.Second):
+		t.Fatal("relative seek did not enter CallOwner")
+	}
+
+	// Independent external Seeked while unanchored relative seek is in flight.
+	inFlightExternalAt := time.Now()
+	if got := worker.SeekedIntentTime(9, 80*time.Second, inFlightExternalAt); !got.Equal(inFlightExternalAt) {
+		t.Fatalf("in-flight external Seeked misclassified: got %v, want %v", got, inFlightExternalAt)
+	}
+
+	close(blockCall)
+	if out := <-done; out.err != nil {
+		t.Fatalf("unanchored relative runSeek error: %v", out.err)
+	}
+
+	// Independent external Seeked right after dispatch finishes.
+	afterExternalAt := time.Now()
+	intent := worker.SeekedIntentTime(9, 82*time.Second, afterExternalAt)
+	if !intent.Equal(afterExternalAt) {
+		t.Fatalf("post-dispatch external Seeked misclassified: got %v, want %v", intent, afterExternalAt)
+	}
+	islandInstance.ApplyMediaSeekedWithIntent(9, 82*time.Second, afterExternalAt, intent, afterExternalAt)
+	if islandInstance.Mode() != island.ModeMedia {
+		t.Fatalf("mode after external Seeked = %v, want media", islandInstance.Mode())
 	}
 }

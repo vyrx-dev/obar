@@ -28,7 +28,6 @@ const (
 // daemon. They run outside Island's locks; callers should keep them
 // non-blocking (for example by posting to the main loop).
 type Callbacks struct {
-	OnStopRecording         func()
 	OnStopRecordingInstance func(pid int, startTicks uint64)
 	OnMediaPrev             func(generation uint64)
 	OnMediaPlayPause        func(generation uint64)
@@ -151,28 +150,20 @@ type Island struct {
 	expiries      chan struct{}
 
 	// Effective media presentation state and geometry for the timeline/artwork.
-	mediaViewCompact       bool
-	mediaViewCard          bool
-	mediaCardSession       uint64
-	mediaViewChanges       chan struct{}
-	artwork                *Artwork
-	position               mediaPosition
-	positionStamp          time.Time
-	mediaAuthoritativeGen  uint64
-	mediaAuthoritativeAt   time.Time
-	mediaSettledPosGen     uint64
-	mediaSettledPosEpoch   uint64
-	mediaSettledPosAt      time.Time
-	scrub                  mediaScrub
-	gesture                compactGesture
-	paintScale             int32
-	recordingDeadline      time.Time
-	recordingFramePending  bool
-	recordingPaintedKnown  bool
-	recordingPaintedSecond int64
-	recordingStopInFlight  bool
-	stopPress              recordingStopPress
-	bootNowFn              func() (time.Duration, bool)
+	mediaViewCompact      bool
+	mediaViewCard         bool
+	mediaCardSession      uint64
+	mediaViewChanges      chan struct{}
+	artwork               *Artwork
+	position              mediaPosition
+	positionStamp         time.Time
+	mediaAuthoritativeGen uint64
+	mediaAuthoritativeAt  time.Time
+	mediaSettledPosGen    uint64
+	mediaSettledPosEpoch  uint64
+	mediaSettledPosAt     time.Time
+	scrub                 mediaScrub
+	paintScale            int32
 
 	// Wallpaper picker state and demand wake channel.
 	wallpaper            *wallpaperState
@@ -452,13 +443,6 @@ func (i *Island) Close() {
 	i.mediaFramePending = false
 	i.mediaEpoch = time.Time{}
 	i.scrub = mediaScrub{}
-	i.gesture = compactGesture{}
-	i.stopPress = recordingStopPress{}
-	i.recordingDeadline = time.Time{}
-	i.recordingFramePending = false
-	i.recordingPaintedKnown = false
-	i.recordingPaintedSecond = 0
-	i.recordingStopInFlight = false
 	i.position = mediaPosition{}
 	i.mediaAuthoritativeGen = 0
 	i.mediaAuthoritativeAt = time.Time{}
@@ -550,12 +534,6 @@ func (i *Island) scheduleTimerLocked(now time.Time) {
 	if i.mediaDeadlineEligibleLocked() {
 		if !ok || i.mediaDeadline.Before(next) {
 			next = i.mediaDeadline
-			ok = true
-		}
-	}
-	if i.recordingDeadlineEligibleLocked() && !i.recordingDeadline.IsZero() {
-		if !ok || i.recordingDeadline.Before(next) {
-			next = i.recordingDeadline
 			ok = true
 		}
 	}
@@ -694,8 +672,6 @@ func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
 	i.notifyMediaViewLocked()
 	i.notifyWallpaperDemandLocked()
 	scrubChanged := i.cleanupScrubLocked(now)
-	i.compactGestureCancelOnStateChangeLocked()
-	i.cancelInvalidStopPressLocked()
 
 	allowed := mediaAnimationAllowed(i.state, i.closed, i.externalPacing.Load())
 	if !allowed {
@@ -709,13 +685,6 @@ func (i *Island) finishUpdateLocked(now time.Time, force bool) islandAction {
 		}
 		if animating || i.geom.Animating() {
 			i.mediaDeadline = time.Time{}
-		}
-	}
-	recordingEligible := i.recordingDeadlineEligibleLocked()
-	if !recordingEligible || animating || i.geom.Animating() || allowed {
-		i.recordingDeadline = time.Time{}
-		if !recordingEligible {
-			i.recordingFramePending = false
 		}
 	}
 	i.scheduleTimerLocked(now)
@@ -1048,11 +1017,7 @@ func (i *Island) Tick(now time.Time) {
 		i.mediaDeadline = time.Time{}
 		eligible = mediaAnimationAllowed(i.state, i.closed, i.externalPacing.Load()) && !i.geom.Animating()
 	}
-	recordingExpired := !i.recordingDeadline.IsZero() && !now.Before(i.recordingDeadline)
-	if recordingExpired {
-		i.recordingDeadline = time.Time{}
-	}
-	action := i.finishUpdateLocked(now, (mediaExpired && eligible) || (recordingExpired && i.recordingDeadlineEligibleLocked()))
+	action := i.finishUpdateLocked(now, mediaExpired && eligible)
 	i.mu.Unlock()
 	i.applyAction(action)
 }
@@ -1169,9 +1134,7 @@ func (i *Island) SetMedia(media MediaInfo, now time.Time) bool {
 			i.mediaSettledPosEpoch = 0
 			i.mediaSettledPosAt = time.Time{}
 			i.mediaTimelineRev.Add(1)
-			if oldMedia.TrackGeneration != media.TrackGeneration || !media.Visible {
-				i.artwork = nil
-			}
+			i.artwork = nil
 		case oldMedia.Playing != media.Playing || oldMedia.Paused != media.Paused ||
 			mediaRate(oldMedia.Rate) != mediaRate(media.Rate) || oldMedia.Length != media.Length:
 			// Playback, rate or length change: rebase the anchor using the
@@ -1197,8 +1160,40 @@ func (i *Island) SetMedia(media MediaInfo, now time.Time) bool {
 	return changed
 }
 
-// SetRecording updates the persistent recording badge.
-func (i *Island) SetRecording(recording bool, now time.Time) bool {
+// selectCompactPreferenceLocked applies one directional preference choice and
+// returns whether it was accepted plus whether the visible mode changed. State
+// selection and geometry reconciliation stay inside the caller's lock.
+func (i *Island) selectCompactPreferenceLocked(mode Mode, now time.Time) (accepted, changed bool) {
+	if i == nil || i.closed || i.state == nil {
+		return false, false
+	}
+	oldMode := i.state.Mode
+	accepted, _ = i.state.SelectCompact(mode, now)
+	return accepted, i.state.Mode != oldMode
+}
+
+// SelectCompactMode is the public IPC entry point for choosing the compact
+// resting Clock or Media view. Hidden preference updates run the normal update
+// path while preserving any covering panel, OSD or workspace hold.
+func (i *Island) SelectCompactMode(mode Mode, now time.Time) bool {
+	if i == nil {
+		return false
+	}
+	i.mu.Lock()
+	if i.closed {
+		i.mu.Unlock()
+		return false
+	}
+	accepted, changed := i.selectCompactPreferenceLocked(mode, now)
+	action := i.finishUpdateLocked(now, changed)
+	i.mu.Unlock()
+	i.applyAction(action)
+	return accepted
+}
+
+// SetRecording installs one recording observation. Compact recording shows a
+// status dot; the expanded panel ignores recording changes without repainting.
+func (i *Island) SetRecording(info RecordingState, now time.Time) bool {
 	if i == nil {
 		return false
 	}
@@ -1208,106 +1203,12 @@ func (i *Island) SetRecording(recording bool, now time.Time) bool {
 		return false
 	}
 	i.state.Tick(now)
-	old := i.state.RecordingInfo
-	changed := i.state.SetRecording(recording)
-	if changed {
-		i.resetRecordingStopStateLocked(old, i.state.RecordingInfo)
-		i.recordingDeadline = time.Time{}
-		i.recordingFramePending = false
-	}
-	action := i.finishUpdateLocked(now, changed)
-	i.mu.Unlock()
-	i.applyAction(action)
-	return changed
-}
-
-// SetRecordingState installs one detailed recording observation from the
-// system backend. Identical snapshots skip invalidation; identity changes
-// reset stop capture and in-flight UI state immediately.
-func (i *Island) SetRecordingState(info RecordingState, now time.Time) bool {
-	if i == nil {
-		return false
-	}
-	i.mu.Lock()
-	if i.closed {
-		i.mu.Unlock()
-		return false
-	}
-	i.state.Tick(now)
-	old := i.state.RecordingInfo
-	changed := i.state.SetRecordingState(info, now)
-	if changed {
-		i.resetRecordingStopStateLocked(old, i.state.RecordingInfo)
-		i.recordingDeadline = time.Time{}
-		i.recordingFramePending = false
-	}
-	action := i.finishUpdateLocked(now, changed)
-	i.mu.Unlock()
-	i.applyAction(action)
-	return changed
-}
-
-func (i *Island) resetRecordingStopStateLocked(oldInfo, newInfo RecordingState) {
-	if !newInfo.Active || !newInfo.StartKnown ||
-		oldInfo.PID != newInfo.PID || oldInfo.StartTicks != newInfo.StartTicks || !oldInfo.StartKnown {
-		i.stopPress = recordingStopPress{}
-		if !newInfo.Active || oldInfo.PID != newInfo.PID || oldInfo.StartTicks != newInfo.StartTicks {
-			i.recordingStopInFlight = false
-		}
-	}
-}
-
-// CompleteRecordingStop clears the busy Stop state for one identity-tagged
-// stop operation (success or failure) without hiding the recording status
-// itself; the recording display remains until the backend confirms exit.
-func (i *Island) CompleteRecordingStop(pid int, startTicks uint64, now time.Time) bool {
-	if i == nil {
-		return false
-	}
-	i.mu.Lock()
-	if i.closed || i.state == nil {
-		i.mu.Unlock()
-		return false
-	}
-	if !i.recordingStopInFlight {
-		i.mu.Unlock()
-		return false
-	}
-	info := i.state.RecordingInfo
-	if info.Active && info.StartKnown && info.PID > 0 && info.StartTicks > 0 &&
-		(info.PID != pid || info.StartTicks != startTicks) {
-		i.mu.Unlock()
-		return false
-	}
-	i.recordingStopInFlight = false
-	force := recordingTimeVisible(i.state)
+	changed := i.state.SetRecording(info, now)
+	force := changed && i.state.Mode != ModeExpanded
 	action := i.finishUpdateLocked(now, force)
 	i.mu.Unlock()
 	i.applyAction(action)
-	return true
-}
-
-// SetRecordingStopInFlight controls the dimmed/busy expanded Stop state while
-// the backend stop operation runs.
-func (i *Island) SetRecordingStopInFlight(inFlight bool, now time.Time) bool {
-	if i == nil {
-		return false
-	}
-	i.mu.Lock()
-	if i.closed {
-		i.mu.Unlock()
-		return false
-	}
-	if i.recordingStopInFlight == inFlight {
-		i.mu.Unlock()
-		return false
-	}
-	i.recordingStopInFlight = inFlight
-	force := i.state != nil && recordingTimeVisible(i.state)
-	action := i.finishUpdateLocked(now, force)
-	i.mu.Unlock()
-	i.applyAction(action)
-	return true
+	return changed
 }
 
 // Panel returns the active panel kind, or PanelNone while resting.
@@ -1653,14 +1554,12 @@ func (i *Island) ApplyMediaPosition(position time.Duration, generation, session,
 	return true
 }
 
-// ApplyMediaInteraction records one successful manual media action from the
-// bounded worker. Play/pause deliberately waits for the authoritative MPRIS
-// playback snapshot so a suppressed playing track never flashes Clock -> Media
-// -> Clock. Successful previous/next/seek actions clear the preference only
-// when they still match the selected generation and occurred after the latest
-// manual Clock preference.
-func (i *Island) ApplyMediaInteraction(kind MediaInteractionKind, generation uint64, issuedAt, now time.Time) bool {
-	if i == nil || kind == MediaInteractionPlayPause {
+// ApplyMediaInteraction clears a manual Clock preference after one successful
+// manual media action (previous/next or seek) when it still targets the selected
+// generation and was issued at or after the latest preference. It reports
+// whether the visible mode changed.
+func (i *Island) ApplyMediaInteraction(generation uint64, issuedAt, now time.Time) bool {
+	if i == nil {
 		return false
 	}
 	i.mu.Lock()
@@ -1668,15 +1567,19 @@ func (i *Island) ApplyMediaInteraction(kind MediaInteractionKind, generation uin
 		i.mu.Unlock()
 		return false
 	}
+	oldMode := i.state.Mode
+	oldPanel := i.state.Panel()
 	i.state.Tick(now)
-	if !i.state.MediaInteractedAt(generation, issuedAt, now) {
+	expired := i.state.Mode != oldMode || i.state.Panel() != oldPanel
+	changed := i.state.MediaInteractedAt(generation, issuedAt, now)
+	if !changed && !expired {
 		i.mu.Unlock()
 		return false
 	}
 	action := i.finishUpdateLocked(now, true)
 	i.mu.Unlock()
 	i.applyAction(action)
-	return true
+	return changed
 }
 
 // ApplyMediaSeeked consumes an MPRIS Seeked position and signal timestamp
@@ -1684,6 +1587,14 @@ func (i *Island) ApplyMediaInteraction(kind MediaInteractionKind, generation uin
 // authoritative signal timestamp for this track generation, and ending any
 // scrub preview on the same track.
 func (i *Island) ApplyMediaSeeked(generation uint64, position time.Duration, at, now time.Time) bool {
+	return i.ApplyMediaSeekedWithIntent(generation, position, at, at, now)
+}
+
+// ApplyMediaSeekedWithIntent consumes an MPRIS Seeked position using at for
+// timeline ordering and intentAt for Clock-preference correlation so an older
+// local seek's Seeked echo cannot undo a newer Clock choice while external
+// seeks still switch to Media.
+func (i *Island) ApplyMediaSeekedWithIntent(generation uint64, position time.Duration, at, intentAt, now time.Time) bool {
 	if i == nil {
 		return false
 	}
@@ -1708,6 +1619,9 @@ func (i *Island) ApplyMediaSeeked(generation uint64, position time.Duration, at,
 	if at.IsZero() {
 		at = now
 	}
+	if intentAt.IsZero() {
+		intentAt = at
+	}
 	hadPreview := (i.scrub.active || i.scrub.pending) && i.scrub.generation == generation
 	if hadPreview {
 		i.cancelScrubCaptureLocked(now)
@@ -1717,7 +1631,7 @@ func (i *Island) ApplyMediaSeeked(generation uint64, position time.Duration, at,
 	if freshAuthoritative {
 		i.mediaAuthoritativeGen = generation
 		i.mediaAuthoritativeAt = at
-		preferenceChanged = i.state.MediaInteractedAt(generation, at, now)
+		preferenceChanged = i.state.MediaInteractedAt(generation, intentAt, now)
 	}
 	i.position = mediaPosition{
 		generation: generation,
@@ -1798,14 +1712,6 @@ func (i *Island) CompleteMediaSeek(generation, seekOpID, seekEpoch uint64, targe
 	if previewMatch {
 		i.cancelScrubCaptureLocked(now)
 	}
-	preferenceChanged := false
-	if applyTarget || previewMatch {
-		interactionAt := dispatchedAt
-		if interactionAt.IsZero() {
-			interactionAt = now
-		}
-		preferenceChanged = i.state.MediaInteractedAt(generation, interactionAt, now)
-	}
 	if applyTarget {
 		if target < 0 {
 			target = 0
@@ -1837,8 +1743,8 @@ func (i *Island) CompleteMediaSeek(generation, seekOpID, seekEpoch uint64, targe
 		newKnown = true
 		newElapsed = i.position.elapsed(now, playing, media.Rate, media.Length)
 	}
-	force := preferenceChanged || (mediaCardVisible(i.state) &&
-		(previewMatch || i.mediaTimelineRepaintNeededLocked(media.Length, oldKnown, oldElapsed, newKnown, newElapsed)))
+	force := mediaCardVisible(i.state) &&
+		(previewMatch || i.mediaTimelineRepaintNeededLocked(media.Length, oldKnown, oldElapsed, newKnown, newElapsed))
 	action := i.finishUpdateLocked(now, force)
 	i.mu.Unlock()
 	i.applyAction(action)
@@ -1967,14 +1873,10 @@ func (i *Island) SetExternalPacing(enabled bool) {
 		i.mediaFramePending = false
 		i.mediaEpoch = time.Time{}
 		i.lastMediaPaint = time.Time{}
-		i.recordingDeadline = time.Time{}
-		i.recordingFramePending = false
 		if !i.closed && i.state != nil {
 			i.scheduleTimerLocked(i.currentTime())
 		}
 	} else if !i.closed && i.state != nil {
-		i.recordingDeadline = time.Time{}
-		i.recordingFramePending = false
 		i.scheduleTimerLocked(i.currentTime())
 	}
 	i.mu.Unlock()
@@ -2075,14 +1977,6 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 	if !i.mediaEpoch.IsZero() {
 		eqTime = eqElapsed(i.mediaEpoch, now)
 	}
-	recordingElapsed, recordingKnown := i.recordingFrameValuesLocked()
-	if i.state.Recording && recordingKnown {
-		i.recordingPaintedKnown = true
-		i.recordingPaintedSecond = int64(recordingElapsed / time.Second)
-	} else {
-		i.recordingPaintedKnown = false
-		i.recordingPaintedSecond = 0
-	}
 	recordingPID, recordingStartTicks := 0, uint64(0)
 	if i.state.Recording {
 		recordingPID = i.state.RecordingInfo.PID
@@ -2093,15 +1987,13 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 		Panel:               i.state.Panel(),
 		Now:                 now,
 		Recording:           i.state.Recording,
-		RecordingElapsed:    recordingElapsed,
-		RecordingKnown:      recordingKnown,
-		RecordingBusy:       i.recordingStopInFlight,
 		RecordingPID:        recordingPID,
 		RecordingStartTicks: recordingStartTicks,
 		OSD:                 i.state.OSD,
 		Workspaces:          i.state.Workspaces,
 		WorkspaceDots:       i.paintedGeom.WorkspaceDots,
 		WorkspaceDotCount:   i.paintedGeom.WorkspaceDotCount,
+		WorkspaceSelected:   i.paintedGeom.WorkspaceSelected,
 		Media:               i.state.Media,
 		Artwork:             i.artwork,
 		EQElapsed:           eqTime,
@@ -2124,12 +2016,6 @@ func (i *Island) draw(pixels []byte, width, height, stride, scale int32) {
 			i.mediaDeadline = time.Time{}
 			i.scheduleTimerLocked(now)
 		}
-	}
-	if i.recordingDeadlineEligibleLocked() {
-		i.recordingFramePending = true
-	} else {
-		i.recordingFramePending = false
-		i.recordingDeadline = time.Time{}
 	}
 	closed := i.closed
 	i.mu.Unlock()
@@ -2208,29 +2094,6 @@ func (i *Island) onFrame() {
 			action.invalidate = true
 		} else {
 			i.mediaDeadline = target
-		}
-	}
-	recordingAllowed := i.recordingDeadlineEligibleLocked()
-	switch {
-	case !recordingAllowed:
-		i.recordingDeadline = time.Time{}
-		i.recordingFramePending = false
-	case animating || wasAnimating || wallActive || wallWas || allowed:
-		i.recordingDeadline = time.Time{}
-	case i.recordingFramePending:
-		i.recordingFramePending = false
-		if bootNow, ok := i.recordingBootNow(); ok && i.state != nil {
-			elapsedNow, nowKnown := recordingElapsedAtBoot(i.state.RecordingInfo, bootNow)
-			if nowKnown != i.recordingPaintedKnown ||
-				(nowKnown && int64(elapsedNow/time.Second) != i.recordingPaintedSecond) {
-				// The painted duration is already stale after a delayed
-				// callback: request exactly one immediate refresh instead of
-				// leaving the old second on screen until the next boundary.
-				i.recordingDeadline = time.Time{}
-				action.invalidate = true
-			} else {
-				i.recordingDeadline = nextRecordingDeadline(now, i.state.RecordingInfo.StartBoot, bootNow)
-			}
 		}
 	}
 	i.scheduleTimerLocked(now)
@@ -2340,9 +2203,11 @@ func (i *Island) updateScrubLocked(x int32) bool {
 
 func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
 	now := i.currentTime()
-	var callback func()
 	var mediaCallback func(uint64)
 	var mediaGeneration uint64
+	var stopPID int
+	var stopTicks uint64
+	hasStop := false
 	i.mu.Lock()
 	if i.closed {
 		i.mu.Unlock()
@@ -2353,9 +2218,6 @@ func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
 		i.mu.Unlock()
 		return
 	}
-	if i.gesture.active {
-		i.cancelCompactGestureLocked()
-	}
 	panel := i.state.Panel()
 	action := islandAction{}
 	if panel == PanelNone {
@@ -2363,13 +2225,17 @@ func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
 		case wl.BtnLeft:
 			switch target {
 			case HitRecording:
-				// Compact recording is status-only; ignore stale compact stop hits.
-			case HitPill:
-				if compactGestureMode(i.state.Mode) {
-					i.beginCompactGestureLocked(x, y, pressID)
-					i.mu.Unlock()
-					return
+				info := i.state.RecordingInfo
+				if i.state.Recording && i.state.Panel() == PanelNone &&
+					i.state.Mode != ModeExpanded && i.hits.Mode == i.state.Mode &&
+					i.hits.Panel == PanelNone && i.hits.HasRecording &&
+					info.Active && info.PID > 0 && info.StartTicks > 0 &&
+					i.hits.RecordingPID == info.PID &&
+					i.hits.RecordingStartTicks == info.StartTicks &&
+					containsPoint(i.hits.Recording, x, y) {
+					stopPID, stopTicks, hasStop = info.PID, info.StartTicks, true
 				}
+			case HitPill:
 				if i.panelEnabled(PanelMedia) {
 					i.state.SetPanel(PanelMedia, now)
 					action = i.finishUpdateLocked(now, true)
@@ -2401,25 +2267,6 @@ func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
 				}
 			}
 			switch target {
-			case HitRecording:
-				i.state.TouchPanel(now)
-				info := i.state.RecordingInfo
-				if panel == PanelMedia && i.mediaCardHitsActiveLocked() &&
-					i.hits.HasRecording && i.hits.RecordingStopEnabled &&
-					i.hits.RecordingPID > 0 && i.hits.RecordingStartTicks > 0 &&
-					i.state.Recording && info.Active && info.StartKnown &&
-					info.PID == i.hits.RecordingPID && info.StartTicks == i.hits.RecordingStartTicks &&
-					!i.recordingStopInFlight && containsPoint(i.hits.Recording, x, y) {
-					i.stopPress = recordingStopPress{
-						active:     true,
-						pressID:    pressID,
-						pid:        i.hits.RecordingPID,
-						startTicks: i.hits.RecordingStartTicks,
-						panel:      panel,
-						rect:       i.hits.Recording,
-					}
-				}
-				action = i.finishUpdateLocked(now, false)
 			case HitSeek:
 				if i.mediaCardHitsActiveLocked() {
 					if i.beginScrubLocked(x, pressID, now) {
@@ -2474,11 +2321,11 @@ func (i *Island) onPress(x, y int32, button uint32, pressID uint64) {
 	}
 	i.mu.Unlock()
 	i.applyAction(action)
-	if callback != nil {
-		callback()
-	}
 	if mediaCallback != nil {
 		mediaCallback(mediaGeneration)
+	}
+	if hasStop && i.callbacks.OnStopRecordingInstance != nil {
+		i.callbacks.OnStopRecordingInstance(stopPID, stopTicks)
 	}
 }
 
@@ -2489,41 +2336,27 @@ func (i *Island) onMotion(x, y int32, pressID uint64) {
 		i.mu.Unlock()
 		return
 	}
-	if i.scrub.active {
-		if i.scrub.pressID != pressID {
-			i.mu.Unlock()
-			return
-		}
-		if !mediaCardVisible(i.state) || !i.state.Media.Visible || !mediaSeekEnabled(i.state.Media) ||
-			i.scrub.generation != i.state.Media.TrackGeneration || i.scrub.length != i.state.Media.Length {
-			i.cancelScrubCaptureLocked(now)
-			i.positionStamp = now
-			action := i.finishUpdateLocked(now, false)
-			i.mu.Unlock()
-			i.applyAction(action)
-			return
-		}
-		if !i.updateScrubLocked(x) {
-			i.mu.Unlock()
-			return
-		}
+	if !i.scrub.active || i.scrub.pressID != pressID {
+		i.mu.Unlock()
+		return
+	}
+	if !mediaCardVisible(i.state) || !i.state.Media.Visible || !mediaSeekEnabled(i.state.Media) ||
+		i.scrub.generation != i.state.Media.TrackGeneration || i.scrub.length != i.state.Media.Length {
+		i.cancelScrubCaptureLocked(now)
 		i.positionStamp = now
-		action := i.finishUpdateLocked(now, true)
+		action := i.finishUpdateLocked(now, false)
 		i.mu.Unlock()
 		i.applyAction(action)
 		return
 	}
-	if i.stopPress.active {
-		if i.stopPress.pressID == pressID && !containsPoint(i.stopPress.rect, x, y) {
-			i.stopPress = recordingStopPress{}
-		}
+	if !i.updateScrubLocked(x) {
 		i.mu.Unlock()
 		return
 	}
-	if i.gesture.active {
-		i.consumeCompactMotionLocked(x, y, pressID)
-	}
+	i.positionStamp = now
+	action := i.finishUpdateLocked(now, true)
 	i.mu.Unlock()
+	i.applyAction(action)
 }
 
 func (i *Island) onRelease(x, y int32, button uint32, pressID uint64) {
@@ -2536,104 +2369,43 @@ func (i *Island) onRelease(x, y int32, button uint32, pressID uint64) {
 		i.mu.Unlock()
 		return
 	}
-	if i.scrub.active {
-		if i.scrub.pressID != pressID {
-			i.mu.Unlock()
-			return
-		}
-		if !mediaCardVisible(i.state) || !i.state.Media.Visible || !mediaSeekEnabled(i.state.Media) ||
-			i.scrub.generation != i.state.Media.TrackGeneration || i.scrub.length != i.state.Media.Length {
-			i.cancelScrubCaptureLocked(now)
-			i.positionStamp = now
-			action := i.finishUpdateLocked(now, false)
-			i.mu.Unlock()
-			i.applyAction(action)
-			return
-		}
-		previewChanged := i.updateScrubLocked(x)
-		generation := i.scrub.generation
-		target := i.scrub.elapsed
-		seekOpID := i.scrub.seekOpID
-		if seekOpID == 0 {
-			seekOpID = NextMediaSeekOpID()
-			i.scrub.seekOpID = seekOpID
-		}
-		i.scrub.active = false
-		i.scrub.pending = true
-		i.scrub.pressID = 0
+	if !i.scrub.active || i.scrub.pressID != pressID {
+		i.mu.Unlock()
+		return
+	}
+	if !mediaCardVisible(i.state) || !i.state.Media.Visible || !mediaSeekEnabled(i.state.Media) ||
+		i.scrub.generation != i.state.Media.TrackGeneration || i.scrub.length != i.state.Media.Length {
+		i.cancelScrubCaptureLocked(now)
 		i.positionStamp = now
-		if i.state.Panel() != PanelNone {
-			i.state.SetPanelIdlePaused(false, now)
-		}
-		action := i.finishUpdateLocked(now, previewChanged)
-		callback := i.callbacks.OnMediaSeek
-		i.mu.Unlock()
-		i.applyAction(action)
-		if callback != nil && !callback(target, generation, seekOpID) {
-			// A saturated pointer queue cannot enqueue the seek; discard the
-			// preview and restore the prior anchor without resubmitting.
-			i.FailMediaSeek(generation, seekOpID, time.Now())
-		}
-		return
-	}
-	if i.stopPress.active {
-		if i.stopPress.pressID != pressID {
-			i.mu.Unlock()
-			return
-		}
-		press := i.stopPress
-		i.stopPress = recordingStopPress{}
-		info := i.state.RecordingInfo
-		valid := i.state.Panel() == press.panel && press.panel == PanelMedia &&
-			i.mediaCardHitsActiveLocked() && i.hits.HasRecording &&
-			i.hits.RecordingStopEnabled &&
-			i.hits.RecordingPID == press.pid && i.hits.RecordingStartTicks == press.startTicks &&
-			containsPoint(press.rect, x, y) &&
-			i.state.Recording && info.Active && info.StartKnown &&
-			info.PID == press.pid && info.StartTicks == press.startTicks &&
-			!i.recordingStopInFlight
-		var callback func()
-		var instancePID int
-		var instanceTicks uint64
-		hasInstance := false
-		if valid {
-			i.recordingStopInFlight = true
-			i.state.TouchPanel(now)
-			if i.callbacks.OnStopRecordingInstance != nil {
-				instancePID, instanceTicks, hasInstance = press.pid, press.startTicks, true
-			} else if i.callbacks.OnStopRecording != nil {
-				callback = i.callbacks.OnStopRecording
-			}
-		}
-		action := i.finishUpdateLocked(now, valid)
-		i.mu.Unlock()
-		i.applyAction(action)
-		if hasInstance {
-			i.callbacks.OnStopRecordingInstance(instancePID, instanceTicks)
-		} else if callback != nil {
-			callback()
-		}
-		return
-	}
-	if i.gesture.active {
-		if i.gesture.pressID != pressID {
-			i.mu.Unlock()
-			return
-		}
-		action, swipe, expand := i.finishCompactGestureLocked(x, y, pressID, now)
-		if swipe != 0 {
-			action = i.handleCompactSwipeLocked(swipe, now)
-		} else if expand {
-			if i.panelEnabled(PanelMedia) {
-				i.state.SetPanel(PanelMedia, now)
-				action = i.finishUpdateLocked(now, true)
-			}
-		}
+		action := i.finishUpdateLocked(now, false)
 		i.mu.Unlock()
 		i.applyAction(action)
 		return
 	}
+	previewChanged := i.updateScrubLocked(x)
+	generation := i.scrub.generation
+	target := i.scrub.elapsed
+	seekOpID := i.scrub.seekOpID
+	if seekOpID == 0 {
+		seekOpID = NextMediaSeekOpID()
+		i.scrub.seekOpID = seekOpID
+	}
+	i.scrub.active = false
+	i.scrub.pending = true
+	i.scrub.pressID = 0
+	i.positionStamp = now
+	if i.state.Panel() != PanelNone {
+		i.state.SetPanelIdlePaused(false, now)
+	}
+	action := i.finishUpdateLocked(now, previewChanged)
+	callback := i.callbacks.OnMediaSeek
 	i.mu.Unlock()
+	i.applyAction(action)
+	if callback != nil && !callback(target, generation, seekOpID) {
+		// A saturated pointer queue cannot enqueue the seek; discard the
+		// preview and restore the prior anchor without resubmitting.
+		i.FailMediaSeek(generation, seekOpID, time.Now())
+	}
 }
 
 func (i *Island) onCancel(pressID uint64) {
@@ -2643,24 +2415,16 @@ func (i *Island) onCancel(pressID uint64) {
 		i.mu.Unlock()
 		return
 	}
-	if i.scrub.active && i.scrub.pressID == pressID {
-		visible := mediaCardVisible(i.state)
-		i.cancelScrubCaptureLocked(now)
-		i.positionStamp = now
-		action := i.finishUpdateLocked(now, visible)
-		i.mu.Unlock()
-		i.applyAction(action)
-		return
-	}
-	if i.stopPress.active && i.stopPress.pressID == pressID {
-		i.stopPress = recordingStopPress{}
+	if !i.scrub.active || i.scrub.pressID != pressID {
 		i.mu.Unlock()
 		return
 	}
-	if i.gesture.active && i.gesture.pressID == pressID {
-		i.cancelCompactGestureLocked()
-	}
+	visible := mediaCardVisible(i.state)
+	i.cancelScrubCaptureLocked(now)
+	i.positionStamp = now
+	action := i.finishUpdateLocked(now, visible)
 	i.mu.Unlock()
+	i.applyAction(action)
 }
 
 func (i *Island) onCatcherPress(button uint32) {
@@ -2677,6 +2441,46 @@ func (i *Island) onCatcherPress(button uint32) {
 	}
 	i.state.SetPanel(PanelNone, now)
 	action := i.finishUpdateLocked(now, true)
+	i.mu.Unlock()
+	i.applyAction(action)
+}
+
+func (i *Island) onHorizontalScroll(x, y int32, notches int, first bool) {
+	if i == nil || notches == 0 {
+		return
+	}
+	now := i.currentTime()
+	i.mu.Lock()
+	if i.closed || i.state == nil {
+		i.mu.Unlock()
+		return
+	}
+	panel := i.state.Panel()
+	if panel == PanelWallpaper {
+		action := i.scrollWallpaperLocked(notches, now)
+		i.mu.Unlock()
+		i.applyAction(action)
+		return
+	}
+	if !first || panel != PanelNone {
+		i.mu.Unlock()
+		return
+	}
+	if i.state.Mode != ModeClock && i.state.Mode != ModeMedia {
+		i.mu.Unlock()
+		return
+	}
+	if i.hits.Mode != i.state.Mode || i.hits.Panel != PanelNone ||
+		!containsPoint(i.hits.Pill, x, y) {
+		i.mu.Unlock()
+		return
+	}
+	destination := ModeClock
+	if notches < 0 {
+		destination = ModeMedia
+	}
+	_, changed := i.selectCompactPreferenceLocked(destination, now)
+	action := i.finishUpdateLocked(now, changed)
 	i.mu.Unlock()
 	i.applyAction(action)
 }

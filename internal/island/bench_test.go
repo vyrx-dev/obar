@@ -60,10 +60,12 @@ func benchmarkDraw(b *testing.B, scale int32) {
 	faces := testFaces(b, scale)
 	pixels, width, height, stride := benchBuffer(scale, ModeClock)
 	frame := clockBenchFrame()
+	var cache mediaTextCache
+	benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for iteration := 0; iteration < b.N; iteration++ {
-		benchSinkHits = Draw(pixels, width, height, stride, scale, frame, faces)
+		benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
 	}
 }
 
@@ -78,10 +80,13 @@ func benchmarkDrawCompactMedia(b *testing.B, scale int32) {
 	}
 	frame.EQElapsed = 7 * theme.IslandEQInterval
 	frame.Artwork = benchArtwork(scale)
+	var cache mediaTextCache
+	benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for iteration := 0; iteration < b.N; iteration++ {
-		benchSinkHits = Draw(pixels, width, height, stride, scale, frame, faces)
+		frame.EQElapsed += theme.IslandEQInterval
+		benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
 	}
 }
 
@@ -99,10 +104,13 @@ func benchmarkDrawExpandedArt(b *testing.B, scale int32) {
 	frame.MediaPosition = 93 * time.Second
 	frame.EQElapsed = 7 * theme.IslandEQInterval
 	frame.Artwork = benchArtwork(scale)
+	var cache mediaTextCache
+	benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for iteration := 0; iteration < b.N; iteration++ {
-		benchSinkHits = Draw(pixels, width, height, stride, scale, frame, faces)
+		frame.EQElapsed += theme.IslandEQInterval
+		benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
 	}
 }
 
@@ -137,10 +145,12 @@ func benchmarkDrawExpanded(b *testing.B, scale int32) {
 	faces := testFaces(b, scale)
 	pixels, width, height, stride := benchBuffer(scale, ModeExpanded)
 	frame := expandedBenchFrame()
+	var cache mediaTextCache
+	benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for iteration := 0; iteration < b.N; iteration++ {
-		benchSinkHits = Draw(pixels, width, height, stride, scale, frame, faces)
+		benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
 	}
 }
 
@@ -209,10 +219,12 @@ func benchmarkWallpaperDraw(b *testing.B, scale int32, scrolling bool) {
 	width, height := WideWidth*scale, WideHeight*scale
 	stride := width * 4
 	pixels := make([]byte, int(stride*height))
+	var cache mediaTextCache
+	benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for iteration := 0; iteration < b.N; iteration++ {
-		benchSinkHits = Draw(pixels, width, height, stride, scale, frame, faces)
+		benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
 	}
 }
 
@@ -238,6 +250,7 @@ func benchmarkMorph(b *testing.B, scale int32, target Mode, interval time.Durati
 			Visible: true,
 		}
 	}
+	var cache mediaTextCache
 	b.ReportAllocs()
 	b.ResetTimer()
 	for iteration := 0; iteration < b.N; iteration++ {
@@ -249,10 +262,11 @@ func benchmarkMorph(b *testing.B, scale int32, target Mode, interval time.Durati
 			geometry.StepAt(now)
 			frame := targetFrameBase
 			frame.Now = now
+			frame.EQElapsed += interval
 			frame.PillW = geometry.W
 			frame.PillH = geometry.H
 			frame.PillRadius = geometry.Radius
-			benchSinkHits = Draw(pixels, width, height, stride, scale, frame, faces)
+			benchSinkHits = drawWithCache(pixels, width, height, stride, scale, frame, faces, &cache)
 		}
 	}
 }

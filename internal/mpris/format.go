@@ -9,7 +9,7 @@ const maxMediaRunes = 55
 // joined with ", ". A field that is missing is omitted rather than leaving a
 // dangling separator, and a track with neither field is not shown at all.
 func Format(artists []string, title string) (string, bool) {
-	artistText := strings.Join(cleanArtists(artists), ", ")
+	artistText := strings.Join(CleanArtists(artists), ", ")
 	title = strings.TrimSpace(title)
 
 	switch {
@@ -48,7 +48,8 @@ func capRunes(s string, max int) string {
 	return string(runes[:max-1]) + "…"
 }
 
-func cleanArtists(artists []string) []string {
+// CleanArtists trims and drops empty artist names while preserving order.
+func CleanArtists(artists []string) []string {
 	cleaned := make([]string, 0, len(artists))
 	for _, artist := range artists {
 		if artist = strings.TrimSpace(artist); artist != "" {

@@ -33,6 +33,10 @@ func TestPillCommandFromArgs(t *testing.T) {
 		{args: []string{"--pill", "expand"}, action: "expand"},
 		{args: []string{"--pill=expand"}, action: "expand"},
 		{args: []string{"--pill", "collapse"}, action: "collapse"},
+		{args: []string{"--pill", "clock"}, action: "clock"},
+		{args: []string{"--pill=media"}, action: "media"},
+		{args: []string{"--pill", "player"}, action: "player"},
+		{args: []string{"--pill=clock", "media"}, err: "conflicting pill commands"},
 		{args: []string{"--pill=bogus"}, err: "unknown pill command"},
 		{args: []string{"--pill", "bogus"}, err: "unknown pill command"},
 		{args: []string{"--pill", "toggle", "extra"}, err: "unexpected argument"},
@@ -502,6 +506,9 @@ func TestParseIPCRequest(t *testing.T) {
 		{line: "pill toggle", kind: ipcKindPill, verb: "toggle"},
 		{line: "pill expand", kind: ipcKindPill, verb: "expand"},
 		{line: "pill collapse", kind: ipcKindPill, verb: "collapse"},
+		{line: "pill clock", kind: ipcKindPill, verb: "clock"},
+		{line: "pill media", kind: ipcKindPill, verb: "media"},
+		{line: "pill player", kind: ipcKindPill, verb: "player"},
 		{line: "pill bogus", problem: "error unknown pill command"},
 		{line: "pill expand extra", problem: "error too many arguments"},
 		{line: "media", problem: "error media needs"},
@@ -570,9 +577,16 @@ func TestIPCRoundTripOverRealServer(t *testing.T) {
 			reply := "error unknown"
 			switch request.kind {
 			case ipcKindPill:
-				if request.verb == "collapse" {
+				switch request.verb {
+				case "collapse":
 					reply = "ok collapsed"
-				} else {
+				case "clock":
+					reply = "ok clock"
+				case "media":
+					reply = "ok media"
+				case "player":
+					reply = "ok expanded"
+				default:
 					reply = "ok expanded"
 				}
 			case ipcKindMedia:
@@ -595,6 +609,9 @@ func TestIPCRoundTripOverRealServer(t *testing.T) {
 		{line: "pill toggle", reply: "expanded"},
 		{line: "pill expand", reply: "expanded"},
 		{line: "pill collapse", reply: "collapsed"},
+		{line: "pill clock", reply: "clock"},
+		{line: "pill media", reply: "media"},
+		{line: "pill player", reply: "expanded"},
 		{line: "media play-pause", reply: "play-pause"},
 		{line: "media next", reply: "next"},
 		{line: "media prev", reply: "prev"},
@@ -882,7 +899,9 @@ func TestCLIHelpConflictAndOneShotDispatch(t *testing.T) {
 		t.Errorf("--help exit = %d, want 0", code)
 	}
 	for _, want := range []string{
-		"opill --pill [toggle|expand|collapse|wallpaper]",
+		"opill --pill [toggle|expand|collapse|wallpaper|clock|media|player]",
+		"clock/media choose the resting view",
+		"player opens the media card",
 		"opill --media <play-pause|next|prev|seek ±seconds|percent>",
 		"opill --wall [open|next|prev|random|set <index>]",
 		"opill --osd brightness <0..100>",
@@ -910,6 +929,9 @@ func TestCLIHelpConflictAndOneShotDispatch(t *testing.T) {
 		{args: []string{"--media", "next", "--bench-hz", "120"}, want: "cannot combine --media and --bench-hz"},
 		{args: []string{"--switch", "bogus"}, want: "invalid switch target"},
 		{args: []string{"--pill", "bogus"}, want: "unknown pill command"},
+		{args: []string{"--pill", "clock", "extra"}, want: "unexpected argument"},
+		{args: []string{"--pill=media", "clock"}, want: "conflicting pill commands"},
+		{args: []string{"--pill", "clock", "--media", "next"}, want: "cannot combine --pill and --media"},
 		{args: []string{"--wall", "bogus"}, want: "unknown wallpaper command"},
 		{args: []string{"--wall", "open", "1"}, want: "unexpected argument"},
 		{args: []string{"--wall", "set", "-1"}, want: "non-negative index"},
@@ -973,22 +995,66 @@ func TestCLIHelpConflictAndOneShotDispatch(t *testing.T) {
 		t.Fatal("obar saw no CLI osd line")
 	}
 
-	stdout, stderr, code = run(oneShotEnv, "--pill", "toggle")
-	if code != 1 || stdout != "" || !strings.Contains(stderr, "opill: pill: not running") {
-		t.Errorf("CLI --pill toggle without opill: code=%d stdout=%q stderr=%q", code, stdout, stderr)
-	}
-	select {
-	case line := <-lines:
-		t.Errorf("CLI --pill fell back to obar: %q", line)
-	default:
+	for _, verb := range []string{"toggle", "clock", "media", "player"} {
+		stdout, stderr, code = run(oneShotEnv, "--pill", verb)
+		if code != 1 || stdout != "" || !strings.Contains(stderr, "opill: pill: not running") {
+			t.Errorf("CLI --pill %s without opill: code=%d stdout=%q stderr=%q", verb, code, stdout, stderr)
+		}
+		select {
+		case line := <-lines:
+			t.Errorf("CLI --pill %s fell back to obar: %q", verb, line)
+		default:
+		}
 	}
 	if _, err := os.Stat(filepath.Join(configHome, "opill", "config.toml")); !os.IsNotExist(err) {
 		t.Fatalf("a one-shot CLI command seeded config.toml: %v", err)
 	}
 
+	// New pill verbs travel over the private opill socket and return replies.
+	opillPath := filepath.Join(runtimeDir, "opill-wayland-1.sock")
+	pillLines := make(chan string, 4)
+	pillServer := startFakeIPC(t, opillPath, func(line string) string {
+		pillLines <- line
+		switch line {
+		case "pill clock":
+			return "ok clock"
+		case "pill media":
+			return "error no playing media"
+		case "pill player":
+			return "ok expanded"
+		default:
+			return "error unexpected"
+		}
+	})
+	for _, tc := range []struct {
+		verb   string
+		stdout string
+		stderr string
+		code   int
+	}{
+		{"clock", "ok clock\n", "", 0},
+		{"media", "", "no playing media", 1},
+		{"player", "ok expanded\n", "", 0},
+	} {
+		stdout, stderr, code = run(oneShotEnv, "--pill", tc.verb)
+		if code != tc.code || stdout != tc.stdout || (tc.stderr != "" && !strings.Contains(stderr, tc.stderr)) ||
+			(tc.stderr == "" && stderr != "") {
+			t.Errorf("CLI --pill %s: code=%d stdout=%q stderr=%q, want code=%d stdout=%q stderr~%q",
+				tc.verb, code, stdout, stderr, tc.code, tc.stdout, tc.stderr)
+		}
+		select {
+		case line := <-pillLines:
+			if line != "pill "+tc.verb {
+				t.Errorf("opill socket saw %q, want pill %s", line, tc.verb)
+			}
+		case <-time.After(time.Second):
+			t.Errorf("opill socket saw no CLI pill %s line", tc.verb)
+		}
+	}
+	pillServer.Close()
+
 	// Negative seek operands pass through the real flag parser without a --
 	// separator and travel over the wire as `media seek -10`.
-	opillPath := filepath.Join(runtimeDir, "opill-wayland-1.sock")
 	mediaLines := make(chan string, 4)
 	startFakeIPC(t, opillPath, func(line string) string {
 		mediaLines <- line
@@ -1052,41 +1118,52 @@ func TestHandleIPCRequestCapturesDeadlineAndContextAtIngress(t *testing.T) {
 	}
 }
 
-func TestRecordingInstanceStopCompletesOnSuccessAndFailure(t *testing.T) {
-	completions := make(chan recordingStopCompletion, 4)
-	target := recordingStopTarget{pid: 42, startTicks: 777}
-	// Success still posts an identity-tagged completion so a successful
-	// override that exits without terminating the recorder cannot leave the
-	// Stop button permanently busy.
-	if err := runRecordingInstanceStop(context.Background(), target, completions,
-		func(ctx context.Context, pid int, ticks uint64) error {
-			if pid != 42 || ticks != 777 {
-				t.Fatalf("stop target = (%d, %d), want (42, 777)", pid, ticks)
-			}
-			return nil
-		}); err != nil {
-		t.Fatalf("success stop error = %v", err)
+func TestRecordingDotAndIPCStopShareSingleFlight(t *testing.T) {
+	var calls atomic.Int32
+	var inFlight atomic.Bool
+	var wg sync.WaitGroup
+	started := make(chan struct{})
+	release := make(chan struct{})
+	dotStop := func(context.Context) error {
+		calls.Add(1)
+		close(started)
+		<-release
+		return nil
+	}
+	ipcStop := func(context.Context) error {
+		calls.Add(1)
+		return nil
+	}
+	recording := func() (bool, error) { return true, nil }
+
+	// The compact dot's targeted request enters the shared single-flight guard.
+	if reply := requestRecordingStop(context.Background(), recording, &inFlight, &wg, dotStop, nil); reply != "ok stopping" {
+		t.Fatalf("dot stop reply = %q, want ok stopping", reply)
 	}
 	select {
-	case got := <-completions:
-		if got.pid != target.pid || got.startTicks != target.startTicks {
-			t.Fatalf("completion = %+v, want target %+v", got, target)
-		}
+	case <-started:
 	case <-time.After(time.Second):
-		t.Fatal("successful stop posted no completion")
+		t.Fatal("dot stop did not start")
 	}
-	// Failure also posts completion so busy clears for retry.
-	wantErr := errors.New("stop failed")
-	if err := runRecordingInstanceStop(context.Background(), target, completions,
-		func(ctx context.Context, pid int, ticks uint64) error { return wantErr }); !errors.Is(err, wantErr) {
-		t.Fatalf("failure stop error = %v, want %v", err, wantErr)
+	// The IPC stop while the dot request is in flight is rejected without
+	// dispatching its global stop.
+	if reply := requestRecordingStop(context.Background(), recording, &inFlight, &wg, ipcStop, nil); reply != "error busy" {
+		t.Fatalf("IPC stop during dot stop reply = %q, want error busy", reply)
 	}
-	select {
-	case got := <-completions:
-		if got.pid != target.pid || got.startTicks != target.startTicks {
-			t.Fatalf("failure completion = %+v, want target %+v", got, target)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("failed stop posted no completion")
+	if calls.Load() != 1 {
+		t.Fatalf("stop calls while dot in flight = %d, want 1", calls.Load())
+	}
+	close(release)
+	wg.Wait()
+	if inFlight.Load() || calls.Load() != 1 {
+		t.Fatalf("after dot stop inFlight=%v calls=%d, want false/1", inFlight.Load(), calls.Load())
+	}
+	// Once the dot request finishes the shared guard admits IPC stop again.
+	if reply := requestRecordingStop(context.Background(), recording, &inFlight, &wg, ipcStop, nil); reply != "ok stopping" {
+		t.Fatalf("IPC stop after dot reply = %q, want ok stopping", reply)
+	}
+	wg.Wait()
+	if calls.Load() != 2 || inFlight.Load() {
+		t.Fatalf("final calls=%d inFlight=%v, want 2/false", calls.Load(), inFlight.Load())
 	}
 }

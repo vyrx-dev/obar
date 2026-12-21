@@ -55,12 +55,12 @@ func TestRecordingRunningDetectsSupportedRecorders(t *testing.T) {
 		t.Run(recorder.name, func(t *testing.T) {
 			root := t.TempDir()
 			writeRecorderProc(t, root, "100", recorder.comm, recorder.cmdline, 1000, "S (sleeping)", "12345")
-			active, err := newClient().recordingRunningForUID(root, 200, 1000)
+			_, active, err := newClient().recordingDetailForUID(root, 200, 1000)
 			if err != nil {
-				t.Fatalf("recordingRunningForUID() error = %v", err)
+				t.Fatalf("recordingDetailForUID() error = %v", err)
 			}
 			if !active {
-				t.Errorf("recordingRunningForUID() = false while %s is running", recorder.name)
+				t.Errorf("recordingDetailForUID() = false while %s is running", recorder.name)
 			}
 		})
 	}
@@ -78,12 +78,12 @@ func TestRecordingRunningRejectsFalsePositivesOtherUsersAndZombies(t *testing.T)
 	// Zombie recorder owned by current user.
 	writeRecorderProc(t, root, "105", "wl-screenrec\n", "/usr/bin/wl-screenrec\x00", 1000, "Z (zombie)", "104")
 
-	active, err := newClient().recordingRunningForUID(root, 999, 1000)
+	_, active, err := newClient().recordingDetailForUID(root, 999, 1000)
 	if err != nil {
-		t.Fatalf("recordingRunningForUID() error = %v", err)
+		t.Fatalf("recordingDetailForUID() error = %v", err)
 	}
 	if active {
-		t.Error("recordingRunningForUID() = true, want false for false-positives, other-UID, and zombie processes")
+		t.Error("recordingDetailForUID() = true, want false for false-positives, other-UID, and zombie processes")
 	}
 }
 
@@ -92,12 +92,12 @@ func TestRecordingRunningSkipsSelf(t *testing.T) {
 	writeRecorderProc(t, root, "100", "gpu-screen-reco\n", "/usr/bin/gpu-screen-recorder\x00", 1000, "S (sleeping)", "100")
 	writeRecorderProc(t, root, "200", "sleep\n", "sleep\x0010\x00", 1000, "S (sleeping)", "101")
 
-	active, err := newClient().recordingRunningForUID(root, 100, 1000)
+	_, active, err := newClient().recordingDetailForUID(root, 100, 1000)
 	if err != nil {
-		t.Fatalf("recordingRunningForUID() error = %v", err)
+		t.Fatalf("recordingDetailForUID() error = %v", err)
 	}
 	if active {
-		t.Error("recordingRunningForUID() = true with only obar's own pid matching")
+		t.Error("recordingDetailForUID() = true with only obar's own pid matching")
 	}
 }
 
@@ -106,7 +106,7 @@ func TestRecordingRevalidatesCachedPID(t *testing.T) {
 	c := newClient()
 	check := func(wantPID string) {
 		t.Helper()
-		active, err := c.recordingRunningForUID(root, 999, 1000)
+		_, active, err := c.recordingDetailForUID(root, 999, 1000)
 		if err != nil || active != (wantPID != "") || c.recorderPID != wantPID {
 			t.Fatalf("active=%v pid=%q err=%v, want pid %q", active, c.recorderPID, err, wantPID)
 		}
@@ -123,8 +123,8 @@ func TestRecordingRevalidatesCachedPID(t *testing.T) {
 
 func TestRecordingRunningHealthyProc(t *testing.T) {
 	// The real /proc read is cheap and checks the path the ticker uses.
-	if _, err := newClient().recordingRunning(procRootPath, os.Getpid()); err != nil {
-		t.Fatalf("recordingRunning(%q) error = %v", procRootPath, err)
+	if _, _, err := newClient().recordingDetail(procRootPath, os.Getpid()); err != nil {
+		t.Fatalf("recordingDetail(%q) error = %v", procRootPath, err)
 	}
 }
 
@@ -496,81 +496,16 @@ func writeRecorderProc(t *testing.T, root, pid, comm, cmdline string, uid int, s
 	}
 }
 
-func BenchmarkRecordingRunning(b *testing.B) {
+func BenchmarkRecordingDetail(b *testing.B) {
 	c := newClient()
 	for b.Loop() {
-		if _, err := c.recordingRunning(procRootPath, os.Getpid()); err != nil {
+		if _, _, err := c.recordingDetail(procRootPath, os.Getpid()); err != nil {
 			b.Fatal(err)
 		}
 	}
 }
 
-func TestRecordingStartBootTickRatesAndOverflowBounds(t *testing.T) {
-	for _, ticks := range []int64{100, 250, 1000} {
-		startTicks := uint64(123456)
-		got, ok := recordingStartBoot(startTicks, ticks)
-		if !ok {
-			t.Fatalf("recordingStartBoot(%d, %d) rejected", startTicks, ticks)
-		}
-		seconds := startTicks / uint64(ticks)
-		remainder := startTicks % uint64(ticks)
-		want := time.Duration(seconds)*time.Second + time.Duration(remainder*1_000_000_000/uint64(ticks))
-		if got != want {
-			t.Fatalf("ticks %d: startBoot = %v, want %v", ticks, got, want)
-		}
-	}
-	for _, ticks := range []int64{0, -100, int64(maxClockTicksPerSecond) + 1} {
-		if _, ok := recordingStartBoot(100, ticks); ok {
-			t.Fatalf("recordingStartBoot accepted invalid tick rate %d", ticks)
-		}
-	}
-	if _, ok := recordingStartBoot(^uint64(0), 100); ok {
-		t.Fatal("recordingStartBoot accepted overflowing tick count")
-	}
-}
-
-func TestClockTicksPerSecondReadsAuxvOnceAndValidates(t *testing.T) {
-	oldAuxv := auxvReader
-	defer func() {
-		auxvReader = oldAuxv
-		resetClockTicksCache()
-	}()
-	calls := 0
-	auxvReader = func() ([][2]uintptr, error) {
-		calls++
-		return [][2]uintptr{{uintptr(unix.AT_CLKTCK), 250}}, nil
-	}
-	resetClockTicksCache()
-	if ticks, ok := clockTicksPerSecond(); !ok || ticks != 250 {
-		t.Fatalf("clockTicksPerSecond = (%d, %v), want (250, true)", ticks, ok)
-	}
-	if ticks, ok := clockTicksPerSecond(); !ok || ticks != 250 || calls != 1 {
-		t.Fatalf("cached clockTicksPerSecond = (%d, %v) calls=%d", ticks, ok, calls)
-	}
-
-	auxvReader = func() ([][2]uintptr, error) { return [][2]uintptr{}, nil }
-	resetClockTicksCache()
-	if _, ok := clockTicksPerSecond(); ok {
-		t.Fatal("missing AT_CLKTCK reported known")
-	}
-	auxvReader = func() ([][2]uintptr, error) { return nil, errors.New("auxv unavailable") }
-	resetClockTicksCache()
-	if _, ok := clockTicksPerSecond(); ok {
-		t.Fatal("auxv error reported known tick rate")
-	}
-}
-
-func TestRecordingDetailIdentityStartTimeReplacementAndUnknownTicks(t *testing.T) {
-	oldAuxv := auxvReader
-	defer func() {
-		auxvReader = oldAuxv
-		resetClockTicksCache()
-	}()
-	auxvReader = func() ([][2]uintptr, error) {
-		return [][2]uintptr{{uintptr(unix.AT_CLKTCK), 100}}, nil
-	}
-	resetClockTicksCache()
-
+func TestRecordingDetailIdentityReplacementAndUnknownTicks(t *testing.T) {
 	root := t.TempDir()
 	writeRecorderProc(t, root, "100", "wf-recorder\n", "/usr/bin/wf-recorder\x00", 1000, "S (sleeping)", "12345")
 	writeRecorderProc(t, root, "200", "gpu-screen-reco\n", "/usr/bin/gpu-screen-recorder\x00", 1000, "S (sleeping)", "99999")
@@ -582,8 +517,8 @@ func TestRecordingDetailIdentityStartTimeReplacementAndUnknownTicks(t *testing.T
 	if info.PID != 100 && info.PID != 200 {
 		t.Fatalf("detail PID = %d", info.PID)
 	}
-	if !info.StartKnown || info.StartTicks == 0 || info.StartBoot <= 0 {
-		t.Fatalf("detail start info = %+v, want known", info)
+	if info.StartTicks == 0 {
+		t.Fatalf("detail start info = %+v, want nonzero raw ticks", info)
 	}
 	// Same cached PID with a new start time replaces identity (PID reuse by a
 	// new recorder instance).
@@ -596,30 +531,21 @@ func TestRecordingDetailIdentityStartTimeReplacementAndUnknownTicks(t *testing.T
 	}
 	writeRecorderProc(t, root, pidText, comm, cmdline, 1000, "S (sleeping)", "54321")
 	info2, active, err := c.recordingDetailForUID(root, 999, 1000)
-	if err != nil || !active || info2.PID != info.PID || info2.StartTicks != 54321 || info2.StartBoot == info.StartBoot {
+	if err != nil || !active || info2.PID != info.PID || info2.StartTicks != 54321 {
 		t.Fatalf("reused identity = %+v active=%v err=%v, old=%+v", info2, active, err, info)
 	}
-	// Malformed stat preserves active recording with unknown start time.
+	// Malformed stat preserves active recording with unknown start ticks.
 	if err := os.WriteFile(root+"/"+pidText+"/stat", []byte("broken"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	info3, active, err := c.recordingDetailForUID(root, 999, 1000)
-	if err != nil || !active || info3.PID != info.PID || info3.StartKnown {
+	if err != nil || !active || info3.PID != info.PID || info3.StartTicks != 0 {
 		t.Fatalf("malformed stat detail = %+v active=%v err=%v", info3, active, err)
 	}
-	// Snapshot publishes recording and detail together.
+	// Snapshot publishes recording and raw identity together.
 	c.setRecording(true, info2)
 	if snap := c.Snapshot(); !snap.Recording || snap.RecordingInfo != info2 {
 		t.Fatalf("snapshot = %+v, want recording %+v", snap, info2)
-	}
-
-	// Unknown AT_CLKTCK leaves StartKnown false but keeps the active flag.
-	auxvReader = func() ([][2]uintptr, error) { return [][2]uintptr{}, nil }
-	resetClockTicksCache()
-	writeRecorderProc(t, root, pidText, comm, cmdline, 1000, "S (sleeping)", "54321")
-	info4, active, err := c.recordingDetailForUID(root, 999, 1000)
-	if err != nil || !active || info4.PID != info.PID || info4.StartKnown {
-		t.Fatalf("unknown ticks detail = %+v active=%v err=%v", info4, active, err)
 	}
 }
 

@@ -86,7 +86,7 @@ obar --osd brightness <0..100>
 # Companion pill: launch, switch, and control over $XDG_RUNTIME_DIR/opill-$WAYLAND_DISPLAY.sock
 opill [-config PATH] [-opacity opaque|dim] [-output NAME]
 opill --switch [toggle|obar|opill]
-opill --pill [toggle|expand|collapse|wallpaper]
+opill --pill [toggle|expand|collapse|wallpaper|clock|media|player]
 opill --media <play-pause|next|prev>
 opill --media seek <±seconds|percent>
 opill --wall [open|next|prev|random|set <index>]
@@ -103,6 +103,8 @@ Shared keybinding continuity: `--wall [open|next|prev|random|set <index>]` and `
 `obar --wiki` opens the [documentation](https://vyrx-dev.github.io/obar/). `obar --support` opens [Ko-fi](https://ko-fi.com/vyrxx). Both use your default browser through `xdg-open` and work even when the bar is closed. `opill --pill`, `--media`, and `--recording stop` require a running pill on its IPC socket; `--wall` (including bare `opill --wall` / `--wall open`) and `--osd brightness` route to whichever shell is running. Middle-click a resting or expanded pill to open the wallpaper carousel, or middle-click again to close it.
 
 `opill --media seek` accepts signed whole seconds (`+10`, `-10`) or an absolute percentage (`0%`–`100%`), e.g. `opill --media seek +10`, `opill --media seek -10`, or `opill --media seek 50%`. Negative operands work without a `--` separator.
+
+`opill --pill clock` and `opill --pill media` choose the resting compact view and reply `ok clock`, `ok media`, or `error no playing media`; `opill --pill player` opens the media card directly, including the Date/Info fallback, and replies `ok expanded`. On the compact pill a left press expands immediately on press. One horizontal scroll flick chooses one destination: the first notch scrolling right selects Clock, scrolling left returns to playing Media, and further notches or a repeated current choice do nothing. A single red dot marks an active recording on compact views; clicking it requests a targeted stop of the displayed recorder instance after identity revalidation (or runs `OBAR_RECORD_CMD`), with no elapsed timer and no expanded Stop button.
 
 `updates` also answers to `last-update` and `nix`; `memory` also answers to `ram`.
 

@@ -349,16 +349,6 @@ func (c *Canvas) FillVerticalCapsuleF(x, top, bottom, width, radius float64, col
 	if c == nil || width <= 0 || bottom <= top || col.A == 0 {
 		return
 	}
-	if x < 0 {
-		width += x
-		x = 0
-	}
-	if x+width > float64(c.W) {
-		width = float64(c.W) - x
-	}
-	if width <= 0 {
-		return
-	}
 	half := width / 2
 	capR := radius
 	if capR < 0 {
@@ -382,7 +372,16 @@ func (c *Canvas) FillVerticalCapsuleF(x, top, bottom, width, radius float64, col
 		return
 	}
 	x0 := int32(math.Floor(x))
+	if x0 < 0 {
+		x0 = 0
+	}
 	x1 := int32(math.Ceil(x + width))
+	if x1 > c.W {
+		x1 = c.W
+	}
+	if x1 <= x0 {
+		return
+	}
 	var dSamples [4]float64
 	var validSamples [4]bool
 	for px := x0; px < x1; px++ {

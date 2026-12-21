@@ -237,6 +237,9 @@ opill --osd brightness 70</code></pre>
 opill --pill expand
 opill --pill collapse
 opill --pill wallpaper
+opill --pill clock
+opill --pill media
+opill --pill player
 opill --media play-pause
 opill --media next
 opill --media prev
@@ -257,6 +260,8 @@ opill --recording stop</code></pre>
         <thead><tr><th>Command</th><th>Effect</th></tr></thead>
         <tbody>
           <tr><td><code>opill --pill [toggle|expand|collapse|wallpaper]</code></td><td>Toggle, expand or collapse the pill, or idempotently open its wallpaper carousel. Bare <code>--pill</code> toggles. Expand and collapse are idempotent and preserve any higher-priority active OSD.</td></tr>
+          <tr><td><code>opill --pill clock</code>, <code>opill --pill media</code></td><td>Choose the resting compact Clock or Media view and reply <code>ok clock</code> or <code>ok media</code>. Choosing Clock while nothing plays succeeds without pinning future tracks; choosing Media requires visible playing media with a label and otherwise replies <code>error no playing media</code>. A covering panel, OSD or workspace pulse stays visible until it ends, then reveals the chosen view.</td></tr>
+          <tr><td><code>opill --pill player</code></td><td>Open the media card directly and reply <code>ok expanded</code>, including the Date/Info fallback when no player is present. Use <code>--pill media</code> to choose the compact Media resting view instead.</td></tr>
           <tr><td><code>opill --media &lt;play-pause|next|prev&gt;</code></td><td>Send transport control to the selected MPRIS player. <code>playpause</code> is accepted as an alias. Reports a clear error when no player is active.</td></tr>
           <tr><td><code>opill --media seek &lt;±seconds|percent&gt;</code></td><td>Seek relative to the current position by signed whole seconds or jump to an absolute percentage from 0% to 100% when the player allows it.</td></tr>
           <tr><td><code>opill --wall [open|next|prev|random|set &lt;index&gt;]</code></td><td>Open the wallpaper carousel or change the shared wallpaper across outputs. Bare <code>--wall</code> and <code>--wall open</code> both idempotently open; <code>next</code>, <code>prev</code>, <code>random</code> and <code>set</code> apply without creating thumbnail caches or workers.</td></tr>
@@ -265,7 +270,7 @@ opill --recording stop</code></pre>
         </tbody>
       </table>
     </div>
-    <p>Set <code>OBAR_RECORD_CMD</code> to override the recording module's click action and <code>opill --recording stop</code> with a custom command. Without it, both use the native stop helper for <code>gpu-screen-recorder</code>, <code>wf-recorder</code> and <code>wl-screenrec</code>.</p>
+    <p>Set <code>OBAR_RECORD_CMD</code> to override the recording module's click action, the compact pill dot's targeted stop and <code>opill --recording stop</code> with a custom command. Without it, they use the native stop helper for <code>gpu-screen-recorder</code>, <code>wf-recorder</code> and <code>wl-screenrec</code>; the compact dot targets only the displayed recorder instance after identity revalidation, while the bar click and <code>--recording stop</code> stop matching owned recorders globally.</p>
 
     <h3 id="developer-benchmarks">Developer benchmarking</h3>
     <p>These two <code>opill</code> flags drive synthetic morph cycles in a standalone benchmark run. They are real runtime flags, not shipped features, and cannot be combined with one-shot commands.</p>

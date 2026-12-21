@@ -25,10 +25,13 @@ func TestEQContinuousBoundsVelocityIndependenceAndPaused(t *testing.T) {
 	}
 
 	// Sampling at 30 Hz stays inside the compact (4..14) and expanded (6..16)
-	// bounds, with adjacent samples differing by at most 0.41 logical px.
+	// bounds, with adjacent samples bounded by the summed sine amplitudes and a
+	// mean movement floor that catches a slow regression.
 	prev := eqHeights(0, false, true)
 	prevExpanded := eqHeights(0, true, true)
 	var trajectories [5][]float64
+	var movementSum float64
+	var movementCount int
 	for step := 0; step <= 60*30; step++ {
 		elapsed := time.Duration(step) * theme.IslandEQInterval
 		compact := eqHeights(elapsed, false, true)
@@ -47,16 +50,21 @@ func TestEQContinuousBoundsVelocityIndependenceAndPaused(t *testing.T) {
 				t.Fatalf("bar %d expanded offset = %v, want 2", i, diff)
 			}
 			if step > 0 {
-				if delta := math.Abs(compact[i] - prev[i]); delta > 0.41 {
-					t.Fatalf("bar %d 30 Hz delta = %v, want <= 0.41", i, delta)
+				if delta := math.Abs(compact[i] - prev[i]); delta > 1.95 {
+					t.Fatalf("bar %d 30 Hz delta = %v, want <= 1.95", i, delta)
 				}
-				if delta := math.Abs(expanded[i] - prevExpanded[i]); delta > 0.41 {
-					t.Fatalf("bar %d expanded 30 Hz delta = %v, want <= 0.41", i, delta)
+				if delta := math.Abs(expanded[i] - prevExpanded[i]); delta > 1.95 {
+					t.Fatalf("bar %d expanded 30 Hz delta = %v, want <= 1.95", i, delta)
 				}
+				movementSum += math.Abs(compact[i] - prev[i])
+				movementCount++
 			}
 			trajectories[i] = append(trajectories[i], compact[i])
 		}
 		prev, prevExpanded = compact, expanded
+	}
+	if mean := movementSum / float64(movementCount); mean <= 0.75 {
+		t.Fatalf("mean 30 Hz movement = %.3f, want > 0.75", mean)
 	}
 	// No two bars share an identical trajectory.
 	for i := 0; i < 5; i++ {
@@ -214,7 +222,7 @@ func newMediaSchedulingIsland(t *testing.T) (*Island, *fakeClock, *int) {
 	return island, clock, &invalidations
 }
 
-func TestMediaFrameScheduling50msNoCatchUpAndHiddenPauseZeroWork(t *testing.T) {
+func TestMediaFrameScheduling30FPSNoCatchUpAndHiddenPauseZeroWork(t *testing.T) {
 	island, clock, invalidations := newMediaSchedulingIsland(t)
 	playing := MediaInfo{
 		Title: "Track", Artist: "Artist", Playing: true, Visible: true,
@@ -236,7 +244,7 @@ func TestMediaFrameScheduling50msNoCatchUpAndHiddenPauseZeroWork(t *testing.T) {
 		t.Fatalf("media paint state pending=%v lastPaint=%v, want true/%v", pending, lastPaint, clock.now)
 	}
 
-	// The compositor callback arms the next 30 ms deadline.
+	// The compositor callback arms the next 30 FPS interval deadline.
 	clock.now = clock.now.Add(10 * time.Millisecond)
 	island.onFrame()
 	island.mu.Lock()
@@ -827,7 +835,7 @@ func TestExpandedMediaHitsRequireSettledGeometryAndFits(t *testing.T) {
 	frame.Recording = true
 	frame.Media = media
 
-	// Layout does not fit: neither transport/seek nor recorded stop may be hit.
+	// Layout does not fit: neither transport/seek nor recording may be hit.
 	small := frame
 	small.PillW = 200
 	small.PillH = 100
@@ -845,10 +853,11 @@ func TestExpandedMediaHitsRequireSettledGeometryAndFits(t *testing.T) {
 		t.Fatalf("pre-settled expanded hits = %+v, want none", hits)
 	}
 
-	// Settled target geometry exposes hits for actual drawn content.
+	// Settled target geometry exposes transport/seek hits for drawn content,
+	// and recording adds no expanded stop hit.
 	hits = Draw(pixels, width, height, width*4, 1, frame, faces)
-	if !hits.HasTransport || !hits.HasSeek || !hits.HasRecording {
-		t.Fatalf("settled expanded hits = %+v, want transport, seek and recording", hits)
+	if !hits.HasTransport || !hits.HasSeek || hits.HasRecording {
+		t.Fatalf("settled expanded hits = %+v, want transport and seek only", hits)
 	}
 }
 
@@ -1136,8 +1145,11 @@ func TestEQSamplerAndWarmedMediaDrawZeroAllocations(t *testing.T) {
 	compactFrame.Artwork = nil
 	compactFrame.EQElapsed = time.Second
 	compactPixels := make([]byte, int(CompactWidth*CompactHeight*4))
+	var compactCache mediaTextCache
+	benchSinkHits = drawWithCache(compactPixels, CompactWidth, CompactHeight, CompactWidth*4, 1, compactFrame, faces, &compactCache)
 	compactAllocs := testing.AllocsPerRun(20, func() {
-		benchSinkHits = Draw(compactPixels, CompactWidth, CompactHeight, CompactWidth*4, 1, compactFrame, faces)
+		compactFrame.EQElapsed += theme.IslandEQInterval
+		benchSinkHits = drawWithCache(compactPixels, CompactWidth, CompactHeight, CompactWidth*4, 1, compactFrame, faces, &compactCache)
 	})
 	if compactAllocs != 0 {
 		t.Fatalf("warmed compact media Draw allocations = %v, want 0", compactAllocs)
@@ -1154,8 +1166,11 @@ func TestEQSamplerAndWarmedMediaDrawZeroAllocations(t *testing.T) {
 	expandedFrame.MediaPosition = 93 * time.Second
 	expandedFrame.EQElapsed = time.Second
 	expandedPixels := make([]byte, int(ExpandedWidth*ExpandedHeight*4))
+	var expandedCache mediaTextCache
+	benchSinkHits = drawWithCache(expandedPixels, ExpandedWidth, ExpandedHeight, ExpandedWidth*4, 1, expandedFrame, faces, &expandedCache)
 	expandedAllocs := testing.AllocsPerRun(10, func() {
-		benchSinkHits = Draw(expandedPixels, ExpandedWidth, ExpandedHeight, ExpandedWidth*4, 1, expandedFrame, faces)
+		expandedFrame.EQElapsed += theme.IslandEQInterval
+		benchSinkHits = drawWithCache(expandedPixels, ExpandedWidth, ExpandedHeight, ExpandedWidth*4, 1, expandedFrame, faces, &expandedCache)
 	})
 	if expandedAllocs != 0 {
 		t.Fatalf("warmed expanded media Draw allocations = %v, want 0", expandedAllocs)
@@ -1170,8 +1185,11 @@ func TestEQSamplerAndWarmedMediaDrawZeroAllocations(t *testing.T) {
 	artistCompact := targetFrame(ModeMedia, testBase)
 	artistCompact.Media = artistOnly
 	artistCompact.EQElapsed = time.Second
+	var artistCompactCache mediaTextCache
+	benchSinkHits = drawWithCache(compactPixels, CompactWidth, CompactHeight, CompactWidth*4, 1, artistCompact, faces, &artistCompactCache)
 	artistCompactAllocs := testing.AllocsPerRun(20, func() {
-		benchSinkHits = Draw(compactPixels, CompactWidth, CompactHeight, CompactWidth*4, 1, artistCompact, faces)
+		artistCompact.EQElapsed += theme.IslandEQInterval
+		benchSinkHits = drawWithCache(compactPixels, CompactWidth, CompactHeight, CompactWidth*4, 1, artistCompact, faces, &artistCompactCache)
 	})
 	if artistCompactAllocs != 0 {
 		t.Fatalf("artist-only compact media Draw allocations = %v, want 0", artistCompactAllocs)
@@ -1182,8 +1200,11 @@ func TestEQSamplerAndWarmedMediaDrawZeroAllocations(t *testing.T) {
 	artistExpanded.MediaPosKnown = true
 	artistExpanded.MediaPosition = 93 * time.Second
 	artistExpanded.EQElapsed = time.Second
+	var artistExpandedCache mediaTextCache
+	benchSinkHits = drawWithCache(expandedPixels, ExpandedWidth, ExpandedHeight, ExpandedWidth*4, 1, artistExpanded, faces, &artistExpandedCache)
 	artistExpandedAllocs := testing.AllocsPerRun(10, func() {
-		benchSinkHits = Draw(expandedPixels, ExpandedWidth, ExpandedHeight, ExpandedWidth*4, 1, artistExpanded, faces)
+		artistExpanded.EQElapsed += theme.IslandEQInterval
+		benchSinkHits = drawWithCache(expandedPixels, ExpandedWidth, ExpandedHeight, ExpandedWidth*4, 1, artistExpanded, faces, &artistExpandedCache)
 	})
 	if artistExpandedAllocs != 0 {
 		t.Fatalf("artist-only expanded media Draw allocations = %v, want 0", artistExpandedAllocs)
@@ -1216,5 +1237,407 @@ func TestPrepareMediaTextSetsTitleEmptyFlag(t *testing.T) {
 	if artistCompact.PreparedTitleEmpty || artistCompact.PreparedCompactTitle != "Brad Sucks" {
 		t.Fatalf("artist compact prepared = (empty=%v, title=%q), want (false, %q)",
 			artistCompact.PreparedTitleEmpty, artistCompact.PreparedCompactTitle, "Brad Sucks")
+	}
+}
+
+func TestMediaHasPrimaryLabelAvoidsArtistCleanup(t *testing.T) {
+	cases := []struct {
+		media MediaInfo
+		want  bool
+	}{
+		{MediaInfo{}, false},
+		{MediaInfo{Title: "   \t\n"}, false},
+		{MediaInfo{Artist: " , ,  "}, false},
+		{MediaInfo{Title: "Track"}, true},
+		{MediaInfo{Artist: "Brad Sucks,"}, true},
+		{MediaInfo{Title: "\u00a0"}, false},
+		{MediaInfo{Title: " , "}, true},
+	}
+	for _, tc := range cases {
+		if got := mediaHasPrimaryLabel(tc.media); got != tc.want {
+			t.Fatalf("mediaHasPrimaryLabel(%+v) = %v, want %v", tc.media, got, tc.want)
+		}
+	}
+}
+
+func TestStateCompactPreferenceDirectionalLifetimeAndHolds(t *testing.T) {
+	state := NewState()
+	base := testBase
+	state.Tick(base)
+	playing := MediaInfo{
+		Title: "Track", Artist: "Artist", Playing: true, Visible: true,
+		Length: 100 * time.Second, CanControl: true, CanPlay: true, CanPause: true,
+		TrackGeneration: 7,
+	}
+	state.SetMedia(playing, base)
+	if state.Mode != ModeMedia {
+		t.Fatalf("initial mode = %v, want media", state.Mode)
+	}
+	// Choosing Clock from playing media succeeds, changes once, and a repeated
+	// choice does not move the preference timestamp.
+	prefAt := base.Add(time.Second)
+	if accepted, changed := state.SelectCompact(ModeClock, prefAt); !accepted || !changed || state.Mode != ModeClock {
+		t.Fatalf("SelectCompact(Clock) = accepted:%v changed:%v mode:%v", accepted, changed, state.Mode)
+	}
+	if accepted, changed := state.SelectCompact(ModeClock, base.Add(3*time.Second)); !accepted || changed {
+		t.Fatalf("repeated SelectCompact(Clock) = accepted:%v changed:%v, want true/false", accepted, changed)
+	}
+	// Timestamp stayed at the first choice: an action at prefAt+1s clears it.
+	if !state.MediaInteractedAt(7, prefAt.Add(time.Second), base.Add(4*time.Second)) {
+		t.Fatal("fresh interaction after repeated Clock choice did not clear")
+	}
+	if state.Mode != ModeMedia {
+		t.Fatalf("after interaction mode = %v, want media", state.Mode)
+	}
+	// Choosing Media is idempotent while already automatic media.
+	if accepted, changed := state.SelectCompact(ModeMedia, base.Add(5*time.Second)); !accepted || changed {
+		t.Fatalf("automatic Media choice = accepted:%v changed:%v", accepted, changed)
+	}
+
+	// Metadata/rate/capability-only changes keep the Clock preference.
+	if accepted, _ := state.SelectCompact(ModeClock, base.Add(6*time.Second)); !accepted {
+		t.Fatal("Clock preference rejected")
+	}
+	same := playing
+	same.Title = "Corrected Title"
+	same.Rate = 1.5
+	same.CanSeek = true
+	state.SetMedia(same, base.Add(7*time.Second))
+	if state.Mode != ModeClock {
+		t.Fatalf("metadata-only update restored mode %v", state.Mode)
+	}
+	// Workspace, OSD and open-panel holds cover and preserve the preference.
+	state.SetWorkspaces([]Workspace{{ID: 1, Label: "1", Focused: true, Active: true}}, base.Add(8*time.Second))
+	state.SetWorkspaces([]Workspace{
+		{ID: 1, Label: "1"},
+		{ID: 2, Label: "2", Focused: true, Active: true},
+	}, base.Add(8*time.Second+100*time.Millisecond))
+	if state.Mode != ModeWorkspace {
+		t.Fatalf("workspace hold mode = %v", state.Mode)
+	}
+	if got := state.Tick(base.Add(8*time.Second + 100*time.Millisecond + WorkspacePulseDuration)); got != ModeClock {
+		t.Fatalf("after workspace pulse mode = %v, want clock", got)
+	}
+	state.ShowOSD(OSDLevel{Kind: OSDVolume, Percent: 60}, base.Add(11*time.Second))
+	if state.Mode != ModeOSD {
+		t.Fatalf("OSD hold mode = %v", state.Mode)
+	}
+	if got := state.Tick(base.Add(11*time.Second + OSDHoldDuration)); got != ModeClock {
+		t.Fatalf("after OSD mode = %v, want clock", got)
+	}
+	state.SetPanel(PanelMedia, base.Add(14*time.Second))
+	if state.Mode != ModeExpanded {
+		t.Fatalf("panel hold mode = %v", state.Mode)
+	}
+	state.SetPanel(PanelNone, base.Add(15*time.Second))
+	if state.Mode != ModeClock {
+		t.Fatalf("closing panel mode = %v, want preferred clock", state.Mode)
+	}
+
+	// Hidden IPC preference set during OSD/panel updates the underlying choice
+	// while preserving the higher-priority view and deadline.
+	state.ShowOSD(OSDLevel{Kind: OSDVolume, Percent: 50}, base.Add(16*time.Second))
+	if accepted, changed := state.SelectCompact(ModeMedia, base.Add(17*time.Second)); !accepted || changed {
+		t.Fatalf("hidden SelectCompact(Media) = accepted:%v changed:%v, want true/false", accepted, changed)
+	}
+	if state.Mode != ModeOSD {
+		t.Fatalf("hidden preference changed covering mode to %v", state.Mode)
+	}
+	if got := state.Tick(base.Add(16*time.Second + OSDHoldDuration)); got != ModeMedia {
+		t.Fatalf("after OSD expiry hidden preference revealed mode %v, want media", got)
+	}
+	if accepted, changed := state.SelectCompact(ModeClock, base.Add(18*time.Second)); !accepted || !changed {
+		t.Fatal("second Clock preference failed")
+	}
+	state.SetPanel(PanelMedia, base.Add(19*time.Second))
+	if accepted, changed := state.SelectCompact(ModeMedia, base.Add(20*time.Second)); !accepted || changed {
+		t.Fatalf("hidden select in panel = accepted:%v changed:%v", accepted, changed)
+	}
+	if state.Mode != ModeExpanded {
+		t.Fatalf("panel hidden preference changed mode to %v", state.Mode)
+	}
+	state.SetPanel(PanelNone, base.Add(21*time.Second))
+	if state.Mode != ModeMedia {
+		t.Fatalf("after panel close hidden preference mode = %v, want media", state.Mode)
+	}
+
+	// Pause/resume clears preference without a Clock->Media->Clock flash.
+	if accepted, _ := state.SelectCompact(ModeClock, base.Add(22*time.Second)); !accepted {
+		t.Fatal("Clock preference before pause failed")
+	}
+	paused := playing
+	paused.Playing = false
+	paused.Paused = true
+	state.SetMedia(paused, base.Add(23*time.Second))
+	if state.Mode != ModeClock {
+		t.Fatalf("paused mode = %v, want clock", state.Mode)
+	}
+	if accepted, changed := state.SelectCompact(ModeMedia, base.Add(24*time.Second)); accepted || changed {
+		t.Fatalf("Media choice for paused media = accepted:%v changed:%v, want false", accepted, changed)
+	}
+	resumed := playing
+	state.SetMedia(resumed, base.Add(25*time.Second))
+	if state.Mode != ModeMedia {
+		t.Fatalf("resumed mode = %v, want media without pinning", state.Mode)
+	}
+	// Choosing Clock while nothing plays is accepted without pinning future
+	// tracks.
+	state.SetMedia(MediaInfo{}, base.Add(26*time.Second))
+	if accepted, changed := state.SelectCompact(ModeClock, base.Add(27*time.Second)); !accepted || changed {
+		t.Fatalf("Clock choice with no media = accepted:%v changed:%v, want true/false", accepted, changed)
+	}
+	state.SetMedia(playing, base.Add(28*time.Second))
+	if state.Mode != ModeMedia {
+		t.Fatalf("future track auto mode = %v, want unpinned media", state.Mode)
+	}
+	// Track generation change and player loss clear a preference.
+	if accepted, _ := state.SelectCompact(ModeClock, base.Add(29*time.Second)); !accepted {
+		t.Fatal("Clock preference before track change failed")
+	}
+	next := playing
+	next.TrackGeneration = 8
+	state.SetMedia(next, base.Add(30*time.Second))
+	if state.Mode != ModeMedia {
+		t.Fatalf("track change mode = %v, want media", state.Mode)
+	}
+	if accepted, _ := state.SelectCompact(ModeClock, base.Add(31*time.Second)); !accepted {
+		t.Fatal("Clock preference before player loss failed")
+	}
+	state.SetMedia(MediaInfo{}, base.Add(32*time.Second))
+	if state.Mode != ModeClock {
+		t.Fatalf("player loss mode = %v, want clock", state.Mode)
+	}
+	// Stale/wrong-generation interactions never clear a newer preference;
+	// an action behind a covering hold clears the underlying preference.
+	state.SetMedia(next, base.Add(32*time.Second+500*time.Millisecond))
+	if state.Mode != ModeMedia {
+		t.Fatalf("restored track mode = %v, want media", state.Mode)
+	}
+	if accepted, _ := state.SelectCompact(ModeClock, base.Add(33*time.Second)); !accepted {
+		t.Fatal("Clock preference before interaction guards failed")
+	}
+	if state.MediaInteractedAt(8, base.Add(32*time.Second+500*time.Millisecond), base.Add(34*time.Second)) {
+		t.Fatal("stale timestamp cleared preference")
+	}
+	if state.MediaInteractedAt(7, base.Add(34*time.Second), base.Add(34*time.Second)) {
+		t.Fatal("wrong generation cleared preference")
+	}
+	state.ShowOSD(OSDLevel{Kind: OSDVolume, Percent: 50}, base.Add(35*time.Second))
+	if state.MediaInteractedAt(8, base.Add(34*time.Second), base.Add(36*time.Second)) {
+		t.Fatal("interaction behind OSD reported visible mode change")
+	}
+	if state.Mode != ModeOSD {
+		t.Fatalf("interaction behind OSD changed covering mode to %v", state.Mode)
+	}
+	if got := state.Tick(base.Add(35*time.Second + OSDHoldDuration)); got != ModeMedia {
+		t.Fatalf("after held interaction OSD expiry mode = %v, want media", got)
+	}
+}
+
+func TestIslandHiddenPreferenceHoldsViewSignalsGeometryAndSeekedFreshness(t *testing.T) {
+	base := testBase
+	island := NewHeadless(base)
+	stopHeadlessIsland(t, island)
+	clock := &fakeClock{now: base}
+	island.nowFn = clock.Now
+	faces := testFaces(t, 1)
+	island.faces = faces
+	island.callbacks = Callbacks{}
+	island.enabledPanels = PanelMaskAll
+
+	playing := MediaInfo{
+		Title: "Track", Artist: "Artist", Playing: true, Visible: true,
+		Length: 100 * time.Second, CanControl: true, CanPlay: true, CanPause: true, CanSeek: true,
+		TrackGeneration: 7,
+	}
+	island.SetMedia(playing, base)
+	clock.now = clock.now.Add(MorphDuration)
+	island.Advance(clock.now)
+	if island.Mode() != ModeMedia {
+		t.Fatalf("setup mode = %v, want media", island.Mode())
+	}
+	if !island.MediaView().Compact {
+		t.Fatal("playing media compact view not visible")
+	}
+	// Choosing Clock clears compact media visibility and wakes MediaViewChanges.
+	if !island.SelectCompactMode(ModeClock, clock.now) || island.Mode() != ModeClock {
+		t.Fatalf("SelectCompactMode(Clock) mode=%v", island.Mode())
+	}
+	if island.MediaView().Compact {
+		t.Fatal("Clock preference kept compact media visible")
+	}
+	select {
+	case <-island.MediaViewChanges():
+	default:
+		t.Fatal("Clock preference did not signal MediaViewChanges")
+	}
+	// Choosing Media restores visibility and signals again.
+	if !island.SelectCompactMode(ModeMedia, clock.now) || island.Mode() != ModeMedia {
+		t.Fatalf("SelectCompactMode(Media) mode=%v", island.Mode())
+	}
+	if !island.MediaView().Compact {
+		t.Fatal("Media preference did not restore compact media view")
+	}
+	select {
+	case <-island.MediaViewChanges():
+	default:
+		t.Fatal("Media preference restore did not signal MediaViewChanges")
+	}
+
+	// Hidden IPC choice during an open panel preserves the panel and deadline.
+	panelAt := clock.now.Add(time.Second)
+	island.SetPanel(PanelMedia, panelAt)
+	clock.now = panelAt.Add(MorphDuration)
+	island.Advance(clock.now)
+	if island.Mode() != ModeExpanded {
+		t.Fatalf("panel setup mode = %v", island.Mode())
+	}
+	island.mu.Lock()
+	deadlineBefore, ok := island.state.NextExpiry()
+	island.mu.Unlock()
+	if !ok {
+		t.Fatal("panel setup missing expiry")
+	}
+	choiceAt := panelAt.Add(500 * time.Millisecond)
+	if !island.SelectCompactMode(ModeClock, choiceAt) {
+		t.Fatal("hidden IPC Clock choice rejected")
+	}
+	if island.Mode() != ModeExpanded {
+		t.Fatalf("hidden choice changed covering mode to %v", island.Mode())
+	}
+	island.mu.Lock()
+	deadlineAfter, _ := island.state.NextExpiry()
+	island.mu.Unlock()
+	if !deadlineAfter.Equal(deadlineBefore) {
+		t.Fatalf("hidden choice changed panel deadline %v -> %v", deadlineBefore, deadlineAfter)
+	}
+	island.SetPanel(PanelNone, choiceAt.Add(100*time.Millisecond))
+	if island.Mode() != ModeClock {
+		t.Fatalf("panel close revealed mode %v, want chosen clock", island.Mode())
+	}
+
+	// A failed seek interaction does not clear the preference; a fresh
+	// authoritative Seeked clears it, while stale/duplicate timestamps do not.
+	prefAt := choiceAt.Add(200 * time.Millisecond)
+	if !island.SelectCompactMode(ModeClock, prefAt) {
+		t.Fatal("replacement Clock choice failed")
+	}
+	staleSeek := prefAt.Add(-time.Second)
+	clock.now = prefAt.Add(time.Second)
+	island.ApplyMediaSeeked(7, 20*time.Second, staleSeek, clock.now)
+	if island.Mode() != ModeClock {
+		t.Fatalf("stale Seeked cleared preference: mode=%v", island.Mode())
+	}
+	freshSeek := prefAt.Add(500 * time.Millisecond)
+	clock.now = prefAt.Add(2 * time.Second)
+	island.ApplyMediaSeeked(7, 30*time.Second, freshSeek, clock.now)
+	if island.Mode() != ModeMedia {
+		t.Fatalf("fresh Seeked did not clear preference: mode=%v", island.Mode())
+	}
+	// Duplicate/stale Seeked after a newer Clock preference cannot clear it.
+	if !island.SelectCompactMode(ModeClock, clock.now.Add(time.Second)) {
+		t.Fatal("third Clock choice failed")
+	}
+	island.ApplyMediaSeeked(7, 35*time.Second, freshSeek, clock.now.Add(2*time.Second))
+	if island.Mode() != ModeClock {
+		t.Fatalf("duplicate Seeked cleared newer preference: mode=%v", island.Mode())
+	}
+
+	// Calling the IPC wrapper after an OSD deadline expired reconciles the
+	// revealed mode and geometry instead of returning early.
+	if !island.SelectCompactMode(ModeMedia, clock.now.Add(3*time.Second)) {
+		t.Fatal("Media preference before OSD failed")
+	}
+	osdAt := clock.now.Add(4 * time.Second)
+	island.ShowOSD(OSDLevel{Kind: OSDVolume, Percent: 60}, osdAt)
+	clock.now = osdAt.Add(MorphDuration)
+	island.Advance(clock.now)
+	if island.Mode() != ModeOSD {
+		t.Fatalf("OSD setup mode = %v", island.Mode())
+	}
+	expiredAt := osdAt.Add(OSDHoldDuration + time.Second)
+	island.SelectCompactMode(ModeClock, expiredAt)
+	if island.Mode() != ModeClock {
+		t.Fatalf("wrapper after OSD deadline mode = %v, want clock", island.Mode())
+	}
+	clock.now = expiredAt
+	island.Advance(expiredAt.Add(MorphDuration))
+	island.mu.Lock()
+	w := island.geom.W
+	island.mu.Unlock()
+	if w != ClockPillWidth {
+		t.Fatalf("geometry after expired OSD reconcile W = %.1f, want %.1f", w, ClockPillWidth)
+	}
+}
+
+func TestMediaTextCacheKeysCompactWidthAndOnlyExpandedTimelineSeconds(t *testing.T) {
+	faces := testFaces(t, 1)
+	var cache mediaTextCache
+
+	compact := targetFrame(ModeMedia, testBase)
+	compact.Media = MediaInfo{
+		Title: "Island feasibility benchmark track title", Artist: "Artist", Album: "Album",
+		Playing: true, Visible: true, Length: 5 * time.Minute, TrackGeneration: 1,
+	}
+	compact.MediaPosKnown = true
+	compact.MediaPosition = 10*time.Second + 200*time.Millisecond
+	first := compact
+	prepareMediaFrameText(&cache, faces, &first, CompactWidth, 1)
+	firstTitle := first.PreparedCompactTitle
+	if firstTitle == "" {
+		t.Fatal("compact title not prepared")
+	}
+	// A compact timeline second change does not touch compact text: sentinel
+	// survives only if the cache key hits without invalidating.
+	cache.compactTitle = "sentinel"
+	second := compact
+	second.MediaPosition = 12*time.Second + 900*time.Millisecond
+	prepareMediaFrameText(&cache, faces, &second, CompactWidth, 1)
+	if second.PreparedCompactTitle != "sentinel" {
+		t.Fatalf("compact text cache invalidated on timeline change: %q", second.PreparedCompactTitle)
+	}
+	// Effective compact title width participates in the key.
+	narrow := compact
+	narrow.PillW = 150
+	narrowed := narrow
+	prepareMediaFrameText(&cache, faces, &narrowed, CompactWidth, 1)
+	if narrowed.PreparedCompactTitle == "sentinel" || narrowed.PreparedCompactTitle == firstTitle {
+		t.Fatalf("compact title width did not invalidate/ellipsize: %q (wide %q)", narrowed.PreparedCompactTitle, firstTitle)
+	}
+
+	// Expanded card text caches the displayed timeline seconds and updates
+	// when the whole second changes.
+	expanded := targetFrame(ModeExpanded, testBase)
+	expanded.Media = MediaInfo{
+		Title: "Long expanded track title", Artist: "Artist", Album: "Album",
+		Playing: true, Visible: true, Length: 5 * time.Minute, TrackGeneration: 1,
+	}
+	expanded.MediaPosKnown = true
+	expanded.MediaPosition = 10*time.Second + 100*time.Millisecond
+	exp1 := expanded
+	prepareMediaFrameText(&cache, faces, &exp1, ExpandedWidth, 1)
+	if exp1.PreparedElapsedText != "0:10" || exp1.PreparedTotalText != "5:00" {
+		t.Fatalf("expanded timeline prepared = %q/%q, want 0:10/5:00", exp1.PreparedElapsedText, exp1.PreparedTotalText)
+	}
+	// Sub-second motion in the same displayed second hits the text cache.
+	cache.cardTitle = "sentinel"
+	expSame := expanded
+	expSame.MediaPosition = 10*time.Second + 900*time.Millisecond
+	prepareMediaFrameText(&cache, faces, &expSame, ExpandedWidth, 1)
+	if expSame.PreparedCardTitle != "sentinel" {
+		t.Fatal("expanded text cache invalidated within the same displayed second")
+	}
+	expNext := expanded
+	expNext.MediaPosition = 11*time.Second + 100*time.Millisecond
+	prepareMediaFrameText(&cache, faces, &expNext, ExpandedWidth, 1)
+	if expNext.PreparedCardTitle == "sentinel" || expNext.PreparedElapsedText != "0:11" {
+		t.Fatalf("expanded timeline second change = title:%q elapsed:%q", expNext.PreparedCardTitle, expNext.PreparedElapsedText)
+	}
+	// Metadata changes invalidate displayed strings.
+	expMeta := expNext
+	expMeta.Media.Title = "Different title"
+	prepareMediaFrameText(&cache, faces, &expMeta, ExpandedWidth, 1)
+	if expMeta.PreparedCardTitle == expNext.PreparedCardTitle {
+		t.Fatal("expanded title change did not invalidate cache")
 	}
 }

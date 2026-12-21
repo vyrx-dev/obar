@@ -71,55 +71,44 @@ type mediaJob struct {
 }
 
 type mediaSeekOutcome struct {
+	kind         mediaJobKind
 	generation   uint64
 	seekOpID     uint64
 	seekEpoch    uint64
 	target       time.Duration
 	hasTarget    bool
 	dispatchedAt time.Time
+	issuedAt     time.Time
 	err          error
 }
 
-// mediaInteraction reports one successfully completed manual media action so
-// the main loop can clear a compact Clock preference only when it still
-// targets the selected track generation and occurred after the preference.
-type mediaInteraction struct {
-	generation uint64
-	kind       mediaJobKind
-	issuedAt   time.Time
+const (
+	localSeekEchoWindow    = 500 * time.Millisecond
+	localSeekEchoTolerance = 2 * time.Second
+	maxLocalSeekRecords    = 8
+)
+
+type localSeekRecord struct {
+	id           uint64
+	generation   uint64
+	issuedAt     time.Time
+	dispatchedAt time.Time
+	finishedAt   time.Time
+	target       time.Duration
+	inFlight     bool
+	consumed     bool
 }
 
 type mediaWorker struct {
 	client        mediaClient
 	timeout       time.Duration
 	outcomes      chan<- mediaSeekOutcome
-	interactions  chan<- mediaInteraction
 	timelineRevFn func() uint64
 	seekEpoch     atomic.Uint64
-}
 
-// SetInteractionSink installs the bounded main-loop notification channel for
-// successful manual media actions. Must be called before Run.
-func (w *mediaWorker) SetInteractionSink(ch chan<- mediaInteraction) {
-	if w == nil {
-		return
-	}
-	w.interactions = ch
-}
-
-func (w *mediaWorker) notifyInteraction(job mediaJob) {
-	if w == nil || w.interactions == nil {
-		return
-	}
-	issuedAt := job.issuedAt
-	if issuedAt.IsZero() {
-		issuedAt = time.Now()
-	}
-	interaction := mediaInteraction{generation: job.generation, kind: job.kind, issuedAt: issuedAt}
-	select {
-	case w.interactions <- interaction:
-	default:
-	}
+	seekMu           sync.Mutex
+	nextLocalSeekID  uint64
+	recentLocalSeeks []localSeekRecord
 }
 
 // SetTimelineRevSource configures the monotonic Island timeline revision reader
@@ -141,12 +130,105 @@ func (w *mediaWorker) SeekEpoch() uint64 {
 	return w.seekEpoch.Load()
 }
 
-func (w *mediaWorker) beginSeekDispatch() {
-	w.seekEpoch.Add(1)
+func (w *mediaWorker) pruneLocalSeeksLocked(now time.Time) {
+	kept := w.recentLocalSeeks[:0]
+	for _, rec := range w.recentLocalSeeks {
+		if rec.consumed {
+			continue
+		}
+		if !rec.inFlight && !now.IsZero() && !rec.finishedAt.IsZero() && now.Sub(rec.finishedAt) > localSeekEchoWindow {
+			continue
+		}
+		kept = append(kept, rec)
+	}
+	if len(kept) > maxLocalSeekRecords {
+		kept = kept[len(kept)-maxLocalSeekRecords:]
+	}
+	w.recentLocalSeeks = kept
 }
 
-func (w *mediaWorker) finishSeekDispatch() uint64 {
-	return w.seekEpoch.Add(1)
+func (w *mediaWorker) beginSeekDispatch(generation uint64, issuedAt, dispatchedAt time.Time, target time.Duration, hasTarget bool) uint64 {
+	w.seekEpoch.Add(1)
+	if !hasTarget || issuedAt.IsZero() {
+		return 0
+	}
+	w.seekMu.Lock()
+	w.pruneLocalSeeksLocked(dispatchedAt)
+	w.nextLocalSeekID++
+	id := w.nextLocalSeekID
+	w.recentLocalSeeks = append(w.recentLocalSeeks, localSeekRecord{
+		id:           id,
+		generation:   generation,
+		issuedAt:     issuedAt,
+		dispatchedAt: dispatchedAt,
+		target:       target,
+		inFlight:     true,
+	})
+	if len(w.recentLocalSeeks) > maxLocalSeekRecords {
+		w.recentLocalSeeks = w.recentLocalSeeks[len(w.recentLocalSeeks)-maxLocalSeekRecords:]
+	}
+	w.seekMu.Unlock()
+	return id
+}
+
+func (w *mediaWorker) finishSeekDispatch(localID uint64, err error) uint64 {
+	finishedAt := time.Now()
+	epoch := w.seekEpoch.Add(1)
+	if localID == 0 {
+		return epoch
+	}
+	w.seekMu.Lock()
+	for idx := range w.recentLocalSeeks {
+		if w.recentLocalSeeks[idx].id != localID {
+			continue
+		}
+		if err != nil {
+			w.recentLocalSeeks[idx].consumed = true
+		} else {
+			w.recentLocalSeeks[idx].inFlight = false
+			w.recentLocalSeeks[idx].finishedAt = finishedAt
+		}
+		break
+	}
+	w.pruneLocalSeeksLocked(finishedAt)
+	w.seekMu.Unlock()
+	return epoch
+}
+
+// SeekedIntentTime correlates an incoming MPRIS Seeked signal against recent
+// dispatched local seeks on the same track generation with a known target
+// position. When the signal matches a local seek echo, it consumes that entry
+// and returns the seek's original issuedAt so queued seeks cannot undo a newer
+// Clock preference; unmatched and unanchored signals keep signalAt.
+func (w *mediaWorker) SeekedIntentTime(generation uint64, position time.Duration, signalAt time.Time) time.Time {
+	if w == nil {
+		return signalAt
+	}
+	w.seekMu.Lock()
+	defer w.seekMu.Unlock()
+	w.pruneLocalSeeksLocked(signalAt)
+	for idx := range w.recentLocalSeeks {
+		rec := &w.recentLocalSeeks[idx]
+		if rec.consumed || rec.generation != generation || rec.issuedAt.IsZero() {
+			continue
+		}
+		if !signalAt.IsZero() && !rec.dispatchedAt.IsZero() && signalAt.Before(rec.dispatchedAt) {
+			continue
+		}
+		if !rec.inFlight && !signalAt.IsZero() && !rec.finishedAt.IsZero() && signalAt.Sub(rec.finishedAt) > localSeekEchoWindow {
+			continue
+		}
+		diff := position - rec.target
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > localSeekEchoTolerance {
+			continue
+		}
+		rec.consumed = true
+		return rec.issuedAt
+	}
+	return signalAt
 }
 
 func newMediaWorker(client mediaClient, timeout time.Duration, outcomes chan<- mediaSeekOutcome) *mediaWorker {
@@ -215,15 +297,18 @@ func (w *mediaWorker) handle(ctx context.Context, job mediaJob) {
 	switch job.kind {
 	case mediaJobPlayPause, mediaJobPrevious, mediaJobNext:
 		err := w.runTransport(jobCtx, job)
-		if err == nil {
-			w.notifyInteraction(job)
+		if err == nil && job.kind != mediaJobPlayPause {
+			issuedAt := job.issuedAt
+			if issuedAt.IsZero() {
+				issuedAt = time.Now()
+			}
+			w.leftoverOutcome(ctx, mediaSeekOutcome{
+				kind: job.kind, generation: job.generation, issuedAt: issuedAt,
+			})
 		}
 		w.finishJob(job, err)
 	case mediaJobSeekSeconds, mediaJobSeekPercent, mediaJobSeekAbsolute:
 		outcome := w.runSeek(jobCtx, job)
-		if outcome.err == nil {
-			w.notifyInteraction(job)
-		}
 		w.finishJob(job, outcome.err)
 		w.leftoverOutcome(ctx, outcome)
 	}
@@ -238,9 +323,11 @@ func (w *mediaWorker) rejectJob(ctx context.Context, job mediaJob, err error) {
 	}
 	if isSeekJob(job.kind) {
 		w.leftoverOutcome(ctx, mediaSeekOutcome{
+			kind:         job.kind,
 			generation:   job.generation,
 			seekOpID:     job.seekOpID,
 			dispatchedAt: time.Time{},
+			issuedAt:     job.issuedAt,
 			err:          err,
 		})
 	}
@@ -461,7 +548,7 @@ func (w *mediaWorker) anchorUsable(job mediaJob, current mpris.NowPlaying) bool 
 }
 
 func (w *mediaWorker) runSeek(ctx context.Context, job mediaJob) mediaSeekOutcome {
-	outcome := mediaSeekOutcome{generation: job.generation, seekOpID: job.seekOpID}
+	outcome := mediaSeekOutcome{kind: job.kind, generation: job.generation, seekOpID: job.seekOpID, issuedAt: job.issuedAt}
 	current, _, err := w.client.SelectedForGeneration(job.generation)
 	if err != nil {
 		outcome.err = err
@@ -502,9 +589,9 @@ func (w *mediaWorker) runSeek(ctx context.Context, job mediaJob) mediaSeekOutcom
 			return outcome
 		}
 		outcome.dispatchedAt = time.Now()
-		w.beginSeekDispatch()
+		localID := w.beginSeekDispatch(job.generation, job.issuedAt, outcome.dispatchedAt, outcome.target, outcome.hasTarget)
 		err = w.client.CallOwner(ctx, owner, "Seek", job.seconds.Microseconds())
-		outcome.seekEpoch = w.finishSeekDispatch()
+		outcome.seekEpoch = w.finishSeekDispatch(localID, err)
 		outcome.err = err
 		return outcome
 
@@ -595,18 +682,18 @@ func (w *mediaWorker) runSeek(ctx context.Context, job mediaJob) mediaSeekOutcom
 		}
 		if mpris.ValidTrackID(current.TrackID) {
 			outcome.dispatchedAt = time.Now()
-			w.beginSeekDispatch()
+			localID := w.beginSeekDispatch(job.generation, job.issuedAt, outcome.dispatchedAt, target, true)
 			err = w.client.CallOwner(ctx, owner, "SetPosition", dbus.ObjectPath(current.TrackID), target.Microseconds())
-			outcome.seekEpoch = w.finishSeekDispatch()
+			outcome.seekEpoch = w.finishSeekDispatch(localID, err)
 		} else {
 			if !positionKnown {
 				outcome.err = errMediaPositionUnavailable
 				return outcome
 			}
 			outcome.dispatchedAt = time.Now()
-			w.beginSeekDispatch()
+			localID := w.beginSeekDispatch(job.generation, job.issuedAt, outcome.dispatchedAt, target, true)
 			err = w.client.CallOwner(ctx, owner, "Seek", (target - currentPosition).Microseconds())
-			outcome.seekEpoch = w.finishSeekDispatch()
+			outcome.seekEpoch = w.finishSeekDispatch(localID, err)
 		}
 		if err == nil {
 			outcome.target = target
@@ -871,7 +958,7 @@ func (t *mediaTimelineState) OnMedia(media island.MediaInfo, cardVisible bool, g
 		generation: media.TrackGeneration,
 		playing:    media.Playing,
 		paused:     media.Paused,
-		rate:       mediaRateValue(media.Rate),
+		rate:       normalizeMediaRate(media.Rate),
 	}
 	t.key = key
 	t.hasKey = true
@@ -994,24 +1081,17 @@ func (s *mediaSyncState) ResyncTimeline(now time.Time) {
 	}
 }
 
-func mediaRateValue(rate float64) float64 {
-	if rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
-		return 1
-	}
-	return rate
-}
-
 // mediaInfoFrom maps MPRIS card data into the comparable island snapshot.
 func mediaInfoFrom(nowPlaying mpris.NowPlaying) island.MediaInfo {
 	return island.MediaInfo{
 		Title:           strings.TrimSpace(nowPlaying.Title),
-		Artist:          cleanJoinedArtists(nowPlaying.Artists),
+		Artist:          strings.Join(mpris.CleanArtists(nowPlaying.Artists), ", "),
 		Album:           strings.TrimSpace(nowPlaying.Album),
 		Playing:         nowPlaying.Playing,
 		Paused:          nowPlaying.Paused,
 		Visible:         true,
 		Length:          nowPlaying.Length,
-		Rate:            mediaRateValue(nowPlaying.Rate),
+		Rate:            normalizeMediaRate(nowPlaying.Rate),
 		CanControl:      nowPlaying.CanControl,
 		CanPlay:         nowPlaying.CanPlay,
 		CanPause:        nowPlaying.CanPause,
@@ -1020,16 +1100,6 @@ func mediaInfoFrom(nowPlaying mpris.NowPlaying) island.MediaInfo {
 		CanSeek:         nowPlaying.CanSeek,
 		TrackGeneration: nowPlaying.TrackGeneration,
 	}
-}
-
-func cleanJoinedArtists(artists []string) string {
-	clean := make([]string, 0, len(artists))
-	for _, artist := range artists {
-		if artist = strings.TrimSpace(artist); artist != "" {
-			clean = append(clean, artist)
-		}
-	}
-	return strings.Join(clean, ", ")
 }
 
 // postMediaJob enqueues a typed job into the bounded FIFO worker queue without

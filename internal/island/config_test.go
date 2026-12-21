@@ -147,13 +147,20 @@ func TestWorkspacePillWidthDynamicAndCompactClock(t *testing.T) {
 		recording bool
 		want      float64
 	}{
+		{0, false, 58},
 		{1, false, 58},
 		{2, false, 58},
 		{3, false, 58},
 		{4, false, 68},
 		{5, false, 78},
-		{8, false, 78}, // clamped to 5
-		{4, true, 148},
+		{6, false, 88},
+		{8, false, 108},
+		{11, false, 138},
+		{12, false, 138}, // clamped to 11
+		{30, false, 138},
+		{4, true, 86},
+		{11, true, 156},
+		{12, true, 156},
 	}
 	for _, tc := range cases {
 		if got := WorkspacePillWidthFor(tc.count, tc.recording); got != tc.want {
@@ -171,8 +178,8 @@ func TestWorkspacePillWidthDynamicAndCompactClock(t *testing.T) {
 	}
 	g.SetTarget(ModeClock, 4, true, testBase)
 	g.StepAt(testBase.Add(MorphDuration))
-	if g.W != 156 {
-		t.Fatalf("recording clock pill width = %.1f, want 156", g.W)
+	if g.W != 94 {
+		t.Fatalf("recording clock pill width = %.1f, want 94", g.W)
 	}
 }
 
@@ -329,5 +336,281 @@ func TestExpandedDrawOmitsWorkspaceLabel(t *testing.T) {
 
 	if !bytes.Equal(withoutWS, withWS) {
 		t.Fatal("expanded pill rendered workspace text/pixels; want workspace label omitted")
+	}
+}
+
+func TestWorkspaceWindowCountsSelectionActiveOnlyAndUrgency(t *testing.T) {
+	// Counts 0/1/4/5/6/8/11/12/30 and first/middle/last selected positions.
+	for _, count := range []int{0, 1, 4, 5, 6, 8, 11, 12, 30} {
+		workspaces := make([]Workspace, count)
+		for i := range workspaces {
+			workspaces[i] = Workspace{ID: uint64(100 + i*7), Idx: i * 3, Label: string(rune('a' + i%26))}
+		}
+		if count == 0 {
+			window, selected := workspaceWindow(workspaces)
+			if len(window) != 0 || selected != -1 {
+				t.Fatalf("empty workspace window = %d/%d, want 0/-1", len(window), selected)
+			}
+			continue
+		}
+		positions := []int{0, count / 2, count - 1}
+		for _, focus := range positions {
+			list := append([]Workspace(nil), workspaces...)
+			for i := range list {
+				list[i].Focused = false
+				list[i].Active = false
+				list[i].Urgent = false
+			}
+			list[focus].Focused = true
+			list[focus].Active = true
+			if focus > 0 {
+				// A second Active flag must not render a second capsule.
+				list[focus-1].Active = true
+			}
+			if count > 1 {
+				urgent := (focus + 1) % count
+				list[urgent].Urgent = true
+			}
+			window, selected := workspaceWindow(list)
+			wantLen := count
+			if wantLen > maxCompactWorkspaces {
+				wantLen = maxCompactWorkspaces
+			}
+			if len(window) != wantLen {
+				t.Fatalf("count %d focus %d window len = %d, want %d", count, focus, len(window), wantLen)
+			}
+			wantSelected := focus
+			if count > maxCompactWorkspaces {
+				start := focus - maxCompactWorkspaces/2
+				if start < 0 {
+					start = 0
+				}
+				if maxStart := count - maxCompactWorkspaces; start > maxStart {
+					start = maxStart
+				}
+				wantSelected = focus - start
+			}
+			if selected != wantSelected {
+				t.Fatalf("count %d focus %d selected slot = %d, want %d", count, focus, selected, wantSelected)
+			}
+			if window[selected].ID != list[focus].ID {
+				t.Fatalf("count %d focus %d selected ID = %d, want %d", count, focus, window[selected].ID, list[focus].ID)
+			}
+			// Nonconsecutive IDs and order are preserved and only the selected
+			// slot renders as the active capsule.
+			activeCapsules := 0
+			for i, ws := range window {
+				dot := workspaceDotTargetFor(ws, i == selected)
+				if i == selected {
+					if dot.W != wsActiveWidth || dot.H != wsActiveHeight {
+						t.Fatalf("count %d focus %d selected dot = %+v, want active capsule", count, focus, dot)
+					}
+					if dot.Color != theme.AccentForeground {
+						t.Fatalf("count %d focus %d active colour = %+v", count, focus, dot.Color)
+					}
+					activeCapsules++
+				} else if dot.W != wsInactiveDiameter || dot.H != wsInactiveDiameter {
+					t.Fatalf("count %d focus %d nonselected dot %d = %+v, want inactive", count, focus, i, dot)
+				}
+			}
+			if activeCapsules != 1 {
+				t.Fatalf("count %d focus %d active capsules = %d, want 1", count, focus, activeCapsules)
+			}
+			// Urgency stays visible on a nonselected dot.
+			if count > 1 {
+				urgentIndex := (focus + 1) % count
+				foundUrgent := false
+				for i, ws := range window {
+					if ws.ID == list[urgentIndex].ID {
+						if ws.Urgent != true {
+							t.Fatalf("urgent workspace lost flag in window for count %d", count)
+						}
+						dot := workspaceDotTargetFor(ws, i == selected)
+						if i != selected && dot.Color != theme.WorkspaceUrgentForeground {
+							t.Fatalf("urgent nonselected dot colour = %+v", dot.Color)
+						}
+						foundUrgent = true
+					}
+				}
+				if !foundUrgent && count <= maxCompactWorkspaces {
+					t.Fatal("urgent workspace missing from small window")
+				}
+			}
+			// Hidden snap uses the same selected window without animating.
+			g := NewGeometry()
+			g.SetWorkspacesAnimated(list, false, testBase)
+			if g.WorkspaceDotCount != wantLen || g.WorkspaceSelected != selected {
+				t.Fatalf("snapped geometry count/selected = %d/%d, want %d/%d", g.WorkspaceDotCount, g.WorkspaceSelected, wantLen, selected)
+			}
+			if g.Animating() {
+				t.Fatal("hidden snap left animation active")
+			}
+			active := 0
+			for i := 0; i < g.WorkspaceDotCount; i++ {
+				if g.WorkspaceDots[i].W == wsActiveWidth {
+					active++
+				}
+			}
+			if count > 0 && active != 1 {
+				t.Fatalf("count %d focus %d snapped active capsules = %d, want 1", count, focus, active)
+			}
+		}
+	}
+
+	// Active-only snapshot (no Focused flag) selects the first Active entry.
+	activeOnly := []Workspace{
+		{ID: 11, Label: "1"},
+		{ID: 22, Label: "2", Active: true},
+		{ID: 33, Label: "3", Active: true},
+	}
+	window, selected := workspaceWindow(activeOnly)
+	if selected != 1 || window[selected].ID != 22 {
+		t.Fatalf("active-only selection = slot %d ID %d, want 1/22", selected, window[selected].ID)
+	}
+	state := NewState()
+	state.Tick(testBase)
+	state.SetWorkspaces(activeOnly, testBase)
+	if state.focusedWorkspaceID != 22 {
+		t.Fatalf("active-only baseline ID = %d, want 22", state.focusedWorkspaceID)
+	}
+	state.SetWorkspaces([]Workspace{
+		{ID: 11, Label: "1"},
+		{ID: 22, Label: "2"},
+		{ID: 33, Label: "3", Active: true},
+	}, testBase.Add(time.Second))
+	if state.Mode != ModeWorkspace {
+		t.Fatalf("active-only focus change mode = %v, want workspace pulse", state.Mode)
+	}
+}
+
+func TestWorkspaceSameSnapshotDoesNotRebaseAnimation(t *testing.T) {
+	g := NewGeometry()
+	first := []Workspace{
+		{ID: 1, Label: "1", Focused: true, Active: true},
+		{ID: 2, Label: "2"},
+		{ID: 3, Label: "3"},
+		{ID: 4, Label: "4"},
+	}
+	second := []Workspace{
+		{ID: 1, Label: "1", Active: true},
+		{ID: 2, Label: "2", Focused: true},
+		{ID: 3, Label: "3"},
+		{ID: 4, Label: "4"},
+	}
+	g.SetWorkspaces(first, testBase)
+	start := testBase.Add(10 * time.Millisecond)
+	if !g.SetWorkspaces(second, start) {
+		t.Fatal("focus change did not start workspace animation")
+	}
+	mid := start.Add(WorkspaceMorphDuration / 2)
+	dotBefore := g.WorkspaceDots
+	_ = dotBefore
+	g.StepAt(mid)
+	midWidth := g.WorkspaceDots[0].W
+	if g.SetWorkspaces(second, mid) {
+		t.Fatal("unchanged snapshot restarted workspace animation")
+	}
+	if g.wsStarted != start {
+		t.Fatalf("unchanged snapshot rebased wsStarted from %v to %v", start, g.wsStarted)
+	}
+	if math.Abs(g.WorkspaceDots[0].W-midWidth) > 1e-9 {
+		t.Fatalf("unchanged snapshot changed dot width %.3f -> %.3f", midWidth, g.WorkspaceDots[0].W)
+	}
+	if g.StepAt(start.Add(WorkspaceMorphDuration)) {
+		t.Fatal("unchanged snapshot prevented animation settling at original deadline")
+	}
+	if g.WorkspaceDots[0].W != wsInactiveDiameter || g.WorkspaceDots[1].W != wsActiveWidth {
+		t.Fatalf("settled dots = %.2f/%.2f, want 4/14", g.WorkspaceDots[0].W, g.WorkspaceDots[1].W)
+	}
+}
+
+func TestWorkspaceRawDrawFallbackParityAndNarrowMorphTrim(t *testing.T) {
+	faces := testFaces(t, 1)
+	workspaces := make([]Workspace, 30)
+	for i := range workspaces {
+		workspaces[i] = Workspace{ID: uint64(1000 + i*13), Label: string(rune('A' + i%26))}
+	}
+	focus := 20
+	workspaces[focus].Focused = true
+	workspaces[focus].Active = true
+	workspaces[focus-3].Active = true
+
+	g := NewGeometry()
+	g.SetWorkspacesAnimated(workspaces, false, testBase)
+	if g.WorkspaceDotCount != maxCompactWorkspaces || g.WorkspaceSelected != 5 {
+		t.Fatalf("30-workspace window = count %d selected %d, want 11/5", g.WorkspaceDotCount, g.WorkspaceSelected)
+	}
+	width, height := CompactWidth, CompactHeight
+	stride := width * 4
+	pillW := WorkspacePillWidthFor(len(workspaces), false)
+	if pillW != 138 {
+		t.Fatalf("30-workspace pill width = %.0f, want 138", pillW)
+	}
+	frameAnimated := Frame{
+		Mode:              ModeWorkspace,
+		Now:               testBase,
+		Workspaces:        workspaces,
+		WorkspaceDots:     g.WorkspaceDots,
+		WorkspaceDotCount: g.WorkspaceDotCount,
+		WorkspaceSelected: g.WorkspaceSelected,
+		PillW:             pillW,
+		PillH:             CompactPillHeight,
+		PillRadius:        CompactPillRadius,
+	}
+	frameRaw := frameAnimated
+	frameRaw.WorkspaceDotCount = 0
+	frameRaw.WorkspaceSelected = 0
+	pixelsAnimated := make([]byte, int(stride*height))
+	pixelsRaw := make([]byte, int(stride*height))
+	Draw(pixelsAnimated, width, height, stride, 1, frameAnimated, faces)
+	Draw(pixelsRaw, width, height, stride, 1, frameRaw, faces)
+	if !bytes.Equal(pixelsAnimated, pixelsRaw) {
+		t.Fatal("raw workspace fallback differed from animated window draw")
+	}
+
+	// Narrow intermediate frame: trim the farther endpoint from the selected
+	// slot, recenter what fits, and keep the selected capsule clear of the
+	// recording dot.
+	narrow := Frame{
+		Mode:                ModeWorkspace,
+		Now:                 testBase,
+		Recording:           true,
+		RecordingPID:        7,
+		RecordingStartTicks: 8,
+		Workspaces: []Workspace{
+			{ID: 1, Label: "1"},
+			{ID: 2, Label: "2"},
+			{ID: 3, Label: "3"},
+			{ID: 4, Label: "4"},
+			{ID: 5, Label: "5"},
+			{ID: 6, Label: "6", Focused: true, Active: true},
+			{ID: 7, Label: "7"},
+			{ID: 8, Label: "8"},
+			{ID: 9, Label: "9"},
+			{ID: 10, Label: "10"},
+			{ID: 11, Label: "11"},
+		},
+		PillW:      100,
+		PillH:      CompactPillHeight,
+		PillRadius: CompactPillRadius,
+	}
+	hits := Draw(pixelsRaw, width, height, stride, 1, narrow, faces)
+	// pillX = (320-100)/2 = 110, primary width 82, available 58.
+	// Symmetric trimming leaves indices 3..7 (total 54), recentered start x = 124:
+	// selected index 5 capsule spans x=144..158, centre 151.
+	off := 20*stride + 151*4
+	accent := theme.AccentForeground
+	if pixelsRaw[off] != accent.B || pixelsRaw[off+1] != accent.G || pixelsRaw[off+2] != accent.R {
+		t.Fatalf("selected capsule pixel at narrow morph = BGRA %v, want accent %v", pixelsRaw[off:off+4], accent)
+	}
+	centerX := hits.Pill.X + hits.Pill.Width - theme.IslandCompactRecordingInset
+	centerY := hits.Pill.Y + hits.Pill.Height/2
+	if hits.TargetAt(centerX, centerY) != HitRecording {
+		t.Fatalf("narrow morph recording dot hit = %v", hits.TargetAt(centerX, centerY))
+	}
+	dotOff := int(centerY)*int(stride) + int(centerX)*4
+	dot := theme.RecordingDot
+	if pixelsRaw[dotOff] != dot.B || pixelsRaw[dotOff+1] != dot.G || pixelsRaw[dotOff+2] != dot.R {
+		t.Fatalf("narrow morph recording dot pixel = %v, want red", pixelsRaw[dotOff:dotOff+4])
 	}
 }
